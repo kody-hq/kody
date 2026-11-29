@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { loadWritableAccountSavedPackage } from '#app/account-package-write-access.ts'
 import {
@@ -12,15 +15,17 @@ import {
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
-export async function deleteAccountPackage(input: {
+export const deleteAccountPackage = Effect.fn(
+	'account-package-delete.deleteAccountPackage',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedUser
 	packageId: string
 	confirmName: string
-}): Promise<PackageMutationResult> {
+}): Effect.fn.Return<PackageMutationResult, unknown> {
 	const packageId = input.packageId.trim()
 	const confirmName = input.confirmName.trim()
 	if (!packageId) {
@@ -30,7 +35,7 @@ export async function deleteAccountPackage(input: {
 		)
 	}
 
-	const resolved = await loadWritableAccountSavedPackage({
+	const resolved = yield* loadWritableAccountSavedPackage({
 		env: input.env,
 		user: input.user,
 		packageId,
@@ -52,27 +57,50 @@ export async function deleteAccountPackage(input: {
 		)
 	}
 
-	try {
-		await deleteSavedPackageProjection({
-			env: input.env,
-			userId: ownerUserId,
-			actorUserId,
-			packageId,
-			audit: optionalOrgAuditWriter(input.env, input.user.request),
-		})
-	} catch (error) {
-		if (error instanceof CommunityActionError) {
-			return packageMutationResult({ ok: false, error: error.message }, 400)
-		}
-		if (error instanceof PackageStorageCleanupError) {
-			return packageMutationResult({ ok: false, error: error.message }, 409)
-		}
-		throw error
-	}
+	const attempt = yield* Effect.gen(function* () {
+		yield* legacy('account-package-delete.deleteSavedPackageProjection', () =>
+			deleteSavedPackageProjection({
+				env: input.env,
+				userId: ownerUserId,
+				actorUserId,
+				packageId,
+				audit: optionalOrgAuditWriter(input.env, input.user.request),
+			}),
+		)
+
+		return { kind: 'continue' } as const
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
+
+				if (error instanceof CommunityActionError) {
+					return {
+						kind: 'return',
+						value: packageMutationResult(
+							{ ok: false, error: error.message },
+							400,
+						),
+					} as const
+				}
+				if (error instanceof PackageStorageCleanupError) {
+					return {
+						kind: 'return',
+						value: packageMutationResult(
+							{ ok: false, error: error.message },
+							409,
+						),
+					} as const
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+	if (attempt.kind === 'return') return attempt.value
 
 	return packageMutationResult({
 		ok: true,
 		deleted: true,
 		packageId,
 	})
-}
+})

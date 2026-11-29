@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -42,7 +43,7 @@ function createEnv(userId: string) {
 			SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 		} as Env,
 		lookup: (name: string, options?: LookupOptions) =>
-			loadAccountIntegrationByName(env, user, name, options),
+			runEdge(loadAccountIntegrationByName(env, user, name, options)),
 	}
 }
 
@@ -123,10 +124,8 @@ test('loadAccountIntegrationByName covers setup prefill, reconnect, and exact-sl
 		config: notionAppConfig,
 	})
 	expect(
-		await loadAccountIntegrationByName(
-			env,
-			fakeUser('user-abandoned'),
-			'notion',
+		await runEdge(
+			loadAccountIntegrationByName(env, fakeUser('user-abandoned'), 'notion'),
 		),
 	).toMatchObject({
 		name: 'notion',
@@ -230,7 +229,7 @@ test('loadAccountIntegrationsData includes OAuth apps with their connections', a
 		config: notionAppConfig,
 	})
 
-	const payload = await loadAccountIntegrationsData(env, user)
+	const payload = await runEdge(loadAccountIntegrationsData(env, user))
 	expect(payload.ok).toBe(true)
 	expect(payload.integrations.map((entry) => entry.name).sort()).toEqual([
 		'google',
@@ -259,13 +258,19 @@ test('loadAccountIntegrationsData includes OAuth apps with their connections', a
 	)
 	expect(JSON.stringify(payload)).not.toMatch(secretLeakPattern)
 
-	expect(await loadAccountOauthAppBySlug(env, user, 'google')).toMatchObject({
+	expect(
+		await runEdge(loadAccountOauthAppBySlug(env, user, 'google')),
+	).toMatchObject({
 		slug: 'google',
 		clientId: 'shared-google-client',
 		connectionCount: 2,
 	})
-	expect(await loadAccountOauthAppBySlug(env, user, 'missing')).toBeNull()
 	expect(
-		await loadAccountOauthAppBySlug(env, fakeUser('other-user'), 'google'),
+		await runEdge(loadAccountOauthAppBySlug(env, user, 'missing')),
+	).toBeNull()
+	expect(
+		await runEdge(
+			loadAccountOauthAppBySlug(env, fakeUser('other-user'), 'google'),
+		),
 	).toBeNull()
 })

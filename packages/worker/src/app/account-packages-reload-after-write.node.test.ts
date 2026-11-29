@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
@@ -98,12 +99,14 @@ test('team package lock returns an outcome and persists the lock in the owning o
 		'https://kody.test/account/packages/pkg-team/settings',
 		{ method: 'POST' },
 	)
-	const response = await lockAccountPackage({
-		env,
-		request,
-		user,
-		packageId: 'pkg-team',
-	})
+	const response = await runEdge(
+		lockAccountPackage({
+			env,
+			request,
+			user,
+			packageId: 'pkg-team',
+		}),
+	)
 	expect(response?.status).toBe(200)
 	expect(response.data).toEqual({ ok: true, packageId: 'pkg-team' })
 	const persisted = await env.APP_DB.prepare(

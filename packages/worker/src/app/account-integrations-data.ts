@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type {
 	AccountIntegrationListItem,
@@ -39,7 +41,7 @@ import { getOauthAppClientSecretCiphertext } from '#worker/integrations/repo.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 export type AccountIntegrationRecord = AccountIntegrationListItem
@@ -308,7 +310,9 @@ function buildOauthAppRecords(
 	})
 }
 
-export async function loadAccountIntegrationsData(
+export const loadAccountIntegrationsData = Effect.fn(
+	'account-integrations-data.loadAccountIntegrationsData',
+)(function* (
 	env: Env,
 	user: AuthenticatedUser,
 	options?: {
@@ -316,34 +320,50 @@ export async function loadAccountIntegrationsData(
 		approvalName?: string
 		approvalPackageId?: string
 	},
-): Promise<{
-	ok: true
-	email: string
-	username: string
-	integrations: Array<AccountIntegrationRecord>
-	apps: Array<AccountOauthAppRecord>
-	savedPackages: Array<{ id: string; kodyId: string }>
-	approval: {
-		name: string
-		packageId: string
-		packageKodyId: string | null
-		usageMode: 'any' | 'packages'
-		alreadyGranted: boolean
-	} | null
-	platformCatalog: Array<PlatformIntegrationCatalogItem>
-}> {
+): Effect.fn.Return<
+	{
+		ok: true
+		email: string
+		username: string
+		integrations: Array<AccountIntegrationRecord>
+		apps: Array<AccountOauthAppRecord>
+		savedPackages: Array<{ id: string; kodyId: string }>
+		approval: {
+			name: string
+			packageId: string
+			packageKodyId: string | null
+			usageMode: 'any' | 'packages'
+			alreadyGranted: boolean
+		} | null
+		platformCatalog: Array<PlatformIntegrationCatalogItem>
+	},
+	unknown
+> {
 	const userId = ownerIdFromCaller({
 		request: user.request,
 		user: user.mcpUser,
 	})
 	const [joined, apps, savedPackages, marks, platformCatalog] =
-		await Promise.all([
-			listJoinedIntegrations({ env, userId }),
-			listOauthApps({ env, userId }),
-			listSavedPackagesByUserId(env.APP_DB, { userId }),
-			listPlatformProviderMarks({ db: env.APP_DB }),
-			loadPlatformIntegrationCatalog({ env, userId }),
-		])
+		yield* Effect.all(
+			[
+				legacy('account-integrations-data.listJoinedIntegrations', () =>
+					listJoinedIntegrations({ env, userId }),
+				),
+				legacy('account-integrations-data.listOauthApps', () =>
+					listOauthApps({ env, userId }),
+				),
+				legacy('account-integrations-data.listSavedPackagesByUserId', () =>
+					listSavedPackagesByUserId(env.APP_DB, { userId }),
+				),
+				legacy('account-integrations-data.listPlatformProviderMarks', () =>
+					listPlatformProviderMarks({ db: env.APP_DB }),
+				),
+				legacy('account-integrations-data.loadPlatformIntegrationCatalog', () =>
+					loadPlatformIntegrationCatalog({ env, userId }),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
 	const integrations = joined
 		.map((entry) =>
 			attachCatalogLogoPath(toAccountIntegrationRecord(entry), marks),
@@ -354,13 +374,17 @@ export async function loadAccountIntegrationsData(
 			return left.name.localeCompare(right.name)
 		})
 
-	await backfillMissingUserOauthAppFavicons({
-		db: env.APP_DB,
-		env,
-		userId,
-		apps,
-		waitUntil: options?.waitUntil,
-	})
+	yield* legacy(
+		'account-integrations-data.backfillMissingUserOauthAppFavicons',
+		() =>
+			backfillMissingUserOauthAppFavicons({
+				db: env.APP_DB,
+				env,
+				userId,
+				apps,
+				waitUntil: options?.waitUntil,
+			}),
+	)
 
 	const packageRecords = savedPackages.map((entry) => ({
 		id: entry.id,
@@ -406,23 +430,34 @@ export async function loadAccountIntegrationsData(
 		approval,
 		platformCatalog,
 	}
-}
+})
 
-export async function loadAccountOauthAppBySlug(
+export const loadAccountOauthAppBySlug = Effect.fn(
+	'account-integrations-data.loadAccountOauthAppBySlug',
+)(function* (
 	env: Env,
 	user: AuthenticatedUser,
 	slug: string,
-): Promise<AccountOauthAppRecord | null> {
+): Effect.fn.Return<AccountOauthAppRecord | null, unknown> {
 	const userId = ownerIdFromCaller({
 		request: user.request,
 		user: user.mcpUser,
 	})
-	const app = await getOauthApp({ env, userId, slug })
+	const app = yield* legacy('account-integrations-data.getOauthApp', () =>
+		getOauthApp({ env, userId, slug }),
+	)
 	if (!app) return null
-	const [joined, marks] = await Promise.all([
-		listJoinedIntegrations({ env, userId }),
-		listPlatformProviderMarks({ db: env.APP_DB }),
-	])
+	const [joined, marks] = yield* Effect.all(
+		[
+			legacy('account-integrations-data.listJoinedIntegrations', () =>
+				listJoinedIntegrations({ env, userId }),
+			),
+			legacy('account-integrations-data.listPlatformProviderMarks', () =>
+				listPlatformProviderMarks({ db: env.APP_DB }),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const connections = joined
 		.filter((entry) => entry.lane === 'user' && entry.app.slug === app.slug)
 		.map(({ connection }) => ({
@@ -436,7 +471,7 @@ export async function loadAccountOauthAppBySlug(
 		),
 		marks,
 	)
-}
+})
 
 export function readConnectOauthLookupOptions(searchParams: URLSearchParams) {
 	const appParam = searchParams.get('app')?.trim()
@@ -451,7 +486,9 @@ export function readConnectOauthLookupOptions(searchParams: URLSearchParams) {
 	}
 }
 
-async function resolveAccountIntegrationByName(
+const resolveAccountIntegrationByName = Effect.fn(
+	'account-integrations-data.resolveAccountIntegrationByName',
+)(function* (
 	env: Env,
 	user: AuthenticatedUser,
 	name: string,
@@ -469,17 +506,24 @@ async function resolveAccountIntegrationByName(
 		 */
 		platformSlug?: string
 	},
-): Promise<AccountIntegrationRecord | null> {
+): Effect.fn.Return<AccountIntegrationRecord | null, unknown> {
 	// 1. Existing connection (reconnect) — connection name, not app slug.
 	// Platform-lane rows reconnect through the built-in only while it is
 	// discoverable; draft or disabled built-ins reconnect bring-your-own.
 	// This runs before `platform=` so a built-in link never silently converts
 	// a bring-your-own connection that already holds the name.
-	const joined = await getJoinedIntegration({
-		env,
-		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
-		name,
-	})
+	const joined = yield* legacy(
+		'account-integrations-data.getJoinedIntegration',
+		() =>
+			getJoinedIntegration({
+				env,
+				userId: ownerIdFromCaller({
+					request: user.request,
+					user: user.mcpUser,
+				}),
+				name,
+			}),
+	)
 	if (joined) {
 		const record = toAccountIntegrationRecord(joined)
 		if (
@@ -491,30 +535,47 @@ async function resolveAccountIntegrationByName(
 		return record
 	}
 
-	if (options?.platformSlug) {
-		const platformApp = await getAvailablePlatformApp({
-			env,
-			slug: options.platformSlug,
-		})
+	const { platformSlug, appSlug } = options ?? {}
+	if (platformSlug) {
+		const platformApp = yield* legacy(
+			'account-integrations-data.getAvailablePlatformApp',
+			() =>
+				getAvailablePlatformApp({
+					env,
+					slug: platformSlug,
+				}),
+		)
 		if (platformApp) return toPlatformAppPrefillRecord(platformApp, name)
 	}
 
-	if (options?.appSlug) {
-		const app = await getOauthApp({
-			env,
-			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
-			slug: options.appSlug,
-		})
+	if (appSlug) {
+		const app = yield* legacy('account-integrations-data.getOauthApp', () =>
+			getOauthApp({
+				env,
+				userId: ownerIdFromCaller({
+					request: user.request,
+					user: user.mcpUser,
+				}),
+				slug: appSlug,
+			}),
+		)
 		if (app) {
 			return toAppOnlyIntegrationRecord(oauthAppToSetupPrefill(app), name)
 		}
-		const siblings = await listJoinedIntegrations({
-			env,
-			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
-		})
+		const siblings = yield* legacy(
+			'account-integrations-data.listJoinedIntegrations',
+			() =>
+				listJoinedIntegrations({
+					env,
+					userId: ownerIdFromCaller({
+						request: user.request,
+						user: user.mcpUser,
+					}),
+				}),
+		)
 		const platformSibling = siblings.find(
 			(entry): entry is Extract<JoinedIntegration, { lane: 'platform' }> =>
-				entry.lane === 'platform' && entry.app.slug === options.appSlug,
+				entry.lane === 'platform' && entry.app.slug === appSlug,
 		)
 		if (platformSibling) {
 			return isPlatformOauthAppDiscoverable(platformSibling.app)
@@ -525,45 +586,68 @@ async function resolveAccountIntegrationByName(
 
 	// 2–3. Exact app slug, else field-wise provider-family prefill (shared
 	// client id across github/github-kent, shared google app, etc.).
-	const prefill = await findOauthAppForProviderSetup({
-		env,
-		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
-		name,
-	})
+	const prefill = yield* legacy(
+		'account-integrations-data.findOauthAppForProviderSetup',
+		() =>
+			findOauthAppForProviderSetup({
+				env,
+				userId: ownerIdFromCaller({
+					request: user.request,
+					user: user.mcpUser,
+				}),
+				name,
+			}),
+	)
 	if (prefill) {
 		return toAppOnlyIntegrationRecord(prefill, name)
 	}
 
 	return null
-}
+})
 
-export async function loadAccountIntegrationByName(
+export const loadAccountIntegrationByName = Effect.fn(
+	'account-integrations-data.loadAccountIntegrationByName',
+)(function* (
 	env: Env,
 	user: AuthenticatedUser,
 	name: string,
 	options?: Parameters<typeof resolveAccountIntegrationByName>[3],
-): Promise<AccountIntegrationRecord | null> {
-	const [record, marks] = await Promise.all([
-		resolveAccountIntegrationByName(env, user, name, options),
-		listPlatformProviderMarks({ db: env.APP_DB }),
-	])
+): Effect.fn.Return<AccountIntegrationRecord | null, unknown> {
+	const [record, marks] = yield* Effect.all(
+		[
+			resolveAccountIntegrationByName(env, user, name, options),
+			legacy('account-integrations-data.listPlatformProviderMarks', () =>
+				listPlatformProviderMarks({ db: env.APP_DB }),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return record ? attachCatalogLogoPath(record, marks) : null
-}
+})
 
 /**
  * The connection currently stored under `name`, summarized so the connect
  * page can warn before an OAuth flow would replace it with a different app.
  */
-export async function loadExistingConnectionSummary(
+export const loadExistingConnectionSummary = Effect.fn(
+	'account-integrations-data.loadExistingConnectionSummary',
+)(function* (
 	env: Env,
 	user: AuthenticatedUser,
 	name: string,
-): Promise<ConnectOauthExistingConnection | null> {
-	const joined = await getJoinedIntegration({
-		env,
-		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
-		name,
-	})
+): Effect.fn.Return<ConnectOauthExistingConnection | null, unknown> {
+	const joined = yield* legacy(
+		'account-integrations-data.getJoinedIntegration',
+		() =>
+			getJoinedIntegration({
+				env,
+				userId: ownerIdFromCaller({
+					request: user.request,
+					user: user.mcpUser,
+				}),
+				name,
+			}),
+	)
 	if (!joined) return null
 	const connected = Boolean(joined.connection.connectedAt)
 	if (joined.lane === 'platform') {
@@ -588,25 +672,34 @@ export async function loadExistingConnectionSummary(
 			flow: joined.app.flow,
 		},
 	}
-}
+})
 
 /**
  * True when the user-lane app already stores a client-secret ciphertext
  * the connect page can reuse.
  */
-export async function hasStoredConnectClientSecret(
+export const hasStoredConnectClientSecret = Effect.fn(
+	'account-integrations-data.hasStoredConnectClientSecret',
+)(function* (
 	env: Env,
 	user: AuthenticatedUser,
 	name: string,
 	record: AccountIntegrationRecord | null,
-): Promise<boolean> {
+): Effect.fn.Return<boolean, unknown> {
 	void name
 	if (record?.hasClientSecret) return true
 	if (!record?.appSlug || record.platform) return false
-	const storedCiphertext = await getOauthAppClientSecretCiphertext({
-		db: env.APP_DB,
-		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
-		slug: record.appSlug,
-	})
+	const storedCiphertext = yield* legacy(
+		'account-integrations-data.getOauthAppClientSecretCiphertext',
+		() =>
+			getOauthAppClientSecretCiphertext({
+				db: env.APP_DB,
+				userId: ownerIdFromCaller({
+					request: user.request,
+					user: user.mcpUser,
+				}),
+				slug: record.appSlug,
+			}),
+	)
 	return Boolean(storedCiphertext)
-}
+})

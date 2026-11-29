@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -59,7 +60,7 @@ function setup() {
 }
 
 function welcome(env: Env, stableUserId: string, email = 'ada@example.com') {
-	return sendFounderWelcomeEmail({ env, email, stableUserId })
+	return runEdge(sendFounderWelcomeEmail({ env, email, stableUserId }))
 }
 
 test('the founder welcome sends once per verified user from Kent with Reply-To kent@ and no tips unsubscribe', async () => {

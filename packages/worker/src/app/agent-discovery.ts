@@ -1,3 +1,10 @@
+import * as DateTime from 'effect/DateTime'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 import {
 	listPublicWebsitePages,
 	listPublicBlogPages,
@@ -537,7 +544,10 @@ export function buildOpenApiDiscoveryMarkdown(baseUrl: string): string {
 	].join('\n')
 }
 
-export function buildSecurityTxt(origin: string, now = new Date()): string {
+export function buildSecurityTxt(
+	origin: string,
+	now = DateTime.toDate(DateTime.nowUnsafe()),
+): string {
 	const expires = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000)
 	return [
 		`Contact: mailto:me@kentcdodds.com`,
@@ -550,31 +560,40 @@ export function buildSecurityTxt(origin: string, now = new Date()): string {
 	].join('\n')
 }
 
-export async function sha256Hex(value: string) {
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(value),
-	)
+export const sha256Hex = Effect.fn('agent-discovery.sha256Hex')(function* (
+	value: string,
+) {
+	const digest = yield* outbound(
+		'agent-discovery.digest',
+		() => crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)),
+		{ timeout: outboundTimeoutMs.http },
+	).pipe(Effect.mapError(outboundCause))
 	return [...new Uint8Array(digest)]
 		.map((byte) => byte.toString(16).padStart(2, '0'))
 		.join('')
-}
+})
 
-export async function buildAgentSkillsIndex(origin: string) {
-	const skills = await Promise.all(
-		agentSkills.map(async (skill) => ({
-			name: skill.name,
-			type: 'skill-md',
-			description: skill.description,
-			url: `${origin}${agentSkillMarkdownPath(skill.name)}`,
-			digest: `sha256:${await sha256Hex(skill.body)}`,
-		})),
+export const buildAgentSkillsIndex = Effect.fn(
+	'agent-discovery.buildAgentSkillsIndex',
+)(function* (origin: string) {
+	const skills = yield* Effect.forEach(
+		agentSkills,
+		Effect.fnUntraced(function* (skill: AgentSkillDefinition) {
+			return {
+				name: skill.name,
+				type: 'skill-md',
+				description: skill.description,
+				url: `${origin}${agentSkillMarkdownPath(skill.name)}`,
+				digest: `sha256:${yield* sha256Hex(skill.body)}`,
+			}
+		}),
+		{ concurrency: 'unbounded' },
 	)
 	return {
 		$schema: 'https://schemas.agentskills.io/discovery/0.2.0/schema.json',
 		skills,
 	}
-}
+})
 
 export type AgentDiscoveryLink = {
 	href: string

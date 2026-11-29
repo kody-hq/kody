@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 const mocks = vi.hoisted(() => ({
@@ -19,13 +20,15 @@ test.each([
 		logAuditEventSpy.mockClear()
 		const env = { APP_DB: {} } as Env
 		expect(
-			await setWebsiteExperiment({
-				env,
-				request: new Request('https://kody.example/_serverFn/optin'),
-				user: { userId: 7, email: 'jane@example.com' },
-				experiment,
-				enabled,
-			}),
+			await runEdge(
+				setWebsiteExperiment({
+					env,
+					request: new Request('https://kody.example/_serverFn/optin'),
+					user: { userId: 7, email: 'jane@example.com' },
+					experiment,
+					enabled,
+				}),
+			),
 		).toEqual({ ok: true, enabled })
 		expect(mocks.setFeatureFlagUserOverride).toHaveBeenCalledWith(env.APP_DB, {
 			key,
@@ -54,13 +57,15 @@ test('failed opt-in is not audited as success', async () => {
 		new Error('database unavailable'),
 	)
 	await expect(
-		setWebsiteExperiment({
-			env: { APP_DB: {} } as Env,
-			request: new Request('https://kody.example/_serverFn/optin'),
-			user: { userId: 7, email: 'jane@example.com' },
-			experiment: 'mcp-events',
-			enabled: true,
-		}),
+		runEdge(
+			setWebsiteExperiment({
+				env: { APP_DB: {} } as Env,
+				request: new Request('https://kody.example/_serverFn/optin'),
+				user: { userId: 7, email: 'jane@example.com' },
+				experiment: 'mcp-events',
+				enabled: true,
+			}),
+		),
 	).rejects.toThrow('database unavailable')
 	expect(logAuditEventSpy).not.toHaveBeenCalled()
 })

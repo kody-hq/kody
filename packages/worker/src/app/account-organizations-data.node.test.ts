@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { runWithRequestContext } from '#worker/request-context.ts'
@@ -58,10 +59,12 @@ test('the shell and the Organizations page share one organization and invite rea
 		new Request('https://kody.test/account/organizations'),
 		() =>
 			Promise.all([
-				loadAccountOrganizationSnapshot(env, user),
-				loadAccountOrganizationSnapshot(env, user, {
-					includeRestorable: true,
-				}),
+				runEdge(loadAccountOrganizationSnapshot(env, user)),
+				runEdge(
+					loadAccountOrganizationSnapshot(env, user, {
+						includeRestorable: true,
+					}),
+				),
 			]),
 	)
 

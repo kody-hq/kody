@@ -1,3 +1,8 @@
+import * as DateTime from 'effect/DateTime'
+import { d1, outboundCause, kv } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Cause from 'effect/Cause'
 import { joinAppUrl } from '#worker/app-base-url.ts'
 import { pruneDeliveryAlertEvents } from '#worker/email/delivery-alert-events.ts'
 import { dispatchEmailDeliveryBurstSubscriptionEvent } from './email-delivery-burst-package-subscriptions.ts'
@@ -24,14 +29,17 @@ export type EmailDeliveryAlertResult =
 	| { status: 'notified'; count: number }
 	| { status: 'skipped'; reason: 'notify_failed' }
 
-export async function checkEmailDeliveryBurstAndNotify(input: {
+export const checkEmailDeliveryBurstAndNotify = Effect.fn(
+	'email-delivery-alerts.checkEmailDeliveryBurstAndNotify',
+)(function* (input: {
 	env: EmailDeliveryAlertEnv
 	now?: Date
 	threshold?: number
 	windowMinutes?: number
 	cooldownMinutes?: number
-}): Promise<EmailDeliveryAlertResult> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<EmailDeliveryAlertResult, unknown> {
+	const now = input.now ?? (yield* DateTime.nowAsDate)
+	const binding = input.env.BUNDLE_ARTIFACTS_KV
 	const threshold = input.threshold ?? emailDeliveryAlertThreshold
 	const windowMinutes = input.windowMinutes ?? emailDeliveryAlertWindowMinutes
 	const cooldownMinutes =
@@ -39,23 +47,27 @@ export async function checkEmailDeliveryBurstAndNotify(input: {
 	const windowStart = new Date(
 		now.getTime() - windowMinutes * 60_000,
 	).toISOString()
-	const row = await input.env.APP_DB.prepare(
-		`SELECT COUNT(*) AS count
+	const row = yield* d1('email-delivery-alerts.first', () =>
+		input.env.APP_DB.prepare(
+			`SELECT COUNT(*) AS count
 		FROM email_delivery_alert_events
 		WHERE provider = 'cloudflare-email'
 			AND event_type IN ('complained', 'bounced')
 			AND occurred_at >= ?`,
-	)
-		.bind(windowStart)
-		.first<{ count: number }>()
+		)
+			.bind(windowStart)
+			.first<{ count: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const count = Number(row?.count ?? 0)
-	await pruneDeliveryAlertEvents({ db: input.env.APP_DB, now })
+	yield* legacy('email-delivery-alerts.pruneDeliveryAlertEvents', () =>
+		pruneDeliveryAlertEvents({ db: input.env.APP_DB, now }),
+	)
 	if (count < threshold) return { status: 'below_threshold', count }
 
-	if (input.env.BUNDLE_ARTIFACTS_KV) {
-		const lastSentRaw = await input.env.BUNDLE_ARTIFACTS_KV.get(
-			emailDeliveryAlertKvKey,
-		)
+	if (binding) {
+		const lastSentRaw = yield* kv('email-delivery-alerts.get', () =>
+			binding.get(emailDeliveryAlertKvKey),
+		).pipe(Effect.mapError(outboundCause))
 		const lastSentMs = lastSentRaw ? Number(lastSentRaw) : Number.NaN
 		if (
 			Number.isFinite(lastSentMs) &&
@@ -65,8 +77,8 @@ export async function checkEmailDeliveryBurstAndNotify(input: {
 		}
 	}
 
-	try {
-		await dispatchEmailDeliveryBurstSubscriptionEvent({
+	const attempt = yield* Effect.gen(function* () {
+		yield* dispatchEmailDeliveryBurstSubscriptionEvent({
 			env: input.env as Pick<
 				Env,
 				'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
@@ -82,21 +94,33 @@ export async function checkEmailDeliveryBurstAndNotify(input: {
 				observedAt: now.toISOString(),
 			}),
 		})
-	} catch (error) {
-		console.warn('email-delivery-burst-alert-failed', error)
-		return { status: 'skipped', reason: 'notify_failed' }
-	}
 
-	if (input.env.BUNDLE_ARTIFACTS_KV) {
-		await input.env.BUNDLE_ARTIFACTS_KV.put(
-			emailDeliveryAlertKvKey,
-			String(now.getTime()),
-			{ expirationTtl: (cooldownMinutes + 60) * 60 },
-		)
+		return { kind: 'continue' } as const
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
+
+				console.warn('email-delivery-burst-alert-failed', error)
+				return {
+					kind: 'return',
+					value: { status: 'skipped', reason: 'notify_failed' },
+				} as const
+			}),
+		),
+	)
+	if (attempt.kind === 'return') return attempt.value
+
+	if (binding) {
+		yield* kv('email-delivery-alerts.put', () =>
+			binding.put(emailDeliveryAlertKvKey, String(now.getTime()), {
+				expirationTtl: (cooldownMinutes + 60) * 60,
+			}),
+		).pipe(Effect.mapError(outboundCause))
 	}
 	console.warn('email-delivery-burst-alerted', {
 		count,
 		threshold,
 	})
 	return { status: 'notified', count }
-}
+})

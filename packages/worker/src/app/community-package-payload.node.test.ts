@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { readmeForPackagePage } from './community-package-payload.ts'
 
@@ -22,10 +24,10 @@ const input = {
 beforeEach(() => {
 	vi.clearAllMocks()
 	mocks.readme.mockResolvedValue({ content: '# HEAD README', commit: 'head' })
-	mocks.highlight.mockResolvedValue([])
+	mocks.highlight.mockReturnValue(Effect.succeed([]))
 })
 test('public guests receive plain repository README and its actual commit', async () => {
-	expect(await readmeForPackagePage(input)).toEqual({
+	expect(await runEdge(readmeForPackagePage(input))).toEqual({
 		readmeContent: '# HEAD README',
 		readmeCommit: 'head',
 		readmeFences: [],
@@ -33,12 +35,16 @@ test('public guests receive plain repository README and its actual commit', asyn
 	expect(mocks.readme).toHaveBeenCalledOnce()
 })
 test('private repository fallback requires the owner', async () => {
-	expect(await readmeForPackagePage({ ...input, isPrivate: true })).toEqual({
+	expect(
+		await runEdge(readmeForPackagePage({ ...input, isPrivate: true })),
+	).toEqual({
 		readmeContent: null,
 		readmeCommit: null,
 		readmeFences: [],
 	})
 	expect(mocks.readme).not.toHaveBeenCalled()
-	await readmeForPackagePage({ ...input, isPrivate: true, viewerIsOwner: true })
+	await runEdge(
+		readmeForPackagePage({ ...input, isPrivate: true, viewerIsOwner: true }),
+	)
 	expect(mocks.readme).toHaveBeenCalledOnce()
 })

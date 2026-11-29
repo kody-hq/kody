@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -23,11 +24,13 @@ type DeletionEnv = Parameters<typeof deleteUserAccount>[0]['env']
 const userA = { id: 1, email: 'a@example.com', stable_user_id: 'user-aaa' }
 
 function deleteUserA(env: DeletionEnv) {
-	return deleteUserAccount({
-		env,
-		dbUserId: 1,
-		mcpUserId: ownerIdFromStored('user-aaa'),
-	})
+	return runEdge(
+		deleteUserAccount({
+			env,
+			dbUserId: 1,
+			mcpUserId: ownerIdFromStored('user-aaa'),
+		}),
+	)
 }
 
 function oauthProvider(overrides: Record<string, unknown> = {}) {
@@ -405,13 +408,15 @@ test('account deletion purges a StorageRunner known only via user_storage_bucket
 		],
 	})
 
-	const result = await deleteUserAccount({
-		env: createSuccessfulDeletionEnv(db, {
-			STORAGE_RUNNER: { idFromName, get: () => ({ clearStorage }) },
+	const result = await runEdge(
+		deleteUserAccount({
+			env: createSuccessfulDeletionEnv(db, {
+				STORAGE_RUNNER: { idFromName, get: () => ({ clearStorage }) },
+			}),
+			dbUserId: 1,
+			mcpUserId: userId,
 		}),
-		dbUserId: 1,
-		mcpUserId: userId,
-	})
+	)
 
 	expect(result.clearedDurableObjects.storageRunners).toBe(1)
 	expect(clearStorage).toHaveBeenCalledTimes(1)

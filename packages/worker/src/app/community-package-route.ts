@@ -1,4 +1,7 @@
-import { loadPackagePage } from '#app/package-page.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { loadPackagePage, type PackagePageAccess } from '#app/package-page.ts'
 import {
 	getCommunityPackageHref,
 	resolveCommunityPackageUrl,
@@ -21,26 +24,29 @@ import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
  * has to know the destination actually resolves — a cached redirect to a 404
  * would outlive the data fix.
  */
-export async function resolveCanonicalListingPath(input: {
+export const resolveCanonicalListingPath = Effect.fn(
+	'community-package-route.resolveCanonicalListingPath',
+)(function* (input: {
 	env: Env
 	listingId: string
 	ownerUsername: string
 	kodyId: string
-}): Promise<string | null> {
-	const target = await resolveCommunityPackageUrl({
-		db: input.env.APP_DB,
-		username: input.ownerUsername,
-		kodyId: input.kodyId,
-	})
+}): Effect.fn.Return<string | null, unknown> {
+	const target = yield* legacy(
+		'community-package-route.resolveCommunityPackageUrl',
+		() =>
+			resolveCommunityPackageUrl({
+				db: input.env.APP_DB,
+				username: input.ownerUsername,
+				kodyId: input.kodyId,
+			}),
+	)
 	if (target?.listingId !== input.listingId) return null
 	return getCommunityPackageHref(target)
-}
+})
 
 export type CommunityFilesRouteTarget =
-	| Extract<
-			import('./package-page.ts').PackagePageAccess,
-			{ kind: 'no_access' }
-	  >
+	| Extract<PackagePageAccess, { kind: 'no_access' }>
 	| {
 			kind: 'listing'
 			listingId: string
@@ -75,71 +81,94 @@ function requestedTreeRef(ref: string | undefined) {
 	return ref?.trim() ?? ''
 }
 
-async function resolveSourceDefaultTreeRef(
-	env: Env,
-	sourceId: string | null,
-	request?: Request,
-) {
+const resolveSourceDefaultTreeRef = Effect.fn(
+	'community-package-route.resolveSourceDefaultTreeRef',
+)(function* (env: Env, sourceId: string | null, request?: Request) {
 	if (!sourceId) return fallbackDefaultBranchName
-	try {
-		const source = await getEntitySourceById(env.APP_DB, sourceId)
+	return yield* Effect.gen(function* () {
+		const source = yield* legacy(
+			'community-package-route.getEntitySourceById',
+			() => getEntitySourceById(env.APP_DB, sourceId),
+		)
 		if (!source?.repo_id) return fallbackDefaultBranchName
-		const head = await resolveCachedArtifactSourceHead(env, source.repo_id, {
-			request,
-		})
+		const head = yield* legacy(
+			'community-package-route.resolveCachedArtifactSourceHead',
+			() =>
+				resolveCachedArtifactSourceHead(env, source.repo_id, {
+					request,
+				}),
+		)
 		const branch = head.branch?.trim()
 		return branch || fallbackDefaultBranchName
-	} catch {
-		return fallbackDefaultBranchName
-	}
-}
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.sync(() => {
+				return fallbackDefaultBranchName
+			}),
+		),
+	)
+})
 
-async function resolveListingDefaultTreeRef(
-	env: Env,
-	listingId: string,
-	request?: Request,
-) {
-	try {
-		const listing = await getCommunityListingById(env.APP_DB, {
-			listingId,
-			includeDelisted: false,
-		})
-		return resolveSourceDefaultTreeRef(env, listing?.sourceId ?? null, request)
-	} catch {
-		return fallbackDefaultBranchName
-	}
-}
+const resolveListingDefaultTreeRef = Effect.fn(
+	'community-package-route.resolveListingDefaultTreeRef',
+)(function* (env: Env, listingId: string, request?: Request) {
+	return yield* Effect.gen(function* () {
+		const listing = yield* legacy(
+			'community-package-route.getCommunityListingById',
+			() =>
+				getCommunityListingById(env.APP_DB, {
+					listingId,
+					includeDelisted: false,
+				}),
+		)
+		return yield* resolveSourceDefaultTreeRef(
+			env,
+			listing?.sourceId ?? null,
+			request,
+		)
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.sync(() => {
+				return fallbackDefaultBranchName
+			}),
+		),
+	)
+})
 
 export function treeHrefFromPackageHome(
 	packageHref: string,
 	input: { ref?: string; relativePath?: string },
 ) {
 	// This is a canonical business redirect, not a website route classifier.
-	try {
-		const pathname = new URL(
-			packageHref,
-			'https://kody.local',
-		).pathname.replace(/\/$/, '')
-		const parts = pathname.split('/').slice(1)
-		if (
-			parts.length !== 2 ||
-			!parts[0]?.startsWith('@') ||
-			parts[0].length < 2 ||
-			!parts[1]
-		)
-			return packageHref
-		return getPackageTreeHref({
-			username: decodeURIComponent(parts[0].slice(1)),
-			kodyId: decodeURIComponent(parts[1]),
-			ref: input.ref,
-			relativePath: input.relativePath,
-		})
-	} catch {
-		return packageHref
-	}
+	const result = Result.try({
+		try: () => {
+			const pathname = new URL(
+				packageHref,
+				'https://kody.local',
+			).pathname.replace(/\/$/, '')
+			const parts = pathname.split('/').slice(1)
+			if (
+				parts.length !== 2 ||
+				!parts[0]?.startsWith('@') ||
+				parts[0].length < 2 ||
+				!parts[1]
+			)
+				return packageHref
+			return getPackageTreeHref({
+				username: decodeURIComponent(parts[0].slice(1)),
+				kodyId: decodeURIComponent(parts[1]),
+				ref: input.ref,
+				relativePath: input.relativePath,
+			})
+		},
+		catch: (error) => error,
+	})
+	return Result.isSuccess(result) ? result.success : packageHref
 }
 
-async function resolveOwnerPackageFilesTarget(input: {
+const resolveOwnerPackageFilesTarget = Effect.fn(
+	'community-package-route.resolveOwnerPackageFilesTarget',
+)(function* (input: {
 	env: Env
 	request: Request
 	username: string
@@ -147,13 +176,15 @@ async function resolveOwnerPackageFilesTarget(input: {
 	selectedPath: string
 	ref: string | undefined
 	pathname: string
-}): Promise<CommunityFilesRouteTarget | null> {
-	const page = await loadPackagePage({
-		env: input.env,
-		request: input.request,
-		username: input.username,
-		kodyId: input.kodyId,
-	})
+}): Effect.fn.Return<CommunityFilesRouteTarget | null, unknown> {
+	const page = yield* legacy('community-package-route.loadPackagePage', () =>
+		loadPackagePage({
+			env: input.env,
+			request: input.request,
+			username: input.username,
+			kodyId: input.kodyId,
+		}),
+	)
 	if (page.kind === 'not_found') return null
 	// Files stay closed for no-access the same as unauthorized; the package
 	// home page already explains how to request a grant.
@@ -174,16 +205,17 @@ async function resolveOwnerPackageFilesTarget(input: {
 			page.shared,
 		)
 	}
-	const listingSourceId = page.listing?.listing
-		? (
-				await getCommunityListingById(input.env.APP_DB, {
-					listingId: page.listing.listing.id,
+	const listingId = page.listing?.listing?.id
+	const listingSourceId = listingId
+		? (yield* legacy('community-package-route.getCommunityListingById', () =>
+				getCommunityListingById(input.env.APP_DB, {
+					listingId,
 					includeDelisted: false,
-				})
-			)?.sourceId
+				}),
+			))?.sourceId
 		: null
 	const ref = isPublicTreeDefaultRefAlias(requestedRef)
-		? await resolveSourceDefaultTreeRef(
+		? yield* resolveSourceDefaultTreeRef(
 				input.env,
 				page.ownerPackage?.sourceId ?? listingSourceId ?? null,
 				input.request,
@@ -209,9 +241,11 @@ async function resolveOwnerPackageFilesTarget(input: {
 		selectedPath: input.selectedPath,
 		ref,
 	}
-}
+})
 
-async function canonicalPublicTreeRef(input: {
+const canonicalPublicTreeRef = Effect.fn(
+	'community-package-route.canonicalPublicTreeRef',
+)(function* (input: {
 	env: Env
 	request?: Request
 	listingId: string
@@ -220,8 +254,12 @@ async function canonicalPublicTreeRef(input: {
 	if (!isPublicTreeDefaultRefAlias(input.ref)) {
 		return requestedTreeRef(input.ref)
 	}
-	return resolveListingDefaultTreeRef(input.env, input.listingId, input.request)
-}
+	return yield* resolveListingDefaultTreeRef(
+		input.env,
+		input.listingId,
+		input.request,
+	)
+})
 
 export type PackageFilesResource =
 	| { kind: 'listing-files'; listingId: string; relativePath: string }
@@ -239,19 +277,21 @@ export type PackageFilesResource =
 			relativePath: string
 	  }
 
-export async function resolveCommunityFilesRoute(input: {
+export const resolveCommunityFilesRoute = Effect.fn(
+	'community-package-route.resolveCommunityFilesRoute',
+)(function* (input: {
 	env: Env
 	resource: PackageFilesResource
 	pathname: string
 	queryRef?: string
 	request?: Request
-}): Promise<CommunityFilesRouteTarget | null> {
+}): Effect.fn.Return<CommunityFilesRouteTarget | null, unknown> {
 	const parsed = input.resource
 	const detailMatch = parsed?.kind === 'listing-files' ? parsed : null
 	if (detailMatch) {
 		const selectedPath = selectedPathFromParams(detailMatch.relativePath)
 		if (selectedPath == null) return { kind: 'invalid-path' }
-		const ref = await canonicalPublicTreeRef({
+		const ref = yield* canonicalPublicTreeRef({
 			env: input.env,
 			request: input.request,
 			listingId: detailMatch.listingId,
@@ -272,13 +312,17 @@ export async function resolveCommunityFilesRoute(input: {
 		if (isReservedPackageFilesKodyId(leftoverFilesMatch.kodyId)) {
 			return { kind: 'invalid-path' }
 		}
-		const target = await resolveCommunityPackageUrl({
-			db: input.env.APP_DB,
-			username: leftoverFilesMatch.username,
-			kodyId: leftoverFilesMatch.kodyId,
-		})
+		const target = yield* legacy(
+			'community-package-route.resolveCommunityPackageUrl',
+			() =>
+				resolveCommunityPackageUrl({
+					db: input.env.APP_DB,
+					username: leftoverFilesMatch.username,
+					kodyId: leftoverFilesMatch.kodyId,
+				}),
+		)
 		if (target) {
-			const ref = await canonicalPublicTreeRef({
+			const ref = yield* canonicalPublicTreeRef({
 				env: input.env,
 				request: input.request,
 				listingId: target.listingId,
@@ -296,7 +340,7 @@ export async function resolveCommunityFilesRoute(input: {
 			)
 		}
 		if (!input.request) return null
-		return resolveOwnerPackageFilesTarget({
+		return yield* resolveOwnerPackageFilesTarget({
 			env: input.env,
 			request: input.request,
 			username: leftoverFilesMatch.username,
@@ -313,13 +357,17 @@ export async function resolveCommunityFilesRoute(input: {
 	const selectedPath = selectedPathFromParams(treeMatch.relativePath)
 	if (selectedPath == null) return { kind: 'invalid-path' }
 
-	const target = await resolveCommunityPackageUrl({
-		db: input.env.APP_DB,
-		username: treeMatch.username,
-		kodyId: treeMatch.kodyId,
-	})
+	const target = yield* legacy(
+		'community-package-route.resolveCommunityPackageUrl',
+		() =>
+			resolveCommunityPackageUrl({
+				db: input.env.APP_DB,
+				username: treeMatch.username,
+				kodyId: treeMatch.kodyId,
+			}),
+	)
 	if (target) {
-		const ref = await canonicalPublicTreeRef({
+		const ref = yield* canonicalPublicTreeRef({
 			env: input.env,
 			request: input.request,
 			listingId: target.listingId,
@@ -345,7 +393,7 @@ export async function resolveCommunityFilesRoute(input: {
 	}
 
 	if (!input.request) return null
-	return resolveOwnerPackageFilesTarget({
+	return yield* resolveOwnerPackageFilesTarget({
 		env: input.env,
 		request: input.request,
 		username: treeMatch.username,
@@ -354,21 +402,27 @@ export async function resolveCommunityFilesRoute(input: {
 		ref: treeMatch.ref,
 		pathname: input.pathname,
 	})
-}
+})
 
-export async function resolveCanonicalFilesPath(input: {
+export const resolveCanonicalFilesPath = Effect.fn(
+	'community-package-route.resolveCanonicalFilesPath',
+)(function* (input: {
 	env: Env
 	listingId: string
 	ownerUsername: string
 	kodyId: string
 	selectedPath: string
 	ref?: string
-}): Promise<string | null> {
-	const target = await resolveCommunityPackageUrl({
-		db: input.env.APP_DB,
-		username: input.ownerUsername,
-		kodyId: input.kodyId,
-	})
+}): Effect.fn.Return<string | null, unknown> {
+	const target = yield* legacy(
+		'community-package-route.resolveCommunityPackageUrl',
+		() =>
+			resolveCommunityPackageUrl({
+				db: input.env.APP_DB,
+				username: input.ownerUsername,
+				kodyId: input.kodyId,
+			}),
+	)
 	if (target?.listingId !== input.listingId) return null
 	return getCommunityPackageFilesHref({
 		listingId: input.listingId,
@@ -377,4 +431,4 @@ export async function resolveCanonicalFilesPath(input: {
 		relativePath: input.selectedPath,
 		ref: input.ref,
 	})
-}
+})

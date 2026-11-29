@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { jsonResponse } from '#worker/json-response.ts'
 
 export const appleAppSiteAssociationPath =
@@ -57,11 +58,13 @@ export function buildAppleAppSiteAssociation() {
 }
 
 export function createAppleAppSiteAssociationHandler() {
-	return async () =>
-		jsonResponse(buildAppleAppSiteAssociation(), {
-			headers: {
-				'Content-Type': 'application/json',
-				'Cache-Control': 'public, max-age=3600',
-			},
+	return () =>
+		Effect.sync(() => {
+			return jsonResponse(buildAppleAppSiteAssociation(), {
+				headers: {
+					'Content-Type': 'application/json',
+					'Cache-Control': 'public, max-age=3600',
+				},
+			})
 		})
 }

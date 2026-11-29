@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -108,10 +109,12 @@ test('hourly stall scan fans accepted sends older than the threshold and skips f
 		},
 	])
 	const env = { APP_DB: db, APP_BASE_URL: 'https://kody.codes' }
-	const result = await checkEmailVerificationStallsAndNotify({
-		env,
-		now: new Date('2026-09-01T10:00:00.000Z'),
-	})
+	const result = await runEdge(
+		checkEmailVerificationStallsAndNotify({
+			env,
+			now: new Date('2026-09-01T10:00:00.000Z'),
+		}),
+	)
 
 	expect(result).toEqual({ scanned: 1, notified: 1, failed: 0 })
 	expect(dispatchStalled).toHaveBeenCalledOnce()
@@ -163,11 +166,13 @@ test('hourly stall scan advances a watermark so later accepted sends are not sta
 		['2026-09-01T11:00:00.000Z', 'newer'],
 	] as const) {
 		expect(
-			await checkEmailVerificationStallsAndNotify({
-				env,
-				now: new Date(now),
-				scanLimit: 1,
-			}),
+			await runEdge(
+				checkEmailVerificationStallsAndNotify({
+					env,
+					now: new Date(now),
+					scanLimit: 1,
+				}),
+			),
 		).toEqual({ scanned: 1, notified: 1, failed: 0 })
 		expect(dispatchStalled.mock.calls.at(-1)?.[0].event.user.username).toBe(
 			username,

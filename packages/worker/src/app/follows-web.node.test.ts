@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -105,13 +106,15 @@ test('loadPackageFollowState hides private targets the viewer can only run', asy
 	)
 	mocks.listOrgsForPerson.mockResolvedValue([])
 	expect(
-		await loadPackageFollowState({
-			env,
-			user,
-			username: 'ada',
-			kodyId: 'notes',
-			kind: 'package',
-		}),
+		await runEdge(
+			loadPackageFollowState({
+				env,
+				user,
+				username: 'ada',
+				kodyId: 'notes',
+				kind: 'package',
+			}),
+		),
 	).toBeNull()
 })
 
@@ -122,25 +125,29 @@ test('named follow operations follows with chosen events, explains push gating, 
 	)
 	const org = { id: 'org-team' }
 
-	const gated = await followOrgTarget({
-		env,
-		user,
-		org,
-		name: '@ada/notes',
-		kind: 'package',
-		events: ['pushed'],
-	})
+	const gated = await runEdge(
+		followOrgTarget({
+			env,
+			user,
+			org,
+			name: '@ada/notes',
+			kind: 'package',
+			events: ['pushed'],
+		}),
+	)
 	expect(gated).toMatchObject({ ok: false, code: 'invalid' })
 	expect(gated.ok ? '' : gated.error).toMatch(/run-only access does not/)
 
-	const followed = await followOrgTarget({
-		env,
-		user,
-		org,
-		name: '@ada/notes',
-		kind: 'package',
-		events: ['published'],
-	})
+	const followed = await runEdge(
+		followOrgTarget({
+			env,
+			user,
+			org,
+			name: '@ada/notes',
+			kind: 'package',
+			events: ['published'],
+		}),
+	)
 	expect(followed).toMatchObject({
 		ok: true,
 		name: '@ada/notes',
@@ -153,21 +160,25 @@ test('named follow operations follows with chosen events, explains push gating, 
 		targetId: 'pkg-notes',
 	})
 	expect(record).not.toBeNull()
-	const otherOrg = await unfollowOrgTarget({
-		env,
-		user,
-		org: { id: 'org-other' },
-		id: record!.id,
-	})
+	const otherOrg = await runEdge(
+		unfollowOrgTarget({
+			env,
+			user,
+			org: { id: 'org-other' },
+			id: record!.id,
+		}),
+	)
 	expect(otherOrg).toMatchObject({ ok: false, code: 'not_found' })
 
 	expect(
-		await unfollowOrgTarget({
-			env,
-			user,
-			org,
-			id: record!.id,
-		}),
+		await runEdge(
+			unfollowOrgTarget({
+				env,
+				user,
+				org,
+				id: record!.id,
+			}),
+		),
 	).toMatchObject({ ok: true, follow: null })
 	expect(
 		await getFollowByTarget(db, {
@@ -184,13 +195,15 @@ test('named follow operations reports the hourly new-follow limit', async () => 
 	for (let index = 0; index < followCreateMaxPerHour; index += 1) {
 		await consumeFollowCreateSlot(db, 'org-busy')
 	}
-	const payload = await followOrgTarget({
-		env,
-		user,
-		org: { id: 'org-busy' },
-		name: '@ada/notes',
-		kind: 'package',
-	})
+	const payload = await runEdge(
+		followOrgTarget({
+			env,
+			user,
+			org: { id: 'org-busy' },
+			name: '@ada/notes',
+			kind: 'package',
+		}),
+	)
 	expect(payload).toMatchObject({ ok: false, code: 'rate_limited' })
 	expect(followOperationStatus(payload)).toBe(429)
 })

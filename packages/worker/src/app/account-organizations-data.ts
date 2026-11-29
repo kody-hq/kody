@@ -1,3 +1,8 @@
+// effect-edge: request memoizer requires a Promise loader
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { grantPresets } from '@kody-internal/shared/grant-presets.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import type {
@@ -90,23 +95,32 @@ function addressedInviteLabel(invite: PendingInviteSummary) {
  * Every invite waiting on this person, newest first within each source:
  * invites addressed to their email or username, then links they opened.
  */
-export async function listPendingInvitesForViewer(
+export const listPendingInvitesForViewer = Effect.fn(
+	'account-organizations-data.listPendingInvitesForViewer',
+)(function* (
 	env: Env,
 	user: PendingInviteViewer,
-): Promise<Array<AccountPendingInvite>> {
-	const now = new Date().toISOString()
-	const [invites, inviteLinks] = await Promise.all([
-		listPendingInvitesForPerson(env.APP_DB, {
-			email: user.email,
-			emailVerified: user.emailVerified,
-			username: user.username,
-			now,
-		}),
-		listPendingInviteLinksForPerson(env.APP_DB, {
-			userId: user.mcpUser.userId,
-			now,
-		}),
-	])
+): Effect.fn.Return<Array<AccountPendingInvite>, unknown> {
+	const now = (yield* DateTime.nowAsDate).toISOString()
+	const [invites, inviteLinks] = yield* Effect.all(
+		[
+			legacy('account-organizations-data.listPendingInvitesForPerson', () =>
+				listPendingInvitesForPerson(env.APP_DB, {
+					email: user.email,
+					emailVerified: user.emailVerified,
+					username: user.username,
+					now,
+				}),
+			),
+			legacy('account-organizations-data.listPendingInviteLinksForPerson', () =>
+				listPendingInviteLinksForPerson(env.APP_DB, {
+					userId: user.mcpUser.userId,
+					now,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return [
 		...invites.map((invite): AccountPendingInvite => ({
 			source: 'invite',
@@ -127,33 +141,52 @@ export async function listPendingInvitesForViewer(
 			expiresAt: link.expiresAt,
 		})),
 	]
-}
+})
 
-export async function loadAccountOrganizationSnapshot(
+export const loadAccountOrganizationSnapshot = Effect.fn(
+	'account-organizations-data.loadAccountOrganizationSnapshot',
+)(function* (
 	env: Env,
 	user: PendingInviteViewer,
 	options?: { includeRestorable?: boolean },
-): Promise<AccountOrganizationSnapshot> {
+): Effect.fn.Return<AccountOrganizationSnapshot, unknown> {
 	const userId = user.mcpUser.userId
 	// The shell and a page's own session read both ask within one request;
 	// only the Organizations page adds the restorable list.
 	const [[organizations, pendingInvites], restorableOrganizations] =
-		await Promise.all([
-			memoizeReadPerRequest({
-				key: `account-organizations:${userId}`,
-				load: () =>
-					Promise.all([
-						listOrganizationsForPerson(env.APP_DB, userId),
-						listPendingInvitesForViewer(env, user),
-					]),
-			}),
-			options?.includeRestorable === true
-				? listRestorableOrganizationsForPerson({
-						db: env.APP_DB,
-						actorUserId: userId,
-					})
-				: Promise.resolve([]),
-		])
+		yield* Effect.all(
+			[
+				legacy('account-organizations-data.memoizeReadPerRequest', () =>
+					memoizeReadPerRequest({
+						key: `account-organizations:${userId}`,
+						load: () =>
+							runEdge(
+								Effect.all(
+									[
+										legacy(
+											'account-organizations-data.listOrganizationsForPerson',
+											() => listOrganizationsForPerson(env.APP_DB, userId),
+										),
+										listPendingInvitesForViewer(env, user),
+									],
+									{ concurrency: 'unbounded' },
+								),
+							),
+					}),
+				),
+				options?.includeRestorable === true
+					? legacy(
+							'account-organizations-data.listRestorableOrganizationsForPerson',
+							() =>
+								listRestorableOrganizationsForPerson({
+									db: env.APP_DB,
+									actorUserId: userId,
+								}),
+						)
+					: Effect.succeed([]),
+			],
+			{ concurrency: 'unbounded' },
+		)
 	return {
 		organizations: organizations.map((org) => ({
 			slug: org.slug,
@@ -177,4 +210,4 @@ export async function loadAccountOrganizationSnapshot(
 		inviteCount: pendingInvites.length,
 		pendingInvites,
 	}
-}
+})

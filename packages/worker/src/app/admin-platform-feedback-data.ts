@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { readPositiveInt } from '#worker/query-params.ts'
 import type {
 	AdminPlatformFeedbackDetail,
@@ -77,10 +79,12 @@ function formatDetail(
 	}
 }
 
-export async function loadAdminPlatformFeedbackData(
+export const loadAdminPlatformFeedbackData = Effect.fn(
+	'admin-platform-feedback-data.loadAdminPlatformFeedbackData',
+)(function* (
 	env: Env,
 	requestUrl: string,
-): Promise<AdminPlatformFeedbackLoaderData> {
+): Effect.fn.Return<AdminPlatformFeedbackLoaderData, unknown> {
 	const url = new URL(requestUrl, 'http://localhost')
 	const page = readPositiveInt(url.searchParams.get('page'), 1)
 	const pageSize = readPositiveInt(
@@ -93,15 +97,17 @@ export async function loadAdminPlatformFeedbackData(
 	const feedbackId = readAdminPlatformFeedbackId(
 		url.searchParams.get('feedbackId'),
 	)
-	return readAdminPlatformFeedbackData(env, {
+	return yield* readAdminPlatformFeedbackData(env, {
 		page,
 		pageSize,
 		status: statusFilter,
 		category: categoryFilter,
 		feedbackId,
 	})
-}
-export async function readAdminPlatformFeedbackData(
+})
+export const readAdminPlatformFeedbackData = Effect.fn(
+	'admin-platform-feedback-data.readAdminPlatformFeedbackData',
+)(function* (
 	env: Env,
 	input: {
 		page: number
@@ -110,7 +116,7 @@ export async function readAdminPlatformFeedbackData(
 		category: string | null
 		feedbackId: string | null
 	},
-): Promise<AdminPlatformFeedbackLoaderData> {
+): Effect.fn.Return<AdminPlatformFeedbackLoaderData, unknown> {
 	const page = Math.max(1, Math.floor(input.page))
 	const pageSize = Math.min(
 		maxPageSize,
@@ -119,31 +125,44 @@ export async function readAdminPlatformFeedbackData(
 	const statusFilter = readStatusFilter(input.status)
 	const categoryFilter = readCategoryFilter(input.category)
 	const feedbackId = readAdminPlatformFeedbackId(input.feedbackId)
-	const [initialList, selectedRecord] = await Promise.all([
-		listPlatformFeedbackForAdmin({
-			db: env.APP_DB,
-			page,
-			pageSize,
-			status: statusFilter ?? undefined,
-			category: categoryFilter ?? undefined,
-		}),
-		feedbackId
-			? getPlatformFeedbackForAdmin({
+	const [initialList, selectedRecord] = yield* Effect.all(
+		[
+			legacy('admin-platform-feedback-data.listPlatformFeedbackForAdmin', () =>
+				listPlatformFeedbackForAdmin({
 					db: env.APP_DB,
-					feedbackId,
-				})
-			: Promise.resolve(null),
-	])
+					page,
+					pageSize,
+					status: statusFilter ?? undefined,
+					category: categoryFilter ?? undefined,
+				}),
+			),
+			feedbackId
+				? legacy(
+						'admin-platform-feedback-data.getPlatformFeedbackForAdmin',
+						() =>
+							getPlatformFeedbackForAdmin({
+								db: env.APP_DB,
+								feedbackId,
+							}),
+					)
+				: Effect.succeed(null),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	let list = initialList
 	const lastPage = list.total === 0 ? 1 : Math.ceil(list.total / list.pageSize)
 	if (list.page > lastPage) {
-		list = await listPlatformFeedbackForAdmin({
-			db: env.APP_DB,
-			page: lastPage,
-			pageSize,
-			status: statusFilter ?? undefined,
-			category: categoryFilter ?? undefined,
-		})
+		list = yield* legacy(
+			'admin-platform-feedback-data.listPlatformFeedbackForAdmin',
+			() =>
+				listPlatformFeedbackForAdmin({
+					db: env.APP_DB,
+					page: lastPage,
+					pageSize,
+					status: statusFilter ?? undefined,
+					category: categoryFilter ?? undefined,
+				}),
+		)
 	}
 
 	return {
@@ -156,4 +175,4 @@ export async function readAdminPlatformFeedbackData(
 		statusFilter,
 		categoryFilter,
 	}
-}
+})

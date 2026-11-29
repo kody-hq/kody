@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Cause from 'effect/Cause'
 import {
 	AppStarterError,
 	type AppStarterInspection,
@@ -18,25 +21,39 @@ function previewUrlFor(inspection: AppStarterInspection) {
 	return `/community/${encodeURIComponent(inspection.listingId)}/raw/${path}`
 }
 
-export async function loadAdminStarterTemplatesData(
+export const loadAdminStarterTemplatesData = Effect.fn(
+	'admin-starter-templates-data.loadAdminStarterTemplatesData',
+)(function* (
 	env: Env,
 	input: { candidatePackage?: string | null } = {},
-): Promise<AdminStarterTemplatesLoaderData> {
-	const [entries, candidates] = await Promise.all([
-		listAdminAppStarters(env),
-		listAppStarterCandidates(env).catch((error: unknown) => {
-			// The picker shows no candidates; the starter list still loads.
-			console.error('app-starter-candidates-load-failed', error)
-			return []
-		}),
-	])
+): Effect.fn.Return<AdminStarterTemplatesLoaderData, unknown> {
+	const [entries, candidates] = yield* Effect.all(
+		[
+			legacy('admin-starter-templates-data.listAdminAppStarters', () =>
+				listAdminAppStarters(env),
+			),
+			legacy('admin-starter-templates-data.listAppStarterCandidates', () =>
+				listAppStarterCandidates(env),
+			).pipe(
+				Effect.catch((error: unknown) =>
+					Effect.sync(() => {
+						// The picker shows no candidates; the starter list still loads.
+						console.error('app-starter-candidates-load-failed', error)
+						return []
+					}),
+				),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	let candidate: AdminStarterTemplatesLoaderData['candidate'] = null
 	let candidateError: string | null = null
-	if (input.candidatePackage) {
-		try {
-			const inspection = await inspectAppStarterCandidate(
-				env,
-				input.candidatePackage,
+	const { candidatePackage } = input
+	if (candidatePackage) {
+		yield* Effect.gen(function* () {
+			const inspection = yield* legacy(
+				'admin-starter-templates-data.inspectAppStarterCandidate',
+				() => inspectAppStarterCandidate(env, candidatePackage),
 			)
 			candidate = {
 				packageName: inspection.packageName,
@@ -45,10 +62,17 @@ export async function loadAdminStarterTemplatesData(
 				previewUrl: previewUrlFor(inspection),
 				canAdd: inspection.problems.length === 0,
 			}
-		} catch (error) {
-			if (!(error instanceof AppStarterError)) throw error
-			candidateError = error.message
-		}
+		}).pipe(
+			Effect.catchCause((caughtCause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(caughtCause)
+
+					if (!(error instanceof AppStarterError))
+						return yield* Effect.fail(error)
+					candidateError = error.message
+				}),
+			),
+		)
 	}
 	return {
 		ok: true,
@@ -69,4 +93,4 @@ export async function loadAdminStarterTemplatesData(
 		candidate,
 		candidateError,
 	}
-}
+})

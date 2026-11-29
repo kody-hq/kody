@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { afterEach, beforeAll, expect, test, vi } from 'vitest'
@@ -61,20 +62,22 @@ async function startOnLimitedBrowser(
 	const body = new URLSearchParams()
 	if (input.redirectTo) body.set('redirectTo', input.redirectTo)
 	if (input.rememberMe) body.set('rememberMe', 'on')
-	return startAccountDeviceSignIn({
-		env,
-		request: new Request(`${appOrigin}${accountDeviceSignInPath}`, {
-			method: 'POST',
-			headers: {
-				Origin: appOrigin,
-				'Content-Type': 'application/x-www-form-urlencoded',
-				'User-Agent': kindleUserAgent,
-				'CF-Connecting-IP': input.ip ?? freshIp(),
-			},
-			body,
-			cf: { city: 'Lehi', region: 'Utah', country: 'US' },
+	return runEdge(
+		startAccountDeviceSignIn({
+			env,
+			request: new Request(`${appOrigin}${accountDeviceSignInPath}`, {
+				method: 'POST',
+				headers: {
+					Origin: appOrigin,
+					'Content-Type': 'application/x-www-form-urlencoded',
+					'User-Agent': kindleUserAgent,
+					'CF-Connecting-IP': input.ip ?? freshIp(),
+				},
+				body,
+				cf: { city: 'Lehi', region: 'Utah', country: 'US' },
+			}),
 		}),
-	})
+	)
 }
 
 async function started(input: Parameters<typeof startOnLimitedBrowser>[0]) {
@@ -93,11 +96,13 @@ function limitedRequest(cookie: string, ip = '198.51.100.40') {
 }
 
 async function pendingCode(cookie: string) {
-	const view = await loadAccountDeviceSignInView({
-		env,
-		request: limitedRequest(cookie),
-		error: null,
-	})
+	const view = await runEdge(
+		loadAccountDeviceSignInView({
+			env,
+			request: limitedRequest(cookie),
+			error: null,
+		}),
+	)
 	if (view.kind !== 'pending') throw new Error(`Expected pending, ${view.kind}`)
 	return view
 }
@@ -156,7 +161,12 @@ test('an approved full-account sign-in signs the browser in once and emails the 
 	)
 	expect(view.minutesLeft).toBe(5)
 	await expect(
-		handleAccountDeviceSignInDocument({ env, request: limitedRequest(cookie) }),
+		runEdge(
+			handleAccountDeviceSignInDocument({
+				env,
+				request: limitedRequest(cookie),
+			}),
+		),
 	).resolves.toEqual({ refreshSeconds: 5 })
 
 	const lookup = await lookupDeviceAuthorization({
@@ -184,17 +194,24 @@ test('an approved full-account sign-in signs the browser in once and emails the 
 		kind: 'confirm_required',
 	})
 	await expect(
-		handleAccountDeviceSignInDocument({ env, request: limitedRequest(cookie) }),
+		runEdge(
+			handleAccountDeviceSignInDocument({
+				env,
+				request: limitedRequest(cookie),
+			}),
+		),
 	).resolves.toEqual({ refreshSeconds: 5 })
 	await expect(decide(view.userCode, 'approve', true)).resolves.toEqual({
 		kind: 'approved',
 		account: true,
 	})
 
-	const finished = await handleAccountDeviceSignInDocument({
-		env,
-		request: limitedRequest(cookie),
-	})
+	const finished = await runEdge(
+		handleAccountDeviceSignInDocument({
+			env,
+			request: limitedRequest(cookie),
+		}),
+	)
 	if (!(finished instanceof Response)) throw new Error('Expected a redirect')
 	expect(finished.status).toBe(303)
 	expect(finished.headers.get('Location')).toBe('/account/billing')
@@ -206,19 +223,28 @@ test('an approved full-account sign-in signs the browser in once and emails the 
 	const sessionRequest = new Request(appOrigin, {
 		headers: { Cookie: session?.split(';')[0] ?? '' },
 	})
-	await expect(readParsedAuthSession(sessionRequest)).resolves.toMatchObject({
+	await expect(
+		runEdge(readParsedAuthSession(sessionRequest)),
+	).resolves.toMatchObject({
 		session: { email, rememberMe: false },
 	})
 
 	await expect(
-		handleAccountDeviceSignInDocument({ env, request: limitedRequest(cookie) }),
+		runEdge(
+			handleAccountDeviceSignInDocument({
+				env,
+				request: limitedRequest(cookie),
+			}),
+		),
 	).resolves.toEqual({ refreshSeconds: null })
 	await expect(
-		loadAccountDeviceSignInView({
-			env,
-			request: limitedRequest(cookie),
-			error: null,
-		}),
+		runEdge(
+			loadAccountDeviceSignInView({
+				env,
+				request: limitedRequest(cookie),
+				error: null,
+			}),
+		),
 	).resolves.toMatchObject({ kind: 'none' })
 
 	await vi.waitFor(() => {
@@ -242,10 +268,12 @@ test('remember-me on the asking browser carries into the session', async () => {
 	const cookie = await started({ rememberMe: true })
 	const { userCode } = await pendingCode(cookie)
 	await decide(userCode, 'approve', true)
-	const finished = await handleAccountDeviceSignInDocument({
-		env,
-		request: limitedRequest(cookie),
-	})
+	const finished = await runEdge(
+		handleAccountDeviceSignInDocument({
+			env,
+			request: limitedRequest(cookie),
+		}),
+	)
 	if (!(finished instanceof Response)) throw new Error('Expected a redirect')
 	expect(finished.headers.get('Location')).toBe('/account')
 	const session = finished.headers
@@ -253,10 +281,12 @@ test('remember-me on the asking browser carries into the session', async () => {
 		.find((c) => !c.includes('kody_account_device'))
 	expect(session).toMatch(/Max-Age=\d+/)
 	await expect(
-		readParsedAuthSession(
-			new Request(appOrigin, {
-				headers: { Cookie: session?.split(';')[0] ?? '' },
-			}),
+		runEdge(
+			readParsedAuthSession(
+				new Request(appOrigin, {
+					headers: { Cookie: session?.split(';')[0] ?? '' },
+				}),
+			),
 		),
 	).resolves.toMatchObject({ session: { rememberMe: true } })
 })
@@ -270,18 +300,20 @@ test('the code screen saves Keep this browser signed in on the request', async (
 	const save = (rememberMe: boolean, origin = appOrigin) => {
 		const body = new URLSearchParams({ intent: 'remember' })
 		if (rememberMe) body.set('rememberMe', 'on')
-		return startAccountDeviceSignIn({
-			env,
-			request: new Request(`${appOrigin}${accountDeviceSignInPath}`, {
-				method: 'POST',
-				headers: {
-					Cookie: cookie,
-					Origin: origin,
-					'Content-Type': 'application/x-www-form-urlencoded',
-				},
-				body,
+		return runEdge(
+			startAccountDeviceSignIn({
+				env,
+				request: new Request(`${appOrigin}${accountDeviceSignInPath}`, {
+					method: 'POST',
+					headers: {
+						Cookie: cookie,
+						Origin: origin,
+						'Content-Type': 'application/x-www-form-urlencoded',
+					},
+					body,
+				}),
 			}),
-		})
+		)
 	}
 	const crossOrigin = await save(true, 'https://evil.example')
 	expect(crossOrigin.status).toBe(403)
@@ -299,19 +331,23 @@ test('the code screen saves Keep this browser signed in on the request', async (
 	await save(true)
 
 	await decide(userCode, 'approve', true)
-	const finished = await handleAccountDeviceSignInDocument({
-		env,
-		request: limitedRequest(cookie),
-	})
+	const finished = await runEdge(
+		handleAccountDeviceSignInDocument({
+			env,
+			request: limitedRequest(cookie),
+		}),
+	)
 	if (!(finished instanceof Response)) throw new Error('Expected a redirect')
 	const session = finished.headers
 		.getSetCookie()
 		.find((c) => !c.includes('kody_account_device'))
 	await expect(
-		readParsedAuthSession(
-			new Request(appOrigin, {
-				headers: { Cookie: session?.split(';')[0] ?? '' },
-			}),
+		runEdge(
+			readParsedAuthSession(
+				new Request(appOrigin, {
+					headers: { Cookie: session?.split(';')[0] ?? '' },
+				}),
+			),
 		),
 	).resolves.toMatchObject({ session: { rememberMe: true } })
 })
@@ -324,14 +360,21 @@ test('a denied full-account sign-in leaves the browser signed out', async () => 
 		account: true,
 	})
 	await expect(
-		handleAccountDeviceSignInDocument({ env, request: limitedRequest(cookie) }),
+		runEdge(
+			handleAccountDeviceSignInDocument({
+				env,
+				request: limitedRequest(cookie),
+			}),
+		),
 	).resolves.toEqual({ refreshSeconds: null })
 	await expect(
-		loadAccountDeviceSignInView({
-			env,
-			request: limitedRequest(cookie),
-			error: null,
-		}),
+		runEdge(
+			loadAccountDeviceSignInView({
+				env,
+				request: limitedRequest(cookie),
+				error: null,
+			}),
+		),
 	).resolves.toEqual({ kind: 'denied', startAgainUrl: '/login' })
 })
 
@@ -347,11 +390,13 @@ test('an expired code cannot be approved', async () => {
 		kind: 'not_found',
 	})
 	await expect(
-		loadAccountDeviceSignInView({
-			env,
-			request: limitedRequest(cookie),
-			error: null,
-		}),
+		runEdge(
+			loadAccountDeviceSignInView({
+				env,
+				request: limitedRequest(cookie),
+				error: null,
+			}),
+		),
 	).resolves.toEqual({
 		kind: 'expired',
 		startAgainUrl: '/login?redirectTo=%2Faccount',
@@ -369,17 +414,19 @@ test('starting is limited per network and refused cross-origin', async () => {
 	)
 	expect(limited.headers.get('Set-Cookie')).toBeNull()
 
-	const crossOrigin = await startAccountDeviceSignIn({
-		env,
-		request: new Request(`${appOrigin}${accountDeviceSignInPath}`, {
-			method: 'POST',
-			headers: {
-				Origin: 'https://evil.example',
-				'Content-Type': 'application/x-www-form-urlencoded',
-			},
-			body: new URLSearchParams(),
+	const crossOrigin = await runEdge(
+		startAccountDeviceSignIn({
+			env,
+			request: new Request(`${appOrigin}${accountDeviceSignInPath}`, {
+				method: 'POST',
+				headers: {
+					Origin: 'https://evil.example',
+					'Content-Type': 'application/x-www-form-urlencoded',
+				},
+				body: new URLSearchParams(),
+			}),
 		}),
-	})
+	)
 	expect(crossOrigin.status).toBe(403)
 })
 
@@ -394,10 +441,12 @@ test('checking too often slows the asking browser down', async () => {
 		)
 	}
 	await expect(
-		handleAccountDeviceSignInDocument({
-			env,
-			request: limitedRequest(cookie, ip),
-		}),
+		runEdge(
+			handleAccountDeviceSignInDocument({
+				env,
+				request: limitedRequest(cookie, ip),
+			}),
+		),
 	).resolves.toEqual({ refreshSeconds: 30 })
 })
 

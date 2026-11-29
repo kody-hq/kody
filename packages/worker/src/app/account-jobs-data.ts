@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -19,7 +22,7 @@ import { highlightJsonValue } from '#app/highlight-code.ts'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 export type AccountJobListItem = {
@@ -107,11 +110,21 @@ export function readAccountJobsSelectedJobId(
 	if (url.pathname.startsWith(detailPrefix)) {
 		const segment = url.pathname.slice(detailPrefix.length)
 		if (segment && !segment.includes('/')) {
-			try {
-				const jobId = decodeURIComponent(segment)
-				if (jobId) return jobId
-			} catch {
-				if (segment) return segment
+			{
+				const attempt = Result.try({
+					try: () => {
+						const jobId = decodeURIComponent(segment)
+						if (jobId) return { kind: 'return', value: jobId } as const
+
+						return { kind: 'continue' } as const
+					},
+					catch: (error) => error,
+				})
+				if (Result.isFailure(attempt)) {
+					if (segment) return segment
+				} else {
+					if (attempt.success.kind === 'return') return attempt.success.value
+				}
 			}
 		}
 	}
@@ -150,17 +163,21 @@ function toListItem(
 	}
 }
 
-async function loadRecentRunsForJob(input: {
+const loadRecentRunsForJob = Effect.fn(
+	'account-jobs-data.loadRecentRunsForJob',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	jobId: string
-}): Promise<Array<AccountJobRecentRun>> {
-	const page = await listRunRecords({
-		env: input.env,
-		userId: input.userId,
-		filter: { jobId: input.jobId },
-		limit: recentRunsLimit,
-	})
+}): Effect.fn.Return<Array<AccountJobRecentRun>, unknown> {
+	const page = yield* legacy('account-jobs-data.listRunRecords', () =>
+		listRunRecords({
+			env: input.env,
+			userId: input.userId,
+			filter: { jobId: input.jobId },
+			limit: recentRunsLimit,
+		}),
+	)
 	return page.runs.map((run) => ({
 		id: run.id,
 		startedAt: run.startedAt,
@@ -170,17 +187,17 @@ async function loadRecentRunsForJob(input: {
 		error: run.errorMessage,
 		trigger: jobRunTriggerFromRecord(run),
 	}))
-}
+})
 
-async function toDetail(input: {
+const toDetail = Effect.fn('account-jobs-data.toDetail')(function* (input: {
 	env: Env
 	userId: OwnerId
 	job: JobView
 	packagesById: ReadonlyMap<string, { name: string; kodyId: string }>
 	serverTiming?: Array<ServerTimingEntry>
-}): Promise<AccountJobDetail> {
+}): Effect.fn.Return<AccountJobDetail, unknown> {
 	const inspection = buildJobInspectionOutput(input.job)
-	const recentRuns = await loadRecentRunsForJob({
+	const recentRuns = yield* loadRecentRunsForJob({
 		env: input.env,
 		userId: input.userId,
 		jobId: input.job.id,
@@ -188,7 +205,7 @@ async function toDetail(input: {
 	return {
 		...toListItem(input.job, input.packagesById, inspection),
 		params: input.job.params ?? null,
-		paramsHighlighted: await highlightJsonValue(
+		paramsHighlighted: yield* highlightJsonValue(
 			input.env,
 			input.job.params ?? {},
 			{ serverTiming: input.serverTiming },
@@ -203,7 +220,7 @@ async function toDetail(input: {
 		createdAt: input.job.createdAt,
 		updatedAt: input.job.updatedAt,
 	}
-}
+})
 
 function toAlarm(state: JobManagerDebugState): AccountJobsAlarm {
 	const debug = buildJobManagerDebugOutput(state, { kind: 'all' })
@@ -218,12 +235,14 @@ function toAlarm(state: JobManagerDebugState): AccountJobsAlarm {
 	}
 }
 
-export async function loadAccountJobsData(input: {
+export const loadAccountJobsData = Effect.fn(
+	'account-jobs-data.loadAccountJobsData',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedUser
 	selectedJobId: string | null
 	serverTiming?: Array<ServerTimingEntry>
-}): Promise<AccountJobsLoaderData> {
+}): Effect.fn.Return<AccountJobsLoaderData, unknown> {
 	const userId = ownerIdFromCaller({
 		request: input.user.request,
 		user: input.user.mcpUser,
@@ -231,13 +250,20 @@ export async function loadAccountJobsData(input: {
 	const personalId = personalOrgIdForPerson(input.user.mcpUser)
 	const teamOrg = userId !== personalId
 	const selectedJobId = input.selectedJobId
-	const [inspection, savedPackages] = await Promise.all([
-		inspectJobsForUser({
-			env: input.env,
-			userId,
-		}),
-		listSavedPackagesByUserId(input.env.APP_DB, { userId }),
-	])
+	const [inspection, savedPackages] = yield* Effect.all(
+		[
+			legacy('account-jobs-data.inspectJobsForUser', () =>
+				inspectJobsForUser({
+					env: input.env,
+					userId,
+				}),
+			),
+			legacy('account-jobs-data.listSavedPackagesByUserId', () =>
+				listSavedPackagesByUserId(input.env.APP_DB, { userId }),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const packagesById = new Map(
 		savedPackages.map((savedPackage) => [
 			savedPackage.id,
@@ -254,7 +280,7 @@ export async function loadAccountJobsData(input: {
 		teamOrg,
 		jobs: inspection.jobs.map((job) => toListItem(job, packagesById)),
 		selectedJob: selectedRecord
-			? await toDetail({
+			? yield* toDetail({
 					env: input.env,
 					userId,
 					job: selectedRecord,
@@ -265,4 +291,4 @@ export async function loadAccountJobsData(input: {
 		selectedJobId,
 		alarm: toAlarm(inspection.alarm),
 	}
-}
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
@@ -175,7 +176,7 @@ test('verifyEmailToken treats a fenced account as an invalid token and does not 
 		deletingAt: '2026-09-02 12:00:00',
 	})
 
-	await expect(verifyEmailToken({ db, token })).resolves.toEqual({
+	await expect(runEdge(verifyEmailToken({ db, token }))).resolves.toEqual({
 		ok: false,
 		reason: 'invalid_token',
 	})
@@ -231,7 +232,7 @@ test('verifyEmailToken does not mark verified when a purge claim lands between t
 	const db = withDeletingAtAfterWritableCheck(rawDb, '2026-09-02 12:00:00')
 	const token = await seedPendingVerification(db, { username: 'race-verify' })
 
-	await expect(verifyEmailToken({ db, token })).resolves.toEqual({
+	await expect(runEdge(verifyEmailToken({ db, token }))).resolves.toEqual({
 		ok: false,
 		reason: 'invalid_token',
 	})

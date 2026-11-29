@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
 
@@ -35,14 +37,14 @@ export function redirectToLogin(
 	return Response.redirect(loginUrl, 302)
 }
 
-export async function redirectToLoginWhenUnauthenticated(
-	request: Request,
-	env: Env,
-	options: RedirectToLoginOptions = {},
-) {
-	const resolved = await loadResolvedRequestAuth(request, env)
+export const redirectToLoginWhenUnauthenticated = Effect.fn(
+	'auth-redirect.redirectToLoginWhenUnauthenticated',
+)(function* (request: Request, env: Env, options: RedirectToLoginOptions = {}) {
+	const resolved = yield* legacy('auth-redirect.loadResolvedRequestAuth', () =>
+		loadResolvedRequestAuth(request, env),
+	)
 	return redirectToLogin(request, {
 		...options,
 		setCookie: resolved.setCookie,
 	})
-}
+})

@@ -1,3 +1,10 @@
+import * as Result from 'effect/Result'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import * as DateTime from 'effect/DateTime'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Cause from 'effect/Cause'
+import * as Exit from 'effect/Exit'
 import { deleteMcpEventSubscriptionsForOauthClient } from '#mcp/events/subscriptions-repo.ts'
 
 export const maxUserMcpOauthClients = 10
@@ -79,10 +86,16 @@ export function parseRedirectUriText(value: string | null | undefined) {
 
 function parseRedirectUri(value: string) {
 	let url: URL
-	try {
-		url = new URL(value)
-	} catch {
-		return { ok: false as const, error: `Invalid redirect URI: ${value}` }
+	{
+		const attempt = Result.try({
+			try: () => new URL(value),
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt)) {
+			return { ok: false as const, error: `Invalid redirect URI: ${value}` }
+		} else {
+			url = attempt.success
+		}
 	}
 	if (url.protocol !== 'https:' && url.protocol !== 'http:') {
 		return {
@@ -120,78 +133,104 @@ export function getOAuthClientHelpers(env: Env) {
 	return helpers
 }
 
-export async function listUserMcpOauthClients(
+export const listUserMcpOauthClients = Effect.fn(
+	'account-mcp-oauth-clients.listUserMcpOauthClients',
+)(function* (
 	db: D1Database,
 	userId: number,
-): Promise<Array<UserMcpOauthClientListItem>> {
-	const result = await db
-		.prepare(
-			`SELECT id, client_id, label, redirect_uris_json, created_at, revoked_at
+): Effect.fn.Return<Array<UserMcpOauthClientListItem>, unknown> {
+	const result = yield* d1('account-mcp-oauth-clients.all', () =>
+		db
+			.prepare(
+				`SELECT id, client_id, label, redirect_uris_json, created_at, revoked_at
 			FROM user_mcp_oauth_clients
 			WHERE user_id = ?
 			ORDER BY CASE WHEN revoked_at IS NULL THEN 0 ELSE 1 END, created_at DESC`,
-		)
-		.bind(userId)
-		.all<UserMcpOauthClientRow>()
+			)
+			.bind(userId)
+			.all<UserMcpOauthClientRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map(toListItem)
-}
+})
 
-export async function listActiveUserMcpOauthClientIds(
+export const listActiveUserMcpOauthClientIds = Effect.fn(
+	'account-mcp-oauth-clients.listActiveUserMcpOauthClientIds',
+)(function* (
 	db: D1Database,
 	userId: number,
-): Promise<Array<string>> {
-	const result = await db
-		.prepare(
-			`SELECT client_id FROM user_mcp_oauth_clients WHERE user_id = ? AND revoked_at IS NULL`,
-		)
-		.bind(userId)
-		.all<{ client_id: string }>()
+): Effect.fn.Return<Array<string>, unknown> {
+	const result = yield* d1('account-mcp-oauth-clients.all', () =>
+		db
+			.prepare(
+				`SELECT client_id FROM user_mcp_oauth_clients WHERE user_id = ? AND revoked_at IS NULL`,
+			)
+			.bind(userId)
+			.all<{ client_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map((row) => row.client_id)
-}
+})
 
-export async function listOwnedUserMcpOauthClientIds(
+export const listOwnedUserMcpOauthClientIds = Effect.fn(
+	'account-mcp-oauth-clients.listOwnedUserMcpOauthClientIds',
+)(function* (
 	db: D1Database,
 	userId: number,
-): Promise<Array<string>> {
-	const result = await db
-		.prepare(`SELECT client_id FROM user_mcp_oauth_clients WHERE user_id = ?`)
-		.bind(userId)
-		.all<{ client_id: string }>()
+): Effect.fn.Return<Array<string>, unknown> {
+	const result = yield* d1('account-mcp-oauth-clients.all', () =>
+		db
+			.prepare(`SELECT client_id FROM user_mcp_oauth_clients WHERE user_id = ?`)
+			.bind(userId)
+			.all<{ client_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map((row) => row.client_id)
-}
+})
 
-export async function userOwnsMcpOauthClient(
+export const userOwnsMcpOauthClient = Effect.fn(
+	'account-mcp-oauth-clients.userOwnsMcpOauthClient',
+)(function* (
 	db: D1Database,
 	userId: number,
 	clientId: string,
-): Promise<boolean> {
-	const row = await db
-		.prepare(
-			`SELECT client_id
+): Effect.fn.Return<boolean, unknown> {
+	const row = yield* d1('account-mcp-oauth-clients.first', () =>
+		db
+			.prepare(
+				`SELECT client_id
 			FROM user_mcp_oauth_clients
 			WHERE user_id = ? AND client_id = ? AND revoked_at IS NULL`,
-		)
-		.bind(userId, clientId)
-		.first<{ client_id: string }>()
+			)
+			.bind(userId, clientId)
+			.first<{ client_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row?.client_id === clientId
-}
+})
 
-export async function markUserMcpOauthClientRevokedByClientId(
+export const markUserMcpOauthClientRevokedByClientId = Effect.fn(
+	'account-mcp-oauth-clients.markUserMcpOauthClientRevokedByClientId',
+)(function* (
 	db: D1Database,
 	userId: number,
 	clientId: string,
-): Promise<void> {
-	await db
-		.prepare(
-			`UPDATE user_mcp_oauth_clients
+): Effect.fn.Return<void, unknown> {
+	yield* d1('account-mcp-oauth-clients.run', () =>
+		db
+			.prepare(
+				`UPDATE user_mcp_oauth_clients
 			SET revoked_at = ?
 			WHERE user_id = ? AND client_id = ? AND revoked_at IS NULL`,
-		)
-		.bind(new Date().toISOString(), userId, clientId)
-		.run()
-}
+			)
+			.bind(
+				DateTime.toDate(DateTime.nowUnsafe()).toISOString(),
+				userId,
+				clientId,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-async function discardCreatedProviderClient(input: {
+const discardCreatedProviderClient = Effect.fn(
+	'account-mcp-oauth-clients.discardCreatedProviderClient',
+)(function* (input: {
 	db: D1Database
 	helpers: McpOauthClientHelpers
 	userId: number
@@ -199,50 +238,63 @@ async function discardCreatedProviderClient(input: {
 	label: string
 	redirectUris: Array<string>
 }) {
-	try {
-		await input.helpers.deleteClient(input.clientId)
-	} catch {
-		const now = new Date().toISOString()
-		await input.db
-			.prepare(
-				`INSERT INTO user_mcp_oauth_clients (
+	yield* Effect.gen(function* () {
+		yield* legacy('account-mcp-oauth-clients.deleteClient', () =>
+			input.helpers.deleteClient(input.clientId),
+		)
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.gen(function* () {
+				const now = (yield* DateTime.nowAsDate).toISOString()
+				yield* d1('account-mcp-oauth-clients.run', () =>
+					input.db
+						.prepare(
+							`INSERT INTO user_mcp_oauth_clients (
 					id, user_id, client_id, label, redirect_uris_json, created_at, revoked_at
 				) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			)
-			.bind(
-				crypto.randomUUID(),
-				input.userId,
-				input.clientId,
-				input.label,
-				JSON.stringify(input.redirectUris),
-				now,
-				now,
-			)
-			.run()
-	}
-}
+						)
+						.bind(
+							crypto.randomUUID(),
+							input.userId,
+							input.clientId,
+							input.label,
+							JSON.stringify(input.redirectUris),
+							now,
+							now,
+						)
+						.run(),
+				).pipe(Effect.mapError(outboundCause))
+			}),
+		),
+	)
+})
 
-export async function mintUserMcpOauthClient(input: {
+export const mintUserMcpOauthClient = Effect.fn(
+	'account-mcp-oauth-clients.mintUserMcpOauthClient',
+)(function* (input: {
 	db: D1Database
 	helpers: McpOauthClientHelpers
 	userId: number
 	label: string
 	redirectUris: Array<string>
-}): Promise<
+}): Effect.fn.Return<
 	| {
 			ok: true
 			client: UserMcpOauthClientListItem & { clientSecret: string }
 	  }
-	| { ok: false; error: string; status: number }
+	| { ok: false; error: string; status: number },
+	unknown
 > {
-	const existing = await input.db
-		.prepare(
-			`SELECT COUNT(*) AS count
+	const existing = yield* d1('account-mcp-oauth-clients.first', () =>
+		input.db
+			.prepare(
+				`SELECT COUNT(*) AS count
 			FROM user_mcp_oauth_clients
 			WHERE user_id = ? AND revoked_at IS NULL`,
-		)
-		.bind(input.userId)
-		.first<{ count: number }>()
+			)
+			.bind(input.userId)
+			.first<{ count: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if ((existing?.count ?? 0) >= maxUserMcpOauthClients) {
 		return {
 			ok: false,
@@ -251,15 +303,17 @@ export async function mintUserMcpOauthClient(input: {
 		}
 	}
 
-	const created = await input.helpers.createClient({
-		clientName: input.label,
-		redirectUris: input.redirectUris,
-		tokenEndpointAuthMethod: 'client_secret_basic',
-		grantTypes: ['authorization_code', 'refresh_token'],
-		responseTypes: ['code'],
-	})
+	const created = yield* legacy('account-mcp-oauth-clients.createClient', () =>
+		input.helpers.createClient({
+			clientName: input.label,
+			redirectUris: input.redirectUris,
+			tokenEndpointAuthMethod: 'client_secret_basic',
+			grantTypes: ['authorization_code', 'refresh_token'],
+			responseTypes: ['code'],
+		}),
+	)
 	if (!created.clientSecret) {
-		await discardCreatedProviderClient({
+		yield* discardCreatedProviderClient({
 			db: input.db,
 			helpers: input.helpers,
 			userId: input.userId,
@@ -275,11 +329,12 @@ export async function mintUserMcpOauthClient(input: {
 	}
 
 	const id = crypto.randomUUID()
-	const createdAt = new Date().toISOString()
-	try {
-		const inserted = await input.db
-			.prepare(
-				`INSERT INTO user_mcp_oauth_clients (
+	const createdAt = (yield* DateTime.nowAsDate).toISOString()
+	const attempt3 = yield* Effect.gen(function* () {
+		const inserted = yield* d1('account-mcp-oauth-clients.run', () =>
+			input.db
+				.prepare(
+					`INSERT INTO user_mcp_oauth_clients (
 					id, user_id, client_id, label, redirect_uris_json, created_at
 				)
 				SELECT ?, ?, ?, ?, ?, ?
@@ -288,20 +343,21 @@ export async function mintUserMcpOauthClient(input: {
 					FROM user_mcp_oauth_clients
 					WHERE user_id = ? AND revoked_at IS NULL
 				) < ?`,
-			)
-			.bind(
-				id,
-				input.userId,
-				created.clientId,
-				input.label,
-				JSON.stringify(input.redirectUris),
-				createdAt,
-				input.userId,
-				maxUserMcpOauthClients,
-			)
-			.run()
+				)
+				.bind(
+					id,
+					input.userId,
+					created.clientId,
+					input.label,
+					JSON.stringify(input.redirectUris),
+					createdAt,
+					input.userId,
+					maxUserMcpOauthClients,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
 		if ((inserted.meta.changes ?? 0) === 0) {
-			await discardCreatedProviderClient({
+			yield* discardCreatedProviderClient({
 				db: input.db,
 				helpers: input.helpers,
 				userId: input.userId,
@@ -310,22 +366,34 @@ export async function mintUserMcpOauthClient(input: {
 				redirectUris: input.redirectUris,
 			})
 			return {
-				ok: false,
-				error: `You can have at most ${maxUserMcpOauthClients} active MCP OAuth clients.`,
-				status: 400,
-			}
+				kind: 'return',
+				value: {
+					ok: false,
+					error: `You can have at most ${maxUserMcpOauthClients} active MCP OAuth clients.`,
+					status: 400,
+				},
+			} as const
 		}
-	} catch (error) {
-		await discardCreatedProviderClient({
-			db: input.db,
-			helpers: input.helpers,
-			userId: input.userId,
-			clientId: created.clientId,
-			label: input.label,
-			redirectUris: input.redirectUris,
-		})
-		throw error
-	}
+
+		return { kind: 'continue' } as const
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
+
+				yield* discardCreatedProviderClient({
+					db: input.db,
+					helpers: input.helpers,
+					userId: input.userId,
+					clientId: created.clientId,
+					label: input.label,
+					redirectUris: input.redirectUris,
+				})
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+	if (attempt3.kind === 'return') return attempt3.value
 
 	return {
 		ok: true,
@@ -339,80 +407,122 @@ export async function mintUserMcpOauthClient(input: {
 			revokedAt: null,
 		},
 	}
-}
+})
 
-export async function revokeUserMcpOauthClient(input: {
+export const revokeUserMcpOauthClient = Effect.fn(
+	'account-mcp-oauth-clients.revokeUserMcpOauthClient',
+)(function* (input: {
 	db: D1Database
 	helpers: McpOauthClientHelpers
 	userId: number
 	id: string
-}): Promise<{ ok: true } | { ok: false; error: string; status: number }> {
-	const row = await input.db
-		.prepare(
-			`SELECT id, client_id, revoked_at
+}): Effect.fn.Return<
+	{ ok: true } | { ok: false; error: string; status: number },
+	unknown
+> {
+	const row = yield* d1('account-mcp-oauth-clients.first', () =>
+		input.db
+			.prepare(
+				`SELECT id, client_id, revoked_at
 			FROM user_mcp_oauth_clients
 			WHERE id = ? AND user_id = ?`,
-		)
-		.bind(input.id, input.userId)
-		.first<{ id: string; client_id: string; revoked_at: string | null }>()
+			)
+			.bind(input.id, input.userId)
+			.first<{ id: string; client_id: string; revoked_at: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) {
 		return { ok: false, error: 'OAuth client not found.', status: 404 }
 	}
 	if (row.revoked_at) {
 		// Retry cleanup: a prior revoke may have marked the client revoked
 		// before subscription rows were deleted.
-		await deleteMcpEventSubscriptionsForOauthClient({
-			db: input.db,
-			oauthClientId: row.client_id,
-		})
+		yield* legacy(
+			'account-mcp-oauth-clients.deleteMcpEventSubscriptionsForOauthClient',
+			() =>
+				deleteMcpEventSubscriptionsForOauthClient({
+					db: input.db,
+					oauthClientId: row.client_id,
+				}),
+		)
 		return { ok: false, error: 'OAuth client is already revoked.', status: 400 }
 	}
 
-	await input.helpers.deleteClient(row.client_id)
-	await input.db
-		.prepare(
-			`UPDATE user_mcp_oauth_clients
+	yield* legacy('account-mcp-oauth-clients.deleteClient', () =>
+		input.helpers.deleteClient(row.client_id),
+	)
+	yield* d1('account-mcp-oauth-clients.run', () =>
+		input.db
+			.prepare(
+				`UPDATE user_mcp_oauth_clients
 			SET revoked_at = ?
 			WHERE id = ? AND user_id = ? AND revoked_at IS NULL`,
-		)
-		.bind(new Date().toISOString(), input.id, input.userId)
-		.run()
-	await deleteMcpEventSubscriptionsForOauthClient({
-		db: input.db,
-		oauthClientId: row.client_id,
-	})
+			)
+			.bind(
+				DateTime.toDate(DateTime.nowUnsafe()).toISOString(),
+				input.id,
+				input.userId,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* legacy(
+		'account-mcp-oauth-clients.deleteMcpEventSubscriptionsForOauthClient',
+		() =>
+			deleteMcpEventSubscriptionsForOauthClient({
+				db: input.db,
+				oauthClientId: row.client_id,
+			}),
+	)
 	return { ok: true }
-}
+})
 
-export async function deleteOwnedMcpOauthClients(input: {
+export const deleteOwnedMcpOauthClients = Effect.fn(
+	'account-mcp-oauth-clients.deleteOwnedMcpOauthClients',
+)(function* (input: {
 	db: D1Database
 	helpers: Pick<McpOauthClientHelpers, 'deleteClient'>
 	userId: number
 	warnings: Array<string>
-}): Promise<number> {
+}): Effect.fn.Return<number, unknown> {
 	let clientIds: Array<string>
-	try {
-		clientIds = await listOwnedUserMcpOauthClientIds(input.db, input.userId)
-	} catch (error) {
-		input.warnings.push(
-			`MCP OAuth client listing failed: ${error instanceof Error ? error.message : String(error)}`,
+	{
+		const attempt4 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* listOwnedUserMcpOauthClientIds(input.db, input.userId)
+			}),
 		)
-		return 0
+		if (Exit.isFailure(attempt4)) {
+			const error = Cause.squash(attempt4.cause)
+
+			input.warnings.push(
+				`MCP OAuth client listing failed: ${error instanceof Error ? error.message : String(error)}`,
+			)
+			return 0
+		} else {
+			clientIds = attempt4.value
+		}
 	}
 
 	let deleted = 0
 	for (const clientId of clientIds) {
-		try {
-			await input.helpers.deleteClient(clientId)
-			deleted += 1
-		} catch (error) {
-			input.warnings.push(
-				`MCP OAuth client delete failed for ${clientId}: ${error instanceof Error ? error.message : String(error)}`,
+		yield* Effect.gen(function* () {
+			yield* legacy('account-mcp-oauth-clients.deleteClient', () =>
+				input.helpers.deleteClient(clientId),
 			)
-		}
+			deleted += 1
+		}).pipe(
+			Effect.catchCause((caughtCause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(caughtCause)
+
+					input.warnings.push(
+						`MCP OAuth client delete failed for ${clientId}: ${error instanceof Error ? error.message : String(error)}`,
+					)
+				}),
+			),
+		)
 	}
 	return deleted
-}
+})
 
 function toListItem(row: UserMcpOauthClientRow): UserMcpOauthClientListItem {
 	return {
@@ -426,11 +536,11 @@ function toListItem(row: UserMcpOauthClientRow): UserMcpOauthClientListItem {
 }
 
 function parseStoredRedirectUris(value: string) {
-	try {
-		const parsed: unknown = JSON.parse(value)
-		if (!Array.isArray(parsed)) return []
-		return parsed.filter((entry) => typeof entry === 'string')
-	} catch {
-		return []
-	}
+	const decoded = Result.try({
+		try: (): unknown => JSON.parse(value),
+		catch: (error) => error,
+	})
+	return Result.isSuccess(decoded) && Array.isArray(decoded.success)
+		? decoded.success.filter((entry) => typeof entry === 'string')
+		: []
 }

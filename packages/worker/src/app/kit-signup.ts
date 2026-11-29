@@ -1,3 +1,11 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Cause from 'effect/Cause'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Kit (kit.com) signup tagging helpers.
  *
@@ -61,15 +69,15 @@ function kitHeaders(apiKey: string): HeadersInit {
 	}
 }
 
-async function readKitJson(
+const readKitJson = Effect.fn('kit-signup.readKitJson')(function* (
 	response: Response,
-): Promise<KitSubscriberPayload | null> {
-	try {
-		return (await response.json()) as KitSubscriberPayload
-	} catch {
-		return null
-	}
-}
+): Effect.fn.Return<KitSubscriberPayload | null, unknown> {
+	return yield* Effect.gen(function* () {
+		return (yield* legacy('kit-signup.json', () =>
+			response.json(),
+		)) as KitSubscriberPayload
+	}).pipe(Effect.catchCause(() => Effect.succeed(null)))
+})
 
 function kitErrorMessage(
 	payload: KitSubscriberPayload | null,
@@ -90,58 +98,77 @@ function isAbortError(error: unknown) {
 	)
 }
 
-async function kitFetch(
+const kitFetch = Effect.fn('kit-signup.kitFetch')(function* (
 	url: string,
 	init: RequestInit,
 	timeoutMs: number,
-): Promise<Response> {
-	try {
-		return await fetch(url, {
-			...init,
-			signal: AbortSignal.timeout(timeoutMs),
-		})
-	} catch (error) {
-		if (isAbortError(error)) {
-			throw new KitSignupError('Kit request timed out.', {
-				status: null,
-				kind: 'network',
-			})
-		}
-		throw new KitSignupError('Kit request failed.', {
-			status: null,
-			kind: 'network',
-		})
-	}
-}
+): Effect.fn.Return<Response, unknown> {
+	return yield* Effect.gen(function* () {
+		return yield* outbound(
+			'kit-signup.fetch',
+			() =>
+				fetch(url, {
+					...init,
+					signal: AbortSignal.timeout(timeoutMs),
+				}),
+			{ timeout: outboundTimeoutMs.http },
+		).pipe(Effect.mapError(outboundCause))
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
+
+				if (isAbortError(error)) {
+					return yield* Effect.fail(
+						new KitSignupError('Kit request timed out.', {
+							status: null,
+							kind: 'network',
+						}),
+					)
+				}
+				return yield* Effect.fail(
+					new KitSignupError('Kit request failed.', {
+						status: null,
+						kind: 'network',
+					}),
+				)
+			}),
+		),
+	)
+})
 
 /**
  * If the email already exists in Kit, apply the signed-up tag. Does not create
  * subscribers and does not remove other tags.
  */
-export async function tagExistingKitSubscriberOnSignup(
+export const tagExistingKitSubscriberOnSignup = Effect.fn(
+	'kit-signup.tagExistingKitSubscriberOnSignup',
+)(function* (
 	input: TagExistingKitSubscriberOnSignupInput,
-): Promise<TagExistingKitSubscriberOnSignupResult> {
+): Effect.fn.Return<TagExistingKitSubscriberOnSignupResult, unknown> {
 	const tagId = input.tagId ?? DEFAULT_KIT_SIGNED_UP_TAG_ID
 	const timeoutMs = input.timeoutMs ?? KIT_SIGNUP_REQUEST_TIMEOUT_MS
 	const headers = kitHeaders(input.apiKey)
 
 	const lookupUrl = `${KIT_API_BASE_URL}/subscribers?email_address=${encodeURIComponent(input.email)}`
-	const lookupResponse = await kitFetch(
+	const lookupResponse = yield* kitFetch(
 		lookupUrl,
 		{ method: 'GET', headers },
 		timeoutMs,
 	)
-	const lookupPayload = await readKitJson(lookupResponse)
+	const lookupPayload = yield* readKitJson(lookupResponse)
 	if (!lookupResponse.ok) {
-		throw new KitSignupError(
-			kitErrorMessage(
-				lookupPayload,
-				`Kit subscriber lookup failed (${lookupResponse.status}).`,
+		return yield* Effect.fail(
+			new KitSignupError(
+				kitErrorMessage(
+					lookupPayload,
+					`Kit subscriber lookup failed (${lookupResponse.status}).`,
+				),
+				{
+					status: lookupResponse.status,
+					kind: classifyHttpKind(lookupResponse.status),
+				},
 			),
-			{
-				status: lookupResponse.status,
-				kind: classifyHttpKind(lookupResponse.status),
-			},
 		)
 	}
 
@@ -152,7 +179,7 @@ export async function tagExistingKitSubscriberOnSignup(
 		return { tagged: false, reason: 'not_found' }
 	}
 
-	const tagResponse = await kitFetch(
+	const tagResponse = yield* kitFetch(
 		`${KIT_API_BASE_URL}/tags/${tagId}/subscribers`,
 		{
 			method: 'POST',
@@ -163,22 +190,24 @@ export async function tagExistingKitSubscriberOnSignup(
 		},
 		timeoutMs,
 	)
-	const tagPayload = await readKitJson(tagResponse)
+	const tagPayload = yield* readKitJson(tagResponse)
 	if (!tagResponse.ok) {
-		throw new KitSignupError(
-			kitErrorMessage(
-				tagPayload,
-				`Kit signed-up tag failed (${tagResponse.status}).`,
+		return yield* Effect.fail(
+			new KitSignupError(
+				kitErrorMessage(
+					tagPayload,
+					`Kit signed-up tag failed (${tagResponse.status}).`,
+				),
+				{
+					status: tagResponse.status,
+					kind: classifyHttpKind(tagResponse.status),
+				},
 			),
-			{
-				status: tagResponse.status,
-				kind: classifyHttpKind(tagResponse.status),
-			},
 		)
 	}
 
 	return { tagged: true, subscriberId: existing.id }
-}
+})
 
 function resolvePositiveIntId(
 	raw: string | undefined,
@@ -203,10 +232,12 @@ export function resolveKitSignedUpTagId(
  * Best-effort signup side effect: when Kit is configured and the email already
  * exists there, apply `signed_up::kody`. Failures are logged and never thrown.
  */
-export async function maybeTagKitSubscriberOnSignup(input: {
+export const maybeTagKitSubscriberOnSignup = Effect.fn(
+	'kit-signup.maybeTagKitSubscriberOnSignup',
+)(function* (input: {
 	env: Pick<Env, 'KIT_API_KEY' | 'KIT_SIGNED_UP_TAG_ID'>
 	email: string
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	const apiKey = input.env.KIT_API_KEY?.trim()
 	if (!apiKey) return
 
@@ -218,13 +249,19 @@ export async function maybeTagKitSubscriberOnSignup(input: {
 		return
 	}
 
-	try {
-		await tagExistingKitSubscriberOnSignup({
+	yield* Effect.gen(function* () {
+		yield* tagExistingKitSubscriberOnSignup({
 			apiKey,
 			email: input.email,
 			tagId,
 		})
-	} catch (error) {
-		console.warn('Failed to tag Kit subscriber on signup:', error)
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
+
+				console.warn('Failed to tag Kit subscriber on signup:', error)
+			}),
+		),
+	)
+})

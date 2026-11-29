@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
 import { getEnv } from '#app/env.ts'
@@ -38,11 +40,13 @@ function privateRedirect(location: string, setCookie: string | undefined) {
  * visitors sign in first with `redirectTo` kept on `/@me/...`, which then
  * resolves here. Never cacheable: the target depends on the session cookie.
  */
-export async function handleMeHandleRedirect(
+export const handleMeHandleRedirect = Effect.fn(
+	'me-handle-redirect.handleMeHandleRedirect',
+)(function* (
 	request: Request,
 	env: Env,
 	url: URL = new URL(request.url),
-): Promise<Response | null> {
+): Effect.fn.Return<Response | null, unknown> {
 	if (!isMeHandlePath(url.pathname)) return null
 	if (request.method !== 'GET' && request.method !== 'HEAD') {
 		return new Response('Method Not Allowed', {
@@ -51,7 +55,9 @@ export async function handleMeHandleRedirect(
 		})
 	}
 	setAuthSessionSecret(getEnv(env).COOKIE_SECRET)
-	const auth = await loadResolvedRequestAuth(request, env)
+	const auth = yield* legacy('me-handle-redirect.loadResolvedRequestAuth', () =>
+		loadResolvedRequestAuth(request, env),
+	)
 	const user = auth.user
 	if (!user || user.accountSuspended || user.accountDeleting) {
 		const loginUrl = new URL('/login', url)
@@ -66,4 +72,4 @@ export async function handleMeHandleRedirect(
 		resolveMeHandleHref(url, user.username),
 		auth.setCookie,
 	)
-}
+})

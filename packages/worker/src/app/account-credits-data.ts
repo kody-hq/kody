@@ -1,3 +1,6 @@
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type {
 	AccountCreditsDebitMeter,
@@ -125,27 +128,35 @@ export function canBuyCreditsForUser(input: {
  * personal org that is `users.personal_org_id`, which is not always
  * `users.stable_user_id`. Top-up completion verifies against the same id.
  */
-export async function loadAccountCreditsUser(input: {
+export const loadAccountCreditsUser = Effect.fn(
+	'account-credits-data.loadAccountCreditsUser',
+)(function* (input: {
 	env: Env
 	userId: number
 	/** Organization whose wallet and Stripe customer this mutates. */
 	orgId: string
 	now?: Date
-}): Promise<AccountCreditsUser | null> {
-	const row = await input.env.APP_DB.prepare(
-		`SELECT stripe_customer_id, ${userEntitlementColumnsSql()}
+}): Effect.fn.Return<AccountCreditsUser | null, unknown> {
+	const row = yield* d1('account-credits-data.first', () =>
+		input.env.APP_DB.prepare(
+			`SELECT stripe_customer_id, ${userEntitlementColumnsSql()}
 		 FROM orgs
 		 WHERE id = ?${andLiveDeletedAtSql()}`,
-	)
-		.bind(input.orgId)
-		.first<UserEntitlementRow & { stripe_customer_id: string | null }>()
+		)
+			.bind(input.orgId)
+			.first<UserEntitlementRow & { stripe_customer_id: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) return null
-	const entitlement = await resolveUserEntitlementFromRow({
-		db: input.env.APP_DB,
-		stableUserId: input.orgId,
-		row,
-		now: input.now,
-	})
+	const entitlement = yield* legacy(
+		'account-credits-data.resolveUserEntitlementFromRow',
+		() =>
+			resolveUserEntitlementFromRow({
+				db: input.env.APP_DB,
+				stableUserId: input.orgId,
+				row,
+				now: input.now,
+			}),
+	)
 	const stripeCustomerId = row.stripe_customer_id?.trim() || null
 	return {
 		id: input.userId,
@@ -155,7 +166,7 @@ export async function loadAccountCreditsUser(input: {
 		hasPaidProSubscription: isPayingForCreditsPro(row),
 		canBuyCredits: canBuyCreditsForUser({ row, entitlement, stripeCustomerId }),
 	}
-}
+})
 
 /**
  * The Credits section of `/account/usage`, plus the wallet read the usage
@@ -164,7 +175,9 @@ export async function loadAccountCreditsUser(input: {
  * Pass {@link wallet} when `/account/usage` already loaded it for entitlement
  * resolution so the page does not query `credit_wallets` again.
  */
-export async function loadAccountUsageCredits(input: {
+export const loadAccountUsageCredits = Effect.fn(
+	'account-credits-data.loadAccountUsageCredits',
+)(function* (input: {
 	env: Env
 	stableUserId: string
 	entitlement: UserEntitlement
@@ -178,13 +191,16 @@ export async function loadAccountUsageCredits(input: {
 	wallet?: CreditWallet
 	/** Signup organization billing page. Required for the switch-to-Pro link. */
 	billingHref: string
-}): Promise<{
-	credits: AccountUsageCredits | null
-	wallet: {
-		balanceMicroUsd: number
-		autoRefill: CreditsAlarmAutoRefill
-	} | null
-}> {
+}): Effect.fn.Return<
+	{
+		credits: AccountUsageCredits | null
+		wallet: {
+			balanceMicroUsd: number
+			autoRefill: CreditsAlarmAutoRefill
+		} | null
+	},
+	unknown
+> {
 	if (input.entitlement.plan === 'max') return { credits: null, wallet: null }
 	const configured = isBillingConfigured(input.env)
 	const canSwitchToPro =
@@ -200,21 +216,30 @@ export async function loadAccountUsageCredits(input: {
 		}
 	}
 	const db = input.env.APP_DB
-	const [wallet, refilledThisMonthCents, recent] = await Promise.all([
-		input.wallet
-			? Promise.resolve(input.wallet)
-			: readCreditWallet(db, input.stableUserId),
-		sumCreditAutoRefillCents({
-			db,
-			userId: input.stableUserId,
-			month: utcMonthKey(input.now),
-		}),
-		listCreditLedgerEntries({
-			db,
-			userId: input.stableUserId,
-			limit: recentLedgerLimit,
-		}),
-	])
+	const [wallet, refilledThisMonthCents, recent] = yield* Effect.all(
+		[
+			input.wallet
+				? Effect.succeed(input.wallet)
+				: legacy('account-credits-data.readCreditWallet', () =>
+						readCreditWallet(db, input.stableUserId),
+					),
+			legacy('account-credits-data.sumCreditAutoRefillCents', () =>
+				sumCreditAutoRefillCents({
+					db,
+					userId: input.stableUserId,
+					month: utcMonthKey(input.now),
+				}),
+			),
+			legacy('account-credits-data.listCreditLedgerEntries', () =>
+				listCreditLedgerEntries({
+					db,
+					userId: input.stableUserId,
+					limit: recentLedgerLimit,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		credits: {
 			eligible: true,
@@ -245,7 +270,7 @@ export async function loadAccountUsageCredits(input: {
 			autoRefill: { ...wallet.autoRefill, refilledThisMonthCents },
 		},
 	}
-}
+})
 
 /**
  * Rate-card rows for the Credits section. Reuses the same meters as included

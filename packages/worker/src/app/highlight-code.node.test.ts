@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	collectMarkdownFences,
@@ -45,10 +46,10 @@ test('collectMarkdownFences walks top-level and nested code tokens', () => {
 
 test('highlightSnippets covers fallback, worker timings, key mapping, and worker errors', async () => {
 	const fallbackTiming: Array<ServerTimingEntry> = []
-	const fallback = await highlightSnippets(
-		{},
-		[{ code: 'const x = 1', lang: 'ts' }],
-		{ serverTiming: fallbackTiming },
+	const fallback = await runEdge(
+		highlightSnippets({}, [{ code: 'const x = 1', lang: 'ts' }], {
+			serverTiming: fallbackTiming,
+		}),
 	)
 	expect(fallback).toEqual([plainHighlightedCode('const x = 1', 'ts')])
 	expect(fallbackTiming).toEqual([
@@ -67,9 +68,11 @@ test('highlightSnippets covers fallback, worker timings, key mapping, and worker
 				),
 		} as unknown as Fetcher,
 	}
-	const workerResults = await highlightSnippets(workerEnv, [snippet], {
-		serverTiming: workerTiming,
-	})
+	const workerResults = await runEdge(
+		highlightSnippets(workerEnv, [snippet], {
+			serverTiming: workerTiming,
+		}),
+	)
 	expect(workerResults).toEqual([fixture])
 	expect(workerTiming).toEqual([
 		expect.objectContaining({ name: 'highlight', desc: 'worker' }),
@@ -92,7 +95,9 @@ test('highlightSnippets covers fallback, worker timings, key mapping, and worker
 		} as unknown as Fetcher,
 	}
 	expect(
-		await highlightSnippets(missEnv, [snippet], { serverTiming: missTiming }),
+		await runEdge(
+			highlightSnippets(missEnv, [snippet], { serverTiming: missTiming }),
+		),
 	).toEqual([fixture])
 	expect(missTiming).toEqual([
 		expect.objectContaining({ name: 'highlight', desc: 'miss' }),
@@ -104,7 +109,9 @@ test('highlightSnippets covers fallback, worker timings, key mapping, and worker
 		} as unknown as Fetcher,
 	}
 	expect(
-		await highlightSnippets(errorEnv, [{ code: 'const x = 1', lang: 'ts' }]),
+		await runEdge(
+			highlightSnippets(errorEnv, [{ code: 'const x = 1', lang: 'ts' }]),
+		),
 	).toEqual([plainHighlightedCode('const x = 1', 'ts')])
 })
 

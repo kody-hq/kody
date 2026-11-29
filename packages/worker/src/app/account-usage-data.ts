@@ -1,3 +1,7 @@
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import * as DateTime from 'effect/DateTime'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseStoredPlanName, parseStripePlanName } from '#universal/plans.ts'
 import {
 	canBuyCreditsForUser,
@@ -52,19 +56,23 @@ type ResolvedUsageOrg = {
 	row: UserEntitlementRow
 }
 
-async function readPersonalUsageOrg(
+const readPersonalUsageOrg = Effect.fn(
+	'account-usage-data.readPersonalUsageOrg',
+)(function* (
 	env: Env,
 	userId: number,
-): Promise<ResolvedUsageOrg | null> {
-	const row = await env.APP_DB.prepare(
-		`SELECT u.id, u.stable_user_id, u.personal_org_id, o.id AS org_id,
+): Effect.fn.Return<ResolvedUsageOrg | null, unknown> {
+	const row = yield* d1('account-usage-data.first', () =>
+		env.APP_DB.prepare(
+			`SELECT u.id, u.stable_user_id, u.personal_org_id, o.id AS org_id,
 		        u.username, o.stripe_customer_id, ${userEntitlementColumnsSql('o')}
 		 FROM users u
 		 INNER JOIN orgs o ON o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)
 		 WHERE u.id = ?${andLiveDeletedAtSql('u')}${andLiveDeletedAtSql('o')}`,
-	)
-		.bind(userId)
-		.first<PersonalUsageRow>()
+		)
+			.bind(userId)
+			.first<PersonalUsageRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) return null
 	const orgId =
 		row.org_id?.trim() ||
@@ -77,27 +85,31 @@ async function readPersonalUsageOrg(
 		stripeCustomerId: row.stripe_customer_id?.trim() || null,
 		row,
 	}
-}
+})
 
-async function readTeamUsageOrg(
-	env: Env,
-	org: BillingPageOrg,
-): Promise<ResolvedUsageOrg | null> {
-	const row = await env.APP_DB.prepare(
-		`SELECT slug, display_name, stripe_customer_id, ${userEntitlementColumnsSql()}
+const readTeamUsageOrg = Effect.fn('account-usage-data.readTeamUsageOrg')(
+	function* (
+		env: Env,
+		org: BillingPageOrg,
+	): Effect.fn.Return<ResolvedUsageOrg | null, unknown> {
+		const row = yield* d1('account-usage-data.first', () =>
+			env.APP_DB.prepare(
+				`SELECT slug, display_name, stripe_customer_id, ${userEntitlementColumnsSql()}
 		 FROM orgs
 		 WHERE id = ?${andLiveDeletedAtSql()}`,
-	)
-		.bind(org.id)
-		.first<TeamUsageRow>()
-	if (!row) return null
-	return {
-		usageUserId: org.id,
-		username: row.slug.trim() || org.slug,
-		stripeCustomerId: row.stripe_customer_id?.trim() || null,
-		row,
-	}
-}
+			)
+				.bind(org.id)
+				.first<TeamUsageRow>(),
+		).pipe(Effect.mapError(outboundCause))
+		if (!row) return null
+		return {
+			usageUserId: org.id,
+			username: row.slug.trim() || org.slug,
+			stripeCustomerId: row.stripe_customer_id?.trim() || null,
+			row,
+		}
+	},
+)
 
 /**
  * Plan, entitlement consumption, and Credits for one organization. Personal
@@ -105,7 +117,9 @@ async function readTeamUsageOrg(
  * meter against that org's id (the same `user_id` column usage rollups and
  * credit wallets already use).
  */
-export async function loadAccountUsageData(input: {
+export const loadAccountUsageData = Effect.fn(
+	'account-usage-data.loadAccountUsageData',
+)(function* (input: {
 	env: Env
 	/** `users.id` of the signed-in person (personal-org overlays). */
 	userId: number
@@ -113,11 +127,11 @@ export async function loadAccountUsageData(input: {
 	now?: Date
 	notice?: string
 	error?: string
-}): Promise<AccountUsageLoaderData | null> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<AccountUsageLoaderData | null, unknown> {
+	const now = input.now ?? (yield* DateTime.nowAsDate)
 	const resolved = input.org.personal
-		? await readPersonalUsageOrg(input.env, input.userId)
-		: await readTeamUsageOrg(input.env, input.org)
+		? yield* readPersonalUsageOrg(input.env, input.userId)
+		: yield* readTeamUsageOrg(input.env, input.org)
 	if (!resolved) return null
 
 	const { usageUserId, username, stripeCustomerId, row } = resolved
@@ -126,42 +140,59 @@ export async function loadAccountUsageData(input: {
 	// No-ops unless signup_welcome_credits_pending is set (no pre-ship backfill).
 	// Team orgs never receive the signup welcome grant.
 	if (input.org.personal) {
-		await reconcileSignupWelcomeCreditsIfPending({
-			db: input.env.APP_DB,
-			userId: usageUserId,
-			now,
-		})
+		yield* legacy(
+			'account-usage-data.reconcileSignupWelcomeCreditsIfPending',
+			() =>
+				reconcileSignupWelcomeCreditsIfPending({
+					db: input.env.APP_DB,
+					userId: usageUserId,
+					now,
+				}),
+		)
 	}
 	const { creditsEligible } = resolveUserPlanFromRow(row, now)
 	// One credit_wallets read for entitlement balance + Credits section.
 	const wallet = creditsEligible
-		? await readCreditWallet(input.env.APP_DB, usageUserId)
+		? yield* legacy('account-usage-data.readCreditWallet', () =>
+				readCreditWallet(input.env.APP_DB, usageUserId),
+			)
 		: null
-	const entitlement = await resolveUserEntitlementFromRow({
-		db: input.env.APP_DB,
-		stableUserId: usageUserId,
-		row,
-		now,
-		...(wallet ? { balanceMicroUsd: wallet.balanceMicroUsd } : {}),
-	})
-	const [snapshot, computeOverage] = await Promise.all([
-		readEntitlementUsageSnapshot({
-			db: input.env.APP_DB,
-			env: input.env,
-			usageUserId,
-			entitlement,
-			now,
-		}),
-		readAccountComputeOverage({
-			db: input.env.APP_DB,
-			stableUserId: usageUserId,
-			plan: entitlement.plan,
-			ladder: entitlement.ladder,
-			creditWallet: entitlement.creditWallet,
-			limitOverrides: entitlement.limitOverrides,
-			now,
-		}),
-	])
+	const entitlement = yield* legacy(
+		'account-usage-data.resolveUserEntitlementFromRow',
+		() =>
+			resolveUserEntitlementFromRow({
+				db: input.env.APP_DB,
+				stableUserId: usageUserId,
+				row,
+				now,
+				...(wallet ? { balanceMicroUsd: wallet.balanceMicroUsd } : {}),
+			}),
+	)
+	const [snapshot, computeOverage] = yield* Effect.all(
+		[
+			legacy('account-usage-data.readEntitlementUsageSnapshot', () =>
+				readEntitlementUsageSnapshot({
+					db: input.env.APP_DB,
+					env: input.env,
+					usageUserId,
+					entitlement,
+					now,
+				}),
+			),
+			legacy('account-usage-data.readAccountComputeOverage', () =>
+				readAccountComputeOverage({
+					db: input.env.APP_DB,
+					stableUserId: usageUserId,
+					plan: entitlement.plan,
+					ladder: entitlement.ladder,
+					creditWallet: entitlement.creditWallet,
+					limitOverrides: entitlement.limitOverrides,
+					now,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const canBuyCredits = canBuyCreditsForUser({
 		row,
 		entitlement,
@@ -169,7 +200,7 @@ export async function loadAccountUsageData(input: {
 	})
 	const hasPaidProSubscription = isPayingForCreditsPro(row)
 	const billingHref = orgBillingPath(input.org.slug)
-	const { credits, wallet: creditsWallet } = await loadAccountUsageCredits({
+	const { credits, wallet: creditsWallet } = yield* loadAccountUsageCredits({
 		env: input.env,
 		stableUserId: usageUserId,
 		entitlement,
@@ -180,26 +211,31 @@ export async function loadAccountUsageData(input: {
 		billingHref,
 		...(wallet ? { wallet } : {}),
 	})
-	const [story, whereItWent] = await Promise.all([
-		loadAccountUsageStory({
-			db: input.env.APP_DB,
-			stableUserId: usageUserId,
-			plan: entitlement.plan,
-			creditWallet: entitlement.creditWallet,
-			canBuyCredits: canBuyCredits && isBillingConfigured(input.env),
-			hasPaidProSubscription,
-			computeOverage,
-			now,
-			...(creditsWallet ? { wallet: creditsWallet } : {}),
-		}),
-		loadCreditAttributionBreakdown({
-			db: input.env.APP_DB,
-			stableUserId: usageUserId,
-			username,
-			computeOverage,
-			now,
-		}),
-	])
+	const [story, whereItWent] = yield* Effect.all(
+		[
+			loadAccountUsageStory({
+				db: input.env.APP_DB,
+				stableUserId: usageUserId,
+				plan: entitlement.plan,
+				creditWallet: entitlement.creditWallet,
+				canBuyCredits: canBuyCredits && isBillingConfigured(input.env),
+				hasPaidProSubscription,
+				computeOverage,
+				now,
+				...(creditsWallet ? { wallet: creditsWallet } : {}),
+			}),
+			legacy('account-usage-data.loadCreditAttributionBreakdown', () =>
+				loadCreditAttributionBreakdown({
+					db: input.env.APP_DB,
+					stableUserId: usageUserId,
+					username,
+					computeOverage,
+					now,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 
 	return {
 		ok: true,
@@ -220,7 +256,7 @@ export async function loadAccountUsageData(input: {
 		...(input.notice ? { notice: input.notice } : {}),
 		...(input.error ? { error: input.error } : {}),
 	}
-}
+})
 
 function toAccountUsageRow(row: {
 	resource: string

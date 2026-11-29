@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as DateTime from 'effect/DateTime'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { loadWritableAccountSavedPackage } from '#app/account-package-write-access.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -31,19 +36,22 @@ import { loadSecretMountCompatNotice } from '#worker/package-runtime/secret-moun
 import { buildCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
-export async function loadAccountPackageApprovePublishData(input: {
+export const loadAccountPackageApprovePublishData = Effect.fn(
+	'account-package-publish-lock.loadAccountPackageApprovePublishData',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedUser
 	packageId: string
 	commit?: string
-}): Promise<
-	AccountPackageApprovePublishLoaderData | { ok: false; error: string }
+}): Effect.fn.Return<
+	AccountPackageApprovePublishLoaderData | { ok: false; error: string },
+	unknown
 > {
-	const resolved = await loadWritableAccountSavedPackage({
+	const resolved = yield* loadWritableAccountSavedPackage({
 		env: input.env,
 		user: input.user,
 		packageId: input.packageId,
@@ -53,9 +61,9 @@ export async function loadAccountPackageApprovePublishData(input: {
 		return { ok: false, error: 'Package not found.' }
 	}
 	const { savedPackage, ownerUserId } = resolved.package
-	const source = await getEntitySourceById(
-		input.env.APP_DB,
-		savedPackage.sourceId,
+	const source = yield* legacy(
+		'account-package-publish-lock.getEntitySourceById',
+		() => getEntitySourceById(input.env.APP_DB, savedPackage.sourceId),
 	)
 	if (!source || source.user_id !== ownerUserId) {
 		return { ok: false, error: 'Package source not found.' }
@@ -71,7 +79,10 @@ export async function loadAccountPackageApprovePublishData(input: {
 		}
 		pendingCommit = requestedCommit.toLowerCase()
 	} else {
-		const head = await resolveArtifactSourceHead(input.env, source.repo_id)
+		const head = yield* legacy(
+			'account-package-publish-lock.resolveArtifactSourceHead',
+			() => resolveArtifactSourceHead(input.env, source.repo_id),
+		)
 		pendingCommit = head.commit
 	}
 	const publishedCommit = source.published_commit
@@ -84,28 +95,35 @@ export async function loadAccountPackageApprovePublishData(input: {
 				{ files: {}, resolved: true },
 				{ files: {}, resolved: true },
 			]
-		: await Promise.all([
-				loadPublishCompareTree({
-					env: input.env,
-					request: input.request,
-					sourceId: source.id,
-					sourceRepoId: source.repo_id,
-					commit: publishedCommit,
-				}),
-				loadPublishCompareTree({
-					env: input.env,
-					request: input.request,
-					sourceId: source.id,
-					sourceRepoId: source.repo_id,
-					commit: pendingCommit,
-				}),
-			])
+		: yield* Effect.all(
+				[
+					loadPublishCompareTree({
+						env: input.env,
+						request: input.request,
+						sourceId: source.id,
+						sourceRepoId: source.repo_id,
+						commit: publishedCommit,
+					}),
+					loadPublishCompareTree({
+						env: input.env,
+						request: input.request,
+						sourceId: source.id,
+						sourceRepoId: source.repo_id,
+						commit: pendingCommit,
+					}),
+				],
+				{ concurrency: 'unbounded' },
+			)
 	const unpublishedCompare = publishedCommit != null && !publishedFiles.resolved
 	const pendingMissing = !pendingFiles.resolved
-	const ownerBinding = await loadOrgBindingForOrg(
-		input.env.APP_DB,
-		input.user.mcpUser.userId,
-		ownerUserId,
+	const ownerBinding = yield* legacy(
+		'account-package-publish-lock.loadOrgBindingForOrg',
+		() =>
+			loadOrgBindingForOrg(
+				input.env.APP_DB,
+				input.user.mcpUser.userId,
+				ownerUserId,
+			),
 	)
 	const ownerUsername = ownerBinding?.org.slug ?? input.user.username
 	// Listing auto-follows promote. A behind hint here means sync or backfill
@@ -113,14 +131,18 @@ export async function loadAccountPackageApprovePublishData(input: {
 	const listing =
 		publishedCommit == null
 			? null
-			: await resolveListingBehindPublishHint({
-					db: input.env.APP_DB,
-					ownerUserId,
-					packageId: savedPackage.id,
-					ownerUsername,
-					kodyId: savedPackage.kodyId,
-					promotedCommit: publishedCommit,
-				})
+			: yield* legacy(
+					'account-package-publish-lock.resolveListingBehindPublishHint',
+					() =>
+						resolveListingBehindPublishHint({
+							db: input.env.APP_DB,
+							ownerUserId,
+							packageId: savedPackage.id,
+							ownerUsername,
+							kodyId: savedPackage.kodyId,
+							promotedCommit: publishedCommit,
+						}),
+				)
 	return {
 		ok: true,
 		email: input.user.email,
@@ -147,72 +169,99 @@ export async function loadAccountPackageApprovePublishData(input: {
 		secretMountCompatNotice:
 			pendingCommit == null
 				? null
-				: await loadSecretMountCompatNotice({
-						env: input.env,
-						userId: ownerUserId,
-						sourceId: source.id,
-						nextCommit: pendingCommit,
-						nextFiles: pendingFiles.files,
-						previousCommit: publishedCommit,
-						previousFiles: publishedFiles.files,
-						sourceRoot: source.source_root,
-					}),
+				: yield* legacy(
+						'account-package-publish-lock.loadSecretMountCompatNotice',
+						() =>
+							loadSecretMountCompatNotice({
+								env: input.env,
+								userId: ownerUserId,
+								sourceId: source.id,
+								nextCommit: pendingCommit,
+								nextFiles: pendingFiles.files,
+								previousCommit: publishedCommit,
+								previousFiles: publishedFiles.files,
+								sourceRoot: source.source_root,
+							}),
+					),
 		allowedPackagesPublishNotice:
 			pendingCommit == null
 				? null
-				: await buildCredentialAllowedPackagesPublishWarningNotice({
-						env: input.env,
-						baseUrl: getAppBaseUrl({ env: input.env }),
-						userId: ownerUserId,
-						orgSlug: ownerUsername,
-						packageId: savedPackage.id,
-						packageDisplayName: savedPackage.name,
-						kodyId: savedPackage.kodyId,
-						files: pendingFiles.files,
-						sourceRoot: source.source_root,
-					}).catch(() => null),
+				: yield* legacy(
+						'account-package-publish-lock.buildCredentialAllowedPackagesPublishWarningNotice',
+						() =>
+							buildCredentialAllowedPackagesPublishWarningNotice({
+								env: input.env,
+								baseUrl: getAppBaseUrl({ env: input.env }),
+								userId: ownerUserId,
+								orgSlug: ownerUsername,
+								packageId: savedPackage.id,
+								packageDisplayName: savedPackage.name,
+								kodyId: savedPackage.kodyId,
+								files: pendingFiles.files,
+								sourceRoot: source.source_root,
+							}),
+					).pipe(Effect.catch(() => Effect.sync(() => null))),
 		diff:
 			unpublishedCompare || pendingMissing
 				? { files: [], omittedCount: 0 }
-				: await buildPublishCommitDiff(
-						publishedFiles.files,
-						pendingFiles.files,
+				: yield* legacy(
+						'account-package-publish-lock.buildPublishCommitDiff',
+						() =>
+							buildPublishCommitDiff(publishedFiles.files, pendingFiles.files),
 					),
 	}
-}
+})
 
-async function loadPublishCompareTree(input: {
+const loadPublishCompareTree = Effect.fn(
+	'account-package-publish-lock.loadPublishCompareTree',
+)(function* (input: {
 	env: Env
 	request: Request
 	sourceId: string
 	sourceRepoId: string | null
 	commit: string | null
-}): Promise<{ files: Record<string, string>; resolved: boolean }> {
-	if (!input.commit) return { files: {}, resolved: false }
-	const publicTree = await loadPublicTreeFiles({
-		env: input.env,
-		request: input.request,
-		sourceId: input.sourceId,
-		sourceRepoId: input.sourceRepoId,
-		commit: input.commit,
-		pinnedCommit: input.commit,
-	})
+}): Effect.fn.Return<
+	{ files: Record<string, string>; resolved: boolean },
+	unknown
+> {
+	const { commit, sourceRepoId } = input
+	if (!commit) return { files: {}, resolved: false }
+	const publicTree = yield* legacy(
+		'account-package-publish-lock.loadPublicTreeFiles',
+		() =>
+			loadPublicTreeFiles({
+				env: input.env,
+				request: input.request,
+				sourceId: input.sourceId,
+				sourceRepoId: input.sourceRepoId,
+				commit,
+				pinnedCommit: commit,
+			}),
+	)
 	if (Object.keys(publicTree.files).length > 0) {
 		return { files: publicTree.files, resolved: true }
 	}
-	if (!input.sourceRepoId) return { files: {}, resolved: false }
-	try {
-		const files = await readArtifactTreeAtCommit({
-			env: input.env,
-			repoId: input.sourceRepoId,
-			commit: input.commit,
-		})
+	if (!sourceRepoId) return { files: {}, resolved: false }
+	return yield* Effect.gen(function* () {
+		const files = yield* legacy(
+			'account-package-publish-lock.readArtifactTreeAtCommit',
+			() =>
+				readArtifactTreeAtCommit({
+					env: input.env,
+					repoId: sourceRepoId,
+					commit,
+				}),
+		)
 		if (files == null) return { files: {}, resolved: false }
 		return { files, resolved: true }
-	} catch {
-		return { files: {}, resolved: false }
-	}
-}
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.sync(() => {
+				return { files: {}, resolved: false }
+			}),
+		),
+	)
+})
 
 type PublishMutationContext = {
 	env: Env
@@ -231,13 +280,15 @@ export function approveAccountPackagePublish(
 ) {
 	return changePackagePublishState({ ...input, action: 'approve-publish' })
 }
-async function changePackagePublishState(
+const changePackagePublishState = Effect.fn(
+	'account-package-publish-lock.changePackagePublishState',
+)(function* (
 	input: PublishMutationContext &
 		(
 			| { action: 'lock' | 'unlock' }
 			| { action: 'approve-publish'; commit: string }
 		),
-): Promise<PackageMutationResult> {
+): Effect.fn.Return<PackageMutationResult, unknown> {
 	const action = input.action
 	const packageId = input.packageId.trim()
 	if (!packageId) {
@@ -246,7 +297,7 @@ async function changePackagePublishState(
 			400,
 		)
 	}
-	const resolved = await loadWritableAccountSavedPackage({
+	const resolved = yield* loadWritableAccountSavedPackage({
 		env: input.env,
 		user: input.user,
 		packageId,
@@ -263,11 +314,18 @@ async function changePackagePublishState(
 		if (action === 'lock' && isSavedPackageLocked(savedPackage.lockedAt)) {
 			return packageMutationResult({ ok: true, packageId })
 		}
-		const changed = await setSavedPackageLockedAt(input.env.APP_DB, {
-			userId: ownerUserId,
-			packageId,
-			lockedAt: action === 'lock' ? new Date().toISOString() : null,
-		})
+		const changed = yield* legacy(
+			'account-package-publish-lock.setSavedPackageLockedAt',
+			() =>
+				setSavedPackageLockedAt(input.env.APP_DB, {
+					userId: ownerUserId,
+					packageId,
+					lockedAt:
+						action === 'lock'
+							? DateTime.toDate(DateTime.nowUnsafe()).toISOString()
+							: null,
+				}),
+		)
 		if (!changed) {
 			return packageMutationResult(
 				{ ok: false, error: 'Package not found.' },
@@ -288,9 +346,9 @@ async function changePackagePublishState(
 		)
 	}
 	const locked = isSavedPackageLocked(savedPackage.lockedAt)
-	const source = await getEntitySourceById(
-		input.env.APP_DB,
-		savedPackage.sourceId,
+	const source = yield* legacy(
+		'account-package-publish-lock.getEntitySourceById',
+		() => getEntitySourceById(input.env.APP_DB, savedPackage.sourceId),
 	)
 	if (!source || source.user_id !== ownerUserId) {
 		return packageMutationResult(
@@ -302,62 +360,84 @@ async function changePackagePublishState(
 	let publishResult: Awaited<
 		ReturnType<ReturnType<typeof repoSessionRpc>['publishFromExternalRef']>
 	>
-	try {
-		publishResult = await repoSessionRpc(
-			input.env,
-			sessionId,
-		).publishFromExternalRef({
-			sessionId,
-			sourceId: source.id,
-			userId: ownerUserId,
-			newCommit: commit,
-			...(locked ? { allowLockedPublish: true } : {}),
-			requestedByUserId: actorUserId,
-			// Owner explicitly chose this commit on approve-publish. If a
-			// published-only fleet migration advanced published_commit to a sibling
-			// of pending HEAD, this is not a fast-forward; allowForce + overwrite
-			// confirmation (this click) still requires a restorable backup.
-			allowForce: true,
-			destructiveOverwriteConfirmed: true,
-			baseUrl: getAppBaseUrl({
-				env: input.env,
-				requestUrl: input.request.url,
+	{
+		const attempt2 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* legacy(
+					'account-package-publish-lock.publishFromExternalRef',
+					() =>
+						repoSessionRpc(input.env, sessionId).publishFromExternalRef({
+							sessionId,
+							sourceId: source.id,
+							userId: ownerUserId,
+							newCommit: commit,
+							...(locked ? { allowLockedPublish: true } : {}),
+							requestedByUserId: actorUserId,
+							// Owner explicitly chose this commit on approve-publish. If a
+							// published-only fleet migration advanced published_commit to a sibling
+							// of pending HEAD, this is not a fast-forward; allowForce + overwrite
+							// confirmation (this click) still requires a restorable backup.
+							allowForce: true,
+							destructiveOverwriteConfirmed: true,
+							baseUrl: getAppBaseUrl({
+								env: input.env,
+								requestUrl: input.request.url,
+							}),
+							rebuildPackageArtifacts: true,
+						}),
+				)
 			}),
-			rebuildPackageArtifacts: true,
-		})
-	} catch (error) {
-		// Only the checkout classifier's message. A later NotFoundError
-		// (ancestry walk, missing blob) must not be relabeled as this commit.
-		const message = getErrorMessage(error)
-		if (isUnknownRequestedCommitMessage(message)) {
-			return packageMutationResult({ ok: false, error: message }, 400)
+		)
+		if (Exit.isFailure(attempt2)) {
+			const error = Cause.squash(attempt2.cause)
+
+			// Only the checkout classifier's message. A later NotFoundError
+			// (ancestry walk, missing blob) must not be relabeled as this commit.
+			const message = getErrorMessage(error)
+			if (isUnknownRequestedCommitMessage(message)) {
+				return packageMutationResult({ ok: false, error: message }, 400)
+			}
+			return yield* Effect.fail(error)
+		} else {
+			publishResult = attempt2.value
 		}
-		throw error
 	}
 	switch (publishResult.status) {
 		case 'published':
 		case 'already_published': {
-			const ownerBinding = await loadOrgBindingForOrg(
-				input.env.APP_DB,
-				input.user.mcpUser.userId,
-				ownerUserId,
+			const ownerBinding = yield* legacy(
+				'account-package-publish-lock.loadOrgBindingForOrg',
+				() =>
+					loadOrgBindingForOrg(
+						input.env.APP_DB,
+						input.user.mcpUser.userId,
+						ownerUserId,
+					),
 			)
 			const ownerUsername = ownerBinding?.org.slug ?? input.user.username
-			const listing = await resolveListingBehindPublishHint({
-				db: input.env.APP_DB,
-				ownerUserId,
-				packageId,
-				ownerUsername,
-				kodyId: savedPackage.kodyId,
-				promotedCommit: commit,
-			})
-			const secretMountCompat = await loadSecretMountCompatNotice({
-				env: input.env,
-				userId: ownerUserId,
-				sourceId: source.id,
-				nextCommit: commit,
-				previousCommit: source.published_commit,
-			})
+			const listing = yield* legacy(
+				'account-package-publish-lock.resolveListingBehindPublishHint',
+				() =>
+					resolveListingBehindPublishHint({
+						db: input.env.APP_DB,
+						ownerUserId,
+						packageId,
+						ownerUsername,
+						kodyId: savedPackage.kodyId,
+						promotedCommit: commit,
+					}),
+			)
+			const secretMountCompat = yield* legacy(
+				'account-package-publish-lock.loadSecretMountCompatNotice',
+				() =>
+					loadSecretMountCompatNotice({
+						env: input.env,
+						userId: ownerUserId,
+						sourceId: source.id,
+						nextCommit: commit,
+						previousCommit: source.published_commit,
+					}),
+			)
 			return packageMutationResult({
 				ok: true,
 				packageId,
@@ -394,10 +474,12 @@ async function changePackagePublishState(
 			)
 		default: {
 			const exhaustive: never = publishResult
-			throw new Error(`Unknown approve-publish status: ${String(exhaustive)}`)
+			return yield* Effect.fail(
+				new Error(`Unknown approve-publish status: ${String(exhaustive)}`),
+			)
 		}
 	}
-}
+})
 
 export const publishChecksFailedLead =
 	'Publish checks failed for this commit. Fix the package, push a new commit, and approve that one.'
@@ -421,16 +503,21 @@ export function formatPublishChecksFailedMessage(
  * (RepoSession `checkExternalRef`), so a failing commit shows its failures
  * on the page instead of at Promote. Promote still re-runs the checks.
  */
-export async function checkAccountPackagePublishCommit(input: {
+export const checkAccountPackagePublishCommit = Effect.fn(
+	'account-package-publish-lock.checkAccountPackagePublishCommit',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedUser
 	packageId: string
 	commit: string
-}): Promise<{ data: AccountPackagePublishCheckPayload; status: number }> {
+}): Effect.fn.Return<
+	{ data: AccountPackagePublishCheckPayload; status: number },
+	unknown
+> {
 	const packageId = input.packageId.trim()
 	const resolved = packageId
-		? await loadWritableAccountSavedPackage({
+		? yield* loadWritableAccountSavedPackage({
 				env: input.env,
 				user: input.user,
 				packageId,
@@ -448,9 +535,9 @@ export async function checkAccountPackagePublishCommit(input: {
 		}
 	}
 	const { savedPackage, ownerUserId } = resolved.package
-	const source = await getEntitySourceById(
-		input.env.APP_DB,
-		savedPackage.sourceId,
+	const source = yield* legacy(
+		'account-package-publish-lock.getEntitySourceById',
+		() => getEntitySourceById(input.env.APP_DB, savedPackage.sourceId),
 	)
 	if (!source || source.user_id !== ownerUserId) {
 		return {
@@ -459,19 +546,23 @@ export async function checkAccountPackagePublishCommit(input: {
 		}
 	}
 	const sessionId = `approve-publish-check-${savedPackage.id}`
-	try {
-		const result = await repoSessionRpc(input.env, sessionId).checkExternalRef({
-			sourceId: source.id,
-			userId: ownerUserId,
-			commit,
-			baseUrl: getAppBaseUrl({
-				env: input.env,
-				requestUrl: input.request.url,
-			}),
-		})
+	return yield* Effect.gen(function* () {
+		const result = yield* legacy(
+			'account-package-publish-lock.checkExternalRef',
+			() =>
+				repoSessionRpc(input.env, sessionId).checkExternalRef({
+					sourceId: source.id,
+					userId: ownerUserId,
+					commit,
+					baseUrl: getAppBaseUrl({
+						env: input.env,
+						requestUrl: input.request.url,
+					}),
+				}),
+		)
 		return {
 			data: {
-				ok: true,
+				ok: true as const,
 				commit: result.commit,
 				checksOk: result.ok,
 				failedChecks: result.results
@@ -480,11 +571,17 @@ export async function checkAccountPackagePublishCommit(input: {
 			},
 			status: 200,
 		}
-	} catch (error) {
-		const message = getErrorMessage(error)
-		if (isUnknownRequestedCommitMessage(message)) {
-			return { data: { ok: false, error: message }, status: 400 }
-		}
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
+
+				const message = getErrorMessage(error)
+				if (isUnknownRequestedCommitMessage(message)) {
+					return { data: { ok: false as const, error: message }, status: 400 }
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})

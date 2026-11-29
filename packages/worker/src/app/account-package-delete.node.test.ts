@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -13,25 +15,29 @@ const mockModule = vi.hoisted(() => ({
 
 vi.mock('#app/account-package-write-access.ts', () => ({
 	loadWritableAccountSavedPackage: vi.fn(
-		async (input: { user: { mcpUser: { userId: string } } }) => {
-			if (!mockModule.writablePackage) {
-				return {
-					ok: false as const,
-					response: new Response(
-						JSON.stringify({ ok: false, error: 'Package not found.' }),
-						{ status: 404 },
-					),
-				}
-			}
-			return {
-				ok: true as const,
-				package: {
-					savedPackage: mockModule.writablePackage,
-					ownerUserId: mockModule.writablePackage.userId,
-					actorUserId: input.user.mcpUser.userId,
+		(input: { user: { mcpUser: { userId: string } } }) =>
+			Effect.try({
+				try: () => {
+					if (!mockModule.writablePackage) {
+						return {
+							ok: false as const,
+							response: new Response(
+								JSON.stringify({ ok: false, error: 'Package not found.' }),
+								{ status: 404 },
+							),
+						}
+					}
+					return {
+						ok: true as const,
+						package: {
+							savedPackage: mockModule.writablePackage,
+							ownerUserId: mockModule.writablePackage.userId,
+							actorUserId: input.user.mcpUser.userId,
+						},
+					}
 				},
-			}
-		},
+				catch: (error) => error,
+			}),
 	),
 }))
 
@@ -92,12 +98,14 @@ test('account package delete requires the typed package name then removes the pa
 	const env = { APP_DB: {} } as Env
 	const user = createUser()
 
-	const missingId = await deleteAccountPackage({
-		env,
-		user,
-		packageId: '',
-		confirmName: '',
-	})
+	const missingId = await runEdge(
+		deleteAccountPackage({
+			env,
+			user,
+			packageId: '',
+			confirmName: '',
+		}),
+	)
 	expect(missingId?.status).toBe(400)
 	expect(missingId?.data).toEqual({
 		ok: false,
@@ -105,12 +113,14 @@ test('account package delete requires the typed package name then removes the pa
 	})
 
 	mockModule.writablePackage = null
-	const missingPackage = await deleteAccountPackage({
-		env,
-		user,
-		packageId: 'pkg-1',
-		confirmName: '@user/notes',
-	})
+	const missingPackage = await runEdge(
+		deleteAccountPackage({
+			env,
+			user,
+			packageId: 'pkg-1',
+			confirmName: '@user/notes',
+		}),
+	)
 	expect(missingPackage?.status).toBe(404)
 	expect(missingPackage?.data).toEqual({
 		ok: false,
@@ -119,12 +129,14 @@ test('account package delete requires the typed package name then removes the pa
 	expect(mockModule.deleteSavedPackageProjection).not.toHaveBeenCalled()
 
 	mockModule.writablePackage = createSavedPackage()
-	const wrongName = await deleteAccountPackage({
-		env,
-		user,
-		packageId: 'pkg-1',
-		confirmName: 'notes',
-	})
+	const wrongName = await runEdge(
+		deleteAccountPackage({
+			env,
+			user,
+			packageId: 'pkg-1',
+			confirmName: 'notes',
+		}),
+	)
 	expect(wrongName?.status).toBe(400)
 	expect(wrongName?.data).toEqual({
 		ok: false,
@@ -133,12 +145,14 @@ test('account package delete requires the typed package name then removes the pa
 	expect(mockModule.deleteSavedPackageProjection).not.toHaveBeenCalled()
 
 	mockModule.deleteSavedPackageProjection.mockResolvedValue(undefined)
-	const deleted = await deleteAccountPackage({
-		env,
-		user,
-		packageId: 'pkg-1',
-		confirmName: '@user/notes',
-	})
+	const deleted = await runEdge(
+		deleteAccountPackage({
+			env,
+			user,
+			packageId: 'pkg-1',
+			confirmName: '@user/notes',
+		}),
+	)
 	expect(deleted?.status).toBe(200)
 	expect(deleted?.data).toEqual({
 		ok: true,

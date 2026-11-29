@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -44,15 +45,17 @@ test('a failed factor cleanup leaves the password, stamp, and reset token untouc
 	sqlite.exec(`DROP TABLE oauth_connections`)
 
 	await expect(
-		applyPasswordChange({
-			db,
-			d1,
-			helpers,
-			userId: 1,
-			stableUserId: ownerIdFromStored(stableUserId),
-			password: 'brand-new-password',
-			clearSecondFactorsAndConnections: true,
-		}),
+		runEdge(
+			applyPasswordChange({
+				db,
+				d1,
+				helpers,
+				userId: 1,
+				stableUserId: ownerIdFromStored(stableUserId),
+				password: 'brand-new-password',
+				clearSecondFactorsAndConnections: true,
+			}),
+		),
 	).rejects.toThrow(/no such table/)
 
 	const row = sqlite
@@ -81,15 +84,17 @@ test('factors are cleared before password_changed_at is stamped', async () => {
 		END;
 	`)
 
-	const result = await applyPasswordChange({
-		db,
-		d1,
-		helpers,
-		userId: 1,
-		stableUserId: ownerIdFromStored(stableUserId),
-		password: 'brand-new-password',
-		clearSecondFactorsAndConnections: true,
-	})
+	const result = await runEdge(
+		applyPasswordChange({
+			db,
+			d1,
+			helpers,
+			userId: 1,
+			stableUserId: ownerIdFromStored(stableUserId),
+			password: 'brand-new-password',
+			clearSecondFactorsAndConnections: true,
+		}),
+	)
 	expect(result.ok).toBe(true)
 
 	const marker = sqlite
@@ -118,14 +123,16 @@ test('password change drops every MCP event subscription for the user with the g
 	insertSubscription.run('sub_two', stableUserId, 'client-b')
 	insertSubscription.run('sub_someone_else', 'someone-else', 'client-a')
 
-	const result = await applyPasswordChange({
-		db,
-		d1,
-		helpers,
-		userId: 1,
-		stableUserId: ownerIdFromStored(stableUserId),
-		password: 'brand-new-password',
-	})
+	const result = await runEdge(
+		applyPasswordChange({
+			db,
+			d1,
+			helpers,
+			userId: 1,
+			stableUserId: ownerIdFromStored(stableUserId),
+			password: 'brand-new-password',
+		}),
+	)
 	expect(result.ok).toBe(true)
 	expect(
 		sqlite
@@ -146,14 +153,16 @@ test('password change cancels pending email changes for the user only', async ()
 			(2, 'bystander-new@example.com', 'bystander-hash', ${Date.now() + 60_000});
 	`)
 
-	const result = await applyPasswordChange({
-		db,
-		d1,
-		helpers,
-		userId: 1,
-		stableUserId: ownerIdFromStored(stableUserId),
-		password: 'brand-new-password',
-	})
+	const result = await runEdge(
+		applyPasswordChange({
+			db,
+			d1,
+			helpers,
+			userId: 1,
+			stableUserId: ownerIdFromStored(stableUserId),
+			password: 'brand-new-password',
+		}),
+	)
 	expect(result.ok).toBe(true)
 	expect(
 		sqlite

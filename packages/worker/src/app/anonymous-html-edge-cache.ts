@@ -1,3 +1,13 @@
+// effect-edge: Cloudflare execution-context background Promise
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { prepareNonceHtmlForDelivery } from './anonymous-html-nonce.ts'
 import { getCanonicalAppBaseUrl } from '#worker/app-base-url.ts'
 import {
@@ -55,10 +65,16 @@ export function isAnonymousHtmlCacheRequest(
 	if (requestBypassesAnonymousHtmlCache(request)) return false
 	if (prefersMarkdown(request)) return false
 	let url: URL
-	try {
-		url = new URL(request.url)
-	} catch {
-		return false
+	{
+		const attempt = Result.try({
+			try: () => new URL(request.url),
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt)) {
+			return false
+		} else {
+			url = attempt.success
+		}
 	}
 	// Legacy app hosts and package-app hosts have their own handlers (308
 	// redirects, package apps) that must run on every request; only the
@@ -149,13 +165,13 @@ export function buildAnonymousHtmlCacheEntry(response: Response, html: string) {
 	})
 }
 
-async function storeCompleteAnonymousHtml(
-	cache: Cache,
-	cacheKey: Request,
-	response: Response,
-) {
+const storeCompleteAnonymousHtml = Effect.fn(
+	'anonymous-html-edge-cache.storeCompleteAnonymousHtml',
+)(function* (cache: Cache, cacheKey: Request, response: Response) {
 	// Buffer first: an errored or truncated body must never reach `put`.
-	const body = await response.text()
+	const body = yield* legacy('anonymous-html-edge-cache.text', () =>
+		response.text(),
+	)
 	const contentType = response.headers.get('Content-Type') ?? ''
 	if (!isStoreableAnonymousCacheBody(contentType, body)) {
 		if (contentType.toLowerCase().includes('text/html')) {
@@ -166,8 +182,12 @@ async function storeCompleteAnonymousHtml(
 		}
 		return
 	}
-	await cache.put(cacheKey, buildAnonymousHtmlCacheEntry(response, body))
-}
+	yield* outbound(
+		'anonymous-html-edge-cache.put',
+		() => cache.put(cacheKey, buildAnonymousHtmlCacheEntry(response, body)),
+		{ timeout: outboundTimeoutMs.http },
+	).pipe(Effect.mapError(outboundCause))
+})
 
 function withAnonymousHtmlCacheLookup(
 	response: Response,
@@ -205,22 +225,33 @@ export function workerDefaultCache(): Cache | null {
 	return store.default ?? null
 }
 
-export async function serveAnonymousHtmlFromCache(
+export const serveAnonymousHtmlFromCache = Effect.fn(
+	'anonymous-html-edge-cache.serveAnonymousHtmlFromCache',
+)(function* (
 	request: Request,
 	env: AnonymousHtmlCacheEnv,
 	ctx: Pick<ExecutionContext, 'waitUntil'>,
 	next: () => Promise<Response>,
 	options: { policy?: AnonymousDocumentCachePolicy; nonce?: string } = {},
-): Promise<Response> {
+): Effect.fn.Return<Response, unknown> {
 	const eligible = isAnonymousHtmlCacheRequest(request, env, options.policy)
 	if (!eligible) {
-		return prepareNonceHtmlForDelivery(await next(), { cached: false })
+		return prepareNonceHtmlForDelivery(
+			yield* legacy('anonymous-html-edge-cache.next', () => next()),
+			{ cached: false },
+		)
 	}
 
 	const cacheKey = buildAnonymousHtmlCacheKey(request, env)
 	const cache = workerDefaultCache()
 	if (cache) {
-		const cached = await cache.match(cacheKey).catch(() => undefined)
+		const cached = yield* outbound(
+			'anonymous-html-edge-cache.match',
+			() => cache.match(cacheKey),
+			{ timeout: outboundTimeoutMs.http },
+		)
+			.pipe(Effect.mapError(outboundCause))
+			.pipe(Effect.catch(() => Effect.sync(() => undefined)))
 		if (cached) {
 			return prepareNonceHtmlForDelivery(
 				withAnonymousHtmlCacheLookup(cached, 'HIT', request.method),
@@ -229,17 +260,21 @@ export async function serveAnonymousHtmlFromCache(
 		}
 	}
 
-	const response = await next()
+	const response = yield* legacy('anonymous-html-edge-cache.next', () => next())
 	if (
 		request.method === 'GET' &&
 		cache &&
 		isAnonymousHtmlCacheStoreable(response)
 	) {
 		ctx.waitUntil(
-			storeCompleteAnonymousHtml(cache, cacheKey, response.clone()).catch(
-				(error: unknown) => {
-					console.debug('anonymous-html-cache-put-failed', error)
-				},
+			runEdge(
+				storeCompleteAnonymousHtml(cache, cacheKey, response.clone()).pipe(
+					Effect.catch((error: unknown) =>
+						Effect.sync(() => {
+							console.debug('anonymous-html-cache-put-failed', error)
+						}),
+					),
+				),
 			),
 		)
 	}
@@ -247,7 +282,7 @@ export async function serveAnonymousHtmlFromCache(
 		withAnonymousHtmlCacheLookup(response, 'MISS', request.method),
 		{ cached: false },
 	)
-}
+})
 
 function expireRetiredSiteBannerDismissCookie(
 	request: Request,
@@ -272,12 +307,13 @@ function expireRetiredSiteBannerDismissCookie(
 	})
 }
 
-export async function deliverAnonymousDocument(
-	request: Request,
-	response: Response,
-) {
+export const deliverAnonymousDocument = Effect.fn(
+	'anonymous-html-edge-cache.deliverAnonymousDocument',
+)(function* (request: Request, response: Response) {
 	return expireRetiredSiteBannerDismissCookie(
 		request,
-		await prepareNonceHtmlForDelivery(response, { cached: false }),
+		yield* Effect.sync(() =>
+			prepareNonceHtmlForDelivery(response, { cached: false }),
+		),
 	)
-}
+})

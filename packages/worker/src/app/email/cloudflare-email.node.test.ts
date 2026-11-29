@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { consoleInfo, consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -39,16 +40,18 @@ test('sendCloudflareEmail delivers through the mock API and handles configuratio
 		).status,
 	).toBe(200)
 
-	const sendResult = await sendCloudflareEmail(
-		{
-			accountId: mockAccountId,
-			apiBaseUrl: mock.origin,
-			apiToken: mock.token,
-		},
-		message('Reset your kody password', {
-			html: '<p>Reset link</p>',
-			text: 'Reset link',
-		}),
+	const sendResult = await runEdge(
+		sendCloudflareEmail(
+			{
+				accountId: mockAccountId,
+				apiBaseUrl: mock.origin,
+				apiToken: mock.token,
+			},
+			message('Reset your kody password', {
+				html: '<p>Reset link</p>',
+				text: 'Reset link',
+			}),
+		),
 	)
 	expect(sendResult).toMatchObject({
 		ok: true,
@@ -73,17 +76,19 @@ test('sendCloudflareEmail delivers through the mock API and handles configuratio
 	})
 
 	const previewAccountId = 'a99ee2e72728dd52902ef288b7b1447d'
-	const previewSend = await sendCloudflareEmail(
-		{
-			accountId: previewAccountId,
-			apiBaseUrl: mock.origin,
-			apiToken: mock.token,
-		},
-		message('Verify your email to finish setting up Kody', {
-			from: 'kody@kody-pr-1.kody-a99.workers.dev',
-			html: '<p>Verify</p>',
-			text: 'Verify',
-		}),
+	const previewSend = await runEdge(
+		sendCloudflareEmail(
+			{
+				accountId: previewAccountId,
+				apiBaseUrl: mock.origin,
+				apiToken: mock.token,
+			},
+			message('Verify your email to finish setting up Kody', {
+				from: 'kody@kody-pr-1.kody-a99.workers.dev',
+				html: '<p>Verify</p>',
+				text: 'Verify',
+			}),
+		),
 	)
 	expect(previewSend.ok).toBe(true)
 
@@ -108,9 +113,11 @@ test('sendCloudflareEmail delivers through the mock API and handles configuratio
 		{ onUnhandledFrame: 'bypass' },
 	)
 	expect(
-		await sendCloudflareEmail(
-			{ accountId: mockAccountId, apiToken: 'test-token' },
-			message('Default base URL', { text: 'body' }),
+		await runEdge(
+			sendCloudflareEmail(
+				{ accountId: mockAccountId, apiToken: 'test-token' },
+				message('Default base URL', { text: 'body' }),
+			),
 		),
 	).toMatchObject({ ok: true })
 	expect(defaultBaseUrlRequests.map((request) => request.url)).toEqual([
@@ -118,12 +125,14 @@ test('sendCloudflareEmail delivers through the mock API and handles configuratio
 	])
 
 	expect(
-		await sendCloudflareEmail(
-			{},
-			message('Skipped email', {
-				html: '<p>secret body</p>',
-				text: 'secret text',
-			}),
+		await runEdge(
+			sendCloudflareEmail(
+				{},
+				message('Skipped email', {
+					html: '<p>secret body</p>',
+					text: 'secret text',
+				}),
+			),
 		),
 	).toEqual({ ok: false, skipped: true })
 	expect(consoleInfo).toHaveBeenCalledTimes(1)
@@ -143,7 +152,9 @@ test('sendCloudflareEmail delivers through the mock API and handles configuratio
 		{ onUnhandledFrame: 'bypass' },
 	)
 	expect(
-		await sendCloudflareEmail(testApiConfig, message('Request failure')),
+		await runEdge(
+			sendCloudflareEmail(testApiConfig, message('Request failure')),
+		),
 	).toEqual({ ok: false, error: 'fetch failed' })
 	// Exactly the one expected warning; anything else the mock swallowed
 	// would be a regression hidden by the opt-in above.
@@ -164,7 +175,7 @@ test('sendCloudflareEmail delivers through the mock API and handles configuratio
 		{ onUnhandledFrame: 'bypass' },
 	)
 	await expect(
-		sendCloudflareEmail(testApiConfig, message('Invalid JSON')),
+		runEdge(sendCloudflareEmail(testApiConfig, message('Invalid JSON'))),
 	).rejects.toThrow('not valid JSON')
 	// The parse failure throws before any operator warning, so the silenced
 	// consoleWarn must not have picked up anything new.
@@ -193,7 +204,9 @@ test('sendCloudflareEmail treats permanent_bounces as failure even when success 
 	)
 	consoleWarn.mockImplementation(() => {})
 	expect(
-		await sendCloudflareEmail(testApiConfig, message('Bounced destination')),
+		await runEdge(
+			sendCloudflareEmail(testApiConfig, message('Bounced destination')),
+		),
 	).toEqual({
 		ok: false,
 		messageId: 'bounce-1',
@@ -229,13 +242,15 @@ test('sendCloudflareEmail keeps success when only some recipients permanently bo
 		{ onUnhandledFrame: 'bypass' },
 	)
 	expect(
-		await sendCloudflareEmail(testApiConfig, {
-			to: ['alice@example.com', 'bob@example.com'],
-			from: 'owner@inbox.example.com',
-			subject: 'Partial bounce',
-			html: '<p>body</p>',
-			text: 'body',
-		}),
+		await runEdge(
+			sendCloudflareEmail(testApiConfig, {
+				to: ['alice@example.com', 'bob@example.com'],
+				from: 'owner@inbox.example.com',
+				subject: 'Partial bounce',
+				html: '<p>body</p>',
+				text: 'body',
+			}),
+		),
 	).toEqual({ ok: true, messageId: 'partial-1' })
 })
 
@@ -263,14 +278,16 @@ test('sendCloudflareEmail defaults Reply-To to support@ when From is kody@ unles
 		['alice@inbox.kody.codes', 'User mail', undefined],
 	] as const
 	for (const [from, subject, replyTo] of sends) {
-		await sendCloudflareEmail(testApiConfig, {
-			to: 'user@example.com',
-			from,
-			subject,
-			html: `<p>${subject}</p>`,
-			text: subject,
-			...(replyTo ? { replyTo } : {}),
-		})
+		await runEdge(
+			sendCloudflareEmail(testApiConfig, {
+				to: 'user@example.com',
+				from,
+				subject,
+				html: `<p>${subject}</p>`,
+				text: subject,
+				...(replyTo ? { replyTo } : {}),
+			}),
+		)
 	}
 
 	expect(
@@ -306,12 +323,14 @@ test('sendCloudflareEmail preserves one retry for transactional transport failur
 		.mockRejectedValueOnce(lost())
 	try {
 		expect(
-			await sendCloudflareEmail(testApiConfig, message('Retry once')),
+			await runEdge(sendCloudflareEmail(testApiConfig, message('Retry once'))),
 		).toMatchObject({ ok: true })
 		expect(fetchSpy).toHaveBeenCalledTimes(2)
 
 		expect(
-			await sendCloudflareEmail(testApiConfig, message('Retry exhausted')),
+			await runEdge(
+				sendCloudflareEmail(testApiConfig, message('Retry exhausted')),
+			),
 		).toEqual({ ok: false, error: 'Network connection lost.' })
 		expect(fetchSpy).toHaveBeenCalledTimes(4)
 	} finally {
@@ -329,9 +348,11 @@ test.each([true, false])(
 		const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(lost)
 		try {
 			expect(
-				await sendCloudflareEmail(
-					{ ...testApiConfig, retryTransportErrors: false },
-					message('Newsletter', { from: 'news@kody.dev' }),
+				await runEdge(
+					sendCloudflareEmail(
+						{ ...testApiConfig, retryTransportErrors: false },
+						message('Newsletter', { from: 'news@kody.dev' }),
+					),
 				),
 			).toEqual({ ok: false, error: 'Network connection lost.' })
 			expect(fetchSpy).toHaveBeenCalledTimes(1)

@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -60,33 +62,40 @@ vi.mock('#app/account-package-approval-requests.ts', () => ({
 		mockModule.approveCredentialNeedsRequest(...args),
 	approveWentPublicRequest: (...args: Array<unknown>) =>
 		mockModule.approveWentPublicRequest(...args),
-	loadPendingPackageApprovals: async () => [],
+	loadPendingPackageApprovals: () =>
+		Effect.try({
+			try: () => {
+				return []
+			},
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#app/account-package-write-access.ts', () => ({
 	loadWritableAccountSavedPackage: vi.fn(
-		async (input: {
-			packageId: string
-			user: { mcpUser: { userId: string } }
-		}) => {
-			if (!mockModule.writablePackage) {
-				return {
-					ok: false as const,
-					response: new Response(
-						JSON.stringify({ ok: false, error: 'Package not found.' }),
-						{ status: 404 },
-					),
-				}
-			}
-			return {
-				ok: true as const,
-				package: {
-					savedPackage: mockModule.writablePackage,
-					ownerUserId: mockModule.writablePackage.userId,
-					actorUserId: input.user.mcpUser.userId,
+		(input: { packageId: string; user: { mcpUser: { userId: string } } }) =>
+			Effect.try({
+				try: () => {
+					if (!mockModule.writablePackage) {
+						return {
+							ok: false as const,
+							response: new Response(
+								JSON.stringify({ ok: false, error: 'Package not found.' }),
+								{ status: 404 },
+							),
+						}
+					}
+					return {
+						ok: true as const,
+						package: {
+							savedPackage: mockModule.writablePackage,
+							ownerUserId: mockModule.writablePackage.userId,
+							actorUserId: input.user.mcpUser.userId,
+						},
+					}
 				},
-			}
-		},
+				catch: (error) => error,
+			}),
 	),
 }))
 
@@ -233,14 +242,16 @@ test('turning on internet-visible with matching approval turns serving on withou
 	mockModule.applyMatchingPinInternetVisible.mockResolvedValue({ ok: true })
 	mockModule.reloadAccountPackagesAfterWrite.mockResolvedValue({ ok: true })
 
-	const response = await setAccountPackageInternetVisible({
-		env,
-		request,
-		user,
-		packageId: 'pkg-1',
-		internetVisible: true,
-		confirmName: 'notes',
-	})
+	const response = await runEdge(
+		setAccountPackageInternetVisible({
+			env,
+			request,
+			user,
+			packageId: 'pkg-1',
+			internetVisible: true,
+			confirmName: 'notes',
+		}),
+	)
 	expect(response?.status).toBe(200)
 	expect(response?.data).toMatchObject({ ok: true })
 	expect(mockModule.applyMatchingPinInternetVisible).toHaveBeenCalledWith(
@@ -271,16 +282,18 @@ test('turning on internet-visible self-publishes when the capability set is empt
 	})
 	mockModule.reloadAccountPackagesAfterWrite.mockResolvedValue({ ok: true })
 
-	const response = await setAccountPackageInternetVisible({
-		env,
-		request: new Request('https://example.com/account/packages.json', {
-			method: 'POST',
+	const response = await runEdge(
+		setAccountPackageInternetVisible({
+			env,
+			request: new Request('https://example.com/account/packages.json', {
+				method: 'POST',
+			}),
+			user,
+			packageId: 'pkg-1',
+			internetVisible: true,
+			confirmName: 'notes',
 		}),
-		user,
-		packageId: 'pkg-1',
-		internetVisible: true,
-		confirmName: 'notes',
-	})
+	)
 	expect(response?.status).toBe(200)
 	expect(response?.data).toMatchObject({ ok: true })
 	expect(mockModule.attemptSelfPublish).toHaveBeenCalledWith(
@@ -314,16 +327,18 @@ test('turning on internet-visible does not recreate a canceled went_public ask a
 	})
 	mockModule.getPendingWentPublicApproval.mockResolvedValueOnce(null)
 
-	const canceled = await setAccountPackageInternetVisible({
-		env,
-		request: new Request('https://example.com/account/packages.json', {
-			method: 'POST',
+	const canceled = await runEdge(
+		setAccountPackageInternetVisible({
+			env,
+			request: new Request('https://example.com/account/packages.json', {
+				method: 'POST',
+			}),
+			user,
+			packageId: 'pkg-1',
+			internetVisible: true,
+			confirmName: 'notes',
 		}),
-		user,
-		packageId: 'pkg-1',
-		internetVisible: true,
-		confirmName: 'notes',
-	})
+	)
 	expect(canceled?.status).toBe(400)
 	expect(mockModule.enqueueWentPublicApproval).not.toHaveBeenCalled()
 	expect(mockModule.applyMatchingPinInternetVisible).not.toHaveBeenCalled()
@@ -331,16 +346,18 @@ test('turning on internet-visible does not recreate a canceled went_public ask a
 	mockModule.getPendingWentPublicApproval.mockResolvedValueOnce({
 		id: 'request-still-pending',
 	})
-	const pending = await setAccountPackageInternetVisible({
-		env,
-		request: new Request('https://example.com/account/packages.json', {
-			method: 'POST',
+	const pending = await runEdge(
+		setAccountPackageInternetVisible({
+			env,
+			request: new Request('https://example.com/account/packages.json', {
+				method: 'POST',
+			}),
+			user,
+			packageId: 'pkg-1',
+			internetVisible: true,
+			confirmName: 'notes',
 		}),
-		user,
-		packageId: 'pkg-1',
-		internetVisible: true,
-		confirmName: 'notes',
-	})
+	)
 	expect(pending?.status).toBe(400)
 	expect(mockModule.enqueueWentPublicApproval).not.toHaveBeenCalled()
 	expect(mockModule.applyMatchingPinInternetVisible).not.toHaveBeenCalled()
@@ -357,25 +374,29 @@ test('turning off internet-visible requires the slug and clears the flag', async
 	mockModule.clearInternetVisible.mockResolvedValue(true)
 	mockModule.reloadAccountPackagesAfterWrite.mockResolvedValue({ ok: true })
 
-	const missing = await setAccountPackageInternetVisible({
-		env,
-		request,
-		user,
-		packageId: 'pkg-1',
-		internetVisible: false,
-		confirmName: '',
-	})
+	const missing = await runEdge(
+		setAccountPackageInternetVisible({
+			env,
+			request,
+			user,
+			packageId: 'pkg-1',
+			internetVisible: false,
+			confirmName: '',
+		}),
+	)
 	expect(missing?.status).toBe(400)
 	expect(mockModule.clearInternetVisible).not.toHaveBeenCalled()
 
-	const ok = await setAccountPackageInternetVisible({
-		env,
-		request,
-		user,
-		packageId: 'pkg-1',
-		internetVisible: false,
-		confirmName: 'notes',
-	})
+	const ok = await runEdge(
+		setAccountPackageInternetVisible({
+			env,
+			request,
+			user,
+			packageId: 'pkg-1',
+			internetVisible: false,
+			confirmName: 'notes',
+		}),
+	)
 	expect(ok?.status).toBe(200)
 	expect(mockModule.clearInternetVisible).toHaveBeenCalled()
 })
@@ -393,20 +414,24 @@ test('approve-capabilities-and-go-public pins without enqueuing, so a request tu
 		capabilitySet: { entries: [], fingerprint: 'reviewed-fp' },
 		wentPublicRequest: null,
 	})
-	mockModule.approveWentPublicRequest.mockResolvedValue({
-		ok: false,
-		status: 409,
-		error: 'This request was already resolved. Reload the page.',
-	})
+	mockModule.approveWentPublicRequest.mockReturnValue(
+		Effect.succeed({
+			ok: false,
+			status: 409,
+			error: 'This request was already resolved. Reload the page.',
+		}),
+	)
 
-	const response = await approveAccountPackageCapabilitiesAndGoPublic({
-		env,
-		request,
-		user,
-		packageId: 'pkg-1',
-		fingerprint: 'reviewed-fp',
-		requestId: 'request-went-public',
-	})
+	const response = await runEdge(
+		approveAccountPackageCapabilitiesAndGoPublic({
+			env,
+			request,
+			user,
+			packageId: 'pkg-1',
+			fingerprint: 'reviewed-fp',
+			requestId: 'request-went-public',
+		}),
+	)
 
 	expect(response?.status).toBe(409)
 	expect(response?.data).toMatchObject({ ok: false })
@@ -440,14 +465,16 @@ test('approve-capabilities-and-go-public repeated after it landed succeeds witho
 		status: 'approved',
 	})
 
-	const response = await approveAccountPackageCapabilitiesAndGoPublic({
-		env,
-		request,
-		user,
-		packageId: 'pkg-1',
-		fingerprint: 'reviewed-fp',
-		requestId: 'request-went-public',
-	})
+	const response = await runEdge(
+		approveAccountPackageCapabilitiesAndGoPublic({
+			env,
+			request,
+			user,
+			packageId: 'pkg-1',
+			fingerprint: 'reviewed-fp',
+			requestId: 'request-went-public',
+		}),
+	)
 
 	expect(response?.status).toBe(200)
 	expect(response?.data).toMatchObject({ ok: true })
@@ -467,25 +494,29 @@ test('approve-capabilities-and-go-public does not go public when the capability 
 		new CapabilityApprovalError('The capability set changed.'),
 	)
 
-	const missingRequest = await approveAccountPackageCapabilitiesAndGoPublic({
-		env,
-		request,
-		user,
-		packageId: 'pkg-1',
-		fingerprint: 'stale-fp',
-		requestId: '',
-	})
+	const missingRequest = await runEdge(
+		approveAccountPackageCapabilitiesAndGoPublic({
+			env,
+			request,
+			user,
+			packageId: 'pkg-1',
+			fingerprint: 'stale-fp',
+			requestId: '',
+		}),
+	)
 	expect(missingRequest?.status).toBe(400)
 	expect(mockModule.approvePackageCapabilitySet).not.toHaveBeenCalled()
 
-	const response = await approveAccountPackageCapabilitiesAndGoPublic({
-		env,
-		request,
-		user,
-		packageId: 'pkg-1',
-		fingerprint: 'stale-fp',
-		requestId: 'request-went-public',
-	})
+	const response = await runEdge(
+		approveAccountPackageCapabilitiesAndGoPublic({
+			env,
+			request,
+			user,
+			packageId: 'pkg-1',
+			fingerprint: 'stale-fp',
+			requestId: 'request-went-public',
+		}),
+	)
 
 	expect(response?.status).toBe(400)
 	expect(response?.data).toMatchObject({
@@ -515,17 +546,21 @@ test('a failing audit write does not block the approval', async () => {
 	mockModule.writablePackage = createSavedPackage(false)
 	mockModule.loadOrgBindingForOrg.mockResolvedValue(null)
 	mockModule.logOrgAuditEvent.mockRejectedValue(new Error('audit down'))
-	mockModule.approveWentPublicRequest.mockResolvedValue({ ok: true })
+	mockModule.approveWentPublicRequest.mockReturnValue(
+		Effect.succeed({ ok: true }),
+	)
 	mockModule.reloadAccountPackagesAfterWrite.mockResolvedValue({ ok: true })
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 
-	const response = await approveAccountPackageWentPublic({
-		env,
-		request,
-		user,
-		packageId: 'pkg-1',
-		requestId: 'request-went-public',
-	})
+	const response = await runEdge(
+		approveAccountPackageWentPublic({
+			env,
+			request,
+			user,
+			packageId: 'pkg-1',
+			requestId: 'request-went-public',
+		}),
+	)
 
 	expect(response?.status).toBe(200)
 	expect(consoleError).toHaveBeenCalled()

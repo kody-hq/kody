@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	createAuthCookie,
@@ -19,13 +20,15 @@ const stableUserId = testStableUserIdFromEmail(email)
 
 async function sessionRequest(url: string, sessionStableUserId = stableUserId) {
 	setAuthSessionSecret(testCookieSecret)
-	const cookie = await createAuthCookie(
-		{
-			stableUserId: sessionStableUserId,
-			email,
-			rememberMe: false,
-		} satisfies AuthSession,
-		false,
+	const cookie = await runEdge(
+		createAuthCookie(
+			{
+				stableUserId: sessionStableUserId,
+				email,
+				rememberMe: false,
+			} satisfies AuthSession,
+			false,
+		),
 	)
 	return new Request(url, { headers: { Cookie: cookie } })
 }
@@ -108,31 +111,37 @@ function createUsersDb(
 
 test('readAuthenticatedAppUser returns null without a cookie or for unknown stable user ids', async () => {
 	expect(
-		await readAuthenticatedAppUser(
-			new Request('https://example.com/account/secrets.json'),
-			{ COOKIE_SECRET: testCookieSecret } as Env,
+		await runEdge(
+			readAuthenticatedAppUser(
+				new Request('https://example.com/account/secrets.json'),
+				{ COOKIE_SECRET: testCookieSecret } as Env,
+			),
 		),
 	).toBeNull()
 
 	expect(
-		await readAuthenticatedAppUser(
-			await sessionRequest(
-				'https://example.com/account/profile.json',
-				'f'.repeat(64),
+		await runEdge(
+			readAuthenticatedAppUser(
+				await sessionRequest(
+					'https://example.com/account/profile.json',
+					'f'.repeat(64),
+				),
+				createUsersDb(),
 			),
-			createUsersDb(),
 		),
 	).toBeNull()
 })
 
 test('readAuthenticatedAppUser fails closed to empty roles when the rbac query errors', async () => {
 	consoleError.mockImplementation(() => {})
-	const user = await readAuthenticatedAppUser(
-		await sessionRequest('https://example.com/session'),
-		createUsersDb({
-			user: { username: 'resilient-user', password_hash: 'irrelevant' },
-			rolesError: true,
-		}),
+	const user = await runEdge(
+		readAuthenticatedAppUser(
+			await sessionRequest('https://example.com/session'),
+			createUsersDb({
+				user: { username: 'resilient-user', password_hash: 'irrelevant' },
+				rolesError: true,
+			}),
+		),
 	)
 	expect(user).toMatchObject({
 		username: 'resilient-user',
@@ -148,10 +157,12 @@ test('deleting accounts are invalid for normal requests but can retry deletion',
 	})
 	const url = 'https://example.com/account/delete'
 	await expect(
-		readAuthenticatedAppUser(await sessionRequest(url), env),
+		runEdge(readAuthenticatedAppUser(await sessionRequest(url), env)),
 	).resolves.toBeNull()
 	await expect(
-		readAuthenticatedAppUserForDeletion(await sessionRequest(url), env),
+		runEdge(
+			readAuthenticatedAppUserForDeletion(await sessionRequest(url), env),
+		),
 	).resolves.toEqual(
 		expect.objectContaining({ userId: 7, username: 'deleting-user' }),
 	)
@@ -166,10 +177,12 @@ test('soft-deleted accounts are invalid even for deletion retry', async () => {
 	})
 	const url = 'https://example.com/@soft-deleted-user/-/billing.json'
 	await expect(
-		readAuthenticatedAppUser(await sessionRequest(url), env),
+		runEdge(readAuthenticatedAppUser(await sessionRequest(url), env)),
 	).resolves.toBeNull()
 	await expect(
-		readAuthenticatedAppUserForDeletion(await sessionRequest(url), env),
+		runEdge(
+			readAuthenticatedAppUserForDeletion(await sessionRequest(url), env),
+		),
 	).resolves.toBeNull()
 })
 
@@ -181,7 +194,9 @@ test('missing personal-org membership fails closed as signed out instead of 500'
 	const request = await sessionRequest(
 		'https://example.com/account/organizations.json',
 	)
-	await expect(readAuthenticatedAppUser(request, env)).resolves.toBeNull()
+	await expect(
+		runEdge(readAuthenticatedAppUser(request, env)),
+	).resolves.toBeNull()
 	// Same-request SSR/login must see signed-out + destroy-cookie so a live
 	// person with no personal-org membership cannot redirect-loop on /login.
 	const resolved = await loadResolvedRequestAuth(request, env)
@@ -194,24 +209,28 @@ test('resource binding reuses original RPC authentication without trusting resou
 	const counts = { batch: 0, flagPrepares: 0 }
 	const env = createUsersDb({ user: { username: 'html-user' }, counts })
 	const original = await sessionRequest('https://example.com/_serverFn/read')
-	const first = await readAuthenticatedAppUser(original, env)
+	const first = await runEdge(readAuthenticatedAppUser(original, env))
 	// The synthetic resource URL has no credentials. Identity comes only from
 	// the original HTTP request, and shares its existing request-scoped lookup.
 	const resourceRequest = new Request('https://example.com/account/memories')
-	const second = await readAuthenticatedAppUser(original, env, {
-		resourceRequest,
-	})
+	const second = await runEdge(
+		readAuthenticatedAppUser(original, env, {
+			resourceRequest,
+		}),
+	)
 	expect(second?.mcpUser.userId).toBe(first?.mcpUser.userId)
 	expect(second).not.toBeNull()
 	expect(counts.batch).toBe(1)
 	// Supplying an authenticated resource request cannot authenticate an anonymous RPC.
 	expect(
-		await readAuthenticatedAppUser(
-			new Request('https://example.com/_serverFn/read'),
-			env,
-			{
-				resourceRequest: original,
-			},
+		await runEdge(
+			readAuthenticatedAppUser(
+				new Request('https://example.com/_serverFn/read'),
+				env,
+				{
+					resourceRequest: original,
+				},
+			),
 		),
 	).toBeNull()
 })

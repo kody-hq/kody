@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { test, expect } from 'vitest'
 import {
 	parseDesktopAuthRequest,
@@ -19,14 +20,20 @@ test('desktop sign-in accepts only exact loopback callbacks with PKCE and state'
 		'http://127.0.0.1:54321/other',
 		'http://127.0.0.1:54321/kody/desktop/callback?next=evil',
 	])
-		expect(() => parseDesktopAuthRequest({ ...valid, callback })).toThrow()
+		expect(() => parseDesktopAuthRequest({ ...valid, callback })).toThrow(
+			'Invalid desktop sign-in request.',
+		)
 	expect(() =>
 		parseDesktopAuthRequest({ ...valid, challenge: 'plain' }),
-	).toThrow()
-	expect(() => parseDesktopAuthRequest({ ...valid, state: '' })).toThrow()
+	).toThrow('Invalid desktop sign-in request.')
+	expect(() => parseDesktopAuthRequest({ ...valid, state: '' })).toThrow(
+		'Invalid desktop sign-in request.',
+	)
 })
 test('PKCE uses S256 base64url', async () => {
 	expect(
-		await desktopAuthHash('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'),
+		await runEdge(
+			desktopAuthHash('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'),
+		),
 	).toBe('E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM')
 })

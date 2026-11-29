@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import {
@@ -70,11 +71,13 @@ test('tagExistingKitSubscriberOnSignup tags existing subscribers, skips unknowns
 		),
 	])
 
-	const tagged = await tagExistingKitSubscriberOnSignup({
-		apiKey: 'key',
-		email: 'ada@example.com',
-		tagId: 123,
-	})
+	const tagged = await runEdge(
+		tagExistingKitSubscriberOnSignup({
+			apiKey: 'key',
+			email: 'ada@example.com',
+			tagId: 123,
+		}),
+	)
 	expect(tagged).toEqual({ tagged: true, subscriberId: 9 })
 	expect(existingCalls.map((call) => call.method)).toEqual(['GET', 'POST'])
 	expect(existingCalls.every((call) => call.apiKey === 'key')).toBe(true)
@@ -93,11 +96,13 @@ test('tagExistingKitSubscriberOnSignup tags existing subscribers, skips unknowns
 
 	const missingBefore = existingCalls.length
 	expect(
-		await tagExistingKitSubscriberOnSignup({
-			apiKey: 'key',
-			email: 'new@example.com',
-			tagId: 123,
-		}),
+		await runEdge(
+			tagExistingKitSubscriberOnSignup({
+				apiKey: 'key',
+				email: 'new@example.com',
+				tagId: 123,
+			}),
+		),
 	).toEqual({ tagged: false, reason: 'not_found' })
 	expect(existingCalls.length - missingBefore).toBe(1)
 
@@ -107,10 +112,12 @@ test('tagExistingKitSubscriberOnSignup tags existing subscribers, skips unknowns
 		),
 	)
 	await expect(
-		tagExistingKitSubscriberOnSignup({
-			apiKey: 'key',
-			email: 'ada@example.com',
-		}),
+		runEdge(
+			tagExistingKitSubscriberOnSignup({
+				apiKey: 'key',
+				email: 'ada@example.com',
+			}),
+		),
 	).rejects.toMatchObject({
 		name: 'KitSignupError',
 		kind: 'client',

@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Cause from 'effect/Cause'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { viewerIsSavedPackageOrgOwner } from '#app/package-viewer-access.ts'
 import { CommunityActionError } from '#worker/community/errors.ts'
@@ -9,16 +12,18 @@ import {
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
-export async function adoptAccountPackageFork(input: {
+export const adoptAccountPackageFork = Effect.fn(
+	'account-package-adopt.adoptAccountPackageFork',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedUser
 	packageId: string
 	reviewNote: string
-}): Promise<PackageMutationResult> {
+}): Effect.fn.Return<PackageMutationResult, unknown> {
 	const packageId = input.packageId.trim()
 	if (!packageId) {
 		return packageMutationResult(
@@ -26,17 +31,19 @@ export async function adoptAccountPackageFork(input: {
 			400,
 		)
 	}
-	const savedPackage = await getSavedPackageByIdInAnyOrg(
-		input.env.APP_DB,
-		packageId,
+	const savedPackage = yield* legacy(
+		'account-package-adopt.getSavedPackageByIdInAnyOrg',
+		() => getSavedPackageByIdInAnyOrg(input.env.APP_DB, packageId),
 	)
 	if (
 		!savedPackage ||
-		!(await viewerIsSavedPackageOrgOwner({
-			env: input.env,
-			viewer: input.user.mcpUser,
-			ownerId: savedPackage.userId,
-		}))
+		!(yield* legacy('account-package-adopt.viewerIsSavedPackageOrgOwner', () =>
+			viewerIsSavedPackageOrgOwner({
+				env: input.env,
+				viewer: input.user.mcpUser,
+				ownerId: savedPackage.userId,
+			}),
+		))
 	) {
 		return packageMutationResult(
 			{ ok: false, error: 'Package not found.' },
@@ -44,18 +51,36 @@ export async function adoptAccountPackageFork(input: {
 		)
 	}
 	const ownerUserId = savedPackage.userId
-	try {
-		await adoptCommunityFork({
-			env: input.env,
-			userId: ownerUserId,
-			packageId,
-			reviewSummary: input.reviewNote.trim(),
-		})
-	} catch (error) {
-		if (error instanceof CommunityActionError) {
-			return packageMutationResult({ ok: false, error: error.message }, 400)
-		}
-		throw error
-	}
+	const attempt = yield* Effect.gen(function* () {
+		yield* legacy('account-package-adopt.adoptCommunityFork', () =>
+			adoptCommunityFork({
+				env: input.env,
+				userId: ownerUserId,
+				packageId,
+				reviewSummary: input.reviewNote.trim(),
+			}),
+		)
+
+		return { kind: 'continue' } as const
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
+
+				if (error instanceof CommunityActionError) {
+					return {
+						kind: 'return',
+						value: packageMutationResult(
+							{ ok: false, error: error.message },
+							400,
+						),
+					} as const
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+	if (attempt.kind === 'return') return attempt.value
+
 	return packageMutationResult({ ok: true, packageId })
-}
+})

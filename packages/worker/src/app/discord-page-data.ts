@@ -1,13 +1,17 @@
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 import { kodyDiscordInviteUrl } from '#universal/community-links.ts'
 import type { DiscordPageLoaderData } from '#universal/loader-data.ts'
 import { isDiscordGuildRoleSyncConfigured } from '#worker/discord/guild-role.ts'
 import { getEnabledOauthProviders } from '#app/oauth-providers.ts'
 import { getTurnstileSiteKey } from '#app/public-form-protection.ts'
 
-export async function loadDiscordPageData(input: {
+export const loadDiscordPageData = Effect.fn(
+	'discord-page-data.loadDiscordPageData',
+)(function* (input: {
 	env: Env
 	userId?: number
-}): Promise<DiscordPageLoaderData> {
+}): Effect.fn.Return<DiscordPageLoaderData, unknown> {
 	const discordProviderAvailable = getEnabledOauthProviders(input.env).includes(
 		'discord',
 	)
@@ -25,12 +29,14 @@ export async function loadDiscordPageData(input: {
 		}
 	}
 
-	const connection = await input.env.APP_DB.prepare(
-		`SELECT provider_display_name FROM oauth_connections
+	const connection = yield* d1('discord-page-data.first', () =>
+		input.env.APP_DB.prepare(
+			`SELECT provider_display_name FROM oauth_connections
 		 WHERE user_id = ? AND provider_name = 'discord'`,
-	)
-		.bind(input.userId)
-		.first<{ provider_display_name: string | null }>()
+		)
+			.bind(input.userId)
+			.first<{ provider_display_name: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 
 	return {
 		ok: true,
@@ -43,4 +49,4 @@ export async function loadDiscordPageData(input: {
 		inviteUrl: kodyDiscordInviteUrl,
 		turnstileSiteKey,
 	}
-}
+})

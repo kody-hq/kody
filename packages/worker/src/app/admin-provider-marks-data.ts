@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import type { AdminProviderMarksLoaderData } from '#universal/loader-data.ts'
 import {
 	buildProviderMarkLogoPath,
@@ -5,10 +7,15 @@ import {
 	listPlatformProviderMarks,
 } from '#worker/integrations/provider-marks.ts'
 
-export async function loadAdminProviderMarksData(
+export const loadAdminProviderMarksData = Effect.fn(
+	'admin-provider-marks-data.loadAdminProviderMarksData',
+)(function* (
 	env: Pick<Env, 'APP_DB'>,
-): Promise<AdminProviderMarksLoaderData> {
-	const marks = await listPlatformProviderMarks({ db: env.APP_DB })
+): Effect.fn.Return<AdminProviderMarksLoaderData, unknown> {
+	const marks = yield* legacy(
+		'admin-provider-marks-data.listPlatformProviderMarks',
+		() => listPlatformProviderMarks({ db: env.APP_DB }),
+	)
 	return {
 		ok: true,
 		marks: marks.map((mark) => ({
@@ -21,4 +28,4 @@ export async function loadAdminProviderMarksData(
 			updatedAt: mark.updatedAt,
 		})),
 	}
-}
+})

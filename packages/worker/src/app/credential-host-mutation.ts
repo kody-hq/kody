@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { readNonEmptyTrimmedString } from '#app/request-body.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -18,11 +21,9 @@ import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { SetCredentialHostsResponse } from '#universal/credentials-list.ts'
 
-export async function setCredentialHosts(input: {
-	env: Env
-	user: AuthenticatedAppUser
-	body: object
-}) {
+export const setCredentialHosts = Effect.fn(
+	'credential-host-mutation.setCredentialHosts',
+)(function* (input: { env: Env; user: AuthenticatedAppUser; body: object }) {
 	const credentialId = readNonEmptyTrimmedString(input.body, 'credentialId')
 	if (!credentialId) {
 		return operationResult(
@@ -40,46 +41,59 @@ export async function setCredentialHosts(input: {
 	}
 	const request = input.user.request
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
-	try {
-		const credential = await getOrgCredential(
-			input.env.APP_DB,
-			orgId,
-			credentialId,
+	return yield* Effect.gen(function* () {
+		const credential = yield* legacy(
+			'credential-host-mutation.getOrgCredential',
+			() => getOrgCredential(input.env.APP_DB, orgId, credentialId),
 		)
 		if (!credential?.live) {
-			await authorize(
-				{ env: input.env, request },
-				'secret:write',
-				missingCredentialResource(request.org.id, credentialId),
+			yield* legacy('credential-host-mutation.authorize', () =>
+				authorize(
+					{ env: input.env, request },
+					'secret:write',
+					missingCredentialResource(request.org.id, credentialId),
+				),
 			)
 			return operationResult(
 				{ ok: false, error: 'No credential with that id in this org.' },
 				404,
 			)
 		}
-		await authorize(
-			{ env: input.env, request },
-			`${credentialPermissionFamily(credential.kind)}:write`,
-			credentialResource(request.org.id, credential),
+		yield* legacy('credential-host-mutation.authorize', () =>
+			authorize(
+				{ env: input.env, request },
+				`${credentialPermissionFamily(credential.kind)}:write`,
+				credentialResource(request.org.id, credential),
+			),
 		)
-		const updated = await updateCredentialHosts({
-			db: input.env.APP_DB,
-			orgId,
-			credentialId: credential.id,
-			hosts: parsed.hosts,
-			audit: orgAuditWriterFromRequest(input.env, request),
-		})
+		const updated = yield* legacy(
+			'credential-host-mutation.updateCredentialHosts',
+			() =>
+				updateCredentialHosts({
+					db: input.env.APP_DB,
+					orgId,
+					credentialId: credential.id,
+					hosts: parsed.hosts,
+					audit: orgAuditWriterFromRequest(input.env, request),
+				}),
+		)
 		return operationResult({
 			ok: true,
 			...updated,
 		} satisfies SetCredentialHostsResponse)
-	} catch (error) {
-		if (error instanceof AuthorizationError) {
-			return operationResult({ ok: false, error: error.message }, 403)
-		}
-		if (error instanceof McpCallerError) {
-			return operationResult({ ok: false, error: error.message }, 400)
-		}
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
+
+				if (error instanceof AuthorizationError) {
+					return operationResult({ ok: false, error: error.message }, 403)
+				}
+				if (error instanceof McpCallerError) {
+					return operationResult({ ok: false, error: error.message }, 400)
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})

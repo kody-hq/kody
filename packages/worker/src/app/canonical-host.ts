@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 import { parsePackageAppRequestHost } from '#worker/app-base-url.ts'
 import { parseLegacyHosts } from '#worker/app-legacy-redirect.ts'
@@ -19,11 +20,11 @@ function requestHostname(url: URL) {
 function configuredAppHostname(env: CanonicalHostEnv) {
 	const configured = env.APP_BASE_URL?.trim()
 	if (!configured) return null
-	try {
-		return requestHostname(new URL(configured))
-	} catch {
-		return null
-	}
+	const result = Result.try({
+		try: () => requestHostname(new URL(configured)),
+		catch: (error) => error,
+	})
+	return Result.isSuccess(result) ? result.success : null
 }
 
 /**
@@ -40,10 +41,16 @@ export function isAllowedRequestHost(input: {
 	if (isNonProductionRuntime(input.env)) return true
 
 	let url: URL
-	try {
-		url = new URL(input.request.url)
-	} catch {
-		return false
+	{
+		const attempt2 = Result.try({
+			try: () => new URL(input.request.url),
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt2)) {
+			return false
+		} else {
+			url = attempt2.success
+		}
 	}
 
 	if (input.allowedHealthPath && url.pathname === input.allowedHealthPath) {

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import {
@@ -60,14 +61,16 @@ test('redirectToLoginWhenUnauthenticated clears a stale session cookie', async (
 		email: 'missing@example.com',
 		rememberMe: false,
 	}
-	const cookie = await createAuthCookie(session, false)
+	const cookie = await runEdge(createAuthCookie(session, false))
 	const env = createStaleSessionTestEnv()
 
-	const response = await redirectToLoginWhenUnauthenticated(
-		new Request('https://example.com/account', {
-			headers: { Cookie: cookie },
-		}),
-		env,
+	const response = await runEdge(
+		redirectToLoginWhenUnauthenticated(
+			new Request('https://example.com/account', {
+				headers: { Cookie: cookie },
+			}),
+			env,
+		),
 	)
 
 	expect(response.status).toBe(302)

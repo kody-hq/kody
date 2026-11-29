@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 /**
  * Personal-org credential detail soft-fails: list stays up when selected-only
  * work (usage, grants, local reads) rejects. Metadata only; no secret values.
@@ -9,6 +11,8 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
+import type * as credentialLocalReads from '#app/credential-local-reads.ts'
+import type * as credentialDetail from '#worker/credentials/credential-detail.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -24,10 +28,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/credentials/credential-detail.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<
-			typeof import('#worker/credentials/credential-detail.ts')
-		>()
+	const actual = await importOriginal<typeof credentialDetail>()
 	return {
 		...actual,
 		loadCredentialDetail: async (
@@ -40,14 +41,13 @@ vi.mock('#worker/credentials/credential-detail.ts', async (importOriginal) => {
 })
 
 vi.mock('#app/credential-local-reads.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#app/credential-local-reads.ts')>()
+	const actual = await importOriginal<typeof credentialLocalReads>()
 	return {
 		...actual,
-		loadCredentialLocalReadsView: async (
+		loadCredentialLocalReadsView: (
 			...args: Parameters<typeof actual.loadCredentialLocalReadsView>
 		) => {
-			if (mocks.localReadsError) throw mocks.localReadsError
+			if (mocks.localReadsError) return Effect.fail(mocks.localReadsError)
 			return actual.loadCredentialLocalReadsView(...args)
 		},
 	}
@@ -143,11 +143,13 @@ test('personal org credential detail keeps the list and local-reads pane', async
 	mocks.detailError = null
 	mocks.localReadsError = null
 	const t = await setup()
-	const page = await loadAccountCredentialsData({
-		env: t.env,
-		user: t.user,
-		selectedId: t.credentialId,
-	})
+	const page = await runEdge(
+		loadAccountCredentialsData({
+			env: t.env,
+			user: t.user,
+			selectedId: t.credentialId,
+		}),
+	)
 	expect(page.ok).toBe(true)
 	expect(page.teamOrg).toBe(false)
 	expect(page.credentials.some((item) => item.id === t.credentialId)).toBe(true)
@@ -173,11 +175,13 @@ test('personal org detail degrades selected sections when detail load rejects', 
 	mocks.detailError = new Error('detail blew up')
 	mocks.localReadsError = null
 	const t = await setup()
-	const page = await loadAccountCredentialsData({
-		env: t.env,
-		user: t.user,
-		selectedId: t.credentialId,
-	})
+	const page = await runEdge(
+		loadAccountCredentialsData({
+			env: t.env,
+			user: t.user,
+			selectedId: t.credentialId,
+		}),
+	)
 	expect(page.ok).toBe(true)
 	expect(page.credentials.some((item) => item.id === t.credentialId)).toBe(true)
 	expect(page.selected).toEqual({
@@ -200,11 +204,13 @@ test('personal org detail keeps selected metadata when local reads reject', asyn
 	mocks.detailError = null
 	mocks.localReadsError = new Error('local reads blew up')
 	const t = await setup()
-	const page = await loadAccountCredentialsData({
-		env: t.env,
-		user: t.user,
-		selectedId: t.credentialId,
-	})
+	const page = await runEdge(
+		loadAccountCredentialsData({
+			env: t.env,
+			user: t.user,
+			selectedId: t.credentialId,
+		}),
+	)
 	expect(page.ok).toBe(true)
 	expect(page.selected?.id).toBe(t.credentialId)
 	expect(page.selected?.usageUnreadable).toBe(0)

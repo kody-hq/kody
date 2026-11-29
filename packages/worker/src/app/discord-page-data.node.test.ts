@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
@@ -21,10 +22,12 @@ async function loadDiscordPageForRequest(input: {
 	env: Env
 	request: Request
 }) {
-	const user = await readAuthenticatedAppUser(input.request, input.env, {
-		prefetchFeatureFlags: true,
-	})
-	return loadDiscordPageData({ env: input.env, userId: user?.userId })
+	const user = await runEdge(
+		readAuthenticatedAppUser(input.request, input.env, {
+			prefetchFeatureFlags: true,
+		}),
+	)
+	return runEdge(loadDiscordPageData({ env: input.env, userId: user?.userId }))
 }
 
 function createAppEnv(
@@ -83,10 +86,12 @@ test('discord page reports guest, unconnected, and connected states', async () =
 		email: 'member@example.com',
 	})
 	expect(
-		await loadDiscordPageData({
-			env,
-			userId: 7,
-		}),
+		await runEdge(
+			loadDiscordPageData({
+				env,
+				userId: 7,
+			}),
+		),
 	).toEqual({
 		ok: true,
 		signedIn: true,
@@ -107,10 +112,12 @@ test('discord page reports guest, unconnected, and connected states', async () =
 		.run('discord', '333333333333333333', 7, 'Kody Fan')
 
 	expect(
-		await loadDiscordPageData({
-			env,
-			userId: 7,
-		}),
+		await runEdge(
+			loadDiscordPageData({
+				env,
+				userId: 7,
+			}),
+		),
 	).toMatchObject({
 		signedIn: true,
 		discordConnected: true,
@@ -119,50 +126,58 @@ test('discord page reports guest, unconnected, and connected states', async () =
 	})
 
 	expect(
-		await loadDiscordPageData({
-			env: createAppEnv(db, {
-				DISCORD_BOT_TOKEN: 'bot-token-test',
-				DISCORD_GUILD_ID: '111111111111111111',
-				DISCORD_MEMBER_ROLE_ID: '222222222222222222',
+		await runEdge(
+			loadDiscordPageData({
+				env: createAppEnv(db, {
+					DISCORD_BOT_TOKEN: 'bot-token-test',
+					DISCORD_GUILD_ID: '111111111111111111',
+					DISCORD_MEMBER_ROLE_ID: '222222222222222222',
+				}),
+				userId: 7,
 			}),
-			userId: 7,
-		}),
+		),
 	).toMatchObject({
 		discordConnected: true,
 		canSyncDiscordRoles: true,
 	})
 
 	expect(
-		await loadDiscordPageData({
-			env: createAppEnv(db, {
-				DISCORD_CLIENT_ID: '',
-				DISCORD_CLIENT_SECRET: '',
+		await runEdge(
+			loadDiscordPageData({
+				env: createAppEnv(db, {
+					DISCORD_CLIENT_ID: '',
+					DISCORD_CLIENT_SECRET: '',
+				}),
+				userId: 7,
 			}),
-			userId: 7,
-		}),
+		),
 	).toMatchObject({
 		discordProviderAvailable: false,
 	})
 
 	expect(
-		await loadDiscordPageData({
-			env: createAppEnv(db, {
-				TURNSTILE_SITE_KEY: '1x00000000000000000000AA',
-				TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA',
+		await runEdge(
+			loadDiscordPageData({
+				env: createAppEnv(db, {
+					TURNSTILE_SITE_KEY: '1x00000000000000000000AA',
+					TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA',
+				}),
+				userId: 7,
 			}),
-			userId: 7,
-		}),
+		),
 	).toMatchObject({
 		turnstileSiteKey: '1x00000000000000000000AA',
 	})
 
-	const sessionCookie = await createAuthCookie(
-		{
-			stableUserId,
-			email: 'member@example.com',
-			rememberMe: false,
-		},
-		false,
+	const sessionCookie = await runEdge(
+		createAuthCookie(
+			{
+				stableUserId,
+				email: 'member@example.com',
+				rememberMe: false,
+			},
+			false,
+		),
 	)
 	const signedIn = await loadDiscordPageForRequest({
 		env,

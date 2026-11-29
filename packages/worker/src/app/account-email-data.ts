@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import * as DateTime from 'effect/DateTime'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { authorize } from '#worker/authorization/authorize.ts'
 import { loadReadableEmailInboxIds } from '#worker/email/authorize-email-message.ts'
@@ -52,7 +57,7 @@ import { readPagination } from '#worker/query-params.ts'
 import { loadOutboundDeliveryPause } from '#worker/email/outbound-consecutive-failures.ts'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 const accountEmailBasePath = '/account/email'
@@ -215,11 +220,21 @@ export function readAccountEmailSelectedMessageId(
 	if (url.pathname.startsWith(detailPrefix)) {
 		const segment = url.pathname.slice(detailPrefix.length)
 		if (segment && !segment.includes('/')) {
-			try {
-				const messageId = decodeURIComponent(segment)
-				if (messageId) return messageId
-			} catch {
-				if (segment) return segment
+			{
+				const attempt = Result.try({
+					try: () => {
+						const messageId = decodeURIComponent(segment)
+						if (messageId) return { kind: 'return', value: messageId } as const
+
+						return { kind: 'continue' } as const
+					},
+					catch: (error) => error,
+				})
+				if (Result.isFailure(attempt)) {
+					if (segment) return segment
+				} else {
+					if (attempt.success.kind === 'return') return attempt.success.value
+				}
 			}
 		}
 	}
@@ -266,39 +281,52 @@ function messageToListItem(
 	}
 }
 
-async function loadUsage(input: {
+const loadUsage = Effect.fn('account-email-data.loadUsage')(function* (input: {
 	db: D1Database
 	env: EntitlementUsageEnv
 	userId: OwnerId
 	email: string | null
-}): Promise<AccountEmailUsage> {
-	const now = new Date()
-	const entitlement = await getUserEntitlement(input.db, {
-		userId: input.userId,
-		email: input.email,
-	})
+}): Effect.fn.Return<AccountEmailUsage, unknown> {
+	const now = yield* DateTime.nowAsDate
+	const entitlement = yield* legacy(
+		'account-email-data.getUserEntitlement',
+		() =>
+			getUserEntitlement(input.db, {
+				userId: input.userId,
+				email: input.email,
+			}),
+	)
 	const plan: PlanName = entitlement.plan
-	const [storedMessages, sendsToday, receivesToday] = await Promise.all([
-		readCurrentEntitlementResourceUsage({
-			db: input.db,
-			env: input.env,
-			userId: input.userId,
-			resource: 'stored_email_messages',
-			now,
-		}),
-		readDailyEntitlementResourceUsage({
-			env: input.env,
-			userId: input.userId,
-			resource: 'email_sends_per_day',
-			now,
-		}),
-		readDailyEntitlementResourceUsage({
-			env: input.env,
-			userId: input.userId,
-			resource: 'email_receives_per_day',
-			now,
-		}),
-	])
+	const [storedMessages, sendsToday, receivesToday] = yield* Effect.all(
+		[
+			legacy('account-email-data.readCurrentEntitlementResourceUsage', () =>
+				readCurrentEntitlementResourceUsage({
+					db: input.db,
+					env: input.env,
+					userId: input.userId,
+					resource: 'stored_email_messages',
+					now,
+				}),
+			),
+			legacy('account-email-data.readDailyEntitlementResourceUsage', () =>
+				readDailyEntitlementResourceUsage({
+					env: input.env,
+					userId: input.userId,
+					resource: 'email_sends_per_day',
+					now,
+				}),
+			),
+			legacy('account-email-data.readDailyEntitlementResourceUsage', () =>
+				readDailyEntitlementResourceUsage({
+					env: input.env,
+					userId: input.userId,
+					resource: 'email_receives_per_day',
+					now,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		plan,
 		day: utcDayKey(now),
@@ -324,33 +352,42 @@ async function loadUsage(input: {
 			now,
 		),
 	}
-}
+})
 
-async function loadInboxes(input: {
-	db: D1Database
-	userId: OwnerId
-}): Promise<Array<AccountEmailInbox>> {
-	const [inboxes, addresses] = await Promise.all([
-		listEmailInboxesForUser(input),
-		listEmailInboxAddressesForUser(input),
-	])
-	return inboxes.map((inbox) => ({
-		id: inbox.id,
-		name: inbox.name,
-		description: inbox.description,
-		enabled: inbox.enabled,
-		addresses: addresses
-			.filter((address) => address.inboxId === inbox.id)
-			.map((address) => ({
-				id: address.id,
-				address: address.address,
-				enabled: address.enabled,
-				created_at: address.createdAt,
-			})),
-		created_at: inbox.createdAt,
-		updated_at: inbox.updatedAt,
-	}))
-}
+const loadInboxes = Effect.fn('account-email-data.loadInboxes')(
+	function* (input: {
+		db: D1Database
+		userId: OwnerId
+	}): Effect.fn.Return<Array<AccountEmailInbox>, unknown> {
+		const [inboxes, addresses] = yield* Effect.all(
+			[
+				legacy('account-email-data.listEmailInboxesForUser', () =>
+					listEmailInboxesForUser(input),
+				),
+				legacy('account-email-data.listEmailInboxAddressesForUser', () =>
+					listEmailInboxAddressesForUser(input),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		return inboxes.map((inbox) => ({
+			id: inbox.id,
+			name: inbox.name,
+			description: inbox.description,
+			enabled: inbox.enabled,
+			addresses: addresses
+				.filter((address) => address.inboxId === inbox.id)
+				.map((address) => ({
+					id: address.id,
+					address: address.address,
+					enabled: address.enabled,
+					created_at: address.createdAt,
+				})),
+			created_at: inbox.createdAt,
+			updated_at: inbox.updatedAt,
+		}))
+	},
+)
 
 type ClassifiedSender = {
 	sender_classification: AccountEmailSenderClassification | null
@@ -358,14 +395,16 @@ type ClassifiedSender = {
 	enableSender: AccountEmailEnableSender['sender'] | null
 }
 
-async function classifyMessageSender(input: {
+const classifyMessageSender = Effect.fn(
+	'account-email-data.classifyMessageSender',
+)(function* (input: {
 	db: D1Database
 	orgId: OwnerId
 	message: Pick<
 		EmailMessageRecord,
 		'direction' | 'fromAddress' | 'envelopeFrom' | 'authResults'
 	>
-}): Promise<ClassifiedSender> {
+}): Effect.fn.Return<ClassifiedSender, unknown> {
 	if (input.message.direction !== 'inbound') {
 		return {
 			sender_classification: null,
@@ -373,11 +412,15 @@ async function classifyMessageSender(input: {
 			enableSender: null,
 		}
 	}
-	const classified = await classifyInboundEmailSender({
-		db: input.db,
-		orgId: input.orgId,
-		message: input.message,
-	})
+	const classified = yield* legacy(
+		'account-email-data.classifyInboundEmailSender',
+		() =>
+			classifyInboundEmailSender({
+				db: input.db,
+				orgId: input.orgId,
+				message: input.message,
+			}),
+	)
 	switch (classified.kind) {
 		case 'member':
 			return {
@@ -407,12 +450,14 @@ async function classifyMessageSender(input: {
 			}
 		default: {
 			const exhaustive: never = classified
-			throw new Error(
-				`Unhandled inbound sender classification: ${String(exhaustive)}`,
+			return yield* Effect.fail(
+				new Error(
+					`Unhandled inbound sender classification: ${String(exhaustive)}`,
+				),
 			)
 		}
 	}
-}
+})
 
 function packagesHrefForSender(input: {
 	orgSlug: string
@@ -428,111 +473,130 @@ function packagesHrefForSender(input: {
 	return `${orgResourcePath(input.orgSlug, 'repositories')}?${params.toString()}`
 }
 
-async function listOrgPackageKodyIds(db: D1Database, orgId: OwnerId) {
-	const rows = await db
-		.prepare(
-			`SELECT kody_id FROM saved_packages
+const listOrgPackageKodyIds = Effect.fn(
+	'account-email-data.listOrgPackageKodyIds',
+)(function* (db: D1Database, orgId: OwnerId) {
+	const rows = yield* d1('account-email-data.all', () =>
+		db
+			.prepare(
+				`SELECT kody_id FROM saved_packages
 			 WHERE user_id = ?${andLiveDeletedAtSql()}
 			 ORDER BY kody_id
 			 LIMIT 100`,
-		)
-		.bind(orgId)
-		.all<{ kody_id: string }>()
+			)
+			.bind(orgId)
+			.all<{ kody_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (rows.results ?? [])
 		.map((row) => row.kody_id)
 		.filter((kodyId) => kodyId.length > 0)
 		.map((kodyId) => ({ kody_id: kodyId }))
-}
+})
 
-async function loadSelectedMessage(input: {
-	env: Env
-	stableUserId: OwnerId
-	/** The signed-in person; their own catch-all rules are offered for narrowing. */
-	viewerUserId: string
-	orgSlug: string | null
-	messageId: string
-	/** Inboxes the viewer can read; null when they can read the whole mailbox. */
-	readableInboxIds: ReadonlyArray<string> | null
-}): Promise<AccountEmailMessageDetail | null> {
-	const message = await getOwnerEmailMessageById({
-		env: input.env,
-		ownerId: input.stableUserId,
-		messageId: input.messageId,
-	})
-	if (!message) return null
-	if (
-		input.readableInboxIds &&
-		(!message.inboxId || !input.readableInboxIds.includes(message.inboxId))
-	) {
-		return null
-	}
-	const [attachments, deliveryEvents] = await Promise.all([
-		listOwnerEmailAttachmentsForMessage({
-			env: input.env,
-			ownerId: input.stableUserId,
-			messageId: message.id,
-		}),
-		listOwnerEmailDeliveryEvents({
-			env: input.env,
-			ownerId: input.stableUserId,
-			messageId: message.id,
-			limit: deliveryEventsLimit,
-		}),
-	])
-	const detail = toMessageDetail(message, attachments)
-	const sender = await classifyMessageSender({
-		db: input.env.APP_DB,
-		orgId: input.stableUserId,
-		message,
-	})
-	const topic: AccountEmailEnableSender['topic'] =
-		message.classification === 'quarantined'
-			? 'email.message.quarantined'
-			: 'email.message.received'
-	const enable_sender =
-		sender.enableSender && input.orgSlug && message.classification !== 'spam'
-			? {
-					sender: sender.enableSender,
-					topic,
-					org_slug: input.orgSlug,
-					packages_href: packagesHrefForSender({
-						orgSlug: input.orgSlug,
+const loadSelectedMessage = Effect.fn('account-email-data.loadSelectedMessage')(
+	function* (input: {
+		env: Env
+		stableUserId: OwnerId
+		/** The signed-in person; their own catch-all rules are offered for narrowing. */
+		viewerUserId: string
+		orgSlug: string | null
+		messageId: string
+		/** Inboxes the viewer can read; null when they can read the whole mailbox. */
+		readableInboxIds: ReadonlyArray<string> | null
+	}): Effect.fn.Return<AccountEmailMessageDetail | null, unknown> {
+		const message = yield* legacy(
+			'account-email-data.getOwnerEmailMessageById',
+			() =>
+				getOwnerEmailMessageById({
+					env: input.env,
+					ownerId: input.stableUserId,
+					messageId: input.messageId,
+				}),
+		)
+		if (!message) return null
+		if (
+			input.readableInboxIds &&
+			(!message.inboxId || !input.readableInboxIds.includes(message.inboxId))
+		) {
+			return null
+		}
+		const [attachments, deliveryEvents] = yield* Effect.all(
+			[
+				legacy('account-email-data.listOwnerEmailAttachmentsForMessage', () =>
+					listOwnerEmailAttachmentsForMessage({
+						env: input.env,
+						ownerId: input.stableUserId,
+						messageId: message.id,
+					}),
+				),
+				legacy('account-email-data.listOwnerEmailDeliveryEvents', () =>
+					listOwnerEmailDeliveryEvents({
+						env: input.env,
+						ownerId: input.stableUserId,
+						messageId: message.id,
+						limit: deliveryEventsLimit,
+					}),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		const detail = toMessageDetail(message, attachments)
+		const sender = yield* classifyMessageSender({
+			db: input.env.APP_DB,
+			orgId: input.stableUserId,
+			message,
+		})
+		const topic: AccountEmailEnableSender['topic'] =
+			message.classification === 'quarantined'
+				? 'email.message.quarantined'
+				: 'email.message.received'
+		const enable_sender =
+			sender.enableSender && input.orgSlug && message.classification !== 'spam'
+				? {
 						sender: sender.enableSender,
 						topic,
+						org_slug: input.orgSlug,
+						packages_href: packagesHrefForSender({
+							orgSlug: input.orgSlug,
+							sender: sender.enableSender,
+							topic,
+						}),
+						packages: yield* listOrgPackageKodyIds(
+							input.env.APP_DB,
+							input.stableUserId,
+						),
+					}
+				: null
+		const narrow_catch_alls = enable_sender
+			? yield* legacy('account-email-data.listNarrowableEmailCatchAlls', () =>
+					listNarrowableEmailCatchAlls({
+						db: input.env.APP_DB,
+						orgId: input.stableUserId,
+						enablerUserId: input.viewerUserId,
+						topic,
 					}),
-					packages: await listOrgPackageKodyIds(
-						input.env.APP_DB,
-						input.stableUserId,
-					),
-				}
-			: null
-	const narrow_catch_alls = enable_sender
-		? await listNarrowableEmailCatchAlls({
-				db: input.env.APP_DB,
-				orgId: input.stableUserId,
-				enablerUserId: input.viewerUserId,
-				topic,
-			})
-		: []
-	return {
-		...detail,
-		classification: message.classification,
-		classification_reason: message.classificationReason,
-		sender_classification: sender.sender_classification,
-		sender_classification_reason: sender.sender_classification_reason,
-		enable_sender,
-		narrow_catch_alls,
-		delivery_events: deliveryEvents.map((event) => ({
-			id: event.id,
-			event_type: event.eventType,
-			provider: event.provider,
-			provider_message_id: event.providerMessageId,
-			provider_event_id: event.providerEventId,
-			detail_json: event.detailJson,
-			created_at: event.createdAt,
-		})),
-	}
-}
+				)
+			: []
+		return {
+			...detail,
+			classification: message.classification,
+			classification_reason: message.classificationReason,
+			sender_classification: sender.sender_classification,
+			sender_classification_reason: sender.sender_classification_reason,
+			enable_sender,
+			narrow_catch_alls,
+			delivery_events: deliveryEvents.map((event) => ({
+				id: event.id,
+				event_type: event.eventType,
+				provider: event.provider,
+				provider_message_id: event.providerMessageId,
+				provider_event_id: event.providerEventId,
+				detail_json: event.detailJson,
+				created_at: event.createdAt,
+			})),
+		}
+	},
+)
 
 function orgSlugFor(user: AuthenticatedUser) {
 	return user.request.org.slug?.trim() || null
@@ -589,36 +653,46 @@ function emptyVerifiedShell(input: {
  * the org's: a viewer with `email:read` sees it even when their own address
  * is unverified. List and detail share this gate so they cannot disagree.
  */
-async function canReadAccountMailbox(input: {
+const canReadAccountMailbox = Effect.fn(
+	'account-email-data.canReadAccountMailbox',
+)(function* (input: {
 	db: D1Database
 	ownerId: string
 	emailVerified: boolean
 }) {
 	if (input.emailVerified) return true
-	return !(await isPersonalOrg(input.db, input.ownerId))
-}
+	return !(yield* legacy('account-email-data.isPersonalOrg', () =>
+		isPersonalOrg(input.db, input.ownerId),
+	))
+})
 
 /** Read one message without reloading the inbox list, usage, or destinations.
  * The caller supplies an authenticated, organization-bound user. */
-export async function loadAccountEmailDetail(input: {
+export const loadAccountEmailDetail = Effect.fn(
+	'account-email-data.loadAccountEmailDetail',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedUser
 	messageId: string
-}): Promise<AccountEmailMessageDetail | null> {
-	await authorize({ env: input.env, request: input.user.request }, 'email:read')
+}): Effect.fn.Return<AccountEmailMessageDetail | null, unknown> {
+	yield* legacy('account-email-data.authorize', () =>
+		authorize({ env: input.env, request: input.user.request }, 'email:read'),
+	)
 	const ownerId = ownerIdFromCaller({
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
 	const emailVerified =
 		input.user.emailVerified ||
-		(await isAccountEmailVerified({
-			db: input.env.APP_DB,
-			email: input.user.email,
-			stableUserId: input.user.mcpUser.userId,
-		}))
+		(yield* legacy('account-email-data.isAccountEmailVerified', () =>
+			isAccountEmailVerified({
+				db: input.env.APP_DB,
+				email: input.user.email,
+				stableUserId: input.user.mcpUser.userId,
+			}),
+		))
 	if (
-		!(await canReadAccountMailbox({
+		!(yield* canReadAccountMailbox({
 			db: input.env.APP_DB,
 			ownerId,
 			emailVerified,
@@ -626,31 +700,37 @@ export async function loadAccountEmailDetail(input: {
 	) {
 		return null
 	}
-	return loadSelectedMessage({
+	return yield* loadSelectedMessage({
 		env: input.env,
 		stableUserId: ownerId,
 		viewerUserId: String(input.user.mcpUser.userId),
 		orgSlug: orgSlugFor(input.user),
 		messageId: input.messageId,
-		readableInboxIds: await loadReadableEmailInboxIds({
-			env: input.env,
-			request: input.user.request,
-		}),
+		readableInboxIds: yield* legacy(
+			'account-email-data.loadReadableEmailInboxIds',
+			() =>
+				loadReadableEmailInboxIds({
+					env: input.env,
+					request: input.user.request,
+				}),
+		),
 	})
-}
+})
 
-export async function loadAccountEmailData(input: {
+export const loadAccountEmailData = Effect.fn(
+	'account-email-data.loadAccountEmailData',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedUser
 	pathMessageId?: string
-}): Promise<AccountEmailLoaderData> {
+}): Effect.fn.Return<AccountEmailLoaderData, unknown> {
 	const url = new URL(input.request.url, 'http://localhost')
 	const { page, pageSize } = readPagination(url, {
 		defaultPageSize,
 		maxPageSize,
 	})
-	return readAccountEmailData({
+	return yield* readAccountEmailData({
 		env: input.env,
 		user: input.user,
 		page,
@@ -662,10 +742,12 @@ export async function loadAccountEmailData(input: {
 			input.pathMessageId,
 		),
 	})
-}
+})
 
 /** Mailbox reads use explicit filters and an already authorized owner context. */
-export async function readAccountEmailData(input: {
+export const readAccountEmailData = Effect.fn(
+	'account-email-data.readAccountEmailData',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedUser
 	page: number
@@ -673,8 +755,10 @@ export async function readAccountEmailData(input: {
 	query: string
 	view: AccountEmailLoaderData['view']
 	selectedMessageId?: string | null
-}): Promise<AccountEmailLoaderData> {
-	await authorize({ env: input.env, request: input.user.request }, 'email:read')
+}): Effect.fn.Return<AccountEmailLoaderData, unknown> {
+	yield* legacy('account-email-data.authorize', () =>
+		authorize({ env: input.env, request: input.user.request }, 'email:read'),
+	)
 	const page = Math.max(1, Math.floor(input.page))
 	const pageSize = Math.min(
 		maxPageSize,
@@ -689,14 +773,16 @@ export async function readAccountEmailData(input: {
 	})
 	const emailVerified =
 		input.user.emailVerified ||
-		(await isAccountEmailVerified({
-			db: input.env.APP_DB,
-			email: input.user.email,
-			stableUserId: input.user.mcpUser.userId,
-		}))
+		(yield* legacy('account-email-data.isAccountEmailVerified', () =>
+			isAccountEmailVerified({
+				db: input.env.APP_DB,
+				email: input.user.email,
+				stableUserId: input.user.mcpUser.userId,
+			}),
+		))
 
 	if (
-		!(await canReadAccountMailbox({
+		!(yield* canReadAccountMailbox({
 			db: input.env.APP_DB,
 			ownerId: userId,
 			emailVerified,
@@ -715,50 +801,64 @@ export async function readAccountEmailData(input: {
 
 	const selectedMessageId = input.selectedMessageId?.trim() || null
 	const orgSlug = orgSlugFor(input.user)
-	const readableInboxIds = await loadReadableEmailInboxIds({
-		env: input.env,
-		request: input.user.request,
-	})
+	const readableInboxIds = yield* legacy(
+		'account-email-data.loadReadableEmailInboxIds',
+		() =>
+			loadReadableEmailInboxIds({
+				env: input.env,
+				request: input.user.request,
+			}),
+	)
 	const [listResult, inboxes, usage, selectedMessage, deliveryPause] =
-		await Promise.all([
-			listOwnerEmailMessagesPage({
-				env: input.env,
-				ownerId: userId,
-				query,
-				view,
-				inboxIds: readableInboxIds,
-				pageSize,
-				offset,
-			}),
-			loadInboxes({ db: input.env.APP_DB, userId }).then((all) =>
-				readableInboxIds
-					? all.filter((inbox) => readableInboxIds.includes(inbox.id))
-					: all,
-			),
-			loadUsage({
-				db: input.env.APP_DB,
-				env: input.env,
-				userId,
-				email: entitlementEmailForOwner({ user: input.user.mcpUser }, userId),
-			}),
-			selectedMessageId
-				? loadSelectedMessage({
+		yield* Effect.all(
+			[
+				legacy('account-email-data.listOwnerEmailMessagesPage', () =>
+					listOwnerEmailMessagesPage({
 						env: input.env,
-						stableUserId: userId,
-						viewerUserId: String(input.user.mcpUser.userId),
-						orgSlug,
-						messageId: selectedMessageId,
-						readableInboxIds,
-					})
-				: Promise.resolve(null),
-			loadOutboundDeliveryPause({
-				db: input.env.APP_DB,
-				ownerId: userId,
-			}),
-		])
-	const messages = await Promise.all(
-		listResult.messages.map(async (message) => {
-			const sender = await classifyMessageSender({
+						ownerId: userId,
+						query,
+						view,
+						inboxIds: readableInboxIds,
+						pageSize,
+						offset,
+					}),
+				),
+				loadInboxes({ db: input.env.APP_DB, userId }).pipe(
+					Effect.map((all) =>
+						readableInboxIds
+							? all.filter((inbox) => readableInboxIds.includes(inbox.id))
+							: all,
+					),
+				),
+				loadUsage({
+					db: input.env.APP_DB,
+					env: input.env,
+					userId,
+					email: entitlementEmailForOwner({ user: input.user.mcpUser }, userId),
+				}),
+				selectedMessageId
+					? loadSelectedMessage({
+							env: input.env,
+							stableUserId: userId,
+							viewerUserId: String(input.user.mcpUser.userId),
+							orgSlug,
+							messageId: selectedMessageId,
+							readableInboxIds,
+						})
+					: Effect.succeed(null),
+				legacy('account-email-data.loadOutboundDeliveryPause', () =>
+					loadOutboundDeliveryPause({
+						db: input.env.APP_DB,
+						ownerId: userId,
+					}),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+	const messages = yield* Effect.forEach(
+		listResult.messages,
+		Effect.fnUntraced(function* (message: EmailMessageRecord) {
+			const sender = yield* classifyMessageSender({
 				db: input.env.APP_DB,
 				orgId: userId,
 				message,
@@ -769,6 +869,7 @@ export async function readAccountEmailData(input: {
 				sender_classification_reason: sender.sender_classification_reason,
 			}
 		}),
+		{ concurrency: 'unbounded' },
 	)
 
 	return {
@@ -792,4 +893,4 @@ export async function readAccountEmailData(input: {
 		query,
 		view,
 	}
-}
+})

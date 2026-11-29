@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { createCookie } from 'remix/cookie'
@@ -16,19 +17,21 @@ const testCookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
 test('createAuthCookie stamps issuedAt for password-change invalidation', async () => {
 	setAuthSessionSecret(testCookieSecret)
 	const now = 1_700_000_000_000
-	const cookie = await createAuthCookie(
-		{
-			stableUserId: ownerIdFromStored('1').repeat(64),
-			email: 'user@example.com',
-			rememberMe: false,
-		},
-		false,
-		now,
+	const cookie = await runEdge(
+		createAuthCookie(
+			{
+				stableUserId: ownerIdFromStored('1').repeat(64),
+				email: 'user@example.com',
+				rememberMe: false,
+			},
+			false,
+			now,
+		),
 	)
 	const request = new Request('https://example.com/', {
 		headers: { Cookie: cookie.split(';')[0]! },
 	})
-	const parsed = await readParsedAuthSession(request, now)
+	const parsed = await runEdge(readParsedAuthSession(request, now))
 	expect(parsed?.issuedAt).toBe(now)
 	expect(parsed?.session.rememberMe).toBe(false)
 	expect(
@@ -82,7 +85,7 @@ test('legacy numeric-id session cookies fail closed', async () => {
 		headers: { Cookie: cookie.split(';')[0]! },
 	})
 
-	await expect(readParsedAuthSession(request)).resolves.toBeNull()
+	await expect(runEdge(readParsedAuthSession(request))).resolves.toBeNull()
 })
 
 test('password-change invalidation covers legacy cookies, second-precision SQLite, and re-login', () => {

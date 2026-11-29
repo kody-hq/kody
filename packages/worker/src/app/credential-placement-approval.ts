@@ -1,3 +1,6 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
 /**
  * Owner approval of a credential placement request from `/connect/secrets`
  * (`placement=query,path,body`). Approving widens the stored placement to the
@@ -103,14 +106,16 @@ function pinnedCredentialError(input: {
  * Null when every name resolves to the pinned credential in the viewer's org,
  * or nothing is pinned. Guards the host approval that rides on a pinned link.
  */
-export async function pinnedCredentialMismatchFor(input: {
+export const pinnedCredentialMismatchFor = Effect.fn(
+	'credential-placement-approval.pinnedCredentialMismatchFor',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedAppUser
 	names: ReadonlyArray<string>
 	credentialId: string | null | undefined
 	/** Where the host update writes; pinned ids only name org-scope credentials. */
 	target?: { scope: string; storagePackageId?: string; sessionId?: string }
-}): Promise<string | null> {
+}): Effect.fn.Return<string | null, unknown> {
 	if (!input.credentialId) return null
 	const names = requestedNames(input.names)
 	if (names.length !== 1) return pinnedCredentialMismatch
@@ -127,27 +132,33 @@ export async function pinnedCredentialMismatchFor(input: {
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
-	const stored = await readStoredCredentialPlacement({
-		db: input.env.APP_DB,
-		orgId,
-		name: names[0]!,
-	})
+	const stored = yield* legacy(
+		'credential-placement-approval.readStoredCredentialPlacement',
+		() =>
+			readStoredCredentialPlacement({
+				db: input.env.APP_DB,
+				orgId,
+				name: names[0]!,
+			}),
+	)
 	return pinnedCredentialError({
 		credentialId: input.credentialId,
 		names,
 		storedId: stored?.id ?? null,
 	})
-}
+})
 
 /** What the approval page shows. Never reads a credential value. */
-export async function loadCredentialPlacementApprovalView(input: {
+export const loadCredentialPlacementApprovalView = Effect.fn(
+	'credential-placement-approval.loadCredentialPlacementApprovalView',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedAppUser
 	names: ReadonlyArray<string>
 	parts: ReadonlyArray<string>
 	/** The exact credential the link was made for, when pinned. */
 	credentialId?: string | null
-}): Promise<CredentialPlacementApprovalView | null> {
+}): Effect.fn.Return<CredentialPlacementApprovalView | null, unknown> {
 	const parts = normalizePlacementApprovalParts(input.parts)
 	const names = requestedNames(input.names)
 	if (parts.length === 0 || names.length === 0) return null
@@ -161,22 +172,29 @@ export async function loadCredentialPlacementApprovalView(input: {
 		missingNames: [],
 	}
 	for (const name of names) {
-		const stored = await readStoredCredentialPlacement({
-			db: input.env.APP_DB,
-			orgId,
-			name,
-		})
+		const stored = yield* legacy(
+			'credential-placement-approval.readStoredCredentialPlacement',
+			() =>
+				readStoredCredentialPlacement({
+					db: input.env.APP_DB,
+					orgId,
+					name,
+				}),
+		)
 		const pinned = pinnedCredentialError({
 			credentialId: input.credentialId,
 			names,
 			storedId: stored?.id ?? null,
 		})
-		if (pinned) throw new McpCallerError(pinned)
+		if (pinned) return yield* Effect.fail(new McpCallerError(pinned))
 		if (!stored) {
 			view.missingNames.push(name)
 			continue
 		}
-		const optIn = await readFillPlacementOptIn(input.env.APP_DB, stored.id)
+		const optIn = yield* legacy(
+			'credential-placement-approval.readFillPlacementOptIn',
+			() => readFillPlacementOptIn(input.env.APP_DB, stored.id),
+		)
 		const plan = planCredentialPlacementApproval({
 			stored: stored.placement,
 			optIn,
@@ -190,7 +208,7 @@ export async function loadCredentialPlacementApprovalView(input: {
 		})
 	}
 	return view
-}
+})
 
 export type ApproveCredentialPlacementResponse = {
 	ok: true
@@ -198,7 +216,9 @@ export type ApproveCredentialPlacementResponse = {
 	alreadyAllowed: Array<string>
 }
 
-export async function approveCredentialPlacement(input: {
+export const approveCredentialPlacement = Effect.fn(
+	'credential-placement-approval.approveCredentialPlacement',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedAppUser
 	names: ReadonlyArray<string>
@@ -226,14 +246,17 @@ export async function approveCredentialPlacement(input: {
 	const request = input.user.request
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
 	const db = input.env.APP_DB
-	try {
+	return yield* Effect.gen(function* () {
 		const plans: Array<{
 			name: string
 			credentialId: string
 			plan: CredentialPlacementApprovalPlan
 		}> = []
 		for (const name of names) {
-			const stored = await readStoredCredentialPlacement({ db, orgId, name })
+			const stored = yield* legacy(
+				'credential-placement-approval.readStoredCredentialPlacement',
+				() => readStoredCredentialPlacement({ db, orgId, name }),
+			)
 			const pinned = pinnedCredentialError({
 				credentialId: input.credentialId,
 				names,
@@ -241,7 +264,9 @@ export async function approveCredentialPlacement(input: {
 			})
 			if (pinned) return operationResult({ ok: false, error: pinned }, 409)
 			const credential = stored
-				? await getOrgCredential(db, orgId, stored.id)
+				? yield* legacy('credential-placement-approval.getOrgCredential', () =>
+						getOrgCredential(db, orgId, stored.id),
+					)
 				: null
 			if (!stored || !credential?.live) {
 				return operationResult(
@@ -249,12 +274,17 @@ export async function approveCredentialPlacement(input: {
 					404,
 				)
 			}
-			await authorize(
-				{ env: input.env, request },
-				`${credentialPermissionFamily(credential.kind)}:write`,
-				credentialResource(request.org.id, credential),
+			yield* legacy('credential-placement-approval.authorize', () =>
+				authorize(
+					{ env: input.env, request },
+					`${credentialPermissionFamily(credential.kind)}:write`,
+					credentialResource(request.org.id, credential),
+				),
 			)
-			const optIn = await readFillPlacementOptIn(db, credential.id)
+			const optIn = yield* legacy(
+				'credential-placement-approval.readFillPlacementOptIn',
+				() => readFillPlacementOptIn(db, credential.id),
+			)
 			plans.push({
 				name,
 				credentialId: credential.id,
@@ -272,14 +302,18 @@ export async function approveCredentialPlacement(input: {
 				alreadyAllowed.push(entry.name)
 				continue
 			}
-			await updateCredentialFields({
-				db,
-				orgId,
-				credentialId: entry.credentialId,
-				update: { placement: entry.plan.placement },
-				audit: orgAuditWriterFromRequest(input.env, request),
-				ownerOptIn: entry.plan.optIn,
-			})
+			yield* legacy(
+				'credential-placement-approval.updateCredentialFields',
+				() =>
+					updateCredentialFields({
+						db,
+						orgId,
+						credentialId: entry.credentialId,
+						update: { placement: entry.plan.placement },
+						audit: orgAuditWriterFromRequest(input.env, request),
+						ownerOptIn: entry.plan.optIn,
+					}),
+			)
 			approved.push(entry.name)
 		}
 		return operationResult({
@@ -287,24 +321,35 @@ export async function approveCredentialPlacement(input: {
 			approved,
 			alreadyAllowed,
 		} satisfies ApproveCredentialPlacementResponse)
-	} catch (error) {
-		if (error instanceof AuthorizationError) {
-			return operationResult({ ok: false, error: error.message }, 403)
-		}
-		if (error instanceof McpCallerError) {
-			return operationResult({ ok: false, error: error.message }, 400)
-		}
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
+
+				if (error instanceof AuthorizationError) {
+					return operationResult({ ok: false, error: error.message }, 403)
+				}
+				if (error instanceof McpCallerError) {
+					return operationResult({ ok: false, error: error.message }, 400)
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
 
 /** The loader fields for `/connect/secrets?placement=`; errors stay on the page. */
-export async function loadPlacementApproval(
+export const loadPlacementApproval = Effect.fn(
+	'credential-placement-approval.loadPlacementApproval',
+)(function* (
 	input: Parameters<typeof loadCredentialPlacementApprovalView>[0],
-): Promise<{
-	placementApproval: CredentialPlacementApprovalView | null
-	placementApprovalError: string | null
-} | null> {
+): Effect.fn.Return<
+	{
+		placementApproval: CredentialPlacementApprovalView | null
+		placementApprovalError: string | null
+	} | null,
+	unknown
+> {
 	if (normalizePlacementApprovalParts(input.parts).length === 0) return null
 	if (requestedNames(input.names).length === 0) {
 		return {
@@ -313,18 +358,24 @@ export async function loadPlacementApproval(
 				'This placement request names no credential. Copy the approval link again.',
 		}
 	}
-	try {
+	return yield* Effect.gen(function* () {
 		return {
-			placementApproval: await loadCredentialPlacementApprovalView(input),
+			placementApproval: yield* loadCredentialPlacementApprovalView(input),
 			placementApprovalError: null,
 		}
-	} catch (error) {
-		return {
-			placementApproval: null,
-			placementApprovalError:
-				error instanceof Error
-					? error.message
-					: 'Unable to read this placement request.',
-		}
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
+
+				return {
+					placementApproval: null,
+					placementApprovalError:
+						error instanceof Error
+							? error.message
+							: 'Unable to read this placement request.',
+				}
+			}),
+		),
+	)
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
@@ -113,14 +114,16 @@ test('loadAccountBillingData refreshes Stripe status and degrades when refresh i
 	})
 	const now = new Date('2026-07-25T12:00:00.000Z')
 
-	const data = await loadAccountBillingData({
-		env,
-		userId: 9,
-		org: personalOrg,
-		seats: 1,
-		noticeCode: 'updated',
-		now,
-	})
+	const data = await runEdge(
+		loadAccountBillingData({
+			env,
+			userId: 9,
+			org: personalOrg,
+			seats: 1,
+			noticeCode: 'updated',
+			now,
+		}),
+	)
 	expect(data).toMatchObject({
 		ok: true,
 		configured: true,
@@ -155,12 +158,14 @@ test('loadAccountBillingData refreshes Stripe status and degrades when refresh i
 
 	consoleError.mockImplementation(() => {})
 	refreshStripePlanForUser.mockRejectedValueOnce(new Error('stripe down'))
-	const failed = await loadAccountBillingData({
-		env,
-		userId: 3,
-		org: personalOrg,
-		seats: 1,
-	})
+	const failed = await runEdge(
+		loadAccountBillingData({
+			env,
+			userId: 3,
+			org: personalOrg,
+			seats: 1,
+		}),
+	)
 	expect(failed).toMatchObject({
 		stripePlan: 'pro',
 		stripeInterval: null,
@@ -175,12 +180,14 @@ test('loadAccountBillingData refreshes Stripe status and degrades when refresh i
 
 	refreshStripePlanForUser.mockClear()
 	expect(
-		await loadAccountBillingData({
-			env: createBillingEnv({ stripePlan: null, stripeCustomerId: null }),
-			userId: 4,
-			org: personalOrg,
-			seats: 1,
-		}),
+		await runEdge(
+			loadAccountBillingData({
+				env: createBillingEnv({ stripePlan: null, stripeCustomerId: null }),
+				userId: 4,
+				org: personalOrg,
+				seats: 1,
+			}),
+		),
 	).toMatchObject({
 		hasStripeCustomer: false,
 		subscriptionStatus: null,
@@ -199,12 +206,14 @@ test("a team organization reads and refreshes its own Stripe customer, not the v
 		stripeCustomerId: 'cus_person',
 		orgStripeCustomerId: 'cus_acme',
 	})
-	const data = await loadAccountBillingData({
-		env,
-		userId: 9,
-		org: teamOrg,
-		seats: 4,
-	})
+	const data = await runEdge(
+		loadAccountBillingData({
+			env,
+			userId: 9,
+			org: teamOrg,
+			seats: 4,
+		}),
+	)
 	expect(data).toMatchObject({
 		hasStripeCustomer: true,
 		stripePlan: 'pro',
@@ -250,11 +259,13 @@ test('loadAccountBillingData fails closed when the personal plan row is missing'
 	} as unknown as Env
 
 	await expect(
-		loadAccountBillingData({
-			env,
-			userId: 800,
-			org: personalOrg,
-			seats: 1,
-		}),
+		runEdge(
+			loadAccountBillingData({
+				env,
+				userId: 800,
+				org: personalOrg,
+				seats: 1,
+			}),
+		),
 	).rejects.toBeInstanceOf(BillingPlanUnavailableError)
 })

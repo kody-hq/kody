@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
@@ -21,7 +25,7 @@ import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-ap
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 type AccountEditableSecretScope = Extract<SecretScope, 'package' | 'user'>
@@ -92,7 +96,9 @@ function readSelectedSecretIdFromPath(pathname: string) {
 	return null
 }
 
-export async function loadAccountSecretsSelection(input: {
+export const loadAccountSecretsSelection = Effect.fn(
+	'account-secrets-data.loadAccountSecretsSelection',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedUser
 	selectedSecretId: string | null
@@ -106,7 +112,7 @@ export async function loadAccountSecretsSelection(input: {
 	}
 	packageOptions?: Array<SavedPackageOption>
 	savedPackages?: Array<SavedPackageSummary>
-}): Promise<AccountSecretsLoaderData> {
+}): Effect.fn.Return<AccountSecretsLoaderData, unknown> {
 	const requestedApprovalHosts = classifyBulkApprovalHosts(
 		input.approval.hosts.flatMap((value) => value.split(',')),
 	)
@@ -132,21 +138,23 @@ export async function loadAccountSecretsSelection(input: {
 				: null
 	const savedPackages =
 		input.savedPackages ??
-		(await listSavedPackagesByUserId(input.env.APP_DB, {
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
+		(yield* legacy('account-secrets-data.listSavedPackagesByUserId', () =>
+			listSavedPackagesByUserId(input.env.APP_DB, {
+				userId: ownerIdFromCaller({
+					request: input.user.request,
+					user: input.user.mcpUser,
+				}),
 			}),
-		}))
+		))
 	const packageOptions = input.packageOptions ?? toPackageOptions(savedPackages)
 	const packageLookup = toAllowedPackageLookup(savedPackages)
-	const secrets = await listAccountSecrets({
+	const secrets = yield* listAccountSecrets({
 		env: input.env,
 		user: input.user,
 		packageOptions,
 	})
 	const selectedSecret = input.selectedSecretId
-		? await resolveAccountSecretDetail({
+		? yield* resolveAccountSecretDetail({
 				env: input.env,
 				userId: ownerIdFromCaller({
 					request: input.user.request,
@@ -168,27 +176,36 @@ export async function loadAccountSecretsSelection(input: {
 		input.selectedSecretId || requestedSecretNames.length > 0,
 	)
 	if (hasApprovalSubject && hasApprovalTarget) {
-		try {
-			approval = await resolveSecretApprovalView({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
+		{
+			const attempt = yield* Effect.exit(
+				Effect.gen(function* () {
+					return yield* resolveSecretApprovalView({
+						env: input.env,
+						userId: ownerIdFromCaller({
+							request: input.user.request,
+							user: input.user.mcpUser,
+						}),
+						secretId: input.selectedSecretId ?? null,
+						requestedHosts: requestedApprovalHosts.valid,
+						rejectedHosts: rejectedApprovalHosts,
+						requestedPackageId,
+						requestedSecretNames,
+						requestedHostScope,
+						requestedHostStorageContext,
+						savedPackageIds: new Set(savedPackages.map((entry) => entry.id)),
+					})
 				}),
-				secretId: input.selectedSecretId ?? null,
-				requestedHosts: requestedApprovalHosts.valid,
-				rejectedHosts: rejectedApprovalHosts,
-				requestedPackageId,
-				requestedSecretNames,
-				requestedHostScope,
-				requestedHostStorageContext,
-				savedPackageIds: new Set(savedPackages.map((entry) => entry.id)),
-			})
-		} catch (error) {
-			approvalError =
-				error instanceof Error
-					? error.message
-					: 'Unable to read approval request.'
+			)
+			if (Exit.isFailure(attempt)) {
+				const error = Cause.squash(attempt.cause)
+
+				approvalError =
+					error instanceof Error
+						? error.message
+						: 'Unable to read approval request.'
+			} else {
+				approval = attempt.value
+			}
 		}
 	}
 
@@ -206,53 +223,64 @@ export async function loadAccountSecretsSelection(input: {
 		approval,
 		approvalError,
 	}
-}
+})
 
-async function listAccountSecrets(input: {
-	env: Env
-	user: AuthenticatedUser
-	packageOptions: Array<SavedPackageOption>
-}) {
-	const packageTitles = new Map(
-		input.packageOptions.map((packageOption) => [
-			packageOption.id,
-			packageOption.title,
-		]),
-	)
-	const [userSecrets, packageSecrets] = await Promise.all([
-		listSecrets({
-			env: input.env,
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
-			scope: 'user',
-		}),
-		listPackageSecretsByPackageIds({
-			env: input.env,
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
-			packageIds: input.packageOptions.map((packageOption) => packageOption.id),
-		}),
-	])
-
-	return [
-		...userSecrets.map((secret) =>
-			toAccountSecretListItem(secret, packageTitles),
-		),
-		...Array.from(packageSecrets.values())
-			.flat()
-			.map((secret) => toAccountSecretListItem(secret, packageTitles)),
-	].sort((left, right) => {
-		return (
-			left.name.localeCompare(right.name) ||
-			left.scope.localeCompare(right.scope) ||
-			(left.packageTitle ?? '').localeCompare(right.packageTitle ?? '')
+const listAccountSecrets = Effect.fn('account-secrets-data.listAccountSecrets')(
+	function* (input: {
+		env: Env
+		user: AuthenticatedUser
+		packageOptions: Array<SavedPackageOption>
+	}) {
+		const packageTitles = new Map(
+			input.packageOptions.map((packageOption) => [
+				packageOption.id,
+				packageOption.title,
+			]),
 		)
-	})
-}
+		const [userSecrets, packageSecrets] = yield* Effect.all(
+			[
+				legacy('account-secrets-data.listSecrets', () =>
+					listSecrets({
+						env: input.env,
+						userId: ownerIdFromCaller({
+							request: input.user.request,
+							user: input.user.mcpUser,
+						}),
+						scope: 'user',
+					}),
+				),
+				legacy('account-secrets-data.listPackageSecretsByPackageIds', () =>
+					listPackageSecretsByPackageIds({
+						env: input.env,
+						userId: ownerIdFromCaller({
+							request: input.user.request,
+							user: input.user.mcpUser,
+						}),
+						packageIds: input.packageOptions.map(
+							(packageOption) => packageOption.id,
+						),
+					}),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+
+		return [
+			...userSecrets.map((secret) =>
+				toAccountSecretListItem(secret, packageTitles),
+			),
+			...Array.from(packageSecrets.values())
+				.flat()
+				.map((secret) => toAccountSecretListItem(secret, packageTitles)),
+		].sort((left, right) => {
+			return (
+				left.name.localeCompare(right.name) ||
+				left.scope.localeCompare(right.scope) ||
+				(left.packageTitle ?? '').localeCompare(right.packageTitle ?? '')
+			)
+		})
+	},
+)
 
 type ResolvedSecretApproval =
 	| {
@@ -378,7 +406,9 @@ function resolveApprovalRequest(input: {
 	throw new Error('Approval request is missing a host or package.')
 }
 
-async function resolveSecretApprovalView(input: {
+const resolveSecretApprovalView = Effect.fn(
+	'account-secrets-data.resolveSecretApprovalView',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	secretId: string | null
@@ -401,13 +431,15 @@ async function resolveSecretApprovalView(input: {
 	})
 	if (approval.kind === 'package_bulk') {
 		if (!input.savedPackageIds.has(approval.packageId)) {
-			throw new Error('Package not found for approval.')
+			return yield* Effect.fail(new Error('Package not found for approval.'))
 		}
-		const secrets = await listSecrets({
-			env: input.env,
-			userId: input.userId,
-			scope: 'user',
-		})
+		const secrets = yield* legacy('account-secrets-data.listSecrets', () =>
+			listSecrets({
+				env: input.env,
+				userId: input.userId,
+				scope: 'user',
+			}),
+		)
 		const byName = new Map(
 			secrets
 				.filter((secret) => secret.scope === 'user')
@@ -424,7 +456,9 @@ async function resolveSecretApprovalView(input: {
 			}
 		}
 		if (foundNames.length === 0) {
-			throw new Error('None of the listed secrets were found.')
+			return yield* Effect.fail(
+				new Error('None of the listed secrets were found.'),
+			)
 		}
 		if (pendingNames.length === 0) {
 			return {
@@ -454,12 +488,14 @@ async function resolveSecretApprovalView(input: {
 		} satisfies SecretApprovalView
 	}
 	if (approval.kind === 'host_bulk') {
-		const secrets = await listSecrets({
-			env: input.env,
-			userId: input.userId,
-			scope: approval.scope,
-			storageContext: approval.storageContext,
-		})
+		const secrets = yield* legacy('account-secrets-data.listSecrets', () =>
+			listSecrets({
+				env: input.env,
+				userId: input.userId,
+				scope: approval.scope,
+				storageContext: approval.storageContext,
+			}),
+		)
 		const byName = new Map(
 			secrets
 				.filter((secret) => secret.scope === approval.scope)
@@ -470,7 +506,9 @@ async function resolveSecretApprovalView(input: {
 			if (byName.has(name)) foundNames.push(name)
 		}
 		if (foundNames.length === 0) {
-			throw new Error('None of the listed secrets were found.')
+			return yield* Effect.fail(
+				new Error('None of the listed secrets were found.'),
+			)
 		}
 		const firstSecret = byName.get(foundNames[0] ?? '')
 		return {
@@ -485,23 +523,25 @@ async function resolveSecretApprovalView(input: {
 			currentAllowedPackages: firstSecret?.allowedPackages ?? [],
 		} satisfies SecretApprovalView
 	}
-	const secrets = await listSecrets({
-		env: input.env,
-		userId: input.userId,
-		scope: approval.scope,
-		storageContext: approval.storageContext,
-	})
+	const secrets = yield* legacy('account-secrets-data.listSecrets', () =>
+		listSecrets({
+			env: input.env,
+			userId: input.userId,
+			scope: approval.scope,
+			storageContext: approval.storageContext,
+		}),
+	)
 	const secret = secrets.find(
 		(item) => item.name === approval.name && item.scope === approval.scope,
 	)
 	if (!secret) {
-		throw new Error('Secret not found.')
+		return yield* Effect.fail(new Error('Secret not found.'))
 	}
 	if (
 		approval.kind === 'package' &&
 		!input.savedPackageIds.has(approval.packageId)
 	) {
-		throw new Error('Package not found for approval.')
+		return yield* Effect.fail(new Error('Package not found for approval.'))
 	}
 	return {
 		name: approval.name,
@@ -514,9 +554,11 @@ async function resolveSecretApprovalView(input: {
 		currentAllowedHosts: secret.allowedHosts,
 		currentAllowedPackages: secret.allowedPackages,
 	} satisfies SecretApprovalView
-}
+})
 
-async function resolveAccountSecretDetail(input: {
+const resolveAccountSecretDetail = Effect.fn(
+	'account-secrets-data.resolveAccountSecretDetail',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	secretId: string
@@ -527,19 +569,21 @@ async function resolveAccountSecretDetail(input: {
 
 	const selected = input.secrets.find((secret) => secret.id === input.secretId)
 	if (!selected) return null
-	const resolved = await resolveSecret({
-		env: input.env,
-		userId: input.userId,
-		name: parsed.name,
-		scope: parsed.scope,
-		includeExpired: true,
-		storageContext: getSecretContextForAccountSecret(parsed),
-	})
+	const resolved = yield* legacy('account-secrets-data.resolveSecret', () =>
+		resolveSecret({
+			env: input.env,
+			userId: input.userId,
+			name: parsed.name,
+			scope: parsed.scope,
+			includeExpired: true,
+			storageContext: getSecretContextForAccountSecret(parsed),
+		}),
+	)
 	return {
 		...selected,
 		value: resolved.found && resolved.value != null ? resolved.value : '',
 	} satisfies AccountSecretDetail
-}
+})
 
 function toAccountSecretListItem(
 	secret: {

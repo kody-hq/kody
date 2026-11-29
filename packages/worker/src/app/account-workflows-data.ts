@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { boundOrgSlugForUrls } from '#universal/community-links.ts'
@@ -14,7 +17,7 @@ import { getWorkflowProjection } from '#worker/run-records/service.ts'
 import { creatingWorkflowProjectionStatus } from '#worker/run-records/workflow-projection.ts'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 export type AccountWorkflowSourceType = 'package' | 'inline'
@@ -81,11 +84,22 @@ export function readAccountWorkflowsSelectedWorkflowId(
 	if (url.pathname.startsWith(detailPrefix)) {
 		const segment = url.pathname.slice(detailPrefix.length)
 		if (segment && !segment.includes('/')) {
-			try {
-				const workflowId = decodeURIComponent(segment)
-				if (workflowId) return workflowId
-			} catch {
-				if (segment) return segment
+			{
+				const attempt = Result.try({
+					try: () => {
+						const workflowId = decodeURIComponent(segment)
+						if (workflowId)
+							return { kind: 'return', value: workflowId } as const
+
+						return { kind: 'continue' } as const
+					},
+					catch: (error) => error,
+				})
+				if (Result.isFailure(attempt)) {
+					if (segment) return segment
+				} else {
+					if (attempt.success.kind === 'return') return attempt.success.value
+				}
 			}
 		}
 	}
@@ -123,34 +137,42 @@ function projectionStatus(
 	return null
 }
 
-export async function loadAccountWorkflowsData(input: {
+export const loadAccountWorkflowsData = Effect.fn(
+	'account-workflows-data.loadAccountWorkflowsData',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedUser
 	selectedWorkflowId: string | null
-}): Promise<AccountWorkflowsLoaderData> {
+}): Effect.fn.Return<AccountWorkflowsLoaderData, unknown> {
 	const userId = ownerIdFromCaller({
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
 	const selectedWorkflowId = input.selectedWorkflowId
 
-	const workflows = (
-		await listWorkflowRunsForUser({
-			env: input.env,
-			userId,
-			limit: defaultListLimit,
-		})
-	).map(toListItem)
+	const workflows = (yield* legacy(
+		'account-workflows-data.listWorkflowRunsForUser',
+		() =>
+			listWorkflowRunsForUser({
+				env: input.env,
+				userId,
+				limit: defaultListLimit,
+			}),
+	)).map(toListItem)
 
 	let selectedWorkflow =
 		workflows.find((workflow) => workflow.id === selectedWorkflowId) ?? null
 
 	if (selectedWorkflowId && !selectedWorkflow) {
-		const projection = await getWorkflowProjection({
-			env: input.env,
-			userId,
-			id: selectedWorkflowId,
-		})
+		const projection = yield* legacy(
+			'account-workflows-data.getWorkflowProjection',
+			() =>
+				getWorkflowProjection({
+					env: input.env,
+					userId,
+					id: selectedWorkflowId,
+				}),
+		)
 		if (projection) {
 			selectedWorkflow = {
 				id: projection.id,
@@ -179,4 +201,4 @@ export async function loadAccountWorkflowsData(input: {
 		selectedWorkflow,
 		selectedWorkflowId,
 	}
-}
+})

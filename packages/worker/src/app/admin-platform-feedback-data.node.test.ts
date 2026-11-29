@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -96,9 +97,11 @@ function createAdminPlatformFeedbackFixture() {
 test('admin platform feedback data lists safely and uses stored submitter snapshots', async () => {
 	const { sqlite, queries, env } = createAdminPlatformFeedbackFixture()
 
-	const list = await loadAdminPlatformFeedbackData(
-		env,
-		'https://example.com/admin/platform-feedback?status=open&category=suggestion',
+	const list = await runEdge(
+		loadAdminPlatformFeedbackData(
+			env,
+			'https://example.com/admin/platform-feedback?status=open&category=suggestion',
+		),
 	)
 	expect(list).toMatchObject({
 		ok: true,
@@ -126,9 +129,11 @@ test('admin platform feedback data lists safely and uses stored submitter snapsh
 	expect(list.feedback[0]).not.toHaveProperty('admin_note')
 	expect(list.feedback[0]).not.toHaveProperty('submitter')
 
-	const selected = await loadAdminPlatformFeedbackData(
-		env,
-		'https://example.com/admin/platform-feedback?feedbackId=feedback-active',
+	const selected = await runEdge(
+		loadAdminPlatformFeedbackData(
+			env,
+			'https://example.com/admin/platform-feedback?feedbackId=feedback-active',
+		),
 	)
 	expect(selected.selectedFeedback).toEqual({
 		id: 'feedback-active',
@@ -160,9 +165,11 @@ test('admin platform feedback data lists safely and uses stored submitter snapsh
 	expect(serializedSelected).not.toContain('OTHER_USER_CONTENT_MUST_NOT_LEAK')
 	expect(queries.filter((query) => query.includes('FROM users'))).toEqual([])
 
-	const missingIdentity = await loadAdminPlatformFeedbackData(
-		env,
-		'https://example.com/admin/platform-feedback?feedbackId=feedback-missing',
+	const missingIdentity = await runEdge(
+		loadAdminPlatformFeedbackData(
+			env,
+			'https://example.com/admin/platform-feedback?feedbackId=feedback-missing',
+		),
 	)
 	expect(missingIdentity.selectedFeedback).toMatchObject({
 		id: 'feedback-missing',
@@ -175,21 +182,27 @@ test('admin platform feedback data lists safely and uses stored submitter snapsh
 	})
 	expect(queries.filter((query) => query.includes('FROM users'))).toEqual([])
 
-	const clampedSelection = await loadAdminPlatformFeedbackData(
-		env,
-		'https://example.com/admin/platform-feedback?page=999&feedbackId=feedback-active',
+	const clampedSelection = await runEdge(
+		loadAdminPlatformFeedbackData(
+			env,
+			'https://example.com/admin/platform-feedback?page=999&feedbackId=feedback-active',
+		),
 	)
 	expect(clampedSelection.page).toBe(1)
 	expect(clampedSelection.selectedFeedback?.id).toBe('feedback-active')
 
-	const missingSelection = await loadAdminPlatformFeedbackData(
-		env,
-		'https://example.com/admin/platform-feedback?feedbackId=',
+	const missingSelection = await runEdge(
+		loadAdminPlatformFeedbackData(
+			env,
+			'https://example.com/admin/platform-feedback?feedbackId=',
+		),
 	)
 	expect(missingSelection.selectedFeedback).toBeNull()
-	const invalidSelection = await loadAdminPlatformFeedbackData(
-		env,
-		`https://example.com/admin/platform-feedback?feedbackId=${'x'.repeat(1_001)}`,
+	const invalidSelection = await runEdge(
+		loadAdminPlatformFeedbackData(
+			env,
+			`https://example.com/admin/platform-feedback?feedbackId=${'x'.repeat(1_001)}`,
+		),
 	)
 	expect(invalidSelection.selectedFeedback).toBeNull()
 

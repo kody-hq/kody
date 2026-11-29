@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type { AdminInsightsLaunchSignals } from '#universal/loader-data.ts'
@@ -390,14 +391,16 @@ function loadLocalInsights(env: Partial<Env> = {}) {
 	const db = createInsightsTestDb()
 	return {
 		db,
-		data: loadAdminInsightsData(
-			{
-				APP_DB: db,
-				AUDIT_DB: db,
-				WRANGLER_IS_LOCAL_DEV: 'true',
-				...env,
-			} as Env,
-			now,
+		data: runEdge(
+			loadAdminInsightsData(
+				{
+					APP_DB: db,
+					AUDIT_DB: db,
+					WRANGLER_IS_LOCAL_DEV: 'true',
+					...env,
+				} as Env,
+				now,
+			),
 		),
 	}
 }
@@ -621,7 +624,7 @@ test('admin insights reads email reporting from Analytics Engine and degrades wh
 	})
 	env.AUDIT_DB = env.APP_DB
 
-	const data = await loadAdminInsightsData(env, now)
+	const data = await runEdge(loadAdminInsightsData(env, now))
 	expect(data.emailByDay.at(-1)).toEqual({
 		day: '2026-07-08',
 		sends: 7,
@@ -638,7 +641,7 @@ test('admin insights reads email reporting from Analytics Engine and degrades wh
 
 	consoleWarn.mockImplementation(() => {})
 	fetchSpy.mockResolvedValueOnce(new Response('query failed', { status: 400 }))
-	const degraded = await loadAdminInsightsData(env, now)
+	const degraded = await runEdge(loadAdminInsightsData(env, now))
 	expect(degraded.ok).toBe(true)
 	expect(degraded.emailByDay.filter((day) => day.sends !== 0)).toEqual([])
 	expect(degraded.emailDeliveryByDay.filter((day) => day.failed !== 0)).toEqual(
