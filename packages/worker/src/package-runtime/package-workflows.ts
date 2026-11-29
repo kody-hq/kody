@@ -49,7 +49,7 @@ import {
 } from '#worker/jobs/reconciled-push-publish.constants.ts'
 import { publishBuildContextRunDeadlineMs } from '#worker/publish-offload/policy.ts'
 import { isPublishConcurrencyCallerMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
 import { packageWorkflowInvocationSource } from './package-invocation-sources.ts'
 import { resolveSavedPackageRef } from '#worker/package-registry/repo.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
@@ -428,7 +428,7 @@ async function workflowRequestSource(
 	}
 	const binding = await loadLiveOrgBindingForOrg(db, actorId, orgId)
 	if (!binding) {
-		throw terminalWorkflowStepError(
+		throw ownerOutcomeWorkflowStepError(
 			`Workflow "${payload.workflowName}" cannot run: the person who started it no longer has access to its organization.`,
 		)
 	}
@@ -558,6 +558,18 @@ function terminalWorkflowStepError(message: string, cause?: unknown) {
 	const error = new NonRetryableError(message)
 	if (cause !== undefined) error.cause = cause
 	return error
+}
+
+/**
+ * A terminal step failure that is the owner's outcome, not a platform defect
+ * (a moved pinned revision, a refused publish, a suspended owner). The
+ * caller-error cause keeps it off Sentry; the run record still shows why.
+ */
+function ownerOutcomeWorkflowStepError(message: string, cause?: unknown) {
+	return terminalWorkflowStepError(
+		message,
+		new McpCallerError(message, cause === undefined ? undefined : { cause }),
+	)
 }
 
 function normalizeNonEmptyString(value: string, fieldName: string) {
@@ -2130,7 +2142,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 							// Suspension stays in force across step retries, so fail the
 							// step once instead of waiting out the retry backoff.
 							if (isAccountSuspendedError(error)) {
-								throw terminalWorkflowStepError(error.message)
+								throw ownerOutcomeWorkflowStepError(error.message, error)
 							}
 							throw error
 						}
@@ -2297,7 +2309,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		// A run that did not publish fails, so its idempotency key is released
 		// and the same HEAD can be dispatched again after its retry window.
 		const refusal = reconciledPushRefusalReason(result)
-		if (refusal) throw terminalWorkflowStepError(refusal)
+		if (refusal) throw ownerOutcomeWorkflowStepError(refusal)
 		return result
 	}
 
@@ -2525,7 +2537,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			}
 			if (errorCode === sourceRevisionChangedErrorCode) {
 				// A retry would hit the same moved revision; fail the step once.
-				throw terminalWorkflowStepError(
+				throw ownerOutcomeWorkflowStepError(
 					getWorkflowInvocationErrorMessage(response),
 				)
 			}
@@ -2671,7 +2683,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					throw new Error(message)
 				}
 				if (terminalIndex !== -1) {
-					throw terminalWorkflowStepError(
+					throw ownerOutcomeWorkflowStepError(
 						message.slice(
 							terminalIndex + terminalInlineWorkflowErrorPrefix.length,
 						),
@@ -2692,7 +2704,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					{ httpMetadata: { contentType: 'application/json' } },
 				)
 				const refusal = durablePublishRefusalReason(value)
-				if (refusal) throw terminalWorkflowStepError(refusal)
+				if (refusal) throw ownerOutcomeWorkflowStepError(refusal)
 				const publish = compactDurablePublishResult(
 					value,
 					payload.enqueuedCommit ?? null,
@@ -2737,10 +2749,9 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 						userId: payload.userId,
 						sourceId: payload.packageContext?.sourceId,
 					})
-					error = terminalWorkflowStepError(
-						message,
-						new McpCallerError(errorMessage, { cause: error }),
-					)
+					error = ownerOutcomeWorkflowStepError(message, error)
+				} else if (isNonRetryableError(error) && isMcpCallerError(error)) {
+					error = ownerOutcomeWorkflowStepError(message, error)
 				} else {
 					error =
 						isNonRetryableError(error) ||
