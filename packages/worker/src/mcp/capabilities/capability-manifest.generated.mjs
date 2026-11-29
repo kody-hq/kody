@@ -27217,7 +27217,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminPackageAppProfileBackfill",
 					"domain": "admin",
-					"description": "One-off: reconcile the hidden app profile of live app packages whose grants were never reconciled, exactly as republishing their live commit as the recorded publisher would (ADR 0104). Re-runnable; apps that fail stay pending. Admin-only; the list names orgs and packages, so keep it out of public places.",
+					"description": "One-off: reconcile the hidden app profile of live app packages whose grants were never reconciled, exactly as republishing their live commit as the recorded publisher would (ADR 0104). Re-runnable; apps that fail stay pending, so page with `after` set to the previous `next`. Admin-only; the list names orgs and packages, so keep it out of public places.",
 					"keywords": [
 						"admin",
 						"package app",
@@ -27241,6 +27241,23 @@ export const capabilityManifest = {
 								"type": "integer",
 								"minimum": 1,
 								"maximum": 200
+							},
+							"after": {
+								"description": "The `next` cursor of the previous run.",
+								"type": "object",
+								"properties": {
+									"orgId": {
+										"type": "string"
+									},
+									"packageId": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"orgId",
+									"packageId"
+								],
+								"additionalProperties": false
 							}
 						},
 						"additionalProperties": false
@@ -27259,6 +27276,30 @@ export const capabilityManifest = {
 								"minimum": 0,
 								"maximum": 9007199254740991,
 								"description": "Apps still without reconciled profile grants; run again."
+							},
+							"next": {
+								"anyOf": [
+									{
+										"type": "object",
+										"properties": {
+											"orgId": {
+												"type": "string"
+											},
+											"packageId": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"orgId",
+											"packageId"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "null"
+									}
+								],
+								"description": "Pass as `after` to continue past apps that stay pending."
 							},
 							"counts": {
 								"type": "object",
@@ -27328,13 +27369,14 @@ export const capabilityManifest = {
 						"required": [
 							"processed",
 							"remaining",
+							"next",
 							"counts",
 							"apps"
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminPackageAppProfileBackfillInput = {\n\tlimit?: number\n}",
-					"outputTypeDefinition": "type AdminPackageAppProfileBackfillOutput = {\n\tprocessed: number\n\t/** Apps still without reconciled profile grants; run again. */\n\tremaining: number\n\tcounts: Record<string, number>\n\t/** One row per app processed in this run. */\n\tapps: Array<{\n\torg: string\n\tpackage: string\n\tstatus: \"granted\" | \"needs-approval\" | \"missing\" | \"skipped\" | \"failed\"\n\t/** Missing grants, approval reasons, or the error. */\n\tdetail: Array<string>\n}>\n}"
+					"inputTypeDefinition": "type AdminPackageAppProfileBackfillInput = {\n\tlimit?: number\n\t/** The `next` cursor of the previous run. */\n\tafter?: {\n\torgId: string\n\tpackageId: string\n}\n}",
+					"outputTypeDefinition": "type AdminPackageAppProfileBackfillOutput = {\n\tprocessed: number\n\t/** Apps still without reconciled profile grants; run again. */\n\tremaining: number\n\t/** Pass as `after` to continue past apps that stay pending. */\n\tnext: {\n\torgId: string\n\tpackageId: string\n} | null\n\tcounts: Record<string, number>\n\t/** One row per app processed in this run. */\n\tapps: Array<{\n\torg: string\n\tpackage: string\n\tstatus: \"granted\" | \"needs-approval\" | \"missing\" | \"skipped\" | \"failed\"\n\t/** Missing grants, approval reasons, or the error. */\n\tdetail: Array<string>\n}>\n}"
 				},
 				{
 					"name": "adminFeatureFlagDeleteStale",

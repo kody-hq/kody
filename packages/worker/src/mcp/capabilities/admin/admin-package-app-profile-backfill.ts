@@ -27,6 +27,10 @@ const outputSchema = z.object({
 		.int()
 		.nonnegative()
 		.describe('Apps still without reconciled profile grants; run again.'),
+	next: z
+		.object({ orgId: z.string(), packageId: z.string() })
+		.nullable()
+		.describe('Pass as `after` to continue past apps that stay pending.'),
 	counts: z.record(z.enum(statusNames), z.number().int().nonnegative()),
 	apps: z
 		.array(
@@ -66,6 +70,7 @@ const pendingAppsWhere = `WHERE TRIM(COALESCE(a.published_by_person_id, '')) != 
 export async function backfillPackageAppProfiles(input: {
 	env: Env
 	limit: number
+	after?: { orgId: string; packageId: string }
 }): Promise<Backfill> {
 	const db = input.env.APP_DB
 	const { results } = await db
@@ -75,9 +80,10 @@ export async function backfillPackageAppProfiles(input: {
 			${pendingAppsFrom}
 			LEFT JOIN orgs o ON o.id = a.owner_id
 			${pendingAppsWhere}
+			AND (a.owner_id, a.package_id) > (?, ?)
 			ORDER BY a.owner_id, a.package_id LIMIT ?`,
 		)
-		.bind(input.limit)
+		.bind(input.after?.orgId ?? '', input.after?.packageId ?? '', input.limit)
 		.all<{
 			owner_id: string
 			package_id: string
@@ -159,9 +165,14 @@ export async function backfillPackageAppProfiles(input: {
 	const remaining = await db
 		.prepare(`SELECT COUNT(*) AS n ${pendingAppsFrom} ${pendingAppsWhere}`)
 		.first<{ n: number }>()
+	const last = results.at(-1)
 	return {
 		processed: results.length,
 		remaining: remaining?.n ?? 0,
+		next:
+			last && results.length === input.limit
+				? { orgId: last.owner_id, packageId: last.package_id }
+				: null,
 		counts,
 		apps,
 	}
@@ -174,13 +185,17 @@ export const adminPackageAppProfileBackfillCapability = defineDomainCapability(
 		name: 'adminPackageAppProfileBackfill',
 		contextRuns: 'deny',
 		description:
-			'One-off: reconcile the hidden app profile of live app packages whose grants were never reconciled, exactly as republishing their live commit as the recorded publisher would (ADR 0104). Re-runnable; apps that fail stay pending. Admin-only; the list names orgs and packages, so keep it out of public places.',
+			'One-off: reconcile the hidden app profile of live app packages whose grants were never reconciled, exactly as republishing their live commit as the recorded publisher would (ADR 0104). Re-runnable; apps that fail stay pending, so page with `after` set to the previous `next`. Admin-only; the list names orgs and packages, so keep it out of public places.',
 		keywords: ['admin', 'package app', 'profile', 'backfill'],
 		readOnly: false,
 		idempotent: true,
 		destructive: false,
 		inputSchema: z.object({
 			limit: z.number().int().min(1).max(200).default(50),
+			after: z
+				.object({ orgId: z.string(), packageId: z.string() })
+				.optional()
+				.describe('The `next` cursor of the previous run.'),
 		}),
 		outputSchema,
 		async handler(args, ctx) {
@@ -189,7 +204,11 @@ export const adminPackageAppProfileBackfillCapability = defineDomainCapability(
 				ctx,
 				'adminPackageAppProfileBackfill',
 				async () =>
-					await backfillPackageAppProfiles({ env: ctx.env, limit: args.limit }),
+					await backfillPackageAppProfiles({
+						env: ctx.env,
+						limit: args.limit,
+						after: args.after,
+					}),
 				{
 					successReason: (result) =>
 						`processed=${String(result.processed)} remaining=${String(result.remaining)}`,
