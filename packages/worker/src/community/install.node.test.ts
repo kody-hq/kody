@@ -7,6 +7,7 @@ const mockModule = vi.hoisted(() => ({
 	persistPreparedCommunityFork: vi.fn(),
 	runRepoChecks: vi.fn(),
 	refreshSavedPackageProjection: vi.fn(),
+	deleteSavedPackageProjection: vi.fn(async (_input: unknown) => {}),
 	recordPackageAppPublish: vi.fn(async (_input: unknown) => {}),
 	getSavedPackageById: vi.fn(),
 	existingFork: null as null | Record<string, unknown>,
@@ -56,12 +57,14 @@ vi.mock('#worker/repo/checks.ts', async (importOriginal) => {
 
 vi.mock('#worker/package-registry/service.ts', () => ({
 	refreshSavedPackageProjection: mockModule.refreshSavedPackageProjection,
+	deleteSavedPackageProjection: mockModule.deleteSavedPackageProjection,
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 	recordPackageAppPublish: mockModule.recordPackageAppPublish,
 }))
 
+import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
 import {
 	installCommunityListing,
 	installPrivatePackageFork,
@@ -453,5 +456,29 @@ test('private package fork uses the reader-checked prepare and publishes clean f
 			upstreamPackageId: 'source-package',
 		}),
 		{ claimId: 'test-claim' },
+	)
+})
+
+test('a fork whose app profile its installer cannot back is not left installed', async () => {
+	mockCleanInstall()
+	mockModule.deleteSavedPackageProjection.mockClear()
+	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
+		new PackageAppProfileGrantsMissingError({
+			missing: [{ permission: 'admin site role', label: 'Admin tools' }],
+		}),
+	)
+	const result = await install()
+	expect(result).toMatchObject({
+		status: 'adaptation_required',
+		failedChecks: [
+			{
+				kind: 'capabilities',
+				ok: false,
+				message: expect.stringContaining('admin site role for Admin tools'),
+			},
+		],
+	})
+	expect(mockModule.deleteSavedPackageProjection).toHaveBeenCalledWith(
+		expect.objectContaining({ packageId: result.packageId }),
 	)
 })

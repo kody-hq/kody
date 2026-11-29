@@ -1,7 +1,11 @@
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { refreshSavedPackageProjection } from '#worker/package-registry/service.ts'
+import {
+	deleteSavedPackageProjection,
+	refreshSavedPackageProjection,
+} from '#worker/package-registry/service.ts'
 import { recordPackageAppPublish } from '#worker/package-runtime/package-app-authority.ts'
+import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
 import {
 	createSnapshotFilesWorkspace,
 	runRepoChecks,
@@ -408,20 +412,42 @@ async function createCommunityInstall(
 		})
 	}
 	const projectionStartedAt = Date.now()
-	await refreshSavedPackageProjection({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.userId,
-		userEmail: input.userEmail,
-		packageId: fork.packageId,
-		sourceId: fork.sourceId,
-		sourceFiles: fork.files,
-		waitUntil: input.waitUntil,
-		creatorUserId: input.creatorUserId ?? null,
-		audit: optionalOrgAuditWriter(input.env, {
-			userId: input.creatorUserId ?? null,
-		}),
+	const audit = optionalOrgAuditWriter(input.env, {
+		userId: input.creatorUserId ?? null,
 	})
+	try {
+		await refreshSavedPackageProjection({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			userEmail: input.userEmail,
+			packageId: fork.packageId,
+			sourceId: fork.sourceId,
+			sourceFiles: fork.files,
+			waitUntil: input.waitUntil,
+			creatorUserId: input.creatorUserId ?? null,
+			audit,
+		})
+	} catch (error) {
+		if (!(error instanceof PackageAppProfileGrantsMissingError)) throw error
+		// The first publish saved the package before its app profile failed.
+		// Keep the fork as source to adapt, but not as a live package.
+		await deleteSavedPackageProjection({
+			env: input.env,
+			userId: input.userId,
+			packageId: fork.packageId,
+			actorUserId: input.creatorUserId,
+			audit,
+		})
+		return {
+			...summary,
+			status: 'adaptation_required',
+			failedChecks: [
+				{ kind: 'capabilities', ok: false, message: error.message },
+			],
+			crossScopeReferences: fork.crossScopeReferences,
+		}
+	}
 	logInstallPhaseTiming({
 		phase: 'install-projection',
 		durationMs: Date.now() - projectionStartedAt,
