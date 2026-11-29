@@ -234,7 +234,7 @@ export function SecretEditor(props: SecretEditorProps) {
 							Self-authored and adopted packages can already read and use this
 							secret. Add a package here to grant an unadopted community fork,
 							or to let any package update or delete this secret. Sending the
-							secret to a site still needs a host under Advanced details — that
+							secret to a site still needs a host under Advanced details. That
 							is never automatic, including for packages you wrote.
 						</p>
 					</div>

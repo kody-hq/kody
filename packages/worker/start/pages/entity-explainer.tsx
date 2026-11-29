@@ -248,7 +248,7 @@ const entityExplainerDefinitions = [
 		id: 'secrets',
 		question: 'What is a secret?',
 		paragraphs: [
-			'A secret is a credential Kody stores for you — an API key or token. Your agent references it by name; Kody substitutes the value at the network boundary and never returns it to chat.',
+			'A secret is a credential Kody stores for you: an API key or token. Your agent references it by name; Kody substitutes the value at the network boundary and never returns it to chat.',
 		],
 		learnMore: [
 			{
@@ -261,7 +261,7 @@ const entityExplainerDefinitions = [
 		id: 'integrations',
 		question: 'What is an integration?',
 		paragraphs: [
-			'An integration is a connected service — usually OAuth — so Kody can act as you on that provider. The connection is yours: packages use it, they do not own it.',
+			'An integration is a connected service, usually over OAuth, so Kody can act as you on that provider. The connection is yours: packages use it, they do not own it.',
 		],
 		learnMore: [
 			packagesIntegrationsMcpGuide,
@@ -275,7 +275,7 @@ const entityExplainerDefinitions = [
 		id: 'connections',
 		question: 'What is a connected agent?',
 		paragraphs: [
-			'A connected agent is an AI host — Cursor, Claude, ChatGPT, Codex, a CLI — that has authorized against this Kody account over MCP. Every connected host reaches the same memories, secrets, packages, jobs, and email; Kody is the home they share, not a gateway.',
+			'A connected agent is an AI host (Cursor, Claude, ChatGPT, Codex, a CLI) that has authorized against this Kody account over MCP. Every connected host reaches the same memories, secrets, packages, jobs, and email; Kody is the home they share, not a gateway.',
 		],
 		learnMore: [
 			{
@@ -338,7 +338,7 @@ const entityExplainerDefinitions = [
 		id: 'usage',
 		question: 'What is usage?',
 		paragraphs: [
-			"Usage is how much of this organization's plan you have consumed — stored email, job slots, workflow concurrency, and other finite entitlements.",
+			"Usage is how much of this organization's plan you have consumed: stored email, job slots, workflow concurrency, and other finite entitlements.",
 			'On Pro, the Credits section holds the prepaid balance: usage past the monthly include runs on credits and stops when they run out.',
 		],
 		learnMore: [
