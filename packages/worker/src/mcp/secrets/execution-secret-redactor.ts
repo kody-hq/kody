@@ -170,12 +170,18 @@ function redactUnknownSecretValues(
 	return value
 }
 
-/** True when `value` is a JSON object or array written as text. */
+/** Console capture prefixes a log line with its level, for example `[warn] `. */
+const logLevelPrefix = /^\[[a-z]+\] /
+
+/**
+ * True when `value` is a JSON object or array written as text, with or
+ * without a log level prefix.
+ */
 function isJsonText(value: string) {
-	const first = value.trimStart()[0]
-	if (first !== '{' && first !== '[') return false
+	const json = value.replace(logLevelPrefix, '').trimStart()
+	if (json[0] !== '{' && json[0] !== '[') return false
 	try {
-		JSON.parse(value)
+		JSON.parse(json)
 		return true
 	} catch {
 		return false

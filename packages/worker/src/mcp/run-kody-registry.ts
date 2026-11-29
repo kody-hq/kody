@@ -2118,6 +2118,8 @@ function redactExecuteError(
 	secretRedactor: ExecutionSecretRedactor,
 ): ExecuteResult['error'] {
 	if (error === undefined) return undefined
+	// A thrown message is not parsed, so every value goes wherever it appears.
+	if (typeof error === 'string') return secretRedactor.redactErrorMessage(error)
 	const redacted = secretRedactor.redactUnknown(error)
 	if (typeof redacted === 'string') return redacted
 	if (redacted instanceof Error) return redacted.message

@@ -103,3 +103,22 @@ test('a strong secret is still redacted inside longer run output values', () => 
 	).toEqual({ url: 'https://x.test/a[REDACTED SECRET]b', n: 1 })
 	expect(redactor.weakRedactionNote()).toBeNull()
 })
+
+test('a JSON log line with a level prefix keeps its numbers', () => {
+	const redactor = createExecutionSecretRedactor()
+	redactor.track('4821')
+	expect(
+		redactor.redactLogMessage('[warn] {"total": 4821, "pin": "4821"}'),
+	).toBe('[warn] {"total": 4821, "pin": "[REDACTED SECRET]"}')
+})
+
+test('a short secret masked as part of a strong one leaves no note, and a byte-order mark stays', () => {
+	const redactor = createExecutionSecretRedactor()
+	const strong = 'sk_live_4821_9fQ2xLm7Zp'
+	redactor.track('4821')
+	redactor.track(strong)
+	expect(redactor.redactUnknown(`\uFEFFname,key\nkody,${strong}`)).toBe(
+		'\uFEFFname,key\nkody,[REDACTED SECRET]',
+	)
+	expect(redactor.weakRedactionNote()).toBeNull()
+})

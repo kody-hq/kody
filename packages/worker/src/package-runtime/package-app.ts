@@ -2174,10 +2174,8 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		logs?: Array<RunRecordLogInput>
 		metadata?: Record<string, unknown>
 	}) {
-		const redactedLogs = redactRunRecordLogs(input.logs, this.secretRedactor)
+		const logs = redactRunRecordLogs(input.logs, this.secretRedactor)
 		const error = redactRunRecordError(input.error, this.secretRedactor)
-		const note = this.secretRedactor.weakRedactionNote()
-		const logs = note ? [...(redactedLogs ?? []), note] : redactedLogs
 		const handle =
 			input.run && input.metadata
 				? {

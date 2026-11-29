@@ -8,6 +8,8 @@
  * cannot rewrite the digits of an unrelated id or timestamp or break JSON.
  */
 const encoder = new TextEncoder()
+/** Keeps a leading byte-order mark, so redaction never drops one. */
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 
 /** Shortest value redacted inside surrounding text. */
 export const minSubstringRedactionLength = 12
@@ -114,8 +116,6 @@ export function redactBinary(input: {
 	delimiters: ReadonlySet<string>
 	/** Set for JSON bodies: the marks of {@link advanceJsonState}. */
 	insideJsonString?: Uint8Array
-	/** Runs when a weak form is left in place inside a longer value. */
-	onStandaloneSkip?: () => void
 }) {
 	const { text, forms, before, final, delimiters, insideJsonString } = input
 	const longest = Math.max(0, ...forms.map((form) => form.text.length))
@@ -140,7 +140,6 @@ export function redactBinary(input: {
 			if (inString && isDelimiter(previous) && isDelimiter(text[end])) {
 				return index
 			}
-			input.onStandaloneSkip?.()
 			index = text.indexOf(form.text, index + 1)
 		}
 		return index
@@ -178,7 +177,7 @@ export function redactBinary(input: {
 /**
  * `text` with every form replaced by `replacement`. With `json`, weak forms
  * are redacted only inside JSON strings. `onStandaloneSkip` runs when a weak
- * form was left in place because it is part of a longer value.
+ * form is still in the result because it is part of a longer value.
  */
 export function redactFormsInText(
 	text: string,
@@ -210,11 +209,14 @@ export function redactFormsInText(
 		replacementFor: () => replacement,
 		delimiters: options.delimiters ?? bodyDelimiters,
 		insideJsonString,
-		onStandaloneSkip: options.onStandaloneSkip,
 	})
-	return output === binary
-		? text
-		: new TextDecoder().decode(binaryToBytes(output))
+	if (
+		options.onStandaloneSkip &&
+		forms.some((form) => form.standaloneOnly && output.includes(form.text))
+	) {
+		options.onStandaloneSkip()
+	}
+	return output === binary ? text : decoder.decode(binaryToBytes(output))
 }
 
 /** `value` as a form: weak values are redacted only where they stand alone. */
