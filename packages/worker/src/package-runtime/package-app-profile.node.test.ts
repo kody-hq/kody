@@ -284,6 +284,16 @@ test('publishing the live commit again reconciles once an unattributed publish f
 		personId: t.owner,
 		commit: 'commit-1',
 	}
+	// Grants never recorded for this commit, such as before a site role existed.
+	expect(await packageAppProfileIsCurrent(input)).toBe(false)
+	await recordPackageAppProfileGrantNeeds({
+		db: t.db,
+		orgId: t.orgId,
+		packageId: t.scope.packageId,
+		commit: 'commit-1',
+		grants: [],
+		siteRole: null,
+	})
 	expect(await packageAppProfileIsCurrent(input)).toBe(true)
 	await recordPackageAppPublisherUnknown({ db: t.db, scope: t.scope })
 	expect(await packageAppProfileIsCurrent(input)).toBe(false)
@@ -631,6 +641,7 @@ test('a site-admin call needs the profile site role and the live role', async ()
 	const { profileId } = await t.publishAs(t.owner)
 	const runsAs = await t.runsAs()
 	if (runsAs.status !== 'ready') throw new Error('expected ready')
+	let orgId: string = t.orgId
 	const call = () =>
 		assertTriggeredRunCanAccessSiteCapability({
 			env: t.env,
@@ -638,6 +649,7 @@ test('a site-admin call needs the profile site role and the live role', async ()
 				request: runsAs.request,
 				profileId,
 				user: { userId: runsAs.personId },
+				orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'owner' },
 			} as unknown as McpCallerContext,
 			capability: { name: 'admin_list_users', requiredRole: 'admin' },
 			trigger: { type: 'package-app', credentialId: null },
@@ -646,6 +658,15 @@ test('a site-admin call needs the profile site role and the live role', async ()
 		t.sqlite
 			.prepare('UPDATE profiles SET site_role = ? WHERE id = ?')
 			.run(siteRole, profileId)
+
+	// A profile from another org does not count.
+	orgId = ownerIdFromStored('org-other')
+	setSiteRole('admin')
+	t.sqlite.exec('INSERT INTO user_roles (user_id, role_id) VALUES (1, 2)')
+	await expect(call()).rejects.toThrow(/was not granted/)
+	orgId = t.orgId
+	setSiteRole(null)
+	t.sqlite.exec('DELETE FROM user_roles WHERE user_id = 1 AND role_id = 2')
 
 	// The publisher holds the role, but the profile has no site-role grant.
 	t.sqlite.exec('INSERT INTO user_roles (user_id, role_id) VALUES (1, 2)')
