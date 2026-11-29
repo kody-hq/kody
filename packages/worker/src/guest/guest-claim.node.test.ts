@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -23,13 +24,16 @@ import {
 
 const sendGatedTransactionalEmail = vi.hoisted(() =>
 	vi.fn(
-		async (): Promise<
-			{ ok: true; messageId?: string | null } | { ok: false; error: string }
-		> => ({ ok: true }),
+		(): Effect.Effect<
+			{ ok: true; messageId?: string | null } | { ok: false; error: string },
+			unknown
+		> => Effect.succeed({ ok: true }),
 	),
 )
 const runtime = vi.hoisted(() => ({ nonProduction: true }))
-const maybeGrantSignupWelcomeCredits = vi.hoisted(() => vi.fn(async () => {}))
+const maybeGrantSignupWelcomeCredits = vi.hoisted(() =>
+	vi.fn(() => Effect.void),
+)
 const scheduleFounderWelcomeEmail = vi.hoisted(() => vi.fn())
 vi.mock('#worker/email/transactional-send-policy.ts', () => ({
 	sendGatedTransactionalEmail,
@@ -365,10 +369,12 @@ test('parallel correct codes finish once', async () => {
 test('a failed production send leaves no code row', async () => {
 	const { env, guest, sqlite } = await setup()
 	runtime.nonProduction = false
-	sendGatedTransactionalEmail.mockResolvedValueOnce({
-		ok: false,
-		error: 'provider_error',
-	})
+	sendGatedTransactionalEmail.mockReturnValueOnce(
+		Effect.succeed({
+			ok: false,
+			error: 'provider_error',
+		}),
+	)
 	try {
 		await expect(
 			runEdge(
@@ -511,10 +517,12 @@ test('production claim starts return the provider message id and log the send ou
 	const { env, guest } = await setup()
 	runtime.nonProduction = false
 	try {
-		sendGatedTransactionalEmail.mockResolvedValueOnce({
-			ok: true,
-			messageId: '<claim-1@kody.test>',
-		})
+		sendGatedTransactionalEmail.mockReturnValueOnce(
+			Effect.succeed({
+				ok: true,
+				messageId: '<claim-1@kody.test>',
+			}),
+		)
 		const started = await runEdge(
 			startGuestClaim({
 				env,
@@ -539,7 +547,9 @@ test('production claim starts return the provider message id and log the send ou
 		)
 
 		consoleWarn.mockImplementation(() => {})
-		sendGatedTransactionalEmail.mockRejectedValueOnce(new Error('boom'))
+		sendGatedTransactionalEmail.mockReturnValueOnce(
+			Effect.fail(new Error('boom')),
+		)
 		await expect(
 			runEdge(
 				startGuestClaim({
@@ -593,14 +603,16 @@ test('wrong claim codes report what the mail provider said about the code email'
 		code: 'code_invalid',
 		deliveryNote: describeClaimCodeDelivery(null),
 	})
-	await recordSystemEmailSends({
-		db: env.APP_DB,
-		providerMessageId: '<claim-2@kody.test>',
-		recipients: ['person@example.test'],
-		sender: 'kody@kody.test',
-		kind: 'guest_claim_code',
-		now: start,
-	})
+	await runEdge(
+		recordSystemEmailSends({
+			db: env.APP_DB,
+			providerMessageId: '<claim-2@kody.test>',
+			recipients: ['person@example.test'],
+			sender: 'kody@kody.test',
+			kind: 'guest_claim_code',
+			now: start,
+		}),
+	)
 	await expect(
 		runEdge(
 			finishGuestClaim({

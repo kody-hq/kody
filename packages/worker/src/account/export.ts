@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	durableObject,
@@ -260,7 +259,9 @@ export type AccountExportArtifactRepo = {
 	sourceRoot: string
 }
 
-type RunRecordsExportPayload = Awaited<ReturnType<typeof exportRunRecords>>
+type RunRecordsExportPayload = Effect.Success<
+	ReturnType<typeof exportRunRecords>
+>
 
 function countUserMeterExportEntries(result: UserMeterExportResult): number {
 	const deletionStateCount =
@@ -1134,9 +1135,9 @@ const collectManifestInventoryCounts = Effect.fn(
 				'run records',
 				Effect.fnUntraced(function* () {
 					const summary = yield* summarizeRunRecords({
-								env: input.env,
-								userId: input.userId,
-							})
+						env: input.env,
+						userId: input.userId,
+					})
 					return summary.total
 				}),
 			),
@@ -1161,9 +1162,9 @@ const collectManifestInventoryCounts = Effect.fn(
 				'mailbox rows',
 				Effect.fnUntraced(function* () {
 					const counts = yield* countInternalUserMailboxRows({
-								env: input.env,
-								ownerId: input.userId,
-							})
+						env: input.env,
+						ownerId: input.userId,
+					})
 					return (
 						counts.threads +
 						counts.messages +
@@ -1258,10 +1259,10 @@ const countOAuthGrants = Effect.fn('account/export.countOAuthGrants')(
 		for (;;) {
 			{
 				const outcome2 = yield* Effect.gen(function* () {
-					const page = yield* legacy(
+					const page = yield* kv(
 						'account/export.countOAuthGrants.listUserGrants',
 						() => helpers.listUserGrants(input.userId, { cursor }),
-					)
+					).pipe(Effect.mapError(outboundCause))
 					count += page.items.length
 					if (!page.cursor) return { kind: 'return' as const, value: count }
 					cursor = page.cursor
@@ -1596,10 +1597,10 @@ const listOAuthGrants = Effect.fn('account/export.listOAuthGrants')(
 			let page: OAuthGrantPage | undefined
 			{
 				const outcome5 = yield* Effect.gen(function* () {
-					page = yield* legacy(
+					page = yield* kv(
 						'account/export.listOAuthGrants.listUserGrants',
 						() => helpers.listUserGrants(input.userId, { cursor }),
-					)
+					).pipe(Effect.mapError(outboundCause))
 				}).pipe(
 					Effect.catchCause((cause) =>
 						Effect.sync(function () {
@@ -1671,10 +1672,10 @@ const exportUserRunRecords = Effect.fn('account/export.exportUserRunRecords')(
 	}) {
 		return yield* Effect.gen(function* () {
 			const runRecords = yield* exportRunRecords({
-						env: input.env,
-						userId: input.userId,
-						pageSize: maxExportPageSize,
-					})
+				env: input.env,
+				userId: input.userId,
+				pageSize: maxExportPageSize,
+			})
 			if (runRecords.truncated) {
 				input.warnings.push(
 					`Run records were truncated in the full export; use accountExportSection with section "run_records" to retrieve additional pages.`,
@@ -1748,10 +1749,10 @@ const exportMailboxRows = Effect.fn('account/export.exportMailboxRows')(
 	}): Effect.fn.Return<MailboxExportResult | null, unknown> {
 		return yield* Effect.gen(function* () {
 			const page = yield* exportInternalUserMailbox({
-						env: input.env,
-						ownerId: input.userId,
-						pageSize: maxExportPageSize,
-					})
+				env: input.env,
+				ownerId: input.userId,
+				pageSize: maxExportPageSize,
+			})
 			if (page.truncated) {
 				input.warnings.push(
 					`Mailbox rows were truncated in the full export; use accountExportSection with section "mailbox" to retrieve additional pages.`,
@@ -1860,9 +1861,9 @@ const exportDurableObjects = Effect.fn('account/export.exportDurableObjects')(
 		let jobManager: unknown | null = null
 		yield* Effect.gen(function* () {
 			jobManager = yield* exportJobManagerForUser({
-						env: input.env,
-						userId: input.userId,
-					})
+				env: input.env,
+				userId: input.userId,
+			})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.sync(function () {
@@ -2422,9 +2423,9 @@ export const readAccountExportSection = Effect.fn(
 			section: input.section,
 			items: [
 				yield* exportJobManagerForUser({
-							env: input.env,
-							userId: ownerUserId,
-						}),
+					env: input.env,
+					userId: ownerUserId,
+				}),
 			],
 			truncated: false,
 			nextStartAfter: null,
@@ -2435,11 +2436,11 @@ export const readAccountExportSection = Effect.fn(
 	if (input.section === 'run_records') {
 		const pageSize = normalizePageSize(input.pageSize)
 		const page = yield* exportRunRecords({
-					env: input.env,
-					userId: ownerUserId,
-					pageSize,
-					startAfter: input.startAfter,
-				})
+			env: input.env,
+			userId: ownerUserId,
+			pageSize,
+			startAfter: input.startAfter,
+		})
 		return {
 			section: input.section,
 			// One cursor pages runs, then ledger rows, then dedicated unpruned
@@ -2486,11 +2487,11 @@ export const readAccountExportSection = Effect.fn(
 	if (input.section === 'mailbox') {
 		const pageSize = normalizePageSize(input.pageSize)
 		const page = yield* exportInternalUserMailbox({
-					env: input.env,
-					ownerId: ownerUserId,
-					pageSize,
-					startAfter: input.startAfter ?? null,
-				})
+			env: input.env,
+			ownerId: ownerUserId,
+			pageSize,
+			startAfter: input.startAfter ?? null,
+		})
 		return {
 			section: input.section,
 			items: page.rows,
@@ -2689,9 +2690,9 @@ export const readAccountExportSection = Effect.fn(
 					[
 						listExportD1DiscoverableStorageIds(input.env, ownerUserId),
 						listRunRecordStorageIds({
-									env: input.env,
-									userId: ownerUserId,
-								}),
+							env: input.env,
+							userId: ownerUserId,
+						}),
 					],
 					{ concurrency: 'unbounded' },
 				)

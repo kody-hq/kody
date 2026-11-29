@@ -1,4 +1,7 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
@@ -75,30 +78,30 @@ export const dispatchReconciledPushPublish = Effect.fn(
 		}),
 	)
 	const outcome = yield* dispatchDurableRun({
-				env: input.env,
-				userId: source.user_id,
-				lineage,
-				idempotencyParts: [
-					reconciledPushPublishWorkflowName,
-					'v1',
-					source.id,
-					input.commit,
-				],
-				workflowName: reconciledPushPublishWorkflowName,
-				enqueuedCommit: input.commit,
-				// Reconcile only dispatches a HEAD that is not published, so a run
-				// that already published this commit is stale: the commit was
-				// replaced since and pushed again.
-				rerunComplete: true,
-				durableCode: reconciledPushPublishWorkflowCode,
-				durableParams: {
-					source_id: source.id,
-					package_id: source.entity_id,
-					commit: input.commit,
-					base_url: input.baseUrl,
-					pusher: input.pusher,
-				} satisfies ReconciledPushPublishParams,
-			})
+		env: input.env,
+		userId: source.user_id,
+		lineage,
+		idempotencyParts: [
+			reconciledPushPublishWorkflowName,
+			'v1',
+			source.id,
+			input.commit,
+		],
+		workflowName: reconciledPushPublishWorkflowName,
+		enqueuedCommit: input.commit,
+		// Reconcile only dispatches a HEAD that is not published, so a run
+		// that already published this commit is stale: the commit was
+		// replaced since and pushed again.
+		rerunComplete: true,
+		durableCode: reconciledPushPublishWorkflowCode,
+		durableParams: {
+			source_id: source.id,
+			package_id: source.entity_id,
+			commit: input.commit,
+			base_url: input.baseUrl,
+			pusher: input.pusher,
+		} satisfies ReconciledPushPublishParams,
+	})
 	if (outcome.kind === 'failed') {
 		if (outcome.error instanceof Error) return yield* Effect.fail(outcome.error)
 		return yield* Effect.fail(new Error(getErrorMessage(outcome.error)))
@@ -121,7 +124,7 @@ export const publishReconciledPush = Effect.fn(
 }) {
 	const { env, params } = input
 	const sessionId = `external-reconcile-${params.source_id}`
-	const result = yield* legacy(
+	const result = yield* durableObject(
 		'reconciled-push-publish.publishReconciledPush.publishFromExternalRef',
 		() =>
 			repoSessionRpc(env, sessionId).publishFromExternalRef({
@@ -134,30 +137,30 @@ export const publishReconciledPush = Effect.fn(
 				baseUrl: params.base_url,
 				requestedByUserId: params.pusher,
 			}),
-	)
+	).pipe(Effect.mapError(outboundCause))
 	const settled =
 		result.status === 'published' || result.status === 'already_published'
 	const now = (
 		input.now ?? new Date(yield* Clock.currentTimeMillis)
 	).toISOString()
 	yield* updateEntitySource(env.APP_DB, {
-				id: params.source_id,
-				userId: input.userId,
-				lastExternalCheckAt: now,
-				...(settled
-					? {
-							externalCheckUntil: null,
-							externalCheckFailedCommit: null,
-							externalCheckFailedAt: null,
-						}
-					: {}),
-				...(result.status === 'checks_failed'
-					? {
-							externalCheckFailedCommit: params.commit,
-							externalCheckFailedAt: now,
-						}
-					: {}),
-			})
+		id: params.source_id,
+		userId: input.userId,
+		lastExternalCheckAt: now,
+		...(settled
+			? {
+					externalCheckUntil: null,
+					externalCheckFailedCommit: null,
+					externalCheckFailedAt: null,
+				}
+			: {}),
+		...(result.status === 'checks_failed'
+			? {
+					externalCheckFailedCommit: params.commit,
+					externalCheckFailedAt: now,
+				}
+			: {}),
+	})
 	// Once HEAD is published, an expired write token cannot push anything newer.
 	if (settled) {
 		yield* Effect.catchCause(
@@ -199,12 +202,12 @@ export const backOffReconciledPush = Effect.fn(
 		input.now ?? new Date(yield* Clock.currentTimeMillis)
 	).toISOString()
 	yield* updateEntitySource(input.env.APP_DB, {
-				id: input.params.source_id,
-				userId: input.userId,
-				lastExternalCheckAt: now,
-				externalCheckFailedCommit: input.params.commit,
-				externalCheckFailedAt: now,
-			})
+		id: input.params.source_id,
+		userId: input.userId,
+		lastExternalCheckAt: now,
+		externalCheckFailedCommit: input.params.commit,
+		externalCheckFailedAt: now,
+	})
 })
 
 /** Why a reconciled publish run that did not publish fails, or null. */

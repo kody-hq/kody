@@ -84,7 +84,7 @@ vi.mock('#worker/worker-bundler-modules.ts', async () =>
 	).workerBundlerModulesMock(),
 )
 vi.mock('#worker/enablements/owner-cron-enablement.ts', () => ({
-	ensureOwnerCronEnablementForJob: vi.fn(async () => 'inserted'),
+	ensureOwnerCronEnablementForJob: vi.fn(() => Effect.succeed('inserted')),
 	backfillOwnerCronEnablements: vi.fn(),
 	resolveOwnerPersonIdForCronEnablement: vi.fn(),
 }))
@@ -164,23 +164,25 @@ async function setUp() {
 
 	/** What a publish does once the commit's build is saved. */
 	async function build(commit: string) {
-		const source = await getEntitySourceById(db, sourceId)
+		const source = await runEdge(getEntitySourceById(db, sourceId))
 		if (!source) throw new Error('Expected source row.')
 		for (const name of jobsByCommit[commit] ?? []) {
-			await persistPublishedBundleArtifact({
-				env,
-				userId,
-				source,
-				kind: 'job',
-				artifactName: name,
-				entryPoint: `src/jobs/${name}.ts`,
-				mainModule: 'dist/bundled-entry.js',
-				modules: {
-					'dist/bundled-entry.js': `export default async () => ({ bundle: "${name}@${commit}" })`,
-				},
-				dependencies: [],
-				packageContext: { packageId, kodyId, sourceId },
-			})
+			await runEdge(
+				persistPublishedBundleArtifact({
+					env,
+					userId,
+					source,
+					kind: 'job',
+					artifactName: name,
+					entryPoint: `src/jobs/${name}.ts`,
+					mainModule: 'dist/bundled-entry.js',
+					modules: {
+						'dist/bundled-entry.js': `export default async () => ({ bundle: "${name}@${commit}" })`,
+					},
+					dependencies: [],
+					packageContext: { packageId, kodyId, sourceId },
+				}),
+			)
 		}
 	}
 
@@ -216,31 +218,35 @@ async function setUp() {
 
 	/** Finalize moves `published_commit` and projects it before the build. */
 	async function publish(commit: string) {
-		await updateEntitySource(db, {
-			id: sourceId,
-			userId,
-			publishedCommit: commit,
-		})
-		const source = await getEntitySourceById(db, sourceId)
+		await runEdge(
+			updateEntitySource(db, {
+				id: sourceId,
+				userId,
+				publishedCommit: commit,
+			}),
+		)
+		const source = await runEdge(getEntitySourceById(db, sourceId))
 		if (!source) throw new Error('Expected source row.')
-		await writePublishedSourceSnapshot({
-			env,
-			source,
-			files: packageFiles(commit),
-		})
+		await runEdge(
+			writePublishedSourceSnapshot({
+				env,
+				source,
+				files: packageFiles(commit),
+			}),
+		)
 		await syncJobs()
 		await build(commit)
 	}
 
 	const jobs = async () =>
 		Object.fromEntries(
-			(await listJobRowsByUserId(db, userId)).map((row) => [
+			(await runEdge(listJobRowsByUserId(db, userId))).map((row) => [
 				row.record.name,
 				row.record.publishedCommit,
 			]),
 		)
 	const jobRows = async () =>
-		(await listJobRowsByUserId(db, userId)).map(({ record }) => ({
+		(await runEdge(listJobRowsByUserId(db, userId))).map(({ record }) => ({
 			name: record.name,
 			enabled: record.enabled,
 			schedule: record.schedule,
@@ -250,9 +256,9 @@ async function setUp() {
 
 	const executeSpy = vi
 		.spyOn(registry, 'runBundledModuleWithRegistry')
-		.mockResolvedValue({ result: { ok: true }, logs: [] })
+		.mockReturnValue(Effect.succeed({ result: { ok: true }, logs: [] }))
 	async function run(name: string) {
-		const row = (await listJobRowsByUserId(db, userId)).find(
+		const row = (await runEdge(listJobRowsByUserId(db, userId))).find(
 			(entry) => entry.record.name === name,
 		)
 		if (!row) throw new Error(`Expected job "${name}" to be registered.`)
@@ -272,11 +278,13 @@ async function setUp() {
 
 	await syncJobs()
 	await build('commit-1')
-	await advanceEntitySourceServingCommit(db, {
-		id: sourceId,
-		userId,
-		commit: 'commit-1',
-	})
+	await runEdge(
+		advanceEntitySourceServingCommit(db, {
+			id: sourceId,
+			userId,
+			commit: 'commit-1',
+		}),
+	)
 	return { db, jobs, jobRows, publish, syncJobs, checkJobs, run }
 }
 
@@ -291,11 +299,13 @@ test('a held publish never touches jobs, and approval switches them with the cod
 	await site.publish('commit-2')
 	// The build asks for wider capabilities: it is held.
 	await expect(
-		holdEntitySourceCommit(site.db, {
-			id: sourceId,
-			userId,
-			commit: 'commit-2',
-		}),
+		runEdge(
+			holdEntitySourceCommit(site.db, {
+				id: sourceId,
+				userId,
+				commit: 'commit-2',
+			}),
+		),
 	).resolves.toBe(true)
 	await site.syncJobs()
 
@@ -310,11 +320,13 @@ test('a held publish never touches jobs, and approval switches them with the cod
 
 	// Approval moves the code, then syncs the jobs to the commit that serves.
 	vi.mocked(ensureOwnerCronEnablementForJob).mockClear()
-	await advanceEntitySourceServingCommit(site.db, {
-		id: sourceId,
-		userId,
-		commit: 'commit-2',
-	})
+	await runEdge(
+		advanceEntitySourceServingCommit(site.db, {
+			id: sourceId,
+			userId,
+			commit: 'commit-2',
+		}),
+	)
 	await site.syncJobs('commit-2')
 	expect(await site.jobs()).toEqual({
 		'send-newsletter': 'commit-2',
@@ -341,11 +353,13 @@ test('checking the jobs of a commit that then loses to a newer publish leaves ev
 	await site.checkJobs('commit-2')
 	await site.publish('commit-3')
 	await expect(
-		advanceEntitySourceServingCommit(site.db, {
-			id: sourceId,
-			userId,
-			commit: 'commit-2',
-		}),
+		runEdge(
+			advanceEntitySourceServingCommit(site.db, {
+				id: sourceId,
+				userId,
+				commit: 'commit-2',
+			}),
+		),
 	).resolves.toBe(false)
 
 	// The digest row was never deleted, so there is nothing to recreate and

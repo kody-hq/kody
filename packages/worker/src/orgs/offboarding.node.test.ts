@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -6,30 +7,34 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { ensureOrgsTestSchema } from './orgs-test-schema.ts'
 
-const updateJob = vi.fn(async () => true)
-const deleteJob = vi.fn(async () => true)
-const listJobsForUser = vi.fn(async () => [
-	{
+const updateJob = vi.fn(() => Effect.succeed(true))
+const deleteJob = vi.fn(() => Effect.succeed(true))
+const listJobsForUser = vi.fn(() =>
+	Effect.succeed([
+		{
+			id: 'job-1',
+			name: 'Nightly',
+			user_id: ownerIdFromStored('org-1'),
+			created_by_user_id: 'member-1',
+			deleted_at: null,
+		},
+	]),
+)
+const getJobById = vi.fn(() =>
+	Effect.succeed({
 		id: 'job-1',
-		name: 'Nightly',
 		user_id: ownerIdFromStored('org-1'),
 		created_by_user_id: 'member-1',
-		deleted_at: null,
-	},
-])
-const getJobById = vi.fn(async () => ({
-	id: 'job-1',
-	user_id: ownerIdFromStored('org-1'),
-	created_by_user_id: 'member-1',
-	callerContextJson: '{}',
-	record: {
-		id: 'job-1',
-		userId: ownerIdFromStored('org-1'),
-		name: 'Nightly',
-		enabled: true,
-		updatedAt: '2026-10-01T00:00:00.000Z',
-	},
-}))
+		callerContextJson: '{}',
+		record: {
+			id: 'job-1',
+			userId: ownerIdFromStored('org-1'),
+			name: 'Nightly',
+			enabled: true,
+			updatedAt: '2026-10-01T00:00:00.000Z',
+		},
+	}),
+)
 
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({
@@ -40,11 +45,13 @@ vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	}),
 }))
 vi.mock('#worker/jobs/manager-client.ts', () => ({
-	syncJobManagerAlarm: vi.fn(async () => ({
-		ok: true,
-		userId: ownerIdFromStored('mock'),
-		nextRunAt: null,
-	})),
+	syncJobManagerAlarm: vi.fn(() =>
+		Effect.succeed({
+			ok: true,
+			userId: ownerIdFromStored('mock'),
+			nextRunAt: null,
+		}),
+	),
 }))
 
 const { offboardOrgMember, previewMemberOffboarding, revokeOAuthGrantsForOrg } =

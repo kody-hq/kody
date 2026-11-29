@@ -46,8 +46,8 @@ import { OrgTransferStorageNotEmptyError } from './storage-copy.ts'
 const jobsMock = vi.hoisted(() => ({ jobs: [] as Array<unknown> }))
 
 const memoryVectorMock = vi.hoisted(() => ({
-	deleteMemoryVector: vi.fn(async () => {}),
-	upsertMemoryVector: vi.fn(async () => {}),
+	deleteMemoryVector: vi.fn(() => Effect.void),
+	upsertMemoryVector: vi.fn(() => Effect.void),
 }))
 
 vi.mock('#mcp/memory/memory-vectorize.ts', () => ({
@@ -58,7 +58,7 @@ vi.mock('#mcp/memory/memory-vectorize.ts', () => ({
 
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({
-		listJobsForUser: async () => jobsMock.jobs,
+		listJobsForUser: () => Effect.sync(() => jobsMock.jobs),
 	}),
 }))
 
@@ -168,18 +168,14 @@ async function seed() {
 	)
 	run(
 		`INSERT INTO secret_entries (bucket_id, name, encrypted_value) VALUES ('bucket-user', 'API_KEY', ?)`,
-		await encryptSecretValue(
-			env,
-			plaintexts.userSecret,
-			userSecretContext(src),
+		await runEdge(
+			encryptSecretValue(env, plaintexts.userSecret, userSecretContext(src)),
 		),
 	)
 	run(
 		`INSERT INTO secret_entries (bucket_id, name, encrypted_value) VALUES ('bucket-pkg-a', 'PKG_TOKEN', ?)`,
-		await encryptSecretValue(
-			env,
-			plaintexts.packageSecret,
-			userSecretContext(src),
+		await runEdge(
+			encryptSecretValue(env, plaintexts.packageSecret, userSecretContext(src)),
 		),
 	)
 
@@ -187,10 +183,12 @@ async function seed() {
 		`INSERT INTO user_oauth_apps (user_id, slug, provider, client_id, token_url, flow, client_secret_encrypted, logo_key)
 		 VALUES (?, 'myapp', 'github', 'client-1', 'https://example.com/token', 'confidential', ?, ?)`,
 		src,
-		await encryptUserOauthClientSecret(
-			env,
-			plaintexts.clientSecret,
-			userOauthAppCredentialContext(src, 'myapp'),
+		await runEdge(
+			encryptUserOauthClientSecret(
+				env,
+				plaintexts.clientSecret,
+				userOauthAppCredentialContext(src, 'myapp'),
+			),
 		),
 		`user-oauth-app-logos/${src}/myapp.png`,
 	)
@@ -198,15 +196,19 @@ async function seed() {
 		`INSERT INTO user_integrations (user_id, name, app_slug, access_token_encrypted, refresh_token_encrypted)
 		 VALUES (?, 'github', 'myapp', ?, ?)`,
 		src,
-		await encryptUserOauthAccessToken(
-			env,
-			plaintexts.accessToken,
-			userIntegrationCredentialContext(src, 'github'),
+		await runEdge(
+			encryptUserOauthAccessToken(
+				env,
+				plaintexts.accessToken,
+				userIntegrationCredentialContext(src, 'github'),
+			),
 		),
-		await encryptUserOauthRefreshToken(
-			env,
-			plaintexts.refreshToken,
-			userIntegrationCredentialContext(src, 'github'),
+		await runEdge(
+			encryptUserOauthRefreshToken(
+				env,
+				plaintexts.refreshToken,
+				userIntegrationCredentialContext(src, 'github'),
+			),
 		),
 	)
 
@@ -220,25 +222,33 @@ async function seed() {
 		pkgA,
 		now,
 		now,
-		await encryptWebhookUrlSecret(
-			env,
-			plaintexts.webhookUrl,
-			userWebhookUrlSecretContext(src, 'hook-1'),
+		await runEdge(
+			encryptWebhookUrlSecret(
+				env,
+				plaintexts.webhookUrl,
+				userWebhookUrlSecretContext(src, 'hook-1'),
+			),
 		),
-		await encryptWebhookHmacSecret(
-			env,
-			plaintexts.webhookHmac,
-			userWebhookHmacSecretContext(src, 'hook-1'),
+		await runEdge(
+			encryptWebhookHmacSecret(
+				env,
+				plaintexts.webhookHmac,
+				userWebhookHmacSecretContext(src, 'hook-1'),
+			),
 		),
-		await encryptWebhookHmacSecret(
-			env,
-			plaintexts.webhookVerification,
-			userWebhookHmacSecretContext(src, 'hook-1'),
+		await runEdge(
+			encryptWebhookHmacSecret(
+				env,
+				plaintexts.webhookVerification,
+				userWebhookHmacSecretContext(src, 'hook-1'),
+			),
 		),
-		await encryptWebhookHmacSecret(
-			env,
-			plaintexts.webhookPreviousHmac,
-			userWebhookHmacSecretContext(src, 'hook-1'),
+		await runEdge(
+			encryptWebhookHmacSecret(
+				env,
+				plaintexts.webhookPreviousHmac,
+				userWebhookHmacSecretContext(src, 'hook-1'),
+			),
 		),
 	)
 	// Webhook of a deleted package.
@@ -695,10 +705,8 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 	const { sqlite, db } = await seed()
 	const vaultRef = 'i/test-item/password'
 	const bindingId = 'test-binding'
-	const encryptedRef = await encryptSecretValue(
-		env,
-		vaultRef,
-		vaultItemRefContext(src, bindingId),
+	const encryptedRef = await runEdge(
+		encryptSecretValue(env, vaultRef, vaultItemRefContext(src, bindingId)),
 	)
 	sqlite
 		.prepare("UPDATE secret_entries SET config_json = ? WHERE name = 'API_KEY'")
@@ -837,17 +845,21 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 	const vault = readVaultItemConfig(secretRows[0]!.config_json)!
 	expect(vault).toMatchObject({ bindingId, providerId: '@test/vault' })
 	expect(
-		await decryptSecretValue(
-			env,
-			vault.encryptedRef,
-			vaultItemRefContext(dst, bindingId),
+		await runEdge(
+			decryptSecretValue(
+				env,
+				vault.encryptedRef,
+				vaultItemRefContext(dst, bindingId),
+			),
 		),
 	).toBe(vaultRef)
 	await expect(
-		decryptSecretValue(
-			env,
-			vault.encryptedRef,
-			vaultItemRefContext(src, bindingId),
+		runEdge(
+			decryptSecretValue(
+				env,
+				vault.encryptedRef,
+				vaultItemRefContext(src, bindingId),
+			),
 		),
 	).rejects.toThrow('Unable to decrypt secret value.')
 	for (const [row, plaintext] of [
@@ -855,14 +867,14 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 		[secretRows[1]!, plaintexts.packageSecret],
 	] as const) {
 		expect(
-			await decryptSecretValue(
-				env,
-				row.encrypted_value,
-				userSecretContext(dst),
+			await runEdge(
+				decryptSecretValue(env, row.encrypted_value, userSecretContext(dst)),
 			),
 		).toBe(plaintext)
 		await expect(
-			decryptSecretValue(env, row.encrypted_value, userSecretContext(src)),
+			runEdge(
+				decryptSecretValue(env, row.encrypted_value, userSecretContext(src)),
+			),
 		).rejects.toThrow('Unable to decrypt secret value.')
 	}
 
@@ -873,17 +885,21 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 	expect(app.user_id).toBe(dst)
 	expect(app.logo_key).toBe(`user-oauth-app-logos/${dst}/myapp.png`)
 	expect(
-		await decryptUserOauthClientSecret(
-			env,
-			app.client_secret_encrypted!,
-			userOauthAppCredentialContext(dst, 'myapp'),
+		await runEdge(
+			decryptUserOauthClientSecret(
+				env,
+				app.client_secret_encrypted!,
+				userOauthAppCredentialContext(dst, 'myapp'),
+			),
 		),
 	).toBe(plaintexts.clientSecret)
 	await expect(
-		decryptUserOauthClientSecret(
-			env,
-			app.client_secret_encrypted!,
-			userOauthAppCredentialContext(src, 'myapp'),
+		runEdge(
+			decryptUserOauthClientSecret(
+				env,
+				app.client_secret_encrypted!,
+				userOauthAppCredentialContext(src, 'myapp'),
+			),
 		),
 	).rejects.toThrow('Unable to decrypt OAuth app client secret.')
 
@@ -892,24 +908,30 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 		.get() as Record<string, string>
 	expect(integration.user_id).toBe(dst)
 	expect(
-		await decryptUserOauthAccessToken(
-			env,
-			integration.access_token_encrypted!,
-			userIntegrationCredentialContext(dst, 'github'),
+		await runEdge(
+			decryptUserOauthAccessToken(
+				env,
+				integration.access_token_encrypted!,
+				userIntegrationCredentialContext(dst, 'github'),
+			),
 		),
 	).toBe(plaintexts.accessToken)
 	expect(
-		await decryptUserOauthRefreshToken(
-			env,
-			integration.refresh_token_encrypted!,
-			userIntegrationCredentialContext(dst, 'github'),
+		await runEdge(
+			decryptUserOauthRefreshToken(
+				env,
+				integration.refresh_token_encrypted!,
+				userIntegrationCredentialContext(dst, 'github'),
+			),
 		),
 	).toBe(plaintexts.refreshToken)
 	await expect(
-		decryptUserOauthAccessToken(
-			env,
-			integration.access_token_encrypted!,
-			userIntegrationCredentialContext(src, 'github'),
+		runEdge(
+			decryptUserOauthAccessToken(
+				env,
+				integration.access_token_encrypted!,
+				userIntegrationCredentialContext(src, 'github'),
+			),
 		),
 	).rejects.toThrow('Unable to decrypt integration access token.')
 
@@ -918,31 +940,39 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 		.get() as Record<string, string>
 	expect(hook.user_id).toBe(dst)
 	expect(
-		await decryptWebhookUrlSecret(
-			env,
-			hook.url_secret_encrypted!,
-			userWebhookUrlSecretContext(dst, 'hook-1'),
+		await runEdge(
+			decryptWebhookUrlSecret(
+				env,
+				hook.url_secret_encrypted!,
+				userWebhookUrlSecretContext(dst, 'hook-1'),
+			),
 		),
 	).toBe(plaintexts.webhookUrl)
 	expect(
-		await decryptWebhookHmacSecret(
-			env,
-			hook.hmac_secret_encrypted!,
-			userWebhookHmacSecretContext(dst, 'hook-1'),
+		await runEdge(
+			decryptWebhookHmacSecret(
+				env,
+				hook.hmac_secret_encrypted!,
+				userWebhookHmacSecretContext(dst, 'hook-1'),
+			),
 		),
 	).toBe(plaintexts.webhookHmac)
 	expect(
-		await decryptWebhookHmacSecret(
-			env,
-			hook.hmac_verification_secret_encrypted!,
-			userWebhookHmacSecretContext(dst, 'hook-1'),
+		await runEdge(
+			decryptWebhookHmacSecret(
+				env,
+				hook.hmac_verification_secret_encrypted!,
+				userWebhookHmacSecretContext(dst, 'hook-1'),
+			),
 		),
 	).toBe(plaintexts.webhookVerification)
 	expect(
-		await decryptWebhookHmacSecret(
-			env,
-			hook.previous_hmac_secret_encrypted!,
-			userWebhookHmacSecretContext(dst, 'hook-1'),
+		await runEdge(
+			decryptWebhookHmacSecret(
+				env,
+				hook.previous_hmac_secret_encrypted!,
+				userWebhookHmacSecretContext(dst, 'hook-1'),
+			),
 		),
 	).toBe(plaintexts.webhookPreviousHmac)
 	const orphanHook = sqlite
@@ -1544,10 +1574,8 @@ test('a ciphertext that does not open fails with a generic message before any wr
 			`UPDATE secret_entries SET encrypted_value = ? WHERE name = 'API_KEY'`,
 		)
 		.run(
-			await encryptSecretValue(
-				env,
-				plaintexts.userSecret,
-				userSecretContext(dst),
+			await runEdge(
+				encryptSecretValue(env, plaintexts.userSecret, userSecretContext(dst)),
 			),
 		)
 	const calls: Calls = []
@@ -1628,7 +1656,9 @@ test('apply refuses with plan_drifted when the plan changed since the reviewed d
 			`INSERT INTO secret_entries (bucket_id, name, encrypted_value) VALUES ('bucket-user', 'LATE_KEY', ?)`,
 		)
 		.run(
-			await encryptSecretValue(env, 'late-plaintext', userSecretContext(src)),
+			await runEdge(
+				encryptSecretValue(env, 'late-plaintext', userSecretContext(src)),
+			),
 		)
 	const before = dumpOwnedRows(sqlite)
 	const calls: Calls = []

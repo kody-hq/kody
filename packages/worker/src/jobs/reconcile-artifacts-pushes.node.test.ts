@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestLineage } from '@kody-internal/shared/request-context.ts'
@@ -13,7 +14,7 @@ const mockModule = vi.hoisted(() => ({
 	resolveArtifactSourceHead: vi.fn(),
 	dispatchDurableRun: vi.fn(),
 	clearExpiredPackageGitWriteMinters: vi.fn(
-		async (..._args: Array<unknown>) => {},
+		(..._args: Array<unknown>) => Effect.void,
 	),
 	pusherByCommit: new Map<string, string>(),
 	pendingApproval: null as {
@@ -23,14 +24,15 @@ const mockModule = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/package-capabilities/approval-requests-repo.ts', () => ({
-	getPendingPackageApprovalRequest: async () => mockModule.pendingApproval,
+	getPendingPackageApprovalRequest: () =>
+		Effect.succeed(mockModule.pendingApproval),
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 	clearExpiredPackageGitWriteMinters: (...args: Array<unknown>) =>
 		mockModule.clearExpiredPackageGitWriteMinters(...args),
-	findPackageAppPusher: async (input: { commit: string }) =>
-		mockModule.pusherByCommit.get(input.commit) ?? null,
+	findPackageAppPusher: (input: { commit: string }) =>
+		Effect.succeed(mockModule.pusherByCommit.get(input.commit) ?? null),
 }))
 
 vi.mock('#worker/repo/artifacts.ts', () => ({
@@ -44,11 +46,12 @@ vi.mock('#mcp/capabilities/durable-escalation.ts', () => ({
 }))
 
 vi.mock('#worker/identity/background-mcp-user.ts', () => ({
-	resolveBackgroundMcpUser: async (_db: unknown, userId: string) => ({
-		userId,
-		username: null,
-		personalOrgId: userId,
-	}),
+	resolveBackgroundMcpUser: (_db: unknown, userId: string) =>
+		Effect.succeed({
+			userId,
+			username: null,
+			personalOrgId: userId,
+		}),
 }))
 
 const dispatched = {
@@ -123,10 +126,12 @@ test('reconcileArtifactsPushes skips plain repo entity_sources', async () => {
 test('reconcileArtifactsPushes skips locked packages without calling publish', async () => {
 	const calls: Array<string> = []
 	mockModule.dispatchDurableRun.mockReset()
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-new',
-	})
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-new',
+		}),
+	)
 	const env = {
 		APP_DB: {
 			prepare(query: string) {
@@ -198,10 +203,12 @@ test('reconcileArtifactsPushes skips locked packages without calling publish', a
 })
 
 test('reconcileArtifactsPushes waits on a pending credential-needs request only while its base is still published', async () => {
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-new',
-	})
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-new',
+		}),
+	)
 	const env = {
 		APP_DB: {
 			prepare(query: string) {
@@ -271,7 +278,7 @@ test('reconcileArtifactsPushes waits on a pending credential-needs request only 
 		pendingCommit: 'commit-new',
 		baseCommit: 'commit-old',
 	}
-	mockModule.dispatchDurableRun.mockResolvedValueOnce(dispatched)
+	mockModule.dispatchDurableRun.mockReturnValueOnce(Effect.succeed(dispatched))
 	expect((await reconcile()).approvalRequiredSkipped).toBe(0)
 	expect(mockModule.dispatchDurableRun).toHaveBeenCalledWith(
 		expect.objectContaining({ enqueuedCommit: 'commit-new' }),
@@ -340,9 +347,7 @@ function createPackageSourceEnv(input: {
 
 test('reconcileArtifactsPushes gives up on a source whose HEAD read outlasts the deadline without backing off the HEAD', async () => {
 	mockModule.pendingApproval = null
-	mockModule.resolveArtifactSourceHead.mockReturnValueOnce(
-		new Promise(() => {}),
-	)
+	mockModule.resolveArtifactSourceHead.mockReturnValueOnce(Effect.never)
 	mockModule.dispatchDurableRun.mockReset()
 	consoleWarn.mockImplementation(() => {})
 	const updates: Array<Array<unknown>> = []
@@ -377,12 +382,14 @@ test('reconcileArtifactsPushes gives up on a source whose HEAD read outlasts the
 
 test('reconcileArtifactsPushes dispatches one durable publish run for a pushed HEAD and does not publish in the tick', async () => {
 	mockModule.pendingApproval = null
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-new',
-	})
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-new',
+		}),
+	)
 	mockModule.dispatchDurableRun.mockReset()
-	mockModule.dispatchDurableRun.mockResolvedValue(dispatched)
+	mockModule.dispatchDurableRun.mockReturnValue(Effect.succeed(dispatched))
 	const updates: Array<Array<unknown>> = []
 	const reconcile = () =>
 		runEdge(
@@ -440,15 +447,19 @@ test('reconcileArtifactsPushes dispatches one durable publish run for a pushed H
 
 test('reconcileArtifactsPushes counts a failed dispatch as an error and moves the cursor', async () => {
 	mockModule.pendingApproval = null
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-new',
-	})
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-new',
+		}),
+	)
 	mockModule.dispatchDurableRun.mockReset()
-	mockModule.dispatchDurableRun.mockResolvedValueOnce({
-		kind: 'failed',
-		error: new Error('workflow binding unavailable'),
-	})
+	mockModule.dispatchDurableRun.mockReturnValueOnce(
+		Effect.succeed({
+			kind: 'failed',
+			error: new Error('workflow binding unavailable'),
+		}),
+	)
 	consoleWarn.mockImplementation(() => {})
 	const updates: Array<Array<unknown>> = []
 	const result = await runEdge(
@@ -473,10 +484,12 @@ test('reconcileArtifactsPushes counts a failed dispatch as an error and moves th
 
 test('reconcileArtifactsPushes skips a failed head until a new head or the retry window', async () => {
 	mockModule.pendingApproval = null
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-new',
-	})
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-new',
+		}),
+	)
 	const now = new Date('2026-08-04T12:00:00.000Z')
 	const reconcile = (env: Env) =>
 		runEdge(
@@ -491,7 +504,7 @@ test('reconcileArtifactsPushes skips a failed head until a new head or the retry
 		)
 
 	mockModule.dispatchDurableRun.mockReset()
-	mockModule.dispatchDurableRun.mockResolvedValue(dispatched)
+	mockModule.dispatchDurableRun.mockReturnValue(Effect.succeed(dispatched))
 	const skipped = await reconcile(
 		createPackageSourceEnv({
 			updates: [],
@@ -503,10 +516,12 @@ test('reconcileArtifactsPushes skips a failed head until a new head or the retry
 	expect(mockModule.dispatchDurableRun).not.toHaveBeenCalled()
 
 	// A different head is dispatched.
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-newer',
-	})
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-newer',
+		}),
+	)
 	const newHead = await reconcile(
 		createPackageSourceEnv({
 			updates: [],
@@ -517,10 +532,12 @@ test('reconcileArtifactsPushes skips a failed head until a new head or the retry
 	expect(newHead.dispatched).toBe(1)
 
 	// So is the same head once the retry window has passed.
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-new',
-	})
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-new',
+		}),
+	)
 	const retried = await reconcile(
 		createPackageSourceEnv({
 			updates: [],
@@ -547,14 +564,16 @@ test('reconcileArtifactsPushes clears expired write-token minters for an already
 		)
 	const clear = mockModule.clearExpiredPackageGitWriteMinters
 	mockModule.dispatchDurableRun.mockReset()
-	mockModule.dispatchDurableRun.mockResolvedValue(dispatched)
+	mockModule.dispatchDurableRun.mockReturnValue(Effect.succeed(dispatched))
 
 	// An unchanged HEAD means no expired token pushed anything newer.
 	clear.mockClear()
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-old',
-	})
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-old',
+		}),
+	)
 	expect((await reconcile()).alreadyPublished).toBe(1)
 	expect(clear).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -564,10 +583,12 @@ test('reconcileArtifactsPushes clears expired write-token minters for an already
 
 	// A push still awaiting publication keeps every possible pusher.
 	clear.mockClear()
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-new',
-	})
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-new',
+		}),
+	)
 	expect((await reconcile()).dispatched).toBe(1)
 	expect(clear).not.toHaveBeenCalled()
 })

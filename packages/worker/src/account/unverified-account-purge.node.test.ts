@@ -370,9 +370,9 @@ test('a failed deletion is audited with a bounded reason, reported per account, 
 	const last = await h.seed('purged-last', 10)
 	const inventoryWarnings = ['simulated inventory', 'second inventory warning']
 	const inventoryError = 'AccountDeletionInventoryError: simulated inventory'
-	deleteUserAccount.mockImplementationOnce(async () => {
-		throw new AccountDeletionInventoryError(inventoryWarnings)
-	})
+	deleteUserAccount.mockImplementationOnce(() =>
+		Effect.fail(new AccountDeletionInventoryError(inventoryWarnings)),
+	)
 
 	const result = await h.run()
 	expect(result).toEqual(
@@ -420,12 +420,14 @@ test('failure details redact email addresses before they reach outcomes, audit r
 	const leaky = await h.seed('leaky', 9, {
 		email: 'leaky.person+tag@example.com',
 	})
-	deleteUserAccount.mockImplementationOnce(async () => {
-		throw new AccountDeletionInventoryError([
-			`Failed to enumerate Stripe customer id: no customer for ${leaky.email}`,
-			`Failed to enumerate MCP servers: owner ${leaky.email} unreachable`,
-		])
-	})
+	deleteUserAccount.mockImplementationOnce(() =>
+		Effect.fail(
+			new AccountDeletionInventoryError([
+				`Failed to enumerate Stripe customer id: no customer for ${leaky.email}`,
+				`Failed to enumerate MCP servers: owner ${leaky.email} unreachable`,
+			]),
+		),
+	)
 
 	const result = await h.run()
 	const [outcome] = result.outcomes
@@ -457,9 +459,9 @@ test('a Stripe cancellation failure is a pre-cleanup failure: fence released, ac
 	const billing = await h.seed('billing-failure', 12)
 	const stripeWarning =
 		'Stripe subscription sub_1 could not be canceled: Stripe API request failed with HTTP 503.'
-	deleteUserAccount.mockImplementationOnce(async () => {
-		throw new AccountDeletionBillingError([stripeWarning])
-	})
+	deleteUserAccount.mockImplementationOnce(() =>
+		Effect.fail(new AccountDeletionBillingError([stripeWarning])),
+	)
 
 	expect(await h.run()).toEqual(
 		runResult({ scanned: 1, purged: 0, failed: 1 }, [
@@ -483,10 +485,10 @@ test('a failed failure-audit write is logged and does not stop the rest of the b
 	const h = createHarness()
 	const failing = await h.seed('failing-audit-down', 12)
 	const purgedUser = await h.seed('purged-after-audit-down', 11)
-	deleteUserAccount.mockImplementationOnce(async () => {
-		throw new AccountDeletionInventoryError(['simulated inventory'])
-	})
-	logAuditEvent.mockRejectedValueOnce(new Error('audit db down'))
+	deleteUserAccount.mockImplementationOnce(() =>
+		Effect.fail(new AccountDeletionInventoryError(['simulated inventory'])),
+	)
+	logAuditEvent.mockReturnValueOnce(Effect.die(new Error('audit db down')))
 
 	expect(await h.run()).toMatchObject({ scanned: 2, purged: 1, failed: 1 })
 	expect(consoleWarn).toHaveBeenCalledWith(
@@ -504,9 +506,9 @@ test('a failed fence release is logged and does not stop the rest of the batch',
 	const h = createHarness()
 	const stuck = await h.seed('stuck-fence', 12)
 	const afterStuck = await h.seed('purged-after-stuck', 11)
-	deleteUserAccount.mockImplementationOnce(async () => {
-		throw new AccountDeletionInventoryError(['simulated inventory'])
-	})
+	deleteUserAccount.mockImplementationOnce(() =>
+		Effect.fail(new AccountDeletionInventoryError(['simulated inventory'])),
+	)
 	abortAccountDeleting.mockImplementationOnce(() =>
 		Effect.fail(new Error('simulated release failure')),
 	)
@@ -554,9 +556,9 @@ test('a pre-existing fence is left in place when a restamped deletion fails', as
 	consoleWarn.mockImplementation(() => {})
 	const h = createHarness()
 	const fenced = await h.seed('restamp-fail', 12, { deletingAt: daysAgo(1) })
-	deleteUserAccount.mockImplementationOnce(async () => {
-		throw new Error('simulated restamped deletion failure')
-	})
+	deleteUserAccount.mockImplementationOnce(() =>
+		Effect.fail(new Error('simulated restamped deletion failure')),
+	)
 
 	await expectFailureKeepsFence(
 		h,
@@ -573,21 +575,23 @@ test('a cleanup error keeps a claim-created fence so the damaged account retries
 	consoleWarn.mockImplementation(() => {})
 	const h = createHarness()
 	const damaged = await h.seed('cleanup-fail', 8)
-	deleteUserAccount.mockImplementationOnce(async () => {
-		throw new AccountDeletionCleanupError(['simulated cleanup'], {
-			deletedRowCounts: {},
-			updatedRowCounts: {},
-			deletedKvKeys: 0,
-			deletedCommunityAssets: 0,
-			deletedEmailBlobs: 0,
-			deletedArtifactRepos: 0,
-			revokedOAuthGrants: 0,
-			clearedDurableObjects: {},
-			deletedVectors: 0,
-			stripeRefunds: [],
-			warnings: ['simulated cleanup'],
-		})
-	})
+	deleteUserAccount.mockImplementationOnce(() =>
+		Effect.fail(
+			new AccountDeletionCleanupError(['simulated cleanup'], {
+				deletedRowCounts: {},
+				updatedRowCounts: {},
+				deletedKvKeys: 0,
+				deletedCommunityAssets: 0,
+				deletedEmailBlobs: 0,
+				deletedArtifactRepos: 0,
+				revokedOAuthGrants: 0,
+				clearedDurableObjects: {},
+				deletedVectors: 0,
+				stripeRefunds: [],
+				warnings: ['simulated cleanup'],
+			}),
+		),
+	)
 
 	await expectFailureKeepsFence(
 		h,
@@ -612,7 +616,7 @@ test('an audit failure after a successful delete does not stop the batch or rele
 	const h = createHarness()
 	const first = await h.seed('audit-fail', 10)
 	const second = await h.seed('audit-ok', 9)
-	logAuditEvent.mockRejectedValueOnce(new Error('audit db down'))
+	logAuditEvent.mockReturnValueOnce(Effect.die(new Error('audit db down')))
 
 	expect(await h.run()).toEqual(
 		runResult({ scanned: 2, purged: 2, failed: 0 }, [

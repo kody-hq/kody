@@ -23,7 +23,7 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureUsersTestSchema({ db })
+	await runEdge(ensureUsersTestSchema({ db }))
 	await runEdge(ensureOrgsTestSchema(db))
 	return { sqlite, db }
 }

@@ -39,17 +39,19 @@ import * as JobManager from '#worker/jobs/manager-client.ts'
 
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({
-		softDeleteJobsForUser: vi.fn(async () => 0),
-		restoreJobsForUser: vi.fn(async () => 0),
+		softDeleteJobsForUser: vi.fn(() => Effect.succeed(0)),
+		restoreJobsForUser: vi.fn(() => Effect.succeed(0)),
 	}),
 	jobsService: () => null,
 }))
 
-vi.spyOn(JobManager, 'syncJobManagerAlarm').mockResolvedValue({
-	ok: true,
-	userId: ownerIdFromStored('mock'),
-	nextRunAt: null,
-})
+vi.spyOn(JobManager, 'syncJobManagerAlarm').mockReturnValue(
+	Effect.succeed({
+		ok: true,
+		userId: ownerIdFromStored('mock'),
+		nextRunAt: null,
+	}),
+)
 
 const now = new Date('2026-10-01T12:00:00.000Z')
 

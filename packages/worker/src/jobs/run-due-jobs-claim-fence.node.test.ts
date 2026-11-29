@@ -16,11 +16,11 @@ import type * as EntitySources from '#worker/repo/entity-sources.ts'
 import type * as PackageRegistryRepo from '#worker/package-registry/repo.ts'
 
 const withAccountWriteLease = vi.fn(
-	async (input: { write: () => Promise<unknown> }) => input.write(),
+	(input: { write: () => Effect.Effect<unknown, unknown> }) => input.write(),
 )
 const disableExpiredJobRowsForUser = vi.fn<
 	typeof JobsRepo.disableExpiredJobRowsForUser
->(async () => 0)
+>(() => Effect.succeed(0))
 const listDueJobRows = vi.fn()
 const listJobRowsByUserId = vi.fn()
 const claimJobRow = vi.fn()
@@ -46,7 +46,9 @@ const listRunRecords =
 			Effect.Success<ReturnType<typeof RunRecordsServiceModule.listRunRecords>>
 		>
 	>()
-const getEntitySourceByIdForUser = vi.fn()
+const getEntitySourceByIdForUser = vi.fn<
+	typeof EntitySources.getEntitySourceByIdForUser
+>(() => Effect.succeed(null))
 const getSavedPackageById = vi.fn()
 
 const enablementRun: EnablementRun = {
@@ -55,27 +57,23 @@ const enablementRun: EnablementRun = {
 	role: 'owner',
 }
 const planEnablementRuns = vi.fn(
-	async (): Promise<{
+	(): Effect.Effect<{
 		runs: Array<EnablementRun>
 		skipped: Array<EnablementSkip>
-	}> => ({
-		runs: [enablementRun],
-		skipped: [],
-	}),
+	}> =>
+		Effect.succeed({
+			runs: [enablementRun],
+			skipped: [],
+		}),
 )
 
-const notifyOwnersOfJobAutoDisabled = vi.fn(async () => ({
-	recipients: 1,
-	delivered: 1,
-}))
+const notifyOwnersOfJobAutoDisabled = vi.fn(() =>
+	Effect.succeed({ recipients: 1, delivered: 1 }),
+)
 
 vi.mock('./job-auto-disabled-notice.ts', () => ({
 	notifyOwnersOfJobAutoDisabled: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: () =>
-				Promise.resolve(notifyOwnersOfJobAutoDisabled(...(args as []))),
-			catch: (cause) => cause,
-		}),
+		notifyOwnersOfJobAutoDisabled(...(args as [])),
 }))
 
 vi.mock('#worker/enablements/run-gate.ts', () => ({
@@ -158,8 +156,9 @@ vi.mock('#worker/repo/entity-sources.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof EntitySources>()
 	return {
 		...actual,
-		getEntitySourceByIdForUser: (...args: Array<unknown>) =>
-			getEntitySourceByIdForUser(...(args as [never])),
+		getEntitySourceByIdForUser: (
+			...args: Parameters<typeof EntitySources.getEntitySourceByIdForUser>
+		) => getEntitySourceByIdForUser(...args),
 	}
 })
 
@@ -286,8 +285,8 @@ function seedDueClaim(
 	scheduledFor: string | null = record.nextRunAt,
 ) {
 	const row = claimedRow(record, scheduledFor)
-	listDueJobRows.mockResolvedValue([row])
-	claimJobRow.mockResolvedValue(row)
+	listDueJobRows.mockReturnValue(Effect.succeed([row]))
+	claimJobRow.mockReturnValue(Effect.succeed(row))
 	return row
 }
 
@@ -311,8 +310,8 @@ const fencedOutcome = {
 test('runDueJobsForUser skips without throwing when the owner account is deleted', async () => {
 	const { AccountDeletionInProgressError } =
 		await import('#worker/account/deletion-state.ts')
-	withAccountWriteLease.mockRejectedValueOnce(
-		new AccountDeletionInProgressError(),
+	withAccountWriteLease.mockReturnValueOnce(
+		Effect.fail(new AccountDeletionInProgressError()),
 	)
 	consoleInfo.mockClear()
 
@@ -331,7 +330,9 @@ test('runDueJobsForUser skips without throwing when the owner account is deleted
 })
 
 test('runDueJobsForUser still rethrows other lease failures', async () => {
-	withAccountWriteLease.mockRejectedValueOnce(new Error('lease exploded'))
+	withAccountWriteLease.mockReturnValueOnce(
+		Effect.fail(new Error('lease exploded')),
+	)
 	await expect(runDue('user-other')).rejects.toThrow('lease exploded')
 })
 
@@ -345,7 +346,7 @@ test('runDueJobsForUser treats superseded finalization and retry claims as expec
 			publishedCommit: null,
 		}),
 	)
-	finalizeClaimedJobRow.mockResolvedValue(false)
+	finalizeClaimedJobRow.mockReturnValue(Effect.succeed(false))
 
 	await expect(runDue(finalizeRecord.userId)).resolves.toEqual(fencedOutcome)
 	expect(finalizeClaimedJobRow).toHaveBeenCalledOnce()
@@ -376,7 +377,7 @@ test('runDueJobsForUser treats superseded finalization and retry claims as expec
 	})
 	seedDueClaim(retryRecord)
 	claimRunRecord.mockResolvedValue(null)
-	retryClaimedJobRow.mockResolvedValue(false)
+	retryClaimedJobRow.mockReturnValue(Effect.succeed(false))
 
 	await expect(runDue(retryRecord.userId)).resolves.toEqual(fencedOutcome)
 	expect(retryClaimedJobRow).toHaveBeenCalledOnce()
@@ -396,24 +397,30 @@ test('scheduled package job claims carry package identity and the published sour
 		publishedCommit: null,
 	})
 	const row = seedDueClaim(record)
-	getEntitySourceByIdForUser.mockResolvedValue({
-		id: record.sourceId,
-		user_id: record.userId,
-		entity_kind: 'package',
-		entity_id: packageId,
-		repo_id: 'repo-package',
-		published_commit: 'published-package-commit',
-		indexed_commit: null,
-		manifest_path: 'package.json',
-		source_root: '/',
-		created_at: now.toISOString(),
-		updated_at: now.toISOString(),
-	})
-	getSavedPackageById.mockResolvedValue({
-		id: packageId,
-		userId: record.userId,
-		kodyId: 'tesla-solar',
-	})
+	getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed({
+			id: record.sourceId,
+			user_id: record.userId,
+			entity_kind: 'package',
+			entity_id: packageId,
+			repo_id: 'repo-package',
+			published_commit: 'published-package-commit',
+			indexed_commit: null,
+			last_external_check_at: null,
+			external_check_until: null,
+			manifest_path: 'package.json',
+			source_root: '/',
+			created_at: now.toISOString(),
+			updated_at: now.toISOString(),
+		}),
+	)
+	getSavedPackageById.mockReturnValue(
+		Effect.succeed({
+			id: packageId,
+			userId: record.userId,
+			kodyId: 'tesla-solar',
+		}),
+	)
 	claimRunRecord.mockResolvedValue(
 		alreadyRecordedRun(record, row, {
 			packageId,
@@ -421,7 +428,7 @@ test('scheduled package job claims carry package identity and the published sour
 			publishedCommit: 'published-package-commit',
 		}),
 	)
-	finalizeClaimedJobRow.mockResolvedValue(true)
+	finalizeClaimedJobRow.mockReturnValue(Effect.succeed(true))
 
 	await runDue(record.userId)
 
@@ -457,9 +464,11 @@ test('scheduled package job claims carry package identity and the published sour
 	)
 
 	claimRunRecord.mockClear()
-	retryClaimedJobRow.mockResolvedValue(true)
-	getEntitySourceByIdForUser.mockRejectedValueOnce(
-		new TransientJobExecutionError('D1_ERROR: Network connection lost.'),
+	retryClaimedJobRow.mockReturnValue(Effect.succeed(true))
+	getEntitySourceByIdForUser.mockReturnValueOnce(
+		Effect.fail(
+			new TransientJobExecutionError('D1_ERROR: Network connection lost.'),
+		),
 	)
 
 	await expect(runDue(record.userId)).resolves.toEqual({
@@ -490,7 +499,7 @@ test('scheduled package job claims carry package identity and the published sour
 test('a recurring job the scheduler turns off tells the owners why', async () => {
 	notifyOwnersOfJobAutoDisabled.mockClear()
 	finalizeClaimedJobRow.mockReset()
-	finalizeClaimedJobRow.mockResolvedValue(true)
+	finalizeClaimedJobRow.mockReturnValue(Effect.succeed(true))
 	const broken = createJobRecord({
 		id: 'package-job:pkg-fenced:broken-schedule',
 		name: 'Broken schedule',
@@ -507,18 +516,24 @@ test('a recurring job the scheduler turns off tells the owners why', async () =>
 	// Email delivery must not hold the account write lease.
 	let leaseHeld = false
 	const sentWhileLeaseHeld: Array<boolean> = []
-	withAccountWriteLease.mockImplementationOnce(async (lease) => {
-		leaseHeld = true
-		try {
-			return await lease.write()
-		} finally {
-			leaseHeld = false
-		}
-	})
-	notifyOwnersOfJobAutoDisabled.mockImplementationOnce(async () => {
-		sentWhileLeaseHeld.push(leaseHeld)
-		return { recipients: 1, delivered: 1 }
-	})
+	withAccountWriteLease.mockImplementationOnce((lease) =>
+		Effect.suspend(() => {
+			leaseHeld = true
+			return lease.write()
+		}).pipe(
+			Effect.ensuring(
+				Effect.sync(() => {
+					leaseHeld = false
+				}),
+			),
+		),
+	)
+	notifyOwnersOfJobAutoDisabled.mockImplementationOnce(() =>
+		Effect.sync(() => {
+			sentWhileLeaseHeld.push(leaseHeld)
+			return { recipients: 1, delivered: 1 }
+		}),
+	)
 
 	await runDue(broken.userId)
 	expect(sentWhileLeaseHeld).toEqual([false])
@@ -560,8 +575,12 @@ test('a recurring job the scheduler turns off tells the owners why', async () =>
 })
 
 test('a scheduled slot with no enablement on surfaces the skip', async () => {
-	planEnablementRuns.mockResolvedValueOnce({ runs: [], skipped: [] })
-	planEnablementRuns.mockResolvedValueOnce({ runs: [], skipped: [] })
+	planEnablementRuns.mockReturnValueOnce(
+		Effect.succeed({ runs: [], skipped: [] }),
+	)
+	planEnablementRuns.mockReturnValueOnce(
+		Effect.succeed({ runs: [], skipped: [] }),
+	)
 	claimRunRecord.mockClear()
 	upsertJobRunObservability.mockClear()
 	getJobRunObservability.mockReset()
@@ -569,9 +588,9 @@ test('a scheduled slot with no enablement on surfaces the skip', async () => {
 	finalizeClaimedJobRow.mockReset()
 	retryClaimedJobRow.mockReset()
 	renewClaimedJobRow.mockReset()
-	finalizeClaimedJobRow.mockResolvedValue(true)
-	retryClaimedJobRow.mockResolvedValue(true)
-	renewClaimedJobRow.mockResolvedValue(true)
+	finalizeClaimedJobRow.mockReturnValue(Effect.succeed(true))
+	retryClaimedJobRow.mockReturnValue(Effect.succeed(true))
+	renewClaimedJobRow.mockReturnValue(Effect.succeed(true))
 	upsertJobRunObservability.mockResolvedValue(null)
 	const skipError =
 		'Scheduled tick skipped: no on enablement for cron "Fenced job". Call enablementEnable({ packageId: "pkg-fenced", triggerKind: "cron", triggerName: "Fenced job" }) to turn on cron "Fenced job" for the owner. Creating a job enables it for the owner automatically; other package triggers still need an explicit enable.'
@@ -625,24 +644,26 @@ test('a scheduled slot with no enablement on surfaces the skip', async () => {
 })
 
 test('a scheduled slot with only paused enablements names the pause in last_run_error', async () => {
-	planEnablementRuns.mockResolvedValueOnce({
-		runs: [],
-		skipped: [
-			{
-				enablementId: 'en-paused',
-				enablerUserId: personIdFromStored('user-fenced'),
-				reason: 'paused',
-			},
-		],
-	})
+	planEnablementRuns.mockReturnValueOnce(
+		Effect.succeed({
+			runs: [],
+			skipped: [
+				{
+					enablementId: 'en-paused',
+					enablerUserId: personIdFromStored('user-fenced'),
+					reason: 'paused',
+				},
+			],
+		}),
+	)
 	claimRunRecord.mockClear()
 	upsertJobRunObservability.mockClear()
 	getJobRunObservability.mockReset()
 	getJobRunObservability.mockResolvedValue(null)
 	finalizeClaimedJobRow.mockReset()
 	renewClaimedJobRow.mockReset()
-	finalizeClaimedJobRow.mockResolvedValue(true)
-	renewClaimedJobRow.mockResolvedValue(true)
+	finalizeClaimedJobRow.mockReturnValue(Effect.succeed(true))
+	renewClaimedJobRow.mockReturnValue(Effect.succeed(true))
 	upsertJobRunObservability.mockResolvedValue(null)
 	const pausedError =
 		'Scheduled tick skipped: every enablement for cron "Fenced job" is paused. Ask the user to fix the paused enablement for cron "Fenced job", or re-enable with enablementEnable({ packageId: "pkg-fenced", triggerKind: "cron", triggerName: "Fenced job" }).'
@@ -668,7 +689,9 @@ test('a scheduled slot with only paused enablements names the pause in last_run_
 })
 
 test('a no-enablement skip retries instead of advancing when RunLog upsert fails', async () => {
-	planEnablementRuns.mockResolvedValueOnce({ runs: [], skipped: [] })
+	planEnablementRuns.mockReturnValueOnce(
+		Effect.succeed({ runs: [], skipped: [] }),
+	)
 	claimRunRecord.mockClear()
 	upsertJobRunObservability.mockClear()
 	getJobRunObservability.mockReset()
@@ -676,9 +699,9 @@ test('a no-enablement skip retries instead of advancing when RunLog upsert fails
 	finalizeClaimedJobRow.mockReset()
 	retryClaimedJobRow.mockReset()
 	renewClaimedJobRow.mockReset()
-	finalizeClaimedJobRow.mockResolvedValue(true)
-	retryClaimedJobRow.mockResolvedValue(true)
-	renewClaimedJobRow.mockResolvedValue(true)
+	finalizeClaimedJobRow.mockReturnValue(Effect.succeed(true))
+	retryClaimedJobRow.mockReturnValue(Effect.succeed(true))
+	renewClaimedJobRow.mockReturnValue(Effect.succeed(true))
 	upsertJobRunObservability.mockResolvedValue(null)
 	const recurring = createJobRecord({
 		id: 'package-job:pkg-fenced:observability-miss',
@@ -716,13 +739,15 @@ test('a no-enablement skip retries instead of advancing when RunLog upsert fails
 })
 
 test('a no-enablement skip does not write observability after the claim is lost', async () => {
-	planEnablementRuns.mockResolvedValueOnce({ runs: [], skipped: [] })
+	planEnablementRuns.mockReturnValueOnce(
+		Effect.succeed({ runs: [], skipped: [] }),
+	)
 	upsertJobRunObservability.mockClear()
 	getJobRunObservability.mockReset()
 	finalizeClaimedJobRow.mockReset()
 	retryClaimedJobRow.mockReset()
 	renewClaimedJobRow.mockReset()
-	renewClaimedJobRow.mockResolvedValue(false)
+	renewClaimedJobRow.mockReturnValue(Effect.succeed(false))
 	const recurring = createJobRecord({
 		id: 'package-job:pkg-fenced:claim-lost-skip',
 	})
@@ -739,7 +764,9 @@ test('a no-enablement skip does not write observability after the claim is lost'
 })
 
 test('a no-enablement skip does not double-count the same scheduled slot', async () => {
-	planEnablementRuns.mockResolvedValueOnce({ runs: [], skipped: [] })
+	planEnablementRuns.mockReturnValueOnce(
+		Effect.succeed({ runs: [], skipped: [] }),
+	)
 	const skipError =
 		'Scheduled tick skipped: no on enablement for cron "Fenced job". Call enablementEnable({ packageId: "pkg-fenced", triggerKind: "cron", triggerName: "Fenced job" }) to turn on cron "Fenced job" for the owner. Creating a job enables it for the owner automatically; other package triggers still need an explicit enable.'
 	const slotAt = '2026-07-30T19:00:00.000Z'
@@ -758,8 +785,8 @@ test('a no-enablement skip does not double-count the same scheduled slot', async
 	})
 	finalizeClaimedJobRow.mockReset()
 	renewClaimedJobRow.mockReset()
-	finalizeClaimedJobRow.mockResolvedValue(true)
-	renewClaimedJobRow.mockResolvedValue(true)
+	finalizeClaimedJobRow.mockReturnValue(Effect.succeed(true))
+	renewClaimedJobRow.mockReturnValue(Effect.succeed(true))
 	const recurring = createJobRecord({
 		id: 'package-job:pkg-fenced:idempotent-skip',
 	})
@@ -790,14 +817,14 @@ test('each further enablement run renews the shared claim and stops once it is l
 		}),
 	)
 	finalizeClaimedJobRow.mockReset()
-	finalizeClaimedJobRow.mockResolvedValue(true)
+	finalizeClaimedJobRow.mockReturnValue(Effect.succeed(true))
 	const twoRuns = {
 		runs: [enablementRun, secondEnablement],
 		skipped: [] as Array<EnablementSkip>,
 	}
 
-	planEnablementRuns.mockResolvedValueOnce(twoRuns)
-	renewClaimedJobRow.mockResolvedValueOnce(true)
+	planEnablementRuns.mockReturnValueOnce(Effect.succeed(twoRuns))
+	renewClaimedJobRow.mockReturnValueOnce(Effect.succeed(true))
 	await runDue(record.userId)
 	const [claimInput] = claimJobRow.mock.lastCall as [{ claimToken: string }]
 	const claimToken = claimInput.claimToken
@@ -814,8 +841,8 @@ test('each further enablement run renews the shared claim and stops once it is l
 
 	renewClaimedJobRow.mockReset()
 	claimRunRecord.mockClear()
-	planEnablementRuns.mockResolvedValueOnce(twoRuns)
-	renewClaimedJobRow.mockResolvedValueOnce(false)
+	planEnablementRuns.mockReturnValueOnce(Effect.succeed(twoRuns))
+	renewClaimedJobRow.mockReturnValueOnce(Effect.succeed(false))
 	await runDue(record.userId)
 	expect(renewClaimedJobRow).toHaveBeenCalledOnce()
 	expect(claimRunRecord).toHaveBeenCalledOnce()
@@ -827,7 +854,7 @@ test('a hung Workers cancellation settles the claimed job as a visible failure',
 	})
 	seedDueClaim(record)
 	finalizeClaimedJobRow.mockReset()
-	finalizeClaimedJobRow.mockResolvedValue(true)
+	finalizeClaimedJobRow.mockReturnValue(Effect.succeed(true))
 	finishRunRecord.mockReset()
 	finishRunRecord.mockResolvedValue(true)
 	upsertJobRunObservability.mockClear()
@@ -908,8 +935,8 @@ test('a hung Workers cancellation settles the claimed job as a visible failure',
 		],
 		nextCursor: null,
 	})
-	getEntitySourceByIdForUser.mockRejectedValueOnce(
-		new Error(workersHungRequestMessage),
+	getEntitySourceByIdForUser.mockReturnValueOnce(
+		Effect.fail(new Error(workersHungRequestMessage)),
 	)
 
 	await expect(runDue(record.userId)).resolves.toEqual({
@@ -962,9 +989,9 @@ test('settleHungDueJobsForUser finishes stranded claimed jobs after a hung HOST 
 		id: 'package-job:pkg-fenced:settle-hung',
 	})
 	const row = claimedRow(record)
-	listJobRowsByUserId.mockResolvedValueOnce([row])
+	listJobRowsByUserId.mockReturnValueOnce(Effect.succeed([row]))
 	finalizeClaimedJobRow.mockReset()
-	finalizeClaimedJobRow.mockResolvedValue(true)
+	finalizeClaimedJobRow.mockReturnValue(Effect.succeed(true))
 	finishRunRecord.mockReset()
 	finishRunRecord.mockResolvedValue(true)
 	upsertJobRunObservability.mockClear()
@@ -1023,9 +1050,9 @@ test('settleHungDueJobsForUser skips claim finalize when listing running runs fa
 		id: 'package-job:pkg-fenced:list-fail',
 	})
 	const row = claimedRow(record)
-	listJobRowsByUserId.mockResolvedValueOnce([row])
+	listJobRowsByUserId.mockReturnValueOnce(Effect.succeed([row]))
 	finalizeClaimedJobRow.mockReset()
-	finalizeClaimedJobRow.mockResolvedValue(true)
+	finalizeClaimedJobRow.mockReturnValue(Effect.succeed(true))
 	finishRunRecord.mockReset()
 	listRunRecords.mockReset()
 	listRunRecords.mockRejectedValueOnce(new Error('run-log unavailable'))
@@ -1060,7 +1087,7 @@ test('settleHungDueJobsForUser skips claim finalize when finishing a running run
 	const row = claimedRow(record)
 	const occurrenceKey = `scheduled-job:${record.id}:${record.nextRunAt}`
 	const enablementKey = `${occurrenceKey}:enablement:enablement-fenced`
-	listJobRowsByUserId.mockResolvedValueOnce([row])
+	listJobRowsByUserId.mockReturnValueOnce(Effect.succeed([row]))
 	finalizeClaimedJobRow.mockReset()
 	finishRunRecord.mockReset()
 	finishRunRecord.mockResolvedValueOnce(false)
@@ -1124,9 +1151,9 @@ test('settleHungDueJobsForUser pages through running runs before finalizing', as
 	})
 	const row = claimedRow(record)
 	const occurrenceKey = `scheduled-job:${record.id}:${record.nextRunAt}`
-	listJobRowsByUserId.mockResolvedValueOnce([row])
+	listJobRowsByUserId.mockReturnValueOnce(Effect.succeed([row]))
 	finalizeClaimedJobRow.mockReset()
-	finalizeClaimedJobRow.mockResolvedValue(true)
+	finalizeClaimedJobRow.mockReturnValue(Effect.succeed(true))
 	finishRunRecord.mockReset()
 	finishRunRecord.mockResolvedValue(true)
 	upsertJobRunObservability.mockClear()

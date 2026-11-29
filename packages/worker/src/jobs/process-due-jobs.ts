@@ -1,5 +1,4 @@
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import * as Exit from 'effect/Exit'
@@ -25,7 +24,7 @@ export const processDueJobs = Effect.fn('process-due-jobs.processDueJobs')(
 		 * intermediate firings.
 		 */
 		scheduledFor?: string | null
-		executeJob: (job: JobRecord) => Promise<JobExecutionOutcome>
+		executeJob: (job: JobRecord) => Effect.Effect<JobExecutionOutcome, unknown>
 	}): Effect.fn.Return<ProcessDueJobsResult, unknown> {
 		const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 		const saveJobs: Array<JobRecord> = []
@@ -35,9 +34,7 @@ export const processDueJobs = Effect.fn('process-due-jobs.processDueJobs')(
 
 		for (const job of input.jobs) {
 			const outcome = yield* Effect.catchCause(
-				legacy('process-due-jobs.processDueJobs.executeJob', () =>
-					input.executeJob(job),
-				),
+				Effect.suspend(() => input.executeJob(job)),
 				(cause) =>
 					Effect.sync(() =>
 						((error) => {

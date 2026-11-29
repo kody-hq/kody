@@ -204,7 +204,7 @@ export const listSoftDeletePurgeCandidates = Effect.fn(
 	unknown
 > {
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
-	const ageCutoff = softDeletePurgeCutoffIso(now)
+	const ageCutoff = yield* softDeletePurgeCutoffIso(now)
 	const retryBackoffCutoff = cutoffIso(now, softDeletePurgeRetryBackoffMs)
 	const batchSize = input.batchSize ?? softDeletePurgeBatchSize
 	const orgs = yield* listOrgCandidates({

@@ -3,7 +3,6 @@ import * as Schedule from 'effect/Schedule'
 import * as Clock from 'effect/Clock'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Result from 'effect/Result'
 import {
 	kv as kvCall,
@@ -178,7 +177,7 @@ export const checkDlqDepthAndAlert = Effect.fn(
 	const request = (
 		inputRequest: Parameters<CloudflareQueueClient['rawRequest']>[0],
 	) =>
-		client.rawRequest(inputRequest).pipe(
+		Effect.suspend(() => client.rawRequest(inputRequest)).pipe(
 			Effect.repeat({
 				schedule: retrySchedule,
 				while: (response) => isUpstreamUnavailableStatus(response.status),
@@ -432,24 +431,13 @@ export type CloudflareQueueClient = {
 		method: 'GET'
 		path: string
 		query?: Record<string, string>
-	}) => Promise<{ status: number; body: unknown | null }>
+	}) => Effect.Effect<{ status: number; body: unknown | null }, unknown>
 }
 
-type RequestCloudflareQueue = (
-	input: Parameters<CloudflareQueueClient['rawRequest']>[0],
-) => Effect.Effect<
-	Awaited<ReturnType<CloudflareQueueClient['rawRequest']>>,
-	unknown
->
+type RequestCloudflareQueue = CloudflareQueueClient['rawRequest']
 
 export function listQueueIds(client: CloudflareQueueClient, accountId: string) {
-	return listQueueIdsWith(
-		(input) =>
-			legacy('dlq-depth-alert.listQueueIds.rawRequest', () =>
-				client.rawRequest(input),
-			),
-		accountId,
-	)
+	return listQueueIdsWith((input) => client.rawRequest(input), accountId)
 }
 
 export function readQueueMetrics(
@@ -458,10 +446,7 @@ export function readQueueMetrics(
 	queueId: string,
 ) {
 	return readQueueMetricsWith(
-		(input) =>
-			legacy('dlq-depth-alert.readQueueMetrics.rawRequest', () =>
-				client.rawRequest(input),
-			),
+		(input) => client.rawRequest(input),
 		accountId,
 		queueId,
 	)

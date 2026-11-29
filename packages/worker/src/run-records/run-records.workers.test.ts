@@ -1683,31 +1683,29 @@ test(
 				displayName: 'Sandbox Fail Logs',
 			},
 		})
-		const bundle = await buildKodyModuleBundle({
-			env,
-			baseUrl: 'https://kody.dev',
-			userId,
-			sourceFiles: {
-				'entry.ts': [
-					'export default async function main() {',
-					"\tconsole.log('alpha')",
-					"\tconsole.warn('heads up')",
-					"\tconsole.error('captured error')",
-					"\tthrow new Error('sandbox boom')",
-					'}',
-				].join('\n'),
-			},
-			entryPoint: 'entry.ts',
-		})
-		const result = await runBundledModuleWithRegistry(
-			env,
-			callerContext,
-			bundle,
-			undefined,
-			{
+		const bundle = await runEdge(
+			buildKodyModuleBundle({
+				env,
+				baseUrl: 'https://kody.dev',
+				userId,
+				sourceFiles: {
+					'entry.ts': [
+						'export default async function main() {',
+						"\tconsole.log('alpha')",
+						"\tconsole.warn('heads up')",
+						"\tconsole.error('captured error')",
+						"\tthrow new Error('sandbox boom')",
+						'}',
+					].join('\n'),
+				},
+				entryPoint: 'entry.ts',
+			}),
+		)
+		const result = await runEdge(
+			runBundledModuleWithRegistry(env, callerContext, bundle, undefined, {
 				skipCapabilityRegistry: true,
 				runRecord: { surface: 'execute', name: 'failing-console-logs' },
-			},
+			}),
 		)
 		expect(result.error).toBe('sandbox boom')
 		expect(result.logs).toEqual([

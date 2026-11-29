@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import type { EffectivePermissions } from '#worker/authorization/authorize.ts'
@@ -11,23 +12,29 @@ const state = vi.hoisted(() => ({
 
 vi.mock('#worker/authorization/authorize.ts', async (original) => ({
 	...(await original<object>()),
-	computeEffectivePermissions: async (input: {
+	computeEffectivePermissions: (input: {
 		request: { credential: { profileId?: string | null } }
-	}) => {
-		state.requests.push(input.request)
-		return state.access
-	},
+	}) =>
+		Effect.try({
+			try: () => {
+				state.requests.push(input.request)
+				return state.access
+			},
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#worker/orgs/repo.ts', async (original) => ({
 	...(await original<object>()),
-	loadOrgBindingForOrg: async () =>
-		state.member
-			? {
-					org: { id: 'org_acme', slug: 'acme', name: 'Acme', kind: 'team' },
-					role: 'member',
-				}
-			: null,
+	loadOrgBindingForOrg: () =>
+		Effect.succeed(
+			state.member
+				? {
+						org: { id: 'org_acme', slug: 'acme', name: 'Acme', kind: 'team' },
+						role: 'member',
+					}
+				: null,
+		),
 }))
 
 const lease = {

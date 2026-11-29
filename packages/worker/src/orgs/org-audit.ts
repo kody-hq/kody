@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -300,9 +299,9 @@ export const runAppDbBatchWithOrgAudit = Effect.fn(
 		results = []
 		for (const statement of [...input.statements, outbox]) {
 			results.push(
-				yield* legacy('orgs/org-audit.runAppDbBatchWithOrgAudit.run', () =>
+				yield* d1('orgs/org-audit.runAppDbBatchWithOrgAudit.run', () =>
 					statement.run(),
-				),
+				).pipe(Effect.mapError(outboundCause)),
 			)
 		}
 	}

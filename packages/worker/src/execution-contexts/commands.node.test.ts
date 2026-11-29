@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { refreshOpenShellNotice } from './box-notices.ts'
@@ -33,7 +34,7 @@ const profileAccess = vi.hoisted(() => ({
 
 vi.mock('#worker/authorization/authorize.ts', async (original) => ({
 	...(await original<object>()),
-	computeEffectivePermissions: async () => profileAccess.current,
+	computeEffectivePermissions: () => Effect.succeed(profileAccess.current),
 }))
 
 const published = vi.hoisted(() => ({
@@ -41,20 +42,24 @@ const published = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/profiles/flag.ts', () => ({
-	isProfilesEnabledFor: async () => true,
+	isProfilesEnabledFor: () => Effect.succeed(true),
 }))
 
 vi.mock('#worker/repo/published-source.ts', () => ({
-	loadPublishedEntityManifest: async (input: {
+	loadPublishedEntityManifest: (input: {
 		sourceId: string
 		source: { published_commit: string }
-	}) => {
-		const machine = published.machine.get(
-			`${input.sourceId}@${input.source.published_commit}`,
-		)
-		if (!machine) throw new Error('not published')
-		return { manifest: { kody: { machine } } }
-	},
+	}) =>
+		Effect.try({
+			try: () => {
+				const machine = published.machine.get(
+					`${input.sourceId}@${input.source.published_commit}`,
+				)
+				if (!machine) throw new Error('not published')
+				return { manifest: { kody: { machine } } }
+			},
+			catch: (error) => error,
+		}),
 }))
 
 const declaresAll = {

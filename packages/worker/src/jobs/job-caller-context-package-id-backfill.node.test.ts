@@ -26,13 +26,7 @@ vi.mock('./jobs-data.ts', () => ({
 }))
 
 vi.mock('./service.ts', () => ({
-	createPackageJobCallerContext: (
-		...args: Parameters<typeof mockCreatePackageJobCallerContext>
-	) =>
-		Effect.tryPromise({
-			try: () => Promise.resolve(mockCreatePackageJobCallerContext(...args)),
-			catch: (cause) => cause,
-		}),
+	createPackageJobCallerContext: mockCreatePackageJobCallerContext,
 	serializeCallerContext: mockSerializeCallerContext,
 }))
 
@@ -126,10 +120,10 @@ test('backfill dryRun counts repairs without writing; apply rebuilds package cal
 		},
 		repoContext: null,
 	}
-	mockCreatePackageJobCallerContext.mockResolvedValue(rebuilt)
-	mockUpdateJobCallerContextJson.mockResolvedValue(true)
+	mockCreatePackageJobCallerContext.mockReturnValue(Effect.succeed(rebuilt))
+	mockUpdateJobCallerContextJson.mockReturnValue(Effect.succeed(true))
 
-	mockListJobsPage.mockResolvedValueOnce([damagedRow()])
+	mockListJobsPage.mockReturnValueOnce(Effect.succeed([damagedRow()]))
 	const dry = await runEdge(
 		backfillJobCallerContextPackageIds({
 			env,
@@ -147,7 +141,7 @@ test('backfill dryRun counts repairs without writing; apply rebuilds package cal
 	expect(mockCreatePackageJobCallerContext).not.toHaveBeenCalled()
 
 	const damaged = damagedRow()
-	mockListJobsPage.mockResolvedValueOnce([damaged])
+	mockListJobsPage.mockReturnValueOnce(Effect.succeed([damaged]))
 	const applied = await runEdge(
 		backfillJobCallerContextPackageIds({
 			env,
@@ -173,14 +167,16 @@ test('backfill dryRun counts repairs without writing; apply rebuilds package cal
 		}),
 	)
 
-	mockListJobsPage.mockResolvedValueOnce([
-		{
-			...damagedRow(),
-			caller_context_json: JSON.stringify({
-				storageContext: { packageId },
-			}),
-		},
-	])
+	mockListJobsPage.mockReturnValueOnce(
+		Effect.succeed([
+			{
+				...damagedRow(),
+				caller_context_json: JSON.stringify({
+					storageContext: { packageId },
+				}),
+			},
+		]),
+	)
 	const again = await runEdge(
 		backfillJobCallerContextPackageIds({
 			env,

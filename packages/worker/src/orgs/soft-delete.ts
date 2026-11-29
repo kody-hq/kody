@@ -385,15 +385,13 @@ export const softDeleteOrg = Effect.fn('orgs/soft-delete.softDeleteOrg')(
 			})
 			if (marked.leaseCount > 0) {
 				if (marked.created) {
-					yield* Effect.exit(
-						abortOrgDeleting({
-							db: appDb,
-							orgId: input.orgId,
-							now: new Date(nowIso),
-							env: input.env,
-							expectedDeletingAt: marked.deletingAt,
-						}),
-					)
+					yield* abortOrgDeleting({
+						db: appDb,
+						orgId: input.orgId,
+						now: new Date(nowIso),
+						env: input.env,
+						expectedDeletingAt: marked.deletingAt,
+					}).pipe(Effect.ignoreCause)
 				}
 				// Prefer the lease-busy signal even when abort's UserMeter RPC fails;
 				// leftover heal clears meter tombstones once D1 is live again.
@@ -461,7 +459,9 @@ export const softDeleteOrg = Effect.fn('orgs/soft-delete.softDeleteOrg')(
 				.run(),
 		).pipe(Effect.mapError(outboundCause))
 
-		const oauthHelpers = (yield* resolveOAuthHelpers(input.env)) as OAuthGrantHelpers | undefined
+		const oauthHelpers = (yield* resolveOAuthHelpers(input.env)) as
+			| OAuthGrantHelpers
+			| undefined
 		if (oauthHelpers) {
 			const members = yield* d1('orgs/soft-delete.softDeleteOrg.all', () =>
 				appDb
@@ -492,13 +492,13 @@ export const softDeleteOrg = Effect.fn('orgs/soft-delete.softDeleteOrg')(
 
 		// Before the org's apps are tombstoned: upstream revoke needs the live app.
 		yield* wipePinnedConnectionsForOrg({
-					env: input.env,
-					orgId: input.orgId,
-					audit: optionalOrgAuditWriter(input.env, {
-						userId: input.actorUserId ?? null,
-						username: input.actorUsername ?? null,
-					}),
-				})
+			env: input.env,
+			orgId: input.orgId,
+			audit: optionalOrgAuditWriter(input.env, {
+				userId: input.actorUserId ?? null,
+				username: input.actorUsername ?? null,
+			}),
+		})
 
 		const resourceRowsSoftDeleted = yield* softDeleteOrgOwnedAppRows({
 			appDb,
@@ -506,15 +506,15 @@ export const softDeleteOrg = Effect.fn('orgs/soft-delete.softDeleteOrg')(
 			deletedAt,
 		})
 		const jobsSoftDeleted = yield* jobsData(input.env).softDeleteJobsForUser({
-					userId: input.orgId,
-					deletedAt,
-				})
+			userId: input.orgId,
+			deletedAt,
+		})
 		yield* syncJobManagerAlarm({ env: input.env, userId: input.orgId })
 		invalidatePackageAppOwnerCache({ stableUserId: input.orgId })
 		const billing = yield* cancelKodySubscriptionsForSoftDelete({
-					env: input.env,
-					ownerId: input.orgId,
-				})
+			env: input.env,
+			ownerId: input.orgId,
+		})
 
 		yield* logOrgAuditEvent({
 			env: input.env,
@@ -611,7 +611,7 @@ export const listRestorableOrganizationsForPerson = Effect.fn(
 	now?: Date
 }): Effect.fn.Return<Array<RestorableOrganization>, unknown> {
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
-	const cutoff = softDeletePurgeCutoffIso(now)
+	const cutoff = yield* softDeletePurgeCutoffIso(now)
 	const rows = yield* d1(
 		'orgs/soft-delete.listRestorableOrganizationsForPerson.all',
 		() =>
@@ -668,7 +668,7 @@ export const loadRestorableOrganizationBySlugForPerson = Effect.fn(
 	now?: Date
 }): Effect.fn.Return<RestorableOrganization | null, unknown> {
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
-	const cutoff = softDeletePurgeCutoffIso(now)
+	const cutoff = yield* softDeletePurgeCutoffIso(now)
 	const row = yield* d1(
 		'orgs/soft-delete.loadRestorableOrganizationBySlugForPerson.first',
 		() =>
@@ -809,7 +809,7 @@ export const restoreOrg = Effect.fn('orgs/soft-delete.restoreOrg')(
 		if (isReleasedOrgSlug(row.slug)) {
 			return yield* Effect.fail(new Error('org_superseded_by_new_signup'))
 		}
-		if (!isWithinSoftDeleteRestoreWindow(row.deleted_at, now)) {
+		if (!(yield* isWithinSoftDeleteRestoreWindow(row.deleted_at, now))) {
 			return yield* Effect.fail(new OrgRestoreWindowExpiredError())
 		}
 		// Soft-delete cancels Kody subscriptions, so a tombstone's Stripe plan is stale.
@@ -930,10 +930,10 @@ export const restoreOrg = Effect.fn('orgs/soft-delete.restoreOrg')(
 			).pipe(Effect.mapError(outboundCause))
 		})
 		const jobsRestored = yield* jobsData(input.env).restoreJobsForUser({
-					userId: input.orgId,
-					deletedAt,
-					restoredAt,
-				})
+			userId: input.orgId,
+			deletedAt,
+			restoredAt,
+		})
 		yield* syncJobManagerAlarm({ env: input.env, userId: input.orgId })
 
 		yield* logOrgAuditEvent({
@@ -955,11 +955,11 @@ export const restoreOrg = Effect.fn('orgs/soft-delete.restoreOrg')(
 		if (customerId) {
 			yield* Effect.gen(function* () {
 				yield* refreshStripePlanForOrg({
-							env: input.env,
-							orgId: input.orgId,
-							customerId,
-							now,
-						})
+					env: input.env,
+					orgId: input.orgId,
+					customerId,
+					now,
+				})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.sync(function () {
@@ -1266,9 +1266,9 @@ export const softDeleteUserAccount = Effect.fn(
 	// Sole personal org cancel runs inside softDeleteOrg above; this covers
 	// equal-id / resume paths where billing still keys the signup org.
 	yield* cancelKodySubscriptionsForSoftDelete({
-				env: input.env,
-				ownerId: personalOrgId,
-			})
+		env: input.env,
+		ownerId: personalOrgId,
+	})
 
 	return { userId: input.userId, deletedAt, deletedOrgIds, resumed }
 })
@@ -1303,7 +1303,7 @@ export const restoreUserAccount = Effect.fn(
 	if (isReleasedAccountEmail(userRow.email)) {
 		return yield* Effect.fail(new Error('user_superseded_by_new_signup'))
 	}
-	if (!isWithinSoftDeleteRestoreWindow(userRow.deleted_at, now)) {
+	if (!(yield* isWithinSoftDeleteRestoreWindow(userRow.deleted_at, now))) {
 		return yield* Effect.fail(new OrgRestoreWindowExpiredError())
 	}
 	const deletedAt = userRow.deleted_at
@@ -1390,7 +1390,7 @@ export const restoreResourceRow = Effect.fn(
 			.first<{ deleted_at: string }>(),
 	).pipe(Effect.mapError(outboundCause))
 	if (!org?.deleted_at) return { restored: false }
-	if (!isWithinSoftDeleteRestoreWindow(org.deleted_at, input.now)) {
+	if (!(yield* isWithinSoftDeleteRestoreWindow(org.deleted_at, input.now))) {
 		return yield* Effect.fail(new OrgRestoreWindowExpiredError())
 	}
 	const result = yield* d1('orgs/soft-delete.restoreResourceRow.run', () =>

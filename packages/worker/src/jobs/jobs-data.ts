@@ -1,4 +1,9 @@
 import type { JobsServiceContract } from '@kody-internal/shared/jobs/rpc.ts'
+import * as Effect from 'effect/Effect'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	createD1JobsStore,
 	type JobsStore,
@@ -28,5 +33,86 @@ export function jobsService(env: JobsDataEnv): JobsServiceContract | null {
  * copy was dropped after the migration).
  */
 export function jobsData(env: JobsDataEnv): JobsStore {
-	return jobsService(env) ?? createD1JobsStore(env.APP_DB)
+	const service = jobsService(env)
+	if (!service) return createD1JobsStore(env.APP_DB)
+	const rpc =
+		<Args extends Array<unknown>, Output>(
+			operation: keyof JobsStore,
+			call: (...args: Args) => Promise<Output>,
+		) =>
+		(...args: Args) =>
+			durableObject(`jobs-data.${operation}`, () => call(...args)).pipe(
+				Effect.mapError(outboundCause),
+			)
+	return {
+		insertJob: rpc('insertJob', (input) => service.insertJob(input)),
+		updateJob: rpc('updateJob', (input) => service.updateJob(input)),
+		getJobById: rpc('getJobById', (input) => service.getJobById(input)),
+		listJobsForUser: rpc('listJobsForUser', (input) =>
+			service.listJobsForUser(input),
+		),
+		listJobsPage: rpc('listJobsPage', (input) => service.listJobsPage(input)),
+		listDueJobs: rpc('listDueJobs', (input) => service.listDueJobs(input)),
+		getNextRunnableJob: rpc('getNextRunnableJob', (input) =>
+			service.getNextRunnableJob(input),
+		),
+		claimJob: rpc('claimJob', (input) => service.claimJob(input)),
+		renewClaimedJob: rpc('renewClaimedJob', (input) =>
+			service.renewClaimedJob(input),
+		),
+		finalizeClaimedJob: rpc('finalizeClaimedJob', (input) =>
+			service.finalizeClaimedJob(input),
+		),
+		retryClaimedJob: rpc('retryClaimedJob', (input) =>
+			service.retryClaimedJob(input),
+		),
+		refreshPackageJobIdentity: rpc('refreshPackageJobIdentity', (input) =>
+			service.refreshPackageJobIdentity(input),
+		),
+		recordJobRunNowOutcome: rpc('recordJobRunNowOutcome', (input) =>
+			service.recordJobRunNowOutcome(input),
+		),
+		repairPackageJobPublishedCommit: rpc(
+			'repairPackageJobPublishedCommit',
+			(input) => service.repairPackageJobPublishedCommit(input),
+		),
+		updateJobCallerContextJson: rpc('updateJobCallerContextJson', (input) =>
+			service.updateJobCallerContextJson(input),
+		),
+		deleteJob: rpc('deleteJob', (input) => service.deleteJob(input)),
+		disableExpiredJobsForUser: rpc('disableExpiredJobsForUser', (input) =>
+			service.disableExpiredJobsForUser(input),
+		),
+		countJobsForUser: rpc('countJobsForUser', (input) =>
+			service.countJobsForUser(input),
+		),
+		countJobsBySourceId: rpc('countJobsBySourceId', (input) =>
+			service.countJobsBySourceId(input),
+		),
+		sumJobsStorageBytesForUser: rpc('sumJobsStorageBytesForUser', (input) =>
+			service.sumJobsStorageBytesForUser(input),
+		),
+		listJobIdsForUser: rpc('listJobIdsForUser', (input) =>
+			service.listJobIdsForUser(input),
+		),
+		listJobStorageIdsForUser: rpc('listJobStorageIdsForUser', (input) =>
+			service.listJobStorageIdsForUser(input),
+		),
+		listAllJobStorageOwners: rpc('listAllJobStorageOwners', () =>
+			service.listAllJobStorageOwners(),
+		),
+		getJobInsights: rpc('getJobInsights', () => service.getJobInsights()),
+		purgeUserJobsData: rpc('purgeUserJobsData', (input) =>
+			service.purgeUserJobsData(input),
+		),
+		softDeleteJobsForUser: rpc('softDeleteJobsForUser', (input) =>
+			service.softDeleteJobsForUser(input),
+		),
+		restoreJobsForUser: rpc('restoreJobsForUser', (input) =>
+			service.restoreJobsForUser(input),
+		),
+		transferJobsOwner: rpc('transferJobsOwner', (input) =>
+			service.transferJobsOwner(input),
+		),
+	}
 }

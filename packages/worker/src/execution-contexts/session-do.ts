@@ -5,7 +5,6 @@ import * as Fiber from 'effect/Fiber'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
@@ -418,8 +417,11 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	>()
 	#resultWaiters = new Map<string, Array<Waiter<boolean>>>()
 	#frameBudget = new Map<string, { windowStart: number; count: number }>()
-	#signer: Promise<{ kid: string; key: CryptoKey } | null> | null = null
-	#contextKey: Promise<CryptoKey> | null = null
+	#signer: Effect.Effect<
+		{ kid: string; key: CryptoKey } | null,
+		unknown
+	> | null = null
+	#contextKey: ReturnType<typeof importEd25519PublicKey> | null = null
 	#lastSeenWrittenAt = 0
 
 	constructor(ctx: DurableObjectState, env: Env) {
@@ -568,8 +570,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				return yield* Effect.fail(
 					new Error('Execution context is not registered here.'),
 				)
-			const key = (this.#contextKey ??= importEd25519PublicKey(
-				snapshot.publicKeyJwk,
+			const key = (this.#contextKey ??= yield* Effect.cached(
+				importEd25519PublicKey(snapshot.publicKeyJwk),
 			))
 			return yield* key
 		})
@@ -577,27 +579,29 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 
 	#frameSigner() {
 		return Effect.gen({ self: this }, function* () {
-			const signer = (this.#signer ??= (() =>
-				runEdge(
-					Effect.gen({ self: this }, function* () {
-						const raw = this.env.ECP_FRAME_SIGNING_KEYS
-						if (!raw) return null
-						const key = selectFrameSigningKey(
-							parseFrameSigningKeys(raw),
-							yield* Clock.currentTimeMillis,
-						)
-						if (!key) return null
-						return {
-							kid: key.kid,
-							key: yield* importEd25519PrivateKey(key.privateKeyJwk),
-						}
-					}),
-				))().catch((error: unknown) => {
-				// Retry on the next frame so a fixed secret heals without a restart.
-				this.#signer = null
-				throw error
-			}))
-			return yield* legacy('session-do.#frameSigner.awaitResult', () => signer)
+			const signer = (this.#signer ??= yield* Effect.cached(
+				Effect.gen({ self: this }, function* () {
+					const raw = this.env.ECP_FRAME_SIGNING_KEYS
+					if (!raw) return null
+					const key = selectFrameSigningKey(
+						parseFrameSigningKeys(raw),
+						yield* Clock.currentTimeMillis,
+					)
+					if (!key) return null
+					return {
+						kid: key.kid,
+						key: yield* importEd25519PrivateKey(key.privateKeyJwk),
+					}
+				}).pipe(
+					Effect.onError(() =>
+						Effect.sync(() => {
+							// Retry on the next frame so a fixed secret heals without a restart.
+							this.#signer = null
+						}),
+					),
+				),
+			))
+			return yield* signer
 		})
 	}
 
@@ -825,7 +829,11 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				const attempt6 = yield* Effect.exit(
 					Effect.gen({ self: this }, function* () {
 						ws.send(
-							yield* signFrame({ privateKey: signer.key, kid: signer.kid, payload }),
+							yield* signFrame({
+								privateKey: signer.key,
+								kid: signer.kid,
+								payload,
+							}),
 						)
 						return true
 					}),
@@ -1375,20 +1383,18 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					Deferred.doneUnsafe(accepted, Effect.succeed(answer)),
 			}
 			this.#acceptWaiters.set(lease.runId, acceptWaiter)
-			const waitingForAccept = yield* Effect.forkChild(
-				Deferred.await(accepted).pipe(
-					Effect.timeoutOrElse({
-						duration: Math.max(0, input.request.acceptBy - now),
-						orElse: () =>
-							Effect.sync(() => {
-								if (this.#acceptWaiters.get(lease.runId) === acceptWaiter) {
-									this.#acceptWaiters.delete(lease.runId)
-								}
-								return { accepted: false, code: 'timeout' }
-							}),
-					}),
-				),
-				{ startImmediately: true },
+			const waitingForAccept = yield* Deferred.await(accepted).pipe(
+				Effect.timeoutOrElse({
+					duration: Math.max(0, input.request.acceptBy - now),
+					orElse: () =>
+						Effect.sync(() => {
+							if (this.#acceptWaiters.get(lease.runId) === acceptWaiter) {
+								this.#acceptWaiters.delete(lease.runId)
+							}
+							return { accepted: false, code: 'timeout' }
+						}),
+				}),
+				Effect.forkChild({ startImmediately: true }),
 			)
 			// The caller's base URL is the app origin (kody.codes), but the daemon
 			// only trusts the API origin it connected to.
@@ -2355,22 +2361,30 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				}
 				const first = read()
 				if (first) return first
-				const waiting = Effect.callback<boolean>((resume) => {
-					const waiters = this.#resultWaiters.get(input.runId) ?? []
-					const waiter = {
-						resolve: (value: boolean) => resume(Effect.succeed(value)),
-					}
-					waiters.push(waiter)
-					this.#resultWaiters.set(input.runId, waiters)
-					return Effect.sync(() => {
-						// A caller that stopped waiting no longer settles the run.
-						const left = (this.#resultWaiters.get(input.runId) ?? []).filter(
-							(entry) => entry !== waiter,
-						)
-						if (left.length > 0) this.#resultWaiters.set(input.runId, left)
-						else this.#resultWaiters.delete(input.runId)
-					})
-				})
+				const settled = yield* Deferred.make<boolean>()
+				const waiting = Effect.acquireUseRelease(
+					Effect.sync(() => {
+						const waiters = this.#resultWaiters.get(input.runId) ?? []
+						const waiter = {
+							resolve: (value: boolean) => {
+								Deferred.doneUnsafe(settled, Effect.succeed(value))
+							},
+						}
+						waiters.push(waiter)
+						this.#resultWaiters.set(input.runId, waiters)
+						return waiter
+					}),
+					() => Deferred.await(settled),
+					(waiter) =>
+						Effect.sync(() => {
+							// A caller that stopped waiting no longer settles the run.
+							const left = (this.#resultWaiters.get(input.runId) ?? []).filter(
+								(entry) => entry !== waiter,
+							)
+							if (left.length > 0) this.#resultWaiters.set(input.runId, left)
+							else this.#resultWaiters.delete(input.runId)
+						}),
+				)
 				yield* waiting.pipe(
 					Effect.timeoutOrElse({
 						duration: Math.max(0, input.waitMs),
@@ -2650,21 +2664,19 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					resolve: (value) =>
 						Deferred.doneUnsafe(result, Effect.succeed(value)),
 				})
-				const waitingForControl = yield* Effect.forkChild(
-					Deferred.await(result).pipe(
-						Effect.timeoutOrElse({
-							duration: Math.max(
-								1_000,
-								Math.min(input.timeoutMs ?? controlTimeoutMs, 60_000),
-							),
-							orElse: () =>
-								Effect.sync(() => {
-									this.#controlWaiters.delete(id)
-									return { ok: false as const, code: 'daemon_timeout' }
-								}),
-						}),
-					),
-					{ startImmediately: true },
+				const waitingForControl = yield* Deferred.await(result).pipe(
+					Effect.timeoutOrElse({
+						duration: Math.max(
+							1_000,
+							Math.min(input.timeoutMs ?? controlTimeoutMs, 60_000),
+						),
+						orElse: () =>
+							Effect.sync(() => {
+								this.#controlWaiters.delete(id)
+								return { ok: false as const, code: 'daemon_timeout' }
+							}),
+					}),
+					Effect.forkChild({ startImmediately: true }),
 				)
 				const sent = yield* this.#send(live.ws, 'control.request', {
 					id,

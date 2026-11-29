@@ -89,7 +89,7 @@ vi.mock('#worker/worker-bundler-modules.ts', async () =>
 	).workerBundlerModulesMock(),
 )
 vi.mock('#worker/enablements/owner-cron-enablement.ts', () => ({
-	ensureOwnerCronEnablementForJob: vi.fn(async () => 'inserted'),
+	ensureOwnerCronEnablementForJob: vi.fn(() => Effect.succeed('inserted')),
 	backfillOwnerCronEnablements: vi.fn(),
 	resolveOwnerPersonIdForCronEnablement: vi.fn(),
 }))
@@ -145,12 +145,13 @@ function seedPackageSource(input: {
 /** Background identity resolves each seeded user id to its account email. */
 function mockBackgroundEmails(emailsByUserId: Record<string, string>) {
 	identityMockModule.resolveBackgroundMcpUser.mockImplementation(
-		async (_db: D1Database, id: string) => ({
-			userId: personIdFromStored(id),
-			email: emailsByUserId[id] ?? `${id}@example.com`,
-			username: id,
-			displayName: id,
-		}),
+		(_db: D1Database, id: string) =>
+			Effect.succeed({
+				userId: personIdFromStored(id),
+				email: emailsByUserId[id] ?? `${id}@example.com`,
+				username: id,
+				displayName: id,
+			}),
 	)
 }
 
@@ -223,9 +224,13 @@ async function syncSinglePackageJob(input: {
 		}),
 	)
 	const jobId = buildPackageJobId(input.packageId, input.jobName)
-	const row = await (
-		await import('@kody-internal/shared/jobs/repo.ts')
-	).getJobRowById(input.env.APP_DB, input.userId, jobId)
+	const row = await runEdge(
+		(await import('@kody-internal/shared/jobs/repo.ts')).getJobRowById(
+			input.env.APP_DB,
+			input.userId,
+			jobId,
+		),
+	)
 	if (!row) {
 		throw new Error(`Expected package job "${jobId}".`)
 	}
@@ -297,9 +302,9 @@ test('package job sync reports scheduler changes for add, update, and remove onl
 		await import('#worker/enablements/owner-cron-enablement.ts')
 	vi.mocked(ensureOwnerCronEnablementForJob).mockClear()
 	expect(await sync({ 'event-runner': eventRunner })).toBe(true)
-	const [added] = await listRows()
+	const [added] = await runEdge(listRows())
 	if (!added) throw new Error('Expected an added job row.')
-	expect(await listRows()).toHaveLength(1)
+	expect(await runEdge(listRows())).toHaveLength(1)
 	expect(added.record.publishedCommit).toBe('package-published-commit')
 	expect(ensureOwnerCronEnablementForJob).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -310,21 +315,23 @@ test('package job sync reports scheduler changes for add, update, and remove onl
 		}),
 	)
 	// Drift the stored identity so the no-op sync must repair it in place.
-	await refreshPackageJobRowIdentity({
-		db: env.APP_DB,
-		userId: input.userId,
-		jobId: added.record.id,
-		sourceId: input.sourceId,
-		publishedCommit: null,
-		callerContextJson: JSON.stringify({
-			...added.callerContext,
-			user: { ...added.callerContext?.user, email: '' },
+	await runEdge(
+		refreshPackageJobRowIdentity({
+			db: env.APP_DB,
+			userId: input.userId,
+			jobId: added.record.id,
+			sourceId: input.sourceId,
+			publishedCommit: null,
+			callerContextJson: JSON.stringify({
+				...added.callerContext,
+				user: { ...added.callerContext?.user, email: '' },
+			}),
+			updatedAt: added.record.updatedAt,
 		}),
-		updatedAt: added.record.updatedAt,
-	})
+	)
 
 	expect(await sync({ 'event-runner': eventRunner })).toBe(false)
-	const [afterNoOp] = await listRows()
+	const [afterNoOp] = await runEdge(listRows())
 	expect(afterNoOp?.record.nextRunAt).toBe(added.record.nextRunAt)
 	expect(afterNoOp?.record.publishedCommit).toBe('package-published-commit')
 	expect(afterNoOp?.callerContext?.user.email).toBe('user-1@example.com')
@@ -337,13 +344,13 @@ test('package job sync reports scheduler changes for add, update, and remove onl
 			},
 		}),
 	).toBe(true)
-	expect((await listRows())[0]?.record.schedule).toEqual({
+	expect((await runEdge(listRows()))[0]?.record.schedule).toEqual({
 		type: 'interval',
 		every: '30m',
 	})
 
 	expect(await sync({})).toBe(true)
-	expect(await listRows()).toEqual([])
+	expect(await runEdge(listRows())).toEqual([])
 })
 
 test('package job sync preserves runtime enabled and does not re-enable from the manifest', async () => {
@@ -371,7 +378,7 @@ test('package job sync preserves runtime enabled and does not re-enable from the
 			}),
 		)
 	const firstRow = async () =>
-		(await listJobRowsByUserId(env.APP_DB, input.userId))[0]
+		(await runEdge(listJobRowsByUserId(env.APP_DB, input.userId)))[0]
 	await seedPackageSource({
 		...input,
 		publishedCommit: 'package-published-commit',
@@ -414,12 +421,15 @@ test('package job sync preserves runtime enabled and does not re-enable from the
 test('package job sync resumes after a committed insert loses its reply', async () => {
 	const db = createDatabase()
 	const store = createD1JobsStore(db)
-	const insertJob = vi
-		.fn(store.insertJob)
-		.mockImplementationOnce(async (input) => {
-			await store.insertJob(input)
-			throw new Error('job insert reply lost')
-		})
+	const insertJob = vi.fn(store.insertJob).mockImplementationOnce((input) =>
+		Effect.tryPromise({
+			try: async () => {
+				await runEdge(store.insertJob(input))
+				throw new Error('job insert reply lost')
+			},
+			catch: (error) => error,
+		}),
+	)
 	const input = {
 		env: createJobServiceTestEnv({ APP_DB: db, JOBS: { ...store, insertJob } }),
 		userId: ownerIdFromStored('user-1'),
@@ -442,14 +452,14 @@ test('package job sync resumes after a committed insert loses its reply', async 
 	const rows = () => store.listJobsForUser({ userId: input.userId })
 
 	await expect(sync()).rejects.toThrow('job insert reply lost')
-	expect((await rows()).map((row) => row.name)).toEqual(['sweep'])
+	expect((await runEdge(rows())).map((row) => row.name)).toEqual(['sweep'])
 	await expect(sync()).resolves.toBe(true)
 	await expect(sync()).resolves.toBe(false)
 	expect(insertJob.mock.calls.map(([{ job }]) => job.name)).toEqual([
 		'sweep',
 		'cleanup',
 	])
-	expect(await rows()).toEqual(
+	expect(await runEdge(rows())).toEqual(
 		expect.arrayContaining([
 			expect.objectContaining({
 				name: 'sweep',
@@ -531,7 +541,9 @@ test('package job sync preflights the full addition set without partial inserts'
 		limit: planLimits.free.maxScheduledJobs,
 		current: existingJobCount,
 	})
-	expect(await listJobRowsByUserId(db, userId)).toHaveLength(existingJobCount)
+	expect(await runEdge(listJobRowsByUserId(db, userId))).toHaveLength(
+		existingJobCount,
+	)
 })
 
 test('free and public Standard plans reject new or changed schedules faster than 15 minutes, preflight whole manifests, and grandfather existing jobs', async () => {
@@ -597,7 +609,7 @@ test('free and public Standard plans reject new or changed schedules faster than
 		...mixed,
 		publishedCommit: 'mixed-interval-commit',
 	})
-	const before = await listJobRowsByUserId(env.APP_DB, userId)
+	const before = await runEdge(listJobRowsByUserId(env.APP_DB, userId))
 	await expect(
 		runEdge(
 			syncPackageJobsForPackage({
@@ -622,7 +634,7 @@ test('free and public Standard plans reject new or changed schedules faster than
 			}),
 		),
 	).rejects.toSatisfy(isIntervalFloorError)
-	expect(await listJobRowsByUserId(env.APP_DB, userId)).toEqual(before)
+	expect(await runEdge(listJobRowsByUserId(env.APP_DB, userId))).toEqual(before)
 
 	const callerContext = createPlanUserCallerContext({ userId, email })
 	const grandfathered = await insertPackageJob({
@@ -765,7 +777,7 @@ test('the check refuses a schedule that cannot be placed on a plan with no inter
 			}),
 		),
 	).rejects.toThrow(/timezone/i)
-	expect(await listJobRowsByUserId(db, userId)).toEqual([])
+	expect(await runEdge(listJobRowsByUserId(db, userId))).toEqual([])
 })
 
 test('blank-email package context uses the max plan for nested job scheduling', async () => {
@@ -785,12 +797,14 @@ test('blank-email package context uses the max plan for nested job scheduling', 
 	})
 	const env = createJobServiceTestEnv({ APP_DB: db }, meter)
 	mockRepoPersistence()
-	identityMockModule.resolveBackgroundMcpUser.mockResolvedValueOnce({
-		userId: personIdFromStored(userId),
-		email,
-		username: userId,
-		displayName: 'Package Owner',
-	})
+	identityMockModule.resolveBackgroundMcpUser.mockReturnValueOnce(
+		Effect.succeed({
+			userId: personIdFromStored(userId),
+			email,
+			username: userId,
+			displayName: 'Package Owner',
+		}),
+	)
 	await expect(
 		syncQuotaJob({ env, userId, packageId: 'nested-schedule-package' }),
 	).resolves.toMatchObject({ name: 'quota-job' })

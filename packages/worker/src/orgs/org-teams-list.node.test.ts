@@ -24,7 +24,7 @@ beforeEach(async () => {
 	const sqlite = new DatabaseSync(':memory:')
 	db = createD1FromSqlite(sqlite)
 	await runEdge(ensureOrgsTestSchema(db))
-	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
+	await runEdge(ensureUsersTestSchema({ db, columns: ['avatar_key'] }))
 	const now = '2026-01-01T00:00:00.000Z'
 	for (const [username, person] of [
 		['ada', ada],

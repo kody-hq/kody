@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
@@ -331,15 +332,16 @@ test('memory tools always use the caller personal org (ADR 0072), even on a fore
 			username: `g${collaboratorPersonId.slice(0, 7)}`,
 		}),
 	)
-	mocks.searchMemoryRecords.mockResolvedValue({
-		query: 'q',
-		matches: [],
-		suppressedCount: 0,
-	})
+	mocks.searchMemoryRecords.mockReturnValue(
+		Effect.succeed({
+			query: 'q',
+			matches: [],
+			suppressedCount: 0,
+		}),
+	)
 
-	await metaMemorySearchCapability.handler(
-		{ query: 'q', limit: 5 },
-		collaborator,
+	await runEdge(
+		metaMemorySearchCapability.handler({ query: 'q', limit: 5 }, collaborator),
 	)
 	expect(mocks.searchMemoryRecords).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -348,7 +350,9 @@ test('memory tools always use the caller personal org (ADR 0072), even on a fore
 		}),
 	)
 
-	await metaMemorySearchCapability.handler({ query: 'q', limit: 5 }, owner)
+	await runEdge(
+		metaMemorySearchCapability.handler({ query: 'q', limit: 5 }, owner),
+	)
 	expect(mocks.searchMemoryRecords).toHaveBeenLastCalledWith(
 		expect.objectContaining({
 			userId: personalOrgId(ownerPersonId),
@@ -356,10 +360,14 @@ test('memory tools always use the caller personal org (ADR 0072), even on a fore
 		}),
 	)
 
-	mocks.getMemory.mockResolvedValueOnce(memoryRecord(grantedMemoryId))
-	const got = await metaMemoryGetCapability.handler(
-		{ memory_id: grantedMemoryId },
-		collaborator,
+	mocks.getMemory.mockReturnValueOnce(
+		Effect.succeed(memoryRecord(grantedMemoryId)),
+	)
+	const got = await runEdge(
+		metaMemoryGetCapability.handler(
+			{ memory_id: grantedMemoryId },
+			collaborator,
+		),
 	)
 	expect(got?.id).toBe(grantedMemoryId)
 	expect(mocks.getMemory).toHaveBeenLastCalledWith(
@@ -369,9 +377,11 @@ test('memory tools always use the caller personal org (ADR 0072), even on a fore
 	)
 
 	await expect(
-		metaMemoryDeleteCapability.handler(
-			{ memory_id: otherMemoryId, verified_by_agent: true },
-			collaborator,
+		runEdge(
+			metaMemoryDeleteCapability.handler(
+				{ memory_id: otherMemoryId, verified_by_agent: true },
+				collaborator,
+			),
 		),
 	).rejects.toBeInstanceOf(Error)
 	expect(mocks.deleteMemory).not.toHaveBeenCalled()
@@ -385,23 +395,27 @@ test('job list and get return only the granted job to a collaborator', async () 
 		nextRunnableJobId: otherJobId,
 		nextRunnableRunAt: '2026-10-12T00:00:00.000Z',
 	}
-	mocks.inspectJobsForUser.mockResolvedValue({
-		jobs: [job(grantedJobId), job(otherJobId)],
-		alarm: otherJobAlarm,
-	})
-	mocks.getJobInspection.mockImplementation(
-		async (input: { jobId: string }) => ({ job: job(input.jobId), alarm }),
+	mocks.inspectJobsForUser.mockReturnValue(
+		Effect.succeed({
+			jobs: [job(grantedJobId), job(otherJobId)],
+			alarm: otherJobAlarm,
+		}),
 	)
-	mocks.listRunRecords.mockResolvedValue({ runs: [], nextCursor: null })
+	mocks.getJobInspection.mockImplementation((input: { jobId: string }) =>
+		Effect.succeed({ job: job(input.jobId), alarm }),
+	)
+	mocks.listRunRecords.mockReturnValue(
+		Effect.succeed({ runs: [], nextCursor: null }),
+	)
 
-	const listed = await jobListCapability.handler({}, collaborator)
+	const listed = await runEdge(jobListCapability.handler({}, collaborator))
 	expect(listed.jobs.map((entry) => entry.id)).toEqual([grantedJobId])
 	expect(listed.alarm).toMatchObject({
 		alarm_scheduled_for: null,
 		next_runnable_job_id: null,
 		next_runnable_run_at: null,
 	})
-	const ownerListed = await jobListCapability.handler({}, owner)
+	const ownerListed = await runEdge(jobListCapability.handler({}, owner))
 	expect(ownerListed.jobs.map((entry) => entry.id)).toEqual([
 		grantedJobId,
 		otherJobId,
@@ -409,36 +423,44 @@ test('job list and get return only the granted job to a collaborator', async () 
 	expect(ownerListed.alarm.next_runnable_job_id).toBe(otherJobId)
 
 	await expect(
-		jobGetCapability.handler({ id: otherJobId }, collaborator),
+		runEdge(jobGetCapability.handler({ id: otherJobId }, collaborator)),
 	).rejects.toBeInstanceOf(AuthorizationError)
-	const got = await jobGetCapability.handler({ id: grantedJobId }, collaborator)
+	const got = await runEdge(
+		jobGetCapability.handler({ id: grantedJobId }, collaborator),
+	)
 	expect(got.job.id).toBe(grantedJobId)
 })
 
 test('run history needs org-wide job:read unless scoped to a granted job', async () => {
 	const { owner, collaborator } = await setup()
-	mocks.listRunRecords.mockResolvedValue({ runs: [], nextCursor: null })
+	mocks.listRunRecords.mockReturnValue(
+		Effect.succeed({ runs: [], nextCursor: null }),
+	)
 
 	await expect(
-		runListCapability.handler({}, collaborator),
+		runEdge(runListCapability.handler({}, collaborator)),
 	).rejects.toBeInstanceOf(AuthorizationError)
 	await expect(
-		runListCapability.handler({ job_id: otherJobId }, collaborator),
+		runEdge(runListCapability.handler({ job_id: otherJobId }, collaborator)),
 	).rejects.toBeInstanceOf(AuthorizationError)
-	await runListCapability.handler({ job_id: grantedJobId }, collaborator)
+	await runEdge(
+		runListCapability.handler({ job_id: grantedJobId }, collaborator),
+	)
 	expect(mocks.listRunRecords).toHaveBeenLastCalledWith(
 		expect.objectContaining({
 			filter: expect.objectContaining({ jobId: grantedJobId }),
 		}),
 	)
-	await runListCapability.handler({}, owner)
+	await runEdge(runListCapability.handler({}, owner))
 
-	mocks.getRunRecord.mockResolvedValue({
-		run: { id: 'run-1', jobId: otherJobId },
-		logs: [],
-	})
+	mocks.getRunRecord.mockReturnValue(
+		Effect.succeed({
+			run: { id: 'run-1', jobId: otherJobId },
+			logs: [],
+		}),
+	)
 	await expect(
-		runGetCapability.handler({ run_id: 'run-1' }, collaborator),
+		runEdge(runGetCapability.handler({ run_id: 'run-1' }, collaborator)),
 	).rejects.toBeInstanceOf(AuthorizationError)
 })
 
@@ -446,10 +468,12 @@ test('an org grant with job:read lets a Member read run history org-wide, never 
 	const { db, ownerId, contextFor } = await setup()
 	const memberId = testStableUserIdFromEmail('member@example.com')
 	const member = contextFor({ userId: memberId, role: 'member' })
-	mocks.listRunRecords.mockResolvedValue({ runs: [], nextCursor: null })
+	mocks.listRunRecords.mockReturnValue(
+		Effect.succeed({ runs: [], nextCursor: null }),
+	)
 
 	// Without the grant a Member is refused org-wide run history.
-	await expect(runListCapability.handler({}, member)).rejects.toThrow(
+	await expect(runEdge(runListCapability.handler({}, member))).rejects.toThrow(
 		'Missing job:read. An org Owner can grant it org-wide on the Grants page or with accessGrant resource_type org.',
 	)
 
@@ -467,22 +491,24 @@ test('an org grant with job:read lets a Member read run history org-wide, never 
 		.run()
 	const reader = contextFor({ userId: memberId, role: 'member' })
 
-	await runListCapability.handler({}, reader)
+	await runEdge(runListCapability.handler({}, reader))
 	expect(mocks.listRunRecords).toHaveBeenLastCalledWith(
 		expect.objectContaining({
 			userId: ownerIdFromStored(ownerId),
 			filter: expect.objectContaining({ jobId: null }),
 		}),
 	)
-	await runListCapability.handler({ job_id: otherJobId }, reader)
-	mocks.getRunRecord.mockResolvedValue({
-		run: { id: 'run-1', jobId: otherJobId },
-		logs: [],
-	})
+	await runEdge(runListCapability.handler({ job_id: otherJobId }, reader))
+	mocks.getRunRecord.mockReturnValue(
+		Effect.succeed({
+			run: { id: 'run-1', jobId: otherJobId },
+			logs: [],
+		}),
+	)
 	// Past authorization, these fail only on the mocked run row shape.
 	for (const call of [
-		runGetCapability.handler({ run_id: 'run-1' }, reader),
-		runSummaryCapability.handler({}, reader),
+		runEdge(runGetCapability.handler({ run_id: 'run-1' }, reader)),
+		runEdge(runSummaryCapability.handler({}, reader)),
 	]) {
 		const error = await call.then(
 			() => null,
@@ -491,72 +517,100 @@ test('an org grant with job:read lets a Member read run history org-wide, never 
 		expect(error).not.toBeInstanceOf(AuthorizationError)
 	}
 
-	mocks.inspectJobsForUser.mockResolvedValue({
-		jobs: [job(grantedJobId), job(otherJobId)],
-		alarm,
-	})
-	mocks.getJobInspection.mockImplementation(
-		async (input: { jobId: string }) => ({ job: job(input.jobId), alarm }),
+	mocks.inspectJobsForUser.mockReturnValue(
+		Effect.succeed({
+			jobs: [job(grantedJobId), job(otherJobId)],
+			alarm,
+		}),
 	)
-	const listed = await jobListCapability.handler({}, reader)
+	mocks.getJobInspection.mockImplementation((input: { jobId: string }) =>
+		Effect.succeed({ job: job(input.jobId), alarm }),
+	)
+	const listed = await runEdge(jobListCapability.handler({}, reader))
 	expect(listed.jobs.map((entry) => entry.id)).toEqual([
 		grantedJobId,
 		otherJobId,
 	])
-	const got = await jobGetCapability.handler({ id: otherJobId }, reader)
+	const got = await runEdge(
+		jobGetCapability.handler({ id: otherJobId }, reader),
+	)
 	expect(got.job.id).toBe(otherJobId)
 
 	// Read-only: triage, edits, and runs still need their own permissions.
 	await expect(
-		runUpdateCapability.handler({ run_id: 'run-1', triage: 'ignored' }, reader),
-	).rejects.toThrow(/Missing job:write/)
-	await expect(
-		runUpdateBulkCapability.handler(
-			{ run_ids: ['run-1'], triage: 'resolved' },
-			reader,
+		runEdge(
+			runUpdateCapability.handler(
+				{ run_id: 'run-1', triage: 'ignored' },
+				reader,
+			),
 		),
 	).rejects.toThrow(/Missing job:write/)
 	await expect(
-		jobUpdateCapability.handler({ id: otherJobId, name: 'Renamed' }, reader),
+		runEdge(
+			runUpdateBulkCapability.handler(
+				{ run_ids: ['run-1'], triage: 'resolved' },
+				reader,
+			),
+		),
 	).rejects.toThrow(/Missing job:write/)
 	await expect(
-		jobRunNowCapability.handler({ id: otherJobId }, reader),
+		runEdge(
+			jobUpdateCapability.handler({ id: otherJobId, name: 'Renamed' }, reader),
+		),
+	).rejects.toThrow(/Missing job:write/)
+	await expect(
+		runEdge(jobRunNowCapability.handler({ id: otherJobId }, reader)),
 	).rejects.toThrow(/Missing job:execute/)
 })
 
 test('integration list, get, and delete honor per-integration grants', async () => {
 	const { owner, collaborator } = await setup()
-	mocks.listIntegrations.mockResolvedValue([
-		integration(grantedIntegration),
-		integration(otherIntegration),
-	])
-	mocks.getIntegration.mockImplementation(async (input: { name: string }) =>
-		integration(input.name),
+	mocks.listIntegrations.mockReturnValue(
+		Effect.succeed([
+			integration(grantedIntegration),
+			integration(otherIntegration),
+		]),
+	)
+	mocks.getIntegration.mockImplementation((input: { name: string }) =>
+		Effect.succeed(integration(input.name)),
 	)
 	mocks.findIntegrationCredentialId.mockImplementation(
-		async (input: { name: string }) => credentialIdOf(input.name),
+		(input: { name: string }) => Effect.succeed(credentialIdOf(input.name)),
 	)
 
-	const listed = await integrationListCapability.handler({}, collaborator)
+	const listed = await runEdge(
+		integrationListCapability.handler({}, collaborator),
+	)
 	expect(listed.integrations.map((entry) => entry.name)).toEqual([
 		grantedIntegration,
 	])
-	const ownerListed = await integrationListCapability.handler({}, owner)
+	const ownerListed = await runEdge(
+		integrationListCapability.handler({}, owner),
+	)
 	expect(ownerListed.integrations).toHaveLength(2)
 
 	await expect(
-		integrationGetCapability.handler({ name: otherIntegration }, collaborator),
+		runEdge(
+			integrationGetCapability.handler(
+				{ name: otherIntegration },
+				collaborator,
+			),
+		),
 	).rejects.toBeInstanceOf(AuthorizationError)
-	const got = await integrationGetCapability.handler(
-		{ name: grantedIntegration },
-		collaborator,
+	const got = await runEdge(
+		integrationGetCapability.handler(
+			{ name: grantedIntegration },
+			collaborator,
+		),
 	)
 	expect(got.integration?.name).toBe(grantedIntegration)
 
 	await expect(
-		integrationDeleteCapability.handler(
-			{ name: grantedIntegration },
-			collaborator,
+		runEdge(
+			integrationDeleteCapability.handler(
+				{ name: grantedIntegration },
+				collaborator,
+			),
 		),
 	).rejects.toBeInstanceOf(AuthorizationError)
 	expect(mocks.deleteIntegration).not.toHaveBeenCalled()
@@ -564,67 +618,78 @@ test('integration list, get, and delete honor per-integration grants', async () 
 
 test('secret list, delete, and set honor per-secret grants', async () => {
 	const { owner, collaborator } = await setup()
-	mocks.listSecrets.mockResolvedValue([
-		secret(grantedSecret),
-		secret(otherSecret),
-	])
-	mocks.findSecret.mockImplementation(async (input: { name: string }) =>
-		input.name === 'new-secret'
-			? {
-					found: false,
-					credentialId: null,
-					scope: null,
-					allowedHosts: [],
-					allowedPackages: [],
-				}
-			: {
-					found: true,
-					credentialId: credentialIdOf(input.name),
-					scope: 'user',
-					allowedHosts: [],
-					allowedPackages: [],
-				},
+	mocks.listSecrets.mockReturnValue(
+		Effect.succeed([secret(grantedSecret), secret(otherSecret)]),
+	)
+	mocks.findSecret.mockImplementation((input: { name: string }) =>
+		Effect.succeed(
+			input.name === 'new-secret'
+				? {
+						found: false,
+						credentialId: null,
+						scope: null,
+						allowedHosts: [],
+						allowedPackages: [],
+					}
+				: {
+						found: true,
+						credentialId: credentialIdOf(input.name),
+						scope: 'user',
+						allowedHosts: [],
+						allowedPackages: [],
+					},
+		),
 	)
 
-	const listed = await secretListCapability.handler({}, collaborator)
+	const listed = await runEdge(secretListCapability.handler({}, collaborator))
 	expect(listed.secrets.map((entry) => entry.name)).toEqual([grantedSecret])
-	const ownerListed = await secretListCapability.handler({}, owner)
+	const ownerListed = await runEdge(secretListCapability.handler({}, owner))
 	expect(ownerListed.secrets).toHaveLength(2)
 
 	await expect(
-		secretDeleteCapability.handler(
-			{ name: otherSecret, scope: 'user' },
-			collaborator,
+		runEdge(
+			secretDeleteCapability.handler(
+				{ name: otherSecret, scope: 'user' },
+				collaborator,
+			),
 		),
 	).rejects.toBeInstanceOf(AuthorizationError)
 	expect(mocks.deleteSecret).not.toHaveBeenCalled()
-	mocks.deleteSecret.mockResolvedValue(true)
+	mocks.deleteSecret.mockReturnValue(Effect.succeed(true))
 	await expect(
-		secretDeleteCapability.handler(
-			{ name: grantedSecret, scope: 'user' },
-			collaborator,
+		runEdge(
+			secretDeleteCapability.handler(
+				{ name: grantedSecret, scope: 'user' },
+				collaborator,
+			),
 		),
 	).resolves.toEqual({ deleted: true })
 
 	await expect(
-		secretSetCapability.handler(
-			{ name: otherSecret, value: 'overwrite', scope: 'user' },
-			collaborator,
+		runEdge(
+			secretSetCapability.handler(
+				{ name: otherSecret, value: 'overwrite', scope: 'user' },
+				collaborator,
+			),
 		),
 	).rejects.toBeInstanceOf(AuthorizationError)
 	await expect(
-		secretSetCapability.handler(
-			{ name: `  ${otherSecret}  `, value: 'overwrite', scope: 'user' },
-			collaborator,
+		runEdge(
+			secretSetCapability.handler(
+				{ name: `  ${otherSecret}  `, value: 'overwrite', scope: 'user' },
+				collaborator,
+			),
 		),
 	).rejects.toBeInstanceOf(AuthorizationError)
 	expect(mocks.findSecret).toHaveBeenLastCalledWith(
 		expect.objectContaining({ name: otherSecret, includeExpired: true }),
 	)
 	await expect(
-		secretSetCapability.handler(
-			{ name: 'new-secret', value: 'value', scope: 'user' },
-			collaborator,
+		runEdge(
+			secretSetCapability.handler(
+				{ name: 'new-secret', value: 'value', scope: 'user' },
+				collaborator,
+			),
 		),
 	).rejects.toBeInstanceOf(AuthorizationError)
 	expect(mocks.saveSecret).not.toHaveBeenCalled()

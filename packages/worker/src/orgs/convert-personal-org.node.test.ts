@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -111,8 +112,10 @@ beforeEach(() => {
 })
 
 vi.mock('#mcp/memory/memory-vectorize.ts', () => ({
-	deleteMemoryVector: async (_env: unknown, _memoryId: string) => {},
-	upsertMemoryVector: async () => {},
+	deleteMemoryVector: (_env: unknown, _memoryId: string) =>
+		Effect.try({ try: () => {}, catch: (error) => error }),
+	upsertMemoryVector: () =>
+		Effect.try({ try: () => {}, catch: (error) => error }),
 }))
 
 const cryptoEnv = { SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum' }
@@ -198,10 +201,12 @@ async function seedOwnedSurfaces(
 		)
 		.bind(ownerId)
 		.run()
-	const secretCipher = await encryptSecretValue(
-		cryptoEnv,
-		'user-secret-plaintext',
-		userSecretContext(ownerId),
+	const secretCipher = await runEdge(
+		encryptSecretValue(
+			cryptoEnv,
+			'user-secret-plaintext',
+			userSecretContext(ownerId),
+		),
 	)
 	await db
 		.prepare(
@@ -226,10 +231,12 @@ async function seedOwnedSurfaces(
 		)
 		.bind(
 			ownerId,
-			await encryptUserOauthAccessToken(
-				cryptoEnv,
-				'access-token-plain',
-				userIntegrationCredentialContext(ownerId, 'github'),
+			await runEdge(
+				encryptUserOauthAccessToken(
+					cryptoEnv,
+					'access-token-plain',
+					userIntegrationCredentialContext(ownerId, 'github'),
+				),
 			),
 		)
 		.run()
@@ -414,10 +421,12 @@ test('convertPersonalOrg demotes equal-id personal org and moves person surfaces
 		)
 		.first<{ encrypted_value: string }>()
 	expect(
-		await decryptSecretValue(
-			cryptoEnv,
-			secret!.encrypted_value,
-			userSecretContext(result.newPersonalOrgId),
+		await runEdge(
+			decryptSecretValue(
+				cryptoEnv,
+				secret!.encrypted_value,
+				userSecretContext(result.newPersonalOrgId),
+			),
 		),
 	).toBe('user-secret-plaintext')
 
@@ -427,10 +436,12 @@ test('convertPersonalOrg demotes equal-id personal org and moves person surfaces
 		)
 		.first<{ access_token_encrypted: string }>()
 	expect(
-		await decryptUserOauthAccessToken(
-			cryptoEnv,
-			integration!.access_token_encrypted,
-			userIntegrationCredentialContext(result.newPersonalOrgId, 'github'),
+		await runEdge(
+			decryptUserOauthAccessToken(
+				cryptoEnv,
+				integration!.access_token_encrypted,
+				userIntegrationCredentialContext(result.newPersonalOrgId, 'github'),
+			),
 		),
 	).toBe('access-token-plain')
 
@@ -921,10 +932,12 @@ test('a late D1 failure rolls back identity, ciphertext, resource owners and sta
 		)
 		.first<{ encrypted_value: string }>()
 	expect(
-		await decryptSecretValue(
-			cryptoEnv,
-			secret!.encrypted_value,
-			userSecretContext(oldOrgId),
+		await runEdge(
+			decryptSecretValue(
+				cryptoEnv,
+				secret!.encrypted_value,
+				userSecretContext(oldOrgId),
+			),
 		),
 	).toBe('user-secret-plaintext')
 })

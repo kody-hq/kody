@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	decryptSecretValue,
@@ -28,7 +27,11 @@ import type { OrgTransferPlan } from './plan.ts'
 import type { OrgTransferRow } from './snapshot.ts'
 
 type CryptoEnv = Pick<Env, 'SECRET_STORE_KEY'>
-type Seal = (env: CryptoEnv, value: string, context: string) => Promise<string>
+type Seal = (
+	env: CryptoEnv,
+	value: string,
+	context: string,
+) => Effect.Effect<string, unknown>
 
 type SealedColumn = {
 	column: string
@@ -195,19 +198,21 @@ export const resealOrgTransferSecrets = Effect.fn(
 				let matches = false
 				let ciphertext = ''
 				yield* Effect.gen(function* () {
-					const plaintext = yield* legacy(
-						'org-transfer/reencrypt.resealOrgTransferSecrets.decrypt',
-						() =>
-							spec.decrypt(input.env, field.ciphertext, field.context(from.id)),
+					const plaintext = yield* spec.decrypt(
+						input.env,
+						field.ciphertext,
+						field.context(from.id),
 					)
-					ciphertext = yield* legacy(
-						'org-transfer/reencrypt.resealOrgTransferSecrets.encrypt',
-						() => spec.encrypt(input.env, plaintext, field.context(to.id)),
+					ciphertext = yield* spec.encrypt(
+						input.env,
+						plaintext,
+						field.context(to.id),
 					)
 					matches =
-						(yield* legacy(
-							'org-transfer/reencrypt.resealOrgTransferSecrets.decrypt',
-							() => spec.decrypt(input.env, ciphertext, field.context(to.id)),
+						(yield* spec.decrypt(
+							input.env,
+							ciphertext,
+							field.context(to.id),
 						)) === plaintext
 				}).pipe(
 					Effect.catchCause((cause) =>

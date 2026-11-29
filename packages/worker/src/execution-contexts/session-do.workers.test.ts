@@ -110,7 +110,7 @@ async function connect(ecid: string, hello: Record<string, unknown> = {}) {
 		}
 	}
 	const welcome = await next('welcome')
-	const key = await importEd25519PrivateKey(contextJwk)
+	const key = await runEdge(importEd25519PrivateKey(contextJwk))
 	let seq = 0
 	const send = async (
 		t: string,
@@ -119,20 +119,22 @@ async function connect(ecid: string, hello: Record<string, unknown> = {}) {
 	) => {
 		seq += 1
 		ws.send(
-			await signFrame({
-				privateKey: key,
-				kid: 'ctx',
-				payload: {
-					v: 1,
-					t,
-					ec: ecid,
-					sid: welcome.sid,
-					seq,
-					ts: Date.now(),
-					body,
-					...override,
-				},
-			}),
+			await runEdge(
+				signFrame({
+					privateKey: key,
+					kid: 'ctx',
+					payload: {
+						v: 1,
+						t,
+						ec: ecid,
+						sid: welcome.sid,
+						seq,
+						ts: Date.now(),
+						body,
+						...override,
+					},
+				}),
+			),
 		)
 	}
 	await send('hello', {
@@ -334,14 +336,16 @@ test('packages served to a committed run are kept on its lease, and refused for 
 
 	const ts = Date.now()
 	const n = crypto.randomUUID().replaceAll('-', '')
-	const bodySha256 = await sha256Base64Url('{}')
-	const s = await signDetached({
-		prefix: ecpHttpSignaturePrefix,
-		message: ['POST', '/v1/capability-proxy', String(ts), n, bodySha256].join(
-			'\n',
-		),
-		privateKey: key,
-	})
+	const bodySha256 = await runEdge(sha256Base64Url('{}'))
+	const s = await runEdge(
+		signDetached({
+			prefix: ecpHttpSignaturePrefix,
+			message: ['POST', '/v1/capability-proxy', String(ts), n, bodySha256].join(
+				'\n',
+			),
+			privateKey: key,
+		}),
+	)
 	const authorized = await stub.authorizeRunCall({
 		runId: 'run_pkgs',
 		signature: { ec: ecid, ts, n, s },
@@ -373,7 +377,7 @@ test('two-phase dispatch: accept, commit, result, then per-hop authorization end
 	const body = '{"path":"kody.search"}'
 	const ts = Date.now()
 	const n = crypto.randomUUID().replaceAll('-', '')
-	const bodySha256 = await sha256Base64Url(body)
+	const bodySha256 = await runEdge(sha256Base64Url(body))
 	const message = [
 		'POST',
 		'/v1/capability-proxy',
@@ -381,11 +385,13 @@ test('two-phase dispatch: accept, commit, result, then per-hop authorization end
 		n,
 		bodySha256,
 	].join('\n')
-	const s = await signDetached({
-		prefix: ecpHttpSignaturePrefix,
-		message,
-		privateKey: key,
-	})
+	const s = await runEdge(
+		signDetached({
+			prefix: ecpHttpSignaturePrefix,
+			message,
+			privateKey: key,
+		}),
+	)
 	const call = {
 		runId: 'run_a',
 		signature: { ec: ecid, ts, n, s },
@@ -416,13 +422,19 @@ test('two-phase dispatch: accept, commit, result, then per-hop authorization end
 		result: { structuredContent: { result: 1 } },
 	})
 	const n2 = crypto.randomUUID().replaceAll('-', '')
-	const s2 = await signDetached({
-		prefix: ecpHttpSignaturePrefix,
-		message: ['POST', '/v1/capability-proxy', String(ts), n2, bodySha256].join(
-			'\n',
-		),
-		privateKey: key,
-	})
+	const s2 = await runEdge(
+		signDetached({
+			prefix: ecpHttpSignaturePrefix,
+			message: [
+				'POST',
+				'/v1/capability-proxy',
+				String(ts),
+				n2,
+				bodySha256,
+			].join('\n'),
+			privateKey: key,
+		}),
+	)
 	expect(
 		await stub.authorizeRunCall({
 			...call,

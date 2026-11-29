@@ -318,7 +318,9 @@ test('claim codes are stored only as a lookup hash plus a person-bound sealed co
 		claim_code: string
 		claim_code_encrypted: string
 	}
-	expect(row.claim_code).toBe(await guestClaimCodeHash(guest.claimCode))
+	expect(row.claim_code).toBe(
+		await runEdge(guestClaimCodeHash(guest.claimCode)),
+	)
 	expect(row.claim_code_encrypted).toMatch(/^v2\./)
 	expect(JSON.stringify(row)).not.toContain(guest.claimCode)
 	expect(

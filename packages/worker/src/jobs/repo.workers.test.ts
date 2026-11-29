@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -65,7 +66,7 @@ async function ensureJobsSchema() {
 	} catch {
 		// Column already present when a prior CREATE included it.
 	}
-	await ensureSoftDeleteTestColumns(env.APP_DB, ['jobs'])
+	await Effect.runPromise(ensureSoftDeleteTestColumns(env.APP_DB, ['jobs']))
 	await env.APP_DB.prepare(`DELETE FROM jobs`).run()
 }
 
@@ -108,7 +109,9 @@ function claim(userId: string, jobId: string, now: Date, claimToken: string) {
 }
 
 async function dueIds(userId: string, nowIso: string) {
-	return (await listDueJobRows(env.APP_DB, userId, nowIso)).map((row) => row.id)
+	return (
+		await Effect.runPromise(listDueJobRows(env.APP_DB, userId, nowIso))
+	).map((row) => row.id)
 }
 
 test('listDueJobRows caps a due-job backlog at maxDueJobsPerAlarm, oldest first', async () => {
@@ -174,8 +177,8 @@ test('conditional job claims exclude overlap and reclaim only after lease expiry
 	await insertJob({ id: jobId, userId, nextRunAt: scheduledFor })
 
 	const [first, overlap] = await Promise.all([
-		claim(userId, jobId, now, 'claim-first'),
-		claim(userId, jobId, now, 'claim-overlap'),
+		Effect.runPromise(claim(userId, jobId, now, 'claim-first')),
+		Effect.runPromise(claim(userId, jobId, now, 'claim-overlap')),
 	])
 	const winner = first ?? overlap
 	expect(winner).not.toBeNull()
@@ -191,59 +194,64 @@ test('conditional job claims exclude overlap and reclaim only after lease expiry
 			new Date(now.valueOf() + jobExecutionLeaseMs - 1).toISOString(),
 		),
 	).toEqual([])
-	const nextWhileLeased = await getNextRunnableJobRow(
-		env.APP_DB,
-		userId,
-		now.toISOString(),
+	const nextWhileLeased = await Effect.runPromise(
+		getNextRunnableJobRow(env.APP_DB, userId, now.toISOString()),
 	)
 	expect(nextWhileLeased?.schedulerWakeAt).toBe(winner?.lease_expires_at)
 
 	const renew = (claimToken: string, nowMs: number) =>
 		renewClaimedJobRow({ db: env.APP_DB, userId, jobId, claimToken, nowMs })
 	const renewedAtMs = now.valueOf() + jobExecutionLeaseMs / 2
-	expect(await renew('claim-stale', renewedAtMs)).toBe(false)
-	expect(await renew(winner?.claim_token ?? '', renewedAtMs)).toBe(true)
+	expect(await Effect.runPromise(renew('claim-stale', renewedAtMs))).toBe(false)
 	expect(
-		await claim(
-			userId,
-			jobId,
-			new Date(now.valueOf() + jobExecutionLeaseMs),
-			'claim-too-early',
+		await Effect.runPromise(renew(winner?.claim_token ?? '', renewedAtMs)),
+	).toBe(true)
+	expect(
+		await Effect.runPromise(
+			claim(
+				userId,
+				jobId,
+				new Date(now.valueOf() + jobExecutionLeaseMs),
+				'claim-too-early',
+			),
 		),
 	).toBeNull()
 
-	const reclaimed = await claim(
-		userId,
-		jobId,
-		new Date(renewedAtMs + jobExecutionLeaseMs),
-		'claim-reclaimed',
+	const reclaimed = await Effect.runPromise(
+		claim(
+			userId,
+			jobId,
+			new Date(renewedAtMs + jobExecutionLeaseMs),
+			'claim-reclaimed',
+		),
 	)
 	expect(reclaimed?.claim_token).toBe('claim-reclaimed')
 	expect(reclaimed?.claimed_scheduled_for).toBe(scheduledFor)
 
 	const retryAt = '2026-04-20T12:10:05.000Z'
 	expect(
-		await retryClaimedJobRow({
-			db: env.APP_DB,
-			userId,
-			jobId,
-			claimToken: 'claim-reclaimed',
-			nextRunAt: retryAt,
-		}),
+		await Effect.runPromise(
+			retryClaimedJobRow({
+				db: env.APP_DB,
+				userId,
+				jobId,
+				claimToken: 'claim-reclaimed',
+				nextRunAt: retryAt,
+			}),
+		),
 	).toBe(true)
 	expect(
-		await getNextRunnableJobRow(env.APP_DB, userId, '2026-04-20T12:10:00.000Z'),
+		await Effect.runPromise(
+			getNextRunnableJobRow(env.APP_DB, userId, '2026-04-20T12:10:00.000Z'),
+		),
 	).toMatchObject({
 		claim_token: null,
 		retry_scheduled_for: scheduledFor,
 		retry_count: 1,
 		schedulerWakeAt: retryAt,
 	})
-	const retriedOccurrence = await claim(
-		userId,
-		jobId,
-		new Date(retryAt),
-		'claim-retry',
+	const retriedOccurrence = await Effect.runPromise(
+		claim(userId, jobId, new Date(retryAt), 'claim-retry'),
 	)
 	expect(retriedOccurrence?.claimed_scheduled_for).toBe(scheduledFor)
 	expect(retriedOccurrence?.retry_count).toBe(1)
@@ -255,31 +263,35 @@ test('job writes retain D1 run anchors and default RunLog-owned fields', async (
 	const jobId = 'run-anchors'
 	const scheduledFor = '2026-04-20T12:00:00.000Z'
 	await insertJob({ id: jobId, userId, nextRunAt: scheduledFor })
-	const row = await getJobRowById(env.APP_DB, userId, jobId)
+	const row = await Effect.runPromise(getJobRowById(env.APP_DB, userId, jobId))
 	if (!row) throw new Error('Expected job row.')
 	const runLogDefaults = { runCount: 0, successCount: 0, errorCount: 0 }
 
 	const finishedAt = '2026-04-20T12:05:00.000Z'
 	expect(
-		await updateJobRow({
-			db: env.APP_DB,
-			userId,
-			job: {
-				...row.record,
-				updatedAt: finishedAt,
-				lastRunAt: finishedAt,
-				lastRunStatus: 'success',
-				lastRunError: 'RunLog-only error',
-				lastDurationMs: 999,
-				runCount: 99,
-				successCount: 99,
-				errorCount: 99,
-			},
-			callerContextJson: row.callerContextJson,
-		}),
+		await Effect.runPromise(
+			updateJobRow({
+				db: env.APP_DB,
+				userId,
+				job: {
+					...row.record,
+					updatedAt: finishedAt,
+					lastRunAt: finishedAt,
+					lastRunStatus: 'success',
+					lastRunError: 'RunLog-only error',
+					lastDurationMs: 999,
+					runCount: 99,
+					successCount: 99,
+					errorCount: 99,
+				},
+				callerContextJson: row.callerContextJson,
+			}),
+		),
 	).toBe(true)
 
-	const updated = await getJobRowById(env.APP_DB, userId, jobId)
+	const updated = await Effect.runPromise(
+		getJobRowById(env.APP_DB, userId, jobId),
+	)
 	expect(updated).toMatchObject({
 		last_run_at: finishedAt,
 		last_run_status: 'success',
@@ -294,43 +306,51 @@ test('job writes retain D1 run anchors and default RunLog-owned fields', async (
 	expect(updated?.record.lastRunError).toBeUndefined()
 	expect(updated?.record.lastDurationMs).toBeUndefined()
 
-	const claimed = await claim(
-		userId,
-		jobId,
-		new Date('2026-04-20T12:10:00.000Z'),
-		'claim-run-anchors',
+	const claimed = await Effect.runPromise(
+		claim(
+			userId,
+			jobId,
+			new Date('2026-04-20T12:10:00.000Z'),
+			'claim-run-anchors',
+		),
 	)
 	if (!claimed) throw new Error('Expected job claim.')
 	const refreshedCallerContextJson = JSON.stringify({
 		user: { userId, email: 'refreshed@example.com' },
 	})
 	expect(
-		await refreshPackageJobRowIdentity({
-			db: env.APP_DB,
-			userId,
-			jobId: claimed.id,
-			sourceId: 'refreshed-source',
-			publishedCommit: 'refreshed-commit',
-			callerContextJson: refreshedCallerContextJson,
-			updatedAt: '2026-04-20T12:10:02.000Z',
-		}),
+		await Effect.runPromise(
+			refreshPackageJobRowIdentity({
+				db: env.APP_DB,
+				userId,
+				jobId: claimed.id,
+				sourceId: 'refreshed-source',
+				publishedCommit: 'refreshed-commit',
+				callerContextJson: refreshedCallerContextJson,
+				updatedAt: '2026-04-20T12:10:02.000Z',
+			}),
+		),
 	).toBe(true)
 	const finalizedAt = '2026-04-20T12:10:05.000Z'
 	expect(
-		await finalizeClaimedJobRow({
-			db: env.APP_DB,
-			userId,
-			job: {
-				...claimed.record,
-				updatedAt: finalizedAt,
-				lastRunAt: finalizedAt,
-				lastRunStatus: 'error',
-			},
-			claimToken: 'claim-run-anchors',
-			scheduledFor,
-		}),
+		await Effect.runPromise(
+			finalizeClaimedJobRow({
+				db: env.APP_DB,
+				userId,
+				job: {
+					...claimed.record,
+					updatedAt: finalizedAt,
+					lastRunAt: finalizedAt,
+					lastRunStatus: 'error',
+				},
+				claimToken: 'claim-run-anchors',
+				scheduledFor,
+			}),
+		),
 	).toBe(true)
-	expect(await getJobRowById(env.APP_DB, userId, jobId)).toMatchObject({
+	expect(
+		await Effect.runPromise(getJobRowById(env.APP_DB, userId, jobId)),
+	).toMatchObject({
 		last_run_at: finalizedAt,
 		last_run_status: 'error',
 		last_completed_scheduled_for: scheduledFor,
@@ -352,23 +372,24 @@ test('ordinary updates cancel claims and completed occurrence guards fence malfo
 	const userId = ownerIdFromStored('user-fencing')
 	const scheduledFor = '2026-04-20T12:00:00.000Z'
 	await insertJob({ id: 'cancelled-claim', userId, nextRunAt: scheduledFor })
-	const claimed = await claim(
-		userId,
-		'cancelled-claim',
-		new Date(scheduledFor),
-		'stale-token',
+	const claimed = await Effect.runPromise(
+		claim(userId, 'cancelled-claim', new Date(scheduledFor), 'stale-token'),
 	)
 	if (!claimed) throw new Error('Expected job claim.')
 
 	expect(
-		await updateJobRow({
-			db: env.APP_DB,
-			userId,
-			job: { ...claimed.record, name: 'Edited while claimed' },
-			callerContextJson: claimed.callerContextJson,
-		}),
+		await Effect.runPromise(
+			updateJobRow({
+				db: env.APP_DB,
+				userId,
+				job: { ...claimed.record, name: 'Edited while claimed' },
+				callerContextJson: claimed.callerContextJson,
+			}),
+		),
 	).toBe(true)
-	expect(await getJobRowById(env.APP_DB, userId, claimed.id)).toMatchObject({
+	expect(
+		await Effect.runPromise(getJobRowById(env.APP_DB, userId, claimed.id)),
+	).toMatchObject({
 		name: 'Edited while claimed',
 		claim_token: null,
 		running_since: null,
@@ -378,13 +399,15 @@ test('ordinary updates cancel claims and completed occurrence guards fence malfo
 		retry_count: 0,
 	})
 	expect(
-		await finalizeClaimedJobRow({
-			db: env.APP_DB,
-			userId,
-			job: claimed.record,
-			claimToken: 'stale-token',
-			scheduledFor,
-		}),
+		await Effect.runPromise(
+			finalizeClaimedJobRow({
+				db: env.APP_DB,
+				userId,
+				job: claimed.record,
+				claimToken: 'stale-token',
+				scheduledFor,
+			}),
+		),
 	).toBe(false)
 
 	await insertJob({ id: 'already-completed', userId, nextRunAt: scheduledFor })
@@ -395,11 +418,13 @@ test('ordinary updates cancel claims and completed occurrence guards fence malfo
 		.run()
 	expect(await dueIds(userId, scheduledFor)).not.toContain('already-completed')
 	expect(
-		await claim(
-			userId,
-			'already-completed',
-			new Date(scheduledFor),
-			'must-not-claim',
+		await Effect.runPromise(
+			claim(
+				userId,
+				'already-completed',
+				new Date(scheduledFor),
+				'must-not-claim',
+			),
 		),
 	).toBeNull()
 })
@@ -428,16 +453,23 @@ test('expired jobs are skipped by due/claim/next-runnable, wake the scheduler at
 		'still-valid',
 	])
 	expect(
-		await claim(userId, 'already-expired', new Date(nowIso), 'should-fail'),
+		await Effect.runPromise(
+			claim(userId, 'already-expired', new Date(nowIso), 'should-fail'),
+		),
 	).toBeNull()
-	expect((await getNextRunnableJobRow(env.APP_DB, userId, nowIso))?.id).toBe(
-		'no-expiry',
-	)
+	expect(
+		(await Effect.runPromise(getNextRunnableJobRow(env.APP_DB, userId, nowIso)))
+			?.id,
+	).toBe('no-expiry')
 
 	expect(
-		await disableExpiredJobRowsForUser({ db: env.APP_DB, userId, nowIso }),
+		await Effect.runPromise(
+			disableExpiredJobRowsForUser({ db: env.APP_DB, userId, nowIso }),
+		),
 	).toBe(1)
-	const disabled = await getJobRowById(env.APP_DB, userId, 'already-expired')
+	const disabled = await Effect.runPromise(
+		getJobRowById(env.APP_DB, userId, 'already-expired'),
+	)
 	expect(disabled).toMatchObject({
 		enabled: 0,
 		expires_at: '2026-04-20T11:30:00.000Z',
@@ -452,7 +484,9 @@ test('expired jobs are skipped by due/claim/next-runnable, wake the scheduler at
 		expiresAt: '2026-04-20T18:00:00.000Z',
 	})
 	expect(
-		await getNextRunnableJobRow(env.APP_DB, wakeUserId, nowIso),
+		await Effect.runPromise(
+			getNextRunnableJobRow(env.APP_DB, wakeUserId, nowIso),
+		),
 	).toMatchObject({
 		id: 'expires-before-run',
 		schedulerWakeAt: '2026-04-20T18:00:00.000Z',
@@ -467,33 +501,41 @@ test('Run now outcomes keep settings edited during the run and move next_run_at 
 		userId,
 		nextRunAt: '2026-04-20T12:00:00.000Z',
 	})
-	const before = await getJobRowById(env.APP_DB, userId, 'run-now-outcome')
+	const before = await Effect.runPromise(
+		getJobRowById(env.APP_DB, userId, 'run-now-outcome'),
+	)
 	if (!before) throw new Error('Expected job.')
 	const ranUnder = {
 		scheduleJson: before.schedule_json,
 		timezone: before.timezone,
 	}
-	await updateJobRow({
-		db: env.APP_DB,
-		userId,
-		job: { ...before.record, enabled: false, name: 'Turned off mid-run' },
-		callerContextJson: before.callerContextJson,
-	})
-
-	expect(
-		await recordJobRunNowOutcomeRow({
+	await Effect.runPromise(
+		updateJobRow({
 			db: env.APP_DB,
 			userId,
-			jobId: 'run-now-outcome',
-			lastRunAt: '2026-04-20T11:05:00.000Z',
-			lastRunStatus: 'success',
-			updatedAt: '2026-04-20T11:05:00.000Z',
-			nextRunAt: '2026-04-20T11:20:00.000Z',
-			...ranUnder,
+			job: { ...before.record, enabled: false, name: 'Turned off mid-run' },
+			callerContextJson: before.callerContextJson,
 		}),
+	)
+
+	expect(
+		await Effect.runPromise(
+			recordJobRunNowOutcomeRow({
+				db: env.APP_DB,
+				userId,
+				jobId: 'run-now-outcome',
+				lastRunAt: '2026-04-20T11:05:00.000Z',
+				lastRunStatus: 'success',
+				updatedAt: '2026-04-20T11:05:00.000Z',
+				nextRunAt: '2026-04-20T11:20:00.000Z',
+				...ranUnder,
+			}),
+		),
 	).toBe(true)
 	expect(
-		await getJobRowById(env.APP_DB, userId, 'run-now-outcome'),
+		await Effect.runPromise(
+			getJobRowById(env.APP_DB, userId, 'run-now-outcome'),
+		),
 	).toMatchObject({
 		name: 'Turned off mid-run',
 		enabled: 0,
@@ -507,18 +549,22 @@ test('Run now outcomes keep settings edited during the run and move next_run_at 
 	)
 		.bind('{"type":"interval","every":"2h"}', 'run-now-outcome', userId)
 		.run()
-	await recordJobRunNowOutcomeRow({
-		db: env.APP_DB,
-		userId,
-		jobId: 'run-now-outcome',
-		lastRunAt: '2026-04-20T11:10:00.000Z',
-		lastRunStatus: 'error',
-		updatedAt: '2026-04-20T11:10:00.000Z',
-		nextRunAt: '2026-04-20T11:25:00.000Z',
-		...ranUnder,
-	})
+	await Effect.runPromise(
+		recordJobRunNowOutcomeRow({
+			db: env.APP_DB,
+			userId,
+			jobId: 'run-now-outcome',
+			lastRunAt: '2026-04-20T11:10:00.000Z',
+			lastRunStatus: 'error',
+			updatedAt: '2026-04-20T11:10:00.000Z',
+			nextRunAt: '2026-04-20T11:25:00.000Z',
+			...ranUnder,
+		}),
+	)
 	expect(
-		await getJobRowById(env.APP_DB, userId, 'run-now-outcome'),
+		await Effect.runPromise(
+			getJobRowById(env.APP_DB, userId, 'run-now-outcome'),
+		),
 	).toMatchObject({
 		last_run_status: 'error',
 		next_run_at: '2026-04-20T11:20:00.000Z',
@@ -533,29 +579,35 @@ test('a Run now outcome leaves a scheduled claim taken during the run in place',
 		userId,
 		nextRunAt: '2026-04-20T11:00:00.000Z',
 	})
-	const before = await getJobRowById(env.APP_DB, userId, 'run-now-claim')
+	const before = await Effect.runPromise(
+		getJobRowById(env.APP_DB, userId, 'run-now-claim'),
+	)
 	if (!before) throw new Error('Expected job.')
-	const claimed = await claim(
-		userId,
-		'run-now-claim',
-		new Date('2026-04-20T11:01:00.000Z'),
-		'claim-scheduled',
+	const claimed = await Effect.runPromise(
+		claim(
+			userId,
+			'run-now-claim',
+			new Date('2026-04-20T11:01:00.000Z'),
+			'claim-scheduled',
+		),
 	)
 	expect(claimed?.claim_token).toBe('claim-scheduled')
 
-	await recordJobRunNowOutcomeRow({
-		db: env.APP_DB,
-		userId,
-		jobId: 'run-now-claim',
-		lastRunAt: '2026-04-20T11:02:00.000Z',
-		lastRunStatus: 'success',
-		updatedAt: '2026-04-20T11:02:00.000Z',
-		nextRunAt: '2026-04-20T11:17:00.000Z',
-		scheduleJson: before.schedule_json,
-		timezone: before.timezone,
-	})
+	await Effect.runPromise(
+		recordJobRunNowOutcomeRow({
+			db: env.APP_DB,
+			userId,
+			jobId: 'run-now-claim',
+			lastRunAt: '2026-04-20T11:02:00.000Z',
+			lastRunStatus: 'success',
+			updatedAt: '2026-04-20T11:02:00.000Z',
+			nextRunAt: '2026-04-20T11:17:00.000Z',
+			scheduleJson: before.schedule_json,
+			timezone: before.timezone,
+		}),
+	)
 	expect(
-		await getJobRowById(env.APP_DB, userId, 'run-now-claim'),
+		await Effect.runPromise(getJobRowById(env.APP_DB, userId, 'run-now-claim')),
 	).toMatchObject({
 		claim_token: 'claim-scheduled',
 		claimed_scheduled_for: claimed?.claimed_scheduled_for,

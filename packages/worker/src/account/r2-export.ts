@@ -5,6 +5,7 @@ import {
 	durableObject,
 	outbound,
 	outboundCause,
+	r2,
 } from '@kody-internal/shared/effect/outbound.ts'
 import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -643,13 +644,18 @@ export const readAccountR2ExportPage = Effect.fn(
 			nextStartAfter: yield* encodeCursor(input.env, input.userId, after),
 		}
 	}
-	const bucket =
+	const fileReader =
 		ref.binding === 'FILE_BLOBS'
 			? fileObjectReader(input.env, input.userId)
-			: bucketFor(input.env, ref.binding)
+			: null
+	const bucket = bucketFor(input.env, ref.binding)
 	return yield* Effect.gen(function* () {
 		if (current.offset > 0) {
-			const head = yield* bucket.head(ref.key)
+			const head = fileReader
+				? yield* fileReader.head(ref.key)
+				: yield* r2('account/r2-export.readAccountR2ExportPage.head', () =>
+						bucket.head(ref.key),
+					).pipe(Effect.mapError(outboundCause))
 			if (
 				!head ||
 				head.httpEtag !== current.etag ||
@@ -673,14 +679,14 @@ export const readAccountR2ExportPage = Effect.fn(
 				}
 			}
 		}
-		const object = yield* outbound(
-			'account/r2-export.readAccountR2ExportPage.get',
-			() =>
-				bucket.get(ref.key, {
-					range: { offset: current.offset, length: accountR2ChunkBytes },
-				}),
-			{ timeout: outboundTimeoutMs.http },
-		).pipe(Effect.mapError(outboundCause))
+		const options = {
+			range: { offset: current.offset, length: accountR2ChunkBytes },
+		}
+		const object = fileReader
+			? yield* fileReader.get(ref.key, options)
+			: yield* r2('account/r2-export.readAccountR2ExportPage.get', () =>
+					bucket.get(ref.key, options),
+				).pipe(Effect.mapError(outboundCause))
 		if (!object) {
 			return {
 				items: [{ ...ref, missing: true }],

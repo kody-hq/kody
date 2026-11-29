@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -11,8 +12,8 @@ import {
 
 const busySources = new Set<string>()
 const hasActiveRepoSessionForSource = vi.fn(
-	async (_env: unknown, input: { userId: string; sourceId: string }) =>
-		busySources.has(input.sourceId),
+	(_env: unknown, input: { userId: string; sourceId: string }) =>
+		Effect.sync(() => busySources.has(input.sourceId)),
 )
 vi.mock('#worker/repo/repo-sessions.ts', async (importOriginal) => ({
 	...(await importOriginal<object>()),
@@ -99,11 +100,13 @@ test('published bundle retention advances past artifacts skipped for an active r
 		AUDIT_DB: createAuditDb(),
 		BUNDLE_ARTIFACTS_KV: kv,
 	} as unknown as Env
-	await pruneRetention({
-		env,
-		now: new Date('2026-10-01T12:00:00.000Z'),
-		timeBudgetMs: 300,
-	})
+	await Effect.runPromise(
+		pruneRetention({
+			env,
+			now: new Date('2026-10-01T12:00:00.000Z'),
+			timeBudgetMs: 300,
+		}),
+	)
 	const idle = await db
 		.prepare(
 			`SELECT COUNT(*) AS n FROM published_bundle_artifacts WHERE id = 'idle-stale'`,
@@ -125,10 +128,12 @@ test('retention keeps pruning later tables when one table task throws', async ()
 		AUDIT_DB: failingAuditDb,
 		BUNDLE_ARTIFACTS_KV: kv,
 	} as unknown as Env
-	await pruneRetention({
-		env,
-		now: new Date('2026-10-01T12:00:00.000Z'),
-	}).catch(() => null)
+	await Effect.runPromise(
+		pruneRetention({
+			env,
+			now: new Date('2026-10-01T12:00:00.000Z'),
+		}),
+	).catch(() => null)
 	const left = await db
 		.prepare(`SELECT COUNT(*) AS n FROM stripe_webhook_events`)
 		.first<{ n: number }>()

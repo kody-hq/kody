@@ -38,8 +38,8 @@ import {
 
 const mocks = vi.hoisted(() => ({
 	compileAccessForRequest: vi.fn(),
-	loadPackageUnmappableCredentials: vi.fn(async () => new Map()),
-	listLiveOrgPackageIds: vi.fn(async () => [] as Array<string>),
+	loadPackageUnmappableCredentials: vi.fn(() => Effect.succeed(new Map())),
+	listLiveOrgPackageIds: vi.fn(() => Effect.succeed([] as Array<string>)),
 }))
 
 vi.mock(
@@ -631,8 +631,8 @@ test('locks load live for non-Owner write grants, skip allowed grants, and never
 		]),
 	}
 	mocks.compileAccessForRequest.mockResolvedValue(compiled)
-	mocks.loadPackageUnmappableCredentials.mockResolvedValue(
-		new Map([['pkg-1', prodDb]]),
+	mocks.loadPackageUnmappableCredentials.mockReturnValue(
+		Effect.succeed(new Map([['pkg-1', prodDb]])),
 	)
 	await expect(
 		runEdge(
@@ -666,7 +666,9 @@ test('locks load live for non-Owner write grants, skip allowed grants, and never
 		),
 	).resolves.toBeUndefined()
 	expect(mocks.loadPackageUnmappableCredentials).not.toHaveBeenCalled()
-	mocks.loadPackageUnmappableCredentials.mockResolvedValue(new Map())
+	mocks.loadPackageUnmappableCredentials.mockReturnValue(
+		Effect.succeed(new Map()),
+	)
 })
 
 test('an org-wide manage grant runs and publishes any package, except one locked by unmappable credentials', async () => {
@@ -699,9 +701,11 @@ test('an org-wide manage grant runs and publishes any package, except one locked
 		resourcePermissions: new Map(),
 	}
 	mocks.compileAccessForRequest.mockResolvedValue(compiled)
-	mocks.listLiveOrgPackageIds.mockResolvedValue(['made-by-ada', 'locked'])
-	mocks.loadPackageUnmappableCredentials.mockResolvedValue(
-		new Map([['locked', prodDb]]),
+	mocks.listLiveOrgPackageIds.mockReturnValue(
+		Effect.succeed(['made-by-ada', 'locked']),
+	)
+	mocks.loadPackageUnmappableCredentials.mockReturnValue(
+		Effect.succeed(new Map([['locked', prodDb]])),
 	)
 	for (const permission of [
 		'package:execute',
@@ -766,8 +770,10 @@ test('an org-wide manage grant runs and publishes any package, except one locked
 	expect(mocks.loadPackageUnmappableCredentials).toHaveBeenLastCalledWith(
 		expect.objectContaining({ packageIds: ['made-by-ada'] }),
 	)
-	mocks.listLiveOrgPackageIds.mockResolvedValue([])
-	mocks.loadPackageUnmappableCredentials.mockResolvedValue(new Map())
+	mocks.listLiveOrgPackageIds.mockReturnValue(Effect.succeed([]))
+	mocks.loadPackageUnmappableCredentials.mockReturnValue(
+		Effect.succeed(new Map()),
+	)
 })
 
 test('a locked package drops out of write-scoped lists but stays in execute lists', () => {

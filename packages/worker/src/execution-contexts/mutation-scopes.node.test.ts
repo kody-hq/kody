@@ -164,7 +164,7 @@ test('a token scoped only for execution_context:read cannot reach the mutations'
 	} as const
 	for (const capability of Object.values(mutations)) {
 		await expect(
-			surface(capability, requestFor(operator, readOnlyToken)),
+			runEdge(surface(capability, requestFor(operator, readOnlyToken))),
 		).rejects.toMatchObject({ code: 'credential_scope' })
 	}
 })
@@ -177,7 +177,7 @@ test('a kody login token carries every scope the mutations need', async () => {
 	} as const
 	for (const capability of Object.values(mutations)) {
 		await expect(
-			surface(capability, requestFor(operator, loginToken)),
+			runEdge(surface(capability, requestFor(operator, loginToken))),
 		).resolves.toBe(undefined)
 	}
 })
@@ -193,19 +193,21 @@ test('a Use share may dismiss its notice; only Manage passes the sharing mutatio
 		}),
 	)
 	await expect(
-		surface(executionContextNoticeDismissCapability, requestFor(user)),
+		runEdge(surface(executionContextNoticeDismissCapability, requestFor(user))),
 	).resolves.toBe(undefined)
 	for (const capability of [
 		executionContextAttachCapability,
 		executionContextDetachCapability,
 		executionContextShareRemoveCapability,
 	]) {
-		await expect(surface(capability, requestFor(user))).rejects.toMatchObject({
+		await expect(
+			runEdge(surface(capability, requestFor(user))),
+		).rejects.toMatchObject({
 			code: 'missing_permission',
 		})
-		await expect(surface(capability, requestFor(manager))).resolves.toBe(
-			undefined,
-		)
+		await expect(
+			runEdge(surface(capability, requestFor(manager))),
+		).resolves.toBe(undefined)
 	}
 })
 

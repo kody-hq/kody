@@ -164,14 +164,16 @@ test('accessGrant grants everyone in the bound org and refuses other orgs', asyn
 	const seed = await createSeed()
 	const ctx = collaboratorCapabilityContext(seed, 'ada', 'owner')
 
-	const granted = await accessGrantCapability.handler(
-		{
-			resource_type: 'package',
-			resource_id: 'pkg-1',
-			subject_type: 'org',
-			preset: 'use',
-		},
-		ctx,
+	const granted = await runEdge(
+		accessGrantCapability.handler(
+			{
+				resource_type: 'package',
+				resource_id: 'pkg-1',
+				subject_type: 'org',
+				preset: 'use',
+			},
+			ctx,
+		),
 	)
 	expect(granted.grant).toMatchObject({
 		subject_type: 'org',
@@ -181,38 +183,44 @@ test('accessGrant grants everyone in the bound org and refuses other orgs', asyn
 
 	const otherOrgId = collaboratorPeople.dan.personId
 	await expect(
-		accessGrantCapability.handler(
-			{
-				resource_type: 'package',
-				resource_id: 'pkg-1',
-				subject_type: 'org',
-				subject_id: otherOrgId,
-				preset: 'use',
-			},
-			ctx,
+		runEdge(
+			accessGrantCapability.handler(
+				{
+					resource_type: 'package',
+					resource_id: 'pkg-1',
+					subject_type: 'org',
+					subject_id: otherOrgId,
+					preset: 'use',
+				},
+				ctx,
+			),
 		),
 	).rejects.toThrow(/organization this request is bound to/)
 	await expect(
-		accessGrantCapability.handler(
-			{
-				resource_type: 'package',
-				resource_id: 'pkg-1',
-				subject_type: 'org',
-				username: 'dan',
-				preset: 'use',
-			},
-			ctx,
+		runEdge(
+			accessGrantCapability.handler(
+				{
+					resource_type: 'package',
+					resource_id: 'pkg-1',
+					subject_type: 'org',
+					username: 'dan',
+					preset: 'use',
+				},
+				ctx,
+			),
 		),
 	).rejects.toThrow(/omit username/)
 	await expect(
-		accessGrantCapability.handler(
-			{
-				resource_type: 'org',
-				resource_id: seed.orgId,
-				subject_type: 'org',
-				permissions: ['package:read'],
-			},
-			ctx,
+		runEdge(
+			accessGrantCapability.handler(
+				{
+					resource_type: 'org',
+					resource_id: seed.orgId,
+					subject_type: 'org',
+					permissions: ['package:read'],
+				},
+				ctx,
+			),
 		),
 	).rejects.toThrow(/cannot target resource_type org/)
 })
@@ -246,9 +254,11 @@ test('packageCollaboratorSet adds everyone; the list shows it first', async () =
 		preset: 'contribute',
 	})
 	const ctx = collaboratorCapabilityContext(seed, 'ada', 'owner')
-	const set = await packageCollaboratorSetCapability.handler(
-		{ package_id: 'demo-package', everyone: true, preset: 'use' },
-		ctx,
+	const set = await runEdge(
+		packageCollaboratorSetCapability.handler(
+			{ package_id: 'demo-package', everyone: true, preset: 'use' },
+			ctx,
+		),
 	)
 	expect(set.collaborator).toMatchObject({
 		subject_type: 'org',
@@ -257,20 +267,24 @@ test('packageCollaboratorSet adds everyone; the list shows it first', async () =
 		preset: 'use',
 	})
 	await expect(
-		packageCollaboratorSetCapability.handler(
-			{
-				package_id: 'demo-package',
-				everyone: true,
-				username: 'bob',
-				preset: 'use',
-			},
-			ctx,
+		runEdge(
+			packageCollaboratorSetCapability.handler(
+				{
+					package_id: 'demo-package',
+					everyone: true,
+					username: 'bob',
+					preset: 'use',
+				},
+				ctx,
+			),
 		),
 	).rejects.toThrow(/exactly one of/)
 
-	const listed = await packageCollaboratorListCapability.handler(
-		{ package_id: 'demo-package' },
-		ctx,
+	const listed = await runEdge(
+		packageCollaboratorListCapability.handler(
+			{ package_id: 'demo-package' },
+			ctx,
+		),
 	)
 	expect(listed.collaborators.map((row) => row.kind)).toEqual(['org', 'team'])
 })
@@ -333,11 +347,13 @@ test('memory readers expand an everyone grant to live members', async () => {
 		.run()
 	const readers = async () =>
 		(
-			await listMemoryReadersForOrgMemory({
-				db: seed.db,
-				orgId: seed.orgId,
-				memoryId: 'mem-1',
-			})
+			await runEdge(
+				listMemoryReadersForOrgMemory({
+					db: seed.db,
+					orgId: seed.orgId,
+					memoryId: 'mem-1',
+				}),
+			)
 		)
 			.map(String)
 			.sort()

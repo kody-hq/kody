@@ -49,10 +49,12 @@ async function seed() {
 	db = rawDb
 	auditDb = createAuditTestDb()
 	await runEdge(ensureOrgsTestSchema(db))
-	await ensureUsersTestSchema({
-		db,
-		columns: ['email_verified_at', 'avatar_key'],
-	})
+	await runEdge(
+		ensureUsersTestSchema({
+			db,
+			columns: ['email_verified_at', 'avatar_key'],
+		}),
+	)
 	const now = '2026-01-01T00:00:00.000Z'
 	for (const [username, person, email] of [
 		['ada', owner, 'ada@example.com'],

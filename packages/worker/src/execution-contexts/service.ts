@@ -1269,6 +1269,11 @@ export const deleteContext = Effect.fn('service.deleteContext')(function* (
 		...attachedOrgs.results.map((entry) => entry.org_id),
 		...grantOrgs.results.map((entry) => entry.org_id),
 	])
+	const bumpEpochs = yield* Effect.forEach(
+		epochOrgs,
+		(orgId) => bumpAccessEpochStatement(db, orgId),
+		{ concurrency: 1 },
+	)
 	yield* d1('service.deleteContext.batch', () =>
 		db.batch([
 			db
@@ -1286,7 +1291,7 @@ export const deleteContext = Effect.fn('service.deleteContext')(function* (
 				   )`,
 				)
 				.bind(now, now, row.id),
-			...[...epochOrgs].map((orgId) => bumpAccessEpochStatement(db, orgId)),
+			...bumpEpochs,
 			db
 				.prepare(`DELETE FROM machine_capabilities WHERE context_id = ?`)
 				.bind(row.id),
@@ -1536,16 +1541,16 @@ export const setSharing = Effect.fn('service.setSharing')(function* (
 	const audit = orgAuditWriterFromCaller(caller.env, caller.callerContext)
 	for (const share of input.add ?? []) {
 		yield* upsertGrant({
-				db,
-				orgId: caller.orgId,
-				resourceType: 'execution_context',
-				resourceId: row.id,
-				subject: share.subject,
-				preset: share.preset,
-				permissions: null,
-				createdByUserId: caller.userId,
-				audit,
-			})
+			db,
+			orgId: caller.orgId,
+			resourceType: 'execution_context',
+			resourceId: row.id,
+			subject: share.subject,
+			preset: share.preset,
+			permissions: null,
+			createdByUserId: caller.userId,
+			audit,
+		})
 		yield* recordContextAudit(caller, row.id, 'share_added', {
 			subject: share.subject,
 			preset: share.preset,
@@ -1554,6 +1559,9 @@ export const setSharing = Effect.fn('service.setSharing')(function* (
 	if (input.allMembers !== undefined) {
 		const value = input.allMembers ? 1 : 0
 		// Compiled access derives Use from all_members, so a change recompiles.
+		const bumpEpoch = yield* bumpAccessEpochStatement(db, caller.orgId, {
+			onlyIfPreviousChanged: true,
+		})
 		yield* d1('service.setSharing.batch', () =>
 			db.batch([
 				row.org_id === caller.orgId
@@ -1567,9 +1575,7 @@ export const setSharing = Effect.fn('service.setSharing')(function* (
 								`UPDATE execution_context_org_attachments SET all_members = ? WHERE context_id = ? AND org_id = ? AND all_members != ?`,
 							)
 							.bind(value, row.id, caller.orgId, value),
-				bumpAccessEpochStatement(db, caller.orgId, {
-					onlyIfPreviousChanged: true,
-				}),
+				bumpEpoch,
 			]),
 		).pipe(Effect.mapError(outboundCause))
 		yield* recordContextAudit(
@@ -1606,11 +1612,11 @@ export const removeShare = Effect.fn('service.removeShare')(function* (
 	).pipe(Effect.mapError(outboundCause))
 	if (!grant) notFound()
 	yield* softDeleteGrant({
-			db,
-			orgId: caller.orgId,
-			grantId,
-			audit: orgAuditWriterFromCaller(caller.env, caller.callerContext),
-		})
+		db,
+		orgId: caller.orgId,
+		grantId,
+		audit: orgAuditWriterFromCaller(caller.env, caller.callerContext),
+	})
 	yield* recordContextAudit(caller, row.id, 'share_removed', { grantId })
 	yield* endLeasesWithoutAccess(caller.env, row, caller.orgId)
 	return { id: row.id, sharing: yield* loadSharing(caller, row) }
@@ -1694,7 +1700,7 @@ export const detachContext = Effect.fn('service.detachContext')(function* (
 					targetOrgId,
 				),
 			// Unconditional: an all_members attachment grants Use with no grant row.
-			bumpAccessEpochStatement(db, targetOrgId),
+			yield* bumpAccessEpochStatement(db, targetOrgId),
 			db
 				.prepare(
 					`DELETE FROM execution_context_opt_ins WHERE context_id = ? AND org_id = ?`,

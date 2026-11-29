@@ -1,8 +1,12 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import { d1, kv, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	durableObject,
+	d1,
+	kv,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Convert a person's personal (signup) org into a general-purpose team org and
  * mint a new free personal org + username. Split migration: packages/plan/
@@ -195,11 +199,15 @@ const prepareUserSecretEntries = Effect.fn(
 	for (const row of results ?? []) {
 		if (!row.encrypted_value) continue
 		const plaintext = yield* decryptSecretValue(
-					input.env,
-					row.encrypted_value,
-					userSecretContext(input.fromId),
-				)
-		const ciphertext = yield* encryptSecretValue(input.env, plaintext, userSecretContext(input.toId))
+			input.env,
+			row.encrypted_value,
+			userSecretContext(input.fromId),
+		)
+		const ciphertext = yield* encryptSecretValue(
+			input.env,
+			plaintext,
+			userSecretContext(input.toId),
+		)
 		statements.push(
 			input.db
 				.prepare(
@@ -272,17 +280,17 @@ const prepareOauthAppsAndIntegrations = Effect.fn(
 		const binds: Array<string | number> = []
 		if (row.client_secret_encrypted) {
 			const plain = yield* decryptUserOauthClientSecret(
-						input.env,
-						row.client_secret_encrypted!,
-						userOauthAppCredentialContext(input.fromId, row.slug),
-					)
+				input.env,
+				row.client_secret_encrypted!,
+				userOauthAppCredentialContext(input.fromId, row.slug),
+			)
 			updates.push('client_secret_encrypted = ?')
 			binds.push(
 				yield* encryptUserOauthClientSecret(
-							input.env,
-							plain,
-							userOauthAppCredentialContext(input.toId, row.slug),
-						),
+					input.env,
+					plain,
+					userOauthAppCredentialContext(input.toId, row.slug),
+				),
 			)
 		}
 		// Keep logo_key on the existing R2 object. Rewriting the owner segment
@@ -304,32 +312,32 @@ const prepareOauthAppsAndIntegrations = Effect.fn(
 		const binds: Array<string | number> = []
 		if (row.access_token_encrypted) {
 			const plain = yield* decryptUserOauthAccessToken(
-						input.env,
-						row.access_token_encrypted!,
-						userIntegrationCredentialContext(input.fromId, row.name),
-					)
+				input.env,
+				row.access_token_encrypted!,
+				userIntegrationCredentialContext(input.fromId, row.name),
+			)
 			updates.push('access_token_encrypted = ?')
 			binds.push(
 				yield* encryptUserOauthAccessToken(
-							input.env,
-							plain,
-							userIntegrationCredentialContext(input.toId, row.name),
-						),
+					input.env,
+					plain,
+					userIntegrationCredentialContext(input.toId, row.name),
+				),
 			)
 		}
 		if (row.refresh_token_encrypted) {
 			const plain = yield* decryptUserOauthRefreshToken(
-						input.env,
-						row.refresh_token_encrypted!,
-						userIntegrationCredentialContext(input.fromId, row.name),
-					)
+				input.env,
+				row.refresh_token_encrypted!,
+				userIntegrationCredentialContext(input.fromId, row.name),
+			)
 			updates.push('refresh_token_encrypted = ?')
 			binds.push(
 				yield* encryptUserOauthRefreshToken(
-							input.env,
-							plain,
-							userIntegrationCredentialContext(input.toId, row.name),
-						),
+					input.env,
+					plain,
+					userIntegrationCredentialContext(input.toId, row.name),
+				),
 			)
 		}
 		// Own-app rows keep pointing at the same (moved) app.
@@ -399,13 +407,13 @@ const stageMcpServerTransfers = Effect.fn(
 	const staged: Array<ConvertMcpServerRow> = []
 	yield* Effect.gen(function* () {
 		for (const row of rows) {
-			const transfer = yield* legacy(
+			const transfer = yield* durableObject(
 				'orgs/convert-personal-org.stageMcpServerTransfers.exportServerForTransfer',
 				() =>
 					sourceHub.exportServerForTransfer({
 						serverId: row.id,
 					}),
-			)
+			).pipe(Effect.mapError(outboundCause))
 			if (!transfer) {
 				return yield* Effect.fail(
 					new ConvertPersonalOrgError(
@@ -414,10 +422,10 @@ const stageMcpServerTransfers = Effect.fn(
 					),
 				)
 			}
-			const imported = yield* legacy(
+			const imported = yield* durableObject(
 				'orgs/convert-personal-org.stageMcpServerTransfers.importServerForTransfer',
 				() => targetHub.importServerForTransfer(transfer),
-			)
+			).pipe(Effect.mapError(outboundCause))
 			if (!imported.ok) {
 				return yield* Effect.fail(
 					new ConvertPersonalOrgError(
@@ -435,10 +443,10 @@ const stageMcpServerTransfers = Effect.fn(
 
 				for (const row of staged) {
 					yield* Effect.gen(function* () {
-						yield* legacy(
+						yield* durableObject(
 							'orgs/convert-personal-org.stageMcpServerTransfers.discardTransferredServer',
 							() => targetHub.discardTransferredServer({ serverId: row.id }),
-						)
+						).pipe(Effect.mapError(outboundCause))
 					}).pipe(
 						Effect.catchCause((cause) =>
 							Effect.sync(function () {
@@ -471,10 +479,10 @@ const discardStagedMcpServerTransfers = Effect.fn(
 	})
 	for (const row of input.servers) {
 		yield* Effect.gen(function* () {
-			yield* legacy(
+			yield* durableObject(
 				'orgs/convert-personal-org.discardStagedMcpServerTransfers.discardTransferredServer',
 				() => targetHub.discardTransferredServer({ serverId: row.id }),
-			)
+			).pipe(Effect.mapError(outboundCause))
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.sync(function () {
@@ -534,14 +542,14 @@ const finalizeMcpServerTransfers = Effect.fn(
 	let finalized = true
 	for (const row of input.servers) {
 		yield* Effect.gen(function* () {
-			yield* legacy(
+			yield* durableObject(
 				'orgs/convert-personal-org.finalizeMcpServerTransfers.removeServerForTransfer',
 				() => sourceHub.removeServerForTransfer({ serverId: row.id }),
-			)
-			yield* legacy(
+			).pipe(Effect.mapError(outboundCause))
+			yield* durableObject(
 				'orgs/convert-personal-org.finalizeMcpServerTransfers.connectTransferredServer',
 				() => targetHub.connectTransferredServer({ serverId: row.id }),
-			)
+			).pipe(Effect.mapError(outboundCause))
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.sync(function () {
@@ -624,12 +632,12 @@ const reindexMovedMemories = Effect.fn(
 		yield* Effect.gen(function* () {
 			yield* deleteMemoryVector(input.env, row.id)
 			yield* upsertMemoryVector(input.env, {
-						memoryId: row.id,
-						userId: input.toId,
-						category: row.category,
-						status: row.status,
-						embedText: buildMemoryEmbedTextFromRow(row),
-					})
+				memoryId: row.id,
+				userId: input.toId,
+				category: row.category,
+				status: row.status,
+				embedText: buildMemoryEmbedTextFromRow(row),
+			})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.sync(function () {
@@ -669,7 +677,10 @@ export const convertPersonalOrg = Effect.fn(
 			),
 		)
 	}
-	const usernameError = yield* getEffectiveUsernameValidationError(newUsername, input.env)
+	const usernameError = yield* getEffectiveUsernameValidationError(
+		newUsername,
+		input.env,
+	)
 	if (usernameError) {
 		return yield* Effect.fail(
 			new ConvertPersonalOrgError(usernameError, 'invalid_handle'),
@@ -737,9 +748,7 @@ export const convertPersonalOrg = Effect.fn(
 			),
 		)
 	}
-	if (
-		yield* isUsernameClaimedInIdentity(db, newUsername)
-	) {
+	if (yield* isUsernameClaimedInIdentity(db, newUsername)) {
 		return yield* Effect.fail(
 			new ConvertPersonalOrgError(
 				`@${newUsername} is already taken.`,
@@ -933,12 +942,12 @@ export const convertPersonalOrg = Effect.fn(
 		if (convertPersonalOrgKeepEmailOnConvertedOrg && emailDomain) {
 			yield* Effect.gen(function* () {
 				const inbox = yield* ensureDefaultEmailInbox({
-							db,
-							userId: newPersonalOrgId,
-							actorPersonId: input.personId,
-							username: newUsername,
-							domain: emailDomain,
-						})
+					db,
+					userId: newPersonalOrgId,
+					actorPersonId: input.personId,
+					username: newUsername,
+					domain: emailDomain,
+				})
 				if (!inbox) followUpFailures.push('email_inbox')
 			}).pipe(
 				Effect.catchCause((cause) =>

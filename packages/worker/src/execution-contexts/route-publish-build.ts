@@ -1,21 +1,52 @@
-// effect-edge: Promise callbacks required by existing integrations
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import type { EcpPublishBuildSource } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
 import {
 	assertNever,
-	catchDeadline,
+	deadlineFailure,
 	type DeadlineFailure,
 } from '#worker/outbound/typed-failure.ts'
 import {
-	type DeadlineClock,
+	DeadlineExceededError,
 	outboundTimeoutMs,
-	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { ExecutionContextError } from './errors.ts'
 import { routeExecute } from './routing.ts'
+
+type DeadlineClock = {
+	setTimer(ms: number, onExpire: () => void): () => void
+}
+
+const withBuildDeadline = <A, E>(
+	effect: (signal: AbortSignal) => Effect.Effect<A, E>,
+	label: string,
+	timeoutMs: number,
+	clock?: DeadlineClock,
+) =>
+	Effect.gen(function* () {
+		const failure = new DeadlineExceededError(label, timeoutMs)
+		if (!(timeoutMs > 0)) return yield* Effect.fail(failure)
+		const controller = new AbortController()
+		const expire = Effect.sync(() => controller.abort(failure)).pipe(
+			Effect.andThen(Effect.fail(failure)),
+		)
+		const work = Effect.suspend(() => effect(controller.signal))
+		if (!clock) {
+			return yield* work.pipe(
+				Effect.timeoutOrElse({ duration: timeoutMs, orElse: () => expire }),
+			)
+		}
+		const elapsed = yield* Deferred.make<void>()
+		const cancel = clock.setTimer(timeoutMs, () => {
+			Deferred.doneUnsafe(elapsed, Effect.void)
+		})
+		return yield* Effect.raceFirst(
+			work,
+			Deferred.await(elapsed).pipe(Effect.andThen(expire)),
+		).pipe(Effect.ensuring(Effect.sync(cancel)))
+	})
 
 /** Why a publish build could not run on an execution context. */
 export type RoutePublishBuildFailure =
@@ -106,66 +137,61 @@ export const routePublishBuild = Effect.fn(
 	if (request.credential.kind === 'execution-context-run') {
 		return { kind: 'context_run_caller' }
 	}
-	const outcome = yield* catchDeadline(() =>
-				runEdge(
-					Effect.gen(function* () {
-						const profileAccess = request.credential.profileId
-							? yield* withDeadline(
-											{
-												label: 'publish_build.effective_permissions',
-												timeoutMs: outboundTimeoutMs.d1,
-												clock: input.clock,
-											},
-											() =>
-												computeEffectivePermissions({
-													env: input.env,
-													request,
-												}),
-										)
-							: null
-						return yield* withDeadline(
-									{
-										label: 'execution_context.publish_build_run',
-										timeoutMs: input.runDeadlineMs,
-										clock: input.clock,
-									},
-									(signal) =>
-										runEdge(
-											routeExecute({
-												env: input.env,
-												request: {
-													userId: actor.userId,
-													handle: actor.username ?? null,
-													orgId: request.org.id,
-													orgSlug: request.org.slug ?? null,
-													scopes:
-														(request.credential
-															.scopes as Array<string> | null) ?? null,
-													credentialKind: request.credential.kind,
-													profileAccess,
-													profileId: request.credential.profileId ?? null,
-												},
-												args: input.context ? { context: input.context } : {},
-												runId: crypto.randomUUID(),
-												runRecord: null,
-												code: null,
-												params: {},
-												credentials: null,
-												apiUrl: input.apiUrl,
-												waitMs: input.limits.timeoutMs,
-												signal: input.signal
-													? AbortSignal.any([input.signal, signal])
-													: signal,
-												publishBuild: {
-													source: input.source,
-													limits: input.limits,
-												},
-											}),
-										),
-								)
-					}),
-				),
-			)
+	const outcome = yield* Effect.gen(function* () {
+		const profileAccess = request.credential.profileId
+			? yield* withBuildDeadline(
+					() =>
+						// oxlint-disable-next-line kody-custom/require-outbound-deadline -- withBuildDeadline bounds the Effect without leaving its fiber.
+						computeEffectivePermissions({
+							env: input.env,
+							request,
+						}),
+					'publish_build.effective_permissions',
+					outboundTimeoutMs.d1,
+					input.clock,
+				)
+			: null
+		return yield* withBuildDeadline(
+			(signal) =>
+				// oxlint-disable-next-line kody-custom/require-outbound-deadline -- withBuildDeadline bounds the route and aborts the signal on timeout.
+				routeExecute({
+					env: input.env,
+					request: {
+						userId: actor.userId,
+						handle: actor.username ?? null,
+						orgId: request.org.id,
+						orgSlug: request.org.slug ?? null,
+						scopes: (request.credential.scopes as Array<string> | null) ?? null,
+						credentialKind: request.credential.kind,
+						profileAccess,
+						profileId: request.credential.profileId ?? null,
+					},
+					args: input.context ? { context: input.context } : {},
+					runId: crypto.randomUUID(),
+					runRecord: null,
+					code: null,
+					params: {},
+					credentials: null,
+					apiUrl: input.apiUrl,
+					waitMs: input.limits.timeoutMs,
+					signal: input.signal
+						? AbortSignal.any([input.signal, signal])
+						: signal,
+					publishBuild: {
+						source: input.source,
+						limits: input.limits,
+					},
+				}),
+			'execution_context.publish_build_run',
+			input.runDeadlineMs,
+			input.clock,
+		)
+	}).pipe(
+		Effect.catch((error) => {
+			const expired = deadlineFailure(error)
+			return expired ? Effect.succeed(expired) : Effect.fail(error)
+		}),
+	)
 	if (outcome.kind === 'deadline_exceeded') return outcome
 	if (outcome.kind === 'cloud' && input.fallbackToCloud) {
 		return { kind: 'cloud' }

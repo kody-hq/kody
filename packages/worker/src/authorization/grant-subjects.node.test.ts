@@ -352,7 +352,7 @@ test('a team grant reaches a person only through a team in the grant org', async
 		subjectId: 'team-elsewhere',
 		preset: 'use',
 	})
-	expect((await contextAccess(contextSeed, 'bob')).preset).toBeNull()
+	expect((await runEdge(contextAccess(contextSeed, 'bob'))).preset).toBeNull()
 })
 
 function contextRow(seed: PackageCollaboratorsSeed): ExecutionContextRow {
@@ -396,7 +396,7 @@ test('context grants reach a person directly or through a team, never through an
 		subjectId: seed.orgId,
 		preset: 'manage',
 	})
-	expect(await contextAccess(seed, 'bob')).toMatchObject({
+	expect(await runEdge(contextAccess(seed, 'bob'))).toMatchObject({
 		granted: false,
 		preset: null,
 		unusableReason: 'not_granted',
@@ -409,7 +409,7 @@ test('context grants reach a person directly or through a team, never through an
 		subjectId: 'team-design',
 		preset: 'use',
 	})
-	expect(await contextAccess(seed, 'bob')).toMatchObject({
+	expect(await runEdge(contextAccess(seed, 'bob'))).toMatchObject({
 		granted: true,
 		preset: 'use',
 	})
@@ -421,7 +421,7 @@ test('context grants reach a person directly or through a team, never through an
 		subjectId: collaboratorPeople.bob.personId,
 		preset: 'contribute',
 	})
-	expect(await contextAccess(seed, 'bob')).toMatchObject({
+	expect(await runEdge(contextAccess(seed, 'bob'))).toMatchObject({
 		granted: true,
 		preset: 'contribute',
 	})
@@ -437,11 +437,11 @@ test('a granted sharee can use a context only after opting in; the operator neve
 		subjectId: collaboratorPeople.bob.personId,
 		preset: 'use',
 	})
-	expect(await contextAccess(seed, 'ada')).toMatchObject({
+	expect(await runEdge(contextAccess(seed, 'ada'))).toMatchObject({
 		isOperator: true,
 		usable: true,
 	})
-	expect(await contextAccess(seed, 'bob')).toMatchObject({
+	expect(await runEdge(contextAccess(seed, 'bob'))).toMatchObject({
 		granted: true,
 		optedIn: false,
 		usable: false,
@@ -458,7 +458,7 @@ test('a granted sharee can use a context only after opting in; the operator neve
 			collaboratorsNow,
 		)
 		.run()
-	expect(await contextAccess(seed, 'bob')).toMatchObject({
+	expect(await runEdge(contextAccess(seed, 'bob'))).toMatchObject({
 		optedIn: true,
 		usable: true,
 		unusableReason: null,

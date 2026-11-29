@@ -1,5 +1,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
@@ -8,7 +9,7 @@ const mockModule = vi.hoisted(() => ({
 
 vi.mock('./jobs-data.ts', () => ({
 	jobsData: () => ({
-		listJobsForUser: async () => mockModule.rows,
+		listJobsForUser: () => Effect.succeed(mockModule.rows),
 	}),
 }))
 

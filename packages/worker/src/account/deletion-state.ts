@@ -1024,18 +1024,15 @@ const acquireDoAccountWriteLeaseAndWrite = Effect.fn(
 	)
 	return yield* Effect.uninterruptibleMask((restore) =>
 		Effect.gen(function* () {
-			const heartbeat = yield* Effect.forkChild(
-				Effect.scheduleFrom(
-					renew,
-					{ renewed: true },
-					Schedule.fixed(accountWriteLeaseHeartbeatMs).pipe(
-						Schedule.while(
-							({ input }: { input: { renewed: boolean } }) => input.renewed,
-						),
+			const heartbeat = yield* Effect.scheduleFrom(
+				renew,
+				{ renewed: true },
+				Schedule.fixed(accountWriteLeaseHeartbeatMs).pipe(
+					Schedule.while(
+						({ input }: { input: { renewed: boolean } }) => input.renewed,
 					),
 				),
-				{ startImmediately: true },
-			)
+			).pipe(Effect.forkChild({ startImmediately: true }))
 			const written = yield* Effect.exit(restore(Effect.suspend(input.write)))
 			yield* Fiber.interrupt(heartbeat)
 			input.frame.active = false
@@ -1121,9 +1118,7 @@ export const repairAccountWriteLease = Effect.fn(
 		}),
 	})
 	if (prepared.prepared) {
-		const now = utcSqliteTimestamp(
-			new Date(yield* Clock.currentTimeMillis),
-		)
+		const now = utcSqliteTimestamp(new Date(yield* Clock.currentTimeMillis))
 		yield* insertOrVerifyDoRepairAudit({
 			db: input.db,
 			repairId: prepared.repairId,

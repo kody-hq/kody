@@ -1,7 +1,10 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import { outboundCause, r2 } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	durableObject,
+	outboundCause,
+	r2,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { toJobView } from '@kody-internal/shared/jobs/schedule.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { invalidateCommunityPublicCache } from '#worker/app/data-cache.ts'
@@ -94,10 +97,10 @@ export const runOrgTransferPostCommit = Effect.fn(
 		yield* step(
 			`remove source MCP server ${name}`,
 			Effect.fnUntraced(function* () {
-				yield* legacy(
+				yield* durableObject(
 					'org-transfer/post-commit.operation.removeServerForTransfer',
 					() => sourceHub.removeServerForTransfer({ serverId }),
-				)
+				).pipe(Effect.mapError(outboundCause))
 				sourceRemoved = true
 			}),
 		)
@@ -105,10 +108,10 @@ export const runOrgTransferPostCommit = Effect.fn(
 		yield* step(
 			`connect MCP server ${name}`,
 			Effect.fnUntraced(function* () {
-				result = yield* legacy(
+				result = yield* durableObject(
 					'org-transfer/post-commit.operation.connectTransferredServer',
 					() => targetHub.connectTransferredServer({ serverId }),
-				)
+				).pipe(Effect.mapError(outboundCause))
 			}),
 		)
 		mcpConnections.push(
@@ -135,10 +138,10 @@ export const runOrgTransferPostCommit = Effect.fn(
 				case 'entity-source':
 					yield* step(`delete orphan source ${orphan.key}`, () =>
 						deleteEntitySourceWithArtifacts({
-									env,
-									userId: fromId,
-									source: orphan.row as unknown as EntitySourceRow,
-								}),
+							env,
+							userId: fromId,
+							source: orphan.row as unknown as EntitySourceRow,
+						}),
 					)
 					break
 				case 'storage-bucket':
@@ -151,10 +154,10 @@ export const runOrgTransferPostCommit = Effect.fn(
 								storageId: orphan.key,
 							})
 							yield* deleteStorageBucketInventory({
-										db: env.APP_DB,
-										userId: fromId,
-										storageId: orphan.key,
-									})
+								db: env.APP_DB,
+								userId: fromId,
+								storageId: orphan.key,
+							})
 						}),
 					)
 					break
@@ -174,9 +177,9 @@ export const runOrgTransferPostCommit = Effect.fn(
 	for (const source of plan.moves.entity_sources) {
 		yield* step(`discard repo sessions of source ${String(source['id'])}`, () =>
 			deleteRepoSessionsBySourceForUser(env, {
-					userId: fromId,
-					sourceId: String(source['id']),
-				}),
+				userId: fromId,
+				sourceId: String(source['id']),
+			}),
 		)
 	}
 
@@ -188,17 +191,17 @@ export const runOrgTransferPostCommit = Effect.fn(
 			Effect.fnUntraced(function* () {
 				yield* deleteSavedPackageVector(env, packageId)
 				const loaded = yield* loadPackageManifestBySourceId({
-							env,
-							baseUrl: input.baseUrl,
-							userId: toId,
-							sourceId,
-						})
+					env,
+					baseUrl: input.baseUrl,
+					userId: toId,
+					sourceId,
+				})
 				yield* scheduleSavedPackageSearchIndexUpsert({
-							env,
-							packageId,
-							userId: toId,
-							embedText: buildSavedPackageEmbedText(loaded.manifest),
-						})
+					env,
+					packageId,
+					userId: toId,
+					embedText: buildSavedPackageEmbedText(loaded.manifest),
+				})
 			}),
 		)
 		invalidateInvokeContractFreshness({
@@ -219,15 +222,15 @@ export const runOrgTransferPostCommit = Effect.fn(
 				const view = toJobView(job.record)
 				yield* deleteJobVector(env, job.id)
 				yield* upsertJobVector(env, {
-							jobId: job.id,
-							userId: toId,
-							embedText: buildJobEmbedText({
-								name: view.name,
-								scheduleSummary: view.scheduleSummary,
-								sourceId: view.sourceId,
-								publishedCommit: view.publishedCommit,
-							}),
-						})
+					jobId: job.id,
+					userId: toId,
+					embedText: buildJobEmbedText({
+						name: view.name,
+						scheduleSummary: view.scheduleSummary,
+						sourceId: view.sourceId,
+						publishedCommit: view.publishedCommit,
+					}),
+				})
 			}),
 		)
 	}
@@ -238,10 +241,10 @@ export const runOrgTransferPostCommit = Effect.fn(
 	for (const ownerId of [fromId, toId] satisfies Array<OwnerId>) {
 		yield* step(`refresh subscription topics for ${ownerId}`, () =>
 			refreshPackageSubscriptionTopicMap({
-						env,
-						baseUrl: input.baseUrl,
-						userId: ownerId,
-					}),
+				env,
+				baseUrl: input.baseUrl,
+				userId: ownerId,
+			}),
 		)
 		yield* step(`sync job alarm for ${ownerId}`, () =>
 			syncJobManagerAlarm({ env, userId: ownerId }),

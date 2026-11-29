@@ -18,8 +18,8 @@ import {
 
 async function seedSource() {
 	silenceIncidentalRuntimeWarnings()
-	await ensureUsageRollupsTestSchema(env.APP_DB)
-	await ensureUserStorageBucketsTestSchema(env.APP_DB)
+	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
+	await runEdge(ensureUserStorageBucketsTestSchema(env.APP_DB))
 	resetIsolateState()
 	const fromUserId = ownerIdFromStored(`org-from-${crypto.randomUUID()}`)
 	const toUserId = ownerIdFromStored(`org-to-${crypto.randomUUID()}`)

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
@@ -17,13 +18,13 @@ test('processDueJobs advances next_run_at from the claimed occurrence, not wall 
 			jobs: [hourly],
 			now: lateNow,
 			scheduledFor,
-			async executeJob() {
-				return {
+			executeJob() {
+				return Effect.succeed({
 					execution: { ok: true, logs: [], result: { ok: true } },
 					startedAt: lateNow.toISOString(),
 					finishedAt: lateNow.toISOString(),
 					durationMs: 0,
-				}
+				})
 			},
 		}),
 	)
@@ -68,20 +69,22 @@ test('processDueJobs handles cron batching and reschedule outcomes', async () =>
 		processDueJobs({
 			jobs: [first, second],
 			now,
-			async executeJob(job) {
-				if (job.id === 'job-1') {
-					throw new Error('boom')
-				}
-				return {
-					execution: {
-						ok: true,
-						logs: ['ok'],
-						result: { ok: true },
-					},
-					startedAt: now.toISOString(),
-					finishedAt: now.toISOString(),
-					durationMs: 0,
-				}
+			executeJob(job) {
+				return Effect.gen(function* () {
+					if (job.id === 'job-1') {
+						return yield* Effect.fail(new Error('boom'))
+					}
+					return {
+						execution: {
+							ok: true,
+							logs: ['ok'],
+							result: { ok: true },
+						},
+						startedAt: now.toISOString(),
+						finishedAt: now.toISOString(),
+						durationMs: 0,
+					}
+				})
 			},
 		}),
 	)
@@ -145,8 +148,8 @@ test('processDueJobs handles cron batching and reschedule outcomes', async () =>
 		processDueJobs({
 			jobs: [cronJob],
 			now,
-			async executeJob() {
-				return {
+			executeJob() {
+				return Effect.succeed({
 					execution: {
 						ok: true,
 						logs: ['ok'],
@@ -155,7 +158,7 @@ test('processDueJobs handles cron batching and reschedule outcomes', async () =>
 					startedAt: '2026-04-12T07:00:00.000Z',
 					finishedAt: '2026-04-12T07:00:00.000Z',
 					durationMs: 0,
-				}
+				})
 			},
 		}),
 	)

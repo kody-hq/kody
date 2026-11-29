@@ -17,22 +17,26 @@ import type * as RunRecords from '#worker/run-records/service.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 vi.mock('#worker/jobs/manager-client.ts', () => ({
-	purgeJobManagerForUser: vi.fn(async () => ({
-		ok: true as const,
-		userId: ownerIdFromStored('mock'),
-		purged: true,
-	})),
-	syncJobManagerAlarm: vi.fn(async () => ({
-		ok: true as const,
-		userId: ownerIdFromStored('mock'),
-		nextRunAt: null,
-	})),
+	purgeJobManagerForUser: vi.fn(() =>
+		Effect.succeed({
+			ok: true as const,
+			userId: ownerIdFromStored('mock'),
+			purged: true,
+		}),
+	),
+	syncJobManagerAlarm: vi.fn(() =>
+		Effect.succeed({
+			ok: true as const,
+			userId: ownerIdFromStored('mock'),
+			nextRunAt: null,
+		}),
+	),
 }))
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({
-		purgeUserJobsData: vi.fn(async () => undefined),
-		softDeleteJobsForUser: vi.fn(async () => undefined),
-		listJobStorageIdsForUser: vi.fn(async () => [] as Array<string>),
+		purgeUserJobsData: vi.fn(() => Effect.void),
+		softDeleteJobsForUser: vi.fn(() => Effect.succeed(0)),
+		listJobStorageIdsForUser: vi.fn(() => Effect.succeed([] as Array<string>)),
 	}),
 	jobsService: () => ({
 		listJobIdsForUser: async () => [] as Array<string>,
@@ -44,7 +48,9 @@ vi.mock('#worker/jobs/jobs-data.ts', () => ({
 		}),
 	}),
 }))
-vi.mock('#worker/jobs/inspect.ts', () => ({ listJobs: async () => [] }))
+vi.mock('#worker/jobs/inspect.ts', () => ({
+	listJobs: () => Effect.succeed([]),
+}))
 vi.mock('#worker/run-records/service.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof RunRecords>()),
 	runLogRpc: () => ({
@@ -491,12 +497,14 @@ test('deleteUserAccount refuses a person whose sole-member team org was not sett
 	const orgId = h.teamOrg(person.stableUserId)
 
 	await expect(
-		deleteUserAccount({
-			env: h.env,
-			dbUserId: person.id,
-			mcpUserId: ownerIdFromStored(person.stableUserId),
-			personUserId: person.stableUserId,
-		}),
+		runEdge(
+			deleteUserAccount({
+				env: h.env,
+				dbUserId: person.id,
+				mcpUserId: ownerIdFromStored(person.stableUserId),
+				personUserId: person.stableUserId,
+			}),
+		),
 	).rejects.toBeInstanceOf(PersonHardDeleteWouldOrphanTeamOrgError)
 	expect(h.personExists(person.stableUserId)).toBe(true)
 	expect(h.orgState(orgId).liveMembers).toBe(1)
