@@ -35,8 +35,10 @@ in [Seed test account](./seeding.md).
   because the file is new relative to the push-before commit. Do not rename the
   landed file; its ledger entry is history now. The next push to `main` compares
   against a base that already holds the file and passes, so fix forward with the
-  next merge. Run `node tools/check-migration-prefix-against-main.ts`
-  immediately before merging a migration PR and stop on a non-zero exit.
+  next merge. Immediately before merging a migration PR, run
+  `git fetch origin main` and then
+  `node tools/check-migration-prefix-against-main.ts`, and stop on a non-zero
+  exit.
 - Do not edit migration files that have already landed in `main` and been
   deployed. New migration files that only exist on your branch can be revised
   freely until they land in `main`; once deployed, any schema correction should
