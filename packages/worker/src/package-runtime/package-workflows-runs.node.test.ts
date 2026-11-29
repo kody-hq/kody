@@ -1180,16 +1180,17 @@ test('listWorkflowRunPageForUser pages past one page with next_cursor', async ()
 		let cursor: string | null = null
 		let pages = 0
 		do {
-			const page: Awaited<ReturnType<typeof listWorkflowRunPageForUser>> =
-				await runEdge(
-					listWorkflowRunPageForUser({
-						env,
-						userId: ownerIdFromStored('user-1'),
-						limit: 2,
-						cursor,
-						filter,
-					}),
-				)
+			const page: Effect.Success<
+				ReturnType<typeof listWorkflowRunPageForUser>
+			> = await runEdge(
+				listWorkflowRunPageForUser({
+					env,
+					userId: ownerIdFromStored('user-1'),
+					limit: 2,
+					cursor,
+					filter,
+				}),
+			)
 			seen.push(...page.workflows.map((row) => row.id))
 			cursor = page.nextCursor
 			pages += 1

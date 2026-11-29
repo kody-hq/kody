@@ -24,18 +24,16 @@ const slot = (packageName: string) => ({
 test('resolveSecretProviderSlots reads each provider package id and fails closed', async () => {
 	vi.spyOn(packageRepo, 'getSavedPackageByName').mockImplementation(
 		(_db, input) =>
-			Effect.tryPromise({
-				try: async () =>
-					input.name === '@acme/missing'
-						? null
-						: ({
-								id: `id-${input.name}`,
-								userId: input.userId,
-								sourceId: `source-${input.name}`,
-								name: input.name,
-							} as unknown as SavedPackageRecord),
-				catch: (error) => error,
-			}),
+			Effect.succeed(
+				input.name === '@acme/missing'
+					? null
+					: ({
+							id: `id-${input.name}`,
+							userId: input.userId,
+							sourceId: `source-${input.name}`,
+							name: input.name,
+						} as unknown as SavedPackageRecord),
+			),
 	)
 	vi.spyOn(publishedSource, 'loadPublishedEntityManifest').mockImplementation(
 		(input) =>
@@ -51,7 +49,7 @@ test('resolveSecretProviderSlots reads each provider package id and fails closed
 									? { secretProvider: { id: '1Password' } }
 									: {},
 						},
-					} as unknown as Awaited<
+					} as unknown as Effect.Success<
 						ReturnType<typeof publishedSource.loadPublishedEntityManifest>
 					>
 				},

@@ -68,13 +68,15 @@ function appSourceFiles(app: string, extra: Record<string, string> = {}) {
 
 async function appBundleError(sourceFiles: Record<string, string>) {
 	silenceIncidentalRuntimeWarnings()
-	return await buildKodyAppBundle({
-		env,
-		baseUrl: 'https://kody.dev',
-		userId: 'user-wasm-imports',
-		sourceFiles,
-		entryPoint: 'src/app.ts',
-	}).then(
+	return await runEdge(
+		buildKodyAppBundle({
+			env,
+			baseUrl: 'https://kody.dev',
+			userId: 'user-wasm-imports',
+			sourceFiles,
+			entryPoint: 'src/app.ts',
+		}),
+	).then(
 		() => null,
 		(error: unknown) =>
 			error instanceof Error ? error.message : String(error),
@@ -165,13 +167,15 @@ test(
 	{ timeout: 60_000 },
 	async () => {
 		silenceIncidentalRuntimeWarnings()
-		const message = await buildKodyAppClientBundle({
-			sourceFiles: appSourceFiles('export {}\n', {
-				'src/client.ts': "import add from './add.wasm'\nconsole.log(add)\n",
-				'src/add.wasm': addWasm,
+		const message = await runEdge(
+			buildKodyAppClientBundle({
+				sourceFiles: appSourceFiles('export {}\n', {
+					'src/client.ts': "import add from './add.wasm'\nconsole.log(add)\n",
+					'src/add.wasm': addWasm,
+				}),
+				entryPoint: 'src/client.ts',
 			}),
-			entryPoint: 'src/client.ts',
-		}).then(
+		).then(
 			() => null,
 			(error: unknown) =>
 				error instanceof Error ? error.message : String(error),
@@ -226,18 +230,20 @@ test(
 	{ timeout: 60_000 },
 	async () => {
 		silenceIncidentalRuntimeWarnings()
-		const message = await buildKodyModuleBundle({
-			env,
-			baseUrl: 'https://kody.dev',
-			userId: 'user-wasm-imports',
-			sourceFiles: {
-				'src/run.ts':
-					"import add from './add.wasm'\nexport default () => String(add)\n",
-				'src/add.wasm': addWasm,
-			},
-			entryPoint: 'src/run.ts',
-			bundleContext: 'ad-hoc-execute',
-		}).then(
+		const message = await runEdge(
+			buildKodyModuleBundle({
+				env,
+				baseUrl: 'https://kody.dev',
+				userId: 'user-wasm-imports',
+				sourceFiles: {
+					'src/run.ts':
+						"import add from './add.wasm'\nexport default () => String(add)\n",
+					'src/add.wasm': addWasm,
+				},
+				entryPoint: 'src/run.ts',
+				bundleContext: 'ad-hoc-execute',
+			}),
+		).then(
 			() => null,
 			(error: unknown) =>
 				error instanceof Error ? error.message : String(error),

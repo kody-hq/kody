@@ -58,12 +58,10 @@ const packageAppRuntimeMock = vi.hoisted(() => ({
 	hydrateKodyRuntimeModules: vi.fn<
 		typeof ModuleGraph.hydrateKodyRuntimeModules
 	>(({ modules }) =>
-		Effect.tryPromise({
-			try: async () => ({
-				modules,
-				dynamicDependencyPackageIds: [],
-			}),
-			catch: (error) => error,
+		Effect.succeed({
+			modules,
+			dynamicDependencyPackageIds: [],
+			dynamicDependencyPackageNames: {},
 		}),
 	),
 	loadPublishedBundleArtifactByIdentity: vi.fn(),
@@ -146,24 +144,21 @@ vi.mock('./package-app-authority.ts', async (importOriginal) => {
 	return {
 		...actual,
 		loadPackageAppRunsAs: () =>
-			Effect.tryPromise({
-				try: async () => ({
-					status: 'ready',
-					personId: personIdFromStored('user-1'),
-					source: 'publisher',
-					role: 'owner',
-					email: 'user@example.com',
-					username: 'user',
-					displayName: 'User',
-					request: {
-						org: { id: ownerIdFromStored('user-1'), slug: 'user' },
-						actor: { userId: personIdFromStored('user-1'), username: 'user' },
-						membership: { role: 'owner' },
-						credential: { profileId: null },
-					},
-				}),
-				catch: (error) => error,
-			}),
+			Effect.sync(() => ({
+				status: 'ready',
+				personId: personIdFromStored('user-1'),
+				source: 'publisher',
+				role: 'owner',
+				email: 'user@example.com',
+				username: 'user',
+				displayName: 'User',
+				request: {
+					org: { id: ownerIdFromStored('user-1'), slug: 'user' },
+					actor: { userId: personIdFromStored('user-1'), username: 'user' },
+					membership: { role: 'owner' },
+					credential: { profileId: null },
+				},
+			})),
 	}
 })
 
@@ -197,17 +192,13 @@ vi.mock('./published-bundle-artifacts.ts', async () => {
 	return {
 		...actual,
 		loadPublishedBundleArtifactByIdentity: (...args: Array<unknown>) =>
-			Effect.tryPromise({
-				try: async () =>
-					packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity(...args),
-				catch: (error) => error,
-			}),
+			Effect.sync(() =>
+				packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity(...args),
+			),
 		persistPublishedBundleArtifact: (...args: Array<unknown>) =>
-			Effect.tryPromise({
-				try: async () =>
-					packageAppRuntimeMock.persistPublishedBundleArtifact(...args),
-				catch: (error) => error,
-			}),
+			Effect.sync(() =>
+				packageAppRuntimeMock.persistPublishedBundleArtifact(...args),
+			),
 	}
 })
 
@@ -1772,12 +1763,10 @@ test('buildPackageAppWorker passes packageStorage grant ids from root, static, a
 	)
 	packageAppRuntimeMock.hydrateKodyRuntimeModules.mockImplementation(
 		({ modules }) =>
-			Effect.tryPromise({
-				try: async () => ({
-					modules,
-					dynamicDependencyPackageIds: ['dynamic-dep-package'],
-				}),
-				catch: (error) => error,
+			Effect.succeed({
+				modules,
+				dynamicDependencyPackageIds: ['dynamic-dep-package'],
+				dynamicDependencyPackageNames: {},
 			}),
 	)
 
@@ -1813,7 +1802,7 @@ test('package app events.dispatch emits as the app, or as the bound package for 
 	vi.spyOn(
 		bridge as unknown as {
 			runWithAuthority: (input: {
-				run: (callerContext: unknown) => Promise<unknown>
+				run: (callerContext: unknown) => Effect.Effect<unknown, unknown>
 			}) => Effect.Effect<unknown, unknown>
 		},
 		'runWithAuthority',

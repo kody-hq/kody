@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,
@@ -242,7 +243,7 @@ function buildEntry(
 
 function runBundle(
 	userId: string,
-	bundle: Awaited<ReturnType<typeof buildKodyModuleBundle>>,
+	bundle: Effect.Success<ReturnType<typeof buildKodyModuleBundle>>,
 	packageContext?: { packageId: string; kodyId: string; sourceId: string },
 ) {
 	return runBundledModuleWithRegistry(

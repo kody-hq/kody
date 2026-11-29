@@ -168,25 +168,27 @@ async function setup() {
 			}),
 		)
 	const fill = () =>
-		expandSecretPlaceholders({
-			request: new Request('https://api.resend.com/emails', {
-				headers: { Authorization: 'Bearer {{secret:RESEND}}' },
-			}),
-			props: {
-				baseUrl: 'https://example.com',
-				userId: orgId,
-				email: null,
-				request,
-				storageContext: {
-					sessionId: null,
-					appId: packageId,
-					packageId,
-					storageId: packageId,
+		runEdge(
+			expandSecretPlaceholders({
+				request: new Request('https://api.resend.com/emails', {
+					headers: { Authorization: 'Bearer {{secret:RESEND}}' },
+				}),
+				props: {
+					baseUrl: 'https://example.com',
+					userId: orgId,
+					email: null,
+					request,
+					storageContext: {
+						sessionId: null,
+						appId: packageId,
+						packageId,
+						storageId: packageId,
+					},
+					grantedSecretAuthorityPackageIds: [packageId],
 				},
-				grantedSecretAuthorityPackageIds: [packageId],
-			},
-			env,
-		}).then((expanded) => expanded.request.headers.get('Authorization'))
+				env,
+			}),
+		).then((expanded) => expanded.request.headers.get('Authorization'))
 	const enqueueOwnerRequest = () =>
 		enqueueWentPublicApproval({
 			env,

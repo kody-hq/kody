@@ -24,7 +24,7 @@ test('readDeclaredPackageSecretFillPlacement returns declared body placement', a
 		Effect.succeed({
 			id: 'pkg-1',
 			sourceId: 'src-1',
-		} as Awaited<ReturnType<typeof getSavedPackageById>>),
+		} as Effect.Success<ReturnType<typeof getSavedPackageById>>),
 	)
 	loadPackageManifestBySourceIdMock.mockReturnValueOnce(
 		Effect.succeed({
@@ -39,7 +39,9 @@ test('readDeclaredPackageSecretFillPlacement returns declared body placement', a
 					},
 				},
 			},
-		} as unknown as Awaited<ReturnType<typeof loadPackageManifestBySourceId>>),
+		} as unknown as Effect.Success<
+			ReturnType<typeof loadPackageManifestBySourceId>
+		>),
 	)
 
 	await expect(
@@ -60,7 +62,7 @@ test('readDeclaredPackageSecretFillPlacement returns undeclared when no placemen
 		Effect.succeed({
 			id: 'pkg-1',
 			sourceId: 'src-1',
-		} as Awaited<ReturnType<typeof getSavedPackageById>>),
+		} as Effect.Success<ReturnType<typeof getSavedPackageById>>),
 	)
 	loadPackageManifestBySourceIdMock.mockReturnValueOnce(
 		Effect.succeed({
@@ -74,7 +76,9 @@ test('readDeclaredPackageSecretFillPlacement returns undeclared when no placemen
 					},
 				},
 			},
-		} as unknown as Awaited<ReturnType<typeof loadPackageManifestBySourceId>>),
+		} as unknown as Effect.Success<
+			ReturnType<typeof loadPackageManifestBySourceId>
+		>),
 	)
 
 	await expect(
@@ -110,7 +114,7 @@ test('readDeclaredPackageSecretFillPlacement returns unread when source is missi
 		Effect.succeed({
 			id: 'pkg-1',
 			sourceId: null,
-		} as unknown as Awaited<ReturnType<typeof getSavedPackageById>>),
+		} as unknown as Effect.Success<ReturnType<typeof getSavedPackageById>>),
 	)
 	await expect(
 		runEdge(

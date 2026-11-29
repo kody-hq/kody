@@ -111,11 +111,7 @@ async function prepare(
 		anyInstance.recordSessionUsage = (_binding, session) => {
 			usage.push(session.id)
 		}
-		anyInstance.checkVisitSession = () =>
-			Effect.tryPromise({
-				try: async () => 'live',
-				catch: (error) => error,
-			})
+		anyInstance.checkVisitSession = () => Effect.succeed('live' as const)
 	})
 	return { calls, usage }
 }

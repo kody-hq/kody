@@ -248,11 +248,13 @@ export default async function main() { return await ping() }`,
 	)
 	await runEdge(
 		runWithRequestPermissions({ env, request: carolInAlice.request! }, () =>
-			runModuleWithRegistry(
-				env,
-				carolInAlice,
-				`import ping from "kody:${packageName}/ping"
+			runEdge(
+				runModuleWithRegistry(
+					env,
+					carolInAlice,
+					`import ping from "kody:${packageName}/ping"
 export default async function main() { return await ping() }`,
+				),
 			),
 		),
 	)

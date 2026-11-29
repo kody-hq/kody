@@ -42,6 +42,7 @@ vi.mock('#worker/package-registry/source.ts', () =>
 )
 
 async function setup() {
+	// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture savedPackage is an unrun Effect (fixture awaits getSavedPackageById)
 	const t = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})

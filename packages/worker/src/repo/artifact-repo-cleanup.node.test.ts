@@ -29,10 +29,10 @@ const mockModule = vi.hoisted(() => ({
 		typeof PushSubscriptionStore.deleteArtifactsPushSubscriptionBySourceId
 	>(() => Effect.succeed(true)),
 	listRepoSessionsBySource: vi.fn<typeof RepoSessions.listRepoSessionsBySource>(
-		() => Effect.tryPromise({ try: async () => [], catch: (error) => error }),
+		() => Effect.succeed([]),
 	),
 	listRepoSessionsByUser: vi.fn<typeof RepoSessions.listRepoSessionsByUser>(
-		() => Effect.tryPromise({ try: async () => [], catch: (error) => error }),
+		() => Effect.succeed([]),
 	),
 	hasArtifactsAccess: vi.fn(),
 }))

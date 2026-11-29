@@ -15,12 +15,9 @@ const scheduled = vi.hoisted(() => ({
 vi.mock('./package-app-authority.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageAppAuthority>()),
 	loadPackageAppRunsAs: () =>
-		Effect.tryPromise({
-			try: async () => ({
-				status: 'ready',
-				request: { credential: { profileId: scheduled.profileId } },
-			}),
-			catch: (error) => error,
+		Effect.succeed({
+			status: 'ready',
+			request: { credential: { profileId: scheduled.profileId } },
 		}),
 }))
 
@@ -40,8 +37,8 @@ type RunWithAuthority = (input: {
 	callName: string
 	storageId: string | null
 	visitTicket: string | null | undefined
-	run: (callerContext: unknown) => Promise<unknown>
-}) => Promise<unknown>
+	run: (callerContext: unknown) => Effect.Effect<unknown, unknown>
+}) => Effect.Effect<unknown, unknown>
 
 function createBridge(profileId: string | null = null) {
 	scheduled.rejections.length = 0

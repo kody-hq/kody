@@ -27,24 +27,15 @@ const mockModule = vi.hoisted(() => ({
 	runRepoChecks: vi.fn(),
 	writePublishedSourceSnapshot: vi.fn<
 		typeof PublishedRuntimeArtifacts.writePublishedSourceSnapshot
-	>(() =>
-		Effect.tryPromise({
-			try: async () => 'snapshot-key',
-			catch: (error) => error,
-		}),
-	),
+	>(() => Effect.succeed('snapshot-key')),
 	deletePublishedSourceSnapshot: vi.fn<
 		typeof PublishedRuntimeArtifacts.deletePublishedSourceSnapshot
-	>(() =>
-		Effect.tryPromise({ try: async () => undefined, catch: (error) => error }),
-	),
+	>(() => Effect.succeed(undefined)),
 	loadPublishedSourceSnapshot: vi.fn(),
 	refreshSavedPackageProjection: vi.fn(),
 	refreshCommunityIconForPackagePublish: vi.fn<
 		typeof CommunityIcon.refreshCommunityIconForPackagePublish
-	>(() =>
-		Effect.tryPromise({ try: async () => undefined, catch: (error) => error }),
-	),
+	>(() => Effect.succeed(undefined)),
 	refreshIdentityIconForSource: vi.fn<
 		(
 			...args: Parameters<typeof IdentityIcon.refreshIdentityIconForSource>
@@ -55,14 +46,10 @@ const mockModule = vi.hoisted(() => ({
 	>(() => false),
 	publishedPublishChecksAreCurrent: vi.fn<
 		typeof PublishedRuntimeArtifacts.publishedPublishChecksAreCurrent
-	>(() =>
-		Effect.tryPromise({ try: async () => true, catch: (error) => error }),
-	),
+	>(() => Effect.succeed(true)),
 	writePublishedPublishChecksVersion: vi.fn<
 		typeof PublishedRuntimeArtifacts.writePublishedPublishChecksVersion
-	>(() =>
-		Effect.tryPromise({ try: async () => undefined, catch: (error) => error }),
-	),
+	>(() => Effect.succeed(undefined)),
 	storePublishedCredentialNeeds: vi.fn(
 		async (_input?: unknown) => null as unknown,
 	),
@@ -70,13 +57,11 @@ const mockModule = vi.hoisted(() => ({
 		async (_input?: unknown) => null as unknown,
 	),
 	loadLockedSavedPackage: vi.fn<typeof PublishLock.loadLockedSavedPackage>(() =>
-		Effect.tryPromise({ try: async () => null, catch: (error) => error }),
+		Effect.succeed(null),
 	),
 	requireCredentialNeedsApproval: vi.fn<
 		typeof NeedsApproval.requireCredentialNeedsApproval
-	>(() =>
-		Effect.tryPromise({ try: async () => null, catch: (error) => error }),
-	),
+	>(() => Effect.succeed(null)),
 	syncActiveCommunityListingToPublishedCommit: vi.fn(
 		async (_input?: unknown) => 'skipped' as const,
 	),
@@ -109,37 +94,24 @@ vi.mock(
 
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: () => Promise.resolve(mockModule.getEntitySourceById(...args)),
-			catch: (error) => error,
-		}),
+		Effect.sync(() => Promise.resolve(mockModule.getEntitySourceById(...args))),
 	updateEntitySource: (
 		...args: Parameters<typeof EntitySources.updateEntitySource>
 	) =>
-		Effect.tryPromise({
-			try: () => Promise.resolve(mockModule.updateEntitySource(...args)),
-			catch: (error) => error,
-		}),
+		Effect.sync(() => Promise.resolve(mockModule.updateEntitySource(...args))),
 	revertEntitySourcePublishedCommitTo: (
 		...args: Parameters<
 			typeof EntitySources.revertEntitySourcePublishedCommitTo
 		>
 	) =>
-		Effect.tryPromise({
-			try: () =>
-				Promise.resolve(
-					mockModule.revertEntitySourcePublishedCommitTo(...args),
-				),
-			catch: (error) => error,
-		}),
+		Effect.sync(() =>
+			Promise.resolve(mockModule.revertEntitySourcePublishedCommitTo(...args)),
+		),
 }))
 
 vi.mock('./checks.ts', () => ({
 	runRepoChecks: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: () => Promise.resolve(mockModule.runRepoChecks(...args)),
-			catch: (error) => error,
-		}),
+		Effect.sync(() => Promise.resolve(mockModule.runRepoChecks(...args))),
 }))
 
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
@@ -219,11 +191,9 @@ vi.mock('#worker/repo/identity-icon.ts', () => ({
 	refreshIdentityIconForSource: (
 		...args: Parameters<typeof IdentityIcon.refreshIdentityIconForSource>
 	) =>
-		Effect.tryPromise({
-			try: () =>
-				Promise.resolve(mockModule.refreshIdentityIconForSource(...args)),
-			catch: (error) => error,
-		}),
+		Effect.sync(() =>
+			Promise.resolve(mockModule.refreshIdentityIconForSource(...args)),
+		),
 }))
 
 vi.mock('#worker/community/sync-active-community-listing.ts', () => ({
@@ -650,11 +620,8 @@ test('finalize seals the checker version only after projection succeeds', async 
 		callOrder.push('refreshSavedPackageProjection')
 	})
 	mockModule.writePublishedPublishChecksVersion.mockImplementation(() =>
-		Effect.tryPromise({
-			try: async () => {
-				callOrder.push('writePublishedPublishChecksVersion')
-			},
-			catch: (error) => error,
+		Effect.sync(() => {
+			callOrder.push('writePublishedPublishChecksVersion')
 		}),
 	)
 
@@ -927,12 +894,9 @@ test('finalize writes the published snapshot before flipping published_commit', 
 	const callOrder: Array<string> = []
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
 	mockModule.writePublishedSourceSnapshot.mockImplementation(() =>
-		Effect.tryPromise({
-			try: async () => {
-				callOrder.push('writePublishedSourceSnapshot')
-				return 'snapshot-key'
-			},
-			catch: (error) => error,
+		Effect.sync(() => {
+			callOrder.push('writePublishedSourceSnapshot')
+			return 'snapshot-key'
 		}),
 	)
 	mockModule.updateEntitySource.mockImplementation(async () => {

@@ -193,7 +193,7 @@ const importsHelper = {
 }
 
 function loaderFor(packages: Record<string, ClosurePackage>) {
-	return async (name: string) => packages[name] ?? null
+	return (name: string) => Effect.succeed(packages[name] ?? null)
 }
 
 test('the effective set adds what imported packages declare', async () => {
@@ -299,7 +299,7 @@ test('a closure walk past its budget is reported instead of holding publish', as
 		buildCapabilityDeclarationCheck({
 			manifest: appManifest(['secretList']),
 			sourceFiles: importsHelper,
-			loadPackage: () => new Promise(() => {}),
+			loadPackage: () => Effect.never,
 			closureBudgetMs: 10,
 		}),
 	)

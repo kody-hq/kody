@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { consoleError } from '#worker/test-support/console-spies.ts'
@@ -160,7 +161,7 @@ function appManifest(capabilities: Array<string>) {
 	} as unknown as AuthoredPackageJson
 }
 
-const noPackages = async () => null
+const noPackages = () => Effect.succeed(null)
 
 test('a clean scan names the declared capabilities the app calls', async () => {
 	expect(

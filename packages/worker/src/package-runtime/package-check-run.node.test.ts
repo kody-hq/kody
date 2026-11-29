@@ -156,11 +156,8 @@ async function run(upload: unknown | null) {
 				return await callback()
 			},
 			reportProgress: (value) =>
-				Effect.tryPromise({
-					try: async () => {
-						progress.push(value)
-					},
-					catch: (error) => error,
+				Effect.sync(() => {
+					progress.push(value)
 				}),
 		}),
 	)

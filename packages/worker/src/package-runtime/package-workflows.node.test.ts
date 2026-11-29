@@ -1231,10 +1231,11 @@ function resolveCommitThen(
 	commit: string,
 	response: PackageInvocationStoredResponse,
 ) {
-	return async (input: InvokeInput) => {
-		input.sourceRevision?.onResolved?.(commit)
-		return response
-	}
+	return (input: InvokeInput) =>
+		Effect.sync(() => {
+			input.sourceRevision?.onResolved?.(commit)
+			return response
+		})
 }
 
 function lastFinish() {

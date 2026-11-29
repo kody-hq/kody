@@ -99,12 +99,9 @@ test('package realtime connect upgrades through the real durable object stub and
 				recordSessionUsage: () => void
 			}
 			anyInstance.resolveRealtimeHookResult = ({ payload }) =>
-				Effect.tryPromise({
-					try: async () => {
-						hookPayloads.push(payload)
-						return []
-					},
-					catch: (error) => error,
+				Effect.sync(() => {
+					hookPayloads.push(payload)
+					return []
 				})
 			anyInstance.recordSessionUsage = () => undefined
 		},
@@ -200,11 +197,8 @@ test('package realtime session broadcast and disconnect paths tolerate partial d
 		]
 		const realSendToSession = anyInstance.sendToSession.bind(anyInstance)
 		anyInstance.sendToSession = (sessionId) =>
-			Effect.tryPromise({
-				try: async () => ({
-					delivered: sessionId === 'session-1',
-				}),
-				catch: (error) => error,
+			Effect.succeed({
+				delivered: sessionId === 'session-1',
 			})
 
 		await expectPartialBroadcast()
@@ -239,11 +233,7 @@ test('package realtime session broadcast and disconnect paths tolerate partial d
 			runEdge(anyInstance.applyHookActions('session-1', [{ type: 'close' }])),
 		).resolves.toBeUndefined()
 
-		anyInstance.initializeBinding = () =>
-			Effect.tryPromise({
-				try: async () => undefined,
-				catch: (error) => error,
-			})
+		anyInstance.initializeBinding = () => Effect.succeed(undefined)
 
 		const response = await postSession(anyInstance, 'disconnect', {
 			binding: bindingState(binding),

@@ -105,11 +105,7 @@ function inInstance(
 
 async function prepare(binding: ReturnType<typeof createBinding>) {
 	await inInstance(binding, async (instance) => {
-		instance.resolveRealtimeHookResult = () =>
-			Effect.tryPromise({
-				try: async () => [],
-				catch: (error) => error,
-			})
+		instance.resolveRealtimeHookResult = () => Effect.succeed([])
 		instance.recordSessionUsage = () => undefined
 	})
 }
