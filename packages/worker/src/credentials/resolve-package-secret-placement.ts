@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 /**
  * Decide fill placement for a package-scope secret insert or repair-on-update.
  */
@@ -36,14 +37,16 @@ export type ResolvedPackageSecretPlacement = {
 	unreadReason?: string
 }
 
-export async function resolvePackageSecretPlacement(input: {
+export const resolvePackageSecretPlacement = Effect.fn(
+	'resolve-package-secret-placement.resolvePackageSecretPlacement',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	baseUrl: string
 	packageId: string
 	secretName: string
-}): Promise<ResolvedPackageSecretPlacement> {
-	const declared = await readDeclaredPackageSecretFillPlacement(input)
+}): Effect.fn.Return<ResolvedPackageSecretPlacement, unknown> {
+	const declared = yield* readDeclaredPackageSecretFillPlacement(input)
 	switch (declared.status) {
 		case 'applied':
 			return {
@@ -66,9 +69,9 @@ export async function resolvePackageSecretPlacement(input: {
 			}
 		default: {
 			const exhaustive: never = declared
-			throw new Error(
-				`Unhandled declared placement status: ${String(exhaustive)}`,
+			return yield* Effect.fail(
+				new Error(`Unhandled declared placement status: ${String(exhaustive)}`),
 			)
 		}
 	}
-}
+})

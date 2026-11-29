@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -119,19 +120,23 @@ test('a personal credential granted to an org is a candidate only for its owner'
 	const candidates = (
 		actorPersonId: (typeof t.people)['ann']['personId'] | null,
 	) =>
-		listPersonalCredentialCandidates({
-			db: t.db,
-			actorPersonId,
-			orgId: t.acmeId,
-		})
+		runEdge(
+			listPersonalCredentialCandidates({
+				db: t.db,
+				actorPersonId,
+				orgId: t.acmeId,
+			}),
+		)
 
 	expect(await candidates(t.people.ann.personId)).toEqual([])
-	await grantPersonalCredentialToOrg({
-		db: t.db,
-		ownerPersonId: t.people.ann.personId,
-		credentialId: t.annTokenId,
-		orgId: t.acmeId,
-	})
+	await runEdge(
+		grantPersonalCredentialToOrg({
+			db: t.db,
+			ownerPersonId: t.people.ann.personId,
+			credentialId: t.annTokenId,
+			orgId: t.acmeId,
+		}),
+	)
 	expect(await candidates(t.people.ann.personId)).toEqual([
 		{
 			id: t.annTokenId,
@@ -147,22 +152,26 @@ test('a personal credential granted to an org is a candidate only for its owner'
 	expect(await candidates(t.people.cy.personId)).toEqual([])
 	expect(await candidates(null)).toEqual([])
 	expect(
-		await listPersonalCredentialCandidates({
-			db: t.db,
-			actorPersonId: t.people.ann.personId,
-			orgId: t.annOrgId,
-		}),
+		await runEdge(
+			listPersonalCredentialCandidates({
+				db: t.db,
+				actorPersonId: t.people.ann.personId,
+				orgId: t.annOrgId,
+			}),
+		),
 	).toEqual([])
 
 	const authorizeAs = (
 		actorPersonId: (typeof t.people)['ann']['personId'] | null,
 	) =>
-		authorizePersonalCredentialUse({
-			db: t.db,
-			actorPersonId,
-			orgId: t.acmeId,
-			credentialId: t.annTokenId,
-		})
+		runEdge(
+			authorizePersonalCredentialUse({
+				db: t.db,
+				actorPersonId,
+				orgId: t.acmeId,
+				credentialId: t.annTokenId,
+			}),
+		)
 	await expect(authorizeAs(t.people.ann.personId)).resolves.toMatchObject({
 		id: t.annTokenId,
 	})
@@ -171,12 +180,14 @@ test('a personal credential granted to an org is a candidate only for its owner'
 	}
 
 	expect(
-		await revokePersonalCredentialOrgGrant({
-			db: t.db,
-			ownerPersonId: t.people.ann.personId,
-			credentialId: t.annTokenId,
-			orgId: t.acmeId,
-		}),
+		await runEdge(
+			revokePersonalCredentialOrgGrant({
+				db: t.db,
+				ownerPersonId: t.people.ann.personId,
+				credentialId: t.annTokenId,
+				orgId: t.acmeId,
+			}),
+		),
 	).toBe(true)
 	await expect(authorizeAs(t.people.ann.personId)).rejects.toBeInstanceOf(
 		AuthorizationError,
@@ -190,12 +201,14 @@ test('a grant needs the owner’s own live credential and a live binding to the 
 		credentialId?: string
 		orgId?: ReturnType<typeof ownerIdFromStored>
 	}) =>
-		grantPersonalCredentialToOrg({
-			db: t.db,
-			ownerPersonId: input.owner,
-			credentialId: input.credentialId ?? t.annTokenId,
-			orgId: input.orgId ?? t.acmeId,
-		})
+		runEdge(
+			grantPersonalCredentialToOrg({
+				db: t.db,
+				ownerPersonId: input.owner,
+				credentialId: input.credentialId ?? t.annTokenId,
+				orgId: input.orgId ?? t.acmeId,
+			}),
+		)
 
 	// Bea cannot grant Ann's credential, and Cy is not in Acme.
 	await expect(grant({ owner: t.people.bea.personId })).rejects.toThrow(
@@ -232,18 +245,22 @@ test('a grant needs the owner’s own live credential and a live binding to the 
 		.bind(now, t.acmeId, t.people.ann.stableUserId)
 		.run()
 	expect(
-		await listPersonalCredentialCandidates({
-			db: t.db,
-			actorPersonId: t.people.ann.personId,
-			orgId: t.acmeId,
-		}),
+		await runEdge(
+			listPersonalCredentialCandidates({
+				db: t.db,
+				actorPersonId: t.people.ann.personId,
+				orgId: t.acmeId,
+			}),
+		),
 	).toEqual([])
 	expect(
-		await deletePersonalCredentialOrgGrantsForMember({
-			db: t.db,
-			orgId: t.acmeId,
-			personId: t.people.ann.stableUserId,
-		}),
+		await runEdge(
+			deletePersonalCredentialOrgGrantsForMember({
+				db: t.db,
+				orgId: t.acmeId,
+				personId: t.people.ann.stableUserId,
+			}),
+		),
 	).toBe(1)
 })
 
@@ -321,18 +338,22 @@ test('distinct personal org id still resolves personal credential grants', async
 			name: 'deeToken',
 		})
 	)[0]!
-	await grantPersonalCredentialToOrg({
-		db,
-		ownerPersonId: personId,
-		credentialId: tokenId,
-		orgId: acmeId,
-	})
-	expect(
-		await listPersonalCredentialCandidates({
+	await runEdge(
+		grantPersonalCredentialToOrg({
 			db,
-			actorPersonId: personId,
+			ownerPersonId: personId,
+			credentialId: tokenId,
 			orgId: acmeId,
 		}),
+	)
+	expect(
+		await runEdge(
+			listPersonalCredentialCandidates({
+				db,
+				actorPersonId: personId,
+				orgId: acmeId,
+			}),
+		),
 	).toEqual([
 		expect.objectContaining({
 			id: tokenId,
@@ -341,12 +362,14 @@ test('distinct personal org id still resolves personal credential grants', async
 		}),
 	])
 	await expect(
-		grantPersonalCredentialToOrg({
-			db,
-			ownerPersonId: personId,
-			credentialId: tokenId,
-			orgId: distinctOrgId,
-		}),
+		runEdge(
+			grantPersonalCredentialToOrg({
+				db,
+				ownerPersonId: personId,
+				credentialId: tokenId,
+				orgId: distinctOrgId,
+			}),
+		),
 	).rejects.toThrow('already works in your personal org')
 })
 
@@ -356,20 +379,24 @@ test('expired secrets, package secrets, and suspended personal orgs are not pers
 	const later = new Date('2026-10-12T00:00:00.000Z')
 	const candidateIds = async () =>
 		(
-			await listPersonalCredentialCandidates({
-				db: t.db,
-				actorPersonId: ann,
-				orgId: t.acmeId,
-				now: later,
-			})
+			await runEdge(
+				listPersonalCredentialCandidates({
+					db: t.db,
+					actorPersonId: ann,
+					orgId: t.acmeId,
+					now: later,
+				}),
+			)
 		).map((credential) => credential.id)
-	await grantPersonalCredentialToOrg({
-		db: t.db,
-		ownerPersonId: ann,
-		credentialId: t.annTokenId,
-		orgId: t.acmeId,
-		now: later,
-	})
+	await runEdge(
+		grantPersonalCredentialToOrg({
+			db: t.db,
+			ownerPersonId: ann,
+			credentialId: t.annTokenId,
+			orgId: t.acmeId,
+			now: later,
+		}),
+	)
 	expect(await candidateIds()).toEqual([t.annTokenId])
 
 	await t.db
@@ -390,13 +417,15 @@ test('expired secrets, package secrets, and suspended personal orgs are not pers
 		.run()
 	expect(await candidateIds()).toEqual([])
 	await expect(
-		authorizePersonalCredentialUse({
-			db: t.db,
-			actorPersonId: ann,
-			orgId: t.acmeId,
-			credentialId: t.annTokenId,
-			now: later,
-		}),
+		runEdge(
+			authorizePersonalCredentialUse({
+				db: t.db,
+				actorPersonId: ann,
+				orgId: t.acmeId,
+				credentialId: t.annTokenId,
+				now: later,
+			}),
+		),
 	).rejects.toBeInstanceOf(AuthorizationError)
 	await t.db
 		.prepare(
@@ -430,13 +459,15 @@ test('expired secrets, package secrets, and suspended personal orgs are not pers
 	expect(packageToken).not.toBeNull()
 	const packageTokenId = packageToken!.id
 	await expect(
-		grantPersonalCredentialToOrg({
-			db: t.db,
-			ownerPersonId: ann,
-			credentialId: packageTokenId,
-			orgId: t.acmeId,
-			now: later,
-		}),
+		runEdge(
+			grantPersonalCredentialToOrg({
+				db: t.db,
+				ownerPersonId: ann,
+				credentialId: packageTokenId,
+				orgId: t.acmeId,
+				now: later,
+			}),
+		),
 	).rejects.toThrow('No personal credential with that id')
 
 	await t.db

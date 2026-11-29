@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Apply a package's declared `kody.credentials` fill placement when inserting
  * a package-scope secret for that package (Connect / secretSet when no row
@@ -24,32 +26,41 @@ export type DeclaredPackageSecretFillPlacementRead =
  * Distinguishes undeclared (no slot / no placement) from unread (missing
  * package, load failure, invalid placement JSON).
  */
-export async function readDeclaredPackageSecretFillPlacement(input: {
+export const readDeclaredPackageSecretFillPlacement = Effect.fn(
+	'package-manifest-fill-placement.readDeclaredPackageSecretFillPlacement',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	baseUrl: string
 	packageId: string
 	secretName: string
-}): Promise<DeclaredPackageSecretFillPlacementRead> {
+}): Effect.fn.Return<DeclaredPackageSecretFillPlacementRead, unknown> {
 	const packageId = input.packageId.trim()
 	const secretName = input.secretName.trim()
 	if (!packageId || !secretName) {
 		return { status: 'unread', reason: 'missing_package_or_secret_name' }
 	}
-	try {
-		const saved = await getSavedPackageById(input.env.APP_DB, {
-			userId: input.userId,
-			packageId,
-		})
+	return yield* Effect.gen(function* (): Effect.fn.Return<
+		DeclaredPackageSecretFillPlacementRead,
+		unknown
+	> {
+		const saved = yield* legacy('getSavedPackageById', () =>
+			getSavedPackageById(input.env.APP_DB, {
+				userId: input.userId,
+				packageId,
+			}),
+		)
 		if (!saved?.sourceId) {
 			return { status: 'unread', reason: 'package_source_missing' }
 		}
-		const { manifest } = await loadPackageManifestBySourceId({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.userId,
-			sourceId: saved.sourceId,
-		})
+		const { manifest } = yield* legacy('loadPackageManifestBySourceId', () =>
+			loadPackageManifestBySourceId({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.userId,
+				sourceId: saved.sourceId,
+			}),
+		)
 		const slot = manifest.kody.credentials?.[secretName]
 		if (!slot || slot.placement === undefined) {
 			return { status: 'undeclared' }
@@ -59,7 +70,12 @@ export async function readDeclaredPackageSecretFillPlacement(input: {
 			return { status: 'unread', reason: 'placement_invalid' }
 		}
 		return { status: 'applied', placement: parsed.data }
-	} catch {
-		return { status: 'unread', reason: 'manifest_load_failed' }
-	}
-}
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.succeed<DeclaredPackageSecretFillPlacementRead>({
+				status: 'unread',
+				reason: 'manifest_load_failed',
+			}),
+		),
+	)
+})

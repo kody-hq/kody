@@ -1,3 +1,6 @@
+import type { CredentialMappingChange } from '#universal/credential-contracts.ts'
+import type { OrgRole } from '@kody-internal/shared/request-context.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getJobRowById, insertJobRow } from '@kody-internal/shared/jobs/repo.ts'
 import { expect, test, vi } from 'vitest'
@@ -14,6 +17,7 @@ import {
 	mineTarget as mine,
 	orgDefaultTarget as orgDefault,
 	setupPackageCredentialMappingFixture,
+	type MappingFixturePerson,
 } from '#worker/test-support/package-credential-mapping-fixture.ts'
 import {
 	resolveMappingChanges,
@@ -49,10 +53,25 @@ vi.mock('#worker/package-registry/source.ts', () =>
 	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
 )
 
-const setup = () =>
-	setupPackageCredentialMappingFixture({
+async function setup() {
+	const t = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
+	const scopeFor = (person: MappingFixturePerson, role: OrgRole) =>
+		runEdge(t.scopeFor(person, role))
+	const apply = async (
+		person: MappingFixturePerson,
+		role: OrgRole,
+		changes: Array<CredentialMappingChange>,
+	) => {
+		const scope = await scopeFor(person, role)
+		const resolved = await runEdge(resolveMappingChanges(scope, changes))
+		if (!resolved.some((change) => change.error))
+			await runEdge(writeMappingChanges(scope, resolved, { now }))
+		return resolved
+	}
+	return { ...t, scopeFor, apply }
+}
 
 test('flag-off mapping writes keep accepting legacy needs', async () => {
 	const t = await setup()
@@ -65,9 +84,11 @@ test('flag-off mapping writes keep accepting legacy needs', async () => {
 		{ target: orgDefault, needKey: 'mail', credentials: [{ id: prod }] },
 	])
 
-	await expect(writeMappingChanges(scope, changes)).resolves.toBeUndefined()
-	const view = await buildPackageCredentialsView(
-		await t.scopeFor('bea', 'owner'),
+	await expect(
+		runEdge(writeMappingChanges(scope, changes)),
+	).resolves.toBeUndefined()
+	const view = await runEdge(
+		buildPackageCredentialsView(await t.scopeFor('bea', 'owner')),
 	)
 	expect(
 		view.needs.find((need) => need.key === 'mail')?.defaults.org,
@@ -80,8 +101,8 @@ test('the view shows needs, options, triggers, and what is incomplete', async ()
 	const t = await setup()
 	await t.storeKey('resend-prod', 'resend')
 	await t.storeKey('resend-test', 'resend')
-	const view = await buildPackageCredentialsView(
-		await t.scopeFor('bea', 'owner'),
+	const view = await runEdge(
+		buildPackageCredentialsView(await t.scopeFor('bea', 'owner')),
 	)
 	expect(view.package).toEqual({
 		id: t.savedPackage.id,
@@ -139,8 +160,8 @@ test('the view shows needs, options, triggers, and what is incomplete', async ()
 test('an unbound need lists provider-less keys of its kind as possible matches', async () => {
 	const t = await setup()
 	await t.storeKey('team-token', null)
-	const view = await buildPackageCredentialsView(
-		await t.scopeFor('bea', 'owner'),
+	const view = await runEdge(
+		buildPackageCredentialsView(await t.scopeFor('bea', 'owner')),
 	)
 	const chat = view.needs.find((need) => need.key === 'chat')!
 	expect(chat.effective).toMatchObject({ status: 'unbound', source: 'auto' })
@@ -160,8 +181,8 @@ test('an expired provider-less key is not offered as a possible match', async ()
 	await t.storeKey('old-team-token', null, {
 		expiresAt: '2020-01-01T00:00:00.000Z',
 	})
-	const view = await buildPackageCredentialsView(
-		await t.scopeFor('bea', 'owner'),
+	const view = await runEdge(
+		buildPackageCredentialsView(await t.scopeFor('bea', 'owner')),
 	)
 	const chat = view.needs.find((need) => need.key === 'chat')!
 	expect(chat.effective).toMatchObject({ status: 'unbound', candidates: [] })
@@ -198,7 +219,7 @@ test('publisher needs offer and auto-resolve only org credentials', async () => 
 	scope.needs = scope.needs.map((need) =>
 		need.key === 'mail' ? { ...need, supplier: 'publisher' } : need,
 	)
-	const view = await buildPackageCredentialsView(scope)
+	const view = await runEdge(buildPackageCredentialsView(scope))
 	const mail = view.needs.find((need) => need.key === 'mail')
 	expect(mail?.options.map((credential) => credential.name)).toEqual([
 		'org-mail',
@@ -222,35 +243,41 @@ test('publisher needs allow clearing grandfathered personal and trigger mappings
 		need.key === 'mail' ? { ...need, supplier: 'publisher' } : need,
 	)
 
-	const setChanges = await resolveMappingChanges(scope, [
-		{ target: mine, needKey: 'mail', credentials: [{ id: credentialId }] },
-		{ target: daily, needKey: 'mail', credentials: [{ id: credentialId }] },
-	])
+	const setChanges = await runEdge(
+		resolveMappingChanges(scope, [
+			{ target: mine, needKey: 'mail', credentials: [{ id: credentialId }] },
+			{ target: daily, needKey: 'mail', credentials: [{ id: credentialId }] },
+		]),
+	)
 	expect(setChanges.map((change) => change.error?.code ?? null)).toEqual([
 		'not_allowed',
 		'not_allowed',
 	])
 
-	const clearChanges = await resolveMappingChanges(scope, [
-		{ target: mine, needKey: 'mail', credentials: null },
-		{ target: daily, needKey: 'mail', credentials: null },
-	])
+	const clearChanges = await runEdge(
+		resolveMappingChanges(scope, [
+			{ target: mine, needKey: 'mail', credentials: null },
+			{ target: daily, needKey: 'mail', credentials: null },
+		]),
+	)
 	expect(clearChanges.map((change) => change.error)).toEqual([null, null])
 	await expect(
-		writeMappingChanges(
-			scope,
-			clearChanges.map((change) => ({
-				...change,
-				credentialIds: [credentialId],
-			})),
+		runEdge(
+			writeMappingChanges(
+				scope,
+				clearChanges.map((change) => ({
+					...change,
+					credentialIds: [credentialId],
+				})),
+			),
 		),
 	).rejects.toThrow(/Only the org-level mapping can set it/)
 
 	await expect(
-		writeMappingChanges(scope, clearChanges, { now }),
+		runEdge(writeMappingChanges(scope, clearChanges, { now })),
 	).resolves.toBeUndefined()
-	const view = await buildPackageCredentialsView(
-		await t.scopeFor('bea', 'owner'),
+	const view = await runEdge(
+		buildPackageCredentialsView(await t.scopeFor('bea', 'owner')),
 	)
 	expect(
 		view.needs.find((need) => need.key === 'mail')?.defaults.mine,
@@ -283,8 +310,8 @@ test('one write sets defaults and a trigger mapping, turning the trigger on', as
 	])
 	expect(await t.enablementCount()).toBe(1)
 
-	const view = await buildPackageCredentialsView(
-		await t.scopeFor('bea', 'owner'),
+	const view = await runEdge(
+		buildPackageCredentialsView(await t.scopeFor('bea', 'owner')),
 	)
 	const [mail, chat] = view.needs
 	expect(mail!.defaults.org).toMatchObject({
@@ -365,8 +392,8 @@ test('one write sets defaults and a trigger mapping, turning the trigger on', as
 		{ target: daily, needKey: 'mail', credentials: null },
 	])
 	expect(await t.enablementCount()).toBe(1)
-	const cleared = await buildPackageCredentialsView(
-		await t.scopeFor('bea', 'owner'),
+	const cleared = await runEdge(
+		buildPackageCredentialsView(await t.scopeFor('bea', 'owner')),
 	)
 	expect(cleared.triggers[0]!.mappings[0]).toMatchObject({
 		override: null,
@@ -484,7 +511,7 @@ test('changes that cannot apply carry a coded error and nothing is written', asy
 	})
 	expect(await t.enablementCount()).toBe(0)
 	await expect(
-		writeMappingChanges(await t.scopeFor('ann', 'member'), resolved),
+		runEdge(writeMappingChanges(await t.scopeFor('ann', 'member'), resolved)),
 	).rejects.toThrow(/errors/)
 
 	const mismatch = await t.apply('bea', 'owner', [
@@ -501,8 +528,8 @@ test('createInstance adds a second enablement with its own credential mapping', 
 		{ target: daily, needKey: 'mail', credentials: [{ id: prod }] },
 	])
 	expect(await t.enablementCount()).toBe(1)
-	const first = await buildPackageCredentialsView(
-		await t.scopeFor('bea', 'owner'),
+	const first = await runEdge(
+		buildPackageCredentialsView(await t.scopeFor('bea', 'owner')),
 	)
 	expect(first.triggers[0]!.instances).toHaveLength(1)
 	expect(first.triggers[0]!.instances[0]!.mappings[0]).toMatchObject({
@@ -518,8 +545,8 @@ test('createInstance adds a second enablement with its own credential mapping', 
 		},
 	])
 	expect(await t.enablementCount()).toBe(2)
-	const view = await buildPackageCredentialsView(
-		await t.scopeFor('bea', 'owner'),
+	const view = await runEdge(
+		buildPackageCredentialsView(await t.scopeFor('bea', 'owner')),
 	)
 	const cron = view.triggers[0]!
 	expect(cron.instances).toHaveLength(2)
@@ -557,8 +584,8 @@ test('an expired package-bound Key reads as expired, not missing, and skips atte
 		)
 		.bind(t.acmeId, t.savedPackage.id)
 		.run()
-	const view = await buildPackageCredentialsView(
-		await t.scopeFor('bea', 'owner'),
+	const view = await runEdge(
+		buildPackageCredentialsView(await t.scopeFor('bea', 'owner')),
 	)
 	const mail = view.needs.find((need) => need.key === 'mail')
 	expect(mail?.effective).toMatchObject({

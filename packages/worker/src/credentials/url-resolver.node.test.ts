@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -166,17 +167,19 @@ async function setup() {
 		path?: string
 		orgId?: OwnerId
 	}) =>
-		resolveCredential({
-			env,
-			orgId: input.orgId ?? acmeId,
-			actor: input.actor,
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'url',
-				credentialId: input.credentialId,
-				path: input.path ?? '',
-			},
-		})
+		runEdge(
+			resolveCredential({
+				env,
+				orgId: input.orgId ?? acmeId,
+				actor: input.actor,
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'url',
+					credentialId: input.credentialId,
+					path: input.path ?? '',
+				},
+			}),
+		)
 	const grantUse = (credentialId: string, person: keyof typeof people) =>
 		upsertGrant({
 			db,
@@ -339,17 +342,19 @@ test('a secret is not a url credential, and placeholders never fill a url creden
 		name: 'deploy-hook',
 		value: hookUrl,
 	})
-	const placeholder = await resolveCredential({
-		env: t.env,
-		orgId: t.acmeId,
-		actor,
-		baseUrl: 'https://example.com',
-		credential: {
-			use: 'secret',
-			name: 'deploy-hook',
-			storageContext: { sessionId: null, appId: null, packageId: null },
-		},
-	})
+	const placeholder = await runEdge(
+		resolveCredential({
+			env: t.env,
+			orgId: t.acmeId,
+			actor,
+			baseUrl: 'https://example.com',
+			credential: {
+				use: 'secret',
+				name: 'deploy-hook',
+				storageContext: { sessionId: null, appId: null, packageId: null },
+			},
+		}),
+	)
 	expect(placeholder.found).toBe(false)
 	expect(valueReads.count).toBe(0)
 	// Existence and grant checks still see it, so a delete by name is held to
@@ -401,12 +406,14 @@ test("a personal url credential works only in its owner's runs, through a live o
 	await expect(
 		t.resolveUrl({ actor: t.requestAs('ann', 'member'), credentialId: id }),
 	).rejects.toBeInstanceOf(AuthorizationError)
-	await grantPersonalCredentialToOrg({
-		db: t.db,
-		ownerPersonId: t.people.ann.personId,
-		credentialId: id,
-		orgId: t.acmeId,
-	})
+	await runEdge(
+		grantPersonalCredentialToOrg({
+			db: t.db,
+			ownerPersonId: t.people.ann.personId,
+			credentialId: id,
+			orgId: t.acmeId,
+		}),
+	)
 	await expect(
 		t.resolveUrl({ actor: t.requestAs('ann', 'member'), credentialId: id }),
 	).resolves.toMatchObject({ url: new URL(hookUrl) })

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { defaultNewCredentialFillPlacement } from './fill-placement.ts'
 import {
@@ -48,51 +50,61 @@ test('isUntouchedDefaultPlacement allows repair for unread and undeclared defaul
 })
 
 test('resolvePackageSecretPlacement maps applied undeclared and unread', async () => {
-	readDeclared.mockResolvedValueOnce({
-		status: 'applied',
-		placement: { body: true },
-	})
-	await expect(
-		resolvePackageSecretPlacement({
-			env: {} as Env,
-			userId: 'user-1' as never,
-			baseUrl: 'https://kody.example',
-			packageId: 'pkg-1',
-			secretName: 'token',
+	readDeclared.mockReturnValueOnce(
+		Effect.succeed({
+			status: 'applied',
+			placement: { body: true },
 		}),
+	)
+	await expect(
+		runEdge(
+			resolvePackageSecretPlacement({
+				env: {} as Env,
+				userId: 'user-1' as never,
+				baseUrl: 'https://kody.example',
+				packageId: 'pkg-1',
+				secretName: 'token',
+			}),
+		),
 	).resolves.toEqual({
 		placement: { body: true },
 		origin: 'manifest',
 		declarationStatus: 'applied',
 	})
 
-	readDeclared.mockResolvedValueOnce({ status: 'undeclared' })
+	readDeclared.mockReturnValueOnce(Effect.succeed({ status: 'undeclared' }))
 	await expect(
-		resolvePackageSecretPlacement({
-			env: {} as Env,
-			userId: 'user-1' as never,
-			baseUrl: 'https://kody.example',
-			packageId: 'pkg-1',
-			secretName: 'token',
-		}),
+		runEdge(
+			resolvePackageSecretPlacement({
+				env: {} as Env,
+				userId: 'user-1' as never,
+				baseUrl: 'https://kody.example',
+				packageId: 'pkg-1',
+				secretName: 'token',
+			}),
+		),
 	).resolves.toEqual({
 		placement: defaultNewCredentialFillPlacement,
 		origin: 'default_undeclared',
 		declarationStatus: 'undeclared',
 	})
 
-	readDeclared.mockResolvedValueOnce({
-		status: 'unread',
-		reason: 'manifest_load_failed',
-	})
-	await expect(
-		resolvePackageSecretPlacement({
-			env: {} as Env,
-			userId: 'user-1' as never,
-			baseUrl: 'https://kody.example',
-			packageId: 'pkg-1',
-			secretName: 'token',
+	readDeclared.mockReturnValueOnce(
+		Effect.succeed({
+			status: 'unread',
+			reason: 'manifest_load_failed',
 		}),
+	)
+	await expect(
+		runEdge(
+			resolvePackageSecretPlacement({
+				env: {} as Env,
+				userId: 'user-1' as never,
+				baseUrl: 'https://kody.example',
+				packageId: 'pkg-1',
+				secretName: 'token',
+			}),
+		),
 	).resolves.toEqual({
 		placement: defaultNewCredentialFillPlacement,
 		origin: 'default_unread',

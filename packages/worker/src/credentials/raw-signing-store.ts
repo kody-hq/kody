@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Raw RSA signing storage (ADR 0099): the per-credential switch
  * (`credential_raw_signing_settings`) and the Raw signatures list
@@ -44,17 +47,21 @@ type SettingRow = {
 	last_signed_at: string | null
 }
 
-export async function readRawSigningSetting(
+export const readRawSigningSetting = Effect.fn(
+	'raw-signing-store.readRawSigningSetting',
+)(function* (
 	db: D1Database,
 	credentialId: string,
-): Promise<RawSigningSetting | null> {
-	const row = await db
-		.prepare(
-			`SELECT enabled, updated_at, updated_by_user_id, last_signed_at
+): Effect.fn.Return<RawSigningSetting | null, unknown> {
+	const row = yield* d1('raw-signing-store.readRawSigningSetting', () =>
+		db
+			.prepare(
+				`SELECT enabled, updated_at, updated_by_user_id, last_signed_at
 			 FROM credential_raw_signing_settings WHERE credential_id = ?`,
-		)
-		.bind(credentialId)
-		.first<SettingRow>()
+			)
+			.bind(credentialId)
+			.first<SettingRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row
 		? {
 				enabled: row.enabled === 1,
@@ -63,9 +70,11 @@ export async function readRawSigningSetting(
 				lastSignedAt: row.last_signed_at,
 			}
 		: null
-}
+})
 
-export async function setRawSigningEnabled(input: {
+export const setRawSigningEnabled = Effect.fn(
+	'raw-signing-store.setRawSigningEnabled',
+)(function* (input: {
 	db: D1Database
 	credentialId: string
 	orgId: string
@@ -73,10 +82,13 @@ export async function setRawSigningEnabled(input: {
 	userId: string
 	now?: Date
 }) {
-	const now = (input.now ?? new Date()).toISOString()
-	await input.db
-		.prepare(
-			`INSERT INTO credential_raw_signing_settings (
+	const now = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
+	yield* d1('raw-signing-store.setRawSigningEnabled', () =>
+		input.db
+			.prepare(
+				`INSERT INTO credential_raw_signing_settings (
 				credential_id, org_id, enabled, updated_by_user_id, updated_at
 			) VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT (credential_id) DO UPDATE SET
@@ -84,27 +96,28 @@ export async function setRawSigningEnabled(input: {
 				enabled = excluded.enabled,
 				updated_by_user_id = excluded.updated_by_user_id,
 				updated_at = excluded.updated_at`,
-		)
-		.bind(
-			input.credentialId,
-			input.orgId,
-			input.enabled ? 1 : 0,
-			input.userId,
-			now,
-		)
-		.run()
-}
+			)
+			.bind(
+				input.credentialId,
+				input.orgId,
+				input.enabled ? 1 : 0,
+				input.userId,
+				now,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 export type NewRawSigningEvent = Omit<RawSigningEvent, 'id' | 'createdAt'> & {
 	orgId: string
 }
 
 /** Records one raw signature (or refusal) and moves the last-signed time. */
-export async function recordRawSigningEvent(
-	db: D1Database,
-	event: NewRawSigningEvent,
-	now: Date = new Date(),
-) {
+export const recordRawSigningEvent = Effect.fn(
+	'raw-signing-store.recordRawSigningEvent',
+)(function* (db: D1Database, event: NewRawSigningEvent, now?: Date) {
+	now ??= new Date(yield* Clock.currentTimeMillis)
+
 	const createdAt = now.toISOString()
 	const statements = [
 		db
@@ -141,8 +154,10 @@ export async function recordRawSigningEvent(
 				.bind(createdAt, event.credentialId),
 		)
 	}
-	await db.batch(statements)
-}
+	yield* d1('raw-signing-store.recordRawSigningEvent', () =>
+		db.batch(statements),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 type EventRow = {
 	id: string
@@ -166,28 +181,31 @@ function retentionCutoff(now: Date) {
 }
 
 /** The newest raw signatures of one credential inside the retention window. */
-export async function listRawSigningEvents(input: {
+export const listRawSigningEvents = Effect.fn(
+	'raw-signing-store.listRawSigningEvents',
+)(function* (input: {
 	db: D1Database
 	credentialId: string
 	limit?: number
 	now?: Date
-}): Promise<Array<RawSigningEvent>> {
-	const { results } = await input.db
-		.prepare(
-			`SELECT id, credential_id, actor_user_id, actor_username, token_id,
+}): Effect.fn.Return<Array<RawSigningEvent>, unknown> {
+	const cutoff = retentionCutoff(
+		input.now ?? new Date(yield* Clock.currentTimeMillis),
+	)
+	const { results } = yield* d1('raw-signing-store.listRawSigningEvents', () =>
+		input.db
+			.prepare(
+				`SELECT id, credential_id, actor_user_id, actor_username, token_id,
 				via, profile_id, package_id, message_bytes, outcome,
 				refusal_reason, created_at
 			 FROM credential_raw_signing_events
 			 WHERE credential_id = ? AND created_at >= ?
 			 ORDER BY created_at DESC, id DESC
 			 LIMIT ?`,
-		)
-		.bind(
-			input.credentialId,
-			retentionCutoff(input.now ?? new Date()),
-			input.limit ?? rawSigningListLimit,
-		)
-		.all<EventRow>()
+			)
+			.bind(input.credentialId, cutoff, input.limit ?? rawSigningListLimit)
+			.all<EventRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (results ?? []).map((row) => ({
 		id: row.id,
 		credentialId: row.credential_id,
@@ -202,24 +220,31 @@ export async function listRawSigningEvents(input: {
 		refusalReason: row.refusal_reason,
 		createdAt: row.created_at,
 	}))
-}
+})
 
 /** Deletes one batch of raw-signing events older than the retention window. */
-export async function pruneRawSigningEvents(input: {
+export const pruneRawSigningEvents = Effect.fn(
+	'raw-signing-store.pruneRawSigningEvents',
+)(function* (input: {
 	db: D1Database
 	now?: Date
 	batchSize: number
-}): Promise<number> {
-	const result = await input.db
-		.prepare(
-			`DELETE FROM credential_raw_signing_events WHERE id IN (
+}): Effect.fn.Return<number, unknown> {
+	const cutoff = retentionCutoff(
+		input.now ?? new Date(yield* Clock.currentTimeMillis),
+	)
+	const result = yield* d1('raw-signing-store.pruneRawSigningEvents', () =>
+		input.db
+			.prepare(
+				`DELETE FROM credential_raw_signing_events WHERE id IN (
 				SELECT id FROM credential_raw_signing_events
 				WHERE created_at < ?
 				ORDER BY created_at
 				LIMIT ?
 			)`,
-		)
-		.bind(retentionCutoff(input.now ?? new Date()), input.batchSize)
-		.run()
+			)
+			.bind(cutoff, input.batchSize)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.meta.changes ?? 0
-}
+})

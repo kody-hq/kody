@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { getLatestApprovedPackageApprovalRequest } from '#worker/package-capabilities/approval-requests-repo.ts'
 import { isSelfPublishRequest } from '#worker/package-capabilities/went-public-approval.ts'
@@ -6,27 +8,33 @@ import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { CredentialNeedUndeclaredError } from './credential-need-enforcement.ts'
 const selfPublishedByRequest = new WeakMap<
 	RequestContext,
-	Map<string, Promise<SavedPackageRecord | null>>
+	Map<string, Effect.Effect<SavedPackageRecord | null, unknown>>
 >()
 
 /** The package when it is internet-visible through self-publish, else null. */
-async function loadSelfPublishedPackage(env: Env, packageId: string) {
-	const saved = await getSavedPackageByIdInAnyOrg(env.APP_DB, packageId)
+const loadSelfPublishedPackage = Effect.fn(
+	'self-published-package-guard.loadSelfPublishedPackage',
+)(function* (env: Env, packageId: string) {
+	const saved = yield* legacy('getSavedPackageByIdInAnyOrg', () =>
+		getSavedPackageByIdInAnyOrg(env.APP_DB, packageId),
+	)
 	if (!saved?.isInternetVisible) return null
-	const wentPublic = await getLatestApprovedPackageApprovalRequest(env.APP_DB, {
-		packageId,
-		ownerUserId: saved.userId,
-		reason: 'went_public',
-	})
+	const wentPublic = yield* legacy(
+		'getLatestApprovedPackageApprovalRequest',
+		() =>
+			getLatestApprovedPackageApprovalRequest(env.APP_DB, {
+				packageId,
+				ownerUserId: saved.userId,
+				reason: 'went_public',
+			}),
+	)
 	return isSelfPublishRequest(wentPublic) ? saved : null
-}
+})
 
-function selfPublishedPackageFor(
-	env: Env,
-	request: RequestContext | null,
-	packageId: string,
-) {
-	if (!request) return loadSelfPublishedPackage(env, packageId)
+const selfPublishedPackageFor = Effect.fn(
+	'self-published-package-guard.selfPublishedPackageFor',
+)(function* (env: Env, request: RequestContext | null, packageId: string) {
+	if (!request) return yield* loadSelfPublishedPackage(env, packageId)
 	let byPackage = selfPublishedByRequest.get(request)
 	if (!byPackage) {
 		byPackage = new Map()
@@ -34,12 +42,16 @@ function selfPublishedPackageFor(
 	}
 	let loaded = byPackage.get(packageId)
 	if (!loaded) {
-		loaded = loadSelfPublishedPackage(env, packageId)
+		const cache = byPackage
+		loaded = yield* Effect.cached(
+			loadSelfPublishedPackage(env, packageId).pipe(
+				Effect.tapError(() => Effect.sync(() => cache.delete(packageId))),
+			),
+		)
 		byPackage.set(packageId, loaded)
-		loaded.catch(() => byPackage.delete(packageId))
 	}
-	return loaded
-}
+	return yield* loaded
+})
 
 /**
  * A package that went internet-visible without its owner's Approve click
@@ -48,7 +60,9 @@ function selfPublishedPackageFor(
  * the package declares since. Checked in the credential door, so it also
  * covers by-name helpers that credential-need enforcement does not reach.
  */
-export async function assertSelfPublishedPackageResolvesNothing(input: {
+export const assertSelfPublishedPackageResolvesNothing = Effect.fn(
+	'self-published-package-guard.assertSelfPublishedPackageResolvesNothing',
+)(function* (input: {
 	env: Env
 	request: RequestContext | null
 	packageId: string | null | undefined
@@ -56,14 +70,16 @@ export async function assertSelfPublishedPackageResolvesNothing(input: {
 }) {
 	const packageId = input.packageId?.trim()
 	if (!packageId) return
-	const saved = await selfPublishedPackageFor(
+	const saved = yield* selfPublishedPackageFor(
 		input.env,
 		input.request,
 		packageId,
 	)
 	if (!saved) return
-	throw new CredentialNeedUndeclaredError({
-		key: input.credentialName,
-		message: `Package ${saved.name} went internet-visible without its owner's approval because it declared no credentials, so it cannot use "${input.credentialName}". Declare it in kody.credentials, publish, then have the owner turn internet-visible off and approve turning it on again.`,
-	})
-}
+	return yield* Effect.fail(
+		new CredentialNeedUndeclaredError({
+			key: input.credentialName,
+			message: `Package ${saved.name} went internet-visible without its owner's approval because it declared no credentials, so it cannot use "${input.credentialName}". Declare it in kody.credentials, publish, then have the owner turn internet-visible off and approve turning it on again.`,
+		}),
+	)
+})

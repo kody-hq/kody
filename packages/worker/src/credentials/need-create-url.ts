@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getDiscoverablePlatformOauthApp } from '#worker/integrations/platform-apps.ts'
 import type { PackageCredentialKind } from '#worker/package-registry/types.ts'
 import { buildCredentialCreateUrl } from '#universal/credential-contracts.ts'
@@ -11,7 +13,9 @@ const providerSlugPattern = /^[a-z0-9-]+$/
  * Key, and shows the kind chooser. A built-in app is selected with
  * `platform` whenever the need takes OAuth.
  */
-export async function buildNeedCreateUrl(input: {
+export const buildNeedCreateUrl = Effect.fn(
+	'need-create-url.buildNeedCreateUrl',
+)(function* (input: {
 	db: D1Database
 	baseUrl: string
 	orgSlug: string | null
@@ -26,10 +30,12 @@ export async function buildNeedCreateUrl(input: {
 		: null
 	const builtInOauth =
 		(declaredKind === null || declaredKind === 'oauth') && providerSlug
-			? await getDiscoverablePlatformOauthApp({
-					db: input.db,
-					slug: providerSlug,
-				}).catch(() => null)
+			? yield* legacy('getDiscoverablePlatformOauthApp', () =>
+					getDiscoverablePlatformOauthApp({
+						db: input.db,
+						slug: providerSlug,
+					}),
+				).pipe(Effect.orElseSucceed(() => null))
 			: null
 	return buildCredentialCreateUrl(input.baseUrl, {
 		kind: declaredKind ?? (builtInOauth ? 'oauth' : 'secret'),
@@ -42,4 +48,4 @@ export async function buildNeedCreateUrl(input: {
 		needKey: input.need ? input.key : null,
 		extra: builtInOauth && providerSlug ? { platform: providerSlug } : {},
 	})
-}
+})

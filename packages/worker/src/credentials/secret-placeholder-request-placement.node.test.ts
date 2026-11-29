@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	findSecretPlaceholderRequestPlacements,
@@ -19,7 +20,9 @@ const source = [
 
 test('lists body, query, and path placeholders with file, line, and name, never headers', async () => {
 	expect(
-		await findSecretPlaceholderRequestPlacements({ 'src/index.ts': source }),
+		await runEdge(
+			findSecretPlaceholderRequestPlacements({ 'src/index.ts': source }),
+		),
 	).toEqual([
 		{
 			path: 'src/index.ts',
@@ -47,19 +50,23 @@ test('lists body, query, and path placeholders with file, line, and name, never 
 
 test('skips test files and packages with header-only placeholders', async () => {
 	expect(
-		await findSecretPlaceholderRequestPlacements({
-			'src/index.ts':
-				"export const go = () => fetch('https://api.example.com', { headers: { 'x-api-key': '{{secret:apiKey}}' } })",
-			'src/index.test.ts':
-				"fetch('https://api.example.com', { body: '{{secret:fixture}}' })",
-		}),
+		await runEdge(
+			findSecretPlaceholderRequestPlacements({
+				'src/index.ts':
+					"export const go = () => fetch('https://api.example.com', { headers: { 'x-api-key': '{{secret:apiKey}}' } })",
+				'src/index.test.ts':
+					"fetch('https://api.example.com', { body: '{{secret:fixture}}' })",
+			}),
+		),
 	).toEqual([])
 })
 
 test('the notice names the fix and the switch decides whether it blocks', async () => {
-	const hits = await findSecretPlaceholderRequestPlacements({
-		'src/index.ts': source,
-	})
+	const hits = await runEdge(
+		findSecretPlaceholderRequestPlacements({
+			'src/index.ts': source,
+		}),
+	)
 	const warning = formatSecretPlaceholderRequestPlacementNotice({
 		hits,
 		mode: 'warn',
@@ -92,9 +99,11 @@ test('caps the listed sites', async () => {
 			`fetch('https://api.example.com', { body: '{{secret:key${index}}}' })`,
 	).join('\n')
 	const notice = formatSecretPlaceholderRequestPlacementNotice({
-		hits: await findSecretPlaceholderRequestPlacements({
-			'src/index.ts': many,
-		}),
+		hits: await runEdge(
+			findSecretPlaceholderRequestPlacements({
+				'src/index.ts': many,
+			}),
+		),
 		mode: 'warn',
 	})
 	expect(notice).toContain('- and 2 more')
@@ -110,9 +119,11 @@ test('a password in a sign-in body still blocks publish and names a login creden
 		'  })',
 		'}',
 	].join('\n')
-	const hits = await findSecretPlaceholderRequestPlacements({
-		'src/signals/social/core.ts': bluesky,
-	})
+	const hits = await runEdge(
+		findSecretPlaceholderRequestPlacements({
+			'src/signals/social/core.ts': bluesky,
+		}),
+	)
 	expect(hits).toEqual([
 		{
 			path: 'src/signals/social/core.ts',
@@ -135,9 +146,11 @@ test('a password in a sign-in body still blocks publish and names a login creden
 	expect(failure).toContain('declare a login credential')
 
 	const other = formatSecretPlaceholderRequestPlacementNotice({
-		hits: await findSecretPlaceholderRequestPlacements({
-			'src/index.ts': source,
-		}),
+		hits: await runEdge(
+			findSecretPlaceholderRequestPlacements({
+				'src/index.ts': source,
+			}),
+		),
 		mode: 'fail',
 	})
 	expect(other).not.toContain('login credential')

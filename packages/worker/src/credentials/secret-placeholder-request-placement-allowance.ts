@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Splits the publish check's request-placement hits by whether the publishing
  * org's named credential already fills that part. The answer is the same
@@ -26,26 +28,35 @@ type CredentialAllowance = {
 	effective: CredentialFillPlacement | null
 }
 
-export async function partitionSecretPlaceholderRequestPlacementHits(input: {
+export const partitionSecretPlaceholderRequestPlacementHits = Effect.fn(
+	'secret-placeholder-request-placement-allowance.partitionSecretPlaceholderRequestPlacementHits',
+)(function* (input: {
 	db: D1Database
 	/** The org that is publishing. */
 	ownerId: string
 	baseUrl: string
 	hits: ReadonlyArray<SecretPlaceholderRequestPlacementHit>
-}): Promise<{
-	blocked: Array<SecretPlaceholderRequestPlacementHit>
-	allowed: Array<SecretPlaceholderRequestPlacementHit>
-}> {
+}): Effect.fn.Return<
+	{
+		blocked: Array<SecretPlaceholderRequestPlacementHit>
+		allowed: Array<SecretPlaceholderRequestPlacementHit>
+	},
+	unknown
+> {
 	const blocked: Array<SecretPlaceholderRequestPlacementHit> = []
 	const allowed: Array<SecretPlaceholderRequestPlacementHit> = []
 	if (input.hits.length === 0) return { blocked, allowed }
-	const orgSlug = (await getOrgById(input.db, input.ownerId))?.slug ?? null
-	const allowances = new Map<string, Promise<CredentialAllowance>>()
-	const allowanceOf = (hit: SecretPlaceholderRequestPlacementHit) => {
+	const orgSlug =
+		(yield* legacy('getOrgById', () => getOrgById(input.db, input.ownerId)))
+			?.slug ?? null
+	const allowances = new Map<string, CredentialAllowance>()
+	const allowanceOf = Effect.fn(
+		'secret-placeholder-request-placement-allowance.allowanceOf',
+	)(function* (hit: SecretPlaceholderRequestPlacementHit) {
 		const key = `${hit.nameKind}:${hit.name}`
 		let allowance = allowances.get(key)
 		if (!allowance) {
-			allowance = readCredentialAllowance({
+			allowance = yield* readCredentialAllowance({
 				db: input.db,
 				ownerId: input.ownerId,
 				hit,
@@ -53,14 +64,14 @@ export async function partitionSecretPlaceholderRequestPlacementHits(input: {
 			allowances.set(key, allowance)
 		}
 		return allowance
-	}
+	})
 	for (const hit of input.hits) {
 		// The gateway never fills a whole URL (that would pick the host).
 		if (hit.part === 'url') {
 			blocked.push(hit)
 			continue
 		}
-		const { credentialId, effective } = await allowanceOf(hit)
+		const { credentialId, effective } = yield* allowanceOf(hit)
 		if (effective?.[hit.part] === true) {
 			allowed.push(hit)
 			continue
@@ -84,45 +95,60 @@ export async function partitionSecretPlaceholderRequestPlacementHits(input: {
 		blocked.push(approvalUrl ? { ...hit, approvalUrl } : hit)
 	}
 	return { blocked, allowed }
-}
+})
 
-async function readCredentialAllowance(input: {
+const readCredentialAllowance = Effect.fn(
+	'secret-placeholder-request-placement-allowance.readCredentialAllowance',
+)(function* (input: {
 	db: D1Database
 	ownerId: string
 	hit: SecretPlaceholderRequestPlacementHit
-}): Promise<CredentialAllowance> {
+}): Effect.fn.Return<CredentialAllowance, unknown> {
 	if (input.hit.nameKind === 'secret') {
-		const stored = await readStoredCredentialPlacement({
-			db: input.db,
-			orgId: ownerIdFromStored(input.ownerId),
-			name: input.hit.name,
-		})
+		const stored = yield* legacy('readStoredCredentialPlacement', () =>
+			readStoredCredentialPlacement({
+				db: input.db,
+				orgId: ownerIdFromStored(input.ownerId),
+				name: input.hit.name,
+			}),
+		)
 		if (!stored) return { credentialId: null, effective: null }
 		return {
 			credentialId: stored.id,
-			effective: await resolveEffectiveFillPlacement({
-				db: input.db,
-				credentialId: stored.id,
-				stored: stored.placement,
-			}),
+			effective: yield* legacy('resolveEffectiveFillPlacement', () =>
+				resolveEffectiveFillPlacement({
+					db: input.db,
+					credentialId: stored.id,
+					stored: stored.placement,
+				}),
+			),
 		}
 	}
-	const credentialId = await getIntegrationCredentialId({
-		db: input.db,
-		userId: input.ownerId,
-		name: input.hit.name,
-	})
+	const credentialId = yield* legacy('getIntegrationCredentialId', () =>
+		getIntegrationCredentialId({
+			db: input.db,
+			userId: input.ownerId,
+			name: input.hit.name,
+		}),
+	)
 	if (!credentialId) return { credentialId: null, effective: null }
 	return {
 		credentialId,
-		effective: await resolveEffectiveFillPlacement({
-			db: input.db,
-			credentialId,
-			stored: await getIntegrationFillPlacement({
+		effective: yield* Effect.gen(function* () {
+			const placementInput = {
 				db: input.db,
-				userId: input.ownerId,
-				name: input.hit.name,
-			}),
+				credentialId,
+				stored: yield* legacy('getIntegrationFillPlacement', () =>
+					getIntegrationFillPlacement({
+						db: input.db,
+						userId: input.ownerId,
+						name: input.hit.name,
+					}),
+				),
+			}
+			return yield* legacy('resolveEffectiveFillPlacement', () =>
+				resolveEffectiveFillPlacement(placementInput),
+			)
 		}),
 	}
-}
+})

@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import * as Result from 'effect/Result'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Resolves `kind: "secret-provider"` slots for the publish stamp gate: each
  * slot names a saved provider package, and the gate seals vault placeholders
@@ -31,12 +35,11 @@ export function readSecretProviderSlotPackages(
 	manifestSource: string | undefined,
 ): Record<string, string> {
 	if (manifestSource == null) return {}
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(manifestSource)
-	} catch {
+	const parsedResult = Result.try(() => JSON.parse(manifestSource))
+	if (Result.isFailure(parsedResult)) {
 		return {}
 	}
+	const parsed: unknown = parsedResult.success
 	if (!isPlainObject(parsed) || !isPlainObject(parsed.kody)) return {}
 	const credentials = parsed.kody.credentials
 	if (!isPlainObject(credentials)) return {}
@@ -57,12 +60,14 @@ export function readSecretProviderSlotPackages(
  * reads its `kody.secretProvider.id`. A missing, unreadable, or id-less
  * package is a publish failure; its slot seals nothing.
  */
-export async function resolveSecretProviderSlots(input: {
+export const resolveSecretProviderSlots = Effect.fn(
+	'secret-provider-slots.resolveSecretProviderSlots',
+)(function* (input: {
 	env: Env
 	/** The org that is publishing. */
 	userId: string
 	files: Record<string, string>
-}): Promise<ResolvedSecretProviderSlots> {
+}): Effect.fn.Return<ResolvedSecretProviderSlots, unknown> {
 	const packages = readSecretProviderSlotPackages(input.files['package.json'])
 	const resolved: ResolvedSecretProviderSlots = { ids: {}, failures: [] }
 	for (const [key, packageName] of Object.entries(packages)) {
@@ -75,29 +80,38 @@ export async function resolveSecretProviderSlots(input: {
 			fail('is not a scoped package name')
 			continue
 		}
-		try {
-			const saved = await getSavedPackageByName(input.env.APP_DB, {
-				userId: input.userId,
-				name: packageName,
-			})
+		yield* Effect.gen(function* () {
+			const saved = yield* legacy('getSavedPackageByName', () =>
+				getSavedPackageByName(input.env.APP_DB, {
+					userId: input.userId,
+					name: packageName,
+				}),
+			)
 			if (!saved) {
 				fail('is not a saved package in this org')
-				continue
+				return
 			}
-			const { manifest } = await loadPublishedEntityManifest({
-				env: input.env,
-				userId: saved.userId,
-				sourceId: saved.sourceId,
-			})
+			const { manifest } = yield* legacy('loadPublishedEntityManifest', () =>
+				loadPublishedEntityManifest({
+					env: input.env,
+					userId: saved.userId,
+					sourceId: saved.sourceId,
+				}),
+			)
 			const providerId = manifest.kody.secretProvider?.id?.trim().toLowerCase()
 			if (!providerId) {
 				fail('does not declare kody.secretProvider.id')
-				continue
+				return
 			}
 			resolved.ids[key] = providerId
-		} catch (error) {
-			fail(`could not be read (${getErrorMessage(error)})`)
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(cause)
+					fail(`could not be read (${getErrorMessage(error)})`)
+				}),
+			),
+		)
 	}
 	return resolved
-}
+})

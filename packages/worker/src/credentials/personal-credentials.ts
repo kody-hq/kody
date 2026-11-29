@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Personal credentials (credentials plan v4 section 3.2, ADR 0068).
  *
@@ -58,22 +62,26 @@ export const pinnedGrantRefusedMessage =
  * The org a personal OAuth connection is pinned to: the org that owns the
  * app it was made through, when that is not the connection's own org.
  */
-export async function loadPinnedOrgId(
+export const loadPinnedOrgId = Effect.fn(
+	'personal-credentials.loadPinnedOrgId',
+)(function* (
 	db: D1Database,
 	ownerOrgId: OwnerId,
 	credentialId: string,
-): Promise<OwnerId | null> {
-	const row = await db
-		.prepare(
-			`SELECT app_owner_id FROM user_integrations
+): Effect.fn.Return<OwnerId | null, unknown> {
+	const row = yield* d1('personal-credentials.loadPinnedOrgId', () =>
+		db
+			.prepare(
+				`SELECT app_owner_id FROM user_integrations
 			WHERE user_id = ? AND id = ? AND app_slug IS NOT NULL
 				AND app_owner_id IS NOT NULL AND app_owner_id <> user_id
 				AND deleted_at IS NULL`,
-		)
-		.bind(ownerOrgId, credentialId)
-		.first<{ app_owner_id: string }>()
+			)
+			.bind(ownerOrgId, credentialId)
+			.first<{ app_owner_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? ownerIdFromStored(row.app_owner_id) : null
-}
+})
 
 const notFoundMessage =
 	'No personal credential with that id. Pass the credential_id of a secret, integration, or MCP server in your personal org.'
@@ -123,18 +131,27 @@ const usableQueries: Record<
  * session secrets stay with their package or session. An OAuth connection
  * made through another org's app counts only for that org (pinned).
  */
-async function loadPersonalCredentials(
+const loadPersonalCredentials = Effect.fn(
+	'personal-credentials.loadPersonalCredentials',
+)(function* (
 	db: D1Database,
 	ownerPersonId: PersonId,
 	ids: ReadonlyArray<string>,
 	now: Date,
 	orgId: OwnerId,
-): Promise<Map<string, OrgCredential>> {
-	const ownerOrgId = await loadPersonalOrgIdForPerson(db, ownerPersonId)
-	if (ids.length === 0 || !(await isOrgActive(db, ownerOrgId))) {
+): Effect.fn.Return<Map<string, OrgCredential>, unknown> {
+	const ownerOrgId = yield* legacy('loadPersonalOrgIdForPerson', () =>
+		loadPersonalOrgIdForPerson(db, ownerPersonId),
+	)
+	if (
+		ids.length === 0 ||
+		!(yield* legacy('isOrgActive', () => isOrgActive(db, ownerOrgId)))
+	) {
 		return new Map()
 	}
-	const credentials = await listOrgCredentialsByIds(db, ownerOrgId, ids)
+	const credentials = yield* legacy('listOrgCredentialsByIds', () =>
+		listOrgCredentialsByIds(db, ownerOrgId, ids),
+	)
 	const usableIds = new Set<string>()
 	const nowIso = now.toISOString()
 	for (const [kind, query] of Object.entries(usableQueries)) {
@@ -143,15 +160,19 @@ async function loadPersonalCredentials(
 			.map((credential) => credential.id)
 		for (const chunk of chunkArray(kindIds, maxD1BoundParameters - 3)) {
 			const { sql, binds } = query(chunk.map(() => '?').join(', '))
-			const result = await db
-				.prepare(sql)
-				.bind(ownerOrgId, ...binds(nowIso, orgId), ...chunk)
-				.all<{ id: string }>()
+			const result = yield* d1(
+				'personal-credentials.loadPersonalCredentials',
+				() =>
+					db
+						.prepare(sql)
+						.bind(ownerOrgId, ...binds(nowIso, orgId), ...chunk)
+						.all<{ id: string }>(),
+			).pipe(Effect.mapError(outboundCause))
 			for (const row of result.results ?? []) usableIds.add(row.id)
 		}
 	}
 	return new Map([...credentials].filter(([id]) => usableIds.has(id)))
-}
+})
 
 /**
  * Grants the owner's personal credential to `orgId`. The owner must have a
@@ -159,50 +180,52 @@ async function loadPersonalCredentials(
  * credential (`loadPersonalCredentials`). Vault bindings are org
  * configuration, not credentials a person carries, so they cannot be granted.
  */
-export async function grantPersonalCredentialToOrg(input: {
+export const grantPersonalCredentialToOrg = Effect.fn(
+	'personal-credentials.grantPersonalCredentialToOrg',
+)(function* (input: {
 	db: D1Database
 	ownerPersonId: PersonId
 	credentialId: string
 	orgId: OwnerId
 	now?: Date
 	audit?: OrgAuditWriter
-}): Promise<PersonalCredential & { created: boolean }> {
-	const ownerOrgId = await loadPersonalOrgIdForPerson(
-		input.db,
-		input.ownerPersonId,
+}): Effect.fn.Return<PersonalCredential & { created: boolean }, unknown> {
+	const ownerOrgId = yield* legacy('loadPersonalOrgIdForPerson', () =>
+		loadPersonalOrgIdForPerson(input.db, input.ownerPersonId),
 	)
 	if (input.orgId === ownerOrgId) {
-		throw new McpCallerError(
-			'A personal credential already works in your personal org; grant it to another org.',
+		return yield* Effect.fail(
+			new McpCallerError(
+				'A personal credential already works in your personal org; grant it to another org.',
+			),
 		)
 	}
-	const now = input.now ?? new Date()
-	const pinnedOrgId = await loadPinnedOrgId(
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const pinnedOrgId = yield* loadPinnedOrgId(
 		input.db,
 		ownerOrgId,
 		input.credentialId,
 	)
 	if (pinnedOrgId && pinnedOrgId !== input.orgId) {
-		throw new McpCallerError(pinnedGrantRefusedMessage)
+		return yield* Effect.fail(new McpCallerError(pinnedGrantRefusedMessage))
 	}
-	const credential = (
-		await loadPersonalCredentials(
-			input.db,
-			input.ownerPersonId,
-			[input.credentialId],
-			now,
-			input.orgId,
-		)
-	).get(input.credentialId)
-	if (!credential) throw new McpCallerError(notFoundMessage)
-	const binding = await loadLiveOrgBindingForOrg(
+	const credential = (yield* loadPersonalCredentials(
 		input.db,
 		input.ownerPersonId,
+		[input.credentialId],
+		now,
 		input.orgId,
+	)).get(input.credentialId)
+	if (!credential)
+		return yield* Effect.fail(new McpCallerError(notFoundMessage))
+	const binding = yield* legacy('loadLiveOrgBindingForOrg', () =>
+		loadLiveOrgBindingForOrg(input.db, input.ownerPersonId, input.orgId),
 	)
 	if (!binding) {
-		throw new McpCallerError(
-			'You can only grant a personal credential to an org you belong to.',
+		return yield* Effect.fail(
+			new McpCallerError(
+				'You can only grant a personal credential to an org you belong to.',
+			),
 		)
 	}
 	const insert = input.db
@@ -212,11 +235,12 @@ export async function grantPersonalCredentialToOrg(input: {
 			ON CONFLICT (credential_id, org_id) DO NOTHING`,
 		)
 		.bind(credential.id, input.ownerPersonId, input.orgId, now.toISOString())
-	const created = input.audit
-		? (
-				await runAppDbBatchWithOrgAudit({
+	const audit = input.audit
+	const created = audit
+		? (yield* legacy('runAppDbBatchWithOrgAudit', () =>
+				runAppDbBatchWithOrgAudit({
 					appDb: input.db,
-					audit: input.audit,
+					audit,
 					statements: [insert],
 					event: grantAuditEvent({
 						action: 'credential.personal_org_granted',
@@ -225,9 +249,11 @@ export async function grantPersonalCredentialToOrg(input: {
 						orgId: input.orgId,
 					}),
 					onlyIfChanged: true,
-				})
-			).changed
-		: ((await insert.run()).meta.changes ?? 0) > 0
+				}),
+			)).changed
+		: ((yield* d1('personal-credentials.grantPersonalCredentialToOrg', () =>
+				insert.run(),
+			).pipe(Effect.mapError(outboundCause))).meta.changes ?? 0) > 0
 	if (created) bumpUsableCredentialsGeneration(input.db)
 	return {
 		...credential,
@@ -235,7 +261,7 @@ export async function grantPersonalCredentialToOrg(input: {
 		ownerPersonId: input.ownerPersonId,
 		created,
 	}
-}
+})
 
 /** Grant changes are audited in the owner's personal org, by credential id. */
 function grantAuditEvent(input: {
@@ -257,52 +283,57 @@ function grantAuditEvent(input: {
 }
 
 /** Removes one org grant of the owner's personal credential. */
-export async function revokePersonalCredentialOrgGrant(input: {
+export const revokePersonalCredentialOrgGrant = Effect.fn(
+	'personal-credentials.revokePersonalCredentialOrgGrant',
+)(function* (input: {
 	db: D1Database
 	ownerPersonId: PersonId
 	credentialId: string
 	orgId: OwnerId
 	audit?: OrgAuditWriter
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	const remove = input.db
 		.prepare(
 			`DELETE FROM credential_org_grants
 			WHERE credential_id = ? AND user_id = ? AND org_id = ?`,
 		)
 		.bind(input.credentialId, input.ownerPersonId, input.orgId)
-	if (!input.audit) {
-		const result = await remove.run()
+	const audit = input.audit
+	if (!audit) {
+		const result = yield* d1(
+			'personal-credentials.revokePersonalCredentialOrgGrant',
+			() => remove.run(),
+		).pipe(Effect.mapError(outboundCause))
 		const changed = (result.meta.changes ?? 0) > 0
 		if (changed) bumpUsableCredentialsGeneration(input.db)
 		return changed
 	}
-	const ownerOrgId = await loadPersonalOrgIdForPerson(
-		input.db,
-		input.ownerPersonId,
+	const ownerOrgId = yield* legacy('loadPersonalOrgIdForPerson', () =>
+		loadPersonalOrgIdForPerson(input.db, input.ownerPersonId),
 	)
-	const credential = await getOrgCredential(
-		input.db,
-		ownerOrgId,
-		input.credentialId,
+	const credential = yield* legacy('getOrgCredential', () =>
+		getOrgCredential(input.db, ownerOrgId, input.credentialId),
 	)
-	const { changed } = await runAppDbBatchWithOrgAudit({
-		appDb: input.db,
-		audit: input.audit,
-		statements: [remove],
-		event: grantAuditEvent({
-			action: 'credential.personal_org_revoked',
-			ownerOrgId,
-			credential: {
-				id: input.credentialId,
-				kind: credential?.kind ?? 'secret',
-			},
-			orgId: input.orgId,
+	const { changed } = yield* legacy('runAppDbBatchWithOrgAudit', () =>
+		runAppDbBatchWithOrgAudit({
+			appDb: input.db,
+			audit,
+			statements: [remove],
+			event: grantAuditEvent({
+				action: 'credential.personal_org_revoked',
+				ownerOrgId,
+				credential: {
+					id: input.credentialId,
+					kind: credential?.kind ?? 'secret',
+				},
+				orgId: input.orgId,
+			}),
+			onlyIfChanged: true,
 		}),
-		onlyIfChanged: true,
-	})
+	)
 	if (changed) bumpUsableCredentialsGeneration(input.db)
 	return changed
-}
+})
 
 export type PersonalCredentialOrgGrant = {
 	credential: OrgCredential
@@ -321,61 +352,77 @@ export type PersonalCredentialOrgGrant = {
  * value, disconnected or disabled, lost membership) is listed with
  * `active: false`.
  */
-export async function listPersonalCredentialOrgGrants(input: {
+export const listPersonalCredentialOrgGrants = Effect.fn(
+	'personal-credentials.listPersonalCredentialOrgGrants',
+)(function* (input: {
 	db: D1Database
 	ownerPersonId: PersonId
 	credentialId?: string
 	now?: Date
-}): Promise<Array<PersonalCredentialOrgGrant>> {
-	const ownerOrgId = await loadPersonalOrgIdForPerson(
-		input.db,
-		input.ownerPersonId,
+}): Effect.fn.Return<Array<PersonalCredentialOrgGrant>, unknown> {
+	const ownerOrgId = yield* legacy('loadPersonalOrgIdForPerson', () =>
+		loadPersonalOrgIdForPerson(input.db, input.ownerPersonId),
 	)
-	const rows = await input.db
-		.prepare(
-			`SELECT g.credential_id, g.org_id, g.created_at, o.slug, o.display_name
+	const rows = yield* d1(
+		'personal-credentials.listPersonalCredentialOrgGrants',
+		() =>
+			input.db
+				.prepare(
+					`SELECT g.credential_id, g.org_id, g.created_at, o.slug, o.display_name
 			FROM credential_org_grants g
 			JOIN orgs o ON o.id = g.org_id AND o.deleted_at IS NULL
 			WHERE g.user_id = ?${input.credentialId ? ' AND g.credential_id = ?' : ''}
 			ORDER BY o.slug, g.credential_id`,
-		)
-		.bind(
-			input.ownerPersonId,
-			...(input.credentialId ? [input.credentialId] : []),
-		)
-		.all<{
-			credential_id: string
-			org_id: string
-			created_at: string
-			slug: string
-			display_name: string | null
-		}>()
+				)
+				.bind(
+					input.ownerPersonId,
+					...(input.credentialId ? [input.credentialId] : []),
+				)
+				.all<{
+					credential_id: string
+					org_id: string
+					created_at: string
+					slug: string
+					display_name: string | null
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	const grants = rows.results ?? []
 	const ids = [...new Set(grants.map((row) => row.credential_id))]
 	const grantedOrgIds = [...new Set(grants.map((row) => row.org_id))]
-	const [credentials, usableByOrg] = await Promise.all([
-		listOrgCredentialsByIds(input.db, ownerOrgId, ids),
-		Promise.all(
-			grantedOrgIds.map(async (orgId) => {
-				const orgIds = grants
-					.filter((row) => row.org_id === orgId)
-					.map((row) => row.credential_id)
-				const usable = await loadPersonalCredentials(
-					input.db,
-					input.ownerPersonId,
-					orgIds,
-					input.now ?? new Date(),
-					ownerIdFromStored(orgId),
-				)
-				return [orgId, usable] as const
-			}),
-		).then((entries) => new Map(entries)),
-	])
+	const [credentials, usableByOrg] = yield* Effect.all(
+		[
+			legacy('listOrgCredentialsByIds', () =>
+				listOrgCredentialsByIds(input.db, ownerOrgId, ids),
+			),
+			Effect.forEach(
+				grantedOrgIds,
+				Effect.fn('personal-credentials.loadUsableByOrg')(function* (orgId) {
+					const orgIds = grants
+						.filter((row) => row.org_id === orgId)
+						.map((row) => row.credential_id)
+					const usable = yield* loadPersonalCredentials(
+						input.db,
+						input.ownerPersonId,
+						orgIds,
+						input.now ?? new Date(yield* Clock.currentTimeMillis),
+						ownerIdFromStored(orgId),
+					)
+					return [orgId, usable] as const
+				}),
+				{ concurrency: 'unbounded' },
+			).pipe(Effect.map((entries) => new Map(entries))),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const bound = new Map<string, boolean>()
 	for (const orgId of grantedOrgIds) {
 		bound.set(
 			orgId,
-			Boolean(await loadOrgBindingForOrg(input.db, input.ownerPersonId, orgId)),
+			Boolean(
+				yield* legacy('loadOrgBindingForOrg', () =>
+					loadOrgBindingForOrg(input.db, input.ownerPersonId, orgId),
+				),
+			),
 		)
 	}
 	return grants.flatMap((row) => {
@@ -396,22 +443,28 @@ export async function listPersonalCredentialOrgGrants(input: {
 			},
 		]
 	})
-}
+})
 
 /** Org access ended: the person's personal credentials stop working there. */
-export async function deletePersonalCredentialOrgGrantsForMember(input: {
+export const deletePersonalCredentialOrgGrantsForMember = Effect.fn(
+	'personal-credentials.deletePersonalCredentialOrgGrantsForMember',
+)(function* (input: {
 	db: D1Database
 	orgId: OwnerId
 	personId: string
-}): Promise<number> {
-	const result = await input.db
-		.prepare(
-			`DELETE FROM credential_org_grants WHERE org_id = ? AND user_id = ?`,
-		)
-		.bind(input.orgId, input.personId)
-		.run()
+}): Effect.fn.Return<number, unknown> {
+	const result = yield* d1(
+		'personal-credentials.deletePersonalCredentialOrgGrantsForMember',
+		() =>
+			input.db
+				.prepare(
+					`DELETE FROM credential_org_grants WHERE org_id = ? AND user_id = ?`,
+				)
+				.bind(input.orgId, input.personId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.meta.changes ?? 0
-}
+})
 
 /**
  * The actor's own personal credentials granted to `orgId` and still usable
@@ -419,30 +472,43 @@ export async function deletePersonalCredentialOrgGrantsForMember(input: {
  * it. Nobody else's personal credentials are ever candidates, whatever the
  * actor's role.
  */
-export async function listPersonalCredentialCandidates(input: {
+export const listPersonalCredentialCandidates = Effect.fn(
+	'personal-credentials.listPersonalCredentialCandidates',
+)(function* (input: {
 	db: D1Database
 	actorPersonId: PersonId | null
 	orgId: OwnerId
 	now?: Date
-}): Promise<Array<PersonalCredential>> {
+}): Effect.fn.Return<Array<PersonalCredential>, unknown> {
 	const actor = input.actorPersonId
 	if (!actor) return []
-	const actorPersonalOrgId = await loadPersonalOrgIdForPerson(input.db, actor)
+	const actorPersonalOrgId = yield* legacy('loadPersonalOrgIdForPerson', () =>
+		loadPersonalOrgIdForPerson(input.db, actor),
+	)
 	if (input.orgId === actorPersonalOrgId) return []
-	if (!(await loadOrgBindingForOrg(input.db, actor, input.orgId))) return []
-	const rows = await input.db
-		.prepare(
-			`SELECT credential_id FROM credential_org_grants
+	if (
+		!(yield* legacy('loadOrgBindingForOrg', () =>
+			loadOrgBindingForOrg(input.db, actor, input.orgId),
+		))
+	)
+		return []
+	const rows = yield* d1(
+		'personal-credentials.listPersonalCredentialCandidates',
+		() =>
+			input.db
+				.prepare(
+					`SELECT credential_id FROM credential_org_grants
 			WHERE org_id = ? AND user_id = ? ORDER BY credential_id`,
-		)
-		.bind(input.orgId, actor)
-		.all<{ credential_id: string }>()
+				)
+				.bind(input.orgId, actor)
+				.all<{ credential_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const ids = (rows.results ?? []).map((row) => row.credential_id)
-	const credentials = await loadPersonalCredentials(
+	const credentials = yield* loadPersonalCredentials(
 		input.db,
 		actor,
 		ids,
-		input.now ?? new Date(),
+		input.now ?? new Date(yield* Clock.currentTimeMillis),
 		input.orgId,
 	)
 	return ids.flatMap((id) => {
@@ -450,41 +516,49 @@ export async function listPersonalCredentialCandidates(input: {
 		if (!credential) return []
 		return [{ ...credential, ownerKind: 'user' as const, ownerPersonId: actor }]
 	})
-}
+})
 
 /**
  * Use check for a personal credential in a run of `orgId`: it passes only
  * for the owner, through a live org grant. Throws the same denial whether
  * the credential is missing, someone else's, or not granted to the org.
  */
-export async function authorizePersonalCredentialUse(input: {
+export const authorizePersonalCredentialUse = Effect.fn(
+	'personal-credentials.authorizePersonalCredentialUse',
+)(function* (input: {
 	db: D1Database
 	actorPersonId: PersonId | null
 	orgId: OwnerId
 	credentialId: string
 	now?: Date
-}): Promise<PersonalCredential> {
-	const candidates = await listPersonalCredentialCandidates(input)
+}): Effect.fn.Return<PersonalCredential, unknown> {
+	const candidates = yield* listPersonalCredentialCandidates(input)
 	const credential = candidates.find(
 		(candidate) => candidate.id === input.credentialId,
 	)
 	if (credential) return credential
 	// Only the actor's own personal org is read, so the denial says nothing
 	// about anyone else's credentials.
-	const own = input.actorPersonId
-		? await getOrgCredential(
-				input.db,
-				await loadPersonalOrgIdForPerson(input.db, input.actorPersonId),
-				input.credentialId,
-			)
+	const actorPersonId = input.actorPersonId
+	const own = actorPersonId
+		? yield* Effect.gen(function* () {
+				const ownerOrgId = yield* legacy('loadPersonalOrgIdForPerson', () =>
+					loadPersonalOrgIdForPerson(input.db, actorPersonId),
+				)
+				return yield* legacy('getOrgCredential', () =>
+					getOrgCredential(input.db, ownerOrgId, input.credentialId),
+				)
+			})
 		: null
 	const family = credentialPermissionFamily(own?.kind ?? 'secret')
-	throw new AuthorizationError({
-		code: 'missing_permission',
-		permission: `${family}:use`,
-		orgId: input.orgId,
-		resource: missingCredentialResource(input.orgId, input.credentialId),
-		message:
-			'Not allowed to use this personal credential in this org. Only its owner can, after granting it to the org.',
-	})
-}
+	return yield* Effect.fail(
+		new AuthorizationError({
+			code: 'missing_permission',
+			permission: `${family}:use`,
+			orgId: input.orgId,
+			resource: missingCredentialResource(input.orgId, input.credentialId),
+			message:
+				'Not allowed to use this personal credential in this org. Only its owner can, after granting it to the org.',
+		}),
+	)
+})

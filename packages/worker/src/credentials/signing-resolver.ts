@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import type { EffectCredentialResolver } from './resolve-credential.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Signing through `resolveCredential` (`use: 'signing'`): the value is key
  * material that never leaves the host. A caller asks for a signature (a JWT
@@ -42,7 +46,10 @@ import {
 	recordRawSigningEvent,
 	type RawSigningRefusalReason,
 } from './raw-signing-store.ts'
-import type { CredentialResolver, ResolverCall } from './credential-resolver.ts'
+import type {
+	CredentialTargetFor,
+	ResolverCall,
+} from './credential-resolver.ts'
 import {
 	authorizeStoredCredential,
 	findStoredCredential,
@@ -123,45 +130,59 @@ function rawSigningEventBase(
 	}
 }
 
-async function sign(
+const sign = Effect.fn('signing-resolver.sign')(function* (
 	value: string,
 	operation: SigningOperation,
 	prepared: PreparedHttpSignature | null,
-): Promise<SigningResult> {
+): Effect.fn.Return<SigningResult, unknown> {
 	switch (operation.type) {
 		case 'http-signature': {
-			const headers = await signHttpRequest(value, operation, prepared!)
+			const headers = yield* legacy('signHttpRequest', () =>
+				signHttpRequest(value, operation, prepared!),
+			)
 			return {
 				signature: headers.authorization ?? headers.signature!,
 				headers,
 			}
 		}
 		case 'rsa-sha256':
-			return { signature: await signRawRsaSha256(value, operation) }
+			return {
+				signature: yield* legacy('signRawRsaSha256', () =>
+					signRawRsaSha256(value, operation),
+				),
+			}
 		case 'jwt':
-			return { signature: await signJwtWithSecret(value, operation) }
+			return {
+				signature: yield* legacy('signJwtWithSecret', () =>
+					signJwtWithSecret(value, operation),
+				),
+			}
 		case 'hmac':
 			return {
-				signature: await computeWebhookHmacSignature({
-					algorithm: operation.algorithm,
-					secret: value,
-					body:
-						typeof operation.message === 'string'
-							? (new TextEncoder().encode(operation.message)
-									.buffer as ArrayBuffer)
-							: operation.message,
-					encoding: operation.encoding,
-					prefix: operation.prefix,
-				}),
+				signature: yield* legacy('computeWebhookHmacSignature', () =>
+					computeWebhookHmacSignature({
+						algorithm: operation.algorithm,
+						secret: value,
+						body:
+							typeof operation.message === 'string'
+								? (new TextEncoder().encode(operation.message)
+										.buffer as ArrayBuffer)
+								: operation.message,
+						encoding: operation.encoding,
+						prefix: operation.prefix,
+					}),
+				),
 			}
 		default: {
 			const exhaustive: never = operation
-			throw new Error(`Unhandled signing operation: ${String(exhaustive)}`)
+			return yield* Effect.fail(
+				new Error(`Unhandled signing operation: ${String(exhaustive)}`),
+			)
 		}
 	}
-}
+})
 
-export const signingCredentialResolver: CredentialResolver<'signing'> = {
+export const signingCredentialResolver: EffectCredentialResolver<'signing'> = {
 	auditSubject: (credential) => ({
 		use: credential.use,
 		resourceType: 'secret',
@@ -179,10 +200,12 @@ export const signingCredentialResolver: CredentialResolver<'signing'> = {
 				: {}),
 		},
 	}),
-	async resolve(call) {
+	resolve: Effect.fn('signing-resolver.resolve')(function* (
+		call: ResolverCall<CredentialTargetFor<'signing'>>,
+	) {
 		const { credential } = call
 		const { operation } = credential
-		const lookup = await findStoredCredential(call, credential.credentialId)
+		const lookup = yield* findStoredCredential(call, credential.credentialId)
 		let prepared: PreparedHttpSignature | null = null
 		const rawEvent =
 			operation.type === 'rsa-sha256' && lookup
@@ -192,71 +215,89 @@ export const signingCredentialResolver: CredentialResolver<'signing'> = {
 						lookup.found.ownerId,
 					)
 				: null
-		const authorizeSigning = async () => {
-			const expectedKind =
-				operation.type === 'hmac' && lookup?.found.kind === 'secret'
-					? 'secret'
-					: 'signing'
-			const found = await authorizeStoredCredential(
-				call,
-				credential.credentialId,
-				lookup,
-				expectedKind,
-			)
-			if (operation.type === 'http-signature') {
-				prepared = await prepareHttpSignature(operation)
-				// The host the client named must be the host the signature covers.
-				if (prepared.host !== credential.requestHost.trim().toLowerCase()) {
-					throw new CredentialRequestRefusedError(
-						'host_not_allowed',
-						'The url host does not match the host this signature is for.',
-					)
-				}
-			}
-			if (!credentialHostsAllow(found.allowedHosts, credential.requestHost)) {
-				throw new CredentialRequestRefusedError(
-					'host_not_allowed',
-					'This credential does not sign requests to that host.',
+		const authorizeSigning = Effect.fn('signing-resolver.authorizeSigning')(
+			function* () {
+				const expectedKind =
+					operation.type === 'hmac' && lookup?.found.kind === 'secret'
+						? 'secret'
+						: 'signing'
+				const found = yield* authorizeStoredCredential(
+					call,
+					credential.credentialId,
+					lookup,
+					expectedKind,
 				)
-			}
-			if (operation.type === 'rsa-sha256') {
-				readRawRsaMessage(operation)
-				const setting = await readRawSigningSetting(
-					call.input.env.APP_DB,
-					found.credentialId,
-				)
-				if (!setting?.enabled) {
-					throw new CredentialRequestRefusedError(
-						'raw_signing_off',
-						'Raw signing is off for this credential. Only its owner can turn it on, on the credential\'s page on the Kody website. Prefer { type: "http-signature" }, which signs only requests to the credential\'s hosts.',
+				if (operation.type === 'http-signature') {
+					prepared = yield* legacy('prepareHttpSignature', () =>
+						prepareHttpSignature(operation),
 					)
-				}
-			}
-		}
-		return {
-			async authorize() {
-				try {
-					await authorizeSigning()
-				} catch (error) {
-					const reason = rawEvent ? rawRefusalReason(error) : null
-					if (rawEvent && reason) {
-						await recordRawSigningEvent(call.input.env.APP_DB, {
-							...rawEvent,
-							messageBytes: null,
-							outcome: 'refused',
-							refusalReason: reason,
-						})
+					// The host the client named must be the host the signature covers.
+					if (prepared.host !== credential.requestHost.trim().toLowerCase()) {
+						return yield* Effect.fail(
+							new CredentialRequestRefusedError(
+								'host_not_allowed',
+								'The url host does not match the host this signature is for.',
+							),
+						)
 					}
-					throw error
+				}
+				if (!credentialHostsAllow(found.allowedHosts, credential.requestHost)) {
+					return yield* Effect.fail(
+						new CredentialRequestRefusedError(
+							'host_not_allowed',
+							'This credential does not sign requests to that host.',
+						),
+					)
+				}
+				if (operation.type === 'rsa-sha256') {
+					readRawRsaMessage(operation)
+					const setting = yield* readRawSigningSetting(
+						call.input.env.APP_DB,
+						found.credentialId,
+					)
+					if (!setting?.enabled) {
+						return yield* Effect.fail(
+							new CredentialRequestRefusedError(
+								'raw_signing_off',
+								'Raw signing is off for this credential. Only its owner can turn it on, on the credential\'s page on the Kody website. Prefer { type: "http-signature" }, which signs only requests to the credential\'s hosts.',
+							),
+						)
+					}
 				}
 			},
-			async apply(): Promise<SigningResult> {
+		)
+		return {
+			authorize: Effect.fn('signing-resolver.authorize')(function* () {
+				yield* authorizeSigning().pipe(
+					Effect.catchCause((cause) =>
+						Effect.gen(function* () {
+							const error = Cause.squash(cause)
+							const reason = rawEvent ? rawRefusalReason(error) : null
+							if (rawEvent && reason) {
+								yield* recordRawSigningEvent(call.input.env.APP_DB, {
+									...rawEvent,
+									messageBytes: null,
+									outcome: 'refused',
+									refusalReason: reason,
+								})
+							}
+							return yield* Effect.fail(error)
+						}),
+					),
+				)
+			}),
+			apply: Effect.fn('signing-resolver.apply')(function* (): Effect.fn.Return<
+				SigningResult,
+				unknown
+			> {
 				// `authorize` returned, so the lookup found a usable credential.
-				const value = await lookup!.readValue()
-				const result = await sign(value, operation, prepared)
+				const value = yield* legacy('lookup.readValue', () =>
+					lookup!.readValue(),
+				)
+				const result = yield* sign(value, operation, prepared)
 				if (rawEvent && operation.type === 'rsa-sha256') {
 					// Fail closed: no history row, no signature.
-					await recordRawSigningEvent(call.input.env.APP_DB, {
+					yield* recordRawSigningEvent(call.input.env.APP_DB, {
 						...rawEvent,
 						messageBytes: readRawRsaMessage(operation).bytes.byteLength,
 						outcome: 'signed',
@@ -264,8 +305,8 @@ export const signingCredentialResolver: CredentialResolver<'signing'> = {
 					})
 				}
 				return result
-			},
+			}),
 		}
-	},
+	}),
 	isFound: () => true,
 }

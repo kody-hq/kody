@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Invariant: secret values never enter package or user code. Every
  * package-facing `packageSecrets.get` path returns an opaque `{{secret:…}}`
@@ -191,19 +192,21 @@ async function setup() {
 		stamp: typeof attestedPackageStamp,
 		access?: 'presence' | 'value',
 	) =>
-		resolveCredential({
-			env,
-			orgId,
-			actor: callerContext.request,
-			packageStamp: stamp(packageId),
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'package-secret-mount',
-				alias,
-				callerContext,
-				...(access ? { access } : {}),
-			},
-		})
+		runEdge(
+			resolveCredential({
+				env,
+				orgId,
+				actor: callerContext.request,
+				packageStamp: stamp(packageId),
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'package-secret-mount',
+					alias,
+					callerContext,
+					...(access ? { access } : {}),
+				},
+			}),
+		)
 	// CapabilityProxy takes the package graph's signed binding, never the id.
 	const packageBinding = await signLocalExecutePackageBinding({
 		env,

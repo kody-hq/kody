@@ -1,6 +1,8 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import {
+	mappingFixtureNow as now,
 	mineTarget as mine,
 	orgDefaultTarget as orgDefault,
 	setupPackageCredentialMappingFixture,
@@ -10,6 +12,7 @@ import {
 	buildCredentialApprovalHref,
 	parseCredentialApprovalQuery,
 	type CredentialMappingProposalChange,
+	type CredentialMappingChange,
 } from '#universal/credential-contracts.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import {
@@ -17,6 +20,10 @@ import {
 	resolveCredentialApproval,
 } from './credential-approval.ts'
 import * as needsClosure from './credential-needs-closure.ts'
+import {
+	resolveMappingChanges,
+	writeMappingChanges,
+} from './package-credential-mapping-changes.ts'
 import { describePackageCredentialNeeds } from './package-credential-needs.ts'
 
 vi.mock(
@@ -37,16 +44,31 @@ async function setup() {
 	const t = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
+	const scopeFor = (person: MappingFixturePerson, role: OrgRole) =>
+		runEdge(t.scopeFor(person, role))
+	const apply = async (
+		person: MappingFixturePerson,
+		role: OrgRole,
+		changes: Array<CredentialMappingChange>,
+	) => {
+		const scope = await scopeFor(person, role)
+		const resolved = await runEdge(resolveMappingChanges(scope, changes))
+		if (!resolved.some((change) => change.error))
+			await runEdge(writeMappingChanges(scope, resolved, { now }))
+		return resolved
+	}
 	const needsFor = async (person: MappingFixturePerson, role: OrgRole) =>
 		Object.fromEntries(
 			(
-				await describePackageCredentialNeeds({
-					env: t.env,
-					request: t.requestAs(person, role),
-					ownerUserId: t.acmeId,
-					sourceId: t.savedPackage.sourceId,
-					packageId: t.savedPackage.id,
-				})
+				await runEdge(
+					describePackageCredentialNeeds({
+						env: t.env,
+						request: t.requestAs(person, role),
+						ownerUserId: t.acmeId,
+						sourceId: t.savedPackage.sourceId,
+						packageId: t.savedPackage.id,
+					}),
+				)
 			).map((need) => [
 				need.key,
 				{ status: need.status, autoPick: need.autoPick, source: need.source },
@@ -63,7 +85,7 @@ async function setup() {
 				'https://kody.test',
 			).searchParams,
 		)
-		const scope = await t.scopeFor('bea', 'owner')
+		const scope = await scopeFor('bea', 'owner')
 		const { view } = await resolveCredentialApproval(scope, proposal)
 		return approveCredentialProposal({
 			scope,
@@ -71,7 +93,7 @@ async function setup() {
 			fingerprint: view.fingerprint,
 		})
 	}
-	return { ...t, needsFor, approve }
+	return { ...t, scopeFor, apply, needsFor, approve }
 }
 
 test('an approved org default resolves an ambiguous need in packageGet', async () => {
@@ -154,13 +176,15 @@ test('executor needs read as visitor-supplied, and only provider matches are lis
 	await t.env.APP_DB.prepare(
 		`UPDATE secret_entries SET provider = NULL WHERE name = 'unlabeled'`,
 	).run()
-	const needs = await describePackageCredentialNeeds({
-		env: t.env,
-		request: t.requestAs('bea', 'owner'),
-		ownerUserId: t.acmeId,
-		sourceId: t.savedPackage.sourceId,
-		packageId: t.savedPackage.id,
-	})
+	const needs = await runEdge(
+		describePackageCredentialNeeds({
+			env: t.env,
+			request: t.requestAs('bea', 'owner'),
+			ownerUserId: t.acmeId,
+			sourceId: t.savedPackage.sourceId,
+			packageId: t.savedPackage.id,
+		}),
+	)
 	expect(
 		needs.map((need) => ({
 			key: need.key,

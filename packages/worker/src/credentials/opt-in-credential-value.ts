@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 /**
  * Whether a value fits an opt-in credential kind (ADR 0068). A leaf module so
  * every secret write path, including the secrets service, can check it.
@@ -23,12 +24,11 @@ export function assertOptInCredentialValue(input: {
 }) {
 	switch (input.kind) {
 		case 'url': {
-			let url: URL
-			try {
-				url = new URL(input.value.trim())
-			} catch {
+			const urlResult = Result.try(() => new URL(input.value.trim()))
+			if (Result.isFailure(urlResult)) {
 				throw new McpCallerError('A url credential value is a whole URL.')
 			}
+			const url: URL = urlResult.success
 			if (url.protocol !== 'https:') {
 				throw new McpCallerError('A url credential value must use https://.')
 			}
@@ -45,12 +45,8 @@ export function assertOptInCredentialValue(input: {
 			return
 		}
 		case 'login': {
-			let parsed: unknown
-			try {
-				parsed = JSON.parse(input.value)
-			} catch {
-				parsed = null
-			}
+			const parsedResult = Result.try(() => JSON.parse(input.value))
+			const parsed: unknown = Result.getOrElse(parsedResult, () => null)
 			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
 				throw new McpCallerError(
 					'A login credential value is a JSON object of its login fields, for example {"username":"…","password":"…"}.',

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Placeholders and credential() share one resolution rule: org credentials
  * plus the actor's own personal credentials granted into the org.
@@ -117,21 +118,23 @@ async function setup() {
 		})
 
 	const resolveSecret = (actor: ReturnType<typeof requestAs>) =>
-		resolveCredential({
-			env,
-			orgId: acmeId,
-			actor,
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'secret',
-				name: 'MY_TOKEN',
-				storageContext: {
-					sessionId: null,
-					appId: null,
-					packageId: null,
+		runEdge(
+			resolveCredential({
+				env,
+				orgId: acmeId,
+				actor,
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'secret',
+					name: 'MY_TOKEN',
+					storageContext: {
+						sessionId: null,
+						appId: null,
+						packageId: null,
+					},
 				},
-			},
-		})
+			}),
+		)
 
 	scheduledAudits.length = 0
 	return { db, env, people, acmeId, secretId, requestAs, resolveSecret }
@@ -144,12 +147,14 @@ test('a secret placeholder resolves a personal credential granted into the org',
 		t.resolveSecret(t.requestAs('ann', 'member')),
 	).rejects.toBeInstanceOf(AuthorizationError)
 
-	await grantPersonalCredentialToOrg({
-		db: t.db,
-		ownerPersonId: t.people.ann.personId,
-		credentialId: t.secretId,
-		orgId: t.acmeId,
-	})
+	await runEdge(
+		grantPersonalCredentialToOrg({
+			db: t.db,
+			ownerPersonId: t.people.ann.personId,
+			credentialId: t.secretId,
+			orgId: t.acmeId,
+		}),
+	)
 
 	await expect(
 		t.resolveSecret(t.requestAs('ann', 'member')),

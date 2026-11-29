@@ -1,3 +1,6 @@
+import * as Result from 'effect/Result'
+import * as Effect from 'effect/Effect'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Reads a stored private key into PKCS#8 DER, the only private-key format
  * WebCrypto imports. PKCS#1 RSA (`BEGIN RSA PRIVATE KEY`) and SEC1 EC
@@ -90,7 +93,9 @@ export function privateKeyPemToPkcs8(value: string): {
 }
 
 /** Imports a stored private key for signing; `fits` says what the algorithm needs. */
-export async function importPrivateKeyPem(input: {
+export const importPrivateKeyPem = Effect.fn(
+	'private-key-pem.importPrivateKeyPem',
+)(function* (input: {
 	value: string
 	algorithm:
 		| AlgorithmIdentifier
@@ -99,17 +104,24 @@ export async function importPrivateKeyPem(input: {
 		| EcKeyImportParams
 	fits: string
 }) {
-	const { der, format } = privateKeyPemToPkcs8(input.value)
-	try {
-		return await crypto.subtle.importKey('pkcs8', der, input.algorithm, false, [
-			'sign',
-		])
-	} catch {
-		throw new McpCallerError(
-			`The signing key (${format}) could not be imported for ${input.fits}. Check the key type and curve, and that the PEM is complete.`,
-		)
-	}
-}
+	const { der, format } = yield* Effect.try({
+		try: () => privateKeyPemToPkcs8(input.value),
+		catch: (error) => error,
+	})
+	return yield* outbound(
+		'private-key-pem.importPrivateKeyPem.crypto.subtle.importKey',
+		() =>
+			crypto.subtle.importKey('pkcs8', der, input.algorithm, false, ['sign']),
+		{ timeout: '30 seconds' },
+	).pipe(
+		Effect.mapError(
+			() =>
+				new McpCallerError(
+					`The signing key (${format}) could not be imported for ${input.fits}. Check the key type and curve, and that the PEM is complete.`,
+				),
+		),
+	)
+})
 
 function unsupportedLabelError(label: string) {
 	if (/PUBLIC KEY|CERTIFICATE/.test(label)) {
@@ -132,16 +144,15 @@ function decodeBody(body: string, label: string | null) {
 				: `The signing key is empty. ${acceptedPrivateKeyPems}`,
 		)
 	}
-	let der: Uint8Array
-	try {
-		der = base64ToBytes(base64)
-	} catch {
+	const derResult = Result.try(() => base64ToBytes(base64))
+	if (Result.isFailure(derResult)) {
 		throw new McpCallerError(
 			label
 				? `The signing key's ${where} is not valid base64.`
 				: `The signing key is not a PEM private key. ${acceptedPrivateKeyPems}`,
 		)
 	}
+	const der: Uint8Array = derResult.success
 	return new Uint8Array(der)
 }
 
