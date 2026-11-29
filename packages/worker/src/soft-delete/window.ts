@@ -1,3 +1,4 @@
+// effect-migration: blocked synchronous time defaults are used by other slices
 export const softDeleteRetentionDays = 30
 
 export function softDeletePurgeCutoffIso(now: Date = new Date()): string {

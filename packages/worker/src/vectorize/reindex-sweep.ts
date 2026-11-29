@@ -1,3 +1,6 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 import {
 	mergeVectorReindexResults,
 	reindexVectorCandidates,
@@ -38,9 +41,13 @@ export type VectorReindexSweepResult = VectorReindexResult & {
  */
 export const capabilityReindexTimeBudgetMs = 70_000
 
-export function hasReachedReindexDeadline(deadlineMs?: number) {
-	return deadlineMs !== undefined && Date.now() >= deadlineMs
-}
+export const hasReachedReindexDeadline = Effect.fn(
+	'vectorize.hasReachedDeadline',
+)(function* (deadlineMs?: number) {
+	return (
+		deadlineMs !== undefined && (yield* Clock.currentTimeMillis) >= deadlineMs
+	)
+})
 
 export function isCapabilityReindexPhase(
 	value: unknown,
@@ -98,7 +105,9 @@ export function toVectorReindexSweepResult(
 	}
 }
 
-export async function reindexVectorCandidateList(input: {
+export const reindexVectorCandidateList = Effect.fn(
+	'vectorize.reindexCandidateList',
+)(function* (input: {
 	env: Env
 	index: VectorizeIndex
 	kind: string
@@ -106,7 +115,7 @@ export async function reindexVectorCandidateList(input: {
 	afterId?: string | null
 	deadlineMs?: number
 	force?: boolean
-}): Promise<VectorReindexSweepResult> {
+}) {
 	const startIndex = findResumeIndex(input.candidates, input.afterId)
 	const pageResults: Array<VectorReindexResult> = []
 	let afterId = input.afterId ?? null
@@ -116,7 +125,10 @@ export async function reindexVectorCandidateList(input: {
 		offset < input.candidates.length;
 		offset += vectorReindexUpsertBatchSize
 	) {
-		if (hasReachedReindexDeadline(input.deadlineMs) && pageResults.length > 0) {
+		if (
+			(yield* hasReachedReindexDeadline(input.deadlineMs)) &&
+			pageResults.length > 0
+		) {
 			return toVectorReindexSweepResult(
 				mergeVectorReindexResults(input.kind, pageResults),
 				{ complete: false, afterId },
@@ -127,7 +139,7 @@ export async function reindexVectorCandidateList(input: {
 			offset + vectorReindexUpsertBatchSize,
 		)
 		pageResults.push(
-			await reindexVectorCandidates({
+			yield* reindexVectorCandidates({
 				env: input.env,
 				index: input.index,
 				kind: input.kind,
@@ -142,52 +154,30 @@ export async function reindexVectorCandidateList(input: {
 		mergeVectorReindexResults(input.kind, pageResults),
 		{ complete: true, afterId: null },
 	)
-}
+})
 
-export async function reindexPagedVectorRows<Row>(input: {
-	env: Env
-	index: VectorizeIndex
-	kind: string
-	pageSize: number
-	afterId?: string | null
-	deadlineMs?: number
-	force?: boolean
-	listPage: (input: {
-		afterId: string | null
-		limit: number
-	}) => Promise<Array<Row>>
-	rowId: (row: Row) => string
-	toCandidate: (row: Row) => VectorReindexCandidate | null
-}): Promise<VectorReindexSweepResult> {
-	const pageResults: Array<VectorReindexResult> = []
-	let afterId = input.afterId ?? null
+export const reindexPagedVectorRows = Effect.fn('vectorize.reindexPagedRows')(
+	function* <Row>(input: {
+		env: Env
+		index: VectorizeIndex
+		kind: string
+		pageSize: number
+		afterId?: string | null
+		deadlineMs?: number
+		force?: boolean
+		listPage: (input: {
+			afterId: string | null
+			limit: number
+		}) => Promise<Array<Row>>
+		rowId: (row: Row) => string
+		toCandidate: (row: Row) => VectorReindexCandidate | null
+	}) {
+		const pageResults: Array<VectorReindexResult> = []
+		let afterId = input.afterId ?? null
 
-	while (true) {
-		if (hasReachedReindexDeadline(input.deadlineMs) && pageResults.length > 0) {
-			return toVectorReindexSweepResult(
-				mergeVectorReindexResults(input.kind, pageResults),
-				{ complete: false, afterId },
-			)
-		}
-
-		const rows = await input.listPage({
-			afterId,
-			limit: input.pageSize,
-		})
-		if (rows.length === 0) {
-			return toVectorReindexSweepResult(
-				mergeVectorReindexResults(input.kind, pageResults),
-				{ complete: true, afterId: null },
-			)
-		}
-
-		for (
-			let offset = 0;
-			offset < rows.length;
-			offset += vectorReindexUpsertBatchSize
-		) {
+		while (true) {
 			if (
-				hasReachedReindexDeadline(input.deadlineMs) &&
+				(yield* hasReachedReindexDeadline(input.deadlineMs)) &&
 				pageResults.length > 0
 			) {
 				return toVectorReindexSweepResult(
@@ -195,35 +185,64 @@ export async function reindexPagedVectorRows<Row>(input: {
 					{ complete: false, afterId },
 				)
 			}
-			const chunk = rows.slice(offset, offset + vectorReindexUpsertBatchSize)
-			const candidates = chunk.flatMap((row) => {
-				const candidate = input.toCandidate(row)
-				return candidate ? [candidate] : []
-			})
-			if (candidates.length > 0) {
-				pageResults.push(
-					await reindexVectorCandidates({
-						env: input.env,
-						index: input.index,
-						kind: input.kind,
-						candidates,
-						force: input.force,
-					}),
-				)
-			} else {
-				pageResults.push({ upserted: 0 })
-			}
-			afterId = input.rowId(chunk[chunk.length - 1]!)
-		}
 
-		if (rows.length < input.pageSize) {
-			return toVectorReindexSweepResult(
-				mergeVectorReindexResults(input.kind, pageResults),
-				{ complete: true, afterId: null },
+			const rows = yield* legacy('vectorize.listReindexPage', () =>
+				input.listPage({
+					afterId,
+					limit: input.pageSize,
+				}),
 			)
+			if (rows.length === 0) {
+				return toVectorReindexSweepResult(
+					mergeVectorReindexResults(input.kind, pageResults),
+					{ complete: true, afterId: null },
+				)
+			}
+
+			for (
+				let offset = 0;
+				offset < rows.length;
+				offset += vectorReindexUpsertBatchSize
+			) {
+				if (
+					(yield* hasReachedReindexDeadline(input.deadlineMs)) &&
+					pageResults.length > 0
+				) {
+					return toVectorReindexSweepResult(
+						mergeVectorReindexResults(input.kind, pageResults),
+						{ complete: false, afterId },
+					)
+				}
+				const chunk = rows.slice(offset, offset + vectorReindexUpsertBatchSize)
+				const candidates = chunk.flatMap((row) => {
+					const candidate = input.toCandidate(row)
+					return candidate ? [candidate] : []
+				})
+				if (candidates.length > 0) {
+					pageResults.push(
+						yield* reindexVectorCandidates({
+							env: input.env,
+							index: input.index,
+							kind: input.kind,
+							candidates,
+							force: input.force,
+						}),
+					)
+				} else {
+					pageResults.push({ upserted: 0 })
+				}
+				afterId = input.rowId(chunk[chunk.length - 1]!)
+			}
+
+			if (rows.length < input.pageSize) {
+				return toVectorReindexSweepResult(
+					mergeVectorReindexResults(input.kind, pageResults),
+					{ complete: true, afterId: null },
+				)
+			}
 		}
-	}
-}
+	},
+)
 
 function findResumeIndex(
 	candidates: ReadonlyArray<VectorReindexCandidate>,

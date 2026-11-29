@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -11,10 +12,10 @@ const mockModule = vi.hoisted(() => ({
 		vi.fn<typeof StorageBucketsService.listStorageBucketsMissingEstimates>(),
 	registerMissingRepoSessionStorageBuckets: vi.fn<
 		typeof StorageBucketsService.registerMissingRepoSessionStorageBuckets
-	>(async () => 0),
+	>(() => Effect.succeed(0)),
 	updateStorageBucketEstimate: vi.fn<
 		typeof StorageBucketsService.updateStorageBucketEstimate
-	>(async () => true),
+	>(() => Effect.succeed(true)),
 }))
 
 vi.mock('#worker/storage-runner.ts', () => ({
@@ -48,23 +49,25 @@ const { backfillStorageBucketEstimates } =
 
 test('backfill tolerates per-bucket probe failures and keeps sweeping peers', async () => {
 	consoleWarn.mockImplementation(() => {})
-	mockModule.listStorageBucketsMissingEstimates.mockResolvedValue([
-		{
-			userId: ownerIdFromStored('user-1'),
-			storageId: 'package:healthy-a',
-			kind: 'package',
-		},
-		{
-			userId: ownerIdFromStored('user-1'),
-			storageId: 'repo-session:unreachable',
-			kind: 'repo_session',
-		},
-		{
-			userId: ownerIdFromStored('user-2'),
-			storageId: 'exec:healthy-b',
-			kind: 'execute',
-		},
-	])
+	mockModule.listStorageBucketsMissingEstimates.mockReturnValue(
+		Effect.succeed([
+			{
+				userId: ownerIdFromStored('user-1'),
+				storageId: 'package:healthy-a',
+				kind: 'package',
+			},
+			{
+				userId: ownerIdFromStored('user-1'),
+				storageId: 'repo-session:unreachable',
+				kind: 'repo_session',
+			},
+			{
+				userId: ownerIdFromStored('user-2'),
+				storageId: 'exec:healthy-b',
+				kind: 'execute',
+			},
+		]),
+	)
 	mockModule.readInventoriedStorageBucketEstimatedBytes.mockImplementation(
 		async (input) => {
 			if (input.storageId === 'repo-session:unreachable') {
@@ -75,7 +78,9 @@ test('backfill tolerates per-bucket probe failures and keeps sweeping peers', as
 	)
 
 	const env = { APP_DB: {} } as Env
-	await expect(backfillStorageBucketEstimates({ env })).resolves.toEqual({
+	await expect(
+		Effect.runPromise(backfillStorageBucketEstimates({ env })),
+	).resolves.toEqual({
 		scanned: 3,
 		updated: 2,
 		failed: 1,

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { buildPackageJobId } from '#worker/jobs/package-job-id.ts'
@@ -21,69 +22,81 @@ const jobId = buildPackageJobId('pkg-1', 'inbox-refresh')
 
 test('resolveCronJobEnablementHint is null when the job is off or already on', async () => {
 	expect(
-		await resolveCronJobEnablementHint({
-			env,
-			orgId,
-			jobId,
-			jobName: 'inbox-refresh',
-			enabled: false,
-		}),
+		await Effect.runPromise(
+			resolveCronJobEnablementHint({
+				env,
+				orgId,
+				jobId,
+				jobName: 'inbox-refresh',
+				enabled: false,
+			}),
+		),
 	).toBeNull()
 	expect(mockModule.listEnablementsForInstance).not.toHaveBeenCalled()
 
-	mockModule.listEnablementsForInstance.mockResolvedValueOnce([{ state: 'on' }])
+	mockModule.listEnablementsForInstance.mockReturnValueOnce(
+		Effect.succeed([{ state: 'on' }]),
+	)
 	expect(
-		await resolveCronJobEnablementHint({
-			env,
-			orgId,
-			jobId,
-			jobName: 'inbox-refresh',
-			enabled: true,
-		}),
+		await Effect.runPromise(
+			resolveCronJobEnablementHint({
+				env,
+				orgId,
+				jobId,
+				jobName: 'inbox-refresh',
+				enabled: true,
+			}),
+		),
 	).toBeNull()
 })
 
 test('resolveCronJobEnablementHint returns the owner enablementEnable call without asking', async () => {
-	mockModule.listEnablementsForInstance.mockResolvedValueOnce([])
+	mockModule.listEnablementsForInstance.mockReturnValueOnce(Effect.succeed([]))
 	expect(
-		await resolveCronJobEnablementHint({
-			env,
-			orgId,
-			jobId,
-			jobName: 'inbox-refresh',
-			enabled: true,
-		}),
+		await Effect.runPromise(
+			resolveCronJobEnablementHint({
+				env,
+				orgId,
+				jobId,
+				jobName: 'inbox-refresh',
+				enabled: true,
+			}),
+		),
 	).toContain(
 		'enablementEnable({ packageId: "pkg-1", triggerKind: "cron", triggerName: "inbox-refresh" })',
 	)
 
-	mockModule.listEnablementsForInstance.mockResolvedValueOnce([
-		{ state: 'paused' },
-	])
+	mockModule.listEnablementsForInstance.mockReturnValueOnce(
+		Effect.succeed([{ state: 'paused' }]),
+	)
 	expect(
-		await resolveCronJobEnablementHint({
-			env,
-			orgId,
-			jobId,
-			jobName: 'inbox-refresh',
-			enabled: true,
-		}),
+		await Effect.runPromise(
+			resolveCronJobEnablementHint({
+				env,
+				orgId,
+				jobId,
+				jobName: 'inbox-refresh',
+				enabled: true,
+			}),
+		),
 	).toContain('paused enablement')
 })
 
 test('resolveCronJobEnablementHint returns null when the lookup fails', async () => {
 	consoleWarn.mockImplementation(() => {})
-	mockModule.listEnablementsForInstance.mockRejectedValueOnce(
-		new Error('D1 unavailable'),
+	mockModule.listEnablementsForInstance.mockReturnValueOnce(
+		Effect.fail(new Error('D1 unavailable')),
 	)
 	expect(
-		await resolveCronJobEnablementHint({
-			env,
-			orgId,
-			jobId,
-			jobName: 'inbox-refresh',
-			enabled: true,
-		}),
+		await Effect.runPromise(
+			resolveCronJobEnablementHint({
+				env,
+				orgId,
+				jobId,
+				jobName: 'inbox-refresh',
+				enabled: true,
+			}),
+		),
 	).toBeNull()
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'cron-job-enablement-hint-failed',

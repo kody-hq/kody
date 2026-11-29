@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 /**
  * Turning a cron enablement on must also turn its job row on. The scheduler
  * picks a job only when the row is enabled, then runs once per on enablement,
@@ -192,21 +193,23 @@ async function setup(job: Partial<JobRecord> = {}) {
 			)
 			.bind(orgId, people[person].userId)
 			.first<{ role: OrgRole }>()
-		return enableTriggerForCaller({
-			env,
-			baseUrl: 'https://kody.example',
-			request: deriveRequestContext({
-				user: people[person],
-				source: { kind: 'session' },
-				orgBinding: {
-					org: { id: orgId, slug: 'quillworks' },
-					role: row?.role ?? null,
-				},
+		return Effect.runPromise(
+			enableTriggerForCaller({
+				env,
+				baseUrl: 'https://kody.example',
+				request: deriveRequestContext({
+					user: people[person],
+					source: { kind: 'session' },
+					orgBinding: {
+						org: { id: orgId, slug: 'quillworks' },
+						role: row?.role ?? null,
+					},
+				}),
+				packageIdOrKodyId: 'pkg-shared',
+				kind: 'cron',
+				name: jobName,
 			}),
-			packageIdOrKodyId: 'pkg-shared',
-			kind: 'cron',
-			name: jobName,
-		})
+		)
 	}
 	const readJob = async () => (await getJobRowById(db, orgId, jobId))!.record
 	const requestFor = async (person: keyof typeof people) => {
@@ -258,7 +261,9 @@ test('re-enabling an enablement that is already on still turns its disabled job 
 test('turning an enablement back on after it was turned off turns the job on', async () => {
 	const t = await setup()
 	const first = await t.enable('owner')
-	await disableEnablement({ db: t.db, orgId: t.orgId, id: first.id })
+	await Effect.runPromise(
+		disableEnablement({ db: t.db, orgId: t.orgId, id: first.id }),
+	)
 	await t.db
 		.prepare(`UPDATE jobs SET enabled = 0, next_run_at = ? WHERE id = ?`)
 		.bind(staleNextRunAt, t.jobId)
@@ -273,12 +278,14 @@ test('a member without job:write gets their enablement but the job stays as its 
 	const job = await t.readJob()
 	expect(job.enabled).toBe(false)
 	expect(job.nextRunAt).toBe(staleNextRunAt)
-	const live = await listEnablementsForInstance({
-		db: t.db,
-		orgId: t.orgId,
-		triggerKind: 'cron',
-		instanceId: t.jobId,
-	})
+	const live = await Effect.runPromise(
+		listEnablementsForInstance({
+			db: t.db,
+			orgId: t.orgId,
+			triggerKind: 'cron',
+			instanceId: t.jobId,
+		}),
+	)
 	expect(live).toHaveLength(1)
 })
 
@@ -286,14 +293,16 @@ async function enableWithJob(
 	t: Awaited<ReturnType<typeof setup>>,
 	person: 'owner' | 'bea',
 ) {
-	return await enableTriggerWithJobForCaller({
-		env: t.env,
-		baseUrl: 'https://kody.example',
-		request: await t.requestFor(person),
-		packageIdOrKodyId: 'pkg-shared',
-		kind: 'cron',
-		name: jobName,
-	})
+	return await Effect.runPromise(
+		enableTriggerWithJobForCaller({
+			env: t.env,
+			baseUrl: 'https://kody.example',
+			request: await t.requestFor(person),
+			packageIdOrKodyId: 'pkg-shared',
+			kind: 'cron',
+			name: jobName,
+		}),
+	)
 }
 
 test('a member without job:write is told the job stayed off, why, and how to get it', async () => {
@@ -374,18 +383,22 @@ test('a member without job:write audits only their enablement, not the job', asy
 test('turning an enablement off records who, from where, and the reason', async () => {
 	const t = await setup()
 	const enablement = await t.enable('owner')
-	await disableEnablementForCaller({
-		env: t.env,
-		request: await t.requestFor('owner'),
-		enablementId: enablement.id,
-		reason: 'Pausing while the API is down',
-	})
+	await Effect.runPromise(
+		disableEnablementForCaller({
+			env: t.env,
+			request: await t.requestFor('owner'),
+			enablementId: enablement.id,
+			reason: 'Pausing while the API is down',
+		}),
+	)
 	// A second turn-off changes nothing and records nothing.
-	await disableEnablementForCaller({
-		env: t.env,
-		request: await t.requestFor('owner'),
-		enablementId: enablement.id,
-	})
+	await Effect.runPromise(
+		disableEnablementForCaller({
+			env: t.env,
+			request: await t.requestFor('owner'),
+			enablementId: enablement.id,
+		}),
+	)
 	const offs = (
 		await listToggleAudit({ env: t.env, orgId: t.orgId, jobId: t.jobId })
 	).filter((entry) => entry.to === 'off')

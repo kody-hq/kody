@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
@@ -47,15 +48,17 @@ async function setup() {
 		.bind(owner!.id)
 		.run()
 	const plan = () =>
-		planEnablementRuns({
-			env: t.env,
-			orgId: t.acmeId,
-			packageId: t.savedPackage.id,
-			trigger: {
-				kind: 'cron',
-				instanceId: buildPackageJobId(t.savedPackage.id, 'daily'),
-			},
-		})
+		Effect.runPromise(
+			planEnablementRuns({
+				env: t.env,
+				orgId: t.acmeId,
+				packageId: t.savedPackage.id,
+				trigger: {
+					kind: 'cron',
+					instanceId: buildPackageJobId(t.savedPackage.id, 'daily'),
+				},
+			}),
+		)
 	const readEnablement = () =>
 		t.db
 			.prepare(

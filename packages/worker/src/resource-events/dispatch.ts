@@ -1,3 +1,9 @@
+// effect-edge: the evaluation budget scopes a Promise-returning callback
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import { checkPermission } from '#worker/authorization/authorize.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { getOrgCredential } from '#worker/credentials/credential-ids.ts'
@@ -36,7 +42,9 @@ export type ResourceEventDispatchHooks = {
 		topic: string
 	}) => Promise<Array<LoadedPackageSubscription>>
 	invoke?: typeof invokePackageSubscription
-	recordDrop?: typeof recordDroppedResourceEvent
+	recordDrop?: (
+		input: Parameters<typeof recordDroppedResourceEvent>[0],
+	) => Promise<void>
 	loadPackage?: (input: {
 		env: Env
 		orgId: string
@@ -62,7 +70,9 @@ export type ResourceEventDispatchHooks = {
  *
  * Best-effort: discovery and invocation failures are logged, never thrown.
  */
-export async function dispatchResourceChangeEvent(input: {
+export const dispatchResourceChangeEvent = Effect.fn(
+	'resource-events.dispatch',
+)(function* (input: {
 	env: Env
 	payload: OrgAuditOutboxPayload
 	hooks?: ResourceEventDispatchHooks
@@ -74,7 +84,7 @@ export async function dispatchResourceChangeEvent(input: {
 	if (!input.hooks?.loadSubscriptions && !env.BUNDLE_ARTIFACTS_KV) {
 		return { delivered: 0, dropped: [] }
 	}
-	const subscriptions = await loadSubscriptions({
+	const subscriptions = yield* loadSubscriptions({
 		env,
 		orgId: payload.orgId,
 		topic: projection.topic,
@@ -84,14 +94,18 @@ export async function dispatchResourceChangeEvent(input: {
 
 	const cause = payload.cause ?? null
 	const depth = (cause?.resourceEventDepth ?? 0) + 1
-	const recordDrop = input.hooks?.recordDrop ?? recordDroppedResourceEvent
+	const recordDropHook = input.hooks?.recordDrop
+	const recordDrop = recordDropHook
+		? (drop: Parameters<typeof recordDroppedResourceEvent>[0]) =>
+				legacy('resource-events.recordDropHook', () => recordDropHook(drop))
+		: recordDroppedResourceEvent
 	const dropped: Array<{
 		packageId: string
 		reason: ResourceEventDropReason
 	}> = []
 	if (depth > maxResourceEventDepth) {
 		const causingPackage = cause?.packageId
-			? await loadCausingPackage({
+			? yield* loadCausingPackage({
 					env,
 					orgId: payload.orgId,
 					packageId: cause.packageId,
@@ -99,7 +113,7 @@ export async function dispatchResourceChangeEvent(input: {
 				})
 			: null
 		if (causingPackage) {
-			await recordDrop({
+			yield* recordDrop({
 				env,
 				savedPackage: causingPackage,
 				topic: projection.topic,
@@ -114,7 +128,7 @@ export async function dispatchResourceChangeEvent(input: {
 	const recipients: Array<LoadedPackageSubscription> = []
 	for (const entry of subscriptions) {
 		if (cause?.packageId && entry.savedPackage.id === cause.packageId) {
-			await recordDrop({
+			yield* recordDrop({
 				env,
 				savedPackage: entry.savedPackage,
 				topic: projection.topic,
@@ -128,15 +142,20 @@ export async function dispatchResourceChangeEvent(input: {
 	}
 	if (recipients.length === 0) return { delivered: 0, dropped }
 
-	const [name, orgSlug, audience] = await Promise.all([
-		resolveDisplayName(env, payload.orgId, projection),
-		getOrgById(env.APP_DB, payload.orgId).then((org) => org?.slug ?? null),
-		resolveAudience(env, payload.orgId, projection),
-	])
+	const [name, org, audience] = yield* Effect.all(
+		[
+			resolveDisplayName(env, payload.orgId, projection),
+			legacy('resource-events.getOrgById', () =>
+				getOrgById(env.APP_DB, payload.orgId),
+			),
+			resolveAudience(env, payload.orgId, projection),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const event = buildResourceChangeEvent({
 		projection,
 		name,
-		orgSlug,
+		orgSlug: org?.slug ?? null,
 		occurredAt: payload.createdAt,
 		eventId: crypto.randomUUID(),
 	})
@@ -145,11 +164,12 @@ export async function dispatchResourceChangeEvent(input: {
 		: { kind: 'automation', username: null }
 	const baseUrl = getAppBaseUrl({ env })
 	const invoke = input.hooks?.invoke ?? invokePackageSubscription
-	const settled = await runQueueableDynamicWorkerWork(
-		async () =>
-			await Promise.allSettled(
-				recipients.map(async ({ savedPackage }) => {
-					const response = await invoke({
+	const invokeRecipient = Effect.fn('resource-events.invokeRecipient')(
+		function* ({ savedPackage }: LoadedPackageSubscription) {
+			const response = yield* legacy(
+				'resource-events.invokePackageSubscription',
+				() =>
+					invoke({
 						env,
 						baseUrl,
 						savedPackage,
@@ -165,89 +185,128 @@ export async function dispatchResourceChangeEvent(input: {
 						actorTokenId: resourceEventsActorTokenId,
 						audience,
 						resourceEventDepth: depth,
-					})
-					const retryableCode =
-						readPreExecutionPackageInvocationInfrastructureCode(response)
-					if (retryableCode) {
-						throw new Error(
-							`Package invocation infrastructure response: ${retryableCode}.`,
-						)
-					}
-					return response
-				}),
+					}),
+			)
+			const retryableCode =
+				readPreExecutionPackageInvocationInfrastructureCode(response)
+			if (retryableCode) {
+				return yield* Effect.fail(
+					new Error(
+						`Package invocation infrastructure response: ${retryableCode}.`,
+					),
+				)
+			}
+			return response
+		},
+	)
+	const settled = yield* legacy(
+		'resource-events.runQueueableDynamicWorkerWork',
+		() =>
+			runQueueableDynamicWorkerWork(() =>
+				runEdge(
+					Effect.forEach(
+						recipients,
+						(recipient) => Effect.result(invokeRecipient(recipient)),
+						{ concurrency: 'unbounded' },
+					),
+				),
 			),
 	)
 	let delivered = 0
 	for (const result of settled) {
-		if (result.status === 'fulfilled') {
+		if (Result.isSuccess(result)) {
 			delivered += 1
 			continue
 		}
 		console.warn('resource-change-event-invoke-failed', {
 			topic: projection.topic,
 			auditId: payload.id,
-			error: result.reason,
+			error: result.failure,
 		})
 	}
 	return { delivered, dropped }
-}
+})
 
-async function loadSubscriptions(input: {
-	env: Env
-	orgId: string
-	topic: string
-	hooks?: ResourceEventDispatchHooks
-}) {
-	try {
-		if (input.hooks?.loadSubscriptions) {
-			return await input.hooks.loadSubscriptions(input)
-		}
-		const loaded = await loadMatchingPackageSubscriptions({
-			env: input.env,
-			baseUrl: getAppBaseUrl({ env: input.env }),
-			userId: input.orgId,
-			topic: input.topic,
-		})
-		if (loaded.discoveryErrors.length > 0) {
-			console.warn('resource-change-event-discovery-incomplete', {
-				topic: input.topic,
-				errorCount: loaded.discoveryErrors.length,
-				error: loaded.discoveryErrors[0],
-			})
-		}
-		return loaded.subscriptions
-	} catch (error) {
-		console.warn('resource-change-event-discovery-failed', {
-			topic: input.topic,
-			error,
-		})
-		return []
-	}
-}
+const loadSubscriptions = Effect.fn('resource-events.loadSubscriptions')(
+	function* (input: {
+		env: Env
+		orgId: string
+		topic: string
+		hooks?: ResourceEventDispatchHooks
+	}) {
+		return yield* Effect.gen(function* () {
+			const loadHook = input.hooks?.loadSubscriptions
+			if (loadHook) {
+				return yield* legacy('resource-events.loadSubscriptionsHook', () =>
+					loadHook(input),
+				)
+			}
+			const loaded = yield* legacy(
+				'resource-events.loadMatchingPackageSubscriptions',
+				() =>
+					loadMatchingPackageSubscriptions({
+						env: input.env,
+						baseUrl: getAppBaseUrl({ env: input.env }),
+						userId: input.orgId,
+						topic: input.topic,
+					}),
+			)
+			if (loaded.discoveryErrors.length > 0) {
+				console.warn('resource-change-event-discovery-incomplete', {
+					topic: input.topic,
+					errorCount: loaded.discoveryErrors.length,
+					error: loaded.discoveryErrors[0],
+				})
+			}
+			return loaded.subscriptions
+		}).pipe(
+			Effect.match({
+				onSuccess: (subscriptions) => subscriptions,
+				onFailure: (error) => {
+					console.warn('resource-change-event-discovery-failed', {
+						topic: input.topic,
+						error,
+					})
+					return []
+				},
+			}),
+		)
+	},
+)
 
-async function loadCausingPackage(input: {
-	env: Env
-	orgId: string
-	packageId: string
-	hooks?: ResourceEventDispatchHooks
-}) {
-	if (input.hooks?.loadPackage) return await input.hooks.loadPackage(input)
-	const [savedPackage] = await listSavedPackagesByIds(input.env.APP_DB, {
-		userId: input.orgId,
-		packageIds: [input.packageId],
-	})
-	return savedPackage ?? null
-}
+const loadCausingPackage = Effect.fn('resource-events.loadCausingPackage')(
+	function* (input: {
+		env: Env
+		orgId: string
+		packageId: string
+		hooks?: ResourceEventDispatchHooks
+	}) {
+		const loadHook = input.hooks?.loadPackage
+		if (loadHook)
+			return yield* legacy('resource-events.loadPackageHook', () =>
+				loadHook(input),
+			)
+		const [savedPackage] = yield* legacy(
+			'resource-events.listCausingPackages',
+			() =>
+				listSavedPackagesByIds(input.env.APP_DB, {
+					userId: input.orgId,
+					packageIds: [input.packageId],
+				}),
+		)
+		return savedPackage ?? null
+	},
+)
 
 /**
  * Who may receive the event: anyone who can see the resource. Membership
  * needs `member:read`; memories and anything unresolvable reach Owners only.
  */
-async function resolveAudience(
+const resolveAudience = Effect.fn('resource-events.resolveAudience')(function* (
 	env: Env,
 	orgId: string,
 	projection: ResourceChangeProjection,
-): Promise<EnablementAudience> {
+): Effect.fn.Return<EnablementAudience, unknown> {
 	const id = projection.resourceId
 	switch (projection.kind) {
 		case 'credential':
@@ -258,7 +317,7 @@ async function resolveAudience(
 			return { resource: null, orgPermission: 'member:read' }
 		case 'trigger': {
 			const enablement = id
-				? await getEnablementById({ db: env.APP_DB, orgId, id })
+				? yield* getEnablementById({ db: env.APP_DB, orgId, id })
 				: null
 			if (enablement?.triggerKind === 'subscription') {
 				return { resource: { type: 'package', id: enablement.instanceId } }
@@ -272,50 +331,63 @@ async function resolveAudience(
 			return { resource: null }
 		default: {
 			const exhaustive: never = projection.kind
-			throw new Error(`Unknown resource kind: ${String(exhaustive)}`)
+			return yield* Effect.fail(
+				new Error(`Unknown resource kind: ${String(exhaustive)}`),
+			)
 		}
 	}
-}
+})
 
 /** The name people know the resource by. Never an internal id. */
-async function resolveDisplayName(
-	env: Env,
-	orgId: string,
-	projection: ResourceChangeProjection,
-): Promise<string | null> {
-	try {
-		if (projection.kind === 'membership' && projection.targetUserId) {
-			const row = await env.APP_DB.prepare(
-				`SELECT username FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()} LIMIT 1`,
-			)
-				.bind(projection.targetUserId)
-				.first<{ username: string | null }>()
-			return row?.username ?? null
-		}
-		if (projection.name) return projection.name
-		if (projection.kind === 'credential' && projection.resourceId) {
-			const credential = await getOrgCredential(
-				env.APP_DB,
-				orgId,
-				projection.resourceId,
-			)
-			return credential?.name ?? null
-		}
-		if (projection.kind === 'package' && projection.resourceId) {
-			const [savedPackage] = await listSavedPackagesByIds(env.APP_DB, {
-				userId: orgId,
-				packageIds: [projection.resourceId],
-			})
-			return savedPackage?.kodyId ?? null
-		}
-	} catch (error) {
-		console.warn('resource-change-event-name-failed', {
-			topic: projection.topic,
-			error,
-		})
-	}
-	return null
-}
+const resolveDisplayName = Effect.fn('resource-events.resolveDisplayName')(
+	function* (env: Env, orgId: string, projection: ResourceChangeProjection) {
+		return yield* Effect.gen(function* () {
+			if (projection.kind === 'membership' && projection.targetUserId) {
+				const row = yield* d1('resource-events.selectTargetUsername', () =>
+					env.APP_DB.prepare(
+						`SELECT username FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()} LIMIT 1`,
+					)
+						.bind(projection.targetUserId)
+						.first<{ username: string | null }>(),
+				).pipe(Effect.mapError(outboundCause))
+				return row?.username ?? null
+			}
+			if (projection.name) return projection.name
+			if (projection.kind === 'credential' && projection.resourceId) {
+				const resourceId = projection.resourceId
+				const credential = yield* legacy(
+					'resource-events.getOrgCredential',
+					() => getOrgCredential(env.APP_DB, orgId, resourceId),
+				)
+				return credential?.name ?? null
+			}
+			if (projection.kind === 'package' && projection.resourceId) {
+				const resourceId = projection.resourceId
+				const [savedPackage] = yield* legacy(
+					'resource-events.listDisplayPackages',
+					() =>
+						listSavedPackagesByIds(env.APP_DB, {
+							userId: orgId,
+							packageIds: [resourceId],
+						}),
+				)
+				return savedPackage?.kodyId ?? null
+			}
+			return null
+		}).pipe(
+			Effect.match({
+				onSuccess: (name) => name,
+				onFailure: (error) => {
+					console.warn('resource-change-event-name-failed', {
+						topic: projection.topic,
+						error,
+					})
+					return null
+				},
+			}),
+		)
+	},
+)
 
 const dropMessages: Record<ResourceEventDropReason, string> = {
 	own_change:
@@ -327,15 +399,17 @@ const dropMessages: Record<ResourceEventDropReason, string> = {
  * A warning in the package's activity naming the event Kody dropped and why,
  * so a package author can see why a handler did not run.
  */
-export async function recordDroppedResourceEvent(input: {
+export const recordDroppedResourceEvent = Effect.fn(
+	'resource-events.recordDrop',
+)(function* (input: {
 	env: Env
 	savedPackage: SavedPackageRecord
 	topic: string
 	reason: ResourceEventDropReason
 	auditId: string
 }) {
-	try {
-		await recordRunRecord({
+	yield* legacy('resource-events.recordRunRecord', () =>
+		recordRunRecord({
 			env: input.env,
 			userId: input.savedPackage.userId,
 			context: {
@@ -358,11 +432,16 @@ export async function recordDroppedResourceEvent(input: {
 					fields: { event: input.topic, reason: input.reason },
 				},
 			],
-		})
-	} catch (error) {
-		console.warn('resource-change-event-drop-record-failed', {
-			topic: input.topic,
-			error,
-		})
-	}
-}
+		}),
+	).pipe(
+		Effect.match({
+			onSuccess: () => {},
+			onFailure: (error) => {
+				console.warn('resource-change-event-drop-record-failed', {
+					topic: input.topic,
+					error,
+				})
+			},
+		}),
+	)
+})

@@ -1,3 +1,8 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import type { OrgAuditCause } from '#worker/orgs/org-audit.ts'
 /**
  * Enablement writes from people (credentials plan v4, section 3.3). Each
@@ -94,31 +99,41 @@ export class TriggerEnablementError extends McpCallerError {
 }
 
 function requireActor(request: RequestContext) {
-	if (!request.actor) {
-		throw new McpCallerError(
-			'Only a signed-in person can turn a trigger on, and it runs as them.',
-		)
-	}
 	return request.actor
+		? Effect.succeed(request.actor)
+		: Effect.fail(
+				new McpCallerError(
+					'Only a signed-in person can turn a trigger on, and it runs as them.',
+				),
+			)
 }
 
-async function resolveOrgPackage(input: {
-	db: D1Database
-	request: RequestContext
-	packageIdOrKodyId: string
-}): Promise<SavedPackageRecord> {
-	const ref = input.packageIdOrKodyId.trim()
-	if (!ref) throw new McpCallerError('packageId or kodyId is required.')
-	const savedPackage = await resolveSavedPackage({
-		db: input.db,
-		userId: input.request.org.id,
-		packageIdOrKodyId: ref,
-	})
-	if (!savedPackage) {
-		throw new McpCallerError(`Saved package "${ref}" was not found.`)
-	}
-	return savedPackage
-}
+const resolveOrgPackage = Effect.fn('enablements.resolveOrgPackage')(
+	function* (input: {
+		db: D1Database
+		request: RequestContext
+		packageIdOrKodyId: string
+	}): Effect.fn.Return<SavedPackageRecord, unknown> {
+		const ref = input.packageIdOrKodyId.trim()
+		if (!ref)
+			return yield* Effect.fail(
+				new McpCallerError('packageId or kodyId is required.'),
+			)
+		const savedPackage = yield* legacy('enablements.resolveSavedPackage', () =>
+			resolveSavedPackage({
+				db: input.db,
+				userId: input.request.org.id,
+				packageIdOrKodyId: ref,
+			}),
+		)
+		if (!savedPackage) {
+			return yield* Effect.fail(
+				new McpCallerError(`Saved package "${ref}" was not found.`),
+			)
+		}
+		return savedPackage
+	},
+)
 
 type ResolvedTrigger = {
 	instanceId: string
@@ -129,94 +144,110 @@ type ResolvedTrigger = {
 	unsignedWebhookEndpointId?: string
 }
 
-async function resolveDeclaredTrigger(input: {
-	env: Env
-	baseUrl: string
-	savedPackage: SavedPackageRecord
-	kind: EnablementTriggerKind
-	name: string
-	/** Webhook only: mint to approve. Omit → oldest URL under the name. */
-	endpointId?: string | null
-}): Promise<ResolvedTrigger> {
-	const { savedPackage } = input
-	const name = input.name.trim()
-	if (!name) throw new McpCallerError('trigger name is required.')
-	const { manifest } = await loadPackageManifestBySourceId({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: savedPackage.userId,
-		sourceId: savedPackage.sourceId,
-	})
-	const notDeclared = (where: string) =>
-		new TriggerEnablementError(
-			'trigger_unknown',
-			`Package "${savedPackage.kodyId}" does not declare ${input.kind} "${name}" in package.json#kody.${where}.`,
+const resolveDeclaredTrigger = Effect.fn('enablements.resolveDeclaredTrigger')(
+	function* (input: {
+		env: Env
+		baseUrl: string
+		savedPackage: SavedPackageRecord
+		kind: EnablementTriggerKind
+		name: string
+		/** Webhook only: mint to approve. Omit → oldest URL under the name. */
+		endpointId?: string | null
+	}): Effect.fn.Return<ResolvedTrigger, unknown> {
+		const { savedPackage } = input
+		const name = input.name.trim()
+		if (!name)
+			return yield* Effect.fail(new McpCallerError('trigger name is required.'))
+		const { manifest } = yield* legacy(
+			'enablements.loadPackageManifestBySourceId',
+			() =>
+				loadPackageManifestBySourceId({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					userId: savedPackage.userId,
+					sourceId: savedPackage.sourceId,
+				}),
 		)
-	switch (input.kind) {
-		case 'cron': {
-			if (!Object.hasOwn(manifest.kody.jobs ?? {}, name)) {
-				throw notDeclared('jobs')
-			}
-			return {
-				instanceId: buildPackageJobId(savedPackage.id, name),
-				triggerName: name,
-			}
-		}
-		case 'subscription': {
-			const declared = listPackageSubscriptions(manifest).some(
-				(subscription) => subscription.topic === name,
+		const notDeclared = (where: string) =>
+			new TriggerEnablementError(
+				'trigger_unknown',
+				`Package "${savedPackage.kodyId}" does not declare ${input.kind} "${name}" in package.json#kody.${where}.`,
 			)
-			if (!declared) throw notDeclared('subscriptions')
-			return { instanceId: savedPackage.id, triggerName: name }
-		}
-		case 'webhook': {
-			const declared = listPackageWebhooks(manifest).find(
-				(webhook) => webhook.name === name,
-			)
-			if (!declared) throw notDeclared('webhooks')
-			const endpoint = input.endpointId
-				? await getWebhookEndpointByIdForUser({
+		switch (input.kind) {
+			case 'cron': {
+				if (!Object.hasOwn(manifest.kody.jobs ?? {}, name)) {
+					return yield* Effect.fail(notDeclared('jobs'))
+				}
+				return {
+					instanceId: buildPackageJobId(savedPackage.id, name),
+					triggerName: name,
+				}
+			}
+			case 'subscription': {
+				const declared = listPackageSubscriptions(manifest).some(
+					(subscription) => subscription.topic === name,
+				)
+				if (!declared) return yield* Effect.fail(notDeclared('subscriptions'))
+				return { instanceId: savedPackage.id, triggerName: name }
+			}
+			case 'webhook': {
+				const declared = listPackageWebhooks(manifest).find(
+					(webhook) => webhook.name === name,
+				)
+				if (!declared) return yield* Effect.fail(notDeclared('webhooks'))
+				const endpointId = input.endpointId
+				const endpoint = endpointId
+					? yield* legacy('enablements.getWebhookEndpointByIdForUser', () =>
+							getWebhookEndpointByIdForUser({
+								db: input.env.APP_DB,
+								userId: savedPackage.userId,
+								endpointId,
+							}),
+						)
+					: yield* legacy('enablements.getWebhookEndpointByKey', () =>
+							getWebhookEndpointByKey({
+								db: input.env.APP_DB,
+								userId: savedPackage.userId,
+								packageId: savedPackage.id,
+								webhookName: name,
+							}),
+						)
+				if (
+					!endpoint ||
+					endpoint.packageId !== savedPackage.id ||
+					endpoint.webhookName !== name
+				) {
+					return yield* Effect.fail(
+						new TriggerEnablementError(
+							'webhook_not_minted',
+							`Webhook "${name}" has no URL yet. Mint one with webhookUrlMint, then approve it at the approval URL the mint returns.`,
+						),
+					)
+				}
+				return {
+					instanceId: endpoint.id,
+					triggerName: name,
+					webhookEnablers: yield* listEnablementsForInstance({
 						db: input.env.APP_DB,
-						userId: savedPackage.userId,
-						endpointId: input.endpointId,
-					})
-				: await getWebhookEndpointByKey({
-						db: input.env.APP_DB,
-						userId: savedPackage.userId,
-						packageId: savedPackage.id,
-						webhookName: name,
-					})
-			if (
-				!endpoint ||
-				endpoint.packageId !== savedPackage.id ||
-				endpoint.webhookName !== name
-			) {
-				throw new TriggerEnablementError(
-					'webhook_not_minted',
-					`Webhook "${name}" has no URL yet. Mint one with webhookUrlMint, then approve it at the approval URL the mint returns.`,
+						orgId: savedPackage.userId,
+						triggerKind: 'webhook',
+						instanceId: endpoint.id,
+					}),
+					...(!webhookHmacVerification(declared.verification) &&
+					!endpoint.hmacSecretEncrypted
+						? { unsignedWebhookEndpointId: endpoint.id }
+						: {}),
+				}
+			}
+			default: {
+				const exhaustive: never = input.kind
+				return yield* Effect.fail(
+					new Error(`Unhandled trigger kind: ${String(exhaustive)}`),
 				)
 			}
-			return {
-				instanceId: endpoint.id,
-				triggerName: name,
-				webhookEnablers: await listEnablementsForInstance({
-					db: input.env.APP_DB,
-					orgId: savedPackage.userId,
-					triggerKind: 'webhook',
-					instanceId: endpoint.id,
-				}),
-				...(!webhookHmacVerification(declared.verification) &&
-				!endpoint.hmacSecretEncrypted
-					? { unsignedWebhookEndpointId: endpoint.id }
-					: {}),
-			}
 		}
-		default: {
-			const exhaustive: never = input.kind
-			throw new Error(`Unhandled trigger kind: ${String(exhaustive)}`)
-		}
-	}
-}
+	},
+)
 
 export type DeclaredTrigger = {
 	kind: EnablementTriggerKind
@@ -230,20 +261,26 @@ export type DeclaredTrigger = {
 }
 
 /** Every trigger the package declares, with each instance's live enablements. */
-export async function listDeclaredTriggers(input: {
+export const listDeclaredTriggers = Effect.fn(
+	'enablements.listDeclaredTriggers',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	savedPackage: SavedPackageRecord
-}): Promise<Array<DeclaredTrigger>> {
+}): Effect.fn.Return<Array<DeclaredTrigger>, unknown> {
 	const { savedPackage } = input
 	const db = input.env.APP_DB
 	const orgId = savedPackage.userId
-	const { manifest } = await loadPackageManifestBySourceId({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: savedPackage.userId,
-		sourceId: savedPackage.sourceId,
-	})
+	const { manifest } = yield* legacy(
+		'enablements.loadPackageManifestBySourceId',
+		() =>
+			loadPackageManifestBySourceId({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: savedPackage.userId,
+				sourceId: savedPackage.sourceId,
+			}),
+	)
 	const declared: Array<Omit<DeclaredTrigger, 'enablements'>> = [
 		...Object.keys(manifest.kody.jobs ?? {}).map((name) => ({
 			kind: 'cron' as const,
@@ -255,54 +292,66 @@ export async function listDeclaredTriggers(input: {
 			name: subscription.topic,
 			instanceId: savedPackage.id,
 		})),
-		...(
-			await Promise.all(
-				listPackageWebhooks(manifest).map(async (webhook) => {
-					// One DeclaredTrigger per minted URL so Approve and credential
-					// mapping can target a specific endpoint. Unminted → one row.
-					const endpoints = await listWebhookEndpointsByName({
-						db,
-						userId: orgId,
-						packageId: savedPackage.id,
-						webhookName: webhook.name,
-					})
-					if (endpoints.length === 0) {
-						return [
-							{
-								kind: 'webhook' as const,
-								name: webhook.name,
-								instanceId: null as string | null,
-								instanceLabel: null as string | null,
-							},
-						]
-					}
-					return endpoints.map((endpoint) => ({
-						kind: 'webhook' as const,
-						name: webhook.name,
-						instanceId: endpoint.id as string | null,
-						instanceLabel: endpoint.instanceLabel,
-					}))
-				}),
-			)
-		).flat(),
+		...(yield* Effect.forEach(
+			listPackageWebhooks(manifest),
+			Effect.fn('enablements.listDeclaredWebhookEndpoints')(function* (
+				webhook: ReturnType<typeof listPackageWebhooks>[number],
+			) {
+				// One DeclaredTrigger per minted URL so Approve and credential
+				// mapping can target a specific endpoint. Unminted → one row.
+				const endpoints = yield* legacy(
+					'enablements.listWebhookEndpointsByName',
+					() =>
+						listWebhookEndpointsByName({
+							db,
+							userId: orgId,
+							packageId: savedPackage.id,
+							webhookName: webhook.name,
+						}),
+				)
+				if (endpoints.length === 0) {
+					return [
+						{
+							kind: 'webhook' as const,
+							name: webhook.name,
+							instanceId: null as string | null,
+							instanceLabel: null as string | null,
+						},
+					]
+				}
+				return endpoints.map((endpoint) => ({
+					kind: 'webhook' as const,
+					name: webhook.name,
+					instanceId: endpoint.id as string | null,
+					instanceLabel: endpoint.instanceLabel,
+				}))
+			}),
+			{ concurrency: 'unbounded' },
+		)).flat(),
 	]
-	return await Promise.all(
-		declared.map(async (trigger) => ({
-			...trigger,
-			enablements: trigger.instanceId
-				? await listEnablementsForInstance({
-						db,
-						orgId,
-						triggerKind: trigger.kind,
-						instanceId: trigger.instanceId,
-						...(trigger.kind === 'subscription'
-							? { triggerName: trigger.name }
-							: {}),
-					})
-				: [],
-		})),
+	return yield* Effect.forEach(
+		declared,
+		Effect.fn('enablements.loadDeclaredTriggerEnablements')(function* (
+			trigger: (typeof declared)[number],
+		) {
+			return {
+				...trigger,
+				enablements: trigger.instanceId
+					? yield* listEnablementsForInstance({
+							db,
+							orgId,
+							triggerKind: trigger.kind,
+							instanceId: trigger.instanceId,
+							...(trigger.kind === 'subscription'
+								? { triggerName: trigger.name }
+								: {}),
+						})
+					: [],
+			}
+		}),
+		{ concurrency: 'unbounded' },
 	)
-}
+})
 
 export type NewTriggerEnablementPlan = {
 	enablement: null
@@ -321,7 +370,7 @@ export type NewTriggerEnablementPlan = {
 	 */
 	statement: D1PreparedStatement
 	/** Writes that land in the same batch, just before the insert. */
-	prepareStatements: () => Promise<Array<D1PreparedStatement>>
+	prepareStatements: () => Effect.Effect<Array<D1PreparedStatement>, unknown>
 }
 
 /**
@@ -355,7 +404,9 @@ function webhookOtherEnablerError(triggerName: string) {
  * `EmailSenderInsertAdopted` when the same enabler already holds the row,
  * `email_sender_conflict` when someone else does.
  */
-export async function runNewEnablementPlans(input: {
+export const runNewEnablementPlans = Effect.fn(
+	'enablements.runNewEnablementPlans',
+)(function* (input: {
 	db: D1Database
 	plans: ReadonlyArray<NewTriggerEnablementPlan>
 	before?: ReadonlyArray<D1PreparedStatement>
@@ -364,7 +415,7 @@ export async function runNewEnablementPlans(input: {
 	const { db, plans } = input
 	const batch: Array<D1PreparedStatement> = [...(input.before ?? [])]
 	for (const plan of plans) {
-		batch.push(...(await plan.prepareStatements()), plan.statement)
+		batch.push(...(yield* plan.prepareStatements()), plan.statement)
 		if (plan.kind === 'webhook') {
 			batch.push(
 				buildEnablementInsertedGuardStatement({ db, id: plan.enablementId }),
@@ -373,37 +424,50 @@ export async function runNewEnablementPlans(input: {
 	}
 	batch.push(...(input.after ?? []))
 	if (batch.length === 0) return
-	try {
-		await db.batch(batch)
-	} catch (error) {
-		const loser = await findWebhookRaceLoser(db, plans)
-		if (loser) throw webhookOtherEnablerError(loser.triggerName)
+	const written = yield* Effect.result(
+		d1('enablements.writeEnablementPlansDb', () => db.batch(batch)).pipe(
+			Effect.mapError(outboundCause),
+		),
+	)
+	if (Result.isFailure(written)) {
+		const error = written.failure
+		const loser = yield* findWebhookRaceLoser(db, plans)
+		if (loser)
+			return yield* Effect.fail(webhookOtherEnablerError(loser.triggerName))
 		if (isWebhookOneLiveConflict(error)) {
 			const firstWebhook = plans.find((plan) => plan.kind === 'webhook')
-			if (firstWebhook) throw webhookOtherEnablerError(firstWebhook.triggerName)
+			if (firstWebhook)
+				return yield* Effect.fail(
+					webhookOtherEnablerError(firstWebhook.triggerName),
+				)
 		}
 		if (isEmailSenderOneLiveConflict(error)) {
-			const race = await classifyEmailSenderRace(db, plans)
-			if (race === 'adopt') throw new EmailSenderInsertAdopted()
+			const race = yield* classifyEmailSenderRace(db, plans)
+			if (race === 'adopt')
+				return yield* Effect.fail(new EmailSenderInsertAdopted())
 			if (race === 'conflict') {
-				throw new TriggerEnablementError(
-					'email_sender_conflict',
-					emailSenderEnablementConflictMessage,
+				return yield* Effect.fail(
+					new TriggerEnablementError(
+						'email_sender_conflict',
+						emailSenderEnablementConflictMessage,
+					),
 				)
 			}
 		}
-		throw error
+		return yield* Effect.fail(error)
 	}
-}
+})
 
 /**
  * After a unique failure, the winner's row is committed and this batch is
  * not. Same enabler adopts that row; anyone else is a conflict.
  */
-async function classifyEmailSenderRace(
+const classifyEmailSenderRace = Effect.fn(
+	'enablements.classifyEmailSenderRace',
+)(function* (
 	db: D1Database,
 	plans: ReadonlyArray<NewTriggerEnablementPlan>,
-): Promise<'adopt' | 'conflict' | 'unrelated'> {
+): Effect.fn.Return<'adopt' | 'conflict' | 'unrelated', unknown> {
 	const emailPlans = plans.filter(
 		(plan) =>
 			plan.kind === 'subscription' &&
@@ -422,7 +486,7 @@ async function classifyEmailSenderRace(
 			senderValue: plan.senderValue,
 		})
 		if (!sender.senderKind) continue
-		const existing = await findLiveEmailSenderEnablement({
+		const existing = yield* findLiveEmailSenderEnablement({
 			db,
 			orgId: plan.orgId,
 			instanceId: plan.instanceId,
@@ -441,24 +505,23 @@ async function classifyEmailSenderRace(
 	// No live winner found yet (replication lag / transient read): rethrow the
 	// original unique failure instead of blaming another enabler.
 	return adopt ? 'adopt' : 'unrelated'
-}
+})
 
-async function findWebhookRaceLoser(
-	db: D1Database,
-	plans: ReadonlyArray<NewTriggerEnablementPlan>,
-) {
-	for (const plan of plans) {
-		if (plan.kind !== 'webhook') continue
-		const live = await listEnablementsForInstance({
-			db,
-			orgId: plan.orgId,
-			triggerKind: 'webhook',
-			instanceId: plan.instanceId,
-		})
-		if (live.length > 0) return plan
-	}
-	return null
-}
+const findWebhookRaceLoser = Effect.fn('enablements.findWebhookRaceLoser')(
+	function* (db: D1Database, plans: ReadonlyArray<NewTriggerEnablementPlan>) {
+		for (const plan of plans) {
+			if (plan.kind !== 'webhook') continue
+			const live = yield* listEnablementsForInstance({
+				db,
+				orgId: plan.orgId,
+				triggerKind: 'webhook',
+				instanceId: plan.instanceId,
+			})
+			if (live.length > 0) return plan
+		}
+		return null
+	},
+)
 
 /**
  * What turning a declared trigger on for the caller takes, without writing
@@ -511,7 +574,9 @@ function findCallerEnablement(
 	return rows.find((row) => senderMatches(row, sender))
 }
 
-export async function planTriggerEnablementForCaller(input: {
+export const planTriggerEnablementForCaller = Effect.fn(
+	'enablements.planTriggerEnablementForCaller',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	request: RequestContext
@@ -529,10 +594,10 @@ export async function planTriggerEnablementForCaller(input: {
 	createInstance?: boolean
 	/** Webhook only: mint to approve. Omit → oldest URL under the name. */
 	endpointId?: string | null
-}): Promise<TriggerEnablementPlan> {
-	const actor = requireActor(input.request)
+}): Effect.fn.Return<TriggerEnablementPlan, unknown> {
+	const actor = yield* requireActor(input.request)
 	const { savedPackage } = input
-	const trigger = await resolveDeclaredTrigger({
+	const trigger = yield* resolveDeclaredTrigger({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		savedPackage,
@@ -547,32 +612,44 @@ export async function planTriggerEnablementForCaller(input: {
 		webhookEnabler &&
 		String(webhookEnabler.enablerUserId) !== String(actor.userId)
 	) {
-		throw new TriggerEnablementError(
-			'webhook_other_enabler',
-			`Webhook "${trigger.triggerName}" is already on for another person. Each webhook URL runs as one enabler.`,
+		return yield* Effect.fail(
+			new TriggerEnablementError(
+				'webhook_other_enabler',
+				`Webhook "${trigger.triggerName}" is already on for another person. Each webhook URL runs as one enabler.`,
+			),
 		)
 	}
 	// Keeps every enabled URL holding a signing secret, so requiring
 	// X-Kody-Signature later would not need a re-mint. Ingress does not check it.
-	const prepareStatements = async () => {
-		if (!trigger.unsignedWebhookEndpointId) return []
-		const { encrypted } = await mintPackageOwnedWebhookHmacCiphertext({
-			env: input.env,
-			userId: orgId,
-			endpointId: trigger.unsignedWebhookEndpointId,
-		})
-		return [
-			buildSetWebhookEndpointHmacSecretStatement({
-				db,
-				userId: orgId,
-				endpointId: trigger.unsignedWebhookEndpointId,
-				hmacSecretEncrypted: encrypted,
-			}),
-		]
-	}
+	const prepareStatements = Effect.fn('enablements.prepareWebhookHmac')(
+		function* () {
+			const endpointId = trigger.unsignedWebhookEndpointId
+			if (!endpointId) return []
+			const { encrypted } = yield* legacy(
+				'enablements.mintPackageOwnedWebhookHmacCiphertext',
+				() =>
+					mintPackageOwnedWebhookHmacCiphertext({
+						env: input.env,
+						userId: orgId,
+						endpointId,
+					}),
+			)
+			return [
+				buildSetWebhookEndpointHmacSecretStatement({
+					db,
+					userId: orgId,
+					endpointId,
+					hmacSecretEncrypted: encrypted,
+				}),
+			]
+		},
+	)
 	if (webhookEnabler) {
-		const statements = await prepareStatements()
-		if (statements.length > 0) await db.batch(statements)
+		const statements = yield* prepareStatements()
+		if (statements.length > 0)
+			yield* d1('enablements.writeWebhookHmacDb', () =>
+				db.batch(statements),
+			).pipe(Effect.mapError(outboundCause))
 		return { enablement: webhookEnabler }
 	}
 	const email =
@@ -581,14 +658,16 @@ export async function planTriggerEnablementForCaller(input: {
 	let storedSender: CredentialProposalSender | null = null
 	if (email) {
 		if (!input.sender) {
-			throw new TriggerEnablementError(
-				'email_approval_required',
-				emailApprovalRequiredMessage({
-					baseUrl: input.baseUrl,
-					orgSlug: input.request.org.slug,
-					kodyId: savedPackage.kodyId,
-					topic: trigger.triggerName,
-				}),
+			return yield* Effect.fail(
+				new TriggerEnablementError(
+					'email_approval_required',
+					emailApprovalRequiredMessage({
+						baseUrl: input.baseUrl,
+						orgSlug: input.request.org.slug,
+						kodyId: savedPackage.kodyId,
+						topic: trigger.triggerName,
+					}),
+				),
 			)
 		}
 		const canonical = canonicalizeEnablementSender({
@@ -596,14 +675,16 @@ export async function planTriggerEnablementForCaller(input: {
 			senderValue: input.sender.value,
 		})
 		if (!isCompleteEnablementSender(canonical) || !canonical.senderKind) {
-			throw new TriggerEnablementError(
-				'email_approval_required',
-				emailApprovalRequiredMessage({
-					baseUrl: input.baseUrl,
-					orgSlug: input.request.org.slug,
-					kodyId: savedPackage.kodyId,
-					topic: trigger.triggerName,
-				}),
+			return yield* Effect.fail(
+				new TriggerEnablementError(
+					'email_approval_required',
+					emailApprovalRequiredMessage({
+						baseUrl: input.baseUrl,
+						orgSlug: input.request.org.slug,
+						kodyId: savedPackage.kodyId,
+						topic: trigger.triggerName,
+					}),
+				),
 			)
 		}
 		storedSender = {
@@ -611,37 +692,39 @@ export async function planTriggerEnablementForCaller(input: {
 			value: canonical.senderValue,
 		}
 	}
-	const ownRows = (
-		await listEnablementsForInstance({
-			db,
-			orgId,
-			triggerKind: input.kind,
-			instanceId: trigger.instanceId,
-			...(input.kind === 'subscription'
-				? { triggerName: trigger.triggerName }
-				: {}),
-		})
-	).filter((row) => String(row.enablerUserId) === String(actor.userId))
+	const ownRows = (yield* listEnablementsForInstance({
+		db,
+		orgId,
+		triggerKind: input.kind,
+		instanceId: trigger.instanceId,
+		...(input.kind === 'subscription'
+			? { triggerName: trigger.triggerName }
+			: {}),
+	})).filter((row) => String(row.enablerUserId) === String(actor.userId))
 	const createInstance = Boolean(input.createInstance)
 	if (createInstance) {
 		if (input.kind === 'webhook') {
-			throw new TriggerEnablementError(
-				'webhook_other_enabler',
-				`Webhook "${trigger.triggerName}" already has a URL. Each webhook URL runs as one enablement; mint another URL for another instance.`,
+			return yield* Effect.fail(
+				new TriggerEnablementError(
+					'webhook_other_enabler',
+					`Webhook "${trigger.triggerName}" already has a URL. Each webhook URL runs as one enablement; mint another URL for another instance.`,
+				),
 			)
 		}
 		if (
 			input.kind === 'subscription' &&
 			isInboundEmailApprovalTopic(trigger.triggerName)
 		) {
-			throw new TriggerEnablementError(
-				'email_approval_required',
-				emailApprovalRequiredMessage({
-					baseUrl: input.baseUrl,
-					orgSlug: input.request.org.slug,
-					kodyId: savedPackage.kodyId,
-					topic: trigger.triggerName,
-				}),
+			return yield* Effect.fail(
+				new TriggerEnablementError(
+					'email_approval_required',
+					emailApprovalRequiredMessage({
+						baseUrl: input.baseUrl,
+						orgSlug: input.request.org.slug,
+						kodyId: savedPackage.kodyId,
+						topic: trigger.triggerName,
+					}),
+				),
 			)
 		}
 	}
@@ -653,7 +736,7 @@ export async function planTriggerEnablementForCaller(input: {
 		// profile-paused enablement turns on again acting as this credential.
 		if (
 			ownExisting.pause?.reason === 'profile_inactive' &&
-			(await rebindProfilePausedEnablement({
+			(yield* rebindProfilePausedEnablement({
 				db,
 				orgId,
 				id: ownExisting.id,
@@ -662,7 +745,11 @@ export async function planTriggerEnablementForCaller(input: {
 				now: input.now,
 			}))
 		) {
-			const rebound = await getEnablementById({ db, orgId, id: ownExisting.id })
+			const rebound = yield* getEnablementById({
+				db,
+				orgId,
+				id: ownExisting.id,
+			})
 			return { enablement: rebound ?? ownExisting }
 		}
 		return { enablement: ownExisting }
@@ -686,7 +773,7 @@ export async function planTriggerEnablementForCaller(input: {
 			senderKind: storedSender?.kind ?? null,
 			senderValue: storedSender?.value ?? null,
 		},
-		now: input.now ?? new Date().toISOString(),
+		now: input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString(),
 	})
 	return {
 		enablement: null,
@@ -701,7 +788,7 @@ export async function planTriggerEnablementForCaller(input: {
 		statement,
 		prepareStatements,
 	}
-}
+})
 
 /**
  * Turn a declared trigger on for the caller. The caller needs
@@ -710,16 +797,18 @@ export async function planTriggerEnablementForCaller(input: {
  * approval), which also reviews what it will use. Inbound email is refused
  * here too: it runs only for a sender on that same approval page.
  */
-export async function enableTriggerForCaller(input: {
+export const enableTriggerForCaller = Effect.fn(
+	'enablements.enableTriggerForCaller',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	request: RequestContext
 	packageIdOrKodyId: string
 	kind: EnablementTriggerKind
 	name: string
-}): Promise<EnablementRecord> {
-	return (await enableTriggerWithJobForCaller(input)).enablement
-}
+}): Effect.fn.Return<EnablementRecord, unknown> {
+	return (yield* enableTriggerWithJobForCaller(input)).enablement
+})
 
 /**
  * What turning a cron enablement on did to its job. `left_off` means the job
@@ -768,7 +857,9 @@ function toEnablementJobOutcome(input: {
  * {@link enableTriggerForCaller} plus what happened to a cron enablement's job,
  * so a caller without `job:write` learns the job stayed off and why.
  */
-export async function enableTriggerWithJobForCaller(input: {
+export const enableTriggerWithJobForCaller = Effect.fn(
+	'enablements.enableTriggerWithJobForCaller',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	request: RequestContext
@@ -777,38 +868,45 @@ export async function enableTriggerWithJobForCaller(input: {
 	name: string
 	/** Set when a package run turns the trigger on. */
 	cause?: OrgAuditCause | null
-}): Promise<{
-	enablement: EnablementRecord
-	job: EnablementJobOutcome | null
-}> {
-	requireActor(input.request)
-	const savedPackage = await resolveOrgPackage({
+}): Effect.fn.Return<
+	{
+		enablement: EnablementRecord
+		job: EnablementJobOutcome | null
+	},
+	unknown
+> {
+	yield* requireActor(input.request)
+	const savedPackage = yield* resolveOrgPackage({
 		db: input.env.APP_DB,
 		request: input.request,
 		packageIdOrKodyId: input.packageIdOrKodyId,
 	})
-	await authorize(
-		{ env: input.env, request: input.request },
-		'package:execute',
-		packageResource({
-			id: savedPackage.id,
-			userId: savedPackage.userId,
-			label: savedPackage.kodyId,
-		}),
+	yield* legacy('enablements.authorize', () =>
+		authorize(
+			{ env: input.env, request: input.request },
+			'package:execute',
+			packageResource({
+				id: savedPackage.id,
+				userId: savedPackage.userId,
+				label: savedPackage.kodyId,
+			}),
+		),
 	)
 	const topic = input.name.trim()
 	if (input.kind === 'subscription' && isInboundEmailApprovalTopic(topic)) {
-		throw new TriggerEnablementError(
-			'email_approval_required',
-			emailApprovalRequiredMessage({
-				baseUrl: input.baseUrl,
-				orgSlug: input.request.org.slug,
-				kodyId: savedPackage.kodyId,
-				topic,
-			}),
+		return yield* Effect.fail(
+			new TriggerEnablementError(
+				'email_approval_required',
+				emailApprovalRequiredMessage({
+					baseUrl: input.baseUrl,
+					orgSlug: input.request.org.slug,
+					kodyId: savedPackage.kodyId,
+					topic,
+				}),
+			),
 		)
 	}
-	const plan = await planTriggerEnablementForCaller({
+	const plan = yield* planTriggerEnablementForCaller({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		request: input.request,
@@ -817,7 +915,7 @@ export async function enableTriggerWithJobForCaller(input: {
 		name: input.name,
 	})
 	if (plan.enablement) {
-		const job = await armCronJobWithOutcome({
+		const job = yield* armCronJobWithOutcome({
 			env: input.env,
 			request: input.request,
 			enablement: plan.enablement,
@@ -832,13 +930,15 @@ export async function enableTriggerWithJobForCaller(input: {
 			packageKodyId: savedPackage.kodyId,
 			webhookName: input.name.trim(),
 		})
-		throw new TriggerEnablementError(
-			'webhook_approval_required',
-			`Webhook "${input.name.trim()}" is not approved yet. A webhook's first turn-on needs a person to Approve it${
-				approvalUrl
-					? ` at ${approvalUrl}`
-					: ` from package "${savedPackage.kodyId}"'s Credentials page`
-			}; enablementEnable cannot do it.`,
+		return yield* Effect.fail(
+			new TriggerEnablementError(
+				'webhook_approval_required',
+				`Webhook "${input.name.trim()}" is not approved yet. A webhook's first turn-on needs a person to Approve it${
+					approvalUrl
+						? ` at ${approvalUrl}`
+						: ` from package "${savedPackage.kodyId}"'s Credentials page`
+				}; enablementEnable cannot do it.`,
+			),
 		)
 	}
 	const toggle = planEnablementToggle({
@@ -855,56 +955,69 @@ export async function enableTriggerWithJobForCaller(input: {
 		to: 'on',
 		cause: input.cause ?? null,
 	})
-	await runNewEnablementPlans({
+	yield* runNewEnablementPlans({
 		db: input.env.APP_DB,
 		plans: [plan],
 		after: plannedEnablementToggleStatements(toggle),
 	})
-	await deliverPlannedEnablementToggle(toggle)
-	const created = await getEnablementById({
+	yield* legacy('enablements.deliverPlannedEnablementToggle', () =>
+		deliverPlannedEnablementToggle(toggle),
+	)
+	const created = yield* getEnablementById({
 		db: input.env.APP_DB,
 		orgId: savedPackage.userId,
 		id: plan.enablementId,
 	})
-	if (!created) throw new Error('Unable to read the new enablement.')
-	const job = await armCronJobWithOutcome({
+	if (!created)
+		return yield* Effect.fail(new Error('Unable to read the new enablement.'))
+	const job = yield* armCronJobWithOutcome({
 		env: input.env,
 		request: input.request,
 		enablement: created,
 		cause: input.cause ?? null,
 	})
 	return { enablement: created, job }
-}
+})
 
-async function armCronJobWithOutcome(input: {
-	env: Env
-	request: RequestContext
-	enablement: EnablementRecord
-	cause?: OrgAuditCause | null
-}): Promise<EnablementJobOutcome | null> {
-	const result = await armCronJobForCallerEnablement(input)
-	if (result === 'not_applicable') return null
-	const jobId = input.enablement.instanceId
-	const row = await jobsData(input.env).getJobById({
-		userId: input.enablement.orgId,
-		jobId,
-	})
-	if (result === 'not_permitted') {
-		// The job:write gate stays. Only explain it when the job is actually off.
-		if (!row)
-			return toEnablementJobOutcome({ jobId, jobName: null, result: 'missing' })
+const armCronJobWithOutcome = Effect.fn('enablements.armCronJobWithOutcome')(
+	function* (input: {
+		env: Env
+		request: RequestContext
+		enablement: EnablementRecord
+		cause?: OrgAuditCause | null
+	}): Effect.fn.Return<EnablementJobOutcome | null, unknown> {
+		const result = yield* armCronJobForCallerEnablement(input)
+		if (result === 'not_applicable') return null
+		const jobId = input.enablement.instanceId
+		const row = yield* legacy(
+			'enablements.jobsData(input.env).getJobById',
+			() =>
+				jobsData(input.env).getJobById({
+					userId: input.enablement.orgId,
+					jobId,
+				}),
+		)
+		if (result === 'not_permitted') {
+			// The job:write gate stays. Only explain it when the job is actually off.
+			if (!row)
+				return toEnablementJobOutcome({
+					jobId,
+					jobName: null,
+					result: 'missing',
+				})
+			return toEnablementJobOutcome({
+				jobId,
+				jobName: row.record.name,
+				result: row.record.enabled ? 'already_on' : 'left_off',
+			})
+		}
 		return toEnablementJobOutcome({
 			jobId,
-			jobName: row.record.name,
-			result: row.record.enabled ? 'already_on' : 'left_off',
+			jobName: row?.record.name ?? null,
+			result,
 		})
-	}
-	return toEnablementJobOutcome({
-		jobId,
-		jobName: row?.record.name ?? null,
-		result,
-	})
-}
+	},
+)
 
 /**
  * A scheduled tick runs only when the job row is enabled and an enablement is
@@ -913,34 +1026,45 @@ async function armCronJobWithOutcome(input: {
  * what `jobUpdate` needs) the job is turned on and rescheduled from now.
  * Without `job:write` the job keeps the state its writers chose.
  */
-export async function armCronJobForCallerEnablement(input: {
+export const armCronJobForCallerEnablement = Effect.fn(
+	'enablements.armCronJobForCallerEnablement',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	enablement: EnablementRecord
 	/** Set when a package run turned the enablement on. */
 	cause?: OrgAuditCause | null
-}): Promise<ArmJobForEnablementResult | 'not_permitted' | 'not_applicable'> {
+}): Effect.fn.Return<
+	ArmJobForEnablementResult | 'not_permitted' | 'not_applicable',
+	unknown
+> {
 	const { enablement } = input
 	if (enablement.triggerKind !== 'cron' || enablement.state !== 'on') {
 		return 'not_applicable'
 	}
-	const access = await computeEffectivePermissions({
-		env: input.env,
-		request: input.request,
-	})
+	const access = yield* legacy('enablements.computeEffectivePermissions', () =>
+		computeEffectivePermissions({
+			env: input.env,
+			request: input.request,
+		}),
+	)
 	if (!checkPermission(access, 'job:write').allowed) return 'not_permitted'
-	return await armJobForEnablement({
-		env: input.env,
-		orgId: enablement.orgId,
-		jobId: enablement.instanceId,
-		actor: toggleActorFromRequest(input.request),
-		enablementId: enablement.id,
-		cause: input.cause ?? null,
-	})
-}
+	return yield* legacy('enablements.armJobForEnablement', () =>
+		armJobForEnablement({
+			env: input.env,
+			orgId: enablement.orgId,
+			jobId: enablement.instanceId,
+			actor: toggleActorFromRequest(input.request),
+			enablementId: enablement.id,
+			cause: input.cause ?? null,
+		}),
+	)
+})
 
 /** {@link armCronJobForCallerEnablement} for enablements written by id. */
-export async function armCronJobsForCallerEnablementIds(input: {
+export const armCronJobsForCallerEnablementIds = Effect.fn(
+	'enablements.armCronJobsForCallerEnablementIds',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	orgId: OwnerId
@@ -949,27 +1073,30 @@ export async function armCronJobsForCallerEnablementIds(input: {
 	// One failure must not skip the rest; rethrow the first after the loop.
 	const errors: Array<unknown> = []
 	for (const id of new Set(input.enablementIds)) {
-		try {
-			const enablement = await getEnablementById({
-				db: input.env.APP_DB,
-				orgId: input.orgId,
-				id,
-			})
-			if (!enablement) continue
-			await armCronJobForCallerEnablement({
-				env: input.env,
-				request: input.request,
-				enablement,
-			})
-		} catch (error) {
-			errors.push(error)
-		}
+		const result = yield* Effect.result(
+			Effect.gen(function* () {
+				const enablement = yield* getEnablementById({
+					db: input.env.APP_DB,
+					orgId: input.orgId,
+					id,
+				})
+				if (!enablement) return
+				yield* armCronJobForCallerEnablement({
+					env: input.env,
+					request: input.request,
+					enablement,
+				})
+			}),
+		)
+		if (Result.isFailure(result)) errors.push(result.failure)
 	}
-	if (errors.length > 0) throw errors[0]
-}
+	if (errors.length > 0) return yield* Effect.fail(errors[0])
+})
 
 /** Turn an enablement off for good. Only its enabler or an Owner may. */
-export async function disableEnablementForCaller(input: {
+export const disableEnablementForCaller = Effect.fn(
+	'enablements.disableEnablementForCaller',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	enablementId: string
@@ -977,11 +1104,11 @@ export async function disableEnablementForCaller(input: {
 	reason?: string | null
 	/** Set when a package run turns the trigger off. */
 	cause?: OrgAuditCause | null
-}): Promise<EnablementRecord> {
-	const actor = requireActor(input.request)
+}): Effect.fn.Return<EnablementRecord, unknown> {
+	const actor = yield* requireActor(input.request)
 	const db = input.env.APP_DB
 	const orgId = input.request.org.id
-	const enablement = await getEnablementById({
+	const enablement = yield* getEnablementById({
 		db,
 		orgId,
 		id: input.enablementId,
@@ -989,14 +1116,18 @@ export async function disableEnablementForCaller(input: {
 	const notFound = new McpCallerError(
 		`Enablement "${input.enablementId}" was not found.`,
 	)
-	if (!enablement) throw notFound
+	if (!enablement) return yield* Effect.fail(notFound)
 	if (String(enablement.enablerUserId) !== String(actor.userId)) {
-		const access = await computeEffectivePermissions({
-			env: input.env,
-			request: input.request,
-		})
+		const access = yield* legacy(
+			'enablements.computeEffectivePermissions',
+			() =>
+				computeEffectivePermissions({
+					env: input.env,
+					request: input.request,
+				}),
+		)
 		// Someone else's enablement is invisible to non-Owners.
-		if (!hasOwnerAuthority(access)) throw notFound
+		if (!hasOwnerAuthority(access)) return yield* Effect.fail(notFound)
 	}
 	const toggle = planEnablementToggle({
 		env: input.env,
@@ -1008,15 +1139,20 @@ export async function disableEnablementForCaller(input: {
 		cause: input.cause ?? null,
 	})
 	// The audit row commits with the turn-off and only when it changed a row.
-	await db.batch([
-		buildDisableEnablementStatement({ db, orgId, id: enablement.id }),
-		...plannedEnablementToggleStatements(toggle, { onlyIfChanged: true }),
-	])
-	await deliverPlannedEnablementToggle(toggle)
-	const updated = await getEnablementById({ db, orgId, id: enablement.id })
-	if (!updated) throw notFound
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('enablements.writeDisableWithAuditDb', () =>
+		db.batch([
+			buildDisableEnablementStatement({ db, orgId, id: enablement.id, now }),
+			...plannedEnablementToggleStatements(toggle, { onlyIfChanged: true }),
+		]),
+	).pipe(Effect.mapError(outboundCause))
+	yield* legacy('enablements.deliverPlannedEnablementToggle', () =>
+		deliverPlannedEnablementToggle(toggle),
+	)
+	const updated = yield* getEnablementById({ db, orgId, id: enablement.id })
+	if (!updated) return yield* Effect.fail(notFound)
 	return updated
-}
+})
 
 /** True for the personal-org email catch-all a person can still narrow. */
 export function isNarrowableEmailCatchAll(
@@ -1040,16 +1176,18 @@ export function isNarrowableEmailCatchAll(
  * new approval. When the caller already holds a live rule for that sender,
  * the catch-all is turned off instead: one live rule runs for a sender.
  */
-export async function narrowEmailCatchAllForCaller(input: {
+export const narrowEmailCatchAllForCaller = Effect.fn(
+	'enablements.narrowEmailCatchAllForCaller',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	enablementId: string
 	sender: NarrowedEmailSender
-}): Promise<EnablementRecord> {
-	const actor = requireActor(input.request)
+}): Effect.fn.Return<EnablementRecord, unknown> {
+	const actor = yield* requireActor(input.request)
 	const db = input.env.APP_DB
 	const orgId = input.request.org.id
-	const enablement = await getEnablementById({
+	const enablement = yield* getEnablementById({
 		db,
 		orgId,
 		id: input.enablementId,
@@ -1058,13 +1196,15 @@ export async function narrowEmailCatchAllForCaller(input: {
 		'trigger_unknown',
 		`Enablement "${input.enablementId}" was not found.`,
 	)
-	if (!enablement) throw notFound
-	if (String(enablement.enablerUserId) !== String(actor.userId)) throw notFound
+	if (!enablement) return yield* Effect.fail(notFound)
+	if (String(enablement.enablerUserId) !== String(actor.userId))
+		return yield* Effect.fail(notFound)
 	const notNarrowable = new TriggerEnablementError(
 		'trigger_unknown',
 		'Only an email rule that runs for any authenticated sender can be limited to one sender.',
 	)
-	if (!isNarrowableEmailCatchAll(enablement)) throw notNarrowable
+	if (!isNarrowableEmailCatchAll(enablement))
+		return yield* Effect.fail(notNarrowable)
 	const sender = canonicalizeEnablementSender({
 		senderKind: input.sender.kind,
 		senderValue: input.sender.value,
@@ -1074,12 +1214,14 @@ export async function narrowEmailCatchAllForCaller(input: {
 		sender.senderKind === 'any_authenticated' ||
 		!sender.senderValue
 	) {
-		throw new TriggerEnablementError(
-			'trigger_unknown',
-			'That sender is not a valid address, domain, or member.',
+		return yield* Effect.fail(
+			new TriggerEnablementError(
+				'trigger_unknown',
+				'That sender is not a valid address, domain, or member.',
+			),
 		)
 	}
-	const existing = await findLiveEmailSenderEnablement({
+	const existing = yield* findLiveEmailSenderEnablement({
 		db,
 		orgId,
 		instanceId: enablement.instanceId,
@@ -1092,56 +1234,63 @@ export async function narrowEmailCatchAllForCaller(input: {
 		emailSenderEnablementConflictMessage,
 	)
 	if (existing) {
-		if (String(existing.enablerUserId) !== String(actor.userId)) throw conflict
-		return disableEnablementForCaller({
+		if (String(existing.enablerUserId) !== String(actor.userId))
+			return yield* Effect.fail(conflict)
+		return yield* disableEnablementForCaller({
 			env: input.env,
 			request: input.request,
 			enablementId: enablement.id,
 			reason: 'Limited to a sender that already has its own rule.',
 		})
 	}
-	let narrowed: boolean
-	try {
-		narrowed = await narrowMigratedEmailCatchAll({
-			db,
-			orgId,
-			id: enablement.id,
-			senderKind: sender.senderKind,
-			senderValue: sender.senderValue,
-		})
-	} catch (error) {
-		if (isEmailSenderOneLiveConflict(error)) throw conflict
-		throw error
-	}
-	if (!narrowed) throw notNarrowable
-	const updated = await getEnablementById({ db, orgId, id: enablement.id })
-	if (!updated) throw notFound
+	const narrowed = yield* narrowMigratedEmailCatchAll({
+		db,
+		orgId,
+		id: enablement.id,
+		senderKind: sender.senderKind,
+		senderValue: sender.senderValue,
+	}).pipe(
+		Effect.mapError((error) =>
+			isEmailSenderOneLiveConflict(error) ? conflict : error,
+		),
+	)
+	if (!narrowed) return yield* Effect.fail(notNarrowable)
+	const updated = yield* getEnablementById({ db, orgId, id: enablement.id })
+	if (!updated) return yield* Effect.fail(notFound)
 	return updated
-}
+})
 
 /** The caller's enablements; an Owner may list the whole org's. */
-export async function listEnablementsForCaller(input: {
+export const listEnablementsForCaller = Effect.fn(
+	'enablements.listEnablementsForCaller',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	scope: 'mine' | 'org'
 	includeOff: boolean
-}): Promise<Array<EnablementRecord>> {
-	const actor = requireActor(input.request)
+}): Effect.fn.Return<Array<EnablementRecord>, unknown> {
+	const actor = yield* requireActor(input.request)
 	if (input.scope === 'org') {
-		const access = await computeEffectivePermissions({
-			env: input.env,
-			request: input.request,
-		})
+		const access = yield* legacy(
+			'enablements.computeEffectivePermissions',
+			() =>
+				computeEffectivePermissions({
+					env: input.env,
+					request: input.request,
+				}),
+		)
 		if (!hasOwnerAuthority(access)) {
-			throw new McpCallerError(
-				'Only an Owner or Admin can list every enablement in the org.',
+			return yield* Effect.fail(
+				new McpCallerError(
+					'Only an Owner or Admin can list every enablement in the org.',
+				),
 			)
 		}
 	}
-	return await listEnablementsForOrg({
+	return yield* listEnablementsForOrg({
 		db: input.env.APP_DB,
 		orgId: input.request.org.id,
 		enablerUserId: input.scope === 'mine' ? actor.userId : undefined,
 		includeOff: input.includeOff,
 	})
-}
+})

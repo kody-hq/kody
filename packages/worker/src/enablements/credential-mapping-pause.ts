@@ -1,3 +1,7 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 /**
  * A trigger instance's stored credential picks (its `enablement` mapping
  * rows) are checked before each run: a pick the enabler can no longer Use
@@ -36,22 +40,27 @@ export function isEnablementMappingPause(pause: EnablementPause | null) {
 	)
 }
 
-async function loadTriggerPicks(db: D1Database, enablement: EnablementRecord) {
-	const result = await db
-		.prepare(
-			`SELECT need_key, credential_ids_json FROM credential_mappings
+const loadTriggerPicks = Effect.fn('enablements.loadTriggerPicks')(function* (
+	db: D1Database,
+	enablement: EnablementRecord,
+) {
+	const result = yield* d1('enablements.loadTriggerPicksDb', () =>
+		db
+			.prepare(
+				`SELECT need_key, credential_ids_json FROM credential_mappings
 			WHERE org_id = ? AND package_id = ? AND target = 'enablement'
 				AND enablement_id = ?
 			ORDER BY need_key`,
-		)
-		.bind(enablement.orgId, enablement.packageId, enablement.id)
-		.all<{ need_key: string; credential_ids_json: string }>()
+			)
+			.bind(enablement.orgId, enablement.packageId, enablement.id)
+			.all<{ need_key: string; credential_ids_json: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map((row) => {
 		// A corrupt row reads as unset, as the run's own resolution reads it.
-		let parsed: unknown = null
-		try {
-			parsed = JSON.parse(row.credential_ids_json)
-		} catch {}
+		const parsed = Result.getOrElse(
+			Result.try(() => JSON.parse(row.credential_ids_json) as unknown),
+			() => null,
+		)
 		return {
 			needKey: row.need_key,
 			ids: Array.isArray(parsed)
@@ -59,7 +68,7 @@ async function loadTriggerPicks(db: D1Database, enablement: EnablementRecord) {
 				: [],
 		}
 	})
-}
+})
 
 /**
  * The pause a run of `enablement` needs before it starts, or null when every
@@ -67,30 +76,36 @@ async function loadTriggerPicks(db: D1Database, enablement: EnablementRecord) {
  * enabler (`request`) and fits that need. "None on purpose" (`[]`) is not a
  * pause; the run reports it.
  */
-export async function checkEnablementMappedCredentials(input: {
+export const checkEnablementMappedCredentials = Effect.fn(
+	'enablements.checkEnablementMappedCredentials',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	enablement: EnablementRecord
-}): Promise<EnablementPauseInput | null> {
+}): Effect.fn.Return<EnablementPauseInput | null, unknown> {
 	const { packageId } = input.enablement
-	const picks = await loadTriggerPicks(input.env.APP_DB, input.enablement)
-	const suppliersEnabled = await isPackageCredentialSuppliersEnabled({
-		db: input.env.APP_DB,
-		orgId: input.request.org.id,
-		request: input.request,
-	})
+	const picks = yield* loadTriggerPicks(input.env.APP_DB, input.enablement)
+	const suppliersEnabled = yield* legacy(
+		'enablements.isPackageCredentialSuppliersEnabled',
+		() =>
+			isPackageCredentialSuppliersEnabled({
+				db: input.env.APP_DB,
+				orgId: input.request.org.id,
+				request: input.request,
+			}),
+	)
 	if (!suppliersEnabled && !picks.some((pick) => pick.ids.length > 0)) {
 		return null
 	}
 	const needs = new Map(
-		(
-			await loadPackageNeeds({
+		(yield* legacy('enablements.loadPackageNeeds', () =>
+			loadPackageNeeds({
 				env: input.env,
 				orgId: input.request.org.id,
 				packageId,
 				request: input.request,
-			})
-		).map((need) => [need.key, need]),
+			}),
+		)).map((need) => [need.key, need]),
 	)
 	const requiredExecutorNeeds = suppliersEnabled
 		? [...needs.values()].filter(
@@ -104,23 +119,27 @@ export async function checkEnablementMappedCredentials(input: {
 	if (declared.length === 0 && requiredExecutorNeeds.length === 0) return null
 	const usable = new Map(
 		liveUsableCredentials(
-			await listUsableCredentials({
-				...input,
-				packageId,
-			}),
+			yield* legacy('enablements.listUsableCredentials', () =>
+				listUsableCredentials({
+					...input,
+					packageId,
+				}),
+			),
 		).map((credential) => [credential.id, credential]),
 	)
 	const usableCredentials = [...usable.values()]
 	if (requiredExecutorNeeds.length > 0) {
-		const mappings = await loadCredentialMappings({
-			db: input.env.APP_DB,
-			orgId: input.request.org.id,
-			packageId,
-			personId: input.request.actor?.userId ?? null,
-			enablementIds: [input.enablement.id],
-			needKey: undefined,
-			request: input.request,
-		})
+		const mappings = yield* legacy('enablements.loadCredentialMappings', () =>
+			loadCredentialMappings({
+				db: input.env.APP_DB,
+				orgId: input.request.org.id,
+				packageId,
+				personId: input.request.actor?.userId ?? null,
+				enablementIds: [input.enablement.id],
+				needKey: undefined,
+				request: input.request,
+			}),
+		)
 		for (const need of requiredExecutorNeeds) {
 			const rows = mappings.filter((row) => row.needKey === need.key)
 			const mapped = (target: 'enablement' | 'mine') =>
@@ -182,4 +201,4 @@ export async function checkEnablementMappedCredentials(input: {
 		}
 	}
 	return null
-}
+})

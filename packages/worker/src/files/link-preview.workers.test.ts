@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { fetchLinkPreviewTitle } from './link-preview.ts'
 
@@ -12,7 +13,9 @@ test('fetches a public page title without credentials or redirects', async () =>
 	)
 	try {
 		await expect(
-			fetchLinkPreviewTitle('https://example.com/plan#details'),
+			Effect.runPromise(
+				fetchLinkPreviewTitle('https://example.com/plan#details'),
+			),
 		).resolves.toBe('Research & Development &amp;')
 		expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
 			new URL('https://example.com/plan'),
@@ -22,17 +25,19 @@ test('fetches a public page title without credentials or redirects', async () =>
 			}),
 		)
 		await expect(
-			fetchLinkPreviewTitle('https://localhost/plan'),
+			Effect.runPromise(fetchLinkPreviewTitle('https://localhost/plan')),
 		).resolves.toBeNull()
 		await expect(
-			fetchLinkPreviewTitle('https://name:password@example.com/plan'),
+			Effect.runPromise(
+				fetchLinkPreviewTitle('https://name:password@example.com/plan'),
+			),
 		).resolves.toBeNull()
 		expect(fetchMock).toHaveBeenCalledTimes(1)
 		fetchMock.mockResolvedValueOnce(
 			Response.redirect('https://example.com/other'),
 		)
 		await expect(
-			fetchLinkPreviewTitle('https://example.com/plan'),
+			Effect.runPromise(fetchLinkPreviewTitle('https://example.com/plan')),
 		).resolves.toBeNull()
 		expect(fetchMock).toHaveBeenCalledTimes(2)
 	} finally {

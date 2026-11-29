@@ -1,3 +1,6 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 /**
  * The one gate every trigger passes before it runs (credentials plan v4,
  * section 3.3). A trigger runs once per on enablement, as that enablement's
@@ -133,16 +136,21 @@ export function enablerCanSee(
 
 type EnablerRow = { stable_user_id: string; username: string }
 
-async function loadLiveEnabler(db: D1Database, userId: string) {
-	return await db
-		.prepare(
-			`SELECT stable_user_id, username FROM users
+const loadLiveEnabler = Effect.fn('enablements.loadLiveEnabler')(function* (
+	db: D1Database,
+	userId: string,
+) {
+	return yield* d1('enablements.loadLiveEnablerDb', () =>
+		db
+			.prepare(
+				`SELECT stable_user_id, username FROM users
 			 WHERE stable_user_id = ? AND deleted_at IS NULL
 			   AND deleting_at IS NULL AND suspended_at IS NULL`,
-		)
-		.bind(userId)
-		.first<EnablerRow>()
-}
+			)
+			.bind(userId)
+			.first<EnablerRow>(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * What a credential pause waits on. The credential's stable id while it is
@@ -154,175 +162,193 @@ async function loadLiveEnabler(db: D1Database, userId: string) {
  * holders pass, and a name that names two integrations resumes on Use of
  * either.
  */
-async function storedPauseResource(
-	db: D1Database,
-	enablement: EnablementRecord,
-): Promise<{
-	permission: OrgPermission
-	resources: Array<OrgResource>
-} | null> {
-	const pause = enablement.pause
-	if (pause?.reason !== 'credential_access') return null
-	if (!isOrgPermission(pause.permission)) return null
-	if (pause.credentialId) {
-		const credential = await getOrgCredential(
-			db,
-			enablement.orgId,
-			pause.credentialId,
-		)
-		if (!credential || credential.live || credential.kind === 'vault') {
+const storedPauseResource = Effect.fn('enablements.storedPauseResource')(
+	function* (
+		db: D1Database,
+		enablement: EnablementRecord,
+	): Effect.fn.Return<
+		{
+			permission: OrgPermission
+			resources: Array<OrgResource>
+		} | null,
+		unknown
+	> {
+		const pause = enablement.pause
+		if (pause?.reason !== 'credential_access') return null
+		if (!isOrgPermission(pause.permission)) return null
+		const { credentialId, resourceType, resourceId } = pause
+		if (credentialId) {
+			const credential = yield* legacy('enablements.getOrgCredential', () =>
+				getOrgCredential(db, enablement.orgId, credentialId),
+			)
+			if (!credential || credential.live || credential.kind === 'vault') {
+				return {
+					permission: pause.permission,
+					resources: [
+						{
+							type: 'credential',
+							id: credential?.live ? credentialId : '',
+							orgId: enablement.orgId,
+						},
+					],
+				}
+			}
+		}
+		if (!resourceId) return null
+		if (resourceType === vaultPauseResourceType) {
+			const binding = yield* legacy(
+				'enablements.getSecretProviderBinding',
+				() =>
+					getSecretProviderBinding(db, {
+						userId: enablement.orgId,
+						providerId: normalizeProviderId(resourceId),
+					}),
+			)
 			return {
 				permission: pause.permission,
 				resources: [
 					{
 						type: 'credential',
-						id: credential?.live ? pause.credentialId : '',
+						id: binding?.credentialId ?? '',
 						orgId: enablement.orgId,
 					},
 				],
 			}
 		}
-	}
-	if (!pause.resourceId) return null
-	if (pause.resourceType === vaultPauseResourceType) {
-		const binding = await getSecretProviderBinding(db, {
-			userId: enablement.orgId,
-			providerId: normalizeProviderId(pause.resourceId),
-		})
+		if (isLegacyNamedCredentialTarget(resourceType)) {
+			const credentialIds = yield* legacy(
+				'enablements.findCredentialIdsByLegacyName',
+				() =>
+					findCredentialIdsByLegacyName(db, enablement.orgId, {
+						type: resourceType,
+						name: resourceId,
+					}),
+			)
+			return {
+				permission: pause.permission,
+				resources: (credentialIds.length > 0 ? credentialIds : ['']).map(
+					(id) => ({ type: 'credential', id, orgId: enablement.orgId }),
+				),
+			}
+		}
+		if (!isOrgGrantResourceType(resourceType)) return null
 		return {
 			permission: pause.permission,
 			resources: [
 				{
-					type: 'credential',
-					id: binding?.credentialId ?? '',
+					type: resourceType,
+					id: resourceId,
 					orgId: enablement.orgId,
 				},
 			],
 		}
-	}
-	if (isLegacyNamedCredentialTarget(pause.resourceType)) {
-		const credentialIds = await findCredentialIdsByLegacyName(
-			db,
-			enablement.orgId,
-			{ type: pause.resourceType, name: pause.resourceId },
-		)
-		return {
-			permission: pause.permission,
-			resources: (credentialIds.length > 0 ? credentialIds : ['']).map(
-				(id) => ({ type: 'credential', id, orgId: enablement.orgId }),
-			),
-		}
-	}
-	if (!isOrgGrantResourceType(pause.resourceType)) return null
-	return {
-		permission: pause.permission,
-		resources: [
-			{
-				type: pause.resourceType,
-				id: pause.resourceId,
-				orgId: enablement.orgId,
-			},
-		],
-	}
-}
+	},
+)
 
 type AccessCheck =
 	| { ok: true; run: EnablementRun; access: EffectivePermissions }
 	| { ok: false; pause: EnablementPauseInput | null }
 
-async function checkEnablerAccess(input: {
-	env: Env
-	enablement: EnablementRecord
-	packageResource: OrgResource
-}): Promise<AccessCheck> {
-	const { enablement } = input
-	const db = input.env.APP_DB
-	const enabler = await loadLiveEnabler(db, enablement.enablerUserId)
-	const binding = enabler
-		? await loadOrgBindingForOrg(db, enablement.enablerUserId, enablement.orgId)
-		: null
-	if (!enabler || !binding) {
-		return { ok: false, pause: { reason: 'org_access' } }
-	}
-	const run: EnablementRun = {
-		id: enablement.id,
-		enabler: {
-			userId: enablement.enablerUserId,
-			username: enabler.username,
-		},
-		role: binding.role,
-		scopes: enablement.enablerScopes,
-		profileId: enablement.enablerProfileId,
-	}
-	const request = deriveRequestContext({
-		user: run.enabler,
-		source: {
-			kind: 'platform-event',
-			sourceId: enablement.id,
-			enablement: run,
-		},
-		orgBinding: binding,
-	})
-	// A profile chain never comes back once revoked or expired, so a
-	// profile pause never lifts here: an active credential must turn it on.
-	if (enablement.pause?.reason === 'profile_inactive') {
-		return { ok: false, pause: null }
-	}
-	const access = await computeEffectivePermissions({ env: input.env, request })
-	if (access.profileChain?.inactive) {
-		return {
-			ok: false,
-			pause: {
-				reason: 'profile_inactive',
-				resourceType: 'profile',
-				resourceId: access.profileChain.inactive.id,
-			},
+const checkEnablerAccess = Effect.fn('enablements.checkEnablerAccess')(
+	function* (input: {
+		env: Env
+		enablement: EnablementRecord
+		packageResource: OrgResource
+	}): Effect.fn.Return<AccessCheck, unknown> {
+		const { enablement } = input
+		const db = input.env.APP_DB
+		const enabler = yield* loadLiveEnabler(db, enablement.enablerUserId)
+		const binding = enabler
+			? yield* legacy('enablements.loadOrgBindingForOrg', () =>
+					loadOrgBindingForOrg(db, enablement.enablerUserId, enablement.orgId),
+				)
+			: null
+		if (!enabler || !binding) {
+			return { ok: false, pause: { reason: 'org_access' } }
 		}
-	}
-	const packageDecision = checkPermission(
-		access,
-		'package:execute',
-		input.packageResource,
-	)
-	if (!packageDecision.allowed) {
-		return {
-			ok: false,
-			pause: {
-				reason: 'package_access',
-				permission: 'package:execute',
-				resourceType: input.packageResource.type,
-				resourceId: input.packageResource.id,
+		const run: EnablementRun = {
+			id: enablement.id,
+			enabler: {
+				userId: enablement.enablerUserId,
+				username: enabler.username,
 			},
+			role: binding.role,
+			scopes: enablement.enablerScopes,
+			profileId: enablement.enablerProfileId,
 		}
-	}
-	// A run-time credential pause stays authoritative: a mapping pause must
-	// not replace it, or fixing the mapping would resume a still-blocked run.
-	const stored = isEnablementMappingPause(enablement.pause)
-		? null
-		: await storedPauseResource(db, enablement)
-	if (stored) {
-		// Still blocked on the same credential: stay paused as is.
-		const allowed = stored.resources.some(
-			(resource) =>
-				checkPermission(access, stored.permission, resource).allowed,
+		const request = deriveRequestContext({
+			user: run.enabler,
+			source: {
+				kind: 'platform-event',
+				sourceId: enablement.id,
+				enablement: run,
+			},
+			orgBinding: binding,
+		})
+		// A profile chain never comes back once revoked or expired, so a
+		// profile pause never lifts here: an active credential must turn it on.
+		if (enablement.pause?.reason === 'profile_inactive') {
+			return { ok: false, pause: null }
+		}
+		const access = yield* legacy(
+			'enablements.computeEffectivePermissions',
+			() => computeEffectivePermissions({ env: input.env, request }),
 		)
-		if (!allowed) return { ok: false, pause: null }
-	}
-	const mappingPause = await checkEnablementMappedCredentials({
-		env: input.env,
-		request,
-		enablement,
-	})
-	if (mappingPause) return { ok: false, pause: mappingPause }
-	const profileChain = access.profileChain?.layers
-		.map((layer) => layer.id)
-		.reverse()
-	return {
-		ok: true,
-		run: profileChain?.length ? { ...run, profileChain } : run,
-		access,
-	}
-}
+		if (access.profileChain?.inactive) {
+			return {
+				ok: false,
+				pause: {
+					reason: 'profile_inactive',
+					resourceType: 'profile',
+					resourceId: access.profileChain.inactive.id,
+				},
+			}
+		}
+		const packageDecision = checkPermission(
+			access,
+			'package:execute',
+			input.packageResource,
+		)
+		if (!packageDecision.allowed) {
+			return {
+				ok: false,
+				pause: {
+					reason: 'package_access',
+					permission: 'package:execute',
+					resourceType: input.packageResource.type,
+					resourceId: input.packageResource.id,
+				},
+			}
+		}
+		// A run-time credential pause stays authoritative: a mapping pause must
+		// not replace it, or fixing the mapping would resume a still-blocked run.
+		const stored = isEnablementMappingPause(enablement.pause)
+			? null
+			: yield* storedPauseResource(db, enablement)
+		if (stored) {
+			// Still blocked on the same credential: stay paused as is.
+			const allowed = stored.resources.some(
+				(resource) =>
+					checkPermission(access, stored.permission, resource).allowed,
+			)
+			if (!allowed) return { ok: false, pause: null }
+		}
+		const mappingPause = yield* checkEnablementMappedCredentials({
+			env: input.env,
+			request,
+			enablement,
+		})
+		if (mappingPause) return { ok: false, pause: mappingPause }
+		const profileChain = access.profileChain?.layers
+			.map((layer) => layer.id)
+			.reverse()
+		return {
+			ok: true,
+			run: profileChain?.length ? { ...run, profileChain } : run,
+			access,
+		}
+	},
+)
 
 function samePause(
 	stored: EnablementPause | null,
@@ -352,90 +378,93 @@ function samePause(
  * - `audience`: the audience rule for org-wide topics. An enabler who cannot
  *   see what the event is about is skipped without pausing.
  */
-export async function planEnablementRuns(input: {
-	env: Env
-	orgId: string
-	packageId: string
-	trigger: EnablementTrigger
-	onlyEnablerId?: string | null
-	enablerIds?: ReadonlyArray<string>
-	inboundSender?: InboundSenderMatch
-	audience?: EnablementAudience | null
-}): Promise<EnablementRunPlan> {
-	const db = input.env.APP_DB
-	const enablements = await listEnablementsForInstance({
-		db,
-		orgId: input.orgId,
-		triggerKind: input.trigger.kind,
-		instanceId: input.trigger.instanceId,
-		triggerName: input.trigger.triggerName,
-	})
-	const runs: Array<EnablementRun> = []
-	const skipped: Array<EnablementSkip> = []
-	const access = new Map<string, EffectivePermissions>()
-	const enablerIds = input.enablerIds ? new Set(input.enablerIds) : null
-	for (const enablement of enablements) {
-		const skip = (reason: EnablementSkipReason) =>
-			skipped.push({
-				enablementId: enablement.id,
-				enablerUserId: enablement.enablerUserId,
-				reason,
-			})
-		if (
-			(input.onlyEnablerId &&
-				String(enablement.enablerUserId) !== String(input.onlyEnablerId)) ||
-			(enablerIds && !enablerIds.has(String(enablement.enablerUserId)))
-		) {
-			skip('other_enabler')
-			continue
-		}
-		if (
-			input.inboundSender &&
-			!enablementMatchesInboundSender({
-				senderKind: enablement.senderKind,
-				senderValue: enablement.senderValue,
-				match: input.inboundSender,
-			})
-		) {
-			skip('sender')
-			continue
-		}
-		const check = await checkEnablerAccess({
-			env: input.env,
-			enablement,
-			packageResource: {
-				type: 'package',
-				id: input.packageId,
-				orgId: enablement.orgId,
-			},
+export const planEnablementRuns = Effect.fn('enablements.planEnablementRuns')(
+	function* (input: {
+		env: Env
+		orgId: string
+		packageId: string
+		trigger: EnablementTrigger
+		onlyEnablerId?: string | null
+		enablerIds?: ReadonlyArray<string>
+		inboundSender?: InboundSenderMatch
+		audience?: EnablementAudience | null
+	}): Effect.fn.Return<EnablementRunPlan, unknown> {
+		const db = input.env.APP_DB
+		const enablements = yield* listEnablementsForInstance({
+			db,
+			orgId: input.orgId,
+			triggerKind: input.trigger.kind,
+			instanceId: input.trigger.instanceId,
+			triggerName: input.trigger.triggerName,
 		})
-		if (!check.ok) {
-			// A paused enablement whose cause changed gets the current cause, so
-			// Waiting names what to fix now.
-			if (
-				check.pause &&
-				(enablement.state === 'on' || !samePause(enablement.pause, check.pause))
-			) {
-				await pauseEnablement({
-					db,
-					orgId: input.orgId,
-					id: enablement.id,
-					pause: check.pause,
-					replace: true,
+		const runs: Array<EnablementRun> = []
+		const skipped: Array<EnablementSkip> = []
+		const access = new Map<string, EffectivePermissions>()
+		const enablerIds = input.enablerIds ? new Set(input.enablerIds) : null
+		for (const enablement of enablements) {
+			const skip = (reason: EnablementSkipReason) =>
+				skipped.push({
+					enablementId: enablement.id,
+					enablerUserId: enablement.enablerUserId,
+					reason,
 				})
+			if (
+				(input.onlyEnablerId &&
+					String(enablement.enablerUserId) !== String(input.onlyEnablerId)) ||
+				(enablerIds && !enablerIds.has(String(enablement.enablerUserId)))
+			) {
+				skip('other_enabler')
+				continue
 			}
-			skip('paused')
-			continue
+			if (
+				input.inboundSender &&
+				!enablementMatchesInboundSender({
+					senderKind: enablement.senderKind,
+					senderValue: enablement.senderValue,
+					match: input.inboundSender,
+				})
+			) {
+				skip('sender')
+				continue
+			}
+			const check = yield* checkEnablerAccess({
+				env: input.env,
+				enablement,
+				packageResource: {
+					type: 'package',
+					id: input.packageId,
+					orgId: enablement.orgId,
+				},
+			})
+			if (!check.ok) {
+				// A paused enablement whose cause changed gets the current cause, so
+				// Waiting names what to fix now.
+				if (
+					check.pause &&
+					(enablement.state === 'on' ||
+						!samePause(enablement.pause, check.pause))
+				) {
+					yield* pauseEnablement({
+						db,
+						orgId: input.orgId,
+						id: enablement.id,
+						pause: check.pause,
+						replace: true,
+					})
+				}
+				skip('paused')
+				continue
+			}
+			if (enablement.state === 'paused') {
+				yield* resumeEnablement({ db, orgId: input.orgId, id: enablement.id })
+			}
+			if (input.audience && !enablerCanSee(check.access, input.audience)) {
+				skip('audience')
+				continue
+			}
+			runs.push(check.run)
+			access.set(check.run.id, check.access)
 		}
-		if (enablement.state === 'paused') {
-			await resumeEnablement({ db, orgId: input.orgId, id: enablement.id })
-		}
-		if (input.audience && !enablerCanSee(check.access, input.audience)) {
-			skip('audience')
-			continue
-		}
-		runs.push(check.run)
-		access.set(check.run.id, check.access)
-	}
-	return { runs, skipped, access }
-}
+		return { runs, skipped, access }
+	},
+)

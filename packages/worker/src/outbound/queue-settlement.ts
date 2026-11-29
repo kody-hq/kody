@@ -1,3 +1,7 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import { reportConsumerError } from './consumer-errors.ts'
 
 /**
@@ -56,73 +60,79 @@ function applyDisposition(
  * - Resilience: retry delays clamp to `0..12h`, and a throwing `ack()` or
  *   `retry()` is reported without stopping the rest of the batch.
  */
-export async function settleQueueBatch<
-	Message extends SettleableQueueMessage,
->(input: {
-	consumer: string
-	messages: ReadonlyArray<Message>
-	decide: (message: Message) => Promise<QueueDisposition>
-	onDecideFailure: (
-		message: Message,
-		error: unknown,
-	) => Promise<QueueDisposition>
-	failureRetryDelaySeconds: number
-	concurrency?: number
-}): Promise<void> {
-	const decideOrFallBack = async (
-		message: Message,
-	): Promise<QueueDisposition> => {
-		try {
-			return await input.decide(message)
-		} catch (error) {
-			try {
-				return await input.onDecideFailure(message, error)
-			} catch (fallbackError) {
+export const settleQueueBatch = Effect.fn('outbound.settleQueueBatch')(
+	function* <Message extends SettleableQueueMessage>(input: {
+		consumer: string
+		messages: ReadonlyArray<Message>
+		decide: (message: Message) => Promise<QueueDisposition>
+		onDecideFailure: (
+			message: Message,
+			error: unknown,
+		) => Promise<QueueDisposition>
+		failureRetryDelaySeconds: number
+		concurrency?: number
+	}) {
+		const decideOrFallBack = Effect.fn('outbound.decideQueueDisposition')(
+			function* (message: Message): Effect.fn.Return<QueueDisposition> {
+				const decision = yield* Effect.result(
+					legacy('settleQueueBatch.decide', () => input.decide(message)),
+				)
+				if (Result.isSuccess(decision)) return decision.success
+				const fallback = yield* Effect.result(
+					legacy('settleQueueBatch.onDecideFailure', () =>
+						input.onDecideFailure(message, decision.failure),
+					),
+				)
+				if (Result.isSuccess(fallback)) return fallback.success
 				reportConsumerError(`${input.consumer}-failure-handling-failed`, {
 					queueMessageId: message.id,
-					error: fallbackError,
+					error: fallback.failure,
 				})
 				return { kind: 'retry', delaySeconds: input.failureRetryDelaySeconds }
-			}
-		}
-	}
-	const settle = async (message: Message) => {
-		const disposition = await decideOrFallBack(message)
-		try {
-			applyDisposition(message, disposition)
-		} catch (error) {
-			// A throwing ack() or retry() must not stop this lane: the runtime
-			// redelivers the message, and every later message still settles.
-			reportConsumerError(`${input.consumer}-settle-failed`, {
-				queueMessageId: message.id,
-				disposition: disposition.kind,
-				error,
-			})
-			return
-		}
-		if (disposition.kind !== 'ack' || !disposition.afterAck) return
-		try {
-			await disposition.afterAck()
-		} catch (error) {
-			reportConsumerError(`${input.consumer}-after-ack-failed`, {
-				queueMessageId: message.id,
-				error,
-			})
-		}
-	}
-	let next = 0
-	const lane = async () => {
-		// Exit: every lane stops once the shared cursor passes the last message.
-		while (next < input.messages.length) {
-			const message = input.messages[next]!
-			next += 1
-			await settle(message)
-		}
-	}
-	const requested = input.concurrency ?? 1
-	const lanes = Math.min(
-		Number.isFinite(requested) ? Math.max(1, Math.floor(requested)) : 1,
-		input.messages.length,
-	)
-	await Promise.all(Array.from({ length: lanes }, lane))
-}
+			},
+		)
+		const settle = Effect.fn('outbound.settleQueueMessage')(function* (
+			message: Message,
+		) {
+			const disposition = yield* decideOrFallBack(message)
+			yield* Effect.sync(() => applyDisposition(message, disposition)).pipe(
+				Effect.matchCauseEffect({
+					onFailure: (cause) =>
+						Effect.sync(() => {
+							// The runtime redelivers the message; the batch continues.
+							reportConsumerError(`${input.consumer}-settle-failed`, {
+								queueMessageId: message.id,
+								disposition: disposition.kind,
+								error: Cause.squash(cause),
+							})
+						}),
+					onSuccess: () => {
+						if (disposition.kind !== 'ack' || !disposition.afterAck)
+							return Effect.void
+						return legacy(
+							'settleQueueBatch.afterAck',
+							disposition.afterAck.bind(disposition),
+						).pipe(
+							Effect.match({
+								onSuccess: () => {},
+								onFailure: (error) => {
+									reportConsumerError(`${input.consumer}-after-ack-failed`, {
+										queueMessageId: message.id,
+										error,
+									})
+								},
+							}),
+						)
+					},
+				}),
+			)
+		})
+		const requested = input.concurrency ?? 1
+		yield* Effect.forEach(input.messages, settle, {
+			concurrency: Number.isFinite(requested)
+				? Math.max(1, Math.floor(requested))
+				: 1,
+			discard: true,
+		})
+	},
+)

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -48,9 +49,8 @@ async function setup() {
 test('resolveOwnerPersonIdForCronEnablement returns the personal-org person', async () => {
 	const { db } = await setup()
 	expect(
-		await resolveOwnerPersonIdForCronEnablement(
-			db,
-			ownerIdFromStored('user-noah'),
+		await Effect.runPromise(
+			resolveOwnerPersonIdForCronEnablement(db, ownerIdFromStored('user-noah')),
 		),
 	).toBe(personIdFromStored('user-noah'))
 })
@@ -63,23 +63,27 @@ test('ensureOwnerCronEnablementForJob inserts once and is idempotent', async () 
 	const orgId = ownerIdFromStored('user-noah')
 
 	expect(
-		await ensureOwnerCronEnablementForJob({
-			db,
-			orgId,
-			jobId,
-			jobName,
-			packageId,
-			now: '2026-10-15T12:00:00.000Z',
-		}),
+		await Effect.runPromise(
+			ensureOwnerCronEnablementForJob({
+				db,
+				orgId,
+				jobId,
+				jobName,
+				packageId,
+				now: '2026-10-15T12:00:00.000Z',
+			}),
+		),
 	).toBe('inserted')
 
-	const enablements = await listEnablementsForInstance({
-		db,
-		orgId: String(orgId),
-		triggerKind: 'cron',
-		instanceId: jobId,
-		triggerName: jobName,
-	})
+	const enablements = await Effect.runPromise(
+		listEnablementsForInstance({
+			db,
+			orgId: String(orgId),
+			triggerKind: 'cron',
+			instanceId: jobId,
+			triggerName: jobName,
+		}),
+	)
 	expect(enablements).toHaveLength(1)
 	expect(enablements[0]).toMatchObject({
 		state: 'on',
@@ -90,22 +94,26 @@ test('ensureOwnerCronEnablementForJob inserts once and is idempotent', async () 
 	})
 
 	expect(
-		await ensureOwnerCronEnablementForJob({
-			db,
-			orgId,
-			jobId,
-			jobName,
-			packageId,
-		}),
+		await Effect.runPromise(
+			ensureOwnerCronEnablementForJob({
+				db,
+				orgId,
+				jobId,
+				jobName,
+				packageId,
+			}),
+		),
 	).toBe('already_present')
 	expect(
-		await listEnablementsForInstance({
-			db,
-			orgId: String(orgId),
-			triggerKind: 'cron',
-			instanceId: jobId,
-			triggerName: jobName,
-		}),
+		await Effect.runPromise(
+			listEnablementsForInstance({
+				db,
+				orgId: String(orgId),
+				triggerKind: 'cron',
+				instanceId: jobId,
+				triggerName: jobName,
+			}),
+		),
 	).toHaveLength(1)
 })
 
@@ -116,23 +124,27 @@ test('a job enabled through a scoped credential keeps that narrowing', async () 
 	const jobId = buildPackageJobId(packageId, jobName)
 	const orgId = ownerIdFromStored('user-noah')
 	expect(
-		await ensureOwnerCronEnablementForJob({
-			db,
-			orgId,
-			jobId,
-			jobName,
-			packageId,
-			enablerUserId: personIdFromStored('user-noah'),
-			enablerCredential: { scopes: ['package:execute'], profileId: 'prof-1' },
-		}),
+		await Effect.runPromise(
+			ensureOwnerCronEnablementForJob({
+				db,
+				orgId,
+				jobId,
+				jobName,
+				packageId,
+				enablerUserId: personIdFromStored('user-noah'),
+				enablerCredential: { scopes: ['package:execute'], profileId: 'prof-1' },
+			}),
+		),
 	).toBe('inserted')
-	const [enablement] = await listEnablementsForInstance({
-		db,
-		orgId: String(orgId),
-		triggerKind: 'cron',
-		instanceId: jobId,
-		triggerName: jobName,
-	})
+	const [enablement] = await Effect.runPromise(
+		listEnablementsForInstance({
+			db,
+			orgId: String(orgId),
+			triggerKind: 'cron',
+			instanceId: jobId,
+			triggerName: jobName,
+		}),
+	)
 	expect(enablement).toMatchObject({
 		enablerScopes: ['package:execute'],
 		enablerProfileId: 'prof-1',
@@ -149,25 +161,29 @@ test('turning a job on again records the credential that turned it on', async ()
 		scopes: Array<OrgPermission> | null
 		refresh: boolean
 	}) =>
-		ensureOwnerCronEnablementForJob({
-			db,
-			orgId,
-			jobId,
-			jobName,
-			packageId,
-			enablerUserId: personIdFromStored('user-noah'),
-			enablerCredential: { scopes: input.scopes, profileId: null },
-			refreshEnablerCredential: input.refresh,
-		})
+		Effect.runPromise(
+			ensureOwnerCronEnablementForJob({
+				db,
+				orgId,
+				jobId,
+				jobName,
+				packageId,
+				enablerUserId: personIdFromStored('user-noah'),
+				enablerCredential: { scopes: input.scopes, profileId: null },
+				refreshEnablerCredential: input.refresh,
+			}),
+		)
 	const stored = async () =>
 		(
-			await listEnablementsForInstance({
-				db,
-				orgId: String(orgId),
-				triggerKind: 'cron',
-				instanceId: jobId,
-				triggerName: jobName,
-			})
+			await Effect.runPromise(
+				listEnablementsForInstance({
+					db,
+					orgId: String(orgId),
+					triggerKind: 'cron',
+					instanceId: jobId,
+					triggerName: jobName,
+				}),
+			)
 		).map((row) => row.enablerScopes)
 
 	// Package create writes the row (job still off) with an unscoped session.
@@ -187,21 +203,25 @@ test('stored enabler scopes that cannot be read narrow to nothing', async () => 
 	const packageId = 'e0c8c4c7-25fb-4d44-9446-3ee7cf4677dd'
 	const jobId = buildPackageJobId(packageId, 'a')
 	const orgId = ownerIdFromStored('user-noah')
-	await ensureOwnerCronEnablementForJob({
-		db,
-		orgId,
-		jobId,
-		jobName: 'a',
-		packageId,
-	})
-	const list = () =>
-		listEnablementsForInstance({
+	await Effect.runPromise(
+		ensureOwnerCronEnablementForJob({
 			db,
-			orgId: String(orgId),
-			triggerKind: 'cron',
-			instanceId: jobId,
-			triggerName: 'a',
-		})
+			orgId,
+			jobId,
+			jobName: 'a',
+			packageId,
+		}),
+	)
+	const list = () =>
+		Effect.runPromise(
+			listEnablementsForInstance({
+				db,
+				orgId: String(orgId),
+				triggerKind: 'cron',
+				instanceId: jobId,
+				triggerName: 'a',
+			}),
+		)
 	expect((await list())[0]).toMatchObject({
 		enablerScopes: null,
 	})
@@ -244,11 +264,13 @@ test('backfillOwnerCronEnablements dryRun and apply insert missing owner enablem
 		},
 	])
 
-	const dry = await backfillOwnerCronEnablements({
-		env,
-		dryRun: true,
-		limit: 100,
-	})
+	const dry = await Effect.runPromise(
+		backfillOwnerCronEnablements({
+			env,
+			dryRun: true,
+			limit: 100,
+		}),
+	)
 	expect(dry.dryRun).toBe(true)
 	expect(dry.counts).toMatchObject({
 		scanned: 2,
@@ -258,13 +280,15 @@ test('backfillOwnerCronEnablements dryRun and apply insert missing owner enablem
 		failed: 0,
 	})
 	expect(
-		await listEnablementsForInstance({
-			db,
-			orgId: String(orgId),
-			triggerKind: 'cron',
-			instanceId: jobId,
-			triggerName: jobName,
-		}),
+		await Effect.runPromise(
+			listEnablementsForInstance({
+				db,
+				orgId: String(orgId),
+				triggerKind: 'cron',
+				instanceId: jobId,
+				triggerName: jobName,
+			}),
+		),
 	).toHaveLength(0)
 
 	mockListJobsPage.mockResolvedValueOnce([
@@ -281,21 +305,25 @@ test('backfillOwnerCronEnablements dryRun and apply insert missing owner enablem
 			},
 		},
 	])
-	const applied = await backfillOwnerCronEnablements({
-		env,
-		dryRun: false,
-		limit: 100,
-	})
+	const applied = await Effect.runPromise(
+		backfillOwnerCronEnablements({
+			env,
+			dryRun: false,
+			limit: 100,
+		}),
+	)
 	expect(applied.dryRun).toBe(false)
 	expect(applied.counts.inserted).toBe(1)
 	expect(
-		await listEnablementsForInstance({
-			db,
-			orgId: String(orgId),
-			triggerKind: 'cron',
-			instanceId: jobId,
-			triggerName: jobName,
-		}),
+		await Effect.runPromise(
+			listEnablementsForInstance({
+				db,
+				orgId: String(orgId),
+				triggerKind: 'cron',
+				instanceId: jobId,
+				triggerName: jobName,
+			}),
+		),
 	).toHaveLength(1)
 
 	mockListJobsPage.mockResolvedValueOnce([
@@ -312,11 +340,13 @@ test('backfillOwnerCronEnablements dryRun and apply insert missing owner enablem
 			},
 		},
 	])
-	const again = await backfillOwnerCronEnablements({
-		env,
-		dryRun: false,
-		limit: 100,
-	})
+	const again = await Effect.runPromise(
+		backfillOwnerCronEnablements({
+			env,
+			dryRun: false,
+			limit: 100,
+		}),
+	)
 	expect(again.counts).toMatchObject({
 		scanned: 1,
 		inserted: 0,
@@ -327,13 +357,15 @@ test('backfillOwnerCronEnablements dryRun and apply insert missing owner enablem
 test('sync create path helper skips when no live owner exists', async () => {
 	const { db } = await setup()
 	expect(
-		await ensureOwnerCronEnablementForJob({
-			db,
-			orgId: ownerIdFromStored('missing-org'),
-			jobId: buildPackageJobId('pkg-x', 'tick'),
-			jobName: 'tick',
-			packageId: 'pkg-x',
-		}),
+		await Effect.runPromise(
+			ensureOwnerCronEnablementForJob({
+				db,
+				orgId: ownerIdFromStored('missing-org'),
+				jobId: buildPackageJobId('pkg-x', 'tick'),
+				jobName: 'tick',
+				packageId: 'pkg-x',
+			}),
+		),
 	).toBe('skipped_no_owner')
 })
 
@@ -343,39 +375,47 @@ test('ensureOwnerCronEnablementForJob does not re-enable an owner who turned off
 	const jobName = 'sweep'
 	const jobId = buildPackageJobId(packageId, jobName)
 	const orgId = ownerIdFromStored('user-noah')
-	const created = await insertEnablement({
-		db,
-		enablement: {
-			orgId: String(orgId),
-			packageId,
-			triggerKind: 'cron',
-			triggerName: jobName,
-			instanceId: jobId,
-			enablerUserId: 'user-noah',
-			origin: 'enabled',
-		},
-	})
-	await disableEnablement({
-		db,
-		orgId: String(orgId),
-		id: created.id,
-	})
-	expect(
-		await ensureOwnerCronEnablementForJob({
+	const created = await Effect.runPromise(
+		insertEnablement({
 			db,
-			orgId,
-			jobId,
-			jobName,
-			packageId,
+			enablement: {
+				orgId: String(orgId),
+				packageId,
+				triggerKind: 'cron',
+				triggerName: jobName,
+				instanceId: jobId,
+				enablerUserId: 'user-noah',
+				origin: 'enabled',
+			},
 		}),
+	)
+	await Effect.runPromise(
+		disableEnablement({
+			db,
+			orgId: String(orgId),
+			id: created.id,
+		}),
+	)
+	expect(
+		await Effect.runPromise(
+			ensureOwnerCronEnablementForJob({
+				db,
+				orgId,
+				jobId,
+				jobName,
+				packageId,
+			}),
+		),
 	).toBe('already_present')
 	expect(
-		await listEnablementsForInstance({
-			db,
-			orgId: String(orgId),
-			triggerKind: 'cron',
-			instanceId: jobId,
-			triggerName: jobName,
-		}),
+		await Effect.runPromise(
+			listEnablementsForInstance({
+				db,
+				orgId: String(orgId),
+				triggerKind: 'cron',
+				instanceId: jobId,
+				triggerName: jobName,
+			}),
+		),
 	).toHaveLength(0)
 })

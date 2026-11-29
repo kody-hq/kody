@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -24,18 +25,20 @@ function setup() {
 
 test('an enablement moves on, paused, on, off, and off is final', async () => {
 	const db = setup()
-	const created = await insertEnablement({
-		db,
-		enablement: {
-			orgId: 'org-1',
-			packageId: 'pkg-1',
-			triggerKind: 'subscription',
-			triggerName: 'email.message.received',
-			instanceId: 'pkg-1',
-			enablerUserId: 'user-1',
-			origin: 'enabled',
-		},
-	})
+	const created = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: {
+				orgId: 'org-1',
+				packageId: 'pkg-1',
+				triggerKind: 'subscription',
+				triggerName: 'email.message.received',
+				instanceId: 'pkg-1',
+				enablerUserId: 'user-1',
+				origin: 'enabled',
+			},
+		}),
+	)
 	expect(created).toMatchObject({
 		state: 'on',
 		pause: null,
@@ -51,18 +54,24 @@ test('an enablement moves on, paused, on, off, and off is final', async () => {
 		resourceId: 'orgToken',
 	}
 	expect(
-		await pauseEnablement({ db, orgId: 'org-1', id: created.id, pause }),
+		await Effect.runPromise(
+			pauseEnablement({ db, orgId: 'org-1', id: created.id, pause }),
+		),
 	).toBe(true)
 	expect(
-		await pauseEnablement({ db, orgId: 'org-1', id: created.id, pause }),
+		await Effect.runPromise(
+			pauseEnablement({ db, orgId: 'org-1', id: created.id, pause }),
+		),
 	).toBe(false)
-	const [paused] = await listEnablementsForInstance({
-		db,
-		orgId: 'org-1',
-		triggerKind: 'subscription',
-		instanceId: 'pkg-1',
-		triggerName: 'email.message.received',
-	})
+	const [paused] = await Effect.runPromise(
+		listEnablementsForInstance({
+			db,
+			orgId: 'org-1',
+			triggerKind: 'subscription',
+			instanceId: 'pkg-1',
+			triggerName: 'email.message.received',
+		}),
+	)
 	expect(paused).toMatchObject({
 		state: 'paused',
 		pause: {
@@ -73,37 +82,55 @@ test('an enablement moves on, paused, on, off, and off is final', async () => {
 		},
 	})
 	expect(
-		await listEnablementsForInstance({
-			db,
-			orgId: 'org-1',
-			triggerKind: 'subscription',
-			instanceId: 'pkg-1',
-			triggerName: 'package.published',
-		}),
+		await Effect.runPromise(
+			listEnablementsForInstance({
+				db,
+				orgId: 'org-1',
+				triggerKind: 'subscription',
+				instanceId: 'pkg-1',
+				triggerName: 'package.published',
+			}),
+		),
 	).toEqual([])
 
-	expect(await resumeEnablement({ db, orgId: 'org-1', id: created.id })).toBe(
-		true,
-	)
-	expect(await resumeEnablement({ db, orgId: 'org-1', id: created.id })).toBe(
-		false,
-	)
-	// Another org cannot touch it.
-	expect(await disableEnablement({ db, orgId: 'org-2', id: created.id })).toBe(
-		false,
-	)
-	expect(await disableEnablement({ db, orgId: 'org-1', id: created.id })).toBe(
-		true,
-	)
 	expect(
-		await pauseEnablement({ db, orgId: 'org-1', id: created.id, pause }),
+		await Effect.runPromise(
+			resumeEnablement({ db, orgId: 'org-1', id: created.id }),
+		),
+	).toBe(true)
+	expect(
+		await Effect.runPromise(
+			resumeEnablement({ db, orgId: 'org-1', id: created.id }),
+		),
 	).toBe(false)
-	expect(await resumeEnablement({ db, orgId: 'org-1', id: created.id })).toBe(
-		false,
-	)
-	expect(await listEnablementsForOrg({ db, orgId: 'org-1' })).toEqual([])
+	// Another org cannot touch it.
 	expect(
-		await listEnablementsForOrg({ db, orgId: 'org-1', includeOff: true }),
+		await Effect.runPromise(
+			disableEnablement({ db, orgId: 'org-2', id: created.id }),
+		),
+	).toBe(false)
+	expect(
+		await Effect.runPromise(
+			disableEnablement({ db, orgId: 'org-1', id: created.id }),
+		),
+	).toBe(true)
+	expect(
+		await Effect.runPromise(
+			pauseEnablement({ db, orgId: 'org-1', id: created.id, pause }),
+		),
+	).toBe(false)
+	expect(
+		await Effect.runPromise(
+			resumeEnablement({ db, orgId: 'org-1', id: created.id }),
+		),
+	).toBe(false)
+	expect(
+		await Effect.runPromise(listEnablementsForOrg({ db, orgId: 'org-1' })),
+	).toEqual([])
+	expect(
+		await Effect.runPromise(
+			listEnablementsForOrg({ db, orgId: 'org-1', includeOff: true }),
+		),
 	).toMatchObject([{ id: created.id, state: 'off' }])
 })
 
@@ -124,27 +151,41 @@ test('webhook enablement presence distinguishes never, live, and off', async () 
 		orgId: 'org-1',
 		endpointId: 'endpoint-1',
 	}
-	expect(await getWebhookEnablementPresence(input)).toBe('never')
+	expect(await Effect.runPromise(getWebhookEnablementPresence(input))).toBe(
+		'never',
+	)
 
-	const inserted = await insertEnablement({
-		db,
-		enablement: webhookEnablement('user-1'),
-	})
-	expect(await getWebhookEnablementPresence(input)).toBe('live')
-	await pauseEnablement({
-		db,
-		orgId: 'org-1',
-		id: inserted.id,
-		pause: {
-			reason: 'org_access',
-			permission: null,
-			resourceType: null,
-			resourceId: null,
-		},
-	})
-	expect(await getWebhookEnablementPresence(input)).toBe('live')
-	await disableEnablement({ db, orgId: 'org-1', id: inserted.id })
-	expect(await getWebhookEnablementPresence(input)).toBe('off')
+	const inserted = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: webhookEnablement('user-1'),
+		}),
+	)
+	expect(await Effect.runPromise(getWebhookEnablementPresence(input))).toBe(
+		'live',
+	)
+	await Effect.runPromise(
+		pauseEnablement({
+			db,
+			orgId: 'org-1',
+			id: inserted.id,
+			pause: {
+				reason: 'org_access',
+				permission: null,
+				resourceType: null,
+				resourceId: null,
+			},
+		}),
+	)
+	expect(await Effect.runPromise(getWebhookEnablementPresence(input))).toBe(
+		'live',
+	)
+	await Effect.runPromise(
+		disableEnablement({ db, orgId: 'org-1', id: inserted.id }),
+	)
+	expect(await Effect.runPromise(getWebhookEnablementPresence(input))).toBe(
+		'off',
+	)
 })
 
 test('a webhook instance holds at most one live enablement; cron and subscription hold several', async () => {
@@ -161,12 +202,14 @@ test('a webhook instance holds at most one live enablement; cron and subscriptio
 	// The conditional insert writes nothing for a second enabler.
 	expect((await insertWebhook('user-2')).meta.changes).toBe(0)
 	expect(
-		await listEnablementsForInstance({
-			db,
-			orgId: 'org-1',
-			triggerKind: 'webhook',
-			instanceId: 'endpoint-1',
-		}),
+		await Effect.runPromise(
+			listEnablementsForInstance({
+				db,
+				orgId: 'org-1',
+				triggerKind: 'webhook',
+				instanceId: 'endpoint-1',
+			}),
+		),
 	).toMatchObject([{ enablerUserId: 'user-1' }])
 
 	// A plain insert that slips past the check hits the unique index.
@@ -198,13 +241,17 @@ test('a webhook instance holds at most one live enablement; cron and subscriptio
 	}).statement.run()
 
 	// Off frees the slot.
-	const [live] = await listEnablementsForInstance({
-		db,
-		orgId: 'org-1',
-		triggerKind: 'webhook',
-		instanceId: 'endpoint-1',
-	})
-	await disableEnablement({ db, orgId: 'org-1', id: live!.id })
+	const [live] = await Effect.runPromise(
+		listEnablementsForInstance({
+			db,
+			orgId: 'org-1',
+			triggerKind: 'webhook',
+			instanceId: 'endpoint-1',
+		}),
+	)
+	await Effect.runPromise(
+		disableEnablement({ db, orgId: 'org-1', id: live!.id }),
+	)
 	expect((await insertWebhook('user-2')).meta.changes).toBe(1)
 
 	for (const [kind, name] of [
@@ -212,23 +259,27 @@ test('a webhook instance holds at most one live enablement; cron and subscriptio
 		['subscription', 'topic.a'],
 	] as const) {
 		for (const enablerUserId of ['user-1', 'user-2']) {
-			await insertEnablement({
-				db,
-				enablement: {
-					...webhookEnablement(enablerUserId),
-					triggerKind: kind,
-					triggerName: name,
-					instanceId: `${kind}-instance`,
-				},
-			})
+			await Effect.runPromise(
+				insertEnablement({
+					db,
+					enablement: {
+						...webhookEnablement(enablerUserId),
+						triggerKind: kind,
+						triggerName: name,
+						instanceId: `${kind}-instance`,
+					},
+				}),
+			)
 		}
 		expect(
-			await listEnablementsForInstance({
-				db,
-				orgId: 'org-1',
-				triggerKind: kind,
-				instanceId: `${kind}-instance`,
-			}),
+			await Effect.runPromise(
+				listEnablementsForInstance({
+					db,
+					orgId: 'org-1',
+					triggerKind: kind,
+					instanceId: `${kind}-instance`,
+				}),
+			),
 		).toHaveLength(2)
 	}
 
@@ -243,31 +294,35 @@ test('a webhook instance holds at most one live enablement; cron and subscriptio
 
 test('an enablement stores an inbound sender rule', async () => {
 	const db = setup()
-	const created = await insertEnablement({
-		db,
-		enablement: {
-			orgId: 'org-1',
-			packageId: 'pkg-1',
-			triggerKind: 'subscription',
-			triggerName: 'email.message.received',
-			instanceId: 'pkg-1',
-			enablerUserId: 'user-1',
-			origin: 'enabled',
-			senderKind: 'address',
-			senderValue: 'receipts@shop.example',
-		},
-	})
+	const created = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: {
+				orgId: 'org-1',
+				packageId: 'pkg-1',
+				triggerKind: 'subscription',
+				triggerName: 'email.message.received',
+				instanceId: 'pkg-1',
+				enablerUserId: 'user-1',
+				origin: 'enabled',
+				senderKind: 'address',
+				senderValue: 'receipts@shop.example',
+			},
+		}),
+	)
 	expect(created).toMatchObject({
 		senderKind: 'address',
 		senderValue: 'receipts@shop.example',
 	})
-	const [listed] = await listEnablementsForInstance({
-		db,
-		orgId: 'org-1',
-		triggerKind: 'subscription',
-		instanceId: 'pkg-1',
-		triggerName: 'email.message.received',
-	})
+	const [listed] = await Effect.runPromise(
+		listEnablementsForInstance({
+			db,
+			orgId: 'org-1',
+			triggerKind: 'subscription',
+			instanceId: 'pkg-1',
+			triggerName: 'email.message.received',
+		}),
+	)
 	expect(listed).toMatchObject({
 		id: created.id,
 		senderKind: 'address',
@@ -287,74 +342,54 @@ test('a second live email sender enablement adopts the same enabler or conflicts
 		senderKind: 'address' as const,
 		senderValue: 'receipts@shop.example',
 	}
-	const first = await insertEnablement({
-		db,
-		enablement: { ...sender, enablerUserId: 'user-1' },
-	})
-	const again = await insertEnablement({
-		db,
-		enablement: { ...sender, enablerUserId: 'user-1' },
-	})
-	expect(again.id).toBe(first.id)
-	await expect(
+	const first = await Effect.runPromise(
 		insertEnablement({
 			db,
-			enablement: { ...sender, enablerUserId: 'user-2' },
+			enablement: { ...sender, enablerUserId: 'user-1' },
 		}),
+	)
+	const again = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: { ...sender, enablerUserId: 'user-1' },
+		}),
+	)
+	expect(again.id).toBe(first.id)
+	await expect(
+		Effect.runPromise(
+			insertEnablement({
+				db,
+				enablement: { ...sender, enablerUserId: 'user-2' },
+			}),
+		),
 	).rejects.toBeInstanceOf(EmailSenderEnablementConflict)
-	const other = await insertEnablement({
-		db,
-		enablement: {
-			...sender,
-			enablerUserId: 'user-1',
-			senderValue: 'other@shop.example',
-		},
-	})
+	const other = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: {
+				...sender,
+				enablerUserId: 'user-1',
+				senderValue: 'other@shop.example',
+			},
+		}),
+	)
 	expect(other.id).not.toBe(first.id)
 	expect(
-		await listEnablementsForInstance({
-			db,
-			orgId: 'org-1',
-			triggerKind: 'subscription',
-			instanceId: 'pkg-1',
-			triggerName: 'email.message.received',
-		}),
+		await Effect.runPromise(
+			listEnablementsForInstance({
+				db,
+				orgId: 'org-1',
+				triggerKind: 'subscription',
+				instanceId: 'pkg-1',
+				triggerName: 'email.message.received',
+			}),
+		),
 	).toHaveLength(2)
 })
 
 test('sender writes store a canonical form so case variants share one live rule', async () => {
 	const db = setup()
-	const created = await insertEnablement({
-		db,
-		enablement: {
-			orgId: 'org-1',
-			packageId: 'pkg-1',
-			triggerKind: 'subscription',
-			triggerName: 'email.message.received',
-			instanceId: 'pkg-1',
-			enablerUserId: 'user-1',
-			origin: 'enabled',
-			senderKind: 'address',
-			senderValue: 'Receipts@Shop.Example',
-		},
-	})
-	expect(created.senderValue).toBe('receipts@shop.example')
-	const again = await insertEnablement({
-		db,
-		enablement: {
-			orgId: 'org-1',
-			packageId: 'pkg-1',
-			triggerKind: 'subscription',
-			triggerName: 'email.message.received',
-			instanceId: 'pkg-1',
-			enablerUserId: 'user-1',
-			origin: 'enabled',
-			senderKind: 'address',
-			senderValue: 'RECEIPTS@shop.example',
-		},
-	})
-	expect(again.id).toBe(created.id)
-	await expect(
+	const created = await Effect.runPromise(
 		insertEnablement({
 			db,
 			enablement: {
@@ -363,59 +398,101 @@ test('sender writes store a canonical form so case variants share one live rule'
 				triggerKind: 'subscription',
 				triggerName: 'email.message.received',
 				instanceId: 'pkg-1',
-				enablerUserId: 'user-2',
+				enablerUserId: 'user-1',
 				origin: 'enabled',
 				senderKind: 'address',
-				senderValue: 'receipts@SHOP.example',
+				senderValue: 'Receipts@Shop.Example',
 			},
 		}),
+	)
+	expect(created.senderValue).toBe('receipts@shop.example')
+	const again = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: {
+				orgId: 'org-1',
+				packageId: 'pkg-1',
+				triggerKind: 'subscription',
+				triggerName: 'email.message.received',
+				instanceId: 'pkg-1',
+				enablerUserId: 'user-1',
+				origin: 'enabled',
+				senderKind: 'address',
+				senderValue: 'RECEIPTS@shop.example',
+			},
+		}),
+	)
+	expect(again.id).toBe(created.id)
+	await expect(
+		Effect.runPromise(
+			insertEnablement({
+				db,
+				enablement: {
+					orgId: 'org-1',
+					packageId: 'pkg-1',
+					triggerKind: 'subscription',
+					triggerName: 'email.message.received',
+					instanceId: 'pkg-1',
+					enablerUserId: 'user-2',
+					origin: 'enabled',
+					senderKind: 'address',
+					senderValue: 'receipts@SHOP.example',
+				},
+			}),
+		),
 	).rejects.toBeInstanceOf(EmailSenderEnablementConflict)
 
-	const domain = await insertEnablement({
-		db,
-		enablement: {
-			orgId: 'org-1',
-			packageId: 'pkg-1',
-			triggerKind: 'subscription',
-			triggerName: 'email.message.received',
-			instanceId: 'pkg-1',
-			enablerUserId: 'user-1',
-			origin: 'enabled',
-			senderKind: 'domain',
-			senderValue: '@Shop.Example',
-		},
-	})
+	const domain = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: {
+				orgId: 'org-1',
+				packageId: 'pkg-1',
+				triggerKind: 'subscription',
+				triggerName: 'email.message.received',
+				instanceId: 'pkg-1',
+				enablerUserId: 'user-1',
+				origin: 'enabled',
+				senderKind: 'domain',
+				senderValue: '@Shop.Example',
+			},
+		}),
+	)
 	expect(domain.senderValue).toBe('shop.example')
-	const domainAgain = await insertEnablement({
-		db,
-		enablement: {
-			orgId: 'org-1',
-			packageId: 'pkg-1',
-			triggerKind: 'subscription',
-			triggerName: 'email.message.received',
-			instanceId: 'pkg-1',
-			enablerUserId: 'user-1',
-			origin: 'enabled',
-			senderKind: 'domain',
-			senderValue: 'SHOP.EXAMPLE',
-		},
-	})
+	const domainAgain = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: {
+				orgId: 'org-1',
+				packageId: 'pkg-1',
+				triggerKind: 'subscription',
+				triggerName: 'email.message.received',
+				instanceId: 'pkg-1',
+				enablerUserId: 'user-1',
+				origin: 'enabled',
+				senderKind: 'domain',
+				senderValue: 'SHOP.EXAMPLE',
+			},
+		}),
+	)
 	expect(domainAgain.id).toBe(domain.id)
 
-	const catchAll = await insertEnablement({
-		db,
-		enablement: {
-			orgId: 'org-1',
-			packageId: 'pkg-1',
-			triggerKind: 'subscription',
-			triggerName: 'email.message.received',
-			instanceId: 'pkg-1',
-			enablerUserId: 'user-1',
-			origin: 'enabled',
-			senderKind: 'any_authenticated',
-			senderValue: 'ignored@shop.example',
-		},
-	})
+	const catchAll = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: {
+				orgId: 'org-1',
+				packageId: 'pkg-1',
+				triggerKind: 'subscription',
+				triggerName: 'email.message.received',
+				instanceId: 'pkg-1',
+				enablerUserId: 'user-1',
+				origin: 'enabled',
+				senderKind: 'any_authenticated',
+				senderValue: 'ignored@shop.example',
+			},
+		}),
+	)
 	expect(catchAll.senderValue).toBeNull()
 })
 

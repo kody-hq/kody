@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -114,17 +115,19 @@ test('syncExistingKitSubscriber adds lifecycle tags and removes paid tags on can
 	const calls: Array<KitCall> = []
 	using _server = createMswNodeServer(kitHandlers({ subscriberId: 9, calls }))
 	expect(
-		await syncExistingKitSubscriber({
-			apiKey: 'key',
-			email: 'ada@example.com',
-			facts: {
-				signedUp: true,
-				verified: true,
-				agentConnected: false,
-				activated: false,
-				paidPlan: null,
-			},
-		}),
+		await Effect.runPromise(
+			syncExistingKitSubscriber({
+				apiKey: 'key',
+				email: 'ada@example.com',
+				facts: {
+					signedUp: true,
+					verified: true,
+					agentConnected: false,
+					activated: false,
+					paidPlan: null,
+				},
+			}),
+		),
 	).toEqual({ synced: true, subscriberId: 9 })
 	expect(calls.every((call) => call.apiKey === 'key')).toBe(true)
 	const urls = (method: string) =>
@@ -152,11 +155,13 @@ test('syncExistingKitSubscriber skips missing subscribers and never creates them
 		kitHandlers({ subscriberId: null, calls }),
 	)
 	expect(
-		await syncExistingKitSubscriber({
-			apiKey: 'key',
-			email: 'new@example.com',
-			facts: kitFactsFromUserRow({}),
-		}),
+		await Effect.runPromise(
+			syncExistingKitSubscriber({
+				apiKey: 'key',
+				email: 'new@example.com',
+				facts: kitFactsFromUserRow({}),
+			}),
+		),
 	).toEqual({ synced: false, reason: 'not_found' })
 	expect(calls).toHaveLength(1)
 	expect(calls[0]?.url).toContain('/subscribers?email_address=')
@@ -168,11 +173,13 @@ test('maybeSyncKitSubscriber no-ops without Kit config and swallows failures', a
 	consoleWarn.mockImplementation(() => {})
 	type KitEnv = Parameters<typeof maybeSyncKitSubscriber>[0]['env']
 	const sync = (env: Partial<KitEnv>) =>
-		maybeSyncKitSubscriber({
-			env: env as KitEnv,
-			email: 'ada@example.com',
-			facts: kitFactsFromUserRow({}),
-		})
+		Effect.runPromise(
+			maybeSyncKitSubscriber({
+				env: env as KitEnv,
+				email: 'ada@example.com',
+				facts: kitFactsFromUserRow({}),
+			}),
+		)
 	using msw = createMswNodeServer()
 	await sync({})
 	await sync({ KIT_API_KEY: 'key', KIT_SIGNED_UP_TAG_ID: 'nope' })

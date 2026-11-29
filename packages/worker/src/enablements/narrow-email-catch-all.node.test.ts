@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
@@ -65,20 +66,24 @@ function emailRule(input: {
 
 test('a migrated catch-all narrows in place to one address and stops matching other senders', async () => {
 	const { db, env, request } = setup()
-	const catchAll = await insertEnablement({
-		db,
-		enablement: emailRule({
-			origin: 'migrated',
-			senderKind: 'any_authenticated',
+	const catchAll = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: emailRule({
+				origin: 'migrated',
+				senderKind: 'any_authenticated',
+			}),
 		}),
-	})
+	)
 
-	const narrowed = await narrowEmailCatchAllForCaller({
-		env,
-		request,
-		enablementId: catchAll.id,
-		sender: { kind: 'address', value: 'Ada@Shop.Example' },
-	})
+	const narrowed = await Effect.runPromise(
+		narrowEmailCatchAllForCaller({
+			env,
+			request,
+			enablementId: catchAll.id,
+			sender: { kind: 'address', value: 'Ada@Shop.Example' },
+		}),
+	)
 
 	expect(narrowed).toMatchObject({
 		id: catchAll.id,
@@ -107,58 +112,70 @@ test('a migrated catch-all narrows in place to one address and stops matching ot
 
 	// It is a normal sender rule now, so there is nothing left to narrow.
 	await expect(
-		narrowEmailCatchAllForCaller({
-			env,
-			request,
-			enablementId: catchAll.id,
-			sender: { kind: 'domain', value: 'shop.example' },
-		}),
+		Effect.runPromise(
+			narrowEmailCatchAllForCaller({
+				env,
+				request,
+				enablementId: catchAll.id,
+				sender: { kind: 'domain', value: 'shop.example' },
+			}),
+		),
 	).rejects.toBeInstanceOf(TriggerEnablementError)
 })
 
 test('a catch-all the person approved themselves is not offered for narrowing', async () => {
 	const { db, env, request } = setup()
-	const approved = await insertEnablement({
-		db,
-		enablement: emailRule({
-			origin: 'enabled',
-			senderKind: 'any_authenticated',
+	const approved = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: emailRule({
+				origin: 'enabled',
+				senderKind: 'any_authenticated',
+			}),
 		}),
-	})
+	)
 
 	await expect(
-		narrowEmailCatchAllForCaller({
-			env,
-			request,
-			enablementId: approved.id,
-			sender: { kind: 'domain', value: 'shop.example' },
-		}),
+		Effect.runPromise(
+			narrowEmailCatchAllForCaller({
+				env,
+				request,
+				enablementId: approved.id,
+				sender: { kind: 'domain', value: 'shop.example' },
+			}),
+		),
 	).rejects.toMatchObject({ code: 'trigger_unknown' })
-	expect(await getEnablementById({ db, orgId, id: approved.id })).toMatchObject(
-		{ senderKind: 'any_authenticated', origin: 'enabled' },
-	)
+	expect(
+		await Effect.runPromise(getEnablementById({ db, orgId, id: approved.id })),
+	).toMatchObject({ senderKind: 'any_authenticated', origin: 'enabled' })
 })
 
 test('another person’s catch-all is not found', async () => {
 	const { db, env, request } = setup()
-	const theirs = await insertEnablement({
-		db,
-		enablement: emailRule({
-			enablerUserId: otherId,
-			origin: 'migrated',
-			senderKind: 'any_authenticated',
+	const theirs = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: emailRule({
+				enablerUserId: otherId,
+				origin: 'migrated',
+				senderKind: 'any_authenticated',
+			}),
 		}),
-	})
+	)
 
 	await expect(
-		narrowEmailCatchAllForCaller({
-			env,
-			request,
-			enablementId: theirs.id,
-			sender: { kind: 'domain', value: 'shop.example' },
-		}),
+		Effect.runPromise(
+			narrowEmailCatchAllForCaller({
+				env,
+				request,
+				enablementId: theirs.id,
+				sender: { kind: 'domain', value: 'shop.example' },
+			}),
+		),
 	).rejects.toMatchObject({ code: 'trigger_unknown' })
-	expect(await getEnablementById({ db, orgId, id: theirs.id })).toMatchObject({
+	expect(
+		await Effect.runPromise(getEnablementById({ db, orgId, id: theirs.id })),
+	).toMatchObject({
 		senderKind: 'any_authenticated',
 		origin: 'migrated',
 	})
@@ -166,31 +183,39 @@ test('another person’s catch-all is not found', async () => {
 
 test('narrowing to a sender the person already has a rule for turns the catch-all off', async () => {
 	const { db, env, request } = setup()
-	const own = await insertEnablement({
-		db,
-		enablement: emailRule({
-			origin: 'enabled',
-			senderKind: 'domain',
-			senderValue: 'shop.example',
+	const own = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: emailRule({
+				origin: 'enabled',
+				senderKind: 'domain',
+				senderValue: 'shop.example',
+			}),
 		}),
-	})
-	const catchAll = await insertEnablement({
-		db,
-		enablement: emailRule({
-			origin: 'migrated',
-			senderKind: 'any_authenticated',
+	)
+	const catchAll = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: emailRule({
+				origin: 'migrated',
+				senderKind: 'any_authenticated',
+			}),
 		}),
-	})
+	)
 
-	const result = await narrowEmailCatchAllForCaller({
-		env,
-		request,
-		enablementId: catchAll.id,
-		sender: { kind: 'domain', value: 'shop.example' },
-	})
+	const result = await Effect.runPromise(
+		narrowEmailCatchAllForCaller({
+			env,
+			request,
+			enablementId: catchAll.id,
+			sender: { kind: 'domain', value: 'shop.example' },
+		}),
+	)
 
 	expect(result).toMatchObject({ id: catchAll.id, state: 'off' })
-	expect(await getEnablementById({ db, orgId, id: own.id })).toMatchObject({
+	expect(
+		await Effect.runPromise(getEnablementById({ db, orgId, id: own.id })),
+	).toMatchObject({
 		state: 'on',
 		senderKind: 'domain',
 		senderValue: 'shop.example',
@@ -210,56 +235,68 @@ test('the inbox lists only the person’s own live carried-over catch-alls on li
 				('pkg-2', ?, '@viewer/gone', 'gone', '', 'src-2', ?, ?, ?)`,
 		)
 		.run(orgId, now, now, orgId, now, now, orgId, now, now, now)
-	const mine = await insertEnablement({
-		db,
-		enablement: emailRule({
-			origin: 'migrated',
-			senderKind: 'any_authenticated',
-		}),
-	})
-	await insertEnablement({
-		db,
-		enablement: {
-			...emailRule({ origin: 'migrated', senderKind: 'any_authenticated' }),
-			packageId: 'pkg-2',
-			instanceId: 'pkg-2',
-		},
-	})
-	await insertEnablement({
-		db,
-		enablement: {
-			...emailRule({
-				enablerUserId: otherId,
+	const mine = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: emailRule({
 				origin: 'migrated',
 				senderKind: 'any_authenticated',
 			}),
-			packageId: 'pkg-3',
-			instanceId: 'pkg-3',
-		},
-	})
-	const list = () =>
-		listNarrowableEmailCatchAlls({
+		}),
+	)
+	await Effect.runPromise(
+		insertEnablement({
 			db,
-			orgId,
-			enablerUserId: viewerId,
-			topic: 'email.message.received',
-		})
+			enablement: {
+				...emailRule({ origin: 'migrated', senderKind: 'any_authenticated' }),
+				packageId: 'pkg-2',
+				instanceId: 'pkg-2',
+			},
+		}),
+	)
+	await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: {
+				...emailRule({
+					enablerUserId: otherId,
+					origin: 'migrated',
+					senderKind: 'any_authenticated',
+				}),
+				packageId: 'pkg-3',
+				instanceId: 'pkg-3',
+			},
+		}),
+	)
+	const list = () =>
+		Effect.runPromise(
+			listNarrowableEmailCatchAlls({
+				db,
+				orgId,
+				enablerUserId: viewerId,
+				topic: 'email.message.received',
+			}),
+		)
 
 	expect(await list()).toEqual([{ kody_id: 'digest', enablement_id: mine.id }])
 	expect(
-		await listNarrowableEmailCatchAlls({
-			db,
-			orgId,
-			enablerUserId: viewerId,
-			topic: 'email.message.quarantined',
-		}),
+		await Effect.runPromise(
+			listNarrowableEmailCatchAlls({
+				db,
+				orgId,
+				enablerUserId: viewerId,
+				topic: 'email.message.quarantined',
+			}),
+		),
 	).toEqual([])
 
-	await narrowEmailCatchAllForCaller({
-		env,
-		request,
-		enablementId: mine.id,
-		sender: { kind: 'domain', value: 'shop.example' },
-	})
+	await Effect.runPromise(
+		narrowEmailCatchAllForCaller({
+			env,
+			request,
+			enablementId: mine.id,
+			sender: { kind: 'domain', value: 'shop.example' },
+		}),
+	)
 	expect(await list()).toEqual([])
 })

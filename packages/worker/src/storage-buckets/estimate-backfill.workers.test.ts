@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -23,7 +24,7 @@ test(
 	'backfill seeds stored estimates for unmeasured buckets in bounded batches',
 	{ timeout: testTimeout },
 	async () => {
-		await ensureUserStorageBucketsTestSchema(env.APP_DB)
+		await Effect.runPromise(ensureUserStorageBucketsTestSchema(env.APP_DB))
 		resetIsolateState()
 		const userId = `usb-backfill-${crypto.randomUUID()}`
 		const bucketA = `exec:${crypto.randomUUID()}`
@@ -64,29 +65,35 @@ test(
 
 		// Registration alone leaves estimates NULL (unmeasured).
 		await expect(
-			listUserStorageBucketEstimates({
-				env,
-				userId: ownerIdFromStored(userId),
-			}),
+			Effect.runPromise(
+				listUserStorageBucketEstimates({
+					env,
+					userId: ownerIdFromStored(userId),
+				}),
+			),
 		).resolves.toEqual(expectedRows(() => null))
 
 		// The bound is respected: batchSize 1 measures exactly one bucket.
 		await expect(
-			backfillStorageBucketEstimates({ env, batchSize: 1 }),
+			Effect.runPromise(backfillStorageBucketEstimates({ env, batchSize: 1 })),
 		).resolves.toEqual({ scanned: 1, updated: 1, failed: 0 })
 
 		// The next sweep finishes the rest; both buckets end up measured at
 		// the never-written DO baseline.
-		await expect(backfillStorageBucketEstimates({ env })).resolves.toEqual({
+		await expect(
+			Effect.runPromise(backfillStorageBucketEstimates({ env })),
+		).resolves.toEqual({
 			scanned: 2,
 			updated: 2,
 			failed: 0,
 		})
 		await expect(
-			listUserStorageBucketEstimates({
-				env,
-				userId: ownerIdFromStored(userId),
-			}),
+			Effect.runPromise(
+				listUserStorageBucketEstimates({
+					env,
+					userId: ownerIdFromStored(userId),
+				}),
+			),
 		).resolves.toEqual(
 			expectedRows((storageId) =>
 				storageId === sessionBucket
@@ -96,7 +103,9 @@ test(
 		)
 
 		// Converged inventories make the lane a cheap no-op.
-		await expect(backfillStorageBucketEstimates({ env })).resolves.toEqual({
+		await expect(
+			Effect.runPromise(backfillStorageBucketEstimates({ env })),
+		).resolves.toEqual({
 			scanned: 0,
 			updated: 0,
 			failed: 0,

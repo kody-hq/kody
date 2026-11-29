@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import {
 	CAPABILITY_EMBEDDING_BATCH_SIZE,
@@ -34,7 +35,9 @@ test('embedding wrapper returns empty input without calling Workers AI', async (
 		return { data: [embeddingRow(1)] }
 	})
 
-	await expect(embedTextsForVectorize(env, [])).resolves.toEqual([])
+	await expect(
+		Effect.runPromise(embedTextsForVectorize(env, [])),
+	).resolves.toEqual([])
 	expect(called).toBe(false)
 })
 
@@ -77,7 +80,7 @@ test('embedding wrapper batches texts through AI Gateway and falls back to direc
 			{ AI_GATEWAY_ID: gatewayId },
 		)
 		await expect(
-			embedTextsForVectorize(env, ['alpha', 'beta']),
+			Effect.runPromise(embedTextsForVectorize(env, ['alpha', 'beta'])),
 		).resolves.toEqual(rows)
 		expect(calls).toEqual(expectedCalls)
 	}
@@ -102,10 +105,15 @@ test('embedding wrapper chunks large batches and truncates long inputs', async (
 	})
 
 	await expect(
-		embedTextsForVectorize(env, [
-			'x'.repeat(CAPABILITY_EMBEDDING_MAX_INPUT_CHARS + 500),
-			...Array.from({ length: inputCount - 1 }, (_, index) => `text-${index}`),
-		]),
+		Effect.runPromise(
+			embedTextsForVectorize(env, [
+				'x'.repeat(CAPABILITY_EMBEDDING_MAX_INPUT_CHARS + 500),
+				...Array.from(
+					{ length: inputCount - 1 },
+					(_, index) => `text-${index}`,
+				),
+			]),
+		),
 	).resolves.toHaveLength(inputCount)
 
 	expect(calls).toHaveLength(2)
@@ -125,9 +133,12 @@ test('embedding wrapper falls back deterministically outside production when AI 
 	}
 	const env = vars as Env
 
-	await expect(embedTextsForVectorize(env, ['alpha', 'beta'])).resolves.toEqual(
-		[deterministicEmbedding('alpha'), deterministicEmbedding('beta')],
-	)
+	await expect(
+		Effect.runPromise(embedTextsForVectorize(env, ['alpha', 'beta'])),
+	).resolves.toEqual([
+		deterministicEmbedding('alpha'),
+		deterministicEmbedding('beta'),
+	])
 })
 
 test('embedding wrapper reports direct Workers AI failures and mismatched rows or dimensions', async () => {
@@ -158,7 +169,7 @@ test('embedding wrapper reports direct Workers AI failures and mismatched rows o
 		],
 	] as const) {
 		await expect(
-			embedTextsForVectorize(aiEnv(run), [...texts]),
+			Effect.runPromise(embedTextsForVectorize(aiEnv(run), [...texts])),
 		).rejects.toThrow(error)
 	}
 })
@@ -176,9 +187,9 @@ test('createTextEmbeddingCache embeds each distinct text once and shares the pen
 	const cache = createTextEmbeddingCache(env)
 
 	const [first, again, other] = await Promise.all([
-		cache.embedText('summarize inbox threads'),
-		cache.embedText('summarize inbox threads'),
-		cache.embedText('draft an email'),
+		Effect.runPromise(cache.embedText('summarize inbox threads')),
+		Effect.runPromise(cache.embedText('summarize inbox threads')),
+		Effect.runPromise(cache.embedText('draft an email')),
 	])
 
 	expect(texts).toEqual([['summarize inbox threads'], ['draft an email']])

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import type { CredentialNeed } from '#worker/credentials/credential-needs.ts'
@@ -27,12 +28,14 @@ test('a republish that adds needs notes how live enablements resolve them', asyn
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
 	const note = (needs: Array<CredentialNeed>) =>
-		republishedNeedsNote({
-			env: t.env,
-			userId: t.acmeId,
-			packageName: '@acme/digest',
-			needs,
-		})
+		Effect.runPromise(
+			republishedNeedsNote({
+				env: t.env,
+				userId: t.acmeId,
+				packageName: '@acme/digest',
+				needs,
+			}),
+		)
 
 	expect(await note([...mappingFixtureNeeds, calendar])).toBeNull()
 
@@ -55,24 +58,28 @@ test('a republish is found by its source: a rename still notes added needs, anot
 		{ target: daily, needKey: 'chat', credentials: [{ name: 'team-slack' }] },
 	])
 	const renamed = (sourceId: string | null) =>
-		republishedNeedsNote({
-			env: t.env,
-			userId: t.acmeId,
-			sourceId,
-			packageName: '@acme/digest-renamed',
-			needs: [...mappingFixtureNeeds, calendar],
-		})
+		Effect.runPromise(
+			republishedNeedsNote({
+				env: t.env,
+				userId: t.acmeId,
+				sourceId,
+				packageName: '@acme/digest-renamed',
+				needs: [...mappingFixtureNeeds, calendar],
+			}),
+		)
 	expect(await renamed(null)).toBeNull()
 	expect(await renamed(t.savedPackage.sourceId)).toContain(
 		'This publish adds credential needs calendar.',
 	)
 	expect(
-		await republishedNeedsNote({
-			env: t.env,
-			userId: t.acmeId,
-			sourceId: 'another-source',
-			packageName: '@acme/digest',
-			needs: [...mappingFixtureNeeds, calendar],
-		}),
+		await Effect.runPromise(
+			republishedNeedsNote({
+				env: t.env,
+				userId: t.acmeId,
+				sourceId: 'another-source',
+				packageName: '@acme/digest',
+				needs: [...mappingFixtureNeeds, calendar],
+			}),
+		),
 	).toBeNull()
 })

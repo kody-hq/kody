@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 /**
  * Declared package triggers that are not on for a specific person (usually the
  * publisher). Used for publish test_hints and agent follow-ups.
@@ -11,19 +13,23 @@ import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { EnablementHintTrigger } from './enablement-agent-hints.ts'
 import { listDeclaredTriggers } from './service.ts'
 
-export async function listPublisherEnablementGaps(input: {
+export const listPublisherEnablementGaps = Effect.fn(
+	'enablements.listPublisherEnablementGaps',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	ownerUserId: OwnerId
 	packageId: string
 	publisherUserId: PersonId
-}): Promise<Array<EnablementHintTrigger>> {
-	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.ownerUserId,
-		packageId: input.packageId,
-	})
+}): Effect.fn.Return<Array<EnablementHintTrigger>, unknown> {
+	const savedPackage = yield* legacy('enablements.getSavedPackageById', () =>
+		getSavedPackageById(input.env.APP_DB, {
+			userId: input.ownerUserId,
+			packageId: input.packageId,
+		}),
+	)
 	if (!savedPackage) return []
-	const triggers = await listDeclaredTriggers({
+	const triggers = yield* listDeclaredTriggers({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		savedPackage,
@@ -44,4 +50,4 @@ export async function listPublisherEnablementGaps(input: {
 		})
 	}
 	return gaps
-}
+})

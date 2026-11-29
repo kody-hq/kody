@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { vectorReindexUpsertBatchSize } from './reindex-batches.ts'
 import {
@@ -31,7 +32,8 @@ test('reindex sweep helpers page to a deadline and canonicalize capability phase
 	])
 
 	mockModule.embedTextsForVectorize.mockImplementation(
-		async (_env: unknown, texts: Array<string>) => texts.map(() => [0.1]),
+		(_env: unknown, texts: Array<string>) =>
+			Effect.succeed(texts.map(() => [0.1])),
 	)
 	const index = { upsert: vi.fn() } as unknown as VectorizeIndex
 	const env = {} as Env
@@ -42,26 +44,30 @@ test('reindex sweep helpers page to a deadline and canonicalize capability phase
 		(_, n) => candidate(id('cap', n)),
 	)
 
-	const first = await reindexVectorCandidateList({
-		env,
-		index,
-		kind: 'builtin capability',
-		candidates,
-		deadlineMs: 0,
-	})
+	const first = await Effect.runPromise(
+		reindexVectorCandidateList({
+			env,
+			index,
+			kind: 'builtin capability',
+			candidates,
+			deadlineMs: 0,
+		}),
+	)
 	expect(first).toEqual({
 		upserted: vectorReindexUpsertBatchSize,
 		complete: false,
 		afterId: id('cap', vectorReindexUpsertBatchSize - 1),
 	})
 
-	const second = await reindexVectorCandidateList({
-		env,
-		index,
-		kind: 'builtin capability',
-		candidates,
-		afterId: first.afterId,
-	})
+	const second = await Effect.runPromise(
+		reindexVectorCandidateList({
+			env,
+			index,
+			kind: 'builtin capability',
+			candidates,
+			afterId: first.afterId,
+		}),
+	)
 	expect(second).toEqual({ upserted: 2, complete: true, afterId: null })
 
 	const rows = Array.from(
@@ -69,19 +75,21 @@ test('reindex sweep helpers page to a deadline and canonicalize capability phase
 		(_, n) => ({ id: id('row', n) }),
 	)
 	const listed: Array<string | null> = []
-	const pagedFirst = await reindexPagedVectorRows({
-		env,
-		index,
-		kind: 'memory',
-		pageSize: 200,
-		deadlineMs: 0,
-		listPage: async ({ afterId }) => {
-			listed.push(afterId)
-			return afterId == null ? rows : []
-		},
-		rowId: (row) => row.id,
-		toCandidate: (row) => candidate(row.id),
-	})
+	const pagedFirst = await Effect.runPromise(
+		reindexPagedVectorRows({
+			env,
+			index,
+			kind: 'memory',
+			pageSize: 200,
+			deadlineMs: 0,
+			listPage: async ({ afterId }) => {
+				listed.push(afterId)
+				return afterId == null ? rows : []
+			},
+			rowId: (row) => row.id,
+			toCandidate: (row) => candidate(row.id),
+		}),
+	)
 	expect(pagedFirst).toEqual({
 		upserted: vectorReindexUpsertBatchSize,
 		complete: false,
@@ -89,18 +97,20 @@ test('reindex sweep helpers page to a deadline and canonicalize capability phase
 	})
 	expect(listed).toEqual([null])
 
-	const pagedSecond = await reindexPagedVectorRows({
-		env,
-		index,
-		kind: 'memory',
-		pageSize: 200,
-		afterId: pagedFirst.afterId,
-		listPage: async ({ afterId }) => {
-			if (afterId !== pagedFirst.afterId) return []
-			return rows.slice(vectorReindexUpsertBatchSize)
-		},
-		rowId: (row) => row.id,
-		toCandidate: (row) => candidate(row.id),
-	})
+	const pagedSecond = await Effect.runPromise(
+		reindexPagedVectorRows({
+			env,
+			index,
+			kind: 'memory',
+			pageSize: 200,
+			afterId: pagedFirst.afterId,
+			listPage: async ({ afterId }) => {
+				if (afterId !== pagedFirst.afterId) return []
+				return rows.slice(vectorReindexUpsertBatchSize)
+			},
+			rowId: (row) => row.id,
+			toCandidate: (row) => candidate(row.id),
+		}),
+	)
 	expect(pagedSecond).toEqual({ upserted: 1, complete: true, afterId: null })
 })

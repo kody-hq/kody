@@ -1,3 +1,6 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import {
 	isSecretProviderNeed,
@@ -16,7 +19,9 @@ import {
  * link. Null when nothing applies. Informational only; it never fails a
  * publish.
  */
-export async function republishedNeedsNote(input: {
+export const republishedNeedsNote = Effect.fn(
+	'enablements.republishedNeedsNote',
+)(function* (input: {
 	env: Env
 	userId: string
 	/**
@@ -26,34 +31,41 @@ export async function republishedNeedsNote(input: {
 	sourceId?: string | null
 	packageName: string
 	needs: ReadonlyArray<CredentialNeed>
-}): Promise<string | null> {
+}): Effect.fn.Return<string | null, unknown> {
 	if (input.needs.length === 0) return null
-	const saved = input.sourceId
-		? await getSavedPackageBySourceId(input.env.APP_DB, {
-				userId: input.userId,
-				sourceId: input.sourceId,
-			})
-		: await getSavedPackageByName(input.env.APP_DB, {
-				userId: input.userId,
-				name: input.packageName,
-			})
+	const sourceId = input.sourceId
+	const saved = sourceId
+		? yield* legacy('enablements.getSavedPackageBySourceId', () =>
+				getSavedPackageBySourceId(input.env.APP_DB, {
+					userId: input.userId,
+					sourceId,
+				}),
+			)
+		: yield* legacy('enablements.getSavedPackageByName', () =>
+				getSavedPackageByName(input.env.APP_DB, {
+					userId: input.userId,
+					name: input.packageName,
+				}),
+			)
 	if (!saved) return null
-	const row = await input.env.APP_DB.prepare(
-		`SELECT COUNT(*) AS live FROM enablements
+	const row = yield* d1('enablements.republishedNeedsNoteDb', () =>
+		input.env.APP_DB.prepare(
+			`SELECT COUNT(*) AS live FROM enablements
 		 WHERE org_id = ? AND package_id = ? AND state <> 'off'`,
-	)
-		.bind(saved.userId, saved.id)
-		.first<{ live: number }>()
+		)
+			.bind(saved.userId, saved.id)
+			.first<{ live: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const live = row?.live ?? 0
 	if (live === 0) return null
 	const before = new Set(
-		(
-			await loadPublishedCredentialNeeds({
+		(yield* legacy('enablements.loadPublishedCredentialNeeds', () =>
+			loadPublishedCredentialNeeds({
 				env: input.env,
 				userId: saved.userId,
 				sourceId: saved.sourceId,
-			})
-		)
+			}),
+		))
 			.filter((need) => !isSecretProviderNeed(need))
 			.map((need) => need.key),
 	)
@@ -69,4 +81,4 @@ export async function republishedNeedsNote(input: {
 	} of this package resolve${one ? 's' : ''} them on each run from ${
 		one ? 'its' : 'their'
 	} trigger mapping, the enabler's default, the org default, or the one credential the enabler can use; a run that finds none fails with a link to create one. Map them on the package's Credentials page, or propose mappings with credentialMappingPropose.`
-}
+})

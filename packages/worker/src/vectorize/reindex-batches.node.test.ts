@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
@@ -19,22 +20,24 @@ function reindex(
 	candidates: Array<ReturnType<typeof candidate>>,
 	upsert = vi.fn(),
 ) {
-	return reindexVectorCandidates({
-		env: {} as Env,
-		index: { upsert } as unknown as VectorizeIndex,
-		kind: 'test',
-		candidates,
-	})
+	return Effect.runPromise(
+		reindexVectorCandidates({
+			env: {} as Env,
+			index: { upsert } as unknown as VectorizeIndex,
+			kind: 'test',
+			candidates,
+		}),
+	)
 }
 
 test('reindexVectorCandidates isolates failed embedding items and upserts the rest', async () => {
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 	const upsert = vi.fn()
 	mockModule.embedTextsForVectorize.mockImplementation(
-		async (_env: Env, texts: Array<string>) => {
-			if (texts.includes('bad')) throw new Error('embedding input rejected')
-			return texts.map((text) => [text.length])
-		},
+		(_env: Env, texts: Array<string>) =>
+			texts.includes('bad')
+				? Effect.fail(new Error('embedding input rejected'))
+				: Effect.succeed(texts.map((text) => [text.length])),
 	)
 
 	await expect(
@@ -79,7 +82,9 @@ test('reindexVectorCandidates isolates failed embedding items and upserts the re
 
 test('reindexVectorCandidates keeps uncapped failedIds beyond the failure sample cap and marks all-failed phases fatal', async () => {
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-	mockModule.embedTextsForVectorize.mockRejectedValue(new Error('ai down'))
+	mockModule.embedTextsForVectorize.mockReturnValue(
+		Effect.fail(new Error('ai down')),
+	)
 	const candidates = Array.from({ length: 25 }, (_, index) =>
 		candidate(`bad-${index}`, `text-${index}`),
 	)

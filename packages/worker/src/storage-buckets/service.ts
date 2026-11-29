@@ -1,3 +1,14 @@
+// effect-edge: background storage bookkeeping is handed to the Worker waitUntil callback
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listRepoSessionDueOwnersPage } from '#worker/repo/repo-session-due-owners.ts'
@@ -33,7 +44,6 @@ import {
  */
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-import { runD1WithRetry } from '#worker/d1-retry.ts'
 export type StorageBucketKind =
 	| 'job'
 	| 'package'
@@ -93,10 +103,10 @@ function rememberRegistrationKey(key: string) {
 }
 
 function scheduleRegistration(
-	work: Promise<unknown>,
+	work: Effect.Effect<unknown>,
 	waitUntil?: (promise: Promise<unknown>) => void,
 ) {
-	const tracked = work.finally(() => {
+	const tracked = runEdge(work).finally(() => {
 		pendingRegistrations.delete(tracked)
 	})
 	pendingRegistrations.add(tracked)
@@ -115,31 +125,38 @@ export function registerStorageBucket(input: {
 	kind?: StorageBucketKind
 	waitUntil?: (promise: Promise<unknown>) => void
 }): void {
-	try {
-		const userId = (input.userId?.trim() || undefined) as OwnerId | undefined
-		const storageId = input.storageId?.trim()
-		if (!userId || !storageId) return
-		const db = input.env.APP_DB
-		if (!db) return
-		const key = registrationDedupeKey(userId, storageId)
-		if (!rememberRegistrationKey(key)) return
-		const kind = input.kind ?? 'unknown'
-		const seenAt = new Date().toISOString()
-		scheduleRegistration(
-			db
-				.prepare(registerUpsertStatement)
-				.bind(userId, storageId, kind, seenAt)
-				.run()
-				.then(() => undefined)
-				.catch((error: unknown) => {
-					registeredBucketKeys.delete(key)
-					console.warn('storage-bucket-register-failed', error)
-				}),
-			input.waitUntil,
-		)
-	} catch (error) {
-		console.warn('storage-bucket-register-failed', error)
-	}
+	Result.try({
+		try: () => {
+			const userId = (input.userId?.trim() || undefined) as OwnerId | undefined
+			const storageId = input.storageId?.trim()
+			if (!userId || !storageId) return
+			const db = input.env.APP_DB
+			if (!db) return
+			const key = registrationDedupeKey(userId, storageId)
+			if (!rememberRegistrationKey(key)) return
+			const kind = input.kind ?? 'unknown'
+			scheduleRegistration(
+				Effect.gen(function* () {
+					const seenAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+					yield* d1('storage-buckets.registerBucket', () =>
+						db
+							.prepare(registerUpsertStatement)
+							.bind(userId, storageId, kind, seenAt)
+							.run(),
+					).pipe(Effect.mapError(outboundCause))
+				}).pipe(
+					Effect.catch((error) =>
+						Effect.sync(() => {
+							registeredBucketKeys.delete(key)
+							console.warn('storage-bucket-register-failed', error)
+						}),
+					),
+				),
+				input.waitUntil,
+			)
+		},
+		catch: (error) => console.warn('storage-bucket-register-failed', error),
+	})
 }
 
 /**
@@ -147,27 +164,35 @@ export function registerStorageBucket(input: {
  * open so a subsequent discard/purge cannot race a still-pending inventory
  * insert and recreate the row after cleanup.
  */
-export async function registerStorageBucketAndWait(input: {
+export const registerStorageBucketAndWait = Effect.fn(
+	'storage-buckets.registerStorageBucketAndWait',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	storageId: string
 	kind: StorageBucketKind
-}): Promise<void> {
+}) {
 	const trimmedUserId = input.userId.trim()
 	const userId =
 		trimmedUserId === input.userId ? input.userId : (trimmedUserId as OwnerId)
 	const storageId = input.storageId.trim()
 	if (!userId || !storageId || !input.env.APP_DB) return
-	const seenAt = new Date().toISOString()
-	try {
-		await input.env.APP_DB.prepare(registerUpsertStatement)
+	const seenAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('storage-buckets.registerBucketAndWait', () =>
+		input.env.APP_DB.prepare(registerUpsertStatement)
 			.bind(userId, storageId, input.kind, seenAt)
-			.run()
-		rememberRegistrationKey(registrationDedupeKey(userId, storageId))
-	} catch (error) {
-		console.warn('storage-bucket-register-failed', error)
-	}
-}
+			.run(),
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(
+			Effect.match({
+				onSuccess: () =>
+					rememberRegistrationKey(registrationDedupeKey(userId, storageId)),
+				onFailure: (error) =>
+					console.warn('storage-bucket-register-failed', error),
+			}),
+		)
+})
 
 export function repoSessionStorageBucketId(sessionId: string): string {
 	return `${repoSessionStorageBucketPrefix}${sessionId}`
@@ -197,7 +222,9 @@ export function repoSessionIdFromStorageBucketId(storageId: string): string {
  * `repo_session_storage_bucket_cursor` so a steady-state tick cannot walk
  * the whole fleet of index Durable Objects.
  */
-export async function registerMissingRepoSessionStorageBuckets(input: {
+export const registerMissingRepoSessionStorageBuckets = Effect.fn(
+	'storage-buckets.registerMissingRepoSessionStorageBuckets',
+)(function* (input: {
 	db: D1Database
 	env?: {
 		REPO_SESSION_INDEX?: DurableObjectNamespace
@@ -205,22 +232,27 @@ export async function registerMissingRepoSessionStorageBuckets(input: {
 	}
 	limit?: number
 	now?: Date
-}): Promise<number> {
+}) {
 	const limit = input.limit ?? 24
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const seenAt = now.toISOString()
 	let inserted = 0
-	if (!input.env?.REPO_SESSION_INDEX || inserted >= limit) return inserted
+	const env = input.env
+	if (!env?.REPO_SESSION_INDEX || inserted >= limit) return inserted
 	const ownerBudget = limit
-	const afterUserId = await readRepoSessionStorageBucketCursor(input.db)
-	const owners = await listRepoSessionDueOwnersPage({
-		db: input.db,
-		afterUserId,
-		limit: ownerBudget,
-	})
+	const afterUserId = yield* readRepoSessionStorageBucketCursor(input.db)
+	const owners = yield* legacy(
+		'storage-buckets.listRepoSessionDueOwnersPage',
+		() =>
+			listRepoSessionDueOwnersPage({
+				db: input.db,
+				afterUserId,
+				limit: ownerBudget,
+			}),
+	)
 	if (owners.length === 0) {
 		if (afterUserId !== '') {
-			await writeRepoSessionStorageBucketCursor({
+			yield* writeRepoSessionStorageBucketCursor({
 				db: input.db,
 				position: '',
 				now,
@@ -230,29 +262,37 @@ export async function registerMissingRepoSessionStorageBuckets(input: {
 	}
 	let lastCompletedUserId = afterUserId
 	for (const owner of owners) {
-		const sessions = await repoSessionIndexRpc({
-			env: input.env,
-			userId: owner.userId,
-		}).listByUser({ ownerId: owner.userId })
+		const sessions = yield* durableObject(
+			'storage-buckets.listRepoSessions',
+			() =>
+				repoSessionIndexRpc({
+					env,
+					userId: owner.userId,
+				}).listByUser({ ownerId: owner.userId }),
+		).pipe(Effect.mapError(outboundCause))
 		for (const session of sessions) {
 			if (session.status !== 'active') continue
-			const result = await input.db
-				.prepare(
-					`INSERT INTO user_storage_buckets (
+			const result = yield* d1(
+				'storage-buckets.registerMissingRepoSessionBucket',
+				() =>
+					input.db
+						.prepare(
+							`INSERT INTO user_storage_buckets (
 						user_id, storage_id, kind, created_at, last_seen_at
 					) VALUES (?, ?, 'repo_session', ?, ?)
 					ON CONFLICT (user_id, storage_id) DO NOTHING`,
-				)
-				.bind(
-					session.user_id,
-					repoSessionStorageBucketId(session.id),
-					seenAt,
-					seenAt,
-				)
-				.run()
+						)
+						.bind(
+							session.user_id,
+							repoSessionStorageBucketId(session.id),
+							seenAt,
+							seenAt,
+						)
+						.run(),
+			).pipe(Effect.mapError(outboundCause))
 			inserted += result.meta?.changes ?? 0
 			if (inserted >= limit) {
-				await writeRepoSessionStorageBucketCursor({
+				yield* writeRepoSessionStorageBucketCursor({
 					db: input.db,
 					position: lastCompletedUserId,
 					now,
@@ -262,50 +302,50 @@ export async function registerMissingRepoSessionStorageBuckets(input: {
 		}
 		lastCompletedUserId = owner.userId
 	}
-	await writeRepoSessionStorageBucketCursor({
+	yield* writeRepoSessionStorageBucketCursor({
 		db: input.db,
 		position: owners.length < ownerBudget ? '' : lastCompletedUserId,
 		now,
 	})
 	return inserted
-}
+})
 
 /**
  * Awaited, owner-scoped inventory removal for explicit bucket lifecycle
  * cleanup. Unlike estimate persistence, this intentionally deletes the row.
  */
-export async function deleteStorageBucketInventory(input: {
-	db: D1Database
-	userId: OwnerId
-	storageId: string
-}): Promise<boolean> {
-	const result = await input.db
-		.prepare(
-			`DELETE FROM user_storage_buckets
+export const deleteStorageBucketInventory = Effect.fn(
+	'storage-buckets.deleteStorageBucketInventory',
+)(function* (input: { db: D1Database; userId: OwnerId; storageId: string }) {
+	const result = yield* d1('storage-buckets.deleteInventory', () =>
+		input.db
+			.prepare(
+				`DELETE FROM user_storage_buckets
 			WHERE user_id = ? AND storage_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.userId, input.storageId)
-		.run()
+			)
+			.bind(input.userId, input.storageId)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta?.changes ?? 0) > 0
-}
+})
 
 /** True when this owner still has an inventory row for the storage id. */
-export async function storageBucketInventoryExists(input: {
-	db: D1Database
-	userId: OwnerId
-	storageId: string
-}): Promise<boolean> {
-	const row = await input.db
-		.prepare(
-			`SELECT 1 AS present
+export const storageBucketInventoryExists = Effect.fn(
+	'storage-buckets.storageBucketInventoryExists',
+)(function* (input: { db: D1Database; userId: OwnerId; storageId: string }) {
+	const row = yield* d1('storage-buckets.inventoryExists', () =>
+		input.db
+			.prepare(
+				`SELECT 1 AS present
 			FROM user_storage_buckets
 			WHERE user_id = ? AND storage_id = ?${andLiveDeletedAtSql()}
 			LIMIT 1`,
-		)
-		.bind(input.userId, input.storageId)
-		.first<{ present: number }>()
+			)
+			.bind(input.userId, input.storageId)
+			.first<{ present: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row != null
-}
+})
 
 function normalizeEstimatedBytes(estimatedBytes: number) {
 	if (!Number.isFinite(estimatedBytes)) return null
@@ -319,26 +359,26 @@ function normalizeEstimatedBytes(estimatedBytes: number) {
  * written). Callers that need to distinguish the two must validate the
  * estimate before calling.
  */
-export async function updateStorageBucketEstimate(input: {
+export const updateStorageBucketEstimate = Effect.fn(
+	'storage-buckets.updateStorageBucketEstimate',
+)(function* (input: {
 	db: D1Database
 	userId: OwnerId
 	storageId: string
 	estimatedBytes: number
 	updatedAt?: Date
-}): Promise<boolean> {
+}) {
 	const estimatedBytes = normalizeEstimatedBytes(input.estimatedBytes)
 	if (estimatedBytes === null) return false
-	const result = await input.db
-		.prepare(estimateUpdateStatement)
-		.bind(
-			input.userId,
-			input.storageId,
-			estimatedBytes,
-			(input.updatedAt ?? new Date()).toISOString(),
-		)
-		.run()
+	const now = input.updatedAt ?? new Date(yield* Clock.currentTimeMillis)
+	const result = yield* d1('storage-buckets.updateEstimate', () =>
+		input.db
+			.prepare(estimateUpdateStatement)
+			.bind(input.userId, input.storageId, estimatedBytes, now.toISOString())
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta?.changes ?? 0) > 0
-}
+})
 
 /**
  * Oldest-estimate-first page of inventory rows that have never been measured.
@@ -346,35 +386,30 @@ export async function updateStorageBucketEstimate(input: {
  * "every bucket has a stored estimate" without waiting for each bucket's
  * next write.
  */
-export async function listStorageBucketsMissingEstimates(input: {
-	db: D1Database
-	limit: number
-}): Promise<
-	Array<{
-		userId: OwnerId
-		storageId: string
-		kind: StorageBucketKind
-	}>
-> {
-	const result = await input.db
-		.prepare(
-			`SELECT user_id AS userId, storage_id AS storageId, kind
+export const listStorageBucketsMissingEstimates = Effect.fn(
+	'storage-buckets.listStorageBucketsMissingEstimates',
+)(function* (input: { db: D1Database; limit: number }) {
+	const result = yield* d1('storage-buckets.listMissingEstimates', () =>
+		input.db
+			.prepare(
+				`SELECT user_id AS userId, storage_id AS storageId, kind
 			FROM user_storage_buckets
 			WHERE estimated_bytes IS NULL${andLiveDeletedAtSql()}
 			ORDER BY last_seen_at DESC, user_id ASC, storage_id ASC LIMIT ?`,
-		)
-		.bind(input.limit)
-		.all<{
-			userId: OwnerId
-			storageId: string
-			kind: string
-		}>()
+			)
+			.bind(input.limit)
+			.all<{
+				userId: OwnerId
+				storageId: string
+				kind: string
+			}>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map((row) => ({
 		userId: row.userId,
 		storageId: row.storageId,
 		kind: normalizeInventoriedStorageBucketKind(row.kind),
 	}))
-}
+})
 
 /**
  * Persist one bucket's byte estimate onto its existing inventory row.
@@ -390,28 +425,32 @@ export function recordStorageBucketEstimate(input: {
 	estimatedBytes: number
 	waitUntil?: (promise: Promise<unknown>) => void
 }): void {
-	try {
-		const userId = (input.userId?.trim() || undefined) as OwnerId | undefined
-		const storageId = input.storageId?.trim()
-		if (!userId || !storageId) return
-		const db = input.env.APP_DB
-		if (!db) return
-		scheduleRegistration(
-			updateStorageBucketEstimate({
-				db,
-				userId,
-				storageId,
-				estimatedBytes: input.estimatedBytes,
-			})
-				.then(() => undefined)
-				.catch((error: unknown) => {
-					console.warn('storage-bucket-estimate-record-failed', error)
-				}),
-			input.waitUntil,
-		)
-	} catch (error) {
-		console.warn('storage-bucket-estimate-record-failed', error)
-	}
+	Result.try({
+		try: () => {
+			const userId = (input.userId?.trim() || undefined) as OwnerId | undefined
+			const storageId = input.storageId?.trim()
+			if (!userId || !storageId) return
+			const db = input.env.APP_DB
+			if (!db) return
+			scheduleRegistration(
+				updateStorageBucketEstimate({
+					db,
+					userId,
+					storageId,
+					estimatedBytes: input.estimatedBytes,
+				}).pipe(
+					Effect.catch((error) =>
+						Effect.sync(() => {
+							console.warn('storage-bucket-estimate-record-failed', error)
+						}),
+					),
+				),
+				input.waitUntil,
+			)
+		},
+		catch: (error) =>
+			console.warn('storage-bucket-estimate-record-failed', error),
+	})
 }
 
 /**
@@ -429,83 +468,83 @@ export function maybeRefreshStorageBucketEstimate(input: {
 	readEstimatedBytes: () => Promise<number>
 	waitUntil?: (promise: Promise<unknown>) => void
 }): void {
-	try {
-		const userId = (input.userId?.trim() || undefined) as OwnerId | undefined
-		const storageId = input.storageId?.trim()
-		if (!userId || !storageId) return
-		const db = input.env.APP_DB
-		if (!db) return
-		const key = registrationDedupeKey(userId, storageId)
-		const now = Date.now()
-		const lastAttemptAt = estimateRefreshAttemptsAtMs.get(key)
-		if (
-			lastAttemptAt !== undefined &&
-			now - lastAttemptAt < storageBucketEstimateRefreshMinIntervalMs
-		) {
-			return
-		}
-		if (estimateRefreshAttemptsAtMs.size >= maxRegisteredBucketKeys) {
-			estimateRefreshAttemptsAtMs.clear()
-		}
-		estimateRefreshAttemptsAtMs.set(key, now)
-		scheduleRegistration(
-			input
-				.readEstimatedBytes()
-				.then(async (estimatedBytes) => {
-					await updateStorageBucketEstimate({
-						db,
-						userId,
-						storageId,
-						estimatedBytes,
-					})
-				})
-				.catch((error: unknown) => {
-					// Allow an immediate retry after a failed refresh attempt.
-					if (estimateRefreshAttemptsAtMs.get(key) === now) {
-						estimateRefreshAttemptsAtMs.delete(key)
-					}
-					console.warn('storage-bucket-estimate-refresh-failed', error)
-				}),
-			input.waitUntil,
-		)
-	} catch (error) {
-		console.warn('storage-bucket-estimate-refresh-failed', error)
-	}
+	Result.try({
+		try: () => {
+			const userId = (input.userId?.trim() || undefined) as OwnerId | undefined
+			const storageId = input.storageId?.trim()
+			if (!userId || !storageId) return
+			const db = input.env.APP_DB
+			if (!db) return
+			const key = registrationDedupeKey(userId, storageId)
+			const work = Effect.gen(function* () {
+				const now = yield* Clock.currentTimeMillis
+				const lastAttemptAt = estimateRefreshAttemptsAtMs.get(key)
+				if (
+					lastAttemptAt !== undefined &&
+					now - lastAttemptAt < storageBucketEstimateRefreshMinIntervalMs
+				) {
+					return
+				}
+				if (estimateRefreshAttemptsAtMs.size >= maxRegisteredBucketKeys) {
+					estimateRefreshAttemptsAtMs.clear()
+				}
+				estimateRefreshAttemptsAtMs.set(key, now)
+				yield* legacy('storage-buckets.readEstimatedBytes', () =>
+					input.readEstimatedBytes(),
+				).pipe(
+					Effect.flatMap((estimatedBytes) =>
+						updateStorageBucketEstimate({
+							db,
+							userId,
+							storageId,
+							estimatedBytes,
+						}),
+					),
+					Effect.catch((error) =>
+						Effect.sync(() => {
+							// Allow an immediate retry after a failed refresh attempt.
+							if (estimateRefreshAttemptsAtMs.get(key) === now) {
+								estimateRefreshAttemptsAtMs.delete(key)
+							}
+							console.warn('storage-bucket-estimate-refresh-failed', error)
+						}),
+					),
+				)
+			})
+			scheduleRegistration(work, input.waitUntil)
+		},
+		catch: (error) =>
+			console.warn('storage-bucket-estimate-refresh-failed', error),
+	})
 }
 
-export async function listUserStorageBucketIds(input: {
-	env: Env
-	userId: OwnerId
-}): Promise<Array<string>> {
-	const result = await input.env.APP_DB.prepare(
-		`SELECT storage_id AS storageId
+export const listUserStorageBucketIds = Effect.fn(
+	'storage-buckets.listUserStorageBucketIds',
+)(function* (input: { env: Env; userId: OwnerId }) {
+	const result = yield* d1('storage-buckets.listUserBucketIds', () =>
+		input.env.APP_DB.prepare(
+			`SELECT storage_id AS storageId
 		FROM user_storage_buckets
 		WHERE user_id = ? AND kind <> 'repo_session'${andLiveDeletedAtSql()}
 		ORDER BY storage_id ASC`,
-	)
-		.bind(input.userId)
-		.all<{ storageId: string }>()
+		)
+			.bind(input.userId)
+			.all<{ storageId: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map((row) => row.storageId)
-}
+})
 
 /**
  * Bucket inventory with stored byte estimates for the storage-byte
  * entitlement baseline. `estimatedBytes: null` means the bucket has never
  * been measured (or a garbage value was stored) and must be probed live.
  */
-export async function listUserStorageBucketEstimates(input: {
-	env: Env
-	userId: OwnerId
-}): Promise<
-	Array<{
-		storageId: string
-		kind: StorageBucketKind
-		estimatedBytes: number | null
-	}>
-> {
+export const listUserStorageBucketEstimates = Effect.fn(
+	'storage-buckets.listUserStorageBucketEstimates',
+)(function* (input: { env: Env; userId: OwnerId }) {
 	// Read on every entitlement baseline: retry D1 blips (lock, export,
 	// overload) instead of failing the write on the first one.
-	const result = await runD1WithRetry(() =>
+	const result = yield* d1('storage-buckets.listUserBucketEstimates', () =>
 		input.env.APP_DB.prepare(
 			`SELECT storage_id AS storageId, kind, estimated_bytes AS estimatedBytes
 		FROM user_storage_buckets
@@ -518,7 +557,7 @@ export async function listUserStorageBucketEstimates(input: {
 				kind: string
 				estimatedBytes: number | null
 			}>(),
-	)
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map((row) => ({
 		storageId: row.storageId,
 		kind: normalizeInventoriedStorageBucketKind(row.kind),
@@ -527,7 +566,7 @@ export async function listUserStorageBucketEstimates(input: {
 				? row.estimatedBytes
 				: null,
 	}))
-}
+})
 
 /** Human labels for inventoried bucket kinds (no raw storage ids). */
 export const storageBucketKindLabels: Record<StorageBucketKind, string> = {
@@ -605,19 +644,21 @@ export function formatStorageBucketKindSummary(
 	return `Inventoried buckets: ${parts.join('; ')}.`
 }
 
-export async function listPlatformStorageBuckets(input: {
-	db: D1Database
-}): Promise<Array<{ userId: OwnerId; storageId: string }>> {
-	const result = await input.db
-		.prepare(
-			`SELECT user_id AS userId, storage_id AS storageId
+export const listPlatformStorageBuckets = Effect.fn(
+	'storage-buckets.listPlatformStorageBuckets',
+)(function* (input: { db: D1Database }) {
+	const result = yield* d1('storage-buckets.listPlatformBuckets', () =>
+		input.db
+			.prepare(
+				`SELECT user_id AS userId, storage_id AS storageId
 			FROM user_storage_buckets
 			WHERE kind <> 'repo_session'${andLiveDeletedAtSql()}
 			ORDER BY user_id ASC, storage_id ASC`,
-		)
-		.all<{ userId: OwnerId; storageId: string }>()
+			)
+			.all<{ userId: OwnerId; storageId: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.results ?? []
-}
+})
 
 export function storageBucketKindFromStorageId(
 	storageId: string,

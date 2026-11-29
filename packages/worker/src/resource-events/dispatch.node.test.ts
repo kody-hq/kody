@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import type { EffectivePermissions } from '#worker/authorization/authorize.ts'
 import type { OrgAuditOutboxPayload } from '#worker/orgs/org-audit-outbox.ts'
@@ -109,11 +110,13 @@ function harness(subscribers: Array<string>) {
 
 test('delivers to subscribers with the resource as the audience', async () => {
 	const h = harness(['subscriber'])
-	const result = await dispatchResourceChangeEvent({
-		env: {} as Env,
-		payload: payload(),
-		hooks: h.hooks,
-	})
+	const result = await Effect.runPromise(
+		dispatchResourceChangeEvent({
+			env: {} as Env,
+			payload: payload(),
+			hooks: h.hooks,
+		}),
+	)
 	expect(result).toEqual({ delivered: 1, dropped: [] })
 	const call = h.invoke.mock.calls[0]![0]
 	expect(call).toMatchObject({
@@ -134,11 +137,13 @@ test('delivers to subscribers with the resource as the audience', async () => {
 
 test('the actor reaches only enablers who can read the audit log', async () => {
 	const h = harness(['subscriber'])
-	await dispatchResourceChangeEvent({
-		env: {} as Env,
-		payload: payload(),
-		hooks: h.hooks,
-	})
+	await Effect.runPromise(
+		dispatchResourceChangeEvent({
+			env: {} as Env,
+			payload: payload(),
+			hooks: h.hooks,
+		}),
+	)
 	const paramsForRun = h.invoke.mock.calls[0]![0].paramsForRun!
 	expect(paramsForRun({ access: access(['package:read']) })).not.toHaveProperty(
 		'actor',
@@ -151,11 +156,15 @@ test('the actor reaches only enablers who can read the audit log', async () => {
 
 test('a package never receives its own change', async () => {
 	const h = harness(['subscriber', 'causer'])
-	const result = await dispatchResourceChangeEvent({
-		env: {} as Env,
-		payload: payload({ cause: { packageId: 'causer', resourceEventDepth: 0 } }),
-		hooks: h.hooks,
-	})
+	const result = await Effect.runPromise(
+		dispatchResourceChangeEvent({
+			env: {} as Env,
+			payload: payload({
+				cause: { packageId: 'causer', resourceEventDepth: 0 },
+			}),
+			hooks: h.hooks,
+		}),
+	)
 	expect(result).toEqual({
 		delivered: 1,
 		dropped: [{ packageId: 'causer', reason: 'own_change' }],
@@ -169,19 +178,27 @@ test('a package never receives its own change', async () => {
 
 test('chains stop after three hops with a warning on the causing package', async () => {
 	const h = harness(['subscriber'])
-	const third = await dispatchResourceChangeEvent({
-		env: {} as Env,
-		payload: payload({ cause: { packageId: 'causer', resourceEventDepth: 2 } }),
-		hooks: h.hooks,
-	})
+	const third = await Effect.runPromise(
+		dispatchResourceChangeEvent({
+			env: {} as Env,
+			payload: payload({
+				cause: { packageId: 'causer', resourceEventDepth: 2 },
+			}),
+			hooks: h.hooks,
+		}),
+	)
 	expect(third.delivered).toBe(1)
 	expect(h.invoke.mock.calls[0]![0].resourceEventDepth).toBe(3)
 
-	const fourth = await dispatchResourceChangeEvent({
-		env: {} as Env,
-		payload: payload({ cause: { packageId: 'causer', resourceEventDepth: 3 } }),
-		hooks: h.hooks,
-	})
+	const fourth = await Effect.runPromise(
+		dispatchResourceChangeEvent({
+			env: {} as Env,
+			payload: payload({
+				cause: { packageId: 'causer', resourceEventDepth: 3 },
+			}),
+			hooks: h.hooks,
+		}),
+	)
 	expect(fourth).toEqual({
 		delivered: 0,
 		dropped: [{ packageId: 'causer', reason: 'chain_limit' }],
@@ -197,42 +214,50 @@ test('chains stop after three hops with a warning on the causing package', async
 
 test('failed changes and non-resource actions do not emit', async () => {
 	const h = harness(['subscriber'])
-	await dispatchResourceChangeEvent({
-		env: {} as Env,
-		payload: payload({ result: 'denied' }),
-		hooks: h.hooks,
-	})
-	await dispatchResourceChangeEvent({
-		env: {} as Env,
-		payload: payload({ action: 'credential.used' }),
-		hooks: h.hooks,
-	})
+	await Effect.runPromise(
+		dispatchResourceChangeEvent({
+			env: {} as Env,
+			payload: payload({ result: 'denied' }),
+			hooks: h.hooks,
+		}),
+	)
+	await Effect.runPromise(
+		dispatchResourceChangeEvent({
+			env: {} as Env,
+			payload: payload({ action: 'credential.used' }),
+			hooks: h.hooks,
+		}),
+	)
 	expect(h.invoke).not.toHaveBeenCalled()
 })
 
 test('memories reach owners only and membership needs member:read', async () => {
 	const memory = harness(['subscriber'])
-	await dispatchResourceChangeEvent({
-		env: {} as Env,
-		payload: payload({
-			action: 'memory.updated',
-			resourceType: 'memory',
-			detailsJson: JSON.stringify({ fields: ['body'] }),
+	await Effect.runPromise(
+		dispatchResourceChangeEvent({
+			env: {} as Env,
+			payload: payload({
+				action: 'memory.updated',
+				resourceType: 'memory',
+				detailsJson: JSON.stringify({ fields: ['body'] }),
+			}),
+			hooks: memory.hooks,
 		}),
-		hooks: memory.hooks,
-	})
+	)
 	expect(memory.invoke.mock.calls[0]![0].audience).toEqual({ resource: null })
 
 	const membership = harness(['subscriber'])
-	await dispatchResourceChangeEvent({
-		env: {} as Env,
-		payload: payload({
-			action: 'member.added',
-			resourceType: null,
-			detailsJson: JSON.stringify({ role: 'member' }),
+	await Effect.runPromise(
+		dispatchResourceChangeEvent({
+			env: {} as Env,
+			payload: payload({
+				action: 'member.added',
+				resourceType: null,
+				detailsJson: JSON.stringify({ role: 'member' }),
+			}),
+			hooks: membership.hooks,
 		}),
-		hooks: membership.hooks,
-	})
+	)
 	expect(membership.invoke.mock.calls[0]![0].audience).toEqual({
 		resource: null,
 		orgPermission: 'member:read',
@@ -240,13 +265,15 @@ test('memories reach owners only and membership needs member:read', async () => 
 })
 
 test('a dropped event writes a warning naming the event and why', async () => {
-	await recordDroppedResourceEvent({
-		env: {} as Env,
-		savedPackage: savedPackage('causer'),
-		topic: 'credential.rotated',
-		reason: 'own_change',
-		auditId: 'audit-1',
-	})
+	await Effect.runPromise(
+		recordDroppedResourceEvent({
+			env: {} as Env,
+			savedPackage: savedPackage('causer'),
+			topic: 'credential.rotated',
+			reason: 'own_change',
+			auditId: 'audit-1',
+		}),
+	)
 	const record = vi.mocked(recordRunRecord).mock.calls[0]![0] as unknown as {
 		logs: Array<{ level: string; message: string }>
 	}
