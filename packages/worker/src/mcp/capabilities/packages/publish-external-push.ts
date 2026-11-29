@@ -124,10 +124,6 @@ import {
 	resolveListingBehindPublishHint,
 } from '#worker/community/resolve-listing-behind-publish-hint.ts'
 import { buildUpdatePublicListingHref } from '#universal/update-public-listing.ts'
-import {
-	decidePublishRoute,
-	publishRouteDeps,
-} from '#worker/publish-offload/publish-routing.ts'
 
 const inputSchema = z.object({
 	package_id: z.string().min(1).optional().describe(packageIdLookupDescription),
@@ -1025,6 +1021,7 @@ export type ExternalPublishSemanticInput = {
 	allowForce: boolean
 	destructiveOverwriteConfirmed: boolean
 	publishBuildId?: string
+	context?: string
 }
 
 export function buildExternalPublishIdempotencyParts(
@@ -1768,7 +1765,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 					? args.baseline_published_commit
 					: (source.published_commit ?? null)
 
-			// Durable re-entry already routed (its build id rides in durableParams).
+			// Durable re-entry: the run already routed its build (publish_build_id).
 			const durableReentry =
 				ctx.callerContext.executionOrigin === 'background' &&
 				args.baseline_published_commit !== undefined
@@ -1784,27 +1781,9 @@ export const publishExternalPushCapability = defineDomainCapability(
 					),
 				)
 			}
-			const route =
-				args.publish_build_id || durableReentry
-					? null
-					: await decidePublishRoute({
-							requestedContext: args.context,
-							packageRef: name,
-							deps: publishRouteDeps({
-								env: ctx.env,
-								callerContext: ctx.callerContext,
-								request: requireMcpRequest(ctx.callerContext),
-								personId: user.userId,
-								packageId,
-								packageName: name,
-								ownerUserId: userId,
-								source,
-								commit: newCommit,
-							}),
-						})
-			const publishBuildId =
-				args.publish_build_id ??
-				(route?.kind === 'context' ? route.buildId : undefined)
+			// A dispatch never builds: the durable run routes its own build, so
+			// this call returns its workflow id without waiting on a context.
+			const publishBuildId = args.publish_build_id
 
 			const publishInput = {
 				env: ctx.env,
@@ -1863,6 +1842,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 				allowForce: args.allow_force,
 				destructiveOverwriteConfirmed: args.confirm_destructive_overwrite,
 				...(publishBuildId ? { publishBuildId } : {}),
+				...(args.context ? { context: args.context } : {}),
 			} satisfies ExternalPublishSemanticInput
 			const durableParams = {
 				...(args.package_id ? { package_id: args.package_id } : {}),
@@ -1875,6 +1855,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 				confirm_destructive_overwrite: args.confirm_destructive_overwrite,
 				baseline_published_commit: baselinePublishedCommit,
 				...(publishBuildId ? { publish_build_id: publishBuildId } : {}),
+				...(args.context ? { context: args.context } : {}),
 			}
 			const dispatchStartedAt = Date.now()
 			// Key the durable re-entry to the package-owning org, not the actor's

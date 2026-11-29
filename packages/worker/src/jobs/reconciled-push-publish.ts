@@ -1,0 +1,185 @@
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
+import { dispatchDurableRun } from '#mcp/capabilities/durable-escalation.ts'
+import { clearExpiredPackageGitWriteMinters } from '#worker/package-runtime/package-app-authority.ts'
+import {
+	reconcileSourceId,
+	reconciledPushPublishWorkflowCode,
+	reconciledPushPublishWorkflowName,
+} from './reconciled-push-publish.constants.ts'
+import { updateEntitySource } from '#worker/repo/entity-sources.ts'
+import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
+import {
+	deriveRequestContext,
+	requestLineage,
+} from '#worker/request-context/request-context.ts'
+
+export type ReconciledPushPublishParams = {
+	source_id: string
+	package_id: string
+	commit: string
+	base_url: string
+	/** The person who pushed `commit`, or null when nobody is recorded. */
+	pusher: string | null
+}
+
+export function readReconciledPushPublishParams(
+	params: Record<string, unknown> | undefined,
+): ReconciledPushPublishParams {
+	const sourceId = params?.['source_id']
+	const packageId = params?.['package_id']
+	const commit = params?.['commit']
+	const baseUrl = params?.['base_url']
+	const pusher = params?.['pusher']
+	if (
+		typeof sourceId !== 'string' ||
+		typeof packageId !== 'string' ||
+		typeof commit !== 'string' ||
+		typeof baseUrl !== 'string'
+	) {
+		throw new Error('Reconciled push publish run is missing its parameters.')
+	}
+	return {
+		source_id: sourceId,
+		package_id: packageId,
+		commit,
+		base_url: baseUrl,
+		pusher: typeof pusher === 'string' ? pusher : null,
+	}
+}
+
+/**
+ * Starts the durable run that publishes a pushed HEAD. The reconcile tick
+ * only dispatches, so a publish of any length never holds the tick and is
+ * never abandoned when the tick ends. One active run per source and commit.
+ */
+export async function dispatchReconciledPushPublish(input: {
+	env: Env
+	baseUrl: string
+	source: { id: string; user_id: OwnerId; entity_id: string }
+	commit: string
+	pusher: string | null
+}): Promise<'dispatched'> {
+	const { source } = input
+	const lineage = requestLineage(
+		deriveRequestContext({
+			user: await resolveBackgroundMcpUser(input.env.APP_DB, source.user_id),
+			source: { kind: 'platform-event', sourceId: reconcileSourceId },
+		}),
+	)
+	const outcome = await dispatchDurableRun({
+		env: input.env,
+		userId: source.user_id,
+		lineage,
+		idempotencyParts: [
+			reconciledPushPublishWorkflowName,
+			'v1',
+			source.id,
+			input.commit,
+		],
+		workflowName: reconciledPushPublishWorkflowName,
+		enqueuedCommit: input.commit,
+		durableCode: reconciledPushPublishWorkflowCode,
+		durableParams: {
+			source_id: source.id,
+			package_id: source.entity_id,
+			commit: input.commit,
+			base_url: input.baseUrl,
+			pusher: input.pusher,
+		} satisfies ReconciledPushPublishParams,
+	})
+	if (outcome.kind === 'failed') {
+		if (outcome.error instanceof Error) throw outcome.error
+		throw new Error(getErrorMessage(outcome.error))
+	}
+	return 'dispatched'
+}
+
+/**
+ * Publishes the pushed HEAD as the person who pushed it and settles the
+ * source's reconcile state: a published HEAD leaves the reconcile set, and a
+ * HEAD whose checks failed is skipped for the failed-head window.
+ */
+export async function publishReconciledPush(input: {
+	env: Env
+	userId: OwnerId
+	params: ReconciledPushPublishParams
+	now?: Date
+}) {
+	const { env, params } = input
+	const sessionId = `external-reconcile-${params.source_id}`
+	const result = await repoSessionRpc(env, sessionId).publishFromExternalRef({
+		sessionId,
+		sourceId: params.source_id,
+		userId: input.userId,
+		newCommit: params.commit,
+		expectedHead: params.commit,
+		allowForce: false,
+		baseUrl: params.base_url,
+		requestedByUserId: params.pusher,
+	})
+	const settled =
+		result.status === 'published' || result.status === 'already_published'
+	const now = (input.now ?? new Date()).toISOString()
+	await updateEntitySource(env.APP_DB, {
+		id: params.source_id,
+		userId: input.userId,
+		lastExternalCheckAt: now,
+		...(settled
+			? {
+					externalCheckUntil: null,
+					externalCheckFailedCommit: null,
+					externalCheckFailedAt: null,
+				}
+			: {}),
+		...(result.status === 'checks_failed'
+			? { externalCheckFailedCommit: params.commit, externalCheckFailedAt: now }
+			: {}),
+	})
+	// Once HEAD is published, an expired write token cannot push anything newer.
+	if (settled) {
+		await clearExpiredPackageGitWriteMinters({
+			db: env.APP_DB,
+			scope: { orgId: input.userId, packageId: params.package_id },
+			now: input.now ?? new Date(),
+		}).catch((error: unknown) => {
+			console.warn(
+				'reconciled_push_publish: could not clear expired git write minters, so a later push may publish as unknown',
+				error,
+			)
+		})
+	}
+	return { status: result.status, commit: params.commit }
+}
+
+/**
+ * A run that died (timeout, crash) backs its HEAD off like a failed check, so
+ * the next ticks do not start the same heavy publish again every five minutes.
+ */
+export async function backOffReconciledPush(input: {
+	env: Env
+	userId: OwnerId
+	params: ReconciledPushPublishParams
+	now?: Date
+}) {
+	const now = (input.now ?? new Date()).toISOString()
+	await updateEntitySource(input.env.APP_DB, {
+		id: input.params.source_id,
+		userId: input.userId,
+		lastExternalCheckAt: now,
+		externalCheckFailedCommit: input.params.commit,
+		externalCheckFailedAt: now,
+	})
+}
+
+/** Why a reconciled publish run that did not publish fails, or null. */
+export function reconciledPushRefusalReason(result: {
+	status: string
+	commit: string
+}): string | null {
+	if (result.status === 'published' || result.status === 'already_published') {
+		return null
+	}
+	return `Publishing pushed commit ${result.commit} returned ${result.status}.`
+}

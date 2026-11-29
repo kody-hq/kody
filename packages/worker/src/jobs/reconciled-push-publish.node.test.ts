@@ -1,0 +1,170 @@
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { expect, test, vi } from 'vitest'
+
+const mockModule = vi.hoisted(() => ({
+	publishFromExternalRef: vi.fn(),
+	clearExpiredPackageGitWriteMinters: vi.fn(
+		async (..._args: Array<unknown>) => {},
+	),
+}))
+
+vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
+	clearExpiredPackageGitWriteMinters: (...args: Array<unknown>) =>
+		mockModule.clearExpiredPackageGitWriteMinters(...args),
+}))
+
+vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
+	repoSessionRpc: () => ({
+		publishFromExternalRef: (...args: Array<unknown>) =>
+			mockModule.publishFromExternalRef(...args),
+	}),
+}))
+
+const { backOffReconciledPush, publishReconciledPush } =
+	await import('./reconciled-push-publish.ts')
+const { isReconcileLineage } =
+	await import('./reconciled-push-publish.constants.ts')
+
+const userId = ownerIdFromStored('org-1')
+const now = new Date('2026-08-04T12:00:00.000Z')
+const params = {
+	source_id: 'source-package',
+	package_id: 'pkg-1',
+	commit: 'commit-new',
+	base_url: 'https://kody.test',
+	pusher: 'user-pusher',
+}
+
+function createEnv(updates: Array<Array<unknown>>) {
+	return {
+		APP_DB: {
+			prepare(query: string) {
+				return {
+					bind(...bound: Array<unknown>) {
+						return {
+							async run() {
+								if (query.includes('UPDATE entity_sources')) {
+									updates.push([query, ...bound])
+								}
+								return { meta: { changes: 1 } }
+							},
+						}
+					},
+				}
+			},
+		},
+	} as unknown as Env
+}
+
+test('a reconciled publish runs as the pusher against the pushed commit and settles the source when it publishes', async () => {
+	mockModule.publishFromExternalRef.mockReset()
+	mockModule.clearExpiredPackageGitWriteMinters.mockClear()
+	mockModule.publishFromExternalRef.mockResolvedValueOnce({
+		status: 'published',
+		previous_commit: 'commit-old',
+		published_commit: 'commit-new',
+	})
+	const updates: Array<Array<unknown>> = []
+	const result = await publishReconciledPush({
+		env: createEnv(updates),
+		userId,
+		params,
+		now,
+	})
+	expect(result).toEqual({ status: 'published', commit: 'commit-new' })
+	expect(mockModule.publishFromExternalRef).toHaveBeenCalledWith({
+		sessionId: 'external-reconcile-source-package',
+		sourceId: 'source-package',
+		userId,
+		newCommit: 'commit-new',
+		expectedHead: 'commit-new',
+		allowForce: false,
+		baseUrl: 'https://kody.test',
+		requestedByUserId: 'user-pusher',
+	})
+	expect(updates).toHaveLength(1)
+	const query = String(updates[0]?.[0])
+	expect(query).toContain('external_check_until = ?')
+	expect(query).toContain('external_check_failed_commit = ?')
+	expect(updates[0]).not.toContain('commit-new')
+	expect(mockModule.clearExpiredPackageGitWriteMinters).toHaveBeenCalledWith(
+		expect.objectContaining({ scope: { orgId: userId, packageId: 'pkg-1' } }),
+	)
+})
+
+test('a reconciled publish whose checks fail records the failed head and keeps every possible pusher', async () => {
+	mockModule.publishFromExternalRef.mockReset()
+	mockModule.clearExpiredPackageGitWriteMinters.mockClear()
+	mockModule.publishFromExternalRef.mockResolvedValueOnce({
+		status: 'checks_failed',
+	})
+	const updates: Array<Array<unknown>> = []
+	const result = await publishReconciledPush({
+		env: createEnv(updates),
+		userId,
+		params: { ...params, pusher: null },
+		now,
+	})
+	expect(result.status).toBe('checks_failed')
+	expect(mockModule.publishFromExternalRef).toHaveBeenCalledWith(
+		expect.objectContaining({ requestedByUserId: null }),
+	)
+	const query = String(updates[0]?.[0])
+	expect(query).toContain('external_check_failed_commit = ?')
+	expect(query).not.toContain('external_check_until')
+	expect(updates[0]).toContain('commit-new')
+	expect(mockModule.clearExpiredPackageGitWriteMinters).not.toHaveBeenCalled()
+})
+
+test('a reconciled publish that is refused for another reason only moves the cursor', async () => {
+	mockModule.publishFromExternalRef.mockReset()
+	mockModule.publishFromExternalRef.mockResolvedValueOnce({
+		status: 'not_fast_forward',
+	})
+	const updates: Array<Array<unknown>> = []
+	await publishReconciledPush({ env: createEnv(updates), userId, params, now })
+	const query = String(updates[0]?.[0])
+	expect(query).toContain('last_external_check_at = ?')
+	expect(query).not.toContain('external_check_failed_commit')
+	expect(query).not.toContain('external_check_until')
+})
+
+test('a reconciled publish run that died backs its head off without leaving the reconcile set', async () => {
+	const updates: Array<Array<unknown>> = []
+	await backOffReconciledPush({ env: createEnv(updates), userId, params, now })
+	expect(updates).toHaveLength(1)
+	const query = String(updates[0]?.[0])
+	expect(query).toContain('external_check_failed_commit = ?')
+	expect(query).not.toContain('external_check_until')
+	expect(updates[0]).toContain('commit-new')
+})
+
+test('only the reconcile job lineage passes for the built-in publish run', () => {
+	const reconcile = {
+		actor: null,
+		attribution: {
+			kind: 'automation' as const,
+			source: 'event' as const,
+			sourceId: 'artifacts-reconcile',
+		},
+		credential: {
+			kind: 'platform-event' as const,
+			id: 'artifacts-reconcile',
+			orgId: userId,
+			scopes: null,
+		},
+	}
+	expect(isReconcileLineage(reconcile)).toBe(true)
+	expect(
+		isReconcileLineage({
+			...reconcile,
+			attribution: { ...reconcile.attribution, sourceId: 'follow' },
+		}),
+	).toBe(false)
+	expect(
+		isReconcileLineage({
+			...reconcile,
+			credential: { ...reconcile.credential, kind: 'session' },
+		}),
+	).toBe(false)
+})
