@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	resolveProvider,
 	type ResolvedProvider,
@@ -225,7 +226,7 @@ type RuntimeHelperManifestEntry = {
 	createPrelude?: (context: RuntimeHelperManifestContext) => string
 	createKodyTools?: (
 		context: RuntimeHelperManifestContext,
-	) => AdditionalKodyTools | Promise<AdditionalKodyTools>
+	) => AdditionalKodyTools
 	extraProviders?: (
 		context: RuntimeHelperManifestContext,
 	) => Array<ResolvedProvider>
@@ -732,21 +733,21 @@ function runtimeHelperRuntimeBindings() {
 	})
 }
 
-export async function createRuntimeHelperKodyToolSets(
+export function createRuntimeHelperKodyToolSets(
 	context: RuntimeHelperManifestContext,
-): Promise<Array<RuntimeHelperKodyToolSet>> {
-	const toolSets: Array<RuntimeHelperKodyToolSet> = []
-	for (const entry of runtimeHelperManifest) {
-		if (!entry.createKodyTools) continue
-		const tools = entry.isBound(context)
-			? await entry.createKodyTools(context)
-			: {}
-		toolSets.push({
-			runtimeName: entry.runtimeName,
-			tools,
-		})
-	}
-	return toolSets
+) {
+	return Effect.sync(() => {
+		const toolSets: Array<RuntimeHelperKodyToolSet> = []
+		for (const entry of runtimeHelperManifest) {
+			if (!entry.createKodyTools) continue
+			const tools = entry.isBound(context) ? entry.createKodyTools(context) : {}
+			toolSets.push({
+				runtimeName: entry.runtimeName,
+				tools,
+			})
+		}
+		return toolSets
+	})
 }
 
 export function createRuntimeHelperPreludes(

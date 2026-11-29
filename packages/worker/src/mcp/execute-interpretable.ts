@@ -47,6 +47,10 @@
  * sum(_sample_interval)`).
  */
 
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	collectDynamicImportExpressionNodes,
 	collectLiteralImportNodes,
@@ -138,15 +142,19 @@ function classifyImportSpecifier(
 	return 'has_unsupported_import'
 }
 
-async function collectDisqualifiersFromSpecifiers(source: string) {
+const collectDisqualifiersFromSpecifiers = Effect.fnUntraced(function* (
+	source: string,
+) {
 	const reasons = new Set<Exclude<ExecuteInterpretableReason, 'glue'>>()
-	for (const specifier of (await collectLiteralImportNodes(source)).map(
-		(node) => node.specifier,
-	)) {
+	for (const specifier of (yield* legacy('collectLiteralImportNodes', () =>
+		collectLiteralImportNodes(source),
+	)).map((node) => node.specifier)) {
 		const reason = classifyImportSpecifier(specifier)
 		if (reason) reasons.add(reason)
 	}
-	for (const node of await collectDynamicImportExpressionNodes(source)) {
+	for (const node of yield* legacy('collectDynamicImportExpressionNodes', () =>
+		collectDynamicImportExpressionNodes(source),
+	)) {
 		if (node.literalSpecifier == null) {
 			reasons.add('has_dynamic_import')
 			continue
@@ -155,7 +163,7 @@ async function collectDisqualifiersFromSpecifiers(source: string) {
 		if (reason) reasons.add(reason)
 	}
 	return reasons
-}
+})
 
 function isAmbientFetchMember(node: unknown) {
 	if (readNodeType(node) !== 'MemberExpression') return false
@@ -199,7 +207,7 @@ function importIntroducesAuthenticatedFetch(node: unknown) {
 	})
 }
 
-async function sourceUsesAmbientFetch(source: string) {
+function sourceUsesAmbientFetch(source: string) {
 	function visit(node: unknown): boolean {
 		if (node == null || typeof node !== 'object') return false
 		if (Array.isArray(node)) return node.some((item) => visit(item))
@@ -218,11 +226,12 @@ async function sourceUsesAmbientFetch(source: string) {
 		return false
 	}
 
-	try {
-		return visit(await parseModuleSource(source))
-	} catch {
-		return false
-	}
+	return legacy('parseModuleSource.ambientFetch', () =>
+		parseModuleSource(source),
+	).pipe(
+		Effect.map(visit),
+		Effect.catchCause(() => Effect.succeed(false)),
+	)
 }
 
 function pickPrimaryReason(
@@ -240,17 +249,20 @@ function pickPrimaryReason(
  * `fetch`. Does not inspect bundled output (bundling rewrites `kody:runtime`
  * and would hide the author's imports).
  */
-export async function classifyExecuteInterpretable(
+export const classifyExecuteInterpretable = Effect.fn(
+	'mcp.classifyExecuteInterpretable',
+)(function* (
 	source: string,
-): Promise<ExecuteInterpretableClassification> {
-	try {
-		await parseModuleSource(source)
-	} catch {
+): Effect.fn.Return<ExecuteInterpretableClassification, unknown> {
+	const parsed = yield* legacy('parseModuleSource.executeInterpretable', () =>
+		parseModuleSource(source),
+	).pipe(Effect.result)
+	if (Result.isFailure(parsed)) {
 		return { class: 'non_interpretable', reason: 'unparseable' }
 	}
 
-	const reasons = await collectDisqualifiersFromSpecifiers(source)
-	if (await sourceUsesAmbientFetch(source)) {
+	const reasons = yield* collectDisqualifiersFromSpecifiers(source)
+	if (yield* sourceUsesAmbientFetch(source)) {
 		reasons.add('has_fetch')
 	}
 	if (reasons.size === 0) {
@@ -260,25 +272,27 @@ export async function classifyExecuteInterpretable(
 		class: 'non_interpretable',
 		reason: pickPrimaryReason(reasons),
 	}
-}
+})
 
 /**
  * Record one execute-module classification. Synchronous, nonthrowing, and a
  * no-op when the dedicated Analytics Engine binding is absent. The event
  * contains no user, source, run, conversation, or request identity.
  */
-export async function recordExecuteInterpretableEvent(
-	env: ExecuteInterpretableTelemetryEnv,
-	input: { source: string },
-): Promise<void> {
-	try {
-		const classification = await classifyExecuteInterpretable(input.source)
+export const recordExecuteInterpretableEvent = Effect.fn(
+	'mcp.recordExecuteInterpretableEvent',
+)(
+	function* (env: ExecuteInterpretableTelemetryEnv, input: { source: string }) {
+		const classification = yield* classifyExecuteInterpretable(input.source)
 		env.EXECUTE_INTERPRETABLE_EVENTS?.writeDataPoint({
 			indexes: [executeInterpretableTelemetryIndex],
 			blobs: [classification.class, classification.reason],
 			doubles: [1],
 		})
-	} catch (error) {
-		console.warn('execute-interpretable-event-failed', error)
-	}
-}
+	},
+	Effect.catchCause((cause) =>
+		Effect.sync(() => {
+			console.warn('execute-interpretable-event-failed', Cause.squash(cause))
+		}),
+	),
+)

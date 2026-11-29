@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
@@ -150,7 +151,10 @@ vi.mock('#mcp/observability.ts', async (importOriginal) => {
 
 vi.mock('#mcp/run-kody-registry.ts', () => ({
 	runModuleWithRegistry: (...args: Array<unknown>) =>
-		mockModule.runModuleWithRegistry(...args),
+		Effect.tryPromise({
+			try: () => mockModule.runModuleWithRegistry(...args),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('./memory-tool-context.ts', async () => {

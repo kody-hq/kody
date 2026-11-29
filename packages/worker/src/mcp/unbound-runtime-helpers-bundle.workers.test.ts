@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -67,12 +68,10 @@ test(
 				sourceFiles: { 'entry.ts': helper.source },
 				entryPoint: 'entry.ts',
 			})
-			const result = await runBundledModuleWithRegistry(
-				env,
-				callerContext,
-				bundle,
-				undefined,
-				{ skipCapabilityRegistry: true },
+			const result = await runEdge(
+				runBundledModuleWithRegistry(env, callerContext, bundle, undefined, {
+					skipCapabilityRegistry: true,
+				}),
 			)
 			expect(result.error).toContain(helper.error)
 			expect(parseUnboundRuntimeHelperMessage(result.error ?? '')).toBe(

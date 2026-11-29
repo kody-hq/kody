@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -74,29 +75,31 @@ async function runBundle(
 	} = {},
 ) {
 	const { pingLabel, packageContext } = options
-	const run = await runBundledModuleWithRegistry(
-		reuseEnv,
-		// A fresh caller context per call models fresh MCP tool calls —
-		// including calls issued with brand-new conversation ids, which
-		// still hashed to the same cached dynamic worker in production.
-		createCaller(),
-		{ mainModule: bundle.mainModule, modules: bundle.modules },
-		params,
-		{
-			skipCapabilityRegistry: true,
-			...(packageContext ? { packageContext } : {}),
-			...(pingLabel
-				? {
-						additionalTools: {
-							ping_capability: async (args: unknown) => ({
-								ok: true,
-								label: pingLabel,
-								args,
-							}),
-						},
-					}
-				: {}),
-		},
+	const run = await runEdge(
+		runBundledModuleWithRegistry(
+			reuseEnv,
+			// A fresh caller context per call models fresh MCP tool calls —
+			// including calls issued with brand-new conversation ids, which
+			// still hashed to the same cached dynamic worker in production.
+			createCaller(),
+			{ mainModule: bundle.mainModule, modules: bundle.modules },
+			params,
+			{
+				skipCapabilityRegistry: true,
+				...(packageContext ? { packageContext } : {}),
+				...(pingLabel
+					? {
+							additionalTools: {
+								ping_capability: async (args: unknown) => ({
+									ok: true,
+									label: pingLabel,
+									args,
+								}),
+							},
+						}
+					: {}),
+			},
+		),
 	)
 	expect(run.error).toBeUndefined()
 	return run.result

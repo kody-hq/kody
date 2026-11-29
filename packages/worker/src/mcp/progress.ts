@@ -1,3 +1,4 @@
+// effect-edge: progress reporter callbacks used by the MCP SDK and capability handlers
 /**
  * Dual-lane progress reporting for MCP tool handlers.
  *
@@ -9,6 +10,13 @@
  * Tools normalize that shape once here so execute / capabilities stay
  * lane-agnostic and SDK-v2-migration-safe (issue #1191).
  */
+
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 
 export type McpProgressUpdate = {
 	progress: number
@@ -82,21 +90,28 @@ export function createProgressReporter(
 	const send = resolveProgressSender(extra)
 	if (progressToken === null || send === null) return null
 
-	return async (update) => {
-		try {
-			await send({
-				method: 'notifications/progress',
-				params: {
-					progressToken,
-					progress: update.progress,
-					...(update.total === undefined ? {} : { total: update.total }),
-					...(update.message === undefined ? {} : { message: update.message }),
-				},
-			})
-		} catch {
-			// Client may have dropped the stream; keep the tool running.
-		}
-	}
+	return (update) =>
+		runEdge(
+			outbound(
+				'mcp.sendProgress',
+				() =>
+					send({
+						method: 'notifications/progress',
+						params: {
+							progressToken,
+							progress: update.progress,
+							...(update.total === undefined ? {} : { total: update.total }),
+							...(update.message === undefined
+								? {}
+								: { message: update.message }),
+						},
+					}),
+				{ timeout: 'Infinity' },
+			).pipe(
+				// Client may have dropped the stream; keep the tool running.
+				Effect.ignore,
+			),
+		)
 }
 
 /** Human-friendly (slightly playful) labels for execute `serverTiming` phases. */
@@ -118,24 +133,31 @@ const executeProgressPhaseOrder = [
 	'sandbox',
 ] as const satisfies ReadonlyArray<ExecuteProgressPhase>
 
-export async function reportExecutePhaseProgress(
+export function reportExecutePhaseProgress(
 	reportProgress: McpReportProgress | null | undefined,
 	phase: ExecuteProgressPhase,
 ) {
-	if (!reportProgress) return
+	if (!reportProgress) return Effect.void
 	const index = executeProgressPhaseOrder.indexOf(phase)
-	await reportProgress({
-		progress: index < 0 ? 0 : index + 1,
-		total: executeProgressPhaseOrder.length,
-		message: executeProgressPhaseMessages[phase],
-	})
+	return outbound(
+		'mcp.executeProgress',
+		() =>
+			reportProgress({
+				progress: index < 0 ? 0 : index + 1,
+				total: executeProgressPhaseOrder.length,
+				message: executeProgressPhaseMessages[phase],
+			}),
+		{ timeout: 'Infinity' },
+	).pipe(Effect.mapError(outboundCause))
 }
 
-/** No-op helper so call sites can always `await reportProgress?.(…)` safely. */
-export async function reportCapabilityProgress(
+/** No-op when no progress reporter is available. */
+export function reportCapabilityProgress(
 	reportProgress: McpReportProgress | null | undefined,
 	update: McpProgressUpdate,
 ) {
-	if (!reportProgress) return
-	await reportProgress(update)
+	if (!reportProgress) return Effect.void
+	return outbound('mcp.capabilityProgress', () => reportProgress(update), {
+		timeout: 'Infinity',
+	}).pipe(Effect.mapError(outboundCause))
 }

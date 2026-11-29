@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -80,10 +81,12 @@ const callerFor = (userId = 'user-123') =>
 	})
 
 const runOk = (options: RunOptions = {}, callerContext = callerFor()) =>
-	runBundledModuleWithRegistry(env, callerContext, okBundle, undefined, {
-		skipCapabilityRegistry: true,
-		...options,
-	})
+	runEdge(
+		runBundledModuleWithRegistry(env, callerContext, okBundle, undefined, {
+			skipCapabilityRegistry: true,
+			...options,
+		}),
+	)
 
 function mockExecutor(
 	initial: (providers: Providers) => unknown = () => ({
@@ -174,18 +177,20 @@ test('runBundledModuleWithRegistry passes params and injects runtime helpers', a
 		logs: [],
 	}))
 
-	const paramsResult = await runBundledModuleWithRegistry(
-		env,
-		callerFor(),
-		{
-			mainModule: 'entry.js',
-			modules: {
-				'entry.js':
-					'export default async function main(input = {}) { return input }',
+	const paramsResult = await runEdge(
+		runBundledModuleWithRegistry(
+			env,
+			callerFor(),
+			{
+				mainModule: 'entry.js',
+				modules: {
+					'entry.js':
+						'export default async function main(input = {}) { return input }',
+				},
 			},
-		},
-		{ room: 'office' },
-		{ skipCapabilityRegistry: true },
+			{ room: 'office' },
+			{ skipCapabilityRegistry: true },
+		),
 	)
 	expect(paramsResult.result).toEqual({ room: 'office' })
 
@@ -234,12 +239,14 @@ test('runBundledModuleWithRegistry passes params and injects runtime helpers', a
 	).rejects.toThrow('events.dispatch requires package code')
 
 	const { workflowEnv, created } = createWorkflowEnv()
-	await runBundledModuleWithRegistry(
-		workflowEnv,
-		callerFor(),
-		okBundle,
-		undefined,
-		{ packageContext: null },
+	await runEdge(
+		runBundledModuleWithRegistry(
+			workflowEnv,
+			callerFor(),
+			okBundle,
+			undefined,
+			{ packageContext: null },
+		),
 	)
 	await expect(
 		requireFn(
@@ -389,21 +396,23 @@ test('runBundledModuleWithRegistry rewrites guard-less unbound runtime helper er
 	// Mirrors a saved-package export imported statically into an ad hoc
 	// execute call: the bundled module imports `email` through the rewritten
 	// virtual runtime path and calls it without a falsiness guard.
-	const unboundResult = await runBundledModuleWithRegistry(
-		env,
-		callerFor(),
-		{
-			mainModule: 'entry.js',
-			modules: {
-				'entry.js': `import { email } from './.__kody_virtual__/runtime.js'
+	const unboundResult = await runEdge(
+		runBundledModuleWithRegistry(
+			env,
+			callerFor(),
+			{
+				mainModule: 'entry.js',
+				modules: {
+					'entry.js': `import { email } from './.__kody_virtual__/runtime.js'
 
 export default async function main() {
 	return await email.getMessage('m-1')
 }`,
+				},
 			},
-		},
-		undefined,
-		{ skipCapabilityRegistry: true },
+			undefined,
+			{ skipCapabilityRegistry: true },
+		),
 	)
 	expect(unboundResult.error).toContain(bareTypeError)
 	const details = mcpExecutor.getExecutionErrorDetails(unboundResult.error)
@@ -425,12 +434,14 @@ export default async () => await email.getMessage('m-1')`,
 		},
 		dynamicDependencyPackageIds: [],
 	})
-	const hydratedResult = await runBundledModuleWithRegistry(
-		env,
-		callerFor(),
-		{ mainModule: 'entry.js', modules: { 'entry.js': dynamicImportEntry } },
-		undefined,
-		{ skipCapabilityRegistry: true },
+	const hydratedResult = await runEdge(
+		runBundledModuleWithRegistry(
+			env,
+			callerFor(),
+			{ mainModule: 'entry.js', modules: { 'entry.js': dynamicImportEntry } },
+			undefined,
+			{ skipCapabilityRegistry: true },
+		),
 	)
 	expect(hydratedResult.error).toContain(
 		'The optional kody:runtime export "email" is not bound in this execution context',

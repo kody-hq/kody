@@ -1,5 +1,7 @@
+// effect-edge: MCP SDK execute tool callback
 // effect-migration: blocked execution orchestration still uses Promise-based admission and detachment
 import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { callerOrgSessionAnalyticsEnabled } from '#worker/session-analytics/consent.ts'
 import {
@@ -1048,28 +1050,36 @@ async function runExecuteToolCallUnobserved(input: {
 					try {
 						const execution = runWithRequestPermissions(
 							{ env, request: callerContext.request },
-							async () =>
-								runModuleWithRegistry(env, callerContext, moduleCode, params, {
-									executorExports: input.loopbackExports,
-									capabilityRegistry: registry,
-									rawFetchHostSink: rawFetchHosts.sink,
-									conversationId: resolvedConversationId,
-									runRecordHandle: claimedRunHandle,
-									claimWorkerDay,
-									credentialCallMap,
-									waitUntil,
-									reportProgress: reportProgress ?? undefined,
-									signal: activeTransportSignal.signal,
-									runRecord: {
-										surface: 'execute',
-										name: null,
-										storageId: activeStorageId,
-										idempotencyKey:
-											claimedRunHandle?.context.idempotencyKey ??
-											normalizedIdempotencyKey,
-										metadata: executeRunMetadata,
-									},
-								}),
+							() =>
+								runEdge(
+									runModuleWithRegistry(
+										env,
+										callerContext,
+										moduleCode,
+										params,
+										{
+											executorExports: input.loopbackExports,
+											capabilityRegistry: registry,
+											rawFetchHostSink: rawFetchHosts.sink,
+											conversationId: resolvedConversationId,
+											runRecordHandle: claimedRunHandle,
+											claimWorkerDay,
+											credentialCallMap,
+											waitUntil,
+											reportProgress: reportProgress ?? undefined,
+											signal: activeTransportSignal.signal,
+											runRecord: {
+												surface: 'execute',
+												name: null,
+												storageId: activeStorageId,
+												idempotencyKey:
+													claimedRunHandle?.context.idempotencyKey ??
+													normalizedIdempotencyKey,
+												metadata: executeRunMetadata,
+											},
+										},
+									),
+								),
 						)
 						const settled = execution.then(
 							async (value) => {
