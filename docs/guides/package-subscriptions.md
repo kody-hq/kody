@@ -784,7 +784,10 @@ type FollowPushedEvent = {
 This topic is deprecated and will be removed. Subscribe to `follow.published`
 instead: it fires once per active follow and names the upstream package in
 `target.name`. Its payload has no `fork`, `listing`, `previous`, or `current`
-fields, so update your handler when you switch.
+fields, so update your handler when you switch. Delivery also needs an active
+follow on the upstream package in the subscribing org with published events
+selected. Forking a listing creates that follow; if it was paused or removed,
+add it again with `followAdd` or nothing is delivered.
 
 When a public package you forked is republished and the listing pin moves, Kody
 delivers `community.fork.upstream_updated` to packages saved by the forking
