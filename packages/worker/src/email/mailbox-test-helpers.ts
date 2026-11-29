@@ -8,7 +8,6 @@ import {
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
-import { match } from 'node:assert/strict'
 import { mailboxDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { emailAttachmentBlobKey, emailRawMimeKey } from './blob-keys.ts'
 import { mailboxRpc } from './mailbox-client.ts'
@@ -51,11 +50,18 @@ export const assertMailboxThrows = Effect.fn(
 			Effect.mapError(outboundCause),
 		),
 	)
-	const error =
-		result._tag === 'Failure'
-			? result.failure
-			: new Error(`Expected mailbox RPC to throw matching ${pattern}`)
-	match(String(error), pattern)
+	if (result._tag === 'Success') {
+		return yield* Effect.fail(
+			new Error(`Expected mailbox RPC to throw matching ${pattern}`),
+		)
+	}
+	if (!String(result.failure).match(pattern)) {
+		return yield* Effect.fail(
+			new Error(`Expected mailbox RPC error to match ${pattern}`, {
+				cause: result.failure,
+			}),
+		)
+	}
 })
 
 /** Complete thread snapshot; overrides may be Partial. */
