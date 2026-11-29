@@ -305,8 +305,10 @@ test('hooks for a public socket refuse to build any commit but the approved one'
 		anyInstance.getResolvedPackageAppWorkerCacheKey = () =>
 			Effect.succeed('key')
 		anyInstance.cachedAppWorkerKey = 'key'
-		anyInstance.cachedAppWorkerBuildInputEffect = Effect.succeed({
-			savedPackage: { publishedCommit: 'commit-live-unapproved' },
+		Object.assign(anyInstance, {
+			cachedAppWorkerBuildInputEffect: Effect.succeed({
+				savedPackage: { publishedCommit: 'commit-live-unapproved' },
+			}),
 		})
 		const { env: _env, ...state } = binding
 		await expect(

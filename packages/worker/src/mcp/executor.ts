@@ -505,6 +505,12 @@ export const raceWithHostEvaluationDeadline = Effect.fn(
 				return yield* Effect.fail(error)
 			}),
 		),
+		Effect.ensuring(
+			Effect.sync(() => {
+				controller.abort()
+				running.interruptUnsafe()
+			}),
+		),
 		Effect.ensuring(Fiber.interrupt(keepalive)),
 	)
 })
