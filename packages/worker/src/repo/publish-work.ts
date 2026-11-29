@@ -50,6 +50,7 @@ import {
 } from './publish-size-hints.ts'
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 import type { EntitySourceRow } from './types.ts'
+import type { PackageAppProfileReconcileResult } from '#worker/package-runtime/package-app-profile-publish.ts'
 
 /**
  * Heavy publish work (checks, credential scans and stamps, credential-needs
@@ -326,6 +327,17 @@ type PublishWorkOps = {
 		input: { source: EntitySourceRow; publishedCommit: string }
 		result: { forceArtifactRebuild: boolean }
 	}
+	'package-app-profile': {
+		input: PublishWorkPackageAppProfileInput
+		result: PackageAppProfileReconcileResult
+	}
+}
+
+export type PublishWorkPackageAppProfileInput = {
+	source: EntitySourceRow
+	publishedCommit: string
+	publisherId: string
+	baseUrl: string
 }
 
 export type PublishWorkOp = keyof PublishWorkOps
@@ -403,6 +415,9 @@ export type PublishHeavyWork = {
 		source: EntitySourceRow
 		publishedCommit: string
 	}): Promise<{ forceArtifactRebuild: boolean }>
+	reconcilePackageAppProfile(
+		input: PublishWorkPackageAppProfileInput,
+	): Promise<PackageAppProfileReconcileResult>
 }
 
 /**
@@ -585,6 +600,18 @@ export function createInlinePublishHeavyWork(input: {
 					: null,
 			})
 		},
+		async reconcilePackageAppProfile(profileInput) {
+			const { reconcilePackageAppProfile } =
+				await import('#worker/package-runtime/package-app-profile-publish.ts')
+			return await reconcilePackageAppProfile({
+				env,
+				source: profileInput.source,
+				publishedCommit: profileInput.publishedCommit,
+				publisherId: profileInput.publisherId,
+				files: publishedFiles,
+				baseUrl: profileInput.baseUrl,
+			})
+		},
 		async refreshAlreadyPublishedSnapshot(refreshInput) {
 			// D1 stays a no-op. Rewrite the KV snapshot only when the tip's
 			// files differ from it, so a prior finalize that tagged this commit
@@ -635,6 +662,7 @@ const publishWorkOpSteps: Record<PublishWorkOp, RepoCheckStep | null> = {
 	'store-credential-stamp': 'credentials',
 	'refresh-projection': 'finalize',
 	'refresh-already-published-snapshot': 'finalize',
+	'package-app-profile': 'finalize',
 }
 
 /** Run one publish work step over a staged tree already in this isolate. */
@@ -678,6 +706,8 @@ export async function runPublishWorkStep<Op extends PublishWorkOp>(input: {
 				return null
 			case 'refresh-already-published-snapshot':
 				return await work.refreshAlreadyPublishedSnapshot(typed.input)
+			case 'package-app-profile':
+				return await work.reconcilePackageAppProfile(typed.input)
 			default: {
 				const exhaustive: never = typed
 				throw new Error(
@@ -1013,6 +1043,13 @@ export function bindPublishHeavyWork(input: {
 				stagingKey,
 				userId,
 				input: refreshInput,
+			}),
+		reconcilePackageAppProfile: async (profileInput) =>
+			await runner.run({
+				op: 'package-app-profile',
+				stagingKey,
+				userId,
+				input: profileInput,
 			}),
 	}
 }

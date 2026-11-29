@@ -17,7 +17,7 @@ import {
 const profileInsertColumns = `id, org_id, owner_kind, acting_user_id, parent_profile_id, name,
 	depth, expires_at, revoked_at, revoked_by_user_id, created_by_user_id,
 	created_by_profile_id, created_at, updated_at`
-const profileColumns = `${profileInsertColumns}, assigned_team_id`
+const profileColumns = `${profileInsertColumns}, assigned_team_id, package_app_id`
 
 /**
  * The chain from the root down to `profileId` (root first), in one recursive
@@ -35,7 +35,8 @@ export async function loadProfileChain(
 				SELECT p.id, p.org_id, p.owner_kind, p.acting_user_id,
 					p.parent_profile_id, p.name, p.depth, p.expires_at, p.revoked_at,
 					p.revoked_by_user_id, p.created_by_user_id, p.created_by_profile_id,
-					p.created_at, p.updated_at, p.assigned_team_id, chain.hop + 1
+					p.created_at, p.updated_at, p.assigned_team_id, p.package_app_id,
+					chain.hop + 1
 				FROM profiles p JOIN chain ON p.id = chain.parent_profile_id
 				WHERE chain.hop < ? AND p.org_id = chain.org_id
 			)
@@ -54,7 +55,8 @@ export async function listProfileRows(
 		input.actingUserId === null
 			? db
 					.prepare(
-						`SELECT ${profileColumns} FROM profiles WHERE org_id = ?
+						`SELECT ${profileColumns} FROM profiles
+						 WHERE org_id = ? AND package_app_id IS NULL
 						 ORDER BY depth ASC, created_at ASC, id ASC`,
 					)
 					.bind(input.orgId)
@@ -62,6 +64,7 @@ export async function listProfileRows(
 					.prepare(
 						`SELECT ${profileColumns} FROM profiles
 						 WHERE org_id = ? AND acting_user_id = ?
+						   AND package_app_id IS NULL
 						 ORDER BY depth ASC, created_at ASC, id ASC`,
 					)
 					.bind(input.orgId, input.actingUserId)
@@ -76,6 +79,7 @@ export async function countActiveProfiles(
 		.prepare(
 			`SELECT COUNT(*) AS count FROM profiles
 			 WHERE org_id = ? AND acting_user_id = ? AND revoked_at IS NULL
+			   AND package_app_id IS NULL
 			   AND (expires_at IS NULL OR expires_at > ?)`,
 		)
 		.bind(input.orgId, input.actingUserId, input.now)

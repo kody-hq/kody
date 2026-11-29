@@ -1,4 +1,5 @@
 import { assertProfileCanPublishImports } from '#worker/profiles/publish-imports.ts'
+import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RepoCheckStep } from './isolated-runner-limit-message.ts'
@@ -29,8 +30,10 @@ import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 import type { EntitySourceRow, RepoExternalPublishResult } from './types.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
+	packageAppProfileIsCurrent,
 	recordPackageAppPublish,
 	recordPackageAppPublisherUnknown,
+	resolvePackageAppPublishingPerson,
 } from '#worker/package-runtime/package-app-authority.ts'
 import { assertPackageSourceOverwriteAllowed } from './source-safety-policy.ts'
 import {
@@ -74,6 +77,11 @@ export type FinalizePublishedSourceInput = {
 	 * the lock and publisher record are left as that earlier attempt set them.
 	 */
 	resumeInterruptedFinalize?: boolean
+	/**
+	 * Reconcile the app's profile and record its publisher even when resuming:
+	 * a same-commit republish whose app has no ready profile for its publisher.
+	 */
+	refreshAppProfile?: boolean
 }
 
 export async function finalizePublishedEntitySource(
@@ -119,10 +127,31 @@ export async function finalizePublishedEntitySource(
 	// A resumed finalize keeps the publisher the interrupted attempt recorded
 	// before its pointer moved.
 	if (
-		!resuming &&
+		(!resuming || input.refreshAppProfile === true) &&
 		input.source.entity_kind === 'package' &&
 		input.actorUserId
 	) {
+		// A durable publish acts as the owning org: the profile is derived from
+		// the person behind it, the same one recorded as publisher below.
+		const publisherId = await resolvePackageAppPublishingPerson({
+			db: input.env.APP_DB,
+			scope: { orgId: input.source.user_id, packageId: input.source.entity_id },
+			personId: input.actorUserId,
+			commit: input.publishedCommit,
+		})
+		const profile = publisherId
+			? await work.reconcilePackageAppProfile({
+					source: input.source,
+					publishedCommit: input.publishedCommit,
+					publisherId,
+					baseUrl: input.baseUrl ?? input.source.source_root,
+				})
+			: null
+		if (profile?.status === 'missing') {
+			throw new PackageAppProfileGrantsMissingError({
+				missing: profile.missing,
+			})
+		}
 		await recordPublisherOfPackage({
 			db: input.env.APP_DB,
 			orgId: input.source.user_id,
@@ -406,13 +435,24 @@ export async function publishFromExternalRef(input: {
 		)
 	}
 	const sameCommitRepublish = source.published_commit === input.newCommit
+	// Publishing the live commit again is how an app gets a profile for its
+	// publisher (one published before the flag, or a different publisher).
+	const appProfileStale =
+		sameCommitRepublish &&
+		source.entity_kind === 'package' &&
+		!(await packageAppProfileIsCurrent({
+			db: input.env.APP_DB,
+			scope: { orgId: source.user_id, packageId: source.entity_id },
+			personId: input.requestedByUserId ?? null,
+			commit: input.newCommit,
+		}))
 	if (sameCommitRepublish && input.resumeFinalize !== true) {
 		const checksCurrent = await publishedPublishChecksAreCurrent({
 			env: input.env,
 			sourceId: source.id,
 			publishedCommit: input.newCommit,
 		})
-		if (checksCurrent) {
+		if (checksCurrent && !appProfileStale) {
 			await input.releaseCloneGitObjects?.()
 			return {
 				status: 'already_published',
@@ -569,6 +609,7 @@ export async function publishFromExternalRef(input: {
 				actorUserId: input.requestedByUserId ?? undefined,
 				actorProfileId: input.publisherRequest?.credential.profileId ?? null,
 				resumeInterruptedFinalize: true,
+				refreshAppProfile: appProfileStale,
 			})
 			return {
 				status: 'already_published',

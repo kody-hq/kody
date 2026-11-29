@@ -130,6 +130,8 @@ export async function computePackageCapabilitySet(input: {
 	sourceId: string
 	requestUrl: string
 	publishedCommit: string
+	/** The root's credential needs when its stored needs are not this commit's. */
+	rootCredentialNeeds?: ReadonlyArray<CredentialNeed>
 }): Promise<PackageCapabilityComputeResult> {
 	const baseUrl = getAppBaseUrl({
 		env: input.env,
@@ -167,11 +169,13 @@ export async function computePackageCapabilitySet(input: {
 		loadReachableCredentials,
 		// The root runs its whole published closure, inherited needs included,
 		// and its mappings are stored against those keys on the root package.
-		needs: await loadPublishedCredentialNeeds({
-			env: input.env,
-			userId: input.ownerUserId,
-			sourceId: input.sourceId,
-		}),
+		needs:
+			input.rootCredentialNeeds ??
+			(await loadPublishedCredentialNeeds({
+				env: input.env,
+				userId: input.ownerUserId,
+				sourceId: input.sourceId,
+			})),
 	})
 
 	await appendAnonymousRealtimeEntry({

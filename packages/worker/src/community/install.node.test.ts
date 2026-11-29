@@ -7,6 +7,8 @@ const mockModule = vi.hoisted(() => ({
 	persistPreparedCommunityFork: vi.fn(),
 	runRepoChecks: vi.fn(),
 	refreshSavedPackageProjection: vi.fn(),
+	recordPackageAppPublish: vi.fn(async (_input: unknown) => {}),
+	isProfilesEnabledFor: vi.fn(async (..._args: Array<unknown>) => true),
 	getSavedPackageById: vi.fn(),
 	existingFork: null as null | Record<string, unknown>,
 }))
@@ -55,6 +57,14 @@ vi.mock('#worker/repo/checks.ts', async (importOriginal) => {
 
 vi.mock('#worker/package-registry/service.ts', () => ({
 	refreshSavedPackageProjection: mockModule.refreshSavedPackageProjection,
+}))
+
+vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
+	recordPackageAppPublish: mockModule.recordPackageAppPublish,
+}))
+
+vi.mock('#worker/profiles/flag.ts', () => ({
+	isProfilesEnabledFor: mockModule.isProfilesEnabledFor,
 }))
 
 import {
@@ -118,7 +128,9 @@ function forkResult(
 	}
 }
 
-function install(overrides: { waitUntil?: () => void } = {}) {
+function install(
+	overrides: { waitUntil?: () => void; creatorUserId?: string } = {},
+) {
 	return installCommunityListing({
 		env,
 		baseUrl: 'https://kody.test',
@@ -198,11 +210,24 @@ test('install publishes clean forks, keeps failed checks inert, and propagates e
 		waitUntil: undefined,
 	})
 
+	expect(mockModule.recordPackageAppPublish).not.toHaveBeenCalled()
+
 	const waitUntil = vi.fn()
-	await install({ waitUntil })
+	await install({ waitUntil, creatorUserId: 'person-b' })
 	expect(mockModule.refreshSavedPackageProjection).toHaveBeenLastCalledWith(
 		expect.objectContaining({ waitUntil, sourceFiles: files }),
 	)
+	// The installer is the fork's publisher, so its app acts as their profile.
+	expect(mockModule.recordPackageAppPublish).toHaveBeenCalledWith({
+		db: env.APP_DB,
+		scope: { orgId: ownerIdFromStored('user-b'), packageId: 'package-1' },
+		personId: 'person-b',
+	})
+	// Outside the profiles rollout a fork keeps no publisher.
+	mockModule.recordPackageAppPublish.mockClear()
+	mockModule.isProfilesEnabledFor.mockResolvedValueOnce(false)
+	await install({ creatorUserId: 'person-b' })
+	expect(mockModule.recordPackageAppPublish).not.toHaveBeenCalled()
 
 	// A clean install still carries the leftover-origin warning.
 	const leftoverOriginReferences = [

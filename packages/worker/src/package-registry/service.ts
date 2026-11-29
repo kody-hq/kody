@@ -48,6 +48,7 @@ import { scheduleSavedPackageSearchIndexUpsert } from './search-index-debt.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { jobAuditActions, recordJobAudit } from '#worker/jobs/job-audit.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
+import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { packageAuditActions, recordPackageAudit } from './package-audit.ts'
 import { stampFirstSavedPackage } from '#worker/identity/activation-stamps.ts'
 import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
@@ -285,7 +286,11 @@ export async function refreshSavedPackageProjection(input: {
 	// Filled inside the write lease, audited after it commits.
 	const pending: {
 		published: { name: string; first: boolean; fields: Array<string> } | null
-	} = { published: null }
+		loaded: {
+			source: EntitySourceRow
+			files: Record<string, string> | null
+		} | null
+	} = { published: null, loaded: null }
 	// Audit in finally: a later step in the lease can throw after the row
 	// committed, and a retry would then not see this publish as new.
 	try {
@@ -447,6 +452,10 @@ export async function refreshSavedPackageProjection(input: {
 					})
 				}
 				const refreshedAt = new Date().toISOString()
+				pending.loaded = {
+					source: loaded.source,
+					files: loadedFilesForSkills,
+				}
 				pending.published = {
 					name: row.name,
 					first: input.firstPublish ?? existing == null,
@@ -704,6 +713,26 @@ export async function refreshSavedPackageProjection(input: {
 						tags: { context: 'package-creator-grant' },
 					})
 				})
+				if (input.creatorUserId && pending.loaded) {
+					const { reconcileFirstPublishedPackageAppProfile } =
+						await import('#worker/package-runtime/package-app-profile-publish.ts')
+					await reconcileFirstPublishedPackageAppProfile({
+						env: input.env,
+						baseUrl: input.baseUrl,
+						source: pending.loaded.source,
+						files:
+							pending.loaded.files ??
+							(
+								await loadPackageSourceBySourceId({
+									env: input.env,
+									baseUrl: input.baseUrl,
+									userId: input.userId,
+									sourceId: input.sourceId,
+								})
+							).files,
+						creatorUserId: input.creatorUserId,
+					})
+				}
 			}
 		}
 	}

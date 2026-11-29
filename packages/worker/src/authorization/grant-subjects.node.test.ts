@@ -77,6 +77,11 @@ const handWrittenSubjectMatches: Record<
 		reason:
 			"Profile subject identity (ADR 0092): checks the profile's own live creator grant.",
 	},
+	'package-runtime/package-app-profile.ts': {
+		count: 1,
+		reason:
+			"Profile subject identity (ADR 0104): replaces a package app profile's own grants at publish.",
+	},
 	'profiles/package-grants.ts': {
 		count: 4,
 		reason:

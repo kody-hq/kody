@@ -1,6 +1,8 @@
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { refreshSavedPackageProjection } from '#worker/package-registry/service.ts'
+import { recordPackageAppPublish } from '#worker/package-runtime/package-app-authority.ts'
+import { isProfilesEnabledFor } from '#worker/profiles/flag.ts'
 import {
 	createSnapshotFilesWorkspace,
 	runRepoChecks,
@@ -398,6 +400,23 @@ async function createCommunityInstall(
 		total: 4,
 		message: 'Publishing and indexing — almost ready to invoke…',
 	})
+	// The installer publishes the fork, so its app acts as their profile.
+	// Outside the profiles rollout a fork keeps no publisher, as before.
+	// Remove when: the profiles flag is on for everyone (ADR 0104 rollout).
+	if (
+		input.creatorUserId &&
+		(await isProfilesEnabledFor(
+			input.env.APP_DB,
+			input.creatorUserId,
+			input.userId,
+		))
+	) {
+		await recordPackageAppPublish({
+			db: input.env.APP_DB,
+			scope: { orgId: input.userId, packageId: fork.packageId },
+			personId: input.creatorUserId,
+		})
+	}
 	const projectionStartedAt = Date.now()
 	await refreshSavedPackageProjection({
 		env: input.env,

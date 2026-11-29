@@ -1,6 +1,7 @@
 import { vi } from 'vitest'
 import type { Workspace } from '@cloudflare/shell'
 import type isomorphicGit from 'isomorphic-git'
+import { packageAppProfileIsCurrent } from '#worker/package-runtime/package-app-authority.ts'
 import type * as publishedBundleArtifactsModule from '#worker/package-runtime/published-bundle-artifacts.ts'
 import type * as publishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type * as savedPackageRepoModule from '#worker/package-registry/repo.ts'
@@ -620,6 +621,8 @@ export function sessionRow(overrides: Record<string, unknown> = {}) {
 
 export function setCommonSessionFixtures() {
 	restoreRepoSessionMockBaseline()
+	// Callers auto-mock package-app-authority.ts.
+	vi.mocked(packageAppProfileIsCurrent).mockResolvedValue(true)
 	repoSessionMockModule.getRepoSessionById.mockResolvedValue(sessionRow())
 	repoSessionMockModule.getEntitySourceById.mockResolvedValue({
 		id: 'source-1',
