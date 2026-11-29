@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -81,21 +82,26 @@ async function runChecks(files: Map<string, string>) {
 			getSemanticDiagnostics: vi.fn(() => []),
 		},
 	})
-	return await runRepoChecks({
-		workspace: {
-			async readFile(path: string) {
-				return files.get(path) ?? null
+	return await runEdge(
+		runRepoChecks({
+			workspace: {
+				async readFile(path: string) {
+					return files.get(path) ?? null
+				},
+				async glob() {
+					return Array.from(files.keys()).map((path) => ({
+						path,
+						type: 'file',
+					}))
+				},
 			},
-			async glob() {
-				return Array.from(files.keys()).map((path) => ({ path, type: 'file' }))
-			},
-		},
-		manifestPath: 'package.json',
-		sourceRoot: '/',
-		env: {} as Env,
-		baseUrl: 'https://kody.dev',
-		userId: ownerIdFromStored('user-123'),
-	})
+			manifestPath: 'package.json',
+			sourceRoot: '/',
+			env: {} as Env,
+			baseUrl: 'https://kody.dev',
+			userId: ownerIdFromStored('user-123'),
+		}),
+	)
 }
 
 const remixAppFiles: Array<[string, string]> = [

@@ -1,3 +1,14 @@
+// effect-edge: isomorphic-git fs.promises adapter must return Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+
+const fsOperationTimeout = Duration.seconds(30)
+
 type IsomorphicGitSourceFileSystem = {
 	readFile(path: string): Promise<string>
 	readFileBytes(path: string): Promise<Uint8Array>
@@ -76,6 +87,20 @@ function toFileSystemError(path: string, cause: unknown) {
 	return error
 }
 
+function runFsCall<A>(
+	operation: string,
+	path: string,
+	evaluate: () => Promise<A>,
+) {
+	return runEdge(
+		outbound(operation, evaluate, { timeout: fsOperationTimeout }).pipe(
+			Effect.catch((error) =>
+				Effect.fail(toFileSystemError(path, outboundCause(error))),
+			),
+		),
+	)
+}
+
 /**
  * Adapt the shell filesystem to the complete promise-based Node fs surface
  * isomorphic-git binds eagerly. @cloudflare/shell uses the same private
@@ -90,14 +115,14 @@ export function createIsomorphicGitFs(
 			async readFile(path: string, options?: EncodingOptions) {
 				const encoding =
 					typeof options === 'string' ? options : options?.encoding
-				try {
-					if (encoding === 'utf8' || encoding === 'utf-8') {
-						return await fileSystem.readFile(path)
-					}
-					return await fileSystem.readFileBytes(path)
-				} catch (error) {
-					throw toFileSystemError(path, error)
+				if (encoding === 'utf8' || encoding === 'utf-8') {
+					return await runFsCall('isomorphic-git-fs.readFile', path, () =>
+						fileSystem.readFile(path),
+					)
 				}
+				return await runFsCall('isomorphic-git-fs.readFileBytes', path, () =>
+					fileSystem.readFileBytes(path),
+				)
 			},
 			async writeFile(path: string, data: string | Uint8Array) {
 				const parent = path.replace(/\/[^/]+$/, '')
@@ -111,11 +136,9 @@ export function createIsomorphicGitFs(
 				}
 			},
 			async unlink(path: string) {
-				try {
-					await fileSystem.rm(path)
-				} catch (error) {
-					throw toFileSystemError(path, error)
-				}
+				await runFsCall('isomorphic-git-fs.unlink', path, () =>
+					fileSystem.rm(path),
+				)
 			},
 			readdir(path: string) {
 				return fileSystem.readdir(path)
@@ -129,25 +152,21 @@ export function createIsomorphicGitFs(
 				return fileSystem.rm(path)
 			},
 			async stat(path: string) {
-				try {
-					return new IsomorphicGitStat(await fileSystem.stat(path))
-				} catch (error) {
-					throw toFileSystemError(path, error)
-				}
+				const stat = await runFsCall('isomorphic-git-fs.stat', path, () =>
+					fileSystem.stat(path),
+				)
+				return new IsomorphicGitStat(stat)
 			},
 			async lstat(path: string) {
-				try {
-					return new IsomorphicGitStat(await fileSystem.lstat(path))
-				} catch (error) {
-					throw toFileSystemError(path, error)
-				}
+				const stat = await runFsCall('isomorphic-git-fs.lstat', path, () =>
+					fileSystem.lstat(path),
+				)
+				return new IsomorphicGitStat(stat)
 			},
 			async readlink(path: string) {
-				try {
-					return await fileSystem.readlink(path)
-				} catch (error) {
-					throw toFileSystemError(path, error)
-				}
+				return await runFsCall('isomorphic-git-fs.readlink', path, () =>
+					fileSystem.readlink(path),
+				)
 			},
 			symlink(target: string, path: string) {
 				return fileSystem.symlink(target, path)

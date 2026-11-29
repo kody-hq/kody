@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { createCloudflareRestClient } from '#mcp/cloudflare/cloudflare-rest-client.ts'
 import {
 	getArtifactsNamespace,
@@ -29,14 +30,12 @@ function buildSnapshotPath(env: Env, repoId: string) {
 	return `/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/artifacts/namespaces/${getArtifactsNamespace(env)}/repos/${encodeURIComponent(repoId)}/mock-source-snapshot`
 }
 
-export async function readArtifactSourceSnapshot(input: {
-	env: Env
-	repoId: string
-	commit: string | null
-}): Promise<ArtifactSourceSnapshot | null> {
+export const readArtifactSourceSnapshot = Effect.fn(
+	'repo.readArtifactSourceSnapshot',
+)(function* (input: { env: Env; repoId: string; commit: string | null }) {
 	if (!hasArtifactSourceSnapshotApi(input.env)) return null
 	const client = createCloudflareRestClient(input.env)
-	const envelope = await requestArtifactsEnvelope<ArtifactSourceSnapshot>(
+	const envelope = yield* requestArtifactsEnvelope<ArtifactSourceSnapshot>(
 		client,
 		{
 			method: 'GET',
@@ -46,22 +45,24 @@ export async function readArtifactSourceSnapshot(input: {
 		},
 	)
 	return envelope.result
-}
+})
 
 /**
  * Callers reach this only for repos whose remote is a loopback stand-in (see
  * `syncArtifactSourceSnapshot`), so the write is not gated on the flag: the
  * flag says whether reads may ask the API, not whether the API exists.
  */
-export async function writeArtifactSourceSnapshot(input: {
+export const writeArtifactSourceSnapshot = Effect.fn(
+	'repo.writeArtifactSourceSnapshot',
+)(function* (input: {
 	env: Env
 	repoId: string
 	files: Record<string, string>
 }) {
 	const client = createCloudflareRestClient(input.env)
-	return await requestArtifactsApi<ArtifactSourceSnapshot>(client, {
+	return yield* requestArtifactsApi<ArtifactSourceSnapshot>(client, {
 		method: 'POST',
 		path: buildSnapshotPath(input.env, input.repoId),
 		body: { files: input.files },
 	})
-}
+})

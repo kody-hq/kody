@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import type git from 'isomorphic-git'
 import { expect, test, vi } from 'vitest'
 import type * as Artifacts from './artifacts.ts'
@@ -58,27 +60,33 @@ const treeCommit = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'
 function mockArtifactRepo(
 	remote = 'https://artifacts.example.test/package.git',
 ) {
-	mocks.resolveExistingArtifactSourceRepo.mockResolvedValue({
-		info: vi.fn(async () => ({ remote, defaultBranch: 'main' })),
-		createToken: vi.fn(async () => ({ plaintext: 'token' })),
-	})
+	mocks.resolveExistingArtifactSourceRepo.mockReturnValue(
+		Effect.succeed({
+			info: vi.fn(() => Effect.succeed({ remote, defaultBranch: 'main' })),
+			createToken: vi.fn(() => Effect.succeed({ plaintext: 'token' })),
+		}),
+	)
 }
 
 function readIcon() {
-	return readArtifactFileAtCommit({
-		env: {} as Env,
-		repoId: 'package-1',
-		commit: 'abc123',
-		filePath: 'community-icon.png',
-	})
+	return runEdge(
+		readArtifactFileAtCommit({
+			env: {} as Env,
+			repoId: 'package-1',
+			commit: 'abc123',
+			filePath: 'community-icon.png',
+		}),
+	)
 }
 
 function readTree() {
-	return readArtifactTreeAtCommit({
-		env: {} as Env,
-		repoId: 'package-1',
-		commit: treeCommit,
-	})
+	return runEdge(
+		readArtifactTreeAtCommit({
+			env: {} as Env,
+			repoId: 'package-1',
+			commit: treeCommit,
+		}),
+	)
 }
 
 function gitError(message: string, code: string, extra = {}) {
@@ -203,9 +211,11 @@ test('readArtifactTreeAtCommit walks the fetched commit tree', async () => {
 test('readArtifactTreeAtCommit returns null when a loopback snapshot is missing', async () => {
 	mocks.isSnapshotOnlyArtifactsRemote.mockReturnValue(true)
 	mockArtifactRepo('http://127.0.0.1/package.git')
-	mocks.readArtifactSourceSnapshot.mockResolvedValueOnce(null)
+	mocks.readArtifactSourceSnapshot.mockReturnValueOnce(Effect.succeed(null))
 	await expect(readTree()).resolves.toBeNull()
 
-	mocks.readArtifactSourceSnapshot.mockResolvedValueOnce({ files: {} })
+	mocks.readArtifactSourceSnapshot.mockReturnValueOnce(
+		Effect.succeed({ files: {} }),
+	)
 	await expect(readTree()).resolves.toEqual({})
 })

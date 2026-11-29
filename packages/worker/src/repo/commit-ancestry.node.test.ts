@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import rawGit from 'isomorphic-git'
 import { expect, test, vi } from 'vitest'
 import type { IsomorphicGit } from '#worker/isomorphic-git-load.ts'
@@ -22,7 +24,9 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 }))
 
 vi.mock('./artifacts-git-retry.ts', () => ({
-	runArtifactsGitWithRetry: (operation: () => Promise<unknown>) => operation(),
+	runArtifactsGitWithRetry: <A, E, R>(
+		operation: () => Effect.Effect<A, E, R>,
+	) => operation(),
 }))
 
 type RawGitFs = Parameters<typeof rawGit.init>[0]['fs']
@@ -64,12 +68,14 @@ test('commit ancestry reports ancestor, not ancestor, and unknown commits', asyn
 	const { workspace, root, head, side } = await createHistory()
 
 	expect(
-		await checkCommitAncestryInWorkspace({
-			git,
-			workspace,
-			ancestor: root,
-			descendant: head,
-		}),
+		await runEdge(
+			checkCommitAncestryInWorkspace({
+				git,
+				workspace,
+				ancestor: root,
+				descendant: head,
+			}),
+		),
 	).toEqual({
 		ancestor: root,
 		descendant: head,
@@ -78,39 +84,47 @@ test('commit ancestry reports ancestor, not ancestor, and unknown commits', asyn
 		unknownCommits: [],
 	})
 	expect(
-		await checkCommitAncestryInWorkspace({
-			git,
-			workspace,
-			ancestor: head,
-			descendant: head.toUpperCase(),
-		}),
+		await runEdge(
+			checkCommitAncestryInWorkspace({
+				git,
+				workspace,
+				ancestor: head,
+				descendant: head.toUpperCase(),
+			}),
+		),
 	).toMatchObject({ result: 'ancestor', isAncestor: true })
 
 	expect(
-		await checkCommitAncestryInWorkspace({
-			git,
-			workspace,
-			ancestor: head,
-			descendant: root,
-		}),
+		await runEdge(
+			checkCommitAncestryInWorkspace({
+				git,
+				workspace,
+				ancestor: head,
+				descendant: root,
+			}),
+		),
 	).toMatchObject({ result: 'not_ancestor', isAncestor: false })
 	expect(
-		await checkCommitAncestryInWorkspace({
-			git,
-			workspace,
-			ancestor: side,
-			descendant: head,
-		}),
+		await runEdge(
+			checkCommitAncestryInWorkspace({
+				git,
+				workspace,
+				ancestor: side,
+				descendant: head,
+			}),
+		),
 	).toMatchObject({ result: 'not_ancestor', isAncestor: false })
 
 	const missing = 'f'.repeat(40)
 	expect(
-		await checkCommitAncestryInWorkspace({
-			git,
-			workspace,
-			ancestor: missing,
-			descendant: head,
-		}),
+		await runEdge(
+			checkCommitAncestryInWorkspace({
+				git,
+				workspace,
+				ancestor: missing,
+				descendant: head,
+			}),
+		),
 	).toEqual({
 		ancestor: missing,
 		descendant: head,
@@ -122,14 +136,17 @@ test('commit ancestry reports ancestor, not ancestor, and unknown commits', asyn
 
 test('source repo ancestry never surfaces the repo token when the fetch fails', async () => {
 	const token = 'art_v1_provenance-test-token?expires=1999999999'
-	const createToken = vi.fn(async () => ({ plaintext: token }))
-	mocks.resolveExistingArtifactSourceRepo.mockResolvedValue({
-		info: async () => ({
-			remote: 'https://artifacts.example.test/repo.git',
-			defaultBranch: 'main',
+	const createToken = vi.fn(() => Effect.succeed({ plaintext: token }))
+	mocks.resolveExistingArtifactSourceRepo.mockReturnValue(
+		Effect.succeed({
+			info: () =>
+				Effect.succeed({
+					remote: 'https://artifacts.example.test/repo.git',
+					defaultBranch: 'main',
+				}),
+			createToken,
 		}),
-		createToken,
-	})
+	)
 	mocks.loadIsomorphicGit.mockResolvedValue({
 		git: {
 			init: async () => {},
@@ -145,12 +162,14 @@ test('source repo ancestry never surfaces the repo token when the fetch fails', 
 		http: {},
 	})
 
-	const result = await checkSourceRepoCommitAncestry({
-		env: {} as Env,
-		repoId: 'repo-1',
-		ancestor: 'a'.repeat(40),
-		descendant: 'b'.repeat(40),
-	})
+	const result = await runEdge(
+		checkSourceRepoCommitAncestry({
+			env: {} as Env,
+			repoId: 'repo-1',
+			ancestor: 'a'.repeat(40),
+			descendant: 'b'.repeat(40),
+		}),
+	)
 
 	expect(createToken).toHaveBeenCalledWith('read', 300)
 	expect(result).toEqual({
@@ -162,13 +181,15 @@ test('source repo ancestry never surfaces the repo token when the fetch fails', 
 	})
 	expect(JSON.stringify(result)).not.toContain('provenance-test-token')
 
-	mocks.resolveExistingArtifactSourceRepo.mockResolvedValue(null)
+	mocks.resolveExistingArtifactSourceRepo.mockReturnValue(Effect.succeed(null))
 	expect(
-		await checkSourceRepoCommitAncestry({
-			env: {} as Env,
-			repoId: 'repo-missing',
-			ancestor: 'a'.repeat(40),
-			descendant: 'b'.repeat(40),
-		}),
+		await runEdge(
+			checkSourceRepoCommitAncestry({
+				env: {} as Env,
+				repoId: 'repo-missing',
+				ancestor: 'a'.repeat(40),
+				descendant: 'b'.repeat(40),
+			}),
+		),
 	).toMatchObject({ result: 'repo_unavailable' })
 })

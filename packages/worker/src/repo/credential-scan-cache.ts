@@ -1,4 +1,7 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { kv, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import * as Effect from 'effect/Effect'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type {
 	CredentialTreeChunk,
@@ -15,7 +18,7 @@ import type {
  * `credential-scan-cache.node.test.ts` fails when the scanner sources change
  * without it.
  */
-export const credentialScanCacheVersion = 4 as const
+export const credentialScanCacheVersion = 5 as const
 
 const credentialScanCacheKeyPrefix = 'credential-scan-cache:'
 /** Entries are rewritten on every scan, so this only ages out idle packages. */
@@ -30,8 +33,8 @@ export type CredentialScanCacheEntries = Record<string, CredentialTreeChunk>
  * isolates produced: nothing a publisher uploads ever lands here.
  */
 export type CredentialScanCacheStore = {
-	read(): Promise<CredentialScanCacheEntries>
-	write(entries: CredentialScanCacheEntries): Promise<void>
+	read(): Effect.Effect<CredentialScanCacheEntries, unknown>
+	write(entries: CredentialScanCacheEntries): Effect.Effect<void, unknown>
 }
 
 function isCacheEntries(value: unknown): value is CredentialScanCacheEntries {
@@ -39,43 +42,52 @@ function isCacheEntries(value: unknown): value is CredentialScanCacheEntries {
 }
 
 /** The cache of one owner's package, in the KV the publish checks stage in. */
-export async function kvCredentialScanCacheStore(input: {
+export const kvCredentialScanCacheStore = Effect.fn(
+	'repo.kvCredentialScanCacheStore',
+)(function* (input: {
 	kv: KVNamespace
 	userId: string
 	packageName: string
-}): Promise<CredentialScanCacheStore> {
-	const key = `${credentialScanCacheKeyPrefix}v${credentialScanCacheVersion}:${input.userId}:${await sha256Hex(input.packageName)}`
+}): Effect.fn.Return<CredentialScanCacheStore, unknown> {
+	const nameHash = yield* legacy('shared.sha256Hex', () =>
+		sha256Hex(input.packageName),
+	)
+	const key = `${credentialScanCacheKeyPrefix}v${credentialScanCacheVersion}:${input.userId}:${nameHash}`
 	return {
-		async read() {
-			try {
-				const stored = await input.kv.get(key, 'json')
-				return isCacheEntries(stored) ? stored : {}
-			} catch (error) {
-				// A cache that cannot be read is an empty cache: scan everything.
-				reportHandledError('credential_scan_cache.read', error)
-				return {}
-			}
-		},
-		async write(entries) {
-			try {
-				await input.kv.put(key, JSON.stringify(entries), {
+		read: () =>
+			kv('repo.credentialScanCache.read', () => input.kv.get(key, 'json')).pipe(
+				Effect.mapError(outboundCause),
+				Effect.map((stored) => (isCacheEntries(stored) ? stored : {})),
+				Effect.catch((error) => {
+					// A cache that cannot be read is an empty cache: scan everything.
+					reportHandledError('credential_scan_cache.read', error)
+					return Effect.succeed({} satisfies CredentialScanCacheEntries)
+				}),
+			),
+		write: (entries) =>
+			kv('repo.credentialScanCache.write', () =>
+				input.kv.put(key, JSON.stringify(entries), {
 					expirationTtl: credentialScanCacheTtlSeconds,
-				})
-			} catch (error) {
-				// Best effort: the next scan walks the modules again.
-				reportHandledError('credential_scan_cache.write', error)
-			}
-		},
+				}),
+			).pipe(
+				Effect.mapError(outboundCause),
+				Effect.asVoid,
+				Effect.catch((error) => {
+					// Best effort: the next scan walks the modules again.
+					reportHandledError('credential_scan_cache.write', error)
+					return Effect.void
+				}),
+			),
 	}
-}
+})
 
 /** Scans the modules of each request and answers one result per module. */
 export type CredentialTreeModuleScanner = {
-	plan(): Promise<CredentialTreeScanPlan>
+	plan(): Effect.Effect<CredentialTreeScanPlan, unknown>
 	/** For each request, one result per `visit` module, in `visit` order. */
 	modules(
 		requests: ReadonlyArray<CredentialTreeChunkRequest>,
-	): Promise<Array<Array<CredentialTreeChunk>>>
+	): Effect.Effect<Array<Array<CredentialTreeChunk>>, unknown>
 }
 
 /**
@@ -90,109 +102,131 @@ export function cachedCredentialTreeScanner(input: {
 	sourceFiles: Record<string, string>
 	scanner: CredentialTreeModuleScanner
 	store: CredentialScanCacheStore
-}): CredentialTreeScanner & { save(): Promise<void> } {
+}): CredentialTreeScanner & { save(): Effect.Effect<void, unknown> } {
 	const { sourceFiles, scanner, store } = input
-	let stored: Promise<CredentialScanCacheEntries> | null = null
+	let stored: CredentialScanCacheEntries | null = null
 	const used: CredentialScanCacheEntries = {}
 	let asked = false
 	let requested = 0
 	let answered = 0
-	const hashes = new Map<string, Promise<string>>()
-	const hash = (value: string) => {
-		const known = hashes.get(value)
-		if (known) return known
-		const computed = sha256Hex(value)
-		hashes.set(value, computed)
-		return computed
-	}
-	const sourceHashes = new Map<string, Promise<string>>()
-	const sourceHash = (path: string) => {
-		const known = sourceHashes.get(path)
-		if (known) return known
-		const computed = sha256Hex(sourceFiles[path] ?? '')
-		sourceHashes.set(path, computed)
-		return computed
-	}
+	const hashes = new Map<string, string>()
+	const hash = (value: string): Effect.Effect<string, unknown> =>
+		Effect.gen(function* () {
+			const known = hashes.get(value)
+			if (known !== undefined) return known
+			const computed = yield* legacy('shared.sha256Hex', () => sha256Hex(value))
+			hashes.set(value, computed)
+			return computed
+		})
+	const sourceHashes = new Map<string, string>()
+	const sourceHash = (path: string): Effect.Effect<string, unknown> =>
+		Effect.gen(function* () {
+			const known = sourceHashes.get(path)
+			if (known !== undefined) return known
+			const computed = yield* legacy('shared.sha256Hex', () =>
+				sha256Hex(sourceFiles[path] ?? ''),
+			)
+			sourceHashes.set(path, computed)
+			return computed
+		})
 
-	async function moduleCacheKeys(request: CredentialTreeChunkRequest) {
-		const manifest = request.manifest ?? sourceFiles['package.json'] ?? ''
-		const listed = new Set(request.modulePaths)
-		const server = new Set(request.serverPaths)
-		const [manifestHash, treeHash] = await Promise.all([
-			hash(manifest),
-			hash(JSON.stringify([request.modulePaths, request.serverPaths])),
-		])
-		return await Promise.all(
-			request.visit.map(async (module) =>
-				sha256Hex(
-					JSON.stringify([
-						request.view,
-						request.fetchBodies,
-						module.path,
-						await sourceHash(module.path),
-						module.astNodes,
-						module.constants,
-						listed.has(module.path),
-						server.has(module.path),
-						manifestHash,
-						treeHash,
-					]),
-				),
-			),
-		)
-	}
+	const moduleCacheKeys = (request: CredentialTreeChunkRequest) =>
+		Effect.gen(function* () {
+			const manifest = request.manifest ?? sourceFiles['package.json'] ?? ''
+			const listed = new Set(request.modulePaths)
+			const server = new Set(request.serverPaths)
+			const [manifestHash, treeHash] = yield* Effect.all(
+				[
+					hash(manifest),
+					hash(JSON.stringify([request.modulePaths, request.serverPaths])),
+				],
+				{ concurrency: 'unbounded' },
+			)
+			return yield* Effect.forEach(
+				request.visit,
+				(module) =>
+					Effect.gen(function* () {
+						const contentHash = yield* sourceHash(module.path)
+						return yield* legacy('shared.sha256Hex', () =>
+							sha256Hex(
+								JSON.stringify([
+									request.view,
+									request.fetchBodies,
+									module.path,
+									contentHash,
+									module.astNodes,
+									module.constants,
+									listed.has(module.path),
+									server.has(module.path),
+									manifestHash,
+									treeHash,
+								]),
+							),
+						)
+					}),
+				{ concurrency: 'unbounded' },
+			)
+		})
 
 	return {
 		plan: () => scanner.plan(),
-		async chunks(requests) {
-			requested += 1
-			stored ??= store.read()
-			const entries = await stored
-			const keys = await Promise.all(requests.map(moduleCacheKeys))
-			const missing = requests.map((request, requestIndex) => ({
-				...request,
-				visit: request.visit.filter(
-					(_module, index) => entries[keys[requestIndex]![index]!] == null,
-				),
-			}))
-			const toScan = missing.filter((request) => request.visit.length > 0)
-			asked = true
-			const scanned = await scanner.modules(toScan)
-			answered += 1
-			const scannedByRequest = new Map(
-				toScan.map((request, index) => [request, scanned[index]!]),
-			)
-			const parts: Array<CredentialTreeChunk> = []
-			requests.forEach((request, requestIndex) => {
-				const fresh = [...(scannedByRequest.get(missing[requestIndex]!) ?? [])]
-				request.visit.forEach((_module, index) => {
-					const key = keys[requestIndex]![index]!
-					let part = entries[key]
-					if (part == null) {
-						part = fresh.shift()
-						if (part == null) {
-							throw new Error(
-								'Credential scan did not answer every module asked for.',
-							)
-						}
-					}
-					used[key] = part
-					parts.push(part)
+		chunks: (requests) =>
+			Effect.gen(function* () {
+				requested += 1
+				if (stored === null) {
+					stored = yield* store.read()
+				}
+				const entries = stored
+				const keys = yield* Effect.forEach(requests, moduleCacheKeys, {
+					concurrency: 'unbounded',
 				})
-			})
-			return parts
-		},
-		async save() {
-			if (!asked) return
-			// A check that failed part way never reached every module it holds:
-			// keep what was stored for the retry. A check that finished writes
-			// only what it used, which drops modules that changed or left.
-			// Written even when every module was held, so a package that keeps
-			// publishing keeps its entries past the TTL.
-			const finished = requested === answered
-			await store.write(
-				finished ? used : { ...(await (stored ?? {})), ...used },
-			)
-		},
+				const missing = requests.map((request, requestIndex) => ({
+					...request,
+					visit: request.visit.filter(
+						(_module, index) => entries[keys[requestIndex]![index]!] == null,
+					),
+				}))
+				const toScan = missing.filter((request) => request.visit.length > 0)
+				asked = true
+				const scanned = yield* scanner.modules(toScan)
+				answered += 1
+				const scannedByRequest = new Map(
+					toScan.map((request, index) => [request, scanned[index]!]),
+				)
+				const parts: Array<CredentialTreeChunk> = []
+				for (const [requestIndex, request] of requests.entries()) {
+					const fresh = [
+						...(scannedByRequest.get(missing[requestIndex]!) ?? []),
+					]
+					for (const [index] of request.visit.entries()) {
+						const key = keys[requestIndex]![index]!
+						let part = entries[key]
+						if (part == null) {
+							part = fresh.shift()
+							if (part == null) {
+								return yield* Effect.fail(
+									new Error(
+										'Credential scan did not answer every module asked for.',
+									),
+								)
+							}
+						}
+						used[key] = part
+						parts.push(part)
+					}
+				}
+				return parts
+			}),
+		save: () =>
+			Effect.gen(function* () {
+				if (!asked) return
+				// A check that failed part way never reached every module it holds:
+				// keep what was stored for the retry. A check that finished writes
+				// only what it used, which drops modules that changed or left.
+				// Written even when every module was held, so a package that keeps
+				// publishing keeps its entries past the TTL.
+				const finished = requested === answered
+				yield* store.write(finished ? used : { ...stored, ...used })
+			}),
 	}
 }

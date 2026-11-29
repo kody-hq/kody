@@ -1,11 +1,15 @@
 import { createCacheEntry } from '@epic-web/cachified'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { derivedCacheKeyPrefix } from '#worker/kv-cachified.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
 
 const mocks = vi.hoisted(() => ({
 	resolveArtifactSourceHead:
-		vi.fn<() => Promise<{ branch: string; commit: string | null }>>(),
+		vi.fn<
+			() => Effect.Effect<{ branch: string; commit: string | null }, unknown>
+		>(),
 }))
 
 vi.mock('./artifacts.ts', () => ({
@@ -58,10 +62,12 @@ function storedHead(kv: ReturnType<typeof createKv>, env: Env, repoId: string) {
 }
 
 function setup(withKv = true) {
-	mocks.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-live',
-	})
+	mocks.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-live',
+		}),
+	)
 	const kv = createKv()
 	return { kv, env: createEnv(withKv ? kv : null) }
 }
@@ -69,12 +75,12 @@ function setup(withKv = true) {
 test('first read resolves live and later reads come from KV', async () => {
 	const { kv, env } = setup()
 
-	await expect(resolveCachedArtifactSourceHead(env, 'repo-1')).resolves.toEqual(
-		{ branch: 'main', commit: 'commit-live' },
-	)
-	await expect(resolveCachedArtifactSourceHead(env, 'repo-1')).resolves.toEqual(
-		{ branch: 'main', commit: 'commit-live' },
-	)
+	await expect(
+		runEdge(resolveCachedArtifactSourceHead(env, 'repo-1')),
+	).resolves.toEqual({ branch: 'main', commit: 'commit-live' })
+	await expect(
+		runEdge(resolveCachedArtifactSourceHead(env, 'repo-1')),
+	).resolves.toEqual({ branch: 'main', commit: 'commit-live' })
 	expect(mocks.resolveArtifactSourceHead).toHaveBeenCalledTimes(1)
 	expect(storedHead(kv, env, 'repo-1')).toEqual({
 		branch: 'main',
@@ -88,9 +94,9 @@ test('one request resolves a repo once even when several loaders ask', async () 
 
 	await runWithRequestContext(request, () =>
 		Promise.all([
-			resolveCachedArtifactSourceHead(env, 'repo-1', { request }),
-			resolveCachedArtifactSourceHead(env, 'repo-1', { request }),
-			resolveCachedArtifactSourceHead(env, 'repo-1'),
+			runEdge(resolveCachedArtifactSourceHead(env, 'repo-1', { request })),
+			runEdge(resolveCachedArtifactSourceHead(env, 'repo-1', { request })),
+			runEdge(resolveCachedArtifactSourceHead(env, 'repo-1')),
 		]),
 	)
 	expect(mocks.resolveArtifactSourceHead).toHaveBeenCalledTimes(1)
@@ -98,12 +104,14 @@ test('one request resolves a repo once even when several loaders ask', async () 
 
 test('a missing HEAD is cached only briefly', async () => {
 	const { kv, env } = setup()
-	mocks.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: null,
-	})
+	mocks.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: null,
+		}),
+	)
 
-	await resolveCachedArtifactSourceHead(env, 'repo-1')
+	await runEdge(resolveCachedArtifactSourceHead(env, 'repo-1'))
 	const raw = kv.store.get(
 		derivedCacheKeyPrefix + buildArtifactSourceHeadCacheKey(env, 'repo-1'),
 	)
@@ -112,9 +120,9 @@ test('a missing HEAD is cached only briefly', async () => {
 
 test('falls back to the live lookup without a KV binding', async () => {
 	const { env } = setup(false)
-	await expect(resolveCachedArtifactSourceHead(env, 'repo-1')).resolves.toEqual(
-		{ branch: 'main', commit: 'commit-live' },
-	)
+	await expect(
+		runEdge(resolveCachedArtifactSourceHead(env, 'repo-1')),
+	).resolves.toEqual({ branch: 'main', commit: 'commit-live' })
 	expect(mocks.resolveArtifactSourceHead).toHaveBeenCalledTimes(1)
 })
 
@@ -136,9 +144,9 @@ test('a stale entry is served immediately and refreshed in the background', asyn
 		expirationTtl: undefined,
 	})
 
-	await expect(resolveCachedArtifactSourceHead(env, 'repo-1')).resolves.toEqual(
-		{ branch: 'main', commit: 'commit-stale' },
-	)
+	await expect(
+		runEdge(resolveCachedArtifactSourceHead(env, 'repo-1')),
+	).resolves.toEqual({ branch: 'main', commit: 'commit-stale' })
 	await vi.waitFor(() => {
 		expect(storedHead(kv, env, 'repo-1')).toEqual({
 			branch: 'main',
@@ -150,35 +158,39 @@ test('a stale entry is served immediately and refreshed in the background', asyn
 
 test('a push to the cached default branch rewrites the commit without a lookup', async () => {
 	const { kv, env } = setup()
-	await resolveCachedArtifactSourceHead(env, 'repo-1')
+	await runEdge(resolveCachedArtifactSourceHead(env, 'repo-1'))
 	mocks.resolveArtifactSourceHead.mockClear()
 
-	await applyArtifactSourcePushToHeadCache({
-		env,
-		repoId: 'repo-1',
-		ref: 'refs/heads/main',
-		after: 'commit-pushed',
-	})
+	await runEdge(
+		applyArtifactSourcePushToHeadCache({
+			env,
+			repoId: 'repo-1',
+			ref: 'refs/heads/main',
+			after: 'commit-pushed',
+		}),
+	)
 	expect(storedHead(kv, env, 'repo-1')).toEqual({
 		branch: 'main',
 		commit: 'commit-pushed',
 	})
-	await expect(resolveCachedArtifactSourceHead(env, 'repo-1')).resolves.toEqual(
-		{ branch: 'main', commit: 'commit-pushed' },
-	)
+	await expect(
+		runEdge(resolveCachedArtifactSourceHead(env, 'repo-1')),
+	).resolves.toEqual({ branch: 'main', commit: 'commit-pushed' })
 	expect(mocks.resolveArtifactSourceHead).not.toHaveBeenCalled()
 })
 
 test('a push to another branch leaves the cached HEAD alone', async () => {
 	const { kv, env } = setup()
-	await resolveCachedArtifactSourceHead(env, 'repo-1')
+	await runEdge(resolveCachedArtifactSourceHead(env, 'repo-1'))
 
-	await applyArtifactSourcePushToHeadCache({
-		env,
-		repoId: 'repo-1',
-		ref: 'refs/heads/feature',
-		after: 'commit-feature',
-	})
+	await runEdge(
+		applyArtifactSourcePushToHeadCache({
+			env,
+			repoId: 'repo-1',
+			ref: 'refs/heads/feature',
+			after: 'commit-feature',
+		}),
+	)
 	expect(storedHead(kv, env, 'repo-1')).toEqual({
 		branch: 'main',
 		commit: 'commit-live',
@@ -187,36 +199,44 @@ test('a push to another branch leaves the cached HEAD alone', async () => {
 
 test('a push to a repo nobody has viewed writes nothing', async () => {
 	const { kv, env } = setup()
-	await applyArtifactSourcePushToHeadCache({
-		env,
-		repoId: 'repo-unvisited',
-		ref: 'refs/heads/main',
-		after: 'commit-pushed',
-	})
+	await runEdge(
+		applyArtifactSourcePushToHeadCache({
+			env,
+			repoId: 'repo-unvisited',
+			ref: 'refs/heads/main',
+			after: 'commit-pushed',
+		}),
+	)
 	expect(kv.store.size).toBe(0)
 })
 
 test('deleting the default branch drops the cached HEAD', async () => {
 	const { kv, env } = setup()
-	await resolveCachedArtifactSourceHead(env, 'repo-1')
-	await applyArtifactSourcePushToHeadCache({
-		env,
-		repoId: 'repo-1',
-		ref: 'refs/heads/main',
-		after: '0000000000000000000000000000000000000000',
-	})
+	await runEdge(resolveCachedArtifactSourceHead(env, 'repo-1'))
+	await runEdge(
+		applyArtifactSourcePushToHeadCache({
+			env,
+			repoId: 'repo-1',
+			ref: 'refs/heads/main',
+			after: '0000000000000000000000000000000000000000',
+		}),
+	)
 	expect(storedHead(kv, env, 'repo-1')).toBeUndefined()
 })
 
 test('a fresh read sees an external push the cached entry missed and rewrites it', async () => {
 	const { kv, env } = setup()
-	await resolveCachedArtifactSourceHead(env, 'repo-1')
-	mocks.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-pushed',
-	})
+	await runEdge(resolveCachedArtifactSourceHead(env, 'repo-1'))
+	mocks.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-pushed',
+		}),
+	)
 
-	await expect(resolveFreshArtifactSourceHead(env, 'repo-1')).resolves.toEqual({
+	await expect(
+		runEdge(resolveFreshArtifactSourceHead(env, 'repo-1')),
+	).resolves.toEqual({
 		branch: 'main',
 		commit: 'commit-pushed',
 	})
@@ -224,15 +244,17 @@ test('a fresh read sees an external push the cached entry missed and rewrites it
 		branch: 'main',
 		commit: 'commit-pushed',
 	})
-	await expect(resolveCachedArtifactSourceHead(env, 'repo-1')).resolves.toEqual(
-		{ branch: 'main', commit: 'commit-pushed' },
-	)
+	await expect(
+		runEdge(resolveCachedArtifactSourceHead(env, 'repo-1')),
+	).resolves.toEqual({ branch: 'main', commit: 'commit-pushed' })
 	expect(mocks.resolveArtifactSourceHead).toHaveBeenCalledTimes(2)
 })
 
 test('a fresh read without a KV binding returns the live HEAD', async () => {
 	const { env } = setup(false)
-	await expect(resolveFreshArtifactSourceHead(env, 'repo-1')).resolves.toEqual({
+	await expect(
+		runEdge(resolveFreshArtifactSourceHead(env, 'repo-1')),
+	).resolves.toEqual({
 		branch: 'main',
 		commit: 'commit-live',
 	})
@@ -240,20 +262,22 @@ test('a fresh read without a KV binding returns the live HEAD', async () => {
 
 test('a failed fresh read rejects even when a HEAD is cached', async () => {
 	const { env } = setup()
-	await resolveCachedArtifactSourceHead(env, 'repo-1')
-	mocks.resolveArtifactSourceHead.mockRejectedValue(new Error('artifacts down'))
-
-	await expect(resolveFreshArtifactSourceHead(env, 'repo-1')).rejects.toThrow(
-		'artifacts down',
+	await runEdge(resolveCachedArtifactSourceHead(env, 'repo-1'))
+	mocks.resolveArtifactSourceHead.mockReturnValue(
+		Effect.fail(new Error('artifacts down')),
 	)
+
+	await expect(
+		runEdge(resolveFreshArtifactSourceHead(env, 'repo-1')),
+	).rejects.toThrow('artifacts down')
 })
 
 test('a stalled fresh read rejects at the timeout even when a HEAD is cached', async () => {
 	const { env } = setup()
-	await resolveCachedArtifactSourceHead(env, 'repo-1')
-	mocks.resolveArtifactSourceHead.mockReturnValue(new Promise(() => {}))
+	await runEdge(resolveCachedArtifactSourceHead(env, 'repo-1'))
+	mocks.resolveArtifactSourceHead.mockReturnValue(Effect.never)
 
 	await expect(
-		resolveFreshArtifactSourceHead(env, 'repo-1', { timeoutMs: 10 }),
+		runEdge(resolveFreshArtifactSourceHead(env, 'repo-1', { timeoutMs: 10 })),
 	).rejects.toThrow('timed out')
 })

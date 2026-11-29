@@ -1,3 +1,4 @@
+// effect-edge: isomorphic-git HTTP client callback must return Promise
 /**
  * Git smart HTTP for Artifacts ref discovery.
  *
@@ -7,6 +8,14 @@
  * the request so the retry loop can fail with an explicit error instead.
  */
 
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	OutboundCallError,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
 import {
 	gitRemoteReadOnlyPushRejectedMessage,
 	isGitReceivePackUrl,
@@ -59,6 +68,91 @@ function isFetchDeadline(error: unknown) {
 	)
 }
 
+const executeArtifactsGitHttpRequest = Effect.fn(
+	'repo.artifactsGitHttpRequest',
+)(function* (input: {
+	request: ArtifactsGitHttpRequest
+	body: Uint8Array | undefined
+	timeoutMs: number
+}) {
+	const { request, body, timeoutMs } = input
+	const timeout = Duration.millis(timeoutMs)
+	return yield* Effect.gen(function* () {
+		const response = yield* outbound(
+			'artifacts-git-http.fetch',
+			(signal) =>
+				fetch(request.url, {
+					method: request.method ?? 'GET',
+					headers: request.headers,
+					signal,
+					...(body ? { body: body as BodyInit } : {}),
+				}),
+			{ timeout },
+		)
+		const requestUrl = request.url
+		const responseUrl = response.url || requestUrl
+		const pushAuthFailure = mapGitRemotePushAuthFailure({
+			url: isGitReceivePackUrl(responseUrl) ? responseUrl : requestUrl,
+			statusCode: response.status,
+		})
+		if (pushAuthFailure) return yield* Effect.fail(pushAuthFailure)
+		const headers: Record<string, string> = {}
+		response.headers.forEach((value, key) => {
+			headers[key] = value
+		})
+		const bytes = new Uint8Array(
+			yield* outbound(
+				'artifacts-git-http.arrayBuffer',
+				() => response.arrayBuffer(),
+				{ timeout },
+			),
+		)
+		return {
+			url: responseUrl,
+			method: request.method ?? 'GET',
+			statusCode: response.status,
+			statusMessage: response.statusText,
+			body: singleChunk(bytes),
+			headers,
+		}
+	}).pipe(
+		Effect.catch((error) => {
+			if (error instanceof ArtifactsGitTimeoutError) return Effect.fail(error)
+			if (error instanceof OutboundCallError) {
+				if (error.reason === 'timeout') {
+					return Effect.fail(
+						new ArtifactsGitTimeoutError(timeoutMs, { cause: error }),
+					)
+				}
+				const cause = outboundCause(error)
+				if (cause instanceof ArtifactsGitTimeoutError) return Effect.fail(cause)
+				if (
+					cause instanceof Error &&
+					cause.message === gitRemoteReadOnlyPushRejectedMessage
+				) {
+					return Effect.fail(cause)
+				}
+				if (isFetchDeadline(cause)) {
+					return Effect.fail(new ArtifactsGitTimeoutError(timeoutMs, { cause }))
+				}
+				return Effect.fail(cause)
+			}
+			if (
+				error instanceof Error &&
+				error.message === gitRemoteReadOnlyPushRejectedMessage
+			) {
+				return Effect.fail(error)
+			}
+			if (isFetchDeadline(error)) {
+				return Effect.fail(
+					new ArtifactsGitTimeoutError(timeoutMs, { cause: error }),
+				)
+			}
+			return Effect.fail(error)
+		}),
+	)
+})
+
 export function createArtifactsGitHttp(input?: { timeoutMs?: number }) {
 	const timeoutMs = input?.timeoutMs ?? artifactsGitRequestTimeoutMs
 	return {
@@ -66,46 +160,9 @@ export function createArtifactsGitHttp(input?: { timeoutMs?: number }) {
 			const body = request.body
 				? await collectAsyncBytes(request.body)
 				: undefined
-			try {
-				const response = await fetch(request.url, {
-					method: request.method ?? 'GET',
-					headers: request.headers,
-					signal: AbortSignal.timeout(timeoutMs),
-					...(body ? { body } : {}),
-				})
-				const requestUrl = request.url
-				const responseUrl = response.url || requestUrl
-				const pushAuthFailure = mapGitRemotePushAuthFailure({
-					url: isGitReceivePackUrl(responseUrl) ? responseUrl : requestUrl,
-					statusCode: response.status,
-				})
-				if (pushAuthFailure) throw pushAuthFailure
-				const headers: Record<string, string> = {}
-				response.headers.forEach((value, key) => {
-					headers[key] = value
-				})
-				const bytes = new Uint8Array(await response.arrayBuffer())
-				return {
-					url: responseUrl,
-					method: request.method ?? 'GET',
-					statusCode: response.status,
-					statusMessage: response.statusText,
-					body: singleChunk(bytes),
-					headers,
-				}
-			} catch (error) {
-				if (error instanceof ArtifactsGitTimeoutError) throw error
-				if (
-					error instanceof Error &&
-					error.message === gitRemoteReadOnlyPushRejectedMessage
-				) {
-					throw error
-				}
-				if (isFetchDeadline(error)) {
-					throw new ArtifactsGitTimeoutError(timeoutMs, { cause: error })
-				}
-				throw error
-			}
+			return await runEdge(
+				executeArtifactsGitHttpRequest({ request, body, timeoutMs }),
+			)
 		},
 	}
 }

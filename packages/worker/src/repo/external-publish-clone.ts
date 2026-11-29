@@ -1,4 +1,13 @@
+// effect-edge: RepoPublishWorkspace methods return Promise for the Workspace interface
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import {
@@ -10,12 +19,12 @@ import {
 	wrapArtifactsGitHttpError,
 } from './artifacts-git-retry.ts'
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
+import type { RepoPublishWorkspace } from './external-publish.ts'
+import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
 import {
 	createSourceRootKodyIgnoreMatcher,
 	kodyIgnoreFilePath,
 } from './kodyignore.ts'
-import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
-import type { RepoPublishWorkspace } from './external-publish.ts'
 import type { PublishGitNoteFileSystem } from './publish-git-notes.ts'
 import { unknownRequestedCommitError } from './requested-commit-error.ts'
 
@@ -34,6 +43,9 @@ const maxShallowDeepenDepth = 4096
 /** git's "infinite" depth. */
 const fullHistoryDepth = 2_147_483_647
 
+const externalPublishGitTimeout = Duration.seconds(60)
+const externalPublishFsTimeout = Duration.seconds(30)
+
 /**
  * Published-source snapshot collected from the ephemeral clone. Matches the
  * Artifacts pack ceiling so collectFiles fails closed with an actionable
@@ -47,13 +59,13 @@ export type ExternalPublishCloneResult = {
 	isAncestorCommit: (input: {
 		ancestor: string
 		descendant: string
-	}) => Promise<boolean>
+	}) => Effect.Effect<boolean, unknown>
 	/**
 	 * Drop `.git` objects from the ephemeral FS after ancestry is resolved so
 	 * checks/rebuild staging do not keep the pack + inflated objects beside
 	 * the worktree and snapshot strings.
 	 */
-	releaseGitObjects(): Promise<void>
+	releaseGitObjects(): Effect.Effect<void, unknown>
 	filesystem: PublishGitNoteFileSystem
 	dir: string
 	/**
@@ -61,10 +73,13 @@ export type ExternalPublishCloneResult = {
 	 * `.kodyignore` drops are never read or counted toward the snapshot
 	 * limit; their source-root-relative paths come back in `ignoredPaths`.
 	 */
-	collectFiles(options?: { sourceRoot?: string }): Promise<{
-		files: Record<string, string>
-		ignoredPaths: Array<string>
-	}>
+	collectFiles(options?: { sourceRoot?: string }): Effect.Effect<
+		{
+			files: Record<string, string>
+			ignoredPaths: Array<string>
+		},
+		unknown
+	>
 }
 
 export function buildExternalPublishSnapshotTooLargeMessage(input: {
@@ -89,10 +104,12 @@ function normalizePublishPath(path: string) {
 	return trimmed.startsWith('/') ? trimmed : `/${trimmed}`
 }
 
-async function collectPublishWorkspaceFiles(input: {
+const collectPublishWorkspaceFiles = Effect.fn(
+	'repo.collectPublishWorkspaceFiles',
+)(function* (input: {
 	filesystem: PublishGitNoteFileSystem
 	dir: string
-	listFiles: () => Promise<Array<string>>
+	listFiles: () => Effect.Effect<Array<string>, unknown>
 	sourceRoot?: string
 	maxTotalBytes?: number
 }) {
@@ -105,7 +122,7 @@ async function collectPublishWorkspaceFiles(input: {
 		input.sourceRoot === undefined
 			? null
 			: createSourceRootKodyIgnoreMatcher({
-					ignoreFileContent: await readOptionalText(
+					ignoreFileContent: yield* readOptionalText(
 						input.filesystem,
 						absolutePath(kodyIgnoreFilePath(input.sourceRoot)),
 					),
@@ -114,7 +131,8 @@ async function collectPublishWorkspaceFiles(input: {
 	const files: Record<string, string> = {}
 	const ignoredPaths: Array<string> = []
 	let totalBytes = 0
-	for (const relative of await input.listFiles()) {
+	const relativeFiles = yield* input.listFiles()
+	for (const relative of relativeFiles) {
 		if (relative.split('/').includes('.git')) continue
 		const ignored = ignoredPath?.(relative) ?? null
 		if (ignored !== null) {
@@ -122,264 +140,325 @@ async function collectPublishWorkspaceFiles(input: {
 			continue
 		}
 		const absolute = absolutePath(relative)
-		let bytes: Uint8Array
-		try {
-			// Raw bytes — UTF-8 `readFile` replaces invalid sequences with
-			// U+FFFD (PNG `0x89` → `0xFD`), which then poisons `/_assets`.
-			bytes = await input.filesystem.readFileBytes(absolute)
-		} catch {
-			throw new Error(
-				`Failed to read published clone file "${absolute}" while refreshing the source snapshot.`,
-			)
-		}
+		// Raw bytes — UTF-8 `readFile` replaces invalid sequences with
+		// U+FFFD (PNG `0x89` → `0xFD`), which then poisons `/_assets`.
+		const bytes = yield* outbound(
+			'repo.externalPublishClone.readFileBytes',
+			() => input.filesystem.readFileBytes(absolute),
+			{ timeout: externalPublishFsTimeout },
+		).pipe(
+			Effect.catch(() =>
+				Effect.fail(
+					new Error(
+						`Failed to read published clone file "${absolute}" while refreshing the source snapshot.`,
+					),
+				),
+			),
+		)
 		totalBytes += bytes.byteLength
 		// The owner's package is too big: a caller refusal, not a platform fault.
 		if (totalBytes > maxTotalBytes) {
-			throw new McpCallerError(
-				buildExternalPublishSnapshotTooLargeMessage({
-					totalBytes,
-					limitBytes: maxTotalBytes,
-					fileCount: Object.keys(files).length + 1,
-				}),
+			return yield* Effect.fail(
+				new McpCallerError(
+					buildExternalPublishSnapshotTooLargeMessage({
+						totalBytes,
+						limitBytes: maxTotalBytes,
+						fileCount: Object.keys(files).length + 1,
+					}),
+				),
 			)
 		}
 		files[relative] = bytesToSnapshotString(bytes, relative)
 	}
 	return { files, ignoredPaths }
-}
+})
 
-async function readOptionalText(
-	filesystem: PublishGitNoteFileSystem,
-	path: string,
-) {
-	try {
-		return await filesystem.readFile(path)
-	} catch {
-		return null
-	}
-}
+const readOptionalText = Effect.fn(
+	'repo.externalPublishClone.readOptionalText',
+)(function* (filesystem: PublishGitNoteFileSystem, path: string) {
+	return yield* outbound(
+		'repo.externalPublishClone.readFile',
+		() => filesystem.readFile(path),
+		{ timeout: externalPublishFsTimeout },
+	).pipe(Effect.catch(() => Effect.succeed(null)))
+})
 
 function buildPublishWorkspaceFromCheckout(input: {
 	filesystem: PublishGitNoteFileSystem
-	listFiles: () => Promise<Array<string>>
+	listFiles: () => Effect.Effect<Array<string>, unknown>
 	dir: string
 }): RepoPublishWorkspace {
 	const dirPrefix = input.dir.endsWith('/') ? input.dir.slice(0, -1) : input.dir
 	const dirName = dirPrefix.replace(/^\/+/, '')
 	return {
-		async readFile(path) {
+		readFile(path) {
 			const absolute = normalizePublishPath(path)
-			try {
-				return await input.filesystem.readFile(absolute)
-			} catch {
-				return null
-			}
+			return runEdge(
+				outbound(
+					'repo.externalPublishClone.workspaceReadFile',
+					() => input.filesystem.readFile(absolute),
+					{ timeout: externalPublishFsTimeout },
+				).pipe(Effect.catch(() => Effect.succeed(null))),
+			)
 		},
 		// readFile UTF-8-decodes binaries lossily; size limits need real bytes.
-		async stat(path) {
-			try {
-				const stats = await input.filesystem.stat(normalizePublishPath(path))
-				return { size: stats.size }
-			} catch {
-				return null
-			}
+		stat(path) {
+			return runEdge(
+				outbound(
+					'repo.externalPublishClone.workspaceStat',
+					() => input.filesystem.stat(normalizePublishPath(path)),
+					{ timeout: externalPublishFsTimeout },
+				).pipe(
+					Effect.map((stats) => ({ size: stats.size })),
+					Effect.catch(() => Effect.succeed(null)),
+				),
+			)
 		},
-		async glob(pattern) {
-			const files = await input.listFiles()
-			// runRepoChecks builds patterns from normalizeRepoWorkspacePath(sourceRoot),
-			// so `/repo` (or `/repo/subdir`) becomes `repo/**/*` / `repo/subdir/**/*`.
-			// git.listFiles paths are relative to the worktree root — strip the
-			// workspace dir segment before filtering or every file is dropped.
-			const normalizedPattern = pattern.replace(/^\.\//, '')
-			let relativeRoot = ''
-			if (
-				normalizedPattern === '**/*' ||
-				normalizedPattern === '*' ||
-				normalizedPattern === ''
-			) {
-				relativeRoot = ''
-			} else if (normalizedPattern.endsWith('/**/*')) {
-				relativeRoot = normalizedPattern
-					.slice(0, -'/**/*'.length)
-					.replace(/^\/+/, '')
-			} else {
-				relativeRoot = normalizedPattern.replace(/^\/+/, '').replace(/\/+$/, '')
-			}
-			if (relativeRoot === dirName) {
-				relativeRoot = ''
-			} else if (relativeRoot.startsWith(`${dirName}/`)) {
-				relativeRoot = relativeRoot.slice(dirName.length + 1)
-			}
-			const entries: Array<{ path: string; type: string }> = []
-			for (const relative of files) {
-				if (relative.split('/').includes('.git')) continue
-				if (
-					relativeRoot !== '' &&
-					relative !== relativeRoot &&
-					!relative.startsWith(`${relativeRoot}/`)
-				) {
-					continue
-				}
-				entries.push({
-					path: `${dirPrefix}/${relative}`.replace(/\/+/g, '/'),
-					type: 'file',
-				})
-			}
-			return entries
+		glob(pattern) {
+			return runEdge(
+				Effect.gen(function* () {
+					const files = yield* input.listFiles()
+					// runRepoChecks builds patterns from normalizeRepoWorkspacePath(sourceRoot),
+					// so `/repo` (or `/repo/subdir`) becomes `repo/**/*` / `repo/subdir/**/*`.
+					// git.listFiles paths are relative to the worktree root — strip the
+					// workspace dir segment before filtering or every file is dropped.
+					const normalizedPattern = pattern.replace(/^\.\//, '')
+					let relativeRoot = ''
+					if (
+						normalizedPattern === '**/*' ||
+						normalizedPattern === '*' ||
+						normalizedPattern === ''
+					) {
+						relativeRoot = ''
+					} else if (normalizedPattern.endsWith('/**/*')) {
+						relativeRoot = normalizedPattern
+							.slice(0, -'/**/*'.length)
+							.replace(/^\/+/, '')
+					} else {
+						relativeRoot = normalizedPattern
+							.replace(/^\/+/, '')
+							.replace(/\/+$/, '')
+					}
+					if (relativeRoot === dirName) {
+						relativeRoot = ''
+					} else if (relativeRoot.startsWith(`${dirName}/`)) {
+						relativeRoot = relativeRoot.slice(dirName.length + 1)
+					}
+					const entries: Array<{ path: string; type: string }> = []
+					for (const relative of files) {
+						if (relative.split('/').includes('.git')) continue
+						if (
+							relativeRoot !== '' &&
+							relative !== relativeRoot &&
+							!relative.startsWith(`${relativeRoot}/`)
+						) {
+							continue
+						}
+						entries.push({
+							path: `${dirPrefix}/${relative}`.replace(/\/+/g, '/'),
+							type: 'file',
+						})
+					}
+					return entries
+				}),
+			)
 		},
 	}
 }
 
-export async function cloneExternalPublishWorkspace(input: {
+export const cloneExternalPublishWorkspace = Effect.fn(
+	'repo.cloneExternalPublishWorkspace',
+)(function* (input: {
 	remote: string
 	token: string
 	branch: string
 	checkoutCommit: string
-}): Promise<ExternalPublishCloneResult> {
+}): Effect.fn.Return<ExternalPublishCloneResult, unknown> {
 	const auth = buildArtifactsGitAuth({ token: input.token })
 	const authenticatedRemote = buildAuthenticatedArtifactsRemote({
 		remote: input.remote,
 		token: input.token,
 	})
 	const dir = externalPublishWorkspaceDir
-	const { git, http } = await loadIsomorphicGit()
+	const { git, http } = yield* legacy('repo.loadIsomorphicGit', () =>
+		loadIsomorphicGit(),
+	)
 
-	let workspace: ReturnType<typeof createEphemeralGitWorkspace>
-	try {
-		workspace = await runArtifactsGitWithRetry(async () => {
+	const workspace = yield* runArtifactsGitWithRetry(() =>
+		Effect.gen(function* () {
 			const next = createEphemeralGitWorkspace()
-			await git.clone({
-				fs: next.fs,
-				http,
-				dir,
-				url: authenticatedRemote,
-				ref: input.branch,
-				singleBranch: true,
-				// Only the tip's tree is published. History is fetched on demand
-				// (see `deepen`) so memory does not grow with the repo's age.
-				depth: 1,
-				onAuth() {
-					return auth
-				},
-			})
-			return next
-		})
-	} catch (error) {
-		throw wrapArtifactsGitHttpError({
-			operation: 'git clone',
-			remote: input.remote,
-			error,
-		})
-	}
-
-	const shallowFile = `${dir}/.git/shallow`
-	const isShallow = async () => {
-		try {
-			return (await workspace.filesystem.readFile(shallowFile)).trim() !== ''
-		} catch {
-			return false
-		}
-	}
-	let fetchedDepth = 1
-	/** Fetch more history; false once the clone already has all of it. */
-	const deepen = async () => {
-		// A full-history fetch is the last round. A shallow source repo keeps
-		// advertising its own boundary, so `.git/shallow` may never empty.
-		if (fetchedDepth === fullHistoryDepth) return false
-		if (!(await isShallow())) return false
-		fetchedDepth =
-			fetchedDepth >= maxShallowDeepenDepth
-				? fullHistoryDepth
-				: Math.min(fetchedDepth * 16, maxShallowDeepenDepth)
-		try {
-			await runArtifactsGitWithRetry(
-				async () =>
-					await git.fetch({
-						fs: workspace.fs,
+			yield* outbound(
+				'repo.externalPublishClone.clone',
+				() =>
+					git.clone({
+						fs: next.fs,
 						http,
 						dir,
 						url: authenticatedRemote,
 						ref: input.branch,
 						singleBranch: true,
-						depth: fetchedDepth,
+						// Only the tip's tree is published. History is fetched on demand
+						// (see `deepen`) so memory does not grow with the repo's age.
+						depth: 1,
 						onAuth() {
 							return auth
 						},
 					}),
-			)
-		} catch (error) {
-			throw wrapArtifactsGitHttpError({
-				operation: 'git fetch',
-				remote: input.remote,
-				error,
-			})
-		}
-		return true
-	}
-	const hasCommit = async (oid: string) => {
-		try {
-			await git.readCommit({ fs: workspace.fs, dir, oid })
-			return true
-		} catch {
-			return false
-		}
-	}
+				{ timeout: externalPublishGitTimeout },
+			).pipe(Effect.mapError(outboundCause))
+			return next
+		}),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.fail(
+				wrapArtifactsGitHttpError({
+					operation: 'git clone',
+					remote: input.remote,
+					error,
+				}),
+			),
+		),
+	)
 
-	let headCommit: string | null = null
-	try {
-		const log = await git.log({
-			fs: workspace.fs,
-			dir,
-			depth: 1,
-		})
-		headCommit = log[0]?.oid ?? null
-	} catch (error) {
-		throw new Error(
-			`Failed to resolve cloned HEAD after Artifacts clone: ${getErrorMessage(error)}`,
-			{ cause: error },
+	const shallowFile = `${dir}/.git/shallow`
+	const isShallow = () =>
+		outbound(
+			'repo.externalPublishClone.readShallow',
+			() => workspace.filesystem.readFile(shallowFile),
+			{ timeout: externalPublishFsTimeout },
+		).pipe(
+			Effect.map((content) => content.trim() !== ''),
+			Effect.catch(() => Effect.succeed(false)),
 		)
-	}
+	let fetchedDepth = 1
+	/** Fetch more history; false once the clone already has all of it. */
+	const deepen = (): Effect.Effect<boolean, unknown> =>
+		Effect.gen(function* () {
+			// A full-history fetch is the last round. A shallow source repo keeps
+			// advertising its own boundary, so `.git/shallow` may never empty.
+			if (fetchedDepth === fullHistoryDepth) return false
+			if (!(yield* isShallow())) return false
+			fetchedDepth =
+				fetchedDepth >= maxShallowDeepenDepth
+					? fullHistoryDepth
+					: Math.min(fetchedDepth * 16, maxShallowDeepenDepth)
+			yield* runArtifactsGitWithRetry(() =>
+				outbound(
+					'repo.externalPublishClone.fetch',
+					() =>
+						git.fetch({
+							fs: workspace.fs,
+							http,
+							dir,
+							url: authenticatedRemote,
+							ref: input.branch,
+							singleBranch: true,
+							depth: fetchedDepth,
+							onAuth() {
+								return auth
+							},
+						}),
+					{ timeout: externalPublishGitTimeout },
+				).pipe(Effect.mapError(outboundCause)),
+			).pipe(
+				Effect.catch((error) =>
+					Effect.fail(
+						wrapArtifactsGitHttpError({
+							operation: 'git fetch',
+							remote: input.remote,
+							error,
+						}),
+					),
+				),
+			)
+			return true
+		})
+	const hasCommit = (oid: string) =>
+		outbound(
+			'repo.externalPublishClone.readCommit',
+			() => git.readCommit({ fs: workspace.fs, dir, oid }),
+			{ timeout: externalPublishFsTimeout },
+		).pipe(
+			Effect.as(true),
+			Effect.catch(() => Effect.succeed(false)),
+		)
+
+	const log = yield* outbound(
+		'repo.externalPublishClone.log',
+		() =>
+			git.log({
+				fs: workspace.fs,
+				dir,
+				depth: 1,
+			}),
+		{ timeout: externalPublishFsTimeout },
+	).pipe(
+		Effect.mapError(outboundCause),
+		Effect.catch((error) =>
+			Effect.fail(
+				new Error(
+					`Failed to resolve cloned HEAD after Artifacts clone: ${getErrorMessage(error)}`,
+					{ cause: error },
+				),
+			),
+		),
+	)
+	const headCommit = log[0]?.oid ?? null
 
 	if (input.checkoutCommit !== headCommit) {
-		while (!(await hasCommit(input.checkoutCommit)) && (await deepen())) {
+		while (!(yield* hasCommit(input.checkoutCommit)) && (yield* deepen())) {
 			// Deepen until the requested commit arrives or history runs out.
 		}
 	}
 
-	try {
-		await git.checkout({
-			fs: workspace.fs,
-			dir,
-			ref: input.checkoutCommit,
-			force: true,
-		})
-	} catch (error) {
-		// Storage failures stay storage failures. A missing requested commit
-		// is not a clone failure and must not be labeled as one.
-		if (isWorkspaceSqliteTooBigMessage(getErrorMessage(error))) {
-			throw error
-		}
-		const unknownCommit = unknownRequestedCommitError(
-			error,
-			input.checkoutCommit,
-		)
-		if (unknownCommit) throw unknownCommit
-		throw new Error(`commit checkout failed: ${getErrorMessage(error)}`, {
-			cause: error,
-		})
-	}
+	yield* outbound(
+		'repo.externalPublishClone.checkout',
+		() =>
+			git.checkout({
+				fs: workspace.fs,
+				dir,
+				ref: input.checkoutCommit,
+				force: true,
+			}),
+		{ timeout: externalPublishGitTimeout },
+	).pipe(
+		Effect.mapError(outboundCause),
+		Effect.catch((error) => {
+			// Storage failures stay storage failures. A missing requested commit
+			// is not a clone failure and must not be labeled as one.
+			if (isWorkspaceSqliteTooBigMessage(getErrorMessage(error))) {
+				return Effect.fail(error)
+			}
+			const unknownCommit = unknownRequestedCommitError(
+				error,
+				input.checkoutCommit,
+			)
+			if (unknownCommit) return Effect.fail(unknownCommit)
+			return Effect.fail(
+				new Error(`commit checkout failed: ${getErrorMessage(error)}`, {
+					cause: error,
+				}),
+			)
+		}),
+	)
 
 	// Cache the worktree paths while `.git` still exists. `releaseGitObjects`
 	// drops the index/pack, but checks still glob via this list + worktree reads.
 	let cachedRelativeFiles: Array<string> | null = null
-	const listFiles = async () => {
-		if (cachedRelativeFiles !== null) return cachedRelativeFiles
-		cachedRelativeFiles = await git.listFiles({
-			fs: workspace.fs,
-			dir,
+	const listFiles = (): Effect.Effect<Array<string>, unknown> =>
+		Effect.gen(function* () {
+			if (cachedRelativeFiles !== null) return cachedRelativeFiles
+			cachedRelativeFiles = yield* outbound(
+				'repo.externalPublishClone.listFiles',
+				() =>
+					git.listFiles({
+						fs: workspace.fs,
+						dir,
+					}),
+				{ timeout: externalPublishFsTimeout },
+			).pipe(Effect.mapError(outboundCause))
+			return cachedRelativeFiles
 		})
-		return cachedRelativeFiles
-	}
 	const publishWorkspace = buildPublishWorkspaceFromCheckout({
 		dir,
 		filesystem: workspace.filesystem,
@@ -391,8 +470,8 @@ export async function cloneExternalPublishWorkspace(input: {
 		headCommit,
 		dir,
 		filesystem: workspace.filesystem,
-		collectFiles: async (options) =>
-			await collectPublishWorkspaceFiles({
+		collectFiles: (options) =>
+			collectPublishWorkspaceFiles({
 				filesystem: workspace.filesystem,
 				dir,
 				listFiles,
@@ -400,33 +479,46 @@ export async function cloneExternalPublishWorkspace(input: {
 					? { sourceRoot: options.sourceRoot }
 					: {}),
 			}),
-		releaseGitObjects: async () => {
-			// Warm the path cache before deleting the index so glob/collectFiles
-			// keep working for publish checks after pack memory is freed.
-			await listFiles()
-			try {
-				await workspace.filesystem.rm(`${dir}/.git`, { recursive: true })
-			} catch {
-				// Best effort: missing `.git` after a prior release is fine.
-			}
-		},
-		isAncestorCommit: async ({ ancestor, descendant }) => {
-			if (ancestor === descendant) return true
-			// Walk parents via isDescendent instead of materializing the full
-			// `git.log` array for long histories (peak memory during publish).
-			// A shallow walk stops at the boundary, so deepen and walk again.
-			for (;;) {
-				const found = await git.isDescendent({
-					fs: workspace.fs,
-					dir,
-					oid: descendant,
-					ancestor,
-				})
-				if (found || !(await deepen())) return found
-			}
-		},
+		releaseGitObjects: () =>
+			Effect.gen(function* () {
+				// Warm the path cache before deleting the index so glob/collectFiles
+				// keep working for publish checks after pack memory is freed.
+				yield* listFiles()
+				yield* outbound(
+					'repo.externalPublishClone.rmGit',
+					() => workspace.filesystem.rm(`${dir}/.git`, { recursive: true }),
+					{ timeout: externalPublishFsTimeout },
+				).pipe(
+					Effect.catch(
+						() =>
+							// Best effort: missing `.git` after a prior release is fine.
+							Effect.void,
+					),
+				)
+			}),
+		isAncestorCommit: ({ ancestor, descendant }) =>
+			Effect.gen(function* () {
+				if (ancestor === descendant) return true
+				// Walk parents via isDescendent instead of materializing the full
+				// `git.log` array for long histories (peak memory during publish).
+				// A shallow walk stops at the boundary, so deepen and walk again.
+				for (;;) {
+					const found = yield* outbound(
+						'repo.externalPublishClone.isDescendent',
+						() =>
+							git.isDescendent({
+								fs: workspace.fs,
+								dir,
+								oid: descendant,
+								ancestor,
+							}),
+						{ timeout: externalPublishFsTimeout },
+					).pipe(Effect.mapError(outboundCause))
+					if (found || !(yield* deepen())) return found
+				}
+			}),
 	}
-}
+})
 
 /**
  * Stable phrase for DO SQL Workspace writes that exceed Cloudflare's 2 MiB

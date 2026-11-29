@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import { credentialStampMaxModuleScanBytes } from '#worker/credentials/credential-stamp.ts'
 import {
@@ -25,27 +27,26 @@ function chunkedScanner(
 ) {
 	const requests: Array<CredentialTreeChunkRequest> = []
 	const scanner: CredentialTreeScanner = {
-		plan: async () =>
-			overTheWire(
-				await planCredentialTreeScan(overTheWire(files), maxChunkAstNodes),
+		plan: () =>
+			Effect.map(
+				planCredentialTreeScan(overTheWire(files), maxChunkAstNodes),
+				overTheWire,
 			),
-		async chunks(chunkRequests) {
-			requests.push(...chunkRequests)
-			// Answer out of order: results must not depend on finish order.
-			const answers = await Promise.all(
-				[...chunkRequests]
-					.reverse()
-					.map(async (request) =>
-						overTheWire(
-							await scanCredentialTreeChunk(
-								overTheWire(files),
-								overTheWire(request),
-							),
+		chunks: (chunkRequests) =>
+			Effect.gen(function* () {
+				requests.push(...chunkRequests)
+				// Answer out of order: results must not depend on finish order.
+				const answers = yield* Effect.forEach(
+					[...chunkRequests].reverse(),
+					(request) =>
+						Effect.map(
+							scanCredentialTreeChunk(overTheWire(files), overTheWire(request)),
+							overTheWire,
 						),
-					),
-			)
-			return answers.reverse()
-		},
+					{ concurrency: 'unbounded' },
+				)
+				return answers.reverse()
+			}),
 	}
 	return { scanner, requests }
 }
@@ -121,9 +122,9 @@ const describedCredentials = {
 }
 
 async function expectChunkedMatchesInProcess(files: Record<string, string>) {
-	const inProcess = await buildCredentialPatternCheck(files)
+	const inProcess = await runEdge(buildCredentialPatternCheck(files))
 	const { scanner, requests } = chunkedScanner(files, 60)
-	const chunked = await buildCredentialPatternCheck(files, { scanner })
+	const chunked = await runEdge(buildCredentialPatternCheck(files, { scanner }))
 	expect(chunked).toEqual(inProcess)
 	return { result: chunked, requests }
 }
@@ -220,25 +221,29 @@ test('an oversized module outside client and build output paths is walked for th
 
 test('scanning a chunk one module at a time merges into the same check', async () => {
 	const files = tree(describedCredentials)
-	const inProcess = await buildCredentialPatternCheck(files)
+	const inProcess = await runEdge(buildCredentialPatternCheck(files))
 	const scanner: CredentialTreeScanner = {
 		plan: () => planCredentialTreeScan(files, 60),
-		async chunks(requests) {
-			const parts = []
-			for (const request of requests) {
-				parts.push(
-					...overTheWire(
-						await scanCredentialTreeChunkModules(overTheWire(files), request),
-					),
-				)
-			}
-			return parts
-		},
+		chunks: (requests) =>
+			Effect.gen(function* () {
+				const parts = []
+				for (const request of requests) {
+					parts.push(
+						...overTheWire(
+							yield* scanCredentialTreeChunkModules(
+								overTheWire(files),
+								request,
+							),
+						),
+					)
+				}
+				return parts
+			}),
 	}
 
-	expect(await buildCredentialPatternCheck(files, { scanner })).toEqual(
-		inProcess,
-	)
+	expect(
+		await runEdge(buildCredentialPatternCheck(files, { scanner })),
+	).toEqual(inProcess)
 })
 
 test('a chunked scan walks an oversized server module in the stamp view', async () => {

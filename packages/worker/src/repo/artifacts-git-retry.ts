@@ -2,6 +2,10 @@ import {
 	getErrorCauseChain,
 	getErrorMessage,
 } from '@kody-internal/shared/error-message.ts'
+import * as Cause from 'effect/Cause'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 
 /**
  * Cloudflare Artifacts git protocol (`info/refs`, upload-pack) occasionally
@@ -358,16 +362,13 @@ export function isArtifactsGitTransientRemapError(error: unknown) {
 }
 
 function describeArtifactRemote(remote: string) {
-	try {
-		const url = new URL(remote)
-		url.username = ''
-		url.password = ''
-		url.search = ''
-		url.hash = ''
-		return url.toString()
-	} catch {
-		return 'unparseable-remote'
-	}
+	const url = URL.parse(remote)
+	if (!url) return 'unparseable-remote'
+	url.username = ''
+	url.password = ''
+	url.search = ''
+	url.hash = ''
+	return url.toString()
 }
 
 export function wrapArtifactsGitHttpError(input: {
@@ -381,29 +382,29 @@ export function wrapArtifactsGitHttpError(input: {
 	)
 }
 
-function waitForArtifactsGitRetry(delayMs: number) {
-	return new Promise<void>((resolve) => setTimeout(resolve, delayMs))
-}
-
-export async function runArtifactsGitWithRetry<T>(
-	operation: () => Promise<T>,
+export function runArtifactsGitWithRetry<A, E, R>(
+	operation: () => Effect.Effect<A, E, R>,
 	delaysMs: ReadonlyArray<number> = artifactsGitHttpRetryDelaysMs,
-): Promise<T> {
-	let lastError: unknown
-	const maxAttempts = delaysMs.length + 1
-	for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-		try {
-			return await operation()
-		} catch (error) {
-			lastError = error
+): Effect.Effect<A, E, R> {
+	return Effect.gen(function* () {
+		const maxAttempts = delaysMs.length + 1
+		let lastFailureCause: Cause.Cause<E> | null = null
+		for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+			const exit = yield* Effect.exit(operation())
+			if (Exit.isSuccess(exit)) return exit.value
+			lastFailureCause = exit.cause
+			const error = Cause.squash(exit.cause)
 			const canRetry =
 				isTransientArtifactsGitError(error) && attempt < maxAttempts - 1
-			if (!canRetry) throw error
+			if (!canRetry) return yield* Effect.failCause(exit.cause)
 			const delayMs = delaysMs[attempt]
 			if (delayMs !== undefined && delayMs > 0) {
-				await waitForArtifactsGitRetry(delayMs)
+				yield* Effect.sleep(Duration.millis(delayMs))
 			}
 		}
-	}
-	throw lastError ?? new Error('Artifacts git operation failed after retries')
+		if (lastFailureCause) return yield* Effect.failCause(lastFailureCause)
+		return yield* Effect.die(
+			new Error('Artifacts git operation failed after retries'),
+		)
+	})
 }

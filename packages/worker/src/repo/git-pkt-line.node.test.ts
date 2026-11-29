@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import {
 	buildUploadPackAdvertisement,
@@ -319,5 +320,8 @@ test('observeReceivePackPushedOids passes the body through unchanged across spli
 		await new Response(observed.body).arrayBuffer(),
 	)
 	expect(forwarded).toEqual(bytes)
-	expect(await observed.pushedOids).toEqual([receiveNewOid, receiveOtherOid])
+	expect(await Effect.runPromise(observed.pushedOids)).toEqual([
+		receiveNewOid,
+		receiveOtherOid,
+	])
 })

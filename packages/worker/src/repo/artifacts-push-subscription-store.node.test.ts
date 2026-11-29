@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -27,43 +28,49 @@ function createDb() {
 
 test('artifacts push subscription store upserts, reads, and deletes by source', async () => {
 	const db = createDb()
-	await upsertArtifactsPushSubscription(db, {
-		source_id: 'source-1',
-		user_id: ownerIdFromStored('user-1'),
-		repo_id: 'repo-1',
-		subscription_id: 'sub-1',
-		created_at: '2026-05-01T00:00:00.000Z',
-		updated_at: '2026-05-01T00:00:00.000Z',
-	})
-	await expect(
-		getArtifactsPushSubscriptionBySourceId(db, 'source-1'),
-	).resolves.toMatchObject({
-		subscription_id: 'sub-1',
-		repo_id: 'repo-1',
-	})
-
-	await upsertArtifactsPushSubscription(db, {
-		source_id: 'source-1',
-		user_id: ownerIdFromStored('user-1'),
-		repo_id: 'repo-1',
-		subscription_id: 'sub-2',
-		created_at: '2026-05-01T00:00:00.000Z',
-		updated_at: '2026-05-02T00:00:00.000Z',
-	})
-	await expect(
-		getArtifactsPushSubscriptionBySourceId(db, 'source-1'),
-	).resolves.toMatchObject({
-		subscription_id: 'sub-2',
-	})
-
-	await expect(
-		deleteArtifactsPushSubscriptionBySourceId(db, {
-			sourceId: 'source-1',
-			userId: ownerIdFromStored('user-1'),
+	await runEdge(
+		upsertArtifactsPushSubscription(db, {
+			source_id: 'source-1',
+			user_id: ownerIdFromStored('user-1'),
+			repo_id: 'repo-1',
+			subscription_id: 'sub-1',
+			created_at: '2026-05-01T00:00:00.000Z',
+			updated_at: '2026-05-01T00:00:00.000Z',
 		}),
+	)
+	await expect(
+		runEdge(getArtifactsPushSubscriptionBySourceId(db, 'source-1')),
+	).resolves.toMatchObject({
+		subscription_id: 'sub-1',
+		repo_id: 'repo-1',
+	})
+
+	await runEdge(
+		upsertArtifactsPushSubscription(db, {
+			source_id: 'source-1',
+			user_id: ownerIdFromStored('user-1'),
+			repo_id: 'repo-1',
+			subscription_id: 'sub-2',
+			created_at: '2026-05-01T00:00:00.000Z',
+			updated_at: '2026-05-02T00:00:00.000Z',
+		}),
+	)
+	await expect(
+		runEdge(getArtifactsPushSubscriptionBySourceId(db, 'source-1')),
+	).resolves.toMatchObject({
+		subscription_id: 'sub-2',
+	})
+
+	await expect(
+		runEdge(
+			deleteArtifactsPushSubscriptionBySourceId(db, {
+				sourceId: 'source-1',
+				userId: ownerIdFromStored('user-1'),
+			}),
+		),
 	).resolves.toBe(true)
 	await expect(
-		getArtifactsPushSubscriptionBySourceId(db, 'source-1'),
+		runEdge(getArtifactsPushSubscriptionBySourceId(db, 'source-1')),
 	).resolves.toBeNull()
 })
 
@@ -71,12 +78,14 @@ test('artifacts push subscription store returns null when the side table is abse
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
 	await expect(
-		getArtifactsPushSubscriptionBySourceId(db, 'source-1'),
+		runEdge(getArtifactsPushSubscriptionBySourceId(db, 'source-1')),
 	).resolves.toBeNull()
 	await expect(
-		deleteArtifactsPushSubscriptionBySourceId(db, {
-			sourceId: 'source-1',
-			userId: ownerIdFromStored('user-1'),
-		}),
+		runEdge(
+			deleteArtifactsPushSubscriptionBySourceId(db, {
+				sourceId: 'source-1',
+				userId: ownerIdFromStored('user-1'),
+			}),
+		),
 	).resolves.toBe(false)
 })

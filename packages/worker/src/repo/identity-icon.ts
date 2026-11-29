@@ -1,14 +1,21 @@
-import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+// effect-edge: cachified and withAccountWriteLease callbacks require Promise
 import { cachified } from '@epic-web/cachified'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	kv as kvOutbound,
+	outbound,
+	outboundCause,
+	r2,
+} from '@kody-internal/shared/effect/outbound.ts'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { identityIconLeafName } from '#universal/identity-icon-leaf.ts'
 import {
 	assertAccountWritableDb,
 	withAccountWriteLease,
 } from '#worker/account/deletion-state.ts'
-import {
-	createKvCachifiedCache,
-	derivedCacheKeyPrefix,
-} from '#worker/kv-cachified.ts'
-import { deleteKvKeys } from '#worker/kv-delete.ts'
 import {
 	processCommunityIcon,
 	renderCommunityIconFallbackPng,
@@ -18,19 +25,24 @@ import {
 	iconFitCustomMetadata,
 	publicFittedIconCacheControl,
 } from '#worker/community/icon-fit.ts'
-import { identityIconLeafName } from '#universal/identity-icon-leaf.ts'
+import {
+	createKvCachifiedCache,
+	derivedCacheKeyPrefix,
+} from '#worker/kv-cachified.ts'
+import { deleteKvKeys } from '#worker/kv-delete.ts'
 import { readFirstArtifactFileAtCommit } from './artifact-file.ts'
+import { updateEntitySource } from './entity-sources.ts'
 import {
 	identityIconAliasPaths,
 	identityIconSourcePaths,
 	isIdentityIconSourcePath,
 	type IdentityIconSourcePath,
 } from './identity-icon-paths.ts'
-import { updateEntitySource } from './entity-sources.ts'
 import type { EntityKind, EntitySourceRow } from './types.ts'
 
 export const identityIconVersion = 1 as const
 const identityIconDescriptorTtlMs = 30 * 24 * 60 * 60 * 1000
+const identityIconCachifiedTimeout = Duration.seconds(30)
 export const identityIconCacheControl = publicFittedIconCacheControl
 
 type IdentityIconContentType = 'image/png' | 'image/webp' | 'image/jpeg'
@@ -88,75 +100,100 @@ export function identityIconCommitForSource(source: EntitySourceRow) {
 	})
 }
 
-export async function getIdentityIconObject(input: {
-	env: Env
-	repoId: string
-	iconCommit: string
-	ownerUserId: OwnerId
-	leafName: string
-	includePackageAppIcon?: boolean
-	isServableCommit: () => Promise<boolean>
-}): Promise<{
-	descriptor: IdentityIconDescriptor
-	object: R2ObjectBody
-}> {
-	const baseCache = createKvCachifiedCache(input.env.BUNDLE_ARTIFACTS_KV)
-	const cache = {
-		...baseCache,
-		async set(key: string, entry: Parameters<typeof baseCache.set>[1]) {
-			if (await input.isServableCommit()) {
-				const write = async () => await baseCache.set(key, entry)
-				if (typeof input.env.APP_DB.prepare === 'function') {
-					await withAccountWriteLease({
-						db: input.env.APP_DB,
-						stableUserId: input.ownerUserId,
-						env: input.env,
-						write,
-					})
-				} else {
-					await write()
-				}
-			}
-		},
-	}
-	const key = buildIdentityIconCacheKey({
-		repoId: input.repoId,
-		commit: input.iconCommit,
-	})
-	const expectedR2Key = buildIdentityIconR2Key({
-		repoId: input.repoId,
-		commit: input.iconCommit,
-	})
-	const loadDescriptor = (forceFresh = false) =>
-		cachified({
-			key,
-			cache,
-			ttl: identityIconDescriptorTtlMs,
-			forceFresh,
-			checkValue: (value) =>
-				isIdentityIconDescriptor(value) &&
-				value.repoId === input.repoId &&
-				value.iconCommit === input.iconCommit &&
-				value.r2Key === expectedR2Key,
-			getFreshValue: () => createIdentityIconDescriptor(input),
+export const getIdentityIconObject = Effect.fn('repo.getIdentityIconObject')(
+	function* (input: {
+		env: Env
+		repoId: string
+		iconCommit: string
+		ownerUserId: OwnerId
+		leafName: string
+		includePackageAppIcon?: boolean
+		isServableCommit: () => Promise<boolean>
+	}) {
+		const baseCache = createKvCachifiedCache(input.env.BUNDLE_ARTIFACTS_KV)
+		const cache = {
+			...baseCache,
+			set(key: string, entry: Parameters<typeof baseCache.set>[1]) {
+				return runEdge(
+					Effect.gen(function* () {
+						const servable = yield* legacy(
+							'repo.identityIcon.isServableCommit',
+							() => input.isServableCommit(),
+						)
+						if (!servable) return
+						const write = () => Promise.resolve(baseCache.set(key, entry))
+						if (typeof input.env.APP_DB.prepare === 'function') {
+							yield* legacy('account.withAccountWriteLease', () =>
+								withAccountWriteLease({
+									db: input.env.APP_DB,
+									stableUserId: input.ownerUserId,
+									env: input.env,
+									write,
+								}),
+							)
+						} else {
+							yield* kvOutbound('repo.identityIcon.cacheSet', write).pipe(
+								Effect.mapError(outboundCause),
+							)
+						}
+					}),
+				)
+			},
+		}
+		const key = buildIdentityIconCacheKey({
+			repoId: input.repoId,
+			commit: input.iconCommit,
 		})
+		const expectedR2Key = buildIdentityIconR2Key({
+			repoId: input.repoId,
+			commit: input.iconCommit,
+		})
+		const loadDescriptor = (forceFresh = false) =>
+			outbound(
+				'repo.identityIcon.cachified',
+				() =>
+					cachified({
+						key,
+						cache,
+						ttl: identityIconDescriptorTtlMs,
+						forceFresh,
+						checkValue: (value) =>
+							isIdentityIconDescriptor(value) &&
+							value.repoId === input.repoId &&
+							value.iconCommit === input.iconCommit &&
+							value.r2Key === expectedR2Key,
+						getFreshValue: () => runEdge(createIdentityIconDescriptor(input)),
+					}),
+				{ timeout: identityIconCachifiedTimeout },
+			).pipe(Effect.mapError(outboundCause))
 
-	let descriptor = await loadDescriptor()
-	let object = await input.env.COMMUNITY_ASSETS.get(descriptor.r2Key)
-	if (!object) {
-		await cache.delete(key)
-		descriptor = await loadDescriptor(true)
-		object = await input.env.COMMUNITY_ASSETS.get(descriptor.r2Key)
-	}
-	if (!object) {
-		throw new Error(
-			`Identity icon object "${descriptor.r2Key}" was not available after regeneration.`,
-		)
-	}
-	return { descriptor, object }
-}
+		let descriptor = yield* loadDescriptor()
+		let object = yield* r2('repo.identityIcon.getObject', () =>
+			input.env.COMMUNITY_ASSETS.get(descriptor.r2Key),
+		).pipe(Effect.mapError(outboundCause))
+		if (!object) {
+			yield* kvOutbound('repo.identityIcon.cacheDelete', () =>
+				cache.delete(key),
+			).pipe(Effect.mapError(outboundCause))
+			descriptor = yield* loadDescriptor(true)
+			object = yield* r2('repo.identityIcon.getObjectRetry', () =>
+				input.env.COMMUNITY_ASSETS.get(descriptor.r2Key),
+			).pipe(Effect.mapError(outboundCause))
+		}
+		if (!object) {
+			return yield* Effect.fail(
+				new Error(
+					`Identity icon object "${descriptor.r2Key}" was not available after regeneration.`,
+				),
+			)
+		}
+		return { descriptor, object }
+	},
+)
 
-export async function deleteIdentityIconAssets(input: {
+export const deleteIdentityIconAssets = Effect.fn(
+	'repo.deleteIdentityIconAssets',
+)(function* (input: {
 	env: Pick<Env, 'BUNDLE_ARTIFACTS_KV' | 'COMMUNITY_ASSETS'>
 	repoId: string
 	keepCommits?: ReadonlyArray<string>
@@ -182,15 +219,20 @@ export async function deleteIdentityIconAssets(input: {
 	for (const prefix of identityIconKvRepoPrefixes(input.repoId)) {
 		let kvCursor: string | undefined
 		do {
-			const page = await input.env.BUNDLE_ARTIFACTS_KV.list({
-				prefix,
-				cursor: kvCursor,
-			})
-			await deleteKvKeys(
-				input.env.BUNDLE_ARTIFACTS_KV,
-				page.keys
-					.map((key) => key.name)
-					.filter((name) => !keptKvKeys.has(name)),
+			const cursor = kvCursor
+			const page = yield* kvOutbound('repo.identityIcon.kvList', () =>
+				input.env.BUNDLE_ARTIFACTS_KV.list({
+					prefix,
+					cursor,
+				}),
+			).pipe(Effect.mapError(outboundCause))
+			yield* legacy('kv.deleteKvKeys', () =>
+				deleteKvKeys(
+					input.env.BUNDLE_ARTIFACTS_KV,
+					page.keys
+						.map((key) => key.name)
+						.filter((name) => !keptKvKeys.has(name)),
+				),
 			)
 			kvCursor = page.list_complete ? undefined : page.cursor
 		} while (kvCursor)
@@ -198,47 +240,59 @@ export async function deleteIdentityIconAssets(input: {
 	for (const prefix of identityIconR2RepoPrefixes(input.repoId)) {
 		let r2Cursor: string | undefined
 		do {
-			const page = await input.env.COMMUNITY_ASSETS.list({
-				prefix,
-				cursor: r2Cursor,
-			})
-			await Promise.all(
-				page.objects
-					.map((object) => object.key)
-					.filter((objectKey) => !keptR2Keys.has(objectKey))
-					.map((objectKey) => input.env.COMMUNITY_ASSETS.delete(objectKey)),
+			const cursor = r2Cursor
+			const page = yield* r2('repo.identityIcon.r2List', () =>
+				input.env.COMMUNITY_ASSETS.list({
+					prefix,
+					cursor,
+				}),
+			).pipe(Effect.mapError(outboundCause))
+			const objectKeysToDelete = page.objects
+				.map((object) => object.key)
+				.filter((objectKey) => !keptR2Keys.has(objectKey))
+			yield* Effect.forEach(
+				objectKeysToDelete,
+				(objectKey) =>
+					r2('repo.identityIcon.r2Delete', () =>
+						input.env.COMMUNITY_ASSETS.delete(objectKey),
+					).pipe(Effect.mapError(outboundCause)),
+				{ concurrency: 'unbounded' },
 			)
 			r2Cursor = page.truncated ? page.cursor : undefined
 		} while (r2Cursor)
 	}
-}
+})
 
 /**
  * Push/publish hook: stamp the indexed commit for live-at-HEAD repos and drop
  * superseded derived marks so the next list request regenerates from the new
  * commit. Failures must not unwind publish.
  */
-export async function refreshIdentityIconForSource(input: {
+export const refreshIdentityIconForSource = Effect.fn(
+	'repo.refreshIdentityIconForSource',
+)(function* (input: {
 	env: Env
 	source: EntitySourceRow
 	iconCommit: string
 	indexLiveHead?: boolean
 }) {
 	if (input.indexLiveHead && input.source.entity_kind === 'repo') {
-		await updateEntitySource(input.env.APP_DB, {
+		yield* updateEntitySource(input.env.APP_DB, {
 			id: input.source.id,
 			userId: input.source.user_id,
 			indexedCommit: input.iconCommit,
 		})
 	}
-	await deleteIdentityIconAssets({
+	yield* deleteIdentityIconAssets({
 		env: input.env,
 		repoId: input.source.repo_id,
 		keepCommits: [input.iconCommit],
 	})
-}
+})
 
-async function createIdentityIconDescriptor(input: {
+const createIdentityIconDescriptor = Effect.fn(
+	'repo.createIdentityIconDescriptor',
+)(function* (input: {
 	env: Env
 	repoId: string
 	iconCommit: string
@@ -246,43 +300,66 @@ async function createIdentityIconDescriptor(input: {
 	leafName: string
 	includePackageAppIcon?: boolean
 	isServableCommit: () => Promise<boolean>
-}): Promise<IdentityIconDescriptor> {
-	const write = async () => {
+}): Effect.fn.Return<IdentityIconDescriptor, unknown> {
+	const writeEffect = Effect.gen(function* () {
 		if (typeof input.env.APP_DB.prepare === 'function') {
-			await assertAccountWritableDb(input.env.APP_DB, input.ownerUserId)
+			yield* legacy('account.assertAccountWritableDb', () =>
+				assertAccountWritableDb(input.env.APP_DB, input.ownerUserId),
+			)
 		}
-		const iconSource = await loadIdentityIconSource(input)
+		const iconSource = yield* loadIdentityIconSource(input)
 		const processed = iconSource
-			? await processCommunityIcon({
-					path: iconSource.path,
-					sourceBytes: iconSource.bytes,
-					images: input.env.IMAGES,
-				})
-			: await fitIconRaster({
-					images: input.env.IMAGES,
-					bytes: await renderCommunityIconFallbackPng(
-						identityIconLeafName(input.leafName),
-					),
+			? yield* legacy('community.processCommunityIcon', () =>
+					processCommunityIcon({
+						path: iconSource.path,
+						sourceBytes: iconSource.bytes,
+						images: input.env.IMAGES,
+					}),
+				)
+			: yield* Effect.gen(function* () {
+					const fallbackBytes = yield* legacy(
+						'community.renderCommunityIconFallbackPng',
+						() =>
+							renderCommunityIconFallbackPng(
+								identityIconLeafName(input.leafName),
+							),
+					)
+					return yield* legacy('community.fitIconRaster', () =>
+						fitIconRaster({
+							images: input.env.IMAGES,
+							bytes: fallbackBytes,
+						}),
+					)
 				})
 		const r2Key = buildIdentityIconR2Key({
 			repoId: input.repoId,
 			commit: input.iconCommit,
 		})
-		await input.env.COMMUNITY_ASSETS.put(r2Key, processed.bytes, {
-			httpMetadata: {
-				contentType: processed.contentType,
-				cacheControl: identityIconCacheControl,
-			},
-			customMetadata: iconFitCustomMetadata({
-				repoId: input.repoId,
-				iconCommit: input.iconCommit,
-				sourcePath: iconSource?.path ?? '',
+		yield* r2('repo.identityIcon.r2Put', () =>
+			input.env.COMMUNITY_ASSETS.put(r2Key, processed.bytes, {
+				httpMetadata: {
+					contentType: processed.contentType,
+					cacheControl: identityIconCacheControl,
+				},
+				customMetadata: iconFitCustomMetadata({
+					repoId: input.repoId,
+					iconCommit: input.iconCommit,
+					sourcePath: iconSource?.path ?? '',
+				}),
 			}),
-		})
-		if (!(await input.isServableCommit())) {
-			await input.env.COMMUNITY_ASSETS.delete(r2Key)
-			throw new Error(
-				`Identity icon for repo "${input.repoId}" was removed while it was generated.`,
+		).pipe(Effect.mapError(outboundCause))
+		const stillServable = yield* legacy(
+			'repo.identityIcon.isServableCommit',
+			() => input.isServableCommit(),
+		)
+		if (!stillServable) {
+			yield* r2('repo.identityIcon.r2DeleteStale', () =>
+				input.env.COMMUNITY_ASSETS.delete(r2Key),
+			).pipe(Effect.mapError(outboundCause))
+			return yield* Effect.fail(
+				new Error(
+					`Identity icon for repo "${input.repoId}" was removed while it was generated.`,
+				),
 			)
 		}
 		return {
@@ -293,35 +370,45 @@ async function createIdentityIconDescriptor(input: {
 			contentType: processed.contentType,
 			sourcePath: iconSource?.path ?? null,
 			byteLength: processed.bytes.byteLength,
-		}
-	}
-	return typeof input.env.APP_DB.prepare === 'function'
-		? await withAccountWriteLease({
-				db: input.env.APP_DB,
-				stableUserId: input.ownerUserId,
-				env: input.env,
-				write,
-			})
-		: await write()
-}
-
-async function loadIdentityIconSource(input: {
-	env: Env
-	repoId: string
-	iconCommit: string
-	includePackageAppIcon?: boolean
-}): Promise<{ path: IdentityIconSourcePath; bytes: Uint8Array } | null> {
-	const found = await readFirstArtifactFileAtCommit({
-		env: input.env,
-		repoId: input.repoId,
-		commit: input.iconCommit,
-		filePaths: input.includePackageAppIcon
-			? identityIconSourcePaths
-			: identityIconAliasPaths,
+		} satisfies IdentityIconDescriptor
 	})
-	if (!found || !isIdentityIconSourcePath(found.path)) return null
-	return { path: found.path, bytes: found.bytes }
-}
+	return typeof input.env.APP_DB.prepare === 'function'
+		? yield* legacy('account.withAccountWriteLease', () =>
+				withAccountWriteLease({
+					db: input.env.APP_DB,
+					stableUserId: input.ownerUserId,
+					env: input.env,
+					write: () => runEdge(writeEffect),
+				}),
+			)
+		: yield* writeEffect
+})
+
+const loadIdentityIconSource = Effect.fn('repo.loadIdentityIconSource')(
+	function* (input: {
+		env: Env
+		repoId: string
+		iconCommit: string
+		includePackageAppIcon?: boolean
+	}): Effect.fn.Return<
+		{
+			path: IdentityIconSourcePath
+			bytes: Uint8Array
+		} | null,
+		unknown
+	> {
+		const found = yield* readFirstArtifactFileAtCommit({
+			env: input.env,
+			repoId: input.repoId,
+			commit: input.iconCommit,
+			filePaths: input.includePackageAppIcon
+				? identityIconSourcePaths
+				: identityIconAliasPaths,
+		})
+		if (!found || !isIdentityIconSourcePath(found.path)) return null
+		return { path: found.path, bytes: found.bytes }
+	},
+)
 
 function isIdentityIconDescriptor(
 	value: unknown,

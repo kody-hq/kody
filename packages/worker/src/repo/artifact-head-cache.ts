@@ -1,4 +1,14 @@
+// effect-edge: @epic-web/cachified getFreshValue and deferWork callbacks must return Promises
 import { cachified, createCacheEntry } from '@epic-web/cachified'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	kv as kvOutbound,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
 import { deferWork } from '#worker/deferred-work.ts'
 import { createKvCachifiedCache } from '#worker/kv-cachified.ts'
 import {
@@ -59,31 +69,37 @@ function readHeadCacheKv(env: Env): KVNamespace | null {
 	)
 }
 
-async function loadArtifactSourceHead(input: {
-	env: Env
-	repoId: string
-}): Promise<ArtifactSourceHead> {
-	const kv = readHeadCacheKv(input.env)
-	if (!kv) return resolveArtifactSourceHead(input.env, input.repoId)
-	return cachified({
-		key: buildArtifactSourceHeadCacheKey(input.env, input.repoId),
-		cache: createKvCachifiedCache(kv),
-		ttl: headTtlMs,
-		staleWhileRevalidate: headStaleWhileRevalidateMs,
-		checkValue: isArtifactSourceHead,
-		async getFreshValue(context) {
-			const head = await resolveArtifactSourceHead(input.env, input.repoId)
-			if (!head.commit) {
-				context.metadata.ttl = missingHeadTtlMs
-				context.metadata.swr = 0
-			}
-			return head
-		},
-		waitUntil(promise) {
-			void deferWork('artifact-head-cache-refresh', () => promise)
-		},
-	})
-}
+const loadArtifactSourceHead = Effect.fn('repo.loadArtifactSourceHead')(
+	function* (input: { env: Env; repoId: string }) {
+		const kv = readHeadCacheKv(input.env)
+		if (!kv) return yield* resolveArtifactSourceHead(input.env, input.repoId)
+		return yield* outbound(
+			'artifact-head-cache.cachified',
+			() =>
+				cachified({
+					key: buildArtifactSourceHeadCacheKey(input.env, input.repoId),
+					cache: createKvCachifiedCache(kv),
+					ttl: headTtlMs,
+					staleWhileRevalidate: headStaleWhileRevalidateMs,
+					checkValue: isArtifactSourceHead,
+					async getFreshValue(context) {
+						const head = await runEdge(
+							resolveArtifactSourceHead(input.env, input.repoId),
+						)
+						if (!head.commit) {
+							context.metadata.ttl = missingHeadTtlMs
+							context.metadata.swr = 0
+						}
+						return head
+					},
+					waitUntil(promise) {
+						void deferWork('artifact-head-cache-refresh', () => promise)
+					},
+				}),
+			{ timeout: Duration.seconds(30) },
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
 /**
  * Cached HEAD for `repoId`, resolved at most once per request. Falls back to
@@ -92,42 +108,42 @@ async function loadArtifactSourceHead(input: {
  * directly rather than a bypass flag here: the request memo would otherwise
  * hand a "fresh" caller the cached promise from an earlier lookup.
  */
-export function resolveCachedArtifactSourceHead(
-	env: Env,
-	repoId: string,
-	options?: { request?: Request },
-): Promise<ArtifactSourceHead> {
-	return memoizePerRequest({
-		request: options?.request,
-		key: `artifact-head:${repoId}`,
-		load: () =>
-			recordServerTiming(
-				'artifacts-head',
-				() => loadArtifactSourceHead({ env, repoId }),
-				options?.request,
-			),
-	})
-}
+export const resolveCachedArtifactSourceHead = Effect.fn(
+	'repo.resolveCachedArtifactSourceHead',
+)(function* (env: Env, repoId: string, options?: { request?: Request }) {
+	return yield* legacy('worker.memoizePerRequest', () =>
+		memoizePerRequest({
+			request: options?.request,
+			key: `artifact-head:${repoId}`,
+			load: () =>
+				recordServerTiming(
+					'artifacts-head',
+					() => runEdge(loadArtifactSourceHead({ env, repoId })),
+					options?.request,
+				),
+		}),
+	)
+})
 
 const freshHeadTimeoutMs = 3_000
 
-function writeArtifactSourceHead(
-	env: Env,
-	repoId: string,
-	head: ArtifactSourceHead,
-) {
-	const kv = readHeadCacheKv(env)
-	if (!kv) return Promise.resolve()
-	return createKvCachifiedCache(kv).set(
-		buildArtifactSourceHeadCacheKey(env, repoId),
-		createCacheEntry(
-			head,
-			head.commit
-				? { ttl: headTtlMs, swr: headStaleWhileRevalidateMs }
-				: { ttl: missingHeadTtlMs, swr: 0 },
-		),
-	)
-}
+const writeArtifactSourceHead = Effect.fn('repo.writeArtifactSourceHead')(
+	function* (env: Env, repoId: string, head: ArtifactSourceHead) {
+		const kv = readHeadCacheKv(env)
+		if (!kv) return
+		yield* kvOutbound('artifact-head-cache.write', () =>
+			createKvCachifiedCache(kv).set(
+				buildArtifactSourceHeadCacheKey(env, repoId),
+				createCacheEntry(
+					head,
+					head.commit
+						? { ttl: headTtlMs, swr: headStaleWhileRevalidateMs }
+						: { ttl: missingHeadTtlMs, swr: 0 },
+				),
+			),
+		)
+	},
+)
 
 /**
  * Live HEAD for `repoId`, written back to the cache. Owner Settings must see a
@@ -138,42 +154,28 @@ function writeArtifactSourceHead(
  * than trusting a possibly stale cached commit; the cache write runs in the
  * background.
  */
-export async function resolveFreshArtifactSourceHead(
-	env: Env,
-	repoId: string,
-	options?: { timeoutMs?: number },
-): Promise<ArtifactSourceHead> {
-	const live = resolveArtifactSourceHead(env, repoId)
+export const resolveFreshArtifactSourceHead = Effect.fn(
+	'repo.resolveFreshArtifactSourceHead',
+)(function* (env: Env, repoId: string, options?: { timeoutMs?: number }) {
+	const live = runEdge(resolveArtifactSourceHead(env, repoId))
 	void deferWork('artifact-head-fresh-write', () =>
 		live.then(
-			(head) => writeArtifactSourceHead(env, repoId, head),
+			(head) => runEdge(writeArtifactSourceHead(env, repoId, head)),
 			() => undefined,
 		),
 	)
-	let timer: ReturnType<typeof setTimeout> | undefined
-	const timedOut = new Promise<'timeout'>((resolve) => {
-		timer = setTimeout(
-			() => resolve('timeout'),
-			options?.timeoutMs ?? freshHeadTimeoutMs,
-		)
-	})
-	try {
-		const result = await Promise.race([live, timedOut])
-		if (result === 'timeout') {
-			throw new Error('Artifacts HEAD lookup timed out')
-		}
-		return result
-	} finally {
-		clearTimeout(timer)
-	}
-}
+	return yield* outbound('artifact-head-cache.fresh', () => live, {
+		timeout: Duration.millis(options?.timeoutMs ?? freshHeadTimeoutMs),
+	}).pipe(
+		Effect.catch((error) => {
+			if (error.reason === 'timeout') {
+				return Effect.fail(new Error('Artifacts HEAD lookup timed out'))
+			}
+			return Effect.fail(outboundCause(error))
+		}),
+	)
+})
 
-/**
- * Apply a push to the cached HEAD. A push to the cached default branch
- * rewrites the commit in place from the event payload — no Artifacts call —
- * a push to another branch leaves HEAD alone, and a repo nobody has viewed
- * has no entry to maintain.
- */
 /**
  * Last known default-branch name from the KV head cache. Live
  * `resolveArtifactSourceHead` is the source of truth; this is only a
@@ -181,30 +183,36 @@ export async function resolveFreshArtifactSourceHead(
  * push under test (`applyArtifactSourcePushToHeadCache` writes it), so
  * callers must not treat this as proof of the live tip.
  */
-export async function readCachedArtifactSourceBranch(
-	env: Env,
-	repoId: string,
-): Promise<string | null> {
+export const readCachedArtifactSourceBranch = Effect.fn(
+	'repo.readCachedArtifactSourceBranch',
+)(function* (env: Env, repoId: string) {
 	const kv = readHeadCacheKv(env)
 	if (!kv) return null
 	const cache = createKvCachifiedCache(kv)
-	const entry = await cache.get(buildArtifactSourceHeadCacheKey(env, repoId))
+	const entry = yield* kvOutbound('artifact-head-cache.get', () =>
+		cache.get(buildArtifactSourceHeadCacheKey(env, repoId)),
+	)
 	if (!entry || !isArtifactSourceHead(entry.value)) return null
 	const branch = entry.value.branch.trim()
 	return branch.length > 0 ? branch : null
-}
+})
 
-export async function applyArtifactSourcePushToHeadCache(input: {
-	env: Env
-	repoId: string
-	ref: string
-	after: string
-}) {
+/**
+ * Apply a push to the cached HEAD. A push to the cached default branch
+ * rewrites the commit in place from the event payload — no Artifacts call —
+ * a push to another branch leaves HEAD alone, and a repo nobody has viewed
+ * has no entry to maintain.
+ */
+export const applyArtifactSourcePushToHeadCache = Effect.fn(
+	'repo.applyArtifactSourcePushToHeadCache',
+)(function* (input: { env: Env; repoId: string; ref: string; after: string }) {
 	const kv = readHeadCacheKv(input.env)
 	if (!kv) return
 	const cache = createKvCachifiedCache(kv)
 	const key = buildArtifactSourceHeadCacheKey(input.env, input.repoId)
-	const entry = await cache.get(key)
+	const entry = yield* kvOutbound('artifact-head-cache.get', () =>
+		cache.get(key),
+	)
 	if (!entry) return
 	const branchRef = isArtifactSourceHead(entry.value)
 		? `refs/heads/${entry.value.branch}`
@@ -215,14 +223,16 @@ export async function applyArtifactSourcePushToHeadCache(input: {
 		isArtifactSourceHead(entry.value) &&
 		!isDeletedArtifactRefCommit(input.after)
 	) {
-		await cache.set(
-			key,
-			createCacheEntry(
-				{ branch: entry.value.branch, commit: input.after },
-				{ ttl: headTtlMs, swr: headStaleWhileRevalidateMs },
+		yield* kvOutbound('artifact-head-cache.set', () =>
+			cache.set(
+				key,
+				createCacheEntry(
+					{ branch: entry.value.branch, commit: input.after },
+					{ ttl: headTtlMs, swr: headStaleWhileRevalidateMs },
+				),
 			),
 		)
 		return
 	}
-	await cache.delete(key)
-}
+	yield* kvOutbound('artifact-head-cache.delete', () => cache.delete(key))
+})

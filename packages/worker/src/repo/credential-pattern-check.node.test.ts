@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { buildCredentialPatternCheck } from './credential-pattern-check.ts'
 
@@ -18,10 +19,12 @@ function manifest(kody: Record<string, unknown> = {}) {
 }
 
 async function check(source: string, kody: Record<string, unknown> = {}) {
-	return await buildCredentialPatternCheck({
-		'package.json': manifest(kody),
-		'src/index.ts': source,
-	})
+	return await runEdge(
+		buildCredentialPatternCheck({
+			'package.json': manifest(kody),
+			'src/index.ts': source,
+		}),
+	)
 }
 
 function hintLines(text: string) {
@@ -178,30 +181,32 @@ test('large kody.app.assets client bundle does not fail the publish gate', async
 		Math.ceil((1.7 * 1024 * 1024) / (chunk.length + 1)),
 	)
 	const started = performance.now()
-	const result = await buildCredentialPatternCheck({
-		'package.json': JSON.stringify({
-			name: '@kody/world-like',
-			exports: { '.': './src/server.ts' },
-			kody: {
-				id: 'world-like',
-				description: 'Large asset regression.',
-				app: { entry: './src/server.ts', assets: './public' },
-				credentials: {
-					API_KEY: { kind: 'secret', description: 'API key.' },
+	const result = await runEdge(
+		buildCredentialPatternCheck({
+			'package.json': JSON.stringify({
+				name: '@kody/world-like',
+				exports: { '.': './src/server.ts' },
+				kody: {
+					id: 'world-like',
+					description: 'Large asset regression.',
+					app: { entry: './src/server.ts', assets: './public' },
+					credentials: {
+						API_KEY: { kind: 'secret', description: 'API key.' },
+					},
 				},
-			},
+			}),
+			'src/server.ts': [
+				"import { credential } from 'kody:runtime'",
+				'export default {',
+				'  async fetch() {',
+				'    await credential("API_KEY")',
+				'    return new Response("ok")',
+				'  },',
+				'}',
+			].join('\n'),
+			'public/client/main.js': largeClient,
 		}),
-		'src/server.ts': [
-			"import { credential } from 'kody:runtime'",
-			'export default {',
-			'  async fetch() {',
-			'    await credential("API_KEY")',
-			'    return new Response("ok")',
-			'  },',
-			'}',
-		].join('\n'),
-		'public/client/main.js': largeClient,
-	})
+	)
 	const elapsedMs = performance.now() - started
 	expect(result.ok).toBe(true)
 	expect(result.stampKeys).toEqual(['API_KEY'])

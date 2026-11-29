@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	consoleError,
@@ -82,22 +83,24 @@ test('artifacts repo events queue acks terminal outcomes and retries unmatched c
 		},
 	)
 
-	await handleArtifactsRepoEventsQueue(
-		{
-			queue: 'kody-artifacts-repo-events',
-			messages: [
-				dispatched,
-				ignored,
-				invalid,
-				unmatchedPush,
-				unmatchedDeleted,
-				failed,
-			],
-			ackAll: vi.fn(),
-			retryAll: vi.fn(),
-		} as unknown as MessageBatch<unknown>,
-		{} as Env,
-		{ waitUntil: vi.fn() } as unknown as ExecutionContext,
+	await runEdge(
+		handleArtifactsRepoEventsQueue(
+			{
+				queue: 'kody-artifacts-repo-events',
+				messages: [
+					dispatched,
+					ignored,
+					invalid,
+					unmatchedPush,
+					unmatchedDeleted,
+					failed,
+				],
+				ackAll: vi.fn(),
+				retryAll: vi.fn(),
+			} as unknown as MessageBatch<unknown>,
+			{} as Env,
+			{ waitUntil: vi.fn() } as unknown as ExecutionContext,
+		),
 	)
 
 	expect(dispatched.ack).toHaveBeenCalledTimes(1)

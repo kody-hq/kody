@@ -1,4 +1,6 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
@@ -79,19 +81,23 @@ const janeManifest = '{"name":"@jane/demo"}'
 const tabbedJson = (value: unknown) => `${JSON.stringify(value, null, '\t')}\n`
 
 function mockDestRemote(remote: string, headCommit?: string | null) {
-	mockModule.resolveExistingArtifactSourceRepo.mockResolvedValue({
-		info: async () => ({ remote }),
-	})
+	mockModule.resolveExistingArtifactSourceRepo.mockReturnValue(
+		Effect.succeed({
+			info: () => Effect.succeed({ remote }),
+		}),
+	)
 	mockModule.isSnapshotOnlyArtifactsRemote.mockReturnValue(
 		remote.startsWith('http://127.0.0.1'),
 	)
 	if (headCommit !== undefined) {
-		mockModule.resolveArtifactSourceHead.mockResolvedValue({
-			branch: 'main',
-			commit: headCommit,
-		})
+		mockModule.resolveArtifactSourceHead.mockReturnValue(
+			Effect.succeed({
+				branch: 'main',
+				commit: headCommit,
+			}),
+		)
 	}
-	mockModule.updateEntitySource.mockResolvedValue(true)
+	mockModule.updateEntitySource.mockReturnValue(Effect.succeed(true))
 }
 
 const productionRemote =
@@ -100,38 +106,44 @@ const productionRemote =
 function persist(
 	overrides: Partial<Parameters<typeof persistForkedArtifactRepoContents>[0]>,
 ) {
-	return persistForkedArtifactRepoContents({
-		env,
-		baseUrl: 'https://kody.test',
-		userId: ownerIdFromStored('user-1'),
-		source,
-		originCommit: 'commit-origin',
-		expectedPackageScope: 'jane',
-		targetKodyId: 'demo',
-		changedFiles: { 'package.json': janeManifest },
-		files: { 'package.json': janeManifest, 'poster.png': 'huge-binary' },
-		...overrides,
-	})
+	return runEdge(
+		persistForkedArtifactRepoContents({
+			env,
+			baseUrl: 'https://kody.test',
+			userId: ownerIdFromStored('user-1'),
+			source,
+			originCommit: 'commit-origin',
+			expectedPackageScope: 'jane',
+			targetKodyId: 'demo',
+			changedFiles: { 'package.json': janeManifest },
+			files: { 'package.json': janeManifest, 'poster.png': 'huge-binary' },
+			...overrides,
+		}),
+	)
 }
 
 test('forkArtifactRepo delegates to the Artifacts binding fork', async () => {
-	const fork = vi.fn(async () => ({
-		id: 'repo_dest',
-		name: 'package-dest',
-		description: null,
-		defaultBranch: 'main',
-		remote: 'https://example.test/git/package-dest.git',
-		token: 'tok',
-		expiresAt: '2026-09-08T01:00:00.000Z',
-	}))
+	const fork = vi.fn(() =>
+		Effect.succeed({
+			id: 'repo_dest',
+			name: 'package-dest',
+			description: null,
+			defaultBranch: 'main',
+			remote: 'https://example.test/git/package-dest.git',
+			token: 'tok',
+			expiresAt: '2026-09-08T01:00:00.000Z',
+		}),
+	)
 	mockModule.getArtifactsBinding.mockReturnValue({ fork })
 
 	await expect(
-		forkArtifactRepo({
-			env,
-			sourceRepoId: 'package-origin',
-			targetRepoId: 'package-dest',
-		}),
+		runEdge(
+			forkArtifactRepo({
+				env,
+				sourceRepoId: 'package-origin',
+				targetRepoId: 'package-dest',
+			}),
+		),
 	).resolves.toMatchObject({ name: 'package-dest' })
 	expect(fork).toHaveBeenCalledWith('package-origin', 'package-dest', {
 		readOnly: false,
@@ -141,10 +153,12 @@ test('forkArtifactRepo delegates to the Artifacts binding fork', async () => {
 
 test('persistForkedArtifactRepoContents writes the full rewritten tree on loopback remotes', async () => {
 	mockDestRemote('http://127.0.0.1:1/git/default/package-dest.git')
-	mockModule.writeArtifactSourceSnapshot.mockResolvedValue({
-		published_commit: 'commit-loopback',
-		files: {},
-	})
+	mockModule.writeArtifactSourceSnapshot.mockReturnValue(
+		Effect.succeed({
+			published_commit: 'commit-loopback',
+			files: {},
+		}),
+	)
 
 	await expect(persist({})).resolves.toEqual({
 		copiedOriginCommit: 'commit-origin',
@@ -178,17 +192,19 @@ test('persistForkedArtifactRepoContents syncs only changed files on production r
 
 test('persistForkedArtifactRepoContents stamps dest HEAD and rewrites only dest package.json when dest HEAD is ahead of the pin and its tree is unreadable', async () => {
 	mockDestRemote(productionRemote, 'commit-head')
-	mockModule.readArtifactFileAtCommit.mockResolvedValue(
-		new TextEncoder().encode(
-			tabbedJson({
-				name: '@kody/doom',
-				version: '2.0.0',
-				kody: { id: 'doom', extra: true },
-			}),
+	mockModule.readArtifactFileAtCommit.mockReturnValue(
+		Effect.succeed(
+			new TextEncoder().encode(
+				tabbedJson({
+					name: '@kody/doom',
+					version: '2.0.0',
+					kody: { id: 'doom', extra: true },
+				}),
+			),
 		),
 	)
-	mockModule.readArtifactTreeAtCommit.mockRejectedValue(
-		new Error('tree unavailable'),
+	mockModule.readArtifactTreeAtCommit.mockReturnValue(
+		Effect.fail(new Error('tree unavailable')),
 	)
 	vi.spyOn(console, 'warn').mockImplementation(() => {})
 	mockModule.syncArtifactSourceSnapshot.mockResolvedValue('commit-rewritten')
@@ -239,14 +255,16 @@ test('persistForkedArtifactRepoContents renames emits topics across dest HEAD fi
 		name: '@kody/github',
 		kody: { emits: { '@kody/github.pr.merged': { description: 'Merged' } } },
 	})
-	mockModule.readArtifactFileAtCommit.mockResolvedValue(
-		new TextEncoder().encode(headManifest),
+	mockModule.readArtifactFileAtCommit.mockReturnValue(
+		Effect.succeed(new TextEncoder().encode(headManifest)),
 	)
-	mockModule.readArtifactTreeAtCommit.mockResolvedValue({
-		'package.json': headManifest,
-		'src/topics.ts': "export const merged = '@kody/github.pr.merged'\n",
-		'README.md': '# untouched',
-	})
+	mockModule.readArtifactTreeAtCommit.mockReturnValue(
+		Effect.succeed({
+			'package.json': headManifest,
+			'src/topics.ts': "export const merged = '@kody/github.pr.merged'\n",
+			'README.md': '# untouched',
+		}),
+	)
 	mockModule.syncArtifactSourceSnapshot.mockResolvedValue('commit-rewritten')
 
 	await persist({ originCommit: 'commit-pin', targetKodyId: 'github' })
@@ -276,14 +294,16 @@ test('persistForkedArtifactRepoContents renames emits topics across dest HEAD fi
 test('persistForkedArtifactRepoContents rewrites and scans dest HEAD files for the fork name when dest is ahead of the pin', async () => {
 	mockDestRemote(productionRemote, 'commit-head')
 	const headManifest = tabbedJson({ name: '@kody/github' })
-	mockModule.readArtifactFileAtCommit.mockResolvedValue(
-		new TextEncoder().encode(headManifest),
+	mockModule.readArtifactFileAtCommit.mockReturnValue(
+		Effect.succeed(new TextEncoder().encode(headManifest)),
 	)
-	mockModule.readArtifactTreeAtCommit.mockResolvedValue({
-		'package.json': headManifest,
-		'src/key.ts': 'const leaf = topic.replace(/^@kody\\/github\\./, "")\n',
-		'src/odd.ts': 'const name = "\\u0040kody/github"\n',
-	})
+	mockModule.readArtifactTreeAtCommit.mockReturnValue(
+		Effect.succeed({
+			'package.json': headManifest,
+			'src/key.ts': 'const leaf = topic.replace(/^@kody\\/github\\./, "")\n',
+			'src/odd.ts': 'const name = "\\u0040kody/github"\n',
+		}),
+	)
 	mockModule.syncArtifactSourceSnapshot.mockResolvedValue('commit-rewritten')
 
 	await expect(
@@ -337,6 +357,7 @@ test('persistForkedArtifactRepoContents stamps dest HEAD only when the rewrite i
 		files: { 'package.json': janeManifest },
 	}
 	mockDestRemote(productionRemote, 'commit-head')
+	mockModule.readArtifactTreeAtCommit.mockReturnValue(Effect.succeed(null))
 
 	await expect(persist(noOpRewrite)).resolves.toEqual({
 		copiedOriginCommit: 'commit-head',
@@ -347,7 +368,7 @@ test('persistForkedArtifactRepoContents stamps dest HEAD only when the rewrite i
 		expect.objectContaining({ publishedCommit: 'commit-head' }),
 	)
 
-	mockModule.updateEntitySource.mockResolvedValue(false)
+	mockModule.updateEntitySource.mockReturnValue(Effect.succeed(false))
 	await expect(persist(noOpRewrite)).rejects.toThrow(
 		/could not be marked at dest HEAD commit-head/,
 	)
@@ -404,21 +425,25 @@ test('resolveCommunityForkArtifactsGitFallbackTree keeps prepared files when des
 		files: { 'package.json': janeManifest },
 	}
 
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-pin',
-	})
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-pin',
+		}),
+	)
 	await expect(
-		resolveCommunityForkArtifactsGitFallbackTree(input),
+		runEdge(resolveCommunityForkArtifactsGitFallbackTree(input)),
 	).resolves.toEqual(kept)
 	expect(mockModule.readArtifactTreeAtCommit).not.toHaveBeenCalled()
 
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: null,
-	})
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: null,
+		}),
+	)
 	await expect(
-		resolveCommunityForkArtifactsGitFallbackTree(input),
+		runEdge(resolveCommunityForkArtifactsGitFallbackTree(input)),
 	).resolves.toEqual(kept)
 	expect(mockModule.readArtifactTreeAtCommit).not.toHaveBeenCalled()
 })
@@ -426,21 +451,23 @@ test('resolveCommunityForkArtifactsGitFallbackTree keeps prepared files when des
 test('resolveCommunityForkArtifactsGitFallbackTree returns null when dest HEAD lookup throws', async () => {
 	const { resolveCommunityForkArtifactsGitFallbackTree } =
 		await import('./artifact-repo-fork.ts')
-	mockModule.resolveArtifactSourceHead.mockRejectedValue(
-		new Error('Artifacts listServerRefs failed: HTTP Error: 500'),
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.fail(new Error('Artifacts listServerRefs failed: HTTP Error: 500')),
 	)
 	await expect(
-		resolveCommunityForkArtifactsGitFallbackTree({
-			env,
-			destRepoId: 'package-dest',
-			originRepoId: 'package-origin',
-			preparedOriginCommit: 'commit-pin',
-			preparedFiles: { 'package.json': janeManifest },
-			expectedPackageScope: 'jane',
-			targetKodyId: 'discord',
-			listingName: '@kody/discord',
-			targetName: '@jane/discord',
-		}),
+		runEdge(
+			resolveCommunityForkArtifactsGitFallbackTree({
+				env,
+				destRepoId: 'package-dest',
+				originRepoId: 'package-origin',
+				preparedOriginCommit: 'commit-pin',
+				preparedFiles: { 'package.json': janeManifest },
+				expectedPackageScope: 'jane',
+				targetKodyId: 'discord',
+				listingName: '@kody/discord',
+				targetName: '@jane/discord',
+			}),
+		),
 	).resolves.toBeNull()
 	expect(mockModule.readArtifactTreeAtCommit).not.toHaveBeenCalled()
 })
@@ -448,25 +475,31 @@ test('resolveCommunityForkArtifactsGitFallbackTree returns null when dest HEAD l
 test('resolveCommunityForkArtifactsGitFallbackTree rewrites origin HEAD when dest is ahead of the prepared pin', async () => {
 	const { resolveCommunityForkArtifactsGitFallbackTree } =
 		await import('./artifact-repo-fork.ts')
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-head',
-	})
-	mockModule.readArtifactTreeAtCommit.mockResolvedValue({
-		'package.json': `${JSON.stringify({ name: '@kody/discord', version: '1.0.0' }, null, '\t')}\n`,
-		'README.md': '# newer',
-	})
-	const result = await resolveCommunityForkArtifactsGitFallbackTree({
-		env,
-		destRepoId: 'package-dest',
-		originRepoId: 'package-origin',
-		preparedOriginCommit: 'commit-pin',
-		preparedFiles: { 'package.json': janeManifest, 'README.md': '# older' },
-		expectedPackageScope: 'jane',
-		targetKodyId: 'discord',
-		listingName: '@kody/discord',
-		targetName: '@jane/discord',
-	})
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-head',
+		}),
+	)
+	mockModule.readArtifactTreeAtCommit.mockReturnValue(
+		Effect.succeed({
+			'package.json': `${JSON.stringify({ name: '@kody/discord', version: '1.0.0' }, null, '\t')}\n`,
+			'README.md': '# newer',
+		}),
+	)
+	const result = await runEdge(
+		resolveCommunityForkArtifactsGitFallbackTree({
+			env,
+			destRepoId: 'package-dest',
+			originRepoId: 'package-origin',
+			preparedOriginCommit: 'commit-pin',
+			preparedFiles: { 'package.json': janeManifest, 'README.md': '# older' },
+			expectedPackageScope: 'jane',
+			targetKodyId: 'discord',
+			listingName: '@kody/discord',
+			targetName: '@jane/discord',
+		}),
+	)
 	expect(result?.originCommit).toBe('commit-head')
 	expect(result?.files['README.md']).toBe('# newer')
 	expect(result?.files['package.json']).toContain('@jane/discord')
@@ -480,49 +513,22 @@ test('resolveCommunityForkArtifactsGitFallbackTree rewrites origin HEAD when des
 test('resolveCommunityForkArtifactsGitFallbackTree renames emits topics in origin HEAD files', async () => {
 	const { resolveCommunityForkArtifactsGitFallbackTree } =
 		await import('./artifact-repo-fork.ts')
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-head',
-	})
-	mockModule.readArtifactTreeAtCommit.mockResolvedValue({
-		'package.json': tabbedJson({
-			name: '@kody/discord',
-			kody: { emits: { '@kody/discord.message.created': {} } },
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-head',
 		}),
-		'src/emit.ts': "emit('@kody/discord.message.created')\n",
-	})
-	const result = await resolveCommunityForkArtifactsGitFallbackTree({
-		env,
-		destRepoId: 'package-dest',
-		originRepoId: 'package-origin',
-		preparedOriginCommit: 'commit-pin',
-		preparedFiles: { 'package.json': janeManifest },
-		expectedPackageScope: 'jane',
-		targetKodyId: 'discord',
-		listingName: '@kody/discord',
-		targetName: '@jane/discord',
-	})
-	expect(result?.files['package.json']).toContain(
-		'"@jane/discord.message.created"',
 	)
-	expect(result?.files['src/emit.ts']).toBe(
-		"emit('@jane/discord.message.created')\n",
+	mockModule.readArtifactTreeAtCommit.mockReturnValue(
+		Effect.succeed({
+			'package.json': tabbedJson({
+				name: '@kody/discord',
+				kody: { emits: { '@kody/discord.message.created': {} } },
+			}),
+			'src/emit.ts': "emit('@kody/discord.message.created')\n",
+		}),
 	)
-})
-
-test('resolveCommunityForkArtifactsGitFallbackTree returns null when dest HEAD is ahead and origin tree is unavailable', async () => {
-	const { resolveCommunityForkArtifactsGitFallbackTree } =
-		await import('./artifact-repo-fork.ts')
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-head',
-	})
-	mockModule.readArtifactTreeAtCommit.mockRejectedValue(
-		new Error(
-			'Artifacts git fetch failed for https://example.test: HTTP Error: 500',
-		),
-	)
-	await expect(
+	const result = await runEdge(
 		resolveCommunityForkArtifactsGitFallbackTree({
 			env,
 			destRepoId: 'package-dest',
@@ -534,5 +540,44 @@ test('resolveCommunityForkArtifactsGitFallbackTree returns null when dest HEAD i
 			listingName: '@kody/discord',
 			targetName: '@jane/discord',
 		}),
+	)
+	expect(result?.files['package.json']).toContain(
+		'"@jane/discord.message.created"',
+	)
+	expect(result?.files['src/emit.ts']).toBe(
+		"emit('@jane/discord.message.created')\n",
+	)
+})
+
+test('resolveCommunityForkArtifactsGitFallbackTree returns null when dest HEAD is ahead and origin tree is unavailable', async () => {
+	const { resolveCommunityForkArtifactsGitFallbackTree } =
+		await import('./artifact-repo-fork.ts')
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-head',
+		}),
+	)
+	mockModule.readArtifactTreeAtCommit.mockReturnValue(
+		Effect.fail(
+			new Error(
+				'Artifacts git fetch failed for https://example.test: HTTP Error: 500',
+			),
+		),
+	)
+	await expect(
+		runEdge(
+			resolveCommunityForkArtifactsGitFallbackTree({
+				env,
+				destRepoId: 'package-dest',
+				originRepoId: 'package-origin',
+				preparedOriginCommit: 'commit-pin',
+				preparedFiles: { 'package.json': janeManifest },
+				expectedPackageScope: 'jane',
+				targetKodyId: 'discord',
+				listingName: '@kody/discord',
+				targetName: '@jane/discord',
+			}),
+		),
 	).resolves.toBeNull()
 })

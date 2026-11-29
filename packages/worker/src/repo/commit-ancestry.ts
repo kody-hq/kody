@@ -1,3 +1,11 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import type { IsomorphicGit } from '#worker/isomorphic-git-load.ts'
 import {
 	buildArtifactsGitAuth,
@@ -7,6 +15,8 @@ import {
 import { runArtifactsGitWithRetry } from './artifacts-git-retry.ts'
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
+
+const gitOperationTimeout = Duration.seconds(30)
 
 export type CommitAncestryResult = {
 	ancestor: string
@@ -23,23 +33,31 @@ export type CommitAncestryResult = {
 type EphemeralGitWorkspace = ReturnType<typeof createEphemeralGitWorkspace>
 
 /** A commit is its own ancestor, matching `git merge-base --is-ancestor`. */
-export async function checkCommitAncestryInWorkspace(input: {
+export const checkCommitAncestryInWorkspace = Effect.fn(
+	'repo.checkCommitAncestryInWorkspace',
+)(function* (input: {
 	git: IsomorphicGit['git']
 	workspace: EphemeralGitWorkspace
 	ancestor: string
 	descendant: string
-}): Promise<CommitAncestryResult> {
+}) {
 	const ancestor = input.ancestor.toLowerCase()
 	const descendant = input.descendant.toLowerCase()
 	const unknownCommits: Array<string> = []
 	for (const oid of new Set([ancestor, descendant])) {
-		try {
-			await input.git.readCommit({
-				fs: input.workspace.fs,
-				dir: input.workspace.dir,
-				oid,
-			})
-		} catch {
+		const exit = yield* Effect.exit(
+			outbound(
+				'git.readCommit',
+				() =>
+					input.git.readCommit({
+						fs: input.workspace.fs,
+						dir: input.workspace.dir,
+						oid,
+					}),
+				{ timeout: gitOperationTimeout },
+			),
+		)
+		if (Exit.isFailure(exit)) {
 			unknownCommits.push(oid)
 		}
 	}
@@ -50,24 +68,29 @@ export async function checkCommitAncestryInWorkspace(input: {
 			result: 'unknown_commit',
 			isAncestor: null,
 			unknownCommits,
-		}
+		} satisfies CommitAncestryResult
 	}
 	const isAncestor =
 		ancestor === descendant ||
-		(await input.git.isDescendent({
-			fs: input.workspace.fs,
-			dir: input.workspace.dir,
-			oid: descendant,
-			ancestor,
-		}))
+		(yield* outbound(
+			'git.isDescendent',
+			() =>
+				input.git.isDescendent({
+					fs: input.workspace.fs,
+					dir: input.workspace.dir,
+					oid: descendant,
+					ancestor,
+				}),
+			{ timeout: gitOperationTimeout },
+		))
 	return {
 		ancestor,
 		descendant,
 		result: isAncestor ? 'ancestor' : 'not_ancestor',
 		isAncestor,
 		unknownCommits: [],
-	}
-}
+	} satisfies CommitAncestryResult
+})
 
 /**
  * Platform-side ancestry check in a package source's Artifacts repo. The
@@ -75,12 +98,14 @@ export async function checkCommitAncestryInWorkspace(input: {
  * and fetch failures collapse to `repo_unavailable` so a message that could
  * carry the authenticated remote URL never leaves.
  */
-export async function checkSourceRepoCommitAncestry(input: {
+export const checkSourceRepoCommitAncestry = Effect.fn(
+	'repo.checkSourceRepoCommitAncestry',
+)(function* (input: {
 	env: Env
 	repoId: string
 	ancestor: string
 	descendant: string
-}): Promise<CommitAncestryResult> {
+}) {
 	const unavailable: CommitAncestryResult = {
 		ancestor: input.ancestor.toLowerCase(),
 		descendant: input.descendant.toLowerCase(),
@@ -88,44 +113,60 @@ export async function checkSourceRepoCommitAncestry(input: {
 		isAncestor: null,
 		unknownCommits: [],
 	}
-	try {
-		const repo = await resolveExistingArtifactSourceRepo(
+	return yield* Effect.gen(function* () {
+		const repo = yield* resolveExistingArtifactSourceRepo(
 			input.env,
 			input.repoId,
 		)
-		const info = repo ? await repo.info() : null
+		const info = repo ? yield* repo.info() : null
 		if (!repo || !info?.remote) return unavailable
 		const remote = info.remote
-		const token = (await repo.createToken('read', 300)).plaintext
-		const { git, http } = await loadIsomorphicGit()
+		const token = (yield* repo.createToken('read', 300)).plaintext
+		const { git, http } = yield* legacy('worker.loadIsomorphicGit', () =>
+			loadIsomorphicGit(),
+		)
 		const auth = buildArtifactsGitAuth({ token })
-		const workspace = await runArtifactsGitWithRetry(async () => {
-			const next = createEphemeralGitWorkspace()
-			await git.init({ fs: next.fs, dir: next.dir })
-			await git.addRemote({
-				fs: next.fs,
-				dir: next.dir,
-				remote: 'origin',
-				url: buildAuthenticatedArtifactsRemote({ remote, token }),
-			})
-			await git.fetch({
-				fs: next.fs,
-				http,
-				dir: next.dir,
-				remote: 'origin',
-				singleBranch: false,
-				tags: false,
-				onAuth: () => auth,
-			})
-			return next
-		})
-		return await checkCommitAncestryInWorkspace({
+		const workspace = yield* runArtifactsGitWithRetry(() =>
+			Effect.gen(function* () {
+				const next = createEphemeralGitWorkspace()
+				yield* outbound(
+					'git.init',
+					() => git.init({ fs: next.fs, dir: next.dir }),
+					{ timeout: gitOperationTimeout },
+				)
+				yield* outbound(
+					'git.addRemote',
+					() =>
+						git.addRemote({
+							fs: next.fs,
+							dir: next.dir,
+							remote: 'origin',
+							url: buildAuthenticatedArtifactsRemote({ remote, token }),
+						}),
+					{ timeout: gitOperationTimeout },
+				)
+				yield* outbound(
+					'git.fetch',
+					() =>
+						git.fetch({
+							fs: next.fs,
+							http,
+							dir: next.dir,
+							remote: 'origin',
+							singleBranch: false,
+							tags: false,
+							onAuth: () => auth,
+						}),
+					{ timeout: gitOperationTimeout },
+				).pipe(Effect.mapError(outboundCause))
+				return next
+			}),
+		)
+		return yield* checkCommitAncestryInWorkspace({
 			git,
 			workspace,
 			ancestor: input.ancestor,
 			descendant: input.descendant,
 		})
-	} catch {
-		return unavailable
-	}
-}
+	}).pipe(Effect.catch(() => Effect.succeed(unavailable)))
+})

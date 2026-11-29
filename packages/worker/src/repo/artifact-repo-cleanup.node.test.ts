@@ -1,4 +1,6 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { createRepoSessionRow } from '#worker/test-support/run-kody-registry.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -9,22 +11,23 @@ import type * as RepoSessions from './repo-sessions.ts'
 const mockModule = vi.hoisted(() => ({
 	deleteArtifactRepo: vi.fn(),
 	getArtifactRepo: vi.fn(
-		async (_repoName?: string): Promise<{ status: string }> => ({
-			status: 'not_found',
-		}),
+		(_repoName?: string): Effect.Effect<{ status: string }, unknown> =>
+			Effect.succeed({
+				status: 'not_found',
+			}),
 	),
 	getEntitySourceById: vi.fn(),
 	getEntitySourceByIdForUser: vi.fn(),
 	listEntitySourcesByUser: vi.fn(),
 	deleteArtifactsRepoPushSubscription: vi.fn<
 		typeof PushSubscriptions.deleteArtifactsRepoPushSubscription
-	>(async () => true),
+	>(() => Effect.succeed(true)),
 	getArtifactsPushSubscriptionBySourceId: vi.fn<
 		typeof PushSubscriptionStore.getArtifactsPushSubscriptionBySourceId
-	>(async () => null),
+	>(() => Effect.succeed(null)),
 	deleteArtifactsPushSubscriptionBySourceId: vi.fn<
 		typeof PushSubscriptionStore.deleteArtifactsPushSubscriptionBySourceId
-	>(async () => true),
+	>(() => Effect.succeed(true)),
 	listRepoSessionsBySource: vi.fn<typeof RepoSessions.listRepoSessionsBySource>(
 		async () => [],
 	),
@@ -106,22 +109,26 @@ const sourceCleanupInput = {
 test('artifact repo cleanup deletes scoped repos and records warning-only failures', async () => {
 	mockModule.hasArtifactsAccess.mockReturnValue(true)
 	mockModule.deleteArtifactRepo
-		.mockResolvedValue(repoDeleted)
-		.mockResolvedValueOnce({ id: 'repo_1', alreadyDeleted: false })
-		.mockResolvedValueOnce({ id: null, alreadyDeleted: true })
+		.mockReturnValue(Effect.succeed(repoDeleted))
+		.mockReturnValueOnce(
+			Effect.succeed({ id: 'repo_1', alreadyDeleted: false }),
+		)
+		.mockReturnValueOnce(Effect.succeed({ id: null, alreadyDeleted: true }))
 
 	for (const repoName of ['package-src-1', 'package-src-1-session-abc']) {
 		await expect(
-			deleteUserScopedArtifactRepo({
-				env,
-				userId: ownerIdFromStored('user-1'),
-				repoName,
-			}),
+			runEdge(
+				deleteUserScopedArtifactRepo({
+					env,
+					userId: ownerIdFromStored('user-1'),
+					repoName,
+				}),
+			),
 		).resolves.toBe(true)
 	}
 
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue(
-		userSource('user-1', 'package-pkg-1'),
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed(userSource('user-1', 'package-pkg-1')),
 	)
 	mockModule.listRepoSessionsBySource.mockResolvedValueOnce([
 		createRepoSessionRow({
@@ -132,14 +139,16 @@ test('artifact repo cleanup deletes scoped repos and records warning-only failur
 		}),
 	])
 	await expect(
-		cleanupArtifactReposForPackage(sourceCleanupInput),
+		runEdge(cleanupArtifactReposForPackage(sourceCleanupInput)),
 	).resolves.toBe(1)
 	expect(mockModule.deleteArtifactRepo).toHaveBeenCalledWith('package-pkg-1')
 
-	mockModule.listEntitySourcesByUser.mockResolvedValue([
-		userSource('user-1', 'package-pkg-1'),
-		userSource('user-1', 'job-job-1', 'source-2'),
-	])
+	mockModule.listEntitySourcesByUser.mockReturnValue(
+		Effect.succeed([
+			userSource('user-1', 'package-pkg-1'),
+			userSource('user-1', 'job-job-1', 'source-2'),
+		]),
+	)
 	mockModule.listRepoSessionsByUser.mockResolvedValueOnce([
 		createRepoSessionRow({
 			id: 'session-1',
@@ -149,51 +158,57 @@ test('artifact repo cleanup deletes scoped repos and records warning-only failur
 		}),
 	])
 	await expect(
-		cleanupAllUserArtifactRepos({
-			env,
-			userId: ownerIdFromStored('user-1'),
-			warnings: [],
-		}),
+		runEdge(
+			cleanupAllUserArtifactRepos({
+				env,
+				userId: ownerIdFromStored('user-1'),
+				warnings: [],
+			}),
+		),
 	).resolves.toBe(2)
 
 	mockModule.listRepoSessionsByUser.mockResolvedValue([])
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue(
-		userSource('user-other', 'package-pkg-1'),
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed(userSource('user-other', 'package-pkg-1')),
 	)
 	mockModule.deleteArtifactRepo.mockClear()
 	const packageWarnings: Array<string> = []
 	await expect(
-		cleanupArtifactReposForPackage({
-			...sourceCleanupInput,
-			warnings: packageWarnings,
-		}),
+		runEdge(
+			cleanupArtifactReposForPackage({
+				...sourceCleanupInput,
+				warnings: packageWarnings,
+			}),
+		),
 	).resolves.toBe(0)
 	expect(mockModule.deleteArtifactRepo).not.toHaveBeenCalled()
 	expect(packageWarnings).toHaveLength(1)
 
 	mockModule.hasArtifactsAccess.mockReturnValue(false)
-	mockModule.listEntitySourcesByUser.mockResolvedValue([
-		userSource('user-1', 'package-pkg-1'),
-	])
+	mockModule.listEntitySourcesByUser.mockReturnValue(
+		Effect.succeed([userSource('user-1', 'package-pkg-1')]),
+	)
 	const accountWarnings: Array<string> = []
 	await expect(
-		cleanupAllUserArtifactRepos({
-			env,
-			userId: ownerIdFromStored('user-1'),
-			warnings: accountWarnings,
-		}),
+		runEdge(
+			cleanupAllUserArtifactRepos({
+				env,
+				userId: ownerIdFromStored('user-1'),
+				warnings: accountWarnings,
+			}),
+		),
 	).resolves.toBe(0)
 	expect(accountWarnings).toHaveLength(1)
 })
 
 test('generic source cleanup deletes the source root with user scope checks', async () => {
 	mockModule.hasArtifactsAccess.mockReturnValue(true)
-	mockModule.deleteArtifactRepo.mockResolvedValue(repoDeleted)
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue(
-		userSource('user-1', 'job-job-1'),
+	mockModule.deleteArtifactRepo.mockReturnValue(Effect.succeed(repoDeleted))
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed(userSource('user-1', 'job-job-1')),
 	)
 	await expect(
-		cleanupArtifactReposForSource(sourceCleanupInput),
+		runEdge(cleanupArtifactReposForSource(sourceCleanupInput)),
 	).resolves.toEqual({
 		deleted: 1,
 		artifactAccessUnavailable: false,
@@ -203,12 +218,12 @@ test('generic source cleanup deletes the source root with user scope checks', as
 	expect(mockModule.deleteArtifactsRepoPushSubscription).not.toHaveBeenCalled()
 
 	mockModule.deleteArtifactRepo.mockClear()
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue(
-		userSource('user-2', 'job-job-1'),
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed(userSource('user-2', 'job-job-1')),
 	)
 	const warnings: Array<string> = []
 	await expect(
-		cleanupArtifactReposForSource({ ...sourceCleanupInput, warnings }),
+		runEdge(cleanupArtifactReposForSource({ ...sourceCleanupInput, warnings })),
 	).resolves.toEqual({
 		deleted: 0,
 		artifactAccessUnavailable: false,
@@ -217,15 +232,17 @@ test('generic source cleanup deletes the source root with user scope checks', as
 	expect(warnings).toHaveLength(1)
 
 	mockModule.hasArtifactsAccess.mockReturnValue(false)
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue(
-		userSource('user-1', 'job-job-1'),
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed(userSource('user-1', 'job-job-1')),
 	)
 	const missingAccessWarnings: Array<string> = []
 	await expect(
-		cleanupArtifactReposForSource({
-			...sourceCleanupInput,
-			warnings: missingAccessWarnings,
-		}),
+		runEdge(
+			cleanupArtifactReposForSource({
+				...sourceCleanupInput,
+				warnings: missingAccessWarnings,
+			}),
+		),
 	).resolves.toEqual({
 		deleted: 0,
 		artifactAccessUnavailable: true,
@@ -235,19 +252,21 @@ test('generic source cleanup deletes the source root with user scope checks', as
 
 test('deleteUserScopedArtifactRepo waitUntilAbsent polls until get reports not_found', async () => {
 	mockModule.hasArtifactsAccess.mockReturnValue(true)
-	mockModule.deleteArtifactRepo.mockResolvedValue(repoDeleted)
+	mockModule.deleteArtifactRepo.mockReturnValue(Effect.succeed(repoDeleted))
 	mockModule.getArtifactRepo
-		.mockResolvedValueOnce({ status: 'ready' })
-		.mockResolvedValueOnce({ status: 'not_found' })
+		.mockReturnValueOnce(Effect.succeed({ status: 'ready' }))
+		.mockReturnValueOnce(Effect.succeed({ status: 'not_found' }))
 
 	await expect(
-		deleteUserScopedArtifactRepo({
-			env,
-			userId: ownerIdFromStored('user-1'),
-			repoName: 'package-wait-1',
-			waitUntilAbsent: true,
-			waitUntilAbsentDelayMs: 1,
-		}),
+		runEdge(
+			deleteUserScopedArtifactRepo({
+				env,
+				userId: ownerIdFromStored('user-1'),
+				repoName: 'package-wait-1',
+				waitUntilAbsent: true,
+				waitUntilAbsentDelayMs: 1,
+			}),
+		),
 	).resolves.toBe(true)
 
 	expect(mockModule.deleteArtifactRepo).toHaveBeenCalledWith('package-wait-1')
@@ -256,21 +275,25 @@ test('deleteUserScopedArtifactRepo waitUntilAbsent polls until get reports not_f
 
 test('deleteUserScopedArtifactRepo waitUntilAbsent returns false when delete stays visible', async () => {
 	mockModule.hasArtifactsAccess.mockReturnValue(true)
-	mockModule.deleteArtifactRepo.mockResolvedValue(repoDeleted)
-	mockModule.getArtifactRepo.mockResolvedValue({ status: 'ready' })
+	mockModule.deleteArtifactRepo.mockReturnValue(Effect.succeed(repoDeleted))
+	mockModule.getArtifactRepo.mockReturnValue(
+		Effect.succeed({ status: 'ready' }),
+	)
 	const warnings: Array<string> = []
 	consoleWarn.mockImplementation(() => {})
 
 	await expect(
-		deleteUserScopedArtifactRepo({
-			env,
-			userId: ownerIdFromStored('user-1'),
-			repoName: 'package-wait-stuck',
-			warnings,
-			waitUntilAbsent: true,
-			waitUntilAbsentAttempts: 2,
-			waitUntilAbsentDelayMs: 1,
-		}),
+		runEdge(
+			deleteUserScopedArtifactRepo({
+				env,
+				userId: ownerIdFromStored('user-1'),
+				repoName: 'package-wait-stuck',
+				warnings,
+				waitUntilAbsent: true,
+				waitUntilAbsentAttempts: 2,
+				waitUntilAbsentDelayMs: 1,
+			}),
+		),
 	).resolves.toBe(false)
 
 	expect(warnings).toEqual([
@@ -284,24 +307,28 @@ test('deleteUserScopedArtifactRepo waitUntilAbsent returns false when delete sta
 
 test('account cleanup deletes stored Artifacts push subscriptions before repos', async () => {
 	mockModule.hasArtifactsAccess.mockReturnValue(true)
-	mockModule.deleteArtifactRepo.mockResolvedValue(repoDeleted)
-	mockModule.listEntitySourcesByUser.mockResolvedValue([
-		userSource('user-1', 'package-pkg-1'),
-	])
-	mockModule.getArtifactsPushSubscriptionBySourceId.mockResolvedValue({
-		source_id: 'source-1',
-		user_id: ownerIdFromStored('user-1'),
-		repo_id: 'package-pkg-1',
-		subscription_id: 'sub-1',
-		created_at: '2026-05-01T00:00:00.000Z',
-		updated_at: '2026-05-01T00:00:00.000Z',
-	} as never)
+	mockModule.deleteArtifactRepo.mockReturnValue(Effect.succeed(repoDeleted))
+	mockModule.listEntitySourcesByUser.mockReturnValue(
+		Effect.succeed([userSource('user-1', 'package-pkg-1')]),
+	)
+	mockModule.getArtifactsPushSubscriptionBySourceId.mockReturnValue(
+		Effect.succeed({
+			source_id: 'source-1',
+			user_id: ownerIdFromStored('user-1'),
+			repo_id: 'package-pkg-1',
+			subscription_id: 'sub-1',
+			created_at: '2026-05-01T00:00:00.000Z',
+			updated_at: '2026-05-01T00:00:00.000Z',
+		} as never),
+	)
 
-	await cleanupAllUserArtifactRepos({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		warnings: [],
-	})
+	await runEdge(
+		cleanupAllUserArtifactRepos({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			warnings: [],
+		}),
+	)
 
 	expect(mockModule.deleteArtifactsRepoPushSubscription).toHaveBeenCalledWith({
 		env,

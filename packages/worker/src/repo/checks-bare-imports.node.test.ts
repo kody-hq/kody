@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { assertBundleHasNoUnresolvedBareImports } from '#worker/package-runtime/module-graph-artifacts.ts'
@@ -93,19 +94,24 @@ async function runChecks(
 			getSemanticDiagnostics: vi.fn(() => []),
 		},
 	})
-	return await runRepoChecks({
-		workspace: {
-			async readFile(path: string) {
-				return files.get(path) ?? null
+	return await runEdge(
+		runRepoChecks({
+			workspace: {
+				async readFile(path: string) {
+					return files.get(path) ?? null
+				},
+				async glob() {
+					return Array.from(files.keys()).map((path) => ({
+						path,
+						type: 'file',
+					}))
+				},
 			},
-			async glob() {
-				return Array.from(files.keys()).map((path) => ({ path, type: 'file' }))
-			},
-		},
-		manifestPath: 'package.json',
-		sourceRoot: '/',
-		...options,
-	})
+			manifestPath: 'package.json',
+			sourceRoot: '/',
+			...options,
+		}),
+	)
 }
 
 test('undeclared bare package imports fail the dependencies check even when bundle is deferred', async () => {

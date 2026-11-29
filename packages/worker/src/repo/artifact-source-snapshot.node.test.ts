@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -30,11 +31,13 @@ test('reads return null and make no request unless the API opts in', async () =>
 	mocks.rawRequest.mockReset()
 	expect(hasArtifactSourceSnapshotApi(baseEnv)).toBe(false)
 	await expect(
-		readArtifactSourceSnapshot({
-			env: baseEnv,
-			repoId: 'repo-1',
-			commit: 'commit-1',
-		}),
+		runEdge(
+			readArtifactSourceSnapshot({
+				env: baseEnv,
+				repoId: 'repo-1',
+				commit: 'commit-1',
+			}),
+		),
 	).resolves.toBeNull()
 	expect(mocks.rawRequest).not.toHaveBeenCalled()
 })
@@ -52,11 +55,13 @@ test("writes are the caller's decision and go to the snapshot endpoint", async (
 		},
 	})
 	await expect(
-		writeArtifactSourceSnapshot({
-			env: baseEnv,
-			repoId: 'repo-1',
-			files: { 'a.ts': 'a' },
-		}),
+		runEdge(
+			writeArtifactSourceSnapshot({
+				env: baseEnv,
+				repoId: 'repo-1',
+				files: { 'a.ts': 'a' },
+			}),
+		),
 	).resolves.toEqual({ published_commit: 'commit-9', files: { 'a.ts': 'a' } })
 	expect(mocks.rawRequest).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -83,7 +88,9 @@ test('an opted-in API is asked for the tree at the commit', async () => {
 	expect(hasArtifactSourceSnapshotApi(env)).toBe(true)
 
 	await expect(
-		readArtifactSourceSnapshot({ env, repoId: 'repo-1', commit: 'commit-1' }),
+		runEdge(
+			readArtifactSourceSnapshot({ env, repoId: 'repo-1', commit: 'commit-1' }),
+		),
 	).resolves.toEqual({ published_commit: 'commit-1', files: { 'a.ts': 'a' } })
 	expect(mocks.rawRequest).toHaveBeenCalledWith(
 		expect.objectContaining({

@@ -1,14 +1,22 @@
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
+import {
+	durableObject,
+	kv,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import { publishedPackageArtifactBuildKey } from '#worker/package-runtime/package-artifact-targets.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/published-bundle-artifacts.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
-import type { EntitySourceRow } from './types.ts'
 import {
 	isolatedRunnerResourceLimitAdvice,
 	publishOutsideCloudAdvice,
 } from './isolated-runner-limit-message.ts'
+import type { EntitySourceRow } from './types.ts'
 
 /**
  * Heavy published-package artifact rebuilds run in fresh, throwaway
@@ -161,23 +169,23 @@ export type IsolatedArtifactRebuildRunner = {
 	 * Re-put the existing staging payload so its TTL resets. Call between
 	 * rebuild chunks so multi-target publishes do not expire mid-fan-out.
 	 */
-	touch(stagingKey: string): Promise<void>
+	touch(stagingKey: string): Effect.Effect<void, unknown>
 	run(
 		request: IsolatedArtifactRebuildRequest,
-	): Promise<IsolatedArtifactRebuildOutcome>
+	): Effect.Effect<IsolatedArtifactRebuildOutcome, unknown>
 	/** Stage `sourceFiles` for {@link buildCheck}; returns the staging key. */
 	stage(input: {
 		userId: OwnerId
 		sourceFiles: Record<string, string>
-	}): Promise<string>
+	}): Effect.Effect<string, unknown>
 	buildCheck(
 		request: IsolatedArtifactBuildCheckRequest,
-	): Promise<IsolatedArtifactRebuildOutcome>
+	): Effect.Effect<IsolatedArtifactRebuildOutcome, unknown>
 	/** The staged targets publish would copy instead of building. */
 	reuseScan(
 		request: IsolatedArtifactReuseScanRequest,
-	): Promise<IsolatedArtifactReuseScanOutcome>
-	discard(stagingKey: string): Promise<void>
+	): Effect.Effect<IsolatedArtifactReuseScanOutcome, unknown>
+	discard(stagingKey: string): Effect.Effect<void, unknown>
 }
 
 function isDurableObjectResourceLimitResetError(error: unknown) {
@@ -229,7 +237,8 @@ export function createIsolatedArtifactRebuildRunner(
 			),
 		) as unknown as IsolatedArtifactRebuildStub
 	}
-	async function runInThrowawayIsolate(
+	function runInThrowawayIsolate(
+		operation: string,
 		request: {
 			userId: OwnerId
 			targets: Array<PublishedPackageArtifactBuildTarget>
@@ -237,76 +246,92 @@ export function createIsolatedArtifactRebuildRunner(
 		call: (
 			stub: IsolatedArtifactRebuildStub,
 		) => Promise<IsolatedArtifactRebuildOutcome>,
-	): Promise<IsolatedArtifactRebuildOutcome> {
+	): Effect.Effect<IsolatedArtifactRebuildOutcome, unknown> {
 		const stub = throwawayStub(request.userId)
-		try {
-			return await call(stub)
-		} catch (error) {
-			if (isDurableObjectResourceLimitResetError(error)) {
-				const message =
-					`Artifact rebuild for ${describeTargets(request.targets)} ` +
-					"exceeded the isolated rebuild runner's memory or CPU limits " +
-					`even on its own. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`
-				return {
-					ok: false,
-					message,
-					results: request.targets.map((target) => ({
+		return durableObject(operation, () => call(stub)).pipe(
+			Effect.mapError(outboundCause),
+			Effect.catch((error) => {
+				if (isDurableObjectResourceLimitResetError(error)) {
+					const message =
+						`Artifact rebuild for ${describeTargets(request.targets)} ` +
+						"exceeded the isolated rebuild runner's memory or CPU limits " +
+						`even on its own. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`
+					return Effect.succeed({
 						ok: false,
 						message,
-						target,
-					})),
+						results: request.targets.map((target) => ({
+							ok: false,
+							message,
+							target,
+						})),
+					} satisfies IsolatedArtifactRebuildOutcome)
 				}
-			}
-			throw error
-		}
+				return Effect.fail(error)
+			}),
+		)
 	}
 	return {
-		async touch(stagingKey) {
-			const payload = await stagingKv.get(stagingKey, 'text')
-			if (payload == null) return
-			await stagingKv.put(stagingKey, payload, {
-				expirationTtl: stagingTtlSeconds,
-			})
-		},
-		async run(request) {
-			return await runInThrowawayIsolate(request, (stub) =>
-				stub.runIsolatedArtifactRebuild(request),
-			)
-		},
-		async stage(input) {
-			const stagingKey = isolatedArtifactRebuildStagingKeyForUser(input.userId)
-			await stagingKv.put(
-				stagingKey,
-				JSON.stringify({ sourceFiles: input.sourceFiles }),
-				{ expirationTtl: stagingTtlSeconds },
-			)
-			return stagingKey
-		},
-		async buildCheck(request) {
-			return await runInThrowawayIsolate(request, (stub) =>
-				stub.runIsolatedArtifactBuildCheck(request),
-			)
-		},
-		async reuseScan(request) {
-			// Each isolate loads the current artifact of every target it scans,
-			// so the artifacts are spread over isolates like the builds are.
-			const chunks = chunkArray(
-				request.targets.map((target, index) => ({ target, index })),
-				isolatedArtifactReuseScanChunkSize,
-			)
-			const reusableIndexes: Array<number> = []
-			try {
+		touch: (stagingKey) =>
+			Effect.gen(function* () {
+				const payload = yield* kv('repo.isolatedArtifactRebuild.touchGet', () =>
+					stagingKv.get(stagingKey, 'text'),
+				).pipe(Effect.mapError(outboundCause))
+				if (payload == null) return
+				yield* kv('repo.isolatedArtifactRebuild.touchPut', () =>
+					stagingKv.put(stagingKey, payload, {
+						expirationTtl: stagingTtlSeconds,
+					}),
+				).pipe(Effect.mapError(outboundCause))
+			}),
+		run: (request) =>
+			runInThrowawayIsolate(
+				'repoSession.runIsolatedArtifactRebuild',
+				request,
+				(stub) => stub.runIsolatedArtifactRebuild(request),
+			),
+		stage: (input) =>
+			Effect.gen(function* () {
+				const stagingKey = isolatedArtifactRebuildStagingKeyForUser(
+					input.userId,
+				)
+				yield* kv('repo.isolatedArtifactRebuild.stage', () =>
+					stagingKv.put(
+						stagingKey,
+						JSON.stringify({ sourceFiles: input.sourceFiles }),
+						{ expirationTtl: stagingTtlSeconds },
+					),
+				).pipe(Effect.mapError(outboundCause))
+				return stagingKey
+			}),
+		buildCheck: (request) =>
+			runInThrowawayIsolate(
+				'repoSession.runIsolatedArtifactBuildCheck',
+				request,
+				(stub) => stub.runIsolatedArtifactBuildCheck(request),
+			),
+		reuseScan: (request) =>
+			Effect.gen(function* () {
+				// Each isolate loads the current artifact of every target it scans,
+				// so the artifacts are spread over isolates like the builds are.
+				const chunks = chunkArray(
+					request.targets.map((target, index) => ({ target, index })),
+					isolatedArtifactReuseScanChunkSize,
+				)
+				const reusableIndexes: Array<number> = []
 				for (const wave of chunkArray(
 					chunks,
 					isolatedArtifactRebuildChunkConcurrency,
 				)) {
-					const outcomes = await Promise.all(
-						wave.map((chunk) =>
-							throwawayStub(request.userId).runIsolatedArtifactReuseScan({
-								...request,
-								targets: chunk.map((entry) => entry.target),
-							}),
-						),
+					const outcomes = yield* Effect.forEach(
+						wave,
+						(chunk) =>
+							durableObject('repoSession.runIsolatedArtifactReuseScan', () =>
+								throwawayStub(request.userId).runIsolatedArtifactReuseScan({
+									...request,
+									targets: chunk.map((entry) => entry.target),
+								}),
+							).pipe(Effect.mapError(outboundCause)),
+						{ concurrency: 'unbounded' },
 					)
 					for (const [waveIndex, outcome] of outcomes.entries()) {
 						if (!outcome.ok) return outcome
@@ -317,27 +342,34 @@ export function createIsolatedArtifactRebuildRunner(
 						}
 					}
 				}
-			} catch (error) {
-				if (isDurableObjectResourceLimitResetError(error)) {
-					return {
-						ok: false,
-						message:
-							`Comparing ${request.targets.length} runtime artifact(s) with ` +
-							"the published commit exceeded the isolated runner's memory " +
-							`or CPU limits. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`,
+				return {
+					ok: true,
+					reusableIndexes,
+				} satisfies IsolatedArtifactReuseScanOutcome
+			}).pipe(
+				Effect.catch((error) => {
+					if (isDurableObjectResourceLimitResetError(error)) {
+						return Effect.succeed({
+							ok: false,
+							message:
+								`Comparing ${request.targets.length} runtime artifact(s) with ` +
+								"the published commit exceeded the isolated runner's memory " +
+								`or CPU limits. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`,
+						} satisfies IsolatedArtifactReuseScanOutcome)
 					}
-				}
-				throw error
-			}
-			return { ok: true, reusableIndexes }
-		},
-		async discard(stagingKey) {
-			try {
-				await stagingKv.delete(stagingKey)
-			} catch {
-				// Best effort: the staging entry expires via its TTL anyway.
-			}
-		},
+					return Effect.fail(error)
+				}),
+			),
+		discard: (stagingKey) =>
+			kv('repo.isolatedArtifactRebuild.discard', () =>
+				stagingKv.delete(stagingKey),
+			).pipe(
+				Effect.catch(
+					() =>
+						// Best effort: the staging entry expires via its TTL anyway.
+						Effect.void,
+				),
+			),
 	}
 }
 
@@ -372,12 +404,14 @@ export function chunkArtifactTargetsPerIsolate(
  * one. Publish rebuilds and `packageCheck` both go through here, so a dev
  * check meets the same per-isolate batching as the publish rebuild.
  */
-export async function runIsolatedArtifactRebuildWaves(input: {
+export const runIsolatedArtifactRebuildWaves = Effect.fn(
+	'repo.runIsolatedArtifactRebuildWaves',
+)(function* (input: {
 	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>
 	runChunk(
 		targets: Array<PublishedPackageArtifactBuildTarget>,
-	): Promise<IsolatedArtifactRebuildOutcome>
-	beforeNextWave(): Promise<void>
+	): Effect.Effect<IsolatedArtifactRebuildOutcome, unknown>
+	beforeNextWave(): Effect.Effect<void, unknown>
 	/** Records one settled chunk; returns true when it failed. */
 	recordChunk(
 		targets: Array<PublishedPackageArtifactBuildTarget>,
@@ -392,16 +426,22 @@ export async function runIsolatedArtifactRebuildWaves(input: {
 	let failed = false
 	for (const [waveIndex, wave] of waves.entries()) {
 		if (failed) break
-		if (waveIndex > 0) await input.beforeNextWave()
-		const settled = await Promise.allSettled(
-			wave.map((targets) => input.runChunk(targets)),
+		if (waveIndex > 0) yield* input.beforeNextWave()
+		const exits = yield* Effect.forEach(
+			wave,
+			(targets) => Effect.exit(input.runChunk(targets)),
+			{ concurrency: 'unbounded' },
 		)
-		for (const [index, result] of settled.entries()) {
+		for (const [index, exit] of exits.entries()) {
 			const targets = wave[index]
 			if (!targets) continue
+			const result: PromiseSettledResult<IsolatedArtifactRebuildOutcome> =
+				Exit.isSuccess(exit)
+					? { status: 'fulfilled', value: exit.value }
+					: { status: 'rejected', reason: Cause.squash(exit.cause) }
 			if (input.recordChunk(targets, result)) failed = true
 		}
 	}
-}
+})
 
 export { stagingTtlSeconds as isolatedArtifactRebuildStagingTtlSeconds }

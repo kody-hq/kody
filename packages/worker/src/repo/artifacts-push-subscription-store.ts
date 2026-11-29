@@ -1,4 +1,5 @@
-import { runD1WithRetry } from '#worker/d1-retry.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 
 export type EntitySourceArtifactsPushSubscriptionRow = {
 	source_id: string
@@ -22,38 +23,39 @@ function mapRow(
 	}
 }
 
-export async function getArtifactsPushSubscriptionBySourceId(
-	db: D1Database,
-	sourceId: string,
-): Promise<EntitySourceArtifactsPushSubscriptionRow | null> {
-	try {
-		const result = await db
+export const getArtifactsPushSubscriptionBySourceId = Effect.fn(
+	'repo.getArtifactsPushSubscriptionBySourceId',
+)(function* (db: D1Database, sourceId: string) {
+	return yield* d1('artifacts-push-subscription.get', () =>
+		db
 			.prepare(
 				`SELECT * FROM entity_source_artifacts_push_subscriptions
 				WHERE source_id = ?
 				LIMIT 1`,
 			)
 			.bind(sourceId)
-			.first<Record<string, unknown>>()
-		return result ? mapRow(result) : null
-	} catch (error) {
-		if (
-			error instanceof Error &&
-			error.message.includes(
-				'no such table: entity_source_artifacts_push_subscriptions',
-			)
-		) {
-			return null
-		}
-		throw error
-	}
-}
+			.first<Record<string, unknown>>(),
+	).pipe(
+		Effect.map((result) => (result ? mapRow(result) : null)),
+		Effect.catch((error) => {
+			const cause = outboundCause(error)
+			if (
+				cause instanceof Error &&
+				cause.message.includes(
+					'no such table: entity_source_artifacts_push_subscriptions',
+				)
+			) {
+				return Effect.succeed(null)
+			}
+			return Effect.fail(error)
+		}),
+	)
+})
 
-export async function upsertArtifactsPushSubscription(
-	db: D1Database,
-	row: EntitySourceArtifactsPushSubscriptionRow,
-): Promise<void> {
-	await runD1WithRetry(() =>
+export const upsertArtifactsPushSubscription = Effect.fn(
+	'repo.upsertArtifactsPushSubscription',
+)(function* (db: D1Database, row: EntitySourceArtifactsPushSubscriptionRow) {
+	yield* d1('artifacts-push-subscription.upsert', () =>
 		db
 			.prepare(
 				`INSERT INTO entity_source_artifacts_push_subscriptions (
@@ -75,32 +77,32 @@ export async function upsertArtifactsPushSubscription(
 			)
 			.run(),
 	)
-}
+})
 
-export async function deleteArtifactsPushSubscriptionBySourceId(
-	db: D1Database,
-	input: { sourceId: string; userId: string },
-): Promise<boolean> {
-	try {
-		const result = await runD1WithRetry(() =>
-			db
-				.prepare(
-					`DELETE FROM entity_source_artifacts_push_subscriptions
+export const deleteArtifactsPushSubscriptionBySourceId = Effect.fn(
+	'repo.deleteArtifactsPushSubscriptionBySourceId',
+)(function* (db: D1Database, input: { sourceId: string; userId: string }) {
+	return yield* d1('artifacts-push-subscription.delete', () =>
+		db
+			.prepare(
+				`DELETE FROM entity_source_artifacts_push_subscriptions
 					WHERE source_id = ? AND user_id = ?`,
-				)
-				.bind(input.sourceId, input.userId)
-				.run(),
-		)
-		return (result.meta.changes ?? 0) > 0
-	} catch (error) {
-		if (
-			error instanceof Error &&
-			error.message.includes(
-				'no such table: entity_source_artifacts_push_subscriptions',
 			)
-		) {
-			return false
-		}
-		throw error
-	}
-}
+			.bind(input.sourceId, input.userId)
+			.run(),
+	).pipe(
+		Effect.map((result) => (result.meta.changes ?? 0) > 0),
+		Effect.catch((error) => {
+			const cause = outboundCause(error)
+			if (
+				cause instanceof Error &&
+				cause.message.includes(
+					'no such table: entity_source_artifacts_push_subscriptions',
+				)
+			) {
+				return Effect.succeed(false)
+			}
+			return Effect.fail(error)
+		}),
+	)
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { runRepoChecks } from './checks.ts'
 import { checkPublishedEntrypointsForRebuild } from './published-entrypoint-checks.ts'
@@ -34,18 +35,23 @@ function createManifest(input: {
 
 async function runTypecheck(entries: Record<string, string>) {
 	const files = withRequiredPackageDocs(new Map(Object.entries(entries)))
-	const result = await runRepoChecks({
-		workspace: {
-			async readFile(path: string) {
-				return files.get(path) ?? null
+	const result = await runEdge(
+		runRepoChecks({
+			workspace: {
+				async readFile(path: string) {
+					return files.get(path) ?? null
+				},
+				async glob() {
+					return Array.from(files.keys()).map((path) => ({
+						path,
+						type: 'file',
+					}))
+				},
 			},
-			async glob() {
-				return Array.from(files.keys()).map((path) => ({ path, type: 'file' }))
-			},
-		},
-		manifestPath: 'package.json',
-		sourceRoot: '/',
-	})
+			manifestPath: 'package.json',
+			sourceRoot: '/',
+		}),
+	)
 	const typecheck = result.results.find((entry) => entry.kind === 'typecheck')
 	if (!typecheck) throw new Error('Expected a typecheck result.')
 	return typecheck
@@ -88,18 +94,23 @@ test('missing type definition packages from author tsconfig fail as typecheck, n
 			}),
 		),
 	)
-	const result = await runRepoChecks({
-		workspace: {
-			async readFile(path: string) {
-				return files.get(path) ?? null
+	const result = await runEdge(
+		runRepoChecks({
+			workspace: {
+				async readFile(path: string) {
+					return files.get(path) ?? null
+				},
+				async glob() {
+					return Array.from(files.keys()).map((path) => ({
+						path,
+						type: 'file',
+					}))
+				},
 			},
-			async glob() {
-				return Array.from(files.keys()).map((path) => ({ path, type: 'file' }))
-			},
-		},
-		manifestPath: 'package.json',
-		sourceRoot: '/',
-	})
+			manifestPath: 'package.json',
+			sourceRoot: '/',
+		}),
+	)
 	expect(result.ok).toBe(false)
 	const typecheck = result.results.find((entry) => entry.kind === 'typecheck')
 	expect(typecheck).toMatchObject({

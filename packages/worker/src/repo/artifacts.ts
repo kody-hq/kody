@@ -1,4 +1,11 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
 import {
 	CloudflareApiError,
 	CloudflareRestClient,
@@ -11,6 +18,8 @@ import {
 } from './artifacts-git-retry.ts'
 import type { EntityKind } from './types.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
+
+const artifactsOperationTimeout = Duration.seconds(30)
 
 export type ArtifactToken = {
 	id: string
@@ -55,10 +64,13 @@ export type ArtifactRepoInfo = {
 }
 
 export type ArtifactRepoHandle = {
-	info(): Promise<ArtifactRepoInfo | null>
-	createToken(scope?: 'write' | 'read', ttl?: number): Promise<ArtifactToken>
-	listTokens?(): Promise<Array<ArtifactStoredToken>>
-	revokeToken?(idOrPlaintext: string): Promise<void>
+	info(): Effect.Effect<ArtifactRepoInfo | null, unknown>
+	createToken(
+		scope?: 'write' | 'read',
+		ttl?: number,
+	): Effect.Effect<ArtifactToken, unknown>
+	listTokens?(): Effect.Effect<Array<ArtifactStoredToken>, unknown>
+	revokeToken?(idOrPlaintext: string): Effect.Effect<void, unknown>
 }
 
 export type ArtifactGetRepoResult =
@@ -95,7 +107,7 @@ export type ArtifactNamespaceBinding = {
 			readOnly?: boolean
 			setDefaultBranch?: string
 		},
-	): Promise<ArtifactCreateRepoResult>
+	): Effect.Effect<ArtifactCreateRepoResult, unknown>
 	/**
 	 * Copy `sourceName` to `targetName` at the Artifacts storage layer.
 	 * Blobs stay in the git object store — callers must not materialize the
@@ -105,14 +117,17 @@ export type ArtifactNamespaceBinding = {
 		sourceName: string,
 		targetName: string,
 		opts?: ArtifactForkRepoOpts,
-	): Promise<ArtifactCreateRepoResult>
-	get(name: string): Promise<ArtifactGetRepoResult>
-	delete(name: string): Promise<ArtifactDeleteRepoResult>
-	list(opts?: { limit?: number; cursor?: string }): Promise<{
-		repos: Array<Omit<ArtifactRepoInfo, 'remote'>>
-		total: number
-		cursor?: string
-	}>
+	): Effect.Effect<ArtifactCreateRepoResult, unknown>
+	get(name: string): Effect.Effect<ArtifactGetRepoResult, unknown>
+	delete(name: string): Effect.Effect<ArtifactDeleteRepoResult, unknown>
+	list(opts?: { limit?: number; cursor?: string }): Effect.Effect<
+		{
+			repos: Array<Omit<ArtifactRepoInfo, 'remote'>>
+			total: number
+			cursor?: string
+		},
+		unknown
+	>
 	/** Local handle for `name`. Does not fetch; `info` / tokens hit the API later. */
 	repo(name: string): ArtifactRepoHandle
 }
@@ -147,6 +162,7 @@ export function getArtifactsBinding(
 }
 
 export function hasArtifactsAccess(env: Env) {
+	// effect-check: allow sync probe of getArtifactsBinding
 	try {
 		void getArtifactsBinding(env)
 		return true
@@ -263,73 +279,104 @@ export function artifactsBindingErrorCode(error: unknown) {
 	return null
 }
 
-async function getNativeRepoOrThrow(native: Artifacts, name: string) {
-	try {
-		return await native.get(name)
-	} catch (error) {
-		const code = artifactsBindingErrorCode(error)
-		if (code === 'NOT_FOUND') {
-			throw new Error(`Artifacts repo "${name}" was not found.`, {
-				cause: error,
-			})
-		}
-		throw error
-	}
-}
+const getNativeRepoOrThrow = Effect.fn('repo.getNativeRepoOrThrow')(function* (
+	native: Artifacts,
+	name: string,
+) {
+	return yield* outbound('artifacts.native.get', () => native.get(name), {
+		timeout: artifactsOperationTimeout,
+	}).pipe(
+		Effect.mapError(outboundCause),
+		Effect.catch((error) => {
+			const code = artifactsBindingErrorCode(error)
+			if (code === 'NOT_FOUND') {
+				return Effect.fail(
+					new Error(`Artifacts repo "${name}" was not found.`, {
+						cause: error,
+					}),
+				)
+			}
+			return Effect.fail(error)
+		}),
+	)
+})
 
 function adaptNativeRepoHandle(
 	repo: ArtifactsRepo,
 	restRepo?: ArtifactRepoHandle,
 ): ArtifactRepoHandle {
 	return {
-		info: async () => {
-			if (restRepo) {
-				const info = await restRepo.info()
-				if (info?.remote) return info
-			}
-			// workerd exposes repo metadata from info(), not as properties on
-			// the capability stub.
-			return await repo.info()
-		},
-		createToken: async (scope = 'write', ttl = 3600) => {
-			// Native createToken still throws `undefined.split` across JSRPC
-			// after mapping plaintext/token. Mint via REST when credentials
-			// exist — that path worked before #1437 preferred the binding.
-			if (restRepo) {
-				return restRepo.createToken(scope, ttl)
-			}
-			try {
-				const token = await repo.createToken(scope, ttl)
-				const plaintext = readArtifactTokenPlaintext(token)
-				return {
-					id: token.id,
-					plaintext,
-					scope: token.scope,
-					expiresAt: resolveCreatedTokenExpiry({
-						token: plaintext,
-						tokenExpiresAt:
-							typeof token.expiresAt === 'string' ? token.expiresAt : null,
-					}),
+		info: () =>
+			Effect.gen(function* () {
+				if (restRepo) {
+					const info = yield* restRepo.info()
+					if (info?.remote) return info
 				}
-			} catch (error) {
-				throw new Error(
-					`Artifacts native createToken failed: ${getErrorMessage(error)}`,
-					{ cause: error },
+				// workerd exposes repo metadata from info(), not as properties on
+				// the capability stub.
+				return yield* outbound('artifacts.native.info', () => repo.info(), {
+					timeout: artifactsOperationTimeout,
+				}).pipe(Effect.mapError(outboundCause))
+			}),
+		createToken: (scope = 'write', ttl = 3600) =>
+			Effect.gen(function* () {
+				// Native createToken still throws `undefined.split` across JSRPC
+				// after mapping plaintext/token. Mint via REST when credentials
+				// exist — that path worked before #1437 preferred the binding.
+				if (restRepo) {
+					return yield* restRepo.createToken(scope, ttl)
+				}
+				return yield* Effect.gen(function* () {
+					const token = yield* outbound(
+						'artifacts.native.createToken',
+						() => repo.createToken(scope, ttl),
+						{ timeout: artifactsOperationTimeout },
+					).pipe(Effect.mapError(outboundCause))
+					const plaintext = yield* Effect.try({
+						try: () => readArtifactTokenPlaintext(token),
+						catch: (error) => error,
+					})
+					return {
+						id: token.id,
+						plaintext,
+						scope: token.scope,
+						expiresAt: resolveCreatedTokenExpiry({
+							token: plaintext,
+							tokenExpiresAt:
+								typeof token.expiresAt === 'string' ? token.expiresAt : null,
+						}),
+					}
+				}).pipe(
+					Effect.catch((error) =>
+						Effect.fail(
+							new Error(
+								`Artifacts native createToken failed: ${getErrorMessage(error)}`,
+								{ cause: error },
+							),
+						),
+					),
 				)
-			}
-		},
-		listTokens: async () => {
-			const listed = await repo.listTokens()
-			return listed.tokens.map((token) => ({
-				id: token.id,
-				scope: token.scope,
-				expiresAt: token.expiresAt,
-				createdAt: token.createdAt,
-			}))
-		},
-		revokeToken: async (idOrPlaintext) => {
-			await repo.revokeToken(idOrPlaintext)
-		},
+			}),
+		listTokens: () =>
+			outbound('artifacts.native.listTokens', () => repo.listTokens(), {
+				timeout: artifactsOperationTimeout,
+			}).pipe(
+				Effect.mapError(outboundCause),
+				Effect.map((listed) =>
+					listed.tokens.map((token) => ({
+						id: token.id,
+						scope: token.scope,
+						expiresAt: token.expiresAt,
+						createdAt: token.createdAt,
+					})),
+				),
+			),
+		revokeToken: (idOrPlaintext) =>
+			outbound(
+				'artifacts.native.revokeToken',
+				() => repo.revokeToken(idOrPlaintext),
+				{ timeout: artifactsOperationTimeout },
+			).pipe(Effect.mapError(outboundCause), Effect.asVoid),
 	}
 }
 
@@ -339,113 +386,144 @@ function adaptNativeArtifactsBinding(
 ): ArtifactNamespaceBinding & Record<string, unknown> {
 	const rest = createArtifactsRestBinding(env, getArtifactsNamespace(env))
 	const repo = (name: string): ArtifactRepoHandle => ({
-		info: async () => {
-			const handle = await getNativeRepoOrThrow(native, name)
-			return adaptNativeRepoHandle(handle, rest?.repo(name)).info()
-		},
-		createToken: async (scope = 'write', ttl = 3600) => {
-			if (rest) {
-				return rest.repo(name).createToken(scope, ttl)
-			}
-			const handle = await getNativeRepoOrThrow(native, name)
-			return adaptNativeRepoHandle(handle).createToken(scope, ttl)
-		},
-		listTokens: async () => {
-			const handle = await getNativeRepoOrThrow(native, name)
-			return (
-				adaptNativeRepoHandle(handle, rest?.repo(name)).listTokens?.() ?? []
-			)
-		},
-		revokeToken: async (idOrPlaintext) => {
-			const handle = await getNativeRepoOrThrow(native, name)
-			await adaptNativeRepoHandle(handle, rest?.repo(name)).revokeToken?.(
-				idOrPlaintext,
-			)
-		},
+		info: () =>
+			Effect.gen(function* () {
+				const handle = yield* getNativeRepoOrThrow(native, name)
+				return yield* adaptNativeRepoHandle(handle, rest?.repo(name)).info()
+			}),
+		createToken: (scope = 'write', ttl = 3600) =>
+			Effect.gen(function* () {
+				if (rest) {
+					return yield* rest.repo(name).createToken(scope, ttl)
+				}
+				const handle = yield* getNativeRepoOrThrow(native, name)
+				return yield* adaptNativeRepoHandle(handle).createToken(scope, ttl)
+			}),
+		listTokens: () =>
+			Effect.gen(function* () {
+				const handle = yield* getNativeRepoOrThrow(native, name)
+				const adapted = adaptNativeRepoHandle(handle, rest?.repo(name))
+				return adapted.listTokens ? yield* adapted.listTokens() : []
+			}),
+		revokeToken: (idOrPlaintext) =>
+			Effect.gen(function* () {
+				const handle = yield* getNativeRepoOrThrow(native, name)
+				const adapted = adaptNativeRepoHandle(handle, rest?.repo(name))
+				if (adapted.revokeToken) {
+					yield* adapted.revokeToken(idOrPlaintext)
+				}
+			}),
 	})
 	return {
-		create: async (name, opts) => {
-			const created = await native.create(name, opts)
-			return {
-				id: created.id,
-				name: created.name,
-				description: created.description,
-				defaultBranch: created.defaultBranch,
-				remote: created.remote,
-				token: created.token,
-				expiresAt: resolveCreatedTokenExpiry({
-					token: created.token,
-					tokenExpiresAt: readOptionalTokenExpiresAt(created),
-				}),
-			}
-		},
-		get: async (name) => {
-			try {
-				const handle = await native.get(name)
+		create: (name, opts) =>
+			Effect.gen(function* () {
+				const created = yield* outbound(
+					'artifacts.native.create',
+					() => native.create(name, opts),
+					{ timeout: artifactsOperationTimeout },
+				).pipe(Effect.mapError(outboundCause))
 				return {
-					status: 'ready' as const,
+					id: created.id,
+					name: created.name,
+					description: created.description,
+					defaultBranch: created.defaultBranch,
+					remote: created.remote,
+					token: created.token,
+					expiresAt: resolveCreatedTokenExpiry({
+						token: created.token,
+						tokenExpiresAt: readOptionalTokenExpiresAt(created),
+					}),
+				}
+			}),
+		get: (name) =>
+			outbound('artifacts.native.get', () => native.get(name), {
+				timeout: artifactsOperationTimeout,
+			}).pipe(
+				Effect.mapError(outboundCause),
+				Effect.map((handle): ArtifactGetRepoResult => ({
+					status: 'ready',
 					repo: adaptNativeRepoHandle(handle, rest?.repo(name)),
-				}
-			} catch (error) {
-				const code = artifactsBindingErrorCode(error)
-				if (code === 'NOT_FOUND') {
-					return { status: 'not_found' as const }
-				}
-				if (code === 'IMPORT_IN_PROGRESS' || code === 'FORK_IN_PROGRESS') {
-					return { status: 'importing' as const, retryAfter: 5 }
-				}
-				throw error
-			}
-		},
-		fork: async (sourceName, targetName, opts) => {
-			if (rest) {
-				return await rest.fork(sourceName, targetName, opts)
-			}
-			const handle = await getNativeRepoOrThrow(native, sourceName)
-			if (typeof handle.fork !== 'function') {
-				throw new Error(
-					'Artifacts native fork is unavailable and no REST credentials are configured.',
-				)
-			}
-			const created = await handle.fork(targetName, {
-				...(opts?.description !== undefined
-					? { description: opts.description }
-					: {}),
-				...(opts?.readOnly !== undefined ? { readOnly: opts.readOnly } : {}),
-				...(opts?.defaultBranchOnly !== undefined
-					? { defaultBranchOnly: opts.defaultBranchOnly }
-					: {}),
-			})
-			return {
-				id: created.id,
-				name: created.name,
-				description: created.description,
-				defaultBranch: created.defaultBranch,
-				remote: created.remote,
-				token: created.token,
-				expiresAt: resolveCreatedTokenExpiry({
-					token: created.token,
-					tokenExpiresAt: readOptionalTokenExpiresAt(created),
+				})),
+				Effect.catch((error): Effect.Effect<ArtifactGetRepoResult, unknown> => {
+					const code = artifactsBindingErrorCode(error)
+					if (code === 'NOT_FOUND') {
+						return Effect.succeed({
+							status: 'not_found',
+						})
+					}
+					if (code === 'IMPORT_IN_PROGRESS' || code === 'FORK_IN_PROGRESS') {
+						return Effect.succeed({
+							status: 'importing',
+							retryAfter: 5,
+						})
+					}
+					return Effect.fail(error)
 				}),
-			}
-		},
-		delete: async (name) => {
-			try {
-				const deleted = await native.delete(name)
+			),
+		fork: (sourceName, targetName, opts) =>
+			Effect.gen(function* () {
+				if (rest) {
+					return yield* rest.fork(sourceName, targetName, opts)
+				}
+				const handle = yield* getNativeRepoOrThrow(native, sourceName)
+				if (typeof handle.fork !== 'function') {
+					return yield* Effect.fail(
+						new Error(
+							'Artifacts native fork is unavailable and no REST credentials are configured.',
+						),
+					)
+				}
+				const created = yield* outbound(
+					'artifacts.native.fork',
+					() =>
+						handle.fork(targetName, {
+							...(opts?.description !== undefined
+								? { description: opts.description }
+								: {}),
+							...(opts?.readOnly !== undefined
+								? { readOnly: opts.readOnly }
+								: {}),
+							...(opts?.defaultBranchOnly !== undefined
+								? { defaultBranchOnly: opts.defaultBranchOnly }
+								: {}),
+						}),
+					{ timeout: artifactsOperationTimeout },
+				).pipe(Effect.mapError(outboundCause))
 				return {
+					id: created.id,
+					name: created.name,
+					description: created.description,
+					defaultBranch: created.defaultBranch,
+					remote: created.remote,
+					token: created.token,
+					expiresAt: resolveCreatedTokenExpiry({
+						token: created.token,
+						tokenExpiresAt: readOptionalTokenExpiresAt(created),
+					}),
+				}
+			}),
+		delete: (name) =>
+			outbound('artifacts.native.delete', () => native.delete(name), {
+				timeout: artifactsOperationTimeout,
+			}).pipe(
+				Effect.mapError(outboundCause),
+				Effect.map((deleted) => ({
 					id: null,
 					alreadyDeleted: !deleted,
-				}
-			} catch (error) {
-				// A repo that is already gone counts as deleted, matching the REST
-				// binding's 404 handling, so cleanup retries stay idempotent.
-				if (artifactsBindingErrorCode(error) === 'NOT_FOUND') {
-					return { id: null, alreadyDeleted: true }
-				}
-				throw error
-			}
-		},
-		list: async (opts) => await native.list(opts),
+				})),
+				Effect.catch((error) => {
+					// A repo that is already gone counts as deleted, matching the REST
+					// binding's 404 handling, so cleanup retries stay idempotent.
+					if (artifactsBindingErrorCode(error) === 'NOT_FOUND') {
+						return Effect.succeed({ id: null, alreadyDeleted: true })
+					}
+					return Effect.fail(error)
+				}),
+			),
+		list: (opts) =>
+			outbound('artifacts.native.list', () => native.list(opts), {
+				timeout: artifactsOperationTimeout,
+			}).pipe(Effect.mapError(outboundCause)),
 		repo,
 	}
 }
@@ -457,11 +535,8 @@ function adaptNativeArtifactsBinding(
 function isCloudflareProductionApiBase(baseUrl: string | undefined) {
 	const configured = baseUrl?.trim()
 	if (!configured) return true
-	try {
-		return new URL(configured).hostname.toLowerCase() === 'api.cloudflare.com'
-	} catch {
-		return false
-	}
+	const parsed = URL.parse(configured)
+	return parsed ? parsed.hostname.toLowerCase() === 'api.cloudflare.com' : false
 }
 
 /**
@@ -511,185 +586,193 @@ function createArtifactsRestBinding(env: Env, namespace: string) {
 		return null
 	}
 	const basePath = `/client/v4/accounts/${accountId}/artifacts/namespaces/${namespace}`
-	const getRepoInfo = async (
+	const getRepoInfo = (
 		name: string,
-	): Promise<ArtifactRepoInfo | null> => {
-		const response = await requestArtifactsEnvelope<ArtifactRestRepoInfo>(
-			client,
-			{
-				method: 'GET',
-				path: `${basePath}/repos/${encodeURIComponent(name)}`,
-				treat404AsNull: true,
-			},
-		)
-		return response.result ? normalizeArtifactRepoInfo(response.result) : null
-	}
-	const repoHandle = (name: string): ArtifactRepoHandle => ({
-		info: async () => await getRepoInfo(name),
-		createToken: async (scope = 'write', ttl = 3600) => {
-			const result = await requestArtifactsApi<ArtifactRestCreateTokenResult>(
+	): Effect.Effect<ArtifactRepoInfo | null, unknown> =>
+		Effect.gen(function* () {
+			const response = yield* requestArtifactsEnvelope<ArtifactRestRepoInfo>(
 				client,
 				{
-					method: 'POST',
-					path: `${basePath}/tokens`,
-					body: {
-						repo: name,
-						scope,
-						ttl,
-					},
+					method: 'GET',
+					path: `${basePath}/repos/${encodeURIComponent(name)}`,
+					treat404AsNull: true,
 				},
 			)
-			const plaintext = readArtifactTokenPlaintext(result)
-			return {
-				id: result.id,
-				plaintext,
-				scope: result.scope,
-				expiresAt: result.expires_at,
-			}
-		},
-		listTokens: async () => {
-			const envelope = await requestArtifactsEnvelope<
-				Array<ArtifactRestStoredToken>
-			>(client, {
-				method: 'GET',
-				path: `${basePath}/tokens`,
-				query: {
-					repo: name,
-				},
-			})
-			return (envelope.result ?? []).map((token) => ({
-				id: token.id,
-				scope: token.scope,
-				expiresAt: token.expires_at,
-				createdAt: token.created_at ?? null,
-			}))
-		},
-		revokeToken: async (idOrPlaintext) => {
-			await requestArtifactsEnvelope(client, {
+			return response.result ? normalizeArtifactRepoInfo(response.result) : null
+		})
+	const repoHandle = (name: string): ArtifactRepoHandle => ({
+		info: () => getRepoInfo(name),
+		createToken: (scope = 'write', ttl = 3600) =>
+			Effect.gen(function* () {
+				const result =
+					yield* requestArtifactsApi<ArtifactRestCreateTokenResult>(client, {
+						method: 'POST',
+						path: `${basePath}/tokens`,
+						body: {
+							repo: name,
+							scope,
+							ttl,
+						},
+					})
+				const plaintext = readArtifactTokenPlaintext(result)
+				return {
+					id: result.id,
+					plaintext,
+					scope: result.scope,
+					expiresAt: result.expires_at,
+				}
+			}),
+		listTokens: () =>
+			Effect.gen(function* () {
+				const envelope = yield* requestArtifactsEnvelope<
+					Array<ArtifactRestStoredToken>
+				>(client, {
+					method: 'GET',
+					path: `${basePath}/tokens`,
+					query: {
+						repo: name,
+					},
+				})
+				return (envelope.result ?? []).map((token) => ({
+					id: token.id,
+					scope: token.scope,
+					expiresAt: token.expires_at,
+					createdAt: token.created_at ?? null,
+				}))
+			}),
+		revokeToken: (idOrPlaintext) =>
+			requestArtifactsEnvelope(client, {
 				method: 'DELETE',
 				path: `${basePath}/tokens/${encodeURIComponent(idOrPlaintext)}`,
-			})
-		},
+			}).pipe(Effect.asVoid),
 	})
 	return {
-		create: async (name, opts) => {
-			const result = await requestArtifactsApi<ArtifactRestCreateRepoResult>(
-				client,
-				{
-					method: 'POST',
+		create: (name, opts) =>
+			Effect.gen(function* () {
+				const result = yield* requestArtifactsApi<ArtifactRestCreateRepoResult>(
+					client,
+					{
+						method: 'POST',
+						path: `${basePath}/repos`,
+						body: {
+							name,
+							...(opts?.description ? { description: opts.description } : {}),
+							...(opts?.setDefaultBranch
+								? { default_branch: opts.setDefaultBranch }
+								: {}),
+							...(opts?.readOnly !== undefined
+								? { read_only: opts.readOnly }
+								: {}),
+						},
+					},
+				)
+				return {
+					id: result.id,
+					name: result.name,
+					description: result.description,
+					defaultBranch: result.default_branch,
+					remote: result.remote,
+					token: result.token,
+					expiresAt: parseArtifactTokenExpiry(result.token),
+				}
+			}),
+		get: (name) =>
+			Effect.gen(function* () {
+				const info = yield* getRepoInfo(name)
+				if (!info) {
+					return { status: 'not_found' as const }
+				}
+				return {
+					status: 'ready' as const,
+					repo: repoHandle(name),
+				}
+			}),
+		fork: (sourceName, targetName, opts) =>
+			Effect.gen(function* () {
+				const result = yield* requestArtifactsApi<ArtifactRestCreateRepoResult>(
+					client,
+					{
+						method: 'POST',
+						path: `${basePath}/repos/${encodeURIComponent(sourceName)}/fork`,
+						body: {
+							name: targetName,
+							...(opts?.description ? { description: opts.description } : {}),
+							...(opts?.readOnly !== undefined
+								? { read_only: opts.readOnly }
+								: {}),
+							...(opts?.defaultBranchOnly !== undefined
+								? { default_branch_only: opts.defaultBranchOnly }
+								: {}),
+						},
+					},
+				)
+				return {
+					id: result.id,
+					name: result.name,
+					description: result.description,
+					defaultBranch: result.default_branch,
+					remote: result.remote,
+					token: result.token,
+					expiresAt: parseArtifactTokenExpiry(result.token),
+				}
+			}),
+		delete: (name) =>
+			Effect.gen(function* () {
+				const envelope = yield* requestArtifactsEnvelope<{ id: string }>(
+					client,
+					{
+						method: 'DELETE',
+						path: `${basePath}/repos/${encodeURIComponent(name)}`,
+						treat404AsNull: true,
+					},
+				)
+				if (!envelope.result) {
+					return {
+						id: null,
+						alreadyDeleted: true,
+					}
+				}
+				return {
+					id: envelope.result.id,
+					alreadyDeleted: false,
+				}
+			}),
+		list: (opts) =>
+			Effect.gen(function* () {
+				const query: Record<string, string> = {}
+				if (opts?.limit !== undefined) {
+					query['limit'] = String(opts.limit)
+				}
+				if (opts?.cursor) {
+					query['cursor'] = opts.cursor
+				}
+				const envelope = yield* requestArtifactsEnvelope<
+					Array<ArtifactRestRepoInfo>
+				>(client, {
+					method: 'GET',
 					path: `${basePath}/repos`,
-					body: {
-						name,
-						...(opts?.description ? { description: opts.description } : {}),
-						...(opts?.setDefaultBranch
-							? { default_branch: opts.setDefaultBranch }
-							: {}),
-						...(opts?.readOnly !== undefined
-							? { read_only: opts.readOnly }
-							: {}),
-					},
-				},
-			)
-			return {
-				id: result.id,
-				name: result.name,
-				description: result.description,
-				defaultBranch: result.default_branch,
-				remote: result.remote,
-				token: result.token,
-				expiresAt: parseArtifactTokenExpiry(result.token),
-			}
-		},
-		get: async (name) => {
-			const info = await getRepoInfo(name)
-			if (!info) {
-				return { status: 'not_found' as const }
-			}
-			return {
-				status: 'ready' as const,
-				repo: repoHandle(name),
-			}
-		},
-		fork: async (sourceName, targetName, opts) => {
-			const result = await requestArtifactsApi<ArtifactRestCreateRepoResult>(
-				client,
-				{
-					method: 'POST',
-					path: `${basePath}/repos/${encodeURIComponent(sourceName)}/fork`,
-					body: {
-						name: targetName,
-						...(opts?.description ? { description: opts.description } : {}),
-						...(opts?.readOnly !== undefined
-							? { read_only: opts.readOnly }
-							: {}),
-						...(opts?.defaultBranchOnly !== undefined
-							? { default_branch_only: opts.defaultBranchOnly }
-							: {}),
-					},
-				},
-			)
-			return {
-				id: result.id,
-				name: result.name,
-				description: result.description,
-				defaultBranch: result.default_branch,
-				remote: result.remote,
-				token: result.token,
-				expiresAt: parseArtifactTokenExpiry(result.token),
-			}
-		},
-		delete: async (name) => {
-			const envelope = await requestArtifactsEnvelope<{ id: string }>(client, {
-				method: 'DELETE',
-				path: `${basePath}/repos/${encodeURIComponent(name)}`,
-				treat404AsNull: true,
-			})
-			if (!envelope.result) {
+					query,
+				})
+				const repos = (envelope.result ?? []).map((repo) => {
+					const normalized = normalizeArtifactRepoInfo(repo)
+					return {
+						id: normalized.id,
+						name: normalized.name,
+						description: normalized.description,
+						defaultBranch: normalized.defaultBranch,
+						createdAt: normalized.createdAt,
+						updatedAt: normalized.updatedAt,
+						lastPushAt: normalized.lastPushAt,
+						source: normalized.source,
+						readOnly: normalized.readOnly,
+					}
+				})
 				return {
-					id: null,
-					alreadyDeleted: true,
+					repos,
+					total: envelope.result_info?.total_count ?? repos.length,
+					cursor: envelope.result_info?.cursor,
 				}
-			}
-			return {
-				id: envelope.result.id,
-				alreadyDeleted: false,
-			}
-		},
-		list: async (opts) => {
-			const query: Record<string, string> = {}
-			if (opts?.limit !== undefined) {
-				query['limit'] = String(opts.limit)
-			}
-			if (opts?.cursor) {
-				query['cursor'] = opts.cursor
-			}
-			const envelope = await requestArtifactsEnvelope<
-				Array<ArtifactRestRepoInfo>
-			>(client, {
-				method: 'GET',
-				path: `${basePath}/repos`,
-				query,
-			})
-			const repos = (envelope.result ?? []).map((repo) => {
-				const normalized = normalizeArtifactRepoInfo(repo)
-				return {
-					id: normalized.id,
-					name: normalized.name,
-					description: normalized.description,
-					defaultBranch: normalized.defaultBranch,
-					createdAt: normalized.createdAt,
-					updatedAt: normalized.updatedAt,
-					lastPushAt: normalized.lastPushAt,
-					source: normalized.source,
-					readOnly: normalized.readOnly,
-				}
-			})
-			return {
-				repos,
-				total: envelope.result_info?.total_count ?? repos.length,
-				cursor: envelope.result_info?.cursor,
-			}
-		},
+			}),
 		repo: (name) => repoHandle(name),
 	} satisfies ArtifactNamespaceBinding & Record<string, unknown>
 }
@@ -698,7 +781,7 @@ function redactArtifactsRestPath(path: string) {
 	return path.replace(/\/tokens\/[^/?#]+/g, '/tokens/:token')
 }
 
-export async function requestArtifactsApi<T>(
+export function requestArtifactsApi<T>(
 	client: ReturnType<typeof createCloudflareRestClient>,
 	input: {
 		method: 'GET' | 'POST' | 'DELETE'
@@ -707,15 +790,19 @@ export async function requestArtifactsApi<T>(
 		body?: unknown
 		treat404AsNull?: boolean
 	},
-) {
-	const envelope = await requestArtifactsEnvelope<T>(client, input)
-	if (envelope.result == null) {
-		throw new Error(`Artifacts API returned no result for ${input.path}.`)
-	}
-	return envelope.result
+): Effect.Effect<T, unknown> {
+	return Effect.gen(function* () {
+		const envelope = yield* requestArtifactsEnvelope<T>(client, input)
+		if (envelope.result == null) {
+			return yield* Effect.fail(
+				new Error(`Artifacts API returned no result for ${input.path}.`),
+			)
+		}
+		return envelope.result
+	})
 }
 
-export async function requestArtifactsEnvelope<T>(
+export function requestArtifactsEnvelope<T>(
 	client: ReturnType<typeof createCloudflareRestClient>,
 	input: {
 		method: 'GET' | 'POST' | 'DELETE'
@@ -724,14 +811,16 @@ export async function requestArtifactsEnvelope<T>(
 		body?: unknown
 		treat404AsNull?: boolean
 	},
-) {
-	try {
-		const response = await client.rawRequest({
-			method: input.method,
-			path: input.path,
-			query: input.query,
-			body: input.body,
-		})
+): Effect.Effect<ArtifactApiEnvelope<T>, unknown> {
+	return Effect.gen(function* () {
+		const response = yield* legacy('cloudflare-rest.rawRequest', () =>
+			client.rawRequest({
+				method: input.method,
+				path: input.path,
+				query: input.query,
+				body: input.body,
+			}),
+		)
 		const envelope = response.body as ArtifactApiEnvelope<T> | null
 		if (!envelope?.success) {
 			const primaryError = envelope?.errors?.[0]
@@ -753,27 +842,28 @@ export async function requestArtifactsEnvelope<T>(
 				status: response.status,
 				cfRay: response.cfRay,
 			})
-			throw new Error(
-				message,
-				primaryError ? { cause: primaryError } : undefined,
+			return yield* Effect.fail(
+				new Error(message, primaryError ? { cause: primaryError } : undefined),
 			)
 		}
 		return envelope
-	} catch (error) {
-		if (
-			input.treat404AsNull &&
-			error instanceof CloudflareApiError &&
-			error.status === 404
-		) {
-			return {
-				result: null,
-				success: true,
-				errors: [],
-				messages: [],
-			} satisfies ArtifactApiEnvelope<T>
-		}
-		throw error
-	}
+	}).pipe(
+		Effect.catch((error) => {
+			if (
+				input.treat404AsNull &&
+				error instanceof CloudflareApiError &&
+				error.status === 404
+			) {
+				return Effect.succeed({
+					result: null,
+					success: true,
+					errors: [],
+					messages: [],
+				} satisfies ArtifactApiEnvelope<T>)
+			}
+			return Effect.fail(error)
+		}),
+	)
 }
 
 function normalizeArtifactRepoInfo(
@@ -909,67 +999,84 @@ export function buildAuthenticatedArtifactsRemote(input: {
 	return remoteUrl.toString()
 }
 
-export async function listArtifactServerRefs(input: {
-	remote: string
-	token: string
-	prefix?: string
-}) {
-	// Embed credentials in the URL so the first info/refs request is
-	// authenticated. onAuth only runs after 401; Artifacts can fail earlier.
-	const url = buildAuthenticatedArtifactsRemote({
-		remote: input.remote,
-		token: input.token,
-	})
-	const { git } = await loadIsomorphicGit()
-	// Protocol v2 follows info/refs with an ls-refs POST. Clone and push
-	// already use protocol v1, which returns the ref list in that single
-	// advertisement. The extra POST can stall with no HTTP status, and
-	// package repos are small enough that client-side prefix filtering is
-	// enough. The bounded HTTP client aborts a stalled advertisement so
-	// retries can finish inside a normal MCP tool timeout.
-	return runArtifactsGitWithRetry(() =>
-		git.listServerRefs({
-			http: createArtifactsGitHttp(),
-			url,
-			prefix: input.prefix,
-			symrefs: true,
-			protocolVersion: 1,
-		}),
-	)
-}
+export const listArtifactServerRefs = Effect.fn('repo.listArtifactServerRefs')(
+	function* (input: { remote: string; token: string; prefix?: string }) {
+		// Embed credentials in the URL so the first info/refs request is
+		// authenticated. onAuth only runs after 401; Artifacts can fail earlier.
+		const url = buildAuthenticatedArtifactsRemote({
+			remote: input.remote,
+			token: input.token,
+		})
+		const { git } = yield* legacy('worker.loadIsomorphicGit', () =>
+			loadIsomorphicGit(),
+		)
+		// Protocol v2 follows info/refs with an ls-refs POST. Clone and push
+		// already use protocol v1, which returns the ref list in that single
+		// advertisement. The extra POST can stall with no HTTP status, and
+		// package repos are small enough that client-side prefix filtering is
+		// enough. The bounded HTTP client aborts a stalled advertisement so
+		// retries can finish inside a normal MCP tool timeout.
+		return yield* runArtifactsGitWithRetry(() =>
+			outbound(
+				'git.listServerRefs',
+				() =>
+					git.listServerRefs({
+						http: createArtifactsGitHttp(),
+						url,
+						prefix: input.prefix,
+						symrefs: true,
+						protocolVersion: 1,
+					}),
+				{ timeout: artifactsOperationTimeout },
+			).pipe(Effect.mapError(outboundCause)),
+		)
+	},
+)
 
-export async function resolveArtifactDefaultBranchHead(input: {
+export const resolveArtifactDefaultBranchHead = Effect.fn(
+	'repo.resolveArtifactDefaultBranchHead',
+)(function* (input: {
 	repo: ArtifactRepoHandle
 	token?: string
 	info?: ArtifactRepoInfo | null
 }) {
-	const [info, tokenPlaintext] = await Promise.all([
-		input.info === undefined ? input.repo.info() : Promise.resolve(input.info),
-		input.token !== undefined
-			? Promise.resolve(input.token)
-			: input.repo.createToken('read', 300).then((token) => token.plaintext),
-	])
+	const [info, tokenPlaintext] = yield* Effect.all(
+		[
+			input.info === undefined ? input.repo.info() : Effect.succeed(input.info),
+			input.token !== undefined
+				? Effect.succeed(input.token)
+				: input.repo
+						.createToken('read', 300)
+						.pipe(Effect.map((token) => token.plaintext)),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (!info?.remote) {
-		throw new Error('Artifact repo remote URL is unavailable.')
+		return yield* Effect.fail(
+			new Error('Artifact repo remote URL is unavailable.'),
+		)
 	}
 	if (typeof tokenPlaintext !== 'string' || tokenPlaintext.length === 0) {
-		throw new Error('Artifacts createToken result is missing plaintext.')
+		return yield* Effect.fail(
+			new Error('Artifacts createToken result is missing plaintext.'),
+		)
 	}
 	const refName = `refs/heads/${info.defaultBranch || 'main'}`
-	let refs: Awaited<ReturnType<typeof listArtifactServerRefs>>
-	try {
-		refs = await listArtifactServerRefs({
-			remote: info.remote,
-			token: tokenPlaintext,
-			prefix: refName,
-		})
-	} catch (error) {
-		throw wrapArtifactsGitHttpError({
-			operation: 'listServerRefs',
-			remote: info.remote,
-			error,
-		})
-	}
+	const refs = yield* listArtifactServerRefs({
+		remote: info.remote,
+		token: tokenPlaintext,
+		prefix: refName,
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.fail(
+				wrapArtifactsGitHttpError({
+					operation: 'listServerRefs',
+					remote: info.remote,
+					error,
+				}),
+			),
+		),
+	)
 	const branchRef = refs.find((ref) => ref.ref === refName)
 	if (!branchRef?.oid) {
 		return null
@@ -979,7 +1086,7 @@ export async function resolveArtifactDefaultBranchHead(input: {
 		defaultBranch: info.defaultBranch || 'main',
 		commit: branchRef.oid,
 	}
-}
+})
 
 export function isLoopbackHostname(hostname: string) {
 	return (
@@ -1002,16 +1109,14 @@ export function isSnapshotOnlyArtifactsRemote(
 ) {
 	const apiBaseUrl = env.CLOUDFLARE_API_BASE_URL?.trim()
 	if (!apiBaseUrl) return false
-	try {
-		const url = new URL(remote)
-		return (
-			url.protocol === 'http:' &&
-			isLoopbackHostname(url.hostname) &&
-			url.origin === new URL(apiBaseUrl).origin
-		)
-	} catch {
-		return false
-	}
+	const url = URL.parse(remote)
+	const apiUrl = URL.parse(apiBaseUrl)
+	if (!url || !apiUrl) return false
+	return (
+		url.protocol === 'http:' &&
+		isLoopbackHostname(url.hostname) &&
+		url.origin === apiUrl.origin
+	)
 }
 
 export function isArtifactRepoNotFoundError(error: unknown) {
@@ -1049,16 +1154,14 @@ function isArtifactRepoAlreadyExistsError(error: unknown) {
 	)
 }
 
-function waitForArtifactRepoCheck(delayMs: number) {
-	return new Promise((resolve) => setTimeout(resolve, delayMs))
-}
-
-async function waitForArtifactRepoReadyAfterCreateConflict(input: {
+const waitForArtifactRepoReadyAfterCreateConflict = Effect.fn(
+	'repo.waitForArtifactRepoReadyAfterCreateConflict',
+)(function* (input: {
 	binding: ArtifactNamespaceBinding
 	repoId: string
 	maxAttempts?: number
 	delayMs?: number
-}): Promise<ArtifactRepoReadyResult> {
+}) {
 	// Cloudflare can return ALREADY_EXISTS from create while get still reports
 	// not_found (post-delete ghost reservation, or fork provision lag). Retry
 	// create when get stays absent so callers that need bootstrapAccess (community
@@ -1067,107 +1170,128 @@ async function waitForArtifactRepoReadyAfterCreateConflict(input: {
 	const delayMs = input.delayMs ?? 100
 	let lastStatus = 'not_found'
 	for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-		const result = await input.binding.get(input.repoId)
+		const result = yield* input.binding.get(input.repoId)
 		if (result.status === 'ready') {
-			return { recreated: false, repo: result.repo }
+			return {
+				recreated: false,
+				repo: result.repo,
+			} satisfies ArtifactRepoReadyResult
 		}
 		lastStatus = result.status
 		if (result.status === 'importing') {
-			throw new Error(
-				`Artifacts repo "${input.repoId}" is importing. Retry after ${result.retryAfter}s.`,
+			return yield* Effect.fail(
+				new Error(
+					`Artifacts repo "${input.repoId}" is importing. Retry after ${result.retryAfter}s.`,
+				),
 			)
 		}
 		if (result.status === 'not_found') {
-			try {
-				const created = await input.binding.create(input.repoId, {
-					readOnly: false,
-				})
+			const createdOrNull = yield* input.binding
+				.create(input.repoId, { readOnly: false })
+				.pipe(
+					Effect.catch((error) => {
+						if (!isArtifactRepoAlreadyExistsError(error)) {
+							return Effect.fail(error)
+						}
+						return Effect.succeed(null)
+					}),
+				)
+			if (createdOrNull) {
 				return {
 					recreated: true,
 					bootstrapAccess: {
-						defaultBranch: created.defaultBranch,
-						remote: created.remote,
-						token: created.token,
-						expiresAt: created.expiresAt,
+						defaultBranch: createdOrNull.defaultBranch,
+						remote: createdOrNull.remote,
+						token: createdOrNull.token,
+						expiresAt: createdOrNull.expiresAt,
 					},
-					repo: input.binding.repo(created.name),
-				}
-			} catch (error) {
-				if (!isArtifactRepoAlreadyExistsError(error)) {
-					throw error
-				}
+					repo: input.binding.repo(createdOrNull.name),
+				} satisfies ArtifactRepoReadyResult
 			}
 		}
 		if (attempt < maxAttempts) {
-			await waitForArtifactRepoCheck(delayMs)
+			yield* Effect.sleep(Duration.millis(delayMs))
 		}
 	}
-	throw new Error(
-		`Artifacts repo "${input.repoId}" is ${lastStatus} after create conflict.`,
+	return yield* Effect.fail(
+		new Error(
+			`Artifacts repo "${input.repoId}" is ${lastStatus} after create conflict.`,
+		),
 	)
-}
+})
 
-export async function ensureArtifactRepoReady(
-	env: Env,
-	repoId: string,
-	binding: ArtifactNamespaceBinding = getArtifactsBinding(env),
-): Promise<ArtifactRepoReadyResult> {
-	const existing = await binding.get(repoId)
-	if (existing.status === 'ready') {
-		return { recreated: false, repo: existing.repo }
-	}
-	if (existing.status === 'importing') {
-		throw new Error(
-			`Artifacts repo "${repoId}" is importing. Retry after ${existing.retryAfter}s.`,
-		)
-	}
-	let created: Awaited<ReturnType<ArtifactNamespaceBinding['create']>>
-	try {
-		created = await binding.create(repoId, { readOnly: false })
-	} catch (error) {
-		if (isArtifactRepoAlreadyExistsError(error)) {
-			return await waitForArtifactRepoReadyAfterCreateConflict({
-				binding,
-				repoId,
-			})
-		}
-		throw error
-	}
-	const bootstrapAccess = {
-		defaultBranch: created.defaultBranch,
-		remote: created.remote,
-		token: created.token,
-		expiresAt: created.expiresAt,
-	}
-	return {
-		recreated: true,
-		bootstrapAccess,
-		repo: binding.repo(created.name),
-	}
-}
-
-export async function resolveArtifactSourceRepo(env: Env, repoId: string) {
-	const binding = getArtifactsBinding(env)
-	const result = await ensureArtifactRepoReady(env, repoId, binding)
-	return result.repo
-}
-
-export async function resolveExistingArtifactSourceRepo(
+export const ensureArtifactRepoReady = Effect.fn(
+	'repo.ensureArtifactRepoReady',
+)(function* (
 	env: Env,
 	repoId: string,
 	binding: ArtifactNamespaceBinding = getArtifactsBinding(env),
 ) {
-	const result = await binding.get(repoId)
+	const existing = yield* binding.get(repoId)
+	if (existing.status === 'ready') {
+		return {
+			recreated: false,
+			repo: existing.repo,
+		} satisfies ArtifactRepoReadyResult
+	}
+	if (existing.status === 'importing') {
+		return yield* Effect.fail(
+			new Error(
+				`Artifacts repo "${repoId}" is importing. Retry after ${existing.retryAfter}s.`,
+			),
+		)
+	}
+	return yield* binding.create(repoId, { readOnly: false }).pipe(
+		Effect.map((created): ArtifactRepoReadyResult => ({
+			recreated: true,
+			bootstrapAccess: {
+				defaultBranch: created.defaultBranch,
+				remote: created.remote,
+				token: created.token,
+				expiresAt: created.expiresAt,
+			},
+			repo: binding.repo(created.name),
+		})),
+		Effect.catch((error) => {
+			if (isArtifactRepoAlreadyExistsError(error)) {
+				return waitForArtifactRepoReadyAfterCreateConflict({
+					binding,
+					repoId,
+				})
+			}
+			return Effect.fail(error)
+		}),
+	)
+})
+
+export const resolveArtifactSourceRepo = Effect.fn(
+	'repo.resolveArtifactSourceRepo',
+)(function* (env: Env, repoId: string) {
+	const binding = getArtifactsBinding(env)
+	const result = yield* ensureArtifactRepoReady(env, repoId, binding)
+	return result.repo
+})
+
+export const resolveExistingArtifactSourceRepo = Effect.fn(
+	'repo.resolveExistingArtifactSourceRepo',
+)(function* (
+	env: Env,
+	repoId: string,
+	binding: ArtifactNamespaceBinding = getArtifactsBinding(env),
+) {
+	const result = yield* binding.get(repoId)
 	if (result.status === 'ready') {
 		return result.repo
 	}
 	if (result.status === 'not_found') {
 		return null
 	}
-	throw new Error(
-		`Artifacts repo "${repoId}" is ${result.status}. Retry after ${result.retryAfter}s.`,
+	return yield* Effect.fail(
+		new Error(
+			`Artifacts repo "${repoId}" is ${result.status}. Retry after ${result.retryAfter}s.`,
+		),
 	)
-}
+})
 
 /**
  * Durable non-default ref that keeps published-only codemod commits fetchable
@@ -1178,47 +1302,51 @@ export const kodyPublishedBranchName = 'kody-published'
 export const kodyPublishedRef = `refs/heads/${kodyPublishedBranchName}`
 
 /** Tip of {@link kodyPublishedRef}, or null when the repo or ref is missing. */
-export async function resolveArtifactSourceKodyPublishedTip(
-	env: Env,
-	repoId: string,
-) {
-	const repo = await resolveExistingArtifactSourceRepo(env, repoId)
+export const resolveArtifactSourceKodyPublishedTip = Effect.fn(
+	'repo.resolveArtifactSourceKodyPublishedTip',
+)(function* (env: Env, repoId: string) {
+	const repo = yield* resolveExistingArtifactSourceRepo(env, repoId)
 	if (!repo) return null
-	const [info, token] = await Promise.all([
-		repo.info(),
-		repo.createToken('read', 300),
-	])
+	const [info, token] = yield* Effect.all(
+		[repo.info(), repo.createToken('read', 300)],
+		{ concurrency: 'unbounded' },
+	)
 	if (!info?.remote) {
-		throw new Error('Artifact repo remote URL is unavailable.')
+		return yield* Effect.fail(
+			new Error('Artifact repo remote URL is unavailable.'),
+		)
 	}
-	let refs: Awaited<ReturnType<typeof listArtifactServerRefs>>
-	try {
-		refs = await listArtifactServerRefs({
-			remote: info.remote,
-			token: token.plaintext,
-			prefix: kodyPublishedRef,
-		})
-	} catch (error) {
-		throw wrapArtifactsGitHttpError({
-			operation: 'listServerRefs',
-			remote: info.remote,
-			error,
-		})
-	}
+	const refs = yield* listArtifactServerRefs({
+		remote: info.remote,
+		token: token.plaintext,
+		prefix: kodyPublishedRef,
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.fail(
+				wrapArtifactsGitHttpError({
+					operation: 'listServerRefs',
+					remote: info.remote,
+					error,
+				}),
+			),
+		),
+	)
 	return refs.find((ref) => ref.ref === kodyPublishedRef)?.oid ?? null
-}
+})
 
-export async function resolveArtifactSourceHead(env: Env, repoId: string) {
-	const repo = await resolveExistingArtifactSourceRepo(env, repoId)
+export const resolveArtifactSourceHead = Effect.fn(
+	'repo.resolveArtifactSourceHead',
+)(function* (env: Env, repoId: string) {
+	const repo = yield* resolveExistingArtifactSourceRepo(env, repoId)
 	if (!repo) {
 		return {
 			branch: 'main',
 			commit: null,
 		}
 	}
-	const ref = await resolveArtifactDefaultBranchHead({ repo })
+	const ref = yield* resolveArtifactDefaultBranchHead({ repo })
 	return {
 		branch: ref?.defaultBranch ?? 'main',
 		commit: ref?.commit ?? null,
 	}
-}
+})

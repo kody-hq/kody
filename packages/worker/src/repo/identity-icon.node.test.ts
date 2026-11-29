@@ -1,4 +1,6 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import {
 	buildIdentityIconCacheKey,
@@ -14,8 +16,8 @@ import type * as EntitySources from './entity-sources.ts'
 
 const mocks = vi.hoisted(() => ({
 	readFirstArtifactFileAtCommit: vi.fn(),
-	updateEntitySource: vi.fn<typeof EntitySources.updateEntitySource>(
-		async () => true,
+	updateEntitySource: vi.fn<typeof EntitySources.updateEntitySource>(() =>
+		Effect.succeed(true),
 	),
 }))
 
@@ -150,20 +152,24 @@ test('identity icon commit prefers published for packages and indexed for repos'
 test('getIdentityIconObject prefers .kody/icon and skips package-app icons unless requested', async () => {
 	const { env } = iconEnv()
 	const png = createPngHeader(64, 64)
-	mocks.readFirstArtifactFileAtCommit.mockResolvedValue({
-		path: '.kody/icon.png',
-		bytes: png,
-	})
+	mocks.readFirstArtifactFileAtCommit.mockImplementation(() =>
+		Effect.succeed({
+			path: '.kody/icon.png',
+			bytes: png,
+		}),
+	)
 
-	const result = await getIdentityIconObject({
-		env,
-		repoId: 'repo-1',
-		iconCommit: 'commit-1',
-		ownerUserId: ownerIdFromStored('user-1'),
-		leafName: 'notes',
-		includePackageAppIcon: true,
-		isServableCommit: async () => true,
-	})
+	const result = await runEdge(
+		getIdentityIconObject({
+			env,
+			repoId: 'repo-1',
+			iconCommit: 'commit-1',
+			ownerUserId: ownerIdFromStored('user-1'),
+			leafName: 'notes',
+			includePackageAppIcon: true,
+			isServableCommit: async () => true,
+		}),
+	)
 
 	expect(result.descriptor.sourcePath).toBe('.kody/icon.png')
 	expect(result.descriptor.contentType).toBe('image/webp')
@@ -177,16 +183,20 @@ test('getIdentityIconObject prefers .kody/icon and skips package-app icons unles
 	)
 
 	mocks.readFirstArtifactFileAtCommit.mockClear()
-	mocks.readFirstArtifactFileAtCommit.mockResolvedValue(null)
-	await getIdentityIconObject({
-		env,
-		repoId: 'repo-2',
-		iconCommit: 'commit-2',
-		ownerUserId: ownerIdFromStored('user-1'),
-		leafName: 'plain-repo',
-		includePackageAppIcon: false,
-		isServableCommit: async () => true,
-	})
+	mocks.readFirstArtifactFileAtCommit.mockImplementation(() =>
+		Effect.succeed(null),
+	)
+	await runEdge(
+		getIdentityIconObject({
+			env,
+			repoId: 'repo-2',
+			iconCommit: 'commit-2',
+			ownerUserId: ownerIdFromStored('user-1'),
+			leafName: 'plain-repo',
+			includePackageAppIcon: false,
+			isServableCommit: async () => true,
+		}),
+	)
 	const [lookup] = mocks.readFirstArtifactFileAtCommit.mock.calls[0] as [
 		{ filePaths: Array<string> },
 	]
@@ -212,11 +222,13 @@ test('deleteIdentityIconAssets keeps the current commit and refresh stamps live 
 		'{}',
 	)
 
-	await deleteIdentityIconAssets({
-		env,
-		repoId: 'repo-1',
-		keepCommits: ['new'],
-	})
+	await runEdge(
+		deleteIdentityIconAssets({
+			env,
+			repoId: 'repo-1',
+			keepCommits: ['new'],
+		}),
+	)
 	expect(Array.from(kvValues.keys()).sort()).toEqual([
 		`derived-cache:v1:${buildIdentityIconCacheKey({ repoId: 'repo-1', commit: 'new' })}`,
 		`derived-cache:v1:${buildIdentityIconCacheKey({ repoId: 'repo-2', commit: 'old' })}`,
@@ -225,21 +237,25 @@ test('deleteIdentityIconAssets keeps the current commit and refresh stamps live 
 		buildIdentityIconR2Key({ repoId: 'repo-1', commit: 'new' }),
 	])
 
-	await refreshIdentityIconForSource({
-		env: { ...env, BUNDLE_ARTIFACTS_KV: undefined } as unknown as Env,
-		source: source({ entity_kind: 'package', repo_id: 'repo-1' }),
-		iconCommit: 'head-0',
-		indexLiveHead: true,
-	})
+	await runEdge(
+		refreshIdentityIconForSource({
+			env: { ...env, BUNDLE_ARTIFACTS_KV: undefined } as unknown as Env,
+			source: source({ entity_kind: 'package', repo_id: 'repo-1' }),
+			iconCommit: 'head-0',
+			indexLiveHead: true,
+		}),
+	)
 	expect(mocks.updateEntitySource).not.toHaveBeenCalled()
 	expect(r2Values.size).toBe(1)
 
-	await refreshIdentityIconForSource({
-		env,
-		source: source({ entity_kind: 'repo', repo_id: 'repo-1' }),
-		iconCommit: 'head-1',
-		indexLiveHead: true,
-	})
+	await runEdge(
+		refreshIdentityIconForSource({
+			env,
+			source: source({ entity_kind: 'repo', repo_id: 'repo-1' }),
+			iconCommit: 'head-1',
+			indexLiveHead: true,
+		}),
+	)
 	expect(mocks.updateEntitySource).toHaveBeenCalledWith(
 		env.APP_DB,
 		expect.objectContaining({

@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import {
 	ArtifactsGitUnavailableError,
@@ -92,25 +94,29 @@ test('Artifacts git HTTP helpers classify transient statuses, wrap messages, and
 
 	const operation = vi
 		.fn()
-		.mockRejectedValueOnce(httpError(500))
-		.mockRejectedValueOnce(httpError(503))
-		.mockResolvedValueOnce([{ ref: 'refs/heads/main', oid: 'abc' }])
+		.mockReturnValueOnce(Effect.fail(httpError(500)))
+		.mockReturnValueOnce(Effect.fail(httpError(503)))
+		.mockReturnValueOnce(
+			Effect.succeed([{ ref: 'refs/heads/main', oid: 'abc' }]),
+		)
 
-	await expect(runArtifactsGitWithRetry(operation, [0, 0])).resolves.toEqual([
-		{ ref: 'refs/heads/main', oid: 'abc' },
-	])
+	await expect(
+		runEdge(runArtifactsGitWithRetry(operation, [0, 0])),
+	).resolves.toEqual([{ ref: 'refs/heads/main', oid: 'abc' }])
 	expect(operation).toHaveBeenCalledTimes(3)
 
-	const authFailure = vi.fn().mockRejectedValue(httpError(401, 'Unauthorized'))
-	await expect(runArtifactsGitWithRetry(authFailure, [0, 0])).rejects.toThrow(
-		/HTTP Error: 401/,
-	)
+	const authFailure = vi
+		.fn()
+		.mockReturnValue(Effect.fail(httpError(401, 'Unauthorized')))
+	await expect(
+		runEdge(runArtifactsGitWithRetry(authFailure, [0, 0])),
+	).rejects.toThrow(/HTTP Error: 401/)
 	expect(authFailure).toHaveBeenCalledTimes(1)
 
-	const persistent = vi.fn().mockRejectedValue(httpError(500))
-	await expect(runArtifactsGitWithRetry(persistent, [0, 0])).rejects.toThrow(
-		/HTTP Error: 500/,
-	)
+	const persistent = vi.fn().mockReturnValue(Effect.fail(httpError(500)))
+	await expect(
+		runEdge(runArtifactsGitWithRetry(persistent, [0, 0])),
+	).rejects.toThrow(/HTTP Error: 500/)
 	expect(persistent).toHaveBeenCalledTimes(3)
 
 	const timeout = new Error('Artifacts git request timed out after 8000ms.')
@@ -128,10 +134,12 @@ test('Artifacts git HTTP helpers classify transient statuses, wrap messages, and
 	).toBe(false)
 	const timedOutThenOk = vi
 		.fn()
-		.mockRejectedValueOnce(timeout)
-		.mockResolvedValueOnce([{ ref: 'refs/heads/main', oid: 'after-timeout' }])
+		.mockReturnValueOnce(Effect.fail(timeout))
+		.mockReturnValueOnce(
+			Effect.succeed([{ ref: 'refs/heads/main', oid: 'after-timeout' }]),
+		)
 	await expect(
-		runArtifactsGitWithRetry(timedOutThenOk, [0, 0]),
+		runEdge(runArtifactsGitWithRetry(timedOutThenOk, [0, 0])),
 	).resolves.toEqual([{ ref: 'refs/heads/main', oid: 'after-timeout' }])
 	expect(timedOutThenOk).toHaveBeenCalledTimes(2)
 })
@@ -165,17 +173,19 @@ test('Artifacts git packfile corruption is transient, wrapped for git clone, and
 
 	const operation = vi
 		.fn()
-		.mockRejectedValueOnce(corruption)
-		.mockResolvedValueOnce({ cloned: true })
-	await expect(runArtifactsGitWithRetry(operation, [0, 0])).resolves.toEqual({
+		.mockReturnValueOnce(Effect.fail(corruption))
+		.mockReturnValueOnce(Effect.succeed({ cloned: true }))
+	await expect(
+		runEdge(runArtifactsGitWithRetry(operation, [0, 0])),
+	).resolves.toEqual({
 		cloned: true,
 	})
 	expect(operation).toHaveBeenCalledTimes(2)
 
-	const persistent = vi.fn().mockRejectedValue(corruption)
-	await expect(runArtifactsGitWithRetry(persistent, [0, 0])).rejects.toThrow(
-		/Packfile payload corrupted/,
-	)
+	const persistent = vi.fn().mockReturnValue(Effect.fail(corruption))
+	await expect(
+		runEdge(runArtifactsGitWithRetry(persistent, [0, 0])),
+	).rejects.toThrow(/Packfile payload corrupted/)
 	expect(persistent).toHaveBeenCalledTimes(3)
 })
 

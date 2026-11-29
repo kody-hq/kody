@@ -1,4 +1,10 @@
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import {
+	apiTokenScopeIncludes,
+	type ApiTokenScope,
+} from '#worker/api-tokens/scopes.ts'
 import { viewerCanReadSavedPackage } from '#worker/app/package-viewer-access.ts'
 import {
 	checkOrgWide,
@@ -9,15 +15,11 @@ import {
 } from '#worker/authorization/authorize.ts'
 import { resolvePackagePageUrl } from '#worker/community/package-url.ts'
 import { findPublicOwnerIdentityByHandle } from '#worker/identity/user-lookup.ts'
-import { kodyPackageIdPattern } from '#worker/package-registry/types.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import { kodyPackageIdPattern } from '#worker/package-registry/types.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { getEntitySourceByEntity } from '#worker/repo/entity-sources.ts'
 import { getUserRepoByName } from '#worker/repo/user-repos.ts'
-import {
-	apiTokenScopeIncludes,
-	type ApiTokenScope,
-} from '#worker/api-tokens/scopes.ts'
 
 export type GitHttpResourceKind = 'package' | 'repo'
 
@@ -49,6 +51,7 @@ export function parseGitCredentialRepoPath(path: string): {
 	const repoPart = parts[1] ?? ''
 	const ownerHandle = ownerPart.startsWith('@') ? ownerPart.slice(1) : ownerPart
 	let repoSegment: string
+	// effect-check: allow sync decodeURIComponent throws on malformed percent-encoding
 	try {
 		repoSegment = decodeURIComponent(repoPart)
 	} catch {
@@ -75,14 +78,16 @@ export function parseGitCredentialRepoPath(path: string): {
  * A user-owned `setup-git` token (`org_binding: user`) must therefore open
  * every `@owner/name.git` the person can already access in any org.
  */
-export async function resolveGitHttpTargetAccess(input: {
+export const resolveGitHttpTargetAccess = Effect.fn(
+	'repo.resolveGitHttpTargetAccess',
+)(function* (input: {
 	env: Env
 	viewer: Pick<McpUserContext, 'userId' | 'username'>
 	ownerHandle: string
 	repoName: string
 	scopes: ReadonlyArray<ApiTokenScope> | null
 	needWrite: boolean
-}): Promise<ResolvedGitHttpTarget | null> {
+}) {
 	const hasReadScope = apiTokenScopesAllow(input.scopes, 'package:read')
 	const hasWriteScope = apiTokenScopesAllow(input.scopes, 'package:write')
 	// Receive-pack needs write scope (write-only ok). Upload-pack needs read.
@@ -93,26 +98,33 @@ export async function resolveGitHttpTargetAccess(input: {
 		return null
 	}
 
-	const identity = await findPublicOwnerIdentityByHandle({
-		db: input.env.APP_DB,
-		handle: input.ownerHandle,
-	})
+	const identity = yield* legacy(
+		'identity.findPublicOwnerIdentityByHandle',
+		() =>
+			findPublicOwnerIdentityByHandle({
+				db: input.env.APP_DB,
+				handle: input.ownerHandle,
+			}),
+	)
 	if (!identity) return null
 
-	const packagePage = await resolvePackagePageUrl({
-		db: input.env.APP_DB,
-		username: identity.handle,
-		kodyId: input.repoName,
-	})
+	const packagePage = yield* legacy('community.resolvePackagePageUrl', () =>
+		resolvePackagePageUrl({
+			db: input.env.APP_DB,
+			username: identity.handle,
+			kodyId: input.repoName,
+		}),
+	)
 	if (packagePage?.kind === 'package' && packagePage.savedPackage) {
-		const access = await loadScopedPackageAccess({
+		const savedPackage = packagePage.savedPackage
+		const access = yield* loadScopedPackageAccess({
 			env: input.env,
 			viewer: input.viewer,
 			ownerId: packagePage.userId,
 			scopes: input.scopes,
 		})
 		const resource = packageResource({
-			id: packagePage.savedPackage.id,
+			id: savedPackage.id,
 			userId: packagePage.userId,
 		})
 		const canWrite =
@@ -127,59 +139,63 @@ export async function resolveGitHttpTargetAccess(input: {
 		if (input.needWrite) {
 			// Write access, or readable-without-write (caller returns 403).
 			if (canWrite || canRead) {
-				const source = await getEntitySourceByEntity(input.env.APP_DB, {
+				const source = yield* getEntitySourceByEntity(input.env.APP_DB, {
 					userId: packagePage.userId,
 					entityKind: 'package',
-					entityId: packagePage.savedPackage.id,
+					entityId: savedPackage.id,
 				})
 				if (!source?.repo_id) return null
 				return {
 					ownerHandle: identity.handle,
 					repoName: packagePage.kodyId,
 					resourceKind: 'package',
-					resourceId: packagePage.savedPackage.id,
+					resourceId: savedPackage.id,
 					resourceOrgId: packagePage.userId,
 					sourceId: source.id,
 					repoId: source.repo_id,
 					canRead,
 					canWrite,
-				}
+				} satisfies ResolvedGitHttpTarget
 			}
 		} else {
-			const canView = await viewerCanReadSavedPackage({
-				env: input.env,
-				viewer: input.viewer,
-				ownerId: packagePage.userId,
-				packageId: packagePage.savedPackage.id,
-			})
+			const canView = yield* legacy('app.viewerCanReadSavedPackage', () =>
+				viewerCanReadSavedPackage({
+					env: input.env,
+					viewer: input.viewer,
+					ownerId: packagePage.userId,
+					packageId: savedPackage.id,
+				}),
+			)
 			if (canView && canRead) {
-				const source = await getEntitySourceByEntity(input.env.APP_DB, {
+				const source = yield* getEntitySourceByEntity(input.env.APP_DB, {
 					userId: packagePage.userId,
 					entityKind: 'package',
-					entityId: packagePage.savedPackage.id,
+					entityId: savedPackage.id,
 				})
 				if (!source?.repo_id) return null
 				return {
 					ownerHandle: identity.handle,
 					repoName: packagePage.kodyId,
 					resourceKind: 'package',
-					resourceId: packagePage.savedPackage.id,
+					resourceId: savedPackage.id,
 					resourceOrgId: packagePage.userId,
 					sourceId: source.id,
 					repoId: source.repo_id,
 					canRead: true,
 					canWrite,
-				}
+				} satisfies ResolvedGitHttpTarget
 			}
 		}
 	}
 
-	const userRepo = await getUserRepoByName(input.env.APP_DB, {
-		userId: identity.ownerId,
-		name: input.repoName,
-	})
+	const userRepo = yield* legacy('repo.getUserRepoByName', () =>
+		getUserRepoByName(input.env.APP_DB, {
+			userId: identity.ownerId,
+			name: input.repoName,
+		}),
+	)
 	if (!userRepo) return null
-	const access = await loadScopedPackageAccess({
+	const access = yield* loadScopedPackageAccess({
 		env: input.env,
 		viewer: input.viewer,
 		ownerId: identity.ownerId,
@@ -197,7 +213,7 @@ export async function resolveGitHttpTargetAccess(input: {
 	} else if (!canRead) {
 		return null
 	}
-	const source = await getEntitySourceByEntity(input.env.APP_DB, {
+	const source = yield* getEntitySourceByEntity(input.env.APP_DB, {
 		userId: identity.ownerId,
 		entityKind: 'repo',
 		entityId: userRepo.id,
@@ -213,8 +229,8 @@ export async function resolveGitHttpTargetAccess(input: {
 		repoId: source.repo_id,
 		canRead,
 		canWrite,
-	}
-}
+	} satisfies ResolvedGitHttpTarget
+})
 
 function apiTokenScopesAllow(
 	scopes: ReadonlyArray<ApiTokenScope> | null,
@@ -224,27 +240,33 @@ function apiTokenScopesAllow(
 	return apiTokenScopeIncludes(scopes, required)
 }
 
-async function loadScopedPackageAccess(input: {
-	env: Env
-	viewer: Pick<McpUserContext, 'userId' | 'username'>
-	/** Resource owner org id (`@owner` of the git URL), never the login org. */
-	ownerId: string
-	scopes: ReadonlyArray<ApiTokenScope> | null
-}): Promise<EffectivePermissions | null> {
-	// Bind to the resource owner's org — not token.org_id / MCP login org.
-	const binding = await loadOrgBindingForOrg(
-		input.env.APP_DB,
-		input.viewer.userId,
-		input.ownerId,
-	)
-	if (!binding) return null
-	return computeEffectivePermissions({
-		env: input.env,
-		request: deriveRequestContext({
-			user: input.viewer,
-			source: { kind: 'api-token', tokenId: 'git-http' },
-			orgBinding: binding,
-			scopes: input.scopes,
-		}),
-	})
-}
+const loadScopedPackageAccess = Effect.fn('repo.loadScopedPackageAccess')(
+	function* (input: {
+		env: Env
+		viewer: Pick<McpUserContext, 'userId' | 'username'>
+		/** Resource owner org id (`@owner` of the git URL), never the login org. */
+		ownerId: string
+		scopes: ReadonlyArray<ApiTokenScope> | null
+	}): Effect.fn.Return<EffectivePermissions | null, unknown> {
+		// Bind to the resource owner's org — not token.org_id / MCP login org.
+		const binding = yield* legacy('orgs.loadOrgBindingForOrg', () =>
+			loadOrgBindingForOrg(
+				input.env.APP_DB,
+				input.viewer.userId,
+				input.ownerId,
+			),
+		)
+		if (!binding) return null
+		return yield* legacy('authorization.computeEffectivePermissions', () =>
+			computeEffectivePermissions({
+				env: input.env,
+				request: deriveRequestContext({
+					user: input.viewer,
+					source: { kind: 'api-token', tokenId: 'git-http' },
+					orgBinding: binding,
+					scopes: input.scopes,
+				}),
+			}),
+		)
+	},
+)

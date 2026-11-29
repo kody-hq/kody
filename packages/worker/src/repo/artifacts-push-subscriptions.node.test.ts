@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -100,21 +101,23 @@ function createDb() {
 }
 
 async function seedSource(db: D1Database) {
-	await insertEntitySource(db, {
-		id: sourceId,
-		user_id: userId,
-		entity_kind: 'package',
-		entity_id: 'package-1',
-		repo_id: repoName,
-		published_commit: null,
-		indexed_commit: null,
-		manifest_path: 'package.json',
-		source_root: '/',
-		last_external_check_at: null,
-		external_check_until: null,
-		created_at: '2026-05-01T00:00:00.000Z',
-		updated_at: '2026-05-01T00:00:00.000Z',
-	})
+	await runEdge(
+		insertEntitySource(db, {
+			id: sourceId,
+			user_id: userId,
+			entity_kind: 'package',
+			entity_id: 'package-1',
+			repo_id: repoName,
+			published_commit: null,
+			indexed_commit: null,
+			manifest_path: 'package.json',
+			source_root: '/',
+			last_external_check_at: null,
+			external_check_until: null,
+			created_at: '2026-05-01T00:00:00.000Z',
+			updated_at: '2026-05-01T00:00:00.000Z',
+		}),
+	)
 }
 
 function createEnv(db: D1Database) {
@@ -143,13 +146,16 @@ async function setup(routes: Record<string, Route>) {
 		return route()
 	})
 	const ensure = () =>
-		ensureArtifactsRepoPushSubscription({
-			env: createEnv(db),
-			userId,
-			sourceId,
-			repoName,
-		})
-	const stored = () => getArtifactsPushSubscriptionBySourceId(db, sourceId)
+		runEdge(
+			ensureArtifactsRepoPushSubscription({
+				env: createEnv(db),
+				userId,
+				sourceId,
+				repoName,
+			}),
+		)
+	const stored = () =>
+		runEdge(getArtifactsPushSubscriptionBySourceId(db, sourceId))
 	return { db, calls, ensure, stored }
 }
 
