@@ -30,7 +30,11 @@ import {
 	filterSentryEvent,
 } from '#worker/sentry-options.ts'
 import type { ErrorEvent } from '@sentry/cloudflare'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError, isMcpCallerError } from '#mcp/caller-error.ts'
+import {
+	buildExternalPublishSnapshotTooLargeMessage,
+	externalPublishSnapshotMaxTotalBytes,
+} from '#worker/repo/external-publish-clone.ts'
 import { buildArtifactsHeadChangedBeforePublishMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
 import { durablePublishWorkflowCode } from './durable-publish-result.ts'
 import {
@@ -1567,12 +1571,38 @@ test('a reconciled push run that dies backs its head off and fails without a sec
 	publishRunMocks.publishReconciledPush.mockRejectedValue(
 		new Error('step timed out'),
 	)
-	await expect(run()).rejects.toThrow('step timed out')
+	const failure = await run().catch((error: unknown) => error)
+	if (!(failure instanceof Error)) throw new Error('Expected a failure.')
+	expect(failure.message).toBe('step timed out')
+	expect(sentryEventFor(failure)).not.toBeNull()
 	expect(attempts.get('publish pushed head')).toBe(1)
 	expect(publishRunMocks.backOffReconciledPush).toHaveBeenCalledWith(
 		expect.objectContaining({ params: reconciledPushParams }),
 	)
 	expect(findRun(created.id)).toMatchObject({ status: 'errored' })
+})
+
+test('a reconciled push over the publish snapshot limit fails once as a caller error', async () => {
+	const { created, run, attempts } = await queueReconciledPush(reconcileLineage)
+	const tooLarge = buildExternalPublishSnapshotTooLargeMessage({
+		totalBytes: 34_200_000,
+		limitBytes: externalPublishSnapshotMaxTotalBytes,
+		fileCount: 43,
+	})
+	// What the RepoSession RPC hands back: a plain Error that kept its name.
+	const rpcError = new Error(tooLarge)
+	rpcError.name = new McpCallerError(tooLarge).name
+	publishRunMocks.publishReconciledPush.mockRejectedValue(rpcError)
+	const failure = await run().catch((error: unknown) => error)
+	if (!(failure instanceof Error)) throw new Error('Expected a failure.')
+	expect(failure.message).toBe(tooLarge)
+	expect(isMcpCallerError(failure)).toBe(true)
+	expect(sentryEventFor(failure)).toBeNull()
+	expect(attempts.get('publish pushed head')).toBe(1)
+	expect(findRun(created.id)).toMatchObject({
+		status: 'errored',
+		lastError: tooLarge,
+	})
 })
 
 test('a reconciled push run that did not publish fails so the same head can be dispatched again', async () => {
@@ -1581,7 +1611,9 @@ test('a reconciled push run that did not publish fails so the same head can be d
 		status: 'checks_failed',
 		commit: 'commit-new',
 	})
-	await expect(run()).rejects.toBeInstanceOf(NonRetryableError)
+	const failure = await run().catch((error: unknown) => error)
+	expect(failure).toBeInstanceOf(NonRetryableError)
+	expect(sentryEventFor(failure as Error)).toBeNull()
 	// The publish already recorded the failed head.
 	expect(publishRunMocks.backOffReconciledPush).not.toHaveBeenCalled()
 	expect(findRun(created.id)).toMatchObject({

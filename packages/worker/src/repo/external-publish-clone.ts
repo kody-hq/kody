@@ -1,4 +1,5 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import {
 	buildArtifactsGitAuth,
@@ -82,13 +83,6 @@ export function buildExternalPublishSnapshotTooLargeMessage(input: {
 	)
 }
 
-export function isExternalPublishSnapshotTooLargeMessage(message: string) {
-	return (
-		message.includes('packagePublishExternalPush refused to materialize') &&
-		message.includes('publish snapshot limit')
-	)
-}
-
 function normalizePublishPath(path: string) {
 	const trimmed = path.trim()
 	if (trimmed === '' || trimmed === '/') return '/'
@@ -139,8 +133,9 @@ async function collectPublishWorkspaceFiles(input: {
 			)
 		}
 		totalBytes += bytes.byteLength
+		// The owner's package is too big: a caller refusal, not a platform fault.
 		if (totalBytes > maxTotalBytes) {
-			throw new Error(
+			throw new McpCallerError(
 				buildExternalPublishSnapshotTooLargeMessage({
 					totalBytes,
 					limitBytes: maxTotalBytes,

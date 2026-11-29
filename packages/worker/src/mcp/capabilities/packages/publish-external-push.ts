@@ -15,7 +15,7 @@ import { repoCheckKinds } from '#worker/repo/checks.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { resolveHostedPackageAppUrl } from '@kody-internal/shared/public-urls.ts'
 import { resolvePublicPackageAppLocation } from '#worker/package-app-public-url.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError, isMcpCallerError } from '#mcp/caller-error.ts'
 import { readLastCheckStep } from '#worker/repo/isolated-check-phases.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -27,7 +27,6 @@ import {
 	isTransientDurableObjectResetError,
 } from '#worker/durable-object-reset-retry.ts'
 import { notePackageAppPublishRequester } from '#worker/package-runtime/package-app-authority.ts'
-import { isExternalPublishSnapshotTooLargeMessage } from '#worker/repo/external-publish-clone.ts'
 import {
 	externalPublishResourceLimitMessage,
 	isPublishComputeLimitMessage,
@@ -188,13 +187,9 @@ export function publishRequesterPersonId(
 
 /** Memory/CPU limit errors {@link throwIfExternalPublishResourceLimit} turns terminal. */
 function isExternalPublishResourceLimitError(error: unknown) {
-	if (error instanceof McpCallerError) return false
+	if (isMcpCallerError(error)) return false
 	if (isDurableObjectIsolateResourceLimitResetError(error)) return true
-	const message = getErrorMessage(error)
-	return (
-		isExternalPublishSnapshotTooLargeMessage(message) ||
-		isPublishComputeLimitMessage(message)
-	)
+	return isPublishComputeLimitMessage(getErrorMessage(error))
 }
 
 function throwIfExternalPublishResourceLimit(
@@ -202,7 +197,7 @@ function throwIfExternalPublishResourceLimit(
 	step: RepoCheckStep | null = null,
 	offloadedBuild = false,
 ): never | void {
-	if (error instanceof McpCallerError) throw error
+	if (isMcpCallerError(error)) throw error
 	if (isDurableObjectIsolateResourceLimitResetError(error)) {
 		throw new McpCallerError(
 			isPublishComputeLimitMessage(getErrorMessage(error))
@@ -215,10 +210,7 @@ function throwIfExternalPublishResourceLimit(
 	// A publish step that hit the limit in its own throwaway isolate: the
 	// message already names the step and what to do, and a retry of the
 	// same tree would hit it again.
-	if (
-		isExternalPublishSnapshotTooLargeMessage(message) ||
-		isPublishComputeLimitMessage(message)
-	) {
+	if (isPublishComputeLimitMessage(message)) {
 		throw new McpCallerError(message, { cause: error })
 	}
 }
@@ -232,7 +224,7 @@ function bundleCheckFailedFromRebuildError(error: unknown) {
 }
 
 function failureDuringPublishPhase(error: unknown, phase: string) {
-	const ErrorType = error instanceof McpCallerError ? McpCallerError : Error
+	const ErrorType = isMcpCallerError(error) ? McpCallerError : Error
 	return new ErrorType(`Failed while ${phase}: ${getErrorMessage(error)}`, {
 		cause: error,
 	})
@@ -1625,7 +1617,7 @@ async function runExternalPublishAttempt(input: {
 		} catch (error) {
 			try {
 				if (
-					!(error instanceof McpCallerError) &&
+					!isMcpCallerError(error) &&
 					isDurableObjectIsolateResourceLimitResetError(error)
 				) {
 					// The reset instance left its current step in storage.

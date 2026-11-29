@@ -1,6 +1,8 @@
 import type git from 'isomorphic-git'
 import { expect, test, vi } from 'vitest'
 import { isWorkspaceSqliteTooBigMessage } from './external-publish-clone.ts'
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 
 const gitMocks = vi.hoisted(() => ({
 	clone: vi.fn(async (..._args: Parameters<typeof git.clone>) => undefined),
@@ -206,7 +208,11 @@ test('collectFiles refuses trees over the publish snapshot ceiling', async () =>
 		'/repo/big.bin',
 		new Uint8Array(externalPublishSnapshotMaxTotalBytes + 1),
 	)
-	await expect(cloned.collectFiles()).rejects.toThrow(/publish snapshot limit/)
+	const failure = await cloned.collectFiles().catch((error: unknown) => error)
+	expect(failure).toBeInstanceOf(McpCallerError)
+	expect(getErrorMessage(failure)).toMatch(
+		/^packagePublishExternalPush refused to materialize this package tip: .* over the 32 MiB publish snapshot limit .* then push and publish again\.$/,
+	)
 })
 
 test('collectFiles skips .kodyignore matches before reading or counting them', async () => {

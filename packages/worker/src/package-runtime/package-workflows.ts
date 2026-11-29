@@ -2296,8 +2296,11 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		}
 		// A run that did not publish fails, so its idempotency key is released
 		// and the same HEAD can be dispatched again after its retry window.
+		// Failed checks or a non-fast-forward HEAD are the owner's to fix.
 		const refusal = reconciledPushRefusalReason(result)
-		if (refusal) throw terminalWorkflowStepError(refusal)
+		if (refusal) {
+			throw terminalWorkflowStepError(refusal, new McpCallerError(refusal))
+		}
 		return result
 	}
 
