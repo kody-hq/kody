@@ -168,23 +168,32 @@ export async function finalizePublishedEntitySource(
 			packageId: input.source.entity_id,
 		}
 		if (publisherId) {
-			await recordPackageAppPublisher({
+			const recorded = await recordPackageAppPublisher({
 				db: input.env.APP_DB,
 				scope,
 				personId: publisherId,
+				attempt: { sourceId: input.source.id, attempt },
 			})
+			if (!recorded) throw new PublishSupersededError()
 		} else {
-			await recordPackageAppPublisherUnknown({ db: input.env.APP_DB, scope })
+			const recorded = await recordPackageAppPublisherUnknown({
+				db: input.env.APP_DB,
+				scope,
+				attempt: { sourceId: input.source.id, attempt },
+			})
+			if (!recorded) throw new PublishSupersededError()
 		}
 	} else if (
 		!resuming &&
 		input.source.entity_kind === 'package' &&
 		input.publisherUnknown
 	) {
-		await recordPackageAppPublisherUnknown({
+		const recorded = await recordPackageAppPublisherUnknown({
 			db: input.env.APP_DB,
 			scope: { orgId: input.source.user_id, packageId: input.source.entity_id },
+			attempt: { sourceId: input.source.id, attempt },
 		})
+		if (!recorded) throw new PublishSupersededError()
 	}
 	try {
 		const moved = await moveEntitySourcePublishedCommit(input.env.APP_DB, {

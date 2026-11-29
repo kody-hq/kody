@@ -2278,7 +2278,6 @@ class RepoSessionBase extends DurableObject<Env> {
 						publishedCommit,
 						manifestPath: source.manifest_path,
 						sourceRoot: source.source_root,
-						externalCheckUntil: source.external_check_until,
 					})
 					if (!moved) throw new PublishSupersededError()
 				} catch (error) {

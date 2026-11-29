@@ -62,8 +62,8 @@ const mockModule = vi.hoisted(() => ({
 	syncActiveCommunityListingToPublishedCommit: vi.fn(
 		async (_input?: unknown) => 'skipped' as const,
 	),
-	recordPackageAppPublisher: vi.fn(async (_input: unknown) => {}),
-	recordPackageAppPublisherUnknown: vi.fn(async (_input: unknown) => {}),
+	recordPackageAppPublisher: vi.fn(async (_input: unknown) => true),
+	recordPackageAppPublisherUnknown: vi.fn(async (_input: unknown) => true),
 	resolvePackageAppPublishingPerson: vi.fn(
 		async (input: { personId: string | null }) => input.personId,
 	),
@@ -253,6 +253,8 @@ function source(overrides: Record<string, unknown> = {}) {
 function setupPublish(sourceOverrides: Record<string, unknown> = {}) {
 	mockModule.claimEntitySourcePublishAttempt.mockResolvedValue(1)
 	mockModule.moveEntitySourcePublishedCommit.mockResolvedValue(true)
+	mockModule.recordPackageAppPublisher.mockResolvedValue(true)
+	mockModule.recordPackageAppPublisherUnknown.mockResolvedValue(true)
 	mockModule.writePublishedSourceSnapshot.mockResolvedValue('snapshot-key')
 	mockModule.deletePublishedSourceSnapshot.mockResolvedValue(undefined)
 	mockModule.loadPublishedSourceSnapshot.mockResolvedValue({
@@ -829,6 +831,33 @@ test('finalize stops when its expected published pointer was superseded', async 
 	expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
 })
 
+test('finalize stops when a newer publish attempt owns publisher attribution', async () => {
+	setupPublish()
+	mockModule.recordPackageAppPublisherUnknown.mockResolvedValueOnce(false)
+
+	await expect(
+		finalizePublishedEntitySource({
+			env: kvEnv,
+			source: source() as ReturnType<typeof source> & {
+				entity_kind: 'package'
+			},
+			publishedCommit: 'commit-new',
+			files: { 'package.json': '{}' },
+			baseUrl: 'https://kody.test',
+			publisherUnknown: true,
+		}),
+	).rejects.toBeInstanceOf(PublishSupersededError)
+
+	expect(mockModule.recordPackageAppPublisherUnknown).toHaveBeenCalledWith(
+		expect.objectContaining({
+			attempt: { sourceId: 'source-1', attempt: 1 },
+		}),
+	)
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+	expect(mockModule.refreshSavedPackageProjection).not.toHaveBeenCalled()
+	expect(mockModule.writePublishedPublishChecksVersion).not.toHaveBeenCalled()
+})
+
 test('finalize reverts the previous pointer after projection failure when it still owns the pointer', async () => {
 	setupPublish()
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
@@ -968,9 +997,11 @@ test('finalize records who published a package before the new code serves', asyn
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(false)
 	mockModule.recordPackageAppPublisher.mockImplementation(async () => {
 		callOrder.push('recordPackageAppPublisher')
+		return true
 	})
 	mockModule.recordPackageAppPublisherUnknown.mockImplementation(async () => {
 		callOrder.push('recordPackageAppPublisherUnknown')
+		return true
 	})
 	mockModule.moveEntitySourcePublishedCommit.mockImplementation(async () => {
 		callOrder.push('moveEntitySourcePublishedCommit')
@@ -998,7 +1029,10 @@ test('finalize records who published a package before the new code serves', asyn
 		'moveEntitySourcePublishedCommit',
 	])
 	expect(mockModule.recordPackageAppPublisher).toHaveBeenLastCalledWith(
-		expect.objectContaining({ personId: 'member-1' }),
+		expect.objectContaining({
+			personId: 'member-1',
+			attempt: { sourceId: 'source-1', attempt: 1 },
+		}),
 	)
 
 	callOrder.length = 0
@@ -1007,6 +1041,11 @@ test('finalize records who published a package before the new code serves', asyn
 		'recordPackageAppPublisherUnknown',
 		'moveEntitySourcePublishedCommit',
 	])
+	expect(mockModule.recordPackageAppPublisherUnknown).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			attempt: { sourceId: 'source-1', attempt: 1 },
+		}),
+	)
 
 	callOrder.length = 0
 	await finalize({})

@@ -495,6 +495,7 @@ test('bootstrapSource runs publish repo checks before advancing a package publis
 	const unpublishedPackage = sourceRow({
 		published_commit: null,
 		manifest_path: 'package.json',
+		external_check_until: '2026-11-01T00:00:00.000Z',
 	})
 	const files = {
 		'package.json': userPackageJson,
@@ -575,6 +576,9 @@ test('bootstrapSource runs publish repo checks before advancing a package publis
 			publishedCommit: 'commit-bootstrap-pkg-ok',
 		}),
 	)
+	expect(
+		mockModule.moveEntitySourcePublishedCommit.mock.calls.at(-1)?.[1],
+	).not.toHaveProperty('externalCheckUntil')
 
 	restoreRepoSessionMockBaseline()
 	mockModule.getEntitySourceById.mockResolvedValue(unpublishedPackage)
@@ -1088,6 +1092,7 @@ test('publishSession releases storage inventory after a successful publish', asy
 })
 
 test('a session publish with no known person clears the publisher; a platform rewrite leaves it alone', async () => {
+	vi.mocked(recordPackageAppPublisherUnknown).mockResolvedValue(true)
 	consoleWarn.mockImplementation(() => {})
 	const packageFile = { 'package.json': userPackageJson }
 	for (const [requestedByUserId, clears] of [

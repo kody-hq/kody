@@ -457,6 +457,62 @@ test('publish pointer move rejects an expected-commit mismatch', async () => {
 	).toEqual({ published_commit: 'commit-c2' })
 })
 
+test('published pointer moves preserve omitted external-check deadlines and clear null deadlines', async () => {
+	const sqlite = entitySourcesSqlite()
+	sqlite.exec(`
+		INSERT INTO entity_sources (
+			id, user_id, entity_kind, entity_id, repo_id, published_commit,
+			manifest_path, source_root, external_check_until, created_at, updated_at
+		) VALUES ('source-deadline', 'user-1', 'package', 'package-1', 'repo-1',
+			'commit-base', 'package.json', '/', '2026-10-01T00:00:00.000Z', 'now', 'now');
+	`)
+	const db = createD1FromSqlite(sqlite)
+	const firstAttempt = await claimEntitySourcePublishAttempt(db, {
+		id: 'source-deadline',
+		userId: ownerIdFromStored('user-1'),
+	})
+	if (firstAttempt === null) throw new Error('Expected a publish attempt.')
+	expect(
+		await moveEntitySourcePublishedCommit(db, {
+			id: 'source-deadline',
+			userId: ownerIdFromStored('user-1'),
+			attempt: firstAttempt,
+			expectedCommit: 'commit-base',
+			publishedCommit: 'commit-one',
+			manifestPath: 'package.json',
+			sourceRoot: '/',
+		}),
+	).toBe(true)
+	expect(
+		sqlite
+			.prepare('SELECT external_check_until FROM entity_sources WHERE id = ?')
+			.get('source-deadline'),
+	).toEqual({ external_check_until: '2026-10-01T00:00:00.000Z' })
+
+	const secondAttempt = await claimEntitySourcePublishAttempt(db, {
+		id: 'source-deadline',
+		userId: ownerIdFromStored('user-1'),
+	})
+	if (secondAttempt === null) throw new Error('Expected a publish attempt.')
+	expect(
+		await moveEntitySourcePublishedCommit(db, {
+			id: 'source-deadline',
+			userId: ownerIdFromStored('user-1'),
+			attempt: secondAttempt,
+			expectedCommit: 'commit-one',
+			publishedCommit: 'commit-two',
+			manifestPath: 'package.json',
+			sourceRoot: '/',
+			externalCheckUntil: null,
+		}),
+	).toBe(true)
+	expect(
+		sqlite
+			.prepare('SELECT external_check_until FROM entity_sources WHERE id = ?')
+			.get('source-deadline'),
+	).toEqual({ external_check_until: null })
+})
+
 test('listEntitySourcesByIds batches ids into IN queries and skips missing rows', async () => {
 	const sqlite = entitySourcesSqlite()
 	for (const id of ['source-a', 'source-b', 'source-c']) {

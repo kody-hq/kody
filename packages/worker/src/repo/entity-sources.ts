@@ -313,7 +313,7 @@ export async function moveEntitySourcePublishedCommit(
 		publishedCommit: string
 		manifestPath: string
 		sourceRoot: string
-		externalCheckUntil: string | null
+		externalCheckUntil?: string | null
 	},
 ): Promise<boolean> {
 	const result = await runD1WithRetry(() =>
@@ -321,7 +321,8 @@ export async function moveEntitySourcePublishedCommit(
 			.prepare(
 				`UPDATE entity_sources
 				SET published_commit = ?, manifest_path = ?, source_root = ?,
-					external_check_until = ?, published_attempt = ?, updated_at = ?
+					external_check_until = CASE WHEN ? THEN ? ELSE external_check_until END,
+					published_attempt = ?, updated_at = ?
 				WHERE id = ? AND user_id = ? AND published_commit IS ?
 					AND published_attempt < ? AND publish_attempt_seq = ?${andLiveDeletedAtSql()}`,
 			)
@@ -329,7 +330,8 @@ export async function moveEntitySourcePublishedCommit(
 				input.publishedCommit,
 				input.manifestPath,
 				input.sourceRoot,
-				input.externalCheckUntil,
+				input.externalCheckUntil !== undefined ? 1 : 0,
+				input.externalCheckUntil ?? null,
 				input.attempt,
 				new Date().toISOString(),
 				input.id,
