@@ -50,20 +50,23 @@ vi.mock('#worker/repo/repo-sessions.ts', () => ({
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
-	advanceEntitySourceServingCommit: async (
+	advanceEntitySourceServingCommit: (
 		_db: D1Database,
 		input: { id: string; userId: string; commit: string },
-	) => {
-		mockModule.getEntitySourceByIdForUser.mockResolvedValue({
-			id: input.id,
-			user_id: input.userId,
-			entity_kind: 'package',
-			entity_id: 'package-1',
-			published_commit: input.commit,
-			serving_commit: input.commit,
-		})
-		return true
-	},
+	) =>
+		Effect.sync(() => {
+			mockModule.getEntitySourceByIdForUser.mockReturnValue(
+				Effect.succeed({
+					id: input.id,
+					user_id: input.userId,
+					entity_kind: 'package',
+					entity_id: 'package-1',
+					published_commit: input.commit,
+					serving_commit: input.commit,
+				}),
+			)
+			return true
+		}),
 	getEntitySourceByIdForUser: (...args: Array<unknown>) =>
 		mockModule.getEntitySourceByIdForUser(...args),
 }))
@@ -115,17 +118,21 @@ const ctx = {
 function setupRepoRpc() {
 	for (const mock of Object.values(mockModule)) mock.mockReset()
 	mockModule.countActiveRepoSessions.mockReturnValue(Effect.succeed(0))
-	mockModule.getRepoSessionById.mockResolvedValue({
-		id: 'session-1',
-		user_id: ownerIdFromStored('user-1'),
-		source_id: 'source-package-1',
-	})
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue({
-		id: 'source-package-1',
-		user_id: ownerIdFromStored('user-1'),
-		entity_kind: 'package',
-		entity_id: 'package-1',
-	})
+	mockModule.getRepoSessionById.mockReturnValue(
+		Effect.succeed({
+			id: 'session-1',
+			user_id: ownerIdFromStored('user-1'),
+			source_id: 'source-package-1',
+		}),
+	)
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed({
+			id: 'source-package-1',
+			user_id: ownerIdFromStored('user-1'),
+			entity_kind: 'package',
+			entity_id: 'package-1',
+		}),
+	)
 	const rpc = {
 		openSession: vi.fn(),
 		getSessionInfo: vi.fn(),
@@ -165,41 +172,47 @@ function sessionInfo(overrides: Record<string, unknown> = {}) {
 }
 
 function stubPackageLookup(sourceOverrides: Record<string, unknown> = {}) {
-	mockModule.resolveSavedPackageRef.mockResolvedValueOnce({
-		id: 'package-1',
-		userId: ownerIdFromStored('user-1'),
-		name: '@kody/triage-github-pr',
-		kodyId: 'triage-github-pr',
-		description: 'Triages one PR',
-		tags: ['github', 'triage'],
-		searchText: null,
-		sourceId: 'source-package-1',
-		hasApp: false,
-		hidden: false,
-		isPrivate: false,
-		isInternetVisible: false,
-		createdAt: '2026-04-18T00:00:00.000Z',
-		updatedAt: '2026-04-18T00:00:00.000Z',
-	})
-	mockModule.getEntitySourceByIdForUser.mockResolvedValueOnce({
-		id: 'source-package-1',
-		user_id: ownerIdFromStored('user-1'),
-		entity_kind: 'package',
-		entity_id: 'package-1',
-		repo_id: 'repo-package-1',
-		published_commit: 'commit-package-1',
-		indexed_commit: 'commit-package-1',
-		manifest_path: 'package.json',
-		source_root: '/',
-		created_at: '2026-04-18T00:00:00.000Z',
-		updated_at: '2026-04-18T00:00:00.000Z',
-		...sourceOverrides,
-	})
+	mockModule.resolveSavedPackageRef.mockReturnValueOnce(
+		Effect.succeed({
+			id: 'package-1',
+			userId: ownerIdFromStored('user-1'),
+			name: '@kody/triage-github-pr',
+			kodyId: 'triage-github-pr',
+			description: 'Triages one PR',
+			tags: ['github', 'triage'],
+			searchText: null,
+			sourceId: 'source-package-1',
+			hasApp: false,
+			hidden: false,
+			isPrivate: false,
+			isInternetVisible: false,
+			createdAt: '2026-04-18T00:00:00.000Z',
+			updatedAt: '2026-04-18T00:00:00.000Z',
+		}),
+	)
+	mockModule.getEntitySourceByIdForUser.mockReturnValueOnce(
+		Effect.succeed({
+			id: 'source-package-1',
+			user_id: ownerIdFromStored('user-1'),
+			entity_kind: 'package',
+			entity_id: 'package-1',
+			repo_id: 'repo-package-1',
+			published_commit: 'commit-package-1',
+			indexed_commit: 'commit-package-1',
+			manifest_path: 'package.json',
+			source_root: '/',
+			created_at: '2026-04-18T00:00:00.000Z',
+			updated_at: '2026-04-18T00:00:00.000Z',
+			...sourceOverrides,
+		}),
+	)
 }
 
 test('repo open session workflow and conversation conflict guard', async () => {
 	const openRpc = setupRepoRpc()
-	mockModule.getActiveRepoSessionByConversation.mockResolvedValueOnce(null)
+	mockModule.getActiveRepoSessionByConversation.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	stubPackageLookup()
 	openRpc.openSession.mockResolvedValueOnce(sessionInfo())
 
@@ -226,10 +239,12 @@ test('repo open session workflow and conversation conflict guard', async () => {
 	)
 
 	setupRepoRpc()
-	mockModule.getActiveRepoSessionByConversation.mockResolvedValueOnce({
-		id: 'session-other',
-		source_id: 'source-other',
-	})
+	mockModule.getActiveRepoSessionByConversation.mockReturnValueOnce(
+		Effect.succeed({
+			id: 'session-other',
+			source_id: 'source-other',
+		}),
+	)
 	stubPackageLookup({ id: 'source-other', entity_id: 'package-other' })
 
 	await expect(

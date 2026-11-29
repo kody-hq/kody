@@ -35,8 +35,8 @@ vi.mock('#worker/package-capabilities/serving-commit-advance.ts', async () => {
 
 const mockModule = vi.hoisted(() => ({
 	notePackageAppPublishRequester: vi.fn(async (_input: unknown) => {}),
-	loadHeldForApproval: vi.fn((..._args: Array<unknown>): Promise<unknown> =>
-		Effect.sync(() => null),
+	loadHeldForApproval: vi.fn((..._args: Array<unknown>) =>
+		Effect.succeed<unknown>(null),
 	),
 	getSavedPackageById: vi.fn(),
 	resolveSavedPackageRef: vi.fn(),
@@ -56,9 +56,8 @@ const mockModule = vi.hoisted(() => ({
 	clearPublishedPublishChecksVersion: vi.fn((..._args: Array<unknown>) =>
 		Effect.sync(() => {}),
 	),
-	revertEntitySourcePublishedCommit: vi.fn(
-		(..._args: Array<unknown>): Promise<string | null> =>
-			Effect.sync(() => 'commit-old'),
+	revertEntitySourcePublishedCommit: vi.fn((..._args: Array<unknown>) =>
+		Effect.succeed<string | null>('commit-old'),
 	),
 	refreshSavedPackageProjection: vi.fn((..._args: Array<unknown>) =>
 		Effect.sync(() => {}),

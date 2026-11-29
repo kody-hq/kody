@@ -415,11 +415,8 @@ test('ancestry is computed platform-side for ancestor, not ancestor, and unknown
 	const t = createTest()
 	const missing = 'f'.repeat(40)
 	mocks.checkSourceRepoCommitAncestry.mockImplementation(
-		(input: {
-			ancestor: string
-			descendant: string
-		}): Promise<CommitAncestryResult> =>
-			Effect.sync(() => {
+		(input: { ancestor: string; descendant: string }) =>
+			Effect.sync((): CommitAncestryResult => {
 				const base = {
 					ancestor: input.ancestor,
 					descendant: input.descendant,

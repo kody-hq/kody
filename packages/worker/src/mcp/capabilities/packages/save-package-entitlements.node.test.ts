@@ -47,8 +47,8 @@ const mockModule = vi.hoisted(() => ({
 	deleteEntitySource: vi.fn(),
 	loadPriorPackageManifestContent: vi.fn(),
 	insertSavedPackage: vi.fn(),
-	loadHeldForApproval: vi.fn((..._args: Array<unknown>): Promise<unknown> =>
-		Effect.sync(() => null),
+	loadHeldForApproval: vi.fn((..._args: Array<unknown>) =>
+		Effect.succeed<unknown>(null),
 	),
 	realInsertSavedPackage: null as
 		| null

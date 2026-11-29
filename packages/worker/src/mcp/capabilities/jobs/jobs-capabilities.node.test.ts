@@ -15,7 +15,9 @@ const mockModule = vi.hoisted(() => ({
 	runJobNowViaManager: vi.fn(),
 	updateJob: vi.fn(),
 	resolveCronJobEnablementHint: vi.fn(),
-	authorize: vi.fn((..._args: Array<unknown>) => Effect.sync(() => undefined)),
+	authorize: vi.fn(
+		(..._args: Array<unknown>): Effect.Effect<void, Error> => Effect.void,
+	),
 }))
 
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {

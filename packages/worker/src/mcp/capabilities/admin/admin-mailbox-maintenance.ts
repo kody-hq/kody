@@ -195,20 +195,24 @@ const outputSchema = z.discriminatedUnion('action', [
 ])
 
 type MailboxStatus = z.infer<typeof statusSchema>
-type ProviderIndexRepair = MailboxStatus['providerIndexRepair']
 
 const resolveMailboxStatus = Effect.fn('adminMailboxMaintenance.resolveStatus')(
 	function* (
-		status: Omit<MailboxStatus, 'providerIndexRepair'> & {
-			providerIndexRepair:
-				| ProviderIndexRepair
-				| Effect.Effect<ProviderIndexRepair, unknown>
+		status: Omit<MailboxStatus, 'providerIndexRepair' | 'deliveryAlerts'> & {
+			[Key in 'providerIndexRepair' | 'deliveryAlerts']:
+				| MailboxStatus[Key]
+				| Effect.Effect<MailboxStatus[Key], unknown>
 		},
 	) {
-		const repair = status.providerIndexRepair
+		const { providerIndexRepair, deliveryAlerts } = status
 		return {
 			...status,
-			providerIndexRepair: Effect.isEffect(repair) ? yield* repair : repair,
+			providerIndexRepair: Effect.isEffect(providerIndexRepair)
+				? yield* providerIndexRepair
+				: providerIndexRepair,
+			deliveryAlerts: Effect.isEffect(deliveryAlerts)
+				? yield* deliveryAlerts
+				: deliveryAlerts,
 		}
 	},
 )
