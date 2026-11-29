@@ -9062,6 +9062,49 @@ export const capabilityManifest = {
 														"modulesTruncated": {
 															"type": "boolean"
 														},
+														"wasmModules": {
+															"type": "array",
+															"items": {
+																"type": "object",
+																"properties": {
+																	"sha256": {
+																		"type": "string"
+																	},
+																	"byteSize": {
+																		"type": "number"
+																	},
+																	"storage": {
+																		"type": "string",
+																		"enum": [
+																			"inline",
+																			"r2",
+																			"artifact"
+																		]
+																	},
+																	"imports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	},
+																	"exports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	}
+																},
+																"required": [
+																	"sha256",
+																	"byteSize",
+																	"storage",
+																	"imports",
+																	"exports"
+																],
+																"additionalProperties": false
+															},
+															"description": "Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes)."
+														},
 														"sizeBytes": {
 															"type": [
 																"number",
@@ -9102,6 +9145,7 @@ export const capabilityManifest = {
 														"bundleSha256",
 														"moduleCount",
 														"modulesTruncated",
+														"wasmModules",
 														"sizeBytes",
 														"modules"
 													],
@@ -9221,6 +9265,49 @@ export const capabilityManifest = {
 														"modulesTruncated": {
 															"type": "boolean"
 														},
+														"wasmModules": {
+															"type": "array",
+															"items": {
+																"type": "object",
+																"properties": {
+																	"sha256": {
+																		"type": "string"
+																	},
+																	"byteSize": {
+																		"type": "number"
+																	},
+																	"storage": {
+																		"type": "string",
+																		"enum": [
+																			"inline",
+																			"r2",
+																			"artifact"
+																		]
+																	},
+																	"imports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	},
+																	"exports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	}
+																},
+																"required": [
+																	"sha256",
+																	"byteSize",
+																	"storage",
+																	"imports",
+																	"exports"
+																],
+																"additionalProperties": false
+															},
+															"description": "Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes)."
+														},
 														"sizeBytes": {
 															"type": [
 																"number",
@@ -9261,6 +9348,7 @@ export const capabilityManifest = {
 														"bundleSha256",
 														"moduleCount",
 														"modulesTruncated",
+														"wasmModules",
 														"sizeBytes",
 														"modules"
 													],
@@ -9413,6 +9501,49 @@ export const capabilityManifest = {
 														"modulesTruncated": {
 															"type": "boolean"
 														},
+														"wasmModules": {
+															"type": "array",
+															"items": {
+																"type": "object",
+																"properties": {
+																	"sha256": {
+																		"type": "string"
+																	},
+																	"byteSize": {
+																		"type": "number"
+																	},
+																	"storage": {
+																		"type": "string",
+																		"enum": [
+																			"inline",
+																			"r2",
+																			"artifact"
+																		]
+																	},
+																	"imports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	},
+																	"exports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	}
+																},
+																"required": [
+																	"sha256",
+																	"byteSize",
+																	"storage",
+																	"imports",
+																	"exports"
+																],
+																"additionalProperties": false
+															},
+															"description": "Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes)."
+														},
 														"sizeBytes": {
 															"type": [
 																"number",
@@ -9434,6 +9565,7 @@ export const capabilityManifest = {
 														"bundleSha256",
 														"moduleCount",
 														"modulesTruncated",
+														"wasmModules",
 														"sizeBytes"
 													],
 													"additionalProperties": false
@@ -9543,7 +9675,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageArtifactEvidenceInput = {\n\t/** Saved package id (UUID) of any owner. */\n\tpackageId?: string\n\t/** Scoped package name, @owner/name. */\n\tpackageName?: string\n\t/** Targets per page (default 10, max 20). */\n\tlimit?: number\n\t/** page.nextCursor from the previous page. Refused when the package state changed between pages; restart without a cursor. */\n\tcursor?: string\n}",
-					"outputTypeDefinition": "type AdminPackageArtifactEvidenceOutput = {\n\tpackage: {\n\tpackageId: string\n\tname: string\n\townerId: string\n\tsourceId: string\n}\n\tsource: {\n\tpublishedCommit: string | null\n\tservingCommit: string | null\n\tservingArtifactCommit: string | null\n} | null\n\tmanifest: {\n\t/** Declared targets come from the KV manifest snapshot only (never recovered or written on read). snapshot_missing and unavailable fall back to identity rows and jobs. */\n\tstatus: \"loaded\" | \"snapshot_missing\" | \"unavailable\"\n\t/** Commit the declared targets were read from (the serving commit). */\n\tcommit: string | null\n}\n\ttargets: Array<{\n\tkey: string\n\tkind: \"app\" | \"app-client\" | \"importable-module\" | \"job\" | \"module\"\n\tartifactName: string | null\n\tentryPoint: string | null\n\t/** Declared by the serving-commit manifest. */\n\tdeclared: boolean\n\t/** Which source pointer the runtime reader passes. */\n\tselector: \"serving_commit\" | \"serving_artifact_commit\"\n\t/** Newest-build identity row (published_bundle_artifacts). */\n\tidentityRow: {\n\tbuiltFromCommit: string\n\tbuiltFromCommitValid: boolean\n\tupdatedAt: string\n} | null\n\t/** Payload a runtime reader selects for this target. */\n\tselected: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\tsizeBytes: number | null\n\tmodules: Array<{\n\tpath: string\n\tsha256: string\n}>\n} | null\n\t/** Stored bytes runtime serves: the app publish-time worker template (read first), the identity-row path, or none. */\n\tservedFrom: \"template\" | \"identity_row\" | \"none\"\n\truntimeLoads: boolean\n\t/** App only: publish-time worker template payload. */\n\ttemplate: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\tsizeBytes: number | null\n\tmodules: Array<{\n\tpath: string\n\tsha256: string\n}>\n} | null\n\t/** App client only: template client pointer (picks the client module URL; bytes still come from selected). */\n\tclientPointer: {\n\tkvKey: string\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmainModule: string | null\n\tmatchesSelectedMainModule: boolean | null\n} | null\n\t/** Payload at the newest identity row commit, only when it differs from the selected commit. */\n\tnewestRow: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\tsizeBytes: number | null\n} | null\n\tselectedMatchesNewestRowBytes: boolean | null\n\tjobs: Array<{\n\tjobId: string\n\tenabled: boolean\n\trecordedCommit: string | null\n}>\n}>\n\tpage: {\n\ttotal: number\n\toffset: number\n\tlimit: number\n\treturned: number\n\tnextCursor: string | null\n\tstateFingerprint: string\n}\n}"
+					"outputTypeDefinition": "type AdminPackageArtifactEvidenceOutput = {\n\tpackage: {\n\tpackageId: string\n\tname: string\n\townerId: string\n\tsourceId: string\n}\n\tsource: {\n\tpublishedCommit: string | null\n\tservingCommit: string | null\n\tservingArtifactCommit: string | null\n} | null\n\tmanifest: {\n\t/** Declared targets come from the KV manifest snapshot only (never recovered or written on read). snapshot_missing and unavailable fall back to identity rows and jobs. */\n\tstatus: \"loaded\" | \"snapshot_missing\" | \"unavailable\"\n\t/** Commit the declared targets were read from (the serving commit). */\n\tcommit: string | null\n}\n\ttargets: Array<{\n\tkey: string\n\tkind: \"app\" | \"app-client\" | \"importable-module\" | \"job\" | \"module\"\n\tartifactName: string | null\n\tentryPoint: string | null\n\t/** Declared by the serving-commit manifest. */\n\tdeclared: boolean\n\t/** Which source pointer the runtime reader passes. */\n\tselector: \"serving_commit\" | \"serving_artifact_commit\"\n\t/** Newest-build identity row (published_bundle_artifacts). */\n\tidentityRow: {\n\tbuiltFromCommit: string\n\tbuiltFromCommitValid: boolean\n\tupdatedAt: string\n} | null\n\t/** Payload a runtime reader selects for this target. */\n\tselected: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\t/** Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes). */\n\twasmModules: Array<{\n\tsha256: string\n\tbyteSize: number\n\tstorage: \"inline\" | \"r2\" | \"artifact\"\n\timports: Array<string>\n\texports: Array<string>\n}>\n\tsizeBytes: number | null\n\tmodules: Array<{\n\tpath: string\n\tsha256: string\n}>\n} | null\n\t/** Stored bytes runtime serves: the app publish-time worker template (read first), the identity-row path, or none. */\n\tservedFrom: \"template\" | \"identity_row\" | \"none\"\n\truntimeLoads: boolean\n\t/** App only: publish-time worker template payload. */\n\ttemplate: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\t/** Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes). */\n\twasmModules: Array<{\n\tsha256: string\n\tbyteSize: number\n\tstorage: \"inline\" | \"r2\" | \"artifact\"\n\timports: Array<string>\n\texports: Array<string>\n}>\n\tsizeBytes: number | null\n\tmodules: Array<{\n\tpath: string\n\tsha256: string\n}>\n} | null\n\t/** App client only: template client pointer (picks the client module URL; bytes still come from selected). */\n\tclientPointer: {\n\tkvKey: string\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmainModule: string | null\n\tmatchesSelectedMainModule: boolean | null\n} | null\n\t/** Payload at the newest identity row commit, only when it differs from the selected commit. */\n\tnewestRow: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\t/** Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes). */\n\twasmModules: Array<{\n\tsha256: string\n\tbyteSize: number\n\tstorage: \"inline\" | \"r2\" | \"artifact\"\n\timports: Array<string>\n\texports: Array<string>\n}>\n\tsizeBytes: number | null\n} | null\n\tselectedMatchesNewestRowBytes: boolean | null\n\tjobs: Array<{\n\tjobId: string\n\tenabled: boolean\n\trecordedCommit: string | null\n}>\n}>\n\tpage: {\n\ttotal: number\n\toffset: number\n\tlimit: number\n\treturned: number\n\tnextCursor: string | null\n\tstateFingerprint: string\n}\n}"
 				},
 				{
 					"name": "adminPackageJobAttributionRepair",
@@ -26188,8 +26320,8 @@ export const capabilityManifest = {
 								"description": "Stable organization id (orgs.id) for the org row.",
 								"type": "string"
 							},
-							"orgSlug": {
-								"description": "Organization handle when orgId is omitted.",
+							"org": {
+								"description": "Org slug / handle, with or without \"@\" (for example \"@kody\"), when orgId is omitted.",
 								"type": "string"
 							},
 							"enabled": {
@@ -26808,7 +26940,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminFeatureFlagOrgOverrideInput = {\n\t/** Feature flag key from the code registry. */\n\tkey: string\n\t/** Stable organization id (orgs.id) for the org row. */\n\torgId?: string\n\t/** Organization handle when orgId is omitted. */\n\torgSlug?: string\n\t/** Org row enabled state. Required unless clear is true. */\n\tenabled?: boolean\n\t/** Operator note for why the org row exists. */\n\tnote?: string\n\t/** When true, remove the org row instead of setting it. */\n\tclear?: boolean\n}",
+					"inputTypeDefinition": "type AdminFeatureFlagOrgOverrideInput = {\n\t/** Feature flag key from the code registry. */\n\tkey: string\n\t/** Stable organization id (orgs.id) for the org row. */\n\torgId?: string\n\t/** Org slug / handle, with or without \"@\" (for example \"@kody\"), when orgId is omitted. */\n\torg?: string\n\t/** Org row enabled state. Required unless clear is true. */\n\tenabled?: boolean\n\t/** Operator note for why the org row exists. */\n\tnote?: string\n\t/** When true, remove the org row instead of setting it. */\n\tclear?: boolean\n}",
 					"outputTypeDefinition": "type AdminFeatureFlagOrgOverrideOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n\tcleared: boolean\n}"
 				},
 				{
@@ -29986,9 +30118,9 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminSystemEmailSendOutput = {\n\tfrom: string\n\tto: Array<string>\n\tprovider_message_id: string | null\n}"
 				},
 				{
-					"name": "adminWhatsNewRecipientList",
+					"name": "adminMarketingRecipientList",
 					"domain": "admin",
-					"description": "List verified, live users for What's New in Kody emails. Site admins only.",
+					"description": "List the marketing email opt-in list: verified, live users plus confirmed public sign-ups. Off unless the person opted in. Site admins only.",
 					"keywords": [],
 					"readOnly": true,
 					"idempotent": true,
@@ -30101,13 +30233,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminWhatsNewRecipientListInput = {\n\taudience: \"opted-in\" | \"all-users\"\n\t/** Stable users.stable_user_id. */\n\tcursor?: string\n\tlimit?: number\n}",
-					"outputTypeDefinition": "type AdminWhatsNewRecipientListOutput = {\n\tusers: Array<{\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\topt_in_updated_at: string | null\n\topt_in_source: \"signup\" | \"settings\" | \"email_link\" | \"admin\" | \"newsletter_page\" | null\n\temail: string\n\tusername: string\n\tunsubscribed: boolean\n}>\n\tnext_cursor: string | null\n}"
+					"inputTypeDefinition": "type AdminMarketingRecipientListInput = {\n\taudience: \"opted-in\" | \"all-users\"\n\t/** Stable users.stable_user_id. */\n\tcursor?: string\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminMarketingRecipientListOutput = {\n\tusers: Array<{\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\topt_in_updated_at: string | null\n\topt_in_source: \"signup\" | \"settings\" | \"email_link\" | \"admin\" | \"newsletter_page\" | null\n\temail: string\n\tusername: string\n\tunsubscribed: boolean\n}>\n\tnext_cursor: string | null\n}"
 				},
 				{
-					"name": "adminWhatsNewOptInSet",
+					"name": "adminMarketingOptInSet",
 					"domain": "admin",
-					"description": "Set or clear a user's What's New in Kody email consent. Site admins only.",
+					"description": "Set or clear a recipient's marketing email opt-in. Site admins only.",
 					"keywords": [],
 					"readOnly": false,
 					"idempotent": false,
@@ -30191,13 +30323,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminWhatsNewOptInSetInput = {\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\tsource?: \"email_link\" | \"admin\"\n\t/** When the person made the choice, if it was recorded elsewhere first. Defaults to now. Not in the future. A choice older than the saved one is not applied, and the saved one is returned. */\n\toccurred_at?: string\n}",
-					"outputTypeDefinition": "type AdminWhatsNewOptInSetOutput = {\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\topt_in_updated_at: string\n\topt_in_source: \"signup\" | \"settings\" | \"email_link\" | \"admin\" | \"newsletter_page\" | null\n}"
+					"inputTypeDefinition": "type AdminMarketingOptInSetInput = {\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\tsource?: \"email_link\" | \"admin\"\n\t/** When the person made the choice, if it was recorded elsewhere first. Defaults to now. Not in the future. A choice older than the saved one is not applied, and the saved one is returned. */\n\toccurred_at?: string\n}",
+					"outputTypeDefinition": "type AdminMarketingOptInSetOutput = {\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\topt_in_updated_at: string\n\topt_in_source: \"signup\" | \"settings\" | \"email_link\" | \"admin\" | \"newsletter_page\" | null\n}"
 				},
 				{
-					"name": "adminWhatsNewEmailSend",
+					"name": "adminMarketingEmailSend",
 					"domain": "admin",
-					"description": "Send one What's New in Kody email from news@. Site admins only; the package manages consent and signed unsubscribe links. Pass idempotency_key (stable per campaign and recipient) so a retry after a lost response returns the original result instead of sending again.",
+					"description": "Send one marketing email from news@ to an opted-in recipient. Site admins only; the package manages consent and signed unsubscribe links. Pass idempotency_key (stable per campaign and recipient) so a retry after a lost response returns the original result instead of sending again.",
 					"keywords": [],
 					"readOnly": false,
 					"idempotent": false,
@@ -30291,13 +30423,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminWhatsNewEmailSendInput = {\n\tto: string\n\tsubject: string\n\thtml?: string\n\ttext?: string\n\t/** Custom headers Cloudflare Email Sending accepts, such as List-Unsubscribe or X-*. Headers with their own field (Reply-To, From, To, Cc, Bcc, Subject) or that Cloudflare generates (Message-ID, Date) are rejected. */\n\theaders?: Record<string, string>\n\t/** Stable per campaign and recipient. Reserved before the daily counter or Cloudflare is touched. A retry of a sent key returns the stored result with replayed true and sends nothing. A retry of an attempt that never finished is refused as outcome unknown and sends nothing. A key that failed before reaching Cloudflare can be retried. Reusing a key for another recipient is refused. Keys expire after 90 days. */\n\tidempotency_key?: string\n}",
-					"outputTypeDefinition": "type AdminWhatsNewEmailSendOutput = {\n\tfrom: string\n\tto: Array<string>\n\tprovider_message_id: string | null\n\t/** The system_email_sends composite key encoded as JSON [provider_message_id, recipient]; null if the provider returned no message ID. */\n\tsend_id: string | null\n\t/** True when idempotency_key matched an earlier finished send; nothing was sent by this call. */\n\treplayed: boolean\n}"
+					"inputTypeDefinition": "type AdminMarketingEmailSendInput = {\n\tto: string\n\tsubject: string\n\thtml?: string\n\ttext?: string\n\t/** Custom headers Cloudflare Email Sending accepts, such as List-Unsubscribe or X-*. Headers with their own field (Reply-To, From, To, Cc, Bcc, Subject) or that Cloudflare generates (Message-ID, Date) are rejected. */\n\theaders?: Record<string, string>\n\t/** Stable per campaign and recipient. Reserved before the daily counter or Cloudflare is touched. A retry of a sent key returns the stored result with replayed true and sends nothing. A retry of an attempt that never finished is refused as outcome unknown and sends nothing. A key that failed before reaching Cloudflare can be retried. Reusing a key for another recipient is refused. Keys expire after 90 days. */\n\tidempotency_key?: string\n}",
+					"outputTypeDefinition": "type AdminMarketingEmailSendOutput = {\n\tfrom: string\n\tto: Array<string>\n\tprovider_message_id: string | null\n\t/** The system_email_sends composite key encoded as JSON [provider_message_id, recipient]; null if the provider returned no message ID. */\n\tsend_id: string | null\n\t/** True when idempotency_key matched an earlier finished send; nothing was sent by this call. */\n\treplayed: boolean\n}"
 				},
 				{
-					"name": "adminWhatsNewDeliveryEventList",
+					"name": "adminMarketingDeliveryEventList",
 					"domain": "admin",
-					"description": "List the latest matched delivery report per newsletter send, retained for 90 days. This is a mutable status snapshot, not a complete event history. Site admins only.",
+					"description": "List the latest matched delivery report per marketing email send, retained for 90 days. This is a mutable status snapshot, not a complete event history. Site admins only.",
 					"keywords": [],
 					"readOnly": true,
 					"idempotent": true,
@@ -30380,8 +30512,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminWhatsNewDeliveryEventListInput = {\n\tsince?: string\n\tcursor?: string\n\tlimit?: number\n}",
-					"outputTypeDefinition": "type AdminWhatsNewDeliveryEventListOutput = {\n\tevents: Array<{\n\tprovider_message_id: string\n\trecipient: string\n\tevent: \"delivered\" | \"deferred\" | \"bounced\" | \"failed\" | \"rejected\" | \"complained\"\n\toccurred_at: string\n}>\n\tnext_cursor: string | null\n}"
+					"inputTypeDefinition": "type AdminMarketingDeliveryEventListInput = {\n\tsince?: string\n\tcursor?: string\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminMarketingDeliveryEventListOutput = {\n\tevents: Array<{\n\tprovider_message_id: string\n\trecipient: string\n\tevent: \"delivered\" | \"deferred\" | \"bounced\" | \"failed\" | \"rejected\" | \"complained\"\n\toccurred_at: string\n}>\n\tnext_cursor: string | null\n}"
 				},
 				{
 					"name": "adminSystemEmailSendList",
@@ -58206,8 +58338,9 @@ export const capabilityManifest = {
 						"artifacts push",
 						"platform.feedback.submitted",
 						"platform feedback submitted",
-						"whats_new.consent.changed",
+						"marketing.consent.changed",
 						"newsletter consent changed",
+						"marketing consent changed",
 						"community.activity.recorded",
 						"community activity recorded",
 						"community.listing.published",
@@ -61333,7 +61466,7 @@ export const capabilityManifest = {
 								"description": "Removed. Sending the tree inline is refused with `upgrade_required`; upload it and pass `upload_id`."
 							}
 						},
-						"additionalProperties": false
+						"additionalProperties": {}
 					},
 					"outputSchema": {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -61373,7 +61506,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageCheckInput = {\n\t/** Id returned by `POST /v1/packages/check-uploads` for the uploaded tree. Required. */\n\tupload_id?: string\n\t/** Removed. Sending the tree inline is refused with `upgrade_required`; upload it and pass `upload_id`. */\n\tfiles?: unknown\n}",
+					"inputTypeDefinition": "type PackageCheckInput = {\n\t/** Id returned by `POST /v1/packages/check-uploads` for the uploaded tree. Required. */\n\tupload_id?: string\n\t/** Removed. Sending the tree inline is refused with `upgrade_required`; upload it and pass `upload_id`. */\n\tfiles?: unknown\n\t[key: string]: unknown\n}",
 					"outputTypeDefinition": "type PackageCheckOutput = {\n\tstatus: \"dispatched\"\n\t/** Poll with packageRunResult({ workflow_id }). */\n\tworkflow_id: string\n\tworkflow_name: string\n\tidempotency_key: string\n\trun_status: string | null\n\tmessage: string\n}"
 				},
 				{

@@ -715,11 +715,14 @@ The scheduled reconcile job in
 `packages/worker/src/jobs/reconcile-artifacts-pushes.ts` is a safety net for
 pushed-but-unpublished commits. Every five minutes it scans a small batch of
 stale `entity_sources` rows, compares Artifacts HEAD with `published_commit`,
-and calls the same external publish path when they differ. Locked packages are
-skipped so reconcile cannot bypass the website gate.
-`entity_sources.last_external_check_at` throttles the scan. At 03:00 UTC the job
-also asks each checked repo to revoke expired Artifacts tokens through
-`revokeStaleArtifactsTokens`.
+and dispatches one durable `packagePublishReconciledPush` run per source and
+commit when they differ. The tick never publishes inline: the workflow engine
+runs the publish as a native step (`jobs/reconciled-push-publish.ts`), only for
+a run that carries the reconcile job's lineage, and the run settles the source's
+reconcile state. Locked packages are skipped so reconcile cannot bypass the
+website gate. `entity_sources.last_external_check_at` throttles the scan. At
+03:00 UTC the job also asks each checked repo to revoke expired Artifacts tokens
+through `revokeStaleArtifactsTokens`.
 
 ## Search and discovery
 

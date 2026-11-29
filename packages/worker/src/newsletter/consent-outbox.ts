@@ -2,19 +2,19 @@ import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { firstPartyOrgIds } from '#worker/first-party-orgs.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 
-export const whatsNewConsentChangedTopic = 'whats_new.consent.changed'
+export const marketingConsentChangedTopic = 'marketing.consent.changed'
 
-export const whatsNewConsentOutboxQueueMessageKind = 'whats-new-consent-outbox'
+export const marketingConsentOutboxQueueMessageKind = 'marketing-consent-outbox'
 
-export type WhatsNewConsentSource =
+export type MarketingConsentSource =
 	| 'signup'
 	| 'settings'
 	| 'email_link'
 	| 'admin'
 	| 'newsletter_page'
 
-export type WhatsNewConsentOutboxQueueMessage = {
-	kind: typeof whatsNewConsentOutboxQueueMessageKind
+export type MarketingConsentOutboxQueueMessage = {
+	kind: typeof marketingConsentOutboxQueueMessageKind
 	outboxId: string
 }
 
@@ -27,31 +27,31 @@ const staleOutboxBatchSize = 20
 /** A row that keeps failing stops being re-enqueued; it stays for inspection. */
 const outboxMaxAttempts = 8
 
-const whatsNewConsentSubscriptionActorTokenId =
-	'internal:whats-new-consent-subscriptions'
+const marketingConsentSubscriptionActorTokenId =
+	'internal:marketing-consent-subscriptions'
 
 /**
  * Orgs whose packages hear consent changes besides site admins' own. The
  * payload carries subscriber emails, so this is a fixed list of org ids.
  */
-export function isWhatsNewConsentOutboxQueueBody(body: unknown) {
+export function isMarketingConsentOutboxQueueBody(body: unknown) {
 	return (
 		!!body &&
 		typeof body === 'object' &&
 		!Array.isArray(body) &&
 		(body as Record<string, unknown>)['kind'] ===
-			whatsNewConsentOutboxQueueMessageKind
+			marketingConsentOutboxQueueMessageKind
 	)
 }
 
-export function parseWhatsNewConsentOutboxQueueMessage(
+export function parseMarketingConsentOutboxQueueMessage(
 	body: unknown,
-): WhatsNewConsentOutboxQueueMessage | null {
-	if (!isWhatsNewConsentOutboxQueueBody(body)) return null
+): MarketingConsentOutboxQueueMessage | null {
+	if (!isMarketingConsentOutboxQueueBody(body)) return null
 	const outboxId = (body as Record<string, unknown>)['outboxId']
 	if (typeof outboxId !== 'string' || !outboxId.trim()) return null
 	return {
-		kind: whatsNewConsentOutboxQueueMessageKind,
+		kind: marketingConsentOutboxQueueMessageKind,
 		outboxId: outboxId.trim(),
 	}
 }
@@ -61,28 +61,28 @@ async function enqueueOutboxIds(env: OutboxEnv, outboxIds: Array<string>) {
 	for (const outboxId of outboxIds) {
 		if (queue) {
 			await queue.send({
-				kind: whatsNewConsentOutboxQueueMessageKind,
+				kind: marketingConsentOutboxQueueMessageKind,
 				outboxId,
-			} satisfies WhatsNewConsentOutboxQueueMessage)
+			} satisfies MarketingConsentOutboxQueueMessage)
 			continue
 		}
 		// No Queue binding (local dev / preview): deliver inline with the
 		// consumer's code path so subscribers still hear about the change.
-		await deliverWhatsNewConsentOutboxRow({ env, outboxId })
+		await deliverMarketingConsentOutboxRow({ env, outboxId })
 	}
 }
 
 /**
- * Record a What's New consent or subscriber change for admin package
+ * Record a marketing opt-in or subscriber change for admin package
  * subscribers and hand it to the queue. Never throws: the change is already
  * stored, and a row that could not be enqueued is picked up by the next one.
  * `optedIn: null` announces a recipient that has made no choice.
  */
-export async function recordWhatsNewConsentChange(input: {
+export async function recordMarketingConsentChange(input: {
 	env: OutboxEnv
 	stableUserId: string
 	optedIn: boolean | null
-	source: WhatsNewConsentSource | null
+	source: MarketingConsentSource | null
 	occurredAt: string
 	now?: Date
 }) {
@@ -90,7 +90,7 @@ export async function recordWhatsNewConsentChange(input: {
 		const now = input.now ?? new Date()
 		const outboxId = crypto.randomUUID()
 		await input.env.APP_DB.prepare(
-			`INSERT INTO whats_new_consent_outbox (id, recipient_id, opted_in, source, occurred_at, created_at)
+			`INSERT INTO marketing_consent_outbox (id, recipient_id, opted_in, source, occurred_at, created_at)
 			 VALUES (?, ?, ?, ?, ?, ?)`,
 		)
 			.bind(
@@ -103,7 +103,7 @@ export async function recordWhatsNewConsentChange(input: {
 			)
 			.run()
 		const stale = await input.env.APP_DB.prepare(
-			`SELECT id FROM whats_new_consent_outbox
+			`SELECT id FROM marketing_consent_outbox
 			 WHERE id != ? AND created_at < ? AND attempts < ?
 			 ORDER BY created_at LIMIT ?`,
 		)
@@ -119,7 +119,7 @@ export async function recordWhatsNewConsentChange(input: {
 			...stale.results.map((row) => row.id),
 		])
 	} catch (error) {
-		console.error('whats-new-consent-outbox-record-failed', {
+		console.error('marketing-consent-outbox-record-failed', {
 			stableUserId: input.stableUserId,
 			error,
 		})
@@ -131,15 +131,15 @@ export async function recordWhatsNewConsentChange(input: {
  * it holds (the sign-up checkbox, or none). Call when an account becomes a
  * possible recipient: its address was just verified.
  */
-export async function recordWhatsNewVerifiedAccount(input: {
+export async function recordMarketingVerifiedAccount(input: {
 	env: OutboxEnv
 	stableUserId: string
 	now?: Date
 }) {
 	try {
 		const row = await input.env.APP_DB.prepare(
-			`SELECT whats_new_email_opt_in AS opted_in, whats_new_email_opt_in_updated_at AS updated_at,
-				whats_new_email_opt_in_source AS source, email_verified_at, email
+			`SELECT marketing_email_opt_in AS opted_in, marketing_email_opt_in_updated_at AS updated_at,
+				marketing_email_opt_in_source AS source, email_verified_at, email
 			 FROM users
 			 WHERE stable_user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL
 				AND email_verified_at IS NOT NULL`,
@@ -148,7 +148,7 @@ export async function recordWhatsNewVerifiedAccount(input: {
 			.first<{
 				opted_in: number
 				updated_at: string | null
-				source: WhatsNewConsentSource | null
+				source: MarketingConsentSource | null
 				email_verified_at: string
 				email: string
 			}>()
@@ -164,7 +164,7 @@ export async function recordWhatsNewVerifiedAccount(input: {
 				.bind(row.email)
 				.first<{ confirmed_at: string }>()
 			if (signup) {
-				await recordWhatsNewConsentChange({
+				await recordMarketingConsentChange({
 					env: input.env,
 					stableUserId: input.stableUserId,
 					optedIn: true,
@@ -177,7 +177,7 @@ export async function recordWhatsNewVerifiedAccount(input: {
 				return
 			}
 		}
-		await recordWhatsNewConsentChange({
+		await recordMarketingConsentChange({
 			env: input.env,
 			stableUserId: input.stableUserId,
 			optedIn: madeChoice ? row.opted_in === 1 : null,
@@ -186,7 +186,7 @@ export async function recordWhatsNewVerifiedAccount(input: {
 			now: input.now,
 		})
 	} catch (error) {
-		console.error('whats-new-consent-outbox-record-failed', {
+		console.error('marketing-consent-outbox-record-failed', {
 			stableUserId: input.stableUserId,
 			error,
 		})
@@ -218,7 +218,7 @@ async function loadSubscriber(db: D1Database, stableUserId: string) {
  * package subscribes. Throws to retry when delivery failed; a row with no
  * remaining recipient is dropped.
  */
-export async function deliverWhatsNewConsentOutboxRow(input: {
+export async function deliverMarketingConsentOutboxRow(input: {
 	env: OutboxEnv
 	outboxId: string
 	waitUntil?: (promise: Promise<unknown>) => void
@@ -226,7 +226,7 @@ export async function deliverWhatsNewConsentOutboxRow(input: {
 	const db = input.env.APP_DB
 	const row = await db
 		.prepare(
-			`UPDATE whats_new_consent_outbox SET attempts = attempts + 1 WHERE id = ?
+			`UPDATE marketing_consent_outbox SET attempts = attempts + 1 WHERE id = ?
 			 RETURNING recipient_id AS stable_user_id, opted_in, source, occurred_at, attempts`,
 		)
 		.bind(input.outboxId)
@@ -240,7 +240,7 @@ export async function deliverWhatsNewConsentOutboxRow(input: {
 	if (!row) return { delivered: 0 }
 	const remove = async () => {
 		await db
-			.prepare(`DELETE FROM whats_new_consent_outbox WHERE id = ?`)
+			.prepare(`DELETE FROM marketing_consent_outbox WHERE id = ?`)
 			.bind(input.outboxId)
 			.run()
 	}
@@ -255,10 +255,10 @@ export async function deliverWhatsNewConsentOutboxRow(input: {
 	// carries no consent, so it never supersedes a choice.
 	const newer = await db
 		.prepare(
-			`SELECT 1 AS newer FROM whats_new_consent_outbox
+			`SELECT 1 AS newer FROM marketing_consent_outbox
 			 WHERE recipient_id = ? AND id != ? AND opted_in IS NOT NULL
 				AND (occurred_at > ? OR (occurred_at = ? AND rowid > (
-					SELECT rowid FROM whats_new_consent_outbox WHERE id = ?)))
+					SELECT rowid FROM marketing_consent_outbox WHERE id = ?)))
 			 LIMIT 1`,
 		)
 		.bind(
@@ -276,9 +276,9 @@ export async function deliverWhatsNewConsentOutboxRow(input: {
 	const responses = await dispatchAdminPackageSubscriptionEvent({
 		env: input.env as Env,
 		baseUrl: getAppBaseUrl({ env: input.env as Env }),
-		topic: whatsNewConsentChangedTopic,
+		topic: marketingConsentChangedTopic,
 		getParams: () => ({
-			event: whatsNewConsentChangedTopic,
+			event: marketingConsentChangedTopic,
 			event_id: input.outboxId,
 			subscriber: {
 				stable_user_id: row.stable_user_id,
@@ -291,12 +291,12 @@ export async function deliverWhatsNewConsentOutboxRow(input: {
 				occurred_at: row.occurred_at,
 			},
 		}),
-		source: 'whats-new-consent',
+		source: 'marketing-consent',
 		// A handler failure is stored against its key, so each attempt gets a
 		// fresh one; handlers dedupe on `event_id`.
 		buildIdempotencyKey: (savedPackage) =>
-			`whats-new-consent:${input.outboxId}:${row.attempts}:${savedPackage.id}`,
-		actorTokenId: whatsNewConsentSubscriptionActorTokenId,
+			`marketing-consent:${input.outboxId}:${row.attempts}:${savedPackage.id}`,
+		actorTokenId: marketingConsentSubscriptionActorTokenId,
 		additionalOwnerIds: firstPartyOrgIds(input.env as Env),
 		retryDiscoveryFailures: true,
 		retryInvocationInfrastructureFailures: true,
@@ -307,7 +307,7 @@ export async function deliverWhatsNewConsentOutboxRow(input: {
 	)
 	if (failed.length > 0) {
 		throw new Error(
-			`whats_new.consent.changed was not handled by ${failed.length} of ${responses.length} subscribers.`,
+			`marketing.consent.changed was not handled by ${failed.length} of ${responses.length} subscribers.`,
 		)
 	}
 	// A subscription nobody has turned on answers 202 without running.
@@ -320,7 +320,7 @@ export async function deliverWhatsNewConsentOutboxRow(input: {
 		// runs with the next change.
 		await db
 			.prepare(
-				`UPDATE whats_new_consent_outbox SET attempts = attempts - 1 WHERE id = ? AND attempts > 0`,
+				`UPDATE marketing_consent_outbox SET attempts = attempts - 1 WHERE id = ? AND attempts > 0`,
 			)
 			.bind(input.outboxId)
 			.run()

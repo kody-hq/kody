@@ -363,6 +363,9 @@ test('in-write storage check bounds concurrent writes to one bucket', async () =
 
 test('a StorageRunner without an RPC method is detected before it runs', async () => {
 	await ensureStorageRunnerTestSchema()
+	// workerd logs this rejection as an `uncaught exception` on the callee. The
+	// real runtime error is what the predicate must recognize, so the call
+	// stays real and that one log line is expected.
 	const stub = storageRunnerStub(
 		'user-123',
 		createExecuteStorageId(),
@@ -533,19 +536,24 @@ test('storage runner supports raw SQL with explicit writable access', async () =
 
 test('sqlQuery matches the shared mock parity steps', async () => {
 	await ensureStorageRunnerTestSchema()
-	const runner = runnerFor('user-123', createExecuteStorageId())
+	const storageId = createExecuteStorageId()
+	const runner = runnerFor('user-123', storageId)
+	// A rejection that crosses the test RPC stub is also logged by workerd as
+	// an `uncaught exception`, so the failing steps run inside the Durable
+	// Object, against the same database as the passing steps.
+	const failingStub = storageRunnerStub('user-123', storageId)
 	for (const step of storageSqlParitySteps) {
-		const run = runner.sqlQuery({
-			query: step.query,
-			params: step.params,
-			writable: true,
-		})
+		const input = { query: step.query, params: step.params, writable: true }
 		if ('error' in step) {
-			await expect(run, step.query).rejects.toThrow(step.error)
+			await runInDurableObject(failingStub, async (instance: StorageRunner) => {
+				await expect(instance.sqlQuery(input), step.query).rejects.toThrow(
+					step.error,
+				)
+			})
 			continue
 		}
 		const { rows, firstRow, ...expected } = step.result
-		const actual = await run
+		const actual = await runner.sqlQuery(input)
 		const { rows: actualRows, ...actualRest } = actual
 		expect(Object.keys(actual).sort(), step.query).toEqual(
 			[...Object.keys(expected), 'rows'].sort(),

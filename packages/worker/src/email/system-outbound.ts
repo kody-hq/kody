@@ -172,7 +172,7 @@ export async function sendNewsletterEmail(
 		)
 	}
 	return sendReservedEmail(
-		{ ...input, localPart: 'news', kind: 'whats_new' },
+		{ ...input, localPart: 'news', kind: 'marketing' },
 		true,
 	)
 }
@@ -197,7 +197,7 @@ export async function sendNewsletterConfirmationEmail(
 		)
 	}
 	return sendReservedEmail(
-		{ ...input, localPart: 'news', kind: 'whats_new_confirm' },
+		{ ...input, localPart: 'news', kind: 'marketing_confirm' },
 		true,
 	)
 }

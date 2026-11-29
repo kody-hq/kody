@@ -2542,10 +2542,23 @@ export type AccountPackageDetail = AccountPackageListItem & {
 	}>
 }
 
+/** One side of a binary file change; the hash is the review surface. */
+export type AccountPackagePublishDiffBinary = {
+	sha256: string
+	byteSize: number
+	/** Import and export labels when the bytes are a readable Wasm module. */
+	wasm: { imports: Array<string>; exports: Array<string> } | null
+}
+
 type AccountPackagePublishDiffFile = {
 	path: string
 	status: 'added' | 'removed' | 'modified'
 	patch: string | null
+	/** Present when either side is binary: old and new hash, null if absent. */
+	binary?: {
+		before: AccountPackagePublishDiffBinary | null
+		after: AccountPackagePublishDiffBinary | null
+	}
 }
 
 /** Catalog listing pin lags the package runtime published commit. */

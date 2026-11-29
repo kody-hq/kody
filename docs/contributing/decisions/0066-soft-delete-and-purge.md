@@ -31,6 +31,13 @@ a long-lived feature flag or dual read paths.
   (`releaseSoftDeletedAccountsForEmail`). Ids and owned rows stay for purge; the
   superseded account and its personal org can no longer be restored. Until then
   the email and handle stay reserved.
+- **Sign-in inside the restore window offers a restore.** A correct password, a
+  linked or same-email verified provider identity, or a passkey for a deleted
+  account sets the short-lived signed `kody_account_recovery` cookie and lands
+  on `/restore-account`. That cookie is never a session: the page only restores
+  (`restoreUserAccount`), signs out, or, for a provider proof, releases the
+  deleted account so the next sign-in starts a new one. Past the window the
+  same-email supersede above applies unchanged.
 - **Purge audit** appends to `org_audit_events` (AUDIT_DB, **1 year**
   retention). First production purge enable is **dry-run** (log only, no hard
   deletes).

@@ -27,6 +27,16 @@ export type WasmBinaryInfo = {
 	sharedMemory: boolean
 }
 
+/** Review label for one import: `module.name (kind)`. */
+export function formatWasmImport(entry: WasmImportEntry) {
+	return `${entry.module}.${entry.name} (${entry.kind})`
+}
+
+/** Review label for one export: `name (kind)`. */
+export function formatWasmExport(entry: WasmExportEntry) {
+	return `${entry.name} (${entry.kind})`
+}
+
 export class WasmBinaryError extends Error {
 	override name = 'WasmBinaryError'
 }

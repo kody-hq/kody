@@ -147,7 +147,7 @@ Audience values: `everyone` (default) | `experiments_opt_in`.
   (by org handle) next to User overrides.
 - **MCP capabilities**: `adminFeatureFlagList`, `adminFeatureFlagSet`,
   `adminFeatureFlagOverride`, `adminFeatureFlagOrgOverride` (`{ key, orgId }` or
-  `{ key, orgSlug }` with `enabled` and an optional `note`, or `clear: true`),
+  `{ key, org }` with `enabled` and an optional `note`, or `clear: true`),
   [`adminFeatureFlagDeleteStale({ key, dryRun? })`](../../../packages/worker/src/mcp/capabilities/admin/admin-feature-flag-delete-stale.ts).
   Use `dryRun: true` to count the stale key's global row and user, org, and repo
   overrides without deleting them. A deletion uses the same audited path as the

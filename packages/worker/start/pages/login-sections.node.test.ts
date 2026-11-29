@@ -28,13 +28,15 @@ test.each([true, false])(
 			}),
 		)
 		const checkbox = html.match(
-			/<input[^>]*name="whatsNewEmailOptIn"[^>]*>/,
+			/<input[^>]*name="marketingEmailOptIn"[^>]*>/,
 		)?.[0]
 		if (isSignup) {
 			expect(checkbox).toContain('type="checkbox"')
 			expect(checkbox).not.toContain('checked')
 			expect(checkbox).not.toContain('required')
-			expect(html).toContain('Send me What&#x27;s New in Kody emails')
+			expect(html).toContain(
+				'Send me Kody marketing emails, like What&#x27;s New in Kody',
+			)
 		} else {
 			expect(checkbox).toBeUndefined()
 		}

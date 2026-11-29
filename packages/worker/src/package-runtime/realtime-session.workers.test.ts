@@ -2,12 +2,18 @@ import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
+import { ensureSecretBucketsTestSchema } from '#worker/secrets-test-schema.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import {
 	packageRealtimeSessionRpc,
 	type PackageRealtimeSession,
 	resolvePackageAppWorkerBuildInput,
 } from './realtime-session.ts'
+import {
+	forgetPackageAppRunsAs,
+	PackageAppRunsAsUnavailableError,
+	packageAppRunsAsUnavailableMessages,
+} from './package-app-authority.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -344,7 +350,7 @@ test('package realtime session closes open sockets without running hooks once th
 	)
 })
 
-test('package realtime builds only for a personal org, never as a team org', async () => {
+test('package realtime builds a team-org app as its runs-as person and refuses when there is nobody to run as', async () => {
 	await ensureUsersTestSchema({
 		db: env.APP_DB,
 		columns: ['email_verified_at'],
@@ -372,14 +378,41 @@ test('package realtime builds only for a personal org, never as a team org', asy
 		return binding
 	}
 
-	await expect(
-		resolvePackageAppWorkerBuildInput({ env, binding: bindingFor(teamOrgId) }),
-	).rejects.toThrow(
-		"Package realtime serves only a person's own personal-org apps.",
+	await ensureSecretBucketsTestSchema(env.APP_DB)
+	const build = (userId: string) =>
+		resolvePackageAppWorkerBuildInput({ env, binding: bindingFor(userId) })
+	const { packageId } = bindingFor(teamOrgId)
+	const scope = { orgId: ownerIdFromStored(teamOrgId), packageId }
+
+	// No publisher and no chosen person: a team org has nobody to run as.
+	await expect(build(teamOrgId)).rejects.toThrow(
+		packageAppRunsAsUnavailableMessages['not-set'],
 	)
-	const personal = await resolvePackageAppWorkerBuildInput({
-		env,
-		binding: bindingFor(personId),
-	}).catch((error: unknown) => error)
-	expect(String(personal)).not.toContain('personal-org apps')
+
+	// With a publisher in the org, the build gets past the runs-as check and
+	// stops later, at the app lookup, the same as a personal-org app here.
+	await env.APP_DB.prepare(
+		`INSERT INTO package_app_authority
+			(package_id, owner_id, published_by_person_id, updated_at)
+		 VALUES (?, ?, ?, ?)`,
+	)
+		.bind(packageId, teamOrgId, personId, now)
+		.run()
+	forgetPackageAppRunsAs(scope)
+	for (const ownerId of [teamOrgId, personId]) {
+		const stopped = await build(ownerId).catch((error: unknown) => error)
+		expect(stopped).toBeInstanceOf(Error)
+		expect(stopped).not.toBeInstanceOf(PackageAppRunsAsUnavailableError)
+	}
+
+	// The publisher left the org, so HTTP calls would be refused. So is realtime.
+	await env.APP_DB.prepare(
+		`DELETE FROM org_memberships WHERE org_id = ? AND user_id = ?`,
+	)
+		.bind(teamOrgId, personId)
+		.run()
+	forgetPackageAppRunsAs(scope)
+	await expect(build(teamOrgId)).rejects.toBeInstanceOf(
+		PackageAppRunsAsUnavailableError,
+	)
 })

@@ -76,6 +76,8 @@ export type RoutingAttempt = {
 		| 'queued'
 		| 'expired'
 		| 'paused'
+		/** Committed, then the context dropped before it started the run. */
+		| 'lost'
 	reason?: string
 }
 
@@ -210,6 +212,7 @@ const passPhrases: Record<RoutingAttempt['outcome'], string> = {
 	queued: 'was queued',
 	expired: 'did not take it before the queue expired',
 	paused: 'was paused',
+	lost: 'dropped before it started the run',
 }
 
 function describePass(attempt: RoutingAttempt) {
@@ -257,6 +260,19 @@ export type RoutingOutcome =
 			metadata: ExecutionContextRunMetadata
 	  }
 	| { kind: 'pending'; runId: string; metadata: ExecutionContextRunMetadata }
+
+/**
+ * Pure: a committed run whose context dropped may go to a later target only
+ * when the context never started it (its daemon had to confirm it was ready
+ * and did not) and the caller's routing left one, such as Kody cloud at the
+ * end of the chain.
+ */
+export function lostRunCanMoveOn(input: {
+	mayHaveStarted: boolean
+	laterTargets: ReadonlyArray<unknown>
+}) {
+	return !input.mayHaveStarted && input.laterTargets.length > 0
+}
 
 /** Pure: the ordered targets a run may try, before availability probes. */
 export function planTargets(input: {
@@ -508,6 +524,8 @@ export async function routeExecute(input: {
 		lease: ExecutionContextLease
 		requires: Array<ExecuteRequirement>
 	} | null = null
+	const waitUntil = Date.now() + input.waitMs
+	let unsettledLoss: (() => Promise<RoutingOutcome>) | null = null
 	for (const target of targets) {
 		if (target.kind === 'cloud') {
 			return { kind: 'cloud', metadata: metadata(lastTried, true) }
@@ -691,16 +709,33 @@ export async function routeExecute(input: {
 			})
 			continue
 		}
-		attempts.push({ target: row.id, name: row.name, outcome: 'ran' })
+		const ranAttempt: RoutingAttempt = {
+			target: row.id,
+			name: row.name,
+			outcome: 'ran',
+		}
+		attempts.push(ranAttempt)
 		const ran = metadata(row, false)
 		const cancel = (reason: EcpCancelReason) =>
 			stub.cancel({ runId: input.runId, reason }).catch(() => {})
+		const lostResult = (): RoutingOutcome => ({
+			kind: 'ran',
+			result: failure(
+				`${row.name} stopped answering while running this run, so its outcome is unknown. Kody did not retry it.`,
+				'execution_context_lost',
+			),
+			metadata: ran,
+		})
 		const onAbort = () => void cancel('caller_cancelled')
 		input.signal?.addEventListener('abort', onAbort, { once: true })
+		// An abort signal does not replay: a caller that left during dispatch
+		// fired it before this listener existed, so cancel here.
+		if (input.signal?.aborted) onAbort()
 		try {
 			const settled = await stub.awaitResult({
 				runId: input.runId,
-				waitMs: Math.min(input.waitMs, deadline - Date.now()),
+				// One wait allowance for the whole call, however many targets ran.
+				waitMs: Math.max(0, Math.min(waitUntil, deadline) - Date.now()),
 			})
 			if ('result' in settled) {
 				const { timing, ...result } =
@@ -722,15 +757,27 @@ export async function routeExecute(input: {
 						metadata: ran,
 					}
 				case 'lost':
-				case 'unknown':
-					return {
-						kind: 'ran',
-						result: failure(
-							`${row.name} stopped answering while running this run, so its outcome is unknown. Kody did not retry it.`,
-							'execution_context_lost',
-						),
-						metadata: ran,
+					// The context dropped before it started the run, so a later
+					// target (Kody cloud) can still take it.
+					if (
+						lostRunCanMoveOn({
+							mayHaveStarted: settled.mayHaveStarted,
+							laterTargets: targets.slice(targets.indexOf(target) + 1),
+						})
+					) {
+						ranAttempt.outcome = 'lost'
+						unsettledLoss = async () => {
+							await stub.recordLostRun({ runId: input.runId })
+							return lostResult()
+						}
+						continue
 					}
+					if (!settled.mayHaveStarted) {
+						await stub.recordLostRun({ runId: input.runId })
+					}
+					return lostResult()
+				case 'unknown':
+					return lostResult()
 				case 'pending':
 					return { kind: 'pending', runId: input.runId, metadata: ran }
 			}
@@ -738,6 +785,9 @@ export async function routeExecute(input: {
 			input.signal?.removeEventListener('abort', onAbort)
 		}
 	}
+	// No later target took a run that an earlier context lost unstarted, so
+	// the loss is the outcome: it is never queued or reported as no context.
+	if (unsettledLoss) return await unsettledLoss()
 	if (input.queue && firstOffline) {
 		const { row, request, lease } = firstOffline
 		const stub = sessionStub(input.env, row.id)

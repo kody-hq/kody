@@ -87,6 +87,19 @@ const payloadFields = {
 	),
 	moduleCount: z.number().nullable(),
 	modulesTruncated: z.boolean(),
+	wasmModules: z
+		.array(
+			z.object({
+				sha256: z.string(),
+				byteSize: z.number(),
+				storage: z.enum(['inline', 'r2', 'artifact']),
+				imports: z.array(z.string()),
+				exports: z.array(z.string()),
+			}),
+		)
+		.describe(
+			'Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes).',
+		),
 	sizeBytes: z.number().nullable(),
 }
 const payloadSchema = z.object({

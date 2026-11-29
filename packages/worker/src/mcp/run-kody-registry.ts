@@ -1,3 +1,7 @@
+import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { executeModuleEntryFile } from '@kody-internal/shared/execute-module.ts'
 import { resolvePackageAppRunLocations } from '#worker/package-app-public-url.ts'
 import {
@@ -558,13 +562,107 @@ export async function buildKodyToolContext(
 		{},
 		...runtimeHelperKodyToolSets.map(({ tools }) => tools),
 	) as AdditionalKodyTools
-	return {
-		tools: {
-			...capabilityKodyTools,
-			...runtimeHelperKodyTools,
-			...additionalTools,
-		},
-		mcpServers,
+	const tools: AdditionalKodyTools = {
+		...capabilityKodyTools,
+		...runtimeHelperKodyTools,
+		...additionalTools,
+	}
+	if (mcpServers.length > 0 && !(kodyMcpUnlistedToolDispatchName in tools)) {
+		type ToolContext = {
+			tools: AdditionalKodyTools
+			mcpServers: typeof mcpServers
+		}
+		// The tools map is keyed by capability name (`mcp:server:tool`), not
+		// by the sanitized name the sandbox dispatches listed tools with.
+		const findTool = (context: ToolContext, server: string, tool: string) =>
+			context.mcpServers
+				.find((entry) => entry.name === server)
+				?.capabilities.some((entry) => entry.name === tool)
+				? context.tools[`mcp:${server}:${tool}`]
+				: undefined
+		// The sandbox keeps the list the run started with, so later calls to
+		// a tool found by a refresh arrive here too. They reuse what it found.
+		let latest: ToolContext = { tools, mcpServers }
+		tools[kodyMcpUnlistedToolDispatchName] = async (args: unknown) => {
+			const call = readUnlistedMcpToolCall(args)
+			let tool = findTool(latest, call.server, call.tool)
+			const known = latest.mcpServers.find(
+				(server) => server.name === call.server,
+			)
+			// The saved tool list can be older than the server (it restarted
+			// with new tools). Ask the server once before calling it unknown.
+			if (
+				!tool &&
+				known &&
+				(await refreshMcpServerTools(env, callerContext, known))
+			) {
+				latest = await buildKodyToolContext(env, callerContext, {
+					...options,
+					capabilityRegistry: undefined,
+				})
+				tool = findTool(latest, call.server, call.tool)
+			}
+			if (!tool) {
+				throw new McpCallerError(
+					formatUnknownMcpToolMessage({
+						server: call.server,
+						tool: call.tool,
+						available:
+							latest.mcpServers
+								.find((server) => server.name === call.server)
+								?.capabilities.map((entry) => entry.name) ?? [],
+					}),
+				)
+			}
+			return await tool(call.args)
+		}
+	}
+	return { tools, mcpServers }
+}
+
+export function formatUnknownMcpToolMessage(input: {
+	server: string
+	tool: string
+	available: ReadonlyArray<string>
+}) {
+	const names =
+		input.available.length > 0
+			? input.available.map((name) => JSON.stringify(name)).join(', ')
+			: 'none'
+	return `Unknown MCP tool "${input.tool}" for MCP server "${input.server}". Available capabilities: ${names}.`
+}
+
+function readUnlistedMcpToolCall(args: unknown) {
+	const record =
+		args && typeof args === 'object' ? (args as Record<string, unknown>) : {}
+	if (typeof record.server !== 'string' || typeof record.tool !== 'string') {
+		throw new McpCallerError(
+			`${kodyMcpUnlistedToolDispatchName} needs { server, tool, args }. Call the tool as kody.mcp.SERVER.TOOL(args) instead.`,
+		)
+	}
+	return { server: record.server, tool: record.tool, args: record.args }
+}
+
+/**
+ * Re-reads one MCP server's tool list from the server. False when the
+ * server could not be asked, so the caller keeps the list it had.
+ */
+async function refreshMcpServerTools(
+	env: Env,
+	callerContext: McpCallerContext,
+	server: KodyMcpServerMetadata,
+) {
+	const userId = ownerIdFromCaller(callerContext)
+	if (!userId || !server.status.connected) return false
+	try {
+		const result = await createMcpClientHubClient({
+			env,
+			userId,
+		}).refreshServer({ serverId: server.serverId })
+		return result.state === 'ready'
+	} catch (error) {
+		reportHandledError('mcp.unknown_tool_refresh', error)
+		return false
 	}
 }
 
@@ -2099,13 +2197,17 @@ function sanitizeExecuteResult(
 	result: ExecuteResult,
 	secretRedactor: ExecutionSecretRedactor,
 ): ExecuteResult {
+	const redactedResult = secretRedactor.redactUnknown(result.result)
+	const logs = Array.isArray(result.logs)
+		? result.logs.map((entry) => secretRedactor.redactLogMessage(entry))
+		: result.logs
+	const error = redactExecuteError(result.error, secretRedactor)
+	const note = secretRedactor.weakRedactionNote()
 	return {
 		...result,
-		result: secretRedactor.redactUnknown(result.result),
-		logs: Array.isArray(result.logs)
-			? result.logs.map((entry) => secretRedactor.redactErrorMessage(entry))
-			: result.logs,
-		error: redactExecuteError(result.error, secretRedactor),
+		result: redactedResult,
+		logs: note ? [...(logs ?? []), note] : logs,
+		error,
 	}
 }
 
@@ -2114,6 +2216,8 @@ function redactExecuteError(
 	secretRedactor: ExecutionSecretRedactor,
 ): ExecuteResult['error'] {
 	if (error === undefined) return undefined
+	// A thrown message is not parsed, so every value goes wherever it appears.
+	if (typeof error === 'string') return secretRedactor.redactErrorMessage(error)
 	const redacted = secretRedactor.redactUnknown(error)
 	if (typeof redacted === 'string') return redacted
 	if (redacted instanceof Error) return redacted.message

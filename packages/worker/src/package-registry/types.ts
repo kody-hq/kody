@@ -1128,15 +1128,33 @@ export const packageMachineNeedsSchema = z
  * A `.wasm` file fetched once at publish from a pinned https URL instead of
  * living in the repo. The key is the workspace path code imports.
  */
-export const packageWasmExternalSchema = z.object({
-	url: z.string().refine((value) => value.startsWith('https://'), {
-		message: 'kody.wasm url must use https.',
-	}),
-	sha256: z.string().regex(/^[0-9a-f]{64}$/, {
-		message: 'kody.wasm sha256 must be 64 lowercase hex characters.',
-	}),
-	target: z.enum(['server', 'client', 'both']).default('server'),
-})
+export const packageWasmExternalSchema = z
+	.object({
+		url: z
+			.string()
+			.refine((value) => value.startsWith('https://'), {
+				message: 'kody.wasm url must use https.',
+			})
+			.optional(),
+		sha256: z
+			.string()
+			.regex(/^[0-9a-f]{64}$/, {
+				message: 'kody.wasm sha256 must be 64 lowercase hex characters.',
+			})
+			.optional(),
+		target: z.enum(['server', 'client', 'both']).default('server'),
+		/** Where the binary comes from: a repo and commit, or a URL. */
+		source: z.string().trim().min(1).max(500).optional(),
+		/** One-line recipe that rebuilds the binary from `source`. */
+		build: z.string().trim().min(1).max(500).optional(),
+	})
+	.refine(
+		(entry) => (entry.url === undefined) === (entry.sha256 === undefined),
+		{
+			message:
+				'kody.wasm url and sha256 go together; omit both to declare only source and build for a .wasm file in the package.',
+		},
+	)
 
 export const authoredPackageKodySchema = z.object({
 	id: z.string().regex(kodyPackageIdPattern).optional(),

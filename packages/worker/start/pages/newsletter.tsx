@@ -69,8 +69,9 @@ export function NewsletterRoute(props: { data: NewsletterPageData }) {
 				<h1 css={pageTitleCss}>What&apos;s New in Kody</h1>
 				<p css={pageDescriptionCss}>
 					One short email every other week about what shipped in Kody: new
-					capabilities, packages worth trying, and what is coming next. No
-					account needed, and you can unsubscribe from any email.
+					capabilities, packages worth trying, and what is coming next. It goes
+					to the Kody marketing email list. No account needed, and you can
+					unsubscribe from any email.
 				</p>
 			</header>
 
@@ -272,7 +273,8 @@ export function NewsletterConfirmRoute(props: { token: string }) {
 				<span css={pageEyebrowCss}>Newsletter</span>
 				<h1 css={pageTitleCss}>Confirm your subscription</h1>
 				<p css={pageDescriptionCss}>
-					One short email every other week about what is new in Kody.
+					One short email every other week about what is new in Kody, sent to
+					the Kody marketing email list.
 				</p>
 			</header>
 			{props.token ? (

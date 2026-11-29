@@ -269,10 +269,11 @@ Inbound storage is quota-gated per user:
   operator channel (`adminSystemEmailSend`) that speaks for the platform rather
   than for any user account: it sends from a reserved transactional system
   sender, uses no user mailbox or plan entitlement, is audit-logged, and is
-  capped per sender per UTC day. What's New in Kody mail is a separate channel:
-  `adminWhatsNewEmailSend` sends from `news@` to one recipient, uses a dedicated
-  daily counter, and is not available through `adminSystemEmailSend`. Consent
-  lives on the user (`whats_new_email_opt_in`); only site admins can list
+  capped per sender per UTC day. Marketing mail (such as What's New in Kody) is
+  a separate channel: `adminMarketingEmailSend` sends from `news@` to one
+  recipient, uses a dedicated daily counter, and is not available through
+  `adminSystemEmailSend`. Consent is the general marketing opt-in on the user
+  (`marketing_email_opt_in`, off by default); only site admins can list
   recipients, change consent, or send.
 - Outbound sends consume a per-day entitlement. The `max` plan allows 10,000
   send attempts per UTC day.
@@ -638,7 +639,7 @@ retries do not recreate the message.
 ## `email.system-message.sent` package subscription (admins)
 
 A successful send from a reserved system sender (`adminSystemEmailSend` /
-`sendSystemEmail`, and `adminWhatsNewEmailSend` / `sendNewsletterEmail`) fans
+`sendSystemEmail`, and `adminMarketingEmailSend` / `sendNewsletterEmail`) fans
 `email.system-message.sent` to packages saved by users who hold the admin role
 at dispatch time. Raw capability calls and utility wrappers both go through that
 send path. Dispatch is best-effort after the provider send already succeeded: a
