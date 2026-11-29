@@ -358,7 +358,9 @@ export async function recordPackageAppPublisherUnknown(input: {
  * workflow, or who pushed it over git (the five-minute reconcile publishes it
  * later). Nothing about the live app changes: the person becomes the
  * publisher only when that commit is published (`recordPackageAppPublish`).
- * The first person to ask for a commit stays noted for it. Notes are kept
+ * The latest person to ask for a commit, or push it, replaces an earlier one,
+ * so publishing the same commit again as someone else moves the app to them
+ * (ADR 0104). Notes are kept
  * for a week, so a finish step that is retried still finds its requester.
  */
 export async function notePackageAppPublishRequester(input: {
@@ -367,8 +369,6 @@ export async function notePackageAppPublishRequester(input: {
 	personId: string
 	commit: string
 	now?: Date
-	/** Git pushes: the latest pusher of a commit replaces an earlier one. */
-	replace?: boolean
 }) {
 	const now = input.now ?? new Date()
 	await input.db.batch([
@@ -386,11 +386,8 @@ export async function notePackageAppPublishRequester(input: {
 				`INSERT INTO package_app_publish_requests
 				 (package_id, commit_sha, owner_id, person_id, created_at)
 				 VALUES (?, ?, ?, ?, ?)
-				 ON CONFLICT(package_id, commit_sha) DO ${
-						input.replace
-							? 'UPDATE SET person_id = excluded.person_id, created_at = excluded.created_at'
-							: 'NOTHING'
-					}`,
+				 ON CONFLICT(package_id, commit_sha) DO UPDATE SET
+				   person_id = excluded.person_id, created_at = excluded.created_at`,
 			)
 			.bind(
 				input.scope.packageId,

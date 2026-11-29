@@ -166,6 +166,16 @@ test('a git push notes the pusher, and only a live member of the org is found fo
 	expect(
 		await findPackageAppPublishRequester({ db: t.db, scope: t.scope, commit }),
 	).toBe(t.member)
+	// Asking to publish the same commit again replaces who is noted for it.
+	await notePackageAppPublishRequester({
+		db: t.db,
+		scope: t.scope,
+		personId: t.owner,
+		commit,
+	})
+	expect(
+		await findPackageAppPublishRequester({ db: t.db, scope: t.scope, commit }),
+	).toBe(t.owner)
 	expect(
 		await findPackageAppPublishRequester({
 			db: t.db,
@@ -236,7 +246,6 @@ test('a push with a git remote write token publishes as the one person who minte
 		scope: t.scope,
 		personId: t.owner,
 		commit,
-		replace: true,
 	})
 	expect(await pusher()).toBe(t.owner)
 })
@@ -255,7 +264,7 @@ test('a publish with no known person forgets the publisher', async () => {
 	})
 })
 
-test('a publish that finishes as the org itself records the person who asked for that commit', async () => {
+test('a publish that finishes as the org itself records the latest person who asked for that commit', async () => {
 	const t = await setup()
 	await recordPackageAppPublish({
 		db: t.db,
@@ -273,7 +282,7 @@ test('a publish that finishes as the org itself records the person who asked for
 		personId: t.owner,
 		source: 'publisher',
 	})
-	// Someone else asking for the same commit does not replace the first.
+	// Someone else asking for the same commit replaces the first.
 	await notePackageAppPublishRequester({
 		db: t.db,
 		scope: t.scope,
@@ -289,7 +298,7 @@ test('a publish that finishes as the org itself records the person who asked for
 	})
 	expect(await t.runsAs()).toMatchObject({
 		status: 'ready',
-		personId: t.member,
+		personId: t.owner,
 		source: 'publisher',
 	})
 })
