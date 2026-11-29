@@ -1705,14 +1705,27 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	/** The daemon is ready: tell it to start, or to drop a run that ended. */
 	async #onRunReady(ws: WebSocket, runId: string, seq: number) {
 		const sid = (ws.deserializeAttachment() as SocketAttachment).sid
+		const now = Date.now()
+		// The window closes on the clock, not when the alarm gets to it.
 		const marked = this.ctx.storage.sql.exec(
 			`UPDATE runs SET ready_at = ?
-			 WHERE run_id = ? AND state = 'committed' AND ready_sid = ? AND ready_at IS NULL`,
-			Date.now(),
+			 WHERE run_id = ? AND state = 'committed' AND ready_sid = ?
+			   AND ready_at IS NULL AND started_at + ? > ?`,
+			now,
 			runId,
 			sid,
+			ecpRunReadyWindowMs,
+			now,
 		).rowsWritten
 		await this.#send(ws, marked > 0 ? 'run.start' : 'run.abort', { runId }, seq)
+		if (marked > 0) return
+		for (const run of this.#unreadyRuns(
+			'run_id = ? AND ready_sid = ?',
+			runId,
+			sid,
+		)) {
+			await this.#loseRun(run)
+		}
 	}
 
 	/** Committed runs whose daemon never said it was ready. */
@@ -1731,24 +1744,23 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 
 	/**
 	 * Ends a committed run whose context is gone. A run that never started
-	 * can still go to a later target, so while a caller is waiting on it the
-	 * run record is left for that caller (`recordLostRun` when it does not
-	 * fall back).
+	 * can still go to a later target, which finishes the same run record, so
+	 * its record is left for the caller: `recordLostRun` when no target takes
+	 * it. A caller that never comes back leaves the record to the run log's
+	 * stale running pass.
 	 */
 	async #loseRun(run: RunRow) {
 		const mayHaveStarted = this.#runMayHaveStarted(run.run_id)
-		const callerWaiting = (this.#resultWaiters.get(run.run_id)?.length ?? 0) > 0
 		const ended = this.#finishRun(run.run_id, 'lost', {
 			failureReason: 'execution_context_lost',
 			errorSummary: mayHaveStarted ? lostSummary : lostBeforeStartSummary,
 		})
-		if (!ended) return
-		if (mayHaveStarted || !callerWaiting) {
+		if (ended && mayHaveStarted) {
 			await this.#finishRunRecord(run, { lost: true })
 		}
 	}
 
-	/** Writes the lost run record a waiting caller was left to settle. */
+	/** Writes the lost run record the caller was left to settle. */
 	async recordLostRun(input: { runId: string }) {
 		const run = this.#run(input.runId)
 		if (run?.state !== 'lost') return { recorded: false }

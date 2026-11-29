@@ -1188,6 +1188,21 @@ test('a daemon that confirms it is ready starts on run.start, and a run it never
 	await send('run.ready', { runId: 'run_slow' })
 	expect((await next('run.abort')).body).toEqual({ runId: 'run_slow' })
 
+	// A run.ready after the window is refused even before the alarm runs.
+	await commit('run_late')
+	await runInDurableObject(stub, async (_instance, state) => {
+		state.storage.sql.exec(
+			`UPDATE runs SET started_at = started_at - ? WHERE run_id = 'run_late'`,
+			ecpRunReadyWindowMs,
+		)
+	})
+	await send('run.ready', { runId: 'run_late' })
+	expect((await next('run.abort')).body).toEqual({ runId: 'run_late' })
+	expect(await stub.awaitResult({ runId: 'run_late', waitMs: 0 })).toEqual({
+		state: 'lost',
+		mayHaveStarted: false,
+	})
+
 	// The socket drops before run.ready: the waiting caller hears at once.
 	await commit('run_unstarted')
 	const waiting = stub.awaitResult({ runId: 'run_unstarted', waitMs: 20_000 })
