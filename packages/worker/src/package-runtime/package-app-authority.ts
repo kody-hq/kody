@@ -216,6 +216,18 @@ async function resolveRunsAs(
 			message: packageAppRunsAsUnavailableMessages['not-set'],
 		}
 	}
+	// With profiles on, an app with no known publisher has no profile to act
+	// as, and never falls back to a chosen person or a personal-org owner.
+	if (
+		!candidate.profiled &&
+		(await isProfilesEnabledFor(db, candidate.personId, scope.orgId))
+	) {
+		return {
+			status: 'unavailable',
+			reason: 'profile-unavailable',
+			message: packageAppRunsAsUnavailableMessages['profile-unavailable'],
+		}
+	}
 	const person = await db
 		.prepare(
 			`SELECT stable_user_id, username, email, display_name FROM users

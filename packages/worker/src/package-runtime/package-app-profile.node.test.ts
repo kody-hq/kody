@@ -22,8 +22,8 @@ import {
 	PackageAppProfileGrantsMissingError,
 	replacePackageAppProfileGrants,
 	resolvePackageAppProfileNeeds,
-	scanPackageAppForProfile,
 } from './package-app-profile.ts'
+import { scanPackageAppForProfile } from './package-app-profile-publish.ts'
 
 const flag = vi.hoisted(() => ({ enabled: true }))
 
@@ -199,6 +199,19 @@ test('no profile, or a revoked one, fails closed instead of running as the publi
 		now: new Date().toISOString(),
 	})
 	expect(await t.runsAs()).toEqual(unavailable)
+})
+
+test('with no known publisher the app fails closed instead of running as a chosen person', async () => {
+	const t = await setup()
+	await setPackageAppRunsAsPerson({
+		db: t.db,
+		scope: t.scope,
+		personId: t.owner,
+	})
+	expect(await t.runsAs()).toMatchObject({
+		status: 'unavailable',
+		reason: 'profile-unavailable',
+	})
 })
 
 test('a profile in another org fails closed', async () => {

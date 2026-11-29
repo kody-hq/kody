@@ -1,0 +1,281 @@
+/**
+ * Publish-time half of the package app profile (ADR 0103): the static scan
+ * that may grant access, and the reconcile finalize runs before a version
+ * serves. Kept apart from the runtime half so the app runtime does not load
+ * the scanner and the capability-set builder.
+ */
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	listScannableModulePaths,
+	parseModule,
+} from '#worker/credentials/module-placeholder-scan.ts'
+import { getStaticRegistry } from '#worker/mcp/capabilities/registry.ts'
+import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
+import {
+	collectModuleKodyCalls,
+	needsCapabilityDeclaration,
+} from '#worker/package-codemods/codemods/0017-detect-package-app-visitor-authority.ts'
+import {
+	type ClosurePackageLoader,
+	createSavedPackageClosureLoader,
+	scanPackageAppImportClosure,
+} from '#worker/package-codemods/package-app-capability-closure.ts'
+import { computePackageCapabilitySet } from '#worker/package-capabilities/compute-package-capability-set.ts'
+import { getSavedPackageById } from '#worker/package-registry/repo.ts'
+import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import { declaredCapabilitiesOf } from './package-app-effective-capabilities.ts'
+import {
+	ensurePackageAppProfile,
+	isPackageAppProfileEnabled,
+	loadPublisherAccess,
+	packageAppProfileNeeds,
+	type PackageAppProfileMissing,
+	replacePackageAppProfileGrants,
+	resolvePackageAppProfileNeeds,
+} from './package-app-profile.ts'
+
+export type PackageAppProfileScan =
+	| {
+			status: 'clean'
+			/** Declared capabilities the app and its imports call, by name. */
+			capabilities: Array<string>
+	  }
+	| { status: 'uncertain'; reasons: Array<string> }
+
+/**
+ * The static scan that may grant access: every Kody call in the app and its
+ * static import closure has a literal name the app declares. Anything picked
+ * at run time, an import that does not resolve, or a walk that runs out of
+ * time makes it uncertain.
+ */
+export async function scanPackageAppForProfile(input: {
+	manifest: Pick<AuthoredPackageJson, 'kody' | 'name'>
+	sourceFiles: Record<string, string>
+	appPackageId: string
+	loadPackage: ClosurePackageLoader
+	budgetMs?: number
+}): Promise<PackageAppProfileScan> {
+	const declared = new Set(declaredCapabilitiesOf(input.manifest))
+	const reasons: Array<string> = []
+	const called = new Set<string>()
+	for (const path of (
+		await listScannableModulePaths(input.sourceFiles)
+	).sort()) {
+		const source = input.sourceFiles[path]
+		if (typeof source !== 'string') continue
+		const parsed = await parseModule(source)
+		if (!parsed) {
+			reasons.push(`\`${path}\` could not be parsed.`)
+			continue
+		}
+		const calls = collectModuleKodyCalls(parsed)
+		for (const name of calls.names) called.add(name)
+		if (calls.computedCalls + calls.mcpCalls > 0) {
+			reasons.push(`\`${path}\` picks capability names at run time.`)
+		}
+	}
+	let timer: ReturnType<typeof setTimeout> | undefined
+	const timedOut = new Promise<'timeout'>((resolve) => {
+		timer = setTimeout(() => resolve('timeout'), input.budgetMs ?? 5_000)
+	})
+	try {
+		const closure = await Promise.race([
+			scanPackageAppImportClosure({
+				appPackageId: input.appPackageId,
+				appFiles: input.sourceFiles,
+				loadPackage: input.loadPackage,
+			}),
+			timedOut,
+		])
+		if (closure === 'timeout') {
+			reasons.push('Walking the imported packages took too long.')
+		} else {
+			for (const name of closure.names) called.add(name)
+			if (closure.computedCalls + closure.mcpCalls > 0) {
+				reasons.push('Imported packages pick capability names at run time.')
+			}
+			if (closure.unresolvedImports > 0) {
+				reasons.push(
+					`${closure.unresolvedImports} import(s) could not be resolved statically.`,
+				)
+			}
+		}
+	} catch {
+		reasons.push('Imported packages could not be scanned.')
+	} finally {
+		clearTimeout(timer)
+	}
+	const capabilities = [...called].filter(needsCapabilityDeclaration).sort()
+	const undeclared = capabilities.filter((name) => !declared.has(name))
+	if (undeclared.length > 0) {
+		reasons.push(
+			`Calls ${undeclared.map((name) => `\`${name}\``).join(', ')} without declaring them.`,
+		)
+	}
+	if (reasons.length > 0) return { status: 'uncertain', reasons }
+	return { status: 'clean', capabilities }
+}
+
+export type PackageAppProfileReconcileResult =
+	| { status: 'skipped' }
+	| { status: 'granted'; profileId: string; added: number }
+	| { status: 'needs-approval'; profileId: string; reasons: Array<string> }
+	| { status: 'missing'; missing: Array<PackageAppProfileMissing> }
+
+/**
+ * Before a version of an app serves: keep its profile's grants equal to what
+ * that version needs. A clean scan of a private app grants what the
+ * publisher holds live, with an audit row for each new grant, and refuses the
+ * publish when the publisher lacks any of it. An uncertain scan or an
+ * internet-visible app grants nothing new; an owner approves instead.
+ */
+export async function reconcilePackageAppProfile(input: {
+	env: Env
+	source: {
+		id: string
+		user_id: string
+		entity_id: string
+		manifest_path: string
+	}
+	publishedCommit: string
+	publisherId: string
+	files: Record<string, string>
+	baseUrl: string
+}): Promise<PackageAppProfileReconcileResult> {
+	const { env, source } = input
+	const db = env.APP_DB
+	const orgId = source.user_id
+	const packageId = source.entity_id
+	const manifestText = input.files[source.manifest_path]
+	if (typeof manifestText !== 'string') return { status: 'skipped' }
+	const manifest = JSON.parse(manifestText) as AuthoredPackageJson
+	if (!manifest.kody?.app) return { status: 'skipped' }
+	if (
+		!(await isPackageAppProfileEnabled({
+			db,
+			orgId,
+			publisherId: input.publisherId,
+		}))
+	) {
+		return { status: 'skipped' }
+	}
+	const savedPackage = await getSavedPackageById(db, {
+		userId: orgId,
+		packageId,
+	})
+	const scan = await scanPackageAppForProfile({
+		manifest,
+		sourceFiles: input.files,
+		appPackageId: packageId,
+		loadPackage: createSavedPackageClosureLoader({
+			env,
+			baseUrl: input.baseUrl,
+			userId: orgId,
+		}),
+	})
+	const now = new Date().toISOString()
+	if (scan.status === 'uncertain' || savedPackage?.isInternetVisible) {
+		const { profileId } = await ensurePackageAppProfile({
+			db,
+			orgId,
+			packageId,
+			publisherId: input.publisherId,
+			now,
+		})
+		return {
+			status: 'needs-approval',
+			profileId,
+			reasons:
+				scan.status === 'uncertain'
+					? scan.reasons
+					: [
+							'The app is visible on the internet, so an owner approves its access.',
+						],
+		}
+	}
+	const computed = await computePackageCapabilitySet({
+		env,
+		ownerUserId: orgId as OwnerId,
+		packageId,
+		packageKodyId: savedPackage?.kodyId ?? manifest.name,
+		sourceId: source.id,
+		requestUrl: input.baseUrl,
+		publishedCommit: input.publishedCommit,
+	})
+	const registry = await getStaticRegistry()
+	const needs = packageAppProfileNeeds({
+		orgId,
+		packageId,
+		capabilities: scan.capabilities,
+		surfacePermissionOf: (name) =>
+			registry.capabilityMap[name]?.orgPermission ?? null,
+		capabilityEntries: computed.capabilitySet.entries,
+		importedPackages: computed.dependencySnapshot.dependencies.flatMap(
+			(dependency) =>
+				dependency.packageId
+					? [
+							{
+								packageId: dependency.packageId,
+								label: dependency.packageName ?? dependency.kodyId,
+							},
+						]
+					: [],
+		),
+	})
+	const publisherAccess = await loadPublisherAccess({
+		env,
+		orgId,
+		publisherId: input.publisherId,
+	})
+	if (!publisherAccess) {
+		return {
+			status: 'missing',
+			missing: [{ label: 'this org', permission: 'org:read' }],
+		}
+	}
+	const resolved = resolvePackageAppProfileNeeds({ needs, publisherAccess })
+	if (resolved.missing.length > 0) {
+		return { status: 'missing', missing: resolved.missing }
+	}
+	const { profileId } = await ensurePackageAppProfile({
+		db,
+		orgId,
+		packageId,
+		publisherId: input.publisherId,
+		now,
+	})
+	const added = await replacePackageAppProfileGrants({
+		db,
+		orgId,
+		profileId,
+		publisherId: input.publisherId,
+		grants: resolved.grants,
+		now,
+	})
+	for (const grant of added) {
+		try {
+			await logOrgAuditEvent({
+				env,
+				orgId,
+				action: packageAppProfileGrantAddedAuditAction,
+				result: 'success',
+				actorUserId: input.publisherId,
+				resourceType: 'package',
+				resourceId: packageId,
+				details: {
+					profileId,
+					commit: input.publishedCommit,
+					grantResourceType: grant.resourceType,
+					grantResourceId: grant.resourceId,
+					permissions: grant.permissions,
+				},
+			})
+		} catch (error) {
+			console.error('package-app-profile-audit-failed', error)
+		}
+	}
+	return { status: 'granted', profileId, added: added.length }
+}
+
+export const packageAppProfileGrantAddedAuditAction =
+	'package_app.profile_grant.added'

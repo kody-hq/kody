@@ -50,10 +50,7 @@ import {
 } from './publish-size-hints.ts'
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 import type { EntitySourceRow } from './types.ts'
-import {
-	reconcilePackageAppProfile,
-	type PackageAppProfileReconcileResult,
-} from '#worker/package-runtime/package-app-profile.ts'
+import type { PackageAppProfileReconcileResult } from '#worker/package-runtime/package-app-profile-publish.ts'
 
 /**
  * Heavy publish work (checks, credential scans and stamps, credential-needs
@@ -604,6 +601,8 @@ export function createInlinePublishHeavyWork(input: {
 			})
 		},
 		async reconcilePackageAppProfile(profileInput) {
+			const { reconcilePackageAppProfile } =
+				await import('#worker/package-runtime/package-app-profile-publish.ts')
 			return await reconcilePackageAppProfile({
 				env,
 				source: profileInput.source,
