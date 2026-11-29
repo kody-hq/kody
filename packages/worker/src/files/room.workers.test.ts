@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import type * as Effect from 'effect/Effect'
 import {
 	env,
 	applyD1Migrations,
@@ -768,8 +770,8 @@ test('agent presence appears in the live room and clears on request', async () =
 })
 
 type RoomInternals = {
-	resolveAccess: (...args: unknown[]) => Promise<unknown>
-	broadcastPresence: () => Promise<void>
+	resolveAccess: (...args: unknown[]) => Effect.Effect<unknown, unknown>
+	broadcastPresence: () => Effect.Effect<void, unknown>
 }
 async function openSockets(
 	f: Awaited<ReturnType<typeof fixture>>,
@@ -801,9 +803,9 @@ test('a broadcast resolves access once per session and still closes revoked sock
 			const room = instance as unknown as RoomInternals
 			const resolveAccess = vi.spyOn(room, 'resolveAccess')
 			try {
-				await room.broadcastPresence()
+				await runEdge(room.broadcastPresence())
 				expect(resolveAccess).toHaveBeenCalledTimes(1)
-				await room.broadcastPresence()
+				await runEdge(room.broadcastPresence())
 				expect(resolveAccess).toHaveBeenCalledTimes(2)
 			} finally {
 				resolveAccess.mockRestore()
@@ -815,7 +817,7 @@ test('a broadcast resolves access once per session and still closes revoked sock
 			.bind(f.personId)
 			.run()
 		await runInDurableObject(f.stub, async (instance: FileRoom) => {
-			await (instance as unknown as RoomInternals).broadcastPresence()
+			await runEdge((instance as unknown as RoomInternals).broadcastPresence())
 		})
 		expect(await Promise.all(sockets.map((s) => s.closed))).toEqual([
 			4003, 4003, 4003,
@@ -848,7 +850,7 @@ test('a broadcast looks up each person once instead of once per session', async 
 			try {
 				// Exercise the D1-backed flag lookup rather than the local override.
 				bindings.WRANGLER_IS_LOCAL_DEV = 'false'
-				await room.broadcastPresence()
+				await runEdge(room.broadcastPresence())
 				const sql = prepare.mock.calls.map(([query]) => String(query))
 				expect(
 					sql.filter((query) =>

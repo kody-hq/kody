@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import { CommentLedger } from './comment-ledger.ts'
 import type {
@@ -161,8 +162,8 @@ test('mention notifications are durable and read receipts do not enqueue notific
 	const f = fixture()
 	await f.run({ ...f.create, kind: 'create', body: '@bob please review' })
 	await runEdge(
-		f.ledger.deliverNotifications(async (name) =>
-			name === 'bob' ? 'bob' : null,
+		f.ledger.deliverNotifications((name) =>
+			Effect.succeed(name === 'bob' ? 'bob' : null),
 		),
 	)
 	expect(await runEdge(f.ledger.notifications('alice'))).toEqual([])
@@ -179,7 +180,7 @@ test('mention notifications are durable and read receipts do not enqueue notific
 		{ ...f.actor, id: 'bob', personId: 'bob' },
 	)
 	expect((await runEdge(f.ledger.notifications('bob')))[0]?.read).toBe(true)
-	await runEdge(f.ledger.deliverNotifications(async () => 'bob'))
+	await runEdge(f.ledger.deliverNotifications(() => Effect.succeed('bob')))
 	expect(await runEdge(f.ledger.notifications('bob'))).toHaveLength(1)
 })
 

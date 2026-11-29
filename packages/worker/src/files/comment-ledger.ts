@@ -1,6 +1,5 @@
 // effect-edge: Durable Object storage transaction callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -177,7 +176,7 @@ export class CommentLedger {
 		}).pipe(Effect.withSpan('files.commentLedger.notifications'))
 	}
 	deliverNotifications(
-		resolveMention: (name: string) => Promise<string | null>,
+		resolveMention: (name: string) => Effect.Effect<string | null, unknown>,
 	) {
 		return Effect.gen({ self: this }, function* () {
 			yield* this.ensureIndexes()
@@ -224,10 +223,7 @@ export class CommentLedger {
 					for (const match of command.body.matchAll(
 						/(?:^|\s)@([a-zA-Z0-9_-]+)/g,
 					)) {
-						const recipient = yield* legacy(
-							'files.commentLedger.deliverNotifications.resolveMention',
-							() => resolveMention(match[1]!),
-						)
+						const recipient = yield* resolveMention(match[1]!)
 						if (recipient) recipients.add(recipient)
 					}
 				recipients.delete(event.actor.id)
@@ -288,7 +284,7 @@ export class CommentLedger {
 		fileId: string
 		revisionId: string
 		sequence: number
-		validateAnchor?: () => void
+		validateAnchor?: () => Effect.Effect<void, unknown>
 	}) {
 		return Effect.gen({ self: this }, function* () {
 			yield* this.ensureIndexes()
@@ -350,7 +346,7 @@ export class CommentLedger {
 									yield* Clock.currentTimeMillis,
 								).toISOString()
 								if (c.kind === 'create') {
-									yield* Effect.try(() => input.validateAnchor?.())
+									if (input.validateAnchor) yield* input.validateAnchor()
 									if (
 										yield* durableObject(
 											'files.commentLedger.command.get',
