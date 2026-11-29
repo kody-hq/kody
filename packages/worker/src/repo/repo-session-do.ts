@@ -56,9 +56,10 @@ import {
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import {
+	claimEntitySourcePublishAttempt,
 	getEntitySourceById,
 	markEntitySourcePendingExternalReconcile,
-	updateEntitySource,
+	moveEntitySourcePublishedCommit,
 } from './entity-sources.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import {
@@ -163,6 +164,7 @@ import {
 	finalizePublishedEntitySource,
 	publishFromExternalRef as publishExternalRefSource,
 } from './external-publish.ts'
+import { PublishSupersededError } from './publish-superseded-error.ts'
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
 import {
 	bindPublishHeavyWork,
@@ -192,6 +194,7 @@ import { classifyExternalPublishCloneError } from './requested-commit-error.ts'
 import {
 	buildArtifactsHeadChangedBeforePublishMessage,
 	buildPublishedCommitMovedDuringPublishMessage,
+	isPublishedCommitMovedDuringPublishMessage,
 } from './publish-concurrency-caller-error.ts'
 import {
 	attachPublishPhaseTimings,
@@ -2069,6 +2072,11 @@ class RepoSessionBase extends DurableObject<Env> {
 				`Source "${source.id}" already has a published commit. Use repo sessions for later edits.`,
 			)
 		}
+		const attempt = await claimEntitySourcePublishAttempt(this.env.APP_DB, {
+			id: source.id,
+			userId: source.user_id,
+		})
+		if (attempt === null) throw new PublishSupersededError()
 		const remoteSetup = await pushServerTiming(
 			serverTiming,
 			'bootstrap-artifact-remote',
@@ -2262,14 +2270,19 @@ class RepoSessionBase extends DurableObject<Env> {
 			'bootstrap-published-commit',
 			async () => {
 				try {
-					await updateEntitySource(this.env.APP_DB, {
+					const moved = await moveEntitySourcePublishedCommit(this.env.APP_DB, {
 						id: source.id,
 						userId: source.user_id,
+						attempt,
+						expectedCommit: source.published_commit,
 						publishedCommit,
 						manifestPath: source.manifest_path,
 						sourceRoot: source.source_root,
+						externalCheckUntil: source.external_check_until,
 					})
+					if (!moved) throw new PublishSupersededError()
 				} catch (error) {
+					if (error instanceof PublishSupersededError) throw error
 					await deletePublishedSourceSnapshot({
 						env: this.env,
 						sourceId: source.id,
@@ -4342,6 +4355,9 @@ class RepoSessionBase extends DurableObject<Env> {
 			})
 			return result
 		} catch (error) {
+			const errorMessage = error instanceof Error ? error.message : ''
+			const publishedCommitMoved =
+				isPublishedCommitMovedDuringPublishMessage(errorMessage)
 			await writeOutcome({
 				state: 'failed',
 				started_at: startedAt,
@@ -4350,7 +4366,9 @@ class RepoSessionBase extends DurableObject<Env> {
 				result_status: null,
 				error_name: error instanceof Error ? error.name : 'Error',
 				// Only messages known to be caller-safe; others may carry internals.
-				error_message: readRemoteRefNotConfirmedError(error)?.message ?? null,
+				error_message: publishedCommitMoved
+					? errorMessage
+					: (readRemoteRefNotConfirmedError(error)?.message ?? null),
 			})
 			throw error
 		} finally {

@@ -28,7 +28,11 @@ import {
 	isArtifactsGitWrappedFailureError,
 	isIsomorphicGitPackfileCorruptionError,
 } from './artifacts-git-retry.ts'
-import { updateEntitySource } from './entity-sources.ts'
+import {
+	claimEntitySourcePublishAttempt,
+	moveEntitySourcePublishedCommit,
+} from './entity-sources.ts'
+import { PublishSupersededError } from './publish-superseded-error.ts'
 import { syncArtifactSourceSnapshot } from './source-sync.ts'
 import type { EntitySourceRow } from './types.ts'
 import {
@@ -99,6 +103,11 @@ export async function persistForkedArtifactRepoContents(input: {
 			input.serverTiming,
 			'fork-loopback-snapshot',
 			async () => {
+				const attempt = await claimEntitySourcePublishAttempt(
+					input.env.APP_DB,
+					{ id: input.source.id, userId: input.source.user_id },
+				)
+				if (attempt === null) throw new PublishSupersededError()
 				const snapshot = await writeArtifactSourceSnapshot({
 					env: input.env,
 					repoId: input.source.repo_id,
@@ -112,15 +121,18 @@ export async function persistForkedArtifactRepoContents(input: {
 					},
 					files: input.files,
 				})
-				const marked = await updateEntitySource(input.env.APP_DB, {
+				const marked = await moveEntitySourcePublishedCommit(input.env.APP_DB, {
 					id: input.source.id,
 					userId: input.source.user_id,
+					attempt,
+					expectedCommit: input.source.published_commit,
 					publishedCommit: snapshot.published_commit,
+					manifestPath: input.source.manifest_path,
+					sourceRoot: input.source.source_root,
+					externalCheckUntil: input.source.external_check_until,
 				})
 				if (!marked) {
-					throw new Error(
-						`Forked source "${input.source.id}" could not be marked at dest commit ${snapshot.published_commit}.`,
-					)
+					throw new PublishSupersededError()
 				}
 				return {
 					copiedOriginCommit: input.originCommit,
@@ -159,6 +171,11 @@ export async function persistForkedArtifactRepoContents(input: {
 		// published_commit must still have a matching KV snapshot. Writing
 		// the tip without a snapshot leaves package loads permanently broken
 		// in production (#3497).
+		const attempt = await claimEntitySourcePublishAttempt(input.env.APP_DB, {
+			id: input.source.id,
+			userId: input.source.user_id,
+		})
+		if (attempt === null) throw new PublishSupersededError()
 		const treeFiles = await readArtifactTreeAtCommit({
 			env: input.env,
 			repoId: input.source.repo_id,
@@ -179,15 +196,18 @@ export async function persistForkedArtifactRepoContents(input: {
 			},
 			files,
 		})
-		const marked = await updateEntitySource(input.env.APP_DB, {
+		const marked = await moveEntitySourcePublishedCommit(input.env.APP_DB, {
 			id: input.source.id,
 			userId: input.source.user_id,
+			attempt,
+			expectedCommit: input.source.published_commit,
 			publishedCommit: destHead.commit,
+			manifestPath: input.source.manifest_path,
+			sourceRoot: input.source.source_root,
+			externalCheckUntil: input.source.external_check_until,
 		})
 		if (!marked) {
-			throw new Error(
-				`Forked source "${input.source.id}" could not be marked at dest HEAD ${destHead.commit}.`,
-			)
+			throw new PublishSupersededError()
 		}
 		return {
 			copiedOriginCommit: destHead.commit,

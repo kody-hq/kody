@@ -155,6 +155,12 @@ vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (
 		...args: Parameters<typeof EntitySources.getEntitySourceById>
 	) => mockModule.getEntitySourceById(...args),
+	claimEntitySourcePublishAttempt: (
+		...args: Parameters<typeof EntitySources.claimEntitySourcePublishAttempt>
+	) => mockModule.claimEntitySourcePublishAttempt(...args),
+	moveEntitySourcePublishedCommit: (
+		...args: Parameters<typeof EntitySources.moveEntitySourcePublishedCommit>
+	) => mockModule.moveEntitySourcePublishedCommit(...args),
 	updateEntitySource: (
 		...args: Parameters<typeof EntitySources.updateEntitySource>
 	) => mockModule.updateEntitySource(...args),
@@ -455,7 +461,7 @@ test('bootstrapSource first-publishes from dest HEAD without replacing the forke
 	)
 	expect(mockModule.git.init).not.toHaveBeenCalled()
 	expect(mockModule.runRepoChecks).toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
+	expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({
 			id: 'source-1',
@@ -468,7 +474,7 @@ test('bootstrapSource first-publishes from dest HEAD without replacing the forke
 	await expect(
 		bootstrap('session-bootstrap-mismatch', 'commit-dest-head'),
 	).rejects.toThrow(/does not match expected "commit-dest-head"/)
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 
 	restoreRepoSessionMockBaseline()
 	mockModule.workspaceReadFile.mockResolvedValue(userPackageJson)
@@ -529,7 +535,7 @@ test('bootstrapSource runs publish repo checks before advancing a package publis
 	)
 	expect(mockModule.runRepoChecks).toHaveBeenCalled()
 	expect(mockModule.git.push).not.toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 	expect(mockModule.writePublishedSourceSnapshot).not.toHaveBeenCalled()
 
 	restoreRepoSessionMockBaseline()
@@ -558,7 +564,7 @@ test('bootstrapSource runs publish repo checks before advancing a package publis
 		'requirePackageDocs',
 	)
 	expect(mockModule.git.push).toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
+	expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({
 			publishedCommit: 'commit-bootstrap-pkg-ok',
@@ -638,7 +644,7 @@ test('bootstrapSource runs publish repo checks before advancing a package publis
 		],
 	})
 	expect(mockModule.runRepoChecks).not.toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
+	expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({
 			publishedCommit: 'commit-bootstrap-skip-checks',
@@ -694,7 +700,9 @@ test('a first publish stores its snapshot before published_commit names the comm
 	)
 	expect(
 		mockModule.writePublishedSourceSnapshot.mock.invocationCallOrder[0],
-	).toBeLessThan(mockModule.updateEntitySource.mock.invocationCallOrder[0]!)
+	).toBeLessThan(
+		mockModule.moveEntitySourcePublishedCommit.mock.invocationCallOrder[0]!,
+	)
 	expect(kv.delete).not.toHaveBeenCalled()
 
 	// A snapshot that cannot be stored leaves the source unpublished.
@@ -703,11 +711,13 @@ test('a first publish stores its snapshot before published_commit names the comm
 		new Error('kv write failed'),
 	)
 	await expect(bootstrap(kvEnv(kv))).rejects.toThrow('kv write failed')
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 
 	// A pointer write that fails removes the snapshot it would have named.
 	arrange()
-	mockModule.updateEntitySource.mockRejectedValueOnce(new Error('d1 busy'))
+	mockModule.moveEntitySourcePublishedCommit.mockRejectedValueOnce(
+		new Error('d1 busy'),
+	)
 	await expect(bootstrap(kvEnv(kv))).rejects.toThrow('d1 busy')
 	expect(kv.delete).toHaveBeenCalledWith(
 		expect.stringContaining('source-1:commit-first'),
@@ -1013,7 +1023,7 @@ test('a publish paused for credential needs keeps the source branch and records 
 		expect.objectContaining({ ref: 'sessions/session1', force: true }),
 	)
 	expect(mockModule.rawPush).not.toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 	expect(mockModule.updateRepoSession).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({
@@ -1048,7 +1058,7 @@ test('a locked package keeps its locked-publish flow without pausing for credent
 		repoSession(createEnv(), state).publishSession(session),
 	).resolves.toMatchObject({ status: 'locked', publishedCommit: null })
 	expect(needsGate.requireCredentialNeedsApproval).not.toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 })
 
 test('publishSession releases storage inventory after a successful publish', async () => {
@@ -1131,7 +1141,7 @@ test('a package that has never published takes the live repo head as its base', 
 		status: 'base_moved',
 		sessionBaseCommit: 'commit-base',
 	})
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 })
 
 test('publishSession stays ok when scratch inventory delete throws', async () => {
@@ -1202,7 +1212,7 @@ test('publishSession does not report success or move published pointers when the
 		// Nothing advanced: no published snapshot, no D1 pointer, no session
 		// base/checkpoint/published move, and session scratch is kept for retry.
 		expect(mockModule.writePublishedSourceSnapshot).not.toHaveBeenCalled()
-		expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+		expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 		expect(mockModule.updateRepoSession).not.toHaveBeenCalledWith(
 			expect.anything(),
 			expect.objectContaining({ status: 'published' }),
