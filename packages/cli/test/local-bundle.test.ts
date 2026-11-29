@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import {
 	BundleError,
 	bundleInputs,
-	bundleLocalUserModule,
+	bundleLocalUserModuleWithInputs,
 } from '../src/local-bundle.js'
 import { listSavedPackageImports } from '../src/local-package-graph.js'
 import {
@@ -25,7 +25,7 @@ function writeFixture(files: Record<string, string>): string {
 	return dir
 }
 
-test('bundleLocalUserModule inlines relative imports', async () => {
+test('bundleLocalUserModuleWithInputs inlines relative imports', async () => {
 	const dir = writeFixture({
 		'unpublished.mjs': `import { value } from './src/index.js'
 export default () => value
@@ -33,12 +33,14 @@ export default () => value
 		'src/index.js': `export const value = 42
 `,
 	})
-	const source = await bundleLocalUserModule(join(dir, 'unpublished.mjs'))
+	const source = (
+		await bundleLocalUserModuleWithInputs(join(dir, 'unpublished.mjs'))
+	).code
 	assert.match(source, /42/)
 	assert.doesNotMatch(source, /from\s+['"]\.\/src\/index\.js['"]/)
 })
 
-test('bundleLocalUserModule keeps kody:* imports external', async () => {
+test('bundleLocalUserModuleWithInputs keeps kody:* imports external', async () => {
 	const dir = writeFixture({
 		'entry.ts': `import type { Foo } from 'kody:@me/pkg/types'
 import { greet } from 'kody:@test/pkg/hello'
@@ -51,7 +53,8 @@ export default async function main(p: { a?: string }): Promise<string> {
 		'helper.js': `export function helper(value) { return value }
 `,
 	})
-	const source = await bundleLocalUserModule(join(dir, 'entry.ts'))
+	const source = (await bundleLocalUserModuleWithInputs(join(dir, 'entry.ts')))
+		.code
 	assert.match(source, /from\s+["']kody:@test\/pkg\/hello["']/)
 	assert.match(source, /from\s+["']kody:@owner\/leaf\/a\/b\/c["']/)
 	assert.doesNotMatch(source, /kody:@me\/pkg\/types/)
@@ -62,19 +65,20 @@ export default async function main(p: { a?: string }): Promise<string> {
 	)
 })
 
-test('bundleLocalUserModule keeps node:* imports external for workerd nodejs_compat', async () => {
+test('bundleLocalUserModuleWithInputs keeps node:* imports external for workerd nodejs_compat', async () => {
 	const dir = writeFixture({
 		'entry.mjs': `import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 export default async () => path.join('a', await readFile('x', 'utf8'))
 `,
 	})
-	const source = await bundleLocalUserModule(join(dir, 'entry.mjs'))
+	const source = (await bundleLocalUserModuleWithInputs(join(dir, 'entry.mjs')))
+		.code
 	assert.match(source, /from\s+["']node:fs\/promises["']/)
 	assert.match(source, /from\s+["']node:path["']/)
 })
 
-test('bundleLocalUserModule keeps bare Node builtins external, like hosted publish', async () => {
+test('bundleLocalUserModuleWithInputs keeps bare Node builtins external, like hosted publish', async () => {
 	const dir = writeFixture({
 		'entry.mjs': `import { Readable } from 'stream'
 import { readFile } from 'fs/promises'
@@ -87,13 +91,14 @@ export default async () => [Readable.name, await readFile('x', 'utf8'), cjs]
 exports.cjs = typeof util.inspect
 `,
 	})
-	const source = await bundleLocalUserModule(join(dir, 'entry.mjs'))
+	const source = (await bundleLocalUserModuleWithInputs(join(dir, 'entry.mjs')))
+		.code
 	assert.match(source, /from\s+["']stream["']/)
 	assert.match(source, /from\s+["']fs\/promises["']/)
 	assert.match(source, /require\(["']util["']\)/)
 })
 
-test('bundleLocalUserModule bundles bare npm imports from node_modules', async () => {
+test('bundleLocalUserModuleWithInputs bundles bare npm imports from node_modules', async () => {
 	const dir = writeFixture({
 		'entry.mjs': `import { label } from 'tiny-dep'
 export default () => label
@@ -103,19 +108,20 @@ export default () => label
 		'node_modules/tiny-dep/index.js': `export const label = 'from-npm'
 `,
 	})
-	const source = await bundleLocalUserModule(join(dir, 'entry.mjs'))
+	const source = (await bundleLocalUserModuleWithInputs(join(dir, 'entry.mjs')))
+		.code
 	assert.match(source, /from-npm/)
 	assert.doesNotMatch(source, /from\s+['"]tiny-dep['"]/)
 })
 
-test('bundleLocalUserModule fails clearly for an unresolvable relative import', async () => {
+test('bundleLocalUserModuleWithInputs fails clearly for an unresolvable relative import', async () => {
 	const dir = writeFixture({
 		'entry.mjs': `import { missing } from './nope.js'
 export default () => missing
 `,
 	})
 	await assert.rejects(
-		() => bundleLocalUserModule(join(dir, 'entry.mjs')),
+		() => bundleLocalUserModuleWithInputs(join(dir, 'entry.mjs')),
 		(error: unknown) => {
 			assert.ok(error instanceof Error)
 			assert.match(error.message, /Could not bundle .+entry\.mjs\./)
@@ -125,14 +131,14 @@ export default () => missing
 	)
 })
 
-test('bundleLocalUserModule fails clearly for an unresolvable npm import', async () => {
+test('bundleLocalUserModuleWithInputs fails clearly for an unresolvable npm import', async () => {
 	const dir = writeFixture({
 		'entry.mjs': `import missing from 'definitely-not-installed-kody-dep'
 export default () => missing
 `,
 	})
 	await assert.rejects(
-		() => bundleLocalUserModule(join(dir, 'entry.mjs')),
+		() => bundleLocalUserModuleWithInputs(join(dir, 'entry.mjs')),
 		(error: unknown) => {
 			assert.ok(error instanceof Error)
 			assert.match(error.message, /Could not bundle .+entry\.mjs\./)
@@ -153,7 +159,7 @@ export default () => missing
 `,
 		})
 		await assert.rejects(
-			() => bundleLocalUserModule(join(dir, 'kody:@fake/entry.mjs')),
+			() => bundleLocalUserModuleWithInputs(join(dir, 'kody:@fake/entry.mjs')),
 			(error: unknown) => {
 				assert.ok(error instanceof Error)
 				assert.match(error.message, /kody:@/)
@@ -165,7 +171,7 @@ export default () => missing
 	},
 )
 
-test('bundleLocalUserModule syntax errors carry file:line:col and a code frame', async () => {
+test('bundleLocalUserModuleWithInputs syntax errors carry file:line:col and a code frame', async () => {
 	const dir = writeFixture({
 		'entry.ts': `export default function main() {
   const x y = 1
@@ -174,7 +180,7 @@ test('bundleLocalUserModule syntax errors carry file:line:col and a code frame',
 `,
 	})
 	await assert.rejects(
-		() => bundleLocalUserModule(join(dir, 'entry.ts')),
+		() => bundleLocalUserModuleWithInputs(join(dir, 'entry.ts')),
 		(error: unknown) => {
 			assert.ok(error instanceof BundleError)
 			assert.doesNotMatch(error.message, /for local execute/)
@@ -215,13 +221,45 @@ test('bundleInputs drops node_modules segments, not node_modules-named files', (
 	)
 })
 
-test('bundleLocalUserModule resolves nested dual-major node_modules like hosted publish', async () => {
+test('bundleLocalUserModuleWithInputs resolves nested dual-major node_modules like hosted publish', async () => {
 	const dir = writeFixture(dualMajorNodeModulesFixture)
-	const source = await bundleLocalUserModule(join(dir, 'src/index.ts'))
+	const source = (
+		await bundleLocalUserModuleWithInputs(join(dir, 'src/index.ts'))
+	).code
 	const bundlePath = join(dir, 'bundle.mjs')
 	writeFileSync(bundlePath, source)
 	const bundled = (await import(pathToFileURL(bundlePath).href)) as {
 		default: () => Promise<unknown>
 	}
 	assert.deepEqual(await bundled.default(), dualMajorNodeModulesFixtureResult)
+})
+
+const emptyWasmModule = new Uint8Array([
+	0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+])
+
+test('bundleLocalUserModuleWithInputs turns a static .wasm import into a content-addressed module', async () => {
+	const dir = writeFixture({
+		'entry.mjs': `import mod from './lib/add.wasm'\nexport default () => mod\n`,
+	})
+	writeFileSync(join(dir, 'lib/add.wasm'), emptyWasmModule)
+	const bundled = await bundleLocalUserModuleWithInputs(join(dir, 'entry.mjs'))
+	assert.equal(bundled.wasmModules.length, 1)
+	const [module] = bundled.wasmModules
+	assert.deepEqual([...module!.bytes], [...emptyWasmModule])
+	assert.match(
+		bundled.code,
+		new RegExp(`from "\\./\\.__kody_wasm__/${module!.sha256}\\.wasm"`),
+	)
+})
+
+test('bundleLocalUserModuleWithInputs rejects dynamic .wasm imports like the server bundle', async () => {
+	const dir = writeFixture({
+		'entry.mjs': `export default () => import('./add.wasm')\n`,
+	})
+	writeFileSync(join(dir, 'add.wasm'), emptyWasmModule)
+	await assert.rejects(
+		() => bundleLocalUserModuleWithInputs(join(dir, 'entry.mjs')),
+		/WebAssembly must be a static import/,
+	)
 })

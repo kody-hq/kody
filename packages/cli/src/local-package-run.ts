@@ -23,9 +23,10 @@ import {
 	callCapabilityProxy,
 } from './capability-proxy.js'
 import { apiTokenEnvVar } from './defaults.js'
-import { bundleLocalUserModule } from './local-bundle.js'
+import { bundleLocalUserModuleWithInputs } from './local-bundle.js'
 import { forwardLocalGatewayFetchStream } from './local-gateway-fetch-forward.js'
 import {
+	bundledWasmPackageModules,
 	localExecuteGatewayFetchShimModuleName,
 	resolveLocalPackageGraph,
 	writePackageModuleFiles,
@@ -109,7 +110,7 @@ export async function runLocalPackageModule(
 ): Promise<ToolCallResult> {
 	assertTokenSafeApiUrl(input.apiUrl)
 	input.onStatus?.(`Bundling ${input.modulePath}…`)
-	const code = await bundleLocalUserModule(input.modulePath)
+	const bundled = await bundleLocalUserModuleWithInputs(input.modulePath)
 	const client = {
 		apiUrl: input.apiUrl,
 		token: input.token,
@@ -186,7 +187,7 @@ export async function runLocalPackageModule(
 		})
 		const packageGraph = await resolveLocalPackageGraph({
 			...client,
-			code,
+			code: bundled.code,
 			...(input.depResolve ? { depResolve: input.depResolve } : {}),
 			...(input.packageRoot ? { packageRoot: input.packageRoot } : {}),
 			onStatus: input.onStatus,
@@ -252,7 +253,13 @@ export async function runLocalPackageModule(
 		const files = { entry: 'entry.js', user: 'main.js', runtime: 'runtime.js' }
 		let packageModules = await writePackageModuleFiles(
 			workDir,
-			packageGraph,
+			{
+				...packageGraph,
+				modules: [
+					...packageGraph.modules,
+					...bundledWasmPackageModules(files.user, bundled.wasmModules),
+				],
+			},
 			writeFile,
 			join,
 		)
@@ -273,7 +280,7 @@ export async function runLocalPackageModule(
 				sideEffectModules: gatewayFetchShimModules,
 			}),
 		)
-		await writeFile(join(workDir, files.user), code)
+		await writeFile(join(workDir, files.user), bundled.code)
 		await writeFile(
 			join(workDir, files.runtime),
 			createPackageLocalRuntimeModuleSource({

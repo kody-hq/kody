@@ -57,7 +57,7 @@ import {
 } from './unresolved-relative-imports.ts'
 import { isPackageWasmModulesEnabledForOwner } from '#worker/package-runtime/package-wasm-flag.ts'
 import { loadPackageWasmDeniedSha256s } from '#worker/package-runtime/package-wasm-denylist.ts'
-import { packageWasmPackageMaxBytes } from '#worker/package-runtime/package-wasm-bundle-plugin.ts'
+import { packageWasmPackageMaxBytes } from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import { resolveRelativeModulePath } from '#worker/package-runtime/module-graph-paths.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'

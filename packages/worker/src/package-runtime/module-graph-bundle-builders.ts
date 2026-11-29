@@ -41,8 +41,8 @@ import { createUnsupportedImportsPlugin } from './package-bundle-unsupported-imp
 import {
 	type BundledWasmModule,
 	bundledWasmModulePath,
-	createWasmModulesPlugin,
-} from './package-wasm-bundle-plugin.ts'
+} from '@kody-internal/shared/wasm-bundle-plugin.ts'
+import { createWasmModulesPlugin } from './package-wasm-bundle-plugin.ts'
 import {
 	createAppEntrypointSource,
 	createExecuteEntrypointSource,

@@ -1,3 +1,4 @@
+import type { BundledWasmModule } from '@kody-internal/shared/wasm-bundle-plugin.ts'
 /**
  * `kody dev` bundles of `kody.app.entry`: same esbuild options as one-shot
  * local bundles, plus an in-memory source map (for mapping workerd stacks back
@@ -22,6 +23,8 @@ export type DevBundle = {
 	sourceMap: string | null
 	/** Absolute paths of every non-node_modules input in the graph. */
 	inputs: Array<string>
+	/** Bytes of each `.wasm` the bundle imports, by sha256. */
+	wasmModules: Array<BundledWasmModule>
 }
 
 export type DevBundler = {
@@ -36,7 +39,8 @@ export function createDevBundler(input: {
 	root: string
 }): DevBundler {
 	const entry = resolve(input.entryPath)
-	const base = localBundleOptions(entry)
+	const wasmModules = new Map<string, BundledWasmModule>()
+	const base = localBundleOptions(entry, wasmModules)
 	const options = {
 		...base,
 		sourcemap: 'external',
@@ -56,11 +60,15 @@ export function createDevBundler(input: {
 				// A context created after dispose would never be released and keeps Node alive.
 				if (disposed) throw new Error('kody dev bundler was already disposed.')
 				context ??= esbuild.context(options)
+				wasmModules.clear()
 				result = await (await context).rebuild()
 			} catch (error) {
 				throw createBundleError(input.entryPath, error, paths)
 			}
-			return readBundle(result, base.absWorkingDir, input.entryPath)
+			return {
+				...readBundle(result, base.absWorkingDir, input.entryPath),
+				wasmModules: [...wasmModules.values()],
+			}
 		},
 		dispose: async () => {
 			disposed = true
@@ -75,7 +83,7 @@ function readBundle(
 	result: esbuild.BuildResult<{ metafile: true; write: false }>,
 	workingDir: string,
 	entryPath: string,
-): DevBundle {
+): Omit<DevBundle, 'wasmModules'> {
 	const outputs = result.outputFiles ?? []
 	const js = outputs.find((file) => file.path.endsWith('.js'))
 	const map = outputs.find((file) => file.path.endsWith('.js.map'))

@@ -8,8 +8,13 @@ import {
 	parseBarePackageSpecifier,
 	resolveNodeModulesImport,
 } from '@kody-internal/shared/node-modules-resolution.ts'
+import {
+	type BundledWasmModule,
+	createWasmModulesBundlePlugin,
+} from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import * as esbuild from 'esbuild'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 
 /** One esbuild diagnostic with a 1-based line/column and a code frame. */
@@ -121,9 +126,14 @@ export function bundleInputs(
  * esbuild options shared by one-shot bundles and `kody dev` rebuilds: follow
  * relative imports and npm packages, keep `kody:*` external for package-graph
  * + runtime binding, and leave Node builtins (`node:*` and bare `stream`,
- * `fs/promises`, …) external for workerd `nodejs_compat`.
+ * `fs/promises`, …) external for workerd `nodejs_compat`. Static `.wasm`
+ * imports go through the same plugin as the server bundle and land in
+ * `wasmModules`.
  */
-export function localBundleOptions(entry: string) {
+export function localBundleOptions(
+	entry: string,
+	wasmModules: Map<string, BundledWasmModule>,
+) {
 	return {
 		absWorkingDir: process.cwd(),
 		entryPoints: [entry],
@@ -139,8 +149,29 @@ export function localBundleOptions(entry: string) {
 			'node:*',
 			...nodeBuiltinModuleNames.flatMap((name) => [name, `${name}/*`]),
 		],
-		plugins: [nodeModulesResolutionPlugin],
+		plugins: [
+			createLocalWasmModulesPlugin(wasmModules),
+			nodeModulesResolutionPlugin,
+		],
 	} satisfies esbuild.BuildOptions
+}
+
+function createLocalWasmModulesPlugin(
+	collected: Map<string, BundledWasmModule>,
+): esbuild.Plugin {
+	return createWasmModulesBundlePlugin({
+		collected,
+		readBytes: async ({ path, resolveDir }) => {
+			if (!path.startsWith('.') && !path.startsWith('/')) return undefined
+			try {
+				return new Uint8Array(
+					await readFile(resolve(resolveDir ?? process.cwd(), path)),
+				)
+			} catch {
+				return undefined
+			}
+		},
+	})
 }
 
 const nodeModulesFileSystem = {
@@ -196,6 +227,8 @@ export type LocalUserBundle = {
 	code: string
 	/** Absolute paths of every non-node_modules input in the graph. */
 	inputs: Array<string>
+	/** Bytes of each `.wasm` the bundle imports, by sha256. */
+	wasmModules: Array<BundledWasmModule>
 }
 
 /**
@@ -207,7 +240,11 @@ export async function bundleLocalUserModuleWithInputs(
 	modulePath: string,
 ): Promise<LocalUserBundle> {
 	const entry = resolve(modulePath)
-	const options = { ...localBundleOptions(entry), metafile: true as const }
+	const wasmModules = new Map<string, BundledWasmModule>()
+	const options = {
+		...localBundleOptions(entry, wasmModules),
+		metafile: true as const,
+	}
 	let result: esbuild.BuildResult<{ metafile: true; write: false }>
 	try {
 		result = await esbuild.build(options)
@@ -227,17 +264,8 @@ export async function bundleLocalUserModuleWithInputs(
 	return {
 		code: output.text,
 		inputs: bundleInputs(result.metafile, options.absWorkingDir),
+		wasmModules: [...wasmModules.values()],
 	}
-}
-
-/**
- * Bundle a `--file` entry for local workerd the same way hosted execute /
- * publish resolves code.
- */
-export async function bundleLocalUserModule(
-	modulePath: string,
-): Promise<string> {
-	return (await bundleLocalUserModuleWithInputs(modulePath)).code
 }
 
 /**

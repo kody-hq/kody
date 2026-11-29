@@ -5,10 +5,8 @@ import {
 	joinPath,
 	resolveWorkspaceSourceFilePath,
 } from '#worker/package-runtime/module-graph-paths.ts'
-import {
-	isWasmImportSpecifier,
-	unsupportedWasmImportMessage,
-} from '#worker/package-runtime/package-bundle-unsupported-imports.ts'
+import { isWasmImportSpecifier } from '@kody-internal/shared/wasm-bundle-plugin.ts'
+import { unsupportedWasmImportMessage } from '#worker/package-runtime/package-bundle-unsupported-imports.ts'
 import { isTypeDeclarationFilePath } from '#worker/package-runtime/static-kody-imports.ts'
 
 export type UnresolvedRelativeImport = {

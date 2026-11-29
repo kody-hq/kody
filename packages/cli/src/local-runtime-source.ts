@@ -624,6 +624,8 @@ export type WorkerdPackageModuleFile = {
 	name: string
 	/** Path relative to the workerd config file. */
 	file: string
+	/** The file holds WebAssembly bytes, not ES module source. */
+	wasm?: true
 }
 
 /**
@@ -654,7 +656,7 @@ export function createWorkerdConfig(input: {
 	const packageEntries = (input.packageModules ?? [])
 		.map(
 			(module) =>
-				`    (name = ${JSON.stringify(module.name)}, esModule = embed ${JSON.stringify(module.file)}),`,
+				`    (name = ${JSON.stringify(module.name)}, ${module.wasm ? 'wasm' : 'esModule'} = embed ${JSON.stringify(module.file)}),`,
 		)
 		.join('\n')
 	const packageBlock = packageEntries ? `\n${packageEntries}` : ''

@@ -1,3 +1,4 @@
+import { bundledWasmModulePath } from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import {
 	init as initEsModuleLexer,
 	parse as parseEsModule,
@@ -7,7 +8,10 @@ import {
 	capabilityProxyUrl,
 	type CapabilityProxyClientInput,
 } from './capability-proxy.js'
-import { localWorkerModuleNames } from './local-runtime-source.js'
+import {
+	localWorkerModuleNames,
+	type WorkerdPackageModuleFile,
+} from './local-runtime-source.js'
 import {
 	capabilityProxyForbiddenMessage,
 	currentStoredTokenLifetimeAlias,
@@ -74,11 +78,36 @@ export function synthesizePackageGraphEntry(
 	return `${lines.join('\n')}\nexport default async function main() {}\n`
 }
 
-export type LocalPackageModule = {
-	/** Exact workerd / Worker Loader module name (often a `kody:@…` specifier). */
-	name: string
-	/** ESM source embedded in the local workerd config. */
-	esModule: string
+export type LocalPackageModule =
+	| {
+			/** Exact workerd / Worker Loader module name (often a `kody:@…` specifier). */
+			name: string
+			/** ESM source embedded in the local workerd config. */
+			esModule: string
+			wasm?: never
+	  }
+	| {
+			name: string
+			/** WebAssembly bytes, embedded as a `wasm` module (a `WebAssembly.Module` default export). */
+			wasm: Uint8Array
+			esModule?: never
+	  }
+
+/**
+ * Workerd modules for the `.wasm` files a bundle imports. The bundle imports
+ * `./.__kody_wasm__/<sha256>.wasm`, so each module sits beside its importer,
+ * the same layout the server bundle uses.
+ */
+export function bundledWasmPackageModules(
+	importerName: string,
+	wasmModules: ReadonlyArray<{ sha256: string; bytes: Uint8Array }>,
+): Array<LocalPackageModule> {
+	const slash = importerName.lastIndexOf('/')
+	const dir = slash === -1 ? '' : importerName.slice(0, slash + 1)
+	return wasmModules.map((module) => ({
+		name: `${dir}${bundledWasmModulePath(module.sha256)}`,
+		wasm: module.bytes,
+	}))
 }
 
 export type LocalPackageGraph = {
@@ -191,7 +220,7 @@ export async function rewriteLocalModulesToPackageFacades(
 	const flatAliasAbsolute = `/${flatAlias}`
 	const modules: Array<LocalPackageModule> = []
 	for (const module of graph.modules) {
-		if (!module.name.startsWith('kody:@')) {
+		if (!module.name.startsWith('kody:@') || module.wasm !== undefined) {
 			modules.push(module)
 			continue
 		}
@@ -530,11 +559,20 @@ export function hasVisitorCredential(request, key) {
 export async function writePackageModuleFiles(
 	workDir: string,
 	graph: LocalPackageGraph,
-	writeFile: (path: string, data: string) => Promise<void>,
+	writeFile: (path: string, data: string | Uint8Array) => Promise<void>,
 	joinPath: (...parts: string[]) => string,
-): Promise<Array<{ name: string; file: string }>> {
-	const written: Array<{ name: string; file: string }> = []
+): Promise<Array<WorkerdPackageModuleFile>> {
+	const written: Array<WorkerdPackageModuleFile> = []
+	const names = new Set<string>()
 	for (const [index, module] of graph.modules.entries()) {
+		if (names.has(module.name)) continue
+		names.add(module.name)
+		if (module.wasm !== undefined) {
+			const file = `pkg-${index}.wasm`
+			await writeFile(joinPath(workDir, file), module.wasm)
+			written.push({ name: module.name, file, wasm: true })
+			continue
+		}
 		const file = `pkg-${index}.js`
 		const source =
 			module.name === localExecuteGatewayFetchShimModuleName
@@ -826,7 +864,12 @@ export function embedMergedBindingsInPrimaryShim(
 	const packageBindings = graph.packageBindings ?? {}
 	if (Object.keys(packageBindings).length === 0) return graph
 	const modules = graph.modules.map((module) => {
-		if (!isLocalExecuteGatewayFetchShimModuleName(module.name)) return module
+		if (
+			!isLocalExecuteGatewayFetchShimModuleName(module.name) ||
+			module.wasm !== undefined
+		) {
+			return module
+		}
 		const rewritten = rewritePackageBindingsLiteral(
 			module.esModule,
 			packageBindings,
