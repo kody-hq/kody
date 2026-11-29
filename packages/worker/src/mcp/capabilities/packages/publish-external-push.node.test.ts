@@ -330,6 +330,7 @@ function publish(
 		confirm_destructive_overwrite?: boolean
 		baseline_published_commit?: string | null
 		expected_head?: string
+		context?: string
 	} = {},
 	executionOrigin: 'interactive' | 'background' | 'omit' = 'background',
 ) {

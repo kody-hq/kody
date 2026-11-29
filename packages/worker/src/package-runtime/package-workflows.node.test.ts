@@ -1407,7 +1407,10 @@ async function queuePublishRun(params: Record<string, unknown>) {
 		{ step },
 	)
 	const run = () =>
-		queued.run({ ...queued.queued.params, enqueuedCommit: 'commit-new' })
+		queued.run({
+			...(queued.queued.params as Record<string, unknown>),
+			enqueuedCommit: 'commit-new',
+		})
 	return { ...queued, run, step, attempts, invoke }
 }
 
