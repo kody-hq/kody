@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import { formatScheduleSummary } from '@kody-internal/shared/jobs/schedule.ts'
 import { orgSectionRestPath } from '#universal/org-section-hrefs.ts'
 import { requirePackageIdFromJobId } from '#worker/jobs/package-job-id.ts'
@@ -183,14 +189,19 @@ function canonicalJson(value: unknown): string {
  * SHA-256 (hex) of the summary with keys and list entries sorted, so the
  * same plan always hashes the same regardless of row read order.
  */
-export async function fingerprintOrgTransferSummary(
-	summary: OrgTransferSummary,
-) {
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(canonicalJson(summary)),
-	)
+export const fingerprintOrgTransferSummary = Effect.fn(
+	'org-transfer/report.fingerprintOrgTransferSummary',
+)(function* (summary: OrgTransferSummary) {
+	const digest = yield* outbound(
+		'org-transfer/report.fingerprintOrgTransferSummary.digest',
+		() =>
+			crypto.subtle.digest(
+				'SHA-256',
+				new TextEncoder().encode(canonicalJson(summary)),
+			),
+		{ timeout: outboundTimeoutMs.http },
+	).pipe(Effect.mapError(outboundCause))
 	return [...new Uint8Array(digest)]
 		.map((byte) => byte.toString(16).padStart(2, '0'))
 		.join('')
-}
+})

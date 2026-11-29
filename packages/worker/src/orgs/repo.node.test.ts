@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { runWithRequestContext } from '#worker/request-context.ts'
@@ -22,7 +23,7 @@ async function createDb(options?: { queries?: Array<string> }) {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite, options)
 	await ensureUsersTestSchema({ db })
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	sqlite.exec(
 		`CREATE TABLE saved_packages (
 			id TEXT PRIMARY KEY NOT NULL,
@@ -64,9 +65,9 @@ test('loadOrgBindingForPerson throws when personal org membership is missing', a
 		username: 'missing',
 		email: 'missing-membership@example.com',
 	})
-	await expect(loadOrgBindingForPerson(db, stableUserId)).rejects.toThrow(
-		PersonalOrgBindingMissingError,
-	)
+	await expect(
+		runEdge(loadOrgBindingForPerson(db, stableUserId)),
+	).rejects.toThrow(PersonalOrgBindingMissingError)
 })
 
 test('loadOrgBindingForPerson returns personal org slug and owner role', async () => {
@@ -77,13 +78,15 @@ test('loadOrgBindingForPerson returns personal org slug and owner role', async (
 		username: 'ada',
 		email: 'ada@example.com',
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: 'ada',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username: 'ada',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
 
-	expect(await loadOrgBindingForPerson(db, stableUserId)).toEqual({
+	expect(await runEdge(loadOrgBindingForPerson(db, stableUserId))).toEqual({
 		org: { id: stableUserId, slug: 'ada' },
 		role: 'owner',
 	})
@@ -103,22 +106,26 @@ test('loadOrgBindingForOrg requires membership or a live grant', async () => {
 		username: 'gus',
 		email: 'gus@example.com',
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: gus,
-		username: 'gus',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: gus,
+			username: 'gus',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
 
-	expect(await loadOrgBindingForOrg(db, ada, ada)).toEqual({
+	expect(await runEdge(loadOrgBindingForOrg(db, ada, ada))).toEqual({
 		org: { id: ada, slug: 'ada' },
 		role: 'owner',
 	})
-	expect(await loadOrgBindingForOrg(db, ada, gus)).toBeNull()
+	expect(await runEdge(loadOrgBindingForOrg(db, ada, gus))).toBeNull()
 
 	await db
 		.prepare(
@@ -137,7 +144,7 @@ test('loadOrgBindingForOrg requires membership or a live grant', async () => {
 		)
 		.run()
 
-	expect(await loadOrgBindingForOrg(db, ada, gus)).toEqual({
+	expect(await runEdge(loadOrgBindingForOrg(db, ada, gus))).toEqual({
 		org: { id: gus, slug: 'gus' },
 		role: null,
 	})
@@ -148,16 +155,20 @@ test('loadOrgBindingForOrg hits D1 once per (personId, orgId) within a request',
 	const db = await createDb({ queries })
 	const ada = testStableUserIdFromEmail('ada-memo@example.com')
 	const gus = testStableUserIdFromEmail('gus-memo@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada-memo',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: gus,
-		username: 'gus-memo',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada-memo',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: gus,
+			username: 'gus-memo',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
 	queries.length = 0
 
 	const membershipPrepares = () =>
@@ -178,24 +189,28 @@ test('loadOrgBindingForOrg hits D1 once per (personId, orgId) within a request',
 	// manage/publish/delete/owner checks in parallel (KODY-98).
 	const results = await runWithRequestContext(request, () =>
 		Promise.all([
-			loadOrgBindingForOrg(db, ada, ada),
-			loadOrgBindingForOrg(db, ada, ada),
-			loadOrgBindingForOrg(db, ada, ada),
-			loadOrgBindingForOrg(db, ada, ada),
-			loadOrgBindingForOrg(db, ada, ada),
+			runEdge(loadOrgBindingForOrg(db, ada, ada)),
+			runEdge(loadOrgBindingForOrg(db, ada, ada)),
+			runEdge(loadOrgBindingForOrg(db, ada, ada)),
+			runEdge(loadOrgBindingForOrg(db, ada, ada)),
+			runEdge(loadOrgBindingForOrg(db, ada, ada)),
 		]),
 	)
 	expect(results).toEqual([expected, expected, expected, expected, expected])
 	expect(membershipPrepares()).toBe(1)
 
 	const other = await runWithRequestContext(request, () =>
-		loadOrgBindingForOrg(db, ada, gus),
+		runEdge(loadOrgBindingForOrg(db, ada, gus)),
 	)
 	expect(other).toBeNull()
 	expect(membershipPrepares()).toBe(2)
 
-	await expect(loadOrgBindingForOrg(db, ada, ada)).resolves.toEqual(expected)
-	await expect(loadOrgBindingForOrg(db, ada, ada)).resolves.toEqual(expected)
+	await expect(runEdge(loadOrgBindingForOrg(db, ada, ada))).resolves.toEqual(
+		expected,
+	)
+	await expect(runEdge(loadOrgBindingForOrg(db, ada, ada))).resolves.toEqual(
+		expected,
+	)
 	expect(membershipPrepares()).toBe(4)
 })
 
@@ -203,16 +218,20 @@ test('listOrgsForPerson unions memberships and live grant orgs', async () => {
 	const db = await createDb()
 	const ada = testStableUserIdFromEmail('ada@example.com')
 	const gus = testStableUserIdFromEmail('gus@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: gus,
-		username: 'gus',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: gus,
+			username: 'gus',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
 	await db
 		.prepare(
 			`INSERT INTO grants (
@@ -230,7 +249,7 @@ test('listOrgsForPerson unions memberships and live grant orgs', async () => {
 		)
 		.run()
 
-	const orgs = await listOrgsForPerson(db, ada)
+	const orgs = await runEdge(listOrgsForPerson(db, ada))
 	expect(orgs.map((org) => ({ id: org.id, role: org.role }))).toEqual([
 		{ id: ada, role: 'owner' },
 		{ id: gus, role: null },
@@ -247,12 +266,14 @@ test('listOrganizationsForPerson marks a minted personal org id as personal', as
 		email: 'nova@example.com',
 		personalOrgId,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		orgId: personalOrgId,
-		username: 'nova',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			orgId: personalOrgId,
+			username: 'nova',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
 	const teamOrgId = 'e'.repeat(64)
 	await db
 		.prepare(
@@ -269,7 +290,7 @@ test('listOrganizationsForPerson marks a minted personal org id as personal', as
 		.bind(teamOrgId, stableUserId)
 		.run()
 
-	const listed = await listOrganizationsForPerson(db, stableUserId)
+	const listed = await runEdge(listOrganizationsForPerson(db, stableUserId))
 	expect(
 		listed.map((org) => ({ slug: org.slug, personal: org.personal })),
 	).toEqual([
@@ -281,11 +302,13 @@ test('listOrganizationsForPerson marks a minted personal org id as personal', as
 test('listOrganizationsForPerson puts the signup organization first and includes grant-only orgs', async () => {
 	const db = await createDb()
 	const stableUserId = testStableUserIdFromEmail('ada@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: 'ada',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username: 'ada',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
 	const otherId = 'b'.repeat(64)
 	await db
 		.prepare(
@@ -319,7 +342,7 @@ test('listOrganizationsForPerson puts the signup organization first and includes
 		.bind(grantOrgId, stableUserId, stableUserId)
 		.run()
 
-	const listed = await listOrganizationsForPerson(db, stableUserId)
+	const listed = await runEdge(listOrganizationsForPerson(db, stableUserId))
 	expect(listed.map((org) => org.slug)).toEqual(['ada', 'acme', 'zeta'])
 	expect(listed.find((org) => org.slug === 'ada')).toMatchObject({
 		role: 'owner',
@@ -329,11 +352,15 @@ test('listOrganizationsForPerson puts the signup organization first and includes
 		role: null,
 		personal: false,
 	})
-	expect(await loadOrgBindingForSlug(db, stableUserId, 'acme')).toEqual({
+	expect(
+		await runEdge(loadOrgBindingForSlug(db, stableUserId, 'acme')),
+	).toEqual({
 		org: { id: grantOrgId, slug: 'acme' },
 		role: null,
 	})
-	expect(await loadOrgBindingForSlug(db, stableUserId, 'missing')).toBeNull()
+	expect(
+		await runEdge(loadOrgBindingForSlug(db, stableUserId, 'missing')),
+	).toBeNull()
 
 	await db
 		.prepare(
@@ -348,18 +375,22 @@ test('listOrganizationsForPerson puts the signup organization first and includes
 		.bind(otherId, stableUserId)
 		.run()
 	expect(
-		await countPendingInvitesForPerson(db, {
-			email: 'Ada@Example.com',
-			username: 'ada',
-			now: '2026-02-01T00:00:00.000Z',
-		}),
+		await runEdge(
+			countPendingInvitesForPerson(db, {
+				email: 'Ada@Example.com',
+				username: 'ada',
+				now: '2026-02-01T00:00:00.000Z',
+			}),
+		),
 	).toBe(1)
 	expect(
-		await listPendingInvitesForPerson(db, {
-			email: 'Ada@Example.com',
-			username: 'ada',
-			now: '2026-02-01T00:00:00.000Z',
-		}),
+		await runEdge(
+			listPendingInvitesForPerson(db, {
+				email: 'Ada@Example.com',
+				username: 'ada',
+				now: '2026-02-01T00:00:00.000Z',
+			}),
+		),
 	).toEqual([
 		{
 			id: 'invite-1',
@@ -420,23 +451,29 @@ test('pending invites exclude deleted and suspended orgs', async () => {
 		username: 'ada',
 		now: '2026-02-01T00:00:00.000Z',
 	}
-	expect(await countPendingInvitesForPerson(db, query)).toBe(1)
+	expect(await runEdge(countPendingInvitesForPerson(db, query))).toBe(1)
 	expect(
-		(await listPendingInvitesForPerson(db, query)).map((i) => i.orgSlug),
+		(await runEdge(listPendingInvitesForPerson(db, query))).map(
+			(i) => i.orgSlug,
+		),
 	).toEqual(['live'])
 	expect(
-		await listPendingInvitesForPerson(db, { ...query, emailVerified: false }),
+		await runEdge(
+			listPendingInvitesForPerson(db, { ...query, emailVerified: false }),
+		),
 	).toEqual([])
 })
 
 test('loadOrgBindingForOrg and listOrgsForPerson skip deleted and suspended orgs', async () => {
 	const db = await createDb()
 	const ada = testStableUserIdFromEmail('ada@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
 	const orgs = [
 		{ id: 'b'.repeat(64), slug: 'live', deletedAt: null, suspendedAt: null },
 		{
@@ -502,19 +539,25 @@ test('loadOrgBindingForOrg and listOrgsForPerson skip deleted and suspended orgs
 			.run()
 	}
 
-	expect(await loadOrgBindingForOrg(db, ada, 'b'.repeat(64))).toEqual({
+	expect(await runEdge(loadOrgBindingForOrg(db, ada, 'b'.repeat(64)))).toEqual({
 		org: { id: 'b'.repeat(64), slug: 'live' },
 		role: 'member',
 	})
-	expect(await loadOrgBindingForOrg(db, ada, 'c'.repeat(64))).toBeNull()
-	expect(await loadOrgBindingForOrg(db, ada, 'd'.repeat(64))).toBeNull()
-	expect(await loadOrgBindingForOrg(db, ada, 'e'.repeat(64))).toEqual({
+	expect(
+		await runEdge(loadOrgBindingForOrg(db, ada, 'c'.repeat(64))),
+	).toBeNull()
+	expect(
+		await runEdge(loadOrgBindingForOrg(db, ada, 'd'.repeat(64))),
+	).toBeNull()
+	expect(await runEdge(loadOrgBindingForOrg(db, ada, 'e'.repeat(64)))).toEqual({
 		org: { id: 'e'.repeat(64), slug: 'live-grant' },
 		role: null,
 	})
-	expect(await loadOrgBindingForOrg(db, ada, 'f'.repeat(64))).toBeNull()
+	expect(
+		await runEdge(loadOrgBindingForOrg(db, ada, 'f'.repeat(64))),
+	).toBeNull()
 
-	const listed = await listOrgsForPerson(db, ada)
+	const listed = await runEdge(listOrgsForPerson(db, ada))
 	expect(listed.map((org) => org.slug)).toEqual(['ada', 'live', 'live-grant'])
 })
 
@@ -522,16 +565,20 @@ test('loadOrgBindingForOrg and listOrgsForPerson include orgs reached through a 
 	const db = await createDb()
 	const ada = testStableUserIdFromEmail('ada@example.com')
 	const gus = testStableUserIdFromEmail('gus@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: gus,
-		username: 'gus',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: gus,
+			username: 'gus',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
 	const ts = '2026-01-04T00:00:00.000Z'
 	await db
 		.prepare(
@@ -549,7 +596,7 @@ test('loadOrgBindingForOrg and listOrgsForPerson include orgs reached through a 
 		.bind(ada, ts)
 		.run()
 
-	expect(await loadOrgBindingForOrg(db, ada, gus)).toBeNull()
+	expect(await runEdge(loadOrgBindingForOrg(db, ada, gus))).toBeNull()
 
 	await db
 		.prepare(
@@ -561,12 +608,12 @@ test('loadOrgBindingForOrg and listOrgsForPerson include orgs reached through a 
 		.bind(gus, gus, ts, ts)
 		.run()
 
-	expect(await loadOrgBindingForOrg(db, ada, gus)).toEqual({
+	expect(await runEdge(loadOrgBindingForOrg(db, ada, gus))).toEqual({
 		org: { id: gus, slug: 'gus' },
 		role: null,
 	})
 	expect(
-		(await listOrgsForPerson(db, ada)).map((org) => ({
+		(await runEdge(listOrgsForPerson(db, ada))).map((org) => ({
 			id: org.id,
 			role: org.role,
 		})),
@@ -579,6 +626,8 @@ test('loadOrgBindingForOrg and listOrgsForPerson include orgs reached through a 
 		.prepare(`UPDATE team_members SET deleted_at = ? WHERE team_id = 'team-1'`)
 		.bind(ts)
 		.run()
-	expect(await loadOrgBindingForOrg(db, ada, gus)).toBeNull()
-	expect((await listOrgsForPerson(db, ada)).map((org) => org.id)).toEqual([ada])
+	expect(await runEdge(loadOrgBindingForOrg(db, ada, gus))).toBeNull()
+	expect(
+		(await runEdge(listOrgsForPerson(db, ada))).map((org) => org.id),
+	).toEqual([ada])
 })

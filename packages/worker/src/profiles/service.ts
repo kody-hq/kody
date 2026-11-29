@@ -1,3 +1,8 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Profiles (ADR 0092): scoped identities a person creates for agents. This
  * module is the only writer; capabilities and routes call it.
@@ -59,49 +64,59 @@ export type ProfilesCaller = {
 	) => boolean
 }
 
-export async function requireProfilesCaller(input: {
+export const requireProfilesCaller = Effect.fn(
+	'profiles/service.requireProfilesCaller',
+)(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
-}): Promise<ProfilesCaller> {
+}): Effect.fn.Return<ProfilesCaller, unknown> {
 	const request = input.callerContext.request
 	if (!request?.actor) {
-		throw new ProfileError({
-			status: 401,
-			code: 'insufficient_scope',
-			message: 'Profiles need a signed-in person.',
-		})
+		return yield* Effect.fail(
+			new ProfileError({
+				status: 401,
+				code: 'insufficient_scope',
+				message: 'Profiles need a signed-in person.',
+			}),
+		)
 	}
 	if (
-		!(await isProfilesEnabledFor(
+		!(yield* isProfilesEnabledFor(
 			input.env.APP_DB,
 			request.actor.userId,
 			request.org.id,
 		))
 	) {
-		throw new ProfileError({
-			status: 403,
-			code: 'feature_disabled',
-			message: experimentOffMessage('profiles'),
-		})
+		return yield* Effect.fail(
+			new ProfileError({
+				status: 403,
+				code: 'feature_disabled',
+				message: experimentOffMessage('profiles'),
+			}),
+		)
 	}
 	if (!request.membership) {
-		throw new ProfileError({
-			status: 403,
-			code: 'not_allowed',
-			message: 'Only org members can have profiles in this org.',
-		})
+		return yield* Effect.fail(
+			new ProfileError({
+				status: 403,
+				code: 'not_allowed',
+				message: 'Only org members can have profiles in this org.',
+			}),
+		)
 	}
-	const effective = await computeEffectivePermissions({
+	const effective = yield* computeEffectivePermissions({
 		env: input.env,
 		request,
 	})
 	const decision = checkPermission(effective, 'profile:manage')
 	if (!decision.allowed) {
-		throw new ProfileError({
-			status: 403,
-			code: 'insufficient_scope',
-			message: decision.error.message,
-		})
+		return yield* Effect.fail(
+			new ProfileError({
+				status: 403,
+				code: 'insufficient_scope',
+				message: decision.error.message,
+			}),
+		)
 	}
 	return {
 		env: input.env,
@@ -128,7 +143,7 @@ export async function requireProfilesCaller(input: {
 				},
 			).allowed,
 	}
-}
+})
 
 export type ProfileView = {
 	id: string
@@ -182,31 +197,32 @@ function notFound(): never {
 	})
 }
 
-async function loadAuthorizedChain(
-	caller: ProfilesCaller,
-	profileId: string,
-	action: ProfileAction,
-) {
-	const chain = await loadProfileChain(caller.env.APP_DB, {
-		orgId: caller.orgId,
-		profileId,
-	})
-	// A package app's profile is hidden (ADR 0104): no profile surface reaches it.
-	if (chain.length === 0 || chain.some((row) => row.package_app_id)) notFound()
-	if (!canActOnProfile({ actor: caller.actor, targetChain: chain, action })) {
-		// Reading someone else's profile is indistinguishable from a miss.
-		if (action === 'read') notFound()
-		throw new ProfileError({
-			status: 403,
-			code: 'not_allowed',
-			message:
-				action === 'revoke'
-					? 'You can revoke your own profiles, profiles below the one you act as, or (as an Owner) any profile in this org.'
-					: 'Only the person a profile acts for, or a profile above it, can change it. A profile cannot change itself, its parents, or its siblings, and an Owner can only list and revoke.',
+const loadAuthorizedChain = Effect.fn('profiles/service.loadAuthorizedChain')(
+	function* (caller: ProfilesCaller, profileId: string, action: ProfileAction) {
+		const chain = yield* loadProfileChain(caller.env.APP_DB, {
+			orgId: caller.orgId,
+			profileId,
 		})
-	}
-	return chain
-}
+		// A package app's profile is hidden (ADR 0104): no profile surface reaches it.
+		if (chain.length === 0 || chain.some((row) => row.package_app_id))
+			notFound()
+		if (!canActOnProfile({ actor: caller.actor, targetChain: chain, action })) {
+			// Reading someone else's profile is indistinguishable from a miss.
+			if (action === 'read') notFound()
+			return yield* Effect.fail(
+				new ProfileError({
+					status: 403,
+					code: 'not_allowed',
+					message:
+						action === 'revoke'
+							? 'You can revoke your own profiles, profiles below the one you act as, or (as an Owner) any profile in this org.'
+							: 'Only the person a profile acts for, or a profile above it, can change it. A profile cannot change itself, its parents, or its siblings, and an Owner can only list and revoke.',
+				}),
+			)
+		}
+		return chain
+	},
+)
 
 function parseExpiry(value: string | null | undefined, now: string) {
 	if (value === undefined || value === null) return value ?? null
@@ -272,7 +288,9 @@ function chainGrantCap(
  * The grant is stored against that org. Any other resource stays in the
  * profile's org.
  */
-async function loadSharedAppGrantTargets(
+const loadSharedAppGrantTargets = Effect.fn(
+	'profiles/service.loadSharedAppGrantTargets',
+)(function* (
 	caller: ProfilesCaller,
 	grants: ReadonlyArray<RequestedProfileGrant>,
 ) {
@@ -283,24 +301,28 @@ async function loadSharedAppGrantTargets(
 	for (const grant of grants) {
 		const key = `app:${grant.resourceId}`
 		if (grant.resourceType !== 'app' || targets.has(key)) continue
-		const app = await getSavedPackageByIdInAnyOrg(
-			caller.env.APP_DB,
-			grant.resourceId,
+		const app = yield* legacy(
+			'profiles/service.loadSharedAppGrantTargets.getSavedPackageByIdInAnyOrg',
+			() => getSavedPackageByIdInAnyOrg(caller.env.APP_DB, grant.resourceId),
 		)
 		if (!app || app.userId === caller.orgId) continue
-		const access = await checkAppVisitAccess({
-			env: caller.env,
-			callerRequest: caller.request,
-			ownerId: app.userId,
-			appId: app.id,
-		})
+		const access = yield* legacy(
+			'profiles/service.loadSharedAppGrantTargets.checkAppVisitAccess',
+			() =>
+				checkAppVisitAccess({
+					env: caller.env,
+					callerRequest: caller.request,
+					ownerId: app.userId,
+					appId: app.id,
+				}),
+		)
 		targets.set(key, {
 			orgId: app.userId,
 			holds: (permission) => access.allowed && access.holds(permission),
 		})
 	}
 	return targets
-}
+})
 
 function callerHoldsWithSharedApps(
 	caller: ProfilesCaller,
@@ -331,377 +353,438 @@ function profileGrantRefusalError(refusal: ProfileGrantRefusal) {
 	})
 }
 
-export async function createProfile(
-	caller: ProfilesCaller,
-	input: {
-		name: string
-		parentProfileId?: string | null
-		expiresAt?: string | null
-		grants?: ReadonlyArray<RequestedProfileGrant>
-	},
-): Promise<ProfileView> {
-	const db = caller.env.APP_DB
-	const now = new Date().toISOString()
-	const name = input.name.trim().toLowerCase()
-	if (!profileNamePattern.test(name)) {
-		throw new ProfileError({
-			status: 400,
-			code: 'invalid_request',
-			message:
-				'Profile names are 1 to 63 lowercase letters, digits, or dashes, starting with a letter or digit.',
-		})
-	}
-	const grants = input.grants ?? []
-	if (grants.length > maxGrantsPerProfile) {
-		throw new ProfileError({
-			status: 400,
-			code: 'invalid_request',
-			message: `A profile can start with at most ${maxGrantsPerProfile} grants.`,
-		})
-	}
-	let parentChain: Array<ProfileRow> = []
-	const parentProfileId = input.parentProfileId ?? caller.actor.profileId
-	if (parentProfileId) {
-		parentChain = await loadAuthorizedChain(
-			caller,
-			parentProfileId,
-			'create_child',
+export const createProfile = Effect.fn('profiles/service.createProfile')(
+	function* (
+		caller: ProfilesCaller,
+		input: {
+			name: string
+			parentProfileId?: string | null
+			expiresAt?: string | null
+			grants?: ReadonlyArray<RequestedProfileGrant>
+		},
+	): Effect.fn.Return<ProfileView, unknown> {
+		const db = caller.env.APP_DB
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		const name = input.name.trim().toLowerCase()
+		if (!profileNamePattern.test(name)) {
+			return yield* Effect.fail(
+				new ProfileError({
+					status: 400,
+					code: 'invalid_request',
+					message:
+						'Profile names are 1 to 63 lowercase letters, digits, or dashes, starting with a letter or digit.',
+				}),
+			)
+		}
+		const grants = input.grants ?? []
+		if (grants.length > maxGrantsPerProfile) {
+			return yield* Effect.fail(
+				new ProfileError({
+					status: 400,
+					code: 'invalid_request',
+					message: `A profile can start with at most ${maxGrantsPerProfile} grants.`,
+				}),
+			)
+		}
+		let parentChain: Array<ProfileRow> = []
+		const parentProfileId = input.parentProfileId ?? caller.actor.profileId
+		if (parentProfileId) {
+			parentChain = yield* loadAuthorizedChain(
+				caller,
+				parentProfileId,
+				'create_child',
+			)
+			if (profileStatus(parentChain, now) !== 'active') {
+				return yield* Effect.fail(
+					new ProfileError({
+						status: 409,
+						code: 'profile_inactive',
+						message:
+							'That parent profile, or one above it, is revoked or expired, so it cannot get sub-profiles.',
+					}),
+				)
+			}
+			if (parentChain.length >= maxProfileDepth) {
+				return yield* Effect.fail(
+					new ProfileError({
+						status: 400,
+						code: 'profile_depth_exceeded',
+						message: `Profiles nest at most ${maxProfileDepth} levels deep; this parent is already at level ${parentChain.length}.`,
+					}),
+				)
+			}
+		}
+		let expiresAt = parseExpiry(input.expiresAt, now)
+		const parentExpiry = chainExpiry(parentChain)
+		if (parentExpiry !== null) {
+			if (expiresAt !== null && expiresAt > parentExpiry) {
+				return yield* Effect.fail(
+					new ProfileError({
+						status: 400,
+						code: 'profile_expiry_extension',
+						message: `A sub-profile cannot outlive its parents; the earliest parent expiry is ${parentExpiry}.`,
+					}),
+				)
+			}
+			expiresAt ??= parentExpiry
+		}
+		const actingUserId = caller.actor.userId
+		if (
+			(yield* countActiveProfiles(db, {
+				orgId: caller.orgId,
+				actingUserId,
+				now,
+			})) >= maxActiveProfilesPerPerson
+		) {
+			return yield* Effect.fail(
+				new ProfileError({
+					status: 409,
+					code: 'profile_limit_reached',
+					message: `You can have at most ${maxActiveProfilesPerPerson} live profiles in an org. Revoke one first.`,
+				}),
+			)
+		}
+		if (
+			yield* profileNameTaken(db, {
+				orgId: caller.orgId,
+				actingUserId,
+				parentProfileId: parentProfileId ?? null,
+				name,
+			})
+		) {
+			return yield* Effect.fail(
+				new ProfileError({
+					status: 409,
+					code: 'profile_name_taken',
+					message: `You already have a profile named "${name}" here. Names are unique under the same parent.`,
+				}),
+			)
+		}
+		const [grantsByProfile, sharedApps] = yield* Effect.all(
+			[
+				parentChain.length
+					? loadProfileGrants(db, {
+							orgId: null,
+							profileIds: parentChain.map((row) => row.id),
+						})
+					: Effect.sync(() => new Map<string, Array<ProfileGrantRow>>()),
+				loadSharedAppGrantTargets(caller, grants),
+			],
+			{ concurrency: 'unbounded' },
 		)
-		if (profileStatus(parentChain, now) !== 'active') {
-			throw new ProfileError({
-				status: 409,
-				code: 'profile_inactive',
-				message:
-					'That parent profile, or one above it, is revoked or expired, so it cannot get sub-profiles.',
-			})
-		}
-		if (parentChain.length >= maxProfileDepth) {
-			throw new ProfileError({
-				status: 400,
-				code: 'profile_depth_exceeded',
-				message: `Profiles nest at most ${maxProfileDepth} levels deep; this parent is already at level ${parentChain.length}.`,
-			})
-		}
-	}
-	let expiresAt = parseExpiry(input.expiresAt, now)
-	const parentExpiry = chainExpiry(parentChain)
-	if (parentExpiry !== null) {
-		if (expiresAt !== null && expiresAt > parentExpiry) {
-			throw new ProfileError({
-				status: 400,
-				code: 'profile_expiry_extension',
-				message: `A sub-profile cannot outlive its parents; the earliest parent expiry is ${parentExpiry}.`,
-			})
-		}
-		expiresAt ??= parentExpiry
-	}
-	const actingUserId = caller.actor.userId
-	if (
-		(await countActiveProfiles(db, {
+		const refusal = checkProfileGrants({
+			grants,
+			parentGrants: parentChain.length
+				? chainGrantCap(parentChain, grantsByProfile)
+				: null,
+			callerHolds: callerHoldsWithSharedApps(caller, sharedApps),
 			orgId: caller.orgId,
-			actingUserId,
-			now,
-		})) >= maxActiveProfilesPerPerson
-	) {
-		throw new ProfileError({
-			status: 409,
-			code: 'profile_limit_reached',
-			message: `You can have at most ${maxActiveProfilesPerPerson} live profiles in an org. Revoke one first.`,
 		})
-	}
-	if (
-		await profileNameTaken(db, {
-			orgId: caller.orgId,
-			actingUserId,
-			parentProfileId: parentProfileId ?? null,
+		if (refusal) return yield* Effect.fail(profileGrantRefusalError(refusal))
+		const row: ProfileRow = {
+			id: `prf_${crypto.randomUUID().replaceAll('-', '')}`,
+			org_id: caller.orgId,
+			owner_kind: 'person',
+			acting_user_id: actingUserId,
+			parent_profile_id: parentProfileId ?? null,
 			name,
-		})
-	) {
-		throw new ProfileError({
-			status: 409,
-			code: 'profile_name_taken',
-			message: `You already have a profile named "${name}" here. Names are unique under the same parent.`,
-		})
-	}
-	const [grantsByProfile, sharedApps] = await Promise.all([
-		parentChain.length
-			? loadProfileGrants(db, {
-					orgId: null,
-					profileIds: parentChain.map((row) => row.id),
-				})
-			: new Map<string, Array<ProfileGrantRow>>(),
-		loadSharedAppGrantTargets(caller, grants),
-	])
-	const refusal = checkProfileGrants({
-		grants,
-		parentGrants: parentChain.length
-			? chainGrantCap(parentChain, grantsByProfile)
-			: null,
-		callerHolds: callerHoldsWithSharedApps(caller, sharedApps),
-		orgId: caller.orgId,
-	})
-	if (refusal) throw profileGrantRefusalError(refusal)
-	const row: ProfileRow = {
-		id: `prf_${crypto.randomUUID().replaceAll('-', '')}`,
-		org_id: caller.orgId,
-		owner_kind: 'person',
-		acting_user_id: actingUserId,
-		parent_profile_id: parentProfileId ?? null,
-		name,
-		depth: parentChain.length + 1,
-		expires_at: expiresAt,
-		revoked_at: null,
-		revoked_by_user_id: null,
-		created_by_user_id: actingUserId,
-		created_by_profile_id: caller.actor.profileId,
-		created_at: now,
-		updated_at: now,
-	}
-	try {
-		await insertProfile(db, {
-			row,
-			grants: grants.map((grant) => ({
-				...grant,
-				orgId: sharedApps.get(`${grant.resourceType}:${grant.resourceId}`)
-					?.orgId,
-			})),
-		})
-	} catch (error) {
-		if (String(error).includes('UNIQUE constraint failed')) {
-			throw new ProfileError({
-				status: 409,
-				code: 'profile_name_taken',
-				message: `You already have a profile named "${name}" here.`,
-			})
+			depth: parentChain.length + 1,
+			expires_at: expiresAt,
+			revoked_at: null,
+			revoked_by_user_id: null,
+			created_by_user_id: actingUserId,
+			created_by_profile_id: caller.actor.profileId,
+			created_at: now,
+			updated_at: now,
 		}
-		throw error
-	}
-	return await getProfile(caller, row.id)
-}
+		yield* Effect.gen(function* () {
+			yield* insertProfile(db, {
+				row,
+				grants: grants.map((grant) => ({
+					...grant,
+					orgId: sharedApps.get(`${grant.resourceType}:${grant.resourceId}`)
+						?.orgId,
+				})),
+			})
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(cause)
 
-export async function getProfile(
+					if (String(error).includes('UNIQUE constraint failed')) {
+						return yield* Effect.fail(
+							new ProfileError({
+								status: 409,
+								code: 'profile_name_taken',
+								message: `You already have a profile named "${name}" here.`,
+							}),
+						)
+					}
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+		return yield* getProfile(caller, row.id)
+	},
+)
+
+export const getProfile = Effect.fn('profiles/service.getProfile')(function* (
 	caller: ProfilesCaller,
 	profileId: string,
-): Promise<ProfileView> {
-	const chain = await loadAuthorizedChain(caller, profileId, 'read')
-	const grants = await loadProfileGrants(caller.env.APP_DB, {
+): Effect.fn.Return<ProfileView, unknown> {
+	const chain = yield* loadAuthorizedChain(caller, profileId, 'read')
+	const grants = yield* loadProfileGrants(caller.env.APP_DB, {
 		orgId: null,
 		profileIds: [profileId],
 	})
-	return view(chain, grants.get(profileId) ?? [], new Date().toISOString())
-}
+	return view(
+		chain,
+		grants.get(profileId) ?? [],
+		new Date(yield* Clock.currentTimeMillis).toISOString(),
+	)
+})
 
 /**
  * The caller's profiles (or, for an acting profile, its descendants). An Owner
  * may pass `allMembers` to list every profile in the org.
  */
-export async function listProfiles(
-	caller: ProfilesCaller,
-	input: { allMembers?: boolean } = {},
-): Promise<Array<ProfileView>> {
-	if (input.allMembers && !(caller.actor.isOwner && !caller.actor.profileId)) {
-		throw new ProfileError({
-			status: 403,
-			code: 'not_allowed',
-			message: 'Only an org Owner or Admin can list every member’s profiles.',
-		})
-	}
-	const rows = await listProfileRows(caller.env.APP_DB, {
-		orgId: caller.orgId,
-		actingUserId: input.allMembers ? null : caller.actor.userId,
-	})
-	const byId = new Map(rows.map((row) => [row.id, row]))
-	const chainOf = (row: ProfileRow) => {
-		const chain = [row]
-		let parent = row.parent_profile_id
-		while (parent) {
-			const next = byId.get(parent)
-			if (!next) break
-			chain.unshift(next)
-			parent = next.parent_profile_id
+export const listProfiles = Effect.fn('profiles/service.listProfiles')(
+	function* (
+		caller: ProfilesCaller,
+		input: { allMembers?: boolean } = {},
+	): Effect.fn.Return<Array<ProfileView>, unknown> {
+		if (
+			input.allMembers &&
+			!(caller.actor.isOwner && !caller.actor.profileId)
+		) {
+			return yield* Effect.fail(
+				new ProfileError({
+					status: 403,
+					code: 'not_allowed',
+					message:
+						'Only an org Owner or Admin can list every member’s profiles.',
+				}),
+			)
 		}
-		return chain
-	}
-	const visible = rows
-		.map((row) => chainOf(row))
-		.filter((chain) =>
-			input.allMembers
-				? true
-				: canActOnProfile({
-						actor: caller.actor,
-						targetChain: chain,
-						action: 'read',
-					}),
+		const rows = yield* listProfileRows(caller.env.APP_DB, {
+			orgId: caller.orgId,
+			actingUserId: input.allMembers ? null : caller.actor.userId,
+		})
+		const byId = new Map(rows.map((row) => [row.id, row]))
+		const chainOf = (row: ProfileRow) => {
+			const chain = [row]
+			let parent = row.parent_profile_id
+			while (parent) {
+				const next = byId.get(parent)
+				if (!next) break
+				chain.unshift(next)
+				parent = next.parent_profile_id
+			}
+			return chain
+		}
+		const visible = rows
+			.map((row) => chainOf(row))
+			.filter((chain) =>
+				input.allMembers
+					? true
+					: canActOnProfile({
+							actor: caller.actor,
+							targetChain: chain,
+							action: 'read',
+						}),
+			)
+		const grants = yield* loadProfileGrants(caller.env.APP_DB, {
+			orgId: null,
+			profileIds: visible.map((chain) => chain.at(-1)!.id),
+		})
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		return visible.map((chain) =>
+			view(chain, grants.get(chain.at(-1)!.id) ?? [], now),
 		)
-	const grants = await loadProfileGrants(caller.env.APP_DB, {
-		orgId: null,
-		profileIds: visible.map((chain) => chain.at(-1)!.id),
-	})
-	const now = new Date().toISOString()
-	return visible.map((chain) =>
-		view(chain, grants.get(chain.at(-1)!.id) ?? [], now),
-	)
-}
+	},
+)
 
 /** Shorten-only expiry (decision: profiles never get more time). */
-export async function updateProfile(
-	caller: ProfilesCaller,
-	input: {
-		profileId: string
-		expiresAt?: string | null
-		assignedTeamId?: string | null
-	},
-): Promise<ProfileView> {
-	const chain = await loadAuthorizedChain(caller, input.profileId, 'edit')
-	const row = chain.at(-1)!
-	const now = new Date().toISOString()
-	if (row.revoked_at) {
-		throw new ProfileError({
-			status: 409,
-			code: 'profile_inactive',
-			message: 'That profile is revoked; revoke is final.',
-		})
-	}
-	if (input.assignedTeamId !== undefined) {
-		if (input.expiresAt !== undefined) {
-			const next = parseExpiry(input.expiresAt, now)
-			if (isExpiryExtension({ current: row.expires_at, next })) {
-				throw new ProfileError({
+export const updateProfile = Effect.fn('profiles/service.updateProfile')(
+	function* (
+		caller: ProfilesCaller,
+		input: {
+			profileId: string
+			expiresAt?: string | null
+			assignedTeamId?: string | null
+		},
+	): Effect.fn.Return<ProfileView, unknown> {
+		const chain = yield* loadAuthorizedChain(caller, input.profileId, 'edit')
+		const row = chain.at(-1)!
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		if (row.revoked_at) {
+			return yield* Effect.fail(
+				new ProfileError({
+					status: 409,
+					code: 'profile_inactive',
+					message: 'That profile is revoked; revoke is final.',
+				}),
+			)
+		}
+		if (input.assignedTeamId !== undefined) {
+			if (input.expiresAt !== undefined) {
+				const next = parseExpiry(input.expiresAt, now)
+				if (isExpiryExtension({ current: row.expires_at, next })) {
+					return yield* Effect.fail(
+						new ProfileError({
+							status: 400,
+							code: 'profile_expiry_extension',
+							message:
+								'A profile’s expiry can only move earlier. Create a new profile for more time.',
+						}),
+					)
+				}
+			}
+			yield* d1('profiles/service.updateProfile.run', () =>
+				caller.env.APP_DB.prepare(
+					`UPDATE profiles SET assigned_team_id = ? WHERE id = ? AND org_id = ?`,
+				)
+					.bind(input.assignedTeamId, row.id, caller.orgId)
+					.run(),
+			).pipe(Effect.mapError(outboundCause))
+			if (input.expiresAt === undefined)
+				return yield* getProfile(caller, row.id)
+		}
+		const expiresAt = parseExpiry(input.expiresAt ?? null, now)
+		if (isExpiryExtension({ current: row.expires_at, next: expiresAt })) {
+			return yield* Effect.fail(
+				new ProfileError({
 					status: 400,
 					code: 'profile_expiry_extension',
 					message:
 						'A profile’s expiry can only move earlier. Create a new profile for more time.',
-				})
+				}),
+			)
+		}
+		if (expiresAt !== null && expiresAt !== row.expires_at) {
+			const changed = yield* shortenProfileExpiry(caller.env.APP_DB, {
+				orgId: caller.orgId,
+				profileId: row.id,
+				expiresAt,
+				now,
+			})
+			if (!changed) {
+				return yield* Effect.fail(
+					new ProfileError({
+						status: 409,
+						code: 'profile_expiry_extension',
+						message:
+							'The profile changed while you were editing it; read it again and retry.',
+					}),
+				)
 			}
 		}
-		await caller.env.APP_DB.prepare(
-			`UPDATE profiles SET assigned_team_id = ? WHERE id = ? AND org_id = ?`,
-		)
-			.bind(input.assignedTeamId, row.id, caller.orgId)
-			.run()
-		if (input.expiresAt === undefined) return await getProfile(caller, row.id)
-	}
-	const expiresAt = parseExpiry(input.expiresAt ?? null, now)
-	if (isExpiryExtension({ current: row.expires_at, next: expiresAt })) {
-		throw new ProfileError({
-			status: 400,
-			code: 'profile_expiry_extension',
-			message:
-				'A profile’s expiry can only move earlier. Create a new profile for more time.',
-		})
-	}
-	if (expiresAt !== null && expiresAt !== row.expires_at) {
-		const changed = await shortenProfileExpiry(caller.env.APP_DB, {
-			orgId: caller.orgId,
-			profileId: row.id,
-			expiresAt,
-			now,
-		})
-		if (!changed) {
-			throw new ProfileError({
-				status: 409,
-				code: 'profile_expiry_extension',
-				message:
-					'The profile changed while you were editing it; read it again and retry.',
-			})
-		}
-	}
-	return await getProfile(caller, row.id)
-}
+		return yield* getProfile(caller, row.id)
+	},
+)
 
 /**
  * Terminal revoke. Descendants stop working through the chain lookup; their
  * rows are not rewritten. Revoking twice is a no-op.
  */
-export async function revokeProfile(
-	caller: ProfilesCaller,
-	input: { profileId: string },
-): Promise<ProfileView> {
-	const chain = await loadAuthorizedChain(caller, input.profileId, 'revoke')
-	await revokeProfileRow(caller.env.APP_DB, {
-		orgId: caller.orgId,
-		profileId: input.profileId,
-		revokedByUserId: caller.actor.userId,
-		now: new Date().toISOString(),
-	})
-	const refreshed = await loadProfileChain(caller.env.APP_DB, {
-		orgId: caller.orgId,
-		profileId: input.profileId,
-	})
-	const grants = await loadProfileGrants(caller.env.APP_DB, {
-		orgId: null,
-		profileIds: [input.profileId],
-	})
-	return view(
-		refreshed.length ? refreshed : chain,
-		grants.get(input.profileId) ?? [],
-		new Date().toISOString(),
-	)
-}
+export const revokeProfile = Effect.fn('profiles/service.revokeProfile')(
+	function* (
+		caller: ProfilesCaller,
+		input: { profileId: string },
+	): Effect.fn.Return<ProfileView, unknown> {
+		const chain = yield* loadAuthorizedChain(caller, input.profileId, 'revoke')
+		yield* revokeProfileRow(caller.env.APP_DB, {
+			orgId: caller.orgId,
+			profileId: input.profileId,
+			revokedByUserId: caller.actor.userId,
+			now: new Date(yield* Clock.currentTimeMillis).toISOString(),
+		})
+		const refreshed = yield* loadProfileChain(caller.env.APP_DB, {
+			orgId: caller.orgId,
+			profileId: input.profileId,
+		})
+		const grants = yield* loadProfileGrants(caller.env.APP_DB, {
+			orgId: null,
+			profileIds: [input.profileId],
+		})
+		return view(
+			refreshed.length ? refreshed : chain,
+			grants.get(input.profileId) ?? [],
+			new Date(yield* Clock.currentTimeMillis).toISOString(),
+		)
+	},
+)
 
 /**
  * Gives an existing profile a grant on one resource, replacing its live grant
  * there. The grant passes the same checks `createProfile` runs on its grants:
  * you hold each permission now and every parent profile holds it too.
  */
-export async function grantToProfile(
-	caller: ProfilesCaller,
-	input: {
-		profileId: string
-		grant: RequestedProfileGrant
-		preset: GrantPreset | null
-		label: string
-	},
-): Promise<{ grantId: string; profile: ProfileView }> {
-	const chain = await loadAuthorizedChain(caller, input.profileId, 'edit')
-	const ancestors = chain.slice(0, -1)
-	const [grantsByProfile, sharedApps] = await Promise.all([
-		loadProfileGrants(caller.env.APP_DB, {
-			orgId: null,
-			profileIds: ancestors.map((row) => row.id),
-		}),
-		loadSharedAppGrantTargets(caller, [input.grant]),
-	])
-	const refusal = checkProfileGrants({
-		grants: [input.grant],
-		parentGrants: ancestors.length
-			? chainGrantCap(ancestors, grantsByProfile)
-			: null,
-		callerHolds: callerHoldsWithSharedApps(caller, sharedApps),
-		orgId: caller.orgId,
-	})
-	if (refusal) throw profileGrantRefusalError(refusal)
-	const { grantId } = await grantResourceToProfile({
-		env: caller.env,
-		request: caller.request,
-		profileId: input.profileId,
-		resource: {
-			type: input.grant.resourceType,
-			id: input.grant.resourceId,
-			label: input.label,
-			orgId: sharedApps.get(
-				`${input.grant.resourceType}:${input.grant.resourceId}`,
-			)?.orgId,
+export const grantToProfile = Effect.fn('profiles/service.grantToProfile')(
+	function* (
+		caller: ProfilesCaller,
+		input: {
+			profileId: string
+			grant: RequestedProfileGrant
+			preset: GrantPreset | null
+			label: string
 		},
-		preset: input.preset,
-		permissions: input.grant.permissions,
-		ifParentLacks: 'Give the parent profile access first.',
-	})
-	return { grantId, profile: await getProfile(caller, input.profileId) }
-}
+	): Effect.fn.Return<{ grantId: string; profile: ProfileView }, unknown> {
+		const chain = yield* loadAuthorizedChain(caller, input.profileId, 'edit')
+		const ancestors = chain.slice(0, -1)
+		const [grantsByProfile, sharedApps] = yield* Effect.all(
+			[
+				loadProfileGrants(caller.env.APP_DB, {
+					orgId: null,
+					profileIds: ancestors.map((row) => row.id),
+				}),
+				loadSharedAppGrantTargets(caller, [input.grant]),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		const refusal = checkProfileGrants({
+			grants: [input.grant],
+			parentGrants: ancestors.length
+				? chainGrantCap(ancestors, grantsByProfile)
+				: null,
+			callerHolds: callerHoldsWithSharedApps(caller, sharedApps),
+			orgId: caller.orgId,
+		})
+		if (refusal) return yield* Effect.fail(profileGrantRefusalError(refusal))
+		const { grantId } = yield* grantResourceToProfile({
+			env: caller.env,
+			request: caller.request,
+			profileId: input.profileId,
+			resource: {
+				type: input.grant.resourceType,
+				id: input.grant.resourceId,
+				label: input.label,
+				orgId: sharedApps.get(
+					`${input.grant.resourceType}:${input.grant.resourceId}`,
+				)?.orgId,
+			},
+			preset: input.preset,
+			permissions: input.grant.permissions,
+			ifParentLacks: 'Give the parent profile access first.',
+		})
+		return { grantId, profile: yield* getProfile(caller, input.profileId) }
+	},
+)
 
 /**
  * Revokes one live profile grant (from `findLiveProfileGrant`). Only the
  * person the profile acts for, or a profile above it, can.
  */
-export async function revokeProfileGrant(
+export const revokeProfileGrant = Effect.fn(
+	'profiles/service.revokeProfileGrant',
+)(function* (
 	caller: ProfilesCaller,
 	grant: { grantId: string; profileId: string; orgId: string },
 ) {
-	await loadAuthorizedChain(caller, grant.profileId, 'edit')
-	await removeProfileGrant({
+	yield* loadAuthorizedChain(caller, grant.profileId, 'edit')
+	yield* removeProfileGrant({
 		db: caller.env.APP_DB,
 		orgId: grant.orgId,
 		grantId: grant.grantId,
 	})
-}
+})

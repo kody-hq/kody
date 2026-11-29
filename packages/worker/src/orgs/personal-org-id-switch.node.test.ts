@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -6,6 +7,7 @@ import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { assertAccountWritableDb } from '#worker/account/deletion-state.ts'
+import { ensureOrgsTestSchema } from './orgs-test-schema.ts'
 import { isPersonalOrg } from './is-personal-org.ts'
 import {
 	mintPersonalOrgIdForSignup,
@@ -22,6 +24,7 @@ async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
 	await ensureUsersTestSchema({ db })
+	await runEdge(ensureOrgsTestSchema(db))
 	return { sqlite, db }
 }
 
@@ -39,13 +42,15 @@ test('signup provision mints orgs.id distinct from stable_user_id and binds it',
 		.bind(stableUserId, personalOrgId)
 		.run()
 
-	await provisionPersonalOrgForSignup(db, {
-		stableUserId,
-		orgId: personalOrgId,
-		username: 'distinct',
-		createdAt: '2026-10-14T00:00:00.000Z',
-		plan: 'free',
-	})
+	await runEdge(
+		provisionPersonalOrgForSignup(db, {
+			stableUserId,
+			orgId: personalOrgId,
+			username: 'distinct',
+			createdAt: '2026-10-14T00:00:00.000Z',
+			plan: 'free',
+		}),
+	)
 
 	const org = await db
 		.prepare(`SELECT id, slug FROM orgs WHERE id = ?`)
@@ -66,12 +71,12 @@ test('signup provision mints orgs.id distinct from stable_user_id and binds it',
 	})
 	expect(membership?.org_id).not.toBe(membership?.user_id)
 
-	const binding = await loadOrgBindingForPerson(db, stableUserId)
+	const binding = await runEdge(loadOrgBindingForPerson(db, stableUserId))
 	expect(binding.org.id).toBe(personalOrgId)
 	expect(binding.role).toBe('owner')
 
-	expect(await isPersonalOrg(db, personalOrgId)).toBe(true)
-	expect(await isPersonalOrg(db, stableUserId)).toBe(false)
+	expect(await runEdge(isPersonalOrg(db, personalOrgId))).toBe(true)
+	expect(await runEdge(isPersonalOrg(db, stableUserId))).toBe(false)
 })
 
 test('legacy equal-id personal org still binds and isPersonalOrg', async () => {
@@ -84,16 +89,18 @@ test('legacy equal-id personal org still binds and isPersonalOrg', async () => {
 		)
 		.bind(stableUserId, stableUserId)
 		.run()
-	await provisionPersonalOrgForSignup(db, {
-		stableUserId,
-		orgId: stableUserId,
-		username: 'legacy',
-		createdAt: '2026-10-14T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrgForSignup(db, {
+			stableUserId,
+			orgId: stableUserId,
+			username: 'legacy',
+			createdAt: '2026-10-14T00:00:00.000Z',
+		}),
+	)
 
-	const binding = await loadOrgBindingForPerson(db, stableUserId)
+	const binding = await runEdge(loadOrgBindingForPerson(db, stableUserId))
 	expect(binding.org.id).toBe(stableUserId)
-	expect(await isPersonalOrg(db, stableUserId)).toBe(true)
+	expect(await runEdge(isPersonalOrg(db, stableUserId))).toBe(true)
 })
 
 test('stamped personalOrgId drives request org, owner key, and write fence', async () => {
@@ -107,12 +114,14 @@ test('stamped personalOrgId drives request org, owner key, and write fence', asy
 		)
 		.bind(stableUserId, personalOrgId)
 		.run()
-	await provisionPersonalOrgForSignup(db, {
-		stableUserId,
-		orgId: personalOrgId,
-		username: 'stamp',
-		createdAt: '2026-10-14T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrgForSignup(db, {
+			stableUserId,
+			orgId: personalOrgId,
+			username: 'stamp',
+			createdAt: '2026-10-14T00:00:00.000Z',
+		}),
+	)
 
 	const personId = personIdFromStored(stableUserId)
 	const stamped = personalOrgIdFromUserRow({
@@ -139,11 +148,15 @@ test('stamped personalOrgId drives request org, owner key, and write fence', asy
 			user: { userId: personId, personalOrgId: stamped },
 		}),
 	).toBe(personalOrgId)
-	await expect(assertAccountWritableDb(db, stamped)).resolves.toBeUndefined()
 	await expect(
-		assertAccountWritableDb(
-			db,
-			personalOrgIdForPerson({ userId: personId, personalOrgId: stamped }),
+		runEdge(assertAccountWritableDb(db, stamped)),
+	).resolves.toBeUndefined()
+	await expect(
+		runEdge(
+			assertAccountWritableDb(
+				db,
+				personalOrgIdForPerson({ userId: personId, personalOrgId: stamped }),
+			),
 		),
 	).resolves.toBeUndefined()
 })

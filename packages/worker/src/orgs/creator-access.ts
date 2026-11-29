@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { OrgResourceType } from '@kody-internal/shared/org-permissions.ts'
 import { type GrantResourceType, upsertGrant } from './access-writes.ts'
 import { grantProfileCreatorAccess } from '#worker/profiles/creator-grants.ts'
@@ -29,7 +32,9 @@ export type UserGrantState = 'live' | 'revoked' | 'none'
  * using it. Owners already hold everything. An existing grant for the creator
  * is left alone. Idempotent: the backfill reuses it.
  */
-export async function grantCreatorAccess(input: {
+export const grantCreatorAccess = Effect.fn(
+	'orgs/creator-access.grantCreatorAccess',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'> & Partial<Env>
 	orgId: string
 	creatorUserId: string | null | undefined
@@ -43,35 +48,35 @@ export async function grantCreatorAccess(input: {
 	 * grant, even under an owner, since owner status does not reach a profile.
 	 */
 	creatorProfileId?: string | null
-}): Promise<{ granted: number }> {
+}): Effect.fn.Return<{ granted: number }, unknown> {
 	const creatorUserId = input.creatorUserId
 	if (!creatorUserId || input.resources.length === 0) return { granted: 0 }
 	const profileGranted = input.creatorProfileId
-		? (
-				await grantProfileCreatorAccess({
-					db: input.env.APP_DB,
-					orgId: input.orgId,
-					profileId: input.creatorProfileId,
-					createdByUserId: creatorUserId,
-					resources: input.resources,
-					neverRegrant: input.neverRegrant,
-				})
-			).granted
+		? (yield* grantProfileCreatorAccess({
+				db: input.env.APP_DB,
+				orgId: input.orgId,
+				profileId: input.creatorProfileId,
+				createdByUserId: creatorUserId,
+				resources: input.resources,
+				neverRegrant: input.neverRegrant,
+			})).granted
 		: 0
-	const person = await grantPersonCreatorAccess({ ...input, creatorUserId })
+	const person = yield* grantPersonCreatorAccess({ ...input, creatorUserId })
 	return { granted: person.granted + profileGranted }
-}
+})
 
-async function grantPersonCreatorAccess(input: {
+const grantPersonCreatorAccess = Effect.fn(
+	'orgs/creator-access.grantPersonCreatorAccess',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'> & Partial<Env>
 	orgId: string
 	creatorUserId: string
 	resources: ReadonlyArray<CreatedResource>
 	audit?: OrgAuditWriter | null
 	neverRegrant?: boolean
-}): Promise<{ granted: number }> {
+}): Effect.fn.Return<{ granted: number }, unknown> {
 	const creatorUserId = input.creatorUserId
-	const role = await findMemberRole(input.env.APP_DB, {
+	const role = yield* findMemberRole(input.env.APP_DB, {
 		orgId: input.orgId,
 		userId: creatorUserId,
 	})
@@ -83,7 +88,7 @@ async function grantPersonCreatorAccess(input: {
 		orgAuditWriterForPerson(input.env as Env, { userId: creatorUserId })
 	let granted = 0
 	for (const resource of input.resources) {
-		const state = await findUserGrantState(input.env.APP_DB, {
+		const state = yield* findUserGrantState(input.env.APP_DB, {
 			orgId: input.orgId,
 			resource,
 			userId: creatorUserId,
@@ -91,61 +96,76 @@ async function grantPersonCreatorAccess(input: {
 		if (state === 'live' || (state === 'revoked' && input.neverRegrant)) {
 			continue
 		}
-		try {
-			await upsertGrant({
-				db: input.env.APP_DB,
-				orgId: input.orgId,
-				resourceType: resource.resourceType,
-				resourceId: resource.resourceId,
-				...(resource.family ? { family: resource.family } : {}),
-				subject: { type: 'user', id: creatorUserId },
-				preset: 'manage',
-				permissions: null,
-				createdByUserId: creatorUserId,
-				origin: 'created',
-				audit,
-			})
-			granted += 1
-		} catch (error) {
-			// A concurrent write claimed the live (resource, subject) slot first.
-			if (String(error).includes('UNIQUE constraint failed')) continue
-			throw error
+		{
+			const outcome1 = yield* Effect.gen(function* () {
+				yield* upsertGrant({
+					db: input.env.APP_DB,
+					orgId: input.orgId,
+					resourceType: resource.resourceType,
+					resourceId: resource.resourceId,
+					...(resource.family ? { family: resource.family } : {}),
+					subject: { type: 'user', id: creatorUserId },
+					preset: 'manage',
+					permissions: null,
+					createdByUserId: creatorUserId,
+					origin: 'created',
+					audit,
+				})
+				granted += 1
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						const error = Cause.squash(cause)
+
+						// A concurrent write claimed the live (resource, subject) slot first.
+						if (String(error).includes('UNIQUE constraint failed'))
+							return { kind: 'continue' as const }
+						return yield* Effect.fail(error)
+					}),
+				),
+			)
+			if (outcome1?.kind === 'continue') continue
 		}
 	}
 	return { granted }
-}
+})
 
-export async function findMemberRole(
-	db: D1Database,
-	input: { orgId: string; userId: string },
-) {
-	const row = await db
-		.prepare(
-			`SELECT role FROM org_memberships
+export const findMemberRole = Effect.fn('orgs/creator-access.findMemberRole')(
+	function* (db: D1Database, input: { orgId: string; userId: string }) {
+		const row = yield* d1('orgs/creator-access.findMemberRole.first', () =>
+			db
+				.prepare(
+					`SELECT role FROM org_memberships
 			 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.orgId, input.userId)
-		.first<{ role: string }>()
-	return row?.role ?? null
-}
+				)
+				.bind(input.orgId, input.userId)
+				.first<{ role: string }>(),
+		).pipe(Effect.mapError(outboundCause))
+		return row?.role ?? null
+	},
+)
 
-export async function findUserGrantState(
+export const findUserGrantState = Effect.fn(
+	'orgs/creator-access.findUserGrantState',
+)(function* (
 	db: D1Database,
 	input: { orgId: string; resource: CreatedResource; userId: string },
-): Promise<UserGrantState> {
-	const row = await db
-		.prepare(
-			`SELECT MAX(deleted_at IS NULL) AS live FROM grants
+): Effect.fn.Return<UserGrantState, unknown> {
+	const row = yield* d1('orgs/creator-access.findUserGrantState.first', () =>
+		db
+			.prepare(
+				`SELECT MAX(deleted_at IS NULL) AS live FROM grants
 			 WHERE org_id = ? AND resource_type = ? AND resource_id = ?
 			   AND subject_type = 'user' AND subject_id = ?`,
-		)
-		.bind(
-			input.orgId,
-			input.resource.resourceType,
-			input.resource.resourceId,
-			input.userId,
-		)
-		.first<{ live: number | null }>()
+			)
+			.bind(
+				input.orgId,
+				input.resource.resourceType,
+				input.resource.resourceId,
+				input.userId,
+			)
+			.first<{ live: number | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (row?.live == null) return 'none'
 	return row.live === 1 ? 'live' : 'revoked'
-}
+})

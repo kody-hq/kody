@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	listOrgCredentialsByIds,
 	type CredentialKind,
@@ -61,11 +64,13 @@ function credentialKindLabel(kind: CredentialKind) {
  * resources (packages by kody id / name, credentials by kind and current
  * name).
  */
-export async function listOrgGrantsForView(
+export const listOrgGrantsForView = Effect.fn(
+	'orgs/org-grants-view.listOrgGrantsForView',
+)(function* (
 	db: D1Database,
 	orgId: string,
-): Promise<Array<ListedOrgGrant>> {
-	const grants = await listGrants({ db, orgId })
+): Effect.fn.Return<Array<ListedOrgGrant>, unknown> {
+	const grants = yield* listGrants({ db, orgId })
 	if (grants.length === 0) return []
 
 	const userIds = [
@@ -97,70 +102,100 @@ export async function listOrgGrantsForView(
 		.filter((grant) => grant.resourceType === 'credential')
 		.map((grant) => grant.resourceId)
 
-	const [users, teams, packages, credentials] = await Promise.all([
-		userIds.length === 0
-			? Promise.resolve(
-					[] as Array<{
-						user_id: string
-						username: string | null
-						display_name: string | null
-					}>,
-				)
-			: db
-					.prepare(
-						`SELECT stable_user_id AS user_id, username, display_name
+	const [users, teams, packages, credentials] = yield* Effect.all(
+		[
+			userIds.length === 0
+				? Effect.sync(
+						() =>
+							[] as Array<{
+								user_id: string
+								username: string | null
+								display_name: string | null
+							}>,
+					)
+				: Effect.flatMap(
+						d1('orgs/org-grants-view.listOrgGrantsForView.all', () =>
+							db
+								.prepare(
+									`SELECT stable_user_id AS user_id, username, display_name
 						 FROM users
 						 WHERE deleted_at IS NULL
 						   AND stable_user_id IN (${userIds.map(() => '?').join(', ')})`,
+								)
+								.bind(...userIds)
+								.all<{
+									user_id: string
+									username: string | null
+									display_name: string | null
+								}>(),
+						).pipe(Effect.mapError(outboundCause)),
+						(result) =>
+							Effect.sync(() => {
+								return result.results ?? []
+							}),
+					),
+			teamIds.length === 0
+				? Effect.sync(
+						() =>
+							[] as Array<{
+								id: string
+								slug: string
+								name: string
+							}>,
 					)
-					.bind(...userIds)
-					.all<{
-						user_id: string
-						username: string | null
-						display_name: string | null
-					}>()
-					.then((result) => result.results ?? []),
-		teamIds.length === 0
-			? Promise.resolve(
-					[] as Array<{
-						id: string
-						slug: string
-						name: string
-					}>,
-				)
-			: db
-					.prepare(
-						`SELECT id, slug, name FROM teams
+				: Effect.flatMap(
+						d1('orgs/org-grants-view.listOrgGrantsForView.all', () =>
+							db
+								.prepare(
+									`SELECT id, slug, name FROM teams
 						 WHERE org_id = ?
 						   AND deleted_at IS NULL
 						   AND id IN (${teamIds.map(() => '?').join(', ')})`,
+								)
+								.bind(orgId, ...teamIds)
+								.all<{ id: string; slug: string; name: string }>(),
+						).pipe(Effect.mapError(outboundCause)),
+						(result) =>
+							Effect.sync(() => {
+								return result.results ?? []
+							}),
+					),
+			packageIds.length === 0
+				? Effect.sync(
+						() =>
+							[] as Array<{
+								id: string
+								name: string | null
+								kody_id: string | null
+							}>,
 					)
-					.bind(orgId, ...teamIds)
-					.all<{ id: string; slug: string; name: string }>()
-					.then((result) => result.results ?? []),
-		packageIds.length === 0
-			? Promise.resolve(
-					[] as Array<{
-						id: string
-						name: string | null
-						kody_id: string | null
-					}>,
-				)
-			: db
-					.prepare(
-						`SELECT id, name, kody_id FROM saved_packages
+				: Effect.flatMap(
+						d1('orgs/org-grants-view.listOrgGrantsForView.all', () =>
+							db
+								.prepare(
+									`SELECT id, name, kody_id FROM saved_packages
 						 WHERE deleted_at IS NULL
 						   AND id IN (${packageIds.map(() => '?').join(', ')})`,
-					)
-					.bind(...packageIds)
-					.all<{
-						id: string
-						name: string | null
-						kody_id: string | null
-					}>()
-					.then((result) => result.results ?? []),
-		listOrgCredentialsByIds(db, orgId, credentialIds),
-	])
+								)
+								.bind(...packageIds)
+								.all<{
+									id: string
+									name: string | null
+									kody_id: string | null
+								}>(),
+						).pipe(Effect.mapError(outboundCause)),
+						(result) =>
+							Effect.sync(() => {
+								return result.results ?? []
+							}),
+					),
+			legacy(
+				'orgs/org-grants-view.listOrgGrantsForView.listOrgCredentialsByIds',
+				() => listOrgCredentialsByIds(db, orgId, credentialIds),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 
 	const userById = new Map(users.map((row) => [row.user_id, row]))
 	const teamById = new Map(teams.map((row) => [row.id, row]))
@@ -169,7 +204,7 @@ export async function listOrgGrantsForView(
 	return grants.map((grant) =>
 		toOrgGrantView(grant, userById, teamById, packageById, credentials),
 	)
-}
+})
 
 function toOrgGrantView(
 	grant: GrantView,

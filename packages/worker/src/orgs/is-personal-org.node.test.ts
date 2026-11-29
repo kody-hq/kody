@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -10,7 +11,7 @@ import { provisionPersonalOrg } from './provision.ts'
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	await ensureUsersTestSchema({ db })
 	return { db, sqlite }
 }
@@ -37,31 +38,35 @@ test('isPersonalOrg is true only when a live person owns the org id', async () =
 	const { db } = await createDb()
 	const ada = testStableUserIdFromEmail('ada@example.com')
 	await insertPerson(db, { id: 1, personId: ada, username: 'ada' })
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
-	expect(await isPersonalOrg(db, ada)).toBe(true)
-	expect(await isPersonalOrg(db, 'f'.repeat(64))).toBe(false)
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
+	expect(await runEdge(isPersonalOrg(db, ada))).toBe(true)
+	expect(await runEdge(isPersonalOrg(db, 'f'.repeat(64)))).toBe(false)
 })
 
 test('isPersonalOrg stays true after the founding membership is soft-deleted', async () => {
 	const { db } = await createDb()
 	const ada = testStableUserIdFromEmail('ada@example.com')
 	await insertPerson(db, { id: 1, personId: ada, username: 'ada' })
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
 	await db
 		.prepare(
 			`UPDATE org_memberships SET deleted_at = ? WHERE org_id = ? AND user_id = ?`,
 		)
 		.bind('2026-03-01T00:00:00.000Z', ada, ada)
 		.run()
-	expect(await isPersonalOrg(db, ada)).toBe(true)
+	expect(await runEdge(isPersonalOrg(db, ada))).toBe(true)
 })
 
 test('former platform orgs are not personal after the users row is gone', async () => {
@@ -100,7 +105,7 @@ test('former platform orgs are not personal after the users row is gone', async 
 		.bind(platformId, now)
 		.run()
 
-	expect(await isPersonalOrg(db, platformId)).toBe(false)
+	expect(await runEdge(isPersonalOrg(db, platformId))).toBe(false)
 	// The human owner's stable id is still their personal-org id.
-	expect(await isPersonalOrg(db, ownerId)).toBe(true)
+	expect(await runEdge(isPersonalOrg(db, ownerId))).toBe(true)
 })

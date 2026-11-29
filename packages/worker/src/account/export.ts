@@ -1,3 +1,13 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	durableObject,
+	kv,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { fileStoreRpc } from '#worker/files/client.ts'
 import { linkedArtifactSourceKvPrefix } from '#worker/package-runtime/linked-artifact-store.ts'
@@ -109,11 +119,16 @@ const oauthSurfaceUnavailableWarning =
  * `MCP` Durable Object on kody-platform get the library-built helpers from
  * `resolveOAuthHelpers` instead.
  */
-function resolveOAuthGrantReader(
+const resolveOAuthGrantReader = Effect.fn(
+	'account/export.resolveOAuthGrantReader',
+)(function* (
 	env: AccountExportEnv,
-): Promise<OAuthHelpersShape | undefined> {
-	return resolveOAuthHelpers(env)
-}
+): Effect.fn.Return<OAuthHelpersShape | undefined, unknown> {
+	return yield* legacy(
+		'account/export.resolveOAuthGrantReader.resolveOAuthHelpers',
+		() => resolveOAuthHelpers(env),
+	)
+})
 
 type UserSourceSnapshot = {
 	sourceId: string
@@ -503,109 +518,121 @@ function sortRowsByDedupeKey(rows: Array<Record<string, unknown>>) {
 	)
 }
 
-async function selectRows<T extends Record<string, unknown>>(
-	env: Env,
-	sql: string,
-	params: ReadonlyArray<unknown>,
-) {
-	const result = await env.APP_DB.prepare(sql)
-		.bind(...params)
-		.all<T>()
+const selectRows = Effect.fn('account/export.selectRows')(function* <
+	T extends Record<string, unknown>,
+>(env: Env, sql: string, params: ReadonlyArray<unknown>) {
+	const result = yield* d1('account/export.selectRows.all', () =>
+		env.APP_DB.prepare(sql)
+			.bind(...params)
+			.all<T>(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.results ?? []
-}
+})
 
 // Reads one keyset page of a table: rows are selected by ascending rowid
 // strictly after the cursor, with a SQL LIMIT, so a single query never loads
 // more than one page regardless of table size. Conditions for every export
 // target of the table are OR-combined into one query, which also removes the
 // need for cross-target row deduplication.
-async function selectD1TablePage(input: {
-	env: AccountExportEnv
-	table: string
-	conditions: ReadonlyArray<D1TableCondition>
-	mcpUserId: OwnerId
-	personUserId: PersonId
-	afterRowid: number
-	limit: number
-}) {
-	const where = input.conditions
-		.map((condition) => `(${condition.condition})`)
-		.join(' OR ')
-	const sql = `SELECT ${input.table}.rowid AS ${exportRowidColumn}, ${input.table}.*
+const selectD1TablePage = Effect.fn('account/export.selectD1TablePage')(
+	function* (input: {
+		env: AccountExportEnv
+		table: string
+		conditions: ReadonlyArray<D1TableCondition>
+		mcpUserId: OwnerId
+		personUserId: PersonId
+		afterRowid: number
+		limit: number
+	}) {
+		const where = input.conditions
+			.map((condition) => `(${condition.condition})`)
+			.join(' OR ')
+		const sql = `SELECT ${input.table}.rowid AS ${exportRowidColumn}, ${input.table}.*
 		FROM ${input.table}
 		WHERE (${where}) AND ${input.table}.rowid > ?
 		ORDER BY ${input.table}.rowid
 		LIMIT ?`
-	const params = [
-		...input.conditions.flatMap((condition) => condition.params),
-		input.afterRowid,
-		input.limit + 1,
-	]
-	const rawRows = await selectRows(input.env, sql, params)
-	const truncated = rawRows.length > input.limit
-	const pageRows = truncated ? rawRows.slice(0, input.limit) : rawRows
-	let lastRowid = input.afterRowid
-	const rows: Array<ReturnType<typeof sanitizeRow>> = []
-	for (const rawRow of pageRows) {
-		const { [exportRowidColumn]: rowid, ...columns } = rawRow
-		lastRowid = Number(rowid)
-		rows.push(
-			sanitizeRow(input.table, columns, input.mcpUserId, input.personUserId),
-		)
-	}
-	return { rows, lastRowid, truncated }
-}
-
-async function collectD1TableRows(input: {
-	env: AccountExportEnv
-	table: string
-	conditions: ReadonlyArray<D1TableCondition>
-	mcpUserId: OwnerId
-	personUserId: PersonId
-	warnings: Array<string>
-}): Promise<AccountExportD1Table> {
-	const section: AccountExportD1Table = {
-		table: input.table,
-		rows: [],
-		redactedColumns: [],
-		warnings: [],
-	}
-	const redacted = new Set<string>()
-	let afterRowid = 0
-	try {
-		while (true) {
-			const page = await selectD1TablePage({
-				env: input.env,
-				table: input.table,
-				conditions: input.conditions,
-				mcpUserId: input.mcpUserId,
-				personUserId: input.personUserId,
-				afterRowid,
-				limit: d1ExportPageSize,
-			})
-			for (const entry of page.rows) {
-				for (const column of entry.redactedColumns) redacted.add(column)
-				section.rows.push(entry.row)
-			}
-			if (!page.truncated) break
-			afterRowid = page.lastRowid
+		const params = [
+			...input.conditions.flatMap((condition) => condition.params),
+			input.afterRowid,
+			input.limit + 1,
+		]
+		const rawRows = yield* selectRows(input.env, sql, params)
+		const truncated = rawRows.length > input.limit
+		const pageRows = truncated ? rawRows.slice(0, input.limit) : rawRows
+		let lastRowid = input.afterRowid
+		const rows: Array<ReturnType<typeof sanitizeRow>> = []
+		for (const rawRow of pageRows) {
+			const { [exportRowidColumn]: rowid, ...columns } = rawRow
+			lastRowid = Number(rowid)
+			rows.push(
+				sanitizeRow(input.table, columns, input.mcpUserId, input.personUserId),
+			)
 		}
-	} catch (error) {
-		const warning = `D1 export failed for ${input.table}: ${getErrorMessage(error)}`
-		section.warnings.push(warning)
-		input.warnings.push(warning)
-	}
-	section.rows = sortRowsByDedupeKey(section.rows)
-	section.redactedColumns = Array.from(redacted).sort()
-	return section
-}
+		return { rows, lastRowid, truncated }
+	},
+)
 
-async function listUserStorageIds(env: Env, userId: OwnerId) {
-	return await listAccountUserStorageIds({
-		env,
-		userId,
-	})
-}
+const collectD1TableRows = Effect.fn('account/export.collectD1TableRows')(
+	function* (input: {
+		env: AccountExportEnv
+		table: string
+		conditions: ReadonlyArray<D1TableCondition>
+		mcpUserId: OwnerId
+		personUserId: PersonId
+		warnings: Array<string>
+	}): Effect.fn.Return<AccountExportD1Table, unknown> {
+		const section: AccountExportD1Table = {
+			table: input.table,
+			rows: [],
+			redactedColumns: [],
+			warnings: [],
+		}
+		const redacted = new Set<string>()
+		let afterRowid = 0
+		yield* Effect.gen(function* () {
+			while (true) {
+				const page = yield* selectD1TablePage({
+					env: input.env,
+					table: input.table,
+					conditions: input.conditions,
+					mcpUserId: input.mcpUserId,
+					personUserId: input.personUserId,
+					afterRowid,
+					limit: d1ExportPageSize,
+				})
+				for (const entry of page.rows) {
+					for (const column of entry.redactedColumns) redacted.add(column)
+					section.rows.push(entry.row)
+				}
+				if (!page.truncated) break
+				afterRowid = page.lastRowid
+			}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(function () {
+					const error = Cause.squash(cause)
+
+					const warning = `D1 export failed for ${input.table}: ${getErrorMessage(error)}`
+					section.warnings.push(warning)
+					input.warnings.push(warning)
+				}),
+			),
+		)
+		section.rows = sortRowsByDedupeKey(section.rows)
+		section.redactedColumns = Array.from(redacted).sort()
+		return section
+	},
+)
+
+const listUserStorageIds = Effect.fn('account/export.listUserStorageIds')(
+	function* (env: Env, userId: OwnerId) {
+		return yield* listAccountUserStorageIds({
+			env,
+			userId,
+		})
+	},
+)
 
 /**
  * Entity/registry storage ids used by discovery paging (no manifests):
@@ -616,43 +643,62 @@ async function listUserStorageIds(env: Env, userId: OwnerId) {
 const exportBucketStorageIdSql = `SELECT storage_id AS id FROM user_storage_buckets
 	WHERE user_id = ? AND kind <> 'repo_session'`
 
-async function listExportJobStorageIds(
+const listExportJobStorageIds = Effect.fn(
+	'account/export.listExportJobStorageIds',
+)(function* (
 	env: Env,
 	userId: OwnerId,
-): Promise<Array<string>> {
-	const ids = await jobsData(env).listJobStorageIdsForUser({ userId })
+): Effect.fn.Return<Array<string>, unknown> {
+	const ids = yield* legacy(
+		'account/export.listExportJobStorageIds.listJobStorageIdsForUser',
+		() => jobsData(env).listJobStorageIdsForUser({ userId }),
+	)
 	return [...ids].sort()
-}
+})
 
-async function listExportBaseStorageIds(
+const listExportBaseStorageIds = Effect.fn(
+	'account/export.listExportBaseStorageIds',
+)(function* (
 	env: Env,
 	userId: OwnerId,
-): Promise<Array<string>> {
-	const [bucketRows, jobStorageIds] = await Promise.all([
-		env.APP_DB.prepare(exportBucketStorageIdSql)
-			.bind(userId)
-			.all<{ id: string }>(),
-		listExportJobStorageIds(env, userId),
-	])
+): Effect.fn.Return<Array<string>, unknown> {
+	const [bucketRows, jobStorageIds] = yield* Effect.all(
+		[
+			d1('account/export.listExportBaseStorageIds.all', () =>
+				env.APP_DB.prepare(exportBucketStorageIdSql)
+					.bind(userId)
+					.all<{ id: string }>(),
+			).pipe(Effect.mapError(outboundCause)),
+			listExportJobStorageIds(env, userId),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const ids = new Set<string>(jobStorageIds)
 	for (const row of bucketRows.results ?? []) ids.add(row.id)
 	return [...ids].sort()
-}
+})
 
-async function listExportBaseStorageIdPage(
+const listExportBaseStorageIdPage = Effect.fn(
+	'account/export.listExportBaseStorageIdPage',
+)(function* (
 	env: Env,
 	userId: OwnerId,
 	afterId: string,
 	pageSize: number,
-): Promise<{ ids: Array<string>; truncated: boolean }> {
-	const [bucketRows, jobStorageIds] = await Promise.all([
-		env.APP_DB.prepare(
-			`${exportBucketStorageIdSql} AND storage_id > ? ORDER BY storage_id LIMIT ?`,
-		)
-			.bind(userId, afterId, pageSize + 1)
-			.all<{ id: string }>(),
-		listExportJobStorageIds(env, userId),
-	])
+): Effect.fn.Return<{ ids: Array<string>; truncated: boolean }, unknown> {
+	const [bucketRows, jobStorageIds] = yield* Effect.all(
+		[
+			d1('account/export.listExportBaseStorageIdPage.all', () =>
+				env.APP_DB.prepare(
+					`${exportBucketStorageIdSql} AND storage_id > ? ORDER BY storage_id LIMIT ?`,
+				)
+					.bind(userId, afterId, pageSize + 1)
+					.all<{ id: string }>(),
+			).pipe(Effect.mapError(outboundCause)),
+			listExportJobStorageIds(env, userId),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const merged = new Set<string>(
 		(bucketRows.results ?? []).map((row) => row.id),
 	)
@@ -662,30 +708,39 @@ async function listExportBaseStorageIdPage(
 		ids: sorted.slice(0, pageSize),
 		truncated: sorted.length > pageSize,
 	}
-}
+})
 
-async function listExportD1DiscoverableStorageIds(env: Env, userId: OwnerId) {
-	return new Set(await listExportBaseStorageIds(env, userId))
-}
+const listExportD1DiscoverableStorageIds = Effect.fn(
+	'account/export.listExportD1DiscoverableStorageIds',
+)(function* (env: Env, userId: OwnerId) {
+	return new Set(yield* listExportBaseStorageIds(env, userId))
+})
 
-async function isExportDiscoverableStorageId(
-	env: Env,
-	userId: OwnerId,
-	storageId: string,
-) {
-	const jobStorageIds = await listExportJobStorageIds(env, userId)
+const isExportDiscoverableStorageId = Effect.fn(
+	'account/export.isExportDiscoverableStorageId',
+)(function* (env: Env, userId: OwnerId, storageId: string) {
+	const jobStorageIds = yield* listExportJobStorageIds(env, userId)
 	if (jobStorageIds.includes(storageId)) return true
-	const bucketRow = await env.APP_DB.prepare(
-		`SELECT 1 AS owned FROM (${exportBucketStorageIdSql}) WHERE id = ?`,
-	)
-		.bind(userId, storageId)
-		.first<{ owned: number }>()
+	const bucketRow = yield* d1(
+		'account/export.isExportDiscoverableStorageId.first',
+		() =>
+			env.APP_DB.prepare(
+				`SELECT 1 AS owned FROM (${exportBucketStorageIdSql}) WHERE id = ?`,
+			)
+				.bind(userId, storageId)
+				.first<{ owned: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (bucketRow?.owned === 1) return true
-	const runRecordStorageIds = await listRunRecordStorageIds({ env, userId })
+	const runRecordStorageIds = yield* legacy(
+		'account/export.isExportDiscoverableStorageId.listRunRecordStorageIds',
+		() => listRunRecordStorageIds({ env, userId }),
+	)
 	return runRecordStorageIds.includes(storageId)
-}
-async function listUserSourceSnapshots(env: Env, userId: OwnerId) {
-	const rows = await selectRows<{
+})
+const listUserSourceSnapshots = Effect.fn(
+	'account/export.listUserSourceSnapshots',
+)(function* (env: Env, userId: OwnerId) {
+	const rows = yield* selectRows<{
 		id: string
 		published_commit: string | null
 		repo_id: string
@@ -709,212 +764,264 @@ async function listUserSourceSnapshots(env: Env, userId: OwnerId) {
 		manifestPath: row.manifest_path,
 		sourceRoot: row.source_root,
 	}))
-}
+})
 
-async function listUserSavedPackages(env: Env, userId: OwnerId) {
-	const rows = await selectRows<{
-		id: string
-		kody_id: string
-		source_id: string
-		has_app: number | string | boolean
-	}>(
-		env,
-		`SELECT id, kody_id, source_id, has_app
+const listUserSavedPackages = Effect.fn('account/export.listUserSavedPackages')(
+	function* (env: Env, userId: OwnerId) {
+		const rows = yield* selectRows<{
+			id: string
+			kody_id: string
+			source_id: string
+			has_app: number | string | boolean
+		}>(
+			env,
+			`SELECT id, kody_id, source_id, has_app
 		FROM saved_packages
 		WHERE user_id = ?`,
-		[userId],
-	)
-	return rows.map((row) => ({
-		id: row.id,
-		kodyId: row.kody_id,
-		sourceId: row.source_id,
-		hasApp: normalizeBoolean(row.has_app),
-	}))
-}
+			[userId],
+		)
+		return rows.map((row) => ({
+			id: row.id,
+			kodyId: row.kody_id,
+			sourceId: row.source_id,
+			hasApp: normalizeBoolean(row.has_app),
+		}))
+	},
+)
 
-async function listUserBundleKvKeys(input: {
-	env: Env
-	userId: OwnerId
-	sourceSnapshots: ReadonlyArray<UserSourceSnapshot>
-	communityListingIds: ReadonlyArray<string>
-	warnings: Array<string>
-}) {
-	const published = await selectRows<{ kv_key: string }>(
-		input.env,
-		`SELECT kv_key FROM published_bundle_artifacts WHERE user_id = ?`,
-		[input.userId],
-	)
-	const keys = new Set(
-		uniqueStrings([
-			...published.map((row) => row.kv_key),
-			...input.sourceSnapshots.flatMap((source) =>
-				source.publishedCommit
-					? [
-							buildPublishedSourceSnapshotKvKey({
-								sourceId: source.sourceId,
-								publishedCommit: source.publishedCommit,
+const listUserBundleKvKeys = Effect.fn('account/export.listUserBundleKvKeys')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		sourceSnapshots: ReadonlyArray<UserSourceSnapshot>
+		communityListingIds: ReadonlyArray<string>
+		warnings: Array<string>
+	}) {
+		const published = yield* selectRows<{ kv_key: string }>(
+			input.env,
+			`SELECT kv_key FROM published_bundle_artifacts WHERE user_id = ?`,
+			[input.userId],
+		)
+		const keys = new Set(
+			uniqueStrings([
+				...published.map((row) => row.kv_key),
+				...input.sourceSnapshots.flatMap((source) =>
+					source.publishedCommit
+						? [
+								buildPublishedSourceSnapshotKvKey({
+									sourceId: source.sourceId,
+									publishedCommit: source.publishedCommit,
+								}),
+								buildPublishedSourceManifestSnapshotKvKey({
+									sourceId: source.sourceId,
+									publishedCommit: source.publishedCommit,
+								}),
+							]
+						: [],
+				),
+				...input.communityListingIds.map(buildCommunitySnapshotKvKey),
+			]),
+		)
+		if (!input.env.BUNDLE_ARTIFACTS_KV?.list) return Array.from(keys)
+		const prefixes = input.sourceSnapshots.flatMap((source) => [
+			`source-snapshot:v1:${source.sourceId}:`,
+			`source-manifest-snapshot:v1:${source.sourceId}:`,
+			linkedArtifactSourceKvPrefix(source.sourceId),
+		])
+		for (const prefix of prefixes) {
+			let cursor: string | undefined
+			do {
+				yield* Effect.gen(function* () {
+					const result = yield* kv(
+						'account/export.listUserBundleKvKeys.list',
+						() =>
+							input.env.BUNDLE_ARTIFACTS_KV.list({
+								prefix,
+								cursor,
 							}),
-							buildPublishedSourceManifestSnapshotKvKey({
-								sourceId: source.sourceId,
-								publishedCommit: source.publishedCommit,
-							}),
-						]
-					: [],
-			),
-			...input.communityListingIds.map(buildCommunitySnapshotKvKey),
-		]),
-	)
-	if (!input.env.BUNDLE_ARTIFACTS_KV?.list) return Array.from(keys)
-	const prefixes = input.sourceSnapshots.flatMap((source) => [
-		`source-snapshot:v1:${source.sourceId}:`,
-		`source-manifest-snapshot:v1:${source.sourceId}:`,
-		linkedArtifactSourceKvPrefix(source.sourceId),
-	])
-	for (const prefix of prefixes) {
-		let cursor: string | undefined
-		do {
-			try {
-				const result = await input.env.BUNDLE_ARTIFACTS_KV.list({
-					prefix,
-					cursor,
-				})
-				for (const key of result.keys) {
-					keys.add(key.name)
-				}
-				cursor = result.list_complete ? undefined : result.cursor
-			} catch (error) {
-				input.warnings.push(
-					`KV prefix listing failed for ${prefix}: ${getErrorMessage(error)}`,
+					).pipe(Effect.mapError(outboundCause))
+					for (const key of result.keys) {
+						keys.add(key.name)
+					}
+					cursor = result.list_complete ? undefined : result.cursor
+				}).pipe(
+					Effect.catchCause((cause) =>
+						Effect.sync(function () {
+							const error = Cause.squash(cause)
+
+							input.warnings.push(
+								`KV prefix listing failed for ${prefix}: ${getErrorMessage(error)}`,
+							)
+							cursor = undefined
+						}),
+					),
 				)
-				cursor = undefined
-			}
-		} while (cursor)
-	}
-	return Array.from(keys).sort()
-}
+			} while (cursor)
+		}
+		return Array.from(keys).sort()
+	},
+)
 
-async function listUserCommunityListingIds(env: Env, userId: OwnerId) {
-	const rows = await selectRows<{ id: string }>(
+const listUserCommunityListingIds = Effect.fn(
+	'account/export.listUserCommunityListingIds',
+)(function* (env: Env, userId: OwnerId) {
+	const rows = yield* selectRows<{ id: string }>(
 		env,
 		`SELECT id FROM community_listings WHERE owner_user_id = ?`,
 		[userId],
 	)
 	return uniqueStrings(rows.map((row) => row.id))
-}
+})
 
-async function collectInventory(input: {
-	env: AccountExportEnv
-	userId: OwnerId
-	dbUserId: number
-	warnings: Array<string>
-}): Promise<UserExportInventory> {
-	const [
-		storageIds,
-		sourceSnapshots,
-		savedPackages,
-		communityListingIds,
-		r2ObjectCount,
-	] = await Promise.all([
-		listUserStorageIds(input.env, input.userId).catch((error) => {
-			input.warnings.push(
-				`Failed to enumerate storage ids: ${getErrorMessage(error)}`,
-			)
-			return [] as Array<string>
-		}),
-		listUserSourceSnapshots(input.env, input.userId).catch((error) => {
-			input.warnings.push(
-				`Failed to enumerate entity sources: ${getErrorMessage(error)}`,
-			)
-			return [] as Array<UserSourceSnapshot>
-		}),
-		listUserSavedPackages(input.env, input.userId).catch((error) => {
-			input.warnings.push(
-				`Failed to enumerate saved packages: ${getErrorMessage(error)}`,
-			)
-			return [] as Array<UserSavedPackageSnapshot>
-		}),
-		listUserCommunityListingIds(input.env, input.userId).catch((error) => {
-			input.warnings.push(
-				`Failed to enumerate community listings: ${getErrorMessage(error)}`,
-			)
-			return [] as Array<string>
-		}),
-		countAccountR2ObjectRefs({
-			env: input.env,
-			userId: input.userId,
-			dbUserId: input.dbUserId,
-		}).catch((error) => {
-			input.warnings.push(
-				`Failed to count R2 objects: ${getErrorMessage(error)}`,
-			)
-			return 0
-		}),
-	])
-	const bundleKvKeys = await listUserBundleKvKeys({
-		env: input.env,
-		userId: input.userId,
-		sourceSnapshots,
-		communityListingIds,
-		warnings: input.warnings,
-	}).catch((error) => {
-		input.warnings.push(
-			`Failed to enumerate bundle KV keys: ${getErrorMessage(error)}`,
+const collectInventory = Effect.fn('account/export.collectInventory')(
+	function* (input: {
+		env: AccountExportEnv
+		userId: OwnerId
+		dbUserId: number
+		warnings: Array<string>
+	}): Effect.fn.Return<UserExportInventory, unknown> {
+		const [
+			storageIds,
+			sourceSnapshots,
+			savedPackages,
+			communityListingIds,
+			r2ObjectCount,
+		] = yield* Effect.all(
+			[
+				Effect.catch(listUserStorageIds(input.env, input.userId), (error) =>
+					Effect.sync(() => {
+						input.warnings.push(
+							`Failed to enumerate storage ids: ${getErrorMessage(error)}`,
+						)
+						return [] as Array<string>
+					}),
+				),
+				Effect.catch(
+					listUserSourceSnapshots(input.env, input.userId),
+					(error) =>
+						Effect.sync(() => {
+							input.warnings.push(
+								`Failed to enumerate entity sources: ${getErrorMessage(error)}`,
+							)
+							return [] as Array<UserSourceSnapshot>
+						}),
+				),
+				Effect.catch(listUserSavedPackages(input.env, input.userId), (error) =>
+					Effect.sync(() => {
+						input.warnings.push(
+							`Failed to enumerate saved packages: ${getErrorMessage(error)}`,
+						)
+						return [] as Array<UserSavedPackageSnapshot>
+					}),
+				),
+				Effect.catch(
+					listUserCommunityListingIds(input.env, input.userId),
+					(error) =>
+						Effect.sync(() => {
+							input.warnings.push(
+								`Failed to enumerate community listings: ${getErrorMessage(error)}`,
+							)
+							return [] as Array<string>
+						}),
+				),
+				Effect.catch(
+					countAccountR2ObjectRefs({
+						env: input.env,
+						userId: input.userId,
+						dbUserId: input.dbUserId,
+					}),
+					(error) =>
+						Effect.sync(() => {
+							input.warnings.push(
+								`Failed to count R2 objects: ${getErrorMessage(error)}`,
+							)
+							return 0
+						}),
+				),
+			],
+			{ concurrency: 'unbounded' },
 		)
-		return [] as Array<string>
-	})
-	const artifactRepos = sourceSnapshots.map((source) => ({
-		sourceId: source.sourceId,
-		entityKind: source.entityKind,
-		entityId: source.entityId,
-		repoId: source.repoId,
-		publishedCommit: source.publishedCommit,
-		manifestPath: source.manifestPath,
-		sourceRoot: source.sourceRoot,
-	}))
-	return {
-		storageIds,
-		sourceSnapshots,
-		savedPackages,
-		communityListingIds,
-		bundleKvKeys,
-		r2ObjectCount,
-		artifactRepos,
-	}
-}
+		const bundleKvKeys = yield* Effect.catch(
+			listUserBundleKvKeys({
+				env: input.env,
+				userId: input.userId,
+				sourceSnapshots,
+				communityListingIds,
+				warnings: input.warnings,
+			}),
+			(error) =>
+				Effect.sync(() => {
+					input.warnings.push(
+						`Failed to enumerate bundle KV keys: ${getErrorMessage(error)}`,
+					)
+					return [] as Array<string>
+				}),
+		)
+		const artifactRepos = sourceSnapshots.map((source) => ({
+			sourceId: source.sourceId,
+			entityKind: source.entityKind,
+			entityId: source.entityId,
+			repoId: source.repoId,
+			publishedCommit: source.publishedCommit,
+			manifestPath: source.manifestPath,
+			sourceRoot: source.sourceRoot,
+		}))
+		return {
+			storageIds,
+			sourceSnapshots,
+			savedPackages,
+			communityListingIds,
+			bundleKvKeys,
+			r2ObjectCount,
+			artifactRepos,
+		}
+	},
+)
 
-async function countScalar(
+const countScalar = Effect.fn('account/export.countScalar')(function* (
 	env: Env,
 	sql: string,
 	params: ReadonlyArray<unknown>,
 ) {
-	const row = await env.APP_DB.prepare(sql)
-		.bind(...params)
-		.first<{ count: number }>()
+	const row = yield* d1('account/export.countScalar.first', () =>
+		env.APP_DB.prepare(sql)
+			.bind(...params)
+			.first<{ count: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return Number(row?.count ?? 0)
-}
+})
 
-async function countUserStorageIds(env: Env, userId: OwnerId) {
-	// Match durable_object_summaries discovery: D1 base plus RunLog storage ids
-	// (one RunLog RPC).
-	const [d1Ids, runRecordStorageIds] = await Promise.all([
-		listExportD1DiscoverableStorageIds(env, userId),
-		listRunRecordStorageIds({ env, userId }),
-	])
-	const ids = new Set(d1Ids)
-	for (const storageId of runRecordStorageIds) {
-		ids.add(storageId)
-	}
-	return ids.size
-}
+const countUserStorageIds = Effect.fn('account/export.countUserStorageIds')(
+	function* (env: Env, userId: OwnerId) {
+		// Match durable_object_summaries discovery: D1 base plus RunLog storage ids
+		// (one RunLog RPC).
+		const [d1Ids, runRecordStorageIds] = yield* Effect.all(
+			[
+				listExportD1DiscoverableStorageIds(env, userId),
+				legacy(
+					'account/export.countUserStorageIds.listRunRecordStorageIds',
+					() => listRunRecordStorageIds({ env, userId }),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		const ids = new Set(d1Ids)
+		for (const storageId of runRecordStorageIds) {
+			ids.add(storageId)
+		}
+		return ids.size
+	},
+)
 
-async function countUserBundleKvKeys(input: {
-	env: AccountExportEnv
-	userId: OwnerId
-	warnings: Array<string>
-}) {
-	const deterministic = await countScalar(
-		input.env,
-		`SELECT COUNT(*) AS count FROM (
+const countUserBundleKvKeys = Effect.fn('account/export.countUserBundleKvKeys')(
+	function* (input: {
+		env: AccountExportEnv
+		userId: OwnerId
+		warnings: Array<string>
+	}) {
+		const deterministic = yield* countScalar(
+			input.env,
+			`SELECT COUNT(*) AS count FROM (
 			SELECT kv_key AS key FROM published_bundle_artifacts WHERE user_id = ?
 			UNION
 			SELECT 'source-snapshot:v1:' || id || ':' || published_commit
@@ -928,71 +1035,95 @@ async function countUserBundleKvKeys(input: {
 			SELECT 'community-snapshot:v1:' || id
 				FROM community_listings WHERE owner_user_id = ?
 		)`,
-		[input.userId, input.userId, input.userId, input.userId],
-	)
-	if (!input.env.BUNDLE_ARTIFACTS_KV?.list) return deterministic
-	let additional = 0
-	let afterId = ''
-	for (;;) {
-		const page = await input.env.APP_DB.prepare(
-			`SELECT id, published_commit
+			[input.userId, input.userId, input.userId, input.userId],
+		)
+		if (!input.env.BUNDLE_ARTIFACTS_KV?.list) return deterministic
+		let additional = 0
+		let afterId = ''
+		for (;;) {
+			const page = yield* d1('account/export.countUserBundleKvKeys.all', () =>
+				input.env.APP_DB.prepare(
+					`SELECT id, published_commit
 			FROM entity_sources
 			WHERE user_id = ? AND id > ?${andLiveDeletedAtSql()}
 			ORDER BY id LIMIT 100`,
-		)
-			.bind(input.userId, afterId)
-			.all<{ id: string; published_commit: string | null }>()
-		const rows = page.results ?? []
-		if (rows.length === 0) break
-		for (const source of rows) {
-			for (const prefix of [
-				`source-snapshot:v1:${source.id}:`,
-				`source-manifest-snapshot:v1:${source.id}:`,
-				linkedArtifactSourceKvPrefix(source.id),
-			]) {
-				const canonical = source.published_commit
-					? `${prefix}${source.published_commit}`
-					: null
-				let cursor: string | undefined
-				do {
-					try {
-						const listed = await input.env.BUNDLE_ARTIFACTS_KV.list({
-							prefix,
-							cursor,
-						})
-						additional += listed.keys.filter(
-							(key) => key.name !== canonical,
-						).length
-						cursor = listed.list_complete ? undefined : listed.cursor
-					} catch (error) {
-						input.warnings.push(
-							`KV prefix listing failed for ${prefix}: ${getErrorMessage(error)}`,
-						)
-						cursor = undefined
-					}
-				} while (cursor)
-			}
-		}
-		afterId = rows.at(-1)!.id
-		if (rows.length < 100) break
-	}
-	return deterministic + additional
-}
+				)
+					.bind(input.userId, afterId)
+					.all<{ id: string; published_commit: string | null }>(),
+			).pipe(Effect.mapError(outboundCause))
+			const rows = page.results ?? []
+			if (rows.length === 0) break
+			for (const source of rows) {
+				for (const prefix of [
+					`source-snapshot:v1:${source.id}:`,
+					`source-manifest-snapshot:v1:${source.id}:`,
+					linkedArtifactSourceKvPrefix(source.id),
+				]) {
+					const canonical = source.published_commit
+						? `${prefix}${source.published_commit}`
+						: null
+					let cursor: string | undefined
+					do {
+						yield* Effect.gen(function* () {
+							const listed = yield* kv(
+								'account/export.countUserBundleKvKeys.list',
+								() =>
+									input.env.BUNDLE_ARTIFACTS_KV.list({
+										prefix,
+										cursor,
+									}),
+							).pipe(Effect.mapError(outboundCause))
+							additional += listed.keys.filter(
+								(key) => key.name !== canonical,
+							).length
+							cursor = listed.list_complete ? undefined : listed.cursor
+						}).pipe(
+							Effect.catchCause((cause) =>
+								Effect.sync(function () {
+									const error = Cause.squash(cause)
 
-async function collectManifestInventoryCounts(input: {
+									input.warnings.push(
+										`KV prefix listing failed for ${prefix}: ${getErrorMessage(error)}`,
+									)
+									cursor = undefined
+								}),
+							),
+						)
+					} while (cursor)
+				}
+			}
+			afterId = rows.at(-1)!.id
+			if (rows.length < 100) break
+		}
+		return deterministic + additional
+	},
+)
+
+const collectManifestInventoryCounts = Effect.fn(
+	'account/export.collectManifestInventoryCounts',
+)(function* (input: {
 	env: AccountExportEnv
 	userId: OwnerId
 	dbUserId: number
 	warnings: Array<string>
-}): Promise<ManifestInventoryCounts> {
-	const safeCount = async (label: string, run: () => Promise<number>) => {
-		try {
-			return await run()
-		} catch (error) {
-			input.warnings.push(`Failed to count ${label}: ${getErrorMessage(error)}`)
-			return 0
-		}
-	}
+}): Effect.fn.Return<ManifestInventoryCounts, unknown> {
+	const safeCount = Effect.fn('account/export.safeCount')(function* (
+		label: string,
+		run: () => Effect.Effect<number, unknown>,
+	) {
+		return yield* Effect.suspend(run).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(function () {
+					const error = Cause.squash(cause)
+
+					input.warnings.push(
+						`Failed to count ${label}: ${getErrorMessage(error)}`,
+					)
+					return 0
+				}),
+			),
+		)
+	})
 	const [
 		storageRunners,
 		runRecords,
@@ -1003,73 +1134,121 @@ async function collectManifestInventoryCounts(input: {
 		artifactRepos,
 		kvKeys,
 		r2Objects,
-	] = await Promise.all([
-		safeCount('storage ids', async () =>
-			countUserStorageIds(input.env, input.userId),
-		),
-		safeCount('run records', async () => {
-			const summary = await summarizeRunRecords({
-				env: input.env,
-				userId: input.userId,
-			})
-			return summary.total
-		}),
-		safeCount('user meter counters', async () => {
-			if (!userMeterNamespace(input.env)) return 0
-			const page = await userMeterRpc({
-				env: input.env,
-				userId: input.userId,
-			}).exportCounters({
-				pageSize: maxExportPageSize,
-			})
-			return countUserMeterExportEntries(page)
-		}),
-		safeCount('mailbox rows', async () => {
-			const counts = await countInternalUserMailboxRows({
-				env: input.env,
-				ownerId: input.userId,
-			})
-			return (
-				counts.threads +
-				counts.messages +
-				counts.attachments +
-				counts.deliveryEvents
-			)
-		}),
-		safeCount('repo session index rows', async () => {
-			if (!repoSessionIndexNamespace(input.env)) return 0
-			return await repoSessionIndexRpc({
-				env: input.env,
-				userId: input.userId,
-			}).countAll({
-				ownerId: input.userId,
-			})
-		}),
-		safeCount('file rows', async () =>
-			input.env.FILE_STORE
-				? (
-						await fileStoreRpc(input.env, input.userId).exportMetadata(
-							input.userId,
-						)
-					).files.length
-				: 0,
-		),
-		safeCount('artifact repos', async () =>
-			countScalar(
-				input.env,
-				`SELECT COUNT(*) AS count FROM entity_sources WHERE user_id = ?`,
-				[input.userId],
+	] = yield* Effect.all(
+		[
+			safeCount(
+				'storage ids',
+				Effect.fnUntraced(function* () {
+					return yield* countUserStorageIds(input.env, input.userId)
+				}),
 			),
-		),
-		safeCount('bundle KV keys', async () => countUserBundleKvKeys(input)),
-		safeCount('R2 objects', async () =>
-			countAccountR2ObjectRefs({
-				env: input.env,
-				userId: input.userId,
-				dbUserId: input.dbUserId,
-			}),
-		),
-	])
+			safeCount(
+				'run records',
+				Effect.fnUntraced(function* () {
+					const summary = yield* legacy(
+						'account/export.operation.summarizeRunRecords',
+						() =>
+							summarizeRunRecords({
+								env: input.env,
+								userId: input.userId,
+							}),
+					)
+					return summary.total
+				}),
+			),
+			safeCount(
+				'user meter counters',
+				Effect.fnUntraced(function* () {
+					if (!userMeterNamespace(input.env)) return 0
+					const page = yield* durableObject(
+						'account/export.operation.exportCounters',
+						() =>
+							userMeterRpc({
+								env: input.env,
+								userId: input.userId,
+							}).exportCounters({
+								pageSize: maxExportPageSize,
+							}),
+					).pipe(Effect.mapError(outboundCause))
+					return countUserMeterExportEntries(page)
+				}),
+			),
+			safeCount(
+				'mailbox rows',
+				Effect.fnUntraced(function* () {
+					const counts = yield* legacy(
+						'account/export.operation.countInternalUserMailboxRows',
+						() =>
+							countInternalUserMailboxRows({
+								env: input.env,
+								ownerId: input.userId,
+							}),
+					)
+					return (
+						counts.threads +
+						counts.messages +
+						counts.attachments +
+						counts.deliveryEvents
+					)
+				}),
+			),
+			safeCount(
+				'repo session index rows',
+				Effect.fnUntraced(function* () {
+					if (!repoSessionIndexNamespace(input.env)) return 0
+					return yield* durableObject('account/export.operation.countAll', () =>
+						repoSessionIndexRpc({
+							env: input.env,
+							userId: input.userId,
+						}).countAll({
+							ownerId: input.userId,
+						}),
+					).pipe(Effect.mapError(outboundCause))
+				}),
+			),
+			safeCount(
+				'file rows',
+				Effect.fnUntraced(function* () {
+					return input.env.FILE_STORE
+						? (yield* durableObject(
+								'account/export.operation.exportMetadata',
+								() =>
+									fileStoreRpc(input.env, input.userId).exportMetadata(
+										input.userId,
+									),
+							).pipe(Effect.mapError(outboundCause))).files.length
+						: 0
+				}),
+			),
+			safeCount(
+				'artifact repos',
+				Effect.fnUntraced(function* () {
+					return yield* countScalar(
+						input.env,
+						`SELECT COUNT(*) AS count FROM entity_sources WHERE user_id = ?`,
+						[input.userId],
+					)
+				}),
+			),
+			safeCount(
+				'bundle KV keys',
+				Effect.fnUntraced(function* () {
+					return yield* countUserBundleKvKeys(input)
+				}),
+			),
+			safeCount(
+				'R2 objects',
+				Effect.fnUntraced(function* () {
+					return yield* countAccountR2ObjectRefs({
+						env: input.env,
+						userId: input.userId,
+						dbUserId: input.dbUserId,
+					})
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		storageRunners,
 		runRecords,
@@ -1081,45 +1260,64 @@ async function collectManifestInventoryCounts(input: {
 		kvKeys,
 		r2Objects,
 	}
-}
+})
 
-async function countOAuthGrants(input: {
-	env: AccountExportEnv
-	userId: OwnerId
-	warnings: Array<string>
-}) {
-	const helpers = await resolveOAuthGrantReader(input.env)
-	if (!helpers) {
-		input.warnings.push(oauthSurfaceUnavailableWarning)
-		return 0
-	}
-	let count = 0
-	let cursor: string | undefined
-	for (;;) {
-		try {
-			const page = await helpers.listUserGrants(input.userId, { cursor })
-			count += page.items.length
-			if (!page.cursor) return count
-			cursor = page.cursor
-		} catch (error) {
-			input.warnings.push(
-				`OAuth grant listing failed after ${count} grant(s): ${getErrorMessage(error)}`,
-			)
-			return count
+const countOAuthGrants = Effect.fn('account/export.countOAuthGrants')(
+	function* (input: {
+		env: AccountExportEnv
+		userId: OwnerId
+		warnings: Array<string>
+	}) {
+		const helpers = yield* resolveOAuthGrantReader(input.env)
+		if (!helpers) {
+			input.warnings.push(oauthSurfaceUnavailableWarning)
+			return 0
 		}
-	}
-}
+		let count = 0
+		let cursor: string | undefined
+		for (;;) {
+			{
+				const outcome2 = yield* Effect.gen(function* () {
+					const page = yield* legacy(
+						'account/export.countOAuthGrants.listUserGrants',
+						() => helpers.listUserGrants(input.userId, { cursor }),
+					)
+					count += page.items.length
+					if (!page.cursor) return { kind: 'return' as const, value: count }
+					cursor = page.cursor
+				}).pipe(
+					Effect.catchCause((cause) =>
+						Effect.sync(function () {
+							const error = Cause.squash(cause)
+
+							input.warnings.push(
+								`OAuth grant listing failed after ${count} grant(s): ${getErrorMessage(error)}`,
+							)
+							return { kind: 'return' as const, value: count }
+						}),
+					),
+				)
+				if (outcome2?.kind === 'return') return outcome2.value
+			}
+		}
+	},
+)
 
 // Job rows live in the jobs worker's database (ADR 0016). They are exported
 // through the JOBS service contract but keep the `d1.jobs` section name for
 // export-shape continuity.
 const jobsWorkerExportTables = ['jobs'] as const
 
-async function listJobsWorkerTableRows(
+const listJobsWorkerTableRows = Effect.fn(
+	'account/export.listJobsWorkerTableRows',
+)(function* (
 	env: Env,
 	userId: OwnerId,
-): Promise<Array<Record<string, unknown>>> {
-	const rows = await jobsData(env).listJobsForUser({ userId })
+): Effect.fn.Return<Array<Record<string, unknown>>, unknown> {
+	const rows = yield* legacy(
+		'account/export.listJobsWorkerTableRows.listJobsForUser',
+		() => jobsData(env).listJobsForUser({ userId }),
+	)
 	return sortRowsByDedupeKey(
 		rows.map((row) => {
 			const {
@@ -1136,13 +1334,15 @@ async function listJobsWorkerTableRows(
 			return { ...columns }
 		}),
 	)
-}
+})
 
-async function collectJobsWorkerTables(input: {
+const collectJobsWorkerTables = Effect.fn(
+	'account/export.collectJobsWorkerTables',
+)(function* (input: {
 	env: AccountExportEnv
 	mcpUserId: OwnerId
 	warnings: Array<string>
-}): Promise<Array<[string, AccountExportD1Table]>> {
+}): Effect.fn.Return<Array<[string, AccountExportD1Table]>, unknown> {
 	const tables: Array<[string, AccountExportD1Table]> = []
 	for (const table of jobsWorkerExportTables) {
 		const section: AccountExportD1Table = {
@@ -1151,121 +1351,153 @@ async function collectJobsWorkerTables(input: {
 			redactedColumns: [],
 			warnings: [],
 		}
-		try {
-			section.rows = await listJobsWorkerTableRows(input.env, input.mcpUserId)
-		} catch (error) {
-			const warning = `Jobs export failed for ${table}: ${getErrorMessage(error)}`
-			section.warnings.push(warning)
-			input.warnings.push(warning)
-		}
+		yield* Effect.gen(function* () {
+			section.rows = yield* listJobsWorkerTableRows(input.env, input.mcpUserId)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(function () {
+					const error = Cause.squash(cause)
+
+					const warning = `Jobs export failed for ${table}: ${getErrorMessage(error)}`
+					section.warnings.push(warning)
+					input.warnings.push(warning)
+				}),
+			),
+		)
 		tables.push([table, section])
 	}
 	return tables
-}
+})
 
-async function collectD1Tables(input: {
-	env: AccountExportEnv
-	dbUserId: number
-	mcpUserId: OwnerId
-	personUserId: PersonId
-	warnings: Array<string>
-}) {
-	const conditionsByTable = buildD1TableConditions({
-		mcpUserId: input.mcpUserId,
-		personUserId: input.personUserId,
-		dbUserId: input.dbUserId,
-	})
-	const tables: Array<[string, AccountExportD1Table]> = []
-	for (const [table, conditions] of conditionsByTable) {
-		tables.push([
-			table,
-			await collectD1TableRows({
-				env: input.env,
+const collectD1Tables = Effect.fn('account/export.collectD1Tables')(
+	function* (input: {
+		env: AccountExportEnv
+		dbUserId: number
+		mcpUserId: OwnerId
+		personUserId: PersonId
+		warnings: Array<string>
+	}) {
+		const conditionsByTable = buildD1TableConditions({
+			mcpUserId: input.mcpUserId,
+			personUserId: input.personUserId,
+			dbUserId: input.dbUserId,
+		})
+		const tables: Array<[string, AccountExportD1Table]> = []
+		for (const [table, conditions] of conditionsByTable) {
+			tables.push([
 				table,
-				conditions,
-				mcpUserId: input.mcpUserId,
-				personUserId: input.personUserId,
-				warnings: input.warnings,
-			}),
-		])
-	}
-	tables.push(...(await collectJobsWorkerTables(input)))
-	return Object.fromEntries(
-		tables.sort(([left], [right]) => left.localeCompare(right)),
-	)
-}
+				yield* collectD1TableRows({
+					env: input.env,
+					table,
+					conditions,
+					mcpUserId: input.mcpUserId,
+					personUserId: input.personUserId,
+					warnings: input.warnings,
+				}),
+			])
+		}
+		tables.push(...(yield* collectJobsWorkerTables(input)))
+		return Object.fromEntries(
+			tables.sort(([left], [right]) => left.localeCompare(right)),
+		)
+	},
+)
 
-async function collectD1TableCounts(input: {
-	env: AccountExportEnv
-	dbUserId: number
-	mcpUserId: OwnerId
-	personUserId: PersonId
-	warnings: Array<string>
-}) {
-	const conditionsByTable = buildD1TableConditions({
-		mcpUserId: input.mcpUserId,
-		personUserId: input.personUserId,
-		dbUserId: input.dbUserId,
-	})
-	const sections: Array<[string, AccountExportManifestSection]> = []
-	for (const [table, conditions] of conditionsByTable) {
-		const where = conditions
-			.map((condition) => `(${condition.condition})`)
-			.join(' OR ')
-		try {
-			const row = await input.env.APP_DB.prepare(
-				`SELECT COUNT(*) AS count FROM ${table} WHERE (${where})`,
+const collectD1TableCounts = Effect.fn('account/export.collectD1TableCounts')(
+	function* (input: {
+		env: AccountExportEnv
+		dbUserId: number
+		mcpUserId: OwnerId
+		personUserId: PersonId
+		warnings: Array<string>
+	}) {
+		const conditionsByTable = buildD1TableConditions({
+			mcpUserId: input.mcpUserId,
+			personUserId: input.personUserId,
+			dbUserId: input.dbUserId,
+		})
+		const sections: Array<[string, AccountExportManifestSection]> = []
+		for (const [table, conditions] of conditionsByTable) {
+			const where = conditions
+				.map((condition) => `(${condition.condition})`)
+				.join(' OR ')
+			yield* Effect.gen(function* () {
+				const row = yield* d1('account/export.collectD1TableCounts.first', () =>
+					input.env.APP_DB.prepare(
+						`SELECT COUNT(*) AS count FROM ${table} WHERE (${where})`,
+					)
+						.bind(...conditions.flatMap((condition) => condition.params))
+						.first<{ count: number }>(),
+				).pipe(Effect.mapError(outboundCause))
+				const count = Number(row?.count ?? 0)
+				const redactedColumns = [
+					...(accountExportRedactedColumnsByTable[table] ?? []),
+				].sort()
+				sections.push([
+					`d1.${table}`,
+					{
+						count,
+						warnings: [],
+						discovery: d1TableDiscovery(table),
+						...(count > 0 && redactedColumns.length > 0
+							? { redactedColumns }
+							: {}),
+					},
+				])
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.sync(function () {
+						const error = Cause.squash(cause)
+
+						const warning = `D1 export failed for ${table}: ${getErrorMessage(error)}`
+						input.warnings.push(warning)
+						sections.push([
+							`d1.${table}`,
+							{
+								count: 0,
+								warnings: [warning],
+								discovery: d1TableDiscovery(table),
+							},
+						])
+					}),
+				),
 			)
-				.bind(...conditions.flatMap((condition) => condition.params))
-				.first<{ count: number }>()
-			const count = Number(row?.count ?? 0)
-			const redactedColumns = [
-				...(accountExportRedactedColumnsByTable[table] ?? []),
-			].sort()
-			sections.push([
-				`d1.${table}`,
-				{
-					count,
-					warnings: [],
-					discovery: d1TableDiscovery(table),
-					...(count > 0 && redactedColumns.length > 0
-						? { redactedColumns }
-						: {}),
-				},
-			])
-		} catch (error) {
-			const warning = `D1 export failed for ${table}: ${getErrorMessage(error)}`
-			input.warnings.push(warning)
-			sections.push([
-				`d1.${table}`,
-				{ count: 0, warnings: [warning], discovery: d1TableDiscovery(table) },
-			])
 		}
-	}
-	for (const table of jobsWorkerExportTables) {
-		try {
-			const rows = await listJobsWorkerTableRows(input.env, input.mcpUserId)
-			sections.push([
-				`d1.${table}`,
-				{
-					count: rows.length,
-					warnings: [],
-					discovery: d1TableDiscovery(table),
-				},
-			])
-		} catch (error) {
-			const warning = `Jobs export failed for ${table}: ${getErrorMessage(error)}`
-			input.warnings.push(warning)
-			sections.push([
-				`d1.${table}`,
-				{ count: 0, warnings: [warning], discovery: d1TableDiscovery(table) },
-			])
+		for (const table of jobsWorkerExportTables) {
+			yield* Effect.gen(function* () {
+				const rows = yield* listJobsWorkerTableRows(input.env, input.mcpUserId)
+				sections.push([
+					`d1.${table}`,
+					{
+						count: rows.length,
+						warnings: [],
+						discovery: d1TableDiscovery(table),
+					},
+				])
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.sync(function () {
+						const error = Cause.squash(cause)
+
+						const warning = `Jobs export failed for ${table}: ${getErrorMessage(error)}`
+						input.warnings.push(warning)
+						sections.push([
+							`d1.${table}`,
+							{
+								count: 0,
+								warnings: [warning],
+								discovery: d1TableDiscovery(table),
+							},
+						])
+					}),
+				),
+			)
 		}
-	}
-	return Object.fromEntries(
-		sections.sort(([left], [right]) => left.localeCompare(right)),
-	)
-}
+		return Object.fromEntries(
+			sections.sort(([left], [right]) => left.localeCompare(right)),
+		)
+	},
+)
 
 function parseRowidCursor(startAfter: string | undefined) {
 	if (!startAfter) return 0
@@ -1273,7 +1505,9 @@ function parseRowidCursor(startAfter: string | undefined) {
 	return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
 }
 
-async function readD1TableSectionPage(input: {
+const readD1TableSectionPage = Effect.fn(
+	'account/export.readD1TableSectionPage',
+)(function* (input: {
 	env: AccountExportEnv
 	dbUserId: number
 	mcpUserId: OwnerId
@@ -1289,27 +1523,42 @@ async function readD1TableSectionPage(input: {
 			input.table as (typeof jobsWorkerExportTables)[number],
 		)
 	) {
-		try {
-			const rows = await listJobsWorkerTableRows(input.env, input.mcpUserId)
-			const afterIndex = parseRowidCursor(input.startAfter)
-			const items = rows.slice(afterIndex, afterIndex + pageSize)
-			const truncated = afterIndex + pageSize < rows.length
-			return {
-				items,
-				truncated,
-				nextStartAfter: truncated ? String(afterIndex + pageSize) : null,
-				pageSize,
-			}
-		} catch (error) {
-			input.warnings.push(
-				`Jobs export failed for ${input.table}: ${getErrorMessage(error)}`,
+		{
+			const outcome3 = yield* Effect.gen(function* () {
+				const rows = yield* listJobsWorkerTableRows(input.env, input.mcpUserId)
+				const afterIndex = parseRowidCursor(input.startAfter)
+				const items = rows.slice(afterIndex, afterIndex + pageSize)
+				const truncated = afterIndex + pageSize < rows.length
+				return {
+					kind: 'return' as const,
+					value: {
+						items,
+						truncated,
+						nextStartAfter: truncated ? String(afterIndex + pageSize) : null,
+						pageSize,
+					},
+				}
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.sync(function () {
+						const error = Cause.squash(cause)
+
+						input.warnings.push(
+							`Jobs export failed for ${input.table}: ${getErrorMessage(error)}`,
+						)
+						return {
+							kind: 'return' as const,
+							value: {
+								items: [] as Array<Record<string, unknown>>,
+								truncated: false,
+								nextStartAfter: null,
+								pageSize,
+							},
+						}
+					}),
+				),
 			)
-			return {
-				items: [] as Array<Record<string, unknown>>,
-				truncated: false,
-				nextStartAfter: null,
-				pageSize,
-			}
+			if (outcome3?.kind === 'return') return outcome3.value
 		}
 	}
 	const conditions = buildD1TableConditions({
@@ -1318,8 +1567,8 @@ async function readD1TableSectionPage(input: {
 		dbUserId: input.dbUserId,
 	}).get(input.table)
 	if (!conditions) return null
-	try {
-		const page = await selectD1TablePage({
+	return yield* Effect.gen(function* () {
+		const page = yield* selectD1TablePage({
 			env: input.env,
 			table: input.table,
 			conditions,
@@ -1334,248 +1583,362 @@ async function readD1TableSectionPage(input: {
 			nextStartAfter: page.truncated ? String(page.lastRowid) : null,
 			pageSize,
 		}
-	} catch (error) {
-		input.warnings.push(
-			`D1 export failed for ${input.table}: ${getErrorMessage(error)}`,
-		)
-		return {
-			items: [] as Array<Record<string, unknown>>,
-			truncated: false,
-			nextStartAfter: null,
-			pageSize,
-		}
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				const error = Cause.squash(cause)
 
-async function listOAuthGrants(input: {
-	env: AccountExportEnv
-	userId: OwnerId
-	warnings: Array<string>
-}) {
-	const helpers = await resolveOAuthGrantReader(input.env)
-	if (!helpers) {
-		input.warnings.push(oauthSurfaceUnavailableWarning)
-		return [] as Array<{ id: string; clientId: string }>
-	}
-	const grants: Array<{ id: string; clientId: string }> = []
-	let cursor: string | undefined
-	while (true) {
-		let page: OAuthGrantPage
-		try {
-			page = await helpers.listUserGrants(input.userId, { cursor })
-		} catch (error) {
-			input.warnings.push(
-				`OAuth grant listing failed after ${grants.length} grant(s): ${getErrorMessage(error)}`,
-			)
-			return grants
-		}
-		grants.push(...page.items.map((grant) => ({ ...grant })))
-		if (!page.cursor) return grants
-		cursor = page.cursor
-	}
-}
-
-async function exportStorageRunners(input: {
-	env: AccountExportEnv
-	userId: OwnerId
-	storageIds: ReadonlyArray<string>
-	warnings: Array<string>
-}) {
-	const storageRunners: AccountExportDurableObjects['storageRunners'] = []
-	for (const storageId of input.storageIds) {
-		try {
-			const runnerExport = await storageRunnerRpc({
-				env: input.env,
-				userId: input.userId,
-				storageId,
-			}).exportStorage({ pageSize: maxExportPageSize })
-			storageRunners.push({ storageId, export: runnerExport })
-			if (runnerExport.truncated) {
 				input.warnings.push(
-					`Storage runner ${storageId} was truncated in the full export; use accountExportSection with section "storage_runner" and storage_id "${storageId}" to retrieve additional pages.`,
+					`D1 export failed for ${input.table}: ${getErrorMessage(error)}`,
+				)
+				return {
+					items: [] as Array<Record<string, unknown>>,
+					truncated: false,
+					nextStartAfter: null,
+					pageSize,
+				}
+			}),
+		),
+	)
+})
+
+const listOAuthGrants = Effect.fn('account/export.listOAuthGrants')(
+	function* (input: {
+		env: AccountExportEnv
+		userId: OwnerId
+		warnings: Array<string>
+	}) {
+		const helpers = yield* resolveOAuthGrantReader(input.env)
+		if (!helpers) {
+			input.warnings.push(oauthSurfaceUnavailableWarning)
+			return [] as Array<{ id: string; clientId: string }>
+		}
+		const grants: Array<{ id: string; clientId: string }> = []
+		let cursor: string | undefined
+		while (true) {
+			let page: OAuthGrantPage | undefined
+			{
+				const outcome5 = yield* Effect.gen(function* () {
+					page = yield* legacy(
+						'account/export.listOAuthGrants.listUserGrants',
+						() => helpers.listUserGrants(input.userId, { cursor }),
+					)
+				}).pipe(
+					Effect.catchCause((cause) =>
+						Effect.sync(function () {
+							const error = Cause.squash(cause)
+
+							input.warnings.push(
+								`OAuth grant listing failed after ${grants.length} grant(s): ${getErrorMessage(error)}`,
+							)
+							return { kind: 'return' as const, value: grants }
+						}),
+					),
+				)
+				if (outcome5?.kind === 'return') return outcome5.value
+			}
+			if (!page) return grants
+			grants.push(...page.items.map((grant) => ({ ...grant })))
+			if (!page.cursor) return grants
+			cursor = page.cursor
+		}
+	},
+)
+
+const exportStorageRunners = Effect.fn('account/export.exportStorageRunners')(
+	function* (input: {
+		env: AccountExportEnv
+		userId: OwnerId
+		storageIds: ReadonlyArray<string>
+		warnings: Array<string>
+	}) {
+		const storageRunners: AccountExportDurableObjects['storageRunners'] = []
+		for (const storageId of input.storageIds) {
+			yield* Effect.gen(function* () {
+				const runnerExport = yield* durableObject(
+					'account/export.exportStorageRunners.exportStorage',
+					() =>
+						storageRunnerRpc({
+							env: input.env,
+							userId: input.userId,
+							storageId,
+						}).exportStorage({ pageSize: maxExportPageSize }),
+				).pipe(Effect.mapError(outboundCause))
+				storageRunners.push({ storageId, export: runnerExport })
+				if (runnerExport.truncated) {
+					input.warnings.push(
+						`Storage runner ${storageId} was truncated in the full export; use accountExportSection with section "storage_runner" and storage_id "${storageId}" to retrieve additional pages.`,
+					)
+				}
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.sync(function () {
+						const error = Cause.squash(cause)
+
+						input.warnings.push(
+							`Storage runner export failed for ${storageId}: ${getErrorMessage(error)}`,
+						)
+					}),
+				),
+			)
+		}
+		return storageRunners
+	},
+)
+
+const exportUserRunRecords = Effect.fn('account/export.exportUserRunRecords')(
+	function* (input: {
+		env: AccountExportEnv
+		userId: OwnerId
+		warnings: Array<string>
+	}) {
+		return yield* Effect.gen(function* () {
+			const runRecords = yield* legacy(
+				'account/export.exportUserRunRecords.exportRunRecords',
+				() =>
+					exportRunRecords({
+						env: input.env,
+						userId: input.userId,
+						pageSize: maxExportPageSize,
+					}),
+			)
+			if (runRecords.truncated) {
+				input.warnings.push(
+					`Run records were truncated in the full export; use accountExportSection with section "run_records" to retrieve additional pages.`,
 				)
 			}
-		} catch (error) {
-			input.warnings.push(
-				`Storage runner export failed for ${storageId}: ${getErrorMessage(error)}`,
-			)
-		}
-	}
-	return storageRunners
-}
+			return runRecords
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(function () {
+					const error = Cause.squash(cause)
 
-async function exportUserRunRecords(input: {
+					input.warnings.push(
+						`Run records export failed: ${getErrorMessage(error)}`,
+					)
+					return null
+				}),
+			),
+		)
+	},
+)
+
+const exportUserMeterCounters = Effect.fn(
+	'account/export.exportUserMeterCounters',
+)(function* (input: {
 	env: AccountExportEnv
 	userId: OwnerId
 	warnings: Array<string>
-}) {
-	try {
-		const runRecords = await exportRunRecords({
-			env: input.env,
-			userId: input.userId,
-			pageSize: maxExportPageSize,
-		})
-		if (runRecords.truncated) {
-			input.warnings.push(
-				`Run records were truncated in the full export; use accountExportSection with section "run_records" to retrieve additional pages.`,
-			)
-		}
-		return runRecords
-	} catch (error) {
-		input.warnings.push(`Run records export failed: ${getErrorMessage(error)}`)
-		return null
-	}
-}
-
-async function exportUserMeterCounters(input: {
-	env: AccountExportEnv
-	userId: OwnerId
-	warnings: Array<string>
-}): Promise<UserMeterExportResult | null> {
-	try {
+}): Effect.fn.Return<UserMeterExportResult | null, unknown> {
+	return yield* Effect.gen(function* () {
 		if (!userMeterNamespace(input.env)) {
 			input.warnings.push(
 				'USER_METER binding was unavailable; user meter counters were not exported.',
 			)
 			return null
 		}
-		const page = await userMeterRpc({
-			env: input.env,
-			userId: input.userId,
-		}).exportCounters({
-			pageSize: maxExportPageSize,
-		})
+		const page = yield* durableObject(
+			'account/export.exportUserMeterCounters.exportCounters',
+			() =>
+				userMeterRpc({
+					env: input.env,
+					userId: input.userId,
+				}).exportCounters({
+					pageSize: maxExportPageSize,
+				}),
+		).pipe(Effect.mapError(outboundCause))
 		if (page.truncated) {
 			input.warnings.push(
 				`User meter counters were truncated in the full export; use accountExportSection with section "user_meter" to retrieve additional pages.`,
 			)
 		}
 		return page
-	} catch (error) {
-		input.warnings.push(`User meter export failed: ${getErrorMessage(error)}`)
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				const error = Cause.squash(cause)
 
-async function exportMailboxRows(input: {
-	env: AccountExportEnv
-	userId: OwnerId
-	warnings: Array<string>
-}): Promise<MailboxExportResult | null> {
-	try {
-		const page = await exportInternalUserMailbox({
-			env: input.env,
-			ownerId: input.userId,
-			pageSize: maxExportPageSize,
-		})
-		if (page.truncated) {
-			input.warnings.push(
-				`Mailbox rows were truncated in the full export; use accountExportSection with section "mailbox" to retrieve additional pages.`,
+				input.warnings.push(
+					`User meter export failed: ${getErrorMessage(error)}`,
+				)
+				return null
+			}),
+		),
+	)
+})
+
+const exportMailboxRows = Effect.fn('account/export.exportMailboxRows')(
+	function* (input: {
+		env: AccountExportEnv
+		userId: OwnerId
+		warnings: Array<string>
+	}): Effect.fn.Return<MailboxExportResult | null, unknown> {
+		return yield* Effect.gen(function* () {
+			const page = yield* legacy(
+				'account/export.exportMailboxRows.exportInternalUserMailbox',
+				() =>
+					exportInternalUserMailbox({
+						env: input.env,
+						ownerId: input.userId,
+						pageSize: maxExportPageSize,
+					}),
 			)
-		}
-		return page
-	} catch (error) {
-		input.warnings.push(`Mailbox export failed: ${getErrorMessage(error)}`)
-		return null
-	}
-}
+			if (page.truncated) {
+				input.warnings.push(
+					`Mailbox rows were truncated in the full export; use accountExportSection with section "mailbox" to retrieve additional pages.`,
+				)
+			}
+			return page
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(function () {
+					const error = Cause.squash(cause)
 
-async function exportRepoSessionIndexRows(input: {
+					input.warnings.push(
+						`Mailbox export failed: ${getErrorMessage(error)}`,
+					)
+					return null
+				}),
+			),
+		)
+	},
+)
+
+const exportRepoSessionIndexRows = Effect.fn(
+	'account/export.exportRepoSessionIndexRows',
+)(function* (input: {
 	env: AccountExportEnv
 	userId: OwnerId
 	warnings: Array<string>
-}): Promise<RepoSessionIndexExportResult | null> {
-	try {
+}): Effect.fn.Return<RepoSessionIndexExportResult | null, unknown> {
+	return yield* Effect.gen(function* () {
 		if (!repoSessionIndexNamespace(input.env)) {
 			input.warnings.push(
 				'REPO_SESSION_INDEX binding was unavailable; repo session catalog rows were omitted from the export.',
 			)
 			return null
 		}
-		const page = await repoSessionIndexRpc({
-			env: input.env,
-			userId: input.userId,
-		}).exportSessions({
-			ownerId: input.userId,
-			pageSize: maxExportPageSize,
-		})
+		const page = yield* durableObject(
+			'account/export.exportRepoSessionIndexRows.exportSessions',
+			() =>
+				repoSessionIndexRpc({
+					env: input.env,
+					userId: input.userId,
+				}).exportSessions({
+					ownerId: input.userId,
+					pageSize: maxExportPageSize,
+				}),
+		).pipe(Effect.mapError(outboundCause))
 		if (page.truncated) {
 			input.warnings.push(
 				`Repo session index rows were truncated in the full export; use accountExportSection with section "repo_session_index" to retrieve additional pages.`,
 			)
 		}
 		return page
-	} catch (error) {
-		input.warnings.push(
-			`Repo session index export failed: ${getErrorMessage(error)}`,
-		)
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				const error = Cause.squash(cause)
 
-async function exportDurableObjects(input: {
-	env: AccountExportEnv
-	userId: OwnerId
-	inventory: UserExportInventory
-	warnings: Array<string>
-}): Promise<AccountExportDurableObjects> {
-	const [storageRunners, runRecords, userMeter, mailbox, repoSessionIndex] =
-		await Promise.all([
-			exportStorageRunners({
-				env: input.env,
-				userId: input.userId,
-				storageIds: input.inventory.storageIds,
-				warnings: input.warnings,
+				input.warnings.push(
+					`Repo session index export failed: ${getErrorMessage(error)}`,
+				)
+				return null
 			}),
-			exportUserRunRecords({
-				env: input.env,
-				userId: input.userId,
-				warnings: input.warnings,
-			}),
-			exportUserMeterCounters({
-				env: input.env,
-				userId: input.userId,
-				warnings: input.warnings,
-			}),
-			exportMailboxRows({
-				env: input.env,
-				userId: input.userId,
-				warnings: input.warnings,
-			}),
-			exportRepoSessionIndexRows({
-				env: input.env,
-				userId: input.userId,
-				warnings: input.warnings,
-			}),
-		])
-	let jobManager: unknown | null = null
-	try {
-		jobManager = await exportJobManagerForUser({
-			env: input.env,
-			userId: input.userId,
-		})
-	} catch (error) {
-		input.warnings.push(`Job manager export failed: ${getErrorMessage(error)}`)
-	}
-	let fileStore: AccountExportDurableObjects['fileStore'] = null
-	try {
-		if (input.env.FILE_STORE)
-			fileStore = await fileStoreRpc(input.env, input.userId).exportMetadata(
-				input.userId,
+		),
+	)
+})
+
+const exportDurableObjects = Effect.fn('account/export.exportDurableObjects')(
+	function* (input: {
+		env: AccountExportEnv
+		userId: OwnerId
+		inventory: UserExportInventory
+		warnings: Array<string>
+	}): Effect.fn.Return<AccountExportDurableObjects, unknown> {
+		const [storageRunners, runRecords, userMeter, mailbox, repoSessionIndex] =
+			yield* Effect.all(
+				[
+					exportStorageRunners({
+						env: input.env,
+						userId: input.userId,
+						storageIds: input.inventory.storageIds,
+						warnings: input.warnings,
+					}),
+					exportUserRunRecords({
+						env: input.env,
+						userId: input.userId,
+						warnings: input.warnings,
+					}),
+					exportUserMeterCounters({
+						env: input.env,
+						userId: input.userId,
+						warnings: input.warnings,
+					}),
+					exportMailboxRows({
+						env: input.env,
+						userId: input.userId,
+						warnings: input.warnings,
+					}),
+					exportRepoSessionIndexRows({
+						env: input.env,
+						userId: input.userId,
+						warnings: input.warnings,
+					}),
+				],
+				{ concurrency: 'unbounded' },
 			)
-	} catch (error) {
-		input.warnings.push(`File store export failed: ${getErrorMessage(error)}`)
-	}
-	return {
-		fileStore,
-		jobManager,
-		runRecords,
-		userMeter,
-		mailbox,
-		repoSessionIndex,
-		storageRunners,
-	}
-}
+		let jobManager: unknown | null = null
+		yield* Effect.gen(function* () {
+			jobManager = yield* legacy(
+				'account/export.exportDurableObjects.exportJobManagerForUser',
+				() =>
+					exportJobManagerForUser({
+						env: input.env,
+						userId: input.userId,
+					}),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(function () {
+					const error = Cause.squash(cause)
+
+					input.warnings.push(
+						`Job manager export failed: ${getErrorMessage(error)}`,
+					)
+				}),
+			),
+		)
+		let fileStore: AccountExportDurableObjects['fileStore'] = null
+		yield* Effect.gen(function* () {
+			if (input.env.FILE_STORE)
+				fileStore = yield* durableObject(
+					'account/export.exportDurableObjects.exportMetadata',
+					() =>
+						fileStoreRpc(input.env, input.userId).exportMetadata(input.userId),
+				).pipe(Effect.mapError(outboundCause))
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(function () {
+					const error = Cause.squash(cause)
+
+					input.warnings.push(
+						`File store export failed: ${getErrorMessage(error)}`,
+					)
+				}),
+			),
+		)
+		return {
+			fileStore,
+			jobManager,
+			runRecords,
+			userMeter,
+			mailbox,
+			repoSessionIndex,
+			storageRunners,
+		}
+	},
+)
 
 function buildManifest(input: {
 	generatedAt: string
@@ -1754,32 +2117,42 @@ export function getAccountExportD1UserColumnCoverage() {
 	return getAccountD1UserColumnCoverage()
 }
 
-export async function resolveAccountExportDbUserId(input: {
+export const resolveAccountExportDbUserId = Effect.fn(
+	'account/export.resolveAccountExportDbUserId',
+)(function* (input: {
 	env: AccountExportEnv
 	personUserId: PersonId
 	email?: string | null
 }) {
 	const email = input.email?.trim().toLowerCase()
 	if (!email) {
-		throw new Error('Account export requires an authenticated user email.')
+		return yield* Effect.fail(
+			new Error('Account export requires an authenticated user email.'),
+		)
 	}
-	const row = await input.env.APP_DB.prepare(
-		`SELECT id, email, stable_user_id FROM users WHERE email = ?${andLiveDeletedAtSql()}`,
-	)
-		.bind(email)
-		.first<{ id: number; email: string; stable_user_id: string }>()
+	const row = yield* d1(
+		'account/export.resolveAccountExportDbUserId.first',
+		() =>
+			input.env.APP_DB.prepare(
+				`SELECT id, email, stable_user_id FROM users WHERE email = ?${andLiveDeletedAtSql()}`,
+			)
+				.bind(email)
+				.first<{ id: number; email: string; stable_user_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) {
-		throw new Error('Authenticated account was not found.')
+		return yield* Effect.fail(new Error('Authenticated account was not found.'))
 	}
 	if (personIdFromStored(row.stable_user_id) !== input.personUserId) {
-		throw new Error(
-			'Authenticated user identity did not match the account email.',
+		return yield* Effect.fail(
+			new Error('Authenticated user identity did not match the account email.'),
 		)
 	}
 	return row.id
-}
+})
 
-export async function createAccountExportManifest(input: {
+export const createAccountExportManifest = Effect.fn(
+	'account/export.createAccountExportManifest',
+)(function* (input: {
 	env: AccountExportEnv
 	dbUserId: number
 	/**
@@ -1799,31 +2172,35 @@ export async function createAccountExportManifest(input: {
 	 */
 	mcpUserId?: OwnerId
 	generatedAt?: string
-}): Promise<AccountExportManifest> {
+}): Effect.fn.Return<AccountExportManifest, unknown> {
 	const { ownerUserId, personUserId } = resolveAccountExportUserIds(input)
 	const personKeyedOwnerId = personalOrgId(personUserId)
 	const warnings: Array<string> = []
-	const generatedAt = input.generatedAt ?? new Date().toISOString()
-	const [d1Sections, inventoryCounts, oauthGrantCount] = await Promise.all([
-		collectD1TableCounts({
-			env: input.env,
-			dbUserId: input.dbUserId,
-			mcpUserId: ownerUserId,
-			personUserId,
-			warnings,
-		}),
-		collectManifestInventoryCounts({
-			env: input.env,
-			userId: ownerUserId,
-			dbUserId: input.dbUserId,
-			warnings,
-		}),
-		countOAuthGrants({
-			env: input.env,
-			userId: personKeyedOwnerId,
-			warnings,
-		}),
-	])
+	const generatedAt =
+		input.generatedAt ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	const [d1Sections, inventoryCounts, oauthGrantCount] = yield* Effect.all(
+		[
+			collectD1TableCounts({
+				env: input.env,
+				dbUserId: input.dbUserId,
+				mcpUserId: ownerUserId,
+				personUserId,
+				warnings,
+			}),
+			collectManifestInventoryCounts({
+				env: input.env,
+				userId: ownerUserId,
+				dbUserId: input.dbUserId,
+				warnings,
+			}),
+			countOAuthGrants({
+				env: input.env,
+				userId: personKeyedOwnerId,
+				warnings,
+			}),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return buildManifest({
 		generatedAt,
 		dbUserId: input.dbUserId,
@@ -1833,41 +2210,47 @@ export async function createAccountExportManifest(input: {
 		oauthGrantCount,
 		warnings,
 	})
-}
+})
 
-export async function createAccountExport(input: {
+export const createAccountExport = Effect.fn(
+	'account/export.createAccountExport',
+)(function* (input: {
 	env: AccountExportEnv
 	dbUserId: number
 	ownerUserId?: OwnerId
 	personUserId?: PersonId
 	mcpUserId?: OwnerId
 	generatedAt?: string
-}): Promise<AccountExportFile> {
+}): Effect.fn.Return<AccountExportFile, unknown> {
 	const { ownerUserId, personUserId } = resolveAccountExportUserIds(input)
 	const personKeyedOwnerId = personalOrgId(personUserId)
 	const warnings: Array<string> = []
-	const generatedAt = input.generatedAt ?? new Date().toISOString()
-	const [d1, inventory, oauthGrants] = await Promise.all([
-		collectD1Tables({
-			env: input.env,
-			dbUserId: input.dbUserId,
-			mcpUserId: ownerUserId,
-			personUserId,
-			warnings,
-		}),
-		collectInventory({
-			env: input.env,
-			userId: ownerUserId,
-			dbUserId: input.dbUserId,
-			warnings,
-		}),
-		listOAuthGrants({
-			env: input.env,
-			userId: personKeyedOwnerId,
-			warnings,
-		}),
-	])
-	const durableObjects = await exportDurableObjects({
+	const generatedAt =
+		input.generatedAt ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	const [d1, inventory, oauthGrants] = yield* Effect.all(
+		[
+			collectD1Tables({
+				env: input.env,
+				dbUserId: input.dbUserId,
+				mcpUserId: ownerUserId,
+				personUserId,
+				warnings,
+			}),
+			collectInventory({
+				env: input.env,
+				userId: ownerUserId,
+				dbUserId: input.dbUserId,
+				warnings,
+			}),
+			listOAuthGrants({
+				env: input.env,
+				userId: personKeyedOwnerId,
+				warnings,
+			}),
+		],
+		{ concurrency: 'unbounded' },
+	)
+	const durableObjects = yield* exportDurableObjects({
 		env: input.env,
 		userId: ownerUserId,
 		inventory,
@@ -1890,29 +2273,31 @@ export async function createAccountExport(input: {
 		artifactRepos: inventory.artifactRepos,
 		kvKeys: inventory.bundleKvKeys,
 	}
-}
+})
 
-async function readR2ObjectSection(input: {
-	env: AccountExportEnv
-	dbUserId: number
-	mcpUserId: OwnerId
-	startAfter: string | undefined
-	warnings: Array<string>
-}): Promise<AccountExportSectionResult> {
-	const page = await readAccountR2ExportPage({
-		env: input.env,
-		userId: input.mcpUserId,
-		dbUserId: input.dbUserId,
-		startAfter: input.startAfter,
-		warnings: input.warnings,
-	})
-	return {
-		section: 'r2_object',
-		...page,
-		pageSize: 1,
-		warnings: input.warnings,
-	}
-}
+const readR2ObjectSection = Effect.fn('account/export.readR2ObjectSection')(
+	function* (input: {
+		env: AccountExportEnv
+		dbUserId: number
+		mcpUserId: OwnerId
+		startAfter: string | undefined
+		warnings: Array<string>
+	}): Effect.fn.Return<AccountExportSectionResult, unknown> {
+		const page = yield* readAccountR2ExportPage({
+			env: input.env,
+			userId: input.mcpUserId,
+			dbUserId: input.dbUserId,
+			startAfter: input.startAfter,
+			warnings: input.warnings,
+		})
+		return {
+			section: 'r2_object',
+			...page,
+			pageSize: 1,
+			warnings: input.warnings,
+		}
+	},
+)
 
 const storageIdListingCall =
 	'accountExportSection with section: "durable_object_summaries" and kind: "storage_runner"'
@@ -1923,19 +2308,31 @@ const exportableD1TablesHint =
 const durableObjectSummariesCursorMessage =
 	'start_after is not a durable_object_summaries cursor. Pass next_start_after from the previous durable_object_summaries page unchanged, or omit start_after to start over.'
 
-function parseDurableObjectSummariesCursor(startAfter: string | undefined) {
+const parseDurableObjectSummariesCursor = Effect.fn(
+	'account/export.parseDurableObjectSummariesCursor',
+)(function* (startAfter: string | undefined) {
 	if (!startAfter) return {}
 	let cursor: unknown
-	try {
+	yield* Effect.sync(function () {
 		cursor = JSON.parse(startAfter)
-	} catch {
-		throw new McpCallerError(durableObjectSummariesCursorMessage)
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				void cause
+
+				return yield* Effect.fail(
+					new McpCallerError(durableObjectSummariesCursorMessage),
+				)
+			}),
+		),
+	)
 	if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)) {
-		throw new McpCallerError(durableObjectSummariesCursorMessage)
+		return yield* Effect.fail(
+			new McpCallerError(durableObjectSummariesCursorMessage),
+		)
 	}
 	return cursor as Record<string, unknown>
-}
+})
 
 function isExportableD1Table(input: {
 	table: string
@@ -1986,7 +2383,9 @@ function unknownD1TableError(input: {
 	)
 }
 
-export async function readAccountExportSection(input: {
+export const readAccountExportSection = Effect.fn(
+	'account/export.readAccountExportSection',
+)(function* (input: {
 	env: AccountExportEnv
 	dbUserId: number
 	ownerUserId?: OwnerId
@@ -1998,12 +2397,12 @@ export async function readAccountExportSection(input: {
 	kind?: 'storage_runner' | 'job_manager'
 	pageSize?: number
 	startAfter?: string
-}): Promise<AccountExportSectionResult> {
+}): Effect.fn.Return<AccountExportSectionResult, unknown> {
 	const { ownerUserId, personUserId } = resolveAccountExportUserIds(input)
 	const personKeyedOwnerId = personalOrgId(personUserId)
 	const warnings: Array<string> = []
 	if (input.section === 'r2_object') {
-		return await readR2ObjectSection({
+		return yield* readR2ObjectSection({
 			env: input.env,
 			dbUserId: input.dbUserId,
 			mcpUserId: ownerUserId,
@@ -2013,29 +2412,37 @@ export async function readAccountExportSection(input: {
 	}
 	if (input.section === 'storage_runner') {
 		if (!input.storageId) {
-			throw new McpCallerError(
-				`storage_id is required when section is storage_runner. List storage ids with ${storageIdListingCall}.`,
+			return yield* Effect.fail(
+				new McpCallerError(
+					`storage_id is required when section is storage_runner. List storage ids with ${storageIdListingCall}.`,
+				),
 			)
 		}
-		const storageOwned = await isExportDiscoverableStorageId(
+		const storageOwned = yield* isExportDiscoverableStorageId(
 			input.env,
 			ownerUserId,
 			input.storageId,
 		)
 		if (!storageOwned) {
-			throw new McpCallerError(
-				`Storage runner "${input.storageId}" was not found for account export. List storage ids with ${storageIdListingCall}.`,
+			return yield* Effect.fail(
+				new McpCallerError(
+					`Storage runner "${input.storageId}" was not found for account export. List storage ids with ${storageIdListingCall}.`,
+				),
 			)
 		}
 		const pageSize = normalizePageSize(input.pageSize)
-		const runnerExport = await storageRunnerRpc({
-			env: input.env,
-			userId: ownerUserId,
-			storageId: input.storageId,
-		}).exportStorage({
-			pageSize,
-			startAfter: input.startAfter,
-		})
+		const runnerExport = yield* durableObject(
+			'account/export.readAccountExportSection.exportStorage',
+			() =>
+				storageRunnerRpc({
+					env: input.env,
+					userId: ownerUserId,
+					storageId: input.storageId!,
+				}).exportStorage({
+					pageSize,
+					startAfter: input.startAfter,
+				}),
+		).pipe(Effect.mapError(outboundCause))
 		return {
 			section: input.section,
 			items: runnerExport.entries,
@@ -2049,10 +2456,14 @@ export async function readAccountExportSection(input: {
 		return {
 			section: input.section,
 			items: [
-				await exportJobManagerForUser({
-					env: input.env,
-					userId: ownerUserId,
-				}),
+				yield* legacy(
+					'account/export.readAccountExportSection.exportJobManagerForUser',
+					() =>
+						exportJobManagerForUser({
+							env: input.env,
+							userId: ownerUserId,
+						}),
+				),
 			],
 			truncated: false,
 			nextStartAfter: null,
@@ -2062,12 +2473,16 @@ export async function readAccountExportSection(input: {
 	}
 	if (input.section === 'run_records') {
 		const pageSize = normalizePageSize(input.pageSize)
-		const page = await exportRunRecords({
-			env: input.env,
-			userId: ownerUserId,
-			pageSize,
-			startAfter: input.startAfter,
-		})
+		const page = yield* legacy(
+			'account/export.readAccountExportSection.exportRunRecords',
+			() =>
+				exportRunRecords({
+					env: input.env,
+					userId: ownerUserId,
+					pageSize,
+					startAfter: input.startAfter,
+				}),
+		)
 		return {
 			section: input.section,
 			// One cursor pages runs, then ledger rows, then dedicated unpruned
@@ -2083,16 +2498,22 @@ export async function readAccountExportSection(input: {
 	}
 	if (input.section === 'user_meter') {
 		if (!userMeterNamespace(input.env)) {
-			throw new Error('USER_METER binding was unavailable.')
+			return yield* Effect.fail(
+				new Error('USER_METER binding was unavailable.'),
+			)
 		}
 		const pageSize = normalizePageSize(input.pageSize)
-		const page = await userMeterRpc({
-			env: input.env,
-			userId: ownerUserId,
-		}).exportCounters({
-			pageSize,
-			startAfter: input.startAfter ?? null,
-		})
+		const page = yield* durableObject(
+			'account/export.readAccountExportSection.exportCounters',
+			() =>
+				userMeterRpc({
+					env: input.env,
+					userId: ownerUserId,
+				}).exportCounters({
+					pageSize,
+					startAfter: input.startAfter ?? null,
+				}),
+		).pipe(Effect.mapError(outboundCause))
 		return {
 			section: input.section,
 			items: page.counters,
@@ -2107,12 +2528,16 @@ export async function readAccountExportSection(input: {
 	}
 	if (input.section === 'mailbox') {
 		const pageSize = normalizePageSize(input.pageSize)
-		const page = await exportInternalUserMailbox({
-			env: input.env,
-			ownerId: ownerUserId,
-			pageSize,
-			startAfter: input.startAfter ?? null,
-		})
+		const page = yield* legacy(
+			'account/export.readAccountExportSection.exportInternalUserMailbox',
+			() =>
+				exportInternalUserMailbox({
+					env: input.env,
+					ownerId: ownerUserId,
+					pageSize,
+					startAfter: input.startAfter ?? null,
+				}),
+		)
 		return {
 			section: input.section,
 			items: page.rows,
@@ -2125,7 +2550,11 @@ export async function readAccountExportSection(input: {
 	if (input.section === 'file_store') {
 		const pageSize = normalizePageSize(input.pageSize)
 		const metadata = input.env.FILE_STORE
-			? await fileStoreRpc(input.env, ownerUserId).exportMetadata(ownerUserId)
+			? yield* durableObject(
+					'account/export.readAccountExportSection.exportMetadata',
+					() =>
+						fileStoreRpc(input.env, ownerUserId).exportMetadata(ownerUserId),
+				).pipe(Effect.mapError(outboundCause))
 			: null
 		const files = (metadata?.files ?? []).map((file) => {
 			const collaboration =
@@ -2161,17 +2590,23 @@ export async function readAccountExportSection(input: {
 	}
 	if (input.section === 'repo_session_index') {
 		if (!repoSessionIndexNamespace(input.env)) {
-			throw new Error('REPO_SESSION_INDEX binding was unavailable.')
+			return yield* Effect.fail(
+				new Error('REPO_SESSION_INDEX binding was unavailable.'),
+			)
 		}
 		const pageSize = normalizePageSize(input.pageSize)
-		const page = await repoSessionIndexRpc({
-			env: input.env,
-			userId: ownerUserId,
-		}).exportSessions({
-			ownerId: ownerUserId,
-			pageSize,
-			startAfter: input.startAfter ?? null,
-		})
+		const page = yield* durableObject(
+			'account/export.readAccountExportSection.exportSessions',
+			() =>
+				repoSessionIndexRpc({
+					env: input.env,
+					userId: ownerUserId,
+				}).exportSessions({
+					ownerId: ownerUserId,
+					pageSize,
+					startAfter: input.startAfter ?? null,
+				}),
+		).pipe(Effect.mapError(outboundCause))
 		return {
 			section: input.section,
 			items: page.rows,
@@ -2185,11 +2620,13 @@ export async function readAccountExportSection(input: {
 	switch (input.section) {
 		case 'd1_table': {
 			if (!input.table) {
-				throw new McpCallerError(
-					`table is required when section is d1_table. ${exportableD1TablesHint}`,
+				return yield* Effect.fail(
+					new McpCallerError(
+						`table is required when section is d1_table. ${exportableD1TablesHint}`,
+					),
 				)
 			}
-			const page = await readD1TableSectionPage({
+			const page = yield* readD1TableSectionPage({
 				env: input.env,
 				dbUserId: input.dbUserId,
 				mcpUserId: ownerUserId,
@@ -2200,12 +2637,14 @@ export async function readAccountExportSection(input: {
 				warnings,
 			})
 			if (!page) {
-				throw unknownD1TableError({
-					table: input.table,
-					dbUserId: input.dbUserId,
-					mcpUserId: ownerUserId,
-					personUserId,
-				})
+				return yield* Effect.fail(
+					unknownD1TableError({
+						table: input.table,
+						dbUserId: input.dbUserId,
+						mcpUserId: ownerUserId,
+						personUserId,
+					}),
+				)
 			}
 			return {
 				section: input.section,
@@ -2214,7 +2653,7 @@ export async function readAccountExportSection(input: {
 			}
 		}
 		case 'oauth_grants': {
-			const oauthGrants = await listOAuthGrants({
+			const oauthGrants = yield* listOAuthGrants({
 				env: input.env,
 				userId: personKeyedOwnerId,
 				warnings,
@@ -2223,7 +2662,7 @@ export async function readAccountExportSection(input: {
 			break
 		}
 		case 'artifact_repos': {
-			const inventory = await collectInventory({
+			const inventory = yield* collectInventory({
 				env: input.env,
 				userId: ownerUserId,
 				dbUserId: input.dbUserId,
@@ -2233,7 +2672,7 @@ export async function readAccountExportSection(input: {
 			break
 		}
 		case 'kv_keys': {
-			const inventory = await collectInventory({
+			const inventory = yield* collectInventory({
 				env: input.env,
 				userId: ownerUserId,
 				dbUserId: input.dbUserId,
@@ -2244,12 +2683,14 @@ export async function readAccountExportSection(input: {
 		}
 		case 'durable_object_summaries': {
 			if (!input.kind) {
-				throw new McpCallerError(
-					'kind is required when section is durable_object_summaries. Pass kind: "storage_runner" to list storage ids or kind: "job_manager".',
+				return yield* Effect.fail(
+					new McpCallerError(
+						'kind is required when section is durable_object_summaries. Pass kind: "storage_runner" to list storage ids or kind: "job_manager".',
+					),
 				)
 			}
 			const pageSize = normalizePageSize(input.pageSize)
-			const cursor = parseDurableObjectSummariesCursor(input.startAfter)
+			const cursor = yield* parseDurableObjectSummariesCursor(input.startAfter)
 			if (input.kind === 'job_manager') {
 				return {
 					section: input.section,
@@ -2267,7 +2708,7 @@ export async function readAccountExportSection(input: {
 			const stage = String(cursor['stage'] ?? 'base')
 			if (stage === 'base') {
 				const afterId = String(cursor['afterId'] ?? '')
-				const { ids: selected, truncated } = await listExportBaseStorageIdPage(
+				const { ids: selected, truncated } = yield* listExportBaseStorageIdPage(
 					input.env,
 					ownerUserId,
 					afterId,
@@ -2291,13 +2732,20 @@ export async function readAccountExportSection(input: {
 			}
 			if (stage === 'runlog') {
 				const afterId = String(cursor['afterId'] ?? '')
-				const [d1Ids, runRecordStorageIds] = await Promise.all([
-					listExportD1DiscoverableStorageIds(input.env, ownerUserId),
-					listRunRecordStorageIds({
-						env: input.env,
-						userId: ownerUserId,
-					}),
-				])
+				const [d1Ids, runRecordStorageIds] = yield* Effect.all(
+					[
+						listExportD1DiscoverableStorageIds(input.env, ownerUserId),
+						legacy(
+							'account/export.readAccountExportSection.listRunRecordStorageIds',
+							() =>
+								listRunRecordStorageIds({
+									env: input.env,
+									userId: ownerUserId,
+								}),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
 				const exclusive = runRecordStorageIds
 					.filter((storageId) => !d1Ids.has(storageId))
 					.sort((left, right) => left.localeCompare(right))
@@ -2321,11 +2769,15 @@ export async function readAccountExportSection(input: {
 					warnings,
 				}
 			}
-			throw new McpCallerError(durableObjectSummariesCursorMessage)
+			return yield* Effect.fail(
+				new McpCallerError(durableObjectSummariesCursorMessage),
+			)
 		}
 		default: {
 			const exhaustive: never = input.section
-			throw new Error(`Unhandled account export section: ${exhaustive}`)
+			return yield* Effect.fail(
+				new Error(`Unhandled account export section: ${exhaustive}`),
+			)
 		}
 	}
 	const page = paginateItems({
@@ -2338,4 +2790,4 @@ export async function readAccountExportSection(input: {
 		...page,
 		warnings,
 	}
-}
+})

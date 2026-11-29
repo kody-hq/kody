@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
  *
@@ -47,7 +50,9 @@ const memberlessTeamOrgWhereSql = `
 		WHERE COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id) = o.id
 	)`
 
-async function listMemberlessTeamOrgs(input: {
+const listMemberlessTeamOrgs = Effect.fn(
+	'orgs/memberless-team-orgs.listMemberlessTeamOrgs',
+)(function* (input: {
 	db: D1Database
 	limit: number
 	orgIds?: ReadonlyArray<string>
@@ -55,16 +60,23 @@ async function listMemberlessTeamOrgs(input: {
 	const orgIds = input.orgIds ?? []
 	const idFilter =
 		orgIds.length > 0 ? `AND o.id IN (${orgIds.map(() => '?').join(', ')})` : ''
-	const total = await input.db
-		.prepare(
-			`SELECT COUNT(*) AS count FROM orgs o
+	const total = yield* d1(
+		'orgs/memberless-team-orgs.listMemberlessTeamOrgs.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT COUNT(*) AS count FROM orgs o
 			 WHERE ${memberlessTeamOrgWhereSql} ${idFilter}`,
-		)
-		.bind(...orgIds)
-		.first<{ count: number }>()
-	const rows = await input.db
-		.prepare(
-			`SELECT o.id AS id, o.slug AS slug, o.created_at AS created_at,
+				)
+				.bind(...orgIds)
+				.first<{ count: number }>(),
+	).pipe(Effect.mapError(outboundCause))
+	const rows = yield* d1(
+		'orgs/memberless-team-orgs.listMemberlessTeamOrgs.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT o.id AS id, o.slug AS slug, o.created_at AS created_at,
 			        o.created_by_user_id AS created_by_user_id,
 			        (
 			          SELECT COUNT(*) FROM saved_packages p
@@ -74,15 +86,16 @@ async function listMemberlessTeamOrgs(input: {
 			 WHERE ${memberlessTeamOrgWhereSql} ${idFilter}
 			 ORDER BY o.created_at ASC, o.id ASC
 			 LIMIT ${Math.trunc(input.limit)}`,
-		)
-		.bind(...orgIds)
-		.all<{
-			id: OwnerId
-			slug: string
-			created_at: string
-			created_by_user_id: string
-			package_count: number
-		}>()
+				)
+				.bind(...orgIds)
+				.all<{
+					id: OwnerId
+					slug: string
+					created_at: string
+					created_by_user_id: string
+					package_count: number
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		total: Number(total?.count ?? 0),
 		orgs: (rows.results ?? []).map((row): MemberlessTeamOrg => ({
@@ -93,7 +106,7 @@ async function listMemberlessTeamOrgs(input: {
 			packageCount: Number(row.package_count ?? 0),
 		})),
 	}
-}
+})
 
 /**
  * List team orgs that were left without members, and with `dryRun: false`
@@ -101,16 +114,18 @@ async function listMemberlessTeamOrgs(input: {
  * meant to delete a team org with its last member, so a memberless team org
  * is a leftover with nobody able to manage or restore it.
  */
-export async function cleanupMemberlessTeamOrgs(input: {
+export const cleanupMemberlessTeamOrgs = Effect.fn(
+	'orgs/memberless-team-orgs.cleanupMemberlessTeamOrgs',
+)(function* (input: {
 	env: Env
 	dryRun?: boolean
 	limit?: number
 	orgIds?: ReadonlyArray<string>
 	actorUserId?: string | null
 	actorUsername?: string | null
-}): Promise<MemberlessTeamOrgCleanupResult> {
+}): Effect.fn.Return<MemberlessTeamOrgCleanupResult, unknown> {
 	const dryRun = input.dryRun !== false
-	const page = await listMemberlessTeamOrgs({
+	const page = yield* listMemberlessTeamOrgs({
 		db: input.env.APP_DB,
 		limit: Math.min(
 			input.limit ?? memberlessTeamOrgCleanupDefaultLimit,
@@ -127,18 +142,27 @@ export async function cleanupMemberlessTeamOrgs(input: {
 	}
 	if (dryRun) return result
 	for (const org of page.orgs) {
-		try {
-			await softDeleteOrg({
+		yield* Effect.gen(function* () {
+			yield* softDeleteOrg({
 				env: input.env,
 				orgId: org.orgId,
 				actorUserId: input.actorUserId,
 				actorUsername: input.actorUsername,
 			})
-			await hardPurgeOrgIfPresent(input.env, org.orgId)
+			yield* hardPurgeOrgIfPresent(input.env, org.orgId)
 			result.purgedOrgIds.push(org.orgId)
-		} catch (error) {
-			result.failures.push({ orgId: org.orgId, error: getErrorMessage(error) })
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(function () {
+					const error = Cause.squash(cause)
+
+					result.failures.push({
+						orgId: org.orgId,
+						error: getErrorMessage(error),
+					})
+				}),
+			),
+		)
 	}
 	return result
-}
+})

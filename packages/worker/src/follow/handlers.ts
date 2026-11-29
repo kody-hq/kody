@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { listEnablementsForInstance } from '#worker/enablements/repo.ts'
 import { loadMatchingPackageSubscriptions } from '#worker/package-invocations/admin-package-subscriptions.ts'
@@ -18,32 +21,41 @@ import type { FollowRecentUpdateRecord } from './types.ts'
  * A failed or incomplete discovery reports nothing as unhandled rather than
  * guessing.
  */
-export async function loadUnhandledFollowEvents(input: {
+export const loadUnhandledFollowEvents = Effect.fn(
+	'follow/handlers.loadUnhandledFollowEvents',
+)(function* (input: {
 	env: Env
 	orgId: string
-}): Promise<Array<FollowEvent>> {
-	try {
+}): Effect.fn.Return<Array<FollowEvent>, unknown> {
+	return yield* Effect.gen(function* () {
 		const baseUrl = getAppBaseUrl({ env: input.env })
 		const unhandled: Array<FollowEvent> = []
 		for (const event of followEvents) {
 			const topic = followEventCopy[event].topic
-			const { subscriptions, discoveryErrors } =
-				await loadMatchingPackageSubscriptions({
-					env: input.env,
-					baseUrl,
-					userId: input.orgId,
-					topic,
-				})
+			const { subscriptions, discoveryErrors } = yield* legacy(
+				'follow/handlers.loadUnhandledFollowEvents.loadMatchingPackageSubscriptions',
+				() =>
+					loadMatchingPackageSubscriptions({
+						env: input.env,
+						baseUrl,
+						userId: input.orgId,
+						topic,
+					}),
+			)
 			if (discoveryErrors.length > 0) return []
 			let handled = false
 			for (const { savedPackage } of subscriptions) {
-				const enablements = await listEnablementsForInstance({
-					db: input.env.APP_DB,
-					orgId: savedPackage.userId,
-					triggerKind: 'subscription',
-					instanceId: savedPackage.id,
-					triggerName: topic,
-				})
+				const enablements = yield* legacy(
+					'follow/handlers.loadUnhandledFollowEvents.listEnablementsForInstance',
+					() =>
+						listEnablementsForInstance({
+							db: input.env.APP_DB,
+							orgId: savedPackage.userId,
+							triggerKind: 'subscription',
+							instanceId: savedPackage.id,
+							triggerName: topic,
+						}),
+				)
 				if (enablements.some((enablement) => enablement.state === 'on')) {
 					handled = true
 					break
@@ -52,14 +64,20 @@ export async function loadUnhandledFollowEvents(input: {
 			if (!handled) unhandled.push(event)
 		}
 		return unhandled
-	} catch (error) {
-		console.error('follow-handler-discovery-failed', {
-			orgId: input.orgId,
-			error,
-		})
-		return []
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				const error = Cause.squash(cause)
+
+				console.error('follow-handler-discovery-failed', {
+					orgId: input.orgId,
+					error,
+				})
+				return []
+			}),
+		),
+	)
+})
 
 export function followRecentUpdateView(
 	record: FollowRecentUpdateRecord,

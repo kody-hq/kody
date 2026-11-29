@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -79,14 +80,16 @@ function newPerson(sqlite: DatabaseSync, name: string) {
 }
 
 function add(db: D1Database, userId: string, role: 'member' | 'billing') {
-	return addOrgMember({
-		db,
-		orgId,
-		userId,
-		role,
-		invitedByUserId: ownerId,
-		audit: createTestOrgAuditWriter(),
-	})
+	return runEdge(
+		addOrgMember({
+			db,
+			orgId,
+			userId,
+			role,
+			invitedByUserId: ownerId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 }
 
 function liveRole(sqlite: DatabaseSync, userId: string) {
@@ -111,7 +114,7 @@ test('a full comped seat cap refuses a new seat with a message for org admins', 
 		'This organization has used all 2 complimentary seats. An Owner or Admin can remove a member or move one to the Billing role to free a seat, or email support@kody.codes to ask for more seats.',
 	)
 	expect(liveRole(sqlite, blocked)).toBeUndefined()
-	expect(await countLiveSeats(db, orgId)).toBe(2)
+	expect(await runEdge(countLiveSeats(db, orgId))).toBe(2)
 })
 
 test('seats under the cap, Billing members, and live members are not blocked', async () => {
@@ -125,47 +128,53 @@ test('seats under the cap, Billing members, and live members are not blocked', a
 	expect(liveRole(sqlite, billing)).toBe('billing')
 
 	await add(db, second, 'member')
-	expect(await countLiveSeats(db, orgId)).toBe(2)
+	expect(await runEdge(countLiveSeats(db, orgId))).toBe(2)
 	await expect(
-		assertCompedSeatAvailable(db, orgId, second),
+		runEdge(assertCompedSeatAvailable(db, orgId, second)),
 	).resolves.toBeUndefined()
-	await expect(assertCompedSeatAvailable(db, orgId)).rejects.toBeInstanceOf(
-		CompedSeatLimitError,
-	)
+	await expect(
+		runEdge(assertCompedSeatAvailable(db, orgId)),
+	).rejects.toBeInstanceOf(CompedSeatLimitError)
 })
 
 test('members already past a newly applied cap keep their seats; freeing seats reopens joins', async () => {
 	const { sqlite, db } = setup({ compedSeats: 2, members: 3 })
-	expect(await countLiveSeats(db, orgId)).toBe(4)
+	expect(await runEdge(countLiveSeats(db, orgId))).toBe(4)
 	await expect(
 		add(db, newPerson(sqlite, 'late'), 'member'),
 	).rejects.toBeInstanceOf(CompedSeatLimitError)
 
 	const existing = testStableUserIdFromEmail('existing-0@example.com')
-	await updateOrgMemberRole({
-		db,
-		orgId,
-		userId: existing,
-		role: 'admin',
-		audit: createTestOrgAuditWriter(),
-	})
-	expect(liveRole(sqlite, existing)).toBe('admin')
-	await updateOrgMemberRole({
-		db,
-		orgId,
-		userId: existing,
-		role: 'billing',
-		audit: createTestOrgAuditWriter(),
-	})
-	expect(liveRole(sqlite, existing)).toBe('billing')
-	await expect(
+	await runEdge(
 		updateOrgMemberRole({
 			db,
 			orgId,
 			userId: existing,
-			role: 'member',
+			role: 'admin',
 			audit: createTestOrgAuditWriter(),
 		}),
+	)
+	expect(liveRole(sqlite, existing)).toBe('admin')
+	await runEdge(
+		updateOrgMemberRole({
+			db,
+			orgId,
+			userId: existing,
+			role: 'billing',
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
+	expect(liveRole(sqlite, existing)).toBe('billing')
+	await expect(
+		runEdge(
+			updateOrgMemberRole({
+				db,
+				orgId,
+				userId: existing,
+				role: 'member',
+				audit: createTestOrgAuditWriter(),
+			}),
+		),
 	).rejects.toBeInstanceOf(CompedSeatLimitError)
 	expect(liveRole(sqlite, existing)).toBe('billing')
 
@@ -181,29 +190,33 @@ test('members already past a newly applied cap keep their seats; freeing seats r
 			 WHERE org_id = ? AND user_id = ?`,
 		)
 		.run(orgId, testStableUserIdFromEmail('existing-2@example.com'))
-	await updateOrgMemberRole({
-		db,
-		orgId,
-		userId: existing,
-		role: 'member',
-		audit: createTestOrgAuditWriter(),
-	})
+	await runEdge(
+		updateOrgMemberRole({
+			db,
+			orgId,
+			userId: existing,
+			role: 'member',
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	expect(liveRole(sqlite, existing)).toBe('member')
 })
 
 test('seat invites are refused at creation when the cap is full; Billing invites are not', async () => {
 	const { db } = setup({ compedSeats: 1 })
 	const invite = (role: 'member' | 'billing') =>
-		createInvite({
-			db,
-			orgId,
-			kind: 'membership',
-			role,
-			inviteeEmail: `${role}-invitee@example.com`,
-			invitedByUserId: ownerId,
-			tokenHash: crypto.randomUUID(),
-			audit: createTestOrgAuditWriter(),
-		})
+		runEdge(
+			createInvite({
+				db,
+				orgId,
+				kind: 'membership',
+				role,
+				inviteeEmail: `${role}-invitee@example.com`,
+				invitedByUserId: ownerId,
+				tokenHash: crypto.randomUUID(),
+				audit: createTestOrgAuditWriter(),
+			}),
+		)
 
 	await expect(invite('member')).rejects.toBeInstanceOf(CompedSeatLimitError)
 	await expect(invite('billing')).resolves.toBeDefined()

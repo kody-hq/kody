@@ -1,4 +1,15 @@
-import { runD1WithRetry } from '#worker/d1-retry.ts'
+// effect-edge: Cloudflare waitUntil takes a Promise
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import { isResourceChangeAuditAction } from '#worker/resource-events/projection.ts'
 
 /**
@@ -81,11 +92,13 @@ function serializeDetails(
 	})
 }
 
-export function buildOrgAuditOutboxPayload(
+export const buildOrgAuditOutboxPayload = Effect.fn(
+	'orgs/org-audit-outbox.buildOrgAuditOutboxPayload',
+)(function* (
 	writer: OrgAuditWriter,
 	event: OrgAuditOutboxEvent,
-): OrgAuditOutboxPayload {
-	const createdAt = new Date().toISOString()
+): Effect.fn.Return<OrgAuditOutboxPayload, unknown> {
+	const createdAt = new Date(yield* Clock.currentTimeMillis).toISOString()
 	return {
 		id: crypto.randomUUID(),
 		orgId: event.orgId,
@@ -103,15 +116,17 @@ export function buildOrgAuditOutboxPayload(
 		createdAt,
 		...(writer.cause ? { cause: writer.cause } : {}),
 	}
-}
+})
 
-export function planOrgAuditOutbox(
+export const planOrgAuditOutbox = Effect.fn(
+	'orgs/org-audit-outbox.planOrgAuditOutbox',
+)(function* (
 	writer: OrgAuditWriter,
 	event: OrgAuditOutboxEvent,
-): OrgAuditOutboxPlan {
-	const payload = buildOrgAuditOutboxPayload(writer, event)
+): Effect.fn.Return<OrgAuditOutboxPlan, unknown> {
+	const payload = yield* buildOrgAuditOutboxPayload(writer, event)
 	return { outboxId: payload.id, payload }
-}
+})
 
 /**
  * With `onlyIfChanged`, the row is written only when the statement run just
@@ -138,10 +153,12 @@ export function orgAuditOutboxInsertStatement(
 		)
 }
 
-export function parseOrgAuditOutboxPayload(
+export const parseOrgAuditOutboxPayload = Effect.fn(
+	'orgs/org-audit-outbox.parseOrgAuditOutboxPayload',
+)(function* (
 	raw: string,
-): OrgAuditOutboxPayload | null {
-	try {
+): Effect.fn.Return<OrgAuditOutboxPayload | null, unknown> {
+	return yield* Effect.sync(function () {
 		const parsed = JSON.parse(raw) as OrgAuditOutboxPayload
 		if (
 			typeof parsed.id !== 'string' ||
@@ -153,108 +170,137 @@ export function parseOrgAuditOutboxPayload(
 			return null
 		}
 		return parsed
-	} catch {
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				void cause
+
+				return null
+			}),
+		),
+	)
+})
 
 export type OrgAuditOutboxDeliveryResult = 'inserted' | 'already_exists'
 
-export async function deliverOrgAuditOutboxPayload(
+export const deliverOrgAuditOutboxPayload = Effect.fn(
+	'orgs/org-audit-outbox.deliverOrgAuditOutboxPayload',
+)(function* (
 	auditDb: D1Database,
 	payload: OrgAuditOutboxPayload,
-): Promise<OrgAuditOutboxDeliveryResult> {
-	const insert = await runD1WithRetry(() =>
-		auditDb
-			.prepare(
-				`INSERT OR IGNORE INTO org_audit_events (
+): Effect.fn.Return<OrgAuditOutboxDeliveryResult, unknown> {
+	const insert = yield* d1(
+		'orgs/org-audit-outbox.deliverOrgAuditOutboxPayload.run',
+		() =>
+			auditDb
+				.prepare(
+					`INSERT OR IGNORE INTO org_audit_events (
 					id, org_id, actor_user_id, actor_username, credential_kind,
 					credential_id, action, resource_type, resource_id, target_user_id,
 					result, details_json, ip_hash, created_at
 				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			)
-			.bind(
-				payload.id,
-				payload.orgId,
-				payload.actorUserId,
-				payload.actorUsername,
-				payload.credentialKind,
-				payload.credentialId,
-				payload.action,
-				payload.resourceType,
-				payload.resourceId,
-				payload.targetUserId,
-				payload.result,
-				payload.detailsJson,
-				payload.ipHash,
-				payload.createdAt,
-			)
-			.run(),
-	)
+				)
+				.bind(
+					payload.id,
+					payload.orgId,
+					payload.actorUserId,
+					payload.actorUsername,
+					payload.credentialKind,
+					payload.credentialId,
+					payload.action,
+					payload.resourceType,
+					payload.resourceId,
+					payload.targetUserId,
+					payload.result,
+					payload.detailsJson,
+					payload.ipHash,
+					payload.createdAt,
+				)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	if ((insert.meta?.changes ?? 0) > 0) return 'inserted'
-	const existing = await auditDb
-		.prepare(`SELECT 1 AS ok FROM org_audit_events WHERE id = ?`)
-		.bind(payload.id)
-		.first<{ ok: number }>()
+	const existing = yield* d1(
+		'orgs/org-audit-outbox.deliverOrgAuditOutboxPayload.first',
+		() =>
+			auditDb
+				.prepare(`SELECT 1 AS ok FROM org_audit_events WHERE id = ?`)
+				.bind(payload.id)
+				.first<{ ok: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (existing?.ok) return 'already_exists'
-	throw new Error(`org_audit_outbox_delivery_failed:${payload.id}`)
-}
+	return yield* Effect.fail(
+		new Error(`org_audit_outbox_delivery_failed:${payload.id}`),
+	)
+})
 
-async function deleteOrgAuditOutboxRow(appDb: D1Database, outboxId: string) {
-	await runD1WithRetry(() =>
+const deleteOrgAuditOutboxRow = Effect.fn(
+	'orgs/org-audit-outbox.deleteOrgAuditOutboxRow',
+)(function* (appDb: D1Database, outboxId: string) {
+	yield* d1('orgs/org-audit-outbox.deleteOrgAuditOutboxRow.run', () =>
 		appDb
 			.prepare(`DELETE FROM org_audit_outbox WHERE id = ?`)
 			.bind(outboxId)
 			.run(),
-	)
-}
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * Inserts into AUDIT_DB and removes the outbox row. Returns false when AUDIT_DB
  * is unavailable so a scheduled drain can retry. Re-reads the outbox payload
  * before insert so a concurrent user-purge redaction is not lost.
  */
-export async function tryDeliverOrgAuditOutboxPlan(
+export const tryDeliverOrgAuditOutboxPlan = Effect.fn(
+	'orgs/org-audit-outbox.tryDeliverOrgAuditOutboxPlan',
+)(function* (
 	writer: OrgAuditWriter,
 	plan: OrgAuditOutboxPlan,
-): Promise<boolean> {
-	try {
-		const live = await writer.appDb
-			.prepare(`SELECT payload_json FROM org_audit_outbox WHERE id = ?`)
-			.bind(plan.outboxId)
-			.first<{ payload_json: string }>()
+): Effect.fn.Return<boolean, unknown> {
+	return yield* Effect.gen(function* () {
+		const live = yield* d1(
+			'orgs/org-audit-outbox.tryDeliverOrgAuditOutboxPlan.first',
+			() =>
+				writer.appDb
+					.prepare(`SELECT payload_json FROM org_audit_outbox WHERE id = ?`)
+					.bind(plan.outboxId)
+					.first<{ payload_json: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		if (!live) return true
 		const payload =
-			parseOrgAuditOutboxPayload(live.payload_json) ?? plan.payload
-		const delivery = await deliverOrgAuditOutboxPayload(writer.db, payload)
+			(yield* parseOrgAuditOutboxPayload(live.payload_json)) ?? plan.payload
+		const delivery = yield* deliverOrgAuditOutboxPayload(writer.db, payload)
 		if (delivery === 'inserted' || delivery === 'already_exists') {
 			// Only the delivery that inserted the row emits, so a retried or
 			// concurrent drain never emits the same change twice. It emits
 			// before the outbox delete: a retry after a failed delete sees
 			// `already_exists` and would never emit.
 			if (delivery === 'inserted') {
-				await scheduleResourceChangeEvent(writer.env, payload)
+				yield* scheduleResourceChangeEvent(writer.env, payload)
 			}
-			await deleteOrgAuditOutboxRow(writer.appDb, plan.outboxId)
+			yield* deleteOrgAuditOutboxRow(writer.appDb, plan.outboxId)
 			return true
 		}
 		return false
-	} catch {
-		return false
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				void cause
+
+				return false
+			}),
+		),
+	)
+})
 
 /**
  * Emit the resource change event for a newly inserted, successful audit row
  * after the response. Best-effort: delivery failures are logged in
  * `resource-events/dispatch.ts` and never fail the change.
  */
-async function scheduleResourceChangeEvent(
-	env: Env | undefined,
-	payload: OrgAuditOutboxPayload,
-) {
-	if (!env || payload.result !== 'success') return
-	if (!isResourceChangeAuditAction(payload.action)) return
+const scheduleResourceChangeEvent = Effect.fn(
+	'orgs/org-audit-outbox.scheduleResourceChangeEvent',
+)(function* (env: Env | undefined, payload: OrgAuditOutboxPayload) {
+	if (!env || payload.result !== 'success') return undefined
+	if (!isResourceChangeAuditAction(payload.action)) return undefined
 	const logFailure = (error: unknown) => {
 		console.error('resource-change-event-failed', {
 			action: payload.action,
@@ -262,60 +308,82 @@ async function scheduleResourceChangeEvent(
 			error,
 		})
 	}
-	try {
+	yield* Effect.gen(function* () {
 		// Loaded lazily so plain Node tools that import the audit outbox (the
 		// CLI OpenAPI generator) do not need the Workers runtime.
-		const { waitUntil } = await import('cloudflare:workers')
+		const { waitUntil } = yield* outbound(
+			'orgs/org-audit-outbox.scheduleResourceChangeEvent.import',
+			() => import('cloudflare:workers'),
+			{ timeout: outboundTimeoutMs.http },
+		).pipe(Effect.mapError(outboundCause))
 		waitUntil(
-			import('#worker/resource-events/dispatch.ts')
-				.then(({ dispatchResourceChangeEvent }) =>
-					dispatchResourceChangeEvent({ env, payload }),
-				)
-				.catch(logFailure),
+			runEdge(
+				Effect.gen(function* () {
+					const { dispatchResourceChangeEvent } = yield* outbound(
+						'orgs/org-audit-outbox.scheduleResourceChangeEvent.importDispatch',
+						() => import('#worker/resource-events/dispatch.ts'),
+						{ timeout: outboundTimeoutMs.http },
+					).pipe(Effect.mapError(outboundCause))
+					yield* legacy(
+						'orgs/org-audit-outbox.dispatchResourceChangeEvent',
+						() => dispatchResourceChangeEvent({ env, payload }),
+					)
+				}).pipe(Effect.catch((error) => Effect.sync(() => logFailure(error)))),
+			),
 		)
-	} catch (error) {
-		logFailure(error)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				const error = Cause.squash(cause)
 
-export async function redactOrgAuditOutboxActorIdsForDeletedUser(input: {
-	appDb: D1Database
-	userId: string
-}) {
-	await runD1WithRetry(() =>
-		input.appDb
-			.prepare(
-				`UPDATE org_audit_outbox
+				logFailure(error)
+			}),
+		),
+	)
+})
+
+export const redactOrgAuditOutboxActorIdsForDeletedUser = Effect.fn(
+	'orgs/org-audit-outbox.redactOrgAuditOutboxActorIdsForDeletedUser',
+)(function* (input: { appDb: D1Database; userId: string }) {
+	yield* d1(
+		'orgs/org-audit-outbox.redactOrgAuditOutboxActorIdsForDeletedUser.run',
+		() =>
+			input.appDb
+				.prepare(
+					`UPDATE org_audit_outbox
 				 SET payload_json = json_set(payload_json, '$.actorUserId', 'deleted-user')
 				 WHERE json_extract(payload_json, '$.actorUserId') = ?`,
-			)
-			.bind(input.userId)
-			.run(),
-	)
-}
+				)
+				.bind(input.userId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function enqueueOrgAuditOutbox(
+export const enqueueOrgAuditOutbox = Effect.fn(
+	'orgs/org-audit-outbox.enqueueOrgAuditOutbox',
+)(function* (
 	writer: OrgAuditWriter,
 	event: OrgAuditOutboxEvent,
-): Promise<OrgAuditOutboxPlan> {
-	const plan = planOrgAuditOutbox(writer, event)
-	await runD1WithRetry(() =>
+): Effect.fn.Return<OrgAuditOutboxPlan, unknown> {
+	const plan = yield* planOrgAuditOutbox(writer, event)
+	yield* d1('orgs/org-audit-outbox.enqueueOrgAuditOutbox.run', () =>
 		orgAuditOutboxInsertStatement(writer.appDb, plan).run(),
-	)
+	).pipe(Effect.mapError(outboundCause))
 	return plan
-}
+})
 
-export async function commitOrgAuditOutbox(
-	writer: OrgAuditWriter,
-	plan: OrgAuditOutboxPlan,
-) {
-	await tryDeliverOrgAuditOutboxPlan(writer, plan)
-}
+export const commitOrgAuditOutbox = Effect.fn(
+	'orgs/org-audit-outbox.commitOrgAuditOutbox',
+)(function* (writer: OrgAuditWriter, plan: OrgAuditOutboxPlan) {
+	yield* tryDeliverOrgAuditOutboxPlan(writer, plan)
+})
 
 const drainBatchSize = 50
 const drainTimeBudgetMs = 10_000
 
-export async function drainOrgAuditOutbox(input: {
+export const drainOrgAuditOutbox = Effect.fn(
+	'orgs/org-audit-outbox.drainOrgAuditOutbox',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'AUDIT_DB'> & Partial<Env>
 	now?: Date
 	clock?: () => number
@@ -357,34 +425,38 @@ export async function drainOrgAuditOutbox(input: {
 
 	while ((input.clock ?? Date.now)() < deadline) {
 		const rows: { results: Array<OutboxDrainRow> } = cursor
-			? await input.env.APP_DB.prepare(
-					`SELECT id, payload_json, created_at
+			? yield* d1('orgs/org-audit-outbox.drainOrgAuditOutbox.all', () =>
+					input.env.APP_DB.prepare(
+						`SELECT id, payload_json, created_at
 					 FROM org_audit_outbox
 					 WHERE (created_at > ? OR (created_at = ? AND id > ?))
 					 ORDER BY created_at ASC, id ASC
 					 LIMIT ?`,
-				)
-					.bind(cursor.createdAt, cursor.createdAt, cursor.id, batchLimit)
-					.all<OutboxDrainRow>()
-			: await input.env.APP_DB.prepare(
-					`SELECT id, payload_json, created_at
+					)
+						.bind(cursor!.createdAt, cursor!.createdAt, cursor!.id, batchLimit)
+						.all<OutboxDrainRow>(),
+				).pipe(Effect.mapError(outboundCause))
+			: yield* d1('orgs/org-audit-outbox.drainOrgAuditOutbox.all', () =>
+					input.env.APP_DB.prepare(
+						`SELECT id, payload_json, created_at
 					 FROM org_audit_outbox
 					 ORDER BY created_at ASC, id ASC
 					 LIMIT ?`,
-				)
-					.bind(batchLimit)
-					.all<OutboxDrainRow>()
+					)
+						.bind(batchLimit)
+						.all<OutboxDrainRow>(),
+				).pipe(Effect.mapError(outboundCause))
 		if (rows.results.length === 0) break
 		for (const row of rows.results) {
 			if ((input.clock ?? Date.now)() >= deadline) break
 			cursor = { createdAt: row.created_at, id: row.id }
-			const payload = parseOrgAuditOutboxPayload(row.payload_json)
+			const payload = yield* parseOrgAuditOutboxPayload(row.payload_json)
 			if (!payload) {
 				errors += 1
 				console.error('org_audit_outbox_invalid_payload', { id: row.id })
 				continue
 			}
-			const ok = await tryDeliverOrgAuditOutboxPlan(writer, {
+			const ok = yield* tryDeliverOrgAuditOutboxPlan(writer, {
 				outboxId: row.id,
 				payload,
 			})
@@ -397,13 +469,17 @@ export async function drainOrgAuditOutbox(input: {
 		if (rows.results.length < batchLimit) break
 	}
 
-	const remaining = await input.env.APP_DB.prepare(
-		`SELECT COUNT(*) AS count FROM org_audit_outbox`,
-	).first<{ count: number }>()
+	const remaining = yield* d1(
+		'orgs/org-audit-outbox.drainOrgAuditOutbox.first',
+		() =>
+			input.env.APP_DB.prepare(
+				`SELECT COUNT(*) AS count FROM org_audit_outbox`,
+			).first<{ count: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		status: 'ok' as const,
 		delivered,
 		remaining: remaining?.count ?? 0,
 		errors,
 	}
-}
+})

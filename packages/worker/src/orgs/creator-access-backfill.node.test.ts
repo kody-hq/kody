@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -120,12 +121,14 @@ test('dry run counts, apply writes creator grants once, and reruns are no-ops', 
 		published('person-member', 'pkg-deleted'),
 		published('person-member', 'pkg-revoked'),
 	])
-	const dryRun = await runCreatorAccessBackfill({
-		env,
-		dryRun: true,
-		audit: null,
-		afterOrgId: null,
-	})
+	const dryRun = await runEdge(
+		runCreatorAccessBackfill({
+			env,
+			dryRun: true,
+			audit: null,
+			afterOrgId: null,
+		}),
+	)
 	expect(dryRun).toMatchObject({
 		orgsScanned: 1,
 		would_grant: 3,
@@ -142,12 +145,14 @@ test('dry run counts, apply writes creator grants once, and reruns are no-ops', 
 			.get(),
 	).toEqual({ n: 0 })
 
-	const applied = await runCreatorAccessBackfill({
-		env,
-		dryRun: false,
-		audit: createTestOrgAuditWriter({ db: auditDb, appDb: env.APP_DB }),
-		afterOrgId: null,
-	})
+	const applied = await runEdge(
+		runCreatorAccessBackfill({
+			env,
+			dryRun: false,
+			audit: createTestOrgAuditWriter({ db: auditDb, appDb: env.APP_DB }),
+			afterOrgId: null,
+		}),
+	)
 	expect(applied).toMatchObject({ would_grant: 0, granted: 3 })
 	expect(
 		sqlite
@@ -180,12 +185,14 @@ test('dry run counts, apply writes creator grants once, and reruns are no-ops', 
 		},
 	])
 
-	const rerun = await runCreatorAccessBackfill({
-		env,
-		dryRun: false,
-		audit: createTestOrgAuditWriter({ db: auditDb, appDb: env.APP_DB }),
-		afterOrgId: null,
-	})
+	const rerun = await runEdge(
+		runCreatorAccessBackfill({
+			env,
+			dryRun: false,
+			audit: createTestOrgAuditWriter({ db: auditDb, appDb: env.APP_DB }),
+			afterOrgId: null,
+		}),
+	)
 	expect(rerun).toMatchObject({
 		granted: 0,
 		would_grant: 0,

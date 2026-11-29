@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * What each approval bundle item grants, in plain language, as one person
  * sees it. Reads only: approving lives in `#app/approval-bundle-decisions.ts`,
@@ -125,16 +128,22 @@ function packageView(
  * still check that for `canApprove`; write-only agents (typical API tokens)
  * must still see went_public rows that the page shows.
  */
-async function loadPublishablePackage(
+const loadPublishablePackage = Effect.fn(
+	'approval-bundles/item-views.loadPublishablePackage',
+)(function* (
 	viewer: ApprovalViewer,
 	packageId: string,
-): Promise<SavedPackageRecord | null> {
-	const savedPackage = await getSavedPackageById(viewer.env.APP_DB, {
-		userId: viewer.request.org.id,
-		packageId,
-	})
+): Effect.fn.Return<SavedPackageRecord | null, unknown> {
+	const savedPackage = yield* legacy(
+		'approval-bundles/item-views.loadPublishablePackage.getSavedPackageById',
+		() =>
+			getSavedPackageById(viewer.env.APP_DB, {
+				userId: viewer.request.org.id,
+				packageId,
+			}),
+	)
 	if (!savedPackage) return null
-	const access = await computeEffectivePermissions({
+	const access = yield* computeEffectivePermissions({
 		env: viewer.env,
 		request: viewer.request,
 	})
@@ -148,14 +157,13 @@ async function loadPublishablePackage(
 		}),
 	).allowed
 	return allowed ? savedPackage : null
-}
+})
 
 /** Whether the viewer may approve publish / went_public items. */
-async function viewerCanApprovePublish(
-	viewer: ApprovalViewer,
-	savedPackage: SavedPackageRecord,
-) {
-	const access = await computeEffectivePermissions({
+const viewerCanApprovePublish = Effect.fn(
+	'approval-bundles/item-views.viewerCanApprovePublish',
+)(function* (viewer: ApprovalViewer, savedPackage: SavedPackageRecord) {
+	const access = yield* computeEffectivePermissions({
 		env: viewer.env,
 		request: viewer.request,
 	})
@@ -168,7 +176,7 @@ async function viewerCanApprovePublish(
 			label: savedPackage.kodyId,
 		}),
 	).allowed
-}
+})
 
 function unavailable(
 	ref: ApprovalItemRef,
@@ -278,12 +286,17 @@ function describeMatch(resolution: {
 		.join(', ')}); runs need a mapping to pick one.`
 }
 
-async function credentialNeedGrant(
+const credentialNeedGrant = Effect.fn(
+	'approval-bundles/item-views.credentialNeedGrant',
+)(function* (
 	viewer: ApprovalViewer,
 	change: CredentialNeedChange,
 	packageId: string,
-): Promise<ApprovalGrantLine> {
-	const usable = await usableCredentials(viewer, packageId)
+): Effect.fn.Return<ApprovalGrantLine, unknown> {
+	const usable = yield* legacy(
+		'approval-bundles/item-views.credentialNeedGrant.usableCredentials',
+		() => usableCredentials(viewer, packageId),
+	)
 	const after = change.after
 	const resolution = resolveNeedCandidates(
 		{
@@ -307,7 +320,7 @@ async function credentialNeedGrant(
 		after: describeNeedShape(after),
 		match: describeMatch(resolution),
 	}
-}
+})
 
 function describeNeedBefore(change: CredentialNeedChange) {
 	switch (change.change) {
@@ -324,21 +337,27 @@ function describeNeedBefore(change: CredentialNeedChange) {
 	}
 }
 
-async function publishItemView(
+const publishItemView = Effect.fn(
+	'approval-bundles/item-views.publishItemView',
+)(function* (
 	viewer: ApprovalViewer,
 	ref: Extract<ApprovalItemRef, { type: 'publish' }>,
 	decision: ApprovalBundleDecisionRecord | null,
-): Promise<ApprovalItemView> {
-	const request = await getPackageApprovalRequestForOwner(viewer.env.APP_DB, {
-		id: ref.requestId,
-		ownerUserId: viewer.request.org.id,
-	})
+): Effect.fn.Return<ApprovalItemView, unknown> {
+	const request = yield* legacy(
+		'approval-bundles/item-views.publishItemView.getPackageApprovalRequestForOwner',
+		() =>
+			getPackageApprovalRequestForOwner(viewer.env.APP_DB, {
+				id: ref.requestId,
+				ownerUserId: viewer.request.org.id,
+			}),
+	)
 	if (!request) return unavailable(ref, decision)
-	const savedPackage = await loadPublishablePackage(viewer, request.packageId)
+	const savedPackage = yield* loadPublishablePackage(viewer, request.packageId)
 	if (!savedPackage) return unavailable(ref, decision)
-	const source = await getEntitySourceById(
-		viewer.env.APP_DB,
-		savedPackage.sourceId,
+	const source = yield* legacy(
+		'approval-bundles/item-views.publishItemView.getEntitySourceById',
+		() => getEntitySourceById(viewer.env.APP_DB, savedPackage.sourceId),
 	)
 	const publishedCommit =
 		source?.user_id === viewer.request.org.id
@@ -356,7 +375,7 @@ async function publishItemView(
 		decision: decisionView(decision),
 	}
 	const state = publishItemState(request, publishedCommit, decision)
-	const mayPublish = await viewerCanApprovePublish(viewer, savedPackage)
+	const mayPublish = yield* viewerCanApprovePublish(viewer, savedPackage)
 	const publishState =
 		state.status === 'pending' && !mayPublish
 			? {
@@ -378,15 +397,17 @@ async function publishItemView(
 				title: 'Publish with changed credential needs',
 				summary:
 					'Approving publishes this version, which asks for the credentials below. The previously published version keeps serving until you approve. Denying drops this paused publish.',
-				grants: await Promise.all(
-					changes.map((change) =>
-						credentialNeedGrant(viewer, change, savedPackage.id),
-					),
+				grants: yield* Effect.forEach(
+					changes,
+					Effect.fnUntraced(function* (change) {
+						return yield* credentialNeedGrant(viewer, change, savedPackage.id)
+					}),
+					{ concurrency: 'unbounded' },
 				),
 			}
 		}
 		case 'went_public': {
-			const needLines = await wentPublicNeedLines(viewer, savedPackage)
+			const needLines = yield* wentPublicNeedLines(viewer, savedPackage)
 			return {
 				...base,
 				...(publishState.canApprove && needLines === null
@@ -397,7 +418,7 @@ async function publishItemView(
 								'Kody could not load the credentials this app asks for. Try again before approving.',
 						}
 					: publishState.canApprove &&
-						  !(await wentPublicCapabilitiesApproved(viewer, savedPackage))
+						  !(yield* wentPublicCapabilitiesApproved(viewer, savedPackage))
 						? {
 								...publishState,
 								canApprove: false,
@@ -426,24 +447,32 @@ async function publishItemView(
 		}
 		default: {
 			const exhaustive: never = request.reason
-			throw new Error(`Unknown approval reason: ${String(exhaustive)}`)
+			return yield* Effect.fail(
+				new Error(`Unknown approval reason: ${String(exhaustive)}`),
+			)
 		}
 	}
-}
+})
 
 /** The published credential needs a public app asks for, by who supplies them. */
-async function wentPublicNeedLines(
+const wentPublicNeedLines = Effect.fn(
+	'approval-bundles/item-views.wentPublicNeedLines',
+)(function* (
 	viewer: ApprovalViewer,
 	savedPackage: SavedPackageRecord,
-): Promise<Array<ApprovalGrantLine> | null> {
-	try {
+): Effect.fn.Return<Array<ApprovalGrantLine> | null, unknown> {
+	return yield* Effect.gen(function* () {
 		const needs = savedCredentialNeeds(
-			await loadPublishedCredentialNeeds({
-				env: viewer.env,
-				userId: viewer.request.org.id,
-				sourceId: savedPackage.sourceId,
-				request: viewer.request,
-			}),
+			yield* legacy(
+				'approval-bundles/item-views.wentPublicNeedLines.loadPublishedCredentialNeeds',
+				() =>
+					loadPublishedCredentialNeeds({
+						env: viewer.env,
+						userId: viewer.request.org.id,
+						sourceId: savedPackage.sourceId,
+						request: viewer.request,
+					}),
+			),
 		)
 		return needs.map((need) => ({
 			change: 'added' as const,
@@ -456,14 +485,20 @@ async function wentPublicNeedLines(
 			after: `${describeNeedShape(need)}. ${describeNeedSupplier(need)}`,
 			match: null,
 		}))
-	} catch (error) {
-		console.error('Failed to load credential needs for went_public item:', {
-			packageId: savedPackage.id,
-			error: getErrorMessage(error),
-		})
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				const error = Cause.squash(cause)
+
+				console.error('Failed to load credential needs for went_public item:', {
+					packageId: savedPackage.id,
+					error: getErrorMessage(error),
+				})
+				return null
+			}),
+		),
+	)
+})
 
 function describeNeedSupplier(need: SavedCredentialNeed) {
 	if (need.supplier === 'executor') {
@@ -478,27 +513,39 @@ function describeNeedSupplier(need: SavedCredentialNeed) {
 }
 
 /** Going public needs the live capability set approved first. */
-async function wentPublicCapabilitiesApproved(
-	viewer: ApprovalViewer,
-	savedPackage: SavedPackageRecord,
-) {
-	try {
-		const summary = await loadCapabilityApprovalSummary({
-			env: viewer.env,
-			ownerUserId: viewer.request.org.id as OwnerId,
-			savedPackage,
-			requestUrl: viewer.baseUrl,
-		})
+const wentPublicCapabilitiesApproved = Effect.fn(
+	'approval-bundles/item-views.wentPublicCapabilitiesApproved',
+)(function* (viewer: ApprovalViewer, savedPackage: SavedPackageRecord) {
+	return yield* Effect.gen(function* () {
+		const summary = yield* legacy(
+			'approval-bundles/item-views.wentPublicCapabilitiesApproved.loadCapabilityApprovalSummary',
+			() =>
+				loadCapabilityApprovalSummary({
+					env: viewer.env,
+					ownerUserId: viewer.request.org.id as OwnerId,
+					savedPackage,
+					requestUrl: viewer.baseUrl,
+				}),
+		)
 		return summary.fingerprintMatchesApproval
-	} catch (error) {
-		// One unreadable package must not break the bundle; it can still be denied.
-		console.error('Failed to load capability summary for went_public item:', {
-			packageId: savedPackage.id,
-			error: getErrorMessage(error),
-		})
-		return false
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				const error = Cause.squash(cause)
+
+				// One unreadable package must not break the bundle; it can still be denied.
+				console.error(
+					'Failed to load capability summary for went_public item:',
+					{
+						packageId: savedPackage.id,
+						error: getErrorMessage(error),
+					},
+				)
+				return false
+			}),
+		),
+	)
+})
 
 function publishItemState(
 	request: PackageApprovalRequest,
@@ -559,15 +606,25 @@ function describeAnonymousRealtime(entry: CapabilitySetEntry) {
 		: 'Anonymous visitors can receive realtime broadcasts'
 }
 
-function readApprovedEntries(json: string | null): Array<CapabilitySetEntry> {
+const readApprovedEntries = Effect.fn(
+	'approval-bundles/item-views.readApprovedEntries',
+)(function* (
+	json: string | null,
+): Effect.fn.Return<Array<CapabilitySetEntry>, unknown> {
 	if (!json) return []
-	try {
+	return yield* Effect.sync(function () {
 		const parsed: unknown = JSON.parse(json)
 		return Array.isArray(parsed) ? (parsed as Array<CapabilitySetEntry>) : []
-	} catch {
-		return []
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				void cause
+
+				return []
+			}),
+		),
+	)
+})
 
 function describeCapabilityEntry(entry: CapabilitySetEntry) {
 	if (entry.kind === 'storage') return 'Package storage'
@@ -654,21 +711,27 @@ export function capabilityGrantLines(
 	return lines
 }
 
-async function capabilitiesSecurityAudit(
+const capabilitiesSecurityAudit = Effect.fn(
+	'approval-bundles/item-views.capabilitiesSecurityAudit',
+)(function* (
 	viewer: ApprovalViewer,
 	input: {
 		packageId: string
 		publishedCommit: string | null
 		fingerprint: string
 	},
-): Promise<ApprovalItemSecurityAudit | null> {
+): Effect.fn.Return<ApprovalItemSecurityAudit | null, unknown> {
 	if (!input.publishedCommit) return null
-	const audit = await loadCurrentPackageSecurityAudit(viewer.env.APP_DB, {
-		ownerUserId: viewer.request.org.id,
-		packageId: input.packageId,
-		publishedCommit: input.publishedCommit,
-		fingerprint: input.fingerprint,
-	})
+	const audit = yield* legacy(
+		'approval-bundles/item-views.capabilitiesSecurityAudit.loadCurrentPackageSecurityAudit',
+		() =>
+			loadCurrentPackageSecurityAudit(viewer.env.APP_DB, {
+				ownerUserId: viewer.request.org.id,
+				packageId: input.packageId,
+				publishedCommit: input.publishedCommit!,
+				fingerprint: input.fingerprint!,
+			}),
+	)
 	return audit
 		? {
 				status: 'audited',
@@ -677,26 +740,34 @@ async function capabilitiesSecurityAudit(
 				recordedAt: audit.recordedAt,
 			}
 		: { status: 'not_audited' }
-}
+})
 
-async function capabilitiesItemView(
+const capabilitiesItemView = Effect.fn(
+	'approval-bundles/item-views.capabilitiesItemView',
+)(function* (
 	viewer: ApprovalViewer,
 	ref: Extract<ApprovalItemRef, { type: 'capabilities' }>,
 	decision: ApprovalBundleDecisionRecord | null,
-): Promise<ApprovalItemView> {
-	const savedPackage = await loadPublishablePackage(viewer, ref.packageId)
+): Effect.fn.Return<ApprovalItemView, unknown> {
+	const savedPackage = yield* loadPublishablePackage(viewer, ref.packageId)
 	if (!savedPackage) return unavailable(ref, decision)
-	const summary = await loadCapabilityApprovalSummary({
-		env: viewer.env,
-		ownerUserId: viewer.request.org.id as OwnerId,
-		savedPackage,
-		requestUrl: viewer.baseUrl,
-	})
+	const summary = yield* legacy(
+		'approval-bundles/item-views.capabilitiesItemView.loadCapabilityApprovalSummary',
+		() =>
+			loadCapabilityApprovalSummary({
+				env: viewer.env,
+				ownerUserId: viewer.request.org.id as OwnerId,
+				savedPackage,
+				requestUrl: viewer.baseUrl,
+			}),
+	)
 	const grants = capabilityGrantLines(
-		readApprovedEntries(summary.latestApproval?.capabilitySetJson ?? null),
+		yield* readApprovedEntries(
+			summary.latestApproval?.capabilitySetJson ?? null,
+		),
 		summary.capabilitySet.entries,
 	)
-	const securityAudit = await capabilitiesSecurityAudit(viewer, {
+	const securityAudit = yield* capabilitiesSecurityAudit(viewer, {
 		packageId: savedPackage.id,
 		publishedCommit: summary.publishedCommit,
 		fingerprint: summary.capabilitySet.fingerprint,
@@ -764,7 +835,7 @@ async function capabilitiesItemView(
 		canApprove: true,
 		canDeny: true,
 	}
-}
+})
 
 function mappingWhere(target: CredentialMappingTarget) {
 	switch (target.type) {
@@ -804,28 +875,41 @@ function pickGrant(
 	}
 }
 
-async function credentialPicksItemView(
+const credentialPicksItemView = Effect.fn(
+	'approval-bundles/item-views.credentialPicksItemView',
+)(function* (
 	viewer: ApprovalViewer,
 	ref: Extract<ApprovalItemRef, { type: 'credential-picks' }>,
 	decision: ApprovalBundleDecisionRecord | null,
-): Promise<ApprovalItemView> {
+): Effect.fn.Return<ApprovalItemView, unknown> {
 	const personId = viewer.request.actor?.userId
 	if (!personId) return unavailable(ref, decision)
-	const recorded = await getRecordedCredentialProposal({
-		db: viewer.env.APP_DB,
-		id: ref.proposalId,
-		orgId: viewer.request.org.id,
-		personId,
-	})
+	const recorded = yield* legacy(
+		'approval-bundles/item-views.credentialPicksItemView.getRecordedCredentialProposal',
+		() =>
+			getRecordedCredentialProposal({
+				db: viewer.env.APP_DB,
+				id: ref.proposalId,
+				orgId: viewer.request.org.id,
+				personId,
+			}),
+	)
 	if (!recorded) return unavailable(ref, decision)
-	const scope = await loadPackageMappingScopeForRequest({
-		env: viewer.env,
-		baseUrl: viewer.baseUrl,
-		request: viewer.request,
-		packageIdOrKodyId: recorded.packageId,
-	})
+	const scope = yield* legacy(
+		'approval-bundles/item-views.credentialPicksItemView.loadPackageMappingScopeForRequest',
+		() =>
+			loadPackageMappingScopeForRequest({
+				env: viewer.env,
+				baseUrl: viewer.baseUrl,
+				request: viewer.request,
+				packageIdOrKodyId: recorded.packageId,
+			}),
+	)
 	if (!scope) return unavailable(ref, decision)
-	const { view } = await resolveCredentialApproval(scope, recorded.proposal)
+	const { view } = yield* legacy(
+		'approval-bundles/item-views.credentialPicksItemView.resolveCredentialApproval',
+		() => resolveCredentialApproval(scope, recorded.proposal),
+	)
 	const hostsById = new Map(
 		scope.usable.map((credential) => [credential.id, credential.hosts]),
 	)
@@ -881,23 +965,27 @@ async function credentialPicksItemView(
 		canApprove: view.canApprove,
 		canDeny: true,
 	}
-}
+})
 
-export async function loadApprovalItemView(
+export const loadApprovalItemView = Effect.fn(
+	'approval-bundles/item-views.loadApprovalItemView',
+)(function* (
 	viewer: ApprovalViewer,
 	ref: ApprovalItemRef,
 	decision: ApprovalBundleDecisionRecord | null = null,
-): Promise<ApprovalItemView> {
+): Effect.fn.Return<ApprovalItemView, unknown> {
 	switch (ref.type) {
 		case 'publish':
-			return publishItemView(viewer, ref, decision)
+			return yield* publishItemView(viewer, ref, decision)
 		case 'capabilities':
-			return capabilitiesItemView(viewer, ref, decision)
+			return yield* capabilitiesItemView(viewer, ref, decision)
 		case 'credential-picks':
-			return credentialPicksItemView(viewer, ref, decision)
+			return yield* credentialPicksItemView(viewer, ref, decision)
 		default: {
 			const exhaustive: never = ref
-			throw new Error(`Unknown approval item: ${JSON.stringify(exhaustive)}`)
+			return yield* Effect.fail(
+				new Error(`Unknown approval item: ${JSON.stringify(exhaustive)}`),
+			)
 		}
 	}
-}
+})

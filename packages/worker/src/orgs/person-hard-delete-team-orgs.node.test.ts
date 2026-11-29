@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 vi.unmock('#worker/audit-log.ts')
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -52,11 +54,12 @@ vi.mock('#worker/run-records/service.ts', async (importOriginal) => ({
 	}),
 }))
 vi.mock('#worker/org-transfer/apply.ts', () => ({
-	runOrgResourceTransfer: async () => ({
-		outcome: 'applied',
-		refusals: [],
-		leftovers: {},
-	}),
+	runOrgResourceTransfer: () =>
+		Effect.succeed({
+			outcome: 'applied',
+			refusals: [],
+			leftovers: {},
+		}),
 }))
 vi.mock('#worker/org-transfer/effects.ts', () => ({
 	defaultOrgTransferEffects: () => ({}),
@@ -200,12 +203,14 @@ function createHarness() {
 		person,
 		teamOrg,
 		async guest() {
-			const created = await createGuestAccount({
-				env,
-				requestIp: '203.0.113.7',
-				clientName: 'Test Agent',
-				now: new Date(old),
-			})
+			const created = await runEdge(
+				createGuestAccount({
+					env,
+					requestIp: '203.0.113.7',
+					clientName: 'Test Agent',
+					now: new Date(old),
+				}),
+			)
 			if (!created.ok) throw new Error('guest was not created')
 			return created
 		},
@@ -284,7 +289,7 @@ const paths: Array<{
 		name: 'unverified-account purge',
 		seed: async (h) => h.person('stale'),
 		run: async (h) => {
-			await pruneUnverifiedAccounts({ env: h.env, now })
+			await runEdge(pruneUnverifiedAccounts({ env: h.env, now }))
 		},
 		skippedAudit: 'unverified_account_purge_skipped',
 	},
@@ -292,7 +297,9 @@ const paths: Array<{
 		name: 'guest purge',
 		seed: async (h) => ({ stableUserId: (await h.guest()).personId }),
 		run: async (h) => {
-			await pruneExpiredGuestAccounts({ env: h.env, now: h.guestPurgeTime })
+			await runEdge(
+				pruneExpiredGuestAccounts({ env: h.env, now: h.guestPurgeTime }),
+			)
 		},
 		skippedAudit: 'guest_account_purge_skipped',
 	},
@@ -306,7 +313,9 @@ const paths: Array<{
 			return { stableUserId: guest.personId }
 		},
 		run: async (h) => {
-			await pruneExpiredGuestAccounts({ env: h.env, now: h.guestPurgeTime })
+			await runEdge(
+				pruneExpiredGuestAccounts({ env: h.env, now: h.guestPurgeTime }),
+			)
 		},
 		skippedAudit: 'guest_account_purge_skipped',
 	},
@@ -316,23 +325,27 @@ const paths: Array<{
 		run: async (h, person) => {
 			const { readGuestAccountByPerson } =
 				await import('#worker/guest/guest-accounts.ts')
-			const guest = await readGuestAccountByPerson(h.db, person.stableUserId)
+			const guest = await runEdge(
+				readGuestAccountByPerson(h.db, person.stableUserId),
+			)
 			if (!guest) throw new Error('guest row missing')
 			const target = h.person('claimer', { verified: true })
 			// No email binding here; the merge notice is best-effort.
 			consoleWarn.mockImplementation(() => {})
-			await mergeGuestIntoAccount({
-				env: h.env,
-				guest,
-				target: {
-					dbUserId: target.id,
-					personId: target.stableUserId,
-					personalOrgId: target.stableUserId,
-					username: target.username,
-					email: target.email,
-				},
-				baseUrl,
-			}).catch((error: unknown) => {
+			await runEdge(
+				mergeGuestIntoAccount({
+					env: h.env,
+					guest,
+					target: {
+						dbUserId: target.id,
+						personId: target.stableUserId,
+						personalOrgId: target.stableUserId,
+						username: target.username,
+						email: target.email,
+					},
+					baseUrl,
+				}),
+			).catch((error: unknown) => {
 				if (!(error instanceof GuestClaimError)) throw error
 			})
 		},
@@ -405,10 +418,12 @@ test('the unverified-account purge preview marks a blocked sole Owner', async ()
 	const teammate = h.person('teammate', { verified: true })
 	h.teamOrg(person.stableUserId, [[teammate.stableUserId, 'member']])
 
-	const preview = await listUnverifiedAccountPurgeCandidates({
-		env: h.env,
-		now,
-	})
+	const preview = await runEdge(
+		listUnverifiedAccountPurgeCandidates({
+			env: h.env,
+			now,
+		}),
+	)
 
 	expect(preview.candidates).toEqual([
 		expect.objectContaining({
@@ -429,11 +444,13 @@ test('blocked sole Owners at the head of the page do not stop the unverified-acc
 	})
 	const eligible = h.person('eligible')
 
-	const preview = await listUnverifiedAccountPurgeCandidates({
-		env: h.env,
-		now,
-	})
-	const result = await pruneUnverifiedAccounts({ env: h.env, now })
+	const preview = await runEdge(
+		listUnverifiedAccountPurgeCandidates({
+			env: h.env,
+			now,
+		}),
+	)
+	const result = await runEdge(pruneUnverifiedAccounts({ env: h.env, now }))
 
 	expect(preview.candidates.map((candidate) => candidate.stableUserId)).toEqual(
 		result.outcomes.map((outcome) => outcome.stableUserId),
@@ -460,7 +477,7 @@ test('a soft-deleted team org that had another member keeps its restore window',
 		.prepare(`UPDATE org_memberships SET deleted_at = ? WHERE org_id = ?`)
 		.run(deletedAt, orgId)
 
-	await pruneUnverifiedAccounts({ env: h.env, now })
+	await runEdge(pruneUnverifiedAccounts({ env: h.env, now }))
 
 	expect(h.personExists(person.stableUserId)).toBe(false)
 	expect(
@@ -514,7 +531,7 @@ test('memberless team org cleanup lists by default and purges only when asked', 
 		creatorDeleted: true,
 		packageCount: 1,
 	}
-	expect(await cleanupMemberlessTeamOrgs({ env: h.env })).toEqual({
+	expect(await runEdge(cleanupMemberlessTeamOrgs({ env: h.env }))).toEqual({
 		dryRun: true,
 		total: 1,
 		orgs: [listed],
@@ -524,11 +541,13 @@ test('memberless team org cleanup lists by default and purges only when asked', 
 	expect(h.orgState(orphan).orgRows).toBe(1)
 
 	expect(
-		await cleanupMemberlessTeamOrgs({
-			env: h.env,
-			dryRun: false,
-			actorUserId: owner.stableUserId,
-		}),
+		await runEdge(
+			cleanupMemberlessTeamOrgs({
+				env: h.env,
+				dryRun: false,
+				actorUserId: owner.stableUserId,
+			}),
+		),
 	).toEqual({
 		dryRun: false,
 		total: 1,
@@ -540,5 +559,7 @@ test('memberless team org cleanup lists by default and purges only when asked', 
 	expect(h.orgState(kept).orgRows).toBe(1)
 	expect(h.orgState('platform-org').orgRows).toBe(1)
 	expect(h.orgState(leaving.stableUserId).orgRows).toBe(1)
-	expect((await cleanupMemberlessTeamOrgs({ env: h.env })).total).toBe(0)
+	expect((await runEdge(cleanupMemberlessTeamOrgs({ env: h.env }))).total).toBe(
+		0,
+	)
 })

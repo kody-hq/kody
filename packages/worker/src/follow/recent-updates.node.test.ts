@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
@@ -53,21 +55,23 @@ function record(id: string, followerOrgId: string): FollowRecord {
 
 async function seed() {
 	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
-	await ensureFollowTables(db)
+	await runEdge(ensureFollowTables(db))
 	for (const [id, org] of [
 		['follow-a', orgA],
 		['follow-b', orgB],
 	] as const) {
-		await insertFollow(db, {
-			id,
-			followerOrgId: org,
-			creatorUserId: `user-${org}`,
-			targetKind: 'package',
-			targetOwnerId: 'org-owner',
-			targetId: 'pkg-1',
-			targetName: '@ada/notes',
-			createdAt: '2026-10-15T00:00:00.000Z',
-		})
+		await runEdge(
+			insertFollow(db, {
+				id,
+				followerOrgId: org,
+				creatorUserId: `user-${org}`,
+				targetKind: 'package',
+				targetOwnerId: 'org-owner',
+				targetId: 'pkg-1',
+				targetName: '@ada/notes',
+				createdAt: '2026-10-15T00:00:00.000Z',
+			}),
+		)
 	}
 	return db
 }
@@ -84,8 +88,8 @@ const subscriber = {
 
 function hooks(overrides: Partial<FollowDeliveryHooks> = {}) {
 	return {
-		loadTarget: async () => target,
-		resolveAccess: async () => ({ canCreate: true, canPush: true }),
+		loadTarget: () => Effect.succeed(target),
+		resolveAccess: () => Effect.succeed({ canCreate: true, canPush: true }),
 		loadSubscriptions: async () => [],
 		invoke: vi.fn(async () => ({ status: 200, body: { ok: true } })),
 		...overrides,
@@ -103,22 +107,26 @@ async function deliverPublished(
 	deliveryHooks: FollowDeliveryHooks,
 	follows = [record('follow-a', orgA)],
 ) {
-	await deliverFollowRecords({
-		env: { APP_DB: db } as Env,
-		follows,
-		now,
-		published,
-		hooks: deliveryHooks,
-	})
+	await runEdge(
+		deliverFollowRecords({
+			env: { APP_DB: db } as Env,
+			follows,
+			now,
+			published,
+			hooks: deliveryHooks,
+		}),
+	)
 }
 
 test('an event no package handles is stored as a recent update', async () => {
 	const db = await seed()
 	await deliverPublished(db, hooks())
-	const updates = await listFollowRecentUpdates(db, {
-		followerOrgId: orgA,
-		limit: 10,
-	})
+	const updates = await runEdge(
+		listFollowRecentUpdates(db, {
+			followerOrgId: orgA,
+			limit: 10,
+		}),
+	)
 	expect(updates).toEqual([
 		{
 			id: expect.any(String),
@@ -141,7 +149,9 @@ test('a handled event keeps today’s delivery and stores no recent update', asy
 	await deliverPublished(db, deliveryHooks)
 	expect(deliveryHooks.invoke).toHaveBeenCalledTimes(1)
 	expect(
-		await listFollowRecentUpdates(db, { followerOrgId: orgA, limit: 10 }),
+		await runEdge(
+			listFollowRecentUpdates(db, { followerOrgId: orgA, limit: 10 }),
+		),
 	).toEqual([])
 })
 
@@ -158,7 +168,9 @@ test('a subscription with no on enablement counts as unhandled', async () => {
 		}),
 	)
 	expect(
-		await listFollowRecentUpdates(db, { followerOrgId: orgA, limit: 10 }),
+		await runEdge(
+			listFollowRecentUpdates(db, { followerOrgId: orgA, limit: 10 }),
+		),
 	).toHaveLength(1)
 })
 
@@ -193,13 +205,17 @@ test('zero credits and failed handlers store no recent update', async () => {
 		}),
 	)
 	expect(
-		await listFollowRecentUpdates(db, { followerOrgId: orgA, limit: 10 }),
+		await runEdge(
+			listFollowRecentUpdates(db, { followerOrgId: orgA, limit: 10 }),
+		),
 	).toEqual([])
-	const row = await getFollowByTarget(db, {
-		followerOrgId: orgA,
-		targetKind: 'package',
-		targetId: 'pkg-1',
-	})
+	const row = await runEdge(
+		getFollowByTarget(db, {
+			followerOrgId: orgA,
+			targetKind: 'package',
+			targetId: 'pkg-1',
+		}),
+	)
 	expect(row?.lastDeliverySkipReason).toBe('zero_credits')
 })
 
@@ -227,7 +243,9 @@ test('incomplete discovery and filtered-out handlers store no recent update', as
 	await deliverPublished(db, filtered)
 	expect(filtered.invoke).not.toHaveBeenCalled()
 	expect(
-		await listFollowRecentUpdates(db, { followerOrgId: orgA, limit: 10 }),
+		await runEdge(
+			listFollowRecentUpdates(db, { followerOrgId: orgA, limit: 10 }),
+		),
 	).toEqual([])
 })
 
@@ -237,40 +255,51 @@ test('lost access pauses the follow and records nothing', async () => {
 	await deliverPublished(
 		db,
 		hooks({
-			resolveAccess: async () => ({ canCreate: false, canPush: false }),
+			resolveAccess: () => Effect.succeed({ canCreate: false, canPush: false }),
 			loadSubscriptions,
 		}),
 	)
-	await deliverPublished(db, hooks({ loadTarget: async () => null }), [
-		record('follow-b', orgB),
-	])
+	await deliverPublished(
+		db,
+		hooks({ loadTarget: () => Effect.succeed(null) }),
+		[record('follow-b', orgB)],
+	)
 	expect(loadSubscriptions).not.toHaveBeenCalled()
 	for (const org of [orgA, orgB]) {
 		expect(
-			await listFollowRecentUpdates(db, { followerOrgId: org, limit: 10 }),
+			await runEdge(
+				listFollowRecentUpdates(db, { followerOrgId: org, limit: 10 }),
+			),
 		).toEqual([])
-		const row = await getFollowByTarget(db, {
-			followerOrgId: org,
-			targetKind: 'package',
-			targetId: 'pkg-1',
-		})
+		const row = await runEdge(
+			getFollowByTarget(db, {
+				followerOrgId: org,
+				targetKind: 'package',
+				targetId: 'pkg-1',
+			}),
+		)
 		expect(row?.status).toBe('paused')
 	}
 })
 
 test('a push the follower cannot read is not recorded', async () => {
 	const db = await seed()
-	await deliverFollowRecords({
-		env: { APP_DB: db } as Env,
-		follows: [record('follow-a', orgA)],
-		now,
-		pushed: pushWindow(),
-		hooks: hooks({
-			resolveAccess: async () => ({ canCreate: true, canPush: false }),
+	await runEdge(
+		deliverFollowRecords({
+			env: { APP_DB: db } as Env,
+			follows: [record('follow-a', orgA)],
+			now,
+			pushed: pushWindow(),
+			hooks: hooks({
+				resolveAccess: () =>
+					Effect.succeed({ canCreate: true, canPush: false }),
+			}),
 		}),
-	})
+	)
 	expect(
-		await listFollowRecentUpdates(db, { followerOrgId: orgA, limit: 10 }),
+		await runEdge(
+			listFollowRecentUpdates(db, { followerOrgId: orgA, limit: 10 }),
+		),
 	).toEqual([])
 })
 
@@ -278,38 +307,48 @@ test('recent updates stay inside the follower org', async () => {
 	const db = await seed()
 	await deliverPublished(db, hooks())
 	expect(
-		await listFollowRecentUpdates(db, { followerOrgId: orgB, limit: 10 }),
+		await runEdge(
+			listFollowRecentUpdates(db, { followerOrgId: orgB, limit: 10 }),
+		),
 	).toEqual([])
 	expect(
-		await listFollowRecentUpdates(db, {
-			followerOrgId: orgB,
-			followId: 'follow-a',
-			limit: 10,
-		}),
+		await runEdge(
+			listFollowRecentUpdates(db, {
+				followerOrgId: orgB,
+				followId: 'follow-a',
+				limit: 10,
+			}),
+		),
 	).toEqual([])
 	// A row claiming another org's follow is never stored.
 	expect(
-		await insertFollowRecentUpdate(db, {
-			id: 'forged',
-			followerOrgId: orgB,
-			followId: 'follow-a',
-			dedupeKey: 'published:x',
-			detail: {
-				event: 'published',
-				publishedCommit: 'x',
-				previousCommit: null,
-			},
-			occurredAt: now.toISOString(),
-			createdAt: now.toISOString(),
-		}),
+		await runEdge(
+			insertFollowRecentUpdate(db, {
+				id: 'forged',
+				followerOrgId: orgB,
+				followId: 'follow-a',
+				dedupeKey: 'published:x',
+				detail: {
+					event: 'published',
+					publishedCommit: 'x',
+					previousCommit: null,
+				},
+				occurredAt: now.toISOString(),
+				createdAt: now.toISOString(),
+			}),
+		),
 	).toBe(false)
 	expect(
-		await listFollowRecentUpdates(db, { followerOrgId: orgA, limit: 10 }),
+		await runEdge(
+			listFollowRecentUpdates(db, { followerOrgId: orgA, limit: 10 }),
+		),
 	).toHaveLength(1)
 	// Org B unfollowing by id cannot remove org A's updates.
-	await deleteFollowForOrg(db, { followerOrgId: orgB, id: 'follow-a' })
+	await runEdge(deleteFollowForOrg(db, { followerOrgId: orgB, id: 'follow-a' }))
 	expect(
-		await listFollowRecentUpdates(db, { followerOrgId: orgA, limit: 10 }),
+		await runEdge(
+			listFollowRecentUpdates(db, { followerOrgId: orgA, limit: 10 }),
+		),
 	).toHaveLength(1)
 })
 
@@ -318,84 +357,108 @@ test('each follow keeps only its newest recent updates', async () => {
 	const extra = 5
 	for (let index = 0; index < followRecentUpdatesPerFollow + extra; index++) {
 		const at = new Date(now.getTime() + index * 1000).toISOString()
-		await insertFollowRecentUpdate(db, {
-			id: `update-${index}`,
-			followerOrgId: orgA,
-			followId: 'follow-a',
-			dedupeKey: `published:${index}`,
+		await runEdge(
+			insertFollowRecentUpdate(db, {
+				id: `update-${index}`,
+				followerOrgId: orgA,
+				followId: 'follow-a',
+				dedupeKey: `published:${index}`,
+				detail: {
+					event: 'published',
+					publishedCommit: `commit-${index}`,
+					previousCommit: null,
+				},
+				occurredAt: at,
+				createdAt: at,
+			}),
+		)
+	}
+	await runEdge(
+		insertFollowRecentUpdate(db, {
+			id: 'update-b',
+			followerOrgId: orgB,
+			followId: 'follow-b',
+			dedupeKey: 'published:b',
 			detail: {
 				event: 'published',
-				publishedCommit: `commit-${index}`,
+				publishedCommit: 'b',
 				previousCommit: null,
 			},
-			occurredAt: at,
-			createdAt: at,
-		})
-	}
-	await insertFollowRecentUpdate(db, {
-		id: 'update-b',
-		followerOrgId: orgB,
-		followId: 'follow-b',
-		dedupeKey: 'published:b',
-		detail: { event: 'published', publishedCommit: 'b', previousCommit: null },
-		occurredAt: now.toISOString(),
-		createdAt: now.toISOString(),
-	})
-	const kept = await listFollowRecentUpdates(db, {
-		followerOrgId: orgA,
-		limit: 100,
-	})
+			occurredAt: now.toISOString(),
+			createdAt: now.toISOString(),
+		}),
+	)
+	const kept = await runEdge(
+		listFollowRecentUpdates(db, {
+			followerOrgId: orgA,
+			limit: 100,
+		}),
+	)
 	expect(kept).toHaveLength(followRecentUpdatesPerFollow)
 	expect(kept[0]?.id).toBe(`update-${followRecentUpdatesPerFollow + extra - 1}`)
 	expect(kept.at(-1)?.id).toBe(`update-${extra}`)
 	expect(
-		await listFollowRecentUpdates(db, { followerOrgId: orgB, limit: 100 }),
+		await runEdge(
+			listFollowRecentUpdates(db, { followerOrgId: orgB, limit: 100 }),
+		),
 	).toHaveLength(1)
 })
 
 test('maintenance drops expired updates and updates of deleted follows', async () => {
 	const db = await seed()
 	const old = '2026-09-01T00:00:00.000Z'
-	await insertFollowRecentUpdate(db, {
-		id: 'expired',
-		followerOrgId: orgA,
-		followId: 'follow-a',
-		dedupeKey: 'published:old',
-		detail: {
-			event: 'published',
-			publishedCommit: 'old',
-			previousCommit: null,
-		},
-		occurredAt: old,
-		createdAt: old,
-	})
-	await insertFollowRecentUpdate(db, {
-		id: 'fresh',
-		followerOrgId: orgA,
-		followId: 'follow-a',
-		dedupeKey: 'published:new',
-		detail: {
-			event: 'published',
-			publishedCommit: 'new',
-			previousCommit: null,
-		},
-		occurredAt: now.toISOString(),
-		createdAt: now.toISOString(),
-	})
-	await insertFollowRecentUpdate(db, {
-		id: 'orphan',
-		followerOrgId: orgB,
-		followId: 'follow-b',
-		dedupeKey: 'published:b',
-		detail: { event: 'published', publishedCommit: 'b', previousCommit: null },
-		occurredAt: now.toISOString(),
-		createdAt: now.toISOString(),
-	})
+	await runEdge(
+		insertFollowRecentUpdate(db, {
+			id: 'expired',
+			followerOrgId: orgA,
+			followId: 'follow-a',
+			dedupeKey: 'published:old',
+			detail: {
+				event: 'published',
+				publishedCommit: 'old',
+				previousCommit: null,
+			},
+			occurredAt: old,
+			createdAt: old,
+		}),
+	)
+	await runEdge(
+		insertFollowRecentUpdate(db, {
+			id: 'fresh',
+			followerOrgId: orgA,
+			followId: 'follow-a',
+			dedupeKey: 'published:new',
+			detail: {
+				event: 'published',
+				publishedCommit: 'new',
+				previousCommit: null,
+			},
+			occurredAt: now.toISOString(),
+			createdAt: now.toISOString(),
+		}),
+	)
+	await runEdge(
+		insertFollowRecentUpdate(db, {
+			id: 'orphan',
+			followerOrgId: orgB,
+			followId: 'follow-b',
+			dedupeKey: 'published:b',
+			detail: {
+				event: 'published',
+				publishedCommit: 'b',
+				previousCommit: null,
+			},
+			occurredAt: now.toISOString(),
+			createdAt: now.toISOString(),
+		}),
+	)
 	await db.prepare(`DELETE FROM follows WHERE id = 'follow-b'`).run()
-	const result = await runFollowMaintenance({
-		env: { APP_DB: db } as Env,
-		now,
-	})
+	const result = await runEdge(
+		runFollowMaintenance({
+			env: { APP_DB: db } as Env,
+			now,
+		}),
+	)
 	expect(result.recentUpdatesDeleted).toBe(2)
 	const remaining = await db
 		.prepare(`SELECT id FROM follow_recent_updates ORDER BY id`)
@@ -442,18 +505,22 @@ test('a coalesced push window is one recent update, even when flushed twice', as
 	const pending = pushWindow()
 	expect(pending.totalCommitsCount).toBe(3)
 	for (let attempt = 0; attempt < 2; attempt++) {
-		await deliverFollowRecords({
-			env: { APP_DB: db } as Env,
-			follows: [record('follow-a', orgA)],
-			now,
-			pushed: pending,
-			hooks: hooks(),
-		})
+		await runEdge(
+			deliverFollowRecords({
+				env: { APP_DB: db } as Env,
+				follows: [record('follow-a', orgA)],
+				now,
+				pushed: pending,
+				hooks: hooks(),
+			}),
+		)
 	}
-	const updates = await listFollowRecentUpdates(db, {
-		followerOrgId: orgA,
-		limit: 10,
-	})
+	const updates = await runEdge(
+		listFollowRecentUpdates(db, {
+			followerOrgId: orgA,
+			limit: 10,
+		}),
+	)
 	expect(updates).toHaveLength(1)
 	expect(updates[0]?.detail).toEqual({
 		event: 'pushed',

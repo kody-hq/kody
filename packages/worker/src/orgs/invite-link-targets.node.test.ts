@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
@@ -17,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#worker/orgs/seat-sync-after-membership.ts', () => ({
 	syncSeatsAfterMembershipChange: (...args: Array<unknown>) =>
-		mocks.syncSeatsAfterMembershipChange(...args),
+		Effect.sync(() => mocks.syncSeatsAfterMembershipChange(...args)),
 }))
 
 const {
@@ -52,7 +54,7 @@ async function seed() {
 	sqlite = new DatabaseSync(':memory:')
 	db = createD1FromSqlite(sqlite)
 	auditDb = createAuditTestDb()
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	await ensureUsersTestSchema({
 		db,
 		columns: ['email_verified_at', 'avatar_key'],
@@ -78,22 +80,22 @@ async function seed() {
 				 ) VALUES (?, ?, ?, 'x', ?, ?, ?)`,
 			)
 			.run(person.id, username, email, person.personId, username, now)
-		await provisionPersonalOrg(db, {
-			stableUserId: person.personId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.personId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
 	db = withAccessEpochWriteGuard(db)
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: owner.personId,
 			audit: createTestOrgAuditWriter({ db: auditDb }),
 			slug: 'agency-co',
 			displayName: 'Agency Co',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	teamOrgId = (await db
@@ -125,33 +127,37 @@ function audit(actorUserId = owner.personId) {
 
 async function createLink(orgId: string, target: Target, maxUses?: number) {
 	const token = generateInviteLinkToken()
-	const tokenHash = await hashInviteLinkToken(token)
-	const created = await createOrgInviteLink({
-		db,
-		orgId,
-		target,
-		createdByUserId: owner.personId,
-		tokenHash,
-		maxUses,
-		audit: audit(),
-	})
-	const link = (await getInviteLinkByTokenHash(db, tokenHash))!
+	const tokenHash = await runEdge(hashInviteLinkToken(token))
+	const created = await runEdge(
+		createOrgInviteLink({
+			db,
+			orgId,
+			target,
+			createdByUserId: owner.personId,
+			tokenHash,
+			maxUses,
+			audit: audit(),
+		}),
+	)
+	const link = (await runEdge(getInviteLinkByTokenHash(db, tokenHash)))!
 	return { ...created, token, tokenHash, link }
 }
 
 async function redeemAsJoiner(tokenHash: string) {
-	const link = (await getInviteLinkByTokenHash(db, tokenHash))!
-	return await redeemOrgInviteLink({
-		db,
-		env: { APP_DB: db } as Env,
-		link,
-		user: {
-			userId: joiner.personId,
-			email: 'bob@partner.org',
-			emailVerified: true,
-		},
-		audit: audit(joiner.personId),
-	})
+	const link = (await runEdge(getInviteLinkByTokenHash(db, tokenHash)))!
+	return await runEdge(
+		redeemOrgInviteLink({
+			db,
+			env: { APP_DB: db } as Env,
+			link,
+			user: {
+				userId: joiner.personId,
+				email: 'bob@partner.org',
+				emailVerified: true,
+			},
+			audit: audit(joiner.personId),
+		}),
+	)
 }
 
 async function joinerGrant(orgId: string, packageId: string) {
@@ -213,7 +219,9 @@ test('a team link adds the person to the org as Member and to the team', async (
 		.first<{ ok: number }>()
 	expect(onTeam?.ok).toBe(1)
 	expect(mocks.syncSeatsAfterMembershipChange).toHaveBeenCalled()
-	expect(await inviteLinkAlreadySatisfied(db, link, joiner.personId)).toBe(true)
+	expect(
+		await runEdge(inviteLinkAlreadySatisfied(db, link, joiner.personId)),
+	).toBe(true)
 	expect(await redeemAsJoiner(tokenHash)).toMatchObject({
 		ok: true,
 		alreadyMember: true,
@@ -259,7 +267,7 @@ test('personal orgs cannot make team links but can share a package', async () =>
 		resourceId: 'pkg-weather',
 		preset: 'use',
 	})
-	expect(await inviteLinkTargetBlock(db, link)).toBeNull()
+	expect(await runEdge(inviteLinkTargetBlock(db, link))).toBeNull()
 	expect(await redeemAsJoiner(tokenHash)).toMatchObject({
 		ok: true,
 		alreadyMember: false,
@@ -285,18 +293,20 @@ test('personal orgs cannot make team links but can share a package', async () =>
 })
 
 test('a package link never lowers access the person already has', async () => {
-	await upsertGrant({
-		db,
-		orgId: teamOrgId,
-		resourceType: 'package',
-		resourceId: 'pkg-team',
-		family: 'package',
-		subject: { type: 'user', id: joiner.personId },
-		preset: 'manage',
-		permissions: null,
-		createdByUserId: owner.personId,
-		audit: audit(),
-	})
+	await runEdge(
+		upsertGrant({
+			db,
+			orgId: teamOrgId,
+			resourceType: 'package',
+			resourceId: 'pkg-team',
+			family: 'package',
+			subject: { type: 'user', id: joiner.personId },
+			preset: 'manage',
+			permissions: null,
+			createdByUserId: owner.personId,
+			audit: audit(),
+		}),
+	)
 	const before = await joinerGrant(teamOrgId, 'pkg-team')
 	const { tokenHash, link } = await createLink(teamOrgId, {
 		kind: 'resource',
@@ -304,28 +314,34 @@ test('a package link never lowers access the person already has', async () => {
 		resourceId: 'pkg-team',
 		preset: 'use',
 	})
-	expect(await inviteLinkAlreadySatisfied(db, link, joiner.personId)).toBe(true)
+	expect(
+		await runEdge(inviteLinkAlreadySatisfied(db, link, joiner.personId)),
+	).toBe(true)
 	expect(await redeemAsJoiner(tokenHash)).toMatchObject({
 		ok: true,
 		alreadyMember: true,
 	})
 	expect(await joinerGrant(teamOrgId, 'pkg-team')).toEqual(before)
-	expect((await getInviteLinkByTokenHash(db, tokenHash))?.useCount).toBe(0)
+	expect(
+		(await runEdge(getInviteLinkByTokenHash(db, tokenHash)))?.useCount,
+	).toBe(0)
 })
 
 test('a package link raises a lower grant to its preset', async () => {
-	await upsertGrant({
-		db,
-		orgId: teamOrgId,
-		resourceType: 'package',
-		resourceId: 'pkg-team',
-		family: 'package',
-		subject: { type: 'user', id: joiner.personId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: owner.personId,
-		audit: audit(),
-	})
+	await runEdge(
+		upsertGrant({
+			db,
+			orgId: teamOrgId,
+			resourceType: 'package',
+			resourceId: 'pkg-team',
+			family: 'package',
+			subject: { type: 'user', id: joiner.personId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: owner.personId,
+			audit: audit(),
+		}),
+	)
 	const { tokenHash } = await createLink(teamOrgId, {
 		kind: 'resource',
 		resourceType: 'package',
@@ -359,7 +375,7 @@ test('links for a missing or deleted package stop working', async () => {
 	sqlite
 		.prepare(`UPDATE saved_packages SET deleted_at = ? WHERE id = 'pkg-team'`)
 		.run(now)
-	expect(await inviteLinkTargetBlock(db, link)).toBe('target_gone')
+	expect(await runEdge(inviteLinkTargetBlock(db, link))).toBe('target_gone')
 	expect(await redeemAsJoiner(tokenHash)).toMatchObject({
 		ok: false,
 		reason: 'target_gone',
@@ -386,13 +402,17 @@ test('each management page lists and revokes only its own links', async () => {
 		1,
 	)
 	expect(
-		(await listActiveOrgInviteLinks(db, teamOrgId)).map((link) => link.id),
+		(await runEdge(listActiveOrgInviteLinks(db, teamOrgId))).map(
+			(link) => link.id,
+		),
 	).toEqual([membership.id])
 	expect(
 		(
-			await listActiveOrgInviteLinks(db, teamOrgId, undefined, {
-				kind: 'team',
-			})
+			await runEdge(
+				listActiveOrgInviteLinks(db, teamOrgId, undefined, {
+					kind: 'team',
+				}),
+			)
 		).map((link) => link.id),
 	).toEqual([team.id])
 	const packageScope = {
@@ -402,26 +422,34 @@ test('each management page lists and revokes only its own links', async () => {
 	} as const
 	expect(
 		(
-			await listActiveOrgInviteLinks(db, teamOrgId, undefined, packageScope)
+			await runEdge(
+				listActiveOrgInviteLinks(db, teamOrgId, undefined, packageScope),
+			)
 		).map((link) => link.id),
 	).toEqual([pkg.id])
 	await expect(
+		runEdge(
+			revokeOrgInviteLink({
+				db,
+				orgId: teamOrgId,
+				linkId: pkg.id,
+				audit: audit(),
+			}),
+		),
+	).rejects.toThrow(/could not be revoked/)
+	await runEdge(
 		revokeOrgInviteLink({
 			db,
 			orgId: teamOrgId,
 			linkId: pkg.id,
+			scope: packageScope,
 			audit: audit(),
 		}),
-	).rejects.toThrow(/could not be revoked/)
-	await revokeOrgInviteLink({
-		db,
-		orgId: teamOrgId,
-		linkId: pkg.id,
-		scope: packageScope,
-		audit: audit(),
-	})
+	)
 	expect(
-		await listActiveOrgInviteLinks(db, teamOrgId, undefined, packageScope),
+		await runEdge(
+			listActiveOrgInviteLinks(db, teamOrgId, undefined, packageScope),
+		),
 	).toEqual([])
 })
 
@@ -436,20 +464,26 @@ test('opened links wait for the person until they stop working', async () => {
 		kind: 'team',
 		teamId: 'team-design',
 	})
-	await recordInviteLinkPending({
-		db,
-		linkId: pkg.id,
-		userId: joiner.personId,
-	})
-	await recordInviteLinkPending({
-		db,
-		linkId: team.id,
-		userId: joiner.personId,
-	})
-	const pending = await listPendingInviteLinksForPerson(db, {
-		userId: joiner.personId,
-		now: new Date().toISOString(),
-	})
+	await runEdge(
+		recordInviteLinkPending({
+			db,
+			linkId: pkg.id,
+			userId: joiner.personId,
+		}),
+	)
+	await runEdge(
+		recordInviteLinkPending({
+			db,
+			linkId: team.id,
+			userId: joiner.personId,
+		}),
+	)
+	const pending = await runEdge(
+		listPendingInviteLinksForPerson(db, {
+			userId: joiner.personId,
+			now: new Date().toISOString(),
+		}),
+	)
 	expect(pending).toHaveLength(2)
 	expect(pending.find((row) => row.linkId === pkg.id)).toMatchObject({
 		orgSlug: 'agency-co',
@@ -460,19 +494,23 @@ test('opened links wait for the person until they stop working', async () => {
 	expect(pending.find((row) => row.linkId === team.id)).toMatchObject({
 		teamName: 'Design',
 	})
-	await revokeOrgInviteLink({
-		db,
-		orgId: teamOrgId,
-		linkId: team.id,
-		scope: { kind: 'team' },
-		audit: audit(),
-	})
+	await runEdge(
+		revokeOrgInviteLink({
+			db,
+			orgId: teamOrgId,
+			linkId: team.id,
+			scope: { kind: 'team' },
+			audit: audit(),
+		}),
+	)
 	expect(
 		(
-			await listPendingInviteLinksForPerson(db, {
-				userId: joiner.personId,
-				now: new Date().toISOString(),
-			})
+			await runEdge(
+				listPendingInviteLinksForPerson(db, {
+					userId: joiner.personId,
+					now: new Date().toISOString(),
+				}),
+			)
 		).map((row) => row.linkId),
 	).toEqual([pkg.id])
 })
@@ -497,7 +535,9 @@ test('links stop working when their creator can no longer share', async () => {
 		preset: 'use',
 	})
 	for (const linkId of [team.id, pkg.id]) {
-		await recordInviteLinkPending({ db, linkId, userId: joiner.personId })
+		await runEdge(
+			recordInviteLinkPending({ db, linkId, userId: joiner.personId }),
+		)
 	}
 	demoteOwnerToMember()
 
@@ -510,30 +550,36 @@ test('links stop working when their creator can no longer share', async () => {
 		reason: 'inviter_gone',
 	})
 	expect(
-		await listPendingInviteLinksForPerson(db, {
-			userId: joiner.personId,
-			now: new Date().toISOString(),
-		}),
-	).toEqual([])
-
-	await upsertGrant({
-		db,
-		orgId: teamOrgId,
-		resourceType: 'package',
-		resourceId: 'pkg-team',
-		family: 'package',
-		subject: { type: 'user', id: owner.personId },
-		preset: 'manage',
-		permissions: null,
-		createdByUserId: owner.personId,
-		audit: audit(),
-	})
-	expect(
-		(
-			await listPendingInviteLinksForPerson(db, {
+		await runEdge(
+			listPendingInviteLinksForPerson(db, {
 				userId: joiner.personId,
 				now: new Date().toISOString(),
-			})
+			}),
+		),
+	).toEqual([])
+
+	await runEdge(
+		upsertGrant({
+			db,
+			orgId: teamOrgId,
+			resourceType: 'package',
+			resourceId: 'pkg-team',
+			family: 'package',
+			subject: { type: 'user', id: owner.personId },
+			preset: 'manage',
+			permissions: null,
+			createdByUserId: owner.personId,
+			audit: audit(),
+		}),
+	)
+	expect(
+		(
+			await runEdge(
+				listPendingInviteLinksForPerson(db, {
+					userId: joiner.personId,
+					now: new Date().toISOString(),
+				}),
+			)
 		).map((row) => row.linkId),
 	).toEqual([pkg.id])
 	expect(await redeemAsJoiner(pkg.tokenHash)).toMatchObject({ ok: true })
@@ -548,11 +594,13 @@ test('a membership link stops working when its creator loses member:write', asyn
 		kind: 'membership',
 		role: 'member',
 	})
-	await recordInviteLinkPending({
-		db,
-		linkId: membership.id,
-		userId: joiner.personId,
-	})
+	await runEdge(
+		recordInviteLinkPending({
+			db,
+			linkId: membership.id,
+			userId: joiner.personId,
+		}),
+	)
 	demoteOwnerToMember()
 
 	expect(await redeemAsJoiner(membership.tokenHash)).toMatchObject({
@@ -560,10 +608,12 @@ test('a membership link stops working when its creator loses member:write', asyn
 		reason: 'inviter_gone',
 	})
 	expect(
-		await listPendingInviteLinksForPerson(db, {
-			userId: joiner.personId,
-			now: new Date().toISOString(),
-		}),
+		await runEdge(
+			listPendingInviteLinksForPerson(db, {
+				userId: joiner.personId,
+				now: new Date().toISOString(),
+			}),
+		),
 	).toEqual([])
 })
 
@@ -583,7 +633,9 @@ test('a failed access write gives the link use back', async () => {
 		 BEGIN SELECT RAISE(ABORT, 'grant write failed'); END`,
 	)
 	await expect(redeemAsJoiner(tokenHash)).rejects.toThrow(/grant write failed/)
-	expect((await getInviteLinkByTokenHash(db, tokenHash))?.useCount).toBe(0)
+	expect(
+		(await runEdge(getInviteLinkByTokenHash(db, tokenHash)))?.useCount,
+	).toBe(0)
 	sqlite.exec(`DROP TRIGGER fail_grants`)
 	expect(await redeemAsJoiner(tokenHash)).toMatchObject({
 		ok: true,
@@ -601,7 +653,7 @@ test('a package link with the Read preset grants package:read only', async () =>
 		resourceId: 'pkg-weather',
 		preset: 'read',
 	})
-	expect(await inviteLinkTargetBlock(db, link)).toBeNull()
+	expect(await runEdge(inviteLinkTargetBlock(db, link))).toBeNull()
 	expect(await redeemAsJoiner(tokenHash)).toMatchObject({ ok: true })
 	expect(await joinerGrant(owner.personId, 'pkg-weather')).toMatchObject({
 		preset: 'read',

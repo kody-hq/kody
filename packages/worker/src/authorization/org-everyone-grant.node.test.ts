@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -77,7 +78,9 @@ async function packagePermissions(
 			role,
 		},
 	})
-	const compiled = await compileAccessForRequest({ db: seed.db, request })
+	const compiled = await runEdge(
+		compileAccessForRequest({ db: seed.db, request }),
+	)
 	return [
 		...(compiled.resourcePermissions.get(`package:${packageId}`) ?? []),
 	].sort()
@@ -94,7 +97,7 @@ async function leaveOrg(
 				 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
 			)
 			.bind(collaboratorsNow, seed.orgId, collaboratorPeople[person].personId),
-		bumpAccessEpochStatement(seed.db, seed.orgId),
+		await runEdge(bumpAccessEpochStatement(seed.db, seed.orgId)),
 	])
 }
 
@@ -136,14 +139,16 @@ test('a member who joins later gains access without a new grant', async () => {
 	grantEveryone(seed)
 	expect(await packagePermissions(seed, 'erin', null)).toEqual([])
 
-	await addOrgMember({
-		db: seed.db,
-		orgId: seed.orgId,
-		userId: collaboratorPeople.erin.personId,
-		role: 'member',
-		invitedByUserId: collaboratorPeople.ada.personId,
-		audit: createTestOrgAuditWriter(),
-	})
+	await runEdge(
+		addOrgMember({
+			db: seed.db,
+			orgId: seed.orgId,
+			userId: collaboratorPeople.erin.personId,
+			role: 'member',
+			invitedByUserId: collaboratorPeople.ada.personId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 
 	expect(await packagePermissions(seed, 'erin', 'member')).toEqual([
 		'package:execute',
@@ -215,17 +220,19 @@ test('accessGrant grants everyone in the bound org and refuses other orgs', asyn
 test('the grant store and schema refuse an everyone grant naming another org', async () => {
 	const seed = await createSeed()
 	await expect(
-		upsertGrant({
-			db: seed.db,
-			orgId: seed.orgId,
-			resourceType: 'package',
-			resourceId: 'pkg-1',
-			subject: { type: 'org', id: collaboratorPeople.dan.personId },
-			preset: 'use',
-			permissions: null,
-			createdByUserId: collaboratorPeople.ada.personId,
-			audit: createTestOrgAuditWriter(),
-		}),
+		runEdge(
+			upsertGrant({
+				db: seed.db,
+				orgId: seed.orgId,
+				resourceType: 'package',
+				resourceId: 'pkg-1',
+				subject: { type: 'org', id: collaboratorPeople.dan.personId },
+				preset: 'use',
+				permissions: null,
+				createdByUserId: collaboratorPeople.ada.personId,
+				audit: createTestOrgAuditWriter(),
+			}),
+		),
 	).rejects.toThrow(/must name the organization/)
 })
 
@@ -278,21 +285,25 @@ test('the existing everyone team plus invite-link default still grants new membe
 		subjectId: 'team-design',
 		preset: 'use',
 	})
-	await addOrgMember({
-		db: seed.db,
-		orgId: seed.orgId,
-		userId: collaboratorPeople.erin.personId,
-		role: 'member',
-		invitedByUserId: collaboratorPeople.ada.personId,
-		audit: createTestOrgAuditWriter(),
-	})
+	await runEdge(
+		addOrgMember({
+			db: seed.db,
+			orgId: seed.orgId,
+			userId: collaboratorPeople.erin.personId,
+			role: 'member',
+			invitedByUserId: collaboratorPeople.ada.personId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	expect(await packagePermissions(seed, 'erin', 'member')).toEqual([])
 	seed.sqlite
 		.prepare(
 			`INSERT INTO team_members (team_id, user_id, created_at) VALUES ('team-design', ?, ?)`,
 		)
 		.run(collaboratorPeople.erin.personId, collaboratorsNow)
-	await seed.db.batch([bumpAccessEpochStatement(seed.db, seed.orgId)])
+	await seed.db.batch([
+		await runEdge(bumpAccessEpochStatement(seed.db, seed.orgId)),
+	])
 	expect(await packagePermissions(seed, 'erin', 'member')).toEqual([
 		'package:execute',
 		'package:read',

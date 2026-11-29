@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
  *
@@ -83,73 +90,111 @@ export type OrgTransferSnapshot = {
 	sourceLiveMemoryCount: number
 }
 
-async function readOwnerRows(input: {
-	db: D1Database
-	table: string
-	ownerColumn: string
-	ownerId: string
-}) {
-	const { results } = await input.db
-		.prepare(
-			`SELECT rowid AS __rowid, * FROM ${input.table} WHERE ${input.ownerColumn} = ?`,
-		)
-		.bind(input.ownerId)
-		.all<OrgTransferRow>()
-	return results ?? []
-}
+const readOwnerRows = Effect.fn('org-transfer/snapshot.readOwnerRows')(
+	function* (input: {
+		db: D1Database
+		table: string
+		ownerColumn: string
+		ownerId: string
+	}) {
+		const { results } = yield* d1(
+			'org-transfer/snapshot.readOwnerRows.all',
+			() =>
+				input.db
+					.prepare(
+						`SELECT rowid AS __rowid, * FROM ${input.table} WHERE ${input.ownerColumn} = ?`,
+					)
+					.bind(input.ownerId)
+					.all<OrgTransferRow>(),
+		).pipe(Effect.mapError(outboundCause))
+		return results ?? []
+	},
+)
 
-async function readBucketEntryRows(input: {
+const readBucketEntryRows = Effect.fn(
+	'org-transfer/snapshot.readBucketEntryRows',
+)(function* (input: {
 	db: D1Database
 	table: OrgTransferBucketEntryTable
 	ownerId: string
 }) {
 	const bucketTable = orgTransferBucketEntryTables[input.table]
-	const { results } = await input.db
-		.prepare(
-			`SELECT e.rowid AS __rowid, e.*
+	const { results } = yield* d1(
+		'org-transfer/snapshot.readBucketEntryRows.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT e.rowid AS __rowid, e.*
 			 FROM ${input.table} e
 			 JOIN ${bucketTable} b ON b.id = e.bucket_id
 			 WHERE b.user_id = ?`,
-		)
-		.bind(input.ownerId)
-		.all<OrgTransferRow>()
+				)
+				.bind(input.ownerId)
+				.all<OrgTransferRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return results ?? []
-}
+})
 
-export async function readOrgTransferTableRows(
+export const readOrgTransferTableRows = Effect.fn(
+	'org-transfer/snapshot.readOrgTransferTableRows',
+)(function* (
 	db: D1Database,
 	ownerId: string,
-): Promise<OrgTransferTableRows> {
-	const entries = await Promise.all([
-		...Object.entries(orgTransferOwnerTables).map(
-			async ([table, ownerColumn]) =>
-				[
-					table,
-					await readOwnerRows({ db, table, ownerColumn, ownerId }),
-				] as const,
-		),
-		...(
-			Object.keys(orgTransferBucketEntryTables) as Array<
-				keyof typeof orgTransferBucketEntryTables
-			>
-		).map(
-			async (table) =>
-				[table, await readBucketEntryRows({ db, table, ownerId })] as const,
-		),
-	])
+): Effect.fn.Return<OrgTransferTableRows, unknown> {
+	const entries = yield* Effect.all(
+		[
+			...Object.entries(orgTransferOwnerTables).map(
+				Effect.fnUntraced(function* ([table, ownerColumn]) {
+					return [
+						table,
+						yield* readOwnerRows({ db, table, ownerColumn, ownerId }),
+					] as const
+				}),
+			),
+			...(
+				Object.keys(orgTransferBucketEntryTables) as Array<
+					keyof typeof orgTransferBucketEntryTables
+				>
+			).map(
+				Effect.fnUntraced(function* (table) {
+					return [
+						table,
+						yield* readBucketEntryRows({ db, table, ownerId }),
+					] as const
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return Object.fromEntries(entries) as OrgTransferTableRows
-}
+})
 
-export async function loadOrgTransferSnapshot(input: {
+export const loadOrgTransferSnapshot = Effect.fn(
+	'org-transfer/snapshot.loadOrgTransferSnapshot',
+)(function* (input: {
 	env: JobsDataEnv & Pick<Env, 'APP_DB' | 'MCP_CLIENT_HUB'>
 	from: OrgTransferOrg
 	to: OrgTransferOrg
-}): Promise<OrgTransferSnapshot> {
+}): Effect.fn.Return<OrgTransferSnapshot, unknown> {
 	const db = input.env.APP_DB
-	const hubServerIds = (userId: OwnerId) =>
-		mcpClientHubTransferStub({ env: input.env, userId })
-			.listServerIdsForTransfer()
-			.then((ids) => new Set(ids))
+	const hubServerIds = Effect.fn('org-transfer/snapshot.hubServerIds')(
+		function* (userId: OwnerId) {
+			return yield* Effect.flatMap(
+				durableObject(
+					'org-transfer/snapshot.hubServerIds.listServerIdsForTransfer',
+					() =>
+						mcpClientHubTransferStub({
+							env: input.env,
+							userId,
+						}).listServerIdsForTransfer(),
+				).pipe(Effect.mapError(outboundCause)),
+				(ids) =>
+					Effect.sync(() => {
+						return new Set(ids)
+					}),
+			)
+		},
+	)
 	const [
 		source,
 		target,
@@ -159,27 +204,37 @@ export async function loadOrgTransferSnapshot(input: {
 		toHub,
 		personalGrants,
 		sourceLiveMemoryCount,
-	] = await Promise.all([
-		readOrgTransferTableRows(db, input.from.id),
-		readOrgTransferTableRows(db, input.to.id),
-		jobsData(input.env).listJobsForUser({ userId: input.from.id }),
-		db
-			.prepare(
-				`SELECT user_id, role FROM org_memberships
+	] = yield* Effect.all(
+		[
+			readOrgTransferTableRows(db, input.from.id),
+			readOrgTransferTableRows(db, input.to.id),
+			legacy(
+				'org-transfer/snapshot.loadOrgTransferSnapshot.listJobsForUser',
+				() => jobsData(input.env).listJobsForUser({ userId: input.from.id }),
+			),
+			d1('org-transfer/snapshot.loadOrgTransferSnapshot.all', () =>
+				db
+					.prepare(
+						`SELECT user_id, role FROM org_memberships
 				 WHERE org_id = ? AND deleted_at IS NULL`,
-			)
-			.bind(input.to.id)
-			.all<{ user_id: string; role: string }>(),
-		hubServerIds(input.from.id),
-		hubServerIds(input.to.id),
-		db
-			.prepare(
-				`SELECT DISTINCT credential_id FROM credential_org_grants WHERE user_id = ?`,
-			)
-			.bind(input.from.id)
-			.all<{ credential_id: string }>(),
-		countLiveSourceMemories(db, input.from.id),
-	])
+					)
+					.bind(input.to.id)
+					.all<{ user_id: string; role: string }>(),
+			).pipe(Effect.mapError(outboundCause)),
+			hubServerIds(input.from.id),
+			hubServerIds(input.to.id),
+			d1('org-transfer/snapshot.loadOrgTransferSnapshot.all', () =>
+				db
+					.prepare(
+						`SELECT DISTINCT credential_id FROM credential_org_grants WHERE user_id = ?`,
+					)
+					.bind(input.from.id)
+					.all<{ credential_id: string }>(),
+			).pipe(Effect.mapError(outboundCause)),
+			countLiveSourceMemories(db, input.from.id),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		from: input.from,
 		to: input.to,
@@ -195,16 +250,22 @@ export async function loadOrgTransferSnapshot(input: {
 		),
 		sourceLiveMemoryCount,
 	}
-}
+})
 
 /** Read-only. Memories are personal and are never part of the move snapshot. */
-async function countLiveSourceMemories(db: D1Database, ownerId: string) {
-	const row = await db
-		.prepare(
-			`SELECT COUNT(*) AS count FROM mcp_memories
+const countLiveSourceMemories = Effect.fn(
+	'org-transfer/snapshot.countLiveSourceMemories',
+)(function* (db: D1Database, ownerId: string) {
+	const row = yield* d1(
+		'org-transfer/snapshot.countLiveSourceMemories.first',
+		() =>
+			db
+				.prepare(
+					`SELECT COUNT(*) AS count FROM mcp_memories
 			 WHERE user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(ownerId)
-		.first<{ count: number }>()
+				)
+				.bind(ownerId)
+				.first<{ count: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return Number(row?.count ?? 0)
-}
+})

@@ -1,3 +1,5 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
 	guestClaimCapabilityName,
@@ -33,24 +35,26 @@ export const guestAgentGuidance =
 	'This person is using a guest account. Show them the claim link once at the start, and again when 2 hours of full access are left (remind_now is true). ' +
 	`When they want to keep the account, offer to claim it for them with the ${guestClaimCapabilityName} capability.`
 
-export async function buildGuestResultBlock(input: {
+export const buildGuestResultBlock = Effect.fn(
+	'guest/guest-result-block.buildGuestResultBlock',
+)(function* (input: {
 	env: GuestSecretEnv
 	callerContext: McpCallerContext
 	now?: Date
-}): Promise<GuestResultBlock | null> {
+}): Effect.fn.Return<GuestResultBlock | null, unknown> {
 	const user = input.callerContext.user
 	if (!user?.guestExpiresAt) return null
-	const guest = await readGuestAccountByPerson(input.env.APP_DB, user.userId)
+	const guest = yield* readGuestAccountByPerson(input.env.APP_DB, user.userId)
 	if (!guest) return null
-	const claimUrl = await readGuestClaimUrl(
+	const claimUrl = yield* readGuestClaimUrl(
 		input.env,
 		input.callerContext.baseUrl,
 		guest,
 	)
 	if (!claimUrl) return null
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const msLeft = Date.parse(guest.expiresAt) - now.getTime()
-	const phase = guestPhase(guest.expiresAt, now)
+	const phase = yield* guestPhase(guest.expiresAt, now)
 	return {
 		status: phase === 'active' ? 'active' : 'read_only',
 		full_access_until: guest.expiresAt,
@@ -61,10 +65,12 @@ export async function buildGuestResultBlock(input: {
 		remind_now: phase === 'hold' || msLeft <= guestReminderWindowMs,
 		guidance: guestAgentGuidance,
 	}
-}
+})
 
 /** Adds the guest block to a search or execute tool result. */
-export async function attachGuestResultBlock<
+export const attachGuestResultBlock = Effect.fn(
+	'guest/guest-result-block.attachGuestResultBlock',
+)(function* <
 	Response extends {
 		content?: Array<unknown>
 		structuredContent?: Record<string, unknown>
@@ -72,12 +78,16 @@ export async function attachGuestResultBlock<
 >(
 	response: Response,
 	input: { env: GuestSecretEnv; callerContext: McpCallerContext },
-): Promise<Response> {
+): Effect.fn.Return<Response, unknown> {
 	if (!input.callerContext.user?.guestExpiresAt) return response
-	const guest = await buildGuestResultBlock(input).catch((error: unknown) => {
-		console.warn('guest-result-block-failed', error)
-		return null
-	})
+	const guest = yield* Effect.catch(
+		buildGuestResultBlock(input),
+		(error: unknown) =>
+			Effect.sync(() => {
+				console.warn('guest-result-block-failed', error)
+				return null
+			}),
+	)
 	if (!guest) return response
 	return {
 		...response,
@@ -91,7 +101,7 @@ export async function attachGuestResultBlock<
 			: {}),
 		structuredContent: { ...response.structuredContent, guest },
 	}
-}
+})
 
 /** Text form of the guest block, for clients that only read text parts. */
 export function formatGuestResultText(guest: GuestResultBlock) {

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
 	guestClaimCapabilityName,
@@ -74,27 +75,34 @@ export function isGuestCaller(callerContext: McpCallerContext) {
 	return Boolean(callerContext.user?.guestExpiresAt)
 }
 
-export async function guestRestrictionError(input: {
+export const guestRestrictionError = Effect.fn(
+	'guest/guest-policy.guestRestrictionError',
+)(function* (input: {
 	env: GuestSecretEnv
 	baseUrl: string
 	personId: string
 	blocked: string
 	code: 'guest_not_allowed' | 'guest_claim_required'
 }) {
-	const guest = await readGuestAccountByPerson(input.env.APP_DB, input.personId)
+	const guest = yield* readGuestAccountByPerson(
+		input.env.APP_DB,
+		input.personId,
+	)
 	return new GuestRestrictionError(
 		guestErrorPayload({
 			code: input.code,
 			blocked: input.blocked,
 			claimUrl: guest
-				? await readGuestClaimUrl(input.env, input.baseUrl, guest)
+				? yield* readGuestClaimUrl(input.env, input.baseUrl, guest)
 				: null,
 		}),
 	)
-}
+})
 
 /** Throws guest_not_allowed when a guest calls a blocked capability. */
-export async function assertGuestCapabilityAllowed(input: {
+export const assertGuestCapabilityAllowed = Effect.fn(
+	'guest/guest-policy.assertGuestCapabilityAllowed',
+)(function* (input: {
 	env: GuestSecretEnv
 	callerContext: McpCallerContext
 	capabilityName: string
@@ -102,49 +110,62 @@ export async function assertGuestCapabilityAllowed(input: {
 	args: unknown
 }) {
 	const user = input.callerContext.user
-	if (!user?.guestExpiresAt) return
+	if (!user?.guestExpiresAt) return undefined
 	if (
-		guestPhase(user.guestExpiresAt) === 'hold' &&
+		(yield* guestPhase(user.guestExpiresAt)) === 'hold' &&
 		!input.readOnly &&
 		input.capabilityName !== guestClaimCapabilityName &&
 		input.capabilityName !== guestClaimFinishCapabilityName
 	) {
-		throw await guestRestrictionError({
+		return yield* Effect.fail(
+			yield* guestRestrictionError({
+				env: input.env,
+				baseUrl: input.callerContext.baseUrl,
+				personId: user.userId,
+				blocked: 'saving changes',
+				code: 'guest_claim_required',
+			}),
+		)
+	}
+	const blocked = guestBlockedReason(input.capabilityName, input.args)
+	if (!blocked) return undefined
+	return yield* Effect.fail(
+		yield* guestRestrictionError({
 			env: input.env,
 			baseUrl: input.callerContext.baseUrl,
 			personId: user.userId,
-			blocked: 'saving changes',
-			code: 'guest_claim_required',
-		})
-	}
-	const blocked = guestBlockedReason(input.capabilityName, input.args)
-	if (!blocked) return
-	throw await guestRestrictionError({
-		env: input.env,
-		baseUrl: input.callerContext.baseUrl,
-		personId: user.userId,
-		blocked,
-		code: 'guest_not_allowed',
-	})
-}
+			blocked,
+			code: 'guest_not_allowed',
+		}),
+	)
+})
 
 /** guest_claim_required for a website write by a guest in the read-only hold. */
-export async function guestHoldWriteError(input: {
+export const guestHoldWriteError = Effect.fn(
+	'guest/guest-policy.guestHoldWriteError',
+)(function* (input: {
 	env: GuestSecretEnv
 	baseUrl: string
 	email: string
 	personId: string
 }) {
 	if (!isGuestEmail(input.email)) return null
-	const guest = await readGuestAccountByPerson(input.env.APP_DB, input.personId)
-	if (!guest || guest.claimedAt || guestPhase(guest.expiresAt) !== 'hold') {
+	const guest = yield* readGuestAccountByPerson(
+		input.env.APP_DB,
+		input.personId,
+	)
+	if (
+		!guest ||
+		guest.claimedAt ||
+		(yield* guestPhase(guest.expiresAt)) !== 'hold'
+	) {
 		return null
 	}
-	return await guestRestrictionError({
+	return yield* guestRestrictionError({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		personId: input.personId,
 		blocked: 'saving changes',
 		code: 'guest_claim_required',
 	})
-}
+})

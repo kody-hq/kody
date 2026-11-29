@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -25,12 +26,14 @@ function createEnv() {
 async function readSectionError(
 	input: Omit<SectionInput, 'env' | 'dbUserId' | 'mcpUserId'>,
 ) {
-	const error = await readAccountExportSection({
-		env: createEnv(),
-		dbUserId: 1,
-		mcpUserId: ownerIdFromStored('user-aaa'),
-		...input,
-	}).then(
+	const error = await runEdge(
+		readAccountExportSection({
+			env: createEnv(),
+			dbUserId: 1,
+			mcpUserId: ownerIdFromStored('user-aaa'),
+			...input,
+		}),
+	).then(
 		() => null,
 		(cause: unknown) => cause,
 	)
@@ -127,11 +130,13 @@ test('r2_object rejects an unreadable cursor as a caller error', async () => {
 })
 
 test('every manifest section names the accountExportSection arguments that read it', async () => {
-	const manifest = await createAccountExportManifest({
-		env: createEnv(),
-		dbUserId: 1,
-		mcpUserId: ownerIdFromStored('user-aaa'),
-	})
+	const manifest = await runEdge(
+		createAccountExportManifest({
+			env: createEnv(),
+			dbUserId: 1,
+			mcpUserId: ownerIdFromStored('user-aaa'),
+		}),
+	)
 	const sections = Object.entries(manifest.sections)
 	expect(sections.length).toBeGreaterThan(0)
 	for (const [key, section] of sections) {

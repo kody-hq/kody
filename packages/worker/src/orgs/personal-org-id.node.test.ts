@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -65,12 +66,16 @@ test('loadPersonalOrgIdForPerson reads users.personal_org_id', async () => {
 		)
 		.bind(equalPerson, equalPerson, distinctPerson, distinctOrgId)
 		.run()
-	expect(await loadPersonalOrgIdForPerson(db, equalPerson)).toBe(equalPerson)
-	expect(await loadPersonalOrgIdForPerson(db, distinctPerson)).toBe(
+	expect(await runEdge(loadPersonalOrgIdForPerson(db, equalPerson))).toBe(
+		equalPerson,
+	)
+	expect(await runEdge(loadPersonalOrgIdForPerson(db, distinctPerson))).toBe(
 		distinctOrgId,
 	)
 	expect(
-		await loadPersonalOrgIdForPerson(db, personIdFromStored('d'.repeat(64))),
+		await runEdge(
+			loadPersonalOrgIdForPerson(db, personIdFromStored('d'.repeat(64))),
+		),
 	).toBe(personIdFromStored('d'.repeat(64)))
 })
 
@@ -91,7 +96,7 @@ test('loadPersonalOrgIdForPerson shares one users read per person (KODY-AZ)', as
 
 	const results = await Promise.all(
 		Array.from({ length: 5 }, () =>
-			loadPersonalOrgIdForPerson(db, distinctPerson),
+			runEdge(loadPersonalOrgIdForPerson(db, distinctPerson)),
 		),
 	)
 	expect(results.every((id) => id === distinctOrgId)).toBe(true)
@@ -100,9 +105,9 @@ test('loadPersonalOrgIdForPerson shares one users read per person (KODY-AZ)', as
 	).toHaveLength(1)
 
 	// Cleared after settle so a later call (and a post-conversion read) re-queries.
-	await expect(loadPersonalOrgIdForPerson(db, distinctPerson)).resolves.toBe(
-		distinctOrgId,
-	)
+	await expect(
+		runEdge(loadPersonalOrgIdForPerson(db, distinctPerson)),
+	).resolves.toBe(distinctOrgId)
 	expect(
 		queries.filter((query) => query.toLowerCase().includes('from users')),
 	).toHaveLength(2)
@@ -114,9 +119,9 @@ test('loadPersonalOrgIdForPerson shares one users read per person (KODY-AZ)', as
 		.run()
 	forgetPersonalOrgIdForPerson(db, distinctPerson)
 	queries.length = 0
-	await expect(loadPersonalOrgIdForPerson(db, distinctPerson)).resolves.toBe(
-		convertedOrgId,
-	)
+	await expect(
+		runEdge(loadPersonalOrgIdForPerson(db, distinctPerson)),
+	).resolves.toBe(convertedOrgId)
 	expect(
 		queries.filter((query) => query.toLowerCase().includes('from users')),
 	).toHaveLength(1)
@@ -139,10 +144,10 @@ test('loadPersonalOrgIdForPerson with request keeps one users read across sequen
 	queries.length = 0
 
 	await expect(
-		loadPersonalOrgIdForPerson(db, distinctPerson, request),
+		runEdge(loadPersonalOrgIdForPerson(db, distinctPerson, request)),
 	).resolves.toBe(distinctOrgId)
 	await expect(
-		loadPersonalOrgIdForPerson(db, distinctPerson, request),
+		runEdge(loadPersonalOrgIdForPerson(db, distinctPerson, request)),
 	).resolves.toBe(distinctOrgId)
 	expect(
 		queries.filter((query) => query.toLowerCase().includes('from users')),
@@ -150,7 +155,7 @@ test('loadPersonalOrgIdForPerson with request keeps one users read across sequen
 
 	const otherRequest = {} as RequestContext
 	await expect(
-		loadPersonalOrgIdForPerson(db, distinctPerson, otherRequest),
+		runEdge(loadPersonalOrgIdForPerson(db, distinctPerson, otherRequest)),
 	).resolves.toBe(distinctOrgId)
 	expect(
 		queries.filter((query) => query.toLowerCase().includes('from users')),

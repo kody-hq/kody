@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Invite links a signed-in person opened but has not accepted or declined.
  * They wait on the person's Organizations page next to addressed invites.
@@ -18,52 +21,69 @@ import {
  * Remember that a signed-in person opened a link so it waits on their
  * Organizations page until they accept or decline.
  */
-export async function recordInviteLinkPending(input: {
-	db: D1Database
-	linkId: string
-	userId: string
-}) {
-	await input.db
-		.prepare(
-			`INSERT OR IGNORE INTO org_invite_link_pending (link_id, user_id, created_at)
+export const recordInviteLinkPending = Effect.fn(
+	'orgs/invite-link-pending.recordInviteLinkPending',
+)(function* (input: { db: D1Database; linkId: string; userId: string }) {
+	yield* Effect.gen(function* () {
+		const outboundArg1 = yield* Clock.currentTimeMillis
+		return yield* d1(
+			'orgs/invite-link-pending.recordInviteLinkPending.run',
+			() =>
+				input.db
+					.prepare(
+						`INSERT OR IGNORE INTO org_invite_link_pending (link_id, user_id, created_at)
 			 VALUES (?, ?, ?)`,
-		)
-		.bind(input.linkId, input.userId, new Date().toISOString())
-		.run()
-}
+					)
+					.bind(
+						input.linkId,
+						input.userId,
+						new Date(outboundArg1).toISOString(),
+					)
+					.run(),
+		).pipe(Effect.mapError(outboundCause))
+	})
+})
 
-export async function clearInviteLinkPending(input: {
-	db: D1Database
-	linkId: string
-	userId: string
-}) {
-	const result = await input.db
-		.prepare(
-			`DELETE FROM org_invite_link_pending WHERE link_id = ? AND user_id = ?`,
-		)
-		.bind(input.linkId, input.userId)
-		.run()
+export const clearInviteLinkPending = Effect.fn(
+	'orgs/invite-link-pending.clearInviteLinkPending',
+)(function* (input: { db: D1Database; linkId: string; userId: string }) {
+	const result = yield* d1(
+		'orgs/invite-link-pending.clearInviteLinkPending.run',
+		() =>
+			input.db
+				.prepare(
+					`DELETE FROM org_invite_link_pending WHERE link_id = ? AND user_id = ?`,
+				)
+				.bind(input.linkId, input.userId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta?.changes ?? 0) > 0
-}
+})
 
 /** The link behind one of this person's pending rows, or null. */
-export async function getPendingInviteLinkForPerson(input: {
+export const getPendingInviteLinkForPerson = Effect.fn(
+	'orgs/invite-link-pending.getPendingInviteLinkForPerson',
+)(function* (input: {
 	db: D1Database
 	linkId: string
 	userId: string
-}): Promise<StoredInviteLink | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${linkColumns('l')}
+}): Effect.fn.Return<StoredInviteLink | null, unknown> {
+	const row = yield* d1(
+		'orgs/invite-link-pending.getPendingInviteLinkForPerson.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT ${linkColumns('l')}
 			 FROM org_invite_link_pending p
 			 INNER JOIN org_invite_links l ON l.id = p.link_id
 			 WHERE p.link_id = ? AND p.user_id = ?`,
-		)
-		.bind(input.linkId, input.userId)
-		.first<InviteLinkRow>()
-	if (!row || rowDomainsBlocked(row) || !rowTarget(row)) return null
-	return rowToStored(row)
-}
+				)
+				.bind(input.linkId, input.userId)
+				.first<InviteLinkRow>(),
+	).pipe(Effect.mapError(outboundCause))
+	if (!row || (yield* rowDomainsBlocked(row)) || !rowTarget(row)) return null
+	return yield* rowToStored(row)
+})
 
 export type PendingInviteLinkSummary = {
 	linkId: string
@@ -81,13 +101,18 @@ export type PendingInviteLinkSummary = {
  * Links this person opened and has not accepted or declined, while the link
  * can still be used. Rows for links that stopped working are skipped.
  */
-export async function listPendingInviteLinksForPerson(
+export const listPendingInviteLinksForPerson = Effect.fn(
+	'orgs/invite-link-pending.listPendingInviteLinksForPerson',
+)(function* (
 	db: D1Database,
 	input: { userId: string; now: string },
-): Promise<Array<PendingInviteLinkSummary>> {
-	const rows = await db
-		.prepare(
-			`SELECT l.id AS id, l.org_id AS org_id,
+): Effect.fn.Return<Array<PendingInviteLinkSummary>, unknown> {
+	const rows = yield* d1(
+		'orgs/invite-link-pending.listPendingInviteLinksForPerson.all',
+		() =>
+			db
+				.prepare(
+					`SELECT l.id AS id, l.org_id AS org_id,
 			        l.created_by_user_id AS created_by_user_id, l.kind AS kind, l.role AS role, l.team_id AS team_id,
 			        l.resource_type AS resource_type, l.resource_id AS resource_id,
 			        l.preset AS preset, l.expires_at AS expires_at,
@@ -113,43 +138,46 @@ export async function listPendingInviteLinksForPerson(
 			   AND l.expires_at > ?
 			   AND (l.max_uses IS NULL OR l.use_count < l.max_uses)${andActiveOrgSql('o')}
 			 ORDER BY p.created_at DESC`,
-		)
-		.bind(input.userId, input.now)
-		.all<
-			Pick<
-				InviteLinkRow,
-				| 'id'
-				| 'org_id'
-				| 'created_by_user_id'
-				| 'kind'
-				| 'role'
-				| 'team_id'
-				| 'resource_type'
-				| 'resource_id'
-				| 'preset'
-				| 'expires_at'
-			> & {
-				org_slug: string
-				org_display_name: string | null
-				org_personal: number | null
-				team_name: string | null
-				package_name: string | null
-				package_kody_id: string | null
-			}
-		>()
-	const listed = await Promise.all(
-		(rows.results ?? []).map(async (row) => {
+				)
+				.bind(input.userId, input.now)
+				.all<
+					Pick<
+						InviteLinkRow,
+						| 'id'
+						| 'org_id'
+						| 'created_by_user_id'
+						| 'kind'
+						| 'role'
+						| 'team_id'
+						| 'resource_type'
+						| 'resource_id'
+						| 'preset'
+						| 'expires_at'
+					> & {
+						org_slug: string
+						org_display_name: string | null
+						org_personal: number | null
+						team_name: string | null
+						package_name: string | null
+						package_kody_id: string | null
+					}
+				>(),
+	).pipe(Effect.mapError(outboundCause))
+	const listed = yield* Effect.forEach(
+		rows.results ?? [],
+		Effect.fnUntraced(function* (row) {
 			const target = rowTarget(row)
 			if (!target) return null
 			if (target.kind === 'team' && !row.team_name) return null
 			if (target.kind === 'resource' && !row.package_name) return null
-			const creatorValid = await inviteLinkCreatorStillValid(db, {
+			const creatorValid = yield* inviteLinkCreatorStillValid(db, {
 				orgId: row.org_id,
 				createdByUserId: row.created_by_user_id,
 				target,
 			})
 			return creatorValid ? { row, target } : null
 		}),
+		{ concurrency: 'unbounded' },
 	)
 	return listed.flatMap((entry) => {
 		if (!entry) return []
@@ -168,4 +196,4 @@ export async function listPendingInviteLinksForPerson(
 			},
 		]
 	})
-}
+})

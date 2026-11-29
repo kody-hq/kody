@@ -1,10 +1,15 @@
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Minimal Teams expand tables for worker tests that start from an empty D1.
  */
-export async function ensureOrgsTestSchema(db: D1Database) {
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS orgs (
+export const ensureOrgsTestSchema = Effect.fn(
+	'orgs/orgs-test-schema.ensureOrgsTestSchema',
+)(function* (db: D1Database) {
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS orgs (
 				id TEXT PRIMARY KEY NOT NULL,
 				slug TEXT NOT NULL UNIQUE,
 				display_name TEXT,
@@ -45,17 +50,26 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				created_at TEXT NOT NULL,
 				updated_at TEXT NOT NULL
 			)`,
-		)
-		.run()
-	try {
-		await db
-			.prepare(
-				`ALTER TABLE orgs ADD COLUMN access_epoch INTEGER NOT NULL DEFAULT 0`,
 			)
-			.run()
-	} catch {
-		// Column already present on fuller schemas / re-runs.
-	}
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* Effect.gen(function* () {
+		yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+			db
+				.prepare(
+					`ALTER TABLE orgs ADD COLUMN access_epoch INTEGER NOT NULL DEFAULT 0`,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				void cause
+
+				// Column already present on fuller schemas / re-runs.
+			}),
+		),
+	)
 	for (const column of [
 		'members_can_create_packages INTEGER NOT NULL DEFAULT 0',
 		'members_can_create_credentials INTEGER NOT NULL DEFAULT 1',
@@ -64,42 +78,75 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 		'second_agent_gift_invoice_credit_requested_at TEXT',
 		'second_agent_gift_invoice_credit_id TEXT',
 	]) {
-		try {
-			await db.prepare(`ALTER TABLE orgs ADD COLUMN ${column}`).run()
-		} catch {
-			// Column already present on fuller schemas / re-runs.
-		}
+		yield* Effect.gen(function* () {
+			yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+				db.prepare(`ALTER TABLE orgs ADD COLUMN ${column}`).run(),
+			).pipe(Effect.mapError(outboundCause))
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(function () {
+					void cause
+
+					// Column already present on fuller schemas / re-runs.
+				}),
+			),
+		)
 	}
-	try {
-		await db
+	yield* Effect.gen(function* () {
+		yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+			db
+				.prepare(
+					`ALTER TABLE orgs ADD COLUMN email_outbound_delivery_paused_at TEXT`,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				void cause
+
+				// Column already present on fuller schemas / re-runs.
+			}),
+		),
+	)
+	yield* Effect.gen(function* () {
+		yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+			db
+				.prepare(
+					`ALTER TABLE orgs ADD COLUMN email_outbound_consecutive_failures INTEGER NOT NULL DEFAULT 0`,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				void cause
+
+				// Column already present on fuller schemas / re-runs.
+			}),
+		),
+	)
+	yield* Effect.gen(function* () {
+		yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+			db
+				.prepare(
+					`ALTER TABLE orgs ADD COLUMN email_outbound_failure_watermark_at TEXT`,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				void cause
+
+				// Column already present on fuller schemas / re-runs.
+			}),
+		),
+	)
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
 			.prepare(
-				`ALTER TABLE orgs ADD COLUMN email_outbound_delivery_paused_at TEXT`,
-			)
-			.run()
-	} catch {
-		// Column already present on fuller schemas / re-runs.
-	}
-	try {
-		await db
-			.prepare(
-				`ALTER TABLE orgs ADD COLUMN email_outbound_consecutive_failures INTEGER NOT NULL DEFAULT 0`,
-			)
-			.run()
-	} catch {
-		// Column already present on fuller schemas / re-runs.
-	}
-	try {
-		await db
-			.prepare(
-				`ALTER TABLE orgs ADD COLUMN email_outbound_failure_watermark_at TEXT`,
-			)
-			.run()
-	} catch {
-		// Column already present on fuller schemas / re-runs.
-	}
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS org_memberships (
+				`CREATE TABLE IF NOT EXISTS org_memberships (
 				org_id TEXT NOT NULL,
 				user_id TEXT NOT NULL,
 				role TEXT NOT NULL,
@@ -108,21 +155,25 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				deleted_at TEXT,
 				PRIMARY KEY (org_id, user_id)
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS handles (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS handles (
 				handle TEXT PRIMARY KEY NOT NULL,
 				user_id TEXT,
 				org_id TEXT,
 				created_at TEXT NOT NULL
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS teams (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS teams (
 				id TEXT PRIMARY KEY NOT NULL,
 				org_id TEXT NOT NULL,
 				slug TEXT NOT NULL,
@@ -134,17 +185,21 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				updated_at TEXT NOT NULL,
 				deleted_at TEXT
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE UNIQUE INDEX IF NOT EXISTS teams_live_org_slug ON teams (org_id, slug)
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE UNIQUE INDEX IF NOT EXISTS teams_live_org_slug ON teams (org_id, slug)
 			 WHERE deleted_at IS NULL`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS team_members (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS team_members (
 				team_id TEXT NOT NULL,
 				user_id TEXT NOT NULL,
 				added_by_user_id TEXT,
@@ -152,11 +207,13 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				deleted_at TEXT,
 				PRIMARY KEY (team_id, user_id)
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS grants (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS grants (
 				id TEXT PRIMARY KEY NOT NULL,
 				org_id TEXT NOT NULL,
 				resource_type TEXT NOT NULL,
@@ -172,11 +229,13 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				expires_at TEXT,
 				allow_unmappable_credential_changes INTEGER NOT NULL DEFAULT 0
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS profiles (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS profiles (
 				id TEXT PRIMARY KEY NOT NULL,
 				org_id TEXT NOT NULL,
 				owner_kind TEXT NOT NULL DEFAULT 'person' CHECK (owner_kind IN ('person')),
@@ -195,20 +254,24 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				CHECK (owner_kind <> 'person' OR acting_user_id IS NOT NULL),
 				CHECK ((parent_profile_id IS NULL) = (depth = 1))
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS grant_permissions (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS grant_permissions (
 				grant_id TEXT NOT NULL,
 				permission TEXT NOT NULL,
 				PRIMARY KEY (grant_id, permission)
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS invites (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS invites (
 				id TEXT PRIMARY KEY NOT NULL,
 				org_id TEXT NOT NULL,
 				kind TEXT NOT NULL,
@@ -228,11 +291,13 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				created_at TEXT NOT NULL,
 				accepted_at TEXT
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS enablements (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS enablements (
 				id TEXT PRIMARY KEY NOT NULL,
 				org_id TEXT NOT NULL,
 				package_id TEXT NOT NULL,
@@ -257,21 +322,31 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				disabled_at TEXT,
 				updated_at TEXT NOT NULL
 			)`,
-		)
-		.run()
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	for (const statement of [
 		`ALTER TABLE enablements ADD COLUMN sender_kind TEXT`,
 		`ALTER TABLE enablements ADD COLUMN sender_value TEXT`,
 	]) {
-		try {
-			await db.prepare(statement).run()
-		} catch {
-			// Column already present on fuller schemas / re-runs.
-		}
+		yield* Effect.gen(function* () {
+			yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+				db.prepare(statement).run(),
+			).pipe(Effect.mapError(outboundCause))
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(function () {
+					void cause
+
+					// Column already present on fuller schemas / re-runs.
+				}),
+			),
+		)
 	}
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS credential_mappings (
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS credential_mappings (
 				id TEXT PRIMARY KEY NOT NULL,
 				org_id TEXT NOT NULL,
 				package_id TEXT NOT NULL,
@@ -284,11 +359,13 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				created_at TEXT NOT NULL,
 				updated_at TEXT NOT NULL
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS credential_mapping_proposals (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS credential_mapping_proposals (
 				id TEXT PRIMARY KEY NOT NULL,
 				org_id TEXT NOT NULL,
 				package_id TEXT NOT NULL,
@@ -300,11 +377,13 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				approved_at TEXT,
 				created_at TEXT NOT NULL
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS approval_bundles (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS approval_bundles (
 				id TEXT PRIMARY KEY NOT NULL,
 				org_id TEXT NOT NULL,
 				person_user_id TEXT NOT NULL,
@@ -314,11 +393,13 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				items_json TEXT NOT NULL,
 				created_at TEXT NOT NULL
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS approval_bundle_decisions (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS approval_bundle_decisions (
 				bundle_id TEXT NOT NULL,
 				item_key TEXT NOT NULL,
 				decision TEXT NOT NULL CHECK (decision IN ('approved', 'denied')),
@@ -327,11 +408,13 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				finalized_at TEXT,
 				PRIMARY KEY (bundle_id, item_key)
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS org_invite_links (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS org_invite_links (
 				id TEXT PRIMARY KEY NOT NULL,
 				org_id TEXT NOT NULL,
 				token_hash TEXT NOT NULL UNIQUE,
@@ -353,31 +436,37 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				created_at TEXT NOT NULL,
 				revoked_at TEXT
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS org_invite_link_redemptions (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS org_invite_link_redemptions (
 				link_id TEXT NOT NULL,
 				user_id TEXT NOT NULL,
 				created_at TEXT NOT NULL,
 				PRIMARY KEY (link_id, user_id)
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS org_invite_link_pending (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS org_invite_link_pending (
 				link_id TEXT NOT NULL,
 				user_id TEXT NOT NULL,
 				created_at TEXT NOT NULL,
 				PRIMARY KEY (link_id, user_id)
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS access_cache (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS access_cache (
 				org_id TEXT NOT NULL,
 				user_id TEXT NOT NULL,
 				epoch INTEGER NOT NULL,
@@ -386,11 +475,13 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				valid_until TEXT,
 				PRIMARY KEY (org_id, user_id)
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS org_user_budgets (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS org_user_budgets (
 				org_id TEXT NOT NULL,
 				user_id TEXT NOT NULL,
 				monthly_budget_micro_usd INTEGER NOT NULL,
@@ -399,11 +490,13 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				deleted_at TEXT,
 				PRIMARY KEY (org_id, user_id)
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS billing_promo_claims (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS billing_promo_claims (
 				user_id TEXT NOT NULL,
 				claim_key TEXT NOT NULL DEFAULT 'lifetime',
 				promotion_code_id TEXT NOT NULL,
@@ -414,22 +507,27 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				claimed_at TEXT,
 				PRIMARY KEY (user_id, claim_key)
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS org_audit_outbox (
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS org_audit_outbox (
 				id TEXT PRIMARY KEY NOT NULL,
 				org_id TEXT NOT NULL,
 				payload_json TEXT NOT NULL,
 				created_at TEXT NOT NULL
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE INDEX IF NOT EXISTS idx_org_audit_outbox_created_at
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1('orgs/orgs-test-schema.ensureOrgsTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE INDEX IF NOT EXISTS idx_org_audit_outbox_created_at
 			 ON org_audit_outbox (created_at)`,
-		)
-		.run()
-}
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	decryptSecretValue,
@@ -164,10 +166,12 @@ function rowLabel(table: OrgTransferSealedTable, row: OrgTransferRow) {
  * before anything commits. Plaintext lives only inside this function: it is
  * never returned, logged, or put in an error message.
  */
-export async function resealOrgTransferSecrets(input: {
+export const resealOrgTransferSecrets = Effect.fn(
+	'org-transfer/reencrypt.resealOrgTransferSecrets',
+)(function* (input: {
 	env: CryptoEnv
 	plan: OrgTransferPlan
-}): Promise<OrgTransferSealedColumns> {
+}): Effect.fn.Return<OrgTransferSealedColumns, unknown> {
 	const sealed: OrgTransferSealedColumns = new Map()
 	const { from, to } = input.plan
 	for (const table of Object.keys(
@@ -190,27 +194,31 @@ export async function resealOrgTransferSecrets(input: {
 				const failure = `Could not re-seal ${spec.column} for ${rowLabel(table, row)}.`
 				let matches = false
 				let ciphertext = ''
-				try {
-					const plaintext = await spec.decrypt(
-						input.env,
-						field.ciphertext,
-						field.context(from.id),
+				yield* Effect.gen(function* () {
+					const plaintext = yield* legacy(
+						'org-transfer/reencrypt.resealOrgTransferSecrets.decrypt',
+						() =>
+							spec.decrypt(input.env, field.ciphertext, field.context(from.id)),
 					)
-					ciphertext = await spec.encrypt(
-						input.env,
-						plaintext,
-						field.context(to.id),
+					ciphertext = yield* legacy(
+						'org-transfer/reencrypt.resealOrgTransferSecrets.encrypt',
+						() => spec.encrypt(input.env, plaintext, field.context(to.id)),
 					)
 					matches =
-						(await spec.decrypt(
-							input.env,
-							ciphertext,
-							field.context(to.id),
+						(yield* legacy(
+							'org-transfer/reencrypt.resealOrgTransferSecrets.decrypt',
+							() => spec.decrypt(input.env, ciphertext, field.context(to.id)),
 						)) === plaintext
-				} catch {
-					throw new Error(failure)
-				}
-				if (!matches) throw new Error(failure)
+				}).pipe(
+					Effect.catchCause((cause) =>
+						Effect.gen(function* () {
+							void cause
+
+							return yield* Effect.fail(new Error(failure))
+						}),
+					),
+				)
+				if (!matches) return yield* Effect.fail(new Error(failure))
 				next[spec.column] = field.replace(ciphertext)
 			}
 			if (Object.keys(next).length > 0) {
@@ -219,4 +227,4 @@ export async function resealOrgTransferSecrets(input: {
 		}
 	}
 	return sealed
-}
+})

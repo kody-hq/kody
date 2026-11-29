@@ -1,3 +1,8 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { normalizeUsername } from '#worker/identity/username.ts'
 import { mintOwnerId } from '#worker/orgs/personal-org-id.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -50,45 +55,52 @@ function orgSlugFromUsername(username: string) {
 }
 
 /** Same logical batch as D1 `batch()`; sequential runs for test mocks without `.batch`. */
-async function runProvisionStatements(
-	statements: Array<{ run(): Promise<unknown> }>,
-) {
+const runProvisionStatements = Effect.fn(
+	'orgs/provision.runProvisionStatements',
+)(function* (statements: Array<{ run(): Promise<unknown> }>) {
 	for (const statement of statements) {
-		await statement.run()
+		yield* legacy('orgs/provision.runProvisionStatements.run', () =>
+			statement.run(),
+		)
 	}
-}
+})
 
 /** Idempotent personal org provisioning for seeds and fixture re-runs. */
-export async function ensurePersonalOrg(
-	db: D1Database,
-	input: ProvisionPersonalOrgInput,
-) {
-	const orgId = resolveProvisionOrgId(input)
-	const existing = await db
-		.prepare(`SELECT id FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`)
-		.bind(orgId)
-		.first<{ id: string }>()
-	if (existing) return
-	await provisionPersonalOrg(db, input)
-}
+export const ensurePersonalOrg = Effect.fn('orgs/provision.ensurePersonalOrg')(
+	function* (db: D1Database, input: ProvisionPersonalOrgInput) {
+		const orgId = resolveProvisionOrgId(input)
+		const existing = yield* d1('orgs/provision.ensurePersonalOrg.first', () =>
+			db
+				.prepare(`SELECT id FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`)
+				.bind(orgId)
+				.first<{ id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
+		if (existing) return undefined
+		yield* provisionPersonalOrg(db, input)
+	},
+)
 
 /**
  * Insert the personal org row, owner membership, and live handle for a new
  * account. Uses plain INSERT so unique conflicts fail loudly.
  */
-export async function provisionPersonalOrg(
-	db: D1Database,
-	input: ProvisionPersonalOrgInput,
-) {
-	await runProvisionStatements(personalOrgProvisionStatements(db, input))
-}
+export const provisionPersonalOrg = Effect.fn(
+	'orgs/provision.provisionPersonalOrg',
+)(function* (db: D1Database, input: ProvisionPersonalOrgInput) {
+	yield* runProvisionStatements(
+		yield* personalOrgProvisionStatements(db, input),
+	)
+})
 
 /** Build provisioning writes so ownership conversions can commit them atomically. */
-export function personalOrgProvisionStatements(
+export const personalOrgProvisionStatements = Effect.fn(
+	'orgs/provision.personalOrgProvisionStatements',
+)(function* (
 	db: D1Database,
 	input: ProvisionPersonalOrgInput,
-): Array<D1PreparedStatement> {
-	const createdAt = input.createdAt ?? new Date().toISOString()
+): Effect.fn.Return<Array<D1PreparedStatement>, unknown> {
+	const createdAt =
+		input.createdAt ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 	const orgId = resolveProvisionOrgId(input)
 	const slug = orgSlugFromUsername(input.username)
 	const handle = slug
@@ -167,7 +179,7 @@ export function personalOrgProvisionStatements(
 			)
 			.bind(handle, input.stableUserId, orgId, createdAt),
 	]
-}
+})
 
 /**
  * Best-effort cleanup when account creation rolls back after user insert.
@@ -175,14 +187,12 @@ export function personalOrgProvisionStatements(
  * person id). Handle cleanup matches either the person id or that org id so
  * a distinct `orgId` from provision does not leave a reserved handle.
  */
-export async function deletePersonalOrgForRollback(
-	db: D1Database,
-	stableUserId: string,
-	orgId?: string,
-) {
+export const deletePersonalOrgForRollback = Effect.fn(
+	'orgs/provision.deletePersonalOrgForRollback',
+)(function* (db: D1Database, stableUserId: string, orgId?: string) {
 	const resolvedOrgId = orgId?.trim() || stableUserId
-	try {
-		await runProvisionStatements([
+	yield* Effect.gen(function* () {
+		yield* runProvisionStatements([
 			db
 				.prepare(
 					`DELETE FROM org_memberships WHERE org_id = ?${andLiveDeletedAtSql()}`,
@@ -195,7 +205,13 @@ export async function deletePersonalOrgForRollback(
 				.prepare(`DELETE FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`)
 				.bind(resolvedOrgId),
 		])
-	} catch (error) {
-		console.error('Failed to roll back personal org rows:', error)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				const error = Cause.squash(cause)
+
+				console.error('Failed to roll back personal org rows:', error)
+			}),
+		),
+	)
+})

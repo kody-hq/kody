@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 export type ListedTeam = {
 	id: string
 	slug: string
@@ -20,13 +22,14 @@ export type ListedTeamWithMembers = ListedTeam & {
 /**
  * Live teams for an organization, with live member counts.
  */
-export async function listTeams(
+export const listTeams = Effect.fn('orgs/org-teams-list.listTeams')(function* (
 	db: D1Database,
 	orgId: string,
-): Promise<Array<ListedTeam>> {
-	const rows = await db
-		.prepare(
-			`SELECT t.id AS id,
+): Effect.fn.Return<Array<ListedTeam>, unknown> {
+	const rows = yield* d1('orgs/org-teams-list.listTeams.all', () =>
+		db
+			.prepare(
+				`SELECT t.id AS id,
 			        t.slug AS slug,
 			        t.name AS name,
 			        t.description AS description,
@@ -40,15 +43,16 @@ export async function listTeams(
 			 WHERE t.org_id = ?
 			   AND t.deleted_at IS NULL
 			 ORDER BY t.slug ASC`,
-		)
-		.bind(orgId)
-		.all<{
-			id: string
-			slug: string
-			name: string
-			description: string | null
-			member_count: number
-		}>()
+			)
+			.bind(orgId)
+			.all<{
+				id: string
+				slug: string
+				name: string
+				description: string | null
+				member_count: number
+			}>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (rows.results ?? []).map((row) => ({
 		id: row.id,
 		slug: row.slug,
@@ -56,28 +60,32 @@ export async function listTeams(
 		description: row.description,
 		memberCount: Number(row.member_count ?? 0),
 	}))
-}
+})
 
 /**
  * Live team members with public identity when the person still has a live user
  * row.
  */
-export async function listTeamMembers(
-	db: D1Database,
-	orgId: string,
-	teamId: string,
-): Promise<Array<ListedTeamMember>> {
-	const team = await db
-		.prepare(
-			`SELECT id FROM teams
+export const listTeamMembers = Effect.fn('orgs/org-teams-list.listTeamMembers')(
+	function* (
+		db: D1Database,
+		orgId: string,
+		teamId: string,
+	): Effect.fn.Return<Array<ListedTeamMember>, unknown> {
+		const team = yield* d1('orgs/org-teams-list.listTeamMembers.first', () =>
+			db
+				.prepare(
+					`SELECT id FROM teams
 			 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(teamId, orgId)
-		.first<{ id: string }>()
-	if (!team) return []
-	const rows = await db
-		.prepare(
-			`SELECT tm.user_id AS user_id,
+				)
+				.bind(teamId, orgId)
+				.first<{ id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
+		if (!team) return []
+		const rows = yield* d1('orgs/org-teams-list.listTeamMembers.all', () =>
+			db
+				.prepare(
+					`SELECT tm.user_id AS user_id,
 			        u.username AS username,
 			        u.display_name AS display_name,
 			        u.avatar_key AS avatar_key
@@ -88,32 +96,37 @@ export async function listTeamMembers(
 			 WHERE tm.team_id = ?
 			   AND tm.deleted_at IS NULL
 			 ORDER BY COALESCE(u.username, tm.user_id) ASC`,
-		)
-		.bind(teamId)
-		.all<{
-			user_id: string
-			username: string | null
-			display_name: string | null
-			avatar_key: string | null
-		}>()
-	return (rows.results ?? []).map((row) => ({
-		userId: row.user_id,
-		username: row.username,
-		displayName: row.display_name,
-		avatarKey: row.avatar_key,
-	}))
-}
+				)
+				.bind(teamId)
+				.all<{
+					user_id: string
+					username: string | null
+					display_name: string | null
+					avatar_key: string | null
+				}>(),
+		).pipe(Effect.mapError(outboundCause))
+		return (rows.results ?? []).map((row) => ({
+			userId: row.user_id,
+			username: row.username,
+			displayName: row.display_name,
+			avatarKey: row.avatar_key,
+		}))
+	},
+)
 
 /**
  * Teams plus their live members in one round trip for the management page.
  */
-export async function listTeamsWithMembers(
+export const listTeamsWithMembers = Effect.fn(
+	'orgs/org-teams-list.listTeamsWithMembers',
+)(function* (
 	db: D1Database,
 	orgId: string,
-): Promise<Array<ListedTeamWithMembers>> {
-	const rows = await db
-		.prepare(
-			`SELECT t.id AS team_id,
+): Effect.fn.Return<Array<ListedTeamWithMembers>, unknown> {
+	const rows = yield* d1('orgs/org-teams-list.listTeamsWithMembers.all', () =>
+		db
+			.prepare(
+				`SELECT t.id AS team_id,
 			        t.slug AS team_slug,
 			        t.name AS team_name,
 			        t.description AS team_description,
@@ -131,18 +144,19 @@ export async function listTeamsWithMembers(
 			 WHERE t.org_id = ?
 			   AND t.deleted_at IS NULL
 			 ORDER BY t.slug ASC, COALESCE(u.username, tm.user_id) ASC`,
-		)
-		.bind(orgId)
-		.all<{
-			team_id: string
-			team_slug: string
-			team_name: string
-			team_description: string | null
-			user_id: string | null
-			username: string | null
-			display_name: string | null
-			avatar_key: string | null
-		}>()
+			)
+			.bind(orgId)
+			.all<{
+				team_id: string
+				team_slug: string
+				team_name: string
+				team_description: string | null
+				user_id: string | null
+				username: string | null
+				display_name: string | null
+				avatar_key: string | null
+			}>(),
+	).pipe(Effect.mapError(outboundCause))
 	const byId = new Map<string, ListedTeamWithMembers>()
 	for (const row of rows.results ?? []) {
 		let team = byId.get(row.team_id)
@@ -167,4 +181,4 @@ export async function listTeamsWithMembers(
 		team.memberCount = team.members.length
 	}
 	return [...byId.values()]
-}
+})

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	normalizeOrgSlug,
 	readOrgSlugFromUrl,
@@ -30,13 +31,15 @@ export type AuthorizeConsentOrg = {
  * resource to the canonical `/mcp` audience.
  * Returns null when neither source names an org.
  */
-export async function resolveAuthorizeOrg(input: {
+export const resolveAuthorizeOrg = Effect.fn(
+	'orgs/oauth-authorize.resolveAuthorizeOrg',
+)(function* (input: {
 	authorizeUrl?: URL
 	env: Env
 	request: Request
 	authRequest: AuthRequest
 	userId: string
-}): Promise<AuthorizeOrg | null> {
+}): Effect.fn.Return<AuthorizeOrg | null, unknown> {
 	const fromAuthorizeUrl = readOrgSlugFromUrl(
 		input.authorizeUrl?.href ?? input.request.url,
 	)
@@ -50,7 +53,7 @@ export async function resolveAuthorizeOrg(input: {
 			requestUrl: input.request.url,
 		})
 		const canonical = mcpOAuthResourceUri(origin)
-		try {
+		yield* Effect.sync(function () {
 			const resourceUrl = new URL(stripped.canonicalResource)
 			const canonicalUrl = new URL(canonical)
 			// Retired connection profiles used `?profile=`; old client URLs may
@@ -64,93 +67,117 @@ export async function resolveAuthorizeOrg(input: {
 			) {
 				input.authRequest.resource = canonical
 			}
-		} catch {
-			// Leave resource unchanged when it is not a URL we can normalize.
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(function () {
+					void cause
+
+					// Leave resource unchanged when it is not a URL we can normalize.
+				}),
+			),
+		)
 	}
 
 	if (fromAuthorizeUrl && fromResource && fromAuthorizeUrl !== fromResource) {
-		throw new OrgAuthorizeError(
-			'Organization on the authorize URL and OAuth resource do not match.',
+		return yield* Effect.fail(
+			new OrgAuthorizeError(
+				'Organization on the authorize URL and OAuth resource do not match.',
+			),
 		)
 	}
 
 	const candidate = fromAuthorizeUrl ?? fromResource
 	if (!candidate) return null
 
-	return await resolveAccessibleOrgBySlug({
+	return yield* resolveAccessibleOrgBySlug({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		slug: candidate,
 	})
-}
+})
 
-export async function resolveAccessibleOrgBySlug(input: {
+export const resolveAccessibleOrgBySlug = Effect.fn(
+	'orgs/oauth-authorize.resolveAccessibleOrgBySlug',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	slug: string
-}): Promise<AuthorizeOrg> {
+}): Effect.fn.Return<AuthorizeOrg, unknown> {
 	const slug = normalizeOrgSlug(input.slug)
 	if (!slug) {
-		throw new OrgAuthorizeError('Organization slug is required.')
+		return yield* Effect.fail(
+			new OrgAuthorizeError('Organization slug is required.'),
+		)
 	}
-	const org = await getOrgBySlug(input.db, slug)
+	const org = yield* getOrgBySlug(input.db, slug)
 	if (!org) {
-		throw new OrgAuthorizeError(`Organization @${slug} was not found.`)
+		return yield* Effect.fail(
+			new OrgAuthorizeError(`Organization @${slug} was not found.`),
+		)
 	}
-	const binding = await loadOrgBindingForOrg(input.db, input.userId, org.id)
+	const binding = yield* loadOrgBindingForOrg(input.db, input.userId, org.id)
 	if (!binding) {
-		throw new OrgAuthorizeError(
-			`You do not have access to organization @${slug}.`,
+		return yield* Effect.fail(
+			new OrgAuthorizeError(`You do not have access to organization @${slug}.`),
 		)
 	}
 	return { orgId: org.id, slug: org.slug }
-}
+})
 
 /**
  * Consent / silent-OIDC org: form slug → `?org=` → sole accessible org.
  * When both form and `?org=`/resource name an org, they must agree.
  */
-export async function selectConsentOrg(input: {
+export const selectConsentOrg = Effect.fn(
+	'orgs/oauth-authorize.selectConsentOrg',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	formSlug: string | null
 	urlOrg: AuthorizeOrg | null
-}): Promise<AuthorizeOrg> {
+}): Effect.fn.Return<AuthorizeOrg, unknown> {
 	const formSlug = input.formSlug ? normalizeOrgSlug(input.formSlug) : null
 	if (formSlug) {
-		const fromForm = await resolveAccessibleOrgBySlug({
+		const fromForm = yield* resolveAccessibleOrgBySlug({
 			db: input.db,
 			userId: input.userId,
 			slug: formSlug,
 		})
 		if (input.urlOrg && input.urlOrg.orgId !== fromForm.orgId) {
-			throw new OrgAuthorizeError(
-				'Organization on the form and authorize request do not match.',
+			return yield* Effect.fail(
+				new OrgAuthorizeError(
+					'Organization on the form and authorize request do not match.',
+				),
 			)
 		}
 		return fromForm
 	}
 	if (input.urlOrg) return input.urlOrg
-	const orgs = await listOrgsForPerson(input.db, input.userId)
+	const orgs = yield* listOrgsForPerson(input.db, input.userId)
 	if (orgs.length === 1) {
 		const sole = orgs[0]
 		if (!sole) {
-			throw new OrgAuthorizeError(
-				'This account has no organization to bind this connection to.',
+			return yield* Effect.fail(
+				new OrgAuthorizeError(
+					'This account has no organization to bind this connection to.',
+				),
 			)
 		}
 		return { orgId: sole.id, slug: sole.slug }
 	}
 	if (orgs.length === 0) {
-		throw new OrgAuthorizeError(
-			'This account has no organization to bind this connection to.',
+		return yield* Effect.fail(
+			new OrgAuthorizeError(
+				'This account has no organization to bind this connection to.',
+			),
 		)
 	}
-	throw new OrgAuthorizeError(
-		'Choose an organization before approving this connection.',
+	return yield* Effect.fail(
+		new OrgAuthorizeError(
+			'Choose an organization before approving this connection.',
+		),
 	)
-}
+})
 
 export function selectConsentOrgsForLoader(
 	accessible: ReadonlyArray<PersonOrg>,

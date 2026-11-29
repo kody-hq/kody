@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Platform account suspension and outbound-email pause reads.
  *
@@ -53,33 +55,39 @@ export type AccountRestrictions = {
  * Returns null when no account matches (callers already fail closed on
  * unknown accounts through their own identity gates).
  */
-export async function getAccountRestrictionsByStableUserId(input: {
+export const getAccountRestrictionsByStableUserId = Effect.fn(
+	'account/account-suspension.getAccountRestrictionsByStableUserId',
+)(function* (input: {
 	db: D1Database
 	stableUserId: string
-}): Promise<AccountRestrictions | null> {
+}): Effect.fn.Return<AccountRestrictions | null, unknown> {
 	const stableUserId = input.stableUserId.trim()
 	if (!stableUserId) return null
-	const row = await input.db
-		.prepare(
-			`SELECT u.suspended_at, o.email_outbound_paused_at,
+	const row = yield* d1(
+		'account/account-suspension.getAccountRestrictionsByStableUserId.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT u.suspended_at, o.email_outbound_paused_at,
 			        o.email_outbound_delivery_paused_at
 			 FROM users u
 			 LEFT JOIN orgs o ON o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)${andLiveDeletedAtSql('o')}
 			 WHERE u.stable_user_id = ?${andLiveDeletedAtSql('u')}`,
-		)
-		.bind(stableUserId)
-		.first<{
-			suspended_at: string | null
-			email_outbound_paused_at: string | null
-			email_outbound_delivery_paused_at: string | null
-		}>()
+				)
+				.bind(stableUserId)
+				.first<{
+					suspended_at: string | null
+					email_outbound_paused_at: string | null
+					email_outbound_delivery_paused_at: string | null
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) return null
 	return {
 		suspendedAt: row.suspended_at,
 		emailOutboundPausedAt: row.email_outbound_paused_at,
 		emailOutboundDeliveryPausedAt: row.email_outbound_delivery_paused_at,
 	}
-}
+})
 
 /**
  * Whether the account is suspended, resolved the same way as
@@ -87,42 +95,56 @@ export async function getAccountRestrictionsByStableUserId(input: {
  * present (typical MCP grant props) the pair must match one row, so a
  * stale grant email owned by another account can never be consulted.
  */
-export async function isAccountSuspended(input: {
+export const isAccountSuspended = Effect.fn(
+	'account/account-suspension.isAccountSuspended',
+)(function* (input: {
 	db: D1Database
 	email?: string | null
 	stableUserId?: string | null
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	const normalizedEmail =
 		typeof input.email === 'string' ? normalizeEmail(input.email) : ''
 	const stableUserId = input.stableUserId?.trim() ?? ''
 
 	if (normalizedEmail && stableUserId) {
-		const row = await input.db
-			.prepare(
-				`SELECT suspended_at FROM users
+		const row = yield* d1(
+			'account/account-suspension.isAccountSuspended.first',
+			() =>
+				input.db
+					.prepare(
+						`SELECT suspended_at FROM users
 				 WHERE email = ? AND stable_user_id = ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(normalizedEmail, stableUserId)
-			.first<{ suspended_at: string | null }>()
+					)
+					.bind(normalizedEmail, stableUserId)
+					.first<{ suspended_at: string | null }>(),
+		).pipe(Effect.mapError(outboundCause))
 		return Boolean(row?.suspended_at)
 	}
 
 	if (normalizedEmail) {
-		const row = await input.db
-			.prepare(
-				`SELECT suspended_at FROM users WHERE email = ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(normalizedEmail)
-			.first<{ suspended_at: string | null }>()
+		const row = yield* d1(
+			'account/account-suspension.isAccountSuspended.first',
+			() =>
+				input.db
+					.prepare(
+						`SELECT suspended_at FROM users WHERE email = ?${andLiveDeletedAtSql()}`,
+					)
+					.bind(normalizedEmail)
+					.first<{ suspended_at: string | null }>(),
+		).pipe(Effect.mapError(outboundCause))
 		return Boolean(row?.suspended_at)
 	}
 
 	if (!stableUserId) return false
-	const row = await input.db
-		.prepare(
-			`SELECT suspended_at FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(stableUserId)
-		.first<{ suspended_at: string | null }>()
+	const row = yield* d1(
+		'account/account-suspension.isAccountSuspended.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT suspended_at FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(stableUserId)
+				.first<{ suspended_at: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return Boolean(row?.suspended_at)
-}
+})

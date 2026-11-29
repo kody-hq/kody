@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	personIdFromStored,
@@ -33,7 +34,7 @@ async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyRepositoryMigrations(sqlite, migrationsDirectory)
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	return db
 }
 
@@ -41,16 +42,20 @@ test('an OAuth outside collaborator can do only what their grant allows', async 
 	const db = await createDb()
 	const ownerId = testStableUserIdFromEmail('gus@example.com')
 	const collaboratorId = testStableUserIdFromEmail('ada@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'gus',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: collaboratorId,
-		username: 'ada',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'gus',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: collaboratorId,
+			username: 'ada',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
 	const grantedPackageId = crypto.randomUUID()
 	const otherPackageId = crypto.randomUUID()
 	const now = '2026-01-04T00:00:00.000Z'
@@ -88,25 +93,29 @@ test('an OAuth outside collaborator can do only what their grant allows', async 
 			{ stamp: false },
 		)
 	}
-	const grant = await upsertGrant({
-		db,
-		orgId: ownerId,
-		resourceType: 'package',
-		resourceId: grantedPackageId,
-		family: 'package',
-		subject: { type: 'user', id: collaboratorId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: ownerId,
-		audit: createTestOrgAuditWriter(),
-	})
+	const grant = await runEdge(
+		upsertGrant({
+			db,
+			orgId: ownerId,
+			resourceType: 'package',
+			resourceId: grantedPackageId,
+			family: 'package',
+			subject: { type: 'user', id: collaboratorId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: ownerId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	expect(grant.permissions).toEqual(['package:read', 'package:execute'])
 
-	const binding = await loadOrgBindingFromGrantProps({
-		db,
-		personId: collaboratorId,
-		grantProps: { orgId: ownerId, userId: collaboratorId },
-	})
+	const binding = await runEdge(
+		loadOrgBindingFromGrantProps({
+			db,
+			personId: collaboratorId,
+			grantProps: { orgId: ownerId, userId: collaboratorId },
+		}),
+	)
 	expect(binding).toEqual({
 		org: { id: ownerId, slug: 'gus' },
 		role: null,
@@ -137,7 +146,7 @@ test('an OAuth outside collaborator can do only what their grant allows', async 
 
 	const env = { APP_DB: db } as Env
 	const ctx = { env, callerContext: connected }
-	const access = await computeEffectivePermissions({ env, request })
+	const access = await runEdge(computeEffectivePermissions({ env, request }))
 	expect(access.isOwner).toBe(false)
 	expect([...access.permissions].sort()).toEqual(['org:execute', 'search:read'])
 	const grantedPermissions = access.resourcePermissions.get(
@@ -161,10 +170,10 @@ test('an OAuth outside collaborator can do only what their grant allows', async 
 		userId: ownerId,
 		label: '@gus/ledger',
 	})
-	await authorize({ env, request }, 'package:read', grantedResource)
-	await authorize({ env, request }, 'package:execute', grantedResource)
-	await authorize({ env, request }, 'search:read')
-	await authorize({ env, request }, 'org:execute')
+	await runEdge(authorize({ env, request }, 'package:read', grantedResource))
+	await runEdge(authorize({ env, request }, 'package:execute', grantedResource))
+	await runEdge(authorize({ env, request }, 'search:read'))
+	await runEdge(authorize({ env, request }, 'org:execute'))
 
 	const listed = await listPackagesCapability.handler({}, ctx)
 	expect(listed.packages.map((pkg) => pkg.package_id)).toEqual([
@@ -182,9 +191,9 @@ test('an OAuth outside collaborator can do only what their grant allows', async 
 			| 'org:write',
 		resource?: typeof grantedResource,
 	) => {
-		const error = await authorize({ env, request }, permission, resource).catch(
-			(caught: unknown) => caught,
-		)
+		const error = await runEdge(
+			authorize({ env, request }, permission, resource),
+		).catch((caught: unknown) => caught)
 		expect(error).toBeInstanceOf(AuthorizationError)
 		expect(error).toMatchObject({
 			code: 'missing_permission',

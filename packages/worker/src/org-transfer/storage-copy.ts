@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	storageRunnerTransferStub,
@@ -14,37 +20,49 @@ export type StorageCopyResult = {
 
 const pageSize = 200
 
-async function countKvEntries(stub: StorageRunnerTransferStub) {
-	let count = 0
-	let startAfter: string | null = null
-	do {
-		const page = await stub.exportStorage({ pageSize, startAfter })
-		count += page.entries.length
-		startAfter = page.nextStartAfter
-	} while (startAfter)
-	return count
-}
+const countKvEntries = Effect.fn('org-transfer/storage-copy.countKvEntries')(
+	function* (stub: StorageRunnerTransferStub) {
+		let count = 0
+		let startAfter: string | null = null
+		do {
+			const page = yield* legacy(
+				'org-transfer/storage-copy.countKvEntries.exportStorage',
+				() => stub.exportStorage({ pageSize, startAfter }),
+			)
+			count += page.entries.length
+			startAfter = page.nextStartAfter
+		} while (startAfter)
+		return count
+	},
+)
 
-async function isEmpty(stub: StorageRunnerTransferStub) {
-	const [kv, schema] = await Promise.all([
-		stub.exportStorage({ pageSize: 1, startAfter: null }),
-		stub.exportSqlSchema(),
-	])
+const isEmpty = Effect.fn('org-transfer/storage-copy.isEmpty')(function* (
+	stub: StorageRunnerTransferStub,
+) {
+	const [kv, schema] = yield* Effect.all(
+		[
+			legacy('org-transfer/storage-copy.isEmpty.exportStorage', () =>
+				stub.exportStorage({ pageSize: 1, startAfter: null }),
+			),
+			legacy('org-transfer/storage-copy.isEmpty.exportSqlSchema', () =>
+				stub.exportSqlSchema(),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return kv.entries.length === 0 && schema.length === 0
-}
+})
 
 /** Thrown before any write, so the caller must not clear the target. */
 export class OrgTransferStorageNotEmptyError extends Error {
 	override readonly name = 'OrgTransferStorageNotEmptyError'
 }
 
-export async function isOwnerStorageEmpty(input: {
-	env: StorageEnv
-	userId: OwnerId
-	storageId: string
-}) {
-	return await isEmpty(storageRunnerTransferStub(input))
-}
+export const isOwnerStorageEmpty = Effect.fn(
+	'org-transfer/storage-copy.isOwnerStorageEmpty',
+)(function* (input: { env: StorageEnv; userId: OwnerId; storageId: string }) {
+	return yield* isEmpty(storageRunnerTransferStub(input))
+})
 
 function sameCounts(
 	left: Record<string, number>,
@@ -59,12 +77,14 @@ function sameCounts(
  * object to the target owner's, then verify entry and row counts. Refuses a
  * target that already holds data, so a retry never merges two stores.
  */
-export async function copyOwnerStorage(input: {
+export const copyOwnerStorage = Effect.fn(
+	'org-transfer/storage-copy.copyOwnerStorage',
+)(function* (input: {
 	env: StorageEnv
 	fromUserId: OwnerId
 	toUserId: OwnerId
 	storageId: string
-}): Promise<StorageCopyResult> {
+}): Effect.fn.Return<StorageCopyResult, unknown> {
 	const source = storageRunnerTransferStub({
 		env: input.env,
 		userId: input.fromUserId,
@@ -75,9 +95,11 @@ export async function copyOwnerStorage(input: {
 		userId: input.toUserId,
 		storageId: input.storageId,
 	})
-	if (!(await isEmpty(target))) {
-		throw new OrgTransferStorageNotEmptyError(
-			`Target storage ${input.storageId} is not empty.`,
+	if (!(yield* isEmpty(target))) {
+		return yield* Effect.fail(
+			new OrgTransferStorageNotEmptyError(
+				`Target storage ${input.storageId} is not empty.`,
+			),
 		)
 	}
 
@@ -85,57 +107,91 @@ export async function copyOwnerStorage(input: {
 	let kvEntries = 0
 	let startAfter: string | null = null
 	do {
-		const page = await source.exportStorage({ pageSize, startAfter })
+		const page = yield* legacy(
+			'org-transfer/storage-copy.copyOwnerStorage.exportStorage',
+			() => source.exportStorage({ pageSize, startAfter }),
+		)
 		if (page.entries.length > 0) {
-			await target.importStorageValues({
-				replacePage: kvEntries === 0 ? 'first' : 'continue',
-				entries: page.entries,
-			})
+			yield* legacy(
+				'org-transfer/storage-copy.copyOwnerStorage.importStorageValues',
+				() =>
+					target.importStorageValues({
+						replacePage: kvEntries === 0 ? 'first' : 'continue',
+						entries: page.entries,
+					}),
+			)
 			kvEntries += page.entries.length
 		}
 		startAfter = page.nextStartAfter
 	} while (startAfter)
 
-	const schema = await source.exportSqlSchema()
+	const schema = yield* legacy(
+		'org-transfer/storage-copy.copyOwnerStorage.exportSqlSchema',
+		() => source.exportSqlSchema(),
+	)
 	if (schema.length > 0) {
-		await target.importSqlSchema({ objects: schema, phase: 'tables' })
+		yield* legacy(
+			'org-transfer/storage-copy.copyOwnerStorage.importSqlSchema',
+			() => target.importSqlSchema({ objects: schema, phase: 'tables' }),
+		)
 		for (const object of schema) {
 			if (object.type !== 'table') continue
 			let cursor: number | null = null
 			do {
-				const page = await source.exportSqlRows({
-					table: object.name,
-					cursor,
-					pageSize,
-				})
+				const page = yield* legacy(
+					'org-transfer/storage-copy.copyOwnerStorage.exportSqlRows',
+					() =>
+						source.exportSqlRows({
+							table: object.name,
+							cursor,
+							pageSize,
+						}),
+				)
 				if (page.rows.length > 0) {
-					await target.importSqlRows({
-						table: object.name,
-						columns: page.columns,
-						rows: page.rows,
-					})
+					yield* legacy(
+						'org-transfer/storage-copy.copyOwnerStorage.importSqlRows',
+						() =>
+							target.importSqlRows({
+								table: object.name,
+								columns: page.columns,
+								rows: page.rows,
+							}),
+					)
 				}
 				cursor = page.nextCursor
 			} while (cursor !== null)
 		}
-		await target.importSqlSchema({ objects: schema, phase: 'finish' })
+		yield* legacy(
+			'org-transfer/storage-copy.copyOwnerStorage.importSqlSchema',
+			() => target.importSqlSchema({ objects: schema, phase: 'finish' }),
+		)
 	}
 
-	const [sourceRows, targetRows, targetKv] = await Promise.all([
-		source.countSqlRows(),
-		target.countSqlRows(),
-		countKvEntries(target),
-	])
+	const [sourceRows, targetRows, targetKv] = yield* Effect.all(
+		[
+			legacy('org-transfer/storage-copy.copyOwnerStorage.countSqlRows', () =>
+				source.countSqlRows(),
+			),
+			legacy('org-transfer/storage-copy.copyOwnerStorage.countSqlRows', () =>
+				target.countSqlRows(),
+			),
+			countKvEntries(target),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (targetKv !== kvEntries || !sameCounts(sourceRows, targetRows)) {
-		throw new Error(`Storage ${input.storageId} copy did not verify.`)
+		return yield* Effect.fail(
+			new Error(`Storage ${input.storageId} copy did not verify.`),
+		)
 	}
 	return { storageId: input.storageId, kvEntries, sqlRows: targetRows }
-}
+})
 
-export async function clearOwnerStorage(input: {
-	env: StorageEnv
-	userId: OwnerId
-	storageId: string
-}) {
-	await storageRunnerTransferStub(input).clearStorage()
-}
+export const clearOwnerStorage = Effect.fn(
+	'org-transfer/storage-copy.clearOwnerStorage',
+)(function* (input: { env: StorageEnv; userId: OwnerId; storageId: string }) {
+	yield* durableObject(
+		'org-transfer/storage-copy.clearOwnerStorage.clearStorage',
+		() => storageRunnerTransferStub(input).clearStorage(),
+	).pipe(Effect.mapError(outboundCause))
+})

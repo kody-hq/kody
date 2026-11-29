@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { runAppDbBatchWithOrgAudit, type OrgAuditWriter } from './org-audit.ts'
 
@@ -6,18 +9,24 @@ import { runAppDbBatchWithOrgAudit, type OrgAuditWriter } from './org-audit.ts'
  * once-a-month heads-up on hosted execute responses. Fails open (on) when the
  * row or column is missing so warnings never silently stop.
  */
-export async function loadOrgUsageWarningsEnabled(
+export const loadOrgUsageWarningsEnabled = Effect.fn(
+	'orgs/usage-warnings.loadOrgUsageWarningsEnabled',
+)(function* (
 	db: D1Database,
 	orgId: string,
-): Promise<boolean> {
-	const row = await db
-		.prepare(
-			`SELECT usage_warnings_enabled FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(orgId)
-		.first<{ usage_warnings_enabled: number | null }>()
+): Effect.fn.Return<boolean, unknown> {
+	const row = yield* d1(
+		'orgs/usage-warnings.loadOrgUsageWarningsEnabled.first',
+		() =>
+			db
+				.prepare(
+					`SELECT usage_warnings_enabled FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(orgId)
+				.first<{ usage_warnings_enabled: number | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row?.usage_warnings_enabled !== 0
-}
+})
 
 export type UpdateOrgUsageWarningsResult =
 	| { ok: true; enabled: boolean; changed: boolean }
@@ -28,16 +37,22 @@ export type UpdateOrgUsageWarningsResult =
  * `org.usage_warnings_changed`. Applies only over the value it read, so a
  * stale request cannot undo a concurrent change. Callers check `org:write`.
  */
-export async function updateOrgUsageWarnings(
+export const updateOrgUsageWarnings = Effect.fn(
+	'orgs/usage-warnings.updateOrgUsageWarnings',
+)(function* (
 	db: D1Database,
 	input: { orgId: string; enabled: boolean; audit: OrgAuditWriter },
-): Promise<UpdateOrgUsageWarningsResult> {
-	const row = await db
-		.prepare(
-			`SELECT usage_warnings_enabled FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.orgId)
-		.first<{ usage_warnings_enabled: number | null }>()
+): Effect.fn.Return<UpdateOrgUsageWarningsResult, unknown> {
+	const row = yield* d1(
+		'orgs/usage-warnings.updateOrgUsageWarnings.first',
+		() =>
+			db
+				.prepare(
+					`SELECT usage_warnings_enabled FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(input.orgId)
+				.first<{ usage_warnings_enabled: number | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) {
 		return {
 			ok: false,
@@ -57,11 +72,11 @@ export async function updateOrgUsageWarnings(
 		)
 		.bind(
 			input.enabled ? 1 : 0,
-			new Date().toISOString(),
+			new Date(yield* Clock.currentTimeMillis).toISOString(),
 			input.orgId,
 			previous ? 1 : 0,
 		)
-	const { changed } = await runAppDbBatchWithOrgAudit({
+	const { changed } = yield* runAppDbBatchWithOrgAudit({
 		appDb: db,
 		audit: input.audit,
 		statements: [update],
@@ -84,4 +99,4 @@ export async function updateOrgUsageWarnings(
 		}
 	}
 	return { ok: true, enabled: input.enabled, changed: true }
-}
+})

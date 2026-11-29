@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -13,27 +14,35 @@ import { ensureOrgsTestSchema } from './orgs-test-schema.ts'
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
 	return { db, sqlite }
 }
 
 test('getOrgHandleClaimError rejects built-in reserved handles with username copy', async () => {
 	const { db } = await createDb()
-	expect(await getOrgHandleClaimError('admin', db)).toBe(orgHandleReservedError)
-	expect(await getOrgHandleClaimError('me', db)).toBe(orgHandleReservedError)
-	expect(await getOrgHandleClaimError('ME', db)).toBe(orgHandleReservedError)
-	expect(await getOrgHandleClaimError('kody-r-0123456789abcdef', db)).toBe(
+	expect(await runEdge(getOrgHandleClaimError('admin', db))).toBe(
 		orgHandleReservedError,
 	)
+	expect(await runEdge(getOrgHandleClaimError('me', db))).toBe(
+		orgHandleReservedError,
+	)
+	expect(await runEdge(getOrgHandleClaimError('ME', db))).toBe(
+		orgHandleReservedError,
+	)
+	expect(
+		await runEdge(getOrgHandleClaimError('kody-r-0123456789abcdef', db)),
+	).toBe(orgHandleReservedError)
 })
 
 test('getOrgHandleClaimError rejects format failures after reserved', async () => {
 	const { db } = await createDb()
-	expect(await getOrgHandleClaimError('-bad-', db)).toMatch(
+	expect(await runEdge(getOrgHandleClaimError('-bad-', db))).toMatch(
 		/3 to 32 characters/,
 	)
-	expect(await getOrgHandleClaimError('', db)).toBe('Username is required.')
+	expect(await runEdge(getOrgHandleClaimError('', db))).toBe(
+		'Username is required.',
+	)
 })
 
 test('getOrgHandleClaimError rejects handles claimed by a user username', async () => {
@@ -46,10 +55,10 @@ test('getOrgHandleClaimError rejects handles claimed by a user username', async 
 		)
 		.bind(personId)
 		.run()
-	expect(await getOrgHandleClaimError('ada-lovelace', db)).toBe(
+	expect(await runEdge(getOrgHandleClaimError('ada-lovelace', db))).toBe(
 		orgHandleTakenError,
 	)
-	expect(await getOrgHandleClaimError('fresh-team', db)).toBeNull()
+	expect(await runEdge(getOrgHandleClaimError('fresh-team', db))).toBeNull()
 })
 
 test('getOrgHandleClaimError rejects handles claimed by an org slug or handle row', async () => {
@@ -63,7 +72,9 @@ test('getOrgHandleClaimError rejects handles claimed by an org slug or handle ro
 		)
 		.bind(now, now)
 		.run()
-	expect(await getOrgHandleClaimError('zeta-co', db)).toBe(orgHandleTakenError)
+	expect(await runEdge(getOrgHandleClaimError('zeta-co', db))).toBe(
+		orgHandleTakenError,
+	)
 
 	await db
 		.prepare(
@@ -72,7 +83,7 @@ test('getOrgHandleClaimError rejects handles claimed by an org slug or handle ro
 		)
 		.bind(now)
 		.run()
-	expect(await getOrgHandleClaimError('handle-only', db)).toBe(
+	expect(await runEdge(getOrgHandleClaimError('handle-only', db))).toBe(
 		orgHandleTakenError,
 	)
 })

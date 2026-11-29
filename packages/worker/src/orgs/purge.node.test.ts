@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -24,13 +26,25 @@ const finishLegacyUserDeletion = vi.fn(
 const hardPurgeSoftDeletedUser = vi.fn()
 
 vi.mock('./hard-purge.ts', () => ({
-	hardPurgeOrg: (input: { env: Env; orgId: string }) => hardPurgeOrg(input),
-	hardPurgeSoftDeletedUser: (input: unknown) => hardPurgeSoftDeletedUser(input),
+	hardPurgeOrg: (input: { env: Env; orgId: string }) =>
+		Effect.tryPromise({
+			try: () => hardPurgeOrg(input),
+			catch: (error) => error,
+		}),
+	hardPurgeSoftDeletedUser: (input: unknown) =>
+		Effect.tryPromise({
+			try: () => hardPurgeSoftDeletedUser(input),
+			catch: (error) => error,
+		}),
 	finishLegacyUserDeletion: (input: {
 		env: Env
 		dbUserId: number
 		stableUserId: string
-	}) => finishLegacyUserDeletion(input),
+	}) =>
+		Effect.tryPromise({
+			try: () => finishLegacyUserDeletion(input),
+			catch: (error) => error,
+		}),
 }))
 
 const {
@@ -133,13 +147,13 @@ test('purge dry-run lists old soft-deleted org', async () => {
 	const { env, db } = await createEnv(false)
 	await seedSoftDeletedOrg(db, 'org-purge-candidate')
 	expect(softDeletePurgeWritesEnabled(env)).toBe(false)
-	const preview = await listSoftDeletePurgeCandidates({ env, now })
+	const preview = await runEdge(listSoftDeletePurgeCandidates({ env, now }))
 	expect(
 		preview.candidates.some(
 			(c) => c.kind === 'org' && c.id === 'org-purge-candidate',
 		),
 	).toBe(true)
-	const dryRun = await pruneSoftDeleted({ env, now, dryRun: true })
+	const dryRun = await runEdge(pruneSoftDeleted({ env, now, dryRun: true }))
 	expect(dryRun.purged).toBe(0)
 	expect(dryRun.outcomes[0]?.outcome).toBe('would_purge')
 	expect(hardPurgeOrg).not.toHaveBeenCalled()
@@ -153,8 +167,8 @@ test('purge dry-run lists old soft-deleted org', async () => {
 test('real purge with enabled flag hard-deletes idempotently', async () => {
 	const { env, db } = await createEnv(true)
 	await seedSoftDeletedOrg(db, 'org-purge-real')
-	const first = await pruneSoftDeleted({ env, now, dryRun: false })
-	expect(first.failed, JSON.stringify(first.outcomes)).toBe(0)
+	const first = await runEdge(pruneSoftDeleted({ env, now, dryRun: false }))
+	expect(first.failed).toBe(0)
 	expect(first.purged).toBe(1)
 	expect(hardPurgeOrg).toHaveBeenCalled()
 	const gone = await db
@@ -162,7 +176,7 @@ test('real purge with enabled flag hard-deletes idempotently', async () => {
 		.bind('org-purge-real')
 		.first()
 	expect(gone).toBeNull()
-	const second = await pruneSoftDeleted({ env, now, dryRun: false })
+	const second = await runEdge(pruneSoftDeleted({ env, now, dryRun: false }))
 	expect(second.purged).toBe(0)
 })
 
@@ -188,7 +202,7 @@ test('personal orgs of soft-deleted people purge with the person, not as org can
 		.run()
 	await seedSoftDeletedOrg(db, 'team-org')
 
-	const preview = await listSoftDeletePurgeCandidates({ env, now })
+	const preview = await runEdge(listSoftDeletePurgeCandidates({ env, now }))
 	expect(
 		preview.candidates.map((candidate) => [candidate.kind, candidate.id]),
 	).toEqual([
@@ -199,11 +213,13 @@ test('personal orgs of soft-deleted people purge with the person, not as org can
 
 	// A person outside this pass's user batch still keeps its personal org
 	// for the pass that purges the person, so no earlier pass deletes it.
-	const smallBatch = await listSoftDeletePurgeCandidates({
-		env,
-		now,
-		batchSize: 1,
-	})
+	const smallBatch = await runEdge(
+		listSoftDeletePurgeCandidates({
+			env,
+			now,
+			batchSize: 1,
+		}),
+	)
 	expect(
 		smallBatch.candidates.filter((candidate) => candidate.kind === 'org'),
 	).toEqual([expect.objectContaining({ id: 'team-org' })])
@@ -239,7 +255,7 @@ test('legacy stuck deletions are listed without the restore window', async () =>
 		deletingAt: null,
 		deletedAt: '2026-09-22T12:00:00.000Z',
 	})
-	const preview = await listSoftDeletePurgeCandidates({ env, now })
+	const preview = await runEdge(listSoftDeletePurgeCandidates({ env, now }))
 	expect(
 		preview.candidates.map((candidate) => ({
 			id: candidate.id,
@@ -265,7 +281,7 @@ test('scheduled pass finishes legacy deletions while soft-delete writes stay off
 		deletedAt: null,
 	})
 	// The scheduled lane passes no dryRun flag.
-	const result = await pruneSoftDeleted({ env, now })
+	const result = await runEdge(pruneSoftDeleted({ env, now }))
 	expect(result.dryRun).toBe(true)
 	expect(result.legacyDryRun).toBe(false)
 	expect(result.failed).toBe(0)
@@ -283,7 +299,7 @@ test('scheduled pass finishes legacy deletions while soft-delete writes stay off
 	expect(await userRow(db, 22)).toBeNull()
 	// Idempotent: nothing left to do on the next pass.
 	finishLegacyUserDeletion.mockClear()
-	const again = await pruneSoftDeleted({ env, now })
+	const again = await runEdge(pruneSoftDeleted({ env, now }))
 	expect(again.purged).toBe(0)
 	expect(finishLegacyUserDeletion).not.toHaveBeenCalled()
 })
@@ -297,7 +313,7 @@ test('explicit dryRun previews legacy deletions without claiming', async () => {
 		deletingAt,
 		deletedAt: null,
 	})
-	const result = await pruneSoftDeleted({ env, now, dryRun: true })
+	const result = await runEdge(pruneSoftDeleted({ env, now, dryRun: true }))
 	expect(result.legacyDryRun).toBe(true)
 	expect(result.outcomes).toEqual([
 		expect.objectContaining({
@@ -322,7 +338,7 @@ test('failed legacy deletion is audited, backs off, and retries later', async ()
 		throw new Error('Artifact repo cleanup failed: upstream 500')
 	})
 	consoleWarn.mockImplementation(() => {})
-	const failed = await pruneSoftDeleted({ env, now })
+	const failed = await runEdge(pruneSoftDeleted({ env, now }))
 	expect(failed.failed).toBe(1)
 	expect(failed.outcomes[0]).toEqual(
 		expect.objectContaining({
@@ -346,12 +362,12 @@ test('failed legacy deletion is audited, backs off, and retries later', async ()
 
 	// Inside the six-hour backoff: not picked up again.
 	const soon = new Date(now.getTime() + 60 * 60 * 1000)
-	const skipped = await pruneSoftDeleted({ env, now: soon })
+	const skipped = await runEdge(pruneSoftDeleted({ env, now: soon }))
 	expect(skipped.scanned).toBe(0)
 
 	// After the backoff the next pass retries and finishes.
 	const later = new Date(now.getTime() + 7 * 60 * 60 * 1000)
-	const retried = await pruneSoftDeleted({ env, now: later })
+	const retried = await runEdge(pruneSoftDeleted({ env, now: later }))
 	expect(retried.purged).toBe(1)
 	expect(await userRow(db, 41)).toBeNull()
 })
@@ -378,7 +394,7 @@ test('failed legacy deletion records the specific cleanup errors without ids', a
 		)
 	})
 	consoleWarn.mockImplementation(() => {})
-	const result = await pruneSoftDeleted({ env, now })
+	const result = await runEdge(pruneSoftDeleted({ env, now }))
 	expect(result.failed).toBe(1)
 	const audit = await env.AUDIT_DB.prepare(
 		`SELECT details_json FROM org_audit_events

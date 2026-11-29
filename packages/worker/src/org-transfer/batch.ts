@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
  *
@@ -130,7 +132,9 @@ function ownerColumn(table: keyof typeof orgTransferOwnerTables) {
 	return orgTransferOwnerTables[table]
 }
 
-export function buildOrgTransferStatements(input: {
+export const buildOrgTransferStatements = Effect.fn(
+	'org-transfer/batch.buildOrgTransferStatements',
+)(function* (input: {
 	db: D1Database
 	plan: OrgTransferPlan
 	sealed: OrgTransferSealedColumns
@@ -139,7 +143,7 @@ export function buildOrgTransferStatements(input: {
 	auditStatements: Array<D1PreparedStatement>
 	/** Deletes of members' connections pinned to the moving apps. */
 	pinnedWipeStatements?: Array<D1PreparedStatement>
-}): Array<D1PreparedStatement> {
+}): Effect.fn.Return<Array<D1PreparedStatement>, unknown> {
 	const { db, plan, sealed, now } = input
 	const fromId = plan.from.id
 	const toId = plan.to.id
@@ -360,12 +364,12 @@ export function buildOrgTransferStatements(input: {
 		statements.push(...buildOrphanCleanupStatements({ db, plan, now }))
 	}
 
-	statements.push(bumpAccessEpochStatement(db, fromId))
-	statements.push(bumpAccessEpochStatement(db, toId))
+	statements.push(yield* bumpAccessEpochStatement(db, fromId))
+	statements.push(yield* bumpAccessEpochStatement(db, toId))
 	statements.push(...(input.pinnedWipeStatements ?? []))
 	statements.push(...input.auditStatements)
 	return statements
-}
+})
 
 function buildOrphanCleanupStatements(input: {
 	db: D1Database
@@ -424,10 +428,9 @@ function buildOrphanCleanupStatements(input: {
  * Rows the plan moved that the source owner still holds after commit:
  * written or re-keyed between planning and the batch.
  */
-export async function countOrgTransferLeftovers(input: {
-	db: D1Database
-	plan: OrgTransferPlan
-}) {
+export const countOrgTransferLeftovers = Effect.fn(
+	'org-transfer/batch.countOrgTransferLeftovers',
+)(function* (input: { db: D1Database; plan: OrgTransferPlan }) {
 	const leftovers: Record<string, number> = {}
 	for (const table of [
 		...orgTransferRepointedTables,
@@ -442,16 +445,20 @@ export async function countOrgTransferLeftovers(input: {
 		const column = ownerColumn(table)
 		let count = 0
 		for (const chunk of chunks(ids, rowidChunkSize)) {
-			const row = await input.db
-				.prepare(
-					`SELECT COUNT(*) AS count FROM ${table}
+			const row = yield* d1(
+				'org-transfer/batch.countOrgTransferLeftovers.first',
+				() =>
+					input.db
+						.prepare(
+							`SELECT COUNT(*) AS count FROM ${table}
 					 WHERE ${column} = ? AND rowid IN (SELECT value FROM json_each(?))`,
-				)
-				.bind(input.plan.from.id, JSON.stringify(chunk))
-				.first<{ count: number }>()
+						)
+						.bind(input.plan.from.id, JSON.stringify(chunk))
+						.first<{ count: number }>(),
+			).pipe(Effect.mapError(outboundCause))
 			count += Number(row?.count ?? 0)
 		}
 		if (count > 0) leftovers[table] = count
 	}
 	return leftovers
-}
+})

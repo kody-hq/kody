@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	chunkArray,
 	maxD1BoundParameters,
@@ -14,10 +17,7 @@ import {
 	type GrantSubjectChoices,
 	grantSubjectMatchSql,
 } from '#worker/authorization/grant-subjects.ts'
-import {
-	memoizePerRequest,
-	memoizeReadPerRequest,
-} from '#worker/request-context.ts'
+import { memoizeOrgRequest } from './request-memo.ts'
 import { personalOrgIdSql } from '#worker/orgs/personal-org-sql.ts'
 import {
 	andActiveOrgSql,
@@ -59,50 +59,62 @@ export type PersonOrg = OrgRecord & {
 
 const orgSelect = `id, slug, display_name, avatar_key, plan, entitlement_ladder`
 
-export async function getOrgById(db: D1Database, orgId: string) {
-	return await memoizeReadPerRequest({
-		key: `org:id:${orgId}`,
-		load: () =>
-			db
-				.prepare(
-					`SELECT ${orgSelect}
-					 FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
-				)
-				.bind(orgId)
-				.first<OrgRecord>(),
-	})
-}
-
-export async function getOrgBySlug(db: D1Database, slug: string) {
-	const normalized = slug.trim().toLowerCase()
-	if (!normalized) return null
-	return await memoizeReadPerRequest({
-		key: `org:slug:${normalized}`,
-		load: () =>
-			db
-				.prepare(
-					`SELECT ${orgSelect}
-					 FROM orgs WHERE slug = ?${andLiveDeletedAtSql()}`,
-				)
-				.bind(normalized)
-				.first<OrgRecord>(),
-	})
-}
-
-export async function getLiveOwnerMembership(
+export const getOrgById = Effect.fn('orgs/repo.getOrgById')(function* (
 	db: D1Database,
 	orgId: string,
-	userId: string,
 ) {
-	return await db
-		.prepare(
-			`SELECT org_id, user_id, role
+	return yield* memoizeOrgRequest({
+		readOnly: true,
+		key: `org:id:${orgId}`,
+		load: () =>
+			d1('orgs/repo.getOrgById.first', () =>
+				db
+					.prepare(
+						`SELECT ${orgSelect}
+					 FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
+					)
+					.bind(orgId)
+					.first<OrgRecord>(),
+			).pipe(Effect.mapError(outboundCause)),
+	})
+})
+
+export const getOrgBySlug = Effect.fn('orgs/repo.getOrgBySlug')(function* (
+	db: D1Database,
+	slug: string,
+) {
+	const normalized = slug.trim().toLowerCase()
+	if (!normalized) return null
+	return yield* memoizeOrgRequest({
+		readOnly: true,
+		key: `org:slug:${normalized}`,
+		load: () =>
+			d1('orgs/repo.getOrgBySlug.first', () =>
+				db
+					.prepare(
+						`SELECT ${orgSelect}
+					 FROM orgs WHERE slug = ?${andLiveDeletedAtSql()}`,
+					)
+					.bind(normalized)
+					.first<OrgRecord>(),
+			).pipe(Effect.mapError(outboundCause)),
+	})
+})
+
+export const getLiveOwnerMembership = Effect.fn(
+	'orgs/repo.getLiveOwnerMembership',
+)(function* (db: D1Database, orgId: string, userId: string) {
+	return yield* d1('orgs/repo.getLiveOwnerMembership.first', () =>
+		db
+			.prepare(
+				`SELECT org_id, user_id, role
 			 FROM org_memberships
 			 WHERE org_id = ? AND user_id = ? AND role = 'owner' AND deleted_at IS NULL`,
-		)
-		.bind(orgId, userId)
-		.first<{ org_id: string; user_id: string; role: OrgRole }>()
-}
+			)
+			.bind(orgId, userId)
+			.first<{ org_id: string; user_id: string; role: OrgRole }>(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 function toBinding(row: {
 	org_id: string
@@ -153,11 +165,13 @@ export const grantOnlyBindingSubjects = {
  * team seat, in the org named by `orgIdSql`. Bind the binds after any
  * placeholders in `orgIdSql`.
  */
-export function liveGrantForPersonSql(
+export const liveGrantForPersonSql = Effect.fn(
+	'orgs/repo.liveGrantForPersonSql',
+)(function* (
 	orgIdSql: string,
 	personId: string,
-): { sql: string; binds: Array<string> } {
-	const subjectMatch = grantSubjectMatchSql({
+): Effect.fn.Return<{ sql: string; binds: Array<string> }, unknown> {
+	const subjectMatch = yield* grantSubjectMatchSql({
 		subjects: grantOnlyBindingSubjects,
 		personId,
 	})
@@ -168,7 +182,7 @@ export function liveGrantForPersonSql(
 	          AND ${subjectMatch.sql}`,
 		binds: subjectMatch.binds,
 	}
-}
+})
 
 function bindingFromAccessRow(row: OrgAccessRow | null): OrgBinding | null {
 	if (!row?.org_slug?.trim()) return null
@@ -187,41 +201,50 @@ function bindingFromAccessRow(row: OrgAccessRow | null): OrgBinding | null {
  * grant there (directly, or through a team). Missing, suspended, and
  * deleted organizations are denied the same way.
  */
-export async function loadOrgBindingForSlug(
+export const loadOrgBindingForSlug = Effect.fn(
+	'orgs/repo.loadOrgBindingForSlug',
+)(function* (
 	db: D1Database,
 	personId: string,
 	slug: string,
-): Promise<OrgBinding | null> {
+): Effect.fn.Return<OrgBinding | null, unknown> {
 	const normalized = slug.trim().toLowerCase()
-	return await memoizeReadPerRequest({
+	return yield* memoizeOrgRequest({
+		readOnly: true,
 		key: `org-binding:slug:${personId}:${normalized}`,
-		load: async () =>
-			(await loadOrgBindingsForSlugs(db, personId, [normalized])).get(
-				normalized,
-			) ?? null,
+		load: Effect.fn('orgs/repo.load')(function* () {
+			return (
+				(yield* loadOrgBindingsForSlugs(db, personId, [normalized])).get(
+					normalized,
+				) ?? null
+			)
+		}),
 	})
-}
+})
 
 /**
  * {@link loadOrgBindingForSlug} for many slugs in one round trip per chunk,
  * keyed by normalized slug. Slugs without a binding are absent.
  */
-export async function loadOrgBindingsForSlugs(
+export const loadOrgBindingsForSlugs = Effect.fn(
+	'orgs/repo.loadOrgBindingsForSlugs',
+)(function* (
 	db: D1Database,
 	personId: string,
 	slugs: ReadonlyArray<string>,
-): Promise<Map<string, OrgBinding>> {
+): Effect.fn.Return<Map<string, OrgBinding>, unknown> {
 	const normalized = [
 		...new Set(slugs.map((slug) => slug.trim().toLowerCase()).filter(Boolean)),
 	]
 	const bindings = new Map<string, OrgBinding>()
 	if (normalized.length === 0) return bindings
-	const liveGrant = liveGrantForPersonSql('o.id', personId)
+	const liveGrant = yield* liveGrantForPersonSql('o.id', personId)
 	const chunkSize = maxD1BoundParameters - liveGrant.binds.length - 1
 	for (const chunk of chunkArray(normalized, chunkSize)) {
-		const result = await db
-			.prepare(
-				`SELECT o.id AS org_id,
+		const result = yield* d1('orgs/repo.loadOrgBindingsForSlugs.all', () =>
+			db
+				.prepare(
+					`SELECT o.id AS org_id,
 				        o.slug AS org_slug,
 				        o.suspended_at AS suspended_at,
 				        o.deleted_at AS deleted_at,
@@ -234,9 +257,10 @@ export async function loadOrgBindingsForSlugs(
 				  AND m.user_id = ?
 				  AND m.deleted_at IS NULL
 				 WHERE o.slug IN (${chunk.map(() => '?').join(', ')})`,
-			)
-			.bind(...liveGrant.binds, personId, ...chunk)
-			.all<OrgAccessRow & { live_grant: number }>()
+				)
+				.bind(...liveGrant.binds, personId, ...chunk)
+				.all<OrgAccessRow & { live_grant: number }>(),
+		).pipe(Effect.mapError(outboundCause))
 		for (const row of result.results ?? []) {
 			if (!row.role && row.live_grant !== 1) continue
 			const binding = bindingFromAccessRow(row)
@@ -244,7 +268,7 @@ export async function loadOrgBindingsForSlugs(
 		}
 	}
 	return bindings
-}
+})
 
 export type ListedOrganization = {
 	slug: string
@@ -254,11 +278,13 @@ export type ListedOrganization = {
 	avatarKey: string | null
 }
 
-export async function listOrganizationsForPerson(
+export const listOrganizationsForPerson = Effect.fn(
+	'orgs/repo.listOrganizationsForPerson',
+)(function* (
 	db: D1Database,
 	personId: string,
-): Promise<Array<ListedOrganization>> {
-	const now = new Date().toISOString()
+): Effect.fn.Return<Array<ListedOrganization>, unknown> {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const membershipStatement = db
 		.prepare(
 			`SELECT o.slug AS slug,
@@ -319,10 +345,10 @@ export async function listOrganizationsForPerson(
 			   )`,
 		)
 		.bind(now, personId, personId, now, personId, personId)
-	const [memberships, grants] = (await db.batch([
-		membershipStatement,
-		grantStatement,
-	])) as [
+	const [memberships, grants] = (yield* d1(
+		'orgs/repo.listOrganizationsForPerson.batch',
+		() => db.batch([membershipStatement, grantStatement]),
+	).pipe(Effect.mapError(outboundCause))) as [
 		D1Result<{
 			slug: string
 			display_name: string | null
@@ -357,15 +383,18 @@ export async function listOrganizationsForPerson(
 		return left.slug.localeCompare(right.slug)
 	})
 	return listed
-}
+})
 
-export async function countPendingInvitesForPerson(
+export const countPendingInvitesForPerson = Effect.fn(
+	'orgs/repo.countPendingInvitesForPerson',
+)(function* (
 	db: D1Database,
 	input: { email: string; username: string; now: string },
 ) {
-	const row = await db
-		.prepare(
-			`SELECT COUNT(*) AS count
+	const row = yield* d1('orgs/repo.countPendingInvitesForPerson.first', () =>
+		db
+			.prepare(
+				`SELECT COUNT(*) AS count
 			 FROM invites i
 			 INNER JOIN orgs o ON o.id = i.org_id
 			 WHERE i.status = 'pending'
@@ -374,11 +403,12 @@ export async function countPendingInvitesForPerson(
 			     lower(COALESCE(i.invitee_email, '')) = lower(?)
 			     OR lower(COALESCE(i.invitee_username, '')) = lower(?)
 			   )`,
-		)
-		.bind(input.now, input.email, input.username)
-		.first<{ count: number }>()
+			)
+			.bind(input.now, input.email, input.username)
+			.first<{ count: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return Number(row?.count ?? 0)
-}
+})
 
 export type PendingInviteSummary = {
 	id: string
@@ -394,7 +424,9 @@ export type PendingInviteSummary = {
 	expiresAt: string
 }
 
-export async function listPendingInvitesForPerson(
+export const listPendingInvitesForPerson = Effect.fn(
+	'orgs/repo.listPendingInvitesForPerson',
+)(function* (
 	db: D1Database,
 	input: {
 		email: string
@@ -403,10 +435,11 @@ export async function listPendingInvitesForPerson(
 		username: string
 		now: string
 	},
-): Promise<Array<PendingInviteSummary>> {
-	const rows = await db
-		.prepare(
-			`SELECT i.id AS id, o.slug AS org_slug, o.display_name AS org_display_name,
+): Effect.fn.Return<Array<PendingInviteSummary>, unknown> {
+	const rows = yield* d1('orgs/repo.listPendingInvitesForPerson.all', () =>
+		db
+			.prepare(
+				`SELECT i.id AS id, o.slug AS org_slug, o.display_name AS org_display_name,
 			        i.kind AS kind, i.role AS role, i.resource_type AS resource_type,
 			        i.preset AS preset, i.expires_at AS expires_at,
 			        sp.name AS package_name,
@@ -428,25 +461,26 @@ export async function listPendingInvitesForPerson(
 			     OR lower(COALESCE(i.invitee_username, '')) = lower(?)
 			   )${andLiveDeletedAtSql('o')}
 			 ORDER BY i.created_at DESC`,
-		)
-		.bind(
-			input.now,
-			input.emailVerified === false ? 0 : 1,
-			input.email,
-			input.username,
-		)
-		.all<{
-			id: string
-			org_slug: string
-			org_display_name: string | null
-			kind: string
-			role: string | null
-			resource_type: string | null
-			preset: string | null
-			expires_at: string
-			package_name: string | null
-			org_personal: number | null
-		}>()
+			)
+			.bind(
+				input.now,
+				input.emailVerified === false ? 0 : 1,
+				input.email,
+				input.username,
+			)
+			.all<{
+				id: string
+				org_slug: string
+				org_display_name: string | null
+				kind: string
+				role: string | null
+				resource_type: string | null
+				preset: string | null
+				expires_at: string
+				package_name: string | null
+				org_personal: number | null
+			}>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (rows.results ?? []).map((row) => ({
 		id: row.id,
 		orgSlug: row.org_slug,
@@ -459,7 +493,7 @@ export async function listPendingInvitesForPerson(
 		packageName: row.package_name,
 		expiresAt: row.expires_at,
 	}))
-}
+})
 
 type OrgBindingRow = { org_id: string; org_slug: string; role: OrgRole }
 
@@ -497,19 +531,25 @@ export function orgBindingForPersonFromRow(
 	return toBinding(row)
 }
 
-export async function loadOrgBindingForPerson(
+export const loadOrgBindingForPerson = Effect.fn(
+	'orgs/repo.loadOrgBindingForPerson',
+)(function* (
 	db: D1Database,
 	personId: string,
-): Promise<OrgBinding> {
-	return await memoizeReadPerRequest({
+): Effect.fn.Return<OrgBinding, unknown> {
+	return yield* memoizeOrgRequest({
+		readOnly: true,
 		key: `org-binding:personal:${personId}`,
-		load: async () =>
-			orgBindingForPersonFromRow(
+		load: Effect.fn('orgs/repo.load')(function* () {
+			return orgBindingForPersonFromRow(
 				personId,
-				await orgBindingForPersonStatement(db, personId).first<OrgBindingRow>(),
-			),
+				yield* d1('orgs/repo.load.first', () =>
+					orgBindingForPersonStatement(db, personId).first<OrgBindingRow>(),
+				).pipe(Effect.mapError(outboundCause)),
+			)
+		}),
 	})
-}
+})
 
 /**
  * Bind a person to a specific org: live membership, or any live grant in that
@@ -517,12 +557,17 @@ export async function loadOrgBindingForPerson(
  * Returns null when neither applies, or when the org is soft-deleted or
  * suspended. Same access rule as {@link loadOrgBindingForSlug}.
  */
-export function orgBindingForOrgStatements(
+export const orgBindingForOrgStatements = Effect.fn(
+	'orgs/repo.orgBindingForOrgStatements',
+)(function* (
 	db: D1Database,
 	personId: string,
 	orgId: string,
-): { membership: D1PreparedStatement; grant: D1PreparedStatement } {
-	const liveGrant = liveGrantForPersonSql('o.id', personId)
+): Effect.fn.Return<
+	{ membership: D1PreparedStatement; grant: D1PreparedStatement },
+	unknown
+> {
+	const liveGrant = yield* liveGrantForPersonSql('o.id', personId)
 	return {
 		membership: db
 			.prepare(
@@ -545,7 +590,7 @@ export function orgBindingForOrgStatements(
 			)
 			.bind(orgId, ...liveGrant.binds),
 	}
-}
+})
 
 export function orgBindingForOrgFromRows(rows: {
 	membership: OrgBindingRow | null
@@ -562,58 +607,72 @@ export function orgBindingForOrgFromRows(rows: {
  * from several permission helpers do not re-query D1 for the same pair
  * (KODY-98). Outside a request context every call hits D1.
  */
-export async function loadOrgBindingForOrg(
-	db: D1Database,
-	personId: string,
-	orgId: string,
-): Promise<OrgBinding | null> {
-	return memoizePerRequest({
-		key: `org-binding:${personId}:${orgId}`,
-		load: () => loadLiveOrgBindingForOrg(db, personId, orgId),
-	})
-}
+export const loadOrgBindingForOrg = Effect.fn('orgs/repo.loadOrgBindingForOrg')(
+	function* (
+		db: D1Database,
+		personId: string,
+		orgId: string,
+	): Effect.fn.Return<OrgBinding | null, unknown> {
+		return yield* memoizeOrgRequest({
+			key: `org-binding:${personId}:${orgId}`,
+			load: () => loadLiveOrgBindingForOrg(db, personId, orgId),
+		})
+	},
+)
 
 /** Uncached binding, for a write that must see current membership. */
-export async function loadLiveOrgBindingForOrg(
+export const loadLiveOrgBindingForOrg = Effect.fn(
+	'orgs/repo.loadLiveOrgBindingForOrg',
+)(function* (
 	db: D1Database,
 	personId: string,
 	orgId: string,
-): Promise<OrgBinding | null> {
-	const statements = orgBindingForOrgStatements(db, personId, orgId)
-	const membership = await statements.membership.first<OrgBindingRow>()
+): Effect.fn.Return<OrgBinding | null, unknown> {
+	const statements = yield* orgBindingForOrgStatements(db, personId, orgId)
+	const membership = yield* d1('orgs/repo.loadLiveOrgBindingForOrg.first', () =>
+		statements.membership.first<OrgBindingRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (membership) return toBinding(membership)
-	const grant = await statements.grant.first<{
-		org_id: string
-		org_slug: string
-	}>()
+	const grant = yield* d1('orgs/repo.loadLiveOrgBindingForOrg.first', () =>
+		statements.grant.first<{
+			org_id: string
+			org_slug: string
+		}>(),
+	).pipe(Effect.mapError(outboundCause))
 	return orgBindingForOrgFromRows({ membership: null, grant })
-}
+})
 
 /** True when the org exists and is neither soft-deleted nor suspended. */
-export async function isOrgActive(
+export const isOrgActive = Effect.fn('orgs/repo.isOrgActive')(function* (
 	db: D1Database,
 	orgId: string,
-): Promise<boolean> {
-	const row = await db
-		.prepare(`SELECT 1 AS ok FROM orgs o WHERE o.id = ?${andActiveOrgSql('o')}`)
-		.bind(orgId)
-		.first<{ ok: number }>()
+): Effect.fn.Return<boolean, unknown> {
+	const row = yield* d1('orgs/repo.isOrgActive.first', () =>
+		db
+			.prepare(
+				`SELECT 1 AS ok FROM orgs o WHERE o.id = ?${andActiveOrgSql('o')}`,
+			)
+			.bind(orgId)
+			.first<{ ok: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row != null
-}
+})
 
 /**
  * Orgs the person can pick: live memberships union orgs where they hold a
  * live grant directly or through a team. Soft-deleted and suspended orgs are
  * excluded. Grant-only rows have `role: null`.
  */
-export async function listOrgsForPerson(
-	db: D1Database,
-	personId: string,
-): Promise<Array<PersonOrg>> {
-	const liveGrant = liveGrantForPersonSql('o.id', personId)
-	const rows = await db
-		.prepare(
-			`SELECT o.id, o.slug, o.display_name, o.avatar_key, o.plan, o.entitlement_ladder,
+export const listOrgsForPerson = Effect.fn('orgs/repo.listOrgsForPerson')(
+	function* (
+		db: D1Database,
+		personId: string,
+	): Effect.fn.Return<Array<PersonOrg>, unknown> {
+		const liveGrant = yield* liveGrantForPersonSql('o.id', personId)
+		const rows = yield* d1('orgs/repo.listOrgsForPerson.all', () =>
+			db
+				.prepare(
+					`SELECT o.id, o.slug, o.display_name, o.avatar_key, o.plan, o.entitlement_ladder,
 			        m.role AS role
 			 FROM orgs o
 			 LEFT JOIN org_memberships m
@@ -625,11 +684,13 @@ export async function listOrgsForPerson(
 			     OR EXISTS (${liveGrant.sql})
 			   )${andActiveOrgSql('o')}
 			 ORDER BY o.slug ASC, o.id ASC`,
-		)
-		.bind(personId, ...liveGrant.binds)
-		.all<OrgRecord & { role: OrgRole | null }>()
-	return (rows.results ?? []).map((row) => ({
-		...row,
-		role: row.role ?? null,
-	}))
-}
+				)
+				.bind(personId, ...liveGrant.binds)
+				.all<OrgRecord & { role: OrgRole | null }>(),
+		).pipe(Effect.mapError(outboundCause))
+		return (rows.results ?? []).map((row) => ({
+			...row,
+			role: row.role ?? null,
+		}))
+	},
+)

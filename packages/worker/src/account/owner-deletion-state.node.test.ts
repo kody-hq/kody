@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -77,17 +78,19 @@ test('listOwnerIdsPendingDeletion finds person and org owners mid-deletion or de
 	await insertOrg(db, { id: 'org-deleting', deletingAt: ts })
 	await insertOrg(db, { id: 'org-soft', deletedAt: ts })
 
-	const pending = await listOwnerIdsPendingDeletion(db, [
-		'person-live',
-		'person-legacy',
-		'person-soft',
-		'org-personal-distinct',
-		'org-live',
-		'org-deleting',
-		'org-soft',
-		'unknown-owner',
-		' ',
-	])
+	const pending = await runEdge(
+		listOwnerIdsPendingDeletion(db, [
+			'person-live',
+			'person-legacy',
+			'person-soft',
+			'org-personal-distinct',
+			'org-live',
+			'org-deleting',
+			'org-soft',
+			'unknown-owner',
+			' ',
+		]),
+	)
 	expect([...pending].sort()).toEqual([
 		'org-deleting',
 		'org-personal-distinct',
@@ -103,7 +106,9 @@ test('listOwnerIdsPendingDeletion chunks large owner lists under the D1 bind lim
 	for (const [index, id] of owners.entries()) {
 		await insertOrg(db, index % 10 === 0 ? { id, deletingAt: ts } : { id })
 	}
-	const pending = await listOwnerIdsPendingDeletion(db, [...owners, ...owners])
+	const pending = await runEdge(
+		listOwnerIdsPendingDeletion(db, [...owners, ...owners]),
+	)
 	expect(pending.size).toBe(8)
-	expect(await listOwnerIdsPendingDeletion(db, [])).toEqual(new Set())
+	expect(await runEdge(listOwnerIdsPendingDeletion(db, []))).toEqual(new Set())
 })

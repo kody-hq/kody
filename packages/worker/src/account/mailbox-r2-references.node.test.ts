@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type { MailboxBlobReference } from '#worker/email/mailbox-types.ts'
@@ -53,10 +54,12 @@ test('Mailbox R2 helpers share pagination, mapping, and revalidation semantics',
 	const env = {} as Env
 
 	expect(
-		await listAllMailboxEmailObjectRefs({
-			env,
-			ownerId: ownerIdFromStored('user-a'),
-		}),
+		await runEdge(
+			listAllMailboxEmailObjectRefs({
+				env,
+				ownerId: ownerIdFromStored('user-a'),
+			}),
+		),
 	).toEqual([
 		{
 			surfaceId: 'email_raw_mime',
@@ -70,18 +73,22 @@ test('Mailbox R2 helpers share pagination, mapping, and revalidation semantics',
 		},
 	])
 	expect(
-		await countMailboxEmailObjectRefs({
-			env,
-			ownerId: ownerIdFromStored('user-a'),
-		}),
+		await runEdge(
+			countMailboxEmailObjectRefs({
+				env,
+				ownerId: ownerIdFromStored('user-a'),
+			}),
+		),
 	).toBe(2)
 
-	const page = await listMailboxEmailObjectRefPage({
-		env,
-		ownerId: ownerIdFromStored('user-a'),
-		pageSize: 1,
-		startAfter: null,
-	})
+	const page = await runEdge(
+		listMailboxEmailObjectRefPage({
+			env,
+			ownerId: ownerIdFromStored('user-a'),
+			pageSize: 1,
+			startAfter: null,
+		}),
+	)
 	const stableRef = page.references[0]!
 	expect(stableRef).toMatchObject({
 		surfaceId: 'email_raw_mime',
@@ -89,20 +96,24 @@ test('Mailbox R2 helpers share pagination, mapping, and revalidation semantics',
 		source: { startAfter: null, reference: raw },
 	})
 	expect(
-		await resolveMailboxEmailObjectRef({
-			env,
-			ownerId: ownerIdFromStored('user-a'),
-			source: stableRef.source,
-			expectedKey: stableRef.key,
-		}),
+		await runEdge(
+			resolveMailboxEmailObjectRef({
+				env,
+				ownerId: ownerIdFromStored('user-a'),
+				source: stableRef.source,
+				expectedKey: stableRef.key,
+			}),
+		),
 	).toMatchObject({ key: raw.key })
 	expect(
-		await resolveMailboxEmailObjectRef({
-			env,
-			ownerId: ownerIdFromStored('user-a'),
-			source: stableRef.source,
-			expectedKey: 'changed-key',
-		}),
+		await runEdge(
+			resolveMailboxEmailObjectRef({
+				env,
+				ownerId: ownerIdFromStored('user-a'),
+				source: stableRef.source,
+				expectedKey: 'changed-key',
+			}),
+		),
 	).toBeNull()
 })
 
@@ -153,23 +164,27 @@ test('stable Mailbox R2 refs revalidate later items from their preceding cursor'
 		},
 	)
 	const env = {} as Env
-	const page = await listMailboxEmailObjectRefPage({
-		env,
-		ownerId: ownerIdFromStored('user-a'),
-		pageSize: 3,
-		startAfter: null,
-	})
+	const page = await runEdge(
+		listMailboxEmailObjectRefPage({
+			env,
+			ownerId: ownerIdFromStored('user-a'),
+			pageSize: 3,
+			startAfter: null,
+		}),
+	)
 	expect(
 		page.references.map((reference) => reference.source.startAfter),
 	).toEqual([null, 'raw_mime:message-a', 'raw_mime:message-b'])
 	for (const stableReference of page.references.slice(1)) {
 		await expect(
-			resolveMailboxEmailObjectRef({
-				env,
-				ownerId: ownerIdFromStored('user-a'),
-				source: stableReference.source,
-				expectedKey: stableReference.key,
-			}),
+			runEdge(
+				resolveMailboxEmailObjectRef({
+					env,
+					ownerId: ownerIdFromStored('user-a'),
+					source: stableReference.source,
+					expectedKey: stableReference.key,
+				}),
+			),
 		).resolves.toMatchObject({ key: stableReference.key })
 	}
 })
@@ -191,10 +206,12 @@ test.each([
 			truncated: true,
 		}))
 		await expect(
-			countMailboxEmailObjectRefs({
-				env: {} as Env,
-				ownerId: ownerIdFromStored('user-a'),
-			}),
+			runEdge(
+				countMailboxEmailObjectRefs({
+					env: {} as Env,
+					ownerId: ownerIdFromStored('user-a'),
+				}),
+			),
 		).rejects.toThrow(/pagination did not advance/)
 	},
 )

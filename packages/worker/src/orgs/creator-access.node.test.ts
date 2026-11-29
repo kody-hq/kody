@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -51,8 +52,8 @@ test('a member who creates a package gets manage on it and its app, once', async
 		resources: createdPackageResources('pkg-1'),
 		audit: createTestOrgAuditWriter(),
 	}
-	expect(await grantCreatorAccess(input)).toEqual({ granted: 2 })
-	expect(await grantCreatorAccess(input)).toEqual({ granted: 0 })
+	expect(await runEdge(grantCreatorAccess(input))).toEqual({ granted: 2 })
+	expect(await runEdge(grantCreatorAccess(input))).toEqual({ granted: 0 })
 	expect(liveGrants(sqlite)).toEqual([
 		{
 			resource_type: 'app',
@@ -77,13 +78,15 @@ test('owners, non-members, and unknown creators get no creator grant', async () 
 	const { sqlite, env } = seed()
 	for (const creatorUserId of ['person-owner', 'person-outsider', null]) {
 		expect(
-			await grantCreatorAccess({
-				env,
-				orgId,
-				creatorUserId,
-				resources: createdPackageResources('pkg-1'),
-				audit: createTestOrgAuditWriter(),
-			}),
+			await runEdge(
+				grantCreatorAccess({
+					env,
+					orgId,
+					creatorUserId,
+					resources: createdPackageResources('pkg-1'),
+					audit: createTestOrgAuditWriter(),
+				}),
+			),
 		).toEqual({ granted: 0 })
 	}
 	expect(liveGrants(sqlite)).toEqual([])
@@ -91,15 +94,17 @@ test('owners, non-members, and unknown creators get no creator grant', async () 
 
 test('a credential creator grant carries the credential family', async () => {
 	const { sqlite, env } = seed()
-	await grantCreatorAccess({
-		env,
-		orgId,
-		creatorUserId: 'person-member',
-		resources: [
-			{ resourceType: 'credential', resourceId: 'cred-1', family: 'secret' },
-		],
-		audit: createTestOrgAuditWriter(),
-	})
+	await runEdge(
+		grantCreatorAccess({
+			env,
+			orgId,
+			creatorUserId: 'person-member',
+			resources: [
+				{ resourceType: 'credential', resourceId: 'cred-1', family: 'secret' },
+			],
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	const permissions = sqlite
 		.prepare(`SELECT permission FROM grant_permissions ORDER BY permission`)
 		.all()
@@ -144,8 +149,8 @@ test('a profile that creates a package gets manage too, alongside its person', a
 		resources: createdPackageResources('pkg-1'),
 		audit: createTestOrgAuditWriter(),
 	}
-	expect(await grantCreatorAccess(input)).toEqual({ granted: 4 })
-	expect(await grantCreatorAccess(input)).toEqual({ granted: 0 })
+	expect(await runEdge(grantCreatorAccess(input))).toEqual({ granted: 4 })
+	expect(await runEdge(grantCreatorAccess(input))).toEqual({ granted: 0 })
 	const rows = liveGrants(sqlite) as Array<Record<string, string>>
 	expect(
 		rows
@@ -163,14 +168,16 @@ test('an owner acting as a profile still grants the profile, never itself', asyn
 	const { sqlite, env } = seed()
 	seedProfile(sqlite, { id: 'prf-owner-bot', actingUserId: 'person-owner' })
 	expect(
-		await grantCreatorAccess({
-			env,
-			orgId,
-			creatorUserId: 'person-owner',
-			creatorProfileId: 'prf-owner-bot',
-			resources: createdPackageResources('pkg-1'),
-			audit: createTestOrgAuditWriter(),
-		}),
+		await runEdge(
+			grantCreatorAccess({
+				env,
+				orgId,
+				creatorUserId: 'person-owner',
+				creatorProfileId: 'prf-owner-bot',
+				resources: createdPackageResources('pkg-1'),
+				audit: createTestOrgAuditWriter(),
+			}),
+		),
 	).toEqual({ granted: 2 })
 	const rows = liveGrants(sqlite) as Array<Record<string, string>>
 	expect(rows.every((row) => row.subject_type === 'profile')).toBe(true)
@@ -185,14 +192,16 @@ test('a revoked or foreign profile gets no creator grant', async () => {
 	})
 	seedProfile(sqlite, { id: 'prf-other', actingUserId: 'person-owner' })
 	for (const creatorProfileId of ['prf-gone', 'prf-other', 'prf-missing']) {
-		await grantCreatorAccess({
-			env,
-			orgId,
-			creatorUserId: 'person-member',
-			creatorProfileId,
-			resources: createdPackageResources(`pkg-${creatorProfileId}`),
-			audit: createTestOrgAuditWriter(),
-		})
+		await runEdge(
+			grantCreatorAccess({
+				env,
+				orgId,
+				creatorUserId: 'person-member',
+				creatorProfileId,
+				resources: createdPackageResources(`pkg-${creatorProfileId}`),
+				audit: createTestOrgAuditWriter(),
+			}),
+		)
 	}
 	const rows = liveGrants(sqlite) as Array<Record<string, string>>
 	expect(rows.some((row) => row.subject_type === 'profile')).toBe(false)

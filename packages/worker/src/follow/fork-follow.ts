@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getCommunityListingById } from '#worker/community/repo.ts'
 import {
 	getFollowByTarget,
@@ -12,36 +16,42 @@ import {
  * A second fork keeps an active follow and resumes a paused one, attributing
  * delivery access to the person who forked.
  */
-export async function ensureFollowForCommunityFork(input: {
+export const ensureFollowForCommunityFork = Effect.fn(
+	'follow/fork-follow.ensureFollowForCommunityFork',
+)(function* (input: {
 	env: Env
 	listingId: string
 	followerOrgId: string
 	creatorUserId: string
-}): Promise<void> {
-	if (!hasAppDb(input.env.APP_DB)) return
-	try {
-		const listing = await getCommunityListingById(input.env.APP_DB, {
-			listingId: input.listingId,
-			includeDelisted: true,
-		})
-		if (!listing || !listing.packageId || !listing.name) return
-		const existing = await getFollowByTarget(input.env.APP_DB, {
+}): Effect.fn.Return<void, unknown> {
+	if (!hasAppDb(input.env.APP_DB)) return undefined
+	return yield* Effect.gen(function* () {
+		const listing = yield* legacy(
+			'follow/fork-follow.ensureFollowForCommunityFork.getCommunityListingById',
+			() =>
+				getCommunityListingById(input.env.APP_DB, {
+					listingId: input.listingId,
+					includeDelisted: true,
+				}),
+		)
+		if (!listing || !listing.packageId || !listing.name) return undefined
+		const existing = yield* getFollowByTarget(input.env.APP_DB, {
 			followerOrgId: input.followerOrgId,
 			targetKind: 'package',
 			targetId: listing.packageId,
 		})
 		if (existing) {
 			if (existing.status === 'paused') {
-				await resumeFollow(input.env.APP_DB, {
+				yield* resumeFollow(input.env.APP_DB, {
 					id: existing.id,
-					updatedAt: new Date().toISOString(),
+					updatedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
 					creatorUserId: input.creatorUserId,
 				})
 			}
-			return
+			return undefined
 		}
-		const now = new Date().toISOString()
-		await insertFollow(input.env.APP_DB, {
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		yield* insertFollow(input.env.APP_DB, {
 			id: crypto.randomUUID(),
 			followerOrgId: input.followerOrgId,
 			creatorUserId: input.creatorUserId,
@@ -51,7 +61,13 @@ export async function ensureFollowForCommunityFork(input: {
 			targetName: listing.name,
 			createdAt: now,
 		})
-	} catch (error) {
-		console.error('follow-fork-create-failed', input.listingId, error)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				const error = Cause.squash(cause)
+
+				console.error('follow-fork-create-failed', input.listingId, error)
+			}),
+		),
+	)
+})

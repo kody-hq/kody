@@ -1,3 +1,6 @@
+import type * as AccessCompile from './access-compile.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as UnmappableCredentialsModule from '#worker/credentials/package-unmappable-credentials.ts'
 import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
 import {
@@ -54,11 +57,14 @@ vi.mock(
 )
 
 vi.mock('./access-compile.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('./access-compile.ts')>()
+	const actual = await importOriginal<typeof AccessCompile>()
 	return {
 		...actual,
 		compileAccessForRequest: (...args: Array<unknown>) =>
-			mocks.compileAccessForRequest(...args),
+			Effect.tryPromise({
+				try: () => mocks.compileAccessForRequest(...args),
+				catch: (error) => error,
+			}),
 	}
 })
 
@@ -119,17 +125,19 @@ function stubCompile(request: RequestContext) {
 test('every person owns their implicit org and holds every org permission in it', async () => {
 	const request = sessionRequestContext('user-1')
 	stubCompile(request)
-	const effective = await computeEffectivePermissions({ env, request })
+	const effective = await runEdge(computeEffectivePermissions({ env, request }))
 
 	expect(effective.orgId).toBe(personalOrgId(personIdFromStored('user-1')))
 	expect(effective.isOwner).toBe(true)
 	expect(effective.credentialScopes).toBeNull()
 	await expect(
-		authorize({ env, request }, 'package:write', {
-			type: 'package',
-			id: 'pkg-1',
-			orgId: request.org.id,
-		}),
+		runEdge(
+			authorize({ env, request }, 'package:write', {
+				type: 'package',
+				id: 'pkg-1',
+				orgId: request.org.id,
+			}),
+		),
 	).resolves.toBeUndefined()
 })
 
@@ -141,7 +149,7 @@ test('Automation acts for its org with no actor', async () => {
 	stubCompile(request)
 	expect(request.actor).toBeNull()
 	await expect(
-		authorize({ env, request }, 'job:execute'),
+		runEdge(authorize({ env, request }, 'job:execute')),
 	).resolves.toBeUndefined()
 })
 
@@ -149,9 +157,8 @@ test('a member holds only the role basics', async () => {
 	const owner = sessionRequestContext('user-1')
 	const member: RequestContext = { ...owner, membership: { role: 'member' } }
 	stubCompile(member)
-	const error = await authorize(
-		{ env, request: member },
-		'package:write',
+	const error = await runEdge(
+		authorize({ env, request: member }, 'package:write'),
 	).catch((caught: unknown) => caught)
 	expect(error).toBeInstanceOf(AuthorizationError)
 	expect(error).toMatchObject({
@@ -280,9 +287,9 @@ test('a member without package:create cannot create a saved package', async () =
 		},
 	})
 	stubCompile(member)
-	const error = await authorizePackageCreate({ env, request: member }).catch(
-		(caught: unknown) => caught,
-	)
+	const error = await runEdge(
+		authorizePackageCreate({ env, request: member }),
+	).catch((caught: unknown) => caught)
 	expect(error).toMatchObject({ permission: 'package:create' })
 	// The denial says who controls it and where.
 	expect((error as Error).message).toContain(
@@ -302,27 +309,31 @@ test('a surface permission list passes when any one permission is held', async (
 	})
 	stubCompile(member)
 	await expect(
-		authorizeSurface({ env, request: member }, ['package:write', 'org:read']),
+		runEdge(
+			authorizeSurface({ env, request: member }, ['package:write', 'org:read']),
+		),
 	).resolves.toBeUndefined()
 	await expect(
-		authorizeSurface({ env, request: member }, [
-			'package:write',
-			'package:create',
-		]),
+		runEdge(
+			authorizeSurface({ env, request: member }, [
+				'package:write',
+				'package:create',
+			]),
+		),
 	).rejects.toMatchObject({ permission: 'package:write' })
 })
 
 test('a request with no signed-in person is denied unless the surface touches no org data', async () => {
-	const error = await authorize({ env, request: null }, 'package:read').catch(
-		(caught: unknown) => caught,
-	)
+	const error = await runEdge(
+		authorize({ env, request: null }, 'package:read'),
+	).catch((caught: unknown) => caught)
 	expect(error).toBeInstanceOf(AuthorizationError)
 	expect(error).toMatchObject({ code: 'unauthenticated', orgId: null })
 	await expect(
-		authorizeSurface({ env, request: null }, 'none'),
+		runEdge(authorizeSurface({ env, request: null }, 'none')),
 	).resolves.toBeUndefined()
 	await expect(
-		authorizeSurface({ env, request: null }, 'package:read'),
+		runEdge(authorizeSurface({ env, request: null }, 'package:read')),
 	).rejects.toBeInstanceOf(AuthorizationError)
 })
 
@@ -494,23 +505,27 @@ test('delegation, shares, and platform packages are stored packages, so another 
 	const request = sessionRequestContext('user-1')
 	stubCompile(request)
 	await expect(
-		authorize(
-			{ env, request },
-			'package:read',
-			storedPackageResource({
-				id: 'pkg-9',
-				userId: ownerIdFromStored('org-2'),
-			}),
+		runEdge(
+			authorize(
+				{ env, request },
+				'package:read',
+				storedPackageResource({
+					id: 'pkg-9',
+					userId: ownerIdFromStored('org-2'),
+				}),
+			),
 		),
 	).rejects.toMatchObject({ code: 'wrong_org' })
 	await expect(
-		authorize(
-			{ env, request },
-			'package:read',
-			storedPackageResource({
-				id: 'pkg-1',
-				userId: ownerIdFromStored('user-1'),
-			}),
+		runEdge(
+			authorize(
+				{ env, request },
+				'package:read',
+				storedPackageResource({
+					id: 'pkg-1',
+					userId: ownerIdFromStored('user-1'),
+				}),
+			),
 		),
 	).resolves.toBeUndefined()
 })
@@ -518,13 +533,19 @@ test('delegation, shares, and platform packages are stored packages, so another 
 test('deep call sites read the permissions bound for the request', async () => {
 	const request = sessionRequestContext('user-1')
 	stubCompile(request)
-	const bound = await runWithRequestPermissions({ env, request }, async () =>
-		getRequestPermissions(),
-	)
-	expect(bound).toBe(await computeEffectivePermissions({ env, request }))
-	await expect(
-		runWithRequestPermissions({ env, request: null }, async () =>
+	const bound = await runEdge(
+		runWithRequestPermissions({ env, request }, async () =>
 			getRequestPermissions(),
+		),
+	)
+	expect(bound).toBe(
+		await runEdge(computeEffectivePermissions({ env, request })),
+	)
+	await expect(
+		runEdge(
+			runWithRequestPermissions({ env, request: null }, async () =>
+				getRequestPermissions(),
+			),
 		),
 	).resolves.toBeUndefined()
 })
@@ -614,7 +635,9 @@ test('locks load live for non-Owner write grants, skip allowed grants, and never
 		new Map([['pkg-1', prodDb]]),
 	)
 	await expect(
-		authorize({ env, request: memberRequest() }, 'package:write', resource),
+		runEdge(
+			authorize({ env, request: memberRequest() }, 'package:write', resource),
+		),
 	).rejects.toMatchObject({ code: 'unmappable_credentials' })
 	expect(mocks.loadPackageUnmappableCredentials).toHaveBeenLastCalledWith(
 		expect.objectContaining({ packageIds: ['pkg-1'] }),
@@ -626,7 +649,9 @@ test('locks load live for non-Owner write grants, skip allowed grants, and never
 		unmappableChangesAllowed: new Set(['package:pkg-1']),
 	})
 	await expect(
-		authorize({ env, request: memberRequest() }, 'package:write', resource),
+		runEdge(
+			authorize({ env, request: memberRequest() }, 'package:write', resource),
+		),
 	).resolves.toBeUndefined()
 	expect(mocks.loadPackageUnmappableCredentials).not.toHaveBeenCalled()
 
@@ -636,7 +661,9 @@ test('locks load live for non-Owner write grants, skip allowed grants, and never
 		orgPermissions: new Set(orgPermissions),
 	})
 	await expect(
-		authorize({ env, request: memberRequest() }, 'package:publish', resource),
+		runEdge(
+			authorize({ env, request: memberRequest() }, 'package:publish', resource),
+		),
 	).resolves.toBeUndefined()
 	expect(mocks.loadPackageUnmappableCredentials).not.toHaveBeenCalled()
 	mocks.loadPackageUnmappableCredentials.mockResolvedValue(new Map())
@@ -682,37 +709,45 @@ test('an org-wide manage grant runs and publishes any package, except one locked
 		'package:publish',
 	] as const) {
 		await expect(
-			authorize(
-				{ env, request: memberRequest() },
-				permission,
-				onPackage('made-by-ada'),
+			runEdge(
+				authorize(
+					{ env, request: memberRequest() },
+					permission,
+					onPackage('made-by-ada'),
+				),
 			),
 		).resolves.toBeUndefined()
 	}
 	await expect(
-		authorize({ env, request: memberRequest() }, 'app:execute', {
-			type: 'app',
-			id: 'made-by-ada',
-			orgId: ownerIdFromStored('org-1'),
-		}),
+		runEdge(
+			authorize({ env, request: memberRequest() }, 'app:execute', {
+				type: 'app',
+				id: 'made-by-ada',
+				orgId: ownerIdFromStored('org-1'),
+			}),
+		),
 	).resolves.toBeUndefined()
 	expect(mocks.loadPackageUnmappableCredentials).toHaveBeenLastCalledWith(
 		expect.objectContaining({ packageIds: ['made-by-ada', 'locked'] }),
 	)
 	for (const permission of ['package:write', 'package:publish'] as const) {
 		await expect(
-			authorize(
-				{ env, request: memberRequest() },
-				permission,
-				onPackage('locked'),
+			runEdge(
+				authorize(
+					{ env, request: memberRequest() },
+					permission,
+					onPackage('locked'),
+				),
 			),
 		).rejects.toMatchObject({ code: 'unmappable_credentials' })
 	}
 	await expect(
-		authorize(
-			{ env, request: memberRequest() },
-			'package:execute',
-			onPackage('locked'),
+		runEdge(
+			authorize(
+				{ env, request: memberRequest() },
+				'package:execute',
+				onPackage('locked'),
+			),
 		),
 	).resolves.toBeUndefined()
 
@@ -721,10 +756,12 @@ test('an org-wide manage grant runs and publishes any package, except one locked
 		...compiled,
 		unmappableChangesAllowed: new Set(['package:locked']),
 	})
-	await authorize(
-		{ env, request: memberRequest() },
-		'package:write',
-		onPackage('made-by-ada'),
+	await runEdge(
+		authorize(
+			{ env, request: memberRequest() },
+			'package:write',
+			onPackage('made-by-ada'),
+		),
 	)
 	expect(mocks.loadPackageUnmappableCredentials).toHaveBeenLastCalledWith(
 		expect.objectContaining({ packageIds: ['made-by-ada'] }),

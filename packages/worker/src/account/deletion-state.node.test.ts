@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -168,8 +170,8 @@ function createLeaseHarness(
 		get meterB() {
 			return userMeterRpc({ env, userId: ownerIdFromStored('user-b') })
 		},
-		lease<T>(
-			write: () => Promise<T>,
+		leaseEffect<T, E>(
+			write: () => Effect.Effect<T, E>,
 			input: { stableUserId?: OwnerId; holder?: string } = {},
 		) {
 			return withAccountWriteLease({
@@ -180,13 +182,26 @@ function createLeaseHarness(
 				...input,
 			})
 		},
+		lease<T>(
+			write: () => Promise<T>,
+			input: { stableUserId?: OwnerId; holder?: string } = {},
+		) {
+			return runEdge(
+				this.leaseEffect(
+					() => Effect.tryPromise({ try: write, catch: (error) => error }),
+					input,
+				),
+			)
+		},
 		markDeleting(minute = 0, markEnv = env) {
-			return markAccountDeleting({
-				db,
-				dbUserId: 1,
-				now: atMinute(minute),
-				env: markEnv,
-			})
+			return runEdge(
+				markAccountDeleting({
+					db,
+					dbUserId: 1,
+					now: atMinute(minute),
+					env: markEnv,
+				}),
+			)
 		},
 		d1DeletingAt() {
 			return sqlite.prepare(`SELECT deleting_at FROM users WHERE id = 1`).get()
@@ -201,8 +216,8 @@ function createLeaseHarness(
 			return (await meterA.countActiveWriteLeases()).count
 		},
 		activeHolders(stableUserId = ownerIdFromStored('user-a')) {
-			return listActiveAccountWriteLeases(env, stableUserId).then((leases) =>
-				leases.map((lease) => lease.holder),
+			return runEdge(listActiveAccountWriteLeases(env, stableUserId)).then(
+				(leases) => leases.map((lease) => lease.holder),
 			)
 		},
 	}
@@ -222,9 +237,8 @@ function holdDoWriteLease(h: LeaseHarness, holder: string) {
 	const lease = { token: '', acquiredAt: '' }
 	const operation = h.lease(
 		async () => {
-			const [active] = await listActiveAccountWriteLeases(
-				h.env,
-				ownerIdFromStored('user-a'),
+			const [active] = await runEdge(
+				listActiveAccountWriteLeases(h.env, ownerIdFromStored('user-a')),
 			)
 			lease.token = active!.token
 			lease.acquiredAt = active!.acquired_at
@@ -250,15 +264,17 @@ function holdDoWriteLease(h: LeaseHarness, holder: string) {
 type HeldLease = ReturnType<typeof holdDoWriteLease>
 
 function repairHeld(h: LeaseHarness, held: HeldLease) {
-	return repairAccountWriteLease({
-		db: h.db,
-		stableUserId: ownerIdFromStored('user-a'),
-		token: held.token,
-		expectedAcquiredAt: held.acquiredAt,
-		repairedByUserId: 'admin-user',
-		reason: repairReason,
-		env: h.env,
-	})
+	return runEdge(
+		repairAccountWriteLease({
+			db: h.db,
+			stableUserId: ownerIdFromStored('user-a'),
+			token: held.token,
+			expectedAcquiredAt: held.acquiredAt,
+			repairedByUserId: 'admin-user',
+			reason: repairReason,
+			env: h.env,
+		}),
+	)
 }
 
 async function prepareRepairWithAuditRow(
@@ -353,21 +369,24 @@ test('env is required: UserMeter authoritative for acquire/held/release with D1 
 test('nested same-user lease reuses the outer lease, detached work re-acquires, and release is awaited', async () => {
 	const h = createLeaseHarness()
 
-	const nested = await h.lease(
-		async () => {
-			expect(await h.countA()).toBe(1)
-			return await h.lease(
-				async () => {
-					// Still only the outer lease: the nested call must not pay
-					// another acquire/release round trip.
-					expect(await h.countA()).toBe(1)
-					expect(await h.activeHolders()).toEqual(['test:outer'])
-					return 'nested-result'
-				},
-				{ holder: 'test:nested' },
-			)
-		},
-		{ holder: 'test:outer' },
+	const nested = await runEdge(
+		h.leaseEffect(
+			Effect.fnUntraced(function* () {
+				expect(yield* Effect.promise(() => h.countA())).toBe(1)
+				return yield* h.leaseEffect(
+					() =>
+						Effect.promise(async () => {
+							// Still only the outer lease: the nested call must not pay
+							// another acquire/release round trip.
+							expect(await h.countA()).toBe(1)
+							expect(await h.activeHolders()).toEqual(['test:outer'])
+							return 'nested-result'
+						}),
+					{ holder: 'test:nested' },
+				)
+			}),
+			{ holder: 'test:outer' },
+		),
 	)
 	expect(nested).toBe('nested-result')
 	// The outer release is the only release.
@@ -378,21 +397,27 @@ test('nested same-user lease reuses the outer lease, detached work re-acquires, 
 	const outerReleased = new Promise<void>((resolve) => {
 		releaseOuter = resolve
 	})
-	await h.lease(
-		async () => {
-			// Created inside the lease scope (inheriting the AsyncLocalStorage
-			// context) but running only after the outer lease has been released.
-			detached = (async () => {
-				await outerReleased
-				await h.lease(
-					async () => {
-						expect(await h.activeHolders()).toEqual(['test:detached'])
-					},
-					{ holder: 'test:detached' },
-				)
-			})()
-		},
-		{ holder: 'test:outer' },
+	await runEdge(
+		h.leaseEffect(
+			Effect.fnUntraced(function* () {
+				const context = yield* Effect.context()
+				detached = (async () => {
+					await outerReleased
+					await runEdge(
+						h
+							.leaseEffect(
+								() =>
+									Effect.promise(async () => {
+										expect(await h.activeHolders()).toEqual(['test:detached'])
+									}),
+								{ holder: 'test:detached' },
+							)
+							.pipe(Effect.provide(context)),
+					)
+				})()
+			}),
+			{ holder: 'test:outer' },
+		),
 	)
 	releaseOuter()
 	await detached
@@ -577,14 +602,14 @@ test('USER_METER failures fail closed (missing binding throws)', async () => {
 	expect(h.d1DeletingAt()).toEqual({ deleting_at: null })
 
 	await expect(
-		withAccountWriteLease({
-			db: h.db,
-			stableUserId: ownerIdFromStored('user-a'),
-			env: {},
-			async write() {
-				return 'blocked'
-			},
-		}),
+		runEdge(
+			withAccountWriteLease({
+				db: h.db,
+				stableUserId: ownerIdFromStored('user-a'),
+				env: {},
+				write: () => Effect.succeed('blocked'),
+			}),
+		),
 	).rejects.toThrow('USER_METER Durable Object binding is not configured.')
 })
 
@@ -805,61 +830,71 @@ test('abortAccountDeleting clears the D1 gate and UserMeter tombstone only for t
 	await h.markDeleting()
 	await expectFence(fence)
 
-	await abortAccountDeleting({
-		db: h.db,
-		dbUserId: 1,
-		now: atMinute(5),
-		env: h.env,
-		expectedDeletingAt: '2098-12-31 00:00:00',
-	})
+	await runEdge(
+		abortAccountDeleting({
+			db: h.db,
+			dbUserId: 1,
+			now: atMinute(5),
+			env: h.env,
+			expectedDeletingAt: '2098-12-31 00:00:00',
+		}),
+	)
 	await expectFence(fence)
 
-	await abortAccountDeleting({
-		db: h.db,
-		dbUserId: 1,
-		now: atMinute(1),
-		env: h.env,
-	})
+	await runEdge(
+		abortAccountDeleting({
+			db: h.db,
+			dbUserId: 1,
+			now: atMinute(1),
+			env: h.env,
+		}),
+	)
 	await expectFence(null)
 	await expect(h.lease(async () => 'ok')).resolves.toBe('ok')
 
 	await h.markDeleting()
-	await abortAccountDeletingByStableUserId({
-		db: h.db,
-		stableUserId: ownerIdFromStored('user-a'),
-		now: atMinute(2),
-		env: h.env,
-	})
+	await runEdge(
+		abortAccountDeletingByStableUserId({
+			db: h.db,
+			stableUserId: ownerIdFromStored('user-a'),
+			now: atMinute(2),
+			env: h.env,
+		}),
+	)
 	await expectFence(null)
 
 	await expect(
-		abortAccountDeletingByStableUserId({
-			db: h.db,
-			stableUserId: ownerIdFromStored('missing-user'),
-			env: h.env,
-		}),
+		runEdge(
+			abortAccountDeletingByStableUserId({
+				db: h.db,
+				stableUserId: ownerIdFromStored('missing-user'),
+				env: h.env,
+			}),
+		),
 	).rejects.toThrow('User not found.')
 	await expect(
-		clearUserMeterDeletionTombstone({
-			env: {},
-			stableUserId: ownerIdFromStored('user-a'),
-		}),
+		runEdge(
+			clearUserMeterDeletionTombstone({
+				env: {},
+				stableUserId: ownerIdFromStored('user-a'),
+			}),
+		),
 	).resolves.toEqual({ cleared: false })
 })
 
 test('assertAccountWritableDb allows a live team org OwnerId with no users row', async () => {
 	const h = createLeaseHarness()
 	await expect(
-		assertAccountWritableDb(h.db, ownerIdFromStored('team-org-a')),
+		runEdge(assertAccountWritableDb(h.db, ownerIdFromStored('team-org-a'))),
 	).resolves.toBeUndefined()
 	await expect(
-		assertAccountWritableDb(h.db, ownerIdFromStored('missing-id')),
+		runEdge(assertAccountWritableDb(h.db, ownerIdFromStored('missing-id'))),
 	).rejects.toBeInstanceOf(AccountDeletionInProgressError)
 	h.sqlite
 		.prepare(`UPDATE orgs SET deleting_at = ? WHERE id = ?`)
 		.run(fence, 'team-org-a')
 	await expect(
-		assertAccountWritableDb(h.db, ownerIdFromStored('team-org-a')),
+		runEdge(assertAccountWritableDb(h.db, ownerIdFromStored('team-org-a'))),
 	).rejects.toBeInstanceOf(AccountDeletionInProgressError)
 })
 
@@ -869,7 +904,7 @@ test('assertAccountWritableDb rejects a soft-deleted person even when their pers
 		.prepare(`UPDATE users SET deleted_at = ? WHERE stable_user_id = ?`)
 		.run(fence, 'user-a')
 	await expect(
-		assertAccountWritableDb(h.db, ownerIdFromStored('user-a')),
+		runEdge(assertAccountWritableDb(h.db, ownerIdFromStored('user-a'))),
 	).rejects.toBeInstanceOf(AccountDeletionInProgressError)
 	await expect(h.lease(async () => 'should-not-run')).rejects.toBeInstanceOf(
 		AccountDeletionInProgressError,
@@ -882,7 +917,7 @@ test('assertAccountWritableDb rejects a live person whose personal org is deleti
 		.prepare(`UPDATE orgs SET deleting_at = ? WHERE id = ?`)
 		.run(fence, 'user-a')
 	await expect(
-		assertAccountWritableDb(h.db, ownerIdFromStored('user-a')),
+		runEdge(assertAccountWritableDb(h.db, ownerIdFromStored('user-a'))),
 	).rejects.toBeInstanceOf(AccountDeletionInProgressError)
 })
 
@@ -992,12 +1027,14 @@ test('a running write keeps renewing its lease, so deletion stays refused past t
 		expect(marked.blockingLeases.map((lease) => lease.holder)).toEqual([
 			'packageSave',
 		])
-		await abortAccountDeleting({
-			db: h.db,
-			dbUserId: 1,
-			env: h.env,
-			expectedDeletingAt: marked.deletingAt,
-		})
+		await runEdge(
+			abortAccountDeleting({
+				db: h.db,
+				dbUserId: 1,
+				env: h.env,
+				expectedDeletingAt: marked.deletingAt,
+			}),
+		)
 		held.finish()
 		await expect(held.operation).resolves.toBe('lost')
 	} finally {
@@ -1052,16 +1089,24 @@ test('a nested write does not reuse a lease that a deletion dropped', async () =
 		const resumed = new Promise<void>((resolve) => {
 			resume = resolve
 		})
-		const outer = h.lease(
-			async () => {
-				await resumed
-				nested = h.lease(async () => 'nested write ran', {
-					holder: 'test:nested',
-				})
-				await nested.catch(() => {})
-				return 'outer'
-			},
-			{ holder: 'test:outer' },
+		const outer = runEdge(
+			h.leaseEffect(
+				Effect.fnUntraced(function* () {
+					const context = yield* Effect.context()
+					yield* Effect.promise(() => resumed)
+					const attempt = runEdge(
+						h
+							.leaseEffect(() => Effect.succeed('nested write ran'), {
+								holder: 'test:nested',
+							})
+							.pipe(Effect.provide(context)),
+					)
+					nested = attempt
+					yield* Effect.promise(() => attempt.catch(() => {}))
+					return 'outer'
+				}),
+				{ holder: 'test:outer' },
+			),
 		)
 		await vi.advanceTimersByTimeAsync(writeLeaseTtlMs + 1_000)
 		expect((await h.markDeleting()).leaseCount).toBe(0)
@@ -1102,17 +1147,19 @@ test('the heartbeat stops once the write finishes', async () => {
 	}
 })
 
-test('a deletion refused by active writes names the holders and is a caller conflict', () => {
+test('a deletion refused by active writes names the holders and is a caller conflict', async () => {
 	const nowMs = Date.UTC(2099, 0, 1, 0, 1, 0)
-	const error = accountDeletionWritersActive(
-		{
-			leaseCount: 3,
-			blockingLeases: [
-				{ holder: 'packagePublish', acquiredAt: '2099-01-01 00:00:48' },
-				{ holder: 'packageSave', acquiredAt: '2099-01-01T00:00:55.000Z' },
-			],
-		},
-		nowMs,
+	const error = await runEdge(
+		accountDeletionWritersActive(
+			{
+				leaseCount: 3,
+				blockingLeases: [
+					{ holder: 'packagePublish', acquiredAt: '2099-01-01 00:00:48' },
+					{ holder: 'packageSave', acquiredAt: '2099-01-01T00:00:55.000Z' },
+				],
+			},
+			nowMs,
+		),
 	)
 	expect(error.message).toBe(
 		'Deletion is waiting for 3 write(s) on this account to finish. Held by: packagePublish (started 12s ago), packageSave (started 5s ago), and 1 more. The delete did not finish. Retry in a few seconds; a write that stopped without finishing stops blocking within 2 minutes.',

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -21,7 +22,7 @@ import {
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	await ensureUsersTestSchema({
 		db,
 		columns: ['bio', 'avatar_key', 'profile_visibility'],
@@ -52,24 +53,28 @@ const env = {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>
 test('updateOrgProfile changes the display name and keeps the handle permanent', async () => {
 	const db = await createDb()
 	const ada = testStableUserIdFromEmail('ada@example.com')
-	const created = await createOrganization(db, env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'zeta-co',
-		displayName: 'Zeta Co',
-	})
+	const created = await runEdge(
+		createOrganization(db, env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'zeta-co',
+			displayName: 'Zeta Co',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'zeta-co'`)
 		.first<{ id: string }>()
 
 	expect(
-		await updateOrgProfile(db, {
-			orgId: org!.id,
-			audit: createTestOrgAuditWriter(),
-			displayName: 'Zeta Company',
-			slug: 'Zeta-Co',
-		}),
+		await runEdge(
+			updateOrgProfile(db, {
+				orgId: org!.id,
+				audit: createTestOrgAuditWriter(),
+				displayName: 'Zeta Company',
+				slug: 'Zeta-Co',
+			}),
+		),
 	).toEqual({
 		ok: true,
 		slug: 'zeta-co',
@@ -77,12 +82,14 @@ test('updateOrgProfile changes the display name and keeps the handle permanent',
 		profileVisibility: 'public',
 	})
 
-	const renamed = await updateOrgProfile(db, {
-		orgId: org!.id,
-		audit: createTestOrgAuditWriter(),
-		displayName: 'Zeta Renamed',
-		slug: 'zeta-company',
-	})
+	const renamed = await runEdge(
+		updateOrgProfile(db, {
+			orgId: org!.id,
+			audit: createTestOrgAuditWriter(),
+			displayName: 'Zeta Renamed',
+			slug: 'zeta-company',
+		}),
+	)
 	expect(renamed).toEqual({
 		ok: false,
 		code: 'validation',
@@ -108,45 +115,55 @@ test('updateOrgProfile refuses a personal org and rejects a different handle', a
 	const db = await createDb()
 	const ada = testStableUserIdFromEmail('ada@example.com')
 	await insertPerson(db, { id: 1, personId: ada, username: 'ada' })
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
-	const created = await createOrganization(db, env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'zeta',
-		displayName: 'Zeta',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
+	const created = await runEdge(
+		createOrganization(db, env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'zeta',
+			displayName: 'Zeta',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const team = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'zeta'`)
 		.first<{ id: string }>()
 
 	expect(
-		await updateOrgProfile(db, {
-			orgId: ada,
-			audit: createTestOrgAuditWriter(),
-			displayName: 'Ada Org',
-			slug: 'ada-renamed',
-		}),
+		await runEdge(
+			updateOrgProfile(db, {
+				orgId: ada,
+				audit: createTestOrgAuditWriter(),
+				displayName: 'Ada Org',
+				slug: 'ada-renamed',
+			}),
+		),
 	).toMatchObject({ ok: false, code: 'personal' })
 
 	expect(
-		await updateOrgProfile(db, {
-			orgId: team!.id,
-			audit: createTestOrgAuditWriter(),
-			slug: 'ada',
-		}),
+		await runEdge(
+			updateOrgProfile(db, {
+				orgId: team!.id,
+				audit: createTestOrgAuditWriter(),
+				slug: 'ada',
+			}),
+		),
 	).toMatchObject({ ok: false, code: 'validation' })
 
 	expect(
-		await updateOrgProfile(db, {
-			orgId: team!.id,
-			audit: createTestOrgAuditWriter(),
-			slug: 'no',
-		}),
+		await runEdge(
+			updateOrgProfile(db, {
+				orgId: team!.id,
+				audit: createTestOrgAuditWriter(),
+				slug: 'no',
+			}),
+		),
 	).toMatchObject({ ok: false, code: 'validation' })
 })
 
@@ -177,13 +194,15 @@ test('updateOrgProfile allows a former platform org with a soft-deleted founding
 		.bind(platformId, now)
 		.run()
 
-	expect(await isPersonalOrg(db, platformId)).toBe(false)
+	expect(await runEdge(isPersonalOrg(db, platformId))).toBe(false)
 	expect(
-		await updateOrgProfile(db, {
-			orgId: platformId,
-			audit: createTestOrgAuditWriter(),
-			displayName: 'Kody',
-		}),
+		await runEdge(
+			updateOrgProfile(db, {
+				orgId: platformId,
+				audit: createTestOrgAuditWriter(),
+				displayName: 'Kody',
+			}),
+		),
 	).toEqual({
 		ok: true,
 		slug: 'kody',
@@ -198,15 +217,17 @@ async function createTeamOrg(
 	audit = createTestOrgAuditWriter(),
 ) {
 	const owner = testStableUserIdFromEmail(`${input.slug}-owner@example.com`)
-	const created = await createOrganization(db, env, {
-		personId: owner,
-		audit,
-		slug: input.slug,
-		displayName: 'Acme Team',
-		...(input.profileVisibility
-			? { profileVisibility: input.profileVisibility }
-			: {}),
-	})
+	const created = await runEdge(
+		createOrganization(db, env, {
+			personId: owner,
+			audit,
+			slug: input.slug,
+			displayName: 'Acme Team',
+			...(input.profileVisibility
+				? { profileVisibility: input.profileVisibility }
+				: {}),
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id, profile_visibility FROM orgs WHERE slug = ?`)
@@ -260,31 +281,39 @@ test('updateOrgProfile toggles page visibility and audits only real changes', as
 	const audit = createTestOrgAuditWriter({ db: auditDb })
 
 	expect(
-		await updateOrgProfile(db, {
+		await runEdge(
+			updateOrgProfile(db, {
+				orgId: org.id,
+				profileVisibility: 'private',
+				audit,
+			}),
+		),
+	).toMatchObject({ ok: true, profileVisibility: 'private' })
+	expect(await runEdge(loadOrgProfileVisibility(db, org.id))).toBe('private')
+	// Same value again, and a name-only edit, keep the stored choice silently.
+	await runEdge(
+		updateOrgProfile(db, {
 			orgId: org.id,
 			profileVisibility: 'private',
 			audit,
 		}),
-	).toMatchObject({ ok: true, profileVisibility: 'private' })
-	expect(await loadOrgProfileVisibility(db, org.id)).toBe('private')
-	// Same value again, and a name-only edit, keep the stored choice silently.
-	await updateOrgProfile(db, {
-		orgId: org.id,
-		profileVisibility: 'private',
-		audit,
-	})
+	)
 	expect(
-		await updateOrgProfile(db, {
+		await runEdge(
+			updateOrgProfile(db, {
+				orgId: org.id,
+				displayName: 'Acme Renamed',
+				audit,
+			}),
+		),
+	).toMatchObject({ ok: true, profileVisibility: 'private' })
+	await runEdge(
+		updateOrgProfile(db, {
 			orgId: org.id,
-			displayName: 'Acme Renamed',
+			profileVisibility: 'public',
 			audit,
 		}),
-	).toMatchObject({ ok: true, profileVisibility: 'private' })
-	await updateOrgProfile(db, {
-		orgId: org.id,
-		profileVisibility: 'public',
-		audit,
-	})
+	)
 
 	expect(await auditRows(auditDb)).toEqual([
 		{
@@ -308,22 +337,28 @@ test('updateOrgProfile refuses visibility changes on a personal org', async () =
 	const db = await createDb()
 	const ada = testStableUserIdFromEmail('ada@example.com')
 	await insertPerson(db, { id: 1, personId: ada, username: 'ada' })
-	await provisionPersonalOrg(db, { stableUserId: ada, username: 'ada' })
+	await runEdge(
+		provisionPersonalOrg(db, { stableUserId: ada, username: 'ada' }),
+	)
 	expect(
-		await updateOrgProfile(db, {
-			orgId: ada,
-			profileVisibility: 'private',
-			audit: createTestOrgAuditWriter(),
-		}),
+		await runEdge(
+			updateOrgProfile(db, {
+				orgId: ada,
+				profileVisibility: 'private',
+				audit: createTestOrgAuditWriter(),
+			}),
+		),
 	).toMatchObject({ ok: false, code: 'personal' })
-	expect(await loadOrgProfileVisibility(db, ada)).toBe('public')
+	expect(await runEdge(loadOrgProfileVisibility(db, ada))).toBe('public')
 })
 
 test('team org page lookup skips personal, soft-deleted, and suspended orgs', async () => {
 	const db = await createDb()
 	const ada = testStableUserIdFromEmail('ada@example.com')
 	await insertPerson(db, { id: 1, personId: ada, username: 'ada' })
-	await provisionPersonalOrg(db, { stableUserId: ada, username: 'ada' })
+	await runEdge(
+		provisionPersonalOrg(db, { stableUserId: ada, username: 'ada' }),
+	)
 	const live = await createTeamOrg(db, { slug: 'acme-team' })
 	await createTeamOrg(db, { slug: 'acme-gone' })
 	await createTeamOrg(db, { slug: 'acme-held' })
@@ -336,16 +371,18 @@ test('team org page lookup skips personal, soft-deleted, and suspended orgs', as
 		.bind('2026-10-01T00:00:00.000Z')
 		.run()
 
-	expect(await loadTeamOrgProfileBySlug(db, 'Acme-Team')).toMatchObject({
+	expect(
+		await runEdge(loadTeamOrgProfileBySlug(db, 'Acme-Team')),
+	).toMatchObject({
 		id: live.id,
 		slug: 'acme-team',
 		display_name: 'Acme Team',
 		profile_visibility: 'public',
 	})
-	expect(await loadTeamOrgProfileBySlug(db, 'ada')).toBeNull()
-	expect(await loadTeamOrgProfileBySlug(db, 'acme-gone')).toBeNull()
-	expect(await loadTeamOrgProfileBySlug(db, 'acme-held')).toBeNull()
-	expect(await loadTeamOrgProfileBySlug(db, 'nobody-here')).toBeNull()
+	expect(await runEdge(loadTeamOrgProfileBySlug(db, 'ada'))).toBeNull()
+	expect(await runEdge(loadTeamOrgProfileBySlug(db, 'acme-gone'))).toBeNull()
+	expect(await runEdge(loadTeamOrgProfileBySlug(db, 'acme-held'))).toBeNull()
+	expect(await runEdge(loadTeamOrgProfileBySlug(db, 'nobody-here'))).toBeNull()
 })
 
 test('package owner links follow the person profile, else the team org visibility', async () => {
@@ -363,11 +400,11 @@ test('package owner links follow the person profile, else the team org visibilit
 		profileVisibility: 'private',
 	})
 
-	expect(await loadOwnerProfilePublic(db, 'ada')).toBe(true)
-	expect(await loadOwnerProfilePublic(db, 'bea')).toBe(false)
-	expect(await loadOwnerProfilePublic(db, 'acme-team')).toBe(true)
-	expect(await loadOwnerProfilePublic(db, 'acme-private')).toBe(false)
-	expect(await loadOwnerProfilePublic(db, 'nobody-here')).toBe(false)
+	expect(await runEdge(loadOwnerProfilePublic(db, 'ada'))).toBe(true)
+	expect(await runEdge(loadOwnerProfilePublic(db, 'bea'))).toBe(false)
+	expect(await runEdge(loadOwnerProfilePublic(db, 'acme-team'))).toBe(true)
+	expect(await runEdge(loadOwnerProfilePublic(db, 'acme-private'))).toBe(false)
+	expect(await runEdge(loadOwnerProfilePublic(db, 'nobody-here'))).toBe(false)
 })
 
 function racingDb(
@@ -415,24 +452,30 @@ test('updateOrgProfile reports a conflict instead of overwriting a concurrent vi
 	// Audited change path: public -> private loses to a concurrent flip.
 	const changing = await createTeamOrg(db, { slug: 'acme-team' })
 	expect(
-		await updateOrgProfile(racingDb(db, changing.id, 'private'), {
-			orgId: changing.id,
-			profileVisibility: 'private',
-			audit,
-		}),
+		await runEdge(
+			updateOrgProfile(racingDb(db, changing.id, 'private'), {
+				orgId: changing.id,
+				profileVisibility: 'private',
+				audit,
+			}),
+		),
 	).toMatchObject({ ok: false, code: 'conflict' })
-	expect(await loadOrgProfileVisibility(db, changing.id)).toBe('private')
+	expect(await runEdge(loadOrgProfileVisibility(db, changing.id))).toBe(
+		'private',
+	)
 
 	// Same-value path: a stale "public" must not undo a concurrent "private".
 	const same = await createTeamOrg(db, { slug: 'acme-other' })
 	expect(
-		await updateOrgProfile(racingDb(db, same.id, 'private'), {
-			orgId: same.id,
-			profileVisibility: 'public',
-			audit,
-		}),
+		await runEdge(
+			updateOrgProfile(racingDb(db, same.id, 'private'), {
+				orgId: same.id,
+				profileVisibility: 'public',
+				audit,
+			}),
+		),
 	).toMatchObject({ ok: false, code: 'conflict' })
-	expect(await loadOrgProfileVisibility(db, same.id)).toBe('private')
+	expect(await runEdge(loadOrgProfileVisibility(db, same.id))).toBe('private')
 
 	expect(
 		(await auditRows(auditDb)).filter(

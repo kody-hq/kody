@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { env } from 'cloudflare:workers'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -53,12 +54,14 @@ async function seedSource() {
 
 test('copyOwnerStorage copies KV pages and SQL tables and verifies counts', async () => {
 	const { fromUserId, toUserId, storageId } = await seedSource()
-	const result = await copyOwnerStorage({
-		env,
-		fromUserId,
-		toUserId,
-		storageId,
-	})
+	const result = await runEdge(
+		copyOwnerStorage({
+			env,
+			fromUserId,
+			toUserId,
+			storageId,
+		}),
+	)
 	expect(result).toEqual({
 		storageId,
 		kvEntries: 205,
@@ -107,7 +110,7 @@ test('copyOwnerStorage keeps structured-clone values that JSON would flatten', a
 			{ key: 'bytes', value: new Uint8Array([1, 2, 3]) },
 		],
 	})
-	await copyOwnerStorage({ env, fromUserId, toUserId, storageId })
+	await runEdge(copyOwnerStorage({ env, fromUserId, toUserId, storageId }))
 	const target = storageRunnerRpc({ env, userId: toUserId, storageId })
 	const copiedWhen = (await target.getValue({ key: 'when' })).value
 	expect(copiedWhen).toBeInstanceOf(Date)
@@ -126,7 +129,9 @@ test('copyOwnerStorage refuses a target that already holds data', async () => {
 		key: 'existing',
 		value: true,
 	})
-	const copy = copyOwnerStorage({ env, fromUserId, toUserId, storageId })
+	const copy = runEdge(
+		copyOwnerStorage({ env, fromUserId, toUserId, storageId }),
+	)
 	await expect(copy).rejects.toThrow(
 		`Target storage ${storageId} is not empty.`,
 	)
@@ -140,9 +145,9 @@ test('copyOwnerStorage refuses a target that already holds data', async () => {
 
 test('clearOwnerStorage empties the copy so a retry can start over', async () => {
 	const { fromUserId, toUserId, storageId } = await seedSource()
-	await copyOwnerStorage({ env, fromUserId, toUserId, storageId })
-	await clearOwnerStorage({ env, userId: toUserId, storageId })
+	await runEdge(copyOwnerStorage({ env, fromUserId, toUserId, storageId }))
+	await runEdge(clearOwnerStorage({ env, userId: toUserId, storageId }))
 	await expect(
-		copyOwnerStorage({ env, fromUserId, toUserId, storageId }),
+		runEdge(copyOwnerStorage({ env, fromUserId, toUserId, storageId })),
 	).resolves.toMatchObject({ kvEntries: 205 })
 })

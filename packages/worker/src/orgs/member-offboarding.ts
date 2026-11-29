@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
  */
@@ -31,29 +34,36 @@ export type MemberSoftRemovedInput = {
  * credentials, own-login integrations, and job keep-running (voluntary leave).
  */
 /** Membership already tombstoned, if this person was removed from the org. */
-export async function readTombstonedOrgMembership(input: {
+export const readTombstonedOrgMembership = Effect.fn(
+	'orgs/member-offboarding.readTombstonedOrgMembership',
+)(function* (input: {
 	db: D1Database
 	orgId: OwnerId
 	userId: string
-}): Promise<{ role: string; deletedAt: string } | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT role, deleted_at FROM org_memberships
+}): Effect.fn.Return<{ role: string; deletedAt: string } | null, unknown> {
+	const row = yield* d1(
+		'orgs/member-offboarding.readTombstonedOrgMembership.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT role, deleted_at FROM org_memberships
 			 WHERE org_id = ? AND user_id = ? AND deleted_at IS NOT NULL`,
-		)
-		.bind(input.orgId, input.userId)
-		.first<{ role: string; deleted_at: string }>()
+				)
+				.bind(input.orgId, input.userId)
+				.first<{ role: string; deleted_at: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row?.deleted_at) return null
 	return { role: row.role, deletedAt: row.deleted_at }
-}
+})
 
-export async function onMemberSoftRemoved(
-	input: MemberSoftRemovedInput,
-): Promise<void> {
-	const oauthHelpers = (await resolveOAuthHelpers(input.env)) as
-		| OAuthGrantHelpers
-		| undefined
-	await offboardOrgMember({
+export const onMemberSoftRemoved = Effect.fn(
+	'orgs/member-offboarding.onMemberSoftRemoved',
+)(function* (input: MemberSoftRemovedInput): Effect.fn.Return<void, unknown> {
+	const oauthHelpers = (yield* legacy(
+		'orgs/member-offboarding.onMemberSoftRemoved.resolveOAuthHelpers',
+		() => resolveOAuthHelpers(input.env),
+	)) as OAuthGrantHelpers | undefined
+	yield* offboardOrgMember({
 		appDb: input.env.APP_DB,
 		env: input.env,
 		orgId: input.orgId,
@@ -63,20 +73,24 @@ export async function onMemberSoftRemoved(
 		oauthHelpers: oauthHelpers ?? null,
 		resumeDeletedAt: input.resume ? input.deletedAt : undefined,
 	})
-	await endMemberExecutionContextLeases(input.env, {
-		orgId: input.orgId,
-		userId: input.userId,
-	})
+	yield* legacy(
+		'orgs/member-offboarding.onMemberSoftRemoved.endMemberExecutionContextLeases',
+		() =>
+			endMemberExecutionContextLeases(input.env, {
+				orgId: input.orgId,
+				userId: input.userId,
+			}),
+	)
 	// ADR 0092: a member who leaves stops acting through their profiles.
-	await revokeProfilesForMember(input.env.APP_DB, {
+	yield* revokeProfilesForMember(input.env.APP_DB, {
 		orgId: input.orgId,
 		userId: input.userId,
 		now: input.deletedAt,
 	})
-	await recordOrgAuditEvent(input.audit, {
+	yield* recordOrgAuditEvent(input.audit, {
 		orgId: input.orgId,
 		action: 'member.removed',
 		targetUserId: input.userId,
 		details: { deletedAt: input.deletedAt, resumed: input.resume === true },
 	})
-}
+})

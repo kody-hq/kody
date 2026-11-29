@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import type * as DeploymentEnv from '#app/deployment-env.ts'
@@ -55,28 +56,32 @@ async function setup() {
 		APP_DB: db,
 		SECRET_STORE_KEY: 'guest-test-secret-store-key-32-characters-ok',
 	} as unknown as Env
-	const created = await createGuestAccount({
-		env,
-		requestIp: '203.0.113.7',
-		clientName: 'Test Agent',
-		now: start,
-	})
+	const created = await runEdge(
+		createGuestAccount({
+			env,
+			requestIp: '203.0.113.7',
+			clientName: 'Test Agent',
+			now: start,
+		}),
+	)
 	if (!created.ok) throw new Error('guest was not created')
-	const guest = await readGuestAccountByPerson(db, created.personId)
+	const guest = await runEdge(readGuestAccountByPerson(db, created.personId))
 	if (!guest) throw new Error('guest row missing')
 	return { sqlite, db, env, guest, created }
 }
 
 test('agent-led claim emails a code, then converts the guest in place keeping the same person', async () => {
 	const { sqlite, env, guest, created } = await setup()
-	const started = await startGuestClaim({
-		env,
-		guest,
-		email: 'Claimer@Example.test',
-		username: 'claimer',
-		requestUrl,
-		now: start,
-	})
+	const started = await runEdge(
+		startGuestClaim({
+			env,
+			guest,
+			email: 'Claimer@Example.test',
+			username: 'claimer',
+			requestUrl,
+			now: start,
+		}),
+	)
 	expect(started).toMatchObject({ email: 'claimer@example.test', mode: 'new' })
 	expect(sendGatedTransactionalEmail).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -84,13 +89,15 @@ test('agent-led claim emails a code, then converts the guest in place keeping th
 			message: expect.objectContaining({ to: 'claimer@example.test' }),
 		}),
 	)
-	const result = await finishGuestClaim({
-		env,
-		guest,
-		code: started.devCode!,
-		baseUrl: 'https://kody.test',
-		now: start,
-	})
+	const result = await runEdge(
+		finishGuestClaim({
+			env,
+			guest,
+			code: started.devCode!,
+			baseUrl: 'https://kody.test',
+			now: start,
+		}),
+	)
 	expect(result).toMatchObject({
 		mode: 'new',
 		username: 'claimer',
@@ -114,23 +121,29 @@ test('agent-led claim emails a code, then converts the guest in place keeping th
 		.prepare('SELECT COUNT(*) AS n FROM org_limit_overrides WHERE org_id = ?')
 		.get(created.personalOrgId) as { n: number }
 	expect(overrides.n).toBe(0)
-	const claimed = await readGuestAccountByPerson(env.APP_DB, created.personId)
+	const claimed = await runEdge(
+		readGuestAccountByPerson(env.APP_DB, created.personId),
+	)
 	expect(claimed?.claimedAt).toBeTruthy()
 	const { guest_slug: guestSlug } = sqlite
 		.prepare('SELECT guest_slug FROM guest_accounts WHERE person_id = ?')
 		.get(created.personId) as { guest_slug: string }
 	expect(guestSlug).toMatch(/^guest-/)
 	expect(
-		await readClaimedGuestOrgForSlug(env.APP_DB, {
-			slug: guestSlug,
-			personId: created.personId,
-		}),
+		await runEdge(
+			readClaimedGuestOrgForSlug(env.APP_DB, {
+				slug: guestSlug,
+				personId: created.personId,
+			}),
+		),
 	).toBe(created.personalOrgId)
 	expect(
-		await readClaimedGuestOrgForSlug(env.APP_DB, {
-			slug: guestSlug,
-			personId: 'someone-else',
-		}),
+		await runEdge(
+			readClaimedGuestOrgForSlug(env.APP_DB, {
+				slug: guestSlug,
+				personId: 'someone-else',
+			}),
+		),
 	).toBeNull()
 })
 
@@ -160,21 +173,25 @@ test('racing in-place claims only convert the guest and schedule one welcome ema
 	scheduleFounderWelcomeEmail.mockClear()
 	maybeGrantSignupWelcomeCredits.mockClear()
 
-	const firstClaim = convertGuestInPlace({
-		env,
-		guest,
-		email: 'first@example.test',
-		username: 'first-claimer',
-		now: start,
-	})
+	const firstClaim = runEdge(
+		convertGuestInPlace({
+			env,
+			guest,
+			email: 'first@example.test',
+			username: 'first-claimer',
+			now: start,
+		}),
+	)
 	await firstBatch
-	const secondClaim = convertGuestInPlace({
-		env,
-		guest,
-		email: 'second@example.test',
-		username: 'second-claimer',
-		now: start,
-	})
+	const secondClaim = runEdge(
+		convertGuestInPlace({
+			env,
+			guest,
+			email: 'second@example.test',
+			username: 'second-claimer',
+			now: start,
+		}),
+	)
 	await bothBatches
 	releaseBatches()
 
@@ -210,74 +227,88 @@ test('racing in-place claims only convert the guest and schedule one welcome ema
 
 test('claim codes stop working after too many wrong tries or once expired', async () => {
 	const { env, guest } = await setup()
-	await startGuestClaim({
-		env,
-		guest,
-		email: 'person@example.test',
-		username: 'person',
-		requestUrl,
-		now: start,
-	})
+	await runEdge(
+		startGuestClaim({
+			env,
+			guest,
+			email: 'person@example.test',
+			username: 'person',
+			requestUrl,
+			now: start,
+		}),
+	)
 	for (let attempt = 0; attempt < guestClaimCodeMaxAttempts; attempt++) {
 		await expect(
-			finishGuestClaim({
-				env,
-				guest,
-				code: '000000x',
-				baseUrl: 'https://kody.test',
-				now: start,
-			}),
+			runEdge(
+				finishGuestClaim({
+					env,
+					guest,
+					code: '000000x',
+					baseUrl: 'https://kody.test',
+					now: start,
+				}),
+			),
 		).rejects.toMatchObject({ code: 'code_invalid' })
 	}
 	await expect(
-		finishGuestClaim({
-			env,
-			guest,
-			code: '000000',
-			baseUrl: 'https://kody.test',
-			now: start,
-		}),
+		runEdge(
+			finishGuestClaim({
+				env,
+				guest,
+				code: '000000',
+				baseUrl: 'https://kody.test',
+				now: start,
+			}),
+		),
 	).rejects.toMatchObject({ code: 'code_missing' })
 
-	const restarted = await startGuestClaim({
-		env,
-		guest,
-		email: 'person@example.test',
-		username: 'person',
-		requestUrl,
-		now: start,
-	})
-	await expect(
-		finishGuestClaim({
+	const restarted = await runEdge(
+		startGuestClaim({
 			env,
 			guest,
-			code: restarted.devCode!,
-			baseUrl: 'https://kody.test',
-			now: new Date(start.getTime() + 16 * 60 * 1000),
+			email: 'person@example.test',
+			username: 'person',
+			requestUrl,
+			now: start,
 		}),
+	)
+	await expect(
+		runEdge(
+			finishGuestClaim({
+				env,
+				guest,
+				code: restarted.devCode!,
+				baseUrl: 'https://kody.test',
+				now: new Date(start.getTime() + 16 * 60 * 1000),
+			}),
+		),
 	).rejects.toMatchObject({ code: 'code_expired' })
 })
 
 test('parallel wrong codes consume at most five attempts', async () => {
 	const { env, guest, sqlite } = await setup()
-	const started = await startGuestClaim({
-		env,
-		guest,
-		email: 'person@example.test',
-		username: 'person',
-		requestUrl,
-		now: start,
-	})
+	const started = await runEdge(
+		startGuestClaim({
+			env,
+			guest,
+			email: 'person@example.test',
+			username: 'person',
+			requestUrl,
+			now: start,
+		}),
+	)
 	const wrong = started.devCode === '111111' ? '222222' : '111111'
 	const results = await Promise.all(
 		Array.from({ length: 50 }, () =>
-			finishGuestClaim({
-				env,
-				guest,
-				code: wrong,
-				baseUrl: requestUrl,
-				now: start,
-			}).catch((error: unknown) => error),
+			runEdge(
+				finishGuestClaim({
+					env,
+					guest,
+					code: wrong,
+					baseUrl: requestUrl,
+					now: start,
+				}),
+			).catch((error: unknown) => error),
 		),
 	)
 	expect(
@@ -289,28 +320,7 @@ test('parallel wrong codes consume at most five attempts', async () => {
 		0,
 	)
 	await expect(
-		finishGuestClaim({
-			env,
-			guest,
-			code: started.devCode!,
-			baseUrl: requestUrl,
-			now: start,
-		}),
-	).rejects.toMatchObject({ code: 'code_missing' })
-})
-
-test('parallel correct codes finish once', async () => {
-	const { env, guest } = await setup()
-	const started = await startGuestClaim({
-		env,
-		guest,
-		email: 'person@example.test',
-		username: 'person',
-		requestUrl,
-		now: start,
-	})
-	const results = await Promise.allSettled(
-		Array.from({ length: 2 }, () =>
+		runEdge(
 			finishGuestClaim({
 				env,
 				guest,
@@ -318,6 +328,33 @@ test('parallel correct codes finish once', async () => {
 				baseUrl: requestUrl,
 				now: start,
 			}),
+		),
+	).rejects.toMatchObject({ code: 'code_missing' })
+})
+
+test('parallel correct codes finish once', async () => {
+	const { env, guest } = await setup()
+	const started = await runEdge(
+		startGuestClaim({
+			env,
+			guest,
+			email: 'person@example.test',
+			username: 'person',
+			requestUrl,
+			now: start,
+		}),
+	)
+	const results = await Promise.allSettled(
+		Array.from({ length: 2 }, () =>
+			runEdge(
+				finishGuestClaim({
+					env,
+					guest,
+					code: started.devCode!,
+					baseUrl: requestUrl,
+					now: start,
+				}),
+			),
 		),
 	)
 	expect(
@@ -334,14 +371,16 @@ test('a failed production send leaves no code row', async () => {
 	})
 	try {
 		await expect(
-			startGuestClaim({
-				env,
-				guest,
-				email: 'person@example.test',
-				username: 'person',
-				requestUrl,
-				now: start,
-			}),
+			runEdge(
+				startGuestClaim({
+					env,
+					guest,
+					email: 'person@example.test',
+					username: 'person',
+					requestUrl,
+					now: start,
+				}),
+			),
 		).rejects.toMatchObject({ code: 'send_failed' })
 		expect(
 			sqlite.prepare('SELECT * FROM guest_claim_codes').all(),
@@ -358,37 +397,43 @@ test.each([
 	['guest-claim-finish:ip:203.0.113.8', 30, 'finish'],
 ] as const)('claim limits apply to %s', async (key, cap, phase) => {
 	const { env, guest, sqlite } = await setup()
-	const started = await startGuestClaim({
-		env,
-		guest,
-		email: 'person@example.test',
-		username: 'person',
-		requestUrl,
-		now: start,
-	})
+	const started = await runEdge(
+		startGuestClaim({
+			env,
+			guest,
+			email: 'person@example.test',
+			username: 'person',
+			requestUrl,
+			now: start,
+		}),
+	)
 	for (let i = 0; i < cap; i++)
 		sqlite
 			.prepare('INSERT INTO _rate_limits (key, ts) VALUES (?, ?)')
 			.run(key, Math.floor(Date.now() / 1000))
 	const result =
 		phase === 'start'
-			? startGuestClaim({
-					env,
-					guest,
-					email: 'PERSON@example.test',
-					username: 'person',
-					requestUrl,
-					requestIp: '203.0.113.8',
-					now: start,
-				})
-			: finishGuestClaim({
-					env,
-					guest,
-					code: started.devCode!,
-					baseUrl: requestUrl,
-					requestIp: '203.0.113.8',
-					now: start,
-				})
+			? runEdge(
+					startGuestClaim({
+						env,
+						guest,
+						email: 'PERSON@example.test',
+						username: 'person',
+						requestUrl,
+						requestIp: '203.0.113.8',
+						now: start,
+					}),
+				)
+			: runEdge(
+					finishGuestClaim({
+						env,
+						guest,
+						code: started.devCode!,
+						baseUrl: requestUrl,
+						requestIp: '203.0.113.8',
+						now: start,
+					}),
+				)
 	await expect(result).rejects.toMatchObject({ code: 'rate_limited' })
 	expect(
 		sqlite.prepare('SELECT attempts FROM guest_claim_codes').get(),
@@ -398,14 +443,16 @@ test.each([
 test('a merge request needs an existing account for that email', async () => {
 	const { env, guest } = await setup()
 	await expect(
-		startGuestClaim({
-			env,
-			guest,
-			email: 'nobody@example.test',
-			merge: true,
-			requestUrl,
-			now: start,
-		}),
+		runEdge(
+			startGuestClaim({
+				env,
+				guest,
+				email: 'nobody@example.test',
+				merge: true,
+				requestUrl,
+				now: start,
+			}),
+		),
 	).rejects.toMatchObject({ code: 'no_account' })
 })
 
@@ -435,24 +482,28 @@ test('a guest can only ask for a few fresh claim codes per hour', async () => {
 		started < guestClaimStartRateLimit.maxRequests;
 		started++
 	) {
-		await startGuestClaim({
-			env,
-			guest,
-			email: 'person@example.test',
-			username: 'person',
-			requestUrl,
-			now: start,
-		})
+		await runEdge(
+			startGuestClaim({
+				env,
+				guest,
+				email: 'person@example.test',
+				username: 'person',
+				requestUrl,
+				now: start,
+			}),
+		)
 	}
 	await expect(
-		startGuestClaim({
-			env,
-			guest,
-			email: 'person@example.test',
-			username: 'person',
-			requestUrl,
-			now: start,
-		}),
+		runEdge(
+			startGuestClaim({
+				env,
+				guest,
+				email: 'person@example.test',
+				username: 'person',
+				requestUrl,
+				now: start,
+			}),
+		),
 	).rejects.toMatchObject({ code: 'rate_limited' })
 })
 
@@ -464,14 +515,16 @@ test('production claim starts return the provider message id and log the send ou
 			ok: true,
 			messageId: '<claim-1@kody.test>',
 		})
-		const started = await startGuestClaim({
-			env,
-			guest,
-			email: 'person@example.test',
-			username: 'person',
-			requestUrl,
-			now: start,
-		})
+		const started = await runEdge(
+			startGuestClaim({
+				env,
+				guest,
+				email: 'person@example.test',
+				username: 'person',
+				requestUrl,
+				now: start,
+			}),
+		)
 		expect(started).toMatchObject({
 			devCode: null,
 			providerMessageId: '<claim-1@kody.test>',
@@ -488,14 +541,16 @@ test('production claim starts return the provider message id and log the send ou
 		consoleWarn.mockImplementation(() => {})
 		sendGatedTransactionalEmail.mockRejectedValueOnce(new Error('boom'))
 		await expect(
-			startGuestClaim({
-				env,
-				guest,
-				email: 'person@example.test',
-				username: 'person',
-				requestUrl,
-				now: start,
-			}),
+			runEdge(
+				startGuestClaim({
+					env,
+					guest,
+					email: 'person@example.test',
+					username: 'person',
+					requestUrl,
+					now: start,
+				}),
+			),
 		).rejects.toMatchObject({ code: 'send_failed' })
 		expect(logAuditEventSpy).toHaveBeenLastCalledWith(
 			expect.objectContaining({
@@ -514,22 +569,26 @@ test('production claim starts return the provider message id and log the send ou
 
 test('wrong claim codes report what the mail provider said about the code email', async () => {
 	const { env, guest } = await setup()
-	await startGuestClaim({
-		env,
-		guest,
-		email: 'person@example.test',
-		username: 'person',
-		requestUrl,
-		now: start,
-	})
-	await expect(
-		finishGuestClaim({
+	await runEdge(
+		startGuestClaim({
 			env,
 			guest,
-			code: '000000x',
-			baseUrl: 'https://kody.test',
+			email: 'person@example.test',
+			username: 'person',
+			requestUrl,
 			now: start,
 		}),
+	)
+	await expect(
+		runEdge(
+			finishGuestClaim({
+				env,
+				guest,
+				code: '000000x',
+				baseUrl: 'https://kody.test',
+				now: start,
+			}),
+		),
 	).rejects.toMatchObject({
 		code: 'code_invalid',
 		deliveryNote: describeClaimCodeDelivery(null),
@@ -543,13 +602,15 @@ test('wrong claim codes report what the mail provider said about the code email'
 		now: start,
 	})
 	await expect(
-		finishGuestClaim({
-			env,
-			guest,
-			code: '000001x',
-			baseUrl: 'https://kody.test',
-			now: start,
-		}),
+		runEdge(
+			finishGuestClaim({
+				env,
+				guest,
+				code: '000001x',
+				baseUrl: 'https://kody.test',
+				now: start,
+			}),
+		),
 	).rejects.toMatchObject({
 		deliveryNote: expect.stringContaining(
 			'accepted the code email (message <claim-2@kody.test>) but has not confirmed delivery yet',

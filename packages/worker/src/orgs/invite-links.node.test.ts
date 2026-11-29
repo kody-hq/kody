@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
@@ -17,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#worker/orgs/seat-sync-after-membership.ts', () => ({
 	syncSeatsAfterMembershipChange: (...args: Array<unknown>) =>
-		mocks.syncSeatsAfterMembershipChange(...args),
+		Effect.sync(() => mocks.syncSeatsAfterMembershipChange(...args)),
 }))
 
 const {
@@ -46,7 +48,7 @@ async function seed() {
 	rawDb = createD1FromSqlite(sqlite)
 	db = rawDb
 	auditDb = createAuditTestDb()
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	await ensureUsersTestSchema({
 		db,
 		columns: ['email_verified_at', 'avatar_key'],
@@ -64,24 +66,24 @@ async function seed() {
 				 ) VALUES (?, ?, ?, 'x', ?, ?, ?)`,
 			)
 			.run(person.id, username, email, person.personId, username, now)
-		await provisionPersonalOrg(db, {
-			stableUserId: person.personId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.personId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
 	// Personal orgs are provisioned statement by statement (new org rows); from
 	// here on every access-table write must bump access_epoch in its batch.
 	db = withAccessEpochWriteGuard(db)
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: owner.personId,
 			audit: createTestOrgAuditWriter({ db: auditDb }),
 			slug: 'agency-co',
 			displayName: 'Agency Co',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	orgId = (await db
@@ -98,21 +100,23 @@ async function createLink(
 	} = {},
 ) {
 	const token = generateInviteLinkToken()
-	const tokenHash = await hashInviteLinkToken(token)
-	const created = await createOrgInviteLink({
-		db,
-		orgId,
-		target: { kind: 'membership', role: options.role ?? 'member' },
-		createdByUserId: owner.personId,
-		tokenHash,
-		allowedEmailDomains: options.domains,
-		maxUses: options.maxUses,
-		expiresAt: options.expiresAt,
-		audit: createTestOrgAuditWriter({
-			db: auditDb,
-			actorUserId: owner.personId,
+	const tokenHash = await runEdge(hashInviteLinkToken(token))
+	const created = await runEdge(
+		createOrgInviteLink({
+			db,
+			orgId,
+			target: { kind: 'membership', role: options.role ?? 'member' },
+			createdByUserId: owner.personId,
+			tokenHash,
+			allowedEmailDomains: options.domains,
+			maxUses: options.maxUses,
+			expiresAt: options.expiresAt,
+			audit: createTestOrgAuditWriter({
+				db: auditDb,
+				actorUserId: owner.personId,
+			}),
 		}),
-	})
+	)
 	return { token, tokenHash, ...created }
 }
 
@@ -123,7 +127,7 @@ beforeEach(async () => {
 
 test('create stores only the token hash and lists the active link', async () => {
 	const { token, tokenHash, id } = await createLink()
-	const stored = await getInviteLinkByTokenHash(db, tokenHash)
+	const stored = await runEdge(getInviteLinkByTokenHash(db, tokenHash))
 	expect(stored).toMatchObject({
 		id,
 		orgId,
@@ -134,7 +138,7 @@ test('create stores only the token hash and lists the active link', async () => 
 		useCount: 0,
 	})
 	expect(JSON.stringify(stored)).not.toContain(token)
-	const listed = await listActiveOrgInviteLinks(db, orgId)
+	const listed = await runEdge(listActiveOrgInviteLinks(db, orgId))
 	expect(listed).toHaveLength(1)
 	expect(listed[0]).toMatchObject({
 		id,
@@ -146,35 +150,39 @@ test('create stores only the token hash and lists the active link', async () => 
 
 test('personal orgs cannot create invite links', async () => {
 	await expect(
-		createOrgInviteLink({
-			db,
-			orgId: owner.personId,
-			target: { kind: 'membership', role: 'member' },
-			createdByUserId: owner.personId,
-			tokenHash: await hashInviteLinkToken('personal-token'),
-			audit: createTestOrgAuditWriter({ db: auditDb }),
-		}),
+		runEdge(
+			createOrgInviteLink({
+				db,
+				orgId: owner.personId,
+				target: { kind: 'membership', role: 'member' },
+				createdByUserId: owner.personId,
+				tokenHash: await runEdge(hashInviteLinkToken('personal-token')),
+				audit: createTestOrgAuditWriter({ db: auditDb }),
+			}),
+		),
 	).rejects.toThrow(/personal organization/)
 })
 
 test('join adds the member, syncs seats, and audits the link', async () => {
 	const { tokenHash } = await createLink()
-	const link = (await getInviteLinkByTokenHash(db, tokenHash))!
-	const result = await redeemOrgInviteLink({
-		db,
-		env: { APP_DB: db } as Env,
-		link,
-		user: {
-			userId: joiner.personId,
-			email: 'bob@partner.org',
-			emailVerified: true,
-		},
-		audit: createTestOrgAuditWriter({
-			db: auditDb,
-			appDb: db,
-			actorUserId: joiner.personId,
+	const link = (await runEdge(getInviteLinkByTokenHash(db, tokenHash)))!
+	const result = await runEdge(
+		redeemOrgInviteLink({
+			db,
+			env: { APP_DB: db } as Env,
+			link,
+			user: {
+				userId: joiner.personId,
+				email: 'bob@partner.org',
+				emailVerified: true,
+			},
+			audit: createTestOrgAuditWriter({
+				db: auditDb,
+				appDb: db,
+				actorUserId: joiner.personId,
+			}),
 		}),
-	})
+	)
 	expect(result).toEqual({
 		ok: true,
 		alreadyMember: false,
@@ -193,7 +201,7 @@ test('join adds the member, syncs seats, and audits the link', async () => {
 		.bind(orgId, joiner.personId)
 		.first<{ role: string }>()
 	expect(membership?.role).toBe('member')
-	const refreshed = await getInviteLinkByTokenHash(db, tokenHash)
+	const refreshed = await runEdge(getInviteLinkByTokenHash(db, tokenHash))
 	expect(refreshed?.useCount).toBe(1)
 	const events = await auditDb
 		.prepare(
@@ -222,48 +230,54 @@ test('join adds the member, syncs seats, and audits the link', async () => {
 
 test('domain limits require a matching verified email', async () => {
 	const { tokenHash } = await createLink({ domains: ['agency.com'] })
-	const link = (await getInviteLinkByTokenHash(db, tokenHash))!
+	const link = (await runEdge(getInviteLinkByTokenHash(db, tokenHash)))!
 
 	expect(
-		await redeemOrgInviteLink({
-			db,
-			env: { APP_DB: db } as Env,
-			link,
-			user: {
-				userId: joiner.personId,
-				email: 'bob@partner.org',
-				emailVerified: true,
-			},
-			audit: createTestOrgAuditWriter({ db: auditDb }),
-		}),
+		await runEdge(
+			redeemOrgInviteLink({
+				db,
+				env: { APP_DB: db } as Env,
+				link,
+				user: {
+					userId: joiner.personId,
+					email: 'bob@partner.org',
+					emailVerified: true,
+				},
+				audit: createTestOrgAuditWriter({ db: auditDb }),
+			}),
+		),
 	).toMatchObject({ ok: false, reason: 'domain' })
 
 	expect(
-		await redeemOrgInviteLink({
-			db,
-			env: { APP_DB: db } as Env,
-			link,
-			user: {
-				userId: joiner.personId,
-				email: 'bob@agency.com',
-				emailVerified: false,
-			},
-			audit: createTestOrgAuditWriter({ db: auditDb }),
-		}),
+		await runEdge(
+			redeemOrgInviteLink({
+				db,
+				env: { APP_DB: db } as Env,
+				link,
+				user: {
+					userId: joiner.personId,
+					email: 'bob@agency.com',
+					emailVerified: false,
+				},
+				audit: createTestOrgAuditWriter({ db: auditDb }),
+			}),
+		),
 	).toMatchObject({ ok: false, reason: 'unverified_email' })
 
 	expect(
-		await redeemOrgInviteLink({
-			db,
-			env: { APP_DB: db } as Env,
-			link,
-			user: {
-				userId: joiner.personId,
-				email: 'bob@agency.com',
-				emailVerified: true,
-			},
-			audit: createTestOrgAuditWriter({ db: auditDb }),
-		}),
+		await runEdge(
+			redeemOrgInviteLink({
+				db,
+				env: { APP_DB: db } as Env,
+				link,
+				user: {
+					userId: joiner.personId,
+					email: 'bob@agency.com',
+					emailVerified: true,
+				},
+				audit: createTestOrgAuditWriter({ db: auditDb }),
+			}),
+		),
 	).toMatchObject({ ok: true })
 })
 
@@ -272,18 +286,20 @@ test('a full comped seat cap blocks the join, keeps the use, and refuses new sea
 	sqlite
 		.prepare(`UPDATE orgs SET plan = 'pro', comped_seats = 1 WHERE id = ?`)
 		.run(orgId)
-	const link = (await getInviteLinkByTokenHash(db, tokenHash))!
-	const result = await redeemOrgInviteLink({
-		db,
-		env: { APP_DB: db } as Env,
-		link,
-		user: {
-			userId: joiner.personId,
-			email: 'bob@partner.org',
-			emailVerified: true,
-		},
-		audit: createTestOrgAuditWriter({ db: auditDb, appDb: db }),
-	})
+	const link = (await runEdge(getInviteLinkByTokenHash(db, tokenHash)))!
+	const result = await runEdge(
+		redeemOrgInviteLink({
+			db,
+			env: { APP_DB: db } as Env,
+			link,
+			user: {
+				userId: joiner.personId,
+				email: 'bob@partner.org',
+				emailVerified: true,
+			},
+			audit: createTestOrgAuditWriter({ db: auditDb, appDb: db }),
+		}),
+	)
 	expect(result).toEqual({
 		ok: false,
 		reason: 'seat_limit',
@@ -299,7 +315,7 @@ test('a full comped seat cap blocks the join, keeps the use, and refuses new sea
 			.bind(orgId, joiner.personId)
 			.first(),
 	).toBeNull()
-	expect(await getInviteLinkByTokenHash(db, tokenHash)).toMatchObject({
+	expect(await runEdge(getInviteLinkByTokenHash(db, tokenHash))).toMatchObject({
 		useCount: 0,
 		lastUsedAt: null,
 	})
@@ -311,19 +327,21 @@ test('a full comped seat cap blocks the join, keeps the use, and refuses new sea
 
 test('max uses blocks further joins after the limit', async () => {
 	const { tokenHash } = await createLink({ maxUses: 1 })
-	const link = (await getInviteLinkByTokenHash(db, tokenHash))!
+	const link = (await runEdge(getInviteLinkByTokenHash(db, tokenHash)))!
 	expect(
-		await redeemOrgInviteLink({
-			db,
-			env: { APP_DB: db } as Env,
-			link,
-			user: {
-				userId: joiner.personId,
-				email: 'bob@partner.org',
-				emailVerified: true,
-			},
-			audit: createTestOrgAuditWriter({ db: auditDb }),
-		}),
+		await runEdge(
+			redeemOrgInviteLink({
+				db,
+				env: { APP_DB: db } as Env,
+				link,
+				user: {
+					userId: joiner.personId,
+					email: 'bob@partner.org',
+					emailVerified: true,
+				},
+				audit: createTestOrgAuditWriter({ db: auditDb }),
+			}),
+		),
 	).toMatchObject({ ok: true })
 
 	const third = { id: 3, personId: 'c'.repeat(64) }
@@ -334,126 +352,144 @@ test('max uses blocks further joins after the limit', async () => {
 			 ) VALUES (?, 'cara', 'cara@partner.org', 'x', ?, ?)`,
 		)
 		.run(third.id, third.personId, '2026-01-01T00:00:00.000Z')
-	await provisionPersonalOrg(rawDb, {
-		stableUserId: third.personId,
-		username: 'cara',
-		createdAt: '2026-01-01T00:00:00.000Z',
-	})
-	const refreshed = (await getInviteLinkByTokenHash(db, tokenHash))!
-	expect(
-		await redeemOrgInviteLink({
-			db,
-			env: { APP_DB: db } as Env,
-			link: refreshed,
-			user: {
-				userId: third.personId,
-				email: 'cara@partner.org',
-				emailVerified: true,
-			},
-			audit: createTestOrgAuditWriter({ db: auditDb }),
+	await runEdge(
+		provisionPersonalOrg(rawDb, {
+			stableUserId: third.personId,
+			username: 'cara',
+			createdAt: '2026-01-01T00:00:00.000Z',
 		}),
+	)
+	const refreshed = (await runEdge(getInviteLinkByTokenHash(db, tokenHash)))!
+	expect(
+		await runEdge(
+			redeemOrgInviteLink({
+				db,
+				env: { APP_DB: db } as Env,
+				link: refreshed,
+				user: {
+					userId: third.personId,
+					email: 'cara@partner.org',
+					emailVerified: true,
+				},
+				audit: createTestOrgAuditWriter({ db: auditDb }),
+			}),
+		),
 	).toMatchObject({ ok: false, reason: 'exhausted' })
-	expect(await listActiveOrgInviteLinks(db, orgId)).toHaveLength(0)
+	expect(await runEdge(listActiveOrgInviteLinks(db, orgId))).toHaveLength(0)
 })
 
 test('expired and revoked links cannot be redeemed', async () => {
 	await expect(
-		createOrgInviteLink({
-			db,
-			orgId,
-			target: { kind: 'membership', role: 'member' },
-			createdByUserId: owner.personId,
-			tokenHash: await hashInviteLinkToken('past-expiry'),
-			expiresAt: '2020-01-01T00:00:00.000Z',
-			audit: createTestOrgAuditWriter({ db: auditDb }),
-		}),
+		runEdge(
+			createOrgInviteLink({
+				db,
+				orgId,
+				target: { kind: 'membership', role: 'member' },
+				createdByUserId: owner.personId,
+				tokenHash: await runEdge(hashInviteLinkToken('past-expiry')),
+				expiresAt: '2020-01-01T00:00:00.000Z',
+				audit: createTestOrgAuditWriter({ db: auditDb }),
+			}),
+		),
 	).rejects.toThrow(/Expiry must be in the future/)
 
 	const expired = await createLink()
 	sqlite
 		.prepare(`UPDATE org_invite_links SET expires_at = ? WHERE id = ?`)
 		.run('2020-01-01T00:00:00.000Z', expired.id)
-	const expiredLink = (await getInviteLinkByTokenHash(db, expired.tokenHash))!
+	const expiredLink = (await runEdge(
+		getInviteLinkByTokenHash(db, expired.tokenHash),
+	))!
 	expect(
-		await redeemOrgInviteLink({
-			db,
-			env: { APP_DB: db } as Env,
-			link: expiredLink,
-			user: {
-				userId: joiner.personId,
-				email: 'bob@partner.org',
-				emailVerified: true,
-			},
-			audit: createTestOrgAuditWriter({ db: auditDb }),
-		}),
+		await runEdge(
+			redeemOrgInviteLink({
+				db,
+				env: { APP_DB: db } as Env,
+				link: expiredLink,
+				user: {
+					userId: joiner.personId,
+					email: 'bob@partner.org',
+					emailVerified: true,
+				},
+				audit: createTestOrgAuditWriter({ db: auditDb }),
+			}),
+		),
 	).toMatchObject({ ok: false, reason: 'expired' })
 
 	const live = await createLink()
-	await revokeOrgInviteLink({
-		db,
-		orgId,
-		linkId: live.id,
-		audit: createTestOrgAuditWriter({ db: auditDb }),
-	})
-	const revoked = (await getInviteLinkByTokenHash(db, live.tokenHash))!
-	expect(revoked.status).toBe('revoked')
-	expect(
-		await redeemOrgInviteLink({
+	await runEdge(
+		revokeOrgInviteLink({
 			db,
-			env: { APP_DB: db } as Env,
-			link: revoked,
-			user: {
-				userId: joiner.personId,
-				email: 'bob@partner.org',
-				emailVerified: true,
-			},
+			orgId,
+			linkId: live.id,
 			audit: createTestOrgAuditWriter({ db: auditDb }),
 		}),
+	)
+	const revoked = (await runEdge(getInviteLinkByTokenHash(db, live.tokenHash)))!
+	expect(revoked.status).toBe('revoked')
+	expect(
+		await runEdge(
+			redeemOrgInviteLink({
+				db,
+				env: { APP_DB: db } as Env,
+				link: revoked,
+				user: {
+					userId: joiner.personId,
+					email: 'bob@partner.org',
+					emailVerified: true,
+				},
+				audit: createTestOrgAuditWriter({ db: auditDb }),
+			}),
+		),
 	).toMatchObject({ ok: false, reason: 'revoked' })
 })
 
 test('label and last used show on list after a join', async () => {
 	const token = generateInviteLinkToken()
-	const tokenHash = await hashInviteLinkToken(token)
-	const created = await createOrgInviteLink({
-		db,
-		orgId,
-		target: { kind: 'membership', role: 'member' },
-		createdByUserId: owner.personId,
-		tokenHash,
-		label: 'Engineering onboarding',
-		audit: createTestOrgAuditWriter({
-			db: auditDb,
-			actorUserId: owner.personId,
+	const tokenHash = await runEdge(hashInviteLinkToken(token))
+	const created = await runEdge(
+		createOrgInviteLink({
+			db,
+			orgId,
+			target: { kind: 'membership', role: 'member' },
+			createdByUserId: owner.personId,
+			tokenHash,
+			label: 'Engineering onboarding',
+			audit: createTestOrgAuditWriter({
+				db: auditDb,
+				actorUserId: owner.personId,
+			}),
 		}),
-	})
+	)
 	expect(created.label).toBe('Engineering onboarding')
-	const before = await listActiveOrgInviteLinks(db, orgId)
+	const before = await runEdge(listActiveOrgInviteLinks(db, orgId))
 	expect(before[0]).toMatchObject({
 		id: created.id,
 		label: 'Engineering onboarding',
 		lastUsedAt: null,
 		useCount: 0,
 	})
-	const link = (await getInviteLinkByTokenHash(db, tokenHash))!
+	const link = (await runEdge(getInviteLinkByTokenHash(db, tokenHash)))!
 	expect(
-		await redeemOrgInviteLink({
-			db,
-			env: { APP_DB: db } as Env,
-			link,
-			user: {
-				userId: joiner.personId,
-				email: 'bob@partner.org',
-				emailVerified: true,
-			},
-			audit: createTestOrgAuditWriter({
-				db: auditDb,
-				appDb: db,
-				actorUserId: joiner.personId,
+		await runEdge(
+			redeemOrgInviteLink({
+				db,
+				env: { APP_DB: db } as Env,
+				link,
+				user: {
+					userId: joiner.personId,
+					email: 'bob@partner.org',
+					emailVerified: true,
+				},
+				audit: createTestOrgAuditWriter({
+					db: auditDb,
+					appDb: db,
+					actorUserId: joiner.personId,
+				}),
 			}),
-		}),
+		),
 	).toMatchObject({ ok: true, alreadyMember: false })
-	const after = await listActiveOrgInviteLinks(db, orgId)
+	const after = await runEdge(listActiveOrgInviteLinks(db, orgId))
 	expect(after[0]).toMatchObject({
 		id: created.id,
 		label: 'Engineering onboarding',
@@ -464,7 +500,7 @@ test('label and last used show on list after a join', async () => {
 
 test('existing members rejoin without burning uses, and removed members can rejoin', async () => {
 	const { tokenHash } = await createLink({ maxUses: 2 })
-	const link = (await getInviteLinkByTokenHash(db, tokenHash))!
+	const link = (await runEdge(getInviteLinkByTokenHash(db, tokenHash)))!
 	const audit = () =>
 		createTestOrgAuditWriter({
 			db: auditDb,
@@ -472,34 +508,42 @@ test('existing members rejoin without burning uses, and removed members can rejo
 			actorUserId: joiner.personId,
 		})
 	expect(
-		await redeemOrgInviteLink({
-			db,
-			env: { APP_DB: db } as Env,
-			link,
-			user: {
-				userId: joiner.personId,
-				email: 'bob@partner.org',
-				emailVerified: true,
-			},
-			audit: audit(),
-		}),
+		await runEdge(
+			redeemOrgInviteLink({
+				db,
+				env: { APP_DB: db } as Env,
+				link,
+				user: {
+					userId: joiner.personId,
+					email: 'bob@partner.org',
+					emailVerified: true,
+				},
+				audit: audit(),
+			}),
+		),
 	).toMatchObject({ ok: true, alreadyMember: false })
-	expect((await getInviteLinkByTokenHash(db, tokenHash))?.useCount).toBe(1)
+	expect(
+		(await runEdge(getInviteLinkByTokenHash(db, tokenHash)))?.useCount,
+	).toBe(1)
 
 	expect(
-		await redeemOrgInviteLink({
-			db,
-			env: { APP_DB: db } as Env,
-			link: (await getInviteLinkByTokenHash(db, tokenHash))!,
-			user: {
-				userId: joiner.personId,
-				email: 'bob@partner.org',
-				emailVerified: true,
-			},
-			audit: audit(),
-		}),
+		await runEdge(
+			redeemOrgInviteLink({
+				db,
+				env: { APP_DB: db } as Env,
+				link: (await runEdge(getInviteLinkByTokenHash(db, tokenHash)))!,
+				user: {
+					userId: joiner.personId,
+					email: 'bob@partner.org',
+					emailVerified: true,
+				},
+				audit: audit(),
+			}),
+		),
 	).toMatchObject({ ok: true, alreadyMember: true })
-	expect((await getInviteLinkByTokenHash(db, tokenHash))?.useCount).toBe(1)
+	expect(
+		(await runEdge(getInviteLinkByTokenHash(db, tokenHash)))?.useCount,
+	).toBe(1)
 
 	sqlite
 		.prepare(
@@ -510,17 +554,19 @@ test('existing members rejoin without burning uses, and removed members can rejo
 		.run('2026-02-02T00:00:00.000Z', orgId, joiner.personId)
 
 	expect(
-		await redeemOrgInviteLink({
-			db,
-			env: { APP_DB: db } as Env,
-			link: (await getInviteLinkByTokenHash(db, tokenHash))!,
-			user: {
-				userId: joiner.personId,
-				email: 'bob@partner.org',
-				emailVerified: true,
-			},
-			audit: audit(),
-		}),
+		await runEdge(
+			redeemOrgInviteLink({
+				db,
+				env: { APP_DB: db } as Env,
+				link: (await runEdge(getInviteLinkByTokenHash(db, tokenHash)))!,
+				user: {
+					userId: joiner.personId,
+					email: 'bob@partner.org',
+					emailVerified: true,
+				},
+				audit: audit(),
+			}),
+		),
 	).toMatchObject({ ok: true, alreadyMember: false })
 	const membership = await db
 		.prepare(
@@ -531,7 +577,9 @@ test('existing members rejoin without burning uses, and removed members can rejo
 		.first<{ role: string }>()
 	expect(membership?.role).toBe('member')
 	// Prior redemption is reused; removing someone does not spend another use.
-	expect((await getInviteLinkByTokenHash(db, tokenHash))?.useCount).toBe(1)
+	expect(
+		(await runEdge(getInviteLinkByTokenHash(db, tokenHash)))?.useCount,
+	).toBe(1)
 })
 
 test('a team write failure after membership still finishes teams on retry', async () => {
@@ -543,24 +591,26 @@ test('a team write failure after membership still finishes teams on retry', asyn
 		)
 		.run(orgId, now, now)
 	const token = generateInviteLinkToken()
-	const tokenHash = await hashInviteLinkToken(token)
-	await createOrgInviteLink({
-		db,
-		orgId,
-		target: { kind: 'membership', role: 'member' },
-		createdByUserId: owner.personId,
-		tokenHash,
-		teamIds: ['team-eng'],
-		audit: createTestOrgAuditWriter({
-			db: auditDb,
-			actorUserId: owner.personId,
+	const tokenHash = await runEdge(hashInviteLinkToken(token))
+	await runEdge(
+		createOrgInviteLink({
+			db,
+			orgId,
+			target: { kind: 'membership', role: 'member' },
+			createdByUserId: owner.personId,
+			tokenHash,
+			teamIds: ['team-eng'],
+			audit: createTestOrgAuditWriter({
+				db: auditDb,
+				actorUserId: owner.personId,
+			}),
 		}),
-	})
+	)
 	sqlite.exec(
 		`CREATE TRIGGER fail_team_members BEFORE INSERT ON team_members
 		 BEGIN SELECT RAISE(ABORT, 'team write failed'); END`,
 	)
-	const link = (await getInviteLinkByTokenHash(db, tokenHash))!
+	const link = (await runEdge(getInviteLinkByTokenHash(db, tokenHash)))!
 	const audit = () =>
 		createTestOrgAuditWriter({
 			db: auditDb,
@@ -568,17 +618,19 @@ test('a team write failure after membership still finishes teams on retry', asyn
 			actorUserId: joiner.personId,
 		})
 	await expect(
-		redeemOrgInviteLink({
-			db,
-			env: { APP_DB: db } as Env,
-			link,
-			user: {
-				userId: joiner.personId,
-				email: 'bob@partner.org',
-				emailVerified: true,
-			},
-			audit: audit(),
-		}),
+		runEdge(
+			redeemOrgInviteLink({
+				db,
+				env: { APP_DB: db } as Env,
+				link,
+				user: {
+					userId: joiner.personId,
+					email: 'bob@partner.org',
+					emailVerified: true,
+				},
+				audit: audit(),
+			}),
+		),
 	).rejects.toThrow(/team write failed/)
 	const membership = await db
 		.prepare(
@@ -589,7 +641,9 @@ test('a team write failure after membership still finishes teams on retry', asyn
 		.first<{ role: string }>()
 	expect(membership?.role).toBe('member')
 	// Claim stays while membership exists so retries can finish team writes.
-	expect((await getInviteLinkByTokenHash(db, tokenHash))?.useCount).toBe(1)
+	expect(
+		(await runEdge(getInviteLinkByTokenHash(db, tokenHash)))?.useCount,
+	).toBe(1)
 	expect(
 		await db
 			.prepare(
@@ -603,24 +657,28 @@ test('a team write failure after membership still finishes teams on retry', asyn
 	sqlite.exec(`DROP TRIGGER fail_team_members`)
 	mocks.syncSeatsAfterMembershipChange.mockClear()
 	expect(
-		await inviteLinkAlreadySatisfied(
-			db,
-			(await getInviteLinkByTokenHash(db, tokenHash))!,
-			joiner.personId,
+		await runEdge(
+			inviteLinkAlreadySatisfied(
+				db,
+				(await runEdge(getInviteLinkByTokenHash(db, tokenHash)))!,
+				joiner.personId,
+			),
 		),
 	).toBe(false)
 	expect(
-		await redeemOrgInviteLink({
-			db,
-			env: { APP_DB: db } as Env,
-			link: (await getInviteLinkByTokenHash(db, tokenHash))!,
-			user: {
-				userId: joiner.personId,
-				email: 'bob@partner.org',
-				emailVerified: true,
-			},
-			audit: audit(),
-		}),
+		await runEdge(
+			redeemOrgInviteLink({
+				db,
+				env: { APP_DB: db } as Env,
+				link: (await runEdge(getInviteLinkByTokenHash(db, tokenHash)))!,
+				user: {
+					userId: joiner.personId,
+					email: 'bob@partner.org',
+					emailVerified: true,
+				},
+				audit: audit(),
+			}),
+		),
 	).toMatchObject({ ok: true, alreadyMember: true })
 	expect(
 		await db
@@ -632,12 +690,16 @@ test('a team write failure after membership still finishes teams on retry', asyn
 			.first<{ ok: number }>(),
 	).toMatchObject({ ok: 1 })
 	expect(mocks.syncSeatsAfterMembershipChange).toHaveBeenCalled()
-	expect((await getInviteLinkByTokenHash(db, tokenHash))?.useCount).toBe(1)
 	expect(
-		await inviteLinkAlreadySatisfied(
-			db,
-			(await getInviteLinkByTokenHash(db, tokenHash))!,
-			joiner.personId,
+		(await runEdge(getInviteLinkByTokenHash(db, tokenHash)))?.useCount,
+	).toBe(1)
+	expect(
+		await runEdge(
+			inviteLinkAlreadySatisfied(
+				db,
+				(await runEdge(getInviteLinkByTokenHash(db, tokenHash)))!,
+				joiner.personId,
+			),
 		),
 	).toBe(true)
 })

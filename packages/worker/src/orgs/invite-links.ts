@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { sqlSourcesOf, isState } from '@kody-internal/shared/state-machine.ts'
 /**
  * Shareable invite links. Token plaintext is shown once at create; only the
@@ -180,41 +184,70 @@ export function generateInviteLinkToken() {
 	return toHex(bytes)
 }
 
-export async function hashInviteLinkToken(token: string) {
-	return await sha256Hex(token.trim())
-}
+export const hashInviteLinkToken = Effect.fn(
+	'orgs/invite-links.hashInviteLinkToken',
+)(function* (token: string) {
+	return yield* legacy('orgs/invite-links.hashInviteLinkToken.sha256Hex', () =>
+		sha256Hex(token.trim()),
+	)
+})
 
-function parseAllowedDomains(value: string | null): Array<string> {
-	if (!value) return []
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(value) as unknown
-	} catch {
-		throw new Error('Invite link domain rules are invalid.')
-	}
-	if (!Array.isArray(parsed)) {
-		throw new Error('Invite link domain rules are invalid.')
-	}
-	const domains: Array<string> = []
-	for (const entry of parsed) {
-		if (typeof entry !== 'string') {
-			throw new Error('Invite link domain rules are invalid.')
+const parseAllowedDomains = Effect.fn('orgs/invite-links.parseAllowedDomains')(
+	function* (value: string | null): Effect.fn.Return<Array<string>, unknown> {
+		if (!value) return []
+		let parsed: unknown
+		yield* Effect.sync(function () {
+			parsed = JSON.parse(value) as unknown
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					void cause
+
+					return yield* Effect.fail(
+						new Error('Invite link domain rules are invalid.'),
+					)
+				}),
+			),
+		)
+		if (!Array.isArray(parsed)) {
+			return yield* Effect.fail(
+				new Error('Invite link domain rules are invalid.'),
+			)
 		}
-		const trimmed = entry.trim().toLowerCase()
-		if (trimmed.length > 0) domains.push(trimmed)
-	}
-	return domains
-}
+		const domains: Array<string> = []
+		for (const entry of parsed) {
+			if (typeof entry !== 'string') {
+				return yield* Effect.fail(
+					new Error('Invite link domain rules are invalid.'),
+				)
+			}
+			const trimmed = entry.trim().toLowerCase()
+			if (trimmed.length > 0) domains.push(trimmed)
+		}
+		return domains
+	},
+)
 
-function readAllowedDomainsOrBlock(
+const readAllowedDomainsOrBlock = Effect.fn(
+	'orgs/invite-links.readAllowedDomainsOrBlock',
+)(function* (
 	value: string | null,
-): { ok: true; domains: Array<string> } | { ok: false } {
-	try {
-		return { ok: true, domains: parseAllowedDomains(value) }
-	} catch {
-		return { ok: false }
-	}
-}
+): Effect.fn.Return<
+	{ ok: true; domains: Array<string> } | { ok: false },
+	unknown
+> {
+	return yield* Effect.gen(function* () {
+		return { ok: true as const, domains: yield* parseAllowedDomains(value) }
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				void cause
+
+				return { ok: false as const }
+			}),
+		),
+	)
+})
 
 function normalizeDomainList(
 	domains: ReadonlyArray<string> | null | undefined,
@@ -244,36 +277,59 @@ function normalizeInviteLinkLabel(
 	return trimmed
 }
 
-function parseTeamIdsJson(value: string | null): Array<string> {
-	if (!value) return []
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(value) as unknown
-	} catch {
-		throw new Error('Invite link team list is invalid.')
-	}
-	if (!Array.isArray(parsed)) {
-		throw new Error('Invite link team list is invalid.')
-	}
-	const ids: Array<string> = []
-	for (const entry of parsed) {
-		if (typeof entry !== 'string' || !entry.trim()) {
-			throw new Error('Invite link team list is invalid.')
-		}
-		ids.push(entry.trim())
-	}
-	return ids
-}
+const parseTeamIdsJson = Effect.fn('orgs/invite-links.parseTeamIdsJson')(
+	function* (value: string | null): Effect.fn.Return<Array<string>, unknown> {
+		if (!value) return []
+		let parsed: unknown
+		yield* Effect.sync(function () {
+			parsed = JSON.parse(value) as unknown
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					void cause
 
-function readTeamIdsOrBlock(
-	value: string | null,
-): { ok: true; teamIds: Array<string> } | { ok: false } {
-	try {
-		return { ok: true, teamIds: parseTeamIdsJson(value) }
-	} catch {
-		return { ok: false }
-	}
-}
+					return yield* Effect.fail(
+						new Error('Invite link team list is invalid.'),
+					)
+				}),
+			),
+		)
+		if (!Array.isArray(parsed)) {
+			return yield* Effect.fail(new Error('Invite link team list is invalid.'))
+		}
+		const ids: Array<string> = []
+		for (const entry of parsed) {
+			if (typeof entry !== 'string' || !entry.trim()) {
+				return yield* Effect.fail(
+					new Error('Invite link team list is invalid.'),
+				)
+			}
+			ids.push(entry.trim())
+		}
+		return ids
+	},
+)
+
+const readTeamIdsOrBlock = Effect.fn('orgs/invite-links.readTeamIdsOrBlock')(
+	function* (
+		value: string | null,
+	): Effect.fn.Return<
+		{ ok: true; teamIds: Array<string> } | { ok: false },
+		unknown
+	> {
+		return yield* Effect.gen(function* () {
+			return { ok: true as const, teamIds: yield* parseTeamIdsJson(value) }
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(function () {
+					void cause
+
+					return { ok: false as const }
+				}),
+			),
+		)
+	},
+)
 
 function normalizeTeamIds(
 	teamIds: ReadonlyArray<string> | null | undefined,
@@ -288,24 +344,28 @@ function normalizeTeamIds(
 	return [...unique]
 }
 
-export async function assertInviteLinkTeamsInOrg(
-	db: D1Database,
-	orgId: string,
-	teamIds: ReadonlyArray<string>,
-) {
+export const assertInviteLinkTeamsInOrg = Effect.fn(
+	'orgs/invite-links.assertInviteLinkTeamsInOrg',
+)(function* (db: D1Database, orgId: string, teamIds: ReadonlyArray<string>) {
 	for (const teamId of teamIds) {
-		const row = await db
-			.prepare(
-				`SELECT id FROM teams
+		const row = yield* d1(
+			'orgs/invite-links.assertInviteLinkTeamsInOrg.first',
+			() =>
+				db
+					.prepare(
+						`SELECT id FROM teams
 				 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
-			)
-			.bind(teamId, orgId)
-			.first<{ id: string }>()
+					)
+					.bind(teamId, orgId)
+					.first<{ id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		if (!row) {
-			throw new Error('That team was not found in this organization.')
+			return yield* Effect.fail(
+				new Error('That team was not found in this organization.'),
+			)
 		}
 	}
-}
+})
 
 /** `null` when the row does not describe a target this code understands. */
 export function rowTarget(
@@ -338,42 +398,53 @@ export function rowTarget(
 	}
 }
 
-export function rowToStored(row: InviteLinkRow): StoredInviteLink {
-	const target = rowTarget(row)
-	if (!target) {
-		throw new Error(`Invite link ${row.id} has an unknown target.`)
-	}
-	if (!isState(inviteLinkState, row.status)) {
-		throw new Error(`Invite link ${row.id} has status ${row.status}.`)
-	}
-	const domains = readAllowedDomainsOrBlock(row.allowed_email_domains_json)
-	const teams = readTeamIdsOrBlock(row.team_ids_json)
-	const teamIds = target.kind === 'membership' && teams.ok ? teams.teamIds : []
-	return {
-		id: row.id,
-		orgId: row.org_id,
-		tokenHash: row.token_hash,
-		target,
-		teamIds,
-		label: row.label?.trim() ? row.label.trim() : null,
-		allowedEmailDomains: domains.ok ? domains.domains : [],
-		maxUses: row.max_uses,
-		useCount: row.use_count,
-		lastUsedAt: row.last_used_at,
-		status: row.status,
-		createdByUserId: row.created_by_user_id,
-		expiresAt: row.expires_at,
-		createdAt: row.created_at,
-		revokedAt: row.revoked_at,
-	}
-}
+export const rowToStored = Effect.fn('orgs/invite-links.rowToStored')(
+	function* (row: InviteLinkRow): Effect.fn.Return<StoredInviteLink, unknown> {
+		const target = rowTarget(row)
+		if (!target) {
+			return yield* Effect.fail(
+				new Error(`Invite link ${row.id} has an unknown target.`),
+			)
+		}
+		if (!isState(inviteLinkState, row.status)) {
+			return yield* Effect.fail(
+				new Error(`Invite link ${row.id} has status ${row.status}.`),
+			)
+		}
+		const domains = yield* readAllowedDomainsOrBlock(
+			row.allowed_email_domains_json,
+		)
+		const teams = yield* readTeamIdsOrBlock(row.team_ids_json)
+		const teamIds =
+			target.kind === 'membership' && teams.ok ? teams.teamIds : []
+		return {
+			id: row.id,
+			orgId: row.org_id,
+			tokenHash: row.token_hash,
+			target,
+			teamIds,
+			label: row.label?.trim() ? row.label.trim() : null,
+			allowedEmailDomains: domains.ok ? domains.domains : [],
+			maxUses: row.max_uses,
+			useCount: row.use_count,
+			lastUsedAt: row.last_used_at,
+			status: row.status,
+			createdByUserId: row.created_by_user_id,
+			expiresAt: row.expires_at,
+			createdAt: row.created_at,
+			revokedAt: row.revoked_at,
+		}
+	},
+)
 
-export function rowDomainsBlocked(row: InviteLinkRow) {
+export const rowDomainsBlocked = Effect.fn(
+	'orgs/invite-links.rowDomainsBlocked',
+)(function* (row: InviteLinkRow) {
 	return (
-		!readAllowedDomainsOrBlock(row.allowed_email_domains_json).ok ||
-		!readTeamIdsOrBlock(row.team_ids_json).ok
+		!(yield* readAllowedDomainsOrBlock(row.allowed_email_domains_json)).ok ||
+		!(yield* readTeamIdsOrBlock(row.team_ids_json)).ok
 	)
-}
+})
 
 /** The org role a recipient who is not yet a member gets, if any. */
 export function inviteLinkJoinRole(
@@ -398,15 +469,19 @@ export type InviteLinkAvailabilityReason = Extract<
 	'revoked' | 'expired' | 'exhausted'
 >
 
-export function inviteLinkIsRedeemable(
+export const inviteLinkIsRedeemable = Effect.fn(
+	'orgs/invite-links.inviteLinkIsRedeemable',
+)(function* (
 	link: StoredInviteLink,
-	nowIso = new Date().toISOString(),
-): InviteLinkAvailabilityReason | null {
+	nowIso?: string,
+): Effect.fn.Return<InviteLinkAvailabilityReason | null, unknown> {
+	nowIso ??= new Date(yield* Clock.currentTimeMillis).toISOString()
+
 	if (link.status === 'revoked') return 'revoked'
 	if (link.expiresAt <= nowIso) return 'expired'
 	if (link.maxUses != null && link.useCount >= link.maxUses) return 'exhausted'
 	return null
-}
+})
 
 export function emailMatchesInviteLinkDomains(
 	email: string,
@@ -421,46 +496,58 @@ export function emailMatchesInviteLinkDomains(
 	return domains.includes(domain)
 }
 
-async function teamIsLive(db: D1Database, orgId: string, teamId: string) {
-	const row = await db
-		.prepare(
-			`SELECT id FROM teams
-			 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(teamId, orgId)
-		.first<{ id: string }>()
-	return Boolean(row)
-}
-
-async function packageIsLive(db: D1Database, orgId: string, packageId: string) {
-	const row = await db
-		.prepare(
-			`SELECT id FROM saved_packages
-			 WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(packageId, orgId)
-		.first<{ id: string }>()
-	return Boolean(row)
-}
-
-export async function targetIsLive(
+const teamIsLive = Effect.fn('orgs/invite-links.teamIsLive')(function* (
 	db: D1Database,
 	orgId: string,
-	target: InviteLinkTarget,
+	teamId: string,
 ) {
-	switch (target.kind) {
-		case 'membership':
-			return true
-		case 'team':
-			return await teamIsLive(db, orgId, target.teamId)
-		case 'resource':
-			return await packageIsLive(db, orgId, target.resourceId)
-		default: {
-			const exhaustive: never = target
-			throw new Error(`Unknown invite link target: ${String(exhaustive)}`)
+	const row = yield* d1('orgs/invite-links.teamIsLive.first', () =>
+		db
+			.prepare(
+				`SELECT id FROM teams
+			 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
+			)
+			.bind(teamId, orgId)
+			.first<{ id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
+	return Boolean(row)
+})
+
+const packageIsLive = Effect.fn('orgs/invite-links.packageIsLive')(function* (
+	db: D1Database,
+	orgId: string,
+	packageId: string,
+) {
+	const row = yield* d1('orgs/invite-links.packageIsLive.first', () =>
+		db
+			.prepare(
+				`SELECT id FROM saved_packages
+			 WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(packageId, orgId)
+			.first<{ id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
+	return Boolean(row)
+})
+
+export const targetIsLive = Effect.fn('orgs/invite-links.targetIsLive')(
+	function* (db: D1Database, orgId: string, target: InviteLinkTarget) {
+		switch (target.kind) {
+			case 'membership':
+				return true
+			case 'team':
+				return yield* teamIsLive(db, orgId, target.teamId)
+			case 'resource':
+				return yield* packageIsLive(db, orgId, target.resourceId)
+			default: {
+				const exhaustive: never = target
+				return yield* Effect.fail(
+					new Error(`Unknown invite link target: ${String(exhaustive)}`),
+				)
+			}
 		}
-	}
-}
+	},
+)
 
 /** Membership and team links add people to the org; a personal org has none. */
 export function targetNeedsTeamOrg(target: InviteLinkTarget) {
@@ -523,7 +610,9 @@ function targetAuditDetails(target: InviteLinkTarget) {
 	}
 }
 
-export async function createOrgInviteLink(input: {
+export const createOrgInviteLink = Effect.fn(
+	'orgs/invite-links.createOrgInviteLink',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	target: InviteLinkTarget
@@ -538,26 +627,30 @@ export async function createOrgInviteLink(input: {
 }) {
 	if (
 		targetNeedsTeamOrg(input.target) &&
-		(await isPersonalOrg(input.db, input.orgId))
+		(yield* isPersonalOrg(input.db, input.orgId))
 	) {
-		throw new Error(
-			'Membership for your personal organization is managed with your account. Create a team organization to invite people.',
+		return yield* Effect.fail(
+			new Error(
+				'Membership for your personal organization is managed with your account. Create a team organization to invite people.',
+			),
 		)
 	}
-	if (!(await isOrgActive(input.db, input.orgId))) {
-		throw new Error('This organization is not active.')
+	if (!(yield* isOrgActive(input.db, input.orgId))) {
+		return yield* Effect.fail(new Error('This organization is not active.'))
 	}
 	if (
 		(input.target.kind === 'membership' && isSeatRole(input.target.role)) ||
 		input.target.kind === 'team'
 	) {
-		await assertCompedSeatAvailable(input.db, input.orgId)
+		yield* assertCompedSeatAvailable(input.db, input.orgId)
 	}
-	if (!(await targetIsLive(input.db, input.orgId, input.target))) {
-		throw new Error(
-			input.target.kind === 'team'
-				? 'That team was not found in this organization.'
-				: 'That package was not found in this organization.',
+	if (!(yield* targetIsLive(input.db, input.orgId, input.target))) {
+		return yield* Effect.fail(
+			new Error(
+				input.target.kind === 'team'
+					? 'That team was not found in this organization.'
+					: 'That package was not found in this organization.',
+			),
 		)
 	}
 	const domains = normalizeDomainList(input.allowedEmailDomains)
@@ -565,52 +658,57 @@ export async function createOrgInviteLink(input: {
 	const teamIds =
 		input.target.kind === 'membership' ? normalizeTeamIds(input.teamIds) : []
 	if (teamIds.length > 0) {
-		await assertInviteLinkTeamsInOrg(input.db, input.orgId, teamIds)
+		yield* assertInviteLinkTeamsInOrg(input.db, input.orgId, teamIds)
 	}
 	const maxUses =
 		input.maxUses == null || input.maxUses === undefined
 			? null
 			: Math.floor(input.maxUses)
 	if (maxUses != null && maxUses < 1) {
-		throw new Error('Max uses must be at least 1 when set.')
+		return yield* Effect.fail(
+			new Error('Max uses must be at least 1 when set.'),
+		)
 	}
 	const id = crypto.randomUUID()
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const expiresAt =
-		input.expiresAt ?? new Date(Date.now() + DEFAULT_EXPIRY_MS).toISOString()
+		input.expiresAt ??
+		new Date((yield* Clock.currentTimeMillis) + DEFAULT_EXPIRY_MS).toISOString()
 	if (expiresAt <= now) {
-		throw new Error('Expiry must be in the future.')
+		return yield* Effect.fail(new Error('Expiry must be in the future.'))
 	}
 	const columns = targetColumns(input.target)
-	await input.db
-		.prepare(
-			`INSERT INTO org_invite_links (
+	yield* d1('orgs/invite-links.createOrgInviteLink.run', () =>
+		input.db
+			.prepare(
+				`INSERT INTO org_invite_links (
 				id, org_id, token_hash, kind, role, team_id, resource_type,
 				resource_id, preset, team_ids_json, label,
 				allowed_email_domains_json, max_uses, use_count, last_used_at,
 				status, created_by_user_id, expires_at, created_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 'active', ?, ?, ?)`,
-		)
-		.bind(
-			id,
-			input.orgId,
-			input.tokenHash,
-			columns.kind,
-			columns.role,
-			columns.teamId,
-			columns.resourceType,
-			columns.resourceId,
-			columns.preset,
-			teamIds.length > 0 ? JSON.stringify(teamIds) : null,
-			label,
-			domains.length > 0 ? JSON.stringify(domains) : null,
-			maxUses,
-			input.createdByUserId,
-			expiresAt,
-			now,
-		)
-		.run()
-	await recordOrgAuditEvent(input.audit, {
+			)
+			.bind(
+				id,
+				input.orgId,
+				input.tokenHash,
+				columns.kind,
+				columns.role,
+				columns.teamId,
+				columns.resourceType,
+				columns.resourceId,
+				columns.preset,
+				teamIds.length > 0 ? JSON.stringify(teamIds) : null,
+				label,
+				domains.length > 0 ? JSON.stringify(domains) : null,
+				maxUses,
+				input.createdByUserId,
+				expiresAt,
+				now,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* recordOrgAuditEvent(input.audit, {
 		orgId: input.orgId,
 		action: 'invite_link.created',
 		resourceType: 'invite_link',
@@ -632,40 +730,50 @@ export async function createOrgInviteLink(input: {
 		label,
 		teamIds,
 	}
-}
+})
 
-export async function getInviteLinkByTokenHash(
+export const getInviteLinkByTokenHash = Effect.fn(
+	'orgs/invite-links.getInviteLinkByTokenHash',
+)(function* (
 	db: D1Database,
 	tokenHash: string,
-): Promise<StoredInviteLink | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${linkColumns()}
+): Effect.fn.Return<StoredInviteLink | null, unknown> {
+	const row = yield* d1(
+		'orgs/invite-links.getInviteLinkByTokenHash.first',
+		() =>
+			db
+				.prepare(
+					`SELECT ${linkColumns()}
 			 FROM org_invite_links
 			 WHERE token_hash = ?`,
-		)
-		.bind(tokenHash)
-		.first<InviteLinkRow>()
+				)
+				.bind(tokenHash)
+				.first<InviteLinkRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) return null
-	if (rowDomainsBlocked(row) || !rowTarget(row)) return null
-	return rowToStored(row)
-}
+	if ((yield* rowDomainsBlocked(row)) || !rowTarget(row)) return null
+	return yield* rowToStored(row)
+})
 
-export async function getInviteLinkById(input: {
+export const getInviteLinkById = Effect.fn(
+	'orgs/invite-links.getInviteLinkById',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	linkId: string
-}): Promise<StoredInviteLink | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${linkColumns()}
+}): Effect.fn.Return<StoredInviteLink | null, unknown> {
+	const row = yield* d1('orgs/invite-links.getInviteLinkById.first', () =>
+		input.db
+			.prepare(
+				`SELECT ${linkColumns()}
 			 FROM org_invite_links
 			 WHERE id = ? AND org_id = ?`,
-		)
-		.bind(input.linkId, input.orgId)
-		.first<InviteLinkRow>()
-	return row && rowTarget(row) ? rowToStored(row) : null
-}
+			)
+			.bind(input.linkId, input.orgId)
+			.first<InviteLinkRow>(),
+	).pipe(Effect.mapError(outboundCause))
+	return row && rowTarget(row) ? yield* rowToStored(row) : null
+})
 
 /**
  * Which links a management page lists and may revoke. The Members page sees
@@ -708,16 +816,21 @@ function scopeSql(scope: InviteLinkScope, alias: string) {
  * Active links that are still within expiry and under max uses. Revoked,
  * expired, and exhausted links drop off the management page lists.
  */
-export async function listActiveOrgInviteLinks(
+export const listActiveOrgInviteLinks = Effect.fn(
+	'orgs/invite-links.listActiveOrgInviteLinks',
+)(function* (
 	db: D1Database,
 	orgId: string,
-	nowIso = new Date().toISOString(),
+	nowIso?: string,
 	scope: InviteLinkScope = { kind: 'membership' },
-): Promise<Array<ListedInviteLink>> {
+): Effect.fn.Return<Array<ListedInviteLink>, unknown> {
+	nowIso ??= new Date(yield* Clock.currentTimeMillis).toISOString()
+
 	const filter = scopeSql(scope, 'l')
-	const rows = await db
-		.prepare(
-			`SELECT l.id AS id,
+	const rows = yield* d1('orgs/invite-links.listActiveOrgInviteLinks.all', () =>
+		db
+			.prepare(
+				`SELECT l.id AS id,
 			        l.kind AS kind,
 			        l.role AS role,
 			        l.team_id AS team_id,
@@ -744,90 +857,106 @@ export async function listActiveOrgInviteLinks(
 			   AND l.expires_at > ?
 			   AND (l.max_uses IS NULL OR l.use_count < l.max_uses)${filter.sql}
 			 ORDER BY l.created_at DESC`,
-		)
-		.bind(orgId, nowIso, ...filter.binds)
-		.all<
-			Pick<
-				InviteLinkRow,
-				| 'id'
-				| 'kind'
-				| 'role'
-				| 'team_id'
-				| 'resource_type'
-				| 'resource_id'
-				| 'preset'
-				| 'team_ids_json'
-				| 'label'
-				| 'allowed_email_domains_json'
-				| 'max_uses'
-				| 'use_count'
-				| 'last_used_at'
-				| 'expires_at'
-				| 'created_at'
-				| 'created_by_user_id'
-			> & {
-				created_by_username: string | null
-				created_by_display_name: string | null
-			}
-		>()
-	return (rows.results ?? []).flatMap((row) => {
-		const target = rowTarget(row)
-		if (!target) return []
-		const domains = readAllowedDomainsOrBlock(row.allowed_email_domains_json)
-		if (!domains.ok) return []
-		const teams = readTeamIdsOrBlock(row.team_ids_json)
-		if (!teams.ok) return []
-		return [
-			{
-				id: row.id,
-				target,
-				teamIds: target.kind === 'membership' ? teams.teamIds : [],
-				label: row.label?.trim() ? row.label.trim() : null,
-				allowedEmailDomains: domains.domains,
-				maxUses: row.max_uses,
-				useCount: row.use_count,
-				lastUsedAt: row.last_used_at,
-				expiresAt: row.expires_at,
-				createdAt: row.created_at,
-				createdByUserId: row.created_by_user_id,
-				createdByUsername: row.created_by_username,
-				createdByDisplayName: row.created_by_display_name,
-			},
-		]
-	})
-}
+			)
+			.bind(orgId, nowIso, ...filter.binds)
+			.all<
+				Pick<
+					InviteLinkRow,
+					| 'id'
+					| 'kind'
+					| 'role'
+					| 'team_id'
+					| 'resource_type'
+					| 'resource_id'
+					| 'preset'
+					| 'team_ids_json'
+					| 'label'
+					| 'allowed_email_domains_json'
+					| 'max_uses'
+					| 'use_count'
+					| 'last_used_at'
+					| 'expires_at'
+					| 'created_at'
+					| 'created_by_user_id'
+				> & {
+					created_by_username: string | null
+					created_by_display_name: string | null
+				}
+			>(),
+	).pipe(Effect.mapError(outboundCause))
+	const decoded = yield* Effect.forEach(
+		rows.results ?? [],
+		Effect.fnUntraced(function* (row) {
+			const target = rowTarget(row)
+			if (!target) return []
+			const domains = yield* readAllowedDomainsOrBlock(
+				row.allowed_email_domains_json,
+			)
+			if (!domains.ok) return []
+			const teams = yield* readTeamIdsOrBlock(row.team_ids_json)
+			if (!teams.ok) return []
+			return [
+				{
+					id: row.id,
+					target,
+					teamIds: target.kind === 'membership' ? teams.teamIds : [],
+					label: row.label?.trim() ? row.label.trim() : null,
+					allowedEmailDomains: domains.domains,
+					maxUses: row.max_uses,
+					useCount: row.use_count,
+					lastUsedAt: row.last_used_at,
+					expiresAt: row.expires_at,
+					createdAt: row.created_at,
+					createdByUserId: row.created_by_user_id,
+					createdByUsername: row.created_by_username,
+					createdByDisplayName: row.created_by_display_name,
+				},
+			]
+		}),
+		{ concurrency: 1 },
+	)
+	return decoded.flat()
+})
 
-export async function revokeOrgInviteLink(input: {
+export const revokeOrgInviteLink = Effect.fn(
+	'orgs/invite-links.revokeOrgInviteLink',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	linkId: string
 	audit: OrgAuditWriter
 	scope?: InviteLinkScope
 }) {
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const filter = scopeSql(input.scope ?? { kind: 'membership' }, '')
-	const result = await input.db
-		.prepare(
-			`UPDATE org_invite_links
+	const result = yield* d1('orgs/invite-links.revokeOrgInviteLink.run', () =>
+		input.db
+			.prepare(
+				`UPDATE org_invite_links
 			 SET status = 'revoked', revoked_at = ?
 			 WHERE id = ? AND org_id = ? AND status IN ${revokeLinkGuard}${filter.sql}`,
-		)
-		.bind(now, input.linkId, input.orgId, ...filter.binds)
-		.run()
+			)
+			.bind(now, input.linkId, input.orgId, ...filter.binds)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	if ((result.meta?.changes ?? 0) === 0) {
-		throw new Error('That invite link could not be revoked.')
+		return yield* Effect.fail(
+			new Error('That invite link could not be revoked.'),
+		)
 	}
-	await input.db
-		.prepare(`DELETE FROM org_invite_link_pending WHERE link_id = ?`)
-		.bind(input.linkId)
-		.run()
-	await recordOrgAuditEvent(input.audit, {
+	yield* d1('orgs/invite-links.revokeOrgInviteLink.run', () =>
+		input.db
+			.prepare(`DELETE FROM org_invite_link_pending WHERE link_id = ?`)
+			.bind(input.linkId)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* recordOrgAuditEvent(input.audit, {
 		orgId: input.orgId,
 		action: 'invite_link.revoked',
 		resourceType: 'invite_link',
 		resourceId: input.linkId,
 	})
-}
+})
 
 export function inviteLinkBlockMessage(
 	reason: InviteLinkRedeemBlockReason,

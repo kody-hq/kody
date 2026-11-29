@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	deletePersonalOrgForRollback,
 	mintPersonalOrgIdForSignup,
@@ -10,21 +11,18 @@ import {
  * {@link mintPersonalOrgIdForSignup}) so `orgs.id` is distinct from the person
  * id. Returns the org id used.
  */
-export async function provisionPersonalOrgForSignup(
-	db: D1Database,
-	input: ProvisionPersonalOrgInput,
-) {
+export const provisionPersonalOrgForSignup = Effect.fn(
+	'orgs/signup-provision.provisionPersonalOrgForSignup',
+)(function* (db: D1Database, input: ProvisionPersonalOrgInput) {
 	const orgId = input.orgId?.trim() || mintPersonalOrgIdForSignup()
-	await provisionPersonalOrg(db, { ...input, orgId })
+	yield* provisionPersonalOrg(db, { ...input, orgId })
 	return orgId
-}
+})
 
-export async function rollbackPersonalOrgAfterFailedSignup(
-	db: D1Database,
-	stableUserId: string,
-	orgId?: string,
-) {
-	await deletePersonalOrgForRollback(db, stableUserId, orgId)
-}
+export const rollbackPersonalOrgAfterFailedSignup = Effect.fn(
+	'orgs/signup-provision.rollbackPersonalOrgAfterFailedSignup',
+)(function* (db: D1Database, stableUserId: string, orgId?: string) {
+	yield* deletePersonalOrgForRollback(db, stableUserId, orgId)
+})
 
 export { mintPersonalOrgIdForSignup }

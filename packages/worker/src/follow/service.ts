@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { checkRateLimit, releaseRateLimit } from '#worker/app/rate-limit.ts'
 import { getOrgBySlug } from '#worker/orgs/repo.ts'
@@ -68,17 +72,20 @@ export class FollowRateLimitError extends McpCallerError {
 }
 
 /** Counts one new follow. Deliveries and fork auto-follows do not call this. */
-export async function consumeFollowCreateSlot(
-	db: D1Database,
-	followerOrgId: string,
-) {
-	const result = await checkRateLimit(
-		db,
-		followCreateRateLimitKey(followerOrgId),
-		followCreateRateLimit,
+export const consumeFollowCreateSlot = Effect.fn(
+	'follow/service.consumeFollowCreateSlot',
+)(function* (db: D1Database, followerOrgId: string) {
+	const result = yield* legacy(
+		'follow/service.consumeFollowCreateSlot.checkRateLimit',
+		() =>
+			checkRateLimit(
+				db,
+				followCreateRateLimitKey(followerOrgId),
+				followCreateRateLimit,
+			),
 	)
-	if (!result.allowed) throw new FollowRateLimitError()
-}
+	if (!result.allowed) return yield* Effect.fail(new FollowRateLimitError())
+})
 
 /**
  * Validates an explicit event choice for this target and caller. Omitted
@@ -117,95 +124,59 @@ function eventFlags(events: ReadonlyArray<FollowEvent>) {
 	}
 }
 
-export async function addFollow(input: {
-	env: Env
-	followerOrgId: string
-	creatorUserId: string
-	creatorProfileId?: string | null
-	name: string
-	kind?: FollowTargetKind
-	/** `published` and/or `pushed`. Omit to keep the current choice. */
-	events?: ReadonlyArray<FollowEvent>
-}): Promise<FollowView> {
-	const requested = input.name.trim()
-	if (!isScopedPackageName(requested)) {
-		throw new McpCallerError(
-			'Follow target must be an @handle/name, for example "@ada/notes".',
-		)
-	}
-	const target = await resolveFollowTarget(input.env.APP_DB, {
-		name: requested,
-		kind: input.kind,
-	})
-	if (!target) throw followTargetNotFound(requested)
-	const access = await loadFollowTargetPermissions({
-		env: input.env,
-		creatorUserId: input.creatorUserId,
-		creatorProfileId: input.creatorProfileId ?? null,
-		ownerId: target.ownerId,
-	})
-	const decision = followAccessFromPermissions({
-		targetKind: target.kind,
-		isPrivate: target.isPrivate,
-		access,
-		packageId: target.kind === 'package' ? target.id : null,
-		ownerId: target.ownerId,
-	})
-	if (!decision.canCreate) throw followTargetNotFound(requested)
-	const events = resolveRequestedEvents({
-		target,
-		events: input.events,
-		canPush: decision.canPush,
-	})
-
-	const existing = await getFollowByTarget(input.env.APP_DB, {
-		followerOrgId: input.followerOrgId,
-		targetKind: target.kind,
-		targetId: target.id,
-	})
-	const now = new Date().toISOString()
-	if (existing) {
-		return await settleExistingFollow({
-			db: input.env.APP_DB,
-			followerOrgId: input.followerOrgId,
+export const addFollow = Effect.fn('follow/service.addFollow')(
+	function* (input: {
+		env: Env
+		followerOrgId: string
+		creatorUserId: string
+		creatorProfileId?: string | null
+		name: string
+		kind?: FollowTargetKind
+		/** `published` and/or `pushed`. Omit to keep the current choice. */
+		events?: ReadonlyArray<FollowEvent>
+	}): Effect.fn.Return<FollowView, unknown> {
+		const requested = input.name.trim()
+		if (!isScopedPackageName(requested)) {
+			return yield* Effect.fail(
+				new McpCallerError(
+					'Follow target must be an @handle/name, for example "@ada/notes".',
+				),
+			)
+		}
+		const target = yield* resolveFollowTarget(input.env.APP_DB, {
+			name: requested,
+			kind: input.kind,
+		})
+		if (!target) return yield* Effect.fail(followTargetNotFound(requested))
+		const access = yield* loadFollowTargetPermissions({
+			env: input.env,
 			creatorUserId: input.creatorUserId,
 			creatorProfileId: input.creatorProfileId ?? null,
-			targetKind: target.kind,
-			targetId: target.id,
-			requested,
-			existing,
-			events,
-			now,
+			ownerId: target.ownerId,
 		})
-	}
+		const decision = followAccessFromPermissions({
+			targetKind: target.kind,
+			isPrivate: target.isPrivate,
+			access,
+			packageId: target.kind === 'package' ? target.id : null,
+			ownerId: target.ownerId,
+		})
+		if (!decision.canCreate)
+			return yield* Effect.fail(followTargetNotFound(requested))
+		const events = resolveRequestedEvents({
+			target,
+			events: input.events,
+			canPush: decision.canPush,
+		})
 
-	await consumeFollowCreateSlot(input.env.APP_DB, input.followerOrgId)
-	const id = crypto.randomUUID()
-	try {
-		await insertFollow(input.env.APP_DB, {
-			id,
-			followerOrgId: input.followerOrgId,
-			creatorUserId: input.creatorUserId,
-			creatorProfileId: input.creatorProfileId ?? null,
-			targetKind: target.kind,
-			targetOwnerId: target.ownerId,
-			targetId: target.id,
-			targetName: target.name,
-			createdAt: now,
-			...(events ? eventFlags(events) : {}),
-		})
-	} catch (error) {
-		const raced = await getFollowByTarget(input.env.APP_DB, {
+		const existing = yield* getFollowByTarget(input.env.APP_DB, {
 			followerOrgId: input.followerOrgId,
 			targetKind: target.kind,
 			targetId: target.id,
 		})
-		if (raced) {
-			await releaseRateLimit(
-				input.env.APP_DB,
-				followCreateRateLimitKey(input.followerOrgId),
-			).catch(() => undefined)
-			return await settleExistingFollow({
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		if (existing) {
+			return yield* settleExistingFollow({
 				db: input.env.APP_DB,
 				followerOrgId: input.followerOrgId,
 				creatorUserId: input.creatorUserId,
@@ -213,29 +184,92 @@ export async function addFollow(input: {
 				targetKind: target.kind,
 				targetId: target.id,
 				requested,
-				existing: raced,
+				existing,
 				events,
 				now,
 			})
 		}
-		throw error
-	}
-	const created = await getFollowByTarget(input.env.APP_DB, {
-		followerOrgId: input.followerOrgId,
-		targetKind: target.kind,
-		targetId: target.id,
-	})
-	if (!created) throw followTargetNotFound(requested)
-	return followView(created)
-}
 
-export async function listFollowsForOrg(input: {
-	db: D1Database
-	followerOrgId: string
-}): Promise<Array<FollowView>> {
-	const rows = await listFollowsByFollower(input.db, input.followerOrgId)
-	return rows.map(followView)
-}
+		yield* consumeFollowCreateSlot(input.env.APP_DB, input.followerOrgId)
+		const id = crypto.randomUUID()
+		{
+			const outcome1 = yield* Effect.gen(function* () {
+				yield* insertFollow(input.env.APP_DB, {
+					id,
+					followerOrgId: input.followerOrgId,
+					creatorUserId: input.creatorUserId,
+					creatorProfileId: input.creatorProfileId ?? null,
+					targetKind: target.kind,
+					targetOwnerId: target.ownerId,
+					targetId: target.id,
+					targetName: target.name,
+					createdAt: now,
+					...(events ? eventFlags(events) : {}),
+				})
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						const error = Cause.squash(cause)
+
+						const raced = yield* getFollowByTarget(input.env.APP_DB, {
+							followerOrgId: input.followerOrgId,
+							targetKind: target.kind,
+							targetId: target.id,
+						})
+						if (raced) {
+							yield* Effect.catch(
+								legacy('follow/service.addFollow.releaseRateLimit', () =>
+									releaseRateLimit(
+										input.env.APP_DB,
+										followCreateRateLimitKey(input.followerOrgId),
+									),
+								),
+								() =>
+									Effect.sync(() => {
+										return undefined
+									}),
+							)
+							return {
+								kind: 'return' as const,
+								value: yield* settleExistingFollow({
+									db: input.env.APP_DB,
+									followerOrgId: input.followerOrgId,
+									creatorUserId: input.creatorUserId,
+									creatorProfileId: input.creatorProfileId ?? null,
+									targetKind: target.kind,
+									targetId: target.id,
+									requested,
+									existing: raced,
+									events,
+									now,
+								}),
+							}
+						}
+						return yield* Effect.fail(error)
+					}),
+				),
+			)
+			if (outcome1?.kind === 'return') return outcome1.value
+		}
+		const created = yield* getFollowByTarget(input.env.APP_DB, {
+			followerOrgId: input.followerOrgId,
+			targetKind: target.kind,
+			targetId: target.id,
+		})
+		if (!created) return yield* Effect.fail(followTargetNotFound(requested))
+		return followView(created)
+	},
+)
+
+export const listFollowsForOrg = Effect.fn('follow/service.listFollowsForOrg')(
+	function* (input: {
+		db: D1Database
+		followerOrgId: string
+	}): Effect.fn.Return<Array<FollowView>, unknown> {
+		const rows = yield* listFollowsByFollower(input.db, input.followerOrgId)
+		return rows.map(followView)
+	},
+)
 
 export class FollowNotFoundError extends McpCallerError {
 	constructor(name: string) {
@@ -249,78 +283,86 @@ export class FollowNotFoundError extends McpCallerError {
  * name, so a follow whose target was deleted or became unreadable can still
  * be removed.
  */
-export async function removeFollow(input: {
-	env: Env
-	followerOrgId: string
-	name: string
-	kind?: FollowTargetKind
-}): Promise<{ removed: FollowView }> {
-	const requested = input.name.trim()
-	const follows = await listFollowsByFollower(
-		input.env.APP_DB,
-		input.followerOrgId,
-	)
-	const target = isScopedPackageName(requested)
-		? await resolveFollowTarget(input.env.APP_DB, {
-				name: requested,
-				kind: input.kind,
-			})
-		: null
-	const match =
-		(target
-			? follows.find(
-					(follow) =>
-						follow.targetKind === target.kind && follow.targetId === target.id,
-				)
-			: undefined) ??
-		follows.find(
-			(follow) =>
-				follow.targetName.toLowerCase() === requested.toLowerCase() &&
-				(input.kind === undefined || follow.targetKind === input.kind),
+export const removeFollow = Effect.fn('follow/service.removeFollow')(
+	function* (input: {
+		env: Env
+		followerOrgId: string
+		name: string
+		kind?: FollowTargetKind
+	}): Effect.fn.Return<{ removed: FollowView }, unknown> {
+		const requested = input.name.trim()
+		const follows = yield* listFollowsByFollower(
+			input.env.APP_DB,
+			input.followerOrgId,
 		)
-	if (!match) throw new FollowNotFoundError(requested)
-	await deleteFollowForOrg(input.env.APP_DB, {
-		followerOrgId: input.followerOrgId,
-		id: match.id,
-	})
-	return { removed: followView(match) }
-}
+		const target = isScopedPackageName(requested)
+			? yield* resolveFollowTarget(input.env.APP_DB, {
+					name: requested,
+					kind: input.kind,
+				})
+			: null
+		const match =
+			(target
+				? follows.find(
+						(follow) =>
+							follow.targetKind === target.kind &&
+							follow.targetId === target.id,
+					)
+				: undefined) ??
+			follows.find(
+				(follow) =>
+					follow.targetName.toLowerCase() === requested.toLowerCase() &&
+					(input.kind === undefined || follow.targetKind === input.kind),
+			)
+		if (!match) return yield* Effect.fail(new FollowNotFoundError(requested))
+		yield* deleteFollowForOrg(input.env.APP_DB, {
+			followerOrgId: input.followerOrgId,
+			id: match.id,
+		})
+		return { removed: followView(match) }
+	},
+)
 
 /**
  * Resume/retarget an existing follow for the authorized caller. Compare-and-
  * swap misses reload and retry a few times so a concurrent pause/resume does
  * not return a synthetic active view with the wrong creator.
  */
-async function settleExistingFollow(input: {
-	db: D1Database
-	followerOrgId: string
-	creatorUserId: string
-	creatorProfileId?: string | null
-	targetKind: FollowTargetKind
-	targetId: string
-	requested: string
-	existing: FollowRecord
-	events: Array<FollowEvent> | null
-	now: string
-}): Promise<FollowView> {
-	const settled = await settleExistingFollowStatus(input)
-	if (!input.events) return settled
-	const flags = eventFlags(input.events)
-	await setFollowEvents(input.db, {
-		id: input.existing.id,
-		...flags,
-		updatedAt: input.now,
-	})
-	const updated = await getFollowByTarget(input.db, {
-		followerOrgId: input.followerOrgId,
-		targetKind: input.targetKind,
-		targetId: input.targetId,
-	})
-	if (!updated) throw followTargetNotFound(input.requested)
-	return followView(updated)
-}
+const settleExistingFollow = Effect.fn('follow/service.settleExistingFollow')(
+	function* (input: {
+		db: D1Database
+		followerOrgId: string
+		creatorUserId: string
+		creatorProfileId?: string | null
+		targetKind: FollowTargetKind
+		targetId: string
+		requested: string
+		existing: FollowRecord
+		events: Array<FollowEvent> | null
+		now: string
+	}): Effect.fn.Return<FollowView, unknown> {
+		const settled = yield* settleExistingFollowStatus(input)
+		if (!input.events) return settled
+		const flags = eventFlags(input.events)
+		yield* setFollowEvents(input.db, {
+			id: input.existing.id,
+			...flags,
+			updatedAt: input.now,
+		})
+		const updated = yield* getFollowByTarget(input.db, {
+			followerOrgId: input.followerOrgId,
+			targetKind: input.targetKind,
+			targetId: input.targetId,
+		})
+		if (!updated)
+			return yield* Effect.fail(followTargetNotFound(input.requested))
+		return followView(updated)
+	},
+)
 
-async function settleExistingFollowStatus(input: {
+const settleExistingFollowStatus = Effect.fn(
+	'follow/service.settleExistingFollowStatus',
+)(function* (input: {
 	db: D1Database
 	followerOrgId: string
 	creatorUserId: string
@@ -330,11 +372,11 @@ async function settleExistingFollowStatus(input: {
 	requested: string
 	existing: FollowRecord
 	now: string
-}): Promise<FollowView> {
+}): Effect.fn.Return<FollowView, unknown> {
 	let row = input.existing
 	for (let attempt = 0; attempt < 3; attempt += 1) {
 		if (row.status === 'paused') {
-			const resumed = await resumeFollow(input.db, {
+			const resumed = yield* resumeFollow(input.db, {
 				id: row.id,
 				updatedAt: input.now,
 				creatorUserId: input.creatorUserId,
@@ -358,7 +400,7 @@ async function settleExistingFollowStatus(input: {
 			// Member deletion anonymizes creator_user_id to deleted-user while
 			// the org follow stays active. Retarget so a teammate who re-adds
 			// can gate delivery before the next publish pauses a private target.
-			const retargeted = await retargetFollowCreator(input.db, {
+			const retargeted = yield* retargetFollowCreator(input.db, {
 				id: row.id,
 				updatedAt: input.now,
 				creatorUserId: input.creatorUserId,
@@ -375,58 +417,67 @@ async function settleExistingFollowStatus(input: {
 		} else {
 			return followView(row)
 		}
-		const current = await getFollowByTarget(input.db, {
+		const current = yield* getFollowByTarget(input.db, {
 			followerOrgId: input.followerOrgId,
 			targetKind: input.targetKind,
 			targetId: input.targetId,
 		})
-		if (!current) throw followTargetNotFound(input.requested)
+		if (!current)
+			return yield* Effect.fail(followTargetNotFound(input.requested))
 		row = current
 	}
 	return followView(row)
-}
+})
 
 /**
  * `@handle/name` → package or plain repo. When `kind` is omitted and both
  * exist, the package wins. A missing org, package, and repo all return null
  * so the caller can use one not-found error.
  */
-export async function resolveFollowTarget(
+export const resolveFollowTarget = Effect.fn(
+	'follow/service.resolveFollowTarget',
+)(function* (
 	db: D1Database,
 	input: { name: string; kind?: FollowTargetKind },
-): Promise<FollowTargetSnapshot | null> {
+): Effect.fn.Return<FollowTargetSnapshot | null, unknown> {
 	const handle = getPackageNameScope(input.name)
 	const leaf = getPackageNameLeaf(input.name).toLowerCase()
 	if (!handle || !leaf) return null
-	const org = await getOrgBySlug(db, handle)
+	const org = yield* getOrgBySlug(db, handle)
 	if (!org) return null
 	const scopedName = `@${org.slug}/${leaf}`
 	switch (input.kind) {
 		case 'repo':
-			return resolveRepo(db, org.id, leaf, scopedName)
+			return yield* resolveRepo(db, org.id, leaf, scopedName)
 		case 'package':
-			return resolvePackage(db, org.id, scopedName)
+			return yield* resolvePackage(db, org.id, scopedName)
 		case undefined:
 			return (
-				(await resolvePackage(db, org.id, scopedName)) ??
-				(await resolveRepo(db, org.id, leaf, scopedName))
+				(yield* resolvePackage(db, org.id, scopedName)) ??
+				(yield* resolveRepo(db, org.id, leaf, scopedName))
 			)
 		default: {
 			const exhaustive: never = input.kind
-			throw new Error(`Unsupported follow target kind: ${exhaustive}`)
+			return yield* Effect.fail(
+				new Error(`Unsupported follow target kind: ${exhaustive}`),
+			)
 		}
 	}
-}
+})
 
-async function resolvePackage(
+const resolvePackage = Effect.fn('follow/service.resolvePackage')(function* (
 	db: D1Database,
 	ownerId: string,
 	scopedName: string,
-): Promise<FollowTargetSnapshot | null> {
-	const saved = await getSavedPackageByName(db, {
-		userId: ownerId,
-		name: scopedName,
-	})
+): Effect.fn.Return<FollowTargetSnapshot | null, unknown> {
+	const saved = yield* legacy(
+		'follow/service.resolvePackage.getSavedPackageByName',
+		() =>
+			getSavedPackageByName(db, {
+				userId: ownerId,
+				name: scopedName,
+			}),
+	)
 	if (!saved) return null
 	return {
 		kind: 'package',
@@ -435,15 +486,18 @@ async function resolvePackage(
 		name: saved.name,
 		isPrivate: saved.isPrivate,
 	}
-}
+})
 
-async function resolveRepo(
+const resolveRepo = Effect.fn('follow/service.resolveRepo')(function* (
 	db: D1Database,
 	ownerId: string,
 	leaf: string,
 	scopedName: string,
-): Promise<FollowTargetSnapshot | null> {
-	const repo = await getUserRepoByName(db, { userId: ownerId, name: leaf })
+): Effect.fn.Return<FollowTargetSnapshot | null, unknown> {
+	const repo = yield* legacy(
+		'follow/service.resolveRepo.getUserRepoByName',
+		() => getUserRepoByName(db, { userId: ownerId, name: leaf }),
+	)
 	if (!repo) return null
 	return {
 		kind: 'repo',
@@ -452,4 +506,4 @@ async function resolveRepo(
 		name: scopedName,
 		isPrivate: repo.isPrivate,
 	}
-}
+})

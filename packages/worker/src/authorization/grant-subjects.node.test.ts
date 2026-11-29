@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -257,7 +258,9 @@ async function packagePermissions(
 			role,
 		},
 	})
-	const compiled = await compileAccessForRequest({ db: seed.db, request })
+	const compiled = await runEdge(
+		compileAccessForRequest({ db: seed.db, request }),
+	)
 	return [...(compiled.resourcePermissions.get('package:pkg-1') ?? [])].sort()
 }
 
@@ -289,7 +292,9 @@ test('user, team, and org subject grants all reach a person through compiled acc
 	teamSeed.sqlite
 		.prepare(`UPDATE teams SET deleted_at = ? WHERE id = 'team-design'`)
 		.run(collaboratorsNow)
-	await bumpAccessEpochStatement(teamSeed.db, teamSeed.orgId).run()
+	await (
+		await runEdge(bumpAccessEpochStatement(teamSeed.db, teamSeed.orgId))
+	).run()
 	expect(await packagePermissions(teamSeed, 'bob', 'member')).toEqual([])
 
 	const orgSeed = await seedPackageCollaborators()
@@ -462,18 +467,22 @@ test('a granted sharee can use a context only after opting in; the operator neve
 
 async function grantOnlySlugs(seed: PackageCollaboratorsSeed) {
 	const personId = collaboratorPeople.dan.personId
-	const listed = (await listOrganizationsForPerson(seed.db, personId))
+	const listed = (await runEdge(listOrganizationsForPerson(seed.db, personId)))
 		.filter((org) => org.role === null)
 		.map((org) => org.slug)
-	const bound = (await listOrgsForPerson(seed.db, personId))
+	const bound = (await runEdge(listOrgsForPerson(seed.db, personId)))
 		.filter((org) => org.role === null)
 		.map((org) => org.slug)
 	expect(
 		listed,
 		'listOrganizationsForPerson matches listOrgsForPerson',
 	).toEqual(bound)
-	const bySlug = await loadOrgBindingForSlug(seed.db, personId, 'zeta-co')
-	const byOrg = await loadLiveOrgBindingForOrg(seed.db, personId, seed.orgId)
+	const bySlug = await runEdge(
+		loadOrgBindingForSlug(seed.db, personId, 'zeta-co'),
+	)
+	const byOrg = await runEdge(
+		loadLiveOrgBindingForOrg(seed.db, personId, seed.orgId),
+	)
 	expect(Boolean(byOrg)).toBe(Boolean(bySlug))
 	return { listed, bound: Boolean(bySlug) }
 }

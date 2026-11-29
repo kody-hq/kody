@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -11,7 +12,7 @@ import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.t
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
 	return { db, sqlite }
 }
@@ -60,12 +61,14 @@ test('listOrgMembers returns live memberships with identity and role', async () 
 		personId: bob,
 		displayName: 'Bob',
 	})
-	const created = await createOrganization(db, env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'zeta-co',
-		displayName: 'Zeta Co',
-	})
+	const created = await runEdge(
+		createOrganization(db, env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'zeta-co',
+			displayName: 'Zeta Co',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'zeta-co'`)
@@ -85,7 +88,7 @@ test('listOrgMembers returns live memberships with identity and role', async () 
 		.bind(org!.id, 'gone')
 		.run()
 
-	const members = await listOrgMembers(db, org!.id)
+	const members = await runEdge(listOrgMembers(db, org!.id))
 	expect(members.map((member) => [member.username, member.role])).toEqual([
 		['ada', 'owner'],
 		['bob', 'member'],
@@ -96,12 +99,14 @@ test('listOrgMembers returns live memberships with identity and role', async () 
 test('listPendingOrgInvites hides expired and non-pending invites', async () => {
 	const { db } = await createDb()
 	const ada = testStableUserIdFromEmail('ada@example.com')
-	const created = await createOrganization(db, env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'north',
-		displayName: 'North',
-	})
+	const created = await runEdge(
+		createOrganization(db, env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'north',
+			displayName: 'North',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'north'`)
@@ -119,10 +124,8 @@ test('listPendingOrgInvites hides expired and non-pending invites', async () => 
 		.bind(org!.id, ada, org!.id, ada, org!.id, ada)
 		.run()
 
-	const invites = await listPendingOrgInvites(
-		db,
-		org!.id,
-		'2026-06-01T00:00:00.000Z',
+	const invites = await runEdge(
+		listPendingOrgInvites(db, org!.id, '2026-06-01T00:00:00.000Z'),
 	)
 	expect(invites.map((invite) => invite.id)).toEqual(['live'])
 	expect(invites[0]?.inviteeEmail).toBe('a@example.com')

@@ -1,5 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 // soft-delete-read-filter: opt-out
-import { runD1WithRetry } from '#worker/d1-retry.ts'
 
 /**
  * Owner ids (person accounts or orgs) whose deletion has started or finished:
@@ -17,10 +18,12 @@ import { runD1WithRetry } from '#worker/d1-retry.ts'
 // D1 caps bound parameters at 100 per statement; each id binds three times.
 const ownerIdChunkSize = 30
 
-export async function listOwnerIdsPendingDeletion(
+export const listOwnerIdsPendingDeletion = Effect.fn(
+	'account/owner-deletion-state.listOwnerIdsPendingDeletion',
+)(function* (
 	db: D1Database,
 	ownerIds: Iterable<string>,
-): Promise<Set<string>> {
+): Effect.fn.Return<Set<string>, unknown> {
 	const unique = [
 		...new Set([...ownerIds].map((ownerId) => ownerId.trim()).filter(Boolean)),
 	]
@@ -28,10 +31,12 @@ export async function listOwnerIdsPendingDeletion(
 	for (let index = 0; index < unique.length; index += ownerIdChunkSize) {
 		const chunk = unique.slice(index, index + ownerIdChunkSize)
 		const placeholders = chunk.map(() => '?').join(', ')
-		const { results } = await runD1WithRetry(() =>
-			db
-				.prepare(
-					`SELECT id AS owner_id FROM orgs
+		const { results } = yield* d1(
+			'account/owner-deletion-state.listOwnerIdsPendingDeletion.all',
+			() =>
+				db
+					.prepare(
+						`SELECT id AS owner_id FROM orgs
 					 WHERE id IN (${placeholders})
 					   AND (deleting_at IS NOT NULL OR deleted_at IS NOT NULL)
 					 UNION
@@ -42,13 +47,13 @@ export async function listOwnerIdsPendingDeletion(
 					 SELECT personal_org_id AS owner_id FROM users
 					 WHERE personal_org_id IN (${placeholders})
 					   AND (deleting_at IS NOT NULL OR deleted_at IS NOT NULL)`,
-				)
-				.bind(...chunk, ...chunk, ...chunk)
-				.all<{ owner_id: string | null }>(),
-		)
+					)
+					.bind(...chunk, ...chunk, ...chunk)
+					.all<{ owner_id: string | null }>(),
+		).pipe(Effect.mapError(outboundCause))
 		for (const row of results ?? []) {
 			if (row.owner_id) pending.add(row.owner_id)
 		}
 	}
 	return pending
-}
+})

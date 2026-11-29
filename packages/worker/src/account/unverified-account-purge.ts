@@ -1,3 +1,8 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
  *
@@ -11,7 +16,6 @@ import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { shouldRunRetentionCron } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
-import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
 import {
 	AccountDeletionWritersActiveError,
@@ -217,15 +221,17 @@ function redactedErrorForReporting(error: unknown) {
 	return redacted
 }
 
-function reportPurgeFailureToSentry(input: {
+const reportPurgeFailureToSentry = Effect.fn(
+	'account/unverified-account-purge.reportPurgeFailureToSentry',
+)(function* (input: {
 	error: unknown
 	userId: OwnerId
 	warnings: ReadonlyArray<string>
 }) {
-	try {
-		if (!Sentry.isInitialized()) return
+	return yield* Effect.sync(function () {
+		if (!Sentry.isInitialized()) return undefined
 		const client = Sentry.getClient()
-		if (!client?.getOptions().dsn) return
+		if (!client?.getOptions().dsn) return undefined
 		Sentry.withScope((scope) => {
 			scope.setLevel('error')
 			scope.setTag('scheduled.lane', 'unverified_account_purge')
@@ -236,13 +242,19 @@ function reportPurgeFailureToSentry(input: {
 			})
 			Sentry.captureException(redactedErrorForReporting(input.error))
 		})
-	} catch (sentryError) {
-		console.warn('unverified_account_purge_sentry_failed', {
-			userId: input.userId,
-			error: sentryError,
-		})
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(function () {
+				const sentryError = Cause.squash(cause)
+
+				console.warn('unverified_account_purge_sentry_failed', {
+					userId: input.userId,
+					error: sentryError,
+				})
+			}),
+		),
+	)
+})
 
 function isPreCleanupDeletionFailure(error: unknown) {
 	return (
@@ -260,7 +272,9 @@ function ageDays(createdAt: string, now: Date) {
 	return Math.floor((now.getTime() - createdMs) / millisecondsPerDay)
 }
 
-async function listUnverifiedAccountsPage(input: {
+const listUnverifiedAccountsPage = Effect.fn(
+	'account/unverified-account-purge.listUnverifiedAccountsPage',
+)(function* (input: {
 	db: D1Database
 	ageCutoff: string
 	retryBackoffCutoff: string
@@ -274,35 +288,39 @@ async function listUnverifiedAccountsPage(input: {
 			? [`id NOT IN (${excluded.map(() => '?').join(', ')})`]
 			: []),
 	].join('\n			AND ')
-	const { results } = await runD1WithRetry(() =>
-		input.db
-			.prepare(
-				`SELECT id, stable_user_id, personal_org_id, email, created_at
+	const { results } = yield* d1(
+		'account/unverified-account-purge.listUnverifiedAccountsPage.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id, stable_user_id, personal_org_id, email, created_at
 				FROM users
 				WHERE ${conditions}
 				ORDER BY (deleting_at IS NULL) DESC, datetime(created_at) ASC, id ASC
 				LIMIT ?`,
-			)
-			.bind(
-				input.ageCutoff,
-				input.retryBackoffCutoff,
-				...excluded,
-				input.batchSize,
-			)
-			.all<UnverifiedAccountRow>(),
-	)
+				)
+				.bind(
+					input.ageCutoff,
+					input.retryBackoffCutoff,
+					...excluded,
+					input.batchSize,
+				)
+				.all<UnverifiedAccountRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return results ?? []
-}
+})
 
-async function appendReplacementForSkippedAccount(input: {
+const appendReplacementForSkippedAccount = Effect.fn(
+	'account/unverified-account-purge.appendReplacementForSkippedAccount',
+)(function* (input: {
 	db: D1Database
 	ageCutoff: string
 	retryBackoffCutoff: string
 	page: Array<UnverifiedAccountRow>
 	skipped: number
 }) {
-	if (input.skipped > unverifiedAccountPurgeMaxSkippedPerRun) return
-	const [next] = await listUnverifiedAccountsPage({
+	if (input.skipped > unverifiedAccountPurgeMaxSkippedPerRun) return undefined
+	const [next] = yield* listUnverifiedAccountsPage({
 		db: input.db,
 		ageCutoff: input.ageCutoff,
 		retryBackoffCutoff: input.retryBackoffCutoff,
@@ -310,66 +328,83 @@ async function appendReplacementForSkippedAccount(input: {
 		excludeDbUserIds: input.page.map((queued) => queued.id),
 	})
 	if (next) input.page.push(next)
-}
+})
 
-async function claimUnverifiedAccountForPurge(input: {
+const claimUnverifiedAccountForPurge = Effect.fn(
+	'account/unverified-account-purge.claimUnverifiedAccountForPurge',
+)(function* (input: {
 	db: D1Database
 	dbUserId: number
 	now: Date
 	retryBackoffCutoff: string
-}): Promise<UnverifiedAccountClaim> {
+}): Effect.fn.Return<UnverifiedAccountClaim, unknown> {
 	const deletingAt = utcSqliteTimestamp(input.now)
 	const eligibility = unverifiedPersonEligibilitySql.join('\n					AND ')
-	const createdResult = await runD1WithRetry(() =>
-		input.db
-			.prepare(
-				`UPDATE users
+	const createdResult = yield* d1(
+		'account/unverified-account-purge.claimUnverifiedAccountForPurge.run',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE users
 				SET deleting_at = ?, updated_at = ?
 				WHERE id = ?
 					AND ${eligibility}
 					AND deleting_at IS NULL`,
-			)
-			.bind(deletingAt, deletingAt, input.dbUserId)
-			.run(),
-	)
+				)
+				.bind(deletingAt, deletingAt, input.dbUserId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	if ((createdResult.meta.changes ?? 0) === 1) {
-		await invalidatePackageAppOwnerCacheForDbUserId(input.db, input.dbUserId)
+		yield* legacy(
+			'account/unverified-account-purge.claimUnverifiedAccountForPurge.invalidatePackageAppOwnerCacheForDbUserId',
+			() => invalidatePackageAppOwnerCacheForDbUserId(input.db, input.dbUserId),
+		)
 		return { claimed: true, created: true, deletingAt }
 	}
-	const restampedResult = await runD1WithRetry(() =>
-		input.db
-			.prepare(
-				`UPDATE users
+	const restampedResult = yield* d1(
+		'account/unverified-account-purge.claimUnverifiedAccountForPurge.run',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE users
 				SET deleting_at = ?, updated_at = ?
 				WHERE id = ?
 					AND ${eligibility}
 					AND datetime(deleting_at) < datetime(?)`,
-			)
-			.bind(deletingAt, deletingAt, input.dbUserId, input.retryBackoffCutoff)
-			.run(),
-	)
+				)
+				.bind(deletingAt, deletingAt, input.dbUserId, input.retryBackoffCutoff)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	if ((restampedResult.meta.changes ?? 0) === 1) {
-		await invalidatePackageAppOwnerCacheForDbUserId(input.db, input.dbUserId)
+		yield* legacy(
+			'account/unverified-account-purge.claimUnverifiedAccountForPurge.invalidatePackageAppOwnerCacheForDbUserId',
+			() => invalidatePackageAppOwnerCacheForDbUserId(input.db, input.dbUserId),
+		)
 		return { claimed: true, created: false, deletingAt }
 	}
 	return { claimed: false }
-}
+})
 
 /**
  * Read-only preview of the next purge page: the accounts one run would try
  * to claim right now, in claim order. Performs no claims and no deletes.
  */
-export async function listUnverifiedAccountPurgeCandidates(input: {
+export const listUnverifiedAccountPurgeCandidates = Effect.fn(
+	'account/unverified-account-purge.listUnverifiedAccountPurgeCandidates',
+)(function* (input: {
 	env: Env
 	now?: Date
 	batchSize?: number
-}): Promise<{
-	scanned: number
-	candidates: Array<UnverifiedAccountPurgeCandidate>
-}> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<
+	{
+		scanned: number
+		candidates: Array<UnverifiedAccountPurgeCandidate>
+	},
+	unknown
+> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const cutoffs = purgeCutoffs(now)
-	const page = await listUnverifiedAccountsPage({
+	const page = yield* listUnverifiedAccountsPage({
 		db: input.env.APP_DB,
 		...cutoffs,
 		batchSize: input.batchSize ?? unverifiedAccountPurgeBatchSize,
@@ -379,22 +414,29 @@ export async function listUnverifiedAccountPurgeCandidates(input: {
 	// Same read-past as the purge, so the preview lists every account it visits.
 	for (const account of page) {
 		let blockedAsSoleOwner = false
-		try {
-			await assertUserDeleteNotBlockedAsSoleOwner({
+		yield* Effect.gen(function* () {
+			yield* assertUserDeleteNotBlockedAsSoleOwner({
 				db: input.env.APP_DB,
 				userId: account.stable_user_id,
 			})
-		} catch (error) {
-			if (!(error instanceof UserDeleteBlockedSoleOwnerError)) throw error
-			blockedAsSoleOwner = true
-			skipped += 1
-			await appendReplacementForSkippedAccount({
-				db: input.env.APP_DB,
-				...cutoffs,
-				page,
-				skipped,
-			})
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(cause)
+
+					if (!(error instanceof UserDeleteBlockedSoleOwnerError))
+						return yield* Effect.fail(error)
+					blockedAsSoleOwner = true
+					skipped += 1
+					yield* appendReplacementForSkippedAccount({
+						db: input.env.APP_DB,
+						...cutoffs,
+						page,
+						skipped,
+					})
+				}),
+			),
+		)
 		candidates.push({
 			stableUserId: account.stable_user_id,
 			ageDays: ageDays(account.created_at, now),
@@ -402,16 +444,18 @@ export async function listUnverifiedAccountPurgeCandidates(input: {
 		})
 	}
 	return { scanned: page.length, candidates }
-}
+})
 
-export async function pruneUnverifiedAccounts(input: {
+export const pruneUnverifiedAccounts = Effect.fn(
+	'account/unverified-account-purge.pruneUnverifiedAccounts',
+)(function* (input: {
 	env: Env
 	now?: Date
 	timeBudgetMs?: number
 	batchSize?: number
-}): Promise<UnverifiedAccountPurgeResult> {
-	const now = input.now ?? new Date()
-	const startedAtMs = Date.now()
+}): Effect.fn.Return<UnverifiedAccountPurgeResult, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const startedAtMs = yield* Clock.currentTimeMillis
 	const timeBudgetMs =
 		input.timeBudgetMs ?? unverifiedAccountPurgeRunTimeBudgetMs
 	const batchSize = input.batchSize ?? unverifiedAccountPurgeBatchSize
@@ -423,7 +467,7 @@ export async function pruneUnverifiedAccounts(input: {
 		timeBudgetExhausted: false,
 		outcomes: [],
 	}
-	const page = await listUnverifiedAccountsPage({
+	const page = yield* listUnverifiedAccountsPage({
 		db: input.env.APP_DB,
 		ageCutoff,
 		retryBackoffCutoff,
@@ -433,7 +477,7 @@ export async function pruneUnverifiedAccounts(input: {
 	let skipped = 0
 	// Replacements appended for skipped accounts are visited in this same pass.
 	for (const account of page) {
-		if (Date.now() - startedAtMs >= timeBudgetMs) {
+		if ((yield* Clock.currentTimeMillis) - startedAtMs >= timeBudgetMs) {
 			result.timeBudgetExhausted = true
 			break
 		}
@@ -443,45 +487,65 @@ export async function pruneUnverifiedAccounts(input: {
 			stable_user_id: account.stable_user_id,
 		})
 		// Checked before the claim so a blocked account is never fenced.
-		try {
-			await assertUserDeleteNotBlockedAsSoleOwner({
-				db: input.env.APP_DB,
-				userId: account.stable_user_id,
-			})
-		} catch (error) {
-			if (!(error instanceof UserDeleteBlockedSoleOwnerError)) throw error
-			result.outcomes.push({
-				stableUserId: account.stable_user_id,
-				ageDays: accountAgeDays,
-				outcome: 'skipped_sole_owner',
-			})
-			try {
-				await logAuditEvent({
-					db: auditDatabaseFromEnv(input.env),
-					category: 'account',
-					action: 'unverified_account_purge_skipped',
-					result: 'failure',
-					email: account.email,
-					reason: soleOwnerWithOtherMembersReason,
-				})
-			} catch (auditError) {
-				console.warn('unverified_account_purge_audit_failed', {
+		{
+			const outcome2 = yield* Effect.gen(function* () {
+				yield* assertUserDeleteNotBlockedAsSoleOwner({
+					db: input.env.APP_DB,
 					userId: account.stable_user_id,
-					error: auditError,
 				})
-			}
-			skipped += 1
-			await appendReplacementForSkippedAccount({
-				db: input.env.APP_DB,
-				ageCutoff,
-				retryBackoffCutoff,
-				page,
-				skipped,
-			})
-			result.scanned = page.length
-			continue
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						const error = Cause.squash(cause)
+
+						if (!(error instanceof UserDeleteBlockedSoleOwnerError))
+							return yield* Effect.fail(error)
+						result.outcomes.push({
+							stableUserId: account.stable_user_id,
+							ageDays: accountAgeDays,
+							outcome: 'skipped_sole_owner',
+						})
+						yield* Effect.gen(function* () {
+							yield* legacy(
+								'account/unverified-account-purge.pruneUnverifiedAccounts.logAuditEvent',
+								() =>
+									logAuditEvent({
+										db: auditDatabaseFromEnv(input.env),
+										category: 'account',
+										action: 'unverified_account_purge_skipped',
+										result: 'failure',
+										email: account.email,
+										reason: soleOwnerWithOtherMembersReason,
+									}),
+							)
+						}).pipe(
+							Effect.catchCause((cause) =>
+								Effect.sync(function () {
+									const auditError = Cause.squash(cause)
+
+									console.warn('unverified_account_purge_audit_failed', {
+										userId: account.stable_user_id,
+										error: auditError,
+									})
+								}),
+							),
+						)
+						skipped += 1
+						yield* appendReplacementForSkippedAccount({
+							db: input.env.APP_DB,
+							ageCutoff,
+							retryBackoffCutoff,
+							page,
+							skipped,
+						})
+						result.scanned = page.length
+						return { kind: 'continue' as const }
+					}),
+				),
+			)
+			if (outcome2?.kind === 'continue') continue
 		}
-		const claim = await claimUnverifiedAccountForPurge({
+		const claim = yield* claimUnverifiedAccountForPurge({
 			db: input.env.APP_DB,
 			dbUserId: account.id,
 			now,
@@ -495,92 +559,124 @@ export async function pruneUnverifiedAccounts(input: {
 			})
 			continue
 		}
-		try {
-			await hardDeleteLivePersonWithOrgs({
+		yield* Effect.gen(function* () {
+			yield* hardDeleteLivePersonWithOrgs({
 				env: input.env,
 				dbUserId: account.id,
 				personUserId: account.stable_user_id,
 				personalOrgId,
 			})
-			try {
-				await logAuditEvent({
-					db: auditDatabaseFromEnv(input.env),
-					category: 'account',
-					action: 'unverified_account_purged',
-					result: 'success',
-					email: account.email,
-					reason: `unverified_for_${accountAgeDays}_days`,
-				})
-			} catch (error) {
-				console.warn('unverified_account_purge_audit_failed', {
-					userId: account.stable_user_id,
-					error,
-				})
-			}
+			yield* Effect.gen(function* () {
+				yield* legacy(
+					'account/unverified-account-purge.pruneUnverifiedAccounts.logAuditEvent',
+					() =>
+						logAuditEvent({
+							db: auditDatabaseFromEnv(input.env),
+							category: 'account',
+							action: 'unverified_account_purged',
+							result: 'success',
+							email: account.email,
+							reason: `unverified_for_${accountAgeDays}_days`,
+						}),
+				)
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.sync(function () {
+						const error = Cause.squash(cause)
+
+						console.warn('unverified_account_purge_audit_failed', {
+							userId: account.stable_user_id,
+							error,
+						})
+					}),
+				),
+			)
 			result.purged += 1
 			result.outcomes.push({
 				stableUserId: account.stable_user_id,
 				ageDays: accountAgeDays,
 				outcome: 'purged',
 			})
-		} catch (error) {
-			if (claim.created && isPreCleanupDeletionFailure(error)) {
-				// A failed release leaves the fence in place; the retry backoff
-				// restamps it later, so it must not abort the rest of the batch.
-				try {
-					await abortAccountDeleting({
-						db: input.env.APP_DB,
-						dbUserId: account.id,
-						env: input.env,
-						expectedDeletingAt: claim.deletingAt,
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(cause)
+
+					if (claim.created && isPreCleanupDeletionFailure(error)) {
+						// A failed release leaves the fence in place; the retry backoff
+						// restamps it later, so it must not abort the rest of the batch.
+						yield* Effect.gen(function* () {
+							yield* abortAccountDeleting({
+								db: input.env.APP_DB,
+								dbUserId: account.id,
+								env: input.env,
+								expectedDeletingAt: claim.deletingAt,
+							})
+						}).pipe(
+							Effect.catchCause((cause) =>
+								Effect.sync(function () {
+									const releaseError = Cause.squash(cause)
+
+									console.warn('unverified_account_purge_release_failed', {
+										userId: account.stable_user_id,
+										error: releaseError,
+									})
+								}),
+							),
+						)
+					}
+					result.failed += 1
+					const warnings = deletionFailureWarnings(error)
+					const reason = unverifiedAccountPurgeFailureReason(error, warnings)
+					result.outcomes.push({
+						stableUserId: account.stable_user_id,
+						ageDays: accountAgeDays,
+						outcome: 'failed',
+						error: reason,
+						warnings: [...warnings],
 					})
-				} catch (releaseError) {
-					console.warn('unverified_account_purge_release_failed', {
+					console.warn('unverified_account_purge_failed', {
 						userId: account.stable_user_id,
-						error: releaseError,
+						warnings,
+						error: reason,
 					})
-				}
-			}
-			result.failed += 1
-			const warnings = deletionFailureWarnings(error)
-			const reason = unverifiedAccountPurgeFailureReason(error, warnings)
-			result.outcomes.push({
-				stableUserId: account.stable_user_id,
-				ageDays: accountAgeDays,
-				outcome: 'failed',
-				error: reason,
-				warnings: [...warnings],
-			})
-			console.warn('unverified_account_purge_failed', {
-				userId: account.stable_user_id,
-				warnings,
-				error: reason,
-			})
-			// Workers Logs sampling drops most of the warn above; the audit row
-			// and Sentry event are the best-effort durable record of why the
-			// purge failed (each is skipped, not fatal, when its sink is down).
-			try {
-				await logAuditEvent({
-					db: auditDatabaseFromEnv(input.env),
-					category: 'account',
-					action: 'unverified_account_purge_failed',
-					result: 'failure',
-					email: account.email,
-					reason,
-				})
-			} catch (auditError) {
-				console.warn('unverified_account_purge_audit_failed', {
-					userId: account.stable_user_id,
-					error: auditError,
-				})
-			}
-			reportPurgeFailureToSentry({
-				error,
-				userId: account.stable_user_id,
-				warnings,
-			})
-		}
+					// Workers Logs sampling drops most of the warn above; the audit row
+					// and Sentry event are the best-effort durable record of why the
+					// purge failed (each is skipped, not fatal, when its sink is down).
+					yield* Effect.gen(function* () {
+						yield* legacy(
+							'account/unverified-account-purge.pruneUnverifiedAccounts.logAuditEvent',
+							() =>
+								logAuditEvent({
+									db: auditDatabaseFromEnv(input.env),
+									category: 'account',
+									action: 'unverified_account_purge_failed',
+									result: 'failure',
+									email: account.email,
+									reason,
+								}),
+						)
+					}).pipe(
+						Effect.catchCause((cause) =>
+							Effect.sync(function () {
+								const auditError = Cause.squash(cause)
+
+								console.warn('unverified_account_purge_audit_failed', {
+									userId: account.stable_user_id,
+									error: auditError,
+								})
+							}),
+						),
+					)
+					yield* reportPurgeFailureToSentry({
+						error,
+						userId: account.stable_user_id,
+						warnings,
+					})
+				}),
+			),
+		)
 	}
 	console.info('unverified-account-purge', JSON.stringify(result))
 	return result
-}
+})

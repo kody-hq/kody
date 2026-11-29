@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import {
+	d1,
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { fileStoreRpc } from '#worker/files/client.ts'
 /**
  * soft-delete-read-filter: opt-out
@@ -59,13 +65,18 @@ function bindingFor(
 	return surface.binding
 }
 
-async function listUserCommunityListings(env: Env, userId: OwnerId) {
+const listUserCommunityListings = Effect.fn(
+	'account/r2-inventory.listUserCommunityListings',
+)(function* (env: Env, userId: OwnerId) {
 	const listings: Array<AccountCommunityListingSnapshot> = []
 	let afterRowid = 0
 	const pageSize = 500
 	while (true) {
-		const rows = await env.APP_DB.prepare(
-			`SELECT community_listings.rowid AS account_r2_rowid,
+		const rows = yield* d1(
+			'account/r2-inventory.listUserCommunityListings.all',
+			() =>
+				env.APP_DB.prepare(
+					`SELECT community_listings.rowid AS account_r2_rowid,
 				community_listings.id, community_listings.pinned_commit,
 				entity_sources.published_commit AS source_published_commit
 			FROM community_listings
@@ -77,14 +88,15 @@ async function listUserCommunityListings(env: Env, userId: OwnerId) {
 			WHERE community_listings.owner_user_id = ?
 				AND community_listings.rowid > ?
 			ORDER BY community_listings.rowid LIMIT ?`,
-		)
-			.bind(userId, afterRowid, pageSize + 1)
-			.all<{
-				account_r2_rowid: number
-				id: string
-				pinned_commit: string
-				source_published_commit: string | null
-			}>()
+				)
+					.bind(userId, afterRowid, pageSize + 1)
+					.all<{
+						account_r2_rowid: number
+						id: string
+						pinned_commit: string
+						source_published_commit: string | null
+					}>(),
+		).pipe(Effect.mapError(outboundCause))
 		const page = rows.results ?? []
 		const truncated = page.length > pageSize
 		const included = truncated ? page.slice(0, pageSize) : page
@@ -98,15 +110,20 @@ async function listUserCommunityListings(env: Env, userId: OwnerId) {
 		if (!truncated) return listings
 		afterRowid = included.at(-1)?.account_r2_rowid ?? afterRowid
 	}
-}
+})
 
-async function listUserIdentityIcons(env: Env, userId: OwnerId) {
+const listUserIdentityIcons = Effect.fn(
+	'account/r2-inventory.listUserIdentityIcons',
+)(function* (env: Env, userId: OwnerId) {
 	const icons: Array<AccountIdentityIconSnapshot> = []
 	let afterRowid = 0
 	const pageSize = 500
 	while (true) {
-		const rows = await env.APP_DB.prepare(
-			`SELECT entity_sources.rowid AS account_r2_rowid,
+		const rows = yield* d1(
+			'account/r2-inventory.listUserIdentityIcons.all',
+			() =>
+				env.APP_DB.prepare(
+					`SELECT entity_sources.rowid AS account_r2_rowid,
 				entity_sources.repo_id,
 				entity_sources.entity_kind,
 				entity_sources.published_commit,
@@ -115,15 +132,16 @@ async function listUserIdentityIcons(env: Env, userId: OwnerId) {
 			WHERE entity_sources.user_id = ?
 				AND entity_sources.rowid > ?
 			ORDER BY entity_sources.rowid LIMIT ?`,
-		)
-			.bind(userId, afterRowid, pageSize + 1)
-			.all<{
-				account_r2_rowid: number
-				repo_id: string
-				entity_kind: EntityKind
-				published_commit: string | null
-				indexed_commit: string | null
-			}>()
+				)
+					.bind(userId, afterRowid, pageSize + 1)
+					.all<{
+						account_r2_rowid: number
+						repo_id: string
+						entity_kind: EntityKind
+						published_commit: string | null
+						indexed_commit: string | null
+					}>(),
+		).pipe(Effect.mapError(outboundCause))
 		const page = rows.results ?? []
 		const truncated = page.length > pageSize
 		const included = truncated ? page.slice(0, pageSize) : page
@@ -140,7 +158,7 @@ async function listUserIdentityIcons(env: Env, userId: OwnerId) {
 		if (!truncated) return icons
 		afterRowid = included.at(-1)?.account_r2_rowid ?? afterRowid
 	}
-}
+})
 
 /**
  * User-owned R2 objects for account deletion and export: FileStore revision
@@ -149,29 +167,42 @@ async function listUserIdentityIcons(env: Env, userId: OwnerId) {
  * `EMAIL_BLOBS`, and community/identity icons plus the profile avatar in
  * `COMMUNITY_ASSETS`. File keys come from `FileStore.inventory`, not D1.
  */
-export async function collectAccountR2Inventory(input: {
+export const collectAccountR2Inventory = Effect.fn(
+	'account/r2-inventory.collectAccountR2Inventory',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	dbUserId: number
-}): Promise<{
-	objects: Array<AccountR2ObjectRef>
-	communityListings: Array<AccountCommunityListingSnapshot>
-}> {
+}): Effect.fn.Return<
+	{
+		objects: Array<AccountR2ObjectRef>
+		communityListings: Array<AccountCommunityListingSnapshot>
+	},
+	unknown
+> {
 	const [emailBlobReferences, communityListings, identityIcons, avatarRow] =
-		await Promise.all([
-			listAllMailboxEmailObjectRefs({
-				env: input.env,
-				ownerId: input.userId,
-			}),
-			listUserCommunityListings(input.env, input.userId),
-			listUserIdentityIcons(input.env, input.userId),
-			input.env.APP_DB.prepare(`SELECT avatar_key FROM users WHERE id = ?`)
-				.bind(input.dbUserId)
-				.first<{ avatar_key: string | null }>(),
-		])
+		yield* Effect.all(
+			[
+				listAllMailboxEmailObjectRefs({
+					env: input.env,
+					ownerId: input.userId,
+				}),
+				listUserCommunityListings(input.env, input.userId),
+				listUserIdentityIcons(input.env, input.userId),
+				d1('account/r2-inventory.collectAccountR2Inventory.first', () =>
+					input.env.APP_DB.prepare(`SELECT avatar_key FROM users WHERE id = ?`)
+						.bind(input.dbUserId)
+						.first<{ avatar_key: string | null }>(),
+				).pipe(Effect.mapError(outboundCause)),
+			],
+			{ concurrency: 'unbounded' },
+		)
 
 	const fileObjects = input.env.FILE_STORE
-		? await fileStoreRpc(input.env, input.userId).inventory(input.userId)
+		? yield* durableObject(
+				'account/r2-inventory.collectAccountR2Inventory.inventory',
+				() => fileStoreRpc(input.env, input.userId).inventory(input.userId),
+			).pipe(Effect.mapError(outboundCause))
 		: []
 	const objects: Array<AccountR2ObjectRef> = [
 		...fileObjects.map((key) => ({
@@ -209,4 +240,4 @@ export async function collectAccountR2Inventory(input: {
 			: []),
 	]
 	return { objects: uniqueObjects(objects), communityListings }
-}
+})

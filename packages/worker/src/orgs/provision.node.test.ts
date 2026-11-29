@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -12,7 +13,7 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	return db
 }
 
@@ -20,12 +21,14 @@ test('provisionPersonalOrg creates org, owner membership, and handle', async () 
 	const db = await createDb()
 	const stableUserId = testStableUserIdFromEmail('ada@example.com')
 	const createdAt = '2026-01-02T00:00:00.000Z'
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: 'Ada',
-		createdAt,
-		plan: 'free',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username: 'Ada',
+			createdAt,
+			plan: 'free',
+		}),
+	)
 
 	const org = await db
 		.prepare(`SELECT id, slug, plan FROM orgs WHERE id = ?`)
@@ -64,8 +67,8 @@ test('ensurePersonalOrg is idempotent when the personal org already exists', asy
 		username: 'idem',
 		createdAt: '2026-01-02T00:00:00.000Z',
 	}
-	await provisionPersonalOrg(db, input)
-	await ensurePersonalOrg(db, { ...input, username: 'idem-renamed' })
+	await runEdge(provisionPersonalOrg(db, input))
+	await runEdge(ensurePersonalOrg(db, { ...input, username: 'idem-renamed' }))
 
 	const orgCount = await db
 		.prepare(`SELECT COUNT(*) AS count FROM orgs WHERE id = ?`)
@@ -85,14 +88,16 @@ test('deletePersonalOrgForRollback removes a distinct orgId and frees the handle
 	const stableUserId = testStableUserIdFromEmail('rollback@example.com')
 	const orgId = testStableUserIdFromEmail('rollback-org@example.com')
 	expect(orgId).not.toBe(stableUserId)
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		orgId,
-		username: 'rollback-user',
-		createdAt: '2026-01-02T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			orgId,
+			username: 'rollback-user',
+			createdAt: '2026-01-02T00:00:00.000Z',
+		}),
+	)
 
-	await deletePersonalOrgForRollback(db, stableUserId, orgId)
+	await runEdge(deletePersonalOrgForRollback(db, stableUserId, orgId))
 
 	expect(
 		await db.prepare(`SELECT id FROM orgs WHERE id = ?`).bind(orgId).first(),
@@ -110,12 +115,14 @@ test('deletePersonalOrgForRollback removes a distinct orgId and frees the handle
 			.first(),
 	).toBeNull()
 
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		orgId,
-		username: 'rollback-user',
-		createdAt: '2026-01-03T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			orgId,
+			username: 'rollback-user',
+			createdAt: '2026-01-03T00:00:00.000Z',
+		}),
+	)
 	const retried = await db
 		.prepare(`SELECT id, slug FROM orgs WHERE id = ?`)
 		.bind(orgId)

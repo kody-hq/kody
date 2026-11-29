@@ -1,3 +1,5 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 import type { GrantSubjectType } from '#worker/orgs/access-writes.ts'
 
 /**
@@ -37,13 +39,15 @@ export type GrantSubjectMatch = { sql: string; binds: Array<string> }
  * The grant must also be unexpired at `now` (default: the current time):
  * `expires_at` NULL never expires.
  */
-export function grantSubjectMatchSql(input: {
+export const grantSubjectMatchSql = Effect.fn(
+	'authorization/grant-subjects.grantSubjectMatchSql',
+)(function* (input: {
 	subjects: GrantSubjectChoices
 	personId: string
 	boundOrgId?: string
 	grantAlias?: string
 	now?: string
-}): GrantSubjectMatch {
+}): Effect.fn.Return<GrantSubjectMatch, unknown> {
 	const g = input.grantAlias ?? 'g'
 	const branches: Array<string> = []
 	const binds: Array<string> = []
@@ -92,22 +96,28 @@ export function grantSubjectMatchSql(input: {
 		binds.push(input.personId)
 	}
 	if (branches.length === 0) {
-		throw new Error('A grant subject lookup must include a subject type.')
+		return yield* Effect.fail(
+			new Error('A grant subject lookup must include a subject type.'),
+		)
 	}
-	const expiry = unexpiredGrantSql({ grantAlias: g, now: input.now })
+	const expiry = yield* unexpiredGrantSql({ grantAlias: g, now: input.now })
 	return {
 		sql: `((${branches.join(' OR ')}) AND ${expiry.sql})`,
 		binds: [...binds, ...expiry.binds],
 	}
-}
+})
 
 /** A grant row (`grantAlias`, default `g`) that has not expired at `now`. */
-export function unexpiredGrantSql(
+export const unexpiredGrantSql = Effect.fn(
+	'authorization/grant-subjects.unexpiredGrantSql',
+)(function* (
 	input: { grantAlias?: string; now?: string } = {},
-): GrantSubjectMatch {
+): Effect.fn.Return<GrantSubjectMatch, unknown> {
 	const g = input.grantAlias ?? 'g'
 	return {
 		sql: `(${g}.expires_at IS NULL OR ${g}.expires_at > ?)`,
-		binds: [input.now ?? new Date().toISOString()],
+		binds: [
+			input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString(),
+		],
 	}
-}
+})
