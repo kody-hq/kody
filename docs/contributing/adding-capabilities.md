@@ -132,9 +132,9 @@ behavior that the schemas do not express well.
 `defineCapability` rejects a call that sends a top-level field the input schema
 does not declare. The error names the field, suggests the closest known field
 (for example `packageId is not a parameter; did you mean package_id?`), and
-lists the valid fields. Write `inputSchema` as a plain `z.object(...)`; a schema
-that is not a plain object (a union, a strict or loose object) decides for
-itself.
+lists the valid fields. Write `inputSchema` as a plain `z.object(...)` or a
+`z.intersection(...)` of plain objects; any other schema (a union, a strict or
+loose object) decides for itself.
 
 - Read-only capabilities and every capability in the `admin` domain reject
   unknown fields today.
