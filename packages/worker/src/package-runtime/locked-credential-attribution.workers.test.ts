@@ -4,6 +4,7 @@ import {
 	ownerIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
+import * as Effect from 'effect/Effect'
 import { afterEach, expect, test, vi } from 'vitest'
 import {
 	saveSecret,
@@ -19,7 +20,10 @@ import {
 	buildPackageAppWorker,
 	createPackageAppCallerContext,
 } from './package-app.ts'
-import { withPackageAppVisitTicket } from './package-app-visit-ticket.ts'
+import {
+	withPackageAppVisitTicket,
+	type PackageAppRequestVisit,
+} from './package-app-visit-ticket.ts'
 import {
 	buildPackageAppWorkerTemplateKvKey,
 	persistPublishedSourceSnapshot,
@@ -177,7 +181,8 @@ async function fetchApp(
 		}),
 	)
 	const seen = installFakeUpstream()
-	const appWorker = await runEdge(
+	// effect-migration: needs packages/worker/src/package-runtime/package-app.ts:buildPackageAppWorker preserve the worker result through server timing
+	const appWorker = (await Effect.runPromise(
 		buildPackageAppWorker({
 			env,
 			baseUrl: 'https://kody.dev',
@@ -191,7 +196,11 @@ async function fetchApp(
 			},
 			runtime: { callerContext, servingUsername: username },
 		}),
-	)
+	)) as {
+		stub: ReturnType<typeof env.APP_LOADER.load>
+		entrypointName: string
+		visit: PackageAppRequestVisit
+	}
 	const entrypoint = appWorker.stub.getEntrypoint(appWorker.entrypointName)
 	const response = await entrypoint.fetch(
 		withPackageAppVisitTicket(

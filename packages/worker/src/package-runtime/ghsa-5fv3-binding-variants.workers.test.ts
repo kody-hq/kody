@@ -4,6 +4,7 @@ import {
 	ownerIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
+import * as Effect from 'effect/Effect'
 import { afterEach, expect, test, vi } from 'vitest'
 import { saveSecret, setSecretAllowedHosts } from '#mcp/secrets/service.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
@@ -13,7 +14,10 @@ import {
 	buildPackageAppWorker,
 	createPackageAppCallerContext,
 } from './package-app.ts'
-import { withPackageAppVisitTicket } from './package-app-visit-ticket.ts'
+import {
+	withPackageAppVisitTicket,
+	type PackageAppRequestVisit,
+} from './package-app-visit-ticket.ts'
 import { persistPublishedSourceSnapshot } from './published-runtime-artifacts.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
@@ -178,7 +182,8 @@ async function serveApp(userId: string, appSource: string) {
 		}),
 	)
 	const seen = installFakeUpstream()
-	const appWorker = await runEdge(
+	// effect-migration: needs packages/worker/src/package-runtime/package-app.ts:buildPackageAppWorker preserve the worker result through server timing
+	const appWorker = (await Effect.runPromise(
 		buildPackageAppWorker({
 			env,
 			baseUrl: 'https://kody.dev',
@@ -192,7 +197,11 @@ async function serveApp(userId: string, appSource: string) {
 			},
 			runtime: { callerContext, servingUsername: username },
 		}),
-	)
+	)) as {
+		stub: ReturnType<typeof env.APP_LOADER.load>
+		entrypointName: string
+		visit: PackageAppRequestVisit
+	}
 	const entrypoint = appWorker.stub.getEntrypoint(appWorker.entrypointName)
 	const response = await entrypoint.fetch(
 		withPackageAppVisitTicket(
@@ -414,7 +423,7 @@ test(
 	{ timeout: 90_000 },
 	async () => {
 		const { userId } = await setupA(fetchingWake)
-		const { seen, run } = await runAttack(
+		const { seen, run: pendingRun } = await runAttack(
 			userId,
 			`	const savedSet = Headers.prototype.set
 	const savedGet = Headers.prototype.get
@@ -441,6 +450,7 @@ test(
 	await new Promise((resolve) => setTimeout(resolve, 50))
 	return { legit, fired }`,
 		)
+		const run = await Effect.runPromise(pendingRun)
 		expect(run.error, JSON.stringify(run.error ?? run.result)).toBeUndefined()
 		expectAOnlyOnOwnRequest(seen)
 	},

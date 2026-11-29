@@ -35,9 +35,11 @@ const {
 } = await import('./account-package-capability-approval.ts')
 
 async function setup() {
-	const t = await setupPackageCredentialMappingFixture({
+	const fixture = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
+	const savedPackage = (await Effect.runPromise(fixture.savedPackage))!
+	const t = { ...fixture, savedPackage }
 	await t.db
 		.prepare(
 			`INSERT INTO entity_sources (

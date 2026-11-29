@@ -54,10 +54,15 @@ vi.mock('#worker/package-registry/source.ts', async () => {
 	)
 })
 
-const setup = () =>
-	setupPackageCredentialMappingFixture({
+const setup = async () => {
+	const fixture = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
+	return {
+		...fixture,
+		savedPackage: (await Effect.runPromise(fixture.savedPackage))!,
+	}
+}
 
 type Fixture = Awaited<ReturnType<typeof setup>>
 

@@ -40,10 +40,15 @@ vi.mock('#worker/package-registry/source.ts', () =>
 	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
 )
 
-const setup = () =>
-	setupPackageCredentialMappingFixture({
+const setup = async () => {
+	const fixture = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
+	return {
+		...fixture,
+		savedPackage: (await Effect.runPromise(fixture.savedPackage))!,
+	}
+}
 
 /** Round-trips through the link codec, as the approval page reads it. */
 function proposalOf(
@@ -665,19 +670,21 @@ test('a webhook another person turns on between resolve and write is a conflict 
 
 test('approving an inbound-email subscription stores the sender and refuses a link without one', async () => {
 	const t = await setup()
-	mocks.loadPackageManifestBySourceId.mockResolvedValue({
-		manifest: {
-			name: '@acme/digest',
-			kody: {
-				id: 'digest',
-				description: 'digest',
-				subscriptions: {
-					'email.message.received': { handler: './src/h.ts' },
-					'email.message.quarantined': { handler: './src/q.ts' },
+	mocks.loadPackageManifestBySourceId.mockReturnValue(
+		Effect.succeed({
+			manifest: {
+				name: '@acme/digest',
+				kody: {
+					id: 'digest',
+					description: 'digest',
+					subscriptions: {
+						'email.message.received': { handler: './src/h.ts' },
+						'email.message.quarantined': { handler: './src/q.ts' },
+					},
 				},
 			},
-		},
-	})
+		}),
+	)
 	const received = parseCredentialApprovalQuery(
 		new URL(
 			buildCredentialApprovalHref({
@@ -813,18 +820,20 @@ test('approving an inbound-email subscription stores the sender and refuses a li
 
 test('approving a sender mapping writes that sender enablement, not an older one', async () => {
 	const t = await setup()
-	mocks.loadPackageManifestBySourceId.mockResolvedValue({
-		manifest: {
-			name: '@acme/digest',
-			kody: {
-				id: 'digest',
-				description: 'digest',
-				subscriptions: {
-					'email.message.received': { handler: './src/h.ts' },
+	mocks.loadPackageManifestBySourceId.mockReturnValue(
+		Effect.succeed({
+			manifest: {
+				name: '@acme/digest',
+				kody: {
+					id: 'digest',
+					description: 'digest',
+					subscriptions: {
+						'email.message.received': { handler: './src/h.ts' },
+					},
 				},
 			},
-		},
-	})
+		}),
+	)
 	const credA = await t.storeKey('resend-a', 'resend')
 	const credB = await t.storeKey('resend-b', 'resend')
 	const credNext = await t.storeKey('resend-next', 'resend')
@@ -938,18 +947,20 @@ test('approving a sender mapping writes that sender enablement, not an older one
 
 test('a concurrent approval of the same sender reuses that enablement', async () => {
 	const t = await setup()
-	mocks.loadPackageManifestBySourceId.mockResolvedValue({
-		manifest: {
-			name: '@acme/digest',
-			kody: {
-				id: 'digest',
-				description: 'digest',
-				subscriptions: {
-					'email.message.received': { handler: './src/h.ts' },
+	mocks.loadPackageManifestBySourceId.mockReturnValue(
+		Effect.succeed({
+			manifest: {
+				name: '@acme/digest',
+				kody: {
+					id: 'digest',
+					description: 'digest',
+					subscriptions: {
+						'email.message.received': { handler: './src/h.ts' },
+					},
 				},
 			},
-		},
-	})
+		}),
+	)
 	const cred = await t.storeKey('resend-prod', 'resend')
 	const sender = { kind: 'address' as const, value: 'receipts@shop.example' }
 	const proposal = parseCredentialApprovalQuery(
@@ -1038,18 +1049,20 @@ test('a concurrent approval of the same sender reuses that enablement', async ()
 
 test('approving a sender someone else already runs is a conflict', async () => {
 	const t = await setup()
-	mocks.loadPackageManifestBySourceId.mockResolvedValue({
-		manifest: {
-			name: '@acme/digest',
-			kody: {
-				id: 'digest',
-				description: 'digest',
-				subscriptions: {
-					'email.message.received': { handler: './src/h.ts' },
+	mocks.loadPackageManifestBySourceId.mockReturnValue(
+		Effect.succeed({
+			manifest: {
+				name: '@acme/digest',
+				kody: {
+					id: 'digest',
+					description: 'digest',
+					subscriptions: {
+						'email.message.received': { handler: './src/h.ts' },
+					},
 				},
 			},
-		},
-	})
+		}),
+	)
 	await runEdge(
 		insertEnablement({
 			db: t.db,
