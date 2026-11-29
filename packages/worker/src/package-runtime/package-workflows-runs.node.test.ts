@@ -37,13 +37,13 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 vi.mock('#worker/package-invocations/service.ts', () => ({
 	invokePackageExport: (
 		...args: Parameters<typeof PackageInvocationsService.invokePackageExport>
-	) => invocationMocks.invokePackageExport(...args),
+	) => effectFromMock(invocationMocks.invokePackageExport(...args)),
 }))
 
 vi.mock('#mcp/run-kody-registry.ts', () => ({
 	runModuleWithRegistry: (
 		...args: Parameters<typeof RunKodyRegistry.runModuleWithRegistry>
-	) => invocationMocks.runModuleWithRegistry(...args),
+	) => effectFromMock(invocationMocks.runModuleWithRegistry(...args)),
 }))
 
 vi.mock('#worker/identity/background-mcp-user.ts', () => ({
@@ -62,75 +62,89 @@ vi.mock('#worker/run-records/service.ts', () => ({
 	) => runRecordMocks.beginRunRecord(...args),
 	finishRunRecord: (
 		...args: Parameters<typeof RunRecordsServiceModule.finishRunRecord>
-	) => runRecordMocks.finishRunRecord(...args),
+	) => effectFromMock(runRecordMocks.finishRunRecord(...args)),
 	closeStoppedWorkflowAttemptRuns: (
 		...args: Parameters<
 			typeof RunRecordsServiceModule.closeStoppedWorkflowAttemptRuns
 		>
-	) => runRecordMocks.closeStoppedWorkflowAttemptRuns(...args),
+	) => effectFromMock(runRecordMocks.closeStoppedWorkflowAttemptRuns(...args)),
 	upsertWorkflowProjection: (...args: Array<unknown>) =>
-		runRecordMocks.upsertWorkflowProjection(
-			...(args as [
-				{
-					env: Env
-					userId: string
-					projection: WorkflowProjectionUpsertInput
-				},
-			]),
+		effectFromMock(
+			runRecordMocks.upsertWorkflowProjection(
+				...(args as [
+					{
+						env: Env
+						userId: string
+						projection: WorkflowProjectionUpsertInput
+					},
+				]),
+			),
 		),
 	setWorkflowProjectionProgress: (input: { id: string; progress: unknown }) =>
 		Effect.sync(() => {
 			reportedRunProgress.push({ id: input.id, progress: input.progress })
 		}),
 	getWorkflowProjection: (...args: Array<unknown>) =>
-		runRecordMocks.getWorkflowProjection(
-			...(args as [{ env: Env; userId: string; id: string }]),
+		effectFromMock(
+			runRecordMocks.getWorkflowProjection(
+				...(args as [{ env: Env; userId: string; id: string }]),
+			),
 		),
 	findWorkflowProjectionByIdempotencyKey: (...args: Array<unknown>) =>
-		runRecordMocks.findWorkflowProjectionByIdempotencyKey(
-			...(args as [
-				{
-					env: Env
-					userId: string
-					idempotencyKey: string
-					bindingName?: string | null
-				},
-			]),
+		effectFromMock(
+			runRecordMocks.findWorkflowProjectionByIdempotencyKey(
+				...(args as [
+					{
+						env: Env
+						userId: string
+						idempotencyKey: string
+						bindingName?: string | null
+					},
+				]),
+			),
 		),
 	listWorkflowProjections: (...args: Array<unknown>) =>
-		runRecordMocks.listWorkflowProjections(
-			...(args as [
-				{
-					env: Env
-					userId: string
-					limit?: number | null
-					cursor?: string | null
-					status?: string | null
-					statuses?: ReadonlyArray<string> | null
-					bindingName?: string | null
-					id?: string | null
-					packageId?: string | null
-					since?: string | null
-				},
-			]),
+		effectFromMock(
+			runRecordMocks.listWorkflowProjections(
+				...(args as [
+					{
+						env: Env
+						userId: string
+						limit?: number | null
+						cursor?: string | null
+						status?: string | null
+						statuses?: ReadonlyArray<string> | null
+						bindingName?: string | null
+						id?: string | null
+						packageId?: string | null
+						since?: string | null
+					},
+				]),
+			),
 		),
 	countActiveWorkflowProjections: (...args: Array<unknown>) =>
-		runRecordMocks.countActiveWorkflowProjections(
-			...(args as [{ env: Env; userId: string }]),
+		effectFromMock(
+			runRecordMocks.countActiveWorkflowProjections(
+				...(args as [{ env: Env; userId: string }]),
+			),
 		),
 	reserveWorkflowProjectionSlot: (...args: Array<unknown>) =>
-		runRecordMocks.reserveWorkflowProjectionSlot(
-			...(args as [
-				{
-					env: Env
-					userId: string
-					projection: WorkflowProjectionUpsertInput
-				},
-			]),
+		effectFromMock(
+			runRecordMocks.reserveWorkflowProjectionSlot(
+				...(args as [
+					{
+						env: Env
+						userId: string
+						projection: WorkflowProjectionUpsertInput
+					},
+				]),
+			),
 		),
 	deleteWorkflowProjectionIfCreating: (...args: Array<unknown>) =>
-		runRecordMocks.deleteWorkflowProjectionIfCreating(
-			...(args as [{ env: Env; userId: string; id: string }]),
+		effectFromMock(
+			runRecordMocks.deleteWorkflowProjectionIfCreating(
+				...(args as [{ env: Env; userId: string; id: string }]),
+			),
 		),
 }))
 
@@ -1398,3 +1412,12 @@ test('durable publish failures keep platform attribution and report current publ
 		error: { name: 'Error', message },
 	})
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

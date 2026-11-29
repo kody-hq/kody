@@ -26,6 +26,7 @@ const bindingTokenInfo = new TextEncoder().encode(
 	'kody-package-app-binding-token-v1',
 )
 
+// effect-migration: needs packages/worker/src/isolate-memo.ts:isolateMemoByKey load is typed Promise but PromiseLruCache.getOrCreate now runs create as an Effect (runtime 'Not a valid effect')
 const derivationKey: (
 	secretStoreKey: string,
 ) => Effect.Effect<CryptoKey, unknown> = isolateMemoByKey((secretStoreKey) =>

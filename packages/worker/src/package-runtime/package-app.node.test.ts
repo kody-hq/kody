@@ -176,10 +176,11 @@ vi.mock('./module-graph.ts', async () => {
 	return {
 		...actual,
 		buildKodyAppBundle: (...args: Array<unknown>) =>
-			packageAppRuntimeMock.buildKodyAppBundle(...args),
+			effectFromMock(packageAppRuntimeMock.buildKodyAppBundle(...args)),
 		hydrateKodyRuntimeModules: (
 			...args: Parameters<typeof ModuleGraph.hydrateKodyRuntimeModules>
-		) => packageAppRuntimeMock.hydrateKodyRuntimeModules(...args),
+		) =>
+			effectFromMock(packageAppRuntimeMock.hydrateKodyRuntimeModules(...args)),
 	}
 })
 
@@ -211,7 +212,7 @@ vi.mock('./published-source-dependencies.ts', () => ({
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
-		packageAppRuntimeMock.getEntitySourceById(...args),
+		effectFromMock(packageAppRuntimeMock.getEntitySourceById(...args)),
 }))
 
 vi.mock('#mcp/secrets/package-access.ts', () => ({
@@ -221,7 +222,7 @@ vi.mock('#mcp/secrets/package-access.ts', () => ({
 
 vi.mock('#worker/credentials/resolve-credential.ts', () => ({
 	resolveCredential: (...args: Array<unknown>) =>
-		packageAppRuntimeMock.resolveCredential(...args),
+		effectFromMock(packageAppRuntimeMock.resolveCredential(...args)),
 }))
 
 vi.mock('#worker/mcp-auth-user-context.ts', async (importOriginal) => {
@@ -234,7 +235,10 @@ vi.mock('#worker/mcp-auth-user-context.ts', async (importOriginal) => {
 vi.mock('#mcp/capabilities/registry.ts', () => ({
 	getCapabilityRegistryForContext: (
 		...args: Parameters<typeof Registry.getCapabilityRegistryForContext>
-	) => packageAppRuntimeMock.getCapabilityRegistryForContext(...args),
+	) =>
+		effectFromMock(
+			packageAppRuntimeMock.getCapabilityRegistryForContext(...args),
+		),
 }))
 
 vi.mock('#worker/package-invocations/service.ts', () => ({
@@ -253,7 +257,7 @@ vi.mock('#worker/run-records/service.ts', async (importOriginal) => {
 			packageAppRuntimeMock.beginRunRecord(...args),
 		finishRunRecord: (
 			...args: Parameters<typeof RunRecordsServiceModule.finishRunRecord>
-		) => packageAppRuntimeMock.finishRunRecord(...args),
+		) => effectFromMock(packageAppRuntimeMock.finishRunRecord(...args)),
 	}
 })
 
@@ -1895,3 +1899,12 @@ test('package app events.dispatch emits as the app, or as the bound package for 
 	}
 	expect(packageAppRuntimeMock.packageEventDispatches).toHaveLength(2)
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

@@ -19,7 +19,7 @@ const mockModule = vi.hoisted(() => ({
 
 vi.mock('#worker/package-runtime/package-wasm-flag.ts', () => ({
 	isPackageWasmModulesEnabledForOwner: (...args: Array<unknown>) =>
-		mockModule.isPackageWasmModulesEnabledForOwner(...args),
+		effectFromMock(mockModule.isPackageWasmModulesEnabledForOwner(...args)),
 }))
 
 vi.mock('#worker/worker-bundler-modules.ts', () => ({
@@ -35,11 +35,11 @@ vi.mock('#worker/worker-bundler-modules.ts', () => ({
 
 vi.mock('#worker/package-runtime/module-graph.ts', () => ({
 	buildKodyAppBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyAppBundle(...args),
+		effectFromMock(mockModule.buildKodyAppBundle(...args)),
 	buildKodyImportableModuleBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyImportableModuleBundle(...args),
+		effectFromMock(mockModule.buildKodyImportableModuleBundle(...args)),
 	buildKodyModuleBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyModuleBundle(...args),
+		effectFromMock(mockModule.buildKodyModuleBundle(...args)),
 }))
 
 import { deferredBundleCheckMessage, runRepoChecks } from './checks.ts'
@@ -703,3 +703,12 @@ test('deferred bundle check refuses a repo .wasm whose sha256 is on the denylist
 	)
 	expectNoBundleBuilds()
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

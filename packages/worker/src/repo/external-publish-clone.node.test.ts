@@ -42,7 +42,7 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 				checkout: (...args: Parameters<typeof git.checkout>) =>
 					gitMocks.checkout(...args),
 				listFiles: (...args: Parameters<typeof git.listFiles>) =>
-					gitMocks.listFiles(...args),
+					effectFromMock(gitMocks.listFiles(...args)),
 				fetch: (...args: Parameters<typeof git.fetch>) =>
 					gitMocks.fetch(...args),
 				readCommit: (...args: Parameters<typeof git.readCommit>) =>
@@ -463,3 +463,12 @@ test('a shallow clone deepens until it reaches the requested commit and the ance
 	gitMocks.readCommit.mockReset()
 	gitMocks.readCommit.mockRejectedValue(new Error('not found'))
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

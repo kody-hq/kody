@@ -22,12 +22,12 @@ const mockModule = vi.hoisted(() => ({
 
 vi.mock('#mcp/capabilities/packages/resolve-package-source.ts', () => ({
 	resolveOwnedPackageSource: (...args: Array<unknown>) =>
-		mockModule.resolveOwnedPackageSource(...args),
+		effectFromMock(mockModule.resolveOwnedPackageSource(...args)),
 }))
 
 vi.mock('#worker/repo/package-check-artifact-build.ts', () => ({
 	runPackageCheckArtifactBuild: (...args: Array<unknown>) =>
-		mockModule.runPackageCheckArtifactBuild(...args),
+		effectFromMock(mockModule.runPackageCheckArtifactBuild(...args)),
 }))
 
 const { runPackageCheckWorkflow } = await import('./package-check-run.ts')
@@ -303,3 +303,12 @@ test('a check run reports an unusable upload as a failed check without running a
 	const missing = await run(null)
 	expect(missing.result?.checks[0]?.message).toMatch(/expired or is missing/)
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

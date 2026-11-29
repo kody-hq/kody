@@ -13,12 +13,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	listSavedPackagesPage: (...args: Array<unknown>) =>
-		mocks.listSavedPackagesPage(...args),
+		effectFromMock(mocks.listSavedPackagesPage(...args)),
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
 	loadPackageSourceRowForUser: (...args: Array<unknown>) =>
-		mocks.loadPackageSourceRowForUser(...args),
+		effectFromMock(mocks.loadPackageSourceRowForUser(...args)),
 }))
 
 vi.mock('./published-runtime-artifacts.ts', () => ({
@@ -30,7 +30,7 @@ vi.mock('./published-runtime-artifacts.ts', () => ({
 
 vi.mock('#worker/repo/artifact-file.ts', () => ({
 	readArtifactTreeAtCommit: (...args: Array<unknown>) =>
-		mocks.readArtifactTreeAtCommit(...args),
+		effectFromMock(mocks.readArtifactTreeAtCommit(...args)),
 }))
 
 const { runPublishedSourceSnapshotBackfill } =
@@ -168,3 +168,12 @@ test('apply records failure when the artifact tree cannot be read', async () => 
 		error: expect.stringContaining('missing object'),
 	})
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

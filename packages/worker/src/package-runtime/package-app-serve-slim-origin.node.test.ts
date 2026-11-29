@@ -36,7 +36,9 @@ vi.mock('#worker/runtime-worker-service.ts', async (importOriginal) => {
 
 vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 	resolveSavedPackageForPackageAppSlug: (...args: Array<unknown>) =>
-		runtimeForwardMock.resolveSavedPackageForPackageAppSlug(...args),
+		effectFromMock(
+			runtimeForwardMock.resolveSavedPackageForPackageAppSlug(...args),
+		),
 	loadInvokeManifestBySourceId: vi.fn(),
 }))
 
@@ -158,3 +160,12 @@ test('servePackageAppRequest fails closed when PackageAppRuntimeBridge and RUNTI
 	).not.toHaveBeenCalled()
 	expect(runtimeForwardMock.buildPackageAppWorker).not.toHaveBeenCalled()
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -26,61 +27,75 @@ vi.mock('#worker/run-records/service.ts', async (importOriginal) => {
 		) => runRecordMocks.beginRunRecord(...args),
 		finishRunRecord: (
 			...args: Parameters<typeof RunRecordsServiceModule.finishRunRecord>
-		) => runRecordMocks.finishRunRecord(...args),
+		) => effectFromMock(runRecordMocks.finishRunRecord(...args)),
 		upsertWorkflowProjection: (...args: Array<unknown>) =>
-			runRecordMocks.upsertWorkflowProjection(
-				...(args as [
-					{
-						env: Env
-						userId: string
-						projection: WorkflowProjectionUpsertInput
-					},
-				]),
+			effectFromMock(
+				runRecordMocks.upsertWorkflowProjection(
+					...(args as [
+						{
+							env: Env
+							userId: string
+							projection: WorkflowProjectionUpsertInput
+						},
+					]),
+				),
 			),
 		getWorkflowProjection: (...args: Array<unknown>) =>
-			runRecordMocks.getWorkflowProjection(
-				...(args as [{ env: Env; userId: string; id: string }]),
+			effectFromMock(
+				runRecordMocks.getWorkflowProjection(
+					...(args as [{ env: Env; userId: string; id: string }]),
+				),
 			),
 		findWorkflowProjectionByIdempotencyKey: (...args: Array<unknown>) =>
-			runRecordMocks.findWorkflowProjectionByIdempotencyKey(
-				...(args as [
-					{
-						env: Env
-						userId: string
-						idempotencyKey: string
-						bindingName?: string | null
-					},
-				]),
+			effectFromMock(
+				runRecordMocks.findWorkflowProjectionByIdempotencyKey(
+					...(args as [
+						{
+							env: Env
+							userId: string
+							idempotencyKey: string
+							bindingName?: string | null
+						},
+					]),
+				),
 			),
 		listWorkflowProjections: (...args: Array<unknown>) =>
-			runRecordMocks.listWorkflowProjections(
-				...(args as [
-					{
-						env: Env
-						userId: string
-						limit?: number | null
-						status?: string | null
-						bindingName?: string | null
-					},
-				]),
+			effectFromMock(
+				runRecordMocks.listWorkflowProjections(
+					...(args as [
+						{
+							env: Env
+							userId: string
+							limit?: number | null
+							status?: string | null
+							bindingName?: string | null
+						},
+					]),
+				),
 			),
 		countActiveWorkflowProjections: (...args: Array<unknown>) =>
-			runRecordMocks.countActiveWorkflowProjections(
-				...(args as [{ env: Env; userId: string }]),
+			effectFromMock(
+				runRecordMocks.countActiveWorkflowProjections(
+					...(args as [{ env: Env; userId: string }]),
+				),
 			),
 		reserveWorkflowProjectionSlot: (...args: Array<unknown>) =>
-			runRecordMocks.reserveWorkflowProjectionSlot(
-				...(args as [
-					{
-						env: Env
-						userId: string
-						projection: WorkflowProjectionUpsertInput
-					},
-				]),
+			effectFromMock(
+				runRecordMocks.reserveWorkflowProjectionSlot(
+					...(args as [
+						{
+							env: Env
+							userId: string
+							projection: WorkflowProjectionUpsertInput
+						},
+					]),
+				),
 			),
 		deleteWorkflowProjectionIfCreating: (...args: Array<unknown>) =>
-			runRecordMocks.deleteWorkflowProjectionIfCreating(
-				...(args as [{ env: Env; userId: string; id: string }]),
+			effectFromMock(
+				runRecordMocks.deleteWorkflowProjectionIfCreating(
+					...(args as [{ env: Env; userId: string; id: string }]),
+				),
 			),
 	}
 })
@@ -404,3 +419,12 @@ test('cancelActiveWorkflowRunsForUser terminates every active run for one user o
 		expect.objectContaining({ id: 'other-user-queued', status: 'queued' }),
 	])
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

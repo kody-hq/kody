@@ -51,7 +51,7 @@ vi.mock('./artifacts-push-subscriptions.ts', () => ({
 		...args: Parameters<
 			typeof PushSubscriptions.deleteArtifactsRepoPushSubscription
 		>
-	) => mockModule.deleteArtifactsRepoPushSubscription(...args),
+	) => effectFromMock(mockModule.deleteArtifactsRepoPushSubscription(...args)),
 }))
 
 vi.mock('./artifacts-push-subscription-store.ts', () => ({
@@ -59,30 +59,34 @@ vi.mock('./artifacts-push-subscription-store.ts', () => ({
 		...args: Parameters<
 			typeof PushSubscriptionStore.getArtifactsPushSubscriptionBySourceId
 		>
-	) => mockModule.getArtifactsPushSubscriptionBySourceId(...args),
+	) =>
+		effectFromMock(mockModule.getArtifactsPushSubscriptionBySourceId(...args)),
 	deleteArtifactsPushSubscriptionBySourceId: (
 		...args: Parameters<
 			typeof PushSubscriptionStore.deleteArtifactsPushSubscriptionBySourceId
 		>
-	) => mockModule.deleteArtifactsPushSubscriptionBySourceId(...args),
+	) =>
+		effectFromMock(
+			mockModule.deleteArtifactsPushSubscriptionBySourceId(...args),
+		),
 }))
 
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceById(...args),
+		effectFromMock(mockModule.getEntitySourceById(...args)),
 	getEntitySourceByIdForUser: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceByIdForUser(...args),
+		effectFromMock(mockModule.getEntitySourceByIdForUser(...args)),
 	listEntitySourcesByUser: (...args: Array<unknown>) =>
-		mockModule.listEntitySourcesByUser(...args),
+		effectFromMock(mockModule.listEntitySourcesByUser(...args)),
 }))
 
 vi.mock('./repo-sessions.ts', () => ({
 	listRepoSessionsBySource: (
 		...args: Parameters<typeof RepoSessions.listRepoSessionsBySource>
-	) => mockModule.listRepoSessionsBySource(...args),
+	) => effectFromMock(mockModule.listRepoSessionsBySource(...args)),
 	listRepoSessionsByUser: (
 		...args: Parameters<typeof RepoSessions.listRepoSessionsByUser>
-	) => mockModule.listRepoSessionsByUser(...args),
+	) => effectFromMock(mockModule.listRepoSessionsByUser(...args)),
 }))
 
 const {
@@ -347,3 +351,12 @@ test('account cleanup deletes stored Artifacts push subscriptions before repos',
 	)
 	expect(mockModule.deleteArtifactRepo).toHaveBeenCalledWith('package-pkg-1')
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

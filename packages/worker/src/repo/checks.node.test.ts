@@ -25,11 +25,11 @@ vi.mock('#worker/worker-bundler-modules.ts', () => ({
 
 vi.mock('#worker/package-runtime/module-graph.ts', () => ({
 	buildKodyAppBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyAppBundle(...args),
+		effectFromMock(mockModule.buildKodyAppBundle(...args)),
 	buildKodyImportableModuleBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyImportableModuleBundle(...args),
+		effectFromMock(mockModule.buildKodyImportableModuleBundle(...args)),
 	buildKodyModuleBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyModuleBundle(...args),
+		effectFromMock(mockModule.buildKodyModuleBundle(...args)),
 }))
 
 import {
@@ -1020,6 +1020,7 @@ export default async function main() {
 				'src/index.ts': `import type { storage } from 'kody:runtime'
 import { kody as client } from 'kody:runtime'
 
+
 export default async function main() {
 	void (null as unknown as typeof storage)
 	return await client.valueGet({ name: 'projectId' })
@@ -1998,3 +1999,12 @@ test('snapshot workspace ignores inherited object keys', async () => {
 		'package.json',
 	])
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

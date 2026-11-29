@@ -76,12 +76,12 @@ const mockModule = vi.hoisted(() => ({
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 	recordPackageAppPublisher: (input: unknown) =>
-		mockModule.recordPackageAppPublisher(input),
+		effectFromMock(mockModule.recordPackageAppPublisher(input)),
 	recordPackageAppPublisherUnknown: (input: unknown) =>
-		mockModule.recordPackageAppPublisherUnknown(input),
+		effectFromMock(mockModule.recordPackageAppPublisherUnknown(input)),
 	packageAppProfileIsCurrent: () => Effect.succeed(true),
 	resolvePackageAppPublishingPerson: (input: { personId: string | null }) =>
-		mockModule.resolvePackageAppPublishingPerson(input),
+		effectFromMock(mockModule.resolvePackageAppPublishingPerson(input)),
 }))
 
 vi.mock(
@@ -90,7 +90,7 @@ vi.mock(
 		...(await importOriginal<typeof NeedsApproval>()),
 		requireCredentialNeedsApproval: (
 			...args: Parameters<typeof NeedsApproval.requireCredentialNeedsApproval>
-		) => mockModule.requireCredentialNeedsApproval(...args),
+		) => effectFromMock(mockModule.requireCredentialNeedsApproval(...args)),
 	}),
 )
 
@@ -126,24 +126,24 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
 		...args: Parameters<
 			typeof PublishedRuntimeArtifacts.publishedPublishChecksAreCurrent
 		>
-	) => mockModule.publishedPublishChecksAreCurrent(...args),
+	) => effectFromMock(mockModule.publishedPublishChecksAreCurrent(...args)),
 	writePublishedPublishChecksVersion: (
 		...args: Parameters<
 			typeof PublishedRuntimeArtifacts.writePublishedPublishChecksVersion
 		>
-	) => mockModule.writePublishedPublishChecksVersion(...args),
+	) => effectFromMock(mockModule.writePublishedPublishChecksVersion(...args)),
 	loadPublishedSourceSnapshot: (...args: Array<unknown>) =>
-		mockModule.loadPublishedSourceSnapshot(...args),
+		effectFromMock(mockModule.loadPublishedSourceSnapshot(...args)),
 	writePublishedSourceSnapshot: (
 		...args: Parameters<
 			typeof PublishedRuntimeArtifacts.writePublishedSourceSnapshot
 		>
-	) => mockModule.writePublishedSourceSnapshot(...args),
+	) => effectFromMock(mockModule.writePublishedSourceSnapshot(...args)),
 	deletePublishedSourceSnapshot: (
 		...args: Parameters<
 			typeof PublishedRuntimeArtifacts.deletePublishedSourceSnapshot
 		>
-	) => mockModule.deletePublishedSourceSnapshot(...args),
+	) => effectFromMock(mockModule.deletePublishedSourceSnapshot(...args)),
 }))
 
 vi.mock(
@@ -153,7 +153,7 @@ vi.mock(
 		return {
 			...actual,
 			storePublishedCredentialNeeds: (input: unknown) =>
-				mockModule.storePublishedCredentialNeeds(input),
+				effectFromMock(mockModule.storePublishedCredentialNeeds(input)),
 		}
 	},
 )
@@ -165,7 +165,7 @@ vi.mock(
 		return {
 			...actual,
 			storePublishedCredentialStamp: (input: unknown) =>
-				mockModule.storePublishedCredentialStamp(input),
+				effectFromMock(mockModule.storePublishedCredentialStamp(input)),
 		}
 	},
 )
@@ -173,12 +173,12 @@ vi.mock(
 vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => ({
 	...(await importOriginal<object>()),
 	getSavedPackageById: (...args: Array<unknown>) =>
-		mockModule.getSavedPackageById(...(args as [])),
+		effectFromMock(mockModule.getSavedPackageById(...(args as []))),
 }))
 
 vi.mock('#worker/package-registry/service.ts', () => ({
 	refreshSavedPackageProjection: (...args: Array<unknown>) =>
-		mockModule.refreshSavedPackageProjection(...args),
+		effectFromMock(mockModule.refreshSavedPackageProjection(...args)),
 }))
 
 vi.mock('#worker/community/community-icon.ts', () => ({
@@ -186,7 +186,8 @@ vi.mock('#worker/community/community-icon.ts', () => ({
 		...args: Parameters<
 			typeof CommunityIcon.refreshCommunityIconForPackagePublish
 		>
-	) => mockModule.refreshCommunityIconForPackagePublish(...args),
+	) =>
+		effectFromMock(mockModule.refreshCommunityIconForPackagePublish(...args)),
 }))
 
 vi.mock('#worker/repo/identity-icon.ts', () => ({
@@ -200,7 +201,9 @@ vi.mock('#worker/repo/identity-icon.ts', () => ({
 
 vi.mock('#worker/community/sync-active-community-listing.ts', () => ({
 	syncActiveCommunityListingToPublishedCommit: (input: unknown) =>
-		mockModule.syncActiveCommunityListingToPublishedCommit(input),
+		effectFromMock(
+			mockModule.syncActiveCommunityListingToPublishedCommit(input),
+		),
 }))
 
 vi.mock(
@@ -211,7 +214,7 @@ vi.mock(
 			...actual,
 			loadLockedSavedPackage: (
 				...args: Parameters<typeof PublishLock.loadLockedSavedPackage>
-			) => mockModule.loadLockedSavedPackage(...args),
+			) => effectFromMock(mockModule.loadLockedSavedPackage(...args)),
 		}
 	},
 )
@@ -1297,3 +1300,12 @@ test('locked package with failing checks answers checks_failed, never locked or 
 	expect(mockModule.requireCredentialNeedsApproval).not.toHaveBeenCalled()
 	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

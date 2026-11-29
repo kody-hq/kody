@@ -25,36 +25,36 @@ vi.mock('./artifacts.ts', () => ({
 	isSnapshotOnlyArtifactsRemote: (...args: Array<unknown>) =>
 		mockModule.isSnapshotOnlyArtifactsRemote(...args),
 	resolveArtifactSourceHead: (...args: Array<unknown>) =>
-		mockModule.resolveArtifactSourceHead(...args),
+		effectFromMock(mockModule.resolveArtifactSourceHead(...args)),
 	resolveExistingArtifactSourceRepo: (...args: Array<unknown>) =>
-		mockModule.resolveExistingArtifactSourceRepo(...args),
+		effectFromMock(mockModule.resolveExistingArtifactSourceRepo(...args)),
 }))
 
 vi.mock('./artifact-file.ts', () => ({
 	readArtifactFileAtCommit: (...args: Array<unknown>) =>
-		mockModule.readArtifactFileAtCommit(...args),
+		effectFromMock(mockModule.readArtifactFileAtCommit(...args)),
 	readArtifactTreeAtCommit: (...args: Array<unknown>) =>
-		mockModule.readArtifactTreeAtCommit(...args),
+		effectFromMock(mockModule.readArtifactTreeAtCommit(...args)),
 }))
 
 vi.mock('./artifact-source-snapshot.ts', () => ({
 	writeArtifactSourceSnapshot: (...args: Array<unknown>) =>
-		mockModule.writeArtifactSourceSnapshot(...args),
+		effectFromMock(mockModule.writeArtifactSourceSnapshot(...args)),
 }))
 
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
 	writePublishedSourceSnapshot: (...args: Array<unknown>) =>
-		mockModule.writePublishedSourceSnapshot(...args),
+		effectFromMock(mockModule.writePublishedSourceSnapshot(...args)),
 }))
 
 vi.mock('./entity-sources.ts', () => ({
 	updateEntitySource: (...args: Array<unknown>) =>
-		mockModule.updateEntitySource(...args),
+		effectFromMock(mockModule.updateEntitySource(...args)),
 }))
 
 vi.mock('./source-sync.ts', () => ({
 	syncArtifactSourceSnapshot: (...args: Array<unknown>) =>
-		mockModule.syncArtifactSourceSnapshot(...args),
+		effectFromMock(mockModule.syncArtifactSourceSnapshot(...args)),
 }))
 
 const { forkArtifactRepo, persistForkedArtifactRepoContents } =
@@ -589,3 +589,12 @@ test('resolveCommunityForkArtifactsGitFallbackTree returns null when dest HEAD i
 		),
 	).resolves.toBeNull()
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

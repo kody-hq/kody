@@ -25,13 +25,13 @@ vi.mock('#worker/worker-bundler-modules.ts', () => ({
 
 vi.mock('#worker/package-runtime/module-graph.ts', () => ({
 	buildKodyAppBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyAppBundle(...args),
+		effectFromMock(mockModule.buildKodyAppBundle(...args)),
 	buildKodyAppClientBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyAppClientBundle(...args),
+		effectFromMock(mockModule.buildKodyAppClientBundle(...args)),
 	buildKodyImportableModuleBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyImportableModuleBundle(...args),
+		effectFromMock(mockModule.buildKodyImportableModuleBundle(...args)),
 	buildKodyModuleBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyModuleBundle(...args),
+		effectFromMock(mockModule.buildKodyModuleBundle(...args)),
 }))
 
 import { runRepoChecks } from './checks.ts'
@@ -321,3 +321,12 @@ test('runRepoChecks accepts MCP tool capabilities and rejects malformed ones by 
 		'list each MCP tool by name (\\"mcp:<server>:<tool>\\"); wildcards are not supported.',
 	)
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

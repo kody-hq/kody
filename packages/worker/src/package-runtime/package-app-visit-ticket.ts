@@ -196,6 +196,7 @@ type StoredAnonymousVisitTicket = {
 
 const liveNonces = isolateCollection(new Map<string, number>())
 const burnedNonces = isolateCollection(new Map<string, number>())
+// effect-migration: needs packages/worker/src/isolate-memo.ts:isolateMemoByKey load is typed Promise but PromiseLruCache.getOrCreate now runs create as an Effect (runtime 'Not a valid effect')
 const signingKeys = isolateMemoByKey((secret) =>
 	crypto.subtle
 		.importKey('raw', new TextEncoder().encode(secret), 'HKDF', false, [

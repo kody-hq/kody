@@ -17,9 +17,9 @@ vi.mock('./published-importable-artifact-backfill.ts', () => ({
 }))
 vi.mock('#worker/package-registry/source.ts', () => ({
 	loadPackageSourceRowForUser: (...args: Array<unknown>) =>
-		mocks.loadPackageSourceRowForUser(...args),
+		effectFromMock(mocks.loadPackageSourceRowForUser(...args)),
 	loadPackageManifestForSource: (...args: Array<unknown>) =>
-		mocks.loadPackageManifestForSource(...args),
+		effectFromMock(mocks.loadPackageManifestForSource(...args)),
 }))
 vi.mock('./published-bundle-artifacts.ts', () => ({
 	loadPublishedBundleArtifactsForPackageTargets: (...args: Array<unknown>) =>
@@ -39,7 +39,7 @@ vi.mock('./published-runtime-artifacts.ts', () => ({
 }))
 vi.mock('#mcp/capabilities/repo/package-artifact-rebuild.ts', () => ({
 	rebuildPublishedPackageArtifactsViaRepoSession: (...args: Array<unknown>) =>
-		mocks.rebuild(...args),
+		effectFromMock(mocks.rebuild(...args)),
 }))
 
 const { runPreBindingArtifactRebuild } =
@@ -319,3 +319,12 @@ test('apply fails when the published commit moves during the rebuild', async () 
 	expect(mocks.rebuild).toHaveBeenCalledTimes(1)
 	expect(result).toMatchObject({ rebuiltPackages: 0, failedPackages: 1 })
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

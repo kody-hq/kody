@@ -46,13 +46,13 @@ vi.mock('./artifacts.ts', () => {
 			...args: Parameters<typeof Artifacts.isSnapshotOnlyArtifactsRemote>
 		) => mocks.isSnapshotOnlyArtifactsRemote(...args),
 		resolveExistingArtifactSourceRepo: (...args: Array<unknown>) =>
-			mocks.resolveExistingArtifactSourceRepo(...args),
+			effectFromMock(mocks.resolveExistingArtifactSourceRepo(...args)),
 	}
 })
 
 vi.mock('./artifact-source-snapshot.ts', () => ({
 	readArtifactSourceSnapshot: (...args: Array<unknown>) =>
-		mocks.readArtifactSourceSnapshot(...args),
+		effectFromMock(mocks.readArtifactSourceSnapshot(...args)),
 }))
 
 const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47])
@@ -220,3 +220,12 @@ test('readArtifactTreeAtCommit returns null when a loopback snapshot is missing'
 	)
 	await expect(readTree()).resolves.toEqual({})
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

@@ -174,7 +174,7 @@ const mockModule = vi.hoisted(() => ({
 
 vi.mock('#worker/repo/artifact-head-cache.ts', () => ({
 	resolveCachedArtifactSourceHead: (...args: Array<unknown>) =>
-		mockModule.resolveCachedArtifactSourceHead(...args),
+		effectFromMock(mockModule.resolveCachedArtifactSourceHead(...args)),
 }))
 
 const cookieWarningMock = vi.hoisted(() => ({
@@ -201,7 +201,7 @@ vi.mock('#worker/run-records/service.ts', async (importOriginal) => ({
 	beginRunRecord: (...args: Array<unknown>) =>
 		mockModule.beginRunRecord(...args),
 	finishRunRecord: (...args: Array<unknown>) =>
-		mockModule.finishRunRecord(...args),
+		effectFromMock(mockModule.finishRunRecord(...args)),
 }))
 
 vi.mock('#worker/package-registry/source.ts', async () => {
@@ -211,9 +211,9 @@ vi.mock('#worker/package-registry/source.ts', async () => {
 	return {
 		...actual,
 		loadPackageSourceBySourceId: (...args: Array<unknown>) =>
-			mockModule.loadPackageSourceBySourceId(...args),
+			effectFromMock(mockModule.loadPackageSourceBySourceId(...args)),
 		loadServingPackageSourceBySourceId: (...args: Array<unknown>) =>
-			mockModule.loadPackageSourceBySourceId(...args),
+			effectFromMock(mockModule.loadPackageSourceBySourceId(...args)),
 	}
 })
 
@@ -229,7 +229,7 @@ vi.mock('#worker/package-runtime/realtime-session.ts', () => ({
 
 vi.mock('#worker/credentials/credential-needs-closure.ts', () => ({
 	loadPublishedCredentialNeeds: (...args: Array<unknown>) =>
-		mockModule.loadPublishedCredentialNeeds(...args),
+		effectFromMock(mockModule.loadPublishedCredentialNeeds(...args)),
 }))
 
 vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
@@ -237,7 +237,7 @@ vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
 		...args: Parameters<
 			typeof CredentialSuppliersFlag.isPackageCredentialSuppliersEnabled
 		>
-	) => mockModule.isPackageCredentialSuppliersEnabled(...args),
+	) => effectFromMock(mockModule.isPackageCredentialSuppliersEnabled(...args)),
 }))
 
 vi.mock('#app/package-app-oauth-grants.ts', async (importOriginal) => ({
@@ -245,7 +245,7 @@ vi.mock('#app/package-app-oauth-grants.ts', async (importOriginal) => ({
 		typeof import('#app/package-app-oauth-grants.ts')
 	>()),
 	findLivePackageAppOauthGrant: (...args: Array<unknown>) =>
-		mockModule.findLivePackageAppOauthGrant(...args),
+		effectFromMock(mockModule.findLivePackageAppOauthGrant(...args)),
 }))
 
 vi.mock('#worker/credentials/credential-client.ts', async (importOriginal) => {
@@ -256,7 +256,7 @@ vi.mock('#worker/credentials/credential-client.ts', async (importOriginal) => {
 	return {
 		...actual,
 		openCredentialClient: (...args: Array<unknown>) =>
-			mockModule.openCredentialClient(...args),
+			effectFromMock(mockModule.openCredentialClient(...args)),
 	}
 })
 
@@ -304,19 +304,19 @@ vi.mock('#worker/worker-bundler-modules.ts', () => ({
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: (...args: Array<unknown>) =>
-		mockModule.getSavedPackageById(...args),
+		effectFromMock(mockModule.getSavedPackageById(...args)),
 	resolveSavedPackageRef: (...args: Array<unknown>) =>
-		mockModule.resolveSavedPackageRef(...args),
+		effectFromMock(mockModule.resolveSavedPackageRef(...args)),
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceById(...args),
+		effectFromMock(mockModule.getEntitySourceById(...args)),
 }))
 
 vi.mock('#worker/repo/published-source.ts', () => ({
 	loadPublishedEntityManifest: (...args: Array<unknown>) =>
-		mockModule.loadPublishedEntityManifest(...args),
+		effectFromMock(mockModule.loadPublishedEntityManifest(...args)),
 	loadPublishedEntitySource: vi.fn(),
 }))
 
@@ -2092,3 +2092,12 @@ test('/_assets/ is the normal 404 when the served commit has no kody.app', async
 	expect(await response.text()).toBe(servedCommitWithoutAppNotFoundBody)
 	expect(mockModule.loadPackageSourceBySourceId).not.toHaveBeenCalled()
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

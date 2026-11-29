@@ -23,13 +23,13 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('./artifact-file.ts', () => ({
 	readFirstArtifactFileAtCommit: (...args: Array<unknown>) =>
-		mocks.readFirstArtifactFileAtCommit(...args),
+		effectFromMock(mocks.readFirstArtifactFileAtCommit(...args)),
 }))
 
 vi.mock('./entity-sources.ts', () => ({
 	updateEntitySource: (
 		...args: Parameters<typeof EntitySources.updateEntitySource>
-	) => mocks.updateEntitySource(...args),
+	) => effectFromMock(mocks.updateEntitySource(...args)),
 }))
 
 function createPngHeader(width: number, height: number) {
@@ -264,3 +264,12 @@ test('deleteIdentityIconAssets keeps the current commit and refresh stamps live 
 		}),
 	)
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

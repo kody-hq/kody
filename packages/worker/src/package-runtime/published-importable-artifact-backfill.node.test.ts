@@ -16,14 +16,14 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	listSavedPackagesPage: (...args: Array<unknown>) =>
-		mocks.listSavedPackagesPage(...args),
+		effectFromMock(mocks.listSavedPackagesPage(...args)),
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
 	loadPackageSourceRowForUser: (...args: Array<unknown>) =>
-		mocks.loadPackageSourceRowForUser(...args),
+		effectFromMock(mocks.loadPackageSourceRowForUser(...args)),
 	loadPackageManifestForSource: (...args: Array<unknown>) =>
-		mocks.loadPackageManifestForSource(...args),
+		effectFromMock(mocks.loadPackageManifestForSource(...args)),
 }))
 
 vi.mock('./published-bundle-artifacts.ts', () => ({
@@ -39,7 +39,9 @@ vi.mock('./published-bundle-artifacts.ts', () => ({
 
 vi.mock('#mcp/capabilities/repo/package-artifact-rebuild.ts', () => ({
 	rebuildPublishedPackageArtifactsViaRepoSession: (...args: Array<unknown>) =>
-		mocks.rebuildPublishedPackageArtifactsViaRepoSession(...args),
+		effectFromMock(
+			mocks.rebuildPublishedPackageArtifactsViaRepoSession(...args),
+		),
 }))
 
 beforeEach(() => {
@@ -341,3 +343,12 @@ test('apply fails instead of rebuilding when the published commit changes mid-fl
 		mocks.rebuildPublishedPackageArtifactsViaRepoSession,
 	).not.toHaveBeenCalled()
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

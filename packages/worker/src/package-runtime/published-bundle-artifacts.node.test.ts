@@ -136,11 +136,11 @@ beforeEach(() => {
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	advanceEntitySourceServingCommit: () => Effect.succeed(true),
 	getEntitySourceById: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceById(...args),
+		effectFromMock(mockModule.getEntitySourceById(...args)),
 	getEntitySourceByIdForUser: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceByIdForUser(...args),
+		effectFromMock(mockModule.getEntitySourceByIdForUser(...args)),
 	listEntitySourcesByIds: (db: unknown, ids: ReadonlyArray<string>) =>
-		mockModule.listEntitySourcesByIds(db, ids),
+		effectFromMock(mockModule.listEntitySourcesByIds(db, ids)),
 }))
 
 vi.mock('#worker/repo/published-bundle-artifacts-repo.ts', async () => {
@@ -151,23 +151,25 @@ vi.mock('#worker/repo/published-bundle-artifacts-repo.ts', async () => {
 	return {
 		...actual,
 		getPublishedBundleArtifactByIdentity: (...args: Array<unknown>) =>
-			mockModule.getPublishedBundleArtifactByIdentity(...args),
+			effectFromMock(mockModule.getPublishedBundleArtifactByIdentity(...args)),
 		listPublishedBundleArtifactsByIdentities: (...args: Array<unknown>) =>
-			mockModule.listPublishedBundleArtifactsByIdentities(...args),
+			effectFromMock(
+				mockModule.listPublishedBundleArtifactsByIdentities(...args),
+			),
 		insertPublishedBundleArtifactRow: (...args: Array<unknown>) =>
-			mockModule.insertPublishedBundleArtifactRow(...args),
+			effectFromMock(mockModule.insertPublishedBundleArtifactRow(...args)),
 		updatePublishedBundleArtifactRow: (...args: Array<unknown>) =>
-			mockModule.updatePublishedBundleArtifactRow(...args),
+			effectFromMock(mockModule.updatePublishedBundleArtifactRow(...args)),
 		upsertPublishedBundleArtifactRow: (
 			...args: Parameters<
 				typeof PublishedBundleArtifactRepo.upsertPublishedBundleArtifactRow
 			>
-		) => mockModule.upsertPublishedBundleArtifactRow(...args),
+		) => effectFromMock(mockModule.upsertPublishedBundleArtifactRow(...args)),
 		upsertPublishedBundleArtifactRows: (
 			...args: Parameters<
 				typeof PublishedBundleArtifactRepo.upsertPublishedBundleArtifactRows
 			>
-		) => mockModule.upsertPublishedBundleArtifactRows(...args),
+		) => effectFromMock(mockModule.upsertPublishedBundleArtifactRows(...args)),
 	}
 })
 
@@ -1287,3 +1289,12 @@ test('rebuildPublishedPackageArtifacts rebuilds a refused pre-binding importable
 		}),
 	)
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

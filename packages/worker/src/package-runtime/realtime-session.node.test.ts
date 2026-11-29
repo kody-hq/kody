@@ -18,7 +18,8 @@ const mockModule = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/orgs/is-personal-org.ts', () => ({
-	isPersonalOrg: (...args: Array<unknown>) => mockModule.isPersonalOrg(...args),
+	isPersonalOrg: (...args: Array<unknown>) =>
+		effectFromMock(mockModule.isPersonalOrg(...args)),
 }))
 
 vi.mock('./package-app-authority.ts', async (importOriginal) => ({
@@ -39,19 +40,19 @@ vi.mock('#mcp/app-runner-facet-names.ts', () => ({
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: (...args: Array<unknown>) =>
-		mockModule.getSavedPackageById(...args),
+		effectFromMock(mockModule.getSavedPackageById(...args)),
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceById(...args),
+		effectFromMock(mockModule.getEntitySourceById(...args)),
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
 	loadPackageSourceBySourceId: (...args: Array<unknown>) =>
-		mockModule.loadPackageSourceBySourceId(...args),
+		effectFromMock(mockModule.loadPackageSourceBySourceId(...args)),
 	loadServingPackageSourceBySourceId: (...args: Array<unknown>) =>
-		mockModule.loadPackageSourceBySourceId(...args),
+		effectFromMock(mockModule.loadPackageSourceBySourceId(...args)),
 }))
 
 vi.mock('./package-app.ts', () => ({
@@ -323,3 +324,12 @@ test('a personal-org hook still carries its one person as the visitor', async ()
 		role: 'admin',
 	})
 })
+
+function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<any, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}
