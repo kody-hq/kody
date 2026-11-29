@@ -41,13 +41,12 @@ to fix, before anyone is granted access.
 ## 2. Who does it run as?
 
 A hosted package app runs as one person in the owning org. By default that is
-whoever published it last. An Owner can choose someone else.
+whoever published it last. Nobody picks someone else: to change it, publish the
+app again as the person it should act as.
 
-Ask your agent to call `packageAppRunsAsGet`. It returns a username and a
-source: whether an Owner chose that person or it is just the last publisher. The
-check is live on every call, so if that person leaves the org or their account
-is suspended, the app stops acting as them and says why. It doesn't fall back to
-someone else.
+The check is live on every call, so if that person leaves the org or their
+account is suspended, the app stops acting as them and says why. It doesn't fall
+back to someone else.
 
 Signing in does not change this. A visitor who signs in with Kody brings their
 identity, so the app knows who is visiting. They do not get the runs-as person's
