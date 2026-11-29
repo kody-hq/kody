@@ -261,9 +261,12 @@ test('cleanup migration drops the What’s New schema and keeps every marketing 
 	sqlite.exec(`
 		INSERT INTO users (id, stable_user_id, whats_new_email_opt_in, whats_new_email_opt_in_updated_at, whats_new_email_opt_in_source)
 			VALUES (1, 'in', 1, '2026-11-01T00:00:00.000Z', 'signup'), (2, 'never', 0, NULL, NULL);
+		INSERT INTO whats_new_consent_outbox (id, recipient_id, opted_in, source, occurred_at, attempts, created_at)
+			VALUES ('delivered', 'in', 1, 'signup', '2026-11-01T00:00:00.000Z', 0, '2026-11-01T00:00:01.000Z');
 	`)
 	sqlite.exec(migration('0305-marketing-email-opt-in.sql'))
 	sqlite.exec(`
+		DELETE FROM marketing_consent_outbox WHERE id = 'delivered';
 		INSERT INTO users (id, stable_user_id, marketing_email_opt_in, marketing_email_opt_in_updated_at, marketing_email_opt_in_source)
 			VALUES (3, 'new-worker', 1, '2026-11-29T01:00:00.000Z', 'settings');
 		INSERT INTO marketing_consent_outbox (id, recipient_id, opted_in, source, occurred_at, attempts, created_at)
