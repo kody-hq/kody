@@ -72,7 +72,6 @@ export type AccountEmailDetailProps = {
 	onDismissBlockOffer: () => void
 	onNavigate: (href: string) => void
 	narrowState: { pendingId: string | null; error: string | null }
-	/** The rule whose confirm step is open. */
 	narrowArmedId: string | null
 	onNarrowArm: (enablementId: string | null) => void
 	onNarrowCatchAll: (input: { kodyId: string; enablementId: string }) => void
@@ -345,7 +344,7 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 							{props.narrowArmedId === rule.enablement_id ? (
 								<>
 									<p css={{ margin: 0, fontSize: typography.fontSize.sm }}>
-										It will stop running for mail from anyone else.
+										This rule will stop running for mail from anyone else.
 									</p>
 									<Button
 										type="button"
@@ -367,6 +366,7 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 										type="button"
 										variant="secondary"
 										size="sm"
+										autoFocus
 										disabled={props.narrowState.pendingId !== null}
 										onClick={() => props.onNarrowArm(null)}
 									>
