@@ -120,14 +120,17 @@ async function describeProfileSiteRoleDenial(
 	capability: SiteAccessRequirement,
 ): Promise<{ reason: McpAuthDenialReason; message: string } | null> {
 	const profileId = callerContext.profileId
-	const row = profileId
-		? await env.APP_DB.prepare(
-				`SELECT site_role FROM profiles
-				 WHERE id = ? AND package_app_id IS NOT NULL AND revoked_at IS NULL`,
-			)
-				.bind(profileId)
-				.first<{ site_role: string | null }>()
-		: null
+	const orgId = callerContext.orgBinding?.org.id
+	const row =
+		profileId && orgId
+			? await env.APP_DB.prepare(
+					`SELECT site_role FROM profiles
+					 WHERE id = ? AND org_id = ? AND package_app_id IS NOT NULL
+					   AND revoked_at IS NULL`,
+				)
+					.bind(profileId, orgId)
+					.first<{ site_role: string | null }>()
+			: null
 	const siteRole = row?.site_role
 	if (
 		siteRole &&
