@@ -40,7 +40,6 @@ import {
 } from './package-app-authority.ts'
 import {
 	ensurePackageAppProfile,
-	isPackageAppProfileEnabled,
 	loadPackageAppProfile,
 	holdsSiteRoleLive,
 	loadPackageAppProfileGrantNeeds,
@@ -178,15 +177,6 @@ export async function reconcilePackageAppProfile(input: {
 	if (typeof manifestText !== 'string') return { status: 'skipped' }
 	const manifest = JSON.parse(manifestText) as AuthoredPackageJson
 	if (!manifest.kody?.app) return { status: 'skipped' }
-	if (
-		!(await isPackageAppProfileEnabled({
-			db,
-			orgId,
-			publisherId: input.publisherId,
-		}))
-	) {
-		return { status: 'skipped' }
-	}
 	const savedPackage = await getSavedPackageById(db, {
 		userId: orgId,
 		packageId,

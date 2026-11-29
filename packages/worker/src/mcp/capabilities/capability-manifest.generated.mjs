@@ -27215,6 +27215,128 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminFeatureFlagRepoCheckOutput = {\n\tkey: string\n\tsourceId: string\n\trepoId: string | null\n\tevaluation: {\n\tenabled: boolean\n\tsource: \"override\" | \"org\" | \"global\" | \"rollout\" | \"default\"\n\trepoOverride: boolean\n}\n\trepoOverrides: Array<{\n\tsourceId: string\n\tenabled: boolean\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}"
 				},
 				{
+					"name": "adminPackageAppProfileBackfill",
+					"domain": "admin",
+					"description": "One-off: reconcile the hidden app profile of live app packages whose grants were never reconciled, exactly as republishing their live commit as the recorded publisher would (ADR 0104). Re-runnable; apps that fail stay pending. Admin-only; the list names orgs and packages, so keep it out of public places.",
+					"keywords": [
+						"admin",
+						"package app",
+						"profile",
+						"backfill"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"limit": {
+								"default": 50,
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 200
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"processed": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"remaining": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991,
+								"description": "Apps still without reconciled profile grants; run again."
+							},
+							"counts": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"enum": [
+										"granted",
+										"needs-approval",
+										"missing",
+										"skipped",
+										"failed"
+									]
+								},
+								"additionalProperties": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 9007199254740991
+								},
+								"required": [
+									"granted",
+									"needs-approval",
+									"missing",
+									"skipped",
+									"failed"
+								]
+							},
+							"apps": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"org": {
+											"type": "string"
+										},
+										"package": {
+											"type": "string"
+										},
+										"status": {
+											"type": "string",
+											"enum": [
+												"granted",
+												"needs-approval",
+												"missing",
+												"skipped",
+												"failed"
+											]
+										},
+										"detail": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											},
+											"description": "Missing grants, approval reasons, or the error."
+										}
+									},
+									"required": [
+										"org",
+										"package",
+										"status",
+										"detail"
+									],
+									"additionalProperties": false
+								},
+								"description": "One row per app processed in this run."
+							}
+						},
+						"required": [
+							"processed",
+							"remaining",
+							"counts",
+							"apps"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageAppProfileBackfillInput = {\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminPackageAppProfileBackfillOutput = {\n\tprocessed: number\n\t/** Apps still without reconciled profile grants; run again. */\n\tremaining: number\n\tcounts: Record<string, number>\n\t/** One row per app processed in this run. */\n\tapps: Array<{\n\torg: string\n\tpackage: string\n\tstatus: \"granted\" | \"needs-approval\" | \"missing\" | \"skipped\" | \"failed\"\n\t/** Missing grants, approval reasons, or the error. */\n\tdetail: Array<string>\n}>\n}"
+				},
+				{
 					"name": "adminFeatureFlagDeleteStale",
 					"domain": "admin",
 					"description": "Delete a stale feature flag (a key no longer in the code registry): its global row plus every user, org, and repo override. Same path and `feature_flag_delete_stale` audit entry as the Delete button at /admin/feature-flags. Pass dryRun: true to preview. Admin-only; never returns user content.",
