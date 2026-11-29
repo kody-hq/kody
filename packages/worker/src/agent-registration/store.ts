@@ -87,7 +87,10 @@ export function generateClaimToken() {
 export const hashAgentRegistrationSecret = hashDeviceCode
 
 export const createClaimAttempt = Effect.fn('store.createClaimAttempt')(
-	function* (now = nowSeconds()): Effect.fn.Return<AgentClaimAttempt, unknown> {
+	function* (
+		nowOverride?: number,
+	): Effect.fn.Return<AgentClaimAttempt, unknown> {
+		const now = nowOverride ?? (yield* nowSeconds())
 		const attemptToken = randomSecret('kody_cla_')
 		const userCode = generateUserCode()
 		return {
@@ -103,7 +106,8 @@ export const createClaimAttempt = Effect.fn('store.createClaimAttempt')(
 
 export const purgeExpiredAgentRegistrations = Effect.fn(
 	'store.purgeExpiredAgentRegistrations',
-)(function* (db: D1Database, now = nowSeconds()) {
+)(function* (db: D1Database, nowOverride?: number) {
+	const now = nowOverride ?? (yield* nowSeconds())
 	yield* d1('store.purgeExpiredAgentRegistrations.run', () =>
 		db
 			.prepare(`DELETE FROM ${table} WHERE expires_at < ?`)
@@ -174,7 +178,8 @@ export const findAgentRegistrationByClaimTokenHash = Effect.fn(
 /** A pending registration whose current attempt and outer window are open. */
 export const findOpenAgentRegistrationByAttemptTokenHash = Effect.fn(
 	'store.findOpenAgentRegistrationByAttemptTokenHash',
-)(function* (db: D1Database, attemptTokenHash: string, now = nowSeconds()) {
+)(function* (db: D1Database, attemptTokenHash: string, nowOverride?: number) {
+	const now = nowOverride ?? (yield* nowSeconds())
 	const row = yield* d1(
 		'store.findOpenAgentRegistrationByAttemptTokenHash.first',
 		() =>
@@ -198,8 +203,9 @@ export const replaceClaimAttempt = Effect.fn('store.replaceClaimAttempt')(
 		db: D1Database,
 		id: string,
 		attempt: AgentClaimAttempt,
-		now = nowSeconds(),
+		nowOverride?: number,
 	) {
+		const now = nowOverride ?? (yield* nowSeconds())
 		const result = yield* d1('store.replaceClaimAttempt.run', () =>
 			db
 				.prepare(
@@ -236,8 +242,9 @@ export const recordAgentClaimPoll = Effect.fn('store.recordAgentClaimPoll')(
 			AgentRegistrationRow,
 			'id' | 'last_polled_at' | 'interval_seconds'
 		>,
-		now = nowSeconds(),
+		nowOverride?: number,
 	): Effect.fn.Return<{ tooFast: boolean; intervalSeconds: number }, unknown> {
+		const now = nowOverride ?? (yield* nowSeconds())
 		const tooFast =
 			row.last_polled_at !== null &&
 			now - row.last_polled_at < row.interval_seconds
@@ -287,8 +294,9 @@ export const decideAgentRegistration = Effect.fn(
 				orgId: string
 		  }
 		| { id: string; attemptId: string; decision: 'denied'; userId: string },
-	now = nowSeconds(),
+	nowOverride?: number,
 ) {
+	const now = nowOverride ?? (yield* nowSeconds())
 	const result = yield* d1('store.decideAgentRegistration.run', () =>
 		db
 			.prepare(
@@ -315,7 +323,8 @@ export const decideAgentRegistration = Effect.fn(
 /** Moves a claimed row to consumed. Only one poll can win. */
 export const consumeClaimedAgentRegistration = Effect.fn(
 	'store.consumeClaimedAgentRegistration',
-)(function* (db: D1Database, id: string, now = nowSeconds()) {
+)(function* (db: D1Database, id: string, nowOverride?: number) {
+	const now = nowOverride ?? (yield* nowSeconds())
 	const result = yield* d1('store.consumeClaimedAgentRegistration.run', () =>
 		db
 			.prepare(

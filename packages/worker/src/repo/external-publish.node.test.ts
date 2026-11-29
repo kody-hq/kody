@@ -96,24 +96,20 @@ vi.mock(
 
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
-		Effect.sync(() => Promise.resolve(mockModule.getEntitySourceById(...args))),
+		effectFromMock(mockModule.getEntitySourceById(...args)),
 	updateEntitySource: (
 		...args: Parameters<typeof EntitySources.updateEntitySource>
-	) =>
-		Effect.sync(() => Promise.resolve(mockModule.updateEntitySource(...args))),
+	) => effectFromMock(mockModule.updateEntitySource(...args)),
 	revertEntitySourcePublishedCommitTo: (
 		...args: Parameters<
 			typeof EntitySources.revertEntitySourcePublishedCommitTo
 		>
-	) =>
-		Effect.sync(() =>
-			Promise.resolve(mockModule.revertEntitySourcePublishedCommitTo(...args)),
-		),
+	) => effectFromMock(mockModule.revertEntitySourcePublishedCommitTo(...args)),
 }))
 
 vi.mock('./checks.ts', () => ({
 	runRepoChecks: (...args: Array<unknown>) =>
-		Effect.sync(() => Promise.resolve(mockModule.runRepoChecks(...args))),
+		effectFromMock(mockModule.runRepoChecks(...args)),
 }))
 
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({

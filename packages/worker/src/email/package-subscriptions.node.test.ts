@@ -34,18 +34,10 @@ vi.mock('#worker/package-registry/source.ts', () => {
 		...source,
 		loadPackageSourceRowsForUser: (
 			input: Parameters<typeof source.loadPackageSourceRowsForUser>[0],
-		) =>
-			Effect.tryPromise({
-				try: () => source.loadPackageSourceRowsForUser(input),
-				catch: (cause) => cause,
-			}),
+		) => source.loadPackageSourceRowsForUser(input),
 		loadPackageManifestForSource: (
 			input: Parameters<typeof source.loadPackageManifestForSource>[0],
-		) =>
-			Effect.tryPromise({
-				try: () => source.loadPackageManifestForSource(input),
-				catch: (cause) => cause,
-			}),
+		) => source.loadPackageManifestForSource(input),
 	}
 })
 

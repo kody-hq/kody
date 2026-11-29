@@ -44,11 +44,9 @@ vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 
 vi.mock('#worker/package-runtime/package-app.ts', () => ({
 	buildPackageAppWorker: (...args: Array<unknown>) =>
-		Effect.sync(() => runtimeForwardMock.buildPackageAppWorker(...args)),
+		effectFromMock(runtimeForwardMock.buildPackageAppWorker(...args)),
 	createPackageAppCallerContext: (...args: Array<unknown>) =>
-		Effect.sync(() =>
-			runtimeForwardMock.createPackageAppCallerContext(...args),
-		),
+		effectFromMock(runtimeForwardMock.createPackageAppCallerContext(...args)),
 }))
 
 const { servePackageAppRequest } = await import('./package-app-serve.ts')

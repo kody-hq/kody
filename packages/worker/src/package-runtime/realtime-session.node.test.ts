@@ -25,7 +25,7 @@ vi.mock('#worker/orgs/is-personal-org.ts', () => ({
 vi.mock('./package-app-authority.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./package-app-authority.ts')>()),
 	loadPackageAppRunsAs: (...args: Array<unknown>) =>
-		Effect.sync(() => mockModule.loadPackageAppRunsAs(...args)),
+		effectFromMock(mockModule.loadPackageAppRunsAs(...args)),
 }))
 
 vi.mock('#mcp/context.ts', () => ({
@@ -57,7 +57,7 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 
 vi.mock('./package-app.ts', () => ({
 	buildPackageAppWorker: (...args: Array<unknown>) =>
-		Effect.sync(() => mockModule.buildPackageAppWorker(...args)),
+		mockModule.buildPackageAppWorker(...args),
 }))
 
 const { resolvePackageAppWorkerBuildInput, resolvePackageAppWorkerCacheKey } =

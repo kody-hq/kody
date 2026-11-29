@@ -328,7 +328,7 @@ vi.mock('#worker/package-runtime/package-app.ts', () => ({
 			user: input.user,
 		}),
 	buildPackageAppWorker: (...args: Array<unknown>) =>
-		Effect.sync(() => mockModule.buildPackageAppWorker(...args)),
+		mockModule.buildPackageAppWorker(...args),
 }))
 
 type FixtureOptions = {

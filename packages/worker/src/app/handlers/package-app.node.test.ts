@@ -280,11 +280,13 @@ function servePackageEntrypoint(
 			kody: { id: 'example', app: { entry: 'app.js' } },
 		},
 	})
-	mockModule.buildPackageAppWorker.mockResolvedValueOnce({
-		entrypointName: 'entry',
-		visit: { ticket: null, nonce: null },
-		stub: { getEntrypoint: () => ({ fetch }) },
-	})
+	mockModule.buildPackageAppWorker.mockReturnValueOnce(
+		Effect.succeed({
+			entrypointName: 'entry',
+			visit: { ticket: null, nonce: null },
+			stub: { getEntrypoint: () => ({ fetch }) },
+		}),
+	)
 }
 
 function request(path: string, init?: RequestInit) {

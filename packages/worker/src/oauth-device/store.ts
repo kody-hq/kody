@@ -63,7 +63,8 @@ export const nowSeconds = Effect.fn('store.nowSeconds')(function* () {
 
 export const purgeExpiredDeviceAuthorizations = Effect.fn(
 	'store.purgeExpiredDeviceAuthorizations',
-)(function* (db: D1Database, now = nowSeconds()) {
+)(function* (db: D1Database, nowOverride?: number) {
+	const now = nowOverride ?? (yield* nowSeconds())
 	yield* d1('store.purgeExpiredDeviceAuthorizations.run', () =>
 		db
 			.prepare(`DELETE FROM ${table} WHERE expires_at < ?`)
@@ -141,7 +142,8 @@ export const findDeviceAuthorizationByDeviceCodeHash = Effect.fn(
 /** A pending, unexpired request by its normalized user code. */
 export const findPendingDeviceAuthorizationByUserCode = Effect.fn(
 	'store.findPendingDeviceAuthorizationByUserCode',
-)(function* (db: D1Database, userCode: string, now = nowSeconds()) {
+)(function* (db: D1Database, userCode: string, nowOverride?: number) {
+	const now = nowOverride ?? (yield* nowSeconds())
 	const row = yield* d1(
 		'store.findPendingDeviceAuthorizationByUserCode.first',
 		() =>
@@ -170,8 +172,9 @@ export const recordDevicePoll = Effect.fn('store.recordDevicePoll')(function* (
 		DeviceAuthorizationRow,
 		'id' | 'last_polled_at' | 'interval_seconds'
 	>,
-	now = nowSeconds(),
+	nowOverride?: number,
 ): Effect.fn.Return<{ tooFast: boolean; intervalSeconds: number }, unknown> {
+	const now = nowOverride ?? (yield* nowSeconds())
 	const tooFast =
 		row.last_polled_at !== null &&
 		now - row.last_polled_at < row.interval_seconds
@@ -214,8 +217,9 @@ export const decideDeviceAuthorization = Effect.fn(
 	input:
 		| { id: string; decision: 'approved'; userId: string; orgId: string }
 		| { id: string; decision: 'denied'; userId: string },
-	now = nowSeconds(),
+	nowOverride?: number,
 ) {
+	const now = nowOverride ?? (yield* nowSeconds())
 	const result = yield* d1('store.decideDeviceAuthorization.run', () =>
 		db
 			.prepare(
@@ -254,8 +258,9 @@ export const decidePackageAppDeviceAuthorization = Effect.fn(
 				approvedScope: string
 		  }
 		| { id: string; decision: 'denied'; userId: string },
-	now = nowSeconds(),
+	nowOverride?: number,
 ) {
+	const now = nowOverride ?? (yield* nowSeconds())
 	const result = yield* d1(
 		'store.decidePackageAppDeviceAuthorization.run',
 		() =>
@@ -288,8 +293,9 @@ export const decideAccountDeviceAuthorization = Effect.fn(
 )(function* (
 	db: D1Database,
 	input: { id: string; decision: 'approved' | 'denied'; userId: string },
-	now = nowSeconds(),
+	nowOverride?: number,
 ) {
+	const now = nowOverride ?? (yield* nowSeconds())
 	const result = yield* d1('store.decideAccountDeviceAuthorization.run', () =>
 		db
 			.prepare(
@@ -310,8 +316,9 @@ export const updateAccountDeviceRequestJson = Effect.fn(
 )(function* (
 	db: D1Database,
 	input: { id: string; requestJson: string },
-	now = nowSeconds(),
+	nowOverride?: number,
 ) {
+	const now = nowOverride ?? (yield* nowSeconds())
 	const result = yield* d1('store.updateAccountDeviceRequestJson.run', () =>
 		db
 			.prepare(
@@ -328,7 +335,8 @@ export const updateAccountDeviceRequestJson = Effect.fn(
 /** Moves an approved row to consumed. Only one caller can win. */
 export const consumeApprovedDeviceAuthorization = Effect.fn(
 	'store.consumeApprovedDeviceAuthorization',
-)(function* (db: D1Database, id: string, now = nowSeconds()) {
+)(function* (db: D1Database, id: string, nowOverride?: number) {
+	const now = nowOverride ?? (yield* nowSeconds())
 	const result = yield* d1('store.consumeApprovedDeviceAuthorization.run', () =>
 		db
 			.prepare(

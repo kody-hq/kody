@@ -23,18 +23,15 @@ vi.mock('#worker/package-registry/source.ts', () => {
 		mocks.loadPackageManifestBySourceId,
 	)
 	return {
-		loadPackageManifestBySourceId: (...args: Array<unknown>) =>
-			Effect.tryPromise(() => source.loadPackageManifestBySourceId(...args)),
-		loadServingPackageManifestBySourceId: (...args: Array<unknown>) =>
-			Effect.tryPromise(() =>
-				source.loadServingPackageManifestBySourceId(...args),
-			),
+		loadPackageManifestBySourceId: source.loadPackageManifestBySourceId,
+		loadServingPackageManifestBySourceId:
+			source.loadServingPackageManifestBySourceId,
 		loadPackageSourceRowsForUser: (
 			input: Parameters<typeof source.loadPackageSourceRowsForUser>[0],
-		) => Effect.tryPromise(() => source.loadPackageSourceRowsForUser(input)),
+		) => source.loadPackageSourceRowsForUser(input),
 		loadPackageManifestForSource: (
 			input: Parameters<typeof source.loadPackageManifestForSource>[0],
-		) => Effect.tryPromise(() => source.loadPackageManifestForSource(input)),
+		) => source.loadPackageManifestForSource(input),
 	}
 })
 
