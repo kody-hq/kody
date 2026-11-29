@@ -729,6 +729,18 @@ while both still serve.
   storage, cookie scope, origin checks, PWA scope) stays with the owner.
 - Uses `applyMode: 'published-only'`.
 
+### `0021-detect-fork-upstream-updated-subscription`
+
+Scan-only count of packages whose `package.json#kody.subscriptions` still
+declares `community.fork.upstream_updated`. `transform` never changes a file:
+the topic's payload and fan-out differ from `follow.published`, so owners move
+their handler by hand. `applyMode: 'published-only'`, so a package whose default
+branch has moved past its published commit is scanned on its published tree.
+Count subscribers with `adminPackageCodemodScan` (`codemodId`
+`0021-detect-fork-upstream-updated-subscription`); the topic is removed once a
+scan reports zero. See
+[planned breaking changes](./planned-breaking-changes.md#communityforkupstream_updated).
+
 ## Engine
 
 The engine entry point is `runPackageCodemodStep` in

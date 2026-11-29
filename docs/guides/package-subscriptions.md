@@ -781,6 +781,11 @@ type FollowPushedEvent = {
 
 ## `community.fork.upstream_updated`
 
+This topic is deprecated and will be removed. Subscribe to `follow.published`
+instead: it fires once per active follow and names the upstream package in
+`target.name`. Its payload has no `fork`, `listing`, `previous`, or `current`
+fields, so update your handler when you switch.
+
 When a public package you forked is republished and the listing pin moves, Kody
 delivers `community.fork.upstream_updated` to packages saved by the forking
 account that declare the topic. The event is a compatibility alias emitted from
