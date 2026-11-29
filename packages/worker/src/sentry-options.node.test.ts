@@ -6,7 +6,7 @@ import {
 	getWorkerSentryOptions,
 	resolveWorkerSentryDsn,
 } from './sentry-options.ts'
-import { sandboxCpuLimitExecutionMessage } from '#mcp/executor.ts'
+import { sandboxCpuLimitExecutionMessage } from '#mcp/sandbox-cpu-limit.ts'
 import { UserCodeError } from '#worker/user-code-error.ts'
 
 test('filterSentryEvent redacts Kody credentials from event messages', () => {

@@ -9,7 +9,6 @@ import {
 	type ResolvedProvider,
 } from '@cloudflare/codemode'
 import {
-	errorCauseChainIncludes,
 	getErrorCauseChain,
 	getErrorMessage,
 } from '@kody-internal/shared/error-message.ts'
@@ -20,6 +19,10 @@ import {
 import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
 import { exports as workerExports } from 'cloudflare:workers'
 import { loadNormalizeCode } from '#worker/codemode-normalize-load.ts'
+import {
+	isSandboxCpuLimitError,
+	sandboxCpuLimitExecutionMessage,
+} from '#mcp/sandbox-cpu-limit.ts'
 import {
 	dynamicWorkerUsageTailLoaderIdSuffix,
 	type DynamicWorkerUsageTailProps,
@@ -577,25 +580,6 @@ async function settleWithin<T>(
 	} finally {
 		if (timeoutId !== undefined) clearTimeout(timeoutId)
 	}
-}
-
-/**
- * The evaluate RPC rejects with this platform string when the dynamic worker
- * running the caller's code, not the host, runs past its CPU limit. A host
- * worker over its own limit is terminated instead of rejecting a promise, so
- * a rejected evaluate is always the sandbox. Anchored so wrapped rethrows
- * from other layers keep reaching Sentry.
- */
-const sandboxCpuLimitPlatformMessagePattern =
-	/^(?:Error: )?Worker exceeded CPU time limit\.?$/
-
-export const sandboxCpuLimitExecutionMessage =
-	'Execution exceeded the per-run CPU time limit and was stopped. Do less CPU work in one run: split the work across workflow steps or separate runs, stream large data instead of buffering it, and avoid heavy hashing, encoding, or parsing loops.'
-
-function isSandboxCpuLimitError(error: unknown) {
-	return errorCauseChainIncludes(error, (message) =>
-		sandboxCpuLimitPlatformMessagePattern.test(message),
-	)
 }
 
 export function createNamedExecutionError(error: unknown) {

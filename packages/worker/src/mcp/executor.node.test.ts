@@ -37,8 +37,8 @@ import {
 	runWithDynamicWorkerEvaluationBudget,
 	type ClaimWorkerDayAttribution,
 	createSandboxRecordFetchAttemptSource,
-	sandboxCpuLimitExecutionMessage,
 } from './executor.ts'
+import { sandboxCpuLimitExecutionMessage } from '#mcp/sandbox-cpu-limit.ts'
 import {
 	durableObjectCodeUpdatedResetMessage,
 	executorSandboxTimeoutMessage,
