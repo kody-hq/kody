@@ -20,12 +20,14 @@ import {
 } from './guest-accounts.ts'
 
 const mocks = vi.hoisted(() => ({
-	sendEmail: vi.fn(async (_input: unknown) => ({ ok: true as const })),
+	sendEmail: vi.fn((_input: unknown) => Effect.succeed({ ok: true as const })),
 	scheduleFounderWelcomeEmail: vi.fn(),
 	// Never settles: a slow or stuck dispatch must not hold up a claim.
-	dispatch: vi.fn((_input: { event: unknown }) => new Promise<never>(() => {})),
+	dispatch: vi.fn(
+		(_input: { event: unknown }): Effect.Effect<never, Error> => Effect.never,
+	),
 	readAuthenticatedAppUser: vi.fn(),
-	deleteUserAccount: vi.fn(async () => {}),
+	deleteUserAccount: vi.fn(() => Effect.void),
 	exportRunHistoryPage: vi.fn(async () => ({ runs: [], nextAfterId: null })),
 }))
 vi.mock('#app/founder-welcome-email.ts', () => ({
@@ -439,9 +441,9 @@ test('signed-in merge on the claim page emits one user.guest_claimed and no user
 
 test('a failing dispatch never fails the claim', async () => {
 	const { guest } = await setup()
-	mocks.dispatch.mockImplementationOnce(() => {
-		throw new Error('dispatch exploded')
-	})
+	mocks.dispatch.mockReturnValueOnce(
+		Effect.fail(new Error('dispatch exploded')),
+	)
 	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 	const started = await runEdge(
 		claimPost(guest.claimCode, {

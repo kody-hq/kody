@@ -1,3 +1,4 @@
+import { effectRoute } from '../effect-route.ts'
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import {
@@ -33,6 +34,10 @@ export const verifyEmailDestinationHead = Effect.fn(
 	})
 	return new Response(null, { status: result.ok ? 200 : 400 })
 })
+
+export const verifyEmailDestinationHeadRoute = effectRoute(
+	verifyEmailDestinationHead,
+)
 
 export const unsubscribeTipsPost = Effect.fn(
 	'action-page-http.unsubscribeTipsPost',
@@ -99,3 +104,5 @@ export const unsubscribeTipsPost = Effect.fn(
 		headers: { 'content-type': 'text/plain; charset=utf-8' },
 	})
 })
+
+export const unsubscribeTipsPostRoute = effectRoute(unsubscribeTipsPost)

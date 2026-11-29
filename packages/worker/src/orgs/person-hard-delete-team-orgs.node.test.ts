@@ -71,8 +71,8 @@ vi.mock('#worker/org-transfer/effects.ts', () => ({
 	defaultOrgTransferEffects: () => ({}),
 }))
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
-	scheduleUserDeletedEvent: vi.fn(),
-	scheduleGuestClaimedEvent: vi.fn(),
+	scheduleUserDeletedEvent: vi.fn(() => Effect.void),
+	scheduleGuestClaimedEvent: vi.fn(() => Effect.void),
 }))
 
 const { listUnverifiedAccountPurgeCandidates, pruneUnverifiedAccounts } =

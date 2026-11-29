@@ -1,5 +1,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -8,7 +9,7 @@ import { userEmailVerificationStalledTopic } from '#worker/identity/email-verifi
 
 const mocks = vi.hoisted(() => ({
 	dispatchUserEmailVerificationStalledSubscriptionEvent: vi.fn(
-		async (_input: { event: { user: { username: string } } }) => [],
+		(_input: { event: { user: { username: string } } }) => Effect.succeed([]),
 	),
 }))
 

@@ -31,10 +31,10 @@ vi.mock('#worker/credentials/credential-detail.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof credentialDetail>()
 	return {
 		...actual,
-		loadCredentialDetail: async (
+		loadCredentialDetail: (
 			...args: Parameters<typeof actual.loadCredentialDetail>
 		) => {
-			if (mocks.detailError) throw mocks.detailError
+			if (mocks.detailError) return Effect.fail(mocks.detailError)
 			return actual.loadCredentialDetail(...args)
 		},
 	}

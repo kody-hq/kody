@@ -421,17 +421,27 @@ test('package job sync preserves runtime enabled and does not re-enable from the
 test('package job sync resumes after a committed insert loses its reply', async () => {
 	const db = createDatabase()
 	const store = createD1JobsStore(db)
-	const insertJob = vi.fn(store.insertJob).mockImplementationOnce((input) =>
-		Effect.tryPromise({
-			try: async () => {
-				await runEdge(store.insertJob(input))
-				throw new Error('job insert reply lost')
-			},
-			catch: (error) => error,
-		}),
-	)
+	const rpc =
+		<A, B>(operation: (input: A) => Effect.Effect<B, unknown>) =>
+		(input: A) =>
+			runEdge(operation(input))
+	const insertJob = vi
+		.fn(rpc(store.insertJob))
+		.mockImplementationOnce(async (input) => {
+			await runEdge(store.insertJob(input))
+			throw new Error('job insert reply lost')
+		})
 	const input = {
-		env: createJobServiceTestEnv({ APP_DB: db, JOBS: { ...store, insertJob } }),
+		env: createJobServiceTestEnv({
+			APP_DB: db,
+			JOBS: {
+				insertJob,
+				countJobsForUser: rpc(store.countJobsForUser),
+				listJobsForUser: rpc(store.listJobsForUser),
+				refreshPackageJobIdentity: rpc(store.refreshPackageJobIdentity),
+				updateJob: rpc(store.updateJob),
+			},
+		}),
 		userId: ownerIdFromStored('user-1'),
 		baseUrl: 'https://heykody.dev',
 		packageId: 'package-1',

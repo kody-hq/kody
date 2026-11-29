@@ -16,7 +16,7 @@ import {
 import { enablementMatchesInboundSender } from './sender-match.ts'
 
 vi.mock('#worker/jobs/toggle-audit.ts', () => ({
-	planEnablementToggle: () => ({}),
+	planEnablementToggle: () => Effect.succeed({}),
 	plannedEnablementToggleStatements: () => [],
 	deliverPlannedEnablementToggle: () => Effect.void,
 	toggleActorFromRequest: () => null,

@@ -31,24 +31,26 @@ import {
 const now = new Date('2026-07-08T12:00:00.000Z')
 
 const launchSignalMocks = vi.hoisted(() => ({
-	loadAdminLaunchSignals: vi.fn(async () => emptyLaunchSignals()),
+	loadAdminLaunchSignals: vi.fn(() => Effect.succeed(emptyLaunchSignals())),
 }))
 
 const fleetUsageMocks = vi.hoisted(() => ({
-	loadFleetUsageInsights: vi.fn(async () => ({
-		topRuntimeDurationConsumers: [],
-		topEventCountConsumers: [],
-		topDurationConsumersByMetric: [],
-		entitlementPressure: [],
-		dynamicWorkerCost: {
-			uniqueWorkerDays: 0,
-			estimatedGrossUsd: 0,
-			usdPerUniqueDay: 0.002,
-			includedPerAccountMonth: 1000,
-			topConsumers: [],
-			riskConsumers: [],
-		},
-	})),
+	loadFleetUsageInsights: vi.fn(() =>
+		Effect.succeed({
+			topRuntimeDurationConsumers: [],
+			topEventCountConsumers: [],
+			topDurationConsumersByMetric: [],
+			entitlementPressure: [],
+			dynamicWorkerCost: {
+				uniqueWorkerDays: 0,
+				estimatedGrossUsd: 0,
+				usdPerUniqueDay: 0.002,
+				includedPerAccountMonth: 1000,
+				topConsumers: [],
+				riskConsumers: [],
+			},
+		}),
+	),
 	loadFleetPackageErrorRateSnapshot: vi.fn<
 		typeof fleetPackageErrorRate.loadFleetPackageErrorRateSnapshot
 	>(() => Effect.succeed(null)),

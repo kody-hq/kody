@@ -521,16 +521,6 @@ export function orgBindingForPersonStatement(
 		.bind(personId)
 }
 
-export function orgBindingForPersonFromRow(
-	personId: string,
-	row: OrgBindingRow | null,
-): OrgBinding {
-	if (!row) {
-		throw new PersonalOrgBindingMissingError(personId)
-	}
-	return toBinding(row)
-}
-
 export const loadOrgBindingForPerson = Effect.fn(
 	'orgs/repo.loadOrgBindingForPerson',
 )(function* (
@@ -541,12 +531,12 @@ export const loadOrgBindingForPerson = Effect.fn(
 		readOnly: true,
 		key: `org-binding:personal:${personId}`,
 		load: Effect.fn('orgs/repo.load')(function* () {
-			return orgBindingForPersonFromRow(
-				personId,
-				yield* d1('orgs/repo.load.first', () =>
-					orgBindingForPersonStatement(db, personId).first<OrgBindingRow>(),
-				).pipe(Effect.mapError(outboundCause)),
-			)
+			const row = yield* d1('orgs/repo.load.first', () =>
+				orgBindingForPersonStatement(db, personId).first<OrgBindingRow>(),
+			).pipe(Effect.mapError(outboundCause))
+			if (!row)
+				return yield* Effect.fail(new PersonalOrgBindingMissingError(personId))
+			return toBinding(row)
 		}),
 	})
 })

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { runInNewContext } from 'node:vm'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
@@ -23,11 +24,15 @@ import {
 
 const mocks = vi.hoisted(() => ({
 	createCheckoutSession:
-		vi.fn<(...args: Array<unknown>) => Promise<{ id: string; url: string }>>(),
+		vi.fn<
+			(
+				...args: Array<unknown>
+			) => Effect.Effect<{ id: string; url: string }, unknown>
+		>(),
 	listSubscriptions:
-		vi.fn<(...args: Array<unknown>) => Promise<Array<unknown>>>(),
+		vi.fn<(...args: Array<unknown>) => Effect.Effect<Array<unknown>>>(),
 	findActivePromotionCode:
-		vi.fn<(env: unknown, code: string) => Promise<unknown>>(),
+		vi.fn<(env: unknown, code: string) => Effect.Effect<unknown, unknown>>(),
 }))
 
 vi.mock('#worker/billing/stripe-client.ts', async (importOriginal) => {
@@ -76,12 +81,14 @@ function stripeCodes(overrides: Record<string, unknown> = {}) {
 		},
 		...overrides,
 	})
-	mocks.findActivePromotionCode.mockImplementation(async (_env, name) =>
-		name === 'BLACKFRIDAY-YEARLY'
-			? code('promo_yearly', 'year')
-			: name === 'BLACKFRIDAY-MONTHLY'
-				? code('promo_monthly', 'month')
-				: null,
+	mocks.findActivePromotionCode.mockImplementation((_env, name) =>
+		Effect.succeed(
+			name === 'BLACKFRIDAY-YEARLY'
+				? code('promo_yearly', 'year')
+				: name === 'BLACKFRIDAY-MONTHLY'
+					? code('promo_monthly', 'month')
+					: null,
+		),
 	)
 }
 
@@ -135,11 +142,13 @@ beforeEach(async () => {
 		STRIPE_PRO_YEARLY_PRICE_ID: 'price_pro_yearly',
 		APP_DB: db,
 	} as unknown as Env
-	mocks.createCheckoutSession.mockResolvedValue({
-		id: 'cs_test',
-		url: 'https://checkout.stripe.com/c/pay/cs_test',
-	})
-	mocks.listSubscriptions.mockResolvedValue([])
+	mocks.createCheckoutSession.mockReturnValue(
+		Effect.succeed({
+			id: 'cs_test',
+			url: 'https://checkout.stripe.com/c/pay/cs_test',
+		}),
+	)
+	mocks.listSubscriptions.mockReturnValue(Effect.succeed([]))
 	stripeCodes()
 })
 
@@ -404,8 +413,8 @@ test('checkout goes ahead at full price whenever the campaign code cannot be app
 	expect(mistagged).toMatchObject(fullPrice)
 	expect(mistagged.promotionCodeId).toBeUndefined()
 
-	mocks.findActivePromotionCode.mockRejectedValue(
-		new StripeApiError('Stripe is down', { status: 503 }),
+	mocks.findActivePromotionCode.mockReturnValue(
+		Effect.fail(new StripeApiError('Stripe is down', { status: 503 })),
 	)
 	const stripeDown = await checkout('ada', 'ada', { interval: 'year' })
 	expect(stripeDown).toMatchObject(fullPrice)
@@ -413,8 +422,8 @@ test('checkout goes ahead at full price whenever the campaign code cannot be app
 
 	// A lookup that times out throws a plain error, not a StripeApiError.
 	consoleError.mockImplementation(() => {})
-	mocks.findActivePromotionCode.mockRejectedValue(
-		new DOMException('The operation timed out.', 'TimeoutError'),
+	mocks.findActivePromotionCode.mockReturnValue(
+		Effect.fail(new DOMException('The operation timed out.', 'TimeoutError')),
 	)
 	const timedOut = await checkout('ada', 'ada', { interval: 'year' })
 	expect(timedOut).toMatchObject(fullPrice)
@@ -423,8 +432,10 @@ test('checkout goes ahead at full price whenever the campaign code cannot be app
 	// Stripe's own coupon rule refuses the session: retry without the code
 	// and release the reservation so the person keeps their one claim.
 	stripeCodes()
-	mocks.createCheckoutSession.mockRejectedValueOnce(
-		new StripeApiError('This coupon cannot be applied', { status: 400 }),
+	mocks.createCheckoutSession.mockReturnValueOnce(
+		Effect.fail(
+			new StripeApiError('This coupon cannot be applied', { status: 400 }),
+		),
 	)
 	const refused = await checkout('ada', 'ada', { interval: 'year' })
 	expect(refused).toMatchObject(fullPrice)

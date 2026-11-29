@@ -8,7 +8,6 @@ import * as Effect from 'effect/Effect'
  * code does, through `resolveCredential` with the run's request context.
  */
 import type * as CloudflareWorkers from 'cloudflare:workers'
-import type * as InboundSender from './inbound-sender.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -62,20 +61,7 @@ vi.mock('#worker/package-registry/source.ts', () =>
 	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
 )
 
-// Exercise the real classifier through the Promise-based foundation dispatcher.
-vi.mock('./inbound-sender.ts', async (importOriginal) => {
-	const sender = await importOriginal<typeof InboundSender>()
-	return {
-		...sender,
-		classifyInboundEmailSender: (
-			...args: Parameters<typeof sender.classifyInboundEmailSender>
-		) => runEdge(sender.classifyInboundEmailSender(...args)),
-	}
-})
-
-const { classifyInboundEmailSender } = await vi.importActual<
-	typeof InboundSender
->('./inbound-sender.ts')
+const { classifyInboundEmailSender } = await import('./inbound-sender.ts')
 
 vi.mock('./mailbox-internal-read.ts', () => ({
 	listInternalEmailAttachmentsForMessage: () => Effect.succeed([]),
