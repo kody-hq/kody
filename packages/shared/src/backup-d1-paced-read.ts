@@ -21,12 +21,14 @@ import {
 	sha256HexOfBytes,
 	sha256HexOfText,
 } from './backup-d1-paced-encode.ts'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import { isRecord } from './is-record.ts'
 import { sha256Hex } from './sha256.ts'
 
 export type PacedD1ObjectReader = {
-	getText: (key: string) => Promise<{ text: string } | null>
-	getBytes: (key: string) => Promise<Uint8Array | null>
+	getText: (key: string) => Effect.Effect<{ text: string } | null, unknown>
+	getBytes: (key: string) => Effect.Effect<Uint8Array | null, unknown>
 }
 
 export type PacedD1SourceRef = { id: string; name: string }
@@ -48,12 +50,9 @@ export function parsePacedD1PartsPointer(
 ): PacedD1PartsPointer | null {
 	const trimmed = text.trim()
 	if (!trimmed.startsWith('{')) return null
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(trimmed) as unknown
-	} catch {
-		return null
-	}
+	const parsedResult = Result.try(() => JSON.parse(trimmed) as unknown)
+	if (Result.isFailure(parsedResult)) return null
+	const parsed = parsedResult.success
 	if (
 		!isRecord(parsed) ||
 		parsed.schemaVersion !== pacedD1BackupSchemaVersion ||
@@ -80,36 +79,44 @@ export function parsePacedD1PartsPointer(
 	return parsed as PacedD1PartsPointer
 }
 
-export async function loadSealedPacedD1Manifest(input: {
+export const loadSealedPacedD1Manifest = Effect.fn(
+	'backup-d1-paced.loadSealedPacedD1Manifest',
+)(function* (input: {
 	reader: PacedD1ObjectReader
 	source: PacedD1SourceRef
 	day: string
-}): Promise<{
-	manifest: PacedD1NightManifest
-	raw: string
-	key: string
-} | null> {
+}): Effect.fn.Return<
+	{
+		manifest: PacedD1NightManifest
+		raw: string
+		key: string
+	} | null,
+	unknown
+> {
 	const tier = pacedD1RetentionTierForDay(input.day)
 	const key = pacedD1SealedManifestKey(tier, input.source.id, input.day)
-	const raw = await input.reader.getText(key)
+	const raw = yield* input.reader.getText(key)
 	if (!raw) return null
 	return {
 		manifest: parsePacedD1NightManifest(JSON.parse(raw.text)),
 		raw: raw.text,
 		key,
 	}
-}
+})
 
 /**
  * Walk sealed nights backward until every table is covered by a `full` base
  * (or the chain ends). Returns oldest-first for apply.
  */
-async function loadSealedPacedD1NightChain(input: {
+const loadSealedPacedD1NightChain = Effect.fn(
+	'backup-d1-paced.loadSealedPacedD1NightChain',
+)(function* (input: {
 	reader: PacedD1ObjectReader
 	source: PacedD1SourceRef
 	day: string
-}): Promise<
-	Array<{ manifest: PacedD1NightManifest; raw: string; key: string }>
+}): Effect.fn.Return<
+	Array<{ manifest: PacedD1NightManifest; raw: string; key: string }>,
+	unknown
 > {
 	const chain: Array<{
 		manifest: PacedD1NightManifest
@@ -120,18 +127,20 @@ async function loadSealedPacedD1NightChain(input: {
 	const seen = new Set<string>()
 	while (cursor) {
 		if (seen.has(cursor)) {
-			throw new Error(`paced D1 chain cycle at ${cursor}`)
+			return yield* Effect.fail(new Error(`paced D1 chain cycle at ${cursor}`))
 		}
 		seen.add(cursor)
-		const night = await loadSealedPacedD1Manifest({
+		const night = yield* loadSealedPacedD1Manifest({
 			reader: input.reader,
 			source: input.source,
 			day: cursor,
 		})
 		if (!night) {
 			if (chain.length === 0) return []
-			throw new Error(
-				`paced D1 broken chain: missing sealed night ${cursor} for ${input.source.name}`,
+			return yield* Effect.fail(
+				new Error(
+					`paced D1 broken chain: missing sealed night ${cursor} for ${input.source.name}`,
+				),
 			)
 		}
 		chain.push(night)
@@ -142,27 +151,31 @@ async function loadSealedPacedD1NightChain(input: {
 		cursor = night.manifest.prevDay
 	}
 	return chain.reverse()
-}
+})
 
 export type SealedPacedD1Night = { manifest: PacedD1NightManifest; key: string }
 
 /** Load the chain oldest-first and verify every prevManifestSha256 link once. */
-export async function loadVerifiedPacedD1NightChain(input: {
+export const loadVerifiedPacedD1NightChain = Effect.fn(
+	'backup-d1-paced.loadVerifiedPacedD1NightChain',
+)(function* (input: {
 	reader: PacedD1ObjectReader
 	source: PacedD1SourceRef
 	day: string
-}): Promise<Array<SealedPacedD1Night>> {
-	const chain = await loadSealedPacedD1NightChain(input)
+}): Effect.fn.Return<Array<SealedPacedD1Night>, unknown> {
+	const chain = yield* loadSealedPacedD1NightChain(input)
 	for (let index = 1; index < chain.length; index += 1) {
-		const expectedPrev = await sha256Hex(chain[index - 1]!.raw)
+		const expectedPrev = yield* sha256Hex(chain[index - 1]!.raw)
 		if (chain[index]!.manifest.prevManifestSha256 !== expectedPrev) {
-			throw new Error(
-				`CHAIN BROKEN: prevManifestSha256 mismatch at ${chain[index]!.manifest.day}`,
+			return yield* Effect.fail(
+				new Error(
+					`CHAIN BROKEN: prevManifestSha256 mismatch at ${chain[index]!.manifest.day}`,
+				),
 			)
 		}
 	}
 	return chain.map(({ manifest, key }) => ({ manifest, key }))
-}
+})
 
 /** Calls `onLine` for each complete line; returns the unterminated tail. */
 function forEachCompleteLine(text: string, onLine: (line: string) => void) {
@@ -180,17 +193,19 @@ function forEachCompleteLine(text: string, onLine: (line: string) => void) {
  * Stream one night's sealed table data line by line, one part body at a time.
  * Lines are handed to `onLine` and never retained here.
  */
-export async function streamSealedPacedD1TableLines(input: {
+export const streamSealedPacedD1TableLines = Effect.fn(
+	'backup-d1-paced.streamSealedPacedD1TableLines',
+)(function* (input: {
 	reader: PacedD1ObjectReader
 	source: PacedD1SourceRef
 	day: string
 	table: string
 	tableManifest: PacedD1TableManifest
 	onLine: (line: string) => void
-	onPart?: () => Promise<void>
+	onPart?: () => Effect.Effect<void, unknown>
 	/** Only stream parts in [start, end). Each part ends at a line boundary. */
 	parts?: { start: number; end: number }
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	const tier = pacedD1RetentionTierForDay(input.day)
 	const dataKey = pacedD1SealedDataKey(
 		tier,
@@ -204,13 +219,17 @@ export async function streamSealedPacedD1TableLines(input: {
 		input.day,
 		input.table,
 	)
-	const dataObj = await input.reader.getText(dataKey)
+	const dataObj = yield* input.reader.getText(dataKey)
 	if (!dataObj) {
-		throw new Error(`paced D1 missing sealed data at ${dataKey}`)
+		return yield* Effect.fail(
+			new Error(`paced D1 missing sealed data at ${dataKey}`),
+		)
 	}
-	const indexObj = await input.reader.getText(indexKey)
+	const indexObj = yield* input.reader.getText(indexKey)
 	if (!indexObj) {
-		throw new Error(`paced D1 missing sealed index at ${indexKey}`)
+		return yield* Effect.fail(
+			new Error(`paced D1 missing sealed index at ${indexKey}`),
+		)
 	}
 
 	const dataPointer = parsePacedD1PartsPointer(dataObj.text)
@@ -219,17 +238,22 @@ export async function streamSealedPacedD1TableLines(input: {
 	if (!dataPointer) {
 		if (input.parts && input.parts.start > 0) return
 		if (
-			(await sha256HexOfText(indexObj.text)) !== input.tableManifest.indexSha256
+			(yield* sha256HexOfText(indexObj.text)) !==
+			input.tableManifest.indexSha256
 		) {
-			throw new Error(
-				`paced D1 index digest mismatch for ${input.source.name}.${input.table}`,
+			return yield* Effect.fail(
+				new Error(
+					`paced D1 index digest mismatch for ${input.source.name}.${input.table}`,
+				),
 			)
 		}
 		if (
-			(await sha256HexOfText(dataObj.text)) !== input.tableManifest.dataSha256
+			(yield* sha256HexOfText(dataObj.text)) !== input.tableManifest.dataSha256
 		) {
-			throw new Error(
-				`CORRUPT artifact ${input.table}: sha256 mismatch, refusing to restore`,
+			return yield* Effect.fail(
+				new Error(
+					`CORRUPT artifact ${input.table}: sha256 mismatch, refusing to restore`,
+				),
 			)
 		}
 		const lines: Array<string> = []
@@ -238,8 +262,8 @@ export async function streamSealedPacedD1TableLines(input: {
 		for (const line of lines) {
 			const parsed = parsePacedD1DataLine(line)
 			if (parsed.kind === 'U' && parsed.h !== '-') {
-				if ((await hashPacedD1RowLine(parsed.row)) !== parsed.h) {
-					throw new Error(`CORRUPT row in ${input.table}`)
+				if ((yield* hashPacedD1RowLine(parsed.row)) !== parsed.h) {
+					return yield* Effect.fail(new Error(`CORRUPT row in ${input.table}`))
 				}
 			}
 			input.onLine(line)
@@ -248,35 +272,45 @@ export async function streamSealedPacedD1TableLines(input: {
 	}
 
 	if (!indexPointer || indexPointer.partCount !== dataPointer.partCount) {
-		throw new Error(
-			`paced D1 parts pointer mismatch for ${input.source.name}.${input.table}`,
+		return yield* Effect.fail(
+			new Error(
+				`paced D1 parts pointer mismatch for ${input.source.name}.${input.table}`,
+			),
 		)
 	}
 	if (dataPointer.dataSha256 !== input.tableManifest.dataSha256) {
-		throw new Error(
-			`paced D1 parts data digest disagrees with manifest for ${input.source.name}.${input.table}`,
+		return yield* Effect.fail(
+			new Error(
+				`paced D1 parts data digest disagrees with manifest for ${input.source.name}.${input.table}`,
+			),
 		)
 	}
 	if (indexPointer.indexSha256 !== input.tableManifest.indexSha256) {
-		throw new Error(
-			`paced D1 parts index digest disagrees with manifest for ${input.source.name}.${input.table}`,
+		return yield* Effect.fail(
+			new Error(
+				`paced D1 parts index digest disagrees with manifest for ${input.source.name}.${input.table}`,
+			),
 		)
 	}
 
-	const chainSha = await sha256HexOfText(
+	const chainSha = yield* sha256HexOfText(
 		`${dataPointer.dataPartDigests.join('\n')}\n`,
 	)
 	if (chainSha !== input.tableManifest.dataSha256) {
-		throw new Error(
-			`paced D1 data parts chain digest mismatch for ${input.source.name}.${input.table}`,
+		return yield* Effect.fail(
+			new Error(
+				`paced D1 data parts chain digest mismatch for ${input.source.name}.${input.table}`,
+			),
 		)
 	}
-	const indexChainSha = await sha256HexOfText(
+	const indexChainSha = yield* sha256HexOfText(
 		`${indexPointer.indexPartDigests.join('\n')}\n`,
 	)
 	if (indexChainSha !== input.tableManifest.indexSha256) {
-		throw new Error(
-			`paced D1 index parts chain digest mismatch for ${input.source.name}.${input.table}`,
+		return yield* Effect.fail(
+			new Error(
+				`paced D1 index parts chain digest mismatch for ${input.source.name}.${input.table}`,
+			),
 		)
 	}
 
@@ -305,58 +339,74 @@ export async function streamSealedPacedD1TableLines(input: {
 			partIndex,
 		)
 		// Index part first so only one part body is alive at a time.
-		const indexBytes = await input.reader.getBytes(indexPartKey)
+		const indexBytes = yield* input.reader.getBytes(indexPartKey)
 		if (!indexBytes) {
-			throw new Error(
-				`paced D1 missing index part ${partIndex} at ${indexPartKey}`,
+			return yield* Effect.fail(
+				new Error(
+					`paced D1 missing index part ${partIndex} at ${indexPartKey}`,
+				),
 			)
 		}
-		const indexDigest = await sha256HexOfBytes(indexBytes)
+		const indexDigest = yield* sha256HexOfBytes(indexBytes)
 		if (indexDigest !== indexPointer.indexPartDigests[partIndex]) {
-			throw new Error(
-				`paced D1 index part ${partIndex} digest mismatch for ${input.source.name}.${input.table}`,
+			return yield* Effect.fail(
+				new Error(
+					`paced D1 index part ${partIndex} digest mismatch for ${input.source.name}.${input.table}`,
+				),
 			)
 		}
-		const dataBytes = await input.reader.getBytes(partKey)
+		const dataBytes = yield* input.reader.getBytes(partKey)
 		if (!dataBytes) {
-			throw new Error(`paced D1 missing data part ${partIndex} at ${partKey}`)
+			return yield* Effect.fail(
+				new Error(`paced D1 missing data part ${partIndex} at ${partKey}`),
+			)
 		}
-		const dataDigest = await sha256HexOfBytes(dataBytes)
+		const dataDigest = yield* sha256HexOfBytes(dataBytes)
 		if (dataDigest !== dataPointer.dataPartDigests[partIndex]) {
-			throw new Error(
-				`paced D1 data part ${partIndex} digest mismatch for ${input.source.name}.${input.table}`,
+			return yield* Effect.fail(
+				new Error(
+					`paced D1 data part ${partIndex} digest mismatch for ${input.source.name}.${input.table}`,
+				),
 			)
 		}
 		residual = forEachCompleteLine(
 			residual + new TextDecoder().decode(dataBytes),
 			input.onLine,
 		)
-		await input.onPart?.()
+		if (input.onPart) yield* input.onPart()
 	}
 	if (residual.length > 0) {
 		if (input.parts) {
-			throw new Error(
-				`paced D1 part ${end - 1} does not end at a line boundary for ${input.source.name}.${input.table}`,
+			return yield* Effect.fail(
+				new Error(
+					`paced D1 part ${end - 1} does not end at a line boundary for ${input.source.name}.${input.table}`,
+				),
 			)
 		}
 		input.onLine(residual)
 	}
-}
+})
 
 /** Parts in one sealed table data object (1 when it is not split). */
-export async function readPacedD1TablePartCount(input: {
+export const readPacedD1TablePartCount = Effect.fn(
+	'backup-d1-paced.readPacedD1TablePartCount',
+)(function* (input: {
 	reader: PacedD1ObjectReader
 	source: PacedD1SourceRef
 	day: string
 	table: string
-}): Promise<number> {
+}): Effect.fn.Return<number, unknown> {
 	const key = pacedD1SealedDataKey(
 		pacedD1RetentionTierForDay(input.day),
 		input.source.id,
 		input.day,
 		input.table,
 	)
-	const data = await input.reader.getText(key)
-	if (!data) throw new Error(`paced D1 missing sealed data at ${key}`)
+	const data = yield* input.reader.getText(key)
+	if (!data) {
+		return yield* Effect.fail(
+			new Error(`paced D1 missing sealed data at ${key}`),
+		)
+	}
 	return parsePacedD1PartsPointer(data.text)?.partCount ?? 1
-}
+})

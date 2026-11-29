@@ -1,6 +1,8 @@
+import * as Effect from 'effect/Effect'
 import { base64ToBytes, bytesToBase64 } from './base64.ts'
 import { sha256Hex } from './sha256.ts'
 import { toHex } from './hex.ts'
+import { webCrypto } from './web-crypto.ts'
 
 /**
  * JSON-stable encoding of a cell for content hashing and TSV artifacts.
@@ -127,9 +129,11 @@ export function pacedD1RowLine(
 }
 
 /** Truncated content hash stored in indexes (32 hex chars = 128 bits). */
-export async function hashPacedD1RowLine(line: string): Promise<string> {
-	return (await sha256Hex(line)).slice(0, 32)
-}
+export const hashPacedD1RowLine = Effect.fn(
+	'backup-d1-paced.hashPacedD1RowLine',
+)(function* (line: string) {
+	return (yield* sha256Hex(line)).slice(0, 32)
+})
 
 export function addPacedD1Checksum(sumHex: string, rowHash: string): string {
 	const sum = BigInt(`0x${sumHex || '0'}`)
@@ -228,13 +232,19 @@ export function parsePacedD1DataLine(line: string): PacedD1DataLine {
 	return { kind: 'U', h, k, row }
 }
 
-export async function sha256HexOfBytes(bytes: Uint8Array): Promise<string> {
-	const copy = new Uint8Array(bytes.byteLength)
-	copy.set(bytes)
-	const digest = await crypto.subtle.digest('SHA-256', copy)
-	return toHex(new Uint8Array(digest))
-}
+export const sha256HexOfBytes = Effect.fn('backup-d1-paced.sha256HexOfBytes')(
+	function* (bytes: Uint8Array) {
+		const copy = new Uint8Array(bytes.byteLength)
+		copy.set(bytes)
+		const digest = yield* webCrypto('crypto.subtle.digest', () =>
+			crypto.subtle.digest('SHA-256', copy),
+		)
+		return toHex(new Uint8Array(digest))
+	},
+)
 
-export async function sha256HexOfText(text: string): Promise<string> {
-	return sha256Hex(text)
-}
+export const sha256HexOfText = Effect.fn('backup-d1-paced.sha256HexOfText')(
+	function* (text: string) {
+		return yield* sha256Hex(text)
+	},
+)

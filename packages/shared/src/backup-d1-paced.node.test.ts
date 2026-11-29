@@ -1,3 +1,4 @@
+import { runEdge } from './effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 
@@ -175,7 +176,7 @@ test('rowid key compare matches sqlite binary order', () => {
 
 test('discoverSchema skips ephemeral tables and pages by rowid', async () => {
 	const db = asPacedDb(seedDb())
-	const schema = await discoverPacedD1Schema(db)
+	const schema = await runEdge(discoverPacedD1Schema(db))
 	expect(schema.tables.map((table) => table.name).sort()).toEqual([
 		'notes',
 		'users',
@@ -187,7 +188,7 @@ test('full night then delta restores exactly, including deletes and schema rebas
 	const sqlite = seedDb()
 	const db = asPacedDb(sqlite)
 	const sleepCalls: Array<number> = []
-	const schema0 = await discoverPacedD1Schema(db)
+	const schema0 = await runEdge(discoverPacedD1Schema(db))
 	const tableManifests0: Record<string, PacedD1TableManifest> = {}
 	const writers0: Record<
 		string,
@@ -199,23 +200,25 @@ test('full night then delta restores exactly, including deletes and schema rebas
 	for (const table of schema0.tables) {
 		const writer = createMemoryPacedD1TableWriter()
 		writers0[table.name] = writer
-		const result = await walkPacedD1Table({
-			db,
-			table,
-			mode: 'full',
-			prev: null,
-			writer,
-			opts: {
-				minPage: 2,
-				maxPage: 10,
-				targetMs: 25,
-				dutyCycle: 0.25,
-				minGapMs: 1,
-				sleep: async (ms) => {
-					sleepCalls.push(ms)
+		const result = await runEdge(
+			walkPacedD1Table({
+				db,
+				table,
+				mode: 'full',
+				prev: null,
+				writer,
+				opts: {
+					minPage: 2,
+					maxPage: 10,
+					targetMs: 25,
+					dutyCycle: 0.25,
+					minGapMs: 1,
+					sleep: async (ms) => {
+						sleepCalls.push(ms)
+					},
 				},
-			},
-		})
+			}),
+		)
 		expect(result.done).toBe(true)
 		if (!result.done) throw new Error('expected done')
 		tableManifests0[table.name] = result.manifest
@@ -229,21 +232,23 @@ test('full night then delta restores exactly, including deletes and schema rebas
 	}
 
 	expect(sleepCalls.length).toBeGreaterThan(0)
-	const built0 = await buildPacedD1NightManifest({
-		databaseName: 'kody',
-		databaseId: '8c1014d1-6b41-4695-a0a2-159071f0f919',
-		day: '2026-10-24',
-		startedAt: '2026-10-24T00:00:00.000Z',
-		finishedAt: '2026-10-24T00:01:00.000Z',
-		prevDay: null,
-		prevManifestSha256: null,
-		schema: schema0,
-		schemaStableDuringWalk: true,
-		timeTravelBookmark: '00000001-00000002-00000003-abcdef',
-		tables: tableManifests0,
-		stats: summarizePacedQueryMs(queryMs0, 1000, counters0),
-		shadow: true,
-	})
+	const built0 = await runEdge(
+		buildPacedD1NightManifest({
+			databaseName: 'kody',
+			databaseId: '8c1014d1-6b41-4695-a0a2-159071f0f919',
+			day: '2026-10-24',
+			startedAt: '2026-10-24T00:00:00.000Z',
+			finishedAt: '2026-10-24T00:01:00.000Z',
+			prevDay: null,
+			prevManifestSha256: null,
+			schema: schema0,
+			schemaStableDuringWalk: true,
+			timeTravelBookmark: '00000001-00000002-00000003-abcdef',
+			tables: tableManifests0,
+			stats: summarizePacedQueryMs(queryMs0, 1000, counters0),
+			shadow: true,
+		}),
+	)
 	const manifest0Raw = `${JSON.stringify(built0.manifest, null, 1)}\n`
 	expect(parsePacedD1NightManifest(JSON.parse(manifest0Raw))).toMatchObject({
 		shadow: true,
@@ -259,7 +264,7 @@ test('full night then delta restores exactly, including deletes and schema rebas
 		UPDATE users SET backup_probe = 'x' WHERE id = 'u2';
 	`)
 
-	const schema1 = await discoverPacedD1Schema(db)
+	const schema1 = await runEdge(discoverPacedD1Schema(db))
 	const tableManifests1: typeof tableManifests0 = {}
 	const writers1: typeof writers0 = {}
 	for (const table of schema1.tables) {
@@ -275,20 +280,22 @@ test('full night then delta restores exactly, including deletes and schema rebas
 		)
 		const writer = createMemoryPacedD1TableWriter()
 		writers1[table.name] = writer
-		const result = await walkPacedD1Table({
-			db,
-			table,
-			mode,
-			prev: prev
-				? {
-						schemaHash: prev.schemaHash,
-						openIndex: () =>
-							createMemoryPacedD1IndexReader(writers0[table.name]!.index),
-					}
-				: null,
-			writer,
-			opts: { minPage: 2, maxPage: 10, minGapMs: 0, sleep: async () => {} },
-		})
+		const result = await runEdge(
+			walkPacedD1Table({
+				db,
+				table,
+				mode,
+				prev: prev
+					? {
+							schemaHash: prev.schemaHash,
+							openIndex: () =>
+								createMemoryPacedD1IndexReader(writers0[table.name]!.index),
+						}
+					: null,
+				writer,
+				opts: { minPage: 2, maxPage: 10, minGapMs: 0, sleep: async () => {} },
+			}),
+		)
 		expect(result.done).toBe(true)
 		if (!result.done) throw new Error('expected done')
 		tableManifests1[table.name] = result.manifest
@@ -301,53 +308,59 @@ test('full night then delta restores exactly, including deletes and schema rebas
 		}
 	}
 
-	const built1 = await buildPacedD1NightManifest({
-		databaseName: 'kody',
-		databaseId: '8c1014d1-6b41-4695-a0a2-159071f0f919',
-		day: '2026-10-26',
-		startedAt: '2026-10-26T00:00:00.000Z',
-		finishedAt: '2026-10-26T00:01:00.000Z',
-		prevDay: '2026-10-24',
-		prevManifestSha256: built0.sha256,
-		schema: schema1,
-		schemaStableDuringWalk: true,
-		timeTravelBookmark: null,
-		tables: tableManifests1,
-		stats: summarizePacedQueryMs([], 10, {
-			queries: 0,
-			rowsRead: 0,
-			d1RowsRead: 0,
-			bytesOut: 0,
+	const built1 = await runEdge(
+		buildPacedD1NightManifest({
+			databaseName: 'kody',
+			databaseId: '8c1014d1-6b41-4695-a0a2-159071f0f919',
+			day: '2026-10-26',
+			startedAt: '2026-10-26T00:00:00.000Z',
+			finishedAt: '2026-10-26T00:01:00.000Z',
+			prevDay: '2026-10-24',
+			prevManifestSha256: built0.sha256,
+			schema: schema1,
+			schemaStableDuringWalk: true,
+			timeTravelBookmark: null,
+			tables: tableManifests1,
+			stats: summarizePacedQueryMs([], 10, {
+				queries: 0,
+				rowsRead: 0,
+				d1RowsRead: 0,
+				bytesOut: 0,
+			}),
+			shadow: true,
 		}),
-		shadow: true,
-	})
+	)
 	const manifest1Raw = `${JSON.stringify(built1.manifest, null, 1)}\n`
 
 	const restoreState = createEmptyPacedD1RestoreState()
-	await applyPacedD1NightToState({
-		state: restoreState,
-		night: {
-			manifest: built0.manifest,
-			manifestRaw: manifest0Raw,
-			dataByTable: {
-				users: writers0.users!.data,
-				notes: writers0.notes!.data,
+	await runEdge(
+		applyPacedD1NightToState({
+			state: restoreState,
+			night: {
+				manifest: built0.manifest,
+				manifestRaw: manifest0Raw,
+				dataByTable: {
+					users: writers0.users!.data,
+					notes: writers0.notes!.data,
+				},
 			},
-		},
-		prevManifestRaw: null,
-	})
-	await applyPacedD1NightToState({
-		state: restoreState,
-		night: {
-			manifest: built1.manifest,
-			manifestRaw: manifest1Raw,
-			dataByTable: {
-				users: writers1.users!.data,
-				notes: writers1.notes!.data,
+			prevManifestRaw: null,
+		}),
+	)
+	await runEdge(
+		applyPacedD1NightToState({
+			state: restoreState,
+			night: {
+				manifest: built1.manifest,
+				manifestRaw: manifest1Raw,
+				dataByTable: {
+					users: writers1.users!.data,
+					notes: writers1.notes!.data,
+				},
 			},
-		},
-		prevManifestRaw: manifest0Raw,
-	})
+			prevManifestRaw: manifest0Raw,
+		}),
+	)
 
 	expect(restoreState.tables.get('notes')!.size).toBe(2)
 	expect(restoreState.tables.get('users')!.size).toBe(3)
@@ -361,66 +374,72 @@ test('full night then delta restores exactly, including deletes and schema rebas
 	// Corrupted artifact must refuse restore.
 	const badState = createEmptyPacedD1RestoreState()
 	await expect(
-		applyPacedD1NightToState({
-			state: badState,
-			night: {
-				manifest: built0.manifest,
-				manifestRaw: manifest0Raw,
-				dataByTable: {
-					users: `${writers0.users!.data}tampered`,
-					notes: writers0.notes!.data,
+		runEdge(
+			applyPacedD1NightToState({
+				state: badState,
+				night: {
+					manifest: built0.manifest,
+					manifestRaw: manifest0Raw,
+					dataByTable: {
+						users: `${writers0.users!.data}tampered`,
+						notes: writers0.notes!.data,
+					},
 				},
-			},
-			prevManifestRaw: null,
-		}),
+				prevManifestRaw: null,
+			}),
+		),
 	).rejects.toThrow(/CORRUPT artifact/)
 })
 
 test('resumable table walk continues from lastRowid', async () => {
 	const db = asPacedDb(seedDb())
-	const schema = await discoverPacedD1Schema(db)
+	const schema = await runEdge(discoverPacedD1Schema(db))
 	const users = schema.tables.find((table) => table.name === 'users')!
 	const writer = createMemoryPacedD1TableWriter()
 	let nowMs = 0
-	const first = await walkPacedD1Table({
-		db,
-		table: users,
-		mode: 'full',
-		prev: null,
-		writer,
-		opts: {
-			minPage: 1,
-			maxPage: 1,
-			budgetMs: 50,
-			minGapMs: 0,
-			sleep: async () => {
-				// After the first page finishes, blow the budget before page 2.
-				nowMs = 100
+	const first = await runEdge(
+		walkPacedD1Table({
+			db,
+			table: users,
+			mode: 'full',
+			prev: null,
+			writer,
+			opts: {
+				minPage: 1,
+				maxPage: 1,
+				budgetMs: 50,
+				minGapMs: 0,
+				sleep: async () => {
+					// After the first page finishes, blow the budget before page 2.
+					nowMs = 100
+				},
+				now: () => nowMs,
 			},
-			now: () => nowMs,
-		},
-	})
+		}),
+	)
 	expect(first.done).toBe(false)
 	if (first.done) throw new Error('expected partial')
 	expect(first.count).toBe(1)
 	expect(first.lastRowid).toBeTypeOf('number')
 
-	const second = await walkPacedD1Table({
-		db,
-		table: users,
-		mode: 'full',
-		prev: null,
-		writer,
-		startAfterRowid: first.lastRowid,
-		initialPageSize: first.pageSize,
-		partial: {
-			count: first.count,
-			checksum: first.checksum,
-			upserts: first.upserts,
-			deletes: first.deletes,
-		},
-		opts: { minPage: 1, maxPage: 1, minGapMs: 0, sleep: async () => {} },
-	})
+	const second = await runEdge(
+		walkPacedD1Table({
+			db,
+			table: users,
+			mode: 'full',
+			prev: null,
+			writer,
+			startAfterRowid: first.lastRowid,
+			initialPageSize: first.pageSize,
+			partial: {
+				count: first.count,
+				checksum: first.checksum,
+				upserts: first.upserts,
+				deletes: first.deletes,
+			},
+			opts: { minPage: 1, maxPage: 1, minGapMs: 0, sleep: async () => {} },
+		}),
+	)
 	expect(second.done).toBe(true)
 	if (!second.done) throw new Error('expected done')
 	expect(second.manifest.count).toBe(3)
@@ -437,7 +456,7 @@ test('sliceUtf16Safe does not split surrogate pairs', () => {
 test('oversized blob rows split into chunked restore SQL', async () => {
 	const blob = { $b: bytesToBase64(new Uint8Array(80_000).fill(7)) }
 	const line = pacedD1RowLine([1, blob])
-	const h = await hashPacedD1RowLine(line)
+	const h = await runEdge(hashPacedD1RowLine(line))
 	const state = createEmptyPacedD1RestoreState()
 	state.lastManifest = {
 		schemaVersion: 1,
@@ -497,7 +516,7 @@ test('oversized blob rows split into chunked restore SQL', async () => {
 test('oversized text rows split into chunked restore SQL', async () => {
 	const big = 'y'.repeat(120_000)
 	const line = pacedD1RowLine([1, encodePacedD1Cell(big)])
-	const h = await hashPacedD1RowLine(line)
+	const h = await runEdge(hashPacedD1RowLine(line))
 	const state = createEmptyPacedD1RestoreState()
 	state.lastManifest = {
 		schemaVersion: 1,
@@ -568,66 +587,72 @@ test('meta duration is accepted when present on query results', async () => {
 test('delta resume does not emit false deletes for already-scanned keys', async () => {
 	const sqlite = seedDb()
 	const db = asPacedDb(sqlite)
-	const schema = await discoverPacedD1Schema(db)
+	const schema = await runEdge(discoverPacedD1Schema(db))
 	const users = schema.tables.find((table) => table.name === 'users')!
 	const baseWriter = createMemoryPacedD1TableWriter()
-	const base = await walkPacedD1Table({
-		db,
-		table: users,
-		mode: 'full',
-		prev: null,
-		writer: baseWriter,
-		opts: { minGapMs: 0, sleep: async () => {} },
-	})
+	const base = await runEdge(
+		walkPacedD1Table({
+			db,
+			table: users,
+			mode: 'full',
+			prev: null,
+			writer: baseWriter,
+			opts: { minGapMs: 0, sleep: async () => {} },
+		}),
+	)
 	expect(base.done).toBe(true)
 
 	sqlite.exec(`UPDATE users SET name = 'ada2' WHERE id = 'u3'`)
 
 	const deltaWriter = createMemoryPacedD1TableWriter()
 	let nowMs = 0
-	const first = await walkPacedD1Table({
-		db,
-		table: users,
-		mode: 'delta',
-		prev: {
-			schemaHash: users.schemaHash,
-			openIndex: () => createMemoryPacedD1IndexReader(baseWriter.index),
-		},
-		writer: deltaWriter,
-		opts: {
-			minPage: 1,
-			maxPage: 1,
-			budgetMs: 50,
-			minGapMs: 0,
-			sleep: async () => {
-				nowMs = 100
+	const first = await runEdge(
+		walkPacedD1Table({
+			db,
+			table: users,
+			mode: 'delta',
+			prev: {
+				schemaHash: users.schemaHash,
+				openIndex: () => createMemoryPacedD1IndexReader(baseWriter.index),
 			},
-			now: () => nowMs,
-		},
-	})
+			writer: deltaWriter,
+			opts: {
+				minPage: 1,
+				maxPage: 1,
+				budgetMs: 50,
+				minGapMs: 0,
+				sleep: async () => {
+					nowMs = 100
+				},
+				now: () => nowMs,
+			},
+		}),
+	)
 	expect(first.done).toBe(false)
 	if (first.done) throw new Error('expected partial')
 	const deletesAfterFirst = first.deletes
 
-	const second = await walkPacedD1Table({
-		db,
-		table: users,
-		mode: 'delta',
-		prev: {
-			schemaHash: users.schemaHash,
-			openIndex: () => createMemoryPacedD1IndexReader(baseWriter.index),
-		},
-		writer: deltaWriter,
-		startAfterRowid: first.lastRowid,
-		initialPageSize: first.pageSize,
-		partial: {
-			count: first.count,
-			checksum: first.checksum,
-			upserts: first.upserts,
-			deletes: first.deletes,
-		},
-		opts: { minPage: 1, maxPage: 1, minGapMs: 0, sleep: async () => {} },
-	})
+	const second = await runEdge(
+		walkPacedD1Table({
+			db,
+			table: users,
+			mode: 'delta',
+			prev: {
+				schemaHash: users.schemaHash,
+				openIndex: () => createMemoryPacedD1IndexReader(baseWriter.index),
+			},
+			writer: deltaWriter,
+			startAfterRowid: first.lastRowid,
+			initialPageSize: first.pageSize,
+			partial: {
+				count: first.count,
+				checksum: first.checksum,
+				upserts: first.upserts,
+				deletes: first.deletes,
+			},
+			opts: { minPage: 1, maxPage: 1, minGapMs: 0, sleep: async () => {} },
+		}),
+	)
 	expect(second.done).toBe(true)
 	if (!second.done) throw new Error('expected done')
 	expect(second.manifest.deletes).toBe(deletesAfterFirst)
@@ -640,31 +665,35 @@ test('delta resume does not emit false deletes for already-scanned keys', async 
 test('delta walk emits deletes when a high rowid disappears', async () => {
 	const sqlite = seedDb()
 	const db = asPacedDb(sqlite)
-	const schema = await discoverPacedD1Schema(db)
+	const schema = await runEdge(discoverPacedD1Schema(db))
 	const notes = schema.tables.find((table) => table.name === 'notes')!
 	const writer0 = createMemoryPacedD1TableWriter()
-	const full = await walkPacedD1Table({
-		db,
-		table: notes,
-		mode: 'full',
-		prev: null,
-		writer: writer0,
-		opts: { minGapMs: 0, sleep: async () => {} },
-	})
+	const full = await runEdge(
+		walkPacedD1Table({
+			db,
+			table: notes,
+			mode: 'full',
+			prev: null,
+			writer: writer0,
+			opts: { minGapMs: 0, sleep: async () => {} },
+		}),
+	)
 	expect(full.done).toBe(true)
 	sqlite.exec(`DELETE FROM notes WHERE id = 'n2'`)
 	const writer1 = createMemoryPacedD1TableWriter()
-	const delta = await walkPacedD1Table({
-		db,
-		table: notes,
-		mode: 'delta',
-		prev: {
-			schemaHash: notes.schemaHash,
-			openIndex: () => createMemoryPacedD1IndexReader(writer0.index),
-		},
-		writer: writer1,
-		opts: { minGapMs: 0, sleep: async () => {} },
-	})
+	const delta = await runEdge(
+		walkPacedD1Table({
+			db,
+			table: notes,
+			mode: 'delta',
+			prev: {
+				schemaHash: notes.schemaHash,
+				openIndex: () => createMemoryPacedD1IndexReader(writer0.index),
+			},
+			writer: writer1,
+			opts: { minGapMs: 0, sleep: async () => {} },
+		}),
+	)
 	expect(delta.done).toBe(true)
 	if (!delta.done) throw new Error('expected done')
 	expect(delta.manifest.deletes).toBe(1)

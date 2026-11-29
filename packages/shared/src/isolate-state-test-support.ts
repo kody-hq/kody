@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from './effect/legacy.ts'
 import { isolateStateRegistry } from './isolate-state.ts'
 
 /** Start the next case as if it ran on a fresh isolate. */
@@ -6,9 +8,15 @@ export function resetIsolateState(): void {
 }
 
 /** Await fire-and-forget work tracked by `isolateState({ pending })`. */
-export async function settleIsolateState(): Promise<void> {
-	const pending = [...isolateStateRegistry()].flatMap((slot) => [
-		...slot.pending(),
-	])
-	await Promise.all(pending)
-}
+export const settleIsolateState = Effect.fn('isolate-state.settleIsolateState')(
+	function* () {
+		const pending = [...isolateStateRegistry()].flatMap((slot) => [
+			...slot.pending(),
+		])
+		yield* Effect.forEach(
+			pending,
+			(work) => legacy('isolate-state.pending', () => work),
+			{ concurrency: 'unbounded', discard: true },
+		)
+	},
+)

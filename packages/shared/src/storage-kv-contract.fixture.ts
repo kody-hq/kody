@@ -4,6 +4,8 @@
  * both run these steps in order against a fresh bucket, so prefix listing,
  * clear, overwrite and delete behave the same in both places.
  */
+import * as Effect from 'effect/Effect'
+import { legacy } from './effect/legacy.ts'
 
 export type StorageKvContractEntry = { key: string; value: unknown }
 
@@ -62,37 +64,47 @@ export const storageKvContractSteps: Array<StorageKvContractStep> = [
 ]
 
 /** Runs every step and returns what each one produced next to what it expects. */
-export async function runStorageKvContract(driver: StorageKvContractDriver) {
+export const runStorageKvContract = Effect.fn(
+	'storage-kv-contract.runStorageKvContract',
+)(function* (driver: StorageKvContractDriver) {
 	const results: Array<{ step: string; actual: unknown; expected: unknown }> =
 		[]
 	for (const [index, step] of storageKvContractSteps.entries()) {
 		const label = `${index}: ${step.op}${'key' in step ? ` ${step.key}` : ''}${'prefix' in step && step.prefix !== undefined ? ` prefix=${step.prefix}` : ''}`
 		switch (step.op) {
 			case 'set':
-				await driver.set(step.key, step.value)
+				yield* legacy('storage-kv-contract.set', () =>
+					driver.set(step.key, step.value),
+				)
 				break
 			case 'clear':
-				await driver.clear()
+				yield* legacy('storage-kv-contract.clear', () => driver.clear())
 				break
 			case 'get':
 				results.push({
 					step: label,
-					actual: await driver.get(step.key),
+					actual: yield* legacy('storage-kv-contract.get', () =>
+						driver.get(step.key),
+					),
 					expected: step.expect,
 				})
 				break
 			case 'delete':
 				results.push({
 					step: label,
-					actual: await driver.delete(step.key),
+					actual: yield* legacy('storage-kv-contract.delete', () =>
+						driver.delete(step.key),
+					),
 					expected: step.expect,
 				})
 				break
 			case 'list':
 				results.push({
 					step: label,
-					actual: await driver.list(
-						step.prefix === undefined ? undefined : { prefix: step.prefix },
+					actual: yield* legacy('storage-kv-contract.list', () =>
+						driver.list(
+							step.prefix === undefined ? undefined : { prefix: step.prefix },
+						),
 					),
 					expected: step.expect,
 				})
@@ -100,4 +112,4 @@ export async function runStorageKvContract(driver: StorageKvContractDriver) {
 		}
 	}
 	return results
-}
+})

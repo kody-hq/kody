@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
 import {
 	addPacedD1Checksum,
 	comparePacedD1Key,
@@ -31,6 +34,7 @@ import {
 	type PacedD1TableManifest,
 	type PacedD1TableMode,
 } from './backup-d1-paced.ts'
+import { legacy } from './effect/legacy.ts'
 import { quoteSqlIdentifier } from './sql-literals.ts'
 
 export type PacedD1QueryMeta = {
@@ -73,14 +77,17 @@ export type PacedD1SchemaSnapshot = {
 }
 
 export type PacedD1IndexReader = {
-	peek: () => Promise<PacedD1IndexEntry | null>
+	peek: () => Effect.Effect<PacedD1IndexEntry | null, unknown>
 	take: () => PacedD1IndexEntry
 }
 
 export type PacedD1TableArtifactWriter = {
-	appendData: (line: string) => void | Promise<void>
-	appendIndex: (line: string) => void | Promise<void>
-	finalize: () => Promise<{ dataSha256: string; indexSha256: string }>
+	appendData: (line: string) => void | Effect.Effect<void, unknown>
+	appendIndex: (line: string) => void | Effect.Effect<void, unknown>
+	finalize: () => Effect.Effect<
+		{ dataSha256: string; indexSha256: string },
+		unknown
+	>
 }
 
 export type PacedD1WalkPageCursor = {
@@ -166,32 +173,39 @@ export type PacedD1TableWalkResult =
 			queryMs: Array<number>
 	  }
 
-function defaultSleep(ms: number) {
-	return new Promise<void>((resolve) => setTimeout(resolve, ms))
-}
+const writerStep = (step: void | Effect.Effect<void, unknown>) =>
+	Effect.isEffect(step) ? step : Effect.void
 
-export async function hashPacedD1Text(value: string): Promise<string> {
-	return sha256HexOfText(value)
-}
+export const hashPacedD1Text = Effect.fn('backup-d1-paced.hashPacedD1Text')(
+	function* (value: string) {
+		return yield* sha256HexOfText(value)
+	},
+)
 
-export async function discoverPacedD1Schema(
+export const discoverPacedD1Schema = Effect.fn(
+	'backup-d1-paced.discoverPacedD1Schema',
+)(function* (
 	db: PacedD1Database,
-): Promise<PacedD1SchemaSnapshot> {
-	const master = await db
-		.prepare(
-			`SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type, name`,
-		)
-		.bind()
-		.all()
+): Effect.fn.Return<PacedD1SchemaSnapshot, unknown> {
+	const master = yield* legacy('backup-d1-paced.sqliteMaster', () =>
+		db
+			.prepare(
+				`SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type, name`,
+			)
+			.bind()
+			.all(),
+	)
 	const tables: Array<PacedD1DiscoveredTable> = []
 	for (const row of master.results) {
 		if (row.type !== 'table') continue
 		const name = String(row.name)
 		if (pacedD1BackupSkipTables.has(name)) continue
-		const info = await db
-			.prepare(`SELECT name, pk FROM pragma_table_info(?) ORDER BY cid`)
-			.bind(name)
-			.all()
+		const info = yield* legacy('backup-d1-paced.tableInfo', () =>
+			db
+				.prepare(`SELECT name, pk FROM pragma_table_info(?) ORDER BY cid`)
+				.bind(name)
+				.all(),
+		)
 		const cols = info.results.map((col) => String(col.name))
 		const declaredPk = info.results
 			.filter((col) => Number(col.pk) > 0)
@@ -204,7 +218,7 @@ export async function discoverPacedD1Schema(
 			cols,
 			declaredPk,
 			pk: ['rowid'],
-			schemaHash: await hashPacedD1Text(sql),
+			schemaHash: yield* hashPacedD1Text(sql),
 		})
 	}
 	const extras: Array<PacedD1SchemaExtra> = []
@@ -219,16 +233,21 @@ export async function discoverPacedD1Schema(
 			sql: String(row.sql),
 		})
 	}
-	const seq = await db
-		.prepare(`SELECT name, seq FROM sqlite_sequence ORDER BY name`)
-		.bind()
-		.all()
-		.catch(() => ({ results: [] as Array<Record<string, unknown>> }))
+	const seq = yield* legacy('backup-d1-paced.sqliteSequence', () =>
+		db
+			.prepare(`SELECT name, seq FROM sqlite_sequence ORDER BY name`)
+			.bind()
+			.all(),
+	).pipe(
+		Effect.catch(() =>
+			Effect.succeed({ results: [] as Array<Record<string, unknown>> }),
+		),
+	)
 	const sqliteSequence = seq.results.map((row) => ({
 		name: String(row.name),
 		seq: Number(row.seq),
 	}))
-	const schemaHash = await hashPacedD1Text(
+	const schemaHash = yield* hashPacedD1Text(
 		JSON.stringify(
 			master.results
 				.filter((row) => !pacedD1BackupSkipTables.has(String(row.tbl_name)))
@@ -236,7 +255,7 @@ export async function discoverPacedD1Schema(
 		),
 	)
 	return { tables, extras, schemaHash, sqliteSequence }
-}
+})
 
 export function resolvePacedD1TableMode(input: {
 	day: string
@@ -259,16 +278,17 @@ export function createMemoryPacedD1IndexReader(
 	let cur: PacedD1IndexEntry | null = null
 	let done = lines.length === 0
 	return {
-		async peek() {
-			if (cur || done) return cur
-			const line = lines[i++]
-			if (line === undefined) {
-				done = true
-				return null
-			}
-			cur = parsePacedD1IndexLine(line)
-			return cur
-		},
+		peek: () =>
+			Effect.sync(() => {
+				if (cur || done) return cur
+				const line = lines[i++]
+				if (line === undefined) {
+					done = true
+					return null
+				}
+				cur = parsePacedD1IndexLine(line)
+				return cur
+			}),
 		take() {
 			const value = cur
 			if (!value) throw new Error('paced D1 index reader take() without peek')
@@ -296,12 +316,12 @@ export function createMemoryPacedD1TableWriter(): PacedD1TableArtifactWriter & {
 		appendIndex(line: string) {
 			state.index += line
 		},
-		async finalize() {
+		finalize: Effect.fnUntraced(function* () {
 			return {
-				dataSha256: await sha256HexOfText(state.data),
-				indexSha256: await sha256HexOfText(state.index),
+				dataSha256: yield* sha256HexOfText(state.data),
+				indexSha256: yield* sha256HexOfText(state.index),
 			}
-		},
+		}),
 	}
 }
 
@@ -309,171 +329,165 @@ export function createMemoryPacedD1TableWriter(): PacedD1TableArtifactWriter & {
  * Walk one table in keyset/rowid pages. Honors `budgetMs` between pages so a
  * crashed or budget-exhausted tick can resume from `lastRowid`.
  */
-export async function walkPacedD1Table(
-	input: PacedD1TableWalkInput,
-): Promise<PacedD1TableWalkResult> {
-	const opts = input.opts ?? {}
-	const targetMs = opts.targetMs ?? pacedD1BackupDefaultTargetPageMs
-	const minPage = opts.minPage ?? pacedD1BackupDefaultMinPage
-	const maxPage = opts.maxPage ?? pacedD1BackupDefaultMaxPage
-	const maxBytes = opts.maxBytes ?? pacedD1BackupDefaultMaxPageBytes
-	const dutyCycle = opts.dutyCycle ?? pacedD1BackupDefaultDutyCycle
-	const minGapMs = opts.minGapMs ?? pacedD1BackupDefaultMinGapMs
-	const sleep = opts.sleep ?? defaultSleep
-	const now = opts.now ?? Date.now
-	const started = now()
-
-	const idx =
-		input.mode === 'delta' && input.prev
-			? await input.prev.openIndex()
-			: createMemoryPacedD1IndexReader('')
-
-	let count = input.partial?.count ?? 0
-	let checksum = input.partial?.checksum ?? '0000000000000000'
-	let upserts = input.partial?.upserts ?? 0
-	let deletes = input.partial?.deletes ?? 0
-	let lastRowid = input.startAfterRowid ?? null
-	let page = input.initialPageSize ?? minPage
-	let queries = 0
-	let rowsRead = 0
-	let d1RowsRead = 0
-	let bytesOut = 0
-	const queryMs: Array<number> = []
-
-	// Delta resume reopens the previous index at or before the resume cursor
-	// (the host seeks to the persisted part). Keys at or below the cursor were
-	// already merge-joined (matched or deleted) in the earlier partial; skip
-	// them without emitting another D line.
-	if (input.mode === 'delta' && lastRowid !== null) {
-		while (true) {
-			const prev = await idx.peek()
-			if (!prev) break
-			const prevRowid = Number(prev.k[0])
-			if (!(prevRowid <= lastRowid)) break
-			idx.take()
-		}
-	}
-
-	const selCols = ['__rowid', ...input.table.cols]
-	const colList = [
-		`rowid AS __rowid`,
-		...input.table.cols.map((col) => quoteSqlIdentifier(col)),
-	].join(', ')
-
-	const emitDelete = async (k: Array<PacedD1EncodedCell>) => {
-		await input.writer.appendData(formatPacedD1DeleteLine(k))
-		deletes++
-	}
-
-	const partialResult = (): Extract<
-		PacedD1TableWalkResult,
-		{ done: false }
-	> => ({
-		done: false,
-		lastRowid: lastRowid!,
-		pageSize: page,
-		count,
-		checksum,
-		upserts,
-		deletes,
-		queries,
-		rowsRead,
-		d1RowsRead,
-		bytesOut,
-		queryMs,
-	})
-
-	while (true) {
-		if (
-			lastRowid !== null &&
-			((opts.budgetMs !== undefined && now() - started >= opts.budgetMs) ||
-				(opts.budgetBytes !== undefined && bytesOut >= opts.budgetBytes) ||
-				opts.shouldStop?.() === true)
-		) {
-			return partialResult()
+export const walkPacedD1Table = Effect.fn('backup-d1-paced.walkPacedD1Table')(
+	function* (
+		input: PacedD1TableWalkInput,
+	): Effect.fn.Return<PacedD1TableWalkResult, unknown> {
+		const opts = input.opts ?? {}
+		const targetMs = opts.targetMs ?? pacedD1BackupDefaultTargetPageMs
+		const minPage = opts.minPage ?? pacedD1BackupDefaultMinPage
+		const maxPage = opts.maxPage ?? pacedD1BackupDefaultMaxPage
+		const maxBytes = opts.maxBytes ?? pacedD1BackupDefaultMaxPageBytes
+		const dutyCycle = opts.dutyCycle ?? pacedD1BackupDefaultDutyCycle
+		const minGapMs = opts.minGapMs ?? pacedD1BackupDefaultMinGapMs
+		const injectedSleep = opts.sleep
+		const sleep = (ms: number) =>
+			injectedSleep
+				? legacy('backup-d1-paced.sleep', () => injectedSleep(ms))
+				: Effect.sleep(Duration.millis(ms))
+		const injectedNow = opts.now
+		const now = injectedNow ? Effect.sync(injectedNow) : Clock.currentTimeMillis
+		const started = yield* now
+		const onPage = (info: PacedD1WalkPageCursor) => {
+			const handler = opts.onPage
+			if (!handler) return Effect.void
+			return legacy('backup-d1-paced.onPage', () =>
+				Promise.resolve(handler(info)),
+			)
 		}
 
-		const sql =
-			lastRowid === null
-				? `SELECT ${colList} FROM ${quoteSqlIdentifier(input.table.name)} ORDER BY rowid LIMIT ?`
-				: `SELECT ${colList} FROM ${quoteSqlIdentifier(input.table.name)} WHERE rowid > ? ORDER BY rowid LIMIT ?`
-		const bound =
-			lastRowid === null
-				? input.db.prepare(sql).bind(page)
-				: input.db.prepare(sql).bind(lastRowid, page)
-		const res = await bound.all()
-		queries++
-		const durationMs = res.meta?.duration ?? 0
-		d1RowsRead += res.meta?.rows_read ?? 0
-		queryMs.push(durationMs)
-		const rows = res.results
-		rowsRead += rows.length
-		let pageBytes = 0
+		const prev = input.prev
+		const idx =
+			input.mode === 'delta' && prev
+				? yield* legacy('backup-d1-paced.openIndex', () =>
+						Promise.resolve(prev.openIndex()),
+					)
+				: createMemoryPacedD1IndexReader('')
 
-		for (const obj of rows) {
-			const vals = selCols.map((col) => encodePacedD1Cell(obj[col]))
-			const k: Array<PacedD1EncodedCell> = [vals[0]!]
-			const line = pacedD1RowLine(vals)
-			pageBytes += line.length
-			const h = await hashPacedD1RowLine(line)
-			count++
-			checksum = addPacedD1Checksum(checksum, h)
-			await input.writer.appendIndex(formatPacedD1IndexLine({ h, k }))
+		let count = input.partial?.count ?? 0
+		let checksum = input.partial?.checksum ?? '0000000000000000'
+		let upserts = input.partial?.upserts ?? 0
+		let deletes = input.partial?.deletes ?? 0
+		let lastRowid = input.startAfterRowid ?? null
+		let page = input.initialPageSize ?? minPage
+		let queries = 0
+		let rowsRead = 0
+		let d1RowsRead = 0
+		let bytesOut = 0
+		const queryMs: Array<number> = []
 
-			let changed = true
+		// Delta resume reopens the previous index at or before the resume cursor
+		// (the host seeks to the persisted part). Keys at or below the cursor were
+		// already merge-joined (matched or deleted) in the earlier partial; skip
+		// them without emitting another D line.
+		if (input.mode === 'delta' && lastRowid !== null) {
 			while (true) {
-				const prev = await idx.peek()
-				if (!prev) break
-				const cmp = comparePacedD1Key(prev.k, k)
-				if (cmp < 0) {
-					await emitDelete(idx.take().k)
-					continue
-				}
-				if (cmp === 0) {
-					changed = idx.take().h !== h
-				}
-				break
+				const prevEntry = yield* idx.peek()
+				if (!prevEntry) break
+				const prevRowid = Number(prevEntry.k[0])
+				if (!(prevRowid <= lastRowid)) break
+				idx.take()
 			}
-			if (input.mode === 'full' || changed) {
-				await input.writer.appendData(
-					formatPacedD1UpsertLine({ h, k, row: line }),
-				)
-				upserts++
-				bytesOut += line.length
-			}
-			lastRowid = Number(vals[0])
 		}
 
-		await opts.onPage?.({
-			table: input.table.name,
-			ms: durationMs,
-			rows: rows.length,
-			page,
-			lastRowid,
+		const selCols = ['__rowid', ...input.table.cols]
+		const colList = [
+			`rowid AS __rowid`,
+			...input.table.cols.map((col) => quoteSqlIdentifier(col)),
+		].join(', ')
+
+		const emitDelete = Effect.fnUntraced(function* (
+			k: Array<PacedD1EncodedCell>,
+		) {
+			yield* writerStep(input.writer.appendData(formatPacedD1DeleteLine(k)))
+			deletes++
+		})
+
+		const partialResult = (): Extract<
+			PacedD1TableWalkResult,
+			{ done: false }
+		> => ({
+			done: false,
+			lastRowid: lastRowid!,
 			pageSize: page,
 			count,
 			checksum,
 			upserts,
 			deletes,
-			phase: 'page',
+			queries,
+			rowsRead,
+			d1RowsRead,
+			bytesOut,
+			queryMs,
 		})
 
-		if (
-			lastRowid !== null &&
-			((opts.budgetMs !== undefined && now() - started >= opts.budgetMs) ||
-				(opts.budgetBytes !== undefined && bytesOut >= opts.budgetBytes) ||
-				opts.shouldStop?.() === true)
-		) {
-			return partialResult()
-		}
-
-		if (rows.length < page) {
-			while (await idx.peek()) {
-				await emitDelete(idx.take().k)
+		while (true) {
+			if (
+				lastRowid !== null &&
+				((opts.budgetMs !== undefined &&
+					(yield* now) - started >= opts.budgetMs) ||
+					(opts.budgetBytes !== undefined && bytesOut >= opts.budgetBytes) ||
+					opts.shouldStop?.() === true)
+			) {
+				return partialResult()
 			}
-			// Allow the host to flush the last part before finalize hashes the
-			// (hopefully empty/small) residual buffer.
-			await opts.onPage?.({
+
+			const sql =
+				lastRowid === null
+					? `SELECT ${colList} FROM ${quoteSqlIdentifier(input.table.name)} ORDER BY rowid LIMIT ?`
+					: `SELECT ${colList} FROM ${quoteSqlIdentifier(input.table.name)} WHERE rowid > ? ORDER BY rowid LIMIT ?`
+			const bound =
+				lastRowid === null
+					? input.db.prepare(sql).bind(page)
+					: input.db.prepare(sql).bind(lastRowid, page)
+			const res = yield* legacy('backup-d1-paced.page', () => bound.all())
+			queries++
+			const durationMs = res.meta?.duration ?? 0
+			d1RowsRead += res.meta?.rows_read ?? 0
+			queryMs.push(durationMs)
+			const rows = res.results
+			rowsRead += rows.length
+			let pageBytes = 0
+
+			for (const obj of rows) {
+				const vals = selCols.map((col) => encodePacedD1Cell(obj[col]))
+				const k: Array<PacedD1EncodedCell> = [vals[0]!]
+				const line = pacedD1RowLine(vals)
+				pageBytes += line.length
+				const h = yield* hashPacedD1RowLine(line)
+				count++
+				checksum = addPacedD1Checksum(checksum, h)
+				yield* writerStep(
+					input.writer.appendIndex(formatPacedD1IndexLine({ h, k })),
+				)
+
+				let changed = true
+				while (true) {
+					const prevEntry = yield* idx.peek()
+					if (!prevEntry) break
+					const cmp = comparePacedD1Key(prevEntry.k, k)
+					if (cmp < 0) {
+						yield* emitDelete(idx.take().k)
+						continue
+					}
+					if (cmp === 0) {
+						changed = idx.take().h !== h
+					}
+					break
+				}
+				if (input.mode === 'full' || changed) {
+					yield* writerStep(
+						input.writer.appendData(
+							formatPacedD1UpsertLine({ h, k, row: line }),
+						),
+					)
+					upserts++
+					bytesOut += line.length
+				}
+				lastRowid = Number(vals[0])
+			}
+
+			yield* onPage({
 				table: input.table.name,
 				ms: durationMs,
 				rows: rows.length,
@@ -484,45 +498,76 @@ export async function walkPacedD1Table(
 				checksum,
 				upserts,
 				deletes,
-				phase: 'before-finalize',
+				phase: 'page',
 			})
-			const hashes = await input.writer.finalize()
-			return {
-				done: true,
-				manifest: {
-					mode: input.mode,
-					schemaHash: input.table.schemaHash,
-					sql: input.table.sql,
-					cols: selCols,
-					pk: ['rowid'],
-					declaredPk: input.table.declaredPk,
+
+			if (
+				lastRowid !== null &&
+				((opts.budgetMs !== undefined &&
+					(yield* now) - started >= opts.budgetMs) ||
+					(opts.budgetBytes !== undefined && bytesOut >= opts.budgetBytes) ||
+					opts.shouldStop?.() === true)
+			) {
+				return partialResult()
+			}
+
+			if (rows.length < page) {
+				while (yield* idx.peek()) {
+					yield* emitDelete(idx.take().k)
+				}
+				// Allow the host to flush the last part before finalize hashes the
+				// (hopefully empty/small) residual buffer.
+				yield* onPage({
+					table: input.table.name,
+					ms: durationMs,
+					rows: rows.length,
+					page,
+					lastRowid,
+					pageSize: page,
 					count,
 					checksum,
 					upserts,
 					deletes,
-					dataSha256: hashes.dataSha256,
-					indexSha256: hashes.indexSha256,
-				},
-				queries,
-				rowsRead,
-				d1RowsRead,
-				bytesOut,
-				queryMs,
+					phase: 'before-finalize',
+				})
+				const hashes = yield* input.writer.finalize()
+				return {
+					done: true,
+					manifest: {
+						mode: input.mode,
+						schemaHash: input.table.schemaHash,
+						sql: input.table.sql,
+						cols: selCols,
+						pk: ['rowid'],
+						declaredPk: input.table.declaredPk,
+						count,
+						checksum,
+						upserts,
+						deletes,
+						dataSha256: hashes.dataSha256,
+						indexSha256: hashes.indexSha256,
+					},
+					queries,
+					rowsRead,
+					d1RowsRead,
+					bytesOut,
+					queryMs,
+				}
 			}
-		}
 
-		page = adaptPacedPageSize({
-			page,
-			durationMs,
-			pageBytes,
-			targetMs,
-			minPage,
-			maxPage,
-			maxBytes,
-		})
-		await sleep(pacedBackupGapMs({ durationMs, dutyCycle, minGapMs }))
-	}
-}
+			page = adaptPacedPageSize({
+				page,
+				durationMs,
+				pageBytes,
+				targetMs,
+				minPage,
+				maxPage,
+				maxBytes,
+			})
+			yield* sleep(pacedBackupGapMs({ durationMs, dutyCycle, minGapMs }))
+		}
+	},
+)
 
 export function summarizePacedQueryMs(
 	queryMs: Array<number>,
@@ -557,7 +602,9 @@ export function summarizePacedQueryMs(
 	}
 }
 
-export async function buildPacedD1NightManifest(input: {
+export const buildPacedD1NightManifest = Effect.fn(
+	'backup-d1-paced.buildPacedD1NightManifest',
+)(function* (input: {
 	databaseName: string
 	databaseId: string
 	day: string
@@ -571,7 +618,10 @@ export async function buildPacedD1NightManifest(input: {
 	tables: Record<string, PacedD1TableManifest>
 	stats: PacedD1NightStats
 	shadow: boolean
-}): Promise<{ manifest: PacedD1NightManifest; sha256: string }> {
+}): Effect.fn.Return<
+	{ manifest: PacedD1NightManifest; sha256: string },
+	unknown
+> {
 	const manifest: PacedD1NightManifest = {
 		schemaVersion: pacedD1BackupSchemaVersion,
 		databaseName: input.databaseName,
@@ -592,5 +642,5 @@ export async function buildPacedD1NightManifest(input: {
 		shadow: input.shadow,
 	}
 	const raw = `${JSON.stringify(manifest, null, 1)}\n`
-	return { manifest, sha256: await sha256HexOfText(raw) }
-}
+	return { manifest, sha256: yield* sha256HexOfText(raw) }
+})

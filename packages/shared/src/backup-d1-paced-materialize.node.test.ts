@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from './effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 
 import { expect, test } from 'vitest'
@@ -32,32 +34,38 @@ async function restoreInto(
 	db: DatabaseSync,
 	units?: Array<PacedD1RestoreUnit>,
 ) {
-	const { reader } = await buildSealedPacedChain()
-	const chain = await loadVerifiedPacedD1NightChain({
-		reader,
-		source: pacedTestSource,
-		day: pacedTestTipDay,
-	})
+	const { reader } = await runEdge(buildSealedPacedChain())
+	const chain = await runEdge(
+		loadVerifiedPacedD1NightChain({
+			reader,
+			source: pacedTestSource,
+			day: pacedTestTipDay,
+		}),
+	)
 	const planned =
 		units ??
-		(await planPacedD1Restore({
-			reader,
-			source: pacedTestSource,
-			chain,
-			partsPerUnit: 1,
-		}))
+		(await runEdge(
+			planPacedD1Restore({
+				reader,
+				source: pacedTestSource,
+				chain,
+				partsPerUnit: 1,
+			}),
+		))
 	let rows = 0
 	for (const unit of planned) {
-		const result = await runPacedD1RestoreUnit({
-			reader,
-			source: pacedTestSource,
-			chain,
-			unit,
-			maxChunkBytes: 1024,
-			importChunk: async (sql) => {
-				db.exec(sql)
-			},
-		})
+		const result = await runEdge(
+			runPacedD1RestoreUnit({
+				reader,
+				source: pacedTestSource,
+				chain,
+				unit,
+				maxChunkBytes: 1024,
+				importChunk: async (sql) => {
+					db.exec(sql)
+				},
+			}),
+		)
 		rows += result.rows
 	}
 	return { planned, rows, tip: chain[chain.length - 1]!.manifest }
@@ -77,12 +85,14 @@ async function scanTarget(db: DatabaseSync, cols: Array<string>) {
 			afterRowid: scan.lastRowid,
 			limit: 2,
 		})
-		scan = await scanPacedD1TargetPage({
-			cols,
-			rows: db.prepare(sql).all() as Array<Record<string, unknown>>,
-			limit: 2,
-			scan,
-		})
+		scan = await runEdge(
+			scanPacedD1TargetPage({
+				cols,
+				rows: db.prepare(sql).all() as Array<Record<string, unknown>>,
+				limit: 2,
+				scan,
+			}),
+		)
 	}
 	return scan
 }
@@ -153,36 +163,40 @@ test('oversized JSON and BLOB cells restore whole under CHECK constraints', () =
 })
 
 test('a corrupt base part fails the unit instead of restoring it', async () => {
-	const { reader } = await buildSealedPacedChain()
-	const chain = await loadVerifiedPacedD1NightChain({
-		reader,
-		source: pacedTestSource,
-		day: pacedTestTipDay,
-	})
+	const { reader } = await runEdge(buildSealedPacedChain())
+	const chain = await runEdge(
+		loadVerifiedPacedD1NightChain({
+			reader,
+			source: pacedTestSource,
+			day: pacedTestTipDay,
+		}),
+	)
 	const tampered: PacedD1ObjectReader = {
 		getText: reader.getText,
-		async getBytes(key) {
-			const bytes = await reader.getBytes(key)
-			return key ===
-				pacedD1SealedDataPartKey(
-					pacedD1RetentionTierForDay(pacedTestBaseDay),
-					pacedTestSource.id,
-					pacedTestBaseDay,
-					pacedTestTable,
-					1,
-				) && bytes
-				? new TextEncoder().encode('U\tbad\n')
-				: bytes
-		},
+		getBytes: (key) =>
+			Effect.map(reader.getBytes(key), (bytes) =>
+				key ===
+					pacedD1SealedDataPartKey(
+						pacedD1RetentionTierForDay(pacedTestBaseDay),
+						pacedTestSource.id,
+						pacedTestBaseDay,
+						pacedTestTable,
+						1,
+					) && bytes
+					? new TextEncoder().encode('U\tbad\n')
+					: bytes,
+			),
 	}
 	await expect(
-		runPacedD1RestoreUnit({
-			reader: tampered,
-			source: pacedTestSource,
-			chain,
-			unit: { kind: 'base', table: pacedTestTable, partStart: 1, partEnd: 2 },
-			maxChunkBytes: 1024,
-			importChunk: async () => {},
-		}),
+		runEdge(
+			runPacedD1RestoreUnit({
+				reader: tampered,
+				source: pacedTestSource,
+				chain,
+				unit: { kind: 'base', table: pacedTestTable, partStart: 1, partEnd: 2 },
+				maxChunkBytes: 1024,
+				importChunk: async () => {},
+			}),
+		),
 	).rejects.toThrow()
 })

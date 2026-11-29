@@ -3,6 +3,7 @@
  * empty target database, one bounded unit at a time. Memory per unit is one
  * base part plus the rows the deltas touched since that base.
  */
+import * as Effect from 'effect/Effect'
 import {
 	addPacedD1Checksum,
 	encodePacedD1Cell,
@@ -22,6 +23,7 @@ import {
 	pacedD1RestoreScratchTable,
 	type PacedD1RestoreSqlStats,
 } from './backup-d1-paced-restore.ts'
+import { legacy } from './effect/legacy.ts'
 import { quoteSqlIdentifier, quoteSqlString } from './sql-literals.ts'
 
 export type PacedD1RestoreUnit =
@@ -64,24 +66,32 @@ export function pacedD1TargetPageSql(input: {
  * Fold one page of target rows into a scan, hashing each row with the backup
  * encoding so the result compares directly with the sealed manifest.
  */
-export async function scanPacedD1TargetPage(input: {
+export const scanPacedD1TargetPage = Effect.fn(
+	'backup-d1-paced.scanPacedD1TargetPage',
+)(function* (input: {
 	cols: Array<string>
 	rows: Array<Record<string, unknown>>
 	limit: number
 	scan: PacedD1TargetScan
-}): Promise<PacedD1TargetScan> {
+}) {
 	let { count, checksum, lastRowid } = input.scan
 	for (const row of input.rows) {
 		const vals = input.cols.map((col) => encodePacedD1Cell(row[col]))
 		checksum = addPacedD1Checksum(
 			checksum,
-			await hashPacedD1RowLine(pacedD1RowLine(vals)),
+			yield* hashPacedD1RowLine(pacedD1RowLine(vals)),
 		)
 		count += 1
 		lastRowid = Number(vals[0])
 	}
-	return { count, checksum, lastRowid, done: input.rows.length < input.limit }
-}
+	const scan: PacedD1TargetScan = {
+		count,
+		checksum,
+		lastRowid,
+		done: input.rows.length < input.limit,
+	}
+	return scan
+})
 
 function tipOf(chain: Array<SealedPacedD1Night>) {
 	const tip = chain[chain.length - 1]
@@ -110,17 +120,19 @@ function tableSegment(chain: Array<SealedPacedD1Night>, table: string) {
 	}
 }
 
-export async function planPacedD1Restore(input: {
+export const planPacedD1Restore = Effect.fn(
+	'backup-d1-paced.planPacedD1Restore',
+)(function* (input: {
 	reader: PacedD1ObjectReader
 	source: PacedD1SourceRef
 	chain: Array<SealedPacedD1Night>
 	partsPerUnit: number
-}): Promise<Array<PacedD1RestoreUnit>> {
+}): Effect.fn.Return<Array<PacedD1RestoreUnit>, unknown> {
 	const units: Array<PacedD1RestoreUnit> = [{ kind: 'schema' }]
 	for (const table of Object.keys(tipOf(input.chain).tables)) {
 		const { baseIndex } = tableSegment(input.chain, table)
 		if (baseIndex >= 0) {
-			const partCount = await readPacedD1TablePartCount({
+			const partCount = yield* readPacedD1TablePartCount({
 				reader: input.reader,
 				source: input.source,
 				day: input.chain[baseIndex]!.manifest.day,
@@ -139,50 +151,54 @@ export async function planPacedD1Restore(input: {
 	}
 	units.push({ kind: 'finish' })
 	return units
-}
+})
 
 type TouchedRow = { row: string } | null
 
 /** rowid -> latest delta row (null when a later delta deleted it). */
-async function readTouchedRows(input: {
-	reader: PacedD1ObjectReader
-	source: PacedD1SourceRef
-	chain: Array<SealedPacedD1Night>
-	table: string
-}): Promise<Map<number, TouchedRow>> {
-	const { deltaStart } = tableSegment(input.chain, input.table)
-	const touched = new Map<number, TouchedRow>()
-	for (let index = deltaStart; index < input.chain.length; index += 1) {
-		const night = input.chain[index]!.manifest
-		await streamSealedPacedD1TableLines({
-			reader: input.reader,
-			source: input.source,
-			day: night.day,
-			table: input.table,
-			tableManifest: night.tables[input.table]!,
-			onLine: (line) => {
-				const parsed = parsePacedD1DataLine(line)
-				const rowid = Number(parsed.k[0])
-				touched.set(rowid, parsed.kind === 'D' ? null : { row: parsed.row })
-			},
-		})
-	}
-	return touched
-}
+const readTouchedRows = Effect.fn('backup-d1-paced.readTouchedRows')(
+	function* (input: {
+		reader: PacedD1ObjectReader
+		source: PacedD1SourceRef
+		chain: Array<SealedPacedD1Night>
+		table: string
+	}): Effect.fn.Return<Map<number, TouchedRow>, unknown> {
+		const { deltaStart } = tableSegment(input.chain, input.table)
+		const touched = new Map<number, TouchedRow>()
+		for (let index = deltaStart; index < input.chain.length; index += 1) {
+			const night = input.chain[index]!.manifest
+			yield* streamSealedPacedD1TableLines({
+				reader: input.reader,
+				source: input.source,
+				day: night.day,
+				table: input.table,
+				tableManifest: night.tables[input.table]!,
+				onLine: (line) => {
+					const parsed = parsePacedD1DataLine(line)
+					const rowid = Number(parsed.k[0])
+					touched.set(rowid, parsed.kind === 'D' ? null : { row: parsed.row })
+				},
+			})
+		}
+		return touched
+	},
+)
 
 /**
  * Emit one unit's SQL in chunks of about `maxChunkBytes`, awaiting
  * `importChunk` for each. Rows use INSERT OR REPLACE and the schema drops
  * before it creates, so a retried unit converges on the same state.
  */
-export async function runPacedD1RestoreUnit(input: {
+export const runPacedD1RestoreUnit = Effect.fn(
+	'backup-d1-paced.runPacedD1RestoreUnit',
+)(function* (input: {
 	reader: PacedD1ObjectReader
 	source: PacedD1SourceRef
 	chain: Array<SealedPacedD1Night>
 	unit: PacedD1RestoreUnit
 	maxChunkBytes: number
 	importChunk: (sql: string) => Promise<void>
-}): Promise<PacedD1RestoreUnitResult> {
+}): Effect.fn.Return<PacedD1RestoreUnitResult, unknown> {
 	const tip = tipOf(input.chain)
 	const encoder = new TextEncoder()
 	let chunk: Array<string> = []
@@ -203,15 +219,18 @@ export async function runPacedD1RestoreUnit(input: {
 			chunkBytes = 0
 		}
 	}
-	const drain = async () => {
-		while (pending.length > 0) await input.importChunk(pending.shift()!)
-	}
-	const flush = async () => {
+	const drain = Effect.fnUntraced(function* () {
+		while (pending.length > 0) {
+			const sql = pending.shift()!
+			yield* legacy('backup-d1-paced.importChunk', () => input.importChunk(sql))
+		}
+	})
+	const flush = Effect.fnUntraced(function* () {
 		if (chunk.length > 0) pending.push(`${chunk.join('\n')}\n`)
 		chunk = []
 		chunkBytes = 0
-		await drain()
-	}
+		yield* drain()
+	})
 
 	const unit = input.unit
 	if (unit.kind === 'schema') {
@@ -219,7 +238,7 @@ export async function runPacedD1RestoreUnit(input: {
 			push(`DROP TABLE IF EXISTS ${quoteSqlIdentifier(table)};`)
 			push(`${manifest.sql};`)
 		}
-		await flush()
+		yield* flush()
 		return { table: null, rows: 0, statements: stats.statements }
 	}
 	if (unit.kind === 'finish') {
@@ -244,15 +263,17 @@ export async function runPacedD1RestoreUnit(input: {
 			)
 			push(`${extra.sql};`)
 		}
-		await flush()
+		yield* flush()
 		return { table: null, rows: 0, statements: stats.statements }
 	}
 
 	const tableManifest = tip.tables[unit.table]
 	if (!tableManifest) {
-		throw new Error(`paced D1 restore table ${unit.table} is not in the tip`)
+		return yield* Effect.fail(
+			new Error(`paced D1 restore table ${unit.table} is not in the tip`),
+		)
 	}
-	const touched = await readTouchedRows({
+	const touched = yield* readTouchedRows({
 		reader: input.reader,
 		source: input.source,
 		chain: input.chain,
@@ -275,7 +296,7 @@ export async function runPacedD1RestoreUnit(input: {
 	if (unit.kind === 'base') {
 		const { baseIndex } = tableSegment(input.chain, unit.table)
 		const base = input.chain[baseIndex]!.manifest
-		await streamSealedPacedD1TableLines({
+		yield* streamSealedPacedD1TableLines({
 			reader: input.reader,
 			source: input.source,
 			day: base.day,
@@ -295,10 +316,10 @@ export async function runPacedD1RestoreUnit(input: {
 			if (entry !== null) emit(entry.row)
 		}
 	}
-	await flush()
+	yield* flush()
 	return {
 		table: unit.table,
 		rows,
 		statements: stats.statements,
 	}
-}
+})
