@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -81,31 +79,29 @@ export const adminCreatorAccessBackfillCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const dryRun = args.dryRun !== false
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminCreatorAccessBackfill',
-						Effect.gen(function* () {
-							return yield* runCreatorAccessBackfill({
-									env: ctx.env,
-									audit: dryRun
-										? null
-										: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-									dryRun,
-									afterOrgId: args.cursor ?? null,
-									limit: args.limit,
-									orgIds: args.orgIds,
-								})
-						}),
-						{
-							successReason: (result) =>
-								`dry_run=${result.dryRun};orgs=${result.orgsScanned};would_grant=${result.would_grant};granted=${result.granted};already=${result.already_granted};revoked=${result.previously_revoked}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				const dryRun = args.dryRun !== false
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminCreatorAccessBackfill',
+					Effect.gen(function* () {
+						return yield* runCreatorAccessBackfill({
+							env: ctx.env,
+							audit: dryRun
+								? null
+								: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+							dryRun,
+							afterOrgId: args.cursor ?? null,
+							limit: args.limit,
+							orgIds: args.orgIds,
+						})
+					}),
+					{
+						successReason: (result) =>
+							`dry_run=${result.dryRun};orgs=${result.orgsScanned};would_grant=${result.would_grant};granted=${result.granted};already=${result.already_granted};revoked=${result.previously_revoked}`,
+					},
+				)
+			})
 		},
 	},
 )

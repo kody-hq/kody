@@ -1,4 +1,3 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import {
 	catchThrown,
 	adminMutationCapabilityAccess,
@@ -7,7 +6,6 @@ import {
 	stableUserIdSchema,
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import {
 	AdminEmailDestinationVerificationError,
@@ -73,45 +71,43 @@ export const adminEmailDestinationVerifyCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminEmailDestinationVerify',
-					Effect.gen(function* () {
-						const target = {
-							stableUserId: args.stableUserId,
-							email: args.email,
-							username: args.username,
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminEmailDestinationVerify',
+				Effect.gen(function* () {
+					const target = {
+						stableUserId: args.stableUserId,
+						email: args.email,
+						username: args.username,
+					}
+					return yield* Effect.gen(function* () {
+						const result = yield* markAdminEmailDestinationVerified({
+							db: ctx.env.APP_DB,
+							target,
+							destinationEmail: args.destinationEmail,
+						})
+						return {
+							user: result.user,
+							destination: toEmailDestination(result.destination),
 						}
-						return yield* Effect.gen(function* () {
-							const result = yield* markAdminEmailDestinationVerified({
-										db: ctx.env.APP_DB,
-										target,
-										destinationEmail: args.destinationEmail,
-									})
-							return {
-								user: result.user,
-								destination: toEmailDestination(result.destination),
-							}
-						}).pipe(
-							catchThrown((error) =>
-								Effect.gen(function* () {
-									// Missing user/destination and invalid email are caller-clearable.
-									if (error instanceof AdminEmailDestinationVerificationError) {
-										return yield* Effect.fail(
-											new McpCallerError(error.message, { cause: error }),
-										)
-									}
-									return yield* Effect.fail(error)
-								}),
-							),
-						)
-					}),
-					{
-						successReason: ({ user, destination }) =>
-							`target_stable_user_id=${user.stableUserId};destination=${destination.email}`,
-					},
-				),
+					}).pipe(
+						catchThrown((error) =>
+							Effect.gen(function* () {
+								// Missing user/destination and invalid email are caller-clearable.
+								if (error instanceof AdminEmailDestinationVerificationError) {
+									return yield* Effect.fail(
+										new McpCallerError(error.message, { cause: error }),
+									)
+								}
+								return yield* Effect.fail(error)
+							}),
+						),
+					)
+				}),
+				{
+					successReason: ({ user, destination }) =>
+						`target_stable_user_id=${user.stableUserId};destination=${destination.email}`,
+				},
 			)
 		},
 	},

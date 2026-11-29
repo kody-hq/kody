@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
@@ -166,9 +167,11 @@ test('repoPublishSession keeps a successful publish when fork absorb fails and s
 		resetMocks()
 		mockModule.absorbCommunityForkUpstream.mockRejectedValue(absorbError)
 
-		const result = await repoPublishSessionCapability.handler(
-			{ session_id: 'session-1', absorbed_upstream_commit: 'origin-head' },
-			createCtx(),
+		const result = await runCapabilityEffect(
+			repoPublishSessionCapability.handler(
+				{ session_id: 'session-1', absorbed_upstream_commit: 'origin-head' },
+				createCtx(),
+			),
 		)
 
 		expect(result).toEqual(expected)
@@ -201,9 +204,11 @@ test('repoPublishSession reports a held publish as held_for_approval, not ok', a
 		held_commit: 'commit-1',
 	})
 
-	const result = await repoPublishSessionCapability.handler(
-		{ session_id: 'session-1' },
-		createCtx(),
+	const result = await runCapabilityEffect(
+		repoPublishSessionCapability.handler(
+			{ session_id: 'session-1' },
+			createCtx(),
+		),
 	)
 
 	expect(result).toEqual({
@@ -224,9 +229,11 @@ test('repoPublishSession fails instead of reporting ok when the held state canno
 	)
 
 	await expect(
-		repoPublishSessionCapability.handler(
-			{ session_id: 'session-1' },
-			createCtx(),
+		runCapabilityEffect(
+			repoPublishSessionCapability.handler(
+				{ session_id: 'session-1' },
+				createCtx(),
+			),
 		),
 	).rejects.toThrow('D1 unavailable')
 })
@@ -257,9 +264,11 @@ test('repoPublishSession keeps the credential notice on a locked publish', async
 		})),
 	})
 
-	const result = await repoPublishSessionCapability.handler(
-		{ session_id: 'session-1' },
-		createCtx(),
+	const result = await runCapabilityEffect(
+		repoPublishSessionCapability.handler(
+			{ session_id: 'session-1' },
+			createCtx(),
+		),
 	)
 
 	expect(result).toMatchObject({
@@ -288,9 +297,12 @@ test('repoPublishSession reports a compute-limit reset as a caller error naming 
 				throw failure
 			}),
 		})
-		return repoPublishSessionCapability
-			.handler({ session_id: 'session-1' }, createCtx())
-			.catch((caught: unknown) => caught)
+		return runCapabilityEffect(
+			repoPublishSessionCapability.handler(
+				{ session_id: 'session-1' },
+				createCtx(),
+			),
+		).catch((caught: unknown) => caught)
 	}
 
 	const remapped = await runPublish(rawReset)
@@ -385,15 +397,15 @@ test('repoPublishSession rolls a failed artifact rebuild back to the last built 
 			APP_DB: createD1FromSqlite(sqlite),
 			BUNDLE_ARTIFACTS_KV: kv,
 		} as unknown as Env
-		const error = await repoPublishSessionCapability
-			.handler(
+		const error = await runCapabilityEffect(
+			repoPublishSessionCapability.handler(
 				{ session_id: 'session-1', absorbed_upstream_commit: 'origin-head' },
 				ctx,
-			)
-			.then(
-				() => null,
-				(caught: unknown) => caught,
-			)
+			),
+		).then(
+			() => null,
+			(caught: unknown) => caught,
+		)
 		const row = sqlite
 			.prepare(
 				`SELECT published_commit, serving_commit FROM entity_sources WHERE id = 'source-1'`,

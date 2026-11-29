@@ -1,6 +1,4 @@
-// effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -85,57 +83,55 @@ export const credentialPlacementApprovalLinkCapability = defineDomainCapability(
 			message: z.string(),
 		}),
 		handler: (args, ctx) =>
-			runEdge(
-				Effect.fn(
-					'credential-placement-approval-link.credentialPlacementApprovalLink',
-				)(function* () {
-					const name = args.name.trim()
-					yield* authorizeSecret(ctx, 'secret:use', { name, scope: 'user' })
-					const stored = yield* readStoredCredentialPlacement({
-							db: ctx.env.APP_DB,
-							orgId: ownerIdFromCaller(ctx.callerContext),
-							name,
-						})
-					if (!stored) {
-						return yield* Effect.fail(
-							new McpCallerError(
-								`No saved user Key named "${name}" in this org. Save it first (send the owner to /connect/secret-set), then request placement.`,
-							),
-						)
-					}
-					const optIn = yield* readFillPlacementOptIn(ctx.env.APP_DB, stored.id)
-					const parts = placementApprovalParts.filter((part) =>
-						args.parts.includes(part),
+			Effect.fn(
+				'credential-placement-approval-link.credentialPlacementApprovalLink',
+			)(function* () {
+				const name = args.name.trim()
+				yield* authorizeSecret(ctx, 'secret:use', { name, scope: 'user' })
+				const stored = yield* readStoredCredentialPlacement({
+					db: ctx.env.APP_DB,
+					orgId: ownerIdFromCaller(ctx.callerContext),
+					name,
+				})
+				if (!stored) {
+					return yield* Effect.fail(
+						new McpCallerError(
+							`No saved user Key named "${name}" in this org. Save it first (send the owner to /connect/secret-set), then request placement.`,
+						),
 					)
-					const pendingParts = pendingPlacementApprovalParts(
-						stored.placement,
-						optIn,
-						parts,
-					)
-					const approvalUrl = buildCredentialPlacementApprovalUrl({
-						baseUrl: ctx.callerContext.baseUrl,
-						names: [name],
-						parts,
-						hosts: args.hosts ?? [],
-						orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
-						credentialId: stored.id,
-					})
-					const label = formatPlacementApprovalParts(parts)
-					return {
-						name,
-						status:
-							pendingParts.length === 0
-								? ('already_allowed' as const)
-								: ('approval_required' as const),
-						approval_url: approvalUrl,
-						pending_parts: pendingParts,
-						placement: stored.placement,
-						message:
-							pendingParts.length === 0
-								? `"${name}" can already fill the request ${label}. If a host is still missing, the owner can approve it at the same link.`
-								: `Ask the owner to open ${approvalUrl} and approve filling "${name}" into the request ${formatPlacementApprovalParts(pendingParts)}. Only the owner can approve it; do not retry until they do.`,
-					}
-				})(),
-			),
+				}
+				const optIn = yield* readFillPlacementOptIn(ctx.env.APP_DB, stored.id)
+				const parts = placementApprovalParts.filter((part) =>
+					args.parts.includes(part),
+				)
+				const pendingParts = pendingPlacementApprovalParts(
+					stored.placement,
+					optIn,
+					parts,
+				)
+				const approvalUrl = buildCredentialPlacementApprovalUrl({
+					baseUrl: ctx.callerContext.baseUrl,
+					names: [name],
+					parts,
+					hosts: args.hosts ?? [],
+					orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
+					credentialId: stored.id,
+				})
+				const label = formatPlacementApprovalParts(parts)
+				return {
+					name,
+					status:
+						pendingParts.length === 0
+							? ('already_allowed' as const)
+							: ('approval_required' as const),
+					approval_url: approvalUrl,
+					pending_parts: pendingParts,
+					placement: stored.placement,
+					message:
+						pendingParts.length === 0
+							? `"${name}" can already fill the request ${label}. If a host is still missing, the owner can approve it at the same link.`
+							: `Ask the owner to open ${approvalUrl} and approve filling "${name}" into the request ${formatPlacementApprovalParts(pendingParts)}. Only the owner can approve it; do not retry until they do.`,
+				}
+			})(),
 	},
 )

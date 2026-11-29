@@ -1,3 +1,5 @@
+import type * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -210,10 +212,12 @@ function createDatabase(
 				'D1_ERROR: UNIQUE constraint failed: saved_packages.user_id, saved_packages.name: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)',
 			)
 		}
-		return await realInsert(
-			...(args as Parameters<
-				typeof packageRegistryRepoModule.insertSavedPackage
-			>),
+		return await runCapabilityEffect(
+			realInsert(
+				...(args as Parameters<
+					typeof packageRegistryRepoModule.insertSavedPackage
+				>),
+			),
 		)
 	})
 	return { db, sqlite }
@@ -413,61 +417,71 @@ async function joinAsMaintainer(input: {
 }) {
 	const { db, orgId, userId } = input
 	const audit = createTestOrgAuditWriter({ actorUserId: userId })
-	await addOrgMember({
-		db,
-		orgId,
-		userId,
-		role: 'member',
-		invitedByUserId: userId,
-		audit,
-	})
-	const team = await createTeam({
-		db,
-		orgId,
-		slug: 'maintainers',
-		name: 'Maintainers',
-		createdByUserId: userId,
-		audit,
-	})
-	await addTeamMember({
-		db,
-		orgId,
-		teamId: team.id,
-		userId,
-		addedByUserId: userId,
-		audit,
-	})
+	await runCapabilityEffect(
+		addOrgMember({
+			db,
+			orgId,
+			userId,
+			role: 'member',
+			invitedByUserId: userId,
+			audit,
+		}),
+	)
+	const team = await runCapabilityEffect(
+		createTeam({
+			db,
+			orgId,
+			slug: 'maintainers',
+			name: 'Maintainers',
+			createdByUserId: userId,
+			audit,
+		}),
+	)
+	await runCapabilityEffect(
+		addTeamMember({
+			db,
+			orgId,
+			teamId: team.id,
+			userId,
+			addedByUserId: userId,
+			audit,
+		}),
+	)
 	const subject = { type: 'team', id: team.id } as const
 	if (input.orgCreate) {
-		await upsertGrant({
-			db,
-			orgId,
-			resourceType: 'org',
-			resourceId: orgId,
-			subject,
-			preset: null,
-			permissions: ['package:create'],
-			createdByUserId: userId,
-			audit,
-		})
+		await runCapabilityEffect(
+			upsertGrant({
+				db,
+				orgId,
+				resourceType: 'org',
+				resourceId: orgId,
+				subject,
+				preset: null,
+				permissions: ['package:create'],
+				createdByUserId: userId,
+				audit,
+			}),
+		)
 	}
 	if (input.packageGrant) {
-		await upsertGrant({
-			db,
-			orgId,
-			resourceType: 'package',
-			resourceId: input.packageGrant.packageId,
-			subject,
-			preset: input.packageGrant.preset,
-			permissions: null,
-			createdByUserId: userId,
-			audit,
-		})
+		await runCapabilityEffect(
+			upsertGrant({
+				db,
+				orgId,
+				resourceType: 'package',
+				resourceId: input.packageGrant.packageId,
+				subject,
+				preset: input.packageGrant.preset,
+				permissions: null,
+				createdByUserId: userId,
+				audit,
+			}),
+		)
 	}
 }
 
-const rejection = (promise: Promise<unknown>) =>
-	promise.then(
+const rejection = (effect: Effect.Effect<unknown, unknown>) =>
+	runCapabilityEffect(effect).then(
 		() => null,
 		(thrown: unknown) => thrown,
 	)
@@ -491,9 +505,11 @@ test('packageSave under a paid team org enforces the org plan, not free', async 
 	})
 	// At the free ceiling under a max org: the old actor-email pairing denied
 	// this create; blank entitlement email resolves the org's max plan.
-	await save({
-		files: buildPackageFiles('team-org-package', { username: 'acme' }),
-	})
+	await runCapabilityEffect(
+		save({
+			files: buildPackageFiles('team-org-package', { username: 'acme' }),
+		}),
+	)
 	expect(mockModule.ensureEntitySource).toHaveBeenCalled()
 	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -511,9 +527,11 @@ test('packageSave allows below-limit creates and denies creates at the pro and m
 		savedPackages: (userId) =>
 			filledPackages(userId, planLimits.pro.maxSavedPackages),
 	})
-	await below.save({
-		files: buildPackageFiles('below-max-package', { username: 'max' }),
-	})
+	await runCapabilityEffect(
+		below.save({
+			files: buildPackageFiles('below-max-package', { username: 'max' }),
+		}),
+	)
 	expect(mockModule.ensureEntitySource).toHaveBeenCalled()
 
 	for (const plan of ['pro', 'max'] as const) {
@@ -551,11 +569,13 @@ test('packageSave does not gate updates to an existing package at the limit', as
 		],
 	})
 
-	await save({
-		package_id: 'package-existing',
-		confirm_destructive_overwrite: true,
-		files: buildPackageFiles('updatable-package'),
-	})
+	await runCapabilityEffect(
+		save({
+			package_id: 'package-existing',
+			confirm_destructive_overwrite: true,
+			files: buildPackageFiles('updatable-package'),
+		}),
+	)
 
 	expect(mockModule.ensureEntitySource).toHaveBeenCalled()
 	expect(mockModule.syncArtifactSourceSnapshot).toHaveBeenCalled()
@@ -567,10 +587,10 @@ test('packageSave maps id mismatch, rename name collision, and UNIQUE insert rac
 		confirm_private_visibility_change: false,
 	}
 	const expectCallerError = async (
-		promise: Promise<unknown>,
+		effect: Effect.Effect<unknown, unknown>,
 		message: string | RegExp,
 	) => {
-		const error = await rejection(promise)
+		const error = await rejection(effect)
 		expect(error).toBeInstanceOf(McpCallerError)
 		if (typeof message === 'string') {
 			expect((error as Error).message).toContain(message)
@@ -706,33 +726,39 @@ test('packageSave keeps new packages private unless an explicit private:false is
 	// The confirmation flag alone never requests public visibility; it
 	// only approves an explicit manifest state. Omission stays private.
 	const omitted = await setup(visibilityUser)
-	await omitted.save({
-		files: buildPackageFiles('new-package', { username: 'visibility' }),
-		confirm_private_visibility_change: true,
-	})
+	await runCapabilityEffect(
+		omitted.save({
+			files: buildPackageFiles('new-package', { username: 'visibility' }),
+			confirm_private_visibility_change: true,
+		}),
+	)
 	expect(readSyncedPackageJson()['private']).toBe(true)
 	expect(omitted.latestPackage()?.['is_private']).toBe(1)
 
 	// Leftover private:false stays in the manifest but not catalog visibility.
 	const leftover = await setup(visibilityUser)
-	await leftover.save({
-		files: buildPackageFiles('new-package', {
-			username: 'visibility',
-			private: false,
+	await runCapabilityEffect(
+		leftover.save({
+			files: buildPackageFiles('new-package', {
+				username: 'visibility',
+				private: false,
+			}),
+			confirm_private_visibility_change: true,
 		}),
-		confirm_private_visibility_change: true,
-	})
+	)
 	expect(readSyncedPackageJson()['private']).toBe(false)
 	expect(leftover.latestPackage()?.['is_private']).toBe(1)
 
 	const unconfirmed = await setup(visibilityUser)
 	await expect(
-		unconfirmed.save({
-			files: buildPackageFiles('new-package', {
-				username: 'visibility',
-				private: false,
+		runCapabilityEffect(
+			unconfirmed.save({
+				files: buildPackageFiles('new-package', {
+					username: 'visibility',
+					private: false,
+				}),
 			}),
-		}),
+		),
 	).rejects.toThrow('confirm_private_visibility_change')
 	expect(mockModule.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
 
@@ -756,11 +782,13 @@ test('packageSave keeps new packages private unless an explicit private:false is
 			kody: { id: 'new-package', description: 'Package new-package' },
 		}),
 	)
-	await resave.save({
-		package_id: 'package-existing',
-		confirm_destructive_overwrite: true,
-		files: buildPackageFiles('new-package', { username: 'visibility' }),
-	})
+	await runCapabilityEffect(
+		resave.save({
+			package_id: 'package-existing',
+			confirm_destructive_overwrite: true,
+			files: buildPackageFiles('new-package', { username: 'visibility' }),
+		}),
+	)
 	expect(mockModule.syncArtifactSourceSnapshot).toHaveBeenCalled()
 	expect(readSyncedPackageJson()['private']).toBeUndefined()
 })
@@ -899,7 +927,7 @@ test('packageSave lists placeholder references from the published files, not onl
 		}),
 	)
 
-	const result = await save({ files: submitted })
+	const result = await runCapabilityEffect(save({ files: submitted }))
 
 	expect(result.next_steps).toContain('Credential stamp publish gate')
 	expect(result.next_steps).toMatch(/missing a description|OLD_KEY/)
@@ -908,7 +936,9 @@ test('packageSave lists placeholder references from the published files, not onl
 test('packageSave reports a held publish as held_for_approval, not published', async () => {
 	const { save } = await setup({ plan: 'max' })
 
-	const plain = await save({ files: buildPackageFiles('plain-package') })
+	const plain = await runCapabilityEffect(
+		save({ files: buildPackageFiles('plain-package') }),
+	)
 	expect(plain.status).toBe('published')
 	expect(plain).not.toHaveProperty('held_commit')
 
@@ -918,7 +948,9 @@ test('packageSave reports a held publish as held_for_approval, not published', a
 		servingCommit,
 		heldCommit,
 	})
-	const held = await save({ files: buildPackageFiles('held-package') })
+	const held = await runCapabilityEffect(
+		save({ files: buildPackageFiles('held-package') }),
+	)
 	expect(held.kody_id).toBe('pkg')
 	expect(held).toMatchObject({
 		status: 'held_for_approval',
@@ -948,9 +980,11 @@ test('packageSave create needs org package:create, not package:write', async () 
 		teamOrg: maintainersOrg,
 		member: { orgCreate: true },
 	})
-	await allowed.save({
-		files: buildPackageFiles('fresh-package', { username: 'kody' }),
-	})
+	await runCapabilityEffect(
+		allowed.save({
+			files: buildPackageFiles('fresh-package', { username: 'kody' }),
+		}),
+	)
 	expect(mockModule.ensureEntitySource).toHaveBeenCalled()
 	expect(allowed.latestPackage()).toMatchObject({ name: '@kody/fresh-package' })
 
@@ -1016,6 +1050,6 @@ test('packageSave update keeps per-package write, even with org package:create',
 			packageGrant: { packageId: 'package-existing', preset: 'contribute' },
 		},
 	})
-	await contributor.save(update)
+	await runCapabilityEffect(contributor.save(update))
 	expect(mockModule.syncArtifactSourceSnapshot).toHaveBeenCalled()
 })

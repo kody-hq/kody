@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -120,39 +118,38 @@ export const adminPublishedCommitRefRepairCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const dryRun = args.dryRun !== false
-					const baseUrl = ctx.callerContext.baseUrl
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminPublishedCommitRefRepair',
-						Effect.gen(function* () {
-							return yield* runPublishedCommitRefRepair({
+			return Effect.gen(function* () {
+				const dryRun = args.dryRun !== false
+				const baseUrl = ctx.callerContext.baseUrl
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminPublishedCommitRefRepair',
+					Effect.gen(function* () {
+						return yield* runPublishedCommitRefRepair({
+							env: ctx.env,
+							baseUrl,
+							dryRun,
+							afterId: args.cursor ?? null,
+							limit: args.limit,
+							packageIds: args.packageIds,
+							// effect-migration: needs packages/worker/src/repo/published-commit-ref-repair.ts:runPublishedCommitRefRepair to yield its Effect-returning rebuild callback
+							rebuildArtifacts: ({ sourceId, userId, publishedCommit }) =>
+								rebuildPublishedPackageArtifactsViaRepoSession({
 									env: ctx.env,
+									rpcSessionId: `source-ref-repair-${sourceId}`,
+									sourceId,
+									userId,
+									publishedCommit,
 									baseUrl,
-									dryRun,
-									afterId: args.cursor ?? null,
-									limit: args.limit,
-									packageIds: args.packageIds,
-									rebuildArtifacts: ({ sourceId, userId, publishedCommit }) =>
-										rebuildPublishedPackageArtifactsViaRepoSession({
-											env: ctx.env,
-											rpcSessionId: `source-ref-repair-${sourceId}`,
-											sourceId,
-											userId,
-											publishedCommit,
-											baseUrl,
-										}).then(() => undefined),
-								})
-						}),
-						{
-							successReason: (result) =>
-								`dry_run=${result.dryRun};scanned=${result.scannedPackages};repairable=${result.repairable};unrecoverable=${result.unrecoverable};repaired=${result.repaired};failed=${result.failed}`,
-						},
-					)
-				}),
-			)
+								}).pipe(Effect.asVoid),
+						})
+					}),
+					{
+						successReason: (result) =>
+							`dry_run=${result.dryRun};scanned=${result.scannedPackages};repairable=${result.repairable};unrecoverable=${result.unrecoverable};repaired=${result.repaired};failed=${result.failed}`,
+					},
+				)
+			})
 		},
 	},
 )

@@ -1,7 +1,7 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Duration from 'effect/Duration'
 import {
+	durableObject,
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
@@ -96,10 +96,14 @@ export const resolveGrantTarget: (
 		case 'secret':
 		case 'integration': {
 			const request = requireMcpRequest(ctx.callerContext)
-			const credentialIds = yield* findCredentialIdsByLegacyName(ctx.env.APP_DB, request.org.id, {
+			const credentialIds = yield* findCredentialIdsByLegacyName(
+				ctx.env.APP_DB,
+				request.org.id,
+				{
 					type,
 					name: target.id,
-				})
+				},
+			)
 			const [credentialId, ...others] = credentialIds
 			if (!credentialId) {
 				return yield* Effect.fail(
@@ -318,7 +322,11 @@ const grantTargetCheck: (
 			}
 			return { family: 'org', permission: 'member:write' }
 		case 'credential': {
-			const credential = yield* getOrgCredential(ctx.env.APP_DB, orgId, resourceId)
+			const credential = yield* getOrgCredential(
+				ctx.env.APP_DB,
+				orgId,
+				resourceId,
+			)
 			if (!credential || (purpose === 'grant' && !credential.live)) {
 				if (purpose === 'revoke') {
 					// The credential is gone, so its family is unknown: revoking a
@@ -339,9 +347,9 @@ const grantTargetCheck: (
 			}
 		}
 		case 'file': {
-			const file = yield* legacy('metadata', () =>
+			const file = yield* durableObject('files.metadata', () =>
 				fileStoreRpc(ctx.env, orgId).metadata(orgId, resourceId),
-			)
+			).pipe(Effect.mapError(outboundCause))
 			if (!file?.revisionId && purpose === 'grant')
 				return yield* Effect.fail(
 					new McpCallerError('File was not found in this organization.'),
@@ -498,13 +506,21 @@ const authorizeGrantChange = Effect.fn('access.shared.authorizeGrantChange')(
 				() => import('#worker/files/collaboration-access.ts'),
 				{ timeout: Duration.infinity },
 			).pipe(Effect.mapError(outboundCause))
-			const { access } = yield* fileCollaborationAccess(ctx.env, request, resourceId)
+			const { access } = yield* fileCollaborationAccess(
+				ctx.env,
+				request,
+				resourceId,
+			)
 			if (!access.manage)
 				return yield* Effect.fail(
 					new McpCallerError('File access management is required.'),
 				)
 		} else
-			yield* authorize({ env: ctx.env, request }, check.permission, check.resource)
+			yield* authorize(
+				{ env: ctx.env, request },
+				check.permission,
+				check.resource,
+			)
 		return { user, request, db: ctx.env.APP_DB, family: check.family }
 	},
 )
@@ -582,9 +598,9 @@ export const resolveAuthorizedGrantPermissions = Effect.fn(
 	if (ownerOnly.length === 0) return permissions
 	const request = requireMcpRequest(ctx.callerContext)
 	const access = yield* computeEffectivePermissions({
-			env: ctx.env,
-			request,
-		})
+		env: ctx.env,
+		request,
+	})
 	// An Admin holds every Owner permission but org:delete, so it may hand
 	// out the rest.
 	const allowed = access.isOwner

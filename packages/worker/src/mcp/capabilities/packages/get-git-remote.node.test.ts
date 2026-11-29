@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
@@ -134,17 +135,19 @@ async function getRemote(
 		orgBinding?: { org: { id: string; slug: string | null }; role: 'owner' }
 	} = {},
 ) {
-	const result = await getGitRemoteCapability.handler(args, {
-		env: {
-			APP_DB: {},
-			BUNDLE_ARTIFACTS_KV: {
-				async get(_key: string, type?: 'text' | 'json') {
-					return type === 'json' ? snapshot : null
+	const result = await runCapabilityEffect(
+		getGitRemoteCapability.handler(args, {
+			env: {
+				APP_DB: {},
+				BUNDLE_ARTIFACTS_KV: {
+					async get(_key: string, type?: 'text' | 'json') {
+						return type === 'json' ? snapshot : null
+					},
 				},
-			},
-		} as unknown as Env,
-		callerContext: callerContextWithScopes(scopes, orgBinding),
-	})
+			} as unknown as Env,
+			callerContext: callerContextWithScopes(scopes, orgBinding),
+		}),
+	)
 	return result as GitRemoteResult
 }
 

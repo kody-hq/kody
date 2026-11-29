@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -102,40 +103,44 @@ async function insertPackage(
 	const packageId = crypto.randomUUID()
 	const sourceId = crypto.randomUUID()
 	const now = '2026-10-11T00:00:00.000Z'
-	await insertSavedPackage(
-		db,
-		{
-			id: packageId,
-			user_id: ownerIdFromStored(input.ownerId),
-			name: `@${input.scope}/${input.leaf}`,
-			kody_id: input.leaf,
-			description: `${input.leaf} for @${input.scope}`,
-			tags_json: '[]',
-			search_text: null,
-			source_id: sourceId,
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-		},
-		null,
-		{ stamp: false },
+	await runCapabilityEffect(
+		insertSavedPackage(
+			db,
+			{
+				id: packageId,
+				user_id: ownerIdFromStored(input.ownerId),
+				name: `@${input.scope}/${input.leaf}`,
+				kody_id: input.leaf,
+				description: `${input.leaf} for @${input.scope}`,
+				tags_json: '[]',
+				search_text: null,
+				source_id: sourceId,
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
-	await insertEntitySource(db, {
-		id: sourceId,
-		user_id: ownerIdFromStored(input.ownerId),
-		entity_kind: 'package',
-		entity_id: packageId,
-		repo_id: `package-${packageId}`,
-		published_commit: 'commit-1',
-		indexed_commit: 'commit-1',
-		manifest_path: 'package.json',
-		source_root: '/',
-		last_external_check_at: null,
-		external_check_until: null,
-		created_at: now,
-		updated_at: now,
-	})
+	await runCapabilityEffect(
+		insertEntitySource(db, {
+			id: sourceId,
+			user_id: ownerIdFromStored(input.ownerId),
+			entity_kind: 'package',
+			entity_id: packageId,
+			repo_id: `package-${packageId}`,
+			published_commit: 'commit-1',
+			indexed_commit: 'commit-1',
+			manifest_path: 'package.json',
+			source_root: '/',
+			last_external_check_at: null,
+			external_check_until: null,
+			created_at: now,
+			updated_at: now,
+		}),
+	)
 	return packageId
 }
 
@@ -198,13 +203,15 @@ async function setup() {
 async function teamMemberWithGrantOnA() {
 	const { db, env, kentId, memberId } = await setup()
 	const audit = createTestOrgAuditWriter({ actorUserId: kentId })
-	const teamOrg = await createOrg({
-		db,
-		env: {} as Env,
-		slug: 'rocket-co',
-		createdByUserId: kentId,
-		audit,
-	})
+	const teamOrg = await runCapabilityEffect(
+		createOrg({
+			db,
+			env: {} as Env,
+			slug: 'rocket-co',
+			createdByUserId: kentId,
+			audit,
+		}),
+	)
 	const teamOrgId = teamOrg.id as string
 	const a = await insertPackage(db, {
 		ownerId: teamOrgId,
@@ -216,25 +223,29 @@ async function teamMemberWithGrantOnA() {
 		scope: 'rocket-co',
 		leaf: 'bravo',
 	})
-	await addOrgMember({
-		db,
-		orgId: teamOrgId,
-		userId: memberId,
-		role: 'member',
-		invitedByUserId: kentId,
-		audit,
-	})
-	await upsertGrant({
-		db,
-		orgId: teamOrgId,
-		resourceType: 'package',
-		resourceId: a,
-		subject: { type: 'user', id: memberId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: kentId,
-		audit,
-	})
+	await runCapabilityEffect(
+		addOrgMember({
+			db,
+			orgId: teamOrgId,
+			userId: memberId,
+			role: 'member',
+			invitedByUserId: kentId,
+			audit,
+		}),
+	)
+	await runCapabilityEffect(
+		upsertGrant({
+			db,
+			orgId: teamOrgId,
+			resourceType: 'package',
+			resourceId: a,
+			subject: { type: 'user', id: memberId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: kentId,
+			audit,
+		}),
+	)
 	return {
 		a,
 		b,
@@ -246,8 +257,8 @@ async function teamMemberWithGrantOnA() {
 	}
 }
 
-async function rejection(promise: Promise<unknown>) {
-	return await promise.then(
+async function rejection(effect: Effect.Effect<unknown, unknown>) {
+	return await runCapabilityEffect(effect).then(
 		() => null,
 		(thrown: unknown) => thrown,
 	)
@@ -259,9 +270,8 @@ for (const [label, arrange] of [
 	test(`${label} with read on package A gets a read remote for A and none for B`, async () => {
 		const { a, b, ctx } = await arrange()
 
-		const remoteA = await getGitRemoteCapability.handler(
-			{ package_id: a, scope: 'read' },
-			ctx,
+		const remoteA = await runCapabilityEffect(
+			getGitRemoteCapability.handler({ package_id: a, scope: 'read' }, ctx),
 		)
 		expect(remoteA).toMatchObject({ package_id: a, scope: 'read' })
 
@@ -280,14 +290,15 @@ for (const [label, arrange] of [
 	test(`${label} with access to package A cannot reach package B through other package capabilities`, async () => {
 		const { a, b, ctx } = await arrange()
 
-		const subscriptions = await listPackageSubscriptionsCapability.handler(
-			{},
-			ctx,
+		const subscriptions = await runCapabilityEffect(
+			listPackageSubscriptionsCapability.handler({}, ctx),
 		)
 		expect(
 			subscriptions.subscriptions.map((entry) => entry.package_id),
 		).toEqual([a])
-		const webhooks = await webhookListCapability.handler({}, ctx)
+		const webhooks = await runCapabilityEffect(
+			webhookListCapability.handler({}, ctx),
+		)
 		expect(webhooks.webhooks.map((entry) => entry.package_id)).toEqual([a])
 
 		for (const call of [
@@ -331,73 +342,87 @@ async function maintainerInRocketCo({
 }) {
 	const { db, env, kentId, memberId } = await setup()
 	const audit = createTestOrgAuditWriter({ actorUserId: kentId })
-	const teamOrg = await createOrg({
-		db,
-		env: {} as Env,
-		slug: 'rocket-co',
-		createdByUserId: kentId,
-		audit,
-	})
+	const teamOrg = await runCapabilityEffect(
+		createOrg({
+			db,
+			env: {} as Env,
+			slug: 'rocket-co',
+			createdByUserId: kentId,
+			audit,
+		}),
+	)
 	const teamOrgId = teamOrg.id as string
 	const alpha = await insertPackage(db, {
 		ownerId: teamOrgId,
 		scope: 'rocket-co',
 		leaf: 'alpha',
 	})
-	await addOrgMember({
-		db,
-		orgId: teamOrgId,
-		userId: memberId,
-		role: 'member',
-		invitedByUserId: kentId,
-		audit,
-	})
-	const team = await createTeam({
-		db,
-		orgId: teamOrgId,
-		slug: 'maintainers',
-		name: 'Maintainers',
-		createdByUserId: kentId,
-		audit,
-	})
-	await addTeamMember({
-		db,
-		orgId: teamOrgId,
-		teamId: team.id,
-		userId: memberId,
-		addedByUserId: kentId,
-		audit,
-	})
-	if (canCreate) {
-		await upsertGrant({
+	await runCapabilityEffect(
+		addOrgMember({
 			db,
 			orgId: teamOrgId,
-			resourceType: 'org',
-			resourceId: teamOrgId,
-			subject: { type: 'team', id: team.id },
-			preset: null,
-			permissions: ['package:create'],
+			userId: memberId,
+			role: 'member',
+			invitedByUserId: kentId,
+			audit,
+		}),
+	)
+	const team = await runCapabilityEffect(
+		createTeam({
+			db,
+			orgId: teamOrgId,
+			slug: 'maintainers',
+			name: 'Maintainers',
 			createdByUserId: kentId,
 			audit,
-		})
-	}
-	await upsertGrant({
-		db,
-		orgId: teamOrgId,
-		resourceType: 'package',
-		resourceId: alpha,
-		subject: { type: 'team', id: team.id },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: kentId,
-		audit,
-	})
-	if (membersCanCreatePackages) {
-		const updated = await updateOrgMemberCreation(db, {
+		}),
+	)
+	await runCapabilityEffect(
+		addTeamMember({
+			db,
 			orgId: teamOrgId,
-			packages: true,
+			teamId: team.id,
+			userId: memberId,
+			addedByUserId: kentId,
 			audit,
-		})
+		}),
+	)
+	if (canCreate) {
+		await runCapabilityEffect(
+			upsertGrant({
+				db,
+				orgId: teamOrgId,
+				resourceType: 'org',
+				resourceId: teamOrgId,
+				subject: { type: 'team', id: team.id },
+				preset: null,
+				permissions: ['package:create'],
+				createdByUserId: kentId,
+				audit,
+			}),
+		)
+	}
+	await runCapabilityEffect(
+		upsertGrant({
+			db,
+			orgId: teamOrgId,
+			resourceType: 'package',
+			resourceId: alpha,
+			subject: { type: 'team', id: team.id },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: kentId,
+			audit,
+		}),
+	)
+	if (membersCanCreatePackages) {
+		const updated = await runCapabilityEffect(
+			updateOrgMemberCreation(db, {
+				orgId: teamOrgId,
+				packages: true,
+				audit,
+			}),
+		)
 		if (!updated.ok) throw new Error(updated.error)
 	}
 	stubWriter.create.mockReset()
@@ -421,18 +446,22 @@ async function maintainerInRocketCo({
 test('a member whose team holds org package:create creates a package and gets a write remote for it', async () => {
 	const { ctx } = await maintainerInRocketCo({ canCreate: true })
 
-	const remote = await getGitRemoteCapability.handler(
-		{ name: '@rocket-co/fresh', create: true, scope: 'write' },
-		ctx,
+	const remote = await runCapabilityEffect(
+		getGitRemoteCapability.handler(
+			{ name: '@rocket-co/fresh', create: true, scope: 'write' },
+			ctx,
+		),
 	)
 	expect(remote).toMatchObject({ created: true, scope: 'write' })
 	expect(stubWriter.create).toHaveBeenCalledTimes(1)
 
 	const defaulted = await maintainerInRocketCo({ canCreate: true })
 	await expect(
-		getGitRemoteCapability.handler(
-			{ name: '@rocket-co/other', create: true },
-			defaulted.ctx,
+		runCapabilityEffect(
+			getGitRemoteCapability.handler(
+				{ name: '@rocket-co/other', create: true },
+				defaulted.ctx,
+			),
 		),
 	).resolves.toMatchObject({ created: true, scope: 'write' })
 })
@@ -495,9 +524,11 @@ test('org package:create does not grant write on an existing package', async () 
 	}
 	expect(stubWriter.create).not.toHaveBeenCalled()
 	await expect(
-		getGitRemoteCapability.handler(
-			{ name: '@rocket-co/alpha', create: true },
-			ctx,
+		runCapabilityEffect(
+			getGitRemoteCapability.handler(
+				{ name: '@rocket-co/alpha', create: true },
+				ctx,
+			),
 		),
 	).resolves.toMatchObject({ created: false, scope: 'read' })
 })

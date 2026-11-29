@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -173,7 +174,7 @@ test('getPackageCapability returns export metadata for personal and org-bound ow
 		{},
 	)
 
-	const owned = await getPackage()
+	const owned = await runCapabilityEffect(getPackage())
 
 	expect(owned).toMatchObject({
 		package_id: 'package-1',
@@ -236,13 +237,15 @@ test('getPackageCapability returns export metadata for personal and org-bound ow
 	)
 	mockModule.resolvePackageOwnerContext.mockClear()
 
-	const orgOwned = await getPackage(
-		{},
-		{
-			ownerUserId: ownerIdFromStored('org-owner'),
-			ownerScope: 'acme',
-			ownerEmail: 'acme@example.com',
-		},
+	const orgOwned = await runCapabilityEffect(
+		getPackage(
+			{},
+			{
+				ownerUserId: ownerIdFromStored('org-owner'),
+				ownerScope: 'acme',
+				ownerEmail: 'acme@example.com',
+			},
+		),
 	)
 
 	expect(mockModule.resolvePackageOwnerContext).toHaveBeenCalledWith(
@@ -288,7 +291,7 @@ test('getPackageCapability shows published credential slots that fail validation
 		files: {},
 	})
 
-	const result = await getPackage()
+	const result = await runCapabilityEffect(getPackage())
 
 	expect(result.credentials.invalidSlots).toEqual([
 		{ key: 'TOKEN', message: 'kody.credentials.TOKEN.raw: Invalid input' },
@@ -303,7 +306,7 @@ test('getPackageCapability omits fork-ahead from the agent payload', async () =>
 	})
 	stubSource('@kentcdodds/discord-gateway', { '.': './src/index.ts' }, {})
 
-	const result = await getPackage()
+	const result = await runCapabilityEffect(getPackage())
 
 	expect(result.listing_ahead).toBe(false)
 	expect(result).not.toHaveProperty('fork_listing_relation')
@@ -340,7 +343,7 @@ ${listEventsDefinition}
 `,
 	})
 
-	expect((await getPackage()).exports).toEqual([
+	expect((await runCapabilityEffect(getPackage())).exports).toEqual([
 		expect.objectContaining({
 			subpath: './list-events',
 			import_specifier: 'kody:@kentcdodds/calendar/list-events',
@@ -391,7 +394,7 @@ export default function calendar() {
 		},
 	)
 
-	const [calendarExport] = (await getPackage()).exports
+	const [calendarExport] = (await runCapabilityEffect(getPackage())).exports
 	expect(calendarExport?.functions.map((fn) => fn.name)).toEqual([
 		'listEvents',
 		'listEventsAcrossCalendars',
@@ -413,7 +416,7 @@ export default function calendar() {
 		sourceListingId: null,
 	})
 	stubSource('@kentcdodds/calendar', listEventsExport, undefined)
-	expect((await getPackage()).exports).toEqual([
+	expect((await runCapabilityEffect(getPackage())).exports).toEqual([
 		expect.objectContaining({
 			subpath: './list-events',
 			runtime_target: 'src/list-events.ts',
@@ -433,7 +436,7 @@ export default function calendar() {
 		{ '.': './src/index.ts' },
 		{ 'src/index.ts': "export const VERSION = '1.0.0'\n" },
 	)
-	expect((await getPackage()).exports).toEqual([
+	expect((await runCapabilityEffect(getPackage())).exports).toEqual([
 		expect.objectContaining({
 			subpath: '.',
 			runtime_target: 'src/index.ts',
@@ -471,7 +474,7 @@ test('packageGet reports the serving commit apart from a commit held for approva
 		files: {},
 	})
 
-	const held = await getPackage()
+	const held = await runCapabilityEffect(getPackage())
 	expect(held).toMatchObject({
 		published_commit: 'commit-live',
 		serving_commit: 'commit-live',
@@ -496,7 +499,7 @@ test('packageGet reports the serving commit apart from a commit held for approva
 		manifest,
 		files: {},
 	})
-	expect(await getPackage()).toMatchObject({
+	expect(await runCapabilityEffect(getPackage())).toMatchObject({
 		published_commit: 'commit-held',
 		serving_commit: 'commit-held',
 		held_commit: null,

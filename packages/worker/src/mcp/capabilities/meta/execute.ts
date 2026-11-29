@@ -1,6 +1,9 @@
+// effect-edge: register detached module execution with Worker waitUntil
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
+import * as Fiber from 'effect/Fiber'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { buildExecuteAttributionMetadata } from '#worker/run-records/execute-attribution.ts'
 import {
@@ -132,11 +135,11 @@ export const executeCapability = defineDomainCapability(
 
 				if (idempotencyKey && userId) {
 					const existing = yield* getRunRecordByIdempotencyKey({
-							env: ctx.env,
-							userId,
-							idempotencyKey,
-							surface: 'execute',
-						})
+						env: ctx.env,
+						userId,
+						idempotencyKey,
+						surface: 'execute',
+					})
 					if (existing) {
 						if (existing.status === 'running') {
 							return {
@@ -181,11 +184,11 @@ export const executeCapability = defineDomainCapability(
 				const ownerId = ownerIdFromCaller(callerContext)
 				if (callerContext.user && ownerId) {
 					yield* admitHostedExecuteCall({
-							env: ctx.env,
-							ownerId,
-							email: entitlementEmailForOwner(callerContext, ownerId),
-							actorUserId: walletGuardActorUserId(callerContext.request),
-						})
+						env: ctx.env,
+						ownerId,
+						email: entitlementEmailForOwner(callerContext, ownerId),
+						actorUserId: walletGuardActorUserId(callerContext.request),
+					})
 				}
 
 				let claimedRunHandle: RunRecordHandle | null = null
@@ -195,17 +198,17 @@ export const executeCapability = defineDomainCapability(
 				}
 				if (idempotencyKey && userId) {
 					const claim = yield* claimRunRecord({
-							env: ctx.env,
-							userId,
-							request: callerContext.request,
-							context: {
-								surface: 'execute',
-								name: null,
-								storageId: existingStorageId,
-								idempotencyKey,
-								metadata: executeRunMetadata,
-							},
-						})
+						env: ctx.env,
+						userId,
+						request: callerContext.request,
+						context: {
+							surface: 'execute',
+							name: null,
+							storageId: existingStorageId,
+							idempotencyKey,
+							metadata: executeRunMetadata,
+						},
+					})
 					if (!claim) {
 						return {
 							ok: false,
@@ -273,13 +276,12 @@ export const executeCapability = defineDomainCapability(
 								},
 							},
 						)
-						ctx.waitUntil?.(
-							execution.then(
-								() => undefined,
-								() => undefined,
-							),
+						if (!ctx.waitUntil) return yield* execution
+						const running = yield* execution.pipe(
+							Effect.forkDetach({ startImmediately: true }),
 						)
-						return yield* execution
+						ctx.waitUntil(runEdge(Fiber.await(running).pipe(Effect.asVoid)))
+						return yield* Fiber.join(running)
 					}),
 				)
 				if (Exit.isFailure(tryExit)) {
@@ -289,22 +291,22 @@ export const executeCapability = defineDomainCapability(
 
 					if (claimedRunHandle) {
 						const current = yield* getRunRecord({
-								env: ctx.env,
-								userId: claimedRunHandle.userId,
-								runId: claimedRunHandle.id,
-							})
+							env: ctx.env,
+							userId: claimedRunHandle.userId,
+							runId: claimedRunHandle.id,
+						})
 						if (current?.run.status === 'running') {
 							yield* finishRunRecord({
-									env: ctx.env,
-									handle: claimedRunHandle,
-									status: 'error',
-									error: cause,
-								})
+								env: ctx.env,
+								handle: claimedRunHandle,
+								status: 'error',
+								error: cause,
+							})
 						} else if (!current) {
 							yield* abandonRunRecord({
-									env: ctx.env,
-									handle: claimedRunHandle,
-								})
+								env: ctx.env,
+								handle: claimedRunHandle,
+							})
 						}
 					}
 					return {

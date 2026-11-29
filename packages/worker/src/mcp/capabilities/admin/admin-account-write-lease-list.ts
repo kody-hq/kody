@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { listActiveAccountWriteLeases } from '#worker/account/deletion-state.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -33,19 +31,17 @@ export const adminAccountWriteLeaseListCapability = defineDomainCapability(
 			),
 		}),
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminAccountWriteLeaseList',
-					Effect.gen(function* () {
-						return {
-							leases: yield* listActiveAccountWriteLeases(
-									ctx.env,
-									adminStableOwnerId(args.stable_user_id),
-								),
-						}
-					}),
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminAccountWriteLeaseList',
+				Effect.gen(function* () {
+					return {
+						leases: yield* listActiveAccountWriteLeases(
+							ctx.env,
+							adminStableOwnerId(args.stable_user_id),
+						),
+					}
+				}),
 			)
 		},
 	},

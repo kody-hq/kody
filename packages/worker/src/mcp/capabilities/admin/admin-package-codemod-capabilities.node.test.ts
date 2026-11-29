@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -70,9 +71,11 @@ function stepResult(
 
 test('admin package codemod capabilities are fleet-scoped, audited, and role-gated', async () => {
 	await expect(
-		adminPackageCodemodScanCapability.handler(
-			{ codemodId },
-			createAdminCtx('user-1', ['user']),
+		runCapabilityEffect(
+			adminPackageCodemodScanCapability.handler(
+				{ codemodId },
+				createAdminCtx('user-1', ['user']),
+			),
 		),
 	).rejects.toThrow(/lacks required role/)
 
@@ -81,13 +84,15 @@ test('admin package codemod capabilities are fleet-scoped, audited, and role-gat
 	)
 
 	await expect(
-		adminPackageCodemodScanCapability.handler(
-			{
-				codemodId,
-				filters: { userIds: ['user-a'], packageIds: ['pkg-a'] },
-				limit: 5,
-			},
-			createAdminCtx(),
+		runCapabilityEffect(
+			adminPackageCodemodScanCapability.handler(
+				{
+					codemodId,
+					filters: { userIds: ['user-a'], packageIds: ['pkg-a'] },
+					limit: 5,
+				},
+				createAdminCtx(),
+			),
 		),
 	).resolves.toMatchObject({ runId: 'fleet-scan-1', mode: 'scan' })
 	expect(mockModule.runPackageCodemodStep).toHaveBeenCalledWith({
@@ -114,12 +119,14 @@ test('admin package codemod capabilities are fleet-scoped, audited, and role-gat
 		stepResult('fleet-apply-1', 'apply'),
 	)
 	await expect(
-		adminPackageCodemodApplyCapability.handler(
-			{
-				codemodId,
-				packageIds: ['pkg-canary'],
-			},
-			createAdminCtx(),
+		runCapabilityEffect(
+			adminPackageCodemodApplyCapability.handler(
+				{
+					codemodId,
+					packageIds: ['pkg-canary'],
+				},
+				createAdminCtx(),
+			),
 		),
 	).resolves.toMatchObject({
 		mode: 'apply',
@@ -137,13 +144,15 @@ test('admin package codemod capabilities are fleet-scoped, audited, and role-gat
 		stepResult('fleet-apply-1', 'apply', 'cursor-2'),
 	)
 	await expect(
-		adminPackageCodemodApplyCapability.handler(
-			{
-				codemodId,
-				runId: 'fleet-apply-1',
-				cursor: 'cursor-1',
-			},
-			createAdminCtx(),
+		runCapabilityEffect(
+			adminPackageCodemodApplyCapability.handler(
+				{
+					codemodId,
+					runId: 'fleet-apply-1',
+					cursor: 'cursor-1',
+				},
+				createAdminCtx(),
+			),
 		),
 	).resolves.toMatchObject({
 		mode: 'apply',
@@ -177,9 +186,11 @@ test('admin package codemod capabilities are fleet-scoped, audited, and role-gat
 		stepResult('fleet-revert-1', 'revert'),
 	)
 	await expect(
-		adminPackageCodemodRevertCapability.handler(
-			{ revertOfRunId: 'fleet-apply-1' },
-			createAdminCtx(),
+		runCapabilityEffect(
+			adminPackageCodemodRevertCapability.handler(
+				{ revertOfRunId: 'fleet-apply-1' },
+				createAdminCtx(),
+			),
 		),
 	).resolves.toMatchObject({ runId: 'fleet-revert-1', mode: 'revert' })
 	expect(mockModule.runPackageCodemodStep).toHaveBeenLastCalledWith(

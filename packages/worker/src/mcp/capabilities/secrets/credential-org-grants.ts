@@ -1,6 +1,4 @@
-// effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { CredentialPermissionFamily } from '@kody-internal/shared/org-permissions.ts'
@@ -117,8 +115,15 @@ const authorizeGrantChange = Effect.fn(
 	request: RequestContext,
 	credentialId: string,
 ) {
-	const personalOrgId = yield* loadPersonalOrgIdForPerson(ctx.env.APP_DB, request.actor!.userId)
-	const credential = yield* getOrgCredential(ctx.env.APP_DB, personalOrgId, credentialId)
+	const personalOrgId = yield* loadPersonalOrgIdForPerson(
+		ctx.env.APP_DB,
+		request.actor!.userId,
+	)
+	const credential = yield* getOrgCredential(
+		ctx.env.APP_DB,
+		personalOrgId,
+		credentialId,
+	)
 	const families: Array<CredentialPermissionFamily> = credential
 		? [credentialPermissionFamily(credential.kind)]
 		: ['secret', 'integration']
@@ -180,30 +185,28 @@ export const credentialOrgGrantCapability = defineDomainCapability(
 				.describe('False when the credential was already granted to the org.'),
 		}),
 		handler: (parsed, ctx) =>
-			runEdge(
-				Effect.fn('credential-org-grants.credentialOrgGrant')(function* () {
-					const { request, personId } = yield* Effect.try({
-						try: () => requireOwner(ctx, 'change'),
-						catch: (error) => error,
-					})
-					yield* authorizeGrantChange(ctx, request, parsed.credential_id)
-					const org = yield* resolveTargetOrg(ctx, request, parsed.org)
-					const granted = yield* grantPersonalCredentialToOrg({
-							db: ctx.env.APP_DB,
-							ownerPersonId: personId,
-							credentialId: parsed.credential_id,
-							orgId: org.id,
-							audit: orgAuditWriterFromRequest(ctx.env, request),
-						})
-					return {
-						credential_id: granted.id,
-						credential_kind: toGrantKind(granted.kind),
-						name: granted.name,
-						org,
-						created: granted.created,
-					}
-				})(),
-			),
+			Effect.fn('credential-org-grants.credentialOrgGrant')(function* () {
+				const { request, personId } = yield* Effect.try({
+					try: () => requireOwner(ctx, 'change'),
+					catch: (error) => error,
+				})
+				yield* authorizeGrantChange(ctx, request, parsed.credential_id)
+				const org = yield* resolveTargetOrg(ctx, request, parsed.org)
+				const granted = yield* grantPersonalCredentialToOrg({
+					db: ctx.env.APP_DB,
+					ownerPersonId: personId,
+					credentialId: parsed.credential_id,
+					orgId: org.id,
+					audit: orgAuditWriterFromRequest(ctx.env, request),
+				})
+				return {
+					credential_id: granted.id,
+					credential_kind: toGrantKind(granted.kind),
+					name: granted.name,
+					org,
+					created: granted.created,
+				}
+			})(),
 	},
 )
 
@@ -232,24 +235,22 @@ export const credentialOrgRevokeCapability = defineDomainCapability(
 				.describe('False when the credential was not granted to the org.'),
 		}),
 		handler: (parsed, ctx) =>
-			runEdge(
-				Effect.fn('credential-org-grants.credentialOrgRevoke')(function* () {
-					const { request, personId } = yield* Effect.try({
-						try: () => requireOwner(ctx, 'change'),
-						catch: (error) => error,
-					})
-					yield* authorizeGrantChange(ctx, request, parsed.credential_id)
-					const org = yield* resolveTargetOrg(ctx, request, parsed.org)
-					const revoked = yield* revokePersonalCredentialOrgGrant({
-								db: ctx.env.APP_DB,
-								ownerPersonId: personId,
-								credentialId: parsed.credential_id,
-								orgId: org.id,
-								audit: orgAuditWriterFromRequest(ctx.env, request),
-							})
-					return { credential_id: parsed.credential_id, org, revoked }
-				})(),
-			),
+			Effect.fn('credential-org-grants.credentialOrgRevoke')(function* () {
+				const { request, personId } = yield* Effect.try({
+					try: () => requireOwner(ctx, 'change'),
+					catch: (error) => error,
+				})
+				yield* authorizeGrantChange(ctx, request, parsed.credential_id)
+				const org = yield* resolveTargetOrg(ctx, request, parsed.org)
+				const revoked = yield* revokePersonalCredentialOrgGrant({
+					db: ctx.env.APP_DB,
+					ownerPersonId: personId,
+					credentialId: parsed.credential_id,
+					orgId: org.id,
+					audit: orgAuditWriterFromRequest(ctx.env, request),
+				})
+				return { credential_id: parsed.credential_id, org, revoked }
+			})(),
 	},
 )
 
@@ -281,44 +282,41 @@ export const credentialOrgGrantListCapability = defineDomainCapability(
 			),
 		}),
 		handler: (parsed, ctx) =>
-			runEdge(
-				Effect.fn('credential-org-grants.credentialOrgGrantList')(function* () {
-					const { request, personId } = yield* Effect.try({
-						try: () => requireOwner(ctx, 'read'),
-						catch: (error) => error,
-					})
-					const scopes = request.credential.scopes
-					const readable = (kind: CredentialKind) =>
-						!scopes ||
-						scopes.includes(`${credentialPermissionFamily(kind)}:read`)
-					const grants = yield* listPersonalCredentialOrgGrants({
-							db: ctx.env.APP_DB,
-							ownerPersonId: personId,
-							...(parsed.credential_id
-								? { credentialId: parsed.credential_id }
-								: {}),
-						})
-					return {
-						grants: grants
-							.filter(
-								(grant) =>
-									grant.credential.kind !== 'vault' &&
-									readable(grant.credential.kind),
-							)
-							.map((grant) => ({
-								credential_id: grant.credential.id,
-								credential_kind: toGrantKind(grant.credential.kind),
-								name: grant.credential.name,
-								org: {
-									id: grant.org.id,
-									slug: grant.org.slug,
-									display_name: grant.org.displayName,
-								},
-								created_at: grant.createdAt,
-								active: grant.active,
-							})),
-					}
-				})(),
-			),
+			Effect.fn('credential-org-grants.credentialOrgGrantList')(function* () {
+				const { request, personId } = yield* Effect.try({
+					try: () => requireOwner(ctx, 'read'),
+					catch: (error) => error,
+				})
+				const scopes = request.credential.scopes
+				const readable = (kind: CredentialKind) =>
+					!scopes || scopes.includes(`${credentialPermissionFamily(kind)}:read`)
+				const grants = yield* listPersonalCredentialOrgGrants({
+					db: ctx.env.APP_DB,
+					ownerPersonId: personId,
+					...(parsed.credential_id
+						? { credentialId: parsed.credential_id }
+						: {}),
+				})
+				return {
+					grants: grants
+						.filter(
+							(grant) =>
+								grant.credential.kind !== 'vault' &&
+								readable(grant.credential.kind),
+						)
+						.map((grant) => ({
+							credential_id: grant.credential.id,
+							credential_kind: toGrantKind(grant.credential.kind),
+							name: grant.credential.name,
+							org: {
+								id: grant.org.id,
+								slug: grant.org.slug,
+								display_name: grant.org.displayName,
+							},
+							created_at: grant.createdAt,
+							active: grant.active,
+						})),
+				}
+			})(),
 	},
 )

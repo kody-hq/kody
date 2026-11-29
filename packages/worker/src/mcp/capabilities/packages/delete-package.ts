@@ -1,10 +1,8 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	optionalOrgAuditWriter,
 	orgAuditCauseFromCaller,
@@ -58,43 +56,43 @@ const packageDeleteEffect = Effect.fn('delete-package.packageDelete')(
 			catch: (error) => error,
 		})
 		const owner = yield* resolvePackageOwnerContext(ctx.env, {
-				user,
-				request: requireMcpRequest(ctx.callerContext),
-			})
+			user,
+			request: requireMcpRequest(ctx.callerContext),
+		})
 		const existing = yield* getSavedPackageById(ctx.env.APP_DB, {
-				userId: owner.ownerUserId,
-				packageId: args.package_id,
-			})
+			userId: owner.ownerUserId,
+			packageId: args.package_id,
+		})
 		if (!existing) {
 			return yield* Effect.fail(
 				new McpCallerError('Saved package not found for this user.'),
 			)
 		}
 		yield* authorizePackageWrite(
-				{ env: ctx.env, request: ctx.callerContext.request },
-				{
-					id: existing.id,
-					userId: existing.userId,
-					label: existing.name,
-				},
-				'package:delete',
-			)
+			{ env: ctx.env, request: ctx.callerContext.request },
+			{
+				id: existing.id,
+				userId: existing.userId,
+				label: existing.name,
+			},
+			'package:delete',
+		)
 		if (args.confirm_name?.trim() !== existing.name) {
 			return yield* Effect.fail(
 				new McpCallerError(createPackageDeleteConfirmNameError(existing.name)),
 			)
 		}
 		yield* deleteSavedPackageProjection({
-				env: ctx.env,
-				userId: owner.ownerUserId,
-				actorUserId: owner.actorUserId,
-				packageId: args.package_id,
-				audit: optionalOrgAuditWriter(
-					ctx.env,
-					ctx.callerContext.request ?? null,
-					orgAuditCauseFromCaller(ctx.callerContext),
-				),
-			}).pipe(
+			env: ctx.env,
+			userId: owner.ownerUserId,
+			actorUserId: owner.actorUserId,
+			packageId: args.package_id,
+			audit: optionalOrgAuditWriter(
+				ctx.env,
+				ctx.callerContext.request ?? null,
+				orgAuditCauseFromCaller(ctx.callerContext),
+			),
+		}).pipe(
 			Effect.catch((error) =>
 				Effect.gen(function* () {
 					if (error instanceof PackageStorageCleanupError) {
@@ -139,6 +137,6 @@ export const deletePackageCapability = defineDomainCapability(
 			ok: z.literal(true),
 			package_id: z.string(),
 		}),
-		handler: (args, ctx) => runEdge(packageDeleteEffect(args, ctx)),
+		handler: (args, ctx) => packageDeleteEffect(args, ctx),
 	},
 )

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -198,7 +199,7 @@ test('repoListSessions defaults to active sessions for the signed-in user', asyn
 		}),
 	])
 
-	const result = await listSessions()
+	const result = await runCapabilityEffect(listSessions())
 
 	expect(mockModule.listRepoSessionsByUser).toHaveBeenCalledWith(
 		expect.anything(),
@@ -223,7 +224,7 @@ test('repoListSessions status all includes inactive sessions', async () => {
 		createSession('session-discarded', { status: 'discarded' }),
 	])
 
-	const result = await listSessions({ status: 'all' })
+	const result = await runCapabilityEffect(listSessions({ status: 'all' }))
 
 	expect(result.sessions.map((session) => session.status)).toEqual([
 		'active',
@@ -241,7 +242,7 @@ test('repoListSessions does not return rows for another user even if storage is 
 		}),
 	])
 
-	expect((await listSessions()).sessions).toEqual([])
+	expect((await runCapabilityEffect(listSessions())).sessions).toEqual([])
 	expect(mockModule.listEntitySourcesByIdsForUser).toHaveBeenCalledWith(
 		expect.anything(),
 		{ userId: ownerIdFromStored('user-1'), ids: [] },
@@ -261,9 +262,13 @@ test('repoListSessions supports source_id narrowing and applies limit after drop
 		}),
 	])
 
-	expect(ids(await listSessions({ source_id: 'source-2', limit: 1 }))).toEqual([
-		'session-source-new',
-	])
+	expect(
+		ids(
+			await runCapabilityEffect(
+				listSessions({ source_id: 'source-2', limit: 1 }),
+			),
+		),
+	).toEqual(['session-source-new'])
 	expect(mockModule.listRepoSessionsBySource).toHaveBeenCalledWith(
 		expect.anything(),
 		{ userId: ownerIdFromStored('user-1'), sourceId: 'source-2' },
@@ -282,7 +287,9 @@ test('repoListSessions supports source_id narrowing and applies limit after drop
 		}),
 	])
 
-	expect(ids(await listSessions({ limit: 1 }))).toEqual(['session-valid'])
+	expect(ids(await runCapabilityEffect(listSessions({ limit: 1 })))).toEqual([
+		'session-valid',
+	])
 	expect(mockModule.listEntitySourcesByIdsForUser).toHaveBeenCalledTimes(1)
 	expect(mockModule.listEntitySourcesByIdsForUser).toHaveBeenCalledWith(
 		expect.anything(),
@@ -315,7 +322,9 @@ test('repoListSessions batch-loads sources and packages once for many sessions',
 		),
 	)
 
-	const result = await listSessions({ status: 'all', limit: 100 })
+	const result = await runCapabilityEffect(
+		listSessions({ status: 'all', limit: 100 }),
+	)
 
 	expect(result.sessions).toHaveLength(53)
 	expect(mockModule.listEntitySourcesByIdsForUser).toHaveBeenCalledTimes(1)
@@ -362,7 +371,9 @@ test('repoListSessions skips packages the caller cannot read and fills the limit
 		}),
 	])
 
-	expect(ids(await listSessions({ limit: 1 }))).toEqual(['session-allowed'])
+	expect(ids(await runCapabilityEffect(listSessions({ limit: 1 })))).toEqual([
+		'session-allowed',
+	])
 	expect(mockModule.checkPermission).toHaveBeenCalled()
 })
 
@@ -375,7 +386,7 @@ test('repoListSessions falls back to source resolved_target when the saved packa
 		createSession('session-1'),
 	])
 
-	const result = await listSessions()
+	const result = await runCapabilityEffect(listSessions())
 
 	expect(result.sessions[0]?.resolved_target).toEqual({
 		kind: 'source',
@@ -391,7 +402,7 @@ test('repoListSessions uses source resolved_target for non-package entity kinds'
 		createSession('session-repo', { source_id: 'source-repo' }),
 	])
 
-	const result = await listSessions()
+	const result = await runCapabilityEffect(listSessions())
 
 	expect(mockModule.listSavedPackagesByIds).toHaveBeenCalledWith(
 		expect.anything(),

@@ -19,7 +19,7 @@ import {
 import { executeCapability } from './execute.ts'
 
 async function seedCaller() {
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runCapabilityEffect(ensureCreditWalletTestSchema(env.APP_DB))
 	const email = `execute-capability-${crypto.randomUUID()}@example.com`
 	const stableUserId = testStableUserIdFromEmail(email)
 	const username = `execute-cap-${crypto.randomUUID().slice(0, 8)}`
@@ -31,15 +31,17 @@ async function seedCaller() {
 	)
 		.bind(username, email, 'test-password-hash', createdAt, stableUserId)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId,
-		username,
-		plan: 'free',
-		stripeCustomerId: null,
-		stripePlan: null,
-		stripeCreditsEligible: 0,
-		createdAt,
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId,
+			username,
+			plan: 'free',
+			stripeCustomerId: null,
+			stripePlan: null,
+			stripeCreditsEligible: 0,
+			createdAt,
+		}),
+	)
 	return {
 		ownerId: ownerIdFromStored(stableUserId),
 		callerContext: createMcpCallerContext({

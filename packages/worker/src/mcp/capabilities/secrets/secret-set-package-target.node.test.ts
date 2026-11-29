@@ -1,3 +1,5 @@
+import type * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 /**
  * secretSet with `package_id` creates a package-scoped secret from execute,
  * the API, or the CLI, gated like the website: the package must belong to the
@@ -38,11 +40,13 @@ async function setup(role: OrgRole = 'owner') {
 		)
 		.bind(now, now, ownerId)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'owneruser',
-		createdAt: now,
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'owneruser',
+			createdAt: now,
+		}),
+	)
 	const org = ownerIdFromStored(ownerId)
 	const packages: Array<[id: string, userId: string, name: string]> = [
 		['pkg-rooms', String(org), '@owneruser/rooms'],
@@ -82,8 +86,8 @@ async function setup(role: OrgRole = 'owner') {
 	return { ctx, env, org }
 }
 
-async function failure(promise: Promise<unknown>) {
-	return await promise.then(
+async function failure(effect: Effect.Effect<unknown, unknown>) {
+	return await runCapabilityEffect(effect).then(
 		() => {
 			throw new Error('Expected secretSet to fail.')
 		},
@@ -93,48 +97,58 @@ async function failure(promise: Promise<unknown>) {
 
 test('secretSet with package_id outside a package run creates and updates a secret locked to that package', async () => {
 	const { ctx, env, org } = await setup()
-	const created = await secretSetCapability.handler(
-		{
-			name: 'roomsWakeKey',
-			scope: 'package',
-			package_id: 'pkg-rooms',
-			value: 'first',
-		},
-		ctx,
+	const created = await runCapabilityEffect(
+		secretSetCapability.handler(
+			{
+				name: 'roomsWakeKey',
+				scope: 'package',
+				package_id: 'pkg-rooms',
+				value: 'first',
+			},
+			ctx,
+		),
 	)
 	expect(created).toMatchObject({ name: 'roomsWakeKey', scope: 'package' })
-	await secretSetCapability.handler(
-		{
+	await runCapabilityEffect(
+		secretSetCapability.handler(
+			{
+				name: 'roomsWakeKey',
+				scope: 'package',
+				package_id: 'pkg-rooms',
+				value: 'second',
+			},
+			ctx,
+		),
+	)
+	const inPackage = await runCapabilityEffect(
+		findSecret({
+			env,
+			userId: org,
 			name: 'roomsWakeKey',
 			scope: 'package',
-			package_id: 'pkg-rooms',
-			value: 'second',
-		},
-		ctx,
+			storageContext: { sessionId: null, appId: null, packageId: 'pkg-rooms' },
+		}),
 	)
-	const inPackage = await findSecret({
-		env,
-		userId: org,
-		name: 'roomsWakeKey',
-		scope: 'package',
-		storageContext: { sessionId: null, appId: null, packageId: 'pkg-rooms' },
-	})
 	expect(inPackage.found).toBe(true)
-	const resolved = await resolveSecret({
-		env,
-		userId: org,
-		name: 'roomsWakeKey',
-		scope: 'package',
-		storageContext: { sessionId: null, appId: null, packageId: 'pkg-rooms' },
-	})
+	const resolved = await runCapabilityEffect(
+		resolveSecret({
+			env,
+			userId: org,
+			name: 'roomsWakeKey',
+			scope: 'package',
+			storageContext: { sessionId: null, appId: null, packageId: 'pkg-rooms' },
+		}),
+	)
 	expect(resolved.value).toBe('second')
-	const asOrgKey = await findSecret({
-		env,
-		userId: org,
-		name: 'roomsWakeKey',
-		scope: 'user',
-		storageContext: null,
-	})
+	const asOrgKey = await runCapabilityEffect(
+		findSecret({
+			env,
+			userId: org,
+			name: 'roomsWakeKey',
+			scope: 'user',
+			storageContext: null,
+		}),
+	)
 	expect(asOrgKey.found).toBe(false)
 })
 

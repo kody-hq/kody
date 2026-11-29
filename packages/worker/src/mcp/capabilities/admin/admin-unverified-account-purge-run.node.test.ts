@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -92,9 +93,11 @@ test('adminUnverifiedAccountPurgeRun is admin-only and validates batchSize', asy
 	const { db } = createAppDb()
 	const env = createSuccessfulDeletionEnv(db) as Env
 	await expect(
-		adminUnverifiedAccountPurgeRunCapability.handler(
-			{ dryRun: true },
-			createContext(['user'], env),
+		runCapabilityEffect(
+			adminUnverifiedAccountPurgeRunCapability.handler(
+				{ dryRun: true },
+				createContext(['user'], env),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(logAuditEventSpy).toHaveBeenCalledWith(
@@ -107,15 +110,19 @@ test('adminUnverifiedAccountPurgeRun is admin-only and validates batchSize', asy
 	)
 
 	await expect(
-		adminUnverifiedAccountPurgeRunCapability.handler(
-			{ batchSize: 0 },
-			createContext(['admin'], env),
+		runCapabilityEffect(
+			adminUnverifiedAccountPurgeRunCapability.handler(
+				{ batchSize: 0 },
+				createContext(['admin'], env),
+			),
 		),
 	).rejects.toThrow(/batchSize/)
 	await expect(
-		adminUnverifiedAccountPurgeRunCapability.handler(
-			{ batchSize: 21 },
-			createContext(['admin'], env),
+		runCapabilityEffect(
+			adminUnverifiedAccountPurgeRunCapability.handler(
+				{ batchSize: 21 },
+				createContext(['admin'], env),
+			),
 		),
 	).rejects.toThrow(/batchSize/)
 })
@@ -139,9 +146,8 @@ test('adminUnverifiedAccountPurgeRun dryRun lists the claim page without claimin
 	})
 	const ctx = createContext(['admin'], createSuccessfulDeletionEnv(db) as Env)
 
-	const result = await adminUnverifiedAccountPurgeRunCapability.handler(
-		{ dryRun: true },
-		ctx,
+	const result = await runCapabilityEffect(
+		adminUnverifiedAccountPurgeRunCapability.handler({ dryRun: true }, ctx),
 	)
 
 	expect(result).toEqual({
@@ -170,9 +176,11 @@ test('adminUnverifiedAccountPurgeRun dryRun lists the claim page without claimin
 		}),
 	)
 
-	const limited = await adminUnverifiedAccountPurgeRunCapability.handler(
-		{ dryRun: true, batchSize: 1 },
-		ctx,
+	const limited = await runCapabilityEffect(
+		adminUnverifiedAccountPurgeRunCapability.handler(
+			{ dryRun: true, batchSize: 1 },
+			ctx,
+		),
 	)
 	expect(limited.outcomes).toEqual([
 		{ stableUserId: stale.stableUserId, ageDays: 12, outcome: 'would_claim' },
@@ -190,7 +198,9 @@ test('adminUnverifiedAccountPurgeRun surfaces a failing delete per account and r
 	const env = createSuccessfulDeletionEnv(withFailingMemoryInventory(db)) as Env
 	const ctx = createContext(['admin'], env)
 
-	const result = await adminUnverifiedAccountPurgeRunCapability.handler({}, ctx)
+	const result = await runCapabilityEffect(
+		adminUnverifiedAccountPurgeRunCapability.handler({}, ctx),
+	)
 
 	expect(result).toEqual({
 		dryRun: false,
@@ -255,9 +265,8 @@ test('adminUnverifiedAccountPurgeRun purges eligible accounts and reports them b
 	})
 	const ctx = createContext(['admin'], createSuccessfulDeletionEnv(db) as Env)
 
-	const result = await adminUnverifiedAccountPurgeRunCapability.handler(
-		{ batchSize: 5 },
-		ctx,
+	const result = await runCapabilityEffect(
+		adminUnverifiedAccountPurgeRunCapability.handler({ batchSize: 5 }, ctx),
 	)
 
 	expect(result).toEqual({

@@ -1,4 +1,3 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
@@ -7,7 +6,6 @@ import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import * as Cause from 'effect/Cause'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	outbound,
 	outboundCause,
@@ -365,13 +363,13 @@ const appFetchCapabilityNameEffect = Effect.fn(
 	const request = new Request(target.url, requestInit)
 
 	const response = yield* servePackageAppRequest({
-			request,
-			env: ctx.env,
-			owner: target.owner,
-			visitor: target.visitor,
-			packagePath: target.packagePath,
-			dispatch: { agent: true, synthetic: args.synthetic === true },
-		})
+		request,
+		env: ctx.env,
+		owner: target.owner,
+		visitor: target.visitor,
+		packagePath: target.packagePath,
+		dispatch: { agent: true, synthetic: args.synthetic === true },
+	})
 	yield* assertAppVisitConsent(target, response, request.url)
 
 	const maxBytes = responseBodyCap(target.callerRequest, args.max_bytes)
@@ -433,6 +431,6 @@ export const appFetchCapability = defineDomainCapability(
 				.describe('base64 when the response body is not text.'),
 			truncated: z.boolean(),
 		}),
-		handler: (args, ctx) => runEdge(appFetchCapabilityNameEffect(args, ctx)),
+		handler: (args, ctx) => appFetchCapabilityNameEffect(args, ctx),
 	},
 )

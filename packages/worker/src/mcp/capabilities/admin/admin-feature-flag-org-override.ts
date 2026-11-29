@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -107,53 +105,51 @@ export const adminFeatureFlagOrgOverrideCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx: CapabilityContext) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminFeatureFlagOrgOverride',
-					Effect.gen(function* () {
-						const key = assertFeatureFlagKey(args.key)
-						const target = yield* resolveTargetOrg(ctx.env.APP_DB, {
-							orgId: args.orgId,
-							org: args.org,
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminFeatureFlagOrgOverride',
+				Effect.gen(function* () {
+					const key = assertFeatureFlagKey(args.key)
+					const target = yield* resolveTargetOrg(ctx.env.APP_DB, {
+						orgId: args.orgId,
+						org: args.org,
+					})
+					const clear = args.clear === true
+					if (clear) {
+						const cleared = yield* clearFeatureFlagOrgOverride(ctx.env.APP_DB, {
+							key,
+							orgId: target.orgId,
 						})
-						const clear = args.clear === true
-						if (clear) {
-							const cleared = yield* clearFeatureFlagOrgOverride(ctx.env.APP_DB, {
-									key,
-									orgId: target.orgId,
-								})
-							if (!cleared) {
-								return yield* Effect.fail(
-									new McpCallerError(
-										`No org row exists for feature flag "${key}" and orgId ${target.orgId}.`,
-									),
-								)
-							}
-						} else {
-							const admin = yield* resolveActingAdminPerson(ctx)
-							yield* setFeatureFlagOrgOverride(ctx.env.APP_DB, {
-									key,
-									orgId: target.orgId,
-									enabled: args.enabled === true,
-									note: args.note,
-									updatedByStableUserId: admin.stableUserId,
-								})
-						}
-						const flags = yield* listFeatureFlagsForAdmin(ctx.env.APP_DB)
-						const flag = flags.find((entry) => entry.key === key)
-						if (!flag) {
+						if (!cleared) {
 							return yield* Effect.fail(
-								new Error(`Feature flag "${key}" was not found after update.`),
+								new McpCallerError(
+									`No org row exists for feature flag "${key}" and orgId ${target.orgId}.`,
+								),
 							)
 						}
-						return { flag, cleared: clear }
-					}),
-					{
-						successReason: ({ flag, cleared }) =>
-							`key=${flag.key};cleared=${cleared};orgOverrides=${flag.orgOverrides.length}`,
-					},
-				),
+					} else {
+						const admin = yield* resolveActingAdminPerson(ctx)
+						yield* setFeatureFlagOrgOverride(ctx.env.APP_DB, {
+							key,
+							orgId: target.orgId,
+							enabled: args.enabled === true,
+							note: args.note,
+							updatedByStableUserId: admin.stableUserId,
+						})
+					}
+					const flags = yield* listFeatureFlagsForAdmin(ctx.env.APP_DB)
+					const flag = flags.find((entry) => entry.key === key)
+					if (!flag) {
+						return yield* Effect.fail(
+							new Error(`Feature flag "${key}" was not found after update.`),
+						)
+					}
+					return { flag, cleared: clear }
+				}),
+				{
+					successReason: ({ flag, cleared }) =>
+						`key=${flag.key};cleared=${cleared};orgOverrides=${flag.orgOverrides.length}`,
+				},
 			)
 		},
 	},

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -34,9 +35,11 @@ function createContext(roles: Array<string>) {
 
 test('admin orphan fork cleanup enforces admin role, previews by default, and applies only when asked', async () => {
 	await expect(
-		adminCommunityOrphanForksCleanupCapability.handler(
-			{},
-			createContext(['user']),
+		runCapabilityEffect(
+			adminCommunityOrphanForksCleanupCapability.handler(
+				{},
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.cleanupOrphanedCommunityForks).not.toHaveBeenCalled()
@@ -67,12 +70,14 @@ test('admin orphan fork cleanup enforces admin role, previews by default, and ap
 		],
 	})
 
-	const result = await adminCommunityOrphanForksCleanupCapability.handler(
-		{
-			apply: true,
-			fork_ids: ['fork-orphan'],
-		},
-		createContext(['admin']),
+	const result = await runCapabilityEffect(
+		adminCommunityOrphanForksCleanupCapability.handler(
+			{
+				apply: true,
+				fork_ids: ['fork-orphan'],
+			},
+			createContext(['admin']),
+		),
 	)
 
 	expect(mocks.cleanupOrphanedCommunityForks).toHaveBeenCalledWith({

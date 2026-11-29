@@ -1,3 +1,5 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
+import type * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -91,41 +93,45 @@ async function insertPackage(
 	const packageId = crypto.randomUUID()
 	const sourceId = crypto.randomUUID()
 	const now = '2026-10-11T00:00:00.000Z'
-	await insertSavedPackage(
-		db,
-		{
-			id: packageId,
-			user_id: ownerIdFromStored(input.ownerId),
-			name: `@${input.scope}/${input.leaf}`,
-			kody_id: input.leaf,
-			description: `${input.leaf} for @${input.scope}`,
-			tags_json: '[]',
-			search_text: null,
-			source_id: sourceId,
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-		},
-		null,
-		{ stamp: false },
+	await runCapabilityEffect(
+		insertSavedPackage(
+			db,
+			{
+				id: packageId,
+				user_id: ownerIdFromStored(input.ownerId),
+				name: `@${input.scope}/${input.leaf}`,
+				kody_id: input.leaf,
+				description: `${input.leaf} for @${input.scope}`,
+				tags_json: '[]',
+				search_text: null,
+				source_id: sourceId,
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
 	if (input.withSource !== false) {
-		await insertEntitySource(db, {
-			id: sourceId,
-			user_id: ownerIdFromStored(input.ownerId),
-			entity_kind: 'package',
-			entity_id: packageId,
-			repo_id: `package-${packageId}`,
-			published_commit: 'commit-1',
-			indexed_commit: 'commit-1',
-			manifest_path: 'package.json',
-			source_root: '/',
-			last_external_check_at: null,
-			external_check_until: null,
-			created_at: now,
-			updated_at: now,
-		})
+		await runCapabilityEffect(
+			insertEntitySource(db, {
+				id: sourceId,
+				user_id: ownerIdFromStored(input.ownerId),
+				entity_kind: 'package',
+				entity_id: packageId,
+				repo_id: `package-${packageId}`,
+				published_commit: 'commit-1',
+				indexed_commit: 'commit-1',
+				manifest_path: 'package.json',
+				source_root: '/',
+				last_external_check_at: null,
+				external_check_until: null,
+				created_at: now,
+				updated_at: now,
+			}),
+		)
 	}
 	return { packageId, sourceId }
 }
@@ -137,29 +143,33 @@ async function insertPlainRepo(
 	const repoId = crypto.randomUUID()
 	const sourceId = crypto.randomUUID()
 	const now = '2026-10-11T00:00:00.000Z'
-	await insertUserRepo(db, {
-		id: repoId,
-		user_id: ownerIdFromStored(input.ownerId),
-		name: input.name,
-		description: null,
-		created_at: now,
-		updated_at: now,
-	})
-	await insertEntitySource(db, {
-		id: sourceId,
-		user_id: ownerIdFromStored(input.ownerId),
-		entity_kind: 'repo',
-		entity_id: repoId,
-		repo_id: `repo-${repoId}`,
-		published_commit: null,
-		indexed_commit: null,
-		manifest_path: 'package.json',
-		source_root: '/',
-		last_external_check_at: null,
-		external_check_until: null,
-		created_at: now,
-		updated_at: now,
-	})
+	await runCapabilityEffect(
+		insertUserRepo(db, {
+			id: repoId,
+			user_id: ownerIdFromStored(input.ownerId),
+			name: input.name,
+			description: null,
+			created_at: now,
+			updated_at: now,
+		}),
+	)
+	await runCapabilityEffect(
+		insertEntitySource(db, {
+			id: sourceId,
+			user_id: ownerIdFromStored(input.ownerId),
+			entity_kind: 'repo',
+			entity_id: repoId,
+			repo_id: `repo-${repoId}`,
+			published_commit: null,
+			indexed_commit: null,
+			manifest_path: 'package.json',
+			source_root: '/',
+			last_external_check_at: null,
+			external_check_until: null,
+			created_at: now,
+			updated_at: now,
+		}),
+	)
 	return { repoId, sourceId }
 }
 
@@ -184,13 +194,15 @@ async function setup() {
 		username: 'kentcdodds',
 	})
 	const audit = createTestOrgAuditWriter({ actorUserId: kentId })
-	const teamOrg = await createOrg({
-		db,
-		env: {} as Env,
-		slug: 'rocket-co',
-		createdByUserId: kentId,
-		audit,
-	})
+	const teamOrg = await runCapabilityEffect(
+		createOrg({
+			db,
+			env: {} as Env,
+			slug: 'rocket-co',
+			createdByUserId: kentId,
+			audit,
+		}),
+	)
 	const teamOrgId = ownerIdFromStored(teamOrg.id as string)
 	const personal = await insertPackage(db, {
 		ownerId: kentId,
@@ -209,25 +221,27 @@ async function setup() {
 	} as unknown as Env
 	repoSessionDo.openSession.mockImplementation(
 		async (input: { sessionId: string; sourceId: string; userId: OwnerId }) => {
-			await insertRepoSession(env, {
-				id: input.sessionId,
-				user_id: input.userId,
-				source_id: input.sourceId,
-				source_repo_id: `repo-${input.sourceId}`,
-				session_branch: `session/${input.sessionId}`,
-				source_branch: 'main',
-				base_commit: 'commit-1',
-				source_root: '/',
-				conversation_id: null,
-				status: 'active',
-				expires_at: null,
-				last_checkpoint_at: null,
-				last_checkpoint_commit: null,
-				last_check_run_id: null,
-				last_check_tree_hash: null,
-				created_at: '2026-10-11T00:00:00.000Z',
-				updated_at: '2026-10-11T00:00:00.000Z',
-			})
+			await runCapabilityEffect(
+				insertRepoSession(env, {
+					id: input.sessionId,
+					user_id: input.userId,
+					source_id: input.sourceId,
+					source_repo_id: `repo-${input.sourceId}`,
+					session_branch: `session/${input.sessionId}`,
+					source_branch: 'main',
+					base_commit: 'commit-1',
+					source_root: '/',
+					conversation_id: null,
+					status: 'active',
+					expires_at: null,
+					last_checkpoint_at: null,
+					last_checkpoint_commit: null,
+					last_check_run_id: null,
+					last_check_tree_hash: null,
+					created_at: '2026-10-11T00:00:00.000Z',
+					updated_at: '2026-10-11T00:00:00.000Z',
+				}),
+			)
 			return sessionInfo(input)
 		},
 	)
@@ -277,8 +291,8 @@ async function setup() {
 	}
 }
 
-async function callerError(promise: Promise<unknown>) {
-	const error = await promise.then(
+async function callerError(effect: Effect.Effect<unknown, unknown>) {
+	const error = await runCapabilityEffect(effect).then(
 		() => null,
 		(thrown: unknown) => thrown,
 	)
@@ -295,7 +309,9 @@ test('repoOpenSession resolves every package target form in the bound team org',
 		{ source_id: team.sourceId },
 		{ target: { kind: 'package', kody_id: 'github' } },
 	]) {
-		const opened = await repoOpenSessionCapability.handler(args, boundToTeam)
+		const opened = await runCapabilityEffect(
+			repoOpenSessionCapability.handler(args, boundToTeam),
+		)
 		expect(opened.resolved_target).toMatchObject({
 			kind: 'package',
 			source_id: team.sourceId,
@@ -355,7 +371,9 @@ test('a missing package points at packageList, which lists the bound org package
 		),
 	).toContain('was not found in @rocket-co')
 
-	const listed = await listPackagesCapability.handler({}, boundToTeam)
+	const listed = await runCapabilityEffect(
+		listPackagesCapability.handler({}, boundToTeam),
+	)
 	expect(listed.packages.map((pkg) => pkg.package_id)).toEqual([team.packageId])
 })
 
@@ -420,18 +438,23 @@ test('repoOpenSession counts active sessions against the bound org', async () =>
 	}
 
 	seed(kentId)
-	await repoOpenSessionCapability.handler(
-		{ source_id: team.sourceId },
-		boundToTeam,
+	await runCapabilityEffect(
+		repoOpenSessionCapability.handler(
+			{ source_id: team.sourceId },
+			boundToTeam,
+		),
 	)
 
 	seed(teamOrgId)
-	const denied = await repoOpenSessionCapability
-		.handler({ source_id: team.sourceId }, boundToTeam)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+	const denied = await runCapabilityEffect(
+		repoOpenSessionCapability.handler(
+			{ source_id: team.sourceId },
+			boundToTeam,
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 	expect(isEntitlementLimitError(denied)).toBe(true)
 })
 
@@ -443,12 +466,16 @@ test('plain repos list and open in the bound team org', async () => {
 		name: 'notes',
 	})
 
-	const listed = await repoListCapability.handler({}, boundToTeam)
+	const listed = await runCapabilityEffect(
+		repoListCapability.handler({}, boundToTeam),
+	)
 	expect(listed.repos.map((repo) => repo.repo_id)).toEqual([teamRepo.repoId])
 
-	const opened = await repoOpenSessionCapability.handler(
-		{ target: { kind: 'repo', name: 'notes' } },
-		boundToTeam,
+	const opened = await runCapabilityEffect(
+		repoOpenSessionCapability.handler(
+			{ target: { kind: 'repo', name: 'notes' } },
+			boundToTeam,
+		),
 	)
 	expect(opened.resolved_target).toEqual(
 		expect.objectContaining({
@@ -475,58 +502,70 @@ test('team-org repo sessions are readable only by members who may read the packa
 	})
 	const memberEmail = 'member@example.com'
 	const memberId = testStableUserIdFromEmail(memberEmail)
-	await addOrgMember({
-		db,
-		orgId: teamOrgId,
-		userId: memberId,
-		role: 'member',
-		invitedByUserId: kentId,
-		audit,
-	})
-	await upsertGrant({
-		db,
-		orgId: teamOrgId,
-		resourceType: 'package',
-		resourceId: team.packageId,
-		subject: { type: 'user', id: memberId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: kentId,
-		audit,
-	})
+	await runCapabilityEffect(
+		addOrgMember({
+			db,
+			orgId: teamOrgId,
+			userId: memberId,
+			role: 'member',
+			invitedByUserId: kentId,
+			audit,
+		}),
+	)
+	await runCapabilityEffect(
+		upsertGrant({
+			db,
+			orgId: teamOrgId,
+			resourceType: 'package',
+			resourceId: team.packageId,
+			subject: { type: 'user', id: memberId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: kentId,
+			audit,
+		}),
+	)
 	const executeOnly = await insertPackage(db, {
 		ownerId: teamOrgId,
 		scope: 'rocket-co',
 		leaf: 'runner',
 	})
-	await upsertGrant({
-		db,
-		orgId: teamOrgId,
-		resourceType: 'package',
-		resourceId: executeOnly.packageId,
-		subject: { type: 'user', id: memberId },
-		preset: null,
-		permissions: ['package:execute'],
-		createdByUserId: kentId,
-		audit,
-	})
+	await runCapabilityEffect(
+		upsertGrant({
+			db,
+			orgId: teamOrgId,
+			resourceType: 'package',
+			resourceId: executeOnly.packageId,
+			subject: { type: 'user', id: memberId },
+			preset: null,
+			permissions: ['package:execute'],
+			createdByUserId: kentId,
+			audit,
+		}),
+	)
 	const member = context({
 		personId: memberId,
 		username: 'member',
 		email: memberEmail,
 		org: { id: teamOrgId, slug: 'rocket-co', role: 'member' },
 	})
-	const githubSession = await repoOpenSessionCapability.handler(
-		{ source_id: team.sourceId },
-		boundToTeam,
+	const githubSession = await runCapabilityEffect(
+		repoOpenSessionCapability.handler(
+			{ source_id: team.sourceId },
+			boundToTeam,
+		),
 	)
-	const billingSession = await repoOpenSessionCapability.handler(
-		{ source_id: other.sourceId },
-		boundToTeam,
+	const billingSession = await runCapabilityEffect(
+		repoOpenSessionCapability.handler(
+			{ source_id: other.sourceId },
+			boundToTeam,
+		),
 	)
-	const executeOnlySession = await repoOpenSessionCapability.handler(
-		{ source_id: executeOnly.sourceId },
-		boundToTeam,
+	const executeOnlySession = await runCapabilityEffect(
+		repoOpenSessionCapability.handler(
+			{ source_id: executeOnly.sourceId },
+			boundToTeam,
+		),
 	)
 	repoSessionDo.readFile.mockImplementation(
 		async (input: { path: string }) => ({
@@ -535,30 +574,36 @@ test('team-org repo sessions are readable only by members who may read the packa
 		}),
 	)
 
-	await repoReadFileCapability.handler(
-		{ session_id: githubSession.id, path: 'index.ts' },
-		member,
+	await runCapabilityEffect(
+		repoReadFileCapability.handler(
+			{ session_id: githubSession.id, path: 'index.ts' },
+			member,
+		),
 	)
 	expect(repoSessionDo.readFile).toHaveBeenLastCalledWith(
 		expect.objectContaining({ userId: teamOrgId }),
 	)
 
-	const denied = await repoReadFileCapability
-		.handler({ session_id: billingSession.id, path: 'index.ts' }, member)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+	const denied = await runCapabilityEffect(
+		repoReadFileCapability.handler(
+			{ session_id: billingSession.id, path: 'index.ts' },
+			member,
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 	expect(denied).toBeInstanceOf(AuthorizationError)
 	expect(repoSessionDo.readFile).toHaveBeenCalledTimes(1)
 
-	const listedByMember = await repoListSessionsCapability.handler({}, member)
+	const listedByMember = await runCapabilityEffect(
+		repoListSessionsCapability.handler({}, member),
+	)
 	expect(listedByMember.sessions.map((session) => session.id)).toEqual([
 		githubSession.id,
 	])
-	const listedByOwner = await repoListSessionsCapability.handler(
-		{},
-		boundToTeam,
+	const listedByOwner = await runCapabilityEffect(
+		repoListSessionsCapability.handler({}, boundToTeam),
 	)
 	expect(listedByOwner.sessions.map((session) => session.id).sort()).toEqual(
 		[githubSession.id, billingSession.id, executeOnlySession.id].sort(),

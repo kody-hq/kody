@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -91,30 +89,28 @@ export const adminPersonalOrgRepairCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const dryRun = args.dryRun !== false
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminPersonalOrgRepair',
-						Effect.gen(function* () {
-							return yield* runPersonalOrgRepair({
-									env: ctx.env,
-									dryRun,
-									actorEmail: ctx.callerContext.user?.email ?? null,
-									stableUserId: args.stableUserId,
-									limit: args.limit,
-									cursor: args.cursor ?? null,
-								})
-						}),
-						{
-							resultOf: (r) => (r.counts.failed > 0 ? 'failure' : 'success'),
-							successReason: (r) =>
-								`dry_run=${r.dryRun};scanned=${r.counts.scanned};needs_repair=${r.counts.needsRepair};repaired=${r.counts.repaired};failed=${r.counts.failed}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				const dryRun = args.dryRun !== false
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminPersonalOrgRepair',
+					Effect.gen(function* () {
+						return yield* runPersonalOrgRepair({
+							env: ctx.env,
+							dryRun,
+							actorEmail: ctx.callerContext.user?.email ?? null,
+							stableUserId: args.stableUserId,
+							limit: args.limit,
+							cursor: args.cursor ?? null,
+						})
+					}),
+					{
+						resultOf: (r) => (r.counts.failed > 0 ? 'failure' : 'success'),
+						successReason: (r) =>
+							`dry_run=${r.dryRun};scanned=${r.counts.scanned};needs_repair=${r.counts.needsRepair};repaired=${r.counts.repaired};failed=${r.counts.failed}`,
+					},
+				)
+			})
 		},
 	},
 )

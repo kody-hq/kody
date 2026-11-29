@@ -36,12 +36,12 @@ const flagMocks = vi.hoisted(() => ({
 		vi.fn<typeof FeatureFlagService.getFeatureFlagEvaluationsForUser>(),
 	recordFeatureFlagExposures: vi.fn<
 		typeof FeatureFlagExposure.recordFeatureFlagExposures
-	>(async () => undefined),
-	reportInfraHiccup: vi.fn(async (_report: unknown) => undefined),
+	>(() => Effect.void),
+	reportInfraHiccup: vi.fn((_report: unknown) => undefined),
 }))
 
 vi.mock('#worker/infra-hiccup-sentry.ts', () => ({
-	reportInfraHiccup: flagMocks.reportInfraHiccup,
+	captureInfraHiccup: flagMocks.reportInfraHiccup,
 }))
 
 vi.mock('#worker/feature-flags/service.ts', async (importOriginal) => {
@@ -421,7 +421,9 @@ test('one MCP request records flag exposures once and reuses the request evaluat
 	const evaluations = createEvaluations({ profiles: true })
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.recordFeatureFlagExposures.mockClear()
-	flagMocks.getFeatureFlagEvaluationsForUser.mockResolvedValue(evaluations)
+	flagMocks.getFeatureFlagEvaluationsForUser.mockReturnValue(
+		Effect.succeed(evaluations),
+	)
 
 	const env = createFlagResolveEnv(42)
 
@@ -492,7 +494,9 @@ test('flag evaluation failure fails closed, skips exposures, and is not cached',
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.recordFeatureFlagExposures.mockClear()
 	const d1Error = new Error('d1 down')
-	flagMocks.getFeatureFlagEvaluationsForUser.mockRejectedValue(d1Error)
+	flagMocks.getFeatureFlagEvaluationsForUser.mockReturnValue(
+		Effect.fail(d1Error),
+	)
 	const caller = () =>
 		createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
@@ -548,8 +552,8 @@ test('an overloaded D1 flag read is retried and the call proceeds', async () => 
 	const env = createFlagResolveEnv(8)
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.getFeatureFlagEvaluationsForUser
-		.mockRejectedValueOnce(d1OverloadedError())
-		.mockResolvedValueOnce(createEvaluations({ profiles: true }))
+		.mockReturnValueOnce(Effect.fail(d1OverloadedError()))
+		.mockReturnValueOnce(Effect.succeed(createEvaluations({ profiles: true })))
 
 	const context = flagCaller('flag-overload-once@example.com')
 	const flags = await runCapabilityEffect(
@@ -568,7 +572,9 @@ test('persistent D1 overload refuses as a transient d1 hiccup, not a generic fai
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.reportInfraHiccup.mockClear()
 	const overloaded = d1OverloadedError()
-	flagMocks.getFeatureFlagEvaluationsForUser.mockRejectedValue(overloaded)
+	flagMocks.getFeatureFlagEvaluationsForUser.mockReturnValue(
+		Effect.fail(overloaded),
+	)
 
 	const context = flagCaller('flag-overload-persistent@example.com')
 	const failure = await runCapabilityEffect(
@@ -605,8 +611,8 @@ test('an overloaded flag user lookup is retried too', async () => {
 		},
 	} as unknown as Env
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
-	flagMocks.getFeatureFlagEvaluationsForUser.mockResolvedValue(
-		createEvaluations({ profiles: true }),
+	flagMocks.getFeatureFlagEvaluationsForUser.mockReturnValue(
+		Effect.succeed(createEvaluations({ profiles: true })),
 	)
 
 	const context = flagCaller('flag-user-overload@example.com')
@@ -624,7 +630,9 @@ test('non-transient flag failures are not retried and stay a generic error', asy
 	const badSql = new Error(
 		'D1_ERROR: no such table: feature_flags: SQLITE_ERROR',
 	)
-	flagMocks.getFeatureFlagEvaluationsForUser.mockRejectedValue(badSql)
+	flagMocks.getFeatureFlagEvaluationsForUser.mockReturnValue(
+		Effect.fail(badSql),
+	)
 
 	const context = flagCaller('flag-bad-sql@example.com')
 	const failure = await runCapabilityEffect(
@@ -672,8 +680,8 @@ test('an unresolved flag user is not cached across requests', async () => {
 	} as unknown as Env
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.recordFeatureFlagExposures.mockClear()
-	flagMocks.getFeatureFlagEvaluationsForUser.mockResolvedValue(
-		createEvaluations({ profiles: true }),
+	flagMocks.getFeatureFlagEvaluationsForUser.mockReturnValue(
+		Effect.succeed(createEvaluations({ profiles: true })),
 	)
 	const caller = () =>
 		createMcpCallerContext({

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -44,18 +45,18 @@ test('repoApplyPatch maps malformed, unclean, and empty patch failures to McpCal
 	const applyPatch = vi.fn().mockRejectedValue(new Error(malformedHunk))
 	mocks.repoSessionRpc.mockReturnValue({ applyPatch })
 
-	const topLevelError = await repoApplyPatchCapability
-		.handler(
+	const topLevelError = await runCapabilityEffect(
+		repoApplyPatchCapability.handler(
 			{
 				session_id: 'session-1',
 				patch: '@@ -8,8 +8,8 @@\nbad',
 			},
 			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 
 	expect(topLevelError).toBeInstanceOf(McpCallerError)
 	expect((topLevelError as Error).message).toBe(malformedHunk)
@@ -68,19 +69,19 @@ test('repoApplyPatch maps malformed, unclean, and empty patch failures to McpCal
 		),
 	})
 
-	const nestedUnclean = await repoApplyPatchCapability
-		.handler(
+	const nestedUnclean = await runCapabilityEffect(
+		repoApplyPatchCapability.handler(
 			{
 				session_id: 'session-1',
 				patch:
 					'--- a/src/index.ts\n+++ b/src/index.ts\n@@ -1 +1 @@\n-old\n+new\n',
 			},
 			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 
 	expect(nestedUnclean).toBeInstanceOf(McpCallerError)
 	expect((nestedUnclean as Error).message).toBe(uncleanApply)
@@ -89,19 +90,19 @@ test('repoApplyPatch maps malformed, unclean, and empty patch failures to McpCal
 		applyPatch: vi.fn().mockRejectedValue(new Error(emptyPatch)),
 	})
 
-	const emptyError = await repoApplyPatchCapability
-		.handler(
+	const emptyError = await runCapabilityEffect(
+		repoApplyPatchCapability.handler(
 			{
 				session_id: 'session-1',
 				// Schema requires a non-empty string; DO still reports no file changes.
 				patch: 'not a unified diff',
 			},
 			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 
 	expect(emptyError).toBeInstanceOf(McpCallerError)
 	expect((emptyError as Error).message).toBe(emptyPatch)
@@ -111,18 +112,18 @@ test('repoApplyPatch maps malformed, unclean, and empty patch failures to McpCal
 		applyPatch: vi.fn().mockRejectedValue(new Error(rawDiffParse)),
 	})
 
-	const rawParseError = await repoApplyPatchCapability
-		.handler(
+	const rawParseError = await runCapabilityEffect(
+		repoApplyPatchCapability.handler(
 			{
 				session_id: 'session-1',
 				patch: 'malformed',
 			},
 			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 
 	expect(rawParseError).toBeInstanceOf(McpCallerError)
 	expect((rawParseError as Error).message).toBe(rawDiffParse)
@@ -132,18 +133,18 @@ test('repoApplyPatch maps malformed, unclean, and empty patch failures to McpCal
 	mocks.repoSessionRpc.mockReturnValue({
 		applyPatch: vi.fn().mockRejectedValue(new Error(directoryTarget)),
 	})
-	const directoryError = await repoApplyPatchCapability
-		.handler(
+	const directoryError = await runCapabilityEffect(
+		repoApplyPatchCapability.handler(
 			{
 				session_id: 'session-1',
 				patch: '--- a/src\n+++ b/src\n@@ -1 +1 @@\n-a\n+b\n',
 			},
 			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 	expect(directoryError).toBeInstanceOf(McpCallerError)
 	expect((directoryError as Error).message).toBe(directoryTarget)
 
@@ -153,12 +154,14 @@ test('repoApplyPatch maps malformed, unclean, and empty patch failures to McpCal
 	})
 
 	await expect(
-		repoApplyPatchCapability.handler(
-			{
-				session_id: 'session-1',
-				patch: '--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+b\n',
-			},
-			createContext(),
+		runCapabilityEffect(
+			repoApplyPatchCapability.handler(
+				{
+					session_id: 'session-1',
+					patch: '--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+b\n',
+				},
+				createContext(),
+			),
 		),
 	).rejects.toBe(boom)
 })

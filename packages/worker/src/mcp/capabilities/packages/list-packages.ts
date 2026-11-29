@@ -1,7 +1,5 @@
-// effect-edge: MCP capability handler must return a Promise
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -30,20 +28,23 @@ const packageListEffect = Effect.fn('list-packages.packageList')(function* (
 		catch: (error) => error,
 	})
 	const owner = yield* resolvePackageOwnerContext(ctx.env, {
-			user,
-			request: requireMcpRequest(ctx.callerContext),
-		})
-	const records = yield* listSavedPackagesWithCommunityProvenanceByUserId(ctx.env.APP_DB, {
-				userId: owner.ownerUserId,
-			})
+		user,
+		request: requireMcpRequest(ctx.callerContext),
+	})
+	const records = yield* listSavedPackagesWithCommunityProvenanceByUserId(
+		ctx.env.APP_DB,
+		{
+			userId: owner.ownerUserId,
+		},
+	)
 	const packages = yield* applySavedPackageForkListingAncestry({
-			env: ctx.env,
-			records,
-		})
+		env: ctx.env,
+		records,
+	})
 	const access = yield* computeEffectivePermissions({
-			env: ctx.env,
-			request: requireMcpRequest(ctx.callerContext),
-		})
+		env: ctx.env,
+		request: requireMcpRequest(ctx.callerContext),
+	})
 	const visible = packages.filter((pkg) =>
 		canSeeResource(access, packageResource(pkg)),
 	)
@@ -68,6 +69,6 @@ export const listPackagesCapability = defineDomainCapability(
 		outputSchema: z.object({
 			packages: z.array(packageSummaryWithCommunityProvenanceSchema),
 		}),
-		handler: (_args, ctx) => runEdge(packageListEffect(ctx)),
+		handler: (_args, ctx) => packageListEffect(ctx),
 	},
 )

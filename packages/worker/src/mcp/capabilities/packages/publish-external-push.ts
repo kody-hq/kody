@@ -1,4 +1,3 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
@@ -9,7 +8,6 @@ import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import * as Schedule from 'effect/Schedule'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	outbound,
 	outboundCause,
@@ -764,12 +762,12 @@ const resolvePublishEnablementTriggers = Effect.fn(
 	publisherUserId: string
 }) {
 	return yield* listPublisherEnablementGaps({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			ownerUserId: input.ownerUserId,
-			packageId: input.packageId,
-			publisherUserId: personIdFromStored(input.publisherUserId),
-		}).pipe(
+		env: input.env,
+		baseUrl: input.baseUrl,
+		ownerUserId: input.ownerUserId,
+		packageId: input.packageId,
+		publisherUserId: personIdFromStored(input.publisherUserId),
+	}).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				console.warn('publish-enablement-gaps-failed', error)
@@ -792,10 +790,10 @@ const getPublishedPackageTestHints = Effect.fn(
 }) {
 	return yield* Effect.gen(function* () {
 		const published = yield* loadPublishedEntitySource({
-				env: input.env,
-				userId: input.userId,
-				sourceId: input.sourceId,
-			})
+			env: input.env,
+			userId: input.userId,
+			sourceId: input.sourceId,
+		})
 		const packageJson = published.files['package.json']
 		if (!packageJson) return undefined
 		const enablementTriggers = yield* resolvePublishEnablementTriggers({
@@ -828,9 +826,9 @@ const readPublishedPackageIdentity = Effect.fn(
 	name: string
 }) {
 	const saved = yield* getSavedPackageById(input.env.APP_DB, {
-			userId: input.ownerUserId,
-			packageId: input.packageId,
-		})
+		userId: input.ownerUserId,
+		packageId: input.packageId,
+	})
 	return saved
 		? { kodyId: saved.kodyId, name: saved.name }
 		: { kodyId: input.kodyId, name: input.name }
@@ -849,17 +847,17 @@ const resolvePublishedHostedAppUrl = Effect.fn(
 }) {
 	if (!input.hasApp) return null
 	const username = yield* resolvePublicUsername({
-			db: input.env.APP_DB,
-			username: input.ownerScope,
-			email: input.ownerEmail,
-		})
+		db: input.env.APP_DB,
+		username: input.ownerScope,
+		email: input.ownerEmail,
+	})
 	if (!username) return null
 	const hostedKodyId = getPackageNameLeaf(input.name)
 	const canonical = yield* resolvePublicPackageAppLocation({
-			env: input.env,
-			username,
-			kodyId: hostedKodyId,
-		})
+		env: input.env,
+		username,
+		kodyId: hostedKodyId,
+	})
 	if (canonical) return canonical.hostedUrl
 	return resolveHostedPackageAppUrl({
 		packageAppBaseUrl: getPackageAppBaseUrl({ env: input.env }),
@@ -899,28 +897,28 @@ const getPendingSecretApprovalsForPublishedPackage = Effect.fn(
 }): Effect.fn.Return<PendingPackageSecretApprovalsSummary | null, unknown> {
 	return yield* Effect.gen(function* () {
 		const published = yield* loadPublishedEntitySource({
-				env: input.env,
-				userId: input.userId,
-				sourceId: input.sourceId,
-			})
+			env: input.env,
+			userId: input.userId,
+			sourceId: input.sourceId,
+		})
 		return yield* buildPendingPackageSecretApprovalsSummary({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				orgSlug: input.orgSlug,
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			orgSlug: input.orgSlug,
+			packageId: input.packageId,
+			kodyId: input.kodyId,
+			secretMounts: readSecretMountsFromPackageJson(
+				published.files['package.json'],
+			),
+			files: published.files,
+			storageContext: {
+				sessionId: null,
+				appId: null,
 				packageId: input.packageId,
-				kodyId: input.kodyId,
-				secretMounts: readSecretMountsFromPackageJson(
-					published.files['package.json'],
-				),
-				files: published.files,
-				storageContext: {
-					sessionId: null,
-					appId: null,
-					packageId: input.packageId,
-					storageId: null,
-				},
-			})
+				storageId: null,
+			},
+		})
 	}).pipe(Effect.catchCause(() => Effect.succeed(null)))
 })
 
@@ -938,23 +936,23 @@ const getAllowedPackagesPublishNoticeForPublishedPackage = Effect.fn(
 }): Effect.fn.Return<string | null, unknown> {
 	return yield* Effect.gen(function* () {
 		const published = yield* loadPublishedEntitySource({
-				env: input.env,
-				userId: input.userId,
-				sourceId: input.sourceId,
-			})
+			env: input.env,
+			userId: input.userId,
+			sourceId: input.sourceId,
+		})
 		// Published snapshots used here are package-relative (or already keyed
 		// for packageSave). Do not pass sourceRoot — strict strip would empty
 		// an already-scoped tree.
 		return yield* buildCredentialAllowedPackagesPublishWarningNotice({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					userId: input.userId,
-					orgSlug: input.orgSlug,
-					packageId: input.packageId,
-					packageDisplayName: input.packageDisplayName,
-					kodyId: input.kodyId,
-					files: published.files,
-				})
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			orgSlug: input.orgSlug,
+			packageId: input.packageId,
+			packageDisplayName: input.packageDisplayName,
+			kodyId: input.kodyId,
+			files: published.files,
+		})
 	}).pipe(Effect.catchCause(() => Effect.succeed(null)))
 })
 
@@ -979,15 +977,15 @@ const getListingBehindPublishHint = Effect.fn(
 		})
 		const updateUrl = new URL(path, input.baseUrl).toString()
 		return yield* resolveListingBehindPublishHint({
-				db: input.env.APP_DB,
-				ownerUserId: input.ownerUserId,
-				packageId: input.packageId,
-				ownerUsername: input.ownerScope,
-				kodyId: input.kodyId,
-				promotedCommit: input.promotedCommit,
-				promotedVersion: input.promotedVersion,
-				updateUrl,
-			})
+			db: input.env.APP_DB,
+			ownerUserId: input.ownerUserId,
+			packageId: input.packageId,
+			ownerUsername: input.ownerScope,
+			kodyId: input.kodyId,
+			promotedCommit: input.promotedCommit,
+			promotedVersion: input.promotedVersion,
+			updateUrl,
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.sync(() => {
@@ -1024,19 +1022,19 @@ const getPublishStaticDependents = Effect.fn(
 		}
 	}
 	const summary = yield* getStaticPackageDependentsSummary({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			sourceId: input.sourceId,
-			currentDependencyCommit: publishedCommit,
-		})
+		db: input.env.APP_DB,
+		userId: input.userId,
+		sourceId: input.sourceId,
+		currentDependencyCommit: publishedCommit,
+	})
 	return yield* annotateStaticDependentsWithSecretMounts({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.sourceId,
-			nextCommit: publishedCommit,
-			summary,
-			previousCommit: input.previousCommit,
-		})
+		env: input.env,
+		userId: input.userId,
+		sourceId: input.sourceId,
+		nextCommit: publishedCommit,
+		summary,
+		previousCommit: input.previousCommit,
+	})
 })
 
 /**
@@ -1155,13 +1153,13 @@ const runExternalPublishAttempt = Effect.fn(
 				: `external-publish-${input.source.id}-retry-${attempt}`
 		return yield* Effect.gen(function* () {
 			yield* reportCapabilityProgress(input.reportProgress, {
-					progress: attempt,
-					total: maxAttempts + 1,
-					message:
-						attempt === 1
-							? 'Publishing from Artifacts HEAD — cloning, checking, and promoting the commit…'
-							: `Publish attempt ${attempt}/${maxAttempts} — giving the repo another nudge…`,
-				})
+				progress: attempt,
+				total: maxAttempts + 1,
+				message:
+					attempt === 1
+						? 'Publishing from Artifacts HEAD — cloning, checking, and promoting the commit…'
+						: `Publish attempt ${attempt}/${maxAttempts} — giving the repo another nudge…`,
+			})
 			const publishStartedAt = yield* Clock.currentTimeMillis
 			const result = yield* outbound(
 				'publish-external-push.session.publishFromExternalRef',
@@ -1207,16 +1205,16 @@ const runExternalPublishAttempt = Effect.fn(
 				})
 				const forceRebuild = result.force_artifact_rebuild === true
 				yield* reportCapabilityProgress(input.reportProgress, {
-						progress: maxAttempts + 1,
-						total: maxAttempts + 1,
-						message: tipMoved
-							? forceRebuild
-								? `Published after ${publishMs}ms (tip advanced earlier in this request) — snapshot changed, rebuilding artifacts…`
-								: `Published after ${publishMs}ms (tip advanced earlier in this request) — confirming artifacts match this commit…`
-							: forceRebuild
-								? `Already published after ${publishMs}ms — snapshot changed, rebuilding artifacts…`
-								: `Already published after ${publishMs}ms — confirming artifacts match this commit…`,
-					})
+					progress: maxAttempts + 1,
+					total: maxAttempts + 1,
+					message: tipMoved
+						? forceRebuild
+							? `Published after ${publishMs}ms (tip advanced earlier in this request) — snapshot changed, rebuilding artifacts…`
+							: `Published after ${publishMs}ms (tip advanced earlier in this request) — confirming artifacts match this commit…`
+						: forceRebuild
+							? `Already published after ${publishMs}ms — snapshot changed, rebuilding artifacts…`
+							: `Already published after ${publishMs}ms — confirming artifacts match this commit…`,
+				})
 				phase = rebuildPhase
 				const { durationMs: rebuildMs, value: rebuildOutcome } =
 					yield* timePublishExternalPushPhase(
@@ -1402,10 +1400,10 @@ const runExternalPublishAttempt = Effect.fn(
 					}),
 				}
 				yield* reportCapabilityProgress(input.reportProgress, {
-						progress: maxAttempts + 1,
-						total: maxAttempts + 1,
-						message: `Confirming the published commit after artifact rebuild (${rebuildMs}ms) and dependent checks (${dependentsMs}ms).`,
-					})
+					progress: maxAttempts + 1,
+					total: maxAttempts + 1,
+					message: `Confirming the published commit after artifact rebuild (${rebuildMs}ms) and dependent checks (${dependentsMs}ms).`,
+				})
 				phase = 'confirming the serving commit'
 				yield* assertCurrent(publishedCommit)
 				if (alreadyPublishedExtras.held) {
@@ -1473,9 +1471,9 @@ const runExternalPublishAttempt = Effect.fn(
 					kodyId: input.kodyId,
 				})
 				const bundle = yield* bundlePausedPublishes({
-						viewer: input.approvalViewer,
-						ownerUserId: input.ownerUserId,
-					})
+					viewer: input.approvalViewer,
+					ownerUserId: input.ownerUserId,
+				})
 				const message = createCredentialNeedsApprovalMessage({
 					packageName: result.approval.packageName,
 					changes: result.approval.changes,
@@ -1508,10 +1506,10 @@ const runExternalPublishAttempt = Effect.fn(
 				return result
 			}
 			yield* reportCapabilityProgress(input.reportProgress, {
-					progress: maxAttempts + 1,
-					total: maxAttempts + 1,
-					message: `Checks passed in ${publishMs}ms — rebuilding published artifacts and indexing dependents…`,
-				})
+				progress: maxAttempts + 1,
+				total: maxAttempts + 1,
+				message: `Checks passed in ${publishMs}ms — rebuilding published artifacts and indexing dependents…`,
+			})
 			phase = rebuildPhase
 			const { durationMs: rebuildMs, value: rebuildOutcome } =
 				yield* timePublishExternalPushPhase(
@@ -1677,10 +1675,10 @@ const runExternalPublishAttempt = Effect.fn(
 					}),
 				)
 			yield* reportCapabilityProgress(input.reportProgress, {
-					progress: maxAttempts + 1,
-					total: maxAttempts + 1,
-					message: `Confirming the published commit after artifact rebuild (${rebuildMs}ms) and dependent checks (${dependentsMs}ms).`,
-				})
+				progress: maxAttempts + 1,
+				total: maxAttempts + 1,
+				message: `Confirming the published commit after artifact rebuild (${rebuildMs}ms) and dependent checks (${dependentsMs}ms).`,
+			})
 			phase = 'confirming the serving commit'
 			yield* assertCurrent(result.published_commit)
 			const recordedFields = publishRecordedFields({
@@ -1713,7 +1711,9 @@ const runExternalPublishAttempt = Effect.fn(
 							isDurableObjectIsolateResourceLimitResetError(error)
 						) {
 							// The reset instance left its current step in storage.
-							const step = yield* readLastCheckStep(repoSessionRpc(input.env, sessionId))
+							const step = yield* readLastCheckStep(
+								repoSessionRpc(input.env, sessionId),
+							)
 							yield* Effect.try({
 								try: () =>
 									throwIfExternalPublishResourceLimit(
@@ -1802,9 +1802,9 @@ const packagePublishExternalPushEffect = Effect.fn(
 		catch: (error) => error,
 	})
 	const owner = yield* resolvePackageOwnerContext(ctx.env, {
-			user,
-			request: requireMcpRequest(ctx.callerContext),
-		})
+		user,
+		request: requireMcpRequest(ctx.callerContext),
+	})
 	const expectedPackageScope = owner.ownerScope
 	const nameInput = args.name?.trim() || undefined
 	const leftoverKodyIdInput = args.kody_id?.trim() || undefined
@@ -1826,16 +1826,16 @@ const packagePublishExternalPushEffect = Effect.fn(
 			},
 		})
 	yield* authorizePackageWrite(
-			{ env: ctx.env, request: ctx.callerContext.request },
-			{ id: packageId, userId, label: name },
-		)
+		{ env: ctx.env, request: ctx.callerContext.request },
+		{ id: packageId, userId, label: name },
+	)
 	const unmappable = knownUnmappableCredentials(
 		yield* loadOnePackageUnmappableCredentials({
-				env: ctx.env,
-				orgId: userId,
-				packageId,
-				request: ctx.callerContext.request,
-			}),
+			env: ctx.env,
+			orgId: userId,
+			packageId,
+			request: ctx.callerContext.request,
+		}),
 	)
 	const unmappableNotice =
 		unmappable.length > 0
@@ -1923,14 +1923,14 @@ const packagePublishExternalPushEffect = Effect.fn(
 		durableReentry,
 		uploadedBuild: publishBuildId
 			? yield* resolveUploadedPublishBuildForPublish({
-						db: ctx.env.APP_DB,
-						buildId: publishBuildId,
-						packageId,
-						sourceId: source.id,
-						commit: newCommit,
-						requesterUserId: publishRequesterPersonId(ctx.callerContext),
-						orgId: requireMcpRequest(ctx.callerContext).org.id,
-					}).pipe(
+					db: ctx.env.APP_DB,
+					buildId: publishBuildId,
+					packageId,
+					sourceId: source.id,
+					commit: newCommit,
+					requesterUserId: publishRequesterPersonId(ctx.callerContext),
+					orgId: requireMcpRequest(ctx.callerContext).org.id,
+				}).pipe(
 					Effect.catch((error: unknown) =>
 						Effect.gen(function* () {
 							if (!durableReentry) return yield* Effect.fail(error)
@@ -1979,24 +1979,24 @@ const packagePublishExternalPushEffect = Effect.fn(
 	// personal org. Team publishes (`@kody`, …) otherwise re-bind to the
 	// actor personal org and fail mid-rebuild after git accepted the push.
 	const outcome = yield* dispatchDurableRun({
-			env: ctx.env,
-			userId: owner.ownerUserId,
-			userEmail: packageOwnerEntitlementEmail(owner),
-			lineage: requestLineage(requireMcpRequest(ctx.callerContext)),
-			idempotencyParts: buildExternalPublishIdempotencyParts(semanticInput),
-			workflowName: 'packagePublishExternalPush',
-			packageContext: {
-				packageId,
-				kodyId,
-				sourceId: source.id,
-			},
-			enqueuedCommit: newCommit,
-			durableCode: durablePublishWorkflowCode,
-			durableParams,
-			// Publishing a commit again is how its artifacts are repaired,
-			// and a finished run's stored result expires: run it again.
-			rerunComplete: true,
-		})
+		env: ctx.env,
+		userId: owner.ownerUserId,
+		userEmail: packageOwnerEntitlementEmail(owner),
+		lineage: requestLineage(requireMcpRequest(ctx.callerContext)),
+		idempotencyParts: buildExternalPublishIdempotencyParts(semanticInput),
+		workflowName: 'packagePublishExternalPush',
+		packageContext: {
+			packageId,
+			kodyId,
+			sourceId: source.id,
+		},
+		enqueuedCommit: newCommit,
+		durableCode: durablePublishWorkflowCode,
+		durableParams,
+		// Publishing a commit again is how its artifacts are repaired,
+		// and a finished run's stored result expires: run it again.
+		rerunComplete: true,
+	})
 
 	switch (outcome.kind) {
 		case 'dispatched':
@@ -2004,11 +2004,11 @@ const packagePublishExternalPushEffect = Effect.fn(
 			// person. Note who asked, so the finish step can record them
 			// as publisher once this commit is published.
 			yield* notePackageAppPublishRequester({
-					db: ctx.env.APP_DB,
-					scope: { orgId: owner.ownerUserId, packageId },
-					personId: user.userId,
-					commit: newCommit,
-				})
+				db: ctx.env.APP_DB,
+				scope: { orgId: owner.ownerUserId, packageId },
+				personId: user.userId,
+				commit: newCommit,
+			})
 			return {
 				...outcome.handle,
 				phase_timings: withPublishAttemptTotalMs(
@@ -2048,7 +2048,6 @@ export const publishExternalPushCapability = defineDomainCapability(
 		destructive: true,
 		inputSchema,
 		outputSchema,
-		handler: (args, ctx) =>
-			runEdge(packagePublishExternalPushEffect(args, ctx)),
+		handler: (args, ctx) => packagePublishExternalPushEffect(args, ctx),
 	},
 )

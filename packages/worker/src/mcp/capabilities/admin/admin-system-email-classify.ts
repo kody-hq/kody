@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -50,54 +48,52 @@ export const adminSystemEmailClassifyCapability = defineDomainCapability(
 		inputSchema: emailMessageTriageInputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const change = {
-						messageId: args.message_id,
-						classification: args.classification,
-						archived: args.archived,
-					}
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminSystemEmailClassify',
-						Effect.gen(function* () {
-							const updated = yield* setEmailMessageClassification({
-										env: ctx.env,
-										db: ctx.env.APP_DB,
-										userId: systemEmailOwnerId,
-										messageId: args.message_id,
-										...(args.classification === undefined
-											? {}
-											: {
-													classification: args.classification,
-													classificationReason: manualEmailClassificationReason(
-														args.classification,
-													),
-												}),
-										archived: args.archived,
-									})
-							if (!updated) {
-								return yield* Effect.fail(
-									new McpCallerError(
-										`System email message not found: ${args.message_id}`,
-									),
-								)
-							}
-							return {
-								ownerId: systemEmailOwnerId,
-								message_id: args.message_id,
-								...(args.classification === undefined
-									? {}
-									: { classification: args.classification }),
-								...(args.archived === undefined
-									? {}
-									: { archived: args.archived }),
-							}
-						}),
-						{ successReason: () => emailMessageTriageAuditReason(change) },
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				const change = {
+					messageId: args.message_id,
+					classification: args.classification,
+					archived: args.archived,
+				}
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminSystemEmailClassify',
+					Effect.gen(function* () {
+						const updated = yield* setEmailMessageClassification({
+							env: ctx.env,
+							db: ctx.env.APP_DB,
+							userId: systemEmailOwnerId,
+							messageId: args.message_id,
+							...(args.classification === undefined
+								? {}
+								: {
+										classification: args.classification,
+										classificationReason: manualEmailClassificationReason(
+											args.classification,
+										),
+									}),
+							archived: args.archived,
+						})
+						if (!updated) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									`System email message not found: ${args.message_id}`,
+								),
+							)
+						}
+						return {
+							ownerId: systemEmailOwnerId,
+							message_id: args.message_id,
+							...(args.classification === undefined
+								? {}
+								: { classification: args.classification }),
+							...(args.archived === undefined
+								? {}
+								: { archived: args.archived }),
+						}
+					}),
+					{ successReason: () => emailMessageTriageAuditReason(change) },
+				)
+			})
 		},
 	},
 )

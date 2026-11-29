@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -42,18 +43,18 @@ test('repoEditFiles maps structural delete and move failures to McpCallerError',
 	const applyEdits = vi.fn().mockRejectedValue(new Error(deleteMiss))
 	mocks.repoSessionRpc.mockReturnValue({ applyEdits })
 
-	const topLevelError = await repoEditFilesCapability
-		.handler(
+	const topLevelError = await runCapabilityEffect(
+		repoEditFilesCapability.handler(
 			{
 				session_id: 'session-1',
 				edits: [{ kind: 'delete', path: 'src/index.js' }],
 			},
 			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 
 	expect(topLevelError).toBeInstanceOf(McpCallerError)
 	expect((topLevelError as Error).message).toBe(deleteMiss)
@@ -68,18 +69,18 @@ test('repoEditFiles maps structural delete and move failures to McpCallerError',
 		),
 	})
 
-	const nestedError = await repoEditFilesCapability
-		.handler(
+	const nestedError = await runCapabilityEffect(
+		repoEditFilesCapability.handler(
 			{
 				session_id: 'session-1',
 				edits: [{ kind: 'move', path: 'index.ts', to: 'src/index.ts' }],
 			},
 			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 
 	expect(nestedError).toBeInstanceOf(McpCallerError)
 	expect((nestedError as Error).message).toBe(nestedMessage)
@@ -87,18 +88,18 @@ test('repoEditFiles maps structural delete and move failures to McpCallerError',
 	mocks.repoSessionRpc.mockReturnValue({
 		applyEdits: vi.fn().mockRejectedValue(new Error(directoryMiss)),
 	})
-	const directoryError = await repoEditFilesCapability
-		.handler(
+	const directoryError = await runCapabilityEffect(
+		repoEditFilesCapability.handler(
 			{
 				session_id: 'session-1',
 				edits: [{ kind: 'write', path: 'src', content: 'export {}\n' }],
 			},
 			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 	expect(directoryError).toBeInstanceOf(McpCallerError)
 	expect((directoryError as Error).message).toBe(directoryMiss)
 
@@ -108,12 +109,14 @@ test('repoEditFiles maps structural delete and move failures to McpCallerError',
 	})
 
 	await expect(
-		repoEditFilesCapability.handler(
-			{
-				session_id: 'session-1',
-				edits: [{ kind: 'delete', path: 'src/index.js' }],
-			},
-			createContext(),
+		runCapabilityEffect(
+			repoEditFilesCapability.handler(
+				{
+					session_id: 'session-1',
+					edits: [{ kind: 'delete', path: 'src/index.js' }],
+				},
+				createContext(),
+			),
 		),
 	).rejects.toBe(boom)
 })

@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	entitlementEmailForOwner,
 	ownerIdFromCaller,
@@ -173,12 +172,12 @@ export function defineCapability<
 					env: ctx.env,
 				})
 				yield* assertGuestCapabilityAllowed({
-						env: ctx.env,
-						callerContext: ctx.callerContext,
-						capabilityName: definition.name,
-						readOnly: definition.readOnly === true,
-						args,
-					})
+					env: ctx.env,
+					callerContext: ctx.callerContext,
+					capabilityName: definition.name,
+					readOnly: definition.readOnly === true,
+					args,
+				})
 				const siteAccessTrigger = requiresSiteAccess(definition)
 					? siteAccessActorTriggerOf(ctx.callerContext)
 					: null
@@ -191,19 +190,19 @@ export function defineCapability<
 					})
 				}
 				yield* authorizeSurface(
-						{ env: ctx.env, request: ctx.callerContext.request },
-						definition.orgPermission,
-					)
+					{ env: ctx.env, request: ctx.callerContext.request },
+					definition.orgPermission,
+				)
 				const guard = definition.walletGuard
 				if (guard) {
 					const ownerId = ownerIdFromCaller(ctx.callerContext)
 					yield* enforceWalletGuard({
-							env: ctx.env,
-							ownerId,
-							email: entitlementEmailForOwner(ctx.callerContext, ownerId),
-							actorUserId: walletGuardActorUserId(ctx.callerContext.request),
-							guard,
-						})
+						env: ctx.env,
+						ownerId,
+						email: entitlementEmailForOwner(ctx.callerContext, ownerId),
+						actorUserId: walletGuardActorUserId(ctx.callerContext.request),
+						guard,
+					})
 				}
 
 				const invoke = Effect.fn('defineCapability.invoke')(function* () {
@@ -383,15 +382,7 @@ function invokeCapabilityDefinition<
 	args: InferCapabilitySchema<TInput>,
 	ctx: CapabilityContext,
 ) {
-	return Effect.suspend(() => {
-		const result = definition.handler(args, ctx)
-		return Effect.isEffect(result)
-			? result
-			: legacy(
-					`capabilityDefinition.${definition.name}`,
-					() => result as PromiseLike<CapabilityOutput<TOutput>>,
-				)
-	})
+	return Effect.suspend(() => definition.handler(args, ctx))
 }
 
 function livePersonMode(

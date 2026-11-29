@@ -1,11 +1,9 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
 import * as DateTime from 'effect/DateTime'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
@@ -94,13 +92,13 @@ const packageSecurityAuditRecordEffect = Effect.fn(
 		catch: (error) => error,
 	})
 	const owner = yield* resolvePackageOwnerContext(ctx.env, {
-			user,
-			request: requireMcpRequest(ctx.callerContext),
-		})
+		user,
+		request: requireMcpRequest(ctx.callerContext),
+	})
 	const savedPackage = yield* getSavedPackageById(ctx.env.APP_DB, {
-			userId: owner.ownerUserId,
-			packageId: args.package_id,
-		})
+		userId: owner.ownerUserId,
+		packageId: args.package_id,
+	})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new McpCallerError('Saved package not found for this user.'),
@@ -119,11 +117,11 @@ const packageSecurityAuditRecordEffect = Effect.fn(
 	// An auditor has to be able to read the source it vouches for.
 	yield* authorize(authorizeCtx, 'package:read', packageResource(resource))
 	const summary = yield* loadCapabilityApprovalSummary({
-			env: ctx.env,
-			ownerUserId: owner.ownerUserId,
-			savedPackage,
-			requestUrl: ctx.callerContext.baseUrl,
-		})
+		env: ctx.env,
+		ownerUserId: owner.ownerUserId,
+		savedPackage,
+		requestUrl: ctx.callerContext.baseUrl,
+	})
 	const { publishedCommit } = summary
 	if (!publishedCommit) {
 		return yield* Effect.fail(
@@ -147,33 +145,33 @@ const packageSecurityAuditRecordEffect = Effect.fn(
 	const auditorLabel = auditor ? redactErrorAgentPromptText(auditor) : null
 	const recordedAt = DateTime.formatIso(yield* DateTime.now)
 	const record = yield* insertPackageSecurityAudit(ctx.env.APP_DB, {
-			id: crypto.randomUUID(),
-			packageId: savedPackage.id,
-			ownerUserId: owner.ownerUserId,
-			publishedCommit,
-			fingerprint: summary.capabilitySet.fingerprint,
-			verdict: args.verdict,
-			summary: redactErrorAgentPromptText(args.summary),
-			auditorLabel,
-			recordedByUserId: owner.actorUserId,
-			recordedAt,
-		})
+		id: crypto.randomUUID(),
+		packageId: savedPackage.id,
+		ownerUserId: owner.ownerUserId,
+		publishedCommit,
+		fingerprint: summary.capabilitySet.fingerprint,
+		verdict: args.verdict,
+		summary: redactErrorAgentPromptText(args.summary),
+		auditorLabel,
+		recordedByUserId: owner.actorUserId,
+		recordedAt,
+	})
 	yield* logAuditEvent({
-			db: auditDatabaseFromEnv(ctx.env),
-			category: 'account',
-			action: 'package_security_audit_record',
-			result: 'success',
-			email: user.email,
-			clientId: ctx.callerContext.oauthClientId ?? undefined,
-			path: '/mcp',
-			reason: [
-				`package_id=${savedPackage.id}`,
-				`published_commit=${record.publishedCommit}`,
-				`fingerprint=${record.fingerprint}`,
-				`verdict=${record.verdict}`,
-				`audit_id=${record.id}`,
-			].join(';'),
-		})
+		db: auditDatabaseFromEnv(ctx.env),
+		category: 'account',
+		action: 'package_security_audit_record',
+		result: 'success',
+		email: user.email,
+		clientId: ctx.callerContext.oauthClientId ?? undefined,
+		path: '/mcp',
+		reason: [
+			`package_id=${savedPackage.id}`,
+			`published_commit=${record.publishedCommit}`,
+			`fingerprint=${record.fingerprint}`,
+			`verdict=${record.verdict}`,
+			`audit_id=${record.id}`,
+		].join(';'),
+	})
 
 	const approvalUrl = buildPackageCapabilityApprovalUrl({
 		baseUrl: ctx.callerContext.baseUrl,
@@ -284,8 +282,7 @@ export const packageSecurityAuditRecordCapability = defineDomainCapability(
 					'Readable explanation of self_publish_blocker, including approval_url.',
 				),
 		}),
-		handler: (args, ctx) =>
-			runEdge(packageSecurityAuditRecordEffect(args, ctx)),
+		handler: (args, ctx) => packageSecurityAuditRecordEffect(args, ctx),
 	},
 )
 
@@ -303,10 +300,10 @@ const reevaluatePendingSelfPublish = Effect.fn(
 		return null
 	}
 	const pending = yield* getPendingWentPublicApproval({
-			env: input.env,
-			ownerUserId: input.ownerUserId,
-			packageId: input.savedPackage.id,
-		})
+		env: input.env,
+		ownerUserId: input.ownerUserId,
+		packageId: input.savedPackage.id,
+	})
 	if (!pending) return null
 	// A request for an older publish can no longer be approved by anyone, so
 	// self-publish enqueues one for the audited commit instead, as a re-toggle
@@ -315,6 +312,7 @@ const reevaluatePendingSelfPublish = Effect.fn(
 		pending.baseCommit === input.summary.publishedCommit
 			? pending.id
 			: undefined
+	// effect-migration: needs packages/worker/src/package-capabilities/self-publish.ts:attemptSelfPublish to resolve the inferred unknown Effect environment
 	return yield* attemptSelfPublish({ ...input, pendingRequestId }).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {

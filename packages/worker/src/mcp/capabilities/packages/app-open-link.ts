@@ -1,4 +1,3 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
@@ -6,7 +5,6 @@ import type {
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	outbound,
 	outboundCause,
@@ -119,13 +117,13 @@ const appOpenLinkCapabilityNameEffect = Effect.fn(
 	// Everything a visit checks before app code runs, without running
 	// it: a missing visitor credential is reported here, like appFetch.
 	const preflight = yield* servePackageAppRequest({
-			request: new Request(url, { headers: { Accept: 'text/html' } }),
-			env: ctx.env,
-			owner: target.owner,
-			visitor: target.visitor,
-			packagePath: target.packagePath,
-			dispatch: { agent: true, preflight: true },
-		})
+		request: new Request(url, { headers: { Accept: 'text/html' } }),
+		env: ctx.env,
+		owner: target.owner,
+		visitor: target.visitor,
+		packagePath: target.packagePath,
+		dispatch: { agent: true, preflight: true },
+	})
 	yield* assertAppVisitConsent(target, preflight, url.toString())
 	if (preflight.status === 404) return yield* Effect.fail(target.notFound())
 	if (preflight.status >= 400) {
@@ -158,16 +156,16 @@ const appOpenLinkCapabilityNameEffect = Effect.fn(
 	}
 	const now = yield* Clock.currentTimeMillis
 	const { token, expiresAt } = yield* createPackageAppOpenLinkToken({
-				env: ctx.env,
-				claims: {
-					stableUserId: target.visitor.userId,
-					username: target.packagePath.username,
-					kodyId: target.packagePath.kodyId,
-					host: url.host,
-					credential: linkCredential,
-				},
-				now,
-			})
+		env: ctx.env,
+		claims: {
+			stableUserId: target.visitor.userId,
+			username: target.packagePath.username,
+			kodyId: target.packagePath.kodyId,
+			host: url.host,
+			credential: linkCredential,
+		},
+		now,
+	})
 	url.searchParams.set(packageAppOpenLinkQueryParam, token)
 	return {
 		url: url.toString(),
@@ -221,6 +219,6 @@ export const appOpenLinkCapability = defineDomainCapability(
 					'How long the browser stays signed in to this app after the link is opened.',
 				),
 		}),
-		handler: (args, ctx) => runEdge(appOpenLinkCapabilityNameEffect(args, ctx)),
+		handler: (args, ctx) => appOpenLinkCapabilityNameEffect(args, ctx),
 	},
 )

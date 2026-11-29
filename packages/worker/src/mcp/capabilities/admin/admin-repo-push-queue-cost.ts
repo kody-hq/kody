@@ -1,5 +1,3 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import {
 	loadRepoPushQueueCost,
@@ -125,16 +123,14 @@ export const adminRepoPushQueueCostCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminRepoPushQueueCost',
-					loadRepoPushQueueCost({ env: ctx.env, days: args.days }),
-					{
-						successReason: (result) =>
-							`days=${result.days};available=${result.available}`,
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminRepoPushQueueCost',
+				loadRepoPushQueueCost({ env: ctx.env, days: args.days }),
+				{
+					successReason: (result) =>
+						`days=${result.days};available=${result.available}`,
+				},
 			)
 		},
 	},

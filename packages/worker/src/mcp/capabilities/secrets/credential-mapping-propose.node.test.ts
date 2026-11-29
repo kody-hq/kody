@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -52,21 +53,23 @@ test('credentialMappingPropose returns an approval URL and the view, writing not
 	const t = await setup()
 	const prod = await t.storeKey('resend-prod', 'resend')
 	await t.storeKey('team-slack', 'slack')
-	const result = await credentialMappingProposeCapability.handler(
-		{
-			kodyId: 'digest',
-			defaults: { mail: { name: 'resend-prod', scope: 'org' } },
-			mine: { chat: [] },
-			triggers: [
-				{
-					kind: 'cron',
-					name: 'daily',
-					credentials: { chat: [{ name: 'team-slack' }] },
-				},
-			],
-			reason: 'Daily digest',
-		},
-		t.caller('bea', 'owner'),
+	const result = await runCapabilityEffect(
+		credentialMappingProposeCapability.handler(
+			{
+				kodyId: 'digest',
+				defaults: { mail: { name: 'resend-prod', scope: 'org' } },
+				mine: { chat: [] },
+				triggers: [
+					{
+						kind: 'cron',
+						name: 'daily',
+						credentials: { chat: [{ name: 'team-slack' }] },
+					},
+				],
+				reason: 'Daily digest',
+			},
+			t.caller('bea', 'owner'),
+		),
 	)
 	const url = new URL(result.approvalUrl)
 	expect(url.origin + url.pathname).toBe(
@@ -99,9 +102,11 @@ test('credentialMappingPropose returns an approval URL and the view, writing not
 
 test('credentialMappingPropose reports what to fix and refuses package code and outsiders', async () => {
 	const t = await setup()
-	const fixable = await credentialMappingProposeCapability.handler(
-		{ packageId: t.savedPackage.id, mine: { mail: { name: 'missing' } } },
-		t.caller('bea', 'owner'),
+	const fixable = await runCapabilityEffect(
+		credentialMappingProposeCapability.handler(
+			{ packageId: t.savedPackage.id, mine: { mail: { name: 'missing' } } },
+			t.caller('bea', 'owner'),
+		),
 	)
 	expect(fixable.view.canApprove).toBe(false)
 	expect(fixable.view.changes[0]!.error).toMatchObject({
@@ -111,27 +116,35 @@ test('credentialMappingPropose reports what to fix and refuses package code and 
 	expect(fixable.message).toContain('cannot be approved yet')
 
 	await expect(
-		credentialMappingProposeCapability.handler(
-			{ kodyId: 'digest' },
-			t.caller('bea', 'owner'),
+		runCapabilityEffect(
+			credentialMappingProposeCapability.handler(
+				{ kodyId: 'digest' },
+				t.caller('bea', 'owner'),
+			),
 		),
 	).rejects.toThrow(/at least one mapping/)
 	await expect(
-		credentialMappingProposeCapability.handler(
-			{ kodyId: 'digest', mine: { mail: [] } },
-			t.caller('bea', 'owner', t.savedPackage.id),
+		runCapabilityEffect(
+			credentialMappingProposeCapability.handler(
+				{ kodyId: 'digest', mine: { mail: [] } },
+				t.caller('bea', 'owner', t.savedPackage.id),
+			),
 		),
 	).rejects.toThrow(/Package code cannot/)
 	await expect(
-		credentialMappingProposeCapability.handler(
-			{ kodyId: 'digest', mine: { mail: [] } },
-			t.caller('ann', 'member'),
+		runCapabilityEffect(
+			credentialMappingProposeCapability.handler(
+				{ kodyId: 'digest', mine: { mail: [] } },
+				t.caller('ann', 'member'),
+			),
 		),
 	).rejects.toThrow(/Package not found/)
 	await expect(
-		credentialMappingProposeCapability.handler(
-			{ kodyId: 'missing', mine: { mail: [] } },
-			t.caller('bea', 'owner'),
+		runCapabilityEffect(
+			credentialMappingProposeCapability.handler(
+				{ kodyId: 'missing', mine: { mail: [] } },
+				t.caller('bea', 'owner'),
+			),
 		),
 	).rejects.toThrow(/Package not found/)
 })
@@ -150,13 +163,15 @@ test('credentialMappingPropose puts an email sender on the approval link', async
 			},
 		},
 	})
-	const result = await credentialMappingProposeCapability.handler(
-		{
-			kodyId: 'digest',
-			enable: [{ kind: 'subscription', name: 'email.message.received' }],
-			sender: { kind: 'address', value: 'receipts@shop.example' },
-		},
-		t.caller('bea', 'owner'),
+	const result = await runCapabilityEffect(
+		credentialMappingProposeCapability.handler(
+			{
+				kodyId: 'digest',
+				enable: [{ kind: 'subscription', name: 'email.message.received' }],
+				sender: { kind: 'address', value: 'receipts@shop.example' },
+			},
+			t.caller('bea', 'owner'),
+		),
 	)
 	const url = new URL(result.approvalUrl)
 	expect(url.searchParams.get('sender_kind')).toBe('address')
@@ -185,13 +200,15 @@ test('credentialMappingPropose refuses an unusable sender instead of omitting it
 		},
 	})
 	await expect(
-		credentialMappingProposeCapability.handler(
-			{
-				kodyId: 'digest',
-				enable: [{ kind: 'subscription', name: 'email.message.received' }],
-				sender: { kind: 'address', value: 'not-an-email' },
-			},
-			t.caller('bea', 'owner'),
+		runCapabilityEffect(
+			credentialMappingProposeCapability.handler(
+				{
+					kodyId: 'digest',
+					enable: [{ kind: 'subscription', name: 'email.message.received' }],
+					sender: { kind: 'address', value: 'not-an-email' },
+				},
+				t.caller('bea', 'owner'),
+			),
 		),
 	).rejects.toThrow(/usable value/)
 })

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -128,10 +129,14 @@ test('packageUpdate hides and unhides a user-scoped package and returns persiste
 		.mockResolvedValueOnce(createSavedPackage({ hidden: true }))
 		.mockResolvedValueOnce(createSavedPackage({ hidden: false }))
 
-	await expect(update({ hidden: true })).resolves.toMatchObject({
+	await expect(
+		runCapabilityEffect(update({ hidden: true })),
+	).resolves.toMatchObject({
 		package: { hidden: true },
 	})
-	await expect(update({ hidden: false })).resolves.toMatchObject({
+	await expect(
+		runCapabilityEffect(update({ hidden: false })),
+	).resolves.toMatchObject({
 		package: { hidden: false },
 	})
 
@@ -171,7 +176,9 @@ test('packageUpdate locks a package and rejects unlock with the owner website UR
 		package: { package_id: 'pkg-1', locked_at: '2026-08-28T12:00:00.000Z' },
 	}
 
-	await expect(update({ locked: true })).resolves.toMatchObject(lockedSummary)
+	await expect(
+		runCapabilityEffect(update({ locked: true })),
+	).resolves.toMatchObject(lockedSummary)
 	expect(mockModule.setSavedPackageLockedAt).toHaveBeenCalledWith(
 		{},
 		{
@@ -181,12 +188,14 @@ test('packageUpdate locks a package and rejects unlock with the owner website UR
 		},
 	)
 
-	await expect(update({ locked: true })).resolves.toMatchObject({ ok: true })
+	await expect(
+		runCapabilityEffect(update({ locked: true })),
+	).resolves.toMatchObject({ ok: true })
 	expect(mockModule.setSavedPackageLockedAt).toHaveBeenCalledTimes(1)
 
-	const unlockError = await update({ locked: false }).catch(
-		(error: unknown) => error,
-	)
+	const unlockError = await runCapabilityEffect(
+		update({ locked: false }),
+	).catch((error: unknown) => error)
 	expect(unlockError).toBeInstanceOf(McpCallerError)
 	expect(unlockError).toMatchObject({
 		message:
@@ -194,31 +203,36 @@ test('packageUpdate locks a package and rejects unlock with the owner website UR
 	})
 	expect(mockModule.setSavedPackageLockedAt).toHaveBeenCalledTimes(1)
 
-	await expect(update({ hidden: true, locked: false })).rejects.toThrow(
-		/cannot unlock/i,
-	)
+	await expect(
+		runCapabilityEffect(update({ hidden: true, locked: false })),
+	).rejects.toThrow(/cannot unlock/i)
 	expect(mockModule.updateSavedPackage).not.toHaveBeenCalled()
 })
 
 test('packageUpdate rejects invalid changes and cross-user or unauthenticated access', async () => {
-	await expect(update({})).rejects.toThrow(
+	await expect(runCapabilityEffect(update({}))).rejects.toThrow(
 		'Provide at least one supported package change.',
 	)
-	await expect(update({ name: '@user/renamed' })).rejects.toThrow(
-		'Invalid input for capability "packageUpdate"',
-	)
+	await expect(
+		runCapabilityEffect(update({ name: '@user/renamed' })),
+	).rejects.toThrow('Invalid input for capability "packageUpdate"')
 
 	mockModule.getSavedPackageById.mockResolvedValueOnce(null)
 	await expect(
-		update(
-			{ hidden: true },
-			{ userId: ownerIdFromStored('user-2'), packageId: 'other-user-package' },
+		runCapabilityEffect(
+			update(
+				{ hidden: true },
+				{
+					userId: ownerIdFromStored('user-2'),
+					packageId: 'other-user-package',
+				},
+			),
 		),
 	).rejects.toThrow(/not found/i)
 
-	await expect(update({ hidden: true }, { userId: null })).rejects.toThrow(
-		/authenticated/i,
-	)
+	await expect(
+		runCapabilityEffect(update({ hidden: true }, { userId: null })),
+	).rejects.toThrow(/authenticated/i)
 	expect(mockModule.updateSavedPackage).not.toHaveBeenCalled()
 })
 
@@ -248,7 +262,7 @@ test('packageUpdate internet_visible without an approved capability set records 
 		},
 	})
 
-	const result = await update({ internet_visible: true })
+	const result = await runCapabilityEffect(update({ internet_visible: true }))
 	expect(result).toMatchObject({
 		ok: true,
 		approval_url: 'https://heykody.dev/@user/notes/approve-capabilities',
@@ -302,7 +316,7 @@ test('packageUpdate internet_visible with a matching pin turns serving on withou
 		recordedAt: '2026-10-15T00:00:00.000Z',
 	})
 
-	const result = await update({ internet_visible: true })
+	const result = await runCapabilityEffect(update({ internet_visible: true }))
 	expect(result).toMatchObject({
 		ok: true,
 		package: expect.objectContaining({ internet_visible: true }),
@@ -345,7 +359,9 @@ test('packageUpdate internet_visible with a matching pin asks to retry when appl
 	})
 	mockModule.getPendingWentPublicApproval.mockResolvedValueOnce(null)
 
-	await expect(update({ internet_visible: true })).rejects.toThrow(
+	await expect(
+		runCapabilityEffect(update({ internet_visible: true })),
+	).rejects.toThrow(
 		'The published version changed. Nothing is pending for the owner',
 	)
 	expect(mockModule.enqueueWentPublicApproval).not.toHaveBeenCalled()
@@ -353,7 +369,7 @@ test('packageUpdate internet_visible with a matching pin asks to retry when appl
 	mockModule.getPendingWentPublicApproval.mockResolvedValueOnce({
 		id: 'request-1',
 	})
-	const result = await update({ internet_visible: true })
+	const result = await runCapabilityEffect(update({ internet_visible: true }))
 	expect(result).toMatchObject({
 		internet_visible_pending: true,
 		approval_url: 'https://heykody.dev/@user/notes/approve-capabilities',
@@ -379,7 +395,7 @@ test('packageUpdate internet_visible self-publishes a package that declares noth
 	mockModule.loadCapabilityApprovalSummary.mockResolvedValue(summary)
 	mockModule.attemptSelfPublish.mockResolvedValue({ status: 'self_published' })
 
-	const result = await update({ internet_visible: true })
+	const result = await runCapabilityEffect(update({ internet_visible: true }))
 	expect(result).toMatchObject({ ok: true, self_published: true })
 	expect(result).not.toHaveProperty('approval_url')
 	expect(result).not.toHaveProperty('internet_visible_pending')
@@ -415,7 +431,7 @@ test('packageUpdate internet_visible on an unaudited version tells the agent to 
 	mockModule.enqueueWentPublicApproval.mockResolvedValue({ id: 'request-1' })
 	mockModule.loadCurrentPackageSecurityAudit.mockResolvedValue(null)
 
-	const result = await update({ internet_visible: true })
+	const result = await runCapabilityEffect(update({ internet_visible: true }))
 
 	expect(mockModule.loadCurrentPackageSecurityAudit).toHaveBeenCalledWith(
 		{},
@@ -469,7 +485,7 @@ test('packageUpdate internet_visible leaves the pending request for the owner wh
 		id: 'request-1',
 	})
 
-	const result = await update({ internet_visible: true })
+	const result = await runCapabilityEffect(update({ internet_visible: true }))
 	expect(result).toMatchObject({
 		internet_visible_pending: true,
 		approval_url: 'https://heykody.dev/@user/notes/approve-capabilities',
@@ -480,7 +496,9 @@ test('packageUpdate internet_visible leaves the pending request for the owner wh
 	expect(mockModule.approvePackageCapabilitySet).not.toHaveBeenCalled()
 
 	mockModule.getPendingWentPublicApproval.mockResolvedValueOnce(null)
-	await expect(update({ internet_visible: true })).rejects.toThrow(
+	await expect(
+		runCapabilityEffect(update({ internet_visible: true })),
+	).rejects.toThrow(
 		'The published version changed. Nothing is pending for the owner',
 	)
 	expect(mockModule.enqueueWentPublicApproval).not.toHaveBeenCalled()

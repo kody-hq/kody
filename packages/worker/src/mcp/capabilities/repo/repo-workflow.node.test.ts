@@ -1,3 +1,5 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -108,7 +110,7 @@ const ctx = {
 
 function setupRepoRpc() {
 	for (const mock of Object.values(mockModule)) mock.mockReset()
-	mockModule.countActiveRepoSessions.mockResolvedValue(0)
+	mockModule.countActiveRepoSessions.mockReturnValue(Effect.succeed(0))
 	mockModule.getRepoSessionById.mockResolvedValue({
 		id: 'session-1',
 		user_id: ownerIdFromStored('user-1'),
@@ -197,9 +199,11 @@ test('repo open session workflow and conversation conflict guard', async () => {
 	stubPackageLookup()
 	openRpc.openSession.mockResolvedValueOnce(sessionInfo())
 
-	const opened = await repoOpenSessionCapability.handler(
-		{ target: { kind: 'package', kody_id: 'triage-github-pr' } },
-		ctx,
+	const opened = await runCapabilityEffect(
+		repoOpenSessionCapability.handler(
+			{ target: { kind: 'package', kody_id: 'triage-github-pr' } },
+			ctx,
+		),
 	)
 
 	expect(opened.resolved_target).toEqual({
@@ -225,12 +229,14 @@ test('repo open session workflow and conversation conflict guard', async () => {
 	stubPackageLookup({ id: 'source-other', entity_id: 'package-other' })
 
 	await expect(
-		repoOpenSessionCapability.handler(
-			{
-				target: { kind: 'package', kody_id: 'triage-github-pr' },
-				conversation_id: 'conversation-1',
-			},
-			ctx,
+		runCapabilityEffect(
+			repoOpenSessionCapability.handler(
+				{
+					target: { kind: 'package', kody_id: 'triage-github-pr' },
+					conversation_id: 'conversation-1',
+				},
+				ctx,
+			),
 		),
 	).rejects.toThrow(Error)
 })
@@ -288,16 +294,21 @@ test('repo edit → commit → checks → publish session workflow', async () =>
 	})
 	const session = { session_id: 'session-existing' }
 
-	const edited = await repoEditFilesCapability.handler(
-		{ ...session, edits, dry_run: true, rollback_on_error: false },
-		ctx,
+	const edited = await runCapabilityEffect(
+		repoEditFilesCapability.handler(
+			{ ...session, edits, dry_run: true, rollback_on_error: false },
+			ctx,
+		),
 	)
-	const committed = await repoCommitCapability.handler(
-		{ ...session, message: 'Update index' },
-		ctx,
+	const committed = await runCapabilityEffect(
+		repoCommitCapability.handler({ ...session, message: 'Update index' }, ctx),
 	)
-	const checks = await repoRunChecksCapability.handler(session, ctx)
-	const published = await repoPublishSessionCapability.handler(session, ctx)
+	const checks = await runCapabilityEffect(
+		repoRunChecksCapability.handler(session, ctx),
+	)
+	const published = await runCapabilityEffect(
+		repoPublishSessionCapability.handler(session, ctx),
+	)
 
 	expect(rpc.applyEdits).toHaveBeenCalledWith({
 		sessionId: 'session-existing',
@@ -367,7 +378,7 @@ test('repoPublishSession covers base_moved repair, artifact rebuild, and rebuild
 		sessionBaseCommit: 'commit-old',
 		currentPublishedCommit: 'commit-new',
 	})
-	expect(await publish()).toMatchObject({
+	expect(await runCapabilityEffect(publish())).toMatchObject({
 		status: 'base_moved',
 		session_id: 'session-1',
 		published_commit: null,
@@ -377,7 +388,7 @@ test('repoPublishSession covers base_moved repair, artifact rebuild, and rebuild
 	})
 
 	const publishRpc = setupPublish(publishedOk)
-	expect(await publish()).toMatchObject({
+	expect(await runCapabilityEffect(publish())).toMatchObject({
 		status: 'ok',
 		session_id: 'session-1',
 		published_commit: 'commit-new',
@@ -406,5 +417,7 @@ test('repoPublishSession covers base_moved repair, artifact rebuild, and rebuild
 	failureRpc.rebuildPublishedPackageArtifact.mockRejectedValueOnce(
 		new Error('bundle too large'),
 	)
-	await expect(publish()).rejects.toThrow(/bundle artifact rebuild failed/i)
+	await expect(runCapabilityEffect(publish())).rejects.toThrow(
+		/bundle artifact rebuild failed/i,
+	)
 })

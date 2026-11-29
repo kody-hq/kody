@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
@@ -107,9 +108,11 @@ test('repoShowPublishNote reads notes by source or package identity and rejects 
 		note: sampleNote,
 	})
 
-	const bySource = await repoShowPublishNoteCapability.handler(
-		{ source_id: 'source-1' },
-		createContext(),
+	const bySource = await runCapabilityEffect(
+		repoShowPublishNoteCapability.handler(
+			{ source_id: 'source-1' },
+			createContext(),
+		),
 	)
 
 	expect(mockModule.readPublishGitNoteFromArtifactsRepo).toHaveBeenCalledWith({
@@ -134,9 +137,11 @@ test('repoShowPublishNote reads notes by source or package identity and rejects 
 		note: null,
 	})
 
-	const byPackage = await repoShowPublishNoteCapability.handler(
-		{ kody_id: 'demo', commit: 'commit-old' },
-		createContext(),
+	const byPackage = await runCapabilityEffect(
+		repoShowPublishNoteCapability.handler(
+			{ kody_id: 'demo', commit: 'commit-old' },
+			createContext(),
+		),
 	)
 
 	expect(byPackage.found).toBe(false)
@@ -147,9 +152,11 @@ test('repoShowPublishNote reads notes by source or package identity and rejects 
 	resetMocks()
 	mockModule.getEntitySourceByIdForUser.mockResolvedValue(null)
 	await expect(
-		repoShowPublishNoteCapability.handler(
-			{ source_id: 'source-1' },
-			createContext(),
+		runCapabilityEffect(
+			repoShowPublishNoteCapability.handler(
+				{ source_id: 'source-1' },
+				createContext(),
+			),
 		),
 	).rejects.toThrow('Repo source was not found for this user.')
 	expect(mockModule.getEntitySourceByIdForUser).toHaveBeenCalledWith(

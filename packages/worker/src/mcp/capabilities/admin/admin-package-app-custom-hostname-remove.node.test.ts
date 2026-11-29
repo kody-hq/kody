@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -103,9 +104,11 @@ test('admin custom hostname takedown: admin-only, deletes from Cloudflare and th
 
 	const user = createContext(['user'], db)
 	await expect(
-		adminPackageAppCustomHostnameRemoveCapability.handler(
-			{ hostname: 'phish.example.com', reason },
-			user.ctx,
+		runCapabilityEffect(
+			adminPackageAppCustomHostnameRemoveCapability.handler(
+				{ hostname: 'phish.example.com', reason },
+				user.ctx,
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(user.fetch).not.toHaveBeenCalled()
@@ -113,16 +116,20 @@ test('admin custom hostname takedown: admin-only, deletes from Cloudflare and th
 
 	const admin = createContext(['admin'], db)
 	await expect(
-		adminPackageAppCustomHostnameRemoveCapability.handler(
-			{ hostname: 'missing.example.com', reason },
-			admin.ctx,
+		runCapabilityEffect(
+			adminPackageAppCustomHostnameRemoveCapability.handler(
+				{ hostname: 'missing.example.com', reason },
+				admin.ctx,
+			),
 		),
 	).rejects.toThrow('Custom hostname not found.')
 	expect(admin.fetch).not.toHaveBeenCalled()
 
-	const removed = await adminPackageAppCustomHostnameRemoveCapability.handler(
-		{ hostname: 'Phish.Example.com.', reason },
-		admin.ctx,
+	const removed = await runCapabilityEffect(
+		adminPackageAppCustomHostnameRemoveCapability.handler(
+			{ hostname: 'Phish.Example.com.', reason },
+			admin.ctx,
+		),
 	)
 	expect(removed).toEqual({
 		ok: true,

@@ -1,10 +1,8 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { orgAuditCauseFromCaller } from '#worker/orgs/org-audit.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -63,14 +61,14 @@ const enablementEnableEffect = Effect.fn('enablement-enable.enablementEnable')(
 		ctx: CapabilityContext,
 	) {
 		const { enablement, job } = yield* enableTriggerWithJobForCaller({
-					env: ctx.env,
-					baseUrl: ctx.callerContext.baseUrl,
-					request: requireMcpRequest(ctx.callerContext),
-					packageIdOrKodyId: args.packageId ?? args.kodyId ?? '',
-					kind: args.triggerKind,
-					name: args.triggerName,
-					cause: orgAuditCauseFromCaller(ctx.callerContext),
-				})
+			env: ctx.env,
+			baseUrl: ctx.callerContext.baseUrl,
+			request: requireMcpRequest(ctx.callerContext),
+			packageIdOrKodyId: args.packageId ?? args.kodyId ?? '',
+			kind: args.triggerKind,
+			name: args.triggerName,
+			cause: orgAuditCauseFromCaller(ctx.callerContext),
+		})
 		return {
 			enablement: toEnablementOutput(enablement),
 			job: job
@@ -116,6 +114,6 @@ export const enablementEnableCapability = defineDomainCapability(
 					'For a cron enablement, what happened to its job. Null for other triggers.',
 				),
 		}),
-		handler: (args, ctx) => runEdge(enablementEnableEffect(args, ctx)),
+		handler: (args, ctx) => enablementEnableEffect(args, ctx),
 	},
 )

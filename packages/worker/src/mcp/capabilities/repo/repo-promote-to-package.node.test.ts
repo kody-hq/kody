@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import type * as OrgAuditModule from '#worker/orgs/org-audit.ts'
 import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -248,14 +249,14 @@ const deletedRepo = [
 test('repoPromoteToPackage rejects repos without package.json at HEAD', async () => {
 	const { promote } = setup()
 	mockModule.readArtifactFileAtCommit.mockResolvedValueOnce(null)
-	await expect(promote()).rejects.toThrow(McpCallerError)
+	await expect(runCapabilityEffect(promote())).rejects.toThrow(McpCallerError)
 	expect(mockModule.repoSessionRpc).not.toHaveBeenCalled()
 })
 
 test('repoPromoteToPackage leaves published_commit unset until publish stores the snapshot', async () => {
 	const { rpc, promote } = setup()
 
-	const result = await promote()
+	const result = await runCapabilityEffect(promote())
 
 	expect(result).toMatchObject({
 		status: 'promoted',
@@ -302,7 +303,7 @@ test('repoPromoteToPackage leaves published_commit unset until publish stores th
 test('repoPromoteToPackage hands the promoting credential to the package projection', async () => {
 	const { promote } = setup({ scopes: ['package:create', 'package:write'] })
 
-	await promote()
+	await runCapabilityEffect(promote())
 
 	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -317,7 +318,7 @@ test('repoPromoteToPackage hands the promoting credential to the package project
 test('repoPromoteToPackage leaves the first publish audit row to publishSession', async () => {
 	const { promote } = setup()
 
-	await promote()
+	await runCapabilityEffect(promote())
 
 	// publishSession records the first publish. A second row from the
 	// projection refresh would emit `package.created` twice.
@@ -342,7 +343,7 @@ async function promoteRecoveredAfterFinalize(
 		),
 	}))
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-	await promote()
+	await runCapabilityEffect(promote())
 	consoleError.mockRestore()
 }
 
@@ -373,7 +374,7 @@ test('repoPromoteToPackage finishes a recovered promote when the saved package s
 	mockModule.getSavedPackageById.mockRejectedValue(new Error('D1 is down'))
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 
-	await promote()
+	await runCapabilityEffect(promote())
 	consoleError.mockRestore()
 
 	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
@@ -388,7 +389,7 @@ test('repoPromoteToPackage inherits repo visibility, not package.json private', 
 		manifest: { private: false },
 	})
 
-	await promote()
+	await runCapabilityEffect(promote())
 
 	expect(mockModule.insertSavedPackage).toHaveBeenCalledWith(...insertedAs(1))
 	expect(mockModule.publishCommunityListing).not.toHaveBeenCalled()
@@ -404,7 +405,9 @@ test('repoPromoteToPackage rolls back the kind flip when publish reports base_mo
 		},
 	})
 
-	await expect(promote()).rejects.toThrow(/source repo has moved/)
+	await expect(runCapabilityEffect(promote())).rejects.toThrow(
+		/source repo has moved/,
+	)
 
 	expect(mockModule.updateEntitySource.mock.calls).toEqual([
 		[
@@ -434,7 +437,7 @@ test('repoPromoteToPackage still finishes when community listing publish fails',
 		new Error('listing failed'),
 	)
 
-	const result = await promote()
+	const result = await runCapabilityEffect(promote())
 
 	expect(result).toMatchObject({
 		status: 'promoted',

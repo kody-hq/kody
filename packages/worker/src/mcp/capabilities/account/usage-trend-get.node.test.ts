@@ -214,12 +214,14 @@ test('usageTrendGet maps partial days and monthly rollups for the signed-in user
 			priorMonth,
 		)
 
-	const trend = await readAccountUsageTrend({
-		db: env.APP_DB,
-		env,
-		userId: ownerIdFromStored(stableUserId),
-		now,
-	})
+	const trend = await runCapabilityEffect(
+		readAccountUsageTrend({
+			db: env.APP_DB,
+			env,
+			userId: ownerIdFromStored(stableUserId),
+			now,
+		}),
+	)
 
 	expect(trend.days).toHaveLength(userMeterDailyCounterRetentionDays)
 	expect(trend.days.find((day) => day.day === twoDaysAgo)).toMatchObject({

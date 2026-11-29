@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -114,9 +115,11 @@ test('listPackageSubscriptionsCapability filters, sorts, and skips broken manife
 		},
 		{ id: 'package-2', kodyId: 'other', sourceId: 'source-2' },
 	])
-	const filtered = await listSubscriptions({
-		topic: 'discord.message.created',
-	})
+	const filtered = await runCapabilityEffect(
+		listSubscriptions({
+			topic: 'discord.message.created',
+		}),
+	)
 	expect(filtered.subscriptions).toMatchObject([
 		{
 			package_id: 'package-1',
@@ -142,7 +145,7 @@ test('listPackageSubscriptionsCapability filters, sorts, and skips broken manife
 			subscriptions: { 'discord.message.created': messageHandler },
 		},
 	])
-	const sorted = await listSubscriptions()
+	const sorted = await runCapabilityEffect(listSubscriptions())
 	expect(sorted.subscriptions.map(({ kody_id }) => kody_id)).toEqual([
 		'a-package',
 		'z-package',
@@ -165,7 +168,7 @@ test('listPackageSubscriptionsCapability filters, sorts, and skips broken manife
 			subscriptions: new Error('manifest unavailable'),
 		},
 	])
-	const afterFailure = await listSubscriptions()
+	const afterFailure = await runCapabilityEffect(listSubscriptions())
 	expect(afterFailure.subscriptions.map(({ kody_id }) => kody_id)).toEqual([
 		'ok-package',
 	])

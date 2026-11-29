@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -48,23 +46,21 @@ export const adminFeatureFlagListCapability = defineDomainCapability(
 		inputSchema: emptyCapabilityInputSchema,
 		outputSchema,
 		handler(_args, ctx: CapabilityContext) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminFeatureFlagList',
-					Effect.gen(function* () {
-						const flags = yield* listFeatureFlagsForAdmin(ctx.env.APP_DB)
-						yield* attachFeatureFlagMetricReadouts(ctx.env, flags)
-						return {
-							flags: flags.map((flag) => ({
-								...flag,
-								...(flag.stale || flag.successMetric
-									? {}
-									: { successMetricNotice: missingSuccessMetricNotice }),
-							})),
-						}
-					}),
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminFeatureFlagList',
+				Effect.gen(function* () {
+					const flags = yield* listFeatureFlagsForAdmin(ctx.env.APP_DB)
+					yield* attachFeatureFlagMetricReadouts(ctx.env, flags)
+					return {
+						flags: flags.map((flag) => ({
+							...flag,
+							...(flag.stale || flag.successMetric
+								? {}
+								: { successMetricNotice: missingSuccessMetricNotice }),
+						})),
+					}
+				}),
 			)
 		},
 	},

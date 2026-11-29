@@ -80,10 +80,16 @@ beforeEach(async () => {
 
 function bobCanWrite() {
 	const ctx = collaboratorCapabilityContext(seed, 'bob', 'member')
-	return authorize(
-		{ env: ctx.env, request: ctx.callerContext.request! },
-		'package:write',
-		{ type: 'package', id: 'pkg-1', orgId: ctx.callerContext.request!.org.id },
+	return runCapabilityEffect(
+		authorize(
+			{ env: ctx.env, request: ctx.callerContext.request! },
+			'package:write',
+			{
+				type: 'package',
+				id: 'pkg-1',
+				orgId: ctx.callerContext.request!.org.id,
+			},
+		),
 	).then(
 		() => true,
 		(error: Error) => error,

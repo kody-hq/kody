@@ -1,3 +1,5 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -60,11 +62,13 @@ async function allowedPackagesFor(
 	userId: string,
 	name: string,
 ): Promise<Array<string>> {
-	const secrets = await listSecrets({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'user',
-	})
+	const secrets = await runCapabilityEffect(
+		listSecrets({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'user',
+		}),
+	)
 	return secrets.find((secret) => secret.name === name)?.allowedPackages ?? []
 }
 
@@ -83,14 +87,16 @@ test('resourceLock returns a secret approval URL without widening allowed_packag
 		.run(userId, now, now)
 	seedPackage(sqlite, { id: 'pkg-notes', userId, kodyId: 'notes' })
 	seedPackage(sqlite, { id: 'pkg-mail', userId, kodyId: 'mail' })
-	await saveSecret({
-		env,
-		userId,
-		scope: 'user',
-		name: 'openai-api-key',
-		value: 'sk-test',
-		audit: null,
-	})
+	await runCapabilityEffect(
+		saveSecret({
+			env,
+			userId,
+			scope: 'user',
+			name: 'openai-api-key',
+			value: 'sk-test',
+			audit: null,
+		}),
+	)
 
 	const ctx = {
 		env,
@@ -106,9 +112,11 @@ test('resourceLock returns a secret approval URL without widening allowed_packag
 		}),
 	}
 
-	const pending = await resourceLockCapability.handler(
-		{ kind: 'secret', name: 'openai-api-key', package_id: 'pkg-notes' },
-		ctx,
+	const pending = await runCapabilityEffect(
+		resourceLockCapability.handler(
+			{ kind: 'secret', name: 'openai-api-key', package_id: 'pkg-notes' },
+			ctx,
+		),
 	)
 	expect(pending).toMatchObject({
 		kind: 'secret',
@@ -131,18 +139,22 @@ test('resourceLock returns a secret approval URL without widening allowed_packag
 	expect(pending.message).toContain(pending.approval_url)
 	expect(await allowedPackagesFor(env, userId, 'openai-api-key')).toEqual([])
 
-	const websiteGrant = await lockSecretToPackage({
-		env,
-		userId,
-		name: 'openai-api-key',
-		packageId: 'pkg-notes',
-		audit: null,
-	})
+	const websiteGrant = await runCapabilityEffect(
+		lockSecretToPackage({
+			env,
+			userId,
+			name: 'openai-api-key',
+			packageId: 'pkg-notes',
+			audit: null,
+		}),
+	)
 	expect(websiteGrant.allowedPackages).toEqual(['pkg-notes'])
 
-	const alreadyGranted = await resourceLockCapability.handler(
-		{ kind: 'secret', name: 'openai-api-key', package_id: 'pkg-notes' },
-		ctx,
+	const alreadyGranted = await runCapabilityEffect(
+		resourceLockCapability.handler(
+			{ kind: 'secret', name: 'openai-api-key', package_id: 'pkg-notes' },
+			ctx,
+		),
 	)
 	expect(alreadyGranted).toMatchObject({
 		kind: 'secret',
@@ -160,9 +172,11 @@ test('resourceLock returns a secret approval URL without widening allowed_packag
 		'pkg-notes',
 	])
 
-	const additional = await resourceLockCapability.handler(
-		{ kind: 'secret', name: 'openai-api-key', package_id: 'pkg-mail' },
-		ctx,
+	const additional = await runCapabilityEffect(
+		resourceLockCapability.handler(
+			{ kind: 'secret', name: 'openai-api-key', package_id: 'pkg-mail' },
+			ctx,
+		),
 	)
 	expect(additional.kind).toBe('secret')
 	if (additional.kind !== 'secret') {
@@ -181,27 +195,27 @@ test('resourceLock returns a secret approval URL without widening allowed_packag
 		'pkg-notes',
 	])
 
-	const missingPackage = await resourceLockCapability
-		.handler(
+	const missingPackage = await runCapabilityEffect(
+		resourceLockCapability.handler(
 			{ kind: 'secret', name: 'openai-api-key', package_id: 'missing' },
 			ctx,
-		)
-		.then(
-			() => null,
-			(error: unknown) => error,
-		)
+		),
+	).then(
+		() => null,
+		(error: unknown) => error,
+	)
 	expect(missingPackage).toBeInstanceOf(McpCallerError)
 	expect((missingPackage as Error).message).toContain('Saved package not found')
 
-	const missingSecret = await resourceLockCapability
-		.handler(
+	const missingSecret = await runCapabilityEffect(
+		resourceLockCapability.handler(
 			{ kind: 'secret', name: 'missing-secret', package_id: 'pkg-notes' },
 			ctx,
-		)
-		.then(
-			() => null,
-			(error: unknown) => error,
-		)
+		),
+	).then(
+		() => null,
+		(error: unknown) => error,
+	)
 	expect(missingSecret).toBeInstanceOf(McpCallerError)
 	expect((missingSecret as Error).message).toMatch(
 		/Secret "missing-secret" not found in user scope/,
@@ -237,14 +251,18 @@ test('resourceLock requires the permission mapped to each kind before side effec
 	})
 	const lockIntegrationSpy = vi
 		.spyOn(integrationService, 'lockIntegrationToPackage')
-		.mockResolvedValue({ name: 'google', allowedPackageIds: [] } as never)
+		.mockReturnValue(
+			Effect.succeed({ name: 'google', allowedPackageIds: [] } as never),
+		)
 	const lockMcpServerSpy = vi
 		.spyOn(mcpServerService, 'lockMcpServerToPackage')
-		.mockResolvedValue({
-			id: 'server-id',
-			name: 'exa',
-			allowedPackageIds: [],
-		} as never)
+		.mockReturnValue(
+			Effect.succeed({
+				id: 'server-id',
+				name: 'exa',
+				allowedPackageIds: [],
+			} as never),
+		)
 
 	const cases = [
 		{
@@ -287,12 +305,12 @@ test('resourceLock requires the permission mapped to each kind before side effec
 	] as const
 
 	for (const entry of cases) {
-		const denied = await resourceLockCapability
-			.handler(entry.args, contextFor([]))
-			.then(
-				() => null,
-				(error: unknown) => error,
-			)
+		const denied = await runCapabilityEffect(
+			resourceLockCapability.handler(entry.args, contextFor([])),
+		).then(
+			() => null,
+			(error: unknown) => error,
+		)
 		expect(denied, `${entry.kind} without permission`).toBeInstanceOf(
 			AuthorizationError,
 		)
@@ -302,12 +320,12 @@ test('resourceLock requires the permission mapped to each kind before side effec
 	for (const entry of cases) {
 		const otherPermission =
 			entry.permission === 'secret:use' ? 'integration:use' : 'secret:use'
-		const denied = await resourceLockCapability
-			.handler(entry.args, contextFor([otherPermission]))
-			.then(
-				() => null,
-				(error: unknown) => error,
-			)
+		const denied = await runCapabilityEffect(
+			resourceLockCapability.handler(entry.args, contextFor([otherPermission])),
+		).then(
+			() => null,
+			(error: unknown) => error,
+		)
 		expect(denied, `${entry.kind} with only ${otherPermission}`).toBeInstanceOf(
 			AuthorizationError,
 		)
@@ -373,14 +391,16 @@ const lockContract: Record<string, LockRow> = {
 		permission: 'secret:use',
 		firstLock: 'approval_required',
 		async setup({ env, ownerId }) {
-			await saveSecret({
-				env,
-				userId: ownerId,
-				scope: 'user',
-				name: 'openai-api-key',
-				value: 'sk-test',
-				audit: null,
-			})
+			await runCapabilityEffect(
+				saveSecret({
+					env,
+					userId: ownerId,
+					scope: 'user',
+					name: 'openai-api-key',
+					value: 'sk-test',
+					audit: null,
+				}),
+			)
 			return {
 				args: (packageId) => ({
 					kind: 'secret',
@@ -405,13 +425,15 @@ const lockContract: Record<string, LockRow> = {
 				.run(ownerId)
 			const granted = async (packageId: string) =>
 				(
-					await inspectSecretProviderPackageGrant({
-						env,
-						userId: ownerId,
-						providerId: '1password',
-						ref: providerRef,
-						packageId,
-					})
+					await runCapabilityEffect(
+						inspectSecretProviderPackageGrant({
+							env,
+							userId: ownerId,
+							providerId: '1password',
+							ref: providerRef,
+							packageId,
+						}),
+					)
 				).alreadyGranted
 			return {
 				args: (packageId) => ({
@@ -435,19 +457,21 @@ const lockContract: Record<string, LockRow> = {
 		permission: 'integration:use',
 		firstLock: 'locked',
 		async setup({ env, ownerId }) {
-			await integrationService.upsertIntegration({
-				env,
-				userId: ownerId,
-				config: {
-					name: 'google',
-					tokenUrl: 'https://oauth2.googleapis.com/token',
-					apiBaseUrl: 'https://www.googleapis.com',
-					flow: 'confidential',
-					clientId: 'google-client-id',
-					requiredHosts: ['www.googleapis.com'],
-				},
-				audit: null,
-			})
+			await runCapabilityEffect(
+				integrationService.upsertIntegration({
+					env,
+					userId: ownerId,
+					config: {
+						name: 'google',
+						tokenUrl: 'https://oauth2.googleapis.com/token',
+						apiBaseUrl: 'https://www.googleapis.com',
+						flow: 'confidential',
+						clientId: 'google-client-id',
+						requiredHosts: ['www.googleapis.com'],
+					},
+					audit: null,
+				}),
+			)
 			return {
 				args: (packageId) => ({
 					kind: 'integration',
@@ -456,11 +480,13 @@ const lockContract: Record<string, LockRow> = {
 				}),
 				allowed: async () =>
 					(
-						await integrationService.getJoinedIntegration({
-							env,
-							userId: ownerId,
-							name: 'google',
-						})
+						await runCapabilityEffect(
+							integrationService.getJoinedIntegration({
+								env,
+								userId: ownerId,
+								name: 'google',
+							}),
+						)
 					)?.connection.allowedPackageIds ?? [],
 			}
 		},
@@ -483,11 +509,13 @@ const lockContract: Record<string, LockRow> = {
 				}),
 				allowed: async () =>
 					(
-						await mcpServerService.getMcpServerSettingById({
-							env,
-							userId: ownerId,
-							id: 'mcp-exa',
-						})
+						await runCapabilityEffect(
+							mcpServerService.getMcpServerSettingById({
+								env,
+								userId: ownerId,
+								id: 'mcp-exa',
+							}),
+						)
 					)?.allowedPackageIds ?? [],
 			}
 		},
@@ -520,17 +548,15 @@ test.each(Object.entries(lockContract))(
 		])
 		const { args, allowed } = await row.setup(harness)
 
-		const first = await resourceLockCapability.handler(
-			args('pkg-drafts'),
-			harness.ctx,
+		const first = await runCapabilityEffect(
+			resourceLockCapability.handler(args('pkg-drafts'), harness.ctx),
 		)
 		expect(first.status).toBe(row.firstLock)
 		const afterFirst = row.firstLock === 'locked' ? ['pkg-drafts'] : []
 		expect(await allowed()).toEqual(afterFirst)
 
-		const widen = await resourceLockCapability.handler(
-			args('pkg-sender'),
-			harness.ctx,
+		const widen = await runCapabilityEffect(
+			resourceLockCapability.handler(args('pkg-sender'), harness.ctx),
 		)
 		expect(widen.status).toBe('approval_required')
 		expect(new URL(widen.approval_url).searchParams.get('package_id')).toBe(

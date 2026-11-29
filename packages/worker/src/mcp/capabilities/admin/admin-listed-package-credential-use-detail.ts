@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -76,23 +74,21 @@ export const adminListedPackageCredentialUseDetailCapability =
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminListedPackageCredentialUseDetail',
-					Effect.gen(function* () {
-						return yield* runListedPackageCredentialUseDetail({
-								env: ctx.env,
-								packageId: args.packageId,
-								offset: args.offset,
-								bundlesPerCall: args.bundlesPerCall,
-							})
-					}),
-					{
-						successReason: (result) =>
-							`found=${result.found};done=${result.nextOffset === null}`,
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminListedPackageCredentialUseDetail',
+				Effect.gen(function* () {
+					return yield* runListedPackageCredentialUseDetail({
+						env: ctx.env,
+						packageId: args.packageId,
+						offset: args.offset,
+						bundlesPerCall: args.bundlesPerCall,
+					})
+				}),
+				{
+					successReason: (result) =>
+						`found=${result.found};done=${result.nextOffset === null}`,
+				},
 			)
 		},
 	})

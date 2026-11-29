@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -47,19 +48,19 @@ test('repoSearch maps invalid regex failures to McpCallerError and rethrows othe
 		)
 	mocks.repoSessionRpc.mockReturnValue({ search: topLevel })
 
-	const topLevelError = await repoSearchCapability
-		.handler(
+	const topLevelError = await runCapabilityEffect(
+		repoSearchCapability.handler(
 			{
 				session_id: 'session-1',
 				pattern: '(?s).|^$',
 				mode: 'regex',
 			},
 			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 
 	expect(topLevelError).toBeInstanceOf(McpCallerError)
 	expect((topLevelError as Error).message).toContain('invalid regex')
@@ -75,19 +76,19 @@ test('repoSearch maps invalid regex failures to McpCallerError and rethrows othe
 	)
 	mocks.repoSessionRpc.mockReturnValue({ search: nested })
 
-	const nestedError = await repoSearchCapability
-		.handler(
+	const nestedError = await runCapabilityEffect(
+		repoSearchCapability.handler(
 			{
 				session_id: 'session-1',
 				pattern: '(?i)foo',
 				mode: 'regex',
 			},
 			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 
 	expect(nestedError).toBeInstanceOf(McpCallerError)
 	expect((nestedError as Error).message).toBe(nestedMessage)
@@ -97,12 +98,14 @@ test('repoSearch maps invalid regex failures to McpCallerError and rethrows othe
 	mocks.repoSessionRpc.mockReturnValue({ search })
 
 	await expect(
-		repoSearchCapability.handler(
-			{
-				session_id: 'session-1',
-				pattern: 'hello',
-			},
-			createContext(),
+		runCapabilityEffect(
+			repoSearchCapability.handler(
+				{
+					session_id: 'session-1',
+					pattern: 'hello',
+				},
+				createContext(),
+			),
 		),
 	).rejects.toBe(boom)
 })
@@ -110,18 +113,18 @@ test('repoSearch maps invalid regex failures to McpCallerError and rethrows othe
 test('repoSearch rejects whitespace-only patterns at the schema boundary', async () => {
 	mocks.repoSessionRpc.mockReturnValue({ search: vi.fn() })
 
-	const error = await repoSearchCapability
-		.handler(
+	const error = await runCapabilityEffect(
+		repoSearchCapability.handler(
 			{
 				session_id: 'session-1',
 				pattern: ' ',
 			},
 			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 
 	expect(error).toBeInstanceOf(McpCallerError)
 	expect((error as Error).message).toContain('Invalid input for capability')
@@ -137,18 +140,18 @@ test('repoSearch maps blank-pattern DO failures to McpCallerError', async () => 
 	const search = vi.fn().mockRejectedValue(new Error(emptyPatternMessage))
 	mocks.repoSessionRpc.mockReturnValue({ search })
 
-	const error = await repoSearchCapability
-		.handler(
+	const error = await runCapabilityEffect(
+		repoSearchCapability.handler(
 			{
 				session_id: 'session-1',
 				pattern: 'hello',
 			},
 			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 
 	expect(error).toBeInstanceOf(McpCallerError)
 	expect((error as Error).message).toBe(emptyPatternMessage)
@@ -159,18 +162,18 @@ test('repoSearch maps blank-pattern DO failures to McpCallerError', async () => 
 		.mockRejectedValue(new Error('repoSearch requires a non-empty pattern.'))
 	mocks.repoSessionRpc.mockReturnValue({ search: legacy })
 
-	const legacyError = await repoSearchCapability
-		.handler(
+	const legacyError = await runCapabilityEffect(
+		repoSearchCapability.handler(
 			{
 				session_id: 'session-1',
 				pattern: 'hello',
 			},
 			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 
 	expect(legacyError).toBeInstanceOf(McpCallerError)
 	expect((legacyError as Error).message).toBe(

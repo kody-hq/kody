@@ -1,10 +1,8 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -75,15 +73,15 @@ const repoListSessionsEffect = Effect.fn('repo-list-sessions.repoListSessions')(
 		})
 		const ownerId = ownerIdFromCaller(ctx.callerContext)
 		const access = yield* computeEffectivePermissions({
-				env: ctx.env,
-				request: requireMcpRequest(ctx.callerContext),
-			})
+			env: ctx.env,
+			request: requireMcpRequest(ctx.callerContext),
+		})
 		const sourceId = args.source_id
 		const rows = sourceId
 			? yield* listRepoSessionsBySource(ctx.env, {
-						userId: ownerId,
-						sourceId,
-					})
+					userId: ownerId,
+					sourceId,
+				})
 			: yield* listRepoSessionsByUser(ctx.env, ownerId)
 		const candidates = rows.filter(
 			(row) =>
@@ -92,9 +90,9 @@ const repoListSessionsEffect = Effect.fn('repo-list-sessions.repoListSessions')(
 		)
 		const sourceIds = [...new Set(candidates.map((row) => row.source_id))]
 		const sources = yield* listEntitySourcesByIdsForUser(ctx.env.APP_DB, {
-				userId: ownerId,
-				ids: sourceIds,
-			})
+			userId: ownerId,
+			ids: sourceIds,
+		})
 		const sourceById = new Map(
 			sources.map((source) => [source.id, source] as const),
 		)
@@ -106,9 +104,9 @@ const repoListSessionsEffect = Effect.fn('repo-list-sessions.repoListSessions')(
 			),
 		]
 		const savedPackages = yield* listSavedPackagesByIds(ctx.env.APP_DB, {
-				userId: ownerId,
-				packageIds,
-			})
+			userId: ownerId,
+			packageIds,
+		})
 		const savedPackageById = new Map(
 			savedPackages.map(
 				(savedPackage) => [savedPackage.id, savedPackage] as const,
@@ -168,6 +166,6 @@ export const repoListSessionsCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: repoListSessionsInputSchema,
 		outputSchema: repoListSessionsOutputSchema,
-		handler: (args, ctx) => runEdge(repoListSessionsEffect(args, ctx)),
+		handler: (args, ctx) => repoListSessionsEffect(args, ctx),
 	},
 )

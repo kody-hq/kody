@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -12,10 +14,9 @@ import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 
 const mockModule = vi.hoisted(() => ({
-	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(async () => ({
-		persisted: false,
-		failedSinks: [],
-	})),
+	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
+		Effect.succeed({ persisted: false, failedSinks: [] }),
+	),
 }))
 
 vi.mock('#worker/audit-log.ts', async (importOriginal) => {
@@ -101,11 +102,13 @@ test('adminUserMeterParity returns null for missing users and omits lease secret
 		}),
 	}
 
-	const missing = await adminUserMeterParityCapability.handler(
-		{
-			stable_user_id: testStableUserIdFromEmail('missing@example.com'),
-		},
-		ctx,
+	const missing = await runCapabilityEffect(
+		adminUserMeterParityCapability.handler(
+			{
+				stable_user_id: testStableUserIdFromEmail('missing@example.com'),
+			},
+			ctx,
+		),
 	)
 	expect(missing).toEqual({ report: null })
 	expect(mockModule.logAuditEvent).toHaveBeenCalledWith(
@@ -116,9 +119,11 @@ test('adminUserMeterParity returns null for missing users and omits lease secret
 		}),
 	)
 
-	const present = await adminUserMeterParityCapability.handler(
-		{ stable_user_id: stableUserId },
-		ctx,
+	const present = await runCapabilityEffect(
+		adminUserMeterParityCapability.handler(
+			{ stable_user_id: stableUserId },
+			ctx,
+		),
 	)
 	expect(present.report?.stableUserId).toBe(stableUserId)
 	expect(

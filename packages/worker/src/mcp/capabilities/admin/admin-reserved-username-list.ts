@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -34,20 +32,20 @@ export const adminReservedUsernameListCapability = defineDomainCapability(
 		inputSchema: emptyCapabilityInputSchema,
 		outputSchema,
 		handler(_args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminReservedUsernameList',
-					Effect.gen(function* () {
-						return {
-							reservedUsernames: yield* loadReservedUsernameAdminSnapshot(ctx.env),
-						}
-					}),
-					{
-						successReason: ({ reservedUsernames }) =>
-							`added=${reservedUsernames.added.length};removed=${reservedUsernames.removed.length};conflicts=${reservedUsernames.conflicts.length}`,
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminReservedUsernameList',
+				Effect.gen(function* () {
+					return {
+						reservedUsernames: yield* loadReservedUsernameAdminSnapshot(
+							ctx.env,
+						),
+					}
+				}),
+				{
+					successReason: ({ reservedUsernames }) =>
+						`added=${reservedUsernames.added.length};removed=${reservedUsernames.removed.length};conflicts=${reservedUsernames.conflicts.length}`,
+				},
 			)
 		},
 	},

@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -88,33 +86,31 @@ export const adminPackageAppCapabilityMigrationReportCapability =
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					yield* resolveActingAdminPerson(ctx)
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminPackageAppCapabilityMigrationReport',
-						Effect.gen(function* () {
-							const report = yield* buildPackageAppCapabilityMigrationReport({
-										db: ctx.env.APP_DB,
-										runId: args.runId,
-										packageId: args.packageId,
-									})
-							if (!report) {
-								return yield* Effect.fail(
-									new Error(
-										`No ${declarePackageAppCapabilitiesCodemodId} dry run or apply with that id.`,
-									),
-								)
-							}
-							return report
-						}),
-						{
-							successReason: (result) =>
-								`run=${result.runId};apps=${String(result.appsAffected)};owners=${String(result.ownersAffected)};added=${String(result.capabilitiesAdded.total)};unresolved=${String(result.unresolvedApps.count)}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				yield* resolveActingAdminPerson(ctx)
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminPackageAppCapabilityMigrationReport',
+					Effect.gen(function* () {
+						const report = yield* buildPackageAppCapabilityMigrationReport({
+							db: ctx.env.APP_DB,
+							runId: args.runId,
+							packageId: args.packageId,
+						})
+						if (!report) {
+							return yield* Effect.fail(
+								new Error(
+									`No ${declarePackageAppCapabilitiesCodemodId} dry run or apply with that id.`,
+								),
+							)
+						}
+						return report
+					}),
+					{
+						successReason: (result) =>
+							`run=${result.runId};apps=${String(result.appsAffected)};owners=${String(result.ownersAffected)};added=${String(result.capabilitiesAdded.total)};unresolved=${String(result.unresolvedApps.count)}`,
+					},
+				)
+			})
 		},
 	})

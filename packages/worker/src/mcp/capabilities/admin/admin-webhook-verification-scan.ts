@@ -1,7 +1,5 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -107,26 +105,23 @@ export const adminWebhookVerificationScanCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminWebhookVerificationScan',
-					Effect.gen(function* () {
-						const nowMs = yield* Clock.currentTimeMillis
-						return yield* scanWebhookVerification({
-								env: ctx.env,
-								since:
-									args.since ??
-									new Date(nowMs - runLogRetentionMs).toISOString(),
-								includeSignature: args.includeSignature,
-								includeDisabled: args.includeDisabled,
-							})
-					}),
-					{
-						successReason: (result) =>
-							`endpoints=${String(result.endpointsScanned)};implicit_url_secret=${String(result.totals.implicit_url_secret)};owners=${String(result.totals.implicitUrlSecretOwners)}`,
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminWebhookVerificationScan',
+				Effect.gen(function* () {
+					const nowMs = yield* Clock.currentTimeMillis
+					return yield* scanWebhookVerification({
+						env: ctx.env,
+						since:
+							args.since ?? new Date(nowMs - runLogRetentionMs).toISOString(),
+						includeSignature: args.includeSignature,
+						includeDisabled: args.includeDisabled,
+					})
+				}),
+				{
+					successReason: (result) =>
+						`endpoints=${String(result.endpointsScanned)};implicit_url_secret=${String(result.totals.implicit_url_secret)};owners=${String(result.totals.implicitUrlSecretOwners)}`,
+				},
 			)
 		},
 	},

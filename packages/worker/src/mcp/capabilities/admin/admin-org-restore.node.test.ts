@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as AuditLog from '#worker/audit-log.ts'
@@ -6,10 +8,9 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 
 const mocks = vi.hoisted(() => ({
 	restoreOrg: vi.fn(),
-	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(async () => ({
-		persisted: false,
-		failedSinks: [],
-	})),
+	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
+		Effect.succeed({ persisted: false, failedSinks: [] }),
+	),
 }))
 
 vi.mock('#worker/orgs/soft-delete.ts', async (importOriginal) => {
@@ -47,20 +48,22 @@ test('adminOrgRestore maps org_restore_race to a caller error', async () => {
 	}))
 	mocks.restoreOrg.mockRejectedValue(new Error('org_restore_race'))
 	await expect(
-		adminOrgRestoreCapability.handler({ org_id: orgId, reason }, {
-			env: { APP_DB: { prepare } } as unknown as Env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://heykody.dev',
-				user: {
-					userId: personIdFromStored(
-						testStableUserIdFromEmail('admin@example.com'),
-					),
-					email: 'admin@example.com',
-					displayName: 'Admin',
-					roles: ['admin'],
-				},
-			}),
-		} as never),
+		runCapabilityEffect(
+			adminOrgRestoreCapability.handler({ org_id: orgId, reason }, {
+				env: { APP_DB: { prepare } } as unknown as Env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://heykody.dev',
+					user: {
+						userId: personIdFromStored(
+							testStableUserIdFromEmail('admin@example.com'),
+						),
+						email: 'admin@example.com',
+						displayName: 'Admin',
+						roles: ['admin'],
+					},
+				}),
+			} as never),
+		),
 	).rejects.toThrow('That organization was already restored. Try again.')
 })

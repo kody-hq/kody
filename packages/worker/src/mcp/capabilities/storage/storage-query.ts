@@ -1,5 +1,8 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import {
@@ -104,39 +107,39 @@ export const storageQueryCapability = defineDomainCapability(
 							const result =
 								writable && !isReadOnlyStorageSqlQuery(args.query)
 									? yield* writeStorageWithinEntitlement({
-												env: ctx.env,
-												userId: ownerId,
-												email: entitlementEmailForOwner(
-													ctx.callerContext,
-													ownerId,
-												),
-												storageId,
-												method: 'sqlQueryWithinLimit',
-												write: (maxDatabaseBytes) =>
-													runner.sqlQueryWithinLimit({
-														query: args.query,
-														params: args.params,
-														maxDatabaseBytes,
-													}),
-												legacyRequested: () =>
-													estimateEntitlementStorageSqlWriteBytes({
-														query: args.query,
-														params: args.params,
-													}),
-												legacyWrite: () =>
-													runner.sqlQuery({
-														query: args.query,
-														params: args.params,
-														writable,
-													}),
-											})
-									: yield* legacy('sqlQuery', () =>
+											env: ctx.env,
+											userId: ownerId,
+											email: entitlementEmailForOwner(
+												ctx.callerContext,
+												ownerId,
+											),
+											storageId,
+											method: 'sqlQueryWithinLimit',
+											write: (maxDatabaseBytes) =>
+												runner.sqlQueryWithinLimit({
+													query: args.query,
+													params: args.params,
+													maxDatabaseBytes,
+												}),
+											legacyRequested: () =>
+												estimateEntitlementStorageSqlWriteBytes({
+													query: args.query,
+													params: args.params,
+												}),
+											legacyWrite: () =>
+												runner.sqlQuery({
+													query: args.query,
+													params: args.params,
+													writable,
+												}),
+										})
+									: yield* durableObject('storage.sqlQuery', () =>
 											runner.sqlQuery({
 												query: args.query,
 												params: args.params,
 												writable,
 											}),
-										)
+										).pipe(Effect.mapError(outboundCause))
 							return {
 								ok: true as const,
 								storage_id: storageId,

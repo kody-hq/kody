@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
@@ -47,18 +48,18 @@ test('repoTree maps missing-path ENOENT to McpCallerError and summarizes existin
 		)
 	mocks.repoSessionRpc.mockReturnValue({ tree: missing })
 
-	const missingError = await repoTreeCapability
-		.handler(
+	const missingError = await runCapabilityEffect(
+		repoTreeCapability.handler(
 			{
 				session_id: 'session-1',
 				path: 'docs',
 			},
 			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 
 	expect(missingError).toBeInstanceOf(McpCallerError)
 	expect(missingError).toMatchObject({
@@ -82,18 +83,18 @@ test('repoTree maps missing-path ENOENT to McpCallerError and summarizes existin
 	)
 	mocks.repoSessionRpc.mockReturnValue({ tree: nested })
 
-	const nestedError = await repoTreeCapability
-		.handler(
+	const nestedError = await runCapabilityEffect(
+		repoTreeCapability.handler(
 			{
 				session_id: 'session-1',
 				path: 'tests',
 			},
 			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 
 	expect(nestedError).toBeInstanceOf(McpCallerError)
 	expect(nestedError).toMatchObject({
@@ -105,12 +106,12 @@ test('repoTree maps missing-path ENOENT to McpCallerError and summarizes existin
 		.mockRejectedValue(new Error('Repo session "session-1" was not found.'))
 	mocks.repoSessionRpc.mockReturnValue({ tree: notFound })
 
-	const plainError = await repoTreeCapability
-		.handler({ session_id: 'session-1' }, createContext())
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+	const plainError = await runCapabilityEffect(
+		repoTreeCapability.handler({ session_id: 'session-1' }, createContext()),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 
 	expect(plainError).toBeInstanceOf(Error)
 	expect(plainError).not.toBeInstanceOf(McpCallerError)
@@ -149,7 +150,9 @@ test('repoTree maps missing-path ENOENT to McpCallerError and summarizes existin
 	mocks.repoSessionRpc.mockReturnValue({ tree })
 
 	await expect(
-		repoTreeCapability.handler({ session_id: 'session-1' }, createContext()),
+		runCapabilityEffect(
+			repoTreeCapability.handler({ session_id: 'session-1' }, createContext()),
+		),
 	).resolves.toEqual({
 		path: '',
 		files: 2,

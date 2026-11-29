@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -77,9 +78,11 @@ const report = {
 
 test('allowed-packages would-block report is admin-only and read-only', async () => {
 	await expect(
-		adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
-			{ ownerLimit: 100 },
-			createContext(['user']),
+		runCapabilityEffect(
+			adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
+				{ ownerLimit: 100 },
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.buildAllowedPackagesWouldBlockReport).not.toHaveBeenCalled()
@@ -91,11 +94,12 @@ test('allowed-packages would-block report is admin-only and read-only', async ()
 	)
 
 	mocks.buildAllowedPackagesWouldBlockReport.mockResolvedValueOnce(report)
-	const result =
-		await adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
+	const result = await runCapabilityEffect(
+		adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
 			{ since: '2026-10-16', ownerLimit: 100 },
 			createContext(['admin']),
-		)
+		),
+	)
 	expect(result).toEqual(report)
 	expect(mocks.buildAllowedPackagesWouldBlockReport).toHaveBeenCalledWith({
 		db: expect.anything(),
@@ -105,9 +109,11 @@ test('allowed-packages would-block report is admin-only and read-only', async ()
 	})
 
 	mocks.buildAllowedPackagesWouldBlockReport.mockResolvedValueOnce(report)
-	await adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
-		{ ownerLimit: 100 },
-		createContext(['admin']),
+	await runCapabilityEffect(
+		adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
+			{ ownerLimit: 100 },
+			createContext(['admin']),
+		),
 	)
 	const secondCall = mocks.buildAllowedPackagesWouldBlockReport.mock
 		.calls[1]?.[0] as { since: string } | undefined

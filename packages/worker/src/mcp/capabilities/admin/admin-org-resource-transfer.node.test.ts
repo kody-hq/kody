@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -63,9 +64,11 @@ const summary = {
 
 test('adminOrgResourceTransfer is admin-only, destructive, and audited', async () => {
 	await expect(
-		adminOrgResourceTransferCapability.handler(
-			{ fromOrgId: 'org-a', toOrgId: 'org-b', mode: 'apply' },
-			createContext(['user']),
+		runCapabilityEffect(
+			adminOrgResourceTransferCapability.handler(
+				{ fromOrgId: 'org-a', toOrgId: 'org-b', mode: 'apply' },
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.runOrgResourceTransfer).not.toHaveBeenCalled()
@@ -94,15 +97,17 @@ test('adminOrgResourceTransfer is admin-only, destructive, and audited', async (
 			},
 		],
 	})
-	const result = await adminOrgResourceTransferCapability.handler(
-		{
-			fromOrgId: 'org-a',
-			toOrgId: 'org-b',
-			mode: 'apply',
-			skipOrphans: true,
-			expectedFingerprint: 'f'.repeat(64),
-		},
-		createContext(['admin']),
+	const result = await runCapabilityEffect(
+		adminOrgResourceTransferCapability.handler(
+			{
+				fromOrgId: 'org-a',
+				toOrgId: 'org-b',
+				mode: 'apply',
+				skipOrphans: true,
+				expectedFingerprint: 'f'.repeat(64),
+			},
+			createContext(['admin']),
+		),
 	)
 	expect(mocks.runOrgResourceTransfer).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -157,9 +162,11 @@ test('refused and failed outcomes come back as structured results', async () => 
 		postCommitWarnings: [],
 		mcpConnections: [],
 	})
-	const failed = await adminOrgResourceTransferCapability.handler(
-		{ fromOrgId: 'org-a', toOrgId: 'org-b', mode: 'apply' },
-		createContext(['admin']),
+	const failed = await runCapabilityEffect(
+		adminOrgResourceTransferCapability.handler(
+			{ fromOrgId: 'org-a', toOrgId: 'org-b', mode: 'apply' },
+			createContext(['admin']),
+		),
 	)
 	expect(failed.failure).toMatchObject({
 		committed: false,
@@ -188,14 +195,16 @@ test('refused and failed outcomes come back as structured results', async () => 
 		postCommitWarnings: [],
 		mcpConnections: [],
 	})
-	const refused = await adminOrgResourceTransferCapability.handler(
-		{
-			fromOrgId: 'org-a',
-			toOrgId: 'org-b',
-			mode: 'apply',
-			expectedFingerprint: 'a'.repeat(64),
-		},
-		createContext(['admin']),
+	const refused = await runCapabilityEffect(
+		adminOrgResourceTransferCapability.handler(
+			{
+				fromOrgId: 'org-a',
+				toOrgId: 'org-b',
+				mode: 'apply',
+				expectedFingerprint: 'a'.repeat(64),
+			},
+			createContext(['admin']),
+		),
 	)
 	expect(refused.refusals).toEqual([
 		{ code: 'plan_drifted', message: 'The plan changed.' },

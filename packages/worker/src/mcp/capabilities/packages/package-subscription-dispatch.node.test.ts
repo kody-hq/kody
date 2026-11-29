@@ -1,3 +1,5 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
@@ -170,9 +172,11 @@ function mockStoredEmail(
 test('packageSubscriptionDispatch sends synthetic params envelopes to one package', async () => {
 	mockDeclaredSubscription('repo.pushed')
 
-	const result = await dispatch({
-		params: { event: 'repo.pushed', synthetic: true, replay_of: 'forged' },
-	})
+	const result = await runCapabilityEffect(
+		dispatch({
+			params: { event: 'repo.pushed', synthetic: true, replay_of: 'forged' },
+		}),
+	)
 
 	expect(result).toMatchObject({
 		package_id: 'pkg-1',
@@ -196,19 +200,21 @@ test('packageSubscriptionDispatch sends synthetic params envelopes to one packag
 		}),
 	)
 
-	const second = await dispatch()
+	const second = await runCapabilityEffect(dispatch())
 	expect(second.idempotency_key).toMatch(syntheticIdempotencyKey)
 	expect(second.idempotency_key).not.toBe(result.idempotency_key)
 })
 
 test('packageSubscriptionDispatch bounds oversized handler results', async () => {
 	mockDeclaredSubscription('repo.pushed')
-	mocks.invokePackageSubscription.mockResolvedValue({
-		status: 200,
-		body: { result: { blob: 'x'.repeat(102_400) } },
-	})
+	mocks.invokePackageSubscription.mockReturnValue(
+		Effect.succeed({
+			status: 200,
+			body: { result: { blob: 'x'.repeat(102_400) } },
+		}),
+	)
 
-	expect((await dispatch()).result).toEqual({
+	expect((await runCapabilityEffect(dispatch())).result).toEqual({
 		truncated: true,
 		message:
 			'Subscription result exceeded 102400 bytes and was omitted. Inspect the subscription run for details.',
@@ -233,7 +239,9 @@ test('packageSubscriptionDispatch replays stored inbound email envelopes and rej
 	])
 	const replay = { topic: inboundEmailReceiptTopic, params: undefined }
 
-	const result = await dispatch({ ...replay, email_message_id: 'message-1' })
+	const result = await runCapabilityEffect(
+		dispatch({ ...replay, email_message_id: 'message-1' }),
+	)
 
 	expect(result).toMatchObject({
 		source: 'synthetic',
@@ -258,7 +266,9 @@ test('packageSubscriptionDispatch replays stored inbound email envelopes and rej
 	mocks.invokePackageSubscription.mockClear()
 	mockStoredEmail('message-quarantined', 'quarantined')
 	await expect(
-		dispatch({ ...replay, email_message_id: 'message-quarantined' }),
+		runCapabilityEffect(
+			dispatch({ ...replay, email_message_id: 'message-quarantined' }),
+		),
 	).rejects.toThrow(
 		'would dispatch on topic "email.message.quarantined", not "email.message.received"',
 	)
@@ -277,13 +287,15 @@ test('packageSubscriptionDispatch rejects runtime callers and undeclared topics'
 		}),
 		createCtx({ executionOrigin: 'background' }),
 	]) {
-		await expect(dispatch({}, ctx)).rejects.toThrow(
+		await expect(runCapabilityEffect(dispatch({}, ctx))).rejects.toThrow(
 			'packageSubscriptionDispatch is unavailable from package runtime contexts.',
 		)
 	}
 
 	mockDeclaredSubscription()
-	await expect(dispatch()).rejects.toThrow(/packageSubscriptionDispatch/)
+	await expect(runCapabilityEffect(dispatch())).rejects.toThrow(
+		/packageSubscriptionDispatch/,
+	)
 })
 
 test('packageSubscriptionDispatch resolves the package in the request org like packageGet', async () => {
@@ -296,7 +308,7 @@ test('packageSubscriptionDispatch resolves the package in the request org like p
 		actorUserId: 'user-1',
 	})
 
-	await dispatch({}, ctx)
+	await runCapabilityEffect(dispatch({}, ctx))
 
 	expect(mocks.resolvePackageOwnerContext).toHaveBeenCalledWith(ctx.env, {
 		user: ctx.callerContext.user,

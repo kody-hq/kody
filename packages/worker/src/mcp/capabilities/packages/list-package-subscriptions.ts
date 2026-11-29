@@ -1,10 +1,8 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -54,10 +52,12 @@ const packageSubscriptionsListEffect = Effect.fn(
 	})
 	const ownerId = ownerIdFromCaller(ctx.callerContext)
 	const access = yield* computeEffectivePermissions({
-			env: ctx.env,
-			request: requireMcpRequest(ctx.callerContext),
-		})
-	const packages = (yield* listSavedPackagesByUserId(ctx.env.APP_DB, { userId: ownerId })).filter(
+		env: ctx.env,
+		request: requireMcpRequest(ctx.callerContext),
+	})
+	const packages = (yield* listSavedPackagesByUserId(ctx.env.APP_DB, {
+		userId: ownerId,
+	})).filter(
 		(savedPackage) =>
 			checkPermission(access, 'package:read', packageResource(savedPackage))
 				.allowed,
@@ -69,11 +69,11 @@ const packageSubscriptionsListEffect = Effect.fn(
 				return {
 					savedPackage,
 					loaded: yield* loadPackageManifestBySourceId({
-							env: ctx.env,
-							baseUrl: ctx.callerContext.baseUrl,
-							userId: ownerId,
-							sourceId: savedPackage.sourceId,
-						}).pipe(
+						env: ctx.env,
+						baseUrl: ctx.callerContext.baseUrl,
+						userId: ownerId,
+						sourceId: savedPackage.sourceId,
+					}).pipe(
 						Effect.catch((error) =>
 							Effect.sync(() => {
 								console.warn(
@@ -229,6 +229,6 @@ export const listPackageSubscriptionsCapability = defineDomainCapability(
 		outputSchema: z.object({
 			subscriptions: z.array(packageSubscriptionSchema),
 		}),
-		handler: (args, ctx) => runEdge(packageSubscriptionsListEffect(args, ctx)),
+		handler: (args, ctx) => packageSubscriptionsListEffect(args, ctx),
 	},
 )

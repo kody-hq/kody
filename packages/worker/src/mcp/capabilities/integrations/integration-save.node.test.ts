@@ -446,29 +446,33 @@ test('integration capabilities deny cross-user reads and require authentication'
 test('integrationSave changes scopes on one platform connection only and persists accountLabel on user-lane connections', async () => {
 	const { env } = createEnv()
 	const as = ctx(env, 'user-123')
-	await upsertPlatformOauthApp({
-		db: env.APP_DB,
-		env,
-		app: {
-			slug: 'github',
-			clientId: 'platform-github-client-id',
-			clientSecret: 'platform-github-client-secret-value',
-			tokenUrl: 'https://github.com/login/oauth/access_token',
-			authorizeUrl: 'https://github.com/login/oauth/authorize',
-			flow: 'confidential',
-			allowedScopes: ['read:user', 'repo', 'gist'],
-			defaultScopes: ['read:user'],
-		},
-	})
-	for (const name of ['github', 'github-work']) {
-		await upsertPlatformIntegration({
+	await runCapabilityEffect(
+		upsertPlatformOauthApp({
+			db: env.APP_DB,
 			env,
-			userId: ownerIdFromStored('user-123'),
-			platformAppSlug: 'github',
-			name,
-			scopes: ['read:user'],
-			audit: null,
-		})
+			app: {
+				slug: 'github',
+				clientId: 'platform-github-client-id',
+				clientSecret: 'platform-github-client-secret-value',
+				tokenUrl: 'https://github.com/login/oauth/access_token',
+				authorizeUrl: 'https://github.com/login/oauth/authorize',
+				flow: 'confidential',
+				allowedScopes: ['read:user', 'repo', 'gist'],
+				defaultScopes: ['read:user'],
+			},
+		}),
+	)
+	for (const name of ['github', 'github-work']) {
+		await runCapabilityEffect(
+			upsertPlatformIntegration({
+				env,
+				userId: ownerIdFromStored('user-123'),
+				platformAppSlug: 'github',
+				name,
+				scopes: ['read:user'],
+				audit: null,
+			}),
+		)
 	}
 	const authorizeUrl = 'https://github.com/login/oauth/authorize'
 	await expect(
@@ -541,10 +545,12 @@ test('integrationSave changes scopes on one platform connection only and persist
 		integrationGetCapability.handler({ name: 'github-work' }, as),
 	)
 	expect(sibling.integration?.authorization?.scopes).toEqual(['read:user'])
-	const app = await getPlatformOauthAppBySlug({
-		db: env.APP_DB,
-		slug: 'github',
-	})
+	const app = await runCapabilityEffect(
+		getPlatformOauthAppBySlug({
+			db: env.APP_DB,
+			slug: 'github',
+		}),
+	)
 	expect(app?.defaultScopes).toEqual(['read:user'])
 	expect([...(app?.allowedScopes ?? [])].sort()).toEqual([
 		'gist',
@@ -559,10 +565,12 @@ test('integrationSave changes scopes on one platform connection only and persist
 			as,
 		),
 	)
-	const joined = await getJoinedIntegration({
-		env,
-		userId: ownerIdFromStored('user-123'),
-		name: 'spotify',
-	})
+	const joined = await runCapabilityEffect(
+		getJoinedIntegration({
+			env,
+			userId: ownerIdFromStored('user-123'),
+			name: 'spotify',
+		}),
+	)
 	expect(joined?.connection.accountLabel).toBe('me@kentcdodds.com')
 })

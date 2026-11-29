@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -94,22 +92,20 @@ export const adminOauthConnectionHostsListCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminOauthConnectionHostsList',
-					Effect.gen(function* () {
-						return yield* loadAdminOauthConnectionHosts({
-								db: ctx.env.APP_DB,
-								target: { orgId: args.orgId, org: args.org },
-								provider: args.provider,
-							})
-					}),
-					{
-						successReason: (result) =>
-							`org_id=${result.org.id};provider=${args.provider ?? '*'};returned=${String(result.connections.length)}`,
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminOauthConnectionHostsList',
+				Effect.gen(function* () {
+					return yield* loadAdminOauthConnectionHosts({
+						db: ctx.env.APP_DB,
+						target: { orgId: args.orgId, org: args.org },
+						provider: args.provider,
+					})
+				}),
+				{
+					successReason: (result) =>
+						`org_id=${result.org.id};provider=${args.provider ?? '*'};returned=${String(result.connections.length)}`,
+				},
 			)
 		},
 	},

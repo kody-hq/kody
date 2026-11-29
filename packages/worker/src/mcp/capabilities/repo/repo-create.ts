@@ -1,4 +1,3 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
@@ -6,7 +5,6 @@ import type {
 import * as DateTime from 'effect/DateTime'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	outbound,
 	outboundCause,
@@ -50,9 +48,9 @@ const repoCreateEffect = Effect.fn('repo-create.repoCreate')(function* (
 	ctx: CapabilityContext,
 ) {
 	const owner = yield* resolvePackageOwnerContext(ctx.env, {
-			user: requireMcpUser(ctx.callerContext),
-			request: requireMcpRequest(ctx.callerContext),
-		})
+		user: requireMcpUser(ctx.callerContext),
+		request: requireMcpRequest(ctx.callerContext),
+	})
 	const name = yield* Effect.try({
 		try: () => assertValidUserRepoName(args.name),
 		catch: (error) =>
@@ -61,11 +59,11 @@ const repoCreateEffect = Effect.fn('repo-create.repoCreate')(function* (
 			),
 	})
 	yield* assertWithinEntitlement({
-			db: ctx.env.APP_DB,
-			userId: owner.ownerUserId,
-			email: packageOwnerEntitlementEmail(owner),
-			resource: 'repos',
-		})
+		db: ctx.env.APP_DB,
+		userId: owner.ownerUserId,
+		email: packageOwnerEntitlementEmail(owner),
+		resource: 'repos',
+	})
 	const existing = yield* outbound(
 		'repo-create.findExistingRepo',
 		() =>
@@ -86,13 +84,13 @@ const repoCreateEffect = Effect.fn('repo-create.repoCreate')(function* (
 	const repoId = crypto.randomUUID()
 	const now = DateTime.formatIso(yield* DateTime.now)
 	yield* insertUserRepo(ctx.env.APP_DB, {
-			id: repoId,
-			user_id: owner.ownerUserId,
-			name,
-			description: args.description?.trim() ?? null,
-			created_at: now,
-			updated_at: now,
-		}).pipe(
+		id: repoId,
+		user_id: owner.ownerUserId,
+		name,
+		description: args.description?.trim() ?? null,
+		created_at: now,
+		updated_at: now,
+	}).pipe(
 		Effect.catch((error) =>
 			Effect.gen(function* () {
 				const message = error instanceof Error ? error.message : String(error)
@@ -108,15 +106,15 @@ const repoCreateEffect = Effect.fn('repo-create.repoCreate')(function* (
 		),
 	)
 	const ensuredSource = yield* ensureEntitySource({
-			db: ctx.env.APP_DB,
-			env: ctx.env,
-			userId: owner.ownerUserId,
-			entityKind: 'repo',
-			entityId: repoId,
-			sourceRoot: '/',
-			manifestPath: 'package.json',
-			requirePersistence: true,
-		})
+		db: ctx.env.APP_DB,
+		env: ctx.env,
+		userId: owner.ownerUserId,
+		entityKind: 'repo',
+		entityId: repoId,
+		sourceRoot: '/',
+		manifestPath: 'package.json',
+		requirePersistence: true,
+	})
 	return {
 		repo_id: repoId,
 		name,
@@ -151,6 +149,6 @@ export const repoCreateCapability = defineDomainCapability(
 			session_hint: z.string(),
 			git_lane_hint: z.string(),
 		}),
-		handler: (args, ctx) => runEdge(repoCreateEffect(args, ctx)),
+		handler: (args, ctx) => repoCreateEffect(args, ctx),
 	},
 )

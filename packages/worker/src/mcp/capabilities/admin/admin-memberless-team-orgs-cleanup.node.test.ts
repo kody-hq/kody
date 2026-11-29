@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -43,9 +44,11 @@ function createContext(roles: Array<string>) {
 
 test('memberless team org cleanup needs the admin role, lists by default, and purges only when asked', async () => {
 	await expect(
-		adminMemberlessTeamOrgsCleanupCapability.handler(
-			{ dryRun: false },
-			createContext(['user']),
+		runCapabilityEffect(
+			adminMemberlessTeamOrgsCleanupCapability.handler(
+				{ dryRun: false },
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.cleanupMemberlessTeamOrgs).not.toHaveBeenCalled()
@@ -65,9 +68,11 @@ test('memberless team org cleanup needs the admin role, lists by default, and pu
 		failures: [],
 	})
 	expect(
-		await adminMemberlessTeamOrgsCleanupCapability.handler(
-			{},
-			createContext(['admin']),
+		await runCapabilityEffect(
+			adminMemberlessTeamOrgsCleanupCapability.handler(
+				{},
+				createContext(['admin']),
+			),
 		),
 	).toEqual({
 		dryRun: true,
@@ -95,9 +100,11 @@ test('memberless team org cleanup needs the admin role, lists by default, and pu
 		purgedOrgIds: ['org-1'],
 		failures: [],
 	})
-	const applied = await adminMemberlessTeamOrgsCleanupCapability.handler(
-		{ dryRun: false, org_ids: ['org-1'] },
-		createContext(['admin']),
+	const applied = await runCapabilityEffect(
+		adminMemberlessTeamOrgsCleanupCapability.handler(
+			{ dryRun: false, org_ids: ['org-1'] },
+			createContext(['admin']),
+		),
 	)
 	expect(applied.purged_org_ids).toEqual(['org-1'])
 	expect(mocks.cleanupMemberlessTeamOrgs).toHaveBeenLastCalledWith(

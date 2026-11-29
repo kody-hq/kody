@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { ensureOpenLinkTestSchema } from '#worker/app-visit/open-link-test-schema.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -44,7 +45,7 @@ vi.mock('#worker/app-visit/address.ts', async (original) => {
 			input: Parameters<typeof actual.resolveAppAddress>[0],
 		) =>
 			(await mockModule.customDomainAddress(input.address)) ??
-			(await actual.resolveAppAddress(input)),
+			(await runCapabilityEffect(actual.resolveAppAddress(input))),
 	}
 })
 
@@ -80,7 +81,7 @@ const { appOpenLinkCapability } = await import('./app-open-link.ts')
 const personId = '1'.repeat(64)
 
 const db = createD1FromSqlite(new DatabaseSync(':memory:'))
-await ensureOpenLinkTestSchema(db)
+await runCapabilityEffect(ensureOpenLinkTestSchema(db))
 const env = {
 	APP_DB: db,
 	COOKIE_SECRET: 'PACKAGE_APP_TEST_COOKIE_SECRET_32_CHARS_MINIMUM',
@@ -153,11 +154,13 @@ function allowVisit(overrides: Record<string, unknown> = {}) {
 /** What opening the link on its own host would exchange it for. */
 async function exchange(url: string) {
 	const link = new URL(url)
-	return await consumePackageAppOpenLinkToken({
-		env,
-		token: link.searchParams.get(packageAppOpenLinkQueryParam) ?? '',
-		expected: { username: 'acme', kodyId: 'demo-app', host: link.host },
-	})
+	return await runCapabilityEffect(
+		consumePackageAppOpenLinkToken({
+			env,
+			token: link.searchParams.get(packageAppOpenLinkQueryParam) ?? '',
+			expected: { username: 'acme', kodyId: 'demo-app', host: link.host },
+		}),
+	)
 }
 
 beforeEach(() => {
@@ -171,7 +174,9 @@ beforeEach(() => {
 test('appOpenLink mints a link on the app host through the one visit check, without running the app', async () => {
 	allowVisit()
 	const before = Date.now()
-	const result = await openLink({ app: '@acme/demo-app', path: '/cards?tab=2' })
+	const result = await runCapabilityEffect(
+		openLink({ app: '@acme/demo-app', path: '/cards?tab=2' }),
+	)
 
 	const link = new URL(result.url)
 	expect(link.origin).toBe('https://demo-app--acme.apps.example.com')
@@ -218,13 +223,15 @@ test('appOpenLink carries the calling profile chain and token scopes into the li
 			profile: { id: 'prf_research', name: 'Research bot' },
 		},
 	})
-	const result = await openLink(
-		{ app: '@acme/demo-app' },
-		{
-			source: 'api-token',
-			profileId: 'prf_research',
-			scopes: ['app:execute', 'app:read'],
-		},
+	const result = await runCapabilityEffect(
+		openLink(
+			{ app: '@acme/demo-app' },
+			{
+				source: 'api-token',
+				profileId: 'prf_research',
+				scopes: ['app:execute', 'app:read'],
+			},
+		),
 	)
 	const claims = await exchange(result.url)
 	expect(claims?.credential).toEqual({
@@ -252,7 +259,7 @@ test('appOpenLink resolves package_id and hosted URLs to the app host', async ()
 		{ package_id: 'package-1' },
 		{ app: 'https://heykody.dev/@acme/demo-app' },
 	]) {
-		const result = await openLink(args)
+		const result = await runCapabilityEffect(openLink(args))
 		expect(new URL(result.url).origin).toBe(
 			'https://demo-app--acme.apps.example.com',
 		)
@@ -280,7 +287,7 @@ test('appOpenLink opens the root of an org custom-domain mount with its trailing
 		'https://apps.customer.example/demo-app/',
 		'https://apps.customer.example/demo-app',
 	]) {
-		const link = new URL((await openLink({ app })).url)
+		const link = new URL((await runCapabilityEffect(openLink({ app }))).url)
 		link.searchParams.delete(packageAppOpenLinkQueryParam)
 		expect(link.toString()).toBe('https://apps.customer.example/demo-app/')
 	}
@@ -332,7 +339,7 @@ test('appOpenLink mints for the host each hosted URL form is served on', async (
 	]
 	const tokens = new Map<string, string>()
 	for (const form of forms) {
-		const result = await openLink({ app: form.app })
+		const result = await runCapabilityEffect(openLink({ app: form.app }))
 		const link = new URL(result.url)
 		tokens.set(
 			link.host,
@@ -360,19 +367,23 @@ test('appOpenLink mints for the host each hosted URL form is served on', async (
 		for (const host of tokens.keys()) {
 			if (host === mintedFor) continue
 			await expect(
-				consumePackageAppOpenLinkToken({
-					env,
-					token,
-					expected: { username: 'acme', kodyId: 'demo-app', host },
-				}),
+				runCapabilityEffect(
+					consumePackageAppOpenLinkToken({
+						env,
+						token,
+						expected: { username: 'acme', kodyId: 'demo-app', host },
+					}),
+				),
 			).resolves.toBeNull()
 		}
 		await expect(
-			consumePackageAppOpenLinkToken({
-				env,
-				token,
-				expected: { username: 'acme', kodyId: 'demo-app', host: mintedFor },
-			}),
+			runCapabilityEffect(
+				consumePackageAppOpenLinkToken({
+					env,
+					token,
+					expected: { username: 'acme', kodyId: 'demo-app', host: mintedFor },
+				}),
+			),
 		).resolves.toMatchObject({ host: mintedFor })
 	}
 })
@@ -380,9 +391,9 @@ test('appOpenLink mints for the host each hosted URL form is served on', async (
 test('appOpenLink mints nothing for a refused app, a blocked profile, or a missing consent', async () => {
 	silenceExpectedConsoleWarns(['Package app open link rejected.'])
 	mockModule.authorizeAppVisit.mockResolvedValue({ kind: 'not-found' })
-	await expect(openLink({ app: '@acme/demo-app' })).rejects.toThrow(
-		/No app at "@acme\/demo-app" that you can run/,
-	)
+	await expect(
+		runCapabilityEffect(openLink({ app: '@acme/demo-app' })),
+	).rejects.toThrow(/No app at "@acme\/demo-app" that you can run/)
 	mockModule.authorizeAppVisit.mockResolvedValue({
 		kind: 'forbidden',
 		owner: { userId: 'org-acme', username: 'acme', displayName: 'Acme' },
@@ -392,13 +403,17 @@ test('appOpenLink mints nothing for a refused app, a blocked profile, or a missi
 		}),
 	})
 	await expect(
-		openLink({ app: '@acme/demo-app' }, { profileId: 'prf_research' }),
+		runCapabilityEffect(
+			openLink({ app: '@acme/demo-app' }, { profileId: 'prf_research' }),
+		),
 	).rejects.toThrow('The profile has no Use on this app.')
 	expect(mockModule.servePackageAppRequest).not.toHaveBeenCalled()
 
 	// Run as me: reported before anything is served, like appFetch.
 	allowVisit({ needsRunConsent: true })
-	const runAsMe = await openLink({ app: '@acme/demo-app' }).catch((e) => e)
+	const runAsMe = await runCapabilityEffect(
+		openLink({ app: '@acme/demo-app' }),
+	).catch((e) => e)
 	expect(runAsMe).toBeInstanceOf(AppConsentRequiredError)
 	expect(runAsMe).toMatchObject({
 		code: 'app_consent_required',
@@ -418,7 +433,9 @@ test('appOpenLink mints nothing for a refused app, a blocked profile, or a missi
 			headers: { 'X-Kody-Visitor-Consent': 'required' },
 		}),
 	)
-	const need = await openLink({ app: '@acme/demo-app' }).catch((e) => e)
+	const need = await runCapabilityEffect(
+		openLink({ app: '@acme/demo-app' }),
+	).catch((e) => e)
 	expect(need).toBeInstanceOf(AppConsentRequiredError)
 	expect(need).toMatchObject({
 		consent: 'visitor_need',
@@ -433,7 +450,9 @@ test('appOpenLink mints nothing for a refused app, a blocked profile, or a missi
 			headers: { 'X-Kody-Run-As-Me': 'required' },
 		}),
 	)
-	await expect(openLink({ app: '@acme/demo-app' })).rejects.toMatchObject({
+	await expect(
+		runCapabilityEffect(openLink({ app: '@acme/demo-app' })),
+	).rejects.toMatchObject({
 		consent: 'run_as_me',
 	})
 
@@ -441,9 +460,9 @@ test('appOpenLink mints nothing for a refused app, a blocked profile, or a missi
 	mockModule.servePackageAppRequest.mockResolvedValue(
 		new Response('not found', { status: 404 }),
 	)
-	await expect(openLink({ app: '@acme/demo-app' })).rejects.toThrow(
-		/No app at "@acme\/demo-app" that you can run/,
-	)
+	await expect(
+		runCapabilityEffect(openLink({ app: '@acme/demo-app' })),
+	).rejects.toThrow(/No app at "@acme\/demo-app" that you can run/)
 })
 
 test('appOpenLink mints nothing when the app host would refuse the browser, and links to anything it would serve', async () => {
@@ -455,17 +474,21 @@ test('appOpenLink mints nothing when the app host would refuse the browser, and 
 			status: 403,
 		}),
 	)
-	await expect(openLink({ app: '@acme/demo-app' })).rejects.toThrow(
+	await expect(
+		runCapabilityEffect(openLink({ app: '@acme/demo-app' })),
+	).rejects.toThrow(
 		'the app host refused the visit with 403. This app needs a credential the profile cannot use.',
 	)
 
 	// Kody's own paths on the app host are answered before any exchange.
 	mockModule.servePackageAppRequest.mockClear()
 	await expect(
-		openLink({ app: '@acme/demo-app', path: '/-/health' }),
+		runCapabilityEffect(openLink({ app: '@acme/demo-app', path: '/-/health' })),
 	).rejects.toThrow('/- is a Kody path on the app host')
 	await expect(
-		openLink({ app: '@acme/demo-app', path: '/_kody/auth/me' }),
+		runCapabilityEffect(
+			openLink({ app: '@acme/demo-app', path: '/_kody/auth/me' }),
+		),
 	).rejects.toThrow('/_kody/auth is a Kody path on the app host')
 	expect(mockModule.servePackageAppRequest).not.toHaveBeenCalled()
 
@@ -474,7 +497,9 @@ test('appOpenLink mints nothing when the app host would refuse the browser, and 
 		mockModule.servePackageAppRequest.mockResolvedValue(
 			new Response('asset', { status: 200 }),
 		)
-		const result = await openLink({ app: '@acme/demo-app', path })
+		const result = await runCapabilityEffect(
+			openLink({ app: '@acme/demo-app', path }),
+		)
 		expect(new URL(result.url).pathname).toBe(path)
 	}
 })
@@ -482,18 +507,22 @@ test('appOpenLink mints nothing when the app host would refuse the browser, and 
 test('appOpenLink refuses runtime callers, bad input, and a deployment with no app host', async () => {
 	allowVisit()
 	await expect(
-		openLink({ app: '@acme/demo-app' }, { packageId: 'package-1' }),
+		runCapabilityEffect(
+			openLink({ app: '@acme/demo-app' }, { packageId: 'package-1' }),
+		),
 	).rejects.toThrow(/Package app and job code cannot call it/)
 	await expect(
-		openLink({ app: '@acme/demo-app', path: '/../admin' }),
+		runCapabilityEffect(openLink({ app: '@acme/demo-app', path: '/../admin' })),
 	).rejects.toThrow(/parent traversal/)
 	await expect(
-		openLink({ app: '@acme/demo-app', path: '/?__kody_open_link=x' }),
+		runCapabilityEffect(
+			openLink({ app: '@acme/demo-app', path: '/?__kody_open_link=x' }),
+		),
 	).rejects.toThrow(/must not carry/)
 
 	// Apps served on the Kody origin itself would put the visit cookie there.
 	mockModule.getPackageAppBaseUrl.mockReturnValueOnce(null)
-	await expect(openLink({ app: '@acme/demo-app' })).rejects.toThrow(
-		/needs apps served on their own host/,
-	)
+	await expect(
+		runCapabilityEffect(openLink({ app: '@acme/demo-app' })),
+	).rejects.toThrow(/needs apps served on their own host/)
 })

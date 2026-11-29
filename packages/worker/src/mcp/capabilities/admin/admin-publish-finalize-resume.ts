@@ -1,12 +1,13 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import {
 	catchThrown,
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -118,7 +119,10 @@ const resumePackage = Effect.fn('admin-publish-finalize-resume.resumePackage')(
 		dryRun: boolean
 		maxTargets?: number
 	}): Effect.fn.Return<Outcome, unknown> {
-		const savedPackage = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId)
+		const savedPackage = yield* getSavedPackageByIdInAnyOrg(
+			input.env.APP_DB,
+			input.packageId,
+		)
 		const base = {
 			packageId: input.packageId,
 			ownerUserId: savedPackage?.userId ?? null,
@@ -142,9 +146,9 @@ const resumePackage = Effect.fn('admin-publish-finalize-resume.resumePackage')(
 				head.commit === publishedCommit
 					? null
 					: (yield* resolveArtifactSourceKodyPublishedTip(
-									input.env,
-									source.repo_id,
-								)) === publishedCommit
+								input.env,
+								source.repo_id,
+						  )) === publishedCommit
 						? kodyPublishedBranchName
 						: undefined
 			if (branch === undefined) {
@@ -152,33 +156,34 @@ const resumePackage = Effect.fn('admin-publish-finalize-resume.resumePackage')(
 			}
 			const ownerUserId = source.user_id
 			const sealed = yield* publishedPublishChecksAreCurrent({
-					env: input.env,
-					sourceId: source.id,
-					publishedCommit,
-				})
+				env: input.env,
+				sourceId: source.id,
+				publishedCommit,
+			})
 			const jobs = yield* jobsData(input.env).listJobsForUser({
-					userId: ownerUserId,
-				})
+				userId: ownerUserId,
+			})
 			const staleJobCount = jobs.filter(
 				(row) =>
 					row.source_id === source.id &&
 					row.record.publishedCommit !== publishedCommit,
 			).length
 			const publishNoteFound = (yield* readPublishGitNoteFromArtifactsRepo({
-						env: input.env,
-						repoId: source.repo_id,
-						commitOid: publishedCommit,
-					})).found
+				env: input.env,
+				repoId: source.repo_id,
+				commitOid: publishedCommit,
+			})).found
 			const sessionId = `admin-publish-resume-${source.id}`
 			const state = { ...withCommit, sealed, staleJobCount, publishNoteFound }
 			if (input.dryRun) {
-				const { unbuiltCount } = yield* countUnbuiltPublishedPackageArtifactTargets({
-							env: input.env,
-							rpcSessionId: sessionId,
-							sourceId: source.id,
-							userId: ownerUserId,
-							publishedCommit,
-						})
+				const { unbuiltCount } =
+					yield* countUnbuiltPublishedPackageArtifactTargets({
+						env: input.env,
+						rpcSessionId: sessionId,
+						sourceId: source.id,
+						userId: ownerUserId,
+						publishedCommit,
+					})
 				return {
 					...state,
 					unbuiltArtifactTargetCount: unbuiltCount,
@@ -196,32 +201,34 @@ const resumePackage = Effect.fn('admin-publish-finalize-resume.resumePackage')(
 			// nothing and can hit the isolate CPU limit on large trees.
 			if (sealed && staleJobCount === 0 && publishNoteFound) {
 				const rebuild = yield* rebuildPublishedPackageArtifactsViaRepoSession({
-							env: input.env,
-							rpcSessionId: sessionId,
-							sourceId: source.id,
-							userId: ownerUserId,
-							publishedCommit,
-							baseUrl: input.baseUrl,
-							maxTargets: input.maxTargets,
-						})
-				return rebuiltOutcome(state, rebuild)
-			}
-			const result = yield* legacy('publishFromExternalRef', () =>
-				repoSessionRpc(input.env, sessionId).publishFromExternalRef({
-					sessionId,
+					env: input.env,
+					rpcSessionId: sessionId,
 					sourceId: source.id,
 					userId: ownerUserId,
-					newCommit: publishedCommit,
-					...(branch ? { branch } : {}),
-					expectedHead: publishedCommit,
-					allowForce: false,
+					publishedCommit,
 					baseUrl: input.baseUrl,
-					rebuildPackageArtifacts: false,
-					requestedByUserId: null,
-					deferBundleCheckToRebuild: true,
-					resumeFinalize: true,
-				}),
-			)
+					maxTargets: input.maxTargets,
+				})
+				return rebuiltOutcome(state, rebuild)
+			}
+			const result = yield* durableObject(
+				'repoSession.publishFromExternalRef',
+				() =>
+					repoSessionRpc(input.env, sessionId).publishFromExternalRef({
+						sessionId,
+						sourceId: source.id,
+						userId: ownerUserId,
+						newCommit: publishedCommit,
+						...(branch ? { branch } : {}),
+						expectedHead: publishedCommit,
+						allowForce: false,
+						baseUrl: input.baseUrl,
+						rebuildPackageArtifacts: false,
+						requestedByUserId: null,
+						deferBundleCheckToRebuild: true,
+						resumeFinalize: true,
+					}),
+			).pipe(Effect.mapError(outboundCause))
 			if (result.status !== 'already_published') {
 				return {
 					...state,
@@ -230,15 +237,15 @@ const resumePackage = Effect.fn('admin-publish-finalize-resume.resumePackage')(
 				}
 			}
 			const rebuild = yield* rebuildPublishedPackageArtifactsViaRepoSession({
-						env: input.env,
-						rpcSessionId: sessionId,
-						sourceId: source.id,
-						userId: ownerUserId,
-						publishedCommit,
-						baseUrl: input.baseUrl,
-						...(result.force_artifact_rebuild ? { force: true } : {}),
-						maxTargets: input.maxTargets,
-					})
+				env: input.env,
+				rpcSessionId: sessionId,
+				sourceId: source.id,
+				userId: ownerUserId,
+				publishedCommit,
+				baseUrl: input.baseUrl,
+				...(result.force_artifact_rebuild ? { force: true } : {}),
+				maxTargets: input.maxTargets,
+			})
 			return rebuiltOutcome(state, rebuild)
 		}).pipe(
 			catchThrown((error) =>
@@ -276,34 +283,32 @@ export const adminPublishFinalizeResumeCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const dryRun = args.dryRun !== false
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminPublishFinalizeResume',
-						Effect.gen(function* () {
-							const outcomes: Array<Outcome> = []
-							for (const packageId of args.packageIds) {
-								outcomes.push(
-									yield* resumePackage({
-										env: ctx.env,
-										baseUrl: ctx.callerContext.baseUrl,
-										packageId,
-										dryRun,
-										maxTargets: args.maxTargets,
-									}),
-								)
-							}
-							return { dryRun, outcomes }
-						}),
-						{
-							successReason: (result) =>
-								`dry_run=${result.dryRun};${result.outcomes.map((entry) => `${entry.packageId}=${entry.outcome}`).join(',')}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				const dryRun = args.dryRun !== false
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminPublishFinalizeResume',
+					Effect.gen(function* () {
+						const outcomes: Array<Outcome> = []
+						for (const packageId of args.packageIds) {
+							outcomes.push(
+								yield* resumePackage({
+									env: ctx.env,
+									baseUrl: ctx.callerContext.baseUrl,
+									packageId,
+									dryRun,
+									maxTargets: args.maxTargets,
+								}),
+							)
+						}
+						return { dryRun, outcomes }
+					}),
+					{
+						successReason: (result) =>
+							`dry_run=${result.dryRun};${result.outcomes.map((entry) => `${entry.packageId}=${entry.outcome}`).join(',')}`,
+					},
+				)
+			})
 		},
 	},
 )

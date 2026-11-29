@@ -1,4 +1,3 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import {
 	catchThrown,
 	adminMutationCapabilityAccess,
@@ -7,7 +6,6 @@ import {
 	stableUserIdSchema,
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import {
 	AdminMailboxMessageNotFoundError,
@@ -218,91 +216,88 @@ export const adminMailboxMaintenanceCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminMailboxMaintenance',
-					Effect.gen(function* () {
-						switch (args.action) {
-							case 'status': {
-								const status = yield* loadAdminMailboxMaintenanceStatus({
-											db: ctx.env.APP_DB,
-										})
-								return { action: 'status' as const, status }
-							}
-							case 'retention': {
-								const result = yield* runAdminMailboxMaintenanceRetention({
-											env: ctx.env,
-											limit: args.limit,
-											startAfterUserId: args.start_after_user_id,
-										})
-								return {
-									action: 'retention' as const,
-									metrics: result.metrics,
-									nextStartAfter: result.nextStartAfter,
-									truncated: result.truncated,
-									status: result.status,
-								}
-							}
-							case 'delete_message': {
-								return yield* Effect.gen(function* () {
-									const result = yield* runAdminMailboxMaintenanceDeleteMessage({
-												env: ctx.env,
-												stableUserId: adminStableOwnerId(args.stable_user_id),
-												messageId: args.message_id,
-											})
-									return { action: 'delete_message' as const, result }
-								}).pipe(
-									catchThrown((error) =>
-										Effect.gen(function* () {
-											// Missing/foreign canary targets are caller-supplied ids that
-											// do not resolve — keep them off Sentry via McpCallerError.
-											if (error instanceof AdminMailboxMessageNotFoundError) {
-												return yield* Effect.fail(
-													new McpCallerError(error.message, { cause: error }),
-												)
-											}
-											return yield* Effect.fail(error)
-										}),
-									),
-								)
-							}
-							default: {
-								const exhaustive: never = args
-								return yield* Effect.fail(
-									new Error(
-										`Unhandled adminMailboxMaintenance action: ${JSON.stringify(exhaustive)}`,
-									),
-								)
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminMailboxMaintenance',
+				Effect.gen(function* () {
+					switch (args.action) {
+						case 'status': {
+							// effect-migration: needs packages/worker/src/admin/mailbox-maintenance.ts:AdminMailboxMaintenanceStatus to type providerIndexRepair as the resolved health report
+							const status = yield* loadAdminMailboxMaintenanceStatus({
+								db: ctx.env.APP_DB,
+							})
+							return { action: 'status' as const, status }
+						}
+						case 'retention': {
+							const result = yield* runAdminMailboxMaintenanceRetention({
+								env: ctx.env,
+								limit: args.limit,
+								startAfterUserId: args.start_after_user_id,
+							})
+							return {
+								action: 'retention' as const,
+								metrics: result.metrics,
+								nextStartAfter: result.nextStartAfter,
+								truncated: result.truncated,
+								status: result.status,
 							}
 						}
-					}),
-					{
-						successReason: (result) => {
-							switch (result.action) {
-								case 'status':
-									return `action=status;cutover_owners=${result.status.authority?.ownerCount ?? -1};provider_repairs=${result.status.providerIndexRepair.pendingCount};due_owners=${result.status.inboundDueOwners.dueOwners};system_email_healthy=${result.status.systemEmail.healthy ? 1 : 0}`
-								case 'retention':
-									return `action=retention;attempted=${result.metrics.mailbox.ownersAttempted};succeeded=${result.metrics.mailbox.ownersSucceeded};truncated=${result.truncated ? 1 : 0}`
-								case 'delete_message': {
-									const targetStableUserId =
-										args.action === 'delete_message'
-											? args.stable_user_id
-											: 'unknown'
-									const targetMessageId =
-										args.action === 'delete_message'
-											? args.message_id
-											: 'unknown'
-									return `action=delete_message;stable_user_id=${targetStableUserId};message_id=${targetMessageId};authoritative_absent=${result.result.authoritativeMessageAbsent ? 1 : 0};blobs_absent=${result.result.allCapturedBlobsAbsent ? 1 : 0}`
-								}
-								default: {
-									const exhaustive: never = result
-									return `action=unknown;${JSON.stringify(exhaustive)}`
-								}
+						case 'delete_message': {
+							return yield* Effect.gen(function* () {
+								const result = yield* runAdminMailboxMaintenanceDeleteMessage({
+									env: ctx.env,
+									stableUserId: adminStableOwnerId(args.stable_user_id),
+									messageId: args.message_id,
+								})
+								return { action: 'delete_message' as const, result }
+							}).pipe(
+								catchThrown((error) =>
+									Effect.gen(function* () {
+										// Missing/foreign canary targets are caller-supplied ids that
+										// do not resolve — keep them off Sentry via McpCallerError.
+										if (error instanceof AdminMailboxMessageNotFoundError) {
+											return yield* Effect.fail(
+												new McpCallerError(error.message, { cause: error }),
+											)
+										}
+										return yield* Effect.fail(error)
+									}),
+								),
+							)
+						}
+						default: {
+							const exhaustive: never = args
+							return yield* Effect.fail(
+								new Error(
+									`Unhandled adminMailboxMaintenance action: ${JSON.stringify(exhaustive)}`,
+								),
+							)
+						}
+					}
+				}),
+				{
+					successReason: (result) => {
+						switch (result.action) {
+							case 'status':
+								return `action=status;cutover_owners=${result.status.authority?.ownerCount ?? -1};provider_repairs=${result.status.providerIndexRepair.pendingCount};due_owners=${result.status.inboundDueOwners.dueOwners};system_email_healthy=${result.status.systemEmail.healthy ? 1 : 0}`
+							case 'retention':
+								return `action=retention;attempted=${result.metrics.mailbox.ownersAttempted};succeeded=${result.metrics.mailbox.ownersSucceeded};truncated=${result.truncated ? 1 : 0}`
+							case 'delete_message': {
+								const targetStableUserId =
+									args.action === 'delete_message'
+										? args.stable_user_id
+										: 'unknown'
+								const targetMessageId =
+									args.action === 'delete_message' ? args.message_id : 'unknown'
+								return `action=delete_message;stable_user_id=${targetStableUserId};message_id=${targetMessageId};authoritative_absent=${result.result.authoritativeMessageAbsent ? 1 : 0};blobs_absent=${result.result.allCapturedBlobsAbsent ? 1 : 0}`
 							}
-						},
+							default: {
+								const exhaustive: never = result
+								return `action=unknown;${JSON.stringify(exhaustive)}`
+							}
+						}
 					},
-				),
+				},
 			)
 		},
 	},

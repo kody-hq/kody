@@ -1,3 +1,5 @@
+import type * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 /**
  * secretSet without a value updates an existing secret. On a secret that does
  * not exist (KODY-F5) it must fail as a caller error that says how to create
@@ -37,11 +39,13 @@ async function setup() {
 		)
 		.bind(now, now, ownerId)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'owneruser',
-		createdAt: now,
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'owneruser',
+			createdAt: now,
+		}),
+	)
 	const env = {
 		APP_DB: db,
 		AUDIT_DB: createAuditTestDb(),
@@ -67,8 +71,8 @@ async function setup() {
 	return { ctx }
 }
 
-async function failure(promise: Promise<unknown>) {
-	return await promise.then(
+async function failure(effect: Effect.Effect<unknown, unknown>) {
+	return await runCapabilityEffect(effect).then(
 		() => {
 			throw new Error('Expected secretSet to fail.')
 		},
@@ -78,9 +82,11 @@ async function failure(promise: Promise<unknown>) {
 
 test('secretSet without a value on a missing secret is a caller error with a create hint', async () => {
 	const { ctx } = await setup()
-	await secretSetCapability.handler(
-		{ name: 'existingToken', scope: 'user', value: 'stored-value' },
-		ctx,
+	await runCapabilityEffect(
+		secretSetCapability.handler(
+			{ name: 'existingToken', scope: 'user', value: 'stored-value' },
+			ctx,
+		),
 	)
 
 	for (const input of [
@@ -96,9 +102,11 @@ test('secretSet without a value on a missing secret is a caller error with a cre
 		expect(toApiError(error).status).toBe(404)
 	}
 
-	const created = await secretSetCapability.handler(
-		{ name: 'missingToken', scope: 'user', value: 'new-value' },
-		ctx,
+	const created = await runCapabilityEffect(
+		secretSetCapability.handler(
+			{ name: 'missingToken', scope: 'user', value: 'new-value' },
+			ctx,
+		),
 	)
 	expect(created).toMatchObject({ name: 'missingToken', scope: 'user' })
 })

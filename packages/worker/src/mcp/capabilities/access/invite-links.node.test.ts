@@ -27,11 +27,13 @@ import { orgCreateCapability } from './org-members.ts'
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
-	await ensureUsersTestSchema({
-		db,
-		columns: ['email_verified_at'],
-	})
+	await runCapabilityEffect(ensureOrgsTestSchema(db))
+	await runCapabilityEffect(
+		ensureUsersTestSchema({
+			db,
+			columns: ['email_verified_at'],
+		}),
+	)
 	return { db, sqlite }
 }
 
@@ -104,10 +106,12 @@ async function createTeamOrg(db: D1Database, email: string, username: string) {
 		username,
 		email,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username,
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username,
+		}),
+	)
 	const ownerOnPersonal = capabilityContext({
 		db,
 		userId: ownerId,
@@ -140,10 +144,12 @@ test('inviteLinkCreate returns token once, list omits it, accept joins, revoke b
 		username: 'linkguest',
 		email: 'link-guest@example.com',
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: guestId,
-		username: 'linkguest',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: guestId,
+			username: 'linkguest',
+		}),
+	)
 
 	const createdLink = await runCapabilityEffect(
 		inviteLinkCreateCapability.handler(
@@ -241,10 +247,12 @@ test('inviteLinkCreate refuses Owner and personal orgs; needs a live person', as
 		username: 'personallink',
 		email: 'personal-link@example.com',
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'personallink',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'personallink',
+		}),
+	)
 	const ownerOnPersonal = capabilityContext({
 		db,
 		userId: ownerId,

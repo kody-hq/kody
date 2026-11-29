@@ -38,52 +38,58 @@ async function insertPackage(
 	const sourceId = crypto.randomUUID()
 	const now = '2026-10-11T00:00:00.000Z'
 	const communityFork = input.communityFork !== false
-	await insertSavedPackage(
-		db,
-		{
-			id: packageId,
-			user_id: ownerIdFromStored(input.ownerId),
-			name: `@${input.scope}/${input.leaf}`,
-			kody_id: input.leaf,
-			description: `${input.leaf} for @${input.scope}`,
-			tags_json: '[]',
-			search_text: null,
-			source_id: sourceId,
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-		},
-		null,
-		{ stamp: false },
+	await runCapabilityEffect(
+		insertSavedPackage(
+			db,
+			{
+				id: packageId,
+				user_id: ownerIdFromStored(input.ownerId),
+				name: `@${input.scope}/${input.leaf}`,
+				kody_id: input.leaf,
+				description: `${input.leaf} for @${input.scope}`,
+				tags_json: '[]',
+				search_text: null,
+				source_id: sourceId,
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
-	await insertEntitySource(db, {
-		id: sourceId,
-		user_id: ownerIdFromStored(input.ownerId),
-		entity_kind: 'package',
-		entity_id: packageId,
-		repo_id: `package-${packageId}`,
-		published_commit: 'commit-1',
-		indexed_commit: 'commit-1',
-		manifest_path: 'package.json',
-		source_root: '/',
-		last_external_check_at: null,
-		external_check_until: null,
-		created_at: now,
-		updated_at: now,
-	})
+	await runCapabilityEffect(
+		insertEntitySource(db, {
+			id: sourceId,
+			user_id: ownerIdFromStored(input.ownerId),
+			entity_kind: 'package',
+			entity_id: packageId,
+			repo_id: `package-${packageId}`,
+			published_commit: 'commit-1',
+			indexed_commit: 'commit-1',
+			manifest_path: 'package.json',
+			source_root: '/',
+			last_external_check_at: null,
+			external_check_until: null,
+			created_at: now,
+			updated_at: now,
+		}),
+	)
 	if (communityFork) {
-		await insertCommunityFork(db, {
-			id: crypto.randomUUID(),
-			listing_id: `listing-${input.leaf}`,
-			forker_user_id: ownerIdFromStored(input.ownerId),
-			origin_commit: 'commit-origin',
-			forked_package_id: packageId,
-			forked_source_id: sourceId,
-			target_kody_id: input.leaf,
-			listing_name: `@upstream/${input.leaf}`,
-			listing_kody_id: input.leaf,
-		})
+		await runCapabilityEffect(
+			insertCommunityFork(db, {
+				id: crypto.randomUUID(),
+				listing_id: `listing-${input.leaf}`,
+				forker_user_id: ownerIdFromStored(input.ownerId),
+				origin_commit: 'commit-origin',
+				forked_package_id: packageId,
+				forked_source_id: sourceId,
+				target_kody_id: input.leaf,
+				listing_name: `@upstream/${input.leaf}`,
+				listing_kody_id: input.leaf,
+			}),
+		)
 	}
 	return packageId
 }
@@ -138,13 +144,15 @@ async function setupTeamMemberWithUseOnA() {
 	const kentId = await seedPerson('kentcdodds')
 	const memberId = await seedPerson('teammate')
 	const audit = createTestOrgAuditWriter({ actorUserId: kentId })
-	const teamOrg = await createOrg({
-		db,
-		env: {} as Env,
-		slug: 'rocket-co',
-		createdByUserId: kentId,
-		audit,
-	})
+	const teamOrg = await runCapabilityEffect(
+		createOrg({
+			db,
+			env: {} as Env,
+			slug: 'rocket-co',
+			createdByUserId: kentId,
+			audit,
+		}),
+	)
 	const teamOrgId = teamOrg.id as string
 	const a = await insertPackage(db, {
 		ownerId: teamOrgId,
@@ -156,25 +164,29 @@ async function setupTeamMemberWithUseOnA() {
 		scope: 'rocket-co',
 		leaf: 'bravo',
 	})
-	await addOrgMember({
-		db,
-		orgId: teamOrgId,
-		userId: memberId,
-		role: 'member',
-		invitedByUserId: kentId,
-		audit,
-	})
-	await upsertGrant({
-		db,
-		orgId: teamOrgId,
-		resourceType: 'package',
-		resourceId: a,
-		subject: { type: 'user', id: memberId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: kentId,
-		audit,
-	})
+	await runCapabilityEffect(
+		addOrgMember({
+			db,
+			orgId: teamOrgId,
+			userId: memberId,
+			role: 'member',
+			invitedByUserId: kentId,
+			audit,
+		}),
+	)
+	await runCapabilityEffect(
+		upsertGrant({
+			db,
+			orgId: teamOrgId,
+			resourceType: 'package',
+			resourceId: a,
+			subject: { type: 'user', id: memberId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: kentId,
+			audit,
+		}),
+	)
 	return {
 		a,
 		b,
@@ -233,13 +245,15 @@ test('denied adopt probes do not leak self-authored vs forked vs kodyId', async 
 	const kentId = await seedPerson('kentcdodds')
 	const memberId = await seedPerson('teammate')
 	const audit = createTestOrgAuditWriter({ actorUserId: kentId })
-	const teamOrg = await createOrg({
-		db,
-		env: {} as Env,
-		slug: 'rocket-co',
-		createdByUserId: kentId,
-		audit,
-	})
+	const teamOrg = await runCapabilityEffect(
+		createOrg({
+			db,
+			env: {} as Env,
+			slug: 'rocket-co',
+			createdByUserId: kentId,
+			audit,
+		}),
+	)
 	const teamOrgId = teamOrg.id as string
 	const granted = await insertPackage(db, {
 		ownerId: teamOrgId,
@@ -257,25 +271,29 @@ test('denied adopt probes do not leak self-authored vs forked vs kodyId', async 
 		leaf: 'secret-self',
 		communityFork: false,
 	})
-	await addOrgMember({
-		db,
-		orgId: teamOrgId,
-		userId: memberId,
-		role: 'member',
-		invitedByUserId: kentId,
-		audit,
-	})
-	await upsertGrant({
-		db,
-		orgId: teamOrgId,
-		resourceType: 'package',
-		resourceId: granted,
-		subject: { type: 'user', id: memberId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: kentId,
-		audit,
-	})
+	await runCapabilityEffect(
+		addOrgMember({
+			db,
+			orgId: teamOrgId,
+			userId: memberId,
+			role: 'member',
+			invitedByUserId: kentId,
+			audit,
+		}),
+	)
+	await runCapabilityEffect(
+		upsertGrant({
+			db,
+			orgId: teamOrgId,
+			resourceType: 'package',
+			resourceId: granted,
+			subject: { type: 'user', id: memberId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: kentId,
+			audit,
+		}),
+	)
 	const ctx = context(env, {
 		personId: memberId,
 		username: 'teammate',

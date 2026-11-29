@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -40,12 +41,13 @@ function createContext(roles: Array<string>) {
 
 test('adminRepoPushQueueCost is admin-only and returns aggregates without owner ids', async () => {
 	await expect(
-		adminRepoPushQueueCostCapability.handler({}, createContext(['user'])),
+		runCapabilityEffect(
+			adminRepoPushQueueCostCapability.handler({}, createContext(['user'])),
+		),
 	).rejects.toThrow('lacks required role "admin"')
 
-	const result = await adminRepoPushQueueCostCapability.handler(
-		{},
-		createContext(['admin']),
+	const result = await runCapabilityEffect(
+		adminRepoPushQueueCostCapability.handler({}, createContext(['admin'])),
 	)
 	expect(result.days).toBe(7)
 	expect(result.available).toBe(false)

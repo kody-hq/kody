@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -223,7 +224,9 @@ test('admin capabilities list and get account metadata and query sanitized audit
 		)
 		.run(janeStableId, janeStableId)
 
-	const list = await adminUserListCapability.handler({ pageSize: 10 }, t.ctx)
+	const list = await runCapabilityEffect(
+		adminUserListCapability.handler({ pageSize: 10 }, t.ctx),
+	)
 	expect(list).toMatchObject({
 		total: 2,
 		users: [
@@ -240,9 +243,8 @@ test('admin capabilities list and get account metadata and query sanitized audit
 		],
 	})
 
-	const getByEmail = await adminUserGetCapability.handler(
-		{ email: 'JANE@example.com' },
-		t.ctx,
+	const getByEmail = await runCapabilityEffect(
+		adminUserGetCapability.handler({ email: 'JANE@example.com' }, t.ctx),
 	)
 	expect(getByEmail.user).toMatchObject({
 		username: 'jane',
@@ -260,29 +262,34 @@ test('admin capabilities list and get account metadata and query sanitized audit
 		],
 	})
 
-	const usage = await adminUserUsageCapability.handler(
-		{ username: 'jane' },
-		t.ctx,
+	const usage = await runCapabilityEffect(
+		adminUserUsageCapability.handler({ username: 'jane' }, t.ctx),
 	)
 	expect(usage.usage).toMatchObject({
 		plan: 'free',
 	})
 	expect(usage.usage?.entitlementConsumption.length).toBeGreaterThan(0)
 	await expect(
-		adminUserUsageCapability.handler({ email: 'missing@example.com' }, t.ctx),
+		runCapabilityEffect(
+			adminUserUsageCapability.handler({ email: 'missing@example.com' }, t.ctx),
+		),
 	).resolves.toEqual({ usage: null })
 
 	// An invalid stable id must not fall through to the email lookup.
 	await expect(
-		loadAdminUserByTarget(t.db, {
-			stableUserId: ownerIdFromStored('not-a-stable-id'),
-			email: 'admin@example.com',
-		}),
+		runCapabilityEffect(
+			loadAdminUserByTarget(t.db, {
+				stableUserId: ownerIdFromStored('not-a-stable-id'),
+				email: 'admin@example.com',
+			}),
+		),
 	).resolves.toBeNull()
 
-	const audit = await adminAuditLogQueryCapability.handler(
-		{ action: 'adminUserGet', limit: 10 },
-		t.ctx,
+	const audit = await runCapabilityEffect(
+		adminAuditLogQueryCapability.handler(
+			{ action: 'adminUserGet', limit: 10 },
+			t.ctx,
+		),
 	)
 	expect(audit.total).toBe(1)
 	expect(audit.events[0]).toMatchObject({
@@ -304,7 +311,9 @@ test('adminAuditLogQuery accepts legacy SQLite rowids through output parse', asy
 	insertAudit.run(0, 'legacy_seed_zero')
 	insertAudit.run(-1, 'legacy_seed_negative')
 
-	const audit = await adminAuditLogQueryCapability.handler({ limit: 10 }, t.ctx)
+	const audit = await runCapabilityEffect(
+		adminAuditLogQueryCapability.handler({ limit: 10 }, t.ctx),
+	)
 	expect(audit.events).toEqual(
 		expect.arrayContaining([
 			expect.objectContaining({
@@ -346,19 +355,19 @@ test('admin system email capabilities read only system-owned mail and audit read
 		)
 		.run(rawMimeKey)
 
-	const list = await adminSystemEmailListCapability.handler(
-		{ pageSize: 10 },
-		t.ctx,
+	const list = await runCapabilityEffect(
+		adminSystemEmailListCapability.handler({ pageSize: 10 }, t.ctx),
 	)
 	expect(list.messages[0]?.id).toBe('system-message-1')
-	const get = await adminSystemEmailGetCapability.handler(
-		{ id: 'system-message-1' },
-		t.ctx,
+	const get = await runCapabilityEffect(
+		adminSystemEmailGetCapability.handler({ id: 'system-message-1' }, t.ctx),
 	)
 	expect(get.message?.raw_mime).toBe('Subject: Abuse\r\n\r\nSystem body.')
 	// User mail lives in per-user mailboxes, never in the system graph.
 	await expect(
-		adminSystemEmailGetCapability.handler({ id: 'user-message-1' }, t.ctx),
+		runCapabilityEffect(
+			adminSystemEmailGetCapability.handler({ id: 'user-message-1' }, t.ctx),
+		),
 	).resolves.toEqual({ message: null })
 	expect(t.auditEvents().map((event) => event.action)).toEqual([
 		'adminSystemEmailList',
@@ -442,29 +451,34 @@ test('adminSystemEmailDelete removes system mail graph rows and blobs, refuses n
 		'user',
 	])
 	await expect(
-		adminSystemEmailDeleteCapability.handler(
-			{ message_id: messageId },
-			nonAdmin.ctx,
+		runCapabilityEffect(
+			adminSystemEmailDeleteCapability.handler(
+				{ message_id: messageId },
+				nonAdmin.ctx,
+			),
 		),
 	).rejects.toThrow(/admin/i)
 
 	await expect(
-		adminSystemEmailDeleteCapability.handler(
-			{ message_id: 'missing-system-message' },
-			t.ctx,
+		runCapabilityEffect(
+			adminSystemEmailDeleteCapability.handler(
+				{ message_id: 'missing-system-message' },
+				t.ctx,
+			),
 		),
 	).rejects.toThrow('System email message not found: missing-system-message')
 	// User-owned mailbox ids are not on the system graph; refuse as not found.
 	await expect(
-		adminSystemEmailDeleteCapability.handler(
-			{ message_id: 'user-message-1' },
-			t.ctx,
+		runCapabilityEffect(
+			adminSystemEmailDeleteCapability.handler(
+				{ message_id: 'user-message-1' },
+				t.ctx,
+			),
 		),
 	).rejects.toThrow('System email message not found: user-message-1')
 
-	const deleted = await adminSystemEmailDeleteCapability.handler(
-		{ message_id: messageId },
-		t.ctx,
+	const deleted = await runCapabilityEffect(
+		adminSystemEmailDeleteCapability.handler({ message_id: messageId }, t.ctx),
 	)
 	expect(deleted).toEqual({
 		ownerId: systemEmailOwnerId,
@@ -527,9 +541,11 @@ test('adminSystemEmailDelete removes system mail graph rows and blobs, refuses n
 test('adminUserCreate records audit metadata and assigns the default role', async () => {
 	const t = createAdminCapabilityTest([admin])
 
-	const result = await adminUserCreateCapability.handler(
-		{ email: 'Person+Launch@Example.com' },
-		t.ctx,
+	const result = await runCapabilityEffect(
+		adminUserCreateCapability.handler(
+			{ email: 'Person+Launch@Example.com' },
+			t.ctx,
+		),
 	)
 	const stableUserId = result.createdUser.stableUserId
 	expect(stableUserId).toMatch(/^[a-f0-9]{64}$/)
@@ -583,10 +599,14 @@ test('adminUserCreate records audit metadata and assigns the default role', asyn
 test('adminUserCreate rejects a username typed into the email field', async () => {
 	const t = createAdminCapabilityTest([admin])
 	await expect(
-		adminUserCreateCapability.handler({ email: 'jjenzz' }, t.ctx),
+		runCapabilityEffect(
+			adminUserCreateCapability.handler({ email: 'jjenzz' }, t.ctx),
+		),
 	).rejects.toBeInstanceOf(McpCallerError)
 	await expect(
-		adminUserCreateCapability.handler({ email: 'jjenzz' }, t.ctx),
+		runCapabilityEffect(
+			adminUserCreateCapability.handler({ email: 'jjenzz' }, t.ctx),
+		),
 	).rejects.toThrow('Enter a valid email address, like name@gmail.com.')
 	expect(t.sqlite.prepare(`SELECT COUNT(*) AS count FROM users`).get()).toEqual(
 		{ count: 1 },
@@ -597,9 +617,11 @@ test('adminUserUpdate sets plan, maps null clear to free, and rejects unknown us
 	const t = createAdminCapabilityTest([admin, { ...jane, plan: 'max' }])
 	const janePlan = () => t.userRow('jane@example.com')?.['plan']
 
-	const setByEmail = await adminUserUpdateCapability.handler(
-		{ email: 'JANE@example.com', plan: 'pro' },
-		t.ctx,
+	const setByEmail = await runCapabilityEffect(
+		adminUserUpdateCapability.handler(
+			{ email: 'JANE@example.com', plan: 'pro' },
+			t.ctx,
+		),
 	)
 	expect(setByEmail.user).toMatchObject({
 		stableUserId: janeStableId,
@@ -609,9 +631,11 @@ test('adminUserUpdate sets plan, maps null clear to free, and rejects unknown us
 	})
 	expect(janePlan()).toBe('pro')
 
-	const clearById = await adminUserUpdateCapability.handler(
-		{ stableUserId: janeStableId, plan: null },
-		t.ctx,
+	const clearById = await runCapabilityEffect(
+		adminUserUpdateCapability.handler(
+			{ stableUserId: janeStableId, plan: null },
+			t.ctx,
+		),
 	)
 	expect(clearById.user).toMatchObject({
 		stableUserId: janeStableId,
@@ -620,18 +644,22 @@ test('adminUserUpdate sets plan, maps null clear to free, and rejects unknown us
 	expect(janePlan()).toBe('free')
 
 	await expect(
-		adminUserUpdateCapability.handler(
-			{ email: 'missing@example.com', plan: 'pro' },
-			t.ctx,
+		runCapabilityEffect(
+			adminUserUpdateCapability.handler(
+				{ email: 'missing@example.com', plan: 'pro' },
+				t.ctx,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
 			error instanceof McpCallerError && error.message === 'User not found.',
 	)
 	await expect(
-		adminUserUpdateCapability.handler(
-			{ id: 1, plan: 'enterprise' } as never,
-			t.ctx,
+		runCapabilityEffect(
+			adminUserUpdateCapability.handler(
+				{ id: 1, plan: 'enterprise' } as never,
+				t.ctx,
+			),
 		),
 	).rejects.toThrow('Invalid input for capability "adminUserUpdate"')
 	expect(t.auditEvents()).toEqual([
@@ -657,9 +685,11 @@ test('adminCreditWalletGet rejects unknown users as McpCallerError with audit fa
 	const t = createAdminCapabilityTest([admin, jane])
 
 	await expect(
-		adminCreditWalletGetCapability.handler(
-			{ email: 'missing@example.com' },
-			t.ctx,
+		runCapabilityEffect(
+			adminCreditWalletGetCapability.handler(
+				{ email: 'missing@example.com' },
+				t.ctx,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -681,19 +711,23 @@ test('adminEmailDestinationVerify marks an additional destination verified with 
 	])
 	const janeRow = t.userRow('jane@example.com')
 	expect(janeRow).toBeTruthy()
-	const added = await addEmailNotificationDestination({
-		db: t.db,
-		dbUserId: Number(janeRow!['id']),
-		email: 'pager@example.com',
-	})
+	const added = await runCapabilityEffect(
+		addEmailNotificationDestination({
+			db: t.db,
+			dbUserId: Number(janeRow!['id']),
+			email: 'pager@example.com',
+		}),
+	)
 	expect(added.destination.verified).toBe(false)
 
-	const marked = await adminEmailDestinationVerifyCapability.handler(
-		{
-			stableUserId: janeStableId,
-			destinationEmail: 'pager@example.com',
-		},
-		t.ctx,
+	const marked = await runCapabilityEffect(
+		adminEmailDestinationVerifyCapability.handler(
+			{
+				stableUserId: janeStableId,
+				destinationEmail: 'pager@example.com',
+			},
+			t.ctx,
+		),
 	)
 	expect(marked.destination).toMatchObject({
 		id: added.destination.id,
@@ -712,9 +746,11 @@ test('adminEmailDestinationVerify marks an additional destination verified with 
 test('adminUserVerify marks verified and mints a one-time url with audit metadata', async () => {
 	const t = createAdminCapabilityTest([admin, jane])
 
-	const minted = await adminUserVerifyCapability.handler(
-		{ email: 'JANE@example.com', action: 'mint_verify_url' },
-		t.ctx,
+	const minted = await runCapabilityEffect(
+		adminUserVerifyCapability.handler(
+			{ email: 'JANE@example.com', action: 'mint_verify_url' },
+			t.ctx,
+		),
 	)
 	expect(minted.user.email_verified).toBe(false)
 	expect(minted.verifyUrl).toMatch(
@@ -722,18 +758,22 @@ test('adminUserVerify marks verified and mints a one-time url with audit metadat
 	)
 	expect(minted.expiresAt).toBeGreaterThan(Date.now())
 
-	const verified = await adminUserVerifyCapability.handler(
-		{ stableUserId: janeStableId, action: 'mark_verified' },
-		t.ctx,
+	const verified = await runCapabilityEffect(
+		adminUserVerifyCapability.handler(
+			{ stableUserId: janeStableId, action: 'mark_verified' },
+			t.ctx,
+		),
 	)
 	expect(verified.user.email_verified).toBe(true)
 	expect(verified.verifyUrl).toBeNull()
 	expect(t.userRow('jane@example.com')?.['email_verified_at']).toBeTruthy()
 
 	await expect(
-		adminUserVerifyCapability.handler(
-			{ email: 'jane@example.com', action: 'mint_verify_url' },
-			t.ctx,
+		runCapabilityEffect(
+			adminUserVerifyCapability.handler(
+				{ email: 'jane@example.com', action: 'mint_verify_url' },
+				t.ctx,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -741,9 +781,11 @@ test('adminUserVerify marks verified and mints a one-time url with audit metadat
 			error.message === 'Email is already verified.',
 	)
 	await expect(
-		adminUserVerifyCapability.handler(
-			{ email: 'missing@example.com', action: 'mark_verified' },
-			t.ctx,
+		runCapabilityEffect(
+			adminUserVerifyCapability.handler(
+				{ email: 'missing@example.com', action: 'mark_verified' },
+				t.ctx,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -840,9 +882,11 @@ test('admin-enabled runs can call site-admin capabilities and audit their trigge
 		const t = createAdminCapabilityTest([admin, jane], undefined, ['admin'], {
 			source,
 		})
-		const verified = await adminUserVerifyCapability.handler(
-			{ email: 'jane@example.com', action: 'mark_verified' },
-			t.ctx,
+		const verified = await runCapabilityEffect(
+			adminUserVerifyCapability.handler(
+				{ email: 'jane@example.com', action: 'mark_verified' },
+				t.ctx,
+			),
 		)
 		expect(verified.user.email_verified).toBe(true)
 		expect(t.auditEvents()).toContainEqual({
@@ -858,13 +902,15 @@ test('a triggered call that fails input validation still writes its trigger audi
 		source: subscriptionRun(),
 	})
 	await expect(
-		adminUserVerifyCapability.handler(
-			{
-				email: 'jane@example.com',
-				username: 'jane',
-				action: 'mark_verified',
-			},
-			t.ctx,
+		runCapabilityEffect(
+			adminUserVerifyCapability.handler(
+				{
+					email: 'jane@example.com',
+					username: 'jane',
+					action: 'mark_verified',
+				},
+				t.ctx,
+			),
 		),
 	).rejects.toThrow('Invalid input for capability "adminUserVerify"')
 	expect(t.auditEvents()).toEqual([
@@ -933,9 +979,11 @@ test('site-admin capabilities refuse unauthorized non-interactive runs', async (
 		)
 		refusal.prepare?.(t.sqlite)
 		await expect(
-			adminUserVerifyCapability.handler(
-				{ email: 'jane@example.com', action: 'mark_verified' },
-				t.ctx,
+			runCapabilityEffect(
+				adminUserVerifyCapability.handler(
+					{ email: 'jane@example.com', action: 'mark_verified' },
+					t.ctx,
+				),
 			),
 		).rejects.toThrow(refusal.error)
 		expect(t.auditEvents()).toEqual([
@@ -978,9 +1026,11 @@ test('a team-org triggered run with org caller roles still reaches site-admin wh
 		},
 	})
 	expect(t.ctx.callerContext.request?.actor?.userId).toBe(adminPersonId)
-	const verified = await adminUserVerifyCapability.handler(
-		{ email: 'jane@example.com', action: 'mark_verified' },
-		t.ctx,
+	const verified = await runCapabilityEffect(
+		adminUserVerifyCapability.handler(
+			{ email: 'jane@example.com', action: 'mark_verified' },
+			t.ctx,
+		),
 	)
 	expect(verified.user.email_verified).toBe(true)
 })
@@ -1024,9 +1074,11 @@ test('a team-org jobRunNow with org caller roles reaches site-admin when the cli
 		},
 	})
 	expect(t.ctx.callerContext.request?.actor?.userId).toBe(adminPersonId)
-	const verified = await adminUserVerifyCapability.handler(
-		{ email: 'jane@example.com', action: 'mark_verified' },
-		t.ctx,
+	const verified = await runCapabilityEffect(
+		adminUserVerifyCapability.handler(
+			{ email: 'jane@example.com', action: 'mark_verified' },
+			t.ctx,
+		),
 	)
 	expect(verified.user.email_verified).toBe(true)
 	expect(t.auditEvents()).toEqual(
@@ -1054,9 +1106,11 @@ test('a team-org jobRunNow with org caller roles reaches site-admin when the cli
 test('an interactive caller without the admin role is still refused', async () => {
 	const t = createAdminCapabilityTest([admin, jane], undefined, ['user'])
 	await expect(
-		adminUserVerifyCapability.handler(
-			{ email: 'jane@example.com', action: 'mark_verified' },
-			t.ctx,
+		runCapabilityEffect(
+			adminUserVerifyCapability.handler(
+				{ email: 'jane@example.com', action: 'mark_verified' },
+				t.ctx,
+			),
 		),
 	).rejects.toThrow(
 		/MCP user lacks required role "admin" for capability "adminUserVerify"/,

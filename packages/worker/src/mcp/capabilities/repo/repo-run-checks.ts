@@ -1,11 +1,9 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	outbound,
 	outboundCause,
@@ -31,9 +29,9 @@ const repoRunChecksEffect = Effect.fn('repo-run-checks.repoRunChecks')(
 		ctx: CapabilityContext,
 	) {
 		const owner = yield* resolvePackageOwnerContext(ctx.env, {
-				user: requireMcpUser(ctx.callerContext),
-				request: requireMcpRequest(ctx.callerContext),
-			})
+			user: requireMcpUser(ctx.callerContext),
+			request: requireMcpRequest(ctx.callerContext),
+		})
 		yield* authorizeRepoSessionPackageWrite({
 			env: ctx.env,
 			request: ctx.callerContext.request,
@@ -101,6 +99,6 @@ export const repoRunChecksCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: repoSessionIdSchema,
 		outputSchema: repoRunChecksOutputSchema,
-		handler: (args, ctx) => runEdge(repoRunChecksEffect(args, ctx)),
+		handler: (args, ctx) => repoRunChecksEffect(args, ctx),
 	},
 )

@@ -61,21 +61,22 @@ export const emailSendCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
+				// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 				const result = yield* sendOutboundEmail({
-						env: ctx.env,
-						userId: emailOwnerOrgId(ctx, user),
-						actorPersonId: user.userId,
-						request: ctx.callerContext.request,
-						accountEmail: user.email,
-						recipientPolicy: 'self',
-						to: args.to ?? null,
-						subject: args.subject,
-						text: args.text ?? null,
-						html: args.html ?? null,
-						from: args.from ?? null,
-						replyTo: args.reply_to ?? null,
-						attachments: toOutboundEmailAttachments(args.attachments),
-					})
+					env: ctx.env,
+					userId: emailOwnerOrgId(ctx, user),
+					actorPersonId: user.userId,
+					request: ctx.callerContext.request,
+					accountEmail: user.email,
+					recipientPolicy: 'self',
+					to: args.to ?? null,
+					subject: args.subject,
+					text: args.text ?? null,
+					html: args.html ?? null,
+					from: args.from ?? null,
+					replyTo: args.reply_to ?? null,
+					attachments: toOutboundEmailAttachments(args.attachments),
+				})
 				return {
 					message: toMessageSummary(result.message),
 					provider_message_id: result.providerMessageId,

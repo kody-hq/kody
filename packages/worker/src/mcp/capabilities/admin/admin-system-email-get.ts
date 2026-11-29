@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { loadAdminSystemEmailMessageById } from '#worker/admin/system-email-data.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -60,25 +58,23 @@ export const adminSystemEmailGetCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminSystemEmailGet',
-					Effect.gen(function* () {
-						const message = yield* loadAdminSystemEmailMessageById(
-									ctx.env.APP_DB,
-									args.id,
-									ctx.env.EMAIL_BLOBS,
-								)
-						return { message }
-					}),
-					{
-						successReason: (result) =>
-							result.message
-								? `target_message_id=${result.message.id}`
-								: `target_message_id=${args.id};not_found`,
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminSystemEmailGet',
+				Effect.gen(function* () {
+					const message = yield* loadAdminSystemEmailMessageById(
+						ctx.env.APP_DB,
+						args.id,
+						ctx.env.EMAIL_BLOBS,
+					)
+					return { message }
+				}),
+				{
+					successReason: (result) =>
+						result.message
+							? `target_message_id=${result.message.id}`
+							: `target_message_id=${args.id};not_found`,
+				},
 			)
 		},
 	},

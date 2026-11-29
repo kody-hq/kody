@@ -71,9 +71,9 @@ export const assertTriggeredRunCanAccessSiteCapability = Effect.fn(
 	const actor = input.callerContext.request?.actor
 	const access = actor
 		? yield* getActiveStableUserRolesAndPermissions(
-					input.env.APP_DB,
-					String(actor.userId),
-				)
+				input.env.APP_DB,
+				String(actor.userId),
+			)
 		: null
 	const denial =
 		describeDenial(access, capability, trigger) ??
@@ -86,12 +86,12 @@ export const assertTriggeredRunCanAccessSiteCapability = Effect.fn(
 			: null)
 	if (!denial) return
 	yield* recordMcpAuthDenial({
-			db: auditDatabaseFromEnv(input.env),
-			action: 'mcp_capability_denied',
-			reason: denial.reason,
-			email: input.callerContext.user?.email,
-			path: capability.name,
-		})
+		db: auditDatabaseFromEnv(input.env),
+		action: 'mcp_capability_denied',
+		reason: denial.reason,
+		email: input.callerContext.user?.email,
+		path: capability.name,
+	})
 	if (trigger.type === 'package-app') {
 		return yield* Effect.fail(
 			new PackageAppSiteAccessDeniedError(denial.message),
@@ -101,7 +101,9 @@ export const assertTriggeredRunCanAccessSiteCapability = Effect.fn(
 })
 
 function describeDenial(
-	access: Awaited<ReturnType<typeof getActiveStableUserRolesAndPermissions>>,
+	access: Effect.Success<
+		ReturnType<typeof getActiveStableUserRolesAndPermissions>
+	>,
 	capability: SiteAccessRequirement,
 	trigger: SiteAccessActorTrigger,
 ): { reason: McpAuthDenialReason; message: string } | null {
@@ -232,14 +234,14 @@ export const auditTriggeredSiteCapabilityCall = Effect.fn(
 	const email = yield* resolveTriggeredSiteAuditEmail(input.env, callerContext)
 	const audit = (result: 'success' | 'failure', detail?: string) =>
 		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: input.capabilityName,
-				result,
-				email,
-				path: '/mcp',
-				reason: detail ? `${reason};error=${detail}` : reason,
-			})
+			db: auditDatabaseFromEnv(input.env),
+			category: 'admin',
+			action: input.capabilityName,
+			result,
+			email,
+			path: '/mcp',
+			reason: detail ? `${reason};error=${detail}` : reason,
+		})
 	return yield* Effect.suspend(run).pipe(
 		Effect.tap(() => audit('success')),
 		Effect.catchCause((cause) => {

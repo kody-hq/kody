@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -74,7 +75,7 @@ beforeEach(() => {
 	vi.spyOn(
 		anyHostCallers,
 		'isJwtSignAnyHostCallerGrandfathered',
-	).mockResolvedValue(true)
+	).mockReturnValue(Effect.succeed(true))
 })
 afterEach(() => {
 	vi.useRealTimers()
@@ -98,15 +99,17 @@ function createEcKeyPair(namedCurve: 'prime256v1' | 'secp384r1' | 'secp521r1') {
 }
 
 function stubSecret(value: string | null) {
-	return vi.spyOn(secretService, 'resolveSecret').mockResolvedValue({
-		credentialId: value === null ? null : 'cred-signing-key',
-		found: value !== null,
-		value,
-		scope: value === null ? null : 'user',
-		allowedHosts: [],
-		allowedPackages: [],
-		placement: null,
-	})
+	return vi.spyOn(secretService, 'resolveSecret').mockReturnValue(
+		Effect.succeed({
+			credentialId: value === null ? null : 'cred-signing-key',
+			found: value !== null,
+			value,
+			scope: value === null ? null : 'user',
+			allowedHosts: [],
+			allowedPackages: [],
+			placement: null,
+		}),
+	)
 }
 
 /** Signs, checks the result is sealed, and returns the JWT it sealed. */
@@ -117,7 +120,9 @@ async function signWith(
 ) {
 	stubSecret(value)
 	const seal = vi.spyOn(sealedToken, 'sealToken')
-	const result = await jwtSignCapability.handler(input, context)
+	const result = await runCapabilityEffect(
+		jwtSignCapability.handler(input, context),
+	)
 	const sealedInput = seal.mock.calls.at(-1)?.[0]
 	seal.mockRestore()
 	if (!sealedInput) throw new Error('secretJwtSign returned an unsealed JWT.')
@@ -242,13 +247,15 @@ test('secretJwtSign resolves keys and never leaks key material', async () => {
 
 	stubSecret(null)
 	await expect(
-		jwtSignCapability.handler(
-			{
-				private_key_secret_name: 'missingKey',
-				algorithm: 'RS256',
-				claims: { iss: 'service@example.com' },
-			},
-			ctx,
+		runCapabilityEffect(
+			jwtSignCapability.handler(
+				{
+					private_key_secret_name: 'missingKey',
+					algorithm: 'RS256',
+					claims: { iss: 'service@example.com' },
+				},
+				ctx,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -267,17 +274,19 @@ test('secretJwtSign resolves keys and never leaks key material', async () => {
 			editorUrl: null,
 		},
 	])
-	vi.spyOn(unresolvedSecret, 'createUnresolvedSecretMessage').mockResolvedValue(
-		scopeUnavailableMessage,
+	vi.spyOn(unresolvedSecret, 'createUnresolvedSecretMessage').mockReturnValue(
+		Effect.succeed(scopeUnavailableMessage),
 	)
 	await expect(
-		jwtSignCapability.handler(
-			{
-				private_key_secret_name: 'cortexReadKey',
-				algorithm: 'RS256',
-				claims: { iss: 'service@example.com' },
-			},
-			ctx,
+		runCapabilityEffect(
+			jwtSignCapability.handler(
+				{
+					private_key_secret_name: 'cortexReadKey',
+					algorithm: 'RS256',
+					claims: { iss: 'service@example.com' },
+				},
+				ctx,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -332,7 +341,9 @@ test('secretJwtSign signs HMAC JWTs from encoded secrets', async () => {
 	expect(signed.jwt).not.toContain(hmacKey.toString('base64'))
 	expect(signed.jwt).not.toContain(hmacKey.toString('utf8'))
 	await expect(
-		jwtSignCapability.handler({ ...hs256, header: { alg: 'RS256' } }, ctx),
+		runCapabilityEffect(
+			jwtSignCapability.handler({ ...hs256, header: { alg: 'RS256' } }, ctx),
+		),
 	).rejects.toThrow('JWT header alg must match the requested algorithm.')
 
 	const utf8Signed = await signWith(utf8Secret, {
@@ -702,28 +713,32 @@ test('secretJwtSign seals the JWT to the aud URL or send_to_host domain', async 
 test('secretJwtSign records the signing secret and its approved hosts on the sealed JWT', async () => {
 	lookupSecretsThroughResolveSecret()
 	const { privateKey } = createKeyPair()
-	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue({
-		credentialId: 'cred-signing-key',
-		found: true,
-		value: privateKey,
-		scope: 'user',
-		allowedHosts: ['run.googleapis.com', 'sqladmin.googleapis.com'],
-		allowedPackages: [],
-		placement: null,
-	})
+	vi.spyOn(secretService, 'resolveSecret').mockReturnValue(
+		Effect.succeed({
+			credentialId: 'cred-signing-key',
+			found: true,
+			value: privateKey,
+			scope: 'user',
+			allowedHosts: ['run.googleapis.com', 'sqladmin.googleapis.com'],
+			allowedPackages: [],
+			placement: null,
+		}),
+	)
 	const seal = vi.spyOn(sealedToken, 'sealToken')
-	await jwtSignCapability.handler(
-		{
-			private_key_secret_name: 'gcpReadonlyServiceAccount',
-			algorithm: 'RS256',
-			claims: {
-				iss: 'sa@project.iam.gserviceaccount.com',
-				aud: 'https://oauth2.googleapis.com/token',
-				iat: 1,
-				exp: 3601,
+	await runCapabilityEffect(
+		jwtSignCapability.handler(
+			{
+				private_key_secret_name: 'gcpReadonlyServiceAccount',
+				algorithm: 'RS256',
+				claims: {
+					iss: 'sa@project.iam.gserviceaccount.com',
+					aud: 'https://oauth2.googleapis.com/token',
+					iat: 1,
+					exp: 3601,
+				},
 			},
-		},
-		ctx,
+			ctx,
+		),
 	)
 	expect(seal.mock.calls.at(-1)?.[0].to).toMatchObject({
 		domains: ['oauth2.googleapis.com'],
@@ -792,13 +807,13 @@ test('secretJwtSign refuses an any-host caller first seen after the cutoff and s
 	lookupSecretsThroughResolveSecret()
 	const { privateKey } = createKeyPair()
 	const { context, kinds } = countedContext()
-	vi.mocked(
-		anyHostCallers.isJwtSignAnyHostCallerGrandfathered,
-	).mockResolvedValue(false)
+	vi.mocked(anyHostCallers.isJwtSignAnyHostCallerGrandfathered).mockReturnValue(
+		Effect.succeed(false),
+	)
 	const seal = vi.spyOn(sealedToken, 'sealToken')
 	stubSecret(privateKey)
 	await expect(
-		jwtSignCapability.handler(anyHostInput, context),
+		runCapabilityEffect(jwtSignCapability.handler(anyHostInput, context)),
 	).rejects.toSatisfy(
 		refusal(
 			/^secretJwtSign needs send_to_host .*only callers that used it before 2026-11-10 keep it, until 2026-12-02/,
@@ -824,8 +839,8 @@ test('from 2026-12-02 secretJwtSign fills in the only host a caller sent any-hos
 	vi.setSystemTime(sealedToken.jwtSignSendToHostRequiredAt)
 	const infer = vi
 		.spyOn(anyHostCallers, 'inferJwtSignSendToHost')
-		.mockResolvedValueOnce('api.example.net')
-		.mockResolvedValueOnce(null)
+		.mockReturnValueOnce(Effect.succeed('api.example.net'))
+		.mockReturnValueOnce(Effect.succeed(null))
 	const inferred = await signWith(privateKey, anyHostInput, context)
 	expect(inferred.sealedTo.domains).toEqual(['example.net'])
 	expect(inferred.sealedTo.anyHostPackageId).toBeUndefined()
@@ -835,7 +850,7 @@ test('from 2026-12-02 secretJwtSign fills in the only host a caller sent any-hos
 
 	stubSecret(privateKey)
 	await expect(
-		jwtSignCapability.handler(anyHostInput, context),
+		runCapabilityEffect(jwtSignCapability.handler(anyHostInput, context)),
 	).rejects.toSatisfy(
 		refusal(/^secretJwtSign needs send_to_host .*Since 2026-12-02/),
 	)

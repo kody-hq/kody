@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -42,9 +43,11 @@ function createContext(roles: Array<string>) {
 
 test('admin published importable artifact backfill enforces admin and defaults to dry-run', async () => {
 	await expect(
-		adminPublishedImportableArtifactBackfillCapability.handler(
-			{},
-			createContext(['user']),
+		runCapabilityEffect(
+			adminPublishedImportableArtifactBackfillCapability.handler(
+				{},
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.runPublishedImportableArtifactBackfill).not.toHaveBeenCalled()
@@ -72,11 +75,12 @@ test('admin published importable artifact backfill enforces admin and defaults t
 		outcomes: [],
 	})
 
-	const result =
-		await adminPublishedImportableArtifactBackfillCapability.handler(
+	const result = await runCapabilityEffect(
+		adminPublishedImportableArtifactBackfillCapability.handler(
 			{},
 			createContext(['admin']),
-		)
+		),
+	)
 
 	expect(mocks.runPublishedImportableArtifactBackfill).toHaveBeenCalledWith({
 		env: expect.anything(),

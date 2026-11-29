@@ -37,7 +37,9 @@ const {
 
 async function createSeed(): Promise<PackageCollaboratorsSeed> {
 	const seed = await seedPackageCollaborators()
-	await ensureUsersTestSchema({ db: seed.db, columns: ['profile_visibility'] })
+	await runCapabilityEffect(
+		ensureUsersTestSchema({ db: seed.db, columns: ['profile_visibility'] }),
+	)
 	seed.sqlite.exec(`
 		CREATE TABLE IF NOT EXISTS package_app_oauth_grants (
 			id TEXT PRIMARY KEY NOT NULL,

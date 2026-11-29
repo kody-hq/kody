@@ -1,4 +1,3 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import {
 	catchThrown,
 	adminMutationCapabilityAccess,
@@ -7,7 +6,6 @@ import {
 	stableUserIdSchema,
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { routes } from '#universal/routes.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -78,61 +76,59 @@ export const adminUserAccountDeleteCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminUserAccountDelete',
-					Effect.gen(function* () {
-						const admin = yield* resolveActingAdminPerson(ctx)
-						const created: Awaited<
-							ReturnType<typeof createAdminAccountDeletionApproval>
-						> = yield* createAdminAccountDeletionApproval({
-								env: ctx.env,
-								actor: {
-									stableUserId: admin.stableUserId,
-									email: admin.email,
-									username: admin.username,
-								},
-								target: {
-									stableUserId: args.stableUserId,
-									email: args.email,
-									username: args.username,
-								},
-							}).pipe(
-							catchThrown((error) =>
-								Effect.gen(function* () {
-									if (error instanceof AdminAccountHardDeleteError) {
-										return yield* Effect.fail(
-											new McpCallerError(error.message, { cause: error }),
-										)
-									}
-									return yield* Effect.fail(error)
-								}),
-							),
-						)
-						const approvalUrl = new URL(
-							routes.adminAccountDeletion.href({
-								approvalId: created.approvalId,
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminUserAccountDelete',
+				Effect.gen(function* () {
+					const admin = yield* resolveActingAdminPerson(ctx)
+					const created: Effect.Success<
+						ReturnType<typeof createAdminAccountDeletionApproval>
+					> = yield* createAdminAccountDeletionApproval({
+						env: ctx.env,
+						actor: {
+							stableUserId: admin.stableUserId,
+							email: admin.email,
+							username: admin.username,
+						},
+						target: {
+							stableUserId: args.stableUserId,
+							email: args.email,
+							username: args.username,
+						},
+					}).pipe(
+						catchThrown((error) =>
+							Effect.gen(function* () {
+								if (error instanceof AdminAccountHardDeleteError) {
+									return yield* Effect.fail(
+										new McpCallerError(error.message, { cause: error }),
+									)
+								}
+								return yield* Effect.fail(error)
 							}),
-							ctx.callerContext.baseUrl,
-						).toString()
-						const acknowledgement = created.summary.acknowledgementRequired
-							? ` The page requires an extra acknowledgement (${created.summary.acknowledgementReasons.join(', ')}) before Approve is enabled.`
-							: ''
-						return {
-							status: 'approval_required' as const,
-							approvalUrl,
-							expiresAt: created.expiresAt,
-							acknowledgementRequired: created.summary.acknowledgementRequired,
-							acknowledgementReasons: created.summary.acknowledgementReasons,
-							message: `Nothing was deleted. Send the admin to ${approvalUrl} to review @${created.summary.handle} and click Approve.${acknowledgement}`,
-						}
-					}),
-					{
-						successReason: (result) =>
-							`approval_required;acknowledgement=${result.acknowledgementRequired};expires_at=${result.expiresAt}`,
-					},
-				),
+						),
+					)
+					const approvalUrl = new URL(
+						routes.adminAccountDeletion.href({
+							approvalId: created.approvalId,
+						}),
+						ctx.callerContext.baseUrl,
+					).toString()
+					const acknowledgement = created.summary.acknowledgementRequired
+						? ` The page requires an extra acknowledgement (${created.summary.acknowledgementReasons.join(', ')}) before Approve is enabled.`
+						: ''
+					return {
+						status: 'approval_required' as const,
+						approvalUrl,
+						expiresAt: created.expiresAt,
+						acknowledgementRequired: created.summary.acknowledgementRequired,
+						acknowledgementReasons: created.summary.acknowledgementReasons,
+						message: `Nothing was deleted. Send the admin to ${approvalUrl} to review @${created.summary.handle} and click Approve.${acknowledgement}`,
+					}
+				}),
+				{
+					successReason: (result) =>
+						`approval_required;acknowledgement=${result.acknowledgementRequired};expires_at=${result.expiresAt}`,
+				},
 			)
 		},
 	},

@@ -1,4 +1,3 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import {
 	catchThrown,
 	adminMutationCapabilityAccess,
@@ -7,7 +6,6 @@ import {
 	resolveActingAdminPerson,
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -54,56 +52,54 @@ export const adminOrgPlanSetCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const admin = yield* resolveActingAdminPerson(ctx)
-					const audit = ctx.callerContext.request
-						? orgAuditWriterFromRequest(ctx.env, ctx.callerContext.request)
-						: orgAuditWriterForPerson(ctx.env, {
-								userId: admin.stableUserId,
-								username: admin.username,
+			return Effect.gen(function* () {
+				const admin = yield* resolveActingAdminPerson(ctx)
+				const audit = ctx.callerContext.request
+					? orgAuditWriterFromRequest(ctx.env, ctx.callerContext.request)
+					: orgAuditWriterForPerson(ctx.env, {
+							userId: admin.stableUserId,
+							username: admin.username,
+						})
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminOrgPlanSet',
+					Effect.gen(function* () {
+						return yield* Effect.gen(function* () {
+							return yield* setAdminOrgPlan({
+								env: ctx.env,
+								audit: {
+									...audit,
+									actorUserId: audit.actorUserId ?? admin.stableUserId,
+								},
+								target: { orgId: args.orgId, org: args.org },
+								plan: args.plan,
+								reason: args.reason,
+								platformAudit: false,
 							})
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminOrgPlanSet',
-						Effect.gen(function* () {
-							return yield* Effect.gen(function* () {
-								return yield* setAdminOrgPlan({
-										env: ctx.env,
-										audit: {
-											...audit,
-											actorUserId: audit.actorUserId ?? admin.stableUserId,
-										},
-										target: { orgId: args.orgId, org: args.org },
-										plan: args.plan,
-										reason: args.reason,
-										platformAudit: false,
-									})
-							}).pipe(
-								catchThrown((error) =>
-									Effect.gen(function* () {
-										if (
-											error instanceof FreeOrgLimitError ||
-											error instanceof AdminOrgLimitOverrideError ||
-											error instanceof AdminOrgBillingMutationError
-										) {
-											return yield* Effect.fail(
-												new McpCallerError(error.message, { cause: error }),
-											)
-										}
-										return yield* Effect.fail(error)
-									}),
-								),
-							)
-						}),
-						{
-							successReason: (result) =>
-								`org_id=${result.orgId};plan=${result.next};previous=${result.previous};changed=${result.changed};reason=${args.reason}`,
-							skipSuccessAudit: (result) => !result.changed,
-						},
-					)
-				}),
-			)
+						}).pipe(
+							catchThrown((error) =>
+								Effect.gen(function* () {
+									if (
+										error instanceof FreeOrgLimitError ||
+										error instanceof AdminOrgLimitOverrideError ||
+										error instanceof AdminOrgBillingMutationError
+									) {
+										return yield* Effect.fail(
+											new McpCallerError(error.message, { cause: error }),
+										)
+									}
+									return yield* Effect.fail(error)
+								}),
+							),
+						)
+					}),
+					{
+						successReason: (result) =>
+							`org_id=${result.orgId};plan=${result.next};previous=${result.previous};changed=${result.changed};reason=${args.reason}`,
+						skipSuccessAudit: (result) => !result.changed,
+					},
+				)
+			})
 		},
 	},
 )

@@ -1,3 +1,5 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -50,21 +52,27 @@ function createContext(roles: Array<string>) {
 
 test('admin system email sender rules require admin and operate on systemEmailOwnerId', async () => {
 	await expect(
-		adminSystemEmailSenderRuleListCapability.handler(
-			{},
-			createContext(['user']),
+		runCapabilityEffect(
+			adminSystemEmailSenderRuleListCapability.handler(
+				{},
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	await expect(
-		adminSystemEmailSenderRuleSetCapability.handler(
-			{ kind: 'domain', value: 'spam.example', effect: 'block' },
-			createContext(['user']),
+		runCapabilityEffect(
+			adminSystemEmailSenderRuleSetCapability.handler(
+				{ kind: 'domain', value: 'spam.example', effect: 'block' },
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	await expect(
-		adminSystemEmailSenderRuleDeleteCapability.handler(
-			{ rule_id: 'rule-1' },
-			createContext(['user']),
+		runCapabilityEffect(
+			adminSystemEmailSenderRuleDeleteCapability.handler(
+				{ rule_id: 'rule-1' },
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.listEmailSenderRules).not.toHaveBeenCalled()
@@ -89,12 +97,14 @@ test('admin system email sender rules require admin and operate on systemEmailOw
 		createdAt: '2026-07-01T00:00:00.000Z',
 		updatedAt: '2026-07-01T00:00:00.000Z',
 	}
-	mocks.listEmailSenderRules.mockResolvedValueOnce([rule])
-	mocks.upsertEmailSenderRule.mockResolvedValueOnce(rule)
-	mocks.deleteEmailSenderRule.mockResolvedValueOnce(true)
+	mocks.listEmailSenderRules.mockReturnValueOnce(Effect.succeed([rule]))
+	mocks.upsertEmailSenderRule.mockReturnValueOnce(Effect.succeed(rule))
+	mocks.deleteEmailSenderRule.mockReturnValueOnce(Effect.succeed(true))
 
 	const ctx = createContext(['admin'])
-	const list = await adminSystemEmailSenderRuleListCapability.handler({}, ctx)
+	const list = await runCapabilityEffect(
+		adminSystemEmailSenderRuleListCapability.handler({}, ctx),
+	)
 	expect(mocks.listEmailSenderRules).toHaveBeenCalledWith({
 		db: ctx.env.APP_DB,
 		userId: systemEmailOwnerId,
@@ -114,13 +124,15 @@ test('admin system email sender rules require admin and operate on systemEmailOw
 		],
 	})
 
-	const set = await adminSystemEmailSenderRuleSetCapability.handler(
-		{
-			kind: 'address',
-			value: 'spammer@example.com',
-			effect: 'quarantine',
-		},
-		ctx,
+	const set = await runCapabilityEffect(
+		adminSystemEmailSenderRuleSetCapability.handler(
+			{
+				kind: 'address',
+				value: 'spammer@example.com',
+				effect: 'quarantine',
+			},
+			ctx,
+		),
 	)
 	expect(mocks.upsertEmailSenderRule).toHaveBeenCalledWith({
 		db: ctx.env.APP_DB,
@@ -133,9 +145,11 @@ test('admin system email sender rules require admin and operate on systemEmailOw
 	expect(set.ownerId).toBe(systemEmailOwnerId)
 	expect(set.rule.id).toBe('system-rule-1')
 
-	const deleted = await adminSystemEmailSenderRuleDeleteCapability.handler(
-		{ rule_id: 'system-rule-1' },
-		ctx,
+	const deleted = await runCapabilityEffect(
+		adminSystemEmailSenderRuleDeleteCapability.handler(
+			{ rule_id: 'system-rule-1' },
+			ctx,
+		),
 	)
 	expect(mocks.deleteEmailSenderRule).toHaveBeenCalledWith({
 		db: ctx.env.APP_DB,

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -139,9 +140,11 @@ function seedIdentity(sqlite: DatabaseSync) {
 test('adminHandleGet rejects non-admins', async () => {
 	const { db } = createMigratedDb()
 	await expect(
-		adminHandleGetCapability.handler(
-			{ handle: 'pat' },
-			createContext(['user'], db),
+		runCapabilityEffect(
+			adminHandleGetCapability.handler(
+				{ handle: 'pat' },
+				createContext(['user'], db),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(logAuditEventSpy).toHaveBeenCalledWith(
@@ -161,7 +164,9 @@ test('adminHandleGet resolves user, org, soft-deleted, case, and separator-strip
 	seedIdentity(sqlite)
 	const ctx = createContext(['admin'], db)
 
-	const person = await adminHandleGetCapability.handler({ handle: 'PAT' }, ctx)
+	const person = await runCapabilityEffect(
+		adminHandleGetCapability.handler({ handle: 'PAT' }, ctx),
+	)
 	expect(person).toEqual({
 		compact: 'pat',
 		total: 3,
@@ -195,9 +200,8 @@ test('adminHandleGet resolves user, org, soft-deleted, case, and separator-strip
 	})
 	expect(JSON.stringify(person)).not.toContain(patEmail)
 
-	const tombstone = await adminHandleGetCapability.handler(
-		{ handle: 'Gone_User' },
-		ctx,
+	const tombstone = await runCapabilityEffect(
+		adminHandleGetCapability.handler({ handle: 'Gone_User' }, ctx),
 	)
 	expect(tombstone.compact).toBe('goneuser')
 	expect(tombstone.holders).toEqual([
@@ -220,9 +224,8 @@ test('adminHandleGet resolves user, org, soft-deleted, case, and separator-strip
 	])
 	expect(JSON.stringify(tombstone)).not.toContain(goneEmail)
 
-	const deletedOrg = await adminHandleGetCapability.handler(
-		{ handle: 'ACMEORG' },
-		ctx,
+	const deletedOrg = await runCapabilityEffect(
+		adminHandleGetCapability.handler({ handle: 'ACMEORG' }, ctx),
 	)
 	expect(deletedOrg.holders).toEqual([
 		{
@@ -243,9 +246,8 @@ test('adminHandleGet resolves user, org, soft-deleted, case, and separator-strip
 		},
 	])
 
-	const mixedCase = await adminHandleGetCapability.handler(
-		{ handle: 'mixed' },
-		ctx,
+	const mixedCase = await runCapabilityEffect(
+		adminHandleGetCapability.handler({ handle: 'mixed' }, ctx),
 	)
 	expect(mixedCase.holders).toEqual([
 		{
@@ -258,9 +260,8 @@ test('adminHandleGet resolves user, org, soft-deleted, case, and separator-strip
 		},
 	])
 
-	const separators = await adminHandleGetCapability.handler(
-		{ handle: 'foo-bar' },
-		ctx,
+	const separators = await runCapabilityEffect(
+		adminHandleGetCapability.handler({ handle: 'foo-bar' }, ctx),
 	)
 	expect(separators).toMatchObject({
 		compact: 'foobar',
@@ -275,7 +276,9 @@ test('adminHandleGet resolves user, org, soft-deleted, case, and separator-strip
 		],
 	})
 
-	const unowned = await loadAdminHandleHolders(db, 'oldname')
+	const unowned = await runCapabilityEffect(
+		loadAdminHandleHolders(db, 'oldname'),
+	)
 	expect(unowned.holders).toEqual([
 		{
 			source: 'handle',
@@ -287,9 +290,8 @@ test('adminHandleGet resolves user, org, soft-deleted, case, and separator-strip
 		},
 	])
 
-	const missing = await adminHandleGetCapability.handler(
-		{ handle: 'zzznone' },
-		ctx,
+	const missing = await runCapabilityEffect(
+		adminHandleGetCapability.handler({ handle: 'zzznone' }, ctx),
 	)
 	expect(missing).toEqual({
 		compact: 'zzznone',
@@ -299,28 +301,37 @@ test('adminHandleGet resolves user, org, soft-deleted, case, and separator-strip
 	})
 
 	await expect(
-		adminHandleGetCapability.handler({ handle: '---' }, ctx),
+		runCapabilityEffect(
+			adminHandleGetCapability.handler({ handle: '---' }, ctx),
+		),
 	).rejects.toThrow('Handle is empty after reserved-name compaction.')
 
 	await expect(
-		findPublicOwnerIdentityByHandle({ db, handle: 'pat' }),
+		runCapabilityEffect(findPublicOwnerIdentityByHandle({ db, handle: 'pat' })),
 	).resolves.toMatchObject({ handle: 'pat', ownerId: patId })
 	await expect(
-		findPublicOwnerIdentityByHandle({ db, handle: 'acme-org' }),
+		runCapabilityEffect(
+			findPublicOwnerIdentityByHandle({ db, handle: 'acme-org' }),
+		),
 	).resolves.toBeNull()
 	await expect(
-		findPublicOwnerIdentityByHandle({ db, handle: 'paused' }),
+		runCapabilityEffect(
+			findPublicOwnerIdentityByHandle({ db, handle: 'paused' }),
+		),
 	).resolves.toBeNull()
 	await expect(
-		findPublicOwnerIdentityByHandle({ db, handle: 'foo_bar' }),
+		runCapabilityEffect(
+			findPublicOwnerIdentityByHandle({ db, handle: 'foo_bar' }),
+		),
 	).resolves.toBeNull()
 	await expect(
-		findPublicOwnerIdentityByHandle({ db, handle: 'gone-user' }),
+		runCapabilityEffect(
+			findPublicOwnerIdentityByHandle({ db, handle: 'gone-user' }),
+		),
 	).resolves.toBeNull()
 
-	const suspended = await adminHandleGetCapability.handler(
-		{ handle: 'paused' },
-		ctx,
+	const suspended = await runCapabilityEffect(
+		adminHandleGetCapability.handler({ handle: 'paused' }, ctx),
 	)
 	expect(suspended.holders.map((holder) => holder.source).sort()).toEqual([
 		'handle',
@@ -347,9 +358,8 @@ test('adminHandleGet resolves user, org, soft-deleted, case, and separator-strip
 	for (const spelling of spellings) {
 		insertOverflow.run(spelling, '2026-04-01T00:00:00.000Z')
 	}
-	const overflow = await adminHandleGetCapability.handler(
-		{ handle: 'abc-defghij' },
-		ctx,
+	const overflow = await runCapabilityEffect(
+		adminHandleGetCapability.handler({ handle: 'abc-defghij' }, ctx),
 	)
 	expect(overflow.compact).toBe(compact)
 	expect(overflow.holders).toHaveLength(50)

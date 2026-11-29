@@ -1,6 +1,4 @@
-// effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { credentialFillPlacementSchema } from '#worker/credentials/fill-placement.ts'
@@ -40,28 +38,26 @@ export const secretProviderListCapability = defineDomainCapability(
 			),
 		}),
 		handler: (_args, ctx) =>
-			runEdge(
-				Effect.fn('secret-provider-list.secretProviderList')(function* () {
-					yield* Effect.try({
-						try: () => requireMcpUser(ctx.callerContext),
-						catch: (error) => error,
-					})
-					yield* authorizeSecretOrgWide(ctx, 'secret:use')
-					const bindings = yield* listBoundSecretProviders({
-							env: ctx.env,
-							userId: ownerIdFromCaller(ctx.callerContext),
-						})
-					return {
-						bindings: bindings.map((binding) => ({
-							credential_id: binding.credentialId,
-							provider: binding.providerId,
-							package_id: binding.packageId,
-							door_secret_name: binding.doorSecretName,
-							placement: binding.placement,
-							config: binding.config,
-						})),
-					}
-				})(),
-			),
+			Effect.fn('secret-provider-list.secretProviderList')(function* () {
+				yield* Effect.try({
+					try: () => requireMcpUser(ctx.callerContext),
+					catch: (error) => error,
+				})
+				yield* authorizeSecretOrgWide(ctx, 'secret:use')
+				const bindings = yield* listBoundSecretProviders({
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+				})
+				return {
+					bindings: bindings.map((binding) => ({
+						credential_id: binding.credentialId,
+						provider: binding.providerId,
+						package_id: binding.packageId,
+						door_secret_name: binding.doorSecretName,
+						placement: binding.placement,
+						config: binding.config,
+					})),
+				}
+			})(),
 	},
 )

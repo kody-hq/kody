@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -73,18 +74,24 @@ test('admin reserved username capabilities: admin-only, audit, permanent refusal
 		BUNDLE_ARTIFACTS_KV: kv,
 	})
 	await expect(
-		adminReservedUsernameListCapability.handler({}, userCtx),
-	).rejects.toThrow('lacks required role "admin"')
-	await expect(
-		adminReservedUsernameAddCapability.handler(
-			{ usernames: ['brandnew'] },
-			userCtx,
+		runCapabilityEffect(
+			adminReservedUsernameListCapability.handler({}, userCtx),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	await expect(
-		adminReservedUsernameRemoveCapability.handler(
-			{ usernames: ['faq'] },
-			userCtx,
+		runCapabilityEffect(
+			adminReservedUsernameAddCapability.handler(
+				{ usernames: ['brandnew'] },
+				userCtx,
+			),
+		),
+	).rejects.toThrow('lacks required role "admin"')
+	await expect(
+		runCapabilityEffect(
+			adminReservedUsernameRemoveCapability.handler(
+				{ usernames: ['faq'] },
+				userCtx,
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(logAuditEventSpy).toHaveBeenCalledWith(
@@ -120,15 +127,19 @@ test('admin reserved username capabilities: admin-only, audit, permanent refusal
 		APP_DB: db,
 		BUNDLE_ARTIFACTS_KV: kv,
 	})
-	const listed = await adminReservedUsernameListCapability.handler({}, adminCtx)
+	const listed = await runCapabilityEffect(
+		adminReservedUsernameListCapability.handler({}, adminCtx),
+	)
 	expect(listed.reservedUsernames.added).toEqual([])
 	expect(listed.reservedUsernames.removed).toEqual([])
 	expect(listed.reservedUsernames.builtIn).toContain('autodiscover')
 	expect(listed.reservedUsernames.conflicts).toEqual([])
 
-	const added = await adminReservedUsernameAddCapability.handler(
-		{ usernames: ['brandnew'] },
-		adminCtx,
+	const added = await runCapabilityEffect(
+		adminReservedUsernameAddCapability.handler(
+			{ usernames: ['brandnew'] },
+			adminCtx,
+		),
 	)
 	expect(added.reservedUsernames.added).toEqual(['brandnew'])
 	expect(added.reservedUsernames.conflicts).toEqual([
@@ -143,9 +154,11 @@ test('admin reserved username capabilities: admin-only, audit, permanent refusal
 	)
 
 	await expect(
-		adminReservedUsernameRemoveCapability.handler(
-			{ usernames: ['kody'] },
-			adminCtx,
+		runCapabilityEffect(
+			adminReservedUsernameRemoveCapability.handler(
+				{ usernames: ['kody'] },
+				adminCtx,
+			),
 		),
 	).rejects.toThrow('cannot be unreserved')
 	expect(logAuditEventSpy).toHaveBeenCalledWith(
@@ -156,9 +169,11 @@ test('admin reserved username capabilities: admin-only, audit, permanent refusal
 		}),
 	)
 
-	const unreserved = await adminReservedUsernameRemoveCapability.handler(
-		{ usernames: ['faq'] },
-		adminCtx,
+	const unreserved = await runCapabilityEffect(
+		adminReservedUsernameRemoveCapability.handler(
+			{ usernames: ['faq'] },
+			adminCtx,
+		),
 	)
 	expect(unreserved.reservedUsernames.removed).toEqual(['faq'])
 	expect(unreserved.reservedUsernames.added).toEqual(['brandnew'])

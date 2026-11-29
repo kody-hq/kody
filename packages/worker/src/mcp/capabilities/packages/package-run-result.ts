@@ -1,12 +1,9 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -39,20 +36,21 @@ const packageRunResultEffect = Effect.fn('package-run-result.packageRunResult')(
 			catch: (error) => error,
 		})
 		const owner = yield* resolvePackageOwnerContext(ctx.env, {
-				user,
-				request: requireMcpRequest(ctx.callerContext),
-			})
-		const { getPackageRunForUser } = yield* legacy(
+			user,
+			request: requireMcpRequest(ctx.callerContext),
+		})
+		const { getPackageRunForUser } = yield* outbound(
 			'import:package-workflows',
 			() => import('#worker/package-runtime/package-workflows.ts'),
-		)
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
 		// package:read follows package runs only: any other workflow run
 		// stays behind job:read (workflowRunList).
 		const run = yield* getPackageRunForUser({
-				env: ctx.env,
-				userId: owner.ownerUserId,
-				id: args.workflow_id,
-			})
+			env: ctx.env,
+			userId: owner.ownerUserId,
+			id: args.workflow_id,
+		})
 		const state = {
 			status: run?.status ?? null,
 			progress: run?.progress ?? null,
@@ -143,6 +141,6 @@ export const packageRunResultCapability = defineDomainCapability(
 				.nullable()
 				.describe('Why the run errored; null otherwise.'),
 		}),
-		handler: (args, ctx) => runEdge(packageRunResultEffect(args, ctx)),
+		handler: (args, ctx) => packageRunResultEffect(args, ctx),
 	},
 )

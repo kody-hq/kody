@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -36,9 +37,11 @@ function createContext(roles: Array<string>) {
 
 test('admin orphan package storage cleanup enforces admin role, previews by default, and applies only when asked', async () => {
 	await expect(
-		adminOrphanPackageStorageCleanupCapability.handler(
-			{},
-			createContext(['user']),
+		runCapabilityEffect(
+			adminOrphanPackageStorageCleanupCapability.handler(
+				{},
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.cleanupOrphanedPackageStorageBuckets).not.toHaveBeenCalled()
@@ -64,9 +67,11 @@ test('admin orphan package storage cleanup enforces admin role, previews by defa
 		skippedCount: 0,
 		orphans: [orphan],
 	})
-	await adminOrphanPackageStorageCleanupCapability.handler(
-		{},
-		createContext(['admin']),
+	await runCapabilityEffect(
+		adminOrphanPackageStorageCleanupCapability.handler(
+			{},
+			createContext(['admin']),
+		),
 	)
 	expect(mocks.cleanupOrphanedPackageStorageBuckets).toHaveBeenLastCalledWith({
 		env: expect.anything(),
@@ -81,9 +86,11 @@ test('admin orphan package storage cleanup enforces admin role, previews by defa
 		skippedCount: 0,
 		orphans: [orphan],
 	})
-	const result = await adminOrphanPackageStorageCleanupCapability.handler(
-		{ apply: true, limit: 5 },
-		createContext(['admin']),
+	const result = await runCapabilityEffect(
+		adminOrphanPackageStorageCleanupCapability.handler(
+			{ apply: true, limit: 5 },
+			createContext(['admin']),
+		),
 	)
 	expect(mocks.cleanupOrphanedPackageStorageBuckets).toHaveBeenLastCalledWith({
 		env: expect.anything(),
@@ -120,9 +127,11 @@ test('admin orphan package storage cleanup audits partial failures as failure', 
 		skippedCount: 0,
 		orphans: [],
 	})
-	await adminOrphanPackageStorageCleanupCapability.handler(
-		{ apply: true },
-		createContext(['admin']),
+	await runCapabilityEffect(
+		adminOrphanPackageStorageCleanupCapability.handler(
+			{ apply: true },
+			createContext(['admin']),
+		),
 	)
 	expect(auditEventSummaries()).toEqual([
 		'adminOrphanPackageStorageCleanup:failure',

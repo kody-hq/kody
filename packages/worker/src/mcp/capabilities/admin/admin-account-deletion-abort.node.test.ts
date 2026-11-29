@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -14,10 +16,9 @@ import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import { markAccountDeleting } from '#worker/account/deletion-state.ts'
 
 const mockModule = vi.hoisted(() => ({
-	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(async () => ({
-		persisted: false,
-		failedSinks: [],
-	})),
+	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
+		Effect.succeed({ persisted: false, failedSinks: [] }),
+	),
 }))
 
 vi.mock('#worker/audit-log.ts', async (importOriginal) => {
@@ -89,12 +90,14 @@ test('adminAccountDeletionAbort clears D1 and UserMeter fences', async () => {
 	})
 	const ctx = createAdminContext(db, meter.env)
 
-	await markAccountDeleting({
-		db,
-		dbUserId: 1,
-		now: new Date('2026-08-31T15:22:12.000Z'),
-		env: meter.env,
-	})
+	await runCapabilityEffect(
+		markAccountDeleting({
+			db,
+			dbUserId: 1,
+			now: new Date('2026-08-31T15:22:12.000Z'),
+			env: meter.env,
+		}),
+	)
 	expect(
 		sqlite.prepare(`SELECT deleting_at FROM users WHERE id = 1`).get(),
 	).toEqual({ deleting_at: '2026-08-31 15:22:12' })
@@ -102,12 +105,14 @@ test('adminAccountDeletionAbort clears D1 and UserMeter fences', async () => {
 		deletingAt: '2026-08-31 15:22:12',
 	})
 
-	const result = await adminAccountDeletionAbortCapability.handler(
-		{
-			stable_user_id: stableUserId,
-			reason: abortReason,
-		},
-		ctx,
+	const result = await runCapabilityEffect(
+		adminAccountDeletionAbortCapability.handler(
+			{
+				stable_user_id: stableUserId,
+				reason: abortReason,
+			},
+			ctx,
+		),
 	)
 	expect(result).toEqual({ aborted: true })
 	expect(
@@ -130,12 +135,14 @@ test('adminAccountDeletionAbort fails closed for an unknown user', async () => {
 	const missingUserId = testStableUserIdFromEmail('missing@example.com')
 
 	await expect(
-		adminAccountDeletionAbortCapability.handler(
-			{
-				stable_user_id: missingUserId,
-				reason: abortReason,
-			},
-			ctx,
+		runCapabilityEffect(
+			adminAccountDeletionAbortCapability.handler(
+				{
+					stable_user_id: missingUserId,
+					reason: abortReason,
+				},
+				ctx,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>

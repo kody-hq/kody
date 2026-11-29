@@ -1,4 +1,3 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import {
 	catchThrown,
 	adminMutationCapabilityAccess,
@@ -6,7 +5,6 @@ import {
 	resolveActingAdminPerson,
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -216,9 +214,9 @@ const runFollowUp = Effect.fn('admin-platform-feedback-update.runFollowUp')(
 		unknown
 	> {
 		const existing = yield* getPlatformFeedbackForAdmin({
-				db: input.env.APP_DB,
-				feedbackId: input.feedbackId,
-			})
+			db: input.env.APP_DB,
+			feedbackId: input.feedbackId,
+		})
 		if (!existing)
 			return yield* Effect.fail(
 				new PlatformFeedbackNotFoundError(input.feedbackId),
@@ -245,9 +243,9 @@ const runFollowUp = Effect.fn('admin-platform-feedback-update.runFollowUp')(
 			)
 		}
 		const contact = yield* readPlatformFeedbackSubmitterContact({
-				db: input.env.APP_DB,
-				stableUserId: existing.submitterUserId,
-			})
+			db: input.env.APP_DB,
+			stableUserId: existing.submitterUserId,
+		})
 		if (!contact.reachable) {
 			return yield* Effect.fail(
 				new McpCallerError(
@@ -255,14 +253,15 @@ const runFollowUp = Effect.fn('admin-platform-feedback-update.runFollowUp')(
 				),
 			)
 		}
-		const { feedback, followUp } = yield* recordPlatformFeedbackFollowUpForAdmin({
-					db: input.env.APP_DB,
-					feedbackId: input.feedbackId,
-					reviewerUserId: input.reviewerUserId,
-					adminNote: input.adminNote,
-					resolutionNote: input.userMessage,
-					resolutionPrUrls: input.prUrls,
-				})
+		const { feedback, followUp } =
+			yield* recordPlatformFeedbackFollowUpForAdmin({
+				db: input.env.APP_DB,
+				feedbackId: input.feedbackId,
+				reviewerUserId: input.reviewerUserId,
+				adminNote: input.adminNote,
+				resolutionNote: input.userMessage,
+				resolutionPrUrls: input.prUrls,
+			})
 		if (!isPlatformFeedbackOutcomeStatus(feedback.status)) {
 			return yield* Effect.fail(
 				new PlatformFeedbackFollowUpError(
@@ -310,118 +309,116 @@ export const adminPlatformFeedbackUpdateCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const admin = yield* resolveActingAdminPerson(ctx)
-					let reopenedFrom: string | null = null
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminPlatformFeedbackUpdate',
-						Effect.gen(function* () {
-							return yield* Effect.gen(function* (): Effect.fn.Return<
-								z.infer<typeof outputSchema>,
-								unknown
-							> {
-								if (args.action === 'follow_up') {
-									const { feedback, contact } = yield* runFollowUp({
-										env: ctx.env,
-										feedbackId: args.id,
-										reviewerUserId: admin.stableUserId,
-										adminNote: args.admin_note,
-										userMessage: args.user_message,
-										prUrls: args.pr_urls,
-									})
-									return {
-										feedback: formatAdminPlatformFeedbackRecord(feedback),
-										outcome_email: { sent: true, reason: null },
-										submitter_contact:
-											formatAdminPlatformFeedbackSubmitterContact(contact),
-										content_warning: platformFeedbackContentWarning,
-									}
-								}
-								const existing = yield* getPlatformFeedbackForAdmin({
-											db: ctx.env.APP_DB,
-											feedbackId: args.id,
-										})
-								if (!existing)
-									return yield* Effect.fail(
-										new PlatformFeedbackNotFoundError(args.id),
-									)
-								// Read before writing so a lookup failure cannot mask a stored
-								// (and possibly emailed) outcome.
-								const contact = yield* readPlatformFeedbackSubmitterContact({
-											db: ctx.env.APP_DB,
-											stableUserId: existing.submitterUserId,
-										})
-								const action = args.action
-								const { feedback, didChangeStatus, previousStatus } =
-									yield* updatePlatformFeedbackForAdmin({
-											db: ctx.env.APP_DB,
-											feedbackId: args.id,
-											reviewerUserId: admin.stableUserId,
-											action,
-											adminNote: args.admin_note,
-											resolutionNote: args.user_message,
-											resolutionPrUrls: args.pr_urls,
-										})
-								const outcome = {
-									didChangeStatus,
-									status: feedback.status,
-								}
-								// A reopen (triage from resolved/dismissed) returns null here,
-								// so it never sends an outcome email.
-								const outcomeEmail =
-									args.action === 'triage'
-										? null
-										: shouldSendPlatformFeedbackOutcomeEmail(outcome)
-											? formatOutcomeEmail(
-													yield* sendOutcomeEmailSafely({
-														env: ctx.env,
-														feedback,
-														status: outcome.status,
-														userMessage: feedback.resolutionNote ?? undefined,
-														prUrls: feedback.resolutionPrUrls,
-													}),
-												)
-											: {
-													sent: false,
-													reason: `feedback was already ${feedback.status}; use action "follow_up" to email a new note`,
-												}
-								reopenedFrom =
-									args.action === 'triage' &&
-									didChangeStatus &&
-									isPlatformFeedbackOutcomeStatus(previousStatus)
-										? previousStatus
-										: null
+			return Effect.gen(function* () {
+				const admin = yield* resolveActingAdminPerson(ctx)
+				let reopenedFrom: string | null = null
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminPlatformFeedbackUpdate',
+					Effect.gen(function* () {
+						return yield* Effect.gen(function* (): Effect.fn.Return<
+							z.infer<typeof outputSchema>,
+							unknown
+						> {
+							if (args.action === 'follow_up') {
+								const { feedback, contact } = yield* runFollowUp({
+									env: ctx.env,
+									feedbackId: args.id,
+									reviewerUserId: admin.stableUserId,
+									adminNote: args.admin_note,
+									userMessage: args.user_message,
+									prUrls: args.pr_urls,
+								})
 								return {
 									feedback: formatAdminPlatformFeedbackRecord(feedback),
-									outcome_email: outcomeEmail,
+									outcome_email: { sent: true, reason: null },
 									submitter_contact:
 										formatAdminPlatformFeedbackSubmitterContact(contact),
 									content_warning: platformFeedbackContentWarning,
 								}
-							}).pipe(
-								catchThrown((error) =>
-									Effect.gen(function* () {
-										// Missing ids, invalid transitions, concurrent updates, and
-										// submission limits are caller-clearable; keep them off Sentry.
-										if (isPlatformFeedbackDomainError(error)) {
-											return yield* Effect.fail(
-												new McpCallerError(error.message, { cause: error }),
+							}
+							const existing = yield* getPlatformFeedbackForAdmin({
+								db: ctx.env.APP_DB,
+								feedbackId: args.id,
+							})
+							if (!existing)
+								return yield* Effect.fail(
+									new PlatformFeedbackNotFoundError(args.id),
+								)
+							// Read before writing so a lookup failure cannot mask a stored
+							// (and possibly emailed) outcome.
+							const contact = yield* readPlatformFeedbackSubmitterContact({
+								db: ctx.env.APP_DB,
+								stableUserId: existing.submitterUserId,
+							})
+							const action = args.action
+							const { feedback, didChangeStatus, previousStatus } =
+								yield* updatePlatformFeedbackForAdmin({
+									db: ctx.env.APP_DB,
+									feedbackId: args.id,
+									reviewerUserId: admin.stableUserId,
+									action,
+									adminNote: args.admin_note,
+									resolutionNote: args.user_message,
+									resolutionPrUrls: args.pr_urls,
+								})
+							const outcome = {
+								didChangeStatus,
+								status: feedback.status,
+							}
+							// A reopen (triage from resolved/dismissed) returns null here,
+							// so it never sends an outcome email.
+							const outcomeEmail =
+								args.action === 'triage'
+									? null
+									: shouldSendPlatformFeedbackOutcomeEmail(outcome)
+										? formatOutcomeEmail(
+												yield* sendOutcomeEmailSafely({
+													env: ctx.env,
+													feedback,
+													status: outcome.status,
+													userMessage: feedback.resolutionNote ?? undefined,
+													prUrls: feedback.resolutionPrUrls,
+												}),
 											)
-										}
-										return yield* Effect.fail(error)
-									}),
-								),
-							)
-						}),
-						{
-							successReason: ({ feedback, outcome_email }) =>
-								`feedback_id=${feedback.id};status=${feedback.status};action=${args.action};emailed=${outcome_email?.sent ?? 'n/a'}${reopenedFrom ? `;reopened_from=${reopenedFrom}` : ''}`,
-						},
-					)
-				}),
-			)
+										: {
+												sent: false,
+												reason: `feedback was already ${feedback.status}; use action "follow_up" to email a new note`,
+											}
+							reopenedFrom =
+								args.action === 'triage' &&
+								didChangeStatus &&
+								isPlatformFeedbackOutcomeStatus(previousStatus)
+									? previousStatus
+									: null
+							return {
+								feedback: formatAdminPlatformFeedbackRecord(feedback),
+								outcome_email: outcomeEmail,
+								submitter_contact:
+									formatAdminPlatformFeedbackSubmitterContact(contact),
+								content_warning: platformFeedbackContentWarning,
+							}
+						}).pipe(
+							catchThrown((error) =>
+								Effect.gen(function* () {
+									// Missing ids, invalid transitions, concurrent updates, and
+									// submission limits are caller-clearable; keep them off Sentry.
+									if (isPlatformFeedbackDomainError(error)) {
+										return yield* Effect.fail(
+											new McpCallerError(error.message, { cause: error }),
+										)
+									}
+									return yield* Effect.fail(error)
+								}),
+							),
+						)
+					}),
+					{
+						successReason: ({ feedback, outcome_email }) =>
+							`feedback_id=${feedback.id};status=${feedback.status};action=${args.action};emailed=${outcome_email?.sent ?? 'n/a'}${reopenedFrom ? `;reopened_from=${reopenedFrom}` : ''}`,
+					},
+				)
+			})
 		},
 	},
 )

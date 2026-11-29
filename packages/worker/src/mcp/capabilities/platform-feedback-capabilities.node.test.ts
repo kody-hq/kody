@@ -973,22 +973,26 @@ test('admin platform feedback reopen to triaged needs an admin and a note, recor
 	const sqlite = new DatabaseSync(':memory:')
 	sqlite.exec(platformFeedbackTestSchemaSql)
 	const feedbackDb = createD1FromSqlite(sqlite)
-	const submitted = await actual.submitPlatformFeedback({
-		db: feedbackDb,
-		submitterUserId: 'reporter-1',
-		submitterUsername: 'reporter-1-name',
-		submitterEmail: 'reporter-1@example.com',
-		category: 'bug',
-		summary: 'Synthetic reopen fixture',
-		details: 'Synthetic details for the reopen capability test.',
-	})
-	await actual.updatePlatformFeedbackForAdmin({
-		db: feedbackDb,
-		feedbackId: submitted.id,
-		reviewerUserId: 'admin-0',
-		action: 'resolve',
-		resolutionNote: 'Shipped.',
-	})
+	const submitted = await runCapabilityEffect(
+		actual.submitPlatformFeedback({
+			db: feedbackDb,
+			submitterUserId: 'reporter-1',
+			submitterUsername: 'reporter-1-name',
+			submitterEmail: 'reporter-1@example.com',
+			category: 'bug',
+			summary: 'Synthetic reopen fixture',
+			details: 'Synthetic details for the reopen capability test.',
+		}),
+	)
+	await runCapabilityEffect(
+		actual.updatePlatformFeedbackForAdmin({
+			db: feedbackDb,
+			feedbackId: submitted.id,
+			reviewerUserId: 'admin-0',
+			action: 'resolve',
+			resolutionNote: 'Shipped.',
+		}),
+	)
 	const readRow = () =>
 		sqlite
 			.prepare(`SELECT * FROM platform_feedback WHERE id = ?`)
@@ -1114,11 +1118,13 @@ test('admin platform feedback reopen to triaged needs an admin and a note, recor
 	expect(retry.feedback.reopen_history).toHaveLength(1)
 	expect(mockModule.sendPlatformFeedbackOutcomeEmail).not.toHaveBeenCalled()
 
-	const submitterView = await actual.getPlatformFeedbackForSubmitter({
-		db: feedbackDb,
-		feedbackId: submitted.id,
-		submitterUserId: 'reporter-1',
-	})
+	const submitterView = await runCapabilityEffect(
+		actual.getPlatformFeedbackForSubmitter({
+			db: feedbackDb,
+			feedbackId: submitted.id,
+			submitterUserId: 'reporter-1',
+		}),
+	)
 	expect(JSON.stringify(submitterView)).not.toContain('synthetic regression')
 	mockModule.getPlatformFeedbackForAdmin.mockReset()
 	mockModule.updatePlatformFeedbackForAdmin.mockReset()

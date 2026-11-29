@@ -1,7 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	listSoftDeletePurgeCandidates,
@@ -80,48 +77,46 @@ export const adminSoftDeletePurgeRunCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const dryRun = args.dryRun ?? true
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminSoftDeletePurgeRun',
-						Effect.gen(function* () {
-							if (dryRun) {
-								const preview = yield* listSoftDeletePurgeCandidates({
-											env: ctx.env,
-											batchSize: args.batchSize,
-										})
-								return {
-									dryRun: true,
-									legacyDryRun: true,
-									scanned: preview.scanned,
-									purged: 0,
-									failed: 0,
-									timeBudgetExhausted: false,
-									outcomes: preview.candidates.map((candidate) => ({
-										kind: candidate.kind,
-										id: candidate.id,
-										outcome: 'would_purge' as const,
-										...(candidate.legacy ? { legacy: true as const } : {}),
-									})),
-								}
+			return Effect.gen(function* () {
+				const dryRun = args.dryRun ?? true
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminSoftDeletePurgeRun',
+					Effect.gen(function* () {
+						if (dryRun) {
+							const preview = yield* listSoftDeletePurgeCandidates({
+								env: ctx.env,
+								batchSize: args.batchSize,
+							})
+							return {
+								dryRun: true,
+								legacyDryRun: true,
+								scanned: preview.scanned,
+								purged: 0,
+								failed: 0,
+								timeBudgetExhausted: false,
+								outcomes: preview.candidates.map((candidate) => ({
+									kind: candidate.kind,
+									id: candidate.id,
+									outcome: 'would_purge' as const,
+									...(candidate.legacy ? { legacy: true as const } : {}),
+								})),
 							}
-							const result = yield* pruneSoftDeleted({
-									env: ctx.env,
-									enableWrites: true,
-									batchSize: args.batchSize,
-									timeBudgetMs: adminSoftDeletePurgeRunTimeBudgetMs,
-								})
-							return result
-						}),
-						{
-							successReason: (result) =>
-								`dry_run=${result.dryRun};scanned=${result.scanned};purged=${result.purged};failed=${result.failed}`,
-						},
-					)
-				}),
-			)
+						}
+						const result = yield* pruneSoftDeleted({
+							env: ctx.env,
+							enableWrites: true,
+							batchSize: args.batchSize,
+							timeBudgetMs: adminSoftDeletePurgeRunTimeBudgetMs,
+						})
+						return result
+					}),
+					{
+						successReason: (result) =>
+							`dry_run=${result.dryRun};scanned=${result.scanned};purged=${result.purged};failed=${result.failed}`,
+					},
+				)
+			})
 		},
 	},
 )

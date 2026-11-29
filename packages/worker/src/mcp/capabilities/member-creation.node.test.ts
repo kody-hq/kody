@@ -59,22 +59,22 @@ async function setup() {
 				ids[username],
 			)
 			.run()
-		await provisionPersonalOrg(db, {
-			stableUserId: ids[username],
-			username,
-			createdAt: now,
-		})
+		await runCapabilityEffect(
+			provisionPersonalOrg(db, {
+				stableUserId: ids[username],
+				username,
+				createdAt: now,
+			}),
+		)
 	}
 	// Bea owns the team org; Ann is a Member.
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runCapabilityEffect(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: personIdFromStored(ids.bea),
 			audit: createTestOrgAuditWriter(),
 			slug: 'quillworks-co',
 			displayName: 'Quillworks',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const row = await db
@@ -104,11 +104,13 @@ async function setup() {
 		}),
 	})
 	const setCredentials = async (credentials: boolean) => {
-		const result = await updateOrgMemberCreation(db, {
-			orgId,
-			credentials,
-			audit: createTestOrgAuditWriter(),
-		})
+		const result = await runCapabilityEffect(
+			updateOrgMemberCreation(db, {
+				orgId,
+				credentials,
+				audit: createTestOrgAuditWriter(),
+			}),
+		)
 		if (!result.ok) throw new Error(result.error)
 	}
 	return { as, setCredentials }

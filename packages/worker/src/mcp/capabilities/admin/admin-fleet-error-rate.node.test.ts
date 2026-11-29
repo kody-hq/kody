@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -66,7 +67,7 @@ test('adminFleetErrorRate rejects non-admins and returns private-safe aggregates
 
 	const userCtx = createContext(['user'], db)
 	await expect(
-		adminFleetErrorRateCapability.handler({}, userCtx),
+		runCapabilityEffect(adminFleetErrorRateCapability.handler({}, userCtx)),
 	).rejects.toThrow('lacks required role "admin"')
 
 	loadMocks.loadAdminFleetErrorRateData.mockResolvedValue({
@@ -112,7 +113,9 @@ test('adminFleetErrorRate rejects non-admins and returns private-safe aggregates
 	})
 
 	const adminCtx = createContext(['admin'], db)
-	const result = await adminFleetErrorRateCapability.handler({}, adminCtx)
+	const result = await runCapabilityEffect(
+		adminFleetErrorRateCapability.handler({}, adminCtx),
+	)
 	expect(result.snapshot.available).toBe(true)
 	expect(result.daily[0]).toMatchObject({
 		day: '2026-10-20',

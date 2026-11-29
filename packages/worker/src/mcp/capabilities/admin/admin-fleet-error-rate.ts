@@ -1,5 +1,3 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import {
 	adminFleetErrorRateDefaultDays,
@@ -182,26 +180,24 @@ export const adminFleetErrorRateCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminFleetErrorRate',
-					loadAdminFleetErrorRateData({
-							env: ctx.env,
-							days: args.days,
-							stableUserId: args.stableUserId,
-						}),
-					{
-						successReason: (result) =>
-							[
-								`days=${result.days}`,
-								`daily_available=${result.dailyAvailable}`,
-								`by_error_name_available=${result.byErrorName.available}`,
-								`snapshot_available=${result.snapshot.available}`,
-								result.filter ? `filter=stable_user_id` : 'filter=fleet',
-							].join(';'),
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminFleetErrorRate',
+				loadAdminFleetErrorRateData({
+					env: ctx.env,
+					days: args.days,
+					stableUserId: args.stableUserId,
+				}),
+				{
+					successReason: (result) =>
+						[
+							`days=${result.days}`,
+							`daily_available=${result.dailyAvailable}`,
+							`by_error_name_available=${result.byErrorName.available}`,
+							`snapshot_available=${result.snapshot.available}`,
+							result.filter ? `filter=stable_user_id` : 'filter=fleet',
+						].join(';'),
+				},
 			)
 		},
 	},

@@ -1,4 +1,3 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import {
 	catchThrown,
 	adminCapabilityAccess,
@@ -6,7 +5,6 @@ import {
 	resolveActingAdminPerson,
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { kv, d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { z } from 'zod'
 import {
@@ -221,19 +219,19 @@ export const scanPackageCredentialSupplierReportStep = Effect.fn(
 	limit: number
 }) {
 	const packages = yield* listSavedPackagesPage(input.env.APP_DB, {
-			afterId: input.state.cursor,
-			limit: input.limit + 1,
-		})
+		afterId: input.state.cursor,
+		limit: input.limit + 1,
+	})
 	const page = packages.slice(0, input.limit)
 	for (const savedPackage of page) {
 		const packageCounts = emptyCounts()
 		yield* Effect.gen(function* () {
 			const loaded = yield* loadPackageSourceBySourceId({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					userId: savedPackage.userId,
-					sourceId: savedPackage.sourceId,
-				})
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: savedPackage.userId,
+				sourceId: savedPackage.sourceId,
+			})
 			const analysis = yield* analyzePackageCredentialSupplierSource({
 				files: loaded.files,
 				manifestPath: loaded.source.manifest_path,
@@ -281,63 +279,57 @@ export const adminPackageCredentialSupplierReportCapability =
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminPackageCredentialSupplierReport',
-						Effect.gen(function* () {
-							yield* resolveActingAdminPerson(ctx)
-							const runId = args.runId ?? crypto.randomUUID()
-							const key = `${reportKeyPrefix}${runId}`
-							const current = args.runId
-								? yield* kv(
-										'admin-package-credential-supplier-report.get_report_state',
-										() =>
-											ctx.env.BUNDLE_ARTIFACTS_KV.get<ReportState>(key, 'json'),
-									)
-								: null
-							if (args.runId && !current) {
-								return yield* Effect.fail(
-									new Error('Credential supplier report run was not found.'),
-								)
-							}
-							const state: ReportState = current ?? {
-								cursor: null,
-								complete: false,
-								counts: emptyCounts(),
-							}
-							if (!state.complete) {
-								yield* scanPackageCredentialSupplierReportStep({
-									env: ctx.env,
-									baseUrl: ctx.callerContext.baseUrl,
-									state,
-									limit: args.limit,
-								})
-								yield* kv(
-									'admin-package-credential-supplier-report.put_report_state',
+			return Effect.gen(function* () {
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminPackageCredentialSupplierReport',
+					Effect.gen(function* () {
+						yield* resolveActingAdminPerson(ctx)
+						const runId = args.runId ?? crypto.randomUUID()
+						const key = `${reportKeyPrefix}${runId}`
+						const current = args.runId
+							? yield* kv(
+									'admin-package-credential-supplier-report.get_report_state',
 									() =>
-										ctx.env.BUNDLE_ARTIFACTS_KV.put(
-											key,
-											JSON.stringify(state),
-											{
-												expirationTtl: reportTtlSeconds,
-											},
-										),
+										ctx.env.BUNDLE_ARTIFACTS_KV.get<ReportState>(key, 'json'),
 								)
-							}
-							return {
-								runId,
-								complete: state.complete,
-								counts: state.counts,
-							}
-						}),
-						{
-							successReason: (result) =>
-								`complete=${String(result.complete)};visitorCalls=${String(result.counts.packagesCallingCredentialVisitor)};ownerNeeds=${String(result.counts.ownerCredentialForVisitorsNeeds)}`,
-						},
-					)
-				}),
-			)
+							: null
+						if (args.runId && !current) {
+							return yield* Effect.fail(
+								new Error('Credential supplier report run was not found.'),
+							)
+						}
+						const state: ReportState = current ?? {
+							cursor: null,
+							complete: false,
+							counts: emptyCounts(),
+						}
+						if (!state.complete) {
+							yield* scanPackageCredentialSupplierReportStep({
+								env: ctx.env,
+								baseUrl: ctx.callerContext.baseUrl,
+								state,
+								limit: args.limit,
+							})
+							yield* kv(
+								'admin-package-credential-supplier-report.put_report_state',
+								() =>
+									ctx.env.BUNDLE_ARTIFACTS_KV.put(key, JSON.stringify(state), {
+										expirationTtl: reportTtlSeconds,
+									}),
+							)
+						}
+						return {
+							runId,
+							complete: state.complete,
+							counts: state.counts,
+						}
+					}),
+					{
+						successReason: (result) =>
+							`complete=${String(result.complete)};visitorCalls=${String(result.counts.packagesCallingCredentialVisitor)};ownerNeeds=${String(result.counts.ownerCredentialForVisitorsNeeds)}`,
+					},
+				)
+			})
 		},
 	})

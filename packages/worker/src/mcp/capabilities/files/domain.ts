@@ -14,6 +14,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	getFileStorage,
+	// effect-migration: needs packages/worker/src/files/storage-settings.ts:configureFileStorage to expose the resolved lease write result
 	configureFileStorage,
 } from '#worker/files/storage-settings.ts'
 import {
@@ -55,6 +56,7 @@ import {
 	listFileDirectory,
 	previewFileMove,
 	getFileCollaboration,
+	// effect-migration: needs packages/worker/src/files/service.ts:commentOnFile,deleteFile,manageFile,patchPage,writeFile to expose the resolved lease write results
 	commentOnFile,
 	deleteFile,
 	manageFile,
@@ -168,11 +170,11 @@ export const filesDomain = defineDomain({
 					const chunks = []
 					for (const item of items) {
 						const result = yield* getFileAsset(
-								ctx,
-								item.file_id,
-								item.revision_id,
-								`bytes=${item.offset}-${item.offset + item.length - 1}`,
-							)
+							ctx,
+							item.file_id,
+							item.revision_id,
+							`bytes=${item.offset}-${item.offset + item.length - 1}`,
+						)
 						if (result.range === false && item.offset !== result.revision.bytes)
 							return yield* Effect.fail(
 								new McpCallerError(`Offset is outside file ${item.file_id}.`),
@@ -216,8 +218,7 @@ export const filesDomain = defineDomain({
 				destination: z.string(),
 				fileId: fileIdSchema,
 			}),
-			handler: (args, ctx) =>
-				prepareSharedCopy(ctx, args),
+			handler: (args, ctx) => prepareSharedCopy(ctx, args),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -229,8 +230,7 @@ export const filesDomain = defineDomain({
 				'Copy one item from a prepared shared-folder copy. Start at index zero, use the same ticket and index to retry, and continue through count minus one.',
 			inputSchema: publicCopyStepSchema,
 			outputSchema: z.object({ ok: z.literal(true) }),
-			handler: (args, ctx) =>
-				copySharedItem(ctx, args),
+			handler: (args, ctx) => copySharedItem(ctx, args),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -276,8 +276,7 @@ export const filesDomain = defineDomain({
 				'Read file storage connections. Workspace owners only. Storage is hidden from the ordinary file browsing experience.',
 			inputSchema: z.object({}),
 			outputSchema: fileStorageStatusSchema,
-			handler: (_args, ctx) =>
-				getFileStorage(ctx),
+			handler: (_args, ctx) => getFileStorage(ctx),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -291,8 +290,7 @@ export const filesDomain = defineDomain({
 				configuration: fileStorageConfigSchema.nullable(),
 			}),
 			outputSchema: fileStorageStatusSchema,
-			handler: (args, ctx) =>
-				configureFileStorage(ctx, args.configuration),
+			handler: (args, ctx) => configureFileStorage(ctx, args.configuration),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -310,8 +308,7 @@ export const filesDomain = defineDomain({
 				revisions: fileMetadataSchema.shape.revisions,
 				nextCursor: fileIdSchema.nullable(),
 			}),
-			handler: (args, ctx) =>
-				getFileHistory(ctx, args.file_id, args.cursor),
+			handler: (args, ctx) => getFileHistory(ctx, args.file_id, args.cursor),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -421,7 +418,11 @@ export const filesDomain = defineDomain({
 			}),
 			handler: (args, ctx) =>
 				Effect.gen(function* () {
-					const signed = yield* mintFileAssetUrl(ctx, args.file_id, args.minutes)
+					const signed = yield* mintFileAssetUrl(
+						ctx,
+						args.file_id,
+						args.minutes,
+					)
 					return {
 						...signed,
 						url: new URL(signed.href, getAppBaseUrl(ctx)).href,
@@ -480,8 +481,7 @@ export const filesDomain = defineDomain({
 				nextCursor: z.string().nullable(),
 				commentCursors: z.record(z.string(), z.string().nullable()),
 			}),
-			handler: (args, ctx) =>
-				commentOnFile(ctx, args.file_id, args.command),
+			handler: (args, ctx) => commentOnFile(ctx, args.file_id, args.command),
 		}),
 
 		defineDomainCapability(domain, {
@@ -498,8 +498,7 @@ export const filesDomain = defineDomain({
 				writes_enabled: z.boolean(),
 				storage: fileStorageUsageSchema,
 			}),
-			handler: (args, ctx) =>
-				listFiles(ctx, args.include_trash),
+			handler: (args, ctx) => listFiles(ctx, args.include_trash),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -517,8 +516,7 @@ export const filesDomain = defineDomain({
 				file: fileDocumentSchema,
 				access: fileAccessSchema,
 			}),
-			handler: (args, ctx) =>
-				getFile(ctx, args.file_id, args.revision_id),
+			handler: (args, ctx) => getFile(ctx, args.file_id, args.revision_id),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -578,8 +576,7 @@ export const filesDomain = defineDomain({
 				'Permanently delete a file and all its revisions. Its id cannot be reused.',
 			inputSchema: z.object({ file_id: fileIdSchema }),
 			outputSchema: z.object({ ok: z.literal(true) }),
-			handler: (args, ctx) =>
-				deleteFile(ctx, args.file_id),
+			handler: (args, ctx) => deleteFile(ctx, args.file_id),
 		}),
 	],
 })

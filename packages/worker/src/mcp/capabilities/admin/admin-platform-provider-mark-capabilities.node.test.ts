@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -65,14 +66,16 @@ function createHarness() {
 test('save/list/delete provider marks store a fitted logo and write audit rows', async () => {
 	const { ctx, auditSqlite } = createHarness()
 
-	const saved = await adminPlatformProviderMarkSaveCapability.handler(
-		{
-			slug: 'Google',
-			label: 'Google',
-			aliases: ['accounts.google.com', 'googleapis.com'],
-			logoBase64: bytesToBase64(tinyPngBytes),
-		},
-		ctx,
+	const saved = await runCapabilityEffect(
+		adminPlatformProviderMarkSaveCapability.handler(
+			{
+				slug: 'Google',
+				label: 'Google',
+				aliases: ['accounts.google.com', 'googleapis.com'],
+				logoBase64: bytesToBase64(tinyPngBytes),
+			},
+			ctx,
+		),
 	)
 	expect(saved.mark).toMatchObject({
 		slug: 'google',
@@ -81,17 +84,22 @@ test('save/list/delete provider marks store a fitted logo and write audit rows',
 	expect(saved.mark.aliases).toEqual([])
 	expect(saved.mark.logoPath).toMatch(/^\/integrations\/provider-marks\/google/)
 
-	const listed = await adminPlatformProviderMarkListCapability.handler({}, ctx)
+	const listed = await runCapabilityEffect(
+		adminPlatformProviderMarkListCapability.handler({}, ctx),
+	)
 	expect(listed.marks).toHaveLength(1)
 	expect(listed.marks[0]?.slug).toBe('google')
 
-	const deleted = await adminPlatformProviderMarkDeleteCapability.handler(
-		{ slug: 'google' },
-		ctx,
+	const deleted = await runCapabilityEffect(
+		adminPlatformProviderMarkDeleteCapability.handler({ slug: 'google' }, ctx),
 	)
 	expect(deleted).toEqual({ deleted: true })
 	expect(
-		(await adminPlatformProviderMarkListCapability.handler({}, ctx)).marks,
+		(
+			await runCapabilityEffect(
+				adminPlatformProviderMarkListCapability.handler({}, ctx),
+			)
+		).marks,
 	).toEqual([])
 	const auditActions = auditSqlite
 		.prepare('SELECT action, result FROM audit_events ORDER BY id ASC')
@@ -106,13 +114,15 @@ test('save/list/delete provider marks store a fitted logo and write audit rows',
 
 test('delete provider mark fails when logo storage is missing', async () => {
 	const { ctx, env } = createHarness()
-	await adminPlatformProviderMarkSaveCapability.handler(
-		{
-			slug: 'google',
-			label: 'Google',
-			logoBase64: bytesToBase64(tinyPngBytes),
-		},
-		ctx,
+	await runCapabilityEffect(
+		adminPlatformProviderMarkSaveCapability.handler(
+			{
+				slug: 'google',
+				label: 'Google',
+				logoBase64: bytesToBase64(tinyPngBytes),
+			},
+			ctx,
+		),
 	)
 	const missingStorageCtx: CapabilityContext = {
 		...ctx,
@@ -120,12 +130,18 @@ test('delete provider mark fails when logo storage is missing', async () => {
 	}
 
 	await expect(
-		adminPlatformProviderMarkDeleteCapability.handler(
-			{ slug: 'google' },
-			missingStorageCtx,
+		runCapabilityEffect(
+			adminPlatformProviderMarkDeleteCapability.handler(
+				{ slug: 'google' },
+				missingStorageCtx,
+			),
 		),
 	).rejects.toThrow(McpCallerError)
 	expect(
-		(await adminPlatformProviderMarkListCapability.handler({}, ctx)).marks,
+		(
+			await runCapabilityEffect(
+				adminPlatformProviderMarkListCapability.handler({}, ctx),
+			)
+		).marks,
 	).toHaveLength(1)
 })

@@ -1,8 +1,6 @@
-// effect-edge: MCP capability handler must return a Promise
 import * as Cause from 'effect/Cause'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	outbound,
 	outboundCause,
@@ -103,23 +101,23 @@ const repoReadFileEffect = Effect.fn('repo-read-file.repoReadFile')(function* (
 						).pipe(Effect.mapError(outboundCause))
 			if (manifest.content == null) return
 			const pkg = yield* getSavedPackageById(ctx.env.APP_DB, {
-					userId: ownerId,
-					packageId: source.entity_id,
-				})
+				userId: ownerId,
+				packageId: source.entity_id,
+			})
 			if (!pkg) return
 			yield* recordSkillFileRead({
-					env: ctx.env,
-					callerContext: ctx.callerContext,
-					channel: 'package-api',
-					packageId: pkg.id,
-					packageName: pkg.name,
-					packageOwnerId: pkg.userId,
-					// A session reads a mutable overlay. Its file digest is authoritative.
-					publishedCommit: null,
-					path,
-					content,
-					hasManifest: true,
-				})
+				env: ctx.env,
+				callerContext: ctx.callerContext,
+				channel: 'package-api',
+				packageId: pkg.id,
+				packageName: pkg.name,
+				packageOwnerId: pkg.userId,
+				// A session reads a mutable overlay. Its file digest is authoritative.
+				publishedCommit: null,
+				path,
+				content,
+				hasManifest: true,
+			})
 		},
 	)
 
@@ -172,7 +170,7 @@ export const repoReadFileCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: repoReadFileInputSchema,
 		outputSchema: repoReadFileOutputSchema,
-		handler: (args, ctx) => runEdge(repoReadFileEffect(args, ctx)),
+		handler: (args, ctx) => repoReadFileEffect(args, ctx),
 	},
 )
 

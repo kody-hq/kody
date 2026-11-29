@@ -1,3 +1,5 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -39,9 +41,11 @@ function createContext(roles: Array<string>) {
 
 test('adminSystemEmailClassify requires admin and never touches mail for non-admins', async () => {
 	await expect(
-		adminSystemEmailClassifyCapability.handler(
-			{ message_id: 'system-message-1', classification: 'spam' },
-			createContext(['user']),
+		runCapabilityEffect(
+			adminSystemEmailClassifyCapability.handler(
+				{ message_id: 'system-message-1', classification: 'spam' },
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.setEmailMessageClassification).not.toHaveBeenCalled()
@@ -56,12 +60,14 @@ test('adminSystemEmailClassify requires admin and never touches mail for non-adm
 
 test('adminSystemEmailClassify marks spam and archives on systemEmailOwnerId with audits', async () => {
 	const ctx = createContext(['admin'])
-	mocks.setEmailMessageClassification.mockResolvedValue(true)
+	mocks.setEmailMessageClassification.mockReturnValue(Effect.succeed(true))
 
 	await expect(
-		adminSystemEmailClassifyCapability.handler(
-			{ message_id: 'system-message-1', classification: 'spam' },
-			ctx,
+		runCapabilityEffect(
+			adminSystemEmailClassifyCapability.handler(
+				{ message_id: 'system-message-1', classification: 'spam' },
+				ctx,
+			),
 		),
 	).resolves.toEqual({
 		ownerId: systemEmailOwnerId,
@@ -87,9 +93,11 @@ test('adminSystemEmailClassify marks spam and archives on systemEmailOwnerId wit
 	)
 
 	await expect(
-		adminSystemEmailClassifyCapability.handler(
-			{ message_id: 'system-message-1', archived: true },
-			ctx,
+		runCapabilityEffect(
+			adminSystemEmailClassifyCapability.handler(
+				{ message_id: 'system-message-1', archived: true },
+				ctx,
+			),
 		),
 	).resolves.toEqual({
 		ownerId: systemEmailOwnerId,
@@ -100,9 +108,11 @@ test('adminSystemEmailClassify marks spam and archives on systemEmailOwnerId wit
 		mocks.setEmailMessageClassification.mock.lastCall?.[0],
 	).not.toHaveProperty('classification')
 
-	await adminSystemEmailClassifyCapability.handler(
-		{ message_id: 'system-message-1', classification: 'accepted' },
-		ctx,
+	await runCapabilityEffect(
+		adminSystemEmailClassifyCapability.handler(
+			{ message_id: 'system-message-1', classification: 'accepted' },
+			ctx,
+		),
 	)
 	expect(mocks.setEmailMessageClassification).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -111,11 +121,13 @@ test('adminSystemEmailClassify marks spam and archives on systemEmailOwnerId wit
 		}),
 	)
 
-	mocks.setEmailMessageClassification.mockResolvedValueOnce(false)
+	mocks.setEmailMessageClassification.mockReturnValueOnce(Effect.succeed(false))
 	await expect(
-		adminSystemEmailClassifyCapability.handler(
-			{ message_id: 'missing', archived: false },
-			ctx,
+		runCapabilityEffect(
+			adminSystemEmailClassifyCapability.handler(
+				{ message_id: 'missing', archived: false },
+				ctx,
+			),
 		),
 	).rejects.toThrow('System email message not found: missing')
 

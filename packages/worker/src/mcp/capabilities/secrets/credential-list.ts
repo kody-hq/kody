@@ -1,6 +1,4 @@
-// effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
 import { filterCredentialList } from '#universal/credentials-list.ts'
@@ -109,32 +107,30 @@ export const credentialListCapability = defineDomainCapability(
 		}),
 		outputSchema: z.object({ credentials: z.array(credentialListItemSchema) }),
 		handler: (args, ctx) =>
-			runEdge(
-				Effect.fn('credential-list.credentialList')(function* () {
-					const request = yield* Effect.try({
-						try: () => requireMcpRequest(ctx.callerContext),
-						catch: (error) => error,
-					})
-					const { authorityPackageId } = resolveCallerSecretAuthority({
-						storageContext: ctx.callerContext.storageContext,
-					})
-					if (authorityPackageId) {
-						return yield* Effect.fail(
-							new McpCallerError(
-								'Package code cannot list credentials. Use credential(key) for the needs the package declares.',
-							),
-						)
-					}
-					const credentials = yield* listCredentialsForViewer({
-							env: ctx.env,
-							request,
-						})
-					// Open API query strings carry `locked=true` as the string "true".
-					const locked = args.locked === 'true' ? true : args.locked
-					return {
-						credentials: filterCredentialList(credentials, { ...args, locked }),
-					}
-				})(),
-			),
+			Effect.fn('credential-list.credentialList')(function* () {
+				const request = yield* Effect.try({
+					try: () => requireMcpRequest(ctx.callerContext),
+					catch: (error) => error,
+				})
+				const { authorityPackageId } = resolveCallerSecretAuthority({
+					storageContext: ctx.callerContext.storageContext,
+				})
+				if (authorityPackageId) {
+					return yield* Effect.fail(
+						new McpCallerError(
+							'Package code cannot list credentials. Use credential(key) for the needs the package declares.',
+						),
+					)
+				}
+				const credentials = yield* listCredentialsForViewer({
+					env: ctx.env,
+					request,
+				})
+				// Open API query strings carry `locked=true` as the string "true".
+				const locked = args.locked === 'true' ? true : args.locked
+				return {
+					credentials: filterCredentialList(credentials, { ...args, locked }),
+				}
+			})(),
 	},
 )

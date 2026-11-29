@@ -1,4 +1,3 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
@@ -6,7 +5,6 @@ import type {
 import * as DateTime from 'effect/DateTime'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	outbound,
 	outboundCause,
@@ -83,13 +81,13 @@ const repoPromoteToPackageEffect = Effect.fn(
 	ctx: CapabilityContext,
 ) {
 	const owner = yield* resolvePackageOwnerContext(ctx.env, {
-			user: requireMcpUser(ctx.callerContext),
-			request: requireMcpRequest(ctx.callerContext),
-		})
+		user: requireMcpUser(ctx.callerContext),
+		request: requireMcpRequest(ctx.callerContext),
+	})
 	yield* authorizePackageCreate({
-			env: ctx.env,
-			request: ctx.callerContext.request,
-		})
+		env: ctx.env,
+		request: ctx.callerContext.request,
+	})
 	const { userRepo, source } = yield* resolveOwnedUserRepo({
 		db: ctx.env.APP_DB,
 		userId: owner.ownerUserId,
@@ -97,9 +95,9 @@ const repoPromoteToPackageEffect = Effect.fn(
 	})
 	if (source.entity_kind !== 'repo') {
 		const existingPackage = yield* getSavedPackageById(ctx.env.APP_DB, {
-				userId: owner.ownerUserId,
-				packageId: source.entity_id,
-			})
+			userId: owner.ownerUserId,
+			packageId: source.entity_id,
+		})
 		if (existingPackage) {
 			return yield* Effect.fail(
 				new McpCallerError(
@@ -123,11 +121,11 @@ const repoPromoteToPackageEffect = Effect.fn(
 		)
 	}
 	const packageJsonBytes = yield* readArtifactFileAtCommit({
-			env: ctx.env,
-			repoId: source.repo_id,
-			commit,
-			filePath: 'package.json',
-		})
+		env: ctx.env,
+		repoId: source.repo_id,
+		commit,
+		filePath: 'package.json',
+	})
 	if (!packageJsonBytes) {
 		return yield* Effect.fail(
 			new McpCallerError(
@@ -150,10 +148,10 @@ const repoPromoteToPackageEffect = Effect.fn(
 			new McpCallerError(getErrorMessage(error), { cause: error }),
 	})
 	const kodyIdCollision = yield* resolveSavedPackageRef(ctx.env.APP_DB, {
-			userId: owner.ownerUserId,
-			ref: manifest.kody.id,
-			match: 'slug',
-		})
+		userId: owner.ownerUserId,
+		ref: manifest.kody.id,
+		match: 'slug',
+	})
 	if (kodyIdCollision) {
 		return yield* Effect.fail(
 			new McpCallerError(
@@ -162,11 +160,11 @@ const repoPromoteToPackageEffect = Effect.fn(
 		)
 	}
 	yield* assertWithinEntitlement({
-			db: ctx.env.APP_DB,
-			userId: owner.ownerUserId,
-			email: packageOwnerEntitlementEmail(owner),
-			resource: 'saved_packages',
-		})
+		db: ctx.env.APP_DB,
+		userId: owner.ownerUserId,
+		email: packageOwnerEntitlementEmail(owner),
+		resource: 'saved_packages',
+	})
 	const sessionId = `repo-promote-${source.id}-${crypto.randomUUID()}`
 	const session = repoSessionRpc(ctx.env, sessionId)
 	yield* outbound(
@@ -213,37 +211,37 @@ const repoPromoteToPackageEffect = Effect.fn(
 	const packageId = crypto.randomUUID()
 	const now = DateTime.formatIso(yield* DateTime.now)
 	yield* insertSavedPackage(
-			ctx.env.APP_DB,
-			{
-				id: packageId,
-				user_id: owner.ownerUserId,
-				name: manifest.name,
-				description: manifest.kody.description,
-				tags_json: JSON.stringify(manifest.kody.tags ?? []),
-				search_text: manifest.kody.searchText ?? null,
-				source_id: source.id,
-				has_app: manifest.kody.app !== undefined ? 1 : 0,
-				has_skills: 0,
-				hidden: 0,
-				is_private: userRepo.isPrivate ? 1 : 0,
-				created_at: now,
-				updated_at: now,
-			},
-			null,
-			{ stamp: false },
-		)
+		ctx.env.APP_DB,
+		{
+			id: packageId,
+			user_id: owner.ownerUserId,
+			name: manifest.name,
+			description: manifest.kody.description,
+			tags_json: JSON.stringify(manifest.kody.tags ?? []),
+			search_text: manifest.kody.searchText ?? null,
+			source_id: source.id,
+			has_app: manifest.kody.app !== undefined ? 1 : 0,
+			has_skills: 0,
+			hidden: 0,
+			is_private: userRepo.isPrivate ? 1 : 0,
+			created_at: now,
+			updated_at: now,
+		},
+		null,
+		{ stamp: false },
+	)
 	// The source becomes a package with no published commit yet.
 	// publishSession writes the pointer after it stores the snapshot,
 	// so a promote that dies here never leaves a published commit
 	// that has no snapshot.
 	yield* updateEntitySource(ctx.env.APP_DB, {
-			id: source.id,
-			userId: owner.ownerUserId,
-			entityKind: 'package',
-			entityId: packageId,
-			manifestPath: 'package.json',
-			sourceRoot: source.source_root,
-		})
+		id: source.id,
+		userId: owner.ownerUserId,
+		entityKind: 'package',
+		entityId: packageId,
+		manifestPath: 'package.json',
+		sourceRoot: source.source_root,
+	})
 	const revertFailedPromote = Effect.fn(
 		'repo-promote-to-package.revertFailedPromote',
 	)(function* () {
@@ -258,16 +256,16 @@ const repoPromoteToPackageEffect = Effect.fn(
 			{ timeout: Duration.infinity },
 		).pipe(Effect.mapError(outboundCause))
 		yield* updateEntitySource(ctx.env.APP_DB, {
-				id: source.id,
-				userId: owner.ownerUserId,
-				entityKind: 'repo',
-				entityId: userRepo.id,
-				// Restore the exact pre-promotion columns so a failed promote
-				// leaves the entity source byte-identical to its prior state.
-				manifestPath: source.manifest_path,
-				sourceRoot: source.source_root,
-				publishedCommit: source.published_commit,
-			})
+			id: source.id,
+			userId: owner.ownerUserId,
+			entityKind: 'repo',
+			entityId: userRepo.id,
+			// Restore the exact pre-promotion columns so a failed promote
+			// leaves the entity source byte-identical to its prior state.
+			manifestPath: source.manifest_path,
+			sourceRoot: source.source_root,
+			publishedCommit: source.published_commit,
+		})
 		yield* outbound(
 			'repo-promote-to-package.session.discardSession',
 			() =>
@@ -302,14 +300,17 @@ const repoPromoteToPackageEffect = Effect.fn(
 				// the tip was never finalized. If finalize already wrote KV,
 				// finish the promote happy path so we do not leave a package
 				// that packageGet can load but promote cannot retry (#3497).
-				const liveSource = yield* getEntitySourceById(ctx.env.APP_DB, source.id).pipe(Effect.catch(() => Effect.succeed(null)))
+				const liveSource = yield* getEntitySourceById(
+					ctx.env.APP_DB,
+					source.id,
+				).pipe(Effect.catch(() => Effect.succeed(null)))
 				const finalizedCommit = liveSource?.published_commit?.trim() || null
 				const finalizedSnapshot = finalizedCommit
 					? yield* readPublishedSourceSnapshot({
-								env: ctx.env,
-								sourceId: source.id,
-								publishedCommit: finalizedCommit,
-							}).pipe(
+							env: ctx.env,
+							sourceId: source.id,
+							publishedCommit: finalizedCommit,
+						}).pipe(
 							Effect.catch((readError) =>
 								Effect.sync(() => {
 									console.error(
@@ -351,10 +352,10 @@ const repoPromoteToPackageEffect = Effect.fn(
 		)
 	}
 	const stamped = yield* stampFirstSavedPackage(
-			ctx.env.APP_DB,
-			{ stableUserId: owner.actorUserId, at: now },
-			ctx.env,
-		)
+		ctx.env.APP_DB,
+		{ stableUserId: owner.actorUserId, at: now },
+		ctx.env,
+	)
 	if (stamped) {
 		scheduleKitSubscriberSync({
 			env: ctx.env,
@@ -365,10 +366,10 @@ const repoPromoteToPackageEffect = Effect.fn(
 	// search-projection failure must not strand a half-promoted repo.
 	// Reindex lanes converge both later.
 	yield* upsertSavedPackageVector(ctx.env, {
-			packageId,
-			userId: owner.ownerUserId,
-			embedText: buildSavedPackageEmbedText(manifest),
-		}).pipe(Effect.catch(() => Effect.succeed(undefined)))
+		packageId,
+		userId: owner.ownerUserId,
+		embedText: buildSavedPackageEmbedText(manifest),
+	}).pipe(Effect.catch(() => Effect.succeed(undefined)))
 	// publishSession records the first publish, and a second audit row
 	// would emit `package.created` twice. A publish that threw after
 	// finalize may have stopped before that row. The publish's own
@@ -381,9 +382,9 @@ const repoPromoteToPackageEffect = Effect.fn(
 	// committed promote, and a missing creation event is never repaired.
 	const firstPublishAuditPending = recoveredAfterFinalize
 		? yield* getSavedPackageById(ctx.env.APP_DB, {
-					userId: owner.ownerUserId,
-					packageId,
-				}).pipe(
+				userId: owner.ownerUserId,
+				packageId,
+			}).pipe(
 				Effect.match({
 					onSuccess: (savedPackage) => savedPackage?.updatedAt === now,
 					onFailure: (error: unknown) => {
@@ -398,23 +399,23 @@ const repoPromoteToPackageEffect = Effect.fn(
 			)
 		: false
 	yield* refreshSavedPackageProjection({
-			env: ctx.env,
-			baseUrl: ctx.callerContext.baseUrl,
-			userId: owner.ownerUserId,
-			actorUserId: owner.actorUserId,
-			actorCredential: ctx.callerContext.request?.credential ?? null,
-			packageId,
-			sourceId: source.id,
-			firstPublish: true,
-			creatorUserId: owner.actorUserId,
-			audit: firstPublishAuditPending
-				? optionalOrgAuditWriter(
-						ctx.env,
-						ctx.callerContext.request ?? null,
-						orgAuditCauseFromCaller(ctx.callerContext),
-					)
-				: null,
-		}).pipe(
+		env: ctx.env,
+		baseUrl: ctx.callerContext.baseUrl,
+		userId: owner.ownerUserId,
+		actorUserId: owner.actorUserId,
+		actorCredential: ctx.callerContext.request?.credential ?? null,
+		packageId,
+		sourceId: source.id,
+		firstPublish: true,
+		creatorUserId: owner.actorUserId,
+		audit: firstPublishAuditPending
+			? optionalOrgAuditWriter(
+					ctx.env,
+					ctx.callerContext.request ?? null,
+					orgAuditCauseFromCaller(ctx.callerContext),
+				)
+			: null,
+	}).pipe(
 		Effect.catch((error: unknown) =>
 			Effect.sync(() => {
 				console.error(
@@ -431,12 +432,12 @@ const repoPromoteToPackageEffect = Effect.fn(
 	// the catalog row for an already-public package.
 	const listingMessage = !userRepo.isPrivate
 		? yield* publishCommunityListing({
-					env: ctx.env,
-					baseUrl: ctx.callerContext.baseUrl,
-					userId: owner.ownerUserId,
-					actorUserId: owner.actorUserId,
-					packageId,
-				}).pipe(
+				env: ctx.env,
+				baseUrl: ctx.callerContext.baseUrl,
+				userId: owner.ownerUserId,
+				actorUserId: owner.actorUserId,
+				packageId,
+			}).pipe(
 				Effect.match({
 					onSuccess: () => undefined,
 					onFailure: (error) =>
@@ -445,9 +446,9 @@ const repoPromoteToPackageEffect = Effect.fn(
 			)
 		: undefined
 	yield* deleteUserRepo(ctx.env.APP_DB, {
-			userId: owner.ownerUserId,
-			repoId: userRepo.id,
-		})
+		userId: owner.ownerUserId,
+		repoId: userRepo.id,
+	})
 	return {
 		status: 'promoted' as const,
 		package_id: packageId,
@@ -480,6 +481,6 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 			published_commit: z.string(),
 			message: z.string().optional(),
 		}),
-		handler: (args, ctx) => runEdge(repoPromoteToPackageEffect(args, ctx)),
+		handler: (args, ctx) => repoPromoteToPackageEffect(args, ctx),
 	},
 )

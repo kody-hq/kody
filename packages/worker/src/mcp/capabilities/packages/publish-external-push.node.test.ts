@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -363,7 +364,7 @@ test('publishExternalPush publishes HEAD and rebuilds bundle artifacts per targe
 		{ kind: 'cron', name: 'inbox-refresh', reason: 'missing' },
 	])
 
-	const publishedFirst = await publish()
+	const publishedFirst = await runCapabilityEffect(publish())
 
 	expect(publishedFirst.status).toBe('published')
 	expect(publishedFirst).toEqual(
@@ -417,7 +418,7 @@ test('publishExternalPush publishes HEAD and rebuilds bundle artifacts per targe
 	]
 	mockModule.listPublishedPackageArtifactTargets.mockResolvedValue(targets)
 
-	expect((await publish()).status).toBe('published')
+	expect((await runCapabilityEffect(publish())).status).toBe('published')
 	expect(mockModule.listPublishedPackageArtifactTargets).toHaveBeenCalledWith({
 		sourceId: 'source-1',
 		userId: ownerIdFromStored('user-1'),
@@ -455,7 +456,7 @@ test('a publish that renames the package links the app at its new name', async (
 		})
 	})
 
-	const result = await publish()
+	const result = await runCapabilityEffect(publish())
 
 	expect(result.status).toBe('published')
 	expect(result).toEqual(
@@ -478,7 +479,7 @@ test('publishExternalPush includes listing hint when the public catalog pin lags
 		version: '1.4.0',
 	})
 
-	const published = await publish()
+	const published = await runCapabilityEffect(publish())
 	expect(published.status).toBe('published')
 	if (published.status !== 'published') throw new Error('expected published')
 	expect(published.listing).toEqual({
@@ -500,7 +501,7 @@ test('a publish held for capability approval reports held_for_approval, never pu
 		heldCommit,
 	})
 
-	const notice = await publish()
+	const notice = await runCapabilityEffect(publish())
 	expect(notice.status).toBe('held_for_approval')
 	if (notice.status !== 'held_for_approval') throw new Error('expected held')
 	expect(notice).toMatchObject({
@@ -532,7 +533,7 @@ test('publishing a commit that is already held again still reports held_for_appr
 		heldCommit: 'commit-old',
 	})
 
-	const result = await publish()
+	const result = await runCapabilityEffect(publish())
 	expect(result).toMatchObject({
 		status: 'held_for_approval',
 		serving_commit: 'commit-approved',
@@ -559,7 +560,7 @@ test('publishExternalPush handles already_published branches, stale dependents, 
 		publish: alreadyPublishedOld,
 		targets: [jobTarget],
 	})
-	expect(await publish()).toEqual({
+	expect(await runCapabilityEffect(publish())).toEqual({
 		status: 'already_published',
 		published_commit: 'commit-old',
 		artifacts_rebuilt: true,
@@ -584,7 +585,7 @@ test('publishExternalPush handles already_published branches, stale dependents, 
 		targets: [jobTarget],
 	})
 	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(true)
-	const skippedRebuild = await publish()
+	const skippedRebuild = await runCapabilityEffect(publish())
 	expect(skippedRebuild).toEqual(
 		expect.objectContaining({
 			status: 'already_published',
@@ -599,7 +600,7 @@ test('publishExternalPush handles already_published branches, stale dependents, 
 		targets: [jobTarget],
 	})
 	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(true)
-	const forcedRebuild = await publish()
+	const forcedRebuild = await runCapabilityEffect(publish())
 	expect(forcedRebuild).toEqual(
 		expect.objectContaining({
 			status: 'already_published',
@@ -614,7 +615,7 @@ test('publishExternalPush handles already_published branches, stale dependents, 
 		head: 'commit-old',
 		publish: { status: 'already_published', published_commit: null },
 	})
-	await expect(publish()).rejects.toThrow(
+	await expect(runCapabilityEffect(publish())).rejects.toThrow(
 		'already published, but no published commit is available to rebuild artifacts',
 	)
 	expect(mockModule.rebuildPublishedPackageArtifact).not.toHaveBeenCalled()
@@ -642,7 +643,7 @@ test('publishExternalPush handles already_published branches, stale dependents, 
 		],
 		recommended_next_action: 'Inspect stale static dependents.',
 	})
-	expect(await publish()).toEqual(
+	expect(await runCapabilityEffect(publish())).toEqual(
 		expect.objectContaining({
 			status: 'published',
 			static_dependents: expect.objectContaining({
@@ -664,7 +665,7 @@ test('publishExternalPush handles already_published branches, stale dependents, 
 	mockModule.rebuildPublishedPackageArtifact.mockRejectedValueOnce(
 		new Error('No matching default export for import "default"'),
 	)
-	expect(await publish()).toEqual({
+	expect(await runCapabilityEffect(publish())).toEqual({
 		status: 'checks_failed',
 		failed_checks: [
 			expect.objectContaining({
@@ -703,7 +704,9 @@ test('publishExternalPush handles already_published branches, stale dependents, 
 	mockModule.rebuildPublishedPackageArtifact.mockRejectedValueOnce(
 		new Error('Durable Object exceeded its CPU time limit and was reset.'),
 	)
-	await expect(publish()).rejects.toThrow(/memory or CPU limit/)
+	await expect(runCapabilityEffect(publish())).rejects.toThrow(
+		/memory or CPU limit/,
+	)
 	expect(mockModule.revertEntitySourcePublishedCommit).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({
@@ -724,7 +727,7 @@ test('publishExternalPush handles already_published branches, stale dependents, 
 	mockModule.rebuildPublishedPackageArtifact.mockRejectedValueOnce(
 		new Error('No matching default export for import "default"'),
 	)
-	expect(await publish()).toEqual({
+	expect(await runCapabilityEffect(publish())).toEqual({
 		status: 'checks_failed',
 		failed_checks: [
 			expect.objectContaining({
@@ -759,7 +762,7 @@ test('a check Kody itself failed keeps its platform origin in the publish answer
 		},
 	})
 	// The durable publish workflow reads failureOrigin to keep this on Sentry.
-	expect(await publish()).toEqual({
+	expect(await runCapabilityEffect(publish())).toEqual({
 		status: 'checks_failed',
 		failed_checks: [
 			{
@@ -783,7 +786,7 @@ test('force publish passes destructive confirmation through and refuses without 
 			message: 'The external Artifacts HEAD is not a descendant.',
 		},
 	})
-	expect((await publish()).status).toBe('not_fast_forward')
+	expect((await runCapabilityEffect(publish())).status).toBe('not_fast_forward')
 	expect(mockModule.publishFromExternalRef).toHaveBeenCalledWith(
 		expect.objectContaining({ allowForce: false }),
 	)
@@ -791,7 +794,9 @@ test('force publish passes destructive confirmation through and refuses without 
 	mockModule.publishFromExternalRef.mockResolvedValue(
 		publishedResult({ published_commit: 'commit-rewrite', checks: [] }),
 	)
-	await publish({ allow_force: true, confirm_destructive_overwrite: true })
+	await runCapabilityEffect(
+		publish({ allow_force: true, confirm_destructive_overwrite: true }),
+	)
 	expect(mockModule.publishFromExternalRef).toHaveBeenLastCalledWith(
 		expect.objectContaining({
 			allowForce: true,
@@ -811,23 +816,27 @@ test('a publish that fails its checks returns the structured result from the run
 
 	// The RepoSession check-attempt id is not a runGet run, so it is dropped.
 	const { run_id: _checkAttemptId, ...expected } = checksFailed
-	expect(await publish()).toEqual(expected)
+	expect(await runCapabilityEffect(publish())).toEqual(expected)
 	expect(mockModule.dispatchDurableRun).not.toHaveBeenCalled()
 })
 
 test('a caller request always dispatches and never runs the publish, whatever its origin', async () => {
 	for (const origin of ['interactive', 'omit'] as const) {
 		setupDefaultMocks({ publish: publishedResult() })
-		expect((await publish({}, origin)).status).toBe('dispatched')
+		expect((await runCapabilityEffect(publish({}, origin))).status).toBe(
+			'dispatched',
+		)
 		expect(mockModule.dispatchDurableRun).toHaveBeenCalledTimes(1)
 		expect(mockModule.publishFromExternalRef).not.toHaveBeenCalled()
 	}
 	// A background caller that is not the run's own step (no stamped
 	// baseline) dispatches too.
 	setupDefaultMocks({ publish: publishedResult() })
-	const nested = await publishExternalPushCapability.handler(
-		{ package_id: 'package-1' },
-		createContext('background'),
+	const nested = await runCapabilityEffect(
+		publishExternalPushCapability.handler(
+			{ package_id: 'package-1' },
+			createContext('background'),
+		),
 	)
 	expect(nested.status).toBe('dispatched')
 	expect(mockModule.publishFromExternalRef).not.toHaveBeenCalled()
@@ -848,7 +857,7 @@ test('an interactive publish returns the dispatched handle with the baseline sta
 		handle,
 	})
 
-	expect(await publish({}, 'interactive')).toEqual({
+	expect(await runCapabilityEffect(publish({}, 'interactive'))).toEqual({
 		...handle,
 		phase_timings: { total_ms: expect.any(Number) },
 	})
@@ -876,9 +885,10 @@ test('an interactive publish returns the dispatched handle with the baseline sta
 
 test('a publish that names a context dispatches at once and leaves the build to the run', async () => {
 	setupDefaultMocks()
-	expect((await publish({ context: 'laptop' }, 'interactive')).status).toBe(
-		'dispatched',
-	)
+	expect(
+		(await runCapabilityEffect(publish({ context: 'laptop' }, 'interactive')))
+			.status,
+	).toBe('dispatched')
 	const call = mockModule.dispatchDurableRun.mock.calls.at(-1)?.[0] as {
 		durableParams: Record<string, unknown>
 		idempotencyParts: Array<string>
@@ -895,9 +905,14 @@ test('durable re-entry rejects a Git HEAD different from the enqueued commit', a
 	setupDefaultMocks({ head: 'commit-newer' })
 
 	await expect(
-		publish(
-			{ baseline_published_commit: 'commit-old', expected_head: 'commit-new' },
-			'background',
+		runCapabilityEffect(
+			publish(
+				{
+					baseline_published_commit: 'commit-old',
+					expected_head: 'commit-new',
+				},
+				'background',
+			),
 		),
 	).rejects.toThrow(/Artifacts HEAD moved from "commit-new" to "commit-newer"/)
 	expect(mockModule.publishFromExternalRef).not.toHaveBeenCalled()
@@ -914,7 +929,7 @@ test('an external publish superseded during artifact rebuild cannot report succe
 		},
 	)
 
-	await expect(publish()).rejects.toThrow(
+	await expect(runCapabilityEffect(publish())).rejects.toThrow(
 		/published commit moved while this publish was running/,
 	)
 	expect(mockModule.revertEntitySourcePublishedCommit).not.toHaveBeenCalled()
@@ -937,9 +952,8 @@ test('durable re-entry remaps RepoSession already_published to published when ti
 		sourceRow('commit-new'),
 	)
 
-	const remapped = await publish(
-		{ baseline_published_commit: 'commit-old' },
-		'background',
+	const remapped = await runCapabilityEffect(
+		publish({ baseline_published_commit: 'commit-old' }, 'background'),
 	)
 	expect(remapped).toEqual({
 		status: 'published',
@@ -967,7 +981,9 @@ test('durable re-entry remaps RepoSession already_published to published when ti
 		},
 	})
 	expect(
-		await publish({ baseline_published_commit: 'commit-old' }, 'background'),
+		await runCapabilityEffect(
+			publish({ baseline_published_commit: 'commit-old' }, 'background'),
+		),
 	).toEqual(
 		expect.objectContaining({
 			status: 'already_published',
@@ -986,7 +1002,11 @@ test('durable re-entry remaps RepoSession already_published to published when ti
 		},
 	})
 	expect(
-		(await publish({ baseline_published_commit: null }, 'interactive')).status,
+		(
+			await runCapabilityEffect(
+				publish({ baseline_published_commit: null }, 'interactive'),
+			)
+		).status,
 	).toBe('dispatched')
 	expect(mockModule.publishFromExternalRef).not.toHaveBeenCalled()
 	expect(mockModule.dispatchDurableRun).toHaveBeenCalledWith(
@@ -1055,13 +1075,15 @@ test('durable re-entry finalizes an uploaded build without the upload bucket bin
 			statements.map((statement) => statement.all()),
 		)) as unknown as D1Database['batch']
 
-	const result = await publishExternalPushCapability.handler(
-		{
-			package_id: 'package-1',
-			baseline_published_commit: 'commit-old',
-			publish_build_id: 'pb_demo',
-		},
-		ctx,
+	const result = await runCapabilityEffect(
+		publishExternalPushCapability.handler(
+			{
+				package_id: 'package-1',
+				baseline_published_commit: 'commit-old',
+				publish_build_id: 'pb_demo',
+			},
+			ctx,
+		),
 	)
 
 	expect(result).toMatchObject({
@@ -1084,13 +1106,15 @@ test('durable re-entry finalizes an uploaded build without the upload bucket bin
 		new TypeError("Cannot read properties of undefined (reading 'get')"),
 	)
 	await expect(
-		publishExternalPushCapability.handler(
-			{
-				package_id: 'package-1',
-				baseline_published_commit: 'commit-old',
-				publish_build_id: 'pb_demo',
-			},
-			ctx,
+		runCapabilityEffect(
+			publishExternalPushCapability.handler(
+				{
+					package_id: 'package-1',
+					baseline_published_commit: 'commit-old',
+					publish_build_id: 'pb_demo',
+				},
+				ctx,
+			),
 		),
 	).rejects.toThrow(
 		"Failed while finalizing the uploaded build: Cannot read properties of undefined (reading 'get')",
@@ -1107,13 +1131,15 @@ test('durable re-entry finalizes an uploaded build without the upload bucket bin
 		],
 	})
 	await expect(
-		publishExternalPushCapability.handler(
-			{
-				package_id: 'package-1',
-				baseline_published_commit: 'commit-old',
-				publish_build_id: 'pb_demo',
-			},
-			ctx,
+		runCapabilityEffect(
+			publishExternalPushCapability.handler(
+				{
+					package_id: 'package-1',
+					baseline_published_commit: 'commit-old',
+					publish_build_id: 'pb_demo',
+				},
+				ctx,
+			),
 		),
 	).rejects.toSatisfy((error: Error) => {
 		expect(error.message).toContain('Finalization still runs on Kody')
@@ -1181,9 +1207,8 @@ test('durable escalation keys team-org publishes to the owning org, not the acto
 		}),
 	}
 
-	const result = await publishExternalPushCapability.handler(
-		{ package_id: 'package-1' },
-		ctx,
+	const result = await runCapabilityEffect(
+		publishExternalPushCapability.handler({ package_id: 'package-1' }, ctx),
 	)
 	expect(result.status).toBe('dispatched')
 	expect(mockModule.dispatchDurableRun).toHaveBeenCalledWith(
@@ -1202,7 +1227,7 @@ test('publishExternalPush recovers from transient Durable Object resets', async 
 		)
 		.mockResolvedValueOnce(publishedResult())
 
-	expect((await publish()).status).toBe('published')
+	expect((await runCapabilityEffect(publish())).status).toBe('published')
 	expect(mockModule.publishFromExternalRef.mock.calls).toEqual([
 		[expect.objectContaining({ sessionId: 'external-publish-source-1' })],
 		[
@@ -1232,7 +1257,7 @@ test('publishExternalPush recovers from transient Durable Object resets', async 
 			}
 		})
 	// Tip advanced during the failed attempt; remap to published vs pre-request tip.
-	expect(await publish()).toEqual({
+	expect(await runCapabilityEffect(publish())).toEqual({
 		status: 'published',
 		previous_commit: 'commit-old',
 		published_commit: 'commit-new',
@@ -1250,7 +1275,7 @@ test('publishExternalPush recovers from transient Durable Object resets', async 
 	mockModule.publishFromExternalRef.mockRejectedValue(
 		new Error('Durable Object reset because its code was updated.'),
 	)
-	await expect(publish()).rejects.toThrow(
+	await expect(runCapabilityEffect(publish())).rejects.toThrow(
 		/could not recover after 3 transient Durable Object reset attempts/,
 	)
 	expect(mockModule.publishFromExternalRef).toHaveBeenCalledTimes(3)
@@ -1266,13 +1291,15 @@ test('publishExternalPush recovers from transient Durable Object resets', async 
 		setupDefaultMocks()
 		consoleWarn.mockClear()
 		mockModule.publishFromExternalRef.mockRejectedValue(new Error(message))
-		await expect(publish()).rejects.toSatisfy((error: unknown) => {
-			expect(error).toBeInstanceOf(McpCallerError)
-			expect((error as Error).message).toContain(
-				'stopped instead of retrying the same limit',
-			)
-			return true
-		})
+		await expect(runCapabilityEffect(publish())).rejects.toSatisfy(
+			(error: unknown) => {
+				expect(error).toBeInstanceOf(McpCallerError)
+				expect((error as Error).message).toContain(
+					'stopped instead of retrying the same limit',
+				)
+				return true
+			},
+		)
 		expect(mockModule.publishFromExternalRef).toHaveBeenCalledTimes(1)
 		expect(consoleWarn).not.toHaveBeenCalled()
 	}
@@ -1285,13 +1312,15 @@ test('publishExternalPush recovers from transient Durable Object resets', async 
 		),
 	)
 	mockModule.takeLastCheckStep.mockResolvedValueOnce('credentials')
-	await expect(publish()).rejects.toSatisfy((error: unknown) => {
-		expect(error).toBeInstanceOf(McpCallerError)
-		const message = (error as Error).message
-		expect(message).toContain('during the credential stamp scan')
-		expect(message).toContain('kody dev check')
-		return true
-	})
+	await expect(runCapabilityEffect(publish())).rejects.toSatisfy(
+		(error: unknown) => {
+			expect(error).toBeInstanceOf(McpCallerError)
+			const message = (error as Error).message
+			expect(message).toContain('during the credential stamp scan')
+			expect(message).toContain('kody dev check')
+			return true
+		},
+	)
 
 	// Deploy-time DO resets use "Durable Object reset because…" (no "was").
 	// The old substring matcher missed that form and skipped retries entirely.
@@ -1310,7 +1339,7 @@ test('publishExternalPush recovers from transient Durable Object resets', async 
 		mockModule.rebuildPublishedPackageArtifact.mockRejectedValueOnce(
 			new Error(message, { cause: new Error(cause) }),
 		)
-		expect((await publish()).status).toBe('published')
+		expect((await runCapabilityEffect(publish())).status).toBe('published')
 		expect(mockModule.publishFromExternalRef).toHaveBeenCalledTimes(1)
 		expect(mockModule.rebuildPublishedPackageArtifact).toHaveBeenCalledTimes(2)
 		expect(consoleWarn).toHaveBeenCalledTimes(1)
@@ -1329,7 +1358,7 @@ test('publishExternalPush returns locked with pending_commit and an approval URL
 		},
 	})
 
-	expect(await publish()).toEqual({
+	expect(await runCapabilityEffect(publish())).toEqual({
 		status: 'locked',
 		previous_commit: 'commit-old',
 		pending_commit: 'commit-new',

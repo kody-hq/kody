@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -87,31 +85,29 @@ export const adminCredentialStampMigrateCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema: packageCodemodStepResultSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const dryRun = args.dryRun !== false
-					const packageIds = args.packageIds ?? args.filters?.packageIds
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminCredentialStampMigrate',
-						Effect.gen(function* () {
-							return yield* runFleetPackageCodemodStep(ctx, {
-									codemodId: credentialStampConvertCodemodId,
-									mode: dryRun ? 'dry-run' : 'apply',
-									packageIds,
-									filters: args.filters,
-									runId: args.runId,
-									cursor: args.cursor,
-									limit: args.limit,
-								})
-						}),
-						{
-							successReason: (result) =>
-								`dry_run=${dryRun};codemod=${result.codemodId};run=${result.runId};mode=${result.mode}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				const dryRun = args.dryRun !== false
+				const packageIds = args.packageIds ?? args.filters?.packageIds
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminCredentialStampMigrate',
+					Effect.gen(function* () {
+						return yield* runFleetPackageCodemodStep(ctx, {
+							codemodId: credentialStampConvertCodemodId,
+							mode: dryRun ? 'dry-run' : 'apply',
+							packageIds,
+							filters: args.filters,
+							runId: args.runId,
+							cursor: args.cursor,
+							limit: args.limit,
+						})
+					}),
+					{
+						successReason: (result) =>
+							`dry_run=${dryRun};codemod=${result.codemodId};run=${result.runId};mode=${result.mode}`,
+					},
+				)
+			})
 		},
 	},
 )

@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -21,13 +19,11 @@ export const adminAppStarterListCapability = defineDomainCapability(
 		inputSchema: z.object({}),
 		outputSchema: appStartersOutputSchema,
 		handler(_args, ctx: CapabilityContext) {
-			return runEdge(
-				Effect.gen(function* () {
-					return {
-						starters: yield* listAdminAppStarters(ctx.env),
-					}
-				}),
-			)
+			return Effect.gen(function* () {
+				return {
+					starters: yield* listAdminAppStarters(ctx.env),
+				}
+			})
 		},
 	},
 )

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -91,12 +92,16 @@ test('a token with package scopes only follows a run with packageRunResult, whic
 	const ctx = { env, callerContext: packageScopedToken() }
 
 	await expect(
-		workflowListCapability.handler({ workflow_id: workflowId }, ctx),
+		runCapabilityEffect(
+			workflowListCapability.handler({ workflow_id: workflowId }, ctx),
+		),
 	).rejects.toBeInstanceOf(AuthorizationError)
 	expect(mockModule.listWorkflowRunPageForUser).not.toHaveBeenCalled()
 
 	await expect(
-		packageRunResultCapability.handler({ workflow_id: workflowId }, ctx),
+		runCapabilityEffect(
+			packageRunResultCapability.handler({ workflow_id: workflowId }, ctx),
+		),
 	).resolves.toEqual({
 		available: false,
 		kind: null,
@@ -123,9 +128,11 @@ test('a finished run answers with its status and stored result together', async 
 		},
 	})
 	await expect(
-		packageRunResultCapability.handler(
-			{ workflow_id: workflowId },
-			{ env, callerContext: packageScopedToken() },
+		runCapabilityEffect(
+			packageRunResultCapability.handler(
+				{ workflow_id: workflowId },
+				{ env, callerContext: packageScopedToken() },
+			),
 		),
 	).resolves.toEqual({
 		available: true,
@@ -140,9 +147,11 @@ test('a finished run answers with its status and stored result together', async 
 test('a run id that is not a check or publish run answers nothing', async () => {
 	const env = setup({ run: null })
 	await expect(
-		packageRunResultCapability.handler(
-			{ workflow_id: workflowId },
-			{ env, callerContext: packageScopedToken() },
+		runCapabilityEffect(
+			packageRunResultCapability.handler(
+				{ workflow_id: workflowId },
+				{ env, callerContext: packageScopedToken() },
+			),
 		),
 	).resolves.toEqual({
 		available: false,
