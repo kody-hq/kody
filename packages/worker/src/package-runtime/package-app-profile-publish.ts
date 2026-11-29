@@ -377,6 +377,16 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 		.first<{ published_by_person_id: string | null }>()
 	const publisherId = row?.published_by_person_id?.trim()
 	if (!publisherId) return { status: 'unavailable' }
+	// Outside the rollout the app does not act through its profile.
+	if (
+		!(await isPackageAppProfileEnabled({
+			db,
+			orgId: input.orgId,
+			publisherId,
+		}))
+	) {
+		return { status: 'skipped' }
+	}
 	const profile = await loadPackageAppProfile({
 		db,
 		orgId: input.orgId,
@@ -385,10 +395,16 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 	})
 	if (profile.status !== 'ready') return { status: 'unavailable' }
 	const missing: Array<PackageAppProfileMissing> = []
-	for (const [personId, labelPrefix] of [
-		[publisherId, ''],
-		[input.approvedByUserId, 'approver: '],
-	] as const) {
+	// With nothing to grant there is no access to check, so an approver
+	// outside the org (a package collaborator) can still approve.
+	const holders =
+		grants.length === 0
+			? []
+			: ([
+					[publisherId, ''],
+					[input.approvedByUserId, 'approver: '],
+				] as const)
+	for (const [personId, labelPrefix] of holders) {
 		const access = await loadPublisherAccess({
 			env: input.env,
 			orgId: input.orgId,
