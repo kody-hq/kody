@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { d1 } from '../effect/outbound.ts'
 import { parseJsonWithFallback } from '../json-parsing.ts'
 import type { OwnerId } from '../owner-person-ids.ts'
 import { requirePackageIdFromJobId } from './package-job-id.ts'
@@ -197,17 +201,22 @@ function mapRow(row: Record<string, unknown>): JobRow {
 	}
 }
 
-export async function insertJobRow(input: {
-	db: D1Database
-	userId: string
-	job: JobRecord
-	callerContextJson: string
-}) {
-	requirePackageIdFromJobId(input.job.id)
-	const serialized = serializeJob(input.job)
-	const result = await input.db
-		.prepare(
-			`INSERT INTO jobs (
+export const insertJobRow = Effect.fn('jobs.repo.insertJobRow')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		job: JobRecord
+		callerContextJson: string
+	}) {
+		const packageId = Result.try(() => requirePackageIdFromJobId(input.job.id))
+		if (Result.isFailure(packageId)) {
+			return yield* Effect.fail(packageId.failure)
+		}
+		const serialized = serializeJob(input.job)
+		const result = yield* d1('jobs.repo.insertJobRow', () =>
+			input.db
+				.prepare(
+					`INSERT INTO jobs (
 				id, user_id, name, source_id, published_commit, repo_check_policy_json, storage_id, params_json, schedule_json, timezone, enabled,
 				kill_switch_enabled, expires_at, caller_context_json, created_at, updated_at,
 				last_run_at, last_run_status, next_run_at, disabled_reason
@@ -216,50 +225,56 @@ export async function insertJobRow(input: {
 			WHERE jobs.user_id = excluded.user_id AND jobs.source_id = excluded.source_id
 				AND jobs.name = excluded.name AND jobs.published_commit IS excluded.published_commit
 				AND jobs.deleted_at IS NULL AND jobs.deleting_at IS NULL`,
+				)
+				.bind(
+					serialized.id,
+					input.userId,
+					serialized.name,
+					serialized.source_id,
+					serialized.published_commit,
+					serialized.repo_check_policy_json,
+					serialized.storage_id,
+					serialized.params_json,
+					serialized.schedule_json,
+					serialized.timezone,
+					serialized.enabled,
+					serialized.kill_switch_enabled,
+					serialized.expires_at,
+					input.callerContextJson,
+					serialized.created_at,
+					serialized.updated_at,
+					serialized.last_run_at,
+					serialized.last_run_status,
+					serialized.next_run_at,
+					serialized.disabled_reason,
+				)
+				.run(),
 		)
-		.bind(
-			serialized.id,
-			input.userId,
-			serialized.name,
-			serialized.source_id,
-			serialized.published_commit,
-			serialized.repo_check_policy_json,
-			serialized.storage_id,
-			serialized.params_json,
-			serialized.schedule_json,
-			serialized.timezone,
-			serialized.enabled,
-			serialized.kill_switch_enabled,
-			serialized.expires_at,
-			input.callerContextJson,
-			serialized.created_at,
-			serialized.updated_at,
-			serialized.last_run_at,
-			serialized.last_run_status,
-			serialized.next_run_at,
-			serialized.disabled_reason,
-		)
-		.run()
-	// An insert can be retried after the first write committed. Preserve the
-	// existing job's runtime state and reject a conflict with another identity
-	// or a job being deleted.
-	if ((result.meta.changes ?? 0) === 0) {
-		throw new Error(
-			`Package job "${input.job.id}" conflicts with an existing job.`,
-		)
-	}
-}
+		// An insert can be retried after the first write committed. Preserve the
+		// existing job's runtime state and reject a conflict with another identity
+		// or a job being deleted.
+		if ((result.meta.changes ?? 0) === 0) {
+			return yield* Effect.fail(
+				new Error(
+					`Package job "${input.job.id}" conflicts with an existing job.`,
+				),
+			)
+		}
+	},
+)
 
-export async function updateJobRow(input: {
-	db: D1Database
-	userId: string
-	job: JobRecord
-	callerContextJson: string
-}) {
-	const serialized = serializeJob(input.job)
-	const result = await input.db
-		.prepare(
-			`UPDATE jobs SET
+export const updateJobRow = Effect.fn('jobs.repo.updateJobRow')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		job: JobRecord
+		callerContextJson: string
+	}) {
+		const serialized = serializeJob(input.job)
+		const result = yield* d1('jobs.repo.updateJobRow', () =>
+			input.db
+				.prepare(
+					`UPDATE jobs SET
 				name = ?, source_id = ?, published_commit = ?, repo_check_policy_json = ?, storage_id = ?, params_json = ?, schedule_json = ?, timezone = ?,
 				enabled = ?, kill_switch_enabled = ?, expires_at = ?, caller_context_json = ?, updated_at = ?,
 				last_run_at = ?, last_run_status = ?,
@@ -268,58 +283,66 @@ export async function updateJobRow(input: {
 				claimed_scheduled_for = NULL, retry_scheduled_for = NULL,
 				retry_count = 0, disabled_reason = ?
 			WHERE id = ? AND user_id = ?`,
+				)
+				.bind(
+					serialized.name,
+					serialized.source_id,
+					serialized.published_commit,
+					serialized.repo_check_policy_json,
+					serialized.storage_id,
+					serialized.params_json,
+					serialized.schedule_json,
+					serialized.timezone,
+					serialized.enabled,
+					serialized.kill_switch_enabled,
+					serialized.expires_at,
+					input.callerContextJson,
+					serialized.updated_at,
+					serialized.last_run_at,
+					serialized.last_run_status,
+					serialized.next_run_at,
+					serialized.disabled_reason,
+					serialized.id,
+					input.userId,
+				)
+				.run(),
 		)
-		.bind(
-			serialized.name,
-			serialized.source_id,
-			serialized.published_commit,
-			serialized.repo_check_policy_json,
-			serialized.storage_id,
-			serialized.params_json,
-			serialized.schedule_json,
-			serialized.timezone,
-			serialized.enabled,
-			serialized.kill_switch_enabled,
-			serialized.expires_at,
-			input.callerContextJson,
-			serialized.updated_at,
-			serialized.last_run_at,
-			serialized.last_run_status,
-			serialized.next_run_at,
-			serialized.disabled_reason,
-			serialized.id,
-			input.userId,
-		)
-		.run()
-	return (result.meta.changes ?? 0) > 0
-}
+		return (result.meta.changes ?? 0) > 0
+	},
+)
 
-export async function getJobRowById(
+export const getJobRowById = Effect.fn('jobs.repo.getJobRowById')(function* (
 	db: D1Database,
 	userId: string,
 	jobId: string,
-): Promise<JobRow | null> {
-	const result = await db
-		.prepare(
-			`SELECT * FROM jobs WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(jobId, userId)
-		.first<Record<string, unknown>>()
+): Effect.fn.Return<JobRow | null, unknown> {
+	const result = yield* d1('jobs.repo.getJobRowById', () =>
+		db
+			.prepare(
+				`SELECT * FROM jobs WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
+			)
+			.bind(jobId, userId)
+			.first<Record<string, unknown>>(),
+	)
 	return result ? mapRow(result) : null
-}
+})
 
-export async function listJobRowsByUserId(
-	db: D1Database,
-	userId: string,
-): Promise<Array<JobRow>> {
-	const { results } = await db
-		.prepare(
-			`SELECT * FROM jobs WHERE user_id = ? AND deleted_at IS NULL ORDER BY next_run_at ASC, name ASC`,
+export const listJobRowsByUserId = Effect.fn('jobs.repo.listJobRowsByUserId')(
+	function* (
+		db: D1Database,
+		userId: string,
+	): Effect.fn.Return<Array<JobRow>, unknown> {
+		const { results } = yield* d1('jobs.repo.listJobRowsByUserId', () =>
+			db
+				.prepare(
+					`SELECT * FROM jobs WHERE user_id = ? AND deleted_at IS NULL ORDER BY next_run_at ASC, name ASC`,
+				)
+				.bind(userId)
+				.all<Record<string, unknown>>(),
 		)
-		.bind(userId)
-		.all<Record<string, unknown>>()
-	return (results ?? []).map(mapRow)
-}
+		return (results ?? []).map(mapRow)
+	},
+)
 
 /**
  * Caps how many due jobs a single JobManager alarm invocation picks up so a
@@ -332,28 +355,33 @@ export const maxDueJobsPerAlarm = 25
 // Keyset-paged listing across all users, used by maintenance reindex so a
 // single query never loads the whole table. Pass the last row id of the
 // previous page (or null for the first page).
-export async function listJobRowsPage(
-	db: D1Database,
-	input: {
-		afterId: string | null
-		limit: number
+export const listJobRowsPage = Effect.fn('jobs.repo.listJobRowsPage')(
+	function* (
+		db: D1Database,
+		input: {
+			afterId: string | null
+			limit: number
+		},
+	): Effect.fn.Return<Array<JobRow>, unknown> {
+		const { results } = yield* d1('jobs.repo.listJobRowsPage', () =>
+			db
+				.prepare(`SELECT * FROM jobs WHERE id > ? ORDER BY id LIMIT ?`)
+				.bind(input.afterId ?? '', input.limit)
+				.all<Record<string, unknown>>(),
+		)
+		return (results ?? []).map(mapRow)
 	},
-): Promise<Array<JobRow>> {
-	const { results } = await db
-		.prepare(`SELECT * FROM jobs WHERE id > ? ORDER BY id LIMIT ?`)
-		.bind(input.afterId ?? '', input.limit)
-		.all<Record<string, unknown>>()
-	return (results ?? []).map(mapRow)
-}
+)
 
-export async function listDueJobRows(
+export const listDueJobRows = Effect.fn('jobs.repo.listDueJobRows')(function* (
 	db: D1Database,
 	userId: string,
 	nowIso: string,
-): Promise<Array<JobRow>> {
-	const { results } = await db
-		.prepare(
-			`SELECT * FROM jobs
+): Effect.fn.Return<Array<JobRow>, unknown> {
+	const { results } = yield* d1('jobs.repo.listDueJobRows', () =>
+		db
+			.prepare(
+				`SELECT * FROM jobs
 			WHERE user_id = ?
 				AND enabled = 1
 				AND kill_switch_enabled = 0
@@ -370,11 +398,12 @@ export async function listDueJobRows(
 				)
 			ORDER BY next_run_at ASC, name ASC
 			LIMIT ?`,
-		)
-		.bind(userId, nowIso, nowIso, nowIso, maxDueJobsPerAlarm)
-		.all<Record<string, unknown>>()
+			)
+			.bind(userId, nowIso, nowIso, nowIso, maxDueJobsPerAlarm)
+			.all<Record<string, unknown>>(),
+	)
 	return (results ?? []).map(mapRow)
-}
+})
 
 /**
  * Cross-user keyset page of enabled jobs whose next occurrence is past the
@@ -382,7 +411,9 @@ export async function listDueJobRows(
  * watchdog to re-arm JobManager alarms when a user's Durable Object alarm was
  * lost or drifted while due work remained claimable.
  */
-export async function listSilentlyOverdueJobRowsPage(
+export const listSilentlyOverdueJobRowsPage = Effect.fn(
+	'jobs.repo.listSilentlyOverdueJobRowsPage',
+)(function* (
 	db: D1Database,
 	input: {
 		overdueBeforeIso: string
@@ -390,10 +421,13 @@ export async function listSilentlyOverdueJobRowsPage(
 		afterId: string | null
 		limit: number
 	},
-): Promise<Array<JobRow>> {
-	const { results } = await db
-		.prepare(
-			`SELECT * FROM jobs
+): Effect.fn.Return<Array<JobRow>, unknown> {
+	const { results } = yield* d1(
+		'jobs.repo.listSilentlyOverdueJobRowsPage',
+		() =>
+			db
+				.prepare(
+					`SELECT * FROM jobs
 			WHERE id > ?
 				AND enabled = 1
 				AND kill_switch_enabled = 0
@@ -410,34 +444,38 @@ export async function listSilentlyOverdueJobRowsPage(
 				)
 			ORDER BY id ASC
 			LIMIT ?`,
-		)
-		.bind(
-			input.afterId ?? '',
-			input.nowIso,
-			input.overdueBeforeIso,
-			input.nowIso,
-			input.limit,
-		)
-		.all<Record<string, unknown>>()
+				)
+				.bind(
+					input.afterId ?? '',
+					input.nowIso,
+					input.overdueBeforeIso,
+					input.nowIso,
+					input.limit,
+				)
+				.all<Record<string, unknown>>(),
+	)
 	return (results ?? []).map(mapRow)
-}
+})
 
 /**
  * Enabled jobs permanently skipped by the occurrence fence:
  * `last_completed_scheduled_for` still equals the current occurrence key, so
  * due selection and claims never pick them up again until next_run_at moves.
  */
-export async function listStuckSkippedJobRowsPage(
+export const listStuckSkippedJobRowsPage = Effect.fn(
+	'jobs.repo.listStuckSkippedJobRowsPage',
+)(function* (
 	db: D1Database,
 	input: {
 		nowIso: string
 		afterId: string | null
 		limit: number
 	},
-): Promise<Array<JobRow>> {
-	const { results } = await db
-		.prepare(
-			`SELECT * FROM jobs
+): Effect.fn.Return<Array<JobRow>, unknown> {
+	const { results } = yield* d1('jobs.repo.listStuckSkippedJobRowsPage', () =>
+		db
+			.prepare(
+				`SELECT * FROM jobs
 			WHERE id > ?
 				AND enabled = 1
 				AND kill_switch_enabled = 0
@@ -446,22 +484,26 @@ export async function listStuckSkippedJobRowsPage(
 				AND last_completed_scheduled_for = COALESCE(retry_scheduled_for, next_run_at)
 			ORDER BY id ASC
 			LIMIT ?`,
-		)
-		.bind(input.afterId ?? '', input.nowIso, input.limit)
-		.all<Record<string, unknown>>()
+			)
+			.bind(input.afterId ?? '', input.nowIso, input.limit)
+			.all<Record<string, unknown>>(),
+	)
 	return (results ?? []).map(mapRow)
-}
+})
 
-export async function advanceStuckSkippedJobNextRunAt(input: {
+export const advanceStuckSkippedJobNextRunAt = Effect.fn(
+	'jobs.repo.advanceStuckSkippedJobNextRunAt',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	jobId: string
 	nextRunAt: string
 	updatedAt: string
-}): Promise<boolean> {
-	const result = await input.db
-		.prepare(
-			`UPDATE jobs SET
+}): Effect.fn.Return<boolean, unknown> {
+	const result = yield* d1('jobs.repo.advanceStuckSkippedJobNextRunAt', () =>
+		input.db
+			.prepare(
+				`UPDATE jobs SET
 				next_run_at = ?,
 				updated_at = ?,
 				retry_scheduled_for = NULL,
@@ -473,26 +515,32 @@ export async function advanceStuckSkippedJobNextRunAt(input: {
 				AND last_completed_scheduled_for IS NOT NULL
 				AND last_completed_scheduled_for = COALESCE(retry_scheduled_for, next_run_at)
 				AND next_run_at != ?`,
-		)
-		.bind(
-			input.nextRunAt,
-			input.updatedAt,
-			input.jobId,
-			input.userId,
-			input.nextRunAt,
-		)
-		.run()
+			)
+			.bind(
+				input.nextRunAt,
+				input.updatedAt,
+				input.jobId,
+				input.userId,
+				input.nextRunAt,
+			)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function getNextRunnableJobRow(
+export const getNextRunnableJobRow = Effect.fn(
+	'jobs.repo.getNextRunnableJobRow',
+)(function* (
 	db: D1Database,
 	userId: string,
-	nowIso = new Date().toISOString(),
-): Promise<JobRow | null> {
-	const result = await db
-		.prepare(
-			`SELECT jobs.*,
+	nowIsoInput?: string,
+): Effect.fn.Return<JobRow | null, unknown> {
+	const nowIso =
+		nowIsoInput ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	const result = yield* d1('jobs.repo.getNextRunnableJobRow', () =>
+		db
+			.prepare(
+				`SELECT jobs.*,
 				CASE
 					WHEN claim_token IS NOT NULL
 						AND lease_expires_at IS NOT NULL
@@ -514,11 +562,12 @@ export async function getNextRunnableJobRow(
 				)
 			ORDER BY scheduler_wake_at ASC, name ASC
 			LIMIT 1`,
-		)
-		.bind(nowIso, userId, nowIso)
-		.first<Record<string, unknown>>()
+			)
+			.bind(nowIso, userId, nowIso)
+			.first<Record<string, unknown>>(),
+	)
 	return result ? mapRow(result) : null
-}
+})
 
 /**
  * Scheduled executions use a ten-minute lease, twice the 5-minute job
@@ -529,20 +578,22 @@ export async function getNextRunnableJobRow(
  */
 export const jobExecutionLeaseMs = 10 * 60 * 1_000
 
-export async function claimJobRow(input: {
-	db: D1Database
-	userId: string
-	jobId: string
-	now: Date
-	claimToken: string
-}): Promise<JobRow | null> {
-	const nowIso = input.now.toISOString()
-	const leaseExpiresAt = new Date(
-		input.now.valueOf() + jobExecutionLeaseMs,
-	).toISOString()
-	const result = await input.db
-		.prepare(
-			`UPDATE jobs SET
+export const claimJobRow = Effect.fn('jobs.repo.claimJobRow')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		jobId: string
+		now: Date
+		claimToken: string
+	}): Effect.fn.Return<JobRow | null, unknown> {
+		const nowIso = input.now.toISOString()
+		const leaseExpiresAt = new Date(
+			input.now.valueOf() + jobExecutionLeaseMs,
+		).toISOString()
+		const result = yield* d1('jobs.repo.claimJobRow', () =>
+			input.db
+				.prepare(
+					`UPDATE jobs SET
 				claim_token = ?,
 				running_since = ?,
 				lease_expires_at = ?,
@@ -563,90 +614,103 @@ export async function claimJobRow(input: {
 					OR last_completed_scheduled_for != COALESCE(retry_scheduled_for, next_run_at)
 				)
 			RETURNING *`,
+				)
+				.bind(
+					input.claimToken,
+					nowIso,
+					leaseExpiresAt,
+					input.jobId,
+					input.userId,
+					nowIso,
+					nowIso,
+					nowIso,
+				)
+				.first<Record<string, unknown>>(),
 		)
-		.bind(
-			input.claimToken,
-			nowIso,
-			leaseExpiresAt,
-			input.jobId,
-			input.userId,
-			nowIso,
-			nowIso,
-			nowIso,
-		)
-		.first<Record<string, unknown>>()
-	return result ? mapRow(result) : null
-}
+		return result ? mapRow(result) : null
+	},
+)
 
 /**
  * Pushes a held claim's lease to `now + jobExecutionLeaseMs` before the next
  * run of a multi-enablement tick, so each run starts with the full lease.
  * Returns false when the claim was lost (token no longer matches).
  */
-export async function renewClaimedJobRow(input: {
-	db: D1Database
-	userId: string
-	jobId: string
-	claimToken: string
-	nowMs: number
-}): Promise<boolean> {
-	const leaseExpiresAt = new Date(
-		input.nowMs + jobExecutionLeaseMs,
-	).toISOString()
-	const result = await input.db
-		.prepare(
-			`UPDATE jobs SET lease_expires_at = ?
+export const renewClaimedJobRow = Effect.fn('jobs.repo.renewClaimedJobRow')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		jobId: string
+		claimToken: string
+		nowMs: number
+	}): Effect.fn.Return<boolean, unknown> {
+		const leaseExpiresAt = new Date(
+			input.nowMs + jobExecutionLeaseMs,
+		).toISOString()
+		const result = yield* d1('jobs.repo.renewClaimedJobRow', () =>
+			input.db
+				.prepare(
+					`UPDATE jobs SET lease_expires_at = ?
 			WHERE id = ? AND user_id = ? AND claim_token = ?`,
+				)
+				.bind(leaseExpiresAt, input.jobId, input.userId, input.claimToken)
+				.run(),
 		)
-		.bind(leaseExpiresAt, input.jobId, input.userId, input.claimToken)
-		.run()
-	return (result.meta.changes ?? 0) > 0
-}
+		return (result.meta.changes ?? 0) > 0
+	},
+)
 
-export async function finalizeClaimedJobRow(input: {
+export const finalizeClaimedJobRow = Effect.fn(
+	'jobs.repo.finalizeClaimedJobRow',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	job: JobRecord
 	claimToken: string
 	scheduledFor: string
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	const serialized = serializeJob(input.job)
-	const result = await input.db
-		.prepare(
-			`UPDATE jobs SET
+	const result = yield* d1('jobs.repo.finalizeClaimedJobRow', () =>
+		input.db
+			.prepare(
+				`UPDATE jobs SET
 				enabled = ?, updated_at = ?, last_run_at = ?, last_run_status = ?,
 				next_run_at = ?,
 				claim_token = NULL, running_since = NULL, lease_expires_at = NULL,
 				claimed_scheduled_for = NULL, retry_scheduled_for = NULL,
 				retry_count = 0, last_completed_scheduled_for = ?, disabled_reason = ?
 			WHERE id = ? AND user_id = ? AND claim_token = ?`,
-		)
-		.bind(
-			serialized.enabled,
-			serialized.updated_at,
-			serialized.last_run_at,
-			serialized.last_run_status,
-			serialized.next_run_at,
-			input.scheduledFor,
-			serialized.disabled_reason,
-			serialized.id,
-			input.userId,
-			input.claimToken,
-		)
-		.run()
+			)
+			.bind(
+				serialized.enabled,
+				serialized.updated_at,
+				serialized.last_run_at,
+				serialized.last_run_status,
+				serialized.next_run_at,
+				input.scheduledFor,
+				serialized.disabled_reason,
+				serialized.id,
+				input.userId,
+				input.claimToken,
+			)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function retryClaimedJobRow(input: {
-	db: D1Database
-	userId: string
-	jobId: string
-	claimToken: string
-	nextRunAt: string
-}): Promise<boolean> {
-	const result = await input.db
-		.prepare(
-			`UPDATE jobs SET
+export const retryClaimedJobRow = Effect.fn('jobs.repo.retryClaimedJobRow')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		jobId: string
+		claimToken: string
+		nextRunAt: string
+	}): Effect.fn.Return<boolean, unknown> {
+		const updatedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+		const result = yield* d1('jobs.repo.retryClaimedJobRow', () =>
+			input.db
+				.prepare(
+					`UPDATE jobs SET
 				next_run_at = ?,
 				updated_at = ?,
 				retry_scheduled_for = claimed_scheduled_for,
@@ -656,17 +720,19 @@ export async function retryClaimedJobRow(input: {
 				lease_expires_at = NULL,
 				claimed_scheduled_for = NULL
 			WHERE id = ? AND user_id = ? AND claim_token = ?`,
+				)
+				.bind(
+					input.nextRunAt,
+					updatedAt,
+					input.jobId,
+					input.userId,
+					input.claimToken,
+				)
+				.run(),
 		)
-		.bind(
-			input.nextRunAt,
-			new Date().toISOString(),
-			input.jobId,
-			input.userId,
-			input.claimToken,
-		)
-		.run()
-	return (result.meta.changes ?? 0) > 0
-}
+		return (result.meta.changes ?? 0) > 0
+	},
+)
 
 /**
  * Refresh package-owned execution identity without disturbing an in-flight
@@ -678,7 +744,9 @@ export async function retryClaimedJobRow(input: {
  * that would undo a turn-off, an edit, or a publish that landed meanwhile.
  * `next_run_at` moves only when the schedule is still the one it ran under.
  */
-export async function recordJobRunNowOutcomeRow(input: {
+export const recordJobRunNowOutcomeRow = Effect.fn(
+	'jobs.repo.recordJobRunNowOutcomeRow',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	jobId: string
@@ -689,31 +757,35 @@ export async function recordJobRunNowOutcomeRow(input: {
 	scheduleJson: string
 	timezone: string
 }) {
-	const result = await input.db
-		.prepare(
-			`UPDATE jobs SET
+	const result = yield* d1('jobs.repo.recordJobRunNowOutcomeRow', () =>
+		input.db
+			.prepare(
+				`UPDATE jobs SET
 				last_run_at = ?, last_run_status = ?, updated_at = ?,
 				next_run_at = CASE
 					WHEN schedule_json = ? AND timezone = ? THEN ?
 					ELSE next_run_at
 				END
 			WHERE id = ? AND user_id = ?`,
-		)
-		.bind(
-			input.lastRunAt,
-			input.lastRunStatus ?? null,
-			input.updatedAt,
-			input.scheduleJson,
-			input.timezone,
-			input.nextRunAt,
-			input.jobId,
-			input.userId,
-		)
-		.run()
+			)
+			.bind(
+				input.lastRunAt,
+				input.lastRunStatus ?? null,
+				input.updatedAt,
+				input.scheduleJson,
+				input.timezone,
+				input.nextRunAt,
+				input.jobId,
+				input.userId,
+			)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function refreshPackageJobRowIdentity(input: {
+export const refreshPackageJobRowIdentity = Effect.fn(
+	'jobs.repo.refreshPackageJobRowIdentity',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	jobId: string
@@ -722,23 +794,25 @@ export async function refreshPackageJobRowIdentity(input: {
 	callerContextJson: string
 	updatedAt: string
 }) {
-	const result = await input.db
-		.prepare(
-			`UPDATE jobs SET
+	const result = yield* d1('jobs.repo.refreshPackageJobRowIdentity', () =>
+		input.db
+			.prepare(
+				`UPDATE jobs SET
 				source_id = ?, published_commit = ?, caller_context_json = ?, updated_at = ?
 			WHERE id = ? AND user_id = ?`,
-		)
-		.bind(
-			input.sourceId,
-			input.publishedCommit,
-			input.callerContextJson,
-			input.updatedAt,
-			input.jobId,
-			input.userId,
-		)
-		.run()
+			)
+			.bind(
+				input.sourceId,
+				input.publishedCommit,
+				input.callerContextJson,
+				input.updatedAt,
+				input.jobId,
+				input.userId,
+			)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
 /**
  * Admin attribution repair: replace only `published_commit` (and
@@ -746,7 +820,9 @@ export async function refreshPackageJobRowIdentity(input: {
  * `sourceId`. Does not touch enabled, schedule, params, caller context,
  * claims, retries, or last/next-run fields.
  */
-export async function repairPackageJobRowPublishedCommit(input: {
+export const repairPackageJobRowPublishedCommit = Effect.fn(
+	'jobs.repo.repairPackageJobRowPublishedCommit',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	jobId: string
@@ -755,30 +831,34 @@ export async function repairPackageJobRowPublishedCommit(input: {
 	publishedCommit: string
 	updatedAt: string
 }) {
-	const result = await input.db
-		.prepare(
-			`UPDATE jobs SET published_commit = ?, updated_at = ?
+	const result = yield* d1('jobs.repo.repairPackageJobRowPublishedCommit', () =>
+		input.db
+			.prepare(
+				`UPDATE jobs SET published_commit = ?, updated_at = ?
 			WHERE id = ? AND user_id = ? AND source_id = ? AND published_commit = ?
 				AND deleted_at IS NULL`,
-		)
-		.bind(
-			input.publishedCommit,
-			input.updatedAt,
-			input.jobId,
-			input.userId,
-			input.sourceId,
-			input.expectedPublishedCommit,
-		)
-		.run()
+			)
+			.bind(
+				input.publishedCommit,
+				input.updatedAt,
+				input.jobId,
+				input.userId,
+				input.sourceId,
+				input.expectedPublishedCommit,
+			)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
 /**
  * Replace only `caller_context_json` (and `updated_at`) when the row still
  * holds `expectedCallerContextJson`. Does not touch schedule, claims, or
  * retry fields — for repair backfills that must not race a live tick.
  */
-export async function updateJobRowCallerContextJson(input: {
+export const updateJobRowCallerContextJson = Effect.fn(
+	'jobs.repo.updateJobRowCallerContextJson',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	jobId: string
@@ -786,160 +866,189 @@ export async function updateJobRowCallerContextJson(input: {
 	callerContextJson: string
 	updatedAt: string
 }) {
-	const result = await input.db
-		.prepare(
-			`UPDATE jobs SET caller_context_json = ?, updated_at = ?
+	const result = yield* d1('jobs.repo.updateJobRowCallerContextJson', () =>
+		input.db
+			.prepare(
+				`UPDATE jobs SET caller_context_json = ?, updated_at = ?
 			WHERE id = ? AND user_id = ? AND caller_context_json = ?
 				AND deleted_at IS NULL`,
-		)
-		.bind(
-			input.callerContextJson,
-			input.updatedAt,
-			input.jobId,
-			input.userId,
-			input.expectedCallerContextJson,
-		)
-		.run()
+			)
+			.bind(
+				input.callerContextJson,
+				input.updatedAt,
+				input.jobId,
+				input.userId,
+				input.expectedCallerContextJson,
+			)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function softDeleteJobRowsForUser(input: {
+export const softDeleteJobRowsForUser = Effect.fn(
+	'jobs.repo.softDeleteJobRowsForUser',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	deletedAt: string
-}): Promise<number> {
-	const result = await input.db
-		.prepare(
-			`UPDATE jobs
+}): Effect.fn.Return<number, unknown> {
+	const result = yield* d1('jobs.repo.softDeleteJobRowsForUser', () =>
+		input.db
+			.prepare(
+				`UPDATE jobs
 			 SET deleted_at = ?,
 			     enabled_before_soft_delete = enabled,
 			     enabled = 0,
 			     updated_at = ?
 			 WHERE user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.deletedAt, input.deletedAt, input.userId)
-		.run()
+			)
+			.bind(input.deletedAt, input.deletedAt, input.userId)
+			.run(),
+	)
 	return result.meta.changes ?? 0
-}
+})
 
-export async function restoreJobRowsForUser(input: {
+export const restoreJobRowsForUser = Effect.fn(
+	'jobs.repo.restoreJobRowsForUser',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	deletedAt: string
 	restoredAt: string
-}): Promise<number> {
-	const result = await input.db
-		.prepare(
-			`UPDATE jobs
+}): Effect.fn.Return<number, unknown> {
+	const result = yield* d1('jobs.repo.restoreJobRowsForUser', () =>
+		input.db
+			.prepare(
+				`UPDATE jobs
 			 SET deleted_at = NULL,
 			     deleting_at = NULL,
 			     enabled = COALESCE(enabled_before_soft_delete, enabled),
 			     enabled_before_soft_delete = NULL,
 			     updated_at = ?
 			 WHERE user_id = ? AND deleted_at = ?`,
-		)
-		.bind(input.restoredAt, input.userId, input.deletedAt)
-		.run()
+			)
+			.bind(input.restoredAt, input.userId, input.deletedAt)
+			.run(),
+	)
 	return result.meta.changes ?? 0
-}
+})
 
-export async function deleteJobRow(
+export const deleteJobRow = Effect.fn('jobs.repo.deleteJobRow')(function* (
 	db: D1Database,
 	userId: string,
 	jobId: string,
-): Promise<boolean> {
-	const result = await db
-		.prepare(`DELETE FROM jobs WHERE id = ? AND user_id = ?`)
-		.bind(jobId, userId)
-		.run()
+): Effect.fn.Return<boolean, unknown> {
+	const result = yield* d1('jobs.repo.deleteJobRow', () =>
+		db
+			.prepare(`DELETE FROM jobs WHERE id = ? AND user_id = ?`)
+			.bind(jobId, userId)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function transferJobRowsOwner(input: {
-	db: D1Database
-	fromUserId: string
-	toUserId: string
-	jobs: Array<{ jobId: string; callerContextJson: string }>
-	updatedAt: string
-}): Promise<{ transferred: number }> {
-	if (input.jobs.length === 0) return { transferred: 0 }
-	const jobIds = input.jobs.map((job) => job.jobId)
-	const { results } = await input.db
-		.prepare(
-			`SELECT id, caller_context_json, updated_at, claim_token
+export const transferJobRowsOwner = Effect.fn('jobs.repo.transferJobRowsOwner')(
+	function* (input: {
+		db: D1Database
+		fromUserId: string
+		toUserId: string
+		jobs: Array<{ jobId: string; callerContextJson: string }>
+		updatedAt: string
+	}): Effect.fn.Return<{ transferred: number }, unknown> {
+		if (input.jobs.length === 0) return { transferred: 0 }
+		const jobIds = input.jobs.map((job) => job.jobId)
+		const { results } = yield* d1('jobs.repo.transferJobRowsOwner', () =>
+			input.db
+				.prepare(
+					`SELECT id, caller_context_json, updated_at, claim_token
 			 FROM jobs
 			 WHERE user_id = ? AND deleted_at IS NULL
 			   AND id IN (SELECT value FROM json_each(?))`,
+				)
+				.bind(input.fromUserId, JSON.stringify(jobIds))
+				.all<{
+					id: string
+					caller_context_json: string
+					updated_at: string
+					claim_token: string | null
+				}>(),
 		)
-		.bind(input.fromUserId, JSON.stringify(jobIds))
-		.all<{
-			id: string
-			caller_context_json: string
-			updated_at: string
-			claim_token: string | null
-		}>()
-	const current = new Map((results ?? []).map((row) => [row.id, row]))
-	for (const jobId of jobIds) {
-		const row = current.get(jobId)
-		if (!row) throw new Error(`Job ${jobId} is not a live job of the source.`)
-		if (row.claim_token) throw new Error(`Job ${jobId} is running; retry.`)
-	}
-	const statement = (
-		jobId: string,
-		owner: { from: string; to: string },
-		callerContextJson: string,
-		updatedAt: string,
-	) =>
-		input.db
-			.prepare(
-				`UPDATE jobs
+		const current = new Map((results ?? []).map((row) => [row.id, row]))
+		for (const jobId of jobIds) {
+			const row = current.get(jobId)
+			if (!row)
+				return yield* Effect.fail(
+					new Error(`Job ${jobId} is not a live job of the source.`),
+				)
+			if (row.claim_token)
+				return yield* Effect.fail(new Error(`Job ${jobId} is running; retry.`))
+		}
+		const statement = (
+			jobId: string,
+			owner: { from: string; to: string },
+			callerContextJson: string,
+			updatedAt: string,
+		) =>
+			input.db
+				.prepare(
+					`UPDATE jobs
 				 SET user_id = ?, caller_context_json = ?, updated_at = ?
 				 WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND claim_token IS NULL`,
-			)
-			.bind(owner.to, callerContextJson, updatedAt, jobId, owner.from)
-	const batchResults = await input.db.batch(
-		input.jobs.map((job) =>
-			statement(
-				job.jobId,
-				{ from: input.fromUserId, to: input.toUserId },
-				job.callerContextJson,
-				input.updatedAt,
+				)
+				.bind(owner.to, callerContextJson, updatedAt, jobId, owner.from)
+		const batchResults = yield* d1('jobs.repo.transferJobRowsOwner', () =>
+			input.db.batch(
+				input.jobs.map((job) =>
+					statement(
+						job.jobId,
+						{ from: input.fromUserId, to: input.toUserId },
+						job.callerContextJson,
+						input.updatedAt,
+					),
+				),
 			),
-		),
-	)
-	const moved = input.jobs.filter(
-		(_, index) => (batchResults[index]?.meta.changes ?? 0) > 0,
-	)
-	if (moved.length === input.jobs.length) {
-		return { transferred: moved.length }
-	}
-	// A job was claimed between the check and the batch: put the rest back.
-	await input.db.batch(
-		moved.map((job) => {
-			const original = current.get(job.jobId)!
-			return statement(
-				job.jobId,
-				{ from: input.toUserId, to: input.fromUserId },
-				original.caller_context_json,
-				original.updated_at,
-			)
-		}),
-	)
-	throw new Error('A job changed during the transfer; nothing moved. Retry.')
-}
+		)
+		const moved = input.jobs.filter(
+			(_, index) => (batchResults[index]?.meta.changes ?? 0) > 0,
+		)
+		if (moved.length === input.jobs.length) {
+			return { transferred: moved.length }
+		}
+		// A job was claimed between the check and the batch: put the rest back.
+		yield* d1('jobs.repo.transferJobRowsOwner', () =>
+			input.db.batch(
+				moved.map((job) => {
+					const original = current.get(job.jobId)!
+					return statement(
+						job.jobId,
+						{ from: input.toUserId, to: input.fromUserId },
+						original.caller_context_json,
+						original.updated_at,
+					)
+				}),
+			),
+		)
+		return yield* Effect.fail(
+			new Error('A job changed during the transfer; nothing moved. Retry.'),
+		)
+	},
+)
 
 /**
  * Auto-disable enabled jobs whose expires_at has passed. Expiry stops
  * scheduling. Returns the number of rows flipped to enabled = 0.
  */
-export async function disableExpiredJobRowsForUser(input: {
+export const disableExpiredJobRowsForUser = Effect.fn(
+	'jobs.repo.disableExpiredJobRowsForUser',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	nowIso: string
-}): Promise<number> {
-	const result = await input.db
-		.prepare(
-			`UPDATE jobs SET
+}): Effect.fn.Return<number, unknown> {
+	const result = yield* d1('jobs.repo.disableExpiredJobRowsForUser', () =>
+		input.db
+			.prepare(
+				`UPDATE jobs SET
 				enabled = 0,
 				disabled_reason = ?,
 				updated_at = ?
@@ -947,22 +1056,27 @@ export async function disableExpiredJobRowsForUser(input: {
 				AND enabled = 1
 				AND expires_at IS NOT NULL
 				AND expires_at <= ?`,
-		)
-		.bind(jobExpiredDisabledReason, input.nowIso, input.userId, input.nowIso)
-		.run()
+			)
+			.bind(jobExpiredDisabledReason, input.nowIso, input.userId, input.nowIso)
+			.run(),
+	)
 	return result.meta.changes ?? 0
-}
+})
 
-export async function countJobRowsForUser(
-	db: D1Database,
-	userId: string,
-): Promise<number> {
-	const row = await db
-		.prepare(`SELECT COUNT(*) AS count FROM jobs WHERE user_id = ?`)
-		.bind(userId)
-		.first<{ count: number }>()
-	return Number(row?.count ?? 0)
-}
+export const countJobRowsForUser = Effect.fn('jobs.repo.countJobRowsForUser')(
+	function* (
+		db: D1Database,
+		userId: string,
+	): Effect.fn.Return<number, unknown> {
+		const row = yield* d1('jobs.repo.countJobRowsForUser', () =>
+			db
+				.prepare(`SELECT COUNT(*) AS count FROM jobs WHERE user_id = ?`)
+				.bind(userId)
+				.first<{ count: number }>(),
+		)
+		return Number(row?.count ?? 0)
+	},
+)
 
 export type JobCountBySourceId = {
 	sourceId: string
@@ -970,34 +1084,40 @@ export type JobCountBySourceId = {
 }
 
 /** Per-`source_id` job counts for one user. Does not load job rows. */
-export async function countJobRowsBySourceId(
+export const countJobRowsBySourceId = Effect.fn(
+	'jobs.repo.countJobRowsBySourceId',
+)(function* (
 	db: D1Database,
 	userId: string,
-): Promise<Array<JobCountBySourceId>> {
-	const { results } = await db
-		.prepare(
-			`SELECT source_id, COUNT(*) AS job_count
+): Effect.fn.Return<Array<JobCountBySourceId>, unknown> {
+	const { results } = yield* d1('jobs.repo.countJobRowsBySourceId', () =>
+		db
+			.prepare(
+				`SELECT source_id, COUNT(*) AS job_count
 			FROM jobs
 			WHERE user_id = ?
 			GROUP BY source_id`,
-		)
-		.bind(userId)
-		.all<{ source_id: string; job_count: number }>()
+			)
+			.bind(userId)
+			.all<{ source_id: string; job_count: number }>(),
+	)
 	return (results ?? []).map((row) => ({
 		sourceId: String(row.source_id),
 		count: Number(row.job_count ?? 0),
 	}))
-}
+})
 
 /**
  * Physical text-byte estimate of a user's job rows, mirroring the main
  * worker's `calculateUserD1StorageBytes` per-table formula so jobs data in the
  * jobs database counts toward the D1 storage quota.
  */
-export async function sumJobRowsStorageBytesForUser(
+export const sumJobRowsStorageBytesForUser = Effect.fn(
+	'jobs.repo.sumJobRowsStorageBytesForUser',
+)(function* (
 	db: D1Database,
 	userId: string,
-): Promise<number> {
+): Effect.fn.Return<number, unknown> {
 	const columns = [
 		'name',
 		'params_json',
@@ -1012,66 +1132,84 @@ export async function sumJobRowsStorageBytesForUser(
 	const expression = columns
 		.map((column) => `length(CAST(COALESCE(${column}, '') AS BLOB))`)
 		.join(' + ')
-	const row = await db
-		.prepare(
-			`SELECT COALESCE(SUM(${expression}), 0) AS count
+	const row = yield* d1('jobs.repo.sumJobRowsStorageBytesForUser', () =>
+		db
+			.prepare(
+				`SELECT COALESCE(SUM(${expression}), 0) AS count
 			FROM jobs
 			WHERE user_id = ?`,
-		)
-		.bind(userId)
-		.first<{ count: number }>()
+			)
+			.bind(userId)
+			.first<{ count: number }>(),
+	)
 	return Number(row?.count ?? 0)
-}
+})
 
-export async function listJobIdRowsForUser(
-	db: D1Database,
-	userId: string,
-): Promise<Array<string>> {
-	const { results } = await db
-		.prepare(`SELECT id FROM jobs WHERE user_id = ? ORDER BY id ASC`)
-		.bind(userId)
-		.all<{ id: string }>()
-	return (results ?? []).map((row) => row.id)
-}
-
-export async function listJobStorageIdRowsForUser(
-	db: D1Database,
-	userId: string,
-): Promise<Array<string>> {
-	const { results } = await db
-		.prepare(
-			`SELECT storage_id AS storageId FROM jobs
-			WHERE user_id = ? AND storage_id IS NOT NULL`,
+export const listJobIdRowsForUser = Effect.fn('jobs.repo.listJobIdRowsForUser')(
+	function* (
+		db: D1Database,
+		userId: string,
+	): Effect.fn.Return<Array<string>, unknown> {
+		const { results } = yield* d1('jobs.repo.listJobIdRowsForUser', () =>
+			db
+				.prepare(`SELECT id FROM jobs WHERE user_id = ? ORDER BY id ASC`)
+				.bind(userId)
+				.all<{ id: string }>(),
 		)
-		.bind(userId)
-		.all<{ storageId: string }>()
+		return (results ?? []).map((row) => row.id)
+	},
+)
+
+export const listJobStorageIdRowsForUser = Effect.fn(
+	'jobs.repo.listJobStorageIdRowsForUser',
+)(function* (
+	db: D1Database,
+	userId: string,
+): Effect.fn.Return<Array<string>, unknown> {
+	const { results } = yield* d1('jobs.repo.listJobStorageIdRowsForUser', () =>
+		db
+			.prepare(
+				`SELECT storage_id AS storageId FROM jobs
+			WHERE user_id = ? AND storage_id IS NOT NULL`,
+			)
+			.bind(userId)
+			.all<{ storageId: string }>(),
+	)
 	return (results ?? []).map((row) => row.storageId)
-}
+})
 
 /**
  * Platform-wide (userId, storageId) pairs for every job row with storage.
  * Operator-level DR inventory only — not for user-facing paths.
  */
-export async function listAllJobStorageOwnerRows(
+export const listAllJobStorageOwnerRows = Effect.fn(
+	'jobs.repo.listAllJobStorageOwnerRows',
+)(function* (
 	db: D1Database,
-): Promise<Array<{ userId: string; storageId: string }>> {
-	const { results } = await db
-		.prepare(
-			`SELECT user_id AS userId, storage_id AS storageId
+): Effect.fn.Return<Array<{ userId: string; storageId: string }>, unknown> {
+	const { results } = yield* d1('jobs.repo.listAllJobStorageOwnerRows', () =>
+		db
+			.prepare(
+				`SELECT user_id AS userId, storage_id AS storageId
 			FROM jobs WHERE storage_id IS NOT NULL`,
-		)
-		.all<{ userId: string; storageId: string }>()
+			)
+			.all<{ userId: string; storageId: string }>(),
+	)
 	return results ?? []
-}
+})
 
-export async function getJobRowInsights(
-	db: D1Database,
-): Promise<{ total: number; enabled: number }> {
-	const row = await db
-		.prepare(`SELECT COUNT(*) AS total, SUM(enabled) AS enabled FROM jobs`)
-		.first<{ total: number; enabled: number | null }>()
-	return {
-		total: Number(row?.total ?? 0),
-		enabled: Number(row?.enabled ?? 0),
-	}
-}
+export const getJobRowInsights = Effect.fn('jobs.repo.getJobRowInsights')(
+	function* (
+		db: D1Database,
+	): Effect.fn.Return<{ total: number; enabled: number }, unknown> {
+		const row = yield* d1('jobs.repo.getJobRowInsights', () =>
+			db
+				.prepare(`SELECT COUNT(*) AS total, SUM(enabled) AS enabled FROM jobs`)
+				.first<{ total: number; enabled: number | null }>(),
+		)
+		return {
+			total: Number(row?.total ?? 0),
+			enabled: Number(row?.enabled ?? 0),
+		}
+	},
+)

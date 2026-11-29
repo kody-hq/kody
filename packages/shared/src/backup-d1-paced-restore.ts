@@ -1,4 +1,5 @@
 import { base64ToBytes } from './base64.ts'
+import * as Effect from 'effect/Effect'
 import {
 	hashPacedD1RowLine,
 	parsePacedD1DataLine,
@@ -110,7 +111,9 @@ export function createEmptyPacedD1RestoreState(): PacedD1RestoreChainState {
  * false (drill path), only rowid→hash is kept so large tables do not retain
  * full payloads in memory after each line is parsed.
  */
-export async function applyPacedD1TableDataTextToState(input: {
+export const applyPacedD1TableDataTextToState = Effect.fn(
+	'backup-d1-paced.applyPacedD1TableDataTextToState',
+)(function* (input: {
 	state: PacedD1RestoreChainState
 	table: string
 	tableManifest: PacedD1TableManifest
@@ -118,16 +121,18 @@ export async function applyPacedD1TableDataTextToState(input: {
 	verify?: boolean
 	/** Default true. Drill sets false to bound memory to hashes only. */
 	retainRowBodies?: boolean
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	const verify = input.verify ?? true
 	const retainRowBodies = input.retainRowBodies ?? true
 	const { state, table, tableManifest, data } = input
 
 	if (verify) {
-		const dataSha = await sha256Hex(data)
+		const dataSha = yield* sha256Hex(data)
 		if (dataSha !== tableManifest.dataSha256) {
-			throw new Error(
-				`CORRUPT artifact ${table}: sha256 mismatch, refusing to restore`,
+			return yield* Effect.fail(
+				new Error(
+					`CORRUPT artifact ${table}: sha256 mismatch, refusing to restore`,
+				),
 			)
 		}
 	}
@@ -144,9 +149,9 @@ export async function applyPacedD1TableDataTextToState(input: {
 			continue
 		}
 		if (verify && parsed.h !== '-') {
-			const expected = await hashPacedD1RowLine(parsed.row)
+			const expected = yield* hashPacedD1RowLine(parsed.row)
 			if (expected !== parsed.h) {
-				throw new Error(`CORRUPT row in ${table}`)
+				return yield* Effect.fail(new Error(`CORRUPT row in ${table}`))
 			}
 		}
 		rows.set(Number(parsed.k[0]), {
@@ -155,7 +160,7 @@ export async function applyPacedD1TableDataTextToState(input: {
 		})
 	}
 	state.schema.set(table, tableManifest)
-}
+})
 
 export function pacedD1RestoreTableChecksum(
 	rows: PacedD1RestoreTableState,
@@ -167,13 +172,15 @@ export function pacedD1RestoreTableChecksum(
 	return sum.toString(16).padStart(16, '0')
 }
 
-export async function applyPacedD1NightToState(input: {
+export const applyPacedD1NightToState = Effect.fn(
+	'backup-d1-paced.applyPacedD1NightToState',
+)(function* (input: {
 	state: PacedD1RestoreChainState
 	night: PacedD1NightArtifacts
 	prevManifestRaw?: string | null
 	verify?: boolean
 	retainRowBodies?: boolean
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	const verify = input.verify ?? true
 	const { state, night } = input
 
@@ -183,21 +190,25 @@ export async function applyPacedD1NightToState(input: {
 				? night.manifest.prevManifestSha256
 				: input.prevManifestRaw === null
 					? null
-					: await sha256Hex(input.prevManifestRaw)
+					: yield* sha256Hex(input.prevManifestRaw)
 		if (
 			input.prevManifestRaw !== undefined &&
 			night.manifest.prevManifestSha256 !== expectedPrev
 		) {
-			throw new Error('CHAIN BROKEN: prevManifestSha256 mismatch')
+			return yield* Effect.fail(
+				new Error('CHAIN BROKEN: prevManifestSha256 mismatch'),
+			)
 		}
 	}
 
 	for (const [table, tableManifest] of Object.entries(night.manifest.tables)) {
 		const data = night.dataByTable[table]
 		if (data === undefined) {
-			throw new Error(`paced restore missing data artifact for ${table}`)
+			return yield* Effect.fail(
+				new Error(`paced restore missing data artifact for ${table}`),
+			)
 		}
-		await applyPacedD1TableDataTextToState({
+		yield* applyPacedD1TableDataTextToState({
 			state,
 			table,
 			tableManifest,
@@ -224,15 +235,17 @@ export async function applyPacedD1NightToState(input: {
 				rows.size !== tableManifest.count ||
 				checksum !== tableManifest.checksum
 			) {
-				throw new Error(
-					`VERIFY FAILED on ${table}: count ${rows.size} vs ${tableManifest.count}, checksum ${checksum} vs ${tableManifest.checksum}`,
+				return yield* Effect.fail(
+					new Error(
+						`VERIFY FAILED on ${table}: count ${rows.size} vs ${tableManifest.count}, checksum ${checksum} vs ${tableManifest.checksum}`,
+					),
 				)
 			}
 		}
 	}
 
 	state.lastManifest = night.manifest
-}
+})
 
 function insertSqlFromLiterals(
 	table: string,

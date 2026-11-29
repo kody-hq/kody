@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { getErrorMessage } from './error-message.ts'
 
 export type JsonValue =
@@ -14,9 +15,8 @@ export type JsonValue =
  * message for values that cannot be serialized at all.
  */
 export function toJsonSafeValue(value: unknown): JsonValue {
-	try {
-		return JSON.parse(JSON.stringify(value)) as JsonValue
-	} catch {
-		return getErrorMessage(value)
-	}
+	return Result.getOrElse(
+		Result.try(() => JSON.parse(JSON.stringify(value)) as JsonValue),
+		() => getErrorMessage(value),
+	)
 }

@@ -3,7 +3,7 @@ const isoMonthKeyLength = 'YYYY-MM'.length
 const utcDayMs = 24 * 60 * 60 * 1000
 
 /** UTC calendar day key, for example `2026-07-08`. */
-export function utcDayKey(date: Date = new Date()) {
+export function utcDayKey(date: Date) {
 	return date.toISOString().slice(0, isoDayKeyLength)
 }
 
@@ -11,18 +11,18 @@ export function utcDayKey(date: Date = new Date()) {
  * UTC Monday that starts the week containing `date`, for example
  * `2026-07-06` for Sunday 2026-07-12.
  */
-export function utcWeekStart(date: Date = new Date()) {
+export function utcWeekStart(date: Date) {
 	const daysSinceMonday = (date.getUTCDay() + 6) % 7
 	return utcDayKey(new Date(date.getTime() - daysSinceMonday * utcDayMs))
 }
 
 /** 00:00 UTC of the day after `date`. */
-export function nextUtcDayStart(date: Date = new Date()) {
+export function nextUtcDayStart(date: Date) {
 	return utcMidnightDaysAfter(date, 1)
 }
 
 /** 00:00 UTC of the Monday after the week containing `date`. */
-export function nextUtcWeekStart(date: Date = new Date()) {
+export function nextUtcWeekStart(date: Date) {
 	const daysSinceMonday = (date.getUTCDay() + 6) % 7
 	return utcMidnightDaysAfter(date, 7 - daysSinceMonday)
 }
@@ -34,7 +34,7 @@ function utcMidnightDaysAfter(date: Date, days: number) {
 }
 
 /** UTC calendar month key, for example `2026-07`. */
-export function utcMonthKey(date: Date = new Date()) {
+export function utcMonthKey(date: Date) {
 	return date.toISOString().slice(0, isoMonthKeyLength)
 }
 
@@ -51,6 +51,6 @@ const sqliteTimestampLength = 'YYYY-MM-DD HH:MM:SS'.length
  * CURRENT_TIMESTAMP so values written from JS sort consistently with values
  * written by the database.
  */
-export function utcSqliteTimestamp(date: Date = new Date()) {
+export function utcSqliteTimestamp(date: Date) {
 	return date.toISOString().replace('T', ' ').slice(0, sqliteTimestampLength)
 }

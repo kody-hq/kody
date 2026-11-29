@@ -6,6 +6,10 @@
  *
  * WebCrypto only, so the same code runs in Workers and in the Node 22 CLI.
  */
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import type { OutboundCallError } from '../effect/outbound.ts'
+import { webCrypto } from '../web-crypto.ts'
 import { base64UrlToBytes, bytesToBase64Url } from '../base64.ts'
 
 export const ecpFrameSignaturePrefix = 'kody-ecp/1\n'
@@ -65,49 +69,64 @@ export function normalizeEd25519PrivateJwk(
 }
 
 /** RFC 7638 JWK thumbprint (SHA-256, base64url) over `crv`, `kty`, `x`. */
-export async function ed25519JwkThumbprint(jwk: Ed25519PublicJwk) {
+export const ed25519JwkThumbprint = Effect.fn(
+	'execution-context-protocol.ed25519JwkThumbprint',
+)(function* (jwk: Ed25519PublicJwk) {
 	const canonical = `{"crv":"Ed25519","kty":"OKP","x":"${jwk.x}"}`
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		encoder.encode(canonical),
+	const digest = yield* webCrypto('crypto.subtle.digest', () =>
+		crypto.subtle.digest('SHA-256', encoder.encode(canonical)),
 	)
 	return bytesToBase64Url(new Uint8Array(digest))
-}
+})
 
-export async function importEd25519PublicKey(jwk: Ed25519PublicJwk) {
-	return await crypto.subtle.importKey(
-		'jwk',
-		{ kty: jwk.kty, crv: jwk.crv, x: jwk.x },
-		{ name: 'Ed25519' },
-		false,
-		['verify'],
+export const importEd25519PublicKey = Effect.fn(
+	'execution-context-protocol.importEd25519PublicKey',
+)(function* (jwk: Ed25519PublicJwk) {
+	return yield* webCrypto('crypto.subtle.importKey', () =>
+		crypto.subtle.importKey(
+			'jwk',
+			{ kty: jwk.kty, crv: jwk.crv, x: jwk.x },
+			{ name: 'Ed25519' },
+			false,
+			['verify'],
+		),
 	)
-}
+})
 
-export async function importEd25519PrivateKey(jwk: Ed25519PrivateJwk) {
-	return await crypto.subtle.importKey(
-		'jwk',
-		{ kty: jwk.kty, crv: jwk.crv, x: jwk.x, d: jwk.d },
-		{ name: 'Ed25519' },
-		false,
-		['sign'],
+export const importEd25519PrivateKey = Effect.fn(
+	'execution-context-protocol.importEd25519PrivateKey',
+)(function* (jwk: Ed25519PrivateJwk) {
+	return yield* webCrypto('crypto.subtle.importKey', () =>
+		crypto.subtle.importKey(
+			'jwk',
+			{ kty: jwk.kty, crv: jwk.crv, x: jwk.x, d: jwk.d },
+			{ name: 'Ed25519' },
+			false,
+			['sign'],
+		),
 	)
-}
+})
 
-export async function signDetached(input: {
+export const signDetached = Effect.fn(
+	'execution-context-protocol.signDetached',
+)(function* (input: {
 	prefix: string
 	message: string
 	privateKey: EcpCryptoKey
 }) {
-	const signature = await crypto.subtle.sign(
-		{ name: 'Ed25519' },
-		input.privateKey,
-		encoder.encode(input.prefix + input.message),
+	const signature = yield* webCrypto('crypto.subtle.sign', () =>
+		crypto.subtle.sign(
+			{ name: 'Ed25519' },
+			input.privateKey,
+			encoder.encode(input.prefix + input.message),
+		),
 	)
 	return bytesToBase64Url(new Uint8Array(signature))
-}
+})
 
-export async function verifyDetached(input: {
+export const verifyDetached = Effect.fn(
+	'execution-context-protocol.verifyDetached',
+)(function* (input: {
 	prefix: string
 	message: string
 	signature: string
@@ -116,17 +135,15 @@ export async function verifyDetached(input: {
 	if (!base64UrlPattern.test(input.signature)) return false
 	const signature = base64UrlToBytes(input.signature)
 	if (signature.byteLength !== 64) return false
-	try {
-		return await crypto.subtle.verify(
+	return yield* webCrypto('crypto.subtle.verify', () =>
+		crypto.subtle.verify(
 			{ name: 'Ed25519' },
 			input.publicKey,
 			signature,
 			encoder.encode(input.prefix + input.message),
-		)
-	} catch {
-		return false
-	}
-}
+		),
+	).pipe(Effect.catch(() => Effect.succeed(false)))
+})
 
 export function encodeEnvelopePayload(payload: unknown) {
 	return bytesToBase64Url(encoder.encode(JSON.stringify(payload)))
@@ -134,11 +151,10 @@ export function encodeEnvelopePayload(payload: unknown) {
 
 export function decodeEnvelopePayload(p: string): unknown {
 	if (!base64UrlPattern.test(p)) return null
-	try {
-		return JSON.parse(decoder.decode(base64UrlToBytes(p)))
-	} catch {
-		return null
-	}
+	return Result.getOrElse(
+		Result.try((): unknown => JSON.parse(decoder.decode(base64UrlToBytes(p)))),
+		() => null,
+	)
 }
 
 export function parseEnvelope(value: unknown): EcpEnvelope | null {
@@ -151,28 +167,32 @@ export function parseEnvelope(value: unknown): EcpEnvelope | null {
 	return { p, s, k }
 }
 
-export async function signEnvelope(input: {
+export const signEnvelope = Effect.fn(
+	'execution-context-protocol.signEnvelope',
+)(function* (input: {
 	prefix: string
 	payload: unknown
 	privateKey: EcpCryptoKey
 	kid: string
-}): Promise<EcpEnvelope> {
+}): Effect.fn.Return<EcpEnvelope, OutboundCallError> {
 	const p = encodeEnvelopePayload(input.payload)
-	const s = await signDetached({
+	const s = yield* signDetached({
 		prefix: input.prefix,
 		message: p,
 		privateKey: input.privateKey,
 	})
 	return { p, s, k: input.kid }
-}
+})
 
 /** Verify before parsing: returns the decoded payload only for a valid signature. */
-export async function verifyEnvelope(input: {
+export const verifyEnvelope = Effect.fn(
+	'execution-context-protocol.verifyEnvelope',
+)(function* (input: {
 	prefix: string
 	envelope: EcpEnvelope
 	publicKey: EcpCryptoKey
-}): Promise<unknown> {
-	const ok = await verifyDetached({
+}): Effect.fn.Return<unknown> {
+	const ok = yield* verifyDetached({
 		prefix: input.prefix,
 		message: input.envelope.p,
 		signature: input.envelope.s,
@@ -180,4 +200,4 @@ export async function verifyEnvelope(input: {
 	})
 	if (!ok) return null
 	return decodeEnvelopePayload(input.envelope.p)
-}
+})

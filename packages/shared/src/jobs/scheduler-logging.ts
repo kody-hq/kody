@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { formatJobError } from './schedule.ts'
 import type { JobSchedule } from './types.ts'
 
@@ -92,20 +93,22 @@ function writeSchedulerLog(
 	level: SchedulerLogLevel,
 	input: JobSchedulerLogPayload,
 ): void {
-	try {
+	const written = Result.try(() => {
 		const payload = sanitizeSchedulerLogPayload(input)
 		console[level](
 			'job-scheduler',
 			JSON.stringify({
 				...payload,
+				// effect-check: allow synchronous logger API has no Effect Clock
 				timestamp: payload.timestamp ?? new Date().toISOString(),
 			}),
 		)
-	} catch (error) {
+	})
+	if (Result.isFailure(written)) {
 		console.warn('job-scheduler-log-failed', {
 			event: input.event,
 			level,
-			errorMessage: formatJobError(error),
+			errorMessage: formatJobError(written.failure),
 		})
 	}
 }

@@ -1,3 +1,4 @@
+import { runEdge } from './effect/edge.ts'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -61,7 +62,7 @@ async function bundleError(source: string) {
 }
 
 test('a ?url import becomes the hashed asset URL next to the client module', async () => {
-	const sha256 = await sha256Hex(wasmBytes)
+	const sha256 = await runEdge(sha256Hex(wasmBytes))
 	const { code, collected } = await bundleClient(
 		"import url from './add.wasm?url'\nconsole.log(url)\n",
 	)

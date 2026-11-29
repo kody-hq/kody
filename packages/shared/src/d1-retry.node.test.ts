@@ -1,3 +1,4 @@
+import { runEdge } from './effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	classifyRetryableD1Error,
@@ -7,6 +8,9 @@ import {
 	isBrowserRetryableD1LockSentryEvent,
 	transientDatabaseUnavailableMessage,
 } from './d1-retry.ts'
+
+const runRetry = (...args: Parameters<typeof runD1WithRetry>) =>
+	runEdge(runD1WithRetry(...args))
 
 function exceptionEvent(...values: Array<string>) {
 	return {
@@ -108,7 +112,7 @@ test('classifyRetryableD1Error names the D1 kind and ignores query mistakes', ()
 
 test('readD1RetryAttempts reports how many tries runD1WithRetry made', async () => {
 	const busy = new Error('D1_ERROR: SQLITE_BUSY')
-	const thrown = await runD1WithRetry(
+	const thrown = await runRetry(
 		async () => {
 			throw busy
 		},
@@ -118,7 +122,7 @@ test('readD1RetryAttempts reports how many tries runD1WithRetry made', async () 
 	expect(readD1RetryAttempts(new Error('outer', { cause: busy }))).toBe(3)
 
 	const badSql = new Error('D1_ERROR: near "SELEC": syntax error')
-	await runD1WithRetry(async () => {
+	await runRetry(async () => {
 		throw badSql
 	}).catch(() => undefined)
 	expect(readD1RetryAttempts(badSql)).toBeNull()
@@ -129,7 +133,7 @@ test('runD1WithRetry jitter keeps each backoff within its upper half', async () 
 	const random = vi.spyOn(Math, 'random').mockReturnValue(0)
 	try {
 		let attempts = 0
-		const result = runD1WithRetry(
+		const result = runRetry(
 			async () => {
 				attempts += 1
 				if (attempts < 3) throw new Error('D1_ERROR: SQLITE_BUSY')
@@ -180,7 +184,7 @@ test('runD1WithRetry backs off the account load throttle with jitter, then succe
 	const random = vi.spyOn(Math, 'random').mockReturnValue(0)
 	try {
 		let attempts = 0
-		const result = runD1WithRetry(
+		const result = runRetry(
 			async () => {
 				attempts += 1
 				if (attempts < 3) throw new Error(accountOverloaded)
@@ -204,7 +208,7 @@ test('runD1WithRetry backs off the account load throttle with jitter, then succe
 test('runD1WithRetry surfaces a persistent account load throttle after bounded attempts', async () => {
 	const throttled = new Error(accountOverloaded)
 	let attempts = 0
-	const thrown = await runD1WithRetry(
+	const thrown = await runRetry(
 		async () => {
 			attempts += 1
 			throw throttled
@@ -219,7 +223,7 @@ test('runD1WithRetry surfaces a persistent account load throttle after bounded a
 		'Your account is generating too much load on R2. Please back off and try again later.',
 	)
 	let lookalikeAttempts = 0
-	await runD1WithRetry(async () => {
+	await runRetry(async () => {
 		lookalikeAttempts += 1
 		throw lookalike
 	}).catch(() => undefined)

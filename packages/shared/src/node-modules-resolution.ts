@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import * as resolveExports from 'resolve.exports'
 
 /**
@@ -147,14 +148,12 @@ export function resolveNodeModulesImport(input: {
 type PackageManifest = Record<string, unknown> & { exports?: unknown }
 
 function parseManifest(source: string): PackageManifest | null {
-	try {
-		const parsed: unknown = JSON.parse(source)
-		return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-			? (parsed as PackageManifest)
-			: null
-	} catch {
-		return null
-	}
+	const parsed = Result.getOrUndefined(
+		Result.try((): unknown => JSON.parse(source)),
+	)
+	return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+		? (parsed as PackageManifest)
+		: null
 }
 
 function resolveViaExports(input: {
@@ -166,17 +165,18 @@ function resolveViaExports(input: {
 	packageName: string
 	subpath: string
 }): NodeModulesResolution {
-	let targets: Array<string> | void
-	try {
-		targets = resolveExports.exports(
+	const resolved = Result.try(() =>
+		resolveExports.exports(
 			{ ...input.manifest, name: input.packageName },
 			input.subpath,
 			{
 				conditions: [input.kind, ...nodeModulesExportConditions],
 				unsafe: true,
 			},
-		)
-	} catch (error) {
+		),
+	)
+	if (Result.isFailure(resolved)) {
+		const error = resolved.failure
 		return {
 			kind: 'error',
 			message: `Could not resolve "${input.specifier}" from "${input.packageDirectory}": ${
@@ -184,6 +184,7 @@ function resolveViaExports(input: {
 			}`,
 		}
 	}
+	const targets = resolved.success
 	for (const target of targets ?? []) {
 		const path = normalizeJoin(input.packageDirectory, target)
 		if (path && input.fs.fileExists(path)) return { kind: 'resolved', path }

@@ -4,6 +4,10 @@
  * `kody-ecp-http/1\n` + METHOD + `\n` + path and query + `\n` + ts + `\n` +
  * nonce + `\n` + base64url(sha256(body)).
  */
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import type { OutboundCallError } from '../effect/outbound.ts'
+import { webCrypto } from '../web-crypto.ts'
 import { bytesToBase64Url } from '../base64.ts'
 import {
 	ecpHttpSignaturePrefix,
@@ -23,28 +27,35 @@ export type EcpHttpSignature = { ec: string; ts: number; n: string; s: string }
 
 const encoder = new TextEncoder()
 
-export async function sha256Base64Url(body: Uint8Array | string) {
+export const sha256Base64Url = Effect.fn(
+	'execution-context-protocol.sha256Base64Url',
+)(function* (body: Uint8Array | string) {
 	const bytes =
 		typeof body === 'string' ? encoder.encode(body) : new Uint8Array(body)
-	const digest = await crypto.subtle.digest('SHA-256', bytes)
+	const digest = yield* webCrypto('crypto.subtle.digest', () =>
+		crypto.subtle.digest('SHA-256', bytes),
+	)
 	return bytesToBase64Url(new Uint8Array(digest))
-}
+})
 
-export async function ecpHttpSignatureInput(input: {
+export const ecpHttpSignatureInput = Effect.fn(
+	'execution-context-protocol.ecpHttpSignatureInput',
+)(function* (input: {
 	method: string
 	pathAndQuery: string
 	ts: number
 	nonce: string
 	body: Uint8Array | string
 }) {
+	const bodyDigest = yield* sha256Base64Url(input.body)
 	return [
 		input.method.toUpperCase(),
 		input.pathAndQuery,
 		String(input.ts),
 		input.nonce,
-		await sha256Base64Url(input.body),
+		bodyDigest,
 	].join('\n')
-}
+})
 
 export function randomEcpNonce() {
 	const bytes = new Uint8Array(16)
@@ -80,7 +91,9 @@ export function parseEcpSignatureHeader(
 	return { ec, ts: Number(tsText), n, s }
 }
 
-export async function signEcpHttpRequest(input: {
+export const signEcpHttpRequest = Effect.fn(
+	'execution-context-protocol.signEcpHttpRequest',
+)(function* (input: {
 	ec: string
 	method: string
 	pathAndQuery: string
@@ -88,43 +101,45 @@ export async function signEcpHttpRequest(input: {
 	privateKey: EcpCryptoKey
 	now?: number
 	nonce?: string
-}): Promise<EcpHttpSignature> {
-	const ts = input.now ?? Date.now()
+}): Effect.fn.Return<EcpHttpSignature, OutboundCallError> {
+	const ts = input.now ?? (yield* Clock.currentTimeMillis)
 	const n = input.nonce ?? randomEcpNonce()
-	const message = await ecpHttpSignatureInput({ ...input, ts, nonce: n })
-	const s = await signDetached({
+	const message = yield* ecpHttpSignatureInput({ ...input, ts, nonce: n })
+	const s = yield* signDetached({
 		prefix: ecpHttpSignaturePrefix,
 		message,
 		privateKey: input.privateKey,
 	})
 	return { ec: input.ec, ts, n, s }
-}
+})
 
 /** Signature and clock check only; nonce uniqueness is the caller's store. */
-export async function verifyEcpHttpSignature(input: {
+export const verifyEcpHttpSignature = Effect.fn(
+	'execution-context-protocol.verifyEcpHttpSignature',
+)(function* (input: {
 	signature: EcpHttpSignature
 	method: string
 	pathAndQuery: string
 	body: Uint8Array | string
 	publicKey: EcpCryptoKey
 	now?: number
-}): Promise<'ok' | 'clock_skew' | 'bad_signature'> {
-	const now = input.now ?? Date.now()
+}): Effect.fn.Return<'ok' | 'clock_skew' | 'bad_signature', OutboundCallError> {
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
 	if (Math.abs(now - input.signature.ts) > ecpHttpClockSkewMs) {
 		return 'clock_skew'
 	}
-	const message = await ecpHttpSignatureInput({
+	const message = yield* ecpHttpSignatureInput({
 		method: input.method,
 		pathAndQuery: input.pathAndQuery,
 		ts: input.signature.ts,
 		nonce: input.signature.n,
 		body: input.body,
 	})
-	const ok = await verifyDetached({
+	const ok = yield* verifyDetached({
 		prefix: ecpHttpSignaturePrefix,
 		message,
 		signature: input.signature.s,
 		publicKey: input.publicKey,
 	})
 	return ok ? 'ok' : 'bad_signature'
-}
+})

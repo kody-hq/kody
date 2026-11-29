@@ -1,3 +1,12 @@
+// effect-edge: ReadableStream pull/cancel callbacks must return Promises
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { runEdge } from './effect/edge.ts'
+import { legacy } from './effect/legacy.ts'
+import { outbound, outboundCause } from './effect/outbound.ts'
+
 /**
  * Bounded wait helpers for Cloudflare Artifacts receive-pack lock contention.
  *
@@ -49,13 +58,11 @@ export class ReceivePackBodyTimeoutError extends Error {
 	}
 }
 
+type GateWaiter = { granted: boolean; grant: () => void }
+
 type GateEntry = {
 	running: boolean
-	queue: Array<{
-		resolve: () => void
-		reject: (error: Error) => void
-		timer: ReturnType<typeof setTimeout>
-	}>
+	queue: Array<GateWaiter>
 }
 
 /** Isolate-local FIFO gates keyed by artifact source id (or equivalent). */
@@ -70,43 +77,46 @@ function getGate(key: string): GateEntry {
 }
 
 /**
- * Acquire exclusive access for `key` in FIFO order. Rejects with
+ * Acquire exclusive access for `key` in FIFO order. Fails with
  * `ReceivePackWaitTimeoutError` when `timeoutMs` elapses before the turn.
  */
-export function acquireReceivePackGate(
+export const acquireReceivePackGate = (
 	key: string,
 	timeoutMs: number,
-): Promise<void> {
-	const gate = getGate(key)
-	if (!gate.running && gate.queue.length === 0) {
-		gate.running = true
-		return Promise.resolve()
-	}
-	return new Promise<void>((resolve, reject) => {
-		const waiter = {
-			resolve: () => {
-				clearTimeout(waiter.timer)
-				resolve()
-			},
-			reject: (error: Error) => {
-				clearTimeout(waiter.timer)
-				reject(error)
-			},
-			timer: setTimeout(
-				() => {
-					const index = gate.queue.indexOf(waiter)
-					if (index >= 0) gate.queue.splice(index, 1)
-					if (gate.queue.length === 0 && !gate.running) {
-						receivePackGates.delete(key)
-					}
-					reject(new ReceivePackWaitTimeoutError())
-				},
-				Math.max(0, timeoutMs),
-			),
+): Effect.Effect<void, ReceivePackWaitTimeoutError> =>
+	Effect.suspend(() => {
+		const gate = getGate(key)
+		if (!gate.running && gate.queue.length === 0) {
+			gate.running = true
+			return Effect.void
 		}
-		gate.queue.push(waiter)
+		return Effect.callback<void>((resume) => {
+			const waiter: GateWaiter = {
+				granted: false,
+				grant: () => {
+					waiter.granted = true
+					resume(Effect.void)
+				},
+			}
+			gate.queue.push(waiter)
+			return Effect.sync(() => {
+				if (waiter.granted) {
+					releaseReceivePackGate(key)
+					return
+				}
+				const index = gate.queue.indexOf(waiter)
+				if (index >= 0) gate.queue.splice(index, 1)
+				if (gate.queue.length === 0 && !gate.running) {
+					receivePackGates.delete(key)
+				}
+			})
+		}).pipe(
+			Effect.timeoutOrElse({
+				duration: Duration.millis(Math.max(0, timeoutMs)),
+				orElse: () => Effect.fail(new ReceivePackWaitTimeoutError()),
+			}),
+		)
 	})
-}
 
 export function releaseReceivePackGate(key: string) {
 	const gate = receivePackGates.get(key)
@@ -114,7 +124,7 @@ export function releaseReceivePackGate(key: string) {
 	const next = gate.queue.shift()
 	if (next) {
 		gate.running = true
-		next.resolve()
+		next.grant()
 		return
 	}
 	gate.running = false
@@ -122,21 +132,19 @@ export function releaseReceivePackGate(key: string) {
 }
 
 /**
- * Run `fn` while holding the per-key FIFO gate. Always releases, including on
- * timeout while waiting for the turn.
+ * Run `fn` while holding the per-key FIFO gate. Always releases once the turn
+ * was acquired, including when `fn` fails.
  */
-export async function withReceivePackGate<T>(
+export const withReceivePackGate = <T>(
 	key: string,
 	timeoutMs: number,
 	fn: () => Promise<T>,
-): Promise<T> {
-	await acquireReceivePackGate(key, timeoutMs)
-	try {
-		return await fn()
-	} finally {
-		releaseReceivePackGate(key)
-	}
-}
+): Effect.Effect<T, unknown> =>
+	Effect.acquireUseRelease(
+		acquireReceivePackGate(key, timeoutMs),
+		() => legacy('artifacts-receive-pack.gated', fn),
+		() => Effect.sync(() => releaseReceivePackGate(key)),
+	)
 
 export function computeReceivePackBusyBackoffMs(
 	attemptIndex: number,
@@ -152,73 +160,67 @@ export function computeReceivePackBusyBackoffMs(
 	return Math.floor(unit * (capped + 1))
 }
 
-export function defaultReceivePackSleep(ms: number) {
-	return new Promise<void>((resolve) => setTimeout(resolve, ms))
-}
+export const defaultReceivePackSleep = (ms: number) =>
+	Effect.sleep(Duration.millis(ms))
+
+const streamCall = <A>(operation: string, call: () => PromiseLike<A>) =>
+	outbound(operation, call, { timeout: Duration.infinity }).pipe(
+		Effect.mapError(outboundCause),
+	)
+
+const releaseReaderLock = (reader: ReadableStreamDefaultReader<Uint8Array>) =>
+	Result.isSuccess(Result.try(() => reader.releaseLock()))
 
 /**
  * Buffer a request body up to `limitBytes` so receive-pack can be retried on
- * Artifacts busy. Throws `ReceivePackBodyTooLargeError` when the stream
+ * Artifacts busy. Fails with `ReceivePackBodyTooLargeError` when the stream
  * exceeds the limit.
  */
-export async function readReceivePackBodyWithLimit(
+export const readReceivePackBodyWithLimit = Effect.fn(
+	'artifacts-receive-pack.readReceivePackBodyWithLimit',
+)(function* (
 	body: ReadableStream<Uint8Array> | null,
 	limitBytes = artifactsReceivePackBodyLimitBytes,
 	timeoutMs?: number,
-): Promise<Uint8Array> {
+): Effect.fn.Return<Uint8Array, unknown> {
 	if (!body) return new Uint8Array()
 	const reader = body.getReader()
+	const cancelQuietly = streamCall('artifacts-receive-pack.bodyCancel', () =>
+		reader.cancel(),
+	).pipe(Effect.ignore)
 	const chunks: Array<Uint8Array> = []
 	let total = 0
-	// Bound the whole read so a stalled upload cannot hold the gate forever.
-	let timer: ReturnType<typeof setTimeout> | undefined
-	const timedOut =
-		timeoutMs === undefined
-			? null
-			: new Promise<never>((_, reject) => {
-					timer = setTimeout(
-						() => reject(new ReceivePackBodyTimeoutError()),
-						Math.max(0, timeoutMs),
-					)
-				})
-	try {
+	const readAll = Effect.gen(function* () {
 		for (;;) {
-			let result: ReadableStreamReadResult<Uint8Array>
-			try {
-				result = timedOut
-					? await Promise.race([reader.read(), timedOut])
-					: await reader.read()
-			} catch (error) {
-				if (error instanceof ReceivePackBodyTimeoutError) {
-					try {
-						await reader.cancel()
-					} catch {
-						// ignore cancel failures after a timeout
-					}
-				}
-				throw error
-			}
-			const { done, value } = result
-			if (done) break
+			const { done, value } = yield* streamCall(
+				'artifacts-receive-pack.bodyRead',
+				() => reader.read(),
+			)
+			if (done) return
 			total += value.byteLength
 			if (total > limitBytes) {
-				try {
-					await reader.cancel()
-				} catch {
-					// ignore cancel failures after a size reject
-				}
-				throw new ReceivePackBodyTooLargeError(limitBytes)
+				yield* cancelQuietly
+				return yield* Effect.fail(new ReceivePackBodyTooLargeError(limitBytes))
 			}
 			chunks.push(value)
 		}
-	} finally {
-		if (timer !== undefined) clearTimeout(timer)
-		try {
-			reader.releaseLock()
-		} catch {
-			// already cancelled or released
-		}
-	}
+	})
+	// Bound the whole read so a stalled upload cannot hold the gate forever.
+	const bounded =
+		timeoutMs === undefined
+			? readAll
+			: readAll.pipe(
+					Effect.timeoutOrElse({
+						duration: Duration.millis(Math.max(0, timeoutMs)),
+						orElse: () =>
+							cancelQuietly.pipe(
+								Effect.andThen(Effect.fail(new ReceivePackBodyTimeoutError())),
+							),
+					}),
+				)
+	yield* bounded.pipe(
+		Effect.ensuring(Effect.sync(() => releaseReaderLock(reader))),
+	)
 	if (chunks.length === 0) return new Uint8Array()
 	if (chunks.length === 1) return chunks[0]!
 	const merged = new Uint8Array(total)
@@ -228,7 +230,7 @@ export async function readReceivePackBodyWithLimit(
 		offset += chunk.byteLength
 	}
 	return merged
-}
+})
 
 /** Floor for how long a 2xx result may take to show its first pkt-line. */
 export const receivePackInBandSniffMinTimeoutMs = 30_000
@@ -239,7 +241,9 @@ export const receivePackInBandSniffMinTimeoutMs = 30_000
  * Each attempt gets its own signal, aborted once that attempt is judged busy,
  * so a busy attempt's upload never overlaps the retry.
  */
-export async function waitOutReceivePackBusy(input: {
+export const waitOutReceivePackBusy = Effect.fn(
+	'artifacts-receive-pack.waitOutReceivePackBusy',
+)(function* (input: {
 	deadlineMs: number
 	send: (attempt: number, signal: AbortSignal) => Promise<Response>
 	isBusy: (response: Response, bodyText: string) => boolean
@@ -248,27 +252,37 @@ export async function waitOutReceivePackBusy(input: {
 	sleep?: (ms: number) => Promise<void>
 	now?: () => number
 	random?: () => number
-}): Promise<{ kind: 'response'; response: Response } | { kind: 'timeout' }> {
+}): Effect.fn.Return<
+	{ kind: 'response'; response: Response } | { kind: 'timeout' },
+	unknown
+> {
 	const backoffMs = input.backoffMs ?? artifactsReceivePackBusyBackoffMs
-	const sleep = input.sleep ?? defaultReceivePackSleep
-	const now = input.now ?? Date.now
+	const injectedSleep = input.sleep
+	const sleep = (ms: number) =>
+		injectedSleep
+			? legacy('artifacts-receive-pack.sleep', () => injectedSleep(ms))
+			: defaultReceivePackSleep(ms)
+	const injectedNow = input.now
+	const now = injectedNow ? Effect.sync(injectedNow) : Clock.currentTimeMillis
 	const random = input.random ?? Math.random
 
 	for (let attempt = 0; ; attempt += 1) {
 		// Never start a new upstream attempt once the wait budget is spent (e.g.
 		// the gate turn arrived right at the deadline). An attempt already in
 		// flight is not aborted: cancelling a partially-applied pack is worse.
-		if (now() >= input.deadlineMs) {
+		if ((yield* now) >= input.deadlineMs) {
 			return { kind: 'timeout' }
 		}
 		const attemptController = new AbortController()
-		const response = await input.send(attempt, attemptController.signal)
+		const response = yield* legacy('artifacts-receive-pack.send', () =>
+			input.send(attempt, attemptController.signal),
+		)
 		if (response.ok) {
 			// Artifacts reports lock contention in-band: HTTP 200 whose
 			// receive-pack result is a sideband fatal (band 3) busy packet.
-			const sniffed = await sniffInBandReceivePackBusy(response, {
+			const sniffed = yield* sniffInBandReceivePackBusy(response, {
 				timeoutMs: Math.max(
-					input.deadlineMs - now(),
+					input.deadlineMs - (yield* now),
 					receivePackInBandSniffMinTimeoutMs,
 				),
 			})
@@ -276,7 +290,10 @@ export async function waitOutReceivePackBusy(input: {
 				return { kind: 'response', response: sniffed.response }
 			}
 		} else {
-			const bodyText = await input.readBusyBody(response)
+			const bodyText = yield* legacy(
+				'artifacts-receive-pack.readBusyBody',
+				() => input.readBusyBody(response),
+			)
 			if (!input.isBusy(response, bodyText)) {
 				return {
 					kind: 'response',
@@ -289,7 +306,7 @@ export async function waitOutReceivePackBusy(input: {
 			}
 		}
 		attemptController.abort()
-		const remaining = input.deadlineMs - now()
+		const remaining = input.deadlineMs - (yield* now)
 		if (remaining <= 0) {
 			return { kind: 'timeout' }
 		}
@@ -298,54 +315,53 @@ export async function waitOutReceivePackBusy(input: {
 			computeReceivePackBusyBackoffMs(attempt, backoffMs, random),
 		)
 		if (delay > 0) {
-			await sleep(delay)
+			yield* sleep(delay)
 		}
-		if (now() >= input.deadlineMs) {
+		if ((yield* now) >= input.deadlineMs) {
 			return { kind: 'timeout' }
 		}
 	}
-}
+})
 
 export const plainRepoGitHttpErrorBodyReadLimitBytes = 64 * 1024
 
 /** Read up to `limitBytes` of an error response for busy-code sniffing. */
-export async function readCappedResponseText(
+export const readCappedResponseText = Effect.fn(
+	'artifacts-receive-pack.readCappedResponseText',
+)(function* (
 	response: Response,
 	limitBytes = plainRepoGitHttpErrorBodyReadLimitBytes,
-): Promise<string> {
+) {
 	if (!response.body) return ''
 	const reader = response.body.getReader()
 	const decoder = new TextDecoder()
 	let result = ''
 	let totalBytes = 0
-	try {
+	const readLoop = Effect.gen(function* () {
 		while (totalBytes < limitBytes) {
-			let chunk: ReadableStreamReadResult<Uint8Array>
-			try {
-				chunk = await reader.read()
-			} catch {
-				// Partial body is still useful when the upstream stream errors mid-read.
-				break
-			}
-			if (chunk.done) break
-			totalBytes += chunk.value.byteLength
-			result += decoder.decode(chunk.value, { stream: true })
+			const chunk = yield* Effect.result(
+				streamCall('artifacts-receive-pack.errorBodyRead', () => reader.read()),
+			)
+			// Partial body is still useful when the upstream stream errors mid-read.
+			if (Result.isFailure(chunk)) break
+			if (chunk.success.done) break
+			totalBytes += chunk.success.value.byteLength
+			result += decoder.decode(chunk.success.value, { stream: true })
 		}
-	} catch {
-		// Return whatever we sniffed before an unexpected failure.
-	} finally {
-		try {
-			reader.releaseLock()
-		} catch {
-			try {
-				await reader.cancel()
-			} catch {
-				// ignore
-			}
-		}
-	}
+	})
+	yield* readLoop.pipe(
+		Effect.ensuring(
+			Effect.suspend(() =>
+				releaseReaderLock(reader)
+					? Effect.void
+					: streamCall('artifacts-receive-pack.errorBodyCancel', () =>
+							reader.cancel(),
+						).pipe(Effect.ignore),
+			),
+		),
+	)
 	return result
-}
+})
 
 /** Prefix of a 2xx receive-pack result inspected for an in-band busy packet. */
 export const receivePackInBandSniffLimitBytes = 64 * 1024
@@ -440,10 +456,15 @@ function concatBytes(chunks: Array<Uint8Array>, total: number) {
  * packet does not arrive within `timeoutMs`, the result is passed through as
  * not busy so a stalled upstream never holds the caller's FIFO turn.
  */
-export async function sniffInBandReceivePackBusy(
+export const sniffInBandReceivePackBusy = Effect.fn(
+	'artifacts-receive-pack.sniffInBandReceivePackBusy',
+)(function* (
 	response: Response,
 	options: { limitBytes?: number; timeoutMs?: number } = {},
-): Promise<{ busy: true } | { busy: false; response: Response }> {
+): Effect.fn.Return<
+	{ busy: true } | { busy: false; response: Response },
+	unknown
+> {
 	if (!response.body) return { busy: false, response }
 	const limitBytes = options.limitBytes ?? receivePackInBandSniffLimitBytes
 	const reader = response.body.getReader()
@@ -451,44 +472,38 @@ export async function sniffInBandReceivePackBusy(
 	let total = 0
 	let done = false
 	let verdict: PktLineScan = { kind: 'need-more' }
-	let timer: ReturnType<typeof setTimeout> | undefined
-	const timedOut =
-		options.timeoutMs === undefined
-			? null
-			: new Promise<'timeout'>((resolve) => {
-					timer = setTimeout(
-						() => resolve('timeout'),
-						Math.max(0, options.timeoutMs ?? 0),
-					)
-				})
 	let pendingRead: Promise<ReadableStreamReadResult<Uint8Array>> | null = null
-	try {
+	const sniff = Effect.gen(function* () {
 		while (verdict.kind === 'need-more' && total < limitBytes) {
 			const read = reader.read()
-			const result = timedOut
-				? await Promise.race([read, timedOut])
-				: await read
-			if (result === 'timeout') {
-				pendingRead = read
-				break
-			}
+			pendingRead = read
+			const result = yield* streamCall(
+				'artifacts-receive-pack.sniffRead',
+				() => read,
+			)
+			pendingRead = null
 			if (result.done) {
 				done = true
-				break
+				return
 			}
 			chunks.push(result.value)
 			total += result.value.byteLength
 			verdict = scanReceivePackResultForBusy(concatBytes(chunks, total))
 		}
-	} finally {
-		if (timer !== undefined) clearTimeout(timer)
-	}
-	if (verdict.kind === 'busy') {
-		try {
-			await reader.cancel()
-		} catch {
-			// busy body already consumed or upstream closed
-		}
+	})
+	yield* options.timeoutMs === undefined
+		? sniff
+		: sniff.pipe(
+				Effect.timeoutOrElse({
+					duration: Duration.millis(Math.max(0, options.timeoutMs)),
+					orElse: () => Effect.void,
+				}),
+			)
+	if ((verdict as PktLineScan).kind === 'busy') {
+		// busy body already consumed or upstream closed
+		yield* streamCall('artifacts-receive-pack.sniffCancel', () =>
+			reader.cancel(),
+		).pipe(Effect.ignore)
 		return { busy: true }
 	}
 	const prefix = concatBytes(chunks, total)
@@ -497,19 +512,28 @@ export async function sniffInBandReceivePackBusy(
 			if (prefix.byteLength > 0) controller.enqueue(prefix)
 			if (done) controller.close()
 		},
-		async pull(controller) {
-			const read = pendingRead ?? reader.read()
-			pendingRead = null
-			const result = await read
-			if (result.done) {
-				controller.close()
-				return
-			}
-			controller.enqueue(result.value)
-		},
-		async cancel(reason) {
-			await reader.cancel(reason)
-		},
+		pull: (controller) =>
+			runEdge(
+				Effect.gen(function* () {
+					const read = pendingRead ?? reader.read()
+					pendingRead = null
+					const result = yield* streamCall(
+						'artifacts-receive-pack.bodyPull',
+						() => read,
+					)
+					if (result.done) {
+						controller.close()
+						return
+					}
+					controller.enqueue(result.value)
+				}),
+			),
+		cancel: (reason) =>
+			runEdge(
+				streamCall('artifacts-receive-pack.bodyCancel', () =>
+					reader.cancel(reason),
+				),
+			),
 	})
 	return {
 		busy: false,
@@ -519,7 +543,7 @@ export async function sniffInBandReceivePackBusy(
 			headers: response.headers,
 		}),
 	}
-}
+})
 
 export function isArtifactsGitReceivePackBusyResponse(input: {
 	status: number

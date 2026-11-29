@@ -1,4 +1,5 @@
 /** Test fixture: a sealed paced chain (2-part full base plus one delta). */
+import * as Effect from 'effect/Effect'
 import {
 	addPacedD1Checksum,
 	hashPacedD1RowLine,
@@ -25,13 +26,13 @@ export const pacedTestTable = 'items'
 export const pacedTestBaseDay = '2026-11-15'
 export const pacedTestTipDay = '2026-11-16'
 
-async function upsert(rowid: number, version: number) {
+const upsert = Effect.fnUntraced(function* (rowid: number, version: number) {
 	const row = `[${rowid},"v${version}"]`
 	return {
-		line: `U\t${await hashPacedD1RowLine(row)}\t[${rowid}]\t${row}\n`,
-		hash: await hashPacedD1RowLine(row),
+		line: `U\t${yield* hashPacedD1RowLine(row)}\t[${rowid}]\t${row}\n`,
+		hash: yield* hashPacedD1RowLine(row),
 	}
-}
+})
 
 function manifestFor(
 	day: string,
@@ -102,20 +103,32 @@ function sumOf(hashes: Array<string>) {
 	)
 }
 
-export async function buildSealedPacedChain() {
+export const buildSealedPacedChain = Effect.fn(
+	'backup-d1-paced.buildSealedPacedChain',
+)(function* () {
 	const objects = new Map<string, string>()
 	const baseTier = pacedD1RetentionTierForDay(pacedTestBaseDay)
-	const rows = await Promise.all([1, 2, 3, 4].map((rowid) => upsert(rowid, 1)))
+	const rows = yield* Effect.forEach(
+		[1, 2, 3, 4],
+		(rowid) => upsert(rowid, 1),
+		{
+			concurrency: 'unbounded',
+		},
+	)
 	const parts = [rows[0]!.line + rows[1]!.line, rows[2]!.line + rows[3]!.line]
-	const dataDigests = await Promise.all(
-		parts.map((part) => sha256HexOfText(part)),
+	const dataDigests = yield* Effect.forEach(
+		parts,
+		(part) => sha256HexOfText(part),
+		{ concurrency: 'unbounded' },
 	)
 	const indexParts = ['i0\n', 'i1\n']
-	const indexDigests = await Promise.all(
-		indexParts.map((part) => sha256HexOfText(part)),
+	const indexDigests = yield* Effect.forEach(
+		indexParts,
+		(part) => sha256HexOfText(part),
+		{ concurrency: 'unbounded' },
 	)
-	const dataSha256 = await sha256HexOfText(`${dataDigests.join('\n')}\n`)
-	const indexSha256 = await sha256HexOfText(`${indexDigests.join('\n')}\n`)
+	const dataSha256 = yield* sha256HexOfText(`${dataDigests.join('\n')}\n`)
+	const indexSha256 = yield* sha256HexOfText(`${indexDigests.join('\n')}\n`)
 	const pointer = JSON.stringify({
 		schemaVersion: pacedD1BackupSchemaVersion,
 		kind: 'paced-d1-parts',
@@ -178,8 +191,8 @@ export async function buildSealedPacedChain() {
 	)
 
 	const tipTier = pacedD1RetentionTierForDay(pacedTestTipDay)
-	const changed = await upsert(2, 2)
-	const added = await upsert(5, 2)
+	const changed = yield* upsert(2, 2)
+	const added = yield* upsert(5, 2)
 	const delta = `${changed.line}D\t[3]\n${added.line}`
 	const deltaIndex = 'delta-index\n'
 	objects.set(
@@ -211,30 +224,32 @@ export async function buildSealedPacedChain() {
 		JSON.stringify(
 			manifestFor(
 				pacedTestTipDay,
-				{ day: pacedTestBaseDay, sha: await sha256HexOfText(baseManifest) },
+				{ day: pacedTestBaseDay, sha: yield* sha256HexOfText(baseManifest) },
 				tableManifest('delta', {
 					count: 4,
 					checksum: sumOf(expectedHashes),
 					upserts: 2,
 					deletes: 1,
-					dataSha256: await sha256HexOfText(delta),
-					indexSha256: await sha256HexOfText(deltaIndex),
+					dataSha256: yield* sha256HexOfText(delta),
+					indexSha256: yield* sha256HexOfText(deltaIndex),
 				}),
 			),
 		),
 	)
 	const reads: Array<string> = []
 	const reader: PacedD1ObjectReader = {
-		async getText(key) {
-			reads.push(key)
-			const text = objects.get(key)
-			return text === undefined ? null : { text }
-		},
-		async getBytes(key) {
-			reads.push(key)
-			const text = objects.get(key)
-			return text === undefined ? null : new TextEncoder().encode(text)
-		},
+		getText: (key) =>
+			Effect.sync(() => {
+				reads.push(key)
+				const text = objects.get(key)
+				return text === undefined ? null : { text }
+			}),
+		getBytes: (key) =>
+			Effect.sync(() => {
+				reads.push(key)
+				const text = objects.get(key)
+				return text === undefined ? null : new TextEncoder().encode(text)
+			}),
 	}
 	return { reader, reads, objects, expectedChecksum: sumOf(expectedHashes) }
-}
+})
