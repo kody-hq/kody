@@ -18281,7 +18281,7 @@ export const capabilityManifest = {
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 9007199254740991,
-								"description": "Live app packages whose Owner-picked runs-as person is not their last publisher. They now act as the publisher."
+								"description": "Live app packages whose stored runs-as pick is not their last publisher. They switch to acting as the publisher (or fail closed with no publisher) once the pick is removed."
 							},
 							"apps": {
 								"type": "array",
@@ -18298,10 +18298,10 @@ export const capabilityManifest = {
 										},
 										"runsAs": {
 											"type": "string",
-											"description": "Username of the old runs-as pick."
+											"description": "Username of the old runs-as pick (their stored id if the account is gone)."
 										},
 										"publisher": {
-											"description": "Username of the last publisher, or null if unknown.",
+											"description": "Username of the last publisher (their stored id if the account is gone), or null if no publisher was recorded.",
 											"type": [
 												"string",
 												"null"
@@ -18316,7 +18316,7 @@ export const capabilityManifest = {
 									],
 									"additionalProperties": false
 								},
-								"description": "One row per switched app, for the migration report."
+								"description": "One row per app that switches, for the migration report."
 							}
 						},
 						"required": [
@@ -18326,7 +18326,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageAppRunsAsMigrationReportInput = Record<string, never>",
-					"outputTypeDefinition": "type AdminPackageAppRunsAsMigrationReportOutput = {\n\t/** Live app packages whose Owner-picked runs-as person is not their last publisher. They now act as the publisher. */\n\tswitchedApps: number\n\t/** One row per switched app, for the migration report. */\n\tapps: Array<{\n\t/** Owning org slug. */\n\torg: string\n\t/** Package name. */\n\tpackage: string\n\t/** Username of the old runs-as pick. */\n\trunsAs: string\n\t/** Username of the last publisher, or null if unknown. */\n\tpublisher: string | null\n}>\n}"
+					"outputTypeDefinition": "type AdminPackageAppRunsAsMigrationReportOutput = {\n\t/** Live app packages whose stored runs-as pick is not their last publisher. They switch to acting as the publisher (or fail closed with no publisher) once the pick is removed. */\n\tswitchedApps: number\n\t/** One row per app that switches, for the migration report. */\n\tapps: Array<{\n\t/** Owning org slug. */\n\torg: string\n\t/** Package name. */\n\tpackage: string\n\t/** Username of the old runs-as pick (their stored id if the account is gone). */\n\trunsAs: string\n\t/** Username of the last publisher (their stored id if the account is gone), or null if no publisher was recorded. */\n\tpublisher: string | null\n}>\n}"
 				},
 				{
 					"name": "adminUnmappableCredentialLockReport",
