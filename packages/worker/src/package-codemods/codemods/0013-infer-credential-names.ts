@@ -32,7 +32,7 @@ type Value =
 	| { t: 'ref'; name: string; scope?: string }
 	| { t: 'field'; name: string }
 	/** `args` are the values this call passes, when it has any. */
-	| { t: 'call'; name: string; args?: Array<Value> }
+	| { t: 'call'; name: string; args?: Array<Value>; open?: true }
 	| { t: 'unknown' }
 
 type FunctionSummary = {
@@ -412,11 +412,17 @@ function toValue(
 				return next(inner.arguments?.[0])
 			}
 			const passed = inner.arguments ?? []
-			// A spread shifts every later argument, so the call is read by name.
-			if (passed.some((argument) => argument.type === 'SpreadElement')) {
-				return { t: 'call', name }
+			// A spread can fill any parameter from its position on.
+			const spread = passed.findIndex(
+				(argument) => argument.type === 'SpreadElement',
+			)
+			if (spread < 0) return { t: 'call', name, args: passed.map(next) }
+			return {
+				t: 'call',
+				name,
+				args: passed.slice(0, spread).map(next),
+				open: true,
 			}
-			return { t: 'call', name, args: passed.map(next) }
 		}
 		default:
 			return unknownValue
@@ -944,7 +950,7 @@ export function inferCredentialNames(
 	 * a name traced through that call is what this call passes, not what
 	 * every other caller of the function passes.
 	 */
-	type Bound = Map<string, { value: Value; path: string; env: Bound }>
+	type Bound = Map<string, Array<{ value: Value; path: string; env: Bound }>>
 	const noBindings: Bound = new Map()
 	const resolve = (
 		current: Value,
@@ -1043,16 +1049,29 @@ export function inferCredentialNames(
 							if (!scoped.startsWith(`${scope}:`)) continue
 							for (const parameter of parameters) {
 								const value = current.args[parameter.index]
-								if (value) {
-									bound.set(scoped, { value, path: home, env })
-									continue
-								}
-								// A parameter this call leaves out takes its default.
-								bound.set(scoped, {
-									value: { t: 'any', of: summary.defaults.get(scoped) ?? [] },
+								const defaults = summary.defaults.get(scoped) ?? []
+								// Only a literal argument rules out the default: anything
+								// else can be undefined at run time.
+								const fromDefaults = defaults.map((item) => ({
+									value: item,
 									path: fn.path,
 									env: bound,
-								})
+								}))
+								if (value) {
+									bound.set(scoped, [
+										{ value, path: home, env },
+										...(value.t === 'lit' ? [] : fromDefaults),
+									])
+									continue
+								}
+								// A parameter this call leaves out takes its default, and
+								// one a spread may fill can be anything.
+								bound.set(scoped, [
+									...(current.open
+										? [{ value: unknownValue, path: home, env }]
+										: []),
+									...fromDefaults,
+								])
 							}
 						}
 					}
@@ -1099,7 +1118,9 @@ export function inferCredentialNames(
 				if (bindings.length === 0 && parameters.length === 0 && !passed) {
 					target.unknown = true
 				}
-				if (passed) resolve(passed.value, passed.path, target, passed.env)
+				for (const item of passed ?? []) {
+					resolve(item.value, item.path, target, item.env)
+				}
 				for (const binding of [...bindings, ...defaults]) {
 					resolve(binding.item, binding.path, target, env)
 				}

@@ -783,3 +783,17 @@ test('0013 reads a helper default only for a call that leaves the argument out',
 	)
 	expect(Object.keys(declaredSlots(omitted))).toEqual(['slack'])
 })
+
+test('0013 keeps a helper default for an argument that can be undefined, and reads arguments before a spread', async () => {
+	const result = await transform(
+		[
+			"import { createAuthenticatedFetch } from 'kody:runtime'",
+			"function pick(name = 'slack', ...rest) { return name }",
+			'export async function run(input) {',
+			"	await createAuthenticatedFetch(pick('github', ...input.extra))",
+			'	return await createAuthenticatedFetch(pick(undefined))',
+			'}',
+		].join('\n'),
+	)
+	expect(Object.keys(declaredSlots(result)).sort()).toEqual(['github', 'slack'])
+})
