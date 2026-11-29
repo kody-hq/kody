@@ -1,3 +1,10 @@
+// effect-migration: blocked integration validation requires Promise cache callers in isolate-memo and entitlements to consume Effects
+import * as Clock from 'effect/Clock'
+import * as Deferred from 'effect/Deferred'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Option from 'effect/Option'
+
 type PublishedPackageCacheSource = {
 	id: string
 	published_commit: string | null
@@ -29,19 +36,15 @@ export function createPublishedPackageCacheKey(input: {
 
 /**
  * How long a request waits on another request's in-flight entry before it
- * starts its own `create()`. A Workers isolate serves many requests, and a
- * promise created by one request never settles once that request ends or is
- * canceled (for example when its client disconnects). Awaiting it either
- * hangs the waiter ("error code: 1101") or, with the runtime's
- * `handle_cross_request_promise_resolution` behavior, rejects it with "This
- * promise was created by a request that has since ended". The timer covers
- * the hang; a rejection makes the waiter rebuild in its own request.
+ * starts its own `create()`. A Workers isolate serves many requests. If a
+ * request ends before its entry settles, the next request can recover by
+ * starting the work in its own request context.
  */
 export const promiseLruCacheInFlightWaitMs = 5_000
 
 type PromiseLruCacheEntry<T> = {
 	expiresAt: number
-	pending: Promise<T>
+	pending: Deferred.Deferred<T, unknown>
 	/** Set once `pending` resolves; hits are served from it, not `pending`. */
 	settled: { value: T } | null
 	bytes: number
@@ -214,12 +217,12 @@ export class PromiseLruCache<T> {
 		}
 	}
 
-	private getEntry(key: string) {
+	private getEntry(key: string, now: number) {
 		const cached = this.cache.get(key)
 		if (!cached) {
 			return null
 		}
-		if (cached.expiresAt <= Date.now()) {
+		if (cached.expiresAt <= now) {
 			this.delete(key)
 			return null
 		}
@@ -229,50 +232,70 @@ export class PromiseLruCache<T> {
 		return cached
 	}
 
-	/**
-	 * A settled value, as a promise owned by the caller's request. Never
-	 * another request's in-flight promise: use `getOrCreate` to wait on one.
-	 */
+	/** Read a settled value without waiting for an in-flight entry. */
 	get(key: string) {
-		const settled = this.getEntry(key)?.settled
-		return settled ? Promise.resolve(settled.value) : null
-	}
-
-	set(key: string, pending: Promise<T>) {
-		const entry: PromiseLruCacheEntry<T> = {
-			expiresAt: Date.now() + this.ttlMs,
-			pending,
-			settled: null,
-			bytes: 0,
-			lastUsed: 0,
-		}
-		this.delete(key)
-		this.cache.set(key, entry)
-		this.touch(entry)
-		void pending.then(
-			(value) => {
-				if (!this.retainSettled) {
-					if (this.cache.get(key) === entry) this.delete(key)
-					return
-				}
-				entry.settled = { value }
-				this.recordSize(key, entry, value)
-			},
-			() => {},
+		return Clock.currentTimeMillis.pipe(
+			Effect.map((now) => {
+				const settled = this.getEntry(key, now)?.settled
+				return settled ? settled.value : null
+			}),
 		)
-		this.enforceLimit()
-		return pending
 	}
 
-	getOrCreate(input: { cacheKey: string; create: () => Promise<T> }) {
-		const cached = this.getEntry(input.cacheKey)
-		if (cached?.settled) {
-			return Promise.resolve(cached.settled.value)
-		}
-		if (cached) {
-			return this.waitForInFlight(cached, input, { retried: false })
-		}
-		return this.createEntry(input)
+	set(key: string, pending: Effect.Effect<T, unknown>) {
+		return this.registerEntry(key, pending, false)
+	}
+
+	getOrCreate(input: {
+		cacheKey: string
+		create: () => Effect.Effect<T, unknown>
+	}) {
+		return Effect.gen({ self: this }, function* () {
+			const cached = this.getEntry(
+				input.cacheKey,
+				yield* Clock.currentTimeMillis,
+			)
+			if (cached?.settled) return cached.settled.value
+			if (cached) return yield* this.waitForInFlight(cached, input, false)
+			return yield* this.createEntry(input)
+		})
+	}
+
+	private registerEntry(
+		key: string,
+		work: Effect.Effect<T, unknown>,
+		evictOnFailure: boolean,
+	) {
+		return Effect.gen({ self: this }, function* () {
+			const now = yield* Clock.currentTimeMillis
+			const entry: PromiseLruCacheEntry<T> = {
+				expiresAt: now + this.ttlMs,
+				pending: Deferred.makeUnsafe(),
+				settled: null,
+				bytes: 0,
+				lastUsed: 0,
+			}
+			this.delete(key)
+			this.cache.set(key, entry)
+			this.touch(entry)
+			this.enforceLimit()
+			return yield* work.pipe(
+				Effect.onExit((exit) =>
+					Effect.gen({ self: this }, function* () {
+						if (Exit.isSuccess(exit) && this.retainSettled) {
+							entry.settled = { value: exit.value }
+							this.recordSize(key, entry, exit.value)
+						} else if (
+							(Exit.isSuccess(exit) || evictOnFailure) &&
+							this.cache.get(key) === entry
+						) {
+							this.delete(key)
+						}
+						yield* Deferred.done(entry.pending, exit)
+					}),
+				),
+			)
+		})
 	}
 
 	delete(key: string) {
@@ -289,7 +312,7 @@ export class PromiseLruCache<T> {
 
 	/** Drop every entry whose key matches, e.g. one owner's prefix. */
 	deleteWhere(matches: (key: string) => boolean) {
-		for (const key of [...this.cache.keys()]) {
+		for (const key of this.cache.keys()) {
 			if (matches(key)) this.delete(key)
 		}
 	}
@@ -313,69 +336,44 @@ export class PromiseLruCache<T> {
 		budget.enforce()
 	}
 
-	private createEntry(input: { cacheKey: string; create: () => Promise<T> }) {
-		let pending: Promise<T>
-		pending = input.create().catch((error) => {
-			if (this.cache.get(input.cacheKey)?.pending === pending) {
-				this.delete(input.cacheKey)
-			}
-			throw error
-		})
-		this.set(input.cacheKey, pending)
-		return pending
+	private createEntry(input: {
+		cacheKey: string
+		create: () => Effect.Effect<T, unknown>
+	}) {
+		return this.registerEntry(
+			input.cacheKey,
+			Effect.suspend(input.create),
+			true,
+		)
 	}
 
 	/**
-	 * Await an entry another request may own. If it has not settled within
-	 * `inFlightWaitMs`, or it rejects, treat it as orphaned: replace it (when
-	 * it is still the cached entry) and run `create()` in this request. The
-	 * owner may have ended, and its failure is not this request's. A waiter
-	 * shares at most one other rebuild; if that one also fails or stalls, it
-	 * runs its own `create()`, so the only rejection a caller sees is one
-	 * from a `create()` it ran.
+	 * A stalled or failed owner leaves the waiter free to rebuild. Share at
+	 * most one replacement before running a fresh create in this request.
 	 */
 	private waitForInFlight(
 		entry: PromiseLruCacheEntry<T>,
-		input: { cacheKey: string; create: () => Promise<T> },
-		options: { retried: boolean },
-	) {
-		return new Promise<T>((resolve, reject) => {
-			let done = false
-			const takeOver = () => {
-				if (this.cache.get(input.cacheKey) === entry) {
-					this.delete(input.cacheKey)
-				}
-				// Another waiter may already have started a rebuild: share it
-				// instead of replacing it with a second create().
-				const current = this.getEntry(input.cacheKey)
-				const next = current?.settled
-					? Promise.resolve(current.settled.value)
-					: !current || options.retried
-						? this.createEntry(input)
-						: this.waitForInFlight(current, input, { retried: true })
-				next.then(resolve, reject)
-			}
-			const timer = Number.isFinite(this.inFlightWaitMs)
-				? setTimeout(() => {
-						if (done) return
-						done = true
-						takeOver()
-					}, this.inFlightWaitMs)
-				: undefined
-			entry.pending.then(
-				(value) => {
-					if (done) return
-					done = true
-					clearTimeout(timer)
-					resolve(value)
-				},
-				() => {
-					if (done) return
-					done = true
-					clearTimeout(timer)
-					takeOver()
-				},
+		input: { cacheKey: string; create: () => Effect.Effect<T, unknown> },
+		retried: boolean,
+	): Effect.Effect<T, unknown> {
+		return Effect.gen({ self: this }, function* () {
+			const pending = Deferred.await(entry.pending)
+			const value = yield* (
+				Number.isFinite(this.inFlightWaitMs)
+					? pending.pipe(Effect.timeoutOption(this.inFlightWaitMs))
+					: pending.pipe(Effect.map(Option.some))
+			).pipe(Effect.catchCause(() => Effect.succeed(Option.none())))
+			if (Option.isSome(value)) return value.value
+
+			if (this.cache.get(input.cacheKey) === entry) this.delete(input.cacheKey)
+			const current = this.getEntry(
+				input.cacheKey,
+				yield* Clock.currentTimeMillis,
 			)
+			if (current?.settled) return current.settled.value
+			if (current && !retried)
+				return yield* this.waitForInFlight(current, input, true)
+			return yield* this.createEntry(input)
 		})
 	}
 

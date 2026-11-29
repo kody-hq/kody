@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { staticFirstInvocationCodemod as codemod } from './0002-static-first-invocation.ts'
 
@@ -38,10 +40,24 @@ test('0002 rewrites invokeChecked member calls and leaves non-targets alone', as
 		),
 	}
 
-	expect(await codemod.detect(files, packageContext)).toEqual([
-		manual('index.ts', '`packages.invokeChecked`'),
-	])
-	const result = await codemod.transform(files, packageContext)
+	expect(
+		await runEdge(
+			Effect.suspend(() => {
+				const codemodOutput = codemod.detect(files, packageContext)
+				return Effect.isEffect(codemodOutput)
+					? codemodOutput
+					: Effect.succeed(codemodOutput)
+			}),
+		),
+	).toEqual([manual('index.ts', '`packages.invokeChecked`')])
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = codemod.transform(files, packageContext)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
+	)
 	expect(result).toMatchObject({
 		changed: true,
 		changedPaths: ['index.ts'],
@@ -56,7 +72,14 @@ test('0002 rewrites invokeChecked member calls and leaves non-targets alone', as
 	)
 	expect(output).not.toContain('invokeChecked')
 	expect(output).not.toContain("kodyId: 'github'")
-	const rerun = await codemod.transform(result.files, packageContext)
+	const rerun = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = codemod.transform(result.files, packageContext)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
+	)
 	expect(rerun.changed).toBe(false)
 	expect(rerun.files).toEqual(result.files)
 
@@ -71,8 +94,26 @@ test('0002 rewrites invokeChecked member calls and leaves non-targets alone', as
 			'}',
 		),
 	}
-	expect(await codemod.detect(untouched, packageContext)).toEqual([])
-	expect(await codemod.transform(untouched, packageContext)).toMatchObject({
+	expect(
+		await runEdge(
+			Effect.suspend(() => {
+				const codemodOutput = codemod.detect(untouched, packageContext)
+				return Effect.isEffect(codemodOutput)
+					? codemodOutput
+					: Effect.succeed(codemodOutput)
+			}),
+		),
+	).toEqual([])
+	expect(
+		await runEdge(
+			Effect.suspend(() => {
+				const codemodOutput = codemod.transform(untouched, packageContext)
+				return Effect.isEffect(codemodOutput)
+					? codemodOutput
+					: Effect.succeed(codemodOutput)
+			}),
+		),
+	).toMatchObject({
 		changed: false,
 		files: untouched,
 	})
@@ -131,7 +172,14 @@ test('0002 reports needsManual and leaves files unchanged for non-migratable cal
 		const input = { 'package.json': manifest, ...files }
 		expect({
 			name,
-			...(await codemod.transform(input, packageContext)),
+			...(await runEdge(
+				Effect.suspend(() => {
+					const codemodOutput = codemod.transform(input, packageContext)
+					return Effect.isEffect(codemodOutput)
+						? codemodOutput
+						: Effect.succeed(codemodOutput)
+				}),
+			)),
 		}).toMatchObject({
 			name,
 			changed: false,
@@ -156,7 +204,14 @@ test('0002 reports needsManual and leaves files unchanged for non-migratable cal
 			'}',
 		),
 	}
-	const mixedResult = await codemod.transform(mixedFiles, packageContext)
+	const mixedResult = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = codemod.transform(mixedFiles, packageContext)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
+	)
 	expect(mixedResult).toMatchObject({
 		changed: true,
 		changedPaths: ['auto.ts'],

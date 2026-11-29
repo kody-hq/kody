@@ -1,3 +1,9 @@
+// effect-migration: blocked admin-package-codemod-owner-notice must run the notice Effect during integration
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, kv, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import {
 	renderTransactionalEmail,
@@ -96,48 +102,58 @@ type Recipient = PackageOwnerNoticeRecipient
  * Owners of the owning org with a verified address. A personal org has no
  * membership rows, so its owner is the user whose stable id is the org id.
  */
-async function loadOwnerRecipients(
-	db: D1Database,
-	ownerId: string,
-): Promise<Array<Recipient>> {
-	const { results: memberships } = await db
-		.prepare(
-			`SELECT user_id
+const loadOwnerRecipients = Effect.fn('owner-notice.loadOwnerRecipients')(
+	function* (
+		db: D1Database,
+		ownerId: string,
+	): Effect.fn.Return<Array<Recipient>, unknown> {
+		const { results: memberships } = yield* d1(
+			'owner-notice.loadOwnerRecipients.all',
+			() =>
+				db
+					.prepare(
+						`SELECT user_id
 			 FROM org_memberships
 			 WHERE org_id = ?
 			   AND role = 'owner'
 			   AND deleted_at IS NULL`,
-		)
-		.bind(ownerId)
-		.all<{ user_id: string }>()
-	const userIds =
-		memberships.length > 0 ? memberships.map((row) => row.user_id) : [ownerId]
-	const placeholders = userIds.map(() => '?').join(', ')
-	const { results } = await db
-		.prepare(
-			`SELECT stable_user_id AS user_id, email, display_name, username
+					)
+					.bind(ownerId)
+					.all<{ user_id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
+		const userIds =
+			memberships.length > 0 ? memberships.map((row) => row.user_id) : [ownerId]
+		const placeholders = userIds.map(() => '?').join(', ')
+		const { results } = yield* d1('owner-notice.loadOwnerRecipients.all', () =>
+			db
+				.prepare(
+					`SELECT stable_user_id AS user_id, email, display_name, username
 			 FROM users
 			 WHERE stable_user_id IN (${placeholders})
 			   AND deleting_at IS NULL
 			   AND email_verified_at IS NOT NULL
 			   AND email IS NOT NULL
 			   AND TRIM(email) != ''${andLiveDeletedAtSql()}`,
-		)
-		.bind(...userIds)
-		.all<{
-			user_id: string
-			email: string
-			display_name: string | null
-			username: string | null
-		}>()
-	return results.map((row) => ({
-		userId: row.user_id,
-		email: row.email.trim(),
-		name: row.display_name?.trim() || row.username?.trim() || '',
-	}))
-}
+				)
+				.bind(...userIds)
+				.all<{
+					user_id: string
+					email: string
+					display_name: string | null
+					username: string | null
+				}>(),
+		).pipe(Effect.mapError(outboundCause))
+		return results.map((row) => ({
+			userId: row.user_id,
+			email: row.email.trim(),
+			name: row.display_name?.trim() || row.username?.trim() || '',
+		}))
+	},
+)
 
-async function loadFlaggedPackagesByOwner(input: {
+const loadFlaggedPackagesByOwner = Effect.fn(
+	'owner-notice.loadFlaggedPackagesByOwner',
+)(function* (input: {
 	db: D1Database
 	runId: string
 	findingMessages: ReadonlySet<string> | null
@@ -147,7 +163,7 @@ async function loadFlaggedPackagesByOwner(input: {
 	let read = 0
 	while (read <= maxRunItemsRead) {
 		const items: Array<PackageCodemodRunItemRecord> =
-			await listPackageCodemodRunItems(input.db, {
+			yield* listPackageCodemodRunItems(input.db, {
 				runId: input.runId,
 				afterId,
 				limit: runItemsPageSize,
@@ -174,12 +190,14 @@ async function loadFlaggedPackagesByOwner(input: {
 		if (items.length < runItemsPageSize) break
 	}
 	if (read > maxRunItemsRead) {
-		throw new PackageOwnerNoticeError(
-			`Run has more than ${maxRunItemsRead} items; filter the scan before sending a notice.`,
+		return yield* Effect.fail(
+			new PackageOwnerNoticeError(
+				`Run has more than ${maxRunItemsRead} items; filter the scan before sending a notice.`,
+			),
 		)
 	}
 	return byOwner
-}
+})
 
 export function buildPackageOwnerNoticeEmail(input: {
 	appBaseUrl: string
@@ -223,7 +241,9 @@ export function buildPackageOwnerNoticeEmail(input: {
 	})
 }
 
-export async function runPackageOwnerNotice(input: {
+export const runPackageOwnerNotice = Effect.fn(
+	'owner-notice.runPackageOwnerNotice',
+)(function* (input: {
 	env: Env
 	runId: string
 	noticeId: string
@@ -232,45 +252,59 @@ export async function runPackageOwnerNotice(input: {
 	dryRun: boolean
 	cursor?: string | null
 	limit?: number | null
-}): Promise<PackageOwnerNoticeResult> {
+}): Effect.fn.Return<PackageOwnerNoticeResult, unknown> {
 	if (!packageOwnerNoticeIdPattern.test(input.noticeId)) {
-		throw new PackageOwnerNoticeError(
-			'noticeId must be 3-80 lowercase letters, digits, or dashes (for example "2026-10-body-placeholders").',
+		return yield* Effect.fail(
+			new PackageOwnerNoticeError(
+				'noticeId must be 3-80 lowercase letters, digits, or dashes (for example "2026-10-body-placeholders").',
+			),
 		)
 	}
-	const run = await getPackageCodemodRunById(input.env.APP_DB, input.runId)
+	const run = yield* getPackageCodemodRunById(input.env.APP_DB, input.runId)
 	if (!run) {
-		throw new PackageOwnerNoticeError(`Codemod run ${input.runId} not found.`)
+		return yield* Effect.fail(
+			new PackageOwnerNoticeError(`Codemod run ${input.runId} not found.`),
+		)
 	}
 	if (run.mode !== 'scan') {
-		throw new PackageOwnerNoticeError(
-			`Codemod run ${run.id} has mode "${run.mode}". Send a notice from a scan run (adminPackageCodemodScan).`,
+		return yield* Effect.fail(
+			new PackageOwnerNoticeError(
+				`Codemod run ${run.id} has mode "${run.mode}". Send a notice from a scan run (adminPackageCodemodScan).`,
+			),
 		)
 	}
 	if (!input.dryRun && run.status !== 'completed') {
-		throw new PackageOwnerNoticeError(
-			`Codemod run ${run.id} is ${run.status}. Send a notice only from a completed scan; a dry run can preview a scan in progress.`,
+		return yield* Effect.fail(
+			new PackageOwnerNoticeError(
+				`Codemod run ${run.id} is ${run.status}. Send a notice only from a completed scan; a dry run can preview a scan in progress.`,
+			),
 		)
 	}
 	if (!input.content.effectiveAt.trim()) {
-		throw new PackageOwnerNoticeError(
-			'effectiveAt is required so owners know when the rule takes effect.',
+		return yield* Effect.fail(
+			new PackageOwnerNoticeError(
+				'effectiveAt is required so owners know when the rule takes effect.',
+			),
 		)
 	}
 	const emailConfig = resolveTransactionalEmailConfig({ env: input.env })
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	if (!emailConfig) {
-		throw new PackageOwnerNoticeError(
-			'Transactional email is not configured, so no notice can be rendered or sent.',
+		return yield* Effect.fail(
+			new PackageOwnerNoticeError(
+				'Transactional email is not configured, so no notice can be rendered or sent.',
+			),
 		)
 	}
 	if (!input.dryRun && !kv) {
-		throw new PackageOwnerNoticeError(
-			'BUNDLE_ARTIFACTS_KV is required to claim notices so owners are emailed once.',
+		return yield* Effect.fail(
+			new PackageOwnerNoticeError(
+				'BUNDLE_ARTIFACTS_KV is required to claim notices so owners are emailed once.',
+			),
 		)
 	}
 
-	const byOwner = await loadFlaggedPackagesByOwner({
+	const byOwner = yield* loadFlaggedPackagesByOwner({
 		db: input.env.APP_DB,
 		runId: run.id,
 		findingMessages:
@@ -290,7 +324,7 @@ export async function runPackageOwnerNotice(input: {
 	let preview: PackageOwnerNoticeResult['preview'] = null
 	for (const ownerId of page) {
 		const packages = byOwner.get(ownerId)!
-		const status = await noticeOneOwner({
+		const status = yield* noticeOneOwner({
 			env: input.env,
 			kv,
 			emailConfig,
@@ -321,104 +355,139 @@ export async function runPackageOwnerNotice(input: {
 		preview,
 		nextCursor: remaining.length > page.length ? (page.at(-1) ?? null) : null,
 	}
-}
+})
 
 /**
  * Claims are per recipient and written after that recipient's send succeeds,
  * so a re-run skips delivered recipients and retries failed ones. KV has no
  * atomic claim, so run one notice from one place at a time.
  */
-export async function noticeOneOwner(input: {
-	env: Env
-	kv: KVNamespace | undefined
-	emailConfig: { appBaseUrl: string; fromEmail: string }
-	noticeId: string
-	ownerId: string
-	buildEmail: (recipient: PackageOwnerNoticeRecipient) => RenderedEmail
-	dryRun: boolean
-	onPreview: (email: { subject: string; text: string }) => void
-}): Promise<{ status: PackageOwnerNoticeStatus; recipientCount: number }> {
-	const recipients = await loadOwnerRecipients(input.env.APP_DB, input.ownerId)
-	if (recipients.length === 0) {
-		return { status: 'no_recipients', recipientCount: 0 }
-	}
-	const pending: Array<Recipient & { key: string }> = []
-	for (const recipient of recipients) {
-		const key = packageOwnerNoticeKvKey({
-			noticeId: input.noticeId,
-			ownerId: input.ownerId,
-			recipientUserId: recipient.userId,
-		})
-		if (input.kv && (await input.kv.get(key))) continue
-		pending.push({ ...recipient, key })
-	}
-	if (pending.length === 0) {
-		return { status: 'already_sent', recipientCount: 0 }
-	}
-	if (input.dryRun) {
-		input.onPreview(input.buildEmail(pending[0]!))
-		return { status: 'would_send', recipientCount: pending.length }
-	}
-
-	let delivered = 0
-	let claimFailures = 0
-	for (const recipient of pending) {
-		const email = input.buildEmail(recipient)
-		try {
-			const result = await sendGatedTransactionalEmail({
-				db: input.env.APP_DB,
-				config: {
-					accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-					apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-					apiToken: input.env.CLOUDFLARE_API_TOKEN,
-				},
-				category: 'essential',
-				kind: 'package_owner_notice',
-				message: {
-					to: recipient.email,
-					from: input.emailConfig.fromEmail,
-					subject: email.subject,
-					html: email.html,
-					text: email.text,
-				},
+export const noticeOneOwner = Effect.fn('owner-notice.noticeOneOwner')(
+	function* (input: {
+		env: Env
+		kv: KVNamespace | undefined
+		emailConfig: { appBaseUrl: string; fromEmail: string }
+		noticeId: string
+		ownerId: string
+		buildEmail: (recipient: PackageOwnerNoticeRecipient) => RenderedEmail
+		dryRun: boolean
+		onPreview: (email: { subject: string; text: string }) => void
+	}): Effect.fn.Return<
+		{ status: PackageOwnerNoticeStatus; recipientCount: number },
+		unknown
+	> {
+		const recipients = yield* loadOwnerRecipients(
+			input.env.APP_DB,
+			input.ownerId,
+		)
+		if (recipients.length === 0) {
+			return { status: 'no_recipients', recipientCount: 0 }
+		}
+		const pending: Array<Recipient & { key: string }> = []
+		for (const recipient of recipients) {
+			const key = packageOwnerNoticeKvKey({
+				noticeId: input.noticeId,
+				ownerId: input.ownerId,
+				recipientUserId: recipient.userId,
 			})
-			if (!result.ok) {
-				console.warn('package-owner-notice-send-skipped', {
-					noticeId: input.noticeId,
-					ownerId: input.ownerId,
-					reason: result.error ?? 'unconfigured',
-				})
+			const binding = input.kv
+			if (
+				binding &&
+				(yield* kv('owner-notice.noticeOneOwner.get', () =>
+					binding.get(key),
+				).pipe(Effect.mapError(outboundCause)))
+			)
 				continue
-			}
-			delivered += 1
-		} catch (error) {
-			console.warn('package-owner-notice-send-failed', {
-				noticeId: input.noticeId,
-				ownerId: input.ownerId,
-				error,
-			})
-			continue
+			pending.push({ ...recipient, key })
 		}
-		try {
-			await input.kv?.put(recipient.key, String(Date.now()), {
-				expirationTtl: packageOwnerNoticeClaimTtlSeconds,
-			})
-		} catch (error) {
-			claimFailures += 1
-			console.warn('package-owner-notice-claim-failed', {
-				noticeId: input.noticeId,
-				ownerId: input.ownerId,
-				error,
-			})
+		if (pending.length === 0) {
+			return { status: 'already_sent', recipientCount: 0 }
 		}
-	}
-	return {
-		status:
-			claimFailures > 0
-				? 'claim_failed'
-				: delivered < pending.length
-					? 'send_failed'
-					: 'sent',
-		recipientCount: delivered,
-	}
-}
+		if (input.dryRun) {
+			input.onPreview(input.buildEmail(pending[0]!))
+			return { status: 'would_send', recipientCount: pending.length }
+		}
+
+		let delivered = 0
+		let claimFailures = 0
+		for (const recipient of pending) {
+			const email = input.buildEmail(recipient)
+			const outcome1 = yield* Effect.gen(function* () {
+				const result = yield* legacy('sendGatedTransactionalEmail', () =>
+					sendGatedTransactionalEmail({
+						db: input.env.APP_DB,
+						config: {
+							accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+							apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+							apiToken: input.env.CLOUDFLARE_API_TOKEN,
+						},
+						category: 'essential',
+						kind: 'package_owner_notice',
+						message: {
+							to: recipient.email,
+							from: input.emailConfig.fromEmail,
+							subject: email.subject,
+							html: email.html,
+							text: email.text,
+						},
+					}),
+				)
+				if (!result.ok) {
+					console.warn('package-owner-notice-send-skipped', {
+						noticeId: input.noticeId,
+						ownerId: input.ownerId,
+						reason: result.error ?? 'unconfigured',
+					})
+					return { kind: 'continue' as const }
+				}
+				delivered += 1
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(cause)
+
+						console.warn('package-owner-notice-send-failed', {
+							noticeId: input.noticeId,
+							ownerId: input.ownerId,
+							error,
+						})
+						return { kind: 'continue' as const }
+					}),
+				),
+			)
+			if (outcome1?.kind === 'continue') continue
+			yield* Effect.gen(function* () {
+				yield* Effect.gen(function* () {
+					const now = yield* Clock.currentTimeMillis
+					return yield* kv('owner-notice.noticeOneOwner.put', () =>
+						input.kv?.put(recipient.key, String(now), {
+							expirationTtl: packageOwnerNoticeClaimTtlSeconds,
+						}),
+					).pipe(Effect.mapError(outboundCause))
+				})
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(cause)
+
+						claimFailures += 1
+						console.warn('package-owner-notice-claim-failed', {
+							noticeId: input.noticeId,
+							ownerId: input.ownerId,
+							error,
+						})
+					}),
+				),
+			)
+		}
+		return {
+			status:
+				claimFailures > 0
+					? 'claim_failed'
+					: delivered < pending.length
+						? 'send_failed'
+						: 'sent',
+			recipientCount: delivered,
+		}
+	},
+)

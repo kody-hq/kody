@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	declarePackageAppCapabilitiesCodemodId,
 	isDeclarePackageAppCapabilitiesOwnerDetail,
@@ -27,12 +29,14 @@ export type PackageAppCapabilityMigrationReport = {
  * owner-private run item detail. Totals carry platform capability names
  * only; nothing here names an owner or a package beyond its id.
  */
-export async function buildPackageAppCapabilityMigrationReport(input: {
+export const buildPackageAppCapabilityMigrationReport = Effect.fn(
+	'package-app-capability-migration-report.buildPackageAppCapabilityMigrationReport',
+)(function* (input: {
 	db: D1Database
 	runId: string
 	packageId?: string
-}): Promise<PackageAppCapabilityMigrationReport | null> {
-	const run = await getPackageCodemodRunById(input.db, input.runId)
+}): Effect.fn.Return<PackageAppCapabilityMigrationReport | null, unknown> {
+	const run = yield* getPackageCodemodRunById(input.db, input.runId)
 	if (
 		!run ||
 		run.codemodId !== declarePackageAppCapabilitiesCodemodId ||
@@ -40,19 +44,23 @@ export async function buildPackageAppCapabilityMigrationReport(input: {
 	) {
 		return null
 	}
-	const rows = await input.db
-		.prepare(
-			`SELECT user_id, package_id, status, owner_detail_json
+	const rows = yield* d1(
+		'package-app-capability-migration-report.buildPackageAppCapabilityMigrationReport.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT user_id, package_id, status, owner_detail_json
 			FROM package_codemod_run_items WHERE run_id = ?
 			ORDER BY created_at, id`,
-		)
-		.bind(input.runId)
-		.all<{
-			user_id: string
-			package_id: string
-			status: string
-			owner_detail_json: string | null
-		}>()
+				)
+				.bind(input.runId)
+				.all<{
+					user_id: string
+					package_id: string
+					status: string
+					owner_detail_json: string | null
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	const byStatus: Record<string, number> = {}
 	const owners = new Set<string>()
 	const byCapability: Record<string, number> = {}
@@ -76,11 +84,15 @@ export async function buildPackageAppCapabilityMigrationReport(input: {
 		const status = String(row.status)
 		byStatus[status] = (byStatus[status] ?? 0) + 1
 		let detail: unknown = null
-		try {
+		yield* Effect.sync(() => {
 			detail = row.owner_detail_json ? JSON.parse(row.owner_detail_json) : null
-		} catch {
-			detail = null
-		}
+		}).pipe(
+			Effect.catchCause(() =>
+				Effect.sync(() => {
+					detail = null
+				}),
+			),
+		)
 		if (!isDeclarePackageAppCapabilitiesOwnerDetail(detail)) continue
 		const packageId = String(row.package_id)
 		const added = detail.addedCapabilities.filter(
@@ -126,4 +138,4 @@ export async function buildPackageAppCapabilityMigrationReport(input: {
 		unresolvedApps: { count: unresolvedApps.length, apps: unresolvedApps },
 		app,
 	}
-}
+})

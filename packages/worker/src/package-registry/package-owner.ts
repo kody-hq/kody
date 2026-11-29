@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import type {
 	OwnerId,
@@ -30,20 +31,24 @@ export type PackageOwnerContext = {
  * bound to. Members author an org's packages through a connection bound to
  * that org; there is no per-call scope override.
  */
-export async function resolvePackageOwnerContext(
+export const resolvePackageOwnerContext = Effect.fn(
+	'package-owner.resolvePackageOwnerContext',
+)(function* (
 	env: Pick<Env, 'APP_DB'>,
 	input: { user: McpUserContext; request: RequestContext },
-): Promise<PackageOwnerContext> {
+): Effect.fn.Return<PackageOwnerContext, unknown> {
 	const { user, request } = input
 	const actorPersonalOrgId = personalOrgIdForPerson(user)
 	const isPersonalOrg = request.org.id === actorPersonalOrgId
 	// A personal org's package scope is the (permanent) username.
 	const ownerScope = isPersonalOrg
-		? await getMcpUserPackageScope(env.APP_DB, user)
+		? yield* getMcpUserPackageScope(env.APP_DB, user)
 		: request.org.slug
 	if (!ownerScope) {
-		throw new Error(
-			`Org ${request.org.id} has no slug, so it has no package scope.`,
+		return yield* Effect.fail(
+			new Error(
+				`Org ${request.org.id} has no slug, so it has no package scope.`,
+			),
 		)
 	}
 	return {
@@ -53,7 +58,7 @@ export async function resolvePackageOwnerContext(
 		actorUserId: user.userId,
 		actorPersonalOrgId,
 	}
-}
+})
 
 /**
  * Email to pass into plan / entitlement lookups for this owner.

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	listScannableModulePaths,
 	parseModule,
@@ -77,10 +79,12 @@ type Plan = {
 	manual: Array<PackageCodemodFinding>
 }
 
-async function planDeclarations(
+const planDeclarations = Effect.fn(
+	'0018-declare-package-app-capabilities.planDeclarations',
+)(function* (
 	files: Record<string, string>,
 	context: PackageCodemodContext,
-): Promise<Plan | null> {
+): Effect.fn.Return<Plan | null, unknown> {
 	const source = Object.hasOwn(files, packageManifestPath)
 		? files[packageManifestPath]
 		: undefined
@@ -94,8 +98,10 @@ async function planDeclarations(
 	let computedCalls = facts.closure.computedCalls
 	let mcpCalls = facts.closure.mcpCalls
 	let unresolvedImports = facts.closure.unresolvedImports
-	for (const path of await listScannableModulePaths(files)) {
-		const parsed = await parseModule(files[path]!)
+	for (const path of yield* legacy('listScannableModulePaths', () =>
+		listScannableModulePaths(files),
+	)) {
+		const parsed = yield* legacy('parseModule', () => parseModule(files[path]!))
 		if (!parsed) {
 			unresolvedImports += 1
 			continue
@@ -149,17 +155,19 @@ async function planDeclarations(
 	note(unknownCapabilityNames, messages.unknownCapability)
 	note(facts.observed.credentialNamedCalls, messages.credentialNamed)
 	return { source, manifest, detail, manual }
-}
+})
 
 function hasUnresolved(detail: DeclarePackageAppCapabilitiesOwnerDetail) {
 	return Object.values(detail.unresolved).some((count) => count > 0)
 }
 
-async function detectDeclarePackageAppCapabilities(
+const detectDeclarePackageAppCapabilities = Effect.fn(
+	'0018-declare-package-app-capabilities.detectDeclarePackageAppCapabilities',
+)(function* (
 	files: Record<string, string>,
 	context: PackageCodemodContext,
-): Promise<Array<PackageCodemodFinding>> {
-	const plan = await planDeclarations(files, context)
+): Effect.fn.Return<Array<PackageCodemodFinding>, unknown> {
+	const plan = yield* planDeclarations(files, context)
 	if (!plan) return []
 	return [
 		...(plan.detail.addedCapabilities.length > 0
@@ -172,13 +180,15 @@ async function detectDeclarePackageAppCapabilities(
 			: []),
 		...plan.manual,
 	]
-}
+})
 
-async function transformDeclarePackageAppCapabilities(
+const transformDeclarePackageAppCapabilities = Effect.fn(
+	'0018-declare-package-app-capabilities.transformDeclarePackageAppCapabilities',
+)(function* (
 	files: Record<string, string>,
 	context: PackageCodemodContext,
-): Promise<PackageCodemodTransformResult> {
-	const plan = await planDeclarations(files, context)
+): Effect.fn.Return<PackageCodemodTransformResult, unknown> {
+	const plan = yield* planDeclarations(files, context)
 	if (!plan) {
 		return { files, changed: false, changedPaths: [], needsManual: [] }
 	}
@@ -215,7 +225,7 @@ async function transformDeclarePackageAppCapabilities(
 		needsManual: plan.manual,
 		...ownerDetail,
 	}
-}
+})
 
 export function isDeclarePackageAppCapabilitiesOwnerDetail(
 	value: unknown,

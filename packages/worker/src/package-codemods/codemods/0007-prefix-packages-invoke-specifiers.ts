@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import {
 	packageSpecifierPrefix,
@@ -266,13 +269,21 @@ function isTypeDeclarationFilePath(path: string) {
 	)
 }
 
-async function parseProgram(source: string): Promise<AstNode | null> {
-	try {
-		return (await parseModuleSource(source)) as unknown as AstNode
-	} catch {
-		return null
-	}
-}
+const parseProgram = Effect.fn(
+	'0007-prefix-packages-invoke-specifiers.parseProgram',
+)(function* (source: string): Effect.fn.Return<AstNode | null, unknown> {
+	return yield* Effect.gen(function* () {
+		return (yield* legacy('parseModuleSource', () =>
+			parseModuleSource(source),
+		)) as unknown as AstNode
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.sync(() => {
+				return null
+			}),
+		),
+	)
+})
 
 function isPackagesInvokeCall(node: AstNode) {
 	if (
@@ -325,26 +336,27 @@ function classifyLiteralSpecifier(
 	const trimmedValue = value.trim()
 	if (trimmedValue.startsWith(packageSpecifierPrefix)) return 'unchanged'
 	if (!trimmedValue.startsWith('@')) return 'manual'
-	let canonicalValue: string
-	try {
-		const prefixedSpecifier = `kody:${trimmedValue}`
-		const parsed = parseKodyPackageSpecifier(prefixedSpecifier)
-		const pathSegments = prefixedSpecifier
-			.slice(packageSpecifierPrefix.length)
-			.split('/')
-		const hasExplicitExport = pathSegments
-			.slice(2)
-			.some((segment) => segment.trim())
-		canonicalValue = `${packageSpecifierPrefix}${parsed.packageName.slice(1)}${
-			hasExplicitExport ? `/${parsed.exportName}` : ''
-		}`
-	} catch {
-		return 'manual'
-	}
+	const canonical = Result.try({
+		try: () => {
+			const prefixedSpecifier = `kody:${trimmedValue}`
+			const parsed = parseKodyPackageSpecifier(prefixedSpecifier)
+			const pathSegments = prefixedSpecifier
+				.slice(packageSpecifierPrefix.length)
+				.split('/')
+			const hasExplicitExport = pathSegments
+				.slice(2)
+				.some((segment) => segment.trim())
+			return `${packageSpecifierPrefix}${parsed.packageName.slice(1)}${
+				hasExplicitExport ? `/${parsed.exportName}` : ''
+			}`
+		},
+		catch: (cause) => cause,
+	})
+	if (Result.isFailure(canonical)) return 'manual'
 	return {
 		start: node.start,
 		end: node.end,
-		replacement: `${quote}${canonicalValue}${quote}`,
+		replacement: `${quote}${canonical.success}${quote}`,
 	}
 }
 
@@ -416,16 +428,18 @@ function isGeneratedDynamicSpecifierWrapper(node: AstNode, source: string) {
 	)
 }
 
-async function classifyModuleSource(input: {
+const classifyModuleSource = Effect.fn(
+	'0007-prefix-packages-invoke-specifiers.classifyModuleSource',
+)(function* (input: {
 	path: string
 	source: string
 	sourceKind: SourceKind
 	offset?: number
-}): Promise<FileClassification | null> {
+}): Effect.fn.Return<FileClassification | null, unknown> {
 	// Keep the module prefilter deliberately broad. The AST below owns call
 	// identification, including comments between member-access tokens.
 	if (!hasPackagesInvokeTokens(input.source)) return null
-	const program = await parseProgram(input.source)
+	const program = yield* parseProgram(input.source)
 	if (!program) {
 		return packagesInvokeDetectorPattern.test(input.source)
 			? {
@@ -537,7 +551,7 @@ async function classifyModuleSource(input: {
 		})),
 		needsManual: hasManual ? manualMessage : null,
 	}
-}
+})
 
 function listMarkdownCodeFences(source: string): Array<MarkdownCodeFence> {
 	const fences: Array<MarkdownCodeFence> = []
@@ -641,10 +655,12 @@ function sourceOutsideRangesHasPackagesInvoke(
 	return packagesInvokeDetectorPattern.test(source.slice(cursor))
 }
 
-async function classifyMarkdownFile(input: {
+const classifyMarkdownFile = Effect.fn(
+	'0007-prefix-packages-invoke-specifiers.classifyMarkdownFile',
+)(function* (input: {
 	path: string
 	source: string
-}): Promise<FileClassification | null> {
+}): Effect.fn.Return<FileClassification | null, unknown> {
 	if (!hasPackagesInvokeTokens(input.source)) return null
 	const fences = listMarkdownCodeFences(input.source)
 	const htmlRanges = listMarkdownHtmlRanges(input.source)
@@ -672,7 +688,7 @@ async function classifyMarkdownFile(input: {
 			}
 			continue
 		}
-		const classification = await classifyModuleSource({
+		const classification = yield* classifyModuleSource({
 			path: input.path,
 			source: content,
 			sourceKind: markdownTypescriptLanguages.has(fence.language)
@@ -694,7 +710,7 @@ async function classifyMarkdownFile(input: {
 		}
 		if (rangeOverlaps(range, coveredRanges)) continue
 		coveredRanges.push(range)
-		const classification = await classifyModuleSource({
+		const classification = yield* classifyModuleSource({
 			path: input.path,
 			source: input.source.slice(
 				inlineCode.contentStart,
@@ -712,49 +728,58 @@ async function classifyMarkdownFile(input: {
 	}
 	if (rewrites.length === 0 && needsManual == null) return null
 	return { path: input.path, rewrites, needsManual }
-}
+})
 
-async function classifyFile(input: {
+const classifyFile = Effect.fn(
+	'0007-prefix-packages-invoke-specifiers.classifyFile',
+)(function* (input: {
 	path: string
 	source: string
-}): Promise<FileClassification | null> {
+}): Effect.fn.Return<FileClassification | null, unknown> {
 	if (markdownFilePattern.test(input.path))
-		return await classifyMarkdownFile(input)
+		return yield* classifyMarkdownFile(input)
 	if (
 		!scannableModuleFilePattern.test(input.path) ||
 		isTypeDeclarationFilePath(input.path)
 	) {
 		return null
 	}
-	return await classifyModuleSource({
+	return yield* classifyModuleSource({
 		...input,
 		sourceKind: typescriptModuleFilePattern.test(input.path)
 			? 'typescript'
 			: 'javascript',
 	})
-}
+})
 
-async function classifyFiles(
+const classifyFiles = Effect.fn(
+	'0007-prefix-packages-invoke-specifiers.classifyFiles',
+)(function* (
 	files: Record<string, string>,
-): Promise<Array<FileClassification>> {
-	const classifications = await Promise.all(
-		Object.entries(files).map(([path, source]) =>
-			classifyFile({ path, source }),
-		),
+): Effect.fn.Return<Array<FileClassification>, unknown> {
+	const classifications = yield* Effect.forEach(
+		Object.entries(files),
+		([path, source]) =>
+			Effect.gen(function* () {
+				return yield* classifyFile({ path, source })
+			}),
+		{ concurrency: 'unbounded' },
 	)
 	return classifications
 		.filter((classification) => classification != null)
 		.sort((left, right) => left.path.localeCompare(right.path))
-}
+})
 
-async function detect(
-	files: Record<string, string>,
-): Promise<Array<PackageCodemodFinding>> {
-	return (await classifyFiles(files)).map((classification) => ({
-		path: classification.path,
-		message: classification.needsManual ?? rewriteMessage,
-	}))
-}
+const detect = Effect.fn('0007-prefix-packages-invoke-specifiers.detect')(
+	function* (
+		files: Record<string, string>,
+	): Effect.fn.Return<Array<PackageCodemodFinding>, unknown> {
+		return (yield* classifyFiles(files)).map((classification) => ({
+			path: classification.path,
+			message: classification.needsManual ?? rewriteMessage,
+		}))
+	},
+)
 
 function applyRewrites(source: string, rewrites: Array<SourceRewrite>) {
 	let nextSource = source
@@ -769,34 +794,36 @@ function applyRewrites(source: string, rewrites: Array<SourceRewrite>) {
 	return nextSource
 }
 
-async function transform(
-	files: Record<string, string>,
-): Promise<PackageCodemodTransformResult> {
-	const nextFiles = { ...files }
-	const changedPaths: Array<string> = []
-	const needsManual: Array<PackageCodemodFinding> = []
-	for (const classification of await classifyFiles(files)) {
-		const source = files[classification.path]
-		if (typeof source !== 'string') continue
-		const nextSource = applyRewrites(source, classification.rewrites)
-		if (nextSource !== source) {
-			nextFiles[classification.path] = nextSource
-			changedPaths.push(classification.path)
+const transform = Effect.fn('0007-prefix-packages-invoke-specifiers.transform')(
+	function* (
+		files: Record<string, string>,
+	): Effect.fn.Return<PackageCodemodTransformResult, unknown> {
+		const nextFiles = { ...files }
+		const changedPaths: Array<string> = []
+		const needsManual: Array<PackageCodemodFinding> = []
+		for (const classification of yield* classifyFiles(files)) {
+			const source = files[classification.path]
+			if (typeof source !== 'string') continue
+			const nextSource = applyRewrites(source, classification.rewrites)
+			if (nextSource !== source) {
+				nextFiles[classification.path] = nextSource
+				changedPaths.push(classification.path)
+			}
+			if (classification.needsManual) {
+				needsManual.push({
+					path: classification.path,
+					message: classification.needsManual,
+				})
+			}
 		}
-		if (classification.needsManual) {
-			needsManual.push({
-				path: classification.path,
-				message: classification.needsManual,
-			})
+		return {
+			files: nextFiles,
+			changed: changedPaths.length > 0,
+			changedPaths,
+			needsManual,
 		}
-	}
-	return {
-		files: nextFiles,
-		changed: changedPaths.length > 0,
-		changedPaths,
-		needsManual,
-	}
-}
+	},
+)
 
 /** Add the preferred `kody:` prefix without changing call options or exports. */
 export const prefixPackagesInvokeSpecifiersCodemod = {

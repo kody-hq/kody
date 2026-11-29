@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	type AstNode,
 	getCalleeName,
@@ -84,12 +87,14 @@ export function readPackageAppManifest(
 	source: string | undefined,
 ): AppManifest | null {
 	if (source == null) return null
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(source)
-	} catch {
+	const parse = Result.try({
+		try: () => JSON.parse(source) as unknown,
+		catch: (cause) => cause,
+	})
+	if (Result.isFailure(parse)) {
 		return null
 	}
+	const parsed = parse.success
 	if (!isPlainObject(parsed) || !isPlainObject(parsed.kody)) return null
 	const { app } = parsed.kody
 	if (!isPlainObject(app)) return null
@@ -311,9 +316,11 @@ function usesCredentialHelper(parsed: AstNode) {
 	return uses
 }
 
-async function detectPackageAppVisitorAuthority(
+const detectPackageAppVisitorAuthority = Effect.fn(
+	'0017-detect-package-app-visitor-authority.detectPackageAppVisitorAuthority',
+)(function* (
 	files: Record<string, string>,
-): Promise<Array<PackageCodemodFinding>> {
+): Effect.fn.Return<Array<PackageCodemodFinding>, unknown> {
 	const app = readPackageAppManifest(
 		Object.hasOwn(files, packageManifestPath)
 			? files[packageManifestPath]
@@ -333,13 +340,15 @@ async function detectPackageAppVisitorAuthority(
 		return patterns
 	}
 	const credentialPaths = new Set<string>()
-	for (const path of await listScannableModulePaths(files)) {
-		const parsed = await parseModule(files[path]!)
+	for (const path of yield* legacy('listScannableModulePaths', () =>
+		listScannableModulePaths(files),
+	)) {
+		const parsed = yield* legacy('parseModule', () => parseModule(files[path]!))
 		if (!parsed) continue
 		detectInModule(parsed, app, (pattern) => patternsFor(path).add(pattern))
 		if (usesCredentialHelper(parsed)) credentialPaths.add(path)
 	}
-	await scanModuleCredentialReferences(files, (path) => {
+	yield* scanModuleCredentialReferences(files, (path) => {
 		const note = () => credentialPaths.add(path)
 		return { add: () => {}, named: note, computed: note, unnamed: note }
 	})
@@ -361,18 +370,20 @@ async function detectPackageAppVisitorAuthority(
 	return findings.sort((left, right) =>
 		(left.path ?? '').localeCompare(right.path ?? ''),
 	)
-}
+})
 
-async function transformPackageAppVisitorAuthority(
+const transformPackageAppVisitorAuthority = Effect.fn(
+	'0017-detect-package-app-visitor-authority.transformPackageAppVisitorAuthority',
+)(function* (
 	files: Record<string, string>,
-): Promise<PackageCodemodTransformResult> {
+): Effect.fn.Return<PackageCodemodTransformResult, unknown> {
 	return {
 		files,
 		changed: false,
 		changedPaths: [],
-		needsManual: await detectPackageAppVisitorAuthority(files),
+		needsManual: yield* detectPackageAppVisitorAuthority(files),
 	}
-}
+})
 
 export const detectPackageAppVisitorAuthorityCodemod: PackageCodemod = {
 	id: detectPackageAppVisitorAuthorityCodemodId,

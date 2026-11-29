@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import type { ModuleAstNode } from '#worker/module-source.ts'
 
 /**
@@ -611,17 +612,22 @@ function resolveSchemaShape(
 		const outerModulePath = context.modulePath
 		context.visiting.add(key)
 		context.modulePath = declaration.modulePath
-		try {
-			return resolveSchemaShape(
-				declaration.init,
-				declaration.source,
-				depth + 1,
-				context,
-			)
-		} finally {
-			context.visiting.delete(key)
-			context.modulePath = outerModulePath
-		}
+		const result1 = Result.try({
+			try: () => {
+				return resolveSchemaShape(
+					declaration.init,
+					declaration.source,
+					depth + 1,
+					context,
+				)
+			},
+			catch: (cause) => cause,
+		})
+
+		context.visiting.delete(key)
+		context.modulePath = outerModulePath
+
+		return Result.getOrThrowWith(result1, (cause) => cause)
 	}
 	if (type !== 'CallExpression') return null
 	const { name, receiver } = readCallee(node)

@@ -2,6 +2,8 @@
  * soft-delete-read-filter: opt-out — orphan detection counts soft-deleted
  * packages as present, so these reads include them on purpose.
  */
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { liveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { clearPackageOwnedStorageBucket } from './service.ts'
@@ -29,17 +31,22 @@ type OrphanedPackageStorageRow = {
  * Only canonical lowercase UUID ids are considered, so an id that would need
  * encoding is never matched against the wrong package.
  */
-export async function listOrphanedPackageStorageBuckets(
+export const listOrphanedPackageStorageBuckets = Effect.fn(
+	'orphan-package-storage.listOrphanedPackageStorageBuckets',
+)(function* (
 	db: D1Database,
 	options: { limit?: number } = {},
-): Promise<Array<OrphanedPackageStorageBucket>> {
+): Effect.fn.Return<Array<OrphanedPackageStorageBucket>, unknown> {
 	const limit = Math.min(
 		Math.max(options.limit ?? orphanedPackageStorageMaxLimit, 1),
 		orphanedPackageStorageMaxLimit,
 	)
-	const { results } = await db
-		.prepare(
-			`SELECT b.user_id, b.storage_id, b.estimated_bytes
+	const { results } = yield* d1(
+		'orphan-package-storage.listOrphanedPackageStorageBuckets.all',
+		() =>
+			db
+				.prepare(
+					`SELECT b.user_id, b.storage_id, b.estimated_bytes
 			FROM user_storage_buckets b
 			WHERE b.storage_id LIKE 'package:%'
 				AND length(b.storage_id) = 44
@@ -59,47 +66,57 @@ export async function listOrphanedPackageStorageBuckets(
 				)
 			ORDER BY b.user_id, b.storage_id
 			LIMIT ?`,
-		)
-		.bind(limit)
-		.all<OrphanedPackageStorageRow>()
+				)
+				.bind(limit)
+				.all<OrphanedPackageStorageRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return results.map((row) => ({
 		userId: row.user_id,
 		storageId: row.storage_id,
 		packageId: row.storage_id.slice(packageStoragePrefix.length),
 		estimatedBytes: row.estimated_bytes,
 	}))
-}
+})
 
-async function packageIdIsClaimed(db: D1Database, packageId: string) {
-	const row = await db
-		.prepare(
-			`SELECT 1 AS claimed FROM saved_packages WHERE id = ?
+const packageIdIsClaimed = Effect.fn(
+	'orphan-package-storage.packageIdIsClaimed',
+)(function* (db: D1Database, packageId: string) {
+	const row = yield* d1('orphan-package-storage.packageIdIsClaimed.first', () =>
+		db
+			.prepare(
+				`SELECT 1 AS claimed FROM saved_packages WHERE id = ?
 			UNION ALL
 			SELECT 1 AS claimed FROM community_forks WHERE forked_package_id = ?
 			LIMIT 1`,
-		)
-		.bind(packageId, packageId)
-		.first<{ claimed: number }>()
+			)
+			.bind(packageId, packageId)
+			.first<{ claimed: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row !== null
-}
+})
 
 /**
  * Preview by default; `apply` clears each orphan's storage and inventory row.
  * Each id is rechecked right before its clear, since `packageSave` can create
  * a package with a caller-chosen `package_id`; claimed ids are skipped.
  */
-export async function cleanupOrphanedPackageStorageBuckets(input: {
+export const cleanupOrphanedPackageStorageBuckets = Effect.fn(
+	'orphan-package-storage.cleanupOrphanedPackageStorageBuckets',
+)(function* (input: {
 	env: Env
 	apply: boolean
 	limit?: number
-}): Promise<{
-	applied: boolean
-	clearedCount: number
-	failedCount: number
-	skippedCount: number
-	orphans: Array<OrphanedPackageStorageBucket>
-}> {
-	const orphans = await listOrphanedPackageStorageBuckets(input.env.APP_DB, {
+}): Effect.fn.Return<
+	{
+		applied: boolean
+		clearedCount: number
+		failedCount: number
+		skippedCount: number
+		orphans: Array<OrphanedPackageStorageBucket>
+	},
+	unknown
+> {
+	const orphans = yield* listOrphanedPackageStorageBuckets(input.env.APP_DB, {
 		limit: input.limit,
 	})
 	if (!input.apply) {
@@ -115,11 +132,11 @@ export async function cleanupOrphanedPackageStorageBuckets(input: {
 	let failedCount = 0
 	let skippedCount = 0
 	for (const orphan of orphans) {
-		if (await packageIdIsClaimed(input.env.APP_DB, orphan.packageId)) {
+		if (yield* packageIdIsClaimed(input.env.APP_DB, orphan.packageId)) {
 			skippedCount++
 			continue
 		}
-		const cleared = await clearPackageOwnedStorageBucket({
+		const cleared = yield* clearPackageOwnedStorageBucket({
 			env: input.env,
 			userId: ownerIdFromStored(orphan.userId),
 			packageId: orphan.packageId,
@@ -129,4 +146,4 @@ export async function cleanupOrphanedPackageStorageBuckets(input: {
 		else failedCount++
 	}
 	return { applied: true, clearedCount, failedCount, skippedCount, orphans }
-}
+})

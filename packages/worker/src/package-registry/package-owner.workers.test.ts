@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -63,7 +64,9 @@ test('resolvePackageOwnerContext owns packages in the org the request is bound t
 	const personalRequest = sessionRequestContext(person.stableUserId)
 
 	expect(
-		await resolvePackageOwnerContext(env, { user, request: personalRequest }),
+		await runEdge(
+			resolvePackageOwnerContext(env, { user, request: personalRequest }),
+		),
 	).toEqual({
 		ownerUserId: person.stableUserId,
 		ownerScope: person.username,
@@ -73,10 +76,12 @@ test('resolvePackageOwnerContext owns packages in the org the request is bound t
 	})
 
 	const orgId = ownerIdFromStored(`org-${crypto.randomUUID()}`)
-	const teamOwner = await resolvePackageOwnerContext(env, {
-		user,
-		request: orgBoundRequest(personalRequest, { id: orgId, slug: 'acme' }),
-	})
+	const teamOwner = await runEdge(
+		resolvePackageOwnerContext(env, {
+			user,
+			request: orgBoundRequest(personalRequest, { id: orgId, slug: 'acme' }),
+		}),
+	)
 	expect(teamOwner).toEqual({
 		ownerUserId: orgId,
 		ownerScope: 'acme',
@@ -89,18 +94,22 @@ test('resolvePackageOwnerContext owns packages in the org the request is bound t
 	expect(packageOwnerEntitlementEmail(teamOwner)).toBeNull()
 	expect(
 		packageOwnerEntitlementEmail(
-			await resolvePackageOwnerContext(env, {
-				user,
-				request: personalRequest,
-			}),
+			await runEdge(
+				resolvePackageOwnerContext(env, {
+					user,
+					request: personalRequest,
+				}),
+			),
 		),
 	).toBe(person.email)
 
 	await expect(
-		resolvePackageOwnerContext(env, {
-			user,
-			request: orgBoundRequest(personalRequest, { id: orgId, slug: null }),
-		}),
+		runEdge(
+			resolvePackageOwnerContext(env, {
+				user,
+				request: orgBoundRequest(personalRequest, { id: orgId, slug: null }),
+			}),
+		),
 	).rejects.toThrow(/has no slug/)
 
 	// Email on the caller context can drift (for example mid-request email
@@ -108,10 +117,12 @@ test('resolvePackageOwnerContext owns packages in the org the request is bound t
 	// still resolve from identity, not email.
 	const staleEmail = `stale-${crypto.randomUUID()}@example.com`
 	expect(
-		await resolvePackageOwnerContext(env, {
-			user: { ...user, email: staleEmail },
-			request: personalRequest,
-		}),
+		await runEdge(
+			resolvePackageOwnerContext(env, {
+				user: { ...user, email: staleEmail },
+				request: personalRequest,
+			}),
+		),
 	).toEqual({
 		ownerUserId: person.stableUserId,
 		ownerScope: person.username,

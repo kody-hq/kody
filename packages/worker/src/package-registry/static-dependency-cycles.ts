@@ -1,3 +1,5 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
@@ -62,19 +64,21 @@ export function formatStaticKodyDependencyLoadFailureMessage(input: {
 	return `Could not load the saved package manifest for ${input.packageName} while checking package.json#kody.dependencies: ${getErrorMessage(input.cause)}.`
 }
 
-export async function loadReachableStaticKodyDependencyEdges(input: {
+export const loadReachableStaticKodyDependencyEdges = Effect.fn(
+	'static-dependency-cycles.loadReachableStaticKodyDependencyEdges',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: string
 	rootPackageName: string
 	rootDependencies: ReadonlyArray<string>
-}): Promise<LoadedStaticKodyDependencyEdges> {
+}): Effect.fn.Return<LoadedStaticKodyDependencyEdges, unknown> {
 	const edges = new Map<string, Array<string>>()
 	const rootDependencies = listKodyPackageDependencyNames(
 		input.rootDependencies,
 	)
 	edges.set(input.rootPackageName, rootDependencies)
-	const savedPackages = await listSavedPackagesByUserId(input.env.APP_DB, {
+	const savedPackages = yield* listSavedPackagesByUserId(input.env.APP_DB, {
 		userId: input.userId,
 	})
 	const savedByName = new Map(
@@ -89,8 +93,8 @@ export async function loadReachableStaticKodyDependencyEdges(input: {
 			edges.set(packageName, [])
 			continue
 		}
-		try {
-			const loaded = await loadPackageManifestBySourceId({
+		const outcome1 = yield* Effect.gen(function* () {
+			const loaded = yield* loadPackageManifestBySourceId({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				userId: input.userId,
@@ -101,16 +105,26 @@ export async function loadReachableStaticKodyDependencyEdges(input: {
 			)
 			edges.set(packageName, dependencies)
 			pending.push(...dependencies)
-		} catch (cause) {
-			return {
-				ok: false,
-				failureOrigin: 'platform',
-				message: formatStaticKodyDependencyLoadFailureMessage({
-					packageName,
-					cause,
+		}).pipe(
+			Effect.catchCause((failure) =>
+				Effect.sync(() => {
+					const cause = Cause.squash(failure)
+
+					return {
+						kind: 'return' as const,
+						value: {
+							ok: false as const,
+							failureOrigin: 'platform' as const,
+							message: formatStaticKodyDependencyLoadFailureMessage({
+								packageName,
+								cause,
+							}),
+						},
+					}
 				}),
-			}
-		}
+			),
+		)
+		if (outcome1?.kind === 'return') return outcome1.value
 	}
 	return { ok: true, edges }
-}
+})

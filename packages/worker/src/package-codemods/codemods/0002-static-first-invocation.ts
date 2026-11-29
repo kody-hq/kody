@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import {
 	collectDeprecatedInvocationUsage,
@@ -42,13 +44,21 @@ function isTypeDeclarationFilePath(path: string) {
 	)
 }
 
-async function parseProgram(source: string): Promise<AstNode | null> {
-	try {
-		return (await parseModuleSource(source)) as unknown as AstNode
-	} catch {
-		return null
-	}
-}
+const parseProgram = Effect.fn('0002-static-first-invocation.parseProgram')(
+	function* (source: string): Effect.fn.Return<AstNode | null, unknown> {
+		return yield* Effect.gen(function* () {
+			return (yield* legacy('parseModuleSource', () =>
+				parseModuleSource(source),
+			)) as unknown as AstNode
+		}).pipe(
+			Effect.catchCause(() =>
+				Effect.sync(() => {
+					return null
+				}),
+			),
+		)
+	},
+)
 
 /**
  * Textual net for the parse-failure path. The AST-based permanent publish guard
@@ -63,20 +73,22 @@ function referencesDeprecatedSurface(source: string) {
 	)
 }
 
-async function collectUnparseableDeprecatedFiles(
+const collectUnparseableDeprecatedFiles = Effect.fn(
+	'0002-static-first-invocation.collectUnparseableDeprecatedFiles',
+)(function* (
 	files: Record<string, string>,
-): Promise<Array<string>> {
+): Effect.fn.Return<Array<string>, unknown> {
 	const paths: Array<string> = []
 	for (const [path, source] of Object.entries(files)) {
 		if (!scannableModuleFilePattern.test(path)) continue
 		if (isTypeDeclarationFilePath(path)) continue
 		if (!referencesDeprecatedSurface(source)) continue
-		if ((await parseProgram(source)) == null) {
+		if ((yield* parseProgram(source)) == null) {
 			paths.push(path)
 		}
 	}
 	return paths.sort((left, right) => left.localeCompare(right))
-}
+})
 
 /**
  * Positions of the `invokeChecked` property identifier in
@@ -124,8 +136,10 @@ function collectInvokeCheckedPropertyRanges(
 	return ranges.sort((left, right) => left.start - right.start)
 }
 
-async function rewriteInvokeChecked(source: string): Promise<string | null> {
-	const program = await parseProgram(source)
+const rewriteInvokeChecked = Effect.fn(
+	'0002-static-first-invocation.rewriteInvokeChecked',
+)(function* (source: string): Effect.fn.Return<string | null, unknown> {
+	const program = yield* parseProgram(source)
 	if (!program) return null
 	const ranges = collectInvokeCheckedPropertyRanges(program)
 	if (ranges.length === 0) return source
@@ -138,20 +152,24 @@ async function rewriteInvokeChecked(source: string): Promise<string | null> {
 	}
 	rewritten += source.slice(cursor)
 	return rewritten
-}
+})
 
 type StaticFirstDeprecatedInvocationUsage = DeprecatedInvocationUsage & {
 	kind: Exclude<DeprecatedInvocationUsage['kind'], 'packages.invoke-object'>
 }
 
-async function collectStaticFirstDeprecatedInvocationUsage(
+const collectStaticFirstDeprecatedInvocationUsage = Effect.fn(
+	'0002-static-first-invocation.collectStaticFirstDeprecatedInvocationUsage',
+)(function* (
 	files: Record<string, string>,
-): Promise<Array<StaticFirstDeprecatedInvocationUsage>> {
-	return (await collectDeprecatedInvocationUsage(files)).filter(
+): Effect.fn.Return<Array<StaticFirstDeprecatedInvocationUsage>, unknown> {
+	return (yield* legacy('collectDeprecatedInvocationUsage', () =>
+		collectDeprecatedInvocationUsage(files),
+	)).filter(
 		(usage): usage is StaticFirstDeprecatedInvocationUsage =>
 			usage.kind !== 'packages.invoke-object',
 	)
-}
+})
 
 function findingMessageForUsage(
 	usage: StaticFirstDeprecatedInvocationUsage,
@@ -171,135 +189,143 @@ function findingMessageForUsage(
 	}
 }
 
-async function detect(
+const detect = Effect.fn('0002-static-first-invocation.detect')(function* (
 	files: Record<string, string>,
-): Promise<Array<PackageCodemodFinding>> {
-	const findings: Array<PackageCodemodFinding> = (
-		await collectStaticFirstDeprecatedInvocationUsage(files)
-	).map((usage) => ({
-		path: usage.filePath,
-		message: findingMessageForUsage(usage),
-	}))
-	for (const path of await collectUnparseableDeprecatedFiles(files)) {
+): Effect.fn.Return<Array<PackageCodemodFinding>, unknown> {
+	const findings: Array<PackageCodemodFinding> =
+		(yield* collectStaticFirstDeprecatedInvocationUsage(files)).map(
+			(usage) => ({
+				path: usage.filePath,
+				message: findingMessageForUsage(usage),
+			}),
+		)
+	for (const path of yield* collectUnparseableDeprecatedFiles(files)) {
 		findings.push({ path, message: manualParseFailureMessage })
 	}
 	return findings.sort((left, right) =>
 		(left.path ?? '').localeCompare(right.path ?? ''),
 	)
-}
+})
 
-async function transform(
-	files: Record<string, string>,
-	context: PackageCodemodContext,
-): Promise<PackageCodemodTransformResult> {
-	const usages = await collectStaticFirstDeprecatedInvocationUsage(files)
-	const nextFiles: Record<string, string> = { ...files }
-	const changedPaths: Array<string> = []
-	const needsManual: Array<PackageCodemodFinding> = []
-	const unparseablePaths = await collectUnparseableDeprecatedFiles(files)
-	for (const path of unparseablePaths) {
-		needsManual.push({ path, message: manualParseFailureMessage })
-	}
-	const unparseablePathSet = new Set(unparseablePaths)
-	const invokeCheckedPaths = new Set(
-		usages
-			.filter((usage) => usage.kind === 'packages.invokeChecked')
-			.map((usage) => usage.filePath),
-	)
-
-	for (const usage of usages) {
-		// `packages.check` return values and dynamic-import namespaces have no
-		// mechanical one-to-one rewrite; report them instead of guessing.
-		if (usage.kind !== 'packages.invokeChecked') {
-			needsManual.push({
-				path: usage.filePath,
-				message: findingMessageForUsage(usage),
-			})
-		}
-	}
-
-	for (const path of [...invokeCheckedPaths].sort((left, right) =>
-		left.localeCompare(right),
-	)) {
-		const source = nextFiles[path]
-		if (typeof source !== 'string') continue
-		const rewritten = await rewriteInvokeChecked(source)
-		if (rewritten == null) {
+const transform = Effect.fn('0002-static-first-invocation.transform')(
+	function* (
+		files: Record<string, string>,
+		context: PackageCodemodContext,
+	): Effect.fn.Return<PackageCodemodTransformResult, unknown> {
+		const usages = yield* collectStaticFirstDeprecatedInvocationUsage(files)
+		const nextFiles: Record<string, string> = { ...files }
+		const changedPaths: Array<string> = []
+		const needsManual: Array<PackageCodemodFinding> = []
+		const unparseablePaths = yield* collectUnparseableDeprecatedFiles(files)
+		for (const path of unparseablePaths) {
 			needsManual.push({ path, message: manualParseFailureMessage })
-			continue
 		}
-		if (rewritten !== source) {
-			nextFiles[path] = rewritten
-			changedPaths.push(path)
-		}
-	}
-
-	// Defensive verification over every rewrite candidate (not only changed
-	// files): any detectable `packages.invokeChecked` member expression that
-	// survives the rewrite pass needs a human.
-	for (const path of [...invokeCheckedPaths].sort((left, right) =>
-		left.localeCompare(right),
-	)) {
-		if (unparseablePathSet.has(path)) continue
-		const source = nextFiles[path]
-		if (!scannableModuleFilePattern.test(path)) continue
-		if (isTypeDeclarationFilePath(path)) continue
-		const remaining = (
-			await collectDeprecatedInvocationUsage({
-				[path]: source ?? '',
-			})
-		).filter((usage) => usage.kind === 'packages.invokeChecked')
-		if (remaining.length > 0) {
-			needsManual.push({
-				path,
-				message:
-					'`packages.invokeChecked` member expressions remain after the rewrite; migrate manually.',
-			})
-		}
-	}
-
-	if (invokeCheckedPaths.size > 0) {
-		const objectRepairFiles: Record<string, string> = {}
-		const packageManifest = nextFiles['package.json']
-		if (typeof packageManifest === 'string') {
-			objectRepairFiles['package.json'] = packageManifest
-		}
-		for (const path of invokeCheckedPaths) {
-			const source = nextFiles[path]
-			if (typeof source === 'string') {
-				objectRepairFiles[path] = source
-			}
-		}
-		const objectRepair = await invokeObjectToSpecifierCodemod.transform(
-			objectRepairFiles,
-			context,
+		const unparseablePathSet = new Set(unparseablePaths)
+		const invokeCheckedPaths = new Set(
+			usages
+				.filter((usage) => usage.kind === 'packages.invokeChecked')
+				.map((usage) => usage.filePath),
 		)
-		if (objectRepair.needsManual.length > 0) {
-			return {
-				files: { ...files },
-				changed: false,
-				changedPaths: [],
-				needsManual: [...needsManual, ...objectRepair.needsManual],
+
+		for (const usage of usages) {
+			// `packages.check` return values and dynamic-import namespaces have no
+			// mechanical one-to-one rewrite; report them instead of guessing.
+			if (usage.kind !== 'packages.invokeChecked') {
+				needsManual.push({
+					path: usage.filePath,
+					message: findingMessageForUsage(usage),
+				})
 			}
 		}
-		for (const path of objectRepair.changedPaths) {
-			const source = objectRepair.files[path]
+
+		for (const path of [...invokeCheckedPaths].sort((left, right) =>
+			left.localeCompare(right),
+		)) {
+			const source = nextFiles[path]
 			if (typeof source !== 'string') continue
-			nextFiles[path] = source
-			if (!changedPaths.includes(path)) {
+			const rewritten = yield* rewriteInvokeChecked(source)
+			if (rewritten == null) {
+				needsManual.push({ path, message: manualParseFailureMessage })
+				continue
+			}
+			if (rewritten !== source) {
+				nextFiles[path] = rewritten
 				changedPaths.push(path)
 			}
 		}
-		needsManual.push(...objectRepair.needsManual)
-	}
 
-	return {
-		files: nextFiles,
-		changed: changedPaths.length > 0,
-		changedPaths: changedPaths.sort((left, right) => left.localeCompare(right)),
-		needsManual,
-	}
-}
+		// Defensive verification over every rewrite candidate (not only changed
+		// files): any detectable `packages.invokeChecked` member expression that
+		// survives the rewrite pass needs a human.
+		for (const path of [...invokeCheckedPaths].sort((left, right) =>
+			left.localeCompare(right),
+		)) {
+			if (unparseablePathSet.has(path)) continue
+			const source = nextFiles[path]
+			if (!scannableModuleFilePattern.test(path)) continue
+			if (isTypeDeclarationFilePath(path)) continue
+			const remaining = (yield* legacy('collectDeprecatedInvocationUsage', () =>
+				collectDeprecatedInvocationUsage({
+					[path]: source ?? '',
+				}),
+			)).filter((usage) => usage.kind === 'packages.invokeChecked')
+			if (remaining.length > 0) {
+				needsManual.push({
+					path,
+					message:
+						'`packages.invokeChecked` member expressions remain after the rewrite; migrate manually.',
+				})
+			}
+		}
+
+		if (invokeCheckedPaths.size > 0) {
+			const objectRepairFiles: Record<string, string> = {}
+			const packageManifest = nextFiles['package.json']
+			if (typeof packageManifest === 'string') {
+				objectRepairFiles['package.json'] = packageManifest
+			}
+			for (const path of invokeCheckedPaths) {
+				const source = nextFiles[path]
+				if (typeof source === 'string') {
+					objectRepairFiles[path] = source
+				}
+			}
+			const objectRepair = yield* Effect.suspend(() => {
+				const result = invokeObjectToSpecifierCodemod.transform(
+					objectRepairFiles,
+					context,
+				)
+				return Effect.isEffect(result) ? result : Effect.succeed(result)
+			})
+			if (objectRepair.needsManual.length > 0) {
+				return {
+					files: { ...files },
+					changed: false,
+					changedPaths: [],
+					needsManual: [...needsManual, ...objectRepair.needsManual],
+				}
+			}
+			for (const path of objectRepair.changedPaths) {
+				const source = objectRepair.files[path]
+				if (typeof source !== 'string') continue
+				nextFiles[path] = source
+				if (!changedPaths.includes(path)) {
+					changedPaths.push(path)
+				}
+			}
+			needsManual.push(...objectRepair.needsManual)
+		}
+
+		return {
+			files: nextFiles,
+			changed: changedPaths.length > 0,
+			changedPaths: changedPaths.sort((left, right) =>
+				left.localeCompare(right),
+			),
+			needsManual,
+		}
+	},
+)
 
 /**
  * Permanent repair path for the static-first invocation guard:

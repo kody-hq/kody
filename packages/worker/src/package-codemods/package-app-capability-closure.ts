@@ -1,3 +1,11 @@
+import * as Result from 'effect/Result'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	listScannableModulePaths,
 	parseModule,
@@ -36,22 +44,28 @@ export type ClosurePackage = {
  */
 export type ClosurePackageLoader = (
 	packageName: string,
-) => Promise<ClosurePackage | null>
+) => Effect.Effect<ClosurePackage | null, unknown>
 
 function isPackageSpecifier(specifier: string) {
 	return specifier.startsWith(packageSpecifierPrefix)
 }
 
-async function countComputedImports(source: string) {
-	try {
-		return (
-			await collectModuleImportNodes(source)
-		).dynamicImportExpressions.filter((node) => node.literalSpecifier == null)
+const countComputedImports = Effect.fn(
+	'package-app-capability-closure.countComputedImports',
+)(function* (source: string) {
+	return yield* Effect.gen(function* () {
+		return (yield* legacy('collectModuleImportNodes', () =>
+			collectModuleImportNodes(source),
+		)).dynamicImportExpressions.filter((node) => node.literalSpecifier == null)
 			.length
-	} catch {
-		return 1
-	}
-}
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.sync(() => {
+				return 1
+			}),
+		),
+	)
+})
 
 /**
  * Kody calls reachable from an app through the packages it imports: each
@@ -60,11 +74,13 @@ async function countComputedImports(source: string) {
  * import can reach counts, so an app never gains a capability a helper merely
  * contains.
  */
-export async function scanPackageAppImportClosure(input: {
+export const scanPackageAppImportClosure = Effect.fn(
+	'package-app-capability-closure.scanPackageAppImportClosure',
+)(function* (input: {
 	appPackageId: string
 	appFiles: Record<string, string>
 	loadPackage: ClosurePackageLoader
-}): Promise<PackageAppCapabilityHostFacts['closure']> {
+}): Effect.fn.Return<PackageAppCapabilityHostFacts['closure'], unknown> {
 	const names = new Set<string>()
 	let computedCalls = 0
 	let mcpCalls = 0
@@ -73,41 +89,47 @@ export async function scanPackageAppImportClosure(input: {
 	const visitedModules = new Set<string>()
 	const pendingImports: Array<string> = []
 
-	const queueImportsFrom = async (source: string) => {
-		const specifiers = await collectBundlerResolvedSpecifiers(source)
-		if (specifiers == null) {
-			unresolvedImports += 1
-			return []
-		}
-		unresolvedImports += await countComputedImports(source)
-		const relative: Array<string> = []
-		for (const specifier of specifiers) {
-			if (isPackageSpecifier(specifier)) pendingImports.push(specifier)
-			else relative.push(specifier)
-		}
-		return relative
-	}
+	const queueImportsFrom = (source: string) =>
+		Effect.gen(function* () {
+			const specifiers = yield* legacy('collectBundlerResolvedSpecifiers', () =>
+				collectBundlerResolvedSpecifiers(source),
+			)
+			if (specifiers == null) {
+				unresolvedImports += 1
+				return []
+			}
+			unresolvedImports += yield* countComputedImports(source)
+			const relative: Array<string> = []
+			for (const specifier of specifiers) {
+				if (isPackageSpecifier(specifier)) pendingImports.push(specifier)
+				else relative.push(specifier)
+			}
+			return relative
+		})
 
-	for (const path of await listScannableModulePaths(input.appFiles)) {
-		await queueImportsFrom(input.appFiles[path]!)
+	for (const path of yield* legacy('listScannableModulePaths', () =>
+		listScannableModulePaths(input.appFiles),
+	)) {
+		yield* queueImportsFrom(input.appFiles[path]!)
 	}
 
 	while (pendingImports.length > 0) {
 		const specifier = pendingImports.pop()!
-		let packageName: string
-		let exportName: string
-		try {
-			;({ packageName, exportName } = parseKodyPackageSpecifier(specifier))
-		} catch {
+		const parsedSpecifier = Result.try({
+			try: () => parseKodyPackageSpecifier(specifier),
+			catch: (cause) => cause,
+		})
+		if (Result.isFailure(parsedSpecifier)) {
 			unresolvedImports += 1
 			continue
 		}
+		const { packageName, exportName } = parsedSpecifier.success
 		if (!loaded.has(packageName)) {
 			if (loaded.size >= maxClosurePackages) {
 				unresolvedImports += 1
 				continue
 			}
-			loaded.set(packageName, await input.loadPackage(packageName))
+			loaded.set(packageName, yield* input.loadPackage(packageName))
 		}
 		const dependency = loaded.get(packageName) ?? null
 		if (dependency == null) {
@@ -116,19 +138,24 @@ export async function scanPackageAppImportClosure(input: {
 		}
 		// An app importing itself is already covered by its own scan.
 		if (dependency.id === input.appPackageId) continue
-		let entry: string
-		try {
-			entry = resolvePackageExportSourcePath({
-				files: dependency.files,
-				manifest: dependency.manifest,
-				exportName,
-			})
-		} catch {
+		const resolvedExport = Result.try({
+			try: () =>
+				resolvePackageExportSourcePath({
+					files: dependency.files,
+					manifest: dependency.manifest,
+					exportName,
+				}),
+			catch: (cause) => cause,
+		})
+		if (Result.isFailure(resolvedExport)) {
 			unresolvedImports += 1
 			continue
 		}
+		const entry = resolvedExport.success
 		const modulePaths = new Set(
-			await listScannableModulePaths(dependency.files),
+			yield* legacy('listScannableModulePaths', () =>
+				listScannableModulePaths(dependency.files),
+			),
 		)
 		const queue = [entry]
 		while (queue.length > 0) {
@@ -137,7 +164,10 @@ export async function scanPackageAppImportClosure(input: {
 			if (visitedModules.has(key)) continue
 			visitedModules.add(key)
 			const source = dependency.files[path]
-			const parsed = source == null ? null : await parseModule(source)
+			const parsed =
+				source == null
+					? null
+					: yield* legacy('parseModule', () => parseModule(source))
 			if (source == null || !parsed) {
 				unresolvedImports += 1
 				continue
@@ -146,7 +176,7 @@ export async function scanPackageAppImportClosure(input: {
 			for (const name of calls.names) names.add(name)
 			computedCalls += calls.computedCalls
 			mcpCalls += calls.mcpCalls
-			for (const relative of await queueImportsFrom(source)) {
+			for (const relative of yield* queueImportsFrom(source)) {
 				const target = resolveRelativeModulePath(path, relative, modulePaths)
 				if (target) queue.push(target)
 			}
@@ -159,7 +189,7 @@ export async function scanPackageAppImportClosure(input: {
 		mcpCalls,
 		unresolvedImports,
 	}
-}
+})
 
 const observedCallNamesSql = `SELECT DISTINCT call_name FROM package_app_authority_rejections
 	WHERE package_id = ? AND difference_kind = 'capability_not_declared'
@@ -173,14 +203,20 @@ const observedCallNamesSql = `SELECT DISTINCT call_name FROM package_app_authori
  * `credential:<name>` rows are `credential.named` refusals; no capability
  * entry covers those, so only their count is kept.
  */
-export async function loadObservedUndeclaredCalls(
+export const loadObservedUndeclaredCalls = Effect.fn(
+	'package-app-capability-closure.loadObservedUndeclaredCalls',
+)(function* (
 	db: D1Database,
 	packageId: string,
-): Promise<PackageAppCapabilityHostFacts['observed']> {
-	const rows = await db
-		.prepare(observedCallNamesSql)
-		.bind(packageId, packageId)
-		.all<{ call_name: string }>()
+): Effect.fn.Return<PackageAppCapabilityHostFacts['observed'], unknown> {
+	const rows = yield* d1(
+		'package-app-capability-closure.loadObservedUndeclaredCalls.all',
+		() =>
+			db
+				.prepare(observedCallNamesSql)
+				.bind(packageId, packageId)
+				.all<{ call_name: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const names = new Set<string>()
 	let credentialNamedCalls = 0
 	for (const row of rows.results ?? []) {
@@ -189,14 +225,20 @@ export async function loadObservedUndeclaredCalls(
 		else names.add(name)
 	}
 	return { names: [...names].sort(), credentialNamedCalls }
-}
+})
 
-async function loadPlatformCapabilityNames() {
+const loadPlatformCapabilityNames = Effect.fn(
+	'package-app-capability-closure.loadPlatformCapabilityNames',
+)(function* () {
 	// Lazy: the MCP registry imports the admin codemod capabilities.
-	const { getStaticRegistry } = await import('#mcp/capabilities/registry.ts')
-	const registry = await getStaticRegistry()
+	const { getStaticRegistry } = yield* outbound(
+		'package-app-capability-closure.loadPlatformCapabilityNames.import.registry',
+		() => import('#mcp/capabilities/registry.ts'),
+		{ timeout: '30 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+	const registry = yield* legacy('getStaticRegistry', () => getStaticRegistry())
 	return Object.keys(registry.capabilityMap).sort()
-}
+})
 
 /** Loads imported packages from `userId`'s saved, published packages. */
 export function createSavedPackageClosureLoader(input: {
@@ -204,47 +246,57 @@ export function createSavedPackageClosureLoader(input: {
 	baseUrl: string
 	userId: string
 }): ClosurePackageLoader {
-	return async (packageName) => {
-		const row = await getSavedPackageByName(input.env.APP_DB, {
-			userId: input.userId,
-			name: packageName,
-		})
-		if (!row) return null
-		try {
-			const source = await loadPackageSourceBySourceId({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: row.userId,
-				sourceId: row.sourceId,
+	return (packageName) =>
+		Effect.gen(function* () {
+			const row = yield* getSavedPackageByName(input.env.APP_DB, {
+				userId: input.userId,
+				name: packageName,
 			})
-			if (source.source.published_commit == null) return null
-			return { id: row.id, files: source.files, manifest: source.manifest }
-		} catch {
-			return null
-		}
-	}
+			if (!row) return null
+			return yield* Effect.gen(function* () {
+				const source = yield* loadPackageSourceBySourceId({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					userId: row.userId,
+					sourceId: row.sourceId,
+				})
+				if (source.source.published_commit == null) return null
+				return { id: row.id, files: source.files, manifest: source.manifest }
+			}).pipe(
+				Effect.catchCause(() =>
+					Effect.sync(() => {
+						return null
+					}),
+				),
+			)
+		})
 }
 
-export async function computePackageAppCapabilityHostFacts(input: {
+export const computePackageAppCapabilityHostFacts = Effect.fn(
+	'package-app-capability-closure.computePackageAppCapabilityHostFacts',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	savedPackage: SavedPackageRecord
 	files: Record<string, string>
-}): Promise<PackageAppCapabilityHostFacts> {
+}): Effect.fn.Return<PackageAppCapabilityHostFacts, unknown> {
 	const { env, baseUrl, savedPackage } = input
 	const loadPackage = createSavedPackageClosureLoader({
 		env,
 		baseUrl,
 		userId: savedPackage.userId,
 	})
-	const [closure, observed, platformCapabilityNames] = await Promise.all([
-		scanPackageAppImportClosure({
-			appPackageId: savedPackage.id,
-			appFiles: input.files,
-			loadPackage,
-		}),
-		loadObservedUndeclaredCalls(env.APP_DB, savedPackage.id),
-		loadPlatformCapabilityNames(),
-	])
+	const [closure, observed, platformCapabilityNames] = yield* Effect.all(
+		[
+			scanPackageAppImportClosure({
+				appPackageId: savedPackage.id,
+				appFiles: input.files,
+				loadPackage,
+			}),
+			loadObservedUndeclaredCalls(env.APP_DB, savedPackage.id),
+			loadPlatformCapabilityNames(),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return { closure, observed, platformCapabilityNames }
-}
+})

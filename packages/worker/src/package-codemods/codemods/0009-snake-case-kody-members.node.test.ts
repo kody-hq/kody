@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { snakeCaseKodyMembersCodemod } from './0009-snake-case-kody-members.ts'
 
@@ -37,7 +39,17 @@ test('0009 recases snake_case kody members, brackets, and entity refs, and leave
 	}
 
 	expect(
-		await snakeCaseKodyMembersCodemod.detect(files, packageContext),
+		await runEdge(
+			Effect.suspend(() => {
+				const codemodOutput = snakeCaseKodyMembersCodemod.detect(
+					files,
+					packageContext,
+				)
+				return Effect.isEffect(codemodOutput)
+					? codemodOutput
+					: Effect.succeed(codemodOutput)
+			}),
+		),
 	).toEqual(
 		expect.arrayContaining([
 			{ path: 'README.md', message: expect.stringContaining('camelCase') },
@@ -45,9 +57,16 @@ test('0009 recases snake_case kody members, brackets, and entity refs, and leave
 		]),
 	)
 
-	const result = await snakeCaseKodyMembersCodemod.transform(
-		files,
-		packageContext,
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = snakeCaseKodyMembersCodemod.transform(
+				files,
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(result.changed).toBe(true)
 	expect(result.changedPaths).toEqual(['index.ts', 'README.md'])
@@ -67,9 +86,16 @@ test('0009 recases snake_case kody members, brackets, and entity refs, and leave
 	expect(result.files['README.md']).toContain('kody.secretList({})')
 	expect(result.files['README.md']).toContain('capability:secretList')
 
-	const again = await snakeCaseKodyMembersCodemod.transform(
-		result.files,
-		packageContext,
+	const again = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = snakeCaseKodyMembersCodemod.transform(
+				result.files,
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(again.changed).toBe(false)
 	expect(again.changedPaths).toEqual([])
@@ -88,13 +114,30 @@ test('0009 recases leftover ambient kody.foo_bar without a kody:runtime import',
 	}
 
 	expect(
-		await snakeCaseKodyMembersCodemod.detect(files, packageContext),
+		await runEdge(
+			Effect.suspend(() => {
+				const codemodOutput = snakeCaseKodyMembersCodemod.detect(
+					files,
+					packageContext,
+				)
+				return Effect.isEffect(codemodOutput)
+					? codemodOutput
+					: Effect.succeed(codemodOutput)
+			}),
+		),
 	).toEqual([
 		{ path: 'legacy.ts', message: expect.stringContaining('camelCase') },
 	])
-	const result = await snakeCaseKodyMembersCodemod.transform(
-		files,
-		packageContext,
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = snakeCaseKodyMembersCodemod.transform(
+				files,
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(result.changedPaths).toEqual(['legacy.ts'])
 	expect(result.files['legacy.ts']).toContain(
@@ -116,7 +159,17 @@ test('0009 detect does not skip a later file after a global entity-ref match', a
 	}
 
 	expect(
-		await snakeCaseKodyMembersCodemod.detect(files, packageContext),
+		await runEdge(
+			Effect.suspend(() => {
+				const codemodOutput = snakeCaseKodyMembersCodemod.detect(
+					files,
+					packageContext,
+				)
+				return Effect.isEffect(codemodOutput)
+					? codemodOutput
+					: Effect.succeed(codemodOutput)
+			}),
+		),
 	).toEqual(
 		expect.arrayContaining([
 			{
@@ -126,9 +179,16 @@ test('0009 detect does not skip a later file after a global entity-ref match', a
 			{ path: 'refs.ts', message: expect.stringContaining('camelCase') },
 		]),
 	)
-	const result = await snakeCaseKodyMembersCodemod.transform(
-		files,
-		packageContext,
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = snakeCaseKodyMembersCodemod.transform(
+				files,
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(result.files['refs.ts']).toContain('"capability:packageGet"')
 	expect(result.needsManual).toEqual([
@@ -153,13 +213,30 @@ test('0009 flags computed kody[id] for manual recase and does not rewrite it', a
 	}
 
 	expect(
-		await snakeCaseKodyMembersCodemod.detect(files, packageContext),
+		await runEdge(
+			Effect.suspend(() => {
+				const codemodOutput = snakeCaseKodyMembersCodemod.detect(
+					files,
+					packageContext,
+				)
+				return Effect.isEffect(codemodOutput)
+					? codemodOutput
+					: Effect.succeed(codemodOutput)
+			}),
+		),
 	).toEqual([
 		{ path: 'dynamic.ts', message: expect.stringContaining('computed') },
 	])
-	const result = await snakeCaseKodyMembersCodemod.transform(
-		files,
-		packageContext,
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = snakeCaseKodyMembersCodemod.transform(
+				files,
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(result.changed).toBe(false)
 	expect(result.files['dynamic.ts']).toContain('kody[id]({})')

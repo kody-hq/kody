@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -127,7 +128,7 @@ test('searchSavedPackagesByUserId scopes, sorts, queries, filters, and pages', a
 			updatedAt: '2026-01-07T00:00:00.000Z',
 		}),
 	]) {
-		await insertSavedPackage(env.APP_DB, row)
+		await runEdge(insertSavedPackage(env.APP_DB, row))
 	}
 
 	const cases: Array<[input: SearchInput, total: number, ids: Array<string>]> =
@@ -149,12 +150,14 @@ test('searchSavedPackagesByUserId scopes, sorts, queries, filters, and pages', a
 			[{ limit: 2, offset: 2 }, 3, ['search-pkg-c']],
 		]
 	for (const [input, total, ids] of cases) {
-		const result = await searchSavedPackagesByUserId(env.APP_DB, {
-			userId,
-			limit: 10,
-			offset: 0,
-			...input,
-		})
+		const result = await runEdge(
+			searchSavedPackagesByUserId(env.APP_DB, {
+				userId,
+				limit: 10,
+				offset: 0,
+				...input,
+			}),
+		)
 		expect({
 			input,
 			total: result.total,

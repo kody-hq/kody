@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -89,21 +90,27 @@ test('queue-style concurrent manifest loads issue one entity_sources IN query', 
 	const loadEnv = createLoadEnv(db)
 
 	const [first, second, third] = await Promise.all([
-		loadPackageManifestBySourceId({
-			...loadEnv,
-			userId: ownerIdFromStored('user-1'),
-			sourceId: 'source-a',
-		}),
-		loadPackageManifestBySourceId({
-			...loadEnv,
-			userId: ownerIdFromStored('user-1'),
-			sourceId: 'source-b',
-		}),
-		loadPackageManifestBySourceId({
-			...loadEnv,
-			userId: ownerIdFromStored('user-1'),
-			sourceId: 'source-c',
-		}),
+		runEdge(
+			loadPackageManifestBySourceId({
+				...loadEnv,
+				userId: ownerIdFromStored('user-1'),
+				sourceId: 'source-a',
+			}),
+		),
+		runEdge(
+			loadPackageManifestBySourceId({
+				...loadEnv,
+				userId: ownerIdFromStored('user-1'),
+				sourceId: 'source-b',
+			}),
+		),
+		runEdge(
+			loadPackageManifestBySourceId({
+				...loadEnv,
+				userId: ownerIdFromStored('user-1'),
+				sourceId: 'source-c',
+			}),
+		),
 	])
 
 	expect([first.source.id, second.source.id, third.source.id]).toEqual([
@@ -120,36 +127,50 @@ test('queue-style concurrent manifest loads issue one entity_sources IN query', 
 	])
 
 	await expect(
-		loadPackageSourceRowForUser({
-			env: loadEnv.env,
-			userId: ownerIdFromStored('user-1'),
-			sourceId: 'source-other',
-		}),
+		runEdge(
+			loadPackageSourceRowForUser({
+				env: loadEnv.env,
+				userId: ownerIdFromStored('user-1'),
+				sourceId: 'source-other',
+			}),
+		),
 	).rejects.toThrow('was not found')
 	await expect(
-		loadPackageSourceRowForUser({
-			env: loadEnv.env,
-			userId: ownerIdFromStored('user-1'),
-			sourceId: 'source-missing',
-		}),
+		runEdge(
+			loadPackageSourceRowForUser({
+				env: loadEnv.env,
+				userId: ownerIdFromStored('user-1'),
+				sourceId: 'source-missing',
+			}),
+		),
 	).rejects.toThrow('was not found')
 
 	const loneQueriesStart = queries.length
-	const lone = await loadPackageSourceRowForUser({
-		env: loadEnv.env,
-		userId: ownerIdFromStored('user-1'),
-		sourceId: 'source-a',
-	})
+	const lone = await runEdge(
+		loadPackageSourceRowForUser({
+			env: loadEnv.env,
+			userId: ownerIdFromStored('user-1'),
+			sourceId: 'source-a',
+		}),
+	)
 	expect(lone.id).toBe('source-a')
 	expect(queries.slice(loneQueriesStart)).toEqual([
 		'SELECT * FROM entity_sources WHERE id = ? AND deleted_at IS NULL',
 	])
 
-	const explicit = await loadPackageSourceRowsForUser({
-		env: loadEnv.env,
-		userId: ownerIdFromStored('user-1'),
-		sourceIds: ['source-a', 'source-c', 'source-other', 'source-a', 'missing'],
-	})
+	const explicit = await runEdge(
+		loadPackageSourceRowsForUser({
+			env: loadEnv.env,
+			userId: ownerIdFromStored('user-1'),
+			sourceIds: [
+				'source-a',
+				'source-c',
+				'source-other',
+				'source-a',
+				'missing',
+			],
+		}),
+	)
 	expect([...explicit.keys()].sort()).toEqual(['source-a', 'source-c'])
 	expect(
 		queries.filter((query) => query.includes('WHERE id IN (')).at(-1),

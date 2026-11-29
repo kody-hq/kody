@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { kv, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { deleteKvKeysByPrefix } from '../kv-delete.ts'
 import {
 	packageSkillsIndexVersion,
@@ -51,36 +54,42 @@ export function buildPackageSkillsIndexPrefix(input: {
 }
 
 /** Archived indexes are immutable per published commit, not mutable drafts. */
-export async function listPackageSkillsIndexes(input: {
-	env: Env
-	userId: string
-	packageId: string
-}) {
-	const kv = getSkillsKv(input.env)
+export const listPackageSkillsIndexes = Effect.fn(
+	'skills-index-cache.listPackageSkillsIndexes',
+)(function* (input: { env: Env; userId: string; packageId: string }) {
+	const binding = getSkillsKv(input.env)
 	const prefix = buildPackageSkillsIndexPrefix(input)
 	const indexes: Array<PackageSkillsIndex> = []
 	let cursor: string | undefined
 	do {
-		const result = await kv.list({ prefix, cursor })
+		const result = yield* kv(
+			'skills-index-cache.listPackageSkillsIndexes.list',
+			() => binding.list({ prefix, cursor }),
+		).pipe(Effect.mapError(outboundCause))
 		const keys = result.keys.map((key) => key.name)
 		// Bound concurrent KV reads even for packages with long histories.
 		for (let offset = 0; offset < keys.length; offset += 10) {
-			const batch = await Promise.all(
-				keys.slice(offset, offset + 10).map(async (key) => {
-					if (!key.startsWith(prefix))
-						throw new Error('Invalid skills history key.')
-					return readPackageSkillsIndex({
-						...input,
-						publishedCommit: key.slice(prefix.length),
-					})
-				}),
+			const batch = yield* Effect.forEach(
+				keys.slice(offset, offset + 10),
+				(key) =>
+					Effect.gen(function* () {
+						if (!key.startsWith(prefix))
+							return yield* Effect.fail(
+								new Error('Invalid skills history key.'),
+							)
+						return yield* readPackageSkillsIndex({
+							...input,
+							publishedCommit: key.slice(prefix.length),
+						})
+					}),
+				{ concurrency: 'unbounded' },
 			)
 			for (const index of batch) if (index) indexes.push(index)
 		}
 		cursor = result.list_complete ? undefined : result.cursor
 	} while (cursor)
 	return indexes
-}
+})
 
 function isPackageSkillsIndex(value: unknown): value is PackageSkillsIndex {
 	return (
@@ -98,12 +107,10 @@ function isPackageSkillsIndex(value: unknown): value is PackageSkillsIndex {
  * Writes the index for one package version. An index with an empty `skills`
  * array is a definitive "this version ships no skills" answer.
  */
-export async function writePackageSkillsIndex(input: {
-	env: Env
-	userId: string
-	index: PackageSkillsIndex
-}) {
-	const previous = await readPackageSkillsIndex({
+export const writePackageSkillsIndex = Effect.fn(
+	'skills-index-cache.writePackageSkillsIndex',
+)(function* (input: { env: Env; userId: string; index: PackageSkillsIndex }) {
+	const previous = yield* readPackageSkillsIndex({
 		...input,
 		packageId: input.index.packageId,
 		publishedCommit: input.index.publishedCommit,
@@ -113,28 +120,32 @@ export async function writePackageSkillsIndex(input: {
 		...(previous?.publishedBy ? { publishedBy: previous.publishedBy } : {}),
 		...(previous?.publishedAt ? { publishedAt: previous.publishedAt } : {}),
 	}
-	await getSkillsKv(input.env).put(
-		buildPackageSkillsIndexKey({
-			userId: input.userId,
-			packageId: input.index.packageId,
-			publishedCommit: input.index.publishedCommit,
-		}),
-		JSON.stringify(index),
-	)
-}
+	yield* kv('skills-index-cache.writePackageSkillsIndex.put', () =>
+		getSkillsKv(input.env).put(
+			buildPackageSkillsIndexKey({
+				userId: input.userId,
+				packageId: input.index.packageId,
+				publishedCommit: input.index.publishedCommit,
+			}),
+			JSON.stringify(index),
+		),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /** Returns `null` when KV is unbound, the key is missing, or the value is malformed. */
-export async function readPackageSkillsIndex(input: {
+export const readPackageSkillsIndex = Effect.fn(
+	'skills-index-cache.readPackageSkillsIndex',
+)(function* (input: {
 	env: Env
 	userId: string
 	packageId: string
 	publishedCommit: string
-}): Promise<PackageSkillsIndex | null> {
+}): Effect.fn.Return<PackageSkillsIndex | null, unknown> {
 	if (!hasPackageSkillsKv(input.env)) return null
-	const stored = await getSkillsKv(input.env).get(
-		buildPackageSkillsIndexKey(input),
-		'json',
-	)
+	const stored = yield* kv(
+		'skills-index-cache.readPackageSkillsIndex.get',
+		() => getSkillsKv(input.env).get(buildPackageSkillsIndexKey(input), 'json'),
+	).pipe(Effect.mapError(outboundCause))
 	if (!isPackageSkillsIndex(stored)) return null
 	if (
 		stored.packageId !== input.packageId ||
@@ -143,29 +154,30 @@ export async function readPackageSkillsIndex(input: {
 		return null
 	}
 	return stored
-}
+})
 
 /** Deletes the indexes for every published commit of one package. */
-export async function removePackageSkillsIndexEntries(input: {
-	env: Env
-	userId: string
-	packageId: string
-}) {
+export const removePackageSkillsIndexEntries = Effect.fn(
+	'skills-index-cache.removePackageSkillsIndexEntries',
+)(function* (input: { env: Env; userId: string; packageId: string }) {
 	if (!hasPackageSkillsKv(input.env)) return
-	await deleteKvKeysByPrefix({
-		kv: getSkillsKv(input.env),
-		prefix: buildPackageSkillsIndexPrefix(input),
-	})
-}
+	yield* legacy('deleteKvKeysByPrefix', () =>
+		deleteKvKeysByPrefix({
+			kv: getSkillsKv(input.env),
+			prefix: buildPackageSkillsIndexPrefix(input),
+		}),
+	)
+})
 
 /** Deletes every package skills index owned by a user (account deletion). */
-export async function deleteAllPackageSkillsIndexEntriesForUser(input: {
-	env: Env
-	userId: string
-}) {
+export const deleteAllPackageSkillsIndexEntriesForUser = Effect.fn(
+	'skills-index-cache.deleteAllPackageSkillsIndexEntriesForUser',
+)(function* (input: { env: Env; userId: string }) {
 	if (!hasPackageSkillsKv(input.env)) return 0
-	return await deleteKvKeysByPrefix({
-		kv: getSkillsKv(input.env),
-		prefix: `${skillsIndexCachePrefix}:v${packageSkillsIndexVersion}:${input.userId}:`,
-	})
-}
+	return yield* legacy('deleteKvKeysByPrefix', () =>
+		deleteKvKeysByPrefix({
+			kv: getSkillsKv(input.env),
+			prefix: `${skillsIndexCachePrefix}:v${packageSkillsIndexVersion}:${input.userId}:`,
+		}),
+	)
+})

@@ -1,3 +1,8 @@
+import * as Exit from 'effect/Exit'
+import * as Request from 'effect/Request'
+import * as RequestResolver from 'effect/RequestResolver'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	toPinnedSourceView,
 	toServingSourceView,
@@ -109,17 +114,71 @@ function canResolveRepoBackedPackageSource(env: Env) {
 	)
 }
 
-type PendingPackageSourceRowRequest = {
-	sourceId: string
-	userId: string
-	resolve: (source: EntitySourceRow) => void
-	reject: (error: unknown) => void
-}
+class PackageSourceRowRequest extends Request.Class<
+	{
+		db: D1Database
+		sourceId: string
+		userId: string
+	},
+	EntitySourceRow,
+	unknown
+> {}
 
-const pendingPackageSourceRowBatches = new WeakMap<
-	D1Database,
-	Array<PendingPackageSourceRowRequest>
->()
+const listPackageSourceRows = (
+	db: D1Database,
+	sourceIds: ReadonlyArray<string>,
+) =>
+	legacy('runD1WithRetry(listEntitySourcesByIds)', () =>
+		runD1WithRetry(() => listEntitySourcesByIds(db, sourceIds)),
+	)
+
+const packageSourceRowResolver = RequestResolver.makeGrouped<
+	PackageSourceRowRequest,
+	D1Database
+>({
+	key: ({ request }) => request.db,
+	resolver: (entries, db) =>
+		Effect.gen(function* () {
+			const sourceIds = [
+				...new Set(entries.map(({ request }) => request.sourceId)),
+			]
+			const userIds = [...new Set(entries.map(({ request }) => request.userId))]
+			const [userId] = userIds
+			const lookup =
+				userIds.length === 1 && userId
+					? loadPackageSourceRowsForUser({
+							env: { APP_DB: db },
+							userId,
+							sourceIds,
+						})
+					: listPackageSourceRows(db, sourceIds).pipe(
+							Effect.map((rows) => new Map(rows.map((row) => [row.id, row]))),
+						)
+			const result = yield* Effect.exit(lookup)
+			for (const entry of entries) {
+				if (Exit.isFailure(result)) {
+					yield* Request.failCause(entry, result.cause)
+					continue
+				}
+				const { sourceId, userId } = entry.request
+				const source = result.value.get(sourceId)
+				if (source?.user_id === userId) {
+					yield* Request.succeed(entry, source)
+				} else {
+					yield* Request.fail(
+						entry,
+						new Error(`Saved package source "${sourceId}" was not found.`),
+					)
+				}
+			}
+		}),
+}).pipe(
+	RequestResolver.setDelayEffect(
+		Effect.callback<void>((resume) => {
+			queueMicrotask(() => resume(Effect.void))
+		}),
+	),
+)
 
 /**
  * Fresh D1 read of the entity-source rows for `sourceIds`, omitting ids that
@@ -130,27 +189,28 @@ const pendingPackageSourceRowBatches = new WeakMap<
  * (chunked by `maxD1BoundParameters`) replaces ceil(N/5) sequential
  * batched lookups from the per-call microtask batcher alone.
  */
-export async function loadPackageSourceRowsForUser(input: {
+export const loadPackageSourceRowsForUser = Effect.fn(
+	'source.loadPackageSourceRowsForUser',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	sourceIds: ReadonlyArray<string>
-}): Promise<Map<string, EntitySourceRow>> {
+}): Effect.fn.Return<Map<string, EntitySourceRow>, unknown> {
 	const uniqueIds = [...new Set(input.sourceIds)]
 	if (uniqueIds.length === 0) return new Map()
 	const [singleId] = uniqueIds
-	const rows = await runD1WithRetry(async () => {
-		if (uniqueIds.length === 1 && singleId) {
-			const row = await getEntitySourceById(input.env.APP_DB, singleId)
-			return row ? [row] : []
-		}
-		return await listEntitySourcesByIds(input.env.APP_DB, uniqueIds)
-	})
+	const rows =
+		uniqueIds.length === 1 && singleId
+			? yield* legacy('runD1WithRetry(getEntitySourceById)', () =>
+					runD1WithRetry(() => getEntitySourceById(input.env.APP_DB, singleId)),
+				).pipe(Effect.map((row) => (row ? [row] : [])))
+			: yield* listPackageSourceRows(input.env.APP_DB, uniqueIds)
 	const byId = new Map<string, EntitySourceRow>()
 	for (const row of rows) {
 		if (row.user_id === input.userId) byId.set(row.id, row)
 	}
 	return byId
-}
+})
 
 /**
  * Loads the entity-source row for a saved package, rejecting rows owned by a
@@ -163,76 +223,18 @@ export async function loadPackageSourceRowsForUser(input: {
  * batched `IN (…)` read (KODY-7H). A lone lookup still uses
  * {@link getEntitySourceById}.
  */
-export async function loadPackageSourceRowForUser(input: {
-	env: Env
-	userId: string
-	sourceId: string
-}) {
-	const db = input.env.APP_DB
-	return await new Promise<EntitySourceRow>((resolve, reject) => {
-		const pending = pendingPackageSourceRowBatches.get(db)
-		if (pending) {
-			pending.push({
-				sourceId: input.sourceId,
-				userId: input.userId,
-				resolve,
-				reject,
-			})
-			return
-		}
-		pendingPackageSourceRowBatches.set(db, [
-			{
-				sourceId: input.sourceId,
-				userId: input.userId,
-				resolve,
-				reject,
-			},
-		])
-		queueMicrotask(() => {
-			void flushPackageSourceRowBatch(db)
-		})
-	})
-}
-
-async function flushPackageSourceRowBatch(db: D1Database) {
-	const pending = pendingPackageSourceRowBatches.get(db)
-	pendingPackageSourceRowBatches.delete(db)
-	if (!pending || pending.length === 0) return
-
-	const uniqueIds = [...new Set(pending.map((request) => request.sourceId))]
-	const uniqueUserIds = [...new Set(pending.map((request) => request.userId))]
-	const [singleUserId] = uniqueUserIds
-	try {
-		const rowsById =
-			uniqueUserIds.length === 1 && singleUserId
-				? await loadPackageSourceRowsForUser({
-						env: { APP_DB: db },
-						userId: singleUserId,
-						sourceIds: uniqueIds,
-					})
-				: new Map(
-						(
-							await runD1WithRetry(() => listEntitySourcesByIds(db, uniqueIds))
-						).map((row) => [row.id, row]),
-					)
-		for (const request of pending) {
-			const source = rowsById.get(request.sourceId)
-			if (!source || source.user_id !== request.userId) {
-				request.reject(
-					new Error(
-						`Saved package source "${request.sourceId}" was not found.`,
-					),
-				)
-				continue
-			}
-			request.resolve(source)
-		}
-	} catch (error) {
-		for (const request of pending) {
-			request.reject(error)
-		}
-	}
-}
+export const loadPackageSourceRowForUser = Effect.fn(
+	'source.loadPackageSourceRowForUser',
+)(function* (input: { env: Env; userId: string; sourceId: string }) {
+	return yield* Effect.request(
+		new PackageSourceRowRequest({
+			db: input.env.APP_DB,
+			sourceId: input.sourceId,
+			userId: input.userId,
+		}),
+		packageSourceRowResolver,
+	)
+})
 
 function createPackageSourceCacheKey(input: {
 	userId: string
@@ -244,40 +246,46 @@ function createPackageSourceCacheKey(input: {
 	})
 }
 
-async function loadPackageSourceUncached(input: {
-	env: Env
-	baseUrl: string
-	userId: string
-	source: EntitySourceRow
-}): Promise<LoadedPackageSource> {
-	void input.baseUrl
-	const published = await loadPublishedEntitySource({
-		env: input.env,
-		userId: input.userId,
-		sourceId: input.source.id,
-		source: input.source,
-	})
-	return finalizeLoadedSource({
-		source: input.source,
-		manifest: parsePackageManifest({
-			source: input.source,
-			content: getManifestContent({
+const loadPackageSourceUncached = Effect.fn('source.loadPackageSourceUncached')(
+	function* (input: {
+		env: Env
+		baseUrl: string
+		userId: string
+		source: EntitySourceRow
+	}): Effect.fn.Return<LoadedPackageSource, unknown> {
+		void input.baseUrl
+		const published = yield* legacy('loadPublishedEntitySource', () =>
+			loadPublishedEntitySource({
+				env: input.env,
+				userId: input.userId,
+				sourceId: input.source.id,
 				source: input.source,
-				files: published.files,
 			}),
-		}),
-		files: published.files,
-		snapshotCreatedAt: published.snapshotCreatedAt,
-	})
-}
+		)
+		return finalizeLoadedSource({
+			source: input.source,
+			manifest: parsePackageManifest({
+				source: input.source,
+				content: getManifestContent({
+					source: input.source,
+					files: published.files,
+				}),
+			}),
+			files: published.files,
+			snapshotCreatedAt: published.snapshotCreatedAt,
+		})
+	},
+)
 
-export async function loadPackageSourceFromFiles(input: {
+export const loadPackageSourceFromFiles = Effect.fn(
+	'source.loadPackageSourceFromFiles',
+)(function* (input: {
 	env: Env
 	userId: string
 	sourceId: string
 	files: Record<string, string>
-}): Promise<LoadedPackageSource> {
-	const source = await loadPackageSourceRowForUser({
+}): Effect.fn.Return<LoadedPackageSource, unknown> {
+	const source = yield* loadPackageSourceRowForUser({
 		env: input.env,
 		userId: input.userId,
 		sourceId: input.sourceId,
@@ -293,78 +301,88 @@ export async function loadPackageSourceFromFiles(input: {
 		}),
 		files: input.files,
 	})
-}
+})
 
-export async function loadPackageSourceBySourceId(input: {
+export const loadPackageSourceBySourceId = Effect.fn(
+	'source.loadPackageSourceBySourceId',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: string
 	sourceId: string
-}): Promise<LoadedPackageSource> {
-	return await loadPackageSourceForView(input, (row) => row)
-}
+}): Effect.fn.Return<LoadedPackageSource, unknown> {
+	return yield* loadPackageSourceForView(input, (row) => row)
+})
 
 /**
  * {@link loadPackageSourceBySourceId} at the serving commit: what runtime
  * readers (apps, modules, `kody:@` imports) run while a publish still builds.
  * `commit` pins an earlier published commit instead.
  */
-export async function loadServingPackageSourceBySourceId(input: {
+export const loadServingPackageSourceBySourceId = Effect.fn(
+	'source.loadServingPackageSourceBySourceId',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: string
 	sourceId: string
 	commit?: string | null
-}): Promise<LoadedPackageSource> {
+}): Effect.fn.Return<LoadedPackageSource, unknown> {
 	const { commit } = input
-	return await loadPackageSourceForView(
+	return yield* loadPackageSourceForView(
 		input,
 		commit ? (row) => toPinnedSourceView(row, commit) : toServingSourceView,
 	)
-}
+})
 
-async function loadPackageSourceForView(
-	input: {
-		env: Env
-		baseUrl: string
-		userId: string
-		sourceId: string
-	},
-	view: (row: EntitySourceRow) => EntitySourceRow,
-): Promise<LoadedPackageSource> {
-	if (!canResolveRepoBackedPackageSource(input.env)) {
-		throw new Error('Saved package source bindings are not available.')
-	}
-	const source = view(
-		await loadPackageSourceRowForUser({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.sourceId,
-		}),
-	)
-	const cacheKey = createPackageSourceCacheKey({
-		userId: input.userId,
-		source,
-	})
-	if (!cacheKey) {
-		return await loadPackageSourceUncached({
-			env: input.env,
-			baseUrl: input.baseUrl,
+const loadPackageSourceForView = Effect.fn('source.loadPackageSourceForView')(
+	function* (
+		input: {
+			env: Env
+			baseUrl: string
+			userId: string
+			sourceId: string
+		},
+		view: (row: EntitySourceRow) => EntitySourceRow,
+	): Effect.fn.Return<LoadedPackageSource, unknown> {
+		if (!canResolveRepoBackedPackageSource(input.env)) {
+			return yield* Effect.fail(
+				new Error('Saved package source bindings are not available.'),
+			)
+		}
+		const source = view(
+			yield* loadPackageSourceRowForUser({
+				env: input.env,
+				userId: input.userId,
+				sourceId: input.sourceId,
+			}),
+		)
+		const cacheKey = createPackageSourceCacheKey({
 			userId: input.userId,
 			source,
 		})
-	}
-	return await packageSourceCache.getOrCreate({
-		cacheKey,
-		create: async () =>
-			await loadPackageSourceUncached({
+		if (!cacheKey) {
+			return yield* loadPackageSourceUncached({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				userId: input.userId,
 				source,
-			}),
-	})
-}
+			})
+		}
+		return yield* packageSourceCache.getOrCreate({
+			cacheKey,
+			create: () =>
+				Effect.gen(function* () {
+					return yield* loadPackageSourceUncached({
+						env: input.env,
+						baseUrl: input.baseUrl,
+						userId: input.userId,
+						source,
+					})
+				}),
+		})
+	},
+)
 
 /**
  * The manifest an app's definitions follow: the published commit, or the
@@ -372,52 +390,60 @@ async function loadPackageSourceForView(
  * (`toUnheldSourceView`). `commit` pins one published commit instead, for
  * code that inspects that exact commit (such as its capability approval).
  */
-export async function loadPackageManifestBySourceId(input: {
+export const loadPackageManifestBySourceId = Effect.fn(
+	'source.loadPackageManifestBySourceId',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: string
 	sourceId: string
 	commit?: string | null
-}): Promise<LoadedPackageManifest> {
+}): Effect.fn.Return<LoadedPackageManifest, unknown> {
 	if (!canResolveRepoBackedPackageSource(input.env)) {
-		throw new Error('Saved package source bindings are not available.')
+		return yield* Effect.fail(
+			new Error('Saved package source bindings are not available.'),
+		)
 	}
-	const source = await loadPackageSourceRowForUser({
+	const source = yield* loadPackageSourceRowForUser({
 		env: input.env,
 		userId: input.userId,
 		sourceId: input.sourceId,
 	})
 	const { commit } = input
-	return await loadPackageManifestForSource({
+	return yield* loadPackageManifestForSource({
 		env: input.env,
 		userId: input.userId,
 		source: commit
 			? toPinnedSourceView(source, commit)
 			: toUnheldSourceView(source),
 	})
-}
+})
 
 /** {@link loadPackageManifestBySourceId} at the serving commit. */
-export async function loadServingPackageManifestBySourceId(input: {
+export const loadServingPackageManifestBySourceId = Effect.fn(
+	'source.loadServingPackageManifestBySourceId',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: string
 	sourceId: string
-}): Promise<LoadedPackageManifest> {
+}): Effect.fn.Return<LoadedPackageManifest, unknown> {
 	if (!canResolveRepoBackedPackageSource(input.env)) {
-		throw new Error('Saved package source bindings are not available.')
+		return yield* Effect.fail(
+			new Error('Saved package source bindings are not available.'),
+		)
 	}
-	const source = await loadPackageSourceRowForUser({
+	const source = yield* loadPackageSourceRowForUser({
 		env: input.env,
 		userId: input.userId,
 		sourceId: input.sourceId,
 	})
-	return await loadPackageManifestForSource({
+	return yield* loadPackageManifestForSource({
 		env: input.env,
 		userId: input.userId,
 		source: toServingSourceView(source),
 	})
-}
+})
 
 /**
  * Manifest load for a caller that already holds the entity-source row (e.g.
@@ -426,23 +452,27 @@ export async function loadServingPackageManifestBySourceId(input: {
  * {@link loadPackageManifestBySourceId}, so the KV snapshot is read at most
  * once per published commit per isolate.
  */
-export async function loadPackageManifestForSource(input: {
+export const loadPackageManifestForSource = Effect.fn(
+	'source.loadPackageManifestForSource',
+)(function* (input: {
 	env: Env
 	userId: string
 	source: EntitySourceRow
-}): Promise<LoadedPackageManifest> {
+}): Effect.fn.Return<LoadedPackageManifest, unknown> {
 	const source = input.source
 	const cacheKey = createPackageSourceCacheKey({
 		userId: input.userId,
 		source,
 	})
 	if (!cacheKey) {
-		const published = await loadPublishedEntityManifest({
-			env: input.env,
-			userId: input.userId,
-			sourceId: source.id,
-			source,
-		})
+		const published = yield* legacy('loadPublishedEntityManifest', () =>
+			loadPublishedEntityManifest({
+				env: input.env,
+				userId: input.userId,
+				sourceId: source.id,
+				source,
+			}),
+		)
 		return Object.freeze({
 			source,
 			manifest: parsePackageManifest({
@@ -451,22 +481,25 @@ export async function loadPackageManifestForSource(input: {
 			}),
 		}) as LoadedPackageManifest
 	}
-	return await packageManifestCache.getOrCreate({
+	return yield* packageManifestCache.getOrCreate({
 		cacheKey,
-		create: async () => {
-			const published = await loadPublishedEntityManifest({
-				env: input.env,
-				userId: input.userId,
-				sourceId: source.id,
-				source,
-			})
-			return Object.freeze({
-				source,
-				manifest: parsePackageManifest({
+		create: () =>
+			Effect.gen(function* () {
+				const published = yield* legacy('loadPublishedEntityManifest', () =>
+					loadPublishedEntityManifest({
+						env: input.env,
+						userId: input.userId,
+						sourceId: source.id,
+						source,
+					}),
+				)
+				return Object.freeze({
 					source,
-					content: published.content,
-				}),
-			}) as LoadedPackageManifest
-		},
+					manifest: parsePackageManifest({
+						source,
+						content: published.content,
+					}),
+				}) as LoadedPackageManifest
+			}),
 	})
-}
+})

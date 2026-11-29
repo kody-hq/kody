@@ -1,3 +1,7 @@
+// effect-migration: blocked credential-stamp callers must run the migrated scanner Effects during integration
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	type AstNode,
 	constantsWithoutShadows,
@@ -597,12 +601,14 @@ function detectInManifest(
 	source: string,
 	add: (pattern: LegacyCredentialPattern) => void,
 ) {
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(source)
-	} catch {
+	const parse = Result.try({
+		try: () => JSON.parse(source) as unknown,
+		catch: (cause) => cause,
+	})
+	if (Result.isFailure(parse)) {
 		return
 	}
+	const parsed = parse.success
 	if (!isPlainObject(parsed) || !isPlainObject(parsed.kody)) return
 	const kody = parsed.kody
 	if ('secretMounts' in kody) add('secretMounts')
@@ -615,12 +621,14 @@ function detectInManifest(
 function readDeclaredSlotKinds(manifestSource: string | undefined) {
 	const kinds = new Map<string, unknown>()
 	if (manifestSource == null) return kinds
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(manifestSource)
-	} catch {
+	const parse = Result.try({
+		try: () => JSON.parse(manifestSource) as unknown,
+		catch: (cause) => cause,
+	})
+	if (Result.isFailure(parse)) {
 		return kinds
 	}
+	const parsed = parse.success
 	if (!isPlainObject(parsed) || !isPlainObject(parsed.kody)) return kinds
 	const credentials = parsed.kody.credentials
 	if (!isPlainObject(credentials)) return kinds
@@ -634,26 +642,32 @@ function readDeclaredSlotKinds(manifestSource: string | undefined) {
  * Scan every runtime-reachable module for credential references, in path
  * order. Unparseable modules fall back to a weaker text scan.
  */
-export async function scanModuleCredentialReferences(
+export const scanModuleCredentialReferences = Effect.fn(
+	'0010-detect-legacy-credential-patterns.scanModuleCredentialReferences',
+)(function* (
 	files: Record<string, string>,
 	handlersFor: (path: string, parsed: boolean) => CredentialReferenceHandlers,
 ) {
-	await forEachScannableModule(files, (path, parsed, constants) => {
-		const handlers = handlersFor(path, parsed != null)
-		if (parsed) {
-			detectInParsedModule(parsed, { ...handlers, constants })
-		} else {
-			detectInUnparsedModule(files[path]!, {
-				...handlers,
-				constants: new Map(),
-			})
-		}
-	})
-}
+	yield* legacy('forEachScannableModule', () =>
+		forEachScannableModule(files, (path, parsed, constants) => {
+			const handlers = handlersFor(path, parsed != null)
+			if (parsed) {
+				detectInParsedModule(parsed, { ...handlers, constants })
+			} else {
+				detectInUnparsedModule(files[path]!, {
+					...handlers,
+					constants: new Map(),
+				})
+			}
+		}),
+	)
+})
 
-async function detectLegacyCredentialPatterns(
+const detectLegacyCredentialPatterns = Effect.fn(
+	'0010-detect-legacy-credential-patterns.detectLegacyCredentialPatterns',
+)(function* (
 	files: Record<string, string>,
-): Promise<Array<PackageCodemodFinding>> {
+): Effect.fn.Return<Array<PackageCodemodFinding>, unknown> {
 	const findings: Array<PackageCodemodFinding> = []
 	const manifestSource = Object.hasOwn(files, packageManifestPath)
 		? files[packageManifestPath]
@@ -672,7 +686,7 @@ async function detectLegacyCredentialPatterns(
 		const patterns = patternsFor(packageManifestPath)
 		detectInManifest(manifestSource, (pattern) => patterns.add(pattern))
 	}
-	await scanModuleCredentialReferences(files, (path) => {
+	yield* scanModuleCredentialReferences(files, (path) => {
 		const patterns = patternsFor(path)
 		const add = (pattern: LegacyCredentialPattern) => patterns.add(pattern)
 		return {
@@ -707,18 +721,20 @@ async function detectLegacyCredentialPatterns(
 	return findings.sort((left, right) =>
 		(left.path ?? '').localeCompare(right.path ?? ''),
 	)
-}
+})
 
-async function transformLegacyCredentialPatterns(
+const transformLegacyCredentialPatterns = Effect.fn(
+	'0010-detect-legacy-credential-patterns.transformLegacyCredentialPatterns',
+)(function* (
 	files: Record<string, string>,
-): Promise<PackageCodemodTransformResult> {
+): Effect.fn.Return<PackageCodemodTransformResult, unknown> {
 	return {
 		files,
 		changed: false,
 		changedPaths: [],
-		needsManual: await detectLegacyCredentialPatterns(files),
+		needsManual: yield* detectLegacyCredentialPatterns(files),
 	}
-}
+})
 
 export const detectLegacyCredentialPatternsCodemod: PackageCodemod = {
 	id: detectLegacyCredentialPatternsCodemodId,

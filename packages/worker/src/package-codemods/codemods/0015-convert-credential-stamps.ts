@@ -6,6 +6,8 @@
  * Holdouts, unconvertible patterns, and uninferable descriptions are
  * needs_manual skips — never owner contact, never credential value changes.
  */
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	convertCredentialStampFiles,
 	credentialStampConvertCodemodId,
@@ -120,15 +122,19 @@ function remapConvertFilesToSnapshot(
 	return next
 }
 
-async function detectConvertCredentialStamps(
+const detectConvertCredentialStamps = Effect.fn(
+	'0015-convert-credential-stamps.detectConvertCredentialStamps',
+)(function* (
 	files: Record<string, string>,
 	context: PackageCodemodContext,
-): Promise<Array<PackageCodemodFinding>> {
+): Effect.fn.Return<Array<PackageCodemodFinding>, unknown> {
 	const located = locatePackage(files, context)
-	const result = await convertCredentialStampFiles({
-		files: located.files,
-		packageName: context.packageName,
-	})
+	const result = yield* legacy('convertCredentialStampFiles', () =>
+		convertCredentialStampFiles({
+			files: located.files,
+			packageName: context.packageName,
+		}),
+	)
 	if (result.skippedHoldout) {
 		return [{ path: null, message: credentialStampConvertMessages.holdout }]
 	}
@@ -145,17 +151,21 @@ async function detectConvertCredentialStamps(
 		]
 	}
 	return []
-}
+})
 
-async function transformConvertCredentialStamps(
+const transformConvertCredentialStamps = Effect.fn(
+	'0015-convert-credential-stamps.transformConvertCredentialStamps',
+)(function* (
 	files: Record<string, string>,
 	context: PackageCodemodContext,
-): Promise<PackageCodemodTransformResult> {
+): Effect.fn.Return<PackageCodemodTransformResult, unknown> {
 	const located = locatePackage(files, context)
-	const result = await convertCredentialStampFiles({
-		files: located.files,
-		packageName: context.packageName,
-	})
+	const result = yield* legacy('convertCredentialStampFiles', () =>
+		convertCredentialStampFiles({
+			files: located.files,
+			packageName: context.packageName,
+		}),
+	)
 	if (!result.changed || !result.sealReady) {
 		return {
 			files: { ...files },
@@ -180,7 +190,7 @@ async function transformConvertCredentialStamps(
 		changedPaths,
 		needsManual: [],
 	}
-}
+})
 
 /**
  * Conservative conversion for issue #3836: declare allowlisted missing bare

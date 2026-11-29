@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import {
 	type KodyPackageDependencies,
 	kodyPackageDependencySchema,
@@ -47,13 +48,17 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function parseManifest(source: string): ManifestRecord | null {
-	try {
-		const parsed: unknown = JSON.parse(source)
-		if (!isPlainObject(parsed)) return null
-		return parsed
-	} catch {
-		return null
-	}
+	const result1 = Result.try({
+		try: () => {
+			const parsed: unknown = JSON.parse(source)
+			if (!isPlainObject(parsed)) return null
+			return parsed
+		},
+		catch: (cause) => cause,
+	})
+	if (Result.isSuccess(result1)) return result1.success
+
+	return null
 }
 
 function toWildcardMap(names: ReadonlyArray<string>): KodyPackageDependencies {

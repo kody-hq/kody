@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import {
 	packageSpecifierPrefix,
@@ -163,13 +166,21 @@ function isTypeDeclarationFilePath(path: string) {
 	)
 }
 
-async function parseProgram(source: string): Promise<AstNode | null> {
-	try {
-		return (await parseModuleSource(source)) as unknown as AstNode
-	} catch {
-		return null
-	}
-}
+const parseProgram = Effect.fn(
+	'0008-packages-invoke-to-static-import.parseProgram',
+)(function* (source: string): Effect.fn.Return<AstNode | null, unknown> {
+	return yield* Effect.gen(function* () {
+		return (yield* legacy('parseModuleSource', () =>
+			parseModuleSource(source),
+		)) as unknown as AstNode
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.sync(() => {
+				return null
+			}),
+		),
+	)
+})
 
 function hasPackagesInvokeTokens(source: string) {
 	return source.includes('packages') && source.includes('invoke')
@@ -274,20 +285,24 @@ function canonicalizeInvokeSpecifier(rawSpecifier: string): string | null {
 	const trimmed = rawSpecifier.trim()
 	const specifier = trimmed.startsWith('@') ? `kody:${trimmed}` : trimmed
 	if (!specifier.startsWith(packageSpecifierPrefix)) return null
-	try {
-		const parsed = parseKodyPackageSpecifier(specifier)
-		const pathSegments = specifier
-			.slice(packageSpecifierPrefix.length)
-			.split('/')
-		const hasExplicitExport = pathSegments
-			.slice(2)
-			.some((segment) => segment.trim())
-		return `${packageSpecifierPrefix}${parsed.packageName.slice(1)}${
-			hasExplicitExport ? `/${parsed.exportName}` : ''
-		}`
-	} catch {
-		return null
-	}
+	const result1 = Result.try({
+		try: () => {
+			const parsed = parseKodyPackageSpecifier(specifier)
+			const pathSegments = specifier
+				.slice(packageSpecifierPrefix.length)
+				.split('/')
+			const hasExplicitExport = pathSegments
+				.slice(2)
+				.some((segment) => segment.trim())
+			return `${packageSpecifierPrefix}${parsed.packageName.slice(1)}${
+				hasExplicitExport ? `/${parsed.exportName}` : ''
+			}`
+		},
+		catch: (cause) => cause,
+	})
+	if (Result.isSuccess(result1)) return result1.success
+
+	return null
 }
 
 function specifierWithExportName(
@@ -512,13 +527,15 @@ function classifyInvokeCall(input: {
 	}
 }
 
-async function buildModuleRewrites(input: {
+const buildModuleRewrites = Effect.fn(
+	'0008-packages-invoke-to-static-import.buildModuleRewrites',
+)(function* (input: {
 	path: string
 	source: string
 	offset?: number
-}): Promise<FileClassification | null> {
+}): Effect.fn.Return<FileClassification | null, unknown> {
 	if (!hasPackagesInvokeTokens(input.source)) return null
-	const program = await parseProgram(input.source)
+	const program = yield* parseProgram(input.source)
 	if (!program) {
 		return /packages\s*\??\.\s*invoke\b/.test(input.source)
 			? {
@@ -658,7 +675,7 @@ async function buildModuleRewrites(input: {
 					? keyedMessage
 					: ([...manualReasons][0] ?? null),
 	}
-}
+})
 
 function collectUnusedPackagesImportRewrite(
 	program: AstNode,
@@ -819,10 +836,12 @@ function sourceOutsideRangesHasPackagesInvoke(
 	return /packages\s*\??\.\s*invoke\b/.test(source.slice(cursor))
 }
 
-async function classifyMarkdownFile(input: {
+const classifyMarkdownFile = Effect.fn(
+	'0008-packages-invoke-to-static-import.classifyMarkdownFile',
+)(function* (input: {
 	path: string
 	source: string
-}): Promise<FileClassification | null> {
+}): Effect.fn.Return<FileClassification | null, unknown> {
 	if (!hasPackagesInvokeTokens(input.source)) return null
 	const fences = listMarkdownCodeFences(input.source)
 	const coveredRanges: Array<{ start: number; end: number }> = fences.map(
@@ -838,7 +857,7 @@ async function classifyMarkdownFile(input: {
 			}
 			continue
 		}
-		const classification = await buildModuleRewrites({
+		const classification = yield* buildModuleRewrites({
 			path: input.path,
 			source: content,
 			offset: fence.contentStart,
@@ -851,7 +870,7 @@ async function classifyMarkdownFile(input: {
 		const range = { start: inlineCode.start, end: inlineCode.end }
 		if (rangeOverlaps(range, coveredRanges)) continue
 		coveredRanges.push(range)
-		const classification = await buildModuleRewrites({
+		const classification = yield* buildModuleRewrites({
 			path: input.path,
 			source: input.source.slice(
 				inlineCode.contentStart,
@@ -875,35 +894,42 @@ async function classifyMarkdownFile(input: {
 		dependencyNames: [],
 		needsManual,
 	}
-}
+})
 
-async function classifyFile(input: {
+const classifyFile = Effect.fn(
+	'0008-packages-invoke-to-static-import.classifyFile',
+)(function* (input: {
 	path: string
 	source: string
-}): Promise<FileClassification | null> {
+}): Effect.fn.Return<FileClassification | null, unknown> {
 	if (markdownFilePattern.test(input.path))
-		return await classifyMarkdownFile(input)
+		return yield* classifyMarkdownFile(input)
 	if (
 		!scannableModuleFilePattern.test(input.path) ||
 		isTypeDeclarationFilePath(input.path)
 	) {
 		return null
 	}
-	return await buildModuleRewrites(input)
-}
+	return yield* buildModuleRewrites(input)
+})
 
-async function classifyFiles(
+const classifyFiles = Effect.fn(
+	'0008-packages-invoke-to-static-import.classifyFiles',
+)(function* (
 	files: Record<string, string>,
-): Promise<Array<FileClassification>> {
-	const classifications = await Promise.all(
-		Object.entries(files).map(([path, source]) =>
-			classifyFile({ path, source }),
-		),
+): Effect.fn.Return<Array<FileClassification>, unknown> {
+	const classifications = yield* Effect.forEach(
+		Object.entries(files),
+		([path, source]) =>
+			Effect.gen(function* () {
+				return yield* classifyFile({ path, source })
+			}),
+		{ concurrency: 'unbounded' },
 	)
 	return classifications
 		.filter((classification) => classification != null)
 		.sort((left, right) => left.path.localeCompare(right.path))
-}
+})
 
 function detectJsonIndent(source: string) {
 	const match = source.match(/\n([ \t]+)"/)
@@ -921,55 +947,59 @@ function addKodyDependencies(
 	if (typeof source !== 'string') {
 		return { files, changed: false, manual: true }
 	}
-	try {
-		const parsed: unknown = JSON.parse(source)
-		if (!isPlainObject(parsed)) {
-			return { files, changed: false, manual: true }
-		}
-		const kody = parsed['kody']
-		if (kody !== undefined && !isPlainObject(kody)) {
-			return { files, changed: false, manual: true }
-		}
-		const current = isPlainObject(kody) ? kody['dependencies'] : undefined
-		const nextDependencies: Record<string, string> = {}
-		if (Array.isArray(current)) {
-			for (const entry of current) {
-				if (typeof entry === 'string') nextDependencies[entry] = '*'
+	const result2 = Result.try({
+		try: () => {
+			const parsed: unknown = JSON.parse(source)
+			if (!isPlainObject(parsed)) {
+				return { files, changed: false, manual: true }
 			}
-		} else if (isPlainObject(current)) {
-			for (const [name, version] of Object.entries(current)) {
-				if (typeof version === 'string') nextDependencies[name] = version
+			const kody = parsed['kody']
+			if (kody !== undefined && !isPlainObject(kody)) {
+				return { files, changed: false, manual: true }
 			}
-		} else if (current !== undefined) {
-			return { files, changed: false, manual: true }
-		}
-		let changed = false
-		for (const name of packageNames) {
-			if (!kodyPackageDependencySchema.safeParse(name).success) continue
-			if (nextDependencies[name] == null) {
-				nextDependencies[name] = kodyPackageDependencyWildcard
-				changed = true
+			const current = isPlainObject(kody) ? kody['dependencies'] : undefined
+			const nextDependencies: Record<string, string> = {}
+			if (Array.isArray(current)) {
+				for (const entry of current) {
+					if (typeof entry === 'string') nextDependencies[entry] = '*'
+				}
+			} else if (isPlainObject(current)) {
+				for (const [name, version] of Object.entries(current)) {
+					if (typeof version === 'string') nextDependencies[name] = version
+				}
+			} else if (current !== undefined) {
+				return { files, changed: false, manual: true }
 			}
-		}
-		if (!changed) return { files, changed: false, manual: false }
-		const next = {
-			...parsed,
-			kody: {
-				...(isPlainObject(kody) ? kody : {}),
-				dependencies: nextDependencies,
-			},
-		}
-		return {
-			files: {
-				...files,
-				[packageManifestPath]: `${JSON.stringify(next, null, detectJsonIndent(source))}\n`,
-			},
-			changed: true,
-			manual: false,
-		}
-	} catch {
-		return { files, changed: false, manual: true }
-	}
+			let changed = false
+			for (const name of packageNames) {
+				if (!kodyPackageDependencySchema.safeParse(name).success) continue
+				if (nextDependencies[name] == null) {
+					nextDependencies[name] = kodyPackageDependencyWildcard
+					changed = true
+				}
+			}
+			if (!changed) return { files, changed: false, manual: false }
+			const next = {
+				...parsed,
+				kody: {
+					...(isPlainObject(kody) ? kody : {}),
+					dependencies: nextDependencies,
+				},
+			}
+			return {
+				files: {
+					...files,
+					[packageManifestPath]: `${JSON.stringify(next, null, detectJsonIndent(source))}\n`,
+				},
+				changed: true,
+				manual: false,
+			}
+		},
+		catch: (cause) => cause,
+	})
+	if (Result.isSuccess(result2)) return result2.success
+
+	return { files, changed: false, manual: true }
 }
 
 function applyRewrites(source: string, rewrites: Array<SourceRewrite>) {
@@ -987,61 +1017,69 @@ function applyRewrites(source: string, rewrites: Array<SourceRewrite>) {
 		.replaceAll(/,\s*\} from/g, ' } from')
 }
 
-async function detect(
-	files: Record<string, string>,
-): Promise<Array<PackageCodemodFinding>> {
-	return (await classifyFiles(files)).map((classification) => ({
-		path: classification.path,
-		message: classification.needsManual ?? rewriteMessage,
-	}))
-}
+const detect = Effect.fn('0008-packages-invoke-to-static-import.detect')(
+	function* (
+		files: Record<string, string>,
+	): Effect.fn.Return<Array<PackageCodemodFinding>, unknown> {
+		return (yield* classifyFiles(files)).map((classification) => ({
+			path: classification.path,
+			message: classification.needsManual ?? rewriteMessage,
+		}))
+	},
+)
 
-async function transform(
-	files: Record<string, string>,
-): Promise<PackageCodemodTransformResult> {
-	const classifications = await classifyFiles(files)
-	const nextFiles = { ...files }
-	const changedPaths: Array<string> = []
-	const needsManual: Array<PackageCodemodFinding> = []
-	const dependencyNames = new Set<string>()
-	for (const classification of classifications) {
-		const source = files[classification.path]
-		if (typeof source !== 'string') continue
-		const nextSource = applyRewrites(source, classification.rewrites)
-		if (nextSource !== source) {
-			nextFiles[classification.path] = nextSource
-			changedPaths.push(classification.path)
+const transform = Effect.fn('0008-packages-invoke-to-static-import.transform')(
+	function* (
+		files: Record<string, string>,
+	): Effect.fn.Return<PackageCodemodTransformResult, unknown> {
+		const classifications = yield* classifyFiles(files)
+		const nextFiles = { ...files }
+		const changedPaths: Array<string> = []
+		const needsManual: Array<PackageCodemodFinding> = []
+		const dependencyNames = new Set<string>()
+		for (const classification of classifications) {
+			const source = files[classification.path]
+			if (typeof source !== 'string') continue
+			const nextSource = applyRewrites(source, classification.rewrites)
+			if (nextSource !== source) {
+				nextFiles[classification.path] = nextSource
+				changedPaths.push(classification.path)
+			}
+			for (const name of classification.dependencyNames) {
+				dependencyNames.add(name)
+			}
+			if (classification.needsManual) {
+				needsManual.push({
+					path: classification.path,
+					message: classification.needsManual,
+				})
+			}
 		}
-		for (const name of classification.dependencyNames) {
-			dependencyNames.add(name)
+		const dependencyResult = addKodyDependencies(nextFiles, [
+			...dependencyNames,
+		])
+		if (dependencyResult.manual) {
+			needsManual.push({ path: packageManifestPath, message: manifestMessage })
 		}
-		if (classification.needsManual) {
-			needsManual.push({
-				path: classification.path,
-				message: classification.needsManual,
-			})
+		if (dependencyResult.changed) {
+			nextFiles[packageManifestPath] =
+				dependencyResult.files[packageManifestPath] ??
+				nextFiles[packageManifestPath] ??
+				''
+			if (!changedPaths.includes(packageManifestPath)) {
+				changedPaths.push(packageManifestPath)
+			}
 		}
-	}
-	const dependencyResult = addKodyDependencies(nextFiles, [...dependencyNames])
-	if (dependencyResult.manual) {
-		needsManual.push({ path: packageManifestPath, message: manifestMessage })
-	}
-	if (dependencyResult.changed) {
-		nextFiles[packageManifestPath] =
-			dependencyResult.files[packageManifestPath] ??
-			nextFiles[packageManifestPath] ??
-			''
-		if (!changedPaths.includes(packageManifestPath)) {
-			changedPaths.push(packageManifestPath)
+		return {
+			files: dependencyResult.changed ? dependencyResult.files : nextFiles,
+			changed: changedPaths.length > 0,
+			changedPaths: changedPaths.sort((left, right) =>
+				left.localeCompare(right),
+			),
+			needsManual,
 		}
-	}
-	return {
-		files: dependencyResult.changed ? dependencyResult.files : nextFiles,
-		changed: changedPaths.length > 0,
-		changedPaths: changedPaths.sort((left, right) => left.localeCompare(right)),
-		needsManual,
-	}
-}
+	},
+)
 
 /**
  * Replace author-facing `packages.invoke` with composition primitives:

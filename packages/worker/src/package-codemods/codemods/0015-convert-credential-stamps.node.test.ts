@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { credentialStampConvertMessages } from '#worker/credentials/credential-stamp-convert.ts'
 import { convertCredentialStampsCodemod } from './0015-convert-credential-stamps.ts'
@@ -22,9 +24,16 @@ test('0015 leaves |scope=package alone and does not rewrite', async () => {
 		'index.ts':
 			"export const h = { Authorization: 'Bearer {{secret:TOKEN|scope=package}}' }",
 	}
-	const result = await convertCredentialStampsCodemod.transform(
-		files,
-		packageContext,
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = convertCredentialStampsCodemod.transform(
+				files,
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(result.changed).toBe(false)
 	expect(result.files).toEqual(files)
@@ -34,18 +43,25 @@ test('0015 leaves |scope=package alone and does not rewrite', async () => {
 })
 
 test('0015 seals literal credential() and declares side-effect remix', async () => {
-	const result = await convertCredentialStampsCodemod.transform(
-		{
-			'package.json': manifest(),
-			'index.ts': [
-				"import 'remix/setup'",
-				"import { credential } from 'kody:runtime'",
-				'export default async function run() {',
-				'\treturn credential("TOKEN")',
-				'}',
-			].join('\n'),
-		},
-		packageContext,
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = convertCredentialStampsCodemod.transform(
+				{
+					'package.json': manifest(),
+					'index.ts': [
+						"import 'remix/setup'",
+						"import { credential } from 'kody:runtime'",
+						'export default async function run() {',
+						'\treturn credential("TOKEN")',
+						'}',
+					].join('\n'),
+				},
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(result.changed).toBe(true)
 	expect(result.needsManual).toEqual([])
@@ -60,9 +76,16 @@ test('0015 skips holdouts', async () => {
 		'index.ts':
 			"export const h = { Authorization: 'Bearer {{secret:TOKEN|scope=package}}' }",
 	}
-	const result = await convertCredentialStampsCodemod.transform(files, {
-		packageName: '@kentcdodds/oauth-integration-health',
-	})
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = convertCredentialStampsCodemod.transform(files, {
+				packageName: '@kentcdodds/oauth-integration-health',
+			})
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
+	)
 	expect(result.changed).toBe(false)
 	expect(result.needsManual).toEqual([
 		{ path: null, message: credentialStampConvertMessages.holdout },
@@ -71,17 +94,24 @@ test('0015 skips holdouts', async () => {
 })
 
 test('0015 skips unconvertible computed names', async () => {
-	const result = await convertCredentialStampsCodemod.transform(
-		{
-			'package.json': manifest(),
-			'index.ts': [
-				"import { credential } from 'kody:runtime'",
-				'export default async function run(key: string) {',
-				'\treturn credential(key)',
-				'}',
-			].join('\n'),
-		},
-		packageContext,
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = convertCredentialStampsCodemod.transform(
+				{
+					'package.json': manifest(),
+					'index.ts': [
+						"import { credential } from 'kody:runtime'",
+						'export default async function run(key: string) {',
+						'\treturn credential(key)',
+						'}',
+					].join('\n'),
+				},
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(result.changed).toBe(false)
 	expect(result.needsManual[0]?.message).toBe(
@@ -110,11 +140,18 @@ test('0015 nested manifest remap does not clobber sealed package.json', async ()
 		'packages/nested/index.ts': index,
 		'unrelated.txt': 'keep',
 	}
-	const result = await convertCredentialStampsCodemod.transform(files, {
-		packageName: '@acme/nested',
-		manifestPath: 'packages/nested/package.json',
-		sourceRoot: 'packages/nested',
-	})
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = convertCredentialStampsCodemod.transform(files, {
+				packageName: '@acme/nested',
+				manifestPath: 'packages/nested/package.json',
+				sourceRoot: 'packages/nested',
+			})
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
+	)
 	expect(result.changed).toBe(true)
 	expect(result.files['unrelated.txt']).toBe('keep')
 	expect(result.files['packages/nested/package.json']).not.toBe(nestedManifest)
@@ -146,10 +183,17 @@ test('0015 aliased nested manifest write does not restore stale copy', async () 
 			'}',
 		].join('\n'),
 	}
-	const result = await convertCredentialStampsCodemod.transform(files, {
-		packageName: '@acme/nested',
-		manifestPath: 'packages/nested/package.json',
-	})
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = convertCredentialStampsCodemod.transform(files, {
+				packageName: '@acme/nested',
+				manifestPath: 'packages/nested/package.json',
+			})
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
+	)
 	expect(result.changed).toBe(true)
 	const sealed = result.files['packages/nested/package.json']!
 	expect(sealed).not.toBe(nestedManifest)

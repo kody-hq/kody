@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -91,8 +92,8 @@ test('loadPackageSourceBySourceId caches published sources', async () => {
 	)
 
 	const input = createLoadSourceInput('source-published-1')
-	const first = await loadPackageSourceBySourceId(input)
-	const second = await loadPackageSourceBySourceId(input)
+	const first = await runEdge(loadPackageSourceBySourceId(input))
+	const second = await runEdge(loadPackageSourceBySourceId(input))
 
 	expect(mockModule.loadPublishedEntitySource).toHaveBeenCalledTimes(1)
 	expect(first).toStrictEqual(second)
@@ -111,8 +112,8 @@ test('loadPackageSourceBySourceId shares in-flight loads', async () => {
 	mockModule.loadPublishedEntitySource.mockImplementation(() => promise)
 
 	const input = createLoadSourceInput(sourceId)
-	const firstPromise = loadPackageSourceBySourceId(input)
-	const secondPromise = loadPackageSourceBySourceId(input)
+	const firstPromise = runEdge(loadPackageSourceBySourceId(input))
+	const secondPromise = runEdge(loadPackageSourceBySourceId(input))
 	resolve(createPublishedSourcePayload(sourceId, commit))
 	const [first, second] = await Promise.all([firstPromise, secondPromise])
 
@@ -133,11 +134,11 @@ test('loadPackageSourceBySourceId evicts failures and skips cache for unpublishe
 			),
 		)
 	const failureInput = createLoadSourceInput('source-published-failure')
-	await expect(loadPackageSourceBySourceId(failureInput)).rejects.toThrow(
-		'repo load failed',
-	)
 	await expect(
-		loadPackageSourceBySourceId(failureInput),
+		runEdge(loadPackageSourceBySourceId(failureInput)),
+	).rejects.toThrow('repo load failed')
+	await expect(
+		runEdge(loadPackageSourceBySourceId(failureInput)),
 	).resolves.toMatchObject({
 		files: {
 			'app.js': packageFiles['app.js'],
@@ -154,7 +155,11 @@ test('loadPackageSourceBySourceId evicts failures and skips cache for unpublishe
 		new Error('Source "source-unpublished-1" has no published commit.'),
 	)
 	await expect(
-		loadPackageSourceBySourceId(createLoadSourceInput('source-unpublished-1')),
+		runEdge(
+			loadPackageSourceBySourceId(
+				createLoadSourceInput('source-unpublished-1'),
+			),
+		),
 	).rejects.toThrow('Source "source-unpublished-1" has no published commit.')
 	expect(mockModule.loadPublishedEntitySource).toHaveBeenCalledTimes(1)
 })
@@ -172,8 +177,8 @@ test('loadPackageManifestBySourceId reads and caches manifest-only sources', asy
 	})
 
 	const input = createLoadSourceInput('source-manifest-only-1')
-	const first = await loadPackageManifestBySourceId(input)
-	const second = await loadPackageManifestBySourceId(input)
+	const first = await runEdge(loadPackageManifestBySourceId(input))
+	const second = await runEdge(loadPackageManifestBySourceId(input))
 
 	expect(mockModule.loadPublishedEntityManifest).toHaveBeenCalledTimes(1)
 	expect(mockModule.loadPublishedEntitySource).not.toHaveBeenCalled()
@@ -201,11 +206,13 @@ test('loadPackageManifestBySourceId reads the serving commit while the published
 	)
 	const input = createLoadSourceInput('source-held-1')
 
-	const live = await loadPackageManifestBySourceId(input)
-	const held = await loadPackageManifestBySourceId({
-		...input,
-		commit: 'commit-held',
-	})
+	const live = await runEdge(loadPackageManifestBySourceId(input))
+	const held = await runEdge(
+		loadPackageManifestBySourceId({
+			...input,
+			commit: 'commit-held',
+		}),
+	)
 
 	expect(live.source.published_commit).toBe('commit-live')
 	expect(live.manifest.kody.description).toBe('commit-live')
@@ -230,8 +237,10 @@ test('loadPackageManifestBySourceId retries a transient D1 export error', async 
 
 	vi.useFakeTimers()
 	try {
-		const resultPromise = loadPackageManifestBySourceId(
-			createLoadSourceInput('source-retry-export'),
+		const resultPromise = runEdge(
+			loadPackageManifestBySourceId(
+				createLoadSourceInput('source-retry-export'),
+			),
 		)
 		await vi.advanceTimersByTimeAsync(d1LockRetryBaseDelayMs)
 		await expect(resultPromise).resolves.toMatchObject({
@@ -259,12 +268,14 @@ test('loadPackageSourceFromFiles parses caller files with ownership checks', asy
 		'index.js': 'export default async function main() { return "ok" }\n',
 	}
 	const load = () =>
-		loadPackageSourceFromFiles({
-			env: { APP_DB: {} } as Env,
-			userId: ownerIdFromStored('user-1'),
-			sourceId: 'source-from-files',
-			files,
-		})
+		runEdge(
+			loadPackageSourceFromFiles({
+				env: { APP_DB: {} } as Env,
+				userId: ownerIdFromStored('user-1'),
+				sourceId: 'source-from-files',
+				files,
+			}),
+		)
 
 	mockModule.getEntitySourceById.mockResolvedValue(source)
 	const loaded = await load()

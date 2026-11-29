@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	detectPackageAppVisitorAuthorityCodemod,
@@ -16,9 +18,16 @@ function manifest(kody: Record<string, unknown>) {
 
 async function patterns(kody: Record<string, unknown>, source: string) {
 	return (
-		await detectPackageAppVisitorAuthorityCodemod.detect(
-			{ 'package.json': manifest(kody), 'index.ts': source },
-			packageContext,
+		await runEdge(
+			Effect.suspend(() => {
+				const codemodOutput = detectPackageAppVisitorAuthorityCodemod.detect(
+					{ 'package.json': manifest(kody), 'index.ts': source },
+					packageContext,
+				)
+				return Effect.isEffect(codemodOutput)
+					? codemodOutput
+					: Effect.succeed(codemodOutput)
+			}),
 		)
 	).map((finding) => ({
 		path: finding.path,
@@ -137,21 +146,36 @@ test('0017 flags apps that read the visitor’s email', async () => {
 })
 
 test('0017 findings never carry names from the package', async () => {
-	const findings = await detectPackageAppVisitorAuthorityCodemod.detect(
-		{
-			'package.json': manifest({ app }),
-			'index.ts':
-				"import { kody } from 'kody:runtime'\nexport default async () => kody.superSecretCapability({})",
-		},
-		packageContext,
+	const findings = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = detectPackageAppVisitorAuthorityCodemod.detect(
+				{
+					'package.json': manifest({ app }),
+					'index.ts':
+						"import { kody } from 'kody:runtime'\nexport default async () => kody.superSecretCapability({})",
+				},
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(findings).toHaveLength(1)
 	expect(JSON.stringify(findings)).not.toContain('superSecretCapability')
 	expect(
 		(
-			await detectPackageAppVisitorAuthorityCodemod.transform(
-				{ 'package.json': manifest({ app }) },
-				packageContext,
+			await runEdge(
+				Effect.suspend(() => {
+					const codemodOutput =
+						detectPackageAppVisitorAuthorityCodemod.transform(
+							{ 'package.json': manifest({ app }) },
+							packageContext,
+						)
+					return Effect.isEffect(codemodOutput)
+						? codemodOutput
+						: Effect.succeed(codemodOutput)
+				}),
 			)
 		).changed,
 	).toBe(false)

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	buildPackageAppHostOrigin,
 	buildPackageAppSubdomainUrl,
@@ -151,7 +153,9 @@ function classifyItem(item: PackageCodemodRunItemRecord) {
 }
 
 /** Current name and owner: an app transferred after the scan follows its new owner. */
-async function loadLivePackages(db: D1Database, packageIds: Array<string>) {
+const loadLivePackages = Effect.fn(
+	'host-migration-owner-notice.loadLivePackages',
+)(function* (db: D1Database, packageIds: Array<string>) {
 	const packages = new Map<string, { name: string; userId: string }>()
 	for (
 		let index = 0;
@@ -159,19 +163,25 @@ async function loadLivePackages(db: D1Database, packageIds: Array<string>) {
 		index += packageNameLookupChunk
 	) {
 		const chunk = packageIds.slice(index, index + packageNameLookupChunk)
-		const { results } = await db
-			.prepare(
-				`SELECT id, name, user_id FROM saved_packages WHERE id IN (${chunk.map(() => '?').join(', ')}) AND deleted_at IS NULL`,
-			)
-			.bind(...chunk)
-			.all<{ id: string; name: string; user_id: string }>()
+		const { results } = yield* d1(
+			'host-migration-owner-notice.loadLivePackages.all',
+			() =>
+				db
+					.prepare(
+						`SELECT id, name, user_id FROM saved_packages WHERE id IN (${chunk.map(() => '?').join(', ')}) AND deleted_at IS NULL`,
+					)
+					.bind(...chunk)
+					.all<{ id: string; name: string; user_id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		for (const row of results)
 			packages.set(row.id, { name: row.name, userId: row.user_id })
 	}
 	return packages
-}
+})
 
-async function loadAppsByOwner(input: {
+const loadAppsByOwner = Effect.fn(
+	'host-migration-owner-notice.loadAppsByOwner',
+)(function* (input: {
 	db: D1Database
 	runId: string
 	packageAppOrigin: string
@@ -180,15 +190,17 @@ async function loadAppsByOwner(input: {
 	let afterId: string | null = null
 	for (;;) {
 		const page: Array<PackageCodemodRunItemRecord> =
-			await listPackageCodemodRunItems(input.db, {
+			yield* listPackageCodemodRunItems(input.db, {
 				runId: input.runId,
 				afterId,
 				limit: runItemsPageSize,
 			})
 		items.push(...page)
 		if (items.length > maxRunItemsRead) {
-			throw new PackageOwnerNoticeError(
-				`Run has more than ${maxRunItemsRead} items; filter the scan before sending a notice.`,
+			return yield* Effect.fail(
+				new PackageOwnerNoticeError(
+					`Run has more than ${maxRunItemsRead} items; filter the scan before sending a notice.`,
+				),
 			)
 		}
 		if (page.length < runItemsPageSize) break
@@ -197,7 +209,7 @@ async function loadAppsByOwner(input: {
 	const classified = items
 		.map((item) => ({ item, ...classifyItem(item) }))
 		.filter((entry) => entry.categories.length > 0)
-	const packages = await loadLivePackages(
+	const packages = yield* loadLivePackages(
 		input.db,
 		classified.map((entry) => entry.item.packageId),
 	)
@@ -211,7 +223,9 @@ async function loadAppsByOwner(input: {
 		if (!scopes.has(ownerId)) {
 			scopes.set(
 				ownerId,
-				await getPackageScopeByUserId(input.db, ownerId).catch(() => null),
+				yield* getPackageScopeByUserId(input.db, ownerId).pipe(
+					Effect.catchCause(() => Effect.succeed(null)),
+				),
 			)
 		}
 		const username = scopes.get(ownerId)
@@ -248,7 +262,7 @@ async function loadAppsByOwner(input: {
 		apps.sort((left, right) => left.name.localeCompare(right.name))
 	}
 	return { byOwner, appsWithoutNewHost }
-}
+})
 
 function isListedApp(app: PackageAppHostMigrationNoticeApp) {
 	return (
@@ -403,7 +417,9 @@ export function buildPackageAppHostMigrationNoticeEmail(input: {
 	})
 }
 
-export async function runPackageAppHostMigrationNotice(input: {
+export const runPackageAppHostMigrationNotice = Effect.fn(
+	'host-migration-owner-notice.runPackageAppHostMigrationNotice',
+)(function* (input: {
 	env: Env
 	runId: string
 	noticeId: string
@@ -413,51 +429,65 @@ export async function runPackageAppHostMigrationNotice(input: {
 	dryRun: boolean
 	cursor?: string | null
 	limit?: number | null
-}): Promise<PackageAppHostMigrationNoticeResult> {
+}): Effect.fn.Return<PackageAppHostMigrationNoticeResult, unknown> {
 	if (!packageOwnerNoticeIdPattern.test(input.noticeId)) {
-		throw new PackageOwnerNoticeError(
-			'noticeId must be 3-80 lowercase letters, digits, or dashes (for example "2026-12-app-hosts").',
+		return yield* Effect.fail(
+			new PackageOwnerNoticeError(
+				'noticeId must be 3-80 lowercase letters, digits, or dashes (for example "2026-12-app-hosts").',
+			),
 		)
 	}
-	const run = await getPackageCodemodRunById(input.env.APP_DB, input.runId)
+	const run = yield* getPackageCodemodRunById(input.env.APP_DB, input.runId)
 	if (!run) {
-		throw new PackageOwnerNoticeError(`Codemod run ${input.runId} not found.`)
+		return yield* Effect.fail(
+			new PackageOwnerNoticeError(`Codemod run ${input.runId} not found.`),
+		)
 	}
 	if (
 		run.mode !== 'scan' ||
 		run.codemodId !== detectPackageAppHostMigrationCodemodId
 	) {
-		throw new PackageOwnerNoticeError(
-			`Codemod run ${run.id} is a ${run.mode} of ${run.codemodId}. This notice needs a scan run of ${detectPackageAppHostMigrationCodemodId}.`,
+		return yield* Effect.fail(
+			new PackageOwnerNoticeError(
+				`Codemod run ${run.id} is a ${run.mode} of ${run.codemodId}. This notice needs a scan run of ${detectPackageAppHostMigrationCodemodId}.`,
+			),
 		)
 	}
 	if (!input.dryRun && run.status !== 'completed') {
-		throw new PackageOwnerNoticeError(
-			`Codemod run ${run.id} is ${run.status}. Send a notice only from a completed scan; a dry run can preview a scan in progress.`,
+		return yield* Effect.fail(
+			new PackageOwnerNoticeError(
+				`Codemod run ${run.id} is ${run.status}. Send a notice only from a completed scan; a dry run can preview a scan in progress.`,
+			),
 		)
 	}
 	const cutoverDate = input.cutoverDate.trim()
 	const reminderDate = input.reminderDate.trim()
 	if (!cutoverDate || !reminderDate) {
-		throw new PackageOwnerNoticeError(
-			'cutoverDate and reminderDate are required; the email states both.',
+		return yield* Effect.fail(
+			new PackageOwnerNoticeError(
+				'cutoverDate and reminderDate are required; the email states both.',
+			),
 		)
 	}
 	const emailConfig = resolveTransactionalEmailConfig({ env: input.env })
 	const packageAppOrigin = getPackageAppBaseUrl({ env: input.env })
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	if (!emailConfig || !packageAppOrigin) {
-		throw new PackageOwnerNoticeError(
-			'Transactional email and the package app origin must be configured to render this notice.',
+		return yield* Effect.fail(
+			new PackageOwnerNoticeError(
+				'Transactional email and the package app origin must be configured to render this notice.',
+			),
 		)
 	}
 	if (!input.dryRun && !kv) {
-		throw new PackageOwnerNoticeError(
-			'BUNDLE_ARTIFACTS_KV is required to claim notices so owners are emailed once.',
+		return yield* Effect.fail(
+			new PackageOwnerNoticeError(
+				'BUNDLE_ARTIFACTS_KV is required to claim notices so owners are emailed once.',
+			),
 		)
 	}
 
-	const loaded = await loadAppsByOwner({
+	const loaded = yield* loadAppsByOwner({
 		db: input.env.APP_DB,
 		runId: run.id,
 		packageAppOrigin,
@@ -479,7 +509,7 @@ export async function runPackageAppHostMigrationNotice(input: {
 	let preview: PackageAppHostMigrationNoticeResult['preview'] = null
 	for (const ownerId of page) {
 		const apps = loaded.byOwner.get(ownerId)!
-		const status = await noticeOneOwner({
+		const status = yield* noticeOneOwner({
 			env: input.env,
 			kv,
 			emailConfig,
@@ -514,4 +544,4 @@ export async function runPackageAppHostMigrationNotice(input: {
 		preview,
 		nextCursor: remaining.length > page.length ? (page.at(-1) ?? null) : null,
 	}
-}
+})

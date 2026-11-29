@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { expect, test } from 'vitest'
@@ -23,7 +24,7 @@ async function expectIdempotent(
 	files: Record<string, string>,
 	needsManual: Array<Finding> = [],
 ) {
-	expect(await codemod.transform(files)).toEqual({
+	expect(await runEdge(codemod.transform(files))).toEqual({
 		files,
 		changed: false,
 		changedPaths: [],
@@ -35,8 +36,9 @@ const wrapperCount = (text: string | undefined) =>
 	text?.match(/kody-codemod-0007/g)?.length ?? 0
 
 test('0007 prefixes JS and TS literals while preserving options and export precedence', async () => {
-	const result = await codemod.transform({
-		'index.ts': `
+	const result = await runEdge(
+		codemod.transform({
+			'index.ts': `
 const result = await packages.invoke('@owner/pkg/specifier-export', {
   exportName: computedExport,
   params: buildParams(),
@@ -46,10 +48,11 @@ const result = await packages.invoke('@owner/pkg/specifier-export', {
 await packages?.invoke("@owner/other", options)
 await packages.invoke('kody:@owner/already/export', { params: {} })
 `,
-		'spaced.ts':
-			"await packages.invoke('@owner / package / export-name', { exportName: fallback, params: buildParams() })\n",
-		'worker.js': 'await packages.invoke(`@owner/template/export`, options)\n',
-	})
+			'spaced.ts':
+				"await packages.invoke('@owner / package / export-name', { exportName: fallback, params: buildParams() })\n",
+			'worker.js': 'await packages.invoke(`@owner/template/export`, options)\n',
+		}),
+	)
 
 	expect(result).toMatchObject({
 		changed: true,
@@ -86,11 +89,11 @@ await packages. // line note
 await packages /* optional note */ ?. /* property note */ invoke('@owner/optional/export')
 `,
 	}
-	const findings = await codemod.detect(files)
+	const findings = await runEdge(codemod.detect(files))
 	expect(paths(findings)).toEqual(['before-invoke.ts', 'before-operator.ts'])
 	expect(findings.every((finding) => finding.message.length > 0)).toBe(true)
 
-	const result = await codemod.transform(files)
+	const result = await runEdge(codemod.transform(files))
 	expect(result.changedPaths).toEqual([
 		'before-invoke.ts',
 		'before-operator.ts',
@@ -158,14 +161,16 @@ namespace packages {
 packages.invoke('@owner/namespace/export')
 `,
 	}
-	const result = await codemod.transform({
-		'global.ts': "await packages.invoke('@owner/global/export')\n",
-		'kody-import.ts': `
+	const result = await runEdge(
+		codemod.transform({
+			'global.ts': "await packages.invoke('@owner/global/export')\n",
+			'kody-import.ts': `
 import { packages } from 'kody:runtime'
 await packages.invoke('@owner/imported/export')
 `,
-		...untouched,
-	})
+			...untouched,
+		}),
+	)
 
 	expect(result.changedPaths).toEqual(['global.ts', 'kody-import.ts'])
 	expect(result.files['global.ts']).toContain(
@@ -183,8 +188,9 @@ await packages.invoke('@owner/imported/export')
 })
 
 test('0007 rewrites parseable Markdown and MDX examples but never HTML comments', async () => {
-	const result = await codemod.transform({
-		'README.md': `
+	const result = await runEdge(
+		codemod.transform({
+			'README.md': `
 \`\`\`ts
 await packages.invoke('@owner/pkg/export', { params: { value: 1 } })
 \`\`\`
@@ -195,26 +201,27 @@ Inline: \`packages.invoke("@owner/pkg", { exportName: "run" })\`.
 packages.invoke('@owner/prose/export')
 \`\`\`
 `,
-		'guide.mdx': `
+			'guide.mdx': `
 ## Example
 
 \`\`\`javascript
 await packages?.invoke('@owner/mdx/export', options)
 \`\`\`
 `,
-		'escaping.md':
-			"Escaped delimiters: \\`packages.invoke('@owner/escaped/export')\\`.\n\n" +
-			"Multi-backtick span: ``packages.invoke('@owner/multiple/export')``.\n",
-		'multiline-inline.md':
-			'Inline: `packages.invoke(/* private comment\n*/ privateSpecifier)`.\n',
-		'comment.md': `
+			'escaping.md':
+				"Escaped delimiters: \\`packages.invoke('@owner/escaped/export')\\`.\n\n" +
+				"Multi-backtick span: ``packages.invoke('@owner/multiple/export')``.\n",
+			'multiline-inline.md':
+				'Inline: `packages.invoke(/* private comment\n*/ privateSpecifier)`.\n',
+			'comment.md': `
 <!--
 \`packages.invoke('@private-owner/private-package/export')\`
 -->
 
 \`packages.invoke('@owner/visible/export')\`
 `,
-	})
+		}),
+	)
 
 	expect(result.changedPaths).toEqual(['comment.md', 'guide.mdx', 'README.md'])
 	expect(paths(result.needsManual)).toEqual([
@@ -253,7 +260,7 @@ await packages.invoke(\`@\${owner}/pkg/export\`, options)
 		'object-only.ts':
 			"await packages.invoke({ kodyId: 'legacy', exportName: 'run' })\n",
 	}
-	const result = await codemod.transform(files)
+	const result = await runEdge(codemod.transform(files))
 
 	expect(result.changedPaths).toEqual(['ambiguous.ts'])
 	expect(result.files['ambiguous.ts']).toContain(
@@ -265,15 +272,17 @@ await packages.invoke(\`@\${owner}/pkg/export\`, options)
 })
 
 test('0007 detect orders rewritable and manual findings and omits prefixed calls', async () => {
-	const findings = await codemod.detect({
-		'a-rewrite.ts':
-			"packages.invoke('@private-owner/private-package/export')\n",
-		'b-manual.ts': 'packages.invoke(privateSpecifier)\n',
-		'c-prefixed.ts':
-			"packages.invoke('kody:@private-owner/private-package/export')\n",
-		'd-parse.ts': "packages.invoke('@private-owner/private-package/export'\n",
-		'e-unrelated-parse.ts': 'const packages = (\nconst invoke = true\n',
-	})
+	const findings = await runEdge(
+		codemod.detect({
+			'a-rewrite.ts':
+				"packages.invoke('@private-owner/private-package/export')\n",
+			'b-manual.ts': 'packages.invoke(privateSpecifier)\n',
+			'c-prefixed.ts':
+				"packages.invoke('kody:@private-owner/private-package/export')\n",
+			'd-parse.ts': "packages.invoke('@private-owner/private-package/export'\n",
+			'e-unrelated-parse.ts': 'const packages = (\nconst invoke = true\n',
+		}),
+	)
 
 	expect(paths(findings)).toEqual(['a-rewrite.ts', 'b-manual.ts', 'd-parse.ts'])
 	expectPrivacySafe(findings, ['private-owner', 'private-package'])
@@ -281,7 +290,7 @@ test('0007 detect orders rewritable and manual findings and omits prefixed calls
 
 test('0007 evaluates dynamic JS specifiers and sequence expressions once and preserves runtime rejection inputs', async () => {
 	const run = async (source: string) => {
-		const result = await codemod.transform({ 'index.js': source })
+		const result = await runEdge(codemod.transform({ 'index.js': source }))
 		const transformed = result.files['index.js'] ?? ''
 		const observed: Array<unknown> = []
 		const context: {
@@ -348,8 +357,9 @@ globalThis.codemodResult = { initCalls, result }
 })
 
 test('0007 normalizes every parseable dynamic expression and preserves the rest of each call', async () => {
-	const result = await codemod.transform({
-		'index.ts': `
+	const result = await runEdge(
+		codemod.transform({
+			'index.ts': `
 const __kodyCodemod0007Value = outerValue
 const __kodyCodemod0007Trimmed = outerTrimmed
 await packages.invoke(result.exports[0].import_specifier, {
@@ -363,7 +373,8 @@ await packages.invoke(getSpecifier(input), buildOptions())
 await packages.invoke(\`@\${owner}/\${packageName}/run\`, options)
 await packages?.invoke(__kodyCodemod0007Value, options)
 `,
-	})
+		}),
+	)
 	const transformed = result.files['index.ts']
 
 	expect(result.needsManual).toEqual([])
@@ -397,7 +408,7 @@ packages?.['invoke']?.(thirdSpecifier, thirdOptions)
 		'nested.js':
 			'packages.invoke(select(packages.invoke(innerSpecifier)), outerOptions)\n',
 	}
-	const result = await codemod.transform(files)
+	const result = await runEdge(codemod.transform(files))
 
 	expect(result.changedPaths).toEqual([
 		'computed.ts',
@@ -434,16 +445,18 @@ packages?.['invoke']?.(thirdSpecifier, thirdOptions)
 })
 
 test('0007 emits type-correct TS and JSDoc-only JS wrappers', async () => {
-	const result = await codemod.transform({
-		'index.ts':
-			"declare const dynamicSpecifier: unknown\npackages.invoke(dynamicSpecifier, { exportName: 'run' })\n",
-		'worker.js': `
+	const result = await runEdge(
+		codemod.transform({
+			'index.ts':
+				"declare const dynamicSpecifier: unknown\npackages.invoke(dynamicSpecifier, { exportName: 'run' })\n",
+			'worker.js': `
 export {}
 const dynamicSpecifier = /** @type {unknown} */ (null)
 const options = {}
 packages.invoke(dynamicSpecifier, options)
 `,
-	})
+		}),
+	)
 	const virtualFiles: Record<string, string> = {
 		'index.ts': result.files['index.ts'] ?? '',
 		'worker.js': result.files['worker.js'] ?? '',
@@ -506,8 +519,9 @@ declare const packages: {
 })
 
 test('0007 normalizes parseable Markdown dynamics with valid inline code and is idempotent', async () => {
-	const result = await codemod.transform({
-		'guide.md': `
+	const result = await runEdge(
+		codemod.transform({
+			'guide.md': `
 \`\`\`ts
 await packages.invoke(metadata.import_specifier, options)
 \`\`\`
@@ -518,14 +532,15 @@ await packages.invoke(makeSpecifier(), options)
 
 Inline: \`packages.invoke(condition ? left : right, { exportName: chooseExport() })\`.
 `,
-		'guide.mdx': `
+			'guide.mdx': `
 \`\`\`tsx
 await packages?.invoke(\`@\${owner}/pkg/run\`, options)
 \`\`\`
 `,
-		'inline.md':
-			'Inline: `packages.invoke(condition ? left : right, options)`.\n',
-	})
+			'inline.md':
+				'Inline: `packages.invoke(condition ? left : right, options)`.\n',
+		}),
+	)
 
 	expect(result.changedPaths).toEqual(['guide.md', 'guide.mdx', 'inline.md'])
 	expect(result.needsManual).toEqual([])
@@ -537,7 +552,7 @@ await packages?.invoke(\`@\${owner}/pkg/run\`, options)
 	).toEqual([])
 	expect(result.files['guide.mdx']).toContain('kody-codemod-0007')
 	await expectIdempotent(result.files)
-	expect(await codemod.detect(result.files)).toEqual([])
+	expect(await runEdge(codemod.detect(result.files))).toEqual([])
 
 	// Generated single-backtick inline code stays one valid span.
 	const inline = result.files['inline.md'] ?? ''
@@ -561,18 +576,20 @@ test('0007 confines malformed inline delimiters to physical lines', async () => 
 	const prose =
 		'Intervening prose packages.invoke(privateProse) must remain unchanged.'
 	const later = 'Later: `packages.invoke(laterSpecifier, laterOptions)`.'
-	const result = await codemod.transform({
-		'recovery.md': [
-			malformed,
-			'',
-			ordinary,
-			unmatchedCommentProse,
-			prose,
-			'',
-			later,
-			'',
-		].join('\r\n'),
-	})
+	const result = await runEdge(
+		codemod.transform({
+			'recovery.md': [
+				malformed,
+				'',
+				ordinary,
+				unmatchedCommentProse,
+				prose,
+				'',
+				later,
+				'',
+			].join('\r\n'),
+		}),
+	)
 
 	expect(result.changedPaths).toEqual(['recovery.md'])
 	expect(paths(result.needsManual)).toEqual(['recovery.md'])
@@ -607,7 +624,7 @@ test('0007 Markdown fallback requires a call shape and keeps findings privacy-sa
 		'broken-non-null-invoke.ts': `packages.invoke! /* private */ (${privateSource}\n`,
 		'broken-non-null-both.ts': `packages! /* private */ .invoke! /* private */ ?. (${privateSource}\n`,
 	}
-	const result = await codemod.transform(files)
+	const result = await runEdge(codemod.transform(files))
 
 	expect(result.files).toEqual(files)
 	expect(result.changed).toBe(false)
@@ -648,7 +665,7 @@ test('0007 treats packages and packages.invoke mutations as ambiguous', async ()
 			'for-in-array-assignment.js': 'for ([packages] in providers) {}',
 		}).map(([path, mutation]) => [path, `${mutation}${call}`]),
 	)
-	const result = await codemod.transform(files)
+	const result = await runEdge(codemod.transform(files))
 
 	expect(result.changed).toBe(false)
 	expect(result.files).toEqual(files)

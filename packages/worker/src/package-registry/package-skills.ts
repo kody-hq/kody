@@ -7,7 +7,12 @@
  * from the published snapshot at `resources/read` time and verified against
  * the stored digest. This module is pure: no Env, no I/O.
  */
-
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	shouldStoreArtifactBlobAsLatin1,
 	snapshotStringToBytes,
@@ -122,17 +127,26 @@ export function buildSkillUri(
  * strings) use the latin-1 byte view; everything else is UTF-8 — matching how
  * published snapshots store content.
  */
-export async function digestSnapshotContent(
+export const digestSnapshotContent = Effect.fn(
+	'package-skills.digestSnapshotContent',
+)(function* (
 	content: string,
 	packagePath: string,
-): Promise<{ digest: string; size: number; bytes: Uint8Array }> {
+): Effect.fn.Return<
+	{ digest: string; size: number; bytes: Uint8Array },
+	unknown
+> {
 	const bytes = snapshotStringToBytes(content, packagePath)
-	const hash = await crypto.subtle.digest('SHA-256', bytes)
+	const hash = yield* outbound(
+		'package-skills.digestSnapshotContent.digest',
+		() => crypto.subtle.digest('SHA-256', bytes),
+		{ timeout: '30 seconds' },
+	).pipe(Effect.mapError(outboundCause))
 	const hex = Array.from(new Uint8Array(hash), (byte) =>
 		byte.toString(16).padStart(2, '0'),
 	).join('')
 	return { digest: `sha256:${hex}`, size: bytes.byteLength, bytes }
-}
+})
 
 export function skillResourceIsBinary(packagePath: string, content: string) {
 	return content.includes('\0') || shouldStoreArtifactBlobAsLatin1(packagePath)
@@ -377,11 +391,13 @@ function encodePathSegments(path: string) {
 	return path.split('/').map(encodeURIComponent).join('/')
 }
 
-export async function collectPackageSkills(input: {
+export const collectPackageSkills = Effect.fn(
+	'package-skills.collectPackageSkills',
+)(function* (input: {
 	files: Record<string, string>
 	kodyId: string
 	limits?: PackageSkillsLimits
-}): Promise<ReadonlyArray<PackageSkillEntry>> {
+}): Effect.fn.Return<ReadonlyArray<PackageSkillEntry>, unknown> {
 	const maxFiles = input.limits?.maxFiles ?? packageSkillMaxFiles
 	const maxBytes = input.limits?.maxBytes ?? packageSkillMaxBytes
 	const allPaths = Object.keys(input.files)
@@ -400,8 +416,10 @@ export async function collectPackageSkills(input: {
 		const skillPath = `${skillRoot}/SKILL.md`
 		const nameProblem = validatePackageSkillName(directoryName)
 		if (nameProblem) {
-			throw new Error(
-				`Skill directory "${skillRoot}" has an invalid name: ${nameProblem}.`,
+			return yield* Effect.fail(
+				new Error(
+					`Skill directory "${skillRoot}" has an invalid name: ${nameProblem}.`,
+				),
 			)
 		}
 		const { frontmatter } = parseSkillFrontmatter({
@@ -409,13 +427,17 @@ export async function collectPackageSkills(input: {
 			raw: input.files[skillPath]!,
 		})
 		if (frontmatter.name !== directoryName) {
-			throw new Error(
-				`Skill "${skillPath}" frontmatter name "${frontmatter.name}" must match its directory name "${directoryName}".`,
+			return yield* Effect.fail(
+				new Error(
+					`Skill "${skillPath}" frontmatter name "${frontmatter.name}" must match its directory name "${directoryName}".`,
+				),
 			)
 		}
 		if (frontmatter.description.length > packageSkillDescriptionMaxLength) {
-			throw new Error(
-				`Skill "${skillPath}" description must be 1-${packageSkillDescriptionMaxLength} characters (got ${frontmatter.description.length}).`,
+			return yield* Effect.fail(
+				new Error(
+					`Skill "${skillPath}" description must be 1-${packageSkillDescriptionMaxLength} characters (got ${frontmatter.description.length}).`,
+				),
 			)
 		}
 
@@ -427,8 +449,10 @@ export async function collectPackageSkills(input: {
 				return compareCodePoints(left, right)
 			})
 		if (skillFilePaths.length > maxFiles) {
-			throw new Error(
-				`Skill "${skillRoot}" has ${skillFilePaths.length} files; the limit is ${maxFiles}.`,
+			return yield* Effect.fail(
+				new Error(
+					`Skill "${skillRoot}" has ${skillFilePaths.length} files; the limit is ${maxFiles}.`,
+				),
 			)
 		}
 
@@ -436,11 +460,16 @@ export async function collectPackageSkills(input: {
 		let totalBytes = 0
 		for (const packagePath of skillFilePaths) {
 			const content = input.files[packagePath]!
-			const { digest, size } = await digestSnapshotContent(content, packagePath)
+			const { digest, size } = yield* digestSnapshotContent(
+				content,
+				packagePath,
+			)
 			totalBytes += size
 			if (totalBytes > maxBytes) {
-				throw new Error(
-					`Skill "${skillRoot}" exceeds the ${maxBytes}-byte total size limit (at "${packagePath}").`,
+				return yield* Effect.fail(
+					new Error(
+						`Skill "${skillRoot}" exceeds the ${maxBytes}-byte total size limit (at "${packagePath}").`,
+					),
 				)
 			}
 			const relativePath = packagePath.slice(skillRoot.length + 1)
@@ -469,30 +498,38 @@ export async function collectPackageSkills(input: {
 	}
 
 	return entries
-}
+})
 
-export async function validatePackageSkills(input: {
+export const validatePackageSkills = Effect.fn(
+	'package-skills.validatePackageSkills',
+)(function* (input: {
 	files: Record<string, string>
 	kodyId: string
 	limits?: PackageSkillsLimits
-}): Promise<ValidatePackageSkillsResult> {
-	try {
-		const skills = await collectPackageSkills(input)
+}): Effect.fn.Return<ValidatePackageSkillsResult, unknown> {
+	return yield* Effect.gen(function* () {
+		const skills = yield* collectPackageSkills(input)
 		return {
-			ok: true,
+			ok: true as const,
 			skills,
 			message:
 				skills.length === 0
 					? 'No package skills found.'
 					: `Validated ${skills.length} package skill${skills.length === 1 ? '' : 's'}: ${skills.map((skill) => skill.name).join(', ')}.`,
 		}
-	} catch (error) {
-		return {
-			ok: false,
-			message: error instanceof Error ? error.message : String(error),
-		}
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(cause)
+
+				return {
+					ok: false as const,
+					message: error instanceof Error ? error.message : String(error),
+				}
+			}),
+		),
+	)
+})
 
 export function buildPackageSkillsIndex(input: {
 	packageId: string

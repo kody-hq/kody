@@ -1,3 +1,9 @@
+// effect-edge: Cloudflare waitUntil
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -36,17 +42,20 @@ const inFlightReconciles = new PromiseLruCache<void>({
 	inFlightWaitMs: Number.POSITIVE_INFINITY,
 })
 
-export async function markSavedPackageSearchIndexDebt(input: {
+export const markSavedPackageSearchIndexDebt = Effect.fn(
+	'search-index-debt.markSavedPackageSearchIndexDebt',
+)(function* (input: {
 	db: D1Database
 	packageId: string
 	userId: OwnerId
 	embedText: string
 	lastError?: string | null
-}): Promise<number> {
-	const now = new Date().toISOString()
-	await input.db
-		.prepare(
-			`INSERT INTO saved_package_search_index_debt (
+}): Effect.fn.Return<number, unknown> {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('search-index-debt.markSavedPackageSearchIndexDebt.run', () =>
+		input.db
+			.prepare(
+				`INSERT INTO saved_package_search_index_debt (
 				package_id, user_id, generation, embed_text, last_error, created_at, updated_at
 			) VALUES (?, ?, 1, ?, ?, ?, ?)
 			ON CONFLICT(package_id) DO UPDATE SET
@@ -55,70 +64,87 @@ export async function markSavedPackageSearchIndexDebt(input: {
 				embed_text = excluded.embed_text,
 				last_error = excluded.last_error,
 				updated_at = excluded.updated_at`,
-		)
-		.bind(
-			input.packageId,
-			input.userId,
-			input.embedText,
-			input.lastError ?? null,
-			now,
-			now,
-		)
-		.run()
-	const row = await input.db
-		.prepare(
-			`SELECT generation FROM saved_package_search_index_debt WHERE package_id = ?`,
-		)
-		.bind(input.packageId)
-		.first<{ generation: number }>()
+			)
+			.bind(
+				input.packageId,
+				input.userId,
+				input.embedText,
+				input.lastError ?? null,
+				now,
+				now,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	const row = yield* d1(
+		'search-index-debt.markSavedPackageSearchIndexDebt.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT generation FROM saved_package_search_index_debt WHERE package_id = ?`,
+				)
+				.bind(input.packageId)
+				.first<{ generation: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row?.generation ?? 1
-}
+})
 
-export async function clearSavedPackageSearchIndexDebt(input: {
-	db: D1Database
-	packageId: string
-	generation: number
-}) {
-	await input.db
-		.prepare(
-			`DELETE FROM saved_package_search_index_debt
+export const clearSavedPackageSearchIndexDebt = Effect.fn(
+	'search-index-debt.clearSavedPackageSearchIndexDebt',
+)(function* (input: { db: D1Database; packageId: string; generation: number }) {
+	yield* d1('search-index-debt.clearSavedPackageSearchIndexDebt.run', () =>
+		input.db
+			.prepare(
+				`DELETE FROM saved_package_search_index_debt
 			WHERE package_id = ? AND generation = ?`,
-		)
-		.bind(input.packageId, input.generation)
-		.run()
-}
+			)
+			.bind(input.packageId, input.generation)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /** Read current debt generation, or null when no debt row exists. */
-export async function getSavedPackageSearchIndexDebtGeneration(input: {
+export const getSavedPackageSearchIndexDebtGeneration = Effect.fn(
+	'search-index-debt.getSavedPackageSearchIndexDebtGeneration',
+)(function* (input: {
 	db: D1Database
 	packageId: string
-}): Promise<number | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT generation FROM saved_package_search_index_debt WHERE package_id = ?`,
-		)
-		.bind(input.packageId)
-		.first<{ generation: number }>()
+}): Effect.fn.Return<number | null, unknown> {
+	const row = yield* d1(
+		'search-index-debt.getSavedPackageSearchIndexDebtGeneration.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT generation FROM saved_package_search_index_debt WHERE package_id = ?`,
+				)
+				.bind(input.packageId)
+				.first<{ generation: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row?.generation ?? null
-}
+})
 
-async function readSavedPackageSearchIndexDebt(input: {
+const readSavedPackageSearchIndexDebt = Effect.fn(
+	'search-index-debt.readSavedPackageSearchIndexDebt',
+)(function* (input: {
 	db: D1Database
 	packageId: string
-}): Promise<SearchIndexDebtRow | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT package_id, user_id, generation, embed_text
+}): Effect.fn.Return<SearchIndexDebtRow | null, unknown> {
+	const row = yield* d1(
+		'search-index-debt.readSavedPackageSearchIndexDebt.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT package_id, user_id, generation, embed_text
 			FROM saved_package_search_index_debt
 			WHERE package_id = ?`,
-		)
-		.bind(input.packageId)
-		.first<{
-			package_id: string
-			user_id: OwnerId
-			generation: number
-			embed_text: string
-		}>()
+				)
+				.bind(input.packageId)
+				.first<{
+					package_id: string
+					user_id: OwnerId
+					generation: number
+					embed_text: string
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) return null
 	return {
 		packageId: row.package_id,
@@ -126,43 +152,55 @@ async function readSavedPackageSearchIndexDebt(input: {
 		generation: row.generation,
 		embedText: row.embed_text,
 	}
-}
+})
 
-async function recordSavedPackageSearchIndexDebtFailure(input: {
+const recordSavedPackageSearchIndexDebtFailure = Effect.fn(
+	'search-index-debt.recordSavedPackageSearchIndexDebtFailure',
+)(function* (input: {
 	db: D1Database
 	packageId: string
 	generation: number
 	lastError: string
 }) {
-	const now = new Date().toISOString()
-	await input.db
-		.prepare(
-			`UPDATE saved_package_search_index_debt
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1(
+		'search-index-debt.recordSavedPackageSearchIndexDebtFailure.run',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE saved_package_search_index_debt
 			SET last_error = ?, updated_at = ?
 			WHERE package_id = ? AND generation = ?`,
-		)
-		.bind(input.lastError, now, input.packageId, input.generation)
-		.run()
-}
+				)
+				.bind(input.lastError, now, input.packageId, input.generation)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function listSavedPackageSearchIndexDebt(input: {
+export const listSavedPackageSearchIndexDebt = Effect.fn(
+	'search-index-debt.listSavedPackageSearchIndexDebt',
+)(function* (input: {
 	db: D1Database
 	limit: number
-}): Promise<Array<{ packageId: string; userId: OwnerId }>> {
-	const rows = await input.db
-		.prepare(
-			`SELECT package_id, user_id
+}): Effect.fn.Return<Array<{ packageId: string; userId: OwnerId }>, unknown> {
+	const rows = yield* d1(
+		'search-index-debt.listSavedPackageSearchIndexDebt.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT package_id, user_id
 			FROM saved_package_search_index_debt
 			ORDER BY updated_at ASC
 			LIMIT ?`,
-		)
-		.bind(input.limit)
-		.all<{ package_id: string; user_id: OwnerId }>()
+				)
+				.bind(input.limit)
+				.all<{ package_id: string; user_id: OwnerId }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (rows.results ?? []).map((row) => ({
 		packageId: row.package_id,
 		userId: row.user_id,
 	}))
-}
+})
 
 function logSavedPackageSearchIndexError(input: {
 	packageId: string
@@ -189,15 +227,14 @@ function logSavedPackageSearchIndexError(input: {
 	})
 }
 
-async function reconcileSavedPackageSearchIndex(input: {
-	env: Env
-	packageId: string
-}) {
+const reconcileSavedPackageSearchIndex = Effect.fn(
+	'search-index-debt.reconcileSavedPackageSearchIndex',
+)(function* (input: { env: Env; packageId: string }) {
 	let failureGeneration: number | null = null
 	let failureUserId: string | null = null
-	try {
+	return yield* Effect.gen(function* () {
 		for (;;) {
-			const row = await readSavedPackageSearchIndexDebt({
+			const row = yield* readSavedPackageSearchIndexDebt({
 				db: input.env.APP_DB,
 				packageId: input.packageId,
 			})
@@ -207,12 +244,12 @@ async function reconcileSavedPackageSearchIndex(input: {
 			// Always upsert under the debt row owner — never the scheduling
 			// caller's userId — so a coalesced reconcile cannot write one
 			// user's embed text into another namespace if ownership changed.
-			await upsertSavedPackageVector(input.env, {
+			yield* upsertSavedPackageVector(input.env, {
 				packageId: input.packageId,
 				userId: row.userId,
 				embedText: row.embedText,
 			})
-			const latest = await readSavedPackageSearchIndexDebt({
+			const latest = yield* readSavedPackageSearchIndexDebt({
 				db: input.env.APP_DB,
 				packageId: input.packageId,
 			})
@@ -221,57 +258,72 @@ async function reconcileSavedPackageSearchIndex(input: {
 				// A newer publish queued fresher embed text; loop.
 				continue
 			}
-			await clearSavedPackageSearchIndexDebt({
+			yield* clearSavedPackageSearchIndexDebt({
 				db: input.env.APP_DB,
 				packageId: input.packageId,
 				generation: row.generation,
 			})
-			const remaining = await readSavedPackageSearchIndexDebt({
+			const remaining = yield* readSavedPackageSearchIndexDebt({
 				db: input.env.APP_DB,
 				packageId: input.packageId,
 			})
 			if (!remaining) return
 		}
-	} catch (error: unknown) {
-		try {
-			if (failureGeneration !== null) {
-				await recordSavedPackageSearchIndexDebtFailure({
-					db: input.env.APP_DB,
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				yield* Effect.gen(function* () {
+					if (failureGeneration !== null) {
+						yield* recordSavedPackageSearchIndexDebtFailure({
+							db: input.env.APP_DB,
+							packageId: input.packageId,
+							generation: failureGeneration,
+							lastError: getErrorMessage(error),
+						})
+					}
+				}).pipe(
+					Effect.catchCause((cause) =>
+						Effect.sync(() => {
+							const debtError = Cause.squash(cause)
+
+							console.error(
+								JSON.stringify({
+									message:
+										'failed to persist search index debt after upsert failure',
+									packageId: input.packageId,
+									error: getErrorMessage(debtError),
+								}),
+							)
+						}),
+					),
+				)
+				logSavedPackageSearchIndexError({
 					packageId: input.packageId,
-					generation: failureGeneration,
-					lastError: getErrorMessage(error),
+					userId: failureUserId ?? 'unknown',
+					error,
 				})
-			}
-		} catch (debtError) {
-			console.error(
-				JSON.stringify({
-					message: 'failed to persist search index debt after upsert failure',
-					packageId: input.packageId,
-					error: getErrorMessage(debtError),
-				}),
-			)
-		}
-		logSavedPackageSearchIndexError({
-			packageId: input.packageId,
-			userId: failureUserId ?? 'unknown',
-			error,
-		})
-	}
-}
+			}),
+		),
+	)
+})
 
 /**
  * Upsert the package vector after the response when `waitUntil` is available;
  * otherwise await (same observability either way). Debt is marked before the
  * work starts so a dropped waitUntil still leaves a reconcile target.
  */
-export async function scheduleSavedPackageSearchIndexUpsert(input: {
+export const scheduleSavedPackageSearchIndexUpsert = Effect.fn(
+	'search-index-debt.scheduleSavedPackageSearchIndexUpsert',
+)(function* (input: {
 	env: Env
 	packageId: string
 	userId: OwnerId
 	embedText: string
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	await markSavedPackageSearchIndexDebt({
+	yield* markSavedPackageSearchIndexDebt({
 		db: input.env.APP_DB,
 		packageId: input.packageId,
 		userId: input.userId,
@@ -287,8 +339,8 @@ export async function scheduleSavedPackageSearchIndexUpsert(input: {
 			}),
 	})
 	if (input.waitUntil) {
-		input.waitUntil(task)
+		input.waitUntil(runEdge(task))
 		return
 	}
-	await task
-}
+	yield* task
+})

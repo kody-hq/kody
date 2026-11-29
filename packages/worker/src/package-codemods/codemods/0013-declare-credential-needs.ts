@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	type AstNode,
 	constantsWithoutShadows,
@@ -107,12 +110,16 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function parseManifest(source: string | undefined) {
 	if (source == null) return null
-	try {
-		const parsed: unknown = JSON.parse(source)
-		return isPlainObject(parsed) ? parsed : null
-	} catch {
-		return null
-	}
+	const result1 = Result.try({
+		try: () => {
+			const parsed: unknown = JSON.parse(source)
+			return isPlainObject(parsed) ? parsed : null
+		},
+		catch: (cause) => cause,
+	})
+	if (Result.isSuccess(result1)) return result1.success
+
+	return null
 }
 
 function normalizeSnapshotPath(path: string) {
@@ -292,10 +299,12 @@ function scanUnparsedCredentialKeys(source: string, scan: KeyScan) {
 	}
 }
 
-async function planDeclarations(
+const planDeclarations = Effect.fn(
+	'0013-declare-credential-needs.planDeclarations',
+)(function* (
 	allFiles: Record<string, string>,
 	context: PackageCodemodContext,
-): Promise<Plan> {
+): Effect.fn.Return<Plan, unknown> {
 	const { manifestKey, files } = locatePackage(allFiles, context)
 	const source = Object.hasOwn(allFiles, manifestKey)
 		? allFiles[manifestKey]
@@ -348,7 +357,7 @@ async function planDeclarations(
 	}
 	/** Run-time-built gateway names `0010` reported, by module. */
 	const computedByPath = new Map<string, number>()
-	await scanModuleCredentialReferences(files, (path, parsed) => ({
+	yield* scanModuleCredentialReferences(files, (path, parsed) => ({
 		add: () => {},
 		named: (name, kind, via) => {
 			if (!gatewayVias.has(via)) return
@@ -366,25 +375,27 @@ async function planDeclarations(
 		},
 	}))
 	const summaries = new Map<string, ModuleNameSummary>()
-	await forEachScannableModule(files, (path, parsed, constants) => {
-		// A slot's kind decides what credential() can resolve (no kind means
-		// fetch-capable only), and source cannot say which kind a key takes.
-		const scan: KeyScan = {
-			key: (key) => {
-				if (!Object.hasOwn(declaredSlots, key)) {
-					flag(path, 'undeclaredCredentialKey')
-				}
-			},
-			computed: () => flag(path, 'computed'),
-			indirect: () => flag(path, 'indirectCredential'),
-		}
-		if (parsed) {
-			scanParsedCredentialKeys(parsed, constants, scan)
-			summaries.set(path, summarizeModuleNames(parsed, constants))
-		} else {
-			scanUnparsedCredentialKeys(files[path]!, scan)
-		}
-	})
+	yield* legacy('forEachScannableModule', () =>
+		forEachScannableModule(files, (path, parsed, constants) => {
+			// A slot's kind decides what credential() can resolve (no kind means
+			// fetch-capable only), and source cannot say which kind a key takes.
+			const scan: KeyScan = {
+				key: (key) => {
+					if (!Object.hasOwn(declaredSlots, key)) {
+						flag(path, 'undeclaredCredentialKey')
+					}
+				},
+				computed: () => flag(path, 'computed'),
+				indirect: () => flag(path, 'indirectCredential'),
+			}
+			if (parsed) {
+				scanParsedCredentialKeys(parsed, constants, scan)
+				summaries.set(path, summarizeModuleNames(parsed, constants))
+			} else {
+				scanUnparsedCredentialKeys(files[path]!, scan)
+			}
+		}),
+	)
 	// A run-time-built name is declared from what the source says it can be:
 	// its literal defaults, and each `<literal>-<suffix>` convention as a
 	// prefix slot. It stays for the owner unless every value it can take is
@@ -502,18 +513,20 @@ async function planDeclarations(
 		manifest,
 		source,
 	}
-}
+})
 
 function detectJsonIndent(source: string) {
 	const match = source.match(/\n([ \t]+)"/)
 	return match?.[1] ?? '\t'
 }
 
-async function detectDeclareCredentialNeeds(
+const detectDeclareCredentialNeeds = Effect.fn(
+	'0013-declare-credential-needs.detectDeclareCredentialNeeds',
+)(function* (
 	files: Record<string, string>,
 	context: PackageCodemodContext,
-): Promise<Array<PackageCodemodFinding>> {
-	const plan = await planDeclarations(files, context)
+): Effect.fn.Return<Array<PackageCodemodFinding>, unknown> {
+	const plan = yield* planDeclarations(files, context)
 	return [
 		...(plan.add.length + plan.addPrefix.length > 0
 			? [
@@ -525,13 +538,15 @@ async function detectDeclareCredentialNeeds(
 			: []),
 		...plan.manual,
 	]
-}
+})
 
-async function transformDeclareCredentialNeeds(
+const transformDeclareCredentialNeeds = Effect.fn(
+	'0013-declare-credential-needs.transformDeclareCredentialNeeds',
+)(function* (
 	files: Record<string, string>,
 	context: PackageCodemodContext,
-): Promise<PackageCodemodTransformResult> {
-	const plan = await planDeclarations(files, context)
+): Effect.fn.Return<PackageCodemodTransformResult, unknown> {
+	const plan = yield* planDeclarations(files, context)
 	if (
 		plan.add.length + plan.addPrefix.length === 0 ||
 		plan.manifest == null ||
@@ -582,7 +597,7 @@ async function transformDeclareCredentialNeeds(
 		changedPaths: [plan.manifestPath],
 		needsManual: plan.manual,
 	}
-}
+})
 
 /**
  * Credential-need enforcement (issue #3822) limits a package run by someone

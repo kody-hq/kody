@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import { snakeToCamelIdentifier } from '#mcp/capabilities/runtime-identifier.ts'
 import type {
@@ -48,13 +50,21 @@ function getNodeName(node: AstNode | null | undefined) {
 	return null
 }
 
-async function parseProgram(source: string): Promise<AstNode | null> {
-	try {
-		return (await parseModuleSource(source)) as unknown as AstNode
-	} catch {
-		return null
-	}
-}
+const parseProgram = Effect.fn('0009-snake-case-kody-members.parseProgram')(
+	function* (source: string): Effect.fn.Return<AstNode | null, unknown> {
+		return yield* Effect.gen(function* () {
+			return (yield* legacy('parseModuleSource', () =>
+				parseModuleSource(source),
+			)) as unknown as AstNode
+		}).pipe(
+			Effect.catchCause(() =>
+				Effect.sync(() => {
+					return null
+				}),
+			),
+		)
+	},
+)
 
 function getProgramBody(parsed: AstNode): Array<AstNode> {
 	const program = parsed.program
@@ -154,15 +164,20 @@ type RewriteSite = {
 	replacement: string
 }
 
-async function collectModuleRewriteSites(
+const collectModuleRewriteSites = Effect.fn(
+	'0009-snake-case-kody-members.collectModuleRewriteSites',
+)(function* (
 	source: string,
 	aliases: Set<string>,
-): Promise<{
-	sites: Array<RewriteSite>
-	needsManual: boolean
-	hasSnakeMember: boolean
-}> {
-	const parsed = await parseProgram(source)
+): Effect.fn.Return<
+	{
+		sites: Array<RewriteSite>
+		needsManual: boolean
+		hasSnakeMember: boolean
+	},
+	unknown
+> {
+	const parsed = yield* parseProgram(source)
 	if (!parsed) {
 		return {
 			sites: [],
@@ -244,7 +259,7 @@ async function collectModuleRewriteSites(
 		}
 	})
 	return { sites, needsManual, hasSnakeMember }
-}
+})
 
 function applyRewriteSites(source: string, sites: Array<RewriteSite>) {
 	const ordered = [...sites].sort((left, right) => right.start - left.start)
@@ -279,9 +294,11 @@ function hasMarkdownSnakeCase(source: string) {
 	)
 }
 
-async function detectSnakeCaseKodyMembers(
+const detectSnakeCaseKodyMembers = Effect.fn(
+	'0009-snake-case-kody-members.detectSnakeCaseKodyMembers',
+)(function* (
 	files: Record<string, string>,
-): Promise<Array<PackageCodemodFinding>> {
+): Effect.fn.Return<Array<PackageCodemodFinding>, unknown> {
 	const findings: Array<PackageCodemodFinding> = []
 	for (const [path, source] of Object.entries(files)) {
 		if (typeof source !== 'string') continue
@@ -290,7 +307,7 @@ async function detectSnakeCaseKodyMembers(
 			continue
 		}
 		if (!scannableModuleFilePattern.test(path)) continue
-		const parsed = await parseProgram(source)
+		const parsed = yield* parseProgram(source)
 		if (!parsed) {
 			if (sourceHasSnakeCaseKodyMember(source) || sourceHasEntityRef(source)) {
 				findings.push({ path, message: parseFailureMessage })
@@ -305,7 +322,7 @@ async function detectSnakeCaseKodyMembers(
 		) {
 			continue
 		}
-		const { needsManual, hasSnakeMember } = await collectModuleRewriteSites(
+		const { needsManual, hasSnakeMember } = yield* collectModuleRewriteSites(
 			source,
 			aliases,
 		)
@@ -319,11 +336,13 @@ async function detectSnakeCaseKodyMembers(
 	return findings.sort((left, right) =>
 		(left.path ?? '').localeCompare(right.path ?? ''),
 	)
-}
+})
 
-async function transformSnakeCaseKodyMembers(
+const transformSnakeCaseKodyMembers = Effect.fn(
+	'0009-snake-case-kody-members.transformSnakeCaseKodyMembers',
+)(function* (
 	files: Record<string, string>,
-): Promise<PackageCodemodTransformResult> {
+): Effect.fn.Return<PackageCodemodTransformResult, unknown> {
 	const nextFiles: Record<string, string> = { ...files }
 	const changedPaths: Array<string> = []
 	const needsManual: Array<PackageCodemodFinding> = []
@@ -338,7 +357,7 @@ async function transformSnakeCaseKodyMembers(
 			continue
 		}
 		if (!scannableModuleFilePattern.test(path)) continue
-		const parsed = await parseProgram(source)
+		const parsed = yield* parseProgram(source)
 		if (!parsed) {
 			if (sourceHasSnakeCaseKodyMember(source) || sourceHasEntityRef(source)) {
 				needsManual.push({ path, message: parseFailureMessage })
@@ -347,7 +366,7 @@ async function transformSnakeCaseKodyMembers(
 		}
 		const aliases = collectKodyAliases(getProgramBody(parsed))
 		const { sites, needsManual: computedNeedsManual } =
-			await collectModuleRewriteSites(source, aliases)
+			yield* collectModuleRewriteSites(source, aliases)
 		const rewritten = applyRewriteSites(source, sites)
 		if (rewritten !== source) {
 			nextFiles[path] = rewritten
@@ -367,7 +386,7 @@ async function transformSnakeCaseKodyMembers(
 		changedPaths,
 		needsManual,
 	}
-}
+})
 
 export const snakeCaseKodyMembersCodemod: PackageCodemod = {
 	id: snakeCaseKodyMembersCodemodId,

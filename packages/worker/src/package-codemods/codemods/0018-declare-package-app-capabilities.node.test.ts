@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -61,11 +63,13 @@ async function closureFor(
 	files: Record<string, string>,
 	packages: Record<string, ClosurePackage> = { '@example/helper': helper },
 ) {
-	return await scanPackageAppImportClosure({
-		appPackageId: 'pkg-example-app',
-		appFiles: files,
-		loadPackage: async (name) => packages[name] ?? null,
-	})
+	return await runEdge(
+		scanPackageAppImportClosure({
+			appPackageId: 'pkg-example-app',
+			appFiles: files,
+			loadPackage: (name) => Effect.succeed(packages[name] ?? null),
+		}),
+	)
 }
 
 function context(
@@ -107,9 +111,16 @@ test('the closure scan follows an imported export, not the whole helper', async 
 test('0018 adds capabilities called through an imported helper', async () => {
 	const files = appFiles(importsHelper)
 	const closure = await closureFor(files)
-	const result = await declarePackageAppCapabilitiesCodemod.transform(
-		files,
-		context({ closure }),
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declarePackageAppCapabilitiesCodemod.transform(
+				files,
+				context({ closure }),
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(result.changed).toBe(true)
 	expect(result.changedPaths).toEqual(['package.json'])
@@ -125,9 +136,16 @@ test('0018 adds capabilities called through an imported helper', async () => {
 			credentialNamedCalls: 0,
 		},
 	} satisfies DeclarePackageAppCapabilitiesOwnerDetail)
-	const findings = await declarePackageAppCapabilitiesCodemod.detect(
-		files,
-		context({ closure }),
+	const findings = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declarePackageAppCapabilitiesCodemod.detect(
+				files,
+				context({ closure }),
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(findings).toHaveLength(1)
 	expect(findings[0]?.path).toBe('package.json')
@@ -139,19 +157,43 @@ test('0018 is idempotent and keeps existing declarations first', async () => {
 		"import { kody } from 'kody:runtime'\nexport default async () => [await kody.jobList({}), await kody.secretList({})]\n",
 		['secretList'],
 	)
-	const first = await declarePackageAppCapabilitiesCodemod.transform(
-		files,
-		context(),
+	const first = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declarePackageAppCapabilitiesCodemod.transform(
+				files,
+				context(),
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(declared(first.files)).toEqual(['secretList', 'jobList'])
-	const second = await declarePackageAppCapabilitiesCodemod.transform(
-		first.files,
-		context(),
+	const second = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declarePackageAppCapabilitiesCodemod.transform(
+				first.files,
+				context(),
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(second.changed).toBe(false)
 	expect(second.ownerDetail).toBeUndefined()
 	expect(
-		await declarePackageAppCapabilitiesCodemod.detect(first.files, context()),
+		await runEdge(
+			Effect.suspend(() => {
+				const codemodOutput = declarePackageAppCapabilitiesCodemod.detect(
+					first.files,
+					context(),
+				)
+				return Effect.isEffect(codemodOutput)
+					? codemodOutput
+					: Effect.succeed(codemodOutput)
+			}),
+		),
 	).toEqual([])
 })
 
@@ -159,9 +201,16 @@ test('0018 gap-fills computed names from the runtime log and still reports them'
 	const files = appFiles(
 		"import { kody } from 'kody:runtime'\nexport default async (name: string) => kody[name]({})\n",
 	)
-	const unfilled = await declarePackageAppCapabilitiesCodemod.transform(
-		files,
-		context(),
+	const unfilled = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declarePackageAppCapabilitiesCodemod.transform(
+				files,
+				context(),
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(unfilled.changed).toBe(false)
 	expect(unfilled.needsManual).toHaveLength(1)
@@ -172,9 +221,16 @@ test('0018 gap-fills computed names from the runtime log and still reports them'
 			.unresolved.computedCalls,
 	).toBe(1)
 
-	const filled = await declarePackageAppCapabilitiesCodemod.transform(
-		files,
-		context({ observed: { names: ['jobList'], credentialNamedCalls: 0 } }),
+	const filled = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declarePackageAppCapabilitiesCodemod.transform(
+				files,
+				context({ observed: { names: ['jobList'], credentialNamedCalls: 0 } }),
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(declared(filled.files)).toEqual(['jobList'])
 	expect(filled.ownerDetail).toMatchObject({
@@ -188,9 +244,18 @@ test('0018 never adds names that are not platform capabilities, and findings nev
 	const files = appFiles(
 		"import { kody } from 'kody:runtime'\nexport default async () => kody.notAPlatformCall({})\n",
 	)
-	const result = await declarePackageAppCapabilitiesCodemod.transform(
-		files,
-		context({ observed: { names: ['secretList'], credentialNamedCalls: 2 } }),
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declarePackageAppCapabilitiesCodemod.transform(
+				files,
+				context({
+					observed: { names: ['secretList'], credentialNamedCalls: 2 },
+				}),
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(declared(result.files)).toEqual(['secretList'])
 	expect(result.ownerDetail).toMatchObject({
@@ -198,7 +263,17 @@ test('0018 never adds names that are not platform capabilities, and findings nev
 	})
 	const findings = [
 		...result.needsManual,
-		...(await declarePackageAppCapabilitiesCodemod.detect(files, context())),
+		...(await runEdge(
+			Effect.suspend(() => {
+				const codemodOutput = declarePackageAppCapabilitiesCodemod.detect(
+					files,
+					context(),
+				)
+				return Effect.isEffect(codemodOutput)
+					? codemodOutput
+					: Effect.succeed(codemodOutput)
+			}),
+		)),
 	]
 	for (const finding of findings) {
 		expect(finding.message).toMatch(
@@ -218,9 +293,16 @@ test('0018 leaves packages that are not apps alone', async () => {
 		'index.ts':
 			"import { kody } from 'kody:runtime'\nexport default () => kody.secretList({})\n",
 	}
-	const result = await declarePackageAppCapabilitiesCodemod.transform(
-		files,
-		context(),
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declarePackageAppCapabilitiesCodemod.transform(
+				files,
+				context(),
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(result).toEqual({
 		files,
@@ -279,7 +361,9 @@ test('observed undeclared calls come from rejections and allowances for one app'
 		'permission_denied',
 	)
 	allow('pkg-other', 'packageList')
-	expect(await loadObservedUndeclaredCalls(db, 'pkg-example-app')).toEqual({
+	expect(
+		await runEdge(loadObservedUndeclaredCalls(db, 'pkg-example-app')),
+	).toEqual({
 		names: ['jobList', 'secretList'],
 		credentialNamedCalls: 1,
 	})

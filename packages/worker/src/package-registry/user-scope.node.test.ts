@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -55,12 +56,14 @@ test('getMcpUserPackageScope uses context username, then stable user id — neve
 		rowByEmail: { username: 'from-email' },
 	})
 	await expect(
-		getMcpUserPackageScope(fromContext.db, {
-			userId: personIdFromStored('stable-1'),
-			email: 'stale@example.com',
-			displayName: 'Caller',
-			username: 'From-Context',
-		}),
+		runEdge(
+			getMcpUserPackageScope(fromContext.db, {
+				userId: personIdFromStored('stable-1'),
+				email: 'stale@example.com',
+				displayName: 'Caller',
+				username: 'From-Context',
+			}),
+		),
 	).resolves.toBe('from-context')
 	expect(fromContext.queries).toEqual([])
 
@@ -70,11 +73,13 @@ test('getMcpUserPackageScope uses context username, then stable user id — neve
 		rowByEmail: { username: 'wrong-email-user' },
 	})
 	await expect(
-		getMcpUserPackageScope(fromStableId.db, {
-			userId: personIdFromStored('stable-2'),
-			email: 'no-longer-this@example.com',
-			displayName: 'Caller',
-		}),
+		runEdge(
+			getMcpUserPackageScope(fromStableId.db, {
+				userId: personIdFromStored('stable-2'),
+				email: 'no-longer-this@example.com',
+				displayName: 'Caller',
+			}),
+		),
 	).resolves.toBe('db-user')
 	expect(fromStableId.queries).toHaveLength(1)
 	expect(fromStableId.queries[0]?.sql).toMatch(/stable_user_id\s*=\s*\?/i)
@@ -86,11 +91,13 @@ test('getMcpUserPackageScope uses context username, then stable user id — neve
 		orgSlugById: null,
 	})
 	await expect(
-		getMcpUserPackageScope(missing.db, {
-			userId: personIdFromStored('orphan-stable'),
-			email: 'orphan@example.com',
-			displayName: 'Orphan',
-		}),
+		runEdge(
+			getMcpUserPackageScope(missing.db, {
+				userId: personIdFromStored('orphan-stable'),
+				email: 'orphan@example.com',
+				displayName: 'Orphan',
+			}),
+		),
 	).rejects.toThrow(
 		'Cannot validate package scope because the signed-in user record was not found.',
 	)
@@ -103,7 +110,7 @@ test('getPackageScopeByUserId falls back to the org slug for team owners', async
 		orgSlugById: 'rocket-co',
 	})
 	await expect(
-		getPackageScopeByUserId(teamOrg.db, ownerIdFromStored('org-team')),
+		runEdge(getPackageScopeByUserId(teamOrg.db, ownerIdFromStored('org-team'))),
 	).resolves.toBe('rocket-co')
 	expect(teamOrg.queries).toHaveLength(2)
 	expect(teamOrg.queries[1]?.sql).toMatch(/from orgs/i)
