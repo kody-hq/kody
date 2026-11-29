@@ -199,6 +199,11 @@ still auth or permission — use the Failure section below. Two workarounds for
 - To test the **published** exports, run the entry from a directory outside the
   checkout so every `kody:@` import resolves from package-graph.
 
+Published packages that import `.wasm` run locally: the package graph carries
+small binaries inline, and the CLI downloads bigger ones once and caches them by
+SHA-256. The `--file` entry itself cannot import `.wasm`; put the binary in a
+package and import that.
+
 ## Failure
 
 - Node is below 22.19, the CLI is missing, or the host cannot run workerd. Use

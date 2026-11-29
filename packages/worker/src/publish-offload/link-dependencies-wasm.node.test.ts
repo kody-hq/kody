@@ -37,7 +37,5 @@ test('a linked dependency keeps its Wasm modules as Worker Loader bytes', async 
 	expect(wasmEntries).toHaveLength(1)
 	const [, module] = wasmEntries[0]!
 	expect(typeof module).toBe('object')
-	expect(
-		new Uint8Array((module as { wasm: ArrayBuffer }).wasm),
-	).toEqual(wasm)
+	expect(new Uint8Array((module as { wasm: ArrayBuffer }).wasm)).toEqual(wasm)
 })
