@@ -156,15 +156,15 @@ const loadFailingRuns = Effect.fn('user-error-rate-emails.loadFailingRuns')(
 		{
 			const outcome1 = yield* Effect.gen(function* () {
 				const page = yield* listRunRecords({
-						env: input.env,
-						userId: ownerIdFromStored(input.userId),
-						filter: {
-							status: 'error',
-							since: `${input.month}-01T00:00:00.000Z`,
-							errorTriage: 'open',
-						},
-						limit: userErrorRateEmailRunScanLimit,
-					})
+					env: input.env,
+					userId: ownerIdFromStored(input.userId),
+					filter: {
+						status: 'error',
+						since: `${input.month}-01T00:00:00.000Z`,
+						errorTriage: 'open',
+					},
+					limit: userErrorRateEmailRunScanLimit,
+				})
 				runs = page.runs
 			}).pipe(
 				Effect.catchCause((cause) =>
@@ -214,7 +214,10 @@ const failingRunLabel = Effect.fn('user-error-rate-emails.failingRunLabel')(
 		if (input.run.packageId) {
 			{
 				const outcome2 = yield* Effect.gen(function* () {
-					const saved = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.run.packageId!)
+					const saved = yield* getSavedPackageByIdInAnyOrg(
+						input.env.APP_DB,
+						input.run.packageId!,
+					)
 					if (saved) {
 						const part = packageRunPart(input.run)
 						return [
@@ -320,26 +323,28 @@ const sendOneUserErrorRateEmail = Effect.fn(
 		}),
 	})
 
-	let sendResult!: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
+	let sendResult!: Effect.Success<
+		ReturnType<typeof sendGatedTransactionalEmail>
+	>
 	{
 		const outcome3 = yield* Effect.gen(function* () {
 			sendResult = yield* sendGatedTransactionalEmail({
-						db: input.env.APP_DB,
-						config: {
-							accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-							apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-							apiToken: input.env.CLOUDFLARE_API_TOKEN,
-						},
-						category: 'holdable',
-						kind: 'error_rate',
-						message: {
-							to: input.user.email,
-							from: input.emailConfig.fromEmail,
-							subject: email.subject,
-							html: email.html,
-							text: email.text,
-						},
-					})
+				db: input.env.APP_DB,
+				config: {
+					accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+					apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+					apiToken: input.env.CLOUDFLARE_API_TOKEN,
+				},
+				category: 'holdable',
+				kind: 'error_rate',
+				message: {
+					to: input.user.email,
+					from: input.emailConfig.fromEmail,
+					subject: email.subject,
+					html: email.html,
+					text: email.text,
+				},
+			})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {

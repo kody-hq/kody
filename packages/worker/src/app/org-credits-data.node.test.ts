@@ -133,7 +133,7 @@ beforeEach(async () => {
 	vi.clearAllMocks()
 	sqlite = new DatabaseSync(':memory:')
 	db = createD1FromSqlite(sqlite)
-	await ensureCreditWalletTestSchema(db)
+	await runEdge(ensureCreditWalletTestSchema(db))
 	sqlite
 		.prepare(
 			`INSERT INTO orgs (id, slug, display_name, created_at, updated_at)

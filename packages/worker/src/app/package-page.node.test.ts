@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -85,17 +86,19 @@ function resolvesTo(
 		savedPackage?: Record<string, unknown>
 	} = {},
 ) {
-	mockModule.resolvePackagePageUrl.mockResolvedValue({
-		kind,
-		username: 'owner',
-		kodyId: 'notes',
-		userId: ownerIdFromStored('owner-1'),
-		listingId: null,
-		...(kind === 'package'
-			? { savedPackage: { id: 'pkg-1', hidden: false, isPrivate: false } }
-			: { packageId: 'pkg-1' }),
-		...overrides,
-	})
+	mockModule.resolvePackagePageUrl.mockReturnValue(
+		Effect.succeed({
+			kind,
+			username: 'owner',
+			kodyId: 'notes',
+			userId: ownerIdFromStored('owner-1'),
+			listingId: null,
+			...(kind === 'package'
+				? { savedPackage: { id: 'pkg-1', hidden: false, isPrivate: false } }
+				: { packageId: 'pkg-1' }),
+			...overrides,
+		}),
+	)
 }
 
 function load(kodyId = 'notes', username = 'owner') {
@@ -103,9 +106,11 @@ function load(kodyId = 'notes', username = 'owner') {
 }
 
 function setProfileVisibility(profile_visibility: 'public' | 'private') {
-	mockModule.getUserSocialRowByUsername.mockResolvedValue({
-		profile_visibility,
-	})
+	mockModule.getUserSocialRowByUsername.mockReturnValue(
+		Effect.succeed({
+			profile_visibility,
+		}),
+	)
 }
 
 const listingDetail = {
@@ -123,8 +128,8 @@ const pkg = (overrides: Record<string, unknown>) => ({
 
 test('loadPackagePage applies the owner / community / public visibility matrix', async () => {
 	setProfileVisibility('public')
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
-	mockModule.resolvePackagePageUrl.mockResolvedValue(null)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
+	mockModule.resolvePackagePageUrl.mockReturnValue(Effect.succeed(null))
 	await expect(load('missing')).resolves.toEqual({ kind: 'not_found' })
 
 	const anonymousCases = [
@@ -143,10 +148,12 @@ test('loadPackagePage applies the owner / community / public visibility matrix',
 	// Signed-in outsiders must see no-access for private packages, never the
 	// generic "doesn't quite connect" 404 that made shared app handoffs look
 	// like the package was unpublished.
-	mockModule.readAuthenticatedAppUser.mockResolvedValue({
-		username: 'guest',
-		mcpUser: { userId: ownerIdFromStored('guest-1'), username: 'guest' },
-	})
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			username: 'guest',
+			mcpUser: { userId: ownerIdFromStored('guest-1'), username: 'guest' },
+		}),
+	)
 	resolvesTo('package', pkg({ isPrivate: true, name: '@owner/notes' }))
 	await expect(load()).resolves.toEqual({
 		kind: 'no_access',
@@ -155,9 +162,11 @@ test('loadPackagePage applies the owner / community / public visibility matrix',
 		packageName: '@owner/notes',
 		viewerUsername: 'guest',
 	})
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 
-	mockModule.loadCommunityDetailData.mockResolvedValue(listingDetail)
+	mockModule.loadCommunityDetailData.mockReturnValue(
+		Effect.succeed(listingDetail),
+	)
 	resolvesTo('package', { listingId: 'listing-1' })
 	expect(await load()).toMatchObject({
 		kind: 'page',
@@ -168,8 +177,10 @@ test('loadPackagePage applies the owner / community / public visibility matrix',
 		ownerPackage: null,
 	})
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(ownerUser)
-	mockModule.loadAccountPackageDetail.mockResolvedValue(ownerPackageDetail)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(ownerUser))
+	mockModule.loadAccountPackageDetail.mockReturnValue(
+		Effect.succeed(ownerPackageDetail),
+	)
 	resolvesTo('package', pkg({ hidden: true }))
 	expect(await load()).toMatchObject({
 		kind: 'page',
@@ -186,16 +197,16 @@ test('loadPackagePage applies the owner / community / public visibility matrix',
 
 	// Unlisted renames only redirect the owner; listed renames redirect anyone.
 	resolvesTo('redirect', { kodyId: 'renamed' })
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	await expect(load('old')).resolves.toEqual({ kind: 'not_found' })
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(ownerUser)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(ownerUser))
 	await expect(load('old')).resolves.toEqual({
 		kind: 'redirect',
 		to: '/@owner/renamed',
 		shared: false,
 	})
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	resolvesTo('redirect', { listingId: 'listing-1' })
 	await expect(load('notes', 'old')).resolves.toEqual({
 		kind: 'redirect',
@@ -216,8 +227,10 @@ test('loadPackagePage does not send anonymous visitors to an unpublished listing
 			isInternetVisible: false,
 		},
 	}
-	mockModule.loadCommunityDetailData.mockResolvedValue(listingDetail)
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
+	mockModule.loadCommunityDetailData.mockReturnValue(
+		Effect.succeed(listingDetail),
+	)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 
 	resolvesTo('package', listingLag)
 	expect(await load()).toMatchObject({
@@ -234,7 +247,7 @@ test('loadPackagePage does not send anonymous visitors to an unpublished listing
 		shared: true,
 	})
 
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(ownerUser)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(ownerUser))
 	resolvesTo('package', listingLag)
 	await expect(load()).resolves.toEqual({
 		kind: 'redirect',
@@ -245,13 +258,15 @@ test('loadPackagePage does not send anonymous visitors to an unpublished listing
 
 test('loadPackagePage tells a signed-in non-owner they lack access to a private package', async () => {
 	setProfileVisibility('private')
-	mockModule.loadCommunityDetailData.mockResolvedValue(null)
+	mockModule.loadCommunityDetailData.mockReturnValue(Effect.succeed(null))
 	mockModule.loadAccountPackageDetail.mockClear()
-	mockModule.readAuthenticatedAppUser.mockResolvedValue({
-		email: 'guest@example.com',
-		username: 'guest',
-		mcpUser: { userId: ownerIdFromStored('guest-1'), username: 'guest' },
-	})
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed({
+			email: 'guest@example.com',
+			username: 'guest',
+			mcpUser: { userId: ownerIdFromStored('guest-1'), username: 'guest' },
+		}),
+	)
 	resolvesTo('package', pkg({ isPrivate: true, name: '@owner/notes' }))
 	expect(await load()).toEqual({
 		kind: 'no_access',
@@ -297,19 +312,23 @@ test('loadPackagePage retries transient D1 export locks then remaps exhaustion (
 		'D1_ERROR: Currently processing a long-running export.',
 	)
 	setProfileVisibility('public')
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
-	mockModule.loadCommunityDetailData.mockResolvedValue(listingDetail)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
+	mockModule.loadCommunityDetailData.mockReturnValue(
+		Effect.succeed(listingDetail),
+	)
 
 	mockModule.resolvePackagePageUrl
-		.mockRejectedValueOnce(d1Export)
-		.mockResolvedValueOnce({
-			kind: 'package',
-			username: 'owner',
-			kodyId: 'notes',
-			userId: ownerIdFromStored('owner-1'),
-			listingId: 'listing-1',
-			savedPackage: { id: 'pkg-1', hidden: false, isPrivate: false },
-		})
+		.mockReturnValueOnce(Effect.fail(d1Export))
+		.mockReturnValueOnce(
+			Effect.succeed({
+				kind: 'package',
+				username: 'owner',
+				kodyId: 'notes',
+				userId: ownerIdFromStored('owner-1'),
+				listingId: 'listing-1',
+				savedPackage: { id: 'pkg-1', hidden: false, isPrivate: false },
+			}),
+		)
 
 	vi.useFakeTimers()
 	try {
@@ -332,7 +351,7 @@ test('loadPackagePage retries transient D1 export locks then remaps exhaustion (
 	}
 
 	mockModule.resolvePackagePageUrl.mockReset()
-	mockModule.resolvePackagePageUrl.mockRejectedValue(d1Export)
+	mockModule.resolvePackagePageUrl.mockReturnValue(Effect.fail(d1Export))
 	vi.useFakeTimers()
 	try {
 		const exhausted = runEdge(

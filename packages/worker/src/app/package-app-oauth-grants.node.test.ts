@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -465,20 +466,19 @@ test('disconnect candidates exclude credentials mapped elsewhere, including anot
 			selectedCredentialIds: ['same-grant-other-need'],
 			mappedCredentialIds: new Set(['same-grant-other-need']),
 			isReferenced: (credentialId) =>
-				runEdge(
-					hasCredentialMappingOutsidePackageAppRevoke({
-						db,
-						credentialId,
-						grantId: firstGrantId,
-						personId: 'person-a',
-						personOrgId: 'personal-org-a',
-						needKey: 'calendar',
-					}),
-				),
-			deleteCredential: async (credentialId) => {
-				deleted.push(credentialId)
-				return true
-			},
+				hasCredentialMappingOutsidePackageAppRevoke({
+					db,
+					credentialId,
+					grantId: firstGrantId,
+					personId: 'person-a',
+					personOrgId: 'personal-org-a',
+					needKey: 'calendar',
+				}),
+			deleteCredential: (credentialId) =>
+				Effect.sync(() => {
+					deleted.push(credentialId)
+					return true
+				}),
 		}),
 	)
 	expect(deleted).toEqual([])

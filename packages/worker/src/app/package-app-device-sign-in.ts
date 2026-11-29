@@ -365,13 +365,13 @@ export const createPackageAppDeviceSignIn = Effect.fn(
 	const { request, env, validated } = input
 	const ip = getRequestIp(request) ?? 'unknown'
 	const limit = yield* checkRateLimit(
-			env.APP_DB,
-			`oauth-device:start:ip:${ip}`,
-			deviceAuthorizationStartRateLimit,
-		)
+		env.APP_DB,
+		`oauth-device:start:ip:${ip}`,
+		deviceAuthorizationStartRateLimit,
+	)
 	if (!limit.allowed) return seeOther(devicePagePath('rate_limited'))
 
-	const now = nowSeconds()
+	const now = yield* nowSeconds()
 	yield* purgeExpiredDeviceAuthorizations(env.APP_DB, now)
 	const deviceCode = generateDeviceCode()
 	const deviceCodeHash = yield* hashDeviceCode(deviceCode)
@@ -385,19 +385,19 @@ export const createPackageAppDeviceSignIn = Effect.fn(
 	let inserted = false
 	for (let attempt = 0; attempt < 5 && !inserted; attempt += 1) {
 		inserted = yield* insertDeviceAuthorization(env.APP_DB, {
-				id: crypto.randomUUID(),
-				device_code_hash: deviceCodeHash,
-				user_code: generateUserCode(),
-				client_id: validated.client.clientId,
-				scope: validated.scopes.join(' '),
-				resource: validated.redirectUri,
-				requested_org_slug: null,
-				interval_seconds: devicePollIntervalSeconds,
-				created_at: now,
-				expires_at: now + deviceCodeTtlSeconds,
-				kind: 'package_app',
-				request_json: JSON.stringify(requestJson),
-			})
+			id: crypto.randomUUID(),
+			device_code_hash: deviceCodeHash,
+			user_code: generateUserCode(),
+			client_id: validated.client.clientId,
+			scope: validated.scopes.join(' '),
+			resource: validated.redirectUri,
+			requested_org_slug: null,
+			interval_seconds: devicePollIntervalSeconds,
+			created_at: now,
+			expires_at: now + deviceCodeTtlSeconds,
+			kind: 'package_app',
+			request_json: JSON.stringify(requestJson),
+		})
 	}
 	if (!inserted) {
 		return new Response('Could not allocate a sign-in code. Try again.', {
@@ -405,14 +405,14 @@ export const createPackageAppDeviceSignIn = Effect.fn(
 			headers: { 'Cache-Control': 'no-store' },
 		})
 	}
-	void logAuditEvent({
+	yield* logAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'device_authorization',
 		result: 'success',
 		ip,
 		clientId: validated.client.clientId,
-	})
+	}).pipe(Effect.forkDetach)
 	const secure = isSecureRequest(request)
 	return seeOther(devicePagePath(), [
 		yield* serializeDeviceCookie({ env, secure, deviceCode }),
@@ -515,7 +515,7 @@ export const loadPackageAppDeviceSignInView = Effect.fn(
 			: null
 	if (!row || row.status === 'consumed') return { kind: 'none', error }
 	const appName = yield* appNameFor(input.env, row)
-	const expired = row.expires_at <= nowSeconds()
+	const expired = row.expires_at <= (yield* nowSeconds())
 	if (row.status === 'denied' || expired) {
 		return {
 			kind: row.status === 'denied' ? 'denied' : 'expired',
@@ -560,20 +560,18 @@ export const handlePackageAppDeviceSignInDocument = Effect.fn(
 	const { request, env } = input
 	const row = yield* readDeviceRow(request, env)
 	if (!row) return { pending: false }
-	const now = nowSeconds()
+	const now = yield* nowSeconds()
 	if (row.status === 'pending' && row.expires_at > now) {
 		return { pending: true }
 	}
 	if (row.status !== 'approved') return { pending: false }
 	const secure = isSecureRequest(request)
-	if (
-		!(yield* consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))
-	) {
+	if (!(yield* consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))) {
 		return { pending: false }
 	}
 	const ip = getRequestIp(request) ?? undefined
-	const fail = (reason: string) => {
-		void logAuditEvent({
+	const fail = function* (reason: string) {
+		yield* logAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'oauth',
 			action: 'device_token',
@@ -581,18 +579,19 @@ export const handlePackageAppDeviceSignInDocument = Effect.fn(
 			ip,
 			clientId: row.client_id,
 			reason,
-		})
+		}).pipe(Effect.forkDetach)
 		return { pending: false }
 	}
 	const details = parsePackageAppDeviceRequest(row)
 	const parsedClient = parsePackageAppOauthClientId(row.client_id)
-	if (!details || !parsedClient || !row.user_id) return fail('invalid_row')
+	if (!details || !parsedClient || !row.user_id)
+		return yield* fail('invalid_row')
 	const resolved = yield* resolvePackageAppOauthClient({
 		env,
 		username: parsedClient.username,
 		kodyId: parsedClient.kodyId,
 	})
-	if (!resolved) return fail('app_unavailable')
+	if (!resolved) return yield* fail('app_unavailable')
 	const user = yield* outbound(
 		'package-app-device-sign-in.handlePackageAppDeviceSignInDocument.findOne',
 		() =>
@@ -602,7 +601,7 @@ export const handlePackageAppDeviceSignInDocument = Effect.fn(
 		{ timeout: '30 seconds' },
 	).pipe(Effect.mapError(outboundCause))
 	if (!user || user.deleted_at || typeof user.username !== 'string') {
-		return fail('approver_unavailable')
+		return yield* fail('approver_unavailable')
 	}
 	const { scopes } = parsePackageAppOauthScopes(row.approved_scope)
 	const minted = yield* mintPackageAppOauthCode({
@@ -621,8 +620,8 @@ export const handlePackageAppDeviceSignInDocument = Effect.fn(
 			}),
 		},
 	})
-	if (!minted) return fail('code_storage_unavailable')
-	void logAuditEvent({
+	if (!minted) return yield* fail('code_storage_unavailable')
+	yield* logAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'device_token',
@@ -630,7 +629,7 @@ export const handlePackageAppDeviceSignInDocument = Effect.fn(
 		email: user.email,
 		ip,
 		clientId: row.client_id,
-	})
+	}).pipe(Effect.forkDetach)
 	const target = new URL(row.resource)
 	target.searchParams.set('code', minted.code)
 	if (details.state) target.searchParams.set('state', details.state)

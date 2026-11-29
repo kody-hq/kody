@@ -242,21 +242,25 @@ test('the package-app session cookie is not interchangeable with the app session
 	// package-app cookie value under the app session name does not authenticate.
 	setAuthSessionSecret(cookieSecret)
 	await expect(
-		readParsedAuthSession(
-			new Request('https://heykody.dev/account', {
-				headers: { Cookie: `kody_session=${cookieValue}` },
-			}),
+		runEdge(
+			readParsedAuthSession(
+				new Request('https://heykody.dev/account', {
+					headers: { Cookie: `kody_session=${cookieValue}` },
+				}),
+			),
 		),
 	).resolves.toBeNull()
 
 	// And the reverse: an app session cookie value is not a package-app session.
-	const appSetCookie = await createAuthCookie(
-		{
-			stableUserId: ownerStableUserId,
-			email: 'owner@example.com',
-			rememberMe: false,
-		},
-		true,
+	const appSetCookie = await runEdge(
+		createAuthCookie(
+			{
+				stableUserId: ownerStableUserId,
+				email: 'owner@example.com',
+				rememberMe: false,
+			},
+			true,
+		),
 	)
 	const appCookieValue = (appSetCookie.split(';')[0] ?? '').split('=')[1] ?? ''
 	await expect(

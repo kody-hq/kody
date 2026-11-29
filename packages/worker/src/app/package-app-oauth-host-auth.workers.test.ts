@@ -17,7 +17,7 @@ const stableUserId = testStableUserIdFromEmail('pkg-logout-owner@example.com')
 
 // The shared host looks up the owner's profile package on every auth route.
 beforeEach(async () => {
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 })
 
 function configureOrigins() {

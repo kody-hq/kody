@@ -107,19 +107,19 @@ test('resolveRequestAuth rejects cookies past the absolute lifetime and legacy c
 
 	expectSignedOutWithClearedCookie(
 		await resolveCookie(
-			await createAuthCookie(
-				{ ...session, rememberMe: false },
-				false,
-				eightDaysAgo,
+			await runEdge(
+				createAuthCookie(
+					{ ...session, rememberMe: false },
+					false,
+					eightDaysAgo,
+				),
 			),
 		),
 	)
 
 	const rememberedEightDays = await resolveCookie(
-		await createAuthCookie(
-			{ ...session, rememberMe: true },
-			false,
-			eightDaysAgo,
+		await runEdge(
+			createAuthCookie({ ...session, rememberMe: true }, false, eightDaysAgo),
 		),
 	)
 	expect(rememberedEightDays.user).not.toBeNull()
@@ -128,15 +128,19 @@ test('resolveRequestAuth rejects cookies past the absolute lifetime and legacy c
 
 	expectSignedOutWithClearedCookie(
 		await resolveCookie(
-			await createAuthCookie(
-				{ ...session, rememberMe: true },
-				false,
-				thirtyOneDaysAgo,
+			await runEdge(
+				createAuthCookie(
+					{ ...session, rememberMe: true },
+					false,
+					thirtyOneDaysAgo,
+				),
 			),
 		),
 	)
 
-	const fresh = await resolveCookie(await createAuthCookie(session, false, now))
+	const fresh = await resolveCookie(
+		await runEdge(createAuthCookie(session, false, now)),
+	)
 	expect(fresh.user).not.toBeNull()
 	expect(fresh.user?.username).toBe('session-user')
 	expect(fresh.user?.displayName).toBe('session-user')
@@ -162,7 +166,7 @@ test('resolveRequestAuth rejects cookies past the absolute lifetime and legacy c
 
 test('resolveRequestAuth destroys the cookie for soft-deleted people', async () => {
 	setAuthSessionSecret(testCookieSecret)
-	const cookie = await createAuthCookie(session, false, Date.now())
+	const cookie = await runEdge(createAuthCookie(session, false, Date.now()))
 	const request = new Request(
 		'https://example.com/@session-user/-/billing.json',
 		{

@@ -15,7 +15,7 @@ import {
 } from '#universal/package-app-oauth-paths.ts'
 
 beforeEach(async () => {
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
 	await ensurePackageAppCustomHostnamesTestSchema()
 })

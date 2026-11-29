@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { env } from 'cloudflare:workers'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { ensurePackageAppCustomHostnamesTestSchema } from '#worker/test-support/package-app-custom-hostnames-test-schema.ts'
@@ -29,9 +30,10 @@ vi.mock(
 		const actual = await importOriginal<typeof ModuleArtifacts>()
 		return {
 			...actual,
-			loadInvokeManifestBySourceId: async () => ({
-				manifest: { kody: { app: { visitorNeeds: {} } } },
-			}),
+			loadInvokeManifestBySourceId: () =>
+				Effect.succeed({
+					manifest: { kody: { app: { visitorNeeds: {} } } },
+				}),
 		}
 	},
 )
@@ -41,7 +43,7 @@ beforeEach(async () => {
 })
 
 const usableCredentials = vi.hoisted(() =>
-	vi.fn(async (): Promise<Array<unknown>> => []),
+	vi.fn((): Effect.Effect<Array<unknown>> => Effect.succeed([])),
 )
 
 vi.mock(
@@ -50,17 +52,18 @@ vi.mock(
 		const actual = await importOriginal<typeof CredentialNeedsClosure>()
 		return {
 			...actual,
-			loadPublishedCredentialNeeds: async () => [
-				{
-					key: 'calendar',
-					kind: 'secret',
-					provider: 'calendar',
-					description: 'Calendar access.',
-					multiple: false,
-					supplier: 'executor',
-					required: true,
-				},
-			],
+			loadPublishedCredentialNeeds: () =>
+				Effect.succeed([
+					{
+						key: 'calendar',
+						kind: 'secret',
+						provider: 'calendar',
+						description: 'Calendar access.',
+						multiple: false,
+						supplier: 'executor',
+						required: true,
+					},
+				]),
 		}
 	},
 )
@@ -168,12 +171,15 @@ async function seedOwnerPackageApp(slug = 'demo') {
 async function seedOwnerSessionCookie() {
 	await ensureAuditEventsTestSchema(env.AUDIT_DB)
 	await ensureRbacTestSchema(env.APP_DB)
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
 	await ensureOauthGrantSchema()
-	await ensureUsersTestSchema({
-		db: env.APP_DB,
-	})
+	await runEdge(
+		ensureUsersTestSchema({
+			db: env.APP_DB,
+			columns: ['email_verified_at'],
+		}),
+	)
 	for (const statement of [
 		`CREATE TABLE IF NOT EXISTS permissions (
 			id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -196,13 +202,15 @@ async function seedOwnerSessionCookie() {
 	})
 	await seedOwnerPackageApp('demo')
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const setCookie = await createAuthCookie(
-		{
-			stableUserId: testStableUserIdFromEmail(ownerEmail),
-			email: ownerEmail,
-			rememberMe: false,
-		},
-		true,
+	const setCookie = await runEdge(
+		createAuthCookie(
+			{
+				stableUserId: testStableUserIdFromEmail(ownerEmail),
+				email: ownerEmail,
+				rememberMe: false,
+			},
+			true,
+		),
 	)
 	return setCookie.split(';')[0] ?? ''
 }
@@ -708,10 +716,12 @@ test('renewed consent recommends the credential the grant already maps', async (
 		packageId: null,
 		expired: false,
 	})
-	usableCredentials.mockResolvedValue([
-		calendarCredential('cred-a'),
-		calendarCredential('cred-b'),
-	])
+	usableCredentials.mockReturnValue(
+		Effect.succeed([
+			calendarCredential('cred-a'),
+			calendarCredential('cred-b'),
+		]),
+	)
 	try {
 		const first = await loadRequiredExecutorConsent('renewed-credential')
 		const form = new URLSearchParams()
@@ -763,7 +773,7 @@ test('renewed consent recommends the credential the grant already maps', async (
 		expect(need?.credentials.map(({ id }) => id)).toEqual(['cred-a', 'cred-b'])
 		expect(need?.recommendedCredentialId).toBe('cred-b')
 	} finally {
-		usableCredentials.mockResolvedValue([])
+		usableCredentials.mockReturnValue(Effect.succeed([]))
 	}
 })
 

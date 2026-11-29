@@ -120,27 +120,29 @@ const claimAndSend = Effect.fn('user-account-emails.claimAndSend')(
 			() => input.build(emailConfig),
 			{ timeout: '30 seconds' },
 		).pipe(Effect.mapError(outboundCause))
-		let sendResult!: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
+		let sendResult!: Effect.Success<
+			ReturnType<typeof sendGatedTransactionalEmail>
+		>
 		{
 			const outcome2 = yield* Effect.gen(function* () {
 				sendResult = yield* sendGatedTransactionalEmail({
-							db: input.env.APP_DB,
-							config: {
-								accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-								apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-								apiToken: input.env.CLOUDFLARE_API_TOKEN,
-							},
-							category: categoryForTransactionalEmailKind(input.kind),
-							kind: input.kind,
-							message: {
-								to: input.to,
-								from: emailConfig.fromEmail,
-								subject: email.subject,
-								html: email.html,
-								text: email.text,
-								headers: email.headers,
-							},
-						})
+					db: input.env.APP_DB,
+					config: {
+						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+						apiToken: input.env.CLOUDFLARE_API_TOKEN,
+					},
+					category: categoryForTransactionalEmailKind(input.kind),
+					kind: input.kind,
+					message: {
+						to: input.to,
+						from: emailConfig.fromEmail,
+						subject: email.subject,
+						html: email.html,
+						text: email.text,
+						headers: email.headers,
+					},
+				})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.gen(function* () {

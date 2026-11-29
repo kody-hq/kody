@@ -1,7 +1,6 @@
 // effect-edge: Promise callbacks for request infrastructure
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	outbound,
 	outboundCause,
@@ -59,10 +58,16 @@ import {
 	highlightSnippets,
 } from '#app/highlight-code.ts'
 import { plainHighlightedCode } from '#universal/highlighted-code.ts'
-import type { ServerTimingEntry } from '#worker/server-timing.ts'
-import { resolveCachedArtifactSourceHead } from '#worker/repo/artifact-head-cache.ts'
+import {
+	pushServerTiming,
+	type ServerTimingEntry,
+} from '#worker/server-timing.ts'
+import {
+	resolveCachedArtifactSourceHead,
+	type ArtifactSourceHead,
+} from '#worker/repo/artifact-head-cache.ts'
 import { readArtifactSourceSnapshot } from '#worker/repo/artifact-source-snapshot.ts'
-import { recordServerTiming } from '#worker/request-context.ts'
+import { getRequestContext } from '#worker/request-context.ts'
 import {
 	getEntitySourceByEntity,
 	getEntitySourceById,
@@ -117,10 +122,10 @@ const toLoaderData = Effect.fn('package-files-data.toLoaderData')(
 		const contentHighlighted =
 			contentKind === 'code' && content
 				? ((yield* highlightSnippets(
-							input.env,
-							[{ code: content, lang: language ?? 'plaintext' }],
-							highlightOptions,
-						))[0] ?? plainHighlightedCode(content, language))
+						input.env,
+						[{ code: content, lang: language ?? 'plaintext' }],
+						highlightOptions,
+					))[0] ?? plainHighlightedCode(content, language))
 				: content
 					? plainHighlightedCode(content, language)
 					: null
@@ -205,9 +210,9 @@ export const loadCommunityPackageFilesData = Effect.fn(
 	serverTiming?: Array<ServerTimingEntry>
 }): Effect.fn.Return<PackageFilesLoaderData | null, unknown> {
 	const listing = yield* getCommunityListingById(input.env.APP_DB, {
-			listingId: input.listingId,
-			includeDelisted: false,
-		})
+		listingId: input.listingId,
+		includeDelisted: false,
+	})
 	if (!listing) return null
 
 	const ownerUsername = getOwnerUsernameFromListingName(listing.name)
@@ -300,16 +305,19 @@ const resolvePublicTreeCommit = Effect.fn(
 > {
 	const ref = input.ref.trim()
 	const sourceRepoId = input.sourceRepoId
-	const head = sourceRepoId
-		? yield* resolveCachedArtifactSourceHead(input.env, sourceRepoId, {
+	// effect-migration: needs packages/worker/src/repo/artifact-head-cache.ts:resolveCachedArtifactSourceHead its request memo currently erases the HEAD result type
+	const head = (
+		sourceRepoId
+			? yield* resolveCachedArtifactSourceHead(input.env, sourceRepoId, {
 					request: input.request,
 				}).pipe(
-				Effect.orElseSucceed(() => ({
-					commit: input.publishedCommit,
-					branch: null,
-				})),
-			)
-		: null
+					Effect.orElseSucceed(() => ({
+						commit: input.publishedCommit,
+						branch: null,
+					})),
+				)
+			: null
+	) as ArtifactSourceHead | { branch: null; commit: string | null } | null
 	const headCommit = head?.commit ?? null
 	const defaultBranch = head?.branch?.trim() || fallbackDefaultBranchName
 	if (isPublicTreeDefaultRefAlias(ref) || ref === defaultBranch) {
@@ -350,11 +358,11 @@ export const loadPublicTreeFiles = Effect.fn(
 	commit: string | null
 	pinnedCommit: string
 }) {
-	return yield* recordServerTiming(
-			'files',
-			() => runEdge(loadPublicTreeFilesUncached(input)),
-			input.request,
-		)
+	return yield* pushServerTiming(
+		getRequestContext(input.request)?.serverTiming,
+		'files',
+		() => loadPublicTreeFilesUncached(input),
+	)
 })
 
 const loadPublicTreeFilesUncached = Effect.fn(
@@ -378,10 +386,10 @@ const loadPublicTreeFilesUncached = Effect.fn(
 		{
 			const outcome3 = yield* Effect.gen(function* () {
 				const snapshot = yield* readPublishedSourceSnapshot({
-							env: input.env,
-							sourceId: input.sourceId,
-							publishedCommit: commit,
-						})
+					env: input.env,
+					sourceId: input.sourceId,
+					publishedCommit: commit,
+				})
 				if (snapshot?.files) {
 					return [
 						'return',
@@ -403,10 +411,10 @@ const loadPublicTreeFilesUncached = Effect.fn(
 		{
 			const outcome4 = yield* Effect.gen(function* () {
 				const treeSnapshot = yield* readArtifactSourceSnapshot({
-							env: input.env,
-							repoId: input.sourceRepoId!,
-							commit,
-						})
+					env: input.env,
+					repoId: input.sourceRepoId!,
+					commit,
+				})
 				if (treeSnapshot?.files) {
 					return [
 						'return',
@@ -432,10 +440,10 @@ const loadPublicTreeFilesUncached = Effect.fn(
 		{
 			const outcome5 = yield* Effect.gen(function* () {
 				const pinnedSnapshot = yield* readPublishedSourceSnapshot({
-							env: input.env,
-							sourceId: input.sourceId,
-							publishedCommit: input.pinnedCommit,
-						})
+					env: input.env,
+					sourceId: input.sourceId,
+					publishedCommit: input.pinnedCommit,
+				})
 				if (pinnedSnapshot?.files) {
 					return [
 						'return',
@@ -483,7 +491,10 @@ const loadCommunityListingPublicTree = Effect.fn(
 	}
 	treeRef: string
 }) {
-	const source = yield* getEntitySourceById(input.env.APP_DB, input.listing.sourceId)
+	const source = yield* getEntitySourceById(
+		input.env.APP_DB,
+		input.listing.sourceId,
+	)
 	const resolved = yield* resolvePublicTreeCommit({
 		env: input.env,
 		request: input.request,
@@ -531,9 +542,9 @@ export const loadAccountPackageFilesData = Effect.fn(
 	isListed?: boolean
 }): Effect.fn.Return<PackageFilesLoaderData | null, unknown> {
 	const record = yield* getSavedPackageById(input.env.APP_DB, {
-			userId: input.userId,
-			packageId: input.packageId,
-		})
+		userId: input.userId,
+		packageId: input.packageId,
+	})
 	if (!record) return null
 
 	const [source, ownerRow] = yield* Effect.all(
@@ -564,14 +575,14 @@ export const loadAccountPackageFilesData = Effect.fn(
 	if (Object.keys(files).length === 0) {
 		yield* Effect.gen(function* () {
 			const packageSource = yield* loadPackageSourceBySourceId({
-						env: input.env,
-						baseUrl: getAppBaseUrl({
-							env: input.env,
-							requestUrl: input.request.url,
-						}),
-						userId: input.userId,
-						sourceId: record.sourceId,
-					})
+				env: input.env,
+				baseUrl: getAppBaseUrl({
+					env: input.env,
+					requestUrl: input.request.url,
+				}),
+				userId: input.userId,
+				sourceId: record.sourceId,
+			})
 			files = packageSource.files
 		}).pipe(
 			Effect.catchCause((cause) =>
@@ -661,10 +672,10 @@ export const loadPlainRepoFilesData = Effect.fn(
 	const source = input.sourceId
 		? yield* getEntitySourceById(input.env.APP_DB, input.sourceId)
 		: yield* getEntitySourceByEntity(input.env.APP_DB, {
-					userId: ownerIdFromStored(input.ownerUserId),
-					entityKind: 'repo',
-					entityId: input.repoId,
-				})
+				userId: ownerIdFromStored(input.ownerUserId),
+				entityKind: 'repo',
+				entityId: input.repoId,
+			})
 	if (!source?.repo_id) return null
 
 	const liveCommit = source.indexed_commit ?? source.published_commit ?? ''
@@ -691,10 +702,10 @@ export const loadPlainRepoFilesData = Effect.fn(
 	if (Object.keys(files).length === 0 && resolved.commit) {
 		yield* Effect.gen(function* () {
 			const tree = yield* readArtifactTreeAtCommit({
-					env: input.env,
-					repoId: source.repo_id,
-					commit: resolved.commit!,
-				})
+				env: input.env,
+				repoId: source.repo_id,
+				commit: resolved.commit!,
+			})
 			if (tree) files = tree
 		}).pipe(
 			Effect.catchCause((cause) =>
@@ -910,9 +921,9 @@ const resolveListingPackagePath = Effect.fn(
 	'package-files-data.resolveListingPackagePath',
 )(function* (input: { env: Env; listingId: string }) {
 	const listing = yield* getCommunityListingById(input.env.APP_DB, {
-			listingId: input.listingId,
-			includeDelisted: false,
-		})
+		listingId: input.listingId,
+		includeDelisted: false,
+	})
 	const username = listing
 		? getOwnerUsernameFromListingName(listing.name)
 		: null
@@ -933,15 +944,15 @@ export const loadPackagePageHasAgentsDocs = Effect.fn(
 		{
 			const outcome8 = yield* Effect.gen(function* () {
 				const listing = yield* getCommunityListingById(input.env.APP_DB, {
-						listingId: input.listingId!,
-						includeDelisted: false,
-					})
+					listingId: input.listingId!,
+					includeDelisted: false,
+				})
 				const snapshot = listing
 					? yield* readPublishedSourceSnapshot({
-									env: input.env,
-									sourceId: listing.sourceId,
-									publishedCommit: listing.pinnedCommit,
-								})
+							env: input.env,
+							sourceId: listing.sourceId,
+							publishedCommit: listing.pinnedCommit,
+						})
 					: null
 				if (snapshot?.files) {
 					return [
@@ -966,16 +977,16 @@ export const loadPackagePageHasAgentsDocs = Effect.fn(
 	if (!user) return false
 	return yield* Effect.gen(function* () {
 		const loaded = yield* loadPackageSourceBySourceId({
+			env: input.env,
+			baseUrl: getAppBaseUrl({
 				env: input.env,
-				baseUrl: getAppBaseUrl({
-					env: input.env,
-					requestUrl: input.request.url,
-				}),
-				userId:
-					input.ownerUserId ??
-					ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
-				sourceId: input.ownerSourceId!,
-			})
+				requestUrl: input.request.url,
+			}),
+			userId:
+				input.ownerUserId ??
+				ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+			sourceId: input.ownerSourceId!,
+		})
 		return findRootPackageDoc(loaded.files, 'AGENTS.md') != null
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -1054,7 +1065,10 @@ export const loadOwnerPackageReadme = Effect.fn(
 	userId: string
 	sourceId: string
 }): Effect.fn.Return<OwnerPackageReadme, unknown> {
-	const source = yield* getEntitySourceById(input.env.APP_DB, input.sourceId).pipe(Effect.orElseSucceed(() => null))
+	const source = yield* getEntitySourceById(
+		input.env.APP_DB,
+		input.sourceId,
+	).pipe(Effect.orElseSucceed(() => null))
 	if (!source || source.user_id !== input.userId) {
 		return { content: null, commit: null }
 	}
@@ -1062,14 +1076,14 @@ export const loadOwnerPackageReadme = Effect.fn(
 	if (publishedCommit) {
 		return yield* Effect.gen(function* () {
 			const loaded = yield* loadPackageSourceBySourceId({
+				env: input.env,
+				baseUrl: getAppBaseUrl({
 					env: input.env,
-					baseUrl: getAppBaseUrl({
-						env: input.env,
-						requestUrl: input.request.url,
-					}),
-					userId: input.userId,
-					sourceId: input.sourceId,
-				})
+					requestUrl: input.request.url,
+				}),
+				userId: input.userId,
+				sourceId: input.sourceId,
+			})
 			const fromPublished = readmeFromFiles(loaded.files)
 			return fromPublished
 				? { content: fromPublished, commit: publishedCommit }
@@ -1095,7 +1109,7 @@ const loadOwnerPackageReadmeFromArtifactsHead = Effect.fn(
 	request: Request
 	userId: string
 	sourceId: string
-	source: NonNullable<Awaited<ReturnType<typeof getEntitySourceById>>>
+	source: NonNullable<Effect.Success<ReturnType<typeof getEntitySourceById>>>
 }): Effect.fn.Return<OwnerPackageReadme, unknown> {
 	return yield* Effect.gen(function* () {
 		const { source } = input
@@ -1123,10 +1137,10 @@ const loadOwnerPackageReadmeFromArtifactsHead = Effect.fn(
 		let files = loaded.files
 		if (Object.keys(files).length === 0) {
 			const tree = yield* readArtifactTreeAtCommit({
-					env: input.env,
-					repoId: source.repo_id,
-					commit: resolved.commit!,
-				})
+				env: input.env,
+				repoId: source.repo_id,
+				commit: resolved.commit!,
+			})
 			if (tree) files = tree
 		}
 		return {
@@ -1176,11 +1190,11 @@ const readPackageFileRawBytes = Effect.fn(
 	if (input.sourceRepoId && input.commit) {
 		yield* Effect.gen(function* () {
 			bytes = yield* readArtifactFileAtCommit({
-					env: input.env,
-					repoId: input.sourceRepoId!,
-					commit: input.commit!,
-					filePath: input.filePath,
-				})
+				env: input.env,
+				repoId: input.sourceRepoId!,
+				commit: input.commit!,
+				filePath: input.filePath,
+			})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
@@ -1217,9 +1231,9 @@ export const loadCommunityPackageFileRaw = Effect.fn(
 }): Effect.fn.Return<PackageFileRawResult, unknown> {
 	if (!input.selectedPath) return { kind: 'not-found' }
 	const listing = yield* getCommunityListingById(input.env.APP_DB, {
-			listingId: input.listingId,
-			includeDelisted: false,
-		})
+		listingId: input.listingId,
+		includeDelisted: false,
+	})
 	if (!listing) return { kind: 'not-found' }
 
 	const treeRef = input.ref?.trim() ?? ''
@@ -1255,9 +1269,9 @@ export const loadAccountPackageFileRaw = Effect.fn(
 }): Effect.fn.Return<PackageFileRawResult, unknown> {
 	if (!input.selectedPath) return { kind: 'not-found' }
 	const record = yield* getSavedPackageById(input.env.APP_DB, {
-			userId: input.userId,
-			packageId: input.packageId,
-		})
+		userId: input.userId,
+		packageId: input.packageId,
+	})
 	if (!record) return { kind: 'not-found' }
 
 	const source = yield* getEntitySourceById(input.env.APP_DB, record.sourceId)
@@ -1282,14 +1296,14 @@ export const loadAccountPackageFileRaw = Effect.fn(
 	if (Object.keys(files).length === 0) {
 		yield* Effect.gen(function* () {
 			const packageSource = yield* loadPackageSourceBySourceId({
-						env: input.env,
-						baseUrl: getAppBaseUrl({
-							env: input.env,
-							requestUrl: input.request.url,
-						}),
-						userId: input.userId,
-						sourceId: record.sourceId,
-					})
+				env: input.env,
+				baseUrl: getAppBaseUrl({
+					env: input.env,
+					requestUrl: input.request.url,
+				}),
+				userId: input.userId,
+				sourceId: record.sourceId,
+			})
 			files = packageSource.files
 		}).pipe(
 			Effect.catchCause((cause) =>
@@ -1312,13 +1326,13 @@ export const loadAccountPackageFileRaw = Effect.fn(
 		...raw,
 		isPrivate: record.isPrivate,
 		skillReadResource: yield* skillFileReadResource({
-					packageId: record.id,
-					packageName: record.name,
-					packageOwnerId: record.userId,
-					publishedCommit: resolved.commit,
-					path: input.selectedPath,
-					files,
-				}),
+			packageId: record.id,
+			packageName: record.name,
+			packageOwnerId: record.userId,
+			publishedCommit: resolved.commit,
+			path: input.selectedPath,
+			files,
+		}),
 	}
 })
 
@@ -1338,10 +1352,10 @@ export const loadPlainRepoFileRaw = Effect.fn(
 	const source = input.sourceId
 		? yield* getEntitySourceById(input.env.APP_DB, input.sourceId)
 		: yield* getEntitySourceByEntity(input.env.APP_DB, {
-					userId: ownerIdFromStored(input.ownerUserId),
-					entityKind: 'repo',
-					entityId: input.repoId,
-				})
+				userId: ownerIdFromStored(input.ownerUserId),
+				entityKind: 'repo',
+				entityId: input.repoId,
+			})
 	if (!source?.repo_id) return { kind: 'not-found' }
 
 	const liveCommit = source.indexed_commit ?? source.published_commit ?? ''
@@ -1366,10 +1380,10 @@ export const loadPlainRepoFileRaw = Effect.fn(
 	if (Object.keys(files).length === 0 && resolved.commit) {
 		yield* Effect.gen(function* () {
 			const tree = yield* readArtifactTreeAtCommit({
-					env: input.env,
-					repoId: source.repo_id,
-					commit: resolved.commit!,
-				})
+				env: input.env,
+				repoId: source.repo_id,
+				commit: resolved.commit!,
+			})
 			if (tree) files = tree
 		}).pipe(
 			Effect.catchCause((cause) =>
@@ -1452,13 +1466,13 @@ export const loadAccessiblePackageFileRaw = Effect.fn(
 		const files = Object.fromEntries(data.paths.map((path) => [path, '']))
 		files[input.selectedPath] = data.content ?? ''
 		const resource = yield* skillFileReadResource({
-					packageId: page.ownerPackage!.id,
-					packageName: `@${page.username}/${page.kodyId}`,
-					packageOwnerId: page.ownerUserId,
-					publishedCommit: data.viewedCommit ?? null,
-					files,
-					path: input.selectedPath,
-				})
+			packageId: page.ownerPackage!.id,
+			packageName: `@${page.username}/${page.kodyId}`,
+			packageOwnerId: page.ownerUserId,
+			publishedCommit: data.viewedCommit ?? null,
+			files,
+			path: input.selectedPath,
+		})
 		if (resource)
 			resource.digest = `sha256:${Array.from(new Uint8Array(yield* outbound('package-files-data.loadAccessiblePackageFileRaw.digest', () => crypto.subtle.digest('SHA-256', new Uint8Array(raw.bytes)), { timeout: '10 seconds' }).pipe(Effect.mapError(outboundCause))), (byte) => byte.toString(16).padStart(2, '0')).join('')}`
 		return { ...raw, skillReadResource: resource }

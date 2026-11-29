@@ -58,10 +58,13 @@ function viewer(orgId: string): AuthenticatedAppUser {
 }
 beforeEach(() => {
 	vi.resetAllMocks()
-	mocks.getOrg.mockResolvedValue({
-		slug: 'workspace',
-		display_name: 'Workspace',
-	})
+	mocks.authorize.mockReturnValue(Effect.void)
+	mocks.getOrg.mockReturnValue(
+		Effect.succeed({
+			slug: 'workspace',
+			display_name: 'Workspace',
+		}),
+	)
 	mocks.load.mockReturnValue(Effect.succeed({ ok: true }))
 })
 
@@ -93,14 +96,16 @@ test('the stamped personal org, not the person id, determines personal billing p
 })
 
 test('a billing denial still limits the personal org to its viewer budget', async () => {
-	mocks.authorize.mockRejectedValue(
-		new AuthorizationError({
-			code: 'missing_permission',
-			permission: 'billing:read',
-			orgId: ownerIdFromStored('personal-ada'),
-			resource: null,
-			message: 'Forbidden',
-		}),
+	mocks.authorize.mockReturnValue(
+		Effect.fail(
+			new AuthorizationError({
+				code: 'missing_permission',
+				permission: 'billing:read',
+				orgId: ownerIdFromStored('personal-ada'),
+				resource: null,
+				message: 'Forbidden',
+			}),
+		),
 	)
 	await runEdge(loadAuthorizedOrgCredits({ env, user: viewer('personal-ada') }))
 	expect(mocks.load).toHaveBeenCalledWith(
@@ -113,12 +118,14 @@ test('a billing denial still limits the personal org to its viewer budget', asyn
 })
 
 test('unexpected authorization failures and missing orgs never load ledger data', async () => {
-	mocks.authorize.mockRejectedValueOnce(new Error('authorization unavailable'))
+	mocks.authorize.mockReturnValueOnce(
+		Effect.fail(new Error('authorization unavailable')),
+	)
 	await expect(
 		runEdge(loadAuthorizedOrgCredits({ env, user: viewer('personal-ada') })),
 	).rejects.toThrow('authorization unavailable')
 	expect(mocks.load).not.toHaveBeenCalled()
-	mocks.getOrg.mockResolvedValue(null)
+	mocks.getOrg.mockReturnValue(Effect.succeed(null))
 	expect(
 		await runEdge(
 			loadAuthorizedOrgCredits({ env, user: viewer('personal-ada') }),

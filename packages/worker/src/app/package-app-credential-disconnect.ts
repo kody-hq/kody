@@ -1,36 +1,29 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 export const disconnectSelectedCredentials = Effect.fn(
 	'package-app-credential-disconnect.disconnectSelectedCredentials',
 )(function* (input: {
 	selectedCredentialIds: ReadonlyArray<string>
 	mappedCredentialIds: ReadonlySet<string>
-	isReferenced: (credentialId: string) => Promise<boolean>
-	deleteCredential: (credentialId: string) => Promise<boolean>
+	isReferenced: (credentialId: string) => Effect.Effect<boolean, unknown>
+	deleteCredential: (credentialId: string) => Effect.Effect<boolean, unknown>
 }) {
 	for (const credentialId of new Set(input.selectedCredentialIds)) {
 		if (
 			!input.mappedCredentialIds.has(credentialId) ||
-			(yield* legacy('package-app-credential-disconnect.isReferenced', () =>
-				input.isReferenced(credentialId),
-			))
+			(yield* input.isReferenced(credentialId))
 		) {
 			continue
 		}
-		yield* legacy('package-app-credential-disconnect.deleteCredential', () =>
-			input.deleteCredential(credentialId),
-		)
+		yield* input.deleteCredential(credentialId)
 	}
 })
 
 export const disconnectCredentialAfterRevoke = Effect.fn(
 	'package-app-credential-disconnect.disconnectCredentialAfterRevoke',
-)(function* (disconnect: () => Promise<unknown>) {
+)(function* (disconnect: () => Effect.Effect<unknown, unknown>) {
 	yield* Effect.gen(function* () {
-		yield* legacy('package-app-credential-disconnect.disconnect', () =>
-			disconnect(),
-		)
+		yield* disconnect()
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {

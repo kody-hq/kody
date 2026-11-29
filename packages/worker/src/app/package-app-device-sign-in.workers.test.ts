@@ -73,13 +73,15 @@ beforeAll(async () => {
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	visitorCookie =
 		(
-			await createAuthCookie(
-				{
-					stableUserId: testStableUserIdFromEmail(visitorEmail),
-					email: visitorEmail,
-					rememberMe: false,
-				},
-				true,
+			await runEdge(
+				createAuthCookie(
+					{
+						stableUserId: testStableUserIdFromEmail(visitorEmail),
+						email: visitorEmail,
+						rememberMe: false,
+					},
+					true,
+				),
 			)
 		).split(';')[0] ?? ''
 })
@@ -326,17 +328,19 @@ test('the CLI device paths never approve or redeem an app visitor code', async (
 	}
 	const request = new Request(`${appOrigin}/device`)
 	await expect(
-		lookupDeviceAuthorization({ request, env, user, userCode }),
+		runEdge(lookupDeviceAuthorization({ request, env, user, userCode })),
 	).resolves.toEqual({ kind: 'package_app', userCode })
 	await expect(
-		decideDeviceAuthorizationForPerson({
-			request,
-			env,
-			user,
-			userCode,
-			decision: 'approve',
-			orgSlug: null,
-		}),
+		runEdge(
+			decideDeviceAuthorizationForPerson({
+				request,
+				env,
+				user,
+				userCode,
+				decision: 'approve',
+				orgSlug: null,
+			}),
+		),
 	).resolves.toEqual({ kind: 'not_found' })
 	await expect(pendingCode(cookie)).resolves.toMatchObject({ userCode })
 })

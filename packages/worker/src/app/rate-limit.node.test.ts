@@ -14,7 +14,7 @@ test('D1 rate limiting cleans up only the key being checked', async () => {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
 
-	await checkRateLimit(db, 'auth:ip:current', authRateLimitConfig)
+	await runEdge(checkRateLimit(db, 'auth:ip:current', authRateLimitConfig))
 	sqlite
 		.prepare(`INSERT INTO _rate_limits (key, ts) VALUES (?, ?)`)
 		.run('webhook:user:other', 1)
@@ -23,7 +23,7 @@ test('D1 rate limiting cleans up only the key being checked', async () => {
 		.run('auth:ip:current', 1)
 
 	await expect(
-		checkRateLimit(db, 'auth:ip:current', authRateLimitConfig),
+		runEdge(checkRateLimit(db, 'auth:ip:current', authRateLimitConfig)),
 	).resolves.toEqual({ allowed: true, retryAfterSeconds: null })
 	expect(
 		sqlite

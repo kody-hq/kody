@@ -27,7 +27,7 @@ const personId = '1'.repeat(64)
 
 async function createTestEnv(input: { db?: 'missing' } = {}) {
 	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
-	if (input.db !== 'missing') await ensureOpenLinkTestSchema(db)
+	if (input.db !== 'missing') await runEdge(ensureOpenLinkTestSchema(db))
 	return { COOKIE_SECRET: cookieSecret, APP_DB: db } as unknown as Env
 }
 
@@ -61,35 +61,39 @@ test('an open link is exchanged once, within five minutes, for the credential it
 
 	expect(packageAppOpenLinkTtlMs).toBe(5 * 60_000)
 	expect(packageAppOpenLinkSessionTtlMs).toBe(60 * 60_000)
-	const { token, expiresAt } = await mint()
+	const { token, expiresAt } = await runEdge(mint())
 	expect(expiresAt).toBe(now + packageAppOpenLinkTtlMs)
 
 	// The profile chain, scopes, and credential come back exactly as minted.
-	await expect(consume(token)).resolves.toEqual(claims)
+	await expect(runEdge(consume(token))).resolves.toEqual(claims)
 	// Single use: the same link never starts a second session.
-	await expect(consume(token)).resolves.toBeNull()
+	await expect(runEdge(consume(token))).resolves.toBeNull()
 
 	// Wrong app, org, or host: refused, and not spent on the wrong address.
-	const bound = (await mint()).token
+	const bound = (await runEdge(mint())).token
 	for (const wrong of [
 		{ ...expected, kodyId: 'notes' },
 		{ ...expected, username: 'globex' },
 		{ ...expected, host: 'notes--acme.kody.run' },
 		{ ...expected, host: 'evil.example.com' },
 	]) {
-		await expect(consume(bound, { expected: wrong })).resolves.toBeNull()
+		await expect(
+			runEdge(consume(bound, { expected: wrong })),
+		).resolves.toBeNull()
 	}
-	await expect(consume(bound)).resolves.toEqual(claims)
+	await expect(runEdge(consume(bound))).resolves.toEqual(claims)
 
 	// Expired, and a link dated further out than a link can be.
-	const stale = (await mint()).token
+	const stale = (await runEdge(mint())).token
 	await expect(
-		consume(stale, { now: now + packageAppOpenLinkTtlMs }),
+		runEdge(consume(stale, { now: now + packageAppOpenLinkTtlMs })),
 	).resolves.toBeNull()
-	await expect(consume(stale, { now: now - 1000 })).resolves.toBeNull()
+	await expect(runEdge(consume(stale, { now: now - 1000 }))).resolves.toBeNull()
 
 	// Tampered payload or signature, and malformed tokens.
-	const [payload = '', signature = ''] = (await mint()).token.split('.')
+	const [payload = '', signature = ''] = (await runEdge(mint())).token.split(
+		'.',
+	)
 	const widened = Buffer.from(
 		JSON.stringify({
 			...JSON.parse(Buffer.from(payload, 'base64url').toString()),
@@ -103,7 +107,7 @@ test('an open link is exchanged once, within five minutes, for the credential it
 		`${payload}.${signature}.extra`,
 		'',
 	]) {
-		await expect(consume(forged)).resolves.toBeNull()
+		await expect(runEdge(consume(forged))).resolves.toBeNull()
 	}
 })
 
@@ -113,19 +117,23 @@ test('an open link fails closed when it cannot be burned', async () => {
 		'Package app open link replay check failed.',
 	])
 	const env = await createTestEnv({ db: 'missing' })
-	const { token } = await createPackageAppOpenLinkToken({ env, claims })
+	const { token } = await runEdge(
+		createPackageAppOpenLinkToken({ env, claims }),
+	)
 	await expect(
-		consumePackageAppOpenLinkToken({ env, token, expected }),
+		runEdge(consumePackageAppOpenLinkToken({ env, token, expected })),
 	).resolves.toBeNull()
 })
 
 test('concurrent exchanges of one open link have exactly one winner', async () => {
 	silenceExpectedConsoleWarns(['Package app open link rejected.'])
 	const env = await createTestEnv()
-	const { token } = await createPackageAppOpenLinkToken({ env, claims })
+	const { token } = await runEdge(
+		createPackageAppOpenLinkToken({ env, claims }),
+	)
 	const results = await Promise.all(
 		Array.from({ length: 8 }, () =>
-			consumePackageAppOpenLinkToken({ env, token, expected }),
+			runEdge(consumePackageAppOpenLinkToken({ env, token, expected })),
 		),
 	)
 	expect(results.filter(Boolean)).toHaveLength(1)
@@ -134,7 +142,9 @@ test('concurrent exchanges of one open link have exactly one winner', async () =
 test('an open link is not a handoff token and its session is not a Kody account session', async () => {
 	silenceExpectedConsoleWarns(['Package app handoff rejected.'])
 	const env = await createTestEnv()
-	const { token } = await createPackageAppOpenLinkToken({ env, claims })
+	const { token } = await runEdge(
+		createPackageAppOpenLinkToken({ env, claims }),
+	)
 	await expect(
 		runEdge(
 			consumePackageAppHandoffToken({
@@ -211,9 +221,9 @@ test('an open link is not a handoff token and its session is not a Kody account 
 	// Replayed under the account cookie name, it is not an account session.
 	setAuthSessionSecret(cookieSecret)
 	await expect(
-		readParsedAuthSession(request('__Host-kody_session')),
+		runEdge(readParsedAuthSession(request('__Host-kody_session'))),
 	).resolves.toBeNull()
 	await expect(
-		readParsedAuthSession(request('kody_session')),
+		runEdge(readParsedAuthSession(request('kody_session'))),
 	).resolves.toBeNull()
 })

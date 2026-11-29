@@ -107,18 +107,16 @@ const resolveRequestFeatureFlags = Effect.fn(
 		return defaultFeatureFlags()
 	}
 	return yield* Effect.gen(function* () {
-		const org = orgSlug
-			? yield* getOrgBySlug(env.APP_DB, orgSlug)
-			: null
+		const org = orgSlug ? yield* getOrgBySlug(env.APP_DB, orgSlug) : null
 		const evaluations = yield* getFeatureFlagEvaluationsForUser(
-					env.APP_DB,
-					user.userId,
-					org ? { orgId: org.id } : null,
-				)
+			env.APP_DB,
+			user.userId,
+			org ? { orgId: org.id } : null,
+		)
 		yield* recordFeatureFlagExposures(env, {
-				stableUserId: user.stableUserId,
-				evaluations,
-			})
+			stableUserId: user.stableUserId,
+			evaluations,
+		})
 		const flags = {} as EvaluatedFeatureFlags
 		for (const key of featureFlagKeys) {
 			flags[key] = evaluations[key].enabled
@@ -162,10 +160,11 @@ export const loadRequestFeatureFlags = Effect.fn(
 	const cacheKey = orgSlug ?? ''
 	let pending = byOrg.get(cacheKey)
 	if (!pending) {
-		pending = yield* Effect.cached(
+		const evaluated = yield* Effect.cached(
 			resolveRequestFeatureFlags(env, user, orgSlug),
 		)
-		byOrg.set(cacheKey, pending)
+		byOrg.set(cacheKey, evaluated)
+		return yield* evaluated
 	}
 	return yield* pending
 })
@@ -186,10 +185,9 @@ export const prefetchRequestFeatureFlagsForHtmlPage = Effect.fn(
 	}
 	// Overlap flag evaluation with page-data loading. `loadSessionInfo`
 	// joins the same cached evaluation.
-	yield* Effect.forkDetach(
-		loadRequestFeatureFlags(request, env, user).pipe(
-			Effect.catchCause(() => Effect.void),
-		),
+	yield* loadRequestFeatureFlags(request, env, user).pipe(
+		Effect.catchCause(() => Effect.void),
+		Effect.forkDetach,
 	)
 })
 

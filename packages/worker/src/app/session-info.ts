@@ -119,13 +119,13 @@ const loadSessionGuestInfo = Effect.fn('session-info.loadSessionGuestInfo')(
 		const guest = yield* readGuestAccountByPerson(env.APP_DB, personId)
 		if (!guest || guest.claimedAt) return null
 		const claimUrl = yield* readGuestClaimUrl(
-				env,
-				getAppBaseUrl({ env, requestUrl: request.url }),
-				guest,
-			)
+			env,
+			getAppBaseUrl({ env, requestUrl: request.url }),
+			guest,
+		)
 		if (!claimUrl) return null
 		return {
-			phase: guestPhase(guest.expiresAt),
+			phase: yield* guestPhase(guest.expiresAt),
 			claimUrl,
 			fullAccessUntil: guest.expiresAt,
 			deleteAt: guest.deleteAt,

@@ -18,7 +18,7 @@ test('loadSessionInfo signs out a deleting account and clears the session cookie
 		email: 'deleting@example.com',
 		rememberMe: false,
 	}
-	const cookie = await createAuthCookie(session, false)
+	const cookie = await runEdge(createAuthCookie(session, false))
 	const env = {
 		COOKIE_SECRET: testCookieSecret,
 		APP_DB: {

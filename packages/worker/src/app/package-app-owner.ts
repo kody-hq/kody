@@ -1,8 +1,6 @@
 // effect-edge: Promise callbacks for request infrastructure
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
@@ -21,7 +19,7 @@ import {
 	invokeContractFreshnessTtlMs,
 } from '#worker/package-invocations/invoke-contract-cache.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
-import { memoizePerRequest } from '#worker/request-context.ts'
+import { memoizeAppEffectPerRequest } from '#app/request-cache.ts'
 import {
 	parsePersonId,
 	personalOrgId,
@@ -108,36 +106,32 @@ export const resolvePackageAppOrgOwnerByHandle = Effect.fn(
 	// One package-app request resolves its handle from several steps (profile
 	// app check, retired slug redirect, serve). The request memo keeps a miss
 	// to one handle and org read per request.
-	return yield* legacy('request-context.memoizePerRequest', () =>
-		memoizePerRequest({
-			key: `package-app-org-owner:${cacheKey}`,
-			load: () =>
-				packageAppOrgOwnerCache.getOrCreate({
-					cacheKey,
-					create: () =>
-						runEdge(
-							Effect.gen(function* () {
-								const identity = yield* findPublicOwnerIdentityByHandle({
-											db: input.env.APP_DB,
-											handle: input.handle,
-										})
-								const org = identity
-									? yield* getOrgById(input.env.APP_DB, identity.ownerId)
-									: null
-								if (!identity || !org) {
-									packageAppOrgOwnerCache.delete(cacheKey)
-									return null
-								}
-								return {
-									userId: identity.ownerId,
-									username: identity.handle,
-									displayName: org.display_name?.trim() || org.slug,
-								}
-							}),
-						),
-				}),
-		}),
-	)
+	return yield* memoizeAppEffectPerRequest({
+		key: `package-app-org-owner:${cacheKey}`,
+		load: () =>
+			packageAppOrgOwnerCache.getOrCreate({
+				cacheKey,
+				create: () =>
+					Effect.gen(function* () {
+						const identity = yield* findPublicOwnerIdentityByHandle({
+							db: input.env.APP_DB,
+							handle: input.handle,
+						})
+						const org = identity
+							? yield* getOrgById(input.env.APP_DB, identity.ownerId)
+							: null
+						if (!identity || !org) {
+							packageAppOrgOwnerCache.delete(cacheKey)
+							return null
+						}
+						return {
+							userId: identity.ownerId,
+							username: identity.handle,
+							displayName: org.display_name?.trim() || org.slug,
+						}
+					}),
+			}),
+	})
 })
 
 export function invalidatePackageAppOwnerCache(input: {
@@ -212,43 +206,39 @@ const loadPackageAppOwnerRowWithCache = Effect.fn(
 }): Effect.fn.Return<CachedPackageAppOwnerRow | null, unknown> {
 	const cacheKey = input.stableUserId
 	return yield* packageAppOwnerRowCache.getOrCreate({
-			cacheKey,
-			create: () =>
-				runEdge(
-					Effect.gen(function* () {
-						const db = createDb(input.env.APP_DB)
-						const userRecord = yield* d1(
-							'package-app-owner.loadPackageAppOwnerRowWithCache.findOne',
-							() =>
-								db.findOne(usersTable, {
-									where: { stable_user_id: input.stableUserId },
-								}),
-						).pipe(Effect.mapError(outboundCause))
-						if (!userRecord) {
-							// Do not retain misses: a just-created user must be visible on the
-							// next lookup instead of after the TTL.
-							packageAppOwnerRowCache.delete(cacheKey)
-							return null
-						}
-						// findOne can still return a soft-deleted row; refuse tombstones.
-						if (userRecord.deleted_at) {
-							packageAppOwnerRowCache.delete(cacheKey)
-							return null
-						}
-						return {
-							userId: personalOrgId(
-								personIdFromStored(userRecord.stable_user_id),
-							),
-							personalOrgId: personalOrgIdFromUserRow(userRecord),
-							username: userRecord.username,
-							email: userRecord.email,
-							deletingAt: userRecord.deleting_at ?? null,
-							suspendedAt: userRecord.suspended_at ?? null,
-							passwordChangedAt: userRecord.password_changed_at ?? null,
-						}
-					}),
-				),
-		})
+		cacheKey,
+		create: () =>
+			Effect.gen(function* () {
+				const db = createDb(input.env.APP_DB)
+				const userRecord = yield* d1(
+					'package-app-owner.loadPackageAppOwnerRowWithCache.findOne',
+					() =>
+						db.findOne(usersTable, {
+							where: { stable_user_id: input.stableUserId },
+						}),
+				).pipe(Effect.mapError(outboundCause))
+				if (!userRecord) {
+					// Do not retain misses: a just-created user must be visible on the
+					// next lookup instead of after the TTL.
+					packageAppOwnerRowCache.delete(cacheKey)
+					return null
+				}
+				// findOne can still return a soft-deleted row; refuse tombstones.
+				if (userRecord.deleted_at) {
+					packageAppOwnerRowCache.delete(cacheKey)
+					return null
+				}
+				return {
+					userId: personalOrgId(personIdFromStored(userRecord.stable_user_id)),
+					personalOrgId: personalOrgIdFromUserRow(userRecord),
+					username: userRecord.username,
+					email: userRecord.email,
+					deletingAt: userRecord.deleting_at ?? null,
+					suspendedAt: userRecord.suspended_at ?? null,
+					passwordChangedAt: userRecord.password_changed_at ?? null,
+				}
+			}),
+	})
 })
 
 /**

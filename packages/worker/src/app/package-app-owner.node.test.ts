@@ -20,7 +20,7 @@ async function seedOwnerUser() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const email = 'pkg-owner-cache@example.com'
-	const passwordHash = await createPasswordHash('password-ok')
+	const passwordHash = await runEdge(createPasswordHash('password-ok'))
 	const stableUserId = testStableUserIdFromEmail(email)
 	sqlite.exec(`
 		INSERT INTO users (
@@ -41,6 +41,7 @@ const oauthHelpers = {
 	revokeGrant: async () => {},
 } as never
 
+// effect-migration: needs packages/worker/src/admin/users-data.ts:updateAdminUserSuspension to pass a clock Date into utcSqliteTimestamp
 test('admin suspend and unsuspend invalidate the owner cache through real users-data', async () => {
 	const { env, stableUserId, d1 } = await seedOwnerUser()
 	invalidatePackageAppOwnerCache({ stableUserId })
@@ -54,10 +55,12 @@ test('admin suspend and unsuspend invalidate the owner cache through real users-
 	)
 	expect(warm).not.toBeNull()
 
-	await updateAdminUserSuspension(d1, {
-		stableUserId,
-		suspended: true,
-	})
+	await runEdge(
+		updateAdminUserSuspension(d1, {
+			stableUserId,
+			suspended: true,
+		}),
+	)
 	expect(
 		await runEdge(
 			resolvePackageAppOwnerByStableUserId({
@@ -68,10 +71,12 @@ test('admin suspend and unsuspend invalidate the owner cache through real users-
 		),
 	).toBeNull()
 
-	await updateAdminUserSuspension(d1, {
-		stableUserId,
-		suspended: false,
-	})
+	await runEdge(
+		updateAdminUserSuspension(d1, {
+			stableUserId,
+			suspended: false,
+		}),
+	)
 	expect(
 		await runEdge(
 			resolvePackageAppOwnerByStableUserId({
@@ -113,6 +118,7 @@ test('soft-deleted owners resolve to null and db-id invalidation still clears ca
 	).toBeNull()
 })
 
+// effect-migration: needs packages/worker/src/app/apply-password-change.ts:applyPasswordChange to pass a clock Date into utcSqliteTimestamp
 test('applyPasswordChange invalidates sessions issued before the stamp', async () => {
 	const { env, stableUserId, db, d1 } = await seedOwnerUser()
 	invalidatePackageAppOwnerCache({ stableUserId })
@@ -127,14 +133,16 @@ test('applyPasswordChange invalidates sessions issued before the stamp', async (
 		),
 	).not.toBeNull()
 
-	const result = await applyPasswordChange({
-		db,
-		d1,
-		helpers: oauthHelpers,
-		userId: 1,
-		stableUserId: ownerIdFromStored(stableUserId),
-		password: 'new-password-ok',
-	})
+	const result = await runEdge(
+		applyPasswordChange({
+			db,
+			d1,
+			helpers: oauthHelpers,
+			userId: 1,
+			stableUserId: ownerIdFromStored(stableUserId),
+			password: 'new-password-ok',
+		}),
+	)
 	if (!result.ok)
 		throw new Error(
 			'Password change must succeed before checking session invalidation',

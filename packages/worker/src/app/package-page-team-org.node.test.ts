@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -103,24 +104,28 @@ async function createEnv() {
 		APP_DB: createD1FromSqlite(sqlite),
 		APP_BASE_URL: 'https://kody.test',
 	} as unknown as Env
-	await retirePackageSlug({
-		db: env.APP_DB,
-		userId: teamId,
-		packageId: 'pkg-shared',
-		oldSlug: 'old-shared',
-		newSlug: 'shared',
-	})
+	await runEdge(
+		retirePackageSlug({
+			db: env.APP_DB,
+			userId: teamId,
+			packageId: 'pkg-shared',
+			oldSlug: 'old-shared',
+			newSlug: 'shared',
+		}),
+	)
 	return env
 }
 
 function loadAs(env: Env, personId: string | null, kodyId: string) {
-	mocks.readAuthenticatedAppUser.mockResolvedValue(
-		personId
-			? {
-					username: personId,
-					mcpUser: { userId: personId, username: personId },
-				}
-			: null,
+	mocks.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(
+			personId
+				? {
+						username: personId,
+						mcpUser: { userId: personId, username: personId },
+					}
+				: null,
+		),
 	)
 	return runEdge(
 		loadPackagePage({

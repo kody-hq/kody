@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import { env, exports } from 'cloudflare:workers'
 import { beforeEach, expect, test } from 'vitest'
 import { ensurePackageAppCustomHostnamesTestSchema } from '#worker/test-support/package-app-custom-hostnames-test-schema.ts'
@@ -42,6 +43,10 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 // original port, and identical ports would hide that.
 
 beforeEach(async () => {
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
+	await runEdge(
+		ensureUsersTestSchema({ db: env.APP_DB, columns: ['email_verified_at'] }),
+	)
 	await ensurePackageAppCustomHostnamesTestSchema()
 })
 
@@ -113,13 +118,15 @@ async function seedOwnerSessionCookie() {
 		username: ownerUsername,
 	})
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const setCookie = await createAuthCookie(
-		{
-			stableUserId: testStableUserIdFromEmail(ownerEmail),
-			email: ownerEmail,
-			rememberMe: false,
-		},
-		true,
+	const setCookie = await runEdge(
+		createAuthCookie(
+			{
+				stableUserId: testStableUserIdFromEmail(ownerEmail),
+				email: ownerEmail,
+				rememberMe: false,
+			},
+			true,
+		),
 	)
 	return setCookie.split(';')[0] ?? ''
 }
@@ -135,13 +142,15 @@ const teamDemoAppOrigin = `https://demo--${teamOrgSlug}.packages.isolated.test`
 
 async function sessionCookieFor(email: string) {
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const setCookie = await createAuthCookie(
-		{
-			stableUserId: testStableUserIdFromEmail(email),
-			email,
-			rememberMe: false,
-		},
-		true,
+	const setCookie = await runEdge(
+		createAuthCookie(
+			{
+				stableUserId: testStableUserIdFromEmail(email),
+				email,
+				rememberMe: false,
+			},
+			true,
+		),
 	)
 	return setCookie.split(';')[0] ?? ''
 }
@@ -150,7 +159,7 @@ async function seedTeamOrgPackageAppFixture() {
 	await ensureAuditEventsTestSchema(env.AUDIT_DB)
 	await ensureRbacTestSchema(env.APP_DB)
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	try {
 		await env.APP_DB.prepare(
 			`ALTER TABLE users ADD COLUMN password_changed_at TEXT`,
@@ -613,9 +622,11 @@ test('production package apps fail closed when origin isolation is missing or un
 		runtime: 'production',
 	})
 	consoleError.mockImplementation(() => {})
-	const inlineResponse = await handlePackageAppRequest(
-		new Request(`${appOrigin}/@${ownerUsername}/packages/demo`),
-		env,
+	const inlineResponse = await runEdge(
+		handlePackageAppRequest(
+			new Request(`${appOrigin}/@${ownerUsername}/packages/demo`),
+			env,
+		),
 	)
 	expect(consoleError).toHaveBeenCalledWith(
 		'package-app-http-error',

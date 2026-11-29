@@ -1,4 +1,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
+import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env, exports } from 'cloudflare:workers'
@@ -45,6 +47,10 @@ beforeEach(async () => {
 	mutableEnv.PACKAGE_APP_BASE_URL = 'https://packages.isolated.test'
 	mutableEnv.SENTRY_ENVIRONMENT = 'production'
 	setAuthSessionSecret(env.COOKIE_SECRET)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
+	await runEdge(
+		ensureUsersTestSchema({ db: env.APP_DB, columns: ['email_verified_at'] }),
+	)
 	await seedPackageAppAccessFixture()
 	sessions.clear()
 	for (const person of Object.values(accessFixture.people)) {
@@ -130,7 +136,7 @@ async function revokeMemberGrant() {
 			`DELETE FROM grant_permissions WHERE grant_id = 'grant-cost-member'`,
 		),
 		env.APP_DB.prepare(`DELETE FROM grants WHERE id = 'grant-cost-member'`),
-		bumpAccessEpochStatement(env.APP_DB, accessFixture.orgId),
+		await runEdge(bumpAccessEpochStatement(env.APP_DB, accessFixture.orgId)),
 	])
 }
 
@@ -187,36 +193,44 @@ test('private app sign-in and execute gates cover pages, assets, and realtime', 
 
 test('app visibility writes bump the org access epoch; projection refreshes do not', async () => {
 	const before = await readEpoch()
-	await updateSavedPackage(env.APP_DB, {
-		userId: accessFixture.orgId,
-		packageId: accessFixture.privateApp.id,
-		description: 'refreshed on publish',
-		audit: null,
-	})
+	await runEdge(
+		updateSavedPackage(env.APP_DB, {
+			userId: accessFixture.orgId,
+			packageId: accessFixture.privateApp.id,
+			description: 'refreshed on publish',
+			audit: null,
+		}),
+	)
 	expect(await readEpoch()).toBe(before)
 
-	await updateSavedPackage(env.APP_DB, {
-		userId: accessFixture.orgId,
-		packageId: accessFixture.privateApp.id,
-		hidden: false,
-		audit: null,
-	})
+	await runEdge(
+		updateSavedPackage(env.APP_DB, {
+			userId: accessFixture.orgId,
+			packageId: accessFixture.privateApp.id,
+			hidden: false,
+			audit: null,
+		}),
+	)
 	expect(await readEpoch()).toBe(before + 1)
 
 	// A stale visibility edit, or deleting a package that is already gone,
 	// changes no row and keeps the epoch.
-	const staleChanged = await updateSavedPackage(env.APP_DB, {
-		userId: accessFixture.orgId,
-		packageId: accessFixture.privateApp.id,
-		hidden: true,
-		expectedUpdatedAt: '2000-01-01T00:00:00.000Z',
-		audit: null,
-	})
+	const staleChanged = await runEdge(
+		updateSavedPackage(env.APP_DB, {
+			userId: accessFixture.orgId,
+			packageId: accessFixture.privateApp.id,
+			hidden: true,
+			expectedUpdatedAt: '2000-01-01T00:00:00.000Z',
+			audit: null,
+		}),
+	)
 	expect(staleChanged).toBe(false)
-	const missingDeleted = await deleteSavedPackage(env.APP_DB, {
-		userId: accessFixture.orgId,
-		packageId: 'missing-package',
-	})
+	const missingDeleted = await runEdge(
+		deleteSavedPackage(env.APP_DB, {
+			userId: accessFixture.orgId,
+			packageId: 'missing-package',
+		}),
+	)
 	expect(missingDeleted).toBe(false)
 	expect(await readEpoch()).toBe(before + 1)
 })
