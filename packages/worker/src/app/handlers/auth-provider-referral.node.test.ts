@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
 import { setOauthPendingSignupSecret } from '#app/oauth-pending-signup.ts'
 import { rewardReferralForPaidInvoice } from '#worker/entitlements/referral-program.ts'
@@ -118,12 +119,14 @@ async function holdReferral(
 		)
 		.run(input.referrerOrgId, input.refereeStableUserId)
 	await expect(
-		rewardReferralForPaidInvoice({
-			db,
-			refereeStableUserId: input.refereeStableUserId,
-			invoiceId: 'in_held',
-			invoiceQualifies: true,
-		}),
+		Effect.runPromise(
+			rewardReferralForPaidInvoice({
+				db,
+				refereeStableUserId: input.refereeStableUserId,
+				invoiceId: 'in_held',
+				invoiceQualifies: true,
+			}),
+		),
 	).resolves.toEqual({ outcome: 'held_unverified' })
 }
 

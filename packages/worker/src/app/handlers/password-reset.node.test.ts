@@ -126,17 +126,17 @@ async function requestReset(
 ) {
 	const bindings = createEnv(env, options)
 	const deferred = new Array<Promise<unknown>>()
-	const response = await runEdge(
-		runWithDeferredWork(
-			(promise) => deferred.push(promise),
-			() =>
+	const response = await runWithDeferredWork(
+		(promise) => deferred.push(promise),
+		() =>
+			runEdge(
 				requestWebsitePasswordReset({
 					env: bindings,
 					request: new Request(url),
 					url: new URL(url),
 					body,
 				}),
-		),
+			),
 	)
 	return { response, flush: () => Promise.all(deferred) }
 }

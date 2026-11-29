@@ -83,7 +83,9 @@ async function getPackages(env: Env, orgSlug: string) {
 		}
 	return {
 		status: 200,
-		data: await mocks.loadProfileData(env, request, user.username),
+		data: await runEdge<ReturnType<Mock>, unknown>(
+			mocks.loadProfileData(env, request, user.username),
+		),
 	}
 }
 

@@ -51,10 +51,12 @@ test('profile OG image public PNG, avatar fallback, and unavailable profiles', a
 	mocks.getCommunityProfileByUsername.mockReturnValue(
 		Effect.succeed(publicProfile),
 	)
-	mocks.getUserAvatarObject.mockResolvedValue({
-		httpMetadata: { contentType: 'image/png' },
-		arrayBuffer: async () => tinyPng.buffer.slice(0),
-	})
+	mocks.getUserAvatarObject.mockReturnValue(
+		Effect.succeed({
+			httpMetadata: { contentType: 'image/png' },
+			arrayBuffer: async () => tinyPng.buffer.slice(0),
+		}),
+	)
 	mocks.renderProfileOgImage.mockReturnValue(Effect.succeed(tinyPng))
 
 	const handler = createProfileOgImageHandler({} as Env)

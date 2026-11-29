@@ -45,8 +45,8 @@ vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
 
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({
-		softDeleteJobsForUser: vi.fn(async () => 0),
-		restoreJobsForUser: vi.fn(async () => 0),
+		softDeleteJobsForUser: vi.fn(() => Effect.succeed(0)),
+		restoreJobsForUser: vi.fn(() => Effect.succeed(0)),
 	}),
 	jobsService: () => null,
 }))
@@ -287,11 +287,13 @@ test('google sign-in after deleting the account starts a fresh account that recl
 	).toBe(1)
 
 	await expect(
-		restoreUserAccount({
-			env,
-			userId: ownerIdFromStored(stableUserId),
-			now: deletedAt,
-		}),
+		runEdge(
+			restoreUserAccount({
+				env,
+				userId: ownerIdFromStored(stableUserId),
+				now: deletedAt,
+			}),
+		),
 	).rejects.toThrow('user_superseded_by_new_signup')
 	const deletedOrgId = (
 		sqlite
@@ -300,7 +302,9 @@ test('google sign-in after deleting the account starts a fresh account that recl
 	).personal_org_id
 	if (deletedOrgId) {
 		await expect(
-			restoreOrg({ env, orgId: deletedOrgId as never, now: deletedAt }),
+			runEdge(
+				restoreOrg({ env, orgId: deletedOrgId as never, now: deletedAt }),
+			),
 		).rejects.toThrow('org_superseded_by_new_signup')
 	}
 })
@@ -388,17 +392,17 @@ test('password reset for a soft-deleted account mails the release link, not a re
 	consoleWarn.mockImplementation(() => {})
 	const url = new URL('http://example.com/reset-password')
 	const deferred: Array<Promise<unknown>> = []
-	const response = await runEdge(
-		runWithDeferredWork(
-			(promise) => deferred.push(promise),
-			() =>
+	const response = await runWithDeferredWork(
+		(promise) => deferred.push(promise),
+		() =>
+			runEdge(
 				requestWebsitePasswordReset({
 					env,
 					request: new Request(url, { method: 'POST' }),
 					url,
 					body: { email, ...emptyPublicFormProtection() },
 				}),
-		),
+			),
 	)
 	await Promise.all(deferred)
 	expect(response.status).toBe(200)

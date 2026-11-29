@@ -22,7 +22,7 @@ import type {
 
 const mocks = vi.hoisted(() => ({
 	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
-	loadPackageManifestBySourceId: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadPackageManifestBySourceId: vi.fn(async () => undefined) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -32,7 +32,11 @@ vi.mock('#app/authenticated-user.ts', () => ({
 
 vi.mock('#worker/package-registry/source.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageRegistrySourceModule>()),
-	loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
+	loadPackageManifestBySourceId: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: async () => mocks.loadPackageManifestBySourceId(...args),
+			catch: (error) => error,
+		}),
 }))
 
 const teamParams = { username: 'acme-clients', kodyId: 'digest' }

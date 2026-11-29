@@ -55,7 +55,7 @@ vi.mock('#app/authenticated-user.ts', () => ({
 		...args: Parameters<typeof AuthenticatedUser.readAuthenticatedAppUser>
 	) =>
 		Effect.tryPromise({
-			try: () => mockModule.readAuthenticatedAppUser(...args),
+			try: async () => mockModule.readAuthenticatedAppUser(...args),
 			catch: (error) => error as never,
 		}),
 }))
@@ -101,7 +101,7 @@ vi.mock('#app/account-integrations-data.ts', () => ({
 		>
 	) =>
 		Effect.tryPromise({
-			try: () => mockModule.loadAccountIntegrationByName(...args),
+			try: async () => mockModule.loadAccountIntegrationByName(...args),
 			catch: (error) => error as never,
 		}),
 	loadExistingConnectionSummary: (

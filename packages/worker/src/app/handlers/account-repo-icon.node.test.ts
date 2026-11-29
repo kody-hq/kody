@@ -31,7 +31,7 @@ vi.mock('./identity-icon-response.ts', async (importOriginal) => {
 		...actual,
 		identityIconNotFound: () => new Response('Not found', { status: 404 }),
 		serveIdentityIcon: (...args: Array<unknown>) =>
-			Effect.tryPromise(() => mocks.serveIdentityIcon(...args)),
+			mocks.serveIdentityIcon(...args),
 	}
 })
 

@@ -131,18 +131,22 @@ export const executeVerifyEmailChange = Effect.fn(
 	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	// The change already committed; a slow security-notice send must not hold
-	// up the success response.
+	// up the success response, so the notice starts after this turn returns.
 	waitUntil(
 		runEdge(
-			notifyFormerAddressOfEmailChange({
-				env,
-				requestUrl: request.url,
-				oldEmail: result.oldEmail,
-				newEmail: result.newEmail,
-				ip: requestIp,
-				userAgent: request.headers.get('user-agent'),
-				country: getRequestCountry(request),
-			}),
+			Effect.yieldNow.pipe(
+				Effect.andThen(
+					notifyFormerAddressOfEmailChange({
+						env,
+						requestUrl: request.url,
+						oldEmail: result.oldEmail,
+						newEmail: result.newEmail,
+						ip: requestIp,
+						userAgent: request.headers.get('user-agent'),
+						country: getRequestCountry(request),
+					}),
+				),
+			),
 		),
 	)
 

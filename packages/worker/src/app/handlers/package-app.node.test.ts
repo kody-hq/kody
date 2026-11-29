@@ -259,7 +259,10 @@ vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
 vi.mock('#worker/package-runtime/realtime-session.ts', () => ({
 	packageRealtimeSessionRpc: (..._args: Array<unknown>) => ({
 		connect: (...args: [request: Request, facet?: string | null]) =>
-			mockModule.packageRealtimeConnect(...args),
+			Effect.tryPromise({
+				try: async () => mockModule.packageRealtimeConnect(...args),
+				catch: (error) => error as never,
+			}),
 	}),
 }))
 
@@ -582,7 +585,9 @@ test('handlePackageAppRequest serves the org named in the slug when the visitor 
 			role: 'member',
 		}),
 	)
-	mockModule.createPackageAppCallerContext.mockReturnValueOnce({})
+	mockModule.createPackageAppCallerContext.mockReturnValueOnce(
+		Effect.succeed({}),
+	)
 	servePackageEntrypoint(async () => new Response('ok'))
 
 	const response = await request('/@acme/packages/example')

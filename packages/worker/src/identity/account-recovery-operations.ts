@@ -76,13 +76,16 @@ const deletedUserColumns = `id, stable_user_id, email, username, deleted_at, del
  * A deleted account its owner can still restore: inside the 30-day window,
  * not being purged, and not superseded by a fresh signup.
  */
-function toRestorableAccount(
+const toRestorableAccount = Effect.fn(
+	'account-recovery-operations.toRestorableAccount',
+)(function* (
 	row: DeletedUserRow | null,
 	now: Date,
-): RestorableAccount | null {
+): Effect.fn.Return<RestorableAccount | null> {
 	if (!row?.deleted_at || !row.stable_user_id || row.deleting_at) return null
 	if (isReleasedAccountEmail(row.email)) return null
-	if (!isWithinSoftDeleteRestoreWindow(row.deleted_at, now)) return null
+	if (!(yield* isWithinSoftDeleteRestoreWindow(row.deleted_at, now)))
+		return null
 	const deletionDate = softDeleteRestoreDeadlineIso(row.deleted_at)
 	if (!deletionDate) return null
 	return {
@@ -94,7 +97,7 @@ function toRestorableAccount(
 		deletionDate,
 		emailVerified: Boolean(row.email_verified_at),
 	}
-}
+})
 
 export const findRestorableDeletedAccountById = Effect.fn(
 	'account-recovery-operations.findRestorableDeletedAccountById',
@@ -111,7 +114,7 @@ export const findRestorableDeletedAccountById = Effect.fn(
 				.bind(userId)
 				.first<DeletedUserRow>(),
 	).pipe(Effect.mapError(outboundCause))
-	return toRestorableAccount(row, now)
+	return yield* toRestorableAccount(row, now)
 })
 
 export const findRestorableDeletedAccountByEmail = Effect.fn(
@@ -130,7 +133,7 @@ export const findRestorableDeletedAccountByEmail = Effect.fn(
 				.bind(email)
 				.first<DeletedUserRow>(),
 	).pipe(Effect.mapError(outboundCause))
-	return toRestorableAccount(row, now)
+	return yield* toRestorableAccount(row, now)
 })
 
 /**
@@ -200,7 +203,7 @@ const readRecovery = Effect.fn('account-recovery-operations.readRecovery')(
 					.bind(session.stableUserId, session.deletedAt)
 					.first<DeletedUserRow>(),
 		).pipe(Effect.mapError(outboundCause))
-		const account = toRestorableAccount(row, input.now)
+		const account = yield* toRestorableAccount(row, input.now)
 		return account ? { session, account } : null
 	},
 )
