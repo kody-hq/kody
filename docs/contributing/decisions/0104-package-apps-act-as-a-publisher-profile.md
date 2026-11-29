@@ -59,7 +59,8 @@ Kent decided on 2026-11-28:
 8. **A carried-forward approval carries its grants.** When an approved public
    app's next publish asks for nothing new, its approval carries forward, and
    the approved grants are applied to the new commit's profile, which is new
-   when the publisher changed. Both the publisher and the original approver must
+   when the publisher changed. Publishing an approved commit again keeps its
+   approval the same way. Both the publisher and the original approver must
    still hold the access live; otherwise calls stay denied and the owner gets
    the waiting item.
 
