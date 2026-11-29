@@ -211,7 +211,9 @@ export const ecpHostOperatorOnlyFeature = 'host-operator-only'
  * The daemon starts a committed run only after Kody confirms it heard the
  * daemon was ready (`run.commit` with `startAck`, then `run.ready`, then
  * `run.start`). A run lost before `run.ready` never started, so Kody can
- * send it to the next target. Older daemons start on `run.commit`.
+ * send it to the next target. Daemons from CLI releases before this feature
+ * start on `run.commit`; Kody keeps serving them, as it does for every
+ * feature here, and treats their lost runs as possibly started.
  */
 export const ecpRunStartAckFeature = 'run-start-ack'
 /**
