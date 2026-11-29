@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -120,14 +121,16 @@ async function setFromLocalRun(teamPlan: 'free' | 'pro') {
 	const { env, writeLimits } = createEnv(db)
 	const callerContext = memberInTeamOrg()
 	expect(ownerIdFromCaller(callerContext)).toBe(teamOrgId)
-	const binding = await signLocalExecutePackageBinding({
-		env,
-		packageId,
-		subject: {
-			org: ownerIdFromCaller(callerContext),
-			actor: callerContext.request?.actor?.userId ?? null,
-		},
-	})
+	const binding = await Effect.runPromise(
+		signLocalExecutePackageBinding({
+			env,
+			packageId,
+			subject: {
+				org: ownerIdFromCaller(callerContext),
+				actor: callerContext.request?.actor?.userId ?? null,
+			},
+		}),
+	)
 	const tools = await runEdge(
 		createCapabilityProxyPackageHostTools({
 			env,

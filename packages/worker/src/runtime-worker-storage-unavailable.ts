@@ -17,6 +17,12 @@ const retryAfterSeconds = '5'
  * forward. Every other error still throws.
  */
 export function respondToRuntimeStorageUnavailable(
+	run: () => Effect.Effect<Response, unknown>,
+): Effect.Effect<Response, unknown>
+export function respondToRuntimeStorageUnavailable(
+	run: () => Promise<Response>,
+): Effect.Effect<Response, unknown>
+export function respondToRuntimeStorageUnavailable(
 	run: () => Promise<Response> | Effect.Effect<Response, unknown>,
 ) {
 	return Effect.try({ try: run, catch: (error) => error }).pipe(

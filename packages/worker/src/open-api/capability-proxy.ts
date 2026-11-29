@@ -1,8 +1,8 @@
 // effect-edge: credential client tool callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { z } from 'zod'
@@ -221,35 +221,35 @@ export function createCapabilityProxyCredentialClientTools(
 			runEdge(
 				Effect.gen(function* () {
 					if (!isLocalExecutePackageBindingToken(requested)) return null
-					const { entryPackageIds } = yield* verifyLocalExecutePackageBindingClaims({
-								env: ctx.env,
-								token: requested,
-								subject: {
-									org: ownerIdFromCaller(ctx.callerContext),
-									actor: request.actor?.userId ?? null,
-								},
-							}).pipe(
-						Effect.tapError((error) =>
-							Effect.sync(() =>
-								reportHandledError('capability_proxy.binding_claims', error),
+					const { entryPackageIds } =
+						yield* verifyLocalExecutePackageBindingClaims({
+							env: ctx.env,
+							token: requested,
+							subject: {
+								org: ownerIdFromCaller(ctx.callerContext),
+								actor: request.actor?.userId ?? null,
+							},
+						}).pipe(
+							Effect.tapError((error) =>
+								Effect.sync(() =>
+									reportHandledError('capability_proxy.binding_claims', error),
+								),
 							),
-						),
-						Effect.orElseSucceed(() => ({ entryPackageIds: [] })),
-					)
+							Effect.orElseSucceed(() => ({ entryPackageIds: [] })),
+						)
 					if (entryPackageIds.length === 0) return null
 					const cacheKey = entryPackageIds.join('\n')
-					let entries = runEntriesByKey.get(cacheKey)
-					if (!entries) {
-						entries = yield* Effect.cached(
-							loadRunCredentialNeedEntries({
-									env: ctx.env,
-									orgId: request.org.id,
-									packageIds: entryPackageIds,
-									request,
-								}).pipe(Effect.map((loaded) => loaded.entries)),
-						)
-						runEntriesByKey.set(cacheKey, entries)
-					}
+					const existing = runEntriesByKey.get(cacheKey)
+					if (existing) return yield* existing
+					const entries = yield* Effect.cached(
+						loadRunCredentialNeedEntries({
+							env: ctx.env,
+							orgId: request.org.id,
+							packageIds: entryPackageIds,
+							request,
+						}).pipe(Effect.map((loaded) => loaded.entries)),
+					)
+					runEntriesByKey.set(cacheKey, entries)
 					return yield* entries
 				}),
 			),
@@ -298,18 +298,20 @@ const refreshMcpServerTools = Effect.fn('open-api.refreshMcpServerTools')(
 		const userId = ownerIdFromCaller(ctx.callerContext)
 		if (!userId) return false
 		return yield* createMcpClientHubClient({
-				env: ctx.env,
-				userId,
-				...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
-			}).refreshServer({ serverId }).pipe(
-			Effect.map((result) => result.state === 'ready'),
-			Effect.tapError((error) =>
-				Effect.sync(() =>
-					reportHandledError('mcp.unknown_tool_refresh', error),
+			env: ctx.env,
+			userId,
+			...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
+		})
+			.refreshServer({ serverId })
+			.pipe(
+				Effect.map((result) => result.state === 'ready'),
+				Effect.tapError((error) =>
+					Effect.sync(() =>
+						reportHandledError('mcp.unknown_tool_refresh', error),
+					),
 				),
-			),
-			Effect.orElseSucceed(() => false),
-		)
+				Effect.orElseSucceed(() => false),
+			)
 	},
 )
 
@@ -356,26 +358,26 @@ const callKodyPath = Effect.fn('open-api.callKodyPath')(function* (input: {
 			: null
 	const loadToolContext = () =>
 		buildKodyToolContext(ctx.env, ctx.callerContext, {
-				...(localPackageStamp ? { localPackageStamp } : {}),
-				trackSecretInputValue: (value) => redactor.track(value),
-				additionalTools: packageHostTools,
-				workflowTools: createWorkflowTools({
-					env: ctx.env,
-					callerContext: ctx.callerContext,
-					packageContext: null,
-				}),
-				openApiPrincipal: toCapabilityOpenApiPrincipal(ctx.principal),
-				localExecuteHop: true,
-				...(ctx.callerContext.request
-					? {
-							credentialClientBinding: capabilityProxyCredentialClientBinding(
-								ctx.callerContext.request,
-							),
-						}
-					: {}),
-				...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
-				...(credentialClientTools ? { credentialClientTools } : {}),
-			})
+			...(localPackageStamp ? { localPackageStamp } : {}),
+			trackSecretInputValue: (value) => redactor.track(value),
+			additionalTools: packageHostTools,
+			workflowTools: createWorkflowTools({
+				env: ctx.env,
+				callerContext: ctx.callerContext,
+				packageContext: null,
+			}),
+			openApiPrincipal: toCapabilityOpenApiPrincipal(ctx.principal),
+			localExecuteHop: true,
+			...(ctx.callerContext.request
+				? {
+						credentialClientBinding: capabilityProxyCredentialClientBinding(
+							ctx.callerContext.request,
+						),
+					}
+				: {}),
+			...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
+			...(credentialClientTools ? { credentialClientTools } : {}),
+		})
 	const { tools, mcpServers } = yield* loadToolContext()
 	if (path[1] === 'mcp') {
 		const [, , serverName, toolName] = path
@@ -439,11 +441,8 @@ const callKodyPath = Effect.fn('open-api.callKodyPath')(function* (input: {
 				),
 			)
 		}
-		const found = tool
 		return yield* invokeCapability(
-			legacy('open-api.invokeNamedMcpTool', () =>
-				Promise.resolve(found(args[0])),
-			),
+			legacy('open-api.mcpTool', () => tool(args[0])),
 		)
 	}
 	const tool = name && Object.hasOwn(tools, name) ? tools[name] : undefined
@@ -453,7 +452,7 @@ const callKodyPath = Effect.fn('open-api.callKodyPath')(function* (input: {
 		)
 	}
 	return yield* invokeCapability(
-		legacy('open-api.invokeRuntimeTool', () => Promise.resolve(tool(args[0]))),
+		legacy('open-api.runtimeTool', () => tool(args[0])),
 	)
 })
 
@@ -503,11 +502,7 @@ const dispatchCapabilityProxyCall = Effect.fn(
 			callerContext: ctx.callerContext,
 			packageContext: null,
 		})
-		return yield* invokeCapability(
-			legacy('open-api.invokeWorkflowCreate', () =>
-				Promise.resolve(workflowTools.create(call.args[0] as never)),
-			),
-		)
+		return yield* invokeCapability(workflowTools.create(call.args[0] as never))
 	}
 	return yield* Effect.fail(
 		notFound(

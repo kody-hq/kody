@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -228,21 +229,25 @@ test('CapabilityProxy refuses cliCredentialBootstrap from execute --local', asyn
 })
 
 test('Open API token callers cannot escalate scopes when minting CLI bootstrap credentials', async () => {
-	const error = await openApiBootstrap(bootstrapDb(), {
-		scopes: ['token:delete'],
-		idle_ttl_seconds: 60,
-	}).catch((value: unknown) => value)
+	const error = await Effect.runPromise(
+		openApiBootstrap(bootstrapDb(), {
+			scopes: ['token:delete'],
+			idle_ttl_seconds: 60,
+		}),
+	).catch((value: unknown) => value)
 	expect(error).toMatchObject({
 		message: expect.stringMatching(/scopes it does not hold/),
 	})
 })
 
 test('Open API token callers get bootstrap lifetime capped to the parent token lifetime', async () => {
-	const result = (await openApiBootstrap(bootstrapDb(), {
-		scopes: ['org:execute'],
-		idle_ttl_seconds: 60,
-		max_lifetime_seconds: 7200,
-	})) as { max_lifetime_seconds: number }
+	const result = (await Effect.runPromise(
+		openApiBootstrap(bootstrapDb(), {
+			scopes: ['org:execute'],
+			idle_ttl_seconds: 60,
+			max_lifetime_seconds: 7200,
+		}),
+	)) as { max_lifetime_seconds: number }
 	expect(result.max_lifetime_seconds).toBeLessThanOrEqual(3600)
 	expect(result.max_lifetime_seconds).toBeGreaterThan(3000)
 })

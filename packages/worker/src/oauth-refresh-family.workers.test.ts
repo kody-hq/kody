@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import * as Effect from 'effect/Effect'
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
@@ -74,10 +75,12 @@ async function createS256CodeChallenge(verifier: string) {
 }
 
 async function seedWorkerUser(email: string, password: string) {
-	await ensureUsersTestSchema({
-		db: env.APP_DB,
-		columns: ['email_verified_at'],
-	})
+	await Effect.runPromise(
+		ensureUsersTestSchema({
+			db: env.APP_DB,
+			columns: ['email_verified_at'],
+		}),
+	)
 	await env.APP_DB.prepare(
 		`CREATE TABLE IF NOT EXISTS verifications (
 			id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -93,13 +96,13 @@ async function seedWorkerUser(email: string, password: string) {
 			UNIQUE (target, type)
 		)`,
 	).run()
-	await ensureOrgsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureOrgsTestSchema(env.APP_DB))
 	await seedAccount({
 		db: env.APP_DB,
 		email,
 		username: `user-${crypto.randomUUID().slice(0, 8)}`,
 		emailVerifiedAt: new Date(0).toISOString(),
-		passwordHash: await createPasswordHash(password),
+		passwordHash: await Effect.runPromise(createPasswordHash(password)),
 	})
 }
 

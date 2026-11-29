@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -200,7 +201,7 @@ function createContext(db: D1Database): ApiInvocationContext {
 		env: testEnv(db),
 		callerContext: { ...callerContext, user: callerContext.user },
 		principal: { kind: 'mcp' },
-		getFeatureFlags: async () => everyFeatureFlag(false),
+		getFeatureFlags: () => Effect.succeed(everyFeatureFlag(false)),
 	}
 }
 
@@ -214,18 +215,20 @@ async function bindingFor(
 	overrides: { actor?: string | null; now?: number } = {},
 ) {
 	const { callerContext } = createContext(db)
-	return await signLocalExecutePackageBinding({
-		env: testEnv(db),
-		packageId,
-		subject: {
-			org: ownerIdFromCaller(callerContext),
-			actor:
-				overrides.actor === undefined
-					? (callerContext.request?.actor?.userId ?? null)
-					: overrides.actor,
-		},
-		...(overrides.now === undefined ? {} : { now: overrides.now }),
-	})
+	return await Effect.runPromise(
+		signLocalExecutePackageBinding({
+			env: testEnv(db),
+			packageId,
+			subject: {
+				org: ownerIdFromCaller(callerContext),
+				actor:
+					overrides.actor === undefined
+						? (callerContext.request?.actor?.userId ?? null)
+						: overrides.actor,
+			},
+			...(overrides.now === undefined ? {} : { now: overrides.now }),
+		}),
+	)
 }
 
 async function packageStorageGet(db: D1Database, packageId: string) {

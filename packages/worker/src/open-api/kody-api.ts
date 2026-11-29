@@ -1,7 +1,6 @@
 // effect-edge: Cloudflare WorkerEntrypoint fetch and RPC callbacks
 import * as Sentry from '@sentry/cloudflare'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -10,7 +9,6 @@ import {
 	apiRequestIdHeader,
 	type ApiRequestProgress,
 } from '@kody-internal/shared/api-request-progress.ts'
-import type * as HttpHandler from './http-handler.ts'
 import {
 	readApiRequestProgress,
 	runWithApiRequestProgress,
@@ -19,9 +17,7 @@ import { isolateMemo } from '#worker/isolate-memo.ts'
 
 // The handler pulls in the capability registry; load it on the first API
 // request instead of during origin startup (see startup-budget.md).
-const loadHttpHandler: () => Promise<typeof HttpHandler> = isolateMemo(
-	() => import('./http-handler.ts'),
-)
+const loadHttpHandler = isolateMemo(() => import('./http-handler.ts'))
 
 /**
  * `KodyApi` — the origin's entrypoint for the `kody-api` edge worker that
@@ -36,23 +32,19 @@ class KodyApiEntrypoint extends WorkerEntrypoint<Env> {
 			env: Env,
 			ctx: ExecutionContext,
 		) {
-			const { handleOpenApiRequest } = yield* legacy(
-				'open-api.loadHttpHandler',
-				loadHttpHandler,
-			)
-			return yield* runWithApiRequestProgress(
-				{ env, requestId: request.headers.get(apiRequestIdHeader) },
-				() =>
-					handleOpenApiRequest({
-						request,
-						env,
-						appOrigin: getAppBaseUrl({ env }),
-						waitUntil: (promise) => ctx.waitUntil(promise),
-						loopbackExports: ctx.exports,
-					}),
-			)
+			const { handleOpenApiRequestEffect } = yield* loadHttpHandler()
+			return yield* handleOpenApiRequestEffect({
+				request,
+				env,
+				appOrigin: getAppBaseUrl({ env }),
+				waitUntil: (promise) => ctx.waitUntil(promise),
+				loopbackExports: ctx.exports,
+			})
 		})
-		return runEdge(handler(this.env, this.ctx))
+		return runWithApiRequestProgress(
+			{ env: this.env, requestId: request.headers.get(apiRequestIdHeader) },
+			() => runEdge(handler(this.env, this.ctx)),
+		)
 	}
 
 	/**

@@ -711,8 +711,8 @@ class StorageRunnerBase extends DurableObject<Env> {
 					this: StorageRunnerBase,
 				): Effect.fn.Return<{ bookmark: string }, unknown> {
 					return yield* getRecoveryBookmark(this.ctx, input, {
-							environment: this.env,
-						})
+						environment: this.env,
+					})
 				}.bind(this),
 			),
 		)
@@ -727,9 +727,9 @@ class StorageRunnerBase extends DurableObject<Env> {
 					this: StorageRunnerBase,
 				): Effect.fn.Return<{ undoBookmark: string }, unknown> {
 					return yield* restoreToBookmark(this.ctx, input, {
-							objectKind: 'storage-runner',
-							environment: this.env,
-						})
+						objectKind: 'storage-runner',
+						environment: this.env,
+					})
 				}.bind(this),
 			),
 		)
@@ -1531,7 +1531,6 @@ const readStorageEstimateChunkWithRetry = Effect.fn(
 		kind: StorageBucketKind
 	}) {
 		const existing = inflightReads.get(bucket.storageId)
-		let read = sendRpc(bucket)
 		if (existing) {
 			if (
 				!timedOutStorageIds.has(bucket.storageId) ||
@@ -1542,9 +1541,12 @@ const readStorageEstimateChunkWithRetry = Effect.fn(
 			}
 			// Keep the original RPC alive and send at most one hedge.
 			hedgedStorageIds.add(bucket.storageId)
-			read = Effect.race(Fiber.join(existing), read)
 		}
-		const fiber = yield* Effect.forkDetach(read, { startImmediately: true })
+		const rpc = sendRpc(bucket)
+		const read = existing ? Effect.race(Fiber.join(existing), rpc) : rpc
+		const fiber = yield* read.pipe(
+			Effect.forkDetach({ startImmediately: true }),
+		)
 		inflightReads.set(bucket.storageId, fiber)
 		fiber.addObserver((exit) => {
 			if (
@@ -1703,15 +1705,15 @@ const readStorageBytesEntitlementBaseline = Effect.fn(
 	const [d1Bytes, bucketEstimates] = yield* Effect.all(
 		[
 			readStorageBytesFromUserMeter({
-					db: input.env.APP_DB,
-					env: input.env,
-					userId: input.userId,
-					now,
-				}),
+				db: input.env.APP_DB,
+				env: input.env,
+				userId: input.userId,
+				now,
+			}),
 			listUserStorageBucketEstimates({
-					env: input.env,
-					userId: input.userId,
-				}),
+				env: input.env,
+				userId: input.userId,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -1798,12 +1800,12 @@ const assertStorageBytesWithKindSummary = Effect.fn(
 	getCurrent: () => Promise<number>
 }) {
 	const checked = yield* assertWithinStorageBytesEntitlement({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			email: input.email,
-			requested: input.requested,
-			getCurrent: input.getCurrent,
-		}).pipe(Effect.result)
+		db: input.env.APP_DB,
+		userId: input.userId,
+		email: input.email,
+		requested: input.requested,
+		getCurrent: input.getCurrent,
+	}).pipe(Effect.result)
 	if (Result.isFailure(checked)) {
 		const error = checked.failure
 		if (!(error instanceof EntitlementLimitError))
@@ -1811,9 +1813,9 @@ const assertStorageBytesWithKindSummary = Effect.fn(
 		if (error.details.resource !== 'storage_bytes')
 			return yield* Effect.fail(error)
 		const buckets = yield* listUserStorageBucketEstimates({
-				env: input.env,
-				userId: input.userId,
-			}).pipe(Effect.orElseSucceed(() => []))
+			env: input.env,
+			userId: input.userId,
+		}).pipe(Effect.orElseSucceed(() => []))
 		const summary = formatStorageBucketKindSummary(buckets)
 		if (!summary) return yield* Effect.fail(error)
 		const { code: _code, ...details } = error.details
@@ -1861,7 +1863,7 @@ export const assertStorageRunnerWriteWithinEntitlement = Effect.fn(
 					),
 				),
 			)
-			cache.baseline = pending
+			Object.assign(cache, { baseline: pending })
 			return yield* pending
 		})
 		const loadBaseline = () => {
@@ -1914,15 +1916,15 @@ const readStorageEntitlementUsageSnapshot = Effect.fn(
 	const [meterBytes, bucketEstimates] = yield* Effect.all(
 		[
 			readStorageBytesFromUserMeter({
-					db: input.env.APP_DB,
-					env: input.env,
-					userId: input.userId,
-					now,
-				}),
+				db: input.env.APP_DB,
+				env: input.env,
+				userId: input.userId,
+				now,
+			}),
 			listUserStorageBucketEstimates({
-					env: input.env,
-					userId: input.userId,
-				}),
+				env: input.env,
+				userId: input.userId,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -1952,19 +1954,22 @@ const readStorageBytesOutsideBucket = Effect.fn(
 	cache: StorageBytesEntitlementRunCache
 }): Effect.fn.Return<number, unknown> {
 	const cache = input.cache
-	if (!cache.usage) {
-		const pending = yield* Effect.cached(
-			readStorageEntitlementUsageSnapshot(input).pipe(
-				Effect.tapError(() =>
-					Effect.sync(() => {
-						if (cache.usage === pending) cache.usage = null
-					}),
+	const pending =
+		cache.usage ??
+		(yield* Effect.gen(function* () {
+			const load = yield* Effect.cached(
+				readStorageEntitlementUsageSnapshot(input).pipe(
+					Effect.tapError(() =>
+						Effect.sync(() => {
+							if (cache.usage === load) cache.usage = null
+						}),
+					),
 				),
-			),
-		)
-		cache.usage = pending
-	}
-	const usage = yield* cache.usage
+			)
+			Object.assign(cache, { usage: load })
+			return load
+		}))
+	const usage = yield* pending
 	const bucketsToProbe: Array<{ storageId: string; kind: StorageBucketKind }> =
 		[]
 	for (const [storageId, bucket] of usage.buckets) {
@@ -2057,10 +2062,10 @@ export const writeStorageWithinEntitlement = Effect.fn(
 }): Effect.fn.Return<T, unknown> {
 	const cache = input.cache ?? createStorageBytesEntitlementRunCache()
 	const limit = yield* readStorageBytesEntitlementLimit({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			email: input.email,
-		})
+		db: input.env.APP_DB,
+		userId: input.userId,
+		email: input.email,
+	})
 	const outsideBytes = Number.isFinite(limit)
 		? yield* readStorageBytesOutsideBucket({
 				env: input.env,

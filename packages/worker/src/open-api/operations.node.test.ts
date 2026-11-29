@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
@@ -82,7 +83,7 @@ test('operation ids and method+path pairs are unique', () => {
 })
 
 test('every capability operation is a public, non-admin capability with matching inputs', async () => {
-	const registry = await getStaticRegistry()
+	const registry = await Effect.runPromise(getStaticRegistry())
 	const problems: Array<string> = []
 	for (const operation of apiOperations) {
 		const resolved = resolveApiOperation(operation, registry)
@@ -136,7 +137,7 @@ test('every capability operation is a public, non-admin capability with matching
 })
 
 test('every public capability in an API domain has an operation', async () => {
-	const registry = await getStaticRegistry()
+	const registry = await Effect.runPromise(getStaticRegistry())
 	const covered = new Set(
 		apiOperations.map((operation) => operation.operationId),
 	)

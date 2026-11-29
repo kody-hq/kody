@@ -1,3 +1,4 @@
+import type * as Effect from 'effect/Effect'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import {
 	pushServerTiming,
@@ -124,7 +125,7 @@ function reloadMemo<Value>(
  */
 export function recordServerTiming<Value>(
 	name: string,
-	run: () => Promise<Value>,
+	run: () => Effect.Effect<Value, unknown>,
 	request?: Request,
 ) {
 	return pushServerTiming(getRequestContext(request)?.serverTiming, name, run)

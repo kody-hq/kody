@@ -78,14 +78,16 @@ test('vector embed fingerprints skip unchanged text and force rebuilds Vectorize
 
 	try {
 		await expect(
-			sha256Hex(
-				[
-					embedding.CAPABILITY_EMBEDDING_MODEL,
-					String(embedding.CAPABILITY_EMBEDDING_DIMENSIONS),
-					String(vectorEmbedFingerprintVersion),
-					builtin.text,
-					canonicalizeVectorEmbedMetadata(builtin.metadata),
-				].join('\0'),
+			Effect.runPromise(
+				sha256Hex(
+					[
+						embedding.CAPABILITY_EMBEDDING_MODEL,
+						String(embedding.CAPABILITY_EMBEDDING_DIMENSIONS),
+						String(vectorEmbedFingerprintVersion),
+						builtin.text,
+						canonicalizeVectorEmbedMetadata(builtin.metadata),
+					].join('\0'),
+				),
 			),
 		).resolves.toBe(
 			await Effect.runPromise(

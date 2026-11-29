@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { applyCreditPayment } from '#worker/billing/credit-wallet.ts'
@@ -23,14 +24,16 @@ async function createPurchasableProApi(wallet: 'empty' | 'funded') {
 		)
 		.run(api.userId)
 	if (wallet === 'funded') {
-		await applyCreditPayment({
-			db: api.db,
-			userId: api.userId,
-			kind: 'top_up',
-			amountCents: 1_000,
-			stripeReference: 'pi_outbound_ceiling',
-			now,
-		})
+		await Effect.runPromise(
+			applyCreditPayment({
+				db: api.db,
+				userId: api.userId,
+				kind: 'top_up',
+				amountCents: 1_000,
+				stripeReference: 'pi_outbound_ceiling',
+				now,
+			}),
+		)
 	}
 	const token = await api.mint(['org:execute', 'package:execute'])
 	return { api, token }

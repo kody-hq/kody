@@ -69,11 +69,13 @@ async function insertAccount(
 		)
 		.bind(input.username, input.email, now, stableUserId)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: input.username,
-		createdAt: now,
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username: input.username,
+			createdAt: now,
+		}),
+	)
 	return personIdFromStored(stableUserId)
 }
 
@@ -89,15 +91,13 @@ async function setup(job: Partial<JobRecord> = {}) {
 		email: 'bea@acme.example',
 		username: 'bea',
 	})
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: ownerId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'quillworks',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const teamOrg = await db
@@ -119,17 +119,19 @@ async function setup(job: Partial<JobRecord> = {}) {
 		.bind(orgId)
 		.run()
 	// Bea may run pkg-shared (Use) but holds no job:write.
-	await upsertGrant({
-		db,
-		orgId,
-		subject: { type: 'user', id: beaId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: ownerId,
-		audit: createTestOrgAuditWriter(),
-		resourceType: 'package',
-		resourceId: 'pkg-shared',
-	})
+	await Effect.runPromise(
+		upsertGrant({
+			db,
+			orgId,
+			subject: { type: 'user', id: beaId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: ownerId,
+			audit: createTestOrgAuditWriter(),
+			resourceType: 'package',
+			resourceId: 'pkg-shared',
+		}),
+	)
 	mocks.loadPackageManifestBySourceId.mockImplementation(
 		async ({ sourceId }: { sourceId: string }) => ({
 			manifest: {
@@ -169,12 +171,14 @@ async function setup(job: Partial<JobRecord> = {}) {
 		errorCount: 0,
 		...job,
 	}
-	await insertJobRow({
-		db,
-		userId: orgId,
-		job: record,
-		callerContextJson: '{}',
-	})
+	await Effect.runPromise(
+		insertJobRow({
+			db,
+			userId: orgId,
+			job: record,
+			callerContextJson: '{}',
+		}),
+	)
 	const env = {
 		APP_DB: db,
 		AUDIT_DB: createAuditTestDb(),
@@ -211,7 +215,8 @@ async function setup(job: Partial<JobRecord> = {}) {
 			}),
 		)
 	}
-	const readJob = async () => (await getJobRowById(db, orgId, jobId))!.record
+	const readJob = async () =>
+		(await Effect.runPromise(getJobRowById(db, orgId, jobId)))!.record
 	const requestFor = async (person: keyof typeof people) => {
 		const row = await db
 			.prepare(
@@ -343,7 +348,9 @@ test('an expired job stays off', async () => {
 test('turning a cron enablement on audits the enablement and the job it armed', async () => {
 	const t = await setup()
 	const enablement = await t.enable('owner')
-	const entries = await listToggleAudit({ env: t.env, orgId: t.orgId })
+	const entries = await Effect.runPromise(
+		listToggleAudit({ env: t.env, orgId: t.orgId }),
+	)
 	expect(entries).toHaveLength(2)
 	expect(entries).toEqual(
 		expect.arrayContaining([
@@ -376,7 +383,9 @@ test('turning a cron enablement on audits the enablement and the job it armed', 
 test('a member without job:write audits only their enablement, not the job', async () => {
 	const t = await setup()
 	await t.enable('bea')
-	const entries = await listToggleAudit({ env: t.env, orgId: t.orgId })
+	const entries = await Effect.runPromise(
+		listToggleAudit({ env: t.env, orgId: t.orgId }),
+	)
 	expect(entries.map((entry) => entry.resource)).toEqual(['enablement'])
 })
 
@@ -400,7 +409,9 @@ test('turning an enablement off records who, from where, and the reason', async 
 		}),
 	)
 	const offs = (
-		await listToggleAudit({ env: t.env, orgId: t.orgId, jobId: t.jobId })
+		await Effect.runPromise(
+			listToggleAudit({ env: t.env, orgId: t.orgId, jobId: t.jobId }),
+		)
 	).filter((entry) => entry.to === 'off')
 	expect(offs).toEqual([
 		expect.objectContaining({

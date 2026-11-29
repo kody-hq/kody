@@ -3,6 +3,11 @@ import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import * as Effect from 'effect/Effect'
 import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Duration from 'effect/Duration'
 import { executorSandboxTimeoutMessage } from '#worker/sentry-options.ts'
 
 /**
@@ -51,19 +56,29 @@ export function isDynamicWorkerCapacityErrorMessage(message: string) {
  * share Cloudflare's four-slot cap.
  */
 export function runWithDynamicWorkerEvaluationBudget<T>(
+	callback: () => Effect.Effect<T, unknown>,
+): Effect.Effect<T, unknown>
+export function runWithDynamicWorkerEvaluationBudget<T>(
+	callback: () => Promise<T>,
+): Effect.Effect<T, unknown>
+export function runWithDynamicWorkerEvaluationBudget<T>(
 	callback: () => Promise<T> | Effect.Effect<T, unknown>,
 ) {
-	return legacy('dynamicWorkerEvaluationBudget.callback', () => {
-		const run = () => {
-			const work = callback()
-			return Effect.isEffect(work) ? runEdge(work) : work
-		}
-		if (dynamicWorkerEvaluationGateStorage.getStore()) return run()
-		return dynamicWorkerEvaluationGateStorage.run(
-			{ gate: { active: 0, queue: [] }, depth: 0 },
-			run,
-		)
-	})
+	return outbound(
+		'dynamicWorkerEvaluationBudget.callback',
+		() => {
+			const run = () => {
+				const work = callback()
+				return Effect.isEffect(work) ? runEdge(work) : work
+			}
+			if (dynamicWorkerEvaluationGateStorage.getStore()) return run()
+			return dynamicWorkerEvaluationGateStorage.run(
+				{ gate: { active: 0, queue: [] }, depth: 0 },
+				run,
+			)
+		},
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 }
 
 /**

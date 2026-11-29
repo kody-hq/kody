@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type { ErrorEvent } from '@sentry/core'
 import { expect, test, vi } from 'vitest'
 import {
@@ -202,7 +203,9 @@ test('runD1WithRetry matches lock errors, retries them, and rethrows other failu
 	).toEqual([])
 
 	const successOperation = vi.fn(async () => 'ok')
-	await expect(runD1WithRetry(successOperation)).resolves.toBe('ok')
+	await expect(
+		Effect.runPromise(runD1WithRetry(successOperation)),
+	).resolves.toBe('ok')
 	expect(successOperation).toHaveBeenCalledTimes(1)
 
 	const retryOperation = vi
@@ -213,7 +216,7 @@ test('runD1WithRetry matches lock errors, retries them, and rethrows other failu
 		.mockResolvedValueOnce('ok')
 	vi.useFakeTimers()
 	try {
-		const resultPromise = runD1WithRetry(retryOperation)
+		const resultPromise = Effect.runPromise(runD1WithRetry(retryOperation))
 		await vi.advanceTimersByTimeAsync(d1LockRetryBaseDelayMs)
 		await expect(resultPromise).resolves.toBe('ok')
 		expect(retryOperation).toHaveBeenCalledTimes(2)
@@ -224,7 +227,9 @@ test('runD1WithRetry matches lock errors, retries them, and rethrows other failu
 	const failingOperation = vi
 		.fn()
 		.mockRejectedValue(new Error('D1_ERROR: syntax error near INSERTZ'))
-	await expect(runD1WithRetry(failingOperation)).rejects.toThrow('syntax error')
+	await expect(
+		Effect.runPromise(runD1WithRetry(failingOperation)),
+	).rejects.toThrow('syntax error')
 	expect(failingOperation).toHaveBeenCalledTimes(1)
 })
 
@@ -238,11 +243,13 @@ test('runD1WithRetry retries hung attempts when attemptTimeoutMs is set', async 
 		return 'ok'
 	})
 	await expect(
-		runD1WithRetry(hungThenOk, {
-			maxAttempts: 3,
-			attemptTimeoutMs: 20,
-			baseDelayMs: 1,
-		}),
+		Effect.runPromise(
+			runD1WithRetry(hungThenOk, {
+				maxAttempts: 3,
+				attemptTimeoutMs: 20,
+				baseDelayMs: 1,
+			}),
+		),
 	).resolves.toBe('ok')
 	expect(hungThenOk).toHaveBeenCalledTimes(2)
 
@@ -251,11 +258,13 @@ test('runD1WithRetry retries hung attempts when attemptTimeoutMs is set', async 
 		return 'ok'
 	})
 	await expect(
-		runD1WithRetry(alwaysHung, {
-			maxAttempts: 2,
-			attemptTimeoutMs: 15,
-			baseDelayMs: 1,
-		}),
+		Effect.runPromise(
+			runD1WithRetry(alwaysHung, {
+				maxAttempts: 2,
+				attemptTimeoutMs: 15,
+				baseDelayMs: 1,
+			}),
+		),
 	).rejects.toThrow('D1 attempt timed out after 15ms')
 	expect(alwaysHung).toHaveBeenCalledTimes(2)
 })

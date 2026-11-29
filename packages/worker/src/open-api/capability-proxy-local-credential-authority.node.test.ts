@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Real-boundary: CapabilityProxy (CLI execute --local) must not treat a
@@ -41,14 +42,14 @@ async function createOrgDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyRepositoryMigrations(sqlite, migrationsDirectory)
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await Effect.runPromise(ensureOrgsTestSchema(db))
 	return db
 }
 
 function userSecret(
 	value: string,
 	allowedHosts: Array<string>,
-): secretService.ResolvedSecret {
+): Effect.Success<ReturnType<typeof secretService.resolveSecret>> {
 	return {
 		credentialId: 'cred-secret-org-echo',
 		found: true,
@@ -57,6 +58,7 @@ function userSecret(
 		allowedHosts,
 		allowedPackages: [],
 		placement: null,
+		placementOrigin: null,
 	}
 }
 
@@ -66,16 +68,20 @@ test('local CapabilityProxy package stamp does not skip secret:use / integration
 	const ownerId = ownerIdFromStored(ownerStableId)
 	const memberId = testStableUserIdFromEmail('member-b@example.com')
 	const now = '2026-10-10T00:00:00.000Z'
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'ownera',
-		createdAt: now,
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: memberId,
-		username: 'memberb',
-		createdAt: now,
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'ownera',
+			createdAt: now,
+		}),
+	)
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: memberId,
+			username: 'memberb',
+			createdAt: now,
+		}),
+	)
 	await db
 		.prepare(
 			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
@@ -84,39 +90,43 @@ test('local CapabilityProxy package stamp does not skip secret:use / integration
 		.bind(ownerId, memberId, now)
 		.run()
 	const packageId = crypto.randomUUID()
-	await insertSavedPackage(
-		db,
-		{
-			id: packageId,
-			user_id: ownerId,
-			name: '@ownera/notes',
-			kody_id: 'notes',
-			description: 'notes',
-			tags_json: '[]',
-			search_text: null,
-			source_id: `source-${packageId}`,
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-			created_at: now,
-			updated_at: now,
-		},
-		null,
-		{ stamp: false },
+	await Effect.runPromise(
+		insertSavedPackage(
+			db,
+			{
+				id: packageId,
+				user_id: ownerId,
+				name: '@ownera/notes',
+				kody_id: 'notes',
+				description: 'notes',
+				tags_json: '[]',
+				search_text: null,
+				source_id: `source-${packageId}`,
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+				created_at: now,
+				updated_at: now,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
-	await upsertGrant({
-		db,
-		orgId: ownerId,
-		resourceType: 'package',
-		resourceId: packageId,
-		family: 'package',
-		subject: { type: 'user', id: memberId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: ownerId,
-		audit: createTestOrgAuditWriter(),
-	})
+	await Effect.runPromise(
+		upsertGrant({
+			db,
+			orgId: ownerId,
+			resourceType: 'package',
+			resourceId: packageId,
+			family: 'package',
+			subject: { type: 'user', id: memberId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: ownerId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 
 	const userMeter = createInMemoryUserMeterEnv()
 	const env = {
@@ -128,26 +138,29 @@ test('local CapabilityProxy package stamp does not skip secret:use / integration
 		SENTRY_ENVIRONMENT: 'test',
 	} as unknown as Env
 
-	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue(
-		userSecret('org-secret-value', ['example.com']),
+	vi.spyOn(secretService, 'resolveSecret').mockReturnValue(
+		Effect.succeed(userSecret('org-secret-value', ['example.com'])),
 	)
 	lookupSecretsThroughResolveSecret()
-	vi.spyOn(
-		integrationPackageAccess,
-		'assertCanUseIntegration',
-	).mockResolvedValue(undefined)
+	vi.spyOn(integrationPackageAccess, 'assertCanUseIntegration').mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	vi.spyOn(
 		integrationCredentials,
 		'resolveIntegrationAccessToken',
-	).mockResolvedValue({
-		credentialId: 'cred-integration-org-google',
-		accessToken: 'oauth-access',
-	})
-	vi.spyOn(integrationService, 'getJoinedIntegration').mockResolvedValue({
-		lane: 'user',
-		app: { apiBaseUrl: 'https://example.com' },
-		connection: { requiredHosts: ['example.com'] },
-	} as never)
+	).mockReturnValue(
+		Effect.succeed({
+			credentialId: 'cred-integration-org-google',
+			accessToken: 'oauth-access',
+		}),
+	)
+	vi.spyOn(integrationService, 'getJoinedIntegration').mockReturnValue(
+		Effect.succeed({
+			lane: 'user',
+			app: { apiBaseUrl: 'https://example.com' },
+			connection: { requiredHosts: ['example.com'] },
+		} as never),
+	)
 
 	const memberRequest = deriveRequestContext({
 		user: {
@@ -170,7 +183,7 @@ test('local CapabilityProxy package stamp does not skip secret:use / integration
 				actor: memberRequest.actor?.userId ?? null,
 			},
 		})
-	const packageBinding = await bindingFor(packageId)
+	const packageBinding = await Effect.runPromise(bindingFor(packageId))
 
 	const buildCtx = (request: typeof memberRequest) =>
 		({
@@ -233,28 +246,30 @@ test('local CapabilityProxy package stamp does not skip secret:use / integration
 
 	// Claiming a package without package:execute still fails closed.
 	const otherPackageId = crypto.randomUUID()
-	await insertSavedPackage(
-		db,
-		{
-			id: otherPackageId,
-			user_id: ownerId,
-			name: '@ownera/other',
-			kody_id: 'other',
-			description: 'other',
-			tags_json: '[]',
-			search_text: null,
-			source_id: `source-${otherPackageId}`,
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-			created_at: now,
-			updated_at: now,
-		},
-		null,
-		{ stamp: false },
+	await Effect.runPromise(
+		insertSavedPackage(
+			db,
+			{
+				id: otherPackageId,
+				user_id: ownerId,
+				name: '@ownera/other',
+				kody_id: 'other',
+				description: 'other',
+				tags_json: '[]',
+				search_text: null,
+				source_id: `source-${otherPackageId}`,
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+				created_at: now,
+				updated_at: now,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
-	const otherBinding = await bindingFor(otherPackageId)
+	const otherBinding = await Effect.runPromise(bindingFor(otherPackageId))
 	const executeDenied = await runEdge(
 		runCapabilityProxyGatewayFetch({
 			ctx: buildCtx(memberRequest),
@@ -323,18 +338,20 @@ test('local CapabilityProxy package stamp does not skip secret:use / integration
 
 	// After a Use grant on the secret's credential id, stamped local hop expands (ad-hoc Use, not package
 	// attachment).
-	await upsertGrant({
-		db,
-		orgId: ownerId,
-		resourceType: 'credential',
-		resourceId: 'cred-secret-org-echo',
-		family: 'secret',
-		subject: { type: 'user', id: memberId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: ownerId,
-		audit: createTestOrgAuditWriter(),
-	})
+	await Effect.runPromise(
+		upsertGrant({
+			db,
+			orgId: ownerId,
+			resourceType: 'credential',
+			resourceId: 'cred-secret-org-echo',
+			family: 'secret',
+			subject: { type: 'user', id: memberId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: ownerId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	// Fresh request context so compiled permissions include the new grant.
 	const memberAfterGrant = deriveRequestContext({
 		user: {

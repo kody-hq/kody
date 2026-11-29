@@ -91,8 +91,8 @@ function access(permissions: Array<string>): EffectivePermissions {
 }
 
 function harness(subscribers: Array<string>) {
-	const invoke = vi.fn<typeof invokePackageSubscription>(
-		async () => ({ ok: true }) as never,
+	const invoke = vi.fn<typeof invokePackageSubscription>(() =>
+		Effect.succeed({ ok: true } as never),
 	)
 	const recordDrop = vi.fn(async () => {})
 	return {

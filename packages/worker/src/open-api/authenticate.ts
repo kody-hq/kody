@@ -159,11 +159,15 @@ export const resolveOrgBindingForUserOwnedToken = Effect.fn(
 		return yield* loadOrgBindingForOrg(input.db, input.userId, byId.id)
 	}
 	const claimedGuestOrgId = yield* readClaimedGuestOrgForSlug(input.db, {
-				slug: hint,
-				personId: input.userId,
-			})
+		slug: hint,
+		personId: input.userId,
+	})
 	if (claimedGuestOrgId) {
-		return yield* loadOrgBindingForOrg(input.db, input.userId, claimedGuestOrgId)
+		return yield* loadOrgBindingForOrg(
+			input.db,
+			input.userId,
+			claimedGuestOrgId,
+		)
 	}
 	return null
 })
@@ -197,10 +201,10 @@ const authenticateWithApiToken = Effect.fn('open-api.authenticateWithApiToken')(
 	}): Effect.fn.Return<ApiInvocationContext, unknown> {
 		const now = new Date(yield* Clock.currentTimeMillis)
 		const authentication = yield* authenticateApiToken({
-				db: input.env.APP_DB,
-				token: input.token,
-				now,
-			})
+			db: input.env.APP_DB,
+			token: input.token,
+			now,
+		})
 		if (!authentication.ok) {
 			return yield* Effect.fail(
 				unauthorized(
@@ -214,8 +218,8 @@ const authenticateWithApiToken = Effect.fn('open-api.authenticateWithApiToken')(
 		}
 		const { record } = authentication
 		const authContext = yield* buildMcpUserContextFromGrantProps(input.env, {
-					userId: record.user_id,
-				})
+			userId: record.user_id,
+		})
 		if (!authContext)
 			return yield* Effect.fail(
 				unauthorized(
@@ -259,7 +263,7 @@ const authenticateWithApiToken = Effect.fn('open-api.authenticateWithApiToken')(
 				),
 			)
 		}
-		const slid = slideApiTokenExpiry(record, now)
+		const slid = yield* slideApiTokenExpiry(record, now)
 		if (slid) {
 			input.waitUntil(
 				runEdge(
@@ -304,9 +308,9 @@ const authenticateWithApiToken = Effect.fn('open-api.authenticateWithApiToken')(
 					profileId: profileId ?? null,
 					profileChain: profileId
 						? (yield* loadProfileChain(input.env.APP_DB, {
-									orgId: orgBinding.org.id,
-									profileId,
-								})).map((row) => row.id)
+								orgId: orgBinding.org.id,
+								profileId,
+							})).map((row) => row.id)
 						: null,
 					orgBinding,
 					scopes: record.scopes,
@@ -346,9 +350,9 @@ const authenticateWithMcpOauth = Effect.fn('open-api.authenticateWithMcpOauth')(
 		// cache while those epochs match. Sequential reads cost one D1 round trip
 		// each on every CLI and package-graph call.
 		const authed = yield* buildMcpAuthContextCached(input.env, {
-				grantProps: tokenSummary.grant.props as Record<string, unknown>,
-				accessToken: input.token,
-			})
+			grantProps: tokenSummary.grant.props as Record<string, unknown>,
+			accessToken: input.token,
+		})
 		if (!authed) {
 			evictMcpAuthCache(input.token)
 			return yield* Effect.fail(unauthorized('Invalid API token.', true))
@@ -473,20 +477,22 @@ const authenticateWithExecutionContextLease = Effect.fn(
 	)
 	const session = sessionStub(input.env, signature.ec)
 	const bodySha256 = yield* sha256Base64Url(body)
-	const verdict = yield* withDeadline<Awaited<ReturnType<typeof session.authorizeRunCall>>>(
-			{
-				label: 'execution_context.authorize_run_call',
-				timeoutMs: outboundTimeoutMs.durableObject,
-			},
-			() =>
-				session.authorizeRunCall({
-					runId: input.runId,
-					signature,
-					method: input.request.method,
-					pathAndQuery: `${url.pathname}${url.search}`,
-					bodySha256,
-				}),
-		)
+	const verdict = yield* withDeadline<
+		Awaited<ReturnType<typeof session.authorizeRunCall>>
+	>(
+		{
+			label: 'execution_context.authorize_run_call',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			session.authorizeRunCall({
+				runId: input.runId,
+				signature,
+				method: input.request.method,
+				pathAndQuery: `${url.pathname}${url.search}`,
+				bodySha256,
+			}),
+	)
 	if (!verdict.ok) {
 		return yield* Effect.fail(
 			leaseDenied(
@@ -501,16 +507,16 @@ const authenticateWithExecutionContextLease = Effect.fn(
 		input.waitUntil(
 			runEdge(
 				withDeadline(
-						{
-							label: 'execution_context.end_leases',
-							timeoutMs: outboundTimeoutMs.durableObject,
-						},
-						() =>
-							session.endLeases({
-								userIds: [lease.requester.userId],
-								reason: 'access_lost',
-							}),
-					).pipe(
+					{
+						label: 'execution_context.end_leases',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						session.endLeases({
+							userIds: [lease.requester.userId],
+							reason: 'access_lost',
+						}),
+				).pipe(
 					Effect.tapError((error) =>
 						Effect.sync(() =>
 							reportHandledError('execution_context.end_leases', error),

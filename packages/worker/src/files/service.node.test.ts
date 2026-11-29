@@ -52,10 +52,12 @@ async function fixture() {
 		username: 'file-reader',
 		stableUserId: reader,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: owner,
-		username: 'file-owner',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: owner,
+			username: 'file-owner',
+		}),
+	)
 	sqlite
 		.prepare(
 			"INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, 'member', 'now')",
@@ -160,14 +162,16 @@ async function fixture() {
 test('file collaborator lists use the same team, member, and outside subject model as packages', async () => {
 	const f = await fixture()
 	try {
-		const team = await createTeam({
-			db: f.db,
-			orgId: f.owner,
-			slug: 'writers',
-			name: 'Writers',
-			createdByUserId: f.owner,
-			audit: f.audit,
-		})
+		const team = await Effect.runPromise(
+			createTeam({
+				db: f.db,
+				orgId: f.owner,
+				slug: 'writers',
+				name: 'Writers',
+				createdByUserId: f.owner,
+				audit: f.audit,
+			}),
+		)
 		const outside = 'c'.repeat(64)
 		insertTestUser(f.sqlite, {
 			id: 3,
@@ -178,23 +182,27 @@ test('file collaborator lists use the same team, member, and outside subject mod
 			{ type: 'team' as const, id: team.id },
 			{ type: 'user' as const, id: outside },
 		])
-			await upsertGrant({
+			await Effect.runPromise(
+				upsertGrant({
+					db: f.db,
+					orgId: f.owner,
+					resourceType: 'file',
+					resourceId: f.file.id,
+					subject,
+					preset: 'read',
+					permissions: null,
+					createdByUserId: f.owner,
+					audit: f.audit,
+				}),
+			)
+		const result = await Effect.runPromise(
+			listResourceCollaborators({
 				db: f.db,
 				orgId: f.owner,
 				resourceType: 'file',
 				resourceId: f.file.id,
-				subject,
-				preset: 'read',
-				permissions: null,
-				createdByUserId: f.owner,
-				audit: f.audit,
-			})
-		const result = await listResourceCollaborators({
-			db: f.db,
-			orgId: f.owner,
-			resourceType: 'file',
-			resourceId: f.file.id,
-		})
+			}),
+		)
 		expect(
 			result.collaborators.map((person) => [person.kind, person.label]),
 		).toEqual([
@@ -218,14 +226,18 @@ test('grant management cannot bypass a restricted ancestor through a direct chil
 		f.store.metadata.mockImplementation(async (_owner, id) =>
 			id === parent.id ? parent : child,
 		)
-		await f.grant('file', parent.id, ['file:read'])
-		await f.grant('file', child.id, ['file:read', 'file:manage_access'])
+		await Effect.runPromise(f.grant('file', parent.id, ['file:read']))
+		await Effect.runPromise(
+			f.grant('file', child.id, ['file:read', 'file:manage_access']),
+		)
 		await expect(
-			authorizeGrantTarget(f.context(), 'file', child.id),
+			Effect.runPromise(authorizeGrantTarget(f.context(), 'file', child.id)),
 		).rejects.toThrow('access management')
-		await f.grant('file', parent.id, ['file:read', 'file:manage_access'])
+		await Effect.runPromise(
+			f.grant('file', parent.id, ['file:read', 'file:manage_access']),
+		)
 		await expect(
-			authorizeGrantTarget(f.context(), 'file', child.id),
+			Effect.runPromise(authorizeGrantTarget(f.context(), 'file', child.id)),
 		).resolves.toMatchObject({ family: 'file' })
 	} finally {
 		f.sqlite.close()
@@ -240,7 +252,7 @@ test('file reads are filtered, and a read grant never permits writing or deletin
 	})
 	await expect(runEdge(getFile(f.context(), f.file.id))).rejects.toThrow()
 	expect(f.store.read).not.toHaveBeenCalled()
-	await f.grant('file', f.file.id, ['file:read'])
+	await Effect.runPromise(f.grant('file', f.file.id, ['file:read']))
 	expect((await runEdge(listFiles(f.context()))).storage.usedBytes).toBeNull()
 	expect(
 		(await runEdge(listFiles(f.context()))).files.map((file) => file.id),
@@ -291,7 +303,7 @@ test('file reads are filtered, and a read grant never permits writing or deletin
 
 test('a member with explicit create permission receives access only to their new file', async () => {
 	const f = await fixture()
-	await f.grant('org', f.owner, ['file:create'])
+	await Effect.runPromise(f.grant('org', f.owner, ['file:create']))
 	const id = crypto.randomUUID()
 	await runEdge(
 		writeFile(f.context(), {
@@ -330,16 +342,18 @@ test('a scoped profile intersects its owner permissions and stops working after 
 		actor: { userId: f.owner, profileId: null, isOwner: true },
 		holds: () => true,
 	}
-	const profile = await createProfile(caller, {
-		name: 'file-reviewer',
-		grants: [
-			{
-				resourceType: 'file',
-				resourceId: f.file.id,
-				permissions: ['file:read'],
-			},
-		],
-	})
+	const profile = await Effect.runPromise(
+		createProfile(caller, {
+			name: 'file-reviewer',
+			grants: [
+				{
+					resourceType: 'file',
+					resourceId: f.file.id,
+					permissions: ['file:read'],
+				},
+			],
+		}),
+	)
 	const scoped = () => ({
 		env: f.env,
 		callerContext: createMcpCallerContext({
@@ -367,7 +381,7 @@ test('a scoped profile intersects its owner permissions and stops working after 
 		),
 	).rejects.toThrow()
 	expect(f.store.write).not.toHaveBeenCalled()
-	await revokeProfile(caller, { profileId: profile.id })
+	await Effect.runPromise(revokeProfile(caller, { profileId: profile.id }))
 	await expect(runEdge(getFile(scoped(), f.file.id))).rejects.toThrow()
 	f.sqlite.close()
 })
@@ -382,16 +396,18 @@ test('retrying a profile create does not restore a revoked file grant', async ()
 		actor: { userId: f.owner, profileId: null, isOwner: true },
 		holds: () => true,
 	}
-	const profile = await createProfile(caller, {
-		name: 'file-creator',
-		grants: [
-			{
-				resourceType: 'org',
-				resourceId: f.owner,
-				permissions: ['file:create'],
-			},
-		],
-	})
+	const profile = await Effect.runPromise(
+		createProfile(caller, {
+			name: 'file-creator',
+			grants: [
+				{
+					resourceType: 'org',
+					resourceId: f.owner,
+					permissions: ['file:create'],
+				},
+			],
+		}),
+	)
 	const scoped = () => ({
 		env: f.env,
 		callerContext: createMcpCallerContext({
@@ -419,16 +435,18 @@ test('retrying a profile create does not restore a revoked file grant', async ()
 		)
 		.get(profile.id, input.file_id) as { id: string }
 	expect(grant).toBeTruthy()
-	await softDeleteGrant({
-		db: f.db,
-		orgId: f.owner,
-		grantId: grant.id,
-		audit: createTestOrgAuditWriter({
-			appDb: f.db,
-			db: f.env.AUDIT_DB,
-			actorUserId: f.owner,
+	await Effect.runPromise(
+		softDeleteGrant({
+			db: f.db,
+			orgId: f.owner,
+			grantId: grant.id,
+			audit: createTestOrgAuditWriter({
+				appDb: f.db,
+				db: f.env.AUDIT_DB,
+				actorUserId: f.owner,
+			}),
 		}),
-	})
+	)
 	await runEdge(writeFile(scoped(), input))
 	expect(
 		f.sqlite
@@ -443,15 +461,17 @@ test('retrying a profile create does not restore a revoked file grant', async ()
 
 test('a file invitation is visible only to its recipient and accepts into file access', async () => {
 	const f = await fixture()
-	const created = await inviteCreateCapability.handler(
-		{
-			kind: 'grant',
-			resource_type: 'file',
-			resource_id: f.file.id,
-			email: 'file-reader@example.com',
-			preset: 'read',
-		},
-		f.context(f.owner, 'owner'),
+	const created = await Effect.runPromise(
+		inviteCreateCapability.handler(
+			{
+				kind: 'grant',
+				resource_type: 'file',
+				resource_id: f.file.id,
+				email: 'file-reader@example.com',
+				preset: 'read',
+			},
+			f.context(f.owner, 'owner'),
+		),
 	)
 	f.store.metadata.mockClear()
 	expect(
@@ -490,7 +510,7 @@ test('binary previews enforce grants without loading file contents', async () =>
 		runEdge(getFile(f.context(), f.file.id, revisionId, { streamBinary: true }))
 	await expect(preview()).rejects.toThrow()
 	expect(f.store.metadata).not.toHaveBeenCalled()
-	await f.grant('file', f.file.id, ['file:read'])
+	await Effect.runPromise(f.grant('file', f.file.id, ['file:read']))
 	expect(await preview()).toMatchObject({
 		file: { id: f.file.id, content: '' },
 		access: { write: false, delete: false },
@@ -516,7 +536,7 @@ test('private range reads authorize once, use the owning namespace, and do not d
 		runEdge(getFileAsset(f.context(), f.file.id, undefined, 'bytes=10-19')),
 	).rejects.toThrow()
 	expect(read).not.toHaveBeenCalled()
-	await f.grant('file', f.file.id, ['file:read'])
+	await Effect.runPromise(f.grant('file', f.file.id, ['file:read']))
 	f.store.metadata.mockClear()
 	const asset = await runEdge(
 		getFileAsset(f.context(), f.file.id, undefined, 'bytes=10-19'),
@@ -572,11 +592,11 @@ test('an org opt-out suspends public links without replacing their tokens', asyn
 	await expect(openLink()).rejects.toThrow('Shared file unavailable.')
 	await setGlobal(false, null)
 	await expect(openLink()).rejects.toThrow('Shared file unavailable.')
-	await setRollout(true)
+	await Effect.runPromise(setRollout(true))
 	await expect(openLink()).resolves.toMatchObject({ file: { id: f.file.id } })
-	await setRollout(false)
+	await Effect.runPromise(setRollout(false))
 	await expect(openLink()).rejects.toThrow('Shared file unavailable.')
-	await setRollout(true)
+	await Effect.runPromise(setRollout(true))
 	await expect(openLink()).resolves.toMatchObject({ file: { id: f.file.id } })
 	f.sqlite.close()
 })
@@ -594,8 +614,10 @@ test('folder contributors can create inside their folder without root creation a
 		ok: true,
 		file: { ...f.file, id: input.fileId, content: input.content },
 	}))
-	await f.grant('file', folder.id, ['file:read', 'file:write'])
-	await f.grant('file', f.hidden.id, ['file:read'])
+	await Effect.runPromise(
+		f.grant('file', folder.id, ['file:read', 'file:write']),
+	)
+	await Effect.runPromise(f.grant('file', f.hidden.id, ['file:read']))
 	f.env.FILES_COLLABORATION_ENABLED = 'true'
 	f.env.WRANGLER_IS_LOCAL_DEV = 'true'
 	Object.assign(f.env, {
@@ -619,17 +641,19 @@ test('folder contributors can create inside their folder without root creation a
 			},
 			f.context(f.reader, null),
 		)
-	await expect(createChild(folder.id)).resolves.toMatchObject({ ok: true })
-	await expect(createChild()).rejects.toMatchObject({
+	await expect(
+		Effect.runPromise(createChild(folder.id)),
+	).resolves.toMatchObject({ ok: true })
+	await expect(Effect.runPromise(createChild())).rejects.toMatchObject({
 		code: 'missing_permission',
 		message: expect.stringMatching(/^Missing file:create\. An org Owner /),
 	})
-	await expect(createChild(f.hidden.id)).rejects.toThrow(
+	await expect(Effect.runPromise(createChild(f.hidden.id))).rejects.toThrow(
 		`Missing file:write on file "${f.hidden.id}". An org Owner can grant it.`,
 	)
-	await expect(createChild(crypto.randomUUID())).rejects.toThrow(
-		'Parent page or directory not found.',
-	)
+	await expect(
+		Effect.runPromise(createChild(crypto.randomUUID())),
+	).rejects.toThrow('Parent page or directory not found.')
 	expect(f.store.write).toHaveBeenCalledTimes(1)
 	f.sqlite.close()
 })
@@ -643,7 +667,7 @@ test('a missing file or ancestor reads as not found, not as a permission denial'
 		f.store.metadata.mockImplementation(async (_owner, id) =>
 			id === orphan.id ? orphan : (null as unknown as FileMetadata),
 		)
-		await f.grant('file', f.hidden.id, ['file:read'])
+		await Effect.runPromise(f.grant('file', f.hidden.id, ['file:read']))
 		const missing = runEdge(getFile(f.context(), crypto.randomUUID()))
 		await expect(missing).rejects.toThrow('File not found.')
 		await expect(missing).rejects.not.toThrow(genericDenial)
@@ -671,14 +695,14 @@ test('file denials surface the authorizer message instead of a generic sentence'
 		})
 		const directory = { ...f.file, accessMode: 'restricted' as const }
 		f.store.metadata.mockResolvedValue(directory)
-		await f.grant('org', f.owner, ['file:read'])
+		await Effect.runPromise(f.grant('org', f.owner, ['file:read']))
 		await expect(
 			runEdge(listFileDirectory(f.context(), directory.id)),
 		).rejects.toThrow(
 			`Missing file:read on file "${directory.id}". An org Owner can grant it.`,
 		)
 		f.store.metadata.mockResolvedValue(f.file)
-		await f.grant('file', f.file.id, ['file:read'])
+		await Effect.runPromise(f.grant('file', f.file.id, ['file:read']))
 		const write = runEdge(
 			writeFile(f.context(), {
 				file_id: f.file.id,
@@ -704,24 +728,26 @@ test('a profile denial names the profile grant the file operation lacks', async 
 	const f = await fixture()
 	try {
 		const ownerContext = f.context(f.owner, 'owner')
-		const profile = await createProfile(
-			{
-				env: f.env,
-				request: ownerContext.callerContext.request!,
-				orgId: f.owner,
-				actor: { userId: f.owner, profileId: null, isOwner: true },
-				holds: () => true,
-			},
-			{
-				name: 'file-reviewer',
-				grants: [
-					{
-						resourceType: 'file',
-						resourceId: f.file.id,
-						permissions: ['file:read'],
-					},
-				],
-			},
+		const profile = await Effect.runPromise(
+			createProfile(
+				{
+					env: f.env,
+					request: ownerContext.callerContext.request!,
+					orgId: f.owner,
+					actor: { userId: f.owner, profileId: null, isOwner: true },
+					holds: () => true,
+				},
+				{
+					name: 'file-reviewer',
+					grants: [
+						{
+							resourceType: 'file',
+							resourceId: f.file.id,
+							permissions: ['file:read'],
+						},
+					],
+				},
+			),
 		)
 		const scoped = {
 			env: f.env,

@@ -1,5 +1,23 @@
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+
+function loadMemo<T>(load: () => Promise<T> | Effect.Effect<T, unknown>) {
+	return Effect.try(load).pipe(
+		Effect.flatMap((pending) =>
+			Effect.isEffect(pending)
+				? pending
+				: outbound('isolateMemo.load', () => pending, {
+						timeout: Duration.infinity,
+					}).pipe(Effect.mapError(outboundCause)),
+		),
+	)
+}
 
 /**
  * One lazily built value per isolate: a dynamic `import()`, a derived key, a
@@ -11,17 +29,19 @@ import { PromiseLruCache } from '#worker/package-registry/published-package-cach
  * failed load is replaced by a load in the caller's own request (the module
  * registry dedupes repeated `import()` evaluation).
  */
-export function isolateMemo<T>(load: () => Promise<T>) {
+export function isolateMemo<T>(
+	load: () => Promise<T> | Effect.Effect<T, unknown>,
+) {
 	const cache = isolateCollection(
 		new PromiseLruCache<T>({ ttlMs: Number.POSITIVE_INFINITY, limit: 1 }),
 	)
 	return () =>
-		cache.getOrCreate({ cacheKey: 'value', create: load })
+		cache.getOrCreate({ cacheKey: 'value', create: () => loadMemo(load) })
 }
 
 /** {@link isolateMemo} per key, for values derived from a key or secret. */
 export function isolateMemoByKey<T>(
-	load: (key: string) => Promise<T>,
+	load: (key: string) => Promise<T> | Effect.Effect<T, unknown>,
 	options?: { limit?: number },
 ) {
 	const cache = isolateCollection(
@@ -32,7 +52,10 @@ export function isolateMemoByKey<T>(
 	)
 	return Object.assign(
 		(key: string) =>
-			cache.getOrCreate({ cacheKey: key, create: () => load(key) }),
+			cache.getOrCreate({
+				cacheKey: key,
+				create: () => loadMemo(() => load(key)),
+			}),
 		{ clear: () => cache.clear() },
 	)
 }

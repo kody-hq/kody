@@ -8,6 +8,8 @@ import type { ApiTokenRecord } from '#worker/api-tokens/service.ts'
 import type { CapabilityOpenApiPrincipal } from '#mcp/capabilities/types.ts'
 import type { CredentialCallMap } from '#worker/credentials/credential-call-map.ts'
 import type { ExecutionContextRunPackages } from '#worker/execution-contexts/run-packages.ts'
+import * as Effect from 'effect/Effect'
+import * as Deferred from 'effect/Deferred'
 
 /**
  * Who is calling the Open API.
@@ -84,7 +86,7 @@ export type ApiInvocationContext = {
 	/** Worker entrypoint exports for hosted execute loopback. */
 	loopbackExports?: Cloudflare.Exports
 	/** Memoized per invocation; resolves on first flag-gated check. */
-	getFeatureFlags: () => Promise<CallerFeatureFlags>
+	getFeatureFlags: () => Effect.Effect<CallerFeatureFlags, unknown>
 }
 
 export function createApiInvocationContext(input: {
@@ -93,12 +95,22 @@ export function createApiInvocationContext(input: {
 	principal: ApiPrincipal
 	waitUntil?: (promise: Promise<unknown>) => void
 }): ApiInvocationContext {
-	let featureFlags: Promise<CallerFeatureFlags> | null = null
+	const flags = Deferred.makeUnsafe<CallerFeatureFlags, unknown>()
+	let loading = false
+	const getFeatureFlags = () =>
+		Effect.uninterruptibleMask((restore) =>
+			Effect.gen(function* () {
+				if (loading) return yield* restore(Deferred.await(flags))
+				loading = true
+				const result = yield* Effect.exit(
+					restore(resolveCallerFeatureFlags(input.env, input.callerContext)),
+				)
+				yield* Deferred.done(flags, result)
+				return yield* result
+			}),
+		)
 	return {
 		...input,
-		getFeatureFlags() {
-			featureFlags ??= resolveCallerFeatureFlags(input.env, input.callerContext)
-			return featureFlags
-		},
+		getFeatureFlags,
 	}
 }

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -9,13 +10,15 @@ import type * as StorageBucketsService from '#worker/storage-buckets/service.ts'
 const mockModule = vi.hoisted(() => ({
 	listUserStorageBucketEstimates: vi.fn<
 		typeof StorageBucketsService.listUserStorageBucketEstimates
-	>(async () => [
-		{ storageId: 'bucket-a', kind: 'unknown', estimatedBytes: null },
-		{ storageId: 'bucket-b', kind: 'unknown', estimatedBytes: null },
-	]),
+	>(() =>
+		Effect.succeed([
+			{ storageId: 'bucket-a', kind: 'unknown', estimatedBytes: null },
+			{ storageId: 'bucket-b', kind: 'unknown', estimatedBytes: null },
+		]),
+	),
 	readStorageBytesFromUserMeter: vi.fn<
 		typeof EntitlementsService.readStorageBytesFromUserMeter
-	>(async () => 0),
+	>(() => Effect.succeed(0)),
 	registerStorageBucket: vi.fn(),
 	recordStorageBucketEstimate: vi.fn(),
 	maybeRefreshStorageBucketEstimate: vi.fn(),
@@ -284,11 +287,13 @@ test('writable storageSql skips read-only fan-out and enforces mutating entitlem
 	expect(mockModule.sqlQuery).not.toHaveBeenCalled()
 
 	clearCalls()
-	mockModule.listUserStorageBucketEstimates.mockResolvedValueOnce([
-		{ storageId: 'bucket-a', kind: 'unknown', estimatedBytes: 100 },
-		{ storageId: 'bucket-b', kind: 'unknown', estimatedBytes: 200 },
-		{ storageId: 'package:skills', kind: 'unknown', estimatedBytes: 999 },
-	])
+	mockModule.listUserStorageBucketEstimates.mockReturnValueOnce(
+		Effect.succeed([
+			{ storageId: 'bucket-a', kind: 'unknown', estimatedBytes: 100 },
+			{ storageId: 'bucket-b', kind: 'unknown', estimatedBytes: 200 },
+			{ storageId: 'package:skills', kind: 'unknown', estimatedBytes: 999 },
+		]),
+	)
 	await expect(assertWrite('package:skills')).resolves.toBeUndefined()
 	// Only the bucket being written is probed live; peers use stored estimates.
 	expect(mockModule.getEstimatedBytes).toHaveBeenCalledTimes(1)
@@ -301,13 +306,15 @@ test('writable storageSql skips read-only fan-out and enforces mutating entitlem
 
 	clearCalls()
 	const freeStorageBytes = planLimits.free.maxStorageBytes
-	mockModule.listUserStorageBucketEstimates.mockResolvedValueOnce([
-		{
-			storageId: 'bucket-a',
-			kind: 'unknown',
-			estimatedBytes: freeStorageBytes,
-		},
-	])
+	mockModule.listUserStorageBucketEstimates.mockReturnValueOnce(
+		Effect.succeed([
+			{
+				storageId: 'bucket-a',
+				kind: 'unknown',
+				estimatedBytes: freeStorageBytes,
+			},
+		]),
+	)
 	const denied = await assertWrite('package:skills').then(
 		() => null,
 		(thrown: unknown) => thrown,
@@ -351,12 +358,16 @@ const olderRunnerError = () =>
 test('in-write check sends the room left outside the target bucket', async () => {
 	clearCalls()
 	const freeStorageBytes = planLimits.free.maxStorageBytes
-	mockModule.readStorageBytesFromUserMeter.mockResolvedValueOnce(50)
-	mockModule.listUserStorageBucketEstimates.mockResolvedValueOnce([
-		{ storageId: 'bucket-a', kind: 'unknown', estimatedBytes: 100 },
-		{ storageId: 'bucket-b', kind: 'unknown', estimatedBytes: null },
-		{ storageId: 'package:skills', kind: 'unknown', estimatedBytes: 999 },
-	])
+	mockModule.readStorageBytesFromUserMeter.mockReturnValueOnce(
+		Effect.succeed(50),
+	)
+	mockModule.listUserStorageBucketEstimates.mockReturnValueOnce(
+		Effect.succeed([
+			{ storageId: 'bucket-a', kind: 'unknown', estimatedBytes: 100 },
+			{ storageId: 'bucket-b', kind: 'unknown', estimatedBytes: null },
+			{ storageId: 'package:skills', kind: 'unknown', estimatedBytes: 999 },
+		]),
+	)
 	const write = vi.fn(async (_maxDatabaseBytes: number) => ({
 		withinLimit: true as const,
 		result: 'written',
@@ -377,8 +388,8 @@ test('in-write check rejects a rolled-back write with the entitlement error', as
 	]
 	// Once for the usage read, once for the bucket summary on the error.
 	mockModule.listUserStorageBucketEstimates
-		.mockResolvedValueOnce(peers)
-		.mockResolvedValueOnce(peers)
+		.mockReturnValueOnce(Effect.succeed(peers))
+		.mockReturnValueOnce(Effect.succeed(peers))
 	const denied = await writeWithinLimit({
 		write: async (maxDatabaseBytes) => ({
 			withinLimit: false,
@@ -404,8 +415,8 @@ test('an older StorageRunner falls back to the pre-write check, which still fail
 	clearCalls()
 	// Once for the in-write usage read, once for the pre-write baseline.
 	mockModule.listUserStorageBucketEstimates
-		.mockResolvedValueOnce([])
-		.mockResolvedValueOnce([])
+		.mockReturnValueOnce(Effect.succeed([]))
+		.mockReturnValueOnce(Effect.succeed([]))
 	const legacyWrite = vi.fn(async () => 'legacy')
 	await expect(
 		writeWithinLimit({
@@ -429,8 +440,8 @@ test('an older StorageRunner falls back to the pre-write check, which still fail
 		},
 	]
 	mockModule.listUserStorageBucketEstimates
-		.mockResolvedValueOnce(fullPeer)
-		.mockResolvedValueOnce(fullPeer)
+		.mockReturnValueOnce(Effect.succeed(fullPeer))
+		.mockReturnValueOnce(Effect.succeed(fullPeer))
 	await expect(
 		writeWithinLimit({
 			write: async () => {
@@ -465,9 +476,11 @@ test('entitlement run cache pays the fan-out once across mutating writes', async
 })
 
 test('entitlement run cache drops a rejected baseline so later writes retry', async () => {
-	mockModule.listUserStorageBucketEstimates.mockResolvedValue([
-		{ storageId: 'bucket-a', kind: 'unknown', estimatedBytes: null },
-	])
+	mockModule.listUserStorageBucketEstimates.mockReturnValue(
+		Effect.succeed([
+			{ storageId: 'bucket-a', kind: 'unknown', estimatedBytes: null },
+		]),
+	)
 	// Exhaust the whole retry policy so the baseline read fails closed.
 	for (
 		let attempt = 0;

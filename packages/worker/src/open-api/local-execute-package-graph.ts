@@ -1,4 +1,6 @@
+// effect-edge: request-permissions AsyncLocalStorage callback
 import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { ApiInvocationContext } from './context.ts'
 import { z } from 'zod'
 import { runWithRequestPermissions } from '#worker/authorization/authorize.ts'
@@ -201,17 +203,19 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 				synthesizeLocalExecutePackageGraphEntry(input.imports ?? [])
 			return yield* Effect.gen(function* () {
 				const { entryPackageIds, ...graph } = yield* runWithRequestPermissions(
-							{ env: ctx.env, request: ctx.callerContext.request },
-							() =>
-								serveLocalExecutePackageGraph({
-									env: ctx.env,
-									baseUrl: ctx.callerContext.baseUrl,
-									userId: ownerIdFromCaller(ctx.callerContext),
-									actorUserId: ctx.callerContext.request?.actor?.userId ?? null,
-									code,
-									request: ctx.callerContext.request,
-								}),
-						)
+					{ env: ctx.env, request: ctx.callerContext.request },
+					() =>
+						runEdge(
+							serveLocalExecutePackageGraph({
+								env: ctx.env,
+								baseUrl: ctx.callerContext.baseUrl,
+								userId: ownerIdFromCaller(ctx.callerContext),
+								actorUserId: ctx.callerContext.request?.actor?.userId ?? null,
+								code,
+								request: ctx.callerContext.request,
+							}),
+						),
+				)
 				assertClientCanLoadPackageGraph({
 					modules: graph.modules,
 					clientCapabilities: ctx.clientCapabilities,
@@ -224,17 +228,17 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 					// Before the response: the run cannot load a package Kody has not recorded.
 					const { ecid, runId } = ctx.principal
 					yield* withDeadline(
-							{
-								label: 'execution_context.record_run_packages',
-								timeoutMs: outboundTimeoutMs.durableObject,
-							},
-							() =>
-								sessionStub(ctx.env, ecid).recordRunPackages({
-									runId,
-									entryPackageIds,
-									packageIds,
-								}),
-						)
+						{
+							label: 'execution_context.record_run_packages',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							sessionStub(ctx.env, ecid).recordRunPackages({
+								runId,
+								entryPackageIds,
+								packageIds,
+							}),
+					)
 				}
 				return graph
 			}).pipe(Effect.mapError(toLocalExecutePackageGraphApiError))

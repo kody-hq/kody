@@ -1,7 +1,8 @@
 import { z } from 'zod'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import * as Effect from 'effect/Effect'
+// effect-migration: needs packages/worker/src/mcp/capabilities/builtin-domains.ts:loadBuiltinDomains compose the Effect from isolateMemo instead of returning it as the domains array
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import type { BuiltCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
 import {
@@ -25,7 +26,7 @@ import {
 	type CapabilityApiOperation,
 } from './operations.ts'
 import { nativeApiOperationDefinitions } from './native-operations.ts'
-import { isolateMemo } from '#worker/isolate-memo.ts'
+import { createCapabilityCache } from '#mcp/capabilities/capability-cache.ts'
 
 export const openApiVersion = '3.1.0'
 export const kodyApiVersion = '1.0.0'
@@ -690,8 +691,11 @@ function buildDocumentBody(registry: BuiltCapabilityRegistry) {
 	} satisfies Omit<OpenApiDocument, 'servers'>
 }
 
-const loadDocumentBody = isolateMemo(() =>
-	getStaticRegistry().then((registry) => buildDocumentBody(registry)),
+const documentBodyCache = isolateCollection(
+	createCapabilityCache<ReturnType<typeof buildDocumentBody>, unknown>(
+		Infinity,
+		1,
+	),
 )
 
 /** The OpenAPI document, built once per isolate. */
@@ -699,7 +703,10 @@ export const buildOpenApiDocument = Effect.fn('open-api.buildOpenApiDocument')(
 	function* (input: {
 		serverUrl: string
 	}): Effect.fn.Return<OpenApiDocument, unknown> {
-		const body = yield* legacy('open-api.loadDocumentBody', loadDocumentBody)
+		const body = yield* documentBodyCache.getOrCreate(
+			'document',
+			getStaticRegistry().pipe(Effect.map(buildDocumentBody)),
+		)
 		return { ...body, servers: [{ url: input.serverUrl }] }
 	},
 )

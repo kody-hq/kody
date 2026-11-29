@@ -1,3 +1,4 @@
+// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture run getSavedPackageById, resolveMappingChanges, and writeMappingChanges before returning fixture values
 import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
@@ -131,18 +132,20 @@ test('a required executor need without a trigger mapping pauses before the run',
 	await t.apply('bea', 'owner', [
 		{ target: daily, needKey: 'chat', credentials: [] },
 	])
-	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue([
-		...mappingFixtureNeeds,
-		{
-			key: 'calendar',
-			kind: 'oauth',
-			provider: 'google',
-			description: 'Read the calendar',
-			supplier: 'executor',
-			required: true,
-			multiple: false,
-		},
-	])
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockReturnValue(
+		Effect.succeed([
+			...mappingFixtureNeeds,
+			{
+				key: 'calendar',
+				kind: 'oauth',
+				provider: 'google',
+				description: 'Read the calendar',
+				supplier: 'executor',
+				required: true,
+				multiple: false,
+			},
+		]),
+	)
 
 	expect((await t.plan()).runs).toEqual([])
 	expect(await t.readEnablement()).toMatchObject({
@@ -159,18 +162,20 @@ test('an optional executor need without a trigger mapping does not pause the run
 	await t.apply('bea', 'owner', [
 		{ target: daily, needKey: 'chat', credentials: [] },
 	])
-	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue([
-		...mappingFixtureNeeds,
-		{
-			key: 'calendar',
-			kind: 'oauth',
-			provider: 'google',
-			description: 'Read the calendar',
-			supplier: 'executor',
-			required: false,
-			multiple: false,
-		},
-	])
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockReturnValue(
+		Effect.succeed([
+			...mappingFixtureNeeds,
+			{
+				key: 'calendar',
+				kind: 'oauth',
+				provider: 'google',
+				description: 'Read the calendar',
+				supplier: 'executor',
+				required: false,
+				multiple: false,
+			},
+		]),
+	)
 
 	expect((await t.plan()).runs).toHaveLength(1)
 	expect(await t.readEnablement()).toMatchObject({
@@ -274,16 +279,18 @@ test('a need a republish added with no single match never pauses the trigger', a
 	await t.apply('bea', 'owner', [
 		{ target: daily, needKey: 'chat', credentials: [{ name: 'team-slack' }] },
 	])
-	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue([
-		...mappingFixtureNeeds,
-		{
-			key: 'calendar',
-			kind: 'oauth',
-			provider: 'google',
-			description: 'Read the calendar',
-			multiple: false,
-		},
-	])
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockReturnValue(
+		Effect.succeed([
+			...mappingFixtureNeeds,
+			{
+				key: 'calendar',
+				kind: 'oauth',
+				provider: 'google',
+				description: 'Read the calendar',
+				multiple: false,
+			},
+		]),
+	)
 	// Only the call for the new need fails (credential-client tests); the
 	// trigger keeps running.
 	expect((await t.plan()).runs).toHaveLength(1)
@@ -296,8 +303,8 @@ test('a mapping row left by a need a republish removed never pauses the trigger'
 	await t.apply('bea', 'owner', [
 		{ target: daily, needKey: 'chat', credentials: [{ name: 'team-slack' }] },
 	])
-	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue(
-		mappingFixtureNeeds.filter((need) => need.key !== 'chat'),
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockReturnValue(
+		Effect.succeed(mappingFixtureNeeds.filter((need) => need.key !== 'chat')),
 	)
 	await t.setDeleted(slack, true)
 	expect((await t.plan()).runs).toHaveLength(1)
@@ -310,9 +317,11 @@ test('a pick that no longer fits its need after a republish changed the kind pau
 	await t.apply('bea', 'owner', [
 		{ target: daily, needKey: 'chat', credentials: [{ name: 'team-slack' }] },
 	])
-	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue(
-		mappingFixtureNeeds.map((need) =>
-			need.key === 'chat' ? { ...need, kind: 'oauth' } : need,
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockReturnValue(
+		Effect.succeed(
+			mappingFixtureNeeds.map((need) =>
+				need.key === 'chat' ? { ...need, kind: 'oauth' } : need,
+			),
 		),
 	)
 	expect((await t.plan()).runs).toEqual([])

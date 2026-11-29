@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { EntitlementLimitError } from '#worker/entitlements/errors.ts'
@@ -21,11 +22,13 @@ test('the retryable D1 "briefly unavailable" remap reports an infra hiccup', asy
 	const exportLock = new Error(
 		'D1_ERROR: Currently processing a long-running export',
 	)
-	const thrown = await runD1WithRetry(
-		async () => {
-			throw exportLock
-		},
-		{ maxAttempts: 2, baseDelayMs: 0 },
+	const thrown = await Effect.runPromise(
+		runD1WithRetry(
+			async () => {
+				throw exportLock
+			},
+			{ maxAttempts: 2, baseDelayMs: 0 },
+		),
 	).catch((error: unknown) => error)
 
 	const apiError = toApiError(

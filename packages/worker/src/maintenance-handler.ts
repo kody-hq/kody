@@ -23,13 +23,11 @@ export class MaintenanceClientError extends Error {
 	}
 }
 
-type SecretMaintenanceRequestInput = {
+type SecretMaintenanceRequestInput<Run> = {
 	request: Request
 	secret: string | null | undefined
 	notConfiguredMessage: string
-	run: () =>
-		| Promise<MaintenanceResult>
-		| Effect.Effect<MaintenanceResult, unknown>
+	run: () => Run
 }
 
 function readBearerToken(request: Request) {
@@ -41,7 +39,11 @@ function readBearerToken(request: Request) {
 
 export const handleSecretMaintenanceRequest = Effect.fn(
 	'maintenance.handleSecretRequest',
-)(function* (input: SecretMaintenanceRequestInput) {
+)(function* <
+	Run extends
+		| Promise<MaintenanceResult>
+		| Effect.Effect<MaintenanceResult, unknown>,
+>(input: SecretMaintenanceRequestInput<Run>) {
 	if (input.request.method !== 'POST') {
 		return new Response('Method Not Allowed', { status: 405 })
 	}
@@ -52,15 +54,14 @@ export const handleSecretMaintenanceRequest = Effect.fn(
 	}
 
 	const bearer = readBearerToken(input.request)
-	if (
-		bearer === null ||
-		!(yield* timingSafeEqualString(bearer, secret))
-	) {
+	if (bearer === null || !(yield* timingSafeEqualString(bearer, secret))) {
 		return new Response('Unauthorized', { status: 401 })
 	}
 
 	return yield* Effect.suspend(() => {
-		const pending = input.run()
+		const pending:
+			| Promise<MaintenanceResult>
+			| Effect.Effect<MaintenanceResult, unknown> = input.run()
 		return Effect.isEffect(pending)
 			? pending
 			: legacy('maintenance.run', () => pending)

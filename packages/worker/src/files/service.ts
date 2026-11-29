@@ -1,6 +1,5 @@
 // effect-edge: account write lease callbacks return Promises
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { isolateMemo } from '#worker/isolate-memo.ts'
 import {
 	d1,
 	durableObject,
@@ -53,6 +52,7 @@ import type {
 import { fileStoreRpc } from './client.ts'
 
 const parentNotFound = 'Parent page or directory not found.'
+const loadSha256 = isolateMemo(() => import('@kody-internal/shared/sha256.ts'))
 
 function fileOperation<T>(operation: Effect.Effect<T, unknown>) {
 	return operation.pipe(
@@ -319,95 +319,89 @@ export const writeFile = Effect.fn('files.writeFile')(function* (
 				(yield* fileCollaborationEnabled(ctx.env, s.request)))
 		)
 			return yield* withAccountWriteLease({
-					db: ctx.env.APP_DB,
-					env: ctx.env,
-					stableUserId: s.request.org.id,
-					holder: 'file-collaboration',
-					write: () =>
-						runEdge(
-							durableObject('files.writeFile.write', () =>
-								fileRoomRpc(ctx.env, s.request.org.id, input.file_id).write(
-									s.request,
-									input.file_id,
-									input.write_id,
-									input.base_revision_id,
-									input.content,
-								),
-							).pipe(Effect.mapError(outboundCause)),
+				db: ctx.env.APP_DB,
+				env: ctx.env,
+				stableUserId: s.request.org.id,
+				holder: 'file-collaboration',
+				write: () =>
+					durableObject('files.writeFile.write', () =>
+						fileRoomRpc(ctx.env, s.request.org.id, input.file_id).write(
+							s.request,
+							input.file_id,
+							input.write_id,
+							input.base_revision_id,
+							input.content,
 						),
-				})
+					).pipe(Effect.mapError(outboundCause)),
+			})
 	}
 	return yield* withAccountWriteLease({
-			db: ctx.env.APP_DB,
-			env: ctx.env,
-			stableUserId: s.request.org.id,
-			holder: 'files',
-			write: () =>
-				runEdge(
-					Effect.gen(function* () {
-						const result = yield* fileOperation(
-							durableObject('files.writeFile.write', () =>
-								s.store.write({
-									ownerId: s.request.org.id,
-									fileId: input.file_id,
-									writeId: input.write_id,
-									baseRevisionId: creating ? null : input.base_revision_id,
-									content: input.content,
-									actorId: s.request.actor!.userId,
-									profileId: s.request.credential.profileId ?? null,
-									author: s.request.actor!.username ?? 'Member',
-									maxBytes: Number(ctx.env.FILES_INCLUDED_BYTES ?? 0),
-									...(creating
-										? {
-												create: {
-													name: input.name,
-													mediaType: input.media_type,
-													encoding: input.encoding,
-													parentId: input.parent_id,
-												},
-											}
-										: {}),
-								}),
-							).pipe(Effect.mapError(outboundCause)),
-						)
-						if (result.ok) {
-							if (creating)
-								yield* grantCreatorAccess({
-										env: ctx.env,
-										orgId: s.request.org.id,
-										creatorUserId: s.request.actor!.userId,
-										creatorProfileId: s.request.credential.profileId,
-										neverRegrant: true,
-										resources: [
-											{ resourceType: 'file', resourceId: input.file_id },
-										],
-									})
-							if (
-								result.file.mediaType !== workspaceDirectoryMediaType &&
-								(yield* fileCollaborationEnabled(ctx.env, s.request))
-							)
-								yield* durableObject('files.writeFile.noteActivity', () =>
-									fileRoomRpc(
-										ctx.env,
-										s.request.org.id,
-										input.file_id,
-									).noteActivity(s.request, input.file_id, 'edited'),
-								).pipe(Effect.mapError(outboundCause))
-							yield* recordCommittedOrgAuditEvent(
-										optionalOrgAuditWriter(ctx.env, s.request),
-										{
-											orgId: s.request.org.id,
-											action: creating ? 'file.create' : 'file.write',
-											resourceType: 'file',
-											resourceId: input.file_id,
-											details: { revisionId: input.write_id },
+		db: ctx.env.APP_DB,
+		env: ctx.env,
+		stableUserId: s.request.org.id,
+		holder: 'files',
+		write: () =>
+			Effect.gen(function* () {
+				const result = yield* fileOperation(
+					durableObject('files.writeFile.write', () =>
+						s.store.write({
+							ownerId: s.request.org.id,
+							fileId: input.file_id,
+							writeId: input.write_id,
+							baseRevisionId: creating ? null : input.base_revision_id,
+							content: input.content,
+							actorId: s.request.actor!.userId,
+							profileId: s.request.credential.profileId ?? null,
+							author: s.request.actor!.username ?? 'Member',
+							maxBytes: Number(ctx.env.FILES_INCLUDED_BYTES ?? 0),
+							...(creating
+								? {
+										create: {
+											name: input.name,
+											mediaType: input.media_type,
+											encoding: input.encoding,
+											parentId: input.parent_id,
 										},
-									)
-						}
-						return result
-					}),
-				),
-		})
+									}
+								: {}),
+						}),
+					).pipe(Effect.mapError(outboundCause)),
+				)
+				if (result.ok) {
+					if (creating)
+						yield* grantCreatorAccess({
+							env: ctx.env,
+							orgId: s.request.org.id,
+							creatorUserId: s.request.actor!.userId,
+							creatorProfileId: s.request.credential.profileId,
+							neverRegrant: true,
+							resources: [{ resourceType: 'file', resourceId: input.file_id }],
+						})
+					if (
+						result.file.mediaType !== workspaceDirectoryMediaType &&
+						(yield* fileCollaborationEnabled(ctx.env, s.request))
+					)
+						yield* durableObject('files.writeFile.noteActivity', () =>
+							fileRoomRpc(
+								ctx.env,
+								s.request.org.id,
+								input.file_id,
+							).noteActivity(s.request, input.file_id, 'edited'),
+						).pipe(Effect.mapError(outboundCause))
+					yield* recordCommittedOrgAuditEvent(
+						optionalOrgAuditWriter(ctx.env, s.request),
+						{
+							orgId: s.request.org.id,
+							action: creating ? 'file.create' : 'file.write',
+							resourceType: 'file',
+							resourceId: input.file_id,
+							details: { revisionId: input.write_id },
+						},
+					)
+				}
+				return result
+			}),
+	})
 })
 export const deleteFile = Effect.fn('files.deleteFile')(function* (
 	ctx: CapabilityContext,
@@ -416,32 +410,30 @@ export const deleteFile = Effect.fn('files.deleteFile')(function* (
 	const s = yield* scope(ctx, fileId)
 	s.require('file:delete', fileId)
 	return yield* withAccountWriteLease({
-			db: ctx.env.APP_DB,
-			env: ctx.env,
-			stableUserId: s.request.org.id,
-			holder: 'files',
-			write: () =>
-				runEdge(
-					Effect.gen(function* () {
-						const deleted = yield* fileOperation(
-							durableObject('files.deleteFile.remove', () =>
-								s.store.remove(s.request.org.id, fileId),
-							).pipe(Effect.mapError(outboundCause)),
-						)
-						if (deleted)
-							yield* recordCommittedOrgAuditEvent(
-										optionalOrgAuditWriter(ctx.env, s.request),
-										{
-											orgId: s.request.org.id,
-											action: 'file.delete',
-											resourceType: 'file',
-											resourceId: fileId,
-										},
-									)
-						return { ok: true as const }
-					}),
-				),
-		})
+		db: ctx.env.APP_DB,
+		env: ctx.env,
+		stableUserId: s.request.org.id,
+		holder: 'files',
+		write: () =>
+			Effect.gen(function* () {
+				const deleted = yield* fileOperation(
+					durableObject('files.deleteFile.remove', () =>
+						s.store.remove(s.request.org.id, fileId),
+					).pipe(Effect.mapError(outboundCause)),
+				)
+				if (deleted)
+					yield* recordCommittedOrgAuditEvent(
+						optionalOrgAuditWriter(ctx.env, s.request),
+						{
+							orgId: s.request.org.id,
+							action: 'file.delete',
+							resourceType: 'file',
+							resourceId: fileId,
+						},
+					)
+				return { ok: true as const }
+			}),
+	})
 })
 
 export const previewFileMove = Effect.fn('files.previewFileMove')(function* (
@@ -499,26 +491,23 @@ export const previewFileMove = Effect.fn('files.previewFileMove')(function* (
 			.bind(s.request.org.id)
 			.first<{ access_epoch: number }>(),
 	).pipe(Effect.mapError(outboundCause))
-	const { sha256Hex } = yield* legacy(
-		'files.previewFileMove.loadSha256',
-		() => import('@kody-internal/shared/sha256.ts'),
-	)
+	const { sha256Hex } = yield* loadSha256()
 	return {
 		changed:
 			differing.some((item) => item.mode === 'restricted') ||
 			grants.results.length > 0,
 		token: yield* sha256Hex(
-				new TextEncoder().encode(
-					JSON.stringify({
-						fileId,
-						version: file.metadataVersion ?? 0,
-						parentId,
-						before,
-						after,
-						epoch: epoch?.access_epoch,
-					}),
-				),
+			new TextEncoder().encode(
+				JSON.stringify({
+					fileId,
+					version: file.metadataVersion ?? 0,
+					parentId,
+					before,
+					after,
+					epoch: epoch?.access_epoch,
+				}),
 			),
+		),
 	}
 })
 
@@ -543,59 +532,57 @@ export const manageFile = Effect.fn('files.manageFile')(function* (
 	s.require('file:read', input.file_id)
 	s.require(permission, input.file_id)
 	return yield* withAccountWriteLease({
-			db: ctx.env.APP_DB,
-			env: ctx.env,
-			stableUserId: s.request.org.id,
-			holder: 'files',
-			write: () =>
-				runEdge(
-					Effect.gen(function* () {
-						const files = yield* durableObject('files.manageFile.list', () =>
-							s.store.list(s.request.org.id, true),
-						).pipe(Effect.mapError(outboundCause))
-						const file = yield* fileOperation(
-							durableObject('files.manageFile.manage', () =>
-								s.store.manage({
-									ownerId: s.request.org.id,
-									fileId: input.file_id,
-									operationId: input.operation_id,
-									expectedVersion: input.expected_version,
-									action: input.action,
-									name: input.name,
-									parentId: input.parent_id,
-									accessMode: input.access_mode,
-									allowedIds: files
-										.filter(
-											(file) =>
-												s.holds('file:read', file.id) &&
-												s.holds(permission, file.id),
-										)
-										.map((file) => file.id),
-									writableParents: files
-										.filter(
-											(file) =>
-												s.holds('file:read', file.id) &&
-												s.holds('file:write', file.id),
-										)
-										.map((file) => file.id),
-									canCreate: s.holds('file:create'),
-								}),
-							).pipe(Effect.mapError(outboundCause)),
-						)
-						yield* recordCommittedOrgAuditEvent(
-								optionalOrgAuditWriter(ctx.env, s.request),
-								{
-									orgId: s.request.org.id,
-									action: 'file.' + input.action,
-									resourceType: 'file',
-									resourceId: input.file_id,
-									details: { operationId: input.operation_id },
-								},
-							)
-						return { file }
-					}),
-				),
-		})
+		db: ctx.env.APP_DB,
+		env: ctx.env,
+		stableUserId: s.request.org.id,
+		holder: 'files',
+		write: () =>
+			Effect.gen(function* () {
+				const files = yield* durableObject('files.manageFile.list', () =>
+					s.store.list(s.request.org.id, true),
+				).pipe(Effect.mapError(outboundCause))
+				const file = yield* fileOperation(
+					durableObject('files.manageFile.manage', () =>
+						s.store.manage({
+							ownerId: s.request.org.id,
+							fileId: input.file_id,
+							operationId: input.operation_id,
+							expectedVersion: input.expected_version,
+							action: input.action,
+							name: input.name,
+							parentId: input.parent_id,
+							accessMode: input.access_mode,
+							allowedIds: files
+								.filter(
+									(file) =>
+										s.holds('file:read', file.id) &&
+										s.holds(permission, file.id),
+								)
+								.map((file) => file.id),
+							writableParents: files
+								.filter(
+									(file) =>
+										s.holds('file:read', file.id) &&
+										s.holds('file:write', file.id),
+								)
+								.map((file) => file.id),
+							canCreate: s.holds('file:create'),
+						}),
+					).pipe(Effect.mapError(outboundCause)),
+				)
+				yield* recordCommittedOrgAuditEvent(
+					optionalOrgAuditWriter(ctx.env, s.request),
+					{
+						orgId: s.request.org.id,
+						action: 'file.' + input.action,
+						resourceType: 'file',
+						resourceId: input.file_id,
+						details: { operationId: input.operation_id },
+					},
+				)
+				return { file }
+			}),
+	})
 })
 
 export const patchPage = Effect.fn('files.patchPage')(function* (
@@ -681,21 +668,19 @@ export const commentOnFile = Effect.fn('files.commentOnFile')(function* (
 			new McpCallerError('File collaboration is not enabled.'),
 		)
 	return yield* withAccountWriteLease({
-			db: ctx.env.APP_DB,
-			env: ctx.env,
-			stableUserId: s.request.org.id,
-			holder: 'file-comments',
-			write: () =>
-				runEdge(
-					durableObject('files.commentOnFile.comment', () =>
-						fileRoomRpc(ctx.env, s.request.org.id, fileId).comment(
-							s.request,
-							fileId,
-							command,
-						),
-					).pipe(Effect.mapError(outboundCause)),
+		db: ctx.env.APP_DB,
+		env: ctx.env,
+		stableUserId: s.request.org.id,
+		holder: 'file-comments',
+		write: () =>
+			durableObject('files.commentOnFile.comment', () =>
+				fileRoomRpc(ctx.env, s.request.org.id, fileId).comment(
+					s.request,
+					fileId,
+					command,
 				),
-		})
+			).pipe(Effect.mapError(outboundCause)),
+	})
 })
 export const connectFileCollaboration = Effect.fn(
 	'files.connectFileCollaboration',

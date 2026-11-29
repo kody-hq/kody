@@ -120,7 +120,7 @@ test('storage bucket registration soft-fails, dedupes, and lists by user', async
 			kind: 'execute',
 		}),
 	).not.toThrow()
-	await settleIsolateState()
+	await Effect.runPromise(settleIsolateState())
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'storage-bucket-register-failed',
 		expect.any(Error),
@@ -205,12 +205,14 @@ test('index-backed storage-bucket reconcile pages owners with a persisted cursor
 	const now = new Date('2026-06-24T20:00:00.000Z')
 	const users = ['user-a', 'user-b', 'user-c'] as const
 	for (const userId of users) {
-		await replaceRepoSessionDueOwner({
-			db,
-			userId,
-			dueAt: '2099-01-01T00:00:00.000Z',
-			now,
-		})
+		await Effect.runPromise(
+			replaceRepoSessionDueOwner({
+				db,
+				userId,
+				dueAt: '2099-01-01T00:00:00.000Z',
+				now,
+			}),
+		)
 		await repoSessionIndexStub(indexEnv, userId).insertSession({
 			ownerId: ownerIdFromStored(userId),
 			row: catalogSessionRow({

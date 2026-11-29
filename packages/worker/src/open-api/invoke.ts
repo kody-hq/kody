@@ -1,6 +1,5 @@
 // effect-edge: API call metering is scheduled through waitUntil
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
@@ -86,10 +85,7 @@ export function capabilityProxyObservationEntityId(input: {
 const resolveCapability = Effect.fn('open-api.resolveCapability')(function* (
 	operation: CapabilityApiOperation,
 ) {
-	const registry = yield* legacy(
-		'open-api.getStaticRegistry',
-		getStaticRegistry,
-	)
+	const registry = yield* getStaticRegistry()
 	const capabilityName = capabilityNameForOperation(operation)
 	const capability = registry.capabilityMap[capabilityName]
 	if (!capability) {
@@ -108,7 +104,7 @@ const assertCapabilityAvailable = Effect.fn(
 	'open-api.assertCapabilityAvailable',
 )(function* (ctx: ApiInvocationContext, capability: Capability) {
 	const featureFlags = capability.featureFlag
-		? yield* legacy('open-api.getFeatureFlags', () => ctx.getFeatureFlags())
+		? yield* ctx.getFeatureFlags()
 		: null
 	if (callerCanAccessCapability(ctx.callerContext, capability, featureFlags)) {
 		return
@@ -144,9 +140,9 @@ const dispatch = Effect.fn('open-api.dispatch')(function* (input: {
 	switch (operation.kind) {
 		case 'native': {
 			yield* authorizeSurface(
-					{ env: ctx.env, request: ctx.callerContext.request },
-					operation.permission,
-				)
+				{ env: ctx.env, request: ctx.callerContext.request },
+				operation.permission,
+			)
 			const definition = nativeApiOperationDefinitions[operation.operationId]
 			const result = yield* definition.handler(params, ctx)
 			if (shouldCheckNativeOutput(ctx.env)) {
@@ -164,14 +160,12 @@ const dispatch = Effect.fn('open-api.dispatch')(function* (input: {
 			const capabilityParams = operation.deprecatedForward
 				? { ...params, ...operation.deprecatedForward.fixedInputs }
 				: params
-			const result = yield* legacy('open-api.capability.handler', () =>
-				capability.handler(capabilityParams, {
-					env: ctx.env,
-					callerContext: ctx.callerContext,
-					openApiPrincipal: toCapabilityOpenApiPrincipal(ctx.principal),
-					...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
-				}),
-			)
+			const result = yield* capability.handler(capabilityParams, {
+				env: ctx.env,
+				callerContext: ctx.callerContext,
+				openApiPrincipal: toCapabilityOpenApiPrincipal(ctx.principal),
+				...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
+			})
 			if (!operation.deprecatedForward || !isRecord(result)) return result
 			const fixedInputNames = new Set(
 				Object.keys(operation.deprecatedForward.fixedInputs),
@@ -237,17 +231,17 @@ export const invokeApiOperation = Effect.fn('open-api.invokeApiOperation')(
 			: baseEntityId
 		const durationMs = (yield* Clock.currentTimeMillis) - startedAt
 		const usage = recordUsage(
-				input.ctx.env,
-				{
-					userId: input.ctx.callerContext.user.userId,
-					eventType: 'api_call',
-					entityId,
-					durationMs,
-					outcome,
-					...usageAttributionFieldsFromRequest(input.ctx.callerContext.request),
-				},
-				input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : undefined,
-			)
+			input.ctx.env,
+			{
+				userId: input.ctx.callerContext.user.userId,
+				eventType: 'api_call',
+				entityId,
+				durationMs,
+				outcome,
+				...usageAttributionFieldsFromRequest(input.ctx.callerContext.request),
+			},
+			input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : undefined,
+		)
 		if (input.ctx.waitUntil) input.ctx.waitUntil(runEdge(usage))
 		else yield* usage
 		if (apiError) return yield* Effect.fail(apiError)

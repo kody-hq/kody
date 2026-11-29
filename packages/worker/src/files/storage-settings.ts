@@ -1,5 +1,4 @@
 // effect-edge: account write lease callbacks return Promises
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -27,7 +26,11 @@ const scope = Effect.fn('files.storageSettings.scope')(function* (
 	const { actor } = request
 	if (!actor)
 		return yield* Effect.fail(new McpCallerError('Sign in to manage storage.'))
-	const binding = yield* loadLiveOrgBindingForOrg(ctx.env.APP_DB, actor.userId, request.org.id)
+	const binding = yield* loadLiveOrgBindingForOrg(
+		ctx.env.APP_DB,
+		actor.userId,
+		request.org.id,
+	)
 	const fresh = {
 		...request,
 		membership: binding?.role ? { role: binding.role } : null,
@@ -52,10 +55,10 @@ const storageCredentials = Effect.fn('files.storageCredentials')(function* (
 	s: Effect.Success<ReturnType<typeof scope>>,
 ) {
 	const secrets = yield* listSecrets({
-			env,
-			userId: s.request.org.id,
-			scope: 'user',
-		})
+		env,
+		userId: s.request.org.id,
+		scope: 'user',
+	})
 	const now = yield* Clock.currentTimeMillis
 	return secrets.filter(
 		(secret) =>
@@ -111,16 +114,14 @@ export const configureFileStorage = Effect.fn('files.configureFileStorage')(
 			}
 		}
 		return yield* withAccountWriteLease({
-					db: ctx.env.APP_DB,
-					env: ctx.env,
-					stableUserId: s.request.org.id,
-					holder: 'file-storage-settings',
-					write: () =>
-						runEdge(
-							durableObject('files.configureFileStorage.configureStorage', () =>
-								s.store.configureStorage(s.request.org.id, config),
-							).pipe(Effect.mapError(outboundCause)),
-						),
-				})
+			db: ctx.env.APP_DB,
+			env: ctx.env,
+			stableUserId: s.request.org.id,
+			holder: 'file-storage-settings',
+			write: () =>
+				durableObject('files.configureFileStorage.configureStorage', () =>
+					s.store.configureStorage(s.request.org.id, config),
+				).pipe(Effect.mapError(outboundCause)),
+		})
 	},
 )

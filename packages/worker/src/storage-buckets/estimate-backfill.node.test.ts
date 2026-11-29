@@ -69,11 +69,13 @@ test('backfill tolerates per-bucket probe failures and keeps sweeping peers', as
 		]),
 	)
 	mockModule.readInventoriedStorageBucketEstimatedBytes.mockImplementation(
-		async (input) => {
+		(input) => {
 			if (input.storageId === 'repo-session:unreachable') {
-				throw new Error('estimate read failed after every attempt')
+				return Effect.fail(
+					new Error('estimate read failed after every attempt'),
+				)
 			}
-			return 2048
+			return Effect.succeed(2048)
 		},
 	)
 

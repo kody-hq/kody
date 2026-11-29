@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 import * as integrationAuthorization from '#mcp/capabilities/integrations/authorize-integration.ts'
@@ -86,12 +87,14 @@ test('bootstrap redeem returns the minting session org as login_org', async () =
 			 VALUES ('org-bootstrap-redeem', 'bootstrap-team', 'Bootstrap Team', ?, ?)`,
 		)
 		.run(now, now)
-	const minted = await mintCliCredentialBootstrap({
-		db: api.db,
-		userId: ownerIdFromStored(api.userId),
-		orgId: 'org-bootstrap-redeem',
-		lifetime: 'short',
-	})
+	const minted = await Effect.runPromise(
+		mintCliCredentialBootstrap({
+			db: api.db,
+			userId: ownerIdFromStored(api.userId),
+			orgId: 'org-bootstrap-redeem',
+			lifetime: 'short',
+		}),
+	)
 	const redeemed = await api.call('POST', '/v1/tokens/bootstrap/redeem', {
 		body: { code: minted.bootstrap_code },
 	})
@@ -167,14 +170,16 @@ test('forwards deprecated integration locks with the legacy body and deprecation
 	const token = await api.mint(['integration:use'])
 	const authorizeIntegration = vi
 		.spyOn(integrationAuthorization, 'authorizeIntegration')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const lockIntegrationToPackage = vi
 		.spyOn(integrationService, 'lockIntegrationToPackage')
-		.mockResolvedValue({
-			outcome: 'locked',
-			connection: { name: 'google', allowedPackageIds: ['pkg-123'] },
-			packageKodyId: 'drafts',
-		} as never)
+		.mockReturnValue(
+			Effect.succeed({
+				outcome: 'locked',
+				connection: { name: 'google', allowedPackageIds: ['pkg-123'] },
+				packageKodyId: 'drafts',
+			} as never),
+		)
 	const response = await api.call('POST', '/v1/integrations/google/lock', {
 		token,
 		body: { kind: 'secret', package_id: 'pkg-123' },
@@ -221,10 +226,12 @@ test('rejects deprecated integration locks without integration:use before dispat
 	const api = await createApi()
 	const lockIntegrationToPackage = vi
 		.spyOn(integrationService, 'lockIntegrationToPackage')
-		.mockResolvedValue({
-			name: 'google',
-			allowedPackageIds: ['pkg-123'],
-		} as never)
+		.mockReturnValue(
+			Effect.succeed({
+				name: 'google',
+				allowedPackageIds: ['pkg-123'],
+			} as never),
+		)
 	const response = await api.call('POST', '/v1/integrations/google/lock', {
 		token: await api.mint(['secret:use']),
 		body: { package_id: 'pkg-123' },
@@ -308,15 +315,17 @@ test('token minting enforces parent scopes for local-execute', async () => {
 test('a token can only rotate tokens it could have minted', async () => {
 	const api = await createApi()
 	const rotator = await api.mint(['token:delete', 'token:read'])
-	const stronger = await mintApiToken({
-		db: api.db,
-		userId: api.userId,
-		name: 'stronger',
-		scopes: ['secret:use', 'secret:write'],
-		idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
-		maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
-		createdVia: 'mcp-api',
-	})
+	const stronger = await Effect.runPromise(
+		mintApiToken({
+			db: api.db,
+			userId: api.userId,
+			name: 'stronger',
+			scopes: ['secret:use', 'secret:write'],
+			idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
+			maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
+			createdVia: 'mcp-api',
+		}),
+	)
 	const denied = await api.call('POST', `/v1/tokens/${stronger.id}/rotate`, {
 		token: rotator,
 	})
@@ -331,15 +340,17 @@ test('a token can only rotate tokens it could have minted', async () => {
 	})
 	expect(stillWorks.status).toBe(200)
 
-	const longerLived = await mintApiToken({
-		db: api.db,
-		userId: api.userId,
-		name: 'longer',
-		scopes: ['token:delete'],
-		idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
-		maxLifetimeSeconds: 7 * 24 * 60 * 60,
-		createdVia: 'mcp-api',
-	})
+	const longerLived = await Effect.runPromise(
+		mintApiToken({
+			db: api.db,
+			userId: api.userId,
+			name: 'longer',
+			scopes: ['token:delete'],
+			idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
+			maxLifetimeSeconds: 7 * 24 * 60 * 60,
+			createdVia: 'mcp-api',
+		}),
+	)
 	const outlives = await api.call(
 		'POST',
 		`/v1/tokens/${longerLived.id}/rotate`,
@@ -348,15 +359,17 @@ test('a token can only rotate tokens it could have minted', async () => {
 	expect(outlives.status).toBe(403)
 	expect(outlives.body.error?.message).toMatch(/outlives/)
 
-	const peer = await mintApiToken({
-		db: api.db,
-		userId: api.userId,
-		name: 'peer',
-		scopes: ['token:read'],
-		idleTtlSeconds: 60,
-		maxLifetimeSeconds: 60 * 60,
-		createdVia: 'api',
-	})
+	const peer = await Effect.runPromise(
+		mintApiToken({
+			db: api.db,
+			userId: api.userId,
+			name: 'peer',
+			scopes: ['token:read'],
+			idleTtlSeconds: 60,
+			maxLifetimeSeconds: 60 * 60,
+			createdVia: 'api',
+		}),
+	)
 	const allowed = await api.call('POST', `/v1/tokens/${peer.id}/rotate`, {
 		token: rotator,
 	})
@@ -367,16 +380,18 @@ test('a token can only rotate tokens it could have minted', async () => {
 test('reported expiry includes the slide from the current request', async () => {
 	const api = await createApi()
 	const idleTtlSeconds = apiTokenLifetimeAliases.short.idleTtlSeconds
-	const minted = await mintApiToken({
-		db: api.db,
-		userId: api.userId,
-		name: 'aged',
-		scopes: ['org:read'],
-		idleTtlSeconds,
-		maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
-		createdVia: 'api',
-		now: new Date(Date.now() - 5 * 60 * 1000),
-	})
+	const minted = await Effect.runPromise(
+		mintApiToken({
+			db: api.db,
+			userId: api.userId,
+			name: 'aged',
+			scopes: ['org:read'],
+			idleTtlSeconds,
+			maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
+			createdVia: 'api',
+			now: new Date(Date.now() - 5 * 60 * 1000),
+		}),
+	)
 	const before = Date.now()
 	const current = await api.call('GET', '/v1/tokens/current', {
 		token: minted.token,
@@ -405,15 +420,17 @@ test('local-execute tokens are mintable when the parent holds the scope', async 
 async function mintWithLocalExecute(
 	api: Awaited<ReturnType<typeof createApi>>,
 ) {
-	const minted = await mintApiToken({
-		db: api.db,
-		userId: api.userId,
-		name: 'parent',
-		scopes: ['token:delete', 'org:execute'],
-		idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
-		maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
-		createdVia: 'mcp-api',
-	})
+	const minted = await Effect.runPromise(
+		mintApiToken({
+			db: api.db,
+			userId: api.userId,
+			name: 'parent',
+			scopes: ['token:delete', 'org:execute'],
+			idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
+			maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
+			createdVia: 'mcp-api',
+		}),
+	)
 	return minted.token
 }
 
