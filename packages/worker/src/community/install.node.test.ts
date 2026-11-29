@@ -8,6 +8,7 @@ const mockModule = vi.hoisted(() => ({
 	runRepoChecks: vi.fn(),
 	refreshSavedPackageProjection: vi.fn(),
 	recordPackageAppPublish: vi.fn(async (_input: unknown) => {}),
+	packageAppProfileIsCurrent: vi.fn(async (_input: unknown) => true),
 	getSavedPackageById: vi.fn(),
 	existingFork: null as null | Record<string, unknown>,
 }))
@@ -60,8 +61,15 @@ vi.mock('#worker/package-registry/service.ts', () => ({
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 	recordPackageAppPublish: mockModule.recordPackageAppPublish,
+	packageAppProfileIsCurrent: mockModule.packageAppProfileIsCurrent,
 }))
 
+vi.mock('#worker/repo/entity-sources.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#worker/repo/entity-sources.ts')>()),
+	getEntitySourceById: async () => ({ published_commit: 'commit-live' }),
+}))
+
+import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
 import {
 	installCommunityListing,
 	installPrivatePackageFork,
@@ -454,4 +462,76 @@ test('private package fork uses the reader-checked prepare and publishes clean f
 		}),
 		{ claimId: 'test-claim' },
 	)
+})
+
+test('a fork whose app profile its installer cannot back reports adaptation, then and on retry', async () => {
+	mockCleanInstall()
+	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
+		new PackageAppProfileGrantsMissingError({
+			missing: [{ permission: 'admin site role', label: 'Admin tools' }],
+		}),
+	)
+	expect(await install()).toMatchObject({
+		status: 'adaptation_required',
+		failedChecks: [
+			{
+				kind: 'capabilities',
+				ok: false,
+				message: expect.stringContaining('admin site role for Admin tools'),
+			},
+		],
+	})
+
+	mockModule.existingFork = {
+		id: 'fork-existing',
+		listingId: 'listing-1',
+		forkerUserId: 'user-b',
+		originCommit: 'commit-1',
+		forkedPackageId: 'package-existing',
+		forkedSourceId: 'source-existing',
+		targetKodyId: 'demo',
+		createdAt: '2026-10-23T18:00:00.000Z',
+		adoptedAt: null,
+		adoptionNote: null,
+	}
+	try {
+		mockModule.getSavedPackageById.mockResolvedValueOnce({
+			id: 'package-existing',
+			name: '@userb/demo',
+			sourceId: 'source-existing',
+			hasApp: true,
+		})
+		mockModule.packageAppProfileIsCurrent.mockResolvedValueOnce(false)
+		expect(await install({ creatorUserId: 'person-b' })).toMatchObject({
+			status: 'adaptation_required',
+			alreadyInstalled: true,
+			failedChecks: [
+				{
+					kind: 'capabilities',
+					message: expect.stringContaining('no working profile'),
+				},
+			],
+		})
+		expect(mockModule.packageAppProfileIsCurrent).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				scope: { orgId: expect.anything(), packageId: 'package-existing' },
+				commit: 'commit-live',
+			}),
+		)
+		// An install with no installer has no publisher, so it is never current.
+		mockModule.packageAppProfileIsCurrent.mockClear()
+		mockModule.getSavedPackageById.mockResolvedValueOnce({
+			id: 'package-existing',
+			name: '@userb/demo',
+			sourceId: 'source-existing',
+			hasApp: true,
+		})
+		expect(await install()).toMatchObject({
+			status: 'adaptation_required',
+			alreadyInstalled: true,
+		})
+		expect(mockModule.packageAppProfileIsCurrent).not.toHaveBeenCalled()
+	} finally {
+		mockModule.existingFork = null
+	}
 })
