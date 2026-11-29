@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { buildCommunityPublicUrl } from '#mcp/capabilities/community/shared.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import { searchCommunityListings } from '#worker/community/service.ts'
@@ -99,59 +101,62 @@ function collectSameProviderUserSuggestions(
 	return suggestions
 }
 
-async function collectSameProviderCommunitySuggestions(input: {
-	env: Env
-	baseUrl: string
-	providerName: string
-}): Promise<Array<RelatedIntegrationPackageSuggestion>> {
-	const provider = canonicalIntegrationName(input.providerName)
-	let listings: Awaited<ReturnType<typeof searchCommunityListings>>
-	try {
-		listings = await searchCommunityListings({
-			env: input.env,
-			query: provider,
-			limit: communitySuggestionCandidateLimit,
-			resultFilter: (listing) =>
-				packageIdentityMentionsProvider(
-					{
-						kodyId: listing.kodyId,
-						name: listing.name,
-						tags: listing.tags,
-					},
-					provider,
-				),
-		})
-	} catch {
-		return []
-	}
+const collectSameProviderCommunitySuggestions = Effect.fnUntraced(
+	function* (input: {
+		env: Env
+		baseUrl: string
+		providerName: string
+	}): Effect.fn.Return<Array<RelatedIntegrationPackageSuggestion>> {
+		const provider = canonicalIntegrationName(input.providerName)
+		const listings = yield* legacy(
+			'searchCommunityListings.integrationSuggestions',
+			() =>
+				searchCommunityListings({
+					env: input.env,
+					query: provider,
+					limit: communitySuggestionCandidateLimit,
+					resultFilter: (listing) =>
+						packageIdentityMentionsProvider(
+							{
+								kodyId: listing.kodyId,
+								name: listing.name,
+								tags: listing.tags,
+							},
+							provider,
+						),
+				}),
+		).pipe(Effect.orElseSucceed(() => []))
 
-	const sameProvider = listings.filter((listing) =>
-		packageIdentityMentionsProvider(
-			{
-				kodyId: listing.kodyId,
-				name: listing.name,
-				tags: listing.tags,
-			},
-			provider,
-		),
-	)
-	const ordered = sameProvider.slice(0, maxIntegrationPackageSuggestions)
-	return ordered.map((listing) =>
-		toCommunitySuggestion({ listing, baseUrl: input.baseUrl }),
-	)
-}
+		const sameProvider = listings.filter((listing) =>
+			packageIdentityMentionsProvider(
+				{
+					kodyId: listing.kodyId,
+					name: listing.name,
+					tags: listing.tags,
+				},
+				provider,
+			),
+		)
+		const ordered = sameProvider.slice(0, maxIntegrationPackageSuggestions)
+		return ordered.map((listing) =>
+			toCommunitySuggestion({ listing, baseUrl: input.baseUrl }),
+		)
+	},
+)
 
 /**
  * Detail-only helper: suggest same-provider packages for an integration.
  * Prefers the user's own packages and skips community lookup when any exist.
  * Community suggestions are popularity-ranked and capped.
  */
-export async function collectIntegrationPackageSuggestions(input: {
+export const collectIntegrationPackageSuggestions = Effect.fn(
+	'mcp.collectIntegrationPackageSuggestions',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	integration: IntegrationProviderMetadata
 	packageRows: ReadonlyArray<SuggestionPackageRow>
-}): Promise<Array<RelatedIntegrationPackageSuggestion>> {
+}): Effect.fn.Return<Array<RelatedIntegrationPackageSuggestion>> {
 	const providerName = resolveIntegrationProviderName(input.integration)
 	const userSuggestions = collectSameProviderUserSuggestions(
 		input.packageRows,
@@ -160,9 +165,9 @@ export async function collectIntegrationPackageSuggestions(input: {
 	if (userSuggestions.length > 0) {
 		return userSuggestions
 	}
-	return await collectSameProviderCommunitySuggestions({
+	return yield* collectSameProviderCommunitySuggestions({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		providerName,
 	})
-}
+})

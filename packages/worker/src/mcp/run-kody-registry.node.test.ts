@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -171,13 +173,19 @@ function mockExecutor(
 	const spy = vi.spyOn(mcpExecutor, 'createExecuteExecutor').mockImplementation(
 		(input) =>
 			({
-				async execute(
-					source: unknown,
-					providers: Providers,
-					invocation?: unknown,
-				) {
-					calls.push({ source: String(source), providers, invocation, input })
-					return await respond(providers)
+				execute(source: unknown, providers: Providers, invocation?: unknown) {
+					return Effect.tryPromise({
+						try: () => {
+							calls.push({
+								source: String(source),
+								providers,
+								invocation,
+								input,
+							})
+							return Promise.resolve(respond(providers))
+						},
+						catch: (error) => error,
+					})
 				},
 			}) as never,
 	)
@@ -266,16 +274,20 @@ test('buildKodyToolContext forwards localExecuteHop to capability handlers only 
 			roles: ['user'],
 		},
 	})
-	const hop = await buildKodyToolContext({} as Env, callerContext, {
-		capabilityRegistry: registry,
-		localExecuteHop: true,
-	})
+	const hop = await runEdge(
+		buildKodyToolContext({} as Env, callerContext, {
+			capabilityRegistry: registry,
+			localExecuteHop: true,
+		}),
+	)
 	await expect(requireFn(hop.tools, 'hopProbe')({})).resolves.toEqual({
 		localExecuteHop: true,
 	})
-	const direct = await buildKodyToolContext({} as Env, callerContext, {
-		capabilityRegistry: registry,
-	})
+	const direct = await runEdge(
+		buildKodyToolContext({} as Env, callerContext, {
+			capabilityRegistry: registry,
+		}),
+	)
 	await expect(requireFn(direct.tools, 'hopProbe')({})).resolves.toEqual({
 		localExecuteHop: null,
 	})
@@ -330,10 +342,10 @@ test('a kody.mcp call for a tool the saved list lacks refreshes the server once,
 			roles: ['user'],
 		},
 	})
-	const { tools, mcpServers } = await buildKodyToolContext(
-		{} as Env,
-		callerContext,
-		{ capabilityRegistry: registryWith('set_pin') },
+	const { tools, mcpServers } = await runEdge(
+		buildKodyToolContext({} as Env, callerContext, {
+			capabilityRegistry: registryWith('set_pin'),
+		}),
 	)
 	expect(mcpServers[0]?.capabilities.map((entry) => entry.name)).toEqual([
 		'set_pin',
@@ -398,19 +410,21 @@ test('buildKodyFns rejects role-gated capabilities even when passed an unfiltere
 			],
 		},
 	])
-	const tools = await buildKodyFns(
-		{} as Env,
-		createMcpCallerContext({
-			source: { kind: 'mcp-oauth' },
-			baseUrl: 'https://example.com',
-			user: {
-				userId: personIdFromStored('user-1'),
-				email: 'user@example.com',
-				displayName: 'user',
-				roles: ['user'],
-			},
-		}),
-		{ capabilityRegistry: registry },
+	const tools = await runEdge(
+		buildKodyFns(
+			{} as Env,
+			createMcpCallerContext({
+				source: { kind: 'mcp-oauth' },
+				baseUrl: 'https://example.com',
+				user: {
+					userId: personIdFromStored('user-1'),
+					email: 'user@example.com',
+					displayName: 'user',
+					roles: ['user'],
+				},
+			}),
+			{ capabilityRegistry: registry },
+		),
 	)
 
 	await expect(requireFn(tools, 'adminUserList')({})).rejects.toThrow(
@@ -454,13 +468,15 @@ test('package workflow tools create instances from package context and honor cal
 		packageContext,
 	})
 
-	const result = await workflowTools?.create({
-		workflowName: 'shade-event',
-		exportName: './run-event',
-		runAt: '2026-05-03T12:00:00.000Z',
-		idempotencyKey: 'event-key',
-		params: { eventId: 'event-1' },
-	})
+	const result = await runEdge(
+		workflowTools.create({
+			workflowName: 'shade-event',
+			exportName: './run-event',
+			runAt: '2026-05-03T12:00:00.000Z',
+			idempotencyKey: 'event-key',
+			params: { eventId: 'event-1' },
+		}),
+	)
 	expect(result).toMatchObject({
 		ok: true,
 		workflow_name: 'shade-event',
@@ -480,13 +496,14 @@ test('package workflow tools create instances from package context and honor cal
 	)
 
 	const customWorkflowTools = {
-		create: vi.fn(async () => ({ ok: true, id: 'custom-workflow' })),
+		create: vi.fn(() => Effect.succeed({ ok: true, id: 'custom-workflow' })),
 	}
 	const executor = mockExecutor()
-	await runModuleWithRegistry(
-		{} as Env,
-		meCaller(),
-		`import { workflows } from 'kody:runtime'
+	await runEdge(
+		runModuleWithRegistry(
+			{} as Env,
+			meCaller(),
+			`import { workflows } from 'kody:runtime'
 export default async function run() {
 	await workflows.create({
 		workflowName: 'shade-event',
@@ -495,8 +512,9 @@ export default async function run() {
 		idempotencyKey: 'event-key',
 	})
 }`,
-		undefined,
-		{ packageContext, workflowTools: customWorkflowTools },
+			undefined,
+			{ packageContext, workflowTools: customWorkflowTools },
+		),
 	)
 	await expect(
 		requireFn(
@@ -527,13 +545,15 @@ test('runModuleWithRegistry queues inline workflows.create calls without runAt o
 	vi.useFakeTimers()
 	try {
 		vi.setSystemTime(new Date('2026-05-03T12:34:56.000Z'))
-		const result = await runModuleWithRegistry(
-			workflowEnv,
-			meCaller(),
-			`import { workflows } from 'kody:runtime'
+		const result = await runEdge(
+			runModuleWithRegistry(
+				workflowEnv,
+				meCaller(),
+				`import { workflows } from 'kody:runtime'
 export default async function main() {
   return await workflows.create({ code: \`${inlineCode}\` })
 }`,
+			),
 		)
 
 		expect(result.result).toMatchObject({
@@ -649,7 +669,7 @@ test('buildKodyFns updates package jobs through production-shaped bindings', asy
 			.bind(jobId, userId)
 			.first<Record<string, unknown>>()
 
-	const kody = await buildKodyFns(env, callerContext)
+	const kody = await runEdge(buildKodyFns(env, callerContext))
 	await expect(
 		requireFn(kody, 'jobUpdate')({ id: jobId, enabled: false }),
 	).resolves.toMatchObject({
@@ -678,11 +698,13 @@ test('buildKodyFns tracks secretSet values and runModuleWithRegistry redacts the
 		},
 	})
 	const trackedSecretValues: Array<string> = []
-	const trackedKody = await buildKodyFns({} as Env, callerContext, {
-		trackSecretInputValue(value) {
-			trackedSecretValues.push(value)
-		},
-	})
+	const trackedKody = await runEdge(
+		buildKodyFns({} as Env, callerContext, {
+			trackSecretInputValue(value) {
+				trackedSecretValues.push(value)
+			},
+		}),
+	)
 	await expect(
 		requireFn(
 			trackedKody,
@@ -717,10 +739,11 @@ test('buildKodyFns tracks secretSet values and runModuleWithRegistry redacts the
 			logs: ['fresh-access-token log'],
 		}
 	})
-	const result = await runModuleWithRegistry(
-		{} as Env,
-		callerContext,
-		`import { kody } from 'kody:runtime'
+	const result = await runEdge(
+		runModuleWithRegistry(
+			{} as Env,
+			callerContext,
+			`import { kody } from 'kody:runtime'
 
 export default async function run() {
 	await kody.secretSet({
@@ -729,6 +752,7 @@ export default async function run() {
 	})
 	return null
 }`,
+		),
 	)
 	const sanitized = result.result as {
 		objectResult: Record<string, unknown>
@@ -768,23 +792,25 @@ test('buildKodyFns rejects package storage kody tools that collide with capabili
 	} as unknown as Env
 
 	await expect(
-		buildKodyFns(
-			env,
-			createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://heykody.dev',
-				user: {
-					userId: personIdFromStored('user-123'),
-					email: 'user@example.com',
-					displayName: 'User Example',
+		runEdge(
+			buildKodyFns(
+				env,
+				createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://heykody.dev',
+					user: {
+						userId: personIdFromStored('user-123'),
+						email: 'user@example.com',
+						displayName: 'User Example',
+					},
+				}),
+				{
+					packageStorageTools: {
+						grantedPackageIds: new Set(['pkg-1']),
+						runPackageId: 'pkg-1',
+					},
 				},
-			}),
-			{
-				packageStorageTools: {
-					grantedPackageIds: new Set(['pkg-1']),
-					runPackageId: 'pkg-1',
-				},
-			},
+			),
 		),
 	).rejects.toThrow(
 		'Kody helper "packageStorageGet" collides with a capability.',
@@ -815,22 +841,24 @@ test('packageStorage keys StorageRunner by the bound org, not the caller person'
 	}
 	const storageNameFor = async (orgId: string | null) => {
 		names.length = 0
-		const fns = await buildKodyFns(
-			env,
-			createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://kody.codes',
-				user,
-				orgBinding: orgId
-					? { org: { id: orgId, slug: 'team' }, role: 'member' }
-					: null,
-			}),
-			{
-				packageStorageTools: {
-					grantedPackageIds: new Set(['pkg-1']),
-					runPackageId: 'pkg-1',
+		const fns = await runEdge(
+			buildKodyFns(
+				env,
+				createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://kody.codes',
+					user,
+					orgBinding: orgId
+						? { org: { id: orgId, slug: 'team' }, role: 'member' }
+						: null,
+				}),
+				{
+					packageStorageTools: {
+						grantedPackageIds: new Set(['pkg-1']),
+						runPackageId: 'pkg-1',
+					},
 				},
-			},
+			),
 		)
 		await (fns as Record<string, (args: unknown) => Promise<unknown>>)
 			.packageStorageGet!({ packageId: 'pkg-1', key: 'k' })
@@ -891,16 +919,20 @@ test('runModuleWithRegistry forwards package context and resolves package secret
 		})
 	const executor = mockExecutor()
 
-	const result = await runModuleWithRegistry(
-		env,
-		callerContext,
-		`import { packageContext } from 'kody:runtime'
+	const result = await runEdge(
+		runModuleWithRegistry(
+			env,
+			callerContext,
+			`import { packageContext } from 'kody:runtime'
 
 export default async function run() {
 	return packageContext?.packageId ?? null
 }`,
-		undefined,
-		{ packageContext: { packageId: 'package-123', kodyId: 'discord-gateway' } },
+			undefined,
+			{
+				packageContext: { packageId: 'package-123', kodyId: 'discord-gateway' },
+			},
+		),
 	)
 	expect(result.result).toBe('ok')
 	const fns = executor.fns()
@@ -948,7 +980,7 @@ test('runModuleWithRegistry records execute interpretable class only on execute-
 	silenceIncidentalRuntimeWarnings()
 	const recordSpy = vi
 		.spyOn(executeInterpretable, 'recordExecuteInterpretableEvent')
-		.mockImplementation(async () => {})
+		.mockReturnValue(Effect.void)
 	const { env } = envWithBundleIsolate()
 	const callerContext = meCaller()
 	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
@@ -961,39 +993,47 @@ export default async function main() { return await kody.capability_id({}) }`
 	const packageCode = `import whatShipped from 'kody:@you/bot/whatShipped'
 export default async function main() { return await whatShipped({}) }`
 
-	await runModuleWithRegistry(env, callerContext, glueCode)
+	await runEdge(runModuleWithRegistry(env, callerContext, glueCode))
 	expect(recordSpy).toHaveBeenCalledExactlyOnceWith(env, { source: glueCode })
 	expect(executor.spy).toHaveBeenCalledWith(
 		expect.objectContaining({ surface: 'execute', executeShape: 'glue' }),
 	)
 
 	recordSpy.mockClear()
-	await runModuleWithRegistry(env, callerContext, packageCode, undefined, {
-		packageContext,
-	})
-	await runModuleWithRegistry(env, callerContext, glueCode, undefined, {
-		packageContext,
-		runRecord: { surface: 'execute' },
-	})
+	await runEdge(
+		runModuleWithRegistry(env, callerContext, packageCode, undefined, {
+			packageContext,
+		}),
+	)
+	await runEdge(
+		runModuleWithRegistry(env, callerContext, glueCode, undefined, {
+			packageContext,
+			runRecord: { surface: 'execute' },
+		}),
+	)
 	expect(recordSpy).not.toHaveBeenCalled()
 
 	executor.spy.mockClear()
-	await runModuleWithRegistry(env, callerContext, packageCode, undefined, {
-		packageContext,
-		runRecord: null,
-		runSurface: 'subscription',
-	})
-	await runModuleWithRegistry(env, callerContext, packageCode, undefined, {
-		packageContext,
-		runRecord: null,
-		runRecordHandle: {
-			id: 'run-keyed',
-			userId: ownerIdFromStored('user-1'),
-			startedAt: '2026-09-07T00:00:00.000Z',
-			persistence: 'eager',
-			context: { surface: 'webhook' },
-		},
-	})
+	await runEdge(
+		runModuleWithRegistry(env, callerContext, packageCode, undefined, {
+			packageContext,
+			runRecord: null,
+			runSurface: 'subscription',
+		}),
+	)
+	await runEdge(
+		runModuleWithRegistry(env, callerContext, packageCode, undefined, {
+			packageContext,
+			runRecord: null,
+			runRecordHandle: {
+				id: 'run-keyed',
+				userId: ownerIdFromStored('user-1'),
+				startedAt: '2026-09-07T00:00:00.000Z',
+				persistence: 'eager',
+				context: { surface: 'webhook' },
+			},
+		}),
+	)
 	expect(executor.spy.mock.calls.map(([input]) => input.surface)).toEqual([
 		'subscription',
 		'webhook',
@@ -1033,13 +1073,15 @@ test('runModuleWithRegistry passes each run package its hosted app URL', async (
 			},
 		],
 	}))
-	await runModuleWithRegistry(
-		env,
-		meCaller(),
-		`import { kody } from 'kody:runtime'
+	await runEdge(
+		runModuleWithRegistry(
+			env,
+			meCaller(),
+			`import { kody } from 'kody:runtime'
 export default async function main() { return null }`,
-		undefined,
-		{ packageContext: { packageId: 'pkg-rooms', kodyId: 'rooms' } },
+			undefined,
+			{ packageContext: { packageId: 'pkg-rooms', kodyId: 'rooms' } },
+		),
 	)
 	const call = executor.calls.at(-1)!
 	expect(call.invocation).toMatchObject({
@@ -1080,17 +1122,21 @@ export default async function main(params) { return params }`
 	const firstParams = { sentinel: 'param-sentinel-9f3-office' }
 	const secondParams = { sentinel: 'param-sentinel-9f3-kitchen' }
 	const packageContext = { packageId: 'pkg-9f3', kodyId: 'bot-9f3' }
-	await runModuleWithRegistry(env, callerContext, code, firstParams)
-	await runModuleWithRegistry(env, callerContext, code, secondParams)
-	await runModuleWithRegistry(env, callerContext, code, firstParams, {
-		packageContext,
-	})
-	await runModuleWithRegistry(
-		env,
-		callerContext,
-		`import { kody } from 'kody:runtime'
+	await runEdge(runModuleWithRegistry(env, callerContext, code, firstParams))
+	await runEdge(runModuleWithRegistry(env, callerContext, code, secondParams))
+	await runEdge(
+		runModuleWithRegistry(env, callerContext, code, firstParams, {
+			packageContext,
+		}),
+	)
+	await runEdge(
+		runModuleWithRegistry(
+			env,
+			callerContext,
+			`import { kody } from 'kody:runtime'
 export default async function main(params) { return { other: true, ...params } }`,
-		firstParams,
+			firstParams,
+		),
 	)
 
 	const [first, ...rest] = executor.calls
@@ -1131,23 +1177,27 @@ export default async function main(params) { return { other: true, ...params } }
 	])
 
 	const mintFromRun = async (call: (typeof executor.calls)[number]) =>
-		await createStableDynamicWorkerId({
-			userId: ownerIdFromStored('user-1'),
-			storageContext: null,
-			workerOptions: {
-				...createDynamicWorkerCompatibilityOptions(),
-				mainModule: 'executor.js',
-				modules: {
-					...(call.input.modules as Record<string, string>),
-					'executor.js': await mcpExecutor.createExecutorModuleSource({
-						code: call.source,
-						providers: [{ name: 'kody', fns: {} }],
-						shadowGlobalThis: false,
-						timeoutMs: 1_000,
-					}),
+		await runEdge(
+			createStableDynamicWorkerId({
+				userId: ownerIdFromStored('user-1'),
+				storageContext: null,
+				workerOptions: {
+					...createDynamicWorkerCompatibilityOptions(),
+					mainModule: 'executor.js',
+					modules: {
+						...(call.input.modules as Record<string, string>),
+						'executor.js': await runEdge(
+							mcpExecutor.createExecutorModuleSource({
+								code: call.source,
+								providers: [{ name: 'kody', fns: {} }],
+								shadowGlobalThis: false,
+								timeoutMs: 1_000,
+							}),
+						),
+					},
 				},
-			},
-		})
+			}),
+		)
 	const ids = await Promise.all(executor.calls.map(mintFromRun))
 	expect(ids.slice(1, 3)).toEqual([ids[0], ids[0]])
 	expect(ids[3]).not.toBe(ids[0])
@@ -1167,8 +1217,8 @@ test('runModuleWithRegistry gives each run its own gateway executionId', async (
 		dependencies: [],
 	})
 	const code = 'export default async function main() { return null }'
-	await runModuleWithRegistry(env, callerContext, code)
-	await runModuleWithRegistry(env, callerContext, code)
+	await runEdge(runModuleWithRegistry(env, callerContext, code))
+	await runEdge(runModuleWithRegistry(env, callerContext, code))
 
 	const [first, second] = executor.calls.map(
 		(call) => call.input.gatewayProps.executionId,
@@ -1203,14 +1253,16 @@ test('runModuleWithRegistry begins a run before bundling and records a clear tim
 			'getCapabilityRegistryForContext',
 		).mockResolvedValue(emptyRegistry)
 
-		const pending = runModuleWithRegistry(
-			{} as Env,
-			meCaller(),
-			'export default async function main() { return 1 }',
-			undefined,
-			{
-				runRecord: { surface: 'execute', name: null },
-			},
+		const pending = runEdge(
+			runModuleWithRegistry(
+				{} as Env,
+				meCaller(),
+				'export default async function main() { return 1 }',
+				undefined,
+				{
+					runRecord: { surface: 'execute', name: null },
+				},
+			),
 		)
 		expect(beginSpy).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -1292,31 +1344,39 @@ test('runModuleWithRegistry bundles saved package and npm imports in a throwaway
 	mockExecutor()
 	const { env, isolateNames } = envWithBundleIsolate()
 
-	await runModuleWithRegistry(
-		env,
-		meCaller(),
-		`import { kody } from 'kody:runtime'
+	await runEdge(
+		runModuleWithRegistry(
+			env,
+			meCaller(),
+			`import { kody } from 'kody:runtime'
 export default async function main() { return await kody.capability_id({}) }`,
+		),
 	)
 	expect(isolateNames).toEqual([])
 
-	const saved = await runModuleWithRegistry(
-		env,
-		meCaller(),
-		`import run from 'kody:@you/big/run'
+	const saved = await runEdge(
+		runModuleWithRegistry(
+			env,
+			meCaller(),
+			`import run from 'kody:@you/big/run'
 export default async function main() { return await run({}) }`,
+		),
 	)
-	const npm = await runModuleWithRegistry(
-		env,
-		meCaller(),
-		`import { z } from 'zod'
+	const npm = await runEdge(
+		runModuleWithRegistry(
+			env,
+			meCaller(),
+			`import { z } from 'zod'
 export default async function main() { return z.string().parse('ok') }`,
+		),
 	)
-	const reExport = await runModuleWithRegistry(
-		env,
-		meCaller(),
-		`export { default } from
+	const reExport = await runEdge(
+		runModuleWithRegistry(
+			env,
+			meCaller(),
+			`export { default } from
 'kody:@you/big/run'`,
+		),
 	)
 	expect(saved.error).toBeUndefined()
 	expect(npm.error).toBeUndefined()
@@ -1351,13 +1411,15 @@ test('runModuleWithRegistry refuses a bundle that exceeds the build isolate limi
 		throw new Error(durableObjectIsolateMemoryResetMessage)
 	})
 
-	const result = await runModuleWithRegistry(
-		env,
-		meCaller(),
-		`import { z } from 'zod'
+	const result = await runEdge(
+		runModuleWithRegistry(
+			env,
+			meCaller(),
+			`import { z } from 'zod'
 export default async function main() { return z.string().parse('ok') }`,
-		undefined,
-		{ runRecordHandle: handle },
+			undefined,
+			{ runRecordHandle: handle },
+		),
 	)
 
 	expect(result.error).toBe(executeBundleResourceLimitMessage)
@@ -1392,21 +1454,23 @@ test('runModuleWithRegistry keeps a build failure from the isolate a caller erro
 		.mockResolvedValue(true)
 	const { env } = envWithBundleIsolate()
 
-	const result = await runModuleWithRegistry(
-		env,
-		meCaller(),
-		`import run from 'kody:@you/missing/run'
+	const result = await runEdge(
+		runModuleWithRegistry(
+			env,
+			meCaller(),
+			`import run from 'kody:@you/missing/run'
 export default async function main() { return await run({}) }`,
-		undefined,
-		{
-			runRecordHandle: {
-				id: 'run-missing',
-				userId: ownerIdFromStored('user-1'),
-				startedAt: '2026-11-13T00:00:00.000Z',
-				persistence: 'eager',
-				context: { surface: 'execute' },
+			undefined,
+			{
+				runRecordHandle: {
+					id: 'run-missing',
+					userId: ownerIdFromStored('user-1'),
+					startedAt: '2026-11-13T00:00:00.000Z',
+					persistence: 'eager',
+					context: { surface: 'execute' },
+				},
 			},
-		},
+		),
 	)
 
 	expect(result.error).toBe('Saved package "@you/missing" was not found.')

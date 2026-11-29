@@ -1,3 +1,6 @@
+import { readMonotonicTimeMs } from './tool-timing.ts'
+import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
 import type { z } from 'zod'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
@@ -27,45 +30,51 @@ export function resolveSearchMemoryContext(input: {
 	return query.length > 0 ? { query } : undefined
 }
 
-export function launchSearchMemoryEnrichment(input: {
+export const launchSearchMemoryEnrichment = Effect.fn(
+	'mcp.launchSearchMemoryEnrichment',
+)(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
 	conversationId: string
 	query?: string
 	memoryContext?: z.infer<typeof memoryContextInputField>
 	embedText?: EmbedTextFn
-}): {
-	promise: Promise<MemoryToolSummary | null>
+}): Effect.fn.Return<{
+	promise: Effect.Effect<MemoryToolSummary | null, unknown>
 	launchedAtMs: number
-} | null {
+} | null> {
 	const userId = input.callerContext.user?.userId ?? null
 	const memoryContext = resolveSearchMemoryContext({
 		query: input.query,
 		memoryContext: input.memoryContext,
 	})
 	if (!userId || !buildMemoryRetrievalQuery(memoryContext)) return null
-	const launchedAtMs = performance.now()
-	const promise = loadRelevantMemoriesForTool({
-		env: input.env,
-		callerContext: input.callerContext,
-		conversationId: input.conversationId,
-		memoryContext,
-		acknowledgeSurfaced: false,
-		...(input.embedText ? { embedText: input.embedText } : {}),
-	})
-	void promise.catch(() => {})
-	return { promise, launchedAtMs }
-}
+	const launchedAtMs = readMonotonicTimeMs()
+	const work = yield* Effect.forkDetach(
+		loadRelevantMemoriesForTool({
+			env: input.env,
+			callerContext: input.callerContext,
+			conversationId: input.conversationId,
+			memoryContext,
+			acknowledgeSurfaced: false,
+			...(input.embedText ? { embedText: input.embedText } : {}),
+		}),
+		{ startImmediately: true },
+	)
+	return { promise: Fiber.join(work), launchedAtMs }
+})
 
-export async function settleSearchMemoryEnrichment(input: {
-	promise: Promise<MemoryToolSummary | null>
+export const settleSearchMemoryEnrichment = Effect.fn(
+	'mcp.settleSearchMemoryEnrichment',
+)(function* (input: {
+	promise: Effect.Effect<MemoryToolSummary | null, unknown>
 	launchedAtMs?: number
 	budgetMs?: number
-}): Promise<SearchMemoryEnrichmentSettlement> {
-	const waitStartedAt = performance.now()
+}): Effect.fn.Return<SearchMemoryEnrichmentSettlement> {
+	const waitStartedAt = readMonotonicTimeMs()
 	const launchedAtMs = input.launchedAtMs ?? waitStartedAt
 	const budgetMs = input.budgetMs ?? SEARCH_MEMORY_ENRICHMENT_BUDGET_MS
-	const settlement = await settleWithBudget(
+	const settlement = yield* settleWithBudget(
 		input.promise,
 		budgetMs,
 		launchedAtMs,
@@ -138,4 +147,4 @@ export async function settleSearchMemoryEnrichment(input: {
 			memoryEnrichmentFailed: false,
 		},
 	}
-}
+})

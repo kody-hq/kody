@@ -1,4 +1,6 @@
 import { expect, test, vi } from 'vitest'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	reconcileSearchPhaseTimings,
 	runWithSearchDeadline,
@@ -7,16 +9,18 @@ import {
 
 test('runWithSearchDeadline returns results that finish in time and rejects hung work', async () => {
 	await expect(
-		runWithSearchDeadline(async () => 'ranked', 1_000),
+		runEdge(runWithSearchDeadline(() => Effect.succeed('ranked'), 1_000)),
 	).resolves.toBe('ranked')
 
 	vi.useFakeTimers()
 	try {
 		let runSignal: AbortSignal | undefined
-		const settled = runWithSearchDeadline((signal) => {
-			runSignal = signal
-			return new Promise(() => {})
-		}, 1_000).catch((error: unknown) => error)
+		const settled = runEdge(
+			runWithSearchDeadline((signal) => {
+				runSignal = signal
+				return Effect.never
+			}, 1_000),
+		).catch((error: unknown) => error)
 		expect(runSignal?.aborted).toBe(false)
 		await vi.advanceTimersByTimeAsync(1_000)
 		const error = await settled

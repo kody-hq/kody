@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	formatOnboardingSearchNotice,
@@ -20,26 +22,35 @@ import type { OAuthGrantListHelpers } from '#worker/oauth-grants.ts'
  * Search does not write the dismissal column; that stays on `/onboarding`.
  */
 
-export async function buildOnboardingSearchNotice(input: {
+export const buildOnboardingSearchNotice = Effect.fn(
+	'mcp.buildOnboardingSearchNotice',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	personId: OwnerId
 	/** Deployment origin for the details link, e.g. https://kody.codes */
 	baseUrl: string
-}): Promise<string | null> {
-	try {
-		const dismissed = await readOnboardingChecklistDismissed({
+}): Effect.fn.Return<string | null> {
+	return yield* Effect.gen(function* () {
+		const dismissed = yield* readOnboardingChecklistDismissed({
 			env: input.env,
 			personId: input.personId,
 		})
 		if (dismissed) return null
 
-		const helpers = await resolveOAuthHelpers<OAuthGrantListHelpers>(input.env)
+		const helpers = yield* legacy('resolveOAuthHelpers.searchOnboarding', () =>
+			resolveOAuthHelpers<OAuthGrantListHelpers>(input.env),
+		)
 		if (!helpers) return null
-		const [inbound, hasAccessWin] = await Promise.all([
-			loadInboundMcpConnectionState(helpers, input.personId),
-			loadOnboardingAccessWin(input.env, input.userId, input.personId),
-		])
+		const [inbound, hasAccessWin] = yield* Effect.all(
+			[
+				legacy('loadInboundMcpConnectionState.searchOnboarding', () =>
+					loadInboundMcpConnectionState(helpers, input.personId),
+				),
+				loadOnboardingAccessWin(input.env, input.userId, input.personId),
+			],
+			{ concurrency: 2 },
+		)
 		if (inbound.listingFailed) return null
 		const remaining = remainingOnboardingWizardLabels({
 			hasMcpClient: inbound.uniqueClientCount > 0,
@@ -47,8 +58,5 @@ export async function buildOnboardingSearchNotice(input: {
 			hasSecondMcpClient: hasSecondConnectedMcpClient(inbound.agents),
 		})
 		return formatOnboardingSearchNotice(remaining, input.baseUrl)
-	} catch {
-		// The reminder is a courtesy; never let it break search.
-		return null
-	}
-}
+	}).pipe(Effect.catchCause(() => Effect.succeed(null)))
+})

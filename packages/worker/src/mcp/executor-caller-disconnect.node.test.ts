@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	callerDisconnectedSandboxLog,
@@ -49,13 +50,15 @@ test('createExecuteExecutor finishes with a disconnect error when the caller abo
 			}
 		},
 	} as unknown as Env['LOADER']
-	const pending = createExecuteExecutor({
-		env: createExecutorTestEnv(loader),
-		exports: createExecutorTestExports(),
-		gatewayProps: createGatewayProps('disconnect-user'),
-		timeoutMs: 30_000,
-		signal: caller.signal,
-	}).execute('async () => "never"', [])
+	const pending = runEdge(
+		createExecuteExecutor({
+			env: createExecutorTestEnv(loader),
+			exports: createExecutorTestExports(),
+			gatewayProps: createGatewayProps('disconnect-user'),
+			timeoutMs: 30_000,
+			signal: caller.signal,
+		}).execute('async () => "never"', []),
+	)
 	caller.abort()
 	const result = await pending
 	expect(result.error).toBe(callerDisconnectedSandboxMessage)

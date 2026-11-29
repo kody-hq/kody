@@ -1,3 +1,7 @@
+import { readMonotonicTimeMs } from './tool-timing.ts'
+import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -27,6 +31,7 @@ import { elapsedMs } from './search-timing.ts'
 import type {
 	SearchMemoryEnrichmentSettlement,
 	SearchPhaseTimings,
+	SearchRowsAndRegistry,
 	SearchUnifiedResult,
 } from './search-types.ts'
 import type { SearchToolArgs } from './search-tool-definition.ts'
@@ -63,9 +68,9 @@ type ExecuteSearchListInput = {
 	signal?: AbortSignal
 }
 
-export async function executeSearchList(
+export const executeSearchList = Effect.fn('mcp.executeSearchList')(function* (
 	input: ExecuteSearchListInput,
-): Promise<SearchListExecutionResult> {
+): Effect.fn.Return<SearchListExecutionResult, unknown> {
 	const phaseTimings: Partial<SearchPhaseTimings> = input.phaseTimings ?? {}
 	// Team-bound search keys discovery to request.org.id; pair that OwnerId with
 	// a blank email so plan / rate-limit reverse-resolve the org (member email
@@ -76,23 +81,31 @@ export async function executeSearchList(
 	// Jev eligibility reads the plan fresh, alongside the rate-limit writes;
 	// only the abuse ceilings use the cached plan. A failed read keeps hybrid
 	// order, like any other Jev failure, instead of failing the search.
-	const jevPlanPromise: Promise<PlanName> =
-		input.userId && input.env.APP_DB
-			? getUserPlan(input.env.APP_DB, {
-					userId: input.userId,
-					email: entitlementEmail,
-				}).catch(() => 'free')
-			: Promise.resolve('free')
-	const rateLimitStart = performance.now()
-	// Abuse ceiling only (not an entitlement): reject before embeddings / Jev.
-	await consumeSearchRateLimit({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		email: entitlementEmail,
+	const ownerId = input.userId
+	const jevPlan: Effect.Effect<PlanName> =
+		input.userId && input.env.APP_DB && ownerId
+			? legacy('getUserPlan.searchJev', () =>
+					getUserPlan(input.env.APP_DB, {
+						userId: ownerId,
+						email: entitlementEmail,
+					}),
+				).pipe(Effect.orElseSucceed(() => 'free' as const))
+			: Effect.succeed('free')
+	const jevPlanFiber = yield* Effect.forkDetach(jevPlan, {
+		startImmediately: true,
 	})
+	const rateLimitStart = readMonotonicTimeMs()
+	// Abuse ceiling only (not an entitlement): reject before embeddings / Jev.
+	yield* legacy('consumeSearchRateLimit', () =>
+		consumeSearchRateLimit({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			email: entitlementEmail,
+		}),
+	)
 	phaseTimings.rateLimitMs = elapsedMs(rateLimitStart)
 	const domainFilter = input.domain?.trim() || undefined
-	const usernameStart = performance.now()
+	const usernameStart = readMonotonicTimeMs()
 	// Team-bound search must label packages with the org slug, not the actor
 	// person handle (otherwise exact URLs and hosted app links go to /@actor/…).
 	const boundOrg = input.callerContext.request?.org
@@ -103,18 +116,20 @@ export async function executeSearchList(
 		boundOrg!.id !== personalOrgIdForPerson(actor!)
 	const username = boundToTeamOrg
 		? boundOrg!.slug!.trim()
-		: await resolvePublicUsername({
-				db: input.env.APP_DB,
-				username: input.callerContext.user?.username ?? null,
-				email: input.callerContext.user?.email ?? null,
-			})
+		: yield* legacy('resolvePublicUsername.searchList', () =>
+				resolvePublicUsername({
+					db: input.env.APP_DB,
+					username: input.callerContext.user?.username ?? null,
+					email: input.callerContext.user?.email ?? null,
+				}),
+			)
 	phaseTimings.usernameLookupMs = elapsedMs(usernameStart)
 	// Domain-scoped searches rank capabilities only; exact package identity
 	// resolution does not apply.
-	const identityStart = performance.now()
+	const identityStart = readMonotonicTimeMs()
 	const identityResolution =
 		input.query && !domainFilter
-			? await resolvePackageIdentitySearch({
+			? yield* resolvePackageIdentitySearch({
 					db: input.env.APP_DB,
 					env: input.env,
 					userId: input.userId,
@@ -126,9 +141,7 @@ export async function executeSearchList(
 					includeHiddenPackages: input.includeHiddenPackages,
 				})
 			: { recognized: false as const }
-	let preloadedSearchRows: Awaited<
-		ReturnType<typeof loadSearchRowsAndRegistry>
-	> | null = null
+	let preloadedSearchRows: SearchRowsAndRegistry | null = null
 	let identityMatchesProvider = false
 	if (
 		identityResolution.recognized &&
@@ -136,7 +149,7 @@ export async function executeSearchList(
 		input.query.trim().toLowerCase() ===
 			identityResolution.match.kodyId.toLowerCase()
 	) {
-		preloadedSearchRows = await loadSearchRowsAndRegistry({
+		preloadedSearchRows = yield* loadSearchRowsAndRegistry({
 			env: input.env,
 			callerContext: input.callerContext,
 			userId: input.userId,
@@ -160,7 +173,7 @@ export async function executeSearchList(
 	)
 	const embeddingCache = createTextEmbeddingCache(input.env)
 	const normalizedQuery = normalizeSearchText(input.query).trim()
-	const loadAndRankStart = willRankSearch ? performance.now() : null
+	const loadAndRankStart = willRankSearch ? readMonotonicTimeMs() : null
 	if (
 		willRankSearch &&
 		searchQueryUsesRankingEmbedding({
@@ -170,10 +183,15 @@ export async function executeSearchList(
 		normalizedQuery &&
 		!isCapabilitySearchOffline(input.env)
 	) {
-		void embeddingCache.embedText(normalizedQuery).catch(() => {})
+		yield* Effect.forkDetach(
+			legacy('embedText.searchWarmup', () =>
+				embeddingCache.embedText(normalizedQuery),
+			).pipe(Effect.ignore),
+			{ startImmediately: true },
+		)
 	}
 	const memoryLaunch = shouldEnrichMemory
-		? launchSearchMemoryEnrichment({
+		? yield* launchSearchMemoryEnrichment({
 				env: input.env,
 				callerContext: input.callerContext,
 				conversationId: input.conversationId,
@@ -182,7 +200,7 @@ export async function executeSearchList(
 				embedText: embeddingCache.embedText,
 			})
 		: null
-	const memoryEnrichmentPromise = memoryLaunch?.promise ?? Promise.resolve(null)
+	const memoryEnrichmentPromise = memoryLaunch?.promise ?? Effect.succeed(null)
 	const memoryEnrichmentLaunchedAtMs = memoryLaunch?.launchedAtMs
 	let warnings: Array<string> = []
 	let result: SearchUnifiedResult
@@ -208,26 +226,31 @@ export async function executeSearchList(
 		}
 	}
 
-	const rowAndRegistryLoadStart = performance.now()
-	const rowsPromise = (
+	const rowAndRegistryLoadStart = readMonotonicTimeMs()
+	const rows = (
 		preloadedSearchRows
-			? Promise.resolve(preloadedSearchRows)
+			? Effect.succeed(preloadedSearchRows)
 			: loadSearchRowsAndRegistry({
 					env: input.env,
 					callerContext: input.callerContext,
 					userId: input.userId,
 					includeHiddenPackages: input.includeHiddenPackages,
 				})
-	).then((rows) => {
-		phaseTimings.rowAndRegistryLoadMs = elapsedMs(rowAndRegistryLoadStart)
-		return rows
-	})
-	const [searchRows, jevPlan] = await Promise.all([rowsPromise, jevPlanPromise])
-	input.signal?.throwIfAborted()
+	).pipe(
+		Effect.map((rows) => {
+			phaseTimings.rowAndRegistryLoadMs = elapsedMs(rowAndRegistryLoadStart)
+			return rows
+		}),
+	)
+	const [searchRows, plan] = yield* Effect.all(
+		[rows, Fiber.join(jevPlanFiber)],
+		{ concurrency: 2 },
+	)
+	if (input.signal?.aborted) return yield* Effect.fail(input.signal.reason)
 	warnings = searchRows.warnings
-	const jevRerankPlanEligible = isPaidPlan(jevPlan)
-	const searchUnifiedStart = performance.now()
-	const rankedPromise = searchUnified({
+	const jevRerankPlanEligible = isPaidPlan(plan)
+	const searchUnifiedStart = readMonotonicTimeMs()
+	result = yield* searchUnified({
 		env: input.env,
 		query: input.query,
 		limit: input.limit,
@@ -242,8 +265,7 @@ export async function executeSearchList(
 		...(jevRerankPlanEligible ? { jevRerankPlanEligible: true } : {}),
 		...(input.signal ? { signal: input.signal } : {}),
 	})
-	result = await rankedPromise
-	input.signal?.throwIfAborted()
+	if (input.signal?.aborted) return yield* Effect.fail(input.signal.reason)
 	phaseTimings.searchUnifiedMs = elapsedMs(searchUnifiedStart)
 	capabilityGuidance = result.guidance
 	const returnsDomainIndex =
@@ -252,7 +274,7 @@ export async function executeSearchList(
 	const memorySettlement =
 		shouldEnrichMemory &&
 		(!returnsDomainIndex || Boolean(memoryContextRetrievalQuery))
-			? await settleSearchMemoryEnrichment({
+			? yield* settleSearchMemoryEnrichment({
 					promise: memoryEnrichmentPromise,
 					launchedAtMs: memoryEnrichmentLaunchedAtMs,
 				})
@@ -274,4 +296,4 @@ export async function executeSearchList(
 		phaseTimings,
 		...(capabilityGuidance ? { capabilityGuidance } : {}),
 	}
-}
+})

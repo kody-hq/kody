@@ -1,4 +1,7 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
@@ -81,7 +84,9 @@ vi.mock('#mcp/execute-transport-budget.ts', async () => {
 
 const mockModule = vi.hoisted(() => ({
 	runModuleWithRegistry: vi.fn(),
-	surfaceToolMemories: vi.fn(),
+	surfaceToolMemories: vi.fn<
+		typeof MemoryToolContextModule.surfaceToolMemories
+	>(() => Effect.succeed(null)),
 	createPackageEventTools: vi.fn(),
 	getCapabilityRegistryForContext: vi.fn(
 		async (
@@ -150,7 +155,10 @@ vi.mock('#mcp/observability.ts', async (importOriginal) => {
 
 vi.mock('#mcp/run-kody-registry.ts', () => ({
 	runModuleWithRegistry: (...args: Array<unknown>) =>
-		mockModule.runModuleWithRegistry(...args),
+		Effect.tryPromise({
+			try: () => mockModule.runModuleWithRegistry(...args),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('./memory-tool-context.ts', async () => {
@@ -268,14 +276,15 @@ const stubEnv = {
 	},
 }
 
-const mockPerformanceNow = vi.spyOn(performance, 'now')
+const clock: Clock.Clock = Context.get(Context.empty(), Clock.Clock)
+const mockMonotonicTime = vi.spyOn(clock, 'monotonicTimeNanosUnsafe')
 
-function mockPerformanceSequence(...values: Array<number>) {
+function mockMonotonicSequence(...values: Array<number>) {
 	let index = 0
-	mockPerformanceNow.mockImplementation(() => {
+	mockMonotonicTime.mockImplementation(() => {
 		const value = values[Math.min(index, values.length - 1)] ?? 0
 		index += 1
-		return value
+		return BigInt(value) * 1_000_000n
 	})
 }
 
@@ -428,7 +437,7 @@ test('execute tool serializes successes and errors, binds no packages helper too
 		},
 		{ type: 'text', text: 'Screenshot of https://example.com' },
 	]
-	mockPerformanceSequence(100, 142)
+	mockMonotonicSequence(100, 142)
 	moduleReturns(
 		{ __mcpContent: rawContent },
 		{ logs: [{ level: 'info', message: 'captured screenshot' }] },
@@ -470,7 +479,7 @@ test('execute tool serializes successes and errors, binds no packages helper too
 		{ name: 'bundle', durationMs: 34 },
 		{ name: 'run', durationMs: 56 },
 	]
-	mockPerformanceSequence(10, 19)
+	mockMonotonicSequence(10, 19)
 	moduleReturns({ ok: true }, { serverTiming })
 	const jsonResponse = await handler({
 		code: 'async () => ({ ok: true })',
@@ -523,7 +532,7 @@ test('execute tool serializes successes and errors, binds no packages helper too
 		mockModule.runModuleWithRegistry.mock.lastCall?.[4],
 	).not.toHaveProperty('packageInvokeTools')
 
-	mockPerformanceSequence(20, 25)
+	mockMonotonicSequence(20, 25)
 	moduleReturns('hello world')
 	const truncatedStringResponse = await handler({
 		code: 'async () => "hello world"',
@@ -550,7 +559,7 @@ test('execute tool serializes successes and errors, binds no packages helper too
 		ranOn: cloudRanOn,
 	})
 
-	mockPerformanceSequence(30, 40)
+	mockMonotonicSequence(30, 40)
 	moduleReturns({ rows: [{ id: 'message-1', payload: 'abcdef' }] })
 	const truncatedObjectResponse = await handler({
 		code: 'async () => ({ rows: [{ id: "message-1", payload: "abcdef" }] })',
@@ -573,7 +582,7 @@ test('execute tool serializes successes and errors, binds no packages helper too
 		ranOn: cloudRanOn,
 	})
 
-	mockPerformanceSequence(50, 65)
+	mockMonotonicSequence(50, 65)
 	moduleThrows(new Error('Boom'), [{ level: 'error', message: 'failed' }])
 	const errorResponse = await handler({
 		code: 'async () => { throw new Error("Boom") }',
@@ -1254,7 +1263,7 @@ test('execute tool releases a keyed claim when a usage denial stops the load', a
 
 test('execute tool attaches entitlement metadata on denials and quota, not on success, and heartbeats only on success', async () => {
 	const handler = await getExecuteHandler()
-	mockPerformanceSequence(1, 2)
+	mockMonotonicSequence(1, 2)
 	moduleReturns({ ok: true })
 	const success = await handler({
 		code: okCode,
@@ -1330,9 +1339,12 @@ test('execute tool attaches entitlement metadata on denials and quota, not on su
 		mockModule.runModuleWithRegistry.mockImplementationOnce(
 			async (...args: Array<unknown>) => {
 				const options = args[4] as {
-					claimWorkerDay?: (id: string) => Promise<{ created: boolean }>
+					claimWorkerDay?: (
+						id: string,
+					) => Effect.Effect<{ created: boolean }, unknown>
 				}
-				await options.claimWorkerDay?.(workerId)
+				if (options.claimWorkerDay)
+					await runEdge(options.claimWorkerDay(workerId))
 				sandboxLoads.push(workerId)
 				return { result: { ok: workerId }, logs: [] }
 			},
@@ -1796,11 +1808,10 @@ test('execute returns a follow handle while setup is still running and then star
 	const handler = await getExecuteHandler(transportCaller)
 	mockModule.beginRunRecord.mockReturnValueOnce(handle)
 	let releaseMemories: (value: null) => void = () => {}
-	mockModule.surfaceToolMemories.mockImplementationOnce(
-		() =>
-			new Promise((resolve) => {
-				releaseMemories = resolve
-			}),
+	mockModule.surfaceToolMemories.mockImplementationOnce(() =>
+		Effect.callback<null>((resume) => {
+			releaseMemories = () => resume(Effect.succeed(null))
+		}),
 	)
 	const response = await handler({
 		code: okCode,
@@ -1887,11 +1898,10 @@ test('execute finishes the run when setup fails after the follow response', asyn
 	const handler = await getExecuteHandler(transportCaller)
 	mockModule.beginRunRecord.mockReturnValueOnce(handle)
 	let rejectMemories: (error: Error) => void = () => {}
-	mockModule.surfaceToolMemories.mockImplementationOnce(
-		() =>
-			new Promise((_resolve, reject) => {
-				rejectMemories = reject
-			}),
+	mockModule.surfaceToolMemories.mockImplementationOnce(() =>
+		Effect.callback<never, Error>((resume) => {
+			rejectMemories = (error) => resume(Effect.fail(error))
+		}),
 	)
 	const response = await handler({
 		code: okCode,

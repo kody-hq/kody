@@ -1,3 +1,7 @@
+// effect-edge: request-permission async context callback
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { filterCapabilityRegistryMcpServersForCaller } from '#mcp/capabilities/access-control.ts'
@@ -23,40 +27,47 @@ import type {
 	OptionalSearchRowsResult,
 } from './search-types.ts'
 
-export async function loadOptionalSearchRows(input: {
-	userId: OwnerId | null
-	loadPackages: () => Promise<LoadedPackageRows>
-	loadUserSecrets: () => Promise<Array<SecretSearchRow>>
-	loadUserIntegrations: () => Promise<Array<JoinedIntegration>>
-}): Promise<OptionalSearchRowsResult> {
-	if (!input.userId) {
+export const loadOptionalSearchRows = Effect.fn('mcp.loadOptionalSearchRows')(
+	function* (input: {
+		userId: OwnerId | null
+		loadPackages: () => Effect.Effect<LoadedPackageRows, unknown>
+		loadUserSecrets: () => Effect.Effect<Array<SecretSearchRow>, unknown>
+		loadUserIntegrations: () => Effect.Effect<Array<JoinedIntegration>, unknown>
+	}): Effect.fn.Return<OptionalSearchRowsResult, unknown> {
+		if (!input.userId) {
+			return {
+				packageRows: [],
+				userSecretRows: [],
+				userIntegrationRows: [],
+				warnings: [],
+			}
+		}
+
+		const [loadedPackageRows, userSecretRows, userIntegrationRows] =
+			yield* Effect.all(
+				[
+					input.loadPackages(),
+					input.loadUserSecrets(),
+					input.loadUserIntegrations(),
+				],
+				{ concurrency: 3 },
+			)
+		const packageRows = Array.isArray(loadedPackageRows)
+			? loadedPackageRows
+			: loadedPackageRows.rows
+
 		return {
-			packageRows: [],
-			userSecretRows: [],
-			userIntegrationRows: [],
+			packageRows,
+			userSecretRows,
+			userIntegrationRows,
 			warnings: [],
 		}
-	}
+	},
+)
 
-	const [loadedPackageRows, userSecretRows, userIntegrationRows] =
-		await Promise.all([
-			input.loadPackages(),
-			input.loadUserSecrets(),
-			input.loadUserIntegrations(),
-		])
-	const packageRows = Array.isArray(loadedPackageRows)
-		? loadedPackageRows
-		: loadedPackageRows.rows
-
-	return {
-		packageRows,
-		userSecretRows,
-		userIntegrationRows,
-		warnings: [],
-	}
-}
-
-export async function loadSearchRowsAndRegistry(input: {
+export const loadSearchRowsAndRegistry = Effect.fn(
+	'mcp.loadSearchRowsAndRegistry',
+)(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
 	userId: OwnerId | null
@@ -64,7 +75,9 @@ export async function loadSearchRowsAndRegistry(input: {
 }) {
 	const { request } = input.callerContext
 	const access = request
-		? await computeEffectivePermissions({ env: input.env, request })
+		? yield* legacy('computeEffectivePermissions', () =>
+				computeEffectivePermissions({ env: input.env, request }),
+			)
 		: null
 	const reveal = (pkg: { id: string; userId: OwnerId }) =>
 		!access || canSeeResource(access, packageResource(pkg))
@@ -78,84 +91,112 @@ export async function loadSearchRowsAndRegistry(input: {
 				'integration:write',
 			])
 		: () => true
-	return await runWithRequestPermissions(
-		{ env: input.env, request },
-		async () => {
-			const [runtimeRegistry, optionalRows] = await Promise.all([
-				getCapabilityRegistryForContext({
-					env: input.env,
-					callerContext: input.callerContext,
-				}),
-				loadOptionalSearchRows({
-					userId: input.userId,
-					loadPackages: async () => {
-						if (!input.userId) {
-							return { rows: [], warnings: [] }
-						}
-						// Packages are keyed by the bound org, not the acting person.
-						const ownerId = request?.org.id ?? input.userId
-						const savedPackages = await applySavedPackageForkListingAncestry({
-							env: input.env,
-							records: await listSavedPackagesWithCommunityProvenanceByUserId(
-								input.env.APP_DB,
-								{ userId: ownerId },
-							),
-						})
-						return await buildSavedPackageSearchRows({
-							env: input.env,
-							baseUrl: input.callerContext.baseUrl,
-							userId: ownerId,
-							records: savedPackages.filter(
-								(pkg) =>
-									(input.includeHiddenPackages ? true : !pkg.hidden) &&
-									reveal(pkg),
-							),
-						})
-					},
-					loadUserSecrets: async () => {
-						const userId = input.userId
-						if (!userId) return []
-						const secrets = await listUserSecretsForSearch({
-							env: input.env,
-							userId,
-						})
-						return secrets.filter((secret) => revealSecret(secret.credentialId))
-					},
-					loadUserIntegrations: async () => {
-						const userId = input.userId
-						if (!userId) return []
-						const integrations = await listJoinedIntegrations({
-							env: input.env,
-							userId,
-						})
-						return integrations.filter((entry) =>
-							revealIntegration(entry.connection.credentialId),
-						)
-					},
-				}),
-			])
-			// Runtime registry keeps package-locked MCP servers for call-time grants;
-			// search must still hide servers the caller cannot use (execute / other pkgs).
-			const registry = input.userId
-				? filterCapabilityRegistryMcpServersForCaller(
-						runtimeRegistry,
-						new Set(
-							(
-								await listVisibleEnabledMcpServerRefsCached({
+	return yield* legacy('runWithRequestPermissions.searchLoaders', () =>
+		runWithRequestPermissions({ env: input.env, request }, () =>
+			runEdge(
+				Effect.gen(function* () {
+					const [runtimeRegistry, optionalRows] = yield* Effect.all(
+						[
+							legacy('getCapabilityRegistryForContext', () =>
+								getCapabilityRegistryForContext({
 									env: input.env,
-									userId: input.userId,
-									packageId: input.callerContext.storageContext?.packageId,
-								}).catch(() => [])
-							)
-								.filter((ref) => revealIntegration(ref.serverId))
-								.map((ref) => ref.serverId),
-						),
+									callerContext: input.callerContext,
+								}),
+							),
+							loadOptionalSearchRows({
+								userId: input.userId,
+								loadPackages: Effect.fnUntraced(function* () {
+									if (!input.userId) {
+										return { rows: [], warnings: [] }
+									}
+									// Packages are keyed by the bound org, not the acting person.
+									const ownerId = request?.org.id ?? input.userId
+									const records = yield* legacy(
+										'listSavedPackagesWithCommunityProvenanceByUserId',
+										() =>
+											listSavedPackagesWithCommunityProvenanceByUserId(
+												input.env.APP_DB,
+												{ userId: ownerId },
+											),
+									)
+									const savedPackages = yield* legacy(
+										'applySavedPackageForkListingAncestry.searchLoaders',
+										() =>
+											applySavedPackageForkListingAncestry({
+												env: input.env,
+												records,
+											}),
+									)
+									return yield* buildSavedPackageSearchRows({
+										env: input.env,
+										baseUrl: input.callerContext.baseUrl,
+										userId: ownerId,
+										records: savedPackages.filter(
+											(pkg) =>
+												(input.includeHiddenPackages ? true : !pkg.hidden) &&
+												reveal(pkg),
+										),
+									})
+								}),
+								loadUserSecrets: Effect.fnUntraced(function* () {
+									const userId = input.userId
+									if (!userId) return []
+									const secrets = yield* legacy(
+										'listUserSecretsForSearch',
+										() =>
+											listUserSecretsForSearch({
+												env: input.env,
+												userId,
+											}),
+									)
+									return secrets.filter((secret) =>
+										revealSecret(secret.credentialId),
+									)
+								}),
+								loadUserIntegrations: Effect.fnUntraced(function* () {
+									const userId = input.userId
+									if (!userId) return []
+									const integrations = yield* legacy(
+										'listJoinedIntegrations',
+										() =>
+											listJoinedIntegrations({
+												env: input.env,
+												userId,
+											}),
+									)
+									return integrations.filter((entry) =>
+										revealIntegration(entry.connection.credentialId),
+									)
+								}),
+							}),
+						],
+						{ concurrency: 2 },
 					)
-				: runtimeRegistry
-			return {
-				registry,
-				...optionalRows,
-			}
-		},
+					// Runtime registry keeps package-locked MCP servers for call-time grants;
+					// search must still hide servers the caller cannot use (execute / other pkgs).
+					const userId = input.userId
+					const registry = userId
+						? filterCapabilityRegistryMcpServersForCaller(
+								runtimeRegistry,
+								new Set(
+									(yield* legacy('listVisibleEnabledMcpServerRefsCached', () =>
+										listVisibleEnabledMcpServerRefsCached({
+											env: input.env,
+											userId,
+											packageId: input.callerContext.storageContext?.packageId,
+										}),
+									).pipe(Effect.orElseSucceed(() => [])))
+										.filter((ref) => revealIntegration(ref.serverId))
+										.map((ref) => ref.serverId),
+								),
+							)
+						: runtimeRegistry
+					return {
+						registry,
+						...optionalRows,
+					}
+				}),
+			),
+		),
 	)
-}
+})

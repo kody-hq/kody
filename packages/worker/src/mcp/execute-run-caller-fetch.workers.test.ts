@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -208,18 +210,15 @@ async function run(
 	bundle: Bundle,
 	workerIds: Array<string>,
 ) {
-	return await runBundledModuleWithRegistry(
-		env,
-		callerContext,
-		bundle,
-		undefined,
-		{
+	return await runEdge(
+		runBundledModuleWithRegistry(env, callerContext, bundle, undefined, {
 			skipCapabilityRegistry: true,
-			claimWorkerDay: async (workerId: string) => {
-				workerIds.push(workerId)
-				return { created: true }
-			},
-		},
+			claimWorkerDay: (workerId: string) =>
+				Effect.sync(() => {
+					workerIds.push(workerId)
+					return { created: true }
+				}),
+		}),
 	)
 }
 

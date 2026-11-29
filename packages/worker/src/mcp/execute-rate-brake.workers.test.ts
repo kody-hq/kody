@@ -1,4 +1,5 @@
 import { env, runInDurableObject } from 'cloudflare:test'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { UserMeter } from '#worker/entitlements/user-meter-do.ts'
 import { userMeterDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -83,13 +84,15 @@ async function seedThreeSeatPro(label: string) {
 }
 
 async function admit(org: SeededOrg) {
-	await admitHostedExecuteCall({
-		env,
-		ownerId: ownerIdFromStored(org.stableUserId),
-		email: org.email,
-		actorUserId: null,
-		now,
-	})
+	await runEdge(
+		admitHostedExecuteCall({
+			env,
+			ownerId: ownerIdFromStored(org.stableUserId),
+			email: org.email,
+			actorUserId: null,
+			now,
+		}),
+	)
 }
 
 async function fillBrake(org: SeededOrg, count: number) {

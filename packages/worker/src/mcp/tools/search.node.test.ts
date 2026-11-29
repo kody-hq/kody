@@ -1,3 +1,6 @@
+import { readMonotonicTimeMs } from './tool-timing.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -135,14 +138,16 @@ const rows = (overrides: Partial<OptionalSearchRowsResult>) => ({
 function search(
 	input: Partial<Parameters<typeof searchUnified>[0]> & { query: string },
 ) {
-	return searchUnified({
-		env: {} as Env,
-		limit: 5,
-		userId: ownerIdFromStored('user-1'),
-		registry: buildCapabilityRegistry([]),
-		optionalRows: emptyOptionalSearchRows,
-		...input,
-	})
+	return runEdge(
+		searchUnified({
+			env: {} as Env,
+			limit: 5,
+			userId: ownerIdFromStored('user-1'),
+			registry: buildCapabilityRegistry([]),
+			optionalRows: emptyOptionalSearchRows,
+			...input,
+		}),
+	)
 }
 
 function deterministicAiRun(
@@ -473,16 +478,16 @@ test('optional search rows load packages and secrets without partial fallbacks',
 	const loaders = (
 		overrides: Partial<Parameters<typeof loadOptionalSearchRows>[0]> = {},
 	) =>
-		loadOptionalSearchRows({
-			userId: ownerIdFromStored('user-123'),
-			loadPackages: async () => [],
-			loadUserSecrets: async () => [],
-			loadUserIntegrations: async () => [],
-			...overrides,
-		})
-	const unavailable = (name: string) => async () => {
-		throw new Error(name)
-	}
+		runEdge(
+			loadOptionalSearchRows({
+				userId: ownerIdFromStored('user-123'),
+				loadPackages: () => Effect.succeed([]),
+				loadUserSecrets: () => Effect.succeed([]),
+				loadUserIntegrations: () => Effect.succeed([]),
+				...overrides,
+			}),
+		)
+	const unavailable = (name: string) => () => Effect.fail(new Error(name))
 
 	await expect(
 		loaders({ loadPackages: unavailable('packages unavailable') }),
@@ -497,7 +502,9 @@ test('optional search rows load packages and secrets without partial fallbacks',
 		hasApp: true,
 		hasSkills: false,
 	})
-	const savedPackage = await loaders({ loadPackages: async () => [roku] })
+	const savedPackage = await loaders({
+		loadPackages: () => Effect.succeed([roku]),
+	})
 	expect(savedPackage).toEqual({
 		...emptyOptionalSearchRows,
 		packageRows: [roku],
@@ -541,12 +548,14 @@ test('buildSavedPackageSearchRows defers source loading and hydrates only top ma
 		},
 	})
 	const buildRows = (record: PackageSearchRow['record']) =>
-		buildSavedPackageSearchRows({
-			env: {} as Env,
-			baseUrl: 'http://localhost',
-			userId: ownerIdFromStored('user-123'),
-			records: [record],
-		})
+		runEdge(
+			buildSavedPackageSearchRows({
+				env: {} as Env,
+				baseUrl: 'http://localhost',
+				userId: ownerIdFromStored('user-123'),
+				records: [record],
+			}),
+		)
 	const searchRows = (packageRows: Array<PackageSearchRow>, query: string) =>
 		search({
 			query,
@@ -628,7 +637,7 @@ test('buildSavedPackageSearchRows defers source loading and hydrates only top ma
 
 test('settleWithBudget uses an absolute launch deadline and degrades safely', async () => {
 	await expect(
-		settleWithBudget(Promise.resolve('ready'), 25),
+		runEdge(settleWithBudget(Effect.succeed('ready'), 25)),
 	).resolves.toMatchObject({
 		ok: true,
 		value: 'ready',
@@ -636,22 +645,20 @@ test('settleWithBudget uses an absolute launch deadline and degrades safely', as
 		failed: false,
 	})
 	await expect(
-		settleWithBudget(Promise.reject(new Error('memory down')), 100),
+		runEdge(settleWithBudget(Effect.fail(new Error('memory down')), 100)),
 	).resolves.toMatchObject({ ok: false, timedOut: false, failed: true })
 
 	vi.useFakeTimers()
 	try {
-		const settlement = settleWithBudget(new Promise<string>(() => {}), 40)
+		const settlement = runEdge(settleWithBudget(Effect.never, 40))
 		await vi.advanceTimersByTimeAsync(40)
 		await expect(settlement).resolves.toMatchObject({
 			ok: false,
 			timedOut: true,
 		})
 
-		const overdue = settleWithBudget(
-			new Promise(() => {}),
-			1_000,
-			performance.now() - 2_000,
+		const overdue = runEdge(
+			settleWithBudget(Effect.never, 1_000, readMonotonicTimeMs() - 2_000),
 		)
 		await vi.advanceTimersByTimeAsync(0)
 		await expect(overdue).resolves.toMatchObject({ ok: false, timedOut: true })

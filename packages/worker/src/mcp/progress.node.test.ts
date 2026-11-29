@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	createProgressReporter,
 	executeProgressPhaseMessages,
@@ -60,7 +61,7 @@ test('progress reporters speak both SDK shapes, swallow notify failures, and map
 	await expect(resilient!({ progress: 1 })).resolves.toBeUndefined()
 
 	const reportProgress = vi.fn().mockResolvedValue(undefined)
-	await reportExecutePhaseProgress(reportProgress, 'hydrate')
+	await runEdge(reportExecutePhaseProgress(reportProgress, 'hydrate'))
 	expect(reportProgress).toHaveBeenCalledWith({
 		progress: 2,
 		total: 4,
@@ -68,6 +69,6 @@ test('progress reporters speak both SDK shapes, swallow notify failures, and map
 	})
 
 	await expect(
-		reportCapabilityProgress(null, { progress: 1, message: 'nope' }),
+		runEdge(reportCapabilityProgress(null, { progress: 1, message: 'nope' })),
 	).resolves.toBeUndefined()
 })

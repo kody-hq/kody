@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
@@ -35,14 +36,16 @@ function buildGuideCandidates(domain?: string) {
 }
 
 function rankGuides(query: string, includeAdminGuides?: boolean) {
-	return searchUnified({
-		env: {} as Env,
-		query,
-		limit: 10,
-		registry,
-		optionalRows: emptyOptionalRows,
-		...(includeAdminGuides ? { includeAdminGuides } : {}),
-	})
+	return runEdge(
+		searchUnified({
+			env: {} as Env,
+			query,
+			limit: 10,
+			registry,
+			optionalRows: emptyOptionalRows,
+			...(includeAdminGuides ? { includeAdminGuides } : {}),
+		}),
+	)
 }
 
 const { guides } = await importGuideCatalog()
@@ -317,13 +320,15 @@ test('API token queries rank guide:api_tokens above similarly named capabilities
 		'list api tokens',
 		'delete api key',
 	]) {
-		const { matches } = await searchUnified({
-			env: {} as Env,
-			query,
-			limit: 5,
-			registry: fullRegistry,
-			optionalRows: emptyOptionalRows,
-		})
+		const { matches } = await runEdge(
+			searchUnified({
+				env: {} as Env,
+				query,
+				limit: 5,
+				registry: fullRegistry,
+				optionalRows: emptyOptionalRows,
+			}),
+		)
 		expect({ query, top: matches[0] }).toEqual({
 			query,
 			top: expect.objectContaining({ type: 'guide', id: 'api_tokens' }),
@@ -341,13 +346,15 @@ test('queries where the user must supply a secret rank guide:connect_secret firs
 		'connect secret',
 		'secret setup url',
 	]) {
-		const { matches } = await searchUnified({
-			env: {} as Env,
-			query,
-			limit: 5,
-			registry: fullRegistry,
-			optionalRows: emptyOptionalRows,
-		})
+		const { matches } = await runEdge(
+			searchUnified({
+				env: {} as Env,
+				query,
+				limit: 5,
+				registry: fullRegistry,
+				optionalRows: emptyOptionalRows,
+			}),
+		)
 		expect({ query, top: matches[0] }).toEqual({
 			query,
 			top: expect.objectContaining({ type: 'guide', id: 'connect_secret' }),

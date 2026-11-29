@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { executeModuleEntryFile } from '@kody-internal/shared/execute-module.ts'
 import { executeParityCases } from '@kody-internal/shared/execute-parity.fixture.ts'
 import {
@@ -31,12 +32,14 @@ async function runOnCloud(code: string, params?: Record<string, unknown>) {
 			env,
 			baseUrl: 'https://kody.dev',
 			userId,
-			sourceFiles: await createAdHocExecuteSourceFiles(code),
+			sourceFiles: await runEdge(createAdHocExecuteSourceFiles(code)),
 			entryPoint: executeModuleEntryFile,
 		})
-		return await runBundledModuleWithRegistry(env, caller, bundle, params, {
-			skipCapabilityRegistry: true,
-		})
+		return await runEdge(
+			runBundledModuleWithRegistry(env, caller, bundle, params, {
+				skipCapabilityRegistry: true,
+			}),
+		)
 	} catch (error) {
 		return { error: error instanceof Error ? error.message : String(error) }
 	}

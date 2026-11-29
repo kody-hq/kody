@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { afterEach, beforeAll, expect, test, vi } from 'vitest'
@@ -131,10 +133,12 @@ test.each(cases)(
 				personalOrgId: owner,
 			},
 		})
-		await runBundledModuleWithRegistry(env, ctx, bundle, undefined, {
-			skipCapabilityRegistry: true,
-			claimWorkerDay: async () => ({ created: true }),
-		})
+		await runEdge(
+			runBundledModuleWithRegistry(env, ctx, bundle, undefined, {
+				skipCapabilityRegistry: true,
+				claimWorkerDay: () => Effect.succeed({ created: true }),
+			}),
+		)
 		expect(received).toHaveLength(1)
 		const upstreamBody = received[0]!
 		expect(upstreamBody.length).toBe(

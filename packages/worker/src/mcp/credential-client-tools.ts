@@ -1,4 +1,3 @@
-// effect-edge: sandbox credential RPC callbacks
 /**
  * Host tools behind the sandbox `credential()` client (ADR 0068). They are
  * runtime helpers, not capabilities: they exist only inside a run (or a
@@ -7,7 +6,6 @@
  */
 import * as Effect from 'effect/Effect'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { credentialCallMapToJson } from '#worker/credentials/credential-call-map.ts'
 import {
@@ -23,7 +21,7 @@ import {
 } from '#worker/credentials/credential-client.ts'
 import { credentialClientToolNames } from './execute-modules/credential-client-source.ts'
 import type {
-	AdditionalKodyTools,
+	RuntimeHelperKodyTools,
 	CredentialClientToolOptions,
 } from './runtime-helper-manifest.ts'
 
@@ -75,7 +73,7 @@ export function createCredentialClientKodyTools(input: {
 	env: Env
 	callerContext: McpCallerContext
 	options: CredentialClientToolOptions
-}): AdditionalKodyTools {
+}): RuntimeHelperKodyTools {
 	const resolvePackageId = (args: Record<string, unknown>) =>
 		legacy('resolveCredentialToolPackageId', () =>
 			input.options.resolvePackageId(args.packageId),
@@ -106,11 +104,9 @@ export function createCredentialClientKodyTools(input: {
 		) =>
 		(raw: unknown) => {
 			const args = readArgs(raw)
-			return runEdge(
-				asResult(
-					context(args).pipe(
-						Effect.flatMap((ctx) => legacy(label, () => invoke(ctx, args))),
-					),
+			return asResult(
+				context(args).pipe(
+					Effect.flatMap((ctx) => legacy(label, () => invoke(ctx, args))),
 				),
 			)
 		}
@@ -125,27 +121,25 @@ export function createCredentialClientKodyTools(input: {
 		),
 		[credentialClientToolNames.check]: (raw) => {
 			const args = readArgs(raw)
-			return runEdge(
-				asResult(
-					Effect.gen(function* () {
-						const callMap = input.options.callMap ?? null
-						if (!callMap) return { warnings: [] }
-						const packageId = yield* resolvePackageId(args)
-						const { warnings, map } = yield* legacy(
-							'validateCredentialCallMap',
-							() =>
-								validateCredentialCallMap({
-									env: input.env,
-									request: input.callerContext.request ?? null,
-									map: callMap,
-									packageIds: packageId ? [packageId] : [],
-									strict: args.strict === true,
-									baseUrl: input.callerContext.baseUrl,
-								}),
-						)
-						return { warnings, credentials: credentialCallMapToJson(map) }
-					}),
-				),
+			return asResult(
+				Effect.gen(function* () {
+					const callMap = input.options.callMap ?? null
+					if (!callMap) return { warnings: [] }
+					const packageId = yield* resolvePackageId(args)
+					const { warnings, map } = yield* legacy(
+						'validateCredentialCallMap',
+						() =>
+							validateCredentialCallMap({
+								env: input.env,
+								request: input.callerContext.request ?? null,
+								map: callMap,
+								packageIds: packageId ? [packageId] : [],
+								strict: args.strict === true,
+								baseUrl: input.callerContext.baseUrl,
+							}),
+					)
+					return { warnings, credentials: credentialCallMapToJson(map) }
+				}),
 			)
 		},
 		[credentialClientToolNames.sign]: tool(

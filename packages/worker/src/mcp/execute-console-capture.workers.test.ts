@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -51,15 +52,17 @@ async function runBundle(
 	bundle: Awaited<ReturnType<typeof bundleLines>>,
 	additionalTools?: Record<string, () => Promise<unknown>>,
 ) {
-	return await runBundledModuleWithRegistry(
-		runEnv,
-		createCaller(userId),
-		bundle,
-		undefined,
-		{
-			skipCapabilityRegistry: true,
-			...(additionalTools ? { additionalTools } : {}),
-		},
+	return await runEdge(
+		runBundledModuleWithRegistry(
+			runEnv,
+			createCaller(userId),
+			bundle,
+			undefined,
+			{
+				skipCapabilityRegistry: true,
+				...(additionalTools ? { additionalTools } : {}),
+			},
+		),
 	)
 }
 

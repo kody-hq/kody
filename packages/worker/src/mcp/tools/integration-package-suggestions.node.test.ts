@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -107,12 +108,14 @@ function suggest(
 	>[0]['integration'],
 	packageRows: Array<ReturnType<typeof createPackageRow>> = [],
 ) {
-	return collectIntegrationPackageSuggestions({
-		env: {} as Env,
-		baseUrl: 'https://example.com',
-		integration,
-		packageRows,
-	})
+	return runEdge(
+		collectIntegrationPackageSuggestions({
+			env: {} as Env,
+			baseUrl: 'https://example.com',
+			integration,
+			packageRows,
+		}),
+	)
 }
 
 const packageIdentity = (

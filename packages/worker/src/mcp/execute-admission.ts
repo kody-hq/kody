@@ -1,3 +1,8 @@
+// effect-edge: host waitUntil callback for detached entitlement warning delivery
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestCredential } from '@kody-internal/shared/request-context.ts'
@@ -84,26 +89,28 @@ export class ExecuteLoopDetectedError extends McpCallerError {
  * canonical params, and the normalized credentials call map
  * (so equivalent pick shapes share a key).
  */
-export async function executeRepeatKey(input: {
+export function executeRepeatKey(input: {
 	credential: Pick<RequestCredential, 'kind' | 'id'> | null
 	actorUserId: string | null
 	conversationId: string | undefined
 	code: string | undefined
 	params: Record<string, unknown> | undefined
 	credentials?: CredentialCallMap | null
-}): Promise<string> {
-	return await sha256Base64Url(
-		canonicalJsonStringify({
-			credentialKind: input.credential?.kind ?? null,
-			credentialId: input.credential?.id ?? null,
-			actorUserId: input.actorUserId,
-			conversationId: input.conversationId ?? null,
-			code: input.code ?? null,
-			params: input.params ?? null,
-			...(input.credentials
-				? { credentials: Object.fromEntries(input.credentials) }
-				: {}),
-		}),
+}) {
+	return legacy('sha256Base64Url.executeRepeatKey', () =>
+		sha256Base64Url(
+			canonicalJsonStringify({
+				credentialKind: input.credential?.kind ?? null,
+				credentialId: input.credential?.id ?? null,
+				actorUserId: input.actorUserId,
+				conversationId: input.conversationId ?? null,
+				code: input.code ?? null,
+				params: input.params ?? null,
+				...(input.credentials
+					? { credentials: Object.fromEntries(input.credentials) }
+					: {}),
+			}),
+		),
 	)
 }
 
@@ -137,79 +144,97 @@ export function executeAdmissionStructuredContent(error: unknown) {
 }
 
 /** Refuses the call before any claim, bundle, or sandbox work. */
-export async function admitHostedExecuteCall(input: {
-	env: Env
-	ownerId: OwnerId
-	email: string | null | undefined
-	/** From `walletGuardActorUserId`; null for automation. */
-	actorUserId: string | null
-	repeatKey?: string
-	now?: Date
-}): Promise<void> {
-	const now = input.now ?? new Date()
-	const entitlement = await resolveLiveEntitlementForResource({
-		db: input.env.APP_DB,
-		userId: input.ownerId,
-		email: input.email,
-		resource: 'execute_calls_per_minute',
-		now,
-	})
-	const limitPerMinute = resolveEntitlementLimit(
-		entitlement,
-		'execute_calls_per_minute',
-		now,
-	)
-	const walletGuard = await prepareWalletGuard({
-		env: input.env,
-		ownerId: input.ownerId,
-		email: input.email,
-		actorUserId: input.actorUserId,
-		guard: 'execute',
-		now,
-	})
-	const admission = await userMeterRpc({
-		env: input.env,
-		userId: input.ownerId,
-	}).admitExecuteCall({
-		nowMs: now.getTime(),
-		limitPerMinute,
-		...(walletGuard ? { walletGuard: { checks: walletGuard.checks } } : {}),
-		...(input.repeatKey
-			? {
-					repeat: {
-						key: input.repeatKey,
-						limit: identicalExecuteCallsPerWindow,
-						windowMs: identicalExecuteCallWindowMs,
-					},
+export const admitHostedExecuteCall = Effect.fn('mcp.admitHostedExecuteCall')(
+	function* (input: {
+		env: Env
+		ownerId: OwnerId
+		email: string | null | undefined
+		/** From `walletGuardActorUserId`; null for automation. */
+		actorUserId: string | null
+		repeatKey?: string
+		now?: Date
+	}) {
+		const now = input.now ?? (yield* DateTime.nowAsDate)
+		const entitlement = yield* legacy(
+			'resolveLiveEntitlementForResource.executeAdmission',
+			() =>
+				resolveLiveEntitlementForResource({
+					db: input.env.APP_DB,
+					userId: input.ownerId,
+					email: input.email,
+					resource: 'execute_calls_per_minute',
+					now,
+				}),
+		)
+		const limitPerMinute = resolveEntitlementLimit(
+			entitlement,
+			'execute_calls_per_minute',
+			now,
+		)
+		const walletGuard = yield* legacy(
+			'prepareWalletGuard.executeAdmission',
+			() =>
+				prepareWalletGuard({
+					env: input.env,
+					ownerId: input.ownerId,
+					email: input.email,
+					actorUserId: input.actorUserId,
+					guard: 'execute',
+					now,
+				}),
+		)
+		const admission = yield* legacy('userMeterRpc.admitExecuteCall', () =>
+			userMeterRpc({
+				env: input.env,
+				userId: input.ownerId,
+			}).admitExecuteCall({
+				nowMs: now.getTime(),
+				limitPerMinute,
+				...(walletGuard ? { walletGuard: { checks: walletGuard.checks } } : {}),
+				...(input.repeatKey
+					? {
+							repeat: {
+								key: input.repeatKey,
+								limit: identicalExecuteCallsPerWindow,
+								windowMs: identicalExecuteCallWindowMs,
+							},
+						}
+					: {}),
+			}),
+		)
+		if (admission.admitted) return
+		switch (admission.reason) {
+			case 'wallet_guard': {
+				if (!walletGuard) {
+					return yield* Effect.fail(
+						new Error('Execute was refused by a wallet guard it did not send.'),
+					)
 				}
-			: {}),
-	})
-	if (admission.admitted) return
-	switch (admission.reason) {
-		case 'wallet_guard': {
-			if (!walletGuard) {
-				throw new Error(
-					'Execute was refused by a wallet guard it did not send.',
+				return yield* Effect.fail(walletGuard.refuse(admission))
+			}
+			case 'rate':
+				return yield* Effect.fail(
+					new ExecuteRateLimitedError({
+						limitPerMinute,
+						retryAfterMs: admission.retryAfterMs,
+					}),
+				)
+			case 'repeat':
+				return yield* Effect.fail(
+					new ExecuteLoopDetectedError({
+						repeats: admission.repeats,
+						retryAfterMs: admission.retryAfterMs,
+					}),
+				)
+			default: {
+				const exhaustive: never = admission
+				return yield* Effect.fail(
+					new Error(`Unknown execute admission: ${String(exhaustive)}`),
 				)
 			}
-			throw walletGuard.refuse(admission)
 		}
-		case 'rate':
-			throw new ExecuteRateLimitedError({
-				limitPerMinute,
-				retryAfterMs: admission.retryAfterMs,
-			})
-		case 'repeat':
-			throw new ExecuteLoopDetectedError({
-				repeats: admission.repeats,
-				retryAfterMs: admission.retryAfterMs,
-			})
-		default: {
-			const exhaustive: never = admission
-			throw new Error(`Unknown execute admission: ${String(exhaustive)}`)
-		}
-	}
-}
+	},
+)
 
 /**
  * Capped claim for the top-level hosted execute worker: one
@@ -226,51 +251,61 @@ export function createExecuteWorkerDayClaim(input: {
 	onUsage?: (claimed: ClaimedExecuteUsage) => void
 	waitUntil?: (promise: Promise<unknown>) => void
 }): ClaimWorkerDay {
-	return async (workerId, attribution) => {
-		const now = new Date()
-		const usage = await consumeExecuteUniqueWorkerDay({
-			db: input.env.APP_DB,
-			env: input.env,
-			userId: input.ownerId,
-			email: input.email,
-			workerId,
-			now,
-			orgBudget: input.orgBudget,
-		})
+	return Effect.fnUntraced(function* (workerId, attribution) {
+		const now = yield* DateTime.nowAsDate
+		const usage = yield* legacy('consumeExecuteUniqueWorkerDay', () =>
+			consumeExecuteUniqueWorkerDay({
+				db: input.env.APP_DB,
+				env: input.env,
+				userId: input.ownerId,
+				email: input.email,
+				workerId,
+				now,
+				orgBudget: input.orgBudget,
+			}),
+		)
 		input.onUsage?.({ usage, claimedAt: now })
 		if (usage.created) {
-			await recordUsage(input.env, {
-				userId: input.ownerId,
-				eventType: 'dynamic_worker_day',
-				entityId: workerId,
-				outcome: 'success',
-				timestamp: now.toISOString(),
-				surface: 'execute',
-				...attribution,
-			})
+			yield* legacy('recordUsage.executeWorkerDay', () =>
+				recordUsage(input.env, {
+					userId: input.ownerId,
+					eventType: 'dynamic_worker_day',
+					entityId: workerId,
+					outcome: 'success',
+					timestamp: now.toISOString(),
+					surface: 'execute',
+					...attribution,
+				}),
+			)
 			const crossing = executeDailyWarningCrossing(usage)
 			if (crossing) {
-				const send = sendEntitlementWarningNow({
-					env: input.env,
-					ownerId: input.ownerId,
-					kind: crossing,
-					warning: {
-						resource: executeUsageResource,
-						label: entitlementResourceLabels[executeUsageResource],
-						current: usage.used,
-						limit: usage.limit,
-						percentOfLimit: usage.used / usage.limit,
-					},
-					now,
-				}).catch((error: unknown) => {
-					console.warn('execute-entitlement-warning-send-failed', error)
-				})
-				if (input.waitUntil) input.waitUntil(send)
-				else void send
+				const send = legacy('sendEntitlementWarningNow', () =>
+					sendEntitlementWarningNow({
+						env: input.env,
+						ownerId: input.ownerId,
+						kind: crossing,
+						warning: {
+							resource: executeUsageResource,
+							label: entitlementResourceLabels[executeUsageResource],
+							current: usage.used,
+							limit: usage.limit,
+							percentOfLimit: usage.used / usage.limit,
+						},
+						now,
+					}),
+				).pipe(
+					Effect.catch((error) =>
+						Effect.sync(() => {
+							console.warn('execute-entitlement-warning-send-failed', error)
+						}),
+					),
+				)
+				if (input.waitUntil) input.waitUntil(runEdge(send))
+				else yield* Effect.forkDetach(send, { startImmediately: true })
 			}
 		}
 		return { created: usage.created }
-	}
+	})
 }
 
 const executeUsageResource = 'execute_unique_workers_per_day' as const

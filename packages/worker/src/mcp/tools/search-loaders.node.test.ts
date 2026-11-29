@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -45,7 +47,7 @@ vi.mock('#worker/community/fork-listing-relation.ts', () => ({
 }))
 vi.mock('./search-package-rows.ts', () => ({
 	buildSavedPackageSearchRows: (...args: Array<unknown>) =>
-		mocks.buildRows(...args),
+		Effect.promise(() => mocks.buildRows(...args)),
 }))
 vi.mock('#mcp/capabilities/registry.ts', () => ({
 	getCapabilityRegistryForContext: (...args: Array<unknown>) =>
@@ -128,11 +130,13 @@ test('org-bound discovery lists the bound org packages, not the acting person pa
 	const callerContext = orgBoundCallerContext()
 	expect(callerContext.request?.org.id).toBe('org-1')
 
-	const result = await loadSearchRowsAndRegistry({
-		env,
-		callerContext,
-		userId: ownerIdFromStored('user-1'),
-	})
+	const result = await runEdge(
+		loadSearchRowsAndRegistry({
+			env,
+			callerContext,
+			userId: ownerIdFromStored('user-1'),
+		}),
+	)
 
 	expect(mocks.listPackages).toHaveBeenCalledWith(env.APP_DB, {
 		userId: ownerIdFromStored('org-1'),
@@ -153,11 +157,13 @@ test('a personal connection still lists the person own packages', async () => {
 			displayName: 'A',
 		},
 	})
-	const result = await loadSearchRowsAndRegistry({
-		env,
-		callerContext,
-		userId: ownerIdFromStored('user-1'),
-	})
+	const result = await runEdge(
+		loadSearchRowsAndRegistry({
+			env,
+			callerContext,
+			userId: ownerIdFromStored('user-1'),
+		}),
+	)
 	expect(mocks.listPackages).toHaveBeenCalledWith(env.APP_DB, {
 		userId: ownerIdFromStored('user-1'),
 	})
@@ -196,11 +202,13 @@ test('a grant-only collaborator sees only granted secrets and integrations', asy
 			role: null,
 		},
 	})
-	const result = await loadSearchRowsAndRegistry({
-		env,
-		callerContext,
-		userId: ownerIdFromStored('org-1'),
-	})
+	const result = await runEdge(
+		loadSearchRowsAndRegistry({
+			env,
+			callerContext,
+			userId: ownerIdFromStored('org-1'),
+		}),
+	)
 	expect(result.userSecretRows.map((row) => row.name)).toEqual([
 		'granted-secret',
 	])

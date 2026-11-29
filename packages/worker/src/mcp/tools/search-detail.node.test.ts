@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -108,15 +110,17 @@ function resolve(
 	overrides: Partial<Parameters<typeof resolveEntityDetail>[0]> = {},
 ) {
 	const agent = overrides.agent ?? createAgent()
-	return resolveEntityDetail({
-		agent,
-		callerContext: agent.getCallerContext(),
-		userId: ownerIdFromStored('user-1'),
-		username: 'user',
-		entity,
-		searchRows: emptySearchRows() as never,
-		...overrides,
-	})
+	return runEdge(
+		resolveEntityDetail({
+			agent,
+			callerContext: agent.getCallerContext(),
+			userId: ownerIdFromStored('user-1'),
+			username: 'user',
+			entity,
+			searchRows: emptySearchRows() as never,
+			...overrides,
+		}),
+	)
 }
 
 const anonymous = { userId: null, username: null }
@@ -336,7 +340,9 @@ test('resolveEntityDetail loads {name}:integration via getJoinedIntegration, iso
 			return createJoinedIntegration('github')
 		},
 	)
-	mockModule.collectIntegrationPackageSuggestions.mockResolvedValue([])
+	mockModule.collectIntegrationPackageSuggestions.mockReturnValue(
+		Effect.succeed([]),
+	)
 
 	const visibleRows = {
 		...emptySearchRows(),

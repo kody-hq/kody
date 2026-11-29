@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { repoCheckStepResourceLimitAdvice } from '#worker/repo/isolated-runner-limit-message.ts'
 import { expect, test } from 'vitest'
 import {
@@ -162,11 +164,13 @@ function runExecutor(
 	providers: ExecuteArgs[1] = [{ name: 'kody', fns: {} }],
 	invocation?: ExecuteArgs[2],
 ) {
-	return createExecuteExecutor({
-		exports: createExecutorTestExports(),
-		gatewayProps: createGatewayProps('user-1'),
-		...input,
-	}).execute(code, providers, invocation)
+	return runEdge(
+		createExecuteExecutor({
+			exports: createExecutorTestExports(),
+			gatewayProps: createGatewayProps('user-1'),
+			...input,
+		}).execute(code, providers, invocation),
+	)
 }
 
 function createUsageBindings({ meter = false } = {}) {
@@ -326,13 +330,15 @@ test('generated kody provider and executor module sources stay bundle-safe and g
 	const moduleSourceFor = (
 		options: Partial<Parameters<typeof createExecutorModuleSource>[0]> = {},
 	) =>
-		createExecutorModuleSource({
-			code: 'async () => "ok"',
-			providers: [{ name: 'kody', fns: {} }],
-			shadowGlobalThis: false,
-			timeoutMs: 1_000,
-			...options,
-		})
+		runEdge(
+			createExecutorModuleSource({
+				code: 'async () => "ok"',
+				providers: [{ name: 'kody', fns: {} }],
+				shadowGlobalThis: false,
+				timeoutMs: 1_000,
+				...options,
+			}),
+		)
 
 	const moduleSource = await moduleSourceFor()
 	assertGeneratedExecutorSourceIsBundleSafe(moduleSource)
@@ -1028,12 +1034,13 @@ test('createExecuteExecutor awaits a capped worker-day claim before load and ski
 		env: createExecutorTestEnv(allowedLoader.loader, usage.bindings),
 		recordExecuteUsage: false,
 		packageId: 'pkg-1',
-		claimWorkerDay: async (workerId, attribution) => {
-			claimed.push(workerId)
-			attributions.push(attribution)
-			expect(allowedLoader.ids).toEqual([])
-			return { created: true }
-		},
+		claimWorkerDay: (workerId, attribution) =>
+			Effect.sync(() => {
+				claimed.push(workerId)
+				attributions.push(attribution)
+				expect(allowedLoader.ids).toEqual([])
+				return { created: true }
+			}),
 	})
 	expect(allowed.error).toBeUndefined()
 	// Billing claims a user-owned key; LOADER keeps the full graph id.
@@ -1051,9 +1058,7 @@ test('createExecuteExecutor awaits a capped worker-day claim before load and ski
 	await expect(
 		runExecutor({
 			env: createExecutorTestEnv(deniedLoader.loader, usage.bindings),
-			claimWorkerDay: async () => {
-				throw denial
-			},
+			claimWorkerDay: () => Effect.fail(denial),
 		}),
 	).rejects.toBe(denial)
 	expect(deniedLoader.ids).toEqual([])
@@ -1062,10 +1067,11 @@ test('createExecuteExecutor awaits a capped worker-day claim before load and ski
 test('a Kody harness change reloads the isolate but bills unchanged user code once', async () => {
 	const claimed: Array<string> = []
 	const loader = createFakeWorkerLoader()
-	const claimWorkerDay = async (workerId: string) => {
-		claimed.push(workerId)
-		return { created: true }
-	}
+	const claimWorkerDay = (workerId: string) =>
+		Effect.sync(() => {
+			claimed.push(workerId)
+			return { created: true }
+		})
 	const env = createExecutorTestEnv(loader.loader)
 	const userModules = { 'lib.js': 'export const answer = 42' }
 	// Timeout is baked into the generated harness, so it stands in for a
@@ -1369,12 +1375,14 @@ test('createToolDispatchers counts host-mediated attempts, rejects sanitized-nam
 		).resolves.toEqual({ result })
 	}
 
-	const moduleSource = await createExecutorModuleSource({
-		code: 'async () => "ok"',
-		providers: [{ name: 'codemode', fns: { search: async () => ({}) } }],
-		shadowGlobalThis: false,
-		timeoutMs: 1_000,
-	})
+	const moduleSource = await runEdge(
+		createExecutorModuleSource({
+			code: 'async () => "ok"',
+			providers: [{ name: 'codemode', fns: { search: async () => ({}) } }],
+			shadowGlobalThis: false,
+			timeoutMs: 1_000,
+		}),
+	)
 	expect(moduleSource).toContain('async (...args) => {')
 	expect(moduleSource).toContain('JSON.stringify(args)')
 })

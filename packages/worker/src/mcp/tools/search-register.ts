@@ -1,5 +1,6 @@
-// effect-migration: blocked search tool invocation still returns a Promise
+// effect-edge: MCP SDK search tool callback
 import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { McpRegistrationAgent } from '#mcp/mcp-registration-agent.ts'
 
@@ -38,14 +39,16 @@ export const registerSearchTool = Effect.fn('mcp.registerSearchTool')(
 				annotations: searchTool.annotations,
 				...(icons ? { icons } : {}),
 			},
-			async (args: SearchToolArgs) =>
-				runSearchTool({
-					env: agent.getEnv(),
-					callerContext: agent.getCallerContext(),
-					args,
-					mcpAgent: agent,
-					waitUntil: agent.waitUntil?.bind(agent),
-				}),
+			(args: SearchToolArgs) =>
+				runEdge(
+					runSearchTool({
+						env: agent.getEnv(),
+						callerContext: agent.getCallerContext(),
+						args,
+						mcpAgent: agent,
+						waitUntil: agent.waitUntil?.bind(agent),
+					}),
+				),
 		)
 	},
 )

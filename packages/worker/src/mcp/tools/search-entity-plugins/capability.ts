@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { searchCapabilities } from '#mcp/capabilities/capability-search.ts'
 import type { CapabilitySpec } from '#mcp/capabilities/types.ts'
 import { capabilityApiAvailabilitySummary } from '#worker/open-api/api-capability-surface.ts'
@@ -117,35 +119,39 @@ export const capabilitySearchEntityPlugin = {
 				],
 			}))
 	},
-	async buildCandidates(input) {
-		const specs = Object.fromEntries(
-			Object.entries(input.registry.capabilitySpecs).filter(
-				([, spec]) => spec.source !== 'mcp-server' || Boolean(input.domain),
-			),
-		)
-		const capabilitySearch = await searchCapabilities({
-			env: input.env,
-			query: input.query,
-			limit: Math.max(1, Object.keys(specs).length),
-			detail: false,
-			specs,
-			...(input.sharedQueryVector
-				? { queryVector: input.sharedQueryVector }
-				: {}),
-		})
+	buildCandidates: Effect.fn('mcp.buildCapabilityCandidates')(
+		function* (input) {
+			const specs = Object.fromEntries(
+				Object.entries(input.registry.capabilitySpecs).filter(
+					([, spec]) => spec.source !== 'mcp-server' || Boolean(input.domain),
+				),
+			)
+			const capabilitySearch = yield* legacy('searchCapabilities', () =>
+				searchCapabilities({
+					env: input.env,
+					query: input.query,
+					limit: Math.max(1, Object.keys(specs).length),
+					detail: false,
+					specs,
+					...(input.sharedQueryVector
+						? { queryVector: input.sharedQueryVector }
+						: {}),
+				}),
+			)
 
-		return capabilitySearch.matches
-			.map((match) => {
-				const spec = specs[match.name]
-				if (!spec || spec.name !== match.name) {
-					throw new Error(
-						`Capability search result "${match.name}" did not map to a registry spec by name.`,
-					)
-				}
-				return capabilityMatchToCandidate(match, spec)
-			})
-			.filter((candidate) => candidate.scoreComponents.base > 0)
-	},
+			return capabilitySearch.matches
+				.map((match) => {
+					const spec = specs[match.name]
+					if (!spec || spec.name !== match.name) {
+						throw new Error(
+							`Capability search result "${match.name}" did not map to a registry spec by name.`,
+						)
+					}
+					return capabilityMatchToCandidate(match, spec)
+				})
+				.filter((candidate) => candidate.scoreComponents.base > 0)
+		},
+	),
 	formatSlimMatch({ match }) {
 		const apiAvailability = capabilityApiAvailabilitySummary(match.name)
 		return {
@@ -250,10 +256,10 @@ export const capabilitySearchEntityPlugin = {
 	},
 } satisfies SearchEntityPlugin<'capability'>
 
-export async function buildCapabilityCandidates(
+export function buildCapabilityCandidates(
 	input: Parameters<
 		NonNullable<typeof capabilitySearchEntityPlugin.buildCandidates>
 	>[0],
 ) {
-	return await capabilitySearchEntityPlugin.buildCandidates(input)
+	return capabilitySearchEntityPlugin.buildCandidates(input)
 }

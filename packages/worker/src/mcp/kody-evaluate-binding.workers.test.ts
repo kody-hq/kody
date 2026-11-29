@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -46,19 +47,21 @@ async function bundle(source: string) {
 
 test('hosted execute passes pinned credential picks across the gateway RPC boundary', async () => {
 	silenceIncidentalRuntimeWarnings()
-	const run = await runBundledModuleWithRegistry(
-		env,
-		createCaller(),
-		await bundle('export default () => ({ ran: true })'),
-		undefined,
-		{
-			skipCapabilityRegistry: true,
-			credentialCallMap: {
-				map: new Map([['api', [{ id: 'pinned-credential-id' }]]]),
-				checked: true,
-				strict: false,
+	const run = await runEdge(
+		runBundledModuleWithRegistry(
+			env,
+			createCaller(),
+			await bundle('export default () => ({ ran: true })'),
+			undefined,
+			{
+				skipCapabilityRegistry: true,
+				credentialCallMap: {
+					map: new Map([['api', [{ id: 'pinned-credential-id' }]]]),
+					checked: true,
+					strict: false,
+				},
 			},
-		},
+		),
 	)
 	expect(run.error).toBeUndefined()
 	expect(run.result).toEqual({ ran: true })
@@ -90,7 +93,9 @@ test(
 			recordExecuteUsage: false,
 		})
 
-		const bareOneFile = await oneFile.execute('async () => kody', providers)
+		const bareOneFile = await runEdge(
+			oneFile.execute('async () => kody', providers),
+		)
 		expect(bareOneFile.error).toMatch(/kody is not defined/)
 		expect(
 			getExecutionErrorDetails(new Error(bareOneFile.error ?? '')),
@@ -100,8 +105,9 @@ test(
 			nextStep: expect.stringContaining("import { kody } from 'kody:runtime'"),
 		})
 
-		const bypass = await oneFile.execute(
-			`async () => {
+		const bypass = await runEdge(
+			oneFile.execute(
+				`async () => {
 				const attempts = []
 				const tryCall = async (label, call) => {
 					try {
@@ -120,7 +126,8 @@ test(
 					dispatcherType: typeof __kodyCallDispatcher,
 				}
 			}`,
-			providers,
+				providers,
+			),
 		)
 		expect(bypass.error).toBeUndefined()
 		expect(bypass.result).toEqual({
@@ -128,13 +135,15 @@ test(
 			dispatcherType: 'undefined',
 		})
 
-		const symbols = await oneFile.execute(
-			`async () => ({
+		const symbols = await runEdge(
+			oneFile.execute(
+				`async () => ({
 				globalKody: typeof globalThis.kody,
 				fetchStorage: typeof globalThis[Symbol.for('kody.evaluateFetchStorage')]?.getStore,
 				fetchPatched: globalThis[Symbol.for('kody.evaluateFetchPatched')] === true,
 			})`,
-			providers,
+				providers,
+			),
 		)
 		expect(symbols.error).toBeUndefined()
 		expect(symbols.result).toEqual({
@@ -143,14 +152,16 @@ test(
 			fetchPatched: true,
 		})
 
-		const bareModule = await runBundledModuleWithRegistry(
-			env,
-			createCaller(),
-			await bundle(`export default async function main() {
+		const bareModule = await runEdge(
+			runBundledModuleWithRegistry(
+				env,
+				createCaller(),
+				await bundle(`export default async function main() {
 				return kody
 			}`),
-			undefined,
-			{ skipCapabilityRegistry: true },
+				undefined,
+				{ skipCapabilityRegistry: true },
+			),
 		)
 		expect(bareModule.error).toMatch(/kody is not defined/)
 		expect(
@@ -160,10 +171,11 @@ test(
 			exportName: 'kody',
 		})
 
-		const imported = await runBundledModuleWithRegistry(
-			env,
-			createCaller(),
-			await bundle(`import { kody } from 'kody:runtime'
+		const imported = await runEdge(
+			runBundledModuleWithRegistry(
+				env,
+				createCaller(),
+				await bundle(`import { kody } from 'kody:runtime'
 export default async function main() {
 	const storage = globalThis[Symbol.for('kody.runtimeStorage')]
 	const authority = globalThis[Symbol.for('kody.getSecretAuthority')]
@@ -174,13 +186,14 @@ export default async function main() {
 		authority: typeof authority,
 	}
 }`),
-			undefined,
-			{
-				skipCapabilityRegistry: true,
-				additionalTools: {
-					ping: async (args) => ({ echoed: args }),
+				undefined,
+				{
+					skipCapabilityRegistry: true,
+					additionalTools: {
+						ping: async (args) => ({ echoed: args }),
+					},
 				},
-			},
+			),
 		)
 		expect(imported.error).toBeUndefined()
 		expect(imported.result).toEqual({
@@ -192,10 +205,11 @@ export default async function main() {
 			authority: 'undefined',
 		})
 
-		const helper = await runBundledModuleWithRegistry(
-			env,
-			createCaller(),
-			await bundle(`import { email } from 'kody:runtime'
+		const helper = await runEdge(
+			runBundledModuleWithRegistry(
+				env,
+				createCaller(),
+				await bundle(`import { email } from 'kody:runtime'
 export default async function main() {
 	if (!email) return { bound: false }
 	let missing = null
@@ -210,17 +224,18 @@ export default async function main() {
 		message: await email.getMessage('msg-1'),
 	}
 }`),
-			undefined,
-			{
-				skipCapabilityRegistry: true,
-				emailTools: {
-					getMessage: async (messageId) => ({
-						id: messageId,
-						subject: 'hello',
-					}),
-					getAttachment: async () => ({ content_base64: null }),
+				undefined,
+				{
+					skipCapabilityRegistry: true,
+					emailTools: {
+						getMessage: async (messageId) => ({
+							id: messageId,
+							subject: 'hello',
+						}),
+						getAttachment: async () => ({ content_base64: null }),
+					},
 				},
-			},
+			),
 		)
 		expect(helper.error).toBeUndefined()
 		expect(helper.result).toEqual({

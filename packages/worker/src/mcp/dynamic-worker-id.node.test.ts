@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import {
@@ -25,19 +26,21 @@ async function mintId(
 		cacheKeyVersion?: number
 	} = {},
 ) {
-	return await createStableDynamicWorkerId({
-		userId: input.userId === undefined ? 'user-1' : input.userId,
-		storageContext:
-			input.storageContext === undefined
-				? storageContext
-				: input.storageContext,
-		workerOptions: {
-			...createDynamicWorkerCompatibilityOptions(),
-			mainModule: 'executor.js',
-			modules: (input.modules ?? modules) as Record<string, string>,
-		},
-		cacheKeyVersion: input.cacheKeyVersion,
-	})
+	return await runEdge(
+		createStableDynamicWorkerId({
+			userId: input.userId === undefined ? 'user-1' : input.userId,
+			storageContext:
+				input.storageContext === undefined
+					? storageContext
+					: input.storageContext,
+			workerOptions: {
+				...createDynamicWorkerCompatibilityOptions(),
+				mainModule: 'executor.js',
+				modules: (input.modules ?? modules) as Record<string, string>,
+			},
+			cacheKeyVersion: input.cacheKeyVersion,
+		}),
+	)
 }
 
 test('createStableDynamicWorkerId is stable for the same modules, user, and storage context and ignores evaluate-time params', async () => {
@@ -125,21 +128,23 @@ test('createStableDynamicWorkerId keeps JSON that spells an encoding tag distinc
 })
 
 test('createStableDynamicWorkerId keeps the ids already minted for hashable module graphs', async () => {
-	const id = await createStableDynamicWorkerId({
-		userId: 'user-1',
-		storageContext: { sessionId: 's', appId: 'a', storageId: 'st' },
-		workerOptions: {
-			compatibilityDate: '2026-01-01',
-			compatibilityFlags: ['nodejs_compat'],
-			mainModule: 'executor.js',
-			modules: {
-				'executor.js': 'export default 1',
-				'lib.js': { js: 'export const a = 1' },
-				'config.json': { json: { b: [1, null, true], a: 'x' } },
-				'data.bin': { data: new Uint8Array([1, 2, 3]).buffer },
+	const id = await runEdge(
+		createStableDynamicWorkerId({
+			userId: 'user-1',
+			storageContext: { sessionId: 's', appId: 'a', storageId: 'st' },
+			workerOptions: {
+				compatibilityDate: '2026-01-01',
+				compatibilityFlags: ['nodejs_compat'],
+				mainModule: 'executor.js',
+				modules: {
+					'executor.js': 'export default 1',
+					'lib.js': { js: 'export const a = 1' },
+					'config.json': { json: { b: [1, null, true], a: 'x' } },
+					'data.bin': { data: new Uint8Array([1, 2, 3]).buffer },
+				},
 			},
-		},
-	})
+		}),
+	)
 	// Minted by the pre-change implementation for the same inputs.
 	expect(id).toBe('kody-tWMSfyhWrwFOyXYMhEBR6J4teIHwoIzK-vgsSRYPprA')
 })
@@ -164,15 +169,17 @@ test('createDynamicWorkerBillingId follows only user code, user modules, user, a
 			userModules?: Record<string, string>
 		} = {},
 	) =>
-		createDynamicWorkerBillingId({
-			userId: input.userId === undefined ? 'user-1' : input.userId,
-			storageContext:
-				input.storageContext === undefined
-					? storageContext
-					: input.storageContext,
-			code: input.code ?? 'async () => 1',
-			userModules: input.userModules ?? { 'lib.js': 'export const a = 1' },
-		})
+		runEdge(
+			createDynamicWorkerBillingId({
+				userId: input.userId === undefined ? 'user-1' : input.userId,
+				storageContext:
+					input.storageContext === undefined
+						? storageContext
+						: input.storageContext,
+				code: input.code ?? 'async () => 1',
+				userModules: input.userModules ?? { 'lib.js': 'export const a = 1' },
+			}),
+		)
 	const first = await mintBilling()
 	expect(first).toMatch(/^kody-[A-Za-z0-9_-]{43}$/)
 	expect(await mintBilling()).toBe(first)
@@ -218,21 +225,25 @@ test('createStableDynamicWorkerId hashes a multi-megabyte module to the same id 
 		new TextEncoder().encode(wholeJson),
 	)
 	const expected = Buffer.from(digest).toString('base64url').slice(0, 43)
-	expect(await createStableDynamicWorkerId(input)).toBe(`kody-${expected}`)
+	expect(await runEdge(createStableDynamicWorkerId(input))).toBe(
+		`kody-${expected}`,
+	)
 })
 
 test('createStableDynamicWorkerId hashes a hole in a sparse JSON array as null, like JSON.stringify', async () => {
 	const idFor = (json: Array<unknown>) =>
-		createStableDynamicWorkerId({
-			userId: 'user-1',
-			storageContext: null,
-			workerOptions: {
-				compatibilityDate: '2026-01-01',
-				compatibilityFlags: ['nodejs_compat'],
-				mainModule: 'executor.js',
-				modules: { 'executor.js': 'export default 1', 'a.json': { json } },
-			},
-		})
+		runEdge(
+			createStableDynamicWorkerId({
+				userId: 'user-1',
+				storageContext: null,
+				workerOptions: {
+					compatibilityDate: '2026-01-01',
+					compatibilityFlags: ['nodejs_compat'],
+					mainModule: 'executor.js',
+					modules: { 'executor.js': 'export default 1', 'a.json': { json } },
+				},
+			}),
+		)
 	const holes: Array<unknown> = []
 	holes.length = 2
 	const sparse = await idFor(holes)

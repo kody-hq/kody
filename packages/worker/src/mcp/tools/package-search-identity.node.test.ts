@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -174,15 +175,17 @@ test('package identity parser accepts exact ids and current-origin URLs and reje
 function resolve(
 	overrides: Partial<Parameters<typeof resolvePackageIdentitySearch>[0]> = {},
 ) {
-	return resolvePackageIdentitySearch({
-		db: {} as D1Database,
-		userId: ownerIdFromStored('user-1'),
-		query: packageId,
-		baseUrl: 'https://heykody.dev',
-		username: 'user',
-		includeHiddenPackages: false,
-		...overrides,
-	})
+	return runEdge(
+		resolvePackageIdentitySearch({
+			db: {} as D1Database,
+			userId: ownerIdFromStored('user-1'),
+			query: packageId,
+			baseUrl: 'https://heykody.dev',
+			username: 'user',
+			includeHiddenPackages: false,
+			...overrides,
+		}),
+	)
 }
 
 const noMatch = { recognized: true, match: null }

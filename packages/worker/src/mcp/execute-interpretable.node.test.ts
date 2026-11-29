@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	classifyExecuteInterpretable,
@@ -125,7 +126,7 @@ export default async function main() {
 	]
 	expect(
 		await Promise.all(
-			cases.map(([source]) => classifyExecuteInterpretable(source)),
+			cases.map(([source]) => runEdge(classifyExecuteInterpretable(source))),
 		),
 	).toEqual(
 		cases.map(([, reason]) => ({
@@ -137,18 +138,20 @@ export default async function main() {
 
 test('records a privacy-safe payload and never throws when unavailable or broken', async () => {
 	const writeDataPoint = vi.fn()
-	await recordExecuteInterpretableEvent(
-		{
-			EXECUTE_INTERPRETABLE_EVENTS: {
-				writeDataPoint,
-			} as unknown as AnalyticsEngineDataset,
-		},
-		{
-			source: `import { kody } from 'kody:runtime'
+	await runEdge(
+		recordExecuteInterpretableEvent(
+			{
+				EXECUTE_INTERPRETABLE_EVENTS: {
+					writeDataPoint,
+				} as unknown as AnalyticsEngineDataset,
+			},
+			{
+				source: `import { kody } from 'kody:runtime'
 export default async function main() {
 	return await kody.secretGet({ name: 'token' })
 }`,
-		},
+			},
+		),
 	)
 	expect(writeDataPoint).toHaveBeenCalledExactlyOnceWith({
 		indexes: [executeInterpretableTelemetryIndex],
@@ -156,18 +159,20 @@ export default async function main() {
 		doubles: [1],
 	})
 
-	await recordExecuteInterpretableEvent(
-		{
-			EXECUTE_INTERPRETABLE_EVENTS: {
-				writeDataPoint,
-			} as unknown as AnalyticsEngineDataset,
-		},
-		{
-			source: `import secretHelper from 'kody:@private-owner/secret-package/private-export'
+	await runEdge(
+		recordExecuteInterpretableEvent(
+			{
+				EXECUTE_INTERPRETABLE_EVENTS: {
+					writeDataPoint,
+				} as unknown as AnalyticsEngineDataset,
+			},
+			{
+				source: `import secretHelper from 'kody:@private-owner/secret-package/private-export'
 export default async function main() {
 	return await secretHelper({ token: 'super-secret-value' })
 }`,
-		},
+			},
+		),
 	)
 	expect(writeDataPoint).toHaveBeenLastCalledWith({
 		indexes: [executeInterpretableTelemetryIndex],
@@ -180,26 +185,30 @@ export default async function main() {
 	)
 
 	await expect(
-		recordExecuteInterpretableEvent(
-			{},
-			{
-				source:
-					"import { kody } from 'kody:runtime'\nexport default async function main() {}",
-			},
+		runEdge(
+			recordExecuteInterpretableEvent(
+				{},
+				{
+					source:
+						"import { kody } from 'kody:runtime'\nexport default async function main() {}",
+				},
+			),
 		),
 	).resolves.toBeUndefined()
 
 	consoleWarn.mockImplementation(() => {})
 	await expect(
-		recordExecuteInterpretableEvent(
-			{
-				EXECUTE_INTERPRETABLE_EVENTS: {
-					writeDataPoint() {
-						throw new Error('unavailable')
-					},
-				} as unknown as AnalyticsEngineDataset,
-			},
-			{ source: 'export default async function main() { return 1 }' },
+		runEdge(
+			recordExecuteInterpretableEvent(
+				{
+					EXECUTE_INTERPRETABLE_EVENTS: {
+						writeDataPoint() {
+							throw new Error('unavailable')
+						},
+					} as unknown as AnalyticsEngineDataset,
+				},
+				{ source: 'export default async function main() { return 1 }' },
+			),
 		),
 	).resolves.toBeUndefined()
 	expect(consoleWarn).toHaveBeenCalledExactlyOnceWith(

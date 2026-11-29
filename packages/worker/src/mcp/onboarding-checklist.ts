@@ -44,29 +44,45 @@ export type OnboardingChecklistEnv = Pick<Env, 'APP_DB'> & EntitlementUsageEnv
  */
 // Activation and dismissal are person-keyed. Resources are org-keyed.
 // OAuth and activation APIs still brand their person storage keys as OwnerId.
-export async function loadOnboardingAccessWin(
-	env: OnboardingChecklistEnv,
-	userId: OwnerId,
-	personId: OwnerId,
-): Promise<boolean> {
-	const [firstSearch, execute, memories, savedPackages] = await Promise.all([
-		userHasFirstSearch(env.APP_DB, personId).catch(() => false),
-		userHasFirstExecute(env.APP_DB, personId).catch(() => false),
-		listMemoriesByUserId(env.APP_DB, userId, { limit: 1 })
-			.then((rows) => rows.length > 0)
-			.catch(() => false),
-		readCurrentEntitlementResourceUsage({
-			db: env.APP_DB,
-			env,
-			userId,
-			resource: 'saved_packages',
-			now: new Date(),
-		})
-			.then((count) => count > 0)
-			.catch(() => false),
-	])
-	return firstSearch || execute || memories || savedPackages
-}
+export const loadOnboardingAccessWin = Effect.fn('mcp.loadOnboardingAccessWin')(
+	function* (
+		env: OnboardingChecklistEnv,
+		userId: OwnerId,
+		personId: OwnerId,
+	): Effect.fn.Return<boolean> {
+		const now = yield* DateTime.nowAsDate
+		const [firstSearch, execute, memories, savedPackages] = yield* Effect.all(
+			[
+				legacy('userHasFirstSearch', () =>
+					userHasFirstSearch(env.APP_DB, personId),
+				).pipe(Effect.orElseSucceed(() => false)),
+				legacy('userHasFirstExecute', () =>
+					userHasFirstExecute(env.APP_DB, personId),
+				).pipe(Effect.orElseSucceed(() => false)),
+				legacy('listMemoriesByUserId.onboardingAccessWin', () =>
+					listMemoriesByUserId(env.APP_DB, userId, { limit: 1 }),
+				).pipe(
+					Effect.map((rows) => rows.length > 0),
+					Effect.orElseSucceed(() => false),
+				),
+				legacy('readCurrentEntitlementResourceUsage.onboardingAccessWin', () =>
+					readCurrentEntitlementResourceUsage({
+						db: env.APP_DB,
+						env,
+						userId,
+						resource: 'saved_packages',
+						now,
+					}),
+				).pipe(
+					Effect.map((count) => count > 0),
+					Effect.orElseSucceed(() => false),
+				),
+			],
+			{ concurrency: 4 },
+		)
+		return firstSearch || execute || memories || savedPackages
+	},
+)
 
 /**
  * Newest active memory subject for Step 3 reuse chrome. This is newest-active,
@@ -89,7 +105,9 @@ export function loadOnboardingAccessWinMemorySubject(
 	)
 }
 
-export async function deriveOnboardingChecklist(input: {
+export const deriveOnboardingChecklist = Effect.fn(
+	'mcp.deriveOnboardingChecklist',
+)(function* (input: {
 	env: OnboardingChecklistEnv
 	userId: OwnerId
 	personId: OwnerId
@@ -99,22 +117,30 @@ export async function deriveOnboardingChecklist(input: {
 	hasSecondMcpClient?: boolean
 	savedPackageCount?: number
 	now?: Date
-}): Promise<OnboardingChecklist> {
+}): Effect.fn.Return<OnboardingChecklist> {
 	const { env, userId } = input
-	const now = input.now ?? new Date()
-	const [hasAccessWin, savedPackages] = await Promise.all([
-		input.hasAccessWin === undefined
-			? loadOnboardingAccessWin(env, userId, input.personId)
-			: input.hasAccessWin,
-		input.savedPackageCount ??
-			readCurrentEntitlementResourceUsage({
-				db: env.APP_DB,
-				env,
-				userId,
-				resource: 'saved_packages',
-				now,
-			}).catch(() => 0),
-	])
+	const now = input.now ?? (yield* DateTime.nowAsDate)
+	const [hasAccessWin, savedPackages] = yield* Effect.all(
+		[
+			input.hasAccessWin === undefined
+				? loadOnboardingAccessWin(env, userId, input.personId)
+				: Effect.succeed(input.hasAccessWin),
+			input.savedPackageCount !== undefined
+				? Effect.succeed(input.savedPackageCount)
+				: legacy(
+						'readCurrentEntitlementResourceUsage.onboardingChecklist',
+						() =>
+							readCurrentEntitlementResourceUsage({
+								db: env.APP_DB,
+								env,
+								userId,
+								resource: 'saved_packages',
+								now,
+							}),
+					).pipe(Effect.orElseSucceed(() => 0)),
+		],
+		{ concurrency: 2 },
+	)
 
 	const items: Array<OnboardingChecklistItem> = [
 		{ id: 'verify-email', done: input.emailVerified },
@@ -130,21 +156,16 @@ export async function deriveOnboardingChecklist(input: {
 		items,
 		complete: items.every((item) => item.done),
 	}
-}
+})
 
-export async function readOnboardingChecklistDismissed(input: {
+export function readOnboardingChecklistDismissed(input: {
 	env: Pick<Env, 'APP_DB'>
 	personId: OwnerId
-}): Promise<boolean> {
-	try {
-		const dismissedAt = await readDismissedAtColumn(
-			input.env.APP_DB,
-			input.personId,
-		)
-		return Boolean(dismissedAt)
-	} catch {
-		return false
-	}
+}): Effect.Effect<boolean> {
+	return readDismissedAtColumn(input.env.APP_DB, input.personId).pipe(
+		Effect.map(Boolean),
+		Effect.orElseSucceed(() => false),
+	)
 }
 
 export const dismissOnboardingChecklist = Effect.fn(
@@ -157,18 +178,23 @@ export const dismissOnboardingChecklist = Effect.fn(
 	yield* writeDismissedAtColumn(input.env.APP_DB, input.personId, dismissedAt)
 })
 
-async function readDismissedAtColumn(db: D1Database, personId: OwnerId) {
-	const row = await db
-		.prepare(
-			`SELECT onboarding_checklist_dismissed_at
+function readDismissedAtColumn(db: D1Database, personId: OwnerId) {
+	return outbound(
+		'mcp.onboardingChecklist.readDismissedAt',
+		() =>
+			db
+				.prepare(
+					`SELECT onboarding_checklist_dismissed_at
 			 FROM users
 			 WHERE stable_user_id = ?
 			 ${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(personId)
-		.first<{ onboarding_checklist_dismissed_at: string | null }>()
-	const dismissedAt = row?.onboarding_checklist_dismissed_at?.trim()
-	return dismissedAt ? dismissedAt : null
+				)
+				.bind(personId)
+				.first<{ onboarding_checklist_dismissed_at: string | null }>(),
+		{ timeout: 'Infinity' },
+	).pipe(
+		Effect.map((row) => row?.onboarding_checklist_dismissed_at?.trim() || null),
+	)
 }
 
 function writeDismissedAtColumn(

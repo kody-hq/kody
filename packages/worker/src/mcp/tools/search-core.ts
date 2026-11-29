@@ -1,3 +1,6 @@
+import { readMonotonicTimeMs } from './tool-timing.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
@@ -47,7 +50,7 @@ export function buildExactPackageSearchResult(input: {
 	query: string
 	match: Extract<SearchMatch, { type: 'package' }> | null
 }): SearchUnifiedResult {
-	const queryUnderstandingStart = performance.now()
+	const queryUnderstandingStart = readMonotonicTimeMs()
 	const intent = understandSearchQuery({
 		query: input.query,
 		entities: [],
@@ -125,7 +128,7 @@ function buildDomainBrowseResult(input: {
 	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
 	limit: number
 }): SearchUnifiedResult {
-	const queryUnderstandingStart = performance.now()
+	const queryUnderstandingStart = readMonotonicTimeMs()
 	const intent = understandSearchQuery({ query: '', entities: [] })
 	const queryUnderstandingMs = elapsedMs(queryUnderstandingStart)
 	const domainSpecs = Object.values(input.registry.capabilitySpecs)
@@ -164,7 +167,7 @@ function buildDomainBrowseResult(input: {
 	}
 }
 
-export async function searchUnified(input: {
+export const searchUnified = Effect.fn('mcp.searchUnified')(function* (input: {
 	env: Env
 	query: string
 	limit: number
@@ -187,7 +190,7 @@ export async function searchUnified(input: {
 	jevRerankPlanEligible?: boolean
 	/** Search deadline; stops before Jev and aborts in-flight Score calls. */
 	signal?: AbortSignal
-}): Promise<SearchUnifiedResult> {
+}): Effect.fn.Return<SearchUnifiedResult, unknown> {
 	const offline = isCapabilitySearchOffline(input.env)
 	const query = input.query.trim()
 	const domainFilter = input.domain?.trim() || undefined
@@ -196,8 +199,10 @@ export async function searchUnified(input: {
 		if (!availableDomains.includes(domainFilter)) {
 			// Caller passed a non-domain id (often a package name leaf such as
 			// "skills"). Clear from the message alone — keep it off Sentry.
-			throw new McpCallerError(
-				`Unknown domain "${domainFilter}". Available domains: ${[...availableDomains].sort().join(', ')}.`,
+			return yield* Effect.fail(
+				new McpCallerError(
+					`Unknown domain "${domainFilter}". Available domains: ${[...availableDomains].sort().join(', ')}.`,
+				),
 			)
 		}
 	}
@@ -223,7 +228,7 @@ export async function searchUnified(input: {
 				limit: input.limit,
 			})
 		}
-		const queryUnderstandingStart = performance.now()
+		const queryUnderstandingStart = readMonotonicTimeMs()
 		const emptyIntent = understandSearchQuery({
 			query,
 			entities: [],
@@ -262,7 +267,7 @@ export async function searchUnified(input: {
 		...(domainFilter ? { domain: domainFilter } : {}),
 		...(input.includeAdminGuides ? { includeAdminGuides: true } : {}),
 	})
-	const queryUnderstandingStart = performance.now()
+	const queryUnderstandingStart = readMonotonicTimeMs()
 	const intent = understandSearchQuery({
 		query,
 		entities: entityDescriptors,
@@ -302,29 +307,32 @@ export async function searchUnified(input: {
 			}
 		}
 	}
-	const candidateGenerationStart = performance.now()
-	const queryEmbeddingPromise = (async () => {
-		const queryEmbeddingStart = performance.now()
+	const candidateGenerationStart = readMonotonicTimeMs()
+	const embedding = yield* Effect.gen(function* () {
+		const queryEmbeddingStart = readMonotonicTimeMs()
 		const queryEmbedding = deterministicEmbedding(intent.normalizedQuery)
 		const sharedQueryVector = offline
 			? queryEmbedding
-			: await (
-					input.embedText ?? ((text) => embedTextForVectorize(input.env, text))
-				)(intent.normalizedQuery)
+			: yield* legacy('embedText.searchUnified', () =>
+					(
+						input.embedText ??
+						((text) => embedTextForVectorize(input.env, text))
+					)(intent.normalizedQuery),
+				)
 		return {
 			queryEmbedding,
 			sharedQueryVector,
 			queryEmbeddingMs: elapsedMs(queryEmbeddingStart),
 		}
-	})()
+	})
 
-	const candidateResults = await Promise.all(
-		searchEntityPlugins.map(async (plugin) => {
-			const embedding = await queryEmbeddingPromise
-			const startedAt = performance.now()
-			const candidates =
+	const candidateResults = yield* Effect.forEach(
+		searchEntityPlugins,
+		Effect.fnUntraced(function* (plugin) {
+			const startedAt = readMonotonicTimeMs()
+			const built =
 				'buildCandidates' in plugin && plugin.buildCandidates
-					? await plugin.buildCandidates({
+					? plugin.buildCandidates({
 							env: input.env,
 							query: intent.normalizedQuery,
 							limit: recallLimit,
@@ -339,14 +347,16 @@ export async function searchUnified(input: {
 							...(input.includeAdminGuides ? { includeAdminGuides: true } : {}),
 						})
 					: []
+			const candidates = Effect.isEffect(built) ? yield* built : built
 			return {
 				plugin,
 				candidates,
 				durationMs: elapsedMs(startedAt),
 			}
 		}),
+		{ concurrency: 'unbounded' },
 	)
-	const queryEmbeddingMs = (await queryEmbeddingPromise).queryEmbeddingMs
+	const queryEmbeddingMs = embedding.queryEmbeddingMs
 	// Annotate the flatMap callback: `as const` plugins infer distinct candidate
 	// array element types, and without this TS widens the union to `unknown[]`.
 	const candidates = candidateResults.flatMap(
@@ -369,14 +379,14 @@ export async function searchUnified(input: {
 		}
 	}
 	const candidateGenerationMs = elapsedMs(candidateGenerationStart)
-	input.signal?.throwIfAborted()
-	const rerankingStart = performance.now()
+	if (input.signal?.aborted) return yield* Effect.fail(input.signal.reason)
+	const rerankingStart = readMonotonicTimeMs()
 	const hybridReranked = rerankCandidates({
 		candidates,
 		intent,
 		limit: recallLimit,
 	})
-	const jevRerank = await rerankSearchCandidatesWithJev({
+	const jevRerank = yield* rerankSearchCandidatesWithJev({
 		env: input.env,
 		query: intent.normalizedQuery,
 		intent,
@@ -398,7 +408,7 @@ export async function searchUnified(input: {
 		matches,
 		registry,
 	})
-	await hydrateTopPackageMatches({
+	yield* hydrateTopPackageMatches({
 		query: intent.normalizedQuery,
 		matches,
 		rows: optionalRows.packageRows,
@@ -459,32 +469,37 @@ export async function searchUnified(input: {
 			matches,
 		}),
 	}
-}
+})
 
-export async function searchPackages(input: {
-	env: Env
-	baseUrl: string
-	query: string
-	limit: number
-	userId?: OwnerId
-	rows: Array<PackageSearchRow>
-}): Promise<{ matches: Array<SearchMatch>; offline: boolean }> {
-	const result = await searchUnified({
-		env: input.env,
-		query: input.query,
-		limit: input.limit,
-		userId: input.userId,
-		registry: {
-			capabilitySpecs: {},
-		} as Awaited<ReturnType<typeof getCapabilityRegistryForContext>>,
-		optionalRows: {
-			packageRows: input.rows,
-			userSecretRows: [],
-			userIntegrationRows: [],
-		},
-	})
-	return {
-		matches: result.matches,
-		offline: result.offline,
-	}
-}
+export const searchPackages = Effect.fn('mcp.searchPackages')(
+	function* (input: {
+		env: Env
+		baseUrl: string
+		query: string
+		limit: number
+		userId?: OwnerId
+		rows: Array<PackageSearchRow>
+	}): Effect.fn.Return<
+		{ matches: Array<SearchMatch>; offline: boolean },
+		unknown
+	> {
+		const result = yield* searchUnified({
+			env: input.env,
+			query: input.query,
+			limit: input.limit,
+			userId: input.userId,
+			registry: {
+				capabilitySpecs: {},
+			} as Awaited<ReturnType<typeof getCapabilityRegistryForContext>>,
+			optionalRows: {
+				packageRows: input.rows,
+				userSecretRows: [],
+				userIntegrationRows: [],
+			},
+		})
+		return {
+			matches: result.matches,
+			offline: result.offline,
+		}
+	},
+)

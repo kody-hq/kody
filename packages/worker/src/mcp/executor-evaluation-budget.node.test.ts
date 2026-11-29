@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { runQueueableDynamicWorkerWork } from '#worker/dynamic-worker-evaluation-budget.ts'
 import {
@@ -29,17 +30,19 @@ function createLoaderEnv(evaluate: (serializedOptions: string) => unknown) {
 }
 
 function executeAs(env: Env, userId: string, code: string) {
-	return createExecuteExecutor({
-		env,
-		exports,
-		gatewayProps: {
-			baseUrl: 'https://heykody.dev',
-			userId: ownerIdFromStored(userId),
-			email: null,
-			request: null,
-			storageContext: null,
-		},
-	}).execute(code, providers)
+	return runEdge(
+		createExecuteExecutor({
+			env,
+			exports,
+			gatewayProps: {
+				baseUrl: 'https://heykody.dev',
+				userId: ownerIdFromStored(userId),
+				email: null,
+				request: null,
+				storageContext: null,
+			},
+		}).execute(code, providers),
+	)
 }
 
 function fanOut(env: Env, userId: string, count: number) {
