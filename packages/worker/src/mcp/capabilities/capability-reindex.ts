@@ -1,21 +1,26 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { buildCapabilityEmbedText } from './capability-search.ts'
 import { getCapabilityVectorIndex } from '#worker/vectorize/embedding.ts'
 import {
 	reindexVectorCandidateList,
 	type VectorReindexSweepOptions,
-	type VectorReindexSweepResult,
 } from '#worker/vectorize/reindex-sweep.ts'
 import { BUILTIN_VECTOR_NAMESPACE } from '#worker/vectorize/vector-namespaces.ts'
 import type { CapabilitySpec } from './types.ts'
 
-export async function reindexCapabilityVectors(
+export const reindexCapabilityVectors = Effect.fn(
+	'capabilityReindex.reindexCapabilityVectors',
+)(function* (
 	env: Env,
 	specs: Record<string, CapabilitySpec>,
 	options?: VectorReindexSweepOptions,
-): Promise<VectorReindexSweepResult> {
+) {
 	const index = getCapabilityVectorIndex(env)
 	if (!index) {
-		throw new Error('CAPABILITY_VECTOR_INDEX binding is not configured')
+		return yield* Effect.fail(
+			new Error('CAPABILITY_VECTOR_INDEX binding is not configured'),
+		)
 	}
 
 	const candidates = Object.values(specs)
@@ -28,13 +33,15 @@ export async function reindexCapabilityVectors(
 			metadata: { domain: spec.domain, kind: 'builtin' },
 		}))
 
-	return reindexVectorCandidateList({
-		env,
-		index,
-		kind: 'builtin capability',
-		candidates,
-		afterId: options?.afterId,
-		deadlineMs: options?.deadlineMs,
-		force: options?.force,
-	})
-}
+	return yield* legacy('reindexVectorCandidateList', () =>
+		reindexVectorCandidateList({
+			env,
+			index,
+			kind: 'builtin capability',
+			candidates,
+			afterId: options?.afterId,
+			deadlineMs: options?.deadlineMs,
+			force: options?.force,
+		}),
+	)
+})
