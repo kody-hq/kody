@@ -39,7 +39,7 @@ const mockModule = vi.hoisted(() => ({
 }))
 
 const advanceEntitySourceServingCommit = vi.hoisted(() =>
-	vi.fn(async () => true),
+	vi.fn(() => Effect.succeed(true)),
 )
 
 vi.mock('#worker/repo/entity-sources.ts', async (importOriginal) => ({
@@ -124,7 +124,7 @@ beforeEach(() => {
 
 function setup({
 	targets = sampleTargets,
-	run = vi.fn(async () => ({ ok: true, message: 'rebuilt' })),
+	run = vi.fn(() => Effect.succeed({ ok: true, message: 'rebuilt' })),
 	isolated = true,
 	stageKey = stagingKey,
 }: {
@@ -164,9 +164,9 @@ function setup({
 		})
 	}
 	const runner = {
-		touch: vi.fn(async () => undefined),
+		touch: vi.fn(() => Effect.void),
 		run,
-		discard: vi.fn(async () => undefined),
+		discard: vi.fn(() => Effect.void),
 	}
 	mockModule.createIsolatedArtifactRebuildRunner.mockReturnValue(
 		isolated ? runner : null,
@@ -234,7 +234,9 @@ test('isolated rebuild lists then stages once, chunks targets per isolate with b
 			target,
 		})),
 	}))
-	const run = vi.fn(gate.impl)
+	const run = vi.fn((input: Parameters<typeof gate.impl>[0]) =>
+		Effect.tryPromise({ try: () => gate.impl(input), catch: (error) => error }),
+	)
 	const { touch, discard } = setup({ run })
 
 	const rebuildPromise = rebuild()
@@ -277,8 +279,10 @@ test('isolated rebuild lists then stages once, chunks targets per isolate with b
 })
 
 test('isolated rebuild skips already-built or unchanged targets and does not stage when all are built', async () => {
-	const builtOrUnchanged = async (input: { target: Target }) =>
-		input.target.artifactName === '.' || input.target.artifactName === './c'
+	const builtOrUnchanged = (input: { target: Target }) =>
+		Effect.succeed(
+			input.target.artifactName === '.' || input.target.artifactName === './c',
+		)
 	for (const [check, publishedCommit] of [
 		[mockModule.isPublishedPackageArtifactBuiltForCommit, 'commit-1'],
 		[mockModule.reusePublishedPackageArtifactIfUnchanged, 'commit-2'],
@@ -359,15 +363,17 @@ test('rebuild failure stops later chunks and reports succeeded versus failed for
 		/Succeeded: \{ kind "module", artifact "\.", entry "src\/a\.ts", bundle "module" \}.+Failed:.+bundle b failed/
 	const isB = (target: Target) => target.artifactName === './b'
 
-	const run = vi.fn(async (input: { targets: Array<Target> }) => ({
-		ok: !input.targets.some(isB),
-		message: input.targets.some(isB) ? 'bundle b failed' : 'rebuilt',
-		results: input.targets.map((target) =>
-			isB(target)
-				? { ok: false, message: 'bundle b failed', target }
-				: { ok: true, message: 'rebuilt', target },
-		),
-	}))
+	const run = vi.fn((input: { targets: Array<Target> }) =>
+		Effect.succeed({
+			ok: !input.targets.some(isB),
+			message: input.targets.some(isB) ? 'bundle b failed' : 'rebuilt',
+			results: input.targets.map((target) =>
+				isB(target)
+					? { ok: false, message: 'bundle b failed', target }
+					: { ok: true, message: 'rebuilt', target },
+			),
+		}),
+	)
 	const { touch, discard } = setup({ run })
 
 	await expect(rebuild()).rejects.toThrow(failurePattern)
@@ -466,11 +472,13 @@ test('retries transient platform errors during staging and target rebuild, then 
 		consoleWarn.mockClear()
 		const d1Run = vi
 			.fn()
-			.mockResolvedValueOnce({
-				ok: false,
-				message: 'internal error; reference = s46pgsm6st3fg81p6qumom80',
-			})
-			.mockResolvedValueOnce({ ok: true, message: 'rebuilt' })
+			.mockReturnValueOnce(
+				Effect.succeed({
+					ok: false,
+					message: 'internal error; reference = s46pgsm6st3fg81p6qumom80',
+				}),
+			)
+			.mockReturnValueOnce(Effect.succeed({ ok: true, message: 'rebuilt' }))
 		const d1 = setup({ targets: [sampleTargets[0]!], run: d1Run })
 
 		await settleRebuild(rebuild())
@@ -566,10 +574,12 @@ test('does not retry non-transient rebuild failures', async () => {
 	)
 	expect(consoleWarn).not.toHaveBeenCalled()
 
-	const run = vi.fn().mockResolvedValue({
-		ok: false,
-		message: 'No matching default export for import "default"',
-	})
+	const run = vi.fn().mockReturnValue(
+		Effect.succeed({
+			ok: false,
+			message: 'No matching default export for import "default"',
+		}),
+	)
 	setup({ targets: [sampleTargets[0]!], run })
 
 	await expect(rebuild()).rejects.toThrow(/bundle artifact rebuild failed/i)
@@ -585,16 +595,18 @@ test('undeclared bare-import rebuild failures rehydrate as UserCodeError; declar
 	const undeclaredMessage =
 		'Saved package module "src/a.ts" bundle still contains unresolved bare package imports after bundling (bundle.js: "remix/data-schema"). Declare supported runtime dependencies in package.json and ensure checks/publish can resolve them before execution.'
 
-	const callerRun = vi.fn(async (input: { targets: Array<Target> }) => ({
-		ok: false,
-		message: undeclaredMessage,
-		results: input.targets.map((target) => ({
+	const callerRun = vi.fn((input: { targets: Array<Target> }) =>
+		Effect.succeed({
 			ok: false,
 			message: undeclaredMessage,
-			callerFailure: true,
-			target,
-		})),
-	}))
+			results: input.targets.map((target) => ({
+				ok: false,
+				message: undeclaredMessage,
+				callerFailure: true,
+				target,
+			})),
+		}),
+	)
 	setup({ targets: [sampleTargets[0]!], run: callerRun })
 	await expect(rebuild()).rejects.toSatisfy((error: unknown) => {
 		expect(error).toBeInstanceOf(UserCodeError)
@@ -603,15 +615,17 @@ test('undeclared bare-import rebuild failures rehydrate as UserCodeError; declar
 		return true
 	})
 
-	const platformRun = vi.fn(async (input: { targets: Array<Target> }) => ({
-		ok: false,
-		message: undeclaredMessage,
-		results: input.targets.map((target) => ({
+	const platformRun = vi.fn((input: { targets: Array<Target> }) =>
+		Effect.succeed({
 			ok: false,
 			message: undeclaredMessage,
-			target,
-		})),
-	}))
+			results: input.targets.map((target) => ({
+				ok: false,
+				message: undeclaredMessage,
+				target,
+			})),
+		}),
+	)
 	setup({ targets: [sampleTargets[0]!], run: platformRun })
 	await expect(rebuild()).rejects.toSatisfy((error: unknown) => {
 		expect(error).toBeInstanceOf(Error)
@@ -627,24 +641,26 @@ test('mixed caller and platform rebuild failures keep a platform cause for Sentr
 	const callerMessage =
 		'Saved package module "src/a.ts" bundle still contains unresolved bare package imports after bundling (bundle.js: "remix/data-schema").'
 	const platformMessage = 'KV PUT failed: 500 Internal Server Error'
-	const run = vi.fn(async (input: { targets: Array<Target> }) => ({
-		ok: false,
-		message: 'mixed failures',
-		results: input.targets.map((target, index) =>
-			index === 0
-				? {
-						ok: false,
-						message: callerMessage,
-						callerFailure: true,
-						target,
-					}
-				: {
-						ok: false,
-						message: platformMessage,
-						target,
-					},
-		),
-	}))
+	const run = vi.fn((input: { targets: Array<Target> }) =>
+		Effect.succeed({
+			ok: false,
+			message: 'mixed failures',
+			results: input.targets.map((target, index) =>
+				index === 0
+					? {
+							ok: false,
+							message: callerMessage,
+							callerFailure: true,
+							target,
+						}
+					: {
+							ok: false,
+							message: platformMessage,
+							target,
+						},
+			),
+		}),
+	)
 	setup({ targets: sampleTargets.slice(0, 2), run })
 	await expect(rebuild()).rejects.toSatisfy((error: unknown) => {
 		expect(error).toBeInstanceOf(Error)
@@ -659,15 +675,17 @@ test('mixed caller and platform rebuild failures keep a platform cause for Sentr
 
 test('optional targets skip listing and only rebuild the supplied set', async () => {
 	const selected = sampleTargets.slice(0, 2)
-	const run = vi.fn(async (input: { targets: Array<Target> }) => ({
-		ok: true,
-		message: 'rebuilt',
-		results: input.targets.map((target) => ({
+	const run = vi.fn((input: { targets: Array<Target> }) =>
+		Effect.succeed({
 			ok: true,
 			message: 'rebuilt',
-			target,
-		})),
-	}))
+			results: input.targets.map((target) => ({
+				ok: true,
+				message: 'rebuilt',
+				target,
+			})),
+		}),
+	)
 	setup({ run })
 	await rebuild({ targets: selected })
 	expect(mockModule.listPublishedPackageArtifactTargets).not.toHaveBeenCalled()
