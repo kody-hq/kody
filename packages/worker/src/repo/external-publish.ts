@@ -31,8 +31,8 @@ import { runAuthoringPublishChecks } from './authoring-publish-checks.ts'
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 import type { EntitySourceRow, RepoExternalPublishResult } from './types.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
-	packageAppProfileIsCurrent,
 	recordPackageAppPublisher,
 	recordPackageAppPublisherUnknown,
 	resolvePackageAppPublishingPerson,
@@ -451,17 +451,17 @@ export async function publishFromExternalRef(input: {
 		)
 	}
 	const sameCommitRepublish = source.published_commit === input.newCommit
-	// Publishing the live commit again is how an app gets a profile for its
-	// publisher (one published before the flag, or a different publisher).
+	// Publishing the live commit again reconciles an app's profile with what
+	// it needs now: a new publisher, or a credential saved since its publish.
 	const appProfileStale =
 		sameCommitRepublish &&
 		source.entity_kind === 'package' &&
-		!(await packageAppProfileIsCurrent({
-			db: input.env.APP_DB,
-			scope: { orgId: source.user_id, packageId: source.entity_id },
-			personId: input.requestedByUserId ?? null,
-			commit: input.newCommit,
-		}))
+		(
+			await getSavedPackageById(input.env.APP_DB, {
+				userId: source.user_id,
+				packageId: source.entity_id,
+			})
+		)?.hasApp === true
 	if (sameCommitRepublish && input.resumeFinalize !== true) {
 		const checksCurrent = await publishedPublishChecksAreCurrent({
 			env: input.env,
@@ -631,8 +631,9 @@ export async function publishFromExternalRef(input: {
 				status: 'already_published',
 				published_commit: source.published_commit,
 				checks_rerun: true,
-				message:
-					'HEAD was already the published commit, but its publish never finished (an earlier attempt was interrupted, or it was checked by an older checker). Checks passed and the publish was finished for this commit: credential stamp, package projection, and jobs were refreshed.',
+				message: appProfileStale
+					? "HEAD was already the published commit. Checks passed, the publish was finished again for this commit, and the app's profile was reconciled with what it needs now (such as a credential saved since the last publish)."
+					: 'HEAD was already the published commit, but its publish never finished (an earlier attempt was interrupted, or it was checked by an older checker). Checks passed and the publish was finished for this commit: credential stamp, package projection, and jobs were refreshed.',
 				...publishNotices,
 			}
 		}

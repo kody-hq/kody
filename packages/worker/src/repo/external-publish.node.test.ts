@@ -519,6 +519,34 @@ test('same-commit republish re-runs checks when stored checker version is stale'
 	expect(mockModule.recordPackageAppPublisher).not.toHaveBeenCalled()
 })
 
+test('same-commit republish of an app reconciles its profile even when checks are current', async () => {
+	setupPublish()
+	mockModule.getSavedPackageById.mockResolvedValue({ hasApp: true })
+	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
+	mockModule.storePublishedCredentialStamp.mockResolvedValue({
+		stamp: { version: 1, keys: [], depStamps: [], stampHash: 'hash' },
+		files: { 'package.json': JSON.stringify(manifest) },
+	})
+	mockModule.runRepoChecks.mockResolvedValue({
+		...passingChecks,
+		sourceFiles: { 'package.json': JSON.stringify(manifest) },
+	})
+
+	// A credential saved since the last publish changes what the app needs.
+	const result = await publish({
+		newCommit: 'commit-old',
+		files: { 'package.json': JSON.stringify(manifest) },
+	})
+	expect(result).toMatchObject({
+		status: 'already_published',
+		published_commit: 'commit-old',
+		checks_rerun: true,
+		message: expect.stringMatching(/profile was reconciled/),
+	})
+	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalled()
+	mockModule.getSavedPackageById.mockResolvedValue(null)
+})
+
 test('storage failure after the pointer advances leaves the commit unsealed and a same-commit retry finishes it', async () => {
 	setupPublish()
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
