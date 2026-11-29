@@ -73,6 +73,7 @@ export function buildNewsletterConfirmEmail(input: {
 		heading: "Confirm your What's New in Kody subscription",
 		body: [
 			"Someone asked to send What's New in Kody to this address: one short email every other week about what's new in Kody.",
+			"Confirming adds this address to the Kody marketing email list, which sends What's New in Kody.",
 			'If that was you, confirm below. You are not subscribed until you do.',
 		],
 		action: { label: 'Confirm subscription', url: input.confirmUrl },
