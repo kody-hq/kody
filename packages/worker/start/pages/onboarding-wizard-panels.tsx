@@ -308,7 +308,7 @@ export function renderSecondAgentPanel(
 				<div data-testid="onboarding-portability-proof" css={promptBlockCss}>
 					<p css={proofLedeCss}>
 						After it connects, paste this in the new agent. It looks up the
-						portability guide and reuses what you already made — one short proof
+						portability guide and reuses what you already made: one short proof
 						that Kody travels.
 					</p>
 					<CopyCard

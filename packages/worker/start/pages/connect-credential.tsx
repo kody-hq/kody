@@ -639,7 +639,7 @@ export function ConnectCredentialRoute({
 						action="Creating in"
 						slug={orgSlug}
 						personal={!data?.teamOrg}
-						detail="This credential will belong to this workspace and run as it. Credentials cannot be moved between workspaces — reconnect under the right one instead. Local compute is separate from which workspace owns the credential."
+						detail="This credential will belong to this workspace and run as it. Credentials cannot be moved between workspaces. Reconnect under the right one instead. Local compute is separate from which workspace owns the credential."
 					/>
 				) : null}
 

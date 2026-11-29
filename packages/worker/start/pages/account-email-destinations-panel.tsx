@@ -154,9 +154,10 @@ export function renderAccountEmailDestinationsPanel(
 						label="Add an address"
 						description={
 							<>
-								Up to {additionalLimit}extras besides your account email. We
-								send a verification link before emailSend can use this address.
-								New accounts can request that link 24 hours after signup.
+								Up to {additionalLimit} extra addresses besides your account
+								email. We send a verification link before emailSend can use this
+								address. New accounts can request that link 24 hours after
+								signup.
 							</>
 						}
 					>
