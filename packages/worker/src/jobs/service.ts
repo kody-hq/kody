@@ -2502,7 +2502,7 @@ const runDueJobsForUserUnderLease = Effect.fn(
 													userId: input.userId,
 													job: updated,
 													claimToken,
-													scheduledFor: row.claimed_scheduled_for,
+													scheduledFor,
 												}),
 										)
 										if (!finalized) {
