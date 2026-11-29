@@ -185,7 +185,10 @@ export function wasmModuleRecordsForTemplate(input: {
 
 /**
  * Resolve every Wasm pointer an artifact references into bytes. Each record
- * is read once; R2 reads and artifact lookups run in parallel.
+ * is read once; R2 reads and artifact lookups run in parallel. The denylist
+ * is enforced where modules run (`assertWorkerModulesWasmAllowed`), not here,
+ * so a replacement publish and admin evidence can still read a blocked
+ * version's artifact.
  */
 export async function hydrateWasmModuleRecords(input: {
 	env: Env
@@ -194,13 +197,8 @@ export async function hydrateWasmModuleRecords(input: {
 	readArtifactRecords: (kvKey: string) => Promise<WasmModuleRecords | null>
 }) {
 	const wanted = [...new Set(input.shas)]
-	const denied =
-		wanted.length > 0
-			? await loadPackageWasmDeniedSha256s(input.env)
-			: new Set<string>()
 	const entries = await Promise.all(
 		wanted.map(async (sha256) => {
-			assertPackageWasmSha256Allowed(sha256, denied)
 			const record = input.records?.[sha256]
 			if (!record) {
 				throw new Error(
