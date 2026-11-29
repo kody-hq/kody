@@ -1,4 +1,9 @@
-import { adminOperationResult } from './operation-result.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	adminOperationFailure,
+	adminOperationResult,
+} from './operation-result.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
@@ -17,18 +22,26 @@ type ReservedUsernamesInput = {
 	request: Request
 	usernames: string[]
 }
-export async function addAdminReservedUsernames(input: ReservedUsernamesInput) {
-	const actor = await requireUserWithRole(input.request, input.env, 'admin')
-	return updateReservedUsernames({ ...input, actor, kind: 'add' })
-}
-export async function removeAdminReservedUsernames(
-	input: ReservedUsernamesInput,
-) {
-	const actor = await requireUserWithRole(input.request, input.env, 'admin')
-	return updateReservedUsernames({ ...input, actor, kind: 'remove' })
-}
+export const addAdminReservedUsernames = Effect.fn(
+	'reserved-usernames-operations.addAdminReservedUsernames',
+)(function* (input: ReservedUsernamesInput) {
+	const actor = yield* legacy('requireUserWithRole', () =>
+		requireUserWithRole(input.request, input.env, 'admin'),
+	)
+	return yield* updateReservedUsernames({ ...input, actor, kind: 'add' })
+})
+export const removeAdminReservedUsernames = Effect.fn(
+	'reserved-usernames-operations.removeAdminReservedUsernames',
+)(function* (input: ReservedUsernamesInput) {
+	const actor = yield* legacy('requireUserWithRole', () =>
+		requireUserWithRole(input.request, input.env, 'admin'),
+	)
+	return yield* updateReservedUsernames({ ...input, actor, kind: 'remove' })
+})
 
-async function updateReservedUsernames(input: {
+const updateReservedUsernames = Effect.fn(
+	'reserved-usernames-operations.updateReservedUsernames',
+)(function* (input: {
 	env: Env
 	request: Request
 	actor: Awaited<ReturnType<typeof requireUserWithRole>>
@@ -36,21 +49,28 @@ async function updateReservedUsernames(input: {
 	kind: 'add' | 'remove'
 }) {
 	const usernames = input.usernames
-	try {
-		if (input.kind === 'add') {
-			await addReservedUsernames({
-				env: input.env,
-				usernames,
-				updatedBy: input.actor.mcpUser.userId,
-			})
-		} else {
-			await removeReservedUsernames({
-				env: input.env,
-				usernames,
-				updatedBy: input.actor.mcpUser.userId,
-			})
-		}
-	} catch (error) {
+	const failure = yield* (
+		input.kind === 'add'
+			? legacy('addReservedUsernames', () =>
+					addReservedUsernames({
+						env: input.env,
+						usernames,
+						updatedBy: input.actor.mcpUser.userId,
+					}),
+				)
+			: legacy('removeReservedUsernames', () =>
+					removeReservedUsernames({
+						env: input.env,
+						usernames,
+						updatedBy: input.actor.mcpUser.userId,
+					}),
+				)
+	).pipe(
+		Effect.as(null),
+		Effect.catch((error) => Effect.succeed({ error })),
+	)
+	if (failure) {
+		const { error } = failure
 		const message =
 			error instanceof Error
 				? error.message
@@ -62,23 +82,28 @@ async function updateReservedUsernames(input: {
 				error.message === 'Provide at least one username.')
 				? 400
 				: 500
-		return adminOperationResult({ ok: false, error: message }, status)
+		return yield* adminOperationFailure({ ok: false, error: message }, status)
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(input.env),
-		category: 'admin',
-		action:
-			input.kind === 'add'
-				? 'reserved_username_add'
-				: 'reserved_username_remove',
-		result: 'success',
-		email: input.actor.email,
-		ip: requestIp,
-		path: '/admin/reserved-usernames',
-		reason: `usernames=${usernames.join(',')}`,
-	})
+	yield* Effect.forkDetach(
+		legacy('logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'admin',
+				action:
+					input.kind === 'add'
+						? 'reserved_username_add'
+						: 'reserved_username_remove',
+				result: 'success',
+				email: input.actor.email,
+				ip: requestIp,
+				path: '/admin/reserved-usernames',
+				reason: `usernames=${usernames.join(',')}`,
+			}),
+		),
+		{ startImmediately: true },
+	)
 
 	return adminOperationResult({ ok: true as const })
-}
+})

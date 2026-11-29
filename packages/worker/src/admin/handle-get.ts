@@ -6,6 +6,8 @@
  * not a public search path: profile pages, package URLs, and search indexes
  * keep their live-row filters and must not call this function.
  */
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	compactReservedUsername,
 	reservedUsernameSeparatorCharacters,
@@ -106,10 +108,12 @@ function holderFromRow(row: HandleHolderRow): AdminHandleHolder {
  * underscore compaction as reserved-name checks. Soft-deleted owner rows are
  * included. The result is owner metadata only: no email or other account content.
  */
-export async function loadAdminHandleHolders(
+export const loadAdminHandleHolders = Effect.fn(
+	'handle-get.loadAdminHandleHolders',
+)(function* (
 	db: D1Database,
 	handle: string,
-): Promise<AdminHandleLookup> {
+): Effect.fn.Return<AdminHandleLookup, unknown> {
 	const compact = compactReservedUsername(handle)
 	if (!compact) {
 		throw new Error('Handle is empty after reserved-name compaction.')
@@ -117,9 +121,10 @@ export async function loadAdminHandleHolders(
 	const handleCompact = compactStoredHandleSql('h.handle')
 	const slugCompact = compactStoredHandleSql('slug')
 	const usernameCompact = compactStoredHandleSql('username')
-	const rows = await db
-		.prepare(
-			`SELECT
+	const rows = yield* d1('handle-get.loadAdminHandleHolders', () =>
+		db
+			.prepare(
+				`SELECT
 			   source, owner_kind, owner_id, stored_handle, created_at, deleted_at,
 			   COUNT(*) OVER () AS total_matches
 			 FROM (
@@ -167,9 +172,10 @@ export async function loadAdminHandleHolders(
 			   CASE source WHEN 'handle' THEN 0 WHEN 'org' THEN 1 ELSE 2 END,
 			   stored_handle
 			 LIMIT ?`,
-		)
-		.bind(compact, compact, compact, handleHolderLimit)
-		.all<HandleHolderRow>()
+			)
+			.bind(compact, compact, compact, handleHolderLimit)
+			.all<HandleHolderRow>(),
+	)
 	const matched = rows.results ?? []
 	const total = matched[0]?.total_matches ?? 0
 	return {
@@ -178,4 +184,4 @@ export async function loadAdminHandleHolders(
 		total,
 		truncated: total > handleHolderLimit,
 	}
-}
+})

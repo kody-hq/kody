@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+
 export class AdminOperationError extends Error {
 	readonly status: number
 	readonly data: { ok: false; error: string; code?: string }
@@ -16,18 +18,16 @@ export class AdminOperationError extends Error {
 }
 
 /** Domain results stay plain data. HTTP and server functions choose their own transport. */
-export function adminOperationResult<T>(value: T): T
-export function adminOperationResult<T extends { ok: false; error: string }>(
-	value: T,
-	status: number,
-): never
-export function adminOperationResult<T>(value: T, status?: number): T {
-	if (status !== undefined && status >= 400) {
-		throw new AdminOperationError(
-			(value as { error: string }).error,
-			status,
-			value as { ok: false; error: string; code?: string },
-		)
-	}
+export function adminOperationResult<T>(value: T): T {
 	return value
+}
+
+/** Fail with the admin operation error the HTTP and server-function transports map. */
+export function adminOperationFailure<
+	T extends { ok: false; error: string; code?: string },
+>(value: T, status: number): Effect.Effect<never, AdminOperationError> {
+	if (status >= 400) {
+		return Effect.fail(new AdminOperationError(value.error, status, value))
+	}
+	return Effect.succeed(value as never)
 }

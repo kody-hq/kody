@@ -1,8 +1,13 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 
-export async function sha256Hex(
+const digestTimeout = Duration.infinity
+
+export const sha256Hex = Effect.fn('sha256.sha256Hex')(function* (
 	data: string | Uint8Array | ArrayBuffer,
-): Promise<string> {
+) {
 	const bytes =
 		typeof data === 'string'
 			? new TextEncoder().encode(data)
@@ -12,20 +17,29 @@ export async function sha256Hex(
 	// subtle.digest requires a BufferSource with an ArrayBuffer-backed view.
 	const copy = new Uint8Array(bytes.byteLength)
 	copy.set(bytes)
-	const digest = await crypto.subtle.digest('SHA-256', copy)
+	const digest = yield* outbound(
+		'sha256.digest',
+		() => crypto.subtle.digest('SHA-256', copy),
+		{ timeout: digestTimeout },
+	)
 	return toHex(new Uint8Array(digest))
-}
+})
 
 /**
  * Hash a stream without buffering it. DigestStream is a Workers runtime
  * extension exposed on `crypto`, not a bare global.
  */
-export async function sha256HexOfStream(
-	stream: ReadableStream<Uint8Array>,
-): Promise<string> {
-	const digest = new (
-		crypto as unknown as { DigestStream: typeof DigestStream }
-	).DigestStream('SHA-256')
-	await stream.pipeTo(digest)
-	return toHex(new Uint8Array(await digest.digest))
-}
+export const sha256HexOfStream = Effect.fn('sha256.sha256HexOfStream')(
+	function* (stream: ReadableStream<Uint8Array>) {
+		const digest = new (
+			crypto as unknown as { DigestStream: typeof DigestStream }
+		).DigestStream('SHA-256')
+		yield* outbound('sha256.pipeTo', () => stream.pipeTo(digest), {
+			timeout: digestTimeout,
+		})
+		const bytes = yield* outbound('sha256.streamDigest', () => digest.digest, {
+			timeout: digestTimeout,
+		})
+		return toHex(new Uint8Array(bytes))
+	},
+)

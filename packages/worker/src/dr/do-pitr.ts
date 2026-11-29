@@ -1,3 +1,7 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
+
 export const pitrUnavailableCode = 'pitr-unavailable'
 
 export type DurableObjectPitrRpc = {
@@ -44,23 +48,25 @@ export class PitrUnavailableError extends Error {
 
 function requirePitrMethod<Args extends Array<unknown>, Result>(
 	method: ((...args: Args) => Result) | undefined,
-): (...args: Args) => Result {
-	if (typeof method !== 'function') throw new PitrUnavailableError()
-	return method
+): Effect.Effect<(...args: Args) => Result, PitrUnavailableError> {
+	if (typeof method !== 'function') {
+		return Effect.fail(new PitrUnavailableError())
+	}
+	return Effect.succeed(method)
 }
 
-function assertTimestampMs(timestampMs: number): number {
+function assertTimestampMs(timestampMs: number): Effect.Effect<number, Error> {
 	if (!Number.isFinite(timestampMs) || !Number.isSafeInteger(timestampMs)) {
-		throw new Error('timestampMs must be a finite safe integer.')
+		return Effect.fail(new Error('timestampMs must be a finite safe integer.'))
 	}
-	return timestampMs
+	return Effect.succeed(timestampMs)
 }
 
-function assertBookmark(bookmark: string): string {
+function assertBookmark(bookmark: string): Effect.Effect<string, Error> {
 	if (typeof bookmark !== 'string' || bookmark.trim().length === 0) {
-		throw new Error('bookmark must be a non-empty string.')
+		return Effect.fail(new Error('bookmark must be a non-empty string.'))
 	}
-	return bookmark
+	return Effect.succeed(bookmark)
 }
 
 function safeLogPitrRestore(
@@ -72,70 +78,87 @@ function safeLogPitrRestore(
 
 function assertPitrEnvironmentAvailable(
 	environment: PitrEnvironment | undefined,
-): void {
+): Effect.Effect<void, PitrUnavailableError> {
 	if (
 		environment?.WRANGLER_IS_LOCAL_DEV === 'true' ||
 		environment?.SENTRY_ENVIRONMENT === 'test'
 	) {
-		throw new PitrUnavailableError()
+		return Effect.fail(new PitrUnavailableError())
 	}
+	return Effect.void
 }
 
-export async function getRecoveryBookmark(
-	ctx: PitrContext,
-	input: { timestampMs: number },
-	options: { environment?: PitrEnvironment } = {},
-): Promise<{ bookmark: string }> {
-	assertPitrEnvironmentAvailable(options.environment)
-	const getBookmarkForTime = requirePitrMethod(ctx.storage.getBookmarkForTime)
-	const bookmark = await getBookmarkForTime.call(
-		ctx.storage,
-		assertTimestampMs(input.timestampMs),
-	)
-	return { bookmark }
-}
+const pitrStorageTimeout = Duration.infinity
+
+export const getRecoveryBookmark = Effect.fn('do-pitr.getRecoveryBookmark')(
+	function* (
+		ctx: PitrContext,
+		input: { timestampMs: number },
+		options: { environment?: PitrEnvironment } = {},
+	) {
+		yield* assertPitrEnvironmentAvailable(options.environment)
+		const getBookmarkForTime = yield* requirePitrMethod(
+			ctx.storage.getBookmarkForTime,
+		)
+		const timestampMs = yield* assertTimestampMs(input.timestampMs)
+		const bookmark = yield* outbound(
+			'do-pitr.getBookmarkForTime',
+			() => getBookmarkForTime.call(ctx.storage, timestampMs),
+			{ timeout: pitrStorageTimeout },
+		)
+		return { bookmark }
+	},
+)
 
 /**
  * Queues a PITR restore and returns its only undo handle before resetting the
  * object. `ctx.abort()` cannot return an RPC value, so the reset is deferred to
  * the next task after the resolved RPC result has been handed to the runtime.
  */
-export async function restoreToBookmark(
-	ctx: PitrContext,
-	input: { bookmark: string },
-	options: {
-		objectKind: string
-		environment?: PitrEnvironment
-		logger?: Pick<Console, 'log'>
-		scheduleAbort?: (abort: () => void) => void
-	},
-): Promise<{ undoBookmark: string }> {
-	assertPitrEnvironmentAvailable(options.environment)
-	const onNextSessionRestoreBookmark = requirePitrMethod(
-		ctx.storage.onNextSessionRestoreBookmark,
-	)
-	const abort = requirePitrMethod(ctx.abort)
-	const targetBookmark = assertBookmark(input.bookmark)
-	const undoBookmark = await onNextSessionRestoreBookmark.call(
-		ctx.storage,
-		targetBookmark,
-	)
-	safeLogPitrRestore(
-		{
-			event: 'do-pitr-restore-scheduled',
-			objectKind: options.objectKind,
-			targetBookmark,
-			undoBookmark,
+export const restoreToBookmark = Effect.fn('do-pitr.restoreToBookmark')(
+	function* (
+		ctx: PitrContext,
+		input: { bookmark: string },
+		options: {
+			objectKind: string
+			environment?: PitrEnvironment
+			logger?: Pick<Console, 'log'>
+			scheduleAbort?: (abort: () => void) => void
 		},
-		options.logger ?? console,
-	)
-	const scheduleAbort =
-		options.scheduleAbort ??
-		((reset: () => void) => {
-			setTimeout(reset, 0)
-		})
-	scheduleAbort(() => {
-		abort.call(ctx, 'Applying scheduled Durable Object PITR restore.')
-	})
-	return { undoBookmark }
-}
+	) {
+		yield* assertPitrEnvironmentAvailable(options.environment)
+		const onNextSessionRestoreBookmark = yield* requirePitrMethod(
+			ctx.storage.onNextSessionRestoreBookmark,
+		)
+		const abort = yield* requirePitrMethod(ctx.abort)
+		const targetBookmark = yield* assertBookmark(input.bookmark)
+		const undoBookmark = yield* outbound(
+			'do-pitr.onNextSessionRestoreBookmark',
+			() => onNextSessionRestoreBookmark.call(ctx.storage, targetBookmark),
+			{ timeout: pitrStorageTimeout },
+		)
+		safeLogPitrRestore(
+			{
+				event: 'do-pitr-restore-scheduled',
+				objectKind: options.objectKind,
+				targetBookmark,
+				undoBookmark,
+			},
+			options.logger ?? console,
+		)
+		const reset = () => {
+			abort.call(ctx, 'Applying scheduled Durable Object PITR restore.')
+		}
+		if (options.scheduleAbort) {
+			options.scheduleAbort(reset)
+		} else {
+			// Reset on a later task, after the RPC result has been handed back.
+			yield* Effect.forkDetach(
+				Effect.sleep(Duration.millis(1)).pipe(
+					Effect.andThen(Effect.sync(reset)),
+				),
+			)
+		}
+		return { undoBookmark }
+	},
+)
