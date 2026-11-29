@@ -99,7 +99,7 @@ const checkJobsDb = Effect.fn('jobsHealth.checkJobsDb')(function* (
 
 export const collectJobsHealthComponents = Effect.fn(
 	'jobsHealth.collectJobsHealthComponents',
-)(function* (env: JobsHealthEnv) {
+)(function* (env: JobsHealthEnv): Effect.fn.Return<JobsHealthComponentsReport> {
 	const jobsDb = yield* checkJobsDb(env.JOBS_DB)
 	return {
 		ok: jobsDb.ok,
