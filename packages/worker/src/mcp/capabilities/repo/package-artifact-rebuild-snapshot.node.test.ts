@@ -43,7 +43,7 @@ const mockModule = vi.hoisted(() => ({
 			identity.artifactName ?? '',
 			identity.entryPoint,
 		].join('\0'),
-	fanOutListPublishedBundleArtifactsByIdentities: async (
+	fanOutListPublishedBundleArtifactsByIdentities: (
 		db: unknown,
 		input: {
 			userId: string
@@ -54,25 +54,26 @@ const mockModule = vi.hoisted(() => ({
 				entryPoint: string
 			}>
 		},
-	) => {
-		const found = new Map<string, unknown>()
-		for (const identity of input.identities) {
-			const row = await mockModule.getPublishedBundleArtifactByIdentity(db, {
-				userId: input.userId,
-				...identity,
-			})
-			if (row) {
-				found.set(mockModule.identityKey(identity), row)
+	) =>
+		Effect.gen(function* () {
+			const found = new Map<string, unknown>()
+			for (const identity of input.identities) {
+				const row = yield* mockModule.getPublishedBundleArtifactByIdentity(db, {
+					userId: input.userId,
+					...identity,
+				})
+				if (row) {
+					found.set(mockModule.identityKey(identity), row)
+				}
 			}
-		}
-		return found
-	},
+			return found
+		}),
 	readPublishedBundleArtifact: vi.fn(),
 	readPublishedSourceSnapshot: vi.fn(),
 }))
 
 const advanceEntitySourceServingCommit = vi.hoisted(() =>
-	vi.fn(async () => true),
+	vi.fn(() => Effect.succeed(true)),
 )
 
 vi.mock('#worker/repo/entity-sources.ts', async (importOriginal) => ({
