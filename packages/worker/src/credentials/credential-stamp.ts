@@ -809,7 +809,7 @@ export const credentialStampConversionFixGuidance =
  * matches, by key or by a `prefix: true` slot's `<key>-` prefix.
  */
 export const runTimeNameFixGuidance =
-	'Fix: declare each name it can build in kody.credentials with a real description. A slot covers its exact key; add "prefix": true (no kind, or kind "secret" or "oauth") to also cover "<key>-<account>" names, e.g. "kody": { "credentials": { "exampleApiKey": { "description": "Example API key; account: "work" uses exampleApiKey-work.", "prefix": true } } }. A name a caller passes (account, secretName) must match a declared slot when it is used, or the run is refused.'
+	'Fix: declare each name it can build in kody.credentials with a real description. A slot covers its exact key; add "prefix": true (no kind, or kind "secret" or "oauth") to also cover "<key>-<account>" names, e.g. "kody": { "credentials": { "exampleApiKey": { "description": "Example API key; account work uses exampleApiKey-work.", "prefix": true } } }. A name a caller passes (account, secretName) must match a declared slot when it is used, or the run is refused.'
 
 function nonLiteralFixMessage(kind: string) {
 	return `${kind} Publish cannot stamp a credential whose name is only known at run time. ${credentialStampConversionFixGuidance}`
