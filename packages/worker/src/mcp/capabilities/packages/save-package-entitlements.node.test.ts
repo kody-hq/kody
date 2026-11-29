@@ -208,18 +208,18 @@ function createDatabase(
 	if (!realInsert) {
 		throw new Error('Expected real insertSavedPackage from importOriginal.')
 	}
-	mockModule.insertSavedPackage.mockImplementation(async (...args) => {
+	mockModule.insertSavedPackage.mockImplementation((...args) => {
 		if (failInsertWithUniqueName) {
-			throw new Error(
-				'D1_ERROR: UNIQUE constraint failed: saved_packages.user_id, saved_packages.name: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)',
+			return Effect.fail(
+				new Error(
+					'D1_ERROR: UNIQUE constraint failed: saved_packages.user_id, saved_packages.name: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)',
+				),
 			)
 		}
-		return await runCapabilityEffect(
-			realInsert(
-				...(args as Parameters<
-					typeof packageRegistryRepoModule.insertSavedPackage
-				>),
-			),
+		return realInsert(
+			...(args as Parameters<
+				typeof packageRegistryRepoModule.insertSavedPackage
+			>),
 		)
 	})
 	return { db, sqlite }

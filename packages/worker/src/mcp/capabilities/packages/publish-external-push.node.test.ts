@@ -34,7 +34,7 @@ vi.mock('#worker/package-capabilities/serving-commit-advance.ts', async () => {
 })
 
 const mockModule = vi.hoisted(() => ({
-	notePackageAppPublishRequester: vi.fn(async (_input: unknown) => {}),
+	notePackageAppPublishRequester: vi.fn((_input: unknown) => Effect.void),
 	loadHeldForApproval: vi.fn((..._args: Array<unknown>) =>
 		Effect.succeed<unknown>(null),
 	),
@@ -153,9 +153,8 @@ vi.mock('#worker/package-runtime/published-bundle-artifacts.ts', async () => {
 })
 
 vi.mock('#worker/repo/published-source.ts', () => ({
-	loadPublishedEntitySource: async () => {
-		throw new Error('published source unavailable in unit test')
-	},
+	loadPublishedEntitySource: () =>
+		Effect.fail(new Error('published source unavailable in unit test')),
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
