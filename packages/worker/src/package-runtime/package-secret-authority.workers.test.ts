@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -878,25 +879,29 @@ async function republishGrokBotV2(input: {
 		},
 	}
 	if (input.secretMounts) kody.secretMounts = input.secretMounts
-	await persistPublishedSourceSnapshot({
-		env,
-		userId: input.userId,
-		source,
-		snapshot: {
-			files: {
-				'package.json': manifest('@kentcdodds/grok-bot', kody, {
-					exports: { './wake': './src/wake.ts' },
-				}),
-				'src/wake.ts': credentialWakeSource,
+	await runEdge(
+		persistPublishedSourceSnapshot({
+			env,
+			userId: input.userId,
+			source,
+			snapshot: {
+				files: {
+					'package.json': manifest('@kentcdodds/grok-bot', kody, {
+						exports: { './wake': './src/wake.ts' },
+					}),
+					'src/wake.ts': credentialWakeSource,
+				},
 			},
-		},
-	})
-	await writePublishedCredentialStamp({
-		env,
-		sourceId: input.dep.sourceId,
-		publishedCommit: commit,
-		stamp: await buildCredentialStamp({ keys: input.stampKeys }),
-	})
+		}),
+	)
+	await runEdge(
+		writePublishedCredentialStamp({
+			env,
+			sourceId: input.dep.sourceId,
+			publishedCommit: commit,
+			stamp: await buildCredentialStamp({ keys: input.stampKeys }),
+		}),
+	)
 }
 
 test(

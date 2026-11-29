@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -41,9 +42,16 @@ vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 
 vi.mock('#worker/package-runtime/package-app.ts', () => ({
 	buildPackageAppWorker: (...args: Array<unknown>) =>
-		runtimeForwardMock.buildPackageAppWorker(...args),
+		Effect.tryPromise({
+			try: async () => runtimeForwardMock.buildPackageAppWorker(...args),
+			catch: (error) => error,
+		}),
 	createPackageAppCallerContext: (...args: Array<unknown>) =>
-		runtimeForwardMock.createPackageAppCallerContext(...args),
+		Effect.tryPromise({
+			try: async () =>
+				runtimeForwardMock.createPackageAppCallerContext(...args),
+			catch: (error) => error,
+		}),
 }))
 
 const { servePackageAppRequest } = await import('./package-app-serve.ts')

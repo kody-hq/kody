@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { env, exports } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { beforeEach, expect, test } from 'vitest'
@@ -32,7 +34,7 @@ const { orgId, orgSlug, privateApp } = accessFixture
 const privateOrigin = `https://${privateApp.slug}--${orgSlug}.packages.isolated.test`
 
 type TestInstance = {
-	resolveRealtimeHookResult: () => Promise<Array<unknown>>
+	resolveRealtimeHookResult: () => Effect.Effect<Array<unknown>, unknown>
 	recordSessionUsage: () => void
 	alarm: () => Promise<void>
 	stateSnapshot: {
@@ -103,7 +105,11 @@ function inInstance(
 
 async function prepare(binding: ReturnType<typeof createBinding>) {
 	await inInstance(binding, async (instance) => {
-		instance.resolveRealtimeHookResult = async () => []
+		instance.resolveRealtimeHookResult = () =>
+			Effect.tryPromise({
+				try: async () => [],
+				catch: (error) => error,
+			})
 		instance.recordSessionUsage = () => undefined
 	})
 }
@@ -132,12 +138,14 @@ async function connect(
 		visitor: null,
 		visitSession,
 	}
-	const response = await packageRealtimeSessionRpc(binding).connect(
-		new Request(`${privateOrigin}/ws/${facet}`, {
-			headers: { Upgrade: 'websocket' },
-		}),
-		facet,
-		options,
+	const response = await runEdge(
+		packageRealtimeSessionRpc(binding).connect(
+			new Request(`${privateOrigin}/ws/${facet}`, {
+				headers: { Upgrade: 'websocket' },
+			}),
+			facet,
+			options,
+		),
 	)
 	const socket = response.webSocket
 	socket?.accept()
@@ -152,7 +160,9 @@ async function connect(
 }
 
 async function openFacets(binding: ReturnType<typeof createBinding>) {
-	const { sessions } = await packageRealtimeSessionRpc(binding).listSessions()
+	const { sessions } = await runEdge(
+		packageRealtimeSessionRpc(binding).listSessions(),
+	)
 	return sessions.map((session) => session.facet).sort()
 }
 
@@ -276,7 +286,9 @@ test('a visit session closes when its cookie expires, on the alarm and before an
 	})
 
 	const rpc = packageRealtimeSessionRpc(binding)
-	await expect(rpc.emit(sessionIds.framed ?? '', 'hello')).resolves.toEqual({
+	await expect(
+		runEdge(rpc.emit(sessionIds.framed ?? '', 'hello')),
+	).resolves.toEqual({
 		delivered: false,
 		reason: 'session_not_connected',
 	})

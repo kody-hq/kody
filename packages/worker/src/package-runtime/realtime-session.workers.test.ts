@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
@@ -93,13 +95,17 @@ test('package realtime connect upgrades through the real durable object stub and
 			const anyInstance = instance as unknown as {
 				resolveRealtimeHookResult: (input: {
 					payload: (typeof hookPayloads)[number]
-				}) => Promise<Array<unknown>>
+				}) => Effect.Effect<Array<unknown>, unknown>
 				recordSessionUsage: () => void
 			}
-			anyInstance.resolveRealtimeHookResult = async ({ payload }) => {
-				hookPayloads.push(payload)
-				return []
-			}
+			anyInstance.resolveRealtimeHookResult = ({ payload }) =>
+				Effect.tryPromise({
+					try: async () => {
+						hookPayloads.push(payload)
+						return []
+					},
+					catch: (error) => error,
+				})
 			anyInstance.recordSessionUsage = () => undefined
 		},
 	)
@@ -107,16 +113,18 @@ test('package realtime connect upgrades through the real durable object stub and
 	// A cross-isolate stub.fetch with `Upgrade: websocket` is sent as a
 	// WebSocket handshake with no body, so this must go through the real stub
 	// rather than calling the instance's fetch in-process.
-	const response = await packageRealtimeSessionRpc(binding).connect(
-		new Request('https://kentcdodds.kody.run/packages/pr-desk/ws/chat', {
-			headers: {
-				Upgrade: 'websocket',
-				'Sec-WebSocket-Protocol': 'kody',
-				'User-Agent': 'Mozilla/5.0 test',
-			},
-		}),
-		'chat',
-		memberConnect,
+	const response = await runEdge(
+		packageRealtimeSessionRpc(binding).connect(
+			new Request('https://kentcdodds.kody.run/packages/pr-desk/ws/chat', {
+				headers: {
+					Upgrade: 'websocket',
+					'Sec-WebSocket-Protocol': 'kody',
+					'User-Agent': 'Mozilla/5.0 test',
+				},
+			}),
+			'chat',
+			memberConnect,
+		),
 	)
 
 	expect(response.status).toBe(101)
@@ -137,7 +145,7 @@ test('package realtime connect upgrades through the real durable object stub and
 		},
 	})
 	await expect(
-		packageRealtimeSessionRpc(binding).listSessions(),
+		runEdge(packageRealtimeSessionRpc(binding).listSessions()),
 	).resolves.toMatchObject({ sessions: [{ facet: 'chat' }] })
 	response.webSocket?.close(1000, 'test-done')
 })
@@ -155,7 +163,7 @@ test('package realtime session broadcast and disconnect paths tolerate partial d
 			sendToSession: (
 				sessionId: string,
 				message: string,
-			) => Promise<{ delivered: boolean }>
+			) => Effect.Effect<{ delivered: boolean }, unknown>
 			getSocketBySessionId: (sessionId: string) => {
 				send: (data: string) => void
 				close: () => void
@@ -170,27 +178,34 @@ test('package realtime session broadcast and disconnect paths tolerate partial d
 				facet?: string | null
 				topic?: string | null
 				data: unknown
-			}) => Promise<{ deliveredCount: number; sessionIds: Array<string> }>
+			}) => Effect.Effect<
+				{ deliveredCount: number; sessionIds: Array<string> },
+				unknown
+			>
 			applyHookActions: (
 				sessionId: string,
 				actions: Array<{ type: 'close'; code?: number; reason?: string }>,
-			) => Promise<void>
-			initializeBinding: (bindingState: unknown) => Promise<void>
+			) => Effect.Effect<void, unknown>
+			initializeBinding: (bindingState: unknown) => Effect.Effect<void, unknown>
 			fetch: (request: Request) => Promise<Response>
 		}
 
 		const expectPartialBroadcast = () =>
 			expect(
-				anyInstance.broadcast({ data: { type: 'broadcast' } }),
+				runEdge(anyInstance.broadcast({ data: { type: 'broadcast' } })),
 			).resolves.toEqual({ deliveredCount: 1, sessionIds: ['session-1'] })
 		anyInstance.listSessions = () => [
 			{ session_id: 'session-1' },
 			{ session_id: 'session-2' },
 		]
 		const realSendToSession = anyInstance.sendToSession.bind(anyInstance)
-		anyInstance.sendToSession = async (sessionId) => ({
-			delivered: sessionId === 'session-1',
-		})
+		anyInstance.sendToSession = (sessionId) =>
+			Effect.tryPromise({
+				try: async () => ({
+					delivered: sessionId === 'session-1',
+				}),
+				catch: (error) => error,
+			})
 
 		await expectPartialBroadcast()
 		anyInstance.sendToSession = realSendToSession
@@ -221,10 +236,14 @@ test('package realtime session broadcast and disconnect paths tolerate partial d
 		}
 
 		await expect(
-			anyInstance.applyHookActions('session-1', [{ type: 'close' }]),
+			runEdge(anyInstance.applyHookActions('session-1', [{ type: 'close' }])),
 		).resolves.toBeUndefined()
 
-		anyInstance.initializeBinding = async () => undefined
+		anyInstance.initializeBinding = () =>
+			Effect.tryPromise({
+				try: async () => undefined,
+				catch: (error) => error,
+			})
 
 		const response = await postSession(anyInstance, 'disconnect', {
 			binding: bindingState(binding),
@@ -263,9 +282,12 @@ test('package realtime session closes open sockets without running hooks once th
 			sessions: Record<string, unknown>
 		}
 		loadSessionId: (ws: WebSocket) => string | null
-		getPackageAppWorker: () => Promise<never>
+		getPackageAppWorker: () => Effect.Effect<never, unknown>
 		closeAllSockets: (code: number, reason: string) => void
-		handleWebSocketMessage: (ws: WebSocket, message: string) => Promise<void>
+		handleWebSocketMessage: (
+			ws: WebSocket,
+			message: string,
+		) => Effect.Effect<void, unknown>
 		fetch: (request: Request) => Promise<Response>
 	}
 
@@ -287,16 +309,20 @@ test('package realtime session closes open sockets without running hooks once th
 				},
 			}
 			anyInstance.loadSessionId = () => 'session-1'
-			anyInstance.getPackageAppWorker = async () => {
-				hookWorkerRequested = true
-				throw new Error('Suspended accounts must not reach package hooks.')
-			}
+			anyInstance.getPackageAppWorker = () =>
+				Effect.tryPromise({
+					try: async () => {
+						hookWorkerRequested = true
+						throw new Error('Suspended accounts must not reach package hooks.')
+					},
+					catch: (error) => error,
+				})
 			anyInstance.closeAllSockets = (code, reason) => {
 				closes.push([code, reason])
 			}
 
 			await expect(
-				anyInstance.handleWebSocketMessage({} as WebSocket, 'hello'),
+				runEdge(anyInstance.handleWebSocketMessage({} as WebSocket, 'hello')),
 			).resolves.toBeUndefined()
 			expect(hookWorkerRequested).toBe(false)
 			expect(closes).toEqual([[1008, 'account-suspended']])
@@ -322,12 +348,14 @@ test('package realtime session closes open sockets without running hooks once th
 		},
 	)
 
-	const connect = await packageRealtimeSessionRpc(binding).connect(
-		new Request('https://example.com/packages/example/ws', {
-			headers: { Upgrade: 'websocket' },
-		}),
-		'main',
-		memberConnect,
+	const connect = await runEdge(
+		packageRealtimeSessionRpc(binding).connect(
+			new Request('https://example.com/packages/example/ws', {
+				headers: { Upgrade: 'websocket' },
+			}),
+			'main',
+			memberConnect,
+		),
 	)
 	expect(connect.status).toBe(403)
 	await expect(connect.json()).resolves.toMatchObject({
@@ -380,7 +408,9 @@ test('package realtime builds a team-org app as its runs-as person and refuses w
 
 	await ensureSecretBucketsTestSchema(env.APP_DB)
 	const build = (userId: string) =>
-		resolvePackageAppWorkerBuildInput({ env, binding: bindingFor(userId) })
+		runEdge(
+			resolvePackageAppWorkerBuildInput({ env, binding: bindingFor(userId) }),
+		)
 	const { packageId } = bindingFor(teamOrgId)
 	const scope = { orgId: ownerIdFromStored(teamOrgId), packageId }
 

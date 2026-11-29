@@ -4,6 +4,7 @@
  * context, the real runtime bridge and capability registry, and the real
  * `orgMemberUpdate` handler. The app's server code is the bridge call itself.
  */
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -97,11 +98,13 @@ async function setup() {
 		)
 		.bind(orgId)
 		.run()
-	await recordPackageAppPublisher({
-		db,
-		scope: { orgId, packageId: 'pkg-app' },
-		personId: ownerId,
-	})
+	await runEdge(
+		recordPackageAppPublisher({
+			db,
+			scope: { orgId, packageId: 'pkg-app' },
+			personId: ownerId,
+		}),
+	)
 	const env = {
 		APP_DB: db,
 		AUDIT_DB: createAuditTestDb(),
@@ -174,12 +177,14 @@ const promoteBea = {
 test('a Member visiting an Owner-published app cannot promote anyone', async () => {
 	const t = await setup()
 
-	const callerContext: McpCallerContext = await createPackageAppCallerContext({
-		baseUrl,
-		owner: t.owner,
-		visitor: t.visitors.bea,
-		packageId: 'pkg-app',
-	})
+	const callerContext: McpCallerContext = await runEdge(
+		createPackageAppCallerContext({
+			baseUrl,
+			owner: t.owner,
+			visitor: t.visitors.bea,
+			packageId: 'pkg-app',
+		}),
+	)
 	expect(callerContext.request).toMatchObject({
 		org: { id: t.orgId, slug: 'quillworks' },
 		actor: { userId: t.visitors.bea.userId },
@@ -211,12 +216,14 @@ test('a Member visiting an Owner-published app cannot promote anyone', async () 
 test('an anonymous visitor of an internet-visible app still cannot change roles', async () => {
 	const t = await setup()
 
-	const callerContext: McpCallerContext = await createPackageAppCallerContext({
-		baseUrl,
-		owner: t.owner,
-		visitor: null,
-		packageId: 'pkg-app',
-	})
+	const callerContext: McpCallerContext = await runEdge(
+		createPackageAppCallerContext({
+			baseUrl,
+			owner: t.owner,
+			visitor: null,
+			packageId: 'pkg-app',
+		}),
+	)
 	expect(callerContext.user).toBeNull()
 	expect(callerContext.request).toBeNull()
 
@@ -229,18 +236,20 @@ test('an anonymous visitor of an internet-visible app still cannot change roles'
 test('metaGetCurrentUser never answers with the owner email; email consent returns the visitor’s address', async () => {
 	resetIsolateState()
 	const t = await setup()
-	const minted = await mintPackageAppVisitTicket({
-		env: t.env,
-		visitor: t.visitors.bea,
-		owner: {
-			userId: t.orgId,
-			orgSlug: 'quillworks',
-			email: 'owner@acme.example',
-			displayName: 'Owner',
-		},
-		audience: t.visitAudience,
-		credentialClientBinding: 'run:visitor-leaks-identity',
-	})
+	const minted = await runEdge(
+		mintPackageAppVisitTicket({
+			env: t.env,
+			visitor: t.visitors.bea,
+			owner: {
+				userId: t.orgId,
+				orgSlug: 'quillworks',
+				email: 'owner@acme.example',
+				displayName: 'Owner',
+			},
+			audience: t.visitAudience,
+			credentialClientBinding: 'run:visitor-leaks-identity',
+		}),
+	)
 	const identity = async () =>
 		(await t.bridgeFor(t.visitors.bea).callCapability({
 			name: 'metaGetCurrentUser',

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type * as FacetNames from '#mcp/app-runner-facet-names.ts'
@@ -22,7 +24,10 @@ vi.mock('#worker/orgs/is-personal-org.ts', () => ({
 vi.mock('./package-app-authority.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./package-app-authority.ts')>()),
 	loadPackageAppRunsAs: (...args: Array<unknown>) =>
-		mockModule.loadPackageAppRunsAs(...args),
+		Effect.tryPromise({
+			try: async () => mockModule.loadPackageAppRunsAs(...args),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#mcp/context.ts', () => ({
@@ -54,7 +59,10 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 
 vi.mock('./package-app.ts', () => ({
 	buildPackageAppWorker: (...args: Array<unknown>) =>
-		mockModule.buildPackageAppWorker(...args),
+		Effect.tryPromise({
+			try: async () => mockModule.buildPackageAppWorker(...args),
+			catch: (error) => error,
+		}),
 }))
 
 const { resolvePackageAppWorkerBuildInput, resolvePackageAppWorkerCacheKey } =
@@ -97,10 +105,12 @@ test('resolvePackageAppWorkerCacheKey encodes binding identity and published com
 		updated_at: '2026-04-20T00:00:00.000Z',
 	})
 
-	const publishedCommitCacheKey = await resolvePackageAppWorkerCacheKey({
-		env,
-		binding,
-	})
+	const publishedCommitCacheKey = await runEdge(
+		resolvePackageAppWorkerCacheKey({
+			env,
+			binding,
+		}),
+	)
 
 	expect(publishedCommitCacheKey).toBe(
 		JSON.stringify([
@@ -131,10 +141,12 @@ test('resolvePackageAppWorkerCacheKey encodes binding identity and published com
 		updated_at: '2026-04-20T00:00:00.000Z',
 	})
 
-	const unpublishedCacheKey = await resolvePackageAppWorkerCacheKey({
-		env,
-		binding,
-	})
+	const unpublishedCacheKey = await runEdge(
+		resolvePackageAppWorkerCacheKey({
+			env,
+			binding,
+		}),
+	)
 
 	expect(unpublishedCacheKey).toBe(
 		JSON.stringify([
@@ -166,10 +178,12 @@ test('resolvePackageAppWorkerCacheKey keys a held app on the commit everyone run
 		source_root: '/',
 	})
 
-	const cacheKey = await resolvePackageAppWorkerCacheKey({
-		env: { APP_DB: {} as D1Database } as Env,
-		binding,
-	})
+	const cacheKey = await runEdge(
+		resolvePackageAppWorkerCacheKey({
+			env: { APP_DB: {} as D1Database } as Env,
+			binding,
+		}),
+	)
 
 	expect(cacheKey).toBe(
 		JSON.stringify([
@@ -194,10 +208,12 @@ test('resolvePackageAppWorkerCacheKey changes with the runs-as person and their 
 		published_commit: 'commit-2',
 	})
 	const resolve = () =>
-		resolvePackageAppWorkerCacheKey({
-			env: { APP_DB: {} as D1Database } as Env,
-			binding,
-		})
+		runEdge(
+			resolvePackageAppWorkerCacheKey({
+				env: { APP_DB: {} as D1Database } as Env,
+				binding,
+			}),
+		)
 	const asMember = await resolve()
 
 	mockModule.loadPackageAppRunsAs.mockResolvedValue({
@@ -261,10 +277,12 @@ async function hookCallerContextFor(personalOrg: boolean) {
 		files: {},
 	})
 	mockModule.createMcpCallerContext.mockReset()
-	const buildInput = await resolvePackageAppWorkerBuildInput({
-		env: { APP_DB: {} as D1Database } as Env,
-		binding,
-	})
+	const buildInput = await runEdge(
+		resolvePackageAppWorkerBuildInput({
+			env: { APP_DB: {} as D1Database } as Env,
+			binding,
+		}),
+	)
 	return {
 		buildInput,
 		callerContext: mockModule.createMcpCallerContext.mock.calls[0]?.[0],

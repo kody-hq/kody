@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
@@ -25,23 +27,28 @@ type HookCall = {
 }
 
 type TestInstance = {
-	resolveRealtimeHookResult: (input: HookCall) => Promise<Array<unknown>>
+	resolveRealtimeHookResult: (
+		input: HookCall,
+	) => Effect.Effect<Array<unknown>, unknown>
 	resolvePublicAccessCommit: () => Promise<string | null>
 	recordSessionUsage: (binding: unknown, session: { id: string }) => void
 	socketCount: (tag: string) => number
 	admitPublicSocket: (ipHash: string) => Response | null
 	broadcast: (input: {
 		data: unknown
-	}) => Promise<{ deliveredCount: number; limitedCount?: number }>
+	}) => Effect.Effect<
+		{ deliveredCount: number; limitedCount?: number },
+		unknown
+	>
 	emitToSession: (
 		sessionId: string,
 		data: unknown,
-	) => Promise<{ delivered: boolean; reason?: string }>
+	) => Effect.Effect<{ delivered: boolean; reason?: string }, unknown>
 	getPackageAppWorker: (
 		binding: unknown,
 		requiredCommit: string | null,
-	) => Promise<unknown>
-	getResolvedPackageAppWorkerCacheKey: () => Promise<string>
+	) => Effect.Effect<unknown, unknown>
+	getResolvedPackageAppWorkerCacheKey: () => Effect.Effect<string, unknown>
 	cachedAppWorkerKey: string | null
 	cachedAppWorkerBuildInputPromise: Promise<unknown> | null
 	stateSnapshot: {
@@ -49,7 +56,10 @@ type TestInstance = {
 	}
 	alarm: () => Promise<void>
 	broadcastBucket: { tokens: number; updatedAt: number }
-	checkVisitSession: () => Promise<'live' | 'expired' | 'revoked'>
+	checkVisitSession: () => Effect.Effect<
+		'live' | 'expired' | 'revoked',
+		unknown
+	>
 }
 
 function createBinding() {
@@ -86,10 +96,14 @@ async function prepare(
 	const usage: Array<string> = []
 	await runInDurableObject(getStub(binding), async (instance) => {
 		const anyInstance = instance as unknown as TestInstance
-		anyInstance.resolveRealtimeHookResult = async (call) => {
-			calls.push(call)
-			return input.hookActions ?? []
-		}
+		anyInstance.resolveRealtimeHookResult = (call) =>
+			Effect.tryPromise({
+				try: async () => {
+					calls.push(call)
+					return input.hookActions ?? []
+				},
+				catch: (error) => error,
+			})
 		anyInstance.resolvePublicAccessCommit = async () =>
 			input.liveApprovedCommit === undefined
 				? approvedCommit
@@ -97,7 +111,11 @@ async function prepare(
 		anyInstance.recordSessionUsage = (_binding, session) => {
 			usage.push(session.id)
 		}
-		anyInstance.checkVisitSession = async () => 'live'
+		anyInstance.checkVisitSession = () =>
+			Effect.tryPromise({
+				try: async () => 'live',
+				catch: (error) => error,
+			})
 	})
 	return { calls, usage }
 }
@@ -107,12 +125,14 @@ async function connect(
 	options: PackageRealtimeConnectOptions,
 	facet = 'room',
 ) {
-	const response = await packageRealtimeSessionRpc(binding).connect(
-		new Request(`https://kentcdodds.kody.run/podium/ws/${facet}`, {
-			headers: { Upgrade: 'websocket' },
-		}),
-		facet,
-		options,
+	const response = await runEdge(
+		packageRealtimeSessionRpc(binding).connect(
+			new Request(`https://kentcdodds.kody.run/podium/ws/${facet}`, {
+				headers: { Upgrade: 'websocket' },
+			}),
+			facet,
+			options,
+		),
 	)
 	const socket = response.webSocket
 	socket?.accept()
@@ -162,7 +182,9 @@ test('receive-only anonymous sockets get broadcasts, answer pings, never run hoo
 	const anonymous = await connect(binding, anonymousReceive)
 	expect(anonymous.response.status).toBe(101)
 
-	const listed = await packageRealtimeSessionRpc(binding).listSessions()
+	const listed = await runEdge(
+		packageRealtimeSessionRpc(binding).listSessions(),
+	)
 	expect(listed.sessions).toEqual([
 		expect.objectContaining({
 			facet: 'room',
@@ -171,9 +193,11 @@ test('receive-only anonymous sockets get broadcasts, answer pings, never run hoo
 		}),
 	])
 
-	const broadcast = await packageRealtimeSessionRpc(binding).broadcast({
-		data: { type: 'tally', votes: 3 },
-	})
+	const broadcast = await runEdge(
+		packageRealtimeSessionRpc(binding).broadcast({
+			data: { type: 'tally', votes: 3 },
+		}),
+	)
 	expect(broadcast).toMatchObject({ deliveredCount: 1 })
 	await waitFor(() => anonymous.messages.length === 1)
 	expect(JSON.parse(anonymous.messages[0] ?? '')).toEqual({
@@ -251,7 +275,9 @@ test('signed-in visitors are named in hooks and session lists; members stay unca
 		approvedCommit,
 		null,
 	])
-	const { sessions } = await packageRealtimeSessionRpc(binding).listSessions()
+	const { sessions } = await runEdge(
+		packageRealtimeSessionRpc(binding).listSessions(),
+	)
 	expect(sessions.map((session) => session.anonymous).sort()).toEqual([
 		false,
 		false,
@@ -281,14 +307,18 @@ test('hooks for a public socket refuse to build any commit but the approved one'
 	const binding = createBinding()
 	await runInDurableObject(getStub(binding), async (instance) => {
 		const anyInstance = instance as unknown as TestInstance
-		anyInstance.getResolvedPackageAppWorkerCacheKey = async () => 'key'
+		anyInstance.getResolvedPackageAppWorkerCacheKey = () =>
+			Effect.tryPromise({
+				try: async () => 'key',
+				catch: (error) => error,
+			})
 		anyInstance.cachedAppWorkerKey = 'key'
 		anyInstance.cachedAppWorkerBuildInputPromise = Promise.resolve({
 			savedPackage: { publishedCommit: 'commit-live-unapproved' },
 		})
 		const { env: _env, ...state } = binding
 		await expect(
-			anyInstance.getPackageAppWorker(state, approvedCommit),
+			runEdge(anyInstance.getPackageAppWorker(state, approvedCommit)),
 		).rejects.toMatchObject({ name: 'PackageRealtimePinMismatchError' })
 	})
 })
@@ -386,14 +416,15 @@ test('broadcast and emit payloads over 64 KiB and broadcasts over the soft rate 
 	const rpc = packageRealtimeSessionRpc(binding)
 	const big = 'x'.repeat(anonymousRealtimeLimits.maxPayloadBytes + 1)
 
-	await expect(rpc.broadcast({ data: big })).resolves.toMatchObject({
+	await expect(runEdge(rpc.broadcast({ data: big }))).resolves.toMatchObject({
 		deliveredCount: 1,
 		limitedCount: 1,
 	})
 	const anonymousId =
-		(await rpc.listSessions()).sessions.find((session) => session.anonymous)
-			?.session_id ?? ''
-	await expect(rpc.emit(anonymousId, big)).resolves.toEqual({
+		(await runEdge(rpc.listSessions())).sessions.find(
+			(session) => session.anonymous,
+		)?.session_id ?? ''
+	await expect(runEdge(rpc.emit(anonymousId, big))).resolves.toEqual({
 		delivered: false,
 		reason: 'payload_too_large',
 	})
@@ -407,7 +438,7 @@ test('broadcast and emit payloads over 64 KiB and broadcasts over the soft rate 
 	})
 	let limited = 0
 	for (let i = 0; i < anonymousRealtimeLimits.broadcastsPerSecond + 5; i += 1) {
-		const result = await rpc.broadcast({ data: { i } })
+		const result = await runEdge(rpc.broadcast({ data: { i } }))
 		limited += result.limitedCount ?? 0
 	}
 	expect(limited).toBeGreaterThan(0)
@@ -442,7 +473,9 @@ test('the access alarm closes public sockets past 24 hours and records the sessi
 		reason: 'max-session-duration',
 	})
 	await waitFor(() => usage.length === 1)
-	const { sessions } = await packageRealtimeSessionRpc(binding).listSessions()
+	const { sessions } = await runEdge(
+		packageRealtimeSessionRpc(binding).listSessions(),
+	)
 	expect(sessions).toHaveLength(1)
 	expect(sessions[0]?.anonymous).toBe(false)
 	member.socket?.close(1000, 'done')

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { addInProcessExecuteBundleIsolates } from '#worker/test-support/execute-bundle-isolates.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -158,21 +159,25 @@ test('Use grant: grantee bound to owner org resolves and execute looks up that o
 	const resolved = await runWithRequestPermissions(
 		{ env, request: carolInAlice.request! },
 		() =>
-			resolveSavedPackageImport({
-				db,
-				userId: carolInAlice.request!.org.id,
-				specifier: `kody:${packageName}/ping`,
-			}),
+			runEdge(
+				resolveSavedPackageImport({
+					db,
+					userId: carolInAlice.request!.org.id,
+					specifier: `kody:${packageName}/ping`,
+				}),
+			),
 	)
 	expect(resolved?.row.id).toBe(packageId)
 
 	await expect(
 		runWithRequestPermissions({ env, request: carolInAlice.request! }, () =>
-			resolveSavedPackageImport({
-				db,
-				userId: granteeId,
-				specifier: `kody:${packageName}/ping`,
-			}),
+			runEdge(
+				resolveSavedPackageImport({
+					db,
+					userId: granteeId,
+					specifier: `kody:${packageName}/ping`,
+				}),
+			),
 		),
 	).resolves.toBeNull()
 	expect(new SavedPackageNotFoundError(packageName).message).toContain(
@@ -207,11 +212,13 @@ export default async function main() { return await ping() }`,
 	const resolvedInBuildIsolate: Array<string | undefined> = []
 	vi.mocked(moduleGraph.buildKodyModuleBundle).mockImplementationOnce(
 		async () => {
-			const granted = await resolveSavedPackageImport({
-				db,
-				userId: ownerId,
-				specifier: `kody:${packageName}/ping`,
-			})
+			const granted = await runEdge(
+				resolveSavedPackageImport({
+					db,
+					userId: ownerId,
+					specifier: `kody:${packageName}/ping`,
+				}),
+			)
 			resolvedInBuildIsolate.push(
 				getRequestPermissions()?.orgId,
 				granted?.row.id,
@@ -305,11 +312,13 @@ test('Read grant: grantee can read the source but cannot import or run it', asyn
 	expect(permissions).toEqual({ read: true, execute: false, app: false })
 	await expect(
 		runWithRequestPermissions({ env, request: carolInAlice.request! }, () =>
-			resolveSavedPackageImport({
-				db,
-				userId: carolInAlice.request!.org.id,
-				specifier: `kody:${packageName}/ping`,
-			}),
+			runEdge(
+				resolveSavedPackageImport({
+					db,
+					userId: carolInAlice.request!.org.id,
+					specifier: `kody:${packageName}/ping`,
+				}),
+			),
 		),
 	).rejects.toThrow(/Missing package:execute/)
 })

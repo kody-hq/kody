@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -144,12 +145,14 @@ async function publishSource(
 		}),
 		'src/index.ts': indexSource,
 	}
-	await persistPublishedSourceSnapshot({
-		env,
-		userId,
-		source,
-		snapshot: { files: sourceFiles },
-	})
+	await runEdge(
+		persistPublishedSourceSnapshot({
+			env,
+			userId,
+			source,
+			snapshot: { files: sourceFiles },
+		}),
+	)
 	return { userId, packageId, source, sourceFiles }
 }
 
@@ -380,22 +383,24 @@ export function greet(name: string) {
 			sourceFiles,
 			entryPoint: 'src/index.ts',
 		})
-		await persistPublishedBundleArtifact({
-			env,
-			userId,
-			source,
-			kind: 'importable-module',
-			artifactName: '.',
-			entryPoint: 'src/index.ts',
-			mainModule: artifactBundle.mainModule,
-			modules: artifactBundle.modules,
-			dependencies: artifactBundle.dependencies,
-			packageContext: {
-				packageId,
-				kodyId: 'artifact-dep',
-				sourceId: source.id,
-			},
-		})
+		await runEdge(
+			persistPublishedBundleArtifact({
+				env,
+				userId,
+				source,
+				kind: 'importable-module',
+				artifactName: '.',
+				entryPoint: 'src/index.ts',
+				mainModule: artifactBundle.mainModule,
+				modules: artifactBundle.modules,
+				dependencies: artifactBundle.dependencies,
+				packageContext: {
+					packageId,
+					kodyId: 'artifact-dep',
+					sourceId: source.id,
+				},
+			}),
+		)
 
 		const result = await runEntry(
 			userId,

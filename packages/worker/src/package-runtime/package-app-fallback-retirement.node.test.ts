@@ -5,6 +5,8 @@
  * with real accounts and personal orgs, real visit tickets, and the real
  * runtime bridge; the capability handlers themselves are stubbed.
  */
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -39,16 +41,20 @@ vi.mock('./package-app-authority.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof PackageAppAuthority>()
 	return {
 		...actual,
-		loadPackageAppRunsAs: async () => ({
-			status: 'ready',
-			personId: 'person-publisher',
-			source: 'publisher',
-			role: 'owner',
-			email: 'publisher@example.com',
-			username: 'publisher',
-			displayName: 'Publisher',
-			request: { org: { slug: 'publisher-org' } },
-		}),
+		loadPackageAppRunsAs: () =>
+			Effect.tryPromise({
+				try: async () => ({
+					status: 'ready',
+					personId: 'person-publisher',
+					source: 'publisher',
+					role: 'owner',
+					email: 'publisher@example.com',
+					username: 'publisher',
+					displayName: 'Publisher',
+					request: { org: { slug: 'publisher-org' } },
+				}),
+				catch: (error) => error,
+			}),
 	}
 })
 
@@ -164,50 +170,72 @@ async function setup() {
 			env,
 		)
 		const internals = bridge as unknown as {
-			invokeCapability: (...args: Array<unknown>) => Promise<unknown>
-			createCallerContext: (...args: Array<unknown>) => Promise<unknown>
+			invokeCapability: (
+				...args: Array<unknown>
+			) => Effect.Effect<unknown, unknown>
+			createCallerContext: (
+				...args: Array<unknown>
+			) => Effect.Effect<unknown, unknown>
 			createRunsAsCallerContext: (...args: Array<unknown>) => unknown
-			findVisitorGrant: (...args: Array<unknown>) => Promise<unknown>
-			requireActingVisit: (...args: Array<unknown>) => Promise<unknown>
+			findVisitorGrant: (
+				...args: Array<unknown>
+			) => Effect.Effect<unknown, unknown>
+			requireActingVisit: (
+				...args: Array<unknown>
+			) => Effect.Effect<unknown, unknown>
 		}
 		const invoked: Array<{ name: string; mode: unknown }> = []
-		internals.createCallerContext = async () => ({ mode: 'legacy' })
+		internals.createCallerContext = () =>
+			Effect.tryPromise({
+				try: async () => ({ mode: 'legacy' }),
+				catch: (error) => error,
+			})
 		internals.createRunsAsCallerContext = () => ({ mode: 'runs-as' })
-		internals.requireActingVisit = async () => null
-		internals.invokeCapability = async (_bound, callerContext, call) => {
-			const { name } = call as { name: string }
-			const mode = (callerContext as { mode: unknown }).mode
-			invoked.push({ name, mode })
-			if (name === 'metaGetCurrentUser') {
-				// What the legacy visitor context answers: the serve owner's
-				// email and display name next to the visitor's id.
-				return {
-					user_id: ada.personId,
-					username: 'ada',
-					email: 'owner-context@example.com',
-					display_name: 'Owner context',
-					org: { slug: input.orgSlug },
-					profile: null,
-				}
-			}
-			return { ok: true, name }
-		}
+		internals.requireActingVisit = () =>
+			Effect.tryPromise({
+				try: async () => null,
+				catch: (error) => error,
+			})
+		internals.invokeCapability = (_bound, callerContext, call) =>
+			Effect.tryPromise({
+				try: async () => {
+					const { name } = call as { name: string }
+					const mode = (callerContext as { mode: unknown }).mode
+					invoked.push({ name, mode })
+					if (name === 'metaGetCurrentUser') {
+						// What the legacy visitor context answers: the serve owner's
+						// email and display name next to the visitor's id.
+						return {
+							user_id: ada.personId,
+							username: 'ada',
+							email: 'owner-context@example.com',
+							display_name: 'Owner context',
+							org: { slug: input.orgSlug },
+							profile: null,
+						}
+					}
+					return { ok: true, name }
+				},
+				catch: (error) => error,
+			})
 		const mintVisit = async (scopes: Array<string>) =>
 			(
-				await mintPackageAppVisitTicket({
-					env: {} as Pick<Env, 'SECRET_STORE_KEY'>,
-					visitor: { userId: ada.personId, username: 'ada', role: 'owner' },
-					owner: {
-						userId: input.ownerOrgId,
-						orgSlug: input.orgSlug,
-						email: '',
-						displayName: input.orgSlug,
-					},
-					audience: visitAudience,
-					credentialClientBinding: 'run:ada',
-					grantId: 'grant-1',
-					scopes,
-				})
+				await runEdge(
+					mintPackageAppVisitTicket({
+						env: {} as Pick<Env, 'SECRET_STORE_KEY'>,
+						visitor: { userId: ada.personId, username: 'ada', role: 'owner' },
+						owner: {
+							userId: input.ownerOrgId,
+							orgSlug: input.orgSlug,
+							email: '',
+							displayName: input.orgSlug,
+						},
+						audience: visitAudience,
+						credentialClientBinding: 'run:ada',
+						grantId: 'grant-1',
+						scopes,
+					}),
+				)
 			).ticket
 		return { bridge, internals, invoked, mintVisit }
 	}
@@ -239,7 +267,11 @@ test('metaGetCurrentUser names the visitor with their own identity, and never lo
 		ownerOrgId: t.publisher.orgId,
 		orgSlug: 'publisher',
 	})
-	other.internals.findVisitorGrant = async () => ({ scopes: ['profile'] })
+	other.internals.findVisitorGrant = () =>
+		Effect.tryPromise({
+			try: async () => ({ scopes: ['profile'] }),
+			catch: (error) => error,
+		})
 	const withoutConsent = (await other.bridge.callCapability({
 		name: 'metaGetCurrentUser',
 		visitTicket: await other.mintVisit(['profile']),
@@ -250,9 +282,13 @@ test('metaGetCurrentUser names the visitor with their own identity, and never lo
 		email: '',
 		display_name: 'Ada Visitor',
 	})
-	other.internals.findVisitorGrant = async () => ({
-		scopes: ['profile', 'email'],
-	})
+	other.internals.findVisitorGrant = () =>
+		Effect.tryPromise({
+			try: async () => ({
+				scopes: ['profile', 'email'],
+			}),
+			catch: (error) => error,
+		})
 	const withConsent = (await other.bridge.callCapability({
 		name: 'metaGetCurrentUser',
 		visitTicket: await other.mintVisit(['profile', 'email']),

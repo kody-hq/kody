@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -8,7 +9,9 @@ import {
 type SecretBridge = {
 	packageSecretGet: (input: { alias: string }) => Promise<{ value: string }>
 	packageSecretHas: (input: { alias: string }) => Promise<{ has: boolean }>
-	resolvePackageSecretMount: (...args: Array<unknown>) => Promise<unknown>
+	resolvePackageSecretMount: (
+		...args: Array<unknown>
+	) => Effect.Effect<unknown, unknown>
 }
 
 function bridgeWith(env: Partial<Env>) {
@@ -37,7 +40,9 @@ function bridgeWith(env: Partial<Env>) {
 	) as unknown as SecretBridge
 	const resolveMount = vi
 		.spyOn(bridge, 'resolvePackageSecretMount')
-		.mockRejectedValue(new Error('the secret store must not be read'))
+		.mockReturnValue(
+			Effect.fail(new Error('the secret store must not be read')),
+		)
 	return { bridge, resolveMount }
 }
 

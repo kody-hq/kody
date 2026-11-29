@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	mintPersonId,
 	ownerIdFromStored,
@@ -121,11 +122,13 @@ async function setup(input: {
 		orgId: ownerIdFromStored(t.appOwnerId),
 		packageId: t.packageId,
 	}
-	await recordPackageAppPublisher({
-		db: env.APP_DB,
-		scope,
-		personId: personIdFromStored(t.ownerId),
-	})
+	await runEdge(
+		recordPackageAppPublisher({
+			db: env.APP_DB,
+			scope,
+			personId: personIdFromStored(t.ownerId),
+		}),
+	)
 	forgetPackageAppRunsAs(scope)
 	if (input.approved !== false) {
 		const now = new Date().toISOString()

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
@@ -141,23 +142,27 @@ function createCancelTestEnv() {
 			idempotencyKey: string,
 			runAt = '2026-05-03T12:34:56.000Z',
 		) =>
-			createDynamicCallableWorkflow({
-				env,
-				userId: ownerIdFromStored('user-1'),
-				lineage: sessionRequestLineage('user-1'),
-				packageContext: null,
-				body: {
-					code: 'export default async function main() { return { ok: true } }',
-					idempotencyKey,
-					runAt,
-				},
-			}),
+			runEdge(
+				createDynamicCallableWorkflow({
+					env,
+					userId: ownerIdFromStored('user-1'),
+					lineage: sessionRequestLineage('user-1'),
+					packageContext: null,
+					body: {
+						code: 'export default async function main() { return { ok: true } }',
+						idempotencyKey,
+						runAt,
+					},
+				}),
+			),
 		cancel: (workflowRunId: string, userId = 'user-1') =>
-			cancelWorkflowRunForUser({
-				env,
-				userId: ownerIdFromStored(userId),
-				workflowRunId,
-			}),
+			runEdge(
+				cancelWorkflowRunForUser({
+					env,
+					userId: ownerIdFromStored(userId),
+					workflowRunId,
+				}),
+			),
 		seedProjection: (id: string, idempotencyKey: string, status: string) =>
 			runRecordMocks.upsertWorkflowProjection({
 				env,
@@ -204,11 +209,13 @@ test('cancelWorkflowRunForUser cancels a queued run and is idempotent', async ()
 		bindingName: dynamicCallableWorkflowsBindingName,
 	})
 	expect(
-		await listWorkflowRunsForUser({
-			env,
-			userId: ownerIdFromStored('user-1'),
-			limit: 10,
-		}),
+		await runEdge(
+			listWorkflowRunsForUser({
+				env,
+				userId: ownerIdFromStored('user-1'),
+				limit: 10,
+			}),
+		),
 	).toEqual([expect.objectContaining({ id: created.id, status: 'cancelled' })])
 
 	expect(await cancel(created.id)).toMatchObject({
@@ -382,10 +389,12 @@ test('cancelActiveWorkflowRunsForUser terminates every active run for one user o
 	})
 
 	expect(
-		await cancelActiveWorkflowRunsForUser({
-			env,
-			userId: ownerIdFromStored('user-1'),
-		}),
+		await runEdge(
+			cancelActiveWorkflowRunsForUser({
+				env,
+				userId: ownerIdFromStored('user-1'),
+			}),
+		),
 	).toBe(2)
 	expect(binding.terminateCalls).toEqual([queued.id])
 	expect(findRun(queued.id)?.status).toBe('cancelled')

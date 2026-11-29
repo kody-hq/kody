@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -188,7 +189,10 @@ vi.mock(
 		return {
 			...actual,
 			recordPackageAppCookieFindings: (...args: Array<unknown>) =>
-				cookieWarningMock.record(...args),
+				Effect.tryPromise({
+					try: async () => cookieWarningMock.record(...args),
+					catch: (error) => error,
+				}),
 		}
 	},
 )
@@ -217,7 +221,10 @@ vi.mock('#worker/package-registry/source.ts', async () => {
 vi.mock('#worker/package-runtime/realtime-session.ts', () => ({
 	packageRealtimeSessionRpc: () => ({
 		connect: (...args: Array<unknown>) =>
-			mockModule.packageRealtimeConnect(...args),
+			Effect.tryPromise({
+				try: async () => await mockModule.packageRealtimeConnect(...args),
+				catch: (error) => error,
+			}),
 	}),
 }))
 
@@ -267,7 +274,12 @@ vi.mock(
 				...args: Parameters<
 					typeof actual.createPackageAppVisitorPersonalRequest
 				>
-			) => mockModule.createPackageAppVisitorPersonalRequest(...args),
+			) =>
+				Effect.tryPromise({
+					try: async () =>
+						mockModule.createPackageAppVisitorPersonalRequest(...args),
+					catch: (error) => error,
+				}),
 		}
 	},
 )
@@ -279,9 +291,16 @@ vi.mock('#worker/package-runtime/published-bundle-artifacts.ts', async () => {
 	return {
 		...actual,
 		loadPublishedBundleArtifactByIdentity: (...args: Array<unknown>) =>
-			mockModule.loadPublishedBundleArtifactByIdentity(...args),
+			Effect.tryPromise({
+				try: async () =>
+					mockModule.loadPublishedBundleArtifactByIdentity(...args),
+				catch: (error) => error,
+			}),
 		persistPublishedBundleArtifact: (...args: Array<unknown>) =>
-			mockModule.persistPublishedBundleArtifact(...args),
+			Effect.tryPromise({
+				try: async () => mockModule.persistPublishedBundleArtifact(...args),
+				catch: (error) => error,
+			}),
 	}
 })
 
@@ -310,13 +329,20 @@ vi.mock('#worker/repo/published-source.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/package-app.ts', () => ({
-	createPackageAppCallerContext: async (input: {
+	createPackageAppCallerContext: (input: {
 		user: { userId: string; email: string; displayName: string }
-	}) => ({
-		user: input.user,
-	}),
+	}) =>
+		Effect.tryPromise({
+			try: async () => ({
+				user: input.user,
+			}),
+			catch: (error) => error,
+		}),
 	buildPackageAppWorker: (...args: Array<unknown>) =>
-		mockModule.buildPackageAppWorker(...args),
+		Effect.tryPromise({
+			try: async () => mockModule.buildPackageAppWorker(...args),
+			catch: (error) => error,
+		}),
 }))
 
 type FixtureOptions = {
@@ -959,7 +985,7 @@ test('package app request cookies allow own, Host, and Secure cookie prefixes on
 
 test('package-app serve filters response cookies and inbound cookies by package id', async () => {
 	const fixture = seedFixture()
-	const prefix = await packageAppCookiePrefix(fixture.savedPackage.id)
+	const prefix = await runEdge(packageAppCookiePrefix(fixture.savedPackage.id))
 	let appCookie: string | null = null
 	mockModule.buildPackageAppWorker.mockResolvedValue({
 		entrypointName: 'PackageAppWorker',
@@ -998,7 +1024,7 @@ test('package-app serve filters response cookies and inbound cookies by package 
 
 test('package-app serve adds HttpOnly to author auth cookies and records a finding', async () => {
 	const fixture = seedFixture()
-	const prefix = await packageAppCookiePrefix(fixture.savedPackage.id)
+	const prefix = await runEdge(packageAppCookiePrefix(fixture.savedPackage.id))
 	cookieWarningMock.record.mockClear()
 	mockModule.buildPackageAppWorker.mockResolvedValue({
 		entrypointName: 'PackageAppWorker',
@@ -1050,7 +1076,7 @@ test('package-app serve honors client-readable cookies and protects other auth c
 			cookies: { clientReadable: ['theme-session'] },
 		},
 	})
-	const prefix = await packageAppCookiePrefix(fixture.savedPackage.id)
+	const prefix = await runEdge(packageAppCookiePrefix(fixture.savedPackage.id))
 	cookieWarningMock.record.mockClear()
 	mockModule.buildPackageAppWorker.mockResolvedValue({
 		entrypointName: 'PackageAppWorker',

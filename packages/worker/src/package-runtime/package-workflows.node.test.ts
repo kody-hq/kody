@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { WorkflowStep } from 'cloudflare:workers'
 import { NonRetryableError } from 'cloudflare:workflows'
@@ -254,13 +255,15 @@ async function queueWorkflow(
 		binding,
 		createWorkflowRunsDatabase({ publishedCommit: options.publishedCommit }),
 	)
-	const created = await createDynamicCallableWorkflow({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		lineage: options.lineage ?? sessionRequestLineage('user-1'),
-		packageContext,
-		body: body as never,
-	})
+	const created = await runEdge(
+		createDynamicCallableWorkflow({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			lineage: options.lineage ?? sessionRequestLineage('user-1'),
+			packageContext,
+			body: body as never,
+		}),
+	)
 	const queued = binding.instances.get(created.id)
 	if (!queued?.params) throw new Error('Expected queued workflow payload.')
 	const step = options.step ?? createInlineStep()
@@ -325,22 +328,24 @@ test('createDynamicCallableWorkflow queues inline code without package context a
 
 	runRecordMocks.resetProjections()
 	await expect(
-		createDynamicCallableWorkflow({
-			env: createWorkflowEnv(
-				createWorkflowBinding({
-					existing: null,
-					statusThrows: new Error('status unavailable'),
-				}),
-			),
-			userId: ownerIdFromStored('user-1'),
-			lineage: sessionRequestLineage('user-1'),
-			packageContext: null,
-			body: {
-				code: 'export default async function main() { return { ok: true } }',
-				runAt,
-				idempotencyKey: 'status-failure-key',
-			},
-		}),
+		runEdge(
+			createDynamicCallableWorkflow({
+				env: createWorkflowEnv(
+					createWorkflowBinding({
+						existing: null,
+						statusThrows: new Error('status unavailable'),
+					}),
+				),
+				userId: ownerIdFromStored('user-1'),
+				lineage: sessionRequestLineage('user-1'),
+				packageContext: null,
+				body: {
+					code: 'export default async function main() { return { ok: true } }',
+					runAt,
+					idempotencyKey: 'status-failure-key',
+				},
+			}),
+		),
 	).rejects.toThrow('status unavailable')
 	expect(runRecordMocks.listForUser('user-1')).toEqual([
 		expect.objectContaining({
