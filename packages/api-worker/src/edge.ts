@@ -170,6 +170,9 @@ function buildForwardHeaders(
 		'CF-Connecting-IP',
 		// Local package Wasm grant; origin verifies it per hash.
 		'Kody-Package-Wasm-Grant',
+		// Module kinds the CLI can load. Public, unlike other X-Kody-* headers:
+		// it only narrows what origin sends back.
+		'X-Kody-Client-Capabilities',
 		...extraNames,
 	]) {
 		const value = headers.get(name)

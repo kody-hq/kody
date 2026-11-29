@@ -62,6 +62,7 @@ test('forwards API routes with only safe headers and CORS on the response', asyn
 				'CF-Connecting-IP': '203.0.113.9',
 				'If-None-Match': '"abc"',
 				'Kody-Package-Wasm-Grant': 'kwg1.grant',
+				'X-Kody-Client-Capabilities': 'esm-modules, wasm-modules',
 			},
 			body: JSON.stringify({ path: ['kody', 'x'], args: [] }),
 		}),
@@ -77,6 +78,9 @@ test('forwards API routes with only safe headers and CORS on the response', asyn
 	expect(request?.headers.get('X-Kody-Internal')).toBeNull()
 	expect(request?.headers.get('If-None-Match')).toBe('"abc"')
 	expect(request?.headers.get('Kody-Package-Wasm-Grant')).toBe('kwg1.grant')
+	expect(request?.headers.get('X-Kody-Client-Capabilities')).toBe(
+		'esm-modules, wasm-modules',
+	)
 	expect(response.headers.get('Access-Control-Expose-Headers')).toContain(
 		'ETag',
 	)
