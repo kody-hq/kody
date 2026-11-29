@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import {
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import {
 	recordUsage,
@@ -24,11 +30,10 @@ function hasNonEmptyParamsObject(params: unknown): boolean {
  */
 export function countEvaluateInvocationParamsChars(params: unknown): number {
 	if (!hasNonEmptyParamsObject(params)) return 0
-	try {
-		return JSON.stringify(canonicalizeJson(params)).length
-	} catch {
-		return 0
-	}
+	return Result.getOrElse(
+		Result.try(() => JSON.stringify(canonicalizeJson(params)).length),
+		() => 0,
+	)
 }
 
 function canonicalizeJson(value: unknown): unknown {
@@ -72,7 +77,9 @@ export function countDynamicWorkerModuleGraphChars(
  *
  * Never throws.
  */
-export async function recordDynamicWorkerInvoke(input: {
+export const recordDynamicWorkerInvoke = Effect.fn(
+	'dynamic-worker-invoke.recordDynamicWorkerInvoke',
+)(function* (input: {
 	env: UsageEnv
 	userId: string | null | undefined
 	durationMs: number
@@ -86,32 +93,48 @@ export async function recordDynamicWorkerInvoke(input: {
 	automationSource?: string | null
 	connectionKey?: string | null
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<void> {
-	try {
-		if (!input.userId) return
-		await recordUsage(
-			input.env,
-			{
-				userId: input.userId,
-				eventType: 'dynamic_worker_invoke',
-				durationMs: input.durationMs,
-				outcome: input.outcome,
-				surface: input.surface,
-				cacheReuse: input.cacheReuse,
-				codeChars: input.codeChars,
-				paramsChars: input.paramsChars ?? 0,
-				...(input.executeShape ? { executeShape: input.executeShape } : {}),
-				...(input.actorUserId != null
-					? { actorUserId: input.actorUserId }
-					: {}),
-				...(input.automationSource != null
-					? { automationSource: input.automationSource }
-					: {}),
-				...(input.connectionKey ? { connectionKey: input.connectionKey } : {}),
-			},
-			{ waitUntil: input.waitUntil },
+}): Effect.fn.Return<void, unknown> {
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				if (!input.userId) return { returned: true as const, value: undefined }
+				yield* recordUsage(
+					input.env,
+					{
+						userId: input.userId,
+						eventType: 'dynamic_worker_invoke',
+						durationMs: input.durationMs,
+						outcome: input.outcome,
+						surface: input.surface,
+						cacheReuse: input.cacheReuse,
+						codeChars: input.codeChars,
+						paramsChars: input.paramsChars ?? 0,
+						...(input.executeShape ? { executeShape: input.executeShape } : {}),
+						...(input.actorUserId != null
+							? { actorUserId: input.actorUserId }
+							: {}),
+						...(input.automationSource != null
+							? { automationSource: input.automationSource }
+							: {}),
+						...(input.connectionKey
+							? { connectionKey: input.connectionKey }
+							: {}),
+					},
+					{ waitUntil: input.waitUntil },
+				)
+
+				return { returned: false as const }
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 		)
-	} catch (error) {
-		console.warn('dynamic-worker-invoke-record-failed', error)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.warn('dynamic-worker-invoke-record-failed', error)
+		} else if (attempt.success.returned) {
+			return attempt.success.value
+		}
 	}
-}
+})

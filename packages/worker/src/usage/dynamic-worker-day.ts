@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import {
+	durableObject,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import {
@@ -24,7 +31,9 @@ export type DynamicWorkerDayEnv = UsageEnv & UserMeterEnv
  * callers can record a `dynamic_worker_invoke` hit or miss; `undefined`
  * when the claim did not run.
  */
-export async function recordUniqueDynamicWorkerDay(input: {
+export const recordUniqueDynamicWorkerDay = Effect.fn(
+	'dynamic-worker-day.recordUniqueDynamicWorkerDay',
+)(function* (input: {
 	env: DynamicWorkerDayEnv
 	userId: OwnerId | null | undefined
 	workerId: string
@@ -41,41 +50,60 @@ export async function recordUniqueDynamicWorkerDay(input: {
 	/** From `usageConnectionKey`; attributes the first claim to a credential. */
 	connectionKey?: string | null
 	now?: Date
-}): Promise<{ created: boolean } | undefined> {
-	try {
-		if (!input.userId) return
-		if (!userMeterNamespace(input.env)) return
-		const now = input.now ?? new Date()
-		const claimed = await userMeterRpc({
-			env: input.env,
-			userId: input.userId,
-		}).claimDynamicWorkerDay({
-			workerId: input.workerId,
-			day: utcDayKey(now),
-			createdAt: now.toISOString(),
-		})
-		if (claimed.created) {
-			await recordUsage(input.env, {
-				userId: input.userId,
-				eventType: 'dynamic_worker_day',
-				entityId: input.workerId,
-				outcome: 'success',
-				timestamp: now.toISOString(),
-				surface: input.surface,
-				...(input.packageId?.trim()
-					? { packageId: input.packageId.trim() }
-					: {}),
-				...(input.packageAppVisitorUserId !== undefined
-					? { packageAppVisitorUserId: input.packageAppVisitorUserId }
-					: {}),
-				...(input.packageAppVisitorProfileId
-					? { packageAppVisitorProfileId: input.packageAppVisitorProfileId }
-					: {}),
-				...(input.connectionKey ? { connectionKey: input.connectionKey } : {}),
-			})
+}): Effect.fn.Return<{ created: boolean } | undefined, unknown> {
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				const { userId } = input
+				if (!userId) return
+				if (!userMeterNamespace(input.env)) return
+				const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+				const claimed = yield* durableObject(
+					'dynamic-worker-day.recordUniqueDynamicWorkerDay.claimDynamicWorkerDay',
+					() =>
+						userMeterRpc({
+							env: input.env,
+							userId,
+						}).claimDynamicWorkerDay({
+							workerId: input.workerId,
+							day: utcDayKey(now),
+							createdAt: now.toISOString(),
+						}),
+				)
+				if (claimed.created) {
+					yield* recordUsage(input.env, {
+						userId,
+						eventType: 'dynamic_worker_day',
+						entityId: input.workerId,
+						outcome: 'success',
+						timestamp: now.toISOString(),
+						surface: input.surface,
+						...(input.packageId?.trim()
+							? { packageId: input.packageId.trim() }
+							: {}),
+						...(input.packageAppVisitorUserId !== undefined
+							? { packageAppVisitorUserId: input.packageAppVisitorUserId }
+							: {}),
+						...(input.packageAppVisitorProfileId
+							? { packageAppVisitorProfileId: input.packageAppVisitorProfileId }
+							: {}),
+						...(input.connectionKey
+							? { connectionKey: input.connectionKey }
+							: {}),
+					})
+				}
+				return claimed
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.warn('dynamic-worker-day-record-failed', error)
+		} else {
+			return attempt.success
 		}
-		return claimed
-	} catch (error) {
-		console.warn('dynamic-worker-day-record-failed', error)
 	}
-}
+})

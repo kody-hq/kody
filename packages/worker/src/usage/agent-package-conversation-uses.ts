@@ -1,3 +1,11 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import {
+	outbound,
+	d1,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 
 /**
@@ -28,17 +36,25 @@ ON CONFLICT (user_id, package_id, conversation_id) DO UPDATE SET
 	last_used_at = excluded.last_used_at
 `.trim()
 
-async function hashConversationId(conversationId: string): Promise<string> {
+const hashConversationId = Effect.fn(
+	'agent-package-conversation-uses.hashConversationId',
+)(function* (conversationId: string): Effect.fn.Return<string, unknown> {
 	const data = new TextEncoder().encode(conversationId)
-	const digest = await crypto.subtle.digest('SHA-256', data)
+	const digest = yield* outbound(
+		'agent-package-conversation-uses.hashConversationId.digest',
+		() => crypto.subtle.digest('SHA-256', data),
+		{ timeout: Infinity },
+	)
 	return toHex(new Uint8Array(digest))
-}
+})
 
 /**
  * Upsert one conversation-scoped agent package use. Idempotent for the same
  * (userId, packageId, conversationId). Never throws.
  */
-export async function recordAgentPackageConversationUse(
+export const recordAgentPackageConversationUse = Effect.fn(
+	'agent-package-conversation-uses.recordAgentPackageConversationUse',
+)(function* (
 	env: AgentPackageConversationUseEnv,
 	input: {
 		userId: string
@@ -46,35 +62,59 @@ export async function recordAgentPackageConversationUse(
 		conversationId: string
 		usedAt?: string
 	},
-): Promise<void> {
-	try {
-		const userId = input.userId.trim()
-		const packageId = input.packageId.trim()
-		const conversationId = input.conversationId.trim()
-		if (!userId || !packageId || !conversationId) {
-			return
+): Effect.fn.Return<void, unknown> {
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				const userId = input.userId.trim()
+				const packageId = input.packageId.trim()
+				const conversationId = input.conversationId.trim()
+				if (!userId || !packageId || !conversationId) {
+					return { returned: true as const, value: undefined }
+				}
+				const db = env.APP_DB
+				if (!db) {
+					console.debug(
+						'agent-package-conversation-use-skipped',
+						'missing APP_DB',
+					)
+					return { returned: true as const, value: undefined }
+				}
+				const usedAt =
+					input.usedAt ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+				const conversationKey = yield* hashConversationId(conversationId)
+				yield* d1(
+					'agent-package-conversation-uses.recordAgentPackageConversationUse.run',
+					() =>
+						db
+							.prepare(upsertStatement)
+							.bind(userId, packageId, conversationKey, usedAt)
+							.run(),
+				)
+
+				return { returned: false as const }
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.warn('agent-package-conversation-use-record-failed', error)
+		} else if (attempt.success.returned) {
+			return attempt.success.value
 		}
-		const db = env.APP_DB
-		if (!db) {
-			console.debug('agent-package-conversation-use-skipped', 'missing APP_DB')
-			return
-		}
-		const usedAt = input.usedAt ?? new Date().toISOString()
-		const conversationKey = await hashConversationId(conversationId)
-		await db
-			.prepare(upsertStatement)
-			.bind(userId, packageId, conversationKey, usedAt)
-			.run()
-	} catch (error) {
-		console.warn('agent-package-conversation-use-record-failed', error)
 	}
-}
+})
 
 /**
  * Record conversation uses for many packages (e.g. static/dynamic execute
  * deps). Dedupes package ids; never throws. Issues one D1 batch of upserts.
  */
-export async function recordAgentPackageConversationUses(
+export const recordAgentPackageConversationUses = Effect.fn(
+	'agent-package-conversation-uses.recordAgentPackageConversationUses',
+)(function* (
 	env: AgentPackageConversationUseEnv,
 	input: {
 		userId: string
@@ -82,35 +122,59 @@ export async function recordAgentPackageConversationUses(
 		conversationId: string
 		usedAt?: string
 	},
-): Promise<void> {
-	try {
-		const userId = input.userId.trim()
-		const conversationId = input.conversationId.trim()
-		if (!userId || !conversationId) return
-		const db = env.APP_DB
-		if (!db) {
-			console.debug('agent-package-conversation-use-skipped', 'missing APP_DB')
-			return
-		}
-		const seen = new Set<string>()
-		const packageIds: Array<string> = []
-		for (const packageId of input.packageIds) {
-			const trimmed = packageId.trim()
-			if (!trimmed || seen.has(trimmed)) continue
-			seen.add(trimmed)
-			packageIds.push(trimmed)
-		}
-		if (packageIds.length === 0) return
-		const usedAt = input.usedAt ?? new Date().toISOString()
-		const conversationKey = await hashConversationId(conversationId)
-		await db.batch(
-			packageIds.map((packageId) =>
-				db
-					.prepare(upsertStatement)
-					.bind(userId, packageId, conversationKey, usedAt),
-			),
+): Effect.fn.Return<void, unknown> {
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				const userId = input.userId.trim()
+				const conversationId = input.conversationId.trim()
+				if (!userId || !conversationId)
+					return { returned: true as const, value: undefined }
+				const db = env.APP_DB
+				if (!db) {
+					console.debug(
+						'agent-package-conversation-use-skipped',
+						'missing APP_DB',
+					)
+					return { returned: true as const, value: undefined }
+				}
+				const seen = new Set<string>()
+				const packageIds: Array<string> = []
+				for (const packageId of input.packageIds) {
+					const trimmed = packageId.trim()
+					if (!trimmed || seen.has(trimmed)) continue
+					seen.add(trimmed)
+					packageIds.push(trimmed)
+				}
+				if (packageIds.length === 0)
+					return { returned: true as const, value: undefined }
+				const usedAt =
+					input.usedAt ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+				const conversationKey = yield* hashConversationId(conversationId)
+				yield* d1(
+					'agent-package-conversation-uses.recordAgentPackageConversationUses.batch',
+					() =>
+						db.batch(
+							packageIds.map((packageId) =>
+								db
+									.prepare(upsertStatement)
+									.bind(userId, packageId, conversationKey, usedAt),
+							),
+						),
+				)
+
+				return { returned: false as const }
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 		)
-	} catch (error) {
-		console.warn('agent-package-conversation-use-record-failed', error)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.warn('agent-package-conversation-use-record-failed', error)
+		} else if (attempt.success.returned) {
+			return attempt.success.value
+		}
 	}
-}
+})

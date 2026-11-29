@@ -205,29 +205,27 @@ export const refreshStripePlanForUser = Effect.fn(
 						db: input.env.APP_DB,
 						orgId,
 						sendOne: (target) =>
-							runEdge(
-								Effect.fn('subscription-sync.sendOne')(function* (
-									recipient: typeof target,
-								) {
-									yield* Effect.gen(function* () {
-										const resolved0 = yield* legacy(
-											'subscription-sync.sendOne.readSignupOrgSlug',
-											() => readSignupOrgSlug(input.env.APP_DB, orgId),
-										)
-										return yield* legacy(
-											'subscription-sync.sendOne.sendBillingSuccessEmail',
-											() =>
-												sendBillingSuccessEmail({
-													env: input.env,
-													email: recipient.email,
-													userId: recipient.userId,
-													orgSlug: resolved0,
-													planLabel: nextPlan === 'pro' ? 'Pro' : 'Standard',
-												}),
-										)
-									})
-								})(target),
-							),
+							Effect.fn('subscription-sync.sendOne')(function* (
+								recipient: typeof target,
+							) {
+								yield* Effect.gen(function* () {
+									const resolved0 = yield* legacy(
+										'subscription-sync.sendOne.readSignupOrgSlug',
+										() => readSignupOrgSlug(input.env.APP_DB, orgId),
+									)
+									return yield* legacy(
+										'subscription-sync.sendOne.sendBillingSuccessEmail',
+										() =>
+											sendBillingSuccessEmail({
+												env: input.env,
+												email: recipient.email,
+												userId: recipient.userId,
+												orgSlug: resolved0,
+												planLabel: nextPlan === 'pro' ? 'Pro' : 'Standard',
+											}),
+									)
+								})
+							})(target),
 					}).pipe(
 						Effect.catch((failure) =>
 							Effect.gen(function* () {
@@ -253,29 +251,27 @@ export const refreshStripePlanForUser = Effect.fn(
 						db: input.env.APP_DB,
 						orgId,
 						sendOne: (target) =>
-							runEdge(
-								Effect.fn('subscription-sync.sendOne')(function* (
-									recipient: typeof target,
-								) {
-									yield* Effect.gen(function* () {
-										const resolved0 = yield* legacy(
-											'subscription-sync.sendOne.readSignupOrgSlug',
-											() => readSignupOrgSlug(input.env.APP_DB, orgId),
-										)
-										return yield* legacy(
-											'subscription-sync.sendOne.sendPastDueEmail',
-											() =>
-												sendPastDueEmail({
-													env: input.env,
-													email: recipient.email,
-													userId: recipient.userId,
-													orgSlug: resolved0,
-													day,
-												}),
-										)
-									})
-								})(target),
-							),
+							Effect.fn('subscription-sync.sendOne')(function* (
+								recipient: typeof target,
+							) {
+								yield* Effect.gen(function* () {
+									const resolved0 = yield* legacy(
+										'subscription-sync.sendOne.readSignupOrgSlug',
+										() => readSignupOrgSlug(input.env.APP_DB, orgId),
+									)
+									return yield* legacy(
+										'subscription-sync.sendOne.sendPastDueEmail',
+										() =>
+											sendPastDueEmail({
+												env: input.env,
+												email: recipient.email,
+												userId: recipient.userId,
+												orgSlug: resolved0,
+												day,
+											}),
+									)
+								})
+							})(target),
 					}).pipe(
 						Effect.catch((failure) =>
 							Effect.gen(function* () {
@@ -1181,29 +1177,27 @@ export const refreshStripePlanForOrg = Effect.fn(
 					db: input.env.APP_DB,
 					orgId,
 					sendOne: (target) =>
-						runEdge(
-							Effect.fn('subscription-sync.sendOne')(function* (
-								recipient: typeof target,
-							) {
-								yield* Effect.gen(function* () {
-									const resolved0 = yield* legacy(
-										'subscription-sync.sendOne.readSignupOrgSlug',
-										() => readSignupOrgSlug(input.env.APP_DB, orgId),
-									)
-									return yield* legacy(
-										'subscription-sync.sendOne.sendBillingSuccessEmail',
-										() =>
-											sendBillingSuccessEmail({
-												env: input.env,
-												email: recipient.email,
-												userId: recipient.userId,
-												orgSlug: resolved0,
-												planLabel: nextPlan === 'pro' ? 'Pro' : 'Standard',
-											}),
-									)
-								})
-							})(target),
-						),
+						Effect.fn('subscription-sync.sendOne')(function* (
+							recipient: typeof target,
+						) {
+							yield* Effect.gen(function* () {
+								const resolved0 = yield* legacy(
+									'subscription-sync.sendOne.readSignupOrgSlug',
+									() => readSignupOrgSlug(input.env.APP_DB, orgId),
+								)
+								return yield* legacy(
+									'subscription-sync.sendOne.sendBillingSuccessEmail',
+									() =>
+										sendBillingSuccessEmail({
+											env: input.env,
+											email: recipient.email,
+											userId: recipient.userId,
+											orgSlug: resolved0,
+											planLabel: nextPlan === 'pro' ? 'Pro' : 'Standard',
+										}),
+								)
+							})
+						})(target),
 				}).pipe(
 					Effect.catch((failure) =>
 						Effect.gen(function* () {
@@ -1229,29 +1223,27 @@ export const refreshStripePlanForOrg = Effect.fn(
 					db: input.env.APP_DB,
 					orgId,
 					sendOne: (target) =>
-						runEdge(
-							Effect.fn('subscription-sync.sendOne')(function* (
-								recipient: typeof target,
-							) {
-								yield* Effect.gen(function* () {
-									const resolved0 = yield* legacy(
-										'subscription-sync.sendOne.readSignupOrgSlug',
-										() => readSignupOrgSlug(input.env.APP_DB, orgId),
-									)
-									return yield* legacy(
-										'subscription-sync.sendOne.sendPastDueEmail',
-										() =>
-											sendPastDueEmail({
-												env: input.env,
-												email: recipient.email,
-												userId: recipient.userId,
-												orgSlug: resolved0,
-												day,
-											}),
-									)
-								})
-							})(target),
-						),
+						Effect.fn('subscription-sync.sendOne')(function* (
+							recipient: typeof target,
+						) {
+							yield* Effect.gen(function* () {
+								const resolved0 = yield* legacy(
+									'subscription-sync.sendOne.readSignupOrgSlug',
+									() => readSignupOrgSlug(input.env.APP_DB, orgId),
+								)
+								return yield* legacy(
+									'subscription-sync.sendOne.sendPastDueEmail',
+									() =>
+										sendPastDueEmail({
+											env: input.env,
+											email: recipient.email,
+											userId: recipient.userId,
+											orgSlug: resolved0,
+											day,
+										}),
+								)
+							})
+						})(target),
 				}).pipe(
 					Effect.catch((failure) =>
 						Effect.gen(function* () {

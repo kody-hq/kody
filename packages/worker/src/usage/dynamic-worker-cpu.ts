@@ -1,3 +1,14 @@
+// effect-edge: Dynamic Worker tail entrypoint returns a Promise
+import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import { getWorkerEntrypointSentryOptions } from '#worker/sentry-options.ts'
@@ -57,24 +68,31 @@ class DynamicWorkerUsageTailEntrypoint extends WorkerEntrypoint<
 	Env,
 	DynamicWorkerUsageTailProps
 > {
-	async tail(events: Array<TraceItem>) {
-		const props = this.ctx.props
-		if (props.packageApp) {
-			await Promise.all(
-				events.map((event) =>
-					recordPackageAppCpuSample({ env: this.env, props, event }),
-				),
-			)
-			return
-		}
-		await Promise.all(
-			events.map((event) =>
-				recordDynamicWorkerCpu({
-					env: this.env,
-					props: this.ctx.props,
-					event,
-				}),
-			),
+	tail(events: Array<TraceItem>) {
+		const { ctx, env } = this
+		return runEdge(
+			Effect.fn('dynamic-worker-cpu.tail')(function* () {
+				const props = ctx.props
+				if (props.packageApp) {
+					yield* Effect.all(
+						events.map((event) =>
+							recordPackageAppCpuSample({ env, props, event }),
+						),
+						{ concurrency: 'unbounded' },
+					)
+					return
+				}
+				yield* Effect.all(
+					events.map((event) =>
+						recordDynamicWorkerCpu({
+							env,
+							props,
+							event,
+						}),
+					),
+					{ concurrency: 'unbounded' },
+				)
+			})(),
 		)
 	}
 }
@@ -85,16 +103,18 @@ export const DynamicWorkerUsageTail = Sentry.withSentry(
 )
 export type DynamicWorkerUsageTail = DynamicWorkerUsageTailEntrypoint
 
-export async function recordDynamicWorkerCpu(input: {
+export const recordDynamicWorkerCpu = Effect.fn(
+	'dynamic-worker-cpu.recordDynamicWorkerCpu',
+)(function* (input: {
 	env: Pick<Env, 'USAGE_EVENTS' | 'APP_DB'>
 	props: DynamicWorkerUsageTailProps
 	event: Pick<TraceItem, 'cpuTime' | 'wallTime' | 'outcome'>
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	if (!input.env.USAGE_EVENTS) return
 	const cpuMs = Number(input.event.cpuTime)
 	if (!input.props.userId || !Number.isFinite(cpuMs) || cpuMs < 0) return
 	const wallMs = Number(input.event.wallTime)
-	await recordUsage(input.env, {
+	yield* recordUsage(input.env, {
 		userId: input.props.userId,
 		eventType: dynamicWorkerCpuEventType,
 		entityId: input.props.workerId,
@@ -102,7 +122,7 @@ export async function recordDynamicWorkerCpu(input: {
 		durationMs: Number.isFinite(wallMs) ? Math.round(wallMs) : null,
 		outcome: input.event.outcome === 'ok' ? 'success' : 'error',
 	})
-}
+})
 
 const requestIdPattern =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -140,17 +160,16 @@ export function packageAppCpuSampleFromTrace(input: {
 		input.event.event && 'request' in input.event.event
 			? (input.event.event as TraceItemFetchEventInfo)
 			: null
-	let path: string | null = null
-	try {
-		path = fetchEvent ? new URL(fetchEvent.request.url).pathname : null
-	} catch {
-		path = null
-	}
+	const path = fetchEvent
+		? (URL.parse(fetchEvent.request.url)?.pathname ?? null)
+		: null
 	const timestamp = Number(input.event.eventTimestamp)
 	return {
 		requestId: requestId.toLowerCase(),
 		occurredAt: new Date(
-			Number.isFinite(timestamp) && timestamp > 0 ? timestamp : Date.now(),
+			Number.isFinite(timestamp) && timestamp > 0
+				? timestamp
+				: Context.get(Context.empty(), Clock.Clock).currentTimeMillisUnsafe(),
 		).toISOString(),
 		packageId: packageApp.packageId,
 		packageName: packageApp.packageName,
@@ -168,20 +187,40 @@ export function packageAppCpuSampleFromTrace(input: {
  * Observability only: this never calls `recordUsage`, so it is not billed
  * and does not count toward plan limits or entitlements.
  */
-export async function recordPackageAppCpuSample(input: {
+export const recordPackageAppCpuSample = Effect.fn(
+	'dynamic-worker-cpu.recordPackageAppCpuSample',
+)(function* (input: {
 	env: Env
 	props: DynamicWorkerUsageTailProps
 	event: PackageAppCpuSampleTrace
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	const sample = packageAppCpuSampleFromTrace(input)
 	if (!sample || !input.props.userId) return
-	try {
-		const { runLogRpc } = await import('#worker/run-records/service.ts')
-		await runLogRpc({
-			env: input.env,
-			userId: input.props.userId as OwnerId,
-		}).recordPackageAppCpuSample(sample)
-	} catch (error) {
-		console.warn('Package app CPU sample write failed:', error)
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				const { runLogRpc } = yield* outbound(
+					'dynamic-worker-cpu.recordPackageAppCpuSample.import',
+					() => import('#worker/run-records/service.ts'),
+					{ timeout: Infinity },
+				)
+				yield* legacy(
+					'dynamic-worker-cpu.recordPackageAppCpuSample.recordPackageAppCpuSample',
+					() =>
+						runLogRpc({
+							env: input.env,
+							userId: input.props.userId as OwnerId,
+						}).recordPackageAppCpuSample(sample),
+				)
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.warn('Package app CPU sample write failed:', error)
+		}
 	}
-}
+})

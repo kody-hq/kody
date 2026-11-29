@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi, type Mock } from 'vitest'
 import {
@@ -153,7 +154,7 @@ function createAggregationEnv(db: D1Database) {
 const midJuly = new Date('2026-07-15T10:00:00.000Z')
 
 function aggregate(db: D1Database, now = midJuly) {
-	return aggregateUsageRollups(createAggregationEnv(db), now)
+	return runEdge(aggregateUsageRollups(createAggregationEnv(db), now))
 }
 
 function stubFetch<T extends Mock>(fetchMock: T) {

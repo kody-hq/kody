@@ -1,3 +1,4 @@
+// effect-edge: optional waitUntil callback takes a Promise
 /**
  * Per-user usage metering.
  *
@@ -30,7 +31,16 @@
  * units worth finding in traces, so this one funnel makes every trace
  * searchable by user and feature without touching the chokepoints themselves.
  */
-
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
+import {
+	outboundCause,
+	OutboundCallError,
+	d1,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as cloudflareWorkers from 'cloudflare:workers'
 import type {
 	AutomationSource,
@@ -469,49 +479,81 @@ ON CONFLICT (
  * Objects. Successful `execute` events still stamp `users.first_execute_at`;
  * pass `waitUntil` to keep that D1 write off the critical path.
  */
-export async function recordUsage(
+export const recordUsage = Effect.fn('record-usage.recordUsage')(function* (
 	env: UsageEnv,
 	event: UsageEvent,
 	options?: { waitUntil?: (promise: Promise<unknown>) => void },
-): Promise<void> {
-	try {
-		if (!event.userId) {
-			console.debug('usage-event-skipped', 'missing userId', event.eventType)
-			return
+): Effect.fn.Return<void, unknown> {
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				if (!event.userId) {
+					console.debug(
+						'usage-event-skipped',
+						'missing userId',
+						event.eventType,
+					)
+					return { returned: true as const, value: undefined }
+				}
+				emitUsageSpan(event)
+				const timestamp =
+					event.timestamp ??
+					new Date(yield* Clock.currentTimeMillis).toISOString()
+				const db = env.APP_DB
+				if (
+					event.eventType === 'execute' &&
+					event.outcome === 'success' &&
+					db
+				) {
+					const stamp = legacy(
+						'record-usage.recordUsage.stampFirstExecute',
+						() =>
+							stampFirstExecute(
+								db,
+								{
+									stableUserId: event.userId,
+									at: timestamp,
+								},
+								env,
+							),
+					).pipe(
+						Effect.catch((error) =>
+							Effect.sync(() => {
+								console.warn('activation-stamp-execute-failed', error)
+							}),
+						),
+					)
+					if (options?.waitUntil) {
+						options.waitUntil(runEdge(stamp))
+					} else {
+						yield* stamp
+					}
+				}
+				if (env.USAGE_EVENTS) {
+					writeUsageDataPoint(env, event, timestamp)
+					return { returned: true as const, value: undefined }
+				}
+				console.debug(
+					'usage-event-local',
+					JSON.stringify({ ...event, timestamp }),
+				)
+				yield* writeUsageRollup(env, event, timestamp)
+
+				return { returned: false as const }
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.warn('usage-event-record-failed', error)
+		} else if (attempt.success.returned) {
+			return attempt.success.value
 		}
-		emitUsageSpan(event)
-		const timestamp = event.timestamp ?? new Date().toISOString()
-		if (
-			event.eventType === 'execute' &&
-			event.outcome === 'success' &&
-			env.APP_DB
-		) {
-			const stamp = stampFirstExecute(
-				env.APP_DB,
-				{
-					stableUserId: event.userId,
-					at: timestamp,
-				},
-				env,
-			).catch((error: unknown) => {
-				console.warn('activation-stamp-execute-failed', error)
-			})
-			if (options?.waitUntil) {
-				options.waitUntil(stamp)
-			} else {
-				await stamp
-			}
-		}
-		if (env.USAGE_EVENTS) {
-			writeUsageDataPoint(env, event, timestamp)
-			return
-		}
-		console.debug('usage-event-local', JSON.stringify({ ...event, timestamp }))
-		await writeUsageRollup(env, event, timestamp)
-	} catch (error) {
-		console.warn('usage-event-record-failed', error)
 	}
-}
+})
 
 /**
  * Emit a marker span for one usage event, nested under whatever platform span
@@ -521,7 +563,7 @@ export async function recordUsage(
  */
 function emitUsageSpan(event: UsageEvent) {
 	if (!runtimeTracing?.enterSpan) return
-	try {
+	const attempt = Result.try(() => {
 		runtimeTracing.enterSpan(`kody.usage.${event.eventType}`, (span) => {
 			span.setAttribute('kody.user_id', event.userId)
 			span.setAttribute('kody.event_type', event.eventType)
@@ -563,8 +605,9 @@ function emitUsageSpan(event: UsageEvent) {
 				span.setAttribute('kody.error_name', errorName)
 			}
 		})
-	} catch (error) {
-		console.debug('usage-span-failed', error)
+	})
+	if (Result.isFailure(attempt)) {
+		console.debug('usage-span-failed', attempt.failure)
 	}
 }
 
@@ -574,8 +617,9 @@ function writeUsageDataPoint(
 	timestamp: string,
 ) {
 	if (!env.USAGE_EVENTS) return
-	try {
-		env.USAGE_EVENTS.writeDataPoint({
+	const analytics = env.USAGE_EVENTS
+	const attempt = Result.try(() => {
+		analytics.writeDataPoint({
 			indexes: [event.userId],
 			blobs: usageEventBlobs(event, timestamp),
 			doubles: [
@@ -591,145 +635,212 @@ function writeUsageDataPoint(
 					: []),
 			],
 		})
-	} catch (error) {
-		console.warn('usage-event-analytics-failed', error)
+	})
+	if (Result.isFailure(attempt)) {
+		console.warn('usage-event-analytics-failed', attempt.failure)
 	}
 }
 
-async function writeUsageRollup(
+const writeUsageRollup = Effect.fn('record-usage.writeUsageRollup')(function* (
 	env: UsageEnv,
 	event: UsageEvent,
 	timestamp: string,
 ) {
-	if (!env.APP_DB) {
+	const db = env.APP_DB
+	if (!db) {
 		console.debug('usage-rollup-skipped', 'missing APP_DB binding')
 		return
 	}
-	try {
-		const eventCount = usageEventCount(event)
-		await env.APP_DB.prepare(usageRollupUpsertStatement)
-			.bind(
-				event.userId,
-				event.eventType,
-				timestamp.slice(0, 7),
-				eventCount,
-				event.outcome === 'error' ? eventCount : 0,
-				event.outcome === 'caught' ? eventCount : 0,
-				Math.round(event.durationMs ?? 0),
-				Math.round(event.cpuMs ?? 0),
-				Math.round(event.bytes ?? 0),
-				timestamp,
-			)
-			.run()
-		await writeUsageAttributionDaily(env, event, timestamp, eventCount)
-		await writePackageAppVisitorAttributionDaily(
-			env,
-			event,
-			timestamp,
-			eventCount,
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				const eventCount = usageEventCount(event)
+				yield* d1('record-usage.writeUsageRollup.run', () =>
+					db
+						.prepare(usageRollupUpsertStatement)
+						.bind(
+							event.userId,
+							event.eventType,
+							timestamp.slice(0, 7),
+							eventCount,
+							event.outcome === 'error' ? eventCount : 0,
+							event.outcome === 'caught' ? eventCount : 0,
+							Math.round(event.durationMs ?? 0),
+							Math.round(event.cpuMs ?? 0),
+							Math.round(event.bytes ?? 0),
+							timestamp,
+						)
+						.run(),
+				)
+				yield* writeUsageAttributionDaily(env, event, timestamp, eventCount)
+				yield* writePackageAppVisitorAttributionDaily(
+					env,
+					event,
+					timestamp,
+					eventCount,
+				)
+				yield* writeUsageConnectionDaily(env, event, timestamp, eventCount)
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 		)
-		await writeUsageConnectionDaily(env, event, timestamp, eventCount)
-	} catch (error) {
-		console.warn('usage-rollup-failed', error)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.warn('usage-rollup-failed', error)
+		}
 	}
-}
+})
 
 /**
  * Local/dev path: stamp billable units into `usage_attribution_daily` so
  * `/account/usage` can show Where it went without Analytics Engine.
  * Production recomputes this table from AE hourly.
  */
-async function writeUsageAttributionDaily(
+const writeUsageAttributionDaily = Effect.fn(
+	'record-usage.writeUsageAttributionDaily',
+)(function* (
 	env: UsageEnv,
 	event: UsageEvent,
 	timestamp: string,
 	eventCount: number,
 ) {
-	if (!env.APP_DB) return
+	const db = env.APP_DB
+	if (!db) return
 	const meter = creditAttributionMeterFromUsageEventType(event.eventType)
 	if (!meter) return
 	const [actorUserId, automationSource] = resolvedUsageAttributionBlobs(event)
-	try {
-		await env.APP_DB.prepare(usageAttributionDailyUpsertStatement)
-			.bind(
-				event.userId,
-				timestamp.slice(0, 'YYYY-MM-DD'.length),
-				normalizeCreditAttributionPackageId(event.packageId),
-				meter,
-				eventCount,
-				timestamp,
-				actorUserId,
-				automationSource,
-			)
-			.run()
-	} catch (error) {
-		console.warn('usage-attribution-daily-failed', error)
-	}
-}
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				yield* d1('record-usage.writeUsageAttributionDaily.run', () =>
+					db
+						.prepare(usageAttributionDailyUpsertStatement)
+						.bind(
+							event.userId,
+							timestamp.slice(0, 'YYYY-MM-DD'.length),
+							normalizeCreditAttributionPackageId(event.packageId),
+							meter,
+							eventCount,
+							timestamp,
+							actorUserId,
+							automationSource,
+						)
+						.run(),
+				)
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
 
-async function writePackageAppVisitorAttributionDaily(
+			console.warn('usage-attribution-daily-failed', error)
+		}
+	}
+})
+
+const writePackageAppVisitorAttributionDaily = Effect.fn(
+	'record-usage.writePackageAppVisitorAttributionDaily',
+)(function* (
 	env: UsageEnv,
 	event: UsageEvent,
 	timestamp: string,
 	eventCount: number,
 ) {
-	if (!env.APP_DB || event.packageAppVisitorUserId === undefined) return
+	const db = env.APP_DB
+	if (!db || event.packageAppVisitorUserId === undefined) return
 	const meter = creditAttributionMeterFromUsageEventType(event.eventType)
 	const packageId = event.packageId?.trim()
 	if (!meter || !packageId) return
 	// Rows stay under the app's owning org so its Visitors view keeps every
 	// visitor; `billed_org_id` names a visiting org that paid (ADR 0095).
 	const billedOrgId = packageAppOwnerOrgIdBlob(event) ? event.userId : ''
-	try {
-		await env.APP_DB.prepare(packageAppVisitorAttributionDailyUpsertStatement)
-			.bind(
-				billedOrgId ? (event.packageAppOwnerOrgId?.trim() ?? '') : event.userId,
-				timestamp.slice(0, 'YYYY-MM-DD'.length),
-				packageId,
-				event.packageAppVisitorUserId,
-				meter,
-				eventCount,
-				timestamp,
-				billedOrgId,
-				packageAppVisitorProfileIdOf(event),
-			)
-			.run()
-	} catch (error) {
-		console.warn('package-app-visitor-attribution-daily-failed', error)
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				yield* d1(
+					'record-usage.writePackageAppVisitorAttributionDaily.run',
+					() =>
+						db
+							.prepare(packageAppVisitorAttributionDailyUpsertStatement)
+							.bind(
+								billedOrgId
+									? (event.packageAppOwnerOrgId?.trim() ?? '')
+									: event.userId,
+								timestamp.slice(0, 'YYYY-MM-DD'.length),
+								packageId,
+								event.packageAppVisitorUserId,
+								meter,
+								eventCount,
+								timestamp,
+								billedOrgId,
+								packageAppVisitorProfileIdOf(event),
+							)
+							.run(),
+				)
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.warn('package-app-visitor-attribution-daily-failed', error)
+		}
 	}
-}
+})
 
 /**
  * Local/dev path: add one event's units to its `usage_connection_daily` row
  * so the Connections page shows usage without Analytics Engine. Production
  * recomputes this table from AE hourly (`connection-usage-rollup.ts`).
  */
-async function writeUsageConnectionDaily(
+const writeUsageConnectionDaily = Effect.fn(
+	'record-usage.writeUsageConnectionDaily',
+)(function* (
 	env: UsageEnv,
 	event: UsageEvent,
 	timestamp: string,
 	eventCount: number,
 ) {
-	if (!env.APP_DB || !isConnectionUsageEventType(event.eventType)) return
+	const db = env.APP_DB
+	if (!db || !isConnectionUsageEventType(event.eventType)) return
 	const columns = connectionKeyColumns(event.connectionKey)
-	try {
-		await env.APP_DB.prepare(usageConnectionDailyUpsertStatement)
-			.bind(
-				event.userId,
-				timestamp.slice(0, 'YYYY-MM-DD'.length),
-				columns.credential_kind,
-				columns.holder_user_id,
-				columns.credential_id,
-				event.packageId?.trim() || '',
-				event.eventType,
-				eventCount,
-				timestamp,
-			)
-			.run()
-	} catch (error) {
-		console.warn('usage-connection-daily-failed', error)
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				yield* d1('record-usage.writeUsageConnectionDaily.run', () =>
+					db
+						.prepare(usageConnectionDailyUpsertStatement)
+						.bind(
+							event.userId,
+							timestamp.slice(0, 'YYYY-MM-DD'.length),
+							columns.credential_kind,
+							columns.holder_user_id,
+							columns.credential_id,
+							event.packageId?.trim() || '',
+							event.eventType,
+							eventCount,
+							timestamp,
+						)
+						.run(),
+				)
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.warn('usage-connection-daily-failed', error)
+		}
 	}
-}
+})
 
 function usageEventCount(event: UsageEvent) {
 	const count = event.eventCount

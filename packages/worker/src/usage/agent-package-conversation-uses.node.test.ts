@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -32,23 +33,27 @@ function seedPackages(
 test('recordAgentPackageConversationUse upserts idempotently per conversation', async () => {
 	const { sqlite, db } = createTestDb()
 	seedPackages(sqlite, [['pkg-1', 'mail', 'Mail helper']])
-	await recordAgentPackageConversationUse(
-		{ APP_DB: db },
-		{
-			userId: ownerIdFromStored('user-a'),
-			packageId: 'pkg-1',
-			conversationId: 'conv-1',
-			usedAt: '2026-07-01T10:00:00.000Z',
-		},
+	await runEdge(
+		recordAgentPackageConversationUse(
+			{ APP_DB: db },
+			{
+				userId: ownerIdFromStored('user-a'),
+				packageId: 'pkg-1',
+				conversationId: 'conv-1',
+				usedAt: '2026-07-01T10:00:00.000Z',
+			},
+		),
 	)
-	await recordAgentPackageConversationUse(
-		{ APP_DB: db },
-		{
-			userId: ownerIdFromStored('user-a'),
-			packageId: 'pkg-1',
-			conversationId: 'conv-1',
-			usedAt: '2026-07-01T12:00:00.000Z',
-		},
+	await runEdge(
+		recordAgentPackageConversationUse(
+			{ APP_DB: db },
+			{
+				userId: ownerIdFromStored('user-a'),
+				packageId: 'pkg-1',
+				conversationId: 'conv-1',
+				usedAt: '2026-07-01T12:00:00.000Z',
+			},
+		),
 	)
 
 	const rows = sqlite
@@ -77,13 +82,15 @@ test('recordAgentPackageConversationUse upserts idempotently per conversation', 
 
 test('recordAgentPackageConversationUses batches distinct package ids and skips missing APP_DB', async () => {
 	await expect(
-		recordAgentPackageConversationUse(
-			{},
-			{
-				userId: ownerIdFromStored('user-a'),
-				packageId: 'pkg-1',
-				conversationId: 'conv-1',
-			},
+		runEdge(
+			recordAgentPackageConversationUse(
+				{},
+				{
+					userId: ownerIdFromStored('user-a'),
+					packageId: 'pkg-1',
+					conversationId: 'conv-1',
+				},
+			),
 		),
 	).resolves.toBeUndefined()
 
@@ -92,14 +99,16 @@ test('recordAgentPackageConversationUses batches distinct package ids and skips 
 		['pkg-a', 'alpha', 'Alpha pack'],
 		['pkg-b', 'bravo', 'Bravo pack'],
 	])
-	await recordAgentPackageConversationUses(
-		{ APP_DB: db },
-		{
-			userId: ownerIdFromStored('user-a'),
-			packageIds: ['pkg-a', 'pkg-a', 'pkg-b'],
-			conversationId: 'c1',
-			usedAt: '2026-07-10T00:00:00.000Z',
-		},
+	await runEdge(
+		recordAgentPackageConversationUses(
+			{ APP_DB: db },
+			{
+				userId: ownerIdFromStored('user-a'),
+				packageIds: ['pkg-a', 'pkg-a', 'pkg-b'],
+				conversationId: 'c1',
+				usedAt: '2026-07-10T00:00:00.000Z',
+			},
+		),
 	)
 
 	const rows = sqlite

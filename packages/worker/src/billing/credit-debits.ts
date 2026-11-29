@@ -1,4 +1,3 @@
-// effect-edge: Billing callbacks and waitUntil require Promises
 /**
  * Hourly credit debit lane. Runs right after `usage_aggregation` recomputes
  * `usage_rollups`, so debits only ever read a freshly recomputed month.
@@ -39,7 +38,6 @@
  * next run continues past the last wallet this one reached.
  */
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outboundCause,
@@ -346,23 +344,21 @@ const debitOneWallet = Effect.fn('credit-debits.debitOneWallet')(
 				db: input.env.APP_DB,
 				orgId: userId,
 				sendOne: (target) =>
-					runEdge(
-						Effect.fn('credit-debits.sendOne')(function* (
-							recipient: typeof target,
-						) {
-							yield* legacy(
-								'credit-debits.sendOne.sendCreditLowBalanceEmail',
-								() =>
-									sendCreditLowBalanceEmail({
-										env: input.env,
-										email: recipient.email,
-										userId: recipient.userId,
-										balanceMicroUsd: nextBalance,
-										now: input.now,
-									}),
-							)
-						})(target),
-					),
+					Effect.fn('credit-debits.sendOne')(function* (
+						recipient: typeof target,
+					) {
+						yield* legacy(
+							'credit-debits.sendOne.sendCreditLowBalanceEmail',
+							() =>
+								sendCreditLowBalanceEmail({
+									env: input.env,
+									email: recipient.email,
+									userId: recipient.userId,
+									balanceMicroUsd: nextBalance,
+									now: input.now,
+								}),
+						)
+					})(target),
 			}).pipe(
 				Effect.catch((failure) =>
 					Effect.gen(function* () {

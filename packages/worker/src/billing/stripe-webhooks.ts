@@ -414,29 +414,27 @@ const handleInvoicePaymentFailed = Effect.fn(
 				db: input.env.APP_DB,
 				orgId,
 				sendOne: (target) =>
-					runEdge(
-						Effect.fn('stripe-webhooks.sendOne')(function* (
-							recipient: typeof target,
-						) {
-							yield* Effect.gen(function* () {
-								const resolved0 = yield* legacy(
-									'stripe-webhooks.sendOne.readSignupOrgSlug',
-									() => readSignupOrgSlug(input.env.APP_DB, orgId),
-								)
-								return yield* legacy(
-									'stripe-webhooks.sendOne.sendPaymentFailedEmail',
-									() =>
-										sendPaymentFailedEmail({
-											env: input.env,
-											email: recipient.email,
-											userId: recipient.userId,
-											orgSlug: resolved0,
-											day,
-										}),
-								)
-							})
-						})(target),
-					),
+					Effect.fn('stripe-webhooks.sendOne')(function* (
+						recipient: typeof target,
+					) {
+						yield* Effect.gen(function* () {
+							const resolved0 = yield* legacy(
+								'stripe-webhooks.sendOne.readSignupOrgSlug',
+								() => readSignupOrgSlug(input.env.APP_DB, orgId),
+							)
+							return yield* legacy(
+								'stripe-webhooks.sendOne.sendPaymentFailedEmail',
+								() =>
+									sendPaymentFailedEmail({
+										env: input.env,
+										email: recipient.email,
+										userId: recipient.userId,
+										orgSlug: resolved0,
+										day,
+									}),
+							)
+						})
+					})(target),
 			}).pipe(
 				Effect.catch((failure) =>
 					Effect.gen(function* () {

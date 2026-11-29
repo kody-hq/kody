@@ -1,3 +1,11 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import {
+	d1,
+	kv as kvCall,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	IllegalStateTransitionError,
 	nextState,
@@ -765,22 +773,25 @@ export function foldPackageOwnerSpikeWindows(input: {
 	return windows.sort((left, right) => right.errors - left.errors)
 }
 
-export async function loadPackageOwnersByPackageIds(
-	db: D1Database,
-	packageIds: ReadonlyArray<string>,
-) {
+export const loadPackageOwnersByPackageIds = Effect.fn(
+	'package-owner-error-spike.loadPackageOwnersByPackageIds',
+)(function* (db: D1Database, packageIds: ReadonlyArray<string>) {
 	const owners = new Map<string, { ownerId: string; kodyId: string }>()
 	for (const chunk of chunkArray([...packageIds], maxSqlBindingsPerChunk)) {
 		if (chunk.length === 0) continue
 		const placeholders = chunk.map(() => '?').join(', ')
-		const result = await db
-			.prepare(
-				`SELECT id, user_id, kody_id
+		const result = yield* d1(
+			'package-owner-error-spike.loadPackageOwnersByPackageIds.all',
+			() =>
+				db
+					.prepare(
+						`SELECT id, user_id, kody_id
 				FROM saved_packages
 				WHERE id IN (${placeholders})${andLiveDeletedAtSql()}`,
-			)
-			.bind(...chunk)
-			.all<{ id: string; user_id: string; kody_id: string }>()
+					)
+					.bind(...chunk)
+					.all<{ id: string; user_id: string; kody_id: string }>(),
+		)
 		for (const row of result.results ?? []) {
 			const ownerId = row.user_id.trim()
 			const kodyId = row.kody_id.trim()
@@ -789,26 +800,45 @@ export async function loadPackageOwnersByPackageIds(
 		}
 	}
 	return owners
-}
+})
 
-export async function loadPackageOwnerSpikeState(
+export const loadPackageOwnerSpikeState = Effect.fn(
+	'package-owner-error-spike.loadPackageOwnerSpikeState',
+)(function* (
 	kv: KVNamespace,
 	ownerId: string,
-): Promise<PackageOwnerSpikeState | null> {
-	try {
-		return parsePackageOwnerSpikeState(
-			await kv.get(packageOwnerErrorSpikeKvKey(ownerId), 'json'),
+): Effect.fn.Return<PackageOwnerSpikeState | null, unknown> {
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				return parsePackageOwnerSpikeState(
+					yield* kvCall(
+						'package-owner-error-spike.loadPackageOwnerSpikeState.get',
+						() => kv.get(packageOwnerErrorSpikeKvKey(ownerId), 'json'),
+					),
+				)
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 		)
-	} catch (error) {
-		console.debug('package-owner-error-spike-state-read-failed', {
-			ownerId,
-			error,
-		})
-		return null
-	}
-}
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
 
-export async function writePackageOwnerSpikeState(input: {
+			console.debug('package-owner-error-spike-state-read-failed', {
+				ownerId,
+				error,
+			})
+			return null
+		} else {
+			return attempt.success
+		}
+	}
+})
+
+export const writePackageOwnerSpikeState = Effect.fn(
+	'package-owner-error-spike.writePackageOwnerSpikeState',
+)(function* (input: {
 	kv: KVNamespace
 	ownerId: string
 	state: PackageOwnerSpikeState
@@ -840,10 +870,14 @@ export async function writePackageOwnerSpikeState(input: {
 			})(),
 		)
 	}
-	await input.kv.put(
-		packageOwnerErrorSpikeKvKey(input.ownerId),
-		JSON.stringify(input.state),
-		{ expirationTtl: stateTtlSeconds },
+	yield* kvCall(
+		'package-owner-error-spike.writePackageOwnerSpikeState.put',
+		() =>
+			input.kv.put(
+				packageOwnerErrorSpikeKvKey(input.ownerId),
+				JSON.stringify(input.state),
+				{ expirationTtl: stateTtlSeconds },
+			),
 	)
 	const previous = input.previousStatus ?? null
 	if (input.indexDraft) {
@@ -856,7 +890,7 @@ export async function writePackageOwnerSpikeState(input: {
 		return
 	}
 	// Fallback path (tests / single-owner writes): one index rewrite.
-	const existing = await readAlertedOwnerIndex(input.kv)
+	const existing = yield* readAlertedOwnerIndex(input.kv)
 	const draft: AlertedOwnerIndexDraft = {
 		ownerIds: new Set(existing),
 		dirty: false,
@@ -868,9 +902,9 @@ export async function writePackageOwnerSpikeState(input: {
 		previousStatus: previous,
 	})
 	if (draft.dirty) {
-		await writeAlertedOwnerIndex(input.kv, [...draft.ownerIds])
+		yield* writeAlertedOwnerIndex(input.kv, [...draft.ownerIds])
 	}
-}
+})
 
 function isIndexedSpikeStatus(status: PackageOwnerSpikeStateStatus | null) {
 	return status === 'alerted' || status === 'pending'
@@ -895,30 +929,51 @@ function applyAlertedOwnerIndexMembership(input: {
 	}
 }
 
-async function readAlertedOwnerIndex(kv: KVNamespace): Promise<Array<string>> {
-	try {
-		const value = await kv.get(packageOwnerErrorSpikeAlertedIndexKvKey, 'json')
-		if (!Array.isArray(value)) return []
-		return value.filter(
-			(entry): entry is string =>
-				typeof entry === 'string' && entry.trim().length > 0,
+const readAlertedOwnerIndex = Effect.fn(
+	'package-owner-error-spike.readAlertedOwnerIndex',
+)(function* (kv: KVNamespace): Effect.fn.Return<Array<string>, unknown> {
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				const value = yield* kvCall(
+					'package-owner-error-spike.readAlertedOwnerIndex.get',
+					() => kv.get(packageOwnerErrorSpikeAlertedIndexKvKey, 'json'),
+				)
+				if (!Array.isArray(value)) return []
+				return value.filter(
+					(entry): entry is string =>
+						typeof entry === 'string' && entry.trim().length > 0,
+				)
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 		)
-	} catch (error) {
-		console.debug('package-owner-error-spike-alerted-index-read-failed', error)
-		return []
-	}
-}
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
 
-async function writeAlertedOwnerIndex(
-	kv: KVNamespace,
-	ownerIds: Iterable<string>,
-) {
-	await kv.put(
-		packageOwnerErrorSpikeAlertedIndexKvKey,
-		JSON.stringify([...new Set(ownerIds)].sort()),
-		{ expirationTtl: stateTtlSeconds },
+			console.debug(
+				'package-owner-error-spike-alerted-index-read-failed',
+				error,
+			)
+			return []
+		} else {
+			return attempt.success
+		}
+	}
+})
+
+const writeAlertedOwnerIndex = Effect.fn(
+	'package-owner-error-spike.writeAlertedOwnerIndex',
+)(function* (kv: KVNamespace, ownerIds: Iterable<string>) {
+	yield* kvCall('package-owner-error-spike.writeAlertedOwnerIndex.put', () =>
+		kv.put(
+			packageOwnerErrorSpikeAlertedIndexKvKey,
+			JSON.stringify([...new Set(ownerIds)].sort()),
+			{ expirationTtl: stateTtlSeconds },
+		),
 	)
-}
+})
 
 export type PackageOwnerErrorSpikeRefreshResult =
 	| {
@@ -936,15 +991,17 @@ export type PackageOwnerErrorSpikeRefreshResult =
  * Recompute the last completed UTC hour per package owner and apply
  * ok↔alerted transitions. Callers send mail / admin events for `alert`.
  */
-export async function refreshPackageOwnerErrorSpikes(input: {
+export const refreshPackageOwnerErrorSpikes = Effect.fn(
+	'package-owner-error-spike.refreshPackageOwnerErrorSpikes',
+)(function* (input: {
 	env: PackageOwnerErrorSpikeEnv
 	now?: Date
 	onAlert?: (input: {
 		ownerId: string
 		window: PackageOwnerSpikeWindow
 		state: PackageOwnerSpikeState
-	}) => Promise<void>
-}): Promise<PackageOwnerErrorSpikeRefreshResult> {
+	}) => Effect.Effect<void, unknown>
+}): Effect.fn.Return<PackageOwnerErrorSpikeRefreshResult, unknown> {
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	const db = input.env.APP_DB
 	if (!kv) return { status: 'skipped', reason: 'no_kv' }
@@ -956,42 +1013,52 @@ export async function refreshPackageOwnerErrorSpikes(input: {
 		return { status: 'skipped', reason: 'missing-analytics-config' }
 	}
 
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const windowEnd = alignToUtcHour(now)
 	const windowStart = new Date(windowEnd.getTime() - 60 * 60 * 1000)
 	const dataset = resolveUsageEventsDataset(input.env)
 	const baseUrl =
 		input.env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com'
 
-	let packageRows: Array<PackageOwnerErrorSpikePackageRow>
-	let accountRows: Array<PackageOwnerErrorSpikeAccountRow>
-	try {
-		;[packageRows, accountRows] = await Promise.all([
-			queryAnalyticsEngineSql<PackageOwnerErrorSpikePackageRow>({
-				accountId,
-				apiToken,
-				baseUrl,
-				query: buildPackageOwnerErrorSpikePackageQuery({
-					dataset,
-					windowStart,
-					windowEnd,
-				}),
-			}),
-			queryAnalyticsEngineSql<PackageOwnerErrorSpikeAccountRow>({
-				accountId,
-				apiToken,
-				baseUrl,
-				query: buildPackageOwnerErrorSpikeAccountQuery({
-					dataset,
-					windowStart,
-					windowEnd,
-				}),
-			}),
-		])
-	} catch (error) {
+	const packageRowsAttempt = yield* Effect.result(
+		Effect.gen(function* () {
+			return yield* Effect.all(
+				[
+					queryAnalyticsEngineSql<PackageOwnerErrorSpikePackageRow>({
+						accountId,
+						apiToken,
+						baseUrl,
+						query: buildPackageOwnerErrorSpikePackageQuery({
+							dataset,
+							windowStart,
+							windowEnd,
+						}),
+					}),
+					queryAnalyticsEngineSql<PackageOwnerErrorSpikeAccountRow>({
+						accountId,
+						apiToken,
+						baseUrl,
+						query: buildPackageOwnerErrorSpikeAccountQuery({
+							dataset,
+							windowStart,
+							windowEnd,
+						}),
+					}),
+				],
+				{ concurrency: 'unbounded' },
+			)
+		}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+	)
+	if (packageRowsAttempt._tag === 'Failure') {
+		const error =
+			packageRowsAttempt.failure instanceof OutboundCallError
+				? outboundCause(packageRowsAttempt.failure)
+				: packageRowsAttempt.failure
+
 		console.warn('package-owner-error-spike-query-failed', error)
 		return { status: 'skipped', reason: 'query_failed' }
 	}
+	const [packageRows, accountRows] = packageRowsAttempt.success
 
 	const packageIds = [
 		...new Set(
@@ -1000,13 +1067,21 @@ export async function refreshPackageOwnerErrorSpikes(input: {
 				.filter((id) => id.length > 0),
 		),
 	]
-	let packageOwners: Map<string, { ownerId: string; kodyId: string }>
-	try {
-		packageOwners = await loadPackageOwnersByPackageIds(db, packageIds)
-	} catch (error) {
+	const packageOwnersAttempt = yield* Effect.result(
+		Effect.gen(function* () {
+			return yield* loadPackageOwnersByPackageIds(db, packageIds)
+		}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+	)
+	if (packageOwnersAttempt._tag === 'Failure') {
+		const error =
+			packageOwnersAttempt.failure instanceof OutboundCallError
+				? outboundCause(packageOwnersAttempt.failure)
+				: packageOwnersAttempt.failure
+
 		console.warn('package-owner-error-spike-package-owners-failed', error)
 		return { status: 'skipped', reason: 'query_failed' }
 	}
+	const packageOwners = packageOwnersAttempt.success
 
 	const windows = foldPackageOwnerSpikeWindows({
 		windowStart,
@@ -1016,7 +1091,7 @@ export async function refreshPackageOwnerErrorSpikes(input: {
 		packageOwners,
 	}).slice(0, packageOwnerErrorSpikeMaxOwnersPerSweep)
 
-	const indexedOwnerIds = await readAlertedOwnerIndex(kv)
+	const indexedOwnerIds = yield* readAlertedOwnerIndex(kv)
 	const indexDraft: AlertedOwnerIndexDraft = {
 		ownerIds: new Set(indexedOwnerIds),
 		dirty: false,
@@ -1028,13 +1103,13 @@ export async function refreshPackageOwnerErrorSpikes(input: {
 
 	for (const window of windows) {
 		evaluated.add(window.ownerId)
-		const previous = await loadPackageOwnerSpikeState(kv, window.ownerId)
+		const previous = yield* loadPackageOwnerSpikeState(kv, window.ownerId)
 		const transition = evaluatePackageOwnerSpikeTransition({
 			previous,
 			window,
 			now,
 		})
-		const outcome = await applyPackageOwnerSpikeTransition({
+		const outcome = yield* applyPackageOwnerSpikeTransition({
 			kv,
 			ownerId: window.ownerId,
 			previous,
@@ -1055,7 +1130,7 @@ export async function refreshPackageOwnerErrorSpikes(input: {
 	// action none leaves state and the index untouched.
 	for (const ownerId of indexedOwnerIds) {
 		if (evaluated.has(ownerId)) continue
-		const previous = await loadPackageOwnerSpikeState(kv, ownerId)
+		const previous = yield* loadPackageOwnerSpikeState(kv, ownerId)
 		if (!previous || !isIndexedSpikeStatus(previous.status)) continue
 		const transition = evaluatePackageOwnerSpikeTransition({
 			previous,
@@ -1066,7 +1141,7 @@ export async function refreshPackageOwnerErrorSpikes(input: {
 			evaluated.add(ownerId)
 			continue
 		}
-		const outcome = await applyPackageOwnerSpikeTransition({
+		const outcome = yield* applyPackageOwnerSpikeTransition({
 			kv,
 			ownerId,
 			previous,
@@ -1084,13 +1159,23 @@ export async function refreshPackageOwnerErrorSpikes(input: {
 	// One index write per sweep (Workers KV: 1 write/sec/key). Owner states
 	// are already committed, so a failed index write cannot re-send emails.
 	if (indexDraft.dirty) {
-		try {
-			await writeAlertedOwnerIndex(kv, indexDraft.ownerIds)
-		} catch (error) {
-			console.warn(
-				'package-owner-error-spike-alerted-index-write-failed',
-				error,
+		{
+			const attempt = yield* Effect.result(
+				Effect.gen(function* () {
+					yield* writeAlertedOwnerIndex(kv, indexDraft.ownerIds)
+				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 			)
+			if (attempt._tag === 'Failure') {
+				const error =
+					attempt.failure instanceof OutboundCallError
+						? outboundCause(attempt.failure)
+						: attempt.failure
+
+				console.warn(
+					'package-owner-error-spike-alerted-index-write-failed',
+					error,
+				)
+			}
 		}
 	}
 
@@ -1100,9 +1185,11 @@ export async function refreshPackageOwnerErrorSpikes(input: {
 		alerted,
 		rearmed,
 	}
-}
+})
 
-async function applyPackageOwnerSpikeTransition(input: {
+const applyPackageOwnerSpikeTransition = Effect.fn(
+	'package-owner-error-spike.applyPackageOwnerSpikeTransition',
+)(function* (input: {
 	kv: KVNamespace
 	ownerId: string
 	previous: PackageOwnerSpikeState | null
@@ -1113,9 +1200,9 @@ async function applyPackageOwnerSpikeTransition(input: {
 		ownerId: string
 		window: PackageOwnerSpikeWindow
 		state: PackageOwnerSpikeState
-	}) => Promise<void>
+	}) => Effect.Effect<void, unknown>
 	indexDraft: AlertedOwnerIndexDraft
-}): Promise<{ alerted: number; rearmed: number }> {
+}): Effect.fn.Return<{ alerted: number; rearmed: number }, unknown> {
 	const previousStatus = input.previous?.status ?? null
 	const { transition } = input
 
@@ -1126,7 +1213,7 @@ async function applyPackageOwnerSpikeTransition(input: {
 				state: transition.next,
 			}) ?? input.window
 		if (!deliveryWindow || !transition.next.spike) {
-			await writePackageOwnerSpikeState({
+			yield* writePackageOwnerSpikeState({
 				kv: input.kv,
 				ownerId: input.ownerId,
 				state: emptyOwnerSpikeState(),
@@ -1151,53 +1238,64 @@ async function applyPackageOwnerSpikeTransition(input: {
 			spike: transition.next.spike,
 		}
 
-		if (input.onAlert) {
-			try {
-				await input.onAlert({
-					ownerId: input.ownerId,
-					window: deliveryWindow,
-					state: pendingBase,
-				})
-			} catch (error) {
-				console.warn('package-owner-error-spike-alert-callback-failed', {
-					ownerId: input.ownerId,
-					error,
-				})
-				const attempts = pendingBase.deliveryAttempts + 1
-				const failedPending: PackageOwnerSpikeState = {
-					...pendingBase,
-					deliveryAttempts: attempts,
-					pendingSince: pendingBase.pendingSince ?? input.now.toISOString(),
-				}
-				if (
-					isPendingSpikeExpired({
-						state: failedPending,
-						now: input.now,
+		const { onAlert } = input
+		if (onAlert) {
+			{
+				const attempt = yield* Effect.result(
+					Effect.gen(function* () {
+						yield* onAlert({
+							ownerId: input.ownerId,
+							window: deliveryWindow,
+							state: pendingBase,
+						})
+					}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+				)
+				if (attempt._tag === 'Failure') {
+					const error =
+						attempt.failure instanceof OutboundCallError
+							? outboundCause(attempt.failure)
+							: attempt.failure
+
+					console.warn('package-owner-error-spike-alert-callback-failed', {
+						ownerId: input.ownerId,
+						error,
 					})
-				) {
-					await writePackageOwnerSpikeState({
+					const attempts = pendingBase.deliveryAttempts + 1
+					const failedPending: PackageOwnerSpikeState = {
+						...pendingBase,
+						deliveryAttempts: attempts,
+						pendingSince: pendingBase.pendingSince ?? input.now.toISOString(),
+					}
+					if (
+						isPendingSpikeExpired({
+							state: failedPending,
+							now: input.now,
+						})
+					) {
+						yield* writePackageOwnerSpikeState({
+							kv: input.kv,
+							ownerId: input.ownerId,
+							state: {
+								...emptyOwnerSpikeState(),
+								lastActivityAt: failedPending.lastActivityAt,
+								lastWindowEnd: failedPending.lastWindowEnd,
+							},
+							previousStatus,
+							indexDraft: input.indexDraft,
+						})
+						return { alerted: 0, rearmed: 1 }
+					}
+					// Retain the triggering snapshot so a quieter next hour still
+					// retries delivery instead of dropping the episode.
+					yield* writePackageOwnerSpikeState({
 						kv: input.kv,
 						ownerId: input.ownerId,
-						state: {
-							...emptyOwnerSpikeState(),
-							lastActivityAt: failedPending.lastActivityAt,
-							lastWindowEnd: failedPending.lastWindowEnd,
-						},
+						state: failedPending,
 						previousStatus,
 						indexDraft: input.indexDraft,
 					})
-					return { alerted: 0, rearmed: 1 }
+					return { alerted: 0, rearmed: 0 }
 				}
-				// Retain the triggering snapshot so a quieter next hour still
-				// retries delivery instead of dropping the episode.
-				await writePackageOwnerSpikeState({
-					kv: input.kv,
-					ownerId: input.ownerId,
-					state: failedPending,
-					previousStatus,
-					indexDraft: input.indexDraft,
-				})
-				return { alerted: 0, rearmed: 0 }
 			}
 		}
 
@@ -1209,7 +1307,7 @@ async function applyPackageOwnerSpikeTransition(input: {
 					? ('REFRESH' as const)
 					: ('DELIVER' as const),
 		})
-		await writePackageOwnerSpikeState({
+		yield* writePackageOwnerSpikeState({
 			kv: input.kv,
 			ownerId: input.ownerId,
 			state: {
@@ -1225,7 +1323,7 @@ async function applyPackageOwnerSpikeTransition(input: {
 		return { alerted: 1, rearmed: 0 }
 	}
 
-	await writePackageOwnerSpikeState({
+	yield* writePackageOwnerSpikeState({
 		kv: input.kv,
 		ownerId: input.ownerId,
 		state: transition.next,
@@ -1236,7 +1334,7 @@ async function applyPackageOwnerSpikeTransition(input: {
 		return { alerted: 0, rearmed: 1 }
 	}
 	return { alerted: 0, rearmed: 0 }
-}
+})
 
 function toAnalyticsDateTime(date: Date) {
 	return date.toISOString().slice(0, 19).replace('T', ' ')

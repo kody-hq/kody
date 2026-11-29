@@ -1,7 +1,5 @@
-// effect-edge: billing recipient callback must return a Promise
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outboundCause,
@@ -456,50 +454,48 @@ const sendThresholdEmailIfNeeded = Effect.fn(
 					db: input.env.APP_DB,
 					orgId: input.ownerId,
 					sendOne: (recipient) =>
-						runEdge(
-							Effect.fn('user-entitlement-warning-emails.sendOne')(
-								function* (recipient) {
-									const attempt = yield* Effect.result(
-										legacy(
-											'user-entitlement-warning-emails.sendOne.sendGatedTransactionalEmail',
-											() =>
-												sendGatedTransactionalEmail({
-													db: input.env.APP_DB,
-													config: {
-														accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-														apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-														apiToken: input.env.CLOUDFLARE_API_TOKEN,
-													},
-													category: 'holdable',
-													kind: 'entitlement_warning',
-													message: {
-														to: recipient.email,
-														from: input.emailConfig.fromEmail,
-														subject: email.subject,
-														html: email.html,
-														text: email.text,
-													},
-												}),
-										),
+						Effect.fn('user-entitlement-warning-emails.sendOne')(
+							function* (recipient) {
+								const attempt = yield* Effect.result(
+									legacy(
+										'user-entitlement-warning-emails.sendOne.sendGatedTransactionalEmail',
+										() =>
+											sendGatedTransactionalEmail({
+												db: input.env.APP_DB,
+												config: {
+													accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+													apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+													apiToken: input.env.CLOUDFLARE_API_TOKEN,
+												},
+												category: 'holdable',
+												kind: 'entitlement_warning',
+												message: {
+													to: recipient.email,
+													from: input.emailConfig.fromEmail,
+													subject: email.subject,
+													html: email.html,
+													text: email.text,
+												},
+											}),
+									),
+								)
+								if (attempt._tag === 'Failure') {
+									console.warn(
+										'user-entitlement-warning-send-failed',
+										attempt.failure,
 									)
-									if (attempt._tag === 'Failure') {
-										console.warn(
-											'user-entitlement-warning-send-failed',
-											attempt.failure,
-										)
-										return
-									}
-									const sendResult = attempt.success
-									if (!sendResult.ok) {
-										console.warn('user-entitlement-warning-send-skipped', {
-											reason: sendResult.error ?? 'unconfigured',
-										})
-										return
-									}
-									anySent = true
-								},
-							)(recipient),
-						),
+									return
+								}
+								const sendResult = attempt.success
+								if (!sendResult.ok) {
+									console.warn('user-entitlement-warning-send-skipped', {
+										reason: sendResult.error ?? 'unconfigured',
+									})
+									return
+								}
+								anySent = true
+							},
+						)(recipient),
 				})
 			}),
 		)

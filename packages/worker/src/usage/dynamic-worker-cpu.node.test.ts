@@ -1,10 +1,12 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
-const recordUsage = vi.hoisted(() => vi.fn(async () => undefined))
+const recordUsage = vi.hoisted(() => vi.fn(() => Effect.void))
 
 vi.mock('./record-usage.ts', () => ({ recordUsage }))
 
@@ -30,11 +32,13 @@ const props = { userId: ownerIdFromStored('user-1'), workerId: 'dw_abc' }
 const usageEnv = { USAGE_EVENTS: { writeDataPoint() {} } }
 
 test('records the platform cpuTime, with wall time only as duration', async () => {
-	await recordDynamicWorkerCpu({
-		env: usageEnv as never,
-		props,
-		event: { cpuTime: 12.6, wallTime: 830.2, outcome: 'ok' },
-	})
+	await runEdge(
+		recordDynamicWorkerCpu({
+			env: usageEnv as never,
+			props,
+			event: { cpuTime: 12.6, wallTime: 830.2, outcome: 'ok' },
+		}),
+	)
 	expect(recordUsage).toHaveBeenCalledWith(usageEnv, {
 		userId: ownerIdFromStored('user-1'),
 		eventType: 'dynamic_worker_cpu',
@@ -46,11 +50,13 @@ test('records the platform cpuTime, with wall time only as duration', async () =
 })
 
 test('failed invocations record as errors and zero CPU still counts delivery', async () => {
-	await recordDynamicWorkerCpu({
-		env: usageEnv as never,
-		props,
-		event: { cpuTime: 0, wallTime: 5, outcome: 'exceededCpu' },
-	})
+	await runEdge(
+		recordDynamicWorkerCpu({
+			env: usageEnv as never,
+			props,
+			event: { cpuTime: 0, wallTime: 5, outcome: 'exceededCpu' },
+		}),
+	)
 	expect(recordUsage).toHaveBeenCalledWith(
 		usageEnv,
 		expect.objectContaining({ cpuMs: 0, outcome: 'error' }),
@@ -58,21 +64,27 @@ test('failed invocations record as errors and zero CPU still counts delivery', a
 })
 
 test('missing users, non-numeric CPU, and no Analytics Engine are skipped', async () => {
-	await recordDynamicWorkerCpu({
-		env: {} as never,
-		props,
-		event: { cpuTime: 4, wallTime: 5, outcome: 'ok' },
-	})
-	await recordDynamicWorkerCpu({
-		env: usageEnv as never,
-		props: { userId: '' as OwnerId, workerId: 'dw_abc' },
-		event: { cpuTime: 4, wallTime: 5, outcome: 'ok' },
-	})
-	await recordDynamicWorkerCpu({
-		env: usageEnv as never,
-		props,
-		event: { cpuTime: Number.NaN, wallTime: 5, outcome: 'ok' },
-	})
+	await runEdge(
+		recordDynamicWorkerCpu({
+			env: {} as never,
+			props,
+			event: { cpuTime: 4, wallTime: 5, outcome: 'ok' },
+		}),
+	)
+	await runEdge(
+		recordDynamicWorkerCpu({
+			env: usageEnv as never,
+			props: { userId: '' as OwnerId, workerId: 'dw_abc' },
+			event: { cpuTime: 4, wallTime: 5, outcome: 'ok' },
+		}),
+	)
+	await runEdge(
+		recordDynamicWorkerCpu({
+			env: usageEnv as never,
+			props,
+			event: { cpuTime: Number.NaN, wallTime: 5, outcome: 'ok' },
+		}),
+	)
 	expect(recordUsage).not.toHaveBeenCalled()
 })
 
@@ -154,11 +166,13 @@ test('unsampled or malformed package-app traces are skipped', () => {
 
 test('package-app samples go to the RunLog and never to usage metering', async () => {
 	recordUsage.mockClear()
-	await recordPackageAppCpuSample({
-		env: usageEnv as never,
-		props: packageAppProps,
-		event: packageAppTrace({ marker: { cold: false, requestId } }),
-	})
+	await runEdge(
+		recordPackageAppCpuSample({
+			env: usageEnv as never,
+			props: packageAppProps,
+			event: packageAppTrace({ marker: { cold: false, requestId } }),
+		}),
+	)
 	expect(recordUsage).not.toHaveBeenCalled()
 	expect(runLogRpc).toHaveBeenCalledWith({
 		env: usageEnv,

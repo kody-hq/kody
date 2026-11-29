@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outboundCause,
+	OutboundCallError,
+	d1,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { resolveUserEntitlementFromRow } from '#worker/entitlements/service.ts'
@@ -41,25 +48,30 @@ export type UsageCampaignCandidate = {
  * Live reads that sit beside the user stamps: distinct inbound clientIds
  * (paged grants, not grant count), jobs, execute-rollup depth, stock caps.
  */
-export async function gatherUsageCampaignSnapshot(input: {
+export const gatherUsageCampaignSnapshot = Effect.fn(
+	'campaign-inputs.gatherUsageCampaignSnapshot',
+)(function* (input: {
 	env: Env
 	user: UsageCampaignCandidate
 	now: Date
-}): Promise<UsageCampaignSnapshot> {
-	const [clients, jobs, execute, nearCap] = await Promise.all([
-		countDistinctInboundClients(input.env, input.user.stable_user_id),
-		readJobActivity(input.env, input.user.stable_user_id),
-		readMonthlyExecuteCount(
-			input.env.APP_DB,
-			input.user.stable_user_id,
-			input.now,
-		),
-		readNearStockCap({
-			db: input.env.APP_DB,
-			user: input.user,
-			now: input.now,
-		}),
-	])
+}): Effect.fn.Return<UsageCampaignSnapshot, unknown> {
+	const [clients, jobs, execute, nearCap] = yield* Effect.all(
+		[
+			countDistinctInboundClients(input.env, input.user.stable_user_id),
+			readJobActivity(input.env, input.user.stable_user_id),
+			readMonthlyExecuteCount(
+				input.env.APP_DB,
+				input.user.stable_user_id,
+				input.now,
+			),
+			readNearStockCap({
+				db: input.env.APP_DB,
+				user: input.user,
+				now: input.now,
+			}),
+		],
+		{ concurrency: 'unbounded' },
+	)
 
 	return {
 		emailVerifiedAt: input.user.email_verified_at,
@@ -83,7 +95,7 @@ export async function gatherUsageCampaignSnapshot(input: {
 		username: input.user.username,
 		now: input.now,
 	}
-}
+})
 
 export function isStripePaidPlan(stripePlan: string | null) {
 	const parsed = parseStripePlanName(stripePlan)
@@ -104,106 +116,169 @@ export function isStrongRecentUse(input: {
 	return input.now.getTime() - lastActive < usageCampaignStrongUseActiveMs
 }
 
-async function countDistinctInboundClients(env: Env, userId: OwnerId) {
-	const helpers = await resolveOAuthHelpers<OAuthGrantListHelpers>(env)
-	return countDistinctInboundClientIds(helpers, userId)
-}
+const countDistinctInboundClients = Effect.fn(
+	'campaign-inputs.countDistinctInboundClients',
+)(function* (env: Env, userId: OwnerId) {
+	const helpers = yield* legacy(
+		'campaign-inputs.countDistinctInboundClients.resolveOAuthHelpers',
+		() => resolveOAuthHelpers<OAuthGrantListHelpers>(env),
+	)
+	return yield* countDistinctInboundClientIds(helpers, userId)
+})
 
-async function readJobActivity(env: Env, userId: string) {
-	try {
-		const jobs = await jobsData(env).listJobsForUser({ userId })
-		let hasEnabledScheduledJob = false
-		let lastJobActivityAt: string | null = null
-		for (const job of jobs) {
-			if (job.record.enabled && !job.record.killSwitchEnabled) {
-				hasEnabledScheduledJob = true
-			}
-			const runAt = job.record.lastRunAt
-			if (runAt && (lastJobActivityAt == null || runAt > lastJobActivityAt)) {
-				lastJobActivityAt = runAt
-			}
-		}
-		return {
-			hasEnabledScheduledJob,
-			lastJobActivityAt,
-			listingFailed: false,
-		}
-	} catch (error) {
-		console.warn('usage-campaign-jobs-read-failed', error)
-		return {
-			hasEnabledScheduledJob: false,
-			lastJobActivityAt: null,
-			listingFailed: true,
-		}
-	}
-}
-
-async function readMonthlyExecuteCount(
-	db: D1Database,
+const readJobActivity = Effect.fn('campaign-inputs.readJobActivity')(function* (
+	env: Env,
 	userId: string,
-	now: Date,
 ) {
-	try {
-		const row = await db
-			.prepare(
-				`SELECT event_count FROM usage_rollups
-				 WHERE user_id = ? AND metric = 'execute' AND month = ?`,
-			)
-			.bind(userId, utcMonthKey(now))
-			.first<{ event_count: number }>()
-		return {
-			eventCount: Number(row?.event_count ?? 0),
-			readFailed: false,
-		}
-	} catch (error) {
-		console.warn('usage-campaign-execute-read-failed', error)
-		return {
-			eventCount: 0,
-			readFailed: true,
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				const jobs = yield* legacy(
+					'campaign-inputs.readJobActivity.listJobsForUser',
+					() => jobsData(env).listJobsForUser({ userId }),
+				)
+				let hasEnabledScheduledJob = false
+				let lastJobActivityAt: string | null = null
+				for (const job of jobs) {
+					if (job.record.enabled && !job.record.killSwitchEnabled) {
+						hasEnabledScheduledJob = true
+					}
+					const runAt = job.record.lastRunAt
+					if (
+						runAt &&
+						(lastJobActivityAt == null || runAt > lastJobActivityAt)
+					) {
+						lastJobActivityAt = runAt
+					}
+				}
+				return {
+					hasEnabledScheduledJob,
+					lastJobActivityAt,
+					listingFailed: false,
+				}
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.warn('usage-campaign-jobs-read-failed', error)
+			return {
+				hasEnabledScheduledJob: false,
+				lastJobActivityAt: null,
+				listingFailed: true,
+			}
+		} else {
+			return attempt.success
 		}
 	}
-}
+})
 
-async function readNearStockCap(input: {
-	db: D1Database
-	user: UsageCampaignCandidate
-	now: Date
-}) {
-	try {
-		const entitlement = await resolveUserEntitlementFromRow({
-			db: input.db,
-			stableUserId: input.user.stable_user_id,
-			row: input.user,
-			now: input.now,
-		})
-		const limits = resolveEntitlementLimits(entitlement, input.now)
-		const [packages, secrets] = await Promise.all([
-			input.db
-				.prepare(
-					`SELECT COUNT(*) AS count FROM saved_packages WHERE user_id = ?${andLiveDeletedAtSql()}`,
+const readMonthlyExecuteCount = Effect.fn(
+	'campaign-inputs.readMonthlyExecuteCount',
+)(function* (db: D1Database, userId: string, now: Date) {
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				const row = yield* d1(
+					'campaign-inputs.readMonthlyExecuteCount.first',
+					() =>
+						db
+							.prepare(
+								`SELECT event_count FROM usage_rollups
+				 WHERE user_id = ? AND metric = 'execute' AND month = ?`,
+							)
+							.bind(userId, utcMonthKey(now))
+							.first<{ event_count: number }>(),
 				)
-				.bind(input.user.stable_user_id)
-				.first<{ count: number }>(),
-			input.db
-				.prepare(
-					`SELECT COUNT(*) AS count FROM secret_entries se
+				return {
+					eventCount: Number(row?.event_count ?? 0),
+					readFailed: false,
+				}
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.warn('usage-campaign-execute-read-failed', error)
+			return {
+				eventCount: 0,
+				readFailed: true,
+			}
+		} else {
+			return attempt.success
+		}
+	}
+})
+
+const readNearStockCap = Effect.fn('campaign-inputs.readNearStockCap')(
+	function* (input: {
+		db: D1Database
+		user: UsageCampaignCandidate
+		now: Date
+	}) {
+		{
+			const attempt = yield* Effect.result(
+				Effect.gen(function* () {
+					const entitlement = yield* resolveUserEntitlementFromRow({
+						db: input.db,
+						stableUserId: input.user.stable_user_id,
+						row: input.user,
+						now: input.now,
+					})
+					const limits = resolveEntitlementLimits(entitlement, input.now)
+					const [packages, secrets] = yield* Effect.all(
+						[
+							d1('campaign-inputs.readNearStockCap.first', () =>
+								input.db
+									.prepare(
+										`SELECT COUNT(*) AS count FROM saved_packages WHERE user_id = ?${andLiveDeletedAtSql()}`,
+									)
+									.bind(input.user.stable_user_id)
+									.first<{ count: number }>(),
+							),
+							d1('campaign-inputs.readNearStockCap.first', () =>
+								input.db
+									.prepare(
+										`SELECT COUNT(*) AS count FROM secret_entries se
 					 JOIN secret_buckets sb ON sb.id = se.bucket_id
 					 WHERE sb.user_id = ?
 					   AND (sb.expires_at IS NULL OR sb.expires_at > ?)${andLiveDeletedAtSql('se')}${andLiveDeletedAtSql('sb')}`,
-				)
-				.bind(input.user.stable_user_id, input.now.toISOString())
-				.first<{ count: number }>(),
-		])
-		const packageCount = Number(packages?.count ?? 0)
-		const secretCount = Number(secrets?.count ?? 0)
-		return (
-			packageCount >=
-				Math.ceil(limits.maxSavedPackages * usageCampaignLimitAwareThreshold) ||
-			secretCount >=
-				Math.ceil(limits.maxSecrets * usageCampaignLimitAwareThreshold)
-		)
-	} catch (error) {
-		console.warn('usage-campaign-stock-read-failed', error)
-		return false
-	}
-}
+									)
+									.bind(input.user.stable_user_id, input.now.toISOString())
+									.first<{ count: number }>(),
+							),
+						],
+						{ concurrency: 'unbounded' },
+					)
+					const packageCount = Number(packages?.count ?? 0)
+					const secretCount = Number(secrets?.count ?? 0)
+					return (
+						packageCount >=
+							Math.ceil(
+								limits.maxSavedPackages * usageCampaignLimitAwareThreshold,
+							) ||
+						secretCount >=
+							Math.ceil(limits.maxSecrets * usageCampaignLimitAwareThreshold)
+					)
+				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+			)
+			if (attempt._tag === 'Failure') {
+				const error =
+					attempt.failure instanceof OutboundCallError
+						? outboundCause(attempt.failure)
+						: attempt.failure
+
+				console.warn('usage-campaign-stock-read-failed', error)
+				return false
+			} else {
+				return attempt.success
+			}
+		}
+	},
+)

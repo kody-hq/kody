@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -80,20 +82,22 @@ test('package app visitor name lookups only cover retained rows with bounded con
 		},
 	} as unknown as D1Database
 
-	const result = await loadPackageAppVisitorAttribution({
-		db,
-		stableUserId: 'owner-1',
-		month: '2026-10',
-		dailyUnits: [
-			{
-				packageId: 'pkg-1',
-				day: '2026-10-01',
-				meter: 'unique_worker_days',
-				units: 501,
-			},
-		],
-		includes: [{ meter: 'unique_worker_days', include: 0 }],
-	})
+	const result = await runEdge(
+		loadPackageAppVisitorAttribution({
+			db,
+			stableUserId: 'owner-1',
+			month: '2026-10',
+			dailyUnits: [
+				{
+					packageId: 'pkg-1',
+					day: '2026-10-01',
+					meter: 'unique_worker_days',
+					units: 501,
+				},
+			],
+			includes: [{ meter: 'unique_worker_days', include: 0 }],
+		}),
+	)
 
 	expect(result.get('pkg-1')).toMatchObject({
 		total: 501,
@@ -151,27 +155,31 @@ test('aggregateCreditAttributionDaily writes a row when AE returns empty automat
 	).toThrow(/CHECK constraint failed/i)
 
 	queryAnalyticsEngineSql
-		.mockResolvedValueOnce([
-			{
-				user_id: userId,
-				day: '2026-10-15',
-				package_id: 'pkg-1',
-				event_type: 'dynamic_worker_day',
-				actor_user_id: userId,
-				automation_source: '',
-				units: 3,
-			},
-		])
-		.mockResolvedValueOnce([])
+		.mockReturnValueOnce(
+			Effect.succeed([
+				{
+					user_id: userId,
+					day: '2026-10-15',
+					package_id: 'pkg-1',
+					event_type: 'dynamic_worker_day',
+					actor_user_id: userId,
+					automation_source: '',
+					units: 3,
+				},
+			]),
+		)
+		.mockReturnValueOnce(Effect.succeed([]))
 
-	const result = await aggregateCreditAttributionDaily(
-		{
-			APP_DB: db,
-			USAGE_EVENTS: {} as AnalyticsEngineDataset,
-			CLOUDFLARE_ACCOUNT_ID: 'account',
-			CLOUDFLARE_API_TOKEN: 'token',
-		},
-		now,
+	const result = await runEdge(
+		aggregateCreditAttributionDaily(
+			{
+				APP_DB: db,
+				USAGE_EVENTS: {} as AnalyticsEngineDataset,
+				CLOUDFLARE_ACCOUNT_ID: 'account',
+				CLOUDFLARE_API_TOKEN: 'token',
+			},
+			now,
+		),
 	)
 
 	expect(result).toEqual({ skipped: false, upserted: 1 })
@@ -226,25 +234,31 @@ test('visitor-only AE results do not delete existing credit attribution', async 
 		)
 		.run(userId)
 
-	queryAnalyticsEngineSql.mockResolvedValueOnce([]).mockResolvedValueOnce([
-		{
-			user_id: userId,
-			day: '2026-10-15',
-			package_id: 'pkg-1',
-			visitor_user_id: '',
-			event_type: 'dynamic_worker_day',
-			units: 1,
-		},
-	])
+	queryAnalyticsEngineSql
+		.mockReturnValueOnce(Effect.succeed([]))
+		.mockReturnValueOnce(
+			Effect.succeed([
+				{
+					user_id: userId,
+					day: '2026-10-15',
+					package_id: 'pkg-1',
+					visitor_user_id: '',
+					event_type: 'dynamic_worker_day',
+					units: 1,
+				},
+			]),
+		)
 
-	await aggregateCreditAttributionDaily(
-		{
-			APP_DB: db,
-			USAGE_EVENTS: {} as AnalyticsEngineDataset,
-			CLOUDFLARE_ACCOUNT_ID: 'account',
-			CLOUDFLARE_API_TOKEN: 'token',
-		},
-		now,
+	await runEdge(
+		aggregateCreditAttributionDaily(
+			{
+				APP_DB: db,
+				USAGE_EVENTS: {} as AnalyticsEngineDataset,
+				CLOUDFLARE_ACCOUNT_ID: 'account',
+				CLOUDFLARE_API_TOKEN: 'token',
+			},
+			now,
+		),
 	)
 
 	const row = sqlite
@@ -283,54 +297,60 @@ test('a cross-org visit stays in the publisher Visitors list with no publisher c
 			.run(id, name, createdAt, createdAt)
 	}
 	queryAnalyticsEngineSql
-		.mockResolvedValueOnce([
+		.mockReturnValueOnce(
+			Effect.succeed([
+				{
+					user_id: ownerId,
+					day: '2026-10-15',
+					package_id: 'pkg-1',
+					event_type: 'dynamic_worker_day',
+					actor_user_id: visitorOrgId,
+					automation_source: '',
+					units: 1,
+				},
+				{
+					user_id: visitorOrgId,
+					day: '2026-10-15',
+					package_id: 'pkg-1',
+					event_type: 'durable_object_rows_read',
+					actor_user_id: visitorOrgId,
+					automation_source: '',
+					units: 40,
+				},
+			]),
+		)
+		.mockReturnValueOnce(
+			Effect.succeed([
+				{
+					user_id: ownerId,
+					billed_org_id: '',
+					day: '2026-10-15',
+					package_id: 'pkg-1',
+					visitor_user_id: visitorOrgId,
+					event_type: 'dynamic_worker_day',
+					units: 1,
+				},
+				{
+					user_id: ownerId,
+					billed_org_id: visitorOrgId,
+					day: '2026-10-15',
+					package_id: 'pkg-1',
+					visitor_user_id: visitorOrgId,
+					event_type: 'durable_object_rows_read',
+					units: 40,
+				},
+			]),
+		)
+	await runEdge(
+		aggregateCreditAttributionDaily(
 			{
-				user_id: ownerId,
-				day: '2026-10-15',
-				package_id: 'pkg-1',
-				event_type: 'dynamic_worker_day',
-				actor_user_id: visitorOrgId,
-				automation_source: '',
-				units: 1,
+				APP_DB: db,
+				USAGE_EVENTS: {} as AnalyticsEngineDataset,
+				CLOUDFLARE_ACCOUNT_ID: 'account',
+				CLOUDFLARE_API_TOKEN: 'token',
 			},
-			{
-				user_id: visitorOrgId,
-				day: '2026-10-15',
-				package_id: 'pkg-1',
-				event_type: 'durable_object_rows_read',
-				actor_user_id: visitorOrgId,
-				automation_source: '',
-				units: 40,
-			},
-		])
-		.mockResolvedValueOnce([
-			{
-				user_id: ownerId,
-				billed_org_id: '',
-				day: '2026-10-15',
-				package_id: 'pkg-1',
-				visitor_user_id: visitorOrgId,
-				event_type: 'dynamic_worker_day',
-				units: 1,
-			},
-			{
-				user_id: ownerId,
-				billed_org_id: visitorOrgId,
-				day: '2026-10-15',
-				package_id: 'pkg-1',
-				visitor_user_id: visitorOrgId,
-				event_type: 'durable_object_rows_read',
-				units: 40,
-			},
-		])
-	await aggregateCreditAttributionDaily(
-		{
-			APP_DB: db,
-			USAGE_EVENTS: {} as AnalyticsEngineDataset,
-			CLOUDFLARE_ACCOUNT_ID: 'account',
-			CLOUDFLARE_API_TOKEN: 'token',
-		},
-		now,
+			now,
+		),
 	)
 	// The visiting org is the one charged for the rows it read.
 	expect(
@@ -361,23 +381,25 @@ test('a cross-org visit stays in the publisher Visitors list with no publisher c
 		{ user_id: ownerId, billed_org_id: '', meter: 'unique_worker_days' },
 	])
 
-	const visitors = await loadPackageAppVisitorAttribution({
-		db,
-		stableUserId: ownerId,
-		month: '2026-10',
-		dailyUnits: [
-			{
-				packageId: 'pkg-1',
-				day: '2026-10-15',
-				meter: 'unique_worker_days',
-				units: 1,
-			},
-		],
-		includes: [
-			{ meter: 'unique_worker_days', include: 0 },
-			{ meter: 'durable_object_rows_read', include: 0 },
-		],
-	})
+	const visitors = await runEdge(
+		loadPackageAppVisitorAttribution({
+			db,
+			stableUserId: ownerId,
+			month: '2026-10',
+			dailyUnits: [
+				{
+					packageId: 'pkg-1',
+					day: '2026-10-15',
+					meter: 'unique_worker_days',
+					units: 1,
+				},
+			],
+			includes: [
+				{ meter: 'unique_worker_days', include: 0 },
+				{ meter: 'durable_object_rows_read', include: 0 },
+			],
+		}),
+	)
 	const [visitor] = visitors.get('pkg-1')?.rows ?? []
 	expect(visitor).toMatchObject({
 		displayName: 'billedvisitor',
@@ -426,12 +448,14 @@ test('another org app shows up in the visiting org usage named as shared by its 
 			}
 		},
 	} as unknown as D1Database
-	const labels = await loadPackageAttributionLabels({
-		db,
-		stableUserId: 'org-visitor',
-		username: 'visitor',
-		packageIds: ['pkg-shared'],
-	})
+	const labels = await runEdge(
+		loadPackageAttributionLabels({
+			db,
+			stableUserId: 'org-visitor',
+			username: 'visitor',
+			packageIds: ['pkg-shared'],
+		}),
+	)
 	expect(labels.names.get('pkg-shared')).toBe(
 		'@publisher/tracker (app shared by @publisher)',
 	)
@@ -483,34 +507,38 @@ test("an agent profile's visits stay under the person in Visitors and name the p
 	}
 	const analytics = (profileUnits: number) => {
 		queryAnalyticsEngineSql
-			.mockResolvedValueOnce([
-				{
-					user_id: ownerId,
-					day: '2026-10-15',
-					package_id: 'pkg-1',
-					event_type: 'dynamic_worker_day',
-					actor_user_id: visitorId,
-					automation_source: '',
-					units: 1 + profileUnits,
-				},
-			])
-			.mockResolvedValueOnce([
-				{ ...visitorRow, visitor_profile_id: '', units: 1 },
-				...(profileUnits
-					? [
-							{
-								...visitorRow,
-								visitor_profile_id: 'prf_research',
-								units: profileUnits,
-							},
-							{
-								...visitorRow,
-								visitor_profile_id: 'prf_gone',
-								units: profileUnits,
-							},
-						]
-					: []),
-			])
+			.mockReturnValueOnce(
+				Effect.succeed([
+					{
+						user_id: ownerId,
+						day: '2026-10-15',
+						package_id: 'pkg-1',
+						event_type: 'dynamic_worker_day',
+						actor_user_id: visitorId,
+						automation_source: '',
+						units: 1 + profileUnits,
+					},
+				]),
+			)
+			.mockReturnValueOnce(
+				Effect.succeed([
+					{ ...visitorRow, visitor_profile_id: '', units: 1 },
+					...(profileUnits
+						? [
+								{
+									...visitorRow,
+									visitor_profile_id: 'prf_research',
+									units: profileUnits,
+								},
+								{
+									...visitorRow,
+									visitor_profile_id: 'prf_gone',
+									units: profileUnits,
+								},
+							]
+						: []),
+				]),
+			)
 	}
 	const env = {
 		APP_DB: db,
@@ -527,7 +555,7 @@ test("an agent profile's visits stay under the person in Visitors and name the p
 			)
 			.all()
 	analytics(2)
-	await aggregateCreditAttributionDaily(env, now)
+	await runEdge(aggregateCreditAttributionDaily(env, now))
 	const query = buildPackageAppVisitorAttributionDailyQuery('usage', {
 		monthStart: '2026-10-01 00:00:00',
 		nextMonthStart: '2026-11-01 00:00:00',
@@ -545,23 +573,25 @@ test("an agent profile's visits stay under the person in Visitors and name the p
 		},
 	])
 
-	const visitors = await loadPackageAppVisitorAttribution({
-		db,
-		stableUserId: ownerId,
-		month: '2026-10',
-		dailyUnits: [
-			{
-				packageId: 'pkg-1',
-				day: '2026-10-15',
-				meter: 'unique_worker_days',
-				units: 5,
-			},
-		],
-		includes: [
-			{ meter: 'unique_worker_days', include: 0 },
-			{ meter: 'durable_object_rows_read', include: 0 },
-		],
-	})
+	const visitors = await runEdge(
+		loadPackageAppVisitorAttribution({
+			db,
+			stableUserId: ownerId,
+			month: '2026-10',
+			dailyUnits: [
+				{
+					packageId: 'pkg-1',
+					day: '2026-10-15',
+					meter: 'unique_worker_days',
+					units: 5,
+				},
+			],
+			includes: [
+				{ meter: 'unique_worker_days', include: 0 },
+				{ meter: 'durable_object_rows_read', include: 0 },
+			],
+		}),
+	)
 	// Still one visitor: the person, with the profiles that acted for them.
 	expect(visitors.get('pkg-1')).toMatchObject({ total: 1 })
 	const [visitor] = visitors.get('pkg-1')?.rows ?? []
@@ -575,7 +605,7 @@ test("an agent profile's visits stay under the person in Visitors and name the p
 
 	// A later recompute without the profile's units drops only those rows.
 	analytics(0)
-	await aggregateCreditAttributionDaily(env, now)
+	await runEdge(aggregateCreditAttributionDaily(env, now))
 	expect(storedRows()).toEqual([
 		{ visitor_user_id: visitorId, visitor_profile_id: '', units: 1 },
 	])

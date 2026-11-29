@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureUsageRollupsTestSchema } from '#worker/usage/test-schema.ts'
@@ -13,10 +12,7 @@ export const ensureCreditWalletTestSchema = Effect.fn(
 	'test-schema.ensureCreditWalletTestSchema',
 )(function* (db: D1Database) {
 	yield* ensureEntitlementTestSchema(db)
-	yield* legacy(
-		'test-schema.ensureCreditWalletTestSchema.ensureUsageRollupsTestSchema',
-		() => ensureUsageRollupsTestSchema(db),
-	)
+	yield* ensureUsageRollupsTestSchema(db)
 	const statements = [
 		`CREATE TABLE IF NOT EXISTS credit_ledger_entries (
 	id TEXT PRIMARY KEY NOT NULL,

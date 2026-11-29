@@ -1,9 +1,11 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as RecordUsage from './record-usage.ts'
 
 const recordUsage = vi.hoisted(() =>
-	vi.fn<typeof RecordUsage.recordUsage>(async () => undefined),
+	vi.fn<typeof RecordUsage.recordUsage>(() => Effect.void),
 )
 const waitUntilImpl = vi.hoisted(() => vi.fn())
 
@@ -56,7 +58,7 @@ test('createMeteredDurableObjectStub coalesces same-outcome RPC wall-clock', asy
 	await expect(metered.fail()).rejects.toThrow('rpc failed')
 	expect(recordUsage).not.toHaveBeenCalled()
 
-	await flushDurableObjectUsageWrites()
+	await runEdge(flushDurableObjectUsageWrites())
 	expect(recordUsage).toHaveBeenCalledTimes(2)
 	expect(recordUsage).toHaveBeenCalledWith(
 		env,
@@ -101,7 +103,7 @@ test('durable object usage keeps non-package and anonymous visitor buckets disti
 		packageAppVisitorUserId: '',
 	})
 
-	await flushDurableObjectUsageWrites()
+	await runEdge(flushDurableObjectUsageWrites())
 
 	expect(recordUsage).toHaveBeenCalledTimes(2)
 	expect(
@@ -127,7 +129,7 @@ test('createMeteredDurableObjectStub never fails the RPC when waitUntil throws',
 	await expect(metered.ping()).resolves.toBe('pong')
 	await expect(metered.ping()).resolves.toBe('pong')
 	expect(waitUntilImpl).toHaveBeenCalledTimes(2)
-	await flushDurableObjectUsageWrites()
+	await runEdge(flushDurableObjectUsageWrites())
 	expect(recordUsage).toHaveBeenCalledTimes(1)
 	waitUntilImpl.mockReset()
 })
@@ -145,7 +147,7 @@ test('createMeteredDurableObjectStub flushes a burst that never goes idle', asyn
 	expect(
 		(recordUsage.mock.calls[0]![1] as { eventCount: number }).eventCount,
 	).toBeGreaterThan(2)
-	await flushDurableObjectUsageWrites()
+	await runEdge(flushDurableObjectUsageWrites())
 	vi.useRealTimers()
 })
 
@@ -166,6 +168,6 @@ test('createMeteredDurableObjectStub binds Rpc methods to the real stub, not the
 	const metered = meter(stub)
 	expect(metered).not.toBe(stub)
 	await expect(metered.ping()).resolves.toBe('pong')
-	await flushDurableObjectUsageWrites()
+	await runEdge(flushDurableObjectUsageWrites())
 	expect(recordUsage).toHaveBeenCalledTimes(1)
 })

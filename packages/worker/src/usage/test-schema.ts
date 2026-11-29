@@ -3,7 +3,11 @@
  * `*.workers.test.ts` suites, which run against a local D1 database without
  * applying migrations.
  */
-export async function ensureUsageRollupsTestSchema(db: D1Database) {
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+export const ensureUsageRollupsTestSchema = Effect.fn(
+	'test-schema.ensureUsageRollupsTestSchema',
+)(function* (db: D1Database) {
 	const statements = [
 		`DROP TABLE IF EXISTS usage_connection_daily;`,
 		`DROP TABLE IF EXISTS package_app_visitor_attribution_daily;`,
@@ -69,6 +73,8 @@ ON usage_attribution_daily(user_id, day);`,
 );`,
 	]
 	for (const statement of statements) {
-		await db.prepare(statement).run()
+		yield* d1('test-schema.ensureUsageRollupsTestSchema.run', () =>
+			db.prepare(statement).run(),
+		)
 	}
-}
+})

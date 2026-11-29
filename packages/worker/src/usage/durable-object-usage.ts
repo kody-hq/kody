@@ -1,4 +1,12 @@
+// effect-edge: RPC proxy and waitUntil must preserve Promise boundaries
 import { waitUntil } from 'cloudflare:workers'
+import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
+import * as Deferred from 'effect/Deferred'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	recordUsage,
 	type UsageEnv,
@@ -44,13 +52,16 @@ type PendingDurableObjectUsage = {
 }
 
 const pendingByKey = new Map<string, PendingDurableObjectUsage>()
-let coalesceTimer: ReturnType<typeof setTimeout> | null = null
-let flushWaitUntil: (() => void) | null = null
+let coalesceTimer: Deferred.Deferred<void> | null = null
+let flushWaitUntil: Deferred.Deferred<void> | null = null
 // Serializes flushes; a waiter tolerates a flush whose request ended (see
 // `flushQueuedDurableObjectUsage`).
-// oxlint-disable-next-line kody-custom/no-isolate-promise-memo
-let inFlightFlush: Promise<void> | null = null
+let inFlightFlush: Deferred.Deferred<void, unknown> | null = null
 let burstStartedAt: number | null = null
+
+function currentTimeMillis() {
+	return Context.get(Context.empty(), Clock.Clock).currentTimeMillisUnsafe()
+}
 
 /**
  * Wrap a per-user Durable Object RPC stub so method calls record observe-only
@@ -80,45 +91,45 @@ export function createMeteredDurableObjectStub<T extends object>(input: {
 			const value = Reflect.get(stub, prop, stub)
 			if (typeof value !== 'function') return value
 			return (...args: Array<unknown>) => {
-				const startedAt = Date.now()
-				let outcome: UsageOutcome = 'success'
-				const finish = () => {
-					try {
+				const startedAt = currentTimeMillis()
+				const finish = (outcome: UsageOutcome) => {
+					const attempt = Result.try(() =>
 						queueDurableObjectUsage({
 							env: input.env,
 							eventType: durableObjectGbSecondsEventType,
 							userId: input.userId,
 							doClass: input.doClass,
 							outcome,
-							durationMs: Date.now() - startedAt,
+							durationMs: currentTimeMillis() - startedAt,
 							units: 1,
-						})
-					} catch (error) {
-						console.debug('durable-object-usage-failed', error)
+						}),
+					)
+					if (Result.isFailure(attempt)) {
+						console.debug('durable-object-usage-failed', attempt.failure)
 					}
 				}
-				try {
-					const result = Reflect.apply(value, stub, args) as unknown
-					if (result && typeof result === 'object' && 'then' in result) {
-						return Promise.resolve(result).then(
-							(resolved) => {
-								finish()
-								return resolved
-							},
-							(error: unknown) => {
-								outcome = 'error'
-								finish()
-								throw error
-							},
-						)
-					}
-					finish()
-					return result
-				} catch (error) {
-					outcome = 'error'
-					finish()
-					throw error
+				const attempt = Result.try(
+					() => Reflect.apply(value, stub, args) as unknown,
+				)
+				if (Result.isFailure(attempt)) {
+					finish('error')
+					throw attempt.failure
 				}
+				const result = attempt.success
+				if (result && typeof result === 'object' && 'then' in result) {
+					return runEdge(
+						outbound(
+							'durable-object-usage.rpc',
+							() => result as PromiseLike<unknown>,
+							{ timeout: Infinity },
+						).pipe(
+							Effect.tap(() => Effect.sync(() => finish('success'))),
+							Effect.tapError(() => Effect.sync(() => finish('error'))),
+						),
+					)
+				}
+				finish('success')
+				return result
 			}
 		},
 	})
@@ -128,20 +139,24 @@ export function createMeteredDurableObjectStub<T extends object>(input: {
  * Flush queued Durable Object duration now. Tests call this instead of
  * waiting for the coalesce timer; production waitUntil uses the same path.
  */
-export async function flushDurableObjectUsageWrites(): Promise<void> {
+export const flushDurableObjectUsageWrites = Effect.fn(
+	'durable-object-usage.flushDurableObjectUsageWrites',
+)(function* () {
 	if (coalesceTimer != null) {
-		clearTimeout(coalesceTimer)
+		Deferred.doneUnsafe(coalesceTimer, Effect.void)
 		coalesceTimer = null
 	}
 	burstStartedAt = null
 	const pending = flushWaitUntil
 	flushWaitUntil = null
-	try {
-		await flushQueuedDurableObjectUsage()
-	} finally {
-		pending?.()
-	}
-}
+	yield* flushQueuedDurableObjectUsage().pipe(
+		Effect.ensuring(
+			Effect.sync(() => {
+				if (pending) Deferred.doneUnsafe(pending, Effect.void)
+			}),
+		),
+	)
+})
 
 /**
  * Queue SQLite rows read by a per-user Durable Object into the same burst
@@ -163,7 +178,7 @@ export function queueDurableObjectRowsRead(input: {
 	packageAppVisitorProfileId?: string
 	packageAppOwnerOrgId?: string
 }): void {
-	try {
+	const attempt = Result.try(() => {
 		if (!input.userId) return
 		if (!Number.isFinite(input.rowsRead) || input.rowsRead < 1) return
 		const rowsRead = Math.trunc(input.rowsRead)
@@ -173,21 +188,23 @@ export function queueDurableObjectRowsRead(input: {
 		const packageAppVisitorProfileId =
 			input.packageAppVisitorProfileId?.trim() || undefined
 		if (!input.env.USAGE_EVENTS) {
-			recordUsage(input.env, {
-				userId: input.userId,
-				eventType: input.eventType,
-				entityId: input.doClass,
-				eventCount: rowsRead,
-				outcome,
-				...(packageId ? { packageId } : {}),
-				...(packageAppVisitorUserId !== undefined
-					? { packageAppVisitorUserId }
-					: {}),
-				...(packageAppVisitorProfileId ? { packageAppVisitorProfileId } : {}),
-				...(input.packageAppOwnerOrgId
-					? { packageAppOwnerOrgId: input.packageAppOwnerOrgId }
-					: {}),
-			}).catch((error: unknown) => {
+			void runEdge(
+				recordUsage(input.env, {
+					userId: input.userId,
+					eventType: input.eventType,
+					entityId: input.doClass,
+					eventCount: rowsRead,
+					outcome,
+					...(packageId ? { packageId } : {}),
+					...(packageAppVisitorUserId !== undefined
+						? { packageAppVisitorUserId }
+						: {}),
+					...(packageAppVisitorProfileId ? { packageAppVisitorProfileId } : {}),
+					...(input.packageAppOwnerOrgId
+						? { packageAppOwnerOrgId: input.packageAppOwnerOrgId }
+						: {}),
+				}),
+			).catch((error: unknown) => {
 				console.debug('durable-object-rows-read-failed', error)
 			})
 			return
@@ -205,8 +222,9 @@ export function queueDurableObjectRowsRead(input: {
 			packageAppVisitorProfileId,
 			packageAppOwnerOrgId: input.packageAppOwnerOrgId,
 		})
-	} catch (error) {
-		console.debug('durable-object-rows-read-failed', error)
+	})
+	if (Result.isFailure(attempt)) {
+		console.debug('durable-object-rows-read-failed', attempt.failure)
 	}
 }
 
@@ -224,7 +242,7 @@ function queueDurableObjectUsage(input: {
 	packageAppVisitorProfileId?: string
 	packageAppOwnerOrgId?: string
 }) {
-	const timestamp = new Date().toISOString()
+	const timestamp = new Date(currentTimeMillis()).toISOString()
 	// Buckets never span a UTC month, so a burst that crosses midnight on the
 	// last day cannot move earlier units into the next month's rollup.
 	const month = timestamp.slice(0, 'YYYY-MM'.length)
@@ -265,53 +283,72 @@ function queueDurableObjectUsage(input: {
 
 function scheduleDurableObjectUsageFlush() {
 	if (coalesceTimer != null) {
-		clearTimeout(coalesceTimer)
+		Deferred.doneUnsafe(coalesceTimer, Effect.void)
 	}
-	if (burstStartedAt == null) burstStartedAt = Date.now()
+	const now = currentTimeMillis()
+	if (burstStartedAt == null) burstStartedAt = now
 	const remainingMs = Math.max(
 		0,
-		durableObjectUsageMaxBurstMs - (Date.now() - burstStartedAt),
+		durableObjectUsageMaxBurstMs - (now - burstStartedAt),
 	)
 	if (remainingMs === 0) {
-		void flushDurableObjectUsageWrites()
+		void runEdge(flushDurableObjectUsageWrites())
 		return
 	}
 	if (flushWaitUntil == null) {
-		let resolveFlush: (() => void) | undefined
-		const keepAlive = new Promise<void>((resolve) => {
-			resolveFlush = resolve
-		})
-		try {
-			waitUntil(keepAlive)
-			flushWaitUntil = resolveFlush ?? null
-		} catch (error) {
-			console.debug('durable-object-usage-waituntil-failed', error)
+		const pending = Deferred.makeUnsafe<void>()
+		const attempt = Result.try(() =>
+			waitUntil(runEdge(Deferred.await(pending))),
+		)
+		if (Result.isSuccess(attempt)) {
+			flushWaitUntil = pending
+		} else {
+			Deferred.doneUnsafe(pending, Effect.void)
+			console.debug('durable-object-usage-waituntil-failed', attempt.failure)
 		}
 	}
-	coalesceTimer = setTimeout(
-		() => {
-			coalesceTimer = null
-			void flushDurableObjectUsageWrites()
-		},
-		Math.min(durableObjectUsageCoalesceDelayMs, remainingMs),
+	const timer = Deferred.makeUnsafe<void>()
+	coalesceTimer = timer
+	void runEdge(
+		Effect.raceFirst(
+			Deferred.await(timer),
+			Effect.sleep(
+				Math.min(durableObjectUsageCoalesceDelayMs, remainingMs),
+			).pipe(Effect.as(true)),
+		).pipe(
+			Effect.flatMap((elapsed) => {
+				if (!elapsed || coalesceTimer !== timer) return Effect.void
+				coalesceTimer = null
+				return flushDurableObjectUsageWrites()
+			}),
+		),
 	)
 }
 
-async function flushQueuedDurableObjectUsage() {
+const flushQueuedDurableObjectUsage = Effect.fn(
+	'durable-object-usage.flushQueuedDurableObjectUsage',
+)(function* () {
 	if (inFlightFlush) {
 		// The previous flush may belong to a request that has since ended, and
 		// its failure is not this flush's: only wait for it to finish. Its
 		// buckets are already dequeued, so a failure loses only their metrics.
-		await inFlightFlush.catch((error: unknown) => {
-			console.debug('durable-object-usage-previous-flush-failed', error)
-		})
+		yield* Deferred.await(inFlightFlush).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() =>
+					console.debug('durable-object-usage-previous-flush-failed', error),
+				),
+			),
+		)
 		if (pendingByKey.size === 0) return
 	}
 	const buckets = [...pendingByKey.values()]
 	pendingByKey.clear()
 	if (buckets.length === 0) return
-	const flush = Promise.all(
-		buckets.map((bucket) =>
+	const flush = yield* Deferred.make<void, unknown>()
+	inFlightFlush = flush
+	yield* Effect.forEach(
+		buckets,
+		(bucket) =>
 			recordUsage(bucket.env, {
 				userId: bucket.userId,
 				eventType: bucket.eventType,
@@ -333,12 +370,13 @@ async function flushQueuedDurableObjectUsage() {
 					? { packageAppOwnerOrgId: bucket.packageAppOwnerOrgId }
 					: {}),
 			}),
+		{ concurrency: 'unbounded', discard: true },
+	).pipe(
+		Effect.onExit((exit) => Deferred.done(flush, exit)),
+		Effect.ensuring(
+			Effect.sync(() => {
+				if (inFlightFlush === flush) inFlightFlush = null
+			}),
 		),
-	).then(() => undefined)
-	inFlightFlush = flush
-	try {
-		await flush
-	} finally {
-		if (inFlightFlush === flush) inFlightFlush = null
-	}
-}
+	)
+})

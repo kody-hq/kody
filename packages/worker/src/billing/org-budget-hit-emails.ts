@@ -1,7 +1,5 @@
-// effect-edge: Billing callbacks and waitUntil require Promises
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	kv,
@@ -171,42 +169,40 @@ export const sendBudgetHitEmail = Effect.fn(
 					db: input.db,
 					orgId: input.orgId,
 					sendOne: (target) =>
-						runEdge(
-							Effect.fn('org-budget-hit-emails.sendOne')(function* (
-								recipient: typeof target,
-							) {
-								const sendResult = yield* legacy(
-									'org-budget-hit-emails.sendOne.sendGatedTransactionalEmail',
-									() =>
-										sendGatedTransactionalEmail({
-											db: input.db,
-											config: {
-												accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-												apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-												apiToken: input.env.CLOUDFLARE_API_TOKEN,
-											},
-											category: 'essential',
-											kind: 'org_budget_hit',
-											message: {
-												to: recipient.email,
-												from: emailConfig.fromEmail,
-												subject,
-												html,
-												text,
-											},
-										}),
-								)
-								if (!sendResult.ok) {
-									console.warn('org-budget-hit-email-skipped', {
-										orgId: input.orgId,
-										userId: recipient.userId,
-										reason: sendResult.error ?? 'unconfigured',
-									})
-									return
-								}
-								anySent = true
-							})(target),
-						),
+						Effect.fn('org-budget-hit-emails.sendOne')(function* (
+							recipient: typeof target,
+						) {
+							const sendResult = yield* legacy(
+								'org-budget-hit-emails.sendOne.sendGatedTransactionalEmail',
+								() =>
+									sendGatedTransactionalEmail({
+										db: input.db,
+										config: {
+											accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+											apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+											apiToken: input.env.CLOUDFLARE_API_TOKEN,
+										},
+										category: 'essential',
+										kind: 'org_budget_hit',
+										message: {
+											to: recipient.email,
+											from: emailConfig.fromEmail,
+											subject,
+											html,
+											text,
+										},
+									}),
+							)
+							if (!sendResult.ok) {
+								console.warn('org-budget-hit-email-skipped', {
+									orgId: input.orgId,
+									userId: recipient.userId,
+									reason: sendResult.error ?? 'unconfigured',
+								})
+								return
+							}
+							anySent = true
+						})(target),
 				})
 			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 		)

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -24,31 +25,39 @@ function createDb() {
 }
 
 test('tips unsubscribe tokens verify, opt-out is idempotent, and headers are RFC one-click', async () => {
-	const token = await createTipsUnsubscribeToken({
-		env,
-		userId: ownerIdFromStored('user-tips'),
-	})
-	expect(await verifyTipsUnsubscribeToken({ env, token })).toEqual({
+	const token = await runEdge(
+		createTipsUnsubscribeToken({
+			env,
+			userId: ownerIdFromStored('user-tips'),
+		}),
+	)
+	expect(await runEdge(verifyTipsUnsubscribeToken({ env, token }))).toEqual({
 		userId: ownerIdFromStored('user-tips'),
 	})
 	expect(
-		await verifyTipsUnsubscribeToken({
-			env,
-			token: `${token.slice(0, -2)}xx`,
-		}),
+		await runEdge(
+			verifyTipsUnsubscribeToken({
+				env,
+				token: `${token.slice(0, -2)}xx`,
+			}),
+		),
 	).toBeNull()
 	expect(
-		await verifyTipsUnsubscribeToken({
-			env: { COOKIE_SECRET: `${testCookieSecret}-other` },
-			token,
-		}),
+		await runEdge(
+			verifyTipsUnsubscribeToken({
+				env: { COOKIE_SECRET: `${testCookieSecret}-other` },
+				token,
+			}),
+		),
 	).toBeNull()
 
-	const url = await mintTipsUnsubscribeUrl({
-		env,
-		appBaseUrl: 'https://kody.codes',
-		userId: ownerIdFromStored('user-tips'),
-	})
+	const url = await runEdge(
+		mintTipsUnsubscribeUrl({
+			env,
+			appBaseUrl: 'https://kody.codes',
+			userId: ownerIdFromStored('user-tips'),
+		}),
+	)
 	expect(url).toContain('/unsubscribe/tips?token=')
 	expect(tipsUnsubscribeHeaders(url)).toEqual({
 		'List-Unsubscribe': `<${url}>`,
@@ -68,31 +77,41 @@ test('tips unsubscribe tokens verify, opt-out is idempotent, and headers are RFC
 		)
 		.run()
 	expect(
-		await isTipsEmailsOptedOut({ db, userId: ownerIdFromStored('user-tips') }),
+		await runEdge(
+			isTipsEmailsOptedOut({ db, userId: ownerIdFromStored('user-tips') }),
+		),
 	).toBe(false)
 	expect(
-		await optOutTipsEmails({
-			db,
-			userId: ownerIdFromStored('user-tips'),
-			now: new Date('2026-09-07T12:00:00.000Z'),
-		}),
+		await runEdge(
+			optOutTipsEmails({
+				db,
+				userId: ownerIdFromStored('user-tips'),
+				now: new Date('2026-09-07T12:00:00.000Z'),
+			}),
+		),
 	).toEqual({ optedOut: true, alreadyOptedOut: false })
 	expect(
-		await isTipsEmailsOptedOut({ db, userId: ownerIdFromStored('user-tips') }),
+		await runEdge(
+			isTipsEmailsOptedOut({ db, userId: ownerIdFromStored('user-tips') }),
+		),
 	).toBe(true)
 	expect(
-		await optOutTipsEmails({
-			db,
-			userId: ownerIdFromStored('user-tips'),
-			now: new Date('2026-09-08T12:00:00.000Z'),
-		}),
+		await runEdge(
+			optOutTipsEmails({
+				db,
+				userId: ownerIdFromStored('user-tips'),
+				now: new Date('2026-09-08T12:00:00.000Z'),
+			}),
+		),
 	).toEqual({ optedOut: true, alreadyOptedOut: true })
 	expect(
-		await optOutTipsEmails({
-			db,
-			userId: ownerIdFromStored('missing'),
-			now: new Date(),
-		}),
+		await runEdge(
+			optOutTipsEmails({
+				db,
+				userId: ownerIdFromStored('missing'),
+				now: new Date(),
+			}),
+		),
 	).toEqual({ optedOut: false, alreadyOptedOut: false })
 })
 
@@ -115,22 +134,28 @@ test('0053 creates user_tips_email_opt_outs when rewritten 0050 was already appl
 		)
 		.run()
 	expect(
-		await isTipsEmailsOptedOut({
-			db,
-			userId: ownerIdFromStored('user-catchup'),
-		}),
+		await runEdge(
+			isTipsEmailsOptedOut({
+				db,
+				userId: ownerIdFromStored('user-catchup'),
+			}),
+		),
 	).toBe(false)
 	expect(
-		await optOutTipsEmails({
-			db,
-			userId: ownerIdFromStored('user-catchup'),
-			now: new Date('2026-09-07T12:00:00.000Z'),
-		}),
+		await runEdge(
+			optOutTipsEmails({
+				db,
+				userId: ownerIdFromStored('user-catchup'),
+				now: new Date('2026-09-07T12:00:00.000Z'),
+			}),
+		),
 	).toEqual({ optedOut: true, alreadyOptedOut: false })
 	expect(
-		await isTipsEmailsOptedOut({
-			db,
-			userId: ownerIdFromStored('user-catchup'),
-		}),
+		await runEdge(
+			isTipsEmailsOptedOut({
+				db,
+				userId: ownerIdFromStored('user-catchup'),
+			}),
+		),
 	).toBe(true)
 })

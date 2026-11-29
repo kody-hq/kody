@@ -1,7 +1,9 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
-const recordUsage = vi.hoisted(() => vi.fn(async () => undefined))
+const recordUsage = vi.hoisted(() => vi.fn(() => Effect.void))
 
 vi.mock('./record-usage.ts', () => ({
 	recordUsage,
@@ -70,7 +72,7 @@ test('with Analytics Engine a burst of reads writes one point per metric and cla
 	})
 	expect(recordUsage).not.toHaveBeenCalled()
 
-	await flushDurableObjectUsageWrites()
+	await runEdge(flushDurableObjectUsageWrites())
 	expect(recordUsage).toHaveBeenCalledTimes(2)
 	expect(recordUsage).toHaveBeenCalledWith(env, {
 		userId: ownerIdFromStored('user-1'),

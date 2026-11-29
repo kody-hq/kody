@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -43,7 +44,7 @@ async function recordAll(
 	usageEnv: Parameters<typeof recordUsage>[0],
 	events: Array<UsageEvent>,
 ) {
-	for (const event of events) await recordUsage(usageEnv, event)
+	for (const event of events) await runEdge(recordUsage(usageEnv, event))
 }
 
 const blobRow = (userId: string, blobs: Array<string>) => {
@@ -124,7 +125,7 @@ function julyExecuteEvents(userA: string, userB: string): Array<UsageEvent> {
 }
 
 test('recordUsage writes only Analytics Engine data points when USAGE_EVENTS is bound', async () => {
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
 	const userA = `usage-user-a-${crypto.randomUUID()}`
 	const userB = `usage-user-b-${crypto.randomUUID()}`
 	const { dataPoints, usageEnv } = capturingUsageEnv()
@@ -162,7 +163,7 @@ test('recordUsage writes only Analytics Engine data points when USAGE_EVENTS is 
 })
 
 test('recordUsage accumulates per-user monthly rollups without USAGE_EVENTS (local dev)', async () => {
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
 	const userA = `usage-user-a-${crypto.randomUUID()}`
 	const userB = `usage-user-b-${crypto.randomUUID()}`
 
@@ -205,34 +206,38 @@ test('recordUsage accumulates per-user monthly rollups without USAGE_EVENTS (loc
 
 test('recordUsage never throws when bindings are missing, sinks fail, or userId is empty', async () => {
 	consoleWarn.mockImplementation(() => {})
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
 	const userId = `usage-degrade-user-${crypto.randomUUID()}`
 
 	// No bindings at all (local dev / test without Analytics Engine).
 	await expect(
-		recordUsage({}, { userId, eventType: 'execute', outcome: 'success' }),
+		runEdge(
+			recordUsage({}, { userId, eventType: 'execute', outcome: 'success' }),
+		),
 	).resolves.toBeUndefined()
 
 	// Analytics Engine sink throws: degrade, don't throw, and never fall back
 	// to the per-event D1 upsert (production must not write rollups inline).
 	await expect(
-		recordUsage(
-			{
-				APP_DB: env.APP_DB,
-				USAGE_EVENTS: {
-					writeDataPoint() {
-						throw new Error('analytics engine unavailable')
+		runEdge(
+			recordUsage(
+				{
+					APP_DB: env.APP_DB,
+					USAGE_EVENTS: {
+						writeDataPoint() {
+							throw new Error('analytics engine unavailable')
+						},
 					},
 				},
-			},
-			{
-				userId,
-				eventType: 'job_run',
-				entityId: 'job-1',
-				durationMs: 10,
-				outcome: 'success',
-				timestamp: '2026-07-05T10:00:00.000Z',
-			},
+				{
+					userId,
+					eventType: 'job_run',
+					entityId: 'job-1',
+					durationMs: 10,
+					outcome: 'success',
+					timestamp: '2026-07-05T10:00:00.000Z',
+				},
+			),
 		),
 	).resolves.toBeUndefined()
 	expect(await listRollups(env.APP_DB, userId)).toEqual([])
@@ -243,13 +248,15 @@ test('recordUsage never throws when bindings are missing, sinks fail, or userId 
 
 	// Missing userId: skipped entirely, no row written.
 	await expect(
-		recordUsage(
-			{ APP_DB: env.APP_DB },
-			{
-				userId: '' as OwnerId,
-				eventType: 'execute',
-				outcome: 'success',
-			},
+		runEdge(
+			recordUsage(
+				{ APP_DB: env.APP_DB },
+				{
+					userId: '' as OwnerId,
+					eventType: 'execute',
+					outcome: 'success',
+				},
+			),
 		),
 	).resolves.toBeUndefined()
 	expect(await listRollups(env.APP_DB, '')).toEqual([])
@@ -257,9 +264,11 @@ test('recordUsage never throws when bindings are missing, sinks fail, or userId 
 	// Rollup table missing (pre-migration database): degrade, don't throw.
 	await env.APP_DB.prepare('DROP TABLE usage_rollups').run()
 	await expect(
-		recordUsage(
-			{ APP_DB: env.APP_DB },
-			{ userId, eventType: 'execute', outcome: 'success' },
+		runEdge(
+			recordUsage(
+				{ APP_DB: env.APP_DB },
+				{ userId, eventType: 'execute', outcome: 'success' },
+			),
 		),
 	).resolves.toBeUndefined()
 	expect(consoleWarn).toHaveBeenCalledWith(
@@ -314,18 +323,20 @@ test('recordUsage writes cacheReuse, codeChars, and paramsChars on invoke events
 	const userId = `usage-invoke-${crypto.randomUUID()}`
 	const { dataPoints, usageEnv } = capturingUsageEnv()
 
-	await recordUsage(usageEnv, {
-		userId,
-		eventType: 'dynamic_worker_invoke',
-		durationMs: 42,
-		outcome: 'success',
-		timestamp: '2026-09-12T12:00:00.000Z',
-		surface: 'execute',
-		executeShape: 'glue',
-		cacheReuse: 'hit',
-		codeChars: 1280,
-		paramsChars: 17,
-	})
+	await runEdge(
+		recordUsage(usageEnv, {
+			userId,
+			eventType: 'dynamic_worker_invoke',
+			durationMs: 42,
+			outcome: 'success',
+			timestamp: '2026-09-12T12:00:00.000Z',
+			surface: 'execute',
+			executeShape: 'glue',
+			cacheReuse: 'hit',
+			codeChars: 1280,
+			paramsChars: 17,
+		}),
+	)
 
 	expect(dataPoints).toEqual([
 		dataPoint(

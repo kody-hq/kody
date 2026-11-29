@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
 import { storageRunnerRpc } from '#worker/storage-runner.ts'
@@ -19,7 +20,7 @@ async function readRollup(userId: string, metric: string) {
 }
 
 test('StorageRunner key-value and SQL reads both land on the customer rows-read meter', async () => {
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
 	await ensureUserStorageBucketsTestSchema(env.APP_DB)
 	const userId = testUserId()
 	const runner = storageRunnerRpc({
@@ -65,7 +66,7 @@ test('StorageRunner key-value and SQL reads both land on the customer rows-read 
 })
 
 test('a cross-org visit meters StorageRunner reads to the visiting org while the bucket stays the owner', async () => {
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
 	await ensureUserStorageBucketsTestSchema(env.APP_DB)
 	const ownerId = testUserId()
 	const visitorOrgId = testUserId()

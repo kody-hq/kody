@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as AdminPackageSubscriptions from '#worker/package-invocations/admin-package-subscriptions.ts'
@@ -74,14 +75,16 @@ test('fleet entitlement crossing dispatch fans metadata-only events through admi
 		},
 	)
 
-	await dispatchFleetEntitlementCrossingSubscriptionEvent({
-		env: {
-			APP_DB: {} as D1Database,
-			BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
-			APP_BASE_URL: 'https://kody.codes',
-		},
-		event,
-	})
+	await runEdge(
+		dispatchFleetEntitlementCrossingSubscriptionEvent({
+			env: {
+				APP_DB: {} as D1Database,
+				BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
+				APP_BASE_URL: 'https://kody.codes',
+			},
+			event,
+		}),
+	)
 
 	expect(dispatched[0]).toMatchObject({
 		params: event,

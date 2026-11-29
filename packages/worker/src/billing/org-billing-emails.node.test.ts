@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -111,7 +112,7 @@ test('sendToOrgBillingRecipients fans out and throws when no recipients', async 
 			sendToOrgBillingRecipients({
 				db,
 				orgId,
-				sendOne: async () => {},
+				sendOne: () => Effect.void,
 			}),
 		),
 	).rejects.toThrow(/No billing recipients/)
@@ -131,9 +132,10 @@ test('sendToOrgBillingRecipients fans out and throws when no recipients', async 
 		sendToOrgBillingRecipients({
 			db,
 			orgId,
-			sendOne: async (recipient) => {
-				sent.push(recipient.email)
-			},
+			sendOne: (recipient) =>
+				Effect.sync(() => {
+					sent.push(recipient.email)
+				}),
 		}),
 	)
 	expect(count).toBe(1)

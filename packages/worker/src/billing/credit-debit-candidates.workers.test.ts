@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import type * as Effect from 'effect/Effect'
 import { env } from 'cloudflare:test'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { expect, test } from 'vitest'
@@ -117,7 +118,8 @@ async function setRollup(ownerId: string, uniqueWorkerDays: number) {
 }
 
 async function candidatesFor(ownerId: string) {
-	const matches: Awaited<ReturnType<typeof listCreditDebitCandidates>> = []
+	const matches: Effect.Success<ReturnType<typeof listCreditDebitCandidates>> =
+		[]
 	let startAfter = ''
 	for (let page = 0; page < creditDebitMaxBatchesPerRun; page += 1) {
 		const rows = await runEdge(

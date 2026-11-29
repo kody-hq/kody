@@ -1,6 +1,4 @@
-// effect-edge: Billing callbacks and waitUntil require Promises
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
@@ -176,24 +174,22 @@ const applySucceededAutoRefillPaymentIntent = Effect.fn(
 			db: input.db,
 			orgId: input.userId,
 			sendOne: (target) =>
-				runEdge(
-					Effect.fn('credit-auto-refill.sendOne')(function* (
-						recipient: typeof target,
-					) {
-						yield* legacy(
-							'credit-auto-refill.sendOne.sendCreditAutoRefilledEmail',
-							() =>
-								sendCreditAutoRefilledEmail({
-									env: input.env,
-									email: recipient.email,
-									userId: recipient.userId,
-									paymentIntentId: input.intent.id,
-									amountCents: input.intent.amount,
-									balanceMicroUsd: result.balanceMicroUsd,
-								}),
-						)
-					})(target),
-				),
+				Effect.fn('credit-auto-refill.sendOne')(function* (
+					recipient: typeof target,
+				) {
+					yield* legacy(
+						'credit-auto-refill.sendOne.sendCreditAutoRefilledEmail',
+						() =>
+							sendCreditAutoRefilledEmail({
+								env: input.env,
+								email: recipient.email,
+								userId: recipient.userId,
+								paymentIntentId: input.intent.id,
+								amountCents: input.intent.amount,
+								balanceMicroUsd: result.balanceMicroUsd,
+							}),
+					)
+				})(target),
 		}).pipe(
 			Effect.catch((failure) =>
 				Effect.gen(function* () {
@@ -324,22 +320,20 @@ export const runCreditAutoRefill = Effect.fn(
 					db,
 					orgId: input.userId,
 					sendOne: (target) =>
-						runEdge(
-							Effect.fn('credit-auto-refill.sendOne')(function* (
-								recipient: typeof target,
-							) {
-								yield* legacy(
-									'credit-auto-refill.sendOne.sendCreditMonthlyCapEmail',
-									() =>
-										sendCreditMonthlyCapEmail({
-											env: input.env,
-											email: recipient.email,
-											userId: recipient.userId,
-											month,
-										}),
-								)
-							})(target),
-						),
+						Effect.fn('credit-auto-refill.sendOne')(function* (
+							recipient: typeof target,
+						) {
+							yield* legacy(
+								'credit-auto-refill.sendOne.sendCreditMonthlyCapEmail',
+								() =>
+									sendCreditMonthlyCapEmail({
+										env: input.env,
+										email: recipient.email,
+										userId: recipient.userId,
+										month,
+									}),
+							)
+						})(target),
 				}).pipe(
 					Effect.catch((failure) =>
 						Effect.gen(function* () {
