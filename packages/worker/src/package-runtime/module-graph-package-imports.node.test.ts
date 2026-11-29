@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -138,19 +139,21 @@ function buildLocal(
 		exports = { '.': './index.js' },
 	}: { entryPoint?: string; exports?: Record<string, string> } = {},
 ) {
-	return buildKodyModuleBundle({
-		...graphInput,
-		sourceFiles: makePackageFiles(
-			{
-				name: '@kentcdodds/local-package',
-				kodyId: 'local-package',
-				description: 'Local package',
-				exports,
-			},
-			files,
-		),
-		entryPoint,
-	})
+	return runEdge(
+		buildKodyModuleBundle({
+			...graphInput,
+			sourceFiles: makePackageFiles(
+				{
+					name: '@kentcdodds/local-package',
+					kodyId: 'local-package',
+					description: 'Local package',
+					exports,
+				},
+				files,
+			),
+			entryPoint,
+		}),
+	)
 }
 
 function bundlerFiles(call = mockModule.createWorker.mock.calls[0]) {
@@ -387,11 +390,13 @@ export default function callable(input = {}) {
 	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
 		makeLoadedSource(callableManifest, callableFiles),
 	)
-	const importableBundle = await buildKodyImportableModuleBundle({
-		...graphInput,
-		sourceFiles: makePackageFiles(callableManifest, callableFiles),
-		entryPoint: 'src/callable.js',
-	})
+	const importableBundle = await runEdge(
+		buildKodyImportableModuleBundle({
+			...graphInput,
+			sourceFiles: makePackageFiles(callableManifest, callableFiles),
+			entryPoint: 'src/callable.js',
+		}),
+	)
 	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
 		async (input: { kind: string }) =>
 			input.kind === 'importable-module'
@@ -593,28 +598,30 @@ test('buildKodyModuleBundle resolves transitive imports back to the root package
 	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(null)
 
 	await expect(
-		buildKodyModuleBundle({
-			...graphInput,
-			sourceFiles: makePackageFiles(
-				{
-					name: '@kentcdodds/personal-history',
-					kodyId: 'personal-history',
-					description: 'Personal history package',
-					exports: {
-						'.': './src/index.ts',
-						'./state-ensure': './src/state-ensure.ts',
+		runEdge(
+			buildKodyModuleBundle({
+				...graphInput,
+				sourceFiles: makePackageFiles(
+					{
+						name: '@kentcdodds/personal-history',
+						kodyId: 'personal-history',
+						description: 'Personal history package',
+						exports: {
+							'.': './src/index.ts',
+							'./state-ensure': './src/state-ensure.ts',
+						},
+						dependencies: { jsonrepair: '3.13.1' },
 					},
-					dependencies: { jsonrepair: '3.13.1' },
-				},
-				{
-					'src/index.ts':
-						'import upsert from "kody:@kentcdodds/journaling/upsert-for-thread"\nexport default upsert\n',
-					'src/state-ensure.ts':
-						'export default async function ensureState() { return { ok: true } }\n',
-				},
-			),
-			entryPoint: 'src/index.ts',
-		}),
+					{
+						'src/index.ts':
+							'import upsert from "kody:@kentcdodds/journaling/upsert-for-thread"\nexport default upsert\n',
+						'src/state-ensure.ts':
+							'export default async function ensureState() { return { ok: true } }\n',
+					},
+				),
+				entryPoint: 'src/index.ts',
+			}),
+		),
 	).resolves.toEqual({
 		...createBundleResult('root-cycle'),
 		dependencies: [
@@ -945,17 +952,19 @@ function buildAdHoc(
 		reuseCachedBundle?: boolean
 	} = {},
 ) {
-	return buildKodyModuleBundle({
-		...graphInput,
-		sourceFiles: {
-			'entry.ts': `import callable from "kody:@kentcdodds/example-package/callable"
+	return runEdge(
+		buildKodyModuleBundle({
+			...graphInput,
+			sourceFiles: {
+				'entry.ts': `import callable from "kody:@kentcdodds/example-package/callable"
 export default () => callable()`,
-		},
-		entryPoint: 'entry.ts',
-		bundleContext: 'ad-hoc-execute',
-		attachPublishedArtifacts: true,
-		...options,
-	})
+			},
+			entryPoint: 'entry.ts',
+			bundleContext: 'ad-hoc-execute',
+			attachPublishedArtifacts: true,
+			...options,
+		}),
+	)
 }
 
 test('ad hoc execute attaches published artifact modules unchanged and bundles only the caller code', async () => {

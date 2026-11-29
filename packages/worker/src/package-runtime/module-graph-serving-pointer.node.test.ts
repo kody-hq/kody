@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as PublishedBundleArtifactsModule from './published-bundle-artifacts.ts'
@@ -153,21 +154,23 @@ function mockReleaseGraph() {
 test('a nested import reuses the saved build of a dependency without a serving pointer', async () => {
 	mockReleaseGraph()
 
-	await buildKodyModuleBundle({
-		env: { APP_DB: {}, REPO_SESSION: {} } as Env,
-		baseUrl: 'https://heykody.dev',
-		userId: ownerIdFromStored('user-1'),
-		sourceFiles: {
-			'package.json': JSON.stringify({
-				name: '@kentcdodds/nightly',
-				exports: { '.': './index.js' },
-				kody: { id: 'nightly', description: 'Nightly release job' },
-			}),
-			'index.js':
-				'import prepare from "kody:@kentcdodds/release/prepare"\nexport default prepare\n',
-		},
-		entryPoint: 'index.js',
-	})
+	await runEdge(
+		buildKodyModuleBundle({
+			env: { APP_DB: {}, REPO_SESSION: {} } as Env,
+			baseUrl: 'https://heykody.dev',
+			userId: ownerIdFromStored('user-1'),
+			sourceFiles: {
+				'package.json': JSON.stringify({
+					name: '@kentcdodds/nightly',
+					exports: { '.': './index.js' },
+					kody: { id: 'nightly', description: 'Nightly release job' },
+				}),
+				'index.js':
+					'import prepare from "kody:@kentcdodds/release/prepare"\nexport default prepare\n',
+			},
+			entryPoint: 'index.js',
+		}),
+	)
 
 	expect(mockModule.loadPublishedBundleArtifactByIdentity).toHaveBeenCalledWith(
 		expect.objectContaining({

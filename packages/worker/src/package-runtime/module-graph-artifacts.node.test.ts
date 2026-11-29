@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	linkedArtifactPrefix,
@@ -67,11 +68,13 @@ test('a composed dependency artifact keeps one copy of each linked package it ca
 		sourceId: 'source-hub',
 		publishedCommit: 'commit-hub',
 	})
-	const modules = await materializeDependencyArtifactModules({
-		artifactPrefix: hub,
-		modules: nestedHubArtifactModules(),
-		linkedRoot: '',
-	})
+	const modules = await runEdge(
+		materializeDependencyArtifactModules({
+			artifactPrefix: hub,
+			modules: nestedHubArtifactModules(),
+			linkedRoot: '',
+		}),
+	)
 	const copiesOfAi = Object.entries(modules).filter(
 		([, source]) => source === aiBundle,
 	)
@@ -112,22 +115,26 @@ test('linking the same dependency twice writes the same modules', async () => {
 		publishedCommit: 'commit-calendar',
 	})
 	expect(prefix).toBe(calendar)
-	const once = await materializeDependencyArtifactModules({
-		artifactPrefix: prefix,
-		modules: { 'bundle.js': aiBundle },
-		linkedRoot: '',
-	})
+	const once = await runEdge(
+		materializeDependencyArtifactModules({
+			artifactPrefix: prefix,
+			modules: { 'bundle.js': aiBundle },
+			linkedRoot: '',
+		}),
+	)
 	expect(once).toEqual({ [`${prefix}/bundle.js`]: aiBundle })
 })
 
 test('composing a dependency artifact into a load graph keeps every module under its prefix', async () => {
 	const packagePrefix =
 		'.__kody_packages__/@u/week-run/.__published_bundle__/2e2f6472697665'
-	const modules = await materializeDependencyArtifactModules({
-		artifactPrefix: packagePrefix,
-		modules: nestedHubArtifactModules(),
-		linkedRoot: packagePrefix,
-	})
+	const modules = await runEdge(
+		materializeDependencyArtifactModules({
+			artifactPrefix: packagePrefix,
+			modules: nestedHubArtifactModules(),
+			linkedRoot: packagePrefix,
+		}),
+	)
 	expect(
 		Object.keys(modules).filter(
 			(modulePath) => !modulePath.startsWith(`${packagePrefix}/`),
@@ -151,11 +158,13 @@ test('composing a dependency artifact into a load graph keeps every module under
 
 test('a linked artifact root must contain the artifact prefix', async () => {
 	await expect(
-		materializeDependencyArtifactModules({
-			artifactPrefix: calendar,
-			modules: { 'bundle.js': aiBundle },
-			linkedRoot: '.__kody_packages__/@u/other',
-		}),
+		runEdge(
+			materializeDependencyArtifactModules({
+				artifactPrefix: calendar,
+				modules: { 'bundle.js': aiBundle },
+				linkedRoot: '.__kody_packages__/@u/other',
+			}),
+		),
 	).rejects.toThrow(/does not contain/)
 })
 
@@ -165,11 +174,13 @@ test('omitting runtime modules leaves Kody runtime paths out of the linked graph
 		modules: nestedHubArtifactModules(),
 		linkedRoot: '',
 	}
-	const withRuntime = await materializeDependencyArtifactModules(input)
-	const withoutRuntime = await materializeDependencyArtifactModules({
-		...input,
-		omitRuntimeModules: true,
-	})
+	const withRuntime = await runEdge(materializeDependencyArtifactModules(input))
+	const withoutRuntime = await runEdge(
+		materializeDependencyArtifactModules({
+			...input,
+			omitRuntimeModules: true,
+		}),
+	)
 	const isRuntimePath = (modulePath: string) =>
 		modulePath.includes('.__kody_virtual__/')
 	expect(Object.keys(withRuntime).some(isRuntimePath)).toBe(true)

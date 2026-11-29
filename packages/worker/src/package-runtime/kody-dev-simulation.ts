@@ -1,3 +1,8 @@
+// effect-edge: storage runner and fetch callbacks must return Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+
 /**
  * Opt-in `kody dev` simulations. Each reads a var that only the local
  * `@kodycodes/dev-runtime` stack sets, and only when the stack is a
@@ -45,13 +50,17 @@ export function withKodyDevStorageLatency<T extends object>(
 		get(object, property, receiver) {
 			const value = Reflect.get(object, property, receiver) as unknown
 			if (typeof value !== 'function') return value
-			return async (...args: Array<unknown>) => {
-				await new Promise((resolve) => setTimeout(resolve, latencyMs))
-				return await (value as (...a: Array<unknown>) => unknown).apply(
-					object,
-					args,
+			return (...args: Array<unknown>) =>
+				runEdge(
+					Effect.gen(function* () {
+						yield* Effect.sleep(latencyMs)
+						return yield* outbound(
+							'kodyDev.storage',
+							() => value.apply(object, args),
+							{ timeout: 'Infinity' },
+						)
+					}),
 				)
-			}
 		},
 	})
 }
@@ -107,40 +116,61 @@ export function kodyDevOutboundFetch(env: {
 	if (env.KODY_DEV_MOCK_SECRETS?.trim() !== 'true') return null
 	const gatewayUrl = env.KODY_DEV_OUTBOUND_URL?.trim()
 	if (!gatewayUrl) return null
-	return async (resource, init) => {
-		const request = new Request(resource, init)
-		const body = request.body
-			? new Uint8Array(await request.arrayBuffer())
-			: null
-		const response = await fetch(gatewayUrl, {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({
-				url: request.url,
-				method: request.method,
-				headers: Object.fromEntries(request.headers),
-				...(body ? { bodyBase64: bytesToBase64(body) } : {}),
+	return (resource, init) =>
+		runEdge(
+			Effect.gen(function* () {
+				const request = new Request(resource, init)
+				const body = request.body
+					? new Uint8Array(
+							yield* outbound(
+								'kodyDev.requestBody',
+								() => request.arrayBuffer(),
+								{ timeout: 'Infinity' },
+							),
+						)
+					: null
+				const response = yield* outbound(
+					'kodyDev.outboundFetch',
+					(signal) =>
+						fetch(gatewayUrl, {
+							signal,
+							method: 'POST',
+							headers: { 'content-type': 'application/json' },
+							body: JSON.stringify({
+								url: request.url,
+								method: request.method,
+								headers: Object.fromEntries(request.headers),
+								...(body ? { bodyBase64: bytesToBase64(body) } : {}),
+							}),
+						}),
+					{ timeout: 'Infinity' },
+				)
+				const result = (yield* outbound(
+					'kodyDev.responseBody',
+					() => response.json(),
+					{ timeout: 'Infinity' },
+				)) as {
+					status?: number
+					statusText?: string
+					headers?: Record<string, string>
+					bodyBase64?: string
+					error?: string
+				}
+				if (!response.ok || typeof result.status !== 'number') {
+					return yield* Effect.fail(
+						new TypeError(result.error ?? 'The kody dev outbound mock failed.'),
+					)
+				}
+				return new Response(
+					nullBodyStatuses.has(result.status)
+						? null
+						: base64ToBytes(result.bodyBase64 ?? ''),
+					{
+						status: result.status,
+						statusText: result.statusText ?? '',
+						headers: result.headers ?? {},
+					},
+				)
 			}),
-		})
-		const result = (await response.json()) as {
-			status?: number
-			statusText?: string
-			headers?: Record<string, string>
-			bodyBase64?: string
-			error?: string
-		}
-		if (!response.ok || typeof result.status !== 'number') {
-			throw new TypeError(result.error ?? 'The kody dev outbound mock failed.')
-		}
-		return new Response(
-			nullBodyStatuses.has(result.status)
-				? null
-				: base64ToBytes(result.bodyBase64 ?? ''),
-			{
-				status: result.status,
-				statusText: result.statusText ?? '',
-				headers: result.headers ?? {},
-			},
 		)
-	}
 }

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 
 const parseCalls = vi.hoisted(() => ({ count: 0 }))
@@ -35,12 +36,14 @@ test('many entries sharing modules parse each module once', async () => {
 		return { path }
 	})
 	parseCalls.count = 0
-	const result = await collectUndeclaredBarePackageImports({
-		manifest: { name: '@synthetic/many', kody: {} } as never,
-		sourceFiles,
-		entryPoints: entryPoints as never,
-		declaredDependencies: [],
-	})
+	const result = await runEdge(
+		collectUndeclaredBarePackageImports({
+			manifest: { name: '@synthetic/many', kody: {} } as never,
+			sourceFiles,
+			entryPoints: entryPoints as never,
+			declaredDependencies: [],
+		}),
+	)
 	expect(result.undeclared.map((entry) => entry.packageName)).toEqual([
 		'left-pad',
 	])

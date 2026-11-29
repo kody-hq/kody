@@ -1,3 +1,6 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 import {
 	normalizePackageExportKey,
 	normalizePackageWorkspacePath,
@@ -50,11 +53,13 @@ export function includeDynamicDependenciesWhenPresent(
 	return dynamicDependencies.length > 0 ? { dynamicDependencies } : {}
 }
 
-async function collectUnresolvedImports(modules: WorkerLoaderModules) {
+const collectUnresolvedImports = Effect.fn(
+	'module-graph-artifacts.collectUnresolvedImports',
+)(function* (modules: WorkerLoaderModules) {
 	const unresolved = new Map<string, Set<string>>()
 	const kodyVirtual = new Set<string>()
 	for (const [modulePath, source] of iterateModuleSourceTexts(modules)) {
-		for (const specifier of await collectLiteralImportSpecifiers(source)) {
+		for (const specifier of yield* collectLiteralImportSpecifiers(source)) {
 			if (isKodyVirtualImportSpecifier(specifier)) {
 				kodyVirtual.add(`${modulePath}: "${specifier}"`)
 				continue
@@ -82,9 +87,11 @@ async function collectUnresolvedImports(modules: WorkerLoaderModules) {
 			),
 		})),
 	}
-}
+})
 
-export async function assertBundleHasNoUnresolvedBareImports(input: {
+export const assertBundleHasNoUnresolvedBareImports = Effect.fn(
+	'module-graph-artifacts.assertBundleHasNoUnresolvedBareImports',
+)(function* (input: {
 	modules: WorkerLoaderModules
 	bundleLabel: string
 	resolutionHint?: string
@@ -96,13 +103,15 @@ export async function assertBundleHasNoUnresolvedBareImports(input: {
 	 */
 	sourceFiles?: Record<string, string>
 }) {
-	const { kodyVirtual, bare: unresolved } = await collectUnresolvedImports(
+	const { kodyVirtual, bare: unresolved } = yield* collectUnresolvedImports(
 		input.modules,
 	)
 	if (kodyVirtual.length > 0) {
 		// Not caller-fixable: the build should have rewritten these.
-		throw new Error(
-			`${input.bundleLabel} still imports Kody virtual modules after bundling (${kodyVirtual.join('; ')}). The build did not rewrite them to modules Kody supplies at load time, so the bundle would fail to load.`,
+		return yield* Effect.fail(
+			new Error(
+				`${input.bundleLabel} still imports Kody virtual modules after bundling (${kodyVirtual.join('; ')}). The build did not rewrite them to modules Kody supplies at load time, so the bundle would fail to load.`,
+			),
 		)
 	}
 	if (unresolved.length === 0) return
@@ -116,15 +125,20 @@ export async function assertBundleHasNoUnresolvedBareImports(input: {
 		.join('; ')
 	const message = `${input.bundleLabel} still contains unresolved bare package imports after bundling (${details}). ${input.resolutionHint ?? 'Declare supported runtime dependencies in package.json and ensure checks/publish can resolve them before execution.'}`
 	const unresolvedSpecifiers = unresolved.flatMap((entry) => entry.specifiers)
-	if (input.sourceFiles) {
-		throwUnresolvedBarePackageImportsError({
-			message,
-			unresolvedSpecifiers,
-			sourceFiles: input.sourceFiles,
+	const sourceFiles = input.sourceFiles
+	if (sourceFiles) {
+		return yield* Effect.try({
+			try: () =>
+				throwUnresolvedBarePackageImportsError({
+					message,
+					unresolvedSpecifiers,
+					sourceFiles,
+				}),
+			catch: (error) => error,
 		})
 	}
-	throw new Error(message)
-}
+	return yield* Effect.fail(new Error(message))
+})
 
 function materializeArtifactModuleSource(input: {
 	modulePath: string
@@ -164,7 +178,9 @@ export function hasWasmArtifactModules(modules: WorkerLoaderModules) {
 	)
 }
 
-export async function materializePublishedArtifactModules(input: {
+export const materializePublishedArtifactModules = Effect.fn(
+	'module-graph-artifacts.materializePublishedArtifactModules',
+)(function* (input: {
 	artifactPrefix: string
 	modules: WorkerLoaderModules
 	/**
@@ -183,10 +199,12 @@ export async function materializePublishedArtifactModules(input: {
 			})
 	}
 	if (input.omitRuntimeModules) return materializedModules
-	return (await refreshKodyRuntimeModules(materializedModules, {
-		includeDefaultRuntimePath: false,
-	})) as Record<string, string>
-}
+	return (yield* legacy('refreshKodyRuntimeModules', () =>
+		refreshKodyRuntimeModules(materializedModules, {
+			includeDefaultRuntimePath: false,
+		}),
+	)) as Record<string, string>
+})
 
 const linkedArtifactsRoot = joinPath(linkedPackageImportPrefix, 'artifacts')
 
@@ -219,7 +237,9 @@ export function linkedArtifactPrefix(input: {
  * artifact's own prefix when composing a load graph, so every module stays
  * under its package's prefix.
  */
-export async function materializeDependencyArtifactModules(input: {
+export const materializeDependencyArtifactModules = Effect.fn(
+	'module-graph-artifacts.materializeDependencyArtifactModules',
+)(function* (input: {
 	artifactPrefix: string
 	modules: WorkerLoaderModules
 	linkedRoot: string
@@ -227,14 +247,16 @@ export async function materializeDependencyArtifactModules(input: {
 }) {
 	const rootPrefix = input.linkedRoot === '' ? '' : `${input.linkedRoot}/`
 	if (!`${input.artifactPrefix}/`.startsWith(rootPrefix)) {
-		throw new Error(
-			`Linked artifact root "${input.linkedRoot}" does not contain "${input.artifactPrefix}".`,
+		return yield* Effect.fail(
+			new Error(
+				`Linked artifact root "${input.linkedRoot}" does not contain "${input.artifactPrefix}".`,
+			),
 		)
 	}
 	const marker = `/${linkedArtifactsRoot}/`
 	const materialized: Record<string, string> = {}
 	for (const [modulePath, source] of Object.entries(
-		await materializePublishedArtifactModules(input),
+		yield* materializePublishedArtifactModules(input),
 	)) {
 		const relative = modulePath.slice(rootPrefix.length)
 		const nested = `/${relative}`.lastIndexOf(marker)
@@ -256,7 +278,7 @@ export async function materializeDependencyArtifactModules(input: {
 		)
 	}
 	return materialized
-}
+})
 
 function isStandaloneDynamicPackageImportPlaceholder(source: string) {
 	return source
@@ -295,6 +317,7 @@ function readDynamicPackageImportSpecifier(input: {
 	const match = source.slice(markerIndex).match(/=\s*("(?:[^"\\]|\\.)*")/)
 	const rawSpecifier = match?.[1]
 	if (!rawSpecifier) return specifierFromProxyPath
+	// effect-check: allow synchronous specifier parsing
 	try {
 		const specifier = JSON.parse(rawSpecifier) as unknown
 		return typeof specifier === 'string' &&
@@ -345,7 +368,9 @@ export function collectDynamicKodyDependenciesFromModules(
 	)
 }
 
-export async function installDynamicPackageArtifactModules(input: {
+export const installDynamicPackageArtifactModules = Effect.fn(
+	'module-graph-artifacts.installDynamicPackageArtifactModules',
+)(function* (input: {
 	modules: WorkerLoaderModules
 	modulePath: string
 	specifier: string
@@ -359,7 +384,7 @@ export async function installDynamicPackageArtifactModules(input: {
 		),
 	)
 	for (const [artifactModulePath, module] of Object.entries(
-		await materializePublishedArtifactModules({
+		yield* materializePublishedArtifactModules({
 			artifactPrefix,
 			modules: input.artifact.modules,
 		}),
@@ -373,7 +398,7 @@ export async function installDynamicPackageArtifactModules(input: {
 		),
 	})
 	return joinPath(artifactPrefix, input.artifact.mainModule)
-}
+})
 
 export function createDynamicPackageImportArtifactKey(input: {
 	specifier: string
@@ -382,7 +407,9 @@ export function createDynamicPackageImportArtifactKey(input: {
 	return `${input.specifier}:${input.artifact.sourceId}:${input.artifact.publishedCommit}`
 }
 
-export function createPublishedBundleArtifact(input: {
+export const createPublishedBundleArtifact = Effect.fn(
+	'module-graph-artifacts.createPublishedBundleArtifact',
+)(function* (input: {
 	kind: BundleArtifactKind
 	artifactName?: string | null
 	sourceId: string
@@ -397,7 +424,7 @@ export function createPublishedBundleArtifact(input: {
 		kodyId: string
 		sourceId: string
 	} | null
-}): PublishedBundleArtifact {
+}): Effect.fn.Return<PublishedBundleArtifact> {
 	return {
 		version: bundleArtifactVersion,
 		kind: input.kind,
@@ -410,7 +437,7 @@ export function createPublishedBundleArtifact(input: {
 		dependencies: input.dependencies,
 		dynamicDependencies: input.dynamicDependencies ?? [],
 		packageContext: input.packageContext ?? null,
-		createdAt: new Date().toISOString(),
+		createdAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
 		packageBindingRewrite: packageBindingRewriteVersion,
 	}
-}
+})

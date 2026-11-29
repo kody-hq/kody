@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import {
 	publishPhaseTimingFields,
 	type PublishPhaseTimings,
@@ -135,7 +137,9 @@ export function isDurablePublishWorkflowCode(code: string) {
 	return code === durablePublishWorkflowCode
 }
 
-export async function describeDurablePublishState(input: {
+export const describeDurablePublishState = Effect.fn(
+	'durable-publish-result.describeDurablePublishState',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	sourceId?: string | null
@@ -145,14 +149,23 @@ export async function describeDurablePublishState(input: {
 	let applied = 'unknown'
 	let jobPins = 'unknown'
 	if (sourceId && commit) {
-		const [source, jobs] = await Promise.allSettled([
-			Promise.resolve().then(() =>
-				getEntitySourceByIdForUser(env.APP_DB, { id: sourceId, userId }),
-			),
-			Promise.resolve().then(() => jobsData(env).listJobsForUser({ userId })),
-		])
-		if (source.status === 'fulfilled' && source.value) {
-			const row = source.value
+		const [source, jobs] = yield* Effect.all(
+			[
+				Effect.result(
+					legacy('getEntitySourceByIdForUser', () =>
+						getEntitySourceByIdForUser(env.APP_DB, { id: sourceId, userId }),
+					),
+				),
+				Effect.result(
+					legacy('jobsData.listJobsForUser', () =>
+						jobsData(env).listJobsForUser({ userId }),
+					),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		if (source._tag === 'Success' && source.success) {
+			const row = source.success
 			applied =
 				row.serving_commit === commit
 					? 'yes, commit is serving'
@@ -162,8 +175,8 @@ export async function describeDurablePublishState(input: {
 							: 'recorded, not serving'
 						: 'commit is not current'
 		}
-		if (jobs.status === 'fulfilled') {
-			const pins = jobs.value.filter((job) => job.source_id === sourceId)
+		if (jobs._tag === 'Success') {
+			const pins = jobs.success.filter((job) => job.source_id === sourceId)
 			const matching = pins.filter((job) => job.published_commit === commit)
 			jobPins = pins.length
 				? `${matching.length} of ${pins.length} existing jobs pinned to this commit`
@@ -171,4 +184,4 @@ export async function describeDurablePublishState(input: {
 		}
 	}
 	return `Publish applied: ${applied}. Job rebind: ${jobPins}.`
-}
+})

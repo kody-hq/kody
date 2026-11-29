@@ -1,3 +1,11 @@
+// effect-edge: published bundle caches accept Promise-returning loaders
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { executeModuleTarget } from '@kody-internal/shared/execute-module.ts'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { normalizePackageWorkspacePath } from '#worker/package-registry/manifest.ts'
@@ -194,7 +202,9 @@ function splitAttachedPublishedArtifactModules(
 	return { bundlerFiles, attachedModules }
 }
 
-async function createWorkerBundle(input: {
+const createWorkerBundle = Effect.fn(
+	'module-graph-bundle-builders.createWorkerBundle',
+)(function* (input: {
 	files: Record<string, string>
 	entryPoint: string
 	sourceFiles?: Record<string, string>
@@ -211,33 +221,42 @@ async function createWorkerBundle(input: {
 		bundleLabel: 'Package bundle',
 	})
 	// Keep the experimental bundler out of the Worker's top-level deploy graph.
-	const { createWorker } = await importWorkerBundler()
-	const bundle = await createWorker({
-		files: input.files,
-		entryPoint: input.entryPoint,
-		target: executeModuleTarget,
-		...createPackageAppJsxBundleOptions(snapshotFiles),
-		__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [
-			...(input.rejectWasmImports
-				? []
-				: [
-						createWasmModulesPlugin({
-							files: input.files,
-							collected: wasmModules,
-						}),
-					]),
-			createUnsupportedImportsPlugin({
+	const { createWorker } = yield* legacy('importWorkerBundler', () =>
+		importWorkerBundler(),
+	)
+	const bundle = yield* outbound(
+		'packageBundle.createWorker',
+		() =>
+			createWorker({
 				files: input.files,
-				side: input.rejectWasmImports ? 'execute' : 'worker',
+				entryPoint: input.entryPoint,
+				target: executeModuleTarget,
+				...createPackageAppJsxBundleOptions(snapshotFiles),
+				__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [
+					...(input.rejectWasmImports
+						? []
+						: [
+								createWasmModulesPlugin({
+									files: input.files,
+									collected: wasmModules,
+								}),
+							]),
+					createUnsupportedImportsPlugin({
+						files: input.files,
+						side: input.rejectWasmImports ? 'execute' : 'worker',
+					}),
+					kodyRuntimeExternalsPlugin,
+					...(input.linkKodyPackageImports
+						? [kodyLinkedPackageImportsPlugin]
+						: []),
+					...(input.attachedModulePaths?.size
+						? [createAttachedModulesExternalsPlugin(input.attachedModulePaths)]
+						: []),
+					createNodeModulesResolutionPlugin(input.files),
+				],
 			}),
-			kodyRuntimeExternalsPlugin,
-			...(input.linkKodyPackageImports ? [kodyLinkedPackageImportsPlugin] : []),
-			...(input.attachedModulePaths?.size
-				? [createAttachedModulesExternalsPlugin(input.attachedModulePaths)]
-				: []),
-			createNodeModulesResolutionPlugin(input.files),
-		],
-	})
+		{ timeout: 'Infinity' },
+	).pipe(Effect.mapError(outboundCause))
 	if (wasmModules.size === 0) return bundle
 	const modules: WorkerLoaderModules = {
 		...(bundle.modules as WorkerLoaderModules),
@@ -250,7 +269,7 @@ async function createWorkerBundle(input: {
 		}
 	}
 	return { ...bundle, modules }
-}
+})
 
 function serializePreparedFilesRecord(files: Record<string, string>) {
 	const sortedKeys = Object.keys(files).sort()
@@ -263,7 +282,9 @@ function serializePreparedFilesRecord(files: Record<string, string>) {
 	return JSON.stringify(record)
 }
 
-async function createModuleBundleCacheKey(input: {
+const createModuleBundleCacheKey = Effect.fn(
+	'module-graph-bundle-builders.createModuleBundleCacheKey',
+)(function* (input: {
 	userId: string
 	entryPoint: string
 	files: Record<string, string>
@@ -273,8 +294,8 @@ async function createModuleBundleCacheKey(input: {
 	// Digest the bundled prepared files (not raw source) so rewritten graph
 	// contents invalidate the cache. Attached artifacts are not digested: each
 	// loaded package's serving and published commits name the artifact loaded.
-	const filesDigest = await sha256Base64Url(
-		serializePreparedFilesRecord(input.files),
+	const filesDigest = yield* legacy('sha256Base64Url', () =>
+		sha256Base64Url(serializePreparedFilesRecord(input.files)),
 	)
 	const packageCommits = [...input.packages.values()]
 		.map((loaded) => [
@@ -293,7 +314,7 @@ async function createModuleBundleCacheKey(input: {
 		packageCommits,
 		[...input.publishedArtifactVersions].sort(),
 	])
-}
+})
 
 function cloneRuntimeBundle(bundle: RuntimeBundle): RuntimeBundle {
 	return {
@@ -310,7 +331,9 @@ function clonePreparedGraphFiles(files: Record<string, string>) {
 	return { ...files }
 }
 
-export async function buildKodyModuleBundle(input: {
+export const buildKodyModuleBundle = Effect.fn(
+	'module-graph-bundle-builders.buildKodyModuleBundle',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: string
@@ -338,7 +361,7 @@ export async function buildKodyModuleBundle(input: {
 	 */
 	attachPublishedArtifacts?: boolean
 }) {
-	const prepared = await getOrPrepareKodyGraphFiles({
+	const prepared = yield* getOrPrepareKodyGraphFiles({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.userId,
@@ -373,10 +396,10 @@ export async function buildKodyModuleBundle(input: {
 		entryPoint,
 		hasDefaultExport:
 			typeof entrySource !== 'string' ||
-			(await moduleSourceDeclaresDefaultExport(entrySource)) !== false,
+			(yield* moduleSourceDeclaresDefaultExport(entrySource)) !== false,
 	})
-	const assembleBundle = async (): Promise<RuntimeBundle> => {
-		const bundle = await createWorkerBundle({
+	const assembleBundle = Effect.fnUntraced(function* () {
+		const bundle = yield* createWorkerBundle({
 			files,
 			entryPoint: bootstrapPath,
 			sourceFiles: input.sourceFiles,
@@ -394,7 +417,7 @@ export async function buildKodyModuleBundle(input: {
 		}
 		// Attached artifacts were checked when they were published, and
 		// parsing them again would cost far more memory than bundling.
-		await assertBundleHasNoUnresolvedBareImports({
+		yield* assertBundleHasNoUnresolvedBareImports({
 			modules: Object.fromEntries(
 				Object.entries(modules).filter(
 					([modulePath]) => !attachedModulePaths.has(modulePath),
@@ -415,7 +438,7 @@ export async function buildKodyModuleBundle(input: {
 		const dependencies = input.linkKodyPackageImports
 			? []
 			: mergePublishedArtifactDependencies({
-					dependencies: await resolveKodyDependenciesForEntryPoint({
+					dependencies: yield* resolveKodyDependenciesForEntryPoint({
 						...input,
 						loadedPackages: packages,
 					}),
@@ -427,13 +450,13 @@ export async function buildKodyModuleBundle(input: {
 			dependencies,
 			...includeDynamicDependenciesWhenPresent(modules),
 		}
-	}
+	})
 
 	if (!input.reuseCachedBundle) {
-		return await assembleBundle()
+		return yield* assembleBundle()
 	}
 
-	const cacheKey = await createModuleBundleCacheKey({
+	const cacheKey = yield* createModuleBundleCacheKey({
 		userId: input.userId,
 		entryPoint,
 		files,
@@ -441,13 +464,15 @@ export async function buildKodyModuleBundle(input: {
 		publishedArtifactVersions: prepared.publishedArtifactVersions,
 	})
 	let built = false
-	const cached = await moduleBundleCache.getOrCreate({
-		cacheKey,
-		create: async () => {
-			built = true
-			return await assembleBundle()
-		},
-	})
+	const cached = yield* legacy('moduleBundleCache.getOrCreate', () =>
+		moduleBundleCache.getOrCreate({
+			cacheKey,
+			create: () => {
+				built = true
+				return runEdge(assembleBundle())
+			},
+		}),
+	)
 	console.info(
 		JSON.stringify({
 			event: 'module_bundle_cache',
@@ -458,9 +483,11 @@ export async function buildKodyModuleBundle(input: {
 		}),
 	)
 	return cloneRuntimeBundle(cached)
-}
+})
 
-export async function buildKodyImportableModuleBundle(input: {
+export const buildKodyImportableModuleBundle = Effect.fn(
+	'module-graph-bundle-builders.buildKodyImportableModuleBundle',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: string
@@ -480,7 +507,7 @@ export async function buildKodyImportableModuleBundle(input: {
 	 */
 	linkKodyPackageImports?: boolean
 }) {
-	const prepared = await getOrPrepareKodyGraphFiles({
+	const prepared = yield* getOrPrepareKodyGraphFiles({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.userId,
@@ -501,7 +528,7 @@ export async function buildKodyImportableModuleBundle(input: {
 			normalizedEntrypoint,
 		),
 	})
-	const bundle = await createWorkerBundle({
+	const bundle = yield* createWorkerBundle({
 		files,
 		entryPoint: bootstrapPath,
 		sourceFiles: input.sourceFiles,
@@ -514,7 +541,7 @@ export async function buildKodyImportableModuleBundle(input: {
 			bundle.modules as WorkerLoaderModules,
 		),
 	}
-	await assertBundleHasNoUnresolvedBareImports({
+	yield* assertBundleHasNoUnresolvedBareImports({
 		modules,
 		bundleLabel: `Saved package import "${normalizePackageWorkspacePath(input.entryPoint)}" bundle`,
 		sourceFiles: input.sourceFiles,
@@ -525,7 +552,7 @@ export async function buildKodyImportableModuleBundle(input: {
 		dependencies: input.linkKodyPackageImports
 			? []
 			: mergePublishedArtifactDependencies({
-					dependencies: await resolveKodyDependenciesForEntryPoint({
+					dependencies: yield* resolveKodyDependenciesForEntryPoint({
 						...input,
 						loadedPackages: packages,
 					}),
@@ -533,9 +560,11 @@ export async function buildKodyImportableModuleBundle(input: {
 				}),
 		...includeDynamicDependenciesWhenPresent(modules),
 	}
-}
+})
 
-export async function buildKodyAppBundle(input: {
+export const buildKodyAppBundle = Effect.fn(
+	'module-graph-bundle-builders.buildKodyAppBundle',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: string
@@ -552,8 +581,8 @@ export async function buildKodyAppBundle(input: {
 	 */
 	linkKodyPackageImports?: boolean
 }) {
-	const buildBundle = async () => {
-		const prepared = await getOrPrepareKodyGraphFiles({
+	const buildBundle = Effect.fnUntraced(function* () {
+		const prepared = yield* getOrPrepareKodyGraphFiles({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			userId: input.userId,
@@ -574,7 +603,7 @@ export async function buildKodyAppBundle(input: {
 				normalizedEntrypoint,
 			),
 		})
-		const bundle = await createWorkerBundle({
+		const bundle = yield* createWorkerBundle({
 			files,
 			entryPoint: bootstrapPath,
 			sourceFiles: input.sourceFiles,
@@ -587,7 +616,7 @@ export async function buildKodyAppBundle(input: {
 				bundle.modules as WorkerLoaderModules,
 			),
 		}
-		await assertBundleHasNoUnresolvedBareImports({
+		yield* assertBundleHasNoUnresolvedBareImports({
 			modules,
 			bundleLabel: `Saved package app "${normalizePackageWorkspacePath(input.entryPoint)}" bundle`,
 			sourceFiles: input.sourceFiles,
@@ -598,7 +627,7 @@ export async function buildKodyAppBundle(input: {
 			dependencies: input.linkKodyPackageImports
 				? []
 				: mergePublishedArtifactDependencies({
-						dependencies: await resolveKodyDependenciesForEntryPoint({
+						dependencies: yield* resolveKodyDependenciesForEntryPoint({
 							...input,
 							loadedPackages: packages,
 						}),
@@ -606,18 +635,20 @@ export async function buildKodyAppBundle(input: {
 					}),
 			...includeDynamicDependenciesWhenPresent(modules),
 		}
-	}
+	})
 
 	const cacheKey = input.cacheKey?.trim() || null
 	if (!cacheKey) {
-		return await buildBundle()
+		return yield* buildBundle()
 	}
 
-	return await packageAppBundleCache.getOrCreate({
-		cacheKey,
-		create: buildBundle,
-	})
-}
+	return yield* legacy('packageAppBundleCache.getOrCreate', () =>
+		packageAppBundleCache.getOrCreate({
+			cacheKey,
+			create: () => runEdge(buildBundle()),
+		}),
+	)
+})
 
 export function createPublishedPackageAppBundleCacheKey(input: {
 	userId: string

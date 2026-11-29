@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import {
@@ -50,12 +51,14 @@ test('buildComputedPackageImportCallBundle wraps the importable main with a call
 
 test('resolveComputedPackageImportArtifact denies sealed ./secretProvider exports before source load', async () => {
 	await expect(
-		resolveComputedPackageImportArtifact({
-			env: {} as Env,
-			baseUrl: 'https://kody.dev',
-			userId: ownerIdFromStored('user-1'),
-			specifier: 'kody:@kentcdodds/example/secretProvider',
-		}),
+		runEdge(
+			resolveComputedPackageImportArtifact({
+				env: {} as Env,
+				baseUrl: 'https://kody.dev',
+				userId: ownerIdFromStored('user-1'),
+				specifier: 'kody:@kentcdodds/example/secretProvider',
+			}),
+		),
 	).rejects.toThrow(
 		'Sealed secret-provider exports can only run at the fetch boundary.',
 	)

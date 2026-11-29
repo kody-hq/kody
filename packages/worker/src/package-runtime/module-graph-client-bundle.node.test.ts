@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
@@ -49,10 +50,12 @@ test('buildKodyAppClientBundle bundles only the browser graph and names the outp
 		'node_modules/left-pad/index.js': 'module.exports = () => {}',
 	}
 
-	const bundle = await buildKodyAppClientBundle({
-		sourceFiles,
-		entryPoint: './src/client.ts',
-	})
+	const bundle = await runEdge(
+		buildKodyAppClientBundle({
+			sourceFiles,
+			entryPoint: './src/client.ts',
+		}),
+	)
 
 	expect(bundle.mainModule).toMatch(/^client\.[A-Za-z0-9_-]{16}\.js$/)
 	expect(bundle.modules).toEqual({
@@ -78,17 +81,21 @@ test('buildKodyAppClientBundle bundles only the browser graph and names the outp
 	// A plain DOM client keeps esbuild's JSX defaults.
 	expect(call).not.toHaveProperty('jsxImportSource')
 
-	const same = await buildKodyAppClientBundle({
-		sourceFiles,
-		entryPoint: 'src/client.ts',
-	})
+	const same = await runEdge(
+		buildKodyAppClientBundle({
+			sourceFiles,
+			entryPoint: 'src/client.ts',
+		}),
+	)
 	expect(same.mainModule).toBe(bundle.mainModule)
 
 	mockBundledOutput('console.log("changed");\n')
-	const changed = await buildKodyAppClientBundle({
-		sourceFiles,
-		entryPoint: 'src/client.ts',
-	})
+	const changed = await runEdge(
+		buildKodyAppClientBundle({
+			sourceFiles,
+			entryPoint: 'src/client.ts',
+		}),
+	)
 	expect(changed.mainModule).not.toBe(bundle.mainModule)
 })
 
@@ -116,10 +123,12 @@ test('buildKodyAppClientBundle keeps esbuild JSX defaults unless the package tsc
 		],
 	] as const) {
 		mockBundledOutput('export {}\n')
-		await buildKodyAppClientBundle({
-			sourceFiles: { 'package.json': packageJson, ...files },
-			entryPoint: 'src/client.ts',
-		})
+		await runEdge(
+			buildKodyAppClientBundle({
+				sourceFiles: { 'package.json': packageJson, ...files },
+				entryPoint: 'src/client.ts',
+			}),
+		)
 		const call = bundlerCall()
 		expect(Object.keys(call.files as Record<string, string>)).not.toContain(
 			'node_modules/remix/package.json',
@@ -138,14 +147,16 @@ test('buildKodyAppClientBundle does not inject remix and fails when the bundle s
 		'import { run } from "remix/component";\nrun({ loadModule: async () => ({}) });\n',
 	)
 	await expect(
-		buildKodyAppClientBundle({
-			sourceFiles: {
-				'package.json': packageJson,
-				'src/client.ts':
-					"import { run } from 'remix/component'\nrun({ loadModule: async () => ({}) })",
-			},
-			entryPoint: 'src/client.ts',
-		}),
+		runEdge(
+			buildKodyAppClientBundle({
+				sourceFiles: {
+					'package.json': packageJson,
+					'src/client.ts':
+						"import { run } from 'remix/component'\nrun({ loadModule: async () => ({}) })",
+				},
+				entryPoint: 'src/client.ts',
+			}),
+		),
 	).rejects.toThrow(
 		/still contains unresolved bare package imports after bundling \("remix\/component"\)/,
 	)
@@ -157,19 +168,21 @@ test('buildKodyAppClientBundle does not inject remix and fails when the bundle s
 
 test('buildKodyAppClientBundle rejects kody:, cloudflare:, and node: imports before bundling', async () => {
 	await expect(
-		buildKodyAppClientBundle({
-			sourceFiles: {
-				'package.json': packageJson,
-				'src/client.ts': `import { packageContext } from 'kody:runtime'
+		runEdge(
+			buildKodyAppClientBundle({
+				sourceFiles: {
+					'package.json': packageJson,
+					'src/client.ts': `import { packageContext } from 'kody:runtime'
 import helper from 'kody:@kentcdodds/helper'
 import { shared } from './shared.ts'
 console.log(packageContext, helper, shared)`,
-				'src/shared.ts': `import { DurableObject } from 'cloudflare:workers'
+					'src/shared.ts': `import { DurableObject } from 'cloudflare:workers'
 import { readFile } from 'node:fs/promises'
 export const shared = [DurableObject, readFile]`,
-			},
-			entryPoint: 'src/client.ts',
-		}),
+				},
+				entryPoint: 'src/client.ts',
+			}),
+		),
 	).rejects.toThrow(
 		/imports server-only modules that cannot run in the browser \(src\/client\.ts: "kody:@kentcdodds\/helper", "kody:runtime"; src\/shared\.ts: "cloudflare:workers", "node:fs\/promises"\)/,
 	)
@@ -178,14 +191,16 @@ export const shared = [DurableObject, readFile]`,
 
 test('buildKodyAppClientBundle rejects stylesheet imports with an assets-directory hint', async () => {
 	await expect(
-		buildKodyAppClientBundle({
-			sourceFiles: {
-				'package.json': packageJson,
-				'src/client.ts': "import './styles.css'\nconsole.log('styled')",
-				'src/styles.css': 'body { margin: 0 }',
-			},
-			entryPoint: 'src/client.ts',
-		}),
+		runEdge(
+			buildKodyAppClientBundle({
+				sourceFiles: {
+					'package.json': packageJson,
+					'src/client.ts': "import './styles.css'\nconsole.log('styled')",
+					'src/styles.css': 'body { margin: 0 }',
+				},
+				entryPoint: 'src/client.ts',
+			}),
+		),
 	).rejects.toThrow(
 		/imports stylesheets \(src\/client\.ts: "\.\/styles\.css"\)/,
 	)
@@ -199,14 +214,18 @@ test('buildKodyAppClientBundle fails when the bundled output still imports unres
 	}
 	mockBundledOutput('import preact from "preact";\npreact();\n')
 	await expect(
-		buildKodyAppClientBundle({ sourceFiles, entryPoint: 'src/client.ts' }),
+		runEdge(
+			buildKodyAppClientBundle({ sourceFiles, entryPoint: 'src/client.ts' }),
+		),
 	).rejects.toThrow(
 		/still contains unresolved bare package imports after bundling \("preact"\)/,
 	)
 
 	mockBundledOutput('import { env } from "cloudflare:workers";\nenv();\n')
 	await expect(
-		buildKodyAppClientBundle({ sourceFiles, entryPoint: 'src/client.ts' }),
+		runEdge(
+			buildKodyAppClientBundle({ sourceFiles, entryPoint: 'src/client.ts' }),
+		),
 	).rejects.toThrow(
 		/still references server-only modules after bundling \("cloudflare:workers"\)/,
 	)
@@ -214,10 +233,12 @@ test('buildKodyAppClientBundle fails when the bundled output still imports unres
 	mockBundledOutput(
 		'import { h } from "https://esm.sh/preact";\nexport { h };\n',
 	)
-	const urlImports = await buildKodyAppClientBundle({
-		sourceFiles,
-		entryPoint: 'src/client.ts',
-	})
+	const urlImports = await runEdge(
+		buildKodyAppClientBundle({
+			sourceFiles,
+			entryPoint: 'src/client.ts',
+		}),
+	)
 	expect(urlImports.mainModule).toMatch(/^client\.[A-Za-z0-9_-]{16}\.js$/)
 })
 
@@ -240,10 +261,12 @@ import { useState } from "preact/hooks";
 render(html, useState);
 `)
 
-	const bundle = await buildKodyAppClientBundle({
-		sourceFiles,
-		entryPoint: 'src/client.ts',
-	})
+	const bundle = await runEdge(
+		buildKodyAppClientBundle({
+			sourceFiles,
+			entryPoint: 'src/client.ts',
+		}),
+	)
 	expect(bundle.mainModule).toMatch(/^client\.[A-Za-z0-9_-]{16}\.js$/)
 	expect(bundle.modules[bundle.mainModule]).toContain('from "lit"')
 	// Externals reach esbuild through a plugin with exact-or-subpath matching
@@ -295,7 +318,9 @@ render(html, useState);
 	// path named as one of the fixes.
 	mockBundledOutput('import { signal } from "@preact/signals";\nsignal();\n')
 	await expect(
-		buildKodyAppClientBundle({ sourceFiles, entryPoint: 'src/client.ts' }),
+		runEdge(
+			buildKodyAppClientBundle({ sourceFiles, entryPoint: 'src/client.ts' }),
+		),
 	).rejects.toThrow(
 		/unresolved bare package imports after bundling \("@preact\/signals"\)[\s\S]*kody\.app\.client\.externals/,
 	)
@@ -334,14 +359,16 @@ test('buildKodyAppClientBundle ships each .wasm?url import as a content-addresse
 			return { mainModule: 'bundle.js', modules: { 'bundle.js': 'run()' } }
 		},
 	)
-	const bundle = await buildKodyAppClientBundle({
-		sourceFiles: {
-			'package.json': packageJson,
-			'src/client.ts': "import url from './add.wasm?url'\nrun(url)",
-			'src/add.wasm': String.fromCharCode(...wasmBytes),
-		},
-		entryPoint: './src/client.ts',
-	})
+	const bundle = await runEdge(
+		buildKodyAppClientBundle({
+			sourceFiles: {
+				'package.json': packageJson,
+				'src/client.ts': "import url from './add.wasm?url'\nrun(url)",
+				'src/add.wasm': String.fromCharCode(...wasmBytes),
+			},
+			entryPoint: './src/client.ts',
+		}),
+	)
 	const wasmPaths = Object.keys(bundle.modules).filter((path) =>
 		path.endsWith('.wasm'),
 	)
@@ -401,25 +428,29 @@ const clientExternalPackageJson = JSON.stringify({
 
 test('buildKodyAppClientBundle reads a browser kody.wasm external only when a ?url import reaches it', async () => {
 	mockBundledOutput('run()')
-	const bundle = await buildKodyAppClientBundle({
-		sourceFiles: {
-			'package.json': clientExternalPackageJson,
-			'src/client.ts': 'run()',
-		},
-		entryPoint: './src/client.ts',
-	})
+	const bundle = await runEdge(
+		buildKodyAppClientBundle({
+			sourceFiles: {
+				'package.json': clientExternalPackageJson,
+				'src/client.ts': 'run()',
+			},
+			entryPoint: './src/client.ts',
+		}),
+	)
 	expect(Object.keys(bundle.modules)).toEqual([bundle.mainModule])
 
 	mockBundlerResolvingWasm('../vendor/engine.wasm?url')
 	await expect(
-		buildKodyAppClientBundle({
-			sourceFiles: {
-				'package.json': clientExternalPackageJson,
-				'src/client.ts':
-					"import url from '../vendor/engine.wasm?url'\nrun(url)",
-			},
-			entryPoint: './src/client.ts',
-		}),
+		runEdge(
+			buildKodyAppClientBundle({
+				sourceFiles: {
+					'package.json': clientExternalPackageJson,
+					'src/client.ts':
+						"import url from '../vendor/engine.wasm?url'\nrun(url)",
+				},
+				entryPoint: './src/client.ts',
+			}),
+		),
 	).rejects.toThrow(
 		/needs the stored kody\.wasm external "vendor\/engine\.wasm"/,
 	)

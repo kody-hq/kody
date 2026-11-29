@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
@@ -67,14 +68,16 @@ function resolveDependencies(input: {
 	entrySource: string
 	loadedPackages: Map<string, ReturnType<typeof createLoadedPackage>>
 }) {
-	return resolveKodyDependenciesForEntryPoint({
-		env: {} as Env,
-		baseUrl: 'https://kody.dev',
-		userId: ownerIdFromStored('user-1'),
-		sourceFiles: { 'entry.ts': input.entrySource },
-		entryPoint: 'entry.ts',
-		loadedPackages: input.loadedPackages,
-	})
+	return runEdge(
+		resolveKodyDependenciesForEntryPoint({
+			env: {} as Env,
+			baseUrl: 'https://kody.dev',
+			userId: ownerIdFromStored('user-1'),
+			sourceFiles: { 'entry.ts': input.entrySource },
+			entryPoint: 'entry.ts',
+			loadedPackages: input.loadedPackages,
+		}),
+	)
 }
 
 const wake = createLoadedPackage({

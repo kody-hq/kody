@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import {
@@ -38,14 +39,16 @@ function createEnv() {
 }
 
 function build(env: Env, input: { userId: string; code: string }) {
-	return buildExecuteModuleBundle({
-		env,
-		baseUrl: 'https://heykody.dev',
-		userId: ownerIdFromStored(input.userId),
-		code: input.code,
-		sourceFiles: { 'main.ts': input.code, 'package.json': '{}' },
-		request: null,
-	})
+	return runEdge(
+		buildExecuteModuleBundle({
+			env,
+			baseUrl: 'https://heykody.dev',
+			userId: ownerIdFromStored(input.userId),
+			code: input.code,
+			sourceFiles: { 'main.ts': input.code, 'package.json': '{}' },
+			request: null,
+		}),
+	)
 }
 
 test('a repeated module builds on the same isolated instance, so its bundle cache can hit', async () => {

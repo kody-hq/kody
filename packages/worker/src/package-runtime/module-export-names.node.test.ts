@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	collectModuleExportNames,
@@ -6,30 +7,32 @@ import {
 
 test('collects value exports across declarations, re-exports, and artifact JS', async () => {
 	expect(
-		await collectModuleExportNames({
-			files: {
-				'pkg/index.ts': [
-					'export function add(left: number, right: number) { return left + right }',
-					'export async function fetchStuff() {}',
-					'export class Toolbox {}',
-					'export const answer = 42',
-					'export const { first, rest: [second] } = { first: 1, rest: [2] }',
-					'export const [third, ...others] = [3, 4]',
-					'const hidden = () => {}',
-					'export { hidden as renamed }',
-					'export default function main() {}',
-					'export type Loud = string',
-					'export interface Config { value: number }',
-					'export declare function ghost(): void',
-					'export type { AnotherType } from "./types.ts"',
-					'type Local = number',
-					'export { type Local, realValue } from "./values.ts"',
-					'export function real() {}',
-				].join('\n'),
-				'pkg/values.ts': 'export const realValue = 1',
-			},
-			modulePath: 'pkg/index.ts',
-		}),
+		await runEdge(
+			collectModuleExportNames({
+				files: {
+					'pkg/index.ts': [
+						'export function add(left: number, right: number) { return left + right }',
+						'export async function fetchStuff() {}',
+						'export class Toolbox {}',
+						'export const answer = 42',
+						'export const { first, rest: [second] } = { first: 1, rest: [2] }',
+						'export const [third, ...others] = [3, 4]',
+						'const hidden = () => {}',
+						'export { hidden as renamed }',
+						'export default function main() {}',
+						'export type Loud = string',
+						'export interface Config { value: number }',
+						'export declare function ghost(): void',
+						'export type { AnotherType } from "./types.ts"',
+						'type Local = number',
+						'export { type Local, realValue } from "./values.ts"',
+						'export function real() {}',
+					].join('\n'),
+					'pkg/values.ts': 'export const realValue = 1',
+				},
+				modulePath: 'pkg/index.ts',
+			}),
+		),
 	).toEqual([
 		'Toolbox',
 		'add',
@@ -46,66 +49,76 @@ test('collects value exports across declarations, re-exports, and artifact JS', 
 
 	// Shape of esbuild output for a published importable-module artifact.
 	expect(
-		await collectModuleExportNames({
-			files: {
-				'artifact/index.js': [
-					'var entry_default = async function main() {}',
-					'function listItems() {}',
-					'export { entry_default as default, listItems }',
-				].join('\n'),
-			},
-			modulePath: 'artifact/index.js',
-		}),
+		await runEdge(
+			collectModuleExportNames({
+				files: {
+					'artifact/index.js': [
+						'var entry_default = async function main() {}',
+						'function listItems() {}',
+						'export { entry_default as default, listItems }',
+					].join('\n'),
+				},
+				modulePath: 'artifact/index.js',
+			}),
+		),
 	).toEqual(['listItems'])
 })
 
 test('follows export-star chains and tolerates cycles and parse failures', async () => {
 	expect(
-		await collectModuleExportNames({
-			files: {
-				'pkg/index.ts': [
-					"export * from './math.ts'",
-					"export * from './extensionless'",
-					"export * as helpers from './helpers.ts'",
-					"export * from 'some-npm-package'",
-					'export const local = 1',
-				].join('\n'),
-				'pkg/math.ts':
-					"export function multiply() {}\nexport * from './deep/nested.ts'",
-				'pkg/deep/nested.ts': 'export const nestedValue = 2',
-				'pkg/extensionless.ts': 'export const extensionless = 3',
-				'pkg/helpers.ts': 'export const shouldStayHidden = 4',
-			},
-			modulePath: 'pkg/index.ts',
-		}),
+		await runEdge(
+			collectModuleExportNames({
+				files: {
+					'pkg/index.ts': [
+						"export * from './math.ts'",
+						"export * from './extensionless'",
+						"export * as helpers from './helpers.ts'",
+						"export * from 'some-npm-package'",
+						'export const local = 1',
+					].join('\n'),
+					'pkg/math.ts':
+						"export function multiply() {}\nexport * from './deep/nested.ts'",
+					'pkg/deep/nested.ts': 'export const nestedValue = 2',
+					'pkg/extensionless.ts': 'export const extensionless = 3',
+					'pkg/helpers.ts': 'export const shouldStayHidden = 4',
+				},
+				modulePath: 'pkg/index.ts',
+			}),
+		),
 	).toEqual(['extensionless', 'helpers', 'local', 'multiply', 'nestedValue'])
 
 	expect(
-		await collectModuleExportNames({
-			files: {
-				'pkg/a.ts': [
-					"export * from './b.ts'",
-					'const value = 1',
-					'export { value as "not an identifier" }',
-					'export { value as default }',
-				].join('\n'),
-				'pkg/b.ts': "export * from './a.ts'\nexport const fromB = 2",
-			},
-			modulePath: 'pkg/a.ts',
-		}),
+		await runEdge(
+			collectModuleExportNames({
+				files: {
+					'pkg/a.ts': [
+						"export * from './b.ts'",
+						'const value = 1',
+						'export { value as "not an identifier" }',
+						'export { value as default }',
+					].join('\n'),
+					'pkg/b.ts': "export * from './a.ts'\nexport const fromB = 2",
+				},
+				modulePath: 'pkg/a.ts',
+			}),
+		),
 	).toEqual(['fromB'])
 
 	expect(
-		await collectModuleExportNames({
-			files: { 'pkg/broken.ts': 'export const = not parseable {{{' },
-			modulePath: 'pkg/broken.ts',
-		}),
+		await runEdge(
+			collectModuleExportNames({
+				files: { 'pkg/broken.ts': 'export const = not parseable {{{' },
+				modulePath: 'pkg/broken.ts',
+			}),
+		),
 	).toEqual([])
 	expect(
-		await collectModuleExportNames({
-			files: {},
-			modulePath: 'pkg/missing.ts',
-		}),
+		await runEdge(
+			collectModuleExportNames({
+				files: {},
+				modulePath: 'pkg/missing.ts',
+			}),
+		),
 	).toEqual([])
 })
 
@@ -125,7 +138,7 @@ test('detects runtime default exports and leaves unparseable sources to the bund
 	]) {
 		expect({
 			source,
-			declaresDefault: await moduleSourceDeclaresDefaultExport(source),
+			declaresDefault: await runEdge(moduleSourceDeclaresDefaultExport(source)),
 		}).toEqual({ source, declaresDefault: true })
 	}
 	for (const source of [
@@ -143,10 +156,12 @@ test('detects runtime default exports and leaves unparseable sources to the bund
 	]) {
 		expect({
 			source,
-			declaresDefault: await moduleSourceDeclaresDefaultExport(source),
+			declaresDefault: await runEdge(moduleSourceDeclaresDefaultExport(source)),
 		}).toEqual({ source, declaresDefault: false })
 	}
 	expect(
-		await moduleSourceDeclaresDefaultExport('export const = not parseable {{{'),
+		await runEdge(
+			moduleSourceDeclaresDefaultExport('export const = not parseable {{{'),
+		),
 	).toBeNull()
 })

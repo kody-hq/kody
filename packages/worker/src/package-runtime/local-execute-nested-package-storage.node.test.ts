@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { dirname } from 'node:path'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -10,7 +11,10 @@ import {
 	createTemporaryModuleGraph,
 } from '#worker/test-support/module-graph.ts'
 import { verifyLocalExecutePackageBinding } from './local-execute-package-binding.ts'
-import { buildLocalExecutePackageGraph } from '#worker/test-support/local-execute-package-graph.ts'
+import {
+	buildUnsignedLocalExecutePackageGraph,
+	signLocalExecutePackageGraph,
+} from './local-execute-package-graph.ts'
 import { buildKodyImportableModuleBundle } from './module-graph-bundle-builders.ts'
 import { prepareKodyGraphFiles } from './module-graph-import-rewriting.ts'
 import {
@@ -23,6 +27,21 @@ import {
 	createImportableEntrypointSource,
 	refreshKodyRuntimeModules,
 } from './runtime-source-modules.ts'
+
+async function buildLocalExecutePackageGraph(
+	input: Parameters<typeof buildUnsignedLocalExecutePackageGraph>[0] & {
+		actorUserId: string | null
+	},
+) {
+	const graph = await runEdge(buildUnsignedLocalExecutePackageGraph(input))
+	return await runEdge(
+		signLocalExecutePackageGraph({
+			env: input.env,
+			graph,
+			subject: { org: input.userId, actor: input.actorUserId },
+		}),
+	)
+}
 
 vi.mock('#worker/worker-bundler-modules.ts', () => ({
 	importWorkerBundler: async () => ({ createWorker: bundleVirtualFiles }),
@@ -223,14 +242,16 @@ async function bundleVirtualFiles(input: {
  * into their bundles without a `// virtual:` banner of its own.
  */
 async function buildLegacyInlinedRuntimeArtifact(pkg: FixturePackage) {
-	const prepared = await prepareKodyGraphFiles({
-		env,
-		baseUrl,
-		userId,
-		sourceFiles: sourceFilesFor(pkg),
-		entryPoint: pkg.entryPoint,
-		rootPackageId: pkg.id,
-	})
+	const prepared = await runEdge(
+		prepareKodyGraphFiles({
+			env,
+			baseUrl,
+			userId,
+			sourceFiles: sourceFilesFor(pkg),
+			entryPoint: pkg.entryPoint,
+			rootPackageId: pkg.id,
+		}),
+	)
 	const entryPath = joinPath(rootSourcePrefix, '.__kody_import_entry__.js')
 	const files = (await refreshKodyRuntimeModules({
 		...prepared.files,
@@ -416,14 +437,16 @@ test('execute --local legacy inlined runtime copies fail closed instead of claim
 		.modules['bundle.js'] as string
 	expect(forecastBundle).toContain('function __kodyCreatePackageBoundStorage(')
 
-	const shadesBundle = await buildKodyImportableModuleBundle({
-		env,
-		baseUrl,
-		userId,
-		sourceFiles: sourceFilesFor(shadesPackage),
-		entryPoint: shadesPackage.entryPoint,
-		rootPackageId: shadesPackage.id,
-	})
+	const shadesBundle = await runEdge(
+		buildKodyImportableModuleBundle({
+			env,
+			baseUrl,
+			userId,
+			sourceFiles: sourceFilesFor(shadesPackage),
+			entryPoint: shadesPackage.entryPoint,
+			rootPackageId: shadesPackage.id,
+		}),
+	)
 	artifacts.set(
 		shadesPackage.sourceId,
 		artifactHit(shadesPackage, shadesBundle),
@@ -481,14 +504,16 @@ test('execute --local sends each nested package its own signed binding, never a 
 	const artifacts = new Map<string, ReturnType<typeof artifactHit>>()
 	installRegistry(artifacts)
 	for (const pkg of [forecastPackage, shadesPackage]) {
-		const bundle = await buildKodyImportableModuleBundle({
-			env,
-			baseUrl,
-			userId,
-			sourceFiles: sourceFilesFor(pkg),
-			entryPoint: pkg.entryPoint,
-			rootPackageId: pkg.id,
-		})
+		const bundle = await runEdge(
+			buildKodyImportableModuleBundle({
+				env,
+				baseUrl,
+				userId,
+				sourceFiles: sourceFilesFor(pkg),
+				entryPoint: pkg.entryPoint,
+				rootPackageId: pkg.id,
+			}),
+		)
 		artifacts.set(pkg.sourceId, artifactHit(pkg, bundle))
 	}
 
@@ -541,11 +566,13 @@ export default async function main(params) { return await planDay(params) }`
 	}
 	const subject = { org: userId, actor: 'actor-1' }
 	const verify = (binding: unknown) =>
-		verifyLocalExecutePackageBinding({
-			env,
-			token: binding,
-			subject,
-		})
+		runEdge(
+			verifyLocalExecutePackageBinding({
+				env,
+				token: binding,
+				subject,
+			}),
+		)
 	const secretChecks = await Promise.all(
 		calls
 			.filter((call) => call.path === 'kody.packageSecretHas')
@@ -568,14 +595,16 @@ test('execute --local stamped packages reach plain kody.* capabilities through t
 	vi.clearAllMocks()
 	const artifacts = new Map<string, ReturnType<typeof artifactHit>>()
 	installRegistry(artifacts)
-	const bundle = await buildKodyImportableModuleBundle({
-		env,
-		baseUrl,
-		userId,
-		sourceFiles: sourceFilesFor(rosterPackage),
-		entryPoint: rosterPackage.entryPoint,
-		rootPackageId: rosterPackage.id,
-	})
+	const bundle = await runEdge(
+		buildKodyImportableModuleBundle({
+			env,
+			baseUrl,
+			userId,
+			sourceFiles: sourceFilesFor(rosterPackage),
+			entryPoint: rosterPackage.entryPoint,
+			rootPackageId: rosterPackage.id,
+		}),
+	)
 	artifacts.set(rosterPackage.sourceId, artifactHit(rosterPackage, bundle))
 
 	const code = `import count from 'kody:@acme/roster/count'
@@ -639,11 +668,13 @@ export default async function main() { return await count() }`
 	const storageInput = calls[1]?.args[0] as { key: string; packageId: string }
 	expect(storageInput.key).toBe('count')
 	expect(
-		await verifyLocalExecutePackageBinding({
-			env,
-			token: storageInput.packageId,
-			subject: { org: userId, actor: 'actor-1' },
-		}),
+		await runEdge(
+			verifyLocalExecutePackageBinding({
+				env,
+				token: storageInput.packageId,
+				subject: { org: userId, actor: 'actor-1' },
+			}),
+		),
 	).toBe(rosterPackage.id)
 })
 
@@ -651,14 +682,16 @@ test('stamped package host commands keep their nested path and the current run d
 	vi.clearAllMocks()
 	const artifacts = new Map<string, ReturnType<typeof artifactHit>>()
 	installRegistry(artifacts)
-	const bundle = await buildKodyImportableModuleBundle({
-		env,
-		baseUrl,
-		userId,
-		sourceFiles: sourceFilesFor(rosterPackage),
-		entryPoint: rosterPackage.entryPoint,
-		rootPackageId: rosterPackage.id,
-	})
+	const bundle = await runEdge(
+		buildKodyImportableModuleBundle({
+			env,
+			baseUrl,
+			userId,
+			sourceFiles: sourceFilesFor(rosterPackage),
+			entryPoint: rosterPackage.entryPoint,
+			rootPackageId: rosterPackage.id,
+		}),
+	)
 	artifacts.set(rosterPackage.sourceId, artifactHit(rosterPackage, bundle))
 	const code = `import { hostCommand } from 'kody:@acme/roster/count'
 export default async function main(params) { return await hostCommand(params) }`

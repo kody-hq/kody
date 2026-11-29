@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	getPackageAppClientExternals,
 	normalizePackageWorkspacePath,
@@ -200,22 +201,22 @@ function resolveBundlerLocalImportPath(input: {
 /** Bundler specifiers (or the parse error) per module path. */
 type BundlerSpecifiersCache = Map<
 	string,
-	Awaited<ReturnType<typeof parseBundlerResolvedSpecifiers>>
+	Effect.Success<ReturnType<typeof parseBundlerResolvedSpecifiers>>
 >
 
-async function bundlerSpecifiersFor(
-	cache: BundlerSpecifiersCache,
-	filePath: string,
-	source: string,
-) {
+const bundlerSpecifiersFor = Effect.fn(
+	'bare-package-import-declarations.bundlerSpecifiersFor',
+)(function* (cache: BundlerSpecifiersCache, filePath: string, source: string) {
 	const cached = cache.get(filePath)
 	if (cached) return cached
-	const result = await parseBundlerResolvedSpecifiers(source, { filePath })
+	const result = yield* parseBundlerResolvedSpecifiers(source, { filePath })
 	cache.set(filePath, result)
 	return result
-}
+})
 
-async function collectBundlerReachableSourceFilePaths(input: {
+const collectBundlerReachableSourceFilePaths = Effect.fn(
+	'bare-package-import-declarations.collectBundlerReachableSourceFilePaths',
+)(function* (input: {
 	files: Record<string, string>
 	entryPoint: string
 	rootPackage: ReturnType<typeof readRootPackage>
@@ -244,7 +245,7 @@ async function collectBundlerReachableSourceFilePaths(input: {
 		if (!isBundlerParsedModuleSourcePath(filePath)) {
 			continue
 		}
-		const parsed = await bundlerSpecifiersFor(
+		const parsed = yield* bundlerSpecifiersFor(
 			input.specifiersCache,
 			filePath,
 			source,
@@ -258,26 +259,26 @@ async function collectBundlerReachableSourceFilePaths(input: {
 				// Dynamic import()/require() of kody:@ can be malformed or name a
 				// missing self-export. Do not abort the dependencies gate — other
 				// check phases surface those caller errors.
-				try {
-					const parsed = parseKodyPackageSpecifier(specifier)
-					if (
-						input.rootPackage &&
-						parsed.packageName === input.rootPackage.manifest.name
-					) {
-						const exportPath = resolvePackageExportPath({
-							manifest: input.rootPackage.manifest,
-							exportName: parsed.exportName,
-						})
-						stack.push(
-							resolveWorkspaceSourceFilePath({
-								files: input.files,
-								path: exportPath,
-							}) ?? exportPath,
-						)
-					}
-				} catch {
-					// skip unresolvable self-package edges
-				}
+				yield* Effect.ignore(
+					Effect.try(() => {
+						const parsed = parseKodyPackageSpecifier(specifier)
+						if (
+							input.rootPackage &&
+							parsed.packageName === input.rootPackage.manifest.name
+						) {
+							const exportPath = resolvePackageExportPath({
+								manifest: input.rootPackage.manifest,
+								exportName: parsed.exportName,
+							})
+							stack.push(
+								resolveWorkspaceSourceFilePath({
+									files: input.files,
+									path: exportPath,
+								}) ?? exportPath,
+							)
+						}
+					}),
+				)
 				continue
 			}
 			const localPath = resolveBundlerLocalImportPath({
@@ -291,7 +292,7 @@ async function collectBundlerReachableSourceFilePaths(input: {
 		}
 	}
 	return { reachable, unparseableFiles }
-}
+})
 
 /**
  * Walk each publishable entry's reachable graph and collect bare package names
@@ -300,16 +301,14 @@ async function collectBundlerReachableSourceFilePaths(input: {
  * kody.app.client.externals as resolved (left for the page import map).
  * Node builtins and unparseable sources are handled by the validator.
  */
-export async function collectUndeclaredBarePackageImports(input: {
+export const collectUndeclaredBarePackageImports = Effect.fn(
+	'bare-package-import-declarations.collectUndeclaredBarePackageImports',
+)(function* (input: {
 	manifest: AuthoredPackageJson
 	sourceFiles: Record<string, string>
 	entryPoints: ReadonlyArray<PackageBundleImportTarget>
 	declaredDependencies?: ReadonlyArray<string>
-}): Promise<{
-	undeclared: Array<UndeclaredBarePackageImport>
-	unparseableFiles: Array<string>
-	parseFailures: Array<BareImportParseFailure>
-}> {
+}) {
 	const declaredDependencies =
 		input.declaredDependencies ??
 		parseDeclaredNpmDependencyNames(input.sourceFiles['package.json'] ?? null)
@@ -326,7 +325,7 @@ export async function collectUndeclaredBarePackageImports(input: {
 
 	for (const target of input.entryPoints) {
 		const entryPoint = normalizePackageWorkspacePath(target.path)
-		const reachable = await collectBundlerReachableSourceFilePaths({
+		const reachable = yield* collectBundlerReachableSourceFilePaths({
 			files: input.sourceFiles,
 			entryPoint,
 			rootPackage,
@@ -339,7 +338,7 @@ export async function collectUndeclaredBarePackageImports(input: {
 			if (!isBundlerParsedModuleSourcePath(filePath)) continue
 			const source = input.sourceFiles[filePath]
 			if (source == null) continue
-			const parsed = await bundlerSpecifiersFor(
+			const parsed = yield* bundlerSpecifiersFor(
 				specifiersCache,
 				filePath,
 				source,
@@ -398,7 +397,7 @@ export async function collectUndeclaredBarePackageImports(input: {
 			left.path.localeCompare(right.path),
 		),
 	}
-}
+})
 
 export function formatUndeclaredBarePackageImportsMessage(
 	undeclared: ReadonlyArray<UndeclaredBarePackageImport>,
@@ -432,14 +431,16 @@ function formatUnparseableBareImportFilesMessage(
 	)
 }
 
-export async function validateBarePackageImportDeclarations(input: {
+export const validateBarePackageImportDeclarations = Effect.fn(
+	'bare-package-import-declarations.validateBarePackageImportDeclarations',
+)(function* (input: {
 	manifest: AuthoredPackageJson
 	sourceFiles: Record<string, string>
 	entryPoints: ReadonlyArray<PackageBundleImportTarget>
 	declaredDependencies?: ReadonlyArray<string>
 }) {
 	const { undeclared, unparseableFiles, parseFailures } =
-		await collectUndeclaredBarePackageImports(input)
+		yield* collectUndeclaredBarePackageImports(input)
 	if (unparseableFiles.length > 0) {
 		return {
 			ok: false as const,
@@ -461,7 +462,7 @@ export async function validateBarePackageImportDeclarations(input: {
 		message: formatUndeclaredBarePackageImportsMessage(undeclared),
 		undeclared,
 	}
-}
+})
 
 /**
  * Specifiers left in a post-bundle module graph that still look like bare

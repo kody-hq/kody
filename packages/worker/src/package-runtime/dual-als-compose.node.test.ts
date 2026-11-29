@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { refreshKodyRuntimeModules } from './runtime-source-modules.ts'
 import { materializePublishedArtifactModules } from './module-graph-artifacts.ts'
@@ -5,14 +6,16 @@ import { materializePublishedArtifactModules } from './module-graph-artifacts.ts
 test('compose artifact then canonical refresh leaves one full runtime', async () => {
 	const prefix = 'artifacts/pkg/.__published__/deadbeef'
 	const artRuntime = `${prefix}/.__kody_virtual__/runtime.js`
-	const materialized = await materializePublishedArtifactModules({
-		artifactPrefix: prefix,
-		modules: {
-			'.__kody_virtual__/runtime.js': 'stale',
-			'wake.js':
-				'import { packageSecrets } from "./.__kody_virtual__/runtime.js"; export default async function wake(){ return null }',
-		},
-	})
+	const materialized = await runEdge(
+		materializePublishedArtifactModules({
+			artifactPrefix: prefix,
+			modules: {
+				'.__kody_virtual__/runtime.js': 'stale',
+				'wake.js':
+					'import { packageSecrets } from "./.__kody_virtual__/runtime.js"; export default async function wake(){ return null }',
+			},
+		}),
+	)
 	expect(materialized[artRuntime]).toContain('__kodyCreateRuntimeObjectProxy')
 
 	const composed = await refreshKodyRuntimeModules({

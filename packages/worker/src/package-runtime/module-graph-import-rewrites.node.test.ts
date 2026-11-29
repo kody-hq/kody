@@ -1,4 +1,6 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import type { Success } from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import type * as PublishedBundleArtifactsModule from './published-bundle-artifacts.ts'
 import {
@@ -75,13 +77,15 @@ function buildLocal(
 	indexSource: string,
 	kody: Record<string, unknown> = localKody,
 ) {
-	return buildKodyModuleBundle({
-		...graphInput,
-		sourceFiles: makePackageFiles('@kentcdodds/local-package', kody, {
-			'index.js': indexSource,
+	return runEdge(
+		buildKodyModuleBundle({
+			...graphInput,
+			sourceFiles: makePackageFiles('@kentcdodds/local-package', kody, {
+				'index.js': indexSource,
+			}),
+			entryPoint: 'index.js',
 		}),
-		entryPoint: 'index.js',
-	})
+	)
 }
 
 function passThroughBundler() {
@@ -100,7 +104,7 @@ throw new Error('unhydrated ${specifier}');
 `
 }
 
-type ModuleBundle = Awaited<ReturnType<typeof buildKodyModuleBundle>>
+type ModuleBundle = Success<ReturnType<typeof buildKodyModuleBundle>>
 
 async function withHydratedGraph(
 	bundle: ModuleBundle,
@@ -108,10 +112,12 @@ async function withHydratedGraph(
 		moduleGraph: Awaited<ReturnType<typeof createTemporaryModuleGraph>>,
 	) => Promise<void>,
 ) {
-	const { modules } = await hydrateKodyRuntimeModules({
-		...graphInput,
-		modules: bundle.modules,
-	})
+	const { modules } = await runEdge(
+		hydrateKodyRuntimeModules({
+			...graphInput,
+			modules: bundle.modules,
+		}),
+	)
 	const moduleGraph = await createTemporaryModuleGraph(modules)
 	try {
 		await fn(moduleGraph)
@@ -303,19 +309,21 @@ test('hydrateKodyRuntimeModules terminates circular literal dynamic package impo
 		}),
 	)
 
-	const { modules: hydratedModules } = await hydrateKodyRuntimeModules({
-		...graphInput,
-		modules: {
-			'entry.js': `export default async function run() {
+	const { modules: hydratedModules } = await runEdge(
+		hydrateKodyRuntimeModules({
+			...graphInput,
+			modules: {
+				'entry.js': `export default async function run() {
 	const module = await import('./.__kody_virtual__/dynamic-imports/a.js')
 	return module.default
 }
 `,
-			'.__kody_virtual__/dynamic-imports/a.js': createDynamicPlaceholder(
-				'kody:@kentcdodds/a-package/run',
-			),
-		},
-	})
+				'.__kody_virtual__/dynamic-imports/a.js': createDynamicPlaceholder(
+					'kody:@kentcdodds/a-package/run',
+				),
+			},
+		}),
+	)
 
 	expect(
 		Object.keys(hydratedModules).filter((path) =>
@@ -442,31 +450,33 @@ test.each([
 	async ({ call, kody, expected }) => {
 		passThroughBundler()
 		const entryPoint = 'src/launch-agent.ts'
-		const bundle = await buildKodyModuleBundle({
-			...graphInput,
-			sourceFiles: makePackageFiles(
-				'@kentcdodds/email-received-subscriber',
-				{
-					id: 'email-received-subscriber',
-					description: 'Email received subscriber',
-					subscriptions: {
-						'email.message.received': {
-							handler: './src/handle-email-message-received.ts',
+		const bundle = await runEdge(
+			buildKodyModuleBundle({
+				...graphInput,
+				sourceFiles: makePackageFiles(
+					'@kentcdodds/email-received-subscriber',
+					{
+						id: 'email-received-subscriber',
+						description: 'Email received subscriber',
+						subscriptions: {
+							'email.message.received': {
+								handler: './src/handle-email-message-received.ts',
+							},
 						},
 					},
-				},
-				{
-					[entryPoint]: `import { kody } from 'kody:runtime'
+					{
+						[entryPoint]: `import { kody } from 'kody:runtime'
 
 export default async function launchAgent() {
 	return await ${call}
 }
 `,
-				},
-				{ './launch-agent': './src/launch-agent.ts' },
-			),
-			entryPoint,
-		})
+					},
+					{ './launch-agent': './src/launch-agent.ts' },
+				),
+				entryPoint,
+			}),
+		)
 
 		expect(bundle.modules).not.toHaveProperty('.__kody_virtual__/runtime.js')
 		await withHydratedGraph(bundle, async (moduleGraph) => {
@@ -544,21 +554,23 @@ export default {
 	]) {
 		mockModule.createWorker.mockReset()
 		mockModule.createWorker.mockResolvedValue(createBundleResult('ts-app'))
-		await buildKodyAppBundle({
-			...graphInput,
-			sourceFiles: makePackageFiles(
-				'@kentcdodds/example-package',
-				{
-					id: 'example-package',
-					description: 'Example package',
-					app: { entry: 'app.ts' },
-				},
-				{ 'app.ts': appSource, 'index.ts': 'export const value = "ok"' },
-				{ '.': './index.ts' },
-			),
-			entryPoint: 'app.ts',
-			cacheKey: null,
-		})
+		await runEdge(
+			buildKodyAppBundle({
+				...graphInput,
+				sourceFiles: makePackageFiles(
+					'@kentcdodds/example-package',
+					{
+						id: 'example-package',
+						description: 'Example package',
+						app: { entry: 'app.ts' },
+					},
+					{ 'app.ts': appSource, 'index.ts': 'export const value = "ok"' },
+					{ '.': './index.ts' },
+				),
+				entryPoint: 'app.ts',
+				cacheKey: null,
+			}),
+		)
 
 		expect(mockModule.createWorker).toHaveBeenCalledTimes(1)
 		const [[bundlerInput]] = mockModule.createWorker.mock.calls as unknown as [
