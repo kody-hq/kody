@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
@@ -437,13 +438,13 @@ async function sendDestinationVerificationEmail(input: {
 			stableUserId: account.stableUserId,
 		})
 		if (restrictions?.suspendedAt) {
-			throw new Error(accountSuspendedMessage)
+			throw new McpCallerError(accountSuspendedMessage)
 		}
 		if (restrictions?.emailOutboundPausedAt) {
-			throw new Error(emailOutboundPausedMessage)
+			throw new McpCallerError(emailOutboundPausedMessage)
 		}
 		if (restrictions?.emailOutboundDeliveryPausedAt) {
-			throw new Error(emailOutboundDeliveryPausedMessage)
+			throw new McpCallerError(emailOutboundDeliveryPausedMessage)
 		}
 
 		const linkConfig = getDestinationLinkConfig({

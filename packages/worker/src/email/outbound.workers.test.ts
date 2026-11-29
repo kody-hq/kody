@@ -466,7 +466,7 @@ test('sendOutboundEmail sender gates: suspended, unverified, reserved usernames,
 				return { messageId: 'provider-message-123' }
 			}),
 		}),
-	).rejects.toThrow('Account email must be verified before sending email.')
+	).rejects.toThrow('Account email is not verified.')
 	expect(bindingSendCount).toBe(0)
 
 	// A live account holding an unreserved built-in username can send.

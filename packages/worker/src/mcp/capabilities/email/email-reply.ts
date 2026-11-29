@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -113,7 +114,7 @@ export const emailReplyCapability = defineDomainCapability(
 					)
 				: null
 			if (!original)
-				throw new Error(`Email message not found: ${args.message_id}`)
+				throw new McpCallerError(`Email message not found: ${args.message_id}`)
 			for (const permission of ['email:read', 'email:send'] as const) {
 				await authorizeEmailMessageInbox({
 					env: ctx.env,
