@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as CloudflareWorkers from 'cloudflare:workers'
@@ -155,15 +156,17 @@ function createdAccess(repoName: string) {
 test('ensureEntitySource workflow: fail-closed, bootstrap, recreate missing repo, reuse ready repo', async () => {
 	const empty = makeDb(null)
 	await expect(
-		ensureEntitySource({
-			db: empty.db,
-			env: { APP_DB: empty.db } as Env,
-			userId: ownerIdFromStored('user-1'),
-			entityKind: 'package',
-			entityId: 'pkg-new',
-			sourceRoot: '/',
-			requirePersistence: true,
-		}),
+		Effect.runPromise(
+			ensureEntitySource({
+				db: empty.db,
+				env: { APP_DB: empty.db } as Env,
+				userId: ownerIdFromStored('user-1'),
+				entityKind: 'package',
+				entityId: 'pkg-new',
+				sourceRoot: '/',
+				requirePersistence: true,
+			}),
+		),
 	).rejects.toThrow(
 		'Repo-backed source persistence requires ARTIFACTS binding or CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.',
 	)
@@ -172,15 +175,17 @@ test('ensureEntitySource workflow: fail-closed, bootstrap, recreate missing repo
 	const newPackage = makeDb(null)
 	const newPackageFetch = mockArtifactsFetch('package-pkg-new', true)
 	const serverTiming: Array<{ name: string; durationMs: number }> = []
-	const newSource = await ensureEntitySource({
-		db: newPackage.db,
-		env: artifactsEnv(newPackage.db),
-		userId: ownerIdFromStored('user-1'),
-		entityKind: 'package',
-		entityId: 'pkg-new',
-		sourceRoot: '/',
-		serverTiming,
-	})
+	const newSource = await Effect.runPromise(
+		ensureEntitySource({
+			db: newPackage.db,
+			env: artifactsEnv(newPackage.db),
+			userId: ownerIdFromStored('user-1'),
+			entityKind: 'package',
+			entityId: 'pkg-new',
+			sourceRoot: '/',
+			serverTiming,
+		}),
+	)
 	expect(newPackageFetch).toHaveBeenCalledTimes(2)
 	expect(newPackage.runs).toEqual([
 		expect.stringContaining('INSERT INTO entity_sources'),
@@ -203,11 +208,13 @@ test('ensureEntitySource workflow: fail-closed, bootstrap, recreate missing repo
 		entityId: 'package-1',
 		sourceRoot: '/',
 	} as const
-	const recreatedSource = await ensureEntitySource({
-		db: recreate.db,
-		env: artifactsEnv(recreate.db),
-		...packageInput,
-	})
+	const recreatedSource = await Effect.runPromise(
+		ensureEntitySource({
+			db: recreate.db,
+			env: artifactsEnv(recreate.db),
+			...packageInput,
+		}),
+	)
 	expect(recreateFetch).toHaveBeenCalledTimes(2)
 	expect(recreate.runs).toHaveLength(1)
 	expect(recreatedSource).toMatchObject({
@@ -221,11 +228,13 @@ test('ensureEntitySource workflow: fail-closed, bootstrap, recreate missing repo
 
 	const reuse = makeDb(existingRow)
 	const reuseFetch = mockArtifactsFetch('package-package-1', false)
-	const reusedSource = await ensureEntitySource({
-		db: reuse.db,
-		env: artifactsEnv(reuse.db),
-		...packageInput,
-	})
+	const reusedSource = await Effect.runPromise(
+		ensureEntitySource({
+			db: reuse.db,
+			env: artifactsEnv(reuse.db),
+			...packageInput,
+		}),
+	)
 	expect(reuseFetch).toHaveBeenCalledTimes(1)
 	expect(reuse.runs).toEqual([])
 	expect(reusedSource).toEqual(existingRow)

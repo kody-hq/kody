@@ -1,6 +1,9 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as ExternalPublish from './external-publish.ts'
+import type * as Artifacts from './artifacts.ts'
+import type * as ArtifactsGitRetry from './artifacts-git-retry.ts'
 import type * as PublishGitNotes from './publish-git-notes.ts'
 
 const mockModule = vi.hoisted(() => ({
@@ -13,7 +16,7 @@ const mockModule = vi.hoisted(() => ({
 		published_commit: 'commit-loopback-1',
 		files: {} as Record<string, string>,
 	})),
-	attachPublishGitNoteBestEffort: vi.fn(async () => undefined),
+	attachPublishGitNoteBestEffort: vi.fn(() => Effect.void),
 	buildPublishGitNote: vi.fn(
 		(input: Parameters<typeof PublishGitNotes.buildPublishGitNote>[0]) => ({
 			v: 1 as const,
@@ -61,7 +64,7 @@ vi.mock('./entity-sources.ts', () => ({
 }))
 
 vi.mock('./artifacts.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('./artifacts.ts')>()
+	const actual = await importOriginal<typeof Artifacts>()
 	return {
 		...actual,
 		hasArtifactsAccess: () => mockModule.hasArtifactsAccess(),
@@ -107,8 +110,7 @@ vi.mock('./ephemeral-git-workspace.ts', () => ({
 }))
 
 vi.mock('./artifacts-git-retry.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('./artifacts-git-retry.ts')>()
+	const actual = await importOriginal<typeof ArtifactsGitRetry>()
 	return {
 		...actual,
 		runArtifactsGitWithRetry: async <T>(fn: () => Promise<T>) => fn(),
@@ -165,15 +167,17 @@ test('syncPublishedSourceSnapshotOnly pushes kody-published and finalizes withou
 	mockModule.git.push.mockClear()
 	mockModule.finalizePublishedEntitySource.mockClear()
 
-	const commit = await syncPublishedSourceSnapshotOnly({
-		env: createEnv(),
-		userId: ownerIdFromStored('user-1'),
-		baseUrl: 'https://kody.codes',
-		sourceId: 'source-1',
-		files: { 'package.json': '{"name":"@user/pkg"}\n' },
-		expectedPublishedCommit: 'commit-published',
-		commitMessage: 'codemod(0012): add url-secret verification',
-	})
+	const commit = await Effect.runPromise(
+		syncPublishedSourceSnapshotOnly({
+			env: createEnv(),
+			userId: ownerIdFromStored('user-1'),
+			baseUrl: 'https://kody.codes',
+			sourceId: 'source-1',
+			files: { 'package.json': '{"name":"@user/pkg"}\n' },
+			expectedPublishedCommit: 'commit-published',
+			commitMessage: 'codemod(0012): add url-secret verification',
+		}),
+	)
 
 	expect(commit).toBe('commit-new-published')
 	expect(mockModule.git.branch).toHaveBeenCalledWith(
@@ -214,16 +218,18 @@ test('syncPublishedSourceSnapshotOnly with promotePublished false skips finalize
 	mockModule.loopback = false
 	mockModule.finalizePublishedEntitySource.mockClear()
 
-	const commit = await syncPublishedSourceSnapshotOnly({
-		env: createEnv(),
-		userId: ownerIdFromStored('user-1'),
-		baseUrl: 'https://kody.codes',
-		sourceId: 'source-1',
-		files: { 'package.json': '{"name":"@user/pkg"}\n' },
-		expectedPublishedCommit: 'commit-published',
-		commitMessage: 'codemod(0012): pending locked',
-		promotePublished: false,
-	})
+	const commit = await Effect.runPromise(
+		syncPublishedSourceSnapshotOnly({
+			env: createEnv(),
+			userId: ownerIdFromStored('user-1'),
+			baseUrl: 'https://kody.codes',
+			sourceId: 'source-1',
+			files: { 'package.json': '{"name":"@user/pkg"}\n' },
+			expectedPublishedCommit: 'commit-published',
+			commitMessage: 'codemod(0012): pending locked',
+			promotePublished: false,
+		}),
+	)
 
 	expect(commit).toBe('commit-new-published')
 	expect(mockModule.git.push).toHaveBeenCalled()
@@ -237,15 +243,17 @@ test('syncPublishedSourceSnapshotOnly loopback path finalizes without git push',
 	mockModule.git.push.mockClear()
 	mockModule.finalizePublishedEntitySource.mockClear()
 
-	const commit = await syncPublishedSourceSnapshotOnly({
-		env: createEnv(),
-		userId: ownerIdFromStored('user-1'),
-		baseUrl: 'http://localhost:3742',
-		sourceId: 'source-1',
-		files: { 'package.json': '{"name":"@user/pkg"}\n' },
-		expectedPublishedCommit: 'commit-published',
-		commitMessage: 'codemod(0012): loopback',
-	})
+	const commit = await Effect.runPromise(
+		syncPublishedSourceSnapshotOnly({
+			env: createEnv(),
+			userId: ownerIdFromStored('user-1'),
+			baseUrl: 'http://localhost:3742',
+			sourceId: 'source-1',
+			files: { 'package.json': '{"name":"@user/pkg"}\n' },
+			expectedPublishedCommit: 'commit-published',
+			commitMessage: 'codemod(0012): loopback',
+		}),
+	)
 
 	expect(commit).toBe('commit-loopback-1')
 	expect(mockModule.git.push).not.toHaveBeenCalled()
@@ -260,15 +268,17 @@ test('syncPublishedSourceSnapshotOnly refuses ownership mismatch', async () => {
 		user_id: ownerIdFromStored('user-other'),
 	})
 	await expect(
-		syncPublishedSourceSnapshotOnly({
-			env: createEnv(),
-			userId: ownerIdFromStored('user-1'),
-			baseUrl: 'https://kody.codes',
-			sourceId: 'source-1',
-			files: { 'package.json': '{}\n' },
-			expectedPublishedCommit: 'commit-published',
-			commitMessage: 'codemod(0012): nope',
-		}),
+		Effect.runPromise(
+			syncPublishedSourceSnapshotOnly({
+				env: createEnv(),
+				userId: ownerIdFromStored('user-1'),
+				baseUrl: 'https://kody.codes',
+				sourceId: 'source-1',
+				files: { 'package.json': '{}\n' },
+				expectedPublishedCommit: 'commit-published',
+				commitMessage: 'codemod(0012): nope',
+			}),
+		),
 	).rejects.toThrow(/ownership mismatch/i)
 })
 
@@ -278,15 +288,17 @@ test('syncPublishedSourceSnapshotOnly refuses when published_commit moved', asyn
 		published_commit: 'commit-owner-just-published',
 	})
 	await expect(
-		syncPublishedSourceSnapshotOnly({
-			env: createEnv(),
-			userId: ownerIdFromStored('user-1'),
-			baseUrl: 'https://kody.codes',
-			sourceId: 'source-1',
-			files: { 'package.json': '{}\n' },
-			expectedPublishedCommit: 'commit-published',
-			commitMessage: 'codemod(0012): race',
-		}),
+		Effect.runPromise(
+			syncPublishedSourceSnapshotOnly({
+				env: createEnv(),
+				userId: ownerIdFromStored('user-1'),
+				baseUrl: 'https://kody.codes',
+				sourceId: 'source-1',
+				files: { 'package.json': '{}\n' },
+				expectedPublishedCommit: 'commit-published',
+				commitMessage: 'codemod(0012): race',
+			}),
+		),
 	).rejects.toThrow(/published commit moved/i)
 })
 
@@ -301,15 +313,17 @@ test('syncPublishedSourceSnapshotOnly force-pushes leftover tips when published_
 	// Leftover tip after a prior push that never finalized (descendant of expected).
 	mockModule.git.resolveRef.mockResolvedValue('commit-leftover-tip')
 
-	const commit = await syncPublishedSourceSnapshotOnly({
-		env: createEnv(),
-		userId: ownerIdFromStored('user-1'),
-		baseUrl: 'https://kody.codes',
-		sourceId: 'source-1',
-		files: { 'package.json': '{"name":"@user/pkg"}\n' },
-		expectedPublishedCommit: 'commit-published',
-		commitMessage: 'codemod(0012): recover leftover',
-	})
+	const commit = await Effect.runPromise(
+		syncPublishedSourceSnapshotOnly({
+			env: createEnv(),
+			userId: ownerIdFromStored('user-1'),
+			baseUrl: 'https://kody.codes',
+			sourceId: 'source-1',
+			files: { 'package.json': '{"name":"@user/pkg"}\n' },
+			expectedPublishedCommit: 'commit-published',
+			commitMessage: 'codemod(0012): recover leftover',
+		}),
+	)
 
 	expect(commit).toBe('commit-new-published')
 	expect(mockModule.git.push).toHaveBeenCalledTimes(2)
@@ -336,15 +350,17 @@ test('syncPublishedSourceSnapshotOnly refuses force-push when published_commit m
 	mockModule.git.resolveRef.mockResolvedValue('commit-concurrent-winner')
 
 	await expect(
-		syncPublishedSourceSnapshotOnly({
-			env: createEnv(),
-			userId: ownerIdFromStored('user-1'),
-			baseUrl: 'https://kody.codes',
-			sourceId: 'source-1',
-			files: { 'package.json': '{"name":"@user/pkg"}\n' },
-			expectedPublishedCommit: 'commit-published',
-			commitMessage: 'codemod(0012): concurrent finalize',
-		}),
+		Effect.runPromise(
+			syncPublishedSourceSnapshotOnly({
+				env: createEnv(),
+				userId: ownerIdFromStored('user-1'),
+				baseUrl: 'https://kody.codes',
+				sourceId: 'source-1',
+				files: { 'package.json': '{"name":"@user/pkg"}\n' },
+				expectedPublishedCommit: 'commit-published',
+				commitMessage: 'codemod(0012): concurrent finalize',
+			}),
+		),
 	).rejects.toThrow(/concurrent published-only update/i)
 
 	expect(mockModule.git.push).toHaveBeenCalledTimes(1)

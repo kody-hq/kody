@@ -1,3 +1,16 @@
+// effect-edge: Cloudflare Durable Object RPC methods and callbacks must return Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Result from 'effect/Result'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import type { createGit } from '@cloudflare/shell/git'
 import {
 	runIsolatedModuleArtifactRebuild,
 	type IsolatedModuleArtifactRebuildOutcome,
@@ -306,10 +319,12 @@ type CachedRepoSessionState = {
 }
 
 type RawGitPushInput = Parameters<IsomorphicGit['git']['push']>[0]
-type CreateGit = typeof import('@cloudflare/shell/git').createGit
+type CreateGit = typeof createGit
 
 function nowIso() {
-	return new Date().toISOString()
+	return Clock.currentTimeMillis.pipe(
+		Effect.map((now) => new Date(now).toISOString()),
+	)
 }
 
 function getCachedSessionStateStorageKey(sessionId: string) {
@@ -323,29 +338,49 @@ function getCachedSessionStateStorageKey(sessionId: string) {
 // resorting to global throttling.
 const repoLookupRetryDelaysMs = [50, 100, 200, 400] as const
 
-export async function readWithRetry<T>(
-	read: () => Promise<T | null>,
-	delaysMs: ReadonlyArray<number> = repoLookupRetryDelaysMs,
-): Promise<T | null> {
-	let result = await read()
+const retryRepoLookup = Effect.fn('repo-session-do.retryRepoLookup')(function* <
+	T,
+	E,
+>(read: () => Effect.Effect<T | null, E>, delaysMs: ReadonlyArray<number>) {
+	let result = yield* read()
 	if (result != null) return result
 	for (const delayMs of delaysMs) {
-		await new Promise((resolve) => setTimeout(resolve, delayMs))
-		result = await read()
+		yield* Effect.sleep(delayMs)
+		result = yield* read()
 		if (result != null) return result
 	}
 	return null
+})
+
+export function readWithRetry<T>(
+	read: () => Promise<T | null>,
+	delaysMs: ReadonlyArray<number> = repoLookupRetryDelaysMs,
+) {
+	return retryRepoLookup(
+		() =>
+			outbound('RepoSession.readWithRetry', read, {
+				timeout: Number.POSITIVE_INFINITY,
+			}).pipe(Effect.mapError(outboundCause)),
+		delaysMs,
+	)
 }
 
-async function readRepoSessionWithRetry(
+function readRepoSessionWithRetry(
 	env: Env,
 	input: { userId: OwnerId; sessionId: string },
 ) {
-	return readWithRetry(() => getRepoSessionById(env, input))
+	return retryRepoLookup(
+		() => getRepoSessionById(env, input),
+		repoLookupRetryDelaysMs,
+	)
 }
 
-async function readEntitySourceWithRetry(db: D1Database, sourceId: string) {
-	return readWithRetry(() => getEntitySourceById(db, sourceId))
+function readEntitySourceWithRetry(db: D1Database, sourceId: string) {
+	return retryRepoLookup(
+		() =>
+			legacy('getEntitySourceById', () => getEntitySourceById(db, sourceId)),
+		repoLookupRetryDelaysMs,
+	)
 }
 
 function compactArtifactsRepoSuffix(value: string) {
@@ -366,8 +401,12 @@ function isSessionBranchRef(ref: string) {
 	return branch.startsWith('sessions/')
 }
 
-function buildPublishedSessionExpiresAt(now: Date = new Date()) {
-	return new Date(now.valueOf() + publishedSessionRetentionMs).toISOString()
+function buildPublishedSessionExpiresAt() {
+	return Clock.currentTimeMillis.pipe(
+		Effect.map((now) =>
+			new Date(now + publishedSessionRetentionMs).toISOString(),
+		),
+	)
 }
 
 function buildPendingExternalReconcile(
@@ -378,12 +417,13 @@ function buildPendingExternalReconcile(
 	return { db, source }
 }
 
-async function resolveLiveSourceHeadCommit(env: Env, source: EntitySourceRow) {
-	const head = await resolveArtifactSourceHead(env, source.repo_id)
-	return head.commit
+function resolveLiveSourceHeadCommit(env: Env, source: EntitySourceRow) {
+	return legacy('resolveArtifactSourceHead', () =>
+		resolveArtifactSourceHead(env, source.repo_id),
+	).pipe(Effect.map((head) => head.commit))
 }
 
-async function ensureArtifactRepoRemote(input: {
+function ensureArtifactRepoRemote(input: {
 	repo: {
 		info: () => Promise<{ remote: string } | null>
 		createToken: (
@@ -399,26 +439,36 @@ async function ensureArtifactRepoRemote(input: {
 		source: Pick<EntitySourceRow, 'id' | 'user_id'>
 	}
 }) {
-	const info = await input.repo.info()
-	if (!info?.remote) {
-		throw new Error('Artifact repo remote URL is unavailable.')
-	}
-	const tokenTtlSeconds = 3600
-	const scope = input.scope ?? 'write'
-	const token = await input.repo.createToken(scope, tokenTtlSeconds)
-	if (scope === 'write' && input.pendingReconcile) {
-		await markEntitySourcePendingExternalReconcile(input.pendingReconcile.db, {
-			id: input.pendingReconcile.source.id,
-			userId: input.pendingReconcile.source.user_id,
-			tokenExpiresAt: new Date(
-				Date.now() + tokenTtlSeconds * 1000,
-			).toISOString(),
-		})
-	}
-	return {
-		remote: info.remote,
-		token: token.plaintext,
-	}
+	return Effect.gen(function* () {
+		const info = yield* repoSessionIo('ArtifactSourceRepo.info', () =>
+			input.repo.info(),
+		)
+		if (!info?.remote) {
+			return yield* Effect.fail(
+				new Error('Artifact repo remote URL is unavailable.'),
+			)
+		}
+		const tokenTtlSeconds = 3600
+		const scope = input.scope ?? 'write'
+		const token = yield* repoSessionIo('ArtifactSourceRepo.createToken', () =>
+			input.repo.createToken(scope, tokenTtlSeconds),
+		)
+		const pendingReconcile = input.pendingReconcile
+		if (scope === 'write' && pendingReconcile) {
+			const now = yield* Clock.currentTimeMillis
+			yield* legacy('markEntitySourcePendingExternalReconcile', () =>
+				markEntitySourcePendingExternalReconcile(pendingReconcile.db, {
+					id: pendingReconcile.source.id,
+					userId: pendingReconcile.source.user_id,
+					tokenExpiresAt: new Date(now + tokenTtlSeconds * 1000).toISOString(),
+				}),
+			)
+		}
+		return {
+			remote: info.remote,
+			token: token.plaintext,
+		}
+	})
 }
 
 function buildGitCloneAuth(input: { remote: string; token: string }) {
@@ -428,14 +478,26 @@ function buildGitCloneAuth(input: { remote: string; token: string }) {
 	}
 }
 
+const repoSessionIo = <A>(operation: string, work: () => PromiseLike<A>) =>
+	outbound(operation, work, { timeout: Number.POSITIVE_INFINITY }).pipe(
+		Effect.mapError(outboundCause),
+	)
+
 class RepoSessionBase extends DurableObject<Env> {
 	private packageServingUpdateQueue?: PackageServingUpdateQueue
 
-	async updatePackageServing(update: PackageServingUpdate) {
-		const { PackageServingUpdateQueue } =
-			await import('./package-serving-update.ts')
-		this.packageServingUpdateQueue ??= new PackageServingUpdateQueue()
-		return await this.packageServingUpdateQueue.run(this.env, update)
+	updatePackageServing(update: PackageServingUpdate) {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const { PackageServingUpdateQueue } = yield* outbound(
+					'loadPackageServingUpdateQueue',
+					() => import('./package-serving-update.ts'),
+					{ timeout: Number.POSITIVE_INFINITY },
+				).pipe(Effect.mapError(outboundCause))
+				this.packageServingUpdateQueue ??= new PackageServingUpdateQueue()
+				return yield* this.packageServingUpdateQueue.run(this.env, update)
+			}),
+		)
 	}
 
 	readonly workspace = new Workspace({
@@ -452,12 +514,20 @@ class RepoSessionBase extends DurableObject<Env> {
 
 	private gitApi: ReturnType<CreateGit> | null = null
 
-	private async ensureGit() {
-		if (!this.gitApi) {
-			const { createGit: createShellGit } = await loadIsomorphicGit()
-			this.gitApi = createShellGit(this.fileSystem, repoSessionWorkspacePrefix)
-		}
-		return this.gitApi
+	private ensureGit() {
+		return Effect.gen({ self: this }, function* () {
+			if (!this.gitApi) {
+				const { createGit: createShellGit } = yield* legacy(
+					'loadIsomorphicGit',
+					() => loadIsomorphicGit(),
+				)
+				this.gitApi = createShellGit(
+					this.fileSystem,
+					repoSessionWorkspacePrefix,
+				)
+			}
+			return this.gitApi
+		})
 	}
 
 	private initializedSessionId: string | null = null
@@ -469,59 +539,70 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * attempt. Callers that already expect a clean tree (openSession / publish)
 	 * pass `resetBeforeFirstAttempt`.
 	 */
-	private async cloneArtifactsRepoWithRetry(input: {
+	private cloneArtifactsRepoWithRetry(input: {
 		remote: string
 		token: string
 		branch?: string | null
 		resetBeforeFirstAttempt?: boolean
 	}) {
-		let attempt = 0
-		try {
-			await runArtifactsGitWithRetry(async () => {
-				if (attempt > 0 || input.resetBeforeFirstAttempt) {
-					await this.resetWorkspace()
-				}
-				attempt += 1
-				await this.workspace.mkdir(repoSessionWorkspacePrefix, {
-					recursive: true,
-				})
-				await (
-					await this.ensureGit()
-				).clone({
-					dir: repoSessionWorkspacePrefix,
-					...(input.branch
-						? {
-								branch: input.branch,
-								singleBranch: true,
+		return Effect.suspend(() => {
+			let attempt = 0
+			return legacy('runArtifactsGitWithRetry', () =>
+				runArtifactsGitWithRetry(() =>
+					runEdge(
+						Effect.gen({ self: this }, function* () {
+							if (attempt > 0 || input.resetBeforeFirstAttempt) {
+								yield* this.resetWorkspace()
 							}
-						: {}),
-					...buildGitCloneAuth({
-						remote: input.remote,
-						token: input.token,
-					}),
-				})
-			})
-		} catch (error) {
-			// Only wrap Artifacts-transient signatures (HTTP 5xx / packfile
-			// corruption). Bare Cloudflare opaque internals must stay unwrapped
-			// so repoOpenSession can still match and retry with a fresh
-			// session id (KODY-CLOUDFLARE-4H).
-			if (isTransientArtifactsGitError(error)) {
-				throw wrapArtifactsGitHttpError({
-					operation: 'git clone',
-					remote: input.remote,
-					error,
-				})
-			}
-			const message = getErrorMessage(error)
-			if (isWorkspaceSqliteTooBigMessage(message)) {
-				throw new Error(
-					buildWorkspaceSqliteTooBigCallerMessage('Repo session clone'),
-					{ cause: error },
-				)
-			}
-			throw error
-		}
+							attempt += 1
+							yield* repoSessionIo('Workspace.mkdir', () =>
+								this.workspace.mkdir(repoSessionWorkspacePrefix, {
+									recursive: true,
+								}),
+							)
+							const git = yield* this.ensureGit()
+							yield* repoSessionIo('Git.clone', () =>
+								git.clone({
+									dir: repoSessionWorkspacePrefix,
+									...(input.branch
+										? {
+												branch: input.branch,
+												singleBranch: true,
+											}
+										: {}),
+									...buildGitCloneAuth({
+										remote: input.remote,
+										token: input.token,
+									}),
+								}),
+							)
+						}),
+					),
+				),
+			).pipe(
+				Effect.mapError((error) => {
+					// Only wrap Artifacts-transient signatures (HTTP 5xx / packfile
+					// corruption). Bare Cloudflare opaque internals must stay unwrapped
+					// so repoOpenSession can still match and retry with a fresh
+					// session id (KODY-CLOUDFLARE-4H).
+					if (isTransientArtifactsGitError(error)) {
+						return wrapArtifactsGitHttpError({
+							operation: 'git clone',
+							remote: input.remote,
+							error,
+						})
+					}
+					const message = getErrorMessage(error)
+					if (isWorkspaceSqliteTooBigMessage(message)) {
+						return new Error(
+							buildWorkspaceSqliteTooBigCallerMessage('Repo session clone'),
+							{ cause: error },
+						)
+					}
+					return error
+				}),
+			)
+		})
 	}
 
 	// In-memory cache for the active DO instance. This serves as the primary
@@ -533,16 +614,22 @@ class RepoSessionBase extends DurableObject<Env> {
 		CachedRepoSessionState
 	>()
 
-	async getEstimatedBytes(): Promise<{ estimatedBytes: number }> {
-		return { estimatedBytes: await this.readEstimatedWorkspaceBytes() }
+	getEstimatedBytes(): Promise<{ estimatedBytes: number }> {
+		return runEdge(
+			this.readEstimatedWorkspaceBytes().pipe(
+				Effect.map((estimatedBytes) => ({ estimatedBytes })),
+			),
+		)
 	}
 
-	private async readEstimatedWorkspaceBytes(): Promise<number> {
-		const r2Bytes = await measureRepoSessionWorkspaceBlobBytes({
-			blobs: this.env.REPO_SESSION_BLOBS,
-			durableObjectId: this.ctx.id.toString(),
+	private readEstimatedWorkspaceBytes() {
+		return Effect.gen({ self: this }, function* () {
+			const r2Bytes = yield* measureRepoSessionWorkspaceBlobBytes({
+				blobs: this.env.REPO_SESSION_BLOBS,
+				durableObjectId: this.ctx.id.toString(),
+			})
+			return this.ctx.storage.sql.databaseSize + r2Bytes
 		})
-		return this.ctx.storage.sql.databaseSize + r2Bytes
 	}
 
 	private refreshStoredEstimate(sessionId: string, userId: OwnerId): void {
@@ -550,27 +637,26 @@ class RepoSessionBase extends DurableObject<Env> {
 			env: this.env,
 			userId,
 			storageId: repoSessionStorageBucketId(sessionId),
-			readEstimatedBytes: async () => this.readEstimatedWorkspaceBytes(),
+			readEstimatedBytes: () => runEdge(this.readEstimatedWorkspaceBytes()),
 			waitUntil: (promise) => this.ctx.waitUntil(promise),
 		})
 	}
 
-	private async purgeWorkspaceBlobs(): Promise<void> {
-		await purgeRepoSessionWorkspaceBlobs({
+	private purgeWorkspaceBlobs() {
+		return purgeRepoSessionWorkspaceBlobs({
 			blobs: this.env.REPO_SESSION_BLOBS,
 			durableObjectId: this.ctx.id.toString(),
 		})
 	}
 
-	private async deleteStorageInventory(
-		sessionId: string,
-		userId: OwnerId,
-	): Promise<void> {
-		await deleteStorageBucketInventory({
-			db: this.env.APP_DB,
-			userId,
-			storageId: repoSessionStorageBucketId(sessionId),
-		})
+	private deleteStorageInventory(sessionId: string, userId: OwnerId) {
+		return legacy('deleteStorageBucketInventory', () =>
+			deleteStorageBucketInventory({
+				db: this.env.APP_DB,
+				userId,
+				storageId: repoSessionStorageBucketId(sessionId),
+			}),
+		)
 	}
 
 	/**
@@ -582,69 +668,77 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * must not fail the capability or block getSessionInfo heal. Cron expiry
 	 * still purges leftovers.
 	 */
-	private async releasePublishedSessionScratch(
-		sessionId: string,
-		userId: OwnerId,
-	): Promise<void> {
-		try {
-			await this.clearCachedSessionState(sessionId)
-			await this.resetWorkspace().catch(() => {
-				// Best-effort; R2 prefix purge below is the safety net.
-			})
-			await this.purgeWorkspaceBlobs()
-			await this.deleteStorageInventory(sessionId, userId)
+	private releasePublishedSessionScratch(sessionId: string, userId: OwnerId) {
+		return Effect.gen({ self: this }, function* () {
+			yield* this.clearCachedSessionState(sessionId)
+			// Best-effort; R2 prefix purge below is the safety net.
+			yield* this.resetWorkspace().pipe(Effect.ignore)
+			yield* this.purgeWorkspaceBlobs()
+			yield* this.deleteStorageInventory(sessionId, userId)
 			this.initializedSessionId = null
-		} catch (error) {
-			console.warn(
-				JSON.stringify({
-					message: 'published session scratch release failed',
-					sessionId,
-					error: getErrorMessage(error),
+		}).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.warn(
+						JSON.stringify({
+							message: 'published session scratch release failed',
+							sessionId,
+							error: getErrorMessage(error),
+						}),
+					)
 				}),
-			)
-		}
-	}
-
-	private async readCachedSessionState(
-		sessionId: string,
-	): Promise<CachedRepoSessionState | null> {
-		const inMemory = this.inMemorySessionState.get(sessionId)
-		if (inMemory) {
-			return inMemory
-		}
-		const persisted =
-			(await this.ctx.storage.get<CachedRepoSessionState | null>(
-				getCachedSessionStateStorageKey(sessionId),
-			)) ?? null
-		if (persisted) {
-			this.inMemorySessionState.set(sessionId, persisted)
-		}
-		return persisted
-	}
-
-	private async writeCachedSessionState(
-		state: CachedRepoSessionState,
-	): Promise<void> {
-		this.inMemorySessionState.set(state.sessionRow.id, state)
-		await this.ctx.storage.put(
-			getCachedSessionStateStorageKey(state.sessionRow.id),
-			state,
+			),
 		)
 	}
 
-	private async clearCachedSessionState(sessionId: string): Promise<void> {
-		this.inMemorySessionState.delete(sessionId)
-		await this.ctx.storage.put(getCachedSessionStateStorageKey(sessionId), null)
+	private readCachedSessionState(sessionId: string) {
+		return Effect.gen({ self: this }, function* () {
+			const inMemory = this.inMemorySessionState.get(sessionId)
+			if (inMemory) {
+				return inMemory
+			}
+			const persisted =
+				(yield* repoSessionIo('RepoSession.storage.get.cachedSession', () =>
+					this.ctx.storage.get<CachedRepoSessionState | null>(
+						getCachedSessionStateStorageKey(sessionId),
+					),
+				)) ?? null
+			if (persisted) {
+				this.inMemorySessionState.set(sessionId, persisted)
+			}
+			return persisted
+		})
 	}
 
-	private async touchRepoSession(sessionRow: RepoSessionRow) {
-		await updateRepoSession(this.env, {
+	private writeCachedSessionState(state: CachedRepoSessionState) {
+		return Effect.gen({ self: this }, function* () {
+			this.inMemorySessionState.set(state.sessionRow.id, state)
+			yield* repoSessionIo('RepoSession.storage.put.cachedSession', () =>
+				this.ctx.storage.put(
+					getCachedSessionStateStorageKey(state.sessionRow.id),
+					state,
+				),
+			)
+		})
+	}
+
+	private clearCachedSessionState(sessionId: string) {
+		return Effect.gen({ self: this }, function* () {
+			this.inMemorySessionState.delete(sessionId)
+			yield* repoSessionIo('RepoSession.storage.clear.cachedSession', () =>
+				this.ctx.storage.put(getCachedSessionStateStorageKey(sessionId), null),
+			)
+		})
+	}
+
+	private touchRepoSession(sessionRow: RepoSessionRow) {
+		return updateRepoSession(this.env, {
 			id: sessionRow.id,
 			userId: sessionRow.user_id,
 		})
 	}
 
-	private async getSessionState(
+	private getSessionState(
 		sessionId: string,
 		userId: OwnerId,
 		options: {
@@ -657,174 +751,240 @@ class RepoSessionBase extends DurableObject<Env> {
 			initialize?: boolean
 		} = {},
 	) {
-		const cachedState = await this.readCachedSessionState(sessionId)
-		// Prefer fresh catalog reads so correctness-sensitive flows like
-		// rebaseSession and publishSession always observe the latest
-		// base_commit and published_commit. The cache is only a fallback for
-		// when a catalog read genuinely cannot see a row immediately after
-		// openSession inserted it; this keeps scheduled jobs from throwing
-		// "Repo session was not found" while still letting concurrent
-		// mutations through updateRepoSession / updateEntitySource drive
-		// rebase and publish decisions.
-		const sessionRow =
-			(await readRepoSessionWithRetry(this.env, { userId, sessionId })) ??
-			cachedState?.sessionRow ??
-			null
-		if (!sessionRow) {
-			throw new Error(buildRepoSessionNotFoundMessage(sessionId))
-		}
-		if (sessionRow.user_id !== userId) {
-			throw new Error(buildRepoSessionNotFoundForUserMessage(sessionId))
-		}
-		const allowedStatuses = options.allowedStatuses ?? ['active']
-		if (!allowedStatuses.includes(sessionRow.status)) {
-			throw new Error(
-				`Repo session "${sessionId}" is ${sessionRow.status}; open a new session before continuing.`,
+		return Effect.gen({ self: this }, function* () {
+			const cachedState = yield* this.readCachedSessionState(sessionId)
+			// Prefer fresh catalog reads so correctness-sensitive flows like
+			// rebaseSession and publishSession always observe the latest
+			// base_commit and published_commit. The cache is only a fallback for
+			// when a catalog read genuinely cannot see a row immediately after
+			// openSession inserted it; this keeps scheduled jobs from throwing
+			// "Repo session was not found" while still letting concurrent
+			// mutations through updateRepoSession / updateEntitySource drive
+			// rebase and publish decisions.
+			const sessionRow =
+				(yield* readRepoSessionWithRetry(this.env, { userId, sessionId })) ??
+				cachedState?.sessionRow ??
+				null
+			if (!sessionRow) {
+				return yield* Effect.fail(
+					new Error(buildRepoSessionNotFoundMessage(sessionId)),
+				)
+			}
+			if (sessionRow.user_id !== userId) {
+				return yield* Effect.fail(
+					new Error(buildRepoSessionNotFoundForUserMessage(sessionId)),
+				)
+			}
+			const allowedStatuses = options.allowedStatuses ?? ['active']
+			if (!allowedStatuses.includes(sessionRow.status)) {
+				return yield* Effect.fail(
+					new Error(
+						`Repo session "${sessionId}" is ${sessionRow.status}; open a new session before continuing.`,
+					),
+				)
+			}
+			const source =
+				(yield* readEntitySourceWithRetry(
+					this.env.APP_DB,
+					sessionRow.source_id,
+				)) ??
+				(cachedState?.source?.id === sessionRow.source_id
+					? cachedState.source
+					: null)
+			if (!source) {
+				return yield* Effect.fail(
+					new Error(`Source "${sessionRow.source_id}" was not found.`),
+				)
+			}
+			yield* this.writeCachedSessionState({ sessionRow, source })
+			const sourceRepo = yield* legacy('resolveArtifactSourceRepo', () =>
+				resolveArtifactSourceRepo(this.env, source.repo_id),
 			)
-		}
-		const source =
-			(await readEntitySourceWithRetry(
-				this.env.APP_DB,
-				sessionRow.source_id,
-			)) ??
-			(cachedState?.source?.id === sessionRow.source_id
-				? cachedState.source
-				: null)
-		if (!source) {
-			throw new Error(`Source "${sessionRow.source_id}" was not found.`)
-		}
-		await this.writeCachedSessionState({ sessionRow, source })
-		const sourceRepo = await resolveArtifactSourceRepo(this.env, source.repo_id)
-		const access = await ensureArtifactRepoRemote({
-			repo: sourceRepo,
-			scope: 'write',
-			pendingReconcile: buildPendingExternalReconcile(this.env.APP_DB, source),
-		})
-		// Catalog-only reads (getSessionInfo) skip clone so inspecting a
-		// published session cannot rehydrate scratch publish already released.
-		if (options.initialize !== false) {
-			await this.initialize({
-				sessionId: sessionRow.id,
-				repoRemote: access.remote,
-				repoToken: access.token,
-				sessionBranch: sessionRow.session_branch,
+			const access = yield* ensureArtifactRepoRemote({
+				repo: sourceRepo,
+				scope: 'write',
+				pendingReconcile: buildPendingExternalReconcile(
+					this.env.APP_DB,
+					source,
+				),
 			})
-		}
-		return {
-			sessionRow,
-			source,
-			sourceRepo,
-			sessionAccess: access,
-		}
-	}
-
-	private async ensureRemote(input: { name: string; url: string }) {
-		const existing = await (
-			await this.ensureGit()
-		).remote({
-			dir: repoSessionWorkspacePrefix,
-			list: true,
-		})
-		const remotes = Array.isArray(existing) ? existing : []
-		const current = remotes.find((remote) => remote.remote === input.name)
-		if (current?.url === input.url) {
-			return
-		}
-		if (current) {
-			await (
-				await this.ensureGit()
-			).remote({
-				dir: repoSessionWorkspacePrefix,
-				remove: input.name,
-			})
-		}
-		await (
-			await this.ensureGit()
-		).remote({
-			dir: repoSessionWorkspacePrefix,
-			add: {
-				name: input.name,
-				url: input.url,
-			},
+			// Catalog-only reads (getSessionInfo) skip clone so inspecting a
+			// published session cannot rehydrate scratch publish already released.
+			if (options.initialize !== false) {
+				yield* this.initializeWorkspace({
+					sessionId: sessionRow.id,
+					repoRemote: access.remote,
+					repoToken: access.token,
+					sessionBranch: sessionRow.session_branch,
+				})
+			}
+			return {
+				sessionRow,
+				source,
+				sourceRepo,
+				sessionAccess: access,
+			}
 		})
 	}
 
-	private async resetWorkspace() {
-		const gitConfigPath = `${repoSessionWorkspacePrefix}/.git/config`
-		for (let attempt = 0; attempt < 2; attempt += 1) {
-			await this.workspace.rm(repoSessionWorkspacePrefix, {
-				force: true,
-				recursive: true,
-			})
-			const [workspaceExists, gitConfigExists] = await Promise.all([
-				this.workspace.exists(repoSessionWorkspacePrefix),
-				this.workspace.exists(gitConfigPath),
-			])
-			if (!workspaceExists && !gitConfigExists) {
-				this.initializedSessionId = null
+	private ensureRemote(input: { name: string; url: string }) {
+		return Effect.gen({ self: this }, function* () {
+			const existing = yield* this.ensureGit().pipe(
+				Effect.flatMap((git) =>
+					repoSessionIo('Git.remote', () =>
+						git.remote({
+							dir: repoSessionWorkspacePrefix,
+							list: true,
+						}),
+					),
+				),
+			)
+			const remotes = Array.isArray(existing) ? existing : []
+			const current = remotes.find((remote) => remote.remote === input.name)
+			if (current?.url === input.url) {
 				return
 			}
-		}
-		throw new Error(
-			`Failed to remove repo session workspace "${repoSessionWorkspacePrefix}" cleanly.`,
-		)
+			if (current) {
+				yield* this.ensureGit().pipe(
+					Effect.flatMap((git) =>
+						repoSessionIo('Git.remote', () =>
+							git.remote({
+								dir: repoSessionWorkspacePrefix,
+								remove: input.name,
+							}),
+						),
+					),
+				)
+			}
+			yield* this.ensureGit().pipe(
+				Effect.flatMap((git) =>
+					repoSessionIo('Git.remote', () =>
+						git.remote({
+							dir: repoSessionWorkspacePrefix,
+							add: {
+								name: input.name,
+								url: input.url,
+							},
+						}),
+					),
+				),
+			)
+		})
 	}
 
-	private async hasExpectedOriginRemote(expectedUrl: string) {
-		try {
-			const remotes = await (
-				await this.ensureGit()
-			).remote({
-				dir: repoSessionWorkspacePrefix,
-				list: true,
-			})
+	private resetWorkspace() {
+		return Effect.gen({ self: this }, function* () {
+			const gitConfigPath = `${repoSessionWorkspacePrefix}/.git/config`
+			for (let attempt = 0; attempt < 2; attempt += 1) {
+				yield* repoSessionIo('Workspace.rm', () =>
+					this.workspace.rm(repoSessionWorkspacePrefix, {
+						force: true,
+						recursive: true,
+					}),
+				)
+				const [workspaceExists, gitConfigExists] = yield* Effect.all(
+					[
+						outbound(
+							'Workspace.exists',
+							() => this.workspace.exists(repoSessionWorkspacePrefix),
+							{ timeout: Number.POSITIVE_INFINITY },
+						),
+						outbound(
+							'Workspace.exists',
+							() => this.workspace.exists(gitConfigPath),
+							{ timeout: Number.POSITIVE_INFINITY },
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				if (!workspaceExists && !gitConfigExists) {
+					this.initializedSessionId = null
+					return
+				}
+			}
+			return yield* Effect.fail(
+				new Error(
+					`Failed to remove repo session workspace "${repoSessionWorkspacePrefix}" cleanly.`,
+				),
+			)
+		})
+	}
+
+	private hasExpectedOriginRemote(expectedUrl: string) {
+		return Effect.gen({ self: this }, function* () {
+			const git = yield* this.ensureGit()
+			const remotes = yield* outbound(
+				'Git.remote.list',
+				() =>
+					git.remote({
+						dir: repoSessionWorkspacePrefix,
+						list: true,
+					}),
+				{ timeout: Number.POSITIVE_INFINITY },
+			)
 			if (!Array.isArray(remotes)) {
 				return false
 			}
 			return remotes.some(
 				(remote) => remote.remote === 'origin' && remote.url === expectedUrl,
 			)
-		} catch {
-			return false
-		}
+		}).pipe(Effect.orElseSucceed(() => false))
 	}
 
-	private async readManifestFromWorkspace(
+	private readManifestFromWorkspace(
 		manifestPath: string,
 		expectedPackageScope?: string,
 	) {
-		const manifestContent = await this.workspace.readFile(
-			resolveRepoWorkspacePath(manifestPath, repoSessionWorkspacePrefix),
-		)
-		if (manifestContent == null) {
-			throw new Error(`Manifest "${manifestPath}" was not found.`)
-		}
-		return parseAuthoredPackageJson({
-			content: manifestContent,
-			manifestPath,
-			expectedPackageScope,
+		return Effect.gen({ self: this }, function* () {
+			const manifestContent = yield* repoSessionIo('Workspace.readFile', () =>
+				this.workspace.readFile(
+					resolveRepoWorkspacePath(manifestPath, repoSessionWorkspacePrefix),
+				),
+			)
+			if (manifestContent == null) {
+				return yield* Effect.fail(
+					new Error(`Manifest "${manifestPath}" was not found.`),
+				)
+			}
+			return parseAuthoredPackageJson({
+				content: manifestContent,
+				manifestPath,
+				expectedPackageScope,
+			})
 		})
 	}
 
 	/** A history-replacing publish commits with no parents. */
-	private async headCommitReplacedHistory() {
-		const [head] = await (
-			await this.ensureGit()
-		).log({
-			dir: repoSessionWorkspacePrefix,
-			depth: 1,
+	private headCommitReplacedHistory() {
+		return Effect.gen({ self: this }, function* () {
+			const [head] = yield* this.ensureGit().pipe(
+				Effect.flatMap((git) =>
+					repoSessionIo('Git.log', () =>
+						git.log({
+							dir: repoSessionWorkspacePrefix,
+							depth: 1,
+						}),
+					),
+				),
+			)
+			return Array.isArray(head?.parent) && head.parent.length === 0
 		})
-		return Array.isArray(head?.parent) && head.parent.length === 0
 	}
 
-	private async getHeadCommit() {
-		const log = await (
-			await this.ensureGit()
-		).log({
-			dir: repoSessionWorkspacePrefix,
-			depth: 1,
+	private getHeadCommit() {
+		return Effect.gen({ self: this }, function* () {
+			const log = yield* this.ensureGit().pipe(
+				Effect.flatMap((git) =>
+					repoSessionIo('Git.log', () =>
+						git.log({
+							dir: repoSessionWorkspacePrefix,
+							depth: 1,
+						}),
+					),
+				),
+			)
+			return log[0]?.oid ?? null
 		})
-		return log[0]?.oid ?? null
 	}
 
 	/**
@@ -834,78 +994,110 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * source branch. HEAD is what checks ran on and what publish publishes, so
 	 * the session branch moves to it.
 	 */
-	private async attachHeadToSessionBranch(sessionBranch: string) {
-		const { current } = await (
-			await this.ensureGit()
-		).branch({ dir: repoSessionWorkspacePrefix })
-		if (current === sessionBranch) return
-		const { git } = await loadIsomorphicGit()
-		const fs = this.rawGitFileSystem
-		const dir = repoSessionWorkspacePrefix
-		const head = await git.resolveRef({ fs, dir, ref: 'HEAD' })
-		await git.writeRef({
-			fs,
-			dir,
-			ref: `refs/heads/${sessionBranch}`,
-			value: head,
-			force: true,
-		})
-		await git.writeRef({
-			fs,
-			dir,
-			ref: 'HEAD',
-			value: `refs/heads/${sessionBranch}`,
-			force: true,
-			symbolic: true,
-		})
-		console.warn('repo session HEAD reattached to session branch', {
-			scope: 'repo.session-branch-reattach',
-			sessionBranch,
-			previousBranch: current ?? null,
-			head,
+	private attachHeadToSessionBranch(sessionBranch: string) {
+		return Effect.gen({ self: this }, function* () {
+			const { current } = yield* this.ensureGit().pipe(
+				Effect.flatMap((git) =>
+					repoSessionIo('Git.branch', () =>
+						git.branch({ dir: repoSessionWorkspacePrefix }),
+					),
+				),
+			)
+			if (current === sessionBranch) return
+			const { git } = yield* legacy('loadIsomorphicGit', () =>
+				loadIsomorphicGit(),
+			)
+			const fs = this.rawGitFileSystem
+			const dir = repoSessionWorkspacePrefix
+			const head = yield* repoSessionIo('Git.resolveRef', () =>
+				git.resolveRef({ fs, dir, ref: 'HEAD' }),
+			)
+			yield* repoSessionIo('Git.writeRef', () =>
+				git.writeRef({
+					fs,
+					dir,
+					ref: `refs/heads/${sessionBranch}`,
+					value: head,
+					force: true,
+				}),
+			)
+			yield* repoSessionIo('Git.writeRef', () =>
+				git.writeRef({
+					fs,
+					dir,
+					ref: 'HEAD',
+					value: `refs/heads/${sessionBranch}`,
+					force: true,
+					symbolic: true,
+				}),
+			)
+			console.warn('repo session HEAD reattached to session branch', {
+				scope: 'repo.session-branch-reattach',
+				sessionBranch,
+				previousBranch: current ?? null,
+				head,
+			})
 		})
 	}
 
-	private async commitIfDirty(
+	private commitIfDirty(
 		message: string,
 		options?: { replaceHistory?: boolean },
 	) {
-		const replaceHistory = options?.replaceHistory === true
-		const statusEntries = await (
-			await this.ensureGit()
-		).status({
-			dir: repoSessionWorkspacePrefix,
+		return Effect.gen({ self: this }, function* () {
+			const replaceHistory = options?.replaceHistory === true
+			const statusEntries = yield* this.ensureGit().pipe(
+				Effect.flatMap((git) =>
+					repoSessionIo('Git.status', () =>
+						git.status({
+							dir: repoSessionWorkspacePrefix,
+						}),
+					),
+				),
+			)
+			const hasChanges = statusEntries.some(
+				(entry) => entry.status !== 'unmodified',
+			)
+			if (!hasChanges && !replaceHistory) {
+				return yield* this.getHeadCommit()
+			}
+			yield* this.ensureGit().pipe(
+				Effect.flatMap((git) =>
+					repoSessionIo('Git.add', () =>
+						git.add({
+							dir: repoSessionWorkspacePrefix,
+							filepath: '.',
+						}),
+					),
+				),
+			)
+			if (replaceHistory) {
+				const { git } = yield* legacy('loadIsomorphicGit', () =>
+					loadIsomorphicGit(),
+				)
+				return yield* repoSessionIo('Git.commit', () =>
+					git.commit({
+						fs: this.rawGitFileSystem,
+						dir: repoSessionWorkspacePrefix,
+						message,
+						author: sessionCommitAuthor,
+						parent: [],
+					}),
+				)
+			}
+			const commit = yield* this.ensureGit().pipe(
+				Effect.flatMap((git) =>
+					repoSessionIo('Git.commit', () =>
+						git.commit({
+							dir: repoSessionWorkspacePrefix,
+							message,
+							author: sessionCommitAuthor,
+						}),
+					),
+				),
+			)
+			return commit.oid
 		})
-		const hasChanges = statusEntries.some(
-			(entry) => entry.status !== 'unmodified',
-		)
-		if (!hasChanges && !replaceHistory) {
-			return this.getHeadCommit()
-		}
-		await (
-			await this.ensureGit()
-		).add({
-			dir: repoSessionWorkspacePrefix,
-			filepath: '.',
-		})
-		if (replaceHistory) {
-			const { git } = await loadIsomorphicGit()
-			return await git.commit({
-				fs: this.rawGitFileSystem,
-				dir: repoSessionWorkspacePrefix,
-				message,
-				author: sessionCommitAuthor,
-				parent: [],
-			})
-		}
-		const commit = await (
-			await this.ensureGit()
-		).commit({
-			dir: repoSessionWorkspacePrefix,
-			message,
-			author: sessionCommitAuthor,
-		})
-		return commit.oid
 	}
 
 	/**
@@ -915,7 +1107,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * push that "succeeds" without a durable ref update must fail here
 	 * ({@link RemoteRefNotConfirmedError}) instead of stranding the commit.
 	 */
-	private async pushBranchToRemoteRef(input: {
+	private pushBranchToRemoteRef(input: {
 		branch: string
 		remoteRef: string
 		remote: string
@@ -923,27 +1115,35 @@ class RepoSessionBase extends DurableObject<Env> {
 		expectedCommit: string
 		force?: boolean
 	}) {
-		const auth = buildArtifactsGitAuth({ token: input.token })
-		const { git, http } = await loadIsomorphicGit()
-		const result = await git.push({
-			fs: this.rawGitFileSystem as RawGitPushInput['fs'],
-			http,
-			dir: repoSessionWorkspacePrefix,
-			remote: 'origin',
-			ref: input.branch,
-			remoteRef: input.remoteRef,
-			...(input.force === true ? { force: true } : {}),
-			onAuth() {
-				return auth
-			},
+		return Effect.gen({ self: this }, function* () {
+			const auth = buildArtifactsGitAuth({ token: input.token })
+			const { git, http } = yield* legacy('loadIsomorphicGit', () =>
+				loadIsomorphicGit(),
+			)
+			const result = yield* repoSessionIo('Git.push', () =>
+				git.push({
+					fs: this.rawGitFileSystem as RawGitPushInput['fs'],
+					http,
+					dir: repoSessionWorkspacePrefix,
+					remote: 'origin',
+					ref: input.branch,
+					remoteRef: input.remoteRef,
+					...(input.force === true ? { force: true } : {}),
+					onAuth() {
+						return auth
+					},
+				}),
+			)
+			yield* legacy('confirmRemoteRefAtCommit', () =>
+				confirmRemoteRefAtCommit({
+					remote: input.remote,
+					token: input.token,
+					ref: input.remoteRef,
+					commit: input.expectedCommit,
+				}),
+			)
+			return result
 		})
-		await confirmRemoteRefAtCommit({
-			remote: input.remote,
-			token: input.token,
-			ref: input.remoteRef,
-			commit: input.expectedCommit,
-		})
-		return result
 	}
 
 	private buildPublishBaseMovedResult(input: {
@@ -963,19 +1163,25 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 	}
 
-	private async deleteRemoteBranch(input: { branch: string; token: string }) {
-		const auth = buildArtifactsGitAuth({ token: input.token })
-		const { git, http } = await loadIsomorphicGit()
-		return git.push({
-			fs: this.rawGitFileSystem as RawGitPushInput['fs'],
-			http,
-			dir: repoSessionWorkspacePrefix,
-			remote: 'origin',
-			ref: input.branch,
-			delete: true,
-			onAuth() {
-				return auth
-			},
+	private deleteRemoteBranch(input: { branch: string; token: string }) {
+		return Effect.gen({ self: this }, function* () {
+			const auth = buildArtifactsGitAuth({ token: input.token })
+			const { git, http } = yield* legacy('loadIsomorphicGit', () =>
+				loadIsomorphicGit(),
+			)
+			return yield* repoSessionIo('Git.push', () =>
+				git.push({
+					fs: this.rawGitFileSystem as RawGitPushInput['fs'],
+					http,
+					dir: repoSessionWorkspacePrefix,
+					remote: 'origin',
+					ref: input.branch,
+					delete: true,
+					onAuth() {
+						return auth
+					},
+				}),
+			)
 		})
 	}
 
@@ -986,18 +1192,33 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * sessions are already stranded across the orphan root. Restorable KV
 	 * backups are untouched.
 	 */
-	private async deleteAdvertisedSessionBranches(input: {
+	private deleteAdvertisedSessionBranches(input: {
 		sessionBranch: string
 		remote: string
 		token: string
 	}) {
-		const branches = new Set<string>([input.sessionBranch])
-		try {
-			const refs = await listArtifactServerRefs({
-				remote: input.remote,
-				token: input.token,
-				prefix: 'refs/heads/sessions/',
-			})
+		return Effect.gen({ self: this }, function* () {
+			const branches = new Set<string>([input.sessionBranch])
+			const refs = yield* legacy('listArtifactServerRefs', () =>
+				listArtifactServerRefs({
+					remote: input.remote,
+					token: input.token,
+					prefix: 'refs/heads/sessions/',
+				}),
+			).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						console.warn(
+							JSON.stringify({
+								message: 'history-replace session ref list failed',
+								sessionBranch: input.sessionBranch,
+								error: getErrorMessage(error),
+							}),
+						)
+						return []
+					}),
+				),
+			)
 			for (const entry of refs) {
 				if (!isSessionBranchRef(entry.ref)) continue
 				const branch = entry.ref.startsWith('refs/heads/')
@@ -1005,50 +1226,56 @@ class RepoSessionBase extends DurableObject<Env> {
 					: entry.ref
 				branches.add(branch)
 			}
-		} catch (error) {
-			console.warn(
-				JSON.stringify({
-					message: 'history-replace session ref list failed',
-					sessionBranch: input.sessionBranch,
-					error: getErrorMessage(error),
-				}),
-			)
-		}
-		for (const branch of branches) {
-			try {
-				await this.deleteRemoteBranch({
+			for (const branch of branches) {
+				yield* this.deleteRemoteBranch({
 					branch,
 					token: input.token,
-				})
-			} catch (error) {
-				console.warn(
-					JSON.stringify({
-						message: 'history-replace session branch delete failed',
-						branch,
-						error: getErrorMessage(error),
-					}),
+				}).pipe(
+					Effect.catch((error) =>
+						Effect.sync(() => {
+							console.warn(
+								JSON.stringify({
+									message: 'history-replace session branch delete failed',
+									branch,
+									error: getErrorMessage(error),
+								}),
+							)
+						}),
+					),
 				)
 			}
-		}
+		})
 	}
 
-	private async listWorkspaceFileEntries(
+	private listWorkspaceFileEntries(
 		root = repoSessionWorkspacePrefix,
-	): Promise<Array<{ path: string }>> {
-		const normalizedRoot = root.replace(/\/+$/, '')
-		const entries = await this.workspace.glob(`${normalizedRoot}/**/*`)
-		return entries
-			.filter((entry) => entry.type === 'file')
-			.filter((entry) => !entry.path.includes('/.git/'))
-			.sort((left, right) => left.path.localeCompare(right.path))
-			.map((entry) => ({ path: entry.path }))
+	): Effect.Effect<Array<{ path: string }>, unknown> {
+		return Effect.gen({ self: this }, function* (): Effect.fn.Return<
+			Array<{ path: string }>,
+			unknown
+		> {
+			const normalizedRoot = root.replace(/\/+$/, '')
+			const entries = yield* repoSessionIo('Workspace.glob', () =>
+				this.workspace.glob(`${normalizedRoot}/**/*`),
+			)
+			return entries
+				.filter((entry) => entry.type === 'file')
+				.filter((entry) => !entry.path.includes('/.git/'))
+				.sort((left, right) => left.path.localeCompare(right.path))
+				.map((entry) => ({ path: entry.path }))
+		})
 	}
 
-	private async collectWorkspaceFiles(
+	private collectWorkspaceFiles(
 		root = repoSessionWorkspacePrefix,
-	): Promise<Record<string, string>> {
-		const snapshot = await this.collectWorkspacePublishSnapshot(root)
-		return snapshot.files
+	): Effect.Effect<Record<string, string>, unknown> {
+		return Effect.gen({ self: this }, function* (): Effect.fn.Return<
+			Record<string, string>,
+			unknown
+		> {
+			const snapshot = yield* this.collectWorkspacePublishSnapshot(root)
+			return snapshot.files
+		})
 	}
 
 	/**
@@ -1060,57 +1287,79 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * stay in the tree hash but are left out of `files`, so they are never
 	 * staged for (or loaded by) the publish work isolates.
 	 */
-	private async collectWorkspacePublishSnapshot(
+	private collectWorkspacePublishSnapshot(
 		root = repoSessionWorkspacePrefix,
 		options: { kodyIgnoreSourceRoot?: string } = {},
-	): Promise<{
-		files: Record<string, string>
-		kodyIgnoredPaths: Array<string>
-		treeHash: string
-	}> {
-		const entries = await this.listWorkspaceFileEntries(root)
-		const rootPrefix = `${root.replace(/\/+$/, '')}/`
-		const ignoredPath =
-			options.kodyIgnoreSourceRoot === undefined
-				? null
-				: createSourceRootKodyIgnoreMatcher({
-						ignoreFileContent: await this.workspace.readFile(
-							`${rootPrefix}${kodyIgnoreFilePath(options.kodyIgnoreSourceRoot)}`,
-						),
-						sourceRoot: options.kodyIgnoreSourceRoot,
-					})
-		const files: Record<string, string> = {}
-		const kodyIgnoredPaths: Array<string> = []
-		const chunks: Array<string> = []
-		for (const entry of entries) {
-			// Raw bytes — UTF-8 `readFile` replaces invalid sequences with
-			// U+FFFD (PNG `0x89` → `0xFD`), which then poisons `/_assets`.
-			const bytes = await this.workspace.readFileBytes(entry.path)
-			// Treat an unreadable file as a hard failure so the caller aborts
-			// and triggers rollback instead of persisting a KV snapshot that
-			// is silently missing files. A null read here usually means the
-			// file was unlinked between glob and read, which means the tree
-			// we are about to publish is not the tree we scanned.
-			if (bytes == null) {
-				throw new Error(
-					`Failed to read repo session file "${entry.path}" while collecting workspace snapshot.`,
+	): Effect.Effect<
+		{
+			files: Record<string, string>
+			kodyIgnoredPaths: Array<string>
+			treeHash: string
+		},
+		unknown
+	> {
+		return Effect.gen({ self: this }, function* (): Effect.fn.Return<
+			{
+				files: Record<string, string>
+				kodyIgnoredPaths: Array<string>
+				treeHash: string
+			},
+			unknown
+		> {
+			const entries = yield* this.listWorkspaceFileEntries(root)
+			const rootPrefix = `${root.replace(/\/+$/, '')}/`
+			const ignoredPath =
+				options.kodyIgnoreSourceRoot === undefined
+					? null
+					: createSourceRootKodyIgnoreMatcher({
+							ignoreFileContent: yield* repoSessionIo(
+								'Workspace.readFile',
+								() =>
+									this.workspace.readFile(
+										`${rootPrefix}${kodyIgnoreFilePath(options.kodyIgnoreSourceRoot)}`,
+									),
+							),
+							sourceRoot: options.kodyIgnoreSourceRoot,
+						})
+			const files: Record<string, string> = {}
+			const kodyIgnoredPaths: Array<string> = []
+			const chunks: Array<string> = []
+			for (const entry of entries) {
+				// Raw bytes — UTF-8 `readFile` replaces invalid sequences with
+				// U+FFFD (PNG `0x89` → `0xFD`), which then poisons `/_assets`.
+				const bytes = yield* repoSessionIo('Workspace.readFileBytes', () =>
+					this.workspace.readFileBytes(entry.path),
 				)
+				// Treat an unreadable file as a hard failure so the caller aborts
+				// and triggers rollback instead of persisting a KV snapshot that
+				// is silently missing files. A null read here usually means the
+				// file was unlinked between glob and read, which means the tree
+				// we are about to publish is not the tree we scanned.
+				if (bytes == null) {
+					return yield* Effect.fail(
+						new Error(
+							`Failed to read repo session file "${entry.path}" while collecting workspace snapshot.`,
+						),
+					)
+				}
+				const relativePath = entry.path.startsWith(rootPrefix)
+					? entry.path.slice(rootPrefix.length)
+					: entry.path
+				const content = bytesToSnapshotString(bytes, relativePath)
+				const ignored = ignoredPath?.(relativePath) ?? null
+				if (ignored === null) files[relativePath] = content
+				else kodyIgnoredPaths.push(ignored)
+				chunks.push(`${entry.path}\n${content}\n`)
 			}
-			const relativePath = entry.path.startsWith(rootPrefix)
-				? entry.path.slice(rootPrefix.length)
-				: entry.path
-			const content = bytesToSnapshotString(bytes, relativePath)
-			const ignored = ignoredPath?.(relativePath) ?? null
-			if (ignored === null) files[relativePath] = content
-			else kodyIgnoredPaths.push(ignored)
-			chunks.push(`${entry.path}\n${content}\n`)
-		}
-		const data = new TextEncoder().encode(chunks.join(''))
-		const digest = await crypto.subtle.digest('SHA-256', data)
-		const treeHash = [...new Uint8Array(digest)]
-			.map((byte) => byte.toString(16).padStart(2, '0'))
-			.join('')
-		return { files, kodyIgnoredPaths, treeHash }
+			const data = new TextEncoder().encode(chunks.join(''))
+			const digest = yield* repoSessionIo('crypto.subtle.digest', () =>
+				crypto.subtle.digest('SHA-256', data),
+			)
+			const treeHash = [...new Uint8Array(digest)]
+				.map((byte) => byte.toString(16).padStart(2, '0'))
+				.join('')
+			return { files, kodyIgnoredPaths, treeHash }
+		})
 	}
 
 	/**
@@ -1118,55 +1367,68 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * the `.kodyignore`-filtered tree every staged step reads. Checks apply
 	 * `.kodyignore` to package and plain-repo sources alike.
 	 */
-	private async collectWorkspacePublishWorkTree(source: EntitySourceRow) {
-		const snapshot = await this.collectWorkspacePublishSnapshot(
-			repoSessionWorkspacePrefix,
-			{ kodyIgnoreSourceRoot: source.source_root },
-		)
-		const tree: PublishWorkTree = {
-			files: snapshot.files,
-			kodyIgnoredDeclarationFiles: publishWorkIgnoredDeclarationFiles(
-				snapshot.kodyIgnoredPaths,
-			),
-		}
-		return { tree, treeHash: snapshot.treeHash }
-	}
-
-	private async computeTreeHash(root = repoSessionWorkspacePrefix) {
-		const entries = await this.listWorkspaceFileEntries(root)
-		const rootPrefix = `${root.replace(/\/+$/, '')}/`
-		const chunks: Array<string> = []
-		for (const entry of entries) {
-			const bytes = await this.workspace.readFileBytes(entry.path)
-			const relativePath = entry.path.startsWith(rootPrefix)
-				? entry.path.slice(rootPrefix.length)
-				: entry.path
-			const content =
-				bytes == null ? '' : bytesToSnapshotString(bytes, relativePath)
-			chunks.push(`${entry.path}\n${content}\n`)
-		}
-		const data = new TextEncoder().encode(chunks.join(''))
-		const digest = await crypto.subtle.digest('SHA-256', data)
-		return [...new Uint8Array(digest)]
-			.map((byte) => byte.toString(16).padStart(2, '0'))
-			.join('')
-	}
-
-	private async writeCheckStatus(status: RepoSessionCheckStatus) {
-		await this.ctx.storage.put(lastCheckStatusStorageKey, status)
-	}
-
-	private async readCheckStatus(): Promise<RepoSessionCheckStatus> {
-		return (
-			(await this.ctx.storage.get<RepoSessionCheckStatus>(
-				lastCheckStatusStorageKey,
-			)) ?? {
-				runId: null,
-				treeHash: null,
-				checkedAt: null,
-				ok: null,
-				results: null,
+	private collectWorkspacePublishWorkTree(source: EntitySourceRow) {
+		return Effect.gen({ self: this }, function* () {
+			const snapshot = yield* this.collectWorkspacePublishSnapshot(
+				repoSessionWorkspacePrefix,
+				{ kodyIgnoreSourceRoot: source.source_root },
+			)
+			const tree: PublishWorkTree = {
+				files: snapshot.files,
+				kodyIgnoredDeclarationFiles: publishWorkIgnoredDeclarationFiles(
+					snapshot.kodyIgnoredPaths,
+				),
 			}
+			return { tree, treeHash: snapshot.treeHash }
+		})
+	}
+
+	private computeTreeHash(root = repoSessionWorkspacePrefix) {
+		return Effect.gen({ self: this }, function* () {
+			const entries = yield* this.listWorkspaceFileEntries(root)
+			const rootPrefix = `${root.replace(/\/+$/, '')}/`
+			const chunks: Array<string> = []
+			for (const entry of entries) {
+				const bytes = yield* repoSessionIo('Workspace.readFileBytes', () =>
+					this.workspace.readFileBytes(entry.path),
+				)
+				const relativePath = entry.path.startsWith(rootPrefix)
+					? entry.path.slice(rootPrefix.length)
+					: entry.path
+				const content =
+					bytes == null ? '' : bytesToSnapshotString(bytes, relativePath)
+				chunks.push(`${entry.path}\n${content}\n`)
+			}
+			const data = new TextEncoder().encode(chunks.join(''))
+			const digest = yield* repoSessionIo('crypto.subtle.digest', () =>
+				crypto.subtle.digest('SHA-256', data),
+			)
+			return [...new Uint8Array(digest)]
+				.map((byte) => byte.toString(16).padStart(2, '0'))
+				.join('')
+		})
+	}
+
+	private writeCheckStatus(status: RepoSessionCheckStatus) {
+		return repoSessionIo('RepoSession.storage.put.checkStatus', () =>
+			this.ctx.storage.put(lastCheckStatusStorageKey, status),
+		)
+	}
+
+	private readCheckStatus() {
+		return repoSessionIo('RepoSession.storage.get.checkStatus', () =>
+			this.ctx.storage.get<RepoSessionCheckStatus>(lastCheckStatusStorageKey),
+		).pipe(
+			Effect.map(
+				(status) =>
+					status ?? {
+						runId: null,
+						treeHash: null,
+						checkedAt: null,
+						ok: null,
+						results: null,
+					},
+			),
 		)
 	}
 
@@ -1189,7 +1451,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 	}
 
-	private async attachSourcePublishGitNote(input: {
+	private attachSourcePublishGitNote(input: {
 		source: EntitySourceRow
 		commitOid: string
 		remote: string
@@ -1203,68 +1465,84 @@ class RepoSessionBase extends DurableObject<Env> {
 		checks?: KodyPublishGitNoteChecks | null
 		scope: string
 	}) {
-		await attachPublishGitNoteBestEffort({
-			filesystem: this.fileSystem,
-			dir: repoSessionWorkspacePrefix,
-			commitOid: input.commitOid,
-			remote: input.remote,
-			token: input.token,
-			remoteName: input.remoteName,
-			note: buildPublishGitNote({
-				publishedBy: input.publishedBy,
-				source: input.source,
-				commit: input.commitOid,
-				sessionId: input.sessionId,
-				conversationId: input.conversationId,
-				baseCommit: input.baseCommit,
-				previousPublishedCommit: input.previousPublishedCommit,
-				checks: input.checks,
+		return Effect.suspend(() =>
+			attachPublishGitNoteBestEffort({
+				filesystem: this.fileSystem,
+				dir: repoSessionWorkspacePrefix,
+				commitOid: input.commitOid,
+				remote: input.remote,
+				token: input.token,
+				remoteName: input.remoteName,
+				note: buildPublishGitNote({
+					publishedBy: input.publishedBy,
+					source: input.source,
+					commit: input.commitOid,
+					sessionId: input.sessionId,
+					conversationId: input.conversationId,
+					baseCommit: input.baseCommit,
+					previousPublishedCommit: input.previousPublishedCommit,
+					checks: input.checks,
+				}),
+				scope: input.scope,
 			}),
-			scope: input.scope,
-		})
+		)
 	}
 
-	private async resolvePublishSource(input: {
+	private resolvePublishSource(input: {
 		sessionId?: string
 		sourceId?: string
 		userId: OwnerId
 	}) {
-		if (input.sessionId) {
-			// Catalog first without clone. Published sessions must not
-			// rehydrate scratch after publish released storage inventory;
-			// active sessions still need the workspace for pre-publish
-			// manifest / rebuild fallbacks when no published snapshot exists.
-			const { source, sessionRow } = await this.getSessionState(
-				input.sessionId,
-				input.userId,
-				{
-					allowedStatuses: ['active', 'published'],
-					initialize: false,
-				},
+		return Effect.gen({ self: this }, function* () {
+			if (input.sessionId) {
+				// Catalog first without clone. Published sessions must not
+				// rehydrate scratch after publish released storage inventory;
+				// active sessions still need the workspace for pre-publish
+				// manifest / rebuild fallbacks when no published snapshot exists.
+				const { source, sessionRow } = yield* this.getSessionState(
+					input.sessionId,
+					input.userId,
+					{
+						allowedStatuses: ['active', 'published'],
+						initialize: false,
+					},
+				)
+				if (sessionRow.status === 'active') {
+					yield* this.getSessionState(input.sessionId, input.userId, {
+						allowedStatuses: ['active'],
+					})
+				}
+				return source
+			}
+			const { sourceId } = input
+			if (!sourceId) {
+				return yield* Effect.fail(
+					new Error('A sessionId or sourceId is required.'),
+				)
+			}
+			const source = yield* legacy('getEntitySourceById', () =>
+				getEntitySourceById(this.env.APP_DB, sourceId),
 			)
-			if (sessionRow.status === 'active') {
-				await this.getSessionState(input.sessionId, input.userId, {
-					allowedStatuses: ['active'],
-				})
+			if (!source || source.user_id !== input.userId) {
+				return yield* Effect.fail(
+					new Error('Repo source was not found for this user.'),
+				)
 			}
 			return source
-		}
-		if (!input.sourceId) {
-			throw new Error('A sessionId or sourceId is required.')
-		}
-		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
-		if (!source || source.user_id !== input.userId) {
-			throw new Error('Repo source was not found for this user.')
-		}
-		return source
+		})
 	}
 
-	private async listPackageArtifactTargetsForSource(source: EntitySourceRow) {
-		if (source.entity_kind !== 'package') return []
-		const manifest = await this.readPackageManifestForPublishedArtifacts(source)
-		return collectPublishedPackageArtifactTargets(
-			manifest as Parameters<typeof collectPublishedPackageArtifactTargets>[0],
-		)
+	private listPackageArtifactTargetsForSource(source: EntitySourceRow) {
+		return Effect.gen({ self: this }, function* () {
+			if (source.entity_kind !== 'package') return []
+			const manifest =
+				yield* this.readPackageManifestForPublishedArtifacts(source)
+			return collectPublishedPackageArtifactTargets(
+				manifest as Parameters<
+					typeof collectPublishedPackageArtifactTargets
+				>[0],
+			)
+		})
 	}
 
 	/**
@@ -1274,45 +1552,55 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * from an older clone or initialize(), so listing and staging must prefer
 	 * the published source snapshot written from that in-memory clone.
 	 */
-	private async readPackageManifestForPublishedArtifacts(
-		source: EntitySourceRow,
-	) {
-		const manifestSnapshot = await loadPublishedSourceManifestSnapshot({
-			env: this.env,
-			userId: source.user_id,
-			source,
+	private readPackageManifestForPublishedArtifacts(source: EntitySourceRow) {
+		return Effect.gen({ self: this }, function* () {
+			const manifestSnapshot = yield* legacy(
+				'loadPublishedSourceManifestSnapshot',
+				() =>
+					loadPublishedSourceManifestSnapshot({
+						env: this.env,
+						userId: source.user_id,
+						source,
+					}),
+			)
+			if (typeof manifestSnapshot?.manifestContent === 'string') {
+				return parseAuthoredPackageJson({
+					content: manifestSnapshot.manifestContent,
+					manifestPath: source.manifest_path,
+				})
+			}
+			const snapshot = yield* legacy('loadPublishedSourceSnapshot', () =>
+				loadPublishedSourceSnapshot({
+					env: this.env,
+					userId: source.user_id,
+					source,
+				}),
+			)
+			const snapshotContent = snapshot?.files[source.manifest_path]
+			if (typeof snapshotContent === 'string') {
+				return parseAuthoredPackageJson({
+					content: snapshotContent,
+					manifestPath: source.manifest_path,
+				})
+			}
+			const workspaceContent = yield* repoSessionIo('Workspace.readFile', () =>
+				this.workspace.readFile(
+					resolveRepoWorkspacePath(
+						source.manifest_path,
+						repoSessionWorkspacePrefix,
+					),
+				),
+			)
+			if (typeof workspaceContent === 'string') {
+				return parseAuthoredPackageJson({
+					content: workspaceContent,
+					manifestPath: source.manifest_path,
+				})
+			}
+			return yield* Effect.fail(
+				new Error(`Manifest "${source.manifest_path}" was not found.`),
+			)
 		})
-		if (typeof manifestSnapshot?.manifestContent === 'string') {
-			return parseAuthoredPackageJson({
-				content: manifestSnapshot.manifestContent,
-				manifestPath: source.manifest_path,
-			})
-		}
-		const snapshot = await loadPublishedSourceSnapshot({
-			env: this.env,
-			userId: source.user_id,
-			source,
-		})
-		const snapshotContent = snapshot?.files[source.manifest_path]
-		if (typeof snapshotContent === 'string') {
-			return parseAuthoredPackageJson({
-				content: snapshotContent,
-				manifestPath: source.manifest_path,
-			})
-		}
-		const workspaceContent = await this.workspace.readFile(
-			resolveRepoWorkspacePath(
-				source.manifest_path,
-				repoSessionWorkspacePrefix,
-			),
-		)
-		if (typeof workspaceContent === 'string') {
-			return parseAuthoredPackageJson({
-				content: workspaceContent,
-				manifestPath: source.manifest_path,
-			})
-		}
-		throw new Error(`Manifest "${source.manifest_path}" was not found.`)
 	}
 
 	private assertPublishedCommitUnchanged(input: {
@@ -1320,9 +1608,11 @@ class RepoSessionBase extends DurableObject<Env> {
 		publishedCommit: string
 	}) {
 		const currentCommit = input.source.published_commit?.trim() || null
-		if (currentCommit === input.publishedCommit) return
-		throw new Error(
-			`Published commit changed from "${input.publishedCommit}" to "${currentCommit ?? 'unpublished'}" during package artifact rebuild; retry this package.`,
+		if (currentCommit === input.publishedCommit) return Effect.void
+		return Effect.fail(
+			new Error(
+				`Published commit changed from "${input.publishedCommit}" to "${currentCommit ?? 'unpublished'}" during package artifact rebuild; retry this package.`,
+			),
 		)
 	}
 
@@ -1333,65 +1623,86 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * Workspace fallback is only allowed when the source is still at that
 	 * commit (re-checked after a snapshot miss).
 	 */
-	private async collectSourceFilesForPublishedArtifactRebuild(
+	private collectSourceFilesForPublishedArtifactRebuild(
 		source: EntitySourceRow,
 		publishedCommit: string,
 	) {
-		const sourceAtPublishedCommit = {
-			...source,
-			published_commit: publishedCommit,
-		}
-		const snapshot = await loadPublishedSourceSnapshot({
-			env: this.env,
-			userId: source.user_id,
-			source: sourceAtPublishedCommit,
+		return Effect.gen({ self: this }, function* () {
+			const sourceAtPublishedCommit = {
+				...source,
+				published_commit: publishedCommit,
+			}
+			const snapshot = yield* legacy('loadPublishedSourceSnapshot', () =>
+				loadPublishedSourceSnapshot({
+					env: this.env,
+					userId: source.user_id,
+					source: sourceAtPublishedCommit,
+				}),
+			)
+			if (
+				snapshot &&
+				typeof snapshot.files[source.manifest_path] === 'string'
+			) {
+				return snapshot.files
+			}
+			// Snapshot miss: only fall back to the session workspace when the
+			// source is still published at the requested commit.
+			const freshSource = yield* this.resolvePublishSource({
+				sourceId: source.id,
+				userId: source.user_id,
+			})
+			yield* this.assertPublishedCommitUnchanged({
+				source: freshSource,
+				publishedCommit,
+			})
+			const workspaceFiles = yield* this.collectWorkspaceFiles()
+			if (typeof workspaceFiles[source.manifest_path] === 'string') {
+				return workspaceFiles
+			}
+			return yield* Effect.fail(
+				new Error(`Manifest "${source.manifest_path}" was not found.`),
+			)
 		})
-		if (snapshot && typeof snapshot.files[source.manifest_path] === 'string') {
-			return snapshot.files
-		}
-		// Snapshot miss: only fall back to the session workspace when the
-		// source is still published at the requested commit.
-		const freshSource = await this.resolvePublishSource({
-			sourceId: source.id,
-			userId: source.user_id,
-		})
-		this.assertPublishedCommitUnchanged({
-			source: freshSource,
-			publishedCommit,
-		})
-		const workspaceFiles = await this.collectWorkspaceFiles()
-		if (typeof workspaceFiles[source.manifest_path] === 'string') {
-			return workspaceFiles
-		}
-		throw new Error(`Manifest "${source.manifest_path}" was not found.`)
 	}
 
-	async initialize(input: {
+	initialize(input: {
 		sessionId: string
 		repoRemote: string
 		repoToken: string
 		sessionBranch?: string | null
 	}): Promise<void> {
-		if (this.initializedSessionId === input.sessionId) return
-		const gitConfigPath = `${repoSessionWorkspacePrefix}/.git/config`
-		const hasGitDir = await this.workspace.exists(gitConfigPath)
-		if (hasGitDir) {
-			const hasExpectedOrigin = await this.hasExpectedOriginRemote(
-				input.repoRemote,
+		return runEdge(this.initializeWorkspace(input))
+	}
+
+	private initializeWorkspace(
+		input: Parameters<RepoSessionBase['initialize']>[0],
+	) {
+		return Effect.gen({ self: this }, function* () {
+			if (this.initializedSessionId === input.sessionId) return
+			const gitConfigPath = `${repoSessionWorkspacePrefix}/.git/config`
+			const hasGitDir = yield* repoSessionIo('Workspace.exists', () =>
+				this.workspace.exists(gitConfigPath),
 			)
-			if (!hasExpectedOrigin) {
-				await this.resetWorkspace()
+			if (hasGitDir) {
+				const hasExpectedOrigin = yield* this.hasExpectedOriginRemote(
+					input.repoRemote,
+				)
+				if (!hasExpectedOrigin) {
+					yield* this.resetWorkspace()
+				}
 			}
-		}
-		const hasCleanGitDir = await this.workspace.exists(gitConfigPath)
-		if (!hasCleanGitDir) {
-			await this.cloneArtifactsRepoWithRetry({
-				remote: input.repoRemote,
-				token: input.repoToken,
-				branch: input.sessionBranch,
-			})
-		}
-		this.initializedSessionId = input.sessionId
+			const hasCleanGitDir = yield* repoSessionIo('Workspace.exists', () =>
+				this.workspace.exists(gitConfigPath),
+			)
+			if (!hasCleanGitDir) {
+				yield* this.cloneArtifactsRepoWithRetry({
+					remote: input.repoRemote,
+					token: input.repoToken,
+					branch: input.sessionBranch,
+				})
+			}
+			this.initializedSessionId = input.sessionId
+		})
 	}
 
 	/**
@@ -1399,438 +1710,509 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * throws raw `EISDIR`. Agents often pass a folder from `repoTree`
 	 * (`src` instead of `src/index.ts`). KODY-A6.
 	 */
-	private async assertWorkspaceEditTargetIsFile(input: {
+	private assertWorkspaceEditTargetIsFile(input: {
 		path: string
 		kind: RepoSessionDirectoryTargetKind
 	}) {
-		const workspacePath = resolveRepoWorkspacePath(
-			input.path,
-			repoSessionWorkspacePrefix,
-		)
-		const stat = await this.workspace.stat(workspacePath)
-		if (stat?.type === 'directory') {
-			throw new Error(
-				buildRepoSessionDirectoryTargetMessage(input.kind, input.path),
+		return Effect.gen({ self: this }, function* () {
+			const workspacePath = resolveRepoWorkspacePath(
+				input.path,
+				repoSessionWorkspacePrefix,
 			)
-		}
+			const stat = yield* repoSessionIo('Workspace.stat', () =>
+				this.workspace.stat(workspacePath),
+			)
+			if (stat?.type === 'directory') {
+				return yield* Effect.fail(
+					new Error(
+						buildRepoSessionDirectoryTargetMessage(input.kind, input.path),
+					),
+				)
+			}
+		})
 	}
 
 	private remapWorkspaceEisdirError(
 		error: unknown,
 		kind: RepoSessionDirectoryTargetKind,
 		fallbackPath?: string,
-	): never {
+	): unknown {
 		const message = error instanceof Error ? error.message : String(error)
 		if (!isRawWorkspaceEisdirMessage(message)) {
-			throw error
+			return error
 		}
 		const extracted = externalPathFromRawWorkspaceEisdirMessage(
 			message,
 			repoSessionWorkspacePrefix,
 		)
 		const path = extracted ?? fallbackPath ?? 'file'
-		throw new Error(buildRepoSessionDirectoryTargetMessage(kind, path), {
+		return new Error(buildRepoSessionDirectoryTargetMessage(kind, path), {
 			cause: error,
 		})
 	}
 
-	private async applyWorkspaceEdits(input: {
+	private applyWorkspaceEdits(input: {
 		edits: Array<RepoSessionEdit>
 		dryRun?: boolean
 		rollbackOnError?: boolean
-	}): Promise<RepoSessionApplyEditsResult> {
-		type WorkspaceContentEdit = Exclude<
-			RepoSessionEdit,
-			{ kind: 'delete' } | { kind: 'move' }
-		>
-		type WorkspaceStructuralEdit = Extract<
-			RepoSessionEdit,
-			{ kind: 'delete' } | { kind: 'move' }
-		>
-		const contentEdits: Array<WorkspaceContentEdit> = []
-		const structuralEdits: Array<WorkspaceStructuralEdit> = []
-		for (const edit of input.edits) {
-			switch (edit.kind) {
-				case 'write':
-				case 'replace':
-				case 'writeJson':
-					contentEdits.push(edit)
-					break
-				case 'delete':
-				case 'move':
-					structuralEdits.push(edit)
-					break
-				default: {
-					const exhaustive: never = edit
-					return exhaustive
+	}): Effect.Effect<RepoSessionApplyEditsResult, unknown> {
+		return Effect.gen({ self: this }, function* (): Effect.fn.Return<
+			RepoSessionApplyEditsResult,
+			unknown
+		> {
+			type WorkspaceContentEdit = Exclude<
+				RepoSessionEdit,
+				{ kind: 'delete' } | { kind: 'move' }
+			>
+			type WorkspaceStructuralEdit = Extract<
+				RepoSessionEdit,
+				{ kind: 'delete' } | { kind: 'move' }
+			>
+			const contentEdits: Array<WorkspaceContentEdit> = []
+			const structuralEdits: Array<WorkspaceStructuralEdit> = []
+			for (const edit of input.edits) {
+				switch (edit.kind) {
+					case 'write':
+					case 'replace':
+					case 'writeJson':
+						contentEdits.push(edit)
+						break
+					case 'delete':
+					case 'move':
+						structuralEdits.push(edit)
+						break
+					default: {
+						const exhaustive: never = edit
+						return exhaustive
+					}
 				}
 			}
-		}
 
-		// Structural edits (delete/move) execute after content edits, so a batch
-		// that touches the same path from both sides has ambiguous,
-		// order-dependent results (a write can be silently discarded). Reject
-		// those batches outright: callers split them into separate calls.
-		// Comparison keys use the resolved workspace path so aliased
-		// spellings (`./src/a.ts`, `src/../exports/a.ts`) still collide.
-		const editConflictKey = (path: string) =>
-			resolveRepoWorkspacePath(path, repoSessionWorkspacePrefix)
-		const contentEditConflictKeys = new Set(
-			contentEdits.map((edit) => editConflictKey(edit.path)).filter(Boolean),
-		)
-		const assertNoContentConflict = (path: string) => {
-			if (contentEditConflictKeys.has(editConflictKey(path))) {
-				throw new Error(
-					`repo session edits cannot combine a delete/move touching "${path}" with a write/replace/writeJson edit for the same path in one call. Split them into separate repoEditFiles calls.`,
-				)
+			// Structural edits (delete/move) execute after content edits, so a batch
+			// that touches the same path from both sides has ambiguous,
+			// order-dependent results (a write can be silently discarded). Reject
+			// those batches outright: callers split them into separate calls.
+			// Comparison keys use the resolved workspace path so aliased
+			// spellings (`./src/a.ts`, `src/../exports/a.ts`) still collide.
+			const editConflictKey = (path: string) =>
+				resolveRepoWorkspacePath(path, repoSessionWorkspacePrefix)
+			const contentEditConflictKeys = new Set(
+				contentEdits.map((edit) => editConflictKey(edit.path)).filter(Boolean),
+			)
+			const assertNoContentConflict = (path: string) => {
+				return contentEditConflictKeys.has(editConflictKey(path))
+					? Effect.fail(
+							new Error(
+								`repo session edits cannot combine a delete/move touching "${path}" with a write/replace/writeJson edit for the same path in one call. Split them into separate repoEditFiles calls.`,
+							),
+						)
+					: Effect.void
 			}
-		}
-		type PlannedStructuralEdit = {
-			kind: 'delete' | 'move'
-			path: string
-			to?: string
-			workspacePath: string
-			targetWorkspacePath?: string
-			changed: boolean
-			content: string
-			diff: string
-		}
-		const plannedStructural: Array<PlannedStructuralEdit> = []
-		const moveTargets = new Set<string>()
-		for (const edit of structuralEdits) {
-			if (edit.kind === 'delete') {
-				const path = edit.path.trim()
-				if (!path) {
-					throw new Error('repo session delete edits require path.')
+			type PlannedStructuralEdit = {
+				kind: 'delete' | 'move'
+				path: string
+				to?: string
+				workspacePath: string
+				targetWorkspacePath?: string
+				changed: boolean
+				content: string
+				diff: string
+			}
+			const plannedStructural: Array<PlannedStructuralEdit> = []
+			const moveTargets = new Set<string>()
+			for (const edit of structuralEdits) {
+				if (edit.kind === 'delete') {
+					const path = edit.path.trim()
+					if (!path) {
+						return yield* Effect.fail(
+							new Error('repo session delete edits require path.'),
+						)
+					}
+					const workspacePath = resolveRepoWorkspacePath(
+						path,
+						repoSessionWorkspacePrefix,
+					)
+					yield* assertNoContentConflict(path)
+					const exists = yield* repoSessionIo('Workspace.exists', () =>
+						this.workspace.exists(workspacePath),
+					)
+					if (!exists) {
+						return yield* Effect.fail(
+							new Error(
+								`repo session delete edit target "${path}" was not found.`,
+							),
+						)
+					}
+					yield* this.assertWorkspaceEditTargetIsFile({ path, kind: 'delete' })
+					const currentContent =
+						(yield* repoSessionIo('Workspace.readFile', () =>
+							this.workspace.readFile(workspacePath),
+						)) ?? ''
+					plannedStructural.push({
+						kind: 'delete',
+						path,
+						workspacePath,
+						changed: true,
+						content: '',
+						diff: formatPatch({
+							oldFileName: `a/${path}`,
+							newFileName: '/dev/null',
+							oldHeader: '',
+							newHeader: '',
+							hunks: [
+								{
+									oldStart: 1,
+									oldLines: currentContent.split('\n').length,
+									newStart: 0,
+									newLines: 0,
+									lines: currentContent.split('\n').map((line) => `-${line}`),
+								},
+							],
+						}),
+					})
+					continue
 				}
-				const workspacePath = resolveRepoWorkspacePath(
-					path,
-					repoSessionWorkspacePrefix,
-				)
-				assertNoContentConflict(path)
-				const exists = await this.workspace.exists(workspacePath)
-				if (!exists) {
-					throw new Error(
-						`repo session delete edit target "${path}" was not found.`,
+				const fromPath = edit.path.trim()
+				const toPath = edit.to?.trim() ?? ''
+				if (!fromPath || !toPath) {
+					return yield* Effect.fail(
+						new Error('repo session move edits require path and to.'),
 					)
 				}
-				await this.assertWorkspaceEditTargetIsFile({ path, kind: 'delete' })
+				if (fromPath === toPath) {
+					return yield* Effect.fail(
+						new Error(
+							`repo session move edit source and destination are the same: "${fromPath}".`,
+						),
+					)
+				}
+				if (moveTargets.has(editConflictKey(toPath))) {
+					return yield* Effect.fail(
+						new Error(
+							`repo session move edits cannot target the same destination twice: "${toPath}".`,
+						),
+					)
+				}
+				moveTargets.add(editConflictKey(toPath))
+				const sourceWorkspacePath = resolveRepoWorkspacePath(
+					fromPath,
+					repoSessionWorkspacePrefix,
+				)
+				const targetWorkspacePath = resolveRepoWorkspacePath(
+					toPath,
+					repoSessionWorkspacePrefix,
+				)
+				yield* assertNoContentConflict(fromPath)
+				yield* assertNoContentConflict(toPath)
+				const sourceExists = yield* repoSessionIo('Workspace.exists', () =>
+					this.workspace.exists(sourceWorkspacePath),
+				)
+				if (!sourceExists) {
+					return yield* Effect.fail(
+						new Error(
+							`repo session move edit source "${fromPath}" was not found.`,
+						),
+					)
+				}
+				yield* this.assertWorkspaceEditTargetIsFile({
+					path: fromPath,
+					kind: 'move',
+				})
+				const targetExists = yield* repoSessionIo('Workspace.exists', () =>
+					this.workspace.exists(targetWorkspacePath),
+				)
+				if (targetExists) {
+					return yield* Effect.fail(
+						new Error(
+							`repo session move edit destination "${toPath}" already exists.`,
+						),
+					)
+				}
 				const currentContent =
-					(await this.workspace.readFile(workspacePath)) ?? ''
+					(yield* repoSessionIo('Workspace.readFile', () =>
+						this.workspace.readFile(sourceWorkspacePath),
+					)) ?? ''
 				plannedStructural.push({
-					kind: 'delete',
-					path,
-					workspacePath,
+					kind: 'move',
+					path: toPath,
+					to: toPath,
+					workspacePath: sourceWorkspacePath,
+					targetWorkspacePath,
 					changed: true,
-					content: '',
+					content: currentContent,
 					diff: formatPatch({
-						oldFileName: `a/${path}`,
-						newFileName: '/dev/null',
+						oldFileName: `a/${fromPath}`,
+						newFileName: `b/${toPath}`,
 						oldHeader: '',
 						newHeader: '',
 						hunks: [
 							{
 								oldStart: 1,
 								oldLines: currentContent.split('\n').length,
-								newStart: 0,
-								newLines: 0,
-								lines: currentContent.split('\n').map((line) => `-${line}`),
+								newStart: 1,
+								newLines: currentContent.split('\n').length,
+								lines: currentContent.split('\n').map((line) => ` ${line}`),
 							},
 						],
 					}),
 				})
-				continue
 			}
-			const fromPath = edit.path.trim()
-			const toPath = edit.to?.trim() ?? ''
-			if (!fromPath || !toPath) {
-				throw new Error('repo session move edits require path and to.')
-			}
-			if (fromPath === toPath) {
-				throw new Error(
-					`repo session move edit source and destination are the same: "${fromPath}".`,
-				)
-			}
-			if (moveTargets.has(editConflictKey(toPath))) {
-				throw new Error(
-					`repo session move edits cannot target the same destination twice: "${toPath}".`,
-				)
-			}
-			moveTargets.add(editConflictKey(toPath))
-			const sourceWorkspacePath = resolveRepoWorkspacePath(
-				fromPath,
-				repoSessionWorkspacePrefix,
-			)
-			const targetWorkspacePath = resolveRepoWorkspacePath(
-				toPath,
-				repoSessionWorkspacePrefix,
-			)
-			assertNoContentConflict(fromPath)
-			assertNoContentConflict(toPath)
-			const sourceExists = await this.workspace.exists(sourceWorkspacePath)
-			if (!sourceExists) {
-				throw new Error(
-					`repo session move edit source "${fromPath}" was not found.`,
-				)
-			}
-			await this.assertWorkspaceEditTargetIsFile({
-				path: fromPath,
-				kind: 'move',
-			})
-			const targetExists = await this.workspace.exists(targetWorkspacePath)
-			if (targetExists) {
-				throw new Error(
-					`repo session move edit destination "${toPath}" already exists.`,
-				)
-			}
-			const currentContent =
-				(await this.workspace.readFile(sourceWorkspacePath)) ?? ''
-			plannedStructural.push({
-				kind: 'move',
-				path: toPath,
-				to: toPath,
-				workspacePath: sourceWorkspacePath,
-				targetWorkspacePath,
-				changed: true,
-				content: currentContent,
-				diff: formatPatch({
-					oldFileName: `a/${fromPath}`,
-					newFileName: `b/${toPath}`,
-					oldHeader: '',
-					newHeader: '',
-					hunks: [
-						{
-							oldStart: 1,
-							oldLines: currentContent.split('\n').length,
-							newStart: 1,
-							newLines: currentContent.split('\n').length,
-							lines: currentContent.split('\n').map((line) => ` ${line}`),
-						},
-					],
-				}),
-			})
-		}
 
-		let contentResult: RepoSessionApplyEditsResult = {
-			dryRun: input.dryRun ?? false,
-			totalChanged: 0,
-			edits: [],
-		}
-		if (contentEdits.length > 0) {
-			// Reject directory targets before the shell throws raw EISDIR.
-			for (const edit of contentEdits) {
-				const path = edit.path.trim()
-				if (!path) continue
-				await this.assertWorkspaceEditTargetIsFile({
-					path,
-					kind: edit.kind,
-				})
+			let contentResult: RepoSessionApplyEditsResult = {
+				dryRun: input.dryRun ?? false,
+				totalChanged: 0,
+				edits: [],
 			}
-			// @cloudflare/shell planEdits reads every instruction against the
-			// file at batch start, so same-path writes overwrite one another.
-			// Plan through a staged overlay so sequential edits observe prior
-			// results, matching applyUnifiedDiff and the batch contract.
-			const plan = await planRepoSessionContentEdits(
-				contentEdits.map((edit) => {
-					const path = resolveRepoWorkspacePath(
-						edit.path,
+			if (contentEdits.length > 0) {
+				// Reject directory targets before the shell throws raw EISDIR.
+				for (const edit of contentEdits) {
+					const path = edit.path.trim()
+					if (!path) continue
+					yield* this.assertWorkspaceEditTargetIsFile({
+						path,
+						kind: edit.kind,
+					})
+				}
+				// @cloudflare/shell planEdits reads every instruction against the
+				// file at batch start, so same-path writes overwrite one another.
+				// Plan through a staged overlay so sequential edits observe prior
+				// results, matching applyUnifiedDiff and the batch contract.
+				const instructions = yield* Effect.forEach(
+					contentEdits,
+					(edit) =>
+						Effect.gen(function* () {
+							const path = resolveRepoWorkspacePath(
+								edit.path,
+								repoSessionWorkspacePrefix,
+							)
+							switch (edit.kind) {
+								case 'write':
+									if (typeof edit.content !== 'string') {
+										return yield* Effect.fail(
+											new Error('repo session write edits require content.'),
+										)
+									}
+									return {
+										kind: 'write' as const,
+										path,
+										content: edit.content,
+									}
+								case 'replace':
+									if (typeof edit.search !== 'string') {
+										return yield* Effect.fail(
+											new Error('repo session replace edits require search.'),
+										)
+									}
+									return {
+										kind: 'replace' as const,
+										path,
+										search: edit.search,
+										replacement: edit.replacement ?? '',
+										options: edit.options,
+									}
+								case 'writeJson':
+									if (edit.value === undefined) {
+										return yield* Effect.fail(
+											new Error(
+												'repo session writeJson edits require a value.',
+											),
+										)
+									}
+									return {
+										kind: 'writeJson' as const,
+										path,
+										value: edit.value,
+										options:
+											typeof edit.options?.spaces === 'number'
+												? { spaces: edit.options.spaces }
+												: undefined,
+									}
+								default: {
+									const exhaustive: never = edit
+									return exhaustive
+								}
+							}
+						}),
+					{ concurrency: 1 },
+				)
+				const plan = yield* planRepoSessionContentEdits(instructions, (path) =>
+					runEdge(
+						repoSessionIo('Workspace.readFile', () =>
+							this.workspace.readFile(path),
+						),
+					),
+				)
+				// Track prior contents the same way `@cloudflare/shell`
+				// `applyTextEdits` does: each changed edit diffs previous → next,
+				// and a write earlier in the batch updates previous for later
+				// same-path edits. Gate both sides against the shell line ceiling
+				// before applyEditPlan so agents never see raw EFBIG.
+				const previousContentByPath = new Map<string, string>()
+				for (const plannedEdit of plan.edits) {
+					const externalPath = toExternalRepoPath(
+						plannedEdit.path,
 						repoSessionWorkspacePrefix,
 					)
-					switch (edit.kind) {
-						case 'write':
-							if (typeof edit.content !== 'string') {
-								throw new Error('repo session write edits require content.')
-							}
-							return {
-								kind: 'write' as const,
-								path,
-								content: edit.content,
-							}
-						case 'replace':
-							if (typeof edit.search !== 'string') {
-								throw new Error('repo session replace edits require search.')
-							}
-							return {
-								kind: 'replace' as const,
-								path,
-								search: edit.search,
-								replacement: edit.replacement ?? '',
-								options: edit.options,
-							}
-						case 'writeJson':
-							if (edit.value === undefined) {
-								throw new Error('repo session writeJson edits require a value.')
-							}
-							return {
-								kind: 'writeJson' as const,
-								path,
-								value: edit.value,
-								options:
-									typeof edit.options?.spaces === 'number'
-										? { spaces: edit.options.spaces }
-										: undefined,
-							}
-						default: {
-							const exhaustive: never = edit
-							return exhaustive
+					const previousContent = previousContentByPath.has(plannedEdit.path)
+						? (previousContentByPath.get(plannedEdit.path) ?? '')
+						: ((yield* repoSessionIo('Workspace.readFile', () =>
+								this.workspace.readFile(plannedEdit.path),
+							)) ?? '')
+					if (plannedEdit.changed) {
+						const previousLineCount =
+							measureRepoSourceFileLines(previousContent)
+						const nextLineCount = measureRepoSourceFileLines(
+							plannedEdit.content,
+						)
+						if (
+							previousLineCount > maxRepoSourceFileDiffLines ||
+							nextLineCount > maxRepoSourceFileDiffLines
+						) {
+							return yield* Effect.fail(
+								new Error(
+									buildRepoDiffTooLargeMessage({
+										path: externalPath,
+										lineCount: Math.max(previousLineCount, nextLineCount),
+									}),
+								),
+							)
+						}
+						const byteLength = measureRepoSourceFileBytes(plannedEdit.content)
+						if (byteLength > maxRepoSourceFileBytes) {
+							return yield* Effect.fail(
+								new Error(
+									buildRepoLargeFileMessage({
+										path: externalPath,
+										byteLength,
+									}),
+								),
+							)
 						}
 					}
-				}),
-				async (path) => (await this.workspace.readFile(path)) ?? null,
-			)
-			// Track prior contents the same way `@cloudflare/shell`
-			// `applyTextEdits` does: each changed edit diffs previous → next,
-			// and a write earlier in the batch updates previous for later
-			// same-path edits. Gate both sides against the shell line ceiling
-			// before applyEditPlan so agents never see raw EFBIG.
-			const previousContentByPath = new Map<string, string>()
-			for (const plannedEdit of plan.edits) {
-				const externalPath = toExternalRepoPath(
-					plannedEdit.path,
-					repoSessionWorkspacePrefix,
-				)
-				const previousContent = previousContentByPath.has(plannedEdit.path)
-					? (previousContentByPath.get(plannedEdit.path) ?? '')
-					: ((await this.workspace.readFile(plannedEdit.path)) ?? '')
-				if (plannedEdit.changed) {
-					const previousLineCount = measureRepoSourceFileLines(previousContent)
-					const nextLineCount = measureRepoSourceFileLines(plannedEdit.content)
-					if (
-						previousLineCount > maxRepoSourceFileDiffLines ||
-						nextLineCount > maxRepoSourceFileDiffLines
-					) {
-						throw new Error(
-							buildRepoDiffTooLargeMessage({
-								path: externalPath,
-								lineCount: Math.max(previousLineCount, nextLineCount),
-							}),
-						)
-					}
-					const byteLength = measureRepoSourceFileBytes(plannedEdit.content)
-					if (byteLength > maxRepoSourceFileBytes) {
-						throw new Error(
-							buildRepoLargeFileMessage({
-								path: externalPath,
-								byteLength,
-							}),
-						)
-					}
+					previousContentByPath.set(plannedEdit.path, plannedEdit.content)
 				}
-				previousContentByPath.set(plannedEdit.path, plannedEdit.content)
-			}
-			let appliedPlan: {
-				dryRun: boolean
-				totalChanged: number
-				edits: Array<{
-					path: string
-					changed: boolean
-					content: string
-					diff: string
-				}>
-			}
-			try {
-				appliedPlan = await this.state.applyEditPlan(plan, {
-					dryRun: input.dryRun,
-					rollbackOnError: input.rollbackOnError,
-				})
-			} catch (error) {
-				// Defense in depth: remap any shell EFBIG that slipped past
-				// preflight (or arrived wrapped in StateBatchOperationError).
-				const message = error instanceof Error ? error.message : String(error)
-				if (isRepoDiffTooLargeMessage(message) && message.includes('EFBIG')) {
-					const oversized = plan.edits.find((edit) => {
-						if (!edit.changed) return false
-						return (
-							measureRepoSourceFileLines(edit.content) >
-							maxRepoSourceFileDiffLines
-						)
-					})
-					const path = oversized
-						? toExternalRepoPath(oversized.path, repoSessionWorkspacePrefix)
-						: toExternalRepoPath(
-								plan.edits.find((edit) => edit.changed)?.path ??
+				const appliedPlan = yield* repoSessionIo(
+					'WorkspaceState.applyEditPlan',
+					() =>
+						this.state.applyEditPlan(plan, {
+							dryRun: input.dryRun,
+							rollbackOnError: input.rollbackOnError,
+						}),
+				).pipe(
+					Effect.mapError((error) => {
+						// Defense in depth: remap any shell EFBIG that slipped past
+						// preflight (or arrived wrapped in StateBatchOperationError).
+						const message =
+							error instanceof Error ? error.message : String(error)
+						if (
+							isRepoDiffTooLargeMessage(message) &&
+							message.includes('EFBIG')
+						) {
+							const oversized = plan.edits.find((edit) => {
+								if (!edit.changed) return false
+								return (
+									measureRepoSourceFileLines(edit.content) >
+									maxRepoSourceFileDiffLines
+								)
+							})
+							const path = oversized
+								? toExternalRepoPath(oversized.path, repoSessionWorkspacePrefix)
+								: toExternalRepoPath(
+										plan.edits.find((edit) => edit.changed)?.path ??
+											plan.edits[0]?.path ??
+											'file',
+										repoSessionWorkspacePrefix,
+									)
+							const lineCount = oversized
+								? measureRepoSourceFileLines(oversized.content)
+								: maxRepoSourceFileDiffLines + 1
+							return new Error(
+								buildRepoDiffTooLargeMessage({ path, lineCount }),
+							)
+						}
+						// Same for EISDIR: map to a stable caller-correctable phrase
+						// when preflight missed (race, or wrapped batch error). KODY-A6.
+						if (isRawWorkspaceEisdirMessage(message)) {
+							const extractedPath = externalPathFromRawWorkspaceEisdirMessage(
+								message,
+								repoSessionWorkspacePrefix,
+							)
+							const targetEdit = extractedPath
+								? plan.edits.find(
+										(edit) =>
+											toExternalRepoPath(
+												edit.path,
+												repoSessionWorkspacePrefix,
+											) === extractedPath,
+									)
+								: undefined
+							const fallbackPath = toExternalRepoPath(
+								targetEdit?.path ??
+									plan.edits.find((edit) => edit.changed)?.path ??
 									plan.edits[0]?.path ??
 									'file',
 								repoSessionWorkspacePrefix,
 							)
-					const lineCount = oversized
-						? measureRepoSourceFileLines(oversized.content)
-						: maxRepoSourceFileDiffLines + 1
-					throw new Error(buildRepoDiffTooLargeMessage({ path, lineCount }))
-				}
-				// Same for EISDIR: map to a stable caller-correctable phrase
-				// when preflight missed (race, or wrapped batch error). KODY-A6.
-				if (isRawWorkspaceEisdirMessage(message)) {
-					const extractedPath = externalPathFromRawWorkspaceEisdirMessage(
-						message,
-						repoSessionWorkspacePrefix,
-					)
-					const targetEdit = extractedPath
-						? plan.edits.find(
-								(edit) =>
-									toExternalRepoPath(edit.path, repoSessionWorkspacePrefix) ===
-									extractedPath,
-							)
-						: undefined
-					const fallbackPath = toExternalRepoPath(
-						targetEdit?.path ??
-							plan.edits.find((edit) => edit.changed)?.path ??
-							plan.edits[0]?.path ??
-							'file',
-						repoSessionWorkspacePrefix,
-					)
-					const instructionKind =
-						targetEdit?.instruction.kind ?? plan.edits[0]?.instruction.kind
-					const kind: RepoSessionDirectoryTargetKind =
-						instructionKind === 'replace' || instructionKind === 'writeJson'
-							? instructionKind
-							: 'write'
-					this.remapWorkspaceEisdirError(error, kind, fallbackPath)
-				}
-				throw error
-			}
-			contentResult = {
-				dryRun: appliedPlan.dryRun,
-				totalChanged: appliedPlan.totalChanged,
-				edits: appliedPlan.edits.map((edit) => ({
-					path: toExternalRepoPath(edit.path, repoSessionWorkspacePrefix),
-					changed: edit.changed,
-					content: edit.content,
-					diff: edit.diff,
-				})),
-			}
-		}
-
-		if (!input.dryRun) {
-			for (const planned of plannedStructural) {
-				if (planned.kind === 'delete') {
-					await this.workspace.rm(planned.workspacePath, { force: true })
-					continue
-				}
-				await this.workspace.writeFile(
-					planned.targetWorkspacePath ?? planned.workspacePath,
-					planned.content,
+							const instructionKind =
+								targetEdit?.instruction.kind ?? plan.edits[0]?.instruction.kind
+							const kind: RepoSessionDirectoryTargetKind =
+								instructionKind === 'replace' || instructionKind === 'writeJson'
+									? instructionKind
+									: 'write'
+							return this.remapWorkspaceEisdirError(error, kind, fallbackPath)
+						}
+						return error
+					}),
 				)
-				await this.workspace.rm(planned.workspacePath, { force: true })
+				contentResult = {
+					dryRun: appliedPlan.dryRun,
+					totalChanged: appliedPlan.totalChanged,
+					edits: appliedPlan.edits.map((edit) => ({
+						path: toExternalRepoPath(edit.path, repoSessionWorkspacePrefix),
+						changed: edit.changed,
+						content: edit.content,
+						diff: edit.diff,
+					})),
+				}
 			}
-		}
 
-		const structuralResults = plannedStructural.map((planned) => ({
-			path: planned.path,
-			changed: planned.changed,
-			content: planned.content,
-			diff: planned.diff,
-		}))
-		return {
-			dryRun: input.dryRun ?? false,
-			totalChanged:
-				contentResult.totalChanged +
-				structuralResults.filter((edit) => edit.changed).length,
-			edits: [...contentResult.edits, ...structuralResults],
-		}
+			if (!input.dryRun) {
+				for (const planned of plannedStructural) {
+					if (planned.kind === 'delete') {
+						yield* repoSessionIo('Workspace.rm', () =>
+							this.workspace.rm(planned.workspacePath, { force: true }),
+						)
+						continue
+					}
+					yield* repoSessionIo('Workspace.writeFile', () =>
+						this.workspace.writeFile(
+							planned.targetWorkspacePath ?? planned.workspacePath,
+							planned.content,
+						),
+					)
+					yield* repoSessionIo('Workspace.rm', () =>
+						this.workspace.rm(planned.workspacePath, { force: true }),
+					)
+				}
+			}
+
+			const structuralResults = plannedStructural.map((planned) => ({
+				path: planned.path,
+				changed: planned.changed,
+				content: planned.content,
+				diff: planned.diff,
+			}))
+			return {
+				dryRun: input.dryRun ?? false,
+				totalChanged:
+					contentResult.totalChanged +
+					structuralResults.filter((edit) => edit.changed).length,
+				edits: [...contentResult.edits, ...structuralResults],
+			}
+		})
 	}
 
-	async openSession(input: {
+	openSession(input: {
 		sessionId: string
 		sourceId: string
 		userId: OwnerId
@@ -1839,177 +2221,215 @@ class RepoSessionBase extends DurableObject<Env> {
 		sourceRoot?: string | null
 		defaultBranch?: string | null
 	}) {
-		let sessionRow = await getRepoSessionById(this.env, {
-			userId: input.userId,
-			sessionId: input.sessionId,
-		})
-		if (!sessionRow) {
-			const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
-			if (!source) {
-				throw new Error(`Source "${input.sourceId}" was not found.`)
-			}
-			if (source.user_id !== input.userId) {
-				throw new Error(
-					`Source "${input.sourceId}" was not found for this user.`,
-				)
-			}
-			const baseCommit =
-				source.entity_kind === 'repo'
-					? await resolveLiveSourceHeadCommit(this.env, source)
-					: source.published_commit
-			if (!baseCommit) {
-				throw new Error(
-					source.entity_kind === 'repo'
-						? `Plain repo "${source.repo_id}" has no commits yet. Push an initial commit through the git lane before opening a session.`
-						: `Source "${source.id}" has no published commit yet. Bootstrap the source repo before opening a repo session.`,
-				)
-			}
-			const sourceHead =
-				source.entity_kind === 'package'
-					? await assertPublishedPackageSourceRepoHead({
-							env: this.env,
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				let sessionRow = yield* getRepoSessionById(this.env, {
+					userId: input.userId,
+					sessionId: input.sessionId,
+				})
+				if (!sessionRow) {
+					const source = yield* legacy('getEntitySourceById', () =>
+						getEntitySourceById(this.env.APP_DB, input.sourceId),
+					)
+					if (!source) {
+						return yield* Effect.fail(
+							new Error(`Source "${input.sourceId}" was not found.`),
+						)
+					}
+					if (source.user_id !== input.userId) {
+						return yield* Effect.fail(
+							new Error(
+								`Source "${input.sourceId}" was not found for this user.`,
+							),
+						)
+					}
+					const baseCommit =
+						source.entity_kind === 'repo'
+							? yield* resolveLiveSourceHeadCommit(this.env, source)
+							: source.published_commit
+					if (!baseCommit) {
+						return yield* Effect.fail(
+							new Error(
+								source.entity_kind === 'repo'
+									? `Plain repo "${source.repo_id}" has no commits yet. Push an initial commit through the git lane before opening a session.`
+									: `Source "${source.id}" has no published commit yet. Bootstrap the source repo before opening a repo session.`,
+							),
+						)
+					}
+					const sourceHead =
+						source.entity_kind === 'package'
+							? yield* assertPublishedPackageSourceRepoHead({
+									env: this.env,
+									source,
+									operation: 'repoOpenSession',
+									requirePublishedCommitHead: true,
+								})
+							: null
+					const sourceRepo =
+						sourceHead?.repo ??
+						(yield* legacy('resolveArtifactSourceRepo', () =>
+							resolveArtifactSourceRepo(this.env, source.repo_id),
+						))
+					const sourceAccess = yield* ensureArtifactRepoRemote({
+						repo: sourceRepo,
+						scope: 'write',
+						pendingReconcile: buildPendingExternalReconcile(
+							this.env.APP_DB,
 							source,
-							operation: 'repoOpenSession',
-							requirePublishedCommitHead: true,
-						})
-					: null
-			const sourceRepo =
-				sourceHead?.repo ??
-				(await resolveArtifactSourceRepo(this.env, source.repo_id))
-			const sourceAccess = await ensureArtifactRepoRemote({
-				repo: sourceRepo,
-				scope: 'write',
-				pendingReconcile: buildPendingExternalReconcile(
-					this.env.APP_DB,
-					source,
-				),
-			})
-			const sourceBranch =
-				sourceHead?.defaultBranch ??
-				input.defaultBranch ??
-				(await sourceRepo.info())?.defaultBranch ??
-				defaultSessionBranch
-			if (
-				sourceHead &&
-				input.defaultBranch &&
-				input.defaultBranch !== sourceBranch
-			) {
-				throw new Error(
-					`Source "${source.id}" is published from "${sourceBranch}", not "${input.defaultBranch}".`,
-				)
-			}
-			const sessionBranch = buildSessionBranchName(input.sessionId)
-			await this.cloneArtifactsRepoWithRetry({
-				remote: sourceAccess.remote,
-				token: sourceAccess.token,
-				branch: sourceBranch,
-				resetBeforeFirstAttempt: true,
-			})
-			await (
-				await this.ensureGit()
-			).checkout({
-				dir: repoSessionWorkspacePrefix,
-				ref: baseCommit,
-				force: true,
-			})
-			await (
-				await this.ensureGit()
-			).checkout({
-				dir: repoSessionWorkspacePrefix,
-				branch: sessionBranch,
-			})
-			await (
-				await this.ensureGit()
-			).push({
-				dir: repoSessionWorkspacePrefix,
-				remote: 'origin',
-				ref: sessionBranch,
-				...buildArtifactsGitAuth({ token: sourceAccess.token }),
-			})
-			try {
-				const now = nowIso()
-				const newSessionRow: RepoSessionRow = {
-					id: input.sessionId,
-					user_id: input.userId,
-					source_id: input.sourceId,
-					source_repo_id: source.repo_id,
-					session_branch: sessionBranch,
-					source_branch: sourceBranch,
-					base_commit: baseCommit ?? '',
-					source_root: input.sourceRoot ?? source.source_root,
-					conversation_id: input.conversationId ?? null,
-					status: 'active',
-					expires_at: null,
-					last_checkpoint_at: null,
-					last_checkpoint_commit: baseCommit,
-					last_check_run_id: null,
-					last_check_tree_hash: null,
-					created_at: now,
-					updated_at: now,
+						),
+					})
+					const sourceBranch =
+						sourceHead?.defaultBranch ??
+						input.defaultBranch ??
+						(yield* repoSessionIo('sourceRepo.info', () => sourceRepo.info()))
+							?.defaultBranch ??
+						defaultSessionBranch
+					if (
+						sourceHead &&
+						input.defaultBranch &&
+						input.defaultBranch !== sourceBranch
+					) {
+						return yield* Effect.fail(
+							new Error(
+								`Source "${source.id}" is published from "${sourceBranch}", not "${input.defaultBranch}".`,
+							),
+						)
+					}
+					const sessionBranch = buildSessionBranchName(input.sessionId)
+					yield* this.cloneArtifactsRepoWithRetry({
+						remote: sourceAccess.remote,
+						token: sourceAccess.token,
+						branch: sourceBranch,
+						resetBeforeFirstAttempt: true,
+					})
+					yield* this.ensureGit().pipe(
+						Effect.flatMap((git) =>
+							repoSessionIo('Git.checkout', () =>
+								git.checkout({
+									dir: repoSessionWorkspacePrefix,
+									ref: baseCommit,
+									force: true,
+								}),
+							),
+						),
+					)
+					yield* this.ensureGit().pipe(
+						Effect.flatMap((git) =>
+							repoSessionIo('Git.checkout', () =>
+								git.checkout({
+									dir: repoSessionWorkspacePrefix,
+									branch: sessionBranch,
+								}),
+							),
+						),
+					)
+					yield* this.ensureGit().pipe(
+						Effect.flatMap((git) =>
+							repoSessionIo('Git.push', () =>
+								git.push({
+									dir: repoSessionWorkspacePrefix,
+									remote: 'origin',
+									ref: sessionBranch,
+									...buildArtifactsGitAuth({ token: sourceAccess.token }),
+								}),
+							),
+						),
+					)
+					const now = yield* nowIso()
+					const newSessionRow: RepoSessionRow = {
+						id: input.sessionId,
+						user_id: input.userId,
+						source_id: input.sourceId,
+						source_repo_id: source.repo_id,
+						session_branch: sessionBranch,
+						source_branch: sourceBranch,
+						base_commit: baseCommit ?? '',
+						source_root: input.sourceRoot ?? source.source_root,
+						conversation_id: input.conversationId ?? null,
+						status: 'active',
+						expires_at: null,
+						last_checkpoint_at: null,
+						last_checkpoint_commit: baseCommit,
+						last_check_run_id: null,
+						last_check_tree_hash: null,
+						created_at: now,
+						updated_at: now,
+					}
+					yield* insertRepoSession(this.env, newSessionRow).pipe(
+						Effect.tapError(() =>
+							this.deleteRemoteBranch({
+								branch: sessionBranch,
+								token: sourceAccess.token,
+							}).pipe(Effect.ignore),
+						),
+					)
+					sessionRow = newSessionRow
+				} else {
+					if (sessionRow.user_id !== input.userId) {
+						return yield* Effect.fail(
+							new Error(
+								buildRepoSessionNotFoundForUserMessage(input.sessionId),
+							),
+						)
+					}
+					if (sessionRow.status !== 'active') {
+						return yield* Effect.fail(
+							new Error(
+								`Repo session "${input.sessionId}" is ${sessionRow.status}; open a new session before continuing.`,
+							),
+						)
+					}
+					const existingSession = sessionRow
+					const source = yield* legacy('getEntitySourceById', () =>
+						getEntitySourceById(this.env.APP_DB, existingSession.source_id),
+					)
+					if (!source) {
+						return yield* Effect.fail(
+							new Error(`Source "${sessionRow.source_id}" was not found.`),
+						)
+					}
+					const sourceRepo = yield* legacy('resolveArtifactSourceRepo', () =>
+						resolveArtifactSourceRepo(this.env, source.repo_id),
+					)
+					const access = yield* ensureArtifactRepoRemote({
+						repo: sourceRepo,
+						scope: 'write',
+						pendingReconcile: buildPendingExternalReconcile(
+							this.env.APP_DB,
+							source,
+						),
+					})
+					yield* this.initializeWorkspace({
+						sessionId: existingSession.id,
+						repoRemote: access.remote,
+						repoToken: access.token,
+						sessionBranch: existingSession.session_branch,
+					})
 				}
-				await insertRepoSession(this.env, newSessionRow)
-				sessionRow = newSessionRow
-			} catch (error) {
-				await this.deleteRemoteBranch({
-					branch: sessionBranch,
-					token: sourceAccess.token,
-				}).catch(() => {})
-				throw error
-			}
-		} else {
-			if (sessionRow.user_id !== input.userId) {
-				throw new Error(buildRepoSessionNotFoundForUserMessage(input.sessionId))
-			}
-			if (sessionRow.status !== 'active') {
-				throw new Error(
-					`Repo session "${input.sessionId}" is ${sessionRow.status}; open a new session before continuing.`,
+				const source = yield* legacy('getEntitySourceById', () =>
+					getEntitySourceById(this.env.APP_DB, sessionRow.source_id),
 				)
-			}
-			const source = await getEntitySourceById(
-				this.env.APP_DB,
-				sessionRow.source_id,
-			)
-			if (!source) {
-				throw new Error(`Source "${sessionRow.source_id}" was not found.`)
-			}
-			const sourceRepo = await resolveArtifactSourceRepo(
-				this.env,
-				source.repo_id,
-			)
-			const access = await ensureArtifactRepoRemote({
-				repo: sourceRepo,
-				scope: 'write',
-				pendingReconcile: buildPendingExternalReconcile(
-					this.env.APP_DB,
-					source,
-				),
-			})
-			await this.initialize({
-				sessionId: sessionRow.id,
-				repoRemote: access.remote,
-				repoToken: access.token,
-				sessionBranch: sessionRow.session_branch,
-			})
-		}
-		const source = await getEntitySourceById(
-			this.env.APP_DB,
-			sessionRow.source_id,
+				if (!source) {
+					return yield* Effect.fail(
+						new Error(`Source "${sessionRow.source_id}" was not found.`),
+					)
+				}
+				yield* this.writeCachedSessionState({ sessionRow, source })
+				yield* legacy('registerStorageBucketAndWait', () =>
+					registerStorageBucketAndWait({
+						env: this.env,
+						userId: sessionRow.user_id,
+						storageId: repoSessionStorageBucketId(sessionRow.id),
+						kind: 'repo_session',
+					}),
+				)
+				this.refreshStoredEstimate(sessionRow.id, sessionRow.user_id)
+				return toRepoSessionInfoResult(sessionRow, source)
+			}),
 		)
-		if (!source) {
-			throw new Error(`Source "${sessionRow.source_id}" was not found.`)
-		}
-		await this.writeCachedSessionState({ sessionRow, source })
-		await registerStorageBucketAndWait({
-			env: this.env,
-			userId: sessionRow.user_id,
-			storageId: repoSessionStorageBucketId(sessionRow.id),
-			kind: 'repo_session',
-		})
-		this.refreshStoredEstimate(sessionRow.id, sessionRow.user_id)
-		return toRepoSessionInfoResult(sessionRow, source)
 	}
 
-	async bootstrapSource(input: {
+	bootstrapSource(input: {
 		sessionId: string
 		sourceId: string
 		userId: OwnerId
@@ -2056,527 +2476,694 @@ class RepoSessionBase extends DurableObject<Env> {
 			}
 		}>
 	}): Promise<RepoSourceBootstrapResult> {
-		const serverTiming: Array<ServerTimingEntry> = []
-		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
-		if (!source) {
-			throw new Error(`Source "${input.sourceId}" was not found.`)
-		}
-		if (source.user_id !== input.userId) {
-			throw new Error(`Source "${input.sourceId}" was not found for this user.`)
-		}
-		if (source.published_commit) {
-			throw new Error(
-				`Source "${source.id}" already has a published commit. Use repo sessions for later edits.`,
-			)
-		}
-		const remoteSetup = await pushServerTiming(
-			serverTiming,
-			'bootstrap-artifact-remote',
-			async () => {
-				if (input.bootstrapAccess) {
-					return {
-						remote: input.bootstrapAccess.remote,
-						token: input.bootstrapAccess.token,
-						sourceInfo: null,
-					}
-				}
-				const sourceRepo = await resolveArtifactSourceRepo(
-					this.env,
-					source.repo_id,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				RepoSourceBootstrapResult,
+				unknown
+			> {
+				const serverTiming: Array<ServerTimingEntry> = []
+				const source = yield* legacy('getEntitySourceById', () =>
+					getEntitySourceById(this.env.APP_DB, input.sourceId),
 				)
-				const sourceInfo = await sourceRepo.info()
-				const access = await ensureArtifactRepoRemote({
-					repo: sourceRepo,
-					scope: 'write',
-					pendingReconcile: buildPendingExternalReconcile(
-						this.env.APP_DB,
-						source,
-					),
-				})
-				return {
-					remote: access.remote,
-					token: access.token,
-					sourceInfo,
-				}
-			},
-		)
-		const targetBranch =
-			input.bootstrapAccess?.defaultBranch ??
-			remoteSetup.sourceInfo?.defaultBranch ??
-			defaultSessionBranch
-		const sourceRemoteUrl = buildAuthenticatedArtifactsRemote({
-			remote: remoteSetup.remote,
-			token: remoteSetup.token,
-		})
-		if (input.existingHeadCommit) {
-			await pushServerTiming(serverTiming, 'bootstrap-git-clone', async () => {
-				await this.cloneArtifactsRepoWithRetry({
-					remote: remoteSetup.remote,
-					token: remoteSetup.token,
-					branch: targetBranch,
-					resetBeforeFirstAttempt: true,
-				})
-				const head = await this.getHeadCommit()
-				if (head !== input.existingHeadCommit) {
-					throw new Error(
-						`Forked dest HEAD "${head ?? 'none'}" does not match expected "${input.existingHeadCommit}".`,
+				if (!source) {
+					return yield* Effect.fail(
+						new Error(`Source "${input.sourceId}" was not found.`),
 					)
 				}
-				await this.ensureRemote({
-					name: 'source',
-					url: sourceRemoteUrl,
-				})
-			})
-		} else {
-			await pushServerTiming(serverTiming, 'bootstrap-git-init', async () => {
-				await this.resetWorkspace()
-				await this.workspace.mkdir(repoSessionWorkspacePrefix, {
-					recursive: true,
-				})
-				await (
-					await this.ensureGit()
-				).init({
-					dir: repoSessionWorkspacePrefix,
-					defaultBranch: targetBranch,
-				})
-				await this.ensureRemote({
-					name: 'source',
-					url: sourceRemoteUrl,
-				})
-			})
-		}
-		await pushServerTiming(serverTiming, 'bootstrap-write-files', () =>
-			this.applyWorkspaceEdits({
-				edits: input.edits as Array<RepoSessionEdit>,
-				dryRun: false,
-				rollbackOnError: true,
-			}),
-		)
-		const publishedCommit = await pushServerTiming(
-			serverTiming,
-			'bootstrap-commit',
-			async () => {
-				const commit = await this.commitIfDirty(
-					`Bootstrap source repo ${source.id}`,
+				if (source.user_id !== input.userId) {
+					return yield* Effect.fail(
+						new Error(
+							`Source "${input.sourceId}" was not found for this user.`,
+						),
+					)
+				}
+				if (source.published_commit) {
+					return yield* Effect.fail(
+						new Error(
+							`Source "${source.id}" already has a published commit. Use repo sessions for later edits.`,
+						),
+					)
+				}
+				const remoteSetup = yield* legacy('pushServerTiming', () =>
+					pushServerTiming(serverTiming, 'bootstrap-artifact-remote', () =>
+						runEdge(
+							Effect.gen({ self: this }, function* () {
+								if (input.bootstrapAccess) {
+									return {
+										remote: input.bootstrapAccess.remote,
+										token: input.bootstrapAccess.token,
+										sourceInfo: null,
+									}
+								}
+								const sourceRepo = yield* legacy(
+									'resolveArtifactSourceRepo',
+									() => resolveArtifactSourceRepo(this.env, source.repo_id),
+								)
+								const sourceInfo = yield* repoSessionIo(
+									'ArtifactSourceRepo.info',
+									() => sourceRepo.info(),
+								)
+								const access = yield* ensureArtifactRepoRemote({
+									repo: sourceRepo,
+									scope: 'write',
+									pendingReconcile: buildPendingExternalReconcile(
+										this.env.APP_DB,
+										source,
+									),
+								})
+								return {
+									remote: access.remote,
+									token: access.token,
+									sourceInfo,
+								}
+							}),
+						),
+					),
 				)
-				if (!commit) {
-					throw new Error(`Source "${source.id}" bootstrap produced no commit.`)
+				const targetBranch =
+					input.bootstrapAccess?.defaultBranch ??
+					remoteSetup.sourceInfo?.defaultBranch ??
+					defaultSessionBranch
+				const sourceRemoteUrl = buildAuthenticatedArtifactsRemote({
+					remote: remoteSetup.remote,
+					token: remoteSetup.token,
+				})
+				if (input.existingHeadCommit) {
+					yield* legacy('pushServerTiming', () =>
+						pushServerTiming(serverTiming, 'bootstrap-git-clone', () =>
+							runEdge(
+								Effect.gen({ self: this }, function* () {
+									yield* this.cloneArtifactsRepoWithRetry({
+										remote: remoteSetup.remote,
+										token: remoteSetup.token,
+										branch: targetBranch,
+										resetBeforeFirstAttempt: true,
+									})
+									const head = yield* this.getHeadCommit()
+									if (head !== input.existingHeadCommit) {
+										return yield* Effect.fail(
+											new Error(
+												`Forked dest HEAD "${head ?? 'none'}" does not match expected "${input.existingHeadCommit}".`,
+											),
+										)
+									}
+									yield* this.ensureRemote({
+										name: 'source',
+										url: sourceRemoteUrl,
+									})
+								}),
+							),
+						),
+					)
+				} else {
+					yield* legacy('pushServerTiming', () =>
+						pushServerTiming(serverTiming, 'bootstrap-git-init', () =>
+							runEdge(
+								Effect.gen({ self: this }, function* () {
+									yield* this.resetWorkspace()
+									yield* repoSessionIo('Workspace.mkdir', () =>
+										this.workspace.mkdir(repoSessionWorkspacePrefix, {
+											recursive: true,
+										}),
+									)
+									yield* this.ensureGit().pipe(
+										Effect.flatMap((git) =>
+											repoSessionIo('Git.init', () =>
+												git.init({
+													dir: repoSessionWorkspacePrefix,
+													defaultBranch: targetBranch,
+												}),
+											),
+										),
+									)
+									yield* this.ensureRemote({
+										name: 'source',
+										url: sourceRemoteUrl,
+									})
+								}),
+							),
+						),
+					)
 				}
-				switch (source.entity_kind) {
-					case 'package':
-						await this.readManifestFromWorkspace(source.manifest_path)
-						break
-					case 'repo':
-						break
-					default: {
-						const entityKind: never = source.entity_kind
-						throw new Error(`Unsupported entity kind: ${String(entityKind)}`)
-					}
+				yield* legacy('pushServerTiming', () =>
+					pushServerTiming(serverTiming, 'bootstrap-write-files', () =>
+						runEdge(
+							this.applyWorkspaceEdits({
+								edits: input.edits as Array<RepoSessionEdit>,
+								dryRun: false,
+								rollbackOnError: true,
+							}),
+						),
+					),
+				)
+				const publishedCommit = yield* legacy('pushServerTiming', () =>
+					pushServerTiming(serverTiming, 'bootstrap-commit', () =>
+						runEdge(
+							Effect.gen({ self: this }, function* () {
+								const commit = yield* this.commitIfDirty(
+									`Bootstrap source repo ${source.id}`,
+								)
+								if (!commit) {
+									return yield* Effect.fail(
+										new Error(
+											`Source "${source.id}" bootstrap produced no commit.`,
+										),
+									)
+								}
+								switch (source.entity_kind) {
+									case 'package':
+										yield* this.readManifestFromWorkspace(source.manifest_path)
+										break
+									case 'repo':
+										break
+									default: {
+										const entityKind: never = source.entity_kind
+										return yield* Effect.fail(
+											new Error(
+												`Unsupported entity kind: ${String(entityKind)}`,
+											),
+										)
+									}
+								}
+								return commit
+							}),
+						),
+					),
+				)
+				if (
+					source.entity_kind === 'package' &&
+					input.runPublishChecks !== false
+				) {
+					yield* legacy('pushServerTiming', () =>
+						pushServerTiming(serverTiming, 'bootstrap-repo-checks', () =>
+							runEdge(
+								Effect.gen({ self: this }, function* () {
+									const checks = yield* this.runSessionTreeChecks({
+										tree: (yield* this.collectWorkspacePublishWorkTree(source))
+											.tree,
+										userId: input.userId,
+										checks: {
+											mode: 'session',
+											manifestPath: source.manifest_path,
+											sourceRoot: source.source_root || '/',
+											baseUrl: source.source_root,
+											sourceId: source.id,
+											...(input.expectedPackageScope !== undefined
+												? { expectedPackageScope: input.expectedPackageScope }
+												: {}),
+											...(input.requirePackageDocs === false
+												? { requirePackageDocs: false }
+												: {}),
+											...(input.enforceCredentialStamp === false
+												? { enforceCredentialStamp: false }
+												: {}),
+										},
+									})
+									if (!checks.ok) {
+										return yield* Effect.fail(
+											createRepoChecksError(checks.results),
+										)
+									}
+								}),
+							),
+						),
+					)
 				}
-				return commit
-			},
-		)
-		if (source.entity_kind === 'package' && input.runPublishChecks !== false) {
-			await pushServerTiming(
-				serverTiming,
-				'bootstrap-repo-checks',
-				async () => {
-					const checks = await this.runSessionTreeChecks({
-						tree: (await this.collectWorkspacePublishWorkTree(source)).tree,
-						userId: input.userId,
-						checks: {
-							mode: 'session',
-							manifestPath: source.manifest_path,
-							sourceRoot: source.source_root || '/',
-							baseUrl: source.source_root,
-							sourceId: source.id,
-							...(input.expectedPackageScope !== undefined
-								? { expectedPackageScope: input.expectedPackageScope }
-								: {}),
-							...(input.requirePackageDocs === false
-								? { requirePackageDocs: false }
-								: {}),
-							...(input.enforceCredentialStamp === false
-								? { enforceCredentialStamp: false }
-								: {}),
-						},
-					})
-					if (!checks.ok) {
-						throw createRepoChecksError(checks.results)
-					}
-				},
-			)
-		}
-		const snapshotFiles = await pushServerTiming(
-			serverTiming,
-			'bootstrap-workspace-snapshot',
-			() => this.collectWorkspaceFiles(),
-		)
-		if (input.existingHeadCommit && Object.keys(snapshotFiles).length === 0) {
-			throw new Error(
-				`Source "${source.id}" first-publish from dest HEAD produced an empty workspace snapshot.`,
-			)
-		}
-		await pushServerTiming(serverTiming, 'bootstrap-git-push', async () => {
-			await (
-				await this.ensureGit()
-			).push({
-				dir: repoSessionWorkspacePrefix,
-				remote: 'source',
-				ref: targetBranch,
-				...buildArtifactsGitAuth({ token: remoteSetup.token }),
-			})
-			// published_commit is set below; require the ref to hold it first.
-			await confirmRemoteRefAtCommit({
-				remote: remoteSetup.remote,
-				token: remoteSetup.token,
-				ref: targetBranch,
-				commit: publishedCommit,
-			})
-		})
-		await pushServerTiming(serverTiming, 'bootstrap-git-note', () =>
-			this.attachSourcePublishGitNote({
-				source,
-				commitOid: publishedCommit,
-				remote: remoteSetup.remote,
-				token: remoteSetup.token,
-				remoteName: 'source',
-				publishedBy: 'source_bootstrap',
-				sessionId: input.sessionId,
-				previousPublishedCommit: null,
-				scope: 'repo.bootstrapSource.publish-git-note',
+				const snapshotFiles = yield* legacy('pushServerTiming', () =>
+					pushServerTiming(serverTiming, 'bootstrap-workspace-snapshot', () =>
+						runEdge(this.collectWorkspaceFiles()),
+					),
+				)
+				if (
+					input.existingHeadCommit &&
+					Object.keys(snapshotFiles).length === 0
+				) {
+					return yield* Effect.fail(
+						new Error(
+							`Source "${source.id}" first-publish from dest HEAD produced an empty workspace snapshot.`,
+						),
+					)
+				}
+				yield* legacy('pushServerTiming', () =>
+					pushServerTiming(serverTiming, 'bootstrap-git-push', () =>
+						runEdge(
+							Effect.gen({ self: this }, function* () {
+								yield* this.ensureGit().pipe(
+									Effect.flatMap((git) =>
+										repoSessionIo('Git.push', () =>
+											git.push({
+												dir: repoSessionWorkspacePrefix,
+												remote: 'source',
+												ref: targetBranch,
+												...buildArtifactsGitAuth({ token: remoteSetup.token }),
+											}),
+										),
+									),
+								)
+								// published_commit is set below; require the ref to hold it first.
+								yield* legacy('confirmRemoteRefAtCommit', () =>
+									confirmRemoteRefAtCommit({
+										remote: remoteSetup.remote,
+										token: remoteSetup.token,
+										ref: targetBranch,
+										commit: publishedCommit,
+									}),
+								)
+							}),
+						),
+					),
+				)
+				yield* legacy('pushServerTiming', () =>
+					pushServerTiming(serverTiming, 'bootstrap-git-note', () =>
+						runEdge(
+							this.attachSourcePublishGitNote({
+								source,
+								commitOid: publishedCommit,
+								remote: remoteSetup.remote,
+								token: remoteSetup.token,
+								remoteName: 'source',
+								publishedBy: 'source_bootstrap',
+								sessionId: input.sessionId,
+								previousPublishedCommit: null,
+								scope: 'repo.bootstrapSource.publish-git-note',
+							}),
+						),
+					),
+				)
+				// The snapshot is stored before `published_commit` names the commit. A
+				// caller that dies after this call returns then leaves a source whose
+				// published commit can be read, never a pointer to a missing snapshot.
+				yield* legacy('pushServerTiming', () =>
+					pushServerTiming(serverTiming, 'bootstrap-published-snapshot', () =>
+						writePublishedSourceSnapshot({
+							env: this.env,
+							source: { ...source, published_commit: publishedCommit },
+							files: snapshotFiles,
+						}),
+					),
+				)
+				yield* legacy('pushServerTiming', () =>
+					pushServerTiming(serverTiming, 'bootstrap-published-commit', () =>
+						runEdge(
+							legacy('updateEntitySource', () =>
+								updateEntitySource(this.env.APP_DB, {
+									id: source.id,
+									userId: source.user_id,
+									publishedCommit,
+									manifestPath: source.manifest_path,
+									sourceRoot: source.source_root,
+								}),
+							).pipe(
+								Effect.tapError(() =>
+									legacy('deletePublishedSourceSnapshot', () =>
+										deletePublishedSourceSnapshot({
+											env: this.env,
+											sourceId: source.id,
+											publishedCommit,
+										}),
+									).pipe(
+										Effect.catch((cleanupError) =>
+											Effect.sync(() => {
+												console.error(
+													'repo-bootstrap-source-snapshot-cleanup-failed',
+													source.id,
+													publishedCommit,
+													cleanupError,
+												)
+											}),
+										),
+									),
+								),
+							),
+						),
+					),
+				)
+				return {
+					sessionId: input.sessionId,
+					publishedCommit,
+					message: `Bootstrapped source ${source.id} in ${source.repo_id}.`,
+					files: snapshotFiles,
+					serverTiming,
+				}
 			}),
 		)
-		// The snapshot is stored before `published_commit` names the commit. A
-		// caller that dies after this call returns then leaves a source whose
-		// published commit can be read, never a pointer to a missing snapshot.
-		await pushServerTiming(serverTiming, 'bootstrap-published-snapshot', () =>
-			writePublishedSourceSnapshot({
-				env: this.env,
-				source: { ...source, published_commit: publishedCommit },
-				files: snapshotFiles,
+	}
+
+	getSessionInfo(input: { sessionId: string; userId: OwnerId }) {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const { sessionRow, source } = yield* this.getSessionState(
+					input.sessionId,
+					input.userId,
+					{
+						allowedStatuses: ['active', 'published'],
+						// Catalog + heal only: never re-clone published scratch.
+						initialize: false,
+					},
+				)
+				// Lazy heal: older publishes kept counting workspace bytes until
+				// discard/expiry. Release scratch the first time a published session
+				// still holding inventory is inspected.
+				if (
+					sessionRow.status === 'published' &&
+					(yield* legacy('storageBucketInventoryExists', () =>
+						storageBucketInventoryExists({
+							db: this.env.APP_DB,
+							userId: sessionRow.user_id,
+							storageId: repoSessionStorageBucketId(sessionRow.id),
+						}),
+					))
+				) {
+					yield* this.releasePublishedSessionScratch(
+						sessionRow.id,
+						sessionRow.user_id,
+					)
+				}
+				yield* this.touchRepoSession(sessionRow)
+				return {
+					...toRepoSessionInfoResult(sessionRow, source),
+					last_publish: yield* this.readLastPublish(),
+				}
 			}),
 		)
-		await pushServerTiming(
-			serverTiming,
-			'bootstrap-published-commit',
-			async () => {
-				try {
-					await updateEntitySource(this.env.APP_DB, {
-						id: source.id,
-						userId: source.user_id,
-						publishedCommit,
-						manifestPath: source.manifest_path,
-						sourceRoot: source.source_root,
-					})
-				} catch (error) {
-					await deletePublishedSourceSnapshot({
-						env: this.env,
-						sourceId: source.id,
-						publishedCommit,
-					}).catch((cleanupError) => {
-						console.error(
-							'repo-bootstrap-source-snapshot-cleanup-failed',
-							source.id,
-							publishedCommit,
-							cleanupError,
-						)
-					})
-					throw error
-				}
-			},
-		)
-		return {
-			sessionId: input.sessionId,
-			publishedCommit,
-			message: `Bootstrapped source ${source.id} in ${source.repo_id}.`,
-			files: snapshotFiles,
-			serverTiming,
-		}
 	}
 
-	async getSessionInfo(input: { sessionId: string; userId: OwnerId }) {
-		const { sessionRow, source } = await this.getSessionState(
-			input.sessionId,
-			input.userId,
-			{
-				allowedStatuses: ['active', 'published'],
-				// Catalog + heal only: never re-clone published scratch.
-				initialize: false,
-			},
-		)
-		// Lazy heal: older publishes kept counting workspace bytes until
-		// discard/expiry. Release scratch the first time a published session
-		// still holding inventory is inspected.
-		if (
-			sessionRow.status === 'published' &&
-			(await storageBucketInventoryExists({
-				db: this.env.APP_DB,
-				userId: sessionRow.user_id,
-				storageId: repoSessionStorageBucketId(sessionRow.id),
-			}))
-		) {
-			await this.releasePublishedSessionScratch(
-				sessionRow.id,
-				sessionRow.user_id,
-			)
-		}
-		await this.touchRepoSession(sessionRow)
-		return {
-			...toRepoSessionInfoResult(sessionRow, source),
-			last_publish: await this.readLastPublish(),
-		}
-	}
-
-	async discardSession(input: {
+	discardSession(input: {
 		sessionId: string
 		userId: OwnerId
 	}): Promise<RepoSessionDiscardResult> {
-		const sessionRow = await getRepoSessionById(this.env, {
-			userId: input.userId,
-			sessionId: input.sessionId,
-		})
-		if (!sessionRow) {
-			await this.clearCachedSessionState(input.sessionId)
-			await this.deleteStorageInventory(input.sessionId, input.userId)
-			return {
-				ok: true,
-				sessionId: input.sessionId,
-				deleted: false,
-			}
-		}
-		if (sessionRow.user_id !== input.userId) {
-			throw new Error(buildRepoSessionNotFoundForUserMessage(input.sessionId))
-		}
-		repoSessionState.parse(
-			repoSessionState.is(sessionRow.status) ? 'discarded' : sessionRow.status,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				RepoSessionDiscardResult,
+				unknown
+			> {
+				const sessionRow = yield* getRepoSessionById(this.env, {
+					userId: input.userId,
+					sessionId: input.sessionId,
+				})
+				if (!sessionRow) {
+					yield* this.clearCachedSessionState(input.sessionId)
+					yield* this.deleteStorageInventory(input.sessionId, input.userId)
+					return {
+						ok: true,
+						sessionId: input.sessionId,
+						deleted: false,
+					}
+				}
+				if (sessionRow.user_id !== input.userId) {
+					return yield* Effect.fail(
+						new Error(buildRepoSessionNotFoundForUserMessage(input.sessionId)),
+					)
+				}
+				repoSessionState.parse(
+					repoSessionState.is(sessionRow.status)
+						? 'discarded'
+						: sessionRow.status,
+				)
+				yield* updateRepoSession(this.env, {
+					id: sessionRow.id,
+					userId: sessionRow.user_id,
+					status: 'discarded',
+					expiresAt: yield* buildPublishedSessionExpiresAt(),
+					lastCheckpointAt: yield* nowIso(),
+				})
+				yield* this.clearCachedSessionState(input.sessionId)
+				yield* this.resetWorkspace()
+				yield* this.purgeWorkspaceBlobs()
+				yield* this.deleteStorageInventory(input.sessionId, sessionRow.user_id)
+				return {
+					ok: true,
+					sessionId: input.sessionId,
+					deleted: true,
+				}
+			}),
 		)
-		await updateRepoSession(this.env, {
-			id: sessionRow.id,
-			userId: sessionRow.user_id,
-			status: 'discarded',
-			expiresAt: buildPublishedSessionExpiresAt(),
-			lastCheckpointAt: nowIso(),
-		})
-		await this.clearCachedSessionState(input.sessionId)
-		await this.resetWorkspace()
-		await this.purgeWorkspaceBlobs()
-		await this.deleteStorageInventory(input.sessionId, sessionRow.user_id)
-		return {
-			ok: true,
-			sessionId: input.sessionId,
-			deleted: true,
-		}
 	}
 
-	async purgeSession(input: { sessionId: string; userId: OwnerId }) {
-		const sessionRow = await getRepoSessionById(this.env, {
-			userId: input.userId,
-			sessionId: input.sessionId,
-		})
-		if (sessionRow && sessionRow.user_id !== input.userId) {
-			throw new Error(buildRepoSessionNotFoundForUserMessage(input.sessionId))
-		}
-		await this.clearCachedSessionState(input.sessionId)
-		await this.resetWorkspace().catch(() => {
-			// deleteAll below clears the SQLite-backed workspace state even if the
-			// higher-level workspace adapter cannot remove a path cleanly.
-		})
-		this.inMemorySessionState.delete(input.sessionId)
-		this.initializedSessionId = null
-		await this.ctx.storage.deleteAll()
-		await this.purgeWorkspaceBlobs()
-		await this.deleteStorageInventory(input.sessionId, input.userId)
-		return {
-			ok: true as const,
-			sessionId: input.sessionId,
-		}
+	purgeSession(input: { sessionId: string; userId: OwnerId }) {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const sessionRow = yield* getRepoSessionById(this.env, {
+					userId: input.userId,
+					sessionId: input.sessionId,
+				})
+				if (sessionRow && sessionRow.user_id !== input.userId) {
+					return yield* Effect.fail(
+						new Error(buildRepoSessionNotFoundForUserMessage(input.sessionId)),
+					)
+				}
+				yield* this.clearCachedSessionState(input.sessionId)
+				yield* this.resetWorkspace().pipe(Effect.ignore)
+				this.inMemorySessionState.delete(input.sessionId)
+				this.initializedSessionId = null
+				yield* repoSessionIo('RepoSession.storage.deleteAll', () =>
+					this.ctx.storage.deleteAll(),
+				)
+				yield* this.purgeWorkspaceBlobs()
+				yield* this.deleteStorageInventory(input.sessionId, input.userId)
+				return {
+					ok: true as const,
+					sessionId: input.sessionId,
+				}
+			}),
+		)
 	}
 
-	async cleanupSessionBranch(input: {
+	cleanupSessionBranch(input: {
 		sessionId: string
 		userId: OwnerId
 		reason: 'expired' | 'abandoned' | 'source_deleted'
 	}) {
-		const sessionRow = await getRepoSessionById(this.env, {
-			userId: input.userId,
-			sessionId: input.sessionId,
-		})
-		if (!sessionRow) {
-			await this.deleteStorageInventory(input.sessionId, input.userId)
-			return {
-				ok: true as const,
-				sessionId: input.sessionId,
-				branch: '',
-				branchDeleted: true,
-			}
-		}
-		if (sessionRow.user_id !== input.userId) {
-			throw new Error(buildRepoSessionNotFoundForUserMessage(input.sessionId))
-		}
-		const sessionBranch = sessionRow.session_branch
-		// Remote branch delete is best-effort. Cron selects the same expired
-		// rows every tick until the catalog row is removed; a sticky remote
-		// failure (for example a broken raw-git fs adapter) must not pin those
-		// rows forever and burn ~50 DO wakes each scheduled run.
-		let branchDeleted = false
-		try {
-			branchDeleted = await this.deleteSessionRemoteBranch({
-				sessionRow,
-			})
-		} catch (error) {
-			console.warn(
-				JSON.stringify({
-					message: 'repo session remote branch delete failed',
-					reason: input.reason,
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const sessionRow = yield* getRepoSessionById(this.env, {
+					userId: input.userId,
+					sessionId: input.sessionId,
+				})
+				if (!sessionRow) {
+					yield* this.deleteStorageInventory(input.sessionId, input.userId)
+					return {
+						ok: true as const,
+						sessionId: input.sessionId,
+						branch: '',
+						branchDeleted: true,
+					}
+				}
+				if (sessionRow.user_id !== input.userId) {
+					return yield* Effect.fail(
+						new Error(buildRepoSessionNotFoundForUserMessage(input.sessionId)),
+					)
+				}
+				const sessionBranch = sessionRow.session_branch
+				// Remote branch delete is best-effort. Cron selects the same expired
+				// rows every tick until the catalog row is removed; a sticky remote
+				// failure (for example a broken raw-git fs adapter) must not pin those
+				// rows forever and burn ~50 DO wakes each scheduled run.
+				const branchDeleted = yield* this.deleteSessionRemoteBranch({
+					sessionRow,
+				}).pipe(
+					Effect.catch((error) =>
+						Effect.sync(() => {
+							console.warn(
+								JSON.stringify({
+									message: 'repo session remote branch delete failed',
+									reason: input.reason,
+									sessionId: input.sessionId,
+									branch: sessionBranch,
+									error: getErrorMessage(error),
+								}),
+							)
+							return false
+						}),
+					),
+				)
+				yield* this.clearCachedSessionState(input.sessionId)
+				yield* this.resetWorkspace().pipe(Effect.ignore)
+				// Purge before dropping the catalog row so a failed R2 delete keeps the
+				// row for cron retry. A missing row is not ownership proof — do not wipe.
+				yield* this.purgeWorkspaceBlobs()
+				yield* deleteRepoSession(this.env, {
+					userId: input.userId,
+					sessionId: input.sessionId,
+				})
+				yield* this.deleteStorageInventory(input.sessionId, sessionRow.user_id)
+				console.info(
+					JSON.stringify({
+						message: branchDeleted
+							? 'repo session branch deleted'
+							: 'repo session cleanup completed without remote branch delete',
+						reason: input.reason,
+					}),
+				)
+				return {
+					ok: true as const,
 					sessionId: input.sessionId,
 					branch: sessionBranch,
-					error: getErrorMessage(error),
-				}),
-			)
-		}
-		await this.clearCachedSessionState(input.sessionId)
-		await this.resetWorkspace().catch(() => {
-			// Workspace wipe is best-effort; prefix purge below is the R2 safety net.
-		})
-		// Purge before dropping the catalog row so a failed R2 delete keeps the
-		// row for cron retry. A missing row is not ownership proof — do not wipe.
-		await this.purgeWorkspaceBlobs()
-		await deleteRepoSession(this.env, {
-			userId: input.userId,
-			sessionId: input.sessionId,
-		})
-		await this.deleteStorageInventory(input.sessionId, sessionRow.user_id)
-		console.info(
-			JSON.stringify({
-				message: branchDeleted
-					? 'repo session branch deleted'
-					: 'repo session cleanup completed without remote branch delete',
-				reason: input.reason,
+					branchDeleted,
+				}
 			}),
 		)
-		return {
-			ok: true as const,
-			sessionId: input.sessionId,
-			branch: sessionBranch,
-			branchDeleted,
-		}
 	}
 
-	private async deleteSessionRemoteBranch(input: {
+	private deleteSessionRemoteBranch(input: {
 		sessionRow: RepoSessionRow
-	}): Promise<boolean> {
-		const sessionBranch = input.sessionRow.session_branch
-		const source = await getEntitySourceById(
-			this.env.APP_DB,
-			input.sessionRow.source_id,
-		)
-		if (!source) {
-			const sourceRepo = await resolveExistingArtifactSourceRepo(
-				this.env,
-				input.sessionRow.source_repo_id,
+	}): Effect.Effect<boolean, unknown> {
+		return Effect.gen({ self: this }, function* (): Effect.fn.Return<
+			boolean,
+			unknown
+		> {
+			const sessionBranch = input.sessionRow.session_branch
+			const source = yield* legacy('getEntitySourceById', () =>
+				getEntitySourceById(this.env.APP_DB, input.sessionRow.source_id),
 			)
-			if (!sourceRepo) {
+			if (!source) {
+				const sourceRepo = yield* legacy(
+					'resolveExistingArtifactSourceRepo',
+					() =>
+						resolveExistingArtifactSourceRepo(
+							this.env,
+							input.sessionRow.source_repo_id,
+						),
+				)
+				if (!sourceRepo) {
+					return true
+				}
+				const access = yield* ensureArtifactRepoRemote({
+					repo: sourceRepo,
+					scope: 'write',
+				})
+				yield* this.initializeWorkspace({
+					sessionId: input.sessionRow.id,
+					repoRemote: access.remote,
+					repoToken: access.token,
+					sessionBranch,
+				})
+				yield* this.deleteRemoteBranch({
+					branch: sessionBranch,
+					token: access.token,
+				})
 				return true
 			}
-			const access = await ensureArtifactRepoRemote({
+			const sourceRepo = yield* legacy('resolveArtifactSourceRepo', () =>
+				resolveArtifactSourceRepo(this.env, source.repo_id),
+			)
+			const access = yield* ensureArtifactRepoRemote({
 				repo: sourceRepo,
 				scope: 'write',
+				pendingReconcile: buildPendingExternalReconcile(
+					this.env.APP_DB,
+					source,
+				),
 			})
-			await this.initialize({
+			yield* this.initializeWorkspace({
 				sessionId: input.sessionRow.id,
 				repoRemote: access.remote,
 				repoToken: access.token,
 				sessionBranch,
 			})
-			await this.deleteRemoteBranch({
+			yield* this.deleteRemoteBranch({
 				branch: sessionBranch,
 				token: access.token,
 			})
 			return true
-		}
-		const sourceRepo = await resolveArtifactSourceRepo(this.env, source.repo_id)
-		const access = await ensureArtifactRepoRemote({
-			repo: sourceRepo,
-			scope: 'write',
-			pendingReconcile: buildPendingExternalReconcile(this.env.APP_DB, source),
 		})
-		await this.initialize({
-			sessionId: input.sessionRow.id,
-			repoRemote: access.remote,
-			repoToken: access.token,
-			sessionBranch,
-		})
-		await this.deleteRemoteBranch({
-			branch: sessionBranch,
-			token: access.token,
-		})
-		return true
 	}
 
-	async readFile(input: {
+	readFile(input: {
 		sessionId: string
 		userId: OwnerId
 		path: string
 	}): Promise<{ path: string; content: string | null }> {
-		const { sessionRow } = await this.getSessionState(
-			input.sessionId,
-			input.userId,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{ path: string; content: string | null },
+				unknown
+			> {
+				const { sessionRow } = yield* this.getSessionState(
+					input.sessionId,
+					input.userId,
+				)
+				yield* this.touchRepoSession(sessionRow)
+				const workspacePath = resolveRepoWorkspacePath(
+					input.path,
+					repoSessionWorkspacePrefix,
+				)
+				// Agents pass a folder from repoTree (`src`); the shell throws raw
+				// EISDIR. KODY-CA.
+				const content = yield* outbound(
+					'Workspace.readFile',
+					() => this.workspace.readFile(workspacePath),
+					{ timeout: Number.POSITIVE_INFINITY },
+				).pipe(
+					Effect.mapError((error) =>
+						this.remapWorkspaceEisdirError(
+							outboundCause(error),
+							'read',
+							input.path,
+						),
+					),
+				)
+				return { path: input.path, content }
+			}),
 		)
-		await this.touchRepoSession(sessionRow)
-		const workspacePath = resolveRepoWorkspacePath(
-			input.path,
-			repoSessionWorkspacePrefix,
-		)
-		let content: string | null
-		try {
-			content = await this.workspace.readFile(workspacePath)
-		} catch (error) {
-			// Agents pass a folder from repoTree (`src`); the shell throws raw
-			// EISDIR. KODY-CA.
-			this.remapWorkspaceEisdirError(error, 'read', input.path)
-		}
-		return { path: input.path, content }
 	}
 
-	async writeFile(input: {
+	writeFile(input: {
 		sessionId: string
 		userId: OwnerId
 		path: string
 		content: string
 	}): Promise<{ ok: true; path: string }> {
-		const { sessionRow } = await this.getSessionState(
-			input.sessionId,
-			input.userId,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{ ok: true; path: string },
+				unknown
+			> {
+				const { sessionRow } = yield* this.getSessionState(
+					input.sessionId,
+					input.userId,
+				)
+				const byteLength = measureRepoSourceFileBytes(input.content)
+				if (byteLength > maxRepoSourceFileBytes) {
+					return yield* Effect.fail(
+						new Error(
+							buildRepoLargeFileMessage({ path: input.path, byteLength }),
+						),
+					)
+				}
+				yield* this.assertWorkspaceEditTargetIsFile({
+					path: input.path,
+					kind: 'write',
+				})
+				yield* outbound(
+					'Workspace.writeFile',
+					() =>
+						this.workspace.writeFile(
+							resolveRepoWorkspacePath(input.path, repoSessionWorkspacePrefix),
+							input.content,
+						),
+					{ timeout: Number.POSITIVE_INFINITY },
+				).pipe(
+					Effect.mapError((error) =>
+						this.remapWorkspaceEisdirError(
+							outboundCause(error),
+							'write',
+							input.path,
+						),
+					),
+				)
+				yield* updateRepoSession(this.env, {
+					id: input.sessionId,
+					userId: sessionRow.user_id,
+					lastCheckpointAt: yield* nowIso(),
+				})
+				this.refreshStoredEstimate(input.sessionId, sessionRow.user_id)
+				return { ok: true, path: input.path }
+			}),
 		)
-		const byteLength = measureRepoSourceFileBytes(input.content)
-		if (byteLength > maxRepoSourceFileBytes) {
-			throw new Error(
-				buildRepoLargeFileMessage({ path: input.path, byteLength }),
-			)
-		}
-		await this.assertWorkspaceEditTargetIsFile({
-			path: input.path,
-			kind: 'write',
-		})
-		try {
-			await this.workspace.writeFile(
-				resolveRepoWorkspacePath(input.path, repoSessionWorkspacePrefix),
-				input.content,
-			)
-		} catch (error) {
-			this.remapWorkspaceEisdirError(error, 'write', input.path)
-		}
-		await updateRepoSession(this.env, {
-			id: input.sessionId,
-			userId: sessionRow.user_id,
-			lastCheckpointAt: nowIso(),
-		})
-		this.refreshStoredEstimate(input.sessionId, sessionRow.user_id)
-		return { ok: true, path: input.path }
 	}
 
-	async search(input: {
+	search(input: {
 		sessionId: string
 		userId: OwnerId
 		pattern: string
@@ -2589,427 +3176,567 @@ class RepoSessionBase extends DurableObject<Env> {
 		limit?: number
 		outputMode?: RepoSearchOutputMode
 	}): Promise<RepoSessionSearchResult> {
-		const { sessionRow } = await this.getSessionState(
-			input.sessionId,
-			input.userId,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				RepoSessionSearchResult,
+				unknown
+			> {
+				const { sessionRow } = yield* this.getSessionState(
+					input.sessionId,
+					input.userId,
+				)
+				yield* this.touchRepoSession(sessionRow)
+				const root = resolveRepoWorkspacePath(
+					input.path?.trim() ||
+						sessionRow.source_root ||
+						repoSessionWorkspacePrefix,
+					repoSessionWorkspacePrefix,
+				)
+				return yield* searchRepoWorkspace({
+					workspace: this.workspace,
+					root,
+					pattern: input.pattern,
+					mode: input.mode,
+					glob: input.glob,
+					caseSensitive: input.caseSensitive,
+					before: input.before,
+					after: input.after,
+					limit: input.limit,
+					outputMode: input.outputMode,
+					toExternalPath: (path) =>
+						toExternalRepoPath(path, repoSessionWorkspacePrefix),
+				})
+			}),
 		)
-		await this.touchRepoSession(sessionRow)
-		const root = resolveRepoWorkspacePath(
-			input.path?.trim() ||
-				sessionRow.source_root ||
-				repoSessionWorkspacePrefix,
-			repoSessionWorkspacePrefix,
-		)
-		return searchRepoWorkspace({
-			workspace: this.workspace,
-			root,
-			pattern: input.pattern,
-			mode: input.mode,
-			glob: input.glob,
-			caseSensitive: input.caseSensitive,
-			before: input.before,
-			after: input.after,
-			limit: input.limit,
-			outputMode: input.outputMode,
-			toExternalPath: (path) =>
-				toExternalRepoPath(path, repoSessionWorkspacePrefix),
+	}
+
+	private applyUnifiedDiff(input: { patch: string; dryRun?: boolean }) {
+		return Effect.gen({ self: this }, function* () {
+			const parsedSections = yield* Effect.try({
+				try: () =>
+					splitUnifiedDiffSections(input.patch).flatMap((section) =>
+						parsePatch(section.text).map((patch) => ({
+							patch,
+							header: section.header,
+						})),
+					),
+				// `diff` parsePatch throws plain Errors (malformed hunks, line-count
+				// mismatches). Remap so DO RPC still classifies them as caller
+				// failures while preserving the actionable parse detail and a
+				// hunk-header hint agents can act on. KODY-A3 / KODY-A4.
+				catch: (error) =>
+					new Error(
+						buildRepoApplyPatchParseCallerMessage(getErrorMessage(error)),
+						{ cause: error },
+					),
+			})
+			if (parsedSections.length === 0) {
+				return yield* Effect.fail(
+					new Error('git apply patch did not contain any file changes.'),
+				)
+			}
+			const edits: Array<{
+				path: string
+				changed: boolean
+				content: string
+				diff: string
+			}> = []
+			// Two phases so a patch set is all-or-nothing: plan (and validate) every
+			// patch before any workspace mutation, so an unclean or oversized later
+			// patch cannot leave earlier patches partially applied. The staged
+			// overlay lets sequential patches in one set observe prior results in
+			// both dry-run and real apply.
+			const stagedContents = new Map<string, string | null>()
+			const plannedOps: Array<{
+				workspacePath: string
+				sourceWorkspacePath: string
+				isDelete: boolean
+				isRename: boolean
+				nextContent: string
+			}> = []
+			for (const { patch, header } of parsedSections) {
+				const resolvedNames = resolveUnifiedDiffFileNames(patch, header)
+				// Keep formatPatch / isDelete aligned with the names we actually used.
+				patch.oldFileName = resolvedNames.oldFileName
+				patch.newFileName = resolvedNames.newFileName
+				const oldPath = stripUnifiedDiffPath(resolvedNames.oldFileName)
+				const newPath = stripUnifiedDiffPath(resolvedNames.newFileName)
+				const targetPath = newPath ?? oldPath
+				const sourcePath = oldPath ?? newPath
+				if (!targetPath || !sourcePath) {
+					return yield* Effect.fail(
+						new Error('git apply patch is missing a target file path.'),
+					)
+				}
+				const workspacePath = resolveRepoWorkspacePath(
+					targetPath,
+					repoSessionWorkspacePrefix,
+				)
+				const sourceWorkspacePath = resolveRepoWorkspacePath(
+					sourcePath,
+					repoSessionWorkspacePrefix,
+				)
+				yield* this.assertWorkspaceEditTargetIsFile({
+					path: targetPath,
+					kind: 'applyPatch',
+				})
+				if (sourcePath !== targetPath) {
+					yield* this.assertWorkspaceEditTargetIsFile({
+						path: sourcePath,
+						kind: 'applyPatch',
+					})
+				}
+				const stagedContent = stagedContents.get(sourceWorkspacePath)
+				const currentContent =
+					stagedContent !== undefined
+						? (stagedContent ?? '')
+						: ((yield* outbound(
+								'Workspace.readFile',
+								() => this.workspace.readFile(sourceWorkspacePath),
+								{ timeout: Number.POSITIVE_INFINITY },
+							).pipe(
+								Effect.mapError((error) =>
+									this.remapWorkspaceEisdirError(
+										outboundCause(error),
+										'applyPatch',
+										sourcePath,
+									),
+								),
+							)) ?? '')
+				const nextContent = applyPatch(currentContent, patch)
+				if (nextContent === false) {
+					return yield* Effect.fail(
+						new Error(
+							`git apply patch did not apply cleanly to ${targetPath}.`,
+						),
+					)
+				}
+				const patchedByteLength = measureRepoSourceFileBytes(nextContent)
+				if (patchedByteLength > maxRepoSourceFileBytes) {
+					return yield* Effect.fail(
+						new Error(
+							buildRepoLargeFileMessage({
+								path: targetPath,
+								byteLength: patchedByteLength,
+							}),
+						),
+					)
+				}
+				const isDelete = resolvedNames.newFileName === '/dev/null'
+				const isRename = Boolean(oldPath && newPath && oldPath !== newPath)
+				if (isDelete) {
+					stagedContents.set(workspacePath, null)
+				} else {
+					stagedContents.set(workspacePath, nextContent)
+					if (isRename) {
+						stagedContents.set(sourceWorkspacePath, null)
+					}
+				}
+				plannedOps.push({
+					workspacePath,
+					sourceWorkspacePath,
+					isDelete,
+					isRename,
+					nextContent,
+				})
+				edits.push({
+					path: targetPath,
+					changed: nextContent !== currentContent,
+					content: nextContent,
+					diff: formatPatch(patch),
+				})
+			}
+			if (!input.dryRun) {
+				for (const op of plannedOps) {
+					if (op.isDelete) {
+						yield* repoSessionIo('Workspace.rm', () =>
+							this.workspace.rm(op.workspacePath, { force: true }),
+						)
+					} else {
+						yield* outbound(
+							'Workspace.writeFile',
+							() => this.workspace.writeFile(op.workspacePath, op.nextContent),
+							{
+								timeout: Number.POSITIVE_INFINITY,
+							},
+						).pipe(
+							Effect.mapError((error) =>
+								this.remapWorkspaceEisdirError(
+									outboundCause(error),
+									'applyPatch',
+									toExternalRepoPath(
+										op.workspacePath,
+										repoSessionWorkspacePrefix,
+									),
+								),
+							),
+						)
+						if (op.isRename) {
+							yield* repoSessionIo('Workspace.rm', () =>
+								this.workspace.rm(op.sourceWorkspacePath, { force: true }),
+							)
+						}
+					}
+				}
+			}
+			return {
+				dryRun: input.dryRun ?? false,
+				totalChanged: edits.filter((edit) => edit.changed).length,
+				edits,
+			}
 		})
 	}
 
-	private async applyUnifiedDiff(input: { patch: string; dryRun?: boolean }) {
-		let parsedSections
-		try {
-			parsedSections = splitUnifiedDiffSections(input.patch).flatMap(
-				(section) =>
-					parsePatch(section.text).map((patch) => ({
-						patch,
-						header: section.header,
-					})),
-			)
-		} catch (error) {
-			// `diff` parsePatch throws plain Errors (malformed hunks, line-count
-			// mismatches). Remap so DO RPC still classifies them as caller
-			// failures while preserving the actionable parse detail and a
-			// hunk-header hint agents can act on. KODY-A3 / KODY-A4.
-			throw new Error(
-				buildRepoApplyPatchParseCallerMessage(getErrorMessage(error)),
-				{ cause: error },
-			)
-		}
-		if (parsedSections.length === 0) {
-			throw new Error('git apply patch did not contain any file changes.')
-		}
-		const edits: Array<{
-			path: string
-			changed: boolean
-			content: string
-			diff: string
-		}> = []
-		// Two phases so a patch set is all-or-nothing: plan (and validate) every
-		// patch before any workspace mutation, so an unclean or oversized later
-		// patch cannot leave earlier patches partially applied. The staged
-		// overlay lets sequential patches in one set observe prior results in
-		// both dry-run and real apply.
-		const stagedContents = new Map<string, string | null>()
-		const plannedOps: Array<{
-			workspacePath: string
-			sourceWorkspacePath: string
-			isDelete: boolean
-			isRename: boolean
-			nextContent: string
-		}> = []
-		for (const { patch, header } of parsedSections) {
-			const resolvedNames = resolveUnifiedDiffFileNames(patch, header)
-			// Keep formatPatch / isDelete aligned with the names we actually used.
-			patch.oldFileName = resolvedNames.oldFileName
-			patch.newFileName = resolvedNames.newFileName
-			const oldPath = stripUnifiedDiffPath(resolvedNames.oldFileName)
-			const newPath = stripUnifiedDiffPath(resolvedNames.newFileName)
-			const targetPath = newPath ?? oldPath
-			const sourcePath = oldPath ?? newPath
-			if (!targetPath || !sourcePath) {
-				throw new Error('git apply patch is missing a target file path.')
-			}
-			const workspacePath = resolveRepoWorkspacePath(
-				targetPath,
-				repoSessionWorkspacePrefix,
-			)
-			const sourceWorkspacePath = resolveRepoWorkspacePath(
-				sourcePath,
-				repoSessionWorkspacePrefix,
-			)
-			await this.assertWorkspaceEditTargetIsFile({
-				path: targetPath,
-				kind: 'applyPatch',
-			})
-			if (sourcePath !== targetPath) {
-				await this.assertWorkspaceEditTargetIsFile({
-					path: sourcePath,
-					kind: 'applyPatch',
-				})
-			}
-			const stagedContent = stagedContents.get(sourceWorkspacePath)
-			let currentContent: string
-			try {
-				currentContent =
-					stagedContent !== undefined
-						? (stagedContent ?? '')
-						: ((await this.workspace.readFile(sourceWorkspacePath)) ?? '')
-			} catch (error) {
-				this.remapWorkspaceEisdirError(error, 'applyPatch', sourcePath)
-			}
-			const nextContent = applyPatch(currentContent, patch)
-			if (nextContent === false) {
-				throw new Error(
-					`git apply patch did not apply cleanly to ${targetPath}.`,
-				)
-			}
-			const patchedByteLength = measureRepoSourceFileBytes(nextContent)
-			if (patchedByteLength > maxRepoSourceFileBytes) {
-				throw new Error(
-					buildRepoLargeFileMessage({
-						path: targetPath,
-						byteLength: patchedByteLength,
-					}),
-				)
-			}
-			const isDelete = resolvedNames.newFileName === '/dev/null'
-			const isRename = Boolean(oldPath && newPath && oldPath !== newPath)
-			if (isDelete) {
-				stagedContents.set(workspacePath, null)
-			} else {
-				stagedContents.set(workspacePath, nextContent)
-				if (isRename) {
-					stagedContents.set(sourceWorkspacePath, null)
-				}
-			}
-			plannedOps.push({
-				workspacePath,
-				sourceWorkspacePath,
-				isDelete,
-				isRename,
-				nextContent,
-			})
-			edits.push({
-				path: targetPath,
-				changed: nextContent !== currentContent,
-				content: nextContent,
-				diff: formatPatch(patch),
-			})
-		}
-		if (!input.dryRun) {
-			for (const op of plannedOps) {
-				if (op.isDelete) {
-					await this.workspace.rm(op.workspacePath, { force: true })
-				} else {
-					try {
-						await this.workspace.writeFile(op.workspacePath, op.nextContent)
-					} catch (error) {
-						this.remapWorkspaceEisdirError(
-							error,
-							'applyPatch',
-							toExternalRepoPath(op.workspacePath, repoSessionWorkspacePrefix),
-						)
-					}
-					if (op.isRename) {
-						await this.workspace.rm(op.sourceWorkspacePath, { force: true })
-					}
-				}
-			}
-		}
-		return {
-			dryRun: input.dryRun ?? false,
-			totalChanged: edits.filter((edit) => edit.changed).length,
-			edits,
-		}
-	}
-
-	async applyPatch(input: {
+	applyPatch(input: {
 		sessionId: string
 		userId: OwnerId
 		patch: string
 		dryRun?: boolean
 	}): Promise<RepoSessionApplyEditsResult> {
-		const { sessionRow } = await this.getSessionState(
-			input.sessionId,
-			input.userId,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				RepoSessionApplyEditsResult,
+				unknown
+			> {
+				const { sessionRow } = yield* this.getSessionState(
+					input.sessionId,
+					input.userId,
+				)
+				const result = yield* this.applyUnifiedDiff({
+					patch: input.patch,
+					dryRun: input.dryRun,
+				})
+				if (!input.dryRun) {
+					yield* updateRepoSession(this.env, {
+						id: input.sessionId,
+						userId: sessionRow.user_id,
+						lastCheckpointAt: yield* nowIso(),
+					})
+					this.refreshStoredEstimate(input.sessionId, sessionRow.user_id)
+				}
+				return result
+			}),
 		)
-		const result = await this.applyUnifiedDiff({
-			patch: input.patch,
-			dryRun: input.dryRun,
-		})
-		if (!input.dryRun) {
-			await updateRepoSession(this.env, {
-				id: input.sessionId,
-				userId: sessionRow.user_id,
-				lastCheckpointAt: nowIso(),
-			})
-			this.refreshStoredEstimate(input.sessionId, sessionRow.user_id)
-		}
-		return result
 	}
 
-	async sessionStatus(input: { sessionId: string; userId: OwnerId }) {
-		await this.getSessionState(input.sessionId, input.userId)
-		return (await this.ensureGit()).status({ dir: repoSessionWorkspacePrefix })
+	sessionStatus(input: { sessionId: string; userId: OwnerId }) {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				yield* this.getSessionState(input.sessionId, input.userId)
+				return yield* this.ensureGit().pipe(
+					Effect.flatMap((git) =>
+						repoSessionIo('Git.status', () =>
+							git.status({ dir: repoSessionWorkspacePrefix }),
+						),
+					),
+				)
+			}),
+		)
 	}
 
-	async sessionDiff(input: { sessionId: string; userId: OwnerId }) {
-		await this.getSessionState(input.sessionId, input.userId)
-		return (await this.ensureGit()).diff({ dir: repoSessionWorkspacePrefix })
+	sessionDiff(input: { sessionId: string; userId: OwnerId }) {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				yield* this.getSessionState(input.sessionId, input.userId)
+				return yield* this.ensureGit().pipe(
+					Effect.flatMap((git) =>
+						repoSessionIo('Git.diff', () =>
+							git.diff({ dir: repoSessionWorkspacePrefix }),
+						),
+					),
+				)
+			}),
+		)
 	}
 
-	async sessionLog(input: {
-		sessionId: string
-		userId: OwnerId
-		depth?: number
-	}) {
-		await this.getSessionState(input.sessionId, input.userId)
-		return (await this.ensureGit()).log({
-			dir: repoSessionWorkspacePrefix,
-			depth: input.depth,
-		})
+	sessionLog(input: { sessionId: string; userId: OwnerId; depth?: number }) {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				yield* this.getSessionState(input.sessionId, input.userId)
+				return yield* this.ensureGit().pipe(
+					Effect.flatMap((git) =>
+						repoSessionIo('Git.log', () =>
+							git.log({
+								dir: repoSessionWorkspacePrefix,
+								depth: input.depth,
+							}),
+						),
+					),
+				)
+			}),
+		)
 	}
 
-	async sessionCommit(input: {
+	sessionCommit(input: {
 		sessionId: string
 		userId: OwnerId
 		message: string
 	}) {
-		const { sessionRow } = await this.getSessionState(
-			input.sessionId,
-			input.userId,
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const { sessionRow } = yield* this.getSessionState(
+					input.sessionId,
+					input.userId,
+				)
+				if (!input.message.trim()) {
+					return yield* Effect.fail(
+						new Error('Commit message cannot be empty.'),
+					)
+				}
+				yield* this.ensureGit().pipe(
+					Effect.flatMap((git) =>
+						repoSessionIo('Git.add', () =>
+							git.add({
+								dir: repoSessionWorkspacePrefix,
+								filepath: '.',
+							}),
+						),
+					),
+				)
+				const commit = yield* this.ensureGit().pipe(
+					Effect.flatMap((git) =>
+						repoSessionIo('Git.commit', () =>
+							git.commit({
+								dir: repoSessionWorkspacePrefix,
+								message: input.message,
+								author: sessionCommitAuthor,
+							}),
+						),
+					),
+				)
+				yield* updateRepoSession(this.env, {
+					id: input.sessionId,
+					userId: sessionRow.user_id,
+					lastCheckpointAt: yield* nowIso(),
+					lastCheckpointCommit: commit.oid,
+				})
+				this.refreshStoredEstimate(input.sessionId, sessionRow.user_id)
+				return {
+					oid: commit.oid,
+					message: input.message,
+				}
+			}),
 		)
-		if (!input.message.trim()) {
-			throw new Error('Commit message cannot be empty.')
-		}
-		await (
-			await this.ensureGit()
-		).add({
-			dir: repoSessionWorkspacePrefix,
-			filepath: '.',
-		})
-		const commit = await (
-			await this.ensureGit()
-		).commit({
-			dir: repoSessionWorkspacePrefix,
-			message: input.message,
-			author: sessionCommitAuthor,
-		})
-		await updateRepoSession(this.env, {
-			id: input.sessionId,
-			userId: sessionRow.user_id,
-			lastCheckpointAt: nowIso(),
-			lastCheckpointCommit: commit.oid,
-		})
-		this.refreshStoredEstimate(input.sessionId, sessionRow.user_id)
-		return {
-			oid: commit.oid,
-			message: input.message,
-		}
 	}
 
-	async restorePublishedSkill(input: {
+	restorePublishedSkill(input: {
 		sessionId: string
 		userId: OwnerId
 		commit: string
 		name: string
 	}) {
-		const { sessionRow } = await this.getSessionState(
-			input.sessionId,
-			input.userId,
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const { sessionRow } = yield* this.getSessionState(
+					input.sessionId,
+					input.userId,
+				)
+				const { readPublishedSourceSnapshot } = yield* repoSessionIo(
+					'import.#worker/package-runtime/published-runtime-artifacts.ts',
+					() =>
+						import('#worker/package-runtime/published-runtime-artifacts.ts'),
+				)
+				const { planSkillRestore } = yield* repoSessionIo(
+					'import.#worker/package-registry/skill-history.ts',
+					() => import('#worker/package-registry/skill-history.ts'),
+				)
+				const { snapshotStringToBytes } = yield* repoSessionIo(
+					'import.#universal/package-file-media.ts',
+					() => import('#universal/package-file-media.ts'),
+				)
+				const snapshot = yield* legacy('readPublishedSourceSnapshot', () =>
+					readPublishedSourceSnapshot({
+						env: this.env,
+						sourceId: sessionRow.source_id,
+						publishedCommit: input.commit,
+					}),
+				)
+				if (!snapshot)
+					return yield* Effect.fail(
+						new Error('This published snapshot is unavailable.'),
+					)
+				const plan = planSkillRestore({
+					name: input.name,
+					current: yield* this.collectWorkspaceFiles(),
+					previous: snapshot.files,
+				})
+				for (const [path, content] of plan.writes) {
+					yield* repoSessionIo('Workspace.writeFileBytes', () =>
+						this.workspace.writeFileBytes(
+							resolveRepoWorkspacePath(path, repoSessionWorkspacePrefix),
+							snapshotStringToBytes(content, path),
+						),
+					)
+				}
+				for (const path of plan.deletes)
+					yield* repoSessionIo('Workspace.rm', () =>
+						this.workspace.rm(
+							resolveRepoWorkspacePath(path, repoSessionWorkspacePrefix),
+							{ force: true },
+						),
+					)
+				yield* updateRepoSession(this.env, {
+					id: input.sessionId,
+					userId: sessionRow.user_id,
+					lastCheckpointAt: yield* nowIso(),
+				})
+				this.refreshStoredEstimate(input.sessionId, sessionRow.user_id)
+				return { changed: plan.writes.length > 0 || plan.deletes.length > 0 }
+			}),
 		)
-		const { readPublishedSourceSnapshot } =
-			await import('#worker/package-runtime/published-runtime-artifacts.ts')
-		const { planSkillRestore } =
-			await import('#worker/package-registry/skill-history.ts')
-		const { snapshotStringToBytes } =
-			await import('#universal/package-file-media.ts')
-		const snapshot = await readPublishedSourceSnapshot({
-			env: this.env,
-			sourceId: sessionRow.source_id,
-			publishedCommit: input.commit,
-		})
-		if (!snapshot) throw new Error('This published snapshot is unavailable.')
-		const plan = planSkillRestore({
-			name: input.name,
-			current: await this.collectWorkspaceFiles(),
-			previous: snapshot.files,
-		})
-		for (const [path, content] of plan.writes) {
-			await this.workspace.writeFileBytes(
-				resolveRepoWorkspacePath(path, repoSessionWorkspacePrefix),
-				snapshotStringToBytes(content, path),
-			)
-		}
-		for (const path of plan.deletes)
-			await this.workspace.rm(
-				resolveRepoWorkspacePath(path, repoSessionWorkspacePrefix),
-				{ force: true },
-			)
-		await updateRepoSession(this.env, {
-			id: input.sessionId,
-			userId: sessionRow.user_id,
-			lastCheckpointAt: nowIso(),
-		})
-		this.refreshStoredEstimate(input.sessionId, sessionRow.user_id)
-		return { changed: plan.writes.length > 0 || plan.deletes.length > 0 }
 	}
 
-	async restoreFiles(input: {
+	restoreFiles(input: {
 		sessionId: string
 		userId: OwnerId
 		paths: Array<string>
 		commit?: string
 	}) {
-		const { sessionRow } = await this.getSessionState(
-			input.sessionId,
-			input.userId,
-		)
-		if (input.paths.length === 0) {
-			throw new Error('Provide at least one path to restore.')
-		}
-		const commit = input.commit ?? sessionRow.base_commit
-		const { git } = await loadIsomorphicGit()
-		const plannedRestores: Array<{
-			path: string
-			workspacePath: string
-			// Raw blob bytes: decoding to a string would corrupt binary files
-			// (invalid UTF-8 becomes U+FFFD), so restores write bytes verbatim.
-			bytes: Uint8Array
-		}> = []
-		for (const path of input.paths) {
-			const trimmedPath = path.trim()
-			if (!trimmedPath) {
-				throw new Error('Restore paths cannot be empty.')
-			}
-			try {
-				const result = await git.readBlob({
-					fs: this.rawGitFileSystem,
-					dir: repoSessionWorkspacePrefix,
-					oid: commit,
-					filepath: trimmedPath,
-				})
-				plannedRestores.push({
-					path: trimmedPath,
-					workspacePath: resolveRepoWorkspacePath(
-						trimmedPath,
-						repoSessionWorkspacePrefix,
-					),
-					bytes: result.blob,
-				})
-			} catch (error) {
-				throw new Error(
-					`Path "${trimmedPath}" was not found at commit ${commit}.`,
-					{ cause: error },
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const { sessionRow } = yield* this.getSessionState(
+					input.sessionId,
+					input.userId,
 				)
-			}
-		}
-		for (const restore of plannedRestores) {
-			await this.workspace.writeFileBytes(restore.workspacePath, restore.bytes)
-		}
-		await updateRepoSession(this.env, {
-			id: input.sessionId,
-			userId: sessionRow.user_id,
-			lastCheckpointAt: nowIso(),
-		})
-		this.refreshStoredEstimate(input.sessionId, sessionRow.user_id)
-		return {
-			commit,
-			restored: plannedRestores.map((restore) => restore.path),
-		}
+				if (input.paths.length === 0) {
+					return yield* Effect.fail(
+						new Error('Provide at least one path to restore.'),
+					)
+				}
+				const commit = input.commit ?? sessionRow.base_commit
+				const { git } = yield* legacy('loadIsomorphicGit', () =>
+					loadIsomorphicGit(),
+				)
+				const plannedRestores: Array<{
+					path: string
+					workspacePath: string
+					// Raw blob bytes: decoding to a string would corrupt binary files
+					// (invalid UTF-8 becomes U+FFFD), so restores write bytes verbatim.
+					bytes: Uint8Array
+				}> = []
+				for (const path of input.paths) {
+					const trimmedPath = path.trim()
+					if (!trimmedPath) {
+						return yield* Effect.fail(
+							new Error('Restore paths cannot be empty.'),
+						)
+					}
+					const restore = yield* repoSessionIo('Git.readBlob', () =>
+						git.readBlob({
+							fs: this.rawGitFileSystem,
+							dir: repoSessionWorkspacePrefix,
+							oid: commit,
+							filepath: trimmedPath,
+						}),
+					).pipe(
+						Effect.flatMap((result) =>
+							Effect.try({
+								try: () => ({
+									path: trimmedPath,
+									workspacePath: resolveRepoWorkspacePath(
+										trimmedPath,
+										repoSessionWorkspacePrefix,
+									),
+									bytes: result.blob,
+								}),
+								catch: (error) => error,
+							}),
+						),
+						Effect.mapError(
+							(error) =>
+								new Error(
+									`Path "${trimmedPath}" was not found at commit ${commit}.`,
+									{ cause: error },
+								),
+						),
+					)
+					plannedRestores.push(restore)
+				}
+				for (const restore of plannedRestores) {
+					yield* repoSessionIo('Workspace.writeFileBytes', () =>
+						this.workspace.writeFileBytes(restore.workspacePath, restore.bytes),
+					)
+				}
+				yield* updateRepoSession(this.env, {
+					id: input.sessionId,
+					userId: sessionRow.user_id,
+					lastCheckpointAt: yield* nowIso(),
+				})
+				this.refreshStoredEstimate(input.sessionId, sessionRow.user_id)
+				return {
+					commit,
+					restored: plannedRestores.map((restore) => restore.path),
+				}
+			}),
+		)
 	}
 
-	async tree(input: {
+	tree(input: {
 		sessionId: string
 		userId: OwnerId
 		path?: string | null
 		maxDepth?: number
 	}): Promise<RepoSessionTreeResult> {
-		const { sessionRow } = await this.getSessionState(
-			input.sessionId,
-			input.userId,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				RepoSessionTreeResult,
+				unknown
+			> {
+				const { sessionRow } = yield* this.getSessionState(
+					input.sessionId,
+					input.userId,
+				)
+				yield* this.touchRepoSession(sessionRow)
+				const root = resolveRepoWorkspacePath(
+					input.path?.trim() ||
+						sessionRow.source_root ||
+						repoSessionWorkspacePrefix,
+					repoSessionWorkspacePrefix,
+				)
+				const tree = yield* repoSessionIo('RepoSession.state.walkTree', () =>
+					this.state.walkTree(root, {
+						maxDepth: input.maxDepth,
+					}),
+				)
+				return toRepoSessionTreeResult({
+					node: tree,
+					workspacePrefix: repoSessionWorkspacePrefix,
+				})
+			}),
 		)
-		await this.touchRepoSession(sessionRow)
-		const root = resolveRepoWorkspacePath(
-			input.path?.trim() ||
-				sessionRow.source_root ||
-				repoSessionWorkspacePrefix,
-			repoSessionWorkspacePrefix,
-		)
-		const tree = await this.state.walkTree(root, {
-			maxDepth: input.maxDepth,
-		})
-		return toRepoSessionTreeResult({
-			node: tree,
-			workspacePrefix: repoSessionWorkspacePrefix,
-		})
 	}
 
-	async applyEdits(input: {
+	applyEdits(input: {
 		sessionId: string
 		userId: OwnerId
 		edits: Array<RepoSessionEdit>
 		dryRun?: boolean
 		rollbackOnError?: boolean
 	}): Promise<RepoSessionApplyEditsResult> {
-		const { sessionRow } = await this.getSessionState(
-			input.sessionId,
-			input.userId,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				RepoSessionApplyEditsResult,
+				unknown
+			> {
+				const { sessionRow } = yield* this.getSessionState(
+					input.sessionId,
+					input.userId,
+				)
+				const result = yield* this.applyWorkspaceEdits(input)
+				if (!input.dryRun) {
+					yield* updateRepoSession(this.env, {
+						id: input.sessionId,
+						userId: sessionRow.user_id,
+						lastCheckpointAt: yield* nowIso(),
+					})
+					this.refreshStoredEstimate(input.sessionId, sessionRow.user_id)
+				}
+				return result
+			}),
 		)
-		const result = await this.applyWorkspaceEdits(input)
-		if (!input.dryRun) {
-			await updateRepoSession(this.env, {
-				id: input.sessionId,
-				userId: sessionRow.user_id,
-				lastCheckpointAt: nowIso(),
-			})
-			this.refreshStoredEstimate(input.sessionId, sessionRow.user_id)
-		}
-		return result
 	}
 
-	async runChecks(input: {
+	runChecks(input: {
 		sessionId: string
 		userId: OwnerId
 		expectedPackageScope?: string
@@ -3024,77 +3751,88 @@ class RepoSessionBase extends DurableObject<Env> {
 		 */
 		enforceCredentialStamp?: boolean
 	}): Promise<RepoSessionCheckRun> {
-		const { sessionRow, source } = await this.getSessionState(
-			input.sessionId,
-			input.userId,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				RepoSessionCheckRun,
+				unknown
+			> {
+				const { sessionRow, source } = yield* this.getSessionState(
+					input.sessionId,
+					input.userId,
+				)
+				// One workspace walk yields both the checked tree and its hash; the
+				// checks themselves run off this Durable Object.
+				const snapshot = yield* this.collectWorkspacePublishWorkTree(source)
+				const result = yield* this.runSessionTreeChecks({
+					tree: snapshot.tree,
+					userId: input.userId,
+					checks: {
+						mode: 'session',
+						manifestPath: source.manifest_path,
+						sourceRoot: source.source_root || '/',
+						baseUrl: source.source_root,
+						sourceId: source.id,
+						// Honor an explicit scope even on a still-plain repo: promote
+						// runs package checks before flipping entity_kind.
+						...(input.expectedPackageScope !== undefined
+							? { expectedPackageScope: input.expectedPackageScope }
+							: {}),
+						...(input.requirePackageDocs === false
+							? { requirePackageDocs: false }
+							: {}),
+						...(input.enforceCredentialStamp === false
+							? { enforceCredentialStamp: false }
+							: {}),
+					},
+				})
+				const publicResult = {
+					ok: result.ok,
+					results: result.results,
+					manifest: result.manifest,
+				}
+				const runId = crypto.randomUUID()
+				const treeHash = snapshot.treeHash
+				const checkedAt = yield* nowIso()
+				yield* updateRepoSession(this.env, {
+					id: input.sessionId,
+					userId: sessionRow.user_id,
+					lastCheckRunId: runId,
+					lastCheckTreeHash: treeHash,
+					lastCheckpointAt: checkedAt,
+				})
+				yield* this.writeCheckStatus({
+					runId,
+					treeHash,
+					checkedAt,
+					ok: publicResult.ok,
+					results: publicResult.results.map((entry) => ({
+						kind: entry.kind,
+						ok: entry.ok,
+						message: entry.message,
+					})),
+				})
+				this.refreshStoredEstimate(input.sessionId, sessionRow.user_id)
+				return {
+					...publicResult,
+					runId,
+					treeHash,
+					checkedAt,
+				}
+			}),
 		)
-		// One workspace walk yields both the checked tree and its hash; the
-		// checks themselves run off this Durable Object.
-		const snapshot = await this.collectWorkspacePublishWorkTree(source)
-		const result = await this.runSessionTreeChecks({
-			tree: snapshot.tree,
-			userId: input.userId,
-			checks: {
-				mode: 'session',
-				manifestPath: source.manifest_path,
-				sourceRoot: source.source_root || '/',
-				baseUrl: source.source_root,
-				sourceId: source.id,
-				// Honor an explicit scope even on a still-plain repo: promote
-				// runs package checks before flipping entity_kind.
-				...(input.expectedPackageScope !== undefined
-					? { expectedPackageScope: input.expectedPackageScope }
-					: {}),
-				...(input.requirePackageDocs === false
-					? { requirePackageDocs: false }
-					: {}),
-				...(input.enforceCredentialStamp === false
-					? { enforceCredentialStamp: false }
-					: {}),
-			},
-		})
-		const publicResult = {
-			ok: result.ok,
-			results: result.results,
-			manifest: result.manifest,
-		}
-		const runId = crypto.randomUUID()
-		const treeHash = snapshot.treeHash
-		const checkedAt = nowIso()
-		await updateRepoSession(this.env, {
-			id: input.sessionId,
-			userId: sessionRow.user_id,
-			lastCheckRunId: runId,
-			lastCheckTreeHash: treeHash,
-			lastCheckpointAt: checkedAt,
-		})
-		await this.writeCheckStatus({
-			runId,
-			treeHash,
-			checkedAt,
-			ok: publicResult.ok,
-			results: publicResult.results.map((entry) => ({
-				kind: entry.kind,
-				ok: entry.ok,
-				message: entry.message,
-			})),
-		})
-		this.refreshStoredEstimate(input.sessionId, sessionRow.user_id)
-		return {
-			...publicResult,
-			runId,
-			treeHash,
-			checkedAt,
-		}
 	}
 
-	async getCheckStatus(input: { sessionId: string; userId: OwnerId }) {
-		const { sessionRow } = await this.getSessionState(
-			input.sessionId,
-			input.userId,
+	getCheckStatus(input: { sessionId: string; userId: OwnerId }) {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const { sessionRow } = yield* this.getSessionState(
+					input.sessionId,
+					input.userId,
+				)
+				yield* this.touchRepoSession(sessionRow)
+				return yield* this.readCheckStatus()
+			}),
 		)
-		await this.touchRepoSession(sessionRow)
-		return this.readCheckStatus()
 	}
 
 	/**
@@ -3104,41 +3842,48 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * `force`, so the destructive-overwrite gate stays intact. Do not use this
 	 * to weaken `publishFromExternalRef` / packageSave (those keep real checks).
 	 */
-	async acceptCurrentTreeForPublish(input: {
+	acceptCurrentTreeForPublish(input: {
 		sessionId: string
 		userId: OwnerId
 	}): Promise<RepoSessionCheckStatus> {
-		const { sessionRow } = await this.getSessionState(
-			input.sessionId,
-			input.userId,
-		)
-		const runId = crypto.randomUUID()
-		const treeHash = await this.computeTreeHash()
-		const checkedAt = nowIso()
-		const status: RepoSessionCheckStatus = {
-			runId,
-			treeHash,
-			checkedAt,
-			ok: true,
-			results: [
-				{
-					kind: 'manifest',
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				RepoSessionCheckStatus,
+				unknown
+			> {
+				const { sessionRow } = yield* this.getSessionState(
+					input.sessionId,
+					input.userId,
+				)
+				const runId = crypto.randomUUID()
+				const treeHash = yield* this.computeTreeHash()
+				const checkedAt = yield* nowIso()
+				const status: RepoSessionCheckStatus = {
+					runId,
+					treeHash,
+					checkedAt,
 					ok: true,
-					message:
-						'Publish checks accepted without running validators (trusted opt-out).',
-				},
-			],
-		}
-		await updateRepoSession(this.env, {
-			id: input.sessionId,
-			userId: sessionRow.user_id,
-			lastCheckRunId: runId,
-			lastCheckTreeHash: treeHash,
-			lastCheckpointAt: checkedAt,
-		})
-		await this.writeCheckStatus(status)
-		this.refreshStoredEstimate(input.sessionId, sessionRow.user_id)
-		return status
+					results: [
+						{
+							kind: 'manifest',
+							ok: true,
+							message:
+								'Publish checks accepted without running validators (trusted opt-out).',
+						},
+					],
+				}
+				yield* updateRepoSession(this.env, {
+					id: input.sessionId,
+					userId: sessionRow.user_id,
+					lastCheckRunId: runId,
+					lastCheckTreeHash: treeHash,
+					lastCheckpointAt: checkedAt,
+				})
+				yield* this.writeCheckStatus(status)
+				this.refreshStoredEstimate(input.sessionId, sessionRow.user_id)
+				return status
+			}),
+		)
 	}
 
 	/**
@@ -3149,72 +3894,86 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * files come from a short-TTL KV entry written by the orchestrating
 	 * checks run.
 	 */
-	async runIsolatedCheckPhase(
+	runIsolatedCheckPhase(
 		input: IsolatedCheckPhaseRequest,
 	): Promise<IsolatedCheckPhaseOutcome> {
-		if (
-			!isolatedCheckStagingKeyBelongsToUser({
-				stagingKey: input.stagingKey,
-				userId: input.userId,
-			})
-		) {
-			return {
-				ok: false,
-				failureOrigin: 'platform',
-				message:
-					'Isolated check phase staging key does not belong to the requesting user.',
-			}
-		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
-			sourceFiles?: Record<string, string>
-		}>(input.stagingKey, 'json')
-		const sourceFiles = staged?.sourceFiles
-		if (!sourceFiles) {
-			return {
-				ok: false,
-				failureOrigin: 'platform',
-				message:
-					'Isolated check phase staging data expired or is missing; run the checks again.',
-			}
-		}
-		if (input.phase === 'bundle-chunk') {
-			return await validatePackageBundles({
-				env: this.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				sourceFiles,
-				entryPoints: input.bundleTargets,
-			})
-		}
-		if (input.phase === 'typecheck') {
-			return await runPackageTypecheckLanguageService({
-				sourceFiles,
-				targets: input.typecheckTargets,
-			})
-		}
-		if (input.phase === 'credentials-plan') {
-			return {
-				ok: true,
-				message: '',
-				credentialPlan: await planCredentialTreeScan(
-					sourceFiles,
-					input.maxChunkAstNodes,
-				),
-			}
-		}
-		if (input.phase === 'credentials-chunk') {
-			return {
-				ok: true,
-				message: '',
-				credentialChunkModules: await scanCredentialTreeChunkModules(
-					sourceFiles,
-					input.chunk,
-				),
-			}
-		}
-		const exhaustive: never = input
-		throw new Error(
-			`Unsupported isolated check phase: ${JSON.stringify(exhaustive)}`,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				IsolatedCheckPhaseOutcome,
+				unknown
+			> {
+				if (
+					!isolatedCheckStagingKeyBelongsToUser({
+						stagingKey: input.stagingKey,
+						userId: input.userId,
+					})
+				) {
+					return {
+						ok: false,
+						failureOrigin: 'platform',
+						message:
+							'Isolated check phase staging key does not belong to the requesting user.',
+					}
+				}
+				const staged = yield* repoSessionIo('KV.get', () =>
+					this.env.BUNDLE_ARTIFACTS_KV.get<{
+						sourceFiles?: Record<string, string>
+					}>(input.stagingKey, 'json'),
+				)
+				const sourceFiles = staged?.sourceFiles
+				if (!sourceFiles) {
+					return {
+						ok: false,
+						failureOrigin: 'platform',
+						message:
+							'Isolated check phase staging data expired or is missing; run the checks again.',
+					}
+				}
+				if (input.phase === 'bundle-chunk') {
+					return yield* legacy('validatePackageBundles', () =>
+						validatePackageBundles({
+							env: this.env,
+							baseUrl: input.baseUrl,
+							userId: input.userId,
+							sourceFiles,
+							entryPoints: input.bundleTargets,
+						}),
+					)
+				}
+				if (input.phase === 'typecheck') {
+					return yield* legacy('runPackageTypecheckLanguageService', () =>
+						runPackageTypecheckLanguageService({
+							sourceFiles,
+							targets: input.typecheckTargets,
+						}),
+					)
+				}
+				if (input.phase === 'credentials-plan') {
+					return {
+						ok: true,
+						message: '',
+						credentialPlan: yield* legacy('planCredentialTreeScan', () =>
+							planCredentialTreeScan(sourceFiles, input.maxChunkAstNodes),
+						),
+					}
+				}
+				if (input.phase === 'credentials-chunk') {
+					return {
+						ok: true,
+						message: '',
+						credentialChunkModules: yield* legacy(
+							'scanCredentialTreeChunkModules',
+							() => scanCredentialTreeChunkModules(sourceFiles, input.chunk),
+						),
+					}
+				}
+				const exhaustive: never = input
+				return yield* Effect.fail(
+					new Error(
+						`Unsupported isolated check phase: ${JSON.stringify(exhaustive)}`,
+					),
+				)
+			}),
 		)
 	}
 
@@ -3223,14 +3982,23 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * CPU reset of this isolate can still be reported against that step.
 	 */
 	private checkStepRecorder() {
-		return async (step: RepoCheckStep) => {
-			await this.ctx.storage.put(lastCheckStepStorageKey, step)
-			await this.ctx.storage.sync()
-		}
+		return (step: RepoCheckStep) =>
+			runEdge(
+				Effect.gen({ self: this }, function* () {
+					yield* repoSessionIo('RepoSession.storage.put.checkStep', () =>
+						this.ctx.storage.put(lastCheckStepStorageKey, step),
+					)
+					yield* repoSessionIo('RepoSession.storage.sync', () =>
+						this.ctx.storage.sync(),
+					)
+				}),
+			)
 	}
 
-	private async clearCheckStep() {
-		await this.ctx.storage.delete(lastCheckStepStorageKey)
+	private clearCheckStep() {
+		return repoSessionIo('RepoSession.storage.delete.checkStep', () =>
+			this.ctx.storage.delete(lastCheckStepStorageKey),
+		).pipe(Effect.asVoid)
 	}
 
 	/**
@@ -3250,26 +4018,37 @@ class RepoSessionBase extends DurableObject<Env> {
 	}
 
 	/** Checks over a collected session tree, run through the publish runner. */
-	private async runSessionTreeChecks(input: {
+	private runSessionTreeChecks(input: {
 		tree: PublishWorkTree
 		userId: OwnerId
 		checks: PublishWorkChecksInput
 	}) {
-		const runner = this.publishWorkRunner()
-		const stagingKey = await runner.stage({
-			userId: input.userId,
-			tree: input.tree,
-		})
-		try {
-			return await bindPublishHeavyWork({
+		return Effect.gen({ self: this }, function* () {
+			const runner = this.publishWorkRunner()
+			const stagingKey = yield* runner.stage({
+				userId: input.userId,
+				tree: input.tree,
+			})
+			const work = bindPublishHeavyWork({
 				runner,
 				stagingKey,
 				userId: input.userId,
-			}).runChecks(input.checks)
-		} finally {
-			await runner.discard(stagingKey)
-			if (!runner.isolated) await this.clearCheckStep()
-		}
+			})
+			const result = yield* Effect.exit(
+				outbound(
+					'PublishHeavyWork.runChecks',
+					() => work.runChecks(input.checks),
+					{
+						timeout: Number.POSITIVE_INFINITY,
+					},
+				).pipe(Effect.mapError(outboundCause)),
+			)
+			yield* runner.discard(stagingKey)
+			if (!runner.isolated) yield* this.clearCheckStep()
+			return Exit.isSuccess(result)
+				? result.value
+				: yield* Effect.failCause(result.cause)
+		})
 	}
 
 	/**
@@ -3277,75 +4056,96 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * Ancestry against the published commit is settled before the clone's git
 	 * objects are dropped.
 	 */
-	private async cloneExternalRefFiles(request: ExternalRefCloneRequest) {
-		if (request.source.user_id !== request.userId) {
-			throw new Error('Repo source was not found for this user.')
-		}
-		const phaseTimings: PublishPhaseTimings = {}
-		const { publishClone } = await this.cloneExternalRefForPublish({
-			source: request.source,
-			commit: request.commit,
-			...(request.branch ? { branch: request.branch } : {}),
-			expectedHead: request.expectedHead,
-			phaseTimings,
+	private cloneExternalRefFiles(request: ExternalRefCloneRequest) {
+		return Effect.gen({ self: this }, function* () {
+			if (request.source.user_id !== request.userId) {
+				return yield* Effect.fail(
+					new Error('Repo source was not found for this user.'),
+				)
+			}
+			const phaseTimings: PublishPhaseTimings = {}
+			const { publishClone } = yield* this.cloneExternalRefForPublish({
+				source: request.source,
+				commit: request.commit,
+				...(request.branch ? { branch: request.branch } : {}),
+				expectedHead: request.expectedHead,
+				phaseTimings,
+			})
+			const { previousCommit } = request
+			const isFastForward =
+				previousCommit && previousCommit !== request.commit
+					? yield* repoSessionIo('publishClone.isAncestorCommit', () =>
+							publishClone.isAncestorCommit({
+								ancestor: previousCommit,
+								descendant: request.commit,
+							}),
+						)
+					: null
+			// Drop the pack before flattening the tree so both are never resident.
+			yield* repoSessionIo('publishClone.releaseGitObjects', () =>
+				publishClone.releaseGitObjects(),
+			)
+			// Always collect a binary-safe snapshot. Do not skip this based on the
+			// pre-clone D1 row: a concurrent snapshot-failure revert can clear
+			// published_commit so publish still finalizes, and UTF-8 check source
+			// files would corrupt PNG magic.
+			const collected = yield* repoSessionIo('publishClone.collectFiles', () =>
+				publishClone.collectFiles({
+					sourceRoot: request.source.source_root,
+				}),
+			)
+			const tree: PublishWorkTree = {
+				files: collected.files,
+				kodyIgnoredDeclarationFiles: publishWorkIgnoredDeclarationFiles(
+					collected.ignoredPaths,
+				),
+			}
+			return {
+				tree,
+				headCommit: publishClone.headCommit,
+				isFastForward,
+				phaseTimings,
+			}
 		})
-		const isFastForward =
-			request.previousCommit && request.previousCommit !== request.commit
-				? await publishClone.isAncestorCommit({
-						ancestor: request.previousCommit,
-						descendant: request.commit,
-					})
-				: null
-		// Drop the pack before flattening the tree so both are never resident.
-		await publishClone.releaseGitObjects()
-		// Always collect a binary-safe snapshot. Do not skip this based on the
-		// pre-clone D1 row: a concurrent snapshot-failure revert can clear
-		// published_commit so publish still finalizes, and UTF-8 check source
-		// files would corrupt PNG magic.
-		const collected = await publishClone.collectFiles({
-			sourceRoot: request.source.source_root,
-		})
-		const tree: PublishWorkTree = {
-			files: collected.files,
-			kodyIgnoredDeclarationFiles: publishWorkIgnoredDeclarationFiles(
-				collected.ignoredPaths,
-			),
-		}
-		return {
-			tree,
-			headCommit: publishClone.headCommit,
-			isFastForward,
-			phaseTimings,
-		}
 	}
 
 	/**
 	 * Throwaway-isolate half of `publishWorkRunner().cloneExternalRef`: clone,
 	 * collect, settle ancestry, and stage the tree for the publish steps.
 	 */
-	async runIsolatedExternalRefClone(
+	runIsolatedExternalRefClone(
 		request: ExternalRefCloneRequest,
 	): Promise<ExternalRefCloneResult> {
-		const recordCheckStep = this.checkStepRecorder()
-		await recordCheckStep('clone')
-		// A memory or CPU reset kills this isolate before `finally`, leaving the
-		// step for `takeLastCheckStep`.
-		try {
-			const cloned = await this.cloneExternalRefFiles(request)
-			const stagingKey = await stagePublishWorkFiles({
-				kv: this.env.BUNDLE_ARTIFACTS_KV,
-				userId: request.userId,
-				tree: cloned.tree,
-			})
-			return {
-				stagingKey,
-				headCommit: cloned.headCommit,
-				isFastForward: cloned.isFastForward,
-				phaseTimings: cloned.phaseTimings,
-			}
-		} finally {
-			await this.clearCheckStep()
-		}
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const recordCheckStep = this.checkStepRecorder()
+				yield* repoSessionIo('RepoSession.recordCheckStep', () =>
+					recordCheckStep('clone'),
+				)
+				// A memory or CPU reset kills this isolate before `finally`, leaving the
+				// step for `takeLastCheckStep`.
+				const result = yield* Effect.exit(
+					Effect.gen({ self: this }, function* () {
+						const cloned = yield* this.cloneExternalRefFiles(request)
+						const stagingKey = yield* stagePublishWorkFiles({
+							kv: this.env.BUNDLE_ARTIFACTS_KV,
+							userId: request.userId,
+							tree: cloned.tree,
+						})
+						return {
+							stagingKey,
+							headCommit: cloned.headCommit,
+							isFastForward: cloned.isFastForward,
+							phaseTimings: cloned.phaseTimings,
+						}
+					}),
+				)
+				yield* this.clearCheckStep()
+				return Exit.isSuccess(result)
+					? result.value
+					: yield* Effect.failCause(result.cause)
+			}),
+		)
 	}
 
 	/**
@@ -3356,34 +4156,58 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * First phase of a durable `packageCheck` run, in a throwaway isolate:
 	 * turn the staged upload into the tree the later phases read.
 	 */
-	async runIsolatedPackageCheckPrepare(
+	runIsolatedPackageCheckPrepare(
 		request: PackageCheckPrepareRequest,
 	): Promise<PackageCheckPrepareResult> {
-		return await prepareStagedPackageCheckUpload({ env: this.env, request })
+		return runEdge(prepareStagedPackageCheckUpload({ env: this.env, request }))
 	}
 
-	async runIsolatedPublishWork(request: PublishWorkRequest): Promise<unknown> {
-		return await runStagedPublishWorkStep({
-			env: this.env,
-			request,
-			onStep: this.checkStepRecorder(),
-		}).finally(() => this.clearCheckStep())
+	runIsolatedPublishWork(request: PublishWorkRequest): Promise<unknown> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const result = yield* Effect.exit(
+					runStagedPublishWorkStep({
+						env: this.env,
+						request,
+						onStep: this.checkStepRecorder(),
+					}),
+				)
+				yield* this.clearCheckStep()
+				return Exit.isSuccess(result)
+					? result.value
+					: yield* Effect.failCause(result.cause)
+			}),
+		)
 	}
 
 	/** Reads and clears the step recorded by `checkStepRecorder`. */
-	async takeLastCheckStep(): Promise<RepoCheckStep | null> {
-		const step = await this.ctx.storage.get(lastCheckStepStorageKey)
-		await this.ctx.storage.delete(lastCheckStepStorageKey)
-		return isRepoCheckStep(step) ? step : null
+	takeLastCheckStep(): Promise<RepoCheckStep | null> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const step = yield* repoSessionIo(
+					'RepoSession.storage.get.checkStep',
+					() => this.ctx.storage.get(lastCheckStepStorageKey),
+				)
+				yield* this.clearCheckStep()
+				return isRepoCheckStep(step) ? step : null
+			}),
+		)
 	}
 
-	async listPublishedPackageArtifactTargets(input: {
+	listPublishedPackageArtifactTargets(input: {
 		sessionId?: string
 		sourceId?: string
 		userId: OwnerId
 	}): Promise<Array<PublishedPackageArtifactBuildTarget>> {
-		const source = await this.resolvePublishSource(input)
-		return await this.listPackageArtifactTargetsForSource(source)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				Array<PublishedPackageArtifactBuildTarget>,
+				unknown
+			> {
+				const source = yield* this.resolvePublishSource(input)
+				return yield* this.listPackageArtifactTargetsForSource(source)
+			}),
+		)
 	}
 
 	/**
@@ -3394,7 +4218,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * Rejects when the source's current published commit differs so a
 	 * concurrent publish cannot stage newer files under an older label.
 	 */
-	async stagePublishedPackageArtifactRebuild(input: {
+	stagePublishedPackageArtifactRebuild(input: {
 		sessionId?: string
 		sourceId?: string
 		userId: OwnerId
@@ -3402,40 +4226,58 @@ class RepoSessionBase extends DurableObject<Env> {
 	}): Promise<{
 		stagingKey: string
 	}> {
-		const source = await this.resolvePublishSource(input)
-		if (source.entity_kind !== 'package') {
-			throw new Error(
-				'Published bundle artifacts can only be rebuilt for packages.',
-			)
-		}
-		this.assertPublishedCommitUnchanged({
-			source,
-			publishedCommit: input.publishedCommit,
-		})
-		const stagingKv = (this.env as Env & { BUNDLE_ARTIFACTS_KV?: KVNamespace })
-			.BUNDLE_ARTIFACTS_KV
-		if (!stagingKv) {
-			throw new Error(
-				'BUNDLE_ARTIFACTS_KV binding is required to stage published package artifact rebuilds.',
-			)
-		}
-		const sourceFiles =
-			await this.collectSourceFilesForPublishedArtifactRebuild(
-				source,
-				input.publishedCommit,
-			)
-		const stagingKey = isolatedArtifactRebuildStagingKeyForUser(input.userId)
-		await stagingKv.put(
-			stagingKey,
-			JSON.stringify({
-				sourceFiles,
-				publishedCommit: input.publishedCommit,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{
+					stagingKey: string
+				},
+				unknown
+			> {
+				const source = yield* this.resolvePublishSource(input)
+				if (source.entity_kind !== 'package') {
+					return yield* Effect.fail(
+						new Error(
+							'Published bundle artifacts can only be rebuilt for packages.',
+						),
+					)
+				}
+				yield* this.assertPublishedCommitUnchanged({
+					source,
+					publishedCommit: input.publishedCommit,
+				})
+				const stagingKv = (
+					this.env as Env & { BUNDLE_ARTIFACTS_KV?: KVNamespace }
+				).BUNDLE_ARTIFACTS_KV
+				if (!stagingKv) {
+					return yield* Effect.fail(
+						new Error(
+							'BUNDLE_ARTIFACTS_KV binding is required to stage published package artifact rebuilds.',
+						),
+					)
+				}
+				const sourceFiles =
+					yield* this.collectSourceFilesForPublishedArtifactRebuild(
+						source,
+						input.publishedCommit,
+					)
+				const stagingKey = isolatedArtifactRebuildStagingKeyForUser(
+					input.userId,
+				)
+				yield* repoSessionIo('stagingKv.put', () =>
+					stagingKv.put(
+						stagingKey,
+						JSON.stringify({
+							sourceFiles,
+							publishedCommit: input.publishedCommit,
+						}),
+						{
+							expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+						},
+					),
+				)
+				return { stagingKey }
 			}),
-			{
-				expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
-			},
 		)
-		return { stagingKey }
 	}
 
 	/**
@@ -3446,185 +4288,211 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * source files come from a short-TTL KV entry written by
 	 * `stagePublishedPackageArtifactRebuild`.
 	 */
-	async runIsolatedArtifactRebuild(
+	runIsolatedArtifactRebuild(
 		input: IsolatedArtifactRebuildRequest,
 	): Promise<IsolatedArtifactRebuildOutcome> {
-		const failTargets = (
-			targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>,
-			message: string,
-		): Array<IsolatedArtifactRebuildTargetResult> =>
-			targets.map((target) => ({
-				ok: false,
-				message,
-				target,
-			}))
-
-		if (
-			!isolatedArtifactRebuildStagingKeyBelongsToUser({
-				stagingKey: input.stagingKey,
-				userId: input.userId,
-			})
-		) {
-			const message =
-				'Isolated artifact rebuild staging key does not belong to the requesting user.'
-			return {
-				ok: false,
-				message,
-				results: failTargets(input.targets, message),
-			}
-		}
-		const results: Array<IsolatedArtifactRebuildTargetResult> = []
-		const remaining: Array<PublishedPackageArtifactBuildTarget> = []
-		const snapshotCache = new Map()
-		const loadedByIdentity =
-			!input.force && hasPublishedRuntimeArtifacts(this.env)
-				? await loadPublishedBundleArtifactsForPackageTargets({
-						env: this.env,
-						userId: input.userId,
-						sourceId: input.sourceId,
-						targets: input.targets,
-					})
-				: null
-		for (const target of input.targets) {
-			const alreadyBuilt =
-				!input.force &&
-				loadedByIdentity != null &&
-				(await isPublishedPackageArtifactBuiltForCommit({
-					env: this.env,
-					userId: input.userId,
-					sourceId: input.sourceId,
-					publishedCommit: input.publishedCommit,
-					target,
-					snapshotCache,
-					preloaded: publishedBundleArtifactForPackageTarget({
-						sourceId: input.sourceId,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				IsolatedArtifactRebuildOutcome,
+				unknown
+			> {
+				const failTargets = (
+					targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>,
+					message: string,
+				): Array<IsolatedArtifactRebuildTargetResult> =>
+					targets.map((target) => ({
+						ok: false,
+						message,
 						target,
-						loadedByIdentity,
-					}),
-				}))
-			if (alreadyBuilt) {
-				results.push({
-					ok: true,
-					message: 'Published package artifact already built for this commit.',
-					skipped: true,
-					kvKey: null,
-					target,
-				})
-				continue
-			}
-			remaining.push(target)
-		}
-		if (remaining.length === 0) {
-			return {
-				ok: true,
-				message: 'Published package artifacts already built for this commit.',
-				results,
-			}
-		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
-			sourceFiles?: Record<string, string>
-			publishedCommit?: string
-		}>(input.stagingKey, 'json')
-		const sourceFiles = staged?.sourceFiles
-		if (!sourceFiles) {
-			const message =
-				'Isolated artifact rebuild staging data expired or is missing; re-run the publish capability to repair artifacts.'
-			results.push(...failTargets(remaining, message))
-			return { ok: false, message, results }
-		}
-		if (
-			typeof staged.publishedCommit === 'string' &&
-			staged.publishedCommit !== input.publishedCommit
-		) {
-			const message = `Isolated artifact rebuild staging was for commit "${staged.publishedCommit}" but rebuild requested "${input.publishedCommit}".`
-			results.push(...failTargets(remaining, message))
-			return { ok: false, message, results }
-		}
-		try {
-			const source = await this.resolvePublishSource({
-				sourceId: input.sourceId,
-				userId: input.userId,
-			})
-			if (source.entity_kind !== 'package') {
-				const message =
-					'Published bundle artifacts can only be rebuilt for packages.'
-				results.push(...failTargets(remaining, message))
-				return { ok: false, message, results }
-			}
-			// Reject before writing so a publish that landed after staging
-			// cannot leave newer files labeled as the caller's older commit.
-			this.assertPublishedCommitUnchanged({
-				source,
-				publishedCommit: input.publishedCommit,
-			})
-			const savedPackage = await getSavedPackageById(this.env.APP_DB, {
-				userId: input.userId,
-				packageId: source.entity_id,
-			})
-			if (!savedPackage) {
-				const message = `Saved package "${source.entity_id}" was not found.`
-				results.push(...failTargets(remaining, message))
-				return { ok: false, message, results }
-			}
-			const prepareCache: PreparedKodyGraphCache = new Map()
-			const persisted =
-				await this.persistPublishedPackageArtifactTargetsFromFiles({
-					source,
-					savedPackage,
-					userId: input.userId,
-					publishedCommit: input.publishedCommit,
-					targets: remaining,
-					baseUrl: input.baseUrl,
-					sourceFiles,
-					prepareCache,
-				})
-			for (const outcome of persisted) {
-				if (outcome.ok) {
-					results.push({
-						ok: true,
-						message: 'Published package artifact rebuilt.',
-						kvKey: outcome.kvKey,
-						target: outcome.target,
-					})
-					continue
-				}
-				results.push({
-					ok: false,
-					message: artifactBuildFailureMessage(
-						getErrorMessage(outcome.error),
-						'rebuild',
-					),
-					...(isUserCodeError(outcome.error) ? { callerFailure: true } : {}),
-					target: outcome.target,
-				})
-			}
-		} catch (error) {
-			const message = getErrorMessage(error)
-			const recorded = new Set(results.map((result) => result.target))
-			for (const target of remaining) {
-				if (recorded.has(target)) continue
-				results.push({
-					ok: false,
-					message,
-					target,
-				})
-			}
-			return { ok: false, message, results }
-		}
+					}))
 
-		const failed = results.filter((result) => !result.ok)
-		if (failed.length === 0) {
-			return {
-				ok: true,
-				message: 'Published package artifacts rebuilt.',
-				results,
-			}
-		}
-		return {
-			ok: false,
-			message: failed.map((result) => result.message).join('; '),
-			results,
-		}
+				if (
+					!isolatedArtifactRebuildStagingKeyBelongsToUser({
+						stagingKey: input.stagingKey,
+						userId: input.userId,
+					})
+				) {
+					const message =
+						'Isolated artifact rebuild staging key does not belong to the requesting user.'
+					return {
+						ok: false,
+						message,
+						results: failTargets(input.targets, message),
+					}
+				}
+				const results: Array<IsolatedArtifactRebuildTargetResult> = []
+				const remaining: Array<PublishedPackageArtifactBuildTarget> = []
+				const snapshotCache = new Map()
+				const loadedByIdentity =
+					!input.force && hasPublishedRuntimeArtifacts(this.env)
+						? yield* legacy(
+								'loadPublishedBundleArtifactsForPackageTargets',
+								() =>
+									loadPublishedBundleArtifactsForPackageTargets({
+										env: this.env,
+										userId: input.userId,
+										sourceId: input.sourceId,
+										targets: input.targets,
+									}),
+							)
+						: null
+				for (const target of input.targets) {
+					const alreadyBuilt =
+						!input.force &&
+						loadedByIdentity != null &&
+						(yield* legacy('isPublishedPackageArtifactBuiltForCommit', () =>
+							isPublishedPackageArtifactBuiltForCommit({
+								env: this.env,
+								userId: input.userId,
+								sourceId: input.sourceId,
+								publishedCommit: input.publishedCommit,
+								target,
+								snapshotCache,
+								preloaded: publishedBundleArtifactForPackageTarget({
+									sourceId: input.sourceId,
+									target,
+									loadedByIdentity,
+								}),
+							}),
+						))
+					if (alreadyBuilt) {
+						results.push({
+							ok: true,
+							message:
+								'Published package artifact already built for this commit.',
+							skipped: true,
+							kvKey: null,
+							target,
+						})
+						continue
+					}
+					remaining.push(target)
+				}
+				if (remaining.length === 0) {
+					return {
+						ok: true,
+						message:
+							'Published package artifacts already built for this commit.',
+						results,
+					}
+				}
+				const staged = yield* repoSessionIo('KV.get', () =>
+					this.env.BUNDLE_ARTIFACTS_KV.get<{
+						sourceFiles?: Record<string, string>
+						publishedCommit?: string
+					}>(input.stagingKey, 'json'),
+				)
+				const sourceFiles = staged?.sourceFiles
+				if (!sourceFiles) {
+					const message =
+						'Isolated artifact rebuild staging data expired or is missing; re-run the publish capability to repair artifacts.'
+					results.push(...failTargets(remaining, message))
+					return { ok: false, message, results }
+				}
+				if (
+					typeof staged.publishedCommit === 'string' &&
+					staged.publishedCommit !== input.publishedCommit
+				) {
+					const message = `Isolated artifact rebuild staging was for commit "${staged.publishedCommit}" but rebuild requested "${input.publishedCommit}".`
+					results.push(...failTargets(remaining, message))
+					return { ok: false, message, results }
+				}
+				const rebuilt = yield* Effect.gen({ self: this }, function* () {
+					const source = yield* this.resolvePublishSource({
+						sourceId: input.sourceId,
+						userId: input.userId,
+					})
+					if (source.entity_kind !== 'package') {
+						const message =
+							'Published bundle artifacts can only be rebuilt for packages.'
+						results.push(...failTargets(remaining, message))
+						return { ok: false, message, results }
+					}
+					// Reject before writing so a publish that landed after staging
+					// cannot leave newer files labeled as the caller's older commit.
+					yield* this.assertPublishedCommitUnchanged({
+						source,
+						publishedCommit: input.publishedCommit,
+					})
+					const savedPackage = yield* legacy('getSavedPackageById', () =>
+						getSavedPackageById(this.env.APP_DB, {
+							userId: input.userId,
+							packageId: source.entity_id,
+						}),
+					)
+					if (!savedPackage) {
+						const message = `Saved package "${source.entity_id}" was not found.`
+						results.push(...failTargets(remaining, message))
+						return { ok: false, message, results }
+					}
+					const prepareCache: PreparedKodyGraphCache = new Map()
+					const persisted =
+						yield* this.persistPublishedPackageArtifactTargetsFromFiles({
+							source,
+							savedPackage,
+							userId: input.userId,
+							publishedCommit: input.publishedCommit,
+							targets: remaining,
+							baseUrl: input.baseUrl,
+							sourceFiles,
+							prepareCache,
+						})
+					for (const outcome of persisted) {
+						if (outcome.ok) {
+							results.push({
+								ok: true,
+								message: 'Published package artifact rebuilt.',
+								kvKey: outcome.kvKey,
+								target: outcome.target,
+							})
+							continue
+						}
+						results.push({
+							ok: false,
+							message: artifactBuildFailureMessage(
+								getErrorMessage(outcome.error),
+								'rebuild',
+							),
+							...(isUserCodeError(outcome.error)
+								? { callerFailure: true }
+								: {}),
+							target: outcome.target,
+						})
+					}
+				}).pipe(
+					Effect.catchCause((cause) =>
+						Effect.sync(() => {
+							const message = getErrorMessage(Cause.squash(cause))
+							const recorded = new Set(results.map((result) => result.target))
+							for (const target of remaining) {
+								if (recorded.has(target)) continue
+								results.push({
+									ok: false,
+									message,
+									target,
+								})
+							}
+							return { ok: false, message, results }
+						}),
+					),
+				)
+				if (rebuilt) return rebuilt
+
+				const failed = results.filter((result) => !result.ok)
+				if (failed.length === 0) {
+					return {
+						ok: true,
+						message: 'Published package artifacts rebuilt.',
+						results,
+					}
+				}
+				return {
+					ok: false,
+					message: failed.map((result) => result.message).join('; '),
+					results,
+				}
+			}),
+		)
 	}
 
 	/**
@@ -3632,7 +4500,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * published commit and write its targets like a rebuild would. See
 	 * `#worker/publish-offload/persist-uploaded.ts`.
 	 */
-	async persistUploadedPublishBuild(input: {
+	persistUploadedPublishBuild(input: {
 		sessionId?: string
 		sourceId: string
 		userId: OwnerId
@@ -3641,82 +4509,113 @@ class RepoSessionBase extends DurableObject<Env> {
 		diagnosticsId?: string
 		baseUrl?: string
 	}): Promise<PersistUploadedPublishBuildResult> {
-		const source = await this.resolvePublishSource(input)
-		if (source.entity_kind !== 'package') {
-			throw new Error('Only packages can publish a build.')
-		}
-		this.assertPublishedCommitUnchanged({
-			source,
-			publishedCommit: input.publishedCommit,
-		})
-		const savedPackage = await getSavedPackageById(this.env.APP_DB, {
-			userId: input.userId,
-			packageId: source.entity_id,
-		})
-		if (!savedPackage) {
-			throw new Error(`Saved package "${source.entity_id}" was not found.`)
-		}
-		const sourceAtCommit = {
-			...source,
-			published_commit: input.publishedCommit,
-		}
-		// The snapshot is already `.kodyignore`-filtered; the workspace
-		// fallback is not, and the builder's manifest never has ignored files.
-		const sourceFiles = omitKodyIgnoredFiles(
-			await this.collectSourceFilesForPublishedArtifactRebuild(
-				source,
-				input.publishedCommit,
-			),
-			source.source_root,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				PersistUploadedPublishBuildResult,
+				unknown
+			> {
+				const source = yield* this.resolvePublishSource(input)
+				if (source.entity_kind !== 'package') {
+					return yield* Effect.fail(
+						new Error('Only packages can publish a build.'),
+					)
+				}
+				yield* this.assertPublishedCommitUnchanged({
+					source,
+					publishedCommit: input.publishedCommit,
+				})
+				const savedPackage = yield* legacy('getSavedPackageById', () =>
+					getSavedPackageById(this.env.APP_DB, {
+						userId: input.userId,
+						packageId: source.entity_id,
+					}),
+				)
+				if (!savedPackage) {
+					return yield* Effect.fail(
+						new Error(`Saved package "${source.entity_id}" was not found.`),
+					)
+				}
+				const sourceAtCommit = {
+					...source,
+					published_commit: input.publishedCommit,
+				}
+				// The snapshot is already `.kodyignore`-filtered; the workspace
+				// fallback is not, and the builder's manifest never has ignored files.
+				const sourceFiles = omitKodyIgnoredFiles(
+					yield* this.collectSourceFilesForPublishedArtifactRebuild(
+						source,
+						input.publishedCommit,
+					),
+					source.source_root,
+				)
+				const targets =
+					yield* this.listPackageArtifactTargetsForSource(sourceAtCommit)
+				const baseUrl = input.baseUrl ?? source.source_root
+				const { persistUploadedPublishBuild } = yield* repoSessionIo(
+					'import.#worker/publish-offload/persist-uploaded.ts',
+					() => import('#worker/publish-offload/persist-uploaded.ts'),
+				)
+				const { diagnosticsId } = input
+				const largest: LinkedPublishArtifactSizes['largest'] = []
+				let count = 0
+				return yield* legacy('persistUploadedPublishBuild', () =>
+					persistUploadedPublishBuild({
+						env: this.env,
+						buildId: input.buildId,
+						baseUrl,
+						userId: input.userId,
+						source: sourceAtCommit,
+						savedPackage,
+						publishedCommit: input.publishedCommit,
+						sourceFiles,
+						targets,
+						onLinkedArtifact: diagnosticsId
+							? (artifact) =>
+									runEdge(
+										Effect.gen({ self: this }, function* () {
+											count++
+											largest.push(artifact)
+											largest.sort((a, b) => b.bytes - a.bytes)
+											largest.splice(6)
+											// Keep one bounded checkpoint. The caller reads it after an
+											// isolate reset, and only for its own attempt.
+											yield* repoSessionIo('RepoSession.storage.put', () =>
+												this.ctx.storage.put(linkedPublishSizesStorageKey, {
+													diagnosticsId,
+													sizes: { count, largest },
+												}),
+											).pipe(Effect.ignore)
+										}),
+									)
+							: undefined,
+					}),
+				)
+			}),
 		)
-		const targets =
-			await this.listPackageArtifactTargetsForSource(sourceAtCommit)
-		const baseUrl = input.baseUrl ?? source.source_root
-		const { persistUploadedPublishBuild } =
-			await import('#worker/publish-offload/persist-uploaded.ts')
-		const { diagnosticsId } = input
-		const largest: LinkedPublishArtifactSizes['largest'] = []
-		let count = 0
-		return await persistUploadedPublishBuild({
-			env: this.env,
-			buildId: input.buildId,
-			baseUrl,
-			userId: input.userId,
-			source: sourceAtCommit,
-			savedPackage,
-			publishedCommit: input.publishedCommit,
-			sourceFiles,
-			targets,
-			onLinkedArtifact: diagnosticsId
-				? async (artifact) => {
-						count++
-						largest.push(artifact)
-						largest.sort((a, b) => b.bytes - a.bytes)
-						largest.splice(6)
-						// Keep one bounded checkpoint. The caller reads it after an
-						// isolate reset, and only for its own attempt.
-						await this.ctx.storage
-							.put(linkedPublishSizesStorageKey, {
-								diagnosticsId,
-								sizes: { count, largest },
-							})
-							.catch(() => {})
-					}
-				: undefined,
-		})
 	}
 
-	async getLinkedPublishArtifactSizes(
+	getLinkedPublishArtifactSizes(
 		diagnosticsId: string,
 	): Promise<LinkedPublishArtifactSizes | null> {
-		const checkpoint = await this.ctx.storage.get<{
-			diagnosticsId: string
-			sizes: LinkedPublishArtifactSizes
-		}>(linkedPublishSizesStorageKey)
-		return checkpoint?.diagnosticsId === diagnosticsId ? checkpoint.sizes : null
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				LinkedPublishArtifactSizes | null,
+				unknown
+			> {
+				const checkpoint = yield* repoSessionIo('RepoSession.storage.get', () =>
+					this.ctx.storage.get<{
+						diagnosticsId: string
+						sizes: LinkedPublishArtifactSizes
+					}>(linkedPublishSizesStorageKey),
+				)
+				return checkpoint?.diagnosticsId === diagnosticsId
+					? checkpoint.sizes
+					: null
+			}),
+		)
 	}
 
-	async rebuildPublishedPackageArtifact(input: {
+	rebuildPublishedPackageArtifact(input: {
 		sessionId?: string
 		sourceId?: string
 		userId: OwnerId
@@ -3728,52 +4627,70 @@ class RepoSessionBase extends DurableObject<Env> {
 		target: PublishedPackageArtifactBuildTarget
 		kvKey: string | null
 	}> {
-		const source = await this.resolvePublishSource(input)
-		if (source.entity_kind !== 'package') {
-			throw new Error(
-				'Published bundle artifacts can only be rebuilt for packages.',
-			)
-		}
-		this.assertPublishedCommitUnchanged({
-			source,
-			publishedCommit: input.publishedCommit,
-		})
-		const savedPackage = await getSavedPackageById(this.env.APP_DB, {
-			userId: input.userId,
-			packageId: source.entity_id,
-		})
-		if (!savedPackage) {
-			throw new Error(`Saved package "${source.entity_id}" was not found.`)
-		}
-		const sourceFiles =
-			await this.collectSourceFilesForPublishedArtifactRebuild(
-				source,
-				input.publishedCommit,
-			)
-		// Re-check immediately before persist: staging/collection is not
-		// atomic with a concurrent publish updating the source row.
-		const freshSource = await this.resolvePublishSource(input)
-		this.assertPublishedCommitUnchanged({
-			source: freshSource,
-			publishedCommit: input.publishedCommit,
-		})
-		const kvKey = await this.persistPublishedPackageArtifactTargetFromFiles({
-			source: freshSource,
-			savedPackage,
-			userId: input.userId,
-			publishedCommit: input.publishedCommit,
-			target: input.target,
-			baseUrl: input.baseUrl,
-			sourceFiles,
-		})
-		return {
-			ok: true,
-			target: input.target,
-			kvKey,
-		}
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{
+					ok: true
+					target: PublishedPackageArtifactBuildTarget
+					kvKey: string | null
+				},
+				unknown
+			> {
+				const source = yield* this.resolvePublishSource(input)
+				if (source.entity_kind !== 'package') {
+					return yield* Effect.fail(
+						new Error(
+							'Published bundle artifacts can only be rebuilt for packages.',
+						),
+					)
+				}
+				yield* this.assertPublishedCommitUnchanged({
+					source,
+					publishedCommit: input.publishedCommit,
+				})
+				const savedPackage = yield* legacy('getSavedPackageById', () =>
+					getSavedPackageById(this.env.APP_DB, {
+						userId: input.userId,
+						packageId: source.entity_id,
+					}),
+				)
+				if (!savedPackage) {
+					return yield* Effect.fail(
+						new Error(`Saved package "${source.entity_id}" was not found.`),
+					)
+				}
+				const sourceFiles =
+					yield* this.collectSourceFilesForPublishedArtifactRebuild(
+						source,
+						input.publishedCommit,
+					)
+				// Re-check immediately before persist: staging/collection is not
+				// atomic with a concurrent publish updating the source row.
+				const freshSource = yield* this.resolvePublishSource(input)
+				yield* this.assertPublishedCommitUnchanged({
+					source: freshSource,
+					publishedCommit: input.publishedCommit,
+				})
+				const kvKey =
+					yield* this.persistPublishedPackageArtifactTargetFromFiles({
+						source: freshSource,
+						savedPackage,
+						userId: input.userId,
+						publishedCommit: input.publishedCommit,
+						target: input.target,
+						baseUrl: input.baseUrl,
+						sourceFiles,
+					})
+				return {
+					ok: true,
+					target: input.target,
+					kvKey,
+				}
+			}),
+		)
 	}
 
-	private async persistPublishedPackageArtifactTargetFromFiles(input: {
+	private persistPublishedPackageArtifactTargetFromFiles(input: {
 		source: EntitySourceRow
 		savedPackage: SavedPackageRecord
 		userId: OwnerId
@@ -3783,60 +4700,83 @@ class RepoSessionBase extends DurableObject<Env> {
 		sourceFiles: Record<string, string>
 		prepareCache?: PreparedKodyGraphCache
 	}) {
-		const sourceAtPublishedCommit = {
-			...input.source,
-			published_commit: input.publishedCommit,
-		}
-		const {
-			buildKodyAppBundle,
-			buildKodyAppClientBundle,
-			buildKodyModuleBundle,
-			buildKodyImportableModuleBundle,
-		} = await import('#worker/package-runtime/module-graph.ts')
-		const prepareCache = input.prepareCache ?? new Map()
-		return await persistPublishedPackageArtifactTarget({
-			env: this.env,
-			userId: input.userId,
-			source: sourceAtPublishedCommit,
-			savedPackage: input.savedPackage,
-			target: input.target,
-			buildAppBundle: async ({ entryPoint }) =>
-				await buildKodyAppBundle({
+		return Effect.gen({ self: this }, function* () {
+			const sourceAtPublishedCommit = {
+				...input.source,
+				published_commit: input.publishedCommit,
+			}
+			const {
+				buildKodyAppBundle,
+				buildKodyAppClientBundle,
+				buildKodyModuleBundle,
+				buildKodyImportableModuleBundle,
+			} = yield* repoSessionIo(
+				'import.#worker/package-runtime/module-graph.ts',
+				() => import('#worker/package-runtime/module-graph.ts'),
+			)
+			const prepareCache = input.prepareCache ?? new Map()
+			return yield* legacy('persistPublishedPackageArtifactTarget', () =>
+				persistPublishedPackageArtifactTarget({
 					env: this.env,
-					baseUrl: input.baseUrl ?? input.source.source_root,
 					userId: input.userId,
-					sourceFiles: input.sourceFiles,
-					entryPoint,
-					rootPackageId: input.savedPackage.id,
-					cacheKey: null,
-					prepareCache,
+					source: sourceAtPublishedCommit,
+					savedPackage: input.savedPackage,
+					target: input.target,
+					buildAppBundle: ({ entryPoint }) =>
+						runEdge(
+							legacy('buildKodyAppBundle', () =>
+								buildKodyAppBundle({
+									env: this.env,
+									baseUrl: input.baseUrl ?? input.source.source_root,
+									userId: input.userId,
+									sourceFiles: input.sourceFiles,
+									entryPoint,
+									rootPackageId: input.savedPackage.id,
+									cacheKey: null,
+									prepareCache,
+								}),
+							),
+						),
+					buildAppClientBundle: ({ entryPoint }) =>
+						runEdge(
+							legacy('buildKodyAppClientBundle', () =>
+								buildKodyAppClientBundle({
+									env: this.env,
+									sourceFiles: input.sourceFiles,
+									entryPoint,
+								}),
+							),
+						),
+					buildModuleBundle: ({ entryPoint }) =>
+						runEdge(
+							legacy('buildKodyModuleBundle', () =>
+								buildKodyModuleBundle({
+									env: this.env,
+									baseUrl: input.baseUrl ?? input.source.source_root,
+									userId: input.userId,
+									sourceFiles: input.sourceFiles,
+									entryPoint,
+									rootPackageId: input.savedPackage.id,
+									prepareCache,
+								}),
+							),
+						),
+					buildImportableModuleBundle: ({ entryPoint }) =>
+						runEdge(
+							legacy('buildKodyImportableModuleBundle', () =>
+								buildKodyImportableModuleBundle({
+									env: this.env,
+									baseUrl: input.baseUrl ?? input.source.source_root,
+									userId: input.userId,
+									sourceFiles: input.sourceFiles,
+									entryPoint,
+									rootPackageId: input.savedPackage.id,
+									prepareCache,
+								}),
+							),
+						),
 				}),
-			buildAppClientBundle: async ({ entryPoint }) =>
-				await buildKodyAppClientBundle({
-					env: this.env,
-					sourceFiles: input.sourceFiles,
-					entryPoint,
-				}),
-			buildModuleBundle: async ({ entryPoint }) =>
-				await buildKodyModuleBundle({
-					env: this.env,
-					baseUrl: input.baseUrl ?? input.source.source_root,
-					userId: input.userId,
-					sourceFiles: input.sourceFiles,
-					entryPoint,
-					rootPackageId: input.savedPackage.id,
-					prepareCache,
-				}),
-			buildImportableModuleBundle: async ({ entryPoint }) =>
-				await buildKodyImportableModuleBundle({
-					env: this.env,
-					baseUrl: input.baseUrl ?? input.source.source_root,
-					userId: input.userId,
-					sourceFiles: input.sourceFiles,
-					entryPoint,
-					rootPackageId: input.savedPackage.id,
-					prepareCache,
-				}),
+			)
 		})
 	}
 
@@ -3845,40 +4785,64 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * builds through the same ones (without a package id for a package that
 	 * was never published) so a dev check hits the rebuild's bundling.
 	 */
-	private async publishedPackageArtifactBuilders(input: {
+	private publishedPackageArtifactBuilders(input: {
 		userId: OwnerId
 		baseUrl: string
 		sourceFiles: Record<string, string>
 		rootPackageId?: string
 		prepareCache: PreparedKodyGraphCache
-	}): Promise<PublishedPackageArtifactBuilders> {
-		const {
-			buildKodyAppBundle,
-			buildKodyAppClientBundle,
-			buildKodyModuleBundle,
-			buildKodyImportableModuleBundle,
-		} = await import('#worker/package-runtime/module-graph.ts')
-		const shared = {
-			env: this.env,
-			baseUrl: input.baseUrl,
-			userId: input.userId,
-			sourceFiles: input.sourceFiles,
-			...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
-			prepareCache: input.prepareCache,
-		}
-		return memoizePublishedPackageArtifactBuilders({
-			buildAppBundle: async ({ entryPoint }) =>
-				await buildKodyAppBundle({ ...shared, entryPoint, cacheKey: null }),
-			buildAppClientBundle: async ({ entryPoint }) =>
-				await buildKodyAppClientBundle({
-					env: this.env,
-					sourceFiles: input.sourceFiles,
-					entryPoint,
-				}),
-			buildModuleBundle: async ({ entryPoint }) =>
-				await buildKodyModuleBundle({ ...shared, entryPoint }),
-			buildImportableModuleBundle: async ({ entryPoint }) =>
-				await buildKodyImportableModuleBundle({ ...shared, entryPoint }),
+	}): Effect.Effect<PublishedPackageArtifactBuilders, unknown> {
+		return Effect.gen({ self: this }, function* (): Effect.fn.Return<
+			PublishedPackageArtifactBuilders,
+			unknown
+		> {
+			const {
+				buildKodyAppBundle,
+				buildKodyAppClientBundle,
+				buildKodyModuleBundle,
+				buildKodyImportableModuleBundle,
+			} = yield* repoSessionIo(
+				'import.#worker/package-runtime/module-graph.ts',
+				() => import('#worker/package-runtime/module-graph.ts'),
+			)
+			const shared = {
+				env: this.env,
+				baseUrl: input.baseUrl,
+				userId: input.userId,
+				sourceFiles: input.sourceFiles,
+				...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
+				prepareCache: input.prepareCache,
+			}
+			return memoizePublishedPackageArtifactBuilders({
+				buildAppBundle: ({ entryPoint }) =>
+					runEdge(
+						legacy('buildKodyAppBundle', () =>
+							buildKodyAppBundle({ ...shared, entryPoint, cacheKey: null }),
+						),
+					),
+				buildAppClientBundle: ({ entryPoint }) =>
+					runEdge(
+						legacy('buildKodyAppClientBundle', () =>
+							buildKodyAppClientBundle({
+								env: this.env,
+								sourceFiles: input.sourceFiles,
+								entryPoint,
+							}),
+						),
+					),
+				buildModuleBundle: ({ entryPoint }) =>
+					runEdge(
+						legacy('buildKodyModuleBundle', () =>
+							buildKodyModuleBundle({ ...shared, entryPoint }),
+						),
+					),
+				buildImportableModuleBundle: ({ entryPoint }) =>
+					runEdge(
+						legacy('buildKodyImportableModuleBundle', () =>
+							buildKodyImportableModuleBundle({ ...shared, entryPoint }),
+						),
+					),
+			})
 		})
 	}
 
@@ -3887,10 +4851,14 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * so a large package can exceed the isolate limits without resetting the
 	 * API isolate (`#worker/package-runtime/isolated-local-execute-package-graph.ts`).
 	 */
-	async buildIsolatedLocalExecutePackageGraph(
+	buildIsolatedLocalExecutePackageGraph(
 		input: IsolatedLocalExecutePackageGraphRequest,
 	): Promise<IsolatedLocalExecutePackageGraphOutcome> {
-		return await runIsolatedLocalExecutePackageGraphBuild(this.env, input)
+		return runEdge(
+			legacy('runIsolatedLocalExecutePackageGraphBuild', () =>
+				runIsolatedLocalExecutePackageGraphBuild(this.env, input),
+			),
+		)
 	}
 
 	/**
@@ -3898,10 +4866,14 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * isolate so a large package cannot reset the isolate that jobs, webhooks,
 	 * and requests share (`#worker/package-invocations/module-artifacts.ts`).
 	 */
-	async rebuildIsolatedModuleArtifact(
+	rebuildIsolatedModuleArtifact(
 		input: IsolatedModuleArtifactRebuildRequest,
 	): Promise<IsolatedModuleArtifactRebuildOutcome> {
-		return await runIsolatedModuleArtifactRebuild(this.env, input)
+		return runEdge(
+			legacy('runIsolatedModuleArtifactRebuild', () =>
+				runIsolatedModuleArtifactRebuild(this.env, input),
+			),
+		)
 	}
 
 	/**
@@ -3909,10 +4881,14 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * isolate, so a large package source cannot reset the caller's isolate
 	 * (`#worker/credentials/credential-stamp-fleet.ts`).
 	 */
-	async scanIsolatedCredentialStampFleetPackage(
+	scanIsolatedCredentialStampFleetPackage(
 		input: IsolatedCredentialStampFleetPackageRequest,
 	): Promise<IsolatedCredentialStampFleetPackageResult> {
-		return await runIsolatedCredentialStampFleetPackage(this.env, input)
+		return runEdge(
+			legacy('runIsolatedCredentialStampFleetPackage', () =>
+				runIsolatedCredentialStampFleetPackage(this.env, input),
+			),
+		)
 	}
 
 	/**
@@ -3920,10 +4896,14 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * import can exceed the isolate limits without resetting the caller's
 	 * isolate (`#worker/package-runtime/isolated-execute-bundle.ts`).
 	 */
-	async buildIsolatedExecuteBundle(
+	buildIsolatedExecuteBundle(
 		input: IsolatedExecuteBundleRequest,
 	): Promise<IsolatedExecuteBundleOutcome> {
-		return await runIsolatedExecuteBundleBuild(this.env, input)
+		return runEdge(
+			legacy('runIsolatedExecuteBundleBuild', () =>
+				runIsolatedExecuteBundleBuild(this.env, input),
+			),
+		)
 	}
 
 	/**
@@ -3931,69 +4911,88 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * one chunk of artifact targets from the staged files in this throwaway
 	 * isolate with the rebuild's builders, and saves nothing.
 	 */
-	async runIsolatedArtifactBuildCheck(
+	runIsolatedArtifactBuildCheck(
 		input: IsolatedArtifactBuildCheckRequest,
 	): Promise<IsolatedArtifactRebuildOutcome> {
-		const failAll = (message: string): IsolatedArtifactRebuildOutcome => ({
-			ok: false,
-			message,
-			results: input.targets.map((target) => ({ ok: false, message, target })),
-		})
-		if (
-			!isolatedArtifactRebuildStagingKeyBelongsToUser({
-				stagingKey: input.stagingKey,
-				userId: input.userId,
-			})
-		) {
-			return failAll(
-				'Isolated artifact build check staging key does not belong to the requesting user.',
-			)
-		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
-			sourceFiles?: Record<string, string>
-		}>(input.stagingKey, 'json')
-		if (!staged?.sourceFiles) {
-			return failAll(
-				'Isolated artifact build check staging data expired or is missing; run the check again.',
-			)
-		}
-		const builders = await this.publishedPackageArtifactBuilders({
-			userId: input.userId,
-			baseUrl: input.baseUrl,
-			sourceFiles: staged.sourceFiles,
-			...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
-			prepareCache: new Map(),
-		})
-		const results: Array<IsolatedArtifactRebuildTargetResult> = []
-		for (const target of input.targets) {
-			try {
-				await buildPublishedPackageArtifactTargetBundle({
-					...builders,
-					target,
-				})
-				results.push({
-					ok: true,
-					message: 'Built.',
-					target,
-				})
-			} catch (error) {
-				results.push({
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const failAll = (message: string): IsolatedArtifactRebuildOutcome => ({
 					ok: false,
-					message: artifactBuildFailureMessage(getErrorMessage(error), 'check'),
-					...(isUserCodeError(error) ? { callerFailure: true } : {}),
-					target,
+					message,
+					results: input.targets.map((target) => ({
+						ok: false,
+						message,
+						target,
+					})),
 				})
-			}
-		}
-		const failed = results.filter((result) => !result.ok)
-		return {
-			ok: failed.length === 0,
-			message:
-				failed.length === 0
-					? 'Package artifacts built.'
-					: failed.map((result) => result.message).join('; '),
-			results,
-		}
+				if (
+					!isolatedArtifactRebuildStagingKeyBelongsToUser({
+						stagingKey: input.stagingKey,
+						userId: input.userId,
+					})
+				) {
+					return failAll(
+						'Isolated artifact build check staging key does not belong to the requesting user.',
+					)
+				}
+				const staged = yield* repoSessionIo(
+					'KV.get.isolatedArtifactBuildCheck',
+					() =>
+						this.env.BUNDLE_ARTIFACTS_KV.get<{
+							sourceFiles?: Record<string, string>
+						}>(input.stagingKey, 'json'),
+				)
+				const sourceFiles = staged?.sourceFiles
+				if (!sourceFiles) {
+					return failAll(
+						'Isolated artifact build check staging data expired or is missing; run the check again.',
+					)
+				}
+				const builders = yield* this.publishedPackageArtifactBuilders({
+					userId: input.userId,
+					baseUrl: input.baseUrl,
+					sourceFiles,
+					...(input.rootPackageId
+						? { rootPackageId: input.rootPackageId }
+						: {}),
+					prepareCache: new Map(),
+				})
+				const results: Array<IsolatedArtifactRebuildTargetResult> = []
+				for (const target of input.targets) {
+					const outcome = yield* Effect.result(
+						legacy('buildPublishedPackageArtifactTargetBundle', () =>
+							buildPublishedPackageArtifactTargetBundle({
+								...builders,
+								target,
+							}),
+						),
+					)
+					if (Result.isFailure(outcome)) {
+						const error = outcome.failure
+						results.push({
+							ok: false,
+							message: artifactBuildFailureMessage(
+								getErrorMessage(error),
+								'check',
+							),
+							...(isUserCodeError(error) ? { callerFailure: true } : {}),
+							target,
+						})
+					} else {
+						results.push({ ok: true, message: 'Built.', target })
+					}
+				}
+				const failed = results.filter((result) => !result.ok)
+				return {
+					ok: failed.length === 0,
+					message:
+						failed.length === 0
+							? 'Package artifacts built.'
+							: failed.map((result) => result.message).join('; '),
+					results,
+				}
+			}),
+		)
 	}
 
 	/**
@@ -4001,47 +5000,61 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * throwaway isolate: it holds every current artifact, the published
 	 * snapshot, and the parsed imports of both trees at once.
 	 */
-	async runIsolatedArtifactReuseScan(
+	runIsolatedArtifactReuseScan(
 		input: IsolatedArtifactReuseScanRequest,
 	): Promise<IsolatedArtifactReuseScanOutcome> {
-		if (
-			!isolatedArtifactRebuildStagingKeyBelongsToUser({
-				stagingKey: input.stagingKey,
-				userId: input.userId,
-			})
-		) {
-			return {
-				ok: false,
-				message:
-					'Isolated artifact reuse scan staging key does not belong to the requesting user.',
-			}
-		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
-			sourceFiles?: Record<string, string>
-		}>(input.stagingKey, 'json')
-		if (!staged?.sourceFiles) {
-			return {
-				ok: false,
-				message:
-					'Isolated artifact reuse scan staging data expired or is missing; run the check again.',
-			}
-		}
-		const reusable = await publishedPackageArtifactTargetsReusableForFiles({
-			env: this.env,
-			userId: input.userId,
-			source: input.source,
-			targets: input.targets,
-			files: staged.sourceFiles,
-		})
-		return {
-			ok: true,
-			reusableIndexes: input.targets.flatMap((target, index) =>
-				reusable.has(target) ? [index] : [],
-			),
-		}
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				IsolatedArtifactReuseScanOutcome,
+				unknown
+			> {
+				if (
+					!isolatedArtifactRebuildStagingKeyBelongsToUser({
+						stagingKey: input.stagingKey,
+						userId: input.userId,
+					})
+				) {
+					return {
+						ok: false,
+						message:
+							'Isolated artifact reuse scan staging key does not belong to the requesting user.',
+					}
+				}
+				const staged = yield* repoSessionIo('KV.get', () =>
+					this.env.BUNDLE_ARTIFACTS_KV.get<{
+						sourceFiles?: Record<string, string>
+					}>(input.stagingKey, 'json'),
+				)
+				const sourceFiles = staged?.sourceFiles
+				if (!sourceFiles) {
+					return {
+						ok: false,
+						message:
+							'Isolated artifact reuse scan staging data expired or is missing; run the check again.',
+					}
+				}
+				const reusable = yield* legacy(
+					'publishedPackageArtifactTargetsReusableForFiles',
+					() =>
+						publishedPackageArtifactTargetsReusableForFiles({
+							env: this.env,
+							userId: input.userId,
+							source: input.source,
+							targets: input.targets,
+							files: sourceFiles,
+						}),
+				)
+				return {
+					ok: true,
+					reusableIndexes: input.targets.flatMap((target, index) =>
+						reusable.has(target) ? [index] : [],
+					),
+				}
+			}),
+		)
 	}
 
-	private async persistPublishedPackageArtifactTargetsFromFiles(input: {
+	private persistPublishedPackageArtifactTargetsFromFiles(input: {
 		source: EntitySourceRow
 		savedPackage: SavedPackageRecord
 		userId: OwnerId
@@ -4051,250 +5064,287 @@ class RepoSessionBase extends DurableObject<Env> {
 		sourceFiles: Record<string, string>
 		prepareCache?: PreparedKodyGraphCache
 	}) {
-		if (input.targets.length === 0) return []
-		const sourceAtPublishedCommit = {
-			...input.source,
-			published_commit: input.publishedCommit,
-		}
-		const builders = await this.publishedPackageArtifactBuilders({
-			userId: input.userId,
-			baseUrl: input.baseUrl ?? input.source.source_root,
-			sourceFiles: input.sourceFiles,
-			rootPackageId: input.savedPackage.id,
-			prepareCache: input.prepareCache ?? new Map(),
-		})
-		if (input.targets.length === 1) {
-			const target = input.targets[0]!
-			try {
-				const kvKey = await persistPublishedPackageArtifactTarget({
+		return Effect.gen({ self: this }, function* () {
+			if (input.targets.length === 0) return []
+			const sourceAtPublishedCommit = {
+				...input.source,
+				published_commit: input.publishedCommit,
+			}
+			const builders = yield* this.publishedPackageArtifactBuilders({
+				userId: input.userId,
+				baseUrl: input.baseUrl ?? input.source.source_root,
+				sourceFiles: input.sourceFiles,
+				rootPackageId: input.savedPackage.id,
+				prepareCache: input.prepareCache ?? new Map(),
+			})
+			if (input.targets.length === 1) {
+				const target = input.targets[0]!
+				return yield* legacy('persistPublishedPackageArtifactTarget', () =>
+					persistPublishedPackageArtifactTarget({
+						env: this.env,
+						userId: input.userId,
+						source: sourceAtPublishedCommit,
+						savedPackage: input.savedPackage,
+						target,
+						...builders,
+					}),
+				).pipe(
+					Effect.match({
+						onSuccess: (kvKey) => [{ ok: true as const, target, kvKey }],
+						onFailure: (error) => [{ ok: false as const, target, error }],
+					}),
+				)
+			}
+			return yield* legacy('persistPublishedPackageArtifactTargets', () =>
+				persistPublishedPackageArtifactTargets({
 					env: this.env,
 					userId: input.userId,
 					source: sourceAtPublishedCommit,
 					savedPackage: input.savedPackage,
-					target,
+					targets: input.targets,
 					...builders,
-				})
-				return [{ ok: true as const, target, kvKey }]
-			} catch (error) {
-				return [{ ok: false as const, target, error }]
-			}
-		}
-		return await persistPublishedPackageArtifactTargets({
-			env: this.env,
-			userId: input.userId,
-			source: sourceAtPublishedCommit,
-			savedPackage: input.savedPackage,
-			targets: input.targets,
-			...builders,
+				}),
+			)
 		})
 	}
 
-	async rebaseSession(input: {
+	rebaseSession(input: {
 		sessionId: string
 		userId: OwnerId
 	}): Promise<RepoSessionRebaseResult> {
-		const { sessionRow, source, sessionAccess } = await this.getSessionState(
-			input.sessionId,
-			input.userId,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				RepoSessionRebaseResult,
+				unknown
+			> {
+				const { sessionRow, source, sessionAccess } =
+					yield* this.getSessionState(input.sessionId, input.userId)
+				const sessionBranch = sessionRow.session_branch
+				yield* this.attachHeadToSessionBranch(sessionBranch)
+				// Uncommitted edits are the agent's in-progress work (publish commits
+				// them too). Commit them first so the merge carries them onto the
+				// latest source instead of a checkout refusing to overwrite them.
+				yield* this.commitIfDirty(
+					`Save repo session ${sessionRow.id} changes before rebase`,
+				)
+				const { git, http } = yield* legacy('loadIsomorphicGit', () =>
+					loadIsomorphicGit(),
+				)
+				const fetchAuth = buildArtifactsGitAuth({ token: sessionAccess.token })
+				const { fetchHead } = yield* repoSessionIo('Git.fetch', () =>
+					git.fetch({
+						fs: this.rawGitFileSystem,
+						http,
+						dir: repoSessionWorkspacePrefix,
+						remote: 'origin',
+						ref: sessionRow.source_branch,
+						singleBranch: true,
+						onAuth() {
+							return fetchAuth
+						},
+					}),
+				)
+				if (!fetchHead) {
+					return yield* Effect.fail(
+						new Error(
+							`Source branch "${sessionRow.source_branch}" was not found on the session remote.`,
+						),
+					)
+				}
+				// Merge into the session branch, never the local source branch, so
+				// later commits stay on the branch publish pushes.
+				yield* mergeSourceIntoSessionBranch({
+					git,
+					fs: this.rawGitFileSystem,
+					dir: repoSessionWorkspacePrefix,
+					sessionBranch,
+					sourceBranch: sessionRow.source_branch,
+					sourceCommit: fetchHead,
+					author: sessionCommitAuthor,
+				})
+				const headCommit = yield* this.getHeadCommit()
+				// Session branches are ephemeral workspace state; pull/merge can rewrite
+				// history, so force-push the session ref (never the source branch).
+				yield* this.ensureGit().pipe(
+					Effect.flatMap((git) =>
+						repoSessionIo('Git.push', () =>
+							git.push({
+								dir: repoSessionWorkspacePrefix,
+								remote: 'origin',
+								ref: sessionBranch,
+								force: true,
+								...buildArtifactsGitAuth({ token: sessionAccess.token }),
+							}),
+						),
+					),
+				)
+				// Resolve the live head exactly once so the persisted base_commit and
+				// the returned baseCommit cannot diverge when a push lands in between.
+				// Packages stay on D1 published_commit: Artifacts HEAD can include
+				// unpublished git-lane pushes that must not become the session base.
+				const rebasedBaseCommit =
+					source.entity_kind === 'repo'
+						? ((yield* resolveLiveSourceHeadCommit(this.env, source)) ?? '')
+						: (source.published_commit ?? '')
+				yield* updateRepoSession(this.env, {
+					id: sessionRow.id,
+					userId: sessionRow.user_id,
+					baseCommit: rebasedBaseCommit,
+					lastCheckpointCommit: headCommit,
+					lastCheckpointAt: yield* nowIso(),
+				})
+				this.refreshStoredEstimate(sessionRow.id, sessionRow.user_id)
+				return {
+					ok: true,
+					sessionId: sessionRow.id,
+					baseCommit: rebasedBaseCommit,
+					headCommit,
+					merged: true,
+				}
+			}),
 		)
-		const sessionBranch = sessionRow.session_branch
-		await this.attachHeadToSessionBranch(sessionBranch)
-		// Uncommitted edits are the agent's in-progress work (publish commits
-		// them too). Commit them first so the merge carries them onto the
-		// latest source instead of a checkout refusing to overwrite them.
-		await this.commitIfDirty(
-			`Save repo session ${sessionRow.id} changes before rebase`,
-		)
-		const { git, http } = await loadIsomorphicGit()
-		const fetchAuth = buildArtifactsGitAuth({ token: sessionAccess.token })
-		const { fetchHead } = await git.fetch({
-			fs: this.rawGitFileSystem,
-			http,
-			dir: repoSessionWorkspacePrefix,
-			remote: 'origin',
-			ref: sessionRow.source_branch,
-			singleBranch: true,
-			onAuth() {
-				return fetchAuth
-			},
-		})
-		if (!fetchHead) {
-			throw new Error(
-				`Source branch "${sessionRow.source_branch}" was not found on the session remote.`,
-			)
-		}
-		// Merge into the session branch, never the local source branch, so
-		// later commits stay on the branch publish pushes.
-		await mergeSourceIntoSessionBranch({
-			git,
-			fs: this.rawGitFileSystem,
-			dir: repoSessionWorkspacePrefix,
-			sessionBranch,
-			sourceBranch: sessionRow.source_branch,
-			sourceCommit: fetchHead,
-			author: sessionCommitAuthor,
-		})
-		const headCommit = await this.getHeadCommit()
-		// Session branches are ephemeral workspace state; pull/merge can rewrite
-		// history, so force-push the session ref (never the source branch).
-		await (
-			await this.ensureGit()
-		).push({
-			dir: repoSessionWorkspacePrefix,
-			remote: 'origin',
-			ref: sessionBranch,
-			force: true,
-			...buildArtifactsGitAuth({ token: sessionAccess.token }),
-		})
-		// Resolve the live head exactly once so the persisted base_commit and
-		// the returned baseCommit cannot diverge when a push lands in between.
-		// Packages stay on D1 published_commit: Artifacts HEAD can include
-		// unpublished git-lane pushes that must not become the session base.
-		const rebasedBaseCommit =
-			source.entity_kind === 'repo'
-				? ((await resolveLiveSourceHeadCommit(this.env, source)) ?? '')
-				: (source.published_commit ?? '')
-		await updateRepoSession(this.env, {
-			id: sessionRow.id,
-			userId: sessionRow.user_id,
-			baseCommit: rebasedBaseCommit,
-			lastCheckpointCommit: headCommit,
-			lastCheckpointAt: nowIso(),
-		})
-		this.refreshStoredEstimate(sessionRow.id, sessionRow.user_id)
-		return {
-			ok: true,
-			sessionId: sessionRow.id,
-			baseCommit: rebasedBaseCommit,
-			headCommit,
-			merged: true,
-		}
 	}
 
-	private async publishPlainRepoSession(input: {
+	private publishPlainRepoSession(input: {
 		sessionRow: RepoSessionRow
 		source: EntitySourceRow
 		sessionAccess: { token: string; remote: string }
 		commitMessage?: string
-	}): Promise<RepoSessionPublishResult> {
-		const sessionBranch = input.sessionRow.session_branch
-		const sourceRoot = resolveRepoWorkspacePath(
-			input.sessionRow.source_root || repoSessionWorkspacePrefix,
-			repoSessionWorkspacePrefix,
-		)
-		const walk = await runRepoSourceWalkChecks({
-			workspace: this.workspace,
-			sourceRoot,
-		})
-		if (!walk.ok) {
-			return {
-				status: 'checks_outdated',
-				sessionId: input.sessionRow.id,
-				publishedCommit: null,
-				message: walk.message,
+	}): Effect.Effect<RepoSessionPublishResult, unknown> {
+		return Effect.gen({ self: this }, function* (): Effect.fn.Return<
+			RepoSessionPublishResult,
+			unknown
+		> {
+			const sessionBranch = input.sessionRow.session_branch
+			const sourceRoot = resolveRepoWorkspacePath(
+				input.sessionRow.source_root || repoSessionWorkspacePrefix,
+				repoSessionWorkspacePrefix,
+			)
+			const walk = yield* legacy('runRepoSourceWalkChecks', () =>
+				runRepoSourceWalkChecks({
+					workspace: this.workspace,
+					sourceRoot,
+				}),
+			)
+			if (!walk.ok) {
+				return {
+					status: 'checks_outdated',
+					sessionId: input.sessionRow.id,
+					publishedCommit: null,
+					message: walk.message,
+				}
 			}
-		}
-		const liveHead = await resolveLiveSourceHeadCommit(this.env, input.source)
-		if ((liveHead ?? '') !== input.sessionRow.base_commit) {
-			return {
-				status: 'base_moved',
-				sessionId: input.sessionRow.id,
-				publishedCommit: null,
-				sessionBaseCommit: input.sessionRow.base_commit,
-				currentPublishedCommit: liveHead,
-				repairHint: 'repoRebaseSession',
-				message:
-					'The source repo has moved since this session opened. Rebase the session before publishing.',
+			const liveHead = yield* resolveLiveSourceHeadCommit(
+				this.env,
+				input.source,
+			)
+			if ((liveHead ?? '') !== input.sessionRow.base_commit) {
+				return {
+					status: 'base_moved',
+					sessionId: input.sessionRow.id,
+					publishedCommit: null,
+					sessionBaseCommit: input.sessionRow.base_commit,
+					currentPublishedCommit: liveHead,
+					repairHint: 'repoRebaseSession',
+					message:
+						'The source repo has moved since this session opened. Rebase the session before publishing.',
+				}
 			}
-		}
-		await this.attachHeadToSessionBranch(sessionBranch)
-		const sessionHeadCommit =
-			(await this.commitIfDirty(
-				input.commitMessage?.trim() ||
-					`Publish repo session ${input.sessionRow.id}`,
-			)) ?? (await this.getHeadCommit())
-		await (
-			await this.ensureGit()
-		).push({
-			dir: repoSessionWorkspacePrefix,
-			remote: 'origin',
-			ref: sessionBranch,
-			force: true,
-			...buildArtifactsGitAuth({ token: input.sessionAccess.token }),
-		})
-		try {
-			await this.pushBranchToRemoteRef({
-				branch: sessionBranch,
-				remoteRef: input.sessionRow.source_branch,
+			yield* this.attachHeadToSessionBranch(sessionBranch)
+			const sessionHeadCommit =
+				(yield* this.commitIfDirty(
+					input.commitMessage?.trim() ||
+						`Publish repo session ${input.sessionRow.id}`,
+				)) ?? (yield* this.getHeadCommit())
+			yield* this.ensureGit().pipe(
+				Effect.flatMap((git) =>
+					repoSessionIo('Git.push', () =>
+						git.push({
+							dir: repoSessionWorkspacePrefix,
+							remote: 'origin',
+							ref: sessionBranch,
+							force: true,
+							...buildArtifactsGitAuth({ token: input.sessionAccess.token }),
+						}),
+					),
+				),
+			)
+			const push = yield* Effect.result(
+				this.pushBranchToRemoteRef({
+					branch: sessionBranch,
+					remoteRef: input.sessionRow.source_branch,
+					remote: input.sessionAccess.remote,
+					token: input.sessionAccess.token,
+					expectedCommit: sessionHeadCommit ?? input.sessionRow.base_commit,
+				}),
+			)
+			if (Result.isFailure(push)) {
+				const error = push.failure
+				if (isGitPushNotFastForwardError(error)) {
+					const refreshedHead = yield* resolveLiveSourceHeadCommit(
+						this.env,
+						input.source,
+					)
+					return this.buildPublishBaseMovedResult({
+						sessionId: input.sessionRow.id,
+						sessionBaseCommit: input.sessionRow.base_commit,
+						currentPublishedCommit: refreshedHead ?? liveHead,
+					})
+				}
+				return yield* Effect.fail(error)
+			}
+			const publishedCommit = sessionHeadCommit ?? input.sessionRow.base_commit
+			yield* this.attachSourcePublishGitNote({
+				source: input.source,
+				commitOid: publishedCommit,
 				remote: input.sessionAccess.remote,
 				token: input.sessionAccess.token,
-				expectedCommit: sessionHeadCommit ?? input.sessionRow.base_commit,
+				remoteName: 'origin',
+				publishedBy: 'repo_session',
+				sessionId: input.sessionRow.id,
+				conversationId: input.sessionRow.conversation_id,
+				baseCommit: input.sessionRow.base_commit,
+				previousPublishedCommit: liveHead,
+				checks: null,
+				scope: 'repo.publishPlainRepoSession.publish-git-note',
 			})
-		} catch (error) {
-			if (isGitPushNotFastForwardError(error)) {
-				const refreshedHead = await resolveLiveSourceHeadCommit(
-					this.env,
-					input.source,
-				)
-				return this.buildPublishBaseMovedResult({
-					sessionId: input.sessionRow.id,
-					sessionBaseCommit: input.sessionRow.base_commit,
-					currentPublishedCommit: refreshedHead ?? liveHead,
-				})
-			}
-			throw error
-		}
-		const publishedCommit = sessionHeadCommit ?? input.sessionRow.base_commit
-		await this.attachSourcePublishGitNote({
-			source: input.source,
-			commitOid: publishedCommit,
-			remote: input.sessionAccess.remote,
-			token: input.sessionAccess.token,
-			remoteName: 'origin',
-			publishedBy: 'repo_session',
-			sessionId: input.sessionRow.id,
-			conversationId: input.sessionRow.conversation_id,
-			baseCommit: input.sessionRow.base_commit,
-			previousPublishedCommit: liveHead,
-			checks: null,
-			scope: 'repo.publishPlainRepoSession.publish-git-note',
-		})
-		repoSessionState.parse(
-			repoSessionState.is(input.sessionRow.status)
-				? 'published'
-				: input.sessionRow.status,
-		)
-		await updateRepoSession(this.env, {
-			id: input.sessionRow.id,
-			userId: input.sessionRow.user_id,
-			status: 'published',
-			baseCommit: publishedCommit,
-			lastCheckpointCommit: publishedCommit,
-			lastCheckpointAt: nowIso(),
-			expiresAt: buildPublishedSessionExpiresAt(),
-		})
-		await this.writeCachedSessionState({
-			sessionRow: {
-				...input.sessionRow,
+			repoSessionState.parse(
+				repoSessionState.is(input.sessionRow.status)
+					? 'published'
+					: input.sessionRow.status,
+			)
+			yield* updateRepoSession(this.env, {
+				id: input.sessionRow.id,
+				userId: input.sessionRow.user_id,
 				status: 'published',
-				base_commit: publishedCommit,
-				last_checkpoint_commit: publishedCommit,
-			},
-			source: {
-				...input.source,
-				published_commit: publishedCommit,
-			},
+				baseCommit: publishedCommit,
+				lastCheckpointCommit: publishedCommit,
+				lastCheckpointAt: yield* nowIso(),
+				expiresAt: yield* buildPublishedSessionExpiresAt(),
+			})
+			yield* this.writeCachedSessionState({
+				sessionRow: {
+					...input.sessionRow,
+					status: 'published',
+					base_commit: publishedCommit,
+					last_checkpoint_commit: publishedCommit,
+				},
+				source: {
+					...input.source,
+					published_commit: publishedCommit,
+				},
+			})
+			yield* this.releasePublishedSessionScratch(
+				input.sessionRow.id,
+				input.sessionRow.user_id,
+			)
+			return {
+				status: 'ok',
+				sessionId: input.sessionRow.id,
+				publishedCommit,
+				message: `Published plain repo session ${input.sessionRow.id} to ${input.source.repo_id}. ${publishedSessionScratchReleasedNotice}`,
+			}
 		})
-		await this.releasePublishedSessionScratch(
-			input.sessionRow.id,
-			input.sessionRow.user_id,
-		)
-		return {
-			status: 'ok',
-			sessionId: input.sessionRow.id,
-			publishedCommit,
-			message: `Published plain repo session ${input.sessionRow.id} to ${input.source.repo_id}. ${publishedSessionScratchReleasedNotice}`,
-		}
 	}
 
 	/**
@@ -4302,452 +5352,524 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * `last_publish`, so a caller whose request failed (or whose connection
 	 * dropped) can see whether anything was published.
 	 */
-	async publishSession(
+	publishSession(
 		input: RepoSessionPublishInput,
 	): Promise<RepoSessionPublishResult> {
-		const startedAt = nowIso()
-		this.publishesInFlight += 1
-		const attempt = ++this.publishAttempts
-		// An older overlapping publish must not overwrite the latest attempt.
-		const writeOutcome = async (value: RepoSessionLastPublish) => {
-			if (attempt === this.publishAttempts) await this.writeLastPublish(value)
-		}
-		await writeOutcome({
-			state: 'running',
-			started_at: startedAt,
-			finished_at: null,
-			published_commit: null,
-			result_status: null,
-			error_name: null,
-			error_message: null,
-		})
-		try {
-			const result = await this.runPublishSession(input)
-			await writeOutcome({
-				state:
-					result.status !== 'ok'
-						? 'not_published'
-						: input.promotePublished === false
-							? 'pushed'
-							: 'published',
-				started_at: startedAt,
-				finished_at: nowIso(),
-				published_commit:
-					result.status === 'ok' && input.promotePublished !== false
-						? result.publishedCommit
-						: null,
-				result_status: result.status,
-				error_name: null,
-				error_message: null,
-			})
-			return result
-		} catch (error) {
-			await writeOutcome({
-				state: 'failed',
-				started_at: startedAt,
-				finished_at: nowIso(),
-				published_commit: null,
-				result_status: null,
-				error_name: error instanceof Error ? error.name : 'Error',
-				// Only messages known to be caller-safe; others may carry internals.
-				error_message: readRemoteRefNotConfirmedError(error)?.message ?? null,
-			})
-			throw error
-		} finally {
-			this.publishesInFlight -= 1
-		}
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const startedAt = yield* nowIso()
+				this.publishesInFlight += 1
+				const attempt = ++this.publishAttempts
+				// An older overlapping publish must not overwrite the latest attempt.
+				const writeOutcome = (value: RepoSessionLastPublish) =>
+					Effect.suspend(() =>
+						attempt === this.publishAttempts
+							? this.writeLastPublish(value)
+							: Effect.void,
+					)
+				yield* writeOutcome({
+					state: 'running',
+					started_at: startedAt,
+					finished_at: null,
+					published_commit: null,
+					result_status: null,
+					error_name: null,
+					error_message: null,
+				})
+				const program = Effect.gen({ self: this }, function* () {
+					const outcome = yield* Effect.exit(this.runPublishSession(input))
+					if (Exit.isFailure(outcome)) {
+						const error = Cause.squash(outcome.cause)
+						yield* writeOutcome({
+							state: 'failed',
+							started_at: startedAt,
+							finished_at: yield* nowIso(),
+							published_commit: null,
+							result_status: null,
+							error_name: error instanceof Error ? error.name : 'Error',
+							// Only messages known to be caller-safe; others may carry internals.
+							error_message:
+								readRemoteRefNotConfirmedError(error)?.message ?? null,
+						})
+						return yield* Effect.failCause(outcome.cause)
+					}
+					const result = outcome.value
+					yield* writeOutcome({
+						state:
+							result.status !== 'ok'
+								? 'not_published'
+								: input.promotePublished === false
+									? 'pushed'
+									: 'published',
+						started_at: startedAt,
+						finished_at: yield* nowIso(),
+						published_commit:
+							result.status === 'ok' && input.promotePublished !== false
+								? result.publishedCommit
+								: null,
+						result_status: result.status,
+						error_name: null,
+						error_message: null,
+					})
+					return result
+				})
+				return yield* program.pipe(
+					Effect.ensuring(
+						Effect.sync(() => {
+							this.publishesInFlight -= 1
+						}),
+					),
+				)
+			}),
+		)
 	}
 
 	private publishesInFlight = 0
 	private publishAttempts = 0
 
-	private async writeLastPublish(value: RepoSessionLastPublish) {
-		try {
-			await this.ctx.storage.put(lastPublishStorageKey, value)
-		} catch (error) {
-			console.warn('repo session last_publish write failed', {
-				scope: 'repo.last-publish-write',
-				state: value.state,
-				error: getErrorMessage(error),
-			})
-		}
+	private writeLastPublish(value: RepoSessionLastPublish) {
+		return repoSessionIo('RepoSession.storage.put.lastPublish', () =>
+			this.ctx.storage.put(lastPublishStorageKey, value),
+		).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.warn('repo session last_publish write failed', {
+						scope: 'repo.last-publish-write',
+						state: value.state,
+						error: getErrorMessage(error),
+					})
+				}),
+			),
+		)
 	}
 
 	/** A `running` record this instance is not running was cut off by a reset. */
-	private async readLastPublish(): Promise<RepoSessionLastPublish | null> {
-		const stored =
-			(await this.ctx.storage.get<RepoSessionLastPublish>(
-				lastPublishStorageKey,
-			)) ?? null
-		if (stored?.state === 'running' && this.publishesInFlight === 0) {
-			return { ...stored, state: 'interrupted' }
-		}
-		return stored
+	private readLastPublish() {
+		return Effect.gen({ self: this }, function* () {
+			const stored =
+				(yield* repoSessionIo('RepoSession.storage.get.lastPublish', () =>
+					this.ctx.storage.get<RepoSessionLastPublish>(lastPublishStorageKey),
+				)) ?? null
+			if (stored?.state === 'running' && this.publishesInFlight === 0) {
+				return { ...stored, state: 'interrupted' as const }
+			}
+			return stored
+		})
 	}
 
-	private async runPublishSession(
+	private runPublishSession(
 		input: RepoSessionPublishInput,
-	): Promise<RepoSessionPublishResult> {
-		const { sessionRow, source, sessionAccess } = await this.getSessionState(
-			input.sessionId,
-			input.userId,
-		)
-		switch (source.entity_kind) {
-			case 'repo':
-				return await this.publishPlainRepoSession({
-					sessionRow,
-					source,
-					sessionAccess,
-					commitMessage: input.commitMessage,
-				})
-			case 'package':
-				break
-			default: {
-				const entityKind: never = source.entity_kind
-				throw new Error(`Unsupported entity kind: ${String(entityKind)}`)
-			}
-		}
-		const sessionBranch = sessionRow.session_branch
-		const checkStatus = await this.readCheckStatus()
-		const workspaceSnapshot = await this.collectWorkspacePublishWorkTree(source)
-		const currentTreeHash = workspaceSnapshot.treeHash
-		if (
-			(!input.force && !checkStatus.runId) ||
-			(!input.force && !checkStatus.ok) ||
-			(!input.force && checkStatus.treeHash !== currentTreeHash)
-		) {
-			return {
-				status: 'checks_outdated',
-				sessionId: input.sessionId,
-				publishedCommit: null,
-				message:
-					'Run repoRunChecks on the current session state before publishing.',
-			}
-		}
-		// An earlier publish of this session can die (Durable Object reset or
-		// CPU limit) after moving published_commit to the session HEAD but before
-		// the session row records it. That is not a moved base: retrying must
-		// finish the publish of the already-live commit.
-		const resumingPublishedHead =
-			source.published_commit != null &&
-			source.published_commit !== sessionRow.base_commit &&
-			source.published_commit === (await this.getHeadCommit())
-		// A source that has never published has no pointer to compare: its
-		// base is the live head of its repo. The pointer is first written by
-		// finalize, after the snapshot, so it never names a commit without one.
-		const publishBase =
-			source.published_commit ??
-			(sessionRow.base_commit
-				? await resolveLiveSourceHeadCommit(this.env, source)
-				: '')
-		if (!resumingPublishedHead && publishBase !== sessionRow.base_commit) {
-			return {
-				status: 'base_moved',
-				sessionId: input.sessionId,
-				publishedCommit: null,
-				sessionBaseCommit: sessionRow.base_commit,
-				currentPublishedCommit: source.published_commit,
-				repairHint: 'repoRebaseSession',
-				message:
-					'The source repo has moved since this session opened. Rebase the session before publishing.',
-			}
-		}
-		const replaceHistory =
-			input.force === true &&
-			input.destructiveOverwriteConfirmed === true &&
-			input.promotePublished !== false &&
-			source.entity_kind === 'package'
-		if (input.force === true && source.entity_kind === 'package') {
-			await assertPackageSourceOverwriteAllowed({
-				env: this.env,
-				userId: input.userId,
-				source,
-				operation: 'repo forced publish',
-				confirmed: input.destructiveOverwriteConfirmed,
-			})
-		}
-		if (source.entity_kind === 'package') {
-			const afterContent = workspaceSnapshot.tree.files[source.manifest_path]
-			if (typeof afterContent !== 'string') {
-				throw new Error(`Manifest "${source.manifest_path}" was not found.`)
-			}
-			const beforeContent = await loadPriorPackageManifestContent({
-				env: this.env,
-				userId: input.userId,
-				source,
-			})
-			assertPackagePrivateVisibilityChangeAllowed({
-				beforeContent,
-				afterContent,
-				isNewPackage: false,
-				operation: 'repo publish',
-				confirmed: input.privateVisibilityChangeConfirmed,
-			})
-		}
-		await this.attachHeadToSessionBranch(sessionBranch)
-		// A re-run of a paused publish must publish the commit it paused on, so
-		// it never mints a new history-replacing commit.
-		const sessionHeadCommit =
-			(await this.commitIfDirty(
-				input.commitMessage?.trim() ||
-					`Publish repo session ${input.sessionId}`,
-				replaceHistory &&
-					!resumingPublishedHead &&
-					input.expectedHeadCommit === undefined
-					? { replaceHistory: true }
-					: undefined,
-			)) ?? (await this.getHeadCommit())
-		if (
-			input.expectedHeadCommit !== undefined &&
-			(sessionHeadCommit ?? sessionRow.base_commit) !== input.expectedHeadCommit
-		) {
-			throw new Error(
-				pausedSessionMovedMessage(input.sessionId, input.expectedHeadCommit),
+	): Effect.Effect<RepoSessionPublishResult, unknown> {
+		return Effect.gen({ self: this }, function* (): Effect.fn.Return<
+			RepoSessionPublishResult,
+			unknown
+		> {
+			const { sessionRow, source, sessionAccess } = yield* this.getSessionState(
+				input.sessionId,
+				input.userId,
 			)
-		}
-		const sessionManifest = await this.readManifestFromWorkspace(
-			source.manifest_path,
-			input.expectedPackageScope,
-		)
-		await assertProfileCanPublishImports({
-			env: this.env,
-			request: input.publisherRequest,
-			ownerUserId: input.userId,
-			packageName: sessionManifest.name,
-			dependencies: sessionManifest.kody?.dependencies,
-		})
-		await (
-			await this.ensureGit()
-		).push({
-			dir: repoSessionWorkspacePrefix,
-			remote: 'origin',
-			ref: sessionBranch,
-			force: true,
-			...buildArtifactsGitAuth({ token: sessionAccess.token }),
-		})
-		// Commit/push do not rewrite workspace file bytes, so reuse the
-		// snapshot collected once above. It is staged once; the credential
-		// scans, approval gate, and finalize each run in their own throwaway
-		// isolate over the `.kodyignore`-filtered set that checks ran on, so
-		// this Durable Object stays coordination-only (kody-hq/kody#4078).
-		const publishedCommit = sessionHeadCommit ?? sessionRow.base_commit
-		// Edits made after the interrupted publish (and checked) publish as a
-		// normal fast-forward on top of the live commit instead.
-		const resumingLiveCommit =
-			resumingPublishedHead && publishedCommit === source.published_commit
-		const publishWork = this.publishWorkRunner()
-		const publishStagingKey = await publishWork.stage({
-			userId: input.userId,
-			tree: workspaceSnapshot.tree,
-		})
-		try {
-			const work = bindPublishHeavyWork({
-				runner: publishWork,
-				stagingKey: publishStagingKey,
-				userId: input.userId,
-			})
-			const { patternNotice, secretMountCompat, allowedPackagesPublishNotice } =
-				await work.loadNotices({
+			switch (source.entity_kind) {
+				case 'repo':
+					return yield* this.publishPlainRepoSession({
+						sessionRow,
+						source,
+						sessionAccess,
+						commitMessage: input.commitMessage,
+					})
+				case 'package':
+					break
+				default: {
+					const entityKind: never = source.entity_kind
+					return yield* Effect.fail(
+						new Error(`Unsupported entity kind: ${String(entityKind)}`),
+					)
+				}
+			}
+			const sessionBranch = sessionRow.session_branch
+			const checkStatus = yield* this.readCheckStatus()
+			const workspaceSnapshot =
+				yield* this.collectWorkspacePublishWorkTree(source)
+			const currentTreeHash = workspaceSnapshot.treeHash
+			if (
+				(!input.force && !checkStatus.runId) ||
+				(!input.force && !checkStatus.ok) ||
+				(!input.force && checkStatus.treeHash !== currentTreeHash)
+			) {
+				return {
+					status: 'checks_outdated',
+					sessionId: input.sessionId,
+					publishedCommit: null,
+					message:
+						'Run repoRunChecks on the current session state before publishing.',
+				}
+			}
+			// An earlier publish of this session can die (Durable Object reset or
+			// CPU limit) after moving published_commit to the session HEAD but before
+			// the session row records it. That is not a moved base: retrying must
+			// finish the publish of the already-live commit.
+			const resumingPublishedHead =
+				source.published_commit != null &&
+				source.published_commit !== sessionRow.base_commit &&
+				source.published_commit === (yield* this.getHeadCommit())
+			// A source that has never published has no pointer to compare: its
+			// base is the live head of its repo. The pointer is first written by
+			// finalize, after the snapshot, so it never names a commit without one.
+			const publishBase =
+				source.published_commit ??
+				(sessionRow.base_commit
+					? yield* resolveLiveSourceHeadCommit(this.env, source)
+					: '')
+			if (!resumingPublishedHead && publishBase !== sessionRow.base_commit) {
+				return {
+					status: 'base_moved',
+					sessionId: input.sessionId,
+					publishedCommit: null,
+					sessionBaseCommit: sessionRow.base_commit,
+					currentPublishedCommit: source.published_commit,
+					repairHint: 'repoRebaseSession',
+					message:
+						'The source repo has moved since this session opened. Rebase the session before publishing.',
+				}
+			}
+			const replaceHistory =
+				input.force === true &&
+				input.destructiveOverwriteConfirmed === true &&
+				input.promotePublished !== false &&
+				source.entity_kind === 'package'
+			if (input.force === true && source.entity_kind === 'package') {
+				yield* assertPackageSourceOverwriteAllowed({
+					env: this.env,
+					userId: input.userId,
 					source,
-					nextCommit: publishedCommit,
-					baseUrl: getAppBaseUrl({ env: this.env }),
-					includePatternNotice: true,
+					operation: 'repo forced publish',
+					confirmed: input.destructiveOverwriteConfirmed,
 				})
-			const credentialNotice =
-				[patternNotice, secretMountCompat, allowedPackagesPublishNotice]
-					.filter((notice): notice is string => Boolean(notice))
-					.join('\n\n') || null
-			const withCredentialNotice = (message: string) =>
-				credentialNotice ? `${message}\n\n${credentialNotice}` : message
-			const lockedPackage =
-				source.entity_kind === 'package' &&
-				input.allowLockedPublish !== true &&
-				input.promotePublished !== false
-					? await loadLockedSavedPackage({
-							db: this.env.APP_DB,
+			}
+			if (source.entity_kind === 'package') {
+				const afterContent = workspaceSnapshot.tree.files[source.manifest_path]
+				if (typeof afterContent !== 'string') {
+					return yield* Effect.fail(
+						new Error(`Manifest "${source.manifest_path}" was not found.`),
+					)
+				}
+				const beforeContent = yield* loadPriorPackageManifestContent({
+					env: this.env,
+					userId: input.userId,
+					source,
+				})
+				assertPackagePrivateVisibilityChangeAllowed({
+					beforeContent,
+					afterContent,
+					isNewPackage: false,
+					operation: 'repo publish',
+					confirmed: input.privateVisibilityChangeConfirmed,
+				})
+			}
+			yield* this.attachHeadToSessionBranch(sessionBranch)
+			// A re-run of a paused publish must publish the commit it paused on, so
+			// it never mints a new history-replacing commit.
+			const sessionHeadCommit =
+				(yield* this.commitIfDirty(
+					input.commitMessage?.trim() ||
+						`Publish repo session ${input.sessionId}`,
+					replaceHistory &&
+						!resumingPublishedHead &&
+						input.expectedHeadCommit === undefined
+						? { replaceHistory: true }
+						: undefined,
+				)) ?? (yield* this.getHeadCommit())
+			if (
+				input.expectedHeadCommit !== undefined &&
+				(sessionHeadCommit ?? sessionRow.base_commit) !==
+					input.expectedHeadCommit
+			) {
+				return yield* Effect.fail(
+					new Error(
+						pausedSessionMovedMessage(
+							input.sessionId,
+							input.expectedHeadCommit,
+						),
+					),
+				)
+			}
+			const sessionManifest = yield* this.readManifestFromWorkspace(
+				source.manifest_path,
+				input.expectedPackageScope,
+			)
+			yield* legacy('assertProfileCanPublishImports', () =>
+				assertProfileCanPublishImports({
+					env: this.env,
+					request: input.publisherRequest,
+					ownerUserId: input.userId,
+					packageName: sessionManifest.name,
+					dependencies: sessionManifest.kody?.dependencies,
+				}),
+			)
+			yield* this.ensureGit().pipe(
+				Effect.flatMap((git) =>
+					repoSessionIo('Git.push', () =>
+						git.push({
+							dir: repoSessionWorkspacePrefix,
+							remote: 'origin',
+							ref: sessionBranch,
+							force: true,
+							...buildArtifactsGitAuth({ token: sessionAccess.token }),
+						}),
+					),
+				),
+			)
+			// Commit/push do not rewrite workspace file bytes, so reuse the
+			// snapshot collected once above. It is staged once; the credential
+			// scans, approval gate, and finalize each run in their own throwaway
+			// isolate over the `.kodyignore`-filtered set that checks ran on, so
+			// this Durable Object stays coordination-only (kody-hq/kody#4078).
+			const publishedCommit = sessionHeadCommit ?? sessionRow.base_commit
+			// Edits made after the interrupted publish (and checked) publish as a
+			// normal fast-forward on top of the live commit instead.
+			const resumingLiveCommit =
+				resumingPublishedHead && publishedCommit === source.published_commit
+			const publishWork = this.publishWorkRunner()
+			const publishStagingKey = yield* publishWork.stage({
+				userId: input.userId,
+				tree: workspaceSnapshot.tree,
+			})
+			return yield* Effect.gen({ self: this }, function* () {
+				const outcome = yield* Effect.exit(
+					Effect.gen({ self: this }, function* (): Effect.fn.Return<
+						RepoSessionPublishResult,
+						unknown
+					> {
+						const work = bindPublishHeavyWork({
+							runner: publishWork,
+							stagingKey: publishStagingKey,
 							userId: input.userId,
-							packageId: source.entity_id,
 						})
-					: null
-			// The pause runs before the source branch moves, so the published commit
-			// stays at HEAD and new sessions open as usual. The session (and its
-			// pushed branch) holds the paused commit until approval re-runs it. A
-			// locked package keeps its locked-publish flow; approving that publish
-			// runs this gate.
-			const approval =
-				input.credentialNeedsApproved === true ||
-				input.promotePublished === false ||
-				lockedPackage
-					? null
-					: await work.requireApproval({
-							source,
-							pendingCommit: publishedCommit,
-							requestedByUserId: input.requestedByUserId,
-							pausedSession: {
-								sessionId: sessionRow.id,
-								force: input.force === true,
-								destructiveOverwriteConfirmed:
-									input.destructiveOverwriteConfirmed === true,
-								privateVisibilityChangeConfirmed:
-									input.privateVisibilityChangeConfirmed === true,
-								...(input.expectedPackageScope !== undefined
-									? { expectedPackageScope: input.expectedPackageScope }
+						const {
+							patternNotice,
+							secretMountCompat,
+							allowedPackagesPublishNotice,
+						} = yield* repoSessionIo('PublishHeavyWork.loadNotices', () =>
+							work.loadNotices({
+								source,
+								nextCommit: publishedCommit,
+								baseUrl: getAppBaseUrl({ env: this.env }),
+								includePatternNotice: true,
+							}),
+						)
+						const credentialNotice =
+							[patternNotice, secretMountCompat, allowedPackagesPublishNotice]
+								.filter((notice): notice is string => Boolean(notice))
+								.join('\n\n') || null
+						const withCredentialNotice = (message: string) =>
+							credentialNotice ? `${message}\n\n${credentialNotice}` : message
+						const lockedPackage =
+							source.entity_kind === 'package' &&
+							input.allowLockedPublish !== true &&
+							input.promotePublished !== false
+								? yield* legacy('loadLockedSavedPackage', () =>
+										loadLockedSavedPackage({
+											db: this.env.APP_DB,
+											userId: input.userId,
+											packageId: source.entity_id,
+										}),
+									)
+								: null
+						// The pause runs before the source branch moves, so the published commit
+						// stays at HEAD and new sessions open as usual. The session (and its
+						// pushed branch) holds the paused commit until approval re-runs it. A
+						// locked package keeps its locked-publish flow; approving that publish
+						// runs this gate.
+						const approval =
+							input.credentialNeedsApproved === true ||
+							input.promotePublished === false ||
+							lockedPackage
+								? null
+								: yield* repoSessionIo('PublishHeavyWork.requireApproval', () =>
+										work.requireApproval({
+											source,
+											pendingCommit: publishedCommit,
+											requestedByUserId: input.requestedByUserId,
+											pausedSession: {
+												sessionId: sessionRow.id,
+												force: input.force === true,
+												destructiveOverwriteConfirmed:
+													input.destructiveOverwriteConfirmed === true,
+												privateVisibilityChangeConfirmed:
+													input.privateVisibilityChangeConfirmed === true,
+												...(input.expectedPackageScope !== undefined
+													? {
+															expectedPackageScope: input.expectedPackageScope,
+														}
+													: {}),
+											},
+										}),
+									)
+						if (approval) {
+							yield* updateRepoSession(this.env, {
+								id: sessionRow.id,
+								userId: sessionRow.user_id,
+								lastCheckpointCommit: publishedCommit,
+								lastCheckpointAt: yield* nowIso(),
+							})
+							return {
+								status: 'approval_required',
+								sessionId: input.sessionId,
+								publishedCommit: null,
+								currentPublishedCommit: source.published_commit,
+								message: approval.message,
+								approval,
+								credentialNotice,
+							}
+						}
+						const forceSourcePush = input.force === true
+						const push = yield* Effect.result(
+							this.pushBranchToRemoteRef({
+								branch: sessionBranch,
+								remoteRef: sessionRow.source_branch,
+								remote: sessionAccess.remote,
+								token: sessionAccess.token,
+								expectedCommit: publishedCommit,
+								...(forceSourcePush ? { force: true } : {}),
+							}),
+						)
+						if (Result.isFailure(push)) {
+							const error = push.failure
+							if (!forceSourcePush && isGitPushNotFastForwardError(error)) {
+								const refreshedHead = yield* resolveLiveSourceHeadCommit(
+									this.env,
+									source,
+								)
+								return this.buildPublishBaseMovedResult({
+									sessionId: input.sessionId,
+									sessionBaseCommit: sessionRow.base_commit,
+									currentPublishedCommit:
+										refreshedHead ?? source.published_commit,
+								})
+							}
+							return yield* Effect.fail(error)
+						}
+						if (input.promotePublished === false) {
+							return {
+								status: 'ok',
+								sessionId: input.sessionId,
+								publishedCommit,
+								message: `Pushed session ${input.sessionId} to ${source.repo_id} without promoting published_commit.`,
+							}
+						}
+						if (lockedPackage) {
+							const error = createPackagePublishLockedError({
+								savedPackage: lockedPackage,
+								pendingCommit: publishedCommit,
+								currentPublishedCommit: source.published_commit,
+							})
+							return {
+								status: 'locked',
+								sessionId: input.sessionId,
+								publishedCommit: null,
+								pendingCommit: publishedCommit,
+								currentPublishedCommit: source.published_commit,
+								packageId: lockedPackage.id,
+								packageName: lockedPackage.name,
+								message: error.message,
+								credentialNotice,
+							}
+						}
+						yield* legacy('finalizePublishedEntitySource', () =>
+							finalizePublishedEntitySource({
+								env: this.env,
+								source,
+								publishedCommit,
+								work,
+								baseUrl: source.source_root,
+								rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
+								allowLockedPublish: input.allowLockedPublish,
+								actorUserId: input.requestedByUserId ?? undefined,
+								actorProfileId:
+									input.publisherRequest?.credential.profileId ?? null,
+								// Omitted: a platform rewrite of code a person already published.
+								publisherUnknown: input.requestedByUserId === null,
+								...(resumingLiveCommit
+									? { resumeInterruptedFinalize: true }
 									: {}),
+							}),
+						)
+						if (
+							replaceHistory &&
+							(!resumingLiveCommit || (yield* this.headCommitReplacedHistory()))
+						) {
+							yield* this.deleteAdvertisedSessionBranches({
+								sessionBranch,
+								remote: sessionAccess.remote,
+								token: sessionAccess.token,
+							})
+						}
+						if (
+							!resumingLiveCommit ||
+							(yield* this.publishGitNoteMissing(source, publishedCommit))
+						) {
+							yield* this.attachSourcePublishGitNote({
+								source,
+								commitOid: publishedCommit,
+								remote: sessionAccess.remote,
+								token: sessionAccess.token,
+								remoteName: 'origin',
+								publishedBy: 'repo_session',
+								sessionId: sessionRow.id,
+								conversationId: sessionRow.conversation_id,
+								baseCommit: sessionRow.base_commit,
+								previousPublishedCommit: resumingLiveCommit
+									? sessionRow.base_commit
+									: source.published_commit,
+								checks: this.buildPublishGitNoteChecks(checkStatus),
+								scope: 'repo.publishSession.publish-git-note',
+							})
+						}
+						repoSessionState.parse(
+							repoSessionState.is(sessionRow.status)
+								? 'published'
+								: sessionRow.status,
+						)
+						yield* updateRepoSession(this.env, {
+							id: sessionRow.id,
+							userId: sessionRow.user_id,
+							status: 'published',
+							baseCommit: sessionHeadCommit ?? sessionRow.base_commit,
+							lastCheckpointCommit: sessionHeadCommit,
+							lastCheckpointAt: yield* nowIso(),
+							expiresAt: yield* buildPublishedSessionExpiresAt(),
+						})
+						yield* this.writeCachedSessionState({
+							sessionRow: {
+								...sessionRow,
+								status: 'published',
+								base_commit: publishedCommit,
+								last_checkpoint_commit: sessionHeadCommit,
+							},
+							source: {
+								...source,
+								published_commit: publishedCommit,
 							},
 						})
-			if (approval) {
-				await updateRepoSession(this.env, {
-					id: sessionRow.id,
-					userId: sessionRow.user_id,
-					lastCheckpointCommit: publishedCommit,
-					lastCheckpointAt: nowIso(),
-				})
-				return {
-					status: 'approval_required',
-					sessionId: input.sessionId,
-					publishedCommit: null,
-					currentPublishedCommit: source.published_commit,
-					message: approval.message,
-					approval,
-					credentialNotice,
-				}
-			}
-			const forceSourcePush = input.force === true
-			try {
-				await this.pushBranchToRemoteRef({
-					branch: sessionBranch,
-					remoteRef: sessionRow.source_branch,
-					remote: sessionAccess.remote,
-					token: sessionAccess.token,
-					expectedCommit: publishedCommit,
-					...(forceSourcePush ? { force: true } : {}),
-				})
-			} catch (error) {
-				if (!forceSourcePush && isGitPushNotFastForwardError(error)) {
-					const refreshedHead = await resolveLiveSourceHeadCommit(
-						this.env,
-						source,
-					)
-					return this.buildPublishBaseMovedResult({
-						sessionId: input.sessionId,
-						sessionBaseCommit: sessionRow.base_commit,
-						currentPublishedCommit: refreshedHead ?? source.published_commit,
-					})
-				}
-				throw error
-			}
-			if (input.promotePublished === false) {
-				return {
-					status: 'ok',
-					sessionId: input.sessionId,
-					publishedCommit,
-					message: `Pushed session ${input.sessionId} to ${source.repo_id} without promoting published_commit.`,
-				}
-			}
-			if (lockedPackage) {
-				const error = createPackagePublishLockedError({
-					savedPackage: lockedPackage,
-					pendingCommit: publishedCommit,
-					currentPublishedCommit: source.published_commit,
-				})
-				return {
-					status: 'locked',
-					sessionId: input.sessionId,
-					publishedCommit: null,
-					pendingCommit: publishedCommit,
-					currentPublishedCommit: source.published_commit,
-					packageId: lockedPackage.id,
-					packageName: lockedPackage.name,
-					message: error.message,
-					credentialNotice,
-				}
-			}
-			await finalizePublishedEntitySource({
-				env: this.env,
-				source,
-				publishedCommit,
-				work,
-				baseUrl: source.source_root,
-				rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
-				allowLockedPublish: input.allowLockedPublish,
-				actorUserId: input.requestedByUserId ?? undefined,
-				actorProfileId: input.publisherRequest?.credential.profileId ?? null,
-				// Omitted: a platform rewrite of code a person already published.
-				publisherUnknown: input.requestedByUserId === null,
-				...(resumingLiveCommit ? { resumeInterruptedFinalize: true } : {}),
+						yield* this.releasePublishedSessionScratch(
+							sessionRow.id,
+							sessionRow.user_id,
+						)
+						return {
+							status: 'ok',
+							sessionId: sessionRow.id,
+							publishedCommit: sessionHeadCommit ?? sessionRow.base_commit,
+							message: withCredentialNotice(
+								`Published session ${sessionRow.id} to ${source.repo_id}. ${publishedSessionScratchReleasedNotice}`,
+							),
+						}
+					}),
+				)
+				yield* publishWork.discard(publishStagingKey)
+				return Exit.isSuccess(outcome)
+					? outcome.value
+					: yield* Effect.failCause(outcome.cause)
 			})
-			if (
-				replaceHistory &&
-				(!resumingLiveCommit || (await this.headCommitReplacedHistory()))
-			) {
-				await this.deleteAdvertisedSessionBranches({
-					sessionBranch,
-					remote: sessionAccess.remote,
-					token: sessionAccess.token,
-				})
-			}
-			if (
-				!resumingLiveCommit ||
-				(await this.publishGitNoteMissing(source, publishedCommit))
-			) {
-				await this.attachSourcePublishGitNote({
-					source,
-					commitOid: publishedCommit,
-					remote: sessionAccess.remote,
-					token: sessionAccess.token,
-					remoteName: 'origin',
-					publishedBy: 'repo_session',
-					sessionId: sessionRow.id,
-					conversationId: sessionRow.conversation_id,
-					baseCommit: sessionRow.base_commit,
-					previousPublishedCommit: resumingLiveCommit
-						? sessionRow.base_commit
-						: source.published_commit,
-					checks: this.buildPublishGitNoteChecks(checkStatus),
-					scope: 'repo.publishSession.publish-git-note',
-				})
-			}
-			repoSessionState.parse(
-				repoSessionState.is(sessionRow.status)
-					? 'published'
-					: sessionRow.status,
-			)
-			await updateRepoSession(this.env, {
-				id: sessionRow.id,
-				userId: sessionRow.user_id,
-				status: 'published',
-				baseCommit: sessionHeadCommit ?? sessionRow.base_commit,
-				lastCheckpointCommit: sessionHeadCommit,
-				lastCheckpointAt: nowIso(),
-				expiresAt: buildPublishedSessionExpiresAt(),
-			})
-			await this.writeCachedSessionState({
-				sessionRow: {
-					...sessionRow,
-					status: 'published',
-					base_commit: publishedCommit,
-					last_checkpoint_commit: sessionHeadCommit,
-				},
-				source: {
-					...source,
-					published_commit: publishedCommit,
-				},
-			})
-			await this.releasePublishedSessionScratch(
-				sessionRow.id,
-				sessionRow.user_id,
-			)
-			return {
-				status: 'ok',
-				sessionId: sessionRow.id,
-				publishedCommit: sessionHeadCommit ?? sessionRow.base_commit,
-				message: withCredentialNotice(
-					`Published session ${sessionRow.id} to ${source.repo_id}. ${publishedSessionScratchReleasedNotice}`,
-				),
-			}
-		} finally {
-			await publishWork.discard(publishStagingKey)
-		}
+		})
 	}
 
 	/**
@@ -4755,85 +5877,102 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * Shared by {@link publishFromExternalRef} and {@link checkExternalRef} so
 	 * the approve-publish preview checks exactly what Promote will check.
 	 */
-	private async cloneExternalRefForPublish(input: {
+	private cloneExternalRefForPublish(input: {
 		source: EntitySourceRow
 		commit: string
 		branch?: string
 		expectedHead?: string | null
 		phaseTimings: PublishPhaseTimings
 	}) {
-		const { source } = input
-		const sourceRepo = await resolveArtifactSourceRepo(this.env, source.repo_id)
-		const sourceInfo = await sourceRepo.info()
-		const sourceAccess = await ensureArtifactRepoRemote({
-			repo: sourceRepo,
-			scope: 'read',
-		})
-		const targetBranch =
-			input.branch ?? sourceInfo?.defaultBranch ?? defaultSessionBranch
-		let publishClone: Awaited<ReturnType<typeof cloneExternalPublishWorkspace>>
-		try {
+		return Effect.gen({ self: this }, function* () {
+			const { source } = input
+			const sourceRepo = yield* legacy('resolveArtifactSourceRepo', () =>
+				resolveArtifactSourceRepo(this.env, source.repo_id),
+			)
+			const sourceInfo = yield* repoSessionIo('ArtifactSourceRepo.info', () =>
+				sourceRepo.info(),
+			)
+			const sourceAccess = yield* ensureArtifactRepoRemote({
+				repo: sourceRepo,
+				scope: 'read',
+			})
+			const targetBranch =
+				input.branch ?? sourceInfo?.defaultBranch ?? defaultSessionBranch
 			// In-memory clone: publish verification does not need the session
 			// Durable Object workspace (KODY-CLOUDFLARE-57).
-			;({ value: publishClone } = await timePublishExternalPushPhase(
+			const { value: publishClone } = yield* timePublishExternalPushPhase(
 				{ phase: 'clone', sourceId: source.id, timings: input.phaseTimings },
-				async () => {
-					const cloned = await cloneExternalPublishWorkspace({
-						remote: sourceAccess.remote,
-						token: sourceAccess.token,
-						branch: targetBranch,
-						checkoutCommit: input.commit,
-					})
-					// Race protection without a second Artifacts REST HEAD resolve:
-					// the single-branch clone tip is the remote branch tip (default
-					// branch unless `branch` is set) at clone time. Compare it to the worker-resolved expectedHead
-					// before publish.
-					if (input.expectedHead) {
-						const clonedHead = cloned.headCommit
-						if (clonedHead !== input.expectedHead) {
-							throw new Error(
-								buildArtifactsHeadChangedBeforePublishMessage(
-									input.expectedHead,
-									clonedHead ?? 'unknown',
+				() =>
+					runEdge(
+						Effect.gen(function* () {
+							const cloned = yield* legacy(
+								'cloneExternalPublishWorkspace',
+								() =>
+									cloneExternalPublishWorkspace({
+										remote: sourceAccess.remote,
+										token: sourceAccess.token,
+										branch: targetBranch,
+										checkoutCommit: input.commit,
+									}),
+							)
+							// Race protection without a second Artifacts REST HEAD resolve:
+							// the single-branch clone tip is the remote branch tip (default
+							// branch unless `branch` is set) at clone time. Compare it to the worker-resolved expectedHead
+							// before publish.
+							if (input.expectedHead) {
+								const clonedHead = cloned.headCommit
+								if (clonedHead !== input.expectedHead) {
+									return yield* Effect.fail(
+										new Error(
+											buildArtifactsHeadChangedBeforePublishMessage(
+												input.expectedHead,
+												clonedHead ?? 'unknown',
+											),
+										),
+									)
+								}
+							}
+							return cloned
+						}),
+					),
+			).pipe(
+				Effect.mapError((error) => {
+					const classified = classifyExternalPublishCloneError(
+						error,
+						input.commit,
+					)
+					switch (classified.kind) {
+						case 'rethrow':
+							return error
+						case 'unknown_commit':
+							return classified.error
+						case 'storage':
+							return new Error(
+								buildWorkspaceSqliteTooBigCallerMessage(
+									'packagePublishExternalPush',
 								),
+								{ cause: error },
+							)
+						case 'source_recovery':
+							return new Error(
+								buildSourceRecoveryProblemMessage({
+									source,
+									operation: 'packagePublishExternalPush',
+									reason: classified.reason,
+								}),
+								{ cause: error },
+							)
+						default: {
+							const exhaustive: never = classified
+							return new Error(
+								`Unhandled external publish clone failure: ${String(exhaustive)}`,
 							)
 						}
 					}
-					return cloned
-				},
-			))
-		} catch (error) {
-			const classified = classifyExternalPublishCloneError(error, input.commit)
-			switch (classified.kind) {
-				case 'rethrow':
-					throw error
-				case 'unknown_commit':
-					throw classified.error
-				case 'storage':
-					throw new Error(
-						buildWorkspaceSqliteTooBigCallerMessage(
-							'packagePublishExternalPush',
-						),
-						{ cause: error },
-					)
-				case 'source_recovery':
-					throw new Error(
-						buildSourceRecoveryProblemMessage({
-							source,
-							operation: 'packagePublishExternalPush',
-							reason: classified.reason,
-						}),
-						{ cause: error },
-					)
-				default: {
-					const exhaustive: never = classified
-					throw new Error(
-						`Unhandled external publish clone failure: ${String(exhaustive)}`,
-					)
-				}
-			}
-		}
-		return { sourceRepo, publishClone }
+				}),
+			)
+			return { sourceRepo, publishClone }
+		})
 	}
 
 	/**
@@ -4841,75 +5980,92 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * moving HEAD, or touching the session workspace. The approve-publish page
 	 * calls this so a failing commit shows its failures before Promote.
 	 */
-	async checkExternalRef(input: {
+	checkExternalRef(input: {
 		sourceId: string
 		userId: OwnerId
 		commit: string
 		baseUrl?: string
 		expectedPackageScope?: string
 	}): Promise<RepoExternalRefCheckResult> {
-		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
-		if (!source || source.user_id !== input.userId) {
-			throw new Error('Repo source was not found for this user.')
-		}
-		if (source.entity_kind !== 'package') {
-			throw new Error('Publish checks run on packages only.')
-		}
-		// Clone and checks each run on a throwaway isolate, never here.
-		const runner = this.publishWorkRunner()
-		const cloned = await runner.cloneExternalRef({
-			userId: input.userId,
-			source,
-			commit: input.commit,
-			previousCommit: null,
-		})
-		try {
-			const checks = await bindPublishHeavyWork({
-				runner,
-				stagingKey: cloned.stagingKey,
-				userId: input.userId,
-			}).runChecks({
-				mode: 'authoring',
-				manifestPath: source.manifest_path,
-				sourceRoot: source.source_root || '/',
-				baseUrl: input.baseUrl ?? source.source_root,
-				sourceId: source.id,
-				...(input.expectedPackageScope !== undefined
-					? { expectedPackageScope: input.expectedPackageScope }
-					: {}),
-			})
-			return {
-				commit: input.commit,
-				ok: checks.ok,
-				results: checks.results,
-			}
-		} finally {
-			await runner.discard(cloned.stagingKey)
-			if (!runner.isolated) await this.clearCheckStep()
-		}
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const source = yield* legacy('getEntitySourceById', () =>
+					getEntitySourceById(this.env.APP_DB, input.sourceId),
+				)
+				if (!source || source.user_id !== input.userId) {
+					return yield* Effect.fail(
+						new Error('Repo source was not found for this user.'),
+					)
+				}
+				if (source.entity_kind !== 'package') {
+					return yield* Effect.fail(
+						new Error('Publish checks run on packages only.'),
+					)
+				}
+				// Clone and checks each run on a throwaway isolate, never here.
+				const runner = this.publishWorkRunner()
+				const cloned = yield* runner.cloneExternalRef({
+					userId: input.userId,
+					source,
+					commit: input.commit,
+					previousCommit: null,
+				})
+				const work = bindPublishHeavyWork({
+					runner,
+					stagingKey: cloned.stagingKey,
+					userId: input.userId,
+				})
+				const result = yield* Effect.exit(
+					repoSessionIo('PublishHeavyWork.runChecks', () =>
+						work.runChecks({
+							mode: 'authoring',
+							manifestPath: source.manifest_path,
+							sourceRoot: source.source_root || '/',
+							baseUrl: input.baseUrl ?? source.source_root,
+							sourceId: source.id,
+							...(input.expectedPackageScope !== undefined
+								? { expectedPackageScope: input.expectedPackageScope }
+								: {}),
+						}),
+					),
+				)
+				yield* runner.discard(cloned.stagingKey)
+				if (!runner.isolated) yield* this.clearCheckStep()
+				const checks = Exit.isSuccess(result)
+					? result.value
+					: yield* Effect.failCause(result.cause)
+				return {
+					commit: input.commit,
+					ok: checks.ok,
+					results: checks.results,
+				}
+			}),
+		)
 	}
 
 	/** True only when the note is known to be absent; the note write is a force push. */
-	private async publishGitNoteMissing(source: EntitySourceRow, commit: string) {
-		try {
-			const existing = await readPublishGitNoteFromArtifactsRepo({
-				env: this.env,
-				repoId: source.repo_id,
-				commitOid: commit,
-			})
-			return !existing.found
-		} catch (error) {
-			console.warn('publish_git_note read failed', {
-				scope: 'repo.publish-git-note-read',
-				sourceId: source.id,
-				commit,
-				error: getErrorMessage(error),
-			})
-			return false
-		}
+	private publishGitNoteMissing(source: EntitySourceRow, commit: string) {
+		return readPublishGitNoteFromArtifactsRepo({
+			env: this.env,
+			repoId: source.repo_id,
+			commitOid: commit,
+		}).pipe(
+			Effect.map((existing) => !existing.found),
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.warn('publish_git_note read failed', {
+						scope: 'repo.publish-git-note-read',
+						sourceId: source.id,
+						commit,
+						error: getErrorMessage(error),
+					})
+					return false
+				}),
+			),
+		)
 	}
 
-	private async attachExternalPublishGitNote(note: {
+	private attachExternalPublishGitNote(note: {
 		source: EntitySourceRow
 		commit: string
 		sessionId: string
@@ -4917,12 +6073,11 @@ class RepoSessionBase extends DurableObject<Env> {
 		checks: KodyPublishGitNoteChecks | null
 	}) {
 		const { source } = note
-		try {
-			const sourceRepo = await resolveArtifactSourceRepo(
-				this.env,
-				source.repo_id,
+		return Effect.gen({ self: this }, function* () {
+			const sourceRepo = yield* legacy('resolveArtifactSourceRepo', () =>
+				resolveArtifactSourceRepo(this.env, source.repo_id),
 			)
-			const sourceWriteAccess = await ensureArtifactRepoRemote({
+			const sourceWriteAccess = yield* ensureArtifactRepoRemote({
 				repo: sourceRepo,
 				scope: 'write',
 				pendingReconcile: buildPendingExternalReconcile(
@@ -4932,7 +6087,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			})
 			// Fresh workspace: the clone lived in a throwaway isolate.
 			const noteWorkspace = createEphemeralGitWorkspace()
-			await attachPublishGitNoteBestEffort({
+			yield* attachPublishGitNoteBestEffort({
 				filesystem: noteWorkspace.filesystem,
 				dir: noteWorkspace.dir,
 				commitOid: note.commit,
@@ -4949,26 +6104,31 @@ class RepoSessionBase extends DurableObject<Env> {
 				}),
 				scope: 'repo.publishFromExternalRef.publish-git-note',
 			})
-		} catch (error) {
-			Sentry.captureException(error, {
-				tags: {
-					scope: 'repo.publishFromExternalRef.publish-git-note-setup',
-				},
-				extra: {
-					sourceId: source.id,
-					commit: note.commit,
-				},
-			})
-			console.warn('publish_git_note setup failed', {
-				scope: 'repo.publishFromExternalRef.publish-git-note-setup',
-				sourceId: source.id,
-				commit: note.commit,
-				error: getErrorMessage(error),
-			})
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(cause)
+					Sentry.captureException(error, {
+						tags: {
+							scope: 'repo.publishFromExternalRef.publish-git-note-setup',
+						},
+						extra: {
+							sourceId: source.id,
+							commit: note.commit,
+						},
+					})
+					console.warn('publish_git_note setup failed', {
+						scope: 'repo.publishFromExternalRef.publish-git-note-setup',
+						sourceId: source.id,
+						commit: note.commit,
+						error: getErrorMessage(error),
+					})
+				}),
+			),
+		)
 	}
 
-	async publishFromExternalRef(input: {
+	publishFromExternalRef(input: {
 		sessionId: string
 		sourceId: string
 		userId: OwnerId
@@ -4989,156 +6149,194 @@ class RepoSessionBase extends DurableObject<Env> {
 		uploadedBuildId?: string
 		resumeFinalize?: boolean
 	}): Promise<RepoExternalPublishResult> {
-		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
-		if (!source || source.user_id !== input.userId) {
-			throw new Error('Repo source was not found for this user.')
-		}
-		const phaseTimings: PublishPhaseTimings = {}
-		// Clone, checks, credential scans, and finalize each run on a fresh
-		// throwaway isolate over one staged tree; this Durable Object only
-		// coordinates (kody-hq/kody#4078).
-		const runner = this.publishWorkRunner(Boolean(input.uploadedBuildId))
-		const recordCheckStep = runner.isolated ? null : this.checkStepRecorder()
-		const cloned = await runner.cloneExternalRef({
-			userId: input.userId,
-			source,
-			commit: input.newCommit,
-			...(input.branch ? { branch: input.branch } : {}),
-			expectedHead: input.expectedHead,
-			previousCommit: source.published_commit,
-		})
-		Object.assign(phaseTimings, cloned.phaseTimings)
-		const runId = crypto.randomUUID()
-		const work = bindPublishHeavyWork({
-			runner,
-			stagingKey: cloned.stagingKey,
-			userId: input.userId,
-		})
-		try {
-			const publishResult = await publishExternalRefSource({
-				env: this.env,
-				sourceId: source.id,
-				userId: input.userId,
-				newCommit: input.newCommit,
-				runId,
-				isFastForward: async ({ previousCommit }) => {
-					// Ancestry was settled in the clone isolate against the published
-					// commit read before cloning.
-					if (
-						previousCommit !== source.published_commit ||
-						cloned.isFastForward === null
-					) {
-						throw new Error(buildPublishedCommitMovedDuringPublishMessage())
-					}
-					return cloned.isFastForward
-				},
-				allowForce: input.allowForce,
-				destructiveOverwriteConfirmed: input.destructiveOverwriteConfirmed,
-				work,
-				baseUrl: input.baseUrl ?? source.source_root,
-				rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
-				expectedPackageScope: input.expectedPackageScope,
-				allowLockedPublish: input.allowLockedPublish,
-				credentialNeedsApproved: input.credentialNeedsApproved,
-				requestedByUserId: input.requestedByUserId,
-				publisherRequest: input.publisherRequest ?? null,
-				phaseTimings,
-				...(recordCheckStep ? { onCheckStep: recordCheckStep } : {}),
-				...(input.deferBundleCheckToRebuild
-					? { deferBundleCheckToRebuild: true }
-					: {}),
-				...(input.uploadedBuildId
-					? { uploadedBuildId: input.uploadedBuildId }
-					: {}),
-				...(input.resumeFinalize ? { resumeFinalize: true } : {}),
-			}).finally(() => this.clearCheckStep())
-			if (publishResult.status === 'already_published') {
-				// D1 stays a no-op (overlapping inline + durable escalation). The
-				// snapshot is rewritten only when missing or stale for this tip.
-				let forceArtifactRebuild = false
-				try {
-					if (publishResult.published_commit) {
-						;({ forceArtifactRebuild } =
-							await work.refreshAlreadyPublishedSnapshot({
-								source,
-								publishedCommit: publishResult.published_commit,
-							}))
-					}
-				} catch (error) {
-					Sentry.captureException(error, {
-						tags: {
-							scope:
-								'repo.publishFromExternalRef.refresh-already-published-snapshot',
-						},
-						extra: {
-							sourceId: source.id,
-							commit: input.newCommit,
-						},
-					})
-					console.warn('already_published snapshot refresh failed', {
-						scope:
-							'repo.publishFromExternalRef.refresh-already-published-snapshot',
-						sourceId: source.id,
-						commit: input.newCommit,
-						error: getErrorMessage(error),
-					})
-					throw error
-				}
-				// checks_rerun means this request finished the live tip's finalize.
-				// An interrupted publish never attached its note; a stale-checker
-				// rerun already has one, which must not be overwritten.
-				if (
-					publishResult.checks_rerun &&
-					publishResult.published_commit &&
-					(await this.publishGitNoteMissing(
-						source,
-						publishResult.published_commit,
-					))
-				) {
-					await this.attachExternalPublishGitNote({
-						source,
-						commit: publishResult.published_commit,
-						sessionId: input.sessionId,
-						previousPublishedCommit: null,
-						checks: {
-							runId,
-							treeHash: null,
-							checkedAt: new Date().toISOString(),
-							ok: true,
-							results: [],
-						},
-					})
-				}
-				return attachPublishPhaseTimings(
-					{
-						...publishResult,
-						force_artifact_rebuild: forceArtifactRebuild,
-					},
-					phaseTimings,
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const source = yield* legacy('getEntitySourceById', () =>
+					getEntitySourceById(this.env.APP_DB, input.sourceId),
 				)
-			} else if (publishResult.status === 'published') {
-				await this.attachExternalPublishGitNote({
+				if (!source || source.user_id !== input.userId) {
+					return yield* Effect.fail(
+						new Error('Repo source was not found for this user.'),
+					)
+				}
+				const phaseTimings: PublishPhaseTimings = {}
+				// Clone, checks, credential scans, and finalize each run on a fresh
+				// throwaway isolate over one staged tree; this Durable Object only
+				// coordinates (kody-hq/kody#4078).
+				const runner = this.publishWorkRunner(Boolean(input.uploadedBuildId))
+				const recordCheckStep = runner.isolated
+					? null
+					: this.checkStepRecorder()
+				const cloned = yield* runner.cloneExternalRef({
+					userId: input.userId,
 					source,
 					commit: input.newCommit,
-					sessionId: input.sessionId,
-					previousPublishedCommit: publishResult.previous_commit,
-					checks: {
-						runId,
-						treeHash: null,
-						checkedAt: new Date().toISOString(),
-						ok: true,
-						results: publishResult.checks.map((entry) => ({
-							kind: entry.kind,
-							ok: entry.ok,
-							message: entry.message,
-						})),
-					},
+					...(input.branch ? { branch: input.branch } : {}),
+					expectedHead: input.expectedHead,
+					previousCommit: source.published_commit,
 				})
-			}
-			return attachPublishPhaseTimings(publishResult, phaseTimings)
-		} finally {
-			await runner.discard(cloned.stagingKey)
-		}
+				Object.assign(phaseTimings, cloned.phaseTimings)
+				const runId = crypto.randomUUID()
+				const work = bindPublishHeavyWork({
+					runner,
+					stagingKey: cloned.stagingKey,
+					userId: input.userId,
+				})
+				const outcome = yield* Effect.exit(
+					Effect.gen({ self: this }, function* () {
+						const published = yield* Effect.exit(
+							legacy('publishExternalRefSource', () =>
+								publishExternalRefSource({
+									env: this.env,
+									sourceId: source.id,
+									userId: input.userId,
+									newCommit: input.newCommit,
+									runId,
+									isFastForward: ({ previousCommit }) =>
+										runEdge(
+											Effect.suspend(() => {
+												// Ancestry was settled in the clone isolate against the published
+												// commit read before cloning.
+												if (
+													previousCommit !== source.published_commit ||
+													cloned.isFastForward === null
+												) {
+													return Effect.fail(
+														new Error(
+															buildPublishedCommitMovedDuringPublishMessage(),
+														),
+													)
+												}
+												return Effect.succeed(cloned.isFastForward)
+											}),
+										),
+									allowForce: input.allowForce,
+									destructiveOverwriteConfirmed:
+										input.destructiveOverwriteConfirmed,
+									work,
+									baseUrl: input.baseUrl ?? source.source_root,
+									rebuildPackageArtifacts:
+										input.rebuildPackageArtifacts ?? true,
+									expectedPackageScope: input.expectedPackageScope,
+									allowLockedPublish: input.allowLockedPublish,
+									credentialNeedsApproved: input.credentialNeedsApproved,
+									requestedByUserId: input.requestedByUserId,
+									publisherRequest: input.publisherRequest ?? null,
+									phaseTimings,
+									...(recordCheckStep ? { onCheckStep: recordCheckStep } : {}),
+									...(input.deferBundleCheckToRebuild
+										? { deferBundleCheckToRebuild: true }
+										: {}),
+									...(input.uploadedBuildId
+										? { uploadedBuildId: input.uploadedBuildId }
+										: {}),
+									...(input.resumeFinalize ? { resumeFinalize: true } : {}),
+								}),
+							),
+						)
+						yield* this.clearCheckStep()
+						const publishResult = Exit.isSuccess(published)
+							? published.value
+							: yield* Effect.failCause(published.cause)
+						if (publishResult.status === 'already_published') {
+							// D1 stays a no-op (overlapping inline + durable escalation). The
+							// snapshot is rewritten only when missing or stale for this tip.
+							const publishedCommit = publishResult.published_commit
+							const { forceArtifactRebuild } = publishedCommit
+								? yield* repoSessionIo(
+										'PublishHeavyWork.refreshAlreadyPublishedSnapshot',
+										() =>
+											work.refreshAlreadyPublishedSnapshot({
+												source,
+												publishedCommit,
+											}),
+									).pipe(
+										Effect.tapError((error) =>
+											Effect.sync(() => {
+												Sentry.captureException(error, {
+													tags: {
+														scope:
+															'repo.publishFromExternalRef.refresh-already-published-snapshot',
+													},
+													extra: {
+														sourceId: source.id,
+														commit: input.newCommit,
+													},
+												})
+												console.warn(
+													'already_published snapshot refresh failed',
+													{
+														scope:
+															'repo.publishFromExternalRef.refresh-already-published-snapshot',
+														sourceId: source.id,
+														commit: input.newCommit,
+														error: getErrorMessage(error),
+													},
+												)
+											}),
+										),
+									)
+								: { forceArtifactRebuild: false }
+							// checks_rerun means this request finished the live tip's finalize.
+							// An interrupted publish never attached its note; a stale-checker
+							// rerun already has one, which must not be overwritten.
+							if (
+								publishResult.checks_rerun &&
+								publishResult.published_commit &&
+								(yield* this.publishGitNoteMissing(
+									source,
+									publishResult.published_commit,
+								))
+							) {
+								yield* this.attachExternalPublishGitNote({
+									source,
+									commit: publishResult.published_commit,
+									sessionId: input.sessionId,
+									previousPublishedCommit: null,
+									checks: {
+										runId,
+										treeHash: null,
+										checkedAt: yield* nowIso(),
+										ok: true,
+										results: [],
+									},
+								})
+							}
+							return attachPublishPhaseTimings(
+								{
+									...publishResult,
+									force_artifact_rebuild: forceArtifactRebuild,
+								},
+								phaseTimings,
+							)
+						} else if (publishResult.status === 'published') {
+							yield* this.attachExternalPublishGitNote({
+								source,
+								commit: input.newCommit,
+								sessionId: input.sessionId,
+								previousPublishedCommit: publishResult.previous_commit,
+								checks: {
+									runId,
+									treeHash: null,
+									checkedAt: yield* nowIso(),
+									ok: true,
+									results: publishResult.checks.map((entry) => ({
+										kind: entry.kind,
+										ok: entry.ok,
+										message: entry.message,
+									})),
+								},
+							})
+						}
+						return attachPublishPhaseTimings(publishResult, phaseTimings)
+					}),
+				)
+				yield* runner.discard(cloned.stagingKey)
+				return Exit.isSuccess(outcome)
+					? outcome.value
+					: yield* Effect.failCause(outcome.cause)
+			}),
+		)
 	}
 }
 

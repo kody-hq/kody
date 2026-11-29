@@ -1,5 +1,14 @@
+// effect-edge: snapshot workspace and external publish callbacks require Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
@@ -123,7 +132,14 @@ function stagingChunkKey(stagingKey: string, index: number) {
  * up to the Artifacts pack ceiling, past one KV value, so the encoded JSON is
  * split into byte chunks under a small manifest entry.
  */
-export async function stagePublishWorkFiles(input: {
+const publishIo = <A>(operation: string, work: () => PromiseLike<A>) =>
+	outbound(operation, work, { timeout: Number.POSITIVE_INFINITY }).pipe(
+		Effect.mapError(outboundCause),
+	)
+
+export const stagePublishWorkFiles = Effect.fn(
+	'publish-work.stagePublishWorkFiles',
+)(function* (input: {
 	kv: KVNamespace
 	userId: string
 	tree: PublishWorkTree
@@ -139,9 +155,11 @@ export async function stagePublishWorkFiles(input: {
 			index * stagingChunkMaxBytes,
 			(index + 1) * stagingChunkMaxBytes,
 		)
-		await input.kv.put(stagingChunkKey(stagingKey, index), chunk.buffer, {
-			expirationTtl: stagingTtlSeconds,
-		})
+		yield* publishIo('KV.put.publishWorkChunk', () =>
+			input.kv.put(stagingChunkKey(stagingKey, index), chunk.buffer, {
+				expirationTtl: stagingTtlSeconds,
+			}),
+		)
 	}
 	const manifest: StagedPublishWorkManifest = {
 		version: 1,
@@ -151,27 +169,29 @@ export async function stagePublishWorkFiles(input: {
 			? { kodyIgnoredDeclarationFiles: input.tree.kodyIgnoredDeclarationFiles }
 			: {}),
 	}
-	await input.kv.put(stagingKey, JSON.stringify(manifest), {
-		expirationTtl: stagingTtlSeconds,
-	})
+	yield* publishIo('KV.put.publishWorkManifest', () =>
+		input.kv.put(stagingKey, JSON.stringify(manifest), {
+			expirationTtl: stagingTtlSeconds,
+		}),
+	)
 	return stagingKey
-}
+})
 
-export async function loadStagedPublishWorkFiles(input: {
+export const loadStagedPublishWorkFiles = Effect.fn(
+	'publish-work.loadStagedPublishWorkFiles',
+)(function* (input: {
 	kv: KVNamespace
 	stagingKey: string
-}): Promise<PublishWorkTree | null> {
-	const manifest = await input.kv.get<StagedPublishWorkManifest>(
-		input.stagingKey,
-		'json',
+}): Effect.fn.Return<PublishWorkTree | null, unknown> {
+	const manifest = yield* publishIo('KV.get.publishWorkManifest', () =>
+		input.kv.get<StagedPublishWorkManifest>(input.stagingKey, 'json'),
 	)
 	if (!manifest || manifest.version !== 1) return null
 	const bytes = new Uint8Array(manifest.byteLength)
 	let offset = 0
 	for (let index = 0; index < manifest.chunkCount; index += 1) {
-		const chunk = await input.kv.get(
-			stagingChunkKey(input.stagingKey, index),
-			'arrayBuffer',
+		const chunk = yield* publishIo('KV.get.publishWorkChunk', () =>
+			input.kv.get(stagingChunkKey(input.stagingKey, index), 'arrayBuffer'),
 		)
 		if (!chunk) return null
 		bytes.set(new Uint8Array(chunk), offset)
@@ -179,31 +199,31 @@ export async function loadStagedPublishWorkFiles(input: {
 	}
 	if (offset !== manifest.byteLength) return null
 	return {
-		files: JSON.parse(new TextDecoder().decode(bytes)) as Record<
-			string,
-			string
-		>,
+		files: (yield* Effect.try({
+			try: () => JSON.parse(new TextDecoder().decode(bytes)),
+			catch: (error) => error,
+		})) as Record<string, string>,
 		kodyIgnoredDeclarationFiles: manifest.kodyIgnoredDeclarationFiles ?? [],
 	}
-}
+})
 
-async function discardStagedPublishWorkFiles(input: {
-	kv: KVNamespace
-	stagingKey: string
-}) {
-	try {
-		const manifest = await input.kv.get<StagedPublishWorkManifest>(
-			input.stagingKey,
-			'json',
+const discardStagedPublishWorkFiles = Effect.fn(
+	'publish-work.discardStagedPublishWorkFiles',
+)(function* (input: { kv: KVNamespace; stagingKey: string }) {
+	yield* Effect.gen(function* () {
+		const manifest = yield* publishIo('KV.get.publishWorkManifest', () =>
+			input.kv.get<StagedPublishWorkManifest>(input.stagingKey, 'json'),
 		)
-		await input.kv.delete(input.stagingKey)
+		yield* publishIo('KV.delete.publishWorkManifest', () =>
+			input.kv.delete(input.stagingKey),
+		)
 		for (let index = 0; index < (manifest?.chunkCount ?? 0); index += 1) {
-			await input.kv.delete(stagingChunkKey(input.stagingKey, index))
+			yield* publishIo('KV.delete.publishWorkChunk', () =>
+				input.kv.delete(stagingChunkKey(input.stagingKey, index)),
+			)
 		}
-	} catch {
-		// Best effort: staging entries expire via their TTL anyway.
-	}
-}
+	}).pipe(Effect.ignore)
+})
 
 function isSnapshotBinaryFile(path: string, content: string) {
 	return content.includes('\0') || shouldStoreArtifactBlobAsLatin1(path)
@@ -225,22 +245,34 @@ export function createPublishSnapshotCheckWorkspace(
 			: null
 	}
 	return {
-		async readFile(path: string) {
-			const file = snapshotFile(path)
-			if (!file) return null
-			return isSnapshotBinaryFile(file.path, file.content) ? '' : file.content
-		},
-		async stat(path: string) {
-			const file = snapshotFile(path)
-			if (!file || !isSnapshotBinaryFile(file.path, file.content)) return null
-			return { size: file.content.length }
-		},
-		async glob() {
-			return Object.keys(files).map((path) => ({
-				path,
-				type: 'file' as const,
-			}))
-		},
+		readFile: (path: string) =>
+			runEdge(
+				Effect.sync(() => {
+					const file = snapshotFile(path)
+					if (!file) return null
+					return isSnapshotBinaryFile(file.path, file.content)
+						? ''
+						: file.content
+				}),
+			),
+		stat: (path: string) =>
+			runEdge(
+				Effect.sync(() => {
+					const file = snapshotFile(path)
+					if (!file || !isSnapshotBinaryFile(file.path, file.content))
+						return null
+					return { size: file.content.length }
+				}),
+			),
+		glob: () =>
+			runEdge(
+				Effect.sync(() =>
+					Object.keys(files).map((path) => ({
+						path,
+						type: 'file' as const,
+					})),
+				),
+			),
 	}
 }
 
@@ -381,12 +413,15 @@ export type ExternalRefCloneResult = {
 /** Clone + collect (`.kodyignore` applied), run wherever the runner runs it. */
 export type ExternalRefCloneFiles = (
 	request: ExternalRefCloneRequest,
-) => Promise<{
-	tree: PublishWorkTree
-	headCommit: string | null
-	isFastForward: boolean | null
-	phaseTimings: PublishPhaseTimings
-}>
+) => Effect.Effect<
+	{
+		tree: PublishWorkTree
+		headCommit: string | null
+		isFastForward: boolean | null
+		phaseTimings: PublishPhaseTimings
+	},
+	unknown
+>
 
 /**
  * The heavy publish steps over one staged file tree. External publish,
@@ -441,210 +476,294 @@ export function createInlinePublishHeavyWork(input: {
 }): PublishHeavyWork {
 	const { env, publishedFiles } = input
 	return {
-		async runChecks(checksInput) {
-			const workspace =
-				input.checkWorkspace ??
-				createPublishSnapshotCheckWorkspace(publishedFiles)
-			if (!input.userId) {
-				throw new Error('Publish checks need the owning user id.')
-			}
-			const phaseTimings: PublishPhaseTimings = {}
-			const common = {
-				workspace,
-				manifestPath: checksInput.manifestPath,
-				sourceRoot: checksInput.sourceRoot,
-				env,
-				baseUrl: checksInput.baseUrl,
-				userId: input.userId,
-				...(checksInput.sourceId ? { sourceId: checksInput.sourceId } : {}),
-				...(checksInput.expectedPackageScope !== undefined
-					? { expectedPackageScope: checksInput.expectedPackageScope }
-					: {}),
-				phaseTimings,
-				...(input.onStep ? { onStep: input.onStep } : {}),
-				...(input.kodyIgnoredDeclarationFiles?.length
-					? { kodyIgnoredDeclarationFiles: input.kodyIgnoredDeclarationFiles }
-					: {}),
-			}
-			const checks =
-				checksInput.mode === 'authoring'
-					? await runAuthoringPublishChecks({
-							...common,
-							...(checksInput.deferBundleCheckToRebuild === true
-								? { deferBundleCheckToRebuild: true }
-								: {}),
-							...(checksInput.typecheckRanOffWorker === true
-								? { typecheckRanOffWorker: true }
-								: {}),
-						})
-					: await runRepoChecks({
-							...common,
-							...(checksInput.requirePackageDocs === false
-								? { requirePackageDocs: false }
-								: {}),
-							...(checksInput.enforceCredentialStamp === false
-								? { enforceCredentialStamp: false }
-								: {}),
-						})
-			return {
-				ok: checks.ok,
-				results: checks.results,
-				manifest: checks.manifest,
-				phaseTimings,
-			}
+		runChecks(checksInput) {
+			return runEdge(
+				Effect.gen(function* () {
+					const workspace =
+						input.checkWorkspace ??
+						createPublishSnapshotCheckWorkspace(publishedFiles)
+					if (!input.userId) {
+						return yield* Effect.fail(
+							new Error('Publish checks need the owning user id.'),
+						)
+					}
+					const phaseTimings: PublishPhaseTimings = {}
+					const common = {
+						workspace,
+						manifestPath: checksInput.manifestPath,
+						sourceRoot: checksInput.sourceRoot,
+						env,
+						baseUrl: checksInput.baseUrl,
+						userId: input.userId,
+						...(checksInput.sourceId ? { sourceId: checksInput.sourceId } : {}),
+						...(checksInput.expectedPackageScope !== undefined
+							? { expectedPackageScope: checksInput.expectedPackageScope }
+							: {}),
+						phaseTimings,
+						...(input.onStep ? { onStep: input.onStep } : {}),
+						...(input.kodyIgnoredDeclarationFiles?.length
+							? {
+									kodyIgnoredDeclarationFiles:
+										input.kodyIgnoredDeclarationFiles,
+								}
+							: {}),
+					}
+					const checks =
+						checksInput.mode === 'authoring'
+							? yield* legacy('runAuthoringPublishChecks', () =>
+									runAuthoringPublishChecks({
+										...common,
+										...(checksInput.deferBundleCheckToRebuild === true
+											? { deferBundleCheckToRebuild: true }
+											: {}),
+										...(checksInput.typecheckRanOffWorker === true
+											? { typecheckRanOffWorker: true }
+											: {}),
+									}),
+								)
+							: yield* legacy('runRepoChecks', () =>
+									runRepoChecks({
+										...common,
+										...(checksInput.requirePackageDocs === false
+											? { requirePackageDocs: false }
+											: {}),
+										...(checksInput.enforceCredentialStamp === false
+											? { enforceCredentialStamp: false }
+											: {}),
+									}),
+								)
+					return {
+						ok: checks.ok,
+						results: checks.results,
+						manifest: checks.manifest,
+						phaseTimings,
+					}
+				}),
+			)
 		},
-		async loadNotices(noticesInput) {
-			const { source } = noticesInput
-			if (source.entity_kind !== 'package') {
-				return {
-					patternNotice: null,
-					secretMountCompat: null,
-					allowedPackagesPublishNotice: null,
-				}
-			}
-			const patternNotice = noticesInput.includePatternNotice
-				? await credentialPatternNoticeForFiles(
-						publishedFiles,
-						input.publishedFilesSourceRoot ?? source.source_root,
+		loadNotices(noticesInput) {
+			return runEdge(
+				Effect.gen(function* () {
+					const { source } = noticesInput
+					if (source.entity_kind !== 'package') {
+						return {
+							patternNotice: null,
+							secretMountCompat: null,
+							allowedPackagesPublishNotice: null,
+						}
+					}
+					const patternNotice = noticesInput.includePatternNotice
+						? yield* legacy('credentialPatternNoticeForFiles', () =>
+								credentialPatternNoticeForFiles(
+									publishedFiles,
+									input.publishedFilesSourceRoot ?? source.source_root,
+								),
+							)
+						: null
+					const secretMountCompat = yield* legacy(
+						'loadSecretMountCompatNotice',
+						() =>
+							loadSecretMountCompatNotice({
+								env,
+								userId: source.user_id,
+								sourceId: source.id,
+								nextCommit: noticesInput.nextCommit,
+								nextFiles: publishedFiles,
+								previousCommit: source.published_commit,
+								sourceRoot: source.source_root,
+							}),
 					)
-				: null
-			const secretMountCompat = await loadSecretMountCompatNotice({
-				env,
-				userId: source.user_id,
-				sourceId: source.id,
-				nextCommit: noticesInput.nextCommit,
-				nextFiles: publishedFiles,
-				previousCommit: source.published_commit,
-				sourceRoot: source.source_root,
-			})
-			// Independent of the locked-publish gate: lookup/scan failures
-			// never change lock or approve results.
-			const allowedPackagesPublishNotice =
-				await loadCredentialAllowedPackagesPublishWarningNotice({
-					env,
-					baseUrl: noticesInput.baseUrl,
-					userId: source.user_id as OwnerId,
-					packageId: source.entity_id,
-					files: publishedFiles,
-					sourceRoot: input.publishedFilesSourceRoot,
-					...(noticesInput.slots ? { slots: noticesInput.slots } : {}),
-				})
-			return { patternNotice, secretMountCompat, allowedPackagesPublishNotice }
+					// Independent of the locked-publish gate: lookup/scan failures
+					// never change lock or approve results.
+					const allowedPackagesPublishNotice = yield* legacy(
+						'loadCredentialAllowedPackagesPublishWarningNotice',
+						() =>
+							loadCredentialAllowedPackagesPublishWarningNotice({
+								env,
+								baseUrl: noticesInput.baseUrl,
+								userId: source.user_id as OwnerId,
+								packageId: source.entity_id,
+								files: publishedFiles,
+								sourceRoot: input.publishedFilesSourceRoot,
+								...(noticesInput.slots ? { slots: noticesInput.slots } : {}),
+							}),
+					)
+					return {
+						patternNotice,
+						secretMountCompat,
+						allowedPackagesPublishNotice,
+					}
+				}),
+			)
 		},
-		async requireApproval(approvalInput) {
-			return await requireCredentialNeedsApproval({
-				env,
-				source: approvalInput.source,
-				pendingCommit: approvalInput.pendingCommit,
-				files: publishedFiles,
-				requestedByUserId: approvalInput.requestedByUserId,
-				...(approvalInput.pausedSession
-					? { pausedSession: approvalInput.pausedSession }
-					: {}),
-				...(approvalInput.pausedExternalPublish
-					? { pausedExternalPublish: approvalInput.pausedExternalPublish }
-					: {}),
-			})
+		requireApproval(approvalInput) {
+			return runEdge(
+				Effect.gen(function* () {
+					return yield* legacy('requireCredentialNeedsApproval', () =>
+						requireCredentialNeedsApproval({
+							env,
+							source: approvalInput.source,
+							pendingCommit: approvalInput.pendingCommit,
+							files: publishedFiles,
+							requestedByUserId: approvalInput.requestedByUserId,
+							...(approvalInput.pausedSession
+								? { pausedSession: approvalInput.pausedSession }
+								: {}),
+							...(approvalInput.pausedExternalPublish
+								? { pausedExternalPublish: approvalInput.pausedExternalPublish }
+								: {}),
+						}),
+					)
+				}),
+			)
 		},
-		async writeSnapshot(snapshotInput) {
-			if (!hasPublishedRuntimeArtifacts(env)) return { written: false }
-			await writePublishedSourceSnapshot({
-				env,
-				source: {
-					...snapshotInput.source,
-					published_commit: snapshotInput.publishedCommit,
-				},
-				files: publishedFiles,
-			})
-			return { written: true }
+		writeSnapshot(snapshotInput) {
+			return runEdge(
+				Effect.gen(function* () {
+					if (!hasPublishedRuntimeArtifacts(env)) return { written: false }
+					yield* legacy('writePublishedSourceSnapshot', () =>
+						writePublishedSourceSnapshot({
+							env,
+							source: {
+								...snapshotInput.source,
+								published_commit: snapshotInput.publishedCommit,
+							},
+							files: publishedFiles,
+						}),
+					)
+					return { written: true }
+				}),
+			)
 		},
-		async storeCredentialNeeds(needsInput) {
-			await storePublishedCredentialNeeds({
-				env,
-				source: needsInput.source,
-				publishedCommit: needsInput.publishedCommit,
-				files: publishedFiles,
-			})
+		storeCredentialNeeds(needsInput) {
+			return runEdge(
+				Effect.gen(function* () {
+					yield* legacy('storePublishedCredentialNeeds', () =>
+						storePublishedCredentialNeeds({
+							env,
+							source: needsInput.source,
+							publishedCommit: needsInput.publishedCommit,
+							files: publishedFiles,
+						}),
+					)
+				}),
+			)
 		},
-		async storeCredentialStamp(stampInput) {
-			const stamp = await storePublishedCredentialStamp({
-				env,
-				source: stampInput.source,
-				publishedCommit: stampInput.publishedCommit,
-				files: publishedFiles,
-			})
-			// The checker version is sealed by finalize once the whole publish is
-			// durable, so an interrupted finalize stays resumable.
-			return { stamped: Boolean(stamp) }
+		storeCredentialStamp(stampInput) {
+			return runEdge(
+				Effect.gen(function* () {
+					const stamp = yield* legacy('storePublishedCredentialStamp', () =>
+						storePublishedCredentialStamp({
+							env,
+							source: stampInput.source,
+							publishedCommit: stampInput.publishedCommit,
+							files: publishedFiles,
+						}),
+					)
+					// The checker version is sealed by finalize once the whole publish is
+					// durable, so an interrupted finalize stays resumable.
+					return { stamped: Boolean(stamp) }
+				}),
+			)
 		},
-		async refreshProjection(projectionInput) {
-			const { source } = projectionInput
-			await refreshSavedPackageProjection({
-				env,
-				baseUrl: projectionInput.baseUrl,
-				userId: source.user_id,
-				// No account email in this publish path; plan lookup fails open per entitlements.md.
-				packageId: source.entity_id,
-				sourceId: source.id,
-				rebuildArtifacts: projectionInput.rebuildArtifacts,
-				// Always pass the published file set so skills indexing runs even
-				// when artifact rebuild is deferred (`rebuildArtifacts: false`).
-				sourceFiles: publishedFiles,
-				firstPublish: projectionInput.firstPublish,
-				creatorUserId: projectionInput.creatorUserId,
-				creatorProfileId: projectionInput.creatorProfileId ?? null,
-				audit: projectionInput.writeAudit
-					? optionalOrgAuditWriter(env, {
-							userId: projectionInput.auditUserId,
-						})
-					: null,
-			})
+		refreshProjection(projectionInput) {
+			return runEdge(
+				Effect.gen(function* () {
+					const { source } = projectionInput
+					yield* legacy('refreshSavedPackageProjection', () =>
+						refreshSavedPackageProjection({
+							env,
+							baseUrl: projectionInput.baseUrl,
+							userId: source.user_id,
+							// No account email in this publish path; plan lookup fails open per entitlements.md.
+							packageId: source.entity_id,
+							sourceId: source.id,
+							rebuildArtifacts: projectionInput.rebuildArtifacts,
+							// Always pass the published file set so skills indexing runs even
+							// when artifact rebuild is deferred (`rebuildArtifacts: false`).
+							sourceFiles: publishedFiles,
+							firstPublish: projectionInput.firstPublish,
+							creatorUserId: projectionInput.creatorUserId,
+							creatorProfileId: projectionInput.creatorProfileId ?? null,
+							audit: projectionInput.writeAudit
+								? optionalOrgAuditWriter(env, {
+										userId: projectionInput.auditUserId,
+									})
+								: null,
+						}),
+					)
+				}),
+			)
 		},
-		async reconcilePackageAppProfile(profileInput) {
-			const { reconcilePackageAppProfile } =
-				await import('#worker/package-runtime/package-app-profile-publish.ts')
-			return await reconcilePackageAppProfile({
-				env,
-				source: profileInput.source,
-				publishedCommit: profileInput.publishedCommit,
-				publisherId: profileInput.publisherId,
-				files: publishedFiles,
-				baseUrl: profileInput.baseUrl,
-			})
+		reconcilePackageAppProfile(profileInput) {
+			return runEdge(
+				Effect.gen(function* () {
+					const { reconcilePackageAppProfile } = yield* legacy(
+						'import.package-app-profile-publish',
+						() =>
+							import('#worker/package-runtime/package-app-profile-publish.ts'),
+					)
+					return yield* legacy('reconcilePackageAppProfile', () =>
+						reconcilePackageAppProfile({
+							env,
+							source: profileInput.source,
+							publishedCommit: profileInput.publishedCommit,
+							publisherId: profileInput.publisherId,
+							files: publishedFiles,
+							baseUrl: profileInput.baseUrl,
+						}),
+					)
+				}),
+			)
 		},
-		async refreshAlreadyPublishedSnapshot(refreshInput) {
-			// D1 stays a no-op. Rewrite the KV snapshot only when the tip's
-			// files differ from it, so a prior finalize that tagged this commit
-			// with stale files cannot keep winning artifact rebuilds.
-			const { source, publishedCommit } = refreshInput
-			if (!hasPublishedRuntimeArtifacts(env)) {
-				return { forceArtifactRebuild: false }
-			}
-			if (typeof publishedFiles[source.manifest_path] !== 'string') {
-				return { forceArtifactRebuild: false }
-			}
-			const publishedSource = { ...source, published_commit: publishedCommit }
-			const existingSnapshot = await loadPublishedSourceSnapshot({
-				env,
-				userId: source.user_id,
-				source: publishedSource,
-			})
-			if (publishedSourceSnapshotFilesMatch(existingSnapshot, publishedFiles)) {
-				return { forceArtifactRebuild: false }
-			}
-			// Missing snapshot is the D1-finalize vs KV-write overlap: keep live
-			// artifacts and do not force. Mismatch means this commit was tagged
-			// with stale files: rewrite it (rebuild reads it) and stamp
-			// invalidateArtifactsBefore so a later already_published cannot skip
-			// leftovers. Rows are kept so invoke stays online.
-			const snapshotExisted = existingSnapshot?.files != null
-			await writePublishedSourceSnapshot({
-				env,
-				source: publishedSource,
-				files: publishedFiles,
-				invalidateExistingArtifacts: snapshotExisted,
-			})
-			return { forceArtifactRebuild: snapshotExisted }
+		refreshAlreadyPublishedSnapshot(refreshInput) {
+			return runEdge(
+				Effect.gen(function* () {
+					// D1 stays a no-op. Rewrite the KV snapshot only when the tip's
+					// files differ from it, so a prior finalize that tagged this commit
+					// with stale files cannot keep winning artifact rebuilds.
+					const { source, publishedCommit } = refreshInput
+					if (!hasPublishedRuntimeArtifacts(env)) {
+						return { forceArtifactRebuild: false }
+					}
+					if (typeof publishedFiles[source.manifest_path] !== 'string') {
+						return { forceArtifactRebuild: false }
+					}
+					const publishedSource = {
+						...source,
+						published_commit: publishedCommit,
+					}
+					const existingSnapshot = yield* legacy(
+						'loadPublishedSourceSnapshot',
+						() =>
+							loadPublishedSourceSnapshot({
+								env,
+								userId: source.user_id,
+								source: publishedSource,
+							}),
+					)
+					if (
+						publishedSourceSnapshotFilesMatch(existingSnapshot, publishedFiles)
+					) {
+						return { forceArtifactRebuild: false }
+					}
+					// Missing snapshot is the D1-finalize vs KV-write overlap: keep live
+					// artifacts and do not force. Mismatch means this commit was tagged
+					// with stale files: rewrite it (rebuild reads it) and stamp
+					// invalidateArtifactsBefore so a later already_published cannot skip
+					// leftovers. Rows are kept so invoke stays online.
+					const snapshotExisted = existingSnapshot?.files != null
+					yield* legacy('writePublishedSourceSnapshot', () =>
+						writePublishedSourceSnapshot({
+							env,
+							source: publishedSource,
+							files: publishedFiles,
+							invalidateExistingArtifacts: snapshotExisted,
+						}),
+					)
+					return { forceArtifactRebuild: snapshotExisted }
+				}),
+			)
 		},
 	}
 }
@@ -666,108 +785,144 @@ const publishWorkOpSteps: Record<PublishWorkOp, RepoCheckStep | null> = {
 }
 
 /** Run one publish work step over a staged tree already in this isolate. */
-export async function runPublishWorkStep<Op extends PublishWorkOp>(input: {
-	env: Env
-	request: PublishWorkRequestFor<Op>
-	tree: PublishWorkTree
-	onStep?: (step: RepoCheckStep) => Promise<void>
-}): Promise<PublishWorkResult<Op>> {
-	const { request, tree } = input
-	const opStep = publishWorkOpSteps[request.op]
-	if (opStep) await input.onStep?.(opStep)
-	const source =
-		'source' in request.input ? (request.input.source as EntitySourceRow) : null
-	const work = createInlinePublishHeavyWork({
-		env: input.env,
-		userId: request.userId,
-		publishedFiles: tree.files,
-		...(source ? { publishedFilesSourceRoot: source.source_root } : {}),
-		kodyIgnoredDeclarationFiles: tree.kodyIgnoredDeclarationFiles,
-		...(input.onStep ? { onStep: input.onStep } : {}),
-	})
-	const run = async (): Promise<unknown> => {
-		const typed = request as PublishWorkRequest
-		switch (typed.op) {
-			case 'checks':
-				return await work.runChecks(typed.input)
-			case 'notices':
-				return await work.loadNotices(typed.input)
-			case 'approval':
-				return await work.requireApproval(typed.input)
-			case 'write-snapshot':
-				return await work.writeSnapshot(typed.input)
-			case 'store-credential-needs':
-				await work.storeCredentialNeeds(typed.input)
-				return null
-			case 'store-credential-stamp':
-				return await work.storeCredentialStamp(typed.input)
-			case 'refresh-projection':
-				await work.refreshProjection(typed.input)
-				return null
-			case 'refresh-already-published-snapshot':
-				return await work.refreshAlreadyPublishedSnapshot(typed.input)
-			case 'package-app-profile':
-				return await work.reconcilePackageAppProfile(typed.input)
-			default: {
-				const exhaustive: never = typed
-				throw new Error(
-					`Unknown publish work step: ${String((exhaustive as { op?: unknown }).op)}`,
-				)
+export const runPublishWorkStep = Effect.fn('publish-work.runPublishWorkStep')(
+	function* <Op extends PublishWorkOp>(input: {
+		env: Env
+		request: PublishWorkRequestFor<Op>
+		tree: PublishWorkTree
+		onStep?: (step: RepoCheckStep) => Promise<void>
+	}): Effect.fn.Return<PublishWorkResult<Op>, unknown> {
+		const { request, tree } = input
+		const opStep = publishWorkOpSteps[request.op]
+		if (opStep)
+			yield* publishIo('PublishWork.onStep', async () => input.onStep?.(opStep))
+		const source =
+			'source' in request.input
+				? (request.input.source as EntitySourceRow)
+				: null
+		const work = createInlinePublishHeavyWork({
+			env: input.env,
+			userId: request.userId,
+			publishedFiles: tree.files,
+			...(source ? { publishedFilesSourceRoot: source.source_root } : {}),
+			kodyIgnoredDeclarationFiles: tree.kodyIgnoredDeclarationFiles,
+			...(input.onStep ? { onStep: input.onStep } : {}),
+		})
+		const run = Effect.gen(function* () {
+			const typed = request as PublishWorkRequest
+			switch (typed.op) {
+				case 'checks':
+					return yield* publishIo('PublishHeavyWork.runChecks', () =>
+						work.runChecks(typed.input),
+					)
+				case 'notices':
+					return yield* publishIo('PublishHeavyWork.loadNotices', () =>
+						work.loadNotices(typed.input),
+					)
+				case 'approval':
+					return yield* publishIo('PublishHeavyWork.requireApproval', () =>
+						work.requireApproval(typed.input),
+					)
+				case 'write-snapshot':
+					return yield* publishIo('PublishHeavyWork.writeSnapshot', () =>
+						work.writeSnapshot(typed.input),
+					)
+				case 'store-credential-needs':
+					yield* publishIo('PublishHeavyWork.storeCredentialNeeds', () =>
+						work.storeCredentialNeeds(typed.input),
+					)
+					return null
+				case 'store-credential-stamp':
+					return yield* publishIo('PublishHeavyWork.storeCredentialStamp', () =>
+						work.storeCredentialStamp(typed.input),
+					)
+				case 'refresh-projection':
+					yield* publishIo('PublishHeavyWork.refreshProjection', () =>
+						work.refreshProjection(typed.input),
+					)
+					return null
+				case 'refresh-already-published-snapshot':
+					return yield* publishIo(
+						'PublishHeavyWork.refreshAlreadyPublishedSnapshot',
+						() => work.refreshAlreadyPublishedSnapshot(typed.input),
+					)
+				case 'package-app-profile':
+					return yield* publishIo(
+						'PublishHeavyWork.reconcilePackageAppProfile',
+						() => work.reconcilePackageAppProfile(typed.input),
+					)
+				default: {
+					const exhaustive: never = typed
+					return yield* Effect.fail(
+						new Error(
+							`Unknown publish work step: ${String((exhaustive as { op?: unknown }).op)}`,
+						),
+					)
+				}
 			}
-		}
-	}
-	return (await run()) as PublishWorkResult<Op>
-}
+		})
+		return (yield* run) as PublishWorkResult<Op>
+	},
+)
 
 /**
  * Body of the `RepoSession.runIsolatedPublishWork` RPC: load the staged tree
  * and run one step in this throwaway isolate.
  */
-export async function runStagedPublishWorkStep(input: {
+export const runStagedPublishWorkStep = Effect.fn(
+	'publish-work.runStagedPublishWorkStep',
+)(function* (input: {
 	env: Env
 	request: PublishWorkRequest
 	onStep?: (step: RepoCheckStep) => Promise<void>
-}): Promise<unknown> {
+}): Effect.fn.Return<unknown, unknown> {
 	if (
 		!isolatedCheckStagingKeyBelongsToUser({
 			stagingKey: input.request.stagingKey,
 			userId: input.request.userId,
 		})
 	) {
-		throw new Error(
-			'Publish work staging key does not belong to the requesting user.',
+		return yield* Effect.fail(
+			new Error(
+				'Publish work staging key does not belong to the requesting user.',
+			),
 		)
 	}
-	await input.onStep?.('staging')
-	const tree = await loadStagedPublishWorkFiles({
+	yield* publishIo('PublishWork.onStep', async () => input.onStep?.('staging'))
+	const tree = yield* loadStagedPublishWorkFiles({
 		kv: input.env.BUNDLE_ARTIFACTS_KV,
 		stagingKey: input.request.stagingKey,
 	})
 	if (!tree) {
-		throw new Error(
-			'Publish work staging data expired or is missing; retry the publish.',
+		return yield* Effect.fail(
+			new Error(
+				'Publish work staging data expired or is missing; retry the publish.',
+			),
 		)
 	}
-	return await runPublishWorkStep({
+	return yield* runPublishWorkStep({
 		env: input.env,
 		request: input.request,
 		tree,
 		...(input.onStep ? { onStep: input.onStep } : {}),
 	})
-}
+})
 
 export type PublishWorkRunner = {
 	/** True when steps run in throwaway isolates (production bindings). */
 	isolated: boolean
 	/** Stage a tree built by {@link createPublishWorkTree}. */
-	stage(input: { userId: OwnerId; tree: PublishWorkTree }): Promise<string>
+	stage(input: {
+		userId: OwnerId
+		tree: PublishWorkTree
+	}): Effect.Effect<string, unknown>
 	run<Op extends PublishWorkOp>(
 		request: PublishWorkRequestFor<Op>,
-	): Promise<PublishWorkResult<Op>>
+	): Effect.Effect<PublishWorkResult<Op>, unknown>
 	cloneExternalRef(
 		request: ExternalRefCloneRequest,
-	): Promise<ExternalRefCloneResult>
-	discard(stagingKey: string): Promise<void>
+	): Effect.Effect<ExternalRefCloneResult, unknown>
+	discard(stagingKey: string): Effect.Effect<void, unknown>
 }
 
 type PublishWorkStub = {
@@ -802,31 +957,31 @@ function repoCheckKindForStep(step: RepoCheckStep | null): RepoCheckKind {
  * Best effort: what a staged tree's step had to process after it hit the
  * memory/CPU limit (runtime inputs, npm dependencies, big ignorable files).
  */
-async function stagedPublishSizeHints(input: {
-	kv: KVNamespace
-	request: PublishWorkRequest
-}): Promise<PublishSizeHints | null> {
-	try {
-		const tree = await loadStagedPublishWorkFiles({
-			kv: input.kv,
-			stagingKey: input.request.stagingKey,
-		})
-		if (!tree) return null
-		const requestInput = input.request.input as {
-			sourceRoot?: unknown
-			source?: { source_root?: unknown }
-		}
-		const sourceRoot =
-			typeof requestInput.sourceRoot === 'string'
-				? requestInput.sourceRoot
-				: typeof requestInput.source?.source_root === 'string'
-					? requestInput.source.source_root
-					: ''
-		return publishSizeHints({ files: tree.files, sourceRoot })
-	} catch {
-		return null
-	}
-}
+const stagedPublishSizeHints = Effect.fn('publish-work.stagedPublishSizeHints')(
+	function* (input: {
+		kv: KVNamespace
+		request: PublishWorkRequest
+	}): Effect.fn.Return<PublishSizeHints | null> {
+		return yield* Effect.gen(function* () {
+			const tree = yield* loadStagedPublishWorkFiles({
+				kv: input.kv,
+				stagingKey: input.request.stagingKey,
+			})
+			if (!tree) return null
+			const requestInput = input.request.input as {
+				sourceRoot?: unknown
+				source?: { source_root?: unknown }
+			}
+			const sourceRoot =
+				typeof requestInput.sourceRoot === 'string'
+					? requestInput.sourceRoot
+					: typeof requestInput.source?.source_root === 'string'
+						? requestInput.source.source_root
+						: ''
+			return publishSizeHints({ files: tree.files, sourceRoot })
+		}).pipe(Effect.orElseSucceed(() => null))
+	},
+)
 
 /**
  * Runs each publish step on a fresh `REPO_SESSION` id. A step that still hits
@@ -855,31 +1010,37 @@ export function createIsolatedPublishWorkRunner(
 		stubFor(freshStubId(userId, label))
 	return {
 		isolated: true,
-		async stage(input) {
-			return await stagePublishWorkFiles({
+		stage(input) {
+			return stagePublishWorkFiles({
 				kv,
 				userId: input.userId,
 				tree: input.tree,
 			})
 		},
-		async run(request) {
-			const stubId = freshStubId(request.userId, request.op)
-			const stub = stubFor(stubId)
-			try {
-				return (await stub.runIsolatedPublishWork(
-					request,
-				)) as PublishWorkResult<typeof request.op>
-			} catch (error) {
-				if (!isResourceLimitReset(error)) throw error
+		run(request) {
+			return Effect.gen(function* () {
+				const stubId = freshStubId(request.userId, request.op)
+				const stub = stubFor(stubId)
+				const response = yield* Effect.result(
+					publishIo('RepoSession.runIsolatedPublishWork', () =>
+						stub.runIsolatedPublishWork(request),
+					),
+				)
+				if (Result.isSuccess(response))
+					return response.success as PublishWorkResult<typeof request.op>
+				const error = response.failure
+				if (!isResourceLimitReset(error)) return yield* Effect.fail(error)
 				// Nothing recorded: the reset came before the step's own first
 				// marker (loading the staged tree, for checks).
 				// A reset stub stays broken; a new stub for the same id reaches the
 				// restarted instance and the step it recorded.
 				const step =
-					(await readLastCheckStep(stubFor(stubId))) ??
+					(yield* legacy('readLastCheckStep', () =>
+						readLastCheckStep(stubFor(stubId)),
+					)) ??
 					publishWorkOpSteps[request.op] ??
 					'staging'
-				const sizeHints = await stagedPublishSizeHints({
+				const sizeHints = yield* stagedPublishSizeHints({
 					kv,
 					request,
 				})
@@ -898,28 +1059,38 @@ export function createIsolatedPublishWorkRunner(
 						typeof request.op
 					>
 				}
-				throw new Error(
-					publishComputeLimitMessage(step, sizeHints, offloadedBuild),
-					{
+				return yield* Effect.fail(
+					new Error(
+						publishComputeLimitMessage(step, sizeHints, offloadedBuild),
+						{
+							cause: error,
+						},
+					),
+				)
+			})
+		},
+		cloneExternalRef(request) {
+			return Effect.gen(function* () {
+				const stub = freshStub(request.userId, 'clone')
+				const response = yield* Effect.result(
+					publishIo('RepoSession.runIsolatedExternalRefClone', () =>
+						stub.runIsolatedExternalRefClone(request),
+					),
+				)
+				if (Result.isSuccess(response)) return response.success
+				const error = response.failure
+				if (!isResourceLimitReset(error)) return yield* Effect.fail(error)
+				return yield* Effect.fail(
+					new Error(publishComputeLimitMessage('clone', null, offloadedBuild), {
 						cause: error,
-					},
+					}),
 				)
-			}
+			})
 		},
-		async cloneExternalRef(request) {
-			const stub = freshStub(request.userId, 'clone')
-			try {
-				return await stub.runIsolatedExternalRefClone(request)
-			} catch (error) {
-				if (!isResourceLimitReset(error)) throw error
-				throw new Error(
-					publishComputeLimitMessage('clone', null, offloadedBuild),
-					{ cause: error },
-				)
-			}
-		},
-		async discard(stagingKey) {
-			await discardStagedPublishWorkFiles({ kv, stagingKey })
+		discard(stagingKey) {
+			return Effect.gen(function* () {
+				yield* discardStagedPublishWorkFiles({ kv, stagingKey })
+			})
 		},
 	}
 }
@@ -934,46 +1105,55 @@ export function createInlinePublishWorkRunner(input: {
 	onStep?: (step: RepoCheckStep) => Promise<void>
 }): PublishWorkRunner {
 	const staged = new Map<string, PublishWorkTree>()
-	const stage = async (stageInput: {
-		userId: OwnerId
-		tree: PublishWorkTree
-	}) => {
-		const stagingKey = isolatedCheckStagingKeyForUser(stageInput.userId)
-		staged.set(stagingKey, stageInput.tree)
-		return stagingKey
+	const stage = (stageInput: { userId: OwnerId; tree: PublishWorkTree }) => {
+		return Effect.sync(() => {
+			const stagingKey = isolatedCheckStagingKeyForUser(stageInput.userId)
+			staged.set(stagingKey, stageInput.tree)
+			return stagingKey
+		})
 	}
 	return {
 		isolated: false,
 		stage,
-		async run(request) {
-			const tree = staged.get(request.stagingKey)
-			if (!tree) {
-				throw new Error(
-					'Publish work staging data expired or is missing; retry the publish.',
-				)
-			}
-			return await runPublishWorkStep({
-				env: input.env,
-				request,
-				tree,
-				...(input.onStep ? { onStep: input.onStep } : {}),
+		run(request) {
+			return Effect.gen(function* () {
+				const tree = staged.get(request.stagingKey)
+				if (!tree) {
+					return yield* Effect.fail(
+						new Error(
+							'Publish work staging data expired or is missing; retry the publish.',
+						),
+					)
+				}
+				return yield* runPublishWorkStep({
+					env: input.env,
+					request,
+					tree,
+					...(input.onStep ? { onStep: input.onStep } : {}),
+				})
 			})
 		},
-		async cloneExternalRef(request) {
-			await input.onStep?.('clone')
-			const cloned = await input.cloneExternalRefFiles(request)
-			return {
-				stagingKey: await stage({
-					userId: request.userId,
-					tree: cloned.tree,
-				}),
-				headCommit: cloned.headCommit,
-				isFastForward: cloned.isFastForward,
-				phaseTimings: cloned.phaseTimings,
-			}
+		cloneExternalRef(request) {
+			return Effect.gen(function* () {
+				yield* publishIo('PublishWork.onStep', async () =>
+					input.onStep?.('clone'),
+				)
+				const cloned = yield* input.cloneExternalRefFiles(request)
+				return {
+					stagingKey: yield* stage({
+						userId: request.userId,
+						tree: cloned.tree,
+					}),
+					headCommit: cloned.headCommit,
+					isFastForward: cloned.isFastForward,
+					phaseTimings: cloned.phaseTimings,
+				}
+			})
 		},
-		async discard(stagingKey) {
-			staged.delete(stagingKey)
+		discard(stagingKey) {
+			return Effect.sync(() => {
+				staged.delete(stagingKey)
+			})
 		},
 	}
 }
@@ -986,70 +1166,92 @@ export function bindPublishHeavyWork(input: {
 }): PublishHeavyWork {
 	const { runner, stagingKey, userId } = input
 	return {
-		runChecks: async (checksInput) =>
-			await runner.run({
-				op: 'checks',
-				stagingKey,
-				userId,
-				input: checksInput,
-			}),
-		loadNotices: async (noticesInput) =>
-			await runner.run({
-				op: 'notices',
-				stagingKey,
-				userId,
-				input: noticesInput,
-			}),
-		requireApproval: async (approvalInput) =>
-			await runner.run({
-				op: 'approval',
-				stagingKey,
-				userId,
-				input: approvalInput,
-			}),
-		writeSnapshot: async (snapshotInput) =>
-			await runner.run({
-				op: 'write-snapshot',
-				stagingKey,
-				userId,
-				input: snapshotInput,
-			}),
-		storeCredentialNeeds: async (needsInput) => {
-			await runner.run({
-				op: 'store-credential-needs',
-				stagingKey,
-				userId,
-				input: needsInput,
-			})
+		runChecks: (checksInput) =>
+			runEdge(
+				runner.run({
+					op: 'checks',
+					stagingKey,
+					userId,
+					input: checksInput,
+				}),
+			),
+		loadNotices: (noticesInput) =>
+			runEdge(
+				runner.run({
+					op: 'notices',
+					stagingKey,
+					userId,
+					input: noticesInput,
+				}),
+			),
+		requireApproval: (approvalInput) =>
+			runEdge(
+				runner.run({
+					op: 'approval',
+					stagingKey,
+					userId,
+					input: approvalInput,
+				}),
+			),
+		writeSnapshot: (snapshotInput) =>
+			runEdge(
+				runner.run({
+					op: 'write-snapshot',
+					stagingKey,
+					userId,
+					input: snapshotInput,
+				}),
+			),
+		storeCredentialNeeds: (needsInput) => {
+			return runEdge(
+				Effect.gen(function* () {
+					yield* runner.run({
+						op: 'store-credential-needs',
+						stagingKey,
+						userId,
+						input: needsInput,
+					})
+				}),
+			)
 		},
-		storeCredentialStamp: async (stampInput) =>
-			await runner.run({
-				op: 'store-credential-stamp',
-				stagingKey,
-				userId,
-				input: stampInput,
-			}),
-		refreshProjection: async (projectionInput) => {
-			await runner.run({
-				op: 'refresh-projection',
-				stagingKey,
-				userId,
-				input: projectionInput,
-			})
+		storeCredentialStamp: (stampInput) =>
+			runEdge(
+				runner.run({
+					op: 'store-credential-stamp',
+					stagingKey,
+					userId,
+					input: stampInput,
+				}),
+			),
+		refreshProjection: (projectionInput) => {
+			return runEdge(
+				Effect.gen(function* () {
+					yield* runner.run({
+						op: 'refresh-projection',
+						stagingKey,
+						userId,
+						input: projectionInput,
+					})
+				}),
+			)
 		},
-		refreshAlreadyPublishedSnapshot: async (refreshInput) =>
-			await runner.run({
-				op: 'refresh-already-published-snapshot',
-				stagingKey,
-				userId,
-				input: refreshInput,
-			}),
-		reconcilePackageAppProfile: async (profileInput) =>
-			await runner.run({
-				op: 'package-app-profile',
-				stagingKey,
-				userId,
-				input: profileInput,
-			}),
+		refreshAlreadyPublishedSnapshot: (refreshInput) =>
+			runEdge(
+				runner.run({
+					op: 'refresh-already-published-snapshot',
+					stagingKey,
+					userId,
+					input: refreshInput,
+				}),
+			),
+		reconcilePackageAppProfile: (profileInput) =>
+			runEdge(
+				runner.run({
+					op: 'package-app-profile',
+					stagingKey,
+					userId,
+					input: profileInput,
+				}),
+			),
 	}
 }

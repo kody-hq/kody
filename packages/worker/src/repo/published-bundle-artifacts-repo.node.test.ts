@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -121,20 +122,21 @@ test('static dependent bundle artifact queries count and list bounded rows by so
 		currentDependencyCommit: 'commit-a-new',
 	}
 
-	const counts = await countStaticDependentBundleArtifactPackages(
-		db,
-		queryInput,
+	const counts = await Effect.runPromise(
+		countStaticDependentBundleArtifactPackages(db, queryInput),
 	)
 	expect(counts).toEqual({
 		totalPackages: 2,
 		stalePackages: 1,
 	})
 
-	const rows = await listStaticDependentBundleArtifactRows(db, {
-		...queryInput,
-		packageLimit: 10,
-		artifactsPerPackageLimit: 5,
-	})
+	const rows = await Effect.runPromise(
+		listStaticDependentBundleArtifactRows(db, {
+			...queryInput,
+			packageLimit: 10,
+			artifactsPerPackageLimit: 5,
+		}),
+	)
 	expect(rows).toEqual([
 		{
 			packageId: 'package-b',
@@ -193,18 +195,24 @@ function artifactRow(
 }
 
 function lookup(db: D1Database, artifactKind: string) {
-	return getPublishedBundleArtifactByIdentity(db, {
-		...identity,
-		artifactKind,
-	})
+	return Effect.runPromise(
+		getPublishedBundleArtifactByIdentity(db, {
+			...identity,
+			artifactKind,
+		}),
+	)
 }
 
 test('upsertPublishedBundleArtifactRow keeps module and importable-module distinct and recovers a raced identity insert', async () => {
 	const db = createPublishedBundleArtifactsDb()
-	await upsertPublishedBundleArtifactRow(db, artifactRow('module', 'commit-1'))
-	const importableId = await upsertPublishedBundleArtifactRow(
-		db,
-		artifactRow('importable-module', 'commit-1'),
+	await Effect.runPromise(
+		upsertPublishedBundleArtifactRow(db, artifactRow('module', 'commit-1')),
+	)
+	const importableId = await Effect.runPromise(
+		upsertPublishedBundleArtifactRow(
+			db,
+			artifactRow('importable-module', 'commit-1'),
+		),
 	)
 	await expect(lookup(db, 'importable-module')).resolves.toEqual(
 		expect.objectContaining({
@@ -220,13 +228,13 @@ test('upsertPublishedBundleArtifactRow keeps module and importable-module distin
 		'commit-2',
 		'[{"sourceId":"dep-1"}]',
 	)
-	await expect(insertPublishedBundleArtifactRow(db, commit2)).rejects.toSatisfy(
-		isPublishedBundleArtifactIdentityConflict,
-	)
+	await expect(
+		Effect.runPromise(insertPublishedBundleArtifactRow(db, commit2)),
+	).rejects.toSatisfy(isPublishedBundleArtifactIdentityConflict)
 
-	await expect(upsertPublishedBundleArtifactRow(db, commit2)).resolves.toBe(
-		importableId,
-	)
+	await expect(
+		Effect.runPromise(upsertPublishedBundleArtifactRow(db, commit2)),
+	).resolves.toBe(importableId)
 	await expect(lookup(db, 'importable-module')).resolves.toEqual(
 		expect.objectContaining({
 			id: importableId,
@@ -288,9 +296,11 @@ test('upsertPublishedBundleArtifactRow recovers when lookup misses and insert hi
 	} as unknown as D1Database
 
 	await expect(
-		upsertPublishedBundleArtifactRow(
-			db,
-			artifactRow('importable-module', 'commit-2', '[{"sourceId":"dep-1"}]'),
+		Effect.runPromise(
+			upsertPublishedBundleArtifactRow(
+				db,
+				artifactRow('importable-module', 'commit-2', '[{"sourceId":"dep-1"}]'),
+			),
 		),
 	).resolves.toBe('row-importable')
 	expect(lookups).toBe(2)
@@ -313,14 +323,18 @@ test('upsertPublishedBundleArtifactRow leaves a newer live identity alone when a
 		sourceId: 'source-1',
 		publishedCommit: 'commit-2',
 	})
-	const liveId = await upsertPublishedBundleArtifactRow(
-		db,
-		artifactRow('importable-module', 'commit-2'),
-	)
-	await expect(
+	const liveId = await Effect.runPromise(
 		upsertPublishedBundleArtifactRow(
 			db,
-			artifactRow('importable-module', 'commit-1'),
+			artifactRow('importable-module', 'commit-2'),
+		),
+	)
+	await expect(
+		Effect.runPromise(
+			upsertPublishedBundleArtifactRow(
+				db,
+				artifactRow('importable-module', 'commit-1'),
+			),
 		),
 	).resolves.toBe(liveId)
 	await expect(lookup(db, 'importable-module')).resolves.toEqual(
@@ -339,9 +353,11 @@ test('upsertPublishedBundleArtifactRow does not retarget identity when live comm
 		sourceId: 'source-1',
 		publishedCommit: 'commit-2',
 	})
-	const liveId = await upsertPublishedBundleArtifactRow(
-		db,
-		artifactRow('importable-module', 'commit-2'),
+	const liveId = await Effect.runPromise(
+		upsertPublishedBundleArtifactRow(
+			db,
+			artifactRow('importable-module', 'commit-2'),
+		),
 	)
 
 	// Stale pre-check is lied to (still "commit-1") while the atomic UPDATE
@@ -371,9 +387,11 @@ test('upsertPublishedBundleArtifactRow does not retarget identity when live comm
 	} as unknown as D1Database
 
 	await expect(
-		upsertPublishedBundleArtifactRow(
-			guarded,
-			artifactRow('importable-module', 'commit-1', '[{"sourceId":"stale"}]'),
+		Effect.runPromise(
+			upsertPublishedBundleArtifactRow(
+				guarded,
+				artifactRow('importable-module', 'commit-1', '[{"sourceId":"stale"}]'),
+			),
 		),
 	).resolves.toBe(liveId)
 	await expect(lookup(db, 'importable-module')).resolves.toEqual(
@@ -421,9 +439,11 @@ test('upsertPublishedBundleArtifactRow does not insert when live commit moves du
 	} as unknown as D1Database
 
 	await expect(
-		upsertPublishedBundleArtifactRow(
-			guarded,
-			artifactRow('importable-module', 'commit-1'),
+		Effect.runPromise(
+			upsertPublishedBundleArtifactRow(
+				guarded,
+				artifactRow('importable-module', 'commit-1'),
+			),
 		),
 	).resolves.toBeNull()
 	await expect(lookup(db, 'importable-module')).resolves.toBeNull()
@@ -472,9 +492,11 @@ test('upsertPublishedBundleArtifactRow propagates guarded update failures withou
 	} as unknown as D1Database
 
 	await expect(
-		upsertPublishedBundleArtifactRow(
-			db,
-			artifactRow('importable-module', 'commit-1', '[{"sourceId":"dep-1"}]'),
+		Effect.runPromise(
+			upsertPublishedBundleArtifactRow(
+				db,
+				artifactRow('importable-module', 'commit-1', '[{"sourceId":"dep-1"}]'),
+			),
 		),
 	).rejects.toThrow('D1_ERROR: network timeout')
 	expect(queries).toHaveLength(1)
@@ -508,7 +530,9 @@ test('upsertPublishedBundleArtifactRows inserts and updates many identities with
 	]
 	const prepareSpy = vi.spyOn(db, 'prepare')
 	const batchSpy = vi.spyOn(db, 'batch')
-	const insertedIds = await upsertPublishedBundleArtifactRows(db, firstBatch)
+	const insertedIds = await Effect.runPromise(
+		upsertPublishedBundleArtifactRows(db, firstBatch),
+	)
 	expect(insertedIds).toHaveLength(3)
 	expect(insertedIds.every((id) => typeof id === 'string')).toBe(true)
 
@@ -541,13 +565,15 @@ test('upsertPublishedBundleArtifactRows inserts and updates many identities with
 		}),
 	)
 	await expect(
-		getPublishedBundleArtifactByIdentity(db, {
-			userId,
-			sourceId: 'source-1',
-			artifactKind: 'importable-module',
-			artifactName: './a',
-			entryPoint: 'src/a.ts',
-		}),
+		Effect.runPromise(
+			getPublishedBundleArtifactByIdentity(db, {
+				userId,
+				sourceId: 'source-1',
+				artifactKind: 'importable-module',
+				artifactName: './a',
+				entryPoint: 'src/a.ts',
+			}),
+		),
 	).resolves.toEqual(
 		expect.objectContaining({
 			id: insertedIds[1],
@@ -555,22 +581,24 @@ test('upsertPublishedBundleArtifactRows inserts and updates many identities with
 		}),
 	)
 
-	const updatedIds = await upsertPublishedBundleArtifactRows(db, [
-		{
-			...firstBatch[0]!,
-			publishedCommit: 'commit-1',
-			kvKey: 'kv:module:commit-1-b',
-			dependenciesJson: '[{"sourceId":"dep-1"}]',
-		},
-		{
-			...firstBatch[1]!,
-			kvKey: 'kv:importable:a:commit-1-b',
-		},
-		{
-			...firstBatch[2]!,
-			kvKey: 'kv:importable:b:commit-1-b',
-		},
-	])
+	const updatedIds = await Effect.runPromise(
+		upsertPublishedBundleArtifactRows(db, [
+			{
+				...firstBatch[0]!,
+				publishedCommit: 'commit-1',
+				kvKey: 'kv:module:commit-1-b',
+				dependenciesJson: '[{"sourceId":"dep-1"}]',
+			},
+			{
+				...firstBatch[1]!,
+				kvKey: 'kv:importable:a:commit-1-b',
+			},
+			{
+				...firstBatch[2]!,
+				kvKey: 'kv:importable:b:commit-1-b',
+			},
+		]),
+	)
 	expect(updatedIds).toEqual(insertedIds)
 	await expect(lookup(db, 'module')).resolves.toEqual(
 		expect.objectContaining({
@@ -589,24 +617,28 @@ test('upsertPublishedBundleArtifactRows leaves live identities alone for stale c
 		sourceId: 'source-1',
 		publishedCommit: 'commit-2',
 	})
-	const liveIds = await upsertPublishedBundleArtifactRows(db, [
-		artifactRow('module', 'commit-2'),
-		artifactRow('importable-module', 'commit-2'),
-	])
+	const liveIds = await Effect.runPromise(
+		upsertPublishedBundleArtifactRows(db, [
+			artifactRow('module', 'commit-2'),
+			artifactRow('importable-module', 'commit-2'),
+		]),
+	)
 	expect(liveIds).toHaveLength(2)
 
-	const staleIds = await upsertPublishedBundleArtifactRows(db, [
-		{
-			...artifactRow('module', 'commit-1'),
-			kvKey: 'kv:module:stale',
-			dependenciesJson: '[{"sourceId":"stale"}]',
-		},
-		{
-			...artifactRow('importable-module', 'commit-1'),
-			kvKey: 'kv:importable:stale',
-			dependenciesJson: '[{"sourceId":"stale"}]',
-		},
-	])
+	const staleIds = await Effect.runPromise(
+		upsertPublishedBundleArtifactRows(db, [
+			{
+				...artifactRow('module', 'commit-1'),
+				kvKey: 'kv:module:stale',
+				dependenciesJson: '[{"sourceId":"stale"}]',
+			},
+			{
+				...artifactRow('importable-module', 'commit-1'),
+				kvKey: 'kv:importable:stale',
+				dependenciesJson: '[{"sourceId":"stale"}]',
+			},
+		]),
+	)
 	expect(staleIds).toEqual(liveIds)
 	await expect(lookup(db, 'module')).resolves.toEqual(
 		expect.objectContaining({
@@ -672,10 +704,12 @@ test('upsertPublishedBundleArtifactRows does not insert when live commit moved b
 		batch: (statements: Array<D1PreparedStatement>) => db.batch(statements),
 	} as unknown as D1Database
 
-	const ids = await upsertPublishedBundleArtifactRows(guarded, [
-		artifactRow('module', 'commit-1'),
-		artifactRow('importable-module', 'commit-1'),
-	])
+	const ids = await Effect.runPromise(
+		upsertPublishedBundleArtifactRows(guarded, [
+			artifactRow('module', 'commit-1'),
+			artifactRow('importable-module', 'commit-1'),
+		]),
+	)
 	expect(ids).toEqual([null, null])
 	await expect(lookup(db, 'module')).resolves.toBeNull()
 	await expect(lookup(db, 'importable-module')).resolves.toBeNull()
@@ -690,9 +724,11 @@ test('upsertPublishedBundleArtifactRows recovers UNIQUE identity conflicts via s
 		publishedCommit: 'commit-2',
 	})
 	// Seed the identity so a batched insert plan races the unique index.
-	const liveId = await insertPublishedBundleArtifactRow(
-		db,
-		artifactRow('importable-module', 'commit-1'),
+	const liveId = await Effect.runPromise(
+		insertPublishedBundleArtifactRow(
+			db,
+			artifactRow('importable-module', 'commit-1'),
+		),
 	)
 
 	const originalBatch = db.batch.bind(db)
@@ -734,10 +770,12 @@ test('upsertPublishedBundleArtifactRows recovers UNIQUE identity conflicts via s
 	} as unknown as D1Database
 
 	await expect(
-		upsertPublishedBundleArtifactRows(guarded, [
-			artifactRow('module', 'commit-2'),
-			artifactRow('importable-module', 'commit-2', '[{"sourceId":"dep-1"}]'),
-		]),
+		Effect.runPromise(
+			upsertPublishedBundleArtifactRows(guarded, [
+				artifactRow('module', 'commit-2'),
+				artifactRow('importable-module', 'commit-2', '[{"sourceId":"dep-1"}]'),
+			]),
+		),
 	).resolves.toEqual([expect.any(String), liveId])
 	await expect(lookup(db, 'importable-module')).resolves.toEqual(
 		expect.objectContaining({
@@ -783,10 +821,12 @@ test('upsertPublishedBundleArtifactRows rethrows non-fixture live-commit read fa
 	} as unknown as D1Database
 
 	await expect(
-		upsertPublishedBundleArtifactRows(db, [
-			artifactRow('module', 'commit-1'),
-			artifactRow('importable-module', 'commit-1'),
-		]),
+		Effect.runPromise(
+			upsertPublishedBundleArtifactRows(db, [
+				artifactRow('module', 'commit-1'),
+				artifactRow('importable-module', 'commit-1'),
+			]),
+		),
 	).rejects.toThrow('D1_ERROR: network timeout')
 })
 
@@ -843,7 +883,7 @@ test('upsertPublishedBundleArtifactRows does not treat a mid-batch live-commit r
 		kvKey: `kv:export-${index}`,
 	}))
 	await expect(
-		upsertPublishedBundleArtifactRows(guarded, many),
+		Effect.runPromise(upsertPublishedBundleArtifactRows(guarded, many)),
 	).rejects.toThrow('D1_ERROR: network timeout')
 	await expect(lookup(db, 'module')).resolves.toBeNull()
 })
@@ -851,29 +891,33 @@ test('upsertPublishedBundleArtifactRows does not treat a mid-batch live-commit r
 test('upsertPublishedBundleArtifactRows preserves COALESCE null-vs-empty artifact_name and last-write-wins without entity_sources', async () => {
 	const db = createPublishedBundleArtifactsDb()
 	// No entity_sources row → liveCommit null → unguarded last-write-wins.
-	const ids = await upsertPublishedBundleArtifactRows(db, [
-		{
-			...artifactRow('module', 'commit-1'),
-			artifactName: null,
-			entryPoint: 'src/default.ts',
-			kvKey: 'kv:null-name',
-		},
-		{
-			...artifactRow('module', 'commit-1'),
-			artifactName: '',
-			entryPoint: 'src/default.ts',
-			kvKey: 'kv:empty-name-should-collide',
-		},
-	])
+	const ids = await Effect.runPromise(
+		upsertPublishedBundleArtifactRows(db, [
+			{
+				...artifactRow('module', 'commit-1'),
+				artifactName: null,
+				entryPoint: 'src/default.ts',
+				kvKey: 'kv:null-name',
+			},
+			{
+				...artifactRow('module', 'commit-1'),
+				artifactName: '',
+				entryPoint: 'src/default.ts',
+				kvKey: 'kv:empty-name-should-collide',
+			},
+		]),
+	)
 	expect(ids[0]).toBe(ids[1])
 	await expect(
-		getPublishedBundleArtifactByIdentity(db, {
-			userId: ownerIdFromStored('user-1'),
-			sourceId: 'source-1',
-			artifactKind: 'module',
-			artifactName: null,
-			entryPoint: 'src/default.ts',
-		}),
+		Effect.runPromise(
+			getPublishedBundleArtifactByIdentity(db, {
+				userId: ownerIdFromStored('user-1'),
+				sourceId: 'source-1',
+				artifactKind: 'module',
+				artifactName: null,
+				entryPoint: 'src/default.ts',
+			}),
+		),
 	).resolves.toEqual(
 		expect.objectContaining({
 			id: ids[0],
@@ -990,24 +1034,30 @@ test('listPublishedBundleArtifactsByIdentities matches single-identity lookups i
 	] as const
 
 	for (const identity of identities) {
-		const single = await getPublishedBundleArtifactByIdentity(db, {
-			userId,
-			...identity,
-		})
-		const batched = await listPublishedBundleArtifactsByIdentities(db, {
-			userId,
-			identities: [identity],
-		})
+		const single = await Effect.runPromise(
+			getPublishedBundleArtifactByIdentity(db, {
+				userId,
+				...identity,
+			}),
+		)
+		const batched = await Effect.runPromise(
+			listPublishedBundleArtifactsByIdentities(db, {
+				userId,
+				identities: [identity],
+			}),
+		)
 		expect(
 			batched.get(publishedBundleArtifactIdentityKey(identity)) ?? null,
 		).toEqual(single)
 	}
 
 	const prepareSpy = vi.spyOn(db, 'prepare')
-	const batched = await listPublishedBundleArtifactsByIdentities(db, {
-		userId,
-		identities: [...identities],
-	})
+	const batched = await Effect.runPromise(
+		listPublishedBundleArtifactsByIdentities(db, {
+			userId,
+			identities: [...identities],
+		}),
+	)
 	const identitySelects = prepareSpy.mock.calls.filter(([query]) =>
 		String(query).includes('FROM published_bundle_artifacts'),
 	)
@@ -1075,10 +1125,12 @@ test('listPublishedBundleArtifactsByIdentities issues a fixed number of queries 
 	}
 
 	const prepareSpy = vi.spyOn(db, 'prepare')
-	const batched = await listPublishedBundleArtifactsByIdentities(db, {
-		userId,
-		identities,
-	})
+	const batched = await Effect.runPromise(
+		listPublishedBundleArtifactsByIdentities(db, {
+			userId,
+			identities,
+		}),
+	)
 	const identitySelects = prepareSpy.mock.calls.filter(([query]) =>
 		String(query).includes('FROM published_bundle_artifacts'),
 	)
@@ -1102,33 +1154,41 @@ test('provenance is stored with the row and listed for one commit only', async (
 		kvKey: 'kv',
 		dependenciesJson: '[]',
 	}
-	await upsertPublishedBundleArtifactRow(db, {
-		...base,
-		entryPoint: 'src/a.ts',
-		publishedCommit: 'commit-2',
-		builtIn: 'context',
-		builtContextName: 'laptop',
-		bundleSha256: 'aa',
-	})
-	await upsertPublishedBundleArtifactRow(db, {
-		...base,
-		entryPoint: 'src/b.ts',
-		publishedCommit: 'commit-2',
-	})
-	await upsertPublishedBundleArtifactRow(db, {
-		...base,
-		entryPoint: 'src/old.ts',
-		publishedCommit: 'commit-1',
-		builtIn: 'cloud',
-		bundleSha256: 'bb',
-	})
-
-	expect(
-		await listPublishedBundleArtifactProvenance(db, {
-			userId: 'user-1',
-			sourceId: 'source-1',
+	await Effect.runPromise(
+		upsertPublishedBundleArtifactRow(db, {
+			...base,
+			entryPoint: 'src/a.ts',
+			publishedCommit: 'commit-2',
+			builtIn: 'context',
+			builtContextName: 'laptop',
+			bundleSha256: 'aa',
+		}),
+	)
+	await Effect.runPromise(
+		upsertPublishedBundleArtifactRow(db, {
+			...base,
+			entryPoint: 'src/b.ts',
 			publishedCommit: 'commit-2',
 		}),
+	)
+	await Effect.runPromise(
+		upsertPublishedBundleArtifactRow(db, {
+			...base,
+			entryPoint: 'src/old.ts',
+			publishedCommit: 'commit-1',
+			builtIn: 'cloud',
+			bundleSha256: 'bb',
+		}),
+	)
+
+	expect(
+		await Effect.runPromise(
+			listPublishedBundleArtifactProvenance(db, {
+				userId: 'user-1',
+				sourceId: 'source-1',
+				publishedCommit: 'commit-2',
+			}),
+		),
 	).toEqual([
 		{
 			artifactKind: 'module',
@@ -1149,18 +1209,22 @@ test('provenance is stored with the row and listed for one commit only', async (
 	])
 
 	// A cloud rebuild of the same identity replaces the earlier origin.
-	await upsertPublishedBundleArtifactRow(db, {
-		...base,
-		entryPoint: 'src/a.ts',
-		publishedCommit: 'commit-2',
-		builtIn: 'cloud',
-		bundleSha256: 'cc',
-	})
-	const [rebuilt] = await listPublishedBundleArtifactProvenance(db, {
-		userId: 'user-1',
-		sourceId: 'source-1',
-		publishedCommit: 'commit-2',
-	})
+	await Effect.runPromise(
+		upsertPublishedBundleArtifactRow(db, {
+			...base,
+			entryPoint: 'src/a.ts',
+			publishedCommit: 'commit-2',
+			builtIn: 'cloud',
+			bundleSha256: 'cc',
+		}),
+	)
+	const [rebuilt] = await Effect.runPromise(
+		listPublishedBundleArtifactProvenance(db, {
+			userId: 'user-1',
+			sourceId: 'source-1',
+			publishedCommit: 'commit-2',
+		}),
+	)
 	expect(rebuilt).toMatchObject({
 		builtIn: 'cloud',
 		builtContextName: null,

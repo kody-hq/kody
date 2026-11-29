@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { hasTopLevelDefaultExport } from '#worker/module-source.ts'
 import { repoBackedModuleEntrypointExportErrorMessage } from './repo-kody-execution.ts'
 
@@ -10,19 +12,29 @@ function readSourceFile(sourceFiles: Record<string, string>, path: string) {
  * failures and empty sources are treated as missing. Awaits the lazy Babel
  * parse.
  */
-export async function collectEntrypointsMissingDefaultExport(input: {
+export const collectEntrypointsMissingDefaultExport = Effect.fn(
+	'published-entrypoint-checks.collectEntrypointsMissingDefaultExport',
+)(function* (input: {
 	snapshot: { read(path: string): string | null }
 	targets: ReadonlyArray<{ path: string }>
 }) {
 	const paths = [...new Set(input.targets.map((target) => target.path))]
-	const missing = await Promise.all(
-		paths.map(async (path) => {
-			const source = input.snapshot.read(path)
-			return source != null && !(await hasTopLevelDefaultExport(source))
-		}),
+	const missing = yield* Effect.forEach(
+		paths,
+		(path) =>
+			Effect.gen(function* () {
+				const source = input.snapshot.read(path)
+				return (
+					source != null &&
+					!(yield* legacy('hasTopLevelDefaultExport', () =>
+						hasTopLevelDefaultExport(source),
+					))
+				)
+			}),
+		{ concurrency: 'unbounded' },
 	)
 	return paths.filter((_, index) => missing[index])
-}
+})
 
 export function formatMissingDefaultExportMessage(
 	paths: ReadonlyArray<string>,
@@ -50,10 +62,12 @@ export function formatMissingDefaultExportMessage(
  * export. Reporting them here gives a clear message instead of a bundler or
  * "default is not a function" failure.
  */
-export async function checkPublishedEntrypointsForRebuild(input: {
+export const checkPublishedEntrypointsForRebuild = Effect.fn(
+	'published-entrypoint-checks.checkPublishedEntrypointsForRebuild',
+)(function* (input: {
 	sourceFiles: Record<string, string>
 	entryPoints: ReadonlyArray<{ path: string }>
-}): Promise<{ ok: true } | { ok: false; message: string }> {
+}): Effect.fn.Return<{ ok: true } | { ok: false; message: string }, unknown> {
 	const missingEntryPoints = input.entryPoints
 		.map((target) => target.path)
 		.filter((path) => readSourceFile(input.sourceFiles, path) == null)
@@ -65,7 +79,7 @@ export async function checkPublishedEntrypointsForRebuild(input: {
 				.join(', ')}. Republish the package to restore them.`,
 		}
 	}
-	const missingDefaultExports = await collectEntrypointsMissingDefaultExport({
+	const missingDefaultExports = yield* collectEntrypointsMissingDefaultExport({
 		snapshot: { read: (path) => readSourceFile(input.sourceFiles, path) },
 		targets: input.entryPoints,
 	})
@@ -76,4 +90,4 @@ export async function checkPublishedEntrypointsForRebuild(input: {
 		}
 	}
 	return { ok: true }
-}
+})

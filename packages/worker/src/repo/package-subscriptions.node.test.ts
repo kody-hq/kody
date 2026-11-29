@@ -1,5 +1,7 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import type * as PackageInvocationService from '#worker/package-invocations/service.ts'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import type * as Artifacts from './artifacts.ts'
@@ -33,10 +35,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/package-invocations/service.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<
-			typeof import('#worker/package-invocations/service.ts')
-		>()
+	const actual = await importOriginal<typeof PackageInvocationService>()
 	return {
 		...actual,
 		invokePackageSubscription: mocks.invokePackageSubscription,
@@ -159,7 +158,7 @@ function pushEvent(payload: Partial<typeof pushedEvent.payload> = {}) {
 function seedMatchedSource() {
 	mocks.getEntitySourceByRepoId.mockResolvedValueOnce(source)
 	mocks.listSavedPackagesByUserId.mockResolvedValueOnce([])
-	mocks.getUserRepoById.mockResolvedValueOnce(userRepo)
+	mocks.getUserRepoById.mockReturnValueOnce(Effect.succeed(userRepo))
 }
 
 test('repo.pushed fans out only to the owning user packages', async () => {
@@ -183,13 +182,15 @@ test('repo.pushed fans out only to the owning user packages', async () => {
 			},
 		},
 	})
-	mocks.getUserRepoById.mockResolvedValueOnce(userRepo)
+	mocks.getUserRepoById.mockReturnValueOnce(Effect.succeed(userRepo))
 
-	await dispatchRepoSubscriptionEvents({
-		env,
-		providerEvent: pushedEvent,
-		source,
-	})
+	await Effect.runPromise(
+		dispatchRepoSubscriptionEvents({
+			env,
+			providerEvent: pushedEvent,
+			source,
+		}),
+	)
 
 	expect(mocks.listSavedPackagesByUserId).toHaveBeenCalledWith(env.APP_DB, {
 		userId: ownerIdFromStored('user-1'),
@@ -236,7 +237,9 @@ test('processCloudflareArtifactsRepoEvent ignores, unmatched, and dispatches by 
 		pushEvent({ ref: 'refs/notes/commits' }),
 	]
 	for (const body of ignoredBodies) {
-		const result = await processCloudflareArtifactsRepoEvent({ env, body })
+		const result = await Effect.runPromise(
+			processCloudflareArtifactsRepoEvent({ env, body }),
+		)
 		expect([body.source, body.payload.ref, result.outcome]).toEqual([
 			body.source,
 			body.payload.ref,
@@ -247,10 +250,12 @@ test('processCloudflareArtifactsRepoEvent ignores, unmatched, and dispatches by 
 	expect(mocks.applyArtifactSourcePushToHeadCache).not.toHaveBeenCalled()
 
 	mocks.getEntitySourceByRepoId.mockResolvedValueOnce(null)
-	const unmatched = await processCloudflareArtifactsRepoEvent({
-		env,
-		body: pushedEvent,
-	})
+	const unmatched = await Effect.runPromise(
+		processCloudflareArtifactsRepoEvent({
+			env,
+			body: pushedEvent,
+		}),
+	)
 	expect(unmatched.outcome).toBe('unmatched')
 	expect(mocks.applyArtifactSourcePushToHeadCache).toHaveBeenCalledWith({
 		env,
@@ -260,10 +265,12 @@ test('processCloudflareArtifactsRepoEvent ignores, unmatched, and dispatches by 
 	})
 
 	seedMatchedSource()
-	const dispatched = await processCloudflareArtifactsRepoEvent({
-		env,
-		body: pushedEvent,
-	})
+	const dispatched = await Effect.runPromise(
+		processCloudflareArtifactsRepoEvent({
+			env,
+			body: pushedEvent,
+		}),
+	)
 	expect(dispatched.outcome).toBe('dispatched')
 	expect(mocks.getEntitySourceByRepoId).toHaveBeenCalledWith(
 		env.APP_DB,
@@ -330,13 +337,15 @@ test('repo.pushed refreshes identity icons only for the current default-branch H
 		mocks.refreshIdentityIconForSource.mockClear()
 		mocks.resolveArtifactSourceHead.mockResolvedValueOnce(head)
 		seedMatchedSource()
-		const result = await processCloudflareArtifactsRepoEvent({
-			env,
-			body: pushEvent({
-				ref: ref ?? pushedEvent.payload.ref,
-				after: pushAfter ?? after,
+		const result = await Effect.runPromise(
+			processCloudflareArtifactsRepoEvent({
+				env,
+				body: pushEvent({
+					ref: ref ?? pushedEvent.payload.ref,
+					after: pushAfter ?? after,
+				}),
 			}),
-		})
+		)
 		const refreshed = mocks.refreshIdentityIconForSource.mock.calls.map(
 			([input]) => [input.source, input.iconCommit, input.indexLiveHead],
 		)
@@ -356,10 +365,12 @@ test('repo.pushed refreshes identity icons only for the current default-branch H
 		),
 	)
 	seedMatchedSource()
-	const lookupFailed = await processCloudflareArtifactsRepoEvent({
-		env,
-		body: pushedEvent,
-	})
+	const lookupFailed = await Effect.runPromise(
+		processCloudflareArtifactsRepoEvent({
+			env,
+			body: pushedEvent,
+		}),
+	)
 	expect(lookupFailed.outcome).toBe('dispatched')
 	expect(mocks.refreshIdentityIconForSource).not.toHaveBeenCalled()
 	expect(mocks.recordFollowDefaultBranchPush).not.toHaveBeenCalled()
@@ -380,10 +391,12 @@ test('a default-branch tip is recorded for follows when icon refresh throws', as
 		new Error('icon bytes missing'),
 	)
 	seedMatchedSource()
-	const result = await processCloudflareArtifactsRepoEvent({
-		env,
-		body: pushedEvent,
-	})
+	const result = await Effect.runPromise(
+		processCloudflareArtifactsRepoEvent({
+			env,
+			body: pushedEvent,
+		}),
+	)
 	expect(result.outcome).toBe('dispatched')
 	expect(mocks.recordFollowDefaultBranchPush).toHaveBeenCalledTimes(1)
 	expect(mocks.recordFollowDefaultBranchPush).toHaveBeenCalledWith({
@@ -406,10 +419,12 @@ test('a default-branch push that is not the live tip is still recorded', async (
 		commit: 'live-head-commit-not-this-push-000000000000',
 	})
 	seedMatchedSource()
-	const result = await processCloudflareArtifactsRepoEvent({
-		env,
-		body: pushedEvent,
-	})
+	const result = await Effect.runPromise(
+		processCloudflareArtifactsRepoEvent({
+			env,
+			body: pushedEvent,
+		}),
+	)
 	expect(result.outcome).toBe('dispatched')
 	expect(mocks.refreshIdentityIconForSource).not.toHaveBeenCalled()
 	expect(mocks.recordFollowDefaultBranchPush).toHaveBeenCalledTimes(1)
@@ -424,19 +439,23 @@ test('a non-default or deleted push is not recorded for follows', async () => {
 	mocks.recordFollowDefaultBranchPush.mockClear()
 	mocks.refreshIdentityIconForSource.mockClear()
 	seedMatchedSource()
-	const feature = await processCloudflareArtifactsRepoEvent({
-		env,
-		body: pushEvent({
-			ref: 'refs/heads/feature',
-			after: 'aaa111bbb222aaa111bbb222aaa111bbb222aaa1',
+	const feature = await Effect.runPromise(
+		processCloudflareArtifactsRepoEvent({
+			env,
+			body: pushEvent({
+				ref: 'refs/heads/feature',
+				after: 'aaa111bbb222aaa111bbb222aaa111bbb222aaa1',
+			}),
 		}),
-	})
+	)
 	expect(feature.outcome).toBe('dispatched')
 	seedMatchedSource()
-	const deleted = await processCloudflareArtifactsRepoEvent({
-		env,
-		body: pushEvent({ after: '0000000000000000000000000000000000000000' }),
-	})
+	const deleted = await Effect.runPromise(
+		processCloudflareArtifactsRepoEvent({
+			env,
+			body: pushEvent({ after: '0000000000000000000000000000000000000000' }),
+		}),
+	)
 	expect(deleted.outcome).toBe('dispatched')
 	expect(mocks.recordFollowDefaultBranchPush).not.toHaveBeenCalled()
 	expect(mocks.refreshIdentityIconForSource).not.toHaveBeenCalled()
@@ -451,10 +470,12 @@ test('a default-branch push is recorded from the cached branch when head lookup 
 	)
 	mocks.readCachedArtifactSourceBranch.mockResolvedValueOnce('main')
 	seedMatchedSource()
-	const result = await processCloudflareArtifactsRepoEvent({
-		env,
-		body: pushedEvent,
-	})
+	const result = await Effect.runPromise(
+		processCloudflareArtifactsRepoEvent({
+			env,
+			body: pushedEvent,
+		}),
+	)
 	expect(result.outcome).toBe('dispatched')
 	expect(mocks.refreshIdentityIconForSource).not.toHaveBeenCalled()
 	expect(mocks.recordFollowDefaultBranchPush).toHaveBeenCalledTimes(1)

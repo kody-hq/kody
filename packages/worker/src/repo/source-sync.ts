@@ -1,3 +1,13 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	kv,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	hasArtifactsAccess,
@@ -33,9 +43,27 @@ import {
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { EntitySourceRow } from './types.ts'
 import {
-	pushServerTiming,
+	recordServerTimingPhase,
 	type ServerTimingEntry,
 } from '#worker/server-timing.ts'
+
+const withSourceTiming = <A, E>(
+	timings: Array<ServerTimingEntry> | undefined,
+	name: string,
+	work: Effect.Effect<A, E>,
+) =>
+	Effect.gen(function* () {
+		if (!timings) return yield* work
+		const startedAt = yield* Clock.currentTimeMillis
+		return yield* work.pipe(
+			Effect.ensuring(
+				Effect.gen(function* () {
+					const endedAt = yield* Clock.currentTimeMillis
+					recordServerTimingPhase(timings, { name, startedAt, endedAt })
+				}),
+			),
+		)
+	})
 
 type SyncArtifactSourceInput = {
 	env: Env
@@ -126,24 +154,30 @@ function validateEntitySourceManifest(input: {
 	}
 }
 
-async function assertPackageBootstrapUnlocked(input: {
+const assertPackageBootstrapUnlocked = Effect.fn(
+	'source-sync.assertPackageBootstrapUnlocked',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	source: EntitySourceRow
 	allowLockedPublish?: boolean
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	if (input.source.entity_kind !== 'package') return
 	if (input.allowLockedPublish === true) return
-	const lockedPackage = await loadLockedSavedPackage({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		packageId: input.source.entity_id,
-	})
-	if (!lockedPackage) return
-	throw new Error(
-		`Package "${lockedPackage.name}" is locked. Unlock it on the website before the first published snapshot can be created.`,
+	const lockedPackage = yield* legacy('loadLockedSavedPackage', () =>
+		loadLockedSavedPackage({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			packageId: input.source.entity_id,
+		}),
 	)
-}
+	if (!lockedPackage) return
+	return yield* Effect.fail(
+		new Error(
+			`Package "${lockedPackage.name}" is locked. Unlock it on the website before the first published snapshot can be created.`,
+		),
+	)
+})
 
 function canSyncArtifactSource(env: Env) {
 	const runtimeEnv = env as Env & {
@@ -163,34 +197,51 @@ function buildSyncSessionId(sourceId: string) {
 	return `${sourceSyncSessionIdPrefix}${sourceId}-${crypto.randomUUID()}`
 }
 
-async function hasSnapshotOnlySourceRemote(env: Env, repoId: string) {
+const hasSnapshotOnlySourceRemote = Effect.fn(
+	'source-sync.hasSnapshotOnlySourceRemote',
+)(function* (env: Env, repoId: string) {
 	if (!hasArtifactSourceSnapshotApi(env)) return false
-	const repo = await resolveExistingArtifactSourceRepo(env, repoId)
-	const remote = (await repo?.info())?.remote
+	const repo = yield* legacy('resolveExistingArtifactSourceRepo', () =>
+		resolveExistingArtifactSourceRepo(env, repoId),
+	)
+	const remote = repo
+		? (yield* outbound('ArtifactRepo.info', () => repo.info(), {
+				timeout: outboundTimeoutMs.http,
+			}).pipe(Effect.mapError(outboundCause)))?.remote
+		: undefined
 	return (
 		typeof remote === 'string' && isSnapshotOnlyArtifactsRemote(env, remote)
 	)
-}
+})
 
-export async function syncArtifactSourceSnapshot(
+export const syncArtifactSourceSnapshot = Effect.fn(
+	'source-sync.syncArtifactSourceSnapshot',
+)(function* (
 	input: SyncArtifactSourceInput,
-): Promise<string | null> {
-	if (!input.sourceId || !canSyncArtifactSource(input.env)) {
+): Effect.fn.Return<string | null, unknown> {
+	const sourceId = input.sourceId
+	if (!sourceId || !canSyncArtifactSource(input.env)) {
 		return null
 	}
-	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
+	const source = yield* legacy('getEntitySourceById', () =>
+		getEntitySourceById(input.env.APP_DB, sourceId),
+	)
 	if (!source) return null
 	// Per-user isolation: every caller passes the owning user's id (fleet
 	// codemods pass the package owner, not the acting admin). A mismatch means
 	// a bug upstream, so fail closed before any repo write.
 	if (source.user_id !== input.userId) {
-		throw new Error(
-			'Entity source ownership mismatch: refusing to sync a repo snapshot for another user.',
+		return yield* Effect.fail(
+			new Error(
+				'Entity source ownership mismatch: refusing to sync a repo snapshot for another user.',
+			),
 		)
 	}
 	if (source.published_commit && input.existingHeadCommit) {
-		throw new Error(
-			`Source "${source.id}" already has a published commit; existingHeadCommit is only valid for first publish from a forked dest HEAD.`,
+		return yield* Effect.fail(
+			new Error(
+				`Source "${source.id}" already has a published commit; existingHeadCommit is only valid for first publish from a forked dest HEAD.`,
+			),
 		)
 	}
 	const sessionId = buildSyncSessionId(source.id)
@@ -205,28 +256,38 @@ export async function syncArtifactSourceSnapshot(
 		}))
 	// Local dev without a git backend: a snapshot-only remote has no git to open a
 	// session on, so every publish (first or update) writes a mock snapshot.
-	const publishThroughLoopbackSnapshot = () =>
-		pushServerTiming(input.serverTiming, 'mock-artifact-snapshot', async () => {
+	const publishThroughLoopbackSnapshot = withSourceTiming(
+		input.serverTiming,
+		'mock-artifact-snapshot',
+		Effect.gen(function* () {
 			// The local-dev mock lane skips the RepoSession applyEdits gate, so
 			// enforce the per-file limit here for dev/prod parity.
 			const oversizedFile = findOversizedRepoSourceFile(
 				Object.entries(input.files),
 			)
 			if (oversizedFile) {
-				throw new Error(buildRepoLargeFileMessage(oversizedFile))
+				return yield* Effect.fail(
+					new Error(buildRepoLargeFileMessage(oversizedFile)),
+				)
 			}
 			// Plain repos have no manifest requirement (live-at-HEAD).
 			if (source.entity_kind !== 'repo') {
 				const manifestContent = input.files[source.manifest_path]
 				if (typeof manifestContent !== 'string') {
-					throw new Error(
-						`Manifest "${source.manifest_path}" was not found in the repo source.`,
+					return yield* Effect.fail(
+						new Error(
+							`Manifest "${source.manifest_path}" was not found in the repo source.`,
+						),
 					)
 				}
-				validateEntitySourceManifest({
-					entityKind: source.entity_kind,
-					content: manifestContent,
-					manifestPath: source.manifest_path,
+				yield* Effect.try({
+					try: () =>
+						validateEntitySourceManifest({
+							entityKind: source.entity_kind,
+							content: manifestContent,
+							manifestPath: source.manifest_path,
+						}),
+					catch: (error) => error,
 				})
 			}
 			// Same publish gate as bootstrapSource / publishFromExternalRef:
@@ -237,116 +298,15 @@ export async function syncArtifactSourceSnapshot(
 				source.entity_kind === 'package' &&
 				input.runPublishChecks !== false
 			) {
-				const checks = await runRepoChecks({
-					workspace: createSnapshotFilesWorkspace(input.files),
-					manifestPath: source.manifest_path,
-					sourceRoot: source.source_root || '/',
-					env: input.env,
-					baseUrl: input.baseUrl,
-					userId: input.userId,
-					sourceId: source.id,
-					...(input.expectedPackageScope !== undefined
-						? { expectedPackageScope: input.expectedPackageScope }
-						: {}),
-					...(input.requirePackageDocs === false
-						? { requirePackageDocs: false }
-						: {}),
-					...(input.enforceCredentialStamp === false
-						? { enforceCredentialStamp: false }
-						: {}),
-				})
-				if (!checks.ok) {
-					throw createRepoChecksError(checks.results)
-				}
-			}
-			const snapshot = await writeArtifactSourceSnapshot({
-				env: input.env,
-				repoId: source.repo_id,
-				files: input.files,
-			})
-			await writePublishedSourceSnapshot({
-				env: input.env,
-				source: {
-					...source,
-					published_commit: snapshot.published_commit,
-				},
-				files: input.files,
-			})
-			try {
-				await updateEntitySource(input.env.APP_DB, {
-					id: source.id,
-					userId: source.user_id,
-					publishedCommit: snapshot.published_commit,
-					manifestPath: source.manifest_path,
-					sourceRoot: source.source_root,
-				})
-			} catch (error) {
-				await input.env.BUNDLE_ARTIFACTS_KV.delete(
-					buildPublishedSourceSnapshotKvKey({
-						sourceId: source.id,
-						publishedCommit: snapshot.published_commit,
-					}),
-				)
-				throw error
-			}
-			await storePublishedCredentialNeeds({
-				env: input.env,
-				source,
-				publishedCommit: snapshot.published_commit,
-				files: input.files,
-			})
-			await storePublishedCredentialStamp({
-				env: input.env,
-				source,
-				publishedCommit: snapshot.published_commit,
-				files: input.files,
-			})
-			return snapshot.published_commit
-		})
-	// A publish paused for credential needs approval keeps its session: the
-	// approval re-runs the publish from it.
-	let keepSession = false
-	try {
-		if (!source.published_commit) {
-			await assertPackageBootstrapUnlocked({
-				env: input.env,
-				userId: input.userId,
-				source,
-				allowLockedPublish: input.allowLockedPublish,
-			})
-			if (
-				source.entity_kind === 'package' &&
-				input.requestedByUserId !== undefined
-			) {
-				await recordPackageAppPublish({
-					db: input.env.APP_DB,
-					scope: { orgId: source.user_id, packageId: source.entity_id },
-					personId: input.requestedByUserId,
-				})
-			}
-			if (
-				input.bootstrapAccess?.remote &&
-				isSnapshotOnlyArtifactsRemote(
-					input.env,
-					input.bootstrapAccess.remote,
-				) &&
-				input.existingHeadCommit == null
-			) {
-				return await publishThroughLoopbackSnapshot()
-			}
-			const bootstrapResult = await pushServerTiming(
-				input.serverTiming,
-				'bootstrap-source',
-				async () => {
-					const result = await session.bootstrapSource({
-						sessionId,
-						sourceId: source.id,
+				const checks = yield* legacy('runRepoChecks', () =>
+					runRepoChecks({
+						workspace: createSnapshotFilesWorkspace(input.files),
+						manifestPath: source.manifest_path,
+						sourceRoot: source.source_root || '/',
+						env: input.env,
+						baseUrl: input.baseUrl,
 						userId: input.userId,
-						edits,
-						bootstrapAccess: input.bootstrapAccess ?? null,
-						...(input.existingHeadCommit
-							? { existingHeadCommit: input.existingHeadCommit }
-							: {}),
+						sourceId: source.id,
 						...(input.expectedPackageScope !== undefined
 							? { expectedPackageScope: input.expectedPackageScope }
 							: {}),
@@ -356,15 +316,139 @@ export async function syncArtifactSourceSnapshot(
 						...(input.enforceCredentialStamp === false
 							? { enforceCredentialStamp: false }
 							: {}),
-						...(input.runPublishChecks === false
-							? { runPublishChecks: false }
-							: {}),
-					})
+					}),
+				)
+				if (!checks.ok) {
+					return yield* Effect.fail(createRepoChecksError(checks.results))
+				}
+			}
+			const snapshot = yield* legacy('writeArtifactSourceSnapshot', () =>
+				writeArtifactSourceSnapshot({
+					env: input.env,
+					repoId: source.repo_id,
+					files: input.files,
+				}),
+			)
+			yield* legacy('writePublishedSourceSnapshot', () =>
+				writePublishedSourceSnapshot({
+					env: input.env,
+					source: {
+						...source,
+						published_commit: snapshot.published_commit,
+					},
+					files: input.files,
+				}),
+			)
+			yield* Effect.gen(function* () {
+				yield* legacy('updateEntitySource', () =>
+					updateEntitySource(input.env.APP_DB, {
+						id: source.id,
+						userId: source.user_id,
+						publishedCommit: snapshot.published_commit,
+						manifestPath: source.manifest_path,
+						sourceRoot: source.source_root,
+					}),
+				)
+			}).pipe(
+				Effect.catch((error) =>
+					Effect.gen(function* () {
+						yield* kv('source-sync.deleteSnapshot', () =>
+							input.env.BUNDLE_ARTIFACTS_KV.delete(
+								buildPublishedSourceSnapshotKvKey({
+									sourceId: source.id,
+									publishedCommit: snapshot.published_commit,
+								}),
+							),
+						).pipe(Effect.mapError(outboundCause))
+						return yield* Effect.fail(error)
+					}),
+				),
+			)
+			yield* legacy('storePublishedCredentialNeeds', () =>
+				storePublishedCredentialNeeds({
+					env: input.env,
+					source,
+					publishedCommit: snapshot.published_commit,
+					files: input.files,
+				}),
+			)
+			yield* legacy('storePublishedCredentialStamp', () =>
+				storePublishedCredentialStamp({
+					env: input.env,
+					source,
+					publishedCommit: snapshot.published_commit,
+					files: input.files,
+				}),
+			)
+			return snapshot.published_commit
+		}),
+	)
+	// A publish paused for credential needs approval keeps its session: the
+	// approval re-runs the publish from it.
+	let keepSession = false
+	return yield* Effect.gen(function* () {
+		if (!source.published_commit) {
+			yield* assertPackageBootstrapUnlocked({
+				env: input.env,
+				userId: input.userId,
+				source,
+				allowLockedPublish: input.allowLockedPublish,
+			})
+			const requestedByUserId = input.requestedByUserId
+			if (source.entity_kind === 'package' && requestedByUserId !== undefined) {
+				yield* legacy('recordPackageAppPublish', () =>
+					recordPackageAppPublish({
+						db: input.env.APP_DB,
+						scope: { orgId: source.user_id, packageId: source.entity_id },
+						personId: requestedByUserId,
+					}),
+				)
+			}
+			if (
+				input.bootstrapAccess?.remote &&
+				isSnapshotOnlyArtifactsRemote(
+					input.env,
+					input.bootstrapAccess.remote,
+				) &&
+				input.existingHeadCommit == null
+			) {
+				return yield* publishThroughLoopbackSnapshot
+			}
+			const bootstrapResult = yield* withSourceTiming(
+				input.serverTiming,
+				'bootstrap-source',
+				Effect.gen(function* () {
+					const result = yield* durableObject(
+						'RepoSession.bootstrapSource',
+						() =>
+							session.bootstrapSource({
+								sessionId,
+								sourceId: source.id,
+								userId: input.userId,
+								edits,
+								bootstrapAccess: input.bootstrapAccess ?? null,
+								...(input.existingHeadCommit
+									? { existingHeadCommit: input.existingHeadCommit }
+									: {}),
+								...(input.expectedPackageScope !== undefined
+									? { expectedPackageScope: input.expectedPackageScope }
+									: {}),
+								...(input.requirePackageDocs === false
+									? { requirePackageDocs: false }
+									: {}),
+								...(input.enforceCredentialStamp === false
+									? { enforceCredentialStamp: false }
+									: {}),
+								...(input.runPublishChecks === false
+									? { runPublishChecks: false }
+									: {}),
+							}),
+					).pipe(Effect.mapError(outboundCause))
 					if (input.serverTiming && result.serverTiming) {
 						input.serverTiming.push(...result.serverTiming)
 					}
 					return result
-				},
+				}),
 			)
 			const snapshotFiles = bootstrapResult.files ?? input.files
 			if (
@@ -372,46 +456,56 @@ export async function syncArtifactSourceSnapshot(
 				(bootstrapResult.files == null ||
 					Object.keys(bootstrapResult.files).length === 0)
 			) {
-				throw new Error(
-					`Source "${source.id}" first-publish from dest HEAD produced no workspace snapshot.`,
+				return yield* Effect.fail(
+					new Error(
+						`Source "${source.id}" first-publish from dest HEAD produced no workspace snapshot.`,
+					),
 				)
 			}
 			// bootstrapSource stored the published snapshot before it set
 			// `published_commit`.
-			await storePublishedCredentialNeeds({
-				env: input.env,
-				source,
-				publishedCommit: bootstrapResult.publishedCommit,
-				files: snapshotFiles,
-			})
-			await storePublishedCredentialStamp({
-				env: input.env,
-				source,
-				publishedCommit: bootstrapResult.publishedCommit,
-				files: snapshotFiles,
-			})
+			yield* legacy('storePublishedCredentialNeeds', () =>
+				storePublishedCredentialNeeds({
+					env: input.env,
+					source,
+					publishedCommit: bootstrapResult.publishedCommit,
+					files: snapshotFiles,
+				}),
+			)
+			yield* legacy('storePublishedCredentialStamp', () =>
+				storePublishedCredentialStamp({
+					env: input.env,
+					source,
+					publishedCommit: bootstrapResult.publishedCommit,
+					files: snapshotFiles,
+				}),
+			)
 			return bootstrapResult.publishedCommit
 		}
 		if (
 			input.existingHeadCommit == null &&
-			(await hasSnapshotOnlySourceRemote(input.env, source.repo_id))
+			(yield* hasSnapshotOnlySourceRemote(input.env, source.repo_id))
 		) {
-			return await publishThroughLoopbackSnapshot()
+			return yield* publishThroughLoopbackSnapshot
 		}
-		await session.openSession({
-			sessionId,
-			sourceId: source.id,
-			userId: input.userId,
-			baseUrl: input.baseUrl,
-			sourceRoot: source.source_root,
-		})
-		await session.applyEdits({
-			sessionId,
-			userId: input.userId,
-			edits,
-			dryRun: false,
-			rollbackOnError: true,
-		})
+		yield* durableObject('RepoSession.openSession', () =>
+			session.openSession({
+				sessionId,
+				sourceId: source.id,
+				userId: input.userId,
+				baseUrl: input.baseUrl,
+				sourceRoot: source.source_root,
+			}),
+		).pipe(Effect.mapError(outboundCause))
+		yield* durableObject('RepoSession.applyEdits', () =>
+			session.applyEdits({
+				sessionId,
+				userId: input.userId,
+				edits,
+				dryRun: false,
+				rollbackOnError: true,
+			}),
+		).pipe(Effect.mapError(outboundCause))
 		// packageSave updates previously used publishSession({ force: true }),
 		// which skipped the check-status gate. For packages, run the same
 		// runRepoChecks path publishFromExternalRef uses, then publish without
@@ -425,77 +519,93 @@ export async function syncArtifactSourceSnapshot(
 			source.entity_kind !== 'package' ||
 			input.destructiveOverwriteConfirmed === true
 		if (source.entity_kind === 'package' && input.runPublishChecks !== false) {
-			const checkRun = await session.runChecks({
-				sessionId,
-				userId: input.userId,
-				...(input.expectedPackageScope !== undefined
-					? { expectedPackageScope: input.expectedPackageScope }
-					: {}),
-				...(input.requirePackageDocs === false
-					? { requirePackageDocs: false }
-					: {}),
-				...(input.enforceCredentialStamp === false
-					? { enforceCredentialStamp: false }
-					: {}),
-			})
+			const checkRun = yield* durableObject('RepoSession.runChecks', () =>
+				session.runChecks({
+					sessionId,
+					userId: input.userId,
+					...(input.expectedPackageScope !== undefined
+						? { expectedPackageScope: input.expectedPackageScope }
+						: {}),
+					...(input.requirePackageDocs === false
+						? { requirePackageDocs: false }
+						: {}),
+					...(input.enforceCredentialStamp === false
+						? { enforceCredentialStamp: false }
+						: {}),
+				}),
+			).pipe(Effect.mapError(outboundCause))
 			if (!checkRun.ok) {
-				throw createRepoChecksError(checkRun.results)
+				return yield* Effect.fail(createRepoChecksError(checkRun.results))
 			}
 		} else if (
 			source.entity_kind === 'package' &&
 			input.runPublishChecks === false
 		) {
-			await session.acceptCurrentTreeForPublish({
-				sessionId,
-				userId: input.userId,
-			})
+			yield* durableObject('RepoSession.acceptCurrentTreeForPublish', () =>
+				session.acceptCurrentTreeForPublish({
+					sessionId,
+					userId: input.userId,
+				}),
+			).pipe(Effect.mapError(outboundCause))
 		}
-		const publishResult = await session.publishSession({
-			sessionId,
-			userId: input.userId,
-			...(forcePublish ? { force: true } : {}),
-			...(input.destructiveOverwriteConfirmed === true
-				? { destructiveOverwriteConfirmed: true }
-				: {}),
-			...(input.privateVisibilityChangeConfirmed === true
-				? { privateVisibilityChangeConfirmed: true }
-				: {}),
-			...(input.expectedPackageScope !== undefined
-				? { expectedPackageScope: input.expectedPackageScope }
-				: {}),
-			...(input.commitMessage !== undefined
-				? { commitMessage: input.commitMessage }
-				: {}),
-			...(input.allowLockedPublish === true
-				? { allowLockedPublish: true }
-				: {}),
-			...(input.credentialNeedsApproved === true
-				? { credentialNeedsApproved: true }
-				: {}),
-			...(input.requestedByUserId !== undefined
-				? { requestedByUserId: input.requestedByUserId }
-				: {}),
-			...(input.promotePublished === false ? { promotePublished: false } : {}),
-		})
+		const publishResult = yield* durableObject(
+			'RepoSession.publishSession',
+			() =>
+				session.publishSession({
+					sessionId,
+					userId: input.userId,
+					...(forcePublish ? { force: true } : {}),
+					...(input.destructiveOverwriteConfirmed === true
+						? { destructiveOverwriteConfirmed: true }
+						: {}),
+					...(input.privateVisibilityChangeConfirmed === true
+						? { privateVisibilityChangeConfirmed: true }
+						: {}),
+					...(input.expectedPackageScope !== undefined
+						? { expectedPackageScope: input.expectedPackageScope }
+						: {}),
+					...(input.commitMessage !== undefined
+						? { commitMessage: input.commitMessage }
+						: {}),
+					...(input.allowLockedPublish === true
+						? { allowLockedPublish: true }
+						: {}),
+					...(input.credentialNeedsApproved === true
+						? { credentialNeedsApproved: true }
+						: {}),
+					...(input.requestedByUserId !== undefined
+						? { requestedByUserId: input.requestedByUserId }
+						: {}),
+					...(input.promotePublished === false
+						? { promotePublished: false }
+						: {}),
+				}),
+		).pipe(Effect.mapError(outboundCause))
 		switch (publishResult.status) {
 			case 'ok':
 				break
 			case 'locked':
-				throw new PackagePublishLockedError({
-					packageId: publishResult.packageId,
-					packageName: publishResult.packageName,
-					pendingCommit: publishResult.pendingCommit,
-					currentPublishedCommit: publishResult.currentPublishedCommit,
-				})
+				return yield* Effect.fail(
+					new PackagePublishLockedError({
+						packageId: publishResult.packageId,
+						packageName: publishResult.packageName,
+						pendingCommit: publishResult.pendingCommit,
+						currentPublishedCommit: publishResult.currentPublishedCommit,
+					}),
+				)
 			case 'approval_required':
 				keepSession = true
-				throw new PackageCredentialNeedsApprovalError(publishResult.approval)
+				return yield* Effect.fail(
+					new PackageCredentialNeedsApprovalError(publishResult.approval),
+				)
 			case 'checks_outdated':
 			case 'base_moved':
-				throw new Error(publishResult.message)
+				return yield* Effect.fail(new Error(publishResult.message))
 			default: {
 				const exhaustive: never = publishResult
-				throw new Error(`Unknown publish status: ${String(exhaustive)}`)
+				return yield* Effect.fail(
+					new Error(`Unknown publish status: ${String(exhaustive)}`),
+				)
 			}
 		}
 		// publishSession persists the workspace snapshot to
@@ -509,18 +619,22 @@ export async function syncArtifactSourceSnapshot(
 		// repo-session-do.ts publishSession for the internal snapshot
 		// persistence and rollback.
 		return publishResult.publishedCommit
-	} finally {
-		if (!keepSession) {
-			await pushServerTiming(input.serverTiming, 'discard-session', () =>
-				session
-					.discardSession({ sessionId, userId: input.userId })
-					.catch(() => {
-						// Best effort only; publish/apply failures should preserve the root cause.
-					}),
-			)
-		}
-	}
-}
+	}).pipe(
+		Effect.ensuring(
+			Effect.suspend(() => {
+				if (keepSession) return Effect.void
+				// Best effort only; publish/apply failures should preserve the root cause.
+				return withSourceTiming(
+					input.serverTiming,
+					'discard-session',
+					durableObject('RepoSession.discardSession', () =>
+						session.discardSession({ sessionId, userId: input.userId }),
+					).pipe(Effect.ignore),
+				)
+			}),
+		),
+	)
+})
 
 export {
 	kodyPublishedBranchName,

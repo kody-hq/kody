@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import {
 	repoSearchEmptyPatternMessagePrefix,
@@ -34,39 +35,43 @@ test('brace globs expand for Workspace.glob and reject pathological nesting', as
 		['/src/index.ts', 'hello from source'],
 	])
 
-	const result = await searchRepoWorkspace({
-		root: '/',
-		pattern: 'hello',
-		glob: '/{README.md,package.json,**/README*}',
-		workspace: {
-			async glob(pattern) {
-				globCalls.push(pattern)
-				// Mimic @cloudflare/shell Workspace.glob: brace groups that still
-				// contain wildcards throw SyntaxError ("Nothing to repeat").
-				if (/\{[^}]*[*?]/.test(pattern)) {
-					throw new SyntaxError(
-						`Invalid regular expression: /^${pattern}$/: Nothing to repeat`,
-					)
-				}
-				return [...files.keys()]
-					.filter((path) => {
-						if (pattern === '/README.md') return path === '/README.md'
-						if (pattern === '/package.json') return path === '/package.json'
-						if (pattern === '/**/README*') {
-							return path === '/README.md' || path.endsWith('/README.extra.md')
-						}
-						return false
-					})
-					.map((path) => ({ path, type: 'file' }))
+	const result = await Effect.runPromise(
+		searchRepoWorkspace({
+			root: '/',
+			pattern: 'hello',
+			glob: '/{README.md,package.json,**/README*}',
+			workspace: {
+				async glob(pattern) {
+					globCalls.push(pattern)
+					// Mimic @cloudflare/shell Workspace.glob: brace groups that still
+					// contain wildcards throw SyntaxError ("Nothing to repeat").
+					if (/\{[^}]*[*?]/.test(pattern)) {
+						throw new SyntaxError(
+							`Invalid regular expression: /^${pattern}$/: Nothing to repeat`,
+						)
+					}
+					return [...files.keys()]
+						.filter((path) => {
+							if (pattern === '/README.md') return path === '/README.md'
+							if (pattern === '/package.json') return path === '/package.json'
+							if (pattern === '/**/README*') {
+								return (
+									path === '/README.md' || path.endsWith('/README.extra.md')
+								)
+							}
+							return false
+						})
+						.map((path) => ({ path, type: 'file' }))
+				},
+				async readFile(path) {
+					return files.get(path) ?? null
+				},
 			},
-			async readFile(path) {
-				return files.get(path) ?? null
+			toExternalPath(path) {
+				return path.replace(/^\//, '')
 			},
-		},
-		toExternalPath(path) {
-			return path.replace(/^\//, '')
-		},
-	})
+		}),
+	)
 
 	expect(globCalls).toEqual(['/README.md', '/package.json', '/**/README*'])
 	expect(result.totalFiles).toBe(2)
@@ -81,13 +86,15 @@ test('brace globs expand for Workspace.glob and reject pathological nesting', as
 		readFile: vi.fn(async () => null),
 	}
 	await expect(
-		searchRepoWorkspace({
-			root: '/',
-			pattern: 'x',
-			glob: '{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}',
-			workspace,
-			toExternalPath: (path) => path,
-		}),
+		Effect.runPromise(
+			searchRepoWorkspace({
+				root: '/',
+				pattern: 'x',
+				glob: '{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}',
+				workspace,
+				toExternalPath: (path) => path,
+			}),
+		),
 	).rejects.toThrow(/expands to more than 64 patterns/)
 	expect(workspace.glob).not.toHaveBeenCalled()
 })
@@ -99,13 +106,15 @@ test('regex mode rejects Python-style inline flags with JS guidance', async () =
 	}
 
 	await expect(
-		searchRepoWorkspace({
-			root: '/',
-			pattern: '(?s).|^$',
-			mode: 'regex',
-			workspace,
-			toExternalPath: (path) => path,
-		}),
+		Effect.runPromise(
+			searchRepoWorkspace({
+				root: '/',
+				pattern: '(?s).|^$',
+				mode: 'regex',
+				workspace,
+				toExternalPath: (path) => path,
+			}),
+		),
 	).rejects.toThrow(
 		new RegExp(
 			`${repoSearchInvalidRegexMessagePrefix}.*JavaScript RegExp`,
@@ -125,12 +134,14 @@ test('blank and whitespace-only patterns reject before scanning', async () => {
 
 	for (const pattern of ['', ' ', '\t', '  \n']) {
 		await expect(
-			searchRepoWorkspace({
-				root: '/',
-				pattern,
-				workspace,
-				toExternalPath: (path) => path,
-			}),
+			Effect.runPromise(
+				searchRepoWorkspace({
+					root: '/',
+					pattern,
+					workspace,
+					toExternalPath: (path) => path,
+				}),
+			),
 		).rejects.toThrow(
 			new RegExp(
 				`${repoSearchEmptyPatternMessagePrefix}.*whitespace-only`,

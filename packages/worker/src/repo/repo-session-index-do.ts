@@ -1,3 +1,14 @@
+// effect-edge: Cloudflare Durable Object RPC, alarm and concurrency callbacks return Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Clock from 'effect/Clock'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import * as Sentry from '@sentry/cloudflare'
 import { DurableObject } from 'cloudflare:workers'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -110,9 +121,9 @@ function mapStoredRow(
 class RepoSessionIndexBase extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
-		this.ctx.blockConcurrencyWhile(async () => {
-			this.initializeSchema()
-		})
+		void this.ctx.blockConcurrencyWhile(() =>
+			runEdge(Effect.sync(() => this.initializeSchema())),
+		)
 	}
 
 	private get sql() {
@@ -302,319 +313,432 @@ class RepoSessionIndexBase extends DurableObject<Env> {
 			.map(mapStoredRow)
 	}
 
-	private async scheduleNextDue(ownerId: OwnerId): Promise<void> {
-		const dueAt = nextOwnerDueAt(this.listStoredRows())
-		try {
-			await replaceRepoSessionDueOwner({
+	private scheduleNextDue(ownerId: OwnerId) {
+		return Effect.gen({ self: this }, function* () {
+			const dueAt = nextOwnerDueAt(this.listStoredRows())
+			yield* replaceRepoSessionDueOwner({
 				db: this.env.APP_DB,
 				userId: ownerId,
 				dueAt,
-			})
-		} catch (error) {
-			console.warn(
-				JSON.stringify({
-					message: 'repo session due-owner hint write failed',
-					userId: ownerId,
-					error: getErrorMessage(error),
-				}),
+			}).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						console.warn(
+							JSON.stringify({
+								message: 'repo session due-owner hint write failed',
+								userId: ownerId,
+								error: getErrorMessage(error),
+							}),
+						)
+					}),
+				),
 			)
-		}
-		if (dueAt == null) {
-			await this.ctx.storage.deleteAlarm().catch(() => undefined)
-			return
-		}
-		const alarmAt = Math.max(Date.parse(dueAt), Date.now())
-		await this.ctx.storage.setAlarm(alarmAt)
+			if (dueAt == null) {
+				yield* durableObject('RepoSessionIndex.deleteAlarm', () =>
+					this.ctx.storage.deleteAlarm(),
+				).pipe(Effect.ignore)
+				return
+			}
+			const alarmAt = Math.max(
+				Date.parse(dueAt),
+				yield* Clock.currentTimeMillis,
+			)
+			yield* durableObject('RepoSessionIndex.setAlarm', () =>
+				this.ctx.storage.setAlarm(alarmAt),
+			).pipe(Effect.mapError(outboundCause))
+		}).pipe(Effect.withSpan('RepoSessionIndex.scheduleNextDue'))
 	}
 
-	private async ensureReady(ownerId: OwnerId): Promise<OwnerId> {
-		const id = this.assertOwner(ownerId)
-		if (!this.isHydrated()) this.markHydrated()
-		return id
-	}
-
-	async alarm(): Promise<void> {
-		const ownerId = this.getOwnerId()
-		if (ownerId == null) return
-		await this.runDueCleanup({
-			ownerId,
-			now: new Date().toISOString(),
-			limit: defaultCleanupBatchSize,
+	private ensureReady(ownerId: OwnerId) {
+		return Effect.try({
+			try: () => {
+				const id = this.assertOwner(ownerId)
+				if (!this.isHydrated()) this.markHydrated()
+				return id
+			},
+			catch: (error) => error,
 		})
 	}
 
-	async getRecoveryBookmark(input: {
+	alarm(): Promise<void> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const ownerId = this.getOwnerId()
+				if (ownerId == null) return
+				yield* this.cleanupDueSessions({
+					ownerId,
+					now: DateTime.formatIso(yield* DateTime.now),
+					limit: defaultCleanupBatchSize,
+				})
+			}).pipe(Effect.withSpan('RepoSessionIndex.alarm')),
+		)
+	}
+
+	getRecoveryBookmark(input: {
 		timestampMs: number
 	}): Promise<{ bookmark: string }> {
-		return await getRecoveryBookmark(this.ctx, input, {
-			environment: this.env,
-		})
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				return yield* legacy('getRecoveryBookmark', () =>
+					getRecoveryBookmark(this.ctx, input, {
+						environment: this.env,
+					}),
+				)
+			}).pipe(Effect.withSpan('RepoSessionIndex.getRecoveryBookmark')),
+		)
 	}
 
-	async restoreToBookmark(input: {
+	restoreToBookmark(input: {
 		bookmark: string
 	}): Promise<{ undoBookmark: string }> {
-		return await restoreToBookmark(this.ctx, input, {
-			objectKind: 'repo_session_index',
-			environment: this.env,
-		})
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				return yield* legacy('restoreToBookmark', () =>
+					restoreToBookmark(this.ctx, input, {
+						objectKind: 'repo_session_index',
+						environment: this.env,
+					}),
+				)
+			}).pipe(Effect.withSpan('RepoSessionIndex.restoreToBookmark')),
+		)
 	}
 
-	async insertSession(input: {
+	insertSession(input: {
 		ownerId: OwnerId
 		row: RepoSessionRow
 	}): Promise<void> {
-		const ownerId = await this.ensureReady(input.ownerId)
-		if (input.row.user_id !== ownerId) {
-			throw new Error(
-				`RepoSessionIndex insert ownerId mismatch; row belongs to a different user.`,
-			)
-		}
-		this.insertStoredRow(input.row)
-		await this.scheduleNextDue(ownerId)
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const ownerId = yield* this.ensureReady(input.ownerId)
+				if (input.row.user_id !== ownerId) {
+					return yield* Effect.fail(
+						new Error(
+							`RepoSessionIndex insert ownerId mismatch; row belongs to a different user.`,
+						),
+					)
+				}
+				this.insertStoredRow(input.row)
+				yield* this.scheduleNextDue(ownerId)
+			}).pipe(Effect.withSpan('RepoSessionIndex.insertSession')),
+		)
 	}
 
-	async getSessionById(input: {
+	getSessionById(input: {
 		ownerId: OwnerId
 		sessionId: string
 	}): Promise<RepoSessionRow | null> {
-		const ownerId = await this.ensureReady(input.ownerId)
-		const row = this.getStoredRow(input.sessionId)
-		return row ? attachOwner(ownerId, row) : null
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const ownerId = yield* this.ensureReady(input.ownerId)
+				const row = this.getStoredRow(input.sessionId)
+				return row ? attachOwner(ownerId, row) : null
+			}).pipe(Effect.withSpan('RepoSessionIndex.getSessionById')),
+		)
 	}
 
-	async getActiveByConversation(input: {
+	getActiveByConversation(input: {
 		ownerId: OwnerId
 		conversationId: string
 	}): Promise<RepoSessionRow | null> {
-		const ownerId = await this.ensureReady(input.ownerId)
-		const row = this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT * FROM repo_sessions
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const ownerId = yield* this.ensureReady(input.ownerId)
+				const row = this.sql
+					.exec<Record<string, SqlStorageValue>>(
+						`SELECT * FROM repo_sessions
 				WHERE conversation_id = ? AND status = 'active'
 				ORDER BY updated_at DESC, id DESC
 				LIMIT 1`,
-				input.conversationId,
-			)
-			.toArray()[0]
-		return row ? attachOwner(ownerId, mapStoredRow(row)) : null
+						input.conversationId,
+					)
+					.toArray()[0]
+				return row ? attachOwner(ownerId, mapStoredRow(row)) : null
+			}).pipe(Effect.withSpan('RepoSessionIndex.getActiveByConversation')),
+		)
 	}
 
-	async listBySource(input: {
+	listBySource(input: {
 		ownerId: OwnerId
 		sourceId: string
 	}): Promise<Array<RepoSessionRow>> {
-		const ownerId = await this.ensureReady(input.ownerId)
-		return this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT * FROM repo_sessions
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const ownerId = yield* this.ensureReady(input.ownerId)
+				return this.sql
+					.exec<Record<string, SqlStorageValue>>(
+						`SELECT * FROM repo_sessions
 				WHERE source_id = ?
 				ORDER BY updated_at DESC, id DESC`,
-				input.sourceId,
-			)
-			.toArray()
-			.map((row) => attachOwner(ownerId, mapStoredRow(row)))
-	}
-
-	async listByUser(input: {
-		ownerId: OwnerId
-	}): Promise<Array<RepoSessionRow>> {
-		const ownerId = await this.ensureReady(input.ownerId)
-		return this.listStoredRows().map((row) => attachOwner(ownerId, row))
-	}
-
-	async updateSession(input: RepoSessionIndexUpdateInput): Promise<boolean> {
-		const ownerId = await this.ensureReady(input.ownerId)
-		const assignments: Array<string> = []
-		const values: Array<SqlStorageValue> = []
-		const add = (column: string, value: SqlStorageValue) => {
-			assignments.push(`${column} = ?`)
-			values.push(value)
-		}
-		if (input.sessionBranch !== undefined) {
-			add('session_branch', input.sessionBranch)
-		}
-		if (input.sourceBranch !== undefined)
-			add('source_branch', input.sourceBranch)
-		if (input.baseCommit !== undefined) add('base_commit', input.baseCommit)
-		if (input.sourceRoot !== undefined) add('source_root', input.sourceRoot)
-		if (input.conversationId !== undefined) {
-			add('conversation_id', input.conversationId)
-		}
-		if (input.status !== undefined) add('status', input.status)
-		if (input.expiresAt !== undefined) add('expires_at', input.expiresAt)
-		if (input.lastCheckpointAt !== undefined) {
-			add('last_checkpoint_at', input.lastCheckpointAt)
-		}
-		if (input.lastCheckpointCommit !== undefined) {
-			add('last_checkpoint_commit', input.lastCheckpointCommit)
-		}
-		if (input.lastCheckRunId !== undefined) {
-			add('last_check_run_id', input.lastCheckRunId)
-		}
-		if (input.lastCheckTreeHash !== undefined) {
-			add('last_check_tree_hash', input.lastCheckTreeHash)
-		}
-		add('updated_at', new Date().toISOString())
-		this.sql.exec(
-			`UPDATE repo_sessions SET ${assignments.join(', ')} WHERE id = ?`,
-			...values,
-			input.sessionId,
+						input.sourceId,
+					)
+					.toArray()
+					.map((row) => attachOwner(ownerId, mapStoredRow(row)))
+			}).pipe(Effect.withSpan('RepoSessionIndex.listBySource')),
 		)
-		const updated = this.getStoredRow(input.sessionId) != null
-		await this.scheduleNextDue(ownerId)
-		return updated
 	}
 
-	async deleteSession(input: {
+	listByUser(input: { ownerId: OwnerId }): Promise<Array<RepoSessionRow>> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const ownerId = yield* this.ensureReady(input.ownerId)
+				return this.listStoredRows().map((row) => attachOwner(ownerId, row))
+			}).pipe(Effect.withSpan('RepoSessionIndex.listByUser')),
+		)
+	}
+
+	updateSession(input: RepoSessionIndexUpdateInput): Promise<boolean> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const ownerId = yield* this.ensureReady(input.ownerId)
+				const assignments: Array<string> = []
+				const values: Array<SqlStorageValue> = []
+				const add = (column: string, value: SqlStorageValue) => {
+					assignments.push(`${column} = ?`)
+					values.push(value)
+				}
+				if (input.sessionBranch !== undefined) {
+					add('session_branch', input.sessionBranch)
+				}
+				if (input.sourceBranch !== undefined)
+					add('source_branch', input.sourceBranch)
+				if (input.baseCommit !== undefined) add('base_commit', input.baseCommit)
+				if (input.sourceRoot !== undefined) add('source_root', input.sourceRoot)
+				if (input.conversationId !== undefined) {
+					add('conversation_id', input.conversationId)
+				}
+				if (input.status !== undefined) add('status', input.status)
+				if (input.expiresAt !== undefined) add('expires_at', input.expiresAt)
+				if (input.lastCheckpointAt !== undefined) {
+					add('last_checkpoint_at', input.lastCheckpointAt)
+				}
+				if (input.lastCheckpointCommit !== undefined) {
+					add('last_checkpoint_commit', input.lastCheckpointCommit)
+				}
+				if (input.lastCheckRunId !== undefined) {
+					add('last_check_run_id', input.lastCheckRunId)
+				}
+				if (input.lastCheckTreeHash !== undefined) {
+					add('last_check_tree_hash', input.lastCheckTreeHash)
+				}
+				add('updated_at', DateTime.formatIso(yield* DateTime.now))
+				this.sql.exec(
+					`UPDATE repo_sessions SET ${assignments.join(', ')} WHERE id = ?`,
+					...values,
+					input.sessionId,
+				)
+				const updated = this.getStoredRow(input.sessionId) != null
+				yield* this.scheduleNextDue(ownerId)
+				return updated
+			}).pipe(Effect.withSpan('RepoSessionIndex.updateSession')),
+		)
+	}
+
+	deleteSession(input: {
 		ownerId: OwnerId
 		sessionId: string
 	}): Promise<boolean> {
-		const ownerId = await this.ensureReady(input.ownerId)
-		const existed = this.getStoredRow(input.sessionId) != null
-		this.sql.exec(`DELETE FROM repo_sessions WHERE id = ?`, input.sessionId)
-		await this.scheduleNextDue(ownerId)
-		return existed
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const ownerId = yield* this.ensureReady(input.ownerId)
+				const existed = this.getStoredRow(input.sessionId) != null
+				this.sql.exec(`DELETE FROM repo_sessions WHERE id = ?`, input.sessionId)
+				yield* this.scheduleNextDue(ownerId)
+				return existed
+			}).pipe(Effect.withSpan('RepoSessionIndex.deleteSession')),
+		)
 	}
 
-	async deleteBySource(input: {
+	deleteBySource(input: {
 		ownerId: OwnerId
 		sourceId: string
 	}): Promise<number> {
-		const ownerId = await this.ensureReady(input.ownerId)
-		const before = this.sql
-			.exec<{ count: number }>(
-				`SELECT COUNT(*) AS count FROM repo_sessions WHERE source_id = ?`,
-				input.sourceId,
-			)
-			.toArray()[0]
-		this.sql.exec(
-			`DELETE FROM repo_sessions WHERE source_id = ?`,
-			input.sourceId,
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const ownerId = yield* this.ensureReady(input.ownerId)
+				const before = this.sql
+					.exec<{ count: number }>(
+						`SELECT COUNT(*) AS count FROM repo_sessions WHERE source_id = ?`,
+						input.sourceId,
+					)
+					.toArray()[0]
+				this.sql.exec(
+					`DELETE FROM repo_sessions WHERE source_id = ?`,
+					input.sourceId,
+				)
+				yield* this.scheduleNextDue(ownerId)
+				return Number(before?.count ?? 0)
+			}).pipe(Effect.withSpan('RepoSessionIndex.deleteBySource')),
 		)
-		await this.scheduleNextDue(ownerId)
-		return Number(before?.count ?? 0)
 	}
 
-	async countActive(input: { ownerId: OwnerId }): Promise<number> {
-		await this.ensureReady(input.ownerId)
-		const row = this.sql
-			.exec<{ count: number }>(
-				`SELECT COUNT(*) AS count FROM repo_sessions WHERE status = 'active'`,
-			)
-			.toArray()[0]
-		return Number(row?.count ?? 0)
+	countActive(input: { ownerId: OwnerId }): Promise<number> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				yield* this.ensureReady(input.ownerId)
+				const row = this.sql
+					.exec<{ count: number }>(
+						`SELECT COUNT(*) AS count FROM repo_sessions WHERE status = 'active'`,
+					)
+					.toArray()[0]
+				return Number(row?.count ?? 0)
+			}).pipe(Effect.withSpan('RepoSessionIndex.countActive')),
+		)
 	}
 
-	async hasActiveForSource(input: {
+	hasActiveForSource(input: {
 		ownerId: OwnerId
 		sourceId: string
 	}): Promise<boolean> {
-		await this.ensureReady(input.ownerId)
-		const row = this.sql
-			.exec<{ present: number }>(
-				`SELECT 1 AS present FROM repo_sessions
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				yield* this.ensureReady(input.ownerId)
+				const row = this.sql
+					.exec<{ present: number }>(
+						`SELECT 1 AS present FROM repo_sessions
 				WHERE source_id = ? AND status = 'active'
 				LIMIT 1`,
-				input.sourceId,
-			)
-			.toArray()[0]
-		return row?.present === 1
+						input.sourceId,
+					)
+					.toArray()[0]
+				return row?.present === 1
+			}).pipe(Effect.withSpan('RepoSessionIndex.hasActiveForSource')),
+		)
 	}
 
-	async runDueCleanup(input: {
+	runDueCleanup(input: {
 		ownerId: OwnerId
 		now?: string
 		limit?: number
 	}): Promise<RepoSessionIndexCleanupResult> {
-		const ownerId = await this.ensureReady(input.ownerId)
-		const now = input.now ? new Date(input.now) : new Date()
-		const due = this.listDueStoredRows(
-			now,
-			input.limit ?? defaultCleanupBatchSize,
-		)
-		let deleted = 0
-		let errors = 0
-		for (const row of due) {
-			try {
-				await repoSessionRpc(this.env, row.id).cleanupSessionBranch({
-					sessionId: row.id,
-					userId: ownerId,
-					reason: repoSessionCleanupReason(row.status),
-				})
-				deleted += 1
-			} catch (error) {
-				errors += 1
-				console.warn(
-					JSON.stringify({
-						message: 'repo session index due cleanup failed',
-						sessionId: row.id,
-						error: getErrorMessage(error),
-					}),
-				)
-			}
-		}
-		await this.scheduleNextDue(ownerId)
-		return {
-			checked: due.length,
-			deleted,
-			errors,
-		}
+		return runEdge(this.cleanupDueSessions(input))
 	}
 
-	async exportSessions(input: {
+	private cleanupDueSessions(input: {
+		ownerId: OwnerId
+		now?: string
+		limit?: number
+	}) {
+		return Effect.gen({ self: this }, function* () {
+			const ownerId = yield* this.ensureReady(input.ownerId)
+			const now = input.now
+				? new Date(input.now)
+				: new Date(yield* Clock.currentTimeMillis)
+			const due = this.listDueStoredRows(
+				now,
+				input.limit ?? defaultCleanupBatchSize,
+			)
+			let deleted = 0
+			let errors = 0
+			for (const row of due) {
+				const cleanup = yield* durableObject(
+					'RepoSession.cleanupSessionBranch',
+					() =>
+						repoSessionRpc(this.env, row.id).cleanupSessionBranch({
+							sessionId: row.id,
+							userId: ownerId,
+							reason: repoSessionCleanupReason(row.status),
+						}),
+				).pipe(Effect.result)
+				if (Result.isSuccess(cleanup)) {
+					deleted += 1
+				} else {
+					errors += 1
+					console.warn(
+						JSON.stringify({
+							message: 'repo session index due cleanup failed',
+							sessionId: row.id,
+							error: getErrorMessage(outboundCause(cleanup.failure)),
+						}),
+					)
+				}
+			}
+			yield* this.scheduleNextDue(ownerId)
+			return {
+				checked: due.length,
+				deleted,
+				errors,
+			}
+		}).pipe(Effect.withSpan('RepoSessionIndex.runDueCleanup'))
+	}
+
+	exportSessions(input: {
 		ownerId: OwnerId
 		pageSize?: number
 		startAfter?: string | null
 	}): Promise<RepoSessionIndexExportResult> {
-		const ownerId = await this.ensureReady(input.ownerId)
-		const requested =
-			typeof input.pageSize === 'number' && Number.isFinite(input.pageSize)
-				? Math.trunc(input.pageSize)
-				: defaultExportPageSize
-		const pageSize = Math.min(Math.max(requested, 1), maxExportPageSize)
-		const after = input.startAfter ?? ''
-		const rows = this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT * FROM repo_sessions
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const ownerId = yield* this.ensureReady(input.ownerId)
+				const requested =
+					typeof input.pageSize === 'number' && Number.isFinite(input.pageSize)
+						? Math.trunc(input.pageSize)
+						: defaultExportPageSize
+				const pageSize = Math.min(Math.max(requested, 1), maxExportPageSize)
+				const after = input.startAfter ?? ''
+				const rows = this.sql
+					.exec<Record<string, SqlStorageValue>>(
+						`SELECT * FROM repo_sessions
 				WHERE id > ?
 				ORDER BY id ASC
 				LIMIT ?`,
-				after,
-				pageSize + 1,
-			)
-			.toArray()
-			.map(mapStoredRow)
-		const truncated = rows.length > pageSize
-		const selected = truncated ? rows.slice(0, pageSize) : rows
-		return {
-			rows: selected.map((row) => attachOwner(ownerId, row)),
-			total: this.countStoredRows(),
-			truncated,
-			nextStartAfter: truncated ? (selected.at(-1)?.id ?? null) : null,
-		}
+						after,
+						pageSize + 1,
+					)
+					.toArray()
+					.map(mapStoredRow)
+				const truncated = rows.length > pageSize
+				const selected = truncated ? rows.slice(0, pageSize) : rows
+				return {
+					rows: selected.map((row) => attachOwner(ownerId, row)),
+					total: this.countStoredRows(),
+					truncated,
+					nextStartAfter: truncated ? (selected.at(-1)?.id ?? null) : null,
+				}
+			}).pipe(Effect.withSpan('RepoSessionIndex.exportSessions')),
+		)
 	}
 
-	async countAll(input: { ownerId: OwnerId }): Promise<number> {
-		await this.ensureReady(input.ownerId)
-		return this.countStoredRows()
+	countAll(input: { ownerId: OwnerId }): Promise<number> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				yield* this.ensureReady(input.ownerId)
+				return this.countStoredRows()
+			}).pipe(Effect.withSpan('RepoSessionIndex.countAll')),
+		)
 	}
 
-	async purge(input: { ownerId: OwnerId }): Promise<{ ok: true }> {
-		const ownerId = this.assertOwner(input.ownerId)
-		await this.ctx.blockConcurrencyWhile(async () => {
-			await this.ctx.storage.deleteAlarm().catch(() => undefined)
-			await this.ctx.storage.deleteAll()
-			this.initializeSchema()
-			this.assertOwner(ownerId)
-			this.markHydrated()
-		})
-		await replaceRepoSessionDueOwner({
-			db: this.env.APP_DB,
-			userId: ownerId,
-			dueAt: null,
-		})
-		return { ok: true }
+	purge(input: { ownerId: OwnerId }): Promise<{ ok: true }> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const ownerId = yield* Effect.try({
+					try: () => this.assertOwner(input.ownerId),
+					catch: (error) => error,
+				})
+				yield* durableObject('RepoSessionIndex.purgeStorage', () =>
+					this.ctx.blockConcurrencyWhile(() =>
+						runEdge(
+							Effect.gen({ self: this }, function* () {
+								yield* durableObject('RepoSessionIndex.deleteAlarm', () =>
+									this.ctx.storage.deleteAlarm(),
+								).pipe(Effect.ignore)
+								yield* durableObject('RepoSessionIndex.deleteAll', () =>
+									this.ctx.storage.deleteAll(),
+								).pipe(Effect.mapError(outboundCause))
+								this.initializeSchema()
+								this.assertOwner(ownerId)
+								this.markHydrated()
+							}),
+						),
+					),
+				).pipe(Effect.mapError(outboundCause))
+				yield* replaceRepoSessionDueOwner({
+					db: this.env.APP_DB,
+					userId: ownerId,
+					dueAt: null,
+				})
+				return { ok: true } as const
+			}).pipe(Effect.withSpan('RepoSessionIndex.purge')),
+		)
 	}
 }
 

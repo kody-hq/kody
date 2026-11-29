@@ -1,8 +1,29 @@
 import { env } from 'cloudflare:workers'
-import { expect, test } from 'vitest'
+import * as Effect from 'effect/Effect'
+import { expect, test, vi } from 'vitest'
 import { getStaticPackageDependentsSummary } from '#worker/package-runtime/static-package-dependents.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
+import type * as PublishedBundleArtifactsRepo from './published-bundle-artifacts-repo.ts'
+
+// Remove when: static-package-dependents consumes the repository Effects directly.
+vi.mock('./published-bundle-artifacts-repo.ts', async (importOriginal) => {
+	const repo = await importOriginal<typeof PublishedBundleArtifactsRepo>()
+	return {
+		...repo,
+		countStaticDependentBundleArtifactPackages: (
+			...args: Parameters<
+				typeof repo.countStaticDependentBundleArtifactPackages
+			>
+		) =>
+			Effect.runPromise(
+				repo.countStaticDependentBundleArtifactPackages(...args),
+			),
+		listStaticDependentBundleArtifactRows: (
+			...args: Parameters<typeof repo.listStaticDependentBundleArtifactRows>
+		) => Effect.runPromise(repo.listStaticDependentBundleArtifactRows(...args)),
+	}
+})
 
 async function runSql(sql: string, ...values: Array<unknown>) {
 	await env.APP_DB.prepare(sql)

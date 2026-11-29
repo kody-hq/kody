@@ -1,4 +1,9 @@
 import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import {
 	buildRepoSearchEmptyPatternCallerMessage,
 	buildRepoSearchInvalidRegexCallerMessage,
 } from './repo-session-caller-error.ts'
@@ -95,29 +100,42 @@ export function expandBraceGlobs(
 	return expanded
 }
 
-async function globWorkspaceFiles(input: {
+const globWorkspaceFiles = Effect.fn('repo-session-search.globWorkspaceFiles')(
+	function* (input: {
+		workspace: {
+			glob(pattern: string): Promise<Array<{ path: string; type: string }>>
+		}
+		pattern: string
+	}) {
+		const patterns = expandBraceGlobs(input.pattern)
+		if (patterns.length === 1) {
+			const [onlyPattern] = patterns
+			if (onlyPattern === undefined) return []
+			return yield* readWorkspaceGlob(input.workspace, onlyPattern)
+		}
+
+		const byPath = new Map<string, { path: string; type: string }>()
+		for (const pattern of patterns) {
+			const entries = yield* readWorkspaceGlob(input.workspace, pattern)
+			for (const entry of entries) {
+				byPath.set(entry.path, entry)
+			}
+		}
+		return [...byPath.values()].sort((left, right) =>
+			left.path.localeCompare(right.path),
+		)
+	},
+)
+
+function readWorkspaceGlob(
 	workspace: {
 		glob(pattern: string): Promise<Array<{ path: string; type: string }>>
-	}
-	pattern: string
-}): Promise<Array<{ path: string; type: string }>> {
-	const patterns = expandBraceGlobs(input.pattern)
-	if (patterns.length === 1) {
-		const [onlyPattern] = patterns
-		if (onlyPattern === undefined) return []
-		return input.workspace.glob(onlyPattern)
-	}
-
-	const byPath = new Map<string, { path: string; type: string }>()
-	for (const pattern of patterns) {
-		const entries = await input.workspace.glob(pattern)
-		for (const entry of entries) {
-			byPath.set(entry.path, entry)
-		}
-	}
-	return [...byPath.values()].sort((left, right) =>
-		left.path.localeCompare(right.path),
-	)
+	},
+	pattern: string,
+) {
+	return outbound('Workspace.glob', () => workspace.glob(pattern), {
+		timeout: Number.POSITIVE_INFINITY,
+	}).pipe(Effect.mapError(outboundCause))
 }
 
 function assertSafeRepoSearchRegex(pattern: string) {
@@ -159,18 +177,19 @@ function compileSearchMatcher(input: {
 	if (input.regex) {
 		assertSafeRepoSearchRegex(pattern)
 	}
-	try {
-		return new RegExp(pattern, flags)
-	} catch (error) {
-		const message =
-			error instanceof Error
-				? error.message
-				: 'Unknown regex compilation error.'
-		// Caller-supplied pattern failed JS RegExp compilation (often Python/PCRE
-		// inline flags). Keep the stable prefix so MCP can classify this as a
-		// caller error after DO RPC loses Error subclass identity.
-		throw new Error(buildRepoSearchInvalidRegexCallerMessage(message))
-	}
+	return Effect.try({
+		try: () => new RegExp(pattern, flags),
+		catch: (error) => {
+			const message =
+				error instanceof Error
+					? error.message
+					: 'Unknown regex compilation error.'
+			// Caller-supplied pattern failed JS RegExp compilation (often Python/PCRE
+			// inline flags). Keep the stable prefix so MCP can classify this as a
+			// caller error after DO RPC loses Error subclass identity.
+			return new Error(buildRepoSearchInvalidRegexCallerMessage(message))
+		},
+	})
 }
 
 function searchInText(input: {
@@ -237,7 +256,9 @@ function searchInText(input: {
 	}
 }
 
-export async function searchRepoWorkspace(input: {
+export const searchRepoWorkspace = Effect.fn(
+	'repo-session-search.searchRepoWorkspace',
+)(function* (input: {
 	workspace: {
 		glob(pattern: string): Promise<Array<{ path: string; type: string }>>
 		readFile(path: string): Promise<string | null>
@@ -252,14 +273,18 @@ export async function searchRepoWorkspace(input: {
 	limit?: number
 	outputMode?: RepoSearchOutputMode
 	toExternalPath(path: string): string
-}): Promise<RepoSessionSearchResult> {
-	const search = normalizeSearchQuery({
-		pattern: input.pattern,
-		mode: input.mode,
+}): Effect.fn.Return<RepoSessionSearchResult, unknown> {
+	const search = yield* Effect.try({
+		try: () =>
+			normalizeSearchQuery({
+				pattern: input.pattern,
+				mode: input.mode,
+			}),
+		catch: (error) => error,
 	})
 	// Validate/compile before scanning so invalid regex fails even when the
 	// workspace has no readable files.
-	const matcher = compileSearchMatcher({
+	const matcher = yield* compileSearchMatcher({
 		query: search.query,
 		regex: search.regex,
 		caseSensitive: input.caseSensitive ?? false,
@@ -267,7 +292,7 @@ export async function searchRepoWorkspace(input: {
 	const globPattern =
 		input.glob?.trim() ||
 		`${input.root.replace(/\/+$/, '')}/**/*.{ts,tsx,js,jsx,json,md,css}`
-	const files = await globWorkspaceFiles({
+	const files = yield* globWorkspaceFiles({
 		workspace: input.workspace,
 		pattern: globPattern,
 	})
@@ -279,7 +304,13 @@ export async function searchRepoWorkspace(input: {
 	for (const file of files) {
 		if (remaining <= 0) break
 		if (file.type !== 'file') continue
-		const content = await input.workspace.readFile(file.path)
+		const content = yield* outbound(
+			'Workspace.readFile',
+			() => input.workspace.readFile(file.path),
+			{
+				timeout: Number.POSITIVE_INFINITY,
+			},
+		).pipe(Effect.mapError(outboundCause))
 		if (content == null) continue
 		const result = searchInText({
 			content,
@@ -318,4 +349,4 @@ export async function searchRepoWorkspace(input: {
 		outputMode,
 		truncated,
 	}
-}
+})

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type git from 'isomorphic-git'
 import { expect, test, vi } from 'vitest'
 
@@ -139,25 +140,27 @@ test('publish git notes build, parse, write, and read from artifacts repos', asy
 		symlink: vi.fn(async () => undefined),
 	}
 
-	await writeAndPushPublishGitNote({
-		filesystem,
-		dir: '/session',
-		commitOid: 'commit-new',
-		remote: 'https://example.com/repo.git',
-		token: 'token-1?expires=999',
-		remoteName: 'source',
-		note: buildPublishGitNote({
-			publishedBy: 'external_push',
-			source: {
-				id: 'source-1',
-				entity_kind: 'package',
-				entity_id: 'package-1',
-				repo_id: 'package-package-1',
-				published_commit: null,
-			},
-			commit: 'commit-new',
+	await Effect.runPromise(
+		writeAndPushPublishGitNote({
+			filesystem,
+			dir: '/session',
+			commitOid: 'commit-new',
+			remote: 'https://example.com/repo.git',
+			token: 'token-1?expires=999',
+			remoteName: 'source',
+			note: buildPublishGitNote({
+				publishedBy: 'external_push',
+				source: {
+					id: 'source-1',
+					entity_kind: 'package',
+					entity_id: 'package-1',
+					repo_id: 'package-package-1',
+					published_commit: null,
+				},
+				commit: 'commit-new',
+			}),
 		}),
-	})
+	)
 
 	expect(mockGit.addNote).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -220,7 +223,9 @@ test('publish git notes build, parse, write, and read from artifacts repos', asy
 
 	mockGit.writeRef.mockClear()
 	mockGit.readNote.mockClear()
-	const existingNote = await readPublishGitNoteFromArtifactsRepo(readInput)
+	const existingNote = await Effect.runPromise(
+		readPublishGitNoteFromArtifactsRepo(readInput),
+	)
 	expect(existingNote).toMatchObject({ found: true, rawNote: '{"v":1}\n' })
 	expect(mockGit.writeRef).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -244,7 +249,9 @@ test('publish git notes build, parse, write, and read from artifacts repos', asy
 		}),
 	)
 
-	const missingNotesRef = await readPublishGitNoteFromArtifactsRepo(readInput)
+	const missingNotesRef = await Effect.runPromise(
+		readPublishGitNoteFromArtifactsRepo(readInput),
+	)
 	expect(missingNotesRef.found).toBe(false)
 	expect(mockGit.init).toHaveBeenCalledWith(
 		expect.objectContaining({ dir: '/repo' }),
@@ -267,7 +274,7 @@ test('publish git notes build, parse, write, and read from artifacts repos', asy
 	expect(mockGit.writeRef).not.toHaveBeenCalled()
 
 	mockGit.fetch.mockRejectedValueOnce(new Error('HTTP Error: 401 Unauthorized'))
-	await expect(readPublishGitNoteFromArtifactsRepo(readInput)).rejects.toThrow(
-		/401 Unauthorized/,
-	)
+	await expect(
+		Effect.runPromise(readPublishGitNoteFromArtifactsRepo(readInput)),
+	).rejects.toThrow(/401 Unauthorized/)
 })

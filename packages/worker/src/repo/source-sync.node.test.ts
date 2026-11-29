@@ -1,8 +1,11 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as PublishLock from '#worker/package-registry/package-publish-lock.ts'
 import type * as PublishedRuntimeArtifacts from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type * as Artifacts from './artifacts.ts'
 import type { ArtifactBootstrapAccess } from './artifacts.ts'
+import type * as RepoChecks from './checks.ts'
 import type * as EntitySources from './entity-sources.ts'
 import {
 	isRepoChecksFailedError,
@@ -105,7 +108,7 @@ vi.mock(
 )
 
 vi.mock('./checks.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('./checks.ts')>()
+	const actual = await importOriginal<typeof RepoChecks>()
 	return {
 		...actual,
 		runRepoChecks: mockModule.runRepoChecks,
@@ -118,7 +121,7 @@ vi.mock('./artifact-source-snapshot.ts', () => ({
 }))
 
 vi.mock('./artifacts.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('./artifacts.ts')>()
+	const actual = await importOriginal<typeof Artifacts>()
 	return {
 		...actual,
 		isSnapshotOnlyArtifactsRemote: mockModule.isSnapshotOnlyArtifactsRemote,
@@ -282,7 +285,9 @@ test('syncArtifactSourceSnapshot bootstraps new sources and uses repo sessions f
 		bootstrapSource: bootstrapped('commit-bootstrap-1'),
 	})
 	await expect(
-		syncArtifactSourceSnapshot({ ...syncInput, files: packageFiles }),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({ ...syncInput, files: packageFiles }),
+		),
 	).resolves.toBe('commit-bootstrap-1')
 	expect(bootstrap.bootstrapSource).toHaveBeenCalledWith({
 		sessionId: expect.stringMatching(/^source-sync-source-1-/),
@@ -311,11 +316,13 @@ test('syncArtifactSourceSnapshot bootstraps new sources and uses repo sessions f
 		bootstrapSource: bootstrapped('commit-bootstrap-2'),
 	})
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			bootstrapAccess,
-			files: { 'package.json': packageFiles['package.json'] },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				bootstrapAccess,
+				files: { 'package.json': packageFiles['package.json'] },
+			}),
+		),
 	).resolves.toBe('commit-bootstrap-2')
 	expect(withAccess.bootstrapSource).toHaveBeenCalledWith(
 		expect.objectContaining({ bootstrapAccess }),
@@ -336,14 +343,16 @@ test('syncArtifactSourceSnapshot bootstraps new sources and uses repo sessions f
 		},
 	)
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			files: {
-				'package.json': packageFiles['package.json'],
-				'public/icon.png': '\u0089PNG\r\n\u001a\n',
-			},
-			editPaths: ['package.json'],
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				files: {
+					'package.json': packageFiles['package.json'],
+					'public/icon.png': '\u0089PNG\r\n\u001a\n',
+				},
+				editPaths: ['package.json'],
+			}),
+		),
 	).resolves.toBe('commit-session-2')
 	expect(session.bootstrapSource).not.toHaveBeenCalled()
 	expect(session.openSession).toHaveBeenCalledWith(
@@ -392,10 +401,12 @@ test('syncArtifactSourceSnapshot bootstraps new sources and uses repo sessions f
 		publishingSession('commit-session-repo'),
 	)
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			files: { 'README.md': '# repo\n' },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				files: { 'README.md': '# repo\n' },
+			}),
+		),
 	).resolves.toBe('commit-session-repo')
 	expect(plainRepo.runChecks).not.toHaveBeenCalled()
 	expect(plainRepo.publishSession).toHaveBeenCalledWith({
@@ -420,11 +431,13 @@ test('a first publish records who published it before the code serves', async ()
 	})
 	setupSync(sourceRow(), { bootstrapSource })
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			files: packageFiles,
-			requestedByUserId: 'person-1',
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				files: packageFiles,
+				requestedByUserId: 'person-1',
+			}),
+		),
 	).resolves.toBe('commit-bootstrap-person')
 	expect(callOrder).toEqual(['recordPackageAppPublish', 'bootstrapSource'])
 	expect(mockModule.recordPackageAppPublish).toHaveBeenLastCalledWith({
@@ -434,11 +447,13 @@ test('a first publish records who published it before the code serves', async ()
 	})
 
 	setupSync(sourceRow(), { bootstrapSource: bootstrapped('commit-unknown') })
-	await syncArtifactSourceSnapshot({
-		...syncInput,
-		files: packageFiles,
-		requestedByUserId: null,
-	})
+	await Effect.runPromise(
+		syncArtifactSourceSnapshot({
+			...syncInput,
+			files: packageFiles,
+			requestedByUserId: null,
+		}),
+	)
 	expect(mockModule.recordPackageAppPublish).toHaveBeenLastCalledWith(
 		expect.objectContaining({ personId: null }),
 	)
@@ -455,10 +470,12 @@ test('syncArtifactSourceSnapshot runs package checks before updating a published
 		publishingSession('commit-session-pkg'),
 	)
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			files: { 'package.json': packageJson },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				files: { 'package.json': packageJson },
+			}),
+		),
 	).resolves.toBe('commit-session-pkg')
 	expect(session.runChecks).toHaveBeenCalledWith(
 		expect.objectContaining({ userId: ownerIdFromStored('user-1') }),
@@ -497,10 +514,12 @@ test('syncArtifactSourceSnapshot runs package checks before updating a published
 		},
 	)
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			files: { 'package.json': packageJson },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				files: { 'package.json': packageJson },
+			}),
+		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
 			error instanceof RepoChecksFailedError &&
@@ -516,11 +535,13 @@ test('syncArtifactSourceSnapshot runs package checks before updating a published
 		publishingSession('commit-docs-exempt'),
 	)
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			requirePackageDocs: false,
-			files: { 'package.json': packageJson },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				requirePackageDocs: false,
+				files: { 'package.json': packageJson },
+			}),
+		),
 	).resolves.toBe('commit-docs-exempt')
 	expect(docsExempt.runChecks).toHaveBeenCalledWith(
 		expect.objectContaining({ requirePackageDocs: false }),
@@ -534,12 +555,14 @@ test('syncArtifactSourceSnapshot runs package checks before updating a published
 		publishingSession('commit-stamp-exempt'),
 	)
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			requirePackageDocs: false,
-			enforceCredentialStamp: false,
-			files: { 'package.json': packageJson },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				requirePackageDocs: false,
+				enforceCredentialStamp: false,
+				files: { 'package.json': packageJson },
+			}),
+		),
 	).resolves.toBe('commit-stamp-exempt')
 	expect(stampExempt.runChecks).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -579,10 +602,12 @@ test('syncArtifactSourceSnapshot keeps the session when the publish pauses for c
 		},
 	)
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			files: { 'package.json': packageJson },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				files: { 'package.json': packageJson },
+			}),
+		),
 	).rejects.toBeInstanceOf(PackageCredentialNeedsApprovalError)
 	expect(session.discardSession).not.toHaveBeenCalled()
 })
@@ -592,11 +617,13 @@ test('syncArtifactSourceSnapshot forwards bootstrap publish flags', async () => 
 		bootstrapSource: bootstrapped('commit-bootstrap-docs'),
 	})
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			requirePackageDocs: false,
-			files: { 'package.json': packageJson },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				requirePackageDocs: false,
+				files: { 'package.json': packageJson },
+			}),
+		),
 	).resolves.toBe('commit-bootstrap-docs')
 	expect(docsExempt.bootstrapSource).toHaveBeenCalledWith(
 		expect.objectContaining({ requirePackageDocs: false }),
@@ -606,12 +633,14 @@ test('syncArtifactSourceSnapshot forwards bootstrap publish flags', async () => 
 		bootstrapSource: bootstrapped('commit-bootstrap-stamp'),
 	})
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			requirePackageDocs: false,
-			enforceCredentialStamp: false,
-			files: { 'package.json': packageJson },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				requirePackageDocs: false,
+				enforceCredentialStamp: false,
+				files: { 'package.json': packageJson },
+			}),
+		),
 	).resolves.toBe('commit-bootstrap-stamp')
 	expect(stampExempt.bootstrapSource).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -624,11 +653,13 @@ test('syncArtifactSourceSnapshot forwards bootstrap publish flags', async () => 
 		bootstrapSource: bootstrapped('commit-bootstrap-scope'),
 	})
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			expectedPackageScope: 'renamed-user',
-			files: { 'package.json': packageJson },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				expectedPackageScope: 'renamed-user',
+				files: { 'package.json': packageJson },
+			}),
+		),
 	).resolves.toBe('commit-bootstrap-scope')
 	expect(scoped.bootstrapSource).toHaveBeenCalledWith(
 		expect.objectContaining({ expectedPackageScope: 'renamed-user' }),
@@ -640,11 +671,13 @@ test('syncArtifactSourceSnapshot skips publish checks when runPublishChecks is f
 		bootstrapSource: bootstrapped('commit-bootstrap-skip'),
 	})
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			runPublishChecks: false,
-			files: { 'package.json': packageJson },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				runPublishChecks: false,
+				files: { 'package.json': packageJson },
+			}),
+		),
 	).resolves.toBe('commit-bootstrap-skip')
 	expect(bootstrap.bootstrapSource).toHaveBeenCalledWith(
 		expect.objectContaining({ runPublishChecks: false }),
@@ -658,11 +691,13 @@ test('syncArtifactSourceSnapshot skips publish checks when runPublishChecks is f
 		publishingSession('commit-skip-update'),
 	)
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			runPublishChecks: false,
-			files: { 'package.json': packageJson },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				runPublishChecks: false,
+				files: { 'package.json': packageJson },
+			}),
+		),
 	).resolves.toBe('commit-skip-update')
 	expect(session.runChecks).not.toHaveBeenCalled()
 	expect(session.acceptCurrentTreeForPublish).toHaveBeenCalledWith({
@@ -694,11 +729,13 @@ test('syncArtifactSourceSnapshot loopback first-publish runs package checks befo
 		sourceFiles: {} as Record<string, string>,
 	})
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			bootstrapAccess: loopbackAccess,
-			files: { 'package.json': packageJson },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				bootstrapAccess: loopbackAccess,
+				files: { 'package.json': packageJson },
+			}),
+		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
 			isRepoChecksFailedError(error) &&
@@ -713,11 +750,13 @@ test('syncArtifactSourceSnapshot loopback first-publish runs package checks befo
 	setupSync(sourceRow(packageSource))
 	mockModule.isSnapshotOnlyArtifactsRemote.mockReturnValue(true)
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			bootstrapAccess: loopbackAccess,
-			files: { 'package.json': packageJson },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				bootstrapAccess: loopbackAccess,
+				files: { 'package.json': packageJson },
+			}),
+		),
 	).resolves.toBe('commit-mock-1')
 	expect(mockModule.runRepoChecks).toHaveBeenCalled()
 	expect(mockModule.writeArtifactSourceSnapshot).toHaveBeenCalled()
@@ -740,10 +779,12 @@ test('syncArtifactSourceSnapshot updates a published loopback source through the
 		}),
 	})
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			files: { 'package.json': packageJson },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				files: { 'package.json': packageJson },
+			}),
+		),
 	).resolves.toBe('commit-mock-1')
 	expect(client.openSession).not.toHaveBeenCalled()
 	expect(mockModule.runRepoChecks).toHaveBeenCalled()
@@ -759,10 +800,12 @@ test('syncArtifactSourceSnapshot never probes the remote without the local snaps
 		sourceRow({ ...packageSource, published_commit: 'commit-existing-1' }),
 	)
 	mockModule.isSnapshotOnlyArtifactsRemote.mockReturnValue(true)
-	await syncArtifactSourceSnapshot({
-		...syncInput,
-		files: { 'package.json': packageJson },
-	}).catch(() => {})
+	await Effect.runPromise(
+		syncArtifactSourceSnapshot({
+			...syncInput,
+			files: { 'package.json': packageJson },
+		}),
+	).catch(() => {})
 	expect(mockModule.resolveExistingArtifactSourceRepo).not.toHaveBeenCalled()
 	expect(mockModule.writeArtifactSourceSnapshot).not.toHaveBeenCalled()
 })
@@ -775,10 +818,12 @@ test('syncArtifactSourceSnapshot refuses to bootstrap a locked package without a
 		lockedAt: '2026-08-28T12:00:00.000Z',
 	} as never)
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			files: { 'package.json': packageJson },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				files: { 'package.json': packageJson },
+			}),
+		),
 	).rejects.toThrow(
 		'Package "@scope/demo" is locked. Unlock it on the website before the first published snapshot can be created.',
 	)
@@ -790,11 +835,13 @@ test('syncArtifactSourceSnapshot refuses to bootstrap a locked package without a
 		bootstrapSource: bootstrapped('commit-bootstrap-locked'),
 	})
 	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			allowLockedPublish: true,
-			files: { 'package.json': packageJson },
-		}),
+		Effect.runPromise(
+			syncArtifactSourceSnapshot({
+				...syncInput,
+				allowLockedPublish: true,
+				files: { 'package.json': packageJson },
+			}),
+		),
 	).resolves.toBe('commit-bootstrap-locked')
 	expect(allowed.bootstrapSource).toHaveBeenCalled()
 	expect(mockModule.loadLockedSavedPackage).not.toHaveBeenCalled()
@@ -818,9 +865,9 @@ test('syncArtifactSourceSnapshot first-publishes a forked dest HEAD without forc
 			files: destWorkspaceFiles,
 		}),
 	})
-	await expect(syncArtifactSourceSnapshot(forkInput)).resolves.toBe(
-		'commit-fork-rewrite',
-	)
+	await expect(
+		Effect.runPromise(syncArtifactSourceSnapshot(forkInput)),
+	).resolves.toBe('commit-fork-rewrite')
 	expect(fork.bootstrapSource).toHaveBeenCalledWith(
 		expect.objectContaining({
 			existingHeadCommit: 'commit-dest-head',
@@ -835,17 +882,17 @@ test('syncArtifactSourceSnapshot first-publishes a forked dest HEAD without forc
 	setupSync(sourceRow(packageSource), {
 		bootstrapSource: bootstrapped('commit-fork-rewrite'),
 	})
-	await expect(syncArtifactSourceSnapshot(forkInput)).rejects.toThrow(
-		/produced no workspace snapshot/,
-	)
+	await expect(
+		Effect.runPromise(syncArtifactSourceSnapshot(forkInput)),
+	).rejects.toThrow(/produced no workspace snapshot/)
 	expect(mockModule.writePublishedSourceSnapshot).not.toHaveBeenCalled()
 
 	const published = setupSync(
 		sourceRow({ ...packageSource, published_commit: 'commit-existing-1' }),
 	)
-	await expect(syncArtifactSourceSnapshot(forkInput)).rejects.toThrow(
-		/already has a published commit/,
-	)
+	await expect(
+		Effect.runPromise(syncArtifactSourceSnapshot(forkInput)),
+	).rejects.toThrow(/already has a published commit/)
 	expect(published.bootstrapSource).not.toHaveBeenCalled()
 	expect(published.publishSession).not.toHaveBeenCalled()
 })

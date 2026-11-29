@@ -3,6 +3,7 @@
 // isolate. Mock setup mirrors repo-session-do.node.test.ts.
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import type { Workspace } from '@cloudflare/shell'
 import type git from 'isomorphic-git'
@@ -146,7 +147,7 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 }))
 
 const publishNotes = vi.hoisted(() => ({
-	attach: vi.fn(async () => undefined),
+	attach: vi.fn(() => Effect.void),
 	read: vi.fn(),
 }))
 
@@ -159,12 +160,12 @@ vi.mock('./publish-git-notes.ts', async (importOriginal) => ({
 vi.mock('./repo-sessions.ts', () => ({
 	getRepoSessionById: (
 		...args: Parameters<typeof RepoSessions.getRepoSessionById>
-	) => mockModule.getRepoSessionById(...args),
-	insertRepoSession: vi.fn(async () => undefined),
+	) => Effect.promise(async () => mockModule.getRepoSessionById(...args)),
+	insertRepoSession: vi.fn(() => Effect.void),
 	updateRepoSession: (
 		...args: Parameters<typeof RepoSessions.updateRepoSession>
-	) => mockModule.updateRepoSession(...args),
-	deleteRepoSession: vi.fn(async () => undefined),
+	) => Effect.promise(async () => mockModule.updateRepoSession(...args)),
+	deleteRepoSession: vi.fn(() => Effect.succeed(true)),
 }))
 
 vi.mock('./entity-sources.ts', () => ({
@@ -665,7 +666,7 @@ test.each([
 
 		await expect(
 			repoSession(env, state).publishSession(session),
-		).rejects.toThrow()
+		).rejects.toThrow('Durable Object reset because its code was updated.')
 		expect(await mockModule.getEntitySourceById()).toMatchObject({
 			published_commit: 'commit-head',
 		})
@@ -676,7 +677,7 @@ test.each([
 		isolateRuns.length = 0
 		mockModule.rawCommit.mockClear()
 		publishNotes.attach.mockClear()
-		publishNotes.read.mockResolvedValue({ found: noteFound })
+		publishNotes.read.mockReturnValue(Effect.succeed({ found: noteFound }))
 		// The live commit was a plain (parented) publish, so even a forced retry
 		// must leave other sessions' advertised branches alone.
 		const baselineLog = mockModule.git.log.getMockImplementation()

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import {
 	measureRepoSessionWorkspaceBlobBytes,
@@ -47,42 +48,54 @@ test('purge and measure walk paged R2 listings for one Durable Object prefix', a
 	})
 
 	await expect(
-		measureRepoSessionWorkspaceBlobBytes({
+		Effect.runPromise(
+			measureRepoSessionWorkspaceBlobBytes({
+				blobs: bucket,
+				durableObjectId: 'do-session-1',
+			}),
+		),
+	).resolves.toBe(6_000)
+
+	await Effect.runPromise(
+		purgeRepoSessionWorkspaceBlobs({
 			blobs: bucket,
 			durableObjectId: 'do-session-1',
 		}),
-	).resolves.toBe(6_000)
-
-	await purgeRepoSessionWorkspaceBlobs({
-		blobs: bucket,
-		durableObjectId: 'do-session-1',
-	})
+	)
 
 	expect([...objects.keys()]).toEqual([keepKey])
 	await expect(
-		measureRepoSessionWorkspaceBlobBytes({
-			blobs: bucket,
-			durableObjectId: 'do-session-1',
-		}),
+		Effect.runPromise(
+			measureRepoSessionWorkspaceBlobBytes({
+				blobs: bucket,
+				durableObjectId: 'do-session-1',
+			}),
+		),
 	).resolves.toBe(0)
 })
 
 test('purge and measure no-op when the R2 binding is missing', async () => {
 	await expect(
-		purgeRepoSessionWorkspaceBlobs({
-			blobs: null,
-			durableObjectId: 'do-session-1',
-		}),
+		Effect.runPromise(
+			purgeRepoSessionWorkspaceBlobs({
+				blobs: null,
+				durableObjectId: 'do-session-1',
+			}),
+		),
 	).resolves.toBeUndefined()
 	await expect(
-		measureRepoSessionWorkspaceBlobBytes({
-			durableObjectId: 'do-session-1',
-		}),
+		Effect.runPromise(
+			measureRepoSessionWorkspaceBlobBytes({
+				durableObjectId: 'do-session-1',
+			}),
+		),
 	).resolves.toBe(0)
 	await expect(
-		purgeRepoSessionWorkspaceBlobs({
-			blobs: {} as R2Bucket,
-			durableObjectId: 'do-session-1',
-		}),
+		Effect.runPromise(
+			purgeRepoSessionWorkspaceBlobs({
+				blobs: {} as R2Bucket,
+				durableObjectId: 'do-session-1',
+			}),
+		),
 	).resolves.toBeUndefined()
 })

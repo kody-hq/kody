@@ -1,6 +1,8 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import type * as PublishedRuntimeArtifacts from '#worker/package-runtime/published-runtime-artifacts.ts'
 
 const mockModule = vi.hoisted(() => ({
 	getEntitySourceById: vi.fn(),
@@ -34,9 +36,9 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', async () => {
-	const actual = await vi.importActual<
-		typeof import('#worker/package-runtime/published-runtime-artifacts.ts')
-	>('#worker/package-runtime/published-runtime-artifacts.ts')
+	const actual = await vi.importActual<typeof PublishedRuntimeArtifacts>(
+		'#worker/package-runtime/published-runtime-artifacts.ts',
+	)
 	return {
 		...actual,
 		loadPublishedSourceManifestSnapshot: (...args: Array<unknown>) =>
@@ -102,7 +104,9 @@ function mockManifestSnapshot(manifestContent: string) {
 test('loadPublishedEntityManifest reads only manifest content from stored snapshots', async () => {
 	mockManifestSnapshot(manifestJson())
 
-	const manifest = await loadPublishedEntityManifest(loadInput)
+	const manifest = await Effect.runPromise(
+		loadPublishedEntityManifest(loadInput),
+	)
 
 	expect(mockModule.loadPublishedSourceManifestSnapshot).toHaveBeenCalledTimes(
 		1,
@@ -134,7 +138,7 @@ test('loadPublishedEntitySource persists fetched snapshots for later reuse', asy
 	})
 	mockModule.persistPublishedSourceSnapshot.mockResolvedValue(undefined)
 
-	const source = await loadPublishedEntitySource(loadInput)
+	const source = await Effect.runPromise(loadPublishedEntitySource(loadInput))
 
 	expect(mockModule.readArtifactSourceSnapshot).toHaveBeenCalledTimes(1)
 	expect(mockModule.readArtifactTreeAtCommit).not.toHaveBeenCalled()
@@ -163,7 +167,7 @@ test('loadPublishedEntitySource heals a KV miss from the Artifacts git tip', asy
 	})
 	mockModule.persistPublishedSourceSnapshot.mockResolvedValue(undefined)
 
-	const source = await loadPublishedEntitySource(loadInput)
+	const source = await Effect.runPromise(loadPublishedEntitySource(loadInput))
 
 	expect(mockModule.readArtifactTreeAtCommit).toHaveBeenCalledWith({
 		env,
@@ -197,7 +201,7 @@ test('loadPublishedEntitySource ignores recovered snapshot createdAt as publish 
 		recoveredFromArtifacts: true,
 	})
 
-	const source = await loadPublishedEntitySource(loadInput)
+	const source = await Effect.runPromise(loadPublishedEntitySource(loadInput))
 
 	expect(source.snapshotCreatedAt).toBeNull()
 	expect(mockModule.persistPublishedSourceSnapshot).not.toHaveBeenCalled()
@@ -215,7 +219,9 @@ test('loadPublishedEntitySource surfaces a caller-facing error when heal fails',
 		name: '@kentcdodds/example-package',
 	})
 
-	await expect(loadPublishedEntitySource(loadInput)).rejects.toSatisfy(
+	await expect(
+		Effect.runPromise(loadPublishedEntitySource(loadInput)),
+	).rejects.toSatisfy(
 		(error: unknown) =>
 			error instanceof McpCallerError &&
 			error.message.includes('@kentcdodds/example-package') &&
@@ -241,7 +247,7 @@ test('loadPublishedEntitySource exposes stored snapshot createdAt as the publish
 		createdAt: '2026-04-20T00:05:00.000Z',
 	})
 
-	const source = await loadPublishedEntitySource(loadInput)
+	const source = await Effect.runPromise(loadPublishedEntitySource(loadInput))
 
 	expect(source.snapshotCreatedAt).toBe('2026-04-20T00:05:00.000Z')
 	expect(mockModule.persistPublishedSourceSnapshot).not.toHaveBeenCalled()

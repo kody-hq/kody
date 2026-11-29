@@ -1,3 +1,7 @@
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import {
 	chunkArray,
 	maxD1BoundParameters,
@@ -143,7 +147,9 @@ export function publishedBundleArtifactIdentityKey(
 	].join('\0')
 }
 
-export async function getPublishedBundleArtifactByIdentity(
+export const getPublishedBundleArtifactByIdentity = Effect.fn(
+	'published-bundle-artifacts-repo.getPublishedBundleArtifactByIdentity',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
@@ -153,37 +159,43 @@ export async function getPublishedBundleArtifactByIdentity(
 		entryPoint: string
 	},
 ) {
-	const row = await db
-		.prepare(
-			`SELECT * FROM published_bundle_artifacts
+	const row = yield* d1(
+		'published-bundle-artifacts-repo.getPublishedBundleArtifactByIdentity',
+		() =>
+			db
+				.prepare(
+					`SELECT * FROM published_bundle_artifacts
 			WHERE user_id = ? AND source_id = ? AND artifact_kind = ?
 				AND COALESCE(artifact_name, '') = COALESCE(?, '')
 				AND entry_point = ?
 			LIMIT 1`,
-		)
-		.bind(
-			input.userId,
-			input.sourceId,
-			input.artifactKind,
-			input.artifactName,
-			input.entryPoint,
-		)
-		.first<Record<string, unknown>>()
+				)
+				.bind(
+					input.userId,
+					input.sourceId,
+					input.artifactKind,
+					input.artifactName,
+					input.entryPoint,
+				)
+				.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? mapRow(row) : null
-}
+})
 
 /**
  * Batch form of {@link getPublishedBundleArtifactByIdentity}. One (or a few
  * chunked) SELECT(s) for many identities, preserving COALESCE null-vs-empty
  * artifact_name matching. Returns at most one row per identity key.
  */
-export async function listPublishedBundleArtifactsByIdentities(
+export const listPublishedBundleArtifactsByIdentities = Effect.fn(
+	'published-bundle-artifacts-repo.listPublishedBundleArtifactsByIdentities',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
 		identities: ReadonlyArray<PublishedBundleArtifactIdentity>
 	},
-): Promise<Map<string, PublishedBundleArtifactRecord>> {
+): Effect.fn.Return<Map<string, PublishedBundleArtifactRecord>, unknown> {
 	const uniqueByKey = new Map<string, PublishedBundleArtifactIdentity>()
 	for (const identity of input.identities) {
 		const key = publishedBundleArtifactIdentityKey(identity)
@@ -218,13 +230,17 @@ export async function listPublishedBundleArtifactsByIdentities(
 				identity.entryPoint,
 			)
 		}
-		const result = await db
-			.prepare(
-				`SELECT * FROM published_bundle_artifacts
+		const result = yield* d1(
+			'published-bundle-artifacts-repo.listPublishedBundleArtifactsByIdentities',
+			() =>
+				db
+					.prepare(
+						`SELECT * FROM published_bundle_artifacts
 				WHERE user_id = ? AND (${clauses})`,
-			)
-			.bind(...binds)
-			.all<Record<string, unknown>>()
+					)
+					.bind(...binds)
+					.all<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
 		for (const row of result.results ?? []) {
 			const mapped = mapRow(row)
 			found.set(
@@ -239,19 +255,24 @@ export async function listPublishedBundleArtifactsByIdentities(
 		}
 	}
 	return found
-}
+})
 
-export async function countStaticDependentBundleArtifactPackages(
+export const countStaticDependentBundleArtifactPackages = Effect.fn(
+	'published-bundle-artifacts-repo.countStaticDependentBundleArtifactPackages',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
 		sourceId: string
 		currentDependencyCommit: string
 	},
-): Promise<StaticDependentBundleArtifactCounts> {
-	const row = await db
-		.prepare(
-			`WITH matching AS (
+): Effect.fn.Return<StaticDependentBundleArtifactCounts, unknown> {
+	const row = yield* d1(
+		'published-bundle-artifacts-repo.countStaticDependentBundleArtifactPackages',
+		() =>
+			db
+				.prepare(
+					`WITH matching AS (
 				SELECT
 					p.id AS package_id,
 					CASE
@@ -280,21 +301,24 @@ export async function countStaticDependentBundleArtifactPackages(
 				COUNT(DISTINCT package_id) AS total_packages,
 				COUNT(DISTINCT CASE WHEN stale = 1 THEN package_id END) AS stale_packages
 			FROM matching`,
-		)
-		.bind(
-			input.currentDependencyCommit,
-			input.userId,
-			input.sourceId,
-			input.sourceId,
-		)
-		.first<Record<string, unknown>>()
+				)
+				.bind(
+					input.currentDependencyCommit,
+					input.userId,
+					input.sourceId,
+					input.sourceId,
+				)
+				.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		totalPackages: Number(row?.['total_packages'] ?? 0),
 		stalePackages: Number(row?.['stale_packages'] ?? 0),
 	}
-}
+})
 
-export async function listStaticDependentBundleArtifactRows(
+export const listStaticDependentBundleArtifactRows = Effect.fn(
+	'published-bundle-artifacts-repo.listStaticDependentBundleArtifactRows',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
@@ -304,9 +328,12 @@ export async function listStaticDependentBundleArtifactRows(
 		artifactsPerPackageLimit: number
 	},
 ) {
-	const result = await db
-		.prepare(
-			`WITH matching AS (
+	const result = yield* d1(
+		'published-bundle-artifacts-repo.listStaticDependentBundleArtifactRows',
+		() =>
+			db
+				.prepare(
+					`WITH matching AS (
 				SELECT
 					p.id AS package_id,
 					p.kody_id AS package_kody_id,
@@ -403,34 +430,37 @@ export async function listStaticDependentBundleArtifactRows(
 			FROM ranked_packages
 			WHERE package_rank <= ? AND entrypoint_rank <= ?
 			ORDER BY package_rank ASC, entrypoint_rank ASC`,
-		)
-		.bind(
-			input.currentDependencyCommit,
-			input.userId,
-			input.sourceId,
-			input.sourceId,
-			input.packageLimit,
-			input.artifactsPerPackageLimit,
-		)
-		.all<Record<string, unknown>>()
+				)
+				.bind(
+					input.currentDependencyCommit,
+					input.userId,
+					input.sourceId,
+					input.sourceId,
+					input.packageLimit,
+					input.artifactsPerPackageLimit,
+				)
+				.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map(mapStaticDependentBundleArtifactRow)
-}
+})
 
-export async function listPublishedBundleArtifactsBySourceId(
-	db: D1Database,
-	userId: string,
-	sourceId: string,
-) {
-	const result = await db
-		.prepare(
-			`SELECT * FROM published_bundle_artifacts
+export const listPublishedBundleArtifactsBySourceId = Effect.fn(
+	'published-bundle-artifacts-repo.listPublishedBundleArtifactsBySourceId',
+)(function* (db: D1Database, userId: string, sourceId: string) {
+	const result = yield* d1(
+		'published-bundle-artifacts-repo.listPublishedBundleArtifactsBySourceId',
+		() =>
+			db
+				.prepare(
+					`SELECT * FROM published_bundle_artifacts
 			WHERE user_id = ? AND source_id = ?
 			ORDER BY updated_at DESC, created_at DESC`,
-		)
-		.bind(userId, sourceId)
-		.all<Record<string, unknown>>()
+				)
+				.bind(userId, sourceId)
+				.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map(mapRow)
-}
+})
 
 export type PublishedBundleArtifactProvenanceRow = {
 	artifactKind: string
@@ -442,20 +472,26 @@ export type PublishedBundleArtifactProvenanceRow = {
 }
 
 /** Build origin and module hash of each artifact stored for one commit. */
-export async function listPublishedBundleArtifactProvenance(
+export const listPublishedBundleArtifactProvenance = Effect.fn(
+	'published-bundle-artifacts-repo.listPublishedBundleArtifactProvenance',
+)(function* (
 	db: D1Database,
 	input: { userId: string; sourceId: string; publishedCommit: string },
-): Promise<Array<PublishedBundleArtifactProvenanceRow>> {
-	const result = await db
-		.prepare(
-			`SELECT artifact_kind, artifact_name, entry_point, built_in,
+): Effect.fn.Return<Array<PublishedBundleArtifactProvenanceRow>, unknown> {
+	const result = yield* d1(
+		'published-bundle-artifacts-repo.listPublishedBundleArtifactProvenance',
+		() =>
+			db
+				.prepare(
+					`SELECT artifact_kind, artifact_name, entry_point, built_in,
 				built_context_name, bundle_sha256
 			FROM published_bundle_artifacts
 			WHERE user_id = ? AND source_id = ? AND published_commit = ?
 			ORDER BY artifact_kind, artifact_name, entry_point`,
-		)
-		.bind(input.userId, input.sourceId, input.publishedCommit)
-		.all<Record<string, unknown>>()
+				)
+				.bind(input.userId, input.sourceId, input.publishedCommit)
+				.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map((row) => ({
 		artifactKind: String(row['artifact_kind']),
 		artifactName:
@@ -469,7 +505,7 @@ export async function listPublishedBundleArtifactProvenance(
 		bundleSha256:
 			typeof row['bundle_sha256'] === 'string' ? row['bundle_sha256'] : null,
 	}))
-}
+})
 
 export function isPublishedBundleArtifactIdentityConflict(error: unknown) {
 	return errorCauseChainIncludes(
@@ -480,30 +516,34 @@ export function isPublishedBundleArtifactIdentityConflict(error: unknown) {
 	)
 }
 
-export async function insertPublishedBundleArtifactRow(
-	db: D1Database,
-	input: PublishedBundleArtifactUpsertInput,
-) {
-	const now = new Date().toISOString()
+export const insertPublishedBundleArtifactRow = Effect.fn(
+	'published-bundle-artifacts-repo.insertPublishedBundleArtifactRow',
+)(function* (db: D1Database, input: PublishedBundleArtifactUpsertInput) {
+	const now = DateTime.formatIso(yield* DateTime.now)
 	const id = crypto.randomUUID()
-	await prepareUnguardedInsert(db, input, id, now).run()
+	yield* d1(
+		'published-bundle-artifacts-repo.insertPublishedBundleArtifactRow',
+		() => prepareUnguardedInsert(db, input, id, now).run(),
+	).pipe(Effect.mapError(outboundCause))
 	return id
-}
+})
 
 /**
  * Insert an identity row only while `entity_sources.published_commit` still
  * matches the write. Zero changes means the live commit moved — treat as a
  * stale write and leave the identity table alone.
  */
-async function insertPublishedBundleArtifactRowForLiveCommit(
-	db: D1Database,
-	input: PublishedBundleArtifactUpsertInput,
-) {
-	const now = new Date().toISOString()
+const insertPublishedBundleArtifactRowForLiveCommit = Effect.fn(
+	'published-bundle-artifacts-repo.insertPublishedBundleArtifactRowForLiveCommit',
+)(function* (db: D1Database, input: PublishedBundleArtifactUpsertInput) {
+	const now = DateTime.formatIso(yield* DateTime.now)
 	const id = crypto.randomUUID()
-	const result = await prepareGuardedInsert(db, input, id, now).run()
+	const result = yield* d1(
+		'published-bundle-artifacts-repo.insertPublishedBundleArtifactRowForLiveCommit',
+		() => prepareGuardedInsert(db, input, id, now).run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta.changes ?? 0) > 0 ? id : null
-}
+})
 
 function publishedCommitFromRow(
 	row: Record<string, unknown> | null | undefined,
@@ -512,70 +552,76 @@ function publishedCommitFromRow(
 	return typeof commit === 'string' && commit.length > 0 ? commit : null
 }
 
-async function getLivePublishedCommit(
-	db: D1Database,
-	input: { userId: string; sourceId: string },
-) {
-	try {
-		const row = await db
-			.prepare(
-				`SELECT published_commit FROM entity_sources
+const getLivePublishedCommit = Effect.fn(
+	'published-bundle-artifacts-repo.getLivePublishedCommit',
+)(function* (db: D1Database, input: { userId: string; sourceId: string }) {
+	const row = yield* d1(
+		'published-bundle-artifacts-repo.getLivePublishedCommit',
+		() =>
+			db
+				.prepare(
+					`SELECT published_commit FROM entity_sources
 				WHERE id = ? AND user_id = ?
 				${andLiveDeletedAtSql()} LIMIT 1`,
-			)
-			.bind(input.sourceId, input.userId)
-			.first<Record<string, unknown>>()
-		return publishedCommitFromRow(row)
-	} catch {
+				)
+				.bind(input.sourceId, input.userId)
+				.first<Record<string, unknown>>(),
+	).pipe(
 		// Tests and callers without entity_sources keep last-write-wins.
-		return null
-	}
-}
+		Effect.orElseSucceed(() => null),
+	)
+	return publishedCommitFromRow(row)
+})
 
 /**
  * Batch form of {@link getLivePublishedCommit}. One (or a few chunked)
  * SELECT(s) for many source ids owned by `userId`. Missing sources map to
  * `null` (same as the single-row helper when no live row matches).
  */
-async function listLivePublishedCommitsBySourceIds(
+const listLivePublishedCommitsBySourceIds = Effect.fn(
+	'published-bundle-artifacts-repo.listLivePublishedCommitsBySourceIds',
+)(function* (
 	db: D1Database,
 	input: { userId: string; sourceIds: ReadonlyArray<string> },
-): Promise<Map<string, string | null>> {
+): Effect.fn.Return<Map<string, string | null>, unknown> {
 	const uniqueIds = [...new Set(input.sourceIds)]
 	const found = new Map<string, string | null>()
 	if (uniqueIds.length === 0) return found
-	try {
-		for (const idChunk of chunkArray(uniqueIds, maxD1BoundParameters - 1)) {
-			const placeholders = idChunk.map(() => '?').join(', ')
-			const result = await db
-				.prepare(
-					`SELECT id, published_commit FROM entity_sources
+	for (const idChunk of chunkArray(uniqueIds, maxD1BoundParameters - 1)) {
+		const placeholders = idChunk.map(() => '?').join(', ')
+		const result = yield* d1(
+			'published-bundle-artifacts-repo.listLivePublishedCommitsBySourceIds',
+			() =>
+				db
+					.prepare(
+						`SELECT id, published_commit FROM entity_sources
 					WHERE user_id = ? AND id IN (${placeholders})
 					${andLiveDeletedAtSql()}`,
+					)
+					.bind(input.userId, ...idChunk)
+					.all<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause), Effect.result)
+		if (Result.isFailure(result)) {
+			// Fixture / local DBs without entity_sources: same last-write-wins as
+			// getLivePublishedCommit. Any other read failure (including an empty
+			// first chunk then a later chunk timeout) must not look like "no live
+			// commit" or the planner plans unguarded writes.
+			if (
+				found.size === 0 &&
+				errorCauseChainIncludes(result.failure, (message) =>
+					/no such table:\s*entity_sources/i.test(message),
 				)
-				.bind(input.userId, ...idChunk)
-				.all<Record<string, unknown>>()
-			for (const row of result.results ?? []) {
-				found.set(String(row['id']), publishedCommitFromRow(row))
+			) {
+				return found
 			}
+			return yield* Effect.fail(result.failure)
 		}
-	} catch (error) {
-		// Fixture / local DBs without entity_sources: same last-write-wins as
-		// getLivePublishedCommit. Any other read failure (including an empty
-		// first chunk then a later chunk timeout) must not look like "no live
-		// commit" or the planner plans unguarded writes.
-		if (
-			found.size === 0 &&
-			errorCauseChainIncludes(error, (message) =>
-				/no such table:\s*entity_sources/i.test(message),
-			)
-		) {
-			return found
+		for (const row of result.success.results ?? []) {
+			found.set(String(row['id']), publishedCommitFromRow(row))
 		}
-		throw error
 	}
 	return found
-}
+})
 
 /** Cap write statements per `db.batch` (same order as usage rollup upserts). */
 const publishedBundleArtifactUpsertBatchSize = 50
@@ -736,10 +782,9 @@ function prepareGuardedUpdate(
  * and both INSERT and UPDATE are gated on the live commit so a concurrent
  * publish cannot be overwritten by a stale rebuild.
  */
-export async function upsertPublishedBundleArtifactRow(
-	db: D1Database,
-	input: PublishedBundleArtifactUpsertInput,
-) {
+export const upsertPublishedBundleArtifactRow = Effect.fn(
+	'published-bundle-artifacts-repo.upsertPublishedBundleArtifactRow',
+)(function* (db: D1Database, input: PublishedBundleArtifactUpsertInput) {
 	const identity = {
 		userId: input.userId,
 		sourceId: input.sourceId,
@@ -747,16 +792,16 @@ export async function upsertPublishedBundleArtifactRow(
 		artifactName: input.artifactName,
 		entryPoint: input.entryPoint,
 	}
-	const existing = await getPublishedBundleArtifactByIdentity(db, identity)
-	const liveCommit = await getLivePublishedCommit(db, input)
+	const existing = yield* getPublishedBundleArtifactByIdentity(db, identity)
+	const liveCommit = yield* getLivePublishedCommit(db, input)
 	if (liveCommit != null && liveCommit !== input.publishedCommit) {
 		return existing?.id ?? null
 	}
-	try {
+	const written = yield* Effect.gen(function* () {
 		if (existing) {
 			if (liveCommit == null) {
 				// No readable entity_sources row (test fixtures): last-write-wins.
-				await updatePublishedBundleArtifactRow(db, {
+				yield* updatePublishedBundleArtifactRow(db, {
 					id: existing.id,
 					...input,
 				})
@@ -764,7 +809,7 @@ export async function upsertPublishedBundleArtifactRow(
 				// Atomic live-commit guard: a concurrent publish that advances
 				// entity_sources between the stale check and this write must not
 				// retarget the identity row to an older commit.
-				await updatePublishedBundleArtifactRowForLiveCommit(db, {
+				yield* updatePublishedBundleArtifactRowForLiveCommit(db, {
 					id: existing.id,
 					...input,
 				})
@@ -773,45 +818,46 @@ export async function upsertPublishedBundleArtifactRow(
 		}
 		if (liveCommit == null) {
 			// No readable entity_sources row (test fixtures): last-write-wins.
-			return await insertPublishedBundleArtifactRow(db, input)
+			return yield* insertPublishedBundleArtifactRow(db, input)
 		}
 		// Atomic live-commit guard on INSERT: a concurrent publish that advances
 		// entity_sources between the stale check and this write must not create
 		// an identity row stamped with the older commit.
-		return await insertPublishedBundleArtifactRowForLiveCommit(db, input)
-	} catch (error) {
-		if (!isPublishedBundleArtifactIdentityConflict(error)) {
-			throw error
-		}
-		const raced = await getPublishedBundleArtifactByIdentity(db, identity)
-		if (!raced) {
-			throw error
-		}
-		const liveAfterRace = await getLivePublishedCommit(db, input)
-		if (liveAfterRace != null && liveAfterRace !== input.publishedCommit) {
-			return raced.id
-		}
-		if (liveAfterRace == null) {
-			const updated = await updatePublishedBundleArtifactRow(db, {
-				id: raced.id,
-				...input,
-			})
-			if (!updated) {
-				throw error
-			}
-			return raced.id
-		}
-		const updated = await updatePublishedBundleArtifactRowForLiveCommit(db, {
+		return yield* insertPublishedBundleArtifactRowForLiveCommit(db, input)
+	}).pipe(Effect.result)
+	if (Result.isSuccess(written)) return written.success
+	const error = written.failure
+	if (!isPublishedBundleArtifactIdentityConflict(error)) {
+		return yield* Effect.fail(error)
+	}
+	const raced = yield* getPublishedBundleArtifactByIdentity(db, identity)
+	if (!raced) {
+		return yield* Effect.fail(error)
+	}
+	const liveAfterRace = yield* getLivePublishedCommit(db, input)
+	if (liveAfterRace != null && liveAfterRace !== input.publishedCommit) {
+		return raced.id
+	}
+	if (liveAfterRace == null) {
+		const updated = yield* updatePublishedBundleArtifactRow(db, {
 			id: raced.id,
 			...input,
 		})
 		if (!updated) {
-			// Commit moved under us — leave the live identity alone.
-			return raced.id
+			return yield* Effect.fail(error)
 		}
 		return raced.id
 	}
-}
+	const updated = yield* updatePublishedBundleArtifactRowForLiveCommit(db, {
+		id: raced.id,
+		...input,
+	})
+	if (!updated) {
+		// Commit moved under us — leave the live identity alone.
+		return raced.id
+	}
+	return raced.id
+})
 
 type BatchedUpsertPlanEntry = {
 	inputIndex: number
@@ -830,15 +876,17 @@ type BatchedUpsertPlanEntry = {
  * `liveCommit == null` stays last-write-wins. Returns ids in input order
  * (`null` when a gated insert refused to create a stale row).
  */
-export async function upsertPublishedBundleArtifactRows(
+export const upsertPublishedBundleArtifactRows = Effect.fn(
+	'published-bundle-artifacts-repo.upsertPublishedBundleArtifactRows',
+)(function* (
 	db: D1Database,
 	inputs: ReadonlyArray<PublishedBundleArtifactUpsertInput>,
-): Promise<Array<string | null>> {
+): Effect.fn.Return<Array<string | null>, unknown> {
 	if (inputs.length === 0) return []
 	if (inputs.length === 1) {
 		const only = inputs[0]
 		if (!only) return []
-		return [await upsertPublishedBundleArtifactRow(db, only)]
+		return [yield* upsertPublishedBundleArtifactRow(db, only)]
 	}
 
 	// Last write wins for duplicate identities in one batch (same as sequential
@@ -871,7 +919,7 @@ export async function upsertPublishedBundleArtifactRows(
 	}
 	const liveByUserAndSource = new Map<string, string | null>()
 	for (const [userId, sourceIds] of sourceIdsByUser) {
-		const liveBySource = await listLivePublishedCommitsBySourceIds(db, {
+		const liveBySource = yield* listLivePublishedCommitsBySourceIds(db, {
 			userId,
 			sourceIds,
 		})
@@ -900,7 +948,7 @@ export async function upsertPublishedBundleArtifactRows(
 	}
 	const existingByUserAndKey = new Map<string, PublishedBundleArtifactRecord>()
 	for (const [userId, identities] of identitiesByUser) {
-		const found = await listPublishedBundleArtifactsByIdentities(db, {
+		const found = yield* listPublishedBundleArtifactsByIdentities(db, {
 			userId,
 			identities,
 		})
@@ -909,7 +957,7 @@ export async function upsertPublishedBundleArtifactRows(
 		}
 	}
 
-	const now = new Date().toISOString()
+	const now = DateTime.formatIso(yield* DateTime.now)
 	const plan: Array<BatchedUpsertPlanEntry> = []
 	for (const { input, inputIndex } of uniqueEntries) {
 		const identityKey = publishedBundleArtifactIdentityKey({
@@ -952,17 +1000,21 @@ export async function upsertPublishedBundleArtifactRows(
 		return fillDuplicateIdentityResults(inputs, results, uniqueByKey)
 	}
 
-	try {
-		await runPublishedBundleArtifactUpsertPlan(db, plan, now, results)
-	} catch (error) {
-		if (!isPublishedBundleArtifactIdentityConflict(error)) {
-			throw error
+	const written = yield* runPublishedBundleArtifactUpsertPlan(
+		db,
+		plan,
+		now,
+		results,
+	).pipe(Effect.result)
+	if (Result.isFailure(written)) {
+		if (!isPublishedBundleArtifactIdentityConflict(written.failure)) {
+			return yield* Effect.fail(written.failure)
 		}
 		// D1 batches are transactional: one UNIQUE race rolls back the chunk.
 		// Fall back to the single-row path (which recovers races) for the
 		// planned writes only — stale skips already have results.
 		for (const entry of plan) {
-			results[entry.inputIndex] = await upsertPublishedBundleArtifactRow(
+			results[entry.inputIndex] = yield* upsertPublishedBundleArtifactRow(
 				db,
 				entry.input,
 			)
@@ -970,7 +1022,7 @@ export async function upsertPublishedBundleArtifactRows(
 	}
 
 	return fillDuplicateIdentityResults(inputs, results, uniqueByKey)
-}
+})
 
 function fillDuplicateIdentityResults(
 	inputs: ReadonlyArray<PublishedBundleArtifactUpsertInput>,
@@ -996,7 +1048,9 @@ function fillDuplicateIdentityResults(
 	return results
 }
 
-async function runPublishedBundleArtifactUpsertPlan(
+const runPublishedBundleArtifactUpsertPlan = Effect.fn(
+	'published-bundle-artifacts-repo.runPublishedBundleArtifactUpsertPlan',
+)(function* (
 	db: D1Database,
 	plan: ReadonlyArray<BatchedUpsertPlanEntry>,
 	now: string,
@@ -1017,7 +1071,10 @@ async function runPublishedBundleArtifactUpsertPlan(
 				? prepareGuardedInsert(db, entry.input, entry.id, now)
 				: prepareUnguardedInsert(db, entry.input, entry.id, now)
 		})
-		const batchResults = await db.batch(statements)
+		const batchResults = yield* d1(
+			'published-bundle-artifacts-repo.runPublishedBundleArtifactUpsertPlan',
+			() => db.batch(statements),
+		).pipe(Effect.mapError(outboundCause))
 		for (const [index, entry] of planChunk.entries()) {
 			if (entry.kind !== 'insert' || !entry.guarded) continue
 			const batchResult = batchResults[index] as
@@ -1028,7 +1085,7 @@ async function runPublishedBundleArtifactUpsertPlan(
 			}
 		}
 	}
-}
+})
 
 /**
  * Update an identity row only while `entity_sources.published_commit` still
@@ -1037,37 +1094,46 @@ async function runPublishedBundleArtifactUpsertPlan(
  * `liveCommit == null` in `upsertPublishedBundleArtifactRow`. Failures
  * propagate — never fall back to an unguarded UPDATE.
  */
-async function updatePublishedBundleArtifactRowForLiveCommit(
+const updatePublishedBundleArtifactRowForLiveCommit = Effect.fn(
+	'published-bundle-artifacts-repo.updatePublishedBundleArtifactRowForLiveCommit',
+)(function* (
 	db: D1Database,
 	input: { id: string } & PublishedBundleArtifactUpsertInput,
 ) {
-	const now = new Date().toISOString()
-	const result = await prepareGuardedUpdate(db, input, now).run()
+	const now = DateTime.formatIso(yield* DateTime.now)
+	const result = yield* d1(
+		'published-bundle-artifacts-repo.updatePublishedBundleArtifactRowForLiveCommit',
+		() => prepareGuardedUpdate(db, input, now).run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function updatePublishedBundleArtifactRow(
+export const updatePublishedBundleArtifactRow = Effect.fn(
+	'published-bundle-artifacts-repo.updatePublishedBundleArtifactRow',
+)(function* (
 	db: D1Database,
 	input: { id: string } & PublishedBundleArtifactUpsertInput,
 ) {
-	const result = await prepareUnguardedUpdate(
-		db,
-		input,
-		new Date().toISOString(),
-	).run()
+	const now = DateTime.formatIso(yield* DateTime.now)
+	const result = yield* d1(
+		'published-bundle-artifacts-repo.updatePublishedBundleArtifactRow',
+		() => prepareUnguardedUpdate(db, input, now).run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function deletePublishedBundleArtifactRowsBySourceId(
-	db: D1Database,
-	userId: string,
-	sourceId: string,
-) {
-	const result = await db
-		.prepare(
-			`DELETE FROM published_bundle_artifacts WHERE user_id = ? AND source_id = ?`,
-		)
-		.bind(userId, sourceId)
-		.run()
+export const deletePublishedBundleArtifactRowsBySourceId = Effect.fn(
+	'published-bundle-artifacts-repo.deletePublishedBundleArtifactRowsBySourceId',
+)(function* (db: D1Database, userId: string, sourceId: string) {
+	const result = yield* d1(
+		'published-bundle-artifacts-repo.deletePublishedBundleArtifactRowsBySourceId',
+		() =>
+			db
+				.prepare(
+					`DELETE FROM published_bundle_artifacts WHERE user_id = ? AND source_id = ?`,
+				)
+				.bind(userId, sourceId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta.changes ?? 0) > 0
-}
+})

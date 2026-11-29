@@ -1,3 +1,5 @@
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.ts'
 import { requiredPackageDocNames } from './required-package-docs.ts'
 import type { RepoCheckStep } from './isolated-runner-limit-message.ts'
@@ -6,6 +8,9 @@ import { kodyIgnoreFileName, omitKodyIgnoredFiles } from './kodyignore.ts'
 export type LargePathHint = { path: string; bytes: number }
 
 const moduleFilePattern = /\.(?:[cm]?[jt]sx?)$/i
+const parseManifest = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Unknown),
+)
 const resolvableExtensions = [
 	'',
 	'.ts',
@@ -131,12 +136,11 @@ function scanPackageFiles(input: {
 		packageFiles[relative.slice(prefix.length)] = content
 	}
 	const entries = new Set<string>()
-	let manifest: Record<string, unknown> = {}
-	try {
-		manifest = JSON.parse(packageFiles['package.json'] ?? '{}') as Record<
-			string,
-			unknown
-		>
+	const manifest = Option.getOrElse(
+		parseManifest(packageFiles['package.json'] ?? '{}'),
+		() => ({}),
+	) as Record<string, unknown>
+	if (manifest !== null) {
 		for (const field of ['exports', 'main', 'module', 'kody']) {
 			collectManifestEntryPaths(
 				manifest[field],
@@ -146,8 +150,6 @@ function scanPackageFiles(input: {
 				runtimeOnly && field !== 'kody',
 			)
 		}
-	} catch {
-		// An unparseable manifest leaves every file listed as a candidate.
 	}
 	const reachable = new Set<string>()
 	const queue = [...entries].filter((path) => Object.hasOwn(packageFiles, path))

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type { EntitySourceRow } from './types.ts'
@@ -117,11 +118,13 @@ test('Artifacts repo-lookup timeouts are distinct from git HEAD read timeouts', 
 	artifactsMock.resolveArtifactDefaultBranchHead.mockReset()
 	artifactsMock.resolveExistingArtifactSourceRepo.mockRejectedValue(timeout)
 
-	const lookupRejected = await assertPublishedPackageSourceRepoHead({
-		env: {} as Env,
-		source: packageSource(),
-		operation: 'packageGetGitRemote',
-	}).then(
+	const lookupRejected = await Effect.runPromise(
+		assertPublishedPackageSourceRepoHead({
+			env: {} as Env,
+			source: packageSource(),
+			operation: 'packageGetGitRemote',
+		}),
+	).then(
 		() => null,
 		(error: unknown) => error,
 	)
@@ -137,11 +140,13 @@ test('Artifacts repo-lookup timeouts are distinct from git HEAD read timeouts', 
 		createToken: vi.fn(),
 	})
 	artifactsMock.resolveArtifactDefaultBranchHead.mockRejectedValue(timeout)
-	const gitRejected = await assertPublishedPackageSourceRepoHead({
-		env: {} as Env,
-		source: packageSource(),
-		operation: 'packageGetGitRemote',
-	}).then(
+	const gitRejected = await Effect.runPromise(
+		assertPublishedPackageSourceRepoHead({
+			env: {} as Env,
+			source: packageSource(),
+			operation: 'packageGetGitRemote',
+		}),
+	).then(
 		() => null,
 		(error: unknown) => error,
 	)
@@ -163,14 +168,16 @@ test('opaque Cloudflare Artifacts internals become retry messages, not source-re
 	})
 	artifactsMock.resolveArtifactDefaultBranchHead.mockRejectedValue(opaque)
 
-	const rejected = await assertPublishedPackageSourceRepoHead({
-		env: {} as Env,
-		source: packageSource({
-			id: '3b0c33c6-20b2-447f-98b1-fd165f8fabfe',
-			published_commit: '90b7cf67f0d3e29ea49eeccbf0710915cb6f9527',
+	const rejected = await Effect.runPromise(
+		assertPublishedPackageSourceRepoHead({
+			env: {} as Env,
+			source: packageSource({
+				id: '3b0c33c6-20b2-447f-98b1-fd165f8fabfe',
+				published_commit: '90b7cf67f0d3e29ea49eeccbf0710915cb6f9527',
+			}),
+			operation: 'packageGetGitRemote',
 		}),
-		operation: 'packageGetGitRemote',
-	}).then(
+	).then(
 		() => null,
 		(error: unknown) => error,
 	)
@@ -192,11 +199,13 @@ test('opaque Cloudflare Artifacts internals become retry messages, not source-re
 	artifactsMock.resolveExistingArtifactSourceRepo.mockRejectedValue(
 		nativeArtifactsError,
 	)
-	const nativeRejected = await assertPublishedPackageSourceRepoHead({
-		env: {} as Env,
-		source: packageSource(),
-		operation: 'packageGetGitRemote',
-	}).then(
+	const nativeRejected = await Effect.runPromise(
+		assertPublishedPackageSourceRepoHead({
+			env: {} as Env,
+			source: packageSource(),
+			operation: 'packageGetGitRemote',
+		}),
+	).then(
 		() => null,
 		(error: unknown) => error,
 	)
@@ -229,12 +238,14 @@ test('opaque Cloudflare Artifacts internals become retry messages, not source-re
 })
 
 test('package source overwrite and private-visibility changes require explicit confirmation', async () => {
-	const overwriteMessage = await assertPackageSourceOverwriteAllowed({
-		env: createEnvWithSnapshot({ 'package.json': '{}' }),
-		userId: ownerIdFromStored('user-1'),
-		source: packageSource(),
-		operation: 'packageSave',
-	}).then(
+	const overwriteMessage = await Effect.runPromise(
+		assertPackageSourceOverwriteAllowed({
+			env: createEnvWithSnapshot({ 'package.json': '{}' }),
+			userId: ownerIdFromStored('user-1'),
+			source: packageSource(),
+			operation: 'packageSave',
+		}),
+	).then(
 		() => '',
 		(error: Error) => error.message,
 	)
@@ -279,12 +290,14 @@ test('package source overwrite and private-visibility changes require explicit c
 
 test('restorable package source snapshot verification rejects corrupt snapshots and accepts manifest-bearing backups', async () => {
 	const assertRestorable = (env: Env, operation: string) =>
-		assertRestorablePackageSourceSnapshot({
-			env,
-			userId: ownerIdFromStored('user-1'),
-			source: packageSource(),
-			operation,
-		})
+		Effect.runPromise(
+			assertRestorablePackageSourceSnapshot({
+				env,
+				userId: ownerIdFromStored('user-1'),
+				source: packageSource(),
+				operation,
+			}),
+		)
 	const forcePublish = 'packagePublishExternalPush force publish'
 	const rejected: Array<[Env, string]> = [
 		[

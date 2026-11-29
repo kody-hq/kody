@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	repoPushQueueAttemptsHeader,
@@ -100,21 +101,23 @@ async function pushOnce(input: { flagEnabled: boolean; queue: Fetcher }) {
 		repoOverride: false,
 	})
 	const usageEvents = analyticsDataset()
-	const response = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/probe.git/git-receive-pack', {
-			method: 'POST',
-			headers: {
-				Authorization: `Basic ${btoa(`kody:${apiToken}`)}`,
-				'Content-Type': 'application/x-git-receive-pack-request',
-			},
-			body: 'PACK',
-		}),
-		{
-			APP_DB: {},
-			USAGE_EVENTS: usageEvents.binding,
-			FLAG_EXPOSURES: analyticsDataset().binding,
-			REPO_PUSH_QUEUE: input.queue,
-		} as unknown as Env,
+	const response = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/probe.git/git-receive-pack', {
+				method: 'POST',
+				headers: {
+					Authorization: `Basic ${btoa(`kody:${apiToken}`)}`,
+					'Content-Type': 'application/x-git-receive-pack-request',
+				},
+				body: 'PACK',
+			}),
+			{
+				APP_DB: {},
+				USAGE_EVENTS: usageEvents.binding,
+				FLAG_EXPOSURES: analyticsDataset().binding,
+				REPO_PUSH_QUEUE: input.queue,
+			} as unknown as Env,
+		),
 	)
 	const gitPushes = usageEvents.points
 		.filter((point) => point.blobs?.[1] === 'git_push')

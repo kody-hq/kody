@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { http, HttpResponse } from 'msw'
 import { expect, test, vi } from 'vitest'
@@ -102,17 +103,19 @@ test('a package push notes the authenticated pusher for each pushed commit', asy
 		}),
 	])
 	const pending: Array<Promise<unknown>> = []
-	const response = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@acme/app.git/git-receive-pack', {
-			method: 'POST',
-			headers: {
-				Authorization: `Basic ${btoa(`pusher:${apiToken}`)}`,
-				'Content-Type': 'application/x-git-receive-pack-request',
-			},
-			body,
-		}),
-		{ APP_DB: {} } as unknown as Env,
-		(promise) => pending.push(promise),
+	const response = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@acme/app.git/git-receive-pack', {
+				method: 'POST',
+				headers: {
+					Authorization: `Basic ${btoa(`pusher:${apiToken}`)}`,
+					'Content-Type': 'application/x-git-receive-pack-request',
+				},
+				body,
+			}),
+			{ APP_DB: {} } as unknown as Env,
+			(promise) => pending.push(promise),
+		),
 	)
 	expect(response!.status).toBe(200)
 	expect(await response!.text()).toBe(packResult)

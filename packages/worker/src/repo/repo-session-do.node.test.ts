@@ -1,5 +1,6 @@
 import { registerSkillRestoreTests } from '#worker/test-support/repo-session-skill-restore.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { createWorkspaceStateBackend, type Workspace } from '@cloudflare/shell'
 import type git from 'isomorphic-git'
@@ -151,12 +152,12 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 vi.mock('./repo-sessions.ts', () => ({
 	getRepoSessionById: (
 		...args: Parameters<typeof RepoSessions.getRepoSessionById>
-	) => mockModule.getRepoSessionById(...args),
-	insertRepoSession: vi.fn(async () => undefined),
+	) => Effect.promise(async () => mockModule.getRepoSessionById(...args)),
+	insertRepoSession: vi.fn(() => Effect.void),
 	updateRepoSession: (
 		...args: Parameters<typeof RepoSessions.updateRepoSession>
-	) => mockModule.updateRepoSession(...args),
-	deleteRepoSession: vi.fn(async () => undefined),
+	) => Effect.promise(async () => mockModule.updateRepoSession(...args)),
+	deleteRepoSession: vi.fn(() => Effect.succeed(true)),
 }))
 
 vi.mock('./entity-sources.ts', () => ({

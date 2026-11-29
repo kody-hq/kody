@@ -1,3 +1,13 @@
+// effect-edge: stream callbacks and waitUntil use Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -110,11 +120,10 @@ export type PublicPackageGitHttpPath =
 	  }
 
 function decodePathComponent(value: string) {
-	try {
-		return decodeURIComponent(value)
-	} catch {
-		return value
-	}
+	return Result.getOrElse(
+		Result.try(() => decodeURIComponent(value)),
+		() => value,
+	)
 }
 
 /**
@@ -173,12 +182,8 @@ export function shouldRedirectBrowserFromPackageGitRoot(
 	if (request.method !== 'GET' && request.method !== 'HEAD') return false
 	const accept = request.headers.get('Accept') ?? ''
 	if (!accept.toLowerCase().includes('text/html')) return false
-	let url: URL
-	try {
-		url = new URL(request.url)
-	} catch {
-		return false
-	}
+	const url = Result.getOrNull(Result.try(() => new URL(request.url)))
+	if (!url) return false
 	// Any `service` query stays on the git endpoint (known smart HTTP or
 	// unknown probes that previously got the plain-text repo-root response).
 	if (url.searchParams.has('service')) return false
@@ -347,17 +352,19 @@ function filterProxiedResponseHeaders(headers: Headers) {
 	return filtered
 }
 
-async function enforcePublicGitRateLimit(input: {
-	env: Env
-	request: Request
-}) {
+const enforcePublicGitRateLimit = Effect.fn(
+	'public-package-git-http.enforcePublicGitRateLimit',
+)(function* (input: { env: Env; request: Request }) {
 	const ip = getRequestIp(input.request) ?? 'unknown'
-	return checkRateLimit(
-		input.env.APP_DB,
-		`public-git:ip:${ip}`,
-		publicGitRateLimit,
+	return yield* legacy('checkRateLimit', () =>
+		checkRateLimit(input.env.APP_DB, `public-git:ip:${ip}`, publicGitRateLimit),
 	)
-}
+})
+
+const gitIo = <A>(operation: string, work: () => PromiseLike<A> | A) =>
+	outbound(operation, work, { timeout: Number.POSITIVE_INFINITY }).pipe(
+		Effect.mapError(outboundCause),
+	)
 
 type ResolvedPublicGitTarget = {
 	username: string
@@ -371,21 +378,26 @@ type ResolvedPublicGitTarget = {
 	tokenPlaintext: string
 }
 
-async function resolvePublicGitTarget(input: {
+const resolvePublicGitTarget = Effect.fn(
+	'public-package-git-http.resolvePublicGitTarget',
+)(function* (input: {
 	env: Env
 	username: string
 	kodyId: string
-}): Promise<
+}): Effect.fn.Return<
 	| { kind: 'ok'; target: ResolvedPublicGitTarget }
 	| { kind: 'not_found' }
 	| { kind: 'redirect'; to: string }
-	| { kind: 'unavailable'; message: string }
+	| { kind: 'unavailable'; message: string },
+	unknown
 > {
-	const urlTarget = await resolveCommunityPackageUrl({
-		db: input.env.APP_DB,
-		username: input.username,
-		kodyId: input.kodyId,
-	})
+	const urlTarget = yield* legacy('resolveCommunityPackageUrl', () =>
+		resolveCommunityPackageUrl({
+			db: input.env.APP_DB,
+			username: input.username,
+			kodyId: input.kodyId,
+		}),
+	)
 	if (!urlTarget) return { kind: 'not_found' }
 	if (urlTarget.kind === 'redirect') {
 		// Only follow public listing moves. Unlisted renames must not leak.
@@ -399,13 +411,17 @@ async function resolvePublicGitTarget(input: {
 		}
 	}
 
-	const listing = await getCommunityListingById(input.env.APP_DB, {
-		listingId: urlTarget.listingId,
-		includeDelisted: false,
-	})
+	const listing = yield* legacy('getCommunityListingById', () =>
+		getCommunityListingById(input.env.APP_DB, {
+			listingId: urlTarget.listingId,
+			includeDelisted: false,
+		}),
+	)
 	if (!listing) return { kind: 'not_found' }
 
-	const source = await getEntitySourceById(input.env.APP_DB, listing.sourceId)
+	const source = yield* legacy('getEntitySourceById', () =>
+		getEntitySourceById(input.env.APP_DB, listing.sourceId),
+	)
 	if (!source?.repo_id) return { kind: 'not_found' }
 
 	const snapshotCommit = resolveImmutableSnapshotCommit({
@@ -419,21 +435,21 @@ async function resolvePublicGitTarget(input: {
 		}
 	}
 
-	const repo = await resolveExistingArtifactSourceRepo(
-		input.env,
-		source.repo_id,
+	const repo = yield* legacy('resolveExistingArtifactSourceRepo', () =>
+		resolveExistingArtifactSourceRepo(input.env, source.repo_id),
 	)
 	if (!repo) return { kind: 'not_found' }
 
-	let info: Awaited<ReturnType<typeof repo.info>>
-	try {
-		info = await repo.info()
-	} catch {
+	const repoInfo = yield* Effect.result(
+		gitIo('ArtifactRepo.info', () => repo.info()),
+	)
+	if (Result.isFailure(repoInfo)) {
 		return {
 			kind: 'unavailable',
 			message: 'Artifact repository is temporarily unavailable.',
 		}
 	}
+	const info = repoInfo.success
 	if (!info?.remote) {
 		return {
 			kind: 'unavailable',
@@ -441,15 +457,18 @@ async function resolvePublicGitTarget(input: {
 		}
 	}
 
-	let token: Awaited<ReturnType<typeof repo.createToken>>
-	try {
-		token = await repo.createToken('read', publicGitTokenTtlSeconds)
-	} catch {
+	const minted = yield* Effect.result(
+		gitIo('ArtifactRepo.createToken', () =>
+			repo.createToken('read', publicGitTokenTtlSeconds),
+		),
+	)
+	if (Result.isFailure(minted)) {
 		return {
 			kind: 'unavailable',
 			message: 'Failed to mint a read token for the artifact repository.',
 		}
 	}
+	const token = minted.success
 	if (typeof token.plaintext !== 'string' || token.plaintext.length === 0) {
 		return {
 			kind: 'unavailable',
@@ -471,7 +490,7 @@ async function resolvePublicGitTarget(input: {
 			tokenPlaintext: token.plaintext,
 		},
 	}
-}
+})
 
 export function resolveImmutableSnapshotCommit(input: {
 	publishedCommit: string | null | undefined
@@ -515,13 +534,11 @@ function uploadPackRequestStream(request: Request):
 		if (!request.body) {
 			return { ok: true, stream: null, honorContentLength: false }
 		}
-		try {
-			return {
-				ok: true,
-				stream: request.body.pipeThrough(new DecompressionStream('gzip')),
-				honorContentLength: false,
-			}
-		} catch {
+		const body = request.body
+		const decoded = Result.try(() =>
+			body.pipeThrough(new DecompressionStream('gzip')),
+		)
+		if (Result.isFailure(decoded)) {
 			return {
 				ok: false,
 				response: gitResultErrorResponse(
@@ -530,6 +547,7 @@ function uploadPackRequestStream(request: Request):
 				),
 			}
 		}
+		return { ok: true, stream: decoded.success, honorContentLength: false }
 	}
 	return {
 		ok: false,
@@ -540,10 +558,15 @@ function uploadPackRequestStream(request: Request):
 	}
 }
 
-async function readUploadPackRequestBody(
+const readUploadPackRequestBody = Effect.fn(
+	'public-package-git-http.readUploadPackRequestBody',
+)(function* (
 	request: Request,
 	maxBodyBytes: number = publicGitUploadPackMaxBodyBytes,
-): Promise<{ ok: true; body: Uint8Array } | { ok: false; response: Response }> {
+): Effect.fn.Return<
+	{ ok: true; body: Uint8Array } | { ok: false; response: Response },
+	unknown
+> {
 	const source = uploadPackRequestStream(request)
 	if (!source.ok) return source
 
@@ -570,41 +593,39 @@ async function readUploadPackRequestBody(
 
 	const chunks: Array<Uint8Array> = []
 	let size = 0
-	try {
-		for (;;) {
-			const { done, value } = await reader.read()
-			if (done) break
-			if (!value || value.byteLength === 0) continue
-			size += value.byteLength
-			if (size > maxBodyBytes) {
-				try {
-					await reader.cancel()
-				} catch {
-					// Ignore cancel errors; the size limit response is what matters.
-				}
-				return {
-					ok: false,
-					response: gitResultErrorResponse(
-						gitUploadPackService,
-						uploadPackBodyTooLargeMessage,
-					),
-				}
+	for (;;) {
+		const read = yield* Effect.result(
+			gitIo('GitUploadPack.reader.read', () => reader.read()),
+		)
+		if (Result.isFailure(read)) {
+			yield* gitIo('GitUploadPack.reader.cancel', () => reader.cancel()).pipe(
+				Effect.ignore,
+			)
+			return {
+				ok: false,
+				response: gitResultErrorResponse(
+					gitUploadPackService,
+					uploadPackBodyDecodeMessage,
+				),
 			}
-			chunks.push(value)
 		}
-	} catch {
-		try {
-			await reader.cancel()
-		} catch {
-			// The decode error response is what the client needs.
+		const { done, value } = read.success
+		if (done) break
+		if (!value || value.byteLength === 0) continue
+		size += value.byteLength
+		if (size > maxBodyBytes) {
+			yield* gitIo('GitUploadPack.reader.cancel', () => reader.cancel()).pipe(
+				Effect.ignore,
+			)
+			return {
+				ok: false,
+				response: gitResultErrorResponse(
+					gitUploadPackService,
+					uploadPackBodyTooLargeMessage,
+				),
+			}
 		}
-		return {
-			ok: false,
-			response: gitResultErrorResponse(
-				gitUploadPackService,
-				uploadPackBodyDecodeMessage,
-			),
-		}
+		chunks.push(value)
 	}
 
 	const body = new Uint8Array(size)
@@ -614,7 +635,7 @@ async function readUploadPackRequestBody(
 		offset += chunk.byteLength
 	}
 	return { ok: true, body }
-}
+})
 
 type ProxiedGitTarget = {
 	username: string
@@ -651,12 +672,10 @@ function toProxiedPublicTarget(
 	}
 }
 
-async function cancelResponseBody(response: Response) {
-	try {
-		await response.body?.cancel()
-	} catch {
-		// The git error response replaces the upstream body.
-	}
+function cancelResponseBody(response: Response) {
+	return gitIo('GitHttp.response.cancel', () => response.body?.cancel()).pipe(
+		Effect.ignore,
+	)
 }
 
 function shouldNormalizeUploadPackNegotiation(
@@ -676,23 +695,28 @@ function shouldNormalizeUploadPackNegotiation(
 	}
 }
 
-async function readStreamWithCap(
+const readStreamWithCap = Effect.fn(
+	'public-package-git-http.readStreamWithCap',
+)(function* (
 	stream: ReadableStream<Uint8Array> | null,
 	cap: number,
-): Promise<
+): Effect.fn.Return<
 	| { kind: 'complete'; bytes: Uint8Array }
 	| {
 			kind: 'overflow'
 			prefix: Uint8Array
 			reader: ReadableStreamDefaultReader<Uint8Array>
-	  }
+	  },
+	unknown
 > {
 	if (!stream) return { kind: 'complete', bytes: new Uint8Array() }
 	const reader = stream.getReader()
 	const chunks: Array<Uint8Array> = []
 	let size = 0
 	for (;;) {
-		const { done, value } = await reader.read()
+		const { done, value } = yield* gitIo('GitHttp.reader.read', () =>
+			reader.read(),
+		)
 		if (done) break
 		if (!value || value.byteLength === 0) continue
 		chunks.push(value)
@@ -702,7 +726,7 @@ async function readStreamWithCap(
 		}
 	}
 	return { kind: 'complete', bytes: concatChunks(chunks, size) }
-}
+})
 
 function concatChunks(chunks: Array<Uint8Array>, size: number) {
 	const bytes = new Uint8Array(size)
@@ -720,29 +744,35 @@ function streamPrefixThenReader(
 ) {
 	let sentPrefix = false
 	return new ReadableStream<Uint8Array>({
-		async pull(controller) {
-			if (!sentPrefix) {
-				sentPrefix = true
-				if (prefix.byteLength > 0) controller.enqueue(prefix)
-				return
-			}
-			const { done, value } = await reader.read()
-			if (done) {
-				controller.close()
-				return
-			}
-			if (value && value.byteLength > 0) controller.enqueue(value)
-		},
+		pull: (controller) =>
+			runEdge(
+				Effect.gen(function* () {
+					if (!sentPrefix) {
+						sentPrefix = true
+						if (prefix.byteLength > 0) controller.enqueue(prefix)
+						return
+					}
+					const { done, value } = yield* gitIo('GitHttp.reader.read', () =>
+						reader.read(),
+					)
+					if (done) {
+						controller.close()
+						return
+					}
+					if (value && value.byteLength > 0) controller.enqueue(value)
+				}),
+			),
 		cancel(reason) {
-			return reader.cancel(reason)
+			return runEdge(
+				gitIo('GitHttp.reader.cancel', () => reader.cancel(reason)),
+			)
 		},
 	})
 }
 
-async function proxyArtifactsUploadPack(input: {
-	target: ProxiedGitTarget
-	request: Request
-}): Promise<Response> {
+const proxyArtifactsUploadPack = Effect.fn(
+	'public-package-git-http.proxyArtifactsUploadPack',
+)(function* (input: { target: ProxiedGitTarget; request: Request }) {
 	// Authenticated URL builder validates the remote protocol; credentials go
 	// in Authorization so proxied responses never need to echo a credentialed URL.
 	buildAuthenticatedArtifactsRemote({
@@ -763,7 +793,7 @@ async function proxyArtifactsUploadPack(input: {
 	const maxBodyBytes = input.target.snapshotCommit
 		? publicGitUploadPackMaxBodyBytes
 		: authenticatedGitUploadPackMaxBodyBytes
-	const bodyResult = await readUploadPackRequestBody(
+	const bodyResult = yield* readUploadPackRequestBody(
 		input.request,
 		maxBodyBytes,
 	)
@@ -784,14 +814,16 @@ async function proxyArtifactsUploadPack(input: {
 	}
 
 	const requestSummary = summarizeUploadPackRequest(bodyResult.body)
-	const upstream = await fetch(upstreamUrl, {
-		method: 'POST',
-		headers,
-		body: Uint8Array.from(bodyResult.body),
-		signal: AbortSignal.timeout(60_000),
-	})
+	const upstream = yield* gitIo('Artifacts.gitUploadPack', () =>
+		fetch(upstreamUrl, {
+			method: 'POST',
+			headers,
+			body: Uint8Array.from(bodyResult.body),
+			signal: AbortSignal.timeout(60_000),
+		}),
+	)
 	if (!upstream.ok) {
-		await cancelResponseBody(upstream)
+		yield* cancelResponseBody(upstream)
 		return gitResultErrorResponse(
 			gitUploadPackService,
 			`The artifact repository rejected git-upload-pack (HTTP ${upstream.status}).`,
@@ -812,7 +844,7 @@ async function proxyArtifactsUploadPack(input: {
 	// `done` without its haves, and reads the following NAK as sideband
 	// (band byte 'N' = 78). Rewrite that round only. `done` responses and
 	// single-ack clients stream through.
-	const capped = await readStreamWithCap(
+	const capped = yield* readStreamWithCap(
 		upstream.body,
 		uploadPackNegotiationNormalizeCapBytes,
 	)
@@ -837,13 +869,11 @@ async function proxyArtifactsUploadPack(input: {
 		statusText: upstream.statusText,
 		headers: responseHeaders,
 	})
-}
+})
 
-async function proxyArtifactsReceivePack(input: {
-	env: Env
-	target: ProxiedGitTarget
-	request: Request
-}): Promise<Response> {
+const proxyArtifactsReceivePack = Effect.fn(
+	'public-package-git-http.proxyArtifactsReceivePack',
+)(function* (input: { env: Env; target: ProxiedGitTarget; request: Request }) {
 	buildAuthenticatedArtifactsRemote({
 		remote: input.target.remote,
 		token: input.target.tokenPlaintext,
@@ -863,15 +893,17 @@ async function proxyArtifactsReceivePack(input: {
 		!input.request.headers.get('Content-Encoding')
 			? observeReceivePackPushedOids(input.request.body)
 			: null
-	const upstream = await fetch(upstreamUrl, {
-		method: 'POST',
-		headers,
-		body: observed?.body ?? input.request.body,
-		duplex: 'half',
-		signal: AbortSignal.timeout(120_000),
-	} as RequestInit & { duplex: 'half' })
+	const upstream = yield* gitIo('Artifacts.gitReceivePack', () =>
+		fetch(upstreamUrl, {
+			method: 'POST',
+			headers,
+			body: observed?.body ?? input.request.body,
+			duplex: 'half',
+			signal: AbortSignal.timeout(120_000),
+		} as RequestInit & { duplex: 'half' }),
+	)
 	if (!upstream.ok) {
-		await cancelResponseBody(upstream)
+		yield* cancelResponseBody(upstream)
 		return gitResultErrorResponse(
 			gitReceivePackService,
 			`The artifact repository rejected git-receive-pack (HTTP ${upstream.status}).`,
@@ -885,7 +917,7 @@ async function proxyArtifactsReceivePack(input: {
 		})
 		// Noted before the push reports success, so the reconcile that picks
 		// up the new HEAD finds its pusher.
-		await noting
+		yield* noting
 	}
 
 	return new Response(upstream.body, {
@@ -893,31 +925,45 @@ async function proxyArtifactsReceivePack(input: {
 		statusText: upstream.statusText,
 		headers: filterProxiedResponseHeaders(upstream.headers),
 	})
-}
+})
 
-async function notePushedCommits(input: {
+const notePushedCommits = Effect.fn(
+	'public-package-git-http.notePushedCommits',
+)(function* (input: {
 	db: D1Database
 	pusher: NonNullable<ProxiedGitTarget['packagePusher']>
 	pushedOids: Promise<Array<string>>
 }) {
-	try {
-		for (const commit of new Set(await input.pushedOids)) {
-			await notePackageAppPublishRequester({
-				db: input.db,
-				scope: {
-					orgId: input.pusher.orgId,
-					packageId: input.pusher.packageId,
-				},
-				personId: input.pusher.personId,
-				commit,
-			})
+	yield* Effect.gen(function* () {
+		const oids = yield* gitIo(
+			'GitReceivePack.pushedOids',
+			() => input.pushedOids,
+		)
+		for (const commit of new Set(oids)) {
+			yield* legacy('notePackageAppPublishRequester', () =>
+				notePackageAppPublishRequester({
+					db: input.db,
+					scope: {
+						orgId: input.pusher.orgId,
+						packageId: input.pusher.packageId,
+					},
+					personId: input.pusher.personId,
+					commit,
+				}),
+			)
 		}
-	} catch (error) {
-		console.warn('package push: could not note the pusher', error)
-	}
-}
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn('package push: could not note the pusher', error)
+			}),
+		),
+	)
+})
 
-async function proxyArtifactsInfoRefs(input: {
+const proxyArtifactsInfoRefs = Effect.fn(
+	'public-package-git-http.proxyArtifactsInfoRefs',
+)(function* (input: {
 	target: ProxiedGitTarget
 	service: typeof gitUploadPackService | typeof gitReceivePackService
 }) {
@@ -936,12 +982,17 @@ async function proxyArtifactsInfoRefs(input: {
 	})
 
 	if (!input.target.snapshotCommit || input.service === gitReceivePackService) {
-		try {
-			const upstream = await fetch(upstreamUrl, {
-				method: 'GET',
-				headers,
-				signal: AbortSignal.timeout(15_000),
-			})
+		const result = yield* Effect.result(
+			gitIo('Artifacts.gitInfoRefs', () =>
+				fetch(upstreamUrl, {
+					method: 'GET',
+					headers,
+					signal: AbortSignal.timeout(15_000),
+				}),
+			),
+		)
+		if (Result.isSuccess(result)) {
+			const upstream = result.success
 			if (upstream.ok) {
 				const contentType =
 					input.service === gitReceivePackService
@@ -955,13 +1006,7 @@ async function proxyArtifactsInfoRefs(input: {
 					},
 				})
 			}
-			try {
-				await upstream.body?.cancel()
-			} catch {
-				// The advertisement error response is what the client needs.
-			}
-		} catch {
-			// Fall through to a git ERR advertisement.
+			yield* cancelResponseBody(upstream)
 		}
 		return gitAdvertisementErrorResponse(
 			input.service,
@@ -976,41 +1021,49 @@ async function proxyArtifactsInfoRefs(input: {
 			agent: input.target.agent,
 		})
 
-	try {
-		const upstream = await fetch(upstreamUrl, {
-			method: 'GET',
-			headers,
-			signal: AbortSignal.timeout(15_000),
-		})
-		if (upstream.ok) {
-			const upstreamBody = new Uint8Array(await upstream.arrayBuffer())
-			const advertisement = rewriteUploadPackAdvertisement({
-				upstreamBody,
-				commit: input.target.snapshotCommit,
-				defaultBranch: input.target.defaultBranch,
-				agent: input.target.agent,
-			})
-			return new Response(Uint8Array.from(advertisement), {
-				status: 200,
-				headers: {
-					'Content-Type': 'application/x-git-upload-pack-advertisement',
-					'Cache-Control': 'no-store',
-				},
-			})
-		}
-	} catch {
-		// Fall through to a locally generated advertisement. Upload-pack still
-		// needs Artifacts; advertising the published snapshot lets clients try.
-	}
+	const snapshotCommit = input.target.snapshotCommit
+	const remoteAdvertisement = yield* Effect.result(
+		Effect.gen(function* () {
+			const upstream = yield* gitIo('Artifacts.gitInfoRefs', () =>
+				fetch(upstreamUrl, {
+					method: 'GET',
+					headers,
+					signal: AbortSignal.timeout(15_000),
+				}),
+			)
+			if (upstream.ok) {
+				const upstreamBody = new Uint8Array(
+					yield* gitIo('Artifacts.gitInfoRefs.arrayBuffer', () =>
+						upstream.arrayBuffer(),
+					),
+				)
+				return yield* Effect.try({
+					try: () =>
+						rewriteUploadPackAdvertisement({
+							upstreamBody,
+							commit: snapshotCommit,
+							defaultBranch: input.target.defaultBranch,
+							agent: input.target.agent,
+						}),
+					catch: (error) => error,
+				})
+			}
+			return null
+		}),
+	)
+	// Upload-pack still needs Artifacts; advertising the published snapshot
+	// lets clients try when the upstream advertisement fails.
+	const advertisement =
+		Result.getOrNull(remoteAdvertisement) ?? localAdvertisement()
 
-	return new Response(Uint8Array.from(localAdvertisement()), {
+	return new Response(Uint8Array.from(advertisement), {
 		status: 200,
 		headers: {
 			'Content-Type': 'application/x-git-upload-pack-advertisement',
 			'Cache-Control': 'no-store',
 		},
 	})
-}
+})
 
 /**
  * Read a long-lived `kody_at_…` password from Basic or Bearer Authorization.
@@ -1032,39 +1085,44 @@ export function readGitHttpCredential(
 		return { kind: 'invalid' }
 	}
 	const basic = /^Basic\s+(\S+)\s*$/i.exec(authorization)
-	if (!basic?.[1]) return { kind: 'invalid' }
-	try {
-		const decoded = atob(basic[1])
+	const encoded = basic?.[1]
+	if (!encoded) return { kind: 'invalid' }
+	const credential = Result.try(() => {
+		const decoded = atob(encoded)
 		const colon = decoded.indexOf(':')
 		const password = colon >= 0 ? decoded.slice(colon + 1) : decoded
 		if (parseApiToken(password)) {
-			return { kind: 'api_token', token: password }
+			return { kind: 'api_token', token: password } as const
 		}
-		return { kind: 'invalid' }
-	} catch {
-		return { kind: 'invalid' }
-	}
+		return { kind: 'invalid' } as const
+	})
+	return Result.getOrElse(credential, () => ({ kind: 'invalid' }) as const)
 }
 
-async function resolveAuthenticatedGitTarget(input: {
+const resolveAuthenticatedGitTarget = Effect.fn(
+	'public-package-git-http.resolveAuthenticatedGitTarget',
+)(function* (input: {
 	env: Env
 	username: string
 	kodyId: string
 	apiToken: string
 	needWrite: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<
+}): Effect.fn.Return<
 	| { kind: 'ok'; target: ProxiedGitTarget }
 	| { kind: 'not_found' }
 	| { kind: 'unauthorized'; message?: string }
 	| { kind: 'forbidden'; message: string }
 	| { kind: 'unavailable'; message: string }
-	| { kind: 'rate_limited'; error: WalletGuardLimitError }
+	| { kind: 'rate_limited'; error: WalletGuardLimitError },
+	unknown
 > {
-	const authentication = await authenticateApiToken({
-		db: input.env.APP_DB,
-		token: input.apiToken,
-	})
+	const authentication = yield* legacy('authenticateApiToken', () =>
+		authenticateApiToken({
+			db: input.env.APP_DB,
+			token: input.apiToken,
+		}),
+	)
 	if (!authentication.ok) {
 		return {
 			kind: 'unauthorized',
@@ -1077,9 +1135,11 @@ async function resolveAuthenticatedGitTarget(input: {
 		}
 	}
 	const { record } = authentication
-	const authContext = await buildMcpUserContextFromGrantProps(input.env, {
-		userId: record.user_id,
-	})
+	const authContext = yield* legacy('buildMcpUserContextFromGrantProps', () =>
+		buildMcpUserContextFromGrantProps(input.env, {
+			userId: record.user_id,
+		}),
+	)
 	if (!authContext?.user) {
 		return { kind: 'unauthorized', message: 'Invalid API token.' }
 	}
@@ -1110,24 +1170,28 @@ async function resolveAuthenticatedGitTarget(input: {
 		}
 	}
 
-	const slid = slideApiTokenExpiry(record, new Date())
+	const slid = slideApiTokenExpiry(record, DateTime.toDate(yield* DateTime.now))
 	if (slid) {
-		const touch = touchApiToken({
-			db: input.env.APP_DB,
-			record: slid,
-		}).catch(() => {})
-		if (input.waitUntil) input.waitUntil(touch)
-		else void touch
+		const touch = legacy('touchApiToken', () =>
+			touchApiToken({
+				db: input.env.APP_DB,
+				record: slid,
+			}),
+		).pipe(Effect.ignore)
+		const pending = runEdge(touch)
+		if (input.waitUntil) input.waitUntil(pending)
 	}
 
-	const access = await resolveGitHttpTargetAccess({
-		env: input.env,
-		viewer: authContext.user,
-		ownerHandle: input.username,
-		repoName: input.kodyId,
-		scopes: record.scopes,
-		needWrite: input.needWrite,
-	})
+	const access = yield* legacy('resolveGitHttpTargetAccess', () =>
+		resolveGitHttpTargetAccess({
+			env: input.env,
+			viewer: authContext.user,
+			ownerHandle: input.username,
+			repoName: input.kodyId,
+			scopes: record.scopes,
+			needWrite: input.needWrite,
+		}),
+	)
 	if (!access) {
 		return { kind: 'not_found' }
 	}
@@ -1144,18 +1208,21 @@ async function resolveAuthenticatedGitTarget(input: {
 		return { kind: 'not_found' }
 	}
 
-	const repo = await resolveExistingArtifactSourceRepo(input.env, access.repoId)
+	const repo = yield* legacy('resolveExistingArtifactSourceRepo', () =>
+		resolveExistingArtifactSourceRepo(input.env, access.repoId),
+	)
 	if (!repo) return { kind: 'not_found' }
 
-	let info: Awaited<ReturnType<typeof repo.info>>
-	try {
-		info = await repo.info()
-	} catch {
+	const repoInfo = yield* Effect.result(
+		gitIo('ArtifactRepo.info', () => repo.info()),
+	)
+	if (Result.isFailure(repoInfo)) {
 		return {
 			kind: 'unavailable',
 			message: 'Artifact repository is temporarily unavailable.',
 		}
 	}
+	const info = repoInfo.success
 	if (!info?.remote) {
 		return {
 			kind: 'unavailable',
@@ -1163,32 +1230,36 @@ async function resolveAuthenticatedGitTarget(input: {
 		}
 	}
 
-	try {
-		await enforceWalletGuard({
-			env: input.env,
-			ownerId: ownerIdFromStored(access.resourceOrgId),
-			email: null,
-			actorUserId: authContext.user.userId,
-			guard: 'git',
-		})
-	} catch (error) {
+	const guard = yield* Effect.result(
+		legacy('enforceWalletGuard', () =>
+			enforceWalletGuard({
+				env: input.env,
+				ownerId: ownerIdFromStored(access.resourceOrgId),
+				email: null,
+				actorUserId: authContext.user!.userId,
+				guard: 'git',
+			}),
+		),
+	)
+	if (Result.isFailure(guard)) {
+		const error = guard.failure
 		if (isWalletGuardLimitError(error)) return { kind: 'rate_limited', error }
-		throw error
+		return yield* Effect.fail(error)
 	}
 
 	const artifactsScope = access.canWrite ? 'write' : 'read'
-	let token: Awaited<ReturnType<typeof repo.createToken>>
-	try {
-		token = await repo.createToken(
-			artifactsScope,
-			authenticatedGitTokenTtlSeconds,
-		)
-	} catch {
+	const minted = yield* Effect.result(
+		gitIo('ArtifactRepo.createToken', () =>
+			repo.createToken(artifactsScope, authenticatedGitTokenTtlSeconds),
+		),
+	)
+	if (Result.isFailure(minted)) {
 		return {
 			kind: 'unavailable',
 			message: `Failed to mint a ${artifactsScope} token for the artifact repository.`,
 		}
 	}
+	const token = minted.success
 	if (typeof token.plaintext !== 'string' || token.plaintext.length === 0) {
 		return {
 			kind: 'unavailable',
@@ -1222,16 +1293,18 @@ async function resolveAuthenticatedGitTarget(input: {
 					: null,
 		},
 	}
-}
+})
 
-async function resolveGitHttpProxyTarget(input: {
+const resolveGitHttpProxyTarget = Effect.fn(
+	'public-package-git-http.resolveGitHttpProxyTarget',
+)(function* (input: {
 	env: Env
 	username: string
 	kodyId: string
 	authorization: string | null
 	needWrite: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<
+}): Effect.fn.Return<
 	| { kind: 'ok'; target: ProxiedGitTarget }
 	| { kind: 'not_found' }
 	| { kind: 'redirect'; to: string }
@@ -1239,7 +1312,8 @@ async function resolveGitHttpProxyTarget(input: {
 	| { kind: 'unauthorized'; message?: string }
 	| { kind: 'forbidden'; message: string }
 	| { kind: 'unavailable'; message: string }
-	| { kind: 'rate_limited'; error: WalletGuardLimitError }
+	| { kind: 'rate_limited'; error: WalletGuardLimitError },
+	unknown
 > {
 	const credential = readGitHttpCredential(input.authorization)
 
@@ -1248,7 +1322,7 @@ async function resolveGitHttpProxyTarget(input: {
 	// `kody auth setup-git` (which sends kody_at_ on every kody.codes request)
 	// does not break anonymous-equivalent clones of public packages.
 	if (credential.kind === 'api_token') {
-		const authenticated = await resolveAuthenticatedGitTarget({
+		const authenticated = yield* resolveAuthenticatedGitTarget({
 			env: input.env,
 			username: input.username,
 			kodyId: input.kodyId,
@@ -1258,7 +1332,7 @@ async function resolveGitHttpProxyTarget(input: {
 		})
 		if (authenticated.kind !== 'not_found') return authenticated
 		if (input.needWrite) return { kind: 'not_found' }
-		const publicFallback = await resolvePublicGitTarget({
+		const publicFallback = yield* resolvePublicGitTarget({
 			env: input.env,
 			username: input.username,
 			kodyId: input.kodyId,
@@ -1280,7 +1354,7 @@ async function resolveGitHttpProxyTarget(input: {
 	// Anonymous: write always challenges; read uses public snapshot when listed.
 	if (input.needWrite) return { kind: 'auth_required' }
 
-	const publicResolved = await resolvePublicGitTarget({
+	const publicResolved = yield* resolvePublicGitTarget({
 		env: input.env,
 		username: input.username,
 		kodyId: input.kodyId,
@@ -1294,7 +1368,7 @@ async function resolveGitHttpProxyTarget(input: {
 	if (publicResolved.kind === 'redirect') return publicResolved
 	if (publicResolved.kind === 'unavailable') return publicResolved
 	return { kind: 'auth_required' }
-}
+})
 
 function stripTrailingSlash(value: string) {
 	return value.endsWith('/') ? value.slice(0, -1) : value
@@ -1327,7 +1401,7 @@ function gitSmartProtocolError(endpoint: GitHttpEndpoint, message: string) {
 }
 
 function responseForGitResolve(
-	resolved: Awaited<ReturnType<typeof resolveGitHttpProxyTarget>>,
+	resolved: Effect.Success<ReturnType<typeof resolveGitHttpProxyTarget>>,
 	endpoint: GitHttpEndpoint,
 ) {
 	switch (resolved.kind) {
@@ -1368,16 +1442,18 @@ function responseForGitResolve(
  * Push is allowed when the caller has `package:write`; package pushes move HEAD
  * only (no auto-publish). Existing Artifacts remotes are unchanged.
  */
-export async function handlePublicPackageGitHttpRequest(
+export const handlePublicPackageGitHttpRequest = Effect.fn(
+	'public-package-git-http.handlePublicPackageGitHttpRequest',
+)(function* (
 	request: Request,
 	env: Env,
 	waitUntil?: (promise: Promise<unknown>) => void,
-): Promise<Response | null> {
+) {
 	const url = new URL(request.url)
 	const parsed = parsePublicPackageGitHttpPath(url.pathname)
 	if (!parsed) return null
 
-	const rate = await enforcePublicGitRateLimit({ env, request })
+	const rate = yield* enforcePublicGitRateLimit({ env, request })
 	if (!rate.allowed) {
 		return rateLimitedResponse(
 			rate.retryAfterSeconds ?? publicGitRateLimit.windowSeconds,
@@ -1388,7 +1464,7 @@ export async function handlePublicPackageGitHttpRequest(
 		if (request.method !== 'POST') {
 			return methodNotAllowedResponse('POST')
 		}
-		const resolved = await resolveGitHttpProxyTarget({
+		const resolved = yield* resolveGitHttpProxyTarget({
 			env,
 			username: parsed.username,
 			kodyId: parsed.kodyId,
@@ -1404,10 +1480,10 @@ export async function handlePublicPackageGitHttpRequest(
 		const early = responseForGitResolve(resolved, { kind: 'receive-pack' })
 		if (early) return early
 		if (resolved.kind !== 'ok') return notFoundResponse()
-		try {
+		return yield* Effect.gen(function* () {
 			const { plainRepo } = resolved.target
 			if (plainRepo) {
-				return await proxyPlainRepoReceivePack({
+				return yield* proxyPlainRepoReceivePack({
 					env,
 					sourceId: plainRepo.sourceId,
 					ownerId: plainRepo.ownerId,
@@ -1416,17 +1492,21 @@ export async function handlePublicPackageGitHttpRequest(
 					token: resolved.target.tokenPlaintext,
 				})
 			}
-			return await proxyArtifactsReceivePack({
+			return yield* proxyArtifactsReceivePack({
 				env,
 				target: resolved.target,
 				request,
 			})
-		} catch {
-			return gitResultErrorResponse(
-				gitReceivePackService,
-				'Failed to proxy git-receive-pack to the artifact repository.',
-			)
-		}
+		}).pipe(
+			Effect.catchCause(() =>
+				Effect.sync(() =>
+					gitResultErrorResponse(
+						gitReceivePackService,
+						'Failed to proxy git-receive-pack to the artifact repository.',
+					),
+				),
+			),
+		)
 	}
 
 	if (parsed.kind === 'info-refs') {
@@ -1441,7 +1521,7 @@ export async function handlePublicPackageGitHttpRequest(
 			return methodNotAllowedResponse('GET, HEAD')
 		}
 
-		const resolved = await resolveGitHttpProxyTarget({
+		const resolved = yield* resolveGitHttpProxyTarget({
 			env,
 			username: parsed.username,
 			kodyId: parsed.kodyId,
@@ -1480,43 +1560,45 @@ export async function handlePublicPackageGitHttpRequest(
 			})
 		}
 
-		try {
-			return await proxyArtifactsInfoRefs({
-				target: resolved.target,
-				service:
-					service === gitReceivePackService
-						? gitReceivePackService
-						: gitUploadPackService,
-			})
-		} catch {
-			if (!resolved.target.snapshotCommit || needWrite) {
-				return gitAdvertisementErrorResponse(
-					service === gitReceivePackService
-						? gitReceivePackService
-						: gitUploadPackService,
-					'Failed to advertise refs for the artifact repository.',
-				)
-			}
-			const advertisement = buildUploadPackAdvertisement({
-				commit: resolved.target.snapshotCommit,
-				defaultBranch: resolved.target.defaultBranch,
-				agent: resolved.target.agent,
-			})
-			return new Response(Uint8Array.from(advertisement), {
-				status: 200,
-				headers: {
-					'Content-Type': 'application/x-git-upload-pack-advertisement',
-					'Cache-Control': 'no-store',
-				},
-			})
-		}
+		return yield* proxyArtifactsInfoRefs({
+			target: resolved.target,
+			service:
+				service === gitReceivePackService
+					? gitReceivePackService
+					: gitUploadPackService,
+		}).pipe(
+			Effect.catchCause(() =>
+				Effect.sync(() => {
+					if (!resolved.target.snapshotCommit || needWrite) {
+						return gitAdvertisementErrorResponse(
+							service === gitReceivePackService
+								? gitReceivePackService
+								: gitUploadPackService,
+							'Failed to advertise refs for the artifact repository.',
+						)
+					}
+					const advertisement = buildUploadPackAdvertisement({
+						commit: resolved.target.snapshotCommit,
+						defaultBranch: resolved.target.defaultBranch,
+						agent: resolved.target.agent,
+					})
+					return new Response(Uint8Array.from(advertisement), {
+						status: 200,
+						headers: {
+							'Content-Type': 'application/x-git-upload-pack-advertisement',
+							'Cache-Control': 'no-store',
+						},
+					})
+				}),
+			),
+		)
 	}
 
 	if (parsed.kind === 'upload-pack') {
 		if (request.method !== 'POST') {
 			return methodNotAllowedResponse('POST')
 		}
-		const resolved = await resolveGitHttpProxyTarget({
+		const resolved = yield* resolveGitHttpProxyTarget({
 			env,
 			username: parsed.username,
 			kodyId: parsed.kodyId,
@@ -1532,17 +1614,19 @@ export async function handlePublicPackageGitHttpRequest(
 		const early = responseForGitResolve(resolved, { kind: 'upload-pack' })
 		if (early) return early
 		if (resolved.kind !== 'ok') return notFoundResponse()
-		try {
-			return await proxyArtifactsUploadPack({
-				target: resolved.target,
-				request,
-			})
-		} catch {
-			return gitResultErrorResponse(
-				gitUploadPackService,
-				'Failed to proxy git-upload-pack to the artifact repository.',
-			)
-		}
+		return yield* proxyArtifactsUploadPack({
+			target: resolved.target,
+			request,
+		}).pipe(
+			Effect.catchCause(() =>
+				Effect.sync(() =>
+					gitResultErrorResponse(
+						gitUploadPackService,
+						'Failed to proxy git-upload-pack to the artifact repository.',
+					),
+				),
+			),
+		)
 	}
 
 	if (parsed.kind === 'repo-root') {
@@ -1556,7 +1640,7 @@ export async function handlePublicPackageGitHttpRequest(
 				kodyId: parsed.kodyId,
 			})
 		}
-		const resolved = await resolveGitHttpProxyTarget({
+		const resolved = yield* resolveGitHttpProxyTarget({
 			env,
 			username: parsed.username,
 			kodyId: parsed.kodyId,
@@ -1590,4 +1674,4 @@ export async function handlePublicPackageGitHttpRequest(
 	}
 
 	return notFoundResponse()
-}
+})

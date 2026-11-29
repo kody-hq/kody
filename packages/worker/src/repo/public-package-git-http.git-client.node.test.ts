@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { spawn, spawnSync } from 'node:child_process'
 import http from 'node:http'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -502,12 +503,14 @@ test('authenticated smart-HTTP failures are git ERR packets', async () => {
 		}),
 	])
 
-	const infoRefs = await handlePublicPackageGitHttpRequest(
-		new Request(
-			'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-receive-pack',
-			{ headers: { Authorization: authorization } },
+	const infoRefs = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request(
+				'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-receive-pack',
+				{ headers: { Authorization: authorization } },
+			),
+			envStub(),
 		),
-		envStub(),
 	)
 	expect(infoRefs!.status).toBe(200)
 	expect(infoRefs!.headers.get('Content-Type')).toBe(
@@ -523,16 +526,18 @@ test('authenticated smart-HTTP failures are git ERR packets', async () => {
 	expect(advertisement).not.toContain('artifacts.example.test')
 
 	access.canWrite = true
-	const receivePack = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/cloudflare.git/git-receive-pack', {
-			method: 'POST',
-			headers: {
-				Authorization: authorization,
-				'Content-Type': 'application/x-git-receive-pack-request',
-			},
-			body: '0000',
-		}),
-		envStub(),
+	const receivePack = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/cloudflare.git/git-receive-pack', {
+				method: 'POST',
+				headers: {
+					Authorization: authorization,
+					'Content-Type': 'application/x-git-receive-pack-request',
+				},
+				body: '0000',
+			}),
+			envStub(),
+		),
 	)
 	expect(receivePack!.status).toBe(200)
 	expect(receivePack!.headers.get('Content-Type')).toBe(
@@ -662,9 +667,8 @@ test.skipIf(!gitAvailable)(
 							? undefined
 							: new Uint8Array(body),
 				})
-				const response = await handlePublicPackageGitHttpRequest(
-					request,
-					envStub(),
+				const response = await Effect.runPromise(
+					handlePublicPackageGitHttpRequest(request, envStub()),
 				)
 				if (!response) {
 					res.writeHead(404)

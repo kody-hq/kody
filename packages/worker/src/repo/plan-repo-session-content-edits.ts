@@ -1,3 +1,10 @@
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+
 export type RepoSessionContentEditInstruction =
 	| {
 			kind: 'write'
@@ -46,18 +53,29 @@ export type RepoSessionContentEditPlan = {
  * state at batch start, so a batch of replaces on one path all derive from
  * the original contents and `applyEditPlan` keeps only the last write.
  */
-export async function planRepoSessionContentEdits(
+export const planRepoSessionContentEdits = Effect.fn(
+	'plan-repo-session-content-edits.planRepoSessionContentEdits',
+)(function* (
 	instructions: ReadonlyArray<RepoSessionContentEditInstruction>,
 	readFileIfExists: (path: string) => Promise<string | null>,
-): Promise<RepoSessionContentEditPlan> {
+): Effect.fn.Return<RepoSessionContentEditPlan, unknown> {
 	const overlay = new Map<string, string | null>()
 	const edits: Array<RepoSessionPlannedContentEdit> = []
 	let totalChanged = 0
 	for (const instruction of instructions) {
 		const previous = overlay.has(instruction.path)
 			? (overlay.get(instruction.path) ?? null)
-			: await readFileIfExists(instruction.path)
-		const content = plannedContentForInstruction(instruction, previous)
+			: yield* outbound(
+					'Workspace.readFileIfExists',
+					() => readFileIfExists(instruction.path),
+					{
+						timeout: Number.POSITIVE_INFINITY,
+					},
+				).pipe(Effect.mapError(outboundCause))
+		const content = yield* Effect.try({
+			try: () => plannedContentForInstruction(instruction, previous),
+			catch: (error) => error,
+		})
 		const changed = previous !== content
 		overlay.set(instruction.path, content)
 		edits.push({
@@ -74,7 +92,7 @@ export async function planRepoSessionContentEdits(
 		totalChanged,
 		totalInstructions: instructions.length,
 	}
-}
+})
 
 function plannedContentForInstruction(
 	instruction: RepoSessionContentEditInstruction,
@@ -145,12 +163,15 @@ function createTextMatcher(
 	if (options.wholeWord) {
 		source = `\\b(?:${source})\\b`
 	}
-	try {
-		return new RegExp(source, options.caseSensitive === false ? 'gi' : 'g')
-	} catch (error) {
+	const compiled = Result.try(
+		() => new RegExp(source, options.caseSensitive === false ? 'gi' : 'g'),
+	)
+	if (Result.isFailure(compiled)) {
+		const error = compiled.failure
 		const message = error instanceof Error ? error.message : String(error)
 		throw new Error(`Invalid search pattern: ${message}`)
 	}
+	return compiled.success
 }
 
 function escapeRegExp(value: string) {

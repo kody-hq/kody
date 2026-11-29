@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -12,14 +13,16 @@ test('listUserRepos joins entity_sources without ambiguous columns and prefers i
 	const db = createD1FromSqlite(sqlite)
 	const now = '2026-09-14T00:00:00.000Z'
 
-	await insertUserRepo(db, {
-		id: 'repo-indexed',
-		user_id: ownerIdFromStored('user-1'),
-		name: 'indexed-notes',
-		description: 'has both commits',
-		created_at: now,
-		updated_at: now,
-	})
+	await Effect.runPromise(
+		insertUserRepo(db, {
+			id: 'repo-indexed',
+			user_id: ownerIdFromStored('user-1'),
+			name: 'indexed-notes',
+			description: 'has both commits',
+			created_at: now,
+			updated_at: now,
+		}),
+	)
 	await insertEntitySource(db, {
 		id: 'source-indexed',
 		user_id: ownerIdFromStored('user-1'),
@@ -36,14 +39,16 @@ test('listUserRepos joins entity_sources without ambiguous columns and prefers i
 		updated_at: now,
 	})
 
-	await insertUserRepo(db, {
-		id: 'repo-published',
-		user_id: ownerIdFromStored('user-1'),
-		name: 'published-notes',
-		description: null,
-		created_at: now,
-		updated_at: now,
-	})
+	await Effect.runPromise(
+		insertUserRepo(db, {
+			id: 'repo-published',
+			user_id: ownerIdFromStored('user-1'),
+			name: 'published-notes',
+			description: null,
+			created_at: now,
+			updated_at: now,
+		}),
+	)
 	await insertEntitySource(db, {
 		id: 'source-published',
 		user_id: ownerIdFromStored('user-1'),
@@ -60,25 +65,29 @@ test('listUserRepos joins entity_sources without ambiguous columns and prefers i
 		updated_at: now,
 	})
 
-	await insertUserRepo(db, {
-		id: 'repo-empty',
-		user_id: ownerIdFromStored('user-1'),
-		name: 'empty-notes',
-		description: null,
-		created_at: now,
-		updated_at: now,
-	})
+	await Effect.runPromise(
+		insertUserRepo(db, {
+			id: 'repo-empty',
+			user_id: ownerIdFromStored('user-1'),
+			name: 'empty-notes',
+			description: null,
+			created_at: now,
+			updated_at: now,
+		}),
+	)
 
-	await insertUserRepo(db, {
-		id: 'repo-other',
-		user_id: ownerIdFromStored('user-2'),
-		name: 'other-notes',
-		description: null,
-		created_at: now,
-		updated_at: now,
-	})
+	await Effect.runPromise(
+		insertUserRepo(db, {
+			id: 'repo-other',
+			user_id: ownerIdFromStored('user-2'),
+			name: 'other-notes',
+			description: null,
+			created_at: now,
+			updated_at: now,
+		}),
+	)
 
-	const repos = await listUserRepos(db, 'user-1')
+	const repos = await Effect.runPromise(listUserRepos(db, 'user-1'))
 	expect(repos.map((repo) => [repo.id, repo.name, repo.iconCommit])).toEqual([
 		['repo-empty', 'empty-notes', null],
 		['repo-indexed', 'indexed-notes', 'idx-new'],
