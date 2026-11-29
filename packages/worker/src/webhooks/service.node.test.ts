@@ -51,51 +51,55 @@ import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 vi.mock('#worker/credentials/self-published-package-guard.ts', () => ({
-	assertSelfPublishedPackageResolvesNothing: async () => {},
+	assertSelfPublishedPackageResolvesNothing: () => Effect.void,
 }))
 
 vi.mock('#mcp/secrets/service.ts', () => {
-	const resolveSecret = vi.fn(async (_input: unknown) => ({
-		found: true,
-		credentialId: 'cred-legacy-webhook-secret',
-		value: 'legacy-sentry-webhook-secret',
-		allowedHosts: [],
-		allowedPackages: ['pkg-1'],
-		scope: 'user',
-	}))
+	const resolveSecret = vi.fn((_input: unknown) =>
+		Effect.succeed({
+			found: true,
+			credentialId: 'cred-legacy-webhook-secret',
+			value: 'legacy-sentry-webhook-secret',
+			allowedHosts: [],
+			allowedPackages: ['pkg-1'],
+			scope: 'user',
+		}),
+	)
 	return {
 		resolveSecret,
-		findSecretForUse: vi.fn(async (input: unknown) => {
-			const resolved = await resolveSecret(input)
-			const { value: _value, ...found } = resolved
-			return { found, readValue: async () => resolved }
-		}),
+		findSecretForUse: vi.fn(
+			Effect.fnUntraced(function* (input: unknown) {
+				const resolved = yield* resolveSecret(input)
+				const { value: _value, ...found } = resolved
+				return { found, readValue: () => Effect.succeed(resolved) }
+			}),
+		),
 	}
 })
 
 vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 	resolveSavedPackage: vi.fn(
-		async (input: { userId: string; packageIdOrKodyId: string }) => {
+		(input: { userId: string; packageIdOrKodyId: string }) => {
 			if (
 				input.packageIdOrKodyId === 'pkg-1' ||
 				input.packageIdOrKodyId === 'sentry-bridge'
 			) {
-				return {
+				return Effect.succeed({
 					id: 'pkg-1',
 					kodyId: 'sentry-bridge',
 					name: '@owner/sentry-bridge',
 					userId: input.userId,
 					sourceId: 'src-1',
-				}
+				})
 			}
-			return null
+			return Effect.succeed(null)
 		},
 	),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	listSavedPackagesByUserId: vi.fn(
-		async (_db: unknown, input: { userId: string }) => [
+	listSavedPackagesByUserId: vi.fn((_db: unknown, input: { userId: string }) =>
+		Effect.succeed([
 			{
 				id: 'pkg-1',
 				userId: ownerIdFromStored(input.userId),
@@ -112,37 +116,39 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 				createdAt: '2026-07-24T00:00:00.000Z',
 				updatedAt: '2026-07-24T00:00:00.000Z',
 			},
-		],
+		]),
 	),
 	resolveSavedPackageRef: vi.fn(),
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
-	loadPackageManifestBySourceId: vi.fn(async () => ({
-		manifest: {
-			name: '@owner/sentry-bridge',
-			exports: {
-				'./handle-sentry-webhook': './src/handle-sentry-webhook.ts',
-			},
-			kody: {
-				id: 'sentry-bridge',
-				description: 'Sentry bridge',
-				webhooks: [
-					{
-						name: 'sentry',
-						export: './handle-sentry-webhook',
-						responseMode: 'ack',
-						verification: {
-							type: 'hmac-sha256',
-							header: 'sentry-hook-signature',
-							secretName: 'sentryWebhookSecret',
-							encoding: 'hex',
+	loadPackageManifestBySourceId: vi.fn(() =>
+		Effect.succeed({
+			manifest: {
+				name: '@owner/sentry-bridge',
+				exports: {
+					'./handle-sentry-webhook': './src/handle-sentry-webhook.ts',
+				},
+				kody: {
+					id: 'sentry-bridge',
+					description: 'Sentry bridge',
+					webhooks: [
+						{
+							name: 'sentry',
+							export: './handle-sentry-webhook',
+							responseMode: 'ack',
+							verification: {
+								type: 'hmac-sha256',
+								header: 'sentry-hook-signature',
+								secretName: 'sentryWebhookSecret',
+								encoding: 'hex',
+							},
 						},
-					},
-				],
+					],
+				},
 			},
-		},
-	})),
+		}),
+	),
 }))
 
 function createEnv() {
@@ -258,18 +264,20 @@ test('minting never turns a webhook on: it links to Approve until someone has, a
 
 	// An enablement from before this change (migrated, or minted under the old
 	// shortcut) keeps working, and the mint no longer asks for approval.
-	const existing = await insertEnablement({
-		db,
-		enablement: {
-			orgId: ownerIdFromStored(userId),
-			packageId: 'pkg-1',
-			triggerKind: 'webhook',
-			triggerName: 'sentry',
-			instanceId: parseWebhookUrlHandle(minted.handle)!,
-			enablerUserId: personIdFromStored(userId),
-			origin: 'migrated',
-		},
-	})
+	const existing = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: {
+				orgId: ownerIdFromStored(userId),
+				packageId: 'pkg-1',
+				triggerKind: 'webhook',
+				triggerName: 'sentry',
+				instanceId: parseWebhookUrlHandle(minted.handle)!,
+				enablerUserId: personIdFromStored(userId),
+				origin: 'migrated',
+			},
+		}),
+	)
 	expect((await mintWebhookUrlForUser(input)).approvalUrl).toBeNull()
 	expect((await rotateWebhookUrlForUser(input)).approvalUrl).toBeNull()
 	expect(await webhookEnablements()).toEqual([
@@ -280,11 +288,13 @@ test('minting never turns a webhook on: it links to Approve until someone has, a
 	])
 
 	// An off enablement no longer counts as approval.
-	await disableEnablement({
-		db,
-		orgId: ownerIdFromStored(userId),
-		id: existing.id,
-	})
+	await Effect.runPromise(
+		disableEnablement({
+			db,
+			orgId: ownerIdFromStored(userId),
+			id: existing.id,
+		}),
+	)
 	expect(await listNow()).toMatchObject([
 		{ approved: false, approvalUrl: minted.approvalUrl },
 	])
@@ -380,10 +390,12 @@ test('mint/list/rotate webhooks are package-centered and user-scoped', async () 
 	const endpointId = parseWebhookUrlHandle(rotated.handle)!
 	expect(stored?.id).toBe(endpointId)
 	expect(stored?.url_secret_encrypted).toBeTruthy()
-	const rotatedSecret = await decryptWebhookUrlSecret(
-		env,
-		stored!.url_secret_encrypted,
-		userWebhookUrlSecretContext(ownerIdFromStored(userId), endpointId),
+	const rotatedSecret = await Effect.runPromise(
+		decryptWebhookUrlSecret(
+			env,
+			stored!.url_secret_encrypted,
+			userWebhookUrlSecretContext(ownerIdFromStored(userId), endpointId),
+		),
 	)
 	const previousSecret = urlSecretOf(revealed.url)
 	expect(rotatedSecret).not.toBe(previousSecret)
@@ -518,10 +530,12 @@ test('first mint that loses the id race retries with the persisted endpoint id',
 		.first<{ url_secret_hash: string; url_secret_encrypted: string }>()
 	expect(stored?.url_secret_encrypted).toBeTruthy()
 	expect(stored?.url_secret_encrypted).not.toBe('stale-ciphertext')
-	const mintedSecret = await decryptWebhookUrlSecret(
-		env,
-		stored!.url_secret_encrypted,
-		userWebhookUrlSecretContext(ownerIdFromStored(userId), winnerId),
+	const mintedSecret = await Effect.runPromise(
+		decryptWebhookUrlSecret(
+			env,
+			stored!.url_secret_encrypted,
+			userWebhookUrlSecretContext(ownerIdFromStored(userId), winnerId),
+		),
 	)
 	expect(stored?.url_secret_hash).toBe(await hashWebhookUrlSecret(mintedSecret))
 
@@ -565,26 +579,27 @@ test.each([
 		const sentryManifest = vi
 			.mocked(loadPackageManifestBySourceId)
 			.getMockImplementation()!
-		const unsignedManifest = async () => ({
-			manifest: {
-				name: '@owner/sentry-bridge',
-				exports: {
-					'./handle-sentry-webhook': './src/handle-sentry-webhook.ts',
+		const unsignedManifest = () =>
+			Effect.succeed({
+				manifest: {
+					name: '@owner/sentry-bridge',
+					exports: {
+						'./handle-sentry-webhook': './src/handle-sentry-webhook.ts',
+					},
+					kody: {
+						id: 'sentry-bridge',
+						description: 'Sentry bridge',
+						webhooks: [
+							{
+								name: 'sentry',
+								export: './handle-sentry-webhook',
+								responseMode: 'ack',
+								...verification,
+							},
+						],
+					},
 				},
-				kody: {
-					id: 'sentry-bridge',
-					description: 'Sentry bridge',
-					webhooks: [
-						{
-							name: 'sentry',
-							export: './handle-sentry-webhook',
-							responseMode: 'ack',
-							...verification,
-						},
-					],
-				},
-			},
-		})
+			})
 		vi.mocked(loadPackageManifestBySourceId).mockImplementation(
 			unsignedManifest as never,
 		)
@@ -685,18 +700,20 @@ test('a URL minted for a webhook the package no longer declares is listed as orp
 		)
 		.bind(stale.endpointId)
 		.run()
-	const approval = await insertEnablement({
-		db,
-		enablement: {
-			orgId: ownerIdFromStored(userId),
-			packageId: 'pkg-1',
-			triggerKind: 'webhook',
-			triggerName: 'ship-report',
-			instanceId: stale.endpointId,
-			enablerUserId: personIdFromStored(userId),
-			origin: 'migrated',
-		},
-	})
+	const approval = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: {
+				orgId: ownerIdFromStored(userId),
+				packageId: 'pkg-1',
+				triggerKind: 'webhook',
+				triggerName: 'ship-report',
+				instanceId: stale.endpointId,
+				enablerUserId: personIdFromStored(userId),
+				origin: 'migrated',
+			},
+		}),
+	)
 	const listing = () =>
 		listWebhooksForUser({
 			env,

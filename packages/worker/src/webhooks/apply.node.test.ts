@@ -6,6 +6,7 @@ import {
 	userWebhookHmacSecretContext,
 } from '#mcp/secrets/crypto.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import type { ResolvedSecret } from '#mcp/secrets/service.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
@@ -47,11 +48,16 @@ const integrationMocks = vi.hoisted(() => ({
 }))
 
 const secretMocks = vi.hoisted(() => ({
-	resolveSecret: vi.fn(),
+	resolveSecret:
+		vi.fn<
+			(
+				...args: Array<unknown>
+			) => Promise<Omit<ResolvedSecret, 'credentialId' | 'placement'>>
+		>(),
 }))
 
 vi.mock('#worker/credentials/self-published-package-guard.ts', () => ({
-	assertSelfPublishedPackageResolvesNothing: async () => {},
+	assertSelfPublishedPackageResolvesNothing: () => Effect.void,
 }))
 
 vi.mock('#worker/integrations/service.ts', () => ({
@@ -65,8 +71,11 @@ vi.mock('#worker/integrations/service.ts', () => ({
 
 vi.mock('#worker/integrations/credentials.ts', () => ({
 	resolveIntegrationAccessToken: (...args: Array<unknown>) =>
-		integrationMocks.resolveIntegrationAccessToken(...args),
-	findIntegrationCredentialId: async () => 'cred-integration',
+		Effect.tryPromise({
+			try: () => integrationMocks.resolveIntegrationAccessToken(...args),
+			catch: (error) => error,
+		}),
+	findIntegrationCredentialId: () => Effect.succeed('cred-integration'),
 }))
 
 vi.mock('#worker/integrations/package-access.ts', async (importOriginal) => ({
@@ -74,7 +83,10 @@ vi.mock('#worker/integrations/package-access.ts', async (importOriginal) => ({
 		typeof import('#worker/integrations/package-access.ts')
 	>()),
 	assertCanUseIntegration: (...args: Array<unknown>) =>
-		integrationMocks.assertCanUseIntegration(...args),
+		Effect.tryPromise({
+			try: () => integrationMocks.assertCanUseIntegration(...args),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#worker/integrations/token-refresh.ts', async (importOriginal) => ({
@@ -82,42 +94,52 @@ vi.mock('#worker/integrations/token-refresh.ts', async (importOriginal) => ({
 		typeof import('#worker/integrations/token-refresh.ts')
 	>()),
 	refreshIntegrationTokens: (...args: Array<unknown>) =>
-		integrationMocks.refreshIntegrationTokens(...args),
+		Effect.tryPromise({
+			try: () => integrationMocks.refreshIntegrationTokens(...args),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 	resolveSavedPackage: vi.fn(
-		async (input: { userId: string; packageIdOrKodyId: string }) => {
+		(input: { userId: string; packageIdOrKodyId: string }) => {
 			if (
 				input.packageIdOrKodyId === 'pkg-1' ||
 				input.packageIdOrKodyId === 'sentry-bridge'
 			) {
-				return {
+				return Effect.succeed({
 					id: 'pkg-1',
 					kodyId: 'sentry-bridge',
 					name: '@owner/sentry-bridge',
 					userId: input.userId,
 					sourceId: 'src-1',
-				}
+				})
 			}
-			return null
+			return Effect.succeed(null)
 		},
 	),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	listSavedPackagesByUserId: vi.fn(async () => []),
+	listSavedPackagesByUserId: vi.fn(() => Effect.succeed([])),
 	resolveSavedPackageRef: vi.fn(),
 }))
 
 vi.mock('#mcp/secrets/service.ts', () => ({
 	resolveSecret: (...args: Array<unknown>) =>
-		secretMocks.resolveSecret(...args),
-	findSecretForUse: async (input: unknown) => {
-		const resolved = await secretMocks.resolveSecret(input)
-		const { value: _value, ...found } = resolved
-		return { found, readValue: async () => resolved }
-	},
+		Effect.tryPromise({
+			try: () => secretMocks.resolveSecret(...args),
+			catch: (error) => error,
+		}),
+	findSecretForUse: (input: unknown) =>
+		Effect.gen(function* () {
+			const resolved = yield* Effect.tryPromise({
+				try: () => secretMocks.resolveSecret(input),
+				catch: (error) => error,
+			})
+			const { value: _value, ...found } = resolved
+			return { found, readValue: () => Effect.succeed(resolved) }
+		}),
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
@@ -238,37 +260,39 @@ async function setupOwner(
 		verificationMode === 'secret-name'
 			? (input.legacySecretValue ?? 'legacy_minted_hmac_value')
 			: null
-	vi.mocked(loadPackageManifestBySourceId).mockResolvedValue({
-		manifest: {
-			name: '@owner/sentry-bridge',
-			exports: {
-				'./handle-sentry-webhook': './src/handle-sentry-webhook.ts',
+	vi.mocked(loadPackageManifestBySourceId).mockReturnValue(
+		Effect.succeed({
+			manifest: {
+				name: '@owner/sentry-bridge',
+				exports: {
+					'./handle-sentry-webhook': './src/handle-sentry-webhook.ts',
+				},
+				kody: {
+					id: 'sentry-bridge',
+					description: 'Sentry bridge',
+					webhooks: [
+						{
+							name: 'sentry',
+							export: './handle-sentry-webhook',
+							responseMode: 'ack',
+							...(verificationMode
+								? {
+										verification: {
+											type: 'hmac-sha256',
+											header: 'x-hub-signature-256',
+											encoding: 'hex',
+											...(verificationMode === 'secret-name'
+												? { secretName: 'githubWebhookSecret' }
+												: {}),
+										},
+									}
+								: {}),
+						},
+					],
+				},
 			},
-			kody: {
-				id: 'sentry-bridge',
-				description: 'Sentry bridge',
-				webhooks: [
-					{
-						name: 'sentry',
-						export: './handle-sentry-webhook',
-						responseMode: 'ack',
-						...(verificationMode
-							? {
-									verification: {
-										type: 'hmac-sha256',
-										header: 'x-hub-signature-256',
-										encoding: 'hex',
-										...(verificationMode === 'secret-name'
-											? { secretName: 'githubWebhookSecret' }
-											: {}),
-									},
-								}
-							: {}),
-					},
-				],
-			},
-		},
-	} as never)
+		} as never),
+	)
 	const userId = testStableUserIdFromEmail('owner@example.com')
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
@@ -670,10 +694,12 @@ test('webhookUrlApply injects JSON-escaped {{webhookSecret}} from package-owned 
 		.bind(endpointId)
 		.first<{ hmac_secret_encrypted: string }>()
 	expect(row?.hmac_secret_encrypted).toBeTruthy()
-	const plaintext = await decryptWebhookHmacSecret(
-		env,
-		row!.hmac_secret_encrypted,
-		userWebhookHmacSecretContext(ownerIdFromStored(userId), endpointId!),
+	const plaintext = await Effect.runPromise(
+		decryptWebhookHmacSecret(
+			env,
+			row!.hmac_secret_encrypted,
+			userWebhookHmacSecretContext(ownerIdFromStored(userId), endpointId!),
+		),
 	)
 	using fetchMock = fetchResponding(JSON.stringify({ id: 99 }), {
 		status: 201,
@@ -701,10 +727,12 @@ test('webhookUrlApply injects the default signing secret when the manifest decla
 		.bind(endpointId)
 		.first<{ hmac_secret_encrypted: string | null }>()
 	expect(row?.hmac_secret_encrypted).toBeTruthy()
-	const plaintext = await decryptWebhookHmacSecret(
-		env,
-		row!.hmac_secret_encrypted!,
-		userWebhookHmacSecretContext(ownerIdFromStored(userId), endpointId),
+	const plaintext = await Effect.runPromise(
+		decryptWebhookHmacSecret(
+			env,
+			row!.hmac_secret_encrypted!,
+			userWebhookHmacSecretContext(ownerIdFromStored(userId), endpointId),
+		),
 	)
 	using fetchMock = fetchResponding(JSON.stringify({ id: 7 }), {
 		status: 201,
@@ -826,23 +854,27 @@ const teamOrgId = 'org-kody-team'
  * injected URL must name the owning namespace, never the acting person.
  */
 async function setupTeamOrgPackage() {
-	vi.mocked(loadPackageManifestBySourceId).mockResolvedValue({
-		manifest: {
-			name: '@kody/sentry-bridge',
-			exports: { './handle-sentry-webhook': './src/handle-sentry-webhook.ts' },
-			kody: {
-				id: 'sentry-bridge',
-				description: 'Sentry bridge',
-				webhooks: [
-					{
-						name: 'sentry',
-						export: './handle-sentry-webhook',
-						responseMode: 'ack',
-					},
-				],
+	vi.mocked(loadPackageManifestBySourceId).mockReturnValue(
+		Effect.succeed({
+			manifest: {
+				name: '@kody/sentry-bridge',
+				exports: {
+					'./handle-sentry-webhook': './src/handle-sentry-webhook.ts',
+				},
+				kody: {
+					id: 'sentry-bridge',
+					description: 'Sentry bridge',
+					webhooks: [
+						{
+							name: 'sentry',
+							export: './handle-sentry-webhook',
+							responseMode: 'ack',
+						},
+					],
+				},
 			},
-		},
-	} as never)
+		} as never),
+	)
 	const personId = testStableUserIdFromEmail('kent@example.com')
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
@@ -885,7 +917,9 @@ async function setupTeamOrgPackage() {
 			)
 			.bind(teamOrgId, personId, now),
 	])
-	const binding = await loadOrgBindingForSlug(db, personId, 'kody')
+	const binding = await Effect.runPromise(
+		loadOrgBindingForSlug(db, personId, 'kody'),
+	)
 	if (!binding) throw new Error('expected team org membership')
 	const mcpUser = {
 		userId: personIdFromStored(personId),
@@ -955,7 +989,7 @@ test('webhookUrlApply injects the owning team org namespace, not the acting pers
 	})
 	// Ingress resolves the namespace to the org that owns the endpoint row.
 	await expect(
-		findPublicOwnerIdentityByHandle({ db, handle: 'kody' }),
+		Effect.runPromise(findPublicOwnerIdentityByHandle({ db, handle: 'kody' })),
 	).resolves.toEqual({ handle: 'kody', ownerId: teamOrgId })
 	const endpoint = await db
 		.prepare(

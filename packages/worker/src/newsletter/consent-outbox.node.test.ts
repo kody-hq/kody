@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -9,8 +10,11 @@ const mocks = vi.hoisted(() => ({
 	dispatchAdminPackageSubscriptionEvent: vi.fn(),
 }))
 vi.mock('#worker/package-invocations/admin-package-subscriptions.ts', () => ({
-	dispatchAdminPackageSubscriptionEvent:
-		mocks.dispatchAdminPackageSubscriptionEvent,
+	dispatchAdminPackageSubscriptionEvent: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mocks.dispatchAdminPackageSubscriptionEvent(...args),
+			catch: (error) => error,
+		}),
 }))
 
 const {

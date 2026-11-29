@@ -8,6 +8,7 @@ import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import {
 	d1,
+	durableObject,
 	outboundCause,
 	OutboundCallError,
 } from '@kody-internal/shared/effect/outbound.ts'
@@ -29,7 +30,7 @@ import {
 	type ConnectionUsageWindowKey,
 } from '#universal/connection-usage.ts'
 import { orgResourcePath } from '#universal/org-pages.ts'
-import { jobsData } from '#worker/jobs/jobs-data.ts'
+import { jobsData, jobsService } from '#worker/jobs/jobs-data.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { connectionUsageRetentionDays } from '#worker/usage/connection-usage-rollup.ts'
 import { loadPackageAttributionLabels } from '#worker/usage/credit-attribution.ts'
@@ -209,7 +210,12 @@ const loadJobNames = Effect.fn('connection-usage.loadJobNames')(function* (
 	{
 		const attempt = yield* Effect.result(
 			Effect.gen(function* () {
-				const rows = yield* jobsData(env).listJobsForUser({ userId: orgId })
+				const service = jobsService(env)
+				const rows = yield* service
+					? durableObject('connection-usage.loadJobNames.listJobsForUser', () =>
+							service.listJobsForUser({ userId: orgId }),
+						)
+					: jobsData(env).listJobsForUser({ userId: orgId })
 				return new Map(rows.map((row) => [row.record.id, row.record.name]))
 			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 		)

@@ -185,13 +185,13 @@ export const listEnabledMcpServerRefsCached = Effect.fn(
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 }): Effect.fn.Return<ReadonlyArray<EnabledMcpServerRef>, unknown> {
-		return yield* enabledMcpServerRefsCache.getOrCreate({
-			cacheKey: input.userId,
-			create: () =>
-				listEnabledMcpServerRefs(input).pipe(
-					Effect.map((refs) => Object.freeze(refs)),
-				),
-		})
+	return yield* enabledMcpServerRefsCache.getOrCreate({
+		cacheKey: input.userId,
+		create: () =>
+			listEnabledMcpServerRefs(input).pipe(
+				Effect.map((refs) => Object.freeze(refs)),
+			),
+	})
 })
 
 export const listVisibleEnabledMcpServerRefsCached = Effect.fn(
@@ -332,16 +332,16 @@ export const addMcpServer = Effect.fn(
 		// Roll back the hub registration so a failed insert does not leave
 		// orphaned connection state (or OAuth data) with no D1 record to
 		// manage it.
-		yield* Effect.exit(hub.removeServer({ serverId: row.id }))
+		yield* Effect.asVoid(Effect.exit(hub.removeServer({ serverId: row.id })))
 		return yield* Effect.fail(Cause.squash(insertExit.cause))
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
 	yield* recordCredentialAudit(input.audit, {
-			orgId: input.userId,
-			credential: { id: row.id, kind: 'mcp-server', name },
-			action: credentialAuditActions.created,
-			details: { fields: [] },
-		})
+		orgId: input.userId,
+		credential: { id: row.id, kind: 'mcp-server', name },
+		action: credentialAuditActions.created,
+		details: { fields: [] },
+	})
 	const lastErrorJson = connection.lastError
 		? stringifyMcpServerLastError(connection.lastError)
 		: null
@@ -406,18 +406,18 @@ export const setMcpServerEnabled = Effect.fn(
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
 	if (Boolean(existing.enabled) !== input.enabled) {
 		yield* recordCredentialAudit(input.audit, {
-				orgId: input.userId,
-				credential: {
-					id: existing.id,
-					kind: 'mcp-server',
-					name: existing.name,
-				},
-				action: credentialAuditActions.enabledChanged,
-				details: {
-					enabled: { before: Boolean(existing.enabled), after: input.enabled },
-					fields: ['enabled'],
-				},
-			})
+			orgId: input.userId,
+			credential: {
+				id: existing.id,
+				kind: 'mcp-server',
+				name: existing.name,
+			},
+			action: credentialAuditActions.enabledChanged,
+			details: {
+				enabled: { before: Boolean(existing.enabled), after: input.enabled },
+				fields: ['enabled'],
+			},
+		})
 	}
 	return toMetadata(row)
 })
@@ -528,15 +528,15 @@ export const deleteMcpServer = Effect.fn(
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
 	if (deleted) {
 		yield* recordCredentialAudit(input.audit, {
-				orgId: input.userId,
-				credential: {
-					id: existing.id,
-					kind: 'mcp-server',
-					name: existing.name,
-				},
-				action: credentialAuditActions.deleted,
-				details: { fields: [] },
-			})
+			orgId: input.userId,
+			credential: {
+				id: existing.id,
+				kind: 'mcp-server',
+				name: existing.name,
+			},
+			action: credentialAuditActions.deleted,
+			details: { fields: [] },
+		})
 	}
 	return deleted
 })
@@ -574,10 +574,10 @@ export const setMcpServerPreRegisteredOAuthClient = Effect.fn(
 		? {
 				clientId: input.client.clientId,
 				sealedClientSecret: yield* encryptMcpServerOAuthClientSecret(
-							input.env,
-							input.client!.clientSecret,
-							mcpServerOAuthClientSecretContext(existing.id),
-						),
+					input.env,
+					input.client!.clientSecret,
+					mcpServerOAuthClientSecretContext(existing.id),
+				),
 			}
 		: null
 	const hub = createMcpClientHubClient({
@@ -724,9 +724,9 @@ export const lockMcpServerToPackage = Effect.fn(
 		)
 	}
 	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
-				userId: input.userId,
-				packageId,
-			})
+		userId: input.userId,
+		packageId,
+	})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new McpCallerError('Saved package not found for this user.'),
@@ -781,51 +781,53 @@ export const persistMcpServerLastErrorIfChanged = Effect.fn(
 	state: string
 	lastError: McpServerLastError | null
 }): Effect.fn.Return<void> {
-	yield* Effect.exit(
-		Effect.gen(function* () {
-			const existing = yield* getMcpServerSettingById({
-				env: input.env,
-				userId: input.userId,
-				id: input.id,
-			})
-			if (!existing) return
-			const lastError = input.lastError
-			if (
-				lastError &&
-				input.state === 'ready' &&
-				isMcpOAuthMissingRefreshGrantLastError(lastError)
-			) {
-				if (existing.lastError === lastError.message) return
-				yield* setMcpServerLastError({
+	yield* Effect.asVoid(
+		Effect.exit(
+			Effect.gen(function* () {
+				const existing = yield* getMcpServerSettingById({
 					env: input.env,
 					userId: input.userId,
 					id: input.id,
-					lastError,
 				})
-				return
-			}
-			if (
-				input.state === 'ready' ||
-				(input.state === 'authenticating' && !input.lastError)
-			) {
-				if (existing.lastError) {
+				if (!existing) return
+				const lastError = input.lastError
+				if (
+					lastError &&
+					input.state === 'ready' &&
+					isMcpOAuthMissingRefreshGrantLastError(lastError)
+				) {
+					if (existing.lastError === lastError.message) return
 					yield* setMcpServerLastError({
 						env: input.env,
 						userId: input.userId,
 						id: input.id,
-						lastError: null,
+						lastError,
 					})
+					return
 				}
-				return
-			}
-			if (!input.lastError) return
-			if (existing.lastError === input.lastError.message) return
-			yield* setMcpServerLastError({
-				env: input.env,
-				userId: input.userId,
-				id: input.id,
-				lastError: input.lastError,
-			})
-		}),
+				if (
+					input.state === 'ready' ||
+					(input.state === 'authenticating' && !input.lastError)
+				) {
+					if (existing.lastError) {
+						yield* setMcpServerLastError({
+							env: input.env,
+							userId: input.userId,
+							id: input.id,
+							lastError: null,
+						})
+					}
+					return
+				}
+				if (!input.lastError) return
+				if (existing.lastError === input.lastError.message) return
+				yield* setMcpServerLastError({
+					env: input.env,
+					userId: input.userId,
+					id: input.id,
+					lastError: input.lastError,
+				})
+			}),
+		),
 	)
 })

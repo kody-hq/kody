@@ -93,10 +93,12 @@ test('package provenance enrichment marks outdated only when the pin is not an a
 		id: 'listing-1',
 		sourceId: 'listing-source-1',
 	})
-	mocks.getEntitySourceById.mockResolvedValue({
-		repo_id: 'listing-origin-repo',
-		published_commit: 'unrelated-fork-sha',
-	})
+	mocks.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			repo_id: 'listing-origin-repo',
+			published_commit: 'unrelated-fork-sha',
+		}),
+	)
 	const resolvedRepoIds: Array<string | null> = []
 	mocks.listingPinIsAncestorOfForkTip.mockImplementation(
 		async (input: {

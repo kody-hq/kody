@@ -90,7 +90,12 @@ const { mockModule, pickMocks } = vi.hoisted(() => {
 		readArtifactSourceSnapshot: vi.fn(async () => null),
 	}
 	const pickMocks = (...names: Array<keyof typeof mockModule>) =>
-		Object.fromEntries(names.map((name) => [name, mockModule[name]]))
+		Object.fromEntries(
+			names.map((name) => [
+				name,
+				effectMock<never[], unknown>(mockModule[name]),
+			]),
+		)
 	return { mockModule, pickMocks }
 })
 
@@ -153,7 +158,7 @@ vi.mock('#worker/repo/artifacts.ts', async (importOriginal) => {
 		await importOriginal<typeof import('#worker/repo/artifacts.ts')>()
 	return {
 		...actual,
-		resolveArtifactSourceHead: mockModule.resolveArtifactSourceHead,
+		resolveArtifactSourceHead: effectMock(mockModule.resolveArtifactSourceHead),
 	}
 })
 vi.mock('#worker/repo/artifact-file.ts', () =>
@@ -221,7 +226,9 @@ vi.mock('./package-url.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageUrl>()),
 	deletePackageSlugRedirects: effectMock(mockModule.deletePackageSlugRedirects),
 }))
-vi.mock('#app/data-cache.ts', () => pickMocks('invalidateCommunityPublicCache'))
+vi.mock('#app/data-cache.ts', () => ({
+	invalidateCommunityPublicCache: mockModule.invalidateCommunityPublicCache,
+}))
 vi.mock('./snapshot.ts', () => ({
 	...pickMocks('deleteCommunitySnapshot'),
 	deleteCommunitySnapshot: effectMock(mockModule.deleteCommunitySnapshot),
@@ -829,7 +836,7 @@ test('forkCommunityListing concurrent double submit creates one fork and returns
 	await vi.waitFor(() =>
 		expect(mockModule.syncArtifactSourceSnapshot).toHaveBeenCalledTimes(1),
 	)
-	const onWaiting = vi.fn()
+	const onWaiting = vi.fn(() => Effect.void)
 	const second = fork({ ...input, onWaiting })
 	await vi.waitFor(() => expect(onWaiting).toHaveBeenCalledTimes(1))
 	releaseSync()

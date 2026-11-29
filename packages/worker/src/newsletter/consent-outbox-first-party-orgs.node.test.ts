@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -15,43 +16,59 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	listSavedPackagesByUserId: mocks.listSavedPackagesByUserId,
-	listSavedPackagesByIds: vi.fn(async () => []),
+	listSavedPackagesByUserId: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mocks.listSavedPackagesByUserId(...args),
+			catch: (error) => error,
+		}),
+	listSavedPackagesByIds: vi.fn(() => Effect.succeed([])),
 }))
 vi.mock('#worker/package-invocations/service.ts', () => ({
-	invokePackageSubscription: mocks.invokePackageSubscription,
+	invokePackageSubscription: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mocks.invokePackageSubscription(...args),
+			catch: (error) => error,
+		}),
 }))
 vi.mock('#worker/dynamic-worker-evaluation-budget.ts', () => ({
-	runQueueableDynamicWorkerWork: async (work: () => Promise<unknown>) =>
-		await work(),
+	runQueueableDynamicWorkerWork: (work: () => Promise<unknown>) =>
+		Effect.tryPromise({ try: work, catch: (error) => error }),
 }))
 vi.mock(
 	'#worker/package-invocations/saved-package-manifest-discovery.ts',
 	() => ({
-		mapSettledInChunks: async <T, R>(
+		mapSettledInChunks: <T, R>(
 			items: ReadonlyArray<T>,
-			map: (item: T) => Promise<R>,
-		) => await Promise.allSettled(items.map(map)),
-		loadManifestsForSavedPackages: async (input: {
+			map: (item: T) => Effect.Effect<R, unknown>,
+		) =>
+			Effect.tryPromise({
+				try: () => Promise.allSettled(items.map((item) => runEdge(map(item)))),
+				catch: (error) => error,
+			}),
+		loadManifestsForSavedPackages: (input: {
 			savedPackages: ReadonlyArray<{ id: string }>
 		}) =>
-			input.savedPackages.map((savedPackage) => ({
-				status: 'fulfilled' as const,
-				value: {
-					savedPackage,
-					manifest: {
-						name: `@org/${savedPackage.id}`,
-						exports: { '.': './index.js' },
-						kody: {
-							id: savedPackage.id,
-							description: 'Consent fixture',
-							subscriptions: {
-								'marketing.consent.changed': { handler: './src/on-consent.ts' },
+			Effect.succeed(
+				input.savedPackages.map((savedPackage) => ({
+					status: 'fulfilled' as const,
+					value: {
+						savedPackage,
+						manifest: {
+							name: `@org/${savedPackage.id}`,
+							exports: { '.': './index.js' },
+							kody: {
+								id: savedPackage.id,
+								description: 'Consent fixture',
+								subscriptions: {
+									'marketing.consent.changed': {
+										handler: './src/on-consent.ts',
+									},
+								},
 							},
 						},
 					},
-				},
-			})),
+				})),
+			),
 	}),
 )
 

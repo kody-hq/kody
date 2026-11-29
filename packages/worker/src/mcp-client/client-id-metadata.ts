@@ -7,11 +7,6 @@ import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { durableObject } from '@kody-internal/shared/effect/outbound.ts'
 
-const sdkCall = <A>(
-	operation: string,
-	evaluate: () => PromiseLike<A> | A,
-): Effect.Effect<A, unknown> =>
-	legacy(operation, () => Promise.resolve(evaluate()))
 import { DurableObjectOAuthClientProvider } from 'agents/mcp/do-oauth-client-provider'
 import {
 	buildMcpOAuthAttemptIdentity,
@@ -48,6 +43,12 @@ import {
 	type McpPreRegisteredOAuthClientInformation,
 } from './preregistered-oauth-client.ts'
 import type { McpOAuthClientMode } from '@kody-internal/shared/mcp-servers.ts'
+
+const sdkCall = <A>(
+	operation: string,
+	evaluate: () => PromiseLike<A> | A,
+): Effect.Effect<A, unknown> =>
+	legacy(operation, () => Promise.resolve(evaluate()))
 
 export const mcpClientIdMetadataPath = '/oauth/client-metadata.json'
 export const mcpServerOAuthCallbackPath = '/account/mcp-servers/oauth/callback'
@@ -148,7 +149,7 @@ type McpOAuthSaveTokens = Parameters<
 
 export type ResolveMcpOAuthLiveServerIdentity = (
 	serverId: string,
-) => Promise<McpOAuthLiveServerIdentity | null>
+) => Effect.Effect<McpOAuthLiveServerIdentity | null, unknown>
 
 /**
  * Agents SDK storage/PKCE provider plus the MCP SDK `clientMetadataUrl`
@@ -180,7 +181,7 @@ export function createMcpClientOAuthProvider(
 	options?: {
 		resolvePreRegisteredClient?: (
 			serverId: string,
-		) => Promise<McpPreRegisteredOAuthClientInformation | null>
+		) => Effect.Effect<McpPreRegisteredOAuthClientInformation | null, unknown>
 		resolveLiveServerIdentity?: ResolveMcpOAuthLiveServerIdentity
 	},
 ) {
@@ -287,11 +288,7 @@ function installMcpOAuthAttemptBinding(
 					// was still valid. Redirecting before validate (and returning)
 					// left users finishing consent for a flow checkState must refuse.
 					const serverId = yield* readProviderString(provider, 'serverId')
-					const live = serverId
-						? yield* sdkCall('mcp-client.oauth-provider.resolveLive', () =>
-								resolveLive(serverId),
-							)
-						: null
+					const live = serverId ? yield* resolveLive(serverId) : null
 					const clientId =
 						authUrl.searchParams.get('client_id') ||
 						(yield* readProviderString(provider, 'clientId'))
@@ -362,10 +359,7 @@ function installMcpOAuthAttemptBinding(
 						provider.storage,
 						result.serverId,
 					)
-					const live = yield* sdkCall(
-						'mcp-client.oauth-provider.resolveLive',
-						() => resolveLive(result.serverId!),
-					)
+					const live = yield* resolveLive(result.serverId)
 					const discovery =
 						typeof provider.discoveryState === 'function'
 							? yield* sdkCall('mcp-client.oauth-provider.discoveryState', () =>
@@ -586,10 +580,7 @@ const savePreservedMcpOAuthTokens = Effect.fn(
 			)
 			return yield* Effect.fail(new McpOAuthAttemptIdentityError())
 		}
-		const live = yield* sdkCall(
-			'mcp-client.oauth-provider.resolveLiveServerIdentity',
-			() => input.resolveLiveServerIdentity!(serverId),
-		)
+		const live = yield* input.resolveLiveServerIdentity(serverId)
 		if (!live) {
 			yield* clearMcpOAuthAttemptIdentity(input.provider.storage, serverId)
 			return yield* Effect.fail(new McpOAuthAttemptIdentityError())

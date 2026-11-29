@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -15,7 +16,7 @@ vi.mock('#worker/admin/entitlement-consumption.ts', () => ({
 }))
 
 const sendCloudflareEmail = vi.fn<typeof cloudflareEmail.sendCloudflareEmail>(
-	async () => ({ ok: true }),
+	() => Effect.succeed({ ok: true }),
 )
 
 vi.mock('#app/email/cloudflare-email.ts', () => ({
@@ -50,7 +51,7 @@ function row(
 }
 
 function setConsumption(...rows: Array<ReturnType<typeof row>>) {
-	readAdminEntitlementConsumption.mockResolvedValue(rows)
+	readAdminEntitlementConsumption.mockReturnValue(Effect.succeed(rows))
 }
 
 function createKv() {

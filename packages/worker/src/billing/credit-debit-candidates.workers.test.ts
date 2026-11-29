@@ -57,15 +57,17 @@ async function seedPersonalPro(label: string, stripeCustomerId: string) {
 			stableUserId,
 		)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId,
-		username,
-		plan: 'free',
-		stripeCustomerId,
-		stripePlan: 'pro',
-		stripeCreditsEligible: 1,
-		createdAt: now.toISOString(),
-	})
+	await runEdge(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId,
+			username,
+			plan: 'free',
+			stripeCustomerId,
+			stripePlan: 'pro',
+			stripeCreditsEligible: 1,
+			createdAt: now.toISOString(),
+		}),
+	)
 	return { email, stableUserId, stripeCustomerId }
 }
 

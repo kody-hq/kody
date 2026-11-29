@@ -118,7 +118,7 @@ export const requestNewsletterSignup = Effect.fn(
 		reason: string,
 		email?: string,
 	) =>
-		void logAuditEvent({
+		logAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'newsletter_signup_request',
@@ -132,30 +132,33 @@ export const requestNewsletterSignup = Effect.fn(
 	// Bots that fill every field get the normal success page and no email.
 	const trap = input.form[honeypotFieldName]
 	if (typeof trap === 'string' && trap.trim()) {
-		audit('failure', 'honeypot')
+		yield* audit('failure', 'honeypot')
 		return { ok: true } satisfies NewsletterSignupResult
 	}
 
 	const ipLimit = yield* checkRateLimit(
-			db,
-			`newsletter-signup:ip:${ip ?? 'unknown'}`,
-			newsletterSignupIpRateLimit,
-		)
+		db,
+		`newsletter-signup:ip:${ip ?? 'unknown'}`,
+		newsletterSignupIpRateLimit,
+	)
 	if (!ipLimit.allowed) {
-		audit('rate_limited', 'ip')
+		yield* audit('rate_limited', 'ip')
 		return { ok: false, error: 'rate_limited' } satisfies NewsletterSignupResult
 	}
 
 	// Human verification comes before any row or email exists, so a failed
 	// or missing Turnstile token never produces a confirmation email.
 	const protection = yield* checkPublicFormProtection({
-			env,
-			request,
-			body: input.form,
-		})
+		env,
+		request,
+		body: input.form,
+	})
 	if (!protection.ok) {
 		const unavailable = protection.status === 503
-		audit('failure', unavailable ? 'turnstile_unconfigured' : 'turnstile')
+		yield* audit(
+			'failure',
+			unavailable ? 'turnstile_unconfigured' : 'turnstile',
+		)
 		return {
 			ok: false,
 			error: unavailable ? 'unavailable' : 'verification_failed',
@@ -172,7 +175,7 @@ export const requestNewsletterSignup = Effect.fn(
 		!emailPattern.test(email) ||
 		!normalizeAddrSpec(email)
 	) {
-		audit('failure', 'invalid_email')
+		yield* audit('failure', 'invalid_email')
 		return {
 			ok: false,
 			error: 'invalid_email',
@@ -195,18 +198,18 @@ export const requestNewsletterSignup = Effect.fn(
 				.first<{ found: number }>(),
 	)
 	if (subscribed) {
-		audit('success', 'already_subscribed', email)
+		yield* audit('success', 'already_subscribed', email)
 		return { ok: true } satisfies NewsletterSignupResult
 	}
 
 	const emailHash = yield* hashToken(email)
 	const emailLimit = yield* checkRateLimit(
-			db,
-			`newsletter-signup:email:${emailHash}`,
-			newsletterSignupEmailRateLimit,
-		)
+		db,
+		`newsletter-signup:email:${emailHash}`,
+		newsletterSignupEmailRateLimit,
+	)
 	if (!emailLimit.allowed) {
-		audit('rate_limited', 'email', email)
+		yield* audit('rate_limited', 'email', email)
 		return { ok: true } satisfies NewsletterSignupResult
 	}
 
@@ -215,7 +218,7 @@ export const requestNewsletterSignup = Effect.fn(
 		requestUrl: env.WRANGLER_IS_LOCAL_DEV === 'true' ? request.url : undefined,
 	})
 	if (!config) {
-		audit('failure', 'email_unconfigured', email)
+		yield* audit('failure', 'email_unconfigured', email)
 		return { ok: false, error: 'unavailable' } satisfies NewsletterSignupResult
 	}
 
@@ -255,17 +258,17 @@ export const requestNewsletterSignup = Effect.fn(
 	})
 	const attempt229 = yield* Effect.gen(function* () {
 		yield* sendNewsletterConfirmationEmail({
-				env,
-				to: email,
-				subject: message.subject,
-				html: message.html,
-				text: message.text,
-				now,
-				waitUntil: input.waitUntil,
-			})
+			env,
+			to: email,
+			subject: message.subject,
+			html: message.html,
+			text: message.text,
+			now,
+			waitUntil: input.waitUntil,
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.sync(() => {
+			Effect.gen(function* () {
 				const failure = Cause.squash(cause)
 				const error =
 					failure instanceof OutboundCallError
@@ -279,13 +282,13 @@ export const requestNewsletterSignup = Effect.fn(
 						? error.message.replaceAll(email, '[email]')
 						: '',
 				)
-				audit('failure', 'send_failed', email)
+				yield* audit('failure', 'send_failed', email)
 				return { value: { ok: true } satisfies NewsletterSignupResult }
 			}),
 		),
 	)
 	if (attempt229) return attempt229.value
-	audit('success', 'confirmation_sent', email)
+	yield* audit('success', 'confirmation_sent', email)
 	return { ok: true } satisfies NewsletterSignupResult
 })
 
@@ -331,7 +334,7 @@ export const confirmNewsletterSignup = Effect.fn(
 			})
 		: null
 	if (!row) {
-		void logAuditEvent({
+		yield* logAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'account',
 			action: 'newsletter_signup_confirm',
@@ -368,7 +371,7 @@ export const confirmNewsletterSignup = Effect.fn(
 		occurredAt: nowIso,
 		now,
 	})
-	void logAuditEvent({
+	yield* logAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'account',
 		action: 'newsletter_signup_confirm',

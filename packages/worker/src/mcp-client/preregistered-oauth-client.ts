@@ -81,7 +81,7 @@ export function installMcpPreRegisteredOAuthClient(
 	provider: DurableObjectOAuthClientProvider,
 	resolve: (
 		serverId: string,
-	) => Promise<McpPreRegisteredOAuthClientInformation | null>,
+	) => Effect.Effect<McpPreRegisteredOAuthClientInformation | null, unknown>,
 ) {
 	if (
 		typeof provider.clientInformation !== 'function' ||
@@ -95,11 +95,7 @@ export function installMcpPreRegisteredOAuthClient(
 		'mcp-client.preregistered-oauth-client.resolveForProvider',
 	)(function* () {
 		const serverId = yield* readServerId(provider)
-		return serverId
-			? yield* legacy('mcp-client.preregistered-oauth-client.resolve', () =>
-					resolve(serverId),
-				)
-			: null
+		return serverId ? yield* resolve(serverId) : null
 	})
 	provider.clientInformation = (context) =>
 		runEdge(

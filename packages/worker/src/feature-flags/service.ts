@@ -1,6 +1,3 @@
-// effect-edge: request memo loader callback
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { fnv1a32 } from '@kody-internal/shared/fnv1a.ts'
@@ -19,7 +16,8 @@ import {
 } from '#universal/feature-flags/registry.ts'
 import type { AdminFeatureFlag } from '#universal/feature-flags/types.ts'
 import { memoizeForFeatureFlagExecution } from '#worker/feature-flags/execution-scope.ts'
-import { memoizeReadPerRequest } from '#worker/request-context.ts'
+import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import { getRequestContext } from '#worker/request-context.ts'
 import {
 	andActiveOrgSql,
 	andLiveDeletedAtSql,
@@ -298,6 +296,11 @@ export const readExperimentsOptInForUser = Effect.fn(
  */
 export type FeatureFlagOrgContext = { orgId: string } | null
 
+const requestFlagReads = new WeakMap<
+	NonNullable<ReturnType<typeof getRequestContext>>,
+	PromiseLruCache<Effect.Success<ReturnType<typeof readFeatureFlagEvaluation>>>
+>()
+
 function orgOverrideStatement(
 	db: D1Database,
 	input: { userId: number; orgId: string; key?: FeatureFlagKey },
@@ -340,15 +343,26 @@ export const evaluateFeatureFlag = Effect.fn(
 	orgContext: FeatureFlagOrgContext = null,
 ) {
 	const memoKey = `evaluate:${key}:${userId ?? ''}:${orgContext?.orgId ?? ''}`
-	return yield* memoizeForFeatureFlagExecution(memoKey, () =>
-		legacy('memoizeReadPerRequest', () =>
-			memoizeReadPerRequest({
-				key: `feature-flag:${memoKey}`,
-				load: () =>
-					runEdge(readFeatureFlagEvaluation(db, key, userId, orgContext)),
-			}),
-		),
-	)
+	return yield* memoizeForFeatureFlagExecution(memoKey, () => {
+		const load = () => readFeatureFlagEvaluation(db, key, userId, orgContext)
+		const context = getRequestContext()
+		if (
+			context?.request.method !== 'GET' &&
+			context?.request.method !== 'HEAD'
+		) {
+			return load()
+		}
+		let cache = requestFlagReads.get(context)
+		if (!cache) {
+			cache = new PromiseLruCache({
+				ttlMs: Infinity,
+				limit: Infinity,
+				inFlightWaitMs: Infinity,
+			})
+			requestFlagReads.set(context, cache)
+		}
+		return cache.getOrCreate({ cacheKey: memoKey, create: load })
+	})
 })
 
 const readFeatureFlagEvaluation = Effect.fn(

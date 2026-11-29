@@ -48,17 +48,21 @@ const publishedListing = {
 test('community listing published dispatch builds metadata-only events through admin package fan-out', async () => {
 	mocks.getCommunityListingPublishedForAdmin.mockResolvedValue(publishedListing)
 	mocks.dispatchAdminPackageSubscriptionEvent.mockImplementation(
-		async (input: {
+		(input: {
 			getParams: () => Promise<Record<string, unknown>>
 			buildIdempotencyKey: (savedPackage: { id: string }) => string
 			[key: string]: unknown
-		}) => [
-			{
-				params: await input.getParams(),
-				idempotencyKey: input.buildIdempotencyKey({ id: 'package-1' }),
-				input,
-			},
-		],
+		}) =>
+			Effect.tryPromise({
+				try: async () => [
+					{
+						params: await input.getParams(),
+						idempotencyKey: input.buildIdempotencyKey({ id: 'package-1' }),
+						input,
+					},
+				],
+				catch: (error) => error,
+			}),
 	)
 
 	const result = await runEdge(

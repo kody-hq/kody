@@ -3,8 +3,8 @@ import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
+	durableObject,
 	outbound,
 	outboundCause,
 	OutboundCallError,
@@ -204,7 +204,7 @@ export const recordPackageAppCpuSample = Effect.fn(
 					() => import('#worker/run-records/service.ts'),
 					{ timeout: Infinity },
 				)
-				yield* legacy(
+				yield* durableObject(
 					'dynamic-worker-cpu.recordPackageAppCpuSample.recordPackageAppCpuSample',
 					() =>
 						runLogRpc({

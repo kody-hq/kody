@@ -72,7 +72,7 @@ beforeEach(async () => {
 	vi.clearAllMocks()
 	sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureUsersTestSchema({ db })
+	await runEdge(ensureUsersTestSchema({ db }))
 	for (const [username, person] of Object.entries(people)) {
 		sqlite
 			.prepare(
@@ -188,10 +188,12 @@ async function manageLink(
 	args: { org?: string } = {},
 	caller: Caller = {},
 ) {
-	const result = await billingManageLinkCapability.handler(args, {
-		env,
-		callerContext: callerContextFor(person, boundTo, caller),
-	})
+	const result = await runEdge(
+		billingManageLinkCapability.handler(args, {
+			env,
+			callerContext: callerContextFor(person, boundTo, caller),
+		}),
+	)
 	expect(mocks.createCheckoutSession).not.toHaveBeenCalled()
 	expect(mocks.listSubscriptions).not.toHaveBeenCalled()
 	expect(mocks.findActivePromotionCode).not.toHaveBeenCalled()
@@ -210,10 +212,12 @@ async function link(
 	} = {},
 	caller: Caller = {},
 ) {
-	const result = await billingCheckoutLinkCapability.handler(args, {
-		env,
-		callerContext: callerContextFor(person, boundTo, caller),
-	})
+	const result = await runEdge(
+		billingCheckoutLinkCapability.handler(args, {
+			env,
+			callerContext: callerContextFor(person, boundTo, caller),
+		}),
+	)
 	// No call to the capability ever reaches Stripe Checkout.
 	expect(mocks.createCheckoutSession).not.toHaveBeenCalled()
 	return result
@@ -250,7 +254,9 @@ async function confirm(
 ) {
 	const { id, personId } = people[person]
 	const mcpUser = mcpUserFor(person)
-	const orgBinding = await loadOrgBindingForSlug(env.APP_DB, personId, orgSlug)
+	const orgBinding = await runEdge(
+		loadOrgBindingForSlug(env.APP_DB, personId, orgSlug),
+	)
 	if (!orgBinding) throw new Error(`${person} cannot reach ${orgSlug}`)
 	const user = {
 		sessionUserId: String(id),
@@ -270,17 +276,19 @@ async function confirm(
 			orgBinding,
 		}),
 	} satisfies AuthenticatedAppUser
-	const response = await startWebsiteCheckout({
-		env,
-		request: new Request(
-			`https://kody.codes/@${orgSlug}/-/billing/checkout?plan=pro&interval=${interval}`,
-			{ method: 'POST' },
-		),
-		user,
-		orgSlug,
-		body: { plan: 'pro', interval },
-		newSubscriptionOnly: true,
-	})
+	const response = await runEdge(
+		startWebsiteCheckout({
+			env,
+			request: new Request(
+				`https://kody.codes/@${orgSlug}/-/billing/checkout?plan=pro&interval=${interval}`,
+				{ method: 'POST' },
+			),
+			user,
+			orgSlug,
+			body: { plan: 'pro', interval },
+			newSubscriptionOnly: true,
+		}),
+	)
 	const session = mocks.createCheckoutSession.mock.lastCall?.[1] as
 		| { priceId: string; promotionCodeId?: string }
 		| undefined

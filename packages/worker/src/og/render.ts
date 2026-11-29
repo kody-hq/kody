@@ -1,7 +1,7 @@
-// effect-edge: Satori asset callback and Promise memo initializer
+// effect-edge: Satori asset callback
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { Resvg } from '@resvg/resvg-wasm'
 import satori, { init as initSatori } from 'satori/standalone'
@@ -22,7 +22,7 @@ import {
 	type OgTheme,
 	OG_DEFAULT_THEME,
 } from '#worker/og/palette.ts'
-import { isolateMemo } from '#worker/isolate-memo.ts'
+import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 
 export type { OgAssetsFetcher } from '#worker/og/og-image-assets.ts'
 
@@ -97,21 +97,23 @@ function renderSatoriChild(child: SatoriChild): ReactNode {
 	)
 }
 
-const memoizedOgWasm = isolateMemo(() =>
-	runEdge(
-		Effect.all(
-			[
-				outbound('og.render.initSatori', () => initSatori(ogYogaWasm), {
-					timeout: '30 seconds',
-				}),
-				ensureResvgWasmReady(),
-			],
-			{ concurrency: 'unbounded', discard: true },
-		),
-	),
+const ogWasmCache = isolateCollection(
+	new PromiseLruCache<void>({ ttlMs: Infinity, limit: 1 }),
 )
 export function ensureOgWasmReady() {
-	return legacy('isolateMemo.ogWasm', memoizedOgWasm)
+	return ogWasmCache.getOrCreate({
+		cacheKey: 'value',
+		create: () =>
+			Effect.all(
+				[
+					outbound('og.render.initSatori', () => initSatori(ogYogaWasm), {
+						timeout: '30 seconds',
+					}),
+					ensureResvgWasmReady(),
+				],
+				{ concurrency: 'unbounded', discard: true },
+			),
+	})
 }
 
 export const ensureRenderPipelineReady = Effect.fn(

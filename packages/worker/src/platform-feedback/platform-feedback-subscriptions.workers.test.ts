@@ -2,6 +2,7 @@ import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
+import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { buildPublishedSourceManifestSnapshotKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { exportRunRecords } from '#worker/run-records/service.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
@@ -124,12 +125,14 @@ async function seedSubscribedPackage(input: {
 		.bind(sourceId, input.userId, packageId, now, now)
 		.run()
 
-	const enablement = await enableSubscriptionForOwner({
-		db: env.APP_DB,
-		userId: input.userId,
-		packageId,
-		topic: platformFeedbackSubmittedTopic,
-	})
+	const enablement = await runEdge(
+		await enableSubscriptionForOwner({
+			db: env.APP_DB,
+			userId: input.userId,
+			packageId,
+			topic: platformFeedbackSubmittedTopic,
+		}),
+	)
 
 	const manifest = {
 		name: `@${input.scope}/${kodyId}`,
@@ -249,6 +252,7 @@ test(
 			),
 		)
 		await ensurePlatformFeedbackTestSchema(env.APP_DB)
+		await runEdge(ensureEntitlementTestSchema(env.APP_DB))
 		await ensureRbacTestSchema(env.APP_DB)
 
 		const submitter = await seedUser('feedback-submitter')
@@ -342,18 +346,22 @@ test(
 
 			// The keyed idempotency ledger lives in each owner's RunLog DO now.
 			const adminInvocations = (
-				await exportRunRecords({
-					env,
-					userId: ownerIdFromStored(adminStableId),
-					pageSize: 100,
-				})
+				await runEdge(
+					exportRunRecords({
+						env,
+						userId: ownerIdFromStored(adminStableId),
+						pageSize: 100,
+					}),
+				)
 			).packageInvocations
 			const regularInvocations = (
-				await exportRunRecords({
-					env,
-					userId: ownerIdFromStored(regularStableId),
-					pageSize: 100,
-				})
+				await runEdge(
+					exportRunRecords({
+						env,
+						userId: ownerIdFromStored(regularStableId),
+						pageSize: 100,
+					}),
+				)
 			).packageInvocations
 			expect(adminInvocations).toHaveLength(2)
 			for (const adminPackage of [firstAdminPackage, secondAdminPackage]) {
@@ -407,11 +415,13 @@ test(
 			const countInvocations = async () => {
 				const pages = await Promise.all(
 					[adminStableId, regularStableId].map((userId) =>
-						exportRunRecords({
-							env,
-							userId: ownerIdFromStored(userId),
-							pageSize: 100,
-						}),
+						runEdge(
+							exportRunRecords({
+								env,
+								userId: ownerIdFromStored(userId),
+								pageSize: 100,
+							}),
+						),
 					),
 				)
 				return pages.reduce(

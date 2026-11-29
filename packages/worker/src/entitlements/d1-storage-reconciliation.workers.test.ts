@@ -31,7 +31,7 @@ async function seedUser(
 	input: { payloadBytes?: number; cursorBefore?: boolean } = {},
 ) {
 	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	await env.APP_DB.prepare(
 		`INSERT INTO users (
 			username, email, password_hash, stable_user_id
@@ -189,7 +189,7 @@ async function seedOrg(orgId: string, input: { deleted?: boolean } = {}) {
 
 test('reconciliation sweeps team orgs, which have no users row, and skips deleted orgs', async () => {
 	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const teamOrgId = 'b'.repeat(64)
 	await seedOrg('b'.repeat(63) + 'a', { deleted: true })
 	await seedOrg(teamOrgId)
@@ -384,7 +384,7 @@ test('cold storage reserve awaits the lazy per-owner reconcile before adding the
 			requested: 40,
 		}),
 	)
-	await settleIsolateState()
+	await runEdge(settleIsolateState())
 	expect(await owner.meter.readStorageBytes()).toMatchObject({
 		outcome: 'ready',
 		bytes: expectedBytes + 40,

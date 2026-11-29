@@ -21,7 +21,7 @@ async function readRollup(userId: string, metric: string) {
 
 test('StorageRunner key-value and SQL reads both land on the customer rows-read meter', async () => {
 	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
-	await ensureUserStorageBucketsTestSchema(env.APP_DB)
+	await runEdge(ensureUserStorageBucketsTestSchema(env.APP_DB))
 	const userId = testUserId()
 	const runner = storageRunnerRpc({
 		env,
@@ -67,7 +67,7 @@ test('StorageRunner key-value and SQL reads both land on the customer rows-read 
 
 test('a cross-org visit meters StorageRunner reads to the visiting org while the bucket stays the owner', async () => {
 	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
-	await ensureUserStorageBucketsTestSchema(env.APP_DB)
+	await runEdge(ensureUserStorageBucketsTestSchema(env.APP_DB))
 	const ownerId = testUserId()
 	const visitorOrgId = testUserId()
 	const storageId = `package:billed-${crypto.randomUUID()}`

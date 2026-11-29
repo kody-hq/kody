@@ -408,11 +408,13 @@ test('completeDevicePendingSession keeps a receipt after provider expiry', async
 	pending.expiresAtMs = Date.now() - 1_000
 	await env.OAUTH_KV!.put(
 		`integration-device-session:${baseStart.userId}:${started.sessionId}`,
-		await sealPlatformSecret(
-			env,
-			'integration-device-session',
-			`integration-device-session:${baseStart.userId}:${started.sessionId}`,
-			JSON.stringify(pending),
+		await Effect.runPromise(
+			sealPlatformSecret(
+				env,
+				'integration-device-session',
+				`integration-device-session:${baseStart.userId}:${started.sessionId}`,
+				JSON.stringify(pending),
+			),
 		),
 	)
 	await completeDevicePendingSession({

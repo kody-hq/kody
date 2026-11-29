@@ -30,12 +30,14 @@ async function seedStripeRefreshUser(prefix: string, stripeCustomerId: string) {
 	)
 		.bind(username, email, new Date().toISOString(), userId)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId: userId,
-		username,
-		plan: 'free',
-		stripeCustomerId,
-	})
+	await runEdge(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId: userId,
+			username,
+			plan: 'free',
+			stripeCustomerId,
+		}),
+	)
 	const stub = env.STRIPE_PLAN_REFRESH.get(
 		env.STRIPE_PLAN_REFRESH.idFromName(userId),
 	)

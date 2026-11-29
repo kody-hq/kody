@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import {
@@ -10,7 +11,20 @@ import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 
-const mocks = vi.hoisted(() => ({ sendNewsletterConfirmationEmail: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+	sendNewsletterConfirmationEmail: vi.fn(
+		(
+			input: Parameters<
+				typeof import('#worker/email/system-outbound.ts').sendNewsletterConfirmationEmail
+			>[0],
+		) =>
+			Effect.succeed({
+				from: 'news@kody.example.com',
+				to: [input.to],
+				providerMessageId: null,
+			}),
+	),
+}))
 vi.mock('#worker/email/system-outbound.ts', () => ({
 	sendNewsletterConfirmationEmail: mocks.sendNewsletterConfirmationEmail,
 }))
@@ -64,7 +78,9 @@ function setup() {
 	}
 	function sentToken(call = -1) {
 		const input = mocks.sendNewsletterConfirmationEmail.mock.calls.at(call)![0]
-		const match = /\/newsletter\/confirm\?token=([a-f0-9]{64})/.exec(input.text)
+		const match = /\/newsletter\/confirm\?token=([a-f0-9]{64})/.exec(
+			input.text ?? '',
+		)
 		return match![1]!
 	}
 	function confirm(token: string | null, at = now) {
@@ -123,12 +139,12 @@ test('a sign-up only emails a confirmation link; the address joins the list when
 		}),
 	])
 	expect(JSON.stringify(rows())).not.toContain(token)
-	expect((await recipients('all-users')).users).toEqual([])
+	expect((await runEdge(recipients('all-users'))).users).toEqual([])
 
 	expect(await confirm(token)).toEqual({ ok: true })
 	const stableId = rows()[0]!.stable_id as string
 	expect(stableId).toMatch(/^[a-f0-9]{64}$/)
-	expect((await recipients()).users).toEqual([
+	expect((await runEdge(recipients())).users).toEqual([
 		{
 			stable_user_id: stableId,
 			email: 'new.reader@example.com',
@@ -147,14 +163,16 @@ test('a sign-up only emails a confirmation link; the address joins the list when
 
 	// Unsubscribing through the admin capability removes the address from
 	// the opted-in audience and keeps the stable id.
-	await setMarketingOptIn({
-		db,
-		stable_user_id: stableId,
-		opted_in: false,
-		source: 'email_link',
-	})
-	expect((await recipients()).users).toEqual([])
-	expect((await recipients('all-users')).users).toEqual([
+	await runEdge(
+		setMarketingOptIn({
+			db,
+			stable_user_id: stableId,
+			opted_in: false,
+			source: 'email_link',
+		}),
+	)
+	expect((await runEdge(recipients())).users).toEqual([])
+	expect((await runEdge(recipients('all-users'))).users).toEqual([
 		expect.objectContaining({
 			stable_user_id: stableId,
 			opted_in: false,
@@ -164,9 +182,9 @@ test('a sign-up only emails a confirmation link; the address joins the list when
 	])
 	// Signing up again needs a fresh confirmation and keeps the same id.
 	await signup('new.reader@example.com')
-	expect((await recipients()).users).toEqual([])
+	expect((await runEdge(recipients())).users).toEqual([])
 	expect(await confirm(sentToken())).toEqual({ ok: true })
-	expect((await recipients()).users[0]).toMatchObject({
+	expect((await runEdge(recipients())).users[0]).toMatchObject({
 		stable_user_id: stableId,
 		opt_in_source: 'newsletter_page',
 	})
@@ -182,14 +200,16 @@ test('a pending sign-up cannot be switched on without its link', async () => {
 	const { signup, rows, db, recipients } = setup()
 	await signup('pending@example.com')
 	await expect(
-		setMarketingOptIn({
-			db,
-			stable_user_id: rows()[0]!.stable_id as string,
-			opted_in: true,
-			source: 'admin',
-		}),
+		runEdge(
+			setMarketingOptIn({
+				db,
+				stable_user_id: rows()[0]!.stable_id as string,
+				opted_in: true,
+				source: 'admin',
+			}),
+		),
 	).rejects.toThrow('User not found.')
-	expect((await recipients('all-users')).users).toEqual([])
+	expect((await runEdge(recipients('all-users'))).users).toEqual([])
 })
 
 test('expired, malformed, and missing tokens confirm nothing; a newer link replaces the older one', async () => {
@@ -214,9 +234,9 @@ test('expired, malformed, and missing tokens confirm nothing; a newer link repla
 		ok: false,
 		error: 'invalid_link',
 	})
-	expect((await recipients('all-users')).users).toEqual([])
+	expect((await runEdge(recipients('all-users'))).users).toEqual([])
 	expect(await confirm(second)).toEqual({ ok: true })
-	expect((await recipients()).users).toHaveLength(1)
+	expect((await runEdge(recipients())).users).toHaveLength(1)
 })
 
 test('invalid addresses are rejected without an email', async () => {
@@ -277,28 +297,27 @@ test('already subscribed addresses and failed sends look like any other sign-up'
 	expect(mocks.sendNewsletterConfirmationEmail).not.toHaveBeenCalled()
 
 	consoleWarn.mockImplementation(() => {})
-	mocks.sendNewsletterConfirmationEmail.mockRejectedValueOnce(
-		new Error('rejected fail@example.com'),
+	mocks.sendNewsletterConfirmationEmail.mockReturnValueOnce(
+		Effect.die(new Error('rejected fail@example.com')),
 	)
 	expect(await signup('fail@example.com')).toEqual({ ok: true })
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'newsletter-signup-confirm-email-failed',
 		'rejected [email]',
 	)
-	expect((await recipients()).users.map((row) => row.email).sort()).toEqual([
-		'again@example.com',
-		'member@example.com',
-	])
+	expect(
+		(await runEdge(recipients())).users.map((row) => row.email).sort(),
+	).toEqual(['again@example.com', 'member@example.com'])
 })
 
 test('confirming an address with a verified account sets consent on the account and lists it once', async () => {
 	const { signup, sentToken, confirm, user, recipients, sqlite } = setup()
 	const id = user('member@example.com', 0, '2026-11-01')
-	expect((await recipients()).users).toEqual([])
+	expect((await runEdge(recipients())).users).toEqual([])
 	await signup('member@example.com')
-	expect((await recipients()).users).toEqual([])
+	expect((await runEdge(recipients())).users).toEqual([])
 	await confirm(sentToken())
-	expect((await recipients('all-users')).users).toEqual([
+	expect((await runEdge(recipients('all-users'))).users).toEqual([
 		{
 			stable_user_id: id,
 			email: 'member@example.com',
@@ -315,7 +334,7 @@ test('confirming an address with a verified account sets consent on the account 
 			`UPDATE users SET marketing_email_opt_in = 0, marketing_email_opt_in_updated_at = '2026-11-16'`,
 		)
 		.run()
-	expect((await recipients()).users).toEqual([])
+	expect((await runEdge(recipients())).users).toEqual([])
 })
 
 test('a sign-up confirmed before the account existed carries over while the account has made no choice', async () => {
@@ -323,7 +342,7 @@ test('a sign-up confirmed before the account existed carries over while the acco
 	await signup('early@example.com')
 	await confirm(sentToken())
 	const id = user('early@example.com')
-	expect((await recipients()).users).toEqual([
+	expect((await runEdge(recipients())).users).toEqual([
 		expect.objectContaining({
 			stable_user_id: id,
 			opted_in: true,
@@ -355,24 +374,28 @@ test('unsubscribing through either id leaves the list when an address has both a
 		await confirm(sentToken())
 		const signupId = rows()[0]!.stable_id as string
 		const userId = user('both@example.com', 1, '2026-11-16')
-		await setMarketingOptIn({
-			db,
-			stable_user_id: through === 'signup' ? signupId : userId,
-			opted_in: false,
-			source: 'email_link',
-		})
-		expect((await recipients()).users).toEqual([])
+		await runEdge(
+			setMarketingOptIn({
+				db,
+				stable_user_id: through === 'signup' ? signupId : userId,
+				opted_in: false,
+				source: 'email_link',
+			}),
+		)
+		expect((await runEdge(recipients())).users).toEqual([])
 		expect(rows()[0]!.status).toBe('unsubscribed')
 		// The old sign-up must not come back if the account's address changes.
 		sqlite.prepare(`UPDATE users SET email = 'moved@example.com'`).run()
-		expect((await recipients()).users).toEqual([])
+		expect((await runEdge(recipients())).users).toEqual([])
 		// Opening the same unsubscribe link again is not an error.
-		await setMarketingOptIn({
-			db,
-			stable_user_id: signupId,
-			opted_in: false,
-			source: 'email_link',
-		})
+		await runEdge(
+			setMarketingOptIn({
+				db,
+				stable_user_id: signupId,
+				opted_in: false,
+				source: 'email_link',
+			}),
+		)
 	}
 })
 
@@ -444,13 +467,15 @@ test('repeating a consent choice reports the stored source and time', async () =
 	await signup('again@example.com')
 	await confirm(sentToken())
 	const stableId = rows()[0]!.stable_id as string
-	const repeated = await setMarketingOptIn({
-		db,
-		stable_user_id: stableId,
-		opted_in: true,
-		source: 'admin',
-	})
-	const [listed] = (await recipients()).users
+	const repeated = await runEdge(
+		setMarketingOptIn({
+			db,
+			stable_user_id: stableId,
+			opted_in: true,
+			source: 'admin',
+		}),
+	)
+	const [listed] = (await runEdge(recipients())).users
 	expect(repeated).toEqual({
 		stable_user_id: stableId,
 		opted_in: true,

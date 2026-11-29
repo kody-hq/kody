@@ -458,7 +458,7 @@ function testEnv() {
 
 async function ensureSchema() {
 	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	await runEdge(ensurePlanTransferTestSchema(env.APP_DB))
 	await auditDb()
 		.prepare(

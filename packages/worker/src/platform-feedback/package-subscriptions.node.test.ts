@@ -32,25 +32,37 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/enablements/repo.ts', () => ({
-	listLiveSubscriptionTargetsForEnablers:
+	listLiveSubscriptionTargetsForEnablers: effectMock(
 		mocks.listLiveSubscriptionTargetsForEnablers,
+	),
 }))
 
 vi.mock('#worker/identity/permissions-db.ts', () => ({
-	listAdminStableUserIds: mocks.listAdminStableUserIds,
+	listAdminStableUserIds: effectMock(mocks.listAdminStableUserIds),
 }))
 
 vi.mock('#worker/package-invocations/service.ts', () => ({
-	invokePackageSubscription: mocks.invokePackageSubscription,
+	invokePackageSubscription: effectMock(mocks.invokePackageSubscription),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	listSavedPackagesByIds: mocks.listSavedPackagesByIds,
+	listSavedPackagesByIds: effectMock(mocks.listSavedPackagesByIds),
 }))
 
-vi.mock('#worker/package-registry/source.ts', () =>
-	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
-)
+vi.mock('#worker/package-registry/source.ts', () => {
+	const sourceMocks = createSubscriptionDiscoverySourceMocks(
+		mocks.loadPackageManifestBySourceId,
+	)
+	return {
+		...sourceMocks,
+		loadPackageSourceRowsForUser: effectMock(
+			sourceMocks.loadPackageSourceRowsForUser,
+		),
+		loadPackageManifestForSource: effectMock(
+			sourceMocks.loadPackageManifestForSource,
+		),
+	}
+})
 
 vi.mock('./service.ts', () => ({
 	getPlatformFeedbackForAdmin: effectMock(mocks.getPlatformFeedbackForAdmin),
@@ -364,17 +376,19 @@ test('generic admin fan-out defaults to skipping manifest and invocation failure
 	stubInvocations({ [thrown.id]: new Error('invocation unavailable') })
 
 	await expect(
-		dispatchAdminPackageSubscriptionEvent({
-			env: {
-				APP_DB: {} as D1Database,
-				BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
-			},
-			baseUrl: 'https://heykody.dev',
-			topic: platformFeedbackSubmittedTopic,
-			getParams: () => ({}),
-			source: 'test',
-			buildIdempotencyKey: (savedPackage) => `test:${savedPackage.id}`,
-		}),
+		runEdge(
+			dispatchAdminPackageSubscriptionEvent({
+				env: {
+					APP_DB: {} as D1Database,
+					BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
+				},
+				baseUrl: 'https://heykody.dev',
+				topic: platformFeedbackSubmittedTopic,
+				getParams: () => ({}),
+				source: 'test',
+				buildIdempotencyKey: (savedPackage) => `test:${savedPackage.id}`,
+			}),
+		),
 	).resolves.toEqual([ok, null])
 	expect(invokedIds()).toEqual([successful.id, thrown.id])
 	expect(consoleWarn).toHaveBeenCalledWith(

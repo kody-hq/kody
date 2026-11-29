@@ -1,7 +1,6 @@
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { parseJsonWithFallback } from '@kody-internal/shared/json-parsing.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
@@ -77,7 +76,7 @@ function assertChallengeParamLength(
 
 type ChallengeSecretResolver = (
 	name: string,
-) => Effect.Effect<string | null, unknown> | Promise<string | null>
+) => Effect.Effect<string | null, unknown>
 
 const resolveChallengeSecret = Effect.fn(
 	'webhooks.challenge.resolveChallengeSecret',
@@ -88,10 +87,7 @@ const resolveChallengeSecret = Effect.fn(
 	{ ok: true; value: string } | { ok: false; response: Response },
 	unknown
 > {
-	const res = input.resolveSecret(input.secretName)
-	const value = Effect.isEffect(res)
-		? yield* res
-		: yield* legacy('webhooks.challenge.resolveSecret', () => res)
+	const value = yield* input.resolveSecret(input.secretName)
 	if (value == null || value === '') {
 		return {
 			ok: false,

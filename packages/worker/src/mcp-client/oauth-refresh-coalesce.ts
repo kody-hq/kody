@@ -2,7 +2,11 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Coalesce concurrent refresh_token POSTs that present the same refresh
@@ -30,7 +34,7 @@ type BufferedRefreshResponse = {
 }
 
 type RefreshFlightMaps = {
-	inFlight: Map<string, Promise<BufferedRefreshResponse>>
+	inFlight: Map<string, Effect.Effect<BufferedRefreshResponse, unknown>>
 	completed: Map<
 		string,
 		{ buffered: BufferedRefreshResponse; expiresAt: number }
@@ -121,63 +125,56 @@ export function wrapFetchForMcpOAuthRefreshCoalesce(
 
 				const existing = maps.inFlight.get(refreshToken)
 				if (existing) {
-					const buffered = yield* legacy(
-						'mcp-client.oauth-refresh-coalesce.awaitExisting',
-						() => existing,
-					)
-					return responseFromBuffered(buffered)
+					return responseFromBuffered(yield* existing)
 				}
 				const completed = maps.completed.get(refreshToken)
 				if (completed) {
 					return responseFromBuffered(completed.buffered)
 				}
 
-				const flight = runEdge(
-					Effect.gen(function* () {
-						const response = yield* legacy(
-							'mcp-client.oauth-refresh-coalesce.fetch',
-							() => baseFetch(input, init),
-						)
-						const bodyBuffer = yield* legacy(
-							'mcp-client.oauth-refresh-coalesce.arrayBuffer',
-							() => response.arrayBuffer(),
-						)
-						return {
-							status: response.status,
-							statusText: response.statusText,
-							headers: new Headers(response.headers),
-							body: bodyBuffer,
-						}
-					}),
-				)
-
-				maps.inFlight.set(refreshToken, flight)
-				return yield* Effect.gen(function* () {
-					const buffered = yield* legacy(
-						'mcp-client.oauth-refresh-coalesce.awaitFlight',
-						() => flight,
-					)
-					// Cache only successful exchanges. 4xx/5xx must not replay for the
-					// grace window — saveTokens never runs to release them, and a
-					// later 401 needs a fresh token-endpoint attempt.
-					if (buffered.status >= 200 && buffered.status < 300) {
-						maps.completed.set(refreshToken, {
-							buffered,
-							expiresAt:
-								(yield* Clock.currentTimeMillis) +
-								mcpOAuthRefreshCoalesceGraceMs,
-						})
-					}
-					return responseFromBuffered(buffered)
-				}).pipe(
-					Effect.ensuring(
-						Effect.sync(() => {
-							if (maps.inFlight.get(refreshToken) === flight) {
-								maps.inFlight.delete(refreshToken)
+				const flight: Effect.Effect<BufferedRefreshResponse, unknown> =
+					yield* Effect.cached(
+						Effect.gen(function* () {
+							const response = yield* outbound(
+								'mcp-client.oauth-refresh-coalesce.fetch',
+								() => baseFetch(input, init),
+								{ timeout: outboundTimeoutMs.http },
+							).pipe(Effect.mapError(outboundCause))
+							const bodyBuffer = yield* outbound(
+								'mcp-client.oauth-refresh-coalesce.arrayBuffer',
+								() => response.arrayBuffer(),
+								{ timeout: outboundTimeoutMs.http },
+							).pipe(Effect.mapError(outboundCause))
+							const buffered = {
+								status: response.status,
+								statusText: response.statusText,
+								headers: new Headers(response.headers),
+								body: bodyBuffer,
 							}
-						}),
-					),
-				)
+							// Cache only successful exchanges. 4xx/5xx must not replay for the
+							// grace window — saveTokens never runs to release them, and a
+							// later 401 needs a fresh token-endpoint attempt.
+							if (buffered.status >= 200 && buffered.status < 300) {
+								maps.completed.set(refreshToken, {
+									buffered,
+									expiresAt:
+										(yield* Clock.currentTimeMillis) +
+										mcpOAuthRefreshCoalesceGraceMs,
+								})
+							}
+							return buffered
+						}).pipe(
+							Effect.ensuring(
+								Effect.sync(() => {
+									if (maps.inFlight.get(refreshToken) === flight) {
+										maps.inFlight.delete(refreshToken)
+									}
+								}),
+							),
+						),
+					)
+				maps.inFlight.set(refreshToken, flight)
+				return responseFromBuffered(yield* flight)
 			}),
 		)
 	}

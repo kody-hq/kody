@@ -1,10 +1,12 @@
-// effect-edge: PromiseLruCache create callbacks and waitUntil background tasks require Promise
+// effect-edge: waitUntil background tasks require Promise
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import { durableObject } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	durableObject,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
@@ -51,9 +53,10 @@ const emitMcpServerConnectionEvents = Effect.fn(
 	events: Array<McpServerConnectionEvent>
 }): Effect.fn.Return<boolean, unknown> {
 	if (input.events.length === 0) return true
-	const { emitMcpServerConnectionEventsIfNeeded } = yield* legacy(
+	const { emitMcpServerConnectionEventsIfNeeded } = yield* outbound(
 		'mcp-client.hub-client.importPackageSubscriptions',
 		() => import('./package-subscriptions.ts'),
+		{ timeout: Infinity },
 	)
 	// Await fan-out here, then ack. Do not hand `waitUntil` to the emitter:
 	// that would schedule invoke and return true before packages run, and the
@@ -336,23 +339,23 @@ export const getCachedMcpClientHubSnapshot = Effect.fn(
 ): Effect.fn.Return<McpClientHubSnapshot, unknown> {
 	const cacheKey = mcpClientHubKey(input.userId)
 	return yield* mcpClientHubSnapshotCache.getOrCreate({
-			cacheKey,
-			create: () =>
-				Effect.gen(function* () {
-					const stub = getMcpClientHubStub(input)
-					const snapshot = yield* durableObject(
-						'mcp-client.hub.getSnapshot',
-						() => stub.getSnapshot(),
-					)
-					mcpReadSnapshotCache.delete(mcpClientHubKey(input.userId))
-					yield* emitPendingConnectionEvents(
-						input,
-						stub,
-						snapshot.connectionEvents ?? [],
-					)
-					return { servers: snapshot.servers.map(toMcpServerSnapshot) }
-				}),
-		})
+		cacheKey,
+		create: () =>
+			Effect.gen(function* () {
+				const stub = getMcpClientHubStub(input)
+				const snapshot = yield* durableObject(
+					'mcp-client.hub.getSnapshot',
+					() => stub.getSnapshot(),
+				)
+				mcpReadSnapshotCache.delete(mcpClientHubKey(input.userId))
+				yield* emitPendingConnectionEvents(
+					input,
+					stub,
+					snapshot.connectionEvents ?? [],
+				)
+				return { servers: snapshot.servers.map(toMcpServerSnapshot) }
+			}),
+	})
 })
 
 function mcpClientHubServersCacheKey(userId: OwnerId) {
@@ -372,19 +375,18 @@ export const getCachedMcpClientHubServers = Effect.fn(
 ): Effect.fn.Return<Pick<McpClientHubSnapshot, 'servers'>, unknown> {
 	const cacheKey = mcpClientHubServersCacheKey(input.userId)
 	return yield* mcpClientHubSnapshotCache.getOrCreate({
-			cacheKey,
-			create: () =>
-				Effect.gen(function* () {
-					const stub = getMcpClientHubStub(input)
-					const peeked = yield* durableObject(
-						'mcp-client.hub.peekServers',
-						() => stub.peekServers(),
-					)
-					yield* saveReadSnapshot(input, stub)
-					yield* emitPendingConnectionEvents(input, stub)
-					return { servers: peeked.servers.map(toMcpServerSnapshot) }
-				}),
-		})
+		cacheKey,
+		create: () =>
+			Effect.gen(function* () {
+				const stub = getMcpClientHubStub(input)
+				const peeked = yield* durableObject('mcp-client.hub.peekServers', () =>
+					stub.peekServers(),
+				)
+				yield* saveReadSnapshot(input, stub)
+				yield* emitPendingConnectionEvents(input, stub)
+				return { servers: peeked.servers.map(toMcpServerSnapshot) }
+			}),
+	})
 })
 
 const mcpReadSnapshotCache = new PromiseLruCache<McpClientHubReadSnapshot>({
@@ -398,13 +400,12 @@ export const getCachedMcpClientHubReadSnapshot = Effect.fn(
 	input: Pick<McpClientHubClientInput, 'env' | 'userId'>,
 ): Effect.fn.Return<McpClientHubReadSnapshot, unknown> {
 	return yield* mcpReadSnapshotCache.getOrCreate({
-			cacheKey: mcpClientHubKey(input.userId),
-			create: () =>
-				durableObject(
-					'mcp-client.hub.readSnapshot',
-					() => getMcpClientHubStub(input).readSnapshot(),
-				),
-		})
+		cacheKey: mcpClientHubKey(input.userId),
+		create: () =>
+			durableObject('mcp-client.hub.readSnapshot', () =>
+				getMcpClientHubStub(input).readSnapshot(),
+			),
+	})
 })
 
 export function invalidateMcpClientHubSnapshotCache(input: {

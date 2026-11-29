@@ -34,6 +34,10 @@ export type CommunityForkClaimHold = {
 	>
 }
 
+export type CommunityForkWaitingCallback = (
+	claim: CommunityForkClaim | null,
+) => Effect.Effect<void, unknown>
+
 /** A crashed request releases its claim after this long. */
 const communityForkClaimLeaseMs = 5 * 60_000
 /** How long a second request waits for an in-flight fork before giving up. */
@@ -233,7 +237,7 @@ export const withCommunityForkClaim = Effect.fn(
 		pollMs?: number
 		renewMs?: number
 		sleep?: (ms: number) => Promise<void>
-		onWaiting?: (claim: CommunityForkClaim | null) => void | Promise<void>
+		onWaiting?: CommunityForkWaitingCallback
 	},
 	work: (hold: CommunityForkClaimHold) => Effect.Effect<T, E>,
 ) {
@@ -312,11 +316,10 @@ export const withCommunityForkClaim = Effect.fn(
 		})
 		if (!notified) {
 			notified = true
-			if (input.onWaiting) {
-				yield* outbound(
-					'community.fork-claims.onWaiting',
-					() => input.onWaiting?.(holder),
-					{ timeout: waitMs },
+			const onWaiting = input.onWaiting
+			if (onWaiting) {
+				yield* Effect.suspend(() => onWaiting(holder)).pipe(
+					Effect.timeout(waitMs),
 				)
 			}
 		}

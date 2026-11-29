@@ -55,15 +55,17 @@ async function seedOrg(label: string) {
 			stableUserId,
 		)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId,
-		username,
-		plan: 'free',
-		stripeCustomerId: null,
-		stripePlan: null,
-		stripeCreditsEligible: 0,
-		createdAt: now.toISOString(),
-	})
+	await runEdge(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId,
+			username,
+			plan: 'free',
+			stripeCustomerId: null,
+			stripePlan: null,
+			stripeCreditsEligible: 0,
+			createdAt: now.toISOString(),
+		}),
+	)
 	return { email, stableUserId, ownerId: ownerIdFromStored(stableUserId) }
 }
 
@@ -321,14 +323,16 @@ test('an admin limit override raises the org and per-person ceilings without a d
 		credentialKind: null,
 		credentialId: null,
 	}
-	await applyAdminOrgLimitOverrideChanges({
-		db: env.APP_DB,
-		target: { orgId: org.stableUserId },
-		changes: [{ key: 'git_operations_per_5_minutes', value: orgLimit * 4 }],
-		reason: 'wallet guard override test',
-		audit,
-		now,
-	})
+	await runEdge(
+		applyAdminOrgLimitOverrideChanges({
+			db: env.APP_DB,
+			target: { orgId: org.stableUserId },
+			changes: [{ key: 'git_operations_per_5_minutes', value: orgLimit * 4 }],
+			reason: 'wallet guard override test',
+			audit,
+			now,
+		}),
+	)
 
 	await expect(enforce(org, 'git')).resolves.toBeUndefined()
 	await setWindow(org, {
@@ -374,8 +378,8 @@ test('hosted execute is refused once the daily execute ceiling is reached', asyn
 			actorUserId,
 			now,
 		})
-	await expect(admit()).resolves.toBeUndefined()
-	await expect(admit()).rejects.toMatchObject({
+	await expect(runEdge(admit())).resolves.toBeUndefined()
+	await expect(runEdge(admit())).rejects.toMatchObject({
 		name: 'WalletGuardLimitError',
 		details: {
 			limitKey: 'execute_calls_per_day',
@@ -404,12 +408,12 @@ test('an execute refused at the daily ceiling does not spend the per-minute brak
 		})
 	// More refusals than the org's per-minute brake (300) allows calls.
 	for (let attempt = 0; attempt < 301; attempt += 1) {
-		await expect(admit(actorUserId)).rejects.toMatchObject({
+		await expect(runEdge(admit(actorUserId))).rejects.toMatchObject({
 			details: { limitKey: 'execute_calls_per_day', scope: 'user' },
 		})
 	}
 	// Another member still gets through, and only that call was counted.
-	await expect(admit('person-2')).resolves.toBeUndefined()
+	await expect(runEdge(admit('person-2'))).resolves.toBeUndefined()
 	expect(await readWindowCount(org, 'org:execute_calls_per_day')).toBe(1)
 }, 120_000)
 
@@ -424,8 +428,10 @@ test('an execute refused by the per-minute brake is not counted against the day'
 			actorUserId,
 			now,
 		})
-	for (let call = 0; call < 300; call += 1) await admit()
-	await expect(admit()).rejects.toMatchObject({ code: 'execute_rate_limited' })
+	for (let call = 0; call < 300; call += 1) await runEdge(admit())
+	await expect(runEdge(admit())).rejects.toMatchObject({
+		code: 'execute_rate_limited',
+	})
 	expect(await readWindowCount(org, 'org:execute_calls_per_day')).toBe(300)
 }, 120_000)
 

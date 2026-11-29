@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -67,15 +68,18 @@ test('status incident dispatch fans metadata-only events through admin package f
 			typeof AdminPackageSubscriptions.dispatchAdminPackageSubscriptionEvent
 		>[0]
 	}> = []
-	mocks.dispatchAdminPackageSubscriptionEvent.mockImplementation(
-		async (input) => {
-			dispatched.push({
-				params: await input.getParams(),
-				idempotencyKey: input.buildIdempotencyKey(adminSavedPackage),
-				input,
-			})
-			return []
-		},
+	mocks.dispatchAdminPackageSubscriptionEvent.mockImplementation((input) =>
+		Effect.tryPromise({
+			try: async () => {
+				dispatched.push({
+					params: await input.getParams(),
+					idempotencyKey: input.buildIdempotencyKey(adminSavedPackage),
+					input,
+				})
+				return []
+			},
+			catch: (error) => error,
+		}),
 	)
 
 	const env = {

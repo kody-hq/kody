@@ -1,10 +1,8 @@
-// effect-edge: Promise memo initializer
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
+import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { initWasm } from '@resvg/resvg-wasm'
 import { ogResvgWasm } from '#worker/og/og-resvg-wasm.ts'
-import { isolateMemo } from '#worker/isolate-memo.ts'
+import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 
 /**
  * resvg wasm init, separate from `render.ts` on purpose: community icon
@@ -14,13 +12,15 @@ import { isolateMemo } from '#worker/isolate-memo.ts'
  * (not `og-image-assets`) so yoga WASM and OG binary assets stay behind the
  * dynamic OG imports.
  */
-const memoizedResvgWasm = isolateMemo(() =>
-	runEdge(
-		outbound('og.resvg-wasm-init.initWasm', () => initWasm(ogResvgWasm), {
-			timeout: '30 seconds',
-		}),
-	),
+const resvgWasmCache = isolateCollection(
+	new PromiseLruCache<void>({ ttlMs: Infinity, limit: 1 }),
 )
 export function ensureResvgWasmReady() {
-	return legacy('isolateMemo.resvgWasm', memoizedResvgWasm)
+	return resvgWasmCache.getOrCreate({
+		cacheKey: 'value',
+		create: () =>
+			outbound('og.resvg-wasm-init.initWasm', () => initWasm(ogResvgWasm), {
+				timeout: '30 seconds',
+			}),
+	})
 }

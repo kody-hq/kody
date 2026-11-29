@@ -902,8 +902,9 @@ test('UserMeter storage RPCs, authoritative export state, and purge work additiv
 	})
 
 	// Wall-clock retention on export/read; keep counters inside the 14-day window.
-	const day = utcDayKey()
-	const counterUpdatedAt = new Date().toISOString()
+	const counterNow = new Date()
+	const day = utcDayKey(counterNow)
+	const counterUpdatedAt = counterNow.toISOString()
 	for (const resource of [
 		'email_receives_per_day',
 		'email_sends_per_day',
@@ -1122,8 +1123,9 @@ test('UserMeter deletion leases: mark, acquire, release, repair, export, and pur
 	).resolves.toEqual({ finalized: true })
 
 	// Export: deletionState emitted on first page only.
-	const day = utcDayKey()
-	const counterUpdatedAt = new Date().toISOString()
+	const counterNow = new Date()
+	const day = utcDayKey(counterNow)
+	const counterUpdatedAt = counterNow.toISOString()
 	for (const resource of [
 		'email_receives_per_day',
 		'email_sends_per_day',
@@ -1214,7 +1216,7 @@ test('UserMeter inbound MCP last-used touches debounce, list, forget, export, an
 	).resolves.toEqual({ updated: true })
 	expect(await otherMeter.listInboundConnectionLastUsed()).toEqual(otherEntries)
 
-	const day = utcDayKey()
+	const day = utcDayKey(new Date())
 	for (const resource of [
 		'email_sends_per_day',
 		'email_receives_per_day',

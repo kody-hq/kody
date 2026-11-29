@@ -5,7 +5,7 @@ import {
 	getCommunityPublicCacheVersion,
 	invalidateCommunityPublicCache,
 } from '#app/data-cache.ts'
-import { jobsData } from '#worker/jobs/jobs-data.ts'
+import { jobsData, jobsService } from '#worker/jobs/jobs-data.ts'
 import { buildPackageJobId } from '#worker/jobs/package-job-id.ts'
 import { createJobStorageId } from '@kody-internal/shared/jobs/storage-id.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -49,11 +49,13 @@ async function insertUser(
 		input.visibility ?? 'public',
 		'test-password-hash',
 	)
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId: userId,
-		username,
-		plan: 'max',
-	})
+	await runEdge(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId: userId,
+			username,
+			plan: 'max',
+		}),
+	)
 	const row = await env.APP_DB.prepare(
 		`SELECT id FROM users WHERE stable_user_id = ?`,
 	)
@@ -149,7 +151,7 @@ async function insertListing(
 async function insertTestJob(userId: string, packageId: string) {
 	const name = `job ${crypto.randomUUID()} for ${packageId}`
 	const id = buildPackageJobId(packageId, name)
-	await jobsData(env).insertJob({
+	const input: Parameters<ReturnType<typeof jobsData>['insertJob']>[0] = {
 		userId,
 		callerContextJson: '{}',
 		job: {
@@ -172,7 +174,13 @@ async function insertTestJob(userId: string, packageId: string) {
 			successCount: 0,
 			errorCount: 0,
 		},
-	})
+	}
+	const jobs = jobsService(env)
+	if (jobs) {
+		await jobs.insertJob(input)
+	} else {
+		await runEdge(jobsData(env).insertJob(input))
+	}
 }
 
 function listPackages(

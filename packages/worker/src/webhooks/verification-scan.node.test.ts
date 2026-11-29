@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
-import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import type { RunRecord } from '#worker/run-records/types.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { scanWebhookVerification as scanWebhookVerificationEffect } from './verification-scan.ts'
@@ -18,9 +17,9 @@ vi.mock('#worker/run-records/service.ts', () => ({
 	listRunRecords: mocks.listRunRecords,
 }))
 
-vi.mock('#worker/package-registry/source.ts', () =>
-	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
-)
+vi.mock('#worker/package-registry/source.ts', () => ({
+	loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
+}))
 
 function manifest(webhooks: Array<Record<string, unknown>>) {
 	return { manifest: { name: '@x/pkg', kody: { webhooks } } }
@@ -148,32 +147,38 @@ test('the scan lists live webhooks that rely on the URL secret alone, with their
 		},
 	} as unknown as Env
 	mocks.loadPackageManifestBySourceId.mockImplementation(
-		async (input: { sourceId: string }) => {
+		(input: { sourceId: string }) => {
 			switch (input.sourceId) {
 				case 'src-stripe':
-					return manifest([{ name: 'stripe', export: './stripe' }])
+					return Effect.succeed(
+						manifest([{ name: 'stripe', export: './stripe' }]),
+					)
 				case 'src-desk':
-					return manifest([
-						{
-							name: 'github-pr',
-							export: './github',
-							verification: {
-								type: 'hmac-sha256',
-								header: 'x-hub-signature-256',
-								encoding: 'hex',
-								prefix: 'sha256=',
+					return Effect.succeed(
+						manifest([
+							{
+								name: 'github-pr',
+								export: './github',
+								verification: {
+									type: 'hmac-sha256',
+									header: 'x-hub-signature-256',
+									encoding: 'hex',
+									prefix: 'sha256=',
+								},
 							},
-						},
-						{
-							name: 'relay',
-							export: './relay',
-							verification: { type: 'url-secret' },
-						},
-					])
+							{
+								name: 'relay',
+								export: './relay',
+								verification: { type: 'url-secret' },
+							},
+						]),
+					)
 				case 'src-planner':
-					return manifest([{ name: 'upload', export: './upload' }])
+					return Effect.succeed(
+						manifest([{ name: 'upload', export: './upload' }]),
+					)
 				default:
-					throw new Error('manifest unavailable')
+					return Effect.fail(new Error('manifest unavailable'))
 			}
 		},
 	)
@@ -202,8 +207,8 @@ test('the scan lists live webhooks that rely on the URL secret alone, with their
 		],
 		'org-ada': [],
 	}
-	mocks.listRunRecords.mockImplementation(
-		async (input: { userId: string }) => ({
+	mocks.listRunRecords.mockImplementation((input: { userId: string }) =>
+		Effect.succeed({
 			runs: runsByOwner[input.userId] ?? [],
 			nextCursor: null,
 		}),

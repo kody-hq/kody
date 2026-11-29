@@ -126,23 +126,19 @@ class StripePlanRefreshBase extends DurableObject<Env> {
 						Effect.gen(function* () {
 							if (user?.id != null) {
 								yield* withAccountWriteLease({
-											db: env.APP_DB,
-											stableUserId: billingSubjectId,
-											holder: 'stripe_plan_refresh_alarm',
-											env,
-											write: () =>
-												runEdge(
-													Effect.fn('stripe-plan-refresh-do.write')(
-														function* () {
-															yield* refreshStripePlanForUser({
-																env,
-																userId: user.id,
-																customerId,
-															})
-														},
-													)(),
-												),
-										})
+									db: env.APP_DB,
+									stableUserId: billingSubjectId,
+									holder: 'stripe_plan_refresh_alarm',
+									env,
+									write: () =>
+										Effect.fn('stripe-plan-refresh-do.write')(function* () {
+											yield* refreshStripePlanForUser({
+												env,
+												userId: user.id,
+												customerId,
+											})
+										})(),
+								})
 							} else {
 								yield* refreshStripePlanForOrg({
 									env,

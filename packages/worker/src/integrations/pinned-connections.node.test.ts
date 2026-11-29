@@ -144,23 +144,23 @@ async function setup() {
 				ids[username],
 			)
 			.run()
-		await provisionPersonalOrg(db, {
-			stableUserId: ids[username],
-			username,
-			createdAt: now,
-		})
+		await Effect.runPromise(
+			provisionPersonalOrg(db, {
+				stableUserId: ids[username],
+				username,
+				createdAt: now,
+			}),
+		)
 	}
 	// Bea owns Acme, Cy owns the other team org; Ann is a member of both.
 	const team = async (slug: string, owner: Person) => {
-		const created = await createOrganization(
-			db,
-			{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-			{
+		const created = await Effect.runPromise(
+			createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 				personId: personIdFromStored(ids[owner]),
 				audit: createTestOrgAuditWriter(),
 				slug,
 				displayName: slug,
-			},
+			}),
 		)
 		if (!created.ok) throw new Error(created.error)
 		const row = await db
@@ -301,20 +301,22 @@ test('a member connects their own account through the org app: saved at home, pi
 		app_owner_id: t.orgs.acme.id,
 		app_slug: 'github',
 	})
-	expect(await loadPinnedOrgId(t.db, annHome, saved.credentialId)).toBe(
-		t.orgs.acme.id,
-	)
+	expect(
+		await Effect.runPromise(loadPinnedOrgId(t.db, annHome, saved.credentialId)),
+	).toBe(t.orgs.acme.id)
 	// The org's client secret is never copied into the member's org.
 	const homeApps = await t.db
 		.prepare(`SELECT COUNT(*) AS n FROM user_oauth_apps WHERE user_id = ?`)
 		.bind(annHome)
 		.first<{ n: number }>()
 	expect(homeApps!.n).toBe(0)
-	const candidates = await listPersonalCredentialCandidates({
-		db: t.db,
-		actorPersonId: personIdFromStored(t.ids.ann),
-		orgId: t.orgs.acme.id,
-	})
+	const candidates = await Effect.runPromise(
+		listPersonalCredentialCandidates({
+			db: t.db,
+			actorPersonId: personIdFromStored(t.ids.ann),
+			orgId: t.orgs.acme.id,
+		}),
+	)
 	expect(candidates.map((candidate) => candidate.id)).toEqual([
 		saved.credentialId,
 	])
@@ -388,12 +390,14 @@ test('a pinned connection is usable only in the pinned org, only in its owner’
 	expect(await t.usableIn(annHome, annHome)).toBe(0)
 
 	await expect(
-		grantPersonalCredentialToOrg({
-			db: t.db,
-			ownerPersonId: personIdFromStored(t.ids.ann),
-			credentialId: saved.credentialId,
-			orgId: t.orgs.other.id,
-		}),
+		Effect.runPromise(
+			grantPersonalCredentialToOrg({
+				db: t.db,
+				ownerPersonId: personIdFromStored(t.ids.ann),
+				credentialId: saved.credentialId,
+				orgId: t.orgs.other.id,
+			}),
+		),
 	).rejects.toThrow(/pinned to that org/)
 	for (const [actorPersonId, orgId] of [
 		[personIdFromStored(t.ids.ann), t.orgs.other.id],
@@ -403,11 +407,13 @@ test('a pinned connection is usable only in the pinned org, only in its owner’
 		[personIdFromStored(t.ids.cy), t.orgs.acme.id],
 		[null, t.orgs.acme.id],
 	] as const) {
-		const candidates = await listPersonalCredentialCandidates({
-			db: t.db,
-			actorPersonId,
-			orgId,
-		})
+		const candidates = await Effect.runPromise(
+			listPersonalCredentialCandidates({
+				db: t.db,
+				actorPersonId,
+				orgId,
+			}),
+		)
 		expect(candidates.map((candidate) => candidate.id)).not.toContain(
 			saved.credentialId,
 		)
@@ -421,10 +427,10 @@ test('admins list members’ connections without tokens and revoke them upstream
 	const admin = t.as('bea', t.orgs.acme, 'owner')
 
 	// A Member is not an admin here, even with their own connection.
-	await expect(listMembers(t.as('ann', t.orgs.acme, 'member'))).rejects.toThrow(
-		/integration:manage_access/,
-	)
-	const listed = await listMembers(admin)
+	await expect(
+		Effect.runPromise(listMembers(t.as('ann', t.orgs.acme, 'member'))),
+	).rejects.toThrow(/integration:manage_access/)
+	const listed = await Effect.runPromise(listMembers(admin))
 	expect(listed.connections).toEqual([
 		expect.objectContaining({
 			credential_id: saved.credentialId,
@@ -443,7 +449,9 @@ test('admins list members’ connections without tokens and revoke them upstream
 	}
 
 	const fetchMock = stubUpstream(204)
-	await expect(revokeMember(saved.credentialId, admin)).resolves.toEqual({
+	await expect(
+		Effect.runPromise(revokeMember(saved.credentialId, admin)),
+	).resolves.toEqual({
 		revoked: true,
 		upstream: 'revoked',
 	})
@@ -465,9 +473,9 @@ test('admins list members’ connections without tokens and revoke them upstream
 	for (const event of [...revokedAudits, ...wipedAudits]) {
 		expect(event.details).not.toContain('fixture-')
 	}
-	await expect(revokeMember(saved.credentialId, admin)).rejects.toThrow(
-		/No member connection/,
-	)
+	await expect(
+		Effect.runPromise(revokeMember(saved.credentialId, admin)),
+	).rejects.toThrow(/No member connection/)
 })
 
 test('an upstream revoke failure still wipes the connection locally', async () => {
@@ -477,7 +485,9 @@ test('an upstream revoke failure still wipes the connection locally', async () =
 	stubUpstream(new Error('provider unreachable'))
 	consoleWarn.mockImplementation(() => {})
 	await expect(
-		revokeMember(saved.credentialId, t.as('bea', t.orgs.acme, 'owner')),
+		Effect.runPromise(
+			revokeMember(saved.credentialId, t.as('bea', t.orgs.acme, 'owner')),
+		),
 	).resolves.toEqual({ revoked: true, upstream: 'failed' })
 	expect(await t.usableIn(t.personalOf('ann'), t.orgs.acme.id)).toBe(0)
 	// Logged without any token material.
@@ -612,20 +622,24 @@ test('placeholders, credential(), createAuthenticatedFetch and refresh resolve i
 		})
 
 	await expect(
-		resolve(
-			'integration-token',
-			t.orgs.acme,
-			t.as('ann', t.orgs.acme, 'member'),
+		Effect.runPromise(
+			resolve(
+				'integration-token',
+				t.orgs.acme,
+				t.as('ann', t.orgs.acme, 'member'),
+			),
 		),
 	).resolves.toBe('fixture-access-token')
 
 	for (const use of ['integration-token', 'integration-refresh'] as const) {
 		// Ann's own runs anywhere but the pinned org.
 		await expect(
-			resolve(use, t.orgs.other, t.as('ann', t.orgs.other, 'member')),
+			Effect.runPromise(
+				resolve(use, t.orgs.other, t.as('ann', t.orgs.other, 'member')),
+			),
 		).rejects.toThrow(/Not allowed to use this personal credential/)
 		await expect(
-			resolve(use, annHome, t.as('ann', annHome, 'owner')),
+			Effect.runPromise(resolve(use, annHome, t.as('ann', annHome, 'owner'))),
 		).rejects.toThrow(/Not allowed to use this personal credential/)
 		// The Owner, another member, and Automation (no person) in the pinned org.
 		for (const actor of [
@@ -633,9 +647,9 @@ test('placeholders, credential(), createAuthenticatedFetch and refresh resolve i
 			t.as('cy', t.orgs.acme, 'member'),
 			null,
 		]) {
-			const result = await resolve(use, t.orgs.acme, actor).catch(
-				(error: unknown) => error,
-			)
+			const result = await Effect.runPromise(
+				resolve(use, t.orgs.acme, actor),
+			).catch((error: unknown) => error)
 			expect(JSON.stringify(result ?? null)).not.toContain(
 				'fixture-access-token',
 			)

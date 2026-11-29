@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 
@@ -55,7 +56,9 @@ test('a merge is handed to the queue as a message the consumer can parse', async
 })
 
 test('delivery asks for retries and keeps one idempotency key per merge and package', async () => {
-	mocks.dispatchAdminPackageSubscriptionEvent.mockResolvedValue([])
+	mocks.dispatchAdminPackageSubscriptionEvent.mockReturnValue(
+		Effect.succeed([]),
+	)
 	await runEdge(deliverSessionCategoryMerged({ env: createEnv(), event }))
 	await runEdge(deliverSessionCategoryMerged({ env: createEnv(), event }))
 	const calls = mocks.dispatchAdminPackageSubscriptionEvent.mock.calls.map(
@@ -77,12 +80,14 @@ test('delivery asks for retries and keeps one idempotency key per merge and pack
 
 test('a merge is delivered inline when there is no queue or the send fails, and never throws', async () => {
 	consoleWarn.mockImplementation(() => {})
-	mocks.dispatchAdminPackageSubscriptionEvent.mockResolvedValueOnce([])
+	mocks.dispatchAdminPackageSubscriptionEvent.mockReturnValueOnce(
+		Effect.succeed([]),
+	)
 	await runEdge(enqueueSessionCategoryMerged({ env: createEnv(), event }))
 	expect(mocks.dispatchAdminPackageSubscriptionEvent).toHaveBeenCalledTimes(1)
 
-	mocks.dispatchAdminPackageSubscriptionEvent.mockRejectedValueOnce(
-		new Error('discovery failed'),
+	mocks.dispatchAdminPackageSubscriptionEvent.mockReturnValueOnce(
+		Effect.fail(new Error('discovery failed')),
 	)
 	await runEdge(
 		enqueueSessionCategoryMerged({

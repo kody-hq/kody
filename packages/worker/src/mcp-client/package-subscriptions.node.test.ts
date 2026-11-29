@@ -13,7 +13,7 @@ import {
 const mocks = vi.hoisted(() => ({
 	invokePackageSubscription: vi.fn<
 		typeof packageInvocationsModule.invokePackageSubscription
-	>(async () => ({ status: 200, body: {} })),
+	>(() => Effect.succeed({ status: 200, body: {} })),
 	listSavedPackagesByUserId: vi.fn(),
 	loadPackageManifestBySourceId: vi.fn(),
 	listEnabledMcpServerSettingRows: vi.fn(),
@@ -24,12 +24,35 @@ vi.mock('#worker/package-invocations/service.ts', () => ({
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	listSavedPackagesByUserId: mocks.listSavedPackagesByUserId,
+	listSavedPackagesByUserId: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mocks.listSavedPackagesByUserId(...args),
+			catch: (error) => error,
+		}),
 }))
 
-vi.mock('#worker/package-registry/source.ts', () =>
-	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
-)
+vi.mock('#worker/package-registry/source.ts', () => {
+	const source = createSubscriptionDiscoverySourceMocks(
+		mocks.loadPackageManifestBySourceId,
+	)
+	return {
+		...source,
+		loadPackageSourceRowsForUser: (
+			input: Parameters<typeof source.loadPackageSourceRowsForUser>[0],
+		) =>
+			Effect.tryPromise({
+				try: () => source.loadPackageSourceRowsForUser(input),
+				catch: (error) => error,
+			}),
+		loadPackageManifestForSource: (
+			input: Parameters<typeof source.loadPackageManifestForSource>[0],
+		) =>
+			Effect.tryPromise({
+				try: () => source.loadPackageManifestForSource(input),
+				catch: (error) => error,
+			}),
+	}
+})
 
 vi.mock('./settings-repo.ts', () => ({
 	listEnabledMcpServerSettingRows: (...args: Array<unknown>) =>
@@ -200,10 +223,12 @@ test('mcp.server connection events skip disabled servers and never throw', async
 
 	enabledHome()
 	seedSubscribedPackage(mcpServerDisconnectedTopic)
-	mocks.invokePackageSubscription.mockResolvedValueOnce({
-		status: 503,
-		body: { error: { code: 'idempotency_lookup_failed' } },
-	})
+	mocks.invokePackageSubscription.mockReturnValueOnce(
+		Effect.succeed({
+			status: 503,
+			body: { error: { code: 'idempotency_lookup_failed' } },
+		}),
+	)
 	await expect(emit()).resolves.toBe(false)
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'mcp.server connection package subscription invoke failed',

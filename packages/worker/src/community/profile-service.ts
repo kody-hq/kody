@@ -1,10 +1,11 @@
 import * as Effect from 'effect/Effect'
+import { durableObject } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { invalidateCommunityPublicCache } from '#app/data-cache.ts'
-import { jobsData } from '#worker/jobs/jobs-data.ts'
+import { jobsData, jobsService } from '#worker/jobs/jobs-data.ts'
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import { loadTeamOrgProfileBySlug } from '#worker/orgs/org-public-profile.ts'
 import { CommunityActionError } from './errors.ts'
@@ -334,6 +335,14 @@ const attachProfilePackageSignifierCounts = Effect.fn(
 	packages: Array<PublicProfilePackageListRow>
 }) {
 	if (input.packages.length === 0) return []
+	const jobs = jobsService(input.env)
+	const jobQuery = { userId: input.ownerStableUserId }
+	// effect-migration: needs jobs/jobs-data.ts:jobsData wrap the JOBS service binding as an Effect store
+	const jobCountsEffect = jobs
+		? durableObject('community.profile.jobs.countJobsBySourceId', () =>
+				jobs.countJobsBySourceId(jobQuery),
+			)
+		: jobsData(input.env).countJobsBySourceId(jobQuery)
 	const [webhookCounts, jobCountRows] = yield* Effect.all(
 		[
 			countWebhooksByPackageId(input.env.APP_DB, {
@@ -342,9 +351,7 @@ const attachProfilePackageSignifierCounts = Effect.fn(
 			}).pipe(
 				Effect.catchCause(() => Effect.succeed(new Map<string, number>())),
 			),
-			jobsData(input.env).countJobsBySourceId({
-					userId: input.ownerStableUserId,
-				}).pipe(Effect.catchCause(() => Effect.succeed([]))),
+			jobCountsEffect.pipe(Effect.catchCause(() => Effect.succeed([]))),
 		],
 		{ concurrency: 'unbounded' },
 	)

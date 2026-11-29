@@ -112,19 +112,19 @@ export const updateOrgSessionAnalytics = Effect.fn(
 				onlyWhenState: previous,
 			})
 	const { changed } = yield* runAppDbBatchWithOrgAudit({
-			appDb: db,
-			audit: input.audit,
-			statements: [...deletes, update],
-			onlyIfChanged: true,
-			event: {
-				orgId: input.orgId,
-				action: 'org.session_analytics_changed',
-				details: {
-					session_analytics: next,
-					previous_session_analytics: previous,
-				},
+		appDb: db,
+		audit: input.audit,
+		statements: [...deletes, update],
+		onlyIfChanged: true,
+		event: {
+			orgId: input.orgId,
+			action: 'org.session_analytics_changed',
+			details: {
+				session_analytics: next,
+				previous_session_analytics: previous,
 			},
-		})
+		},
+	})
 	if (!changed) {
 		return {
 			ok: false,
@@ -154,15 +154,14 @@ export const callerOrgSessionAnalyticsEnabled = Effect.fn(
 ) {
 	const orgId = callerContext.request?.org.id
 	if (!orgId) return false
-	let pending = callerStates.get(callerContext)
-	if (!pending) {
-		pending = yield* Effect.cached(
-			loadOrgSessionAnalyticsState(env.APP_DB, orgId).pipe(
-				Effect.map((state) => state === 'enabled'),
-				Effect.catchCause(() => Effect.succeed(false)),
-			),
-		)
-		callerStates.set(callerContext, pending)
-	}
-	return yield* pending
+	const pending = callerStates.get(callerContext)
+	if (pending) return yield* pending
+	const read = yield* Effect.cached(
+		loadOrgSessionAnalyticsState(env.APP_DB, orgId).pipe(
+			Effect.map((state) => state === 'enabled'),
+			Effect.catchCause(() => Effect.succeed(false)),
+		),
+	)
+	callerStates.set(callerContext, read)
+	return yield* read
 })

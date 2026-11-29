@@ -88,12 +88,11 @@ export const handlePlatformFeedbackDispatchQueue = Effect.fn(
 		}
 		// Start the receipt in parallel with admin fan-out so a slow email
 		// provider cannot delay package subscription dispatch.
-		const acknowledgement = yield* Effect.forkChild(
-			sendPlatformFeedbackAcknowledgementBestEffort({
+		const acknowledgement =
+			yield* sendPlatformFeedbackAcknowledgementBestEffort({
 				env,
 				feedbackId: parsed.feedbackId,
-			}),
-		)
+			}).pipe(Effect.forkChild)
 		yield* Effect.gen(function* () {
 			yield* dispatchPlatformFeedbackSubmittedSubscriptionEvent({
 				env,

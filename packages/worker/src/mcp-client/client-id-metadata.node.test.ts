@@ -172,7 +172,7 @@ test('CIMD grant stores under the metadata URL and drops a leftover DCR sibling 
 		name: 'beeper',
 	}
 	const provider = createMcpClientOAuthProvider(storage, callbackUrl, {
-		resolveLiveServerIdentity: async () => live,
+		resolveLiveServerIdentity: () => Effect.succeed(live),
 	})
 	provider.serverId = 'server-home'
 	provider.clientId = 'dcr-stale'
@@ -239,7 +239,7 @@ test('failed authorization-code saveTokens keeps the prior grant and DCR sibling
 		name: 'beeper',
 	}
 	const provider = createMcpClientOAuthProvider(storage, callbackUrl, {
-		resolveLiveServerIdentity: async () => live,
+		resolveLiveServerIdentity: () => Effect.succeed(live),
 	})
 	provider.serverId = 'server-home'
 	provider.clientId = cimdClientId
@@ -310,7 +310,7 @@ test('re-authorize redirect keeps the live grant until the new authorization-cod
 		name: 'beeper',
 	}
 	const provider = createMcpClientOAuthProvider(storage, callbackUrl, {
-		resolveLiveServerIdentity: async () => live,
+		resolveLiveServerIdentity: () => Effect.succeed(live),
 	})
 	provider.serverId = 'server-home'
 	provider.clientId = cimdClientId
@@ -373,7 +373,7 @@ test('authorization-code grant without a refresh token clears the prior sidecar'
 		name: 'beeper',
 	}
 	const provider = createMcpClientOAuthProvider(storage, callbackUrl, {
-		resolveLiveServerIdentity: async () => live,
+		resolveLiveServerIdentity: () => Effect.succeed(live),
 	})
 	provider.serverId = 'server-home'
 	provider.clientId = cimdClientId
@@ -747,7 +747,7 @@ test('OAuth attempt identity: happy path, remove/re-add, client mismatch, and re
 	}
 	let currentLive: typeof live | null = { ...live }
 	const provider = createMcpClientOAuthProvider(storage, callbackUrl, {
-		resolveLiveServerIdentity: async () => currentLive,
+		resolveLiveServerIdentity: () => Effect.succeed(currentLive),
 	})
 	provider.serverId = 'server-home'
 	provider.clientId = 'client-1'
@@ -834,7 +834,7 @@ test('checkState fails closed when the live server no longer matches the attempt
 	}
 	let currentLive: typeof live | null = { ...live }
 	const provider = createMcpClientOAuthProvider(storage, callbackUrl, {
-		resolveLiveServerIdentity: async () => currentLive,
+		resolveLiveServerIdentity: () => Effect.succeed(currentLive),
 	})
 	provider.serverId = 'server-home'
 	provider.clientId = 'client-1'
@@ -882,7 +882,7 @@ test('a verified pending attempt survives an actor-less refresh race during gran
 	}
 	let currentLive: typeof live | null = { ...live }
 	const provider = createMcpClientOAuthProvider(storage, callbackUrl, {
-		resolveLiveServerIdentity: async () => currentLive,
+		resolveLiveServerIdentity: () => Effect.succeed(currentLive),
 	})
 	provider.serverId = 'server-home'
 	provider.clientId = 'client-1'
@@ -932,7 +932,7 @@ test('redirectToAuthorization validates, commits SDK state, then stamps identity
 	}
 	let currentLive: typeof live | null = { ...live }
 	const provider = createMcpClientOAuthProvider(storage, callbackUrl, {
-		resolveLiveServerIdentity: async () => currentLive,
+		resolveLiveServerIdentity: () => Effect.succeed(currentLive),
 	})
 	provider.serverId = 'server-home'
 	provider.clientId = 'client-1'
@@ -955,7 +955,7 @@ test('redirectToAuthorization validates, commits SDK state, then stamps identity
 	currentLive = { ...live, ownerOrgId: null, personId: null }
 	values.delete(mcpOAuthAttemptStorageKey('server-home'))
 	const providerAgain = createMcpClientOAuthProvider(storage, callbackUrl, {
-		resolveLiveServerIdentity: async () => currentLive,
+		resolveLiveServerIdentity: () => Effect.succeed(currentLive),
 	})
 	providerAgain.serverId = 'server-home'
 	providerAgain.clientId = 'client-1'
@@ -977,7 +977,7 @@ test('redirectToAuthorization validates, commits SDK state, then stamps identity
 	const providerFailWrite = createMcpClientOAuthProvider(
 		failingStorage,
 		callbackUrl,
-		{ resolveLiveServerIdentity: async () => currentLive },
+		{ resolveLiveServerIdentity: () => Effect.succeed(currentLive) },
 	)
 	providerFailWrite.serverId = 'server-home'
 	providerFailWrite.clientId = 'client-1'
@@ -1015,10 +1015,10 @@ test('checkState refuses when a concurrent redirect replaces the pending attempt
 	})
 	await writeMcpOAuthAttemptIdentity(storage, original!)
 	const provider = createMcpClientOAuthProvider(storage, callbackUrl, {
-		resolveLiveServerIdentity: async () => {
-			await writeMcpOAuthAttemptIdentity(storage, replaced!)
+		resolveLiveServerIdentity: Effect.fnUntraced(function* () {
+			yield* writeMcpOAuthAttemptIdentityEffect(storage, replaced!)
 			return { ...live, clientId: 'client-replaced' }
-		},
+		}),
 	})
 	provider.serverId = 'server-home'
 	provider.clientId = 'client-1'

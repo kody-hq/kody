@@ -1,6 +1,5 @@
-// effect-edge: Account write lease callbacks require Promises
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
 import {
 	OutboundCallError,
 	d1,
@@ -172,114 +171,108 @@ export const saveUserAvatar = Effect.fn('community.avatar.saveUserAvatar')(
 		contentType: UserAvatarContentType
 	}) {
 		return yield* withAccountWriteLease({
-				db: input.env.APP_DB,
-				stableUserId: input.stableUserId,
-				env: input.env,
-				write: () =>
-					runEdge(
-						Effect.gen(function* () {
-							yield* assertAccountWritableDb(input.env.APP_DB, input.stableUserId)
-							const contentHash = yield* sha256Hex(input.bytes)
-							const r2Key = buildUserAvatarR2Key({
+			db: input.env.APP_DB,
+			stableUserId: input.stableUserId,
+			env: input.env,
+			write: () =>
+				Effect.gen(function* () {
+					yield* assertAccountWritableDb(input.env.APP_DB, input.stableUserId)
+					const contentHash = yield* sha256Hex(input.bytes)
+					const r2Key = buildUserAvatarR2Key({
+						stableUserId: input.stableUserId,
+						contentHash,
+						contentType: input.contentType,
+					})
+
+					const existing = yield* d1('community.avatar.write.first', () =>
+						input.env.APP_DB.prepare(
+							`SELECT avatar_key FROM users WHERE id = ? AND stable_user_id = ?${andLiveDeletedAtSql()}`,
+						)
+							.bind(input.numericUserId, input.stableUserId)
+							.first<{ avatar_key: string | null }>(),
+					)
+					const previousKey =
+						existing?.avatar_key == null ? null : String(existing.avatar_key)
+
+					yield* r2('community.avatar.write.put', () =>
+						input.env.COMMUNITY_ASSETS.put(r2Key, input.bytes, {
+							httpMetadata: {
+								contentType: input.contentType,
+								cacheControl: userAvatarCacheControl,
+							},
+							customMetadata: {
 								stableUserId: input.stableUserId,
 								contentHash,
-								contentType: input.contentType,
-							})
-
-							const existing = yield* d1('community.avatar.write.first', () =>
-								input.env.APP_DB.prepare(
-									`SELECT avatar_key FROM users WHERE id = ? AND stable_user_id = ?${andLiveDeletedAtSql()}`,
-								)
-									.bind(input.numericUserId, input.stableUserId)
-									.first<{ avatar_key: string | null }>(),
-							)
-							const previousKey =
-								existing?.avatar_key == null
-									? null
-									: String(existing.avatar_key)
-
-							yield* r2('community.avatar.write.put', () =>
-								input.env.COMMUNITY_ASSETS.put(r2Key, input.bytes, {
-									httpMetadata: {
-										contentType: input.contentType,
-										cacheControl: userAvatarCacheControl,
-									},
-									customMetadata: {
-										stableUserId: input.stableUserId,
-										contentHash,
-									},
-								}),
-							)
-							yield* Effect.gen(function* () {
-								yield* assertAccountWritableDb(input.env.APP_DB, input.stableUserId)
-							}).pipe(
-								Effect.catchCause((cause) =>
-									Effect.gen(function* () {
-										const failure = Cause.squash(cause)
-										const error =
-											failure instanceof OutboundCallError
-												? outboundCause(failure)
-												: failure
-										yield* r2('community.avatar.write.delete', () =>
-											input.env.COMMUNITY_ASSETS.delete(r2Key),
-										)
-										return yield* Effect.fail(error)
-									}),
-								),
-							)
-
-							const update = yield* d1('community.avatar.write.run', () =>
-								input.env.APP_DB.prepare(
-									`UPDATE users
-		SET avatar_key = ?, updated_at = ?
-		WHERE id = ? AND stable_user_id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-								)
-									.bind(
-										r2Key,
-										utcSqliteTimestamp(),
-										input.numericUserId,
-										input.stableUserId,
-									)
-									.run(),
-							)
-							if ((update.meta.changes ?? 0) !== 1) {
+							},
+						}),
+					)
+					yield* Effect.gen(function* () {
+						yield* assertAccountWritableDb(input.env.APP_DB, input.stableUserId)
+					}).pipe(
+						Effect.catchCause((cause) =>
+							Effect.gen(function* () {
+								const failure = Cause.squash(cause)
+								const error =
+									failure instanceof OutboundCallError
+										? outboundCause(failure)
+										: failure
 								yield* r2('community.avatar.write.delete', () =>
 									input.env.COMMUNITY_ASSETS.delete(r2Key),
 								)
-								return yield* Effect.fail(
-									new Error(
-										'Avatar write was rejected because account state changed.',
-									),
-								)
-							}
+								return yield* Effect.fail(error)
+							}),
+						),
+					)
 
-							if (previousKey && previousKey !== r2Key) {
-								yield* Effect.gen(function* () {
-									yield* r2('community.avatar.write.delete', () =>
-										input.env.COMMUNITY_ASSETS.delete(previousKey),
+					const updatedAt = utcSqliteTimestamp(
+						new Date(yield* Clock.currentTimeMillis),
+					)
+					const update = yield* d1('community.avatar.write.run', () =>
+						input.env.APP_DB.prepare(
+							`UPDATE users
+		SET avatar_key = ?, updated_at = ?
+		WHERE id = ? AND stable_user_id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
+						)
+							.bind(r2Key, updatedAt, input.numericUserId, input.stableUserId)
+							.run(),
+					)
+					if ((update.meta.changes ?? 0) !== 1) {
+						yield* r2('community.avatar.write.delete', () =>
+							input.env.COMMUNITY_ASSETS.delete(r2Key),
+						)
+						return yield* Effect.fail(
+							new Error(
+								'Avatar write was rejected because account state changed.',
+							),
+						)
+					}
+
+					if (previousKey && previousKey !== r2Key) {
+						yield* Effect.gen(function* () {
+							yield* r2('community.avatar.write.delete', () =>
+								input.env.COMMUNITY_ASSETS.delete(previousKey),
+							)
+						}).pipe(
+							Effect.catchCause((cause) =>
+								Effect.sync(() => {
+									const failure = Cause.squash(cause)
+									const error =
+										failure instanceof OutboundCallError
+											? outboundCause(failure)
+											: failure
+									console.error(
+										'user-avatar-previous-delete-failed',
+										previousKey,
+										error,
 									)
-								}).pipe(
-									Effect.catchCause((cause) =>
-										Effect.sync(() => {
-											const failure = Cause.squash(cause)
-											const error =
-												failure instanceof OutboundCallError
-													? outboundCause(failure)
-													: failure
-											console.error(
-												'user-avatar-previous-delete-failed',
-												previousKey,
-												error,
-											)
-										}),
-									),
-								)
-							}
+								}),
+							),
+						)
+					}
 
-							return r2Key
-						}),
-					),
-			})
+					return r2Key
+				}),
+		})
 	},
 )
 
@@ -290,70 +283,61 @@ export const deleteUserAvatar = Effect.fn('community.avatar.deleteUserAvatar')(
 		stableUserId: OwnerId
 	}) {
 		yield* withAccountWriteLease({
-				db: input.env.APP_DB,
-				stableUserId: input.stableUserId,
-				env: input.env,
-				write: () =>
-					runEdge(
-						Effect.gen(function* () {
-							yield* assertAccountWritableDb(input.env.APP_DB, input.stableUserId)
-							const existing = yield* d1('community.avatar.write.first', () =>
-								input.env.APP_DB.prepare(
-									`SELECT avatar_key FROM users WHERE id = ? AND stable_user_id = ?${andLiveDeletedAtSql()}`,
-								)
-									.bind(input.numericUserId, input.stableUserId)
-									.first<{ avatar_key: string | null }>(),
-							)
-							const previousKey =
-								existing?.avatar_key == null
-									? null
-									: String(existing.avatar_key)
+			db: input.env.APP_DB,
+			stableUserId: input.stableUserId,
+			env: input.env,
+			write: () =>
+				Effect.gen(function* () {
+					yield* assertAccountWritableDb(input.env.APP_DB, input.stableUserId)
+					const existing = yield* d1('community.avatar.write.first', () =>
+						input.env.APP_DB.prepare(
+							`SELECT avatar_key FROM users WHERE id = ? AND stable_user_id = ?${andLiveDeletedAtSql()}`,
+						)
+							.bind(input.numericUserId, input.stableUserId)
+							.first<{ avatar_key: string | null }>(),
+					)
+					const previousKey =
+						existing?.avatar_key == null ? null : String(existing.avatar_key)
 
-							const update = yield* d1('community.avatar.write.run', () =>
-								input.env.APP_DB.prepare(
-									`UPDATE users
+					const updatedAt = utcSqliteTimestamp(
+						new Date(yield* Clock.currentTimeMillis),
+					)
+					const update = yield* d1('community.avatar.write.run', () =>
+						input.env.APP_DB.prepare(
+							`UPDATE users
 				SET avatar_key = NULL, updated_at = ?
 				WHERE id = ? AND stable_user_id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-								)
-									.bind(
-										utcSqliteTimestamp(),
-										input.numericUserId,
-										input.stableUserId,
-									)
-									.run(),
-							)
-							if ((update.meta.changes ?? 0) !== 1) {
-								return yield* Effect.fail(
-									new Error(
-										'Avatar delete was rejected because account state changed.',
-									),
-								)
-							}
+						)
+							.bind(updatedAt, input.numericUserId, input.stableUserId)
+							.run(),
+					)
+					if ((update.meta.changes ?? 0) !== 1) {
+						return yield* Effect.fail(
+							new Error(
+								'Avatar delete was rejected because account state changed.',
+							),
+						)
+					}
 
-							if (!previousKey) return undefined
-							yield* Effect.gen(function* () {
-								yield* r2('community.avatar.write.delete', () =>
-									input.env.COMMUNITY_ASSETS.delete(previousKey),
-								)
-							}).pipe(
-								Effect.catchCause((cause) =>
-									Effect.sync(() => {
-										const failure = Cause.squash(cause)
-										const error =
-											failure instanceof OutboundCallError
-												? outboundCause(failure)
-												: failure
-										console.error(
-											'user-avatar-delete-failed',
-											previousKey,
-											error,
-										)
-									}),
-								),
-							)
-						}),
-					),
-			})
+					if (!previousKey) return undefined
+					yield* Effect.gen(function* () {
+						yield* r2('community.avatar.write.delete', () =>
+							input.env.COMMUNITY_ASSETS.delete(previousKey),
+						)
+					}).pipe(
+						Effect.catchCause((cause) =>
+							Effect.sync(() => {
+								const failure = Cause.squash(cause)
+								const error =
+									failure instanceof OutboundCallError
+										? outboundCause(failure)
+										: failure
+								console.error('user-avatar-delete-failed', previousKey, error)
+							}),
+						),
+					)
+				}),
+		})
 	},
 )
 

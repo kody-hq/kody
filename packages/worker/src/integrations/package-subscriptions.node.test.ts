@@ -8,7 +8,7 @@ import type * as PackageInvocationsService from '#worker/package-invocations/ser
 const mocks = vi.hoisted(() => ({
 	invokePackageSubscription: vi.fn<
 		typeof PackageInvocationsService.invokePackageSubscription
-	>(async () => ({ status: 200, body: {} })),
+	>(() => Effect.succeed({ status: 200, body: {} })),
 	listSavedPackagesByUserId: vi.fn(),
 	loadPackageManifestBySourceId: vi.fn(),
 	findIntegrationCredentialId: vi.fn(() => Effect.succeed('cred-google')),
@@ -19,12 +19,35 @@ vi.mock('#worker/package-invocations/service.ts', () => ({
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	listSavedPackagesByUserId: mocks.listSavedPackagesByUserId,
+	listSavedPackagesByUserId: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mocks.listSavedPackagesByUserId(...args),
+			catch: (error) => error,
+		}),
 }))
 
-vi.mock('#worker/package-registry/source.ts', () =>
-	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
-)
+vi.mock('#worker/package-registry/source.ts', () => {
+	const source = createSubscriptionDiscoverySourceMocks(
+		mocks.loadPackageManifestBySourceId,
+	)
+	return {
+		...source,
+		loadPackageSourceRowsForUser: (
+			input: Parameters<typeof source.loadPackageSourceRowsForUser>[0],
+		) =>
+			Effect.tryPromise({
+				try: () => source.loadPackageSourceRowsForUser(input),
+				catch: (error) => error,
+			}),
+		loadPackageManifestForSource: (
+			input: Parameters<typeof source.loadPackageManifestForSource>[0],
+		) =>
+			Effect.tryPromise({
+				try: () => source.loadPackageManifestForSource(input),
+				catch: (error) => error,
+			}),
+	}
+})
 
 vi.mock('#worker/integrations/credentials.ts', () => ({
 	findIntegrationCredentialId: mocks.findIntegrationCredentialId,
@@ -226,7 +249,7 @@ test('integration.auth.failed never throws on discovery or handler failures', as
 		.mockResolvedValueOnce(subscribedManifest('notifier-b'))
 	mocks.invokePackageSubscription
 		.mockRejectedValueOnce(new Error('handler boom'))
-		.mockResolvedValueOnce({ status: 200, body: { ok: true } })
+		.mockReturnValueOnce(Effect.succeed({ status: 200, body: { ok: true } }))
 	await expect(
 		Effect.runPromise(
 			dispatchIntegrationAuthFailedSubscriptionEvents({

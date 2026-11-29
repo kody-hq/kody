@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { auth } from '@modelcontextprotocol/sdk/client/auth.js'
 import { expect, test } from 'vitest'
 import { createMcpClientOAuthProvider } from './client-id-metadata.ts'
@@ -87,8 +88,8 @@ function makeProvider(
 	preRegistered: { client_id: string; client_secret: string } | null,
 ) {
 	const provider = createMcpClientOAuthProvider(storage, callbackUrl, {
-		resolvePreRegisteredClient: async (serverId) =>
-			serverId === 'server-gh' ? preRegistered : null,
+		resolvePreRegisteredClient: (serverId) =>
+			Effect.succeed(serverId === 'server-gh' ? preRegistered : null),
 	})
 	provider.serverId = 'server-gh'
 	return provider

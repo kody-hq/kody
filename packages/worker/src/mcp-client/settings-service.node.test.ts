@@ -47,7 +47,7 @@ vi.mock('./settings-repo.ts', () => ({
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	getSavedPackageById: mockModule.getSavedPackageById,
+	getSavedPackageById: wrapMock(mockModule.getSavedPackageById),
 }))
 
 vi.mock('./hub-client.ts', () => ({
