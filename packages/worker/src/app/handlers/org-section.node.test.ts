@@ -1,17 +1,13 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	loadProfileData: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadProfileData: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -73,7 +69,9 @@ async function getPackages(env: Env, orgSlug: string) {
 	const request = new Request(
 		`https://kody.test/@${orgSlug}/-/repositories.json`,
 	)
-	const user = await mocks.readAuthenticatedAppUser(request, env)
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(request, env),
+	)
 	if (!user) return { status: 401, data: { ok: false, error: 'Unauthorized.' } }
 	const binding = await runEdge(
 		loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, orgSlug),

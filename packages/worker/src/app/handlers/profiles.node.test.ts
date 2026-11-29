@@ -1,13 +1,11 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	binding: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
-	personal: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	enabled: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	binding: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	personal: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	enabled: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	capability: vi.fn(),
 	operation: vi.fn(),
 }))
@@ -29,7 +27,11 @@ vi.mock('#app/website-capability.ts', () => ({
 		_ctx: unknown,
 		capability: { name: string },
 		args: unknown,
-	) => mocks.capability(capability.name, args),
+	) =>
+		Effect.tryPromise({
+			try: async () => mocks.capability(capability.name, args),
+			catch: (error) => error as never,
+		}),
 }))
 vi.mock('#mcp/capabilities/registry.ts', () => ({
 	getStaticRegistry: () =>
@@ -48,7 +50,10 @@ vi.mock('#worker/open-api/context.ts', () => ({
 }))
 vi.mock('#worker/open-api/invoke.ts', () => ({
 	invokeApiOperation: (input: { operationId: string; params: unknown }) =>
-		mocks.operation(input.operationId, input.params),
+		Effect.tryPromise({
+			try: async () => mocks.operation(input.operationId, input.params),
+			catch: (error) => error as never,
+		}),
 }))
 
 const {

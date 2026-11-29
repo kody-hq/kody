@@ -3,20 +3,14 @@ import type * as accountExperimentsData from '#app/account-experiments-data.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { loadExperimentsPage } from '../../../start/server/account-collections.ts'
 import { testAccountExperimentsApiHandler } from './account-experiments.test-support.ts'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	requireAuthenticatedPageUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	loadAccountExperimentsData: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	requireAuthenticatedPageUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadAccountExperimentsData: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	setExperimentsOptIn: vi.fn<typeof accountExperimentsData.setExperimentsOptIn>(
 		() => Effect.succeed(undefined),
 	),

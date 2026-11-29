@@ -1,21 +1,17 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { executeVerifyEmailDestination } from '#app/handlers/verify-email-destination.ts'
 import { verifyEmailDestinationToken } from '#worker/email/destination-verification.ts'
 
 vi.mock('#worker/email/destination-verification.ts', () => ({
-	verifyEmailDestinationToken: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	verifyEmailDestinationToken: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/audit-log.ts', () => ({
 	auditDatabaseFromEnv: vi.fn(),
 	getRequestIp: vi.fn(() => null),
-	logAuditEvent: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	logAuditEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 test('verified destination CTA returns to the email inbox destinations panel', async () => {

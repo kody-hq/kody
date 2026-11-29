@@ -1,12 +1,10 @@
 import * as Effect from 'effect/Effect'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { listBlogPosts } from '#worker/blog/catalog.ts'
 import { createBlogPostOgImageHandler } from './blog.ts'
 
 const mocks = vi.hoisted(() => ({
-	renderBlogPostOgImage: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	renderBlogPostOgImage: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/blog/og-image.ts', () => ({

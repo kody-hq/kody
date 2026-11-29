@@ -28,15 +28,19 @@ import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { HttpResponse, http } from 'msw'
 import type { DatabaseSync } from 'node:sqlite'
-import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	expect,
+	test,
+	vi,
+	type Mock,
+} from 'vitest'
 
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
-	scheduleUserCreatedEvent: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	scheduleUserDeletedEvent: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	scheduleUserCreatedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	scheduleUserDeletedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/jobs/jobs-data.ts', () => ({

@@ -1,7 +1,7 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import type * as AuthRedirect from '#app/auth-redirect.ts'
 import type * as AuthSession from '#app/auth-session.ts'
 import type * as AuthenticatedUser from '#app/authenticated-user.ts'
@@ -105,12 +105,8 @@ const mockModule = vi.hoisted(() => ({
 	>(async () => {
 		throw new Error('manifest load failed')
 	}),
-	createPackageAppCallerContext: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	buildPackageAppWorker: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	createPackageAppCallerContext: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	buildPackageAppWorker: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	packageRealtimeConnect: vi.fn(
 		async (_request: Request, _facet?: string | null) =>
 			new Response(JSON.stringify({ ok: true }), { status: 200 }),

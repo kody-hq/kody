@@ -29,15 +29,11 @@ import { generateTOTP } from '@epic-web/totp'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
-	scheduleUserCreatedEvent: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	scheduleUserDeletedEvent: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	scheduleUserCreatedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	scheduleUserDeletedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 const { createAuthHandler } = await import('#app/handlers/auth.ts')

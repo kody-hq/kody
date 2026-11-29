@@ -6,32 +6,20 @@ import type { PackageCodemodRunStepResult } from '#worker/package-codemods/engin
 import type { PackageCodemodRunRecord } from '#worker/package-codemods/ledger.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	listPackageCodemods: vi.fn(),
 	getPackageCodemodById: vi.fn(),
-	listPackageCodemodRuns: vi.fn<(...args: Array<any>) => any>(() =>
+	listPackageCodemodRuns: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	listPackageCodemodRunItems: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getPackageCodemodRunById: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	markAbandonedPackageCodemodRuns: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
-	listPackageCodemodRunItems: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	getPackageCodemodRunById: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	markAbandonedPackageCodemodRuns: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	updatePackageCodemodRunStatus: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	runPackageCodemodStep: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	) as Mock,
+	updatePackageCodemodRunStatus: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	runPackageCodemodStep: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({

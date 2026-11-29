@@ -1,7 +1,7 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { loadProfileData } from '#app/profile-data.ts'
 import { loadProfile } from '../../../start/server/public-data.ts'
 import {
@@ -14,33 +14,19 @@ const alicePersonId = 'stable-alice'
 const aliceOrgId = 'org-alice-personal'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getCommunityProfileByUsername: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getCommunityTeamOrgProfileBySlug: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
-	getCommunityProfileByUsername: vi.fn<(...args: Array<any>) => any>(() =>
+	) as Mock,
+	getProfileActivity: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	listProfileRepositories: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	listOrganizationsForPerson: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	findPublicOwnerIdentityByHandle: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
-	getCommunityTeamOrgProfileBySlug: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	getProfileActivity: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	listProfileRepositories: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	listOrganizationsForPerson: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	findPublicOwnerIdentityByHandle: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	loadOrgBindingForOrg: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	computeEffectivePermissions: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	) as Mock,
+	loadOrgBindingForOrg: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	computeEffectivePermissions: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	canSeeResource: vi.fn(),
 	checkPermission: vi.fn(),
 }))

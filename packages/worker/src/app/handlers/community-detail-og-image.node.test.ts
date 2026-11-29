@@ -1,26 +1,20 @@
 import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import type { CommunityListingWithAggregates } from '#worker/community/types.ts'
 import type * as IconFitModule from '#worker/community/icon-fit.ts'
 import { createCommunityDetailOgImageHandler } from './community-detail.ts'
 
 const mocks = vi.hoisted(() => ({
-	getCommunityIconObject: vi.fn<(...args: Array<any>) => any>(() =>
+	getCommunityIconObject: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getCommunityListingWithAggregates: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
-	getCommunityListingWithAggregates: vi.fn<(...args: Array<any>) => any>(() =>
+	) as Mock,
+	renderCommunityIconFallbackPng: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
-	renderCommunityIconFallbackPng: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	renderCommunityOgImage: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	convertIconRasterToPng: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	) as Mock,
+	renderCommunityOgImage: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	convertIconRasterToPng: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/community/community-icon.ts', () => ({
@@ -33,9 +27,7 @@ vi.mock('#worker/community/community-icon.ts', () => ({
 vi.mock('#worker/community/service.ts', () => ({
 	getCommunityListingWithAggregates: (...args: Array<unknown>) =>
 		mocks.getCommunityListingWithAggregates(...args),
-	reportCommunityListing: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	reportCommunityListing: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/community/icon-fit.ts', async (importOriginal) => {

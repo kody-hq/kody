@@ -1,16 +1,16 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 const state = vi.hoisted(() => ({
-	row: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
-	resolve: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
-	write: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
-	disable: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
-	enable: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
-	plan: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
-	apply: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
-	arm: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
-	narrow: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	row: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	resolve: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	write: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	disable: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	enable: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	plan: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	apply: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	arm: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	narrow: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#worker/enablements/repo.ts', () => ({
 	getEnablementById: state.row,

@@ -1,6 +1,6 @@
 import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import type * as EmailDestinations from '#worker/email/destinations.ts'
 import {
 	loadEmailList,
@@ -14,12 +14,8 @@ import {
 import { identityEmailDestinationId } from '#universal/email-destinations.ts'
 
 const state = vi.hoisted(() => ({
-	collection: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	authenticate: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	collection: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	authenticate: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	env: { APP_DB: {}, SENTRY_ENVIRONMENT: 'test' },
 	request: new Request('https://example.com/_serverFn/read'),
 }))
@@ -46,18 +42,16 @@ vi.mock('#app/page-auth.ts', () => ({
 }))
 
 vi.mock('#app/account-email-data.ts', () => ({
-	readAccountEmailData: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	readAccountEmailData: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/email/destinations.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof EmailDestinations>()
 	return {
 		...actual,
-		listEmailNotificationDestinations: vi.fn<(...args: Array<any>) => any>(() =>
+		listEmailNotificationDestinations: vi.fn(() =>
 			Effect.succeed(undefined),
-		),
+		) as Mock,
 	}
 })
 

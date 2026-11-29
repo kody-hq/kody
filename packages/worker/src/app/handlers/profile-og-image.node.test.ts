@@ -1,20 +1,14 @@
 import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import type { CommunityProfileRecord } from '#worker/community/types.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { createProfileOgImageHandler } from './profile.ts'
 
 const mocks = vi.hoisted(() => ({
-	getCommunityProfileByUsername: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	getUserAvatarObject: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	renderProfileOgImage: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	getCommunityProfileByUsername: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getUserAvatarObject: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	renderProfileOgImage: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/community/profile-service.ts', () => ({

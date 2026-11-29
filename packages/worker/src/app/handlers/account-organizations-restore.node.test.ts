@@ -1,10 +1,10 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 const state = vi.hoisted(() => ({
-	lookup: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
-	restore: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
-	create: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	lookup: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	restore: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	create: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#worker/orgs/soft-delete.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
@@ -16,9 +16,7 @@ vi.mock('#worker/orgs/create-organization.ts', () => ({
 }))
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
-	authorize: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	authorize: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#worker/orgs/org-audit.ts', () => ({
 	orgAuditWriterFromRequest: () => ({}),

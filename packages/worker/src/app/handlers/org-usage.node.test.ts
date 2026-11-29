@@ -5,7 +5,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { loadRequestOrgResolution } from '#app/org-request-binding.ts'
 import type * as CreditTopUps from '#worker/billing/credit-top-ups.ts'
@@ -16,12 +16,8 @@ import { consoleError } from '#worker/test-support/console-spies.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	requireAuthenticatedPageUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	requireAuthenticatedPageUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	loadAccountUsageData: vi.fn((input: Record<string, unknown>) =>
 		Effect.tryPromise({
 			try: async () => ({
@@ -192,7 +188,9 @@ async function call(
 	completion = false,
 ) {
 	const request = new Request(`https://example.com${path}`, init)
-	const user = await mocks.requireAuthenticatedPageUser(request, env)
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.requireAuthenticatedPageUser(request, env),
+	)
 	if (user instanceof Response)
 		return {
 			status: user.status,
@@ -403,9 +401,11 @@ test('unknown and prototype keys do not map to notices or errors', async () => {
 
 test('typed usage selection cannot authorize one org while reading another', async () => {
 	const env = createEnv()
-	const user = await mocks.requireAuthenticatedPageUser(
-		new Request('https://example.com/@ada/-/usage'),
-		env,
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.requireAuthenticatedPageUser(
+			new Request('https://example.com/@ada/-/usage'),
+			env,
+		),
 	)
 	if (user instanceof Response) throw new Error('Expected authenticated actor')
 	const result = await runEdge(

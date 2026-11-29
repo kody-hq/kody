@@ -1,27 +1,19 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { loadCommunityIndexData } from '#app/community-data.ts'
 import type { CommunityIndexLoaderData } from '#universal/loader-data.ts'
 import type { CommunityListingWithAggregates } from '#worker/community/types.ts'
 
 const mockModule = vi.hoisted(() => ({
-	listCommunityIndexOverview: vi.fn<(...args: Array<any>) => any>(() =>
+	listCommunityIndexOverview: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getCommunityCategoryCounts: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	listCommunityListingsWithAggregates: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
-	getCommunityCategoryCounts: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	listCommunityListingsWithAggregates: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	searchCommunityListings: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	) as Mock,
+	searchCommunityListings: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/community/service.ts', () => ({

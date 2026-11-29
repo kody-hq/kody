@@ -1,11 +1,9 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 const state = vi.hoisted(() => ({
-	authorize: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	clear: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	authorize: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	clear: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#worker/authorization/authorize.ts', () => ({
 	authorize: state.authorize,

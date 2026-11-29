@@ -6,7 +6,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -23,12 +23,8 @@ import {
 import { consoleError } from '#worker/test-support/console-spies.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	requireAuthenticatedPageUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	requireAuthenticatedPageUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	renderAppPage: vi.fn(async (input: { status?: number; notFound?: boolean }) =>
 		Response.json(
 			{
@@ -38,13 +34,9 @@ const mocks = vi.hoisted(() => ({
 			{ status: input.status ?? 200 },
 		),
 	),
-	softDeleteOrg: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	softDeleteOrg: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	processUserAvatar: vi.fn(),
-	saveOrgAvatar: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	saveOrgAvatar: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#app/authenticated-user.ts', () => ({
 	readAuthenticatedAppUser: (...args: Array<unknown>) =>
@@ -228,7 +220,9 @@ beforeEach(async () => {
 })
 
 async function readSettings(env: Env, { request }: { request: Request }) {
-	const user = await mocks.readAuthenticatedAppUser(request, env)
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(request, env),
+	)
 	const orgSlug = new URL(request.url).pathname.split('/')[1]!.slice(1)
 	const access = await runEdge(
 		resolveOrgManagementAccess({
@@ -256,7 +250,9 @@ async function callSettings(
 	env: Env,
 	{ request }: { request: Request },
 ) {
-	const user = await mocks.readAuthenticatedAppUser(request, env)
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(request, env),
+	)
 	const context = {
 		env,
 		request,
@@ -754,7 +750,9 @@ test('owners set member permissions on a team org; members and personal orgs can
 			{ method: 'POST' },
 		)
 		await signIn(person, request)
-		const user = await mocks.readAuthenticatedAppUser(request, env)
+		const user = await runEdge<ReturnType<Mock>, unknown>(
+			mocks.readAuthenticatedAppUser(request, env),
+		)
 		return runEdge(
 			updateOrganizationMemberCreation({
 				env,

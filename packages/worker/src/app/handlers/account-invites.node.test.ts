@@ -5,7 +5,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { createInvite } from '#worker/orgs/access-writes.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
@@ -20,12 +20,10 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	syncSeatsAfterMembershipChange: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
-	syncSeatsAfterMembershipChange: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -200,7 +198,9 @@ async function post(
 	const response = await runEdge(
 		create({
 			env: createEnv(),
-			user: await mocks.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mocks.readAuthenticatedAppUser(),
+			),
 			request: new Request(
 				`https://kody.test/account/organizations/invites/${inviteId}/${action}.json`,
 				{ method: 'POST' },

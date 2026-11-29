@@ -1,21 +1,15 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { CommunityActionError } from '#worker/community/errors.ts'
 import { featureWebsiteCommunityPackage } from './community-feature.ts'
 import type * as AuditLog from '#worker/audit-log.ts'
 
 const mockModule = vi.hoisted(() => ({
-	requireUserWithRole: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	setCommunityListingFeatured: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	logAuditEvent: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	requireUserWithRole: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	setCommunityListingFeatured: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	logAuditEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/permissions-server.ts', () => ({

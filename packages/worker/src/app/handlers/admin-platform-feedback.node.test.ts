@@ -1,19 +1,15 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import type { AdminPlatformFeedbackLoaderData } from '#universal/loader-data.ts'
 import type * as AdminPlatformFeedbackData from '#app/admin-platform-feedback-data.ts'
 import type * as AuditLog from '#worker/audit-log.ts'
 
 const mockModule = vi.hoisted(() => ({
-	requireUserWithRole: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	loadAdminPlatformFeedbackData: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	requireUserWithRole: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadAdminPlatformFeedbackData: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/permissions-server.ts', () => ({

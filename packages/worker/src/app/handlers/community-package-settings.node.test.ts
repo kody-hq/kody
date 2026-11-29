@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { loadPackage } from '../../../start/server/public-data.ts'
 const state = vi.hoisted(() => ({ payload: {} as Record<string, unknown> }))
 vi.mock('@tanstack/react-start', async () => ({
@@ -38,9 +38,7 @@ vi.mock('#app/community-package-payload.ts', () => ({
 			}),
 			catch: (error) => error as never,
 		}),
-	loadCommunityDetailPayload: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	loadCommunityDetailPayload: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 const settings = () =>

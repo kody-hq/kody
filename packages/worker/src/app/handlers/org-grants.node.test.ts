@@ -17,15 +17,11 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	requireAuthenticatedPageUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	requireAuthenticatedPageUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -51,7 +47,9 @@ const { compileAccessForActor } =
 async function readCollaborators(env: Env, { request }: { request: Request }) {
 	const { resolveOrgManagementAccess } =
 		await import('#app/org-management-access.ts')
-	const user = await mocks.readAuthenticatedAppUser(request, env)
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(request, env),
+	)
 	const access = await runEdge(
 		resolveOrgManagementAccess({
 			env,
@@ -407,7 +405,9 @@ async function grantReads(
 		method: 'POST',
 	})
 	await signIn(person, request)
-	const user = await mocks.readAuthenticatedAppUser(request, env)
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(request, env),
+	)
 	return await runEdge(
 		grantOrganizationReadAccess({
 			request,
@@ -599,7 +599,9 @@ async function grantCreates(
 		method: 'POST',
 	})
 	await signIn(person, request)
-	const user = await mocks.readAuthenticatedAppUser(request, env)
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(request, env),
+	)
 	return await runEdge(
 		grantOrganizationCreateAccess({
 			request,
@@ -684,7 +686,9 @@ async function grantManages(
 		method: 'POST',
 	})
 	await signIn(person, request)
-	const user = await mocks.readAuthenticatedAppUser(request, env)
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(request, env),
+	)
 	return await runEdge(
 		grantOrganizationManageAccess({
 			request,

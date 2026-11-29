@@ -1,24 +1,16 @@
 import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
-	getSavedPackageByIdInAnyOrg: vi.fn<(...args: Array<any>) => any>(() =>
+	getSavedPackageByIdInAnyOrg: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadAccountPackageApproveCapabilitiesData: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
-	loadAccountPackageApproveCapabilitiesData: vi.fn<
-		(...args: Array<any>) => any
-	>(() => Effect.succeed(undefined)),
-	loadPackagePage: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	) as Mock,
+	loadPackagePage: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 
-	requireAuthenticatedPageUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	requireAuthenticatedPageUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/account-package-capability-approval.ts', () => ({

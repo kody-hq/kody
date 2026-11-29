@@ -3,7 +3,7 @@ import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as webhookReads from '#app/package-webhooks-data.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import type * as OrgsRepoModule from '#worker/orgs/repo.ts'
 import {
 	mintPackageWebhook,
@@ -22,9 +22,7 @@ import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -89,9 +87,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 			catch: (error) => error as never,
 		}),
 	),
-	resolveSavedPackageRef: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	resolveSavedPackageRef: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({

@@ -5,7 +5,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import {
@@ -24,12 +24,10 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	syncSeatsAfterMembershipChange: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
-	syncSeatsAfterMembershipChange: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -153,7 +151,9 @@ test('join page shows org confirmation without members for a valid link', async 
 	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	const response = await readJoin({
 		env: createEnv(),
-		user: await mocks.readAuthenticatedAppUser(),
+		user: await runEdge<ReturnType<Mock>, unknown>(
+			mocks.readAuthenticatedAppUser(),
+		),
 		request: new Request(`https://kody.test/join/${token}`),
 		token,
 	})
@@ -181,7 +181,9 @@ test('join post adds the member and returns the org redirect', async () => {
 	const response = await runEdge(
 		joinWebsiteOrganization({
 			env: createEnv(),
-			user: await mocks.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mocks.readAuthenticatedAppUser(),
+			),
 			request: new Request(`https://kody.test/join/${token}`, {
 				method: 'POST',
 			}),
@@ -207,7 +209,9 @@ test('expired links show a clear error on the join page', async () => {
 	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	const response = await readJoin({
 		env: createEnv(),
-		user: await mocks.readAuthenticatedAppUser(),
+		user: await runEdge<ReturnType<Mock>, unknown>(
+			mocks.readAuthenticatedAppUser(),
+		),
 		request: new Request(`https://kody.test/join/${token}`),
 		token,
 	})
@@ -271,7 +275,9 @@ test('a package link page describes the access and waits for the viewer', async 
 	signInJoiner(true)
 	const response = await readJoin({
 		env: createEnv(),
-		user: await mocks.readAuthenticatedAppUser(),
+		user: await runEdge<ReturnType<Mock>, unknown>(
+			mocks.readAuthenticatedAppUser(),
+		),
 		request: new Request(`https://kody.test/join/${link.token}`, {
 			headers: { Accept: 'application/json' },
 		}),
@@ -308,14 +314,18 @@ test('accepting from the Organizations page grants the package and clears the wa
 	signInJoiner(true)
 	await readJoin({
 		env: createEnv(),
-		user: await mocks.readAuthenticatedAppUser(),
+		user: await runEdge<ReturnType<Mock>, unknown>(
+			mocks.readAuthenticatedAppUser(),
+		),
 		request: new Request(`https://kody.test/join/${link.token}`),
 		token: link.token,
 	})
 	const response = await runEdge(
 		acceptWebsiteInviteLink({
 			env: createEnv(),
-			user: await mocks.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mocks.readAuthenticatedAppUser(),
+			),
 			request: new Request(
 				`https://kody.test/account/organizations/invite-links/${link.id}/accept.json`,
 				{ method: 'POST' },
@@ -345,7 +355,9 @@ test('accepting by link id needs a pending row from opening the link', async () 
 	const response = await runEdge(
 		acceptWebsiteInviteLink({
 			env: createEnv(),
-			user: await mocks.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mocks.readAuthenticatedAppUser(),
+			),
 			request: new Request(
 				`https://kody.test/account/organizations/invite-links/${link.id}/accept.json`,
 				{ method: 'POST' },
@@ -362,14 +374,18 @@ test('declining removes the waiting invite without using the link', async () => 
 	signInJoiner(true)
 	await readJoin({
 		env: createEnv(),
-		user: await mocks.readAuthenticatedAppUser(),
+		user: await runEdge<ReturnType<Mock>, unknown>(
+			mocks.readAuthenticatedAppUser(),
+		),
 		request: new Request(`https://kody.test/join/${link.token}`),
 		token: link.token,
 	})
 	const response = await runEdge(
 		declineWebsiteInviteLink({
 			env: createEnv(),
-			user: await mocks.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mocks.readAuthenticatedAppUser(),
+			),
 			request: new Request(
 				`https://kody.test/account/organizations/invite-links/${link.id}/decline.json`,
 				{ method: 'POST' },
@@ -392,7 +408,9 @@ test('a spent package link says so instead of offering it again', async () => {
 	await runEdge(
 		joinWebsiteOrganization({
 			env: createEnv(),
-			user: await mocks.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mocks.readAuthenticatedAppUser(),
+			),
 			request: new Request(`https://kody.test/join/${link.token}`, {
 				method: 'POST',
 			}),
@@ -404,7 +422,9 @@ test('a spent package link says so instead of offering it again', async () => {
 		.run('2026-02-01T00:00:00.000Z', joiner.personId)
 	const response = await readJoin({
 		env: createEnv(),
-		user: await mocks.readAuthenticatedAppUser(),
+		user: await runEdge<ReturnType<Mock>, unknown>(
+			mocks.readAuthenticatedAppUser(),
+		),
 		request: new Request(`https://kody.test/join/${link.token}`),
 		token: link.token,
 	})
@@ -420,7 +440,9 @@ test('reopening a used-up package link you accepted shows your access', async ()
 	await runEdge(
 		joinWebsiteOrganization({
 			env: createEnv(),
-			user: await mocks.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mocks.readAuthenticatedAppUser(),
+			),
 			request: new Request(`https://kody.test/join/${link.token}`, {
 				method: 'POST',
 			}),
@@ -430,7 +452,9 @@ test('reopening a used-up package link you accepted shows your access', async ()
 	const reopen = async () =>
 		readJoin({
 			env: createEnv(),
-			user: await mocks.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mocks.readAuthenticatedAppUser(),
+			),
 			request: new Request(`https://kody.test/join/${link.token}`),
 			token: link.token,
 		})
@@ -463,7 +487,9 @@ test('reopening an accepted link after its creator lost access shows your access
 	await runEdge(
 		joinWebsiteOrganization({
 			env: createEnv(),
-			user: await mocks.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mocks.readAuthenticatedAppUser(),
+			),
 			request: new Request(`https://kody.test/join/${link.token}`, {
 				method: 'POST',
 			}),
@@ -481,7 +507,9 @@ test('reopening an accepted link after its creator lost access shows your access
 	const reopen = async () =>
 		readJoin({
 			env: createEnv(),
-			user: await mocks.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mocks.readAuthenticatedAppUser(),
+			),
 			request: new Request(`https://kody.test/join/${link.token}`),
 			token: link.token,
 		})

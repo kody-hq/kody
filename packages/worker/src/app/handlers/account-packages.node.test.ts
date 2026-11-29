@@ -7,7 +7,7 @@ import {
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import type * as packageRepo from '#worker/package-registry/repo.ts'
 import type * as packageSource from '#worker/package-registry/source.ts'
@@ -151,9 +151,9 @@ const mockModule = vi.hoisted(() => {
 		getCommunityListingByOwnerAndPackage: vi.fn<
 			typeof communityRepo.getCommunityListingByOwnerAndPackage
 		>(() => Effect.succeed(null)),
-		requireAuthenticatedPageUser: vi.fn<(...args: Array<any>) => any>(() =>
+		requireAuthenticatedPageUser: vi.fn(() =>
 			Effect.succeed(undefined),
-		),
+		) as Mock,
 	}
 })
 

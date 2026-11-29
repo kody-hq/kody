@@ -5,7 +5,7 @@ import {
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import type * as memoryRepo from '#mcp/memory/repo.ts'
 import type * as memoryService from '#mcp/memory/service.ts'
@@ -142,8 +142,8 @@ const { testAccountMemoriesApiHandler } =
 
 const { createAccountMemoriesExportHandler } =
 	await import('../../../start/server/memories-export.ts')
-const exportOrgBinding = vi.hoisted(() =>
-	vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+const exportOrgBinding = vi.hoisted(
+	() => vi.fn(() => Effect.succeed(undefined)) as Mock,
 )
 vi.mock('#worker/orgs/repo.ts', () => ({
 	loadOrgBindingForSlug: exportOrgBinding,

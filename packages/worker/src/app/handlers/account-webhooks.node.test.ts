@@ -10,12 +10,10 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -69,9 +67,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 			catch: (error) => error as never,
 		}),
 	),
-	resolveSavedPackageRef: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	resolveSavedPackageRef: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
@@ -193,7 +189,9 @@ test('account webhooks API lists across packages and is read-only: mutations bel
 		loadAccountWebhooksData({
 			env: createEnv(),
 			requestUrl: 'https://kody.example/account/webhooks',
-			user: await mockModule.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mockModule.readAuthenticatedAppUser(),
+			),
 		}),
 	)
 	expect(body.webhooks.map((webhook) => webhook.packageKodyId)).toEqual([

@@ -4,12 +4,10 @@ import type { PermissionString, RoleName } from '#universal/permissions.ts'
 import type * as AuditLog from '#worker/audit-log.ts'
 import { adminOperationOutcome } from '#worker/test-support/admin-operation-outcome.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -633,7 +631,7 @@ test('reserved username operations independently require admin before writing', 
 		removeAdminReservedUsernames,
 	]) {
 		await expect(
-			operation({ env, request, usernames: ['example'] }),
+			runEdge(operation({ env, request, usernames: ['example'] })),
 		).rejects.toMatchObject({ status: 403 })
 	}
 })

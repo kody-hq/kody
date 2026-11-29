@@ -11,7 +11,7 @@ import {
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 import type * as PackageCollaboratorsRepo from '#worker/orgs/package-collaborators.ts'
 import type {
 	PackageCollaboratorsChange,
@@ -27,9 +27,7 @@ import {
 } from '#worker/test-support/package-collaborators-seed.ts'
 
 const mocks = vi.hoisted(() => ({
-	resolveSavedPackage: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	resolveSavedPackage: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	failListReads: false,
 	listReads: 0,
 	unmappableLocked: new Set<string>(),

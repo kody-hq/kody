@@ -1,21 +1,17 @@
 import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { createCommunityIconHandler } from './community-icon.ts'
 import type * as CommunityIconModule from '#worker/community/community-icon.ts'
 import type { CommunityListingRecord } from '#worker/community/types.ts'
 
 const mocks = vi.hoisted(() => ({
-	getCommunityIconObject: vi.fn<(...args: Array<any>) => any>(() =>
+	getCommunityIconObject: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getCommunityListingById: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	renderCommunityIconFallbackPng: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
-	getCommunityListingById: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	renderCommunityIconFallbackPng: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	) as Mock,
 }))
 
 vi.mock('#worker/community/community-icon.ts', async (importOriginal) => {

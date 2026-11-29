@@ -2,7 +2,7 @@ import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as RateLimitModule from '#app/rate-limit.ts'
 import type * as TwoFactorModule from '#worker/identity/two-factor.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	checkAuthRateLimit,
@@ -22,24 +22,14 @@ import {
 } from './account-two-factor.ts'
 vi.mock('#app/rate-limit.ts', async (original) => ({
 	...(await original<typeof RateLimitModule>()),
-	checkAuthRateLimit: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	checkRateLimit: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	checkAuthRateLimit: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	checkRateLimit: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#worker/identity/two-factor.ts', async (original) => ({
 	...(await original<typeof TwoFactorModule>()),
-	verifyTwoFactorCode: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	isTwoFactorEnabled: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	cancelTwoFactorSetup: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	verifyTwoFactorCode: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	isTwoFactorEnabled: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	cancelTwoFactorSetup: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 const env = { APP_DB: {} } as Env
 const user = {

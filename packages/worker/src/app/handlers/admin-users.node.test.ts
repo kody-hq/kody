@@ -14,18 +14,14 @@ import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	adminCreateUserWithPasswordSetup: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
-	adminCreateUserWithPasswordSetup: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	scheduleUserCreatedEvent: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	) as Mock,
+	scheduleUserCreatedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	loadAdminUsersData: undefined as
 		| ((...args: Array<unknown>) => Promise<unknown>)
 		| undefined,

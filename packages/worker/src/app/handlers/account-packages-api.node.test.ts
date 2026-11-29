@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const state = vi.hoisted(() => ({
 	user: null as null | { mcpUser: { userId: string } },
@@ -49,54 +49,42 @@ vi.mock('#app/account-packages-data.ts', () => ({
 }))
 vi.mock('#app/account-package-publish-lock.ts', () => ({
 	lockAccountPackage: state.lock,
-	unlockAccountPackage: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	approveAccountPackagePublish: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	unlockAccountPackage: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	approveAccountPackagePublish: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#app/account-package-visibility.ts', () => ({
-	setAccountPackageVisibility: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	setAccountPackageVisibility: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#app/account-package-capability-approval.ts', () => ({
-	setAccountPackageInternetVisible: vi.fn<(...args: Array<any>) => any>(() =>
+	setAccountPackageInternetVisible: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
-	approveAccountPackageCapabilities: vi.fn<(...args: Array<any>) => any>(() =>
+	) as Mock,
+	approveAccountPackageCapabilities: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
-	approveAccountPackageCapabilitiesAndGoPublic: vi.fn<
-		(...args: Array<any>) => any
-	>(() => Effect.succeed(undefined)),
-	approveAccountPackageCredentialNeeds: vi.fn<(...args: Array<any>) => any>(
-		() => Effect.succeed(undefined),
-	),
-	approveAccountPackageWentPublic: vi.fn<(...args: Array<any>) => any>(() =>
+	) as Mock,
+	approveAccountPackageCapabilitiesAndGoPublic: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
+	) as Mock,
+	approveAccountPackageCredentialNeeds: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
+	approveAccountPackageWentPublic: vi.fn(() =>
+		Effect.succeed(undefined),
+	) as Mock,
 }))
 vi.mock('#app/account-package-delete.ts', () => ({
-	deleteAccountPackage: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	deleteAccountPackage: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#app/account-package-adopt.ts', () => ({
-	adoptAccountPackageFork: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	adoptAccountPackageFork: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#app/account-package-write-access.ts', () => ({
-	loadWritableAccountSavedPackage: vi.fn<(...args: Array<any>) => any>(() =>
+	loadWritableAccountSavedPackage: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
+	) as Mock,
 }))
 vi.mock('#worker/community/service.ts', () => ({
-	absorbCommunityForkUpstream: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	absorbCommunityForkUpstream: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 const { createAccountPackagesApiHandler } =

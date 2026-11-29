@@ -10,24 +10,14 @@ import {
 import type { CommunityReportRecord } from '#worker/community/types.ts'
 import { adminOperationOutcome } from '#worker/test-support/admin-operation-outcome.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
-	requireUserWithRole: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	getCommunityReportById: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	resolveCommunityReport: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	banCommunityUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	listCommunityReports: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	requireUserWithRole: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getCommunityReportById: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	resolveCommunityReport: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	banCommunityUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	listCommunityReports: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/permissions-server.ts', () => ({

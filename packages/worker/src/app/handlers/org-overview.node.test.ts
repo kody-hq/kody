@@ -1,32 +1,18 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	loadProfileData: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	loadOrgRepositoriesData: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	loadAccountActivityData: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	loadAccountJobsData: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	loadWorkspaceRunCharts: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	loadOrgUsagePageResult: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadProfileData: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadOrgRepositoriesData: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadAccountActivityData: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadAccountJobsData: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadWorkspaceRunCharts: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadOrgUsagePageResult: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/skill-metrics.ts', () => ({
@@ -73,8 +59,9 @@ vi.mock('#app/page-auth.ts', () => ({
 	requireAuthenticatedPageUser: () =>
 		Effect.tryPromise({
 			try: async () =>
-				(await mocks.readAuthenticatedAppUser()) ??
-				Response.redirect('https://kody.test/login', 302),
+				(await runEdge<ReturnType<Mock>, unknown>(
+					mocks.readAuthenticatedAppUser(),
+				)) ?? Response.redirect('https://kody.test/login', 302),
 			catch: (error) => error as never,
 		}),
 }))

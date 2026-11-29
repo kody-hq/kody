@@ -2,7 +2,7 @@ import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
@@ -11,12 +11,8 @@ import {
 } from '#worker/community/fork-claims.ts'
 
 const mocks = vi.hoisted(() => ({
-	findExistingCommunityFork: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	getSavedPackageById: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	findExistingCommunityFork: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getSavedPackageById: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	getPackageScopeByUserId: vi.fn(() =>
 		Effect.tryPromise({
 			try: async () => 'viewer',

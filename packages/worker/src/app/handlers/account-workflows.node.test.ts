@@ -5,7 +5,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const listedWorkflow = {
 	id: 'dynwf-1',
@@ -51,15 +51,9 @@ const mockModule = vi.hoisted(() => ({
 			request: sessionRequestContext('stable-user-1'),
 		}),
 	),
-	listWorkflowRunsForUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	cancelWorkflowRunForUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	getWorkflowProjection: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	listWorkflowRunsForUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	cancelWorkflowRunForUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getWorkflowProjection: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({

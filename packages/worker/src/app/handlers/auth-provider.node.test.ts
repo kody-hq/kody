@@ -33,12 +33,18 @@ import {
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { HttpResponse, http } from 'msw'
 import type { DatabaseSync } from 'node:sqlite'
-import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	expect,
+	test,
+	vi,
+	type Mock,
+} from 'vitest'
 
 const lifecycleMocks = vi.hoisted(() => ({
-	scheduleUserCreatedEvent: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	scheduleUserCreatedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	scheduleGuestClaimedEvent: vi.fn(),
 	scheduleFounderWelcomeEmail: vi.fn(),
 }))
@@ -51,9 +57,7 @@ vi.mock('#app/founder-welcome-email.ts', () => ({
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
 	scheduleUserCreatedEvent: (...args: Array<unknown>) =>
 		lifecycleMocks.scheduleUserCreatedEvent(...args),
-	scheduleUserDeletedEvent: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	scheduleUserDeletedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	scheduleGuestClaimedEvent: (...args: Array<unknown>) =>
 		lifecycleMocks.scheduleGuestClaimedEvent(...args),
 }))

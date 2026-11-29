@@ -7,22 +7,16 @@ import {
 	logAuditEventSpy,
 } from '#worker/test-support/audit-log-spy.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeAll, expect, test, vi } from 'vitest'
+import { beforeAll, expect, test, vi, type Mock } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUserForDeletion: vi.fn<(...args: Array<any>) => any>(() =>
+	readAuthenticatedAppUserForDeletion: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
-	softDeleteUserAccount: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	scheduleUserDeletedEvent: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	) as Mock,
+	softDeleteUserAccount: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	scheduleUserDeletedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	findOne: vi.fn(),
-	verifyPassword: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	verifyPassword: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -41,9 +35,7 @@ vi.mock('#worker/orgs/soft-delete.ts', async (importOriginal) => {
 })
 
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
-	scheduleUserCreatedEvent: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	scheduleUserCreatedEvent: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	scheduleUserDeletedEvent: (...args: Array<unknown>) =>
 		mocks.scheduleUserDeletedEvent(...args),
 }))

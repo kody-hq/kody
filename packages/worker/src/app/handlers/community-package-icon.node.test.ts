@@ -1,39 +1,23 @@
 import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createCommunityPackageIconHandler } from './community-package-icon.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	resolvePackagePageUrl: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getCommunityListingById: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getEntitySourceById: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	readEntitySourceById: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getEntitySourceByEntity: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	findPublicOwnerIdentityByHandle: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
-	resolvePackagePageUrl: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	getCommunityListingById: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	getEntitySourceById: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	readEntitySourceById: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	getEntitySourceByEntity: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	findPublicOwnerIdentityByHandle: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	getUserRepoByName: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	serveIdentityIcon: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	) as Mock,
+	getUserRepoByName: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	serveIdentityIcon: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({

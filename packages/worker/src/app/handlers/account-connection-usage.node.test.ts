@@ -11,12 +11,10 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	loadConnectionUsage: vi.fn((input: Record<string, unknown>) =>
 		Effect.tryPromise({
 			try: async () => ({
@@ -153,8 +151,9 @@ function signInAs(person: Person | null, team?: { role: OrgRole }) {
 }
 
 async function getUsage(orgSlug?: string) {
-	const user =
-		(await mocks.readAuthenticatedAppUser()) as AuthenticatedAppUser | null
+	const user = (await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(),
+	)) as AuthenticatedAppUser | null
 	if (!user) return { status: 401, error: 'Unauthorized.' }
 	if (orgSlug) {
 		const binding = await runEdge(

@@ -1,7 +1,7 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { executeVerifyEmail } from '#app/handlers/verify-email.ts'
 import { verifyEmailToken } from '#app/email-verification.ts'
 import { buildEmailVerificationUrl } from '#worker/identity/email-verification-tokens.ts'
@@ -34,9 +34,7 @@ vi.mock('#worker/newsletter/consent-outbox.ts', () => ({
 }))
 
 vi.mock('#app/email-verification.ts', () => ({
-	verifyEmailToken: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	verifyEmailToken: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/founder-welcome-email.ts', () => ({

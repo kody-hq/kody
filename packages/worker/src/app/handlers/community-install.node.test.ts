@@ -4,7 +4,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, test, vi, type Mock } from 'vitest'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { CommunityActionError } from '#worker/community/errors.ts'
 import { durableObjectIsolateMemoryResetMessage } from '#worker/sentry-options.ts'
@@ -14,25 +14,13 @@ import type * as CloudflareWorkers from 'cloudflare:workers'
 import type * as Authorize from '#worker/authorization/authorize.ts'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	getCommunityListingById: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	installCommunityListing: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	getPackageScopeByUserId: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getCommunityListingById: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	installCommunityListing: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	getPackageScopeByUserId: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	waitUntil: vi.fn(),
-	loadOrgBindingForSlug: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	authorizePackageCreate: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	loadOrgBindingForSlug: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	authorizePackageCreate: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#worker/orgs/repo.ts', () => ({
@@ -109,7 +97,9 @@ test('community install POST enforces gates and maps install outcomes', async ()
 		const response = await runEdge(
 			installWebsiteCommunityPackage({
 				env,
-				user: await mockModule.readAuthenticatedAppUser(),
+				user: await runEdge<ReturnType<Mock>, unknown>(
+					mockModule.readAuthenticatedAppUser(),
+				),
 				request: new Request(
 					'https://example.com/community/listing-1/install.json',
 					{
@@ -342,7 +332,9 @@ test('community install uses the personal org despite a leftover team cookie or 
 	const result = await runEdge(
 		installWebsiteCommunityPackage({
 			env,
-			user: await mockModule.readAuthenticatedAppUser(),
+			user: await runEdge<ReturnType<Mock>, unknown>(
+				mockModule.readAuthenticatedAppUser(),
+			),
 			request: new Request('https://example.com/_serverFn/install?org=acme', {
 				method: 'POST',
 				headers: { Cookie: 'kody_last_org=acme' },
@@ -400,7 +392,9 @@ describe('community install `org` param', () => {
 		return runEdge(
 			installWebsiteCommunityPackage({
 				env,
-				user: await mockModule.readAuthenticatedAppUser(),
+				user: await runEdge<ReturnType<Mock>, unknown>(
+					mockModule.readAuthenticatedAppUser(),
+				),
 				request: new Request(
 					'https://example.com/community/listing-1/install.json',
 					{ method: 'POST' },

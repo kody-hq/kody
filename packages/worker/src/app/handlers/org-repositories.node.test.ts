@@ -1,14 +1,12 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -146,7 +144,9 @@ async function listAs(env: Env, personId: string, search = '') {
 	const binding = await runEdge(
 		loadOrgBindingForSlug(env.APP_DB, personId as never, 'acme'),
 	)
-	const user = await mocks.readAuthenticatedAppUser()
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(),
+	)
 	const data = binding?.role
 		? await runEdge(
 				loadOrgRepositoriesData({
@@ -327,15 +327,17 @@ test('app inventory includes an app-only grant without exposing the package link
 		APP_BASE_URL: 'https://kody.test',
 	} as unknown as Env
 	await expect(
-		resolvePackageAppLinks({
-			env: envWithAppOrigin,
-			username: 'acme',
-			kodyId: 'secret',
-			viewer: { userId: memberId as never, username: 'member' },
-			ownerUserId: teamId,
-			hasPackage: true,
-			hasApp: true,
-		}),
+		runEdge(
+			resolvePackageAppLinks({
+				env: envWithAppOrigin,
+				username: 'acme',
+				kodyId: 'secret',
+				viewer: { userId: memberId as never, username: 'member' },
+				ownerUserId: teamId,
+				hasPackage: true,
+				hasApp: true,
+			}),
+		),
 	).resolves.toMatchObject({
 		packageAppHref: '/@acme/packages/secret/open',
 	})

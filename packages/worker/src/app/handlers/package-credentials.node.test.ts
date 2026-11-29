@@ -1,6 +1,6 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -13,9 +13,7 @@ const mocks = vi.hoisted(() => ({
 			catch: (error) => error as never,
 		}),
 	),
-	loadScope: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	loadScope: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({

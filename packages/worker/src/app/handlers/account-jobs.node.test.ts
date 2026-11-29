@@ -7,7 +7,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 
 const packageJob = {
 	id: 'package-job:pkg-1:nightly',
@@ -116,21 +116,13 @@ const mockModule = vi.hoisted(() => ({
 			catch: (error) => error as never,
 		}),
 	),
-	inspectJobsForUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	updateJob: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	runJobNowViaManager: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	inspectJobsForUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	updateJob: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	runJobNowViaManager: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	getAppBaseUrl: vi.fn<typeof appBaseUrl.getAppBaseUrl>(
 		() => 'https://example.com',
 	),
-	listRunRecords: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	listRunRecords: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	listSavedPackagesByUserId: vi.fn<
 		typeof packageRepo.listSavedPackagesByUserId
 	>(() =>

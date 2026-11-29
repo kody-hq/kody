@@ -7,7 +7,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { loadRequestOrgResolution } from '#app/org-request-binding.ts'
 import { createBillingLinkReference } from '#worker/billing/billing-config.ts'
@@ -30,12 +30,8 @@ import { consoleError } from '#worker/test-support/console-spies.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	requireAuthenticatedPageUser: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	requireAuthenticatedPageUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	userHasMcpOAuthGrants: vi.fn((..._args: Array<unknown>) =>
 		Effect.tryPromise({
 			try: async () => false,
@@ -328,7 +324,9 @@ async function call<T>(
 	init?: RequestInit,
 ) {
 	const request = new Request(`https://example.com${path}`, init)
-	const user = await mocks.readAuthenticatedAppUser(request, env)
+	const user = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(request, env),
+	)
 	if (!user) throw new Error('Sign in required.')
 	return runEdge(
 		operation({
@@ -813,7 +811,9 @@ test('checkout return links the Stripe customer onto the org in the URL', async 
 	const env = createEnv()
 	const getSuccess = async (sessionId: string | null = null) => {
 		const request = new Request('https://example.com/@acme/-/billing/success')
-		const user = await mocks.readAuthenticatedAppUser(request, env)
+		const user = await runEdge<ReturnType<Mock>, unknown>(
+			mocks.readAuthenticatedAppUser(request, env),
+		)
 		return runEdge(
 			completeOrgBillingCheckout({
 				request,
@@ -859,9 +859,8 @@ test('checkout return checks onboarding against the stamped personal organizatio
 	mocks.linkStripeCustomerFromCheckoutSessionAttribution.mockResolvedValue({})
 	mocks.userHasMcpOAuthGrants.mockReturnValue(Effect.succeed(true))
 	const request = new Request('https://example.com/@acme/-/billing/success')
-	const user: AuthenticatedAppUser = await mocks.readAuthenticatedAppUser(
-		request,
-		env,
+	const user: AuthenticatedAppUser = await runEdge<ReturnType<Mock>, unknown>(
+		mocks.readAuthenticatedAppUser(request, env),
 	)
 	user.mcpUser = {
 		...user.mcpUser,

@@ -1,7 +1,7 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { expect, test, vi, type Mock } from 'vitest'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
 import {
 	readOnboardingPageData,
@@ -17,18 +17,12 @@ import type * as OnboardingChecklist from '#mcp/onboarding-checklist.ts'
 const testCookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+	readAuthenticatedAppUser: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	listMcpServerSettings: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	loadMcpClientHubReadSnapshotOrNull: vi.fn(() =>
 		Effect.succeed(undefined),
-	),
-	listMcpServerSettings: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	loadMcpClientHubReadSnapshotOrNull: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
-	listSavedPackagesByUserId: vi.fn<(...args: Array<any>) => any>(() =>
-		Effect.succeed(undefined),
-	),
+	) as Mock,
+	listSavedPackagesByUserId: vi.fn(() => Effect.succeed(undefined)) as Mock,
 	loadOnboardingAccessWin: vi.fn<
 		typeof OnboardingChecklist.loadOnboardingAccessWin
 	>(() => Effect.succeed(false)),

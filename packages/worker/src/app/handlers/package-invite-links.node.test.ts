@@ -1,11 +1,11 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 const mocks = vi.hoisted(() => ({
 	scope: vi.fn(),
-	create: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
-	revoke: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
-	list: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	create: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	revoke: vi.fn(() => Effect.succeed(undefined)) as Mock,
+	list: vi.fn(() => Effect.succeed(undefined)) as Mock,
 }))
 vi.mock('#app/handlers/package-collaborators.ts', () => ({
 	loadCollaboratorsScope: (...args: Array<unknown>) =>
