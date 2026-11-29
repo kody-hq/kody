@@ -49,7 +49,7 @@ vi.mock('#worker/profiles/flag.ts', () => ({
 		flag.enabled && !flag.off.has(personId),
 }))
 
-const savedApp = vi.hoisted(() => ({ hasApp: false }))
+const savedApp = vi.hoisted(() => ({ hasApp: false, isInternetVisible: false }))
 
 vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => {
 	const actual =
@@ -60,10 +60,24 @@ vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => {
 			...args: Parameters<typeof actual.getSavedPackageById>
 		) =>
 			savedApp.hasApp
-				? { hasApp: true }
+				? { hasApp: true, isInternetVisible: savedApp.isInternetVisible }
 				: await actual.getSavedPackageById(...args),
 	}
 })
+
+// The capability set is computed from stored sources this test does not seed.
+vi.mock(
+	'#worker/package-capabilities/compute-package-capability-set.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<
+			typeof import('#worker/package-capabilities/compute-package-capability-set.ts')
+		>()),
+		computePackageCapabilitySet: async () => ({
+			capabilitySet: { entries: [] },
+			dependencySnapshot: { dependencies: [] },
+		}),
+	}),
+)
 
 vi.mock(
 	'#worker/test-support/apply-all-migrations.ts',
@@ -79,6 +93,7 @@ async function setup() {
 	flag.enabled = true
 	flag.off.clear()
 	savedApp.hasApp = false
+	savedApp.isInternetVisible = false
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = createD1FromSqlite(sqlite)
@@ -684,4 +699,75 @@ test('a site-admin call needs the profile site role and the live role', async ()
 		.prepare('UPDATE profiles SET revoked_at = ? WHERE id = ?')
 		.run(now, profileId)
 	await expect(call()).rejects.toThrow(/was not granted/)
+})
+
+test('a new publisher of an approved public commit keeps only what was approved', async () => {
+	consoleError.mockImplementation(() => {})
+	const t = await setup()
+	savedApp.hasApp = true
+	savedApp.isInternetVisible = true
+	await t.publishAs(t.owner)
+	// Both people are site admins (users.id 1 and 2, roles.id 2).
+	t.sqlite.exec(
+		'INSERT INTO user_roles (user_id, role_id) VALUES (1, 2), (2, 2)',
+	)
+	const { reconcilePackageAppProfile } =
+		await import('./package-app-profile-publish.ts')
+	const { insertPackageCapabilityApproval } =
+		await import('#worker/package-capabilities/capability-approvals-repo.ts')
+	// The member publishes; the publish records them only after this runs.
+	const republish = async (commit: string) =>
+		await reconcilePackageAppProfile({
+			env: t.env,
+			source: {
+				id: 'source-1',
+				user_id: t.orgId,
+				entity_id: t.scope.packageId,
+				manifest_path: 'package.json',
+				source_root: '',
+			},
+			publishedCommit: commit,
+			publisherId: t.member,
+			files: {
+				'package.json': JSON.stringify(appManifest(['communitySetFeatured'])),
+				'src/index.ts': 'export default {}',
+			},
+			baseUrl: 'https://example.com',
+		})
+	// The saved package is mocked, so skip its foreign key.
+	t.sqlite.exec('PRAGMA foreign_keys = OFF')
+	const approve = async (id: string, approvedAt: string, entries: unknown) =>
+		await insertPackageCapabilityApproval(t.db, {
+			id,
+			package_id: t.scope.packageId,
+			owner_user_id: t.orgId,
+			published_commit: 'commit-1',
+			fingerprint: id,
+			capability_set_json: JSON.stringify(entries),
+			dependency_snapshot_json: '[]',
+			approved_by_user_id: t.owner,
+			approved_at: approvedAt,
+		})
+	// An approval from before the site role was part of the set grants nothing.
+	await approve('approval-1', now, [])
+	expect(await republish('commit-1')).toMatchObject({
+		status: 'needs-approval',
+	})
+	await approve('approval-2', '2026-11-28T09:00:00.000Z', [
+		{
+			kind: 'profile-grant',
+			hosts: [],
+			via: ['site'],
+			profileGrant: {
+				resourceType: 'site_role',
+				resourceId: 'admin',
+				permissions: ['admin'],
+			},
+		},
+	])
+	expect(await republish('commit-1')).toMatchObject({ status: 'granted' })
+	// A commit nobody approved still waits for an owner.
+	expect(await republish('commit-2')).toMatchObject({
+		status: 'needs-approval',
+	})
 })

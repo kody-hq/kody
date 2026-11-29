@@ -83,3 +83,32 @@ test('an app with no one to run as waits on the owner with why its calls fail', 
 		},
 	])
 })
+
+test('a denied app call waits on the owner with how to fix it', () => {
+	const items = buildWaitingItems(
+		{
+			...quiet,
+			appCallsDenied: [
+				{
+					id: 'pkg-app',
+					name: '@acme/app',
+					kodyId: 'app',
+					callName: 'secretList',
+				},
+			],
+		},
+		'acme',
+	)
+	expect(items).toEqual([
+		{
+			id: 'app-call-denied:pkg-app:secretList',
+			kind: 'app-call-denied',
+			title: '@acme/app was denied secretList',
+			why: 'The app acts for its publisher, and its access does not cover this call, or the publisher no longer has that access. Approve its access, or publish it again as the person the app should act as.',
+			who: 'you',
+			doLabel: 'Review access',
+			href: '/@acme/app/approve-capabilities',
+			severity: 'degraded',
+		},
+	])
+})

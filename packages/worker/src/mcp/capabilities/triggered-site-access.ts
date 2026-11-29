@@ -41,6 +41,17 @@ export function requiresSiteAccess(capability: SiteAccessRequirement): boolean {
  * now: the caller's roles are cached and belong to the org's identity, not
  * the enabler or clicker.
  */
+/**
+ * A package app's site-admin call refused: its profile lacks the site role or
+ * its publisher no longer holds it live. The owner gets a waiting item.
+ */
+export class PackageAppSiteAccessDeniedError extends Error {
+	constructor(message: string) {
+		super(message)
+		this.name = 'PackageAppSiteAccessDeniedError'
+	}
+}
+
 export async function assertTriggeredRunCanAccessSiteCapability(input: {
 	env: Env
 	callerContext: McpCallerContext
@@ -72,6 +83,9 @@ export async function assertTriggeredRunCanAccessSiteCapability(input: {
 		email: input.callerContext.user?.email,
 		path: capability.name,
 	})
+	if (trigger.type === 'package-app') {
+		throw new PackageAppSiteAccessDeniedError(denial.message)
+	}
 	throw new Error(denial.message)
 }
 

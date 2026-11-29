@@ -3666,6 +3666,7 @@ export const capabilityManifest = {
 												"publish-lock",
 												"publish-held",
 												"app-runs-as",
+												"app-call-denied",
 												"email-change",
 												"entitlement",
 												"error-rate",
@@ -3724,7 +3725,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WaitingSummaryInput = Record<string, never>",
-					"outputTypeDefinition": "type WaitingSummaryOutput = {\n\tcount: number\n\twaiting_url: string\n\titems: Array<{\n\tid: string\n\tkind: \"verify-email\" | \"mcp-server\" | \"integration-auth\" | \"enablement-paused\" | \"secret-expired\" | \"publish-lock\" | \"publish-held\" | \"app-runs-as\" | \"email-change\" | \"entitlement\" | \"error-rate\" | \"onboarding\" | \"first-use\" | \"context-elevation\" | \"context-misconfigured\" | \"context-open-shell\" | \"session-analytics-choice\"\n\ttitle: string\n\twhy: string\n\twho: \"you\"\n\tdo_label: string\n\thref: string\n\tseverity: \"block\" | \"degraded\" | \"setup\"\n}>\n}"
+					"outputTypeDefinition": "type WaitingSummaryOutput = {\n\tcount: number\n\twaiting_url: string\n\titems: Array<{\n\tid: string\n\tkind: \"verify-email\" | \"mcp-server\" | \"integration-auth\" | \"enablement-paused\" | \"secret-expired\" | \"publish-lock\" | \"publish-held\" | \"app-runs-as\" | \"app-call-denied\" | \"email-change\" | \"entitlement\" | \"error-rate\" | \"onboarding\" | \"first-use\" | \"context-elevation\" | \"context-misconfigured\" | \"context-open-shell\" | \"session-analytics-choice\"\n\ttitle: string\n\twhy: string\n\twho: \"you\"\n\tdo_label: string\n\thref: string\n\tseverity: \"block\" | \"degraded\" | \"setup\"\n}>\n}"
 				},
 				{
 					"name": "billingCheckoutLink",

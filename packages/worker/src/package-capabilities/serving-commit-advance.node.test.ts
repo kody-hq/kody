@@ -93,6 +93,16 @@ vi.mock('./compute-package-capability-set.ts', () => ({
 	},
 }))
 
+const profileGrants = vi.hoisted(() => ({
+	applyApprovedPackageAppProfileGrants: vi.fn(async () => ({
+		status: 'skipped' as const,
+	})),
+}))
+vi.mock(
+	'#worker/package-runtime/package-app-profile-publish.ts',
+	() => profileGrants,
+)
+
 vi.mock(
 	'#worker/test-support/apply-all-migrations.ts',
 	async (importOriginal) =>
@@ -129,6 +139,7 @@ beforeEach(() => {
 	jobs.syncPublishedPackageJobs.mockReset()
 	jobs.syncPublishedPackageJobs.mockResolvedValue(false)
 	approvedCommitCache.delete(packageId)
+	profileGrants.applyApprovedPackageAppProfileGrants.mockClear()
 	vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 
@@ -284,6 +295,12 @@ test('a republish with the same capabilities carries its approval forward with n
 	expect(site.servingCommit()).toBe('commit-b')
 	expect(site.approvalCommits()).toEqual(['commit-a', 'commit-b'])
 	await expect(site.publicCommit()).resolves.toBe('commit-b')
+	// The carried approval re-applies its profile grants to the new commit.
+	expect(
+		profileGrants.applyApprovedPackageAppProfileGrants,
+	).toHaveBeenCalledWith(
+		expect.objectContaining({ orgId: ownerId, packageId, commit: 'commit-b' }),
+	)
 })
 
 test('a narrower republish is carried forward too', async () => {

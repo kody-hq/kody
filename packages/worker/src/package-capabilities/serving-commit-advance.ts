@@ -123,6 +123,40 @@ async function decideAndAdvance(
 	}
 }
 
+/**
+ * A carried-forward approval covers the new commit's profile grants too, so
+ * apply them to its profile, which is new when the publisher changed. Both
+ * people must still hold the access live; otherwise calls stay denied and the
+ * owner gets a waiting item when one is (ADR 0104).
+ */
+async function applyCarriedForwardProfileGrants(
+	input: ServingAdvanceInput,
+	carried: { packageId: string; approvedByUserId: string },
+) {
+	try {
+		const { applyApprovedPackageAppProfileGrants } =
+			await import('#worker/package-runtime/package-app-profile-publish.ts')
+		const applied = await applyApprovedPackageAppProfileGrants({
+			env: input.env,
+			orgId: input.userId,
+			packageId: carried.packageId,
+			commit: input.commit,
+			approvedByUserId: carried.approvedByUserId,
+		})
+		if (applied.status === 'missing' || applied.status === 'unavailable') {
+			console.warn('carried-forward-profile-grants-not-applied', {
+				packageId: carried.packageId,
+				status: applied.status,
+			})
+		}
+	} catch (error) {
+		console.warn('carried-forward-profile-grants-failed', {
+			packageId: carried.packageId,
+			error: error instanceof Error ? error.message : String(error),
+		})
+	}
+}
+
 async function advanceToServing(
 	input: ServingAdvanceInput,
 	decision: Exclude<ServingAdvanceDecision, { hold: true }> | null,
@@ -148,6 +182,12 @@ async function advanceToServing(
 	)
 	if (advanced && decision) {
 		approvedCommitCache.delete(decision.packageId)
+	}
+	if (advanced && decision?.carriedApprovedBy) {
+		await applyCarriedForwardProfileGrants(input, {
+			packageId: decision.packageId,
+			approvedByUserId: decision.carriedApprovedBy,
+		})
 	}
 	// Jobs switch with the code. A sync that fails here throws with the commit
 	// already serving; a retry of this advance runs the sync again.
@@ -316,6 +356,8 @@ type ServingAdvanceDecision =
 			/** The package app whose approvals for `commit` are marked served. */
 			packageId: string
 			carryForward: D1PreparedStatement | null
+			/** Who approved the carried-forward set, to re-apply its grants. */
+			carriedApprovedBy?: string
 	  }
 
 async function decideServingAdvance(input: {
@@ -384,6 +426,7 @@ async function decideServingAdvance(input: {
 		}
 		return {
 			...advance,
+			carriedApprovedBy: served.approvedByUserId,
 			carryForward: prepareCarriedForwardPackageCapabilityApproval(db, {
 				id: crypto.randomUUID(),
 				package_id: savedPackage.id,

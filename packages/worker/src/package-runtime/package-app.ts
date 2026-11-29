@@ -217,8 +217,11 @@ import {
 import {
 	PackageAppCapabilityNotDeclaredError,
 	PackageAppCapabilityUnavailableError,
+	type PackageAppAuthorityRejectionKind,
 	schedulePackageAppAuthorityRejection,
 } from './package-app-authority-rejections.ts'
+import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import { PackageAppSiteAccessDeniedError } from '#mcp/capabilities/triggered-site-access.ts'
 import {
 	findLivePackageAppOauthGrant,
 	notePackageAppOauthGrantUse,
@@ -283,6 +286,19 @@ export const packageAppSandboxBridgeMethods = [
 
 type PackageAppSandboxBridgeMethod =
 	(typeof packageAppSandboxBridgeMethods)[number]
+
+/**
+ * A refusal of the app's hidden publisher profile, which its owner can fix.
+ * Through a profile, a missing permission means the publisher lost it.
+ */
+function isProfileDenial(error: unknown, profileBacked: boolean) {
+	if (error instanceof PackageAppSiteAccessDeniedError) return true
+	if (!(error instanceof AuthorizationError)) return false
+	if (error.code === 'profile_grant' || error.code === 'profile_inactive') {
+		return true
+	}
+	return profileBacked && error.code === 'missing_permission'
+}
 
 function isPackageAppSandboxBridgeMethod(
 	name: unknown,
@@ -1847,6 +1863,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	private async noteHardRejection(
 		callName: string,
 		visitTicket: string | null | undefined,
+		kind: PackageAppAuthorityRejectionKind = 'capability_not_declared',
 	) {
 		let visitor: RuntimePackageAppVisitor | null = null
 		try {
@@ -1858,7 +1875,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				ownerId: this.ctx.props.userId,
 				packageId: this.ctx.props.packageId,
 				callName,
-				kind: 'capability_not_declared',
+				kind,
 				visitorId: visitor?.userId ?? null,
 			},
 			waitUntil: (promise) => this.ctx.waitUntil(promise),
@@ -1916,6 +1933,14 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		} catch (error) {
 			if (error instanceof PackageAppCapabilityNotDeclaredError) {
 				await this.noteHardRejection(input.callName, input.visitTicket)
+			} else if (
+				isProfileDenial(error, runsAs.request.credential.profileId != null)
+			) {
+				await this.noteHardRejection(
+					input.callName,
+					input.visitTicket,
+					'profile_denied',
+				)
 			}
 			throw error
 		}

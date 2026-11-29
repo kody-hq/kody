@@ -50,6 +50,19 @@ Kent decided on 2026-11-28:
    profile layer and the publisher's live access.
 6. **Fail closed.** A missing, revoked, expired, or other-org profile, or a
    publisher who left, makes the app unavailable with no fallback to a person.
+7. **The owner hears about a denied call.** A call the profile or the
+   publisher's live access refuses leaves a `profile_denied` row in
+   `package_app_authority_rejections` (no handle, name, or value). Owners get an
+   `app-call-denied` waiting item for it until the profile's grants are set
+   again (`package_app_authority.profile_grants_applied_at`), telling them to
+   approve its access or publish it again as the person the app should act as.
+8. **A carried-forward approval carries its grants.** When an approved public
+   app's next publish asks for nothing new, its approval carries forward, and
+   the approved grants are applied to the new commit's profile, which is new
+   when the publisher changed. Publishing an approved commit again keeps its
+   approval the same way. Both the publisher and the original approver must
+   still hold the access live; otherwise calls stay denied and the owner gets
+   the waiting item.
 
 ### Why org-level surface grants stay within the ADR 0092 allowlist
 

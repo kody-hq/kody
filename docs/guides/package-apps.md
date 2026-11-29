@@ -357,7 +357,9 @@ The app's authority depends on the `profiles` flag:
   ([dispatch](../../packages/worker/src/package-runtime/package-app.ts)). A
   missing or revoked profile does not fall back to a person. For an
   internet-visible app or an uncertain scan, new profile grants are part of the
-  capability approval for that publish. See the
+  capability approval for that publish. A denied call gives Owners an
+  `app-call-denied` waiting item: approve the app's access, or publish it again
+  as the person the app should act as. See the
   [profile contract tests](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
   and
   [ADR 0104](../contributing/decisions/0104-package-apps-act-as-a-publisher-profile.md).

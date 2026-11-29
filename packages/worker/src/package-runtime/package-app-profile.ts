@@ -470,6 +470,22 @@ export async function setPackageAppProfileSiteRole(input: {
 		.run()
 }
 
+/** Record that the app profile's grants were just set, settling earlier denials. */
+export async function markPackageAppProfileGrantsApplied(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+	now: string
+}) {
+	await input.db
+		.prepare(
+			`UPDATE package_app_authority SET profile_grants_applied_at = ?
+			 WHERE package_id = ? AND owner_id = ?`,
+		)
+		.bind(input.now, input.packageId, input.orgId)
+		.run()
+}
+
 export async function loadPackageAppProfileGrantNeeds(input: {
 	db: D1Database
 	orgId: string

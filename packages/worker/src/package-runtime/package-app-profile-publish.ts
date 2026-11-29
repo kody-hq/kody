@@ -25,6 +25,8 @@ import {
 	createSavedPackageClosureLoader,
 	scanPackageAppImportClosure,
 } from '#worker/package-codemods/package-app-capability-closure.ts'
+import { getLatestPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
+import type { CapabilitySetEntry } from '#worker/package-capabilities/capability-set.ts'
 import { computePackageCapabilitySet } from '#worker/package-capabilities/compute-package-capability-set.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
@@ -44,6 +46,7 @@ import {
 	loadPackageAppProfileGrantNeeds,
 	loadPackageAppProfileSiteRoleNeed,
 	setPackageAppProfileSiteRole,
+	markPackageAppProfileGrantsApplied,
 	packageAppProfileGrantsMissing,
 	loadPublisherAccess,
 	PackageAppProfileGrantsMissingError,
@@ -305,6 +308,28 @@ export async function reconcilePackageAppProfile(input: {
 		siteRole,
 	})
 	if (approvalReasons) {
+		// Publishing an approved commit again, perhaps by a new publisher, keeps
+		// its approval: the new profile gets the approved grants if live.
+		const approval = await getLatestPackageCapabilityApproval(db, {
+			packageId,
+			ownerUserId: orgId,
+		})
+		if (
+			approval?.publishedCommit === input.publishedCommit &&
+			approvalCoversProfileNeeds(approval, resolved.grants, siteRole)
+		) {
+			const applied = await applyApprovedPackageAppProfileGrants({
+				env,
+				orgId,
+				packageId,
+				commit: input.publishedCommit,
+				approvedByUserId: approval.approvedByUserId,
+				publisherId: input.publisherId,
+			})
+			if (applied.status === 'granted') {
+				return { status: 'granted', profileId, added: applied.added }
+			}
+		}
 		return { status: 'needs-approval', profileId, reasons: approvalReasons }
 	}
 	const added = await replacePackageAppProfileGrants({
@@ -316,6 +341,7 @@ export async function reconcilePackageAppProfile(input: {
 		now,
 	})
 	await setPackageAppProfileSiteRole({ db, orgId, profileId, siteRole, now })
+	await markPackageAppProfileGrantsApplied({ db, orgId, packageId, now })
 	await auditAddedProfileGrants({
 		env,
 		orgId,
@@ -326,6 +352,40 @@ export async function reconcilePackageAppProfile(input: {
 		added,
 	})
 	return { status: 'granted', profileId, added: added.length }
+}
+
+/** Whether an owner's approval named every grant and site role needed now. */
+function approvalCoversProfileNeeds(
+	approval: { capabilitySetJson: string },
+	grants: ReadonlyArray<RequestedProfileGrant>,
+	siteRole: string | null,
+) {
+	const approved = (
+		JSON.parse(approval.capabilitySetJson) as Array<CapabilitySetEntry>
+	).flatMap((entry) =>
+		entry.kind === 'profile-grant' && entry.profileGrant
+			? [entry.profileGrant]
+			: [],
+	)
+	const covers = (
+		resourceType: string,
+		resourceId: string,
+		permission: string,
+	) =>
+		approved.some(
+			(grant) =>
+				grant.resourceType === resourceType &&
+				grant.resourceId === resourceId &&
+				grant.permissions.includes(permission),
+		)
+	return (
+		grants.every((grant) =>
+			grant.permissions.every((permission) =>
+				covers(grant.resourceType, grant.resourceId, permission),
+			),
+		) &&
+		(!siteRole || covers('site_role', siteRole, siteRole))
+	)
 }
 
 async function auditAddedProfileGrants(input: {
@@ -373,6 +433,8 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 	packageId: string
 	commit: string
 	approvedByUserId: string
+	/** The publisher of this publish, before it is recorded. */
+	publisherId?: string
 }): Promise<
 	| { status: 'skipped' }
 	| { status: 'unavailable' }
@@ -387,14 +449,17 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 		commit: input.commit,
 	})
 	if (!grants) return { status: 'skipped' }
-	const row = await db
-		.prepare(
-			`SELECT published_by_person_id FROM package_app_authority
-			 WHERE package_id = ? AND owner_id = ?`,
-		)
-		.bind(input.packageId, input.orgId)
-		.first<{ published_by_person_id: string | null }>()
-	const publisherId = row?.published_by_person_id?.trim()
+	const publisherId =
+		input.publisherId ??
+		(
+			await db
+				.prepare(
+					`SELECT published_by_person_id FROM package_app_authority
+					 WHERE package_id = ? AND owner_id = ?`,
+				)
+				.bind(input.packageId, input.orgId)
+				.first<{ published_by_person_id: string | null }>()
+		)?.published_by_person_id?.trim()
 	if (!publisherId) return { status: 'unavailable' }
 	const profile = await loadPackageAppProfile({
 		db,
@@ -465,6 +530,12 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 		orgId: input.orgId,
 		profileId: profile.profileId,
 		siteRole,
+		now: new Date().toISOString(),
+	})
+	await markPackageAppProfileGrantsApplied({
+		db,
+		orgId: input.orgId,
+		packageId: input.packageId,
 		now: new Date().toISOString(),
 	})
 	await auditAddedProfileGrants({
