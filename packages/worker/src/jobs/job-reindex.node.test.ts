@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { jobVectorId } from '#mcp/jobs-vectorize.ts'
@@ -81,7 +82,9 @@ test('job reindex keeps package job vector ids under the Vectorize limit', async
 	mockModule.embedTextsForVectorize.mockResolvedValue([[0.4, 0.5, 0.6]])
 	mockModule.listJobRowsPage.mockResolvedValue([buildJobRow(rawJobId)])
 
-	await expect(reindexJobVectors({ APP_DB: {} } as Env)).resolves.toEqual({
+	await expect(
+		runEdge(reindexJobVectors({ APP_DB: {} } as Env)),
+	).resolves.toEqual({
 		upserted: 1,
 		complete: true,
 		afterId: null,
@@ -118,7 +121,9 @@ test('job reindex walks keyset pages and merges the page results', async () => {
 		buildJobRow('job-last'),
 	])
 
-	await expect(reindexJobVectors({ APP_DB: {} } as Env)).resolves.toEqual({
+	await expect(
+		runEdge(reindexJobVectors({ APP_DB: {} } as Env)),
+	).resolves.toEqual({
 		upserted: 201,
 		complete: true,
 		afterId: null,
@@ -156,7 +161,7 @@ test('job reindex retries transient D1 export page errors then surfaces exhausti
 
 	vi.useFakeTimers()
 	try {
-		const recoverPromise = reindexJobVectors({ APP_DB: {} } as Env)
+		const recoverPromise = runEdge(reindexJobVectors({ APP_DB: {} } as Env))
 		await vi.advanceTimersByTimeAsync(d1LockRetryBaseDelayMs)
 		await expect(recoverPromise).resolves.toEqual({
 			upserted: 1,
@@ -178,7 +183,7 @@ test('job reindex retries transient D1 export page errors then surfaces exhausti
 
 	vi.useFakeTimers()
 	try {
-		const exhaustedPromise = reindexJobVectors({ APP_DB: {} } as Env)
+		const exhaustedPromise = runEdge(reindexJobVectors({ APP_DB: {} } as Env))
 		// Attach before advancing timers so the rejection is not unhandled.
 		// oxlint-disable-next-line vitest/valid-expect
 		const expectation = expect(exhaustedPromise).rejects.toThrow(

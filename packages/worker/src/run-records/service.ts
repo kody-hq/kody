@@ -1,3 +1,17 @@
+// effect-edge: retains background run-record writes with waitUntil
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Result from 'effect/Result'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import {
+	durableObject,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+
 import type { SkillReadEvent } from '#universal/skill-metrics.ts'
 import {
 	buildWorkspaceRunCharts,
@@ -329,48 +343,60 @@ export function beginRunRecord(input: {
 		: null
 	if (!namespace || !userId || !context) return null
 
-	try {
-		const id = crypto.randomUUID()
-		const startedAt = new Date().toISOString()
-		const persistence = runPersistenceForContext(context)
-		const handle: RunRecordHandle = {
-			id,
-			userId,
-			startedAt,
-			persistence,
-			context,
-		}
+	{
+		const attempt1 = Result.try({
+			try: () => {
+				const id = crypto.randomUUID()
+				const startedAt = new Date(
+					Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+				).toISOString()
+				const persistence = runPersistenceForContext(context)
+				const handle: RunRecordHandle = {
+					id,
+					userId,
+					startedAt,
+					persistence,
+					context,
+				}
 
-		if (persistence === 'eager') {
-			const run = buildRunRow({
-				handle,
-				status: 'running',
-				finishedAt: null,
-				durationMs: null,
-				errorName: null,
-				errorMessage: null,
-				updatedAt: startedAt,
-			})
-			// A dropped startRun is deliberately harmless: finishRun upserts the
-			// complete row. That is why begin can stay off the request critical path.
-			// Keyed execute must use {@link claimRunRecord} instead so the running
-			// row is visible before work starts (replay / in-progress lookups).
-			const startPromise = runLogRpc({ env: input.env, userId })
-				.startRun({ run })
-				.catch((error: unknown) => {
-					console.warn('run-record-start-failed', error)
-				})
-			if (input.waitUntil) {
-				input.waitUntil(startPromise)
-			} else {
-				void startPromise
-			}
-		}
+				if (persistence === 'eager') {
+					const run = buildRunRow({
+						handle,
+						status: 'running',
+						finishedAt: null,
+						durationMs: null,
+						errorName: null,
+						errorMessage: null,
+						updatedAt: startedAt,
+					})
+					// A dropped startRun is deliberately harmless: finishRun upserts the
+					// complete row. That is why begin can stay off the request critical path.
+					// Keyed execute must use {@link claimRunRecord} instead so the running
+					// row is visible before work starts (replay / in-progress lookups).
+					const startPromise = runLogRpc({ env: input.env, userId })
+						.startRun({ run })
+						.catch((error: unknown) => {
+							console.warn('run-record-start-failed', error)
+						})
+					if (input.waitUntil) {
+						input.waitUntil(startPromise)
+					} else {
+						void startPromise
+					}
+				}
 
-		return handle
-	} catch (error) {
-		console.warn('run-record-begin-failed', error)
-		return null
+				return { kind: 'return' as const, value: handle }
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt1)) {
+			const error = attempt1.failure
+
+			console.warn('run-record-begin-failed', error)
+			return null
+		} else {
+			return attempt1.success.value
+		}
 	}
 }
 
@@ -383,7 +409,9 @@ export function beginRunRecord(input: {
  * budget. The fire-and-forget begin stays off the fast path; the follow
  * response waits until `runGet` can see the row.
  */
-export async function ensureRunRecordStarted(input: {
+export const ensureRunRecordStarted = Effect.fn(
+	'service.ensureRunRecordStarted',
+)(function* (input: {
 	env: Env
 	handle: RunRecordHandle | null
 	/**
@@ -391,133 +419,190 @@ export async function ensureRunRecordStarted(input: {
 	 * surface TTL. Set by an owner that ends the run itself by then.
 	 */
 	staleAfter?: string
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	const handle = input.handle
 	if (!handle || handle.persistence !== 'eager') return false
 	if (!runLogBinding(input.env)) return false
-	try {
-		const run = buildRunRow({
-			handle,
-			status: 'running',
-			finishedAt: null,
-			durationMs: null,
-			errorName: null,
-			errorMessage: null,
-			updatedAt: handle.startedAt,
-		})
-		await runLogRpc({ env: input.env, userId: handle.userId }).startRun({
-			run,
-			...(input.staleAfter ? { staleAfter: input.staleAfter } : {}),
-		})
-		return true
-	} catch (error) {
-		console.warn('run-record-ensure-start-failed', error)
-		return false
+	{
+		const attempt2 = yield* Effect.exit(
+			Effect.gen(function* () {
+				const run = buildRunRow({
+					handle,
+					status: 'running',
+					finishedAt: null,
+					durationMs: null,
+					errorName: null,
+					errorMessage: null,
+					updatedAt: handle.startedAt,
+				})
+				yield* durableObject('service.ensureRunRecordStarted.startRun', () =>
+					runLogRpc({ env: input.env, userId: handle.userId }).startRun({
+						run,
+						...(input.staleAfter ? { staleAfter: input.staleAfter } : {}),
+					}),
+				).pipe(Effect.mapError(outboundCause))
+				return true
+			}),
+		)
+		if (Exit.isFailure(attempt2)) {
+			const error = Cause.squash(attempt2.cause)
+
+			console.warn('run-record-ensure-start-failed', error)
+			return false
+		}
+		return attempt2.value
 	}
-}
+})
 
 /**
  * Take one of the owner's package event delivery slots. Fails open
  * (`claimed: true`) when the run log is unavailable, so a run-log outage
  * never stalls events.
  */
-export async function claimPackageEventSlot(input: {
-	env: Env
-	userId: OwnerId
-	id: string
-	limit: number
-	expiresAt: string
-}): Promise<{ claimed: boolean; inFlight: number | null }> {
-	if (!runLogBinding(input.env)) return { claimed: true, inFlight: null }
-	try {
-		return await runLogRpc(input).claimPackageEventSlot({
-			id: input.id,
-			limit: input.limit,
-			expiresAt: input.expiresAt,
-		})
-	} catch (error) {
-		console.warn('run-record-package-event-slot-claim-failed', error)
-		return { claimed: true, inFlight: null }
-	}
-}
+export const claimPackageEventSlot = Effect.fn('service.claimPackageEventSlot')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		id: string
+		limit: number
+		expiresAt: string
+	}): Effect.fn.Return<{ claimed: boolean; inFlight: number | null }, unknown> {
+		if (!runLogBinding(input.env)) return { claimed: true, inFlight: null }
+		{
+			const attempt3 = yield* Effect.exit(
+				Effect.gen(function* () {
+					return yield* durableObject('service.claimPackageEventSlot', () =>
+						runLogRpc(input).claimPackageEventSlot({
+							id: input.id,
+							limit: input.limit,
+							expiresAt: input.expiresAt,
+						}),
+					).pipe(Effect.mapError(outboundCause))
+				}),
+			)
+			if (Exit.isFailure(attempt3)) {
+				const error = Cause.squash(attempt3.cause)
+
+				console.warn('run-record-package-event-slot-claim-failed', error)
+				return { claimed: true, inFlight: null }
+			}
+			return attempt3.value
+		}
+	},
+)
 
 /** Never throws: an unreleased slot expires on its own. */
-export async function releasePackageEventSlot(input: {
-	env: Env
-	userId: OwnerId
-	id: string
-}) {
+export const releasePackageEventSlot = Effect.fn(
+	'service.releasePackageEventSlot',
+)(function* (input: { env: Env; userId: OwnerId; id: string }) {
 	if (!runLogBinding(input.env)) return
-	try {
-		await runLogRpc(input).releasePackageEventSlot({ id: input.id })
-	} catch (error) {
-		console.warn('run-record-package-event-slot-release-failed', error)
+	{
+		const attempt4 = yield* Effect.exit(
+			Effect.gen(function* () {
+				yield* durableObject('service.releasePackageEventSlot', () =>
+					runLogRpc(input).releasePackageEventSlot({ id: input.id }),
+				).pipe(Effect.mapError(outboundCause))
+			}),
+		)
+		if (Exit.isFailure(attempt4)) {
+			const error = Cause.squash(attempt4.cause)
+
+			console.warn('run-record-package-event-slot-release-failed', error)
+		}
 	}
-}
+})
 
 /**
  * Start a webhook delivery attempt unless `limit` of the owner's other
  * deliveries are already started. Fails open (`started: true`) when the run
  * log is unavailable, so a run-log outage never stalls deliveries.
  */
-export async function startWebhookDeliveryAttemptRecord(input: {
+export const startWebhookDeliveryAttemptRecord = Effect.fn(
+	'service.startWebhookDeliveryAttemptRecord',
+)(function* (input: {
 	env: Env
 	handle: RunRecordHandle | null
 	staleAfter: string
 	limit: number
-}): Promise<{ started: boolean; inFlight: number | null }> {
+}): Effect.fn.Return<{ started: boolean; inFlight: number | null }, unknown> {
 	const handle = input.handle
 	if (!handle || handle.persistence !== 'eager' || !runLogBinding(input.env)) {
 		return { started: true, inFlight: null }
 	}
-	try {
-		return await runLogRpc({
-			env: input.env,
-			userId: handle.userId,
-		}).startWebhookDeliveryAttempt({
-			run: buildRunRow({
-				handle,
-				status: 'running',
-				finishedAt: null,
-				durationMs: null,
-				errorName: null,
-				errorMessage: null,
-				updatedAt: handle.startedAt,
+	{
+		const attempt5 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* durableObject(
+					'service.startWebhookDeliveryAttemptRecord.startWebhookDeliveryAttempt',
+					() =>
+						runLogRpc({
+							env: input.env,
+							userId: handle.userId,
+						}).startWebhookDeliveryAttempt({
+							run: buildRunRow({
+								handle,
+								status: 'running',
+								finishedAt: null,
+								durationMs: null,
+								errorName: null,
+								errorMessage: null,
+								updatedAt: handle.startedAt,
+							}),
+							staleAfter: input.staleAfter,
+							limit: input.limit,
+						}),
+				).pipe(Effect.mapError(outboundCause))
 			}),
-			staleAfter: input.staleAfter,
-			limit: input.limit,
-		})
-	} catch (error) {
-		console.warn('run-record-webhook-attempt-start-failed', error)
-		return { started: true, inFlight: null }
+		)
+		if (Exit.isFailure(attempt5)) {
+			const error = Cause.squash(attempt5.cause)
+
+			console.warn('run-record-webhook-attempt-start-failed', error)
+			return { started: true, inFlight: null }
+		}
+		return attempt5.value
 	}
-}
+})
 
 /**
  * Persist the handle's current metadata onto its still-running row, so keyed
  * retries that land mid-run see it. A finished row is left alone. Never throws.
  */
-export async function updateRunningRunRecordMetadata(input: {
+export const updateRunningRunRecordMetadata = Effect.fn(
+	'service.updateRunningRunRecordMetadata',
+)(function* (input: {
 	env: Env
 	handle: RunRecordHandle | null
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	const handle = input.handle
 	if (!handle || handle.persistence !== 'eager') return false
 	if (!runLogBinding(input.env)) return false
-	try {
-		const { updated } = await runLogRpc({
-			env: input.env,
-			userId: handle.userId,
-		}).updateRunningMetadata({
-			runId: handle.id,
-			metadataJson: serializeJson(handle.context.metadata ?? {}),
-		})
-		return updated
-	} catch (error) {
-		console.warn('run-record-update-metadata-failed', error)
-		return false
+	{
+		const attempt6 = yield* Effect.exit(
+			Effect.gen(function* () {
+				const { updated } = yield* durableObject(
+					'service.updateRunningRunRecordMetadata.updateRunningMetadata',
+					() =>
+						runLogRpc({
+							env: input.env,
+							userId: handle.userId,
+						}).updateRunningMetadata({
+							runId: handle.id,
+							metadataJson: serializeJson(handle.context.metadata ?? {}),
+						}),
+				).pipe(Effect.mapError(outboundCause))
+				return updated
+			}),
+		)
+		if (Exit.isFailure(attempt6)) {
+			const error = Cause.squash(attempt6.cause)
+
+			console.warn('run-record-update-metadata-failed', error)
+			return false
+		}
+		return attempt6.value
 	}
-}
+})
 
 /**
  * Awaited claim for keyed runs (execute with `idempotencyKey`). Returns the
@@ -526,154 +611,186 @@ export async function updateRunningRunRecordMetadata(input: {
  *
  * Never throws: same observability contract as {@link beginRunRecord}.
  */
-export async function claimRunRecord(input: {
-	env: Env
-	userId?: OwnerId | null
-	context?: RunRecordContext | null
-	request?: RequestContext | null
-	startedByLabel?: string | null
-}): Promise<
-	| { claimed: true; handle: RunRecordHandle }
-	| { claimed: false; run: RunRecord }
-	| null
-> {
-	const namespace = runLogBinding(input.env)
-	const userId = runLogOwnerId(input.userId)
-	const stamped = input.context
-		? withRunStartedBy(input.context, input.request, input.startedByLabel)
-		: null
-	if (!namespace || !userId || !stamped) return null
-	const idempotencyKey = normalizeOptionalString(stamped.idempotencyKey)
-	if (!idempotencyKey) return null
+export const claimRunRecord = Effect.fn('service.claimRunRecord')(
+	function* (input: {
+		env: Env
+		userId?: OwnerId | null
+		context?: RunRecordContext | null
+		request?: RequestContext | null
+		startedByLabel?: string | null
+	}): Effect.fn.Return<
+		| { claimed: true; handle: RunRecordHandle }
+		| { claimed: false; run: RunRecord }
+		| null,
+		unknown
+	> {
+		const namespace = runLogBinding(input.env)
+		const userId = runLogOwnerId(input.userId)
+		const stamped = input.context
+			? withRunStartedBy(input.context, input.request, input.startedByLabel)
+			: null
+		if (!namespace || !userId || !stamped) return null
+		const idempotencyKey = normalizeOptionalString(stamped.idempotencyKey)
+		if (!idempotencyKey) return null
 
-	try {
-		const startedAt = new Date().toISOString()
-		const context = {
-			...stamped,
-			idempotencyKey,
+		{
+			const attempt7 = yield* Effect.exit(
+				Effect.gen(function* () {
+					const startedAt = new Date(
+						yield* Clock.currentTimeMillis,
+					).toISOString()
+					const context = {
+						...stamped,
+						idempotencyKey,
+					}
+					const handle: RunRecordHandle = {
+						id: crypto.randomUUID(),
+						userId,
+						startedAt,
+						persistence: runPersistenceForContext(context),
+						context,
+					}
+					const run = buildRunRow({
+						handle,
+						status: 'running',
+						finishedAt: null,
+						durationMs: null,
+						errorName: null,
+						errorMessage: null,
+						updatedAt: startedAt,
+					})
+					const claimed = yield* durableObject(
+						'service.claimRunRecord.claimRun',
+						() =>
+							runLogRpc({ env: input.env, userId }).claimRun({
+								run,
+							}),
+					).pipe(Effect.mapError(outboundCause))
+					if (!claimed.claimed) {
+						return { claimed: false as const, run: claimed.run }
+					}
+					return { claimed: true as const, handle }
+				}),
+			)
+			if (Exit.isFailure(attempt7)) {
+				const error = Cause.squash(attempt7.cause)
+
+				console.warn('run-record-claim-failed', error)
+				return null
+			}
+			return attempt7.value
 		}
-		const handle: RunRecordHandle = {
-			id: crypto.randomUUID(),
-			userId,
-			startedAt,
-			persistence: runPersistenceForContext(context),
-			context,
-		}
-		const run = buildRunRow({
-			handle,
-			status: 'running',
-			finishedAt: null,
-			durationMs: null,
-			errorName: null,
-			errorMessage: null,
-			updatedAt: startedAt,
-		})
-		const claimed = await runLogRpc({ env: input.env, userId }).claimRun({
-			run,
-		})
-		if (!claimed.claimed) {
-			return { claimed: false, run: claimed.run }
-		}
-		return { claimed: true, handle }
-	} catch (error) {
-		console.warn('run-record-claim-failed', error)
-		return null
-	}
-}
+	},
+)
 
 /**
  * Never throws: a broken run record must not fail the observed run. Terminal
  * job counters and activation state update inside the DO finish from zero /
  * existing dedicated rows — no D1 seed pass.
  */
-export async function finishRunRecord(input: {
-	env: Env
-	handle: RunRecordHandle | null
-	status: RunTerminalStatus
-	logs?: Array<RunRecordLogInput>
-	error?: unknown
-	/**
-	 * Optional JSON-serializable handler result retained under
-	 * `metadata.result` (bounded; see {@link snapshotRunRecordResult}).
-	 */
-	result?: unknown
-	waitUntil?: (promise: Promise<unknown>) => void
-	/**
-	 * Persist an error without fanning it out to `run.error.recorded`
-	 * subscribers, e.g. a durable workflow step attempt the engine retries.
-	 */
-	skipErrorSubscriptions?: boolean
-}): Promise<boolean> {
-	const handle = input.handle
-	if (!handle) return false
-	if (handle.persistence === 'on-failure' && input.status === 'success') {
-		return true
-	}
+export const finishRunRecord = Effect.fn('service.finishRunRecord')(
+	function* (input: {
+		env: Env
+		handle: RunRecordHandle | null
+		status: RunTerminalStatus
+		logs?: Array<RunRecordLogInput>
+		error?: unknown
+		/**
+		 * Optional JSON-serializable handler result retained under
+		 * `metadata.result` (bounded; see {@link snapshotRunRecordResult}).
+		 */
+		result?: unknown
+		waitUntil?: (promise: Promise<unknown>) => void
+		/**
+		 * Persist an error without fanning it out to `run.error.recorded`
+		 * subscribers, e.g. a durable workflow step attempt the engine retries.
+		 */
+		skipErrorSubscriptions?: boolean
+	}): Effect.fn.Return<boolean, unknown> {
+		const handle = input.handle
+		if (!handle) return false
+		if (handle.persistence === 'on-failure' && input.status === 'success') {
+			return true
+		}
 
-	let persistedRun: RunLogRowInput | null = null
-	try {
-		if (runLogBinding(input.env)) {
-			const finishedAt = new Date().toISOString()
-			const durationMs = Math.max(
-				0,
-				Date.parse(finishedAt) - Date.parse(handle.startedAt),
-			)
-			const { errorName, errorMessage } = getErrorFields(input.error)
-			const metadata =
-				input.result === undefined
-					? handle.context.metadata
-					: {
-							...handle.context.metadata,
-							result: snapshotRunRecordResult(input.result),
+		let persistedRun: RunLogRowInput | null = null
+		{
+			const attempt8 = yield* Effect.exit(
+				Effect.gen(function* () {
+					if (runLogBinding(input.env)) {
+						const finishedAt = new Date(
+							yield* Clock.currentTimeMillis,
+						).toISOString()
+						const durationMs = Math.max(
+							0,
+							Date.parse(finishedAt) - Date.parse(handle.startedAt),
+						)
+						const { errorName, errorMessage } = getErrorFields(input.error)
+						const metadata =
+							input.result === undefined
+								? handle.context.metadata
+								: {
+										...handle.context.metadata,
+										result: snapshotRunRecordResult(input.result),
+									}
+						const run = buildRunRow({
+							handle: {
+								...handle,
+								context: {
+									...handle.context,
+									metadata,
+								},
+							},
+							status: input.status,
+							finishedAt,
+							durationMs,
+							errorName,
+							errorMessage,
+							updatedAt: finishedAt,
+						})
+						const finishResult = yield* durableObject(
+							'service.finishRunRecord.finishRun',
+							() =>
+								runLogRpc({
+									env: input.env,
+									userId: handle.userId,
+								}).finishRun({
+									run,
+									logs: normalizeLogs(input.logs),
+								}),
+						).pipe(Effect.mapError(outboundCause))
+						// Scheduled late finishes may be fenced (`wrote: false`); do not
+						// treat them as persisted or dispatch run.error for a no-op write.
+						if (finishResult.wrote) {
+							persistedRun = run
 						}
-			const run = buildRunRow({
-				handle: {
-					...handle,
-					context: {
-						...handle.context,
-						metadata,
-					},
-				},
-				status: input.status,
-				finishedAt,
-				durationMs,
-				errorName,
-				errorMessage,
-				updatedAt: finishedAt,
-			})
-			const finishResult = await runLogRpc({
-				env: input.env,
-				userId: handle.userId,
-			}).finishRun({
-				run,
-				logs: normalizeLogs(input.logs),
-			})
-			// Scheduled late finishes may be fenced (`wrote: false`); do not
-			// treat them as persisted or dispatch run.error for a no-op write.
-			if (finishResult.wrote) {
-				persistedRun = run
+					}
+				}),
+			)
+			if (Exit.isFailure(attempt8)) {
+				const error = Cause.squash(attempt8.cause)
+
+				console.warn('run-record-finish-failed', error)
 			}
 		}
-	} catch (error) {
-		console.warn('run-record-finish-failed', error)
-	}
 
-	if (!persistedRun) return false
-	if (input.skipErrorSubscriptions === true) return true
-	const sideEffects = dispatchTerminalRunRecordSideEffects({
-		env: input.env,
-		handle,
-		persistedRun,
-		status: input.status,
-		waitUntil: input.waitUntil,
-	})
-	if (input.waitUntil) {
-		input.waitUntil(sideEffects)
-	} else {
-		await sideEffects
-	}
-	return true
-}
+		if (!persistedRun) return false
+		if (input.skipErrorSubscriptions === true) return true
+		const sideEffects = dispatchTerminalRunRecordSideEffects({
+			env: input.env,
+			handle,
+			persistedRun,
+			status: input.status,
+			waitUntil: input.waitUntil,
+		})
+		if (input.waitUntil) {
+			input.waitUntil(runEdge(sideEffects))
+		} else {
+			yield* sideEffects
+		}
+		return true
+	},
+)
 
 /**
  * Mint a run handle without writing it. `id` and `startedAt` let a caller that
@@ -695,18 +812,34 @@ export function createRunRecordHandle(input: {
 		? withRunStartedBy(input.context, input.request, input.startedByLabel)
 		: null
 	if (!namespace || !userId || !context) return null
-	try {
-		return {
-			id: normalizeOptionalString(input.id) ?? crypto.randomUUID(),
-			userId,
-			startedAt:
-				normalizeOptionalString(input.startedAt) ?? new Date().toISOString(),
-			persistence: runPersistenceForContext(context),
-			context,
+	{
+		const attempt9 = Result.try({
+			try: () => {
+				return {
+					kind: 'return' as const,
+					value: {
+						id: normalizeOptionalString(input.id) ?? crypto.randomUUID(),
+						userId,
+						startedAt:
+							normalizeOptionalString(input.startedAt) ??
+							new Date(
+								Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+							).toISOString(),
+						persistence: runPersistenceForContext(context),
+						context,
+					},
+				}
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt9)) {
+			const error = attempt9.failure
+
+			console.warn('run-record-begin-failed', error)
+			return null
+		} else {
+			return attempt9.success.value
 		}
-	} catch (error) {
-		console.warn('run-record-begin-failed', error)
-		return null
 	}
 }
 
@@ -717,66 +850,72 @@ export function createRunRecordHandle(input: {
  * no-op begin when the surface is known to be terminal-only. Pass `id` to
  * finish a row an earlier writer already started.
  */
-export async function recordRunRecord(input: {
-	env: Env
-	userId?: OwnerId | null
-	context?: RunRecordContext | null
-	request?: RequestContext | null
-	startedByLabel?: string | null
-	id?: string | null
-	status: RunTerminalStatus
-	logs?: Array<RunRecordLogInput>
-	error?: unknown
-	result?: unknown
-	startedAt?: string | null
-	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<RunRecordHandle | null> {
-	const handle = createRunRecordHandle(input)
-	if (!handle) return null
-	const persisted = await finishRunRecord({
-		env: input.env,
-		handle,
-		status: input.status,
-		logs: input.logs,
-		error: input.error,
-		result: input.result,
-		waitUntil: input.waitUntil,
-	})
-	return persisted ? handle : null
-}
+export const recordRunRecord = Effect.fn('service.recordRunRecord')(
+	function* (input: {
+		env: Env
+		userId?: OwnerId | null
+		context?: RunRecordContext | null
+		request?: RequestContext | null
+		startedByLabel?: string | null
+		id?: string | null
+		status: RunTerminalStatus
+		logs?: Array<RunRecordLogInput>
+		error?: unknown
+		result?: unknown
+		startedAt?: string | null
+		waitUntil?: (promise: Promise<unknown>) => void
+	}): Effect.fn.Return<RunRecordHandle | null, unknown> {
+		const handle = createRunRecordHandle(input)
+		if (!handle) return null
+		const persisted = yield* finishRunRecord({
+			env: input.env,
+			handle,
+			status: input.status,
+			logs: input.logs,
+			error: input.error,
+			result: input.result,
+			waitUntil: input.waitUntil,
+		})
+		return persisted ? handle : null
+	},
+)
 
-export async function listRunRecords(input: {
-	env: Env
-	userId: OwnerId
-	filter?: RunRecordFilter | null
-	limit?: number | null
-	cursor?: string | null
-}): Promise<RunRecordPage> {
-	if (!runLogBinding(input.env)) {
-		return { runs: [], nextCursor: null }
-	}
-	const limit = Math.min(
-		Math.max(input.limit ?? runRecordDefaultPageSize, 1),
-		runRecordMaxPageSize,
-	)
-	return await runLogRpc({ env: input.env, userId: input.userId }).listRuns({
-		surface: input.filter?.surface ?? null,
-		status: input.filter?.status ?? null,
-		packageId: normalizeOptionalString(input.filter?.packageId),
-		jobId: normalizeOptionalString(input.filter?.jobId),
-		workflowId: normalizeOptionalString(input.filter?.workflowId),
-		name: normalizeOptionalString(input.filter?.name),
-		since: normalizeOptionalIsoTimestamp(input.filter?.since),
-		until: normalizeOptionalIsoTimestamp(input.filter?.until),
-		errorTriage: input.filter?.errorTriage ?? null,
-		startedByUserId: normalizeOptionalString(input.filter?.startedByUserId),
-		executionContextId: normalizeOptionalString(
-			input.filter?.executionContextId,
-		),
-		limit,
-		cursor: input.cursor ?? null,
-	})
-}
+export const listRunRecords = Effect.fn('service.listRunRecords')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		filter?: RunRecordFilter | null
+		limit?: number | null
+		cursor?: string | null
+	}): Effect.fn.Return<RunRecordPage, unknown> {
+		if (!runLogBinding(input.env)) {
+			return { runs: [], nextCursor: null }
+		}
+		const limit = Math.min(
+			Math.max(input.limit ?? runRecordDefaultPageSize, 1),
+			runRecordMaxPageSize,
+		)
+		return yield* durableObject('service.listRunRecords.listRuns', () =>
+			runLogRpc({ env: input.env, userId: input.userId }).listRuns({
+				surface: input.filter?.surface ?? null,
+				status: input.filter?.status ?? null,
+				packageId: normalizeOptionalString(input.filter?.packageId),
+				jobId: normalizeOptionalString(input.filter?.jobId),
+				workflowId: normalizeOptionalString(input.filter?.workflowId),
+				name: normalizeOptionalString(input.filter?.name),
+				since: normalizeOptionalIsoTimestamp(input.filter?.since),
+				until: normalizeOptionalIsoTimestamp(input.filter?.until),
+				errorTriage: input.filter?.errorTriage ?? null,
+				startedByUserId: normalizeOptionalString(input.filter?.startedByUserId),
+				executionContextId: normalizeOptionalString(
+					input.filter?.executionContextId,
+				),
+				limit,
+				cursor: input.cursor ?? null,
+			}),
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
 export const workflowAttemptStoppedErrorName = 'workflow_attempt_stopped'
 
@@ -791,7 +930,9 @@ const workflowAttemptStoppedTriageNote =
  * failure) leaves them open and notifies `run.error.recorded` subscribers,
  * since no later attempt reported the failure. Never throws.
  */
-export async function closeStoppedWorkflowAttemptRuns(input: {
+export const closeStoppedWorkflowAttemptRuns = Effect.fn(
+	'service.closeStoppedWorkflowAttemptRuns',
+)(function* (input: {
 	env: Env
 	userId?: OwnerId | null
 	workflowId: string
@@ -799,45 +940,66 @@ export async function closeStoppedWorkflowAttemptRuns(input: {
 	/** Appended to the failed rows' message (what the owner can do next). */
 	failureHint?: string
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<Array<string>> {
+}): Effect.fn.Return<Array<string>, unknown> {
 	const userId = runLogOwnerId(input.userId)
 	if (!runLogBinding(input.env) || !userId) return []
 	const failed = input.outcome === 'failed'
-	let closed: Array<RunRecord>
-	try {
-		closed = await runLogRpc({
-			env: input.env,
-			userId,
-		}).interruptRunningWorkflowRuns({
-			workflowId: input.workflowId,
-			errorName: workflowAttemptStoppedErrorName,
-			errorMessage: failed
-				? `This workflow step attempt stopped before it recorded a result (for example, it hit the CPU or memory limit), and the workflow failed.${input.failureHint ? ` ${input.failureHint}` : ''}`
-				: 'This workflow step attempt stopped before it recorded a result (for example, it hit the CPU or memory limit), and the workflow ran the step again.',
-			errorTriage: failed ? null : 'ignored',
-			triageNote: failed ? null : workflowAttemptStoppedTriageNote,
-			triagedBy: failed ? null : 'system:workflow-retry',
-		})
-	} catch (error) {
+	const attempt10 = yield* Effect.exit(
+		durableObject(
+			'service.closeStoppedWorkflowAttemptRuns.interruptRunningWorkflowRuns',
+			() =>
+				runLogRpc({
+					env: input.env,
+					userId,
+				}).interruptRunningWorkflowRuns({
+					workflowId: input.workflowId,
+					errorName: workflowAttemptStoppedErrorName,
+					errorMessage: failed
+						? `This workflow step attempt stopped before it recorded a result (for example, it hit the CPU or memory limit), and the workflow failed.${input.failureHint ? ` ${input.failureHint}` : ''}`
+						: 'This workflow step attempt stopped before it recorded a result (for example, it hit the CPU or memory limit), and the workflow ran the step again.',
+					errorTriage: failed ? null : 'ignored',
+					triageNote: failed ? null : workflowAttemptStoppedTriageNote,
+					triagedBy: failed ? null : 'system:workflow-retry',
+				}),
+		).pipe(Effect.mapError(outboundCause)),
+	)
+	if (Exit.isFailure(attempt10)) {
+		const error = Cause.squash(attempt10.cause)
+
 		console.warn('workflow-attempt-runs-close-failed', error)
 		return []
 	}
+	const closed = attempt10.value
 	if (failed && closed.length > 0) {
-		const { dispatchRunErrorSubscriptionEvents } =
-			await import('./package-subscriptions.ts')
-		await Promise.allSettled(
+		const { dispatchRunErrorSubscriptionEvents } = yield* outbound(
+			'service.closeStoppedWorkflowAttemptRuns.loadModule',
+			() => import('./package-subscriptions.ts'),
+			{ timeout: outboundTimeoutMs.http },
+		).pipe(Effect.mapError(outboundCause))
+		yield* Effect.all(
 			closed.map((run) =>
-				dispatchRunErrorSubscriptionEvents({
-					env: input.env,
-					userId,
-					run: runLogRowFromRecord(run),
-					waitUntil: input.waitUntil,
-				}),
+				Effect.matchCause(
+					((run) =>
+						dispatchRunErrorSubscriptionEvents({
+							env: input.env,
+							userId,
+							run: runLogRowFromRecord(run),
+							waitUntil: input.waitUntil,
+						}))(run),
+					{
+						onSuccess: (value) => ({ status: 'fulfilled' as const, value }),
+						onFailure: (cause) => ({
+							status: 'rejected' as const,
+							reason: Cause.squash(cause),
+						}),
+					},
+				),
 			),
+			{ concurrency: 'unbounded' },
 		)
 	}
 	return closed.map((run) => run.id)
-}
+})
 
 function runLogRowFromRecord(run: RunRecord): RunLogRowInput {
 	return {
@@ -878,28 +1040,32 @@ export type UpdateRunErrorTriageOutcome =
  * Soft-triage a retained error run (`ignored` / `resolved`) or clear triage
  * (`errorTriage: null`). Non-destructive: error details stay on the record.
  */
-export async function updateRunErrorTriage(input: {
-	env: Env
-	userId: OwnerId
-	runId: string
-	errorTriage: RunErrorTriage | null
-	triageNote?: string | null
-}): Promise<UpdateRunErrorTriageOutcome> {
-	if (!runLogBinding(input.env)) return { ok: false, reason: 'unavailable' }
-	// Treat omitted / undefined note as preserve. Pass an explicit boolean over
-	// DO RPC so we do not depend on `undefined` surviving structured clone.
-	const preserveTriageNote = input.triageNote === undefined
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).updateRunErrorTriage({
-		runId: input.runId,
-		errorTriage: input.errorTriage,
-		preserveTriageNote,
-		triageNote: preserveTriageNote ? null : (input.triageNote ?? null),
-		triagedBy: input.userId,
-	})
-}
+export const updateRunErrorTriage = Effect.fn('service.updateRunErrorTriage')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		runId: string
+		errorTriage: RunErrorTriage | null
+		triageNote?: string | null
+	}): Effect.fn.Return<UpdateRunErrorTriageOutcome, unknown> {
+		if (!runLogBinding(input.env)) return { ok: false, reason: 'unavailable' }
+		// Treat omitted / undefined note as preserve. Pass an explicit boolean over
+		// DO RPC so we do not depend on `undefined` surviving structured clone.
+		const preserveTriageNote = input.triageNote === undefined
+		return yield* durableObject('service.updateRunErrorTriage', () =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).updateRunErrorTriage({
+				runId: input.runId,
+				errorTriage: input.errorTriage,
+				preserveTriageNote,
+				triageNote: preserveTriageNote ? null : (input.triageNote ?? null),
+				triagedBy: input.userId,
+			}),
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
 export type BulkUpdateRunErrorTriageOutcome =
 	| BulkUpdateRunErrorTriageResult
@@ -909,7 +1075,9 @@ export type BulkUpdateRunErrorTriageOutcome =
  * Soft-triage a bounded set of retained errors selected by ids or exact-match
  * filters. Execution outcomes and error details are never rewritten.
  */
-export async function bulkUpdateRunErrorTriage(input: {
+export const bulkUpdateRunErrorTriage = Effect.fn(
+	'service.bulkUpdateRunErrorTriage',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	runIds?: Array<string> | null
@@ -918,74 +1086,102 @@ export async function bulkUpdateRunErrorTriage(input: {
 	triageNote?: string | null
 	limit?: number | null
 	dryRun?: boolean
-}): Promise<BulkUpdateRunErrorTriageOutcome> {
+}): Effect.fn.Return<BulkUpdateRunErrorTriageOutcome, unknown> {
 	if (!runLogBinding(input.env)) return { reason: 'unavailable' }
 	const preserveTriageNote = input.triageNote === undefined
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).bulkUpdateRunErrorTriage({
-		runIds: input.runIds ?? null,
-		filter: input.filter ?? null,
-		errorTriage: input.errorTriage,
-		preserveTriageNote,
-		triageNote: preserveTriageNote ? null : (input.triageNote ?? null),
-		triagedBy: input.userId,
-		limit: Math.min(
-			Math.max(input.limit ?? runRecordMaxPageSize, 1),
-			runRecordMaxPageSize,
-		),
-		dryRun: input.dryRun ?? false,
-	})
-}
+	return yield* durableObject('service.bulkUpdateRunErrorTriage', () =>
+		runLogRpc({
+			env: input.env,
+			userId: input.userId,
+		}).bulkUpdateRunErrorTriage({
+			runIds: input.runIds ?? null,
+			filter: input.filter ?? null,
+			errorTriage: input.errorTriage,
+			preserveTriageNote,
+			triageNote: preserveTriageNote ? null : (input.triageNote ?? null),
+			triagedBy: input.userId,
+			limit: Math.min(
+				Math.max(input.limit ?? runRecordMaxPageSize, 1),
+				runRecordMaxPageSize,
+			),
+			dryRun: input.dryRun ?? false,
+		}),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function getRunRecord(input: {
-	env: Env
-	userId: OwnerId
-	runId: string
-}): Promise<{ run: RunRecord; logs: Array<RunRecordLog> } | null> {
-	if (!runLogBinding(input.env)) return null
-	return await runLogRpc({ env: input.env, userId: input.userId }).getRun({
-		runId: input.runId,
-	})
-}
+export const getRunRecord = Effect.fn('service.getRunRecord')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		runId: string
+	}): Effect.fn.Return<
+		{ run: RunRecord; logs: Array<RunRecordLog> } | null,
+		unknown
+	> {
+		if (!runLogBinding(input.env)) return null
+		return yield* durableObject('service.getRunRecord.getRun', () =>
+			runLogRpc({ env: input.env, userId: input.userId }).getRun({
+				runId: input.runId,
+			}),
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
-export async function getRunRecordByIdempotencyKey(input: {
+export const getRunRecordByIdempotencyKey = Effect.fn(
+	'service.getRunRecordByIdempotencyKey',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	idempotencyKey: string
 	surface?: RunRecordContext['surface'] | null
-}): Promise<RunRecord | null> {
+}): Effect.fn.Return<RunRecord | null, unknown> {
 	const key = normalizeOptionalString(input.idempotencyKey)
 	if (!runLogBinding(input.env) || !key) return null
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).getRunByIdempotencyKey({
-		idempotencyKey: key,
-		surface: input.surface ?? null,
-	})
-}
+	return yield* durableObject(
+		'service.getRunRecordByIdempotencyKey.getRunByIdempotencyKey',
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).getRunByIdempotencyKey({
+				idempotencyKey: key,
+				surface: input.surface ?? null,
+			}),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * Release a claimed `running` row after setup failure (before sandbox work).
  * Never throws. Terminal rows are left alone so legitimate finishes stay put.
  */
-export async function abandonRunRecord(input: {
-	env: Env
-	handle: RunRecordHandle | null
-}): Promise<void> {
-	const handle = input.handle
-	if (!handle || !runLogBinding(input.env)) return
-	try {
-		await runLogRpc({
-			env: input.env,
-			userId: handle.userId,
-		}).deleteRunIfRunning({ runId: handle.id })
-	} catch (error) {
-		console.warn('run-record-abandon-failed', error)
-	}
-}
+export const abandonRunRecord = Effect.fn('service.abandonRunRecord')(
+	function* (input: {
+		env: Env
+		handle: RunRecordHandle | null
+	}): Effect.fn.Return<void, unknown> {
+		const handle = input.handle
+		if (!handle || !runLogBinding(input.env)) return
+		{
+			const attempt11 = yield* Effect.exit(
+				Effect.gen(function* () {
+					yield* durableObject(
+						'service.abandonRunRecord.deleteRunIfRunning',
+						() =>
+							runLogRpc({
+								env: input.env,
+								userId: handle.userId,
+							}).deleteRunIfRunning({ runId: handle.id }),
+					).pipe(Effect.mapError(outboundCause))
+				}),
+			)
+			if (Exit.isFailure(attempt11)) {
+				const error = Cause.squash(attempt11.cause)
+
+				console.warn('run-record-abandon-failed', error)
+			}
+		}
+	},
+)
 
 /**
  * Claim a keyed package invocation: idempotency-ledger claim plus eager
@@ -993,7 +1189,9 @@ export async function abandonRunRecord(input: {
  * this is correctness, not observability — a failed claim must fail the
  * invocation — so errors propagate to the caller instead of being swallowed.
  */
-export async function claimPackageInvocationRecord(input: {
+export const claimPackageInvocationRecord = Effect.fn(
+	'service.claimPackageInvocationRecord',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	/** `null` when the caller owns the run record (workflow-sourced invokes). */
@@ -1008,7 +1206,7 @@ export async function claimPackageInvocationRecord(input: {
 	 * Omit to disable same-owner reclaim (only the global stale window applies).
 	 */
 	sameOwnerStaleBefore?: string
-}): Promise<
+}): Effect.fn.Return<
 	| {
 			outcome: 'claimed'
 			invocationId: string
@@ -1016,7 +1214,8 @@ export async function claimPackageInvocationRecord(input: {
 			reclaimed: boolean
 			handle: RunRecordHandle | null
 	  }
-	| { outcome: 'existing'; record: PackageInvocationLedgerRecord }
+	| { outcome: 'existing'; record: PackageInvocationLedgerRecord },
+	unknown
 > {
 	let handle: RunRecordHandle | null = null
 	let run: RunLogRowInput | null = null
@@ -1026,7 +1225,7 @@ export async function claimPackageInvocationRecord(input: {
 			input.request,
 			input.startedByLabel,
 		)
-		const startedAt = new Date().toISOString()
+		const startedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
 		handle = {
 			id: crypto.randomUUID(),
 			userId: input.userId,
@@ -1044,31 +1243,35 @@ export async function claimPackageInvocationRecord(input: {
 			updatedAt: startedAt,
 		})
 	}
-	const claimed = await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).claimPackageInvocation({
-		invocation: input.invocation,
-		staleBefore: input.staleBefore,
-		...(input.sameOwnerStaleBefore
-			? { sameOwnerStaleBefore: input.sameOwnerStaleBefore }
-			: {}),
-		run,
-		// Same RPC as the running row: an isolate killed before finish still
-		// has a diagnostic line for Activity and runGet.
-		initialLogs: run
-			? [
-					{
-						sequence: 0,
-						level: 'info',
-						message: packageInvocationStartedLog(
-							input.context?.name ?? input.invocation.exportName,
-						),
-						fieldsJson: null,
-					},
-				]
-			: undefined,
-	})
+	const claimed = yield* durableObject(
+		'service.claimPackageInvocationRecord.claimPackageInvocation',
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).claimPackageInvocation({
+				invocation: input.invocation,
+				staleBefore: input.staleBefore,
+				...(input.sameOwnerStaleBefore
+					? { sameOwnerStaleBefore: input.sameOwnerStaleBefore }
+					: {}),
+				run,
+				// Same RPC as the running row: an isolate killed before finish still
+				// has a diagnostic line for Activity and runGet.
+				initialLogs: run
+					? [
+							{
+								sequence: 0,
+								level: 'info',
+								message: packageInvocationStartedLog(
+									input.context?.name ?? input.invocation.exportName,
+								),
+								fieldsJson: null,
+							},
+						]
+					: undefined,
+			}),
+	).pipe(Effect.mapError(outboundCause))
 	if (claimed.outcome === 'existing') {
 		return claimed
 	}
@@ -1078,18 +1281,24 @@ export async function claimPackageInvocationRecord(input: {
 		handle.context = { ...handle.context, invocationId: claimed.invocationId }
 	}
 	return { ...claimed, handle }
-}
+})
 
-export async function getPackageInvocationRecord(input: {
+export const getPackageInvocationRecord = Effect.fn(
+	'service.getPackageInvocationRecord',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	key: PackageInvocationLedgerKey
-}): Promise<PackageInvocationLedgerRecord | null> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).getPackageInvocation(input.key)
-}
+}): Effect.fn.Return<PackageInvocationLedgerRecord | null, unknown> {
+	return yield* durableObject(
+		'service.getPackageInvocationRecord.getPackageInvocation',
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).getPackageInvocation(input.key),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * Terminal ledger response and run-record finish in ONE awaited on-path DO
@@ -1099,7 +1308,9 @@ export async function getPackageInvocationRecord(input: {
  * {@link finishRunRecord} never throw and are scheduled on `waitUntil` when
  * provided.
  */
-export async function finishPackageInvocationRecord(input: {
+export const finishPackageInvocationRecord = Effect.fn(
+	'service.finishPackageInvocationRecord',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	handle: RunRecordHandle | null
@@ -1113,14 +1324,17 @@ export async function finishPackageInvocationRecord(input: {
 	error?: unknown
 	result?: unknown
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<{
-	ledgerUpdated: boolean
-	record: PackageInvocationLedgerRecord | null
-}> {
+}): Effect.fn.Return<
+	{
+		ledgerUpdated: boolean
+		record: PackageInvocationLedgerRecord | null
+	},
+	unknown
+> {
 	const handle = input.handle
 	let run: RunLogRowInput | null = null
 	if (handle) {
-		const finishedAt = new Date().toISOString()
+		const finishedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
 		const durationMs = Math.max(
 			0,
 			Date.parse(finishedAt) - Date.parse(handle.startedAt),
@@ -1149,17 +1363,21 @@ export async function finishPackageInvocationRecord(input: {
 			updatedAt: finishedAt,
 		})
 	}
-	const finished = await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).finishPackageInvocation({
-		invocationId: input.invocationId,
-		claimUpdatedAt: input.claimUpdatedAt,
-		status: input.ledgerStatus,
-		responseJson: input.responseJson,
-		run,
-		logs: run ? normalizeLogs(input.logs) : [],
-	})
+	const finished = yield* durableObject(
+		'service.finishPackageInvocationRecord.finishPackageInvocation',
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).finishPackageInvocation({
+				invocationId: input.invocationId,
+				claimUpdatedAt: input.claimUpdatedAt,
+				status: input.ledgerStatus,
+				responseJson: input.responseJson,
+				run,
+				logs: run ? normalizeLogs(input.logs) : [],
+			}),
+	).pipe(Effect.mapError(outboundCause))
 	if (handle && run) {
 		const sideEffects = dispatchTerminalRunRecordSideEffects({
 			env: input.env,
@@ -1169,13 +1387,13 @@ export async function finishPackageInvocationRecord(input: {
 			waitUntil: input.waitUntil,
 		})
 		if (input.waitUntil) {
-			input.waitUntil(sideEffects)
+			input.waitUntil(runEdge(sideEffects))
 		} else {
-			await sideEffects
+			yield* sideEffects
 		}
 	}
 	return finished
-}
+})
 
 /**
  * Release a claim whose execution never started. Deletes the still-`in_progress`
@@ -1188,7 +1406,9 @@ export async function finishPackageInvocationRecord(input: {
  * run row) when the atomic terminal finish fails. The staged `response_json`
  * fences reclaim so retries promote the ledger without re-executing.
  */
-export async function stagePackageInvocationResultRecord(input: {
+export const stagePackageInvocationResultRecord = Effect.fn(
+	'service.stagePackageInvocationResultRecord',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	handle: RunRecordHandle | null
@@ -1200,15 +1420,18 @@ export async function stagePackageInvocationResultRecord(input: {
 	error?: unknown
 	result?: unknown
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<{
-	staged: boolean
-	claimUpdatedAt: string | null
-	record: PackageInvocationLedgerRecord | null
-}> {
+}): Effect.fn.Return<
+	{
+		staged: boolean
+		claimUpdatedAt: string | null
+		record: PackageInvocationLedgerRecord | null
+	},
+	unknown
+> {
 	const handle = input.handle
 	let run: RunLogRowInput | null = null
 	if (handle) {
-		const finishedAt = new Date().toISOString()
+		const finishedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
 		const durationMs = Math.max(
 			0,
 			Date.parse(finishedAt) - Date.parse(handle.startedAt),
@@ -1237,16 +1460,20 @@ export async function stagePackageInvocationResultRecord(input: {
 			updatedAt: finishedAt,
 		})
 	}
-	const staged = await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).stagePackageInvocationResult({
-		invocationId: input.invocationId,
-		claimUpdatedAt: input.claimUpdatedAt,
-		responseJson: input.responseJson,
-		run,
-		logs: run ? normalizeLogs(input.logs) : [],
-	})
+	const staged = yield* durableObject(
+		'service.stagePackageInvocationResultRecord.stagePackageInvocationResult',
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).stagePackageInvocationResult({
+				invocationId: input.invocationId,
+				claimUpdatedAt: input.claimUpdatedAt,
+				responseJson: input.responseJson,
+				run,
+				logs: run ? normalizeLogs(input.logs) : [],
+			}),
+	).pipe(Effect.mapError(outboundCause))
 	if (staged.staged && handle && run) {
 		const sideEffects = dispatchTerminalRunRecordSideEffects({
 			env: input.env,
@@ -1256,39 +1483,50 @@ export async function stagePackageInvocationResultRecord(input: {
 			waitUntil: input.waitUntil,
 		})
 		if (input.waitUntil) {
-			input.waitUntil(sideEffects)
+			input.waitUntil(runEdge(sideEffects))
 		} else {
-			await sideEffects
+			yield* sideEffects
 		}
 	}
 	return staged
-}
+})
 
 /**
  * Refresh `updated_at` on a live claim after a successful execute whose
  * terminal persist failed when staging is also unavailable, so same-owner
  * reclaim grace does not treat the original claim timestamp as already expired.
  */
-export async function touchPackageInvocationRecord(input: {
+export const touchPackageInvocationRecord = Effect.fn(
+	'service.touchPackageInvocationRecord',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	invocationId: string
 	claimUpdatedAt: string
-}): Promise<{
-	touched: boolean
-	claimUpdatedAt: string | null
-	record: PackageInvocationLedgerRecord | null
-}> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).touchPackageInvocation({
-		invocationId: input.invocationId,
-		claimUpdatedAt: input.claimUpdatedAt,
-	})
-}
+}): Effect.fn.Return<
+	{
+		touched: boolean
+		claimUpdatedAt: string | null
+		record: PackageInvocationLedgerRecord | null
+	},
+	unknown
+> {
+	return yield* durableObject(
+		'service.touchPackageInvocationRecord.touchPackageInvocation',
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).touchPackageInvocation({
+				invocationId: input.invocationId,
+				claimUpdatedAt: input.claimUpdatedAt,
+			}),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function releasePackageInvocationRecord(input: {
+export const releasePackageInvocationRecord = Effect.fn(
+	'service.releasePackageInvocationRecord',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	invocationId: string
@@ -1297,14 +1535,17 @@ export async function releasePackageInvocationRecord(input: {
 	logs?: Array<RunRecordLogInput>
 	error?: unknown
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<{
-	released: boolean
-	record: PackageInvocationLedgerRecord | null
-}> {
+}): Effect.fn.Return<
+	{
+		released: boolean
+		record: PackageInvocationLedgerRecord | null
+	},
+	unknown
+> {
 	const handle = input.handle
 	let run: RunLogRowInput | null = null
 	if (handle) {
-		const finishedAt = new Date().toISOString()
+		const finishedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
 		const durationMs = Math.max(
 			0,
 			Date.parse(finishedAt) - Date.parse(handle.startedAt),
@@ -1320,16 +1561,20 @@ export async function releasePackageInvocationRecord(input: {
 			updatedAt: finishedAt,
 		})
 	}
-	const released = await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).releasePackageInvocation({
-		invocationId: input.invocationId,
-		claimUpdatedAt: input.claimUpdatedAt,
-		runId: handle?.id ?? null,
-		run,
-		logs: run ? normalizeLogs(input.logs) : [],
-	})
+	const released = yield* durableObject(
+		'service.releasePackageInvocationRecord.releasePackageInvocation',
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).releasePackageInvocation({
+				invocationId: input.invocationId,
+				claimUpdatedAt: input.claimUpdatedAt,
+				runId: handle?.id ?? null,
+				run,
+				logs: run ? normalizeLogs(input.logs) : [],
+			}),
+	).pipe(Effect.mapError(outboundCause))
 	if (handle && run && released.runFinished) {
 		const sideEffects = dispatchTerminalRunRecordSideEffects({
 			env: input.env,
@@ -1339,215 +1584,276 @@ export async function releasePackageInvocationRecord(input: {
 			waitUntil: input.waitUntil,
 		})
 		if (input.waitUntil) {
-			input.waitUntil(sideEffects)
+			input.waitUntil(runEdge(sideEffects))
 		} else {
-			await sideEffects
+			yield* sideEffects
 		}
 	}
 	return {
 		released: released.released,
 		record: released.record,
 	}
-}
+})
 
 /**
  * Post-terminal-write observers shared by {@link finishRunRecord} and
  * {@link finishPackageInvocationRecord}: best-effort `run.error.recorded`
  * dispatch on error. Never throws.
  */
-async function dispatchTerminalRunRecordSideEffects(input: {
+const dispatchTerminalRunRecordSideEffects = Effect.fn(
+	'service.dispatchTerminalRunRecordSideEffects',
+)(function* (input: {
 	env: Env
 	handle: RunRecordHandle
 	persistedRun: RunLogRowInput
 	status: RunTerminalStatus
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	if (input.status !== 'error') return
 	if (input.handle.context.surface === 'subscription') return
-	try {
-		// Dynamic import: a static edge to package-subscriptions pulls
-		// package-invocations and deepens the account-export cycle (see the
-		// matching note in finishRunRecord).
-		const { dispatchRunErrorSubscriptionEvents } =
-			await import('./package-subscriptions.ts')
-		await dispatchRunErrorSubscriptionEvents({
-			env: input.env,
-			userId: input.handle.userId,
-			run: input.persistedRun,
-			waitUntil: input.waitUntil,
-		})
-	} catch (error) {
-		console.warn('run-error-subscription-dispatch-failed', error)
-	}
-}
+	{
+		const attempt12 = yield* Effect.exit(
+			Effect.gen(function* () {
+				// Dynamic import: a static edge to package-subscriptions pulls
+				// package-invocations and deepens the account-export cycle (see the
+				// matching note in finishRunRecord).
+				const { dispatchRunErrorSubscriptionEvents } = yield* outbound(
+					'service.dispatchTerminalRunRecordSideEffects.loadModule',
+					() => import('./package-subscriptions.ts'),
+					{ timeout: outboundTimeoutMs.http },
+				).pipe(Effect.mapError(outboundCause))
+				yield* dispatchRunErrorSubscriptionEvents({
+					env: input.env,
+					userId: input.handle.userId,
+					run: input.persistedRun,
+					waitUntil: input.waitUntil,
+				})
+			}),
+		)
+		if (Exit.isFailure(attempt12)) {
+			const error = Cause.squash(attempt12.cause)
 
-export async function summarizeRunRecords(input: {
-	env: Env
-	userId: OwnerId
-	since?: string | null
-}): Promise<RunRecordSummary> {
-	const since =
-		normalizeOptionalString(input.since) ?? new Date(0).toISOString()
-	if (!runLogBinding(input.env)) {
-		return {
-			since,
-			total: 0,
-			errors: 0,
-			ignored: 0,
-			resolved: 0,
-			running: 0,
-			bySurface: [],
+			console.warn('run-error-subscription-dispatch-failed', error)
 		}
 	}
-	return await runLogRpc({ env: input.env, userId: input.userId }).summarize({
-		since,
-	})
-}
+})
 
-export async function listRunRecordStorageIds(input: {
+export const summarizeRunRecords = Effect.fn('service.summarizeRunRecords')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		since?: string | null
+	}): Effect.fn.Return<RunRecordSummary, unknown> {
+		const since =
+			normalizeOptionalString(input.since) ?? new Date(0).toISOString()
+		if (!runLogBinding(input.env)) {
+			return {
+				since,
+				total: 0,
+				errors: 0,
+				ignored: 0,
+				resolved: 0,
+				running: 0,
+				bySurface: [],
+			}
+		}
+		return yield* durableObject('service.summarizeRunRecords.summarize', () =>
+			runLogRpc({ env: input.env, userId: input.userId }).summarize({
+				since,
+			}),
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
+
+export const listRunRecordStorageIds = Effect.fn(
+	'service.listRunRecordStorageIds',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
-}): Promise<Array<string>> {
+}): Effect.fn.Return<Array<string>, unknown> {
 	if (!runLogBinding(input.env)) return []
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).listStorageIds()
-}
+	return yield* durableObject(
+		'service.listRunRecordStorageIds.listStorageIds',
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).listStorageIds(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function exportRunRecords(input: {
-	env: Env
-	userId: OwnerId
-	pageSize?: number
-	startAfter?: string | null
-}): Promise<{
-	runs: Array<RunRecord>
-	logs: Array<RunRecordLog>
-	packageInvocations: Array<PackageInvocationLedgerRecord>
-	workflowProjections: Array<WorkflowProjectionRecord>
-	jobRunObservability: Array<JobRunObservabilityRecord>
-	packageRunSuccesses: Array<PackageRunSuccessRecord>
-	activationMilestones: Array<ActivationMilestoneRecord>
-	skillReads: Array<SkillReadEvent>
-	nextStartAfter: string | null
-	truncated: boolean
-}> {
-	if (!runLogBinding(input.env)) {
-		return {
-			runs: [],
-			logs: [],
-			packageInvocations: [],
-			workflowProjections: [],
-			jobRunObservability: [],
-			packageRunSuccesses: [],
-			activationMilestones: [],
-			skillReads: [],
-			nextStartAfter: null,
-			truncated: false,
+export const exportRunRecords = Effect.fn('service.exportRunRecords')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		pageSize?: number
+		startAfter?: string | null
+	}): Effect.fn.Return<
+		{
+			runs: Array<RunRecord>
+			logs: Array<RunRecordLog>
+			packageInvocations: Array<PackageInvocationLedgerRecord>
+			workflowProjections: Array<WorkflowProjectionRecord>
+			jobRunObservability: Array<JobRunObservabilityRecord>
+			packageRunSuccesses: Array<PackageRunSuccessRecord>
+			activationMilestones: Array<ActivationMilestoneRecord>
+			skillReads: Array<SkillReadEvent>
+			nextStartAfter: string | null
+			truncated: boolean
+		},
+		unknown
+	> {
+		if (!runLogBinding(input.env)) {
+			return {
+				runs: [],
+				logs: [],
+				packageInvocations: [],
+				workflowProjections: [],
+				jobRunObservability: [],
+				packageRunSuccesses: [],
+				activationMilestones: [],
+				skillReads: [],
+				nextStartAfter: null,
+				truncated: false,
+			}
 		}
-	}
-	const page = await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).exportRuns({
-		pageSize: input.pageSize ?? runRecordDefaultPageSize,
-		startAfter: input.startAfter ?? null,
-	})
-	return {
-		...page,
-		packageInvocations: page.packageInvocations ?? [],
-		workflowProjections: page.workflowProjections ?? [],
-		jobRunObservability: page.jobRunObservability ?? [],
-		packageRunSuccesses: page.packageRunSuccesses ?? [],
-		activationMilestones: page.activationMilestones ?? [],
-		skillReads: page.skillReads ?? [],
-	}
-}
+		const page = yield* durableObject(
+			'service.exportRunRecords.exportRuns',
+			() =>
+				runLogRpc({
+					env: input.env,
+					userId: input.userId,
+				}).exportRuns({
+					pageSize: input.pageSize ?? runRecordDefaultPageSize,
+					startAfter: input.startAfter ?? null,
+				}),
+		).pipe(Effect.mapError(outboundCause))
+		return {
+			...page,
+			packageInvocations: page.packageInvocations ?? [],
+			workflowProjections: page.workflowProjections ?? [],
+			jobRunObservability: page.jobRunObservability ?? [],
+			packageRunSuccesses: page.packageRunSuccesses ?? [],
+			activationMilestones: page.activationMilestones ?? [],
+			skillReads: page.skillReads ?? [],
+		}
+	},
+)
 
-export async function clearRunRecords(input: {
-	env: Env
-	userId: OwnerId
-}): Promise<void> {
-	if (!runLogBinding(input.env)) return
-	await runLogRpc({ env: input.env, userId: input.userId }).clearAll()
-}
+export const clearRunRecords = Effect.fn('service.clearRunRecords')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+	}): Effect.fn.Return<void, unknown> {
+		if (!runLogBinding(input.env)) return
+		yield* durableObject('service.clearRunRecords.clearAll', () =>
+			runLogRpc({ env: input.env, userId: input.userId }).clearAll(),
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
 /**
  * Workflow projection writes/reads are correctness (idempotency + concurrent
  * workflow entitlements). Errors propagate to the caller.
  */
-export async function upsertWorkflowProjection(input: {
+export const upsertWorkflowProjection = Effect.fn(
+	'service.upsertWorkflowProjection',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	projection: WorkflowProjectionUpsertInput
-}): Promise<{ ok: true }> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).upsertWorkflowProjection(input.projection)
-}
+}): Effect.fn.Return<{ ok: true }, unknown> {
+	return yield* durableObject('service.upsertWorkflowProjection', () =>
+		runLogRpc({
+			env: input.env,
+			userId: input.userId,
+		}).upsertWorkflowProjection(input.projection),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function setWorkflowProjectionProgress(input: {
+export const setWorkflowProjectionProgress = Effect.fn(
+	'service.setWorkflowProjectionProgress',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	id: string
 	progress: WorkflowProjectionProgress
-}): Promise<{ ok: true }> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).setWorkflowProjectionProgress({
-		id: input.id,
-		progress: input.progress,
-	})
-}
+}): Effect.fn.Return<{ ok: true }, unknown> {
+	return yield* durableObject('service.setWorkflowProjectionProgress', () =>
+		runLogRpc({
+			env: input.env,
+			userId: input.userId,
+		}).setWorkflowProjectionProgress({
+			id: input.id,
+			progress: input.progress,
+		}),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function getWorkflowProjection(input: {
-	env: Env
-	userId: OwnerId
-	id: string
-}): Promise<WorkflowProjectionRecord | null> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).getWorkflowProjection({ id: input.id })
-}
+export const getWorkflowProjection = Effect.fn('service.getWorkflowProjection')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		id: string
+	}): Effect.fn.Return<WorkflowProjectionRecord | null, unknown> {
+		return yield* durableObject('service.getWorkflowProjection', () =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).getWorkflowProjection({ id: input.id }),
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
-export async function findWorkflowProjectionByIdempotencyKey(input: {
+export const findWorkflowProjectionByIdempotencyKey = Effect.fn(
+	'service.findWorkflowProjectionByIdempotencyKey',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	idempotencyKey: string
 	bindingName?: string | null
-}): Promise<WorkflowProjectionRecord | null> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).findWorkflowProjectionByIdempotencyKey({
-		idempotencyKey: input.idempotencyKey,
-		bindingName: input.bindingName ?? null,
-	})
-}
+}): Effect.fn.Return<WorkflowProjectionRecord | null, unknown> {
+	return yield* durableObject(
+		'service.findWorkflowProjectionByIdempotencyKey',
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).findWorkflowProjectionByIdempotencyKey({
+				idempotencyKey: input.idempotencyKey,
+				bindingName: input.bindingName ?? null,
+			}),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * Exact binding + idempotency lookup that includes `creating` rows. Use this
  * instead of listing/scanning creating projections.
  */
-export async function findWorkflowProjectionByBindingIdempotencyKey(input: {
+export const findWorkflowProjectionByBindingIdempotencyKey = Effect.fn(
+	'service.findWorkflowProjectionByBindingIdempotencyKey',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	bindingName: string
 	idempotencyKey: string
-}): Promise<WorkflowProjectionRecord | null> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).findWorkflowProjectionByBindingIdempotencyKey({
-		bindingName: input.bindingName,
-		idempotencyKey: input.idempotencyKey,
-	})
-}
+}): Effect.fn.Return<WorkflowProjectionRecord | null, unknown> {
+	return yield* durableObject(
+		'service.findWorkflowProjectionByBindingIdempotencyKey',
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).findWorkflowProjectionByBindingIdempotencyKey({
+				bindingName: input.bindingName,
+				idempotencyKey: input.idempotencyKey,
+			}),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function listWorkflowProjections(input: {
+export const listWorkflowProjections = Effect.fn(
+	'service.listWorkflowProjections',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	limit?: number | null
@@ -1558,10 +1864,13 @@ export async function listWorkflowProjections(input: {
 	id?: string | null
 	packageId?: string | null
 	since?: string | null
-}): Promise<{
-	projections: Array<WorkflowProjectionRecord>
-	nextCursor: string | null
-}> {
+}): Effect.fn.Return<
+	{
+		projections: Array<WorkflowProjectionRecord>
+		nextCursor: string | null
+	},
+	unknown
+> {
 	const limit = Math.min(
 		Math.max(input.limit ?? runRecordDefaultPageSize, 1),
 		runRecordMaxPageSize,
@@ -1570,125 +1879,179 @@ export async function listWorkflowProjections(input: {
 		input.statuses
 			?.map((value) => normalizeOptionalString(value))
 			.filter((value): value is string => value != null) ?? null
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).listWorkflowProjections({
-		limit,
-		cursor: input.cursor ?? null,
-		status: input.status ?? null,
-		statuses,
-		bindingName: input.bindingName ?? null,
-		id: normalizeOptionalString(input.id),
-		packageId: normalizeOptionalString(input.packageId),
-		since: normalizeOptionalIsoTimestamp(input.since),
-	})
-}
+	return yield* durableObject('service.listWorkflowProjections', () =>
+		runLogRpc({
+			env: input.env,
+			userId: input.userId,
+		}).listWorkflowProjections({
+			limit,
+			cursor: input.cursor ?? null,
+			status: input.status ?? null,
+			statuses,
+			bindingName: input.bindingName ?? null,
+			id: normalizeOptionalString(input.id),
+			packageId: normalizeOptionalString(input.packageId),
+			since: normalizeOptionalIsoTimestamp(input.since),
+		}),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function countActiveWorkflowProjections(input: {
+export const countActiveWorkflowProjections = Effect.fn(
+	'service.countActiveWorkflowProjections',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
-}): Promise<number> {
-	const result = await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).countActiveWorkflowProjections()
+}): Effect.fn.Return<number, unknown> {
+	const result = yield* durableObject(
+		'service.countActiveWorkflowProjections',
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).countActiveWorkflowProjections(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.count
-}
+})
 
-export async function reserveWorkflowProjectionSlot(input: {
+export const reserveWorkflowProjectionSlot = Effect.fn(
+	'service.reserveWorkflowProjectionSlot',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	projection: WorkflowProjectionUpsertInput
-}): Promise<WorkflowProjectionReserveResult> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).reserveWorkflowProjectionSlot(input.projection)
-}
+}): Effect.fn.Return<WorkflowProjectionReserveResult, unknown> {
+	return yield* durableObject('service.reserveWorkflowProjectionSlot', () =>
+		runLogRpc({
+			env: input.env,
+			userId: input.userId,
+		}).reserveWorkflowProjectionSlot(input.projection),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function deleteWorkflowProjectionIfCreating(input: {
+export const deleteWorkflowProjectionIfCreating = Effect.fn(
+	'service.deleteWorkflowProjectionIfCreating',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	id: string
-}): Promise<{ deleted: boolean }> {
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).deleteWorkflowProjectionIfCreating({ id: input.id })
-}
+}): Effect.fn.Return<{ deleted: boolean }, unknown> {
+	return yield* durableObject(
+		'service.deleteWorkflowProjectionIfCreating',
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).deleteWorkflowProjectionIfCreating({ id: input.id }),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * Job-run observability is best-effort instrumentation. Never throws.
  */
-export async function upsertJobRunObservability(input: {
+export const upsertJobRunObservability = Effect.fn(
+	'service.upsertJobRunObservability',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	outcome: JobRunObservabilityUpsertInput
-}): Promise<JobRunObservabilityRecord | null> {
+}): Effect.fn.Return<JobRunObservabilityRecord | null, unknown> {
 	if (!runLogBinding(input.env)) return null
-	try {
-		return await runLogRpc({
-			env: input.env,
-			userId: input.userId,
-		}).upsertJobRunObservability(input.outcome)
-	} catch (error) {
-		console.warn('job-run-observability-upsert-failed', error)
-		return null
-	}
-}
+	{
+		const attempt13 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* durableObject('service.upsertJobRunObservability', () =>
+					runLogRpc({
+						env: input.env,
+						userId: input.userId,
+					}).upsertJobRunObservability(input.outcome),
+				).pipe(Effect.mapError(outboundCause))
+			}),
+		)
+		if (Exit.isFailure(attempt13)) {
+			const error = Cause.squash(attempt13.cause)
 
-export async function getJobRunObservability(input: {
+			console.warn('job-run-observability-upsert-failed', error)
+			return null
+		}
+		return attempt13.value
+	}
+})
+
+export const getJobRunObservability = Effect.fn(
+	'service.getJobRunObservability',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	jobId: string
-}): Promise<JobRunObservabilityRecord | null> {
+}): Effect.fn.Return<JobRunObservabilityRecord | null, unknown> {
 	if (!runLogBinding(input.env)) return null
-	try {
-		return await runLogRpc({
-			env: input.env,
-			userId: input.userId,
-		}).getJobRunObservability({ jobId: input.jobId })
-	} catch (error) {
-		console.warn('job-run-observability-get-failed', error)
-		return null
+	{
+		const attempt14 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* durableObject('service.getJobRunObservability', () =>
+					runLogRpc({
+						env: input.env,
+						userId: input.userId,
+					}).getJobRunObservability({ jobId: input.jobId }),
+				).pipe(Effect.mapError(outboundCause))
+			}),
+		)
+		if (Exit.isFailure(attempt14)) {
+			const error = Cause.squash(attempt14.cause)
+
+			console.warn('job-run-observability-get-failed', error)
+			return null
+		}
+		return attempt14.value
 	}
-}
+})
 
 /**
  * Content-free per-user RunLog snapshot for post-D1 admin insights readers.
  * Propagates binding/RPC errors. Never returns user-authored content.
  */
-export async function getAdminInsightsSnapshot(input: {
+export const getAdminInsightsSnapshot = Effect.fn(
+	'service.getAdminInsightsSnapshot',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
-}): Promise<RunLogAdminInsightsSnapshot> {
+}): Effect.fn.Return<RunLogAdminInsightsSnapshot, unknown> {
 	if (!runLogBinding(input.env)) {
-		throw new Error('RUN_LOG Durable Object binding is not configured.')
+		return yield* Effect.fail(
+			new Error('RUN_LOG Durable Object binding is not configured.'),
+		)
 	}
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).getAdminInsightsSnapshot()
-}
+	return yield* durableObject('service.getAdminInsightsSnapshot', () =>
+		runLogRpc({
+			env: input.env,
+			userId: input.userId,
+		}).getAdminInsightsSnapshot(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * Content-free per-owner failed-run counts for one window. Propagates
  * binding/RPC errors. Never returns error messages or other user content.
  */
-export async function summarizePackageFailures(input: {
+export const summarizePackageFailures = Effect.fn(
+	'service.summarizePackageFailures',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	window: RunLogPackageFailureSummaryInput
-}): Promise<RunLogPackageFailureSummary> {
+}): Effect.fn.Return<RunLogPackageFailureSummary, unknown> {
 	if (!runLogBinding(input.env)) {
-		throw new Error('RUN_LOG Durable Object binding is not configured.')
+		return yield* Effect.fail(
+			new Error('RUN_LOG Durable Object binding is not configured.'),
+		)
 	}
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).summarizePackageFailures(input.window)
-}
+	return yield* durableObject('service.summarizePackageFailures', () =>
+		runLogRpc({
+			env: input.env,
+			userId: input.userId,
+		}).summarizePackageFailures(input.window),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * Per-statement RunLog SQLite rowsRead/rowsWritten since stats were
@@ -1697,18 +2060,24 @@ export async function summarizePackageFailures(input: {
  * per flushed window; the final window may remain unflushed). Propagates
  * binding/RPC errors. Never returns user content.
  */
-export async function getSqlBillingStats(input: {
-	env: Env
-	userId: OwnerId
-}): Promise<RunLogSqlBillingStats> {
-	if (!runLogBinding(input.env)) {
-		throw new Error('RUN_LOG Durable Object binding is not configured.')
-	}
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).getSqlBillingStats()
-}
+export const getSqlBillingStats = Effect.fn('service.getSqlBillingStats')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+	}): Effect.fn.Return<RunLogSqlBillingStats, unknown> {
+		if (!runLogBinding(input.env)) {
+			return yield* Effect.fail(
+				new Error('RUN_LOG Durable Object binding is not configured.'),
+			)
+		}
+		return yield* durableObject('service.getSqlBillingStats', () =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).getSqlBillingStats(),
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
 /**
  * Content-free RunLog schema + SQL-plan snapshot for cost diagnosis
@@ -1716,71 +2085,115 @@ export async function getSqlBillingStats(input: {
  * statement counters. Propagates binding/RPC errors. Never returns user
  * content.
  */
-export async function inspectRunLogSqlBilling(input: {
+export const inspectRunLogSqlBilling = Effect.fn(
+	'service.inspectRunLogSqlBilling',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
-}): Promise<RunLogSqlBillingInspection> {
+}): Effect.fn.Return<RunLogSqlBillingInspection, unknown> {
 	if (!runLogBinding(input.env)) {
-		throw new Error('RUN_LOG Durable Object binding is not configured.')
+		return yield* Effect.fail(
+			new Error('RUN_LOG Durable Object binding is not configured.'),
+		)
 	}
-	return await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).inspectSqlBilling()
-}
+	return yield* durableObject(
+		'service.inspectRunLogSqlBilling.inspectSqlBilling',
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).inspectSqlBilling(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function getJobRunObservabilityBatch(input: {
+export const getJobRunObservabilityBatch = Effect.fn(
+	'service.getJobRunObservabilityBatch',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	jobIds: Array<string>
-}): Promise<Array<JobRunObservabilityRecord>> {
+}): Effect.fn.Return<Array<JobRunObservabilityRecord>, unknown> {
 	if (!runLogBinding(input.env)) return []
-	try {
-		return await runLogRpc({
-			env: input.env,
-			userId: input.userId,
-		}).getJobRunObservabilityBatch({ jobIds: input.jobIds })
-	} catch (error) {
-		console.warn('job-run-observability-batch-failed', error)
-		return []
+	{
+		const attempt15 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* durableObject('service.getJobRunObservabilityBatch', () =>
+					runLogRpc({
+						env: input.env,
+						userId: input.userId,
+					}).getJobRunObservabilityBatch({ jobIds: input.jobIds }),
+				).pipe(Effect.mapError(outboundCause))
+			}),
+		)
+		if (Exit.isFailure(attempt15)) {
+			const error = Cause.squash(attempt15.cause)
+
+			console.warn('job-run-observability-batch-failed', error)
+			return []
+		}
+		return attempt15.value
 	}
-}
+})
 
 /**
  * Activation reads are observability. Never throws. Writes happen atomically
  * inside terminal `finishRun` / `finishPackageInvocation`.
  */
-export async function listPackageRunSuccesses(input: {
+export const listPackageRunSuccesses = Effect.fn(
+	'service.listPackageRunSuccesses',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
-}): Promise<Array<PackageRunSuccessRecord>> {
+}): Effect.fn.Return<Array<PackageRunSuccessRecord>, unknown> {
 	if (!runLogBinding(input.env)) return []
-	try {
-		return await runLogRpc({
-			env: input.env,
-			userId: input.userId,
-		}).listPackageRunSuccesses()
-	} catch (error) {
-		console.warn('package-run-successes-list-failed', error)
-		return []
-	}
-}
+	{
+		const attempt16 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* durableObject('service.listPackageRunSuccesses', () =>
+					runLogRpc({
+						env: input.env,
+						userId: input.userId,
+					}).listPackageRunSuccesses(),
+				).pipe(Effect.mapError(outboundCause))
+			}),
+		)
+		if (Exit.isFailure(attempt16)) {
+			const error = Cause.squash(attempt16.cause)
 
-export async function listActivationMilestones(input: {
+			console.warn('package-run-successes-list-failed', error)
+			return []
+		}
+		return attempt16.value
+	}
+})
+
+export const listActivationMilestones = Effect.fn(
+	'service.listActivationMilestones',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
-}): Promise<Array<ActivationMilestoneRecord>> {
+}): Effect.fn.Return<Array<ActivationMilestoneRecord>, unknown> {
 	if (!runLogBinding(input.env)) return []
-	try {
-		return await runLogRpc({
-			env: input.env,
-			userId: input.userId,
-		}).listActivationMilestones()
-	} catch (error) {
-		console.warn('activation-milestones-list-failed', error)
-		return []
+	{
+		const attempt17 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* durableObject('service.listActivationMilestones', () =>
+					runLogRpc({
+						env: input.env,
+						userId: input.userId,
+					}).listActivationMilestones(),
+				).pipe(Effect.mapError(outboundCause))
+			}),
+		)
+		if (Exit.isFailure(attempt17)) {
+			const error = Cause.squash(attempt17.cause)
+
+			console.warn('activation-milestones-list-failed', error)
+			return []
+		}
+		return attempt17.value
 	}
-}
+})
 
 export type { RunLogRpc }
 export type {
@@ -1820,18 +2233,20 @@ export {
 	workflowProjectionReservationStatuses,
 } from './workflow-projection.ts'
 
-export async function loadWorkspaceRunCharts(input: {
-	env: Env
-	userId: OwnerId
-	now?: Date
-}) {
+export const loadWorkspaceRunCharts = Effect.fn(
+	'service.loadWorkspaceRunCharts',
+)(function* (input: { env: Env; userId: OwnerId; now?: Date }) {
 	const window = workspaceChartWindow(input.now)
 	if (!runLogBinding(input.env)) {
 		return buildWorkspaceRunCharts(window, [], null)
 	}
-	const { buckets, countsSince } = await runLogRpc({
-		env: input.env,
-		userId: input.userId,
-	}).dashboardBuckets(window)
+	const { buckets, countsSince } = yield* durableObject(
+		'service.loadWorkspaceRunCharts.dashboardBuckets',
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).dashboardBuckets(window),
+	).pipe(Effect.mapError(outboundCause))
 	return buildWorkspaceRunCharts(window, buckets, countsSince)
-}
+})

@@ -1,3 +1,5 @@
+import type * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
@@ -87,14 +89,16 @@ function claimRaw(
 	context: RunRecordContext | null = exportContext({ idempotencyKey }),
 ) {
 	const nowMs = Date.now()
-	return claimPackageInvocationRecord({
-		env,
-		userId: ownerIdFromStored(userId),
-		context,
-		invocation: claimInput({ idempotencyKey, ...invocation }),
-		staleBefore: freshStaleBefore(),
-		sameOwnerStaleBefore: new Date(nowMs - 60_000).toISOString(),
-	})
+	return runEdge(
+		claimPackageInvocationRecord({
+			env,
+			userId: ownerIdFromStored(userId),
+			context,
+			invocation: claimInput({ idempotencyKey, ...invocation }),
+			staleBefore: freshStaleBefore(),
+			sameOwnerStaleBefore: new Date(nowMs - 60_000).toISOString(),
+		}),
+	)
 }
 
 async function claim(...args: Parameters<typeof claimRaw>) {
@@ -110,17 +114,19 @@ function finish(
 	claimed: Pick<Claimed, 'handle' | 'invocationId' | 'claimUpdatedAt'>,
 	outcome: Partial<Parameters<typeof finishPackageInvocationRecord>[0]> = {},
 ) {
-	return finishPackageInvocationRecord({
-		env,
-		userId: ownerIdFromStored(userId),
-		handle: claimed.handle,
-		invocationId: claimed.invocationId,
-		claimUpdatedAt: claimed.claimUpdatedAt,
-		ledgerStatus: 'completed',
-		responseJson: JSON.stringify({ status: 200, body: { ok: true } }),
-		status: 'success',
-		...outcome,
-	})
+	return runEdge(
+		finishPackageInvocationRecord({
+			env,
+			userId: ownerIdFromStored(userId),
+			handle: claimed.handle,
+			invocationId: claimed.invocationId,
+			claimUpdatedAt: claimed.claimUpdatedAt,
+			ledgerStatus: 'completed',
+			responseJson: JSON.stringify({ status: 200, body: { ok: true } }),
+			status: 'success',
+			...outcome,
+		}),
+	)
 }
 
 const failedOutcome = (message: string) =>
@@ -132,15 +138,19 @@ const failedOutcome = (message: string) =>
 	}) as const
 
 function getLedger(userId: string, idempotencyKey: string) {
-	return getPackageInvocationRecord({
-		env,
-		userId: ownerIdFromStored(userId),
-		key: ledgerKey({ idempotencyKey }),
-	})
+	return runEdge(
+		getPackageInvocationRecord({
+			env,
+			userId: ownerIdFromStored(userId),
+			key: ledgerKey({ idempotencyKey }),
+		}),
+	)
 }
 
 function getRun(userId: string, runId: string) {
-	return getRunRecord({ env, userId: ownerIdFromStored(userId), runId })
+	return runEdge(
+		getRunRecord({ env, userId: ownerIdFromStored(userId), runId }),
+	)
 }
 
 async function sqlExec(
@@ -355,12 +365,14 @@ test('touchPackageInvocation refreshes updated_at so same-owner grace restarts',
 		seeded.invocationId,
 	)
 
-	const touched = await touchPackageInvocationRecord({
-		env,
-		userId,
-		invocationId: seeded.invocationId,
-		claimUpdatedAt: agedUpdatedAt,
-	})
+	const touched = await runEdge(
+		touchPackageInvocationRecord({
+			env,
+			userId,
+			invocationId: seeded.invocationId,
+			claimUpdatedAt: agedUpdatedAt,
+		}),
+	)
 	expect(touched.touched).toBe(true)
 	expect(touched.claimUpdatedAt).toBeTruthy()
 	expect(touched.claimUpdatedAt! > agedUpdatedAt).toBe(true)
@@ -371,12 +383,14 @@ test('touchPackageInvocation refreshes updated_at so same-owner grace restarts',
 	})
 	expect(tooFresh.outcome).toBe('existing')
 
-	const staleFence = await touchPackageInvocationRecord({
-		env,
-		userId,
-		invocationId: seeded.invocationId,
-		claimUpdatedAt: agedUpdatedAt,
-	})
+	const staleFence = await runEdge(
+		touchPackageInvocationRecord({
+			env,
+			userId,
+			invocationId: seeded.invocationId,
+			claimUpdatedAt: agedUpdatedAt,
+		}),
+	)
 	expect(staleFence.touched).toBe(false)
 })
 
@@ -390,17 +404,19 @@ test('staged response fences reclaim; finish promotes without a new claim', asyn
 		status: 200,
 		body: { ok: true, result: { staged: true } },
 	})
-	const staged = await stagePackageInvocationResultRecord({
-		env,
-		userId,
-		handle: seeded.handle,
-		invocationId: seeded.invocationId,
-		claimUpdatedAt: seeded.claimUpdatedAt,
-		responseJson,
-		status: 'success',
-		logs: ['staged'],
-		result: { staged: true },
-	})
+	const staged = await runEdge(
+		stagePackageInvocationResultRecord({
+			env,
+			userId,
+			handle: seeded.handle,
+			invocationId: seeded.invocationId,
+			claimUpdatedAt: seeded.claimUpdatedAt,
+			responseJson,
+			status: 'success',
+			logs: ['staged'],
+			result: { staged: true },
+		}),
+	)
 	expect(staged.staged).toBe(true)
 	expect(await getLedger(userId, 'evt-stage')).toMatchObject({
 		status: 'in_progress',
@@ -422,16 +438,18 @@ test('staged response fences reclaim; finish promotes without a new claim', asyn
 	if (blocked.outcome !== 'existing') throw new Error('unreachable')
 	expect(blocked.record.responseJson).toBe(responseJson)
 
-	const promoted = await finishPackageInvocationRecord({
-		env,
-		userId,
-		handle: null,
-		invocationId: seeded.invocationId,
-		claimUpdatedAt: aged,
-		ledgerStatus: 'completed',
-		responseJson,
-		status: 'success',
-	})
+	const promoted = await runEdge(
+		finishPackageInvocationRecord({
+			env,
+			userId,
+			handle: null,
+			invocationId: seeded.invocationId,
+			claimUpdatedAt: aged,
+			ledgerStatus: 'completed',
+			responseJson,
+			status: 'success',
+		}),
+	)
 	expect(promoted.ledgerUpdated).toBe(true)
 	expect(await getLedger(userId, 'evt-stage')).toMatchObject({
 		status: 'completed',
@@ -506,24 +524,26 @@ test('release frees the in-progress claim and finishes the running row as error 
 	const userId = uniqueUserId('release')
 	const claimed = await claim(userId, 'evt-release')
 
-	const released = await releasePackageInvocationRecord({
-		env,
-		userId,
-		invocationId: claimed.invocationId,
-		claimUpdatedAt: claimed.claimUpdatedAt,
-		handle: claimed.handle,
-		error: {
-			name: 'artifact_preparation_failed',
-			message: 'Package artifact preparation failed before execution.',
-		},
-		logs: [
-			'package invocation started: ./handler',
-			{
-				level: 'error',
+	const released = await runEdge(
+		releasePackageInvocationRecord({
+			env,
+			userId,
+			invocationId: claimed.invocationId,
+			claimUpdatedAt: claimed.claimUpdatedAt,
+			handle: claimed.handle,
+			error: {
+				name: 'artifact_preparation_failed',
 				message: 'Package artifact preparation failed before execution.',
 			},
-		],
-	})
+			logs: [
+				'package invocation started: ./handler',
+				{
+					level: 'error',
+					message: 'Package artifact preparation failed before execution.',
+				},
+			],
+		}),
+	)
 	expect(released).toMatchObject({ released: true, record: null })
 	expect(await getLedger(userId, 'evt-release')).toBeNull()
 	const finishedRun = await getRun(userId, claimed.handle!.id)
@@ -539,13 +559,15 @@ test('release frees the in-progress claim and finishes the running row as error 
 	// A stale release token cannot delete a newer claim; the caller gets the
 	// current owner back instead.
 	const second = await claim(userId, 'evt-release')
-	const fencedRelease = await releasePackageInvocationRecord({
-		env,
-		userId,
-		invocationId: second.invocationId,
-		claimUpdatedAt: new Date(0).toISOString(),
-		handle: null,
-	})
+	const fencedRelease = await runEdge(
+		releasePackageInvocationRecord({
+			env,
+			userId,
+			invocationId: second.invocationId,
+			claimUpdatedAt: new Date(0).toISOString(),
+			handle: null,
+		}),
+	)
 	expect(fencedRelease.released).toBe(false)
 	expect(fencedRelease.record).toMatchObject({
 		id: second.invocationId,
@@ -617,12 +639,15 @@ test('account export pages runs first, then ledger rows, through one cursor; cle
 	const seenLedgerIds = new Set<string>()
 	let startAfter: string | null = null
 	for (let page = 0; page < 10; page += 1) {
-		const exported = await exportRunRecords({
-			env,
-			userId,
-			pageSize: 2,
-			startAfter,
-		})
+		const exported: Effect.Success<ReturnType<typeof exportRunRecords>> =
+			await runEdge(
+				exportRunRecords({
+					env,
+					userId,
+					pageSize: 2,
+					startAfter,
+				}),
+			)
 		for (const run of exported.runs) seenRunIds.add(run.id)
 		for (const row of exported.packageInvocations) seenLedgerIds.add(row.id)
 		if (!exported.truncated) break
@@ -631,8 +656,10 @@ test('account export pages runs first, then ledger rows, through one cursor; cle
 	expect(seenRunIds.size).toBe(3)
 	expect(seenLedgerIds.size).toBe(3)
 
-	await clearRunRecords({ env, userId })
-	expect(await exportRunRecords({ env, userId, pageSize: 10 })).toMatchObject({
+	await runEdge(clearRunRecords({ env, userId }))
+	expect(
+		await runEdge(exportRunRecords({ env, userId, pageSize: 10 })),
+	).toMatchObject({
 		runs: [],
 		packageInvocations: [],
 		truncated: false,

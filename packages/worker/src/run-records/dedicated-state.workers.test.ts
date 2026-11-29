@@ -1,3 +1,5 @@
+import type * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
@@ -91,11 +93,13 @@ function upsertWorkflow(
 	id: string,
 	overrides?: Partial<WorkflowProjectionUpsertInput>,
 ) {
-	return upsertWorkflowProjection({
-		env,
-		userId: ownerIdFromStored(userId),
-		projection: workflow(id, overrides),
-	})
+	return runEdge(
+		upsertWorkflowProjection({
+			env,
+			userId: ownerIdFromStored(userId),
+			projection: workflow(id, overrides),
+		}),
+	)
 }
 
 function finishBegunRun(
@@ -103,11 +107,17 @@ function finishBegunRun(
 	context: RunRecordContext,
 	status: 'success' | 'error' = 'success',
 ) {
-	return finishRunRecord({
-		env,
-		handle: beginRunRecord({ env, userId: ownerIdFromStored(userId), context }),
-		status,
-	})
+	return runEdge(
+		finishRunRecord({
+			env,
+			handle: beginRunRecord({
+				env,
+				userId: ownerIdFromStored(userId),
+				context,
+			}),
+			status,
+		}),
+	)
 }
 
 /** Claims a keyed package invocation and returns a replayable finisher. */
@@ -116,35 +126,44 @@ async function claimInvocation(
 	packageId: string,
 	idempotencyKey: string,
 ) {
-	const claimed = await claimPackageInvocationRecord({
-		env,
-		userId: ownerIdFromStored(userId),
-		context: { surface: 'export', packageId, name: 'handler', idempotencyKey },
-		invocation: {
-			id: crypto.randomUUID(),
-			tokenId: `token-${packageId}`,
-			packageId,
-			packageKodyId: `kody-${packageId}`,
-			exportName: 'handler',
-			idempotencyKey,
-			requestHash: `hash-${idempotencyKey}`,
-			source: null,
-			topic: null,
-		},
-		staleBefore: new Date(0).toISOString(),
-	})
-	if (claimed.outcome !== 'claimed') throw new Error('expected claim')
-	return () =>
-		finishPackageInvocationRecord({
+	const claimed = await runEdge(
+		claimPackageInvocationRecord({
 			env,
 			userId: ownerIdFromStored(userId),
-			handle: claimed.handle,
-			invocationId: claimed.invocationId,
-			claimUpdatedAt: claimed.claimUpdatedAt,
-			ledgerStatus: 'completed',
-			responseJson: JSON.stringify({ ok: true }),
-			status: 'success',
-		})
+			context: {
+				surface: 'export',
+				packageId,
+				name: 'handler',
+				idempotencyKey,
+			},
+			invocation: {
+				id: crypto.randomUUID(),
+				tokenId: `token-${packageId}`,
+				packageId,
+				packageKodyId: `kody-${packageId}`,
+				exportName: 'handler',
+				idempotencyKey,
+				requestHash: `hash-${idempotencyKey}`,
+				source: null,
+				topic: null,
+			},
+			staleBefore: new Date(0).toISOString(),
+		}),
+	)
+	if (claimed.outcome !== 'claimed') throw new Error('expected claim')
+	return () =>
+		runEdge(
+			finishPackageInvocationRecord({
+				env,
+				userId: ownerIdFromStored(userId),
+				handle: claimed.handle,
+				invocationId: claimed.invocationId,
+				claimUpdatedAt: claimed.claimUpdatedAt,
+				ledgerStatus: 'completed',
+				responseJson: JSON.stringify({ ok: true }),
+				status: 'success',
+			}),
+		)
 }
 
 async function armRetentionOnNextFinish(userId: string, runCount?: number) {
@@ -242,22 +261,26 @@ test('same-key projection lookups return the latest run for the key', async () =
 		createdAt: '2026-07-30T00:02:00.000Z',
 	})
 	expect(
-		await findWorkflowProjectionByIdempotencyKey({
-			env,
-			userId,
-			idempotencyKey: 'publish-same-commit',
-		}),
+		await runEdge(
+			findWorkflowProjectionByIdempotencyKey({
+				env,
+				userId,
+				idempotencyKey: 'publish-same-commit',
+			}),
+		),
 	).toMatchObject({ id: 'wf-rerun', status: 'running' })
 	expect(
-		await findWorkflowProjectionByBindingIdempotencyKey({
-			env,
-			userId,
-			bindingName: dynamicBinding,
-			idempotencyKey: 'publish-same-commit',
-		}),
+		await runEdge(
+			findWorkflowProjectionByBindingIdempotencyKey({
+				env,
+				userId,
+				bindingName: dynamicBinding,
+				idempotencyKey: 'publish-same-commit',
+			}),
+		),
 	).toMatchObject({ id: 'wf-rerun' })
 	expect(
-		await getWorkflowProjection({ env, userId, id: 'wf-errored' }),
+		await runEdge(getWorkflowProjection({ env, userId, id: 'wf-errored' })),
 	).toMatchObject({
 		idempotencyKey: 'publish-same-commit',
 		status: 'errored',
@@ -292,7 +315,7 @@ test('workflow projections track binding name, idempotency, and active counts', 
 	})
 
 	expect(
-		await getWorkflowProjection({ env, userId, id: 'wf-active-1' }),
+		await runEdge(getWorkflowProjection({ env, userId, id: 'wf-active-1' })),
 	).toMatchObject({
 		id: 'wf-active-1',
 		bindingName: dynamicBinding,
@@ -302,19 +325,23 @@ test('workflow projections track binding name, idempotency, and active counts', 
 	})
 
 	const findByKey = (idempotencyKey: string, bindingName?: string) =>
-		findWorkflowProjectionByIdempotencyKey({
-			env,
-			userId,
-			idempotencyKey,
-			bindingName,
-		})
+		runEdge(
+			findWorkflowProjectionByIdempotencyKey({
+				env,
+				userId,
+				idempotencyKey,
+				bindingName,
+			}),
+		)
 	const findByBindingKey = (bindingName: string) =>
-		findWorkflowProjectionByBindingIdempotencyKey({
-			env,
-			userId,
-			bindingName,
-			idempotencyKey: 'idem-creating',
-		})
+		runEdge(
+			findWorkflowProjectionByBindingIdempotencyKey({
+				env,
+				userId,
+				bindingName,
+				idempotencyKey: 'idem-creating',
+			}),
+		)
 	expect(await findByKey('idem-nightly')).toMatchObject({ id: 'wf-active-1' })
 	expect(await findByKey('idem-creating')).toBeNull()
 	expect(await findByKey('idem-creating', dynamicBinding)).toBeNull()
@@ -325,7 +352,7 @@ test('workflow projections track binding name, idempotency, and active counts', 
 	})
 	expect(await findByBindingKey('OTHER_WORKFLOWS')).toBeNull()
 
-	expect(await countActiveWorkflowProjections({ env, userId })).toBe(1)
+	expect(await runEdge(countActiveWorkflowProjections({ env, userId }))).toBe(1)
 
 	await upsertWorkflow(userId, 'wf-active-1', {
 		...nightly,
@@ -338,9 +365,11 @@ test('workflow projections track binding name, idempotency, and active counts', 
 		runAt: '2026-07-31T02:00:00.000Z',
 		status: 'waiting',
 	})
-	expect(await countActiveWorkflowProjections({ env, userId })).toBe(2)
+	expect(await runEdge(countActiveWorkflowProjections({ env, userId }))).toBe(2)
 
-	const listed = await listWorkflowProjections({ env, userId, limit: 10 })
+	const listed = await runEdge(
+		listWorkflowProjections({ env, userId, limit: 10 }),
+	)
 	expect(listed.projections.map((row) => row.id).sort()).toEqual([
 		'wf-active-1',
 		'wf-active-2',
@@ -386,52 +415,62 @@ test('listWorkflowProjections filters by id, packageId, and since', async () => 
 		status: 'queued',
 	})
 
-	const byId = await listWorkflowProjections({
-		env,
-		userId,
-		id: 'wf-new-a',
-		limit: 10,
-	})
+	const byId = await runEdge(
+		listWorkflowProjections({
+			env,
+			userId,
+			id: 'wf-new-a',
+			limit: 10,
+		}),
+	)
 	expect(byId.projections.map((row) => row.id)).toEqual(['wf-new-a'])
 
-	const byPackage = await listWorkflowProjections({
-		env,
-		userId,
-		packageId: 'pkg-a',
-		limit: 10,
-	})
+	const byPackage = await runEdge(
+		listWorkflowProjections({
+			env,
+			userId,
+			packageId: 'pkg-a',
+			limit: 10,
+		}),
+	)
 	expect(byPackage.projections.map((row) => row.id).sort()).toEqual([
 		'wf-new-a',
 		'wf-old',
 	])
 
-	const bySince = await listWorkflowProjections({
-		env,
-		userId,
-		since,
-		limit: 10,
-	})
+	const bySince = await runEdge(
+		listWorkflowProjections({
+			env,
+			userId,
+			since,
+			limit: 10,
+		}),
+	)
 	expect(bySince.projections.map((row) => row.id).sort()).toEqual([
 		'wf-new-a',
 		'wf-new-b',
 	])
 
-	const combined = await listWorkflowProjections({
-		env,
-		userId,
-		packageId: 'pkg-a',
-		since,
-		status: 'running',
-		limit: 10,
-	})
+	const combined = await runEdge(
+		listWorkflowProjections({
+			env,
+			userId,
+			packageId: 'pkg-a',
+			since,
+			status: 'running',
+			limit: 10,
+		}),
+	)
 	expect(combined.projections.map((row) => row.id)).toEqual(['wf-new-a'])
 
-	const byStatuses = await listWorkflowProjections({
-		env,
-		userId,
-		statuses: ['queued', 'running'],
-		limit: 10,
-	})
+	const byStatuses = await runEdge(
+		listWorkflowProjections({
+			env,
+			userId,
+			statuses: ['queued', 'running'],
+			limit: 10,
+		}),
+	)
 	expect(byStatuses.projections.map((row) => row.id).sort()).toEqual([
 		'wf-new-a',
 		'wf-new-b',
@@ -445,11 +484,13 @@ test('reserveWorkflowProjectionSlot serializes concurrent creating, prunes stale
 		id: string,
 		overrides?: Partial<WorkflowProjectionUpsertInput>,
 	) =>
-		reserveWorkflowProjectionSlot({
-			env,
-			userId: ownerIdFromStored(reserveUserId),
-			projection: workflow(id, { status: 'creating', ...overrides }),
-		})
+		runEdge(
+			reserveWorkflowProjectionSlot({
+				env,
+				userId: ownerIdFromStored(reserveUserId),
+				projection: workflow(id, { status: 'creating', ...overrides }),
+			}),
+		)
 	const results = await Promise.all(
 		Array.from({ length: 5 }, (_, index) =>
 			reserve(userId, `wf-reserve-${index}`),
@@ -468,20 +509,24 @@ test('reserveWorkflowProjectionSlot serializes concurrent creating, prunes stale
 	await Promise.all(
 		results.map(async (result) => {
 			if (result.countBeforeReservation + 1 > oneSlotLimit) {
-				await deleteWorkflowProjectionIfCreating({
-					env,
-					userId,
-					id: result.projection.id,
-				})
+				await runEdge(
+					deleteWorkflowProjectionIfCreating({
+						env,
+						userId,
+						id: result.projection.id,
+					}),
+				)
 			}
 		}),
 	)
-	const remaining = await listWorkflowProjections({
-		env,
-		userId,
-		status: 'creating',
-		limit: 10,
-	})
+	const remaining = await runEdge(
+		listWorkflowProjections({
+			env,
+			userId,
+			status: 'creating',
+			limit: 10,
+		}),
+	)
 	expect(remaining.projections.map((row) => row.id)).toEqual([
 		results.find((result) => result.countBeforeReservation === 0)?.projection
 			.id,
@@ -516,11 +561,13 @@ test('reserveWorkflowProjectionSlot serializes concurrent creating, prunes stale
 		inserted: true,
 	})
 	expect(
-		await getWorkflowProjection({
-			env,
-			userId: ttlUserId,
-			id: 'wf-stale-creating',
-		}),
+		await runEdge(
+			getWorkflowProjection({
+				env,
+				userId: ttlUserId,
+				id: 'wf-stale-creating',
+			}),
+		),
 	).toBeNull()
 
 	expect(
@@ -569,7 +616,9 @@ test('workflow projection upsert keeps terminal status sticky against newer acti
 		await write(id, terminalStatus, terminalAt, terminalAt)
 		for (const regressStatus of ['queued', 'running', 'creating'] as const) {
 			await write(id, regressStatus, newerAt, null)
-			expect(await getWorkflowProjection({ env, userId, id })).toMatchObject({
+			expect(
+				await runEdge(getWorkflowProjection({ env, userId, id })),
+			).toMatchObject({
 				status: terminalStatus,
 				updatedAt: terminalAt,
 				completedAt: terminalAt,
@@ -580,7 +629,7 @@ test('workflow projection upsert keeps terminal status sticky against newer acti
 	// Terminal → terminal with a newer updatedAt remains allowed.
 	await write('wf-cancelled', 'complete', newerAt, newerAt)
 	expect(
-		await getWorkflowProjection({ env, userId, id: 'wf-cancelled' }),
+		await runEdge(getWorkflowProjection({ env, userId, id: 'wf-cancelled' })),
 	).toMatchObject({
 		status: 'complete',
 		updatedAt: newerAt,
@@ -596,7 +645,7 @@ test('job run observability upserts terminal outcomes and supports batch reads',
 		ranAt: string
 		durationMs: number
 		error?: string
-	}) => upsertJobRunObservability({ env, userId, outcome })
+	}) => runEdge(upsertJobRunObservability({ env, userId, outcome }))
 	expect(
 		await upsert({
 			jobId: 'job-a',
@@ -640,13 +689,15 @@ test('job run observability upserts terminal outcomes and supports batch reads',
 	})
 
 	expect(
-		await getJobRunObservability({ env, userId, jobId: 'job-a' }),
+		await runEdge(getJobRunObservability({ env, userId, jobId: 'job-a' })),
 	).toMatchObject({ runCount: 2, errorCount: 1 })
-	const batch = await getJobRunObservabilityBatch({
-		env,
-		userId,
-		jobIds: ['job-b', 'job-a', 'missing'],
-	})
+	const batch = await runEdge(
+		getJobRunObservabilityBatch({
+			env,
+			userId,
+			jobIds: ['job-b', 'job-a', 'missing'],
+		}),
+	)
 	expect(batch.map((row) => row.jobId)).toEqual(['job-a', 'job-b'])
 })
 
@@ -659,16 +710,18 @@ test('finishRun updates job observability for success/error and ignores replay',
 		packageId: 'pkg-job',
 	}
 	const observed = () =>
-		getJobRunObservability({ env, userId, jobId: 'job-finish' })
+		runEdge(getJobRunObservability({ env, userId, jobId: 'job-finish' }))
 
 	const successHandle = beginRunRecord({ env, userId, context })
 	expect(successHandle).not.toBeNull()
-	await finishRunRecord({
-		env,
-		handle: successHandle,
-		status: 'success',
-		logs: ['ok'],
-	})
+	await runEdge(
+		finishRunRecord({
+			env,
+			handle: successHandle,
+			status: 'success',
+			logs: ['ok'],
+		}),
+	)
 	const afterSuccess = await observed()
 	expect(afterSuccess).toMatchObject({
 		jobId: 'job-finish',
@@ -682,12 +735,14 @@ test('finishRun updates job observability for success/error and ignores replay',
 	expect(afterSuccess?.lastRunAt).toEqual(expect.any(String))
 
 	// Replayed terminal finish of the same run must not double-count.
-	await finishRunRecord({
-		env,
-		handle: successHandle,
-		status: 'success',
-		logs: ['replay'],
-	})
+	await runEdge(
+		finishRunRecord({
+			env,
+			handle: successHandle,
+			status: 'success',
+			logs: ['replay'],
+		}),
+	)
 	expect(await observed()).toMatchObject({
 		runCount: 1,
 		successCount: 1,
@@ -697,12 +752,14 @@ test('finishRun updates job observability for success/error and ignores replay',
 
 	const errorHandle = beginRunRecord({ env, userId, context })
 	const finishError = (message: string) =>
-		finishRunRecord({
-			env,
-			handle: errorHandle,
-			status: 'error',
-			error: new Error(message),
-		})
+		runEdge(
+			finishRunRecord({
+				env,
+				handle: errorHandle,
+				status: 'error',
+				error: new Error(message),
+			}),
+		)
 	await finishError('job blew up')
 	expect(await observed()).toMatchObject({
 		jobId: 'job-finish',
@@ -729,11 +786,13 @@ test('finishRun updates job observability for success/error and ignores replay',
 		packageId: 'pkg-job',
 	})
 	expect(
-		await getJobRunObservabilityBatch({
-			env,
-			userId,
-			jobIds: ['job-finish'],
-		}),
+		await runEdge(
+			getJobRunObservabilityBatch({
+				env,
+				userId,
+				jobIds: ['job-finish'],
+			}),
+		),
 	).toHaveLength(1)
 })
 
@@ -750,20 +809,24 @@ test('activation counts same-package successes, excludes HTTP surfaces, and is i
 			context: { surface, name: `${surface}-${packageId}`, packageId },
 		})
 		expect(handle).not.toBeNull()
-		await finishRunRecord({ env, handle, status: 'success', logs: ['ok'] })
+		await runEdge(
+			finishRunRecord({ env, handle, status: 'success', logs: ['ok'] }),
+		)
 		return handle!
 	}
 	const expectSuccesses = async (
 		counts: Array<[packageId: string, successCount: number]>,
 		forUserId = userId,
 	) =>
-		expect(await listPackageRunSuccesses({ env, userId: forUserId })).toEqual(
+		expect(
+			await runEdge(listPackageRunSuccesses({ env, userId: forUserId })),
+		).toEqual(
 			counts.map(([packageId, successCount]) =>
 				expect.objectContaining({ packageId, successCount }),
 			),
 		)
 	const expectMilestones = async (milestones: Array<string>) =>
-		expect(await listActivationMilestones({ env, userId })).toEqual(
+		expect(await runEdge(listActivationMilestones({ env, userId }))).toEqual(
 			milestones.map((milestone) =>
 				expect.objectContaining({ milestone, packageId: 'pkg-a' }),
 			),
@@ -774,12 +837,14 @@ test('activation counts same-package successes, excludes HTTP surfaces, and is i
 	await expectMilestones(['package_run_succeeded'])
 
 	// Replay/replacement of the same terminal success must not re-count.
-	await finishRunRecord({
-		env,
-		handle: first,
-		status: 'success',
-		logs: ['replay'],
-	})
+	await runEdge(
+		finishRunRecord({
+			env,
+			handle: first,
+			status: 'success',
+			logs: ['replay'],
+		}),
+	)
 	await expectSuccesses([['pkg-a', 1]])
 
 	await finishSuccess('pkg-b', 'subscription')
@@ -840,16 +905,18 @@ test('retention prunes runs but never dedicated workflow/job/activation state', 
 		updatedAt: recentWorkflowAt,
 		completedAt: recentWorkflowAt,
 	})
-	await upsertJobRunObservability({
-		env,
-		userId,
-		outcome: {
-			jobId: 'job-keep',
-			status: 'success',
-			ranAt: recentWorkflowAt,
-			durationMs: 5,
-		},
-	})
+	await runEdge(
+		upsertJobRunObservability({
+			env,
+			userId,
+			outcome: {
+				jobId: 'job-keep',
+				status: 'success',
+				ranAt: recentWorkflowAt,
+				durationMs: 5,
+			},
+		}),
+	)
 
 	// One retention pass runs both lanes: after the 5 aged rows are age-pruned,
 	// the fresh rows still exceed the cap, so excess prune runs too.
@@ -889,15 +956,15 @@ test('retention prunes runs but never dedicated workflow/job/activation state', 
 	expect(await countRuns(`id LIKE 'aged-%'`)).toBe(0)
 	expect(await countRuns('1 = 1')).toBe(2_000)
 	expect(
-		await getWorkflowProjection({ env, userId, id: 'wf-keep' }),
+		await runEdge(getWorkflowProjection({ env, userId, id: 'wf-keep' })),
 	).toMatchObject({ id: 'wf-keep', bindingName: dynamicBinding })
 	expect(
-		await getJobRunObservability({ env, userId, jobId: 'job-keep' }),
+		await runEdge(getJobRunObservability({ env, userId, jobId: 'job-keep' })),
 	).toMatchObject({ jobId: 'job-keep', successCount: 1 })
-	expect(await listPackageRunSuccesses({ env, userId })).toEqual([
+	expect(await runEdge(listPackageRunSuccesses({ env, userId }))).toEqual([
 		expect.objectContaining({ packageId: 'pkg-keep', successCount: 1 }),
 	])
-	expect(await listActivationMilestones({ env, userId })).toEqual([
+	expect(await runEdge(listActivationMilestones({ env, userId }))).toEqual([
 		expect.objectContaining({ milestone: 'package_run_succeeded' }),
 	])
 })
@@ -930,16 +997,18 @@ test('export pages dedicated state after runs and ledger; clearAll purges and re
 		workflowName: 'export-wf',
 		status: 'complete',
 	})
-	await upsertJobRunObservability({
-		env,
-		userId,
-		outcome: {
-			jobId: 'job-export',
-			status: 'success',
-			ranAt: '2026-07-31T00:00:00.000Z',
-			durationMs: 3,
-		},
-	})
+	await runEdge(
+		upsertJobRunObservability({
+			env,
+			userId,
+			outcome: {
+				jobId: 'job-export',
+				status: 'success',
+				ranAt: '2026-07-31T00:00:00.000Z',
+				durationMs: 3,
+			},
+		}),
+	)
 
 	const seen = {
 		runs: new Set<string>(),
@@ -951,12 +1020,15 @@ test('export pages dedicated state after runs and ledger; clearAll purges and re
 	}
 	let startAfter: string | null = null
 	for (let page = 0; page < 20; page += 1) {
-		const exported = await exportRunRecords({
-			env,
-			userId,
-			pageSize: 2,
-			startAfter,
-		})
+		const exported: Effect.Success<ReturnType<typeof exportRunRecords>> =
+			await runEdge(
+				exportRunRecords({
+					env,
+					userId,
+					pageSize: 2,
+					startAfter,
+				}),
+			)
 		for (const run of exported.runs) seen.runs.add(run.id)
 		for (const row of exported.packageInvocations) seen.ledger.add(row.id)
 		for (const row of exported.workflowProjections) seen.workflows.add(row.id)
@@ -982,27 +1054,29 @@ test('export pages dedicated state after runs and ledger; clearAll purges and re
 
 	// Old raw run-id cursor remains valid (resumes runs phase).
 	const firstRunId = [...seen.runs].sort()[0]!
-	const fromRunCursor = await exportRunRecords({
-		env,
-		userId,
-		pageSize: 50,
-		startAfter: firstRunId,
-	})
+	const fromRunCursor = await runEdge(
+		exportRunRecords({
+			env,
+			userId,
+			pageSize: 50,
+			startAfter: firstRunId,
+		}),
+	)
 	expect(fromRunCursor.runs.every((run) => run.id > firstRunId)).toBe(true)
 
-	await clearRunRecords({ env, userId })
-	expect(await exportRunRecords({ env, userId, pageSize: 50 })).toMatchObject(
-		emptyExport,
-	)
+	await runEdge(clearRunRecords({ env, userId }))
 	expect(
-		await getWorkflowProjection({ env, userId, id: 'wf-export' }),
+		await runEdge(exportRunRecords({ env, userId, pageSize: 50 })),
+	).toMatchObject(emptyExport)
+	expect(
+		await runEdge(getWorkflowProjection({ env, userId, id: 'wf-export' })),
 	).toBeNull()
 	expect(
-		await getJobRunObservability({ env, userId, jobId: 'job-export' }),
+		await runEdge(getJobRunObservability({ env, userId, jobId: 'job-export' })),
 	).toBeNull()
-	expect(await listPackageRunSuccesses({ env, userId })).toEqual([])
-	expect(await listActivationMilestones({ env, userId })).toEqual([])
-	expect(await countActiveWorkflowProjections({ env, userId })).toBe(0)
+	expect(await runEdge(listPackageRunSuccesses({ env, userId }))).toEqual([])
+	expect(await runEdge(listActivationMilestones({ env, userId }))).toEqual([])
+	expect(await runEdge(countActiveWorkflowProjections({ env, userId }))).toBe(0)
 
 	// Reinitialized schema accepts new dedicated writes after clearAll.
 	await upsertWorkflow(userId, 'wf-after-clear', {
@@ -1011,7 +1085,7 @@ test('export pages dedicated state after runs and ledger; clearAll purges and re
 		status: 'queued',
 	})
 	expect(
-		await getWorkflowProjection({ env, userId, id: 'wf-after-clear' }),
+		await runEdge(getWorkflowProjection({ env, userId, id: 'wf-after-clear' })),
 	).toMatchObject({ id: 'wf-after-clear', status: 'queued' })
 })
 
@@ -1037,12 +1111,15 @@ test('export cursors always make progress across phase handoffs and empty tails'
 	let sawWorkflow = false
 	let sawJob = false
 	for (let page = 0; page < 12; page += 1) {
-		const exported = await exportRunRecords({
-			env,
-			userId,
-			pageSize: 2,
-			startAfter,
-		})
+		const exported: Effect.Success<ReturnType<typeof exportRunRecords>> =
+			await runEdge(
+				exportRunRecords({
+					env,
+					userId,
+					pageSize: 2,
+					startAfter,
+				}),
+			)
 		if (exported.workflowProjections.length > 0) sawWorkflow = true
 		if (exported.jobRunObservability.length > 0) sawJob = true
 		// Truncated pages must advance the cursor; repeating one spins clients.
@@ -1071,12 +1148,14 @@ test('export cursors always make progress across phase handoffs and empty tails'
 		'activation-milestones:zzz',
 	]) {
 		expect(
-			await exportRunRecords({
-				env,
-				userId: emptyUser,
-				pageSize: 2,
-				startAfter: emptyTail,
-			}),
+			await runEdge(
+				exportRunRecords({
+					env,
+					userId: emptyUser,
+					pageSize: 2,
+					startAfter: emptyTail,
+				}),
+			),
 		).toMatchObject(emptyExport)
 	}
 })
@@ -1147,7 +1226,7 @@ test('warm schema v7 and v8 objects upgrade to v16 without losing job data', asy
 		)
 
 		await expect(
-			getJobRunObservability({ env, userId, jobId }),
+			runEdge(getJobRunObservability({ env, userId, jobId })),
 		).resolves.toMatchObject({
 			jobId,
 			runCount: 9,
@@ -1214,7 +1293,7 @@ test('warm schema v10 objects backfill denormalized log_count on upgrade to v16'
 		},
 	)
 
-	expect((await listRunRecords({ env, userId })).runs).toEqual([
+	expect((await runEdge(listRunRecords({ env, userId }))).runs).toEqual([
 		expect.objectContaining({ logCount: 3 }),
 	])
 })
@@ -1418,11 +1497,13 @@ test('warm schema v13 workflow projections gain insert-only source revision colu
 		},
 	)
 	expect(
-		await getWorkflowProjection({
-			env,
-			userId,
-			id: 'wf-legacy',
-		}),
+		await runEdge(
+			getWorkflowProjection({
+				env,
+				userId,
+				id: 'wf-legacy',
+			}),
+		),
 	).toMatchObject({ enqueuedCommit: null, sourceRevision: null })
 
 	await upsertWorkflow(userId, 'wf-pinned', {
@@ -1441,11 +1522,13 @@ test('warm schema v13 workflow projections gain insert-only source revision colu
 		updatedAt: '2026-07-31T00:00:01.000Z',
 	})
 	expect(
-		await getWorkflowProjection({
-			env,
-			userId,
-			id: 'wf-pinned',
-		}),
+		await runEdge(
+			getWorkflowProjection({
+				env,
+				userId,
+				id: 'wf-pinned',
+			}),
+		),
 	).toMatchObject({
 		status: 'running',
 		enqueuedCommit: 'commit-a',
@@ -1613,18 +1696,20 @@ test('getAdminInsightsSnapshot returns content-free workflow, job, and activatio
 		name: 'activate-2',
 		packageId: 'pkg-admin',
 	})
-	await upsertJobRunObservability({
-		env,
-		userId,
-		outcome: {
-			jobId: 'secret-job-must-not-leak',
-			status: 'error',
-			ranAt: reachedAt,
-			error: 'secret-job-error-must-not-leak',
-		},
-	})
+	await runEdge(
+		upsertJobRunObservability({
+			env,
+			userId,
+			outcome: {
+				jobId: 'secret-job-must-not-leak',
+				status: 'error',
+				ranAt: reachedAt,
+				error: 'secret-job-error-must-not-leak',
+			},
+		}),
+	)
 
-	const snapshot = await getAdminInsightsSnapshot({ env, userId })
+	const snapshot = await runEdge(getAdminInsightsSnapshot({ env, userId }))
 	expect(Object.keys(snapshot).sort()).toEqual([
 		'activationMilestones',
 		'jobRunCounts',
@@ -1661,15 +1746,17 @@ test('getSqlBillingStats and inspectRunLogSqlBilling report listRuns/finishRun c
 	})
 	expect(handle).not.toBeNull()
 	await Promise.all(pending)
-	await finishRunRecord({
-		env,
-		handle,
-		status: 'success',
-		logs: [secretLog, 'second-line'],
-	})
-	await listRunRecords({ env, userId })
+	await runEdge(
+		finishRunRecord({
+			env,
+			handle,
+			status: 'success',
+			logs: [secretLog, 'second-line'],
+		}),
+	)
+	await runEdge(listRunRecords({ env, userId }))
 
-	const stats = await getSqlBillingStats({ env, userId })
+	const stats = await runEdge(getSqlBillingStats({ env, userId }))
 	expect(stats.databaseSize).toBeGreaterThan(0)
 	expect(stats.rowsReadTotal).toBeGreaterThan(0)
 	expect(
@@ -1687,7 +1774,7 @@ test('getSqlBillingStats and inspectRunLogSqlBilling report listRuns/finishRun c
 		),
 	).toBe(true)
 
-	const inspection = await inspectRunLogSqlBilling({ env, userId })
+	const inspection = await runEdge(inspectRunLogSqlBilling({ env, userId }))
 	expect(inspection.schemaVersion).toBeGreaterThan(0)
 	expect(inspection.tableCounts.runs).toBeGreaterThanOrEqual(1)
 	expect(inspection.tableCounts.runLogs).toBeGreaterThanOrEqual(1)

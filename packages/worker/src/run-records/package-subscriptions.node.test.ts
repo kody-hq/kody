@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
@@ -110,12 +111,14 @@ test('run.error.recorded fans out only to owning-user packages with a lean paylo
 	const env = createEnv()
 	const run = errorRun()
 
-	const results = await dispatchRunErrorSubscriptionEvents({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		orgSlug: 'ada',
-		run: run as never,
-	})
+	const results = await runEdge(
+		dispatchRunErrorSubscriptionEvents({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			orgSlug: 'ada',
+			run: run as never,
+		}),
+	)
 
 	expect(results).toHaveLength(1)
 	expect(mocks.listSavedPackagesByUserId).toHaveBeenCalledWith(env.APP_DB, {
@@ -164,12 +167,14 @@ test('run.error.recorded fans out only to owning-user packages with a lean paylo
 test('run.error.recorded skips recursion/non-errors and never throws on handler failures', async () => {
 	consoleWarn.mockImplementation(() => {})
 	const dispatch = (run: ReturnType<typeof errorRun>) =>
-		dispatchRunErrorSubscriptionEvents({
-			env: createEnv(),
-			userId: ownerIdFromStored('user-1'),
-			orgSlug: 'ada',
-			run: run as never,
-		})
+		runEdge(
+			dispatchRunErrorSubscriptionEvents({
+				env: createEnv(),
+				userId: ownerIdFromStored('user-1'),
+				orgSlug: 'ada',
+				run: run as never,
+			}),
+		)
 
 	for (const run of [
 		errorRun({ surface: 'subscription' }),

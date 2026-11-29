@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 /**
  * Overlay user-scoped RunLog job_run_observability onto D1 job scheduling rows
  * for user-facing readers (jobGet, jobList, account jobs).
@@ -27,26 +28,30 @@ export function applyJobRunObservabilityToJobView(
 	}
 }
 
-export async function hydrateJobViewFromRunLog(input: {
+export const hydrateJobViewFromRunLog = Effect.fn(
+	'job-run-observability-hydrate.hydrateJobViewFromRunLog',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	job: JobView
-}): Promise<JobView> {
-	const observability = await getJobRunObservability({
+}): Effect.fn.Return<JobView, unknown> {
+	const observability = yield* getJobRunObservability({
 		env: input.env,
 		userId: input.userId,
 		jobId: input.job.id,
 	})
 	return applyJobRunObservabilityToJobView(input.job, observability)
-}
+})
 
-export async function hydrateJobViewsFromRunLog(input: {
+export const hydrateJobViewsFromRunLog = Effect.fn(
+	'job-run-observability-hydrate.hydrateJobViewsFromRunLog',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	jobs: Array<JobView>
-}): Promise<Array<JobView>> {
+}): Effect.fn.Return<Array<JobView>, unknown> {
 	if (input.jobs.length === 0) return input.jobs
-	const records = await getJobRunObservabilityBatch({
+	const records = yield* getJobRunObservabilityBatch({
 		env: input.env,
 		userId: input.userId,
 		jobIds: input.jobs.map((job) => job.id),
@@ -57,4 +62,4 @@ export async function hydrateJobViewsFromRunLog(input: {
 	return input.jobs.map((job) =>
 		applyJobRunObservabilityToJobView(job, byJobId.get(job.id)),
 	)
-}
+})

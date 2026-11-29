@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 import * as registry from '#mcp/run-kody-registry.ts'
@@ -41,11 +43,23 @@ vi.mock('#worker/repo/repo-session-do.ts', async () =>
 		await import('#worker/test-support/jobs-service-mocks.ts')
 	).repoSessionDoMock(),
 )
-vi.mock('./manager-client.ts', async () =>
-	(
+vi.mock('./manager-client.ts', async () => {
+	const { managerClientMock } =
 		await import('#worker/test-support/jobs-service-mocks.ts')
-	).managerClientMock(),
-)
+	const mock = managerClientMock()
+	return {
+		syncJobManagerAlarm: (
+			...args: Parameters<typeof mock.syncJobManagerAlarm>
+		) =>
+			Effect.promise(() => Promise.resolve(mock.syncJobManagerAlarm(...args))),
+		getJobManagerDebugState: (
+			...args: Parameters<typeof mock.getJobManagerDebugState>
+		) =>
+			Effect.promise(() =>
+				Promise.resolve(mock.getJobManagerDebugState(...args)),
+			),
+	}
+})
 vi.mock('#worker/identity/background-mcp-user.ts', async () =>
 	(
 		await import('#worker/test-support/jobs-service-mocks.ts')
@@ -169,17 +183,19 @@ test('pre-binding job bundles that inline another package rebuild before a sched
 		.spyOn(registry, 'runBundledModuleWithRegistry')
 		.mockResolvedValue({ result: { ok: true }, logs: [] })
 
-	const outcome = await executeJobOnce({
-		source: { kind: 'schedule', jobId: 'test-job' },
-		env,
-		job: createJob({
-			id: buildPackageJobId('pkg-pre-binding-job', 'pre-binding-job'),
-			name: 'pre-binding-job',
-			sourceId: 'source-pre-binding-job',
-			publishedCommit: 'commit-1',
+	const outcome = await runEdge(
+		executeJobOnce({
+			source: { kind: 'schedule', jobId: 'test-job' },
+			env,
+			job: createJob({
+				id: buildPackageJobId('pkg-pre-binding-job', 'pre-binding-job'),
+				name: 'pre-binding-job',
+				sourceId: 'source-pre-binding-job',
+				publishedCommit: 'commit-1',
+			}),
+			callerContext: createBaseCallerContext(),
 		}),
-		callerContext: createBaseCallerContext(),
-	})
+	)
 
 	expect(outcome.execution).toMatchObject({ ok: true })
 	expect(executeSpy).toHaveBeenCalledTimes(1)

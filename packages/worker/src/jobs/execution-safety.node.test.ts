@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -47,16 +48,18 @@ function claimedByOtherAttempt(
 
 test('terminal scheduled run replay returns retained result without executing', async () => {
 	const execute = vi.fn()
-	const outcome = await executeOrReplayScheduledJobRun({
-		claim: claimedByOtherAttempt({
-			id: 'run-1',
-			status: 'success',
-			finishedAt: '2026-07-29T12:00:01.000Z',
-			durationMs: 1_000,
-			metadata: { scheduledFor, result: { retained: true } },
+	const outcome = await runEdge(
+		executeOrReplayScheduledJobRun({
+			claim: claimedByOtherAttempt({
+				id: 'run-1',
+				status: 'success',
+				finishedAt: '2026-07-29T12:00:01.000Z',
+				durationMs: 1_000,
+				metadata: { scheduledFor, result: { retained: true } },
+			}),
+			execute,
 		}),
-		execute,
-	})
+	)
 
 	expect(execute).not.toHaveBeenCalled()
 	expect(outcome).toEqual({
@@ -67,7 +70,7 @@ test('terminal scheduled run replay returns retained result without executing', 
 	})
 
 	await expect(
-		executeOrReplayScheduledJobRun({ claim: null, execute }),
+		runEdge(executeOrReplayScheduledJobRun({ claim: null, execute })),
 	).rejects.toThrow(
 		'Unable to claim scheduled job idempotency key; RUN_LOG is unavailable.',
 	)
@@ -77,16 +80,18 @@ test('terminal scheduled run replay returns retained result without executing', 
 test('running scheduled run backs off without duplicate execution', async () => {
 	const execute = vi.fn()
 	await expect(
-		executeOrReplayScheduledJobRun({
-			claim: claimedByOtherAttempt({
-				id: 'run-running',
-				status: 'running',
-				finishedAt: null,
-				durationMs: null,
-				metadata: { scheduledFor },
+		runEdge(
+			executeOrReplayScheduledJobRun({
+				claim: claimedByOtherAttempt({
+					id: 'run-running',
+					status: 'running',
+					finishedAt: null,
+					durationMs: null,
+					metadata: { scheduledFor },
+				}),
+				execute,
 			}),
-			execute,
-		}),
+		),
 	).rejects.toBeInstanceOf(TransientJobExecutionError)
 	expect(execute).not.toHaveBeenCalled()
 })

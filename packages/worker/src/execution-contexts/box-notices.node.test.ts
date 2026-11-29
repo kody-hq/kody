@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import type { CompiledAccess } from '#worker/authorization/access-compile.ts'
@@ -101,8 +102,8 @@ test('fingerprints change with the login, and only additions re-raise', async ()
 		userId: 'user_op',
 		profileId: 'prof_1',
 	}
-	expect(await excessFingerprint(person, entries)).not.toBe(
-		await excessFingerprint(profile, entries),
+	expect(await runEdge(excessFingerprint(person, entries))).not.toBe(
+		await runEdge(excessFingerprint(profile, entries)),
 	)
 	expect(addsEntries(entries, [])).toBe(false)
 	expect(addsEntries([], [{ permission: 'secret:use', resource: null }])).toBe(
@@ -138,50 +139,68 @@ test('notices raise on new or added excess, dismiss by subject fingerprint, and 
 	}
 	const one = [{ permission: 'org:read' as const, resource: null }]
 	const two = [...one, { permission: 'secret:use' as const, resource: null }]
-	expect(await recordElevation(db, { ...key, entries: two })).toBe(true)
-	const [first] = await listContextNotices(db, { contextId: 'ec_mac', orgId })
-	expect(await dismissNotice(db, { ...key, fingerprint: 'stale' })).toBe(
-		'changed',
+	expect(await runEdge(recordElevation(db, { ...key, entries: two }))).toBe(
+		true,
+	)
+	const [first] = await runEdge(
+		listContextNotices(db, { contextId: 'ec_mac', orgId }),
 	)
 	expect(
-		await dismissNotice(db, { ...key, fingerprint: first!.fingerprint }),
+		await runEdge(dismissNotice(db, { ...key, fingerprint: 'stale' })),
+	).toBe('changed')
+	expect(
+		await runEdge(
+			dismissNotice(db, { ...key, fingerprint: first!.fingerprint }),
+		),
 	).toBe('dismissed')
 	// Losing an entry changes the fingerprint but never re-raises.
-	expect(await recordElevation(db, { ...key, entries: one })).toBe(false)
+	expect(await runEdge(recordElevation(db, { ...key, entries: one }))).toBe(
+		false,
+	)
 	expect(
-		await takeUndeliveredNotices(db, {
-			userId: 'user_friend',
-			orgId,
-			surface: 'execute',
-		}),
+		await runEdge(
+			takeUndeliveredNotices(db, {
+				userId: 'user_friend',
+				orgId,
+				surface: 'execute',
+			}),
+		),
 	).toEqual([])
 	// A new entry re-raises and clears the dismissal.
-	expect(await recordElevation(db, { ...key, entries: two })).toBe(true)
-	const delivered = await takeUndeliveredNotices(db, {
-		userId: 'user_friend',
-		orgId,
-		surface: 'execute',
-	})
-	expect(delivered).toHaveLength(1)
-	expect(
-		await takeUndeliveredNotices(db, {
+	expect(await runEdge(recordElevation(db, { ...key, entries: two }))).toBe(
+		true,
+	)
+	const delivered = await runEdge(
+		takeUndeliveredNotices(db, {
 			userId: 'user_friend',
 			orgId,
 			surface: 'execute',
 		}),
+	)
+	expect(delivered).toHaveLength(1)
+	expect(
+		await runEdge(
+			takeUndeliveredNotices(db, {
+				userId: 'user_friend',
+				orgId,
+				surface: 'execute',
+			}),
+		),
 	).toEqual([])
 	expect(
-		await takeUndeliveredNotices(db, {
-			userId: 'user_friend',
-			orgId,
-			surface: 'search',
-		}),
+		await runEdge(
+			takeUndeliveredNotices(db, {
+				userId: 'user_friend',
+				orgId,
+				surface: 'search',
+			}),
+		),
 	).toHaveLength(1)
 	// No excess clears the notice.
-	await recordElevation(db, { ...key, entries: [] })
-	expect(await listContextNotices(db, { contextId: 'ec_mac', orgId })).toEqual(
-		[],
-	)
+	await runEdge(recordElevation(db, { ...key, entries: [] }))
+	expect(
+		await runEdge(listContextNotices(db, { contextId: 'ec_mac', orgId })),
+	).toEqual([])
 })
 
 test('refresh records an Owner box login as excess and flags team misconfiguration', async () => {
@@ -191,9 +210,13 @@ test('refresh records an Owner box login as excess and flags team misconfigurati
 		VALUES ('team_x', '${orgId}', 'x', 'X', '${now}', '${now}', NULL);
 		UPDATE execution_contexts SET team_id = 'team_x' WHERE id = 'ec_mac';
 	`)
-	const row = (await getExecutionContext(db, 'ec_mac'))!
-	await refreshContextNotices(db, row, orgId, { userIds: ['user_friend'] })
-	const notices = await listContextNotices(db, { contextId: 'ec_mac', orgId })
+	const row = (await runEdge(getExecutionContext(db, 'ec_mac')))!
+	await runEdge(
+		refreshContextNotices(db, row, orgId, { userIds: ['user_friend'] }),
+	)
+	const notices = await runEdge(
+		listContextNotices(db, { contextId: 'ec_mac', orgId }),
+	)
 	const elevation = notices.find((notice) => notice.kind === 'elevation')
 	expect(elevation?.subjectUserId).toBe('user_friend')
 	expect(elevation?.detail).toMatchObject({
@@ -210,9 +233,11 @@ test('refresh flags operator_left and a revoked box login token', async () => {
 		UPDATE org_memberships SET deleted_at = '${now}' WHERE user_id = 'user_op';
 		UPDATE execution_contexts SET login_token_id = 'tok_gone' WHERE id = 'ec_mac';
 	`)
-	const row = (await getExecutionContext(db, 'ec_mac'))!
-	await refreshContextNotices(db, row, orgId, { userIds: [] })
-	const notices = await listContextNotices(db, { contextId: 'ec_mac', orgId })
+	const row = (await runEdge(getExecutionContext(db, 'ec_mac')))!
+	await runEdge(refreshContextNotices(db, row, orgId, { userIds: [] }))
+	const notices = await runEdge(
+		listContextNotices(db, { contextId: 'ec_mac', orgId }),
+	)
 	expect(
 		notices.find((notice) => notice.kind === 'misconfigured')?.detail,
 	).toEqual({
@@ -222,18 +247,20 @@ test('refresh flags operator_left and a revoked box login token', async () => {
 
 test('a full refresh drops notices of people who lost access', async () => {
 	const { db } = setup()
-	const row = (await getExecutionContext(db, 'ec_mac'))!
-	await refreshContextNotices(db, row, orgId, { userIds: ['user_friend'] })
+	const row = (await runEdge(getExecutionContext(db, 'ec_mac')))!
+	await runEdge(
+		refreshContextNotices(db, row, orgId, { userIds: ['user_friend'] }),
+	)
 	expect(
-		(await listContextNotices(db, { contextId: 'ec_mac', orgId })).some(
-			(notice) => notice.subjectUserId === 'user_friend',
-		),
+		(
+			await runEdge(listContextNotices(db, { contextId: 'ec_mac', orgId }))
+		).some((notice) => notice.subjectUserId === 'user_friend'),
 	).toBe(true)
-	await refreshContextNotices(db, row, orgId)
+	await runEdge(refreshContextNotices(db, row, orgId))
 	expect(
-		(await listContextNotices(db, { contextId: 'ec_mac', orgId })).some(
-			(notice) => notice.kind === 'elevation',
-		),
+		(
+			await runEdge(listContextNotices(db, { contextId: 'ec_mac', orgId }))
+		).some((notice) => notice.kind === 'elevation'),
 	).toBe(false)
 })
 
@@ -252,9 +279,14 @@ test('the operator gets an open shell notice while the shell has no package list
 			)
 			.run(JSON.stringify(list))
 	const refresh = async () =>
-		refreshOpenShellNotice(db, (await getExecutionContext(db, 'ec_mac'))!)
+		runEdge(
+			refreshOpenShellNotice(
+				db,
+				(await runEdge(getExecutionContext(db, 'ec_mac')))!,
+			),
+		)
 	const seenBy = async (userId: string) =>
-		(await listNoticesForViewer(db, { userId, orgId })).map(
+		(await runEdge(listNoticesForViewer(db, { userId, orgId }))).map(
 			(notice) => noticePayload(notice, '/here').kind,
 		)
 	sqlite.exec(`
@@ -270,7 +302,9 @@ test('the operator gets an open shell notice while the shell has no package list
 	await refresh()
 	expect(await seenBy('user_op')).toEqual(['context-open-shell'])
 	expect(await seenBy('user_friend')).toEqual([])
-	const [notice] = await listNoticesForViewer(db, { userId: 'user_op', orgId })
+	const [notice] = await runEdge(
+		listNoticesForViewer(db, { userId: 'user_op', orgId }),
+	)
 	expect(noticePayload(notice!, '/here')).toMatchObject({
 		fingerprint: 'open-shell',
 		dismissible: true,
@@ -279,19 +313,27 @@ test('the operator gets an open shell notice while the shell has no package list
 	})
 	// Execute carries it once.
 	const take = () =>
-		takeUndeliveredNotices(db, { userId: 'user_op', orgId, surface: 'execute' })
+		runEdge(
+			takeUndeliveredNotices(db, {
+				userId: 'user_op',
+				orgId,
+				surface: 'execute',
+			}),
+		)
 	expect(await take()).toHaveLength(1)
 	await refresh()
 	expect(await take()).toEqual([])
 
 	// Only the operator keeps the shell, and the choice survives a refresh.
 	const dismiss = (userId: string) =>
-		dismissNotice(db, {
-			contextId: 'ec_mac',
-			orgId,
-			userId,
-			fingerprint: 'open-shell',
-		})
+		runEdge(
+			dismissNotice(db, {
+				contextId: 'ec_mac',
+				orgId,
+				userId,
+				fingerprint: 'open-shell',
+			}),
+		)
 	expect(await dismiss('user_friend')).toBe('none')
 	expect(await dismiss('user_op')).toBe('dismissed')
 	await refresh()
@@ -300,9 +342,9 @@ test('the operator gets an open shell notice while the shell has no package list
 	// A package list clears it; lifting the list raises it again, undismissed.
 	setList(['pkg_a'])
 	await refresh()
-	expect(await listContextNotices(db, { contextId: 'ec_mac', orgId })).toEqual(
-		[],
-	)
+	expect(
+		await runEdge(listContextNotices(db, { contextId: 'ec_mac', orgId })),
+	).toEqual([])
 	setList([])
 	await refresh()
 	expect(await seenBy('user_op')).toEqual(['context-open-shell'])

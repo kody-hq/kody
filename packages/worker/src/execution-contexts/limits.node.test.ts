@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { legacyPlanLimits, planLimits } from '#universal/plans.ts'
@@ -67,19 +68,29 @@ test('the per-seat cap refuses a registration past the operator limit', async ()
 	const caps = { perOperator: 2, perOrg: 10 }
 	const org = 'org_seat'
 	expect(
-		await insertExecutionContext(db, row({ orgId: org, operator: 'u1' }), caps),
+		await runEdge(
+			insertExecutionContext(db, row({ orgId: org, operator: 'u1' }), caps),
+		),
 	).toBe(true)
 	expect(
-		await insertExecutionContext(db, row({ orgId: org, operator: 'u1' }), caps),
+		await runEdge(
+			insertExecutionContext(db, row({ orgId: org, operator: 'u1' }), caps),
+		),
 	).toBe(true)
 	expect(
-		await insertExecutionContext(db, row({ orgId: org, operator: 'u1' }), caps),
+		await runEdge(
+			insertExecutionContext(db, row({ orgId: org, operator: 'u1' }), caps),
+		),
 	).toBe(false)
 	expect(
-		await insertExecutionContext(db, row({ orgId: org, operator: 'u2' }), caps),
+		await runEdge(
+			insertExecutionContext(db, row({ orgId: org, operator: 'u2' }), caps),
+		),
 	).toBe(true)
 	expect(
-		await countLiveOwnedContexts(db, { orgId: org, operatorUserId: 'u1' }),
+		await runEdge(
+			countLiveOwnedContexts(db, { orgId: org, operatorUserId: 'u1' }),
+		),
 	).toEqual({
 		org: 3,
 		operator: 2,
@@ -92,11 +103,15 @@ test('the per-org cap refuses once the pooled total is reached', async () => {
 	const org = 'org_pool'
 	for (const operator of ['u1', 'u2', 'u3']) {
 		expect(
-			await insertExecutionContext(db, row({ orgId: org, operator }), caps),
+			await runEdge(
+				insertExecutionContext(db, row({ orgId: org, operator }), caps),
+			),
 		).toBe(true)
 	}
 	expect(
-		await insertExecutionContext(db, row({ orgId: org, operator: 'u4' }), caps),
+		await runEdge(
+			insertExecutionContext(db, row({ orgId: org, operator: 'u4' }), caps),
+		),
 	).toBe(false)
 })
 
@@ -104,21 +119,19 @@ test('revoked rows and attachments do not count toward either cap', async () => 
 	const { sqlite, db } = setup()
 	const caps = { perOperator: 1, perOrg: 1 }
 	const revoked = row({ orgId: 'org_a', operator: 'u1' })
-	expect(await insertExecutionContext(db, revoked, caps)).toBe(true)
+	expect(await runEdge(insertExecutionContext(db, revoked, caps))).toBe(true)
 	sqlite.exec(
 		`UPDATE execution_contexts SET revoked_at = '2026-11-26' WHERE id = '${revoked.id}'`,
 	)
 	const elsewhere = row({ orgId: 'org_b', operator: 'u1' })
-	expect(await insertExecutionContext(db, elsewhere, caps)).toBe(true)
+	expect(await runEdge(insertExecutionContext(db, elsewhere, caps))).toBe(true)
 	sqlite.exec(
 		`INSERT INTO execution_context_org_attachments (context_id, org_id, attached_by_user_id, created_at)
 		 VALUES ('${elsewhere.id}', 'org_a', 'u1', '2026-11-26')`,
 	)
 	expect(
-		await insertExecutionContext(
-			db,
-			row({ orgId: 'org_a', operator: 'u1' }),
-			caps,
+		await runEdge(
+			insertExecutionContext(db, row({ orgId: 'org_a', operator: 'u1' }), caps),
 		),
 	).toBe(true)
 })
@@ -163,18 +176,20 @@ test('keyset pages walk owned and attached contexts by name without repeats', as
 	const { sqlite, db } = setup()
 	const caps = { perOperator: 100, perOrg: 100 }
 	for (let index = 0; index < 23; index++) {
-		await insertExecutionContext(
-			db,
-			row({
-				orgId: 'org_p',
-				operator: 'u1',
-				name: `n-${String(index).padStart(2, '0')}`,
-			}),
-			caps,
+		await runEdge(
+			insertExecutionContext(
+				db,
+				row({
+					orgId: 'org_p',
+					operator: 'u1',
+					name: `n-${String(index).padStart(2, '0')}`,
+				}),
+				caps,
+			),
 		)
 	}
 	const attached = row({ orgId: 'org_q', operator: 'u2', name: 'n-05' })
-	await insertExecutionContext(db, attached, caps)
+	await runEdge(insertExecutionContext(db, attached, caps))
 	sqlite.exec(
 		`INSERT INTO execution_context_org_attachments (context_id, org_id, attached_by_user_id, created_at)
 		 VALUES ('${attached.id}', 'org_p', 'u2', '2026-11-26')`,
@@ -183,11 +198,13 @@ test('keyset pages walk owned and attached contexts by name without repeats', as
 	let after: ExecutionContextListPosition | null = null
 	const sizes: Array<number> = []
 	for (;;) {
-		const page = await listOrgExecutionContextsPage(db, {
-			orgId: 'org_p',
-			after,
-			limit: 10,
-		})
+		const page: Array<ExecutionContextListPosition> = await runEdge(
+			listOrgExecutionContextsPage(db, {
+				orgId: 'org_p',
+				after,
+				limit: 10,
+			}),
+		)
 		sizes.push(page.length)
 		seen.push(...page.map((context) => context.id))
 		if (page.length < 10) break

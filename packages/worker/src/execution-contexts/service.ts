@@ -1,3 +1,15 @@
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
+import * as Result from 'effect/Result'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	outboundCause,
+	durableObject,
+} from '@kody-internal/shared/effect/outbound.ts'
+
 import {
 	base64UrlToBytes,
 	utf8ToBase64Url,
@@ -85,30 +97,36 @@ export type ExecutionContextCaller = {
 	orgId: string
 }
 
-export async function requireExecutionContextsCaller(input: {
+export const requireExecutionContextsCaller = Effect.fn(
+	'service.requireExecutionContextsCaller',
+)(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
-}): Promise<ExecutionContextCaller> {
+}): Effect.fn.Return<ExecutionContextCaller, unknown> {
 	const request = input.callerContext.request
 	if (!request?.actor) {
-		throw new ExecutionContextError({
-			status: 401,
-			code: 'insufficient_scope',
-			message: 'Execution contexts need a signed-in person.',
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 401,
+				code: 'insufficient_scope',
+				message: 'Execution contexts need a signed-in person.',
+			}),
+		)
 	}
 	if (
-		!(await isExecutionContextsEnabledFor(
+		!(yield* isExecutionContextsEnabledFor(
 			input.env.APP_DB,
 			request.actor.userId,
 			request.org.id,
 		))
 	) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'feature_disabled',
-			message: experimentOffMessage('execution-contexts'),
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 403,
+				code: 'feature_disabled',
+				message: experimentOffMessage('execution-contexts'),
+			}),
+		)
 	}
 	return {
 		env: input.env,
@@ -117,7 +135,7 @@ export async function requireExecutionContextsCaller(input: {
 		userId: request.actor.userId,
 		orgId: request.org.id,
 	}
-}
+})
 
 function notFound(): never {
 	throw new ExecutionContextError({
@@ -128,47 +146,56 @@ function notFound(): never {
 	})
 }
 
-export async function loadVisibleContext(
-	caller: ExecutionContextCaller,
-	ref: string,
-) {
-	const row = await resolveExecutionContextRef(
-		caller.env.APP_DB,
-		caller.orgId,
-		ref,
-	)
-	if (!row) notFound()
-	const access = await loadContextAccess(caller.env.APP_DB, row, caller)
-	return { row, access }
-}
+export const loadVisibleContext = Effect.fn('service.loadVisibleContext')(
+	function* (caller: ExecutionContextCaller, ref: string) {
+		const row = yield* resolveExecutionContextRef(
+			caller.env.APP_DB,
+			caller.orgId,
+			ref,
+		)
+		if (!row) notFound()
+		const access = yield* loadContextAccess(caller.env.APP_DB, row, caller)
+		return { row, access }
+	},
+)
 
-async function handlesFor(db: D1Database, ids: ReadonlyArray<string>) {
+const handlesFor = Effect.fn('service.handlesFor')(function* (
+	db: D1Database,
+	ids: ReadonlyArray<string>,
+) {
 	const map = new Map<string, string | null>()
 	const unique = [...new Set(ids)]
 	if (unique.length === 0) return map
-	const rows = await db
-		.prepare(
-			`SELECT stable_user_id, username FROM users WHERE stable_user_id IN (${unique.map(() => '?').join(', ')}) AND deleted_at IS NULL`,
-		)
-		.bind(...unique)
-		.all<{ stable_user_id: string; username: string | null }>()
+	const rows = yield* d1('service.handlesFor.all', () =>
+		db
+			.prepare(
+				`SELECT stable_user_id, username FROM users WHERE stable_user_id IN (${unique.map(() => '?').join(', ')}) AND deleted_at IS NULL`,
+			)
+			.bind(...unique)
+			.all<{ stable_user_id: string; username: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	for (const row of rows.results) map.set(row.stable_user_id, row.username)
 	return map
-}
+})
 
-async function orgSlugsFor(db: D1Database, ids: ReadonlyArray<string>) {
+const orgSlugsFor = Effect.fn('service.orgSlugsFor')(function* (
+	db: D1Database,
+	ids: ReadonlyArray<string>,
+) {
 	const map = new Map<string, string | null>()
 	const unique = [...new Set(ids)]
 	if (unique.length === 0) return map
-	const rows = await db
-		.prepare(
-			`SELECT id, slug FROM orgs WHERE id IN (${unique.map(() => '?').join(', ')}) AND deleted_at IS NULL`,
-		)
-		.bind(...unique)
-		.all<{ id: string; slug: string | null }>()
+	const rows = yield* d1('service.orgSlugsFor.all', () =>
+		db
+			.prepare(
+				`SELECT id, slug FROM orgs WHERE id IN (${unique.map(() => '?').join(', ')}) AND deleted_at IS NULL`,
+			)
+			.bind(...unique)
+			.all<{ id: string; slug: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	for (const row of rows.results) map.set(row.id, row.slug)
 	return map
-}
+})
 
 export function grantSummary(grant: EcpGrant) {
 	return {
@@ -194,34 +221,46 @@ function myPermissions(access: ContextAccess) {
 	return permissions
 }
 
-async function liveStatus(env: Env, row: ExecutionContextRow) {
+const liveStatus = Effect.fn('service.liveStatus')(function* (
+	env: Env,
+	row: ExecutionContextRow,
+) {
 	if (row.revoked_at)
 		return {
 			status: 'revoked' as const,
 			acceptingRuns: false,
 			lastSeenAt: null,
 		}
-	try {
-		const status = await sessionStub(env, row.id).getStatus()
-		return {
-			status: status.revoked
-				? ('revoked' as const)
-				: status.online
-					? ('online' as const)
-					: ('offline' as const),
-			acceptingRuns: status.acceptingRuns,
-			lastSeenAt: status.lastSeenAt ?? null,
+	{
+		const attempt1 = yield* Effect.exit(
+			Effect.gen(function* () {
+				const status = yield* durableObject(
+					'service.liveStatus.getStatus',
+					() => sessionStub(env, row.id).getStatus(),
+				).pipe(Effect.mapError(outboundCause))
+				return {
+					status: status.revoked
+						? ('revoked' as const)
+						: status.online
+							? ('online' as const)
+							: ('offline' as const),
+					acceptingRuns: status.acceptingRuns,
+					lastSeenAt: status.lastSeenAt ?? null,
+				}
+			}),
+		)
+		if (Exit.isFailure(attempt1)) {
+			return {
+				status: 'offline' as const,
+				acceptingRuns: false,
+				lastSeenAt: null,
+			}
 		}
-	} catch {
-		return {
-			status: 'offline' as const,
-			acceptingRuns: false,
-			lastSeenAt: null,
-		}
+		return attempt1.value
 	}
-}
+})
 
-export async function formatContexts(
+export const formatContexts = Effect.fn('service.formatContexts')(function* (
 	caller: ExecutionContextCaller,
 	rows: ReadonlyArray<ExecutionContextRow>,
 	options: {
@@ -230,120 +269,128 @@ export async function formatContexts(
 	} = {},
 ) {
 	const db = caller.env.APP_DB
-	const [handles, slugs, counts, chain, latestCli] = await Promise.all([
-		handlesFor(
-			db,
-			rows.map((row) => row.operator_user_id),
-		),
-		orgSlugsFor(
-			db,
-			rows.map((row) => row.org_id),
-		),
-		chainCounts(
-			db,
-			rows.map((row) => row.id),
-		),
-		getChain(db, caller),
-		rows.some((row) => row.client_version)
-			? latestCliVersion()
-			: Promise.resolve(null),
-	])
+	const [handles, slugs, counts, chain, latestCli] = yield* Effect.all(
+		[
+			handlesFor(
+				db,
+				rows.map((row) => row.operator_user_id),
+			),
+			orgSlugsFor(
+				db,
+				rows.map((row) => row.org_id),
+			),
+			chainCounts(
+				db,
+				rows.map((row) => row.id),
+			),
+			getChain(db, caller),
+			rows.some((row) => row.client_version)
+				? latestCliVersion()
+				: Effect.succeed(null),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const inChain = new Set(
 		chain.entries.flatMap((entry) =>
 			entry.kind === 'context' ? [entry.id] : [],
 		),
 	)
 	const accessById =
-		options.accessById ?? (await loadContextsAccess(db, rows, caller))
-	return await Promise.all(
-		rows.map(async (row) => {
-			const access = accessById.get(row.id)!
-			const grant = parseGrant(row)
-			const live = await liveStatus(caller.env, row)
-			const capabilities = parseCapabilities(row)
-			const manage = canManageContext(access)
-			return {
-				id: row.id,
-				name: row.name,
-				ownerOrg: { id: row.org_id, slug: slugs.get(row.org_id) ?? null },
-				operator: { handle: handles.get(row.operator_user_id) ?? null },
-				registeredBy: { handle: handles.get(row.operator_user_id) ?? null },
-				isOperator: access.isOperator,
-				myPermissions: myPermissions(access),
-				status: live.status,
-				acceptingRuns: live.acceptingRuns,
-				lastSeenAt: live.lastSeenAt ?? row.last_seen_at,
-				revokedAt: row.revoked_at,
-				paused: await pauseView(db, row),
-				canPause:
-					!row.revoked_at &&
-					(access.isOperator || manage || isOrgAdmin(caller)),
-				canResume: !row.revoked_at && (access.isOperator || manage),
-				canControlDaemon: !row.revoked_at && (access.isOperator || manage),
-				canReadDaemonLogs: !row.revoked_at && access.isOperator,
-				client: {
-					name: row.client_name,
-					version: row.client_version,
-					latestVersion: latestCli,
-					outdated: Boolean(
-						(row.client_name === 'kody-cli' ||
-							row.client_name === '@kodycodes/cli') &&
-						latestCli &&
-						row.client_version &&
-						isOlderCliVersion(row.client_version, latestCli),
-					),
-				},
-				capabilities: {
-					os: capabilities.os ?? null,
-					service: capabilities.service ?? null,
-					autoUpdate:
-						capabilities.autoUpdate === 'on' ||
-						capabilities.autoUpdate === 'off'
-							? capabilities.autoUpdate
-							: null,
-					maxConcurrent:
-						capabilities.maxConcurrent ?? grant.limits.maxConcurrent,
-					features: capabilities.features ?? [],
-				},
-				grantSummary: grantSummary(grant),
-				// Full host access for callers who may already change it.
-				...(canWriteContext(access)
-					? { hostAccess: { fs: grant.fs, egress: grant.egress } }
-					: {}),
-				optedIn: access.optedIn,
-				canOptIn:
-					!row.revoked_at &&
-					access.attached &&
-					access.granted &&
-					!access.optedIn,
-				canAddShares: manage,
-				usable: access.usable,
-				...(access.unusableReason
-					? { unusableReason: access.unusableReason }
-					: {}),
-				chainUsage: {
-					inMyChain: inChain.has(row.id),
-					chainCount: counts.get(row.id) ?? 0,
-				},
-				login: {
-					kind: row.login_kind ?? 'person',
-					recorded: row.login_kind != null,
-					profileId: row.login_profile_id ?? null,
-					checkedAt: row.login_checked_at ?? null,
-				},
-				teamId: row.team_id ?? null,
-				...(options.includeSharing
-					? await noticesView(caller, row, manage || isOrgOwner(caller))
-					: {}),
-				...(options.includeSharing && (manage || isOrgOwner(caller))
-					? { sharing: await loadSharing(caller, row) }
-					: {}),
-			}
-		}),
+		options.accessById ?? (yield* loadContextsAccess(db, rows, caller))
+	return yield* Effect.forEach(
+		rows,
+		(row) =>
+			Effect.gen(function* () {
+				const access = accessById.get(row.id)!
+				const grant = parseGrant(row)
+				const live = yield* liveStatus(caller.env, row)
+				const capabilities = parseCapabilities(row)
+				const manage = canManageContext(access)
+				return {
+					id: row.id,
+					name: row.name,
+					ownerOrg: { id: row.org_id, slug: slugs.get(row.org_id) ?? null },
+					operator: { handle: handles.get(row.operator_user_id) ?? null },
+					registeredBy: { handle: handles.get(row.operator_user_id) ?? null },
+					isOperator: access.isOperator,
+					myPermissions: myPermissions(access),
+					status: live.status,
+					acceptingRuns: live.acceptingRuns,
+					lastSeenAt: live.lastSeenAt ?? row.last_seen_at,
+					revokedAt: row.revoked_at,
+					paused: yield* pauseView(db, row),
+					canPause:
+						!row.revoked_at &&
+						(access.isOperator || manage || isOrgAdmin(caller)),
+					canResume: !row.revoked_at && (access.isOperator || manage),
+					canControlDaemon: !row.revoked_at && (access.isOperator || manage),
+					canReadDaemonLogs: !row.revoked_at && access.isOperator,
+					client: {
+						name: row.client_name,
+						version: row.client_version,
+						latestVersion: latestCli,
+						outdated: Boolean(
+							(row.client_name === 'kody-cli' ||
+								row.client_name === '@kodycodes/cli') &&
+							latestCli &&
+							row.client_version &&
+							isOlderCliVersion(row.client_version, latestCli),
+						),
+					},
+					capabilities: {
+						os: capabilities.os ?? null,
+						service: capabilities.service ?? null,
+						autoUpdate:
+							capabilities.autoUpdate === 'on' ||
+							capabilities.autoUpdate === 'off'
+								? capabilities.autoUpdate
+								: null,
+						maxConcurrent:
+							capabilities.maxConcurrent ?? grant.limits.maxConcurrent,
+						features: capabilities.features ?? [],
+					},
+					grantSummary: grantSummary(grant),
+					// Full host access for callers who may already change it.
+					...(canWriteContext(access)
+						? { hostAccess: { fs: grant.fs, egress: grant.egress } }
+						: {}),
+					optedIn: access.optedIn,
+					canOptIn:
+						!row.revoked_at &&
+						access.attached &&
+						access.granted &&
+						!access.optedIn,
+					canAddShares: manage,
+					usable: access.usable,
+					...(access.unusableReason
+						? { unusableReason: access.unusableReason }
+						: {}),
+					chainUsage: {
+						inMyChain: inChain.has(row.id),
+						chainCount: counts.get(row.id) ?? 0,
+					},
+					login: {
+						kind: row.login_kind ?? 'person',
+						recorded: row.login_kind != null,
+						profileId: row.login_profile_id ?? null,
+						checkedAt: row.login_checked_at ?? null,
+					},
+					teamId: row.team_id ?? null,
+					...(options.includeSharing
+						? yield* noticesView(caller, row, manage || isOrgOwner(caller))
+						: {}),
+					...(options.includeSharing && (manage || isOrgOwner(caller))
+						? { sharing: yield* loadSharing(caller, row) }
+						: {}),
+				}
+			}),
+		{ concurrency: 'unbounded' },
 	)
-}
+})
 
-export type ContextView = Awaited<ReturnType<typeof formatContexts>>[number]
+export type ContextView = Effect.Success<
+	ReturnType<typeof formatContexts>
+>[number]
 
 function isOrgOwner(caller: ExecutionContextCaller) {
 	const role = caller.request.membership?.role
@@ -355,20 +402,33 @@ function encodeListCursor(row: Pick<ExecutionContextRow, 'name' | 'id'>) {
 }
 
 function decodeListCursor(cursor: string): ExecutionContextListPosition {
-	try {
-		const value: unknown = JSON.parse(
-			new TextDecoder().decode(base64UrlToBytes(cursor)),
-		)
-		if (
-			Array.isArray(value) &&
-			value.length === 2 &&
-			typeof value[0] === 'string' &&
-			typeof value[1] === 'string'
-		) {
-			return { name: value[0], id: value[1] }
+	{
+		const attempt2 = Result.try({
+			try: () => {
+				const value: unknown = JSON.parse(
+					new TextDecoder().decode(base64UrlToBytes(cursor)),
+				)
+				if (
+					Array.isArray(value) &&
+					value.length === 2 &&
+					typeof value[0] === 'string' &&
+					typeof value[1] === 'string'
+				) {
+					return {
+						kind: 'return' as const,
+						value: { name: value[0], id: value[1] },
+					}
+				}
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt2)) {
+			// Invalid cursor encoding and invalid JSON share the same refusal.
+		} else {
+			if (attempt2.success?.kind === 'return') {
+				return attempt2.success.value
+			}
 		}
-	} catch {
-		// Invalid cursor encoding and invalid JSON share the same refusal.
 	}
 	throw new ExecutionContextError({
 		status: 400,
@@ -392,73 +452,79 @@ function canSeeContext(access: ContextAccess, caller: ExecutionContextCaller) {
  * opt in to. This reads access, not session status, and names individual
  * contexts only when the total is at most {@link unutilizedNamedMax}.
  */
-export async function unutilizedSummary(
-	caller: ExecutionContextCaller,
-	chain?: StoredChain,
-): Promise<
-	| {
-			count: number
-			contexts?: Array<{
-				id: string
-				name: string
-				operator: string | null
-				needsOptIn: boolean
-			}>
-			note: string
-	  }
-	| undefined
-> {
-	const db = caller.env.APP_DB
-	const [rows, stored] = await Promise.all([
-		listLiveOrgExecutionContexts(db, caller.orgId),
-		chain ?? getChain(db, caller),
-	])
-	const inChain = new Set(
-		stored.entries.flatMap((entry) =>
-			entry.kind === 'context' ? [entry.id] : [],
-		),
-	)
-	const candidates = rows.filter((row) => !inChain.has(row.id))
-	const accessById = await loadContextsAccess(db, candidates, caller)
-	const unused = candidates.flatMap((row) => {
-		const access = accessById.get(row.id)!
-		const canOptIn = access.attached && access.granted && !access.optedIn
-		return access.usable || canOptIn ? [{ row, access }] : []
-	})
-	if (unused.length === 0) return undefined
-	if (unused.length > unutilizedNamedMax) {
+export const unutilizedSummary = Effect.fn('service.unutilizedSummary')(
+	function* (
+		caller: ExecutionContextCaller,
+		chain?: StoredChain,
+	): Effect.fn.Return<
+		| {
+				count: number
+				contexts?: Array<{
+					id: string
+					name: string
+					operator: string | null
+					needsOptIn: boolean
+				}>
+				note: string
+		  }
+		| undefined,
+		unknown
+	> {
+		const db = caller.env.APP_DB
+		const [rows, stored] = yield* Effect.all(
+			[
+				listLiveOrgExecutionContexts(db, caller.orgId),
+				chain ? Effect.succeed(chain) : getChain(db, caller),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		const inChain = new Set(
+			stored.entries.flatMap((entry) =>
+				entry.kind === 'context' ? [entry.id] : [],
+			),
+		)
+		const candidates = rows.filter((row) => !inChain.has(row.id))
+		const accessById = yield* loadContextsAccess(db, candidates, caller)
+		const unused = candidates.flatMap((row) => {
+			const access = accessById.get(row.id)!
+			const canOptIn = access.attached && access.granted && !access.optedIn
+			return access.usable || canOptIn ? [{ row, access }] : []
+		})
+		if (unused.length === 0) return undefined
+		if (unused.length > unutilizedNamedMax) {
+			return {
+				count: unused.length,
+				note: `There are ${unused.length} unutilized execution context registrations.`,
+			}
+		}
+		const handles = yield* handlesFor(
+			db,
+			unused.map(({ row }) => row.operator_user_id),
+		)
 		return {
 			count: unused.length,
-			note: `There are ${unused.length} unutilized execution context registrations.`,
+			contexts: unused.map(({ row, access }) => ({
+				id: row.id,
+				name: row.name,
+				operator: handles.get(row.operator_user_id) ?? null,
+				needsOptIn: !access.optedIn,
+			})),
+			note: `Not in your chain: ${unused
+				.map(({ row, access }) =>
+					access.optedIn ? row.name : `${row.name} (opt in first)`,
+				)
+				.join(
+					', ',
+				)}. Add one with executionChainSet or \`kody chain add <name>\`.`,
 		}
-	}
-	const handles = await handlesFor(
-		db,
-		unused.map(({ row }) => row.operator_user_id),
-	)
-	return {
-		count: unused.length,
-		contexts: unused.map(({ row, access }) => ({
-			id: row.id,
-			name: row.name,
-			operator: handles.get(row.operator_user_id) ?? null,
-			needsOptIn: !access.optedIn,
-		})),
-		note: `Not in your chain: ${unused
-			.map(({ row, access }) =>
-				access.optedIn ? row.name : `${row.name} (opt in first)`,
-			)
-			.join(
-				', ',
-			)}. Add one with executionChainSet or \`kody chain add <name>\`.`,
-	}
-}
+	},
+)
 
 /**
  * One page of contexts visible to the caller, ordered by name then id. Pass
  * `nextCursor` back as `cursor` for the next page; it is null on the last.
  */
-export async function listContexts(
+export const listContexts = Effect.fn('service.listContexts')(function* (
 	caller: ExecutionContextCaller,
 	input: { cursor?: string | null; limit?: number } = {},
 ) {
@@ -471,12 +537,12 @@ export async function listContexts(
 	const visible: Array<ExecutionContextRow> = []
 	const accessById = new Map<string, ContextAccess>()
 	while (visible.length <= limit) {
-		const batch = await listOrgExecutionContextsPage(db, {
+		const batch = yield* listOrgExecutionContextsPage(db, {
 			orgId: caller.orgId,
 			after,
 			limit: limit + 1,
 		})
-		const access = await loadContextsAccess(db, batch, caller)
+		const access = yield* loadContextsAccess(db, batch, caller)
 		for (const row of batch) {
 			const rowAccess = access.get(row.id)!
 			if (!canSeeContext(rowAccess, caller)) continue
@@ -487,50 +553,61 @@ export async function listContexts(
 		after = batch.at(-1)!
 	}
 	const page = visible.slice(0, limit)
-	const [contexts, unutilized] = await Promise.all([
-		formatContexts(caller, page, { accessById }),
-		unutilizedSummary(caller),
-	])
+	const [contexts, unutilized] = yield* Effect.all(
+		[formatContexts(caller, page, { accessById }), unutilizedSummary(caller)],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		contexts,
 		unutilized,
 		nextCursor: visible.length > limit ? encodeListCursor(page.at(-1)!) : null,
 	}
-}
+})
 
-export async function getContextDetail(
-	caller: ExecutionContextCaller,
-	ref: string,
-) {
-	const { row, access } = await loadVisibleContext(caller, ref)
-	if (!access.isOperator && !access.granted && !isOrgOwner(caller)) notFound()
-	const [[view], unutilized] = await Promise.all([
-		formatContexts(caller, [row], { includeSharing: true }),
-		unutilizedSummary(caller),
-	])
-	return { context: view!, unutilized }
-}
+export const getContextDetail = Effect.fn('service.getContextDetail')(
+	function* (caller: ExecutionContextCaller, ref: string) {
+		const { row, access } = yield* loadVisibleContext(caller, ref)
+		if (!access.isOperator && !access.granted && !isOrgOwner(caller)) notFound()
+		const [[view], unutilized] = yield* Effect.all(
+			[
+				formatContexts(caller, [row], { includeSharing: true }),
+				unutilizedSummary(caller),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		return { context: view!, unutilized }
+	},
+)
 
-export async function recordContextAudit(
-	caller: ExecutionContextCaller,
-	ecid: string,
-	event: string,
-	detail?: Record<string, unknown>,
-) {
-	try {
-		await sessionStub(caller.env, ecid).recordAudit({
-			event,
-			actor: {
-				userId: caller.userId,
-				handle: caller.request.actor?.username ?? null,
-			},
-			orgId: caller.orgId,
-			...(detail ? { detail } : {}),
-		})
-	} catch {
-		// Best effort: audit rows are informational and never block a change.
-	}
-}
+export const recordContextAudit = Effect.fn('service.recordContextAudit')(
+	function* (
+		caller: ExecutionContextCaller,
+		ecid: string,
+		event: string,
+		detail?: Record<string, unknown>,
+	) {
+		{
+			const attempt3 = yield* Effect.exit(
+				Effect.gen(function* () {
+					yield* durableObject('service.recordContextAudit.recordAudit', () =>
+						sessionStub(caller.env, ecid).recordAudit({
+							event,
+							actor: {
+								userId: caller.userId,
+								handle: caller.request.actor?.username ?? null,
+							},
+							orgId: caller.orgId,
+							...(detail ? { detail } : {}),
+						}),
+					).pipe(Effect.mapError(outboundCause))
+				}),
+			)
+			if (Exit.isFailure(attempt3)) {
+				// Best effort: audit rows are informational and never block a change.
+			}
+		}
+	},
+)
 
 // ---------- chain ----------
 
@@ -548,14 +625,16 @@ function chainUpdatedBy(caller: ExecutionContextCaller) {
 	}
 }
 
-export async function chainView(caller: ExecutionContextCaller) {
+export const chainView = Effect.fn('service.chainView')(function* (
+	caller: ExecutionContextCaller,
+) {
 	const db = caller.env.APP_DB
-	const chain = await getChain(db, caller)
+	const chain = yield* getChain(db, caller)
 	const contextIds = chain.entries.flatMap((entry) =>
 		entry.kind === 'context' ? [entry.id] : [],
 	)
-	const rowsById = await getExecutionContexts(db, contextIds)
-	const accessById = await loadContextsAccess(
+	const rowsById = yield* getExecutionContexts(db, contextIds)
+	const accessById = yield* loadContextsAccess(
 		db,
 		[...rowsById.values()],
 		caller,
@@ -591,18 +670,20 @@ export async function chainView(caller: ExecutionContextCaller) {
 		updatedBy: chain.updatedBy,
 		version: chain.version,
 	}
-}
+})
 
-export async function chainResponse(caller: ExecutionContextCaller) {
-	const [chain, unutilized] = await Promise.all([
-		chainView(caller),
-		unutilizedSummary(caller),
-	])
+export const chainResponse = Effect.fn('service.chainResponse')(function* (
+	caller: ExecutionContextCaller,
+) {
+	const [chain, unutilized] = yield* Effect.all(
+		[chainView(caller), unutilizedSummary(caller)],
+		{ concurrency: 'unbounded' },
+	)
 	const { version: _version, ...rest } = chain
 	return { chain: rest, unutilized }
-}
+})
 
-export async function setChain(
+export const setChain = Effect.fn('service.setChain')(function* (
 	caller: ExecutionContextCaller,
 	input: {
 		entries: ReadonlyArray<ChainEntry>
@@ -610,33 +691,39 @@ export async function setChain(
 	},
 ) {
 	const db = caller.env.APP_DB
-	const current = await chainView(caller)
+	const current = yield* chainView(caller)
 	const { version, ...currentBody } = current
 	if ((input.ifMatch ?? null) !== (current.updatedAt ?? null)) {
-		throw new ExecutionContextError({
-			status: 409,
-			code: 'chain_changed',
-			message:
-				'Your chain changed since you read it. Re-read it and apply the change again.',
-			details: { current: currentBody },
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 409,
+				code: 'chain_changed',
+				message:
+					'Your chain changed since you read it. Re-read it and apply the change again.',
+				details: { current: currentBody },
+			}),
+		)
 	}
 	const orderError = chainCloudOrderError(input.entries)
 	if (orderError) {
-		throw new ExecutionContextError({
-			status: 400,
-			code: 'invalid_request',
-			message: orderError.message,
-			details: { cloudIndex: orderError.cloudIndex },
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 400,
+				code: 'invalid_request',
+				message: orderError.message,
+				details: { cloudIndex: orderError.cloudIndex },
+			}),
+		)
 	}
 	if (chainIsTooLong(input.entries)) {
-		throw new ExecutionContextError({
-			status: 422,
-			code: 'chain_too_long',
-			message: `A chain holds at most ${ecpMaxChainContexts} contexts plus Kody cloud. Remove one with \`kody chain remove <name>\` or executionChainSet, then add the new one.`,
-			details: { max: ecpMaxChainContexts },
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 422,
+				code: 'chain_too_long',
+				message: `A chain holds at most ${ecpMaxChainContexts} contexts plus Kody cloud. Remove one with \`kody chain remove <name>\` or executionChainSet, then add the new one.`,
+				details: { max: ecpMaxChainContexts },
+			}),
+		)
 	}
 	const seen = new Set<string>()
 	const normalized: Array<ChainEntry> = []
@@ -652,24 +739,26 @@ export async function setChain(
 	for (const entry of input.entries) {
 		const key = entry.kind === 'cloud' ? 'cloud' : entry.id
 		if (seen.has(key)) {
-			throw new ExecutionContextError({
-				status: 422,
-				code: 'context_not_usable',
-				message: `${key} appears twice in the chain.`,
-				details: { contextId: key, reason: 'duplicate' },
-			})
+			return yield* Effect.fail(
+				new ExecutionContextError({
+					status: 422,
+					code: 'context_not_usable',
+					message: `${key} appears twice in the chain.`,
+					details: { contextId: key, reason: 'duplicate' },
+				}),
+			)
 		}
 		seen.add(key)
 		if (entry.kind === 'context') {
 			resolved.push({
 				entry,
-				row: await resolveExecutionContextRef(db, caller.orgId, entry.id),
+				row: yield* resolveExecutionContextRef(db, caller.orgId, entry.id),
 			})
 		} else {
 			resolved.push({ entry, row: null })
 		}
 	}
-	const accessById = await loadContextsAccess(
+	const accessById = yield* loadContextsAccess(
 		db,
 		resolved.flatMap(({ row }) => (row ? [row] : [])),
 		caller,
@@ -682,46 +771,63 @@ export async function setChain(
 		const access = row ? (accessById.get(row.id) ?? null) : null
 		// Already-stored entries may stay even if they became unusable (r4).
 		if (!row || (!access?.usable && !stored.has(row.id))) {
-			throw new ExecutionContextError({
-				status: 422,
-				code: 'context_not_usable',
-				message: `${entry.id} is not usable by you in this org (${access?.unusableReason ?? 'not_attached'}).`,
-				details: {
-					contextId: entry.id,
-					reason: access?.unusableReason ?? 'not_attached',
-				},
-			})
+			return yield* Effect.fail(
+				new ExecutionContextError({
+					status: 422,
+					code: 'context_not_usable',
+					message: `${entry.id} is not usable by you in this org (${access?.unusableReason ?? 'not_attached'}).`,
+					details: {
+						contextId: entry.id,
+						reason: access?.unusableReason ?? 'not_attached',
+					},
+				}),
+			)
 		}
 		normalized.push({ kind: 'context', id: row.id })
 	}
-	try {
-		await writeChain(db, {
-			orgId: caller.orgId,
-			userId: caller.userId,
-			entries: normalized,
-			expectedVersion: version,
-			updatedBy: chainUpdatedBy(caller),
-			now: new Date().toISOString(),
-		})
-	} catch (error) {
-		if (error instanceof ChainConflictError) {
-			const latest = await chainView(caller)
-			const { version: _v, ...latestBody } = latest
-			throw new ExecutionContextError({
-				status: 409,
-				code: 'chain_changed',
-				message:
-					'Your chain changed while you were editing. Re-read it and apply the change again.',
-				details: { current: latestBody },
-			})
-		}
-		throw error
-	}
-	return await chainResponse(caller)
-}
+	{
+		const attempt4 = yield* Effect.exit(
+			Effect.gen(function* () {
+				yield* Effect.gen(function* () {
+					const argument5 = {
+						orgId: caller.orgId,
+						userId: caller.userId,
+						entries: normalized,
+						expectedVersion: version,
+						updatedBy: chainUpdatedBy(caller),
+						now: new Date(yield* Clock.currentTimeMillis).toISOString(),
+					}
+					return yield* writeChain(db, argument5)
+				})
+			}),
+		)
+		if (Exit.isFailure(attempt4)) {
+			const error = Cause.squash(attempt4.cause)
 
-async function removeFromChain(caller: ExecutionContextCaller, ecid: string) {
-	const chain = await chainView(caller)
+			if (error instanceof ChainConflictError) {
+				const latest = yield* chainView(caller)
+				const { version: _v, ...latestBody } = latest
+				return yield* Effect.fail(
+					new ExecutionContextError({
+						status: 409,
+						code: 'chain_changed',
+						message:
+							'Your chain changed while you were editing. Re-read it and apply the change again.',
+						details: { current: latestBody },
+					}),
+				)
+			}
+			return yield* Effect.fail(error)
+		}
+	}
+	return yield* chainResponse(caller)
+})
+
+const removeFromChain = Effect.fn('service.removeFromChain')(function* (
+	caller: ExecutionContextCaller,
+	ecid: string,
+) {
+	const chain = yield* chainView(caller)
 	if (
 		!chain.entries.some(
 			(entry) => entry.kind === 'context' && entry.id === ecid,
@@ -729,56 +835,74 @@ async function removeFromChain(caller: ExecutionContextCaller, ecid: string) {
 	) {
 		return false
 	}
-	await writeChain(caller.env.APP_DB, {
-		orgId: caller.orgId,
-		userId: caller.userId,
-		entries: chain.entries
-			.filter((entry) => !(entry.kind === 'context' && entry.id === ecid))
-			.map((entry) =>
-				entry.kind === 'cloud' ? entry : { kind: 'context', id: entry.id },
-			),
-		expectedVersion: chain.version,
-		updatedBy: chainUpdatedBy(caller),
-		now: new Date().toISOString(),
+	yield* Effect.gen(function* () {
+		const argument6 = {
+			orgId: caller.orgId,
+			userId: caller.userId,
+			entries: chain.entries
+				.filter((entry) => !(entry.kind === 'context' && entry.id === ecid))
+				.map((entry) =>
+					entry.kind === 'cloud'
+						? entry
+						: { kind: 'context' as const, id: entry.id },
+				),
+			expectedVersion: chain.version,
+			updatedBy: chainUpdatedBy(caller),
+			now: new Date(yield* Clock.currentTimeMillis).toISOString(),
+		}
+		return yield* writeChain(caller.env.APP_DB, argument6)
 	})
 	return true
-}
+})
 
 // ---------- opt-in ----------
 
-export async function optIn(caller: ExecutionContextCaller, ref: string) {
-	const { row, access } = await loadVisibleContext(caller, ref)
+export const optIn = Effect.fn('service.optIn')(function* (
+	caller: ExecutionContextCaller,
+	ref: string,
+) {
+	const { row, access } = yield* loadVisibleContext(caller, ref)
 	if (row.revoked_at) {
-		throw new ExecutionContextError({
-			status: 409,
-			code: 'context_revoked',
-			message: `${row.name} was revoked.`,
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 409,
+				code: 'context_revoked',
+				message: `${row.name} was revoked.`,
+			}),
+		)
 	}
 	if (!access.attached || !access.granted) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'not_granted',
-			message:
-				'This context is not shared with you, so you cannot opt into it.',
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 403,
+				code: 'not_granted',
+				message:
+					'This context is not shared with you, so you cannot opt into it.',
+			}),
+		)
 	}
 	if (!access.isOperator) {
-		await setOptIn(caller.env.APP_DB, {
-			contextId: row.id,
-			userId: caller.userId,
-			orgId: caller.orgId,
-			now: new Date().toISOString(),
+		yield* Effect.gen(function* () {
+			const argument7 = {
+				contextId: row.id,
+				userId: caller.userId,
+				orgId: caller.orgId,
+				now: new Date(yield* Clock.currentTimeMillis).toISOString(),
+			}
+			return yield* setOptIn(caller.env.APP_DB, argument7)
 		})
-		await recordContextAudit(caller, row.id, 'opt_in')
+		yield* recordContextAudit(caller, row.id, 'opt_in')
 	}
-	await refreshContextNotices(caller.env.APP_DB, row, caller.orgId, {
+	yield* refreshContextNotices(caller.env.APP_DB, row, caller.orgId, {
 		userIds: [caller.userId],
 	})
-	const [handles, unutilized] = await Promise.all([
-		handlesFor(caller.env.APP_DB, [row.operator_user_id]),
-		unutilizedSummary(caller),
-	])
+	const [handles, unutilized] = yield* Effect.all(
+		[
+			handlesFor(caller.env.APP_DB, [row.operator_user_id]),
+			unutilizedSummary(caller),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		optedIn: true,
 		usable: true,
@@ -789,75 +913,88 @@ export async function optIn(caller: ExecutionContextCaller, ref: string) {
 		}),
 		unutilized,
 	}
-}
+})
 
-export async function optOut(caller: ExecutionContextCaller, ref: string) {
-	const { row } = await loadVisibleContext(caller, ref)
-	await removeOptIn(caller.env.APP_DB, {
+export const optOut = Effect.fn('service.optOut')(function* (
+	caller: ExecutionContextCaller,
+	ref: string,
+) {
+	const { row } = yield* loadVisibleContext(caller, ref)
+	yield* removeOptIn(caller.env.APP_DB, {
 		contextId: row.id,
 		userId: caller.userId,
 		orgId: caller.orgId,
 	})
-	const chainChanged = await removeFromChain(caller, row.id)
-	await endLeasesFor(caller.env, [row.id], {
+	const chainChanged = yield* removeFromChain(caller, row.id)
+	yield* endLeasesFor(caller.env, [row.id], {
 		userIds: [caller.userId],
 		orgId: caller.orgId,
 		reason: 'access_lost',
 	})
-	await recordContextAudit(caller, row.id, 'opt_out')
-	const response = await chainResponse(caller)
+	yield* recordContextAudit(caller, row.id, 'opt_out')
+	const response = yield* chainResponse(caller)
 	return { optedIn: false, chainChanged, ...response }
-}
+})
 
 // ---------- management ----------
 
-export async function updateContext(
+export const updateContext = Effect.fn('service.updateContext')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 	input: { name?: string; grant?: Partial<EcpGrant>; teamId?: string | null },
 ) {
-	const { row, access } = await loadVisibleContext(caller, ref)
+	const { row, access } = yield* loadVisibleContext(caller, ref)
 	if (!canWriteContext(access)) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'not_granted',
-			message: 'Changing this context needs Contribute or Manage on it.',
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 403,
+				code: 'not_granted',
+				message: 'Changing this context needs Contribute or Manage on it.',
+			}),
+		)
 	}
 	if (row.revoked_at) {
-		throw new ExecutionContextError({
-			status: 409,
-			code: 'context_revoked',
-			message: `${row.name} was revoked.`,
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 409,
+				code: 'context_revoked',
+				message: `${row.name} was revoked.`,
+			}),
+		)
 	}
 	if (input.grant?.commands?.enabled === true) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'commands_opt_in_local',
-			message: `Host commands can only be turned on from the machine itself: run \`kody context commands on --context ${row.name}\` there, or use the Kody desktop app. Turning them off works from anywhere.`,
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 403,
+				code: 'commands_opt_in_local',
+				message: `Host commands can only be turned on from the machine itself: run \`kody context commands on --context ${row.name}\` there, or use the Kody desktop app. Turning them off works from anywhere.`,
+			}),
+		)
 	}
 	const db = caller.env.APP_DB
 	if (input.teamId !== undefined) {
 		if (!canManageContext(access) && !isOrgOwner(caller)) {
-			throw new ExecutionContextError({
-				status: 403,
-				code: 'not_granted',
-				message: 'Setting the team a context is for needs Manage on it.',
-			})
+			return yield* Effect.fail(
+				new ExecutionContextError({
+					status: 403,
+					code: 'not_granted',
+					message: 'Setting the team a context is for needs Manage on it.',
+				}),
+			)
 		}
-		await db
-			.prepare(`UPDATE execution_contexts SET team_id = ? WHERE id = ?`)
-			.bind(input.teamId, row.id)
-			.run()
-		await recordContextAudit(caller, row.id, 'grant_changed', {
+		yield* d1('service.updateContext.run', () =>
+			db
+				.prepare(`UPDATE execution_contexts SET team_id = ? WHERE id = ?`)
+				.bind(input.teamId, row.id)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		yield* recordContextAudit(caller, row.id, 'grant_changed', {
 			teamId: input.teamId,
 		})
-		const fresh = await getExecutionContext(db, row.id)
-		if (fresh) await refreshContextNotices(db, fresh, caller.orgId)
+		const fresh = yield* getExecutionContext(db, row.id)
+		if (fresh) yield* refreshContextNotices(db, fresh, caller.orgId)
 		if (!input.name && !input.grant)
-			return await getContextDetail(caller, row.id)
+			return yield* getContextDetail(caller, row.id)
 	}
 	const commandsWereOn = parseGrant(row).commands?.enabled === true
 	const grant = input.grant
@@ -865,43 +1002,56 @@ export async function updateContext(
 		: parseGrant(row)
 	const name = input.name?.trim() ?? row.name
 	const grantVersion = input.grant ? row.grant_version + 1 : row.grant_version
-	try {
-		await db
-			.prepare(
-				`UPDATE execution_contexts SET name = ?, grant_json = ?, grant_version = ? WHERE id = ?`,
+	{
+		const attempt8 = yield* Effect.exit(
+			Effect.gen(function* () {
+				yield* d1('service.updateContext.run', () =>
+					db
+						.prepare(
+							`UPDATE execution_contexts SET name = ?, grant_json = ?, grant_version = ? WHERE id = ?`,
+						)
+						.bind(name, JSON.stringify(grant), grantVersion, row.id)
+						.run(),
+				).pipe(Effect.mapError(outboundCause))
+			}),
+		)
+		if (Exit.isFailure(attempt8)) {
+			const error = Cause.squash(attempt8.cause)
+
+			if (!String(error).includes('UNIQUE')) return yield* Effect.fail(error)
+			return yield* Effect.fail(
+				new ExecutionContextError({
+					status: 409,
+					code: 'invalid_request',
+					message: `Another context in this org is already named ${name}. Pick another name.`,
+				}),
 			)
-			.bind(name, JSON.stringify(grant), grantVersion, row.id)
-			.run()
-	} catch (error) {
-		if (!String(error).includes('UNIQUE')) throw error
-		throw new ExecutionContextError({
-			status: 409,
-			code: 'invalid_request',
-			message: `Another context in this org is already named ${name}. Pick another name.`,
-		})
+		}
 	}
 	if (input.grant) {
 		if (grant.egress.mode === 'public-and-lan')
-			await ensureNetworkCapability(db, row)
-		await sessionStub(caller.env, row.id).updateGrant({
-			snapshot: {
-				ecid: row.id,
-				name,
-				orgId: row.org_id,
-				operatorUserId: row.operator_user_id,
-				publicKeyJwk: parsePublicKey(row),
-				grant,
-				grantVersion,
-			},
-		})
+			yield* ensureNetworkCapability(db, row)
+		yield* durableObject('service.updateContext.updateGrant', () =>
+			sessionStub(caller.env, row.id).updateGrant({
+				snapshot: {
+					ecid: row.id,
+					name,
+					orgId: row.org_id,
+					operatorUserId: row.operator_user_id,
+					publicKeyJwk: parsePublicKey(row),
+					grant,
+					grantVersion,
+				},
+			}),
+		).pipe(Effect.mapError(outboundCause))
 		if (input.grant.commands) {
-			await refreshOpenShellNotice(db, {
+			yield* refreshOpenShellNotice(db, {
 				...row,
 				grant_json: JSON.stringify(grant),
 			})
 		}
 	}
-	await recordContextAudit(
+	yield* recordContextAudit(
 		caller,
 		row.id,
 		input.grant?.commands && commandsWereOn
@@ -914,8 +1064,8 @@ export async function updateContext(
 			...(input.grant ? { grantVersion } : {}),
 		},
 	)
-	return await getContextDetail(caller, row.id)
-}
+	return yield* getContextDetail(caller, row.id)
+})
 
 /** Grant edits only narrow or reshape; the daemon intersects with local policy. */
 export function mergeGrant(
@@ -938,192 +1088,232 @@ export function mergeGrant(
 	}
 }
 
-export async function revokeContext(
+export const revokeContext = Effect.fn('service.revokeContext')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 ) {
-	const { row, access } = await loadVisibleContext(caller, ref)
+	const { row, access } = yield* loadVisibleContext(caller, ref)
 	if (!canManageContext(access)) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'not_granted',
-			message: 'Revoking this context needs Manage on it.',
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 403,
+				code: 'not_granted',
+				message: 'Revoking this context needs Manage on it.',
+			}),
+		)
 	}
 	if (row.org_id !== caller.orgId && !access.isOperator) {
 		// An attached org's manager detaches instead of revoking the machine.
-		return await detachContext(caller, row.id, caller.orgId)
+		return yield* detachContext(caller, row.id, caller.orgId)
 	}
-	const now = new Date().toISOString()
-	await caller.env.APP_DB.prepare(
-		`UPDATE execution_contexts SET revoked_at = ?, revoked_reason = ? WHERE id = ? AND revoked_at IS NULL`,
-	)
-		.bind(now, 'revoked_by_user', row.id)
-		.run()
-	await recordContextAudit(caller, row.id, 'revoked')
-	await sessionStub(caller.env, row.id).revoke({ reason: 'revoked_by_user' })
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('service.revokeContext.run', () =>
+		caller.env.APP_DB.prepare(
+			`UPDATE execution_contexts SET revoked_at = ?, revoked_reason = ? WHERE id = ? AND revoked_at IS NULL`,
+		)
+			.bind(now, 'revoked_by_user', row.id)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* recordContextAudit(caller, row.id, 'revoked')
+	yield* durableObject('service.revokeContext.revoke', () =>
+		sessionStub(caller.env, row.id).revoke({ reason: 'revoked_by_user' }),
+	).pipe(Effect.mapError(outboundCause))
 	return { revoked: true, id: row.id, revokedAt: now }
-}
+})
 
 /**
  * A revoked context by id, or by name when exactly one revoked context in the
  * org has it (revoking releases the name, so name lookups skip revoked rows).
  */
-async function resolveDeletableContext(
-	caller: ExecutionContextCaller,
-	ref: string,
-) {
-	const live = await resolveExecutionContextRef(
-		caller.env.APP_DB,
-		caller.orgId,
-		ref,
-	)
-	if (live) return live
-	const trimmed = ref.trim()
-	const revoked = (
-		await listOrgExecutionContexts(caller.env.APP_DB, caller.orgId)
-	).filter((row) => row.name === trimmed && row.revoked_at)
-	if (revoked.length > 1) {
-		throw new ExecutionContextError({
-			status: 409,
-			code: 'invalid_request',
-			message: `More than one revoked context is named ${trimmed}. Delete it by id (ec_...) instead.`,
-		})
-	}
-	return revoked[0] ?? notFound()
-}
+const resolveDeletableContext = Effect.fn('service.resolveDeletableContext')(
+	function* (caller: ExecutionContextCaller, ref: string) {
+		const live = yield* resolveExecutionContextRef(
+			caller.env.APP_DB,
+			caller.orgId,
+			ref,
+		)
+		if (live) return live
+		const trimmed = ref.trim()
+		const revoked = (yield* listOrgExecutionContexts(
+			caller.env.APP_DB,
+			caller.orgId,
+		)).filter((row) => row.name === trimmed && row.revoked_at)
+		if (revoked.length > 1) {
+			return yield* Effect.fail(
+				new ExecutionContextError({
+					status: 409,
+					code: 'invalid_request',
+					message: `More than one revoked context is named ${trimmed}. Delete it by id (ec_...) instead.`,
+				}),
+			)
+		}
+		return revoked[0] ?? notFound()
+	},
+)
 
 /** Drops a deleted context from every chain that still lists it. */
-async function removeFromChains(
+const removeFromChains = Effect.fn('service.removeFromChains')(function* (
 	caller: ExecutionContextCaller,
 	contextId: string,
 ) {
 	const db = caller.env.APP_DB
-	const holders = await db
-		.prepare(
-			`SELECT DISTINCT org_id, user_id FROM execution_context_chain_entries WHERE context_id = ?`,
-		)
-		.bind(contextId)
-		.all<{ org_id: string; user_id: string }>()
+	const holders = yield* d1('service.removeFromChains.all', () =>
+		db
+			.prepare(
+				`SELECT DISTINCT org_id, user_id FROM execution_context_chain_entries WHERE context_id = ?`,
+			)
+			.bind(contextId)
+			.all<{ org_id: string; user_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	for (const holder of holders.results) {
 		const chainKey = { orgId: holder.org_id, userId: holder.user_id }
 		for (let attempt = 0; ; attempt += 1) {
-			const chain = await getChain(db, chainKey)
+			const chain = yield* getChain(db, chainKey)
 			const kept = chain.entries.filter(
 				(entry) => entry.kind !== 'context' || entry.id !== contextId,
 			)
-			try {
-				await writeChain(db, {
-					...chainKey,
-					entries: kept.length > 0 ? kept : [{ kind: 'cloud' }],
-					expectedVersion: chain.version,
-					updatedBy: chainUpdatedBy(caller),
-					now: new Date().toISOString(),
-				})
-				break
-			} catch (error) {
-				if (!(error instanceof ChainConflictError) || attempt >= 2) throw error
+			{
+				const attempt9 = yield* Effect.exit(
+					Effect.gen(function* () {
+						yield* Effect.gen(function* () {
+							const argument10 = {
+								...chainKey,
+								entries: kept.length > 0 ? kept : [{ kind: 'cloud' as const }],
+								expectedVersion: chain.version,
+								updatedBy: chainUpdatedBy(caller),
+								now: new Date(yield* Clock.currentTimeMillis).toISOString(),
+							}
+							return yield* writeChain(db, argument10)
+						})
+						return { kind: 'break' as const }
+					}),
+				)
+				if (Exit.isFailure(attempt9)) {
+					const error = Cause.squash(attempt9.cause)
+
+					if (!(error instanceof ChainConflictError) || attempt >= 2)
+						return yield* Effect.fail(error)
+				} else {
+					if (attempt9.value?.kind === 'break') {
+						break
+					}
+				}
 			}
 		}
 	}
-}
+})
 
 /**
  * Permanently deletes a revoked context: its row, shares, opt-ins, org
  * attachments and chain entries. Run records keep their own copy of the
  * context id and name, so run history still reads after the delete.
  */
-export async function deleteContext(
+export const deleteContext = Effect.fn('service.deleteContext')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 ) {
-	const row = await resolveDeletableContext(caller, ref)
+	const row = yield* resolveDeletableContext(caller, ref)
 	const db = caller.env.APP_DB
-	const access = await loadContextAccess(db, row, caller)
+	const access = yield* loadContextAccess(db, row, caller)
 	if (!canManageContext(access)) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'not_granted',
-			message: 'Deleting this context needs Manage on it.',
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 403,
+				code: 'not_granted',
+				message: 'Deleting this context needs Manage on it.',
+			}),
+		)
 	}
 	if (row.org_id !== caller.orgId) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'not_granted',
-			message: `${row.name} belongs to another org. Delete it from the org that owns it, or detach it from this one.`,
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 403,
+				code: 'not_granted',
+				message: `${row.name} belongs to another org. Delete it from the org that owns it, or detach it from this one.`,
+			}),
+		)
 	}
 	if (!row.revoked_at) {
-		throw new ExecutionContextError({
-			status: 409,
-			code: 'context_not_revoked',
-			message: `${row.name} is not revoked. Revoke it first (executionContextRevoke or \`kody context revoke <name>\`), then delete it.`,
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 409,
+				code: 'context_not_revoked',
+				message: `${row.name} is not revoked. Revoke it first (executionContextRevoke or \`kody context revoke <name>\`), then delete it.`,
+			}),
+		)
 	}
-	const attachedOrgs = await db
-		.prepare(
-			`SELECT org_id FROM execution_context_org_attachments WHERE context_id = ?`,
-		)
-		.bind(row.id)
-		.all<{ org_id: string }>()
-	const grantOrgs = await db
-		.prepare(
-			`SELECT DISTINCT org_id FROM grants WHERE resource_type = 'execution_context' AND resource_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(row.id)
-		.all<{ org_id: string }>()
-	const capabilityGrantOrgs = await listMachineCapabilityGrantOrgIds(db, row.id)
-	await removeFromChains(caller, row.id)
-	const now = new Date().toISOString()
+	const attachedOrgs = yield* d1('service.deleteContext.all', () =>
+		db
+			.prepare(
+				`SELECT org_id FROM execution_context_org_attachments WHERE context_id = ?`,
+			)
+			.bind(row.id)
+			.all<{ org_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
+	const grantOrgs = yield* d1('service.deleteContext.all', () =>
+		db
+			.prepare(
+				`SELECT DISTINCT org_id FROM grants WHERE resource_type = 'execution_context' AND resource_id = ? AND deleted_at IS NULL`,
+			)
+			.bind(row.id)
+			.all<{ org_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
+	const capabilityGrantOrgs = yield* listMachineCapabilityGrantOrgIds(
+		db,
+		row.id,
+	)
+	yield* removeFromChains(caller, row.id)
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const epochOrgs = new Set([
 		...capabilityGrantOrgs,
 		...(row.all_members === 1 ? [row.org_id] : []),
 		...attachedOrgs.results.map((entry) => entry.org_id),
 		...grantOrgs.results.map((entry) => entry.org_id),
 	])
-	await db.batch([
-		db
-			.prepare(
-				`UPDATE grants SET deleted_at = ?, updated_at = ? WHERE resource_type = 'execution_context' AND resource_id = ? AND deleted_at IS NULL`,
-			)
-			.bind(now, now, row.id),
-		db
-			.prepare(
-				`UPDATE grants SET deleted_at = ?, updated_at = ?
+	yield* d1('service.deleteContext.batch', () =>
+		db.batch([
+			db
+				.prepare(
+					`UPDATE grants SET deleted_at = ?, updated_at = ? WHERE resource_type = 'execution_context' AND resource_id = ? AND deleted_at IS NULL`,
+				)
+				.bind(now, now, row.id),
+			db
+				.prepare(
+					`UPDATE grants SET deleted_at = ?, updated_at = ?
 				 WHERE resource_type = 'machine_capability'
 				   AND deleted_at IS NULL
 				   AND resource_id IN (
 					SELECT id FROM machine_capabilities WHERE context_id = ?
 				   )`,
-			)
-			.bind(now, now, row.id),
-		...[...epochOrgs].map((orgId) => bumpAccessEpochStatement(db, orgId)),
-		db
-			.prepare(`DELETE FROM machine_capabilities WHERE context_id = ?`)
-			.bind(row.id),
-		db
-			.prepare(`DELETE FROM execution_context_opt_ins WHERE context_id = ?`)
-			.bind(row.id),
-		db
-			.prepare(
-				`DELETE FROM execution_context_org_attachments WHERE context_id = ?`,
-			)
-			.bind(row.id),
-		db
-			.prepare(
-				`DELETE FROM execution_context_chain_entries WHERE context_id = ?`,
-			)
-			.bind(row.id),
-		db
-			.prepare(
-				`DELETE FROM execution_contexts WHERE id = ? AND revoked_at IS NOT NULL`,
-			)
-			.bind(row.id),
-	])
-	await recordContextAudit(caller, row.id, 'deleted')
+				)
+				.bind(now, now, row.id),
+			...[...epochOrgs].map((orgId) => bumpAccessEpochStatement(db, orgId)),
+			db
+				.prepare(`DELETE FROM machine_capabilities WHERE context_id = ?`)
+				.bind(row.id),
+			db
+				.prepare(`DELETE FROM execution_context_opt_ins WHERE context_id = ?`)
+				.bind(row.id),
+			db
+				.prepare(
+					`DELETE FROM execution_context_org_attachments WHERE context_id = ?`,
+				)
+				.bind(row.id),
+			db
+				.prepare(
+					`DELETE FROM execution_context_chain_entries WHERE context_id = ?`,
+				)
+				.bind(row.id),
+			db
+				.prepare(
+					`DELETE FROM execution_contexts WHERE id = ? AND revoked_at IS NOT NULL`,
+				)
+				.bind(row.id),
+		]),
+	).pipe(Effect.mapError(outboundCause))
+	yield* recordContextAudit(caller, row.id, 'deleted')
 	return { deleted: true, id: row.id, name: row.name }
-}
+})
 
 // ---------- sharing ----------
 
@@ -1139,15 +1329,16 @@ type ShareRow = {
 	command: number
 }
 
-export async function loadSharing(
+export const loadSharing = Effect.fn('service.loadSharing')(function* (
 	caller: ExecutionContextCaller,
 	row: ExecutionContextRow,
 ) {
 	const db = caller.env.APP_DB
-	const now = new Date().toISOString()
-	const grants = await db
-		.prepare(
-			`SELECT g.id, g.subject_type, g.subject_id, g.preset, u.username,
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const grants = yield* d1('service.loadSharing.all', () =>
+		db
+			.prepare(
+				`SELECT g.id, g.subject_type, g.subject_id, g.preset, u.username,
 				EXISTS (
 				  SELECT 1 FROM grant_permissions gp
 				  WHERE gp.grant_id = g.id AND gp.permission = '${executionContextCommandPermission}'
@@ -1166,16 +1357,19 @@ export async function loadSharing(
 			   AND g.subject_type IN ('user', 'team')
 			   AND (g.subject_type != 'team' OR t.id IS NOT NULL)
 			 ORDER BY g.created_at`,
-		)
-		.bind(row.id, caller.orgId, now)
-		.all<ShareRow>()
-	const attachments = await db
-		.prepare(
-			`SELECT a.org_id, a.all_members, o.slug FROM execution_context_org_attachments a
+			)
+			.bind(row.id, caller.orgId, now)
+			.all<ShareRow>(),
+	).pipe(Effect.mapError(outboundCause))
+	const attachments = yield* d1('service.loadSharing.all', () =>
+		db
+			.prepare(
+				`SELECT a.org_id, a.all_members, o.slug FROM execution_context_org_attachments a
 			 LEFT JOIN orgs o ON o.id = a.org_id AND o.deleted_at IS NULL WHERE a.context_id = ?`,
-		)
-		.bind(row.id)
-		.all<{ org_id: string; all_members: number; slug: string | null }>()
+			)
+			.bind(row.id)
+			.all<{ org_id: string; all_members: number; slug: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const allMembers =
 		row.org_id === caller.orgId
 			? row.all_members === 1
@@ -1223,16 +1417,21 @@ export async function loadSharing(
 			: grantViews.length > 0
 				? 'people'
 				: 'only_me'
-	const handles = await handlesFor(db, [row.operator_user_id])
+	const handles = yield* handlesFor(db, [row.operator_user_id])
 	const operatorHandle = handles.get(row.operator_user_id) ?? 'unknown'
 	const orgSlug = caller.request.org?.slug ?? caller.orgId
-	const members = await listOrgMembers(db, caller.orgId)
+	const members = yield* legacy('service.loadSharing.listOrgMembers', () =>
+		listOrgMembers(db, caller.orgId),
+	)
 	const teamIds = grants.results.flatMap((grant) =>
 		grant.subject_type === 'team' && grant.team_slug ? [grant.subject_id] : [],
 	)
 	const teamCovered = new Set<string>()
 	for (const teamId of teamIds) {
-		for (const member of await listTeamMembers(db, caller.orgId, teamId)) {
+		for (const member of yield* legacy(
+			'service.loadSharing.listTeamMembers',
+			() => listTeamMembers(db, caller.orgId, teamId),
+		)) {
 			if (member.username) teamCovered.add(member.username)
 		}
 	}
@@ -1260,34 +1459,38 @@ export async function loadSharing(
 			localNetwork: parseGrant(row).egress.mode === 'public-and-lan',
 		}),
 	}
-}
+})
 
-async function requireSharingReader(
+const requireSharingReader = Effect.fn('service.requireSharingReader')(
+	function* (caller: ExecutionContextCaller, ref: string) {
+		const loaded = yield* loadVisibleContext(caller, ref)
+		if (!canManageContext(loaded.access) && !isOrgOwner(caller)) {
+			return yield* Effect.fail(
+				new ExecutionContextError({
+					status: 403,
+					code: 'not_granted',
+					message:
+						'Only the operator, people with Manage, and org owners see sharing.',
+				}),
+			)
+		}
+		return loaded
+	},
+)
+
+export const getSharing = Effect.fn('service.getSharing')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 ) {
-	const loaded = await loadVisibleContext(caller, ref)
-	if (!canManageContext(loaded.access) && !isOrgOwner(caller)) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'not_granted',
-			message:
-				'Only the operator, people with Manage, and org owners see sharing.',
-		})
-	}
-	return loaded
-}
-
-export async function getSharing(caller: ExecutionContextCaller, ref: string) {
-	const { row, access } = await requireSharingReader(caller, ref)
+	const { row, access } = yield* requireSharingReader(caller, ref)
 	return {
 		id: row.id,
 		canAddShares: canManageContext(access),
-		sharing: await loadSharing(caller, row),
+		sharing: yield* loadSharing(caller, row),
 	}
-}
+})
 
-export async function setSharing(
+export const setSharing = Effect.fn('service.setSharing')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 	input: {
@@ -1300,50 +1503,58 @@ export async function setSharing(
 		allMembers?: boolean
 	},
 ) {
-	const { row, access } = await loadVisibleContext(caller, ref)
+	const { row, access } = yield* loadVisibleContext(caller, ref)
 	// Decision 13b: only the operator or a Manage holder adds; owners revoke only.
 	if (!canManageContext(access)) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'not_granted',
-			message:
-				'Only the operator or someone with Manage on this context can share it.',
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 403,
+				code: 'not_granted',
+				message:
+					'Only the operator or someone with Manage on this context can share it.',
+			}),
+		)
 	}
 	if ((input.add ?? []).some((share) => share.commands === true)) {
-		throw new ExecutionContextError({
-			status: 400,
-			code: 'commands_operator_only',
-			message:
-				"Host commands run only for this context's operator, so a share cannot include them. Share without `commands`.",
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 400,
+				code: 'commands_operator_only',
+				message:
+					"Host commands run only for this context's operator, so a share cannot include them. Share without `commands`.",
+			}),
+		)
 	}
 	const selfShare = selfShareError(
 		row.operator_user_id,
 		(input.add ?? []).map((share) => share.subject),
 	)
 	if (selfShare) {
-		throw new ExecutionContextError({
-			status: 400,
-			code: 'invalid_request',
-			message: selfShare,
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 400,
+				code: 'invalid_request',
+				message: selfShare,
+			}),
+		)
 	}
 	const db = caller.env.APP_DB
 	const audit = orgAuditWriterFromCaller(caller.env, caller.callerContext)
 	for (const share of input.add ?? []) {
-		await upsertGrant({
-			db,
-			orgId: caller.orgId,
-			resourceType: 'execution_context',
-			resourceId: row.id,
-			subject: share.subject,
-			preset: share.preset,
-			permissions: null,
-			createdByUserId: caller.userId,
-			audit,
-		})
-		await recordContextAudit(caller, row.id, 'share_added', {
+		yield* legacy('service.setSharing.upsertGrant', () =>
+			upsertGrant({
+				db,
+				orgId: caller.orgId,
+				resourceType: 'execution_context',
+				resourceId: row.id,
+				subject: share.subject,
+				preset: share.preset,
+				permissions: null,
+				createdByUserId: caller.userId,
+				audit,
+			}),
+		)
+		yield* recordContextAudit(caller, row.id, 'share_added', {
 			subject: share.subject,
 			preset: share.preset,
 		})
@@ -1351,144 +1562,170 @@ export async function setSharing(
 	if (input.allMembers !== undefined) {
 		const value = input.allMembers ? 1 : 0
 		// Compiled access derives Use from all_members, so a change recompiles.
-		await db.batch([
-			row.org_id === caller.orgId
-				? db
-						.prepare(
-							`UPDATE execution_contexts SET all_members = ? WHERE id = ? AND all_members != ?`,
-						)
-						.bind(value, row.id, value)
-				: db
-						.prepare(
-							`UPDATE execution_context_org_attachments SET all_members = ? WHERE context_id = ? AND org_id = ? AND all_members != ?`,
-						)
-						.bind(value, row.id, caller.orgId, value),
-			bumpAccessEpochStatement(db, caller.orgId, {
-				onlyIfPreviousChanged: true,
-			}),
-		])
-		await recordContextAudit(
+		yield* d1('service.setSharing.batch', () =>
+			db.batch([
+				row.org_id === caller.orgId
+					? db
+							.prepare(
+								`UPDATE execution_contexts SET all_members = ? WHERE id = ? AND all_members != ?`,
+							)
+							.bind(value, row.id, value)
+					: db
+							.prepare(
+								`UPDATE execution_context_org_attachments SET all_members = ? WHERE context_id = ? AND org_id = ? AND all_members != ?`,
+							)
+							.bind(value, row.id, caller.orgId, value),
+				bumpAccessEpochStatement(db, caller.orgId, {
+					onlyIfPreviousChanged: true,
+				}),
+			]),
+		).pipe(Effect.mapError(outboundCause))
+		yield* recordContextAudit(
 			caller,
 			row.id,
 			input.allMembers ? 'all_members_on' : 'all_members_off',
 		)
 		if (!input.allMembers)
-			await endLeasesWithoutAccess(caller.env, row, caller.orgId)
+			yield* endLeasesWithoutAccess(caller.env, row, caller.orgId)
 	}
-	const fresh = (await getExecutionContext(db, row.id)) ?? row
-	await refreshContextNotices(db, fresh, caller.orgId)
+	const fresh = (yield* getExecutionContext(db, row.id)) ?? row
+	yield* refreshContextNotices(db, fresh, caller.orgId)
 	return {
 		id: row.id,
 		canAddShares: true,
-		sharing: await loadSharing(caller, fresh),
+		sharing: yield* loadSharing(caller, fresh),
 	}
-}
+})
 
-export async function removeShare(
+export const removeShare = Effect.fn('service.removeShare')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 	grantId: string,
 ) {
-	const { row } = await requireSharingReader(caller, ref)
+	const { row } = yield* requireSharingReader(caller, ref)
 	const db = caller.env.APP_DB
-	const grant = await db
-		.prepare(
-			`SELECT id FROM grants WHERE id = ? AND org_id = ? AND resource_type = 'execution_context' AND resource_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(grantId, caller.orgId, row.id)
-		.first()
+	const grant = yield* d1('service.removeShare.first', () =>
+		db
+			.prepare(
+				`SELECT id FROM grants WHERE id = ? AND org_id = ? AND resource_type = 'execution_context' AND resource_id = ? AND deleted_at IS NULL`,
+			)
+			.bind(grantId, caller.orgId, row.id)
+			.first(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!grant) notFound()
-	await softDeleteGrant({
-		db,
-		orgId: caller.orgId,
-		grantId,
-		audit: orgAuditWriterFromCaller(caller.env, caller.callerContext),
-	})
-	await recordContextAudit(caller, row.id, 'share_removed', { grantId })
-	await endLeasesWithoutAccess(caller.env, row, caller.orgId)
-	return { id: row.id, sharing: await loadSharing(caller, row) }
-}
+	yield* legacy('service.removeShare.softDeleteGrant', () =>
+		softDeleteGrant({
+			db,
+			orgId: caller.orgId,
+			grantId,
+			audit: orgAuditWriterFromCaller(caller.env, caller.callerContext),
+		}),
+	)
+	yield* recordContextAudit(caller, row.id, 'share_removed', { grantId })
+	yield* endLeasesWithoutAccess(caller.env, row, caller.orgId)
+	return { id: row.id, sharing: yield* loadSharing(caller, row) }
+})
 
-export async function attachContext(
+export const attachContext = Effect.fn('service.attachContext')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 	targetOrgId: string,
 ) {
-	const { row, access } = await loadVisibleContext(caller, ref)
+	const { row, access } = yield* loadVisibleContext(caller, ref)
 	if (!access.isOperator) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'not_granted',
-			message: 'Only the operator can attach a context to another org.',
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 403,
+				code: 'not_granted',
+				message: 'Only the operator can attach a context to another org.',
+			}),
+		)
 	}
-	const membership = await caller.env.APP_DB.prepare(
-		`SELECT role FROM org_memberships WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
-	)
-		.bind(targetOrgId, caller.userId)
-		.first()
+	const membership = yield* d1('service.attachContext.first', () =>
+		caller.env.APP_DB.prepare(
+			`SELECT role FROM org_memberships WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
+		)
+			.bind(targetOrgId, caller.userId)
+			.first(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!membership) notFound()
-	await caller.env.APP_DB.prepare(
-		`INSERT INTO execution_context_org_attachments (context_id, org_id, attached_by_user_id, all_members, created_at)
+	yield* d1('service.attachContext.run', () =>
+		caller.env.APP_DB.prepare(
+			`INSERT INTO execution_context_org_attachments (context_id, org_id, attached_by_user_id, all_members, created_at)
 			 VALUES (?, ?, ?, 0, ?) ON CONFLICT DO NOTHING`,
-	)
-		.bind(row.id, targetOrgId, caller.userId, new Date().toISOString())
-		.run()
-	await recordContextAudit(caller, row.id, 'attached', { orgId: targetOrgId })
-	return { id: row.id, sharing: await loadSharing(caller, row) }
-}
+		)
+			.bind(
+				row.id,
+				targetOrgId,
+				caller.userId,
+				new Date(
+					Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+				).toISOString(),
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* recordContextAudit(caller, row.id, 'attached', { orgId: targetOrgId })
+	return { id: row.id, sharing: yield* loadSharing(caller, row) }
+})
 
-export async function detachContext(
+export const detachContext = Effect.fn('service.detachContext')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 	targetOrgId: string,
 ) {
-	const { row, access } = await loadVisibleContext(caller, ref)
+	const { row, access } = yield* loadVisibleContext(caller, ref)
 	const managerInTarget =
 		targetOrgId === caller.orgId && canManageContext(access)
 	if (!access.isOperator && !managerInTarget) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'not_granted',
-			message: 'Only the operator or a manager in that org can detach it.',
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 403,
+				code: 'not_granted',
+				message: 'Only the operator or a manager in that org can detach it.',
+			}),
+		)
 	}
 	const db = caller.env.APP_DB
-	await db.batch([
-		db
-			.prepare(
-				`DELETE FROM execution_context_org_attachments WHERE context_id = ? AND org_id = ?`,
-			)
-			.bind(row.id, targetOrgId),
-		db
-			.prepare(
-				`UPDATE grants SET deleted_at = ?, updated_at = ? WHERE resource_type = 'execution_context' AND resource_id = ? AND org_id = ? AND deleted_at IS NULL`,
-			)
-			.bind(
-				new Date().toISOString(),
-				new Date().toISOString(),
-				row.id,
-				targetOrgId,
-			),
-		// Unconditional: an all_members attachment grants Use with no grant row.
-		bumpAccessEpochStatement(db, targetOrgId),
-		db
-			.prepare(
-				`DELETE FROM execution_context_opt_ins WHERE context_id = ? AND org_id = ?`,
-			)
-			.bind(row.id, targetOrgId),
-	])
-	await endLeasesFor(caller.env, [row.id], {
+	yield* Effect.gen(function* () {
+		const argument11 = [
+			db
+				.prepare(
+					`DELETE FROM execution_context_org_attachments WHERE context_id = ? AND org_id = ?`,
+				)
+				.bind(row.id, targetOrgId),
+			db
+				.prepare(
+					`UPDATE grants SET deleted_at = ?, updated_at = ? WHERE resource_type = 'execution_context' AND resource_id = ? AND org_id = ? AND deleted_at IS NULL`,
+				)
+				.bind(
+					new Date(yield* Clock.currentTimeMillis).toISOString(),
+					new Date(yield* Clock.currentTimeMillis).toISOString(),
+					row.id,
+					targetOrgId,
+				),
+			// Unconditional: an all_members attachment grants Use with no grant row.
+			bumpAccessEpochStatement(db, targetOrgId),
+			db
+				.prepare(
+					`DELETE FROM execution_context_opt_ins WHERE context_id = ? AND org_id = ?`,
+				)
+				.bind(row.id, targetOrgId),
+		]
+		return yield* d1('service.detachContext.batch', () =>
+			db.batch(argument11),
+		).pipe(Effect.mapError(outboundCause))
+	})
+	yield* endLeasesFor(caller.env, [row.id], {
 		orgId: targetOrgId,
 		reason: 'access_lost',
 	})
-	await recordContextAudit(caller, row.id, 'detached', { orgId: targetOrgId })
+	yield* recordContextAudit(caller, row.id, 'detached', { orgId: targetOrgId })
 	return { id: row.id, detached: true, orgId: targetOrgId }
-}
+})
 
 // ---------- history ----------
 
-export async function listRuns(
+export const listRuns = Effect.fn('service.listRuns')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 	input: {
@@ -1499,18 +1736,20 @@ export async function listRuns(
 		since?: number
 	},
 ) {
-	const { row, access } = await loadVisibleContext(caller, ref)
+	const { row, access } = yield* loadVisibleContext(caller, ref)
 	if (!access.granted && !access.isOperator && !isOrgOwner(caller)) notFound()
 	const manager = canManageContext(access) || isOrgOwner(caller)
-	const page = await sessionStub(caller.env, row.id).listHistory({
-		orgId: caller.orgId,
-		...(manager ? {} : { viewerUserId: caller.userId }),
-		...(manager && input.requester ? { requester: input.requester } : {}),
-		...(input.outcome ? { outcome: input.outcome } : {}),
-		...(input.since ? { since: input.since } : {}),
-		...(input.cursor ? { cursor: input.cursor } : {}),
-		...(input.limit ? { limit: input.limit } : {}),
-	})
+	const page = yield* durableObject('service.listRuns.listHistory', () =>
+		sessionStub(caller.env, row.id).listHistory({
+			orgId: caller.orgId,
+			...(manager ? {} : { viewerUserId: caller.userId }),
+			...(manager && input.requester ? { requester: input.requester } : {}),
+			...(input.outcome ? { outcome: input.outcome } : {}),
+			...(input.since ? { since: input.since } : {}),
+			...(input.cursor ? { cursor: input.cursor } : {}),
+			...(input.limit ? { limit: input.limit } : {}),
+		}),
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		id: row.id,
 		scope: manager ? ('all' as const) : ('own' as const),
@@ -1530,68 +1769,74 @@ export async function listRuns(
 		})),
 		nextCursor: page.nextCursor,
 	}
-}
+})
 
 /**
  * Cancels one run on a context (`cancelReason: user_cancelled`). Managers
  * cancel anyone's run in this org; everyone else only their own. A run that
  * already ended is reported, not an error, so retries are safe.
  */
-export async function cancelContextRun(
-	caller: ExecutionContextCaller,
-	ref: string,
-	runId: string,
-) {
-	const { row, access } = await loadVisibleContext(caller, ref)
-	if (!access.granted && !access.isOperator && !isOrgOwner(caller)) notFound()
-	const manager = canManageContext(access) || isOrgOwner(caller)
-	const result = await sessionStub(caller.env, row.id).cancelRunFor({
-		runId,
-		orgId: caller.orgId,
-		...(manager ? {} : { requesterUserId: caller.userId }),
-	})
-	if (result.status === 'not_found') {
-		throw new ExecutionContextError({
-			status: 404,
-			code: 'not_found',
-			message: manager
-				? `No run ${runId} is in this context's history or queue.`
-				: `None of your runs on this context has id ${runId}. You can cancel only your own runs unless you manage the context.`,
+export const cancelContextRun = Effect.fn('service.cancelContextRun')(
+	function* (caller: ExecutionContextCaller, ref: string, runId: string) {
+		const { row, access } = yield* loadVisibleContext(caller, ref)
+		if (!access.granted && !access.isOperator && !isOrgOwner(caller)) notFound()
+		const manager = canManageContext(access) || isOrgOwner(caller)
+		const result = yield* durableObject(
+			'service.cancelContextRun.cancelRunFor',
+			() =>
+				sessionStub(caller.env, row.id).cancelRunFor({
+					runId,
+					orgId: caller.orgId,
+					...(manager ? {} : { requesterUserId: caller.userId }),
+				}),
+		).pipe(Effect.mapError(outboundCause))
+		if (result.status === 'not_found') {
+			return yield* Effect.fail(
+				new ExecutionContextError({
+					status: 404,
+					code: 'not_found',
+					message: manager
+						? `No run ${runId} is in this context's history or queue.`
+						: `None of your runs on this context has id ${runId}. You can cancel only your own runs unless you manage the context.`,
+				}),
+			)
+		}
+		if (result.status === 'starting') {
+			return yield* Effect.fail(
+				new ExecutionContextError({
+					status: 409,
+					code: 'invalid_request',
+					message:
+						'The run is still being handed to the machine. Try again in a few seconds.',
+				}),
+			)
+		}
+		if (result.status === 'finished') {
+			const state = result.state || 'finished'
+			return {
+				cancelled: false,
+				id: row.id,
+				runId,
+				state,
+				message: `The run already ended (${state}).`,
+			}
+		}
+		const queued = result.queued === true
+		yield* recordContextAudit(caller, row.id, 'run_cancelled', {
+			runId,
+			requesterUserId: result.requesterUserId ?? null,
+			queued,
 		})
-	}
-	if (result.status === 'starting') {
-		throw new ExecutionContextError({
-			status: 409,
-			code: 'invalid_request',
-			message:
-				'The run is still being handed to the machine. Try again in a few seconds.',
-		})
-	}
-	if (result.status === 'finished') {
-		const state = result.state || 'finished'
 		return {
-			cancelled: false,
+			cancelled: true,
 			id: row.id,
 			runId,
-			state,
-			message: `The run already ended (${state}).`,
+			state: 'cancelled' as const,
+			cancelReason: 'user_cancelled' as const,
+			queued,
 		}
-	}
-	const queued = result.queued === true
-	await recordContextAudit(caller, row.id, 'run_cancelled', {
-		runId,
-		requesterUserId: result.requesterUserId ?? null,
-		queued,
-	})
-	return {
-		cancelled: true,
-		id: row.id,
-		runId,
-		state: 'cancelled' as const,
-		cancelReason: 'user_cancelled' as const,
-		queued,
-	}
-}
+	},
+)
 
 const historyErrorNames: Partial<Record<string, string>> = {
 	failed: 'ExecutionContextRunFailed',
@@ -1664,50 +1909,70 @@ export function contextRunRecordFromHistory(input: {
  * Finds a person's run that started on one of the org's execution contexts.
  * Never throws: runGet only reaches this after a miss.
  */
-export async function findStartedContextRun(
-	env: Env,
-	input: { orgId: string; userId: string; runId: string },
-): Promise<RunRecord | null> {
-	try {
-		const rows = await listOrgExecutionContexts(env.APP_DB, input.orgId)
-		if (rows.length === 0) return null
-		const found = await Promise.all(
-			rows.map((row) =>
-				sessionStub(env, row.id)
-					.getStartedRun({
-						runId: input.runId,
-						requesterUserId: input.userId,
-						orgId: input.orgId,
-					})
-					.catch(() => null),
-			),
-		)
-		const hit = found.find((entry) => entry !== null)
-		return hit ? contextRunRecordFromHistory(hit) : null
-	} catch (error) {
-		console.warn('execution-context-run-lookup-failed', error)
-		return null
-	}
-}
+export const findStartedContextRun = Effect.fn('service.findStartedContextRun')(
+	function* (
+		env: Env,
+		input: { orgId: string; userId: string; runId: string },
+	): Effect.fn.Return<RunRecord | null, unknown> {
+		{
+			const attempt12 = yield* Effect.exit(
+				Effect.gen(function* () {
+					const rows = yield* listOrgExecutionContexts(env.APP_DB, input.orgId)
+					if (rows.length === 0) return null
+					const found = yield* Effect.forEach(
+						rows,
+						(row) =>
+							Effect.catchCause(
+								durableObject(
+									'service.findStartedContextRun.getStartedRun',
+									() =>
+										sessionStub(env, row.id).getStartedRun({
+											runId: input.runId,
+											requesterUserId: input.userId,
+											orgId: input.orgId,
+										}),
+								).pipe(Effect.mapError(outboundCause)),
+								() => Effect.succeed(null),
+							),
+						{ concurrency: 'unbounded' },
+					)
+					const hit = found.find((entry) => entry !== null)
+					return hit ? contextRunRecordFromHistory(hit) : null
+				}),
+			)
+			if (Exit.isFailure(attempt12)) {
+				const error = Cause.squash(attempt12.cause)
 
-export async function listAudit(
+				console.warn('execution-context-run-lookup-failed', error)
+				return null
+			}
+			return attempt12.value
+		}
+	},
+)
+
+export const listAudit = Effect.fn('service.listAudit')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 	input: { cursor?: number; limit?: number },
 ) {
-	const { row, access } = await loadVisibleContext(caller, ref)
+	const { row, access } = yield* loadVisibleContext(caller, ref)
 	if (!canManageContext(access) && !isOrgOwner(caller)) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'not_granted',
-			message: 'The audit log is for the operator, managers, and org owners.',
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 403,
+				code: 'not_granted',
+				message: 'The audit log is for the operator, managers, and org owners.',
+			}),
+		)
 	}
-	const page = await sessionStub(caller.env, row.id).listAudit({
-		orgId: caller.orgId,
-		...(input.cursor ? { cursor: input.cursor } : {}),
-		...(input.limit ? { limit: input.limit } : {}),
-	})
+	const page = yield* durableObject('service.listAudit', () =>
+		sessionStub(caller.env, row.id).listAudit({
+			orgId: caller.orgId,
+			...(input.cursor ? { cursor: input.cursor } : {}),
+			...(input.limit ? { limit: input.limit } : {}),
+		}),
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		id: row.id,
 		events: page.rows.map(({ detailJson, ...event }) => ({
@@ -1718,106 +1983,132 @@ export async function listAudit(
 		})),
 		nextCursor: page.nextCursor,
 	}
-}
+})
 
 // ---------- access loss ----------
 
 /** Ends leases on the given contexts, in batches (protocol 6.7). */
-export async function endLeasesFor(
+export const endLeasesFor = Effect.fn('service.endLeasesFor')(function* (
 	env: Env,
 	contextIds: ReadonlyArray<string>,
 	input: { userIds?: Array<string>; orgId?: string; reason: EcpCancelReason },
 ) {
 	const batchSize = 25
 	for (let index = 0; index < contextIds.length; index += batchSize) {
-		await Promise.all(
-			contextIds.slice(index, index + batchSize).map(async (ecid) => {
-				for (let attempt = 0; attempt < 2; attempt += 1) {
-					try {
-						await sessionStub(env, ecid).endLeases({
-							...(input.userIds ? { userIds: input.userIds } : {}),
-							...(input.orgId ? { orgId: input.orgId } : {}),
-							reason: input.reason,
-						})
-						return
-					} catch {
-						// Retry once; the per-hop check is the backstop.
+		yield* Effect.forEach(
+			contextIds.slice(index, index + batchSize),
+			(ecid) =>
+				Effect.gen(function* () {
+					for (let attempt = 0; attempt < 2; attempt += 1) {
+						{
+							const attempt13 = yield* Effect.exit(
+								Effect.gen(function* () {
+									yield* durableObject('service.endLeasesFor.endLeases', () =>
+										sessionStub(env, ecid).endLeases({
+											...(input.userIds ? { userIds: input.userIds } : {}),
+											...(input.orgId ? { orgId: input.orgId } : {}),
+											reason: input.reason,
+										}),
+									).pipe(Effect.mapError(outboundCause))
+									return { kind: 'return' as const, value: undefined }
+								}),
+							)
+							if (Exit.isFailure(attempt13)) {
+								// Retry once; the per-hop check is the backstop.
+							} else {
+								if (attempt13.value?.kind === 'return') {
+									return attempt13.value.value
+								}
+							}
+						}
 					}
-				}
-			}),
+				}),
+			{ concurrency: 'unbounded' },
 		)
 	}
-}
+})
 
 /** After a share narrows, end in-flight leases of requesters who lost access. */
-export async function endLeasesWithoutAccess(
-	env: Env,
-	row: ExecutionContextRow,
-	orgId: string,
-) {
-	let leases: Awaited<
-		ReturnType<ReturnType<typeof sessionStub>['activeLeases']>
-	>
-	try {
-		leases = await sessionStub(env, row.id).activeLeases()
-	} catch {
+export const endLeasesWithoutAccess = Effect.fn(
+	'service.endLeasesWithoutAccess',
+)(function* (env: Env, row: ExecutionContextRow, orgId: string) {
+	const attempt14 = yield* Effect.exit(
+		durableObject('service.endLeasesWithoutAccess.activeLeases', () =>
+			sessionStub(env, row.id).activeLeases(),
+		).pipe(Effect.mapError(outboundCause)),
+	)
+	if (Exit.isFailure(attempt14)) {
 		return
 	}
+	const leases = attempt14.value
 	const lost: Array<string> = []
 	for (const lease of leases) {
 		if (lease.orgId !== orgId) continue
-		const access = await loadContextAccess(env.APP_DB, row, {
+		const access = yield* loadContextAccess(env.APP_DB, row, {
 			userId: lease.requester.userId,
 			orgId,
 		})
 		if (!access.usable) lost.push(lease.requester.userId)
 	}
 	if (lost.length > 0)
-		await endLeasesFor(env, [row.id], {
+		yield* endLeasesFor(env, [row.id], {
 			userIds: lost,
 			orgId,
 			reason: 'access_lost',
 		})
-}
+})
 
 /** Contexts a person may hold leases on in an org (for membership hooks). */
-export async function contextIdsVisibleInOrg(db: D1Database, orgId: string) {
-	const rows = await listOrgExecutionContexts(db, orgId)
+export const contextIdsVisibleInOrg = Effect.fn(
+	'service.contextIdsVisibleInOrg',
+)(function* (db: D1Database, orgId: string) {
+	const rows = yield* listOrgExecutionContexts(db, orgId)
 	return rows.filter((row) => !row.revoked_at).map((row) => row.id)
-}
+})
 
 /**
  * Membership hook: someone left an org or a team, so end their in-flight
  * leases on that org's contexts. Best effort; the per-hop access check is
  * the backstop.
  */
-export async function endMemberExecutionContextLeases(
-	env: Env,
-	input: { orgId: string; userId: string },
-) {
-	try {
-		const ids = await contextIdsVisibleInOrg(env.APP_DB, input.orgId)
-		if (ids.length === 0) return
-		await endLeasesFor(env, ids, {
-			userIds: [input.userId],
-			orgId: input.orgId,
-			reason: 'access_lost',
-		})
-	} catch (error) {
-		console.error('execution-context-member-lease-end-failed', error)
+export const endMemberExecutionContextLeases = Effect.fn(
+	'service.endMemberExecutionContextLeases',
+)(function* (env: Env, input: { orgId: string; userId: string }) {
+	{
+		const attempt15 = yield* Effect.exit(
+			Effect.gen(function* () {
+				const ids = yield* contextIdsVisibleInOrg(env.APP_DB, input.orgId)
+				if (ids.length === 0)
+					return { kind: 'return' as const, value: undefined }
+				yield* endLeasesFor(env, ids, {
+					userIds: [input.userId],
+					orgId: input.orgId,
+					reason: 'access_lost',
+				})
+			}),
+		)
+		if (Exit.isFailure(attempt15)) {
+			const error = Cause.squash(attempt15.cause)
+
+			console.error('execution-context-member-lease-end-failed', error)
+		} else {
+			if (attempt15.value?.kind === 'return') {
+				return attempt15.value.value
+			}
+		}
 	}
-}
+})
 
 /**
  * Notices on the context page (ADR 0096): the viewer's own excess, and for
  * people who can act on it, every grantee's excess and the misconfigurations.
  */
-async function noticesView(
+const noticesView = Effect.fn('service.noticesView')(function* (
 	caller: ExecutionContextCaller,
 	row: ExecutionContextRow,
 	canAct: boolean,
 ) {
-	const notices = await listContextNotices(caller.env.APP_DB, {
+	const notices = yield* listContextNotices(caller.env.APP_DB, {
 		contextId: row.id,
 		orgId: caller.orgId,
 	})
@@ -1837,7 +2128,9 @@ async function noticesView(
 	const reviewIds = notices
 		.filter((notice) => notice.kind === 'elevation' && notice.subjectUserId)
 		.map((notice) => notice.subjectUserId!)
-	const handles = canAct ? await handlesFor(caller.env.APP_DB, reviewIds) : null
+	const handles = canAct
+		? yield* handlesFor(caller.env.APP_DB, reviewIds)
+		: null
 	return {
 		...(mine
 			? {
@@ -1867,7 +2160,7 @@ async function noticesView(
 				}
 			: {}),
 	}
-}
+})
 
 // ---------- daemon management ----------
 
@@ -1879,17 +2172,22 @@ function isOrgAdmin(caller: ExecutionContextCaller) {
 	return isOrgOwner(caller)
 }
 
-async function liveContext(caller: ExecutionContextCaller, ref: string) {
-	const loaded = await loadVisibleContext(caller, ref)
+const liveContext = Effect.fn('service.liveContext')(function* (
+	caller: ExecutionContextCaller,
+	ref: string,
+) {
+	const loaded = yield* loadVisibleContext(caller, ref)
 	if (loaded.row.revoked_at) {
-		throw new ExecutionContextError({
-			status: 409,
-			code: 'context_revoked',
-			message: `${loaded.row.name} was revoked.`,
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 409,
+				code: 'context_revoked',
+				message: `${loaded.row.name} was revoked.`,
+			}),
+		)
 	}
 	return loaded
-}
+})
 
 function requireManage(
 	caller: ExecutionContextCaller,
@@ -1910,58 +2208,68 @@ function requireManage(
 	})
 }
 
-export async function pauseView(
+export const pauseView = Effect.fn('service.pauseView')(function* (
 	db: D1Database,
 	row: ExecutionContextRow,
-): Promise<ExecutionContextPause | null> {
+): Effect.fn.Return<ExecutionContextPause | null, unknown> {
 	if (!row.paused_at) return null
 	const by = row.paused_by_user_id
-		? ((await handlesFor(db, [row.paused_by_user_id])).get(
+		? ((yield* handlesFor(db, [row.paused_by_user_id])).get(
 				row.paused_by_user_id,
 			) ?? null)
 		: null
 	return { at: row.paused_at, by, reason: row.pause_reason ?? null }
-}
+})
 
 /**
  * Server-side pause (remote "stop"): routing skips the context, queued runs
  * fail, host commands are refused; the daemon stays connected. Org
  * owners/admins may pause as a kill switch but not resume.
  */
-export async function pauseContext(
+export const pauseContext = Effect.fn('service.pauseContext')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 	input: { reason?: string | null; cancelRuns?: boolean } = {},
 ) {
-	const { row, access } = await liveContext(caller, ref)
+	const { row, access } = yield* liveContext(caller, ref)
 	requireManage(caller, access, 'Pausing', { orgAdmin: true })
 	const reason = input.reason?.trim().slice(0, pauseReasonMax) || null
 	const db = caller.env.APP_DB
-	const at = row.paused_at ?? new Date().toISOString()
+	const at =
+		row.paused_at ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 	if (!row.paused_at) {
-		await db
-			.prepare(
-				`UPDATE execution_contexts SET paused_at = ?, paused_by_user_id = ?, pause_reason = ? WHERE id = ?`,
-			)
-			.bind(at, caller.userId, reason, row.id)
-			.run()
+		yield* d1('service.pauseContext.run', () =>
+			db
+				.prepare(
+					`UPDATE execution_contexts SET paused_at = ?, paused_by_user_id = ?, pause_reason = ? WHERE id = ?`,
+				)
+				.bind(at, caller.userId, reason, row.id)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
 	}
-	const fresh = (await getExecutionContext(db, row.id)) ?? row
-	const paused = await pauseView(db, fresh)
-	await sessionStub(caller.env, row.id).setPaused({ paused, name: row.name })
+	const fresh = (yield* getExecutionContext(db, row.id)) ?? row
+	const paused = yield* pauseView(db, fresh)
+	yield* durableObject('service.pauseContext.setPaused', () =>
+		sessionStub(caller.env, row.id).setPaused({ paused, name: row.name }),
+	).pipe(Effect.mapError(outboundCause))
 	let cancelled = 0
 	if (input.cancelRuns) {
 		const stub = sessionStub(caller.env, row.id)
-		for (const lease of await stub.activeLeases()) {
-			const result = await stub.cancel({
-				runId: lease.runId,
-				reason: 'user_cancelled',
-			})
+		for (const lease of yield* durableObject(
+			'service.pauseContext.activeLeases',
+			() => stub.activeLeases(),
+		).pipe(Effect.mapError(outboundCause))) {
+			const result = yield* durableObject('service.pauseContext.cancel', () =>
+				stub.cancel({
+					runId: lease.runId,
+					reason: 'user_cancelled',
+				}),
+			).pipe(Effect.mapError(outboundCause))
 			if (result.cancelled) cancelled += 1
 		}
 	}
 	if (!row.paused_at) {
-		await recordContextAudit(caller, row.id, 'paused', {
+		yield* recordContextAudit(caller, row.id, 'paused', {
 			...(reason ? { reason } : {}),
 			...(input.cancelRuns ? { cancelledRuns: cancelled } : {}),
 		})
@@ -1974,35 +2282,39 @@ export async function pauseContext(
 		...(input.cancelRuns ? { cancelledRuns: cancelled } : {}),
 		note: `Kody routes no runs to ${row.name} until it is resumed: chains skip it, queued runs fail, and host commands are refused. Runs already in flight ${input.cancelRuns ? 'were cancelled' : 'finish'}. Resume with \`kody daemon resume --context ${row.name}\` or executionContextResume.`,
 	}
-}
+})
 
-export async function resumeContext(
+export const resumeContext = Effect.fn('service.resumeContext')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 ) {
-	const { row, access } = await liveContext(caller, ref)
+	const { row, access } = yield* liveContext(caller, ref)
 	requireManage(caller, access, 'Resuming')
 	const db = caller.env.APP_DB
 	if (row.paused_at) {
-		await db
-			.prepare(
-				`UPDATE execution_contexts SET paused_at = NULL, paused_by_user_id = NULL, pause_reason = NULL WHERE id = ?`,
-			)
-			.bind(row.id)
-			.run()
-		await recordContextAudit(caller, row.id, 'resumed')
+		yield* d1('service.resumeContext.run', () =>
+			db
+				.prepare(
+					`UPDATE execution_contexts SET paused_at = NULL, paused_by_user_id = NULL, pause_reason = NULL WHERE id = ?`,
+				)
+				.bind(row.id)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		yield* recordContextAudit(caller, row.id, 'resumed')
 	}
-	await sessionStub(caller.env, row.id).setPaused({
-		paused: null,
-		name: row.name,
-	})
+	yield* durableObject('service.resumeContext.setPaused', () =>
+		sessionStub(caller.env, row.id).setPaused({
+			paused: null,
+			name: row.name,
+		}),
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		id: row.id,
 		name: row.name,
 		paused: null,
 		wasPaused: Boolean(row.paused_at),
 	}
-}
+})
 
 const controlErrorText: Record<string, (name: string) => string> = {
 	context_offline: (name) =>
@@ -2018,46 +2330,54 @@ const controlErrorText: Record<string, (name: string) => string> = {
 	context_revoked: (name) => `${name} was revoked.`,
 }
 
-async function daemonControl(
+const daemonControl = Effect.fn('service.daemonControl')(function* (
 	caller: ExecutionContextCaller,
 	row: ExecutionContextRow,
 	op: string,
 	args: Record<string, unknown> = {},
 	timeoutMs?: number,
 ) {
-	const result = await sessionStub(caller.env, row.id).control({
-		op,
-		args,
-		...(timeoutMs ? { timeoutMs } : {}),
-	})
+	const result = yield* durableObject('service.daemonControl.control', () =>
+		sessionStub(caller.env, row.id).control({
+			op,
+			args,
+			...(timeoutMs ? { timeoutMs } : {}),
+		}),
+	).pipe(Effect.mapError(outboundCause))
 	if ('data' in result) return result.data as Record<string, unknown>
 	const failed = result as { code: string; message?: string }
 	const code = failed.code as keyof typeof controlErrorText
-	throw new ExecutionContextError({
-		status: code === 'context_offline' || code === 'daemon_timeout' ? 503 : 409,
-		code: (controlErrorText[code]
-			? code
-			: 'daemon_control_failed') as ExecutionContextErrorCode,
-		message:
-			controlErrorText[code]?.(row.name) ??
-			`${row.name} could not do that: ${failed.message ?? failed.code}.`,
-	})
-}
+	return yield* Effect.fail(
+		new ExecutionContextError({
+			status:
+				code === 'context_offline' || code === 'daemon_timeout' ? 503 : 409,
+			code: (controlErrorText[code]
+				? code
+				: 'daemon_control_failed') as ExecutionContextErrorCode,
+			message:
+				controlErrorText[code]?.(row.name) ??
+				`${row.name} could not do that: ${failed.message ?? failed.code}.`,
+		}),
+	)
+})
 
 /** Live daemon snapshot: state, version, manager, problems, pause. */
-export async function daemonStatus(
+export const daemonStatus = Effect.fn('service.daemonStatus')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 ) {
-	const { row, access } = await loadVisibleContext(caller, ref)
+	const { row, access } = yield* loadVisibleContext(caller, ref)
 	const db = caller.env.APP_DB
-	const live = await liveStatus(caller.env, row)
-	const paused = await pauseView(db, row)
+	const live = yield* liveStatus(caller.env, row)
+	const paused = yield* pauseView(db, row)
 	const detailed =
 		access.isOperator || canManageContext(access) || isOrgAdmin(caller)
 	let daemon: Record<string, unknown> | null = null
 	if (detailed && live.status === 'online') {
-		daemon = await daemonControl(caller, row, 'status').catch(() => null)
+		daemon = yield* Effect.catchCause(
+			daemonControl(caller, row, 'status'),
+			() => Effect.succeed(null),
+		)
 	}
 	return {
 		id: row.id,
@@ -2076,45 +2396,45 @@ export async function daemonStatus(
 		client: { name: row.client_name, version: row.client_version },
 		...(detailed ? { daemon } : {}),
 	}
-}
+})
 
-export async function daemonRestart(
+export const daemonRestart = Effect.fn('service.daemonRestart')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 ) {
-	const { row, access } = await liveContext(caller, ref)
+	const { row, access } = yield* liveContext(caller, ref)
 	requireManage(caller, access, 'Restarting the daemon')
-	const data = await daemonControl(caller, row, 'restart')
-	await recordContextAudit(caller, row.id, 'daemon_restarted')
+	const data = yield* daemonControl(caller, row, 'restart')
+	yield* recordContextAudit(caller, row.id, 'daemon_restarted')
 	return { id: row.id, name: row.name, ...data }
-}
+})
 
-export async function daemonUpdate(
+export const daemonUpdate = Effect.fn('service.daemonUpdate')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 ) {
-	const { row, access } = await liveContext(caller, ref)
+	const { row, access } = yield* liveContext(caller, ref)
 	requireManage(caller, access, 'Updating the daemon')
-	const data = await daemonControl(caller, row, 'update', {}, 45_000)
-	await recordContextAudit(
+	const data = yield* daemonControl(caller, row, 'update', {}, 45_000)
+	yield* recordContextAudit(
 		caller,
 		row.id,
 		'daemon_update_checked',
 		typeof data.version === 'string' ? { version: data.version } : {},
 	)
 	return { id: row.id, name: row.name, ...data }
-}
+})
 
 /** Remote config: concurrency cap (a grant limit, works offline) and auto-update (live). */
-export async function daemonConfig(
+export const daemonConfig = Effect.fn('service.daemonConfig')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 	input: { maxConcurrent?: number; autoUpdate?: 'on' | 'off' },
 ) {
-	const { row, access } = await liveContext(caller, ref)
+	const { row, access } = yield* liveContext(caller, ref)
 	requireManage(caller, access, 'Changing daemon config')
 	if (input.maxConcurrent !== undefined) {
-		await updateContext(caller, row.id, {
+		yield* updateContext(caller, row.id, {
 			grant: {
 				limits: {
 					...parseGrant(row).limits,
@@ -2125,49 +2445,51 @@ export async function daemonConfig(
 	}
 	let autoUpdate: unknown = undefined
 	if (input.autoUpdate) {
-		const data = await daemonControl(caller, row, 'auto-update', {
+		const data = yield* daemonControl(caller, row, 'auto-update', {
 			enabled: input.autoUpdate === 'on',
 		})
 		autoUpdate = data.autoUpdate ?? input.autoUpdate
-		await recordContextAudit(caller, row.id, 'daemon_config_changed', {
+		yield* recordContextAudit(caller, row.id, 'daemon_config_changed', {
 			autoUpdate: input.autoUpdate,
 		})
 	}
-	const fresh = (await getExecutionContext(caller.env.APP_DB, row.id)) ?? row
+	const fresh = (yield* getExecutionContext(caller.env.APP_DB, row.id)) ?? row
 	return {
 		id: row.id,
 		name: row.name,
 		maxConcurrent: parseGrant(fresh).limits.maxConcurrent,
 		...(autoUpdate !== undefined ? { autoUpdate } : {}),
 	}
-}
+})
 
 /** Recent daemon log lines: operator only, at most 500. */
-export async function daemonLogs(
+export const daemonLogs = Effect.fn('service.daemonLogs')(function* (
 	caller: ExecutionContextCaller,
 	ref: string,
 	input: { lines?: number } = {},
 ) {
-	const { row, access } = await liveContext(caller, ref)
+	const { row, access } = yield* liveContext(caller, ref)
 	if (!access.isOperator) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'not_granted',
-			message: `Only ${row.name}'s operator can read its daemon log (it can include host paths and command output).`,
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 403,
+				code: 'not_granted',
+				message: `Only ${row.name}'s operator can read its daemon log (it can include host paths and command output).`,
+			}),
+		)
 	}
 	const lines = Math.max(
 		1,
 		Math.min(daemonLogLinesMax, Math.floor(input.lines ?? 100)),
 	)
-	const data = await daemonControl(caller, row, 'logs', { lines })
+	const data = yield* daemonControl(caller, row, 'logs', { lines })
 	const raw: Array<unknown> = Array.isArray(data.lines) ? data.lines : []
 	const logLines = raw
 		.filter((line): line is string => typeof line === 'string')
 		.slice(-lines)
 		.map((line) => line.slice(0, 2000))
-	await recordContextAudit(caller, row.id, 'daemon_logs_read', {
+	yield* recordContextAudit(caller, row.id, 'daemon_logs_read', {
 		lines: logLines.length,
 	})
 	return { id: row.id, name: row.name, lines: logLines }
-}
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -92,17 +93,19 @@ test('skill reads deduplicate retries, preserve attribution, isolate organizatio
 	const exported: SkillReadEvent[] = []
 	let cursor: string | undefined
 	do {
-		const page = await exportRunRecords({
-			env,
-			userId,
-			startAfter: cursor,
-			pageSize: 2,
-		})
+		const page = await runEdge(
+			exportRunRecords({
+				env,
+				userId,
+				startAfter: cursor,
+				pageSize: 2,
+			}),
+		)
 		exported.push(...page.skillReads)
 		cursor = page.nextStartAfter ?? undefined
 	} while (cursor)
 	expect(exported.map((row) => row.id)).toEqual(['a', 'b', 'c', 'd', 'old'])
-	await clearRunRecords({ env, userId })
+	await runEdge(clearRunRecords({ env, userId }))
 	expect((await log.skillReadSummary(input)).instructionReads).toBe(0)
 	expect(
 		(await runLogRpc({ env, userId: otherId }).skillReadSummary(input))

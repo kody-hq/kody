@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	ownerIdFromStored,
@@ -24,7 +26,13 @@ vi.mock('./jobs-data.ts', () => ({
 }))
 
 vi.mock('./service.ts', () => ({
-	createPackageJobCallerContext: mockCreatePackageJobCallerContext,
+	createPackageJobCallerContext: (
+		...args: Parameters<typeof mockCreatePackageJobCallerContext>
+	) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(mockCreatePackageJobCallerContext(...args)),
+			catch: (cause) => cause,
+		}),
 	serializeCallerContext: mockSerializeCallerContext,
 }))
 
@@ -122,11 +130,13 @@ test('backfill dryRun counts repairs without writing; apply rebuilds package cal
 	mockUpdateJobCallerContextJson.mockResolvedValue(true)
 
 	mockListJobsPage.mockResolvedValueOnce([damagedRow()])
-	const dry = await backfillJobCallerContextPackageIds({
-		env,
-		dryRun: true,
-		baseUrl: 'https://admin.example.com',
-	})
+	const dry = await runEdge(
+		backfillJobCallerContextPackageIds({
+			env,
+			dryRun: true,
+			baseUrl: 'https://admin.example.com',
+		}),
+	)
 	expect(dry.counts).toMatchObject({
 		scanned: 1,
 		repaired: 1,
@@ -138,11 +148,13 @@ test('backfill dryRun counts repairs without writing; apply rebuilds package cal
 
 	const damaged = damagedRow()
 	mockListJobsPage.mockResolvedValueOnce([damaged])
-	const applied = await backfillJobCallerContextPackageIds({
-		env,
-		dryRun: false,
-		baseUrl: 'https://admin.example.com',
-	})
+	const applied = await runEdge(
+		backfillJobCallerContextPackageIds({
+			env,
+			dryRun: false,
+			baseUrl: 'https://admin.example.com',
+		}),
+	)
 	expect(applied.counts.repaired).toBe(1)
 	expect(mockCreatePackageJobCallerContext).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -169,11 +181,13 @@ test('backfill dryRun counts repairs without writing; apply rebuilds package cal
 			}),
 		},
 	])
-	const again = await backfillJobCallerContextPackageIds({
-		env,
-		dryRun: false,
-		baseUrl: 'https://example.com',
-	})
+	const again = await runEdge(
+		backfillJobCallerContextPackageIds({
+			env,
+			dryRun: false,
+			baseUrl: 'https://example.com',
+		}),
+	)
 	expect(again.counts).toMatchObject({
 		repaired: 0,
 		alreadyOk: 1,

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -30,18 +31,20 @@ async function recordFailure(input: {
 		name: 'secret-run-name',
 		packageId: input.packageId ?? null,
 	}
-	await finishRunRecord({
-		env,
-		handle: {
-			id: crypto.randomUUID(),
-			userId: input.userId,
-			startedAt: iso(input.startedAtMs),
-			persistence: 'eager',
-			context,
-		},
-		status: input.status ?? 'error',
-		error: input.status === 'success' ? undefined : new Error(input.message),
-	})
+	await runEdge(
+		finishRunRecord({
+			env,
+			handle: {
+				id: crypto.randomUUID(),
+				userId: input.userId,
+				startedAt: iso(input.startedAtMs),
+				persistence: 'eager',
+				context,
+			},
+			status: input.status ?? 'error',
+			error: input.status === 'success' ? undefined : new Error(input.message),
+		}),
+	)
 }
 
 test('summarizePackageFailures counts header-only refusals and flagged failures without returning messages', async () => {
@@ -90,15 +93,17 @@ test('summarizePackageFailures counts header-only refusals and flagged failures 
 		message: headerRefusal,
 	})
 
-	const summary = await summarizePackageFailures({
-		env,
-		userId,
-		window: {
-			since: iso(windowStartMs),
-			until: iso(windowStartMs + 60 * minuteMs),
-			packageIds: ['pkg-flagged', 'pkg-quiet'],
-		},
-	})
+	const summary = await runEdge(
+		summarizePackageFailures({
+			env,
+			userId,
+			window: {
+				since: iso(windowStartMs),
+				until: iso(windowStartMs + 60 * minuteMs),
+				packageIds: ['pkg-flagged', 'pkg-quiet'],
+			},
+		}),
+	)
 
 	const byPackage = new Map(summary.packages.map((row) => [row.packageId, row]))
 	expect(byPackage.get('pkg-refused')).toEqual({

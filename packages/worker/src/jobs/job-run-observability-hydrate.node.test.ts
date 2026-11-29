@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -12,9 +14,15 @@ const getJobRunObservabilityBatch = vi.hoisted(() => vi.fn())
 
 vi.mock('#worker/run-records/service.ts', () => ({
 	getJobRunObservability: (...args: Array<unknown>) =>
-		getJobRunObservability(...args),
+		Effect.tryPromise({
+			try: () => Promise.resolve(getJobRunObservability(...args)),
+			catch: (cause) => cause,
+		}),
 	getJobRunObservabilityBatch: (...args: Array<unknown>) =>
-		getJobRunObservabilityBatch(...args),
+		Effect.tryPromise({
+			try: () => Promise.resolve(getJobRunObservabilityBatch(...args)),
+			catch: (cause) => cause,
+		}),
 }))
 
 function createJobView(overrides: Partial<JobView> = {}): JobView {
@@ -118,11 +126,13 @@ test('job view hydrate overlays RunLog outcomes for point and batch reads', asyn
 		},
 	])
 
-	const point = await hydrateJobViewFromRunLog({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		job: createJobView({ id: 'job-1' }),
-	})
+	const point = await runEdge(
+		hydrateJobViewFromRunLog({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			job: createJobView({ id: 'job-1' }),
+		}),
+	)
 	expect(getJobRunObservability).toHaveBeenCalledWith({
 		env,
 		userId: ownerIdFromStored('user-1'),
@@ -134,21 +144,23 @@ test('job view hydrate overlays RunLog outcomes for point and batch reads', asyn
 		lastDurationMs: 12,
 	})
 
-	const batch = await hydrateJobViewsFromRunLog({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		jobs: [
-			createJobView({ id: 'job-a' }),
-			createJobView({
-				id: 'job-b',
-				lastRunError: 'stale D1 error',
-				lastDurationMs: 999,
-				runCount: 9,
-				successCount: 8,
-				errorCount: 1,
-			}),
-		],
-	})
+	const batch = await runEdge(
+		hydrateJobViewsFromRunLog({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			jobs: [
+				createJobView({ id: 'job-a' }),
+				createJobView({
+					id: 'job-b',
+					lastRunError: 'stale D1 error',
+					lastDurationMs: 999,
+					runCount: 9,
+					successCount: 8,
+					errorCount: 1,
+				}),
+			],
+		}),
+	)
 	expect(getJobRunObservabilityBatch).toHaveBeenCalledWith({
 		env,
 		userId: ownerIdFromStored('user-1'),

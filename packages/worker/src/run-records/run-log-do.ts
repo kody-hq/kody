@@ -1,3 +1,14 @@
+// effect-edge: Cloudflare RPC and lifecycle callbacks
+import * as Result from 'effect/Result'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+
 import {
 	IllegalStateTransitionError,
 	isState,
@@ -465,14 +476,25 @@ function serializeJson(value: unknown, maxBytes = runRecordMaxJsonBytes) {
 
 function parseJsonRecord(value: unknown): Record<string, unknown> {
 	if (typeof value !== 'string' || value.length === 0) return {}
-	try {
-		const parsed = JSON.parse(value) as unknown
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+	{
+		const attempt1 = Result.try({
+			try: () => {
+				const parsed = JSON.parse(value) as unknown
+				if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+					return { kind: 'return' as const, value: {} }
+				}
+				return {
+					kind: 'return' as const,
+					value: parsed as Record<string, unknown>,
+				}
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt1)) {
 			return {}
+		} else {
+			return attempt1.success.value
 		}
-		return parsed as Record<string, unknown>
-	} catch {
-		return {}
 	}
 }
 
@@ -485,18 +507,27 @@ function encodeCursor(payload: CursorPayload) {
 }
 
 function decodeCursor(cursor: string): CursorPayload | null {
-	try {
-		const parsed = JSON.parse(atob(cursor)) as unknown
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+	{
+		const attempt2 = Result.try({
+			try: () => {
+				const parsed = JSON.parse(atob(cursor)) as unknown
+				if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+					return { kind: 'return' as const, value: null }
+				}
+				const record = parsed as Record<string, unknown>
+				const startedAt = record['startedAt']
+				const id = record['id']
+				if (typeof startedAt !== 'string' || typeof id !== 'string')
+					return { kind: 'return' as const, value: null }
+				return { kind: 'return' as const, value: { startedAt, id } }
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt2)) {
 			return null
+		} else {
+			return attempt2.success.value
 		}
-		const record = parsed as Record<string, unknown>
-		const startedAt = record['startedAt']
-		const id = record['id']
-		if (typeof startedAt !== 'string' || typeof id !== 'string') return null
-		return { startedAt, id }
-	} catch {
-		return null
 	}
 }
 
@@ -641,14 +672,26 @@ function mapStartedByColumns(
 
 function parseProfileChainColumn(value: SqlStorageValue | undefined) {
 	if (typeof value !== 'string' || !value) return null
-	try {
-		const parsed: unknown = JSON.parse(value)
-		return Array.isArray(parsed) &&
-			parsed.every((entry) => typeof entry === 'string')
-			? (parsed as Array<string>)
-			: null
-	} catch {
-		return null
+	{
+		const attempt3 = Result.try({
+			try: () => {
+				const parsed: unknown = JSON.parse(value)
+				return {
+					kind: 'return' as const,
+					value:
+						Array.isArray(parsed) &&
+						parsed.every((entry) => typeof entry === 'string')
+							? (parsed as Array<string>)
+							: null,
+				}
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt3)) {
+			return null
+		} else {
+			return attempt3.success.value
+		}
 	}
 }
 
@@ -842,30 +885,53 @@ class RunLogBase extends DurableObject<Env> {
 			},
 		})
 		this.sql = this.sqlStats.wrap(ctx.storage.sql)
-		this.ctx.blockConcurrencyWhile(async () => {
-			this.initializeSchema()
-			this.ensureRunCountMeta()
-			// Observe existing alarm only — never arm in the constructor.
-			// An unvisited DO never runs (platform constraint); the first write
-			// re-converges via ensureRetentionAlarm after clearing idle.
-			this.retentionAlarmArmed = (await this.ctx.storage.getAlarm()) != null
-		})
+		this.ctx.blockConcurrencyWhile(() =>
+			runEdge(
+				Effect.gen({ self: this }, function* () {
+					this.initializeSchema()
+					this.ensureRunCountMeta()
+					// Observe existing alarm only — never arm in the constructor.
+					// An unvisited DO never runs (platform constraint); the first write
+					// re-converges via ensureRetentionAlarm after clearing idle.
+					this.retentionAlarmArmed =
+						(yield* durableObject('run-log-do.run-log-do.getAlarm', () =>
+							this.ctx.storage.getAlarm(),
+						).pipe(Effect.mapError(outboundCause))) != null
+				}),
+			),
+		)
 	}
 
-	async recordSkillRead(event: SkillReadEvent): Promise<void> {
-		insertSkillRead(this.sql, event)
+	recordSkillRead(event: SkillReadEvent): Promise<void> {
+		return runEdge(
+			Effect.sync(() => {
+				insertSkillRead(this.sql, event)
+			}),
+		)
 	}
-	async skillReadSummary(input: {
+	skillReadSummary(input: {
 		since: string
 		packageIds: Array<string>
 	}): Promise<SkillReadSummary> {
-		return summarizeSkillReads(this.sql, input)
+		return runEdge(
+			Effect.sync(() => {
+				return summarizeSkillReads(this.sql, input)
+			}),
+		)
 	}
-	async recordPackageAppCpuSample(sample: PackageAppCpuSample): Promise<void> {
-		insertPackageAppCpuSample(this.sql, sample)
+	recordPackageAppCpuSample(sample: PackageAppCpuSample): Promise<void> {
+		return runEdge(
+			Effect.sync(() => {
+				insertPackageAppCpuSample(this.sql, sample)
+			}),
+		)
 	}
-	async packageAppCpuSummary(): Promise<PackageAppCpuSummary> {
-		return summarizePackageAppCpuSampleRows(this.sql)
+	packageAppCpuSummary(): Promise<PackageAppCpuSummary> {
+		return runEdge(
+			Effect.sync(() => {
+				return summarizePackageAppCpuSampleRows(this.sql)
+			}),
+		)
 	}
 
 	private initializeSchema() {
@@ -1138,7 +1204,11 @@ class RunLogBase extends DurableObject<Env> {
 			if (this.getMeta(metaRunDayCountsSinceKey) == null) {
 				this.setMeta(
 					metaRunDayCountsSinceKey,
-					utcDayToMetaInt(new Date().toISOString().slice(0, 10)),
+					utcDayToMetaInt(
+						new Date(Clock.Clock.defaultValue().currentTimeMillisUnsafe())
+							.toISOString()
+							.slice(0, 10),
+					),
 				)
 			}
 		}
@@ -1198,10 +1268,16 @@ class RunLogBase extends DurableObject<Env> {
 			'triaged_at',
 			'triaged_by',
 		] as const) {
-			try {
-				this.sql.exec(`ALTER TABLE runs ADD COLUMN ${column} TEXT`)
-			} catch {
-				// Column already present on a partially migrated object.
+			{
+				const attempt4 = Result.try({
+					try: () => {
+						this.sql.exec(`ALTER TABLE runs ADD COLUMN ${column} TEXT`)
+					},
+					catch: (error) => error,
+				})
+				if (Result.isFailure(attempt4)) {
+					// Column already present on a partially migrated object.
+				}
 			}
 		}
 	}
@@ -1220,10 +1296,16 @@ class RunLogBase extends DurableObject<Env> {
 			'started_by_profile_id',
 			'started_by_profile_chain',
 		] as const) {
-			try {
-				this.sql.exec(`ALTER TABLE runs ADD COLUMN ${column} TEXT`)
-			} catch {
-				// Column already present on a partially migrated object.
+			{
+				const attempt5 = Result.try({
+					try: () => {
+						this.sql.exec(`ALTER TABLE runs ADD COLUMN ${column} TEXT`)
+					},
+					catch: (error) => error,
+				})
+				if (Result.isFailure(attempt5)) {
+					// Column already present on a partially migrated object.
+				}
 			}
 		}
 	}
@@ -1234,10 +1316,16 @@ class RunLogBase extends DurableObject<Env> {
 	 * their deadline). Existing rows keep NULL.
 	 */
 	private migrateRunsStaleAfterForV21() {
-		try {
-			this.sql.exec(`ALTER TABLE runs ADD COLUMN stale_after TEXT`)
-		} catch {
-			// Column already present on a partially migrated object.
+		{
+			const attempt6 = Result.try({
+				try: () => {
+					this.sql.exec(`ALTER TABLE runs ADD COLUMN stale_after TEXT`)
+				},
+				catch: (error) => error,
+			})
+			if (Result.isFailure(attempt6)) {
+				// Column already present on a partially migrated object.
+			}
 		}
 	}
 
@@ -1248,10 +1336,16 @@ class RunLogBase extends DurableObject<Env> {
 			'started_by_client',
 			'started_by_label',
 		] as const) {
-			try {
-				this.sql.exec(`ALTER TABLE runs ADD COLUMN ${column} TEXT`)
-			} catch {
-				// Column already present on a partially migrated object.
+			{
+				const attempt7 = Result.try({
+					try: () => {
+						this.sql.exec(`ALTER TABLE runs ADD COLUMN ${column} TEXT`)
+					},
+					catch: (error) => error,
+				})
+				if (Result.isFailure(attempt7)) {
+					// Column already present on a partially migrated object.
+				}
 			}
 		}
 	}
@@ -1262,12 +1356,18 @@ class RunLogBase extends DurableObject<Env> {
 	 * One-time backfill may scan `run_logs`; afterward reads use the column.
 	 */
 	private migrateRunsLogCountForV11() {
-		try {
-			this.sql.exec(
-				`ALTER TABLE runs ADD COLUMN log_count INTEGER NOT NULL DEFAULT 0`,
-			)
-		} catch {
-			// Column already present on a partially migrated object.
+		{
+			const attempt8 = Result.try({
+				try: () => {
+					this.sql.exec(
+						`ALTER TABLE runs ADD COLUMN log_count INTEGER NOT NULL DEFAULT 0`,
+					)
+				},
+				catch: (error) => error,
+			})
+			if (Result.isFailure(attempt8)) {
+				// Column already present on a partially migrated object.
+			}
 		}
 		this.sql.exec(
 			`UPDATE runs
@@ -1283,12 +1383,18 @@ class RunLogBase extends DurableObject<Env> {
 	 * longer than the webhook ack retry budget).
 	 */
 	private migrateInvocationLedgerClaimOwnerForV12() {
-		try {
-			this.sql.exec(
-				`ALTER TABLE package_invocation_ledger ADD COLUMN claim_owner TEXT`,
-			)
-		} catch {
-			// Column already present on a partially migrated object.
+		{
+			const attempt9 = Result.try({
+				try: () => {
+					this.sql.exec(
+						`ALTER TABLE package_invocation_ledger ADD COLUMN claim_owner TEXT`,
+					)
+				},
+				catch: (error) => error,
+			})
+			if (Result.isFailure(attempt9)) {
+				// Column already present on a partially migrated object.
+			}
 		}
 	}
 
@@ -1298,23 +1404,35 @@ class RunLogBase extends DurableObject<Env> {
 	 * Rows queued before this column stay NULL (they were never pinned).
 	 */
 	private migrateWorkflowProjectionProgressForV24() {
-		try {
-			this.sql.exec(
-				`ALTER TABLE workflow_projections ADD COLUMN progress_json TEXT`,
-			)
-		} catch {
-			// Column already present on a partially migrated object.
+		{
+			const attempt10 = Result.try({
+				try: () => {
+					this.sql.exec(
+						`ALTER TABLE workflow_projections ADD COLUMN progress_json TEXT`,
+					)
+				},
+				catch: (error) => error,
+			})
+			if (Result.isFailure(attempt10)) {
+				// Column already present on a partially migrated object.
+			}
 		}
 	}
 
 	private migrateWorkflowProjectionSourceRevisionForV14() {
 		for (const column of ['enqueued_commit', 'source_revision']) {
-			try {
-				this.sql.exec(
-					`ALTER TABLE workflow_projections ADD COLUMN ${column} TEXT`,
-				)
-			} catch {
-				// Column already present on a partially migrated object.
+			{
+				const attempt11 = Result.try({
+					try: () => {
+						this.sql.exec(
+							`ALTER TABLE workflow_projections ADD COLUMN ${column} TEXT`,
+						)
+					},
+					catch: (error) => error,
+				})
+				if (Result.isFailure(attempt11)) {
+					// Column already present on a partially migrated object.
+				}
 			}
 		}
 	}
@@ -1397,12 +1515,25 @@ class RunLogBase extends DurableObject<Env> {
 	 * rethrowing so the next read reloads.
 	 */
 	private transactionSyncWithMetaCache<T>(fn: () => T): T {
-		try {
-			return this.ctx.storage.transactionSync(fn)
-		} catch (error) {
-			this.runCountCache = null
-			this.finishesSinceRetentionCache = null
-			throw error
+		{
+			const attempt12 = Result.try({
+				try: () => {
+					return {
+						kind: 'return' as const,
+						value: this.ctx.storage.transactionSync(fn),
+					}
+				},
+				catch: (error) => error,
+			})
+			if (Result.isFailure(attempt12)) {
+				const error = attempt12.failure
+
+				this.runCountCache = null
+				this.finishesSinceRetentionCache = null
+				throw error
+			} else {
+				return attempt12.success.value
+			}
 		}
 	}
 
@@ -1875,7 +2006,8 @@ class RunLogBase extends DurableObject<Env> {
 		idempotencyKey?: string | null
 		staleAfter?: string | null
 	}): boolean {
-		const nowMs = input.nowMs ?? Date.now()
+		const nowMs =
+			input.nowMs ?? Clock.Clock.defaultValue().currentTimeMillisUnsafe()
 		const ttlDueAtMs = this.staleRunningDueAtMs({ ...input, staleAfter: null })
 		if (ttlDueAtMs == null || nowMs < ttlDueAtMs) return false
 		const staleAfter =
@@ -1935,7 +2067,11 @@ class RunLogBase extends DurableObject<Env> {
 			.toArray()[0]
 		if (!existing || existing.status !== 'running') return
 
-		const finishedAt = input.finishedAt ?? new Date().toISOString()
+		const finishedAt =
+			input.finishedAt ??
+			new Date(
+				Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+			).toISOString()
 		const startedMs = Date.parse(input.startedAt)
 		const finishedMs = Date.parse(finishedAt)
 		const durationMs =
@@ -2033,7 +2169,7 @@ class RunLogBase extends DurableObject<Env> {
 	 * keep the day-scale TTL.
 	 */
 	private reconcileStaleRunning() {
-		const nowMs = Date.now()
+		const nowMs = Clock.Clock.defaultValue().currentTimeMillisUnsafe()
 		const finishedAt = new Date(nowMs).toISOString()
 		// Per-surface cutoffs keep long-lived job/workflow rows from filling the
 		// batch and starving short-lived execute/export rows.
@@ -2203,7 +2339,7 @@ class RunLogBase extends DurableObject<Env> {
 			this.getRunCount() > runRecordMaxRunsPerUser &&
 			this.hasCapEvictableRun()
 		) {
-			return Date.now()
+			return Clock.Clock.defaultValue().currentTimeMillisUnsafe()
 		}
 
 		let next: number | null = null
@@ -2352,7 +2488,9 @@ class RunLogBase extends DurableObject<Env> {
 		// still converges once they pass the stale TTL.
 		this.reconcileStaleRunning()
 
-		const cutoff = new Date(Date.now() - retentionMs).toISOString()
+		const cutoff = new Date(
+			Clock.Clock.defaultValue().currentTimeMillisUnsafe() - retentionMs,
+		).toISOString()
 		const expired = this.sql
 			.exec<{ id: string }>(
 				`SELECT id FROM runs
@@ -2415,7 +2553,9 @@ class RunLogBase extends DurableObject<Env> {
 	 * Cap eviction never touches this table.
 	 */
 	private pruneRunDayCountsForRetention() {
-		const cutoffDay = new Date(Date.now() - retentionMs)
+		const cutoffDay = new Date(
+			Clock.Clock.defaultValue().currentTimeMillisUnsafe() - retentionMs,
+		)
 			.toISOString()
 			.slice(0, 10)
 		this.sql.exec(`DELETE FROM run_day_counts WHERE day < ?`, cutoffDay)
@@ -2428,7 +2568,9 @@ class RunLogBase extends DurableObject<Env> {
 	 * the in-flight guard. Batched so one retention pass stays bounded.
 	 */
 	private pruneInvocationLedgerForRetention() {
-		const cutoff = new Date(Date.now() - ledgerRetentionMs).toISOString()
+		const cutoff = new Date(
+			Clock.Clock.defaultValue().currentTimeMillisUnsafe() - ledgerRetentionMs,
+		).toISOString()
 		for (const status of packageInvocationLedgerTerminalStatuses) {
 			this.sql.exec(
 				`DELETE FROM package_invocation_ledger
@@ -2454,7 +2596,8 @@ class RunLogBase extends DurableObject<Env> {
 	private pruneWorkflowProjectionsForRetention() {
 		this.pruneStaleCreatingWorkflowProjections()
 		const cutoff = new Date(
-			Date.now() - workflowProjectionRetentionMs,
+			Clock.Clock.defaultValue().currentTimeMillisUnsafe() -
+				workflowProjectionRetentionMs,
 		).toISOString()
 		for (const status of workflowProjectionTerminalStatuses) {
 			this.sql.exec(
@@ -2476,7 +2619,8 @@ class RunLogBase extends DurableObject<Env> {
 	/** Drop `creating` rows whose `updated_at` is older than the creating TTL. */
 	private pruneStaleCreatingWorkflowProjections() {
 		const cutoff = new Date(
-			Date.now() - workflowProjectionCreatingTtlMs,
+			Clock.Clock.defaultValue().currentTimeMillisUnsafe() -
+				workflowProjectionCreatingTtlMs,
 		).toISOString()
 		this.sql.exec(
 			`DELETE FROM workflow_projections
@@ -2501,101 +2645,140 @@ class RunLogBase extends DurableObject<Env> {
 		}
 	}
 
-	private async ensureRetentionAlarm() {
-		const overCap = this.getRunCount() > runRecordMaxRunsPerUser
-		if (this.retentionAlarmArmed && !overCap) return
-		if (!this.retentionAlarmArmed && this.retentionIdleConfirmed && !overCap) {
-			return
-		}
+	private ensureRetentionAlarm() {
+		return Effect.gen({ self: this }, function* () {
+			const overCap = this.getRunCount() > runRecordMaxRunsPerUser
+			if (this.retentionAlarmArmed && !overCap) return
+			if (
+				!this.retentionAlarmArmed &&
+				this.retentionIdleConfirmed &&
+				!overCap
+			) {
+				return
+			}
 
-		const next = this.nextRetentionDueAtMs()
-		if (next == null) {
-			this.retentionIdleConfirmed = true
-			this.retentionAlarmArmed = false
-			return
-		}
+			const next = this.nextRetentionDueAtMs()
+			if (next == null) {
+				this.retentionIdleConfirmed = true
+				this.retentionAlarmArmed = false
+				return
+			}
 
-		this.retentionIdleConfirmed = false
-		const alarmAt = this.retentionAlarmAt(next)
-		const existing = await this.ctx.storage.getAlarm()
-		// Keep a soon-enough existing wake only when it is not later than the
-		// new due-time. A leftover empty-pass backoff (15s–15min) must not
-		// delay over-cap eviction after a finish creates an evictable row.
-		if (
-			existing != null &&
-			existing <= alarmAt + 1_000 &&
-			Math.abs(existing - alarmAt) < runRecordRetentionAlarmMs
-		) {
+			this.retentionIdleConfirmed = false
+			const alarmAt = this.retentionAlarmAt(next)
+			const existing = yield* durableObject(
+				'run-log-do.ensureRetentionAlarm.getAlarm',
+				() => this.ctx.storage.getAlarm(),
+			).pipe(Effect.mapError(outboundCause))
+			// Keep a soon-enough existing wake only when it is not later than the
+			// new due-time. A leftover empty-pass backoff (15s–15min) must not
+			// delay over-cap eviction after a finish creates an evictable row.
+			if (
+				existing != null &&
+				existing <= alarmAt + 1_000 &&
+				Math.abs(existing - alarmAt) < runRecordRetentionAlarmMs
+			) {
+				this.retentionAlarmArmed = true
+				return
+			}
+			yield* durableObject('run-log-do.ensureRetentionAlarm.setAlarm', () =>
+				this.ctx.storage.setAlarm(alarmAt),
+			).pipe(Effect.mapError(outboundCause))
 			this.retentionAlarmArmed = true
-			return
-		}
-		await this.ctx.storage.setAlarm(alarmAt)
-		this.retentionAlarmArmed = true
+		})
 	}
 
 	/** Soonest allowed wake for a due-time: not in the past, not before the pass floor. */
 	private retentionAlarmAt(dueAtMs: number): number {
 		return Math.max(
 			dueAtMs,
-			Date.now() + 1_000,
+			Clock.Clock.defaultValue().currentTimeMillisUnsafe() + 1_000,
 			this.lastRetentionPassAtMs + runRecordRetentionMinPassIntervalMs,
 		)
 	}
 
-	async alarm(): Promise<void> {
-		this.lastRetentionPassAtMs = Date.now()
-		const { runDeletes } = this.enforceRetention()
-		const overCap = this.getRunCount() > runRecordMaxRunsPerUser
-		const next = this.nextRetentionDueAtMs()
-		if (next == null) {
-			this.retentionAlarmArmed = false
-			this.retentionIdleConfirmed = true
-			this.resetRetentionEmptyBackoff()
-			return
-		}
-		const dueImmediately = next <= Date.now() + 1_000
-		if (runDeletes === 0 && (overCap || dueImmediately)) {
-			const backoffMs = this.nextRetentionEmptyBackoffMs()
-			await this.ctx.storage.setAlarm(Date.now() + backoffMs)
-			this.retentionAlarmArmed = true
-			this.retentionIdleConfirmed = false
-			return
-		}
-		this.resetRetentionEmptyBackoff()
-		await this.ctx.storage.setAlarm(this.retentionAlarmAt(next))
-		this.retentionAlarmArmed = true
-		this.retentionIdleConfirmed = false
+	alarm(): Promise<void> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.lastRetentionPassAtMs = yield* Clock.currentTimeMillis
+				const { runDeletes } = this.enforceRetention()
+				const overCap = this.getRunCount() > runRecordMaxRunsPerUser
+				const next = this.nextRetentionDueAtMs()
+				if (next == null) {
+					this.retentionAlarmArmed = false
+					this.retentionIdleConfirmed = true
+					this.resetRetentionEmptyBackoff()
+					return
+				}
+				const dueImmediately = next <= (yield* Clock.currentTimeMillis) + 1_000
+				if (runDeletes === 0 && (overCap || dueImmediately)) {
+					const backoffMs = this.nextRetentionEmptyBackoffMs()
+					yield* Effect.gen({ self: this }, function* () {
+						const argument13 = (yield* Clock.currentTimeMillis) + backoffMs
+						return yield* durableObject('run-log-do.alarm.setAlarm', () =>
+							this.ctx.storage.setAlarm(argument13),
+						).pipe(Effect.mapError(outboundCause))
+					})
+					this.retentionAlarmArmed = true
+					this.retentionIdleConfirmed = false
+					return
+				}
+				this.resetRetentionEmptyBackoff()
+				yield* durableObject('run-log-do.alarm.setAlarm', () =>
+					this.ctx.storage.setAlarm(this.retentionAlarmAt(next)),
+				).pipe(Effect.mapError(outboundCause))
+				this.retentionAlarmArmed = true
+				this.retentionIdleConfirmed = false
+			}),
+		)
 	}
 
-	async getRecoveryBookmark(input: {
+	getRecoveryBookmark(input: {
 		timestampMs: number
 	}): Promise<{ bookmark: string }> {
-		return await getRecoveryBookmark(this.ctx, input, {
-			environment: this.env,
-		})
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				return yield* legacy('run-log-do.getRecoveryBookmark', () =>
+					getRecoveryBookmark(this.ctx, input, {
+						environment: this.env,
+					}),
+				)
+			}),
+		)
 	}
 
-	async restoreToBookmark(input: {
+	restoreToBookmark(input: {
 		bookmark: string
 	}): Promise<{ undoBookmark: string }> {
-		return await restoreToBookmark(this.ctx, input, {
-			objectKind: 'run-log',
-			environment: this.env,
-		})
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				return yield* legacy('run-log-do.restoreToBookmark', () =>
+					restoreToBookmark(this.ctx, input, {
+						objectKind: 'run-log',
+						environment: this.env,
+					}),
+				)
+			}),
+		)
 	}
 
 	/**
 	 * `staleAfter` holds the running row past its surface TTL until then (an
 	 * execution context ends its runs by their deadline).
 	 */
-	async startRun(input: {
+	startRun(input: {
 		run: RunLogRowInput
 		staleAfter?: string | null
 	}): Promise<{ ok: true }> {
-		this.insertRunningRun(input.run)
-		if (input.staleAfter) this.holdRunningUntil(input.run.id, input.staleAfter)
-		await this.ensureRetentionAlarm()
-		return { ok: true }
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.insertRunningRun(input.run)
+				if (input.staleAfter)
+					this.holdRunningUntil(input.run.id, input.staleAfter)
+				yield* this.ensureRetentionAlarm()
+				return { ok: true }
+			}),
+		)
 	}
 
 	/**
@@ -2604,37 +2787,45 @@ class RunLogBase extends DurableObject<Env> {
 	 * was killed frees it without a release call. DO RPCs are serialized, so
 	 * count-then-insert is race-free.
 	 */
-	async claimPackageEventSlot(input: {
+	claimPackageEventSlot(input: {
 		id: string
 		limit: number
 		expiresAt: string
 	}): Promise<{ claimed: boolean; inFlight: number }> {
-		const sql = this.sql
-		sql.exec(
-			`DELETE FROM package_event_slots WHERE expires_at <= ?`,
-			new Date().toISOString(),
-		)
-		const inFlight =
-			Number(
-				sql
-					.exec<{ count: number }>(
-						`SELECT COUNT(*) AS count FROM package_event_slots WHERE id != ?`,
-						input.id,
-					)
-					.one().count,
-			) || 0
-		if (inFlight >= input.limit) return { claimed: false, inFlight }
-		sql.exec(
-			`INSERT INTO package_event_slots (id, expires_at) VALUES (?, ?)
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const sql = this.sql
+				sql.exec(
+					`DELETE FROM package_event_slots WHERE expires_at <= ?`,
+					new Date(yield* Clock.currentTimeMillis).toISOString(),
+				)
+				const inFlight =
+					Number(
+						sql
+							.exec<{ count: number }>(
+								`SELECT COUNT(*) AS count FROM package_event_slots WHERE id != ?`,
+								input.id,
+							)
+							.one().count,
+					) || 0
+				if (inFlight >= input.limit) return { claimed: false, inFlight }
+				sql.exec(
+					`INSERT INTO package_event_slots (id, expires_at) VALUES (?, ?)
 			ON CONFLICT(id) DO UPDATE SET expires_at = excluded.expires_at`,
-			input.id,
-			input.expiresAt,
+					input.id,
+					input.expiresAt,
+				)
+				return { claimed: true, inFlight }
+			}),
 		)
-		return { claimed: true, inFlight }
 	}
 
-	async releasePackageEventSlot(input: { id: string }): Promise<void> {
-		this.sql.exec(`DELETE FROM package_event_slots WHERE id = ?`, input.id)
+	releasePackageEventSlot(input: { id: string }): Promise<void> {
+		return runEdge(
+			Effect.sync(() => {
+				this.sql.exec(`DELETE FROM package_event_slots WHERE id = ?`, input.id)
+			}),
+		)
 	}
 
 	/**
@@ -2650,57 +2841,61 @@ class RunLogBase extends DurableObject<Env> {
 	 * finished with a real outcome is left alone, so a redelivery after the
 	 * finish still finds that outcome.
 	 */
-	async startWebhookDeliveryAttempt(input: {
+	startWebhookDeliveryAttempt(input: {
 		run: RunLogRowInput
 		staleAfter: string
 		limit: number
 	}): Promise<{ started: boolean; inFlight: number }> {
-		const inFlight =
-			Number(
-				this.sql
-					.exec<{ count: number }>(
-						`SELECT COUNT(*) AS count FROM runs
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const inFlight =
+					Number(
+						this.sql
+							.exec<{ count: number }>(
+								`SELECT COUNT(*) AS count FROM runs
 						WHERE status = 'running' AND surface = 'webhook' AND id != ?
 							AND stale_after > ?
 							AND json_extract(metadata_json, '$.state') = 'started'`,
-						input.run.id,
-						new Date().toISOString(),
-					)
-					.one().count,
-			) || 0
-		if (inFlight >= input.limit) return { started: false, inFlight }
-		const previous = this.getRunStatusAndStartedAt(input.run.id)
-		const healed =
-			previous?.status === 'error' &&
-			this.sql
-				.exec<{ error_name: string | null }>(
-					`SELECT error_name FROM runs WHERE id = ? LIMIT 1`,
-					input.run.id,
-				)
-				.toArray()[0]?.error_name === runRecordPlatformInterruptedErrorName
-		if (previous && healed) {
-			this.transactionSyncWithMetaCache(() => {
-				this.upsertRun(input.run, 'replace')
-				this.applyRunDayCountTransition({
-					previousStatus: previous.status,
-					previousStartedAt: previous.startedAt,
-					run: input.run,
+								input.run.id,
+								new Date(yield* Clock.currentTimeMillis).toISOString(),
+							)
+							.one().count,
+					) || 0
+				if (inFlight >= input.limit) return { started: false, inFlight }
+				const previous = this.getRunStatusAndStartedAt(input.run.id)
+				const healed =
+					previous?.status === 'error' &&
+					this.sql
+						.exec<{ error_name: string | null }>(
+							`SELECT error_name FROM runs WHERE id = ? LIMIT 1`,
+							input.run.id,
+						)
+						.toArray()[0]?.error_name === runRecordPlatformInterruptedErrorName
+				if (previous && healed) {
+					this.transactionSyncWithMetaCache(() => {
+						this.upsertRun(input.run, 'replace')
+						this.applyRunDayCountTransition({
+							previousStatus: previous.status,
+							previousStartedAt: previous.startedAt,
+							run: input.run,
+						})
+					})
+					this.retentionIdleConfirmed = false
+					this.retentionAlarmArmed = false
+					this.invalidateReadMemos()
+					this.resetRetentionEmptyBackoff()
+				} else {
+					this.insertRunningRun(input.run)
+				}
+				this.holdRunningUntil(input.run.id, input.staleAfter)
+				yield* this.updateRunningMetadataEffect({
+					runId: input.run.id,
+					metadataJson: input.run.metadataJson,
 				})
-			})
-			this.retentionIdleConfirmed = false
-			this.retentionAlarmArmed = false
-			this.invalidateReadMemos()
-			this.resetRetentionEmptyBackoff()
-		} else {
-			this.insertRunningRun(input.run)
-		}
-		this.holdRunningUntil(input.run.id, input.staleAfter)
-		await this.updateRunningMetadata({
-			runId: input.run.id,
-			metadataJson: input.run.metadataJson,
-		})
-		await this.ensureRetentionAlarm()
-		return { started: true, inFlight }
+				yield* this.ensureRetentionAlarm()
+				return { started: true, inFlight }
+			}),
+		)
 	}
 
 	/**
@@ -2709,154 +2904,175 @@ class RunLogBase extends DurableObject<Env> {
 	 * separate lock. Callers that need keyed execute replay use this instead of
 	 * fire-and-forget `startRun`.
 	 */
-	async claimRun(input: { run: RunLogRowInput }): Promise<{
+	claimRun(input: { run: RunLogRowInput }): Promise<{
 		claimed: boolean
 		run: RunRecord
 	}> {
-		const key = input.run.idempotencyKey?.trim() || null
-		if (key) {
-			const existing = this.findRunByIdempotencyKey({
-				idempotencyKey: key,
-				surface: input.run.surface,
-			})
-			if (existing) {
-				if (
-					existing.status === 'running' &&
-					isScheduledJobIdempotencyKey(existing.idempotencyKey) &&
-					this.isStaleRunning({
-						id: existing.id,
-						surface: existing.surface,
-						startedAt: existing.startedAt,
-						idempotencyKey: existing.idempotencyKey,
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const key = input.run.idempotencyKey?.trim() || null
+				if (key) {
+					const existing = this.findRunByIdempotencyKey({
+						idempotencyKey: key,
+						surface: input.run.surface,
 					})
-				) {
-					// Release the stranded scheduled-tick key (interrupt + clear
-					// idempotency) so this claim can still execute the occurrence
-					// instead of soft-retrying or replaying a terminal interrupt.
-					this.markRunningInterrupted({
-						id: existing.id,
-						surface: existing.surface,
-						idempotencyKey: existing.idempotencyKey,
-						startedAt: existing.startedAt,
-					})
-				} else {
-					// Heal stranded `running` owners before refusing the claim so a
-					// keyed retry after an isolate death is not stuck on inProgress
-					// forever. Terminal rows (including reconciled platform
-					// interrupts) still own the key for replay.
-					return {
-						claimed: false,
-						run: this.healStaleRunningRecord(existing),
+					if (existing) {
+						if (
+							existing.status === 'running' &&
+							isScheduledJobIdempotencyKey(existing.idempotencyKey) &&
+							this.isStaleRunning({
+								id: existing.id,
+								surface: existing.surface,
+								startedAt: existing.startedAt,
+								idempotencyKey: existing.idempotencyKey,
+							})
+						) {
+							// Release the stranded scheduled-tick key (interrupt + clear
+							// idempotency) so this claim can still execute the occurrence
+							// instead of soft-retrying or replaying a terminal interrupt.
+							this.markRunningInterrupted({
+								id: existing.id,
+								surface: existing.surface,
+								idempotencyKey: existing.idempotencyKey,
+								startedAt: existing.startedAt,
+							})
+						} else {
+							// Heal stranded `running` owners before refusing the claim so a
+							// keyed retry after an isolate death is not stuck on inProgress
+							// forever. Terminal rows (including reconciled platform
+							// interrupts) still own the key for replay.
+							return {
+								claimed: false,
+								run: this.healStaleRunningRecord(existing),
+							}
+						}
 					}
 				}
-			}
-		}
-		this.insertRunningRun(input.run)
-		await this.ensureRetentionAlarm()
-		const inserted =
-			(await this.getRun({ runId: input.run.id }))?.run ??
-			mapRunRow(
-				{
-					id: input.run.id,
-					surface: input.run.surface,
-					status: input.run.status,
-					name: input.run.name,
-					package_id: input.run.packageId,
-					package_kody_id: input.run.kodyId,
-					source_id: input.run.sourceId,
-					published_commit: input.run.publishedCommit,
-					storage_id: input.run.storageId,
-					job_id: input.run.jobId,
-					workflow_id: input.run.workflowId,
-					invocation_id: input.run.invocationId,
-					session_id: input.run.sessionId,
-					idempotency_key: input.run.idempotencyKey,
-					parent_run_id: input.run.parentRunId,
-					started_at: input.run.startedAt,
-					finished_at: input.run.finishedAt,
-					duration_ms: input.run.durationMs,
-					error_name: input.run.errorName,
-					error_message: input.run.errorMessage,
-					metadata_json: input.run.metadataJson,
-				},
-				0,
-			)
-		return { claimed: true, run: inserted }
+				this.insertRunningRun(input.run)
+				yield* this.ensureRetentionAlarm()
+				const inserted =
+					(yield* this.getRunEffect({ runId: input.run.id }))?.run ??
+					mapRunRow(
+						{
+							id: input.run.id,
+							surface: input.run.surface,
+							status: input.run.status,
+							name: input.run.name,
+							package_id: input.run.packageId,
+							package_kody_id: input.run.kodyId,
+							source_id: input.run.sourceId,
+							published_commit: input.run.publishedCommit,
+							storage_id: input.run.storageId,
+							job_id: input.run.jobId,
+							workflow_id: input.run.workflowId,
+							invocation_id: input.run.invocationId,
+							session_id: input.run.sessionId,
+							idempotency_key: input.run.idempotencyKey,
+							parent_run_id: input.run.parentRunId,
+							started_at: input.run.startedAt,
+							finished_at: input.run.finishedAt,
+							duration_ms: input.run.durationMs,
+							error_name: input.run.errorName,
+							error_message: input.run.errorMessage,
+							metadata_json: input.run.metadataJson,
+						},
+						0,
+					)
+				return { claimed: true, run: inserted }
+			}),
+		)
 	}
 
 	/**
 	 * Replace a still-`running` row's metadata so keyed retries see details
 	 * learned after the claim (for example the execute routing outcome).
 	 */
-	async updateRunningMetadata(input: {
+	updateRunningMetadata(input: {
 		runId: string
 		metadataJson: string
 	}): Promise<{ updated: boolean }> {
-		const cursor = this.sql.exec(
-			`UPDATE runs SET metadata_json = ?, updated_at = ?
+		return runEdge(this.updateRunningMetadataEffect(input))
+	}
+	private updateRunningMetadataEffect(input: {
+		runId: string
+		metadataJson: string
+	}): Effect.Effect<{ updated: boolean }, unknown> {
+		return Effect.gen({ self: this }, function* () {
+			const cursor = this.sql.exec(
+				`UPDATE runs SET metadata_json = ?, updated_at = ?
 			WHERE id = ? AND status = 'running'`,
-			clampMetadataJson(input.metadataJson || '{}'),
-			new Date().toISOString(),
-			input.runId,
-		)
-		const updated = cursor.rowsWritten > 0
-		if (updated) this.invalidateReadMemos()
-		return { updated }
+				clampMetadataJson(input.metadataJson || '{}'),
+				new Date(yield* Clock.currentTimeMillis).toISOString(),
+				input.runId,
+			)
+			const updated = cursor.rowsWritten > 0
+			if (updated) this.invalidateReadMemos()
+			return { updated }
+		})
 	}
 
-	async getRunByIdempotencyKey(input: {
+	getRunByIdempotencyKey(input: {
 		idempotencyKey: string
 		surface?: RunSurface | null
 	}): Promise<RunRecord | null> {
-		const key = input.idempotencyKey.trim()
-		if (!key) return null
-		const existing = this.findRunByIdempotencyKey({
-			idempotencyKey: key,
-			surface: input.surface ?? null,
-		})
-		if (!existing) return null
-		return this.healStaleRunningRecord(existing)
+		return runEdge(
+			Effect.sync(() => {
+				const key = input.idempotencyKey.trim()
+				if (!key) return null
+				const existing = this.findRunByIdempotencyKey({
+					idempotencyKey: key,
+					surface: input.surface ?? null,
+				})
+				if (!existing) return null
+				return this.healStaleRunningRecord(existing)
+			}),
+		)
 	}
 
 	/**
 	 * Delete a still-`running` row (and its logs) so a failed setup path can
 	 * release an idempotency key without poisoning later retries.
 	 */
-	async deleteRunIfRunning(input: {
+	deleteRunIfRunning(input: { runId: string }): Promise<{ deleted: boolean }> {
+		return runEdge(this.deleteRunIfRunningEffect(input))
+	}
+	private deleteRunIfRunningEffect(input: {
 		runId: string
-	}): Promise<{ deleted: boolean }> {
-		const row = this.sql
-			.exec<{
-				status: string
-				surface: string
-				started_at: string
-				parent_run_id: string | null
-			}>(
-				`SELECT status, surface, started_at, parent_run_id
+	}): Effect.Effect<{ deleted: boolean }, unknown> {
+		return Effect.gen({ self: this }, function* () {
+			const row = this.sql
+				.exec<{
+					status: string
+					surface: string
+					started_at: string
+					parent_run_id: string | null
+				}>(
+					`SELECT status, surface, started_at, parent_run_id
 				FROM runs WHERE id = ? LIMIT 1`,
-				input.runId,
-			)
-			.toArray()[0]
-		if (!row || row.status !== 'running') {
-			return { deleted: false }
-		}
-		const surface = isRunSurface(row.surface) ? row.surface : 'execute'
-		const parentRunId =
-			row.parent_run_id == null ? null : String(row.parent_run_id)
-		if (this.countsTowardDashboard({ surface, parentRunId })) {
-			// Same clamp as applyRunDayCountTransition: abandon must decrement
-			// the floor day when start was clamped up from a pre-migration day.
-			this.adjustRunDayCount({
-				day: this.runDayCountDayFromStartedAt(String(row.started_at)),
-				surface,
-				status: 'running',
-				delta: -1,
-			})
-		}
-		this.deleteRunsByIds([input.runId])
-		this.retentionIdleConfirmed = false
-		await this.ensureRetentionAlarm()
-		return { deleted: true }
+					input.runId,
+				)
+				.toArray()[0]
+			if (!row || row.status !== 'running') {
+				return { deleted: false }
+			}
+			const surface = isRunSurface(row.surface) ? row.surface : 'execute'
+			const parentRunId =
+				row.parent_run_id == null ? null : String(row.parent_run_id)
+			if (this.countsTowardDashboard({ surface, parentRunId })) {
+				// Same clamp as applyRunDayCountTransition: abandon must decrement
+				// the floor day when start was clamped up from a pre-migration day.
+				this.adjustRunDayCount({
+					day: this.runDayCountDayFromStartedAt(String(row.started_at)),
+					surface,
+					status: 'running',
+					delta: -1,
+				})
+			}
+			this.deleteRunsByIds([input.runId])
+			this.retentionIdleConfirmed = false
+			yield* this.ensureRetentionAlarm()
+			return { deleted: true }
+		})
 	}
 
 	private getRunStatusAndStartedAt(
@@ -2979,7 +3195,11 @@ class RunLogBase extends DurableObject<Env> {
 			packageId: input.run.packageId,
 			surface: input.run.surface,
 			reachedAt:
-				input.run.finishedAt ?? input.run.updatedAt ?? new Date().toISOString(),
+				input.run.finishedAt ??
+				input.run.updatedAt ??
+				new Date(
+					Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+				).toISOString(),
 		})
 	}
 
@@ -3060,7 +3280,11 @@ class RunLogBase extends DurableObject<Env> {
 		const jobId = input.run.jobId?.trim() || null
 		if (!jobId) return
 		const ranAt =
-			input.run.finishedAt ?? input.run.updatedAt ?? new Date().toISOString()
+			input.run.finishedAt ??
+			input.run.updatedAt ??
+			new Date(
+				Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+			).toISOString()
 		const error =
 			input.run.status === 'error'
 				? input.run.errorMessage?.trim() || input.run.errorName?.trim() || null
@@ -3107,7 +3331,11 @@ class RunLogBase extends DurableObject<Env> {
 		const jobId = input.run.jobId?.trim()
 		if (!jobId) return
 		const triagedAt =
-			input.run.finishedAt ?? input.run.updatedAt ?? new Date().toISOString()
+			input.run.finishedAt ??
+			input.run.updatedAt ??
+			new Date(
+				Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+			).toISOString()
 		this.sql.exec(
 			`UPDATE runs
 			SET error_triage = 'resolved',
@@ -3127,53 +3355,57 @@ class RunLogBase extends DurableObject<Env> {
 		)
 	}
 
-	async finishRun(input: {
+	finishRun(input: {
 		run: RunLogRowInput
 		logs: Array<RunLogEntryInput>
 	}): Promise<{ ok: true; wrote: boolean }> {
-		const previous = this.getRunStatusAndStartedAt(input.run.id)
-		const previousStatus = previous?.status ?? null
-		const existed = previousStatus != null
-		// Scheduled ticks release their idempotency key on platform interrupt so
-		// the occurrence can be claimed again. A late finish from the stranded
-		// attempt must not restore that key or flip the visible interrupt to
-		// success (non-scheduled surfaces still allow late finishes).
-		if (
-			isScheduledJobIdempotencyKey(input.run.idempotencyKey) &&
-			previousStatus != null &&
-			previousStatus !== 'running'
-		) {
-			return { ok: true, wrote: false }
-		}
-		// One transaction for run upsert + logs + job observability + activation
-		// so a mid-unit SQL failure cannot leave a terminal run that suppresses
-		// missing derived side effects. Alarm / async retention stay outside.
-		this.transactionSyncWithMetaCache(() => {
-			this.clearSystemPlatformInterruptTriageBeforeErrorFinish(input.run)
-			this.upsertRun(input.run, 'replace')
-			this.replaceLogs(input.run.id, input.logs)
-			if (!existed) {
-				this.adjustRunCount(1)
-			}
-			this.applyRunDayCountTransition({
-				previousStatus,
-				previousStartedAt: previous?.startedAt,
-				run: input.run,
-			})
-			this.recordTerminalRunSideEffects({
-				previousStatus,
-				run: input.run,
-			})
-		})
-		// Any write invalidates idle. Keep `retentionAlarmArmed` so repeated
-		// finishes inside an already-scheduled window stay off alarm storage;
-		// terminal rows only push age deadlines later.
-		this.retentionIdleConfirmed = false
-		this.invalidateReadMemos()
-		this.resetRetentionEmptyBackoff()
-		this.maybeEnforceRetention()
-		await this.ensureRetentionAlarm()
-		return { ok: true, wrote: true }
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const previous = this.getRunStatusAndStartedAt(input.run.id)
+				const previousStatus = previous?.status ?? null
+				const existed = previousStatus != null
+				// Scheduled ticks release their idempotency key on platform interrupt so
+				// the occurrence can be claimed again. A late finish from the stranded
+				// attempt must not restore that key or flip the visible interrupt to
+				// success (non-scheduled surfaces still allow late finishes).
+				if (
+					isScheduledJobIdempotencyKey(input.run.idempotencyKey) &&
+					previousStatus != null &&
+					previousStatus !== 'running'
+				) {
+					return { ok: true, wrote: false }
+				}
+				// One transaction for run upsert + logs + job observability + activation
+				// so a mid-unit SQL failure cannot leave a terminal run that suppresses
+				// missing derived side effects. Alarm / async retention stay outside.
+				this.transactionSyncWithMetaCache(() => {
+					this.clearSystemPlatformInterruptTriageBeforeErrorFinish(input.run)
+					this.upsertRun(input.run, 'replace')
+					this.replaceLogs(input.run.id, input.logs)
+					if (!existed) {
+						this.adjustRunCount(1)
+					}
+					this.applyRunDayCountTransition({
+						previousStatus,
+						previousStartedAt: previous?.startedAt,
+						run: input.run,
+					})
+					this.recordTerminalRunSideEffects({
+						previousStatus,
+						run: input.run,
+					})
+				})
+				// Any write invalidates idle. Keep `retentionAlarmArmed` so repeated
+				// finishes inside an already-scheduled window stay off alarm storage;
+				// terminal rows only push age deadlines later.
+				this.retentionIdleConfirmed = false
+				this.invalidateReadMemos()
+				this.resetRetentionEmptyBackoff()
+				this.maybeEnforceRetention()
+				yield* this.ensureRetentionAlarm()
+				return { ok: true, wrote: true }
+			}),
+		)
 	}
 
 	private findInvocationLedgerRow(
@@ -3218,7 +3450,7 @@ class RunLogBase extends DurableObject<Env> {
 	 * lineage taking over a dead attempt). Everything else the key already
 	 * owns is returned for replay / mismatch / in-progress resolution.
 	 */
-	async claimPackageInvocation(input: {
+	claimPackageInvocation(input: {
 		invocation: PackageInvocationClaimInput
 		/** ISO cutoff: matching `in_progress` rows at or before it are reclaimable. */
 		staleBefore: string
@@ -3237,87 +3469,95 @@ class RunLogBase extends DurableObject<Env> {
 		 */
 		initialLogs?: Array<RunLogEntryInput>
 	}): Promise<PackageInvocationClaimResult> {
-		const now = new Date().toISOString()
-		const claimOwner = normalizeClaimOwner(input.invocation.claimOwner)
-		const existing = this.findInvocationLedgerRow(input.invocation)
-		if (existing) {
-			const sameOwnerReclaim =
-				claimOwner != null &&
-				existing.claimOwner != null &&
-				existing.claimOwner === claimOwner &&
-				input.sameOwnerStaleBefore != null &&
-				existing.updatedAt <= input.sameOwnerStaleBefore
-			// A non-null `response_json` on an `in_progress` row means execute
-			// already produced a durable outcome that is waiting on terminal
-			// ledger promotion — never reclaim/re-run that work.
-			const reclaimable =
-				existing.status === 'in_progress' &&
-				existing.responseJson == null &&
-				existing.requestHash === input.invocation.requestHash &&
-				(existing.updatedAt <= input.staleBefore || sameOwnerReclaim)
-			if (!reclaimable) {
-				return { outcome: 'existing', record: existing }
-			}
-			nextState(packageInvocationState, existing.status, { type: 'CLAIM' })
-			this.sql.exec(
-				`UPDATE package_invocation_ledger
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+				const claimOwner = normalizeClaimOwner(input.invocation.claimOwner)
+				const existing = this.findInvocationLedgerRow(input.invocation)
+				if (existing) {
+					const sameOwnerReclaim =
+						claimOwner != null &&
+						existing.claimOwner != null &&
+						existing.claimOwner === claimOwner &&
+						input.sameOwnerStaleBefore != null &&
+						existing.updatedAt <= input.sameOwnerStaleBefore
+					// A non-null `response_json` on an `in_progress` row means execute
+					// already produced a durable outcome that is waiting on terminal
+					// ledger promotion — never reclaim/re-run that work.
+					const reclaimable =
+						existing.status === 'in_progress' &&
+						existing.responseJson == null &&
+						existing.requestHash === input.invocation.requestHash &&
+						(existing.updatedAt <= input.staleBefore || sameOwnerReclaim)
+					if (!reclaimable) {
+						return { outcome: 'existing', record: existing }
+					}
+					nextState(packageInvocationState, existing.status, { type: 'CLAIM' })
+					this.sql.exec(
+						`UPDATE package_invocation_ledger
 				SET updated_at = ?, claim_owner = ?
 				WHERE id = ?`,
-				now,
-				claimOwner,
-				existing.id,
-			)
-			if (input.run) {
-				this.insertRunningRun({ ...input.run, invocationId: existing.id })
-				this.insertInitialLogs(input.run.id, input.initialLogs ?? [])
-				await this.ensureRetentionAlarm()
-			}
-			return {
-				outcome: 'claimed',
-				invocationId: existing.id,
-				claimUpdatedAt: now,
-				reclaimed: true,
-			}
-		}
-		this.sql.exec(
-			`INSERT INTO package_invocation_ledger (
+						now,
+						claimOwner,
+						existing.id,
+					)
+					if (input.run) {
+						this.insertRunningRun({ ...input.run, invocationId: existing.id })
+						this.insertInitialLogs(input.run.id, input.initialLogs ?? [])
+						yield* this.ensureRetentionAlarm()
+					}
+					return {
+						outcome: 'claimed',
+						invocationId: existing.id,
+						claimUpdatedAt: now,
+						reclaimed: true,
+					}
+				}
+				this.sql.exec(
+					`INSERT INTO package_invocation_ledger (
 				id, token_id, package_id, package_kody_id, export_name,
 				idempotency_key, request_hash, source, topic, claim_owner, status,
 				response_json, created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'in_progress', NULL, ?, ?)`,
-			input.invocation.id,
-			input.invocation.tokenId,
-			input.invocation.packageId,
-			input.invocation.packageKodyId,
-			input.invocation.exportName,
-			input.invocation.idempotencyKey,
-			input.invocation.requestHash,
-			input.invocation.source,
-			input.invocation.topic,
-			claimOwner,
-			now,
-			now,
+					input.invocation.id,
+					input.invocation.tokenId,
+					input.invocation.packageId,
+					input.invocation.packageKodyId,
+					input.invocation.exportName,
+					input.invocation.idempotencyKey,
+					input.invocation.requestHash,
+					input.invocation.source,
+					input.invocation.topic,
+					claimOwner,
+					now,
+					now,
+				)
+				if (input.run) {
+					this.insertRunningRun({
+						...input.run,
+						invocationId: input.invocation.id,
+					})
+					this.insertInitialLogs(input.run.id, input.initialLogs ?? [])
+					yield* this.ensureRetentionAlarm()
+				}
+				return {
+					outcome: 'claimed',
+					invocationId: input.invocation.id,
+					claimUpdatedAt: now,
+					reclaimed: false,
+				}
+			}),
 		)
-		if (input.run) {
-			this.insertRunningRun({
-				...input.run,
-				invocationId: input.invocation.id,
-			})
-			this.insertInitialLogs(input.run.id, input.initialLogs ?? [])
-			await this.ensureRetentionAlarm()
-		}
-		return {
-			outcome: 'claimed',
-			invocationId: input.invocation.id,
-			claimUpdatedAt: now,
-			reclaimed: false,
-		}
 	}
 
-	async getPackageInvocation(
+	getPackageInvocation(
 		input: PackageInvocationLedgerKey,
 	): Promise<PackageInvocationLedgerRecord | null> {
-		return this.findInvocationLedgerRow(input)
+		return runEdge(
+			Effect.sync(() => {
+				return this.findInvocationLedgerRow(input)
+			}),
+		)
 	}
 
 	/**
@@ -3327,7 +3567,7 @@ class RunLogBase extends DurableObject<Env> {
 	 * attempt's alone, so it is finished even when the fence fails (the
 	 * attempt still happened and must not stay `running` forever).
 	 */
-	async finishPackageInvocation(input: {
+	finishPackageInvocation(input: {
 		invocationId: string
 		claimUpdatedAt: string
 		status: 'completed' | 'failed'
@@ -3339,82 +3579,86 @@ class RunLogBase extends DurableObject<Env> {
 		/** Current row when the fence failed, so the caller can resolve it. */
 		record: PackageInvocationLedgerRecord | null
 	}> {
-		const now = new Date().toISOString()
-		// Fence + run/log/derived side effects share one transaction so a SQL
-		// failure cannot leave a terminal run without its ledger/side effects.
-		// Alarm scheduling stays outside.
-		let ledgerUpdated = false
-		let current: PackageInvocationLedgerRecord | null = null
-		this.transactionSyncWithMetaCache(() => {
-			current = this.getInvocationLedgerRowById(input.invocationId)
-			ledgerUpdated =
-				current != null &&
-				(current.status as string) === 'in_progress' &&
-				(current.updatedAt as string) === input.claimUpdatedAt
-			if (ledgerUpdated) {
-				nextState(packageInvocationState, 'in_progress', {
-					type: (() => {
-						switch (input.status as string) {
-							case 'in_progress':
-								return 'CLAIM' as const
-							case 'completed':
-								return 'COMPLETE' as const
-							case 'failed':
-								return 'FAIL' as const
-							default:
-								throw new IllegalStateTransitionError(
-									packageInvocationState.id,
-									'in_progress',
-									{ type: String(input.status) },
-								)
-						}
-					})(),
-				})
-				this.sql.exec(
-					`UPDATE package_invocation_ledger
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+				// Fence + run/log/derived side effects share one transaction so a SQL
+				// failure cannot leave a terminal run without its ledger/side effects.
+				// Alarm scheduling stays outside.
+				let ledgerUpdated = false
+				let current: PackageInvocationLedgerRecord | null = null
+				this.transactionSyncWithMetaCache(() => {
+					current = this.getInvocationLedgerRowById(input.invocationId)
+					ledgerUpdated =
+						current != null &&
+						(current.status as string) === 'in_progress' &&
+						(current.updatedAt as string) === input.claimUpdatedAt
+					if (ledgerUpdated) {
+						nextState(packageInvocationState, 'in_progress', {
+							type: (() => {
+								switch (input.status as string) {
+									case 'in_progress':
+										return 'CLAIM' as const
+									case 'completed':
+										return 'COMPLETE' as const
+									case 'failed':
+										return 'FAIL' as const
+									default:
+										throw new IllegalStateTransitionError(
+											packageInvocationState.id,
+											'in_progress',
+											{ type: String(input.status) },
+										)
+								}
+							})(),
+						})
+						this.sql.exec(
+							`UPDATE package_invocation_ledger
 					SET status = ?, response_json = ?, updated_at = ?
 					WHERE id = ?`,
-					input.status,
-					input.responseJson,
-					now,
-					input.invocationId,
-				)
-			}
-			if (input.run) {
-				const previousStatus = this.getRunStatus(input.run.id)
-				const existed = previousStatus != null
-				this.clearSystemPlatformInterruptTriageBeforeErrorFinish(input.run)
-				this.upsertRun(input.run, 'replace')
-				this.replaceLogs(input.run.id, input.logs)
-				if (!existed) {
-					this.adjustRunCount(1)
+							input.status,
+							input.responseJson,
+							now,
+							input.invocationId,
+						)
+					}
+					if (input.run) {
+						const previousStatus = this.getRunStatus(input.run.id)
+						const existed = previousStatus != null
+						this.clearSystemPlatformInterruptTriageBeforeErrorFinish(input.run)
+						this.upsertRun(input.run, 'replace')
+						this.replaceLogs(input.run.id, input.logs)
+						if (!existed) {
+							this.adjustRunCount(1)
+						}
+						this.applyRunDayCountTransition({
+							previousStatus,
+							run: input.run,
+						})
+						// Activation + job observability follow the run transition, not
+						// the ledger fence: the attempt still happened and must count
+						// once even when a competing reclaim owns the ledger row.
+						this.recordTerminalRunSideEffects({
+							previousStatus,
+							run: input.run,
+						})
+					}
+				})
+				// A terminal ledger row creates future age-prune work even when no run
+				// row was written, so a stale idle conclusion must be cleared.
+				this.retentionIdleConfirmed = false
+				if (input.run) {
+					this.invalidateReadMemos()
+					this.resetRetentionEmptyBackoff()
 				}
-				this.applyRunDayCountTransition({
-					previousStatus,
-					run: input.run,
-				})
-				// Activation + job observability follow the run transition, not
-				// the ledger fence: the attempt still happened and must count
-				// once even when a competing reclaim owns the ledger row.
-				this.recordTerminalRunSideEffects({
-					previousStatus,
-					run: input.run,
-				})
-			}
-		})
-		// A terminal ledger row creates future age-prune work even when no run
-		// row was written, so a stale idle conclusion must be cleared.
-		this.retentionIdleConfirmed = false
-		if (input.run) {
-			this.invalidateReadMemos()
-			this.resetRetentionEmptyBackoff()
-		}
-		this.maybeEnforceRetention()
-		await this.ensureRetentionAlarm()
-		if (ledgerUpdated) {
-			return { ledgerUpdated: true, record: null }
-		}
-		return { ledgerUpdated: false, record: current }
+				this.maybeEnforceRetention()
+				yield* this.ensureRetentionAlarm()
+				if (ledgerUpdated) {
+					return { ledgerUpdated: true, record: null }
+				}
+				return { ledgerUpdated: false, record: current }
+			}),
+		)
 	}
 
 	/**
@@ -3424,7 +3668,7 @@ class RunLogBase extends DurableObject<Env> {
 	 * same-owner (and stale) reclaim cannot re-run side effects, while retries
 	 * can promote the row to `completed` from the staged payload.
 	 */
-	async stagePackageInvocationResult(input: {
+	stagePackageInvocationResult(input: {
 		invocationId: string
 		claimUpdatedAt: string
 		responseJson: string | null
@@ -3435,61 +3679,65 @@ class RunLogBase extends DurableObject<Env> {
 		claimUpdatedAt: string | null
 		record: PackageInvocationLedgerRecord | null
 	}> {
-		const now = new Date().toISOString()
-		const current = this.getInvocationLedgerRowById(input.invocationId)
-		if (
-			!current ||
-			current.status !== 'in_progress' ||
-			current.updatedAt !== input.claimUpdatedAt
-		) {
-			return {
-				staged: false,
-				claimUpdatedAt: null,
-				record: current,
-			}
-		}
-		this.transactionSyncWithMetaCache(() => {
-			this.sql.exec(
-				`UPDATE package_invocation_ledger
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+				const current = this.getInvocationLedgerRowById(input.invocationId)
+				if (
+					!current ||
+					current.status !== 'in_progress' ||
+					current.updatedAt !== input.claimUpdatedAt
+				) {
+					return {
+						staged: false,
+						claimUpdatedAt: null,
+						record: current,
+					}
+				}
+				this.transactionSyncWithMetaCache(() => {
+					this.sql.exec(
+						`UPDATE package_invocation_ledger
 				SET response_json = ?, updated_at = ?
 				WHERE id = ?`,
-				input.responseJson,
-				now,
-				input.invocationId,
-			)
-			if (input.run) {
-				const previousStatus = this.getRunStatus(input.run.id)
-				const existed = previousStatus != null
-				this.clearSystemPlatformInterruptTriageBeforeErrorFinish(input.run)
-				this.upsertRun(input.run, 'replace')
-				this.replaceLogs(input.run.id, input.logs)
-				if (!existed) {
-					this.adjustRunCount(1)
+						input.responseJson,
+						now,
+						input.invocationId,
+					)
+					if (input.run) {
+						const previousStatus = this.getRunStatus(input.run.id)
+						const existed = previousStatus != null
+						this.clearSystemPlatformInterruptTriageBeforeErrorFinish(input.run)
+						this.upsertRun(input.run, 'replace')
+						this.replaceLogs(input.run.id, input.logs)
+						if (!existed) {
+							this.adjustRunCount(1)
+						}
+						this.applyRunDayCountTransition({
+							previousStatus,
+							run: input.run,
+						})
+						this.recordTerminalRunSideEffects({
+							previousStatus,
+							run: input.run,
+						})
+					}
+				})
+				if (input.run) {
+					this.retentionIdleConfirmed = false
+					this.invalidateReadMemos()
+					this.resetRetentionEmptyBackoff()
+					this.maybeEnforceRetention()
+					yield* this.ensureRetentionAlarm()
+				} else {
+					this.retentionIdleConfirmed = false
 				}
-				this.applyRunDayCountTransition({
-					previousStatus,
-					run: input.run,
-				})
-				this.recordTerminalRunSideEffects({
-					previousStatus,
-					run: input.run,
-				})
-			}
-		})
-		if (input.run) {
-			this.retentionIdleConfirmed = false
-			this.invalidateReadMemos()
-			this.resetRetentionEmptyBackoff()
-			this.maybeEnforceRetention()
-			await this.ensureRetentionAlarm()
-		} else {
-			this.retentionIdleConfirmed = false
-		}
-		return {
-			staged: true,
-			claimUpdatedAt: now,
-			record: null,
-		}
+				return {
+					staged: true,
+					claimUpdatedAt: now,
+					record: null,
+				}
+			}),
+		)
 	}
 
 	/**
@@ -3499,7 +3747,7 @@ class RunLogBase extends DurableObject<Env> {
 	 * same-owner reclaim grace restarts from now instead of from the
 	 * original claim time.
 	 */
-	async touchPackageInvocation(input: {
+	touchPackageInvocation(input: {
 		invocationId: string
 		claimUpdatedAt: string
 	}): Promise<{
@@ -3507,29 +3755,33 @@ class RunLogBase extends DurableObject<Env> {
 		claimUpdatedAt: string | null
 		record: PackageInvocationLedgerRecord | null
 	}> {
-		const now = new Date().toISOString()
-		const current = this.getInvocationLedgerRowById(input.invocationId)
-		if (
-			!current ||
-			current.status !== 'in_progress' ||
-			current.updatedAt !== input.claimUpdatedAt
-		) {
-			return {
-				touched: false,
-				claimUpdatedAt: null,
-				record: current,
-			}
-		}
-		this.sql.exec(
-			`UPDATE package_invocation_ledger SET updated_at = ? WHERE id = ?`,
-			now,
-			input.invocationId,
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+				const current = this.getInvocationLedgerRowById(input.invocationId)
+				if (
+					!current ||
+					current.status !== 'in_progress' ||
+					current.updatedAt !== input.claimUpdatedAt
+				) {
+					return {
+						touched: false,
+						claimUpdatedAt: null,
+						record: current,
+					}
+				}
+				this.sql.exec(
+					`UPDATE package_invocation_ledger SET updated_at = ? WHERE id = ?`,
+					now,
+					input.invocationId,
+				)
+				return {
+					touched: true,
+					claimUpdatedAt: now,
+					record: null,
+				}
+			}),
 		)
-		return {
-			touched: true,
-			claimUpdatedAt: now,
-			record: null,
-		}
 	}
 
 	/**
@@ -3539,7 +3791,7 @@ class RunLogBase extends DurableObject<Env> {
 	 * an error with diagnostic logs (not deleted) so Activity keeps evidence
 	 * of pre-execution failures.
 	 */
-	async releasePackageInvocation(input: {
+	releasePackageInvocation(input: {
 		invocationId: string
 		claimUpdatedAt: string
 		runId: string | null
@@ -3552,60 +3804,66 @@ class RunLogBase extends DurableObject<Env> {
 		/** True when this RPC finished the attempt's run as an error. */
 		runFinished: boolean
 	}> {
-		// Same explicit read-then-write fence as finishPackageInvocation: DO
-		// execution is serialized, so this is atomic within the RPC.
-		const current = this.getInvocationLedgerRowById(input.invocationId)
-		const released =
-			current != null &&
-			current.status === 'in_progress' &&
-			current.updatedAt === input.claimUpdatedAt
-		if (released) {
-			this.sql.exec(
-				`DELETE FROM package_invocation_ledger WHERE id = ?`,
-				input.invocationId,
-			)
-		}
-		// Finish this attempt's run even when the ledger fence failed — the
-		// attempt still happened and must not stay `running` or vanish.
-		let runFinished = false
-		const releasedRun = input.run
-		if (releasedRun) {
-			const previousStatus = this.getRunStatus(releasedRun.id)
-			if (previousStatus === 'running' || previousStatus == null) {
-				const existed = previousStatus != null
-				this.transactionSyncWithMetaCache(() => {
-					this.clearSystemPlatformInterruptTriageBeforeErrorFinish(releasedRun)
-					this.upsertRun(releasedRun, 'replace')
-					this.replaceLogs(releasedRun.id, input.logs)
-					if (!existed) {
-						this.adjustRunCount(1)
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				// Same explicit read-then-write fence as finishPackageInvocation: DO
+				// execution is serialized, so this is atomic within the RPC.
+				const current = this.getInvocationLedgerRowById(input.invocationId)
+				const released =
+					current != null &&
+					current.status === 'in_progress' &&
+					current.updatedAt === input.claimUpdatedAt
+				if (released) {
+					this.sql.exec(
+						`DELETE FROM package_invocation_ledger WHERE id = ?`,
+						input.invocationId,
+					)
+				}
+				// Finish this attempt's run even when the ledger fence failed — the
+				// attempt still happened and must not stay `running` or vanish.
+				let runFinished = false
+				const releasedRun = input.run
+				if (releasedRun) {
+					const previousStatus = this.getRunStatus(releasedRun.id)
+					if (previousStatus === 'running' || previousStatus == null) {
+						const existed = previousStatus != null
+						this.transactionSyncWithMetaCache(() => {
+							this.clearSystemPlatformInterruptTriageBeforeErrorFinish(
+								releasedRun,
+							)
+							this.upsertRun(releasedRun, 'replace')
+							this.replaceLogs(releasedRun.id, input.logs)
+							if (!existed) {
+								this.adjustRunCount(1)
+							}
+							this.applyRunDayCountTransition({
+								previousStatus,
+								run: releasedRun,
+							})
+							this.recordTerminalRunSideEffects({
+								previousStatus,
+								run: releasedRun,
+							})
+						})
+						runFinished = true
+						this.retentionIdleConfirmed = false
+						this.invalidateReadMemos()
+						this.resetRetentionEmptyBackoff()
+						this.maybeEnforceRetention()
+						yield* this.ensureRetentionAlarm()
 					}
-					this.applyRunDayCountTransition({
-						previousStatus,
-						run: releasedRun,
-					})
-					this.recordTerminalRunSideEffects({
-						previousStatus,
-						run: releasedRun,
-					})
-				})
-				runFinished = true
-				this.retentionIdleConfirmed = false
-				this.invalidateReadMemos()
-				this.resetRetentionEmptyBackoff()
-				this.maybeEnforceRetention()
-				await this.ensureRetentionAlarm()
-			}
-		} else if (input.runId) {
-			// Callers without a built terminal row still must not leave a
-			// running attempt (legacy / fence-only release).
-			// Permanent: stored data or clients from before this change still exist.
-			await this.deleteRunIfRunning({ runId: input.runId })
-		}
-		if (released) {
-			return { released: true, record: null, runFinished }
-		}
-		return { released: false, record: current, runFinished }
+				} else if (input.runId) {
+					// Callers without a built terminal row still must not leave a
+					// running attempt (legacy / fence-only release).
+					// Permanent: stored data or clients from before this change still exist.
+					yield* this.deleteRunIfRunningEffect({ runId: input.runId })
+				}
+				if (released) {
+					return { released: true, record: null, runFinished }
+				}
+				return { released: false, record: current, runFinished }
+			}),
+		)
 	}
 
 	/**
@@ -3614,7 +3872,9 @@ class RunLogBase extends DurableObject<Env> {
 	 * active/running updates).
 	 */
 	private writeWorkflowProjectionRow(input: WorkflowProjectionUpsertInput) {
-		const now = new Date().toISOString()
+		const now = new Date(
+			Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+		).toISOString()
 		const createdAt = input.createdAt?.trim() || now
 		const updatedAt = input.updatedAt?.trim() || now
 		const terminalPlaceholders = workflowProjectionTerminalStatuses
@@ -3660,189 +3920,220 @@ class RunLogBase extends DurableObject<Env> {
 		)
 	}
 
-	async upsertWorkflowProjection(
+	upsertWorkflowProjection(
 		input: WorkflowProjectionUpsertInput,
 	): Promise<{ ok: true }> {
-		this.writeWorkflowProjectionRow(input)
-		// Terminal projections create future age-prune work.
-		this.retentionIdleConfirmed = false
-		await this.ensureRetentionAlarm()
-		return { ok: true }
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.writeWorkflowProjectionRow(input)
+				// Terminal projections create future age-prune work.
+				this.retentionIdleConfirmed = false
+				yield* this.ensureRetentionAlarm()
+				return { ok: true }
+			}),
+		)
 	}
 
 	/**
 	 * Live progress of a running workflow (phase and chunk counts). Not a
 	 * status write: `updated_at` and terminal stickiness are untouched.
 	 */
-	async setWorkflowProjectionProgress(input: {
+	setWorkflowProjectionProgress(input: {
 		id: string
 		progress: WorkflowProjectionProgress
 	}): Promise<{ ok: true }> {
-		this.sql.exec(
-			`UPDATE workflow_projections SET progress_json = ? WHERE id = ?`,
-			JSON.stringify(input.progress),
-			input.id,
+		return runEdge(
+			Effect.sync(() => {
+				this.sql.exec(
+					`UPDATE workflow_projections SET progress_json = ? WHERE id = ?`,
+					JSON.stringify(input.progress),
+					input.id,
+				)
+				return { ok: true }
+			}),
 		)
-		return { ok: true }
 	}
 
-	async getWorkflowProjection(input: {
+	getWorkflowProjection(input: {
 		id: string
 	}): Promise<WorkflowProjectionRecord | null> {
-		const row = this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT * FROM workflow_projections WHERE id = ? LIMIT 1`,
-				input.id,
-			)
-			.toArray()[0]
-		return row ? mapWorkflowProjectionRow(row) : null
+		return runEdge(this.getWorkflowProjectionEffect(input))
+	}
+	private getWorkflowProjectionEffect(input: {
+		id: string
+	}): Effect.Effect<WorkflowProjectionRecord | null, unknown> {
+		return Effect.sync(() => {
+			const row = this.sql
+				.exec<Record<string, SqlStorageValue>>(
+					`SELECT * FROM workflow_projections WHERE id = ? LIMIT 1`,
+					input.id,
+				)
+				.toArray()[0]
+			return row ? mapWorkflowProjectionRow(row) : null
+		})
 	}
 
-	async findWorkflowProjectionByIdempotencyKey(input: {
+	findWorkflowProjectionByIdempotencyKey(input: {
 		idempotencyKey: string
 		bindingName?: string | null
 	}): Promise<WorkflowProjectionRecord | null> {
-		const trimmedKey = input.idempotencyKey.trim()
-		if (!trimmedKey) return null
-		const bindingName = input.bindingName?.trim() || null
-		const row = bindingName
-			? this.sql
-					.exec<Record<string, SqlStorageValue>>(
-						`SELECT *
+		return runEdge(
+			Effect.sync(() => {
+				const trimmedKey = input.idempotencyKey.trim()
+				if (!trimmedKey) return null
+				const bindingName = input.bindingName?.trim() || null
+				const row = bindingName
+					? this.sql
+							.exec<Record<string, SqlStorageValue>>(
+								`SELECT *
 						FROM workflow_projections
 						WHERE idempotency_key = ?
 							AND binding_name = ?
 							AND COALESCE(status, '') != ?
 						ORDER BY created_at DESC
 						LIMIT 1`,
-						trimmedKey,
-						bindingName,
-						creatingWorkflowProjectionStatus,
-					)
-					.toArray()[0]
-			: this.sql
-					.exec<Record<string, SqlStorageValue>>(
-						`SELECT *
+								trimmedKey,
+								bindingName,
+								creatingWorkflowProjectionStatus,
+							)
+							.toArray()[0]
+					: this.sql
+							.exec<Record<string, SqlStorageValue>>(
+								`SELECT *
 						FROM workflow_projections
 						WHERE idempotency_key = ?
 							AND COALESCE(status, '') != ?
 						ORDER BY created_at DESC
 						LIMIT 1`,
-						trimmedKey,
-						creatingWorkflowProjectionStatus,
-					)
-					.toArray()[0]
-		return row ? mapWorkflowProjectionRow(row) : null
+								trimmedKey,
+								creatingWorkflowProjectionStatus,
+							)
+							.toArray()[0]
+				return row ? mapWorkflowProjectionRow(row) : null
+			}),
+		)
 	}
 
 	/**
 	 * Exact binding + idempotency lookup that includes `creating` rows. Prefer
 	 * this over listing/scanning creating projections.
 	 */
-	async findWorkflowProjectionByBindingIdempotencyKey(input: {
+	findWorkflowProjectionByBindingIdempotencyKey(input: {
 		bindingName: string
 		idempotencyKey: string
 	}): Promise<WorkflowProjectionRecord | null> {
-		const bindingName = input.bindingName.trim()
-		const trimmedKey = input.idempotencyKey.trim()
-		if (!bindingName || !trimmedKey) return null
-		const row = this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT *
+		return runEdge(
+			Effect.sync(() => {
+				const bindingName = input.bindingName.trim()
+				const trimmedKey = input.idempotencyKey.trim()
+				if (!bindingName || !trimmedKey) return null
+				const row = this.sql
+					.exec<Record<string, SqlStorageValue>>(
+						`SELECT *
 				FROM workflow_projections
 				WHERE binding_name = ?
 					AND idempotency_key = ?
 				ORDER BY created_at DESC
 				LIMIT 1`,
-				bindingName,
-				trimmedKey,
-			)
-			.toArray()[0]
-		return row ? mapWorkflowProjectionRow(row) : null
+						bindingName,
+						trimmedKey,
+					)
+					.toArray()[0]
+				return row ? mapWorkflowProjectionRow(row) : null
+			}),
+		)
 	}
 
-	async listWorkflowProjections(input: WorkflowProjectionListInput): Promise<{
+	listWorkflowProjections(input: WorkflowProjectionListInput): Promise<{
 		projections: Array<WorkflowProjectionRecord>
 		nextCursor: string | null
 	}> {
-		const limit = normalizePageSize(input.limit, runRecordDefaultPageSize)
-		const clauses: Array<string> = ['1 = 1']
-		const params: Array<SqlStorageValue> = []
-		const id = input.id?.trim() || null
-		if (id) {
-			clauses.push('id = ?')
-			params.push(id)
-		}
-		if (input.status) {
-			clauses.push('status = ?')
-			params.push(input.status)
-		} else {
-			const statuses = (input.statuses ?? [])
-				.map((value) => value.trim())
-				.filter(Boolean)
-			if (statuses.length > 0) {
-				clauses.push(`status IN (${statuses.map(() => '?').join(', ')})`)
-				params.push(...statuses)
-			}
-		}
-		const bindingName = input.bindingName?.trim() || null
-		if (bindingName) {
-			clauses.push('binding_name = ?')
-			params.push(bindingName)
-		}
-		const packageId = input.packageId?.trim() || null
-		if (packageId) {
-			clauses.push('package_id = ?')
-			params.push(packageId)
-		}
-		const since = input.since?.trim() || null
-		if (since) {
-			clauses.push('created_at >= ?')
-			params.push(since)
-		}
-		if (input.cursor) {
-			const cursor = decodeCursor(input.cursor)
-			if (cursor) {
-				clauses.push('(created_at, id) < (?, ?)')
-				params.push(cursor.startedAt, cursor.id)
-			}
-		}
-		params.push(limit + 1)
-		const rows = this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT * FROM workflow_projections
+		return runEdge(
+			Effect.sync(() => {
+				const limit = normalizePageSize(input.limit, runRecordDefaultPageSize)
+				const clauses: Array<string> = ['1 = 1']
+				const params: Array<SqlStorageValue> = []
+				const id = input.id?.trim() || null
+				if (id) {
+					clauses.push('id = ?')
+					params.push(id)
+				}
+				if (input.status) {
+					clauses.push('status = ?')
+					params.push(input.status)
+				} else {
+					const statuses = (input.statuses ?? [])
+						.map((value) => value.trim())
+						.filter(Boolean)
+					if (statuses.length > 0) {
+						clauses.push(`status IN (${statuses.map(() => '?').join(', ')})`)
+						params.push(...statuses)
+					}
+				}
+				const bindingName = input.bindingName?.trim() || null
+				if (bindingName) {
+					clauses.push('binding_name = ?')
+					params.push(bindingName)
+				}
+				const packageId = input.packageId?.trim() || null
+				if (packageId) {
+					clauses.push('package_id = ?')
+					params.push(packageId)
+				}
+				const since = input.since?.trim() || null
+				if (since) {
+					clauses.push('created_at >= ?')
+					params.push(since)
+				}
+				if (input.cursor) {
+					const cursor = decodeCursor(input.cursor)
+					if (cursor) {
+						clauses.push('(created_at, id) < (?, ?)')
+						params.push(cursor.startedAt, cursor.id)
+					}
+				}
+				params.push(limit + 1)
+				const rows = this.sql
+					.exec<Record<string, SqlStorageValue>>(
+						`SELECT * FROM workflow_projections
 				WHERE ${clauses.join(' AND ')}
 				ORDER BY created_at DESC, id DESC
 				LIMIT ?`,
-				...params,
-			)
-			.toArray()
-		const hasMore = rows.length > limit
-		const pageRows = hasMore ? rows.slice(0, limit) : rows
-		const projections = pageRows.map(mapWorkflowProjectionRow)
-		const last = pageRows[pageRows.length - 1]
-		const nextCursor =
-			hasMore && last
-				? encodeCursor({
-						startedAt: String(last['created_at']),
-						id: String(last['id']),
-					})
-				: null
-		return { projections, nextCursor }
+						...params,
+					)
+					.toArray()
+				const hasMore = rows.length > limit
+				const pageRows = hasMore ? rows.slice(0, limit) : rows
+				const projections = pageRows.map(mapWorkflowProjectionRow)
+				const last = pageRows[pageRows.length - 1]
+				const nextCursor =
+					hasMore && last
+						? encodeCursor({
+								startedAt: String(last['created_at']),
+								id: String(last['id']),
+							})
+						: null
+				return { projections, nextCursor }
+			}),
+		)
 	}
 
-	async countActiveWorkflowProjections(): Promise<{ count: number }> {
-		const placeholders = workflowProjectionActiveStatuses
-			.map(() => '?')
-			.join(', ')
-		const row = this.sql
-			.exec<{ count: number }>(
-				`SELECT COUNT(*) AS count FROM workflow_projections
+	countActiveWorkflowProjections(): Promise<{ count: number }> {
+		return runEdge(
+			Effect.sync(() => {
+				const placeholders = workflowProjectionActiveStatuses
+					.map(() => '?')
+					.join(', ')
+				const row = this.sql
+					.exec<{ count: number }>(
+						`SELECT COUNT(*) AS count FROM workflow_projections
 				WHERE status IN (${placeholders})`,
-				...workflowProjectionActiveStatuses,
-			)
-			.one()
-		return { count: Number(row.count ?? 0) || 0 }
+						...workflowProjectionActiveStatuses,
+					)
+					.one()
+				return { count: Number(row.count ?? 0) || 0 }
+			}),
+		)
 	}
 
 	/**
@@ -3852,58 +4143,60 @@ class RunLogBase extends DurableObject<Env> {
 	 * state. Returns the count *before* this reservation for
 	 * assertWithinEntitlement getCurrent.
 	 */
-	async reserveWorkflowProjectionSlot(
+	reserveWorkflowProjectionSlot(
 		input: WorkflowProjectionUpsertInput,
 	): Promise<WorkflowProjectionReserveResult> {
-		const now = new Date().toISOString()
-		this.pruneStaleCreatingWorkflowProjections()
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+				this.pruneStaleCreatingWorkflowProjections()
 
-		const existing = this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT * FROM workflow_projections WHERE id = ? LIMIT 1`,
-				input.id,
-			)
-			.toArray()[0]
-		const existingStatus =
-			existing && typeof existing['status'] === 'string'
-				? String(existing['status'])
-				: null
+				const existing = this.sql
+					.exec<Record<string, SqlStorageValue>>(
+						`SELECT * FROM workflow_projections WHERE id = ? LIMIT 1`,
+						input.id,
+					)
+					.toArray()[0]
+				const existingStatus =
+					existing && typeof existing['status'] === 'string'
+						? String(existing['status'])
+						: null
 
-		const reservationPlaceholders = workflowProjectionReservationStatuses
-			.map(() => '?')
-			.join(', ')
-		const countRow = this.sql
-			.exec<{ count: number }>(
-				`SELECT COUNT(*) AS count FROM workflow_projections
+				const reservationPlaceholders = workflowProjectionReservationStatuses
+					.map(() => '?')
+					.join(', ')
+				const countRow = this.sql
+					.exec<{ count: number }>(
+						`SELECT COUNT(*) AS count FROM workflow_projections
 				WHERE status IN (${reservationPlaceholders})
 					AND id != ?`,
-				...workflowProjectionReservationStatuses,
-				input.id,
-			)
-			.one()
-		const countBeforeReservation = Number(countRow.count ?? 0) || 0
+						...workflowProjectionReservationStatuses,
+						input.id,
+					)
+					.one()
+				const countBeforeReservation = Number(countRow.count ?? 0) || 0
 
-		// Insert-only / creating-refresh: never clobber queued/running/terminal.
-		if (
-			existing != null &&
-			existingStatus != null &&
-			existingStatus !== creatingWorkflowProjectionStatus
-		) {
-			return {
-				countBeforeReservation,
-				reserved: false,
-				inserted: false,
-				projection: mapWorkflowProjectionRow(existing),
-			}
-		}
+				// Insert-only / creating-refresh: never clobber queued/running/terminal.
+				if (
+					existing != null &&
+					existingStatus != null &&
+					existingStatus !== creatingWorkflowProjectionStatus
+				) {
+					return {
+						countBeforeReservation,
+						reserved: false,
+						inserted: false,
+						projection: mapWorkflowProjectionRow(existing),
+					}
+				}
 
-		const createdAt =
-			input.createdAt?.trim() ||
-			(existing ? String(existing['created_at']) : now)
-		const updatedAt = input.updatedAt?.trim() || now
-		const inserted = existing == null
-		this.sql.exec(
-			`INSERT INTO workflow_projections (
+				const createdAt =
+					input.createdAt?.trim() ||
+					(existing ? String(existing['created_at']) : now)
+				const updatedAt = input.updatedAt?.trim() || now
+				const inserted = existing == null
+				this.sql.exec(
+					`INSERT INTO workflow_projections (
 				id, binding_name, source_type, package_id, kody_id, source_id,
 				workflow_name, export_name, idempotency_key, run_at, plan_date,
 				status, created_at, updated_at, completed_at, last_error,
@@ -3912,59 +4205,73 @@ class RunLogBase extends DurableObject<Env> {
 			ON CONFLICT(id) DO UPDATE SET
 				updated_at = excluded.updated_at
 			WHERE COALESCE(workflow_projections.status, '') = ?`,
-			input.id,
-			input.bindingName,
-			input.sourceType,
-			input.packageId ?? null,
-			input.kodyId ?? null,
-			input.sourceId ?? null,
-			input.workflowName,
-			input.exportName ?? null,
-			input.idempotencyKey,
-			input.runAt,
-			input.planDate ?? null,
-			creatingWorkflowProjectionStatus,
-			createdAt,
-			updatedAt,
-			input.enqueuedCommit ?? null,
-			input.sourceRevision ?? null,
-			creatingWorkflowProjectionStatus,
+					input.id,
+					input.bindingName,
+					input.sourceType,
+					input.packageId ?? null,
+					input.kodyId ?? null,
+					input.sourceId ?? null,
+					input.workflowName,
+					input.exportName ?? null,
+					input.idempotencyKey,
+					input.runAt,
+					input.planDate ?? null,
+					creatingWorkflowProjectionStatus,
+					createdAt,
+					updatedAt,
+					input.enqueuedCommit ?? null,
+					input.sourceRevision ?? null,
+					creatingWorkflowProjectionStatus,
+				)
+				// Re-read: ON CONFLICT may no-op when status is not `creating` (e.g.
+				// null), and for existing creating rows only `updated_at` changes —
+				// so the persisted row is the source of truth, not `input`.
+				const projection = yield* this.getWorkflowProjectionEffect({
+					id: input.id,
+				})
+				if (!projection) {
+					return yield* Effect.fail(
+						new Error(
+							`Workflow projection "${input.id}" disappeared after reservation.`,
+						),
+					)
+				}
+				this.retentionIdleConfirmed = false
+				yield* this.ensureRetentionAlarm()
+				return {
+					countBeforeReservation,
+					reserved: projection.status === creatingWorkflowProjectionStatus,
+					inserted,
+					projection,
+				}
+			}),
 		)
-		// Re-read: ON CONFLICT may no-op when status is not `creating` (e.g.
-		// null), and for existing creating rows only `updated_at` changes —
-		// so the persisted row is the source of truth, not `input`.
-		const projection = await this.getWorkflowProjection({ id: input.id })
-		if (!projection) {
-			throw new Error(
-				`Workflow projection "${input.id}" disappeared after reservation.`,
-			)
-		}
-		this.retentionIdleConfirmed = false
-		await this.ensureRetentionAlarm()
-		return {
-			countBeforeReservation,
-			reserved: projection.status === creatingWorkflowProjectionStatus,
-			inserted,
-			projection,
-		}
 	}
 
-	async deleteWorkflowProjectionIfCreating(input: {
+	deleteWorkflowProjectionIfCreating(input: {
 		id: string
 	}): Promise<{ deleted: boolean }> {
-		const deleted = this.sql.exec(
-			`DELETE FROM workflow_projections
+		return runEdge(
+			Effect.sync(() => {
+				const deleted = this.sql.exec(
+					`DELETE FROM workflow_projections
 			WHERE id = ? AND COALESCE(status, '') = ?`,
-			input.id,
-			creatingWorkflowProjectionStatus,
-		).rowsWritten
-		return { deleted: deleted > 0 }
+					input.id,
+					creatingWorkflowProjectionStatus,
+				).rowsWritten
+				return { deleted: deleted > 0 }
+			}),
+		)
 	}
 
-	async upsertJobRunObservability(
+	upsertJobRunObservability(
 		input: JobRunObservabilityUpsertInput,
 	): Promise<JobRunObservabilityRecord> {
-		return this.writeJobRunObservabilityOutcome(input)
+		return runEdge(
+			Effect.sync(() => {
+				return this.writeJobRunObservabilityOutcome(input)
+			}),
+		)
 	}
 
 	/**
@@ -3972,45 +4279,49 @@ class RunLogBase extends DurableObject<Env> {
 	 * counts, and activation milestone timestamps/ids needed for aggregate
 	 * reporting — never names, errors, logs, or user content.
 	 */
-	async getAdminInsightsSnapshot(): Promise<RunLogAdminInsightsSnapshot> {
-		const workflowRows = this.sql
-			.exec<{ status: string; n: number }>(
-				`SELECT COALESCE(NULLIF(TRIM(status), ''), 'unknown') AS status,
+	getAdminInsightsSnapshot(): Promise<RunLogAdminInsightsSnapshot> {
+		return runEdge(
+			Effect.sync(() => {
+				const workflowRows = this.sql
+					.exec<{ status: string; n: number }>(
+						`SELECT COALESCE(NULLIF(TRIM(status), ''), 'unknown') AS status,
 					COUNT(*) AS n
 				FROM workflow_projections
 				GROUP BY COALESCE(NULLIF(TRIM(status), ''), 'unknown')
 				ORDER BY n DESC, status ASC`,
-			)
-			.toArray()
-		const milestones = this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT * FROM activation_milestones ORDER BY milestone ASC`,
-			)
-			.toArray()
-			.map(mapActivationMilestoneRow)
-		const jobRunCounts = this.sql
-			.exec<{ error: number; success: number }>(
-				`SELECT
+					)
+					.toArray()
+				const milestones = this.sql
+					.exec<Record<string, SqlStorageValue>>(
+						`SELECT * FROM activation_milestones ORDER BY milestone ASC`,
+					)
+					.toArray()
+					.map(mapActivationMilestoneRow)
+				const jobRunCounts = this.sql
+					.exec<{ error: number; success: number }>(
+						`SELECT
 					COALESCE(SUM(success_count), 0) AS success,
 					COALESCE(SUM(error_count), 0) AS error
 				FROM job_run_observability`,
-			)
-			.one()
-		return {
-			workflowStatusCounts: workflowRows.map((row) => ({
-				status: String(row.status),
-				count: Number(row.n) || 0,
-			})),
-			activationMilestones: milestones.map((row) => ({
-				milestone: row.milestone,
-				reachedAt: row.reachedAt,
-				packageId: row.packageId,
-			})),
-			jobRunCounts: {
-				success: Number(jobRunCounts.success) || 0,
-				error: Number(jobRunCounts.error) || 0,
-			},
-		}
+					)
+					.one()
+				return {
+					workflowStatusCounts: workflowRows.map((row) => ({
+						status: String(row.status),
+						count: Number(row.n) || 0,
+					})),
+					activationMilestones: milestones.map((row) => ({
+						milestone: row.milestone,
+						reachedAt: row.reachedAt,
+						packageId: row.packageId,
+					})),
+					jobRunCounts: {
+						success: Number(jobRunCounts.success) || 0,
+						error: Number(jobRunCounts.error) || 0,
+					},
+				}
+			}),
+		)
 	}
 
 	/**
@@ -4018,26 +4329,28 @@ class RunLogBase extends DurableObject<Env> {
 	 * header-only placement refusals for every package, and all failed runs
 	 * for `packageIds`. Classifies `error_message` here so no message leaves.
 	 */
-	async summarizePackageFailures(
+	summarizePackageFailures(
 		input: RunLogPackageFailureSummaryInput,
 	): Promise<RunLogPackageFailureSummary> {
-		type CountRow = {
-			package_id: string | null
-			n: number
-			first_at: string | null
-			last_at: string | null
-		}
-		const toCounts = (row: CountRow): RunLogFailureCounts => ({
-			count: Number(row.n) || 0,
-			firstAt: row.first_at,
-			lastAt: row.last_at,
-		})
-		const refusalMatch = headerOnlyPlacementRefusalMarkers
-			.map(() => 'instr(error_message, ?) > 0')
-			.join(' OR ')
-		const refusalRows = this.sql
-			.exec<CountRow>(
-				`SELECT package_id, COUNT(*) AS n,
+		return runEdge(
+			Effect.sync(() => {
+				type CountRow = {
+					package_id: string | null
+					n: number
+					first_at: string | null
+					last_at: string | null
+				}
+				const toCounts = (row: CountRow): RunLogFailureCounts => ({
+					count: Number(row.n) || 0,
+					firstAt: row.first_at,
+					lastAt: row.last_at,
+				})
+				const refusalMatch = headerOnlyPlacementRefusalMarkers
+					.map(() => 'instr(error_message, ?) > 0')
+					.join(' OR ')
+				const refusalRows = this.sql
+					.exec<CountRow>(
+						`SELECT package_id, COUNT(*) AS n,
 					MIN(started_at) AS first_at, MAX(started_at) AS last_at
 				FROM runs
 				WHERE status = 'error'
@@ -4045,51 +4358,53 @@ class RunLogBase extends DurableObject<Env> {
 					AND error_message IS NOT NULL
 					AND (${refusalMatch})
 				GROUP BY package_id`,
-				input.since,
-				input.until,
-				...headerOnlyPlacementRefusalMarkers,
-			)
-			.toArray()
-		const packageIds = [...new Set(input.packageIds)]
-		const failedRows =
-			packageIds.length === 0
-				? []
-				: this.sql
-						.exec<CountRow>(
-							`SELECT package_id, COUNT(*) AS n,
+						input.since,
+						input.until,
+						...headerOnlyPlacementRefusalMarkers,
+					)
+					.toArray()
+				const packageIds = [...new Set(input.packageIds)]
+				const failedRows =
+					packageIds.length === 0
+						? []
+						: this.sql
+								.exec<CountRow>(
+									`SELECT package_id, COUNT(*) AS n,
 								MIN(started_at) AS first_at, MAX(started_at) AS last_at
 							FROM runs
 							WHERE status = 'error'
 								AND started_at >= ? AND started_at < ?
 								AND package_id IN (${packageIds.map(() => '?').join(', ')})
 							GROUP BY package_id`,
-							input.since,
-							input.until,
-							...packageIds,
-						)
-						.toArray()
-		const rows = new Map<string | null, RunLogPackageFailureSummaryRow>()
-		const rowFor = (packageId: string | null) => {
-			const existing = rows.get(packageId)
-			if (existing) return existing
-			const created: RunLogPackageFailureSummaryRow = {
-				packageId,
-				placementRefusals: { ...emptyRunLogFailureCounts },
-				failedRuns:
-					packageId != null && packageIds.includes(packageId)
-						? { ...emptyRunLogFailureCounts }
-						: null,
-			}
-			rows.set(packageId, created)
-			return created
-		}
-		for (const row of refusalRows) {
-			rowFor(row.package_id).placementRefusals = toCounts(row)
-		}
-		for (const row of failedRows) {
-			rowFor(row.package_id).failedRuns = toCounts(row)
-		}
-		return { packages: [...rows.values()] }
+									input.since,
+									input.until,
+									...packageIds,
+								)
+								.toArray()
+				const rows = new Map<string | null, RunLogPackageFailureSummaryRow>()
+				const rowFor = (packageId: string | null) => {
+					const existing = rows.get(packageId)
+					if (existing) return existing
+					const created: RunLogPackageFailureSummaryRow = {
+						packageId,
+						placementRefusals: { ...emptyRunLogFailureCounts },
+						failedRuns:
+							packageId != null && packageIds.includes(packageId)
+								? { ...emptyRunLogFailureCounts }
+								: null,
+					}
+					rows.set(packageId, created)
+					return created
+				}
+				for (const row of refusalRows) {
+					rowFor(row.package_id).placementRefusals = toCounts(row)
+				}
+				for (const row of failedRows) {
+					rowFor(row.package_id).failedRuns = toCounts(row)
+				}
+				return { packages: [...rows.values()] }
+			}),
+		)
 	}
 
 	/**
@@ -4098,11 +4413,19 @@ class RunLogBase extends DurableObject<Env> {
 	 * first. In-isolate only; `run_log_sql_rows` is partial history (top ten
 	 * statements per flushed window; the final window may remain unflushed).
 	 */
-	async getSqlBillingStats(): Promise<RunLogSqlBillingStats> {
-		return {
-			databaseSize: this.ctx.storage.sql.databaseSize,
-			...this.sqlStats.snapshot(),
-		}
+	getSqlBillingStats(): Promise<RunLogSqlBillingStats> {
+		return runEdge(this.getSqlBillingStatsEffect())
+	}
+	private getSqlBillingStatsEffect(): Effect.Effect<
+		RunLogSqlBillingStats,
+		unknown
+	> {
+		return Effect.sync(() => {
+			return {
+				databaseSize: this.ctx.storage.sql.databaseSize,
+				...this.sqlStats.snapshot(),
+			}
+		})
 	}
 
 	/**
@@ -4113,45 +4436,55 @@ class RunLogBase extends DurableObject<Env> {
 	 * First RPC on a never-used account initializes the same empty schema as
 	 * any other RunLog read.
 	 */
-	async inspectSqlBilling(): Promise<RunLogSqlBillingInspection> {
-		const billing = await this.getSqlBillingStats()
-		const runLogsIndexes = this.ctx.storage.sql
-			.exec<Record<string, SqlStorageValue>>(`PRAGMA index_list('run_logs')`)
-			.toArray()
-			.map(mapSqlIndexInfo)
-		const runLogsColumns = this.ctx.storage.sql
-			.exec<Record<string, SqlStorageValue>>(`PRAGMA table_info('run_logs')`)
-			.toArray()
-			.map(mapSqlColumnInfo)
-		const tableCounts = {
-			runs: this.countTableRows('runs'),
-			runLogs: this.countTableRows('run_logs'),
-			packageInvocationLedger: this.countTableRows('package_invocation_ledger'),
-			workflowProjections: this.countTableRows('workflow_projections'),
-			runDayCounts: this.countTableRows('run_day_counts'),
-		}
-		const runCountMeta = this.getMeta(metaRunCountKey)
-		const runCountActual = tableCounts.runs
-		return {
-			schemaVersion: this.getMeta(metaSchemaVersionKey),
-			billing,
-			runLogsIndexes,
-			runLogsColumns,
-			tableCounts,
-			runCount: {
-				meta: runCountMeta,
-				actual: runCountActual,
-				matches: runCountMeta != null && runCountMeta === runCountActual,
-			},
-			explainRunLogsDeleteByRunId: this.explainQueryPlan(
-				`DELETE FROM run_logs WHERE run_id = ?`,
-				sqlBillingExplainProbeRunId,
-			),
-			explainRunLogsSelectByRunId: this.explainQueryPlan(
-				`SELECT * FROM run_logs WHERE run_id = ? ORDER BY sequence ASC`,
-				sqlBillingExplainProbeRunId,
-			),
-		}
+	inspectSqlBilling(): Promise<RunLogSqlBillingInspection> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const billing = yield* this.getSqlBillingStatsEffect()
+				const runLogsIndexes = this.ctx.storage.sql
+					.exec<Record<string, SqlStorageValue>>(
+						`PRAGMA index_list('run_logs')`,
+					)
+					.toArray()
+					.map(mapSqlIndexInfo)
+				const runLogsColumns = this.ctx.storage.sql
+					.exec<Record<string, SqlStorageValue>>(
+						`PRAGMA table_info('run_logs')`,
+					)
+					.toArray()
+					.map(mapSqlColumnInfo)
+				const tableCounts = {
+					runs: this.countTableRows('runs'),
+					runLogs: this.countTableRows('run_logs'),
+					packageInvocationLedger: this.countTableRows(
+						'package_invocation_ledger',
+					),
+					workflowProjections: this.countTableRows('workflow_projections'),
+					runDayCounts: this.countTableRows('run_day_counts'),
+				}
+				const runCountMeta = this.getMeta(metaRunCountKey)
+				const runCountActual = tableCounts.runs
+				return {
+					schemaVersion: this.getMeta(metaSchemaVersionKey),
+					billing,
+					runLogsIndexes,
+					runLogsColumns,
+					tableCounts,
+					runCount: {
+						meta: runCountMeta,
+						actual: runCountActual,
+						matches: runCountMeta != null && runCountMeta === runCountActual,
+					},
+					explainRunLogsDeleteByRunId: this.explainQueryPlan(
+						`DELETE FROM run_logs WHERE run_id = ?`,
+						sqlBillingExplainProbeRunId,
+					),
+					explainRunLogsSelectByRunId: this.explainQueryPlan(
+						`SELECT * FROM run_logs WHERE run_id = ? ORDER BY sequence ASC`,
+						sqlBillingExplainProbeRunId,
+					),
+				}
+			}),
+		)
 	}
 
 	private countTableRows(
@@ -4189,241 +4522,287 @@ class RunLogBase extends DurableObject<Env> {
 		return row ? mapJobRunObservabilityRow(row) : null
 	}
 
-	async getJobRunObservability(input: {
+	getJobRunObservability(input: {
 		jobId: string
 	}): Promise<JobRunObservabilityRecord | null> {
-		return this.getJobRunObservabilitySync(input.jobId)
+		return runEdge(
+			Effect.sync(() => {
+				return this.getJobRunObservabilitySync(input.jobId)
+			}),
+		)
 	}
 
-	async getJobRunObservabilityBatch(input: {
+	getJobRunObservabilityBatch(input: {
 		jobIds: Array<string>
 	}): Promise<Array<JobRunObservabilityRecord>> {
-		const ids = [
-			...new Set(
-				input.jobIds.map((id) => id.trim()).filter((id) => id.length > 0),
-			),
-		]
-		if (ids.length === 0) return []
-		const placeholders = ids.map(() => '?').join(', ')
-		return this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT * FROM job_run_observability
+		return runEdge(
+			Effect.sync(() => {
+				const ids = [
+					...new Set(
+						input.jobIds.map((id) => id.trim()).filter((id) => id.length > 0),
+					),
+				]
+				if (ids.length === 0) return []
+				const placeholders = ids.map(() => '?').join(', ')
+				return this.sql
+					.exec<Record<string, SqlStorageValue>>(
+						`SELECT * FROM job_run_observability
 				WHERE job_id IN (${placeholders})
 				ORDER BY job_id ASC`,
-				...ids,
-			)
-			.toArray()
-			.map(mapJobRunObservabilityRow)
+						...ids,
+					)
+					.toArray()
+					.map(mapJobRunObservabilityRow)
+			}),
+		)
 	}
 
-	async listPackageRunSuccesses(): Promise<Array<PackageRunSuccessRecord>> {
-		return this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT * FROM package_run_successes ORDER BY package_id ASC`,
-			)
-			.toArray()
-			.map(mapPackageRunSuccessRow)
+	listPackageRunSuccesses(): Promise<Array<PackageRunSuccessRecord>> {
+		return runEdge(
+			Effect.sync(() => {
+				return this.sql
+					.exec<Record<string, SqlStorageValue>>(
+						`SELECT * FROM package_run_successes ORDER BY package_id ASC`,
+					)
+					.toArray()
+					.map(mapPackageRunSuccessRow)
+			}),
+		)
 	}
 
-	async listActivationMilestones(): Promise<Array<ActivationMilestoneRecord>> {
-		return this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT * FROM activation_milestones ORDER BY milestone ASC`,
-			)
-			.toArray()
-			.map(mapActivationMilestoneRow)
+	listActivationMilestones(): Promise<Array<ActivationMilestoneRecord>> {
+		return runEdge(
+			Effect.sync(() => {
+				return this.sql
+					.exec<Record<string, SqlStorageValue>>(
+						`SELECT * FROM activation_milestones ORDER BY milestone ASC`,
+					)
+					.toArray()
+					.map(mapActivationMilestoneRow)
+			}),
+		)
 	}
 
 	/** Guest merge: page every run (with its log lines) out of this owner. */
-	async countRunHistory(): Promise<number> {
-		const row = this.sql
-			.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM runs`)
-			.one()
-		return Number(row.n ?? 0) || 0
+	countRunHistory(): Promise<number> {
+		return runEdge(
+			Effect.sync(() => {
+				const row = this.sql
+					.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM runs`)
+					.one()
+				return Number(row.n ?? 0) || 0
+			}),
+		)
 	}
 
-	async exportRunHistoryPage(input: {
+	exportRunHistoryPage(input: {
 		afterId: string | null
 		limit: number
 	}): Promise<RunHistoryTransferPage> {
-		const limit = Math.max(1, Math.min(Math.floor(input.limit), 50))
-		const runs = this.sql
-			.exec(
-				`SELECT * FROM runs WHERE id > ? ORDER BY id LIMIT ?`,
-				input.afterId ?? '',
-				limit,
-			)
-			.toArray() as Array<RunHistoryTransferRow>
-		const ids = runs.map((row) => String(row.id))
-		const logs =
-			ids.length > 0
-				? (this.sql
-						.exec(
-							`SELECT * FROM run_logs WHERE run_id IN (${ids.map(() => '?').join(', ')})`,
-							...ids,
-						)
-						.toArray() as Array<RunHistoryTransferRow>)
-				: []
-		return {
-			runs,
-			logs,
-			nextAfterId: runs.length === limit ? (ids.at(-1) ?? null) : null,
-		}
+		return runEdge(
+			Effect.sync(() => {
+				const limit = Math.max(1, Math.min(Math.floor(input.limit), 50))
+				const runs = this.sql
+					.exec(
+						`SELECT * FROM runs WHERE id > ? ORDER BY id LIMIT ?`,
+						input.afterId ?? '',
+						limit,
+					)
+					.toArray() as Array<RunHistoryTransferRow>
+				const ids = runs.map((row) => String(row.id))
+				const logs =
+					ids.length > 0
+						? (this.sql
+								.exec(
+									`SELECT * FROM run_logs WHERE run_id IN (${ids.map(() => '?').join(', ')})`,
+									...ids,
+								)
+								.toArray() as Array<RunHistoryTransferRow>)
+						: []
+				return {
+					runs,
+					logs,
+					nextAfterId: runs.length === limit ? (ids.at(-1) ?? null) : null,
+				}
+			}),
+		)
 	}
 
 	/** Guest merge: copy runs exported from another owner; existing ids win. */
-	async importRunHistory(input: {
+	importRunHistory(input: {
 		runs: Array<RunHistoryTransferRow>
 		logs: Array<RunHistoryTransferRow>
 	}): Promise<{ imported: number }> {
-		let imported = 0
-		for (const [table, rows] of [
-			['runs', input.runs],
-			['run_logs', input.logs],
-		] as const) {
-			const known = new Set(
-				this.sql
-					.exec(`PRAGMA table_info(${table})`)
-					.toArray()
-					.map((column) => String(column.name)),
-			)
-			for (const row of rows) {
-				const columns = Object.keys(row).filter((key) => known.has(key))
-				if (columns.length === 0) continue
-				const cursor = this.sql.exec(
-					`INSERT OR IGNORE INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
-					...columns.map((key) => row[key] ?? null),
-				)
-				if (table === 'runs') imported += cursor.rowsWritten > 0 ? 1 : 0
-			}
-		}
-		return { imported }
+		return runEdge(
+			Effect.sync(() => {
+				let imported = 0
+				for (const [table, rows] of [
+					['runs', input.runs],
+					['run_logs', input.logs],
+				] as const) {
+					const known = new Set(
+						this.sql
+							.exec(`PRAGMA table_info(${table})`)
+							.toArray()
+							.map((column) => String(column.name)),
+					)
+					for (const row of rows) {
+						const columns = Object.keys(row).filter((key) => known.has(key))
+						if (columns.length === 0) continue
+						const cursor = this.sql.exec(
+							`INSERT OR IGNORE INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+							...columns.map((key) => row[key] ?? null),
+						)
+						if (table === 'runs') imported += cursor.rowsWritten > 0 ? 1 : 0
+					}
+				}
+				return { imported }
+			}),
+		)
 	}
 
-	async listRuns(input: ListRunsInput): Promise<RunRecordPage> {
-		const limit = normalizePageSize(input.limit, runRecordDefaultPageSize)
-		const clauses: Array<string> = ['1 = 1']
-		const params: Array<SqlStorageValue> = []
-		if (input.surface) {
-			clauses.push('r.surface = ?')
-			params.push(input.surface)
-		}
-		if (input.status) {
-			clauses.push('r.status = ?')
-			params.push(input.status)
-		}
-		if (input.packageId) {
-			clauses.push('r.package_id = ?')
-			params.push(input.packageId)
-		}
-		if (input.jobId) {
-			clauses.push('r.job_id = ?')
-			params.push(input.jobId)
-		}
-		if (input.workflowId) {
-			clauses.push('r.workflow_id = ?')
-			params.push(input.workflowId)
-		}
-		if (input.name) {
-			clauses.push('r.name = ?')
-			params.push(input.name)
-		}
-		if (input.startedByUserId) {
-			clauses.push('r.started_by_user_id = ?')
-			params.push(input.startedByUserId)
-		}
-		if (input.executionContextId) {
-			clauses.push("json_extract(r.metadata_json, '$.executionContext.id') = ?")
-			params.push(input.executionContextId)
-		}
-		if (input.since) {
-			clauses.push('r.started_at >= ?')
-			params.push(input.since)
-		}
-		if (input.until) {
-			clauses.push('r.started_at < ?')
-			params.push(input.until)
-		}
-		const errorTriage = input.errorTriage ?? null
-		if (errorTriage === 'open') {
-			// Hide ignored/resolved noise; successes and running rows have NULL
-			// triage and remain visible.
-			clauses.push('r.error_triage IS NULL')
-		} else if (errorTriage === 'ignored') {
-			clauses.push(`r.error_triage = 'ignored'`)
-		} else if (errorTriage === 'resolved') {
-			clauses.push(`r.error_triage = 'resolved'`)
-		} else if (errorTriage === 'all' || errorTriage == null) {
-			// No triage filter.
-		} else {
-			const exhaustive: never = errorTriage
-			throw new Error(`Unhandled error triage filter: ${String(exhaustive)}`)
-		}
-		if (input.cursor) {
-			const cursor = decodeCursor(input.cursor)
-			if (cursor) {
-				clauses.push('(r.started_at, r.id) < (?, ?)')
-				params.push(cursor.startedAt, cursor.id)
-			}
-		}
-		params.push(limit + 1)
-		const rows = this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT r.*
+	listRuns(input: ListRunsInput): Promise<RunRecordPage> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const limit = normalizePageSize(input.limit, runRecordDefaultPageSize)
+				const clauses: Array<string> = ['1 = 1']
+				const params: Array<SqlStorageValue> = []
+				if (input.surface) {
+					clauses.push('r.surface = ?')
+					params.push(input.surface)
+				}
+				if (input.status) {
+					clauses.push('r.status = ?')
+					params.push(input.status)
+				}
+				if (input.packageId) {
+					clauses.push('r.package_id = ?')
+					params.push(input.packageId)
+				}
+				if (input.jobId) {
+					clauses.push('r.job_id = ?')
+					params.push(input.jobId)
+				}
+				if (input.workflowId) {
+					clauses.push('r.workflow_id = ?')
+					params.push(input.workflowId)
+				}
+				if (input.name) {
+					clauses.push('r.name = ?')
+					params.push(input.name)
+				}
+				if (input.startedByUserId) {
+					clauses.push('r.started_by_user_id = ?')
+					params.push(input.startedByUserId)
+				}
+				if (input.executionContextId) {
+					clauses.push(
+						"json_extract(r.metadata_json, '$.executionContext.id') = ?",
+					)
+					params.push(input.executionContextId)
+				}
+				if (input.since) {
+					clauses.push('r.started_at >= ?')
+					params.push(input.since)
+				}
+				if (input.until) {
+					clauses.push('r.started_at < ?')
+					params.push(input.until)
+				}
+				const errorTriage = input.errorTriage ?? null
+				if (errorTriage === 'open') {
+					// Hide ignored/resolved noise; successes and running rows have NULL
+					// triage and remain visible.
+					clauses.push('r.error_triage IS NULL')
+				} else if (errorTriage === 'ignored') {
+					clauses.push(`r.error_triage = 'ignored'`)
+				} else if (errorTriage === 'resolved') {
+					clauses.push(`r.error_triage = 'resolved'`)
+				} else if (errorTriage === 'all' || errorTriage == null) {
+					// No triage filter.
+				} else {
+					const exhaustive: never = errorTriage
+					return yield* Effect.fail(
+						new Error(`Unhandled error triage filter: ${String(exhaustive)}`),
+					)
+				}
+				if (input.cursor) {
+					const cursor = decodeCursor(input.cursor)
+					if (cursor) {
+						clauses.push('(r.started_at, r.id) < (?, ?)')
+						params.push(cursor.startedAt, cursor.id)
+					}
+				}
+				params.push(limit + 1)
+				const rows = this.sql
+					.exec<Record<string, SqlStorageValue>>(
+						`SELECT r.*
 			FROM runs r
 			WHERE ${clauses.join(' AND ')}
 			ORDER BY r.started_at DESC, r.id DESC
 			LIMIT ?`,
-				...params,
-			)
-			.toArray()
-		const hasMore = rows.length > limit
-		const pageRows = hasMore ? rows.slice(0, limit) : rows
-		const runs = pageRows
-			.map((row) =>
-				this.healStaleRunningRecord(
-					mapRunRow(row, Number(row['log_count'] ?? 0) || 0),
-				),
-			)
-			.filter((run) => this.runMatchesListFilters(run, input))
-		const last = pageRows[pageRows.length - 1]
-		const nextCursor =
-			hasMore && last
-				? encodeCursor({
-						startedAt: String(last['started_at']),
-						id: String(last['id']),
-					})
-				: null
-		return { runs, nextCursor }
+						...params,
+					)
+					.toArray()
+				const hasMore = rows.length > limit
+				const pageRows = hasMore ? rows.slice(0, limit) : rows
+				const runs = pageRows
+					.map((row) =>
+						this.healStaleRunningRecord(
+							mapRunRow(row, Number(row['log_count'] ?? 0) || 0),
+						),
+					)
+					.filter((run) => this.runMatchesListFilters(run, input))
+				const last = pageRows[pageRows.length - 1]
+				const nextCursor =
+					hasMore && last
+						? encodeCursor({
+								startedAt: String(last['started_at']),
+								id: String(last['id']),
+							})
+						: null
+				return { runs, nextCursor }
+			}),
+		)
 	}
 
-	async getRun(input: {
+	getRun(input: {
 		runId: string
 	}): Promise<{ run: RunRecord; logs: Array<RunRecordLog> } | null> {
-		const row = this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT r.*
+		return runEdge(this.getRunEffect(input))
+	}
+	private getRunEffect(input: {
+		runId: string
+	}): Effect.Effect<
+		{ run: RunRecord; logs: Array<RunRecordLog> } | null,
+		unknown
+	> {
+		return Effect.sync(() => {
+			const row = this.sql
+				.exec<Record<string, SqlStorageValue>>(
+					`SELECT r.*
 			FROM runs r
 			WHERE r.id = ?
 			LIMIT 1`,
-				input.runId,
+					input.runId,
+				)
+				.toArray()[0]
+			if (!row) return null
+			const run = this.healStaleRunningRecord(
+				mapRunRow(row, Number(row['log_count'] ?? 0) || 0),
 			)
-			.toArray()[0]
-		if (!row) return null
-		const run = this.healStaleRunningRecord(
-			mapRunRow(row, Number(row['log_count'] ?? 0) || 0),
-		)
-		const logs = this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT * FROM run_logs WHERE run_id = ? ORDER BY sequence ASC`,
-				input.runId,
-			)
-			.toArray()
-			.map(mapLogRow)
-		return {
-			run,
-			logs,
-		}
+			const logs = this.sql
+				.exec<Record<string, SqlStorageValue>>(
+					`SELECT * FROM run_logs WHERE run_id = ? ORDER BY sequence ASC`,
+					input.runId,
+				)
+				.toArray()
+				.map(mapLogRow)
+			return {
+				run,
+				logs,
+			}
+		})
 	}
 
 	/**
@@ -4432,7 +4811,7 @@ class RunLogBase extends DurableObject<Env> {
 	 * never reaches its finish write, so the next attempt, or the workflow's
 	 * own terminal transition, closes those rows here with the given reason.
 	 */
-	async interruptRunningWorkflowRuns(input: {
+	interruptRunningWorkflowRuns(input: {
 		workflowId: string
 		excludeRunId?: string | null
 		errorName: string
@@ -4441,104 +4820,116 @@ class RunLogBase extends DurableObject<Env> {
 		triageNote: string | null
 		triagedBy: string | null
 	}): Promise<Array<RunRecord>> {
-		const workflowId = input.workflowId.trim()
-		if (!workflowId) return []
-		const rows = this.sql
-			.exec<{
-				id: string
-				started_at: string
-				idempotency_key: string | null
-			}>(
-				`SELECT id, started_at, idempotency_key FROM runs
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const workflowId = input.workflowId.trim()
+				if (!workflowId) return []
+				const rows = this.sql
+					.exec<{
+						id: string
+						started_at: string
+						idempotency_key: string | null
+					}>(
+						`SELECT id, started_at, idempotency_key FROM runs
 			WHERE workflow_id = ? AND surface = 'workflow' AND status = 'running'
 			LIMIT ?`,
-				workflowId,
-				maxStaleRunningReconcilesPerPass,
-			)
-			.toArray()
-		const finishedAt = new Date().toISOString()
-		const ids: Array<string> = []
-		for (const row of rows) {
-			if (input.excludeRunId && row.id === input.excludeRunId) continue
-			this.markRunningInterrupted({
-				id: row.id,
-				surface: 'workflow',
-				idempotencyKey: row.idempotency_key,
-				startedAt: row.started_at,
-				finishedAt,
-				reason: {
-					errorName: input.errorName,
-					errorMessage: input.errorMessage,
-					errorTriage: input.errorTriage,
-					triageNote: input.triageNote,
-					triagedBy: input.triagedBy,
-				},
-			})
-			ids.push(row.id)
-		}
-		if (ids.length === 0) return []
-		await this.ensureRetentionAlarm()
-		const placeholders = ids.map(() => '?').join(', ')
-		return this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT r.* FROM runs r WHERE r.id IN (${placeholders})`,
-				...ids,
-			)
-			.toArray()
-			.map((row) => mapRunRow(row, Number(row['log_count'] ?? 0) || 0))
+						workflowId,
+						maxStaleRunningReconcilesPerPass,
+					)
+					.toArray()
+				const finishedAt = new Date(
+					yield* Clock.currentTimeMillis,
+				).toISOString()
+				const ids: Array<string> = []
+				for (const row of rows) {
+					if (input.excludeRunId && row.id === input.excludeRunId) continue
+					this.markRunningInterrupted({
+						id: row.id,
+						surface: 'workflow',
+						idempotencyKey: row.idempotency_key,
+						startedAt: row.started_at,
+						finishedAt,
+						reason: {
+							errorName: input.errorName,
+							errorMessage: input.errorMessage,
+							errorTriage: input.errorTriage,
+							triageNote: input.triageNote,
+							triagedBy: input.triagedBy,
+						},
+					})
+					ids.push(row.id)
+				}
+				if (ids.length === 0) return []
+				yield* this.ensureRetentionAlarm()
+				const placeholders = ids.map(() => '?').join(', ')
+				return this.sql
+					.exec<Record<string, SqlStorageValue>>(
+						`SELECT r.* FROM runs r WHERE r.id IN (${placeholders})`,
+						...ids,
+					)
+					.toArray()
+					.map((row) => mapRunRow(row, Number(row['log_count'] ?? 0) || 0))
+			}),
+		)
 	}
 
-	async dashboardBuckets(input: { since: string; until: string }): Promise<{
+	dashboardBuckets(input: { since: string; until: string }): Promise<{
 		buckets: Array<WorkspaceRunBucket>
 		countsSince: string | null
 	}> {
-		const sinceDay = input.since.slice(0, 10)
-		const untilDay = input.until.slice(0, 10)
-		// Warm migration floor only (null for fresh DOs). Not MIN(day): a legacy
-		// running finish must not pull the displayed boundary before no-backfill.
-		// Permanent: stored data or clients from before this change still exist.
-		const countsSince = this.runDayCountsCoverageSince()
-		const lowerDay =
-			countsSince != null && countsSince > sinceDay ? countsSince : sinceDay
-		const buckets = this.sql
-			.exec<WorkspaceRunBucket>(
-				`SELECT day, surface, status, count
+		return runEdge(
+			Effect.sync(() => {
+				const sinceDay = input.since.slice(0, 10)
+				const untilDay = input.until.slice(0, 10)
+				// Warm migration floor only (null for fresh DOs). Not MIN(day): a legacy
+				// running finish must not pull the displayed boundary before no-backfill.
+				// Permanent: stored data or clients from before this change still exist.
+				const countsSince = this.runDayCountsCoverageSince()
+				const lowerDay =
+					countsSince != null && countsSince > sinceDay ? countsSince : sinceDay
+				const buckets = this.sql
+					.exec<WorkspaceRunBucket>(
+						`SELECT day, surface, status, count
 			FROM run_day_counts
 			WHERE day >= ? AND day <= ?
 			ORDER BY day, surface, status`,
-				lowerDay,
-				untilDay,
-			)
-			.toArray()
-			.map((row) => ({
-				day: String(row.day),
-				surface: (isRunSurface(String(row.surface))
-					? String(row.surface)
-					: 'execute') as WorkspaceRunBucket['surface'],
-				status: (runState.is(row.status)
-					? row.status
-					: 'error') as WorkspaceRunBucket['status'],
-				count: Number(row.count ?? 0) || 0,
-			}))
-		return { buckets, countsSince }
+						lowerDay,
+						untilDay,
+					)
+					.toArray()
+					.map((row) => ({
+						day: String(row.day),
+						surface: (isRunSurface(String(row.surface))
+							? String(row.surface)
+							: 'execute') as WorkspaceRunBucket['surface'],
+						status: (runState.is(row.status)
+							? row.status
+							: 'error') as WorkspaceRunBucket['status'],
+						count: Number(row.count ?? 0) || 0,
+					}))
+				return { buckets, countsSince }
+			}),
+		)
 	}
 
-	async summarize(input: { since: string }): Promise<RunRecordSummary> {
-		const since = input.since
-		const cacheKey = this.summarizeCacheKey(since)
-		if (this.summarizeMemo?.cacheKey === cacheKey) {
-			return { ...this.summarizeMemo.summary, since }
-		}
-		const bySurfaceRows = this.sql
-			.exec<{
-				surface: string
-				total: number
-				errors: number
-				ignored: number
-				resolved: number
-				running: number
-			}>(
-				`SELECT
+	summarize(input: { since: string }): Promise<RunRecordSummary> {
+		return runEdge(
+			Effect.sync(() => {
+				const since = input.since
+				const cacheKey = this.summarizeCacheKey(since)
+				if (this.summarizeMemo?.cacheKey === cacheKey) {
+					return { ...this.summarizeMemo.summary, since }
+				}
+				const bySurfaceRows = this.sql
+					.exec<{
+						surface: string
+						total: number
+						errors: number
+						ignored: number
+						resolved: number
+						running: number
+					}>(
+						`SELECT
 				surface,
 				COUNT(*) AS total,
 				SUM(CASE
@@ -4552,41 +4943,43 @@ class RunLogBase extends DurableObject<Env> {
 			WHERE started_at >= ?
 			GROUP BY surface
 			ORDER BY surface ASC`,
-				since,
-			)
-			.toArray()
-		let total = 0
-		let errors = 0
-		let ignored = 0
-		let resolved = 0
-		let running = 0
-		const bySurface = bySurfaceRows.map((row) => {
-			const surfaceTotal = Number(row.total ?? 0) || 0
-			const surfaceErrors = Number(row.errors ?? 0) || 0
-			total += surfaceTotal
-			errors += surfaceErrors
-			ignored += Number(row.ignored ?? 0) || 0
-			resolved += Number(row.resolved ?? 0) || 0
-			running += Number(row.running ?? 0) || 0
-			return {
-				surface: (isRunSurface(row.surface)
-					? row.surface
-					: 'execute') as RunSurface,
-				total: surfaceTotal,
-				errors: surfaceErrors,
-			}
-		})
-		const summary: RunRecordSummary = {
-			since,
-			total,
-			errors,
-			ignored,
-			resolved,
-			running,
-			bySurface,
-		}
-		this.summarizeMemo = { cacheKey, summary }
-		return summary
+						since,
+					)
+					.toArray()
+				let total = 0
+				let errors = 0
+				let ignored = 0
+				let resolved = 0
+				let running = 0
+				const bySurface = bySurfaceRows.map((row) => {
+					const surfaceTotal = Number(row.total ?? 0) || 0
+					const surfaceErrors = Number(row.errors ?? 0) || 0
+					total += surfaceTotal
+					errors += surfaceErrors
+					ignored += Number(row.ignored ?? 0) || 0
+					resolved += Number(row.resolved ?? 0) || 0
+					running += Number(row.running ?? 0) || 0
+					return {
+						surface: (isRunSurface(row.surface)
+							? row.surface
+							: 'execute') as RunSurface,
+						total: surfaceTotal,
+						errors: surfaceErrors,
+					}
+				})
+				const summary: RunRecordSummary = {
+					since,
+					total,
+					errors,
+					ignored,
+					resolved,
+					running,
+					bySurface,
+				}
+				this.summarizeMemo = { cacheKey, summary }
+				return summary
+			}),
+		)
 	}
 
 	/**
@@ -4596,86 +4989,93 @@ class RunLogBase extends DurableObject<Env> {
 	 * Returns a result object instead of throwing so RPC callers can map
 	 * caller errors without uncaught DO promise rejections.
 	 */
-	async updateRunErrorTriage(
+	updateRunErrorTriage(
 		input: UpdateRunErrorTriageInput,
 	): Promise<UpdateRunErrorTriageResult> {
-		const existing = this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT r.*
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const existing = this.sql
+					.exec<Record<string, SqlStorageValue>>(
+						`SELECT r.*
 			FROM runs r
 			WHERE r.id = ?
 			LIMIT 1`,
-				input.runId,
-			)
-			.toArray()[0]
-		if (!existing) return { ok: false, reason: 'not_found' }
+						input.runId,
+					)
+					.toArray()[0]
+				if (!existing) return { ok: false, reason: 'not_found' }
 
-		const current = mapRunRow(existing, Number(existing['log_count'] ?? 0) || 0)
-		const nextTriage = input.errorTriage
-		if (nextTriage != null && current.status !== 'error') {
-			return {
-				ok: false,
-				reason: 'not_error',
-				status: current.status,
-				runId: input.runId,
-			}
-		}
+				const current = mapRunRow(
+					existing,
+					Number(existing['log_count'] ?? 0) || 0,
+				)
+				const nextTriage = input.errorTriage
+				if (nextTriage != null && current.status !== 'error') {
+					return {
+						ok: false,
+						reason: 'not_error',
+						status: current.status,
+						runId: input.runId,
+					}
+				}
 
-		const now = new Date().toISOString()
-		let triageNote: string | null
-		let triagedAt: string | null
-		let triagedBy: string | null
-		if (nextTriage == null) {
-			triageNote = null
-			triagedAt = null
-			triagedBy = null
-		} else {
-			if (input.preserveTriageNote) {
-				triageNote = current.triageNote
-			} else if (input.triageNote == null) {
-				triageNote = null
-			} else {
-				const trimmed = input.triageNote.trim()
-				triageNote =
-					trimmed.length === 0
-						? null
-						: trimmed.slice(0, runErrorTriageMaxNoteLength)
-			}
-			triagedAt = now
-			triagedBy = input.triagedBy.trim() || null
-		}
+				const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+				let triageNote: string | null
+				let triagedAt: string | null
+				let triagedBy: string | null
+				if (nextTriage == null) {
+					triageNote = null
+					triagedAt = null
+					triagedBy = null
+				} else {
+					if (input.preserveTriageNote) {
+						triageNote = current.triageNote
+					} else if (input.triageNote == null) {
+						triageNote = null
+					} else {
+						const trimmed = input.triageNote.trim()
+						triageNote =
+							trimmed.length === 0
+								? null
+								: trimmed.slice(0, runErrorTriageMaxNoteLength)
+					}
+					triagedAt = now
+					triagedBy = input.triagedBy.trim() || null
+				}
 
-		this.sql.exec(
-			`UPDATE runs
+				this.sql.exec(
+					`UPDATE runs
 			SET error_triage = ?,
 				triage_note = ?,
 				triaged_at = ?,
 				triaged_by = ?,
 				updated_at = ?
 			WHERE id = ?`,
-			nextTriage,
-			triageNote,
-			triagedAt,
-			triagedBy,
-			now,
-			input.runId,
-		)
-		this.invalidateReadMemos()
+					nextTriage,
+					triageNote,
+					triagedAt,
+					triagedBy,
+					now,
+					input.runId,
+				)
+				this.invalidateReadMemos()
 
-		const updated = this.sql
-			.exec<Record<string, SqlStorageValue>>(
-				`SELECT r.*
+				const updated = this.sql
+					.exec<Record<string, SqlStorageValue>>(
+						`SELECT r.*
 			FROM runs r
 			WHERE r.id = ?
 			LIMIT 1`,
-				input.runId,
-			)
-			.toArray()[0]
-		if (!updated) return { ok: false, reason: 'not_found' }
-		return {
-			ok: true,
-			run: mapRunRow(updated, Number(updated['log_count'] ?? 0) || 0),
-		}
+						input.runId,
+					)
+					.toArray()[0]
+				if (!updated) return { ok: false, reason: 'not_found' }
+				return {
+					ok: true,
+					run: mapRunRow(updated, Number(updated['log_count'] ?? 0) || 0),
+				}
+			}),
+		)
 	}
 
 	/**
@@ -4683,155 +5083,166 @@ class RunLogBase extends DurableObject<Env> {
 	 * caller validates that one selector is present; this layer still forces
 	 * status=error so successes can never be triaged accidentally.
 	 */
-	async bulkUpdateRunErrorTriage(
+	bulkUpdateRunErrorTriage(
 		input: BulkUpdateRunErrorTriageInput,
 	): Promise<BulkUpdateRunErrorTriageResult> {
-		const limit = normalizePageSize(input.limit, runRecordMaxPageSize)
-		const clauses = [`status = 'error'`]
-		const params: Array<SqlStorageValue> = []
-		// Reopening already-open rows is a no-op and must not inflate matched or
-		// updated counts, regardless of selector type.
-		if (input.errorTriage == null) {
-			clauses.push('error_triage IS NOT NULL')
-		}
-		const runIds = (input.runIds ?? [])
-			.map((id) => id.trim())
-			.filter(Boolean)
-			.slice(0, runRecordMaxPageSize)
-		if (runIds.length > 0) {
-			clauses.push(`id IN (${runIds.map(() => '?').join(', ')})`)
-			params.push(...runIds)
-		} else {
-			const filter = input.filter
-			if (!filter) {
-				return { matchedRunIds: [], updatedCount: 0, hasMore: false }
-			}
-			if (filter.surface) {
-				clauses.push('surface = ?')
-				params.push(filter.surface)
-			}
-			if (filter.packageId) {
-				clauses.push('package_id = ?')
-				params.push(filter.packageId)
-			}
-			if (filter.jobId) {
-				clauses.push('job_id = ?')
-				params.push(filter.jobId)
-			}
-			if (filter.name) {
-				clauses.push('name = ?')
-				params.push(filter.name)
-			}
-			if (filter.errorName) {
-				clauses.push('error_name = ?')
-				params.push(filter.errorName)
-			}
-			if (filter.errorMessage) {
-				clauses.push('error_message = ?')
-				params.push(filter.errorMessage)
-			}
-			const filterTriage =
-				filter.errorTriage ??
-				(input.errorTriage == null ? null : ('open' as const))
-			if (filterTriage === 'open') {
-				clauses.push('error_triage IS NULL')
-			} else if (filterTriage === 'ignored') {
-				clauses.push(`error_triage = 'ignored'`)
-			} else if (filterTriage === 'resolved') {
-				clauses.push(`error_triage = 'resolved'`)
-			} else if (filterTriage === 'all' || filterTriage == null) {
-				// No triage filter.
-			} else {
-				const exhaustive: never = filterTriage
-				throw new Error(
-					`Unhandled bulk error triage filter: ${String(exhaustive)}`,
-				)
-			}
-		}
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const limit = normalizePageSize(input.limit, runRecordMaxPageSize)
+				const clauses = [`status = 'error'`]
+				const params: Array<SqlStorageValue> = []
+				// Reopening already-open rows is a no-op and must not inflate matched or
+				// updated counts, regardless of selector type.
+				if (input.errorTriage == null) {
+					clauses.push('error_triage IS NOT NULL')
+				}
+				const runIds = (input.runIds ?? [])
+					.map((id) => id.trim())
+					.filter(Boolean)
+					.slice(0, runRecordMaxPageSize)
+				if (runIds.length > 0) {
+					clauses.push(`id IN (${runIds.map(() => '?').join(', ')})`)
+					params.push(...runIds)
+				} else {
+					const filter = input.filter
+					if (!filter) {
+						return { matchedRunIds: [], updatedCount: 0, hasMore: false }
+					}
+					if (filter.surface) {
+						clauses.push('surface = ?')
+						params.push(filter.surface)
+					}
+					if (filter.packageId) {
+						clauses.push('package_id = ?')
+						params.push(filter.packageId)
+					}
+					if (filter.jobId) {
+						clauses.push('job_id = ?')
+						params.push(filter.jobId)
+					}
+					if (filter.name) {
+						clauses.push('name = ?')
+						params.push(filter.name)
+					}
+					if (filter.errorName) {
+						clauses.push('error_name = ?')
+						params.push(filter.errorName)
+					}
+					if (filter.errorMessage) {
+						clauses.push('error_message = ?')
+						params.push(filter.errorMessage)
+					}
+					const filterTriage =
+						filter.errorTriage ??
+						(input.errorTriage == null ? null : ('open' as const))
+					if (filterTriage === 'open') {
+						clauses.push('error_triage IS NULL')
+					} else if (filterTriage === 'ignored') {
+						clauses.push(`error_triage = 'ignored'`)
+					} else if (filterTriage === 'resolved') {
+						clauses.push(`error_triage = 'resolved'`)
+					} else if (filterTriage === 'all' || filterTriage == null) {
+						// No triage filter.
+					} else {
+						const exhaustive: never = filterTriage
+						return yield* Effect.fail(
+							new Error(
+								`Unhandled bulk error triage filter: ${String(exhaustive)}`,
+							),
+						)
+					}
+				}
 
-		const rows = this.sql
-			.exec<{ id: string }>(
-				`SELECT id FROM runs
+				const rows = this.sql
+					.exec<{ id: string }>(
+						`SELECT id FROM runs
 				WHERE ${clauses.join(' AND ')}
 				ORDER BY started_at DESC, id DESC
 				LIMIT ${limit + 1}`,
-				...params,
-			)
-			.toArray()
-		const hasMore = rows.length > limit
-		const matchedRunIds = rows.slice(0, limit).map((row) => row.id)
-		if (input.dryRun || matchedRunIds.length === 0) {
-			return { matchedRunIds, updatedCount: 0, hasMore }
-		}
+						...params,
+					)
+					.toArray()
+				const hasMore = rows.length > limit
+				const matchedRunIds = rows.slice(0, limit).map((row) => row.id)
+				if (input.dryRun || matchedRunIds.length === 0) {
+					return { matchedRunIds, updatedCount: 0, hasMore }
+				}
 
-		const now = new Date().toISOString()
-		this.ctx.storage.transactionSync(() => {
-			if (input.errorTriage == null) {
-				for (const runIdChunk of chunkArray(
-					matchedRunIds,
-					maxD1BoundParameters - 1,
-				)) {
-					const placeholders = runIdChunk.map(() => '?').join(', ')
-					this.sql.exec(
-						`UPDATE runs
+				const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+				this.ctx.storage.transactionSync(() => {
+					if (input.errorTriage == null) {
+						for (const runIdChunk of chunkArray(
+							matchedRunIds,
+							maxD1BoundParameters - 1,
+						)) {
+							const placeholders = runIdChunk.map(() => '?').join(', ')
+							this.sql.exec(
+								`UPDATE runs
 						SET error_triage = NULL,
 							triage_note = NULL,
 							triaged_at = NULL,
 							triaged_by = NULL,
 							updated_at = ?
 						WHERE id IN (${placeholders}) AND status = 'error'`,
-						now,
-						...runIdChunk,
-					)
-				}
-			} else {
-				const triageNote =
-					input.triageNote == null
-						? null
-						: input.triageNote.trim().slice(0, runErrorTriageMaxNoteLength) ||
-							null
-				for (const runIdChunk of chunkArray(
-					matchedRunIds,
-					maxD1BoundParameters - 6,
-				)) {
-					const placeholders = runIdChunk.map(() => '?').join(', ')
-					this.sql.exec(
-						`UPDATE runs
+								now,
+								...runIdChunk,
+							)
+						}
+					} else {
+						const triageNote =
+							input.triageNote == null
+								? null
+								: input.triageNote
+										.trim()
+										.slice(0, runErrorTriageMaxNoteLength) || null
+						for (const runIdChunk of chunkArray(
+							matchedRunIds,
+							maxD1BoundParameters - 6,
+						)) {
+							const placeholders = runIdChunk.map(() => '?').join(', ')
+							this.sql.exec(
+								`UPDATE runs
 						SET error_triage = ?,
 							triage_note = CASE WHEN ? = 1 THEN triage_note ELSE ? END,
 							triaged_at = ?,
 							triaged_by = ?,
 							updated_at = ?
 						WHERE id IN (${placeholders}) AND status = 'error'`,
-						input.errorTriage,
-						input.preserveTriageNote ? 1 : 0,
-						triageNote,
-						now,
-						input.triagedBy.trim() || null,
-						now,
-						...runIdChunk,
-					)
+								input.errorTriage,
+								input.preserveTriageNote ? 1 : 0,
+								triageNote,
+								now,
+								input.triagedBy.trim() || null,
+								now,
+								...runIdChunk,
+							)
+						}
+					}
+				})
+				this.invalidateReadMemos()
+				return {
+					matchedRunIds,
+					updatedCount: matchedRunIds.length,
+					hasMore,
 				}
-			}
-		})
-		this.invalidateReadMemos()
-		return {
-			matchedRunIds,
-			updatedCount: matchedRunIds.length,
-			hasMore,
-		}
+			}),
+		)
 	}
 
-	async listStorageIds(): Promise<Array<string>> {
-		return this.sql
-			.exec<{ storage_id: string }>(
-				`SELECT DISTINCT storage_id AS storage_id
+	listStorageIds(): Promise<Array<string>> {
+		return runEdge(
+			Effect.sync(() => {
+				return this.sql
+					.exec<{ storage_id: string }>(
+						`SELECT DISTINCT storage_id AS storage_id
 				FROM runs
 				WHERE storage_id IS NOT NULL
 				ORDER BY storage_id ASC`,
-			)
-			.toArray()
-			.map((row) => row.storage_id)
+					)
+					.toArray()
+					.map((row) => row.storage_id)
+			}),
+		)
 	}
 
 	/**
@@ -4847,227 +5258,240 @@ class RunLogBase extends DurableObject<Env> {
 	 * Each phase fills the remainder of the page into the next so exports stay
 	 * one-cursor. Old run-id and ledger cursors remain valid.
 	 */
-	async exportRuns(input: ExportRunsInput): Promise<ExportRunsResult> {
-		const pageSize = normalizePageSize(input.pageSize, runRecordDefaultPageSize)
-		const startAfterRaw = input.startAfter?.trim() || null
-		const empty: ExportRunsResult = {
-			runs: [],
-			logs: [],
-			packageInvocations: [],
-			workflowProjections: [],
-			jobRunObservability: [],
-			packageRunSuccesses: [],
-			activationMilestones: [],
-			skillReads: [],
-			nextStartAfter: null,
-			truncated: false,
-		}
+	exportRuns(input: ExportRunsInput): Promise<ExportRunsResult> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const pageSize = normalizePageSize(
+					input.pageSize,
+					runRecordDefaultPageSize,
+				)
+				const startAfterRaw = input.startAfter?.trim() || null
+				const empty: ExportRunsResult = {
+					runs: [],
+					logs: [],
+					packageInvocations: [],
+					workflowProjections: [],
+					jobRunObservability: [],
+					packageRunSuccesses: [],
+					activationMilestones: [],
+					skillReads: [],
+					nextStartAfter: null,
+					truncated: false,
+				}
 
-		type ExportPhase =
-			| 'runs'
-			| 'invocation-ledger'
-			| 'workflow-projections'
-			| 'job-run-observability'
-			| 'package-run-successes'
-			| 'activation-milestones'
-			| 'skill-reads'
+				type ExportPhase =
+					| 'runs'
+					| 'invocation-ledger'
+					| 'workflow-projections'
+					| 'job-run-observability'
+					| 'package-run-successes'
+					| 'activation-milestones'
+					| 'skill-reads'
 
-		const phaseOrder: Array<ExportPhase> = [
-			'runs',
-			'invocation-ledger',
-			'workflow-projections',
-			'job-run-observability',
-			'package-run-successes',
-			'activation-milestones',
-			'skill-reads',
-		]
+				const phaseOrder: Array<ExportPhase> = [
+					'runs',
+					'invocation-ledger',
+					'workflow-projections',
+					'job-run-observability',
+					'package-run-successes',
+					'activation-milestones',
+					'skill-reads',
+				]
 
-		const parsePhase = (
-			cursor: string | null,
-		): { phase: ExportPhase; startAfterId: string } => {
-			if (!cursor) return { phase: 'runs', startAfterId: '' }
-			if (cursor.startsWith(exportSkillReadsCursorPrefix))
-				return {
-					phase: 'skill-reads',
-					startAfterId: cursor.slice(exportSkillReadsCursorPrefix.length),
+				const parsePhase = (
+					cursor: string | null,
+				): { phase: ExportPhase; startAfterId: string } => {
+					if (!cursor) return { phase: 'runs', startAfterId: '' }
+					if (cursor.startsWith(exportSkillReadsCursorPrefix))
+						return {
+							phase: 'skill-reads',
+							startAfterId: cursor.slice(exportSkillReadsCursorPrefix.length),
+						}
+					if (cursor.startsWith(exportLedgerCursorPrefix)) {
+						return {
+							phase: 'invocation-ledger',
+							startAfterId: cursor.slice(exportLedgerCursorPrefix.length),
+						}
+					}
+					if (cursor.startsWith(exportWorkflowProjectionsCursorPrefix)) {
+						return {
+							phase: 'workflow-projections',
+							startAfterId: cursor.slice(
+								exportWorkflowProjectionsCursorPrefix.length,
+							),
+						}
+					}
+					if (cursor.startsWith(exportJobRunObservabilityCursorPrefix)) {
+						return {
+							phase: 'job-run-observability',
+							startAfterId: cursor.slice(
+								exportJobRunObservabilityCursorPrefix.length,
+							),
+						}
+					}
+					if (cursor.startsWith(exportPackageRunSuccessesCursorPrefix)) {
+						return {
+							phase: 'package-run-successes',
+							startAfterId: cursor.slice(
+								exportPackageRunSuccessesCursorPrefix.length,
+							),
+						}
+					}
+					if (cursor.startsWith(exportActivationMilestonesCursorPrefix)) {
+						return {
+							phase: 'activation-milestones',
+							startAfterId: cursor.slice(
+								exportActivationMilestonesCursorPrefix.length,
+							),
+						}
+					}
+					return { phase: 'runs', startAfterId: cursor }
 				}
-			if (cursor.startsWith(exportLedgerCursorPrefix)) {
-				return {
-					phase: 'invocation-ledger',
-					startAfterId: cursor.slice(exportLedgerCursorPrefix.length),
-				}
-			}
-			if (cursor.startsWith(exportWorkflowProjectionsCursorPrefix)) {
-				return {
-					phase: 'workflow-projections',
-					startAfterId: cursor.slice(
-						exportWorkflowProjectionsCursorPrefix.length,
-					),
-				}
-			}
-			if (cursor.startsWith(exportJobRunObservabilityCursorPrefix)) {
-				return {
-					phase: 'job-run-observability',
-					startAfterId: cursor.slice(
-						exportJobRunObservabilityCursorPrefix.length,
-					),
-				}
-			}
-			if (cursor.startsWith(exportPackageRunSuccessesCursorPrefix)) {
-				return {
-					phase: 'package-run-successes',
-					startAfterId: cursor.slice(
-						exportPackageRunSuccessesCursorPrefix.length,
-					),
-				}
-			}
-			if (cursor.startsWith(exportActivationMilestonesCursorPrefix)) {
-				return {
-					phase: 'activation-milestones',
-					startAfterId: cursor.slice(
-						exportActivationMilestonesCursorPrefix.length,
-					),
-				}
-			}
-			return { phase: 'runs', startAfterId: cursor }
-		}
 
-		const cursorPrefixForPhase = (phase: ExportPhase): string | null => {
-			switch (phase) {
-				case 'runs':
-					return null
-				case 'invocation-ledger':
-					return exportLedgerCursorPrefix
-				case 'workflow-projections':
-					return exportWorkflowProjectionsCursorPrefix
-				case 'job-run-observability':
-					return exportJobRunObservabilityCursorPrefix
-				case 'package-run-successes':
-					return exportPackageRunSuccessesCursorPrefix
-				case 'skill-reads':
-					return exportSkillReadsCursorPrefix
-				case 'activation-milestones':
-					return exportActivationMilestonesCursorPrefix
-				default: {
-					const exhaustive: never = phase
-					throw new Error(`Unhandled export phase: ${String(exhaustive)}`)
+				const cursorPrefixForPhase = (phase: ExportPhase): string | null => {
+					switch (phase) {
+						case 'runs':
+							return null
+						case 'invocation-ledger':
+							return exportLedgerCursorPrefix
+						case 'workflow-projections':
+							return exportWorkflowProjectionsCursorPrefix
+						case 'job-run-observability':
+							return exportJobRunObservabilityCursorPrefix
+						case 'package-run-successes':
+							return exportPackageRunSuccessesCursorPrefix
+						case 'skill-reads':
+							return exportSkillReadsCursorPrefix
+						case 'activation-milestones':
+							return exportActivationMilestonesCursorPrefix
+						default: {
+							const exhaustive: never = phase
+							throw new Error(`Unhandled export phase: ${String(exhaustive)}`)
+						}
+					}
 				}
-			}
-		}
 
-		const result: ExportRunsResult = { ...empty }
-		let { phase, startAfterId } = parsePhase(startAfterRaw)
-		let remaining = pageSize
-		let phaseIndex = phaseOrder.indexOf(phase)
-		// Hard cap: each iteration either emits rows, advances phase, or
-		// returns. Bound by phase count so a stuck cursor cannot spin.
-		const maxIterations = phaseOrder.length + 1
-		let iterations = 0
+				const result: ExportRunsResult = { ...empty }
+				let { phase, startAfterId } = parsePhase(startAfterRaw)
+				let remaining = pageSize
+				let phaseIndex = phaseOrder.indexOf(phase)
+				// Hard cap: each iteration either emits rows, advances phase, or
+				// returns. Bound by phase count so a stuck cursor cannot spin.
+				const maxIterations = phaseOrder.length + 1
+				let iterations = 0
 
-		while (phaseIndex < phaseOrder.length) {
-			iterations += 1
-			if (iterations > maxIterations) {
-				throw new Error('exportRuns exceeded phase iteration budget')
-			}
-			// Never query a phase with a zero limit — that used to return
-			// truncated:true with the same cursor and could infinite-loop
-			// clients that retry while truncated.
-			if (remaining <= 0) {
-				const nextPhase = phaseOrder[phaseIndex]!
-				const prefix = cursorPrefixForPhase(nextPhase)
-				const handoff = prefix ? `${prefix}` : null
-				if (handoff != null && handoff === startAfterRaw) {
+				while (phaseIndex < phaseOrder.length) {
+					iterations += 1
+					if (iterations > maxIterations) {
+						return yield* Effect.fail(
+							new Error('exportRuns exceeded phase iteration budget'),
+						)
+					}
+					// Never query a phase with a zero limit — that used to return
+					// truncated:true with the same cursor and could infinite-loop
+					// clients that retry while truncated.
+					if (remaining <= 0) {
+						const nextPhase = phaseOrder[phaseIndex]!
+						const prefix = cursorPrefixForPhase(nextPhase)
+						const handoff = prefix ? `${prefix}` : null
+						if (handoff != null && handoff === startAfterRaw) {
+							phaseIndex += 1
+							startAfterId = ''
+							continue
+						}
+						result.nextStartAfter = handoff
+						result.truncated = handoff != null
+						return result
+					}
+
+					const currentPhase = phaseOrder[phaseIndex]!
+					const page = this.exportPhasePage({
+						phase: currentPhase,
+						startAfterId,
+						limit: remaining,
+					})
+					switch (currentPhase) {
+						case 'runs': {
+							result.runs.push(...page.runs)
+							result.logs.push(...page.logs)
+							break
+						}
+						case 'invocation-ledger': {
+							result.packageInvocations.push(...page.packageInvocations)
+							break
+						}
+						case 'workflow-projections': {
+							result.workflowProjections.push(...page.workflowProjections)
+							break
+						}
+						case 'job-run-observability': {
+							result.jobRunObservability.push(...page.jobRunObservability)
+							break
+						}
+						case 'package-run-successes': {
+							result.packageRunSuccesses.push(...page.packageRunSuccesses)
+							break
+						}
+						case 'skill-reads': {
+							result.skillReads.push(...page.skillReads)
+							break
+						}
+						case 'activation-milestones': {
+							result.activationMilestones.push(...page.activationMilestones)
+							break
+						}
+						default: {
+							const exhaustive: never = currentPhase
+							return yield* Effect.fail(
+								new Error(`Unhandled export phase: ${String(exhaustive)}`),
+							)
+						}
+					}
+					remaining -= page.taken
+
+					if (page.truncated) {
+						// Zero-row "truncation" cannot make progress; treat as exhausted.
+						if (page.taken <= 0) {
+							phaseIndex += 1
+							startAfterId = ''
+							continue
+						}
+						const prefix = cursorPrefixForPhase(currentPhase)
+						const nextStartAfter = prefix
+							? `${prefix}${page.nextId}`
+							: page.nextId
+						// Refuse to emit the inbound cursor again (would spin clients).
+						if (nextStartAfter === startAfterRaw) {
+							phaseIndex += 1
+							startAfterId = ''
+							continue
+						}
+						result.nextStartAfter = nextStartAfter
+						result.truncated = true
+						return result
+					}
+
+					// Phase exhausted. If the page budget is spent, hand off to the
+					// next phase prefix so the following call starts there (legacy
+					// ledger handoff contract).
+					// Permanent: stored data or clients from before this change still exist.
 					phaseIndex += 1
 					startAfterId = ''
-					continue
+					if (remaining <= 0 && phaseIndex < phaseOrder.length) {
+						const nextPhase = phaseOrder[phaseIndex]!
+						const prefix = cursorPrefixForPhase(nextPhase)
+						const handoff = prefix ? `${prefix}` : null
+						if (handoff != null && handoff === startAfterRaw) {
+							continue
+						}
+						result.nextStartAfter = handoff
+						result.truncated = handoff != null
+						return result
+					}
 				}
-				result.nextStartAfter = handoff
-				result.truncated = handoff != null
 				return result
-			}
-
-			const currentPhase = phaseOrder[phaseIndex]!
-			const page = this.exportPhasePage({
-				phase: currentPhase,
-				startAfterId,
-				limit: remaining,
-			})
-			switch (currentPhase) {
-				case 'runs': {
-					result.runs.push(...page.runs)
-					result.logs.push(...page.logs)
-					break
-				}
-				case 'invocation-ledger': {
-					result.packageInvocations.push(...page.packageInvocations)
-					break
-				}
-				case 'workflow-projections': {
-					result.workflowProjections.push(...page.workflowProjections)
-					break
-				}
-				case 'job-run-observability': {
-					result.jobRunObservability.push(...page.jobRunObservability)
-					break
-				}
-				case 'package-run-successes': {
-					result.packageRunSuccesses.push(...page.packageRunSuccesses)
-					break
-				}
-				case 'skill-reads': {
-					result.skillReads.push(...page.skillReads)
-					break
-				}
-				case 'activation-milestones': {
-					result.activationMilestones.push(...page.activationMilestones)
-					break
-				}
-				default: {
-					const exhaustive: never = currentPhase
-					throw new Error(`Unhandled export phase: ${String(exhaustive)}`)
-				}
-			}
-			remaining -= page.taken
-
-			if (page.truncated) {
-				// Zero-row "truncation" cannot make progress; treat as exhausted.
-				if (page.taken <= 0) {
-					phaseIndex += 1
-					startAfterId = ''
-					continue
-				}
-				const prefix = cursorPrefixForPhase(currentPhase)
-				const nextStartAfter = prefix ? `${prefix}${page.nextId}` : page.nextId
-				// Refuse to emit the inbound cursor again (would spin clients).
-				if (nextStartAfter === startAfterRaw) {
-					phaseIndex += 1
-					startAfterId = ''
-					continue
-				}
-				result.nextStartAfter = nextStartAfter
-				result.truncated = true
-				return result
-			}
-
-			// Phase exhausted. If the page budget is spent, hand off to the
-			// next phase prefix so the following call starts there (legacy
-			// ledger handoff contract).
-			// Permanent: stored data or clients from before this change still exist.
-			phaseIndex += 1
-			startAfterId = ''
-			if (remaining <= 0 && phaseIndex < phaseOrder.length) {
-				const nextPhase = phaseOrder[phaseIndex]!
-				const prefix = cursorPrefixForPhase(nextPhase)
-				const handoff = prefix ? `${prefix}` : null
-				if (handoff != null && handoff === startAfterRaw) {
-					continue
-				}
-				result.nextStartAfter = handoff
-				result.truncated = handoff != null
-				return result
-			}
-		}
-		return result
+			}),
+		)
 	}
 
 	private exportPhasePage(input: {
@@ -5288,21 +5712,31 @@ class RunLogBase extends DurableObject<Env> {
 		}
 	}
 
-	async clearAll(): Promise<{ ok: true }> {
-		await this.ctx.storage.deleteAlarm().catch(() => {
-			// Best effort: deleteAll below still clears persisted alarm state.
-		})
-		await this.ctx.storage.deleteAll()
-		this.retentionAlarmArmed = false
-		this.retentionIdleConfirmed = true
-		this.runCountCache = null
-		this.finishesSinceRetentionCache = null
-		this.summarizeMemo = null
-		this.sqlStats.reset()
-		this.initializeSchema()
-		this.setMeta(metaRunCountKey, 0)
-		this.setMeta(metaFinishesSinceRetentionKey, 0)
-		return { ok: true }
+	clearAll(): Promise<{ ok: true }> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				yield* Effect.catchCause(
+					durableObject('run-log-do.clearAll.deleteAlarm', () =>
+						this.ctx.storage.deleteAlarm(),
+					).pipe(Effect.mapError(outboundCause)),
+					// Best effort: deleteAll below still clears persisted alarm state.
+					() => Effect.void,
+				)
+				yield* durableObject('run-log-do.clearAll.deleteAll', () =>
+					this.ctx.storage.deleteAll(),
+				).pipe(Effect.mapError(outboundCause))
+				this.retentionAlarmArmed = false
+				this.retentionIdleConfirmed = true
+				this.runCountCache = null
+				this.finishesSinceRetentionCache = null
+				this.summarizeMemo = null
+				this.sqlStats.reset()
+				this.initializeSchema()
+				this.setMeta(metaRunCountKey, 0)
+				this.setMeta(metaFinishesSinceRetentionKey, 0)
+				return { ok: true }
+			}),
+		)
 	}
 }
 

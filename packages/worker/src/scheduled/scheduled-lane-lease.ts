@@ -1,5 +1,8 @@
-import type { ScheduledLaneName } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
+
+import type { ScheduledLaneName } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
 
 /**
  * Lanes that must not overlap. A tick whose predecessor still holds the lease
@@ -14,7 +17,9 @@ export const scheduledLaneLeaseMs: Partial<Record<ScheduledLaneName, number>> =
 		package_app_host_migration_reminder: 4 * 60_000,
 	}
 
-export async function acquireScheduledLaneLease(
+export const acquireScheduledLaneLease = Effect.fn(
+	'scheduled-lane-lease.acquireScheduledLaneLease',
+)(function* (
 	db: D1Database,
 	input: {
 		lane: ScheduledLaneName
@@ -22,30 +27,36 @@ export async function acquireScheduledLaneLease(
 		leaseMs: number
 		now: Date
 	},
-): Promise<boolean> {
+): Effect.fn.Return<boolean, unknown> {
 	const nowIso = input.now.toISOString()
 	const expiresAt = new Date(input.now.getTime() + input.leaseMs).toISOString()
-	const result = await runD1WithRetry(() =>
-		db
-			.prepare(
-				`INSERT INTO scheduled_lane_leases (lane, holder, expires_at)
+	const result = yield* legacy(
+		'scheduled-lane-lease.acquireScheduledLaneLease.runD1WithRetry',
+		() =>
+			runD1WithRetry(() =>
+				db
+					.prepare(
+						`INSERT INTO scheduled_lane_leases (lane, holder, expires_at)
 				VALUES (?, ?, ?)
 				ON CONFLICT(lane) DO UPDATE SET
 					holder = excluded.holder,
 					expires_at = excluded.expires_at
 				WHERE scheduled_lane_leases.expires_at <= ?`,
-			)
-			.bind(input.lane, input.holder, expiresAt, nowIso)
-			.run(),
+					)
+					.bind(input.lane, input.holder, expiresAt, nowIso)
+					.run(),
+			),
 	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
 /**
  * Extend a lease this holder still owns. False means another holder took the
  * lane after this one expired, so the caller is stale and must stop writing.
  */
-export async function renewScheduledLaneLease(
+export const renewScheduledLaneLease = Effect.fn(
+	'scheduled-lane-lease.renewScheduledLaneLease',
+)(function* (
 	db: D1Database,
 	input: {
 		lane: ScheduledLaneName
@@ -53,30 +64,40 @@ export async function renewScheduledLaneLease(
 		leaseMs: number
 		now: Date
 	},
-): Promise<boolean> {
+): Effect.fn.Return<boolean, unknown> {
 	const expiresAt = new Date(input.now.getTime() + input.leaseMs).toISOString()
-	const result = await runD1WithRetry(() =>
-		db
-			.prepare(
-				`UPDATE scheduled_lane_leases SET expires_at = ?
+	const result = yield* legacy(
+		'scheduled-lane-lease.renewScheduledLaneLease.runD1WithRetry',
+		() =>
+			runD1WithRetry(() =>
+				db
+					.prepare(
+						`UPDATE scheduled_lane_leases SET expires_at = ?
 				WHERE lane = ? AND holder = ?`,
-			)
-			.bind(expiresAt, input.lane, input.holder)
-			.run(),
+					)
+					.bind(expiresAt, input.lane, input.holder)
+					.run(),
+			),
 	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function releaseScheduledLaneLease(
+export const releaseScheduledLaneLease = Effect.fn(
+	'scheduled-lane-lease.releaseScheduledLaneLease',
+)(function* (
 	db: D1Database,
 	input: { lane: ScheduledLaneName; holder: string },
 ) {
-	await runD1WithRetry(() =>
-		db
-			.prepare(
-				`DELETE FROM scheduled_lane_leases WHERE lane = ? AND holder = ?`,
-			)
-			.bind(input.lane, input.holder)
-			.run(),
+	yield* legacy(
+		'scheduled-lane-lease.releaseScheduledLaneLease.runD1WithRetry',
+		() =>
+			runD1WithRetry(() =>
+				db
+					.prepare(
+						`DELETE FROM scheduled_lane_leases WHERE lane = ? AND holder = ?`,
+					)
+					.bind(input.lane, input.holder)
+					.run(),
+			),
 	)
-}
+})

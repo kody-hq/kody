@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 /**
  * Which of a run's entry packages declare a machine capability in
  * `kody.machine`. Only a package's own published manifest counts: a
@@ -18,41 +20,59 @@ type DeclaredKind = (typeof machineDefinedCapabilityKinds)[number]
 export type UndeclaredPackage = { id: string; name: string }
 
 /** Entry packages whose published `kody.machine` has no `name` of `kind`. */
-export async function packagesNotDeclaring(input: {
+export const packagesNotDeclaring = Effect.fn(
+	'machine-needs.packagesNotDeclaring',
+)(function* (input: {
 	env: Env
 	packageIds: ReadonlyArray<string>
 	kind: DeclaredKind
 	name: string
-}): Promise<Array<UndeclaredPackage>> {
-	const checked = await Promise.all(
-		input.packageIds.map(async (id) => {
-			const saved = await getSavedPackageByIdInAnyOrg(input.env.APP_DB, id)
-			if (!saved) return { id, name: id }
-			const declared = await servingMachineNeeds(input.env, saved).catch(
-				() => undefined,
-			)
-			return packageMachineNeedsFor(declared, input.name).some(
-				(need) => need.kind === input.kind,
-			)
-				? null
-				: { id, name: saved.name }
-		}),
+}): Effect.fn.Return<Array<UndeclaredPackage>, unknown> {
+	const checked = yield* Effect.forEach(
+		input.packageIds,
+		(id) =>
+			Effect.gen(function* () {
+				const saved = yield* legacy(
+					'machine-needs.packagesNotDeclaring.getSavedPackageByIdInAnyOrg',
+					() => getSavedPackageByIdInAnyOrg(input.env.APP_DB, id),
+				)
+				if (!saved) return { id, name: id }
+				const declared = yield* Effect.catchCause(
+					servingMachineNeeds(input.env, saved),
+					() => Effect.succeed(undefined),
+				)
+				return packageMachineNeedsFor(declared, input.name).some(
+					(need) => need.kind === input.kind,
+				)
+					? null
+					: { id, name: saved.name }
+			}),
+		{ concurrency: 'unbounded' },
 	)
 	return checked.filter((entry) => entry !== null)
-}
+})
 
 /** `kody.machine` of the commit runs are served, not a publish still building. */
-async function servingMachineNeeds(env: Env, saved: SavedPackageRecord) {
-	const source = await getEntitySourceById(env.APP_DB, saved.sourceId)
-	if (!source) return undefined
-	const published = await loadPublishedEntityManifest({
-		env,
-		userId: saved.userId,
-		sourceId: saved.sourceId,
-		source: toServingSourceView(source),
-	})
-	return published.manifest.kody.machine
-}
+const servingMachineNeeds = Effect.fn('machine-needs.servingMachineNeeds')(
+	function* (env: Env, saved: SavedPackageRecord) {
+		const source = yield* legacy(
+			'machine-needs.servingMachineNeeds.getEntitySourceById',
+			() => getEntitySourceById(env.APP_DB, saved.sourceId),
+		)
+		if (!source) return undefined
+		const published = yield* legacy(
+			'machine-needs.servingMachineNeeds.loadPublishedEntityManifest',
+			() =>
+				loadPublishedEntityManifest({
+					env,
+					userId: saved.userId,
+					sourceId: saved.sourceId,
+					source: toServingSourceView(source),
+				}),
+		)
+		return published.manifest.kody.machine
+	},
+)
 
 const kindWords = {
 	command: 'command',

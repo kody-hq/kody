@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+
 /**
  * Effective execution setting for one automation: the override set from the
  * API, CLI or UI, else the `execution` its package manifest declares.
@@ -39,22 +43,28 @@ export function automationTargetId(input: {
 	return `${input.packageId ?? ''}:${input.name ?? ''}`
 }
 
-export async function getAutomationExecutionOverride(
+export const getAutomationExecutionOverride = Effect.fn(
+	'automation-settings.getAutomationExecutionOverride',
+)(function* (
 	db: D1Database,
 	input: { orgId: string; kind: AutomationExecutionKind; targetId: string },
-): Promise<AutomationExecutionOverride | null> {
-	const row = await db
-		.prepare(
-			`SELECT execution_json, updated_at, updated_by_user_id
+): Effect.fn.Return<AutomationExecutionOverride | null, unknown> {
+	const row = yield* d1(
+		'automation-settings.getAutomationExecutionOverride.first',
+		() =>
+			db
+				.prepare(
+					`SELECT execution_json, updated_at, updated_by_user_id
 			 FROM automation_execution_settings
 			 WHERE org_id = ? AND kind = ? AND target_id = ?`,
-		)
-		.bind(input.orgId, input.kind, input.targetId)
-		.first<{
-			execution_json: string
-			updated_at: string
-			updated_by_user_id: string
-		}>()
+				)
+				.bind(input.orgId, input.kind, input.targetId)
+				.first<{
+					execution_json: string
+					updated_at: string
+					updated_by_user_id: string
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	const execution = row ? parseAutomationExecution(row.execution_json) : null
 	if (!row || !execution) return null
 	return {
@@ -62,9 +72,11 @@ export async function getAutomationExecutionOverride(
 		updatedAt: row.updated_at,
 		updatedByUserId: row.updated_by_user_id,
 	}
-}
+})
 
-export async function setAutomationExecutionOverride(
+export const setAutomationExecutionOverride = Effect.fn(
+	'automation-settings.setAutomationExecutionOverride',
+)(function* (
 	db: D1Database,
 	input: {
 		orgId: string
@@ -75,35 +87,41 @@ export async function setAutomationExecutionOverride(
 	},
 ) {
 	if (!input.execution) {
-		await db
-			.prepare(
-				`DELETE FROM automation_execution_settings
+		yield* d1('automation-settings.setAutomationExecutionOverride.run', () =>
+			db
+				.prepare(
+					`DELETE FROM automation_execution_settings
 				 WHERE org_id = ? AND kind = ? AND target_id = ?`,
-			)
-			.bind(input.orgId, input.kind, input.targetId)
-			.run()
+				)
+				.bind(input.orgId, input.kind, input.targetId)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
 		return
 	}
-	await db
-		.prepare(
-			`INSERT INTO automation_execution_settings
+	yield* d1('automation-settings.setAutomationExecutionOverride.run', () =>
+		db
+			.prepare(
+				`INSERT INTO automation_execution_settings
 			   (org_id, kind, target_id, execution_json, updated_at, updated_by_user_id)
 			 VALUES (?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (org_id, kind, target_id) DO UPDATE SET
 			   execution_json = excluded.execution_json,
 			   updated_at = excluded.updated_at,
 			   updated_by_user_id = excluded.updated_by_user_id`,
-		)
-		.bind(
-			input.orgId,
-			input.kind,
-			input.targetId,
-			JSON.stringify(input.execution),
-			new Date().toISOString(),
-			input.userId,
-		)
-		.run()
-}
+			)
+			.bind(
+				input.orgId,
+				input.kind,
+				input.targetId,
+				JSON.stringify(input.execution),
+				new Date(
+					Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+				).toISOString(),
+				input.userId,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /** `kody:@scope/pkg/<export>`; the root export is the bare package. */
 /** Module a context runs for a package-export automation: call the export with the run's params. */
@@ -153,7 +171,9 @@ function normalizePath(path: string) {
  * whose code cannot be imported still routes, so the run fails with a clear
  * reason instead of silently running on Kody cloud.
  */
-export async function resolveAutomationRouting(input: {
+export const resolveAutomationRouting = Effect.fn(
+	'automation-settings.resolveAutomationRouting',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	kind: AutomationExecutionKind
@@ -161,8 +181,8 @@ export async function resolveAutomationRouting(input: {
 	declared: unknown
 	packageName: string | null
 	exportKey: string | null
-}): Promise<AutomationRouting | null> {
-	const override = await getAutomationExecutionOverride(input.db, input)
+}): Effect.fn.Return<AutomationRouting | null, unknown> {
+	const override = yield* getAutomationExecutionOverride(input.db, input)
 	const setting =
 		override?.execution ?? parseAutomationExecution(input.declared)
 	if (!setting) return null
@@ -177,4 +197,4 @@ export async function resolveAutomationRouting(input: {
 					)
 				: null,
 	}
-}
+})

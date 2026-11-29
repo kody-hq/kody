@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 /**
  * Where an automation run (job, webhook, subscription, workflow step) goes:
  * the same `context` / `chain` / `fallback` / `requires` rules as execute,
@@ -37,7 +41,9 @@ export type AutomationRouting = {
  * (`backgroundRunBilledActor`), so every hop re-checks that person's
  * access. Null means run on Kody cloud.
  */
-export async function routeAutomationRun(input: {
+export const routeAutomationRun = Effect.fn(
+	'automation-execution.routeAutomationRun',
+)(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
 	routing: AutomationRouting
@@ -48,71 +54,84 @@ export async function routeAutomationRun(input: {
 }) {
 	const request = input.callerContext.request
 	const actor = request?.actor ?? null
-	if (!request || !actor || !input.runRecord) {
-		throw new ExecutionContextError({
-			status: 409,
-			code: 'no_execution_context_available',
-			message:
-				'This automation asks for an execution context, but it has no person to act as (enable it first), so it did not run.',
-		})
+	const runRecord = input.runRecord
+	if (!request || !actor || !runRecord) {
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 409,
+				code: 'no_execution_context_available',
+				message:
+					'This automation asks for an execution context, but it has no person to act as (enable it first), so it did not run.',
+			}),
+		)
 	}
-	const enabled = await isExecutionContextsEnabledFor(
+	const enabled = yield* isExecutionContextsEnabledFor(
 		input.env.APP_DB,
 		actor.userId,
 		request.org.id,
 	)
 	if (!enabled) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'feature_disabled',
-			message:
-				'This automation asks for an execution context, but the execution-contexts feature flag is off for the person it runs as, so it did not run. Remove its execution setting to run on Kody cloud.',
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 403,
+				code: 'feature_disabled',
+				message:
+					'This automation asks for an execution context, but the execution-contexts feature flag is off for the person it runs as, so it did not run. Remove its execution setting to run on Kody cloud.',
+			}),
+		)
 	}
 	const { setting } = input.routing
 	if (input.routing.contextCode === null) {
-		throw new ExecutionContextError({
-			status: 409,
-			code: 'invalid_request',
-			message:
-				'This automation asks for an execution context, but its handler is not a package export, so a context cannot import it and it did not run. Export the handler from the package, or remove its execution setting.',
-		})
+		return yield* Effect.fail(
+			new ExecutionContextError({
+				status: 409,
+				code: 'invalid_request',
+				message:
+					'This automation asks for an execution context, but its handler is not a package export, so a context cannot import it and it did not run. Export the handler from the package, or remove its execution setting.',
+			}),
+		)
 	}
-	return await routeExecute({
-		env: input.env,
-		request: {
-			userId: actor.userId,
-			handle: actor.username ?? null,
-			orgId: request.org.id,
-			orgSlug: request.org.slug ?? null,
-			scopes: (request.credential.scopes as Array<string> | null) ?? null,
-			credentialKind: request.credential.kind,
-			profileAccess: request.credential.profileId
-				? await computeEffectivePermissions({ env: input.env, request })
-				: null,
-			profileId: request.credential.profileId ?? null,
-		},
-		args: {
-			...(setting.context ? { context: setting.context } : {}),
-			...(setting.fallback ? { fallback: setting.fallback } : {}),
-			...(setting.chain ? { chain: setting.chain } : {}),
-			...(setting.requires ? { requires: setting.requires } : {}),
-		},
-		runId: input.runRecord.id,
-		runRecord: input.runRecord,
-		code: input.routing.contextCode,
-		params: input.params,
-		credentials: null,
-		apiUrl: input.callerContext.baseUrl,
-		waitMs: input.waitMs,
-		...(input.signal ? { signal: input.signal } : {}),
-		queue:
-			setting.whenOffline === 'queue'
-				? { expiresAt: automationQueueExpiresAt(setting) }
-				: null,
-		unknownChainRef: 'skip',
+	return yield* Effect.gen(function* () {
+		const argument1 = {
+			env: input.env,
+			request: {
+				userId: actor.userId,
+				handle: actor.username ?? null,
+				orgId: request.org.id,
+				orgSlug: request.org.slug ?? null,
+				scopes: (request.credential.scopes as Array<string> | null) ?? null,
+				credentialKind: request.credential.kind,
+				profileAccess: request.credential.profileId
+					? yield* legacy(
+							'automation-execution.routeAutomationRun.computeEffectivePermissions',
+							() => computeEffectivePermissions({ env: input.env, request }),
+						)
+					: null,
+				profileId: request.credential.profileId ?? null,
+			},
+			args: {
+				...(setting.context ? { context: setting.context } : {}),
+				...(setting.fallback ? { fallback: setting.fallback } : {}),
+				...(setting.chain ? { chain: setting.chain } : {}),
+				...(setting.requires ? { requires: setting.requires } : {}),
+			},
+			runId: runRecord.id,
+			runRecord,
+			code: input.routing.contextCode,
+			params: input.params,
+			credentials: null,
+			apiUrl: input.callerContext.baseUrl,
+			waitMs: input.waitMs,
+			...(input.signal ? { signal: input.signal } : {}),
+			queue:
+				setting.whenOffline === 'queue'
+					? { expiresAt: automationQueueExpiresAt(setting) }
+					: null,
+			unknownChainRef: 'skip' as const,
+		}
+		return yield* routeExecute(argument1)
 	})
-}
+})
 
 /** A context run the automation handed off: it finishes in run history. */
 export type ContextRunDeferral = {
@@ -130,7 +149,9 @@ export const automationContextWaitMs = 5 * 60_000
  * Runs an automation on its execution context. `cloud` means the hosted
  * sandbox runs it as usual; `done` results already sit in run history.
  */
-export async function runAutomationOnContext(input: {
+export const runAutomationOnContext = Effect.fn(
+	'automation-execution.runAutomationOnContext',
+)(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
 	routing: AutomationRouting
@@ -138,20 +159,22 @@ export async function runAutomationOnContext(input: {
 	params: unknown
 	waitMs: number
 	signal?: AbortSignal
-}): Promise<
+}): Effect.fn.Return<
 	| { kind: 'cloud'; metadata?: ExecutionContextRunMetadata }
 	| { kind: 'error'; error: Error }
 	| {
 			kind: 'done'
 			result: { result: unknown; error?: string; logs?: Array<string> }
 			deferred?: ContextRunDeferral
-	  }
+	  },
+	unknown
 > {
-	let routed: Awaited<ReturnType<typeof routeAutomationRun>>
-	try {
-		routed = await routeAutomationRun(input)
-	} catch (error) {
-		if (!(error instanceof ExecutionContextError)) throw error
+	const attempt2 = yield* Effect.exit(routeAutomationRun(input))
+	if (Exit.isFailure(attempt2)) {
+		const error = Cause.squash(attempt2.cause)
+
+		if (!(error instanceof ExecutionContextError))
+			return yield* Effect.fail(error)
 		return {
 			kind: 'error',
 			error: Object.assign(new Error(automationRoutingMessage(error)), {
@@ -160,6 +183,7 @@ export async function runAutomationOnContext(input: {
 			}),
 		}
 	}
+	const routed = attempt2.value
 	switch (routed.kind) {
 		case 'cloud':
 			return routed.metadata
@@ -225,7 +249,7 @@ export async function runAutomationOnContext(input: {
 			}
 		}
 	}
-}
+})
 
 function automationRoutingMessage(error: ExecutionContextError) {
 	return `${error.message} (${error.code})`

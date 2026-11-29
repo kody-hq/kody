@@ -1,3 +1,7 @@
+// effect-edge: Promise callbacks required by existing integrations
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import type { EcpPublishBuildSource } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
@@ -70,7 +74,9 @@ export function mapRoutePublishBuildFailure(
  * target. When the chain selects cloud, `fallbackToCloud` lets the caller
  * handle that outcome.
  */
-export async function routePublishBuild(input: {
+export const routePublishBuild = Effect.fn(
+	'route-publish-build.routePublishBuild',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	apiUrl: string
@@ -82,17 +88,18 @@ export async function routePublishBuild(input: {
 	fallbackToCloud?: boolean
 	signal?: AbortSignal
 	clock?: DeadlineClock
-}): Promise<
+}): Effect.fn.Return<
 	| RoutePublishBuildFailure
 	| { kind: 'cloud' }
 	| {
 			kind: 'context'
 			result: Extract<
-				Awaited<ReturnType<typeof routeExecute>>,
+				Effect.Success<ReturnType<typeof routeExecute>>,
 				{ kind: 'ran' }
 			>['result']
 			contextName: string
-	  }
+	  },
+	unknown
 > {
 	const request = input.request
 	const actor = request.actor
@@ -100,51 +107,78 @@ export async function routePublishBuild(input: {
 	if (request.credential.kind === 'execution-context-run') {
 		return { kind: 'context_run_caller' }
 	}
-	const outcome = await catchDeadline(async () => {
-		const profileAccess = request.credential.profileId
-			? await withDeadline(
-					{
-						label: 'publish_build.effective_permissions',
-						timeoutMs: outboundTimeoutMs.d1,
-						clock: input.clock,
-					},
-					() => computeEffectivePermissions({ env: input.env, request }),
-				)
-			: null
-		return await withDeadline(
-			{
-				label: 'execution_context.publish_build_run',
-				timeoutMs: input.runDeadlineMs,
-				clock: input.clock,
-			},
-			(signal) =>
-				routeExecute({
-					env: input.env,
-					request: {
-						userId: actor.userId,
-						handle: actor.username ?? null,
-						orgId: request.org.id,
-						orgSlug: request.org.slug ?? null,
-						scopes: (request.credential.scopes as Array<string> | null) ?? null,
-						credentialKind: request.credential.kind,
-						profileAccess,
-						profileId: request.credential.profileId ?? null,
-					},
-					args: input.context ? { context: input.context } : {},
-					runId: crypto.randomUUID(),
-					runRecord: null,
-					code: null,
-					params: {},
-					credentials: null,
-					apiUrl: input.apiUrl,
-					waitMs: input.limits.timeoutMs,
-					signal: input.signal
-						? AbortSignal.any([input.signal, signal])
-						: signal,
-					publishBuild: { source: input.source, limits: input.limits },
-				}),
-		)
-	})
+	const outcome = yield* legacy(
+		'route-publish-build.routePublishBuild.catchDeadline',
+		() =>
+			catchDeadline(() =>
+				runEdge(
+					Effect.gen(function* () {
+						const profileAccess = request.credential.profileId
+							? yield* legacy(
+									'route-publish-build.routePublishBuild.withDeadline',
+									() =>
+										withDeadline(
+											{
+												label: 'publish_build.effective_permissions',
+												timeoutMs: outboundTimeoutMs.d1,
+												clock: input.clock,
+											},
+											() =>
+												computeEffectivePermissions({
+													env: input.env,
+													request,
+												}),
+										),
+								)
+							: null
+						return yield* legacy(
+							'route-publish-build.routePublishBuild.withDeadline',
+							() =>
+								withDeadline(
+									{
+										label: 'execution_context.publish_build_run',
+										timeoutMs: input.runDeadlineMs,
+										clock: input.clock,
+									},
+									(signal) =>
+										runEdge(
+											routeExecute({
+												env: input.env,
+												request: {
+													userId: actor.userId,
+													handle: actor.username ?? null,
+													orgId: request.org.id,
+													orgSlug: request.org.slug ?? null,
+													scopes:
+														(request.credential
+															.scopes as Array<string> | null) ?? null,
+													credentialKind: request.credential.kind,
+													profileAccess,
+													profileId: request.credential.profileId ?? null,
+												},
+												args: input.context ? { context: input.context } : {},
+												runId: crypto.randomUUID(),
+												runRecord: null,
+												code: null,
+												params: {},
+												credentials: null,
+												apiUrl: input.apiUrl,
+												waitMs: input.limits.timeoutMs,
+												signal: input.signal
+													? AbortSignal.any([input.signal, signal])
+													: signal,
+												publishBuild: {
+													source: input.source,
+													limits: input.limits,
+												},
+											}),
+										),
+								),
+						)
+					}),
+				),
+			),
+	)
 	if (outcome.kind === 'deadline_exceeded') return outcome
 	if (outcome.kind === 'cloud' && input.fallbackToCloud) {
 		return { kind: 'cloud' }
@@ -160,4 +194,4 @@ export async function routePublishBuild(input: {
 		result: outcome.result,
 		contextName: outcome.metadata.name ?? 'an execution context',
 	}
-}
+})

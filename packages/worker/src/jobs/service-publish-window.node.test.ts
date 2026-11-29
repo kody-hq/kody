@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 import * as registry from '#mcp/run-kody-registry.ts'
@@ -67,11 +69,23 @@ vi.mock('#worker/repo/repo-session-do.ts', async () =>
 		await import('#worker/test-support/jobs-service-mocks.ts')
 	).repoSessionDoMock(),
 )
-vi.mock('./manager-client.ts', async () =>
-	(
+vi.mock('./manager-client.ts', async () => {
+	const { managerClientMock } =
 		await import('#worker/test-support/jobs-service-mocks.ts')
-	).managerClientMock(),
-)
+	const mock = managerClientMock()
+	return {
+		syncJobManagerAlarm: (
+			...args: Parameters<typeof mock.syncJobManagerAlarm>
+		) =>
+			Effect.promise(() => Promise.resolve(mock.syncJobManagerAlarm(...args))),
+		getJobManagerDebugState: (
+			...args: Parameters<typeof mock.getJobManagerDebugState>
+		) =>
+			Effect.promise(() =>
+				Promise.resolve(mock.getJobManagerDebugState(...args)),
+			),
+	}
+})
 vi.mock('#worker/identity/background-mcp-user.ts', async () =>
 	(
 		await import('#worker/test-support/jobs-service-mocks.ts')
@@ -209,17 +223,19 @@ async function setUpPublishedJob(input: { withCompleteBundle: boolean }) {
 	const runJob = (
 		runRecordHandle?: Parameters<typeof executeJobOnce>[0]['runRecordHandle'],
 	) =>
-		executeJobOnce({
-			source: { kind: 'schedule', jobId: jobName },
-			env,
-			job: createJob({
-				id: buildPackageJobId(packageId, jobName),
-				name: jobName,
-				sourceId,
+		runEdge(
+			executeJobOnce({
+				source: { kind: 'schedule', jobId: jobName },
+				env,
+				job: createJob({
+					id: buildPackageJobId(packageId, jobName),
+					name: jobName,
+					sourceId,
+				}),
+				callerContext: createBaseCallerContext(),
+				runRecordHandle,
 			}),
-			callerContext: createBaseCallerContext(),
-			runRecordHandle,
-		})
+		)
 	const executedBundle = () =>
 		Object.values(executeSpy.mock.calls.at(-1)?.[2]?.modules ?? {}).join('\n')
 

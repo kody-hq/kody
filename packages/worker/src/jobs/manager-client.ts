@@ -1,3 +1,12 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type {
@@ -27,28 +36,32 @@ export { type JobManagerDebugState, type JobManagerDebugStatus }
  * JOB_MANAGER binding did: syncs and purges no-op, debug state reports
  * `missing_binding`, and run-now fails loudly.
  */
-export async function purgeJobManagerForUser(input: {
-	env: Env
-	userId: OwnerId
-}) {
+export const purgeJobManagerForUser = Effect.fn(
+	'manager-client.purgeJobManagerForUser',
+)(function* (input: { env: Env; userId: OwnerId }) {
 	const jobs = jobsService(input.env)
 	if (!jobs) {
 		// No jobs worker: still clear the fallback store's rows so account
 		// deletion leaves no job data behind; only the DO purge is skipped.
-		await jobsData(input.env).purgeUserJobsData({ userId: input.userId })
+		yield* legacy(
+			'manager-client.purgeJobManagerForUser.purgeUserJobsData',
+			() => jobsData(input.env).purgeUserJobsData({ userId: input.userId }),
+		)
 		return {
 			ok: true as const,
 			userId: input.userId,
 			purged: false,
 		}
 	}
-	return jobs.purgeUser({ userId: input.userId })
-}
+	return yield* durableObject(
+		'manager-client.purgeJobManagerForUser.purgeUser',
+		() => jobs.purgeUser({ userId: input.userId }),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function syncJobManagerAlarm(input: {
-	env: Env
-	userId: OwnerId
-}) {
+export const syncJobManagerAlarm = Effect.fn(
+	'manager-client.syncJobManagerAlarm',
+)(function* (input: { env: Env; userId: OwnerId }) {
 	const jobs = jobsService(input.env)
 	if (!jobs) {
 		logJobSchedulerEvent({
@@ -66,29 +79,41 @@ export async function syncJobManagerAlarm(input: {
 		event: 'sync_alarm_requested',
 		userId: input.userId,
 	})
-	try {
-		const result = await jobs.syncAlarm({
-			userId: input.userId,
-		})
-		logJobSchedulerEvent({
-			event: 'sync_alarm_completed',
-			userId: result.userId,
-			nextRunAt: result.nextRunAt,
-			reason:
-				result.nextRunAt == null
-					? 'no_runnable_job_found'
-					: 'alarm_state_updated',
-		})
-		return result
-	} catch (error) {
-		logJobSchedulerError({
-			event: 'sync_alarm_request_failed',
-			userId: input.userId,
-			...schedulerErrorFields(error),
-		})
-		throw error
+	{
+		const attempt1 = yield* Effect.exit(
+			Effect.gen(function* () {
+				const result = yield* durableObject(
+					'manager-client.syncJobManagerAlarm.syncAlarm',
+					() =>
+						jobs.syncAlarm({
+							userId: input.userId,
+						}),
+				).pipe(Effect.mapError(outboundCause))
+				logJobSchedulerEvent({
+					event: 'sync_alarm_completed',
+					userId: result.userId,
+					nextRunAt: result.nextRunAt,
+					reason:
+						result.nextRunAt == null
+							? 'no_runnable_job_found'
+							: 'alarm_state_updated',
+				})
+				return result
+			}),
+		)
+		if (Exit.isFailure(attempt1)) {
+			const error = Cause.squash(attempt1.cause)
+
+			logJobSchedulerError({
+				event: 'sync_alarm_request_failed',
+				userId: input.userId,
+				...schedulerErrorFields(error),
+			})
+			return yield* Effect.fail(error)
+		}
+		return attempt1.value
 	}
-}
+})
 
 const missingBindingDebugState: JobManagerDebugState = {
 	bindingAvailable: false,
@@ -100,38 +125,46 @@ const missingBindingDebugState: JobManagerDebugState = {
 	alarmInSync: null,
 }
 
-export async function getJobManagerDebugState(input: {
-	env: Env
-	userId: OwnerId
-}) {
+export const getJobManagerDebugState = Effect.fn(
+	'manager-client.getJobManagerDebugState',
+)(function* (input: { env: Env; userId: OwnerId }) {
 	const jobs = jobsService(input.env)
 	if (!jobs) {
 		return missingBindingDebugState
 	}
-	return jobs.getDebugState({
-		userId: input.userId,
-	})
-}
+	return yield* durableObject(
+		'manager-client.getJobManagerDebugState.getDebugState',
+		() =>
+			jobs.getDebugState({
+				userId: input.userId,
+			}),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function exportJobManagerForUser(input: {
-	env: Env
-	userId: OwnerId
-}) {
+export const exportJobManagerForUser = Effect.fn(
+	'manager-client.exportJobManagerForUser',
+)(function* (input: { env: Env; userId: OwnerId }) {
 	const jobs = jobsService(input.env)
 	if (!jobs) {
 		return missingBindingDebugState
 	}
-	return jobs.exportUser({
-		userId: input.userId,
-	})
-}
+	return yield* durableObject(
+		'manager-client.exportJobManagerForUser.exportUser',
+		() =>
+			jobs.exportUser({
+				userId: input.userId,
+			}),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * Run one job now (trigger `manual`). Both manual lanes, the website Run now
  * button and the `jobRunNow` capability, come through here, so the `job.ran`
  * org audit row is recorded here once the run finishes, success or error.
  */
-export async function runJobNowViaManager(input: {
+export const runJobNowViaManager = Effect.fn(
+	'manager-client.runJobNowViaManager',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	jobId: string
@@ -140,15 +173,21 @@ export async function runJobNowViaManager(input: {
 }) {
 	const jobs = jobsService(input.env)
 	if (!jobs) {
-		throw new Error('Missing JOBS binding for jobs scheduling.')
+		return yield* Effect.fail(
+			new Error('Missing JOBS binding for jobs scheduling.'),
+		)
 	}
-	const result = await jobs.runJobNow({
-		userId: input.userId,
-		jobId: input.jobId,
-		callerContext: input.callerContext ?? null,
-		repoCheckPolicyOverride: input.repoCheckPolicyOverride,
-	})
-	await recordJobRunAudit(
+	const result = yield* durableObject(
+		'manager-client.runJobNowViaManager.runJobNow',
+		() =>
+			jobs.runJobNow({
+				userId: input.userId,
+				jobId: input.jobId,
+				callerContext: input.callerContext ?? null,
+				repoCheckPolicyOverride: input.repoCheckPolicyOverride,
+			}),
+	).pipe(Effect.mapError(outboundCause))
+	yield* recordJobRunAudit(
 		optionalOrgAuditWriter(
 			input.env,
 			input.callerContext?.request ?? null,
@@ -162,4 +201,4 @@ export async function runJobNowViaManager(input: {
 		},
 	)
 	return result
-}
+})

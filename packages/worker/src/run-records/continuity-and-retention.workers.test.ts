@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
@@ -57,16 +58,18 @@ function finishRun(
 	error?: Error,
 	runEnv: Env = env,
 ) {
-	return finishRunRecord({
-		env: runEnv,
-		handle: beginRunRecord({
+	return runEdge(
+		finishRunRecord({
 			env: runEnv,
-			userId: ownerIdFromStored(userId),
-			context,
+			handle: beginRunRecord({
+				env: runEnv,
+				userId: ownerIdFromStored(userId),
+				context,
+			}),
+			status,
+			error,
 		}),
-		status,
-		error,
-	})
+	)
 }
 
 function upsertWorkflow(
@@ -75,19 +78,21 @@ function upsertWorkflow(
 		Parameters<typeof upsertWorkflowProjection>[0]['projection']
 	> & { id: string; runAt: string; status: string },
 ) {
-	return upsertWorkflowProjection({
-		env,
-		userId: ownerIdFromStored(userId),
-		projection: {
-			bindingName: 'DYNAMIC_CALLABLE_WORKFLOWS',
-			sourceType: 'inline',
-			workflowName: projection.id,
-			idempotencyKey: `idem-${projection.id}`,
-			createdAt: projection.runAt,
-			updatedAt: projection.runAt,
-			...projection,
-		} as Parameters<typeof upsertWorkflowProjection>[0]['projection'],
-	})
+	return runEdge(
+		upsertWorkflowProjection({
+			env,
+			userId: ownerIdFromStored(userId),
+			projection: {
+				bindingName: 'DYNAMIC_CALLABLE_WORKFLOWS',
+				sourceType: 'inline',
+				workflowName: projection.id,
+				idempotencyKey: `idem-${projection.id}`,
+				createdAt: projection.runAt,
+				updatedAt: projection.runAt,
+				...projection,
+			} as Parameters<typeof upsertWorkflowProjection>[0]['projection'],
+		}),
+	)
 }
 
 const activationMilestone = (milestone: string, packageId: string) =>
@@ -99,18 +104,18 @@ test('activation milestones accumulate from zero across terminal finishes', asyn
 	const context = { surface: 'job', packageId: 'pkg-seed' } as const
 
 	await finishRun(userId, { ...context, name: 'first-success' })
-	expect(await listPackageRunSuccesses({ env, userId })).toEqual([
+	expect(await runEdge(listPackageRunSuccesses({ env, userId }))).toEqual([
 		expect.objectContaining({ packageId: 'pkg-seed', successCount: 1 }),
 	])
-	expect(await listActivationMilestones({ env, userId })).toEqual([
+	expect(await runEdge(listActivationMilestones({ env, userId }))).toEqual([
 		activationMilestone('package_run_succeeded', 'pkg-seed'),
 	])
 
 	await finishRun(userId, { ...context, name: 'second-success' })
-	expect(await listPackageRunSuccesses({ env, userId })).toEqual([
+	expect(await runEdge(listPackageRunSuccesses({ env, userId }))).toEqual([
 		expect.objectContaining({ packageId: 'pkg-seed', successCount: 2 }),
 	])
-	expect(await listActivationMilestones({ env, userId })).toEqual([
+	expect(await runEdge(listActivationMilestones({ env, userId }))).toEqual([
 		activationMilestone('package_activated', 'pkg-seed'),
 		activationMilestone('package_run_succeeded', 'pkg-seed'),
 	])
@@ -127,7 +132,9 @@ test('job observability counters start from zero on first terminal finish', asyn
 		'error',
 		new Error('new failure'),
 	)
-	expect(await getJobRunObservability({ env, userId, jobId })).toMatchObject({
+	expect(
+		await runEdge(getJobRunObservability({ env, userId, jobId })),
+	).toMatchObject({
 		jobId,
 		runCount: 1,
 		successCount: 0,
@@ -136,7 +143,9 @@ test('job observability counters start from zero on first terminal finish', asyn
 		lastRunError: 'new failure',
 	})
 	await finishRun(userId, { surface: 'job', name: 'second', jobId })
-	expect(await getJobRunObservability({ env, userId, jobId })).toMatchObject({
+	expect(
+		await runEdge(getJobRunObservability({ env, userId, jobId })),
+	).toMatchObject({
 		runCount: 2,
 		successCount: 1,
 		errorCount: 1,
@@ -211,10 +220,10 @@ test('finishRun rolls back run upsert when a later terminal side effect throws',
 		name: 'tx-ok',
 		packageId: 'pkg-tx-ok',
 	})
-	expect(await listPackageRunSuccesses({ env, userId })).toEqual([
+	expect(await runEdge(listPackageRunSuccesses({ env, userId }))).toEqual([
 		expect.objectContaining({ packageId: 'pkg-tx-ok', successCount: 1 }),
 	])
-	expect(await listActivationMilestones({ env, userId })).toEqual([
+	expect(await runEdge(listActivationMilestones({ env, userId }))).toEqual([
 		activationMilestone('package_run_succeeded', 'pkg-tx-ok'),
 	])
 })
@@ -260,7 +269,8 @@ test('workflow projection retention prunes old terminal rows but keeps active an
 		packageId: 'pkg-keep-stats',
 	})
 
-	const projection = (id: string) => getWorkflowProjection({ env, userId, id })
+	const projection = (id: string) =>
+		runEdge(getWorkflowProjection({ env, userId, id }))
 	expect(await projection('wf-old-terminal')).toBeNull()
 	expect(await projection('wf-old-active')).toMatchObject({
 		id: 'wf-old-active',
@@ -268,14 +278,16 @@ test('workflow projection retention prunes old terminal rows but keeps active an
 	})
 	expect(await projection('wf-old-creating')).toBeNull()
 
-	expect(await listPackageRunSuccesses({ env, userId })).toEqual([
+	expect(await runEdge(listPackageRunSuccesses({ env, userId }))).toEqual([
 		expect.objectContaining({ packageId: 'pkg-keep-stats', successCount: 2 }),
 	])
 	expect(
-		(await listActivationMilestones({ env, userId })).length,
+		(await runEdge(listActivationMilestones({ env, userId }))).length,
 	).toBeGreaterThan(0)
 	expect(
-		await getJobRunObservability({ env, userId, jobId: 'job-keep-stats' }),
+		await runEdge(
+			getJobRunObservability({ env, userId, jobId: 'job-keep-stats' }),
+		),
 	).toMatchObject({ jobId: 'job-keep-stats', successCount: 1 })
 })
 
@@ -294,11 +306,13 @@ test('missing APP_DB does not affect terminal job/activation updates', async () 
 		undefined,
 		{ ...env, APP_DB: undefined } as unknown as Env,
 	)
-	expect(await listPackageRunSuccesses({ env, userId })).toEqual([
+	expect(await runEdge(listPackageRunSuccesses({ env, userId }))).toEqual([
 		expect.objectContaining({ packageId: 'pkg-degrade', successCount: 1 }),
 	])
 	expect(
-		await getJobRunObservability({ env, userId, jobId: 'missing-job' }),
+		await runEdge(
+			getJobRunObservability({ env, userId, jobId: 'missing-job' }),
+		),
 	).toMatchObject({
 		jobId: 'missing-job',
 		runCount: 1,

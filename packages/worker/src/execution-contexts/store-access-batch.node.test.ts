@@ -1,3 +1,5 @@
+import type * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Batched {@link loadContextsAccess} must match per-row {@link loadContextAccess}
  * and keep attachment/grant lookups O(chunks) under D1's bind cap (Sentry KODY-E6).
@@ -151,9 +153,12 @@ async function accessBySingle(
 	contexts: ReadonlyArray<ExecutionContextRow>,
 	input: { userId: string; orgId: string },
 ) {
-	const map = new Map<string, Awaited<ReturnType<typeof loadContextAccess>>>()
+	const map = new Map<
+		string,
+		Effect.Success<ReturnType<typeof loadContextAccess>>
+	>()
 	for (const context of contexts) {
-		map.set(context.id, await loadContextAccess(db, context, input))
+		map.set(context.id, await runEdge(loadContextAccess(db, context, input)))
 	}
 	return map
 }
@@ -243,12 +248,12 @@ test('loadContextsAccess matches N× loadContextAccess across fixture combinatio
 		userId: collaboratorPeople.bob.personId,
 		orgId: seed.orgId,
 	}
-	const batched = await loadContextsAccess(seed.db, contexts, input)
+	const batched = await runEdge(loadContextsAccess(seed.db, contexts, input))
 	const singles = await accessBySingle(seed.db, contexts, input)
 
 	expect([...batched.keys()].sort()).toEqual([...singles.keys()].sort())
 	for (const id of singles.keys()) {
-		expect(batched.get(id), id).toEqual(singles.get(id))
+		expect([id, batched.get(id)]).toEqual([id, singles.get(id)])
 	}
 
 	expect(batched.get('ctx-operator')).toMatchObject({
@@ -295,15 +300,11 @@ test('loadContextsAccess matches N× loadContextAccess across fixture combinatio
 		userId: collaboratorPeople.ada.personId,
 		orgId: seed.orgId,
 	}
-	const operatorBatched = await loadContextsAccess(
-		seed.db,
-		[contexts[0]!],
-		operatorInput,
+	const operatorBatched = await runEdge(
+		loadContextsAccess(seed.db, [contexts[0]!], operatorInput),
 	)
-	const operatorSingle = await loadContextAccess(
-		seed.db,
-		contexts[0]!,
-		operatorInput,
+	const operatorSingle = await runEdge(
+		loadContextAccess(seed.db, contexts[0]!, operatorInput),
 	)
 	expect(operatorBatched.get('ctx-operator')).toEqual(operatorSingle)
 	expect(operatorBatched.get('ctx-operator')).toMatchObject({
@@ -339,10 +340,12 @@ test('loadContextsAccess issues one attachment and one grant query for a small l
 		return prepare(query)
 	})
 
-	await loadContextsAccess(seed.db, contexts, {
-		userId: collaboratorPeople.bob.personId,
-		orgId: seed.orgId,
-	})
+	await runEdge(
+		loadContextsAccess(seed.db, contexts, {
+			userId: collaboratorPeople.bob.personId,
+			orgId: seed.orgId,
+		}),
+	)
 
 	expect(prepared.filter(isAttachmentLookup)).toHaveLength(1)
 	expect(prepared.filter(isGrantPresetLookup)).toHaveLength(1)
@@ -355,10 +358,12 @@ test('loadContextsAccess issues one attachment and one grant query for a small l
 
 	prepared.length = 0
 	for (const context of contexts) {
-		await loadContextAccess(seed.db, context, {
-			userId: collaboratorPeople.bob.personId,
-			orgId: seed.orgId,
-		})
+		await runEdge(
+			loadContextAccess(seed.db, context, {
+				userId: collaboratorPeople.bob.personId,
+				orgId: seed.orgId,
+			}),
+		)
 	}
 	expect(prepared.filter(isAttachmentLookup).length).toBe(contexts.length)
 	expect(prepared.filter(isGrantPresetLookup).length).toBe(contexts.length)
@@ -387,10 +392,12 @@ test('loadContextsAccess chunks under the D1 bind limit for large lists', async 
 		})
 	}
 
-	const access = await loadContextsAccess(db, contexts, {
-		userId: collaboratorPeople.bob.personId,
-		orgId: seed.orgId,
-	})
+	const access = await runEdge(
+		loadContextsAccess(db, contexts, {
+			userId: collaboratorPeople.bob.personId,
+			orgId: seed.orgId,
+		}),
+	)
 	expect(access.size).toBe(contexts.length)
 	expect(access.get('ctx-big-0')).toMatchObject({
 		granted: true,
@@ -407,10 +414,12 @@ test('loadContextsAccess chunks under the D1 bind limit for large lists', async 
 test('loadContextsAccess returns an empty map without querying', async () => {
 	const seed = await seedWithContextTables()
 	const prepare = vi.spyOn(seed.db, 'prepare')
-	const access = await loadContextsAccess(seed.db, [], {
-		userId: collaboratorPeople.bob.personId,
-		orgId: seed.orgId,
-	})
+	const access = await runEdge(
+		loadContextsAccess(seed.db, [], {
+			userId: collaboratorPeople.bob.personId,
+			orgId: seed.orgId,
+		}),
+	)
 	expect(access.size).toBe(0)
 	expect(prepare).not.toHaveBeenCalled()
 })

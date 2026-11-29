@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personalOrgId,
@@ -72,11 +74,23 @@ vi.mock('#worker/repo/repo-session-do.ts', async () =>
 		await import('#worker/test-support/jobs-service-mocks.ts')
 	).repoSessionDoMock(),
 )
-vi.mock('./manager-client.ts', async () =>
-	(
+vi.mock('./manager-client.ts', async () => {
+	const { managerClientMock } =
 		await import('#worker/test-support/jobs-service-mocks.ts')
-	).managerClientMock(),
-)
+	const mock = managerClientMock()
+	return {
+		syncJobManagerAlarm: (
+			...args: Parameters<typeof mock.syncJobManagerAlarm>
+		) =>
+			Effect.promise(() => Promise.resolve(mock.syncJobManagerAlarm(...args))),
+		getJobManagerDebugState: (
+			...args: Parameters<typeof mock.getJobManagerDebugState>
+		) =>
+			Effect.promise(() =>
+				Promise.resolve(mock.getJobManagerDebugState(...args)),
+			),
+	}
+})
 vi.mock('#worker/identity/background-mcp-user.ts', async () =>
 	(
 		await import('#worker/test-support/jobs-service-mocks.ts')
@@ -251,12 +265,14 @@ test('executeJobOnce gates entitlement, identity blips, and suspension before sa
 		day: utcDayKey(),
 		count: limit,
 	})
-	const quota = await executeJobOnce({
-		source: { kind: 'schedule', jobId: 'test-job' },
-		env: quotaEnv,
-		job: intervalJob('job-run-quota'),
-		callerContext,
-	})
+	const quota = await runEdge(
+		executeJobOnce({
+			source: { kind: 'schedule', jobId: 'test-job' },
+			env: quotaEnv,
+			job: intervalJob('job-run-quota'),
+			callerContext,
+		}),
+	)
 	if (quota.execution.ok) throw new Error('Expected job_runs_per_day denial.')
 	expect(parseEntitlementLimitMessage(quota.execution.error)).toMatchObject({
 		code: 'entitlement_limit_exceeded',
@@ -272,24 +288,28 @@ test('executeJobOnce gates entitlement, identity blips, and suspension before sa
 		new Error('D1_ERROR: Network connection lost.'),
 	)
 	await expect(
-		executeJobOnce({
-			source: { kind: 'schedule', jobId: 'test-job' },
-			env,
-			job: intervalJob('job-identity-retry'),
-			callerContext,
-		}),
+		runEdge(
+			executeJobOnce({
+				source: { kind: 'schedule', jobId: 'test-job' },
+				env,
+				job: intervalJob('job-identity-retry'),
+				callerContext,
+			}),
+		),
 	).rejects.toBeInstanceOf(TransientJobExecutionError)
 
 	// A suspended owner halts the job.
 	identityMockModule.resolveBackgroundMcpUser.mockRejectedValueOnce(
 		new AccountSuspendedError(),
 	)
-	const suspended = await executeJobOnce({
-		source: { kind: 'schedule', jobId: 'test-job' },
-		env,
-		job: intervalJob('job-suspended'),
-		callerContext,
-	})
+	const suspended = await runEdge(
+		executeJobOnce({
+			source: { kind: 'schedule', jobId: 'test-job' },
+			env,
+			job: intervalJob('job-suspended'),
+			callerContext,
+		}),
+	)
 	expect(suspended.execution).toMatchObject({
 		ok: false,
 		error: accountSuspendedMessage,
@@ -325,12 +345,14 @@ test('interactive-origin package jobs run in the background with writable storag
 
 	expect(row.record.storageId).toBe(`job:${jobView.id}`)
 	expect(row.callerContext?.executionOrigin).toBe('interactive')
-	const outcome = await executeJobOnce({
-		source: { kind: 'schedule', jobId: 'test-job' },
-		env,
-		job: row.record,
-		callerContext: row.callerContext,
-	})
+	const outcome = await runEdge(
+		executeJobOnce({
+			source: { kind: 'schedule', jobId: 'test-job' },
+			env,
+			job: row.record,
+			callerContext: row.callerContext,
+		}),
+	)
 
 	expect(outcome.execution).toEqual({
 		ok: true,
@@ -396,12 +418,14 @@ test('executeJobOnce records job_run usage for success and failure', async () =>
 	] as const
 	for (const [usageOutcome, execution] of cases) {
 		recordUsageSpy.mockClear()
-		const outcome = await executeJobOnce({
-			source: { kind: 'schedule', jobId: 'test-job' },
-			env,
-			job: row.record,
-			callerContext,
-		})
+		const outcome = await runEdge(
+			executeJobOnce({
+				source: { kind: 'schedule', jobId: 'test-job' },
+				env,
+				job: row.record,
+				callerContext,
+			}),
+		)
 		expect(outcome.execution).toEqual(execution)
 		expect(outcome.durationMs).toBeGreaterThanOrEqual(0)
 		expect(recordUsageSpy).toHaveBeenCalledTimes(1)
@@ -500,12 +524,14 @@ test('package-backed jobs execute from published package.json manifests', async 
 			files: row.files,
 		})
 		executeSpy.mockResolvedValueOnce(row.run)
-		const outcome = await executeJobOnce({
-			source: { kind: 'schedule', jobId: 'test-job' },
-			env,
-			job,
-			callerContext: createBaseCallerContext(),
-		})
+		const outcome = await runEdge(
+			executeJobOnce({
+				source: { kind: 'schedule', jobId: 'test-job' },
+				env,
+				job,
+				callerContext: createBaseCallerContext(),
+			}),
+		)
 		outcomes.push([row.id, outcome.execution])
 	}
 	expect(outcomes).toEqual(cases.map((row) => [row.id, row.expected]))
@@ -536,12 +562,14 @@ test('package-backed jobs with a stored typecheck bypass policy still surface ex
 
 	expect(
 		(
-			await executeJobOnce({
-				env,
-				job,
-				callerContext,
-				source: { kind: 'schedule', jobId: 'test-job' },
-			})
+			await runEdge(
+				executeJobOnce({
+					env,
+					job,
+					callerContext,
+					source: { kind: 'schedule', jobId: 'test-job' },
+				}),
+			)
 		).execution,
 	).toEqual({
 		ok: true,
@@ -553,12 +581,14 @@ test('package-backed jobs with a stored typecheck bypass policy still surface ex
 	executeSpy.mockRejectedValueOnce(new Error('Executor import failed'))
 	expect(
 		(
-			await executeJobOnce({
-				env,
-				job,
-				callerContext,
-				source: { kind: 'schedule', jobId: 'test-job' },
-			})
+			await runEdge(
+				executeJobOnce({
+					env,
+					job,
+					callerContext,
+					source: { kind: 'schedule', jobId: 'test-job' },
+				}),
+			)
 		).execution,
 	).toEqual({
 		ok: false,
@@ -603,12 +633,14 @@ test('package-backed ESM jobs bundle the package entry and use runtime invoke to
 		dependencies: [],
 	})
 
-	const outcome = await executeJobOnce({
-		source: { kind: 'schedule', jobId: 'test-job' },
-		env,
-		job,
-		callerContext: createBaseCallerContext(),
-	})
+	const outcome = await runEdge(
+		executeJobOnce({
+			source: { kind: 'schedule', jobId: 'test-job' },
+			env,
+			job,
+			callerContext: createBaseCallerContext(),
+		}),
+	)
 
 	expect(outcome.execution).toEqual({
 		ok: true,
@@ -679,17 +711,19 @@ test('stale published job bundles rebuild after the source commit changes', asyn
 			logs: ['canary'],
 		})
 
-	const outcome = await executeJobOnce({
-		source: { kind: 'schedule', jobId: 'test-job' },
-		env,
-		job: createJob({
-			id: buildPackageJobId('pkg-stale-bundle', 'stale-bundle-job'),
-			name: 'stale-bundle-job',
-			sourceId: 'source-stale-bundle',
-			publishedCommit: 'commit-2',
+	const outcome = await runEdge(
+		executeJobOnce({
+			source: { kind: 'schedule', jobId: 'test-job' },
+			env,
+			job: createJob({
+				id: buildPackageJobId('pkg-stale-bundle', 'stale-bundle-job'),
+				name: 'stale-bundle-job',
+				sourceId: 'source-stale-bundle',
+				publishedCommit: 'commit-2',
+			}),
+			callerContext: createBaseCallerContext(),
 		}),
-		callerContext: createBaseCallerContext(),
-	})
+	)
 
 	expect(outcome.execution).toEqual({
 		ok: true,
@@ -719,17 +753,19 @@ test('executeJobOnce reports a missing published snapshot without running the sa
 	const formatJobErrorSpy = vi.spyOn(schedule, 'formatJobError')
 	const executeSpy = vi.spyOn(registry, 'runBundledModuleWithRegistry')
 
-	const outcome = await executeJobOnce({
-		source: { kind: 'schedule', jobId: 'test-job' },
-		env,
-		job: createJob({
-			id: 'job-repo-discard-failure',
-			name: 'Repo-backed job discard failure',
-			sourceId: 'source-1',
-			publishedCommit: 'commit-1',
+	const outcome = await runEdge(
+		executeJobOnce({
+			source: { kind: 'schedule', jobId: 'test-job' },
+			env,
+			job: createJob({
+				id: 'job-repo-discard-failure',
+				name: 'Repo-backed job discard failure',
+				sourceId: 'source-1',
+				publishedCommit: 'commit-1',
+			}),
+			callerContext: createBaseCallerContext(),
 		}),
-		callerContext: createBaseCallerContext(),
-	})
+	)
 
 	expect(outcome.execution).toEqual({
 		ok: false,
@@ -757,18 +793,20 @@ test('executeJobOnce loads the published source by job owner id, not the caller 
 		manifestPath: 'package.json',
 	})
 
-	const outcome = await executeJobOnce({
-		source: { kind: 'schedule', jobId: 'job-org' },
-		env,
-		job: createJob({
-			id: 'job-org',
-			name: 'Org job',
-			sourceId: 'source-org',
-			publishedCommit: 'commit-1',
-			userId: orgId,
+	const outcome = await runEdge(
+		executeJobOnce({
+			source: { kind: 'schedule', jobId: 'job-org' },
+			env,
+			job: createJob({
+				id: 'job-org',
+				name: 'Org job',
+				sourceId: 'source-org',
+				publishedCommit: 'commit-1',
+				userId: orgId,
+			}),
+			callerContext: createBaseCallerContext(),
 		}),
-		callerContext: createBaseCallerContext(),
-	})
+	)
 
 	expect(outcome.execution).toEqual({
 		ok: false,
@@ -806,14 +844,16 @@ test('executeJobOnce forwards waitUntil to the registry for claimed scheduled ru
 		.spyOn(registry, 'runBundledModuleWithRegistry')
 		.mockResolvedValue({ result: { ok: true }, logs: [] })
 
-	const outcome = await executeJobOnce({
-		env,
-		job: row.record,
-		callerContext,
-		runRecordHandle: claimedHandle,
-		waitUntil,
-		source: { kind: 'schedule', jobId: row.record.id },
-	})
+	const outcome = await runEdge(
+		executeJobOnce({
+			env,
+			job: row.record,
+			callerContext,
+			runRecordHandle: claimedHandle,
+			waitUntil,
+			source: { kind: 'schedule', jobId: row.record.id },
+		}),
+	)
 
 	expect(outcome.execution).toEqual({
 		ok: true,
@@ -857,13 +897,15 @@ test('executeJobOnce retries claimed platform blips and surfaces them on run-now
 		},
 	}
 	const run = (runRecordHandle?: typeof claimedHandle) =>
-		executeJobOnce({
-			env,
-			job: row.record,
-			callerContext,
-			runRecordHandle,
-			source: { kind: 'schedule', jobId: 'test-job' },
-		})
+		runEdge(
+			executeJobOnce({
+				env,
+				job: row.record,
+				callerContext,
+				runRecordHandle,
+				source: { kind: 'schedule', jobId: 'test-job' },
+			}),
+		)
 
 	for (const error of [
 		estimateError.message,
@@ -914,19 +956,23 @@ test('runJobNow refuses a run that has no person', async () => {
 	}
 
 	await expect(
-		runJobNow({
-			env,
-			userId: personalOrgId(callerContext.user.userId),
-			jobId: jobView.id,
-			callerContext: actorless as never,
-		}),
+		runEdge(
+			runJobNow({
+				env,
+				userId: personalOrgId(callerContext.user.userId),
+				jobId: jobView.id,
+				callerContext: actorless as never,
+			}),
+		),
 	).rejects.toThrow('can only be run now by a signed-in person')
 	await expect(
-		runJobNow({
-			env,
-			userId: personalOrgId(callerContext.user.userId),
-			jobId: jobView.id,
-		}),
+		runEdge(
+			runJobNow({
+				env,
+				userId: personalOrgId(callerContext.user.userId),
+				jobId: jobView.id,
+			}),
+		),
 	).rejects.toThrow('can only be run now by a signed-in person')
 	expect(executeSpy).not.toHaveBeenCalled()
 })
@@ -974,13 +1020,15 @@ test('runJobNow keeps the job row package storage context so later scheduled run
 			logs: [],
 		})
 
-	await runJobNow({
-		env,
-		userId: ownerId,
-		jobId: jobView.id,
-		// Clicker has no packageId — the old bug persisted this onto the row.
-		callerContext: clickerContext,
-	})
+	await runEdge(
+		runJobNow({
+			env,
+			userId: ownerId,
+			jobId: jobView.id,
+			// Clicker has no packageId — the old bug persisted this onto the row.
+			callerContext: clickerContext,
+		}),
+	)
 
 	const afterRunNow = await getJobRowById(db, ownerId, jobView.id)
 	expect(afterRunNow?.callerContext?.storageContext?.packageId).toBe(packageId)
@@ -990,12 +1038,14 @@ test('runJobNow keeps the job row package storage context so later scheduled run
 	)
 
 	executeSpy.mockClear()
-	const scheduled = await executeJobOnce({
-		env,
-		job: afterRunNow!.record,
-		callerContext: afterRunNow!.callerContext,
-		source: { kind: 'schedule', jobId: jobView.id },
-	})
+	const scheduled = await runEdge(
+		executeJobOnce({
+			env,
+			job: afterRunNow!.record,
+			callerContext: afterRunNow!.callerContext,
+			source: { kind: 'schedule', jobId: jobView.id },
+		}),
+	)
 	expect(scheduled.execution.ok).toBe(true)
 	expect(executeSpy.mock.lastCall?.[1].storageContext?.packageId).toBe(
 		packageId,
@@ -1023,13 +1073,15 @@ test('runJobNow can use a one-off repo check policy override without changing th
 			logs: ['repo-backed kody executed'],
 		})
 
-	const result = await runJobNow({
-		env,
-		userId: personalOrgId(callerContext.user.userId),
-		jobId: jobView.id,
-		callerContext,
-		repoCheckPolicyOverride: { allowTypecheckFailures: true },
-	})
+	const result = await runEdge(
+		runJobNow({
+			env,
+			userId: personalOrgId(callerContext.user.userId),
+			jobId: jobView.id,
+			callerContext,
+			repoCheckPolicyOverride: { allowTypecheckFailures: true },
+		}),
+	)
 
 	expect(result.execution).toEqual({
 		ok: true,
@@ -1066,15 +1118,17 @@ test('executeJobOnce re-resolves the org binding at run time instead of trusting
 	const { env } = createExecuteEnv({
 		orgs: [{ id: orgId, slug: 'gone', plan: 'free', deleted_at: '2026-01-01' }],
 	})
-	const missingOrg = await executeJobOnce({
-		source: { kind: 'schedule', jobId: 'job-org-gone' },
-		env,
-		job: job('job-org-gone', orgId),
-		callerContext: legacyBlob({
-			org: { id: orgId, slug: 'gone' },
-			role: 'owner',
+	const missingOrg = await runEdge(
+		executeJobOnce({
+			source: { kind: 'schedule', jobId: 'job-org-gone' },
+			env,
+			job: job('job-org-gone', orgId),
+			callerContext: legacyBlob({
+				org: { id: orgId, slug: 'gone' },
+				role: 'owner',
+			}),
 		}),
-	})
+	)
 	expect(missingOrg.execution).toMatchObject({
 		ok: false,
 		error: expect.stringContaining('no longer active'),
@@ -1084,15 +1138,17 @@ test('executeJobOnce re-resolves the org binding at run time instead of trusting
 	const { env: orgEnv } = createExecuteEnv({
 		orgs: [{ id: 'org-live', slug: 'live', plan: 'free' }],
 	})
-	const lostAccess = await executeJobOnce({
-		source: inheritRequest(callerContext.request),
-		env: orgEnv,
-		job: job('job-lost-access', 'org-live'),
-		callerContext: legacyBlob({
-			org: { id: 'org-live', slug: 'live' },
-			role: 'owner',
+	const lostAccess = await runEdge(
+		executeJobOnce({
+			source: inheritRequest(callerContext.request),
+			env: orgEnv,
+			job: job('job-lost-access', 'org-live'),
+			callerContext: legacyBlob({
+				org: { id: 'org-live', slug: 'live' },
+				role: 'owner',
+			}),
 		}),
-	})
+	)
 	expect(lostAccess.execution).toMatchObject({
 		ok: false,
 		error: expect.stringContaining('no longer has access'),
@@ -1144,12 +1200,14 @@ test("a team-org job runs for an active member and a run-now uses the member's c
 	} as PersistedJobCallerContext
 
 	// Scheduled tick: team automation with no actor keeps running.
-	const scheduled = await executeJobOnce({
-		source: { kind: 'schedule', jobId: row.record.id },
-		env,
-		job: row.record,
-		callerContext: legacyBlob,
-	})
+	const scheduled = await runEdge(
+		executeJobOnce({
+			source: { kind: 'schedule', jobId: row.record.id },
+			env,
+			job: row.record,
+			callerContext: legacyBlob,
+		}),
+	)
 	expect(scheduled.execution).toMatchObject({ ok: true })
 	expect(executeSpy).toHaveBeenCalledTimes(1)
 	expect(executeSpy.mock.calls[0]?.[1]).toMatchObject({
@@ -1157,12 +1215,14 @@ test("a team-org job runs for an active member and a run-now uses the member's c
 	})
 
 	// Run-now by the (now demoted) member runs with the role they hold today.
-	const runNow = await executeJobOnce({
-		source: inheritRequest(teamContext.request),
-		env,
-		job: row.record,
-		callerContext: legacyBlob,
-	})
+	const runNow = await runEdge(
+		executeJobOnce({
+			source: inheritRequest(teamContext.request),
+			env,
+			job: row.record,
+			callerContext: legacyBlob,
+		}),
+	)
 	expect(runNow.execution).toMatchObject({ ok: true })
 	expect(executeSpy).toHaveBeenCalledTimes(2)
 	expect(executeSpy.mock.calls[1]?.[1]).toMatchObject({
@@ -1170,11 +1230,13 @@ test("a team-org job runs for an active member and a run-now uses the member's c
 	})
 
 	// A member's update targets the team's job, not a personal one.
-	await updateJob({
-		env,
-		callerContext: teamContext,
-		body: { id: jobView.id, enabled: false },
-	})
+	await runEdge(
+		updateJob({
+			env,
+			callerContext: teamContext,
+			body: { id: jobView.id, enabled: false },
+		}),
+	)
 	const updated = await getJobRowById(db, teamOrgId, jobView.id)
 	expect(updated?.record.enabled).toBe(false)
 })
@@ -1228,12 +1290,14 @@ test('runJobNow keeps a turn-off and a publish that land while it runs', async (
 		},
 	)
 
-	const result = await runJobNow({
-		env,
-		userId: ownerId,
-		jobId: jobView.id,
-		callerContext,
-	})
+	const result = await runEdge(
+		runJobNow({
+			env,
+			userId: ownerId,
+			jobId: jobView.id,
+			callerContext,
+		}),
+	)
 	expect(result.execution.ok).toBe(true)
 
 	const after = await getJobRowById(db, ownerId, jobView.id)

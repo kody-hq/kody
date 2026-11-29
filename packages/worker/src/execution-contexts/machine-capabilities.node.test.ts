@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -66,13 +67,15 @@ function setup() {
 test('a machine report adds, changes and removes named capabilities and leaves the shell row alone', async () => {
 	const { sqlite, db, grant, liveGrants } = setup()
 	expect(
-		await syncMachineDefinedCapabilities(db, context, [kdocker, nas]),
+		await runEdge(syncMachineDefinedCapabilities(db, context, [kdocker, nas])),
 	).toEqual({
 		added: ['command:kdocker', 'lan:nas-admin'],
 		changed: [],
 		removed: [],
 	})
-	const [command, lan] = await listMachineDefinedCapabilities(db, 'ec_vault')
+	const [command, lan] = await runEdge(
+		listMachineDefinedCapabilities(db, 'ec_vault'),
+	)
 	expect(command).toMatchObject({
 		kind: 'command',
 		name: 'kdocker',
@@ -95,7 +98,9 @@ test('a machine report adds, changes and removes named capabilities and leaves t
 		...kdocker,
 		summary: { ...kdocker.summary, args: [['ps'], ['projects']] },
 	}
-	expect(await syncMachineDefinedCapabilities(db, context, [wider])).toEqual({
+	expect(
+		await runEdge(syncMachineDefinedCapabilities(db, context, [wider])),
+	).toEqual({
 		added: [],
 		changed: ['command:kdocker'],
 		removed: ['lan:nas-admin'],
@@ -103,14 +108,18 @@ test('a machine report adds, changes and removes named capabilities and leaves t
 	// The changed capability keeps its id and grant; the removed one loses both.
 	expect(liveGrants()).toEqual([command!.id, 'mcap_shell'].sort())
 	expect(
-		(await listMachineDefinedCapabilities(db, 'ec_vault')).map((row) => row.id),
+		(await runEdge(listMachineDefinedCapabilities(db, 'ec_vault'))).map(
+			(row) => row.id,
+		),
 	).toEqual([command!.id])
 
 	// Defining the same name again starts with nobody and no packages allowed.
 	expect(
-		await syncMachineDefinedCapabilities(db, context, [wider, nas]),
+		await runEdge(syncMachineDefinedCapabilities(db, context, [wider, nas])),
 	).toMatchObject({ added: ['lan:nas-admin'] })
-	const revived = (await listMachineDefinedCapabilities(db, 'ec_vault'))[1]
+	const revived = (
+		await runEdge(listMachineDefinedCapabilities(db, 'ec_vault'))
+	)[1]
 	expect(revived).toMatchObject({
 		id: lan!.id,
 		allowed_packages_json: '[]',
@@ -128,15 +137,17 @@ test('a machine report carries its host folders, and a folder it stops allowing 
 		summary: { path: '/volume1/docker/kody-runner', mode: 'rw' },
 	}
 	expect(
-		await syncMachineDefinedCapabilities(db, context, [kdocker, runner]),
+		await runEdge(
+			syncMachineDefinedCapabilities(db, context, [kdocker, runner]),
+		),
 	).toMatchObject({ added: ['command:kdocker', 'fs:kody-runner'] })
 	expect(
-		(await listMachineDefinedCapabilities(db, 'ec_vault')).map(
+		(await runEdge(listMachineDefinedCapabilities(db, 'ec_vault'))).map(
 			(row) => `${row.kind}:${row.name}`,
 		),
 	).toEqual(['command:kdocker', 'fs:kody-runner'])
 	expect(
-		await syncMachineDefinedCapabilities(db, context, [kdocker]),
+		await runEdge(syncMachineDefinedCapabilities(db, context, [kdocker])),
 	).toMatchObject({ removed: ['fs:kody-runner'] })
 })
 
@@ -146,17 +157,21 @@ test('removing a granted capability bumps the access epoch of the org that held 
 		`INSERT INTO orgs (id, slug, access_epoch, created_at, updated_at)
 		 VALUES ('org_kent', 'kent', 1, '2026-11-15', '2026-11-15')`,
 	)
-	await syncMachineDefinedCapabilities(db, context, [kdocker])
-	const [command] = await listMachineDefinedCapabilities(db, 'ec_vault')
+	await runEdge(syncMachineDefinedCapabilities(db, context, [kdocker]))
+	const [command] = await runEdge(
+		listMachineDefinedCapabilities(db, 'ec_vault'),
+	)
 	grant(command!.id, 'org_kent')
 	const before = epoch('org_kent')!
-	expect(await syncMachineDefinedCapabilities(db, context, [kdocker])).toEqual({
+	expect(
+		await runEdge(syncMachineDefinedCapabilities(db, context, [kdocker])),
+	).toEqual({
 		added: [],
 		changed: [],
 		removed: [],
 	})
 	expect(epoch('org_kent')).toBe(before)
-	await syncMachineDefinedCapabilities(db, context, [])
+	await runEdge(syncMachineDefinedCapabilities(db, context, []))
 	expect(epoch('org_kent')).toBe(before + 1)
 })
 
@@ -200,10 +215,14 @@ test('a machine can drop all 100 definitions in one report', async () => {
 		...nas,
 		name: `nas-${index}`,
 	}))
-	await syncMachineDefinedCapabilities(db, context, all)
-	const { removed } = await syncMachineDefinedCapabilities(db, context, [])
+	await runEdge(syncMachineDefinedCapabilities(db, context, all))
+	const { removed } = await runEdge(
+		syncMachineDefinedCapabilities(db, context, []),
+	)
 	expect(removed).toHaveLength(100)
-	expect(await listMachineDefinedCapabilities(db, 'ec_vault')).toEqual([])
+	expect(await runEdge(listMachineDefinedCapabilities(db, 'ec_vault'))).toEqual(
+		[],
+	)
 })
 
 test('a report replaces a definition another report added after it read the rows', async () => {
@@ -228,7 +247,9 @@ test('a report replaces a definition another report added after it read the rows
 							return {
 								all: async () => {
 									const rows = await bound.all()
-									await syncMachineDefinedCapabilities(db, context, [nas])
+									await runEdge(
+										syncMachineDefinedCapabilities(db, context, [nas]),
+									)
 									return rows
 								},
 							}
@@ -238,9 +259,9 @@ test('a report replaces a definition another report added after it read the rows
 			}
 		},
 	})
-	await syncMachineDefinedCapabilities(stale, context, [kdocker])
+	await runEdge(syncMachineDefinedCapabilities(stale, context, [kdocker]))
 	expect(
-		(await listMachineDefinedCapabilities(db, 'ec_vault')).map(
+		(await runEdge(listMachineDefinedCapabilities(db, 'ec_vault'))).map(
 			(row) => row.name,
 		),
 	).toEqual(['kdocker'])

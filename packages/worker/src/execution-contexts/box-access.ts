@@ -1,3 +1,13 @@
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
+import {
+	outbound,
+	outboundCause,
+	d1,
+} from '@kody-internal/shared/effect/outbound.ts'
+
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -136,22 +146,22 @@ export function boxExcess(
 }
 
 /** Changes when an entry is added or removed, or the box login changes. */
-export async function excessFingerprint(
-	principal: BoxPrincipal,
-	entries: ReadonlyArray<BoxAccessEntry>,
-) {
-	const text = [
-		`${principal.kind}:${principal.userId}:${principal.profileId ?? ''}`,
-		...entries.map(entryKey),
-	].join('\n')
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(text),
-	)
-	return Array.from(new Uint8Array(digest).slice(0, 16), (byte) =>
-		byte.toString(16).padStart(2, '0'),
-	).join('')
-}
+export const excessFingerprint = Effect.fn('box-access.excessFingerprint')(
+	function* (principal: BoxPrincipal, entries: ReadonlyArray<BoxAccessEntry>) {
+		const text = [
+			`${principal.kind}:${principal.userId}:${principal.profileId ?? ''}`,
+			...entries.map(entryKey),
+		].join('\n')
+		const digest = yield* outbound(
+			'box-access.excessFingerprint.digest',
+			() => crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)),
+			{ timeout: outboundTimeoutMs.http },
+		).pipe(Effect.mapError(outboundCause))
+		return Array.from(new Uint8Array(digest).slice(0, 16), (byte) =>
+			byte.toString(16).padStart(2, '0'),
+		).join('')
+	},
+)
 
 /** True when `next` adds an entry `previous` lacked (removals never re-raise). */
 export function addsEntries(
@@ -162,61 +172,78 @@ export function addsEntries(
 	return next.some((entry) => !before.has(entryKey(entry)))
 }
 
-export async function liveRole(
+export const liveRole = Effect.fn('box-access.liveRole')(function* (
 	db: D1Database,
 	orgId: string,
 	userId: string,
-): Promise<OrgRole | null> {
-	const row = await db
-		.prepare(
-			`SELECT role FROM org_memberships WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(orgId, userId)
-		.first<{ role: OrgRole }>()
+): Effect.fn.Return<OrgRole | null, unknown> {
+	const row = yield* d1('box-access.liveRole.first', () =>
+		db
+			.prepare(
+				`SELECT role FROM org_memberships WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
+			)
+			.bind(orgId, userId)
+			.first<{ role: OrgRole }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row?.role ?? null
-}
+})
 
-export async function compileFor(
+export const compileFor = Effect.fn('box-access.compileFor')(function* (
 	db: D1Database,
 	orgId: string,
 	userId: string,
-): Promise<CompiledAccess> {
-	return await compileAccessForActor({
-		db,
-		orgId: orgId as OwnerId,
-		userId,
-		role: await liveRole(db, orgId, userId),
+): Effect.fn.Return<CompiledAccess, unknown> {
+	return yield* Effect.gen(function* () {
+		const argument1 = {
+			db,
+			orgId: orgId as OwnerId,
+			userId,
+			role: yield* liveRole(db, orgId, userId),
+		}
+		return yield* legacy('box-access.compileFor.compileAccessForActor', () =>
+			compileAccessForActor(argument1),
+		)
 	})
-}
+})
 
 /** The box login's live access in `orgId`. */
-export async function loadBoxAccess(
+export const loadBoxAccess = Effect.fn('box-access.loadBoxAccess')(function* (
 	db: D1Database,
 	row: ExecutionContextRow,
 	orgId: string,
-): Promise<BoxAccess> {
+): Effect.fn.Return<BoxAccess, unknown> {
 	const principal = boxPrincipal(row)
-	const base = await compileFor(db, orgId, principal.userId)
-	if (!principal.profileId) {
+	const base = yield* compileFor(db, orgId, principal.userId)
+	const profileId = principal.profileId
+	if (!profileId) {
 		return { principal, entries: compiledEntries(base), profileInactive: false }
 	}
 	// A profile acts only in the org it was minted in, the box's own org.
 	if (orgId !== row.org_id) {
 		return { principal, entries: [], profileInactive: false }
 	}
-	const chain = await loadProfileChain(db, {
-		orgId,
-		profileId: principal.profileId,
-	})
+	const chain = yield* legacy('box-access.loadBoxAccess.loadProfileChain', () =>
+		loadProfileChain(db, {
+			orgId,
+			profileId,
+		}),
+	)
 	const inactive =
 		chain.at(-1)?.id !== principal.profileId ||
 		chain.some((profile) => profile.acting_user_id !== principal.userId) ||
-		profileStatus(chain, new Date().toISOString()) !== 'active'
+		profileStatus(
+			chain,
+			new Date(yield* Clock.currentTimeMillis).toISOString(),
+		) !== 'active'
 	if (inactive) return { principal, entries: [], profileInactive: true }
-	const grants = await loadProfileGrants(db, {
-		orgId,
-		profileIds: chain.map((profile) => profile.id),
-	})
+	const grants = yield* legacy(
+		'box-access.loadBoxAccess.loadProfileGrants',
+		() =>
+			loadProfileGrants(db, {
+				orgId,
+				profileIds: chain.map((profile) => profile.id),
+			}),
+	)
 	const layers = [...chain].reverse().map((profile): Layer => {
 		const orgPermissions = new Set<string>()
 		const resourcePermissions = new Map<string, Set<string>>()
@@ -238,4 +265,4 @@ export async function loadBoxAccess(
 		entries: narrowByProfile(base, layers),
 		profileInactive: false,
 	}
-}
+})

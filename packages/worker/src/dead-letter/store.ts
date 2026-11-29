@@ -1,3 +1,7 @@
+import * as Result from 'effect/Result'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+
 import { sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
 import type { DeadLetterPayloadMetadata } from './metadata.ts'
 import {
@@ -48,10 +52,18 @@ const columns = `dead_letter_queue, message_id, source_queue, status, body_json,
 	claimed_at_ms`
 
 function parseJson<T>(value: string, fallback: T): T {
-	try {
-		return JSON.parse(value) as T
-	} catch {
-		return fallback
+	{
+		const attempt1 = Result.try({
+			try: () => {
+				return { kind: 'return' as const, value: JSON.parse(value) as T }
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt1)) {
+			return fallback
+		} else {
+			return attempt1.success.value
+		}
 	}
 }
 
@@ -81,32 +93,36 @@ function fromRow(row: DeadLetterMessageRow): ParkedDeadLetterMessage {
  * Parks a message. Queue delivery is at-least-once, so a redelivered message
  * keeps its first parked row.
  */
-export async function parkDeadLetterMessage(
-	db: D1Database,
-	message: Omit<ParkedDeadLetterMessage, 'status' | 'claimedAtMs'>,
-) {
-	await db
-		.prepare(
-			`INSERT OR IGNORE INTO dead_letter_messages (${columns})
+export const parkDeadLetterMessage = Effect.fn('store.parkDeadLetterMessage')(
+	function* (
+		db: D1Database,
+		message: Omit<ParkedDeadLetterMessage, 'status' | 'claimedAtMs'>,
+	) {
+		yield* d1('store.parkDeadLetterMessage.run', () =>
+			db
+				.prepare(
+					`INSERT OR IGNORE INTO dead_letter_messages (${columns})
 			 VALUES (?, ?, ?, 'parked', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-		)
-		.bind(
-			message.deadLetterQueue,
-			message.messageId,
-			message.sourceQueue,
-			message.bodyJson,
-			message.metadata.payloadType,
-			message.metadata.payloadBytes,
-			JSON.stringify(message.metadata.topLevelKeys),
-			message.metadata.topLevelKeyCount,
-			message.metadata.kind,
-			JSON.stringify(message.metadata.stableIds),
-			message.attempts,
-			message.enqueuedAtMs,
-			message.parkedAtMs,
-		)
-		.run()
-}
+				)
+				.bind(
+					message.deadLetterQueue,
+					message.messageId,
+					message.sourceQueue,
+					message.bodyJson,
+					message.metadata.payloadType,
+					message.metadata.payloadBytes,
+					JSON.stringify(message.metadata.topLevelKeys),
+					message.metadata.topLevelKeyCount,
+					message.metadata.kind,
+					JSON.stringify(message.metadata.stableIds),
+					message.attempts,
+					message.enqueuedAtMs,
+					message.parkedAtMs,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
 export type ParkedDeadLetterSummary = {
 	deadLetterQueue: string
@@ -114,21 +130,25 @@ export type ParkedDeadLetterSummary = {
 	oldestEnqueuedAtMs: number | null
 }
 
-export async function summarizeParkedDeadLetterMessages(
+export const summarizeParkedDeadLetterMessages = Effect.fn(
+	'store.summarizeParkedDeadLetterMessages',
+)(function* (
 	db: D1Database,
-): Promise<Map<string, ParkedDeadLetterSummary>> {
-	const result = await db
-		.prepare(
-			`SELECT dead_letter_queue, COUNT(*) AS count,
+): Effect.fn.Return<Map<string, ParkedDeadLetterSummary>, unknown> {
+	const result = yield* d1('store.summarizeParkedDeadLetterMessages.all', () =>
+		db
+			.prepare(
+				`SELECT dead_letter_queue, COUNT(*) AS count,
 				MIN(enqueued_at_ms) AS oldest_enqueued_at_ms
 			 FROM dead_letter_messages
 			 GROUP BY dead_letter_queue`,
-		)
-		.all<{
-			dead_letter_queue: string
-			count: number
-			oldest_enqueued_at_ms: number | null
-		}>()
+			)
+			.all<{
+				dead_letter_queue: string
+				count: number
+				oldest_enqueued_at_ms: number | null
+			}>(),
+	).pipe(Effect.mapError(outboundCause))
 	const summaries = new Map<string, ParkedDeadLetterSummary>()
 	for (const row of result.results ?? []) {
 		summaries.set(row.dead_letter_queue, {
@@ -141,21 +161,26 @@ export async function summarizeParkedDeadLetterMessages(
 		})
 	}
 	return summaries
-}
+})
 
 export type DeadLetterPageCursor = { enqueuedAtMs: number; messageId: string }
 
-export async function listParkedDeadLetterMessages(
+export const listParkedDeadLetterMessages = Effect.fn(
+	'store.listParkedDeadLetterMessages',
+)(function* (
 	db: D1Database,
 	input: {
 		deadLetterQueue: string
 		limit: number
 		after?: DeadLetterPageCursor | null
 	},
-): Promise<{
-	messages: Array<ParkedDeadLetterMessage>
-	next: DeadLetterPageCursor | null
-}> {
+): Effect.fn.Return<
+	{
+		messages: Array<ParkedDeadLetterMessage>
+		next: DeadLetterPageCursor | null
+	},
+	unknown
+> {
 	const after = input.after ?? null
 	const statement = after
 		? db
@@ -181,7 +206,9 @@ export async function listParkedDeadLetterMessages(
 					 LIMIT ?`,
 				)
 				.bind(input.deadLetterQueue, input.limit + 1)
-	const result = await statement.all<DeadLetterMessageRow>()
+	const result = yield* d1('store.listParkedDeadLetterMessages.all', () =>
+		statement.all<DeadLetterMessageRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	const rows = (result.results ?? []).map(fromRow)
 	const messages = rows.slice(0, input.limit)
 	const last = messages.at(-1)
@@ -192,28 +219,34 @@ export async function listParkedDeadLetterMessages(
 				? { enqueuedAtMs: last.enqueuedAtMs, messageId: last.messageId }
 				: null,
 	}
-}
+})
 
-export async function getParkedDeadLetterMessage(
+export const getParkedDeadLetterMessage = Effect.fn(
+	'store.getParkedDeadLetterMessage',
+)(function* (
 	db: D1Database,
 	input: { deadLetterQueue: string; messageId: string },
-): Promise<ParkedDeadLetterMessage | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${columns} FROM dead_letter_messages
+): Effect.fn.Return<ParkedDeadLetterMessage | null, unknown> {
+	const row = yield* d1('store.getParkedDeadLetterMessage.first', () =>
+		db
+			.prepare(
+				`SELECT ${columns} FROM dead_letter_messages
 			 WHERE dead_letter_queue = ? AND message_id = ?`,
-		)
-		.bind(input.deadLetterQueue, input.messageId)
-		.first<DeadLetterMessageRow>()
+			)
+			.bind(input.deadLetterQueue, input.messageId)
+			.first<DeadLetterMessageRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? fromRow(row) : null
-}
+})
 
 /**
  * Claims a parked message for replay so two concurrent replays cannot both
  * resend it. A claim older than `staleClaimMs` (a replay that crashed between
  * send and delete) can be taken over.
  */
-export async function claimDeadLetterMessageForReplay(
+export const claimDeadLetterMessageForReplay = Effect.fn(
+	'store.claimDeadLetterMessageForReplay',
+)(function* (
 	db: D1Database,
 	input: {
 		deadLetterQueue: string
@@ -221,78 +254,96 @@ export async function claimDeadLetterMessageForReplay(
 		nowMs: number
 		staleClaimMs: number
 	},
-): Promise<boolean> {
-	const result = await db
-		.prepare(
-			`UPDATE dead_letter_messages
+): Effect.fn.Return<boolean, unknown> {
+	const result = yield* d1('store.claimDeadLetterMessageForReplay.run', () =>
+		db
+			.prepare(
+				`UPDATE dead_letter_messages
 			 SET status = 'replaying', claimed_at_ms = ?
 			 WHERE dead_letter_queue = ? AND message_id = ?
 				AND (status IN ${replayGuard} OR claimed_at_ms < ?)`,
-		)
-		.bind(
-			input.nowMs,
-			input.deadLetterQueue,
-			input.messageId,
-			input.nowMs - input.staleClaimMs,
-		)
-		.run()
+			)
+			.bind(
+				input.nowMs,
+				input.deadLetterQueue,
+				input.messageId,
+				input.nowMs - input.staleClaimMs,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return Number(result.meta?.changes ?? 0) > 0
-}
+})
 
-export async function releaseDeadLetterReplayClaim(
+export const releaseDeadLetterReplayClaim = Effect.fn(
+	'store.releaseDeadLetterReplayClaim',
+)(function* (
 	db: D1Database,
 	input: { deadLetterQueue: string; messageId: string; claimedAtMs: number },
 ) {
-	await db
-		.prepare(
-			`UPDATE dead_letter_messages
+	yield* d1('store.releaseDeadLetterReplayClaim.run', () =>
+		db
+			.prepare(
+				`UPDATE dead_letter_messages
 			 SET status = 'parked', claimed_at_ms = NULL
 			 WHERE dead_letter_queue = ? AND message_id = ?
 			   AND status = 'replaying' AND claimed_at_ms = ?`,
-		)
-		.bind(input.deadLetterQueue, input.messageId, input.claimedAtMs)
-		.run()
-}
+			)
+			.bind(input.deadLetterQueue, input.messageId, input.claimedAtMs)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function deleteParkedDeadLetterMessage(
+export const deleteParkedDeadLetterMessage = Effect.fn(
+	'store.deleteParkedDeadLetterMessage',
+)(function* (
 	db: D1Database,
 	input: { deadLetterQueue: string; messageId: string; claimedAtMs?: number },
-): Promise<boolean> {
+): Effect.fn.Return<boolean, unknown> {
 	const claimGuard =
 		input.claimedAtMs === undefined
 			? ''
 			: " AND status = 'replaying' AND claimed_at_ms = ?"
-	const result = await db
-		.prepare(
-			`DELETE FROM dead_letter_messages
+	const result = yield* d1('store.deleteParkedDeadLetterMessage.run', () =>
+		db
+			.prepare(
+				`DELETE FROM dead_letter_messages
 			 WHERE dead_letter_queue = ? AND message_id = ?${claimGuard}`,
-		)
-		.bind(
-			input.deadLetterQueue,
-			input.messageId,
-			...(input.claimedAtMs === undefined ? [] : [input.claimedAtMs]),
-		)
-		.run()
+			)
+			.bind(
+				input.deadLetterQueue,
+				input.messageId,
+				...(input.claimedAtMs === undefined ? [] : [input.claimedAtMs]),
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return Number(result.meta?.changes ?? 0) > 0
-}
+})
 
 /**
  * Deletes up to `limit` parked messages (oldest first) so one purge call keeps
  * its delete and audit fan-out bounded. Call again while `remainingCount > 0`.
  */
-export async function purgeParkedDeadLetterMessages(
+export const purgeParkedDeadLetterMessages = Effect.fn(
+	'store.purgeParkedDeadLetterMessages',
+)(function* (
 	db: D1Database,
 	input: { deadLetterQueue: string; limit: number },
-): Promise<{ messageIds: Array<string>; remainingCount: number }> {
+): Effect.fn.Return<
+	{ messageIds: Array<string>; remainingCount: number },
+	unknown
+> {
 	// One batch is one transaction: a failed count rolls back the delete, so a
 	// purge never deletes rows it cannot report (and audit).
-	const [result, remaining] = await db.batch<{
-		message_id?: string
-		count?: number
-	}>([
-		db
-			.prepare(
-				`DELETE FROM dead_letter_messages
+	const [result, remaining] = yield* d1(
+		'store.purgeParkedDeadLetterMessages.batch',
+		() =>
+			db.batch<{
+				message_id?: string
+				count?: number
+			}>([
+				db
+					.prepare(
+						`DELETE FROM dead_letter_messages
 				 WHERE rowid IN (
 					SELECT rowid FROM dead_letter_messages
 					WHERE dead_letter_queue = ?
@@ -300,18 +351,19 @@ export async function purgeParkedDeadLetterMessages(
 					LIMIT ?
 				 )
 				 RETURNING message_id`,
-			)
-			.bind(input.deadLetterQueue, input.limit),
-		db
-			.prepare(
-				`SELECT COUNT(*) AS count FROM dead_letter_messages WHERE dead_letter_queue = ?`,
-			)
-			.bind(input.deadLetterQueue),
-	])
+					)
+					.bind(input.deadLetterQueue, input.limit),
+				db
+					.prepare(
+						`SELECT COUNT(*) AS count FROM dead_letter_messages WHERE dead_letter_queue = ?`,
+					)
+					.bind(input.deadLetterQueue),
+			]),
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		messageIds: (result?.results ?? [])
 			.map((row) => String(row.message_id))
 			.sort(),
 		remainingCount: Number(remaining?.results?.[0]?.count ?? 0),
 	}
-}
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { beforeAll, beforeEach, expect, test } from 'vitest'
@@ -22,20 +23,26 @@ beforeEach(async () => {
 test('a held lane lease blocks a second holder until it expires or is released', async () => {
 	const now = new Date('2026-11-04T08:00:00.000Z')
 	const acquire = (holder: string, at: Date) =>
-		acquireScheduledLaneLease(testEnv.APP_DB, {
-			lane,
-			holder,
-			leaseMs: 60_000,
-			now: at,
-		})
+		runEdge(
+			acquireScheduledLaneLease(testEnv.APP_DB, {
+				lane,
+				holder,
+				leaseMs: 60_000,
+				now: at,
+			}),
+		)
 	expect(await acquire('first', now)).toBe(true)
 	expect(await acquire('second', new Date(now.getTime() + 30_000))).toBe(false)
 	// Only the holder can release.
-	await releaseScheduledLaneLease(testEnv.APP_DB, { lane, holder: 'second' })
+	await runEdge(
+		releaseScheduledLaneLease(testEnv.APP_DB, { lane, holder: 'second' }),
+	)
 	expect(await acquire('second', new Date(now.getTime() + 30_000))).toBe(false)
 	// A killed holder never releases; the lease lapses on its own.
 	expect(await acquire('second', new Date(now.getTime() + 60_000))).toBe(true)
-	await releaseScheduledLaneLease(testEnv.APP_DB, { lane, holder: 'second' })
+	await runEdge(
+		releaseScheduledLaneLease(testEnv.APP_DB, { lane, holder: 'second' }),
+	)
 	expect(await acquire('third', new Date(now.getTime() + 61_000))).toBe(true)
 })
 
@@ -47,10 +54,12 @@ test('an overlapping tick skips while the previous tick holds the lane lease', a
 		.run()
 	consoleWarn.mockImplementation(() => {})
 	{
-		const outcome = await runScheduledLaneWithFailureIsolation({
-			env: testEnv,
-			message: { lane, scheduledTime: Date.now(), cron: '*/5 * * * *' },
-		})
+		const outcome = await runEdge(
+			runScheduledLaneWithFailureIsolation({
+				env: testEnv,
+				message: { lane, scheduledTime: Date.now(), cron: '*/5 * * * *' },
+			}),
+		)
 		expect(outcome).toBe('completed')
 		expect(consoleWarn).toHaveBeenCalledWith(
 			'scheduled_lane_skipped_overlap',
@@ -72,10 +81,12 @@ test('an overlapping tick skips while the previous tick holds the lane lease', a
 
 test('a tick releases its lane lease when it finishes', async () => {
 	{
-		const outcome = await runScheduledLaneWithFailureIsolation({
-			env: testEnv,
-			message: { lane, scheduledTime: Date.now(), cron: '*/5 * * * *' },
-		})
+		const outcome = await runEdge(
+			runScheduledLaneWithFailureIsolation({
+				env: testEnv,
+				message: { lane, scheduledTime: Date.now(), cron: '*/5 * * * *' },
+			}),
+		)
 		expect(outcome).toBe('completed')
 		expect(consoleInfo).toHaveBeenCalledWith(
 			'reconcile_artifacts_pushes',

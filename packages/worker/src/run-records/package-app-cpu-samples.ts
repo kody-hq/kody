@@ -1,3 +1,4 @@
+import * as Clock from 'effect/Clock'
 import {
 	packageAppCpuSampleMaxRows,
 	packageAppCpuSampleRetentionDays,
@@ -28,7 +29,7 @@ function retentionCutoff(now: Date) {
 export function insertPackageAppCpuSample(
 	sql: SqlStorage,
 	sample: PackageAppCpuSample,
-	now: Date = new Date(),
+	now: Date = new Date(Clock.Clock.defaultValue().currentTimeMillisUnsafe()),
 ) {
 	sql.exec(
 		`INSERT OR IGNORE INTO package_app_cpu_samples
@@ -52,7 +53,7 @@ export function insertPackageAppCpuSample(
 
 export function summarizePackageAppCpuSampleRows(
 	sql: SqlStorage,
-	now: Date = new Date(),
+	now: Date = new Date(Clock.Clock.defaultValue().currentTimeMillisUnsafe()),
 ): PackageAppCpuSummary {
 	const since = retentionCutoff(now)
 	const samples = sql

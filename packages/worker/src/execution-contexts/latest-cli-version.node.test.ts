@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { afterEach, expect, test } from 'vitest'
 import { isOlderCliVersion } from '#universal/execution-contexts.ts'
 import {
@@ -23,15 +24,15 @@ test('latestCliVersion caches the registry answer and survives failures', async 
 		calls++
 		return Response.json({ version: '1.52.0' })
 	}) as unknown as typeof fetch
-	expect(await latestCliVersion(ok, 0)).toBe('1.52.0')
-	expect(await latestCliVersion(ok, 1000)).toBe('1.52.0')
+	expect(await runEdge(latestCliVersion(ok, 0))).toBe('1.52.0')
+	expect(await runEdge(latestCliVersion(ok, 1000))).toBe('1.52.0')
 	expect(calls).toBe(1)
 
 	resetLatestCliVersionCache()
 	const broken = (async () => {
 		throw new Error('offline')
 	}) as unknown as typeof fetch
-	expect(await latestCliVersion(broken, 0)).toBeNull()
-	expect(await latestCliVersion(ok, 1000)).toBeNull()
-	expect(await latestCliVersion(ok, 10 * 60 * 1000)).toBe('1.52.0')
+	expect(await runEdge(latestCliVersion(broken, 0))).toBeNull()
+	expect(await runEdge(latestCliVersion(ok, 1000))).toBeNull()
+	expect(await runEdge(latestCliVersion(ok, 10 * 60 * 1000))).toBe('1.52.0')
 })

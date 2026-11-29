@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import {
 	recordCommittedOrgAuditEvent,
 	type OrgAuditWriter,
@@ -29,7 +31,7 @@ export type JobAuditField =
 	| 'expires_at'
 	| 'kill_switch'
 
-export async function recordJobAudit(
+export const recordJobAudit = Effect.fn('job-audit.recordJobAudit')(function* (
 	writer: OrgAuditWriter | null,
 	input: {
 		orgId: string
@@ -40,32 +42,42 @@ export async function recordJobAudit(
 		enabled?: boolean
 	},
 ) {
-	return await recordCommittedOrgAuditEvent(writer, {
-		orgId: input.orgId,
-		action: input.action,
-		resourceType: 'job',
-		resourceId: input.jobId,
-		details: {
-			name: input.name,
-			fields: input.fields ?? [],
-			...(input.enabled === undefined ? {} : { enabled: input.enabled }),
-		},
-	})
-}
+	return yield* legacy(
+		'job-audit.recordJobAudit.recordCommittedOrgAuditEvent',
+		() =>
+			recordCommittedOrgAuditEvent(writer, {
+				orgId: input.orgId,
+				action: input.action,
+				resourceType: 'job',
+				resourceId: input.jobId,
+				details: {
+					name: input.name,
+					fields: input.fields ?? [],
+					...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+				},
+			}),
+	)
+})
 
 /** Who ran a job by hand and whether its run succeeded. */
-export async function recordJobRunAudit(
-	writer: OrgAuditWriter | null,
-	input: { orgId: string; jobId: string; name: string; ok: boolean },
-) {
-	return await recordCommittedOrgAuditEvent(writer, {
-		orgId: input.orgId,
-		action: jobRunAuditAction,
-		resourceType: 'job',
-		resourceId: input.jobId,
-		details: { name: input.name, trigger: 'manual', ok: input.ok },
-	})
-}
+export const recordJobRunAudit = Effect.fn('job-audit.recordJobRunAudit')(
+	function* (
+		writer: OrgAuditWriter | null,
+		input: { orgId: string; jobId: string; name: string; ok: boolean },
+	) {
+		return yield* legacy(
+			'job-audit.recordJobRunAudit.recordCommittedOrgAuditEvent',
+			() =>
+				recordCommittedOrgAuditEvent(writer, {
+					orgId: input.orgId,
+					action: jobRunAuditAction,
+					resourceType: 'job',
+					resourceId: input.jobId,
+					details: { name: input.name, trigger: 'manual', ok: input.ok },
+				}),
+		)
+	},
+)
 
 /** The job fields that differ between two job records. */
 export function changedJobFields(

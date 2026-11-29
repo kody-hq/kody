@@ -1,3 +1,5 @@
+import * as Clock from 'effect/Clock'
+import * as Result from 'effect/Result'
 /**
  * The `execution` setting automations declare (manifest, API, UI): the same
  * `context` / `chain` / `fallback` / `requires` rules as execute, plus
@@ -101,16 +103,24 @@ export function parseAutomationExecution(
 }
 
 function safeJson(text: string): unknown {
-	try {
-		return JSON.parse(text)
-	} catch {
-		return null
+	{
+		const attempt1 = Result.try({
+			try: () => {
+				return { kind: 'return' as const, value: JSON.parse(text) }
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt1)) {
+			return null
+		} else {
+			return attempt1.success.value
+		}
 	}
 }
 
 export function automationQueueExpiresAt(
 	setting: AutomationExecution,
-	now = Date.now(),
+	now = Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
 ) {
 	return now + (setting.queueMinutes ?? automationQueueDefaultMinutes) * 60_000
 }

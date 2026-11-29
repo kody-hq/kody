@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { ecpDefaultGrant } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { runChainShapeError } from './chain-rules.ts'
@@ -524,14 +525,16 @@ test('a paused context is described as paused, not offline', () => {
 test('TypeScript skips a daemon too old to run it, with a please update reason', async () => {
 	const typed = 'export default (params: { n: number }) => params.n * 2'
 	const plain = 'export default async (params) => { await 0; return params?.n }'
-	await expect(typeScriptSourceRefusal(typed, {})).resolves.toBe(
+	await expect(runEdge(typeScriptSourceRefusal(typed, {}))).resolves.toBe(
 		'typescript_daemon_outdated',
 	)
-	await expect(typeScriptSourceRefusal(plain, {})).resolves.toBeNull()
+	await expect(runEdge(typeScriptSourceRefusal(plain, {}))).resolves.toBeNull()
 	await expect(
-		typeScriptSourceRefusal(typed, {
-			features: ['typescript-source'],
-		}),
+		runEdge(
+			typeScriptSourceRefusal(typed, {
+				features: ['typescript-source'],
+			}),
+		),
 	).resolves.toBeNull()
 	const text = describeAttempts([
 		{

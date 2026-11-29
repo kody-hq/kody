@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -24,10 +26,11 @@ import {
 	createJobServiceTestEnv,
 	insertPublishedEntitySource,
 	insertPackageJob,
-	syncSinglePackageJob,
 	withCallerUser,
 } from '#worker/test-support/jobs-service.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { buildPackageJobId } from './package-job-id.ts'
+import { toJobView } from './schedule.ts'
 import { createD1JobsStore } from '@kody-internal/shared/jobs/store.ts'
 
 vi.mock('#worker/repo/source-service.ts', async () =>
@@ -53,11 +56,23 @@ vi.mock('#worker/repo/repo-session-do.ts', async () =>
 		await import('#worker/test-support/jobs-service-mocks.ts')
 	).repoSessionDoMock(),
 )
-vi.mock('./manager-client.ts', async () =>
-	(
+vi.mock('./manager-client.ts', async () => {
+	const { managerClientMock } =
 		await import('#worker/test-support/jobs-service-mocks.ts')
-	).managerClientMock(),
-)
+	const mock = managerClientMock()
+	return {
+		syncJobManagerAlarm: (
+			...args: Parameters<typeof mock.syncJobManagerAlarm>
+		) =>
+			Effect.promise(() => Promise.resolve(mock.syncJobManagerAlarm(...args))),
+		getJobManagerDebugState: (
+			...args: Parameters<typeof mock.getJobManagerDebugState>
+		) =>
+			Effect.promise(() =>
+				Promise.resolve(mock.getJobManagerDebugState(...args)),
+			),
+	}
+})
 vi.mock('#worker/identity/background-mcp-user.ts', async () =>
 	(
 		await import('#worker/test-support/jobs-service-mocks.ts')
@@ -159,6 +174,64 @@ function createPlanUserCallerContext(input: { userId: string; email: string }) {
 	)
 }
 
+async function syncSinglePackageJob(input: {
+	env: Env
+	userId: string
+	baseUrl: string
+	packageId: string
+	sourceId: string
+	jobName: string
+	schedule?: Record<string, unknown>
+	publishedCommit?: string
+}) {
+	await insertPublishedEntitySource({
+		db: input.env.APP_DB as ReturnType<typeof createDatabase>,
+		userId: input.userId,
+		sourceId: input.sourceId,
+		entityKind: 'package',
+		entityId: input.packageId,
+		publishedCommit: input.publishedCommit ?? 'package-published-commit',
+		manifestPath: 'package.json',
+	})
+	await runEdge(
+		syncPackageJobsForPackage({
+			env: input.env,
+			userId: ownerIdFromStored(input.userId),
+			baseUrl: input.baseUrl,
+			packageId: input.packageId,
+			sourceId: input.sourceId,
+			publishedCommit: input.publishedCommit ?? 'package-published-commit',
+			manifest: parseAuthoredPackageJson({
+				content: JSON.stringify({
+					name: `@owner/${input.packageId}`,
+					exports: { '.': './index.ts' },
+					kody: {
+						id: input.packageId,
+						description: 'Package job fixture',
+						jobs: {
+							[input.jobName]: {
+								entry: './job.ts',
+								schedule: input.schedule ?? {
+									type: 'interval',
+									every: '15m',
+								},
+							},
+						},
+					},
+				}),
+			}),
+		}),
+	)
+	const jobId = buildPackageJobId(input.packageId, input.jobName)
+	const row = await (
+		await import('@kody-internal/shared/jobs/repo.ts')
+	).getJobRowById(input.env.APP_DB, input.userId, jobId)
+	if (!row) {
+		throw new Error(`Expected package job "${jobId}".`)
+	}
+	return toJobView(row.record)
+}
+
 function syncQuotaJob(input: {
 	env: Env
 	userId: string
@@ -199,11 +272,13 @@ test('package job sync reports scheduler changes for add, update, and remove onl
 		sourceId: 'source-1',
 	}
 	const sync = (jobs: Record<string, unknown>) =>
-		syncPackageJobsForPackage({
-			...input,
-			publishedCommit: 'package-published-commit',
-			manifest: cloudflareManifest(jobs),
-		})
+		runEdge(
+			syncPackageJobsForPackage({
+				...input,
+				publishedCommit: 'package-published-commit',
+				manifest: cloudflareManifest(jobs),
+			}),
+		)
 	const listRows = () => listJobRowsByUserId(env.APP_DB, input.userId)
 	await seedPackageSource({
 		...input,
@@ -281,18 +356,20 @@ test('package job sync preserves runtime enabled and does not re-enable from the
 		sourceId: 'source-1',
 	}
 	const sync = (enabled: boolean) =>
-		syncPackageJobsForPackage({
-			...input,
-			publishedCommit: 'package-published-commit',
-			manifest: cloudflareManifest({
-				sweep: {
-					entry: './src/jobs/sweep.ts',
-					schedule: { type: 'interval', every: '15m' },
-					timezone: 'UTC',
-					enabled,
-				},
+		runEdge(
+			syncPackageJobsForPackage({
+				...input,
+				publishedCommit: 'package-published-commit',
+				manifest: cloudflareManifest({
+					sweep: {
+						entry: './src/jobs/sweep.ts',
+						schedule: { type: 'interval', every: '15m' },
+						timezone: 'UTC',
+						enabled,
+					},
+				}),
 			}),
-		})
+		)
 	const firstRow = async () =>
 		(await listJobRowsByUserId(env.APP_DB, input.userId))[0]
 	await seedPackageSource({
@@ -319,11 +396,13 @@ test('package job sync preserves runtime enabled and does not re-enable from the
 		userId: 'user-1',
 		email: 'user-1@example.com',
 	})
-	await updateJob({
-		env,
-		callerContext,
-		body: { id: (await firstRow())!.record.id, enabled: true },
-	})
+	await runEdge(
+		updateJob({
+			env,
+			callerContext,
+			body: { id: (await firstRow())!.record.id, enabled: true },
+		}),
+	)
 	expect((await firstRow())?.record.enabled).toBe(true)
 
 	// Manifest enabled:false must not stop a running job.
@@ -359,7 +438,7 @@ test('package job sync resumes after a committed insert loses its reply', async 
 		sweep: definition,
 		cleanup: definition,
 	})
-	const sync = () => syncPackageJobsForPackage({ ...input, manifest })
+	const sync = () => runEdge(syncPackageJobsForPackage({ ...input, manifest }))
 	const rows = () => store.listJobsForUser({ userId: input.userId })
 
 	await expect(sync()).rejects.toThrow('job insert reply lost')
@@ -430,20 +509,22 @@ test('package job sync preflights the full addition set without partial inserts'
 	})
 	const hourly = { type: 'interval', every: '1h' }
 
-	const error = await syncPackageJobsForPackage({
-		env,
-		...target,
-		baseUrl: 'https://heykody.dev',
-		publishedCommit: 'new-package-commit',
-		manifest: packageManifest({
-			name: '@owner/new-package',
-			kodyId: 'new-package',
-			jobs: {
-				first: { entry: './first.ts', schedule: hourly },
-				second: { entry: './second.ts', schedule: hourly },
-			},
+	const error = await runEdge(
+		syncPackageJobsForPackage({
+			env,
+			...target,
+			baseUrl: 'https://heykody.dev',
+			publishedCommit: 'new-package-commit',
+			manifest: packageManifest({
+				name: '@owner/new-package',
+				kodyId: 'new-package',
+				jobs: {
+					first: { entry: './first.ts', schedule: hourly },
+					second: { entry: './second.ts', schedule: hourly },
+				},
+			}),
 		}),
-	}).catch((caught: unknown) => caught)
+	).catch((caught: unknown) => caught)
 
 	expectScheduledJobLimit(error, {
 		plan: 'free',
@@ -518,26 +599,28 @@ test('free and public Standard plans reject new or changed schedules faster than
 	})
 	const before = await listJobRowsByUserId(env.APP_DB, userId)
 	await expect(
-		syncPackageJobsForPackage({
-			env,
-			...mixed,
-			baseUrl: 'https://example.com',
-			publishedCommit: 'mixed-interval-commit',
-			manifest: packageManifest({
-				name: '@owner/mixed-interval-package',
-				kodyId: 'mixed-interval-package',
-				jobs: {
-					'ok-job': {
-						entry: './ok.ts',
-						schedule: { type: 'interval', every: '15m' },
+		runEdge(
+			syncPackageJobsForPackage({
+				env,
+				...mixed,
+				baseUrl: 'https://example.com',
+				publishedCommit: 'mixed-interval-commit',
+				manifest: packageManifest({
+					name: '@owner/mixed-interval-package',
+					kodyId: 'mixed-interval-package',
+					jobs: {
+						'ok-job': {
+							entry: './ok.ts',
+							schedule: { type: 'interval', every: '15m' },
+						},
+						'too-fast-job': {
+							entry: './fast.ts',
+							schedule: { type: 'interval', every: '5m' },
+						},
 					},
-					'too-fast-job': {
-						entry: './fast.ts',
-						schedule: { type: 'interval', every: '5m' },
-					},
-				},
+				}),
 			}),
-		}),
+		),
 	).rejects.toSatisfy(isIntervalFloorError)
 	expect(await listJobRowsByUserId(env.APP_DB, userId)).toEqual(before)
 
@@ -551,7 +634,13 @@ test('free and public Standard plans reject new or changed schedules faster than
 		},
 	})
 	const updateGrandfathered = (body: Record<string, unknown>) =>
-		updateJob({ env, callerContext, body: { id: grandfathered.id, ...body } })
+		runEdge(
+			updateJob({
+				env,
+				callerContext,
+				body: { id: grandfathered.id, ...body },
+			}),
+		)
 	await expect(updateGrandfathered({ enabled: false })).resolves.toMatchObject({
 		enabled: false,
 	})
@@ -657,22 +746,24 @@ test('the check refuses a schedule that cannot be placed on a plan with no inter
 	expect(planLimits.max.minJobIntervalMs).toBe(0)
 
 	await expect(
-		syncPackageJobsForPackage({
-			env,
-			userId: ownerIdFromStored(userId),
-			baseUrl: 'https://example.com',
-			packageId: 'package-1',
-			sourceId: 'source-1',
-			publishedCommit: 'commit-unplaceable',
-			checkOnly: true,
-			manifest: cloudflareManifest({
-				nightly: {
-					entry: './src/jobs/nightly.ts',
-					schedule: { type: 'cron', expression: '0 3 * * *' },
-					timezone: 'Mars/Olympus_Mons',
-				},
+		runEdge(
+			syncPackageJobsForPackage({
+				env,
+				userId: ownerIdFromStored(userId),
+				baseUrl: 'https://example.com',
+				packageId: 'package-1',
+				sourceId: 'source-1',
+				publishedCommit: 'commit-unplaceable',
+				checkOnly: true,
+				manifest: cloudflareManifest({
+					nightly: {
+						entry: './src/jobs/nightly.ts',
+						schedule: { type: 'cron', expression: '0 3 * * *' },
+						timezone: 'Mars/Olympus_Mons',
+					},
+				}),
 			}),
-		}),
+		),
 	).rejects.toThrow(/timezone/i)
 	expect(await listJobRowsByUserId(db, userId)).toEqual([])
 })

@@ -1,3 +1,9 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Result from 'effect/Result'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
 import {
@@ -187,52 +193,69 @@ function toggleAuditWriter(
  * Record one on/off change. Never throws: the change already committed, so a
  * failed audit write is reported (Sentry, logs) instead of failing the call.
  */
-export async function recordToggleAudit(input: {
-	env: Env
-	orgId: string
-	resource: ToggleAuditResource
-	resourceId: string
-	from: ToggleAuditState
-	to: ToggleAuditState
-	source: ToggleAuditSource
-	actor: ToggleAuditActor
-	reason?: string | null
-	jobId?: string | null
-	name?: string | null
-	triggerKind?: string | null
-	/** The saved disabled reason before and after, when the caller has both. */
-	disabledReason?: { before: string | null; after: string | null } | null
-	/** The package run that made the change, if any. */
-	cause?: OrgAuditCause | null
-}): Promise<boolean> {
-	if (input.from === input.to) return false
-	const writer = toggleAuditWriter(input.env, input.actor, input.cause ?? null)
-	if (!writer) return false
-	const details: ToggleAuditDetails = {
-		from: input.from,
-		to: input.to,
-		source: input.source,
-		actorKind: input.actor.kind,
-		reason: normalizeToggleReason(input.reason),
-		jobId: input.jobId ?? (input.resource === 'job' ? input.resourceId : null),
-		name: input.name ?? null,
-		triggerKind: input.triggerKind ?? null,
-		...(input.disabledReason ? { disabledReason: input.disabledReason } : {}),
-	}
-	try {
-		await recordOrgAuditEvent(writer, {
-			orgId: input.orgId,
-			action: toggleAuditActions[input.resource],
-			resourceType: input.resource,
-			resourceId: input.resourceId,
-			details,
-		})
-		return true
-	} catch {
-		// recordOrgAuditEvent already logged and reported the failure.
-		return false
-	}
-}
+export const recordToggleAudit = Effect.fn('toggle-audit.recordToggleAudit')(
+	function* (input: {
+		env: Env
+		orgId: string
+		resource: ToggleAuditResource
+		resourceId: string
+		from: ToggleAuditState
+		to: ToggleAuditState
+		source: ToggleAuditSource
+		actor: ToggleAuditActor
+		reason?: string | null
+		jobId?: string | null
+		name?: string | null
+		triggerKind?: string | null
+		/** The saved disabled reason before and after, when the caller has both. */
+		disabledReason?: { before: string | null; after: string | null } | null
+		/** The package run that made the change, if any. */
+		cause?: OrgAuditCause | null
+	}): Effect.fn.Return<boolean, unknown> {
+		if (input.from === input.to) return false
+		const writer = toggleAuditWriter(
+			input.env,
+			input.actor,
+			input.cause ?? null,
+		)
+		if (!writer) return false
+		const details: ToggleAuditDetails = {
+			from: input.from,
+			to: input.to,
+			source: input.source,
+			actorKind: input.actor.kind,
+			reason: normalizeToggleReason(input.reason),
+			jobId:
+				input.jobId ?? (input.resource === 'job' ? input.resourceId : null),
+			name: input.name ?? null,
+			triggerKind: input.triggerKind ?? null,
+			...(input.disabledReason ? { disabledReason: input.disabledReason } : {}),
+		}
+		{
+			const attempt1 = yield* Effect.exit(
+				Effect.gen(function* () {
+					yield* legacy(
+						'toggle-audit.recordToggleAudit.recordOrgAuditEvent',
+						() =>
+							recordOrgAuditEvent(writer, {
+								orgId: input.orgId,
+								action: toggleAuditActions[input.resource],
+								resourceType: input.resource,
+								resourceId: input.resourceId,
+								details,
+							}),
+					)
+					return true
+				}),
+			)
+			if (Exit.isFailure(attempt1)) {
+				// recordOrgAuditEvent already logged and reported the failure.
+				return false
+			}
+			return attempt1.value
+		}
+	},
+)
 
 /** The trigger an enablement turns on (a cron enablement's instance is its job). */
 export type ToggleAuditEnablement = {
@@ -279,7 +302,9 @@ export function enablementToggleEvent(input: {
 }
 
 /** {@link recordToggleAudit} for an enablement changed by a request. */
-export async function recordEnablementToggle(input: {
+export const recordEnablementToggle = Effect.fn(
+	'toggle-audit.recordEnablementToggle',
+)(function* (input: {
 	env: Env
 	request: RequestContext | null
 	enablement: ToggleAuditEnablement
@@ -289,7 +314,7 @@ export async function recordEnablementToggle(input: {
 	/** Set when a package run made the change. */
 	cause?: OrgAuditCause | null
 }) {
-	return await recordToggleAudit({
+	return yield* recordToggleAudit({
 		env: input.env,
 		orgId: input.enablement.orgId,
 		cause: input.cause ?? null,
@@ -304,7 +329,7 @@ export async function recordEnablementToggle(input: {
 		name: input.enablement.triggerName,
 		triggerKind: input.enablement.triggerKind,
 	})
-}
+})
 
 /** An enablement toggle row planned for the same APP_DB batch as the change. */
 export type PlannedEnablementToggle = {
@@ -362,12 +387,15 @@ export function plannedEnablementToggleStatements(
  * Deliver a committed toggle row to AUDIT_DB. Never throws; a failed delivery
  * stays in the outbox for the scheduled drain.
  */
-export async function deliverPlannedEnablementToggle(
-	planned: PlannedEnablementToggle | null,
-) {
+export const deliverPlannedEnablementToggle = Effect.fn(
+	'toggle-audit.deliverPlannedEnablementToggle',
+)(function* (planned: PlannedEnablementToggle | null) {
 	if (!planned) return
-	await commitOrgAuditOutbox(planned.writer, planned.plan)
-}
+	yield* legacy(
+		'toggle-audit.deliverPlannedEnablementToggle.commitOrgAuditOutbox',
+		() => commitOrgAuditOutbox(planned.writer, planned.plan),
+	)
+})
 
 export type ToggleAuditEntry = {
 	id: string
@@ -411,12 +439,18 @@ function toEntry(row: ToggleAuditRow): ToggleAuditEntry | null {
 				: null
 	if (!resource || !row.resource_id) return null
 	let parsed: Record<string, unknown> = {}
-	try {
-		parsed = row.details_json
-			? (JSON.parse(row.details_json) as Record<string, unknown>)
-			: {}
-	} catch {
-		parsed = {}
+	{
+		const attempt2 = Result.try({
+			try: () => {
+				parsed = row.details_json
+					? (JSON.parse(row.details_json) as Record<string, unknown>)
+					: {}
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt2)) {
+			parsed = {}
+		}
 	}
 	const from = readState(parsed.from)
 	const to = readState(parsed.to)
@@ -445,42 +479,48 @@ function toEntry(row: ToggleAuditRow): ToggleAuditEntry | null {
 }
 
 /** Recent on/off changes in one org, newest first. */
-export async function listToggleAudit(input: {
-	env: Env
-	orgId: string
-	since?: string
-	jobId?: string
-	limit?: number
-}): Promise<Array<ToggleAuditEntry>> {
-	const db = input.env.AUDIT_DB ?? auditDatabaseFromEnv(input.env)
-	if (!db) return []
-	const limit = Math.max(1, Math.min(Math.floor(input.limit ?? 20), 100))
-	const where = ['org_id = ?', 'action IN (?, ?)']
-	const bindings: Array<string | number> = [
-		input.orgId,
-		toggleAuditActions.job,
-		toggleAuditActions.enablement,
-	]
-	if (input.since) {
-		where.push('created_at >= ?')
-		bindings.push(input.since)
-	}
-	if (input.jobId) {
-		where.push(`(resource_id = ? OR json_extract(details_json, '$.jobId') = ?)`)
-		bindings.push(input.jobId, input.jobId)
-	}
-	const result = await db
-		.prepare(
-			`SELECT id, action, resource_id, actor_user_id, actor_username,
+export const listToggleAudit = Effect.fn('toggle-audit.listToggleAudit')(
+	function* (input: {
+		env: Env
+		orgId: string
+		since?: string
+		jobId?: string
+		limit?: number
+	}): Effect.fn.Return<Array<ToggleAuditEntry>, unknown> {
+		const db = input.env.AUDIT_DB ?? auditDatabaseFromEnv(input.env)
+		if (!db) return []
+		const limit = Math.max(1, Math.min(Math.floor(input.limit ?? 20), 100))
+		const where = ['org_id = ?', 'action IN (?, ?)']
+		const bindings: Array<string | number> = [
+			input.orgId,
+			toggleAuditActions.job,
+			toggleAuditActions.enablement,
+		]
+		if (input.since) {
+			where.push('created_at >= ?')
+			bindings.push(input.since)
+		}
+		if (input.jobId) {
+			where.push(
+				`(resource_id = ? OR json_extract(details_json, '$.jobId') = ?)`,
+			)
+			bindings.push(input.jobId, input.jobId)
+		}
+		const result = yield* d1('toggle-audit.listToggleAudit.all', () =>
+			db
+				.prepare(
+					`SELECT id, action, resource_id, actor_user_id, actor_username,
 				credential_kind, details_json, created_at
 			FROM org_audit_events
 			WHERE ${where.join(' AND ')}
 			ORDER BY created_at DESC
 			LIMIT ?`,
-		)
-		.bind(...bindings, limit)
-		.all<ToggleAuditRow>()
-	return (result.results ?? [])
-		.map(toEntry)
-		.filter((entry): entry is ToggleAuditEntry => entry !== null)
-}
+				)
+				.bind(...bindings, limit)
+				.all<ToggleAuditRow>(),
+		).pipe(Effect.mapError(outboundCause))
+		return (result.results ?? [])
+			.map(toEntry)
+			.filter((entry): entry is ToggleAuditEntry => entry !== null)
+	},
+)

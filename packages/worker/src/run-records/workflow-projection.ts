@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 /**
  * Workflow run projections stored in the per-user RunLog Durable Object.
  *
@@ -85,18 +86,34 @@ export function parseWorkflowProjectionProgress(
 	value: unknown,
 ): WorkflowProjectionProgress | null {
 	if (typeof value !== 'string' || !value) return null
-	try {
-		const parsed = JSON.parse(value) as Partial<WorkflowProjectionProgress>
-		if (typeof parsed.phase !== 'string' || typeof parsed.message !== 'string')
+	{
+		const attempt1 = Result.try({
+			try: () => {
+				const parsed = JSON.parse(value) as Partial<WorkflowProjectionProgress>
+				if (
+					typeof parsed.phase !== 'string' ||
+					typeof parsed.message !== 'string'
+				)
+					return { kind: 'return' as const, value: null }
+				return {
+					kind: 'return' as const,
+					value: {
+						phase: parsed.phase,
+						message: parsed.message,
+						...(typeof parsed.done === 'number' ? { done: parsed.done } : {}),
+						...(typeof parsed.total === 'number'
+							? { total: parsed.total }
+							: {}),
+					},
+				}
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt1)) {
 			return null
-		return {
-			phase: parsed.phase,
-			message: parsed.message,
-			...(typeof parsed.done === 'number' ? { done: parsed.done } : {}),
-			...(typeof parsed.total === 'number' ? { total: parsed.total } : {}),
+		} else {
+			return attempt1.success.value
 		}
-	} catch {
-		return null
 	}
 }
 
@@ -173,18 +190,27 @@ export function encodeWorkflowProjectionCursor(position: {
 export function decodeWorkflowProjectionCursor(
 	cursor: string,
 ): { createdAt: string; id: string } | null {
-	try {
-		const parsed = JSON.parse(atob(cursor)) as unknown
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+	{
+		const attempt2 = Result.try({
+			try: () => {
+				const parsed = JSON.parse(atob(cursor)) as unknown
+				if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+					return { kind: 'return' as const, value: null }
+				}
+				const record = parsed as Record<string, unknown>
+				const createdAt = record['startedAt']
+				const id = record['id']
+				if (typeof createdAt !== 'string' || typeof id !== 'string')
+					return { kind: 'return' as const, value: null }
+				return { kind: 'return' as const, value: { createdAt, id } }
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt2)) {
 			return null
+		} else {
+			return attempt2.success.value
 		}
-		const record = parsed as Record<string, unknown>
-		const createdAt = record['startedAt']
-		const id = record['id']
-		if (typeof createdAt !== 'string' || typeof id !== 'string') return null
-		return { createdAt, id }
-	} catch {
-		return null
 	}
 }
 
@@ -213,18 +239,31 @@ export function publishProvenanceFromIdempotencyKey(
 	const markerIndex = key.indexOf(marker)
 	if (markerIndex <= 0) return null
 	const rest = key.slice(markerIndex + marker.length).replace(/^v[23]:/, '')
-	try {
-		const parsed = JSON.parse(rest) as unknown
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+	{
+		const attempt3 = Result.try({
+			try: () => {
+				const parsed = JSON.parse(rest) as unknown
+				if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+					return { kind: 'return' as const, value: null }
+				}
+				const record = parsed as Record<string, unknown>
+				const packageId = record['packageId']
+				const commit = record['newCommit']
+				if (typeof packageId !== 'string' || !packageId.trim())
+					return { kind: 'return' as const, value: null }
+				if (typeof commit !== 'string' || !commit.trim())
+					return { kind: 'return' as const, value: null }
+				return {
+					kind: 'return' as const,
+					value: { packageId: packageId.trim(), commit: commit.trim() },
+				}
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt3)) {
 			return null
+		} else {
+			return attempt3.success.value
 		}
-		const record = parsed as Record<string, unknown>
-		const packageId = record['packageId']
-		const commit = record['newCommit']
-		if (typeof packageId !== 'string' || !packageId.trim()) return null
-		if (typeof commit !== 'string' || !commit.trim()) return null
-		return { packageId: packageId.trim(), commit: commit.trim() }
-	} catch {
-		return null
 	}
 }

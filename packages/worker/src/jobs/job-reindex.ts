@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	getCapabilityVectorIndex,
 	isCapabilitySearchOffline,
@@ -18,48 +20,56 @@ import { toJobView } from './schedule.ts'
 // regardless of table size.
 const reindexPageSize = 200
 
-export async function reindexJobVectors(
-	env: Env,
-	options?: VectorReindexSweepOptions,
-): Promise<VectorReindexSweepResult> {
-	const index = getCapabilityVectorIndex(env)
-	if (!index) {
-		throw new Error('CAPABILITY_VECTOR_INDEX binding is not configured')
-	}
-	if (isCapabilitySearchOffline(env)) {
-		return { upserted: 0, complete: true, afterId: null }
-	}
+export const reindexJobVectors = Effect.fn('job-reindex.reindexJobVectors')(
+	function* (
+		env: Env,
+		options?: VectorReindexSweepOptions,
+	): Effect.fn.Return<VectorReindexSweepResult, unknown> {
+		const index = getCapabilityVectorIndex(env)
+		if (!index) {
+			return yield* Effect.fail(
+				new Error('CAPABILITY_VECTOR_INDEX binding is not configured'),
+			)
+		}
+		if (isCapabilitySearchOffline(env)) {
+			return { upserted: 0, complete: true, afterId: null }
+		}
 
-	return reindexPagedVectorRows({
-		env,
-		index,
-		kind: 'job',
-		pageSize: reindexPageSize,
-		afterId: options?.afterId,
-		deadlineMs: options?.deadlineMs,
-		force: options?.force,
-		listPage: ({ afterId, limit }) =>
-			runD1WithRetry(() =>
-				jobsData(env).listJobsPage({
-					afterId,
-					limit,
+		return yield* legacy(
+			'job-reindex.reindexJobVectors.reindexPagedVectorRows',
+			() =>
+				reindexPagedVectorRows({
+					env,
+					index,
+					kind: 'job',
+					pageSize: reindexPageSize,
+					afterId: options?.afterId,
+					deadlineMs: options?.deadlineMs,
+					force: options?.force,
+					listPage: ({ afterId, limit }) =>
+						runD1WithRetry(() =>
+							jobsData(env).listJobsPage({
+								afterId,
+								limit,
+							}),
+						),
+					rowId: (row) => row.id,
+					toCandidate: (row) => {
+						if (!row.user_id) return null
+						const view = toJobView(row.record)
+						return {
+							id: jobVectorId(row.id),
+							text: buildJobEmbedText({
+								name: view.name,
+								scheduleSummary: view.scheduleSummary,
+								sourceId: view.sourceId,
+								publishedCommit: view.publishedCommit,
+							}),
+							namespace: userVectorNamespace(row.user_id),
+							metadata: { kind: 'job', userId: row.user_id },
+						}
+					},
 				}),
-			),
-		rowId: (row) => row.id,
-		toCandidate: (row) => {
-			if (!row.user_id) return null
-			const view = toJobView(row.record)
-			return {
-				id: jobVectorId(row.id),
-				text: buildJobEmbedText({
-					name: view.name,
-					scheduleSummary: view.scheduleSummary,
-					sourceId: view.sourceId,
-					publishedCommit: view.publishedCommit,
-				}),
-				namespace: userVectorNamespace(row.user_id),
-				metadata: { kind: 'job', userId: row.user_id },
-			}
-		},
-	})
-}
+		)
+	},
+)

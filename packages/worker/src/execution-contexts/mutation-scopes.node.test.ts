@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Execution context mutations are gated by a write-level permission, never
  * `execution_context:read`: a token scoped for reading contexts must not
@@ -183,12 +184,14 @@ test('a kody login token carries every scope the mutations need', async () => {
 
 test('a Use share may dismiss its notice; only Manage passes the sharing mutations', async () => {
 	const { requestFor, callerFor, surface } = setup()
-	await setSharing(callerFor(operator), 'ec_box', {
-		add: [
-			{ subject: { type: 'user', id: user }, preset: 'use' },
-			{ subject: { type: 'user', id: manager }, preset: 'manage' },
-		],
-	})
+	await runEdge(
+		setSharing(callerFor(operator), 'ec_box', {
+			add: [
+				{ subject: { type: 'user', id: user }, preset: 'use' },
+				{ subject: { type: 'user', id: manager }, preset: 'manage' },
+			],
+		}),
+	)
 	await expect(
 		surface(executionContextNoticeDismissCapability, requestFor(user)),
 	).resolves.toBe(undefined)
@@ -208,12 +211,14 @@ test('a Use share may dismiss its notice; only Manage passes the sharing mutatio
 
 test('the role checks still apply behind the surface permission', async () => {
 	const { sqlite, callerFor } = setup()
-	await setSharing(callerFor(operator), 'ec_box', {
-		add: [
-			{ subject: { type: 'user', id: user }, preset: 'use' },
-			{ subject: { type: 'user', id: manager }, preset: 'manage' },
-		],
-	})
+	await runEdge(
+		setSharing(callerFor(operator), 'ec_box', {
+			add: [
+				{ subject: { type: 'user', id: user }, preset: 'use' },
+				{ subject: { type: 'user', id: manager }, preset: 'manage' },
+			],
+		}),
+	)
 	const useGrant = sqlite
 		.prepare(
 			`SELECT id FROM grants WHERE resource_type = 'execution_context' AND subject_id = ? AND deleted_at IS NULL`,
@@ -223,7 +228,7 @@ test('the role checks still apply behind the surface permission', async () => {
 
 	// Attach is operator only, even for a Manage holder.
 	await expect(
-		attachContext(callerFor(manager), 'ec_box', otherOrgId),
+		runEdge(attachContext(callerFor(manager), 'ec_box', otherOrgId)),
 	).rejects.toMatchObject({ code: 'not_granted' })
 	// Detach from another org needs the operator or a manager in that org.
 	sqlite.exec(`
@@ -231,21 +236,21 @@ test('the role checks still apply behind the surface permission', async () => {
 			VALUES ('ec_box', '${otherOrgId}', '${operator}', 0, '${now}');
 	`)
 	await expect(
-		detachContext(callerFor(manager), 'ec_box', otherOrgId),
+		runEdge(detachContext(callerFor(manager), 'ec_box', otherOrgId)),
 	).rejects.toMatchObject({ code: 'not_granted' })
 	// Removing a share needs Manage (or org Owner).
 	await expect(
-		removeShare(callerFor(user), 'ec_box', useGrant!.id),
+		runEdge(removeShare(callerFor(user), 'ec_box', useGrant!.id)),
 	).rejects.toMatchObject({ code: 'not_granted' })
 
 	await expect(
-		attachContext(callerFor(operator), 'ec_box', otherOrgId),
+		runEdge(attachContext(callerFor(operator), 'ec_box', otherOrgId)),
 	).resolves.toMatchObject({ id: 'ec_box' })
 	await expect(
-		removeShare(callerFor(manager), 'ec_box', useGrant!.id),
+		runEdge(removeShare(callerFor(manager), 'ec_box', useGrant!.id)),
 	).resolves.toMatchObject({ id: 'ec_box' })
 	await expect(
-		detachContext(callerFor(operator), 'ec_box', otherOrgId),
+		runEdge(detachContext(callerFor(operator), 'ec_box', otherOrgId)),
 	).resolves.toMatchObject({ detached: true })
 })
 
@@ -255,11 +260,15 @@ test('a context attached to a second org is shared with the same person in each 
 		subject: { type: 'user' as const, id: manager },
 		preset: 'use' as const,
 	}
-	await setSharing(callerFor(operator), 'ec_box', { add: [share] })
-	await attachContext(callerFor(operator), 'ec_box', otherOrgId)
-	await setSharing(callerFor(operator, otherOrgId), 'ec_box', { add: [share] })
+	await runEdge(setSharing(callerFor(operator), 'ec_box', { add: [share] }))
+	await runEdge(attachContext(callerFor(operator), 'ec_box', otherOrgId))
+	await runEdge(
+		setSharing(callerFor(operator, otherOrgId), 'ec_box', { add: [share] }),
+	)
 	// Sharing again in one org rewrites that org's grant.
-	await setSharing(callerFor(operator, otherOrgId), 'ec_box', { add: [share] })
+	await runEdge(
+		setSharing(callerFor(operator, otherOrgId), 'ec_box', { add: [share] }),
+	)
 	expect(
 		sqlite
 			.prepare(

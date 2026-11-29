@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import {
@@ -28,21 +29,25 @@ test('changedJobFields names only the fields that differ', () => {
 
 test('recordJobAudit writes a job row and skips without a writer', async () => {
 	expect(
-		await recordJobAudit(null, {
+		await runEdge(
+			recordJobAudit(null, {
+				orgId: 'org-1',
+				jobId: 'job-1',
+				name: 'morning',
+				action: 'job.created',
+			}),
+		),
+	).toBe(false)
+	const audit = createTestOrgAuditWriter({ actorUserId: 'person-1' })
+	await runEdge(
+		recordJobAudit(audit, {
 			orgId: 'org-1',
 			jobId: 'job-1',
 			name: 'morning',
-			action: 'job.created',
+			action: 'job.updated',
+			fields: ['schedule'],
 		}),
-	).toBe(false)
-	const audit = createTestOrgAuditWriter({ actorUserId: 'person-1' })
-	await recordJobAudit(audit, {
-		orgId: 'org-1',
-		jobId: 'job-1',
-		name: 'morning',
-		action: 'job.updated',
-		fields: ['schedule'],
-	})
+	)
 	const row = await audit.db
 		.prepare(
 			`SELECT action, resource_type, resource_id, details_json FROM org_audit_events`,
@@ -66,20 +71,24 @@ test('recordJobAudit writes a job row and skips without a writer', async () => {
 
 test('recordJobRunAudit writes a job.ran row with the run outcome', async () => {
 	expect(
-		await recordJobRunAudit(null, {
+		await runEdge(
+			recordJobRunAudit(null, {
+				orgId: 'org-1',
+				jobId: 'job-1',
+				name: 'morning',
+				ok: true,
+			}),
+		),
+	).toBe(false)
+	const audit = createTestOrgAuditWriter({ actorUserId: 'person-1' })
+	await runEdge(
+		recordJobRunAudit(audit, {
 			orgId: 'org-1',
 			jobId: 'job-1',
 			name: 'morning',
-			ok: true,
+			ok: false,
 		}),
-	).toBe(false)
-	const audit = createTestOrgAuditWriter({ actorUserId: 'person-1' })
-	await recordJobRunAudit(audit, {
-		orgId: 'org-1',
-		jobId: 'job-1',
-		name: 'morning',
-		ok: false,
-	})
+	)
 	const row = await audit.db
 		.prepare(
 			`SELECT action, resource_type, resource_id, actor_user_id, details_json FROM org_audit_events`,

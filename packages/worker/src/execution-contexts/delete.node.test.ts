@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { formatRunRecord } from '#mcp/capabilities/runs/shared.ts'
@@ -54,7 +55,7 @@ function setup(input: { userId?: string } = {}) {
 
 test('deleting a context that is not revoked is refused and changes nothing', async () => {
 	const { caller, count } = setup()
-	const attempt = deleteContext(caller, 'ec_live')
+	const attempt = runEdge(deleteContext(caller, 'ec_live'))
 	await expect(attempt).rejects.toMatchObject({
 		status: 409,
 		code: 'context_not_revoked',
@@ -67,7 +68,7 @@ test('deleting a context that is not revoked is refused and changes nothing', as
 
 test('deleting needs Manage on the context', async () => {
 	const { caller, count } = setup({ userId: 'user_kent' })
-	await expect(deleteContext(caller, 'ec_old')).rejects.toMatchObject({
+	await expect(runEdge(deleteContext(caller, 'ec_old'))).rejects.toMatchObject({
 		status: 403,
 		code: 'not_granted',
 	})
@@ -78,7 +79,7 @@ test('deleting needs Manage on the context', async () => {
 
 test('deleting a revoked context removes it and every dependent row', async () => {
 	const { caller, count, chain } = setup()
-	await expect(deleteContext(caller, 'old-box')).resolves.toEqual({
+	await expect(runEdge(deleteContext(caller, 'old-box'))).resolves.toEqual({
 		deleted: true,
 		id: 'ec_old',
 		name: 'old-box',
@@ -104,7 +105,7 @@ test('deleting a revoked context removes it and every dependent row', async () =
 			`SELECT COUNT(*) AS n FROM execution_context_opt_ins WHERE context_id = 'ec_live'`,
 		),
 	).toBe(1)
-	await expect(deleteContext(caller, 'ec_old')).rejects.toMatchObject({
+	await expect(runEdge(deleteContext(caller, 'ec_old'))).rejects.toMatchObject({
 		status: 404,
 	})
 })
@@ -120,7 +121,7 @@ test('deleting a context removes its machine capabilities and their grants, and 
 			VALUES ('g_old', 'org_team', 'machine_capability', 'mc_old', 'user', 'user_kent', 'use', 'user_cole', '2026-11-15', '2026-11-15'),
 			       ('g_live', 'org_acme', 'machine_capability', 'mc_live', 'user', 'user_kent', 'use', 'user_cole', '2026-11-15', '2026-11-15');
 	`)
-	await deleteContext(caller, 'ec_old')
+	await runEdge(deleteContext(caller, 'ec_old'))
 	expect(
 		sqlite.prepare(`SELECT id FROM machine_capabilities ORDER BY id`).all(),
 	).toEqual([{ id: 'mc_live' }])

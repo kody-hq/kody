@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
@@ -172,7 +173,7 @@ test('a stuck production DLQ pages once, stays quiet on cooldown, and pages agai
 		},
 	})
 
-	const first = await checkDlqDepthAndAlert({ env, now })
+	const first = await runEdge(checkDlqDepthAndAlert({ env, now }))
 	expect(first).toMatchObject({ status: 'checked', alerted: 1, sustained: 1 })
 	expect(mocks.captureMessage).toHaveBeenCalledTimes(1)
 	expect(mocks.captureMessage.mock.calls[0]?.[0]).toContain(
@@ -185,18 +186,22 @@ test('a stuck production DLQ pages once, stays quiet on cooldown, and pages agai
 	)
 
 	mocks.captureMessage.mockClear()
-	const cooled = await checkDlqDepthAndAlert({
-		env,
-		now: new Date(now.getTime() + 5 * 60_000),
-	})
+	const cooled = await runEdge(
+		checkDlqDepthAndAlert({
+			env,
+			now: new Date(now.getTime() + 5 * 60_000),
+		}),
+	)
 	expect(cooled).toMatchObject({ status: 'checked', alerted: 0, cooldown: 1 })
 	expect(mocks.captureMessage).not.toHaveBeenCalled()
 
 	installQueues()
-	const drained = await checkDlqDepthAndAlert({
-		env,
-		now: new Date(now.getTime() + 10 * 60_000),
-	})
+	const drained = await runEdge(
+		checkDlqDepthAndAlert({
+			env,
+			now: new Date(now.getTime() + 10 * 60_000),
+		}),
+	)
 	expect(drained).toMatchObject({
 		status: 'checked',
 		healthy: productionDeadLetterQueueNames.length,
@@ -210,10 +215,12 @@ test('a stuck production DLQ pages once, stays quiet on cooldown, and pages agai
 			oldestMessageTimestampMs: now.getTime() + 10 * 60_000 - 60_000,
 		},
 	})
-	const young = await checkDlqDepthAndAlert({
-		env,
-		now: new Date(now.getTime() + 10 * 60_000),
-	})
+	const young = await runEdge(
+		checkDlqDepthAndAlert({
+			env,
+			now: new Date(now.getTime() + 10 * 60_000),
+		}),
+	)
 	expect(young).toMatchObject({ status: 'checked', pending: 1, alerted: 0 })
 	expect(mocks.captureMessage).not.toHaveBeenCalled()
 
@@ -223,10 +230,12 @@ test('a stuck production DLQ pages once, stays quiet on cooldown, and pages agai
 			oldestMessageTimestampMs: now.getTime() + 30 * 60_000 - 16 * 60_000,
 		},
 	})
-	const again = await checkDlqDepthAndAlert({
-		env,
-		now: new Date(now.getTime() + 30 * 60_000),
-	})
+	const again = await runEdge(
+		checkDlqDepthAndAlert({
+			env,
+			now: new Date(now.getTime() + 30 * 60_000),
+		}),
+	)
 	expect(again).toMatchObject({ status: 'checked', alerted: 1 })
 	expect(mocks.captureMessage).toHaveBeenCalledTimes(1)
 	expect(mocks.captureMessage.mock.calls[0]?.[0]).toContain(
@@ -241,7 +250,7 @@ test('an unknown oldest timestamp keeps the nonempty episode clock, and a valid 
 	installQueues({
 		[stuckQueue]: { backlogCount: 2, oldestMessageTimestampMs: null },
 	})
-	const first = await checkDlqDepthAndAlert({ env, now })
+	const first = await runEdge(checkDlqDepthAndAlert({ env, now }))
 	expect(first).toMatchObject({ status: 'checked', pending: 1, alerted: 0 })
 
 	installQueues({
@@ -250,10 +259,12 @@ test('an unknown oldest timestamp keeps the nonempty episode clock, and a valid 
 			oldestMessageTimestampMs: now.getTime() + 60_000,
 		},
 	})
-	const youngTimestamp = await checkDlqDepthAndAlert({
-		env,
-		now: new Date(now.getTime() + 2 * 60_000),
-	})
+	const youngTimestamp = await runEdge(
+		checkDlqDepthAndAlert({
+			env,
+			now: new Date(now.getTime() + 2 * 60_000),
+		}),
+	)
 	expect(youngTimestamp).toMatchObject({
 		status: 'checked',
 		pending: 1,
@@ -264,10 +275,12 @@ test('an unknown oldest timestamp keeps the nonempty episode clock, and a valid 
 	installQueues({
 		[stuckQueue]: { backlogCount: 2, oldestMessageTimestampMs: null },
 	})
-	const resumed = await checkDlqDepthAndAlert({
-		env,
-		now: new Date(now.getTime() + 16 * 60_000),
-	})
+	const resumed = await runEdge(
+		checkDlqDepthAndAlert({
+			env,
+			now: new Date(now.getTime() + 16 * 60_000),
+		}),
+	)
 	expect(resumed).toMatchObject({ status: 'checked', alerted: 1, sustained: 1 })
 	expect(mocks.captureMessage.mock.calls[0]?.[0]).toContain('after 16 minutes')
 })
@@ -280,16 +293,18 @@ test('a missing oldest timestamp starts the 15 minute clock on the first non-zer
 		[stuckQueue]: { backlogCount: 1, oldestMessageTimestampMs: null },
 	})
 
-	const first = await checkDlqDepthAndAlert({ env, now })
+	const first = await runEdge(checkDlqDepthAndAlert({ env, now }))
 	expect(first).toMatchObject({ status: 'checked', pending: 1, alerted: 0 })
 	expect(mocks.captureMessage).not.toHaveBeenCalled()
 	const stored = values.get(`${dlqDepthAlertKvKeyPrefix}${stuckQueue}`)
 	expect(stored).toContain(String(now.getTime()))
 
-	const later = await checkDlqDepthAndAlert({
-		env,
-		now: new Date(now.getTime() + dlqDepthSustainedMs + 1),
-	})
+	const later = await runEdge(
+		checkDlqDepthAndAlert({
+			env,
+			now: new Date(now.getTime() + dlqDepthSustainedMs + 1),
+		}),
+	)
 	expect(later).toMatchObject({ status: 'checked', alerted: 1, sustained: 1 })
 	expect(mocks.captureMessage.mock.calls[0]?.[0]).toContain(stuckQueue)
 })
@@ -310,7 +325,7 @@ test('a cooldown write failure does not page that queue', async () => {
 		},
 	})
 	await expect(
-		checkDlqDepthAndAlert({ env: productionEnv(failingKv), now }),
+		runEdge(checkDlqDepthAndAlert({ env: productionEnv(failingKv), now })),
 	).rejects.toThrow(/kody-webhook-dispatch-dlq \(state write failed\)/)
 	expect(mocks.captureMessage).not.toHaveBeenCalled()
 })
@@ -330,7 +345,7 @@ test('one unread queue fails the lane after a sibling stuck queue has already pa
 		},
 	})
 	await expect(
-		checkDlqDepthAndAlert({ env: productionEnv(kv), now }),
+		runEdge(checkDlqDepthAndAlert({ env: productionEnv(kv), now })),
 	).rejects.toThrow(/kody-email-delivery-dlq/)
 	expect(mocks.captureMessage).toHaveBeenCalledTimes(1)
 	expect(mocks.captureMessage.mock.calls[0]?.[0]).toContain(stuckQueue)
@@ -345,28 +360,34 @@ test('non-production and missing Cloudflare credentials do not report an empty D
 		},
 	})
 	await expect(
-		checkDlqDepthAndAlert({
-			env: {
-				...productionEnv(kv),
-				SENTRY_ENVIRONMENT: 'preview',
-			},
-			now,
-		}),
+		runEdge(
+			checkDlqDepthAndAlert({
+				env: {
+					...productionEnv(kv),
+					SENTRY_ENVIRONMENT: 'preview',
+				},
+				now,
+			}),
+		),
 	).resolves.toEqual({ status: 'skipped', reason: 'non_production' })
 	await expect(
-		checkDlqDepthAndAlert({
-			env: {
-				...productionEnv(kv),
-				WRANGLER_IS_LOCAL_DEV: 'true',
-			},
-			now,
-		}),
+		runEdge(
+			checkDlqDepthAndAlert({
+				env: {
+					...productionEnv(kv),
+					WRANGLER_IS_LOCAL_DEV: 'true',
+				},
+				now,
+			}),
+		),
 	).resolves.toEqual({ status: 'skipped', reason: 'non_production' })
 	await expect(
-		checkDlqDepthAndAlert({
-			env: { ...productionEnv(kv), CLOUDFLARE_API_TOKEN: '  ' },
-			now,
-		}),
+		runEdge(
+			checkDlqDepthAndAlert({
+				env: { ...productionEnv(kv), CLOUDFLARE_API_TOKEN: '  ' },
+				now,
+			}),
+		),
 	).rejects.toThrow(/CLOUDFLARE_API_TOKEN/)
 	expect(mocks.rawRequest).not.toHaveBeenCalled()
 	expect(mocks.captureMessage).not.toHaveBeenCalled()
@@ -391,10 +412,12 @@ test('parked dead-letter messages keep the queue on the page after the consumer 
 		}),
 	} as unknown as D1Database
 	installQueues()
-	const result = await checkDlqDepthAndAlert({
-		env: { ...productionEnv(kv), APP_DB: appDb },
-		now,
-	})
+	const result = await runEdge(
+		checkDlqDepthAndAlert({
+			env: { ...productionEnv(kv), APP_DB: appDb },
+			now,
+		}),
+	)
 	expect(result).toMatchObject({ status: 'checked', sustained: 1, alerted: 1 })
 	expect(mocks.setFingerprint).toHaveBeenLastCalledWith([
 		'dlq-depth',
@@ -416,10 +439,12 @@ test('a failed parked-message read fails the check instead of reporting healthy'
 	} as unknown as D1Database
 	installQueues()
 	await expect(
-		checkDlqDepthAndAlert({
-			env: { ...productionEnv(kv), APP_DB: appDb },
-			now,
-		}),
+		runEdge(
+			checkDlqDepthAndAlert({
+				env: { ...productionEnv(kv), APP_DB: appDb },
+				now,
+			}),
+		),
 	).rejects.toThrow('parked dead-letter messages (D1 unavailable)')
 })
 
@@ -441,11 +466,13 @@ test('a Cloudflare 5xx that recovers on retry reads the queue normally', async (
 		}
 		return await healthy?.(input)
 	})
-	const result = await checkDlqDepthAndAlert({
-		env: productionEnv(kv),
-		now,
-		upstreamRetryDelaysMs: [0, 0],
-	})
+	const result = await runEdge(
+		checkDlqDepthAndAlert({
+			env: productionEnv(kv),
+			now,
+			upstreamRetryDelaysMs: [0, 0],
+		}),
+	)
 	expect(result).toMatchObject({
 		status: 'checked',
 		alerted: 1,
@@ -469,11 +496,13 @@ test('a Cloudflare 5xx that outlasts retries warns on one issue instead of faili
 			status: 500,
 		},
 	})
-	const result = await checkDlqDepthAndAlert({
-		env: productionEnv(kv),
-		now,
-		upstreamRetryDelaysMs: [0, 0],
-	})
+	const result = await runEdge(
+		checkDlqDepthAndAlert({
+			env: productionEnv(kv),
+			now,
+			upstreamRetryDelaysMs: [0, 0],
+		}),
+	)
 	expect(result).toMatchObject({
 		status: 'checked',
 		alerted: 1,
@@ -503,11 +532,13 @@ test('a Cloudflare 5xx on the queue list warns and skips the tick', async () => 
 		body: { success: false, errors: [] },
 	})
 	await expect(
-		checkDlqDepthAndAlert({
-			env: productionEnv(kv),
-			now,
-			upstreamRetryDelaysMs: [0, 0],
-		}),
+		runEdge(
+			checkDlqDepthAndAlert({
+				env: productionEnv(kv),
+				now,
+				upstreamRetryDelaysMs: [0, 0],
+			}),
+		),
 	).resolves.toEqual({ status: 'upstream_unavailable', reason: 'queue_list' })
 	expect(mocks.rawRequest).toHaveBeenCalledTimes(3)
 	expect(mocks.captureMessage).toHaveBeenCalledOnce()

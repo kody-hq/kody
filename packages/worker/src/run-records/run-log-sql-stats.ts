@@ -1,3 +1,4 @@
+import * as Clock from 'effect/Clock'
 /**
  * Per-statement SqlStorageCursor.rowsRead / rowsWritten accounting for the
  * RunLog Durable Object. Every statement goes through `wrap(sql).exec`, so a
@@ -102,8 +103,10 @@ export class RunLogSqlStats {
 	private largeScanReported = new Set<string>()
 	private pending: Array<PendingCursor> = []
 	private settleQueued = false
-	private since = new Date().toISOString()
-	private windowStartedAt = Date.now()
+	private since = new Date(
+		Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+	).toISOString()
+	private windowStartedAt = Clock.Clock.defaultValue().currentTimeMillisUnsafe()
 
 	private readonly hooks: RunLogSqlStatsHooks
 
@@ -158,7 +161,7 @@ export class RunLogSqlStats {
 			}
 		}
 		if (batchRowsRead > 0) this.hooks.onRowsRead(batchRowsRead)
-		const now = Date.now()
+		const now = Clock.Clock.defaultValue().currentTimeMillisUnsafe()
 		if (now - this.windowStartedAt >= runLogSqlStatsWindowMs) {
 			this.flushWindow(now)
 		}
@@ -204,7 +207,9 @@ export class RunLogSqlStats {
 		this.totals = new Map()
 		this.window = new Map()
 		this.largeScanReported.clear()
-		this.since = new Date().toISOString()
-		this.windowStartedAt = Date.now()
+		this.since = new Date(
+			Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+		).toISOString()
+		this.windowStartedAt = Clock.Clock.defaultValue().currentTimeMillisUnsafe()
 	}
 }
