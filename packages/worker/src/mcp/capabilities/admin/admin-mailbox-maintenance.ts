@@ -14,8 +14,6 @@ import {
 	runAdminMailboxMaintenanceDeleteMessage,
 	runAdminMailboxMaintenanceRetention,
 } from '#worker/admin/mailbox-maintenance.ts'
-import type { loadProviderIndexRepairHealth } from '#worker/email/provider-index-repair-health.ts'
-import type { loadDeliveryAlertEventsHealth } from '#worker/email/delivery-alert-events.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -93,23 +91,6 @@ const statusSchema = z.object({
 		healthy: z.boolean(),
 	}),
 })
-
-// effect-migration: needs packages/worker/src/admin/mailbox-maintenance.ts:AdminMailboxMaintenanceStatus both health fields are yielded results, not Effects.
-function mailboxMaintenanceStatus(
-	status: Effect.Success<ReturnType<typeof loadAdminMailboxMaintenanceStatus>>,
-) {
-	return status as unknown as Omit<
-		typeof status,
-		'providerIndexRepair' | 'deliveryAlerts'
-	> & {
-		providerIndexRepair: Effect.Success<
-			ReturnType<typeof loadProviderIndexRepairHealth>
-		>
-		deliveryAlerts: Effect.Success<
-			ReturnType<typeof loadDeliveryAlertEventsHealth>
-		>
-	}
-}
 
 const retentionMetricsSchema = z.object({
 	mailbox: z.object({

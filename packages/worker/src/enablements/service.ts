@@ -119,10 +119,10 @@ const resolveOrgPackage = Effect.fn('enablements.resolveOrgPackage')(
 				new McpCallerError('packageId or kodyId is required.'),
 			)
 		const savedPackage = yield* resolveSavedPackage({
-				db: input.db,
-				userId: input.request.org.id,
-				packageIdOrKodyId: ref,
-			})
+			db: input.db,
+			userId: input.request.org.id,
+			packageIdOrKodyId: ref,
+		})
 		if (!savedPackage) {
 			return yield* Effect.fail(
 				new McpCallerError(`Saved package "${ref}" was not found.`),
@@ -156,11 +156,11 @@ const resolveDeclaredTrigger = Effect.fn('enablements.resolveDeclaredTrigger')(
 		if (!name)
 			return yield* Effect.fail(new McpCallerError('trigger name is required.'))
 		const { manifest } = yield* loadPackageManifestBySourceId({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					userId: savedPackage.userId,
-					sourceId: savedPackage.sourceId,
-				})
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: savedPackage.userId,
+			sourceId: savedPackage.sourceId,
+		})
 		const notDeclared = (where: string) =>
 			new TriggerEnablementError(
 				'trigger_unknown',
@@ -191,16 +191,16 @@ const resolveDeclaredTrigger = Effect.fn('enablements.resolveDeclaredTrigger')(
 				const endpointId = input.endpointId
 				const endpoint = endpointId
 					? yield* getWebhookEndpointByIdForUser({
-								db: input.env.APP_DB,
-								userId: savedPackage.userId,
-								endpointId,
-							})
+							db: input.env.APP_DB,
+							userId: savedPackage.userId,
+							endpointId,
+						})
 					: yield* getWebhookEndpointByKey({
-								db: input.env.APP_DB,
-								userId: savedPackage.userId,
-								packageId: savedPackage.id,
-								webhookName: name,
-							})
+							db: input.env.APP_DB,
+							userId: savedPackage.userId,
+							packageId: savedPackage.id,
+							webhookName: name,
+						})
 				if (
 					!endpoint ||
 					endpoint.packageId !== savedPackage.id ||
@@ -261,11 +261,11 @@ export const listDeclaredTriggers = Effect.fn(
 	const db = input.env.APP_DB
 	const orgId = savedPackage.userId
 	const { manifest } = yield* loadPackageManifestBySourceId({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: savedPackage.userId,
-				sourceId: savedPackage.sourceId,
-			})
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: savedPackage.userId,
+		sourceId: savedPackage.sourceId,
+	})
 	const declared: Array<Omit<DeclaredTrigger, 'enablements'>> = [
 		...Object.keys(manifest.kody.jobs ?? {}).map((name) => ({
 			kind: 'cron' as const,
@@ -285,11 +285,11 @@ export const listDeclaredTriggers = Effect.fn(
 				// One DeclaredTrigger per minted URL so Approve and credential
 				// mapping can target a specific endpoint. Unminted → one row.
 				const endpoints = yield* listWebhookEndpointsByName({
-							db,
-							userId: orgId,
-							packageId: savedPackage.id,
-							webhookName: webhook.name,
-						})
+					db,
+					userId: orgId,
+					packageId: savedPackage.id,
+					webhookName: webhook.name,
+				})
 				if (endpoints.length === 0) {
 					return [
 						{
@@ -607,10 +607,10 @@ export const planTriggerEnablementForCaller = Effect.fn(
 			const endpointId = trigger.unsignedWebhookEndpointId
 			if (!endpointId) return []
 			const { encrypted } = yield* mintPackageOwnedWebhookHmacCiphertext({
-						env: input.env,
-						userId: orgId,
-						endpointId,
-					})
+				env: input.env,
+				userId: orgId,
+				endpointId,
+			})
 			return [
 				buildSetWebhookEndpointHmacSecretStatement({
 					db,
@@ -859,14 +859,14 @@ export const enableTriggerWithJobForCaller = Effect.fn(
 		packageIdOrKodyId: input.packageIdOrKodyId,
 	})
 	yield* authorize(
-			{ env: input.env, request: input.request },
-			'package:execute',
-			packageResource({
-				id: savedPackage.id,
-				userId: savedPackage.userId,
-				label: savedPackage.kodyId,
-			}),
-		)
+		{ env: input.env, request: input.request },
+		'package:execute',
+		packageResource({
+			id: savedPackage.id,
+			userId: savedPackage.userId,
+			label: savedPackage.kodyId,
+		}),
+	)
 	const topic = input.name.trim()
 	if (input.kind === 'subscription' && isInboundEmailApprovalTopic(topic)) {
 		return yield* Effect.fail(
@@ -916,7 +916,7 @@ export const enableTriggerWithJobForCaller = Effect.fn(
 			),
 		)
 	}
-	const toggle = planEnablementToggle({
+	const toggle = yield* planEnablementToggle({
 		env: input.env,
 		request: input.request,
 		enablement: {
@@ -963,9 +963,9 @@ const armCronJobWithOutcome = Effect.fn('enablements.armCronJobWithOutcome')(
 		if (result === 'not_applicable') return null
 		const jobId = input.enablement.instanceId
 		const row = yield* jobsData(input.env).getJobById({
-					userId: input.enablement.orgId,
-					jobId,
-				})
+			userId: input.enablement.orgId,
+			jobId,
+		})
 		if (result === 'not_permitted') {
 			// The job:write gate stays. Only explain it when the job is actually off.
 			if (!row)
@@ -1012,18 +1012,18 @@ export const armCronJobForCallerEnablement = Effect.fn(
 		return 'not_applicable'
 	}
 	const access = yield* computeEffectivePermissions({
-			env: input.env,
-			request: input.request,
-		})
+		env: input.env,
+		request: input.request,
+	})
 	if (!checkPermission(access, 'job:write').allowed) return 'not_permitted'
 	return yield* armJobForEnablement({
-			env: input.env,
-			orgId: enablement.orgId,
-			jobId: enablement.instanceId,
-			actor: toggleActorFromRequest(input.request),
-			enablementId: enablement.id,
-			cause: input.cause ?? null,
-		})
+		env: input.env,
+		orgId: enablement.orgId,
+		jobId: enablement.instanceId,
+		actor: toggleActorFromRequest(input.request),
+		enablementId: enablement.id,
+		cause: input.cause ?? null,
+	})
 })
 
 /** {@link armCronJobForCallerEnablement} for enablements written by id. */
@@ -1084,13 +1084,13 @@ export const disableEnablementForCaller = Effect.fn(
 	if (!enablement) return yield* Effect.fail(notFound)
 	if (String(enablement.enablerUserId) !== String(actor.userId)) {
 		const access = yield* computeEffectivePermissions({
-					env: input.env,
-					request: input.request,
-				})
+			env: input.env,
+			request: input.request,
+		})
 		// Someone else's enablement is invisible to non-Owners.
 		if (!hasOwnerAuthority(access)) return yield* Effect.fail(notFound)
 	}
-	const toggle = planEnablementToggle({
+	const toggle = yield* planEnablementToggle({
 		env: input.env,
 		request: input.request,
 		enablement,
@@ -1231,9 +1231,9 @@ export const listEnablementsForCaller = Effect.fn(
 	const actor = yield* requireActor(input.request)
 	if (input.scope === 'org') {
 		const access = yield* computeEffectivePermissions({
-					env: input.env,
-					request: input.request,
-				})
+			env: input.env,
+			request: input.request,
+		})
 		if (!hasOwnerAuthority(access)) {
 			return yield* Effect.fail(
 				new McpCallerError(

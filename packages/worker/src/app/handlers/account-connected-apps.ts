@@ -1,5 +1,4 @@
 // effect-edge: credential disconnection callbacks must return Promises
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Schema from 'effect/Schema'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
@@ -452,17 +451,13 @@ export const revokeAccountConnectedApp = Effect.fn(
 	})
 	if (disconnectCredentialIds.length > 0 && grant) {
 		yield* disconnectCredentialAfterRevoke(() =>
-			runEdge(
-				disconnectSelectedCredentials({
-					env,
-					user,
-					appKey: parsed,
-					grantId: grant.id,
-					credentialIds: disconnectCredentialIds.filter((id) =>
-						mappings.has(id),
-					),
-				}),
-			),
+			disconnectSelectedCredentials({
+				env,
+				user,
+				appKey: parsed,
+				grantId: grant.id,
+				credentialIds: disconnectCredentialIds.filter((id) => mappings.has(id)),
+			}),
 		)
 	}
 	yield* logAuditEvent({
@@ -537,18 +532,16 @@ export const revokeAccountConnectedAppScope = Effect.fn(
 	if (scope.startsWith('need:') && disconnectCredentialIds.length > 0) {
 		if (grant) {
 			yield* disconnectCredentialAfterRevoke(() =>
-				runEdge(
-					disconnectSelectedCredentials({
-						env,
-						user,
-						appKey: parsed,
-						grantId: grant.id,
-						needKey: scope.slice('need:'.length),
-						credentialIds: disconnectCredentialIds.filter((id) =>
-							mappedIds.has(id),
-						),
-					}),
-				),
+				disconnectSelectedCredentials({
+					env,
+					user,
+					appKey: parsed,
+					grantId: grant.id,
+					needKey: scope.slice('need:'.length),
+					credentialIds: disconnectCredentialIds.filter((id) =>
+						mappedIds.has(id),
+					),
+				}),
 			)
 		}
 	}
@@ -629,24 +622,20 @@ const disconnectSelectedCredentials = Effect.fn(
 		selectedCredentialIds: input.credentialIds,
 		mappedCredentialIds: new Set(input.credentialIds),
 		isReferenced: (credentialId) =>
-			runEdge(
-				hasCredentialMappingOutsidePackageAppRevoke({
-					db: input.env.APP_DB,
-					credentialId,
-					grantId: input.grantId,
-					personId: input.user.mcpUser.userId,
-					personOrgId: personalOrgId(input.user.mcpUser.userId),
-					needKey: input.needKey,
-				}),
-			),
+			hasCredentialMappingOutsidePackageAppRevoke({
+				db: input.env.APP_DB,
+				credentialId,
+				grantId: input.grantId,
+				personId: input.user.mcpUser.userId,
+				personOrgId: personalOrgId(input.user.mcpUser.userId),
+				needKey: input.needKey,
+			}),
 		deleteCredential: (credentialId) =>
-			runEdge(
-				deletePersonCredential({
-					env: input.env,
-					user: input.user,
-					credentialId,
-				}),
-			),
+			deletePersonCredential({
+				env: input.env,
+				user: input.user,
+				credentialId,
+			}),
 	})
 })
 

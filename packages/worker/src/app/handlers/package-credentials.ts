@@ -279,7 +279,7 @@ const applyEnablementActions = Effect.fn(
 				createInstance: true,
 			})
 			if (plan.enablement) continue
-			const toggle = planEnablementToggle({
+			const toggle = yield* planEnablementToggle({
 				env: input.env,
 				request: input.scope.request,
 				enablement: {
