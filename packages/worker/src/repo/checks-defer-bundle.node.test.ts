@@ -1,6 +1,8 @@
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { packageWasmDenylistKvPrefix } from '#worker/package-runtime/package-wasm-denylist.ts'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 
 const mockModule = vi.hoisted(() => ({
 	createFileSystemSnapshot: vi.fn(),
@@ -639,4 +641,41 @@ test('large packages typecheck in chunks of isolates so one isolate never checks
 			}),
 		]),
 	)
+})
+
+test('deferred bundle check refuses a repo .wasm whose sha256 is on the denylist', async () => {
+	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
+	const sha256 = await sha256Hex(
+		new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]).buffer,
+	)
+	const { kv } = createMemoryKvNamespace({
+		[`${packageWasmDenylistKvPrefix}${sha256}`]: JSON.stringify({
+			sha256,
+			reason: 'malware',
+			deniedAt: '2026-11-28T00:00:00.000Z',
+			deniedBy: 'admin',
+		}),
+	})
+	const files = new Map<string, string>([
+		[
+			'package.json',
+			packageJson('deferred-wasm-blocked', {}, { '.': './src/index.ts' }),
+		],
+		...docs,
+		[
+			'src/index.ts',
+			"import add from './add.wasm'\nexport default async () => add\n",
+		],
+		['src/add.wasm', '\0asm\x01\0\0\0'],
+		['src/job.ts', 'export default async () => ({ ok: true })\n'],
+	])
+	const env = { APP_DB: {}, BUNDLE_ARTIFACTS_KV: kv } as Env
+	const { result } = await runDeferred(files, env)
+	expect(result.results.find((entry) => entry.kind === 'bundle')).toEqual(
+		expect.objectContaining({
+			ok: false,
+			message: `src/add.wasm: Package Wasm module ${sha256} is blocked.`,
+		}),
+	)
+	expectNoBundleBuilds()
 })

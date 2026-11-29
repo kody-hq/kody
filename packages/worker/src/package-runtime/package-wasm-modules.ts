@@ -1,4 +1,6 @@
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
+import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
+import { bundledWasmModuleDirectory } from './package-wasm-bundle-plugin.ts'
 import {
 	readWasmBinaryInfo,
 	type WasmExportEntry,
@@ -11,19 +13,35 @@ export const packageWasmInlineModuleMaxBytes = 4 * 1024 * 1024
 /** Inline Wasm across one artifact; past it, modules go to R2. */
 export const packageWasmInlinePackageMaxBytes = 8 * 1024 * 1024
 
-/**
- * Wasm sha256s that never publish or load. Add a hash here (and deploy) to
- * pull a known-bad module everywhere at once.
- */
-const deniedPackageWasmSha256 = new Set<string>([])
-
+/** Throws for a sha256 on the admin Wasm denylist (`adminPackageWasmDeny`). */
 export function assertPackageWasmSha256Allowed(
 	sha256: string,
-	denied: ReadonlySet<string> = deniedPackageWasmSha256,
+	denied: ReadonlySet<string>,
 ) {
 	if (denied.has(sha256)) {
 		throw new Error(`Package Wasm module ${sha256} is blocked.`)
 	}
+}
+
+const bundledWasmModuleShaPattern = new RegExp(
+	`(?:^|/)${bundledWasmModuleDirectory.replaceAll('.', '\\.')}/([0-9a-f]{64})\\.wasm$`,
+)
+
+/**
+ * Checks a built module map against the denylist. Callers run it on every
+ * request, after any build cache, so a denied binary stops serving within the
+ * denylist cache TTL instead of when the build cache ages out.
+ */
+export async function assertWorkerModulesWasmAllowed(
+	env: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
+	modules: Record<string, unknown> | undefined,
+) {
+	const shas = Object.keys(modules ?? {}).flatMap(
+		(modulePath) => bundledWasmModuleShaPattern.exec(modulePath)?.[1] ?? [],
+	)
+	if (shas.length === 0) return
+	const denied = await loadPackageWasmDeniedSha256s(env)
+	for (const sha256 of shas) assertPackageWasmSha256Allowed(sha256, denied)
 }
 
 /**
@@ -100,7 +118,10 @@ export async function writeWasmModuleRecord(input: {
 }): Promise<SerializedWasmModuleRef> {
 	const sha256 = await sha256Hex(input.bytes)
 	if (input.records[sha256]) return { sha256 }
-	assertPackageWasmSha256Allowed(sha256)
+	assertPackageWasmSha256Allowed(
+		sha256,
+		await loadPackageWasmDeniedSha256s(input.env),
+	)
 	const { imports, exports } = readWasmBinaryInfo(new Uint8Array(input.bytes))
 	const byteSize = input.bytes.byteLength
 	const inlineBytes = Object.values(input.records).reduce(
@@ -164,7 +185,10 @@ export function wasmModuleRecordsForTemplate(input: {
 
 /**
  * Resolve every Wasm pointer an artifact references into bytes. Each record
- * is read once; R2 reads and artifact lookups run in parallel.
+ * is read once; R2 reads and artifact lookups run in parallel. The denylist
+ * is enforced where modules run (`assertWorkerModulesWasmAllowed`), not here,
+ * so a replacement publish and admin evidence can still read a blocked
+ * version's artifact.
  */
 export async function hydrateWasmModuleRecords(input: {
 	env: Env
@@ -175,7 +199,6 @@ export async function hydrateWasmModuleRecords(input: {
 	const wanted = [...new Set(input.shas)]
 	const entries = await Promise.all(
 		wanted.map(async (sha256) => {
-			assertPackageWasmSha256Allowed(sha256)
 			const record = input.records?.[sha256]
 			if (!record) {
 				throw new Error(

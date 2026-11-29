@@ -2248,6 +2248,12 @@ and declared provenance. The publish review shows a changed binary as
 `Binary changed (<old hash> to <new hash>)`, and a hash change is a code change
 for approval.
 
+Kody admins can block a binary by SHA-256. A blocked hash fails publish and
+`kody dev check`. Within about a minute, including warm isolates, exports and
+jobs that load it fail with `Package Wasm module <sha256> is blocked.`, and
+package apps answer with an error page instead of running. Publishing a version
+without the blocked binary works as usual.
+
 Without the org flag, publish and `kody dev check` fail with
 `Cannot import "./x.wasm": A server .wasm import needs WebAssembly support, which is in early access ...`,
 naming the importing file.
