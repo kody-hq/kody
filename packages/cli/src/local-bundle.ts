@@ -114,12 +114,16 @@ export function bundleInputs(
 ): Array<string> {
 	return Object.keys(metafile?.inputs ?? {})
 		.filter((path) => {
-			// Virtual modules use `:`; real `node_modules` is a path segment
-			// (not a filename like `node_modules-generated.ts`).
+			// Virtual modules use `:`.
 			if (path.includes(':') && !/^[A-Za-z]:[\\/]/.test(path)) return false
-			return !path.split(/[/\\]/).includes('node_modules')
+			return !isNodeModulesPath(path)
 		})
 		.map((path) => resolve(workingDir, path))
+}
+
+/** `node_modules` as a path segment, not a filename like `node_modules-generated.ts`. */
+function isNodeModulesPath(path: string) {
+	return path.split(/[/\\]/).includes('node_modules')
 }
 
 /**
@@ -269,7 +273,7 @@ export async function bundleLocalUserModuleWithInputs(
 		code: output.text,
 		inputs: [
 			...bundleInputs(result.metafile, options.absWorkingDir),
-			...wasmInputs,
+			...[...wasmInputs].filter((path) => !isNodeModulesPath(path)),
 		],
 		wasmModules: [...wasmModules.values()],
 	}
