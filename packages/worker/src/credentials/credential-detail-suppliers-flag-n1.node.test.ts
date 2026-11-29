@@ -44,19 +44,21 @@ const publishedNeeds = new Map<string, unknown>()
 const unreadableSources = new Set<string>()
 
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
-	readPublishedCredentialNeeds: async (input: {
+	readPublishedCredentialNeeds: (input: {
 		sourceId: string
 		publishedCommit: string
-	}) => {
-		if (unreadableSources.has(input.sourceId)) {
-			throw new Error(`KV read failed for ${input.sourceId}`)
-		}
-		return (
-			publishedNeeds.get(`${input.sourceId}:${input.publishedCommit}`) ?? null
-		)
-	},
-	writePublishedCredentialNeeds: async () => undefined,
-	readPublishedSourceSnapshot: async () => null,
+	}) =>
+		Effect.suspend(() => {
+			if (unreadableSources.has(input.sourceId)) {
+				return Effect.fail(new Error(`KV read failed for ${input.sourceId}`))
+			}
+			return Effect.succeed(
+				publishedNeeds.get(`${input.sourceId}:${input.publishedCommit}`) ??
+					null,
+			)
+		}),
+	writePublishedCredentialNeeds: () => Effect.void,
+	readPublishedSourceSnapshot: () => Effect.succeed(null),
 }))
 
 const now = '2026-10-26T21:43:00.000Z'

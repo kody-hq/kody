@@ -599,10 +599,13 @@ const assertActorHasOrgAccess = Effect.fn(
 					}),
 				)
 			}).pipe(
-				Effect.tapError((error) =>
+				Effect.onExit((exit) =>
 					Effect.sync(() => {
 						// Only a definite "no access" is cached; a failed lookup is retried.
-						if (!(error instanceof AuthorizationError))
+						if (
+							exit._tag === 'Failure' &&
+							!(Cause.squash(exit.cause) instanceof AuthorizationError)
+						)
 							orgAccessByRequest.delete(request)
 					}),
 				),

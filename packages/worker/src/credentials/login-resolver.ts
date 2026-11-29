@@ -332,7 +332,11 @@ const requestDeadline = Effect.fn('login-resolver.requestDeadline')(function* (
 	timeoutMs: number,
 ) {
 	const controller = new AbortController()
-	yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()))
+	yield* Effect.addFinalizer((exit) =>
+		exit._tag === 'Failure'
+			? Effect.sync(() => controller.abort())
+			: Effect.void,
+	)
 	yield* Effect.sleep(timeoutMs).pipe(
 		Effect.andThen(Effect.sync(() => controller.abort())),
 		Effect.forkScoped(),

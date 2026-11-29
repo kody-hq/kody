@@ -65,11 +65,15 @@ vi.mock('cloudflare:workers', async (importOriginal) => ({
 }))
 
 vi.mock('#worker/mcp-client/hub-client.ts', () => ({
-	callMcpServerTool: (input: HubCall) => {
-		hub.calls.push(input)
-		if (!hub.impl) throw new Error('MCP hub fixture is not set.')
-		return hub.impl(input)
-	},
+	callMcpServerTool: (input: HubCall) =>
+		Effect.tryPromise({
+			try: () => {
+				hub.calls.push(input)
+				if (!hub.impl) throw new Error('MCP hub fixture is not set.')
+				return hub.impl(input)
+			},
+			catch: (error) => error,
+		}),
 }))
 
 const serverId = 'server-notion'

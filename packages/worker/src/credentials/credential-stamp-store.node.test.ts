@@ -8,10 +8,10 @@ import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { storePublishedCredentialStamp } from './credential-stamp-store.ts'
 
 const mockModule = vi.hoisted(() => ({
-	writePublishedCredentialStamp: vi.fn(async () => undefined),
-	readPublishedCredentialStamp: vi.fn(async () => null),
-	resolveSavedPackageImport: vi.fn(async () => null),
-	getEntitySourceById: vi.fn(async () => null),
+	writePublishedCredentialStamp: vi.fn(),
+	readPublishedCredentialStamp: vi.fn(),
+	resolveSavedPackageImport: vi.fn(),
+	getEntitySourceById: vi.fn(),
 }))
 
 vi.mock(
@@ -21,8 +21,14 @@ vi.mock(
 			await importOriginal<typeof PublishedRuntimeArtifactsModule>()
 		return {
 			...actual,
-			writePublishedCredentialStamp: mockModule.writePublishedCredentialStamp,
-			readPublishedCredentialStamp: mockModule.readPublishedCredentialStamp,
+			writePublishedCredentialStamp: (...args: Array<unknown>) =>
+				(mockModule.writePublishedCredentialStamp(...args) as
+					| Effect.Effect<void, unknown>
+					| undefined) ?? Effect.void,
+			readPublishedCredentialStamp: (...args: Array<unknown>) =>
+				(mockModule.readPublishedCredentialStamp(...args) as
+					| Effect.Effect<unknown, unknown>
+					| undefined) ?? Effect.succeed(null),
 		}
 	},
 )
@@ -33,7 +39,10 @@ vi.mock(
 		const actual = await importOriginal<typeof PackageImportResolutionModule>()
 		return {
 			...actual,
-			resolveSavedPackageImport: mockModule.resolveSavedPackageImport,
+			resolveSavedPackageImport: (...args: Array<unknown>) =>
+				(mockModule.resolveSavedPackageImport(...args) as
+					| Effect.Effect<unknown, unknown>
+					| undefined) ?? Effect.succeed(null),
 		}
 	},
 )
@@ -42,7 +51,10 @@ vi.mock('#worker/repo/entity-sources.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof RepoEntitySourcesModule>()
 	return {
 		...actual,
-		getEntitySourceById: mockModule.getEntitySourceById,
+		getEntitySourceById: (...args: Array<unknown>) =>
+			(mockModule.getEntitySourceById(...args) as
+				| Effect.Effect<unknown, unknown>
+				| undefined) ?? Effect.succeed(null),
 	}
 })
 
