@@ -44,11 +44,14 @@ function packageTree(overrides: Record<string, string> = {}) {
 
 function memoryStore() {
 	let entries: CredentialScanCacheEntries = {}
+	let writes = 0
 	return {
 		read: async () => structuredClone(entries),
 		write: async (next: CredentialScanCacheEntries) => {
 			entries = structuredClone(next)
+			writes += 1
 		},
+		writes: () => writes,
 		size: () => Object.keys(entries).length,
 	}
 }
@@ -97,6 +100,8 @@ test('a cached scan reports what an uncached scan reports and walks nothing twic
 	const second = await check(files, store)
 	expect(second.walked).toEqual([])
 	expect(second.result).toEqual(first.result)
+	// Written again, so a package that keeps publishing never ages out.
+	expect(store.writes()).toBe(2)
 })
 
 test('a changed module is walked again and its old result is dropped', async () => {
@@ -176,6 +181,7 @@ function scannerSourceFingerprint() {
 			'package-codemods/codemods/0010-detect-legacy-credential-patterns.ts',
 		),
 		join(workerSource, 'repo/credential-pattern-check.ts'),
+		join(workerSource, 'module-source.ts'),
 	].sort()
 	const hash = createHash('sha256')
 	for (const path of paths) hash.update(readFileSync(path))
@@ -186,5 +192,5 @@ test('the cache version is raised whenever the scanner sources change', () => {
 	expect({
 		version: credentialScanCacheVersion,
 		fingerprint: scannerSourceFingerprint(),
-	}).toEqual({ version: 1, fingerprint: 'ef21c5da0ddf1366' })
+	}).toEqual({ version: 1, fingerprint: '1f38386d5b706c25' })
 })

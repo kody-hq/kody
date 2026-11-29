@@ -435,17 +435,33 @@ export async function scanCredentialTreeChunk(
 	files: Record<string, string>,
 	request: CredentialTreeChunkRequest,
 ): Promise<CredentialTreeChunk> {
+	return await scanCredentialTreeChunkView(
+		credentialTreeChunkViewFiles(files, request),
+		request,
+	)
+}
+
+/** The files a chunk's view walks; the same for every chunk of one view. */
+function credentialTreeChunkViewFiles(
+	files: Record<string, string>,
+	request: CredentialTreeChunkRequest,
+): Record<string, string> {
 	const tree =
 		request.manifest == null
 			? files
 			: { ...files, 'package.json': request.manifest }
-	const viewFiles =
-		request.view === 'stamp'
-			? omitOversizedClientCredentialStampModules(
-					tree,
-					new Set(request.serverPaths),
-				)
-			: tree
+	return request.view === 'stamp'
+		? omitOversizedClientCredentialStampModules(
+				tree,
+				new Set(request.serverPaths),
+			)
+		: tree
+}
+
+async function scanCredentialTreeChunkView(
+	viewFiles: Record<string, string>,
+	request: CredentialTreeChunkRequest,
+): Promise<CredentialTreeChunk> {
 	adoptScannableModulePlan(viewFiles, {
 		modulePaths: request.modulePaths,
 		visit: request.visit,
@@ -495,10 +511,16 @@ export async function scanCredentialTreeChunkModules(
 	files: Record<string, string>,
 	request: CredentialTreeChunkRequest,
 ): Promise<Array<CredentialTreeChunk>> {
+	// Measured once: the stamp view encodes every large client module to
+	// decide what it leaves out.
+	const viewFiles = credentialTreeChunkViewFiles(files, request)
 	const parts: Array<CredentialTreeChunk> = []
 	for (const module of request.visit) {
 		parts.push(
-			await scanCredentialTreeChunk(files, { ...request, visit: [module] }),
+			await scanCredentialTreeChunkView(viewFiles, {
+				...request,
+				visit: [module],
+			}),
 		)
 	}
 	return parts

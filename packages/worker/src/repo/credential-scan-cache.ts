@@ -1,4 +1,5 @@
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type {
 	CredentialTreeChunk,
 	CredentialTreeChunkRequest,
@@ -49,8 +50,9 @@ export async function kvCredentialScanCacheStore(input: {
 			try {
 				const stored = await input.kv.get(key, 'json')
 				return isCacheEntries(stored) ? stored : {}
-			} catch {
+			} catch (error) {
 				// A cache that cannot be read is an empty cache: scan everything.
+				reportHandledError('credential_scan_cache.read', error)
 				return {}
 			}
 		},
@@ -59,8 +61,9 @@ export async function kvCredentialScanCacheStore(input: {
 				await input.kv.put(key, JSON.stringify(entries), {
 					expirationTtl: credentialScanCacheTtlSeconds,
 				})
-			} catch {
+			} catch (error) {
 				// Best effort: the next scan walks the modules again.
+				reportHandledError('credential_scan_cache.write', error)
 			}
 		},
 	}
@@ -91,7 +94,7 @@ export function cachedCredentialTreeScanner(input: {
 	const { sourceFiles, scanner, store } = input
 	let stored: Promise<CredentialScanCacheEntries> | null = null
 	const used: CredentialScanCacheEntries = {}
-	let added = false
+	let asked = false
 	const hashes = new Map<string, Promise<string>>()
 	const hash = (value: string) => {
 		const known = hashes.get(value)
@@ -154,6 +157,7 @@ export function cachedCredentialTreeScanner(input: {
 			const scannedByRequest = new Map(
 				toScan.map((request, index) => [request, scanned[index]!]),
 			)
+			asked = true
 			const parts: Array<CredentialTreeChunk> = []
 			requests.forEach((request, requestIndex) => {
 				const fresh = [...(scannedByRequest.get(missing[requestIndex]!) ?? [])]
@@ -167,7 +171,6 @@ export function cachedCredentialTreeScanner(input: {
 								'Credential scan did not answer every module asked for.',
 							)
 						}
-						added = true
 					}
 					used[key] = part
 					parts.push(part)
@@ -176,7 +179,9 @@ export function cachedCredentialTreeScanner(input: {
 			return parts
 		},
 		async save() {
-			if (added) await store.write(used)
+			// Written even when every module was held, so a package that keeps
+			// publishing keeps its entries past the TTL.
+			if (asked) await store.write(used)
 		},
 	}
 }
