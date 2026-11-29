@@ -39,7 +39,10 @@ const outputSchema = z.object({
 
 export type PackageAppRunsAsMigrationReport = z.infer<typeof outputSchema>
 
-/** Apps whose old runs-as pick differs from their publisher (ADR 0104). */
+/**
+ * Apps whose old runs-as pick differs from their publisher (ADR 0104).
+ * Remove when: package_app_authority.runs_as_person_id is dropped (after #5689).
+ */
 export async function buildPackageAppRunsAsMigrationReport(
 	db: D1Database,
 ): Promise<PackageAppRunsAsMigrationReport> {
