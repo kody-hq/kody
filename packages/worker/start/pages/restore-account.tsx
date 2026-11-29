@@ -53,7 +53,7 @@ export function RestoreAccountPage(props: {
 	const [pending, setPending] = useState<PendingAction | null>(null)
 	const [error, setError] = useState<string | null>(null)
 	const [confirmingNewAccount, setConfirmingNewAccount] = useState(false)
-	const busy = !hydrated || pending !== null
+	const busy = pending !== null
 
 	async function run(action: PendingAction) {
 		if (pending) return
@@ -117,37 +117,53 @@ export function RestoreAccountPage(props: {
 						</p>
 					</header>
 
-					<div
+					{/* Without the page JavaScript this posts as a plain form. */}
+					<form
+						method="post"
+						action="/restore-account"
 						data-rise
 						style={{ '--rise': '1' } as CSSProperties}
 						css={actionsCss}
+						onSubmit={(event) => {
+							event.preventDefault()
+							const submitter = (event.nativeEvent as SubmitEvent).submitter
+							void run(
+								submitter instanceof HTMLButtonElement &&
+									submitter.value === 'sign-out'
+									? 'sign-out'
+									: 'restore',
+							)
+						}}
 					>
+						<input type="hidden" name="csrf" value={props.csrf} />
 						{error ? (
 							<p role="alert" data-tone="error" css={formMessageCss}>
 								{error}
 							</p>
 						) : null}
 						<Button
-							type="button"
+							type="submit"
+							name="intent"
+							value="restore"
 							variant="primary"
 							size="lg"
 							disabled={busy}
 							aria-busy={pending === 'restore'}
-							onClick={() => void run('restore')}
 						>
 							{pending === 'restore' ? 'Restoring…' : 'Restore my account'}
 						</Button>
 						<Button
-							type="button"
+							type="submit"
+							name="intent"
+							value="sign-out"
 							variant="secondary"
 							size="lg"
 							disabled={busy}
 							aria-busy={pending === 'sign-out'}
-							onClick={() => void run('sign-out')}
 						>
 							{pending === 'sign-out' ? 'Signing out…' : 'Sign out'}
 						</Button>
-					</div>
+					</form>
 
 					{props.canStartNewAccount ? (
 						<footer
@@ -190,7 +206,7 @@ export function RestoreAccountPage(props: {
 									Want a fresh start instead?{' '}
 									<button
 										type="button"
-										disabled={busy}
+										disabled={busy || !hydrated}
 										css={linkButtonCss}
 										onClick={() => setConfirmingNewAccount(true)}
 									>

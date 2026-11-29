@@ -1,6 +1,7 @@
 import { getStartRequestEnv } from './request-env.ts'
 
-// Plain HTML form POSTs for `/login` and `/verify` (ADR 0094). Browsers that
+// Plain HTML form POSTs for `/login`, `/verify`, and `/restore-account`
+// (ADR 0094). Browsers that
 // cannot run the page JavaScript (old engines, JavaScript turned off) submit
 // the server-rendered form here and get a redirect, never JSON. Modern
 // browsers keep the in-page submit. The per-IP auth rate limit runs in the
@@ -249,4 +250,49 @@ export async function verifyDocumentPost({ request }: { request: Request }) {
 		)
 	}
 	return await signedInLanding(redirectTo, cookies)
+}
+
+/**
+ * `POST /restore-account` with `application/x-www-form-urlencoded`: the
+ * restore page's "Restore my account" and "Sign out" buttons.
+ */
+export async function restoreAccountDocumentPost({
+	request,
+}: {
+	request: Request
+}) {
+	const [
+		{ setAuthSessionSecret },
+		{ restoreDeletedAccount, leaveAccountRecovery },
+		{ discardUnreadRequestBody },
+	] = await Promise.all([
+		import('../../src/app/auth-session.ts'),
+		import('../../src/identity/account-recovery-operations.ts'),
+		import('../../src/request-body.ts'),
+	])
+	if (!isSameOriginFormPost(request)) {
+		await discardUnreadRequestBody(request)
+		return new Response('Cross-origin sign-in is not allowed.', {
+			status: 403,
+			headers: { 'Cache-Control': 'no-store' },
+		})
+	}
+	const form = await readUrlEncodedForm(request)
+	if (!form) {
+		await discardUnreadRequestBody(request)
+		return seeOther(pagePath('/login', null, 'expired'))
+	}
+	const env = getStartRequestEnv()
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const body = { csrf: formString(form, 'csrf') }
+	const result =
+		form.get('intent') === 'restore'
+			? await restoreDeletedAccount({ env, request, body })
+			: await leaveAccountRecovery({ env, request, body })
+	const cookies = result.headers.getSetCookie()
+	const data = result.data as { ok?: unknown; redirectTo?: unknown }
+	if (data.ok !== true || typeof data.redirectTo !== 'string') {
+		return seeOther(pagePath('/login', null, 'expired'), cookies)
+	}
+	return seeOther(data.redirectTo, cookies)
 }
