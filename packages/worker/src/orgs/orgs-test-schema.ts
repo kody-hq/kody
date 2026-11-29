@@ -191,7 +191,9 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				created_by_profile_id TEXT,
 				created_at TEXT NOT NULL,
 				updated_at TEXT NOT NULL,
+				assigned_team_id TEXT,
 				package_app_id TEXT,
+				site_role TEXT,
 				CHECK (owner_kind <> 'person' OR acting_user_id IS NOT NULL),
 				CHECK ((parent_profile_id IS NULL) = (depth = 1))
 			)`,

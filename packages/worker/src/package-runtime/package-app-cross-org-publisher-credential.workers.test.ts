@@ -16,6 +16,10 @@ import {
 } from '#worker/package-runtime/package-app-authority.ts'
 import { insertPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import { createMswWorkerServer } from '#worker/test-support/msw-worker-server.ts'
+import {
+	credentialGrant,
+	grantPackageAppProfile,
+} from '#worker/test-support/package-app-publisher-profile.ts'
 import { setupServedPackageApp } from '#worker/test-support/served-package-app.ts'
 
 /**
@@ -147,6 +151,19 @@ async function setup(input: {
 			name: `publisher-stub-${t.packageId}`,
 			value: publisherSecret,
 		})
+		const grant = await credentialGrant(
+			env.APP_DB,
+			`publisher-stub-${t.packageId}`,
+		)
+		if (grant) {
+			await grantPackageAppProfile({
+				db: env.APP_DB,
+				orgId: t.appOwnerId,
+				packageId: t.packageId,
+				publisherId: t.ownerId,
+				grants: [grant],
+			})
+		}
 	}
 	const outsiderId = mintPersonId() as string
 	const outsiderName = `out-${outsiderId.slice(-10)}`

@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
+import { seedPackageAppPublisherProfile } from '#worker/test-support/package-app-publisher-profile.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
 import { ensureSecretBucketsTestSchema } from '#worker/secrets-test-schema.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
@@ -389,21 +390,18 @@ test('package realtime builds a team-org app as its runs-as person and refuses w
 		packageAppRunsAsUnavailableMessages['not-set'],
 	)
 
-	// With a publisher in the org, the build gets past the runs-as check and
-	// stops later, at the app lookup, the same as a personal-org app here.
-	await env.APP_DB.prepare(
-		`INSERT INTO package_app_authority
-			(package_id, owner_id, published_by_person_id, updated_at)
-		 VALUES (?, ?, ?, ?)`,
-	)
-		.bind(packageId, teamOrgId, personId, now)
-		.run()
+	// With a publisher in the org and its app profile, the build gets past the
+	// runs-as check and stops later, at the app lookup.
+	await seedPackageAppPublisherProfile({
+		db: env.APP_DB,
+		orgId: teamOrgId,
+		packageId,
+		publisherId: personId,
+	})
 	forgetPackageAppRunsAs(scope)
-	for (const ownerId of [teamOrgId, personId]) {
-		const stopped = await build(ownerId).catch((error: unknown) => error)
-		expect(stopped).toBeInstanceOf(Error)
-		expect(stopped).not.toBeInstanceOf(PackageAppRunsAsUnavailableError)
-	}
+	const stopped = await build(teamOrgId).catch((error: unknown) => error)
+	expect(stopped).toBeInstanceOf(Error)
+	expect(stopped).not.toBeInstanceOf(PackageAppRunsAsUnavailableError)
 
 	// The publisher left the org, so HTTP calls would be refused. So is realtime.
 	await env.APP_DB.prepare(

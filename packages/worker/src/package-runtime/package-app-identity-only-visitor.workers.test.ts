@@ -1,6 +1,7 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
+import { grantPackageAppProfile } from '#worker/test-support/package-app-publisher-profile.ts'
 import { setupServedPackageApp } from '#worker/test-support/served-package-app.ts'
 import {
 	createPackageAppSessionCookie,
@@ -39,7 +40,24 @@ export default {
 const notDeclared = /not listed in kody\.app\.capabilities/
 
 async function setup(input: { capabilities?: Array<string> } = {}) {
-	return await setupServedPackageApp({ ...input, appSource })
+	const t = await setupServedPackageApp({ ...input, appSource })
+	// A clean publish grants a declared secretList its org-level secret:use.
+	if (input.capabilities?.includes('secretList')) {
+		await grantPackageAppProfile({
+			db: env.APP_DB,
+			orgId: t.appOwnerId,
+			packageId: t.packageId,
+			publisherId: t.ownerId,
+			grants: [
+				{
+					resourceType: 'org',
+					resourceId: t.appOwnerId,
+					permissions: ['secret:use'],
+				},
+			],
+		})
+	}
+	return t
 }
 
 test(
