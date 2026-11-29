@@ -36,7 +36,7 @@ vi.mock('#worker/jobs/jobs-data.ts', () => ({
 
 const startRequest = vi.hoisted(() => ({ env: null as Env | null }))
 vi.mock('../../start/server/request-env.ts', () => ({
-	getStartRequestEnv: () => {
+	getStartRequestEnv() {
 		if (!startRequest.env) throw new Error('no Start request env in this test')
 		return startRequest.env
 	},
