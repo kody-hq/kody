@@ -238,7 +238,7 @@ export const buildMcpUserContextWithOrgBindingFromGrantProps = Effect.fn(
 
 	// Fail closed on transient D1 errors, same as the context-only loader.
 	const result3 = yield* Effect.gen(function* () {
-		const plan: OrgBindingPlan = planOrgBindingFromGrantProps({
+		const plan: OrgBindingPlan = yield* planOrgBindingFromGrantProps({
 			db: env.APP_DB,
 			personId: userId,
 			grantProps,
@@ -381,7 +381,7 @@ const buildMcpAuthContextCachedForGrant = Effect.fn(
 			evictMcpAuthCache(accessToken)
 		}
 
-		const plan: OrgBindingPlan = planOrgBindingFromGrantProps({
+		const plan: OrgBindingPlan = yield* planOrgBindingFromGrantProps({
 			db,
 			personId: userId,
 			grantProps,

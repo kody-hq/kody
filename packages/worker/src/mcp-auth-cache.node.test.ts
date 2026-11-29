@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -37,19 +38,19 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 vi.mock('#worker/orgs/seat-sync-after-membership.ts', () => ({
-	syncSeatsAfterMembershipChange: vi.fn(async () => {}),
+	syncSeatsAfterMembershipChange: vi.fn(() => Effect.void),
 }))
 vi.mock('#worker/billing/soft-delete-billing.ts', () => ({
-	cancelKodySubscriptionsForSoftDelete: vi.fn(async () => {}),
+	cancelKodySubscriptionsForSoftDelete: vi.fn(() => Effect.void),
 }))
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({
-		softDeleteJobsForUser: vi.fn(async () => 0),
-		restoreJobsForUser: vi.fn(async () => 0),
+		softDeleteJobsForUser: vi.fn(() => Effect.succeed(0)),
+		restoreJobsForUser: vi.fn(() => Effect.succeed(0)),
 	}),
 }))
 vi.mock('#worker/jobs/manager-client.ts', () => ({
-	syncJobManagerAlarm: vi.fn(async () => ({ ok: true })),
+	syncJobManagerAlarm: vi.fn(() => Effect.succeed({ ok: true })),
 }))
 
 beforeEach(() => {
@@ -88,27 +89,31 @@ async function setup() {
 				 VALUES (?, ?, ?, ?, 'unused', '2026-01-01T00:00:00.000Z')`,
 			)
 			.run(id, username, email, stableUserId)
-		await provisionPersonalOrg(rawDb, { stableUserId, username })
+		await runEdge(provisionPersonalOrg(rawDb, { stableUserId, username }))
 		return { id, stableUserId, email }
 	}
 	const founder = await seedUser(1, 'founder')
 	const owner = await seedUser(2, 'second-owner')
 	const joiner = await seedUser(3, 'joiner')
-	const org = await createOrg({
-		db,
-		env: {} as Env,
-		slug: 'rocket-co',
-		createdByUserId: founder.stableUserId,
-		audit: createTestOrgAuditWriter(),
-	})
-	await addOrgMember({
-		db,
-		orgId: org.id,
-		userId: owner.stableUserId,
-		role: 'owner',
-		invitedByUserId: founder.stableUserId,
-		audit: createTestOrgAuditWriter(),
-	})
+	const org = await runEdge(
+		createOrg({
+			db,
+			env: {} as Env,
+			slug: 'rocket-co',
+			createdByUserId: founder.stableUserId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
+	await runEdge(
+		addOrgMember({
+			db,
+			orgId: org.id,
+			userId: owner.stableUserId,
+			role: 'owner',
+			invitedByUserId: founder.stableUserId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	statements.length = 0
 	return { db, rawDb, env, sqlite, statements, founder, owner, joiner, org }
 }
@@ -163,13 +168,15 @@ test('a warm entry skips the roles and binding reads but a just-demoted owner is
 	)
 	expect(statements.some((sql) => /FROM user_roles/i.test(sql))).toBe(false)
 
-	await updateOrgMemberRole({
-		db: env.APP_DB,
-		orgId: org.id,
-		userId: owner.stableUserId,
-		role: 'member',
-		audit: createTestOrgAuditWriter(),
-	})
+	await runEdge(
+		updateOrgMemberRole({
+			db: env.APP_DB,
+			orgId: org.id,
+			userId: owner.stableUserId,
+			role: 'member',
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	const demoted = await runEdge(
 		buildMcpAuthContextCached(env, {
 			grantProps,
@@ -205,13 +212,15 @@ test('a just-removed owner loses the org binding on the very next request with t
 	)
 	expect(warm?.orgBinding?.role).toBe('owner')
 
-	const result = await offboardOrgMember({
-		appDb: env.APP_DB,
-		env,
-		orgId: ownerIdFromStored(String(org.id)),
-		memberUserId: owner.stableUserId,
-		memberLeftVoluntarily: false,
-	})
+	const result = await runEdge(
+		offboardOrgMember({
+			appDb: env.APP_DB,
+			env,
+			orgId: ownerIdFromStored(String(org.id)),
+			memberUserId: owner.stableUserId,
+			memberLeftVoluntarily: false,
+		}),
+	)
 	expect(result.membershipSoftDeleted).toBe(true)
 
 	const removed = await runEdge(
@@ -324,40 +333,46 @@ test('an invite-link join shows up on the very next request and leaving removes 
 	expect(readMcpAuthCache(token)).not.toBeNull()
 
 	const tokenHash = 'invite-link-token-hash'
-	await createOrgInviteLink({
-		db,
-		orgId: org.id,
-		target: { kind: 'membership', role: 'member' },
-		createdByUserId: founder.stableUserId,
-		tokenHash,
-		audit,
-	})
-	const link = await getInviteLinkByTokenHash(db, tokenHash)
+	await runEdge(
+		createOrgInviteLink({
+			db,
+			orgId: org.id,
+			target: { kind: 'membership', role: 'member' },
+			createdByUserId: founder.stableUserId,
+			tokenHash,
+			audit,
+		}),
+	)
+	const link = await runEdge(getInviteLinkByTokenHash(db, tokenHash))
 	if (!link) throw new Error('invite link missing')
-	const redeemed = await redeemOrgInviteLink({
-		db,
-		env,
-		link,
-		user: {
-			userId: joiner.stableUserId,
-			email: joiner.email,
-			emailVerified: true,
-		},
-		audit,
-	})
+	const redeemed = await runEdge(
+		redeemOrgInviteLink({
+			db,
+			env,
+			link,
+			user: {
+				userId: joiner.stableUserId,
+				email: joiner.email,
+				emailVerified: true,
+			},
+			audit,
+		}),
+	)
 	expect(redeemed).toMatchObject({ ok: true, alreadyMember: false })
 
 	const joined = await loadBinding(env, grantProps, token)
 	expect(joined?.role).toBe('member')
 	expect(joined?.org.id).toBe(org.id)
 
-	const left = await offboardOrgMember({
-		appDb: db,
-		env,
-		orgId: ownerIdFromStored(String(org.id)),
-		memberUserId: joiner.stableUserId,
-		memberLeftVoluntarily: true,
-	})
+	const left = await runEdge(
+		offboardOrgMember({
+			appDb: db,
+			env,
+			orgId: ownerIdFromStored(String(org.id)),
+			memberUserId: joiner.stableUserId,
+			memberLeftVoluntarily: true,
+		}),
+	)
 	expect(left.membershipSoftDeleted).toBe(true)
 	expect(await loadBinding(env, grantProps, token)).toBeNull()
 })
@@ -370,64 +385,76 @@ test('a direct grant binds an outside collaborator on the next request, revoking
 
 	expect(await loadBinding(env, grantProps, token)).toBeNull()
 
-	const grant = await upsertGrant({
-		db,
-		orgId: org.id,
-		resourceType: 'package',
-		resourceId: crypto.randomUUID(),
-		subject: { type: 'user', id: joiner.stableUserId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: founder.stableUserId,
-		audit,
-	})
+	const grant = await runEdge(
+		upsertGrant({
+			db,
+			orgId: org.id,
+			resourceType: 'package',
+			resourceId: crypto.randomUUID(),
+			subject: { type: 'user', id: joiner.stableUserId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: founder.stableUserId,
+			audit,
+		}),
+	)
 	const bound = await loadBinding(env, grantProps, token)
 	expect(bound?.org.id).toBe(org.id)
 	expect(bound?.role).toBeNull()
 
-	await softDeleteGrant({
-		db,
-		orgId: org.id,
-		grantId: grant.id,
-		audit,
-	})
+	await runEdge(
+		softDeleteGrant({
+			db,
+			orgId: org.id,
+			grantId: grant.id,
+			audit,
+		}),
+	)
 	expect(await loadBinding(env, grantProps, token)).toBeNull()
 
 	// Team membership is only open to live members; the write guard on `db`
 	// fails this test if createTeam / addTeamMember / removeTeamMember stop
 	// bumping access_epoch in their batch.
-	await addOrgMember({
-		db,
-		orgId: org.id,
-		userId: joiner.stableUserId,
-		role: 'member',
-		invitedByUserId: founder.stableUserId,
-		audit,
-	})
-	const team = await createTeam({
-		db,
-		orgId: org.id,
-		slug: 'contractors',
-		name: 'Contractors',
-		createdByUserId: founder.stableUserId,
-		audit,
-	})
-	await addTeamMember({
-		db,
-		orgId: org.id,
-		teamId: team.id,
-		userId: joiner.stableUserId,
-		addedByUserId: founder.stableUserId,
-		audit,
-	})
+	await runEdge(
+		addOrgMember({
+			db,
+			orgId: org.id,
+			userId: joiner.stableUserId,
+			role: 'member',
+			invitedByUserId: founder.stableUserId,
+			audit,
+		}),
+	)
+	const team = await runEdge(
+		createTeam({
+			db,
+			orgId: org.id,
+			slug: 'contractors',
+			name: 'Contractors',
+			createdByUserId: founder.stableUserId,
+			audit,
+		}),
+	)
+	await runEdge(
+		addTeamMember({
+			db,
+			orgId: org.id,
+			teamId: team.id,
+			userId: joiner.stableUserId,
+			addedByUserId: founder.stableUserId,
+			audit,
+		}),
+	)
 	expect((await loadBinding(env, grantProps, token))?.role).toBe('member')
-	await removeTeamMember({
-		db,
-		orgId: org.id,
-		teamId: team.id,
-		userId: joiner.stableUserId,
-		audit,
-	})
+	await runEdge(
+		removeTeamMember({
+			db,
+			orgId: org.id,
+			teamId: team.id,
+			userId: joiner.stableUserId,
+			audit,
+		}),
+	)
 	expect((await loadBinding(env, grantProps, token))?.role).toBe('member')
 })
 
@@ -456,12 +483,14 @@ test('org soft-delete unbinds on the next request and restore does not revive th
 
 	// restoreOrg revives teams/grants row by row after the org row (and bumps
 	// again afterwards), so it runs outside the same-batch guard.
-	await restoreOrg({
-		env: { APP_DB: rawDb, AUDIT_DB: createAuditTestDb() } as Env,
-		orgId: ownerIdFromStored(String(org.id)),
-		actorUserId: founder.stableUserId,
-		now: new Date('2026-10-12T00:00:00.000Z'),
-	})
+	await runEdge(
+		restoreOrg({
+			env: { APP_DB: rawDb, AUDIT_DB: createAuditTestDb() } as Env,
+			orgId: ownerIdFromStored(String(org.id)),
+			actorUserId: founder.stableUserId,
+			now: new Date('2026-10-12T00:00:00.000Z'),
+		}),
+	)
 	const epochAfter = await db
 		.prepare(`SELECT access_epoch FROM orgs WHERE id = ?`)
 		.bind(org.id)

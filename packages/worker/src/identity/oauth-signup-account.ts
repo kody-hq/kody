@@ -145,7 +145,7 @@ export const createOauthSignupAccount = Effect.fn(
 	}
 
 	let stableUserId!: OwnerId
-	let signupPersonalOrgId: OwnerId
+	let signupPersonalOrgId!: OwnerId
 	let newUser = null as {
 		id: number
 		stable_user_id: string
@@ -158,10 +158,10 @@ export const createOauthSignupAccount = Effect.fn(
 	)(function* (userId: number) {
 		invalidatePackageAppOwnerCache({ stableUserId })
 		yield* rollbackPersonalOrgAfterFailedSignup(
-					env.APP_DB,
-					stableUserId,
-					signupPersonalOrgId,
-				)
+			env.APP_DB,
+			stableUserId,
+			signupPersonalOrgId,
+		)
 		yield* Effect.gen(function* () {
 			yield* d1(
 				'oauth-signup-account.createOauthSignupAccount.rollbackNewUser.run',
@@ -228,13 +228,13 @@ export const createOauthSignupAccount = Effect.fn(
 			username,
 		}
 		yield* provisionPersonalOrgForSignup(env.APP_DB, {
-					stableUserId,
-					orgId: signupPersonalOrgId,
-					username,
-					createdAt,
-					plan: resolvePlanWrite(null),
-					signupWelcomeCreditsPending: 1,
-				})
+			stableUserId,
+			orgId: signupPersonalOrgId,
+			username,
+			createdAt,
+			plan: resolvePlanWrite(null),
+			signupWelcomeCreditsPending: 1,
+		})
 	}).pipe(
 		Effect.catchCause((cause4) =>
 			Cause.hasInterrupts(cause4)
@@ -370,27 +370,27 @@ export const createOauthSignupAccount = Effect.fn(
 
 	if (provider === 'discord') {
 		yield* maybeJoinOfficialDiscordGuild({
-					env,
-					discordUserId: input.providerUserId,
-					accessToken: input.accessToken,
-				})
+			env,
+			discordUserId: input.providerUserId,
+			accessToken: input.accessToken,
+		})
 		yield* maybeSyncDiscordGuildRolesForUser({
-					env,
-					userId: createdUser.id,
-					discordUserId: input.providerUserId,
-				})
+			env,
+			userId: createdUser.id,
+			discordUserId: input.providerUserId,
+		})
 	}
 
 	const platformEmailDomain = getPlatformEmailDomain(env)
 	if (platformEmailDomain) {
 		yield* Effect.gen(function* () {
 			yield* ensureDefaultEmailInbox({
-						db: env.APP_DB,
-						userId: signupPersonalOrgId,
-						actorPersonId: stableUserId,
-						username,
-						domain: platformEmailDomain,
-					})
+				db: env.APP_DB,
+				userId: signupPersonalOrgId,
+				actorPersonId: stableUserId,
+				username,
+				domain: platformEmailDomain,
+			})
 		}).pipe(
 			Effect.catchCause((cause12) =>
 				Cause.hasInterrupts(cause12)
@@ -424,19 +424,19 @@ export const createOauthSignupAccount = Effect.fn(
 	})
 	scheduleFounderWelcomeEmail({ env, email, stableUserId })
 	yield* maybeGrantSignupWelcomeCredits({
-				db: env.APP_DB,
-				userId: signupPersonalOrgId,
-			})
+		db: env.APP_DB,
+		userId: signupPersonalOrgId,
+	})
 	yield* Effect.gen(function* () {
 		yield* attributeReferralAtSignup({
-					db: env.APP_DB,
-					refereeStableUserId: stableUserId,
-					refereeUsername: username,
-					referralCode: resolveReferralCodeForSignup({
-						searchParams: input.searchParams ?? new URLSearchParams(),
-						cookieHeader: input.cookieHeader,
-					}),
-				})
+			db: env.APP_DB,
+			refereeStableUserId: stableUserId,
+			refereeUsername: username,
+			referralCode: resolveReferralCodeForSignup({
+				searchParams: input.searchParams ?? new URLSearchParams(),
+				cookieHeader: input.cookieHeader,
+			}),
+		})
 	}).pipe(
 		Effect.catchCause((cause14) =>
 			Cause.hasInterrupts(cause14)
@@ -448,19 +448,16 @@ export const createOauthSignupAccount = Effect.fn(
 		),
 	)
 
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'auth',
-				action: 'oauth_signup',
-				result: 'success',
-				email,
-				ip: input.requestIp,
-				path: input.path,
-				reason: `provider=${provider}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'auth',
+		action: 'oauth_signup',
+		result: 'success',
+		email,
+		ip: input.requestIp,
+		path: input.path,
+		reason: `provider=${provider}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	recordOnboardingFunnelEvent(env, {
 		stage: 'signup_completed',
 		userId: stableUserId,

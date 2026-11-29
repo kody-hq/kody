@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
@@ -13,16 +14,21 @@ vi.mock('../start/server.ts', async () => {
 	const { handleOAuthAuthorizePost } =
 		await import('../start/server/oauth-protocol.ts')
 	return {
-		renderNativeDocument: async (request: Request, bindings: Env) => {
+		renderNativeDocument: Effect.fnUntraced(function* (
+			request: Request,
+			bindings: Env,
+		) {
 			if (
 				new URL(request.url).pathname !== '/oauth/authorize' ||
 				request.method !== 'POST'
 			)
-				throw new Error(
-					`Unexpected native request: ${request.method} ${request.url}`,
+				return yield* Effect.fail(
+					new Error(
+						`Unexpected native request: ${request.method} ${request.url}`,
+					),
 				)
-			return handleOAuthAuthorizePost(request, bindings)
-		},
+			return yield* handleOAuthAuthorizePost(request, bindings)
+		}),
 	}
 })
 vi.mock('@tanstack/react-start/server', () => ({ setResponseStatus: vi.fn() }))
@@ -39,7 +45,8 @@ async function workerFetch(
 	request: Request,
 	workerEnv: Env = env,
 ): Promise<Response> {
-	const handleFetch = originWorkerHandler.fetch
+	const handleFetch =
+		'fetch' in originWorkerHandler ? originWorkerHandler.fetch : undefined
 	if (!handleFetch) throw new Error('Expected the origin fetch handler.')
 	const ctx = createExecutionContext()
 	const response = await handleFetch(request, workerEnv, ctx)
@@ -74,10 +81,12 @@ async function createS256CodeChallenge(verifier: string) {
 }
 
 async function seedWorkerUser(email: string, password: string) {
-	await ensureUsersTestSchema({
-		db: env.APP_DB,
-		columns: ['email_verified_at'],
-	})
+	await Effect.runPromise(
+		ensureUsersTestSchema({
+			db: env.APP_DB,
+			columns: ['email_verified_at'],
+		}),
+	)
 	await env.APP_DB.prepare(
 		`CREATE TABLE IF NOT EXISTS verifications (
 			id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -93,13 +102,13 @@ async function seedWorkerUser(email: string, password: string) {
 			UNIQUE (target, type)
 		)`,
 	).run()
-	await ensureOrgsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureOrgsTestSchema(env.APP_DB))
 	await seedAccount({
 		db: env.APP_DB,
 		email,
 		username: `user-${crypto.randomUUID().slice(0, 8)}`,
 		emailVerifiedAt: new Date(0).toISOString(),
-		passwordHash: await createPasswordHash(password),
+		passwordHash: await Effect.runPromise(createPasswordHash(password)),
 	})
 }
 

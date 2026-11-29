@@ -127,14 +127,22 @@ const findPendingForPerson = Effect.fn('verification.findPendingForPerson')(
 		const userCode = normalizeUserCode(input.userCode)
 		if (!userCode) return { kind: 'invalid_code' }
 		const keys = rateLimitKeys(input.request, input.user)
-		const person = yield* checkRateLimit(input.env.APP_DB, keys.person, deviceUserCodeRateLimit)
+		const person = yield* checkRateLimit(
+			input.env.APP_DB,
+			keys.person,
+			deviceUserCodeRateLimit,
+		)
 		if (!person.allowed) {
 			return {
 				kind: 'rate_limited',
 				retryAfterSeconds: person.retryAfterSeconds ?? 60,
 			}
 		}
-		const ip = yield* checkRateLimit(input.env.APP_DB, keys.ip, deviceUserCodeIpRateLimit)
+		const ip = yield* checkRateLimit(
+			input.env.APP_DB,
+			keys.ip,
+			deviceUserCodeIpRateLimit,
+		)
 		if (!ip.allowed) {
 			yield* releaseRateLimit(input.env.APP_DB, keys.person)
 			return {
@@ -156,18 +164,15 @@ const findPendingForPerson = Effect.fn('verification.findPendingForPerson')(
 				row.kind === 'account' ||
 				deviceGrantClientIds(appOrigin).includes(row.client_id))
 		if (!row || !admitted) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(input.env),
-						category: 'oauth',
-						action: 'device_verify',
-						result: 'failure',
-						email: input.user.email,
-						ip: getRequestIp(input.request) ?? undefined,
-						reason: 'user_code_not_found',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'oauth',
+				action: 'device_verify',
+				result: 'failure',
+				email: input.user.email,
+				ip: getRequestIp(input.request) ?? undefined,
+				reason: 'user_code_not_found',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return { kind: 'not_found' }
 		}
 		yield* releaseRateLimit(input.env.APP_DB, keys.person)
@@ -211,7 +216,10 @@ export const lookupDeviceAuthorization = Effect.fn(
 		env: input.env,
 		requestUrl: input.request.url,
 	})
-	const accessible = yield* listOrgsForPerson(input.env.APP_DB, input.user.personId)
+	const accessible = yield* listOrgsForPerson(
+		input.env.APP_DB,
+		input.user.personId,
+	)
 	const requestedOrgUnavailable = Boolean(
 		row.requested_org_slug &&
 		!accessible.some((org) => org.slug === row.requested_org_slug),
@@ -267,19 +275,16 @@ export const decideDeviceAuthorizationForPerson = Effect.fn(
 			decision: 'denied',
 			userId: personId,
 		})
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(input.env),
-						category: 'oauth',
-						action: 'device_verify',
-						result: 'success',
-						email: input.user.email,
-						ip,
-						clientId: row.client_id,
-						reason: 'denied',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(input.env),
+			category: 'oauth',
+			action: 'device_verify',
+			result: 'success',
+			email: input.user.email,
+			ip,
+			clientId: row.client_id,
+			reason: 'denied',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return denied ? { kind: 'denied' } : { kind: 'not_found' }
 	}
 	const verified = yield* isAccountEmailVerified({
@@ -305,10 +310,10 @@ export const decideDeviceAuthorizationForPerson = Effect.fn(
 				} as const
 			}
 			orgId = (yield* resolveAccessibleOrgBySlug({
-						db: input.env.APP_DB,
-						userId: personId,
-						slug: requested,
-					})).orgId
+				db: input.env.APP_DB,
+				userId: personId,
+				slug: requested,
+			})).orgId
 		} else {
 			const orgs = yield* listOrgsForPerson(input.env.APP_DB, personId)
 			const sole = orgs.length === 1 ? orgs[0] : null
@@ -344,19 +349,16 @@ export const decideDeviceAuthorizationForPerson = Effect.fn(
 		userId: personId,
 		orgId,
 	})
-	yield* Effect.forkDetach(
-		logAuditEvent({
-					db: auditDatabaseFromEnv(input.env),
-					category: 'oauth',
-					action: 'device_verify',
-					result: approved ? 'success' : 'failure',
-					email: input.user.email,
-					ip,
-					clientId: row.client_id,
-					...(approved ? {} : { reason: 'not_pending' }),
-				}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'oauth',
+		action: 'device_verify',
+		result: approved ? 'success' : 'failure',
+		email: input.user.email,
+		ip,
+		clientId: row.client_id,
+		...(approved ? {} : { reason: 'not_pending' }),
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return approved ? { kind: 'approved' } : { kind: 'not_found' }
 })
 
@@ -379,7 +381,7 @@ const decideAccountDeviceSignIn = Effect.fn(
 	const personId = personIdFromStored(input.user.personId)
 	const ip = getRequestIp(input.request) ?? undefined
 	const audit = (result: 'success' | 'failure', reason?: string) =>
-		void logAuditEvent({
+		logAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'account_device_verify',
@@ -387,14 +389,14 @@ const decideAccountDeviceSignIn = Effect.fn(
 			email: input.user.email,
 			ip,
 			...(reason ? { reason } : {}),
-		})
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 	if (input.decision === 'deny') {
 		const denied = yield* decideAccountDeviceAuthorization(env.APP_DB, {
 			id: row.id,
 			decision: 'denied',
 			userId: personId,
 		})
-		audit('success', 'denied')
+		yield* audit('success', 'denied')
 		return denied ? { kind: 'denied', account: true } : { kind: 'not_found' }
 	}
 	if (input.confirmFullAccount !== true) return { kind: 'confirm_required' }
@@ -405,12 +407,12 @@ const decideAccountDeviceSignIn = Effect.fn(
 	})
 	if (!verified) return { kind: 'email_unverified' }
 	const limit = yield* checkRateLimit(
-				env.APP_DB,
-				`oauth-device:account-approve:person:${personId}`,
-				accountDeviceApproveRateLimit,
-			)
+		env.APP_DB,
+		`oauth-device:account-approve:person:${personId}`,
+		accountDeviceApproveRateLimit,
+	)
 	if (!limit.allowed) {
-		audit('failure', 'rate_limited')
+		yield* audit('failure', 'rate_limited')
 		return {
 			kind: 'rate_limited',
 			retryAfterSeconds: limit.retryAfterSeconds ?? 60,
@@ -421,16 +423,19 @@ const decideAccountDeviceSignIn = Effect.fn(
 		decision: 'approved',
 		userId: personId,
 	})
-	audit(approved ? 'success' : 'failure', approved ? undefined : 'not_pending')
+	yield* audit(
+		approved ? 'success' : 'failure',
+		approved ? undefined : 'not_pending',
+	)
 	if (!approved) return { kind: 'not_found' }
 	waitUntil(
 		runEdge(
 			notifyAccountDeviceSignInApproved({
-						env,
-						requestUrl: input.request.url,
-						email: input.user.email,
-						row,
-					}),
+				env,
+				requestUrl: input.request.url,
+				email: input.user.email,
+				row,
+			}),
 		),
 	)
 	return { kind: 'approved', account: true }

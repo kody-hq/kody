@@ -143,18 +143,15 @@ export const mintDeviceGrantTokens = Effect.fn(
 		email,
 		ip: getRequestIp(input.request) ?? undefined,
 	})
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'oauth',
-				action: 'device_token',
-				result: 'success',
-				email,
-				ip: getRequestIp(input.request) ?? undefined,
-				clientId: row.client_id,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'oauth',
+		action: 'device_token',
+		result: 'success',
+		email,
+		ip: getRequestIp(input.request) ?? undefined,
+		clientId: row.client_id,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	const body = new URLSearchParams({
 		grant_type: 'authorization_code',
 		code,

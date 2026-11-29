@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { loadModuleSourceParser } from '#worker/module-source.ts'
 import { expect, test } from 'vitest'
 import {
@@ -16,7 +17,7 @@ import {
 	packageWebhookDefinitionSchema,
 } from './types.ts'
 
-const parser = await loadModuleSourceParser()
+const parser = await Effect.runPromise(loadModuleSourceParser())
 
 test('Standard Webhooks requires all replay headers and the fixed symmetric scheme', () => {
 	const webhook = {

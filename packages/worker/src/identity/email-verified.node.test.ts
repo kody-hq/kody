@@ -50,8 +50,8 @@ test('every email_verified_at write runs the shared onEmailVerified step', () =>
 		for (const step of steps) {
 			expect(
 				readFileSync(join(workerSrc, step), 'utf8'),
-				`${step} must await onEmailVerified`,
-			).toMatch(/await onEmailVerified\(/)
+				`${step} must yield onEmailVerified`,
+			).toMatch(/yield\* onEmailVerified\(/)
 		}
 	}
 })

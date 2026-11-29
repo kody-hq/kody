@@ -55,19 +55,16 @@ export const requestWebsiteEmailChange = Effect.fn(
 	const requestIp = getRequestIp(request) ?? undefined
 	const password = parsed.success ? parsed.value.password : ''
 	if (!parsed.success) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'account',
-						action: 'email_change_request',
-						result: 'failure',
-						email: user.email,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'invalid_payload',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'email_change_request',
+			result: 'failure',
+			email: user.email,
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'invalid_payload',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{ ok: false, error: 'Invalid request body.' },
 			400,
@@ -94,19 +91,16 @@ export const requestWebsiteEmailChange = Effect.fn(
 	}
 
 	if (!userRecord.email_verified_at) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'account',
-						action: 'email_change_request',
-						result: 'failure',
-						email: user.email,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'email_unverified',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'email_change_request',
+			result: 'failure',
+			email: user.email,
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'email_unverified',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{
 				ok: false,
@@ -117,20 +111,21 @@ export const requestWebsiteEmailChange = Effect.fn(
 	}
 
 	const rateLimitKey = `email-change:user:${user.userId}`
-	const rateLimit = yield* checkRateLimit(env.APP_DB, rateLimitKey, emailChangeRateLimitConfig)
+	const rateLimit = yield* checkRateLimit(
+		env.APP_DB,
+		rateLimitKey,
+		emailChangeRateLimitConfig,
+	)
 	if (!rateLimit.allowed) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'account',
-						action: 'email_change_request',
-						result: 'rate_limited',
-						email: user.email,
-						ip: requestIp,
-						path: url.pathname,
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'email_change_request',
+			result: 'rate_limited',
+			email: user.email,
+			ip: requestIp,
+			path: url.pathname,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{
 				ok: false,
@@ -149,20 +144,19 @@ export const requestWebsiteEmailChange = Effect.fn(
 		allowExampleDomain: isNonProductionRuntime(env),
 	})
 	if (!emailDecision.ok) {
-		yield* releaseRateLimit(env.APP_DB, rateLimitKey).pipe(Effect.catch(() => Effect.sync(() => (() => undefined)())))
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'account',
-						action: 'email_change_request',
-						result: 'failure',
-						email: user.email,
-						ip: requestIp,
-						path: url.pathname,
-						reason: emailDecision.code,
-					}),
-			{ startImmediately: true },
+		yield* releaseRateLimit(env.APP_DB, rateLimitKey).pipe(
+			Effect.catch(() => Effect.sync(() => (() => undefined)())),
 		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'email_change_request',
+			result: 'failure',
+			email: user.email,
+			ip: requestIp,
+			path: url.pathname,
+			reason: emailDecision.code,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{
 				ok: false,
@@ -177,21 +171,21 @@ export const requestWebsiteEmailChange = Effect.fn(
 	}
 	const newEmail = emailDecision.email
 
-	const passwordValid = yield* verifyPassword(password, userRecord.password_hash)
+	const passwordValid = yield* verifyPassword(
+		password,
+		userRecord.password_hash,
+	)
 	if (!passwordValid) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'account',
-						action: 'email_change_request',
-						result: 'failure',
-						email: user.email,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'invalid_password',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'email_change_request',
+			result: 'failure',
+			email: user.email,
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'invalid_password',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{
 				ok: false,
@@ -214,19 +208,16 @@ export const requestWebsiteEmailChange = Effect.fn(
 		? existingUser.id !== user.userId
 		: yield* isEmailReservedForOtherAccount(env.APP_DB, newEmail, user.userId)
 	if (reservedByOther) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'account',
-						action: 'email_change_request',
-						result: 'failure',
-						email: user.email,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'email_exists',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'email_change_request',
+			result: 'failure',
+			email: user.email,
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'email_exists',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{ ok: false, error: 'Email already registered.' },
 			409,
@@ -235,19 +226,21 @@ export const requestWebsiteEmailChange = Effect.fn(
 
 	const result1 = yield* Effect.gen(function* () {
 		yield* createEmailChangeVerification({
-					env,
-					userId: user.userId,
-					currentEmail: user.email,
-					newEmail,
-					requestUrl: url,
-				})
+			env,
+			userId: user.userId,
+			currentEmail: user.email,
+			newEmail,
+			requestUrl: url,
+		})
 	}).pipe(
 		Effect.catchCause((cause2) =>
 			Cause.hasInterrupts(cause2)
 				? Effect.failCause(cause2)
 				: Effect.gen(function* () {
 						const error = Cause.squash(cause2)
-						yield* releaseRateLimit(env.APP_DB, rateLimitKey).pipe(Effect.catch(() => Effect.sync(() => (() => undefined)())))
+						yield* releaseRateLimit(env.APP_DB, rateLimitKey).pipe(
+							Effect.catch(() => Effect.sync(() => (() => undefined)())),
+						)
 						const uniqueField = getUniqueConstraintField(error)
 						if (uniqueField === 'new_email') {
 							return {
@@ -258,19 +251,16 @@ export const requestWebsiteEmailChange = Effect.fn(
 							} as const
 						}
 						console.error('Failed to request email change:', error)
-						yield* Effect.forkDetach(
-							logAuditEvent({
-										db: auditDatabaseFromEnv(env),
-										category: 'account',
-										action: 'email_change_request',
-										result: 'failure',
-										email: user.email,
-										ip: requestIp,
-										path: url.pathname,
-										reason: 'send_failed',
-									}),
-							{ startImmediately: true },
-						)
+						yield* logAuditEvent({
+							db: auditDatabaseFromEnv(env),
+							category: 'account',
+							action: 'email_change_request',
+							result: 'failure',
+							email: user.email,
+							ip: requestIp,
+							path: url.pathname,
+							reason: 'send_failed',
+						}).pipe(Effect.forkDetach({ startImmediately: true }))
 						return {
 							value: authOperationResult(
 								{
@@ -286,19 +276,16 @@ export const requestWebsiteEmailChange = Effect.fn(
 	)
 	if (result1) return result1.value
 
-	yield* Effect.forkDetach(
-		logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'account',
-					action: 'email_change_request',
-					result: 'success',
-					email: user.email,
-					ip: requestIp,
-					path: url.pathname,
-					reason: `new_email=${newEmail}`,
-				}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'account',
+		action: 'email_change_request',
+		result: 'success',
+		email: user.email,
+		ip: requestIp,
+		path: url.pathname,
+		reason: `new_email=${newEmail}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return authOperationResult({
 		ok: true,
 		formerEmailRemainsClaimed: true,

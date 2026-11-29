@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -12,13 +13,23 @@ const mockModule = vi.hoisted(() => ({
 	loadPublishedEntityManifest: vi.fn(),
 }))
 
+const mockEffect =
+	(mock: (...args: Array<unknown>) => unknown) =>
+	(...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(mock(...args)),
+			catch: (cause) => cause,
+		})
+
 vi.mock('#worker/repo/entity-sources.ts', () => ({
-	getEntitySourceById: mockModule.getEntitySourceById,
+	getEntitySourceById: mockEffect(mockModule.getEntitySourceById),
 }))
 
 vi.mock('#worker/repo/published-source.ts', () => ({
-	loadPublishedEntitySource: mockModule.loadPublishedEntitySource,
-	loadPublishedEntityManifest: mockModule.loadPublishedEntityManifest,
+	loadPublishedEntitySource: mockEffect(mockModule.loadPublishedEntitySource),
+	loadPublishedEntityManifest: mockEffect(
+		mockModule.loadPublishedEntityManifest,
+	),
 }))
 
 const {

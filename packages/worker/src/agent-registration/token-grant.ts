@@ -92,9 +92,7 @@ export const handleAgentClaimTokenRequest = Effect.fn(
 	if (!userId || !orgId) {
 		return oauthErrorResponse('invalid_grant', 'This claim is incomplete.')
 	}
-	if (
-		!(yield* loadLiveOrgBindingForOrg(env.APP_DB, userId, orgId))
-	) {
+	if (!(yield* loadLiveOrgBindingForOrg(env.APP_DB, userId, orgId))) {
 		return oauthErrorResponse(
 			'access_denied',
 			'The person no longer has access to the selected organization.',
@@ -143,16 +141,13 @@ export const handleAgentClaimTokenRequest = Effect.fn(
 		),
 	)
 	if (result1) return result1.value
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'oauth',
-				action: 'agent_registration_token',
-				result: 'success',
-				ip: getRequestIp(input.request) ?? undefined,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'oauth',
+		action: 'agent_registration_token',
+		result: 'success',
+		ip: getRequestIp(input.request) ?? undefined,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	const expiresIn = Math.max(
 		0,
 		Math.floor(

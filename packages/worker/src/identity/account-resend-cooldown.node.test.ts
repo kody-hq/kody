@@ -1,24 +1,31 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({ allowed: vi.fn(), send: vi.fn() }))
 vi.mock('#app/authenticated-user.ts', () => ({
-	readAuthenticatedAppUser: async () => ({
-		userId: 7,
-		email: 'person@example.com',
-		emailVerified: false,
-		mcpUser: { userId: 'a'.repeat(64) },
-	}),
+	readAuthenticatedAppUser: () =>
+		Effect.succeed({
+			userId: 7,
+			email: 'person@example.com',
+			emailVerified: false,
+			mcpUser: { userId: 'a'.repeat(64) },
+		}),
 }))
 vi.mock('#app/email-verification.ts', () => ({
-	createEmailVerification: state.send,
+	createEmailVerification: (...args: Array<unknown>) =>
+		Effect.promise(() => state.send(...args)),
 }))
 vi.mock('#worker/account/deletion-state.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
-	assertAccountWritableDb: async () => {},
+	assertAccountWritableDb: () => Effect.void,
 }))
 vi.mock('#worker/email/verification-delivery.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
-	assertVerificationResendAllowed: state.allowed,
+	assertVerificationResendAllowed: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => state.allowed(...args),
+			catch: (cause) => cause,
+		}),
 }))
 import { EmailVerificationSendBlockedError } from '#worker/email/verification-delivery.ts'
 import { resendWebsiteVerification } from './account-resend-verification-operations.ts'

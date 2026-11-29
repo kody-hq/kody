@@ -27,11 +27,13 @@ async function seedPersonUser(input: { username: string; email: string }) {
 	)
 		.bind(input.username, input.email, new Date().toISOString(), stableUserId)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId,
-		username: input.username,
-		plan: 'max',
-	})
+	await runEdge(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId,
+			username: input.username,
+			plan: 'max',
+		}),
+	)
 	return { username: input.username, email: input.email, stableUserId }
 }
 
@@ -48,10 +50,12 @@ function orgBoundRequest(
 }
 
 test('resolvePackageOwnerContext owns packages in the org the request is bound to', async () => {
-	await ensureUsersTestSchema({
-		db: env.APP_DB,
-		columns: ['email_verified_at'],
-	})
+	await runEdge(
+		ensureUsersTestSchema({
+			db: env.APP_DB,
+			columns: ['email_verified_at'],
+		}),
+	)
 	const person = await seedPersonUser({
 		username: personUsername(),
 		email: `owner-${crypto.randomUUID()}@example.com`,

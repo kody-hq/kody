@@ -2,12 +2,17 @@ import * as Exit from 'effect/Exit'
 import * as Request from 'effect/Request'
 import * as RequestResolver from 'effect/RequestResolver'
 import * as Effect from 'effect/Effect'
+import * as Schedule from 'effect/Schedule'
+import {
+	d1LockRetryBaseDelayMs,
+	d1LockRetryMaxAttempts,
+	isRetryableD1LockError,
+} from '#worker/d1-retry.ts'
 import {
 	toPinnedSourceView,
 	toServingSourceView,
 	toUnheldSourceView,
 } from '#worker/repo/serving-commit.ts'
-import { runD1WithRetry } from '#worker/d1-retry.ts'
 import {
 	getEntitySourceById,
 	listEntitySourcesByIds,
@@ -123,11 +128,19 @@ class PackageSourceRowRequest extends Request.Class<
 	unknown
 > {}
 
+const retrySourceRowRead = <A>(read: Effect.Effect<A, unknown>) =>
+	read.pipe(
+		Effect.retry({
+			schedule: Schedule.exponential(d1LockRetryBaseDelayMs),
+			times: d1LockRetryMaxAttempts - 1,
+			while: isRetryableD1LockError,
+		}),
+	)
+
 const listPackageSourceRows = (
 	db: D1Database,
 	sourceIds: ReadonlyArray<string>,
-) =>
-	runD1WithRetry(() => listEntitySourcesByIds(db, sourceIds))
+) => retrySourceRowRead(listEntitySourcesByIds(db, sourceIds))
 
 const packageSourceRowResolver = RequestResolver.makeGrouped<
 	PackageSourceRowRequest,
@@ -198,7 +211,9 @@ export const loadPackageSourceRowsForUser = Effect.fn(
 	const [singleId] = uniqueIds
 	const rows =
 		uniqueIds.length === 1 && singleId
-			? yield* runD1WithRetry(() => getEntitySourceById(input.env.APP_DB, singleId)).pipe(Effect.map((row) => (row ? [row] : [])))
+			? yield* retrySourceRowRead(
+					getEntitySourceById(input.env.APP_DB, singleId),
+				).pipe(Effect.map((row) => (row ? [row] : [])))
 			: yield* listPackageSourceRows(input.env.APP_DB, uniqueIds)
 	const byId = new Map<string, EntitySourceRow>()
 	for (const row of rows) {
@@ -250,11 +265,11 @@ const loadPackageSourceUncached = Effect.fn('source.loadPackageSourceUncached')(
 	}): Effect.fn.Return<LoadedPackageSource, unknown> {
 		void input.baseUrl
 		const published = yield* loadPublishedEntitySource({
-				env: input.env,
-				userId: input.userId,
-				sourceId: input.source.id,
-				source: input.source,
-			})
+			env: input.env,
+			userId: input.userId,
+			sourceId: input.source.id,
+			source: input.source,
+		})
 		return finalizeLoadedSource({
 			source: input.source,
 			manifest: parsePackageManifest({
@@ -459,11 +474,11 @@ export const loadPackageManifestForSource = Effect.fn(
 	})
 	if (!cacheKey) {
 		const published = yield* loadPublishedEntityManifest({
-				env: input.env,
-				userId: input.userId,
-				sourceId: source.id,
-				source,
-			})
+			env: input.env,
+			userId: input.userId,
+			sourceId: source.id,
+			source,
+		})
 		return Object.freeze({
 			source,
 			manifest: parsePackageManifest({
@@ -477,11 +492,11 @@ export const loadPackageManifestForSource = Effect.fn(
 		create: () =>
 			Effect.gen(function* () {
 				const published = yield* loadPublishedEntityManifest({
-						env: input.env,
-						userId: input.userId,
-						sourceId: source.id,
-						source,
-					})
+					env: input.env,
+					userId: input.userId,
+					sourceId: source.id,
+					source,
+				})
 				return Object.freeze({
 					source,
 					manifest: parsePackageManifest({

@@ -220,17 +220,14 @@ export const handleAgentIdentityRequest = Effect.fn(
 		maxLifetimeSeconds: lifetime.maxLifetimeSeconds,
 		now,
 	})
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'oauth',
-				action: 'agent_registration',
-				result: 'success',
-				email: claimEmail,
-				ip,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'oauth',
+		action: 'agent_registration',
+		result: 'success',
+		email: claimEmail,
+		ip,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	const row = yield* findAgentRegistrationByClaimTokenHash(
 		env.APP_DB,
 		yield* hashAgentRegistrationSecret(claimToken),

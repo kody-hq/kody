@@ -81,18 +81,15 @@ export const completeOauthPendingSignup = Effect.fn(
 
 	const pending = yield* readOauthPendingSignup(request)
 	if (!pending) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'oauth_signup',
-						result: 'failure',
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'pending_missing_or_expired',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'oauth_signup',
+			result: 'failure',
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'pending_missing_or_expired',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{
 				ok: false as const,
@@ -110,23 +107,17 @@ export const completeOauthPendingSignup = Effect.fn(
 			: typeof body.pendingCsrf === 'string'
 				? body.pendingCsrf
 				: ''
-	if (
-		!csrf ||
-		!(yield* timingSafeEqualString(csrf, pending.csrf))
-	) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'oauth_signup',
-						result: 'failure',
-						email: pending.email,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'pending_csrf_mismatch',
-					}),
-			{ startImmediately: true },
-		)
+	if (!csrf || !(yield* timingSafeEqualString(csrf, pending.csrf))) {
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'oauth_signup',
+			result: 'failure',
+			email: pending.email,
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'pending_csrf_mismatch',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{
 				ok: false as const,
@@ -182,19 +173,16 @@ export const completeOauthPendingSignup = Effect.fn(
 				{ status: created.reason === 'username_exists' ? 409 : 400 },
 			)
 		}
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'oauth_signup',
-						result: 'failure',
-						email: pending.email,
-						ip: requestIp,
-						path: url.pathname,
-						reason: created.reason,
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'oauth_signup',
+			result: 'failure',
+			email: pending.email,
+			ip: requestIp,
+			path: url.pathname,
+			reason: created.reason,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{
 				ok: false as const,
@@ -220,17 +208,14 @@ export const completeOauthPendingSignup = Effect.fn(
 	if (yield* isTwoFactorEnabled(env.APP_DB, created.user.id)) {
 		setVerifySessionSecret(env.COOKIE_SECRET)
 		const verifyCookie = yield* createVerifySessionCookie(
-					{
-						stableUserId,
-						email: created.user.email,
-						rememberMe: false,
-					},
-					secure,
-				)
-		appendCookies(headers, [
-			verifyCookie,
-			yield* destroyAuthCookie(secure),
-		])
+			{
+				stableUserId,
+				email: created.user.email,
+				rememberMe: false,
+			},
+			secure,
+		)
+		appendCookies(headers, [verifyCookie, yield* destroyAuthCookie(secure)])
 		appendCookies(headers, [
 			serializeReferralCookie({ code: null, secure }),
 			serializeFirstTouchAttributionCookie({ attribution: null, secure }),
@@ -248,19 +233,19 @@ export const completeOauthPendingSignup = Effect.fn(
 	}
 
 	const sessionCookie = yield* createAuthCookie(
-				{ stableUserId, email: created.user.email, rememberMe: false },
-				secure,
-			)
+		{ stableUserId, email: created.user.email, rememberMe: false },
+		secure,
+	)
 	yield* touchLastActiveAt(env.APP_DB, { stableUserId })
 	yield* Effect.gen(function* () {
 		const value1 = yield* loadPersonalOrgIdForPerson(
-					env.APP_DB,
-					personIdFromStored(created.user.stable_user_id),
-				)
+			env.APP_DB,
+			personIdFromStored(created.user.stable_user_id),
+		)
 		return yield* reconcileSignupWelcomeCreditsIfPending({
-					db: env.APP_DB,
-					userId: value1,
-				})
+			db: env.APP_DB,
+			userId: value1,
+		})
 	})
 	appendCookies(headers, [
 		sessionCookie,

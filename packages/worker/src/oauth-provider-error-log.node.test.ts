@@ -1,5 +1,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { expect, test } from 'vitest'
+import * as Effect from 'effect/Effect'
+import { beforeEach, expect, test } from 'vitest'
 import { consoleInfo } from '#worker/test-support/console-spies.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import {
@@ -9,6 +10,12 @@ import {
 	safeClientIdFromBasicAuthorization,
 	shouldReportOAuthProviderError,
 } from '#worker/oauth-provider-error-log.ts'
+
+beforeEach(() => {
+	logAuditEventSpy.mockReturnValue(
+		Effect.succeed({ persisted: false, failedSinks: [] }),
+	)
+})
 
 test('shouldReportOAuthProviderError keeps refresh and invalid_grant reasons', () => {
 	expect(

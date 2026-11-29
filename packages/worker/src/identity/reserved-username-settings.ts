@@ -1,8 +1,6 @@
-// effect-edge: reserved username memo accepts a Promise loader
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	d1,
 	kv as kvEffect,
@@ -134,14 +132,9 @@ export const loadReservedUsernameRecord = Effect.fn(
 	env: ReservedUsernamesEnv,
 ): Effect.fn.Return<ReservedUsernamesRecord, unknown> {
 	return yield* reservedUsernameRecords.for(env).getOrCreate({
-				cacheKey: reservedUsernameRecordKey,
-				create: () =>
-					runEdge(
-						Effect.gen(function* () {
-							return yield* loadReservedUsernameRecordUncached(env)
-						}),
-					),
-			})
+		cacheKey: reservedUsernameRecordKey,
+		create: () => loadReservedUsernameRecordUncached(env),
+	})
 })
 
 export const isEffectivelyReservedUsername = Effect.fn(

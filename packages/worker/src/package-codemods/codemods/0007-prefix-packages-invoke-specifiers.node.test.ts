@@ -559,8 +559,10 @@ await packages?.invoke(\`@\${owner}/pkg/run\`, options)
 	expect(inline.match(/`/g)).toHaveLength(2)
 	expect(inline).toContain('/** @type {any} */')
 	expect(inline).not.toContain('`kody:@${string}/${string}`')
-	await parseModuleSource(
-		inline.slice(inline.indexOf('`') + 1, inline.lastIndexOf('`')),
+	await runEdge(
+		parseModuleSource(
+			inline.slice(inline.indexOf('`') + 1, inline.lastIndexOf('`')),
+		),
 	)
 })
 

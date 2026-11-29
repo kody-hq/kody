@@ -34,6 +34,9 @@ export const stampFirstMcpConnected = Effect.fn(
 ): Effect.fn.Return<void, unknown> {
 	yield* Effect.gen(function* () {
 		const at = yield* nowIso(input.at)
+		const updatedAt = utcSqliteTimestamp(
+			new Date(yield* Clock.currentTimeMillis),
+		)
 		const clientName =
 			typeof input.clientName === 'string' && input.clientName.trim()
 				? input.clientName.trim().slice(0, 200)
@@ -68,7 +71,7 @@ export const stampFirstMcpConnected = Effect.fn(
 						OR date(last_active_at) < date(?1)
 					)${andLiveDeletedAtSql()}`,
 				)
-				.bind(at, clientName, utcSqliteTimestamp(), input.stableUserId)
+				.bind(at, clientName, updatedAt, input.stableUserId)
 				.run(),
 		).pipe(Effect.mapError(outboundCause))
 	}).pipe(
@@ -244,10 +247,13 @@ const claimActivationStamp = Effect.fn(
 ): Effect.fn.Return<boolean, unknown> {
 	const result8 = yield* Effect.gen(function* () {
 		const at = yield* nowIso(input.at)
+		const updatedAt = utcSqliteTimestamp(
+			new Date(yield* Clock.currentTimeMillis),
+		)
 		const result = yield* d1('activation-stamps.claimActivationStamp.run', () =>
 			db
 				.prepare(activationClaimSql(input.column))
-				.bind(at, utcSqliteTimestamp(), input.stableUserId)
+				.bind(at, updatedAt, input.stableUserId)
 				.run(),
 		).pipe(Effect.mapError(outboundCause))
 		const first = (result.meta?.changes ?? 0) > 0
@@ -383,6 +389,9 @@ export const touchLastActiveAt = Effect.fn(
 ): Effect.fn.Return<void, unknown> {
 	yield* Effect.gen(function* () {
 		const at = yield* nowIso(input.at)
+		const updatedAt = utcSqliteTimestamp(
+			new Date(yield* Clock.currentTimeMillis),
+		)
 		yield* d1('activation-stamps.touchLastActiveAt.run', () =>
 			db
 				.prepare(
@@ -392,7 +401,7 @@ export const touchLastActiveAt = Effect.fn(
 				WHERE stable_user_id = ?3
 					AND (last_active_at IS NULL OR date(last_active_at) < date(?1))${andLiveDeletedAtSql()}`,
 				)
-				.bind(at, utcSqliteTimestamp(), input.stableUserId)
+				.bind(at, updatedAt, input.stableUserId)
 				.run(),
 		).pipe(Effect.mapError(outboundCause))
 	}).pipe(

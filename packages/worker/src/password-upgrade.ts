@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
 import {
 	outbound,
 	outboundCause,
@@ -27,6 +28,7 @@ export const upgradePasswordHashIfNeeded = Effect.fn(
 ) {
 	if (!passwordHashNeedsUpgrade(storedHash)) return
 	const passwordHash = yield* createPasswordHash(verifiedPassword)
+	const updatedAt = utcSqliteTimestamp(new Date(yield* Clock.currentTimeMillis))
 	yield* outbound(
 		'password-upgrade.upgradePasswordHashIfNeeded.updateMany',
 		() =>
@@ -34,7 +36,7 @@ export const upgradePasswordHashIfNeeded = Effect.fn(
 				usersTable,
 				{
 					password_hash: passwordHash,
-					updated_at: utcSqliteTimestamp(),
+					updated_at: updatedAt,
 				},
 				{ where: { id: userId, password_hash: storedHash } },
 			),

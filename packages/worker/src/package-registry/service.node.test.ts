@@ -79,11 +79,13 @@ const { mockModule, pickMocks, pickEffects } = vi.hoisted(() => {
 
 vi.mock('./manifest.ts', () => pickMocks('buildPackageSearchProjection'))
 vi.mock('#worker/package-runtime/package-app-profile-publish.ts', () =>
-	pickMocks('reconcileFirstPublishedPackageAppProfile'),
+	pickEffects('reconcileFirstPublishedPackageAppProfile'),
 )
 vi.mock('./embed.ts', () => pickMocks('buildSavedPackageEmbedText'))
 vi.mock('#worker/package-runtime/published-bundle-artifacts.ts', () => ({
-	rebuildPublishedPackageArtifacts: mockModule.buildPublishedPackageArtifacts,
+	rebuildPublishedPackageArtifacts: pickEffects(
+		'buildPublishedPackageArtifacts',
+	).buildPublishedPackageArtifacts,
 }))
 vi.mock('#worker/package-runtime/module-graph.ts', () => ({
 	buildKodyAppBundle: vi.fn(),
@@ -97,7 +99,7 @@ vi.mock('#worker/storage-runner.ts', async (importOriginal) => ({
 	},
 }))
 vi.mock('#worker/package-config-cleanup.ts', () =>
-	pickMocks(
+	pickEffects(
 		'deleteAllPackageScopedSecrets',
 		'removeAllSecretApprovalsForPackage',
 	),
@@ -110,7 +112,7 @@ vi.mock('#worker/package-registry/package-skills.ts', () => ({
 	...pickMocks('buildPackageSkillsIndex'),
 }))
 vi.mock('#worker/package-invocations/subscription-topic-cache.ts', () =>
-	pickMocks('refreshPackageSubscriptionTopicMap'),
+	pickEffects('refreshPackageSubscriptionTopicMap'),
 )
 vi.mock('./repo.ts', () =>
 	pickEffects(
@@ -134,38 +136,42 @@ vi.mock('./search-index-debt.ts', () =>
 	pickEffects('scheduleSavedPackageSearchIndexUpsert'),
 )
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
-	jobsData: () => ({
-		deleteJob: mockModule.deleteJobRow,
-		listJobsForUser: mockModule.listJobRowsByUserId,
-	}),
+	jobsData: () => {
+		const effects = pickEffects('deleteJobRow', 'listJobRowsByUserId')
+		return {
+			deleteJob: effects.deleteJobRow,
+			listJobsForUser: effects.listJobRowsByUserId,
+		}
+	},
 }))
 vi.mock('#worker/jobs/manager-client.ts', () =>
-	pickMocks('syncJobManagerAlarm'),
+	pickEffects('syncJobManagerAlarm'),
 )
 vi.mock('#worker/repo/package-serving-update.ts', () => ({
-	updatePackageServing: mockModule.syncPublishedPackageJobs,
+	updatePackageServing: pickEffects('syncPublishedPackageJobs')
+		.syncPublishedPackageJobs,
 }))
 vi.mock('#worker/repo/artifact-repo-cleanup.ts', () =>
-	pickMocks('cleanupArtifactReposForPackage'),
+	pickEffects('cleanupArtifactReposForPackage'),
 )
 vi.mock('#worker/repo/entity-sources.ts', () =>
-	pickMocks('deleteEntitySource', 'getEntitySourceByIdForUser'),
+	pickEffects('deleteEntitySource', 'getEntitySourceByIdForUser'),
 )
 vi.mock('#worker/community/repo.ts', () =>
-	pickMocks(
+	pickEffects(
 		'getCommunityListingByOwnerAndPackage',
 		'deleteCommunityForksForPackage',
 	),
 )
 vi.mock('#app/data-cache.ts', () => pickMocks('invalidateCommunityPublicCache'))
 vi.mock('#worker/community/service.ts', () =>
-	pickMocks('unpublishCommunityListing'),
+	pickEffects('unpublishCommunityListing'),
 )
 vi.mock('#worker/kit/subscriber-sync.ts', () =>
 	pickMocks('scheduleKitSubscriberSync'),
 )
 vi.mock('#worker/identity/activation-stamps.ts', () =>
-	pickMocks('stampFirstSavedPackage'),
+	pickEffects('stampFirstSavedPackage'),
 )
 
 const {

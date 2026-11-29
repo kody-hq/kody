@@ -1,21 +1,24 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 
 vi.mock('#worker/repo/published-source.ts', () => ({
-	loadPublishedEntitySource: vi.fn(),
-	loadPublishedEntityManifest: vi.fn(async (input: { sourceId: string }) => ({
-		content: JSON.stringify({
-			name: `@kentcdodds/${input.sourceId}`,
-			exports: { '.': './index.js' },
-			kody: {
-				id: input.sourceId,
-				description: 'Batched source fixture',
-			},
+	loadPublishedEntitySource: vi.fn(() => Effect.void),
+	loadPublishedEntityManifest: vi.fn((input: { sourceId: string }) =>
+		Effect.succeed({
+			content: JSON.stringify({
+				name: `@kentcdodds/${input.sourceId}`,
+				exports: { '.': './index.js' },
+				kody: {
+					id: input.sourceId,
+					description: 'Batched source fixture',
+				},
+			}),
 		}),
-	})),
+	),
 }))
 
 const {

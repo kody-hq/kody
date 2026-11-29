@@ -73,10 +73,10 @@ export const handleDeviceAuthorizationRequest = Effect.fn(
 	const appOrigin = getAppBaseUrl({ env, requestUrl: request.url })
 	const ip = getRequestIp(request) ?? 'unknown'
 	const limit = yield* checkRateLimit(
-				env.APP_DB,
-				`oauth-device:start:ip:${ip}`,
-				deviceAuthorizationStartRateLimit,
-			)
+		env.APP_DB,
+		`oauth-device:start:ip:${ip}`,
+		deviceAuthorizationStartRateLimit,
+	)
 	if (!limit.allowed) {
 		return oauthErrorResponse(
 			'slow_down',
@@ -97,18 +97,15 @@ export const handleDeviceAuthorizationRequest = Effect.fn(
 		return oauthErrorResponse('invalid_request', 'client_id is required.')
 	}
 	if (!isDeviceGrantClientAllowed(appOrigin, clientId)) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'oauth',
-						action: 'device_authorization',
-						result: 'failure',
-						ip,
-						clientId,
-						reason: 'unauthorized_client',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'oauth',
+			action: 'device_authorization',
+			result: 'failure',
+			ip,
+			clientId,
+			reason: 'unauthorized_client',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return oauthErrorResponse(
 			'unauthorized_client',
 			deviceGrantUnauthorizedClientMessage,
@@ -155,17 +152,14 @@ export const handleDeviceAuthorizationRequest = Effect.fn(
 			503,
 		)
 	}
-	yield* Effect.forkDetach(
-		logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'oauth',
-					action: 'device_authorization',
-					result: 'success',
-					ip,
-					clientId,
-				}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'oauth',
+		action: 'device_authorization',
+		result: 'success',
+		ip,
+		clientId,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	const displayCode = formatUserCode(userCode)
 	const verificationUri = new URL(oauthPaths.device, appOrigin)
 	const verificationUriComplete = new URL(verificationUri)

@@ -158,13 +158,13 @@ export const authenticateWebsite = Effect.fn(
 	const db = createDb(env.APP_DB)
 
 	const protection = yield* checkPublicFormProtection({
-				env,
-				request,
-				body:
-					typeof body === 'object' && body !== null
-						? (body as Record<string, unknown>)
-						: {},
-			})
+		env,
+		request,
+		body:
+			typeof body === 'object' && body !== null
+				? (body as Record<string, unknown>)
+				: {},
+	})
 	if (!protection.ok)
 		return authOperationResult({ error: protection.error }, 400)
 
@@ -211,19 +211,16 @@ export const authenticateWebsite = Effect.fn(
 	const rememberMe = normalizedMode === 'login' && rememberMeValue === true
 
 	if (!normalizedEmail || !normalizedPassword) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'authenticate',
-					result: 'failure',
-					email: normalizedEmail || undefined,
-					ip: requestIp,
-					path: url.pathname,
-					reason: 'missing_fields',
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'authenticate',
+			result: 'failure',
+			email: normalizedEmail || undefined,
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'missing_fields',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{ error: 'Email, password, and mode are required.' },
 			{ status: 400 },
@@ -235,36 +232,30 @@ export const authenticateWebsite = Effect.fn(
 			env,
 		)
 		if (usernameError) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'signup',
-						result: 'failure',
-						email: normalizedEmail,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'invalid_username',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'signup',
+				result: 'failure',
+				email: normalizedEmail,
+				ip: requestIp,
+				path: url.pathname,
+				reason: 'invalid_username',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return authOperationResult({ error: usernameError }, { status: 400 })
 		}
 		const passwordError = getPasswordPolicyError(normalizedPassword)
 		if (passwordError) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'signup',
-						result: 'failure',
-						email: normalizedEmail,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'weak_password',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'signup',
+				result: 'failure',
+				email: normalizedEmail,
+				ip: requestIp,
+				path: url.pathname,
+				reason: 'weak_password',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return authOperationResult({ error: passwordError }, { status: 400 })
 		}
 	}
@@ -280,11 +271,11 @@ export const authenticateWebsite = Effect.fn(
 		if (deletedHolder) {
 			yield* Effect.gen(function* () {
 				yield* createDeletedAccountReleaseVerification({
-							env,
-							deletedUserId: deletedHolder.id,
-							email: normalizedEmail,
-							requestUrl: url,
-						})
+					env,
+					deletedUserId: deletedHolder.id,
+					email: normalizedEmail,
+					requestUrl: url,
+				})
 			}).pipe(
 				Effect.catchCause((cause2) =>
 					Cause.hasInterrupts(cause2)
@@ -295,36 +286,30 @@ export const authenticateWebsite = Effect.fn(
 							}),
 				),
 			)
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'signup',
-						result: 'failure',
-						email: normalizedEmail,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'deleted_account_holds_email',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'signup',
+				result: 'failure',
+				email: normalizedEmail,
+				ip: requestIp,
+				path: url.pathname,
+				reason: 'deleted_account_holds_email',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return authOperationResult(signupAcceptedBody(normalizedMode))
 		}
 
 		if (yield* isUsernameClaimedInIdentity(env.APP_DB, normalizedUsername)) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'signup',
-						result: 'failure',
-						email: normalizedEmail,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'username_exists',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'signup',
+				result: 'failure',
+				email: normalizedEmail,
+				ip: requestIp,
+				path: url.pathname,
+				reason: 'username_exists',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return authOperationResult(
 				{ error: 'Username already registered.' },
 				{ status: 409 },
@@ -335,19 +320,16 @@ export const authenticateWebsite = Effect.fn(
 			allowExampleDomain: isNonProductionRuntime(env),
 		})
 		if (!emailDecision.ok) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'signup',
-						result: 'failure',
-						email: normalizedEmail,
-						ip: requestIp,
-						path: url.pathname,
-						reason: emailDecision.code,
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'signup',
+				result: 'failure',
+				email: normalizedEmail,
+				ip: requestIp,
+				path: url.pathname,
+				reason: emailDecision.code,
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return authOperationResult(
 				{
 					error: emailDecision.error,
@@ -361,26 +343,23 @@ export const authenticateWebsite = Effect.fn(
 		}
 
 		const verificationSend = yield* inspectVerificationEmailSend({
-					db: env.APP_DB,
-					email: emailDecision.email,
-				})
+			db: env.APP_DB,
+			email: emailDecision.email,
+		})
 		if (!verificationSend.ok) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'signup',
-						result:
-							verificationSend.code === 'verification_email_cap'
-								? 'rate_limited'
-								: 'failure',
-						email: normalizedEmail,
-						ip: requestIp,
-						path: url.pathname,
-						reason: verificationSend.code,
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'signup',
+				result:
+					verificationSend.code === 'verification_email_cap'
+						? 'rate_limited'
+						: 'failure',
+				email: normalizedEmail,
+				ip: requestIp,
+				path: url.pathname,
+				reason: verificationSend.code,
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return authOperationResult(
 				{
 					error: verificationSend.error,
@@ -412,19 +391,16 @@ export const authenticateWebsite = Effect.fn(
 			{ timeout: 5000 },
 		).pipe(Effect.mapError(outboundCause))
 		if (existingUser && !existingUser.deleted_at) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'signup',
-						result: 'failure',
-						email: normalizedEmail,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'email_exists',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'signup',
+				result: 'failure',
+				email: normalizedEmail,
+				ip: requestIp,
+				path: url.pathname,
+				reason: 'email_exists',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return authOperationResult(signupAcceptedBody(normalizedMode))
 		}
 
@@ -437,34 +413,28 @@ export const authenticateWebsite = Effect.fn(
 		}
 		if (!allocated.ok) {
 			if (allocated.reason === 'current_email') {
-				yield* Effect.forkDetach(
-					logAuditEvent({
-							db: auditDatabaseFromEnv(env),
-							category: 'auth',
-							action: 'signup',
-							result: 'failure',
-							email: normalizedEmail,
-							ip: requestIp,
-							path: url.pathname,
-							reason: 'email_exists',
-						}),
-					{ startImmediately: true },
-				)
+				yield* logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'auth',
+					action: 'signup',
+					result: 'failure',
+					email: normalizedEmail,
+					ip: requestIp,
+					path: url.pathname,
+					reason: 'email_exists',
+				}).pipe(Effect.forkDetach({ startImmediately: true }))
 				return authOperationResult(signupAcceptedBody(normalizedMode))
 			}
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'signup',
-						result: 'failure',
-						email: normalizedEmail,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'former_email_claimed',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'signup',
+				result: 'failure',
+				email: normalizedEmail,
+				ip: requestIp,
+				path: url.pathname,
+				reason: 'former_email_claimed',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return authOperationResult(
 				{
 					error: formerEmailClaimedSignupMessage,
@@ -530,19 +500,16 @@ export const authenticateWebsite = Effect.fn(
 								uniqueField === 'personal_org_id'
 							) {
 								const conflict = signupUniqueConflict(uniqueField)
-								yield* Effect.forkDetach(
-									logAuditEvent({
-												db: auditDatabaseFromEnv(env),
-												category: 'auth',
-												action: 'signup',
-												result: 'failure',
-												email: normalizedEmail,
-												ip: requestIp,
-												path: url.pathname,
-												reason: conflict.reason,
-											}),
-									{ startImmediately: true },
-								)
+								yield* logAuditEvent({
+									db: auditDatabaseFromEnv(env),
+									category: 'auth',
+									action: 'signup',
+									result: 'failure',
+									email: normalizedEmail,
+									ip: requestIp,
+									path: url.pathname,
+									reason: conflict.reason,
+								}).pipe(Effect.forkDetach({ startImmediately: true }))
 								// A concurrent signup that lost the race on `email` must not
 								// leak the address either; only public identifiers get a 409.
 								if (uniqueField === 'email') {
@@ -571,19 +538,16 @@ export const authenticateWebsite = Effect.fn(
 		)
 		if (result3) return result3.value
 		if (!record) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'signup',
-						result: 'failure',
-						email: normalizedEmail,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'insert_failed',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'signup',
+				result: 'failure',
+				email: normalizedEmail,
+				ip: requestIp,
+				path: url.pathname,
+				reason: 'insert_failed',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return authOperationResult(
 				{ error: 'Unable to create account.' },
 				{ status: 500 },
@@ -593,13 +557,13 @@ export const authenticateWebsite = Effect.fn(
 		const signupUser = record
 		const result5 = yield* Effect.gen(function* () {
 			yield* provisionPersonalOrgForSignup(env.APP_DB, {
-						stableUserId: signupUser.stableUserId,
-						orgId: signupUser.personalOrgId,
-						username: normalizedUsername,
-						createdAt: signupCreatedAt,
-						plan: resolvePlanWrite(null),
-						signupWelcomeCreditsPending: 1,
-					})
+				stableUserId: signupUser.stableUserId,
+				orgId: signupUser.personalOrgId,
+				username: normalizedUsername,
+				createdAt: signupCreatedAt,
+				plan: resolvePlanWrite(null),
+				signupWelcomeCreditsPending: 1,
+			})
 		}).pipe(
 			Effect.catchCause((cause6) =>
 				Cause.hasInterrupts(cause6)
@@ -615,10 +579,10 @@ export const authenticateWebsite = Effect.fn(
 							})
 							yield* Effect.gen(function* () {
 								yield* rollbackPersonalOrgAfterFailedSignup(
-											env.APP_DB,
-											signupUser.stableUserId,
-											signupUser.personalOrgId,
-										)
+									env.APP_DB,
+									signupUser.stableUserId,
+									signupUser.personalOrgId,
+								)
 								yield* d1('auth-operations.authenticateWebsite.run', () =>
 									env.APP_DB.prepare(
 										`DELETE FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
@@ -639,19 +603,16 @@ export const authenticateWebsite = Effect.fn(
 											}),
 								),
 							)
-							yield* Effect.forkDetach(
-								logAuditEvent({
-											db: auditDatabaseFromEnv(env),
-											category: 'auth',
-											action: 'signup',
-											result: 'failure',
-											email: normalizedEmail,
-											ip: requestIp,
-											path: url.pathname,
-											reason: 'org_provision_failed',
-										}),
-								{ startImmediately: true },
-							)
+							yield* logAuditEvent({
+								db: auditDatabaseFromEnv(env),
+								category: 'auth',
+								action: 'signup',
+								result: 'failure',
+								email: normalizedEmail,
+								ip: requestIp,
+								path: url.pathname,
+								reason: 'org_provision_failed',
+							}).pipe(Effect.forkDetach({ startImmediately: true }))
 							return {
 								value: authOperationResult(
 									{ error: 'Unable to create account.' },
@@ -670,10 +631,10 @@ export const authenticateWebsite = Effect.fn(
 				stableUserId: signupUser.stableUserId,
 			})
 			yield* rollbackPersonalOrgAfterFailedSignup(
-						env.APP_DB,
-						signupUser.stableUserId,
-						signupUser.personalOrgId,
-					)
+				env.APP_DB,
+				signupUser.stableUserId,
+				signupUser.personalOrgId,
+			)
 			yield* d1(
 				'auth-operations.authenticateWebsite.removeFailedSignupUser.run',
 				() =>
@@ -724,19 +685,16 @@ export const authenticateWebsite = Effect.fn(
 							}),
 				),
 			)
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'signup',
-						result: 'failure',
-						email: normalizedEmail,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'default_role_assignment_failed',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'signup',
+				result: 'failure',
+				email: normalizedEmail,
+				ip: requestIp,
+				path: url.pathname,
+				reason: 'default_role_assignment_failed',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return authOperationResult(
 				{ error: 'Unable to create account.' },
 				{ status: 500 },
@@ -770,19 +728,16 @@ export const authenticateWebsite = Effect.fn(
 											}),
 								),
 							)
-							yield* Effect.forkDetach(
-								logAuditEvent({
-											db: auditDatabaseFromEnv(env),
-											category: 'auth',
-											action: 'signup',
-											result: 'failure',
-											email: normalizedEmail,
-											ip: requestIp,
-											path: url.pathname,
-											reason: 'email_claim_failed',
-										}),
-								{ startImmediately: true },
-							)
+							yield* logAuditEvent({
+								db: auditDatabaseFromEnv(env),
+								category: 'auth',
+								action: 'signup',
+								result: 'failure',
+								email: normalizedEmail,
+								ip: requestIp,
+								path: url.pathname,
+								reason: 'email_claim_failed',
+							}).pipe(Effect.forkDetach({ startImmediately: true }))
 							return {
 								value: authOperationResult(
 									{ error: 'Unable to create account.' },
@@ -796,12 +751,12 @@ export const authenticateWebsite = Effect.fn(
 
 		const result17 = yield* Effect.gen(function* () {
 			yield* createEmailVerification({
-						env,
-						userId: signupUser.id,
-						email: normalizedEmail,
-						requestUrl: url,
-						redirectTo: signupRedirectTo,
-					})
+				env,
+				userId: signupUser.id,
+				email: normalizedEmail,
+				requestUrl: url,
+				redirectTo: signupRedirectTo,
+			})
 		}).pipe(
 			Effect.catchCause((cause18) =>
 				Cause.hasInterrupts(cause18)
@@ -828,22 +783,19 @@ export const authenticateWebsite = Effect.fn(
 								),
 							)
 							if (error instanceof VerificationEmailRefusedError) {
-								yield* Effect.forkDetach(
-									logAuditEvent({
-												db: auditDatabaseFromEnv(env),
-												category: 'auth',
-												action: 'signup',
-												result:
-													error.code === 'verification_email_cap'
-														? 'rate_limited'
-														: 'failure',
-												email: normalizedEmail,
-												ip: requestIp,
-												path: url.pathname,
-												reason: error.code,
-											}),
-									{ startImmediately: true },
-								)
+								yield* logAuditEvent({
+									db: auditDatabaseFromEnv(env),
+									category: 'auth',
+									action: 'signup',
+									result:
+										error.code === 'verification_email_cap'
+											? 'rate_limited'
+											: 'failure',
+									email: normalizedEmail,
+									ip: requestIp,
+									path: url.pathname,
+									reason: error.code,
+								}).pipe(Effect.forkDetach({ startImmediately: true }))
 								return {
 									value: authOperationResult(
 										{ error: error.message, code: error.code },
@@ -857,19 +809,16 @@ export const authenticateWebsite = Effect.fn(
 									),
 								} as const
 							}
-							yield* Effect.forkDetach(
-								logAuditEvent({
-											db: auditDatabaseFromEnv(env),
-											category: 'auth',
-											action: 'signup',
-											result: 'failure',
-											email: normalizedEmail,
-											ip: requestIp,
-											path: url.pathname,
-											reason: 'email_verification_setup_failed',
-										}),
-								{ startImmediately: true },
-							)
+							yield* logAuditEvent({
+								db: auditDatabaseFromEnv(env),
+								category: 'auth',
+								action: 'signup',
+								result: 'failure',
+								email: normalizedEmail,
+								ip: requestIp,
+								path: url.pathname,
+								reason: 'email_verification_setup_failed',
+							}).pipe(Effect.forkDetach({ startImmediately: true }))
 							return {
 								value: authOperationResult(
 									{
@@ -891,12 +840,12 @@ export const authenticateWebsite = Effect.fn(
 		if (platformEmailDomain) {
 			yield* Effect.gen(function* () {
 				yield* ensureDefaultEmailInbox({
-							db: env.APP_DB,
-							userId: signupUser.personalOrgId,
-							actorPersonId: signupUser.stableUserId,
-							username: normalizedUsername,
-							domain: platformEmailDomain,
-						})
+					db: env.APP_DB,
+					userId: signupUser.personalOrgId,
+					actorPersonId: signupUser.stableUserId,
+					username: normalizedUsername,
+					domain: platformEmailDomain,
+				})
 			}).pipe(
 				Effect.catchCause((cause22) =>
 					Cause.hasInterrupts(cause22)
@@ -915,9 +864,9 @@ export const authenticateWebsite = Effect.fn(
 		// Best-effort: if this email is already in Kit,
 		// add signed_up::kody without removing other tags.
 		yield* maybeTagKitSubscriberOnSignup({
-					env,
-					email: normalizedEmail,
-				})
+			env,
+			email: normalizedEmail,
+		})
 		scheduleKitSubscriberSync({
 			env,
 			email: normalizedEmail,
@@ -934,20 +883,19 @@ export const authenticateWebsite = Effect.fn(
 			attribution: signupAttribution,
 		})
 		yield* maybeGrantSignupWelcomeCredits({
-					db: env.APP_DB,
-					userId: signupUser.personalOrgId,
-				})
+			db: env.APP_DB,
+			userId: signupUser.personalOrgId,
+		})
 		yield* Effect.gen(function* () {
 			yield* attributeReferralAtSignup({
-						db: env.APP_DB,
-						refereeStableUserId: signupUser.stableUserId,
-						refereeUsername: normalizedUsername,
-						referralCode: resolveReferralCodeForSignup({
-							body:
-								typeof body === 'object' && body !== null ? body : undefined,
-							cookieHeader: request.headers.get('Cookie'),
-						}),
-					})
+				db: env.APP_DB,
+				refereeStableUserId: signupUser.stableUserId,
+				refereeUsername: normalizedUsername,
+				referralCode: resolveReferralCodeForSignup({
+					body: typeof body === 'object' && body !== null ? body : undefined,
+					cookieHeader: request.headers.get('Cookie'),
+				}),
+			})
 		}).pipe(
 			Effect.catchCause((cause24) =>
 				Cause.hasInterrupts(cause24)
@@ -961,25 +909,22 @@ export const authenticateWebsite = Effect.fn(
 
 		const secure = isSecureRequest(request)
 		const cookie = yield* createAuthCookie(
-					{
-						stableUserId: signupUser.stableUserId,
-						email: normalizedEmail,
-						rememberMe: false,
-					},
-					secure,
-				)
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'signup',
-					result: 'success',
-					email: normalizedEmail,
-					ip: requestIp,
-					path: url.pathname,
-				}),
-			{ startImmediately: true },
+			{
+				stableUserId: signupUser.stableUserId,
+				email: normalizedEmail,
+				rememberMe: false,
+			},
+			secure,
 		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'signup',
+			result: 'success',
+			email: normalizedEmail,
+			ip: requestIp,
+			path: url.pathname,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		recordOnboardingFunnelEvent(env, {
 			stage: 'signup_completed',
 			userId: signupUser.stableUserId,
@@ -1013,7 +958,10 @@ export const authenticateWebsite = Effect.fn(
 			? userRecord.password_hash
 			: null
 	const passwordMatches =
-		(yield* verifyPassword(normalizedPassword, storedHash ?? dummyPasswordHash)) && storedHash !== null
+		(yield* verifyPassword(
+			normalizedPassword,
+			storedHash ?? dummyPasswordHash,
+		)) && storedHash !== null
 	const passwordValid = Boolean(liveUserRecord) && passwordMatches
 	if (userRecord?.deleted_at && passwordMatches) {
 		// A correct password for a deleted account opens the restore page,
@@ -1040,19 +988,16 @@ export const authenticateWebsite = Effect.fn(
 		}
 	}
 	if (!liveUserRecord || !passwordValid) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'login',
-					result: 'failure',
-					email: normalizedEmail,
-					ip: requestIp,
-					path: url.pathname,
-					reason: 'invalid_credentials',
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'login',
+			result: 'failure',
+			email: normalizedEmail,
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'invalid_credentials',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{ error: 'Invalid email or password.' },
 			{ status: 401 },
@@ -1083,33 +1028,27 @@ export const authenticateWebsite = Effect.fn(
 		setVerifySessionSecret(env.COOKIE_SECRET)
 		const secure = isSecureRequest(request)
 		const verifyCookie = yield* createVerifySessionCookie(
-					{
-						stableUserId: personIdFromStored(liveUserRecord.stable_user_id),
-						email: normalizedEmail,
-						rememberMe,
-					},
-					secure,
-				)
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'login_2fa_challenge',
-					result: 'success',
-					email: normalizedEmail,
-					ip: requestIp,
-					path: url.pathname,
-				}),
-			{ startImmediately: true },
+			{
+				stableUserId: personIdFromStored(liveUserRecord.stable_user_id),
+				email: normalizedEmail,
+				rememberMe,
+			},
+			secure,
 		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'login_2fa_challenge',
+			result: 'success',
+			email: normalizedEmail,
+			ip: requestIp,
+			path: url.pathname,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		const headers = new Headers()
 		headers.append('Set-Cookie', verifyCookie)
 		// A pre-existing session must not stay usable while the second
 		// factor is still pending for this new login.
-		headers.append(
-			'Set-Cookie',
-			yield* destroyAuthCookie(secure),
-		)
+		headers.append('Set-Cookie', yield* destroyAuthCookie(secure))
 		return authOperationResult(
 			{ ok: true, mode: normalizedMode, requiresTwoFactor: true },
 			{ headers },
@@ -1118,32 +1057,29 @@ export const authenticateWebsite = Effect.fn(
 
 	const stableUserId = personIdFromStored(liveUserRecord.stable_user_id)
 	const cookie = yield* createAuthCookie(
-				{
-					stableUserId,
-					email: normalizedEmail,
-					rememberMe,
-				},
-				isSecureRequest(request),
-			)
+		{
+			stableUserId,
+			email: normalizedEmail,
+			rememberMe,
+		},
+		isSecureRequest(request),
+	)
 	yield* touchLastActiveAt(env.APP_DB, {
 		stableUserId,
 	})
 	yield* reconcileSignupWelcomeCreditsIfPending({
-				db: env.APP_DB,
-				userId: personalOrgIdFromUserRow(liveUserRecord),
-			})
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'auth',
-				action: 'login',
-				result: 'success',
-				email: normalizedEmail,
-				ip: requestIp,
-				path: url.pathname,
-			}),
-		{ startImmediately: true },
-	)
+		db: env.APP_DB,
+		userId: personalOrgIdFromUserRow(liveUserRecord),
+	})
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'auth',
+		action: 'login',
+		result: 'success',
+		email: normalizedEmail,
+		ip: requestIp,
+		path: url.pathname,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return authOperationResult(
 		{ ok: true, mode: normalizedMode },
 		{

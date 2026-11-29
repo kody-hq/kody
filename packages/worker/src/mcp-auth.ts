@@ -66,7 +66,8 @@ import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
 import { grantHasRetiredConnectionProfile } from '#worker/orgs/oauth-grant.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-import { isolateMemo } from '#worker/isolate-memo.ts'
+import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
+import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 
 export const mcpResourcePath = '/mcp'
 export const protectedResourceMetadataPath =
@@ -382,9 +383,22 @@ function jsonRpcMessageNeedsAccountWriteLease(
 
 // The stateless lane pulls in the MCP server SDK; load it on the first MCP
 // request instead of during Worker startup (see startup-budget.md).
-const loadStatelessLane: () => Promise<typeof StatelessLane> = isolateMemo(() =>
-	import('./mcp/stateless-lane.ts'),
+const statelessLaneCache = isolateCollection(
+	new PromiseLruCache<typeof StatelessLane>({
+		ttlMs: Number.POSITIVE_INFINITY,
+		limit: 1,
+	}),
 )
+const loadStatelessLane = () =>
+	statelessLaneCache.getOrCreate({
+		cacheKey: 'value',
+		create: () =>
+			outbound(
+				'mcp-auth.handleMcpRequest.serveMcp.loadStatelessLane',
+				() => import('./mcp/stateless-lane.ts'),
+				{ timeout: 5000 },
+			).pipe(Effect.mapError(outboundCause)),
+	})
 
 export const handleMcpRequest = Effect.fn('mcp-auth.handleMcpRequest')(
 	function* ({
@@ -407,13 +421,13 @@ export const handleMcpRequest = Effect.fn('mcp-auth.handleMcpRequest')(
 			'mcp-auth.handleMcpRequest.recordRejection',
 		)(function* (reason: McpAuthDenialReason, email?: string) {
 			yield* recordMcpAuthDenial({
-						db: auditDatabaseFromEnv(env),
-						action: 'mcp_token_rejected',
-						reason,
-						email,
-						ip: getRequestIp(request),
-						path: url.pathname,
-					})
+				db: auditDatabaseFromEnv(env),
+				action: 'mcp_token_rejected',
+				reason,
+				email,
+				ip: getRequestIp(request),
+				path: url.pathname,
+			})
 		})
 
 		if (isBrowserMcpNavigation(request)) {
@@ -490,14 +504,13 @@ export const handleMcpRequest = Effect.fn('mcp-auth.handleMcpRequest')(
 			: null
 		const providerToken =
 			providerHelpers && accessToken
-				? yield* Effect.forkDetach(
-						outbound(
-							'mcp-auth.handleMcpRequest.unwrapToken',
-							() => providerHelpers.unwrapToken(accessToken),
-							{ timeout: 5000 },
-						).pipe(Effect.mapError(outboundCause), Effect.result),
-						{ startImmediately: true },
+				? yield* outbound(
+						'mcp-auth.handleMcpRequest.unwrapToken',
+						() => providerHelpers.unwrapToken(accessToken),
+						{ timeout: 5000 },
 					)
+						.pipe(Effect.mapError(outboundCause), Effect.result)
+						.pipe(Effect.forkDetach({ startImmediately: true }))
 				: null
 		const authContext = yield* buildMcpAuthContextCached(env, {
 			grantProps,
@@ -574,6 +587,7 @@ export const handleMcpRequest = Effect.fn('mcp-auth.handleMcpRequest')(
 		// lane data point so legacy-lane retirement is a metrics decision — see
 		// ./mcp/protocol-metrics.ts for the readout query.
 		// Remove when: MCP protocol metrics show no 2025-era lane traffic.
+		// effect-migration: needs packages/worker/src/mcp/protocol-metrics.ts:classifyMcpProtocolRequest run the Effect-backed lazy module loader
 		const classification = yield* classifyMcpProtocolRequest(request)
 		recordMcpProtocolEvent(env, {
 			lane: classification.lane,
@@ -636,10 +650,10 @@ export const handleMcpRequest = Effect.fn('mcp-auth.handleMcpRequest')(
 			ctx.waitUntil(
 				runEdge(
 					recordInboundMcpConnectionLastUsed({
-								env,
-								userId: personalOrgId(mcpUser.userId),
-								clientId: inboundClientId,
-							}).pipe(
+						env,
+						userId: personalOrgId(mcpUser.userId),
+						clientId: inboundClientId,
+					}).pipe(
 						Effect.catch((value) =>
 							Effect.sync(() =>
 								((error) => {
@@ -673,22 +687,22 @@ export const handleMcpRequest = Effect.fn('mcp-auth.handleMcpRequest')(
 									{ timeout: 30000 },
 								).pipe(Effect.mapError(outboundCause))
 							: yield* Effect.gen(function* () {
-									const value4 = yield* outbound(
-										'mcp-auth.handleMcpRequest.serveMcp.loadStatelessLane',
-										() => loadStatelessLane(),
-										{ timeout: 5000 },
-									).pipe(Effect.mapError(outboundCause))
+									const value4 = yield* loadStatelessLane()
 									return yield* value4.handleStatelessMcpRequest({
-												request,
-												env,
-												ctx,
-												callerContext,
-												oauthClientId: inboundClientId || null,
-												...(classification.parsedBody === undefined
-													? {}
-													: { parsedBody: classification.parsedBody }),
-											})
+										request,
+										env,
+										ctx,
+										callerContext,
+										oauthClientId: inboundClientId || null,
+										...(classification.parsedBody === undefined
+											? {}
+											: { parsedBody: classification.parsedBody }),
+									})
 								})
+					// effect-migration: needs packages/worker/src/mcp/stateless-lane.ts:handleStatelessMcpRequest compose runWithInboundRequestSignal and the evaluation budget to return Response
+					if (!(response instanceof Response)) {
+						return yield* Effect.fail(new TypeError('Expected an MCP response'))
+					}
 					return guardLegacyLaneSseResponse(legacyRequestIds, response)
 				},
 			)
@@ -699,7 +713,10 @@ export const handleMcpRequest = Effect.fn('mcp-auth.handleMcpRequest')(
 				mcpParsedBodyNeedsAccountWriteLease(classification.parsedBody) &&
 				!mentionsGuestClaimCapability(classification.parsedBody)
 			) {
-				const guest = yield* readGuestAccountByPerson(env.APP_DB, mcpUser.userId)
+				const guest = yield* readGuestAccountByPerson(
+					env.APP_DB,
+					mcpUser.userId,
+				)
 				return {
 					value: createGuestErrorResponse(
 						guestErrorPayload({
@@ -715,15 +732,18 @@ export const handleMcpRequest = Effect.fn('mcp-auth.handleMcpRequest')(
 			if (mcpParsedBodyNeedsAccountWriteLease(classification.parsedBody)) {
 				return {
 					value: yield* withAccountWriteLease({
-								db: env.APP_DB,
-								stableUserId: personalOrgIdForPerson(mcpUser),
-								holder: `mcp:${request.method} ${url.pathname}`,
-								env,
-								write: () => serveMcp(),
-							}),
+						db: env.APP_DB,
+						stableUserId: personalOrgIdForPerson(mcpUser),
+						holder: `mcp:${request.method} ${url.pathname}`,
+						env,
+						write: () => serveMcp(),
+					}),
 				} as const
 			}
-			yield* assertAccountWritableDb(env.APP_DB, personalOrgIdForPerson(mcpUser))
+			yield* assertAccountWritableDb(
+				env.APP_DB,
+				personalOrgIdForPerson(mcpUser),
+			)
 			return { value: yield* serveMcp() } as const
 		}).pipe(
 			Effect.catchCause((cause3) =>

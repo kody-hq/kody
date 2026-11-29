@@ -162,33 +162,36 @@ const resolveAuthorizeOrgBinding = Effect.fn(
 	formSlug?: string | null
 }): Effect.fn.Return<{ org: AuthorizeOrg }, unknown> {
 	const urlOrg = yield* resolveAuthorizeOrg({
-				env: input.env,
-				request: input.request,
-				authorizeUrl: input.authorizeUrl,
-				authRequest: input.authRequest,
-				userId: input.userId,
-			})
+		env: input.env,
+		request: input.request,
+		authorizeUrl: input.authorizeUrl,
+		authRequest: input.authRequest,
+		userId: input.userId,
+	})
 	const org = yield* selectConsentOrg({
-				db: input.env.APP_DB,
-				userId: input.userId,
-				formSlug: input.formSlug ?? null,
-				urlOrg,
-			})
+		db: input.env.APP_DB,
+		userId: input.userId,
+		formSlug: input.formSlug ?? null,
+		urlOrg,
+	})
 	return { org }
 })
 
 const evaluateSecondAgentGiftAfterAuthorize = Effect.fn(
 	'oauth-handlers.evaluateSecondAgentGiftAfterAuthorize',
 )(function* (env: Env, stableUserId: OwnerId) {
-	const inbound = yield* loadInboundMcpConnectionState(getOAuthHelpers(env), stableUserId)
+	const inbound = yield* loadInboundMcpConnectionState(
+		getOAuthHelpers(env),
+		stableUserId,
+	)
 	const ecosystemCount = countConnectedAgentEcosystems(inbound.agents)
 	if (!inbound.listingFailed && hasSecondConnectedMcpClient(inbound.agents)) {
 		yield* maybeEvaluateSecondAgentStandardGift({
-					db: env.APP_DB,
-					stableUserId,
-					ecosystemCount,
-					listingFailed: inbound.listingFailed,
-				})
+			db: env.APP_DB,
+			stableUserId,
+			ecosystemCount,
+			listingFailed: inbound.listingFailed,
+		})
 	}
 })
 
@@ -453,7 +456,9 @@ const authorizeFailureContext = Effect.fn(
  * the audit row only (like authorize successes), the log carries host and a
  * normalized path.
  */
-function logAuthorizeClientFailure(input: {
+const logAuthorizeClientFailure = Effect.fn(
+	'oauth-handlers.logAuthorizeClientFailure',
+)(function* (input: {
 	request: Request
 	env: Env
 	clientId: string
@@ -480,7 +485,7 @@ function logAuthorizeClientFailure(input: {
 				: {}),
 		}),
 	)
-	void logAuditEvent({
+	yield* logAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'oauth',
 		action: 'authorize',
@@ -491,8 +496,8 @@ function logAuthorizeClientFailure(input: {
 		reason: cimd
 			? `unknown_client:cimd:${cimdError}:${input.surface}`
 			: `unknown_client:dcr:${input.surface}`,
-	})
-}
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
+})
 
 const resolveAuthRequest = Effect.fn('oauth-handlers.resolveAuthRequest')(
 	function* (
@@ -539,7 +544,7 @@ const resolveAuthRequest = Effect.fn('oauth-handlers.resolveAuthRequest')(
 					kind: 'missing_registration',
 					...(yield* authorizeFailureContext(request, env)),
 				}
-				logAuthorizeClientFailure({
+				yield* logAuthorizeClientFailure({
 					request,
 					env,
 					clientId: authRequest.clientId,
@@ -577,7 +582,7 @@ const resolveAuthRequest = Effect.fn('oauth-handlers.resolveAuthRequest')(
 									kind: 'missing_registration',
 									...(yield* authorizeFailureContext(request, env)),
 								}
-								logAuthorizeClientFailure({
+								yield* logAuthorizeClientFailure({
 									request,
 									env,
 									clientId: missingClientId,
@@ -600,7 +605,7 @@ const resolveAuthRequest = Effect.fn('oauth-handlers.resolveAuthRequest')(
 									...cimdFetchClientFailure(cimdError),
 									...(yield* authorizeFailureContext(request, env)),
 								}
-								logAuthorizeClientFailure({
+								yield* logAuthorizeClientFailure({
 									request,
 									env,
 									clientId: clientId ?? cimdError.metadataUrl,
@@ -868,18 +873,15 @@ const handleResetClientRequest = Effect.fn(
 		env,
 	)
 	if (!sessionEmail) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'oauth',
-					action: 'reset_client',
-					result: 'failure',
-					ip: requestIp,
-					clientId,
-					reason: 'missing_session',
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'oauth',
+			action: 'reset_client',
+			result: 'failure',
+			ip: requestIp,
+			clientId,
+			reason: 'missing_session',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return decisionError(
 			'Sign in before resetting this connection.',
 			401,
@@ -901,19 +903,16 @@ const handleResetClientRequest = Effect.fn(
 			).pipe(Effect.mapError(outboundCause)),
 		)
 		if (!userRecord) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'oauth',
-						action: 'reset_client',
-						result: 'failure',
-						email: sessionEmail,
-						ip: requestIp,
-						clientId,
-						reason: 'user_not_found',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'oauth',
+				action: 'reset_client',
+				result: 'failure',
+				email: sessionEmail,
+				ip: requestIp,
+				clientId,
+				reason: 'user_not_found',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return {
 				value: decisionError(
 					'Signed-in user not found.',
@@ -938,7 +937,11 @@ const handleResetClientRequest = Effect.fn(
 			),
 			{ concurrency: 'unbounded' },
 		)
-		const ownsClient = yield* userOwnsMcpOauthClient(env.APP_DB, userRecord.id, clientId)
+		const ownsClient = yield* userOwnsMcpOauthClient(
+			env.APP_DB,
+			userRecord.id,
+			clientId,
+		)
 		if (ownsClient) {
 			yield* outbound(
 				'oauth-handlers.handleResetClientRequest.deleteClient',
@@ -946,29 +949,26 @@ const handleResetClientRequest = Effect.fn(
 				{ timeout: 5000 },
 			).pipe(Effect.mapError(outboundCause))
 			yield* markUserMcpOauthClientRevokedByClientId(
-						env.APP_DB,
-						userRecord.id,
-						clientId,
-					)
+				env.APP_DB,
+				userRecord.id,
+				clientId,
+			)
 		}
 		yield* deleteMcpEventSubscriptionsForOauthClient({
-					db: env.APP_DB,
-					oauthClientId: clientId,
-					...(ownsClient ? {} : { userId }),
-				})
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'oauth',
-					action: 'reset_client',
-					result: 'success',
-					email: sessionEmail,
-					ip: requestIp,
-					clientId,
-					reason: ownsClient ? 'deleted_owned_client' : 'revoked_grants_only',
-				}),
-			{ startImmediately: true },
-		)
+			db: env.APP_DB,
+			oauthClientId: clientId,
+			...(ownsClient ? {} : { userId }),
+		})
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'oauth',
+			action: 'reset_client',
+			result: 'success',
+			email: sessionEmail,
+			ip: requestIp,
+			clientId,
+			reason: ownsClient ? 'deleted_owned_client' : 'revoked_grants_only',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return {
 			value: decisionResult(
 				{
@@ -991,20 +991,16 @@ const handleResetClientRequest = Effect.fn(
 				? Effect.failCause(cause9)
 				: Effect.gen(function* () {
 						const error = Cause.squash(cause9)
-						yield* Effect.forkDetach(
-							logAuditEvent({
-										db: auditDatabaseFromEnv(env),
-										category: 'oauth',
-										action: 'reset_client',
-										result: 'failure',
-										email: sessionEmail,
-										ip: requestIp,
-										clientId,
-										reason:
-											error instanceof Error ? error.message : 'unknown_error',
-									}),
-							{ startImmediately: true },
-						)
+						yield* logAuditEvent({
+							db: auditDatabaseFromEnv(env),
+							category: 'oauth',
+							action: 'reset_client',
+							result: 'failure',
+							email: sessionEmail,
+							ip: requestIp,
+							clientId,
+							reason: error instanceof Error ? error.message : 'unknown_error',
+						}).pipe(Effect.forkDetach({ startImmediately: true }))
 						return {
 							value: decisionError(
 								'Unable to reset this connection right now.',
@@ -1336,12 +1332,12 @@ export const loadOAuthAuthorizeData = Effect.fn(
 		let resolvedRequested = null as AuthorizeOrg | null
 		const result14 = yield* Effect.gen(function* () {
 			resolvedRequested = yield* resolveAuthorizeOrg({
-						authorizeUrl,
-						env,
-						request,
-						authRequest,
-						userId: authorizeSession.stableUserId,
-					})
+				authorizeUrl,
+				env,
+				request,
+				authRequest,
+				userId: authorizeSession.stableUserId,
+			})
 		}).pipe(
 			Effect.catchCause((cause15) =>
 				Cause.hasInterrupts(cause15)
@@ -1369,7 +1365,10 @@ export const loadOAuthAuthorizeData = Effect.fn(
 		)
 		if (result14) return result14.value
 		requiredOrgSlug = resolvedRequested?.slug ?? null
-		const accessible = yield* listOrgsForPerson(env.APP_DB, authorizeSession.stableUserId)
+		const accessible = yield* listOrgsForPerson(
+			env.APP_DB,
+			authorizeSession.stableUserId,
+		)
 		const consent = selectConsentOrgsForLoader(
 			accessible,
 			resolvedRequested?.slug ?? null,
@@ -1778,18 +1777,15 @@ export const tryHandleSilentOidcAuthorize = Effect.fn(
 	})
 	// An approved CIMD client's live document becomes its last known good copy.
 	yield* rememberCimdLastKnownGood({ env, clientId: authRequest.clientId })
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'oauth',
-				action: 'authorize',
-				result: 'success',
-				email: approvedEmail,
-				ip: requestIp,
-				clientId: authRequest.clientId,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'oauth',
+		action: 'authorize',
+		result: 'success',
+		email: approvedEmail,
+		ip: requestIp,
+		clientId: authRequest.clientId,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	recordMcpConnectFunnelEvent(env, {
 		stage: 'mcp_connect_succeeded',
 		userId: approvedUserId,
@@ -1870,23 +1866,20 @@ const completeGuestAuthorization = Effect.fn(
 	).pipe(Effect.mapError(outboundCause))
 	const clientName = client?.clientName?.trim() || null
 	const created = yield* createGuestAccount({
-				env,
-				requestIp: requestIp ?? null,
-				clientName,
-			})
+		env,
+		requestIp: requestIp ?? null,
+		clientName,
+	})
 	if (!created.ok) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'oauth',
-					action: 'authorize',
-					result: 'failure',
-					ip: requestIp,
-					clientId: authRequest.clientId,
-					reason: 'guest_rate_limited',
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'oauth',
+			action: 'authorize',
+			result: 'failure',
+			ip: requestIp,
+			clientId: authRequest.clientId,
+			reason: 'guest_rate_limited',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return decisionError(
 			'Too many guest accounts were started from here today. Log in or sign up to keep going.',
 			429,
@@ -1948,21 +1941,18 @@ const completeGuestAuthorization = Effect.fn(
 		env,
 	)
 	const setCookie = yield* createAuthCookie(
-				{ stableUserId: userId, email: created.email, rememberMe: true },
-				isSecureRequest(request),
-			)
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'oauth',
-				action: 'authorize',
-				result: 'success',
-				ip: requestIp,
-				clientId: authRequest.clientId,
-				reason: 'guest_created',
-			}),
-		{ startImmediately: true },
+		{ stableUserId: userId, email: created.email, rememberMe: true },
+		isSecureRequest(request),
 	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'oauth',
+		action: 'authorize',
+		result: 'success',
+		ip: requestIp,
+		clientId: authRequest.clientId,
+		reason: 'guest_created',
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	recordMcpConnectFunnelEvent(env, {
 		stage: 'mcp_connect_succeeded',
 		userId,
@@ -2086,18 +2076,15 @@ export const decideOAuthAuthorization = Effect.fn(
 		codeChallengeMethod: authRequest.codeChallengeMethod,
 	})
 	if (pkceError) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'oauth',
-					action: 'authorize',
-					result: 'failure',
-					ip: requestIp,
-					clientId: authRequest.clientId,
-					reason: 'invalid_pkce_method',
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'oauth',
+			action: 'authorize',
+			result: 'failure',
+			ip: requestIp,
+			clientId: authRequest.clientId,
+			reason: 'invalid_pkce_method',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return decisionError(pkceError)
 	}
 
@@ -2139,19 +2126,16 @@ export const decideOAuthAuthorization = Effect.fn(
 	}
 
 	if (!hasFormCredentials && !hasSession) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'oauth',
-					action: 'authorize',
-					result: 'failure',
-					email: normalizedEmail || undefined,
-					ip: requestIp,
-					clientId: authRequest.clientId,
-					reason: 'missing_credentials',
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'oauth',
+			action: 'authorize',
+			result: 'failure',
+			email: normalizedEmail || undefined,
+			ip: requestIp,
+			clientId: authRequest.clientId,
+			reason: 'missing_credentials',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return decisionError('Email and password are required.')
 	}
 
@@ -2180,19 +2164,16 @@ export const decideOAuthAuthorization = Effect.fn(
 		}
 
 		if (!userRecord || !passwordValid) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'oauth',
-						action: 'authorize',
-						result: 'failure',
-						email: normalizedEmail,
-						ip: requestIp,
-						clientId: authRequest.clientId,
-						reason: 'invalid_credentials',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'oauth',
+				action: 'authorize',
+				result: 'failure',
+				email: normalizedEmail,
+				ip: requestIp,
+				clientId: authRequest.clientId,
+				reason: 'invalid_credentials',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			if (userRecord) {
 				recordMcpConnectFunnelEvent(env, {
 					stage: 'mcp_connect_started',
@@ -2226,19 +2207,16 @@ export const decideOAuthAuthorization = Effect.fn(
 		)
 		const username = getValidOAuthUsername(userRecord.username)
 		if (!username) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'oauth',
-						action: 'authorize',
-						result: 'failure',
-						email: normalizedEmail,
-						ip: requestIp,
-						clientId: authRequest.clientId,
-						reason: 'username_missing',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'oauth',
+				action: 'authorize',
+				result: 'failure',
+				email: normalizedEmail,
+				ip: requestIp,
+				clientId: authRequest.clientId,
+				reason: 'username_missing',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return decisionError('Username is required.', 401)
 		}
 		// Password alone is not enough when 2FA is on: park a pending verify
@@ -2249,30 +2227,27 @@ export const decideOAuthAuthorization = Effect.fn(
 			setVerifySessionSecret(env.COOKIE_SECRET)
 			const secure = isSecureRequest(request)
 			const verifyCookie = yield* createVerifySessionCookie(
-						{
-							stableUserId,
-							email: normalizedEmail,
-							rememberMe: false,
-						},
-						secure,
-					)
+				{
+					stableUserId,
+					email: normalizedEmail,
+					rememberMe: false,
+				},
+				secure,
+			)
 			const clearSessionCookie = yield* destroyAuthCookie(secure)
 			const authorizeResume = stripLoginFromAuthorizePrompt(
 				`${authorizeUrl.pathname}${authorizeUrl.search}`,
 			)
 			const redirectTo = `/verify?redirectTo=${encodeURIComponent(authorizeResume)}`
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'oauth',
-						action: 'authorize_2fa_challenge',
-						result: 'success',
-						email: normalizedEmail,
-						ip: requestIp,
-						clientId: authRequest.clientId,
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'oauth',
+				action: 'authorize_2fa_challenge',
+				result: 'success',
+				email: normalizedEmail,
+				ip: requestIp,
+				clientId: authRequest.clientId,
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			recordMcpConnectFunnelEvent(env, {
 				stage: 'mcp_connect_started',
 				userId: stableUserId,
@@ -2327,36 +2302,30 @@ export const decideOAuthAuthorization = Effect.fn(
 					).pipe(Effect.mapError(outboundCause)),
 		)
 		if (!userRecord) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'oauth',
-						action: 'authorize',
-						result: 'failure',
-						email: sessionEmail,
-						ip: requestIp,
-						clientId: authRequest.clientId,
-						reason: 'session_user_not_found',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'oauth',
+				action: 'authorize',
+				result: 'failure',
+				email: sessionEmail,
+				ip: requestIp,
+				clientId: authRequest.clientId,
+				reason: 'session_user_not_found',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return decisionError('Signed-in user not found.', 401)
 		}
 		const username = getValidOAuthUsername(userRecord.username)
 		if (!username) {
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'oauth',
-						action: 'authorize',
-						result: 'failure',
-						email: sessionEmail,
-						ip: requestIp,
-						clientId: authRequest.clientId,
-						reason: 'username_missing',
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'oauth',
+				action: 'authorize',
+				result: 'failure',
+				email: sessionEmail,
+				ip: requestIp,
+				clientId: authRequest.clientId,
+				reason: 'username_missing',
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 			return decisionError('Username is required.', 401)
 		}
 		approvedEmail = userRecord.email.trim().toLowerCase()
@@ -2368,13 +2337,13 @@ export const decideOAuthAuthorization = Effect.fn(
 		approvedUserId = personIdFromStored(userRecord.stable_user_id)
 		if (session && approvedEmail !== sessionEmail) {
 			setCookie = yield* createAuthCookie(
-						{
-							stableUserId: session.stableUserId,
-							email: approvedEmail,
-							rememberMe: session.rememberMe,
-						},
-						isSecureRequest(request),
-					)
+				{
+					stableUserId: session.stableUserId,
+					email: approvedEmail,
+					rememberMe: session.rememberMe,
+				},
+				isSecureRequest(request),
+			)
 		}
 	}
 
@@ -2395,19 +2364,16 @@ export const decideOAuthAuthorization = Effect.fn(
 			clientId: authRequest.clientId,
 			errorClass: 'email_verification_required',
 		})
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'oauth',
-					action: 'authorize',
-					result: 'failure',
-					email: approvedEmail,
-					ip: requestIp,
-					clientId: authRequest.clientId,
-					reason: 'email_verification_required',
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'oauth',
+			action: 'authorize',
+			result: 'failure',
+			email: approvedEmail,
+			ip: requestIp,
+			clientId: authRequest.clientId,
+			reason: 'email_verification_required',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return decisionError(
 			oauthEmailVerificationRequiredMessage,
 			403,
@@ -2418,13 +2384,13 @@ export const decideOAuthAuthorization = Effect.fn(
 
 	if (hasFormCredentials) {
 		setCookie = yield* createAuthCookie(
-					{
-						stableUserId: approvedUserId,
-						email: approvedEmail,
-						rememberMe: false,
-					},
-					isSecureRequest(request),
-				)
+			{
+				stableUserId: approvedUserId,
+				email: approvedEmail,
+				rememberMe: false,
+			},
+			isSecureRequest(request),
+		)
 		if (requiresOrgChoiceReload) {
 			const reloadTo = stripLoginFromAuthorizePrompt(authorizeUrl.href)
 			const cookieHeaders = createSetCookieHeaders([setCookie])
@@ -2537,18 +2503,15 @@ export const decideOAuthAuthorization = Effect.fn(
 			ip: requestIp,
 		})
 		yield* rememberCimdLastKnownGood({ env, clientId: authRequest.clientId })
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'oauth',
-					action: 'authorize',
-					result: 'success',
-					email: approvedEmail,
-					ip: requestIp,
-					clientId: authRequest.clientId,
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'oauth',
+			action: 'authorize',
+			result: 'success',
+			email: approvedEmail,
+			ip: requestIp,
+			clientId: authRequest.clientId,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		recordMcpConnectFunnelEvent(env, {
 			stage: 'mcp_connect_succeeded',
 			userId,

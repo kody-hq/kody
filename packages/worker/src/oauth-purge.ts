@@ -331,18 +331,17 @@ const scanGrantPage = Effect.fn('oauth-purge.scanGrantPage')(function* (
 	const clients = new Map<string, Effect.Effect<boolean, unknown>>()
 	const clientExists = Effect.fn('oauth-purge.scanGrantPage.clientExists')(
 		function* (clientId: string) {
-			let exists = clients.get(clientId)
-			if (!exists) {
-				exists = yield* Effect.cached(
-					kvEffect('oauth-purge.scanGrantPage.clientExists.get', () =>
-						kv.get(`client:${clientId}`, { type: 'json' }),
-					).pipe(
-						Effect.mapError(outboundCause),
-						Effect.map((client) => client !== null),
-					),
-				)
-				clients.set(clientId, exists)
-			}
+			const existing = clients.get(clientId)
+			if (existing) return yield* existing
+			const exists = yield* Effect.cached(
+				kvEffect('oauth-purge.scanGrantPage.clientExists.get', () =>
+					kv.get(`client:${clientId}`, { type: 'json' }),
+				).pipe(
+					Effect.mapError(outboundCause),
+					Effect.map((client) => client !== null),
+				),
+			)
+			clients.set(clientId, exists)
 			return yield* exists
 		},
 	)
@@ -491,18 +490,17 @@ const purgeTokenPhase = Effect.fn('oauth-purge.purgeTokenPhase')(function* (
 	const grants = new Map<string, Effect.Effect<boolean, unknown>>()
 	const grantExists = Effect.fn('oauth-purge.purgeTokenPhase.grantExists')(
 		function* (grantKey: string) {
-			let exists = grants.get(grantKey)
-			if (!exists) {
-				exists = yield* Effect.cached(
-					kvEffect('oauth-purge.purgeTokenPhase.grantExists.get', () =>
-						kv.get(grantKey),
-					).pipe(
-						Effect.mapError(outboundCause),
-						Effect.map((grant) => grant !== null),
-					),
-				)
-				grants.set(grantKey, exists)
-			}
+			const existing = grants.get(grantKey)
+			if (existing) return yield* existing
+			const exists = yield* Effect.cached(
+				kvEffect('oauth-purge.purgeTokenPhase.grantExists.get', () =>
+					kv.get(grantKey),
+				).pipe(
+					Effect.mapError(outboundCause),
+					Effect.map((grant) => grant !== null),
+				),
+			)
+			grants.set(grantKey, exists)
 			return yield* exists
 		},
 	)
