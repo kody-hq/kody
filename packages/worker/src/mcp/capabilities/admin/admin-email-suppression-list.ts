@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -61,24 +59,22 @@ export const adminEmailSuppressionListCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminEmailSuppressionList',
-					Effect.gen(function* () {
-						const result = yield* listRecipientSuppressions({
-								db: ctx.env.APP_DB,
-								recipient: args.recipient ?? null,
-								includeTracking: args.include_tracking ?? false,
-								limit: args.limit ?? 50,
-							})
-						return {
-							threshold: systemEmailHardBounceSuppressionThreshold,
-							suppressions: result.suppressions.map(toEmailSuppression),
-							has_more: result.hasMore,
-						}
-					}),
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminEmailSuppressionList',
+				Effect.gen(function* () {
+					const result = yield* listRecipientSuppressions({
+						db: ctx.env.APP_DB,
+						recipient: args.recipient ?? null,
+						includeTracking: args.include_tracking ?? false,
+						limit: args.limit ?? 50,
+					})
+					return {
+						threshold: systemEmailHardBounceSuppressionThreshold,
+						suppressions: result.suppressions.map(toEmailSuppression),
+						has_more: result.hasMore,
+					}
+				}),
 			)
 		},
 	},

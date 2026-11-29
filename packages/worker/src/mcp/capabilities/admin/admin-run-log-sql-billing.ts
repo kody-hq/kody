@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { loadAdminUserByTarget } from '#worker/admin/users-data.ts'
 import { inspectRunLogSqlBilling } from '#worker/run-records/service.ts'
@@ -111,32 +109,30 @@ export const adminRunLogSqlBillingCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminRunLogSqlBilling',
-					Effect.gen(function* () {
-						const user = yield* loadAdminUserByTarget(ctx.env.APP_DB, args)
-						if (!user) return { report: null }
-						const inspection = yield* inspectRunLogSqlBilling({
-								env: ctx.env,
-								userId: user.stableUserId,
-							})
-						return {
-							report: {
-								stableUserId: user.stableUserId,
-								username: user.username,
-								...inspection,
-							},
-						}
-					}),
-					{
-						successReason: (result) =>
-							result.report
-								? `target_stable_user_id=${result.report.stableUserId}`
-								: 'user_not_found',
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminRunLogSqlBilling',
+				Effect.gen(function* () {
+					const user = yield* loadAdminUserByTarget(ctx.env.APP_DB, args)
+					if (!user) return { report: null }
+					const inspection = yield* inspectRunLogSqlBilling({
+						env: ctx.env,
+						userId: user.stableUserId,
+					})
+					return {
+						report: {
+							stableUserId: user.stableUserId,
+							username: user.username,
+							...inspection,
+						},
+					}
+				}),
+				{
+					successReason: (result) =>
+						result.report
+							? `target_stable_user_id=${result.report.stableUserId}`
+							: 'user_not_found',
+				},
 			)
 		},
 	},

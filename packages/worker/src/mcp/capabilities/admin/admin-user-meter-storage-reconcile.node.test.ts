@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -10,16 +11,20 @@ const mockModule = vi.hoisted(() => ({
 	d1StorageReconciliationBatchSize: 8,
 	reconcileD1StorageBytes: vi.fn<
 		typeof D1StorageReconciliation.reconcileD1StorageBytes
-	>(async () => ({
-		scanned: 2,
-		updated: 1,
-		failed: 1,
-		deferred: 0,
-	})),
-	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(async () => ({
-		persisted: false,
-		failedSinks: [],
-	})),
+	>(() =>
+		Effect.succeed({
+			scanned: 2,
+			updated: 1,
+			failed: 1,
+			deferred: 0,
+		}),
+	),
+	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
+		Effect.succeed({
+			persisted: false,
+			failedSinks: [],
+		}),
+	),
 }))
 
 vi.mock('#worker/entitlements/d1-storage-reconciliation.ts', () => ({
@@ -60,18 +65,19 @@ function createAdminContext(env: Env) {
 }
 
 test('adminUserMeterStorageReconcile routes batch size, audits, and rejects OOB', async () => {
-	mockModule.reconcileD1StorageBytes.mockResolvedValueOnce({
-		scanned: 3,
-		updated: 2,
-		failed: 0,
-		deferred: 1,
-	})
+	mockModule.reconcileD1StorageBytes.mockReturnValueOnce(
+		Effect.succeed({
+			scanned: 3,
+			updated: 2,
+			failed: 0,
+			deferred: 1,
+		}),
+	)
 	const env = { APP_DB: {} as D1Database, USER_METER: {} } as Env
 	const ctx = createAdminContext(env)
 
-	const custom = await adminUserMeterStorageReconcileCapability.handler(
-		{ batch_size: 5 },
-		ctx,
+	const custom = await Effect.runPromise(
+		adminUserMeterStorageReconcileCapability.handler({ batch_size: 5 }, ctx),
 	)
 	expect(custom.batchSize).toBe(5)
 	expect(custom.completedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
@@ -82,24 +88,29 @@ test('adminUserMeterStorageReconcile routes batch size, audits, and rejects OOB'
 		}),
 	)
 
-	mockModule.reconcileD1StorageBytes.mockResolvedValueOnce({
-		scanned: 5,
-		updated: 4,
-		failed: 1,
-		deferred: 0,
-	})
-	const defaults = await adminUserMeterStorageReconcileCapability.handler(
-		{},
-		ctx,
+	mockModule.reconcileD1StorageBytes.mockReturnValueOnce(
+		Effect.succeed({
+			scanned: 5,
+			updated: 4,
+			failed: 1,
+			deferred: 0,
+		}),
+	)
+	const defaults = await Effect.runPromise(
+		adminUserMeterStorageReconcileCapability.handler({}, ctx),
 	)
 	expect(defaults.batchSize).toBe(mockModule.d1StorageReconciliationBatchSize)
 
 	mockModule.reconcileD1StorageBytes.mockClear()
 	await expect(
-		adminUserMeterStorageReconcileCapability.handler({ batch_size: 0 }, ctx),
+		Effect.runPromise(
+			adminUserMeterStorageReconcileCapability.handler({ batch_size: 0 }, ctx),
+		),
 	).rejects.toBeInstanceOf(McpCallerError)
 	await expect(
-		adminUserMeterStorageReconcileCapability.handler({ batch_size: 9 }, ctx),
+		Effect.runPromise(
+			adminUserMeterStorageReconcileCapability.handler({ batch_size: 9 }, ctx),
+		),
 	).rejects.toBeInstanceOf(McpCallerError)
 	expect(mockModule.reconcileD1StorageBytes).not.toHaveBeenCalled()
 })

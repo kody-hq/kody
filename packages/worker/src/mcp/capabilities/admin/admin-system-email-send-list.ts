@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -89,53 +87,51 @@ export const adminSystemEmailSendListCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminSystemEmailSendList',
-					Effect.gen(function* () {
-						const db = ctx.env.APP_DB
-						const result = yield* listSystemEmailSends({
-								db,
-								recipient: args.recipient ?? null,
-								kind: args.kind ?? null,
-								providerMessageId: args.provider_message_id ?? null,
-								since: args.since ?? null,
-								limit: args.limit ?? 50,
-							})
-						const suppressions = new Map(
-							yield* Effect.forEach(
-								[...new Set(result.sends.map((send) => send.recipient))],
-								(recipient) =>
-									loadRecipientSuppression({ db, recipient }).pipe(
-										Effect.map(
-											(suppression) => [recipient, suppression] as const,
-										),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminSystemEmailSendList',
+				Effect.gen(function* () {
+					const db = ctx.env.APP_DB
+					const result = yield* listSystemEmailSends({
+						db,
+						recipient: args.recipient ?? null,
+						kind: args.kind ?? null,
+						providerMessageId: args.provider_message_id ?? null,
+						since: args.since ?? null,
+						limit: args.limit ?? 50,
+					})
+					const suppressions = new Map(
+						yield* Effect.forEach(
+							[...new Set(result.sends.map((send) => send.recipient))],
+							(recipient) =>
+								loadRecipientSuppression({ db, recipient }).pipe(
+									Effect.map(
+										(suppression) => [recipient, suppression] as const,
 									),
-								{ concurrency: 'unbounded' },
-							),
-						)
-						return {
-							sends: result.sends.map((send) => {
-								const suppression = suppressions.get(send.recipient)
-								return {
-									provider_message_id: send.providerMessageId,
-									recipient: send.recipient,
-									sender: send.sender,
-									kind: send.kind,
-									sent_at: send.sentAt,
-									delivery_status: send.deliveryStatus,
-									delivery_status_at: send.deliveryStatusAt,
-									hard_bounced_at: send.hardBouncedAt,
-									suppression: suppression
-										? toEmailSuppression(suppression)
-										: null,
-								}
-							}),
-							has_more: result.hasMore,
-						}
-					}),
-				),
+								),
+							{ concurrency: 'unbounded' },
+						),
+					)
+					return {
+						sends: result.sends.map((send) => {
+							const suppression = suppressions.get(send.recipient)
+							return {
+								provider_message_id: send.providerMessageId,
+								recipient: send.recipient,
+								sender: send.sender,
+								kind: send.kind,
+								sent_at: send.sentAt,
+								delivery_status: send.deliveryStatus,
+								delivery_status_at: send.deliveryStatusAt,
+								hard_bounced_at: send.hardBouncedAt,
+								suppression: suppression
+									? toEmailSuppression(suppression)
+									: null,
+							}
+						}),
+						has_more: result.hasMore,
+					}
+				}),
 			)
 		},
 	},

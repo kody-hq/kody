@@ -1,7 +1,5 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { kv, d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -135,10 +133,10 @@ export const scanUnmappableCredentialLockReportStep = Effect.fn(
 		const counts = input.state.counts
 		for (const [orgId, packageIds] of packageIdsByOrg) {
 			const unmappable = yield* loadPackageUnmappableCredentials({
-					env: input.env,
-					orgId,
-					packageIds: [...packageIds],
-				})
+				env: input.env,
+				orgId,
+				packageIds: [...packageIds],
+			})
 			for (const packageId of packageIds) {
 				counts.packagesScanned += 1
 				const credentials = unmappable.get(packageId) ?? []
@@ -187,60 +185,54 @@ export const adminUnmappableCredentialLockReportCapability =
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminUnmappableCredentialLockReport',
-						Effect.gen(function* () {
-							yield* resolveActingAdminPerson(ctx)
-							const runId = args.runId ?? crypto.randomUUID()
-							const key = `${reportKeyPrefix}${runId}`
-							const current = args.runId
-								? yield* kv(
-										'admin-unmappable-credential-lock-report.get_report_state',
-										() =>
-											ctx.env.BUNDLE_ARTIFACTS_KV.get<ReportState>(key, 'json'),
-									)
-								: null
-							if (args.runId && !current) {
-								return yield* Effect.fail(
-									new Error(
-										'Unmappable credential lock report run was not found.',
-									),
-								)
-							}
-							const state: ReportState = current ?? {
-								cursor: null,
-								complete: false,
-								counts: emptyCounts(),
-							}
-							if (!state.complete) {
-								yield* scanUnmappableCredentialLockReportStep({
-									env: ctx.env,
-									state,
-									limit: args.limit,
-								})
-								yield* kv(
-									'admin-unmappable-credential-lock-report.put_report_state',
+			return Effect.gen(function* () {
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminUnmappableCredentialLockReport',
+					Effect.gen(function* () {
+						yield* resolveActingAdminPerson(ctx)
+						const runId = args.runId ?? crypto.randomUUID()
+						const key = `${reportKeyPrefix}${runId}`
+						const current = args.runId
+							? yield* kv(
+									'admin-unmappable-credential-lock-report.get_report_state',
 									() =>
-										ctx.env.BUNDLE_ARTIFACTS_KV.put(
-											key,
-											JSON.stringify(state),
-											{
-												expirationTtl: reportTtlSeconds,
-											},
-										),
+										ctx.env.BUNDLE_ARTIFACTS_KV.get<ReportState>(key, 'json'),
 								)
-							}
-							return { runId, complete: state.complete, counts: state.counts }
-						}),
-						{
-							successReason: (result) =>
-								`complete=${String(result.complete)};packagesLocked=${String(result.counts.packagesLocked)};collaboratorsLocked=${String(result.counts.collaboratorsLocked)}`,
-						},
-					)
-				}),
-			)
+							: null
+						if (args.runId && !current) {
+							return yield* Effect.fail(
+								new Error(
+									'Unmappable credential lock report run was not found.',
+								),
+							)
+						}
+						const state: ReportState = current ?? {
+							cursor: null,
+							complete: false,
+							counts: emptyCounts(),
+						}
+						if (!state.complete) {
+							yield* scanUnmappableCredentialLockReportStep({
+								env: ctx.env,
+								state,
+								limit: args.limit,
+							})
+							yield* kv(
+								'admin-unmappable-credential-lock-report.put_report_state',
+								() =>
+									ctx.env.BUNDLE_ARTIFACTS_KV.put(key, JSON.stringify(state), {
+										expirationTtl: reportTtlSeconds,
+									}),
+							)
+						}
+						return { runId, complete: state.complete, counts: state.counts }
+					}),
+					{
+						successReason: (result) =>
+							`complete=${String(result.complete)};packagesLocked=${String(result.counts.packagesLocked)};collaboratorsLocked=${String(result.counts.collaboratorsLocked)}`,
+					},
+				)
+			})
 		},
 	})

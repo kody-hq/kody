@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { loadAdminOrgLimits } from '#worker/admin/org-limit-overrides.ts'
@@ -30,14 +28,12 @@ export const adminOrgLimitsGetCapability = defineDomainCapability(
 		inputSchema: adminOrgTargetSchema,
 		outputSchema: adminOrgLimitsSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					return yield* loadAdminOrgLimits({
-							db: ctx.env.APP_DB,
-							target: { orgId: args.orgId, org: args.org },
-						})
-				}),
-			)
+			return Effect.gen(function* () {
+				return yield* loadAdminOrgLimits({
+					db: ctx.env.APP_DB,
+					target: { orgId: args.orgId, org: args.org },
+				})
+			})
 		},
 	},
 )

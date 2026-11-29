@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -52,33 +50,31 @@ export const adminPlatformOauthAppListCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminPlatformOauthAppList',
-					Effect.gen(function* () {
-						const apps = yield* listPlatformOauthApps({
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminPlatformOauthAppList',
+				Effect.gen(function* () {
+					const apps = yield* listPlatformOauthApps({
+						db: ctx.env.APP_DB,
+						includeDisabled: args.includeDisabled ?? true,
+					})
+					const withCounts = yield* Effect.forEach(
+						apps,
+						(app) =>
+							countConnectionsForPlatformApp({
 								db: ctx.env.APP_DB,
-								includeDisabled: args.includeDisabled ?? true,
-							})
-						const withCounts = yield* Effect.forEach(
-							apps,
-							(app) =>
-								countConnectionsForPlatformApp({
-										db: ctx.env.APP_DB,
-										slug: app.slug,
-									}).pipe(
-									Effect.map((connectionCount) => ({
-										...toPlatformOauthAppPublic(app),
-										hasClientSecret: app.hasClientSecret,
-										connectionCount,
-									})),
-								),
-							{ concurrency: 'unbounded' },
-						)
-						return { apps: withCounts }
-					}),
-				),
+								slug: app.slug,
+							}).pipe(
+								Effect.map((connectionCount) => ({
+									...toPlatformOauthAppPublic(app),
+									hasClientSecret: app.hasClientSecret,
+									connectionCount,
+								})),
+							),
+						{ concurrency: 'unbounded' },
+					)
+					return { apps: withCounts }
+				}),
 			)
 		},
 	},

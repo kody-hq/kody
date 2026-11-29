@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -83,37 +81,35 @@ export const adminOrgLimitOverridesSetCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const admin = yield* resolveActingAdminPerson(ctx)
-					const audit = ctx.callerContext.request
-						? orgAuditWriterFromRequest(ctx.env, ctx.callerContext.request)
-						: orgAuditWriterForPerson(ctx.env, {
-								userId: admin.stableUserId,
-								username: admin.username,
-							})
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminOrgLimitOverridesSet',
-						Effect.gen(function* () {
-							return yield* applyAdminOrgLimitOverrideChanges({
-									db: ctx.env.APP_DB,
-									audit: {
-										...audit,
-										actorUserId: audit.actorUserId ?? admin.stableUserId,
-									},
-									target: { orgId: args.orgId, org: args.org },
-									changes: args.changes,
-									reason: args.reason,
-								})
-						}),
-						{
-							successReason: (result) =>
-								`org_id=${result.org.id};changed=${result.changedKeys.join(',') || 'none'}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				const admin = yield* resolveActingAdminPerson(ctx)
+				const audit = ctx.callerContext.request
+					? orgAuditWriterFromRequest(ctx.env, ctx.callerContext.request)
+					: orgAuditWriterForPerson(ctx.env, {
+							userId: admin.stableUserId,
+							username: admin.username,
+						})
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminOrgLimitOverridesSet',
+					Effect.gen(function* () {
+						return yield* applyAdminOrgLimitOverrideChanges({
+							db: ctx.env.APP_DB,
+							audit: {
+								...audit,
+								actorUserId: audit.actorUserId ?? admin.stableUserId,
+							},
+							target: { orgId: args.orgId, org: args.org },
+							changes: args.changes,
+							reason: args.reason,
+						})
+					}),
+					{
+						successReason: (result) =>
+							`org_id=${result.org.id};changed=${result.changedKeys.join(',') || 'none'}`,
+					},
+				)
+			})
 		},
 	},
 )

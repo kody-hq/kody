@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -81,27 +79,24 @@ export const adminCredentialBackfillCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminCredentialBackfill',
-						Effect.gen(function* () {
-							return yield* runCredentialBackfill({
-									env: ctx.env,
-									runId: args.runId,
-									dryRun: args.dryRun !== false,
-									acknowledgedFailedPackageIds:
-										args.acknowledgedFailedPackageIds,
-								})
-						}),
-						{
-							successReason: (result) =>
-								`run=${result.runId};dry_run=${result.dryRun};acknowledged_failed=${result.dryRun ? 0 : result.counts.failedPackages};provider=${result.counts.provider.write};inject=${result.counts.inject.write};written=${result.writtenRows}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminCredentialBackfill',
+					Effect.gen(function* () {
+						return yield* runCredentialBackfill({
+							env: ctx.env,
+							runId: args.runId,
+							dryRun: args.dryRun !== false,
+							acknowledgedFailedPackageIds: args.acknowledgedFailedPackageIds,
+						})
+					}),
+					{
+						successReason: (result) =>
+							`run=${result.runId};dry_run=${result.dryRun};acknowledged_failed=${result.dryRun ? 0 : result.counts.failedPackages};provider=${result.counts.provider.write};inject=${result.counts.inject.write};written=${result.writtenRows}`,
+					},
+				)
+			})
 		},
 	},
 )

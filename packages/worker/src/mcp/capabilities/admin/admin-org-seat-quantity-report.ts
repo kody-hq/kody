@@ -1,7 +1,5 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -61,24 +59,22 @@ export const adminOrgSeatQuantityReportCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminOrgSeatQuantityReport',
-					Effect.gen(function* () {
-						const nowMs = yield* Clock.currentTimeMillis
-						return yield* buildSeatQuantityReport({
-								db: ctx.env.APP_DB,
-								env: ctx.env,
-								since:
-									args.since ??
-									new Date(nowMs - 30 * 24 * 60 * 60 * 1000).toISOString(),
-								checkStripe: args.checkStripe,
-								limit: args.limit,
-								offset: args.offset,
-							})
-					}),
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminOrgSeatQuantityReport',
+				Effect.gen(function* () {
+					const nowMs = yield* Clock.currentTimeMillis
+					return yield* buildSeatQuantityReport({
+						db: ctx.env.APP_DB,
+						env: ctx.env,
+						since:
+							args.since ??
+							new Date(nowMs - 30 * 24 * 60 * 60 * 1000).toISOString(),
+						checkStripe: args.checkStripe,
+						limit: args.limit,
+						offset: args.offset,
+					})
+				}),
 			)
 		},
 	},

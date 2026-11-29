@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import './admin-audit-effect.test-support.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -77,9 +79,11 @@ const report = {
 
 test('allowed-packages would-block report is admin-only and read-only', async () => {
 	await expect(
-		adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
-			{ ownerLimit: 100 },
-			createContext(['user']),
+		Effect.runPromise(
+			adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
+				{ ownerLimit: 100 },
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.buildAllowedPackagesWouldBlockReport).not.toHaveBeenCalled()
@@ -90,12 +94,15 @@ test('allowed-packages would-block report is admin-only and read-only', async ()
 		}),
 	)
 
-	mocks.buildAllowedPackagesWouldBlockReport.mockResolvedValueOnce(report)
-	const result =
-		await adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
+	mocks.buildAllowedPackagesWouldBlockReport.mockReturnValueOnce(
+		Effect.succeed(report),
+	)
+	const result = await Effect.runPromise(
+		adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
 			{ since: '2026-10-16', ownerLimit: 100 },
 			createContext(['admin']),
-		)
+		),
+	)
 	expect(result).toEqual(report)
 	expect(mocks.buildAllowedPackagesWouldBlockReport).toHaveBeenCalledWith({
 		db: expect.anything(),
@@ -104,10 +111,14 @@ test('allowed-packages would-block report is admin-only and read-only', async ()
 		ownerLimit: 100,
 	})
 
-	mocks.buildAllowedPackagesWouldBlockReport.mockResolvedValueOnce(report)
-	await adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
-		{ ownerLimit: 100 },
-		createContext(['admin']),
+	mocks.buildAllowedPackagesWouldBlockReport.mockReturnValueOnce(
+		Effect.succeed(report),
+	)
+	await Effect.runPromise(
+		adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
+			{ ownerLimit: 100 },
+			createContext(['admin']),
+		),
 	)
 	const secondCall = mocks.buildAllowedPackagesWouldBlockReport.mock
 		.calls[1]?.[0] as { since: string } | undefined

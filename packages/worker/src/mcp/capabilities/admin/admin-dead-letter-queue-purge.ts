@@ -1,4 +1,3 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import {
 	catchThrown,
 	adminMutationCapabilityAccess,
@@ -6,7 +5,6 @@ import {
 	resolveActingAdminPerson,
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -58,83 +56,82 @@ export const adminDeadLetterQueuePurgeCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const admin = yield* resolveActingAdminPerson(ctx)
-					const queue = requireDeadLetterQueue(args.queue)
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminDeadLetterQueuePurge',
-						Effect.gen(function* () {
-							if (args.confirm !== queue.name) {
-								return yield* Effect.fail(
-									new McpCallerError(
-										`Purge not confirmed for queue=${queue.name}: confirm must equal the queue name exactly.`,
-									),
-								)
-							}
-							const purged: Awaited<
-								ReturnType<typeof purgeParkedDeadLetterMessages>
-							> = yield* purgeParkedDeadLetterMessages(ctx.env.APP_DB, {
-									deadLetterQueue: queue.name,
-									limit: deadLetterPurgeBatchSize,
-								}).pipe(
-								catchThrown((error) =>
-									Effect.gen(function* () {
-										reportDeadLetterFailure({
-											stage: 'purge',
-											queue: queue.name,
-											error,
-										})
-										return yield* Effect.fail(
-											new Error(`Purge failed for queue=${queue.name}.`, {
-												cause: error,
-											}),
-										)
-									}),
+			return Effect.gen(function* () {
+				const admin = yield* resolveActingAdminPerson(ctx)
+				const queue = requireDeadLetterQueue(args.queue)
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminDeadLetterQueuePurge',
+					Effect.gen(function* () {
+						if (args.confirm !== queue.name) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									`Purge not confirmed for queue=${queue.name}: confirm must equal the queue name exactly.`,
 								),
 							)
-							const { messageIds, remainingCount } = purged
-							for (let i = 0; i < messageIds.length; i += auditWriteChunkSize) {
-								yield* Effect.forEach(
-									messageIds.slice(i, i + auditWriteChunkSize),
-									(messageId) =>
-										logAuditEvent({
-												db: auditDatabaseFromEnv(ctx.env),
-												category: 'admin',
-												action: 'adminDeadLetterQueuePurge',
-												result: 'success',
-												email: admin.email,
-												path: '/mcp',
-												reason: deadLetterAuditReason({
-													queue: queue.name,
-													message_id: messageId,
-													outcome: 'purged',
-												}),
-											}),
-									{ concurrency: 'unbounded', discard: true },
-								)
-							}
-							return {
-								queue: queue.name,
-								purged_count: messageIds.length,
-								message_ids: messageIds,
-								remaining_count: remainingCount,
-								outcome: 'purged' as const,
-							}
-						}),
-						{
-							successReason: (result) =>
-								deadLetterAuditReason({
-									queue: result.queue,
-									purged_count: result.purged_count,
-									remaining_count: result.remaining_count,
-									outcome: result.outcome,
+						}
+						const purged = yield* purgeParkedDeadLetterMessages(
+							ctx.env.APP_DB,
+							{
+								deadLetterQueue: queue.name,
+								limit: deadLetterPurgeBatchSize,
+							},
+						).pipe(
+							catchThrown((error) =>
+								Effect.gen(function* () {
+									reportDeadLetterFailure({
+										stage: 'purge',
+										queue: queue.name,
+										error,
+									})
+									return yield* Effect.fail(
+										new Error(`Purge failed for queue=${queue.name}.`, {
+											cause: error,
+										}),
+									)
 								}),
-						},
-					)
-				}),
-			)
+							),
+						)
+						const { messageIds, remainingCount } = purged
+						for (let i = 0; i < messageIds.length; i += auditWriteChunkSize) {
+							yield* Effect.forEach(
+								messageIds.slice(i, i + auditWriteChunkSize),
+								(messageId) =>
+									logAuditEvent({
+										db: auditDatabaseFromEnv(ctx.env),
+										category: 'admin',
+										action: 'adminDeadLetterQueuePurge',
+										result: 'success',
+										email: admin.email,
+										path: '/mcp',
+										reason: deadLetterAuditReason({
+											queue: queue.name,
+											message_id: messageId,
+											outcome: 'purged',
+										}),
+									}),
+								{ concurrency: 'unbounded', discard: true },
+							)
+						}
+						return {
+							queue: queue.name,
+							purged_count: messageIds.length,
+							message_ids: messageIds,
+							remaining_count: remainingCount,
+							outcome: 'purged' as const,
+						}
+					}),
+					{
+						successReason: (result) =>
+							deadLetterAuditReason({
+								queue: result.queue,
+								purged_count: result.purged_count,
+								remaining_count: result.remaining_count,
+								outcome: result.outcome,
+							}),
+					},
+				)
+			})
 		},
 	},
 )

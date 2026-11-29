@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import './admin-audit-effect.test-support.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -131,7 +133,12 @@ function createContext(roles: Array<string>) {
 
 test('credential inventory scan is admin-only and returns the report once the run completes', async () => {
 	await expect(
-		adminCredentialInventoryScanCapability.handler({}, createContext(['user'])),
+		Effect.runPromise(
+			adminCredentialInventoryScanCapability.handler(
+				{},
+				createContext(['user']),
+			),
+		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.runCredentialInventoryScanStep).not.toHaveBeenCalled()
 	expect(logAuditEventSpy).toHaveBeenCalledWith(
@@ -141,14 +148,18 @@ test('credential inventory scan is admin-only and returns the report once the ru
 		}),
 	)
 
-	mocks.runCredentialInventoryScanStep.mockResolvedValueOnce({
-		runId: 'run-1',
-		complete: false,
-		page: { scanned: 25, unpublished: 0, failed: 0 },
-	})
-	const page = await adminCredentialInventoryScanCapability.handler(
-		{},
-		createContext(['admin']),
+	mocks.runCredentialInventoryScanStep.mockReturnValueOnce(
+		Effect.succeed({
+			runId: 'run-1',
+			complete: false,
+			page: { scanned: 25, unpublished: 0, failed: 0 },
+		}),
+	)
+	const page = await Effect.runPromise(
+		adminCredentialInventoryScanCapability.handler(
+			{},
+			createContext(['admin']),
+		),
 	)
 	expect(page.report).toBeNull()
 	expect(mocks.getCredentialInventoryReport).not.toHaveBeenCalled()
@@ -160,19 +171,25 @@ test('credential inventory scan is admin-only and returns the report once the ru
 		limit: undefined,
 	})
 
-	mocks.runCredentialInventoryScanStep.mockResolvedValueOnce({
-		runId: 'run-1',
-		complete: true,
-		page: { scanned: 3, unpublished: 0, failed: 0 },
-	})
-	mocks.getCredentialInventoryReport.mockResolvedValueOnce({
-		runId: 'run-1',
-		complete: true,
-		report: fullReport,
-	})
-	const last = await adminCredentialInventoryScanCapability.handler(
-		{ runId: 'run-1' },
-		createContext(['admin']),
+	mocks.runCredentialInventoryScanStep.mockReturnValueOnce(
+		Effect.succeed({
+			runId: 'run-1',
+			complete: true,
+			page: { scanned: 3, unpublished: 0, failed: 0 },
+		}),
+	)
+	mocks.getCredentialInventoryReport.mockReturnValueOnce(
+		Effect.succeed({
+			runId: 'run-1',
+			complete: true,
+			report: fullReport,
+		}),
+	)
+	const last = await Effect.runPromise(
+		adminCredentialInventoryScanCapability.handler(
+			{ runId: 'run-1' },
+			createContext(['admin']),
+		),
 	)
 	expect(last.report).toEqual(fullReport)
 	expect(auditEventSummaries()).toEqual([
@@ -184,9 +201,11 @@ test('credential inventory scan is admin-only and returns the report once the ru
 
 test('credential backfill is admin-only and defaults to a dry run', async () => {
 	await expect(
-		adminCredentialBackfillCapability.handler(
-			{ runId: 'run-1' },
-			createContext(['user']),
+		Effect.runPromise(
+			adminCredentialBackfillCapability.handler(
+				{ runId: 'run-1' },
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.runCredentialBackfill).not.toHaveBeenCalled()
@@ -208,21 +227,26 @@ test('credential backfill is admin-only and defaults to a dry run', async () => 
 		},
 	}
 	mocks.runCredentialBackfill.mockImplementation(
-		async (input: { runId: string; dryRun: boolean }) => ({
-			runId: input.runId,
-			dryRun: input.dryRun,
-			counts,
-			writtenRows: 0,
-		}),
+		(input: { runId: string; dryRun: boolean }) =>
+			Effect.succeed({
+				runId: input.runId,
+				dryRun: input.dryRun,
+				counts,
+				writtenRows: 0,
+			}),
 	)
-	const dryRun = await adminCredentialBackfillCapability.handler(
-		{ runId: 'run-1' },
-		createContext(['admin']),
+	const dryRun = await Effect.runPromise(
+		adminCredentialBackfillCapability.handler(
+			{ runId: 'run-1' },
+			createContext(['admin']),
+		),
 	)
 	expect(dryRun.dryRun).toBe(true)
-	const applied = await adminCredentialBackfillCapability.handler(
-		{ runId: 'run-1', dryRun: false },
-		createContext(['admin']),
+	const applied = await Effect.runPromise(
+		adminCredentialBackfillCapability.handler(
+			{ runId: 'run-1', dryRun: false },
+			createContext(['admin']),
+		),
 	)
 	expect(applied.dryRun).toBe(false)
 	expect(mocks.runCredentialBackfill).toHaveBeenNthCalledWith(1, {

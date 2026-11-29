@@ -1,4 +1,3 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import {
 	catchThrown,
 	adminMutationCapabilityAccess,
@@ -7,7 +6,6 @@ import {
 } from './admin-shared.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -54,127 +52,128 @@ export const adminDeadLetterQueueReplayCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					yield* resolveActingAdminPerson(ctx)
-					const queue = requireDeadLetterQueue(args.queue)
-					const ids = `queue=${queue.name};message_id=${args.message_id}`
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminDeadLetterQueueReplay',
-						Effect.gen(function* () {
-							if (queue.replay.kind === 'unsupported') {
-								return yield* Effect.fail(
-									new McpCallerError(
-										`Replay is unsupported for ${ids}: ${queue.replay.reason}`,
-									),
-								)
-							}
-							const message = yield* getParkedDeadLetterMessage(ctx.env.APP_DB, {
-									deadLetterQueue: queue.name,
-									messageId: args.message_id,
-								})
-							if (!message) {
-								return yield* Effect.fail(
-									new McpCallerError(`Dead-letter message not found: ${ids}.`),
-								)
-							}
-							if (message.bodyJson === null) {
-								return yield* Effect.fail(
-									new McpCallerError(
-										`Dead-letter message body was not JSON and cannot be replayed: ${ids}. Ack it instead.`,
-									),
-								)
-							}
-							const bodyJson = message.bodyJson
-							const claimedAtMs = yield* Clock.currentTimeMillis
-							const claimed = yield* claimDeadLetterMessageForReplay(ctx.env.APP_DB, {
-										deadLetterQueue: queue.name,
-										messageId: message.messageId,
-										nowMs: claimedAtMs,
-										staleClaimMs: deadLetterReplayStaleClaimMs,
-									})
-							if (!claimed) {
-								return yield* Effect.fail(
-									new McpCallerError(
-										`Dead-letter message is already being replayed: ${ids}.`,
-									),
-								)
-							}
-							yield* Effect.gen(function* () {
-								yield* sendDeadLetterBodyToSourceQueue({
-										env: ctx.env,
-										queue,
-										body: JSON.parse(bodyJson) as unknown,
-									})
-							}).pipe(
-								catchThrown((error) =>
-									Effect.gen(function* () {
-										reportDeadLetterFailure({
-											stage: 'replay',
-											queue: queue.name,
-											messageId: message.messageId,
-											attempts: message.attempts,
-											error,
-										})
-										yield* releaseDeadLetterReplayClaim(ctx.env.APP_DB, {
-												deadLetterQueue: queue.name,
-												messageId: message.messageId,
-												claimedAtMs,
-											}).pipe(Effect.ignore)
-										return yield* Effect.fail(
-											new Error(
-												`Replay send failed for ${ids}: ${error instanceof Error ? error.message : String(error)}`,
-												{ cause: error },
-											),
-										)
-									}),
+			return Effect.gen(function* () {
+				yield* resolveActingAdminPerson(ctx)
+				const queue = requireDeadLetterQueue(args.queue)
+				const ids = `queue=${queue.name};message_id=${args.message_id}`
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminDeadLetterQueueReplay',
+					Effect.gen(function* () {
+						if (queue.replay.kind === 'unsupported') {
+							return yield* Effect.fail(
+								new McpCallerError(
+									`Replay is unsupported for ${ids}: ${queue.replay.reason}`,
 								),
 							)
-							yield* Effect.gen(function* () {
-								yield* deleteParkedDeadLetterMessage(ctx.env.APP_DB, {
+						}
+						const message = yield* getParkedDeadLetterMessage(ctx.env.APP_DB, {
+							deadLetterQueue: queue.name,
+							messageId: args.message_id,
+						})
+						if (!message) {
+							return yield* Effect.fail(
+								new McpCallerError(`Dead-letter message not found: ${ids}.`),
+							)
+						}
+						if (message.bodyJson === null) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									`Dead-letter message body was not JSON and cannot be replayed: ${ids}. Ack it instead.`,
+								),
+							)
+						}
+						const bodyJson = message.bodyJson
+						const claimedAtMs = yield* Clock.currentTimeMillis
+						const claimed = yield* claimDeadLetterMessageForReplay(
+							ctx.env.APP_DB,
+							{
+								deadLetterQueue: queue.name,
+								messageId: message.messageId,
+								nowMs: claimedAtMs,
+								staleClaimMs: deadLetterReplayStaleClaimMs,
+							},
+						)
+						if (!claimed) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									`Dead-letter message is already being replayed: ${ids}.`,
+								),
+							)
+						}
+						yield* Effect.gen(function* () {
+							yield* sendDeadLetterBodyToSourceQueue({
+								env: ctx.env,
+								queue,
+								body: JSON.parse(bodyJson) as unknown,
+							})
+						}).pipe(
+							catchThrown((error) =>
+								Effect.gen(function* () {
+									reportDeadLetterFailure({
+										stage: 'replay',
+										queue: queue.name,
+										messageId: message.messageId,
+										attempts: message.attempts,
+										error,
+									})
+									yield* releaseDeadLetterReplayClaim(ctx.env.APP_DB, {
 										deadLetterQueue: queue.name,
 										messageId: message.messageId,
 										claimedAtMs,
-									})
-							}).pipe(
-								catchThrown((error) =>
-									Effect.gen(function* () {
-										reportDeadLetterFailure({
-											stage: 'replay',
-											queue: queue.name,
-											messageId: message.messageId,
-											attempts: message.attempts,
-											error,
-										})
-										return yield* Effect.fail(
-											new Error(
-												`Replayed but could not remove the parked row for ${ids}; ack it with adminDeadLetterQueueAck so it is not replayed twice.`,
-												{ cause: error },
-											),
-										)
-									}),
-								),
-							)
-							return {
-								queue: queue.name,
-								message_id: message.messageId,
-								source_queue: queue.sourceQueue,
-								outcome: 'replayed' as const,
-							}
-						}),
-						{
-							successReason: (result) =>
-								deadLetterAuditReason({
-									queue: result.queue,
-									message_id: result.message_id,
-									source_queue: result.source_queue,
-									outcome: result.outcome,
+									}).pipe(Effect.ignore)
+									return yield* Effect.fail(
+										new Error(
+											`Replay send failed for ${ids}: ${error instanceof Error ? error.message : String(error)}`,
+											{ cause: error },
+										),
+									)
 								}),
-						},
-					)
-				}),
-			)
+							),
+						)
+						yield* Effect.gen(function* () {
+							yield* deleteParkedDeadLetterMessage(ctx.env.APP_DB, {
+								deadLetterQueue: queue.name,
+								messageId: message.messageId,
+								claimedAtMs,
+							})
+						}).pipe(
+							catchThrown((error) =>
+								Effect.gen(function* () {
+									reportDeadLetterFailure({
+										stage: 'replay',
+										queue: queue.name,
+										messageId: message.messageId,
+										attempts: message.attempts,
+										error,
+									})
+									return yield* Effect.fail(
+										new Error(
+											`Replayed but could not remove the parked row for ${ids}; ack it with adminDeadLetterQueueAck so it is not replayed twice.`,
+											{ cause: error },
+										),
+									)
+								}),
+							),
+						)
+						return {
+							queue: queue.name,
+							message_id: message.messageId,
+							source_queue: queue.sourceQueue,
+							outcome: 'replayed' as const,
+						}
+					}),
+					{
+						successReason: (result) =>
+							deadLetterAuditReason({
+								queue: result.queue,
+								message_id: result.message_id,
+								source_queue: result.source_queue,
+								outcome: result.outcome,
+							}),
+					},
+				)
+			})
 		},
 	},
 )

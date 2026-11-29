@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { loadAdminUserByTarget } from '#worker/admin/users-data.ts'
 import { listAdminUserOrgMemberships } from '#worker/admin/orgs-data.ts'
@@ -57,30 +55,31 @@ export const adminUserGetCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminUserGet',
-					Effect.gen(function* () {
-						const user = yield* loadAdminUserByTarget(ctx.env.APP_DB, args)
-						if (!user) return { user: null }
-						const orgs = yield* listAdminUserOrgMemberships(ctx.env.APP_DB, user.stableUserId)
-						return {
-							user: {
-								...user,
-								orgs: orgs.map((org) => ({
-									orgId: org.orgId,
-									slug: org.slug,
-									displayName: org.displayName,
-									kind: org.kind,
-									role: org.role,
-									effectivePlan: org.effectivePlan,
-									deleted: org.orgDeletedAt !== null,
-								})),
-							},
-						}
-					}),
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminUserGet',
+				Effect.gen(function* () {
+					const user = yield* loadAdminUserByTarget(ctx.env.APP_DB, args)
+					if (!user) return { user: null }
+					const orgs = yield* listAdminUserOrgMemberships(
+						ctx.env.APP_DB,
+						user.stableUserId,
+					)
+					return {
+						user: {
+							...user,
+							orgs: orgs.map((org) => ({
+								orgId: org.orgId,
+								slug: org.slug,
+								displayName: org.displayName,
+								kind: org.kind,
+								role: org.role,
+								effectivePlan: org.effectivePlan,
+								deleted: org.orgDeletedAt !== null,
+							})),
+						},
+					}
+				}),
 			)
 		},
 	},

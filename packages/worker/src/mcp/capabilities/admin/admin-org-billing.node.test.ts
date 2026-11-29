@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -95,9 +96,13 @@ test('org billing capabilities deny non-admins, audit successful mutations, and 
 	]
 	for (const capability of capabilities) {
 		await expect(
-			assertCallerCanAccessCapability(userCaller, capability),
+			Effect.runPromise(
+				assertCallerCanAccessCapability(userCaller, capability),
+			),
 		).rejects.toThrow('lacks required role "admin"')
-		await assertCallerCanAccessCapability(adminCaller, capability)
+		await Effect.runPromise(
+			assertCallerCanAccessCapability(adminCaller, capability),
+		)
 	}
 
 	const freeOne = testStableUserIdFromEmail('mcp-free-one@example.com')
@@ -128,13 +133,15 @@ test('org billing capabilities deny non-admins, audit successful mutations, and 
 
 	const ctx = { env, callerContext: adminCaller } as never
 	await expect(
-		adminOrgPlanSetCapability.handler(
-			{
-				orgId: paidOrg,
-				plan: 'free',
-				reason: 'MCP downgrade request.',
-			},
-			ctx,
+		Effect.runPromise(
+			adminOrgPlanSetCapability.handler(
+				{
+					orgId: paidOrg,
+					plan: 'free',
+					reason: 'MCP downgrade request.',
+				},
+				ctx,
+			),
 		),
 	).rejects.toBeInstanceOf(McpCallerError)
 	const failedAudit = auditSqlite
@@ -144,9 +151,11 @@ test('org billing capabilities deny non-admins, audit successful mutations, and 
 		.get()
 	expect(failedAudit).toEqual({ result: 'failure', path: '/mcp' })
 
-	await adminOrgPlanSetCapability.handler(
-		{ orgId: target, plan: 'pro', reason: 'MCP plan request.' },
-		ctx,
+	await Effect.runPromise(
+		adminOrgPlanSetCapability.handler(
+			{ orgId: target, plan: 'pro', reason: 'MCP plan request.' },
+			ctx,
+		),
 	)
 	const grantArgs = {
 		orgId: target,
@@ -154,19 +163,22 @@ test('org billing capabilities deny non-admins, audit successful mutations, and 
 		reason: 'MCP credit request.',
 		idempotencyKey: 'mcp-grant-1',
 	}
-	const grant = await adminOrgCreditGrantCapability.handler(grantArgs, ctx)
-	const retriedGrant = await adminOrgCreditGrantCapability.handler(
-		grantArgs,
-		ctx,
+	const grant = await Effect.runPromise(
+		adminOrgCreditGrantCapability.handler(grantArgs, ctx),
+	)
+	const retriedGrant = await Effect.runPromise(
+		adminOrgCreditGrantCapability.handler(grantArgs, ctx),
 	)
 	expect(retriedGrant).toEqual({ ...grant, replayed: true })
-	const eligibility = await adminOrgCreditEligibilitySetCapability.handler(
-		{
-			orgId: target,
-			creditsEligible: true,
-			reason: 'MCP eligibility request.',
-		},
-		ctx,
+	const eligibility = await Effect.runPromise(
+		adminOrgCreditEligibilitySetCapability.handler(
+			{
+				orgId: target,
+				creditsEligible: true,
+				reason: 'MCP eligibility request.',
+			},
+			ctx,
+		),
 	)
 	expect(grant).toMatchObject({
 		orgId: target,
@@ -179,19 +191,22 @@ test('org billing capabilities deny non-admins, audit successful mutations, and 
 		next: true,
 		changed: true,
 	})
-	const unchangedPlan = await adminOrgPlanSetCapability.handler(
-		{ orgId: target, plan: 'pro', reason: 'MCP unchanged plan request.' },
-		ctx,
+	const unchangedPlan = await Effect.runPromise(
+		adminOrgPlanSetCapability.handler(
+			{ orgId: target, plan: 'pro', reason: 'MCP unchanged plan request.' },
+			ctx,
+		),
 	)
-	const unchangedEligibility =
-		await adminOrgCreditEligibilitySetCapability.handler(
+	const unchangedEligibility = await Effect.runPromise(
+		adminOrgCreditEligibilitySetCapability.handler(
 			{
 				orgId: target,
 				creditsEligible: true,
 				reason: 'MCP unchanged eligibility request.',
 			},
 			ctx,
-		)
+		),
+	)
 	expect(unchangedPlan).toMatchObject({ changed: false })
 	expect(unchangedEligibility).toMatchObject({ changed: false })
 	expect(
@@ -263,13 +278,15 @@ test('legacy personal-org billing forwarders preserve outputs and audit once', a
 		)
 		.run(adminId, adminId)
 	const ctx = { env, callerContext: adminCaller } as never
-	const grant = await adminCreditGrantCapability.handler(
-		{
-			stableUserId: adminId,
-			amountCents: 125,
-			reason: 'explicit grant reason',
-		},
-		ctx,
+	const grant = await Effect.runPromise(
+		adminCreditGrantCapability.handler(
+			{
+				stableUserId: adminId,
+				amountCents: 125,
+				reason: 'explicit grant reason',
+			},
+			ctx,
+		),
 	)
 	expect(grant).toMatchObject({
 		amountCents: 125,
@@ -280,9 +297,11 @@ test('legacy personal-org billing forwarders preserve outputs and audit once', a
 		'entryId',
 		'wallet',
 	])
-	const eligibility = await adminCreditEligibilitySetCapability.handler(
-		{ stableUserId: adminId, creditsEligible: true },
-		ctx,
+	const eligibility = await Effect.runPromise(
+		adminCreditEligibilitySetCapability.handler(
+			{ stableUserId: adminId, creditsEligible: true },
+			ctx,
+		),
 	)
 	expect(Object.keys(eligibility).sort()).toEqual([
 		'previousAdminCreditsEligible',
@@ -356,10 +375,15 @@ test('legacy adminUserUpdate maps a free-org cap block to McpCallerError', async
 		)
 		.run(adminId, adminId, freeOne, adminId, freeTwo, adminId)
 	await expect(
-		adminUserUpdateCapability.handler({ stableUserId: adminId, plan: 'free' }, {
-			env,
-			callerContext: adminCaller,
-		} as never),
+		Effect.runPromise(
+			adminUserUpdateCapability.handler(
+				{ stableUserId: adminId, plan: 'free' },
+				{
+					env,
+					callerContext: adminCaller,
+				} as never,
+			),
+		),
 	).rejects.toBeInstanceOf(McpCallerError)
 })
 
@@ -373,17 +397,21 @@ test('legacy credit forwarders preserve reason defaults and audit each call once
 		)
 		.run(adminId, adminId)
 	const ctx = { env, callerContext: adminCaller } as never
-	const grant = await adminCreditGrantCapability.handler(
-		{ stableUserId: adminId, amountCents: 50 },
-		ctx,
+	const grant = await Effect.runPromise(
+		adminCreditGrantCapability.handler(
+			{ stableUserId: adminId, amountCents: 50 },
+			ctx,
+		),
 	)
-	const eligibility = await adminCreditEligibilitySetCapability.handler(
-		{
-			stableUserId: adminId,
-			creditsEligible: true,
-			reason: 'explicit eligibility reason',
-		},
-		ctx,
+	const eligibility = await Effect.runPromise(
+		adminCreditEligibilitySetCapability.handler(
+			{
+				stableUserId: adminId,
+				creditsEligible: true,
+				reason: 'explicit eligibility reason',
+			},
+			ctx,
+		),
 	)
 	expect(Object.keys(grant).sort()).toEqual([
 		'amountCents',
@@ -446,17 +474,21 @@ test('legacy adminUserUpdate writes the personal-org audit reason once', async (
 		)
 		.run(adminId, adminId)
 	const ctx = { env, callerContext: adminCaller } as never
-	const explicit = await adminUserUpdateCapability.handler(
-		{
-			stableUserId: adminId,
-			plan: 'pro',
-			reason: 'explicit plan reason',
-		},
-		ctx,
+	const explicit = await Effect.runPromise(
+		adminUserUpdateCapability.handler(
+			{
+				stableUserId: adminId,
+				plan: 'pro',
+				reason: 'explicit plan reason',
+			},
+			ctx,
+		),
 	)
-	const defaulted = await adminUserUpdateCapability.handler(
-		{ stableUserId: adminId, plan: 'free' },
-		ctx,
+	const defaulted = await Effect.runPromise(
+		adminUserUpdateCapability.handler(
+			{ stableUserId: adminId, plan: 'free' },
+			ctx,
+		),
 	)
 	expect(Object.keys(explicit)).toEqual(['user'])
 	expect(Object.keys(defaulted)).toEqual(['user'])
@@ -515,14 +547,16 @@ test('seat report aggregates events and rejects Stripe checks without a key', as
 				JSON.stringify({ previousQuantity: previous, nextQuantity: next }),
 			)
 	}
-	const report = await buildSeatQuantityReport({
-		db: env.APP_DB,
-		env,
-		since: '2026-01-01T00:00:00.000Z',
-		checkStripe: false,
-		limit: 100,
-		offset: 0,
-	})
+	const report = await Effect.runPromise(
+		buildSeatQuantityReport({
+			db: env.APP_DB,
+			env,
+			since: '2026-01-01T00:00:00.000Z',
+			checkStripe: false,
+			limit: 100,
+			offset: 0,
+		}),
+	)
 	expect(report.syncs).toMatchObject({
 		events: 3,
 		orgs: 3,
@@ -535,14 +569,16 @@ test('seat report aggregates events and rejects Stripe checks without a key', as
 	expect(JSON.stringify(report)).not.toContain('fixture-org-b')
 	expect(JSON.stringify(report)).not.toContain('fixture-org-c')
 	await expect(
-		buildSeatQuantityReport({
-			db: env.APP_DB,
-			env,
-			since: '2026-01-01T00:00:00.000Z',
-			checkStripe: true,
-			limit: 100,
-			offset: 0,
-		}),
+		Effect.runPromise(
+			buildSeatQuantityReport({
+				db: env.APP_DB,
+				env,
+				since: '2026-01-01T00:00:00.000Z',
+				checkStripe: true,
+				limit: 100,
+				offset: 0,
+			}),
+		),
 	).rejects.toThrow('Stripe is not configured in this environment.')
 })
 
@@ -634,14 +670,16 @@ test('seat report skips failed lookups, reads the seat item, and paginates witho
 		STRIPE_SECRET_KEY: 'sk_test_fixture',
 		STRIPE_PRO_PRICE_ID: 'price_pro',
 	} as unknown as Env
-	const firstPage = await buildSeatQuantityReport({
-		db: env.APP_DB,
-		env: stripeEnv,
-		since: '2026-01-01T00:00:00.000Z',
-		checkStripe: true,
-		limit: 2,
-		offset: 0,
-	})
+	const firstPage = await Effect.runPromise(
+		buildSeatQuantityReport({
+			db: env.APP_DB,
+			env: stripeEnv,
+			since: '2026-01-01T00:00:00.000Z',
+			checkStripe: true,
+			limit: 2,
+			offset: 0,
+		}),
+	)
 	expect(firstPage.stripe).toMatchObject({
 		checked: 1,
 		matching: 1,
@@ -649,14 +687,16 @@ test('seat report skips failed lookups, reads the seat item, and paginates witho
 		skipped: 1,
 		nextOffset: 2,
 	})
-	const secondPage = await buildSeatQuantityReport({
-		db: env.APP_DB,
-		env: stripeEnv,
-		since: '2026-01-01T00:00:00.000Z',
-		checkStripe: true,
-		limit: 2,
-		offset: 2,
-	})
+	const secondPage = await Effect.runPromise(
+		buildSeatQuantityReport({
+			db: env.APP_DB,
+			env: stripeEnv,
+			since: '2026-01-01T00:00:00.000Z',
+			checkStripe: true,
+			limit: 2,
+			offset: 2,
+		}),
+	)
 	expect(secondPage.stripe).toMatchObject({
 		checked: 1,
 		matching: 0,

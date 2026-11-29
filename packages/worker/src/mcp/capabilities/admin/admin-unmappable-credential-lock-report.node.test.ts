@@ -18,14 +18,17 @@ vi.mock(
 	'#worker/credentials/package-unmappable-credentials.ts',
 	async (importOriginal) => ({
 		...(await importOriginal<typeof UnmappableCredentialsModule>()),
-		loadPackageUnmappableCredentials: async (input: {
+		loadPackageUnmappableCredentials: (input: {
 			packageIds: ReadonlyArray<string>
 		}) =>
-			new Map(
-				input.packageIds.flatMap((id) => {
-					const credentials = mocks.byPackage.get(id)
-					return credentials ? [[id, credentials] as const] : []
-				}),
+			Effect.sync(
+				() =>
+					new Map(
+						input.packageIds.flatMap((id) => {
+							const credentials = mocks.byPackage.get(id)
+							return credentials ? [[id, credentials] as const] : []
+						}),
+					),
 			),
 	}),
 )
@@ -34,6 +37,7 @@ const { scanUnmappableCredentialLockReportStep } =
 	await import('./admin-unmappable-credential-lock-report.ts')
 
 test('counts locked packages and collaborators without naming them', async () => {
+	// effect-migration: needs packages/worker/src/test-support/package-collaborators-seed.ts:seedPackageCollaborators run schema setup Effects before seeding users.
 	const seed = await seedPackageCollaborators()
 	insertCollaboratorGrant(seed, {
 		id: 'grant-bob-write',

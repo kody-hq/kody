@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import './admin-audit-effect.test-support.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -63,46 +65,52 @@ const summary = {
 
 test('adminOrgResourceTransfer is admin-only, destructive, and audited', async () => {
 	await expect(
-		adminOrgResourceTransferCapability.handler(
-			{ fromOrgId: 'org-a', toOrgId: 'org-b', mode: 'apply' },
-			createContext(['user']),
+		Effect.runPromise(
+			adminOrgResourceTransferCapability.handler(
+				{ fromOrgId: 'org-a', toOrgId: 'org-b', mode: 'apply' },
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.runOrgResourceTransfer).not.toHaveBeenCalled()
 
-	mocks.runOrgResourceTransfer.mockResolvedValue({
-		mode: 'apply',
-		outcome: 'applied',
-		applied: true,
-		summary,
-		fingerprint: 'f'.repeat(64),
-		refusals: [],
-		failure: null,
-		backupKey: 'org-resource-transfers/org-a/org-b/x.json',
-		storage: [{ storageId: 'package:p1', kvEntries: 1, sqlRows: {} }],
-		leftovers: {},
-		postCommitWarnings: [],
-		mcpConnections: [
-			{
-				id: 'server-1',
-				name: 'linear',
-				source_removed: true,
-				state: 'authenticating',
-				needs_authorization: true,
-				authorize_url:
-					'https://heykody.dev/@haveman/-/mcp-servers/server-1/authorize',
-			},
-		],
-	})
-	const result = await adminOrgResourceTransferCapability.handler(
-		{
-			fromOrgId: 'org-a',
-			toOrgId: 'org-b',
+	mocks.runOrgResourceTransfer.mockReturnValue(
+		Effect.succeed({
 			mode: 'apply',
-			skipOrphans: true,
-			expectedFingerprint: 'f'.repeat(64),
-		},
-		createContext(['admin']),
+			outcome: 'applied',
+			applied: true,
+			summary,
+			fingerprint: 'f'.repeat(64),
+			refusals: [],
+			failure: null,
+			backupKey: 'org-resource-transfers/org-a/org-b/x.json',
+			storage: [{ storageId: 'package:p1', kvEntries: 1, sqlRows: {} }],
+			leftovers: {},
+			postCommitWarnings: [],
+			mcpConnections: [
+				{
+					id: 'server-1',
+					name: 'linear',
+					source_removed: true,
+					state: 'authenticating',
+					needs_authorization: true,
+					authorize_url:
+						'https://heykody.dev/@haveman/-/mcp-servers/server-1/authorize',
+				},
+			],
+		}),
+	)
+	const result = await Effect.runPromise(
+		adminOrgResourceTransferCapability.handler(
+			{
+				fromOrgId: 'org-a',
+				toOrgId: 'org-b',
+				mode: 'apply',
+				skipOrphans: true,
+				expectedFingerprint: 'f'.repeat(64),
+			},
+			createContext(['admin']),
+		),
 	)
 	expect(mocks.runOrgResourceTransfer).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -137,29 +145,33 @@ test('adminOrgResourceTransfer is admin-only, destructive, and audited', async (
 })
 
 test('refused and failed outcomes come back as structured results', async () => {
-	mocks.runOrgResourceTransfer.mockResolvedValue({
-		mode: 'apply',
-		outcome: 'failed',
-		applied: false,
-		summary,
-		fingerprint: 'a'.repeat(64),
-		refusals: [],
-		failure: {
-			committed: false,
-			failed_step: 'storage_copy',
-			failed_undo: ['storage package:p1'],
-			backup_key: 'org-resource-transfers/org-a/org-b/y.json',
-			message: 'Storage package:p1 copy did not verify.',
-		},
-		backupKey: 'org-resource-transfers/org-a/org-b/y.json',
-		storage: [],
-		leftovers: {},
-		postCommitWarnings: [],
-		mcpConnections: [],
-	})
-	const failed = await adminOrgResourceTransferCapability.handler(
-		{ fromOrgId: 'org-a', toOrgId: 'org-b', mode: 'apply' },
-		createContext(['admin']),
+	mocks.runOrgResourceTransfer.mockReturnValue(
+		Effect.succeed({
+			mode: 'apply',
+			outcome: 'failed',
+			applied: false,
+			summary,
+			fingerprint: 'a'.repeat(64),
+			refusals: [],
+			failure: {
+				committed: false,
+				failed_step: 'storage_copy',
+				failed_undo: ['storage package:p1'],
+				backup_key: 'org-resource-transfers/org-a/org-b/y.json',
+				message: 'Storage package:p1 copy did not verify.',
+			},
+			backupKey: 'org-resource-transfers/org-a/org-b/y.json',
+			storage: [],
+			leftovers: {},
+			postCommitWarnings: [],
+			mcpConnections: [],
+		}),
+	)
+	const failed = await Effect.runPromise(
+		adminOrgResourceTransferCapability.handler(
+			{ fromOrgId: 'org-a', toOrgId: 'org-b', mode: 'apply' },
+			createContext(['admin']),
+		),
 	)
 	expect(failed.failure).toMatchObject({
 		committed: false,
@@ -174,28 +186,32 @@ test('refused and failed outcomes come back as structured results', async () => 
 		}),
 	)
 
-	mocks.runOrgResourceTransfer.mockResolvedValue({
-		mode: 'apply',
-		outcome: 'refused',
-		applied: false,
-		summary,
-		fingerprint: 'b'.repeat(64),
-		refusals: [{ code: 'plan_drifted', message: 'The plan changed.' }],
-		failure: null,
-		backupKey: null,
-		storage: [],
-		leftovers: {},
-		postCommitWarnings: [],
-		mcpConnections: [],
-	})
-	const refused = await adminOrgResourceTransferCapability.handler(
-		{
-			fromOrgId: 'org-a',
-			toOrgId: 'org-b',
+	mocks.runOrgResourceTransfer.mockReturnValue(
+		Effect.succeed({
 			mode: 'apply',
-			expectedFingerprint: 'a'.repeat(64),
-		},
-		createContext(['admin']),
+			outcome: 'refused',
+			applied: false,
+			summary,
+			fingerprint: 'b'.repeat(64),
+			refusals: [{ code: 'plan_drifted', message: 'The plan changed.' }],
+			failure: null,
+			backupKey: null,
+			storage: [],
+			leftovers: {},
+			postCommitWarnings: [],
+			mcpConnections: [],
+		}),
+	)
+	const refused = await Effect.runPromise(
+		adminOrgResourceTransferCapability.handler(
+			{
+				fromOrgId: 'org-a',
+				toOrgId: 'org-b',
+				mode: 'apply',
+				expectedFingerprint: 'a'.repeat(64),
+			},
+			createContext(['admin']),
+		),
 	)
 	expect(refused.refusals).toEqual([
 		{ code: 'plan_drifted', message: 'The plan changed.' },

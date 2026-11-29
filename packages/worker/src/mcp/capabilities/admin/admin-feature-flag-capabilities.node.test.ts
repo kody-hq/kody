@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -66,7 +67,9 @@ test('admin feature flag MCP capabilities: list, set, override, and audit wiring
 	const { sqlite, ctx } = createFeatureFlagCapabilityTest()
 	const row = (query: string) => sqlite.prepare(query).get()
 
-	const listResult = await adminFeatureFlagListCapability.handler({}, ctx)
+	const listResult = await Effect.runPromise(
+		adminFeatureFlagListCapability.handler({}, ctx),
+	)
 	expect(listResult.flags).toEqual(
 		expect.arrayContaining([
 			expect.objectContaining({
@@ -85,14 +88,16 @@ test('admin feature flag MCP capabilities: list, set, override, and audit wiring
 	)
 	expect(demoFlag?.description).not.toHaveLength(0)
 
-	const setResult = await adminFeatureFlagSetCapability.handler(
-		{
-			key: 'demo-indicator',
-			enabled: true,
-			rolloutPercent: 25,
-			note: 'gradual rollout',
-		},
-		ctx,
+	const setResult = await Effect.runPromise(
+		adminFeatureFlagSetCapability.handler(
+			{
+				key: 'demo-indicator',
+				enabled: true,
+				rolloutPercent: 25,
+				note: 'gradual rollout',
+			},
+			ctx,
+		),
 	)
 	expect(setResult.flag).toMatchObject({
 		key: 'demo-indicator',
@@ -116,15 +121,19 @@ test('admin feature flag MCP capabilities: list, set, override, and audit wiring
 	})
 
 	await expect(
-		adminFeatureFlagSetCapability.handler(
-			{ key: 'not-a-real-flag', enabled: true },
-			ctx,
+		Effect.runPromise(
+			adminFeatureFlagSetCapability.handler(
+				{ key: 'not-a-real-flag', enabled: true },
+				ctx,
+			),
 		),
 	).rejects.toThrow(/Unknown feature flag key/)
 
-	const setByUsername = await adminFeatureFlagOverrideCapability.handler(
-		{ key: 'demo-indicator', username: 'JANE', enabled: true },
-		ctx,
+	const setByUsername = await Effect.runPromise(
+		adminFeatureFlagOverrideCapability.handler(
+			{ key: 'demo-indicator', username: 'JANE', enabled: true },
+			ctx,
+		),
 	)
 	expect(setByUsername).toMatchObject({
 		cleared: false,
@@ -142,13 +151,15 @@ test('admin feature flag MCP capabilities: list, set, override, and audit wiring
 	const overrideQuery = `SELECT enabled, updated_by FROM feature_flag_user_overrides WHERE flag_key = 'demo-indicator' AND user_id = 2`
 	expect(row(overrideQuery)).toEqual({ enabled: 1, updated_by: 1 })
 
-	const cleared = await adminFeatureFlagOverrideCapability.handler(
-		{
-			key: 'demo-indicator',
-			stableUserId: testStableUserIdFromEmail('jane@example.com'),
-			clear: true,
-		},
-		ctx,
+	const cleared = await Effect.runPromise(
+		adminFeatureFlagOverrideCapability.handler(
+			{
+				key: 'demo-indicator',
+				stableUserId: testStableUserIdFromEmail('jane@example.com'),
+				clear: true,
+			},
+			ctx,
+		),
 	)
 	expect(cleared.cleared).toBe(true)
 	expect(cleared.flag.overrides).toEqual([])
@@ -176,9 +187,11 @@ test('adminFeatureFlagOrgOverride sets and clears org rows by id or slug', async
 			)
 			.get()
 
-	const setBySlug = await adminFeatureFlagOrgOverrideCapability.handler(
-		{ key: 'demo-indicator', org: '@Team', enabled: true, note: 'pilot' },
-		ctx,
+	const setBySlug = await Effect.runPromise(
+		adminFeatureFlagOrgOverrideCapability.handler(
+			{ key: 'demo-indicator', org: '@Team', enabled: true, note: 'pilot' },
+			ctx,
+		),
 	)
 	expect(setBySlug).toMatchObject({
 		cleared: false,
@@ -202,38 +215,48 @@ test('adminFeatureFlagOrgOverride sets and clears org rows by id or slug', async
 		updated_by: testStableUserIdFromEmail('admin@example.com'),
 	})
 
-	await adminFeatureFlagOrgOverrideCapability.handler(
-		{ key: 'demo-indicator', orgId: 'org-team', enabled: false },
-		ctx,
+	await Effect.runPromise(
+		adminFeatureFlagOrgOverrideCapability.handler(
+			{ key: 'demo-indicator', orgId: 'org-team', enabled: false },
+			ctx,
+		),
 	)
 	expect(orgRow()).toMatchObject({ enabled: 0, note: 'pilot' })
 
 	await expect(
-		adminFeatureFlagOrgOverrideCapability.handler(
-			{ key: 'demo-indicator', org: 'missing-org', enabled: true },
-			ctx,
+		Effect.runPromise(
+			adminFeatureFlagOrgOverrideCapability.handler(
+				{ key: 'demo-indicator', org: 'missing-org', enabled: true },
+				ctx,
+			),
 		),
-	).rejects.toThrow()
+	).rejects.toThrow('Organization not found for org "missing-org".')
 
 	await expect(
-		adminFeatureFlagOrgOverrideCapability.handler(
-			{ key: 'demo-indicator', orgSlug: 'team', enabled: true } as never,
-			ctx,
+		Effect.runPromise(
+			adminFeatureFlagOrgOverrideCapability.handler(
+				{ key: 'demo-indicator', orgSlug: 'team', enabled: true } as never,
+				ctx,
+			),
 		),
 	).rejects.toThrow('orgSlug is not a parameter; did you mean org?')
 	expect(orgRow()).toMatchObject({ enabled: 0, note: 'pilot' })
 
-	const cleared = await adminFeatureFlagOrgOverrideCapability.handler(
-		{ key: 'demo-indicator', org: 'team', clear: true },
-		ctx,
+	const cleared = await Effect.runPromise(
+		adminFeatureFlagOrgOverrideCapability.handler(
+			{ key: 'demo-indicator', org: 'team', clear: true },
+			ctx,
+		),
 	)
 	expect(cleared.cleared).toBe(true)
 	expect(cleared.flag.orgOverrides).toEqual([])
 	expect(orgRow()).toBeUndefined()
 	await expect(
-		adminFeatureFlagOrgOverrideCapability.handler(
-			{ key: 'demo-indicator', orgId: 'org-team', clear: true },
-			ctx,
+		Effect.runPromise(
+			adminFeatureFlagOrgOverrideCapability.handler(
+				{ key: 'demo-indicator', orgId: 'org-team', clear: true },
+				ctx,
+			),
 		),
 	).rejects.toThrow(/No org row/)
 
@@ -273,9 +296,11 @@ test('adminFeatureFlagDeleteStale previews, deletes, and audits a stale flag', a
 		repoOverrides: 0,
 	}
 
-	const preview = await adminFeatureFlagDeleteStaleCapability.handler(
-		{ key: 'retired-flag', dryRun: true },
-		ctx,
+	const preview = await Effect.runPromise(
+		adminFeatureFlagDeleteStaleCapability.handler(
+			{ key: 'retired-flag', dryRun: true },
+			ctx,
+		),
 	)
 	expect(preview).toMatchObject({
 		key: 'retired-flag',
@@ -293,21 +318,27 @@ test('adminFeatureFlagDeleteStale previews, deletes, and audits a stale flag', a
 	})
 	expect(rowCount('retired-flag')).toBe(4)
 
-	const deleted = await adminFeatureFlagDeleteStaleCapability.handler(
-		{ key: 'retired-flag' },
-		ctx,
+	const deleted = await Effect.runPromise(
+		adminFeatureFlagDeleteStaleCapability.handler({ key: 'retired-flag' }, ctx),
 	)
 	expect(deleted).toMatchObject({ dryRun: false, deleted: expectedRows })
 	expect(rowCount('retired-flag')).toBe(0)
 	expect(rowCount('other-retired-flag')).toBe(1)
 
 	await expect(
-		adminFeatureFlagDeleteStaleCapability.handler({ key: 'retired-flag' }, ctx),
+		Effect.runPromise(
+			adminFeatureFlagDeleteStaleCapability.handler(
+				{ key: 'retired-flag' },
+				ctx,
+			),
+		),
 	).rejects.toThrow(/not found/)
 	await expect(
-		adminFeatureFlagDeleteStaleCapability.handler(
-			{ key: 'demo-indicator', dryRun: true },
-			ctx,
+		Effect.runPromise(
+			adminFeatureFlagDeleteStaleCapability.handler(
+				{ key: 'demo-indicator', dryRun: true },
+				ctx,
+			),
 		),
 	).rejects.toThrow(/Cannot delete registry feature flag/)
 

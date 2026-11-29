@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -40,38 +38,36 @@ export const adminPlatformFeedbackGetCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminPlatformFeedbackGet',
-					Effect.gen(function* () {
-						const feedback = yield* getPlatformFeedbackForAdmin({
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminPlatformFeedbackGet',
+				Effect.gen(function* () {
+					const feedback = yield* getPlatformFeedbackForAdmin({
+						db: ctx.env.APP_DB,
+						feedbackId: args.id,
+					})
+					const submitterContact = feedback
+						? yield* readPlatformFeedbackSubmitterContact({
 								db: ctx.env.APP_DB,
-								feedbackId: args.id,
+								stableUserId: feedback.submitterUserId,
 							})
-						const submitterContact = feedback
-							? yield* readPlatformFeedbackSubmitterContact({
-										db: ctx.env.APP_DB,
-										stableUserId: feedback.submitterUserId,
-									})
-							: null
-						return {
-							feedback: feedback
-								? formatAdminPlatformFeedbackRecord(feedback)
-								: null,
-							submitter_contact: submitterContact
-								? formatAdminPlatformFeedbackSubmitterContact(submitterContact)
-								: null,
-							content_warning: platformFeedbackContentWarning,
-						}
-					}),
-					{
-						successReason: ({ feedback }) =>
-							feedback
-								? `feedback_id=${feedback.id}`
-								: `feedback_id=${args.id};not_found`,
-					},
-				),
+						: null
+					return {
+						feedback: feedback
+							? formatAdminPlatformFeedbackRecord(feedback)
+							: null,
+						submitter_contact: submitterContact
+							? formatAdminPlatformFeedbackSubmitterContact(submitterContact)
+							: null,
+						content_warning: platformFeedbackContentWarning,
+					}
+				}),
+				{
+					successReason: ({ feedback }) =>
+						feedback
+							? `feedback_id=${feedback.id}`
+							: `feedback_id=${args.id};not_found`,
+				},
 			)
 		},
 	},

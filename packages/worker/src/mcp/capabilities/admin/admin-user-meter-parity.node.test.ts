@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -12,10 +13,12 @@ import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 
 const mockModule = vi.hoisted(() => ({
-	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(async () => ({
-		persisted: false,
-		failedSinks: [],
-	})),
+	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
+		Effect.succeed({
+			persisted: false,
+			failedSinks: [],
+		}),
+	),
 }))
 
 vi.mock('#worker/audit-log.ts', async (importOriginal) => {
@@ -82,6 +85,7 @@ test('adminUserMeterParity returns null for missing users and omits lease secret
 		env: {
 			APP_DB: db,
 			// Jobs data lives in the jobs worker (ADR 0016); this test has none.
+			// effect-migration: needs packages/worker/src/jobs/jobs-data.ts:jobsData convert service-binding Promises to Effects.
 			JOBS: {
 				sumJobsStorageBytesForUser: async () => 0,
 			},
@@ -101,11 +105,13 @@ test('adminUserMeterParity returns null for missing users and omits lease secret
 		}),
 	}
 
-	const missing = await adminUserMeterParityCapability.handler(
-		{
-			stable_user_id: testStableUserIdFromEmail('missing@example.com'),
-		},
-		ctx,
+	const missing = await Effect.runPromise(
+		adminUserMeterParityCapability.handler(
+			{
+				stable_user_id: testStableUserIdFromEmail('missing@example.com'),
+			},
+			ctx,
+		),
 	)
 	expect(missing).toEqual({ report: null })
 	expect(mockModule.logAuditEvent).toHaveBeenCalledWith(
@@ -116,9 +122,11 @@ test('adminUserMeterParity returns null for missing users and omits lease secret
 		}),
 	)
 
-	const present = await adminUserMeterParityCapability.handler(
-		{ stable_user_id: stableUserId },
-		ctx,
+	const present = await Effect.runPromise(
+		adminUserMeterParityCapability.handler(
+			{ stable_user_id: stableUserId },
+			ctx,
+		),
 	)
 	expect(present.report?.stableUserId).toBe(stableUserId)
 	expect(

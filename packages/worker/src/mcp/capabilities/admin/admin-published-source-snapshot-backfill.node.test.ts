@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import './admin-audit-effect.test-support.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -42,9 +44,11 @@ function createContext(roles: Array<string>) {
 
 test('admin published source snapshot backfill enforces admin and defaults to dry-run', async () => {
 	await expect(
-		adminPublishedSourceSnapshotBackfillCapability.handler(
-			{},
-			createContext(['user']),
+		Effect.runPromise(
+			adminPublishedSourceSnapshotBackfillCapability.handler(
+				{},
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.runPublishedSourceSnapshotBackfill).not.toHaveBeenCalled()
@@ -57,22 +61,26 @@ test('admin published source snapshot backfill enforces admin and defaults to dr
 		}),
 	)
 
-	mocks.runPublishedSourceSnapshotBackfill.mockResolvedValue({
-		dryRun: true,
-		scannedPackages: 2,
-		publishedPackages: 2,
-		packagesNeedingRebuild: 1,
-		rebuiltPackages: 0,
-		failedPackages: 0,
-		alreadyPresentPackages: 1,
-		skippedUnpublished: 0,
-		nextCursor: null,
-		outcomes: [],
-	})
+	mocks.runPublishedSourceSnapshotBackfill.mockReturnValue(
+		Effect.succeed({
+			dryRun: true,
+			scannedPackages: 2,
+			publishedPackages: 2,
+			packagesNeedingRebuild: 1,
+			rebuiltPackages: 0,
+			failedPackages: 0,
+			alreadyPresentPackages: 1,
+			skippedUnpublished: 0,
+			nextCursor: null,
+			outcomes: [],
+		}),
+	)
 
-	const result = await adminPublishedSourceSnapshotBackfillCapability.handler(
-		{},
-		createContext(['admin']),
+	const result = await Effect.runPromise(
+		adminPublishedSourceSnapshotBackfillCapability.handler(
+			{},
+			createContext(['admin']),
+		),
 	)
 
 	expect(mocks.runPublishedSourceSnapshotBackfill).toHaveBeenCalledWith({

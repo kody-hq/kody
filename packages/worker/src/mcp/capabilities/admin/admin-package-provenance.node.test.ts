@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -236,25 +237,26 @@ function publishProjection(
 }
 
 beforeEach(() => {
-	mocks.listWorkflowProjections.mockReset().mockResolvedValue({
-		projections: [
-			publishProjection({}),
-			publishProjection({
-				id: 'workflow-other',
-				workflowName: 'nightlyDigest',
-			}),
-		],
-		nextCursor: null,
-	})
+	mocks.listWorkflowProjections.mockReset().mockReturnValue(
+		Effect.succeed({
+			projections: [
+				publishProjection({}),
+				publishProjection({
+					id: 'workflow-other',
+					workflowName: 'nightlyDigest',
+				}),
+			],
+			nextCursor: null,
+		}),
+	)
 	mocks.checkSourceRepoCommitAncestry.mockReset()
 })
 
 test('admin reads provenance for another owner package as SHAs and metadata only', async () => {
 	const t = createTest()
 
-	const result = await adminPackageProvenanceCapability.handler(
-		{ packageId },
-		t.admin,
+	const result = await Effect.runPromise(
+		adminPackageProvenanceCapability.handler({ packageId }, t.admin),
 	)
 
 	expect(result).toEqual({
@@ -347,9 +349,11 @@ test('admin reads provenance for another owner package as SHAs and metadata only
 	expect(serialized).not.toContain(secretMarker)
 	expect(serialized).not.toMatch(/token|secret|ticket|kv_?key|bundle:/i)
 
-	const byName = await adminPackageProvenanceCapability.handler(
-		{ packageName: '@bob/tool' },
-		t.admin,
+	const byName = await Effect.runPromise(
+		adminPackageProvenanceCapability.handler(
+			{ packageName: '@bob/tool' },
+			t.admin,
+		),
 	)
 	expect(byName.package.packageId).toBe(packageId)
 
@@ -373,12 +377,16 @@ test('non-admin callers are rejected, including the owner and another owner', as
 	const t = createTest()
 
 	await expect(
-		adminPackageProvenanceCapability.handler({ packageId }, t.jane),
+		Effect.runPromise(
+			adminPackageProvenanceCapability.handler({ packageId }, t.jane),
+		),
 	).rejects.toThrow('lacks required role "admin"')
 	await expect(
-		adminPackageProvenanceCapability.handler(
-			{ packageName: '@bob/tool' },
-			t.bob,
+		Effect.runPromise(
+			adminPackageProvenanceCapability.handler(
+				{ packageName: '@bob/tool' },
+				t.bob,
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 
@@ -408,35 +416,35 @@ test('ancestry is computed platform-side for ancestor, not ancestor, and unknown
 	const t = createTest()
 	const missing = 'f'.repeat(40)
 	mocks.checkSourceRepoCommitAncestry.mockImplementation(
-		async (input: {
-			ancestor: string
-			descendant: string
-		}): Promise<CommitAncestryResult> => {
-			const base = {
-				ancestor: input.ancestor,
-				descendant: input.descendant,
-			}
-			if (input.ancestor === missing) {
+		(input: { ancestor: string; descendant: string }) =>
+			Effect.sync((): CommitAncestryResult => {
+				const base = {
+					ancestor: input.ancestor,
+					descendant: input.descendant,
+				}
+				if (input.ancestor === missing) {
+					return {
+						...base,
+						result: 'unknown_commit',
+						isAncestor: null,
+						unknownCommits: [missing],
+					}
+				}
+				const isAncestor = input.ancestor === older
 				return {
 					...base,
-					result: 'unknown_commit',
-					isAncestor: null,
-					unknownCommits: [missing],
+					result: isAncestor ? 'ancestor' : 'not_ancestor',
+					isAncestor,
+					unknownCommits: [],
 				}
-			}
-			const isAncestor = input.ancestor === older
-			return {
-				...base,
-				result: isAncestor ? 'ancestor' : 'not_ancestor',
-				isAncestor,
-				unknownCommits: [],
-			}
-		},
+			}),
 	)
 
-	const ancestor = await adminPackageProvenanceCapability.handler(
-		{ packageId, ancestry: { ancestor: older, descendant: published } },
-		t.admin,
+	const ancestor = await Effect.runPromise(
+		adminPackageProvenanceCapability.handler(
+			{ packageId, ancestry: { ancestor: older, descendant: published } },
+			t.admin,
+		),
 	)
 	expect(ancestor.ancestry).toEqual({
 		ancestor: older,
@@ -452,18 +460,22 @@ test('ancestry is computed platform-side for ancestor, not ancestor, and unknown
 		descendant: published,
 	})
 
-	const notAncestor = await adminPackageProvenanceCapability.handler(
-		{ packageId, ancestry: { ancestor: published, descendant: older } },
-		t.admin,
+	const notAncestor = await Effect.runPromise(
+		adminPackageProvenanceCapability.handler(
+			{ packageId, ancestry: { ancestor: published, descendant: older } },
+			t.admin,
+		),
 	)
 	expect(notAncestor.ancestry).toMatchObject({
 		result: 'not_ancestor',
 		isAncestor: false,
 	})
 
-	const unknown = await adminPackageProvenanceCapability.handler(
-		{ packageId, ancestry: { ancestor: missing, descendant: published } },
-		t.admin,
+	const unknown = await Effect.runPromise(
+		adminPackageProvenanceCapability.handler(
+			{ packageId, ancestry: { ancestor: missing, descendant: published } },
+			t.admin,
+		),
 	)
 	expect(unknown.ancestry).toMatchObject({
 		result: 'unknown_commit',
@@ -478,9 +490,11 @@ test('ancestry is computed platform-side for ancestor, not ancestor, and unknown
 	])
 
 	await expect(
-		adminPackageProvenanceCapability.handler(
-			{ packageId, ancestry: { ancestor: 'abc', descendant: published } },
-			t.admin,
+		Effect.runPromise(
+			adminPackageProvenanceCapability.handler(
+				{ packageId, ancestry: { ancestor: 'abc', descendant: published } },
+				t.admin,
+			),
 		),
 	).rejects.toThrow(/Expected a full commit SHA/)
 })
@@ -489,15 +503,19 @@ test('missing packages and ambiguous targets fail and the failure is audited', a
 	const t = createTest()
 
 	await expect(
-		adminPackageProvenanceCapability.handler(
-			{ packageName: '@bob/missing' },
-			t.admin,
+		Effect.runPromise(
+			adminPackageProvenanceCapability.handler(
+				{ packageName: '@bob/missing' },
+				t.admin,
+			),
 		),
 	).rejects.toThrow('Package not found (package_name=@bob/missing).')
 	await expect(
-		adminPackageProvenanceCapability.handler(
-			{ packageId, packageName: '@bob/tool' },
-			t.admin,
+		Effect.runPromise(
+			adminPackageProvenanceCapability.handler(
+				{ packageId, packageName: '@bob/tool' },
+				t.admin,
+			),
 		),
 	).rejects.toThrow(/exactly one of packageId or packageName/)
 
@@ -513,13 +531,12 @@ test('missing packages and ambiguous targets fail and the failure is audited', a
 
 test('an unreadable owner RunLog marks publish runs incomplete', async () => {
 	const t = createTest()
-	mocks.listWorkflowProjections.mockRejectedValue(
-		new Error(`RunLog unavailable ${secretMarker}`),
+	mocks.listWorkflowProjections.mockReturnValue(
+		Effect.fail(new Error(`RunLog unavailable ${secretMarker}`)),
 	)
 
-	const result = await adminPackageProvenanceCapability.handler(
-		{ packageId },
-		t.admin,
+	const result = await Effect.runPromise(
+		adminPackageProvenanceCapability.handler({ packageId }, t.admin),
 	)
 	expect(result.publishRunsComplete).toBe(false)
 	expect(result.publishRuns.map((run) => run.id)).toEqual(['build-1'])

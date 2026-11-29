@@ -1,11 +1,9 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import {
 	catchThrown,
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { packageAppCustomHostnameBindingKinds } from '#worker/package-app-custom-hostnames/types.ts'
@@ -67,39 +65,37 @@ export const adminPackageAppCustomHostnameRemoveCapability =
 		inputSchema: adminPackageAppCustomHostnameRemoveInputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminPackageAppCustomHostnameRemove',
-					Effect.gen(function* () {
-						return yield* Effect.gen(function* () {
-							return yield* adminRemovePackageAppCustomHostname({
-									env: ctx.env,
-									hostname: args.hostname,
-								})
-						}).pipe(
-							catchThrown((error) =>
-								Effect.gen(function* () {
-									if (error instanceof PackageAppCustomHostnameError) {
-										return yield* Effect.fail(new McpCallerError(error.message))
-									}
-									return yield* Effect.fail(error)
-								}),
-							),
-						)
-					}),
-					{
-						successReason: (result) =>
-							[
-								`hostname=${result.hostname}`,
-								`id=${result.id}`,
-								`binding_kind=${result.binding_kind}`,
-								`org_id=${result.org_id ?? ''}`,
-								`package_id=${result.package_id ?? ''}`,
-								`reason=${args.reason}`,
-							].join(';'),
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminPackageAppCustomHostnameRemove',
+				Effect.gen(function* () {
+					return yield* Effect.gen(function* () {
+						return yield* adminRemovePackageAppCustomHostname({
+							env: ctx.env,
+							hostname: args.hostname,
+						})
+					}).pipe(
+						catchThrown((error) =>
+							Effect.gen(function* () {
+								if (error instanceof PackageAppCustomHostnameError) {
+									return yield* Effect.fail(new McpCallerError(error.message))
+								}
+								return yield* Effect.fail(error)
+							}),
+						),
+					)
+				}),
+				{
+					successReason: (result) =>
+						[
+							`hostname=${result.hostname}`,
+							`id=${result.id}`,
+							`binding_kind=${result.binding_kind}`,
+							`org_id=${result.org_id ?? ''}`,
+							`package_id=${result.package_id ?? ''}`,
+							`reason=${args.reason}`,
+						].join(';'),
+				},
 			)
 		},
 	})

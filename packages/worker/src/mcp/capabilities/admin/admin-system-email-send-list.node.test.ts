@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import './admin-audit-effect.test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
@@ -43,23 +45,29 @@ async function seed(sqlite: DatabaseSync, db: D1Database) {
 			kind,
 			now: new Date(at),
 		})
-	await send(
-		'<claim-1@kody.codes>',
-		'person@example.test',
-		'guest_claim_code',
-		'2026-11-04T18:58:00.000Z',
+	await Effect.runPromise(
+		send(
+			'<claim-1@kody.codes>',
+			'person@example.test',
+			'guest_claim_code',
+			'2026-11-04T18:58:00.000Z',
+		),
 	)
-	await send(
-		'<claim-2@kody.codes>',
-		'Person@Example.test',
-		'guest_claim_code',
-		'2026-11-04T19:02:00.000Z',
+	await Effect.runPromise(
+		send(
+			'<claim-2@kody.codes>',
+			'Person@Example.test',
+			'guest_claim_code',
+			'2026-11-04T19:02:00.000Z',
+		),
 	)
-	await send(
-		'<verify-1@kody.codes>',
-		'typo@example.test',
-		'email_verification',
-		'2026-11-02T10:00:00.000Z',
+	await Effect.runPromise(
+		send(
+			'<verify-1@kody.codes>',
+			'typo@example.test',
+			'email_verification',
+			'2026-11-02T10:00:00.000Z',
+		),
 	)
 	sqlite
 		.prepare(
@@ -94,7 +102,12 @@ async function seed(sqlite: DatabaseSync, db: D1Database) {
 test('adminSystemEmailSendList requires admin', async () => {
 	const { db } = createDb()
 	await expect(
-		adminSystemEmailSendListCapability.handler({}, createContext(db, ['user'])),
+		Effect.runPromise(
+			adminSystemEmailSendListCapability.handler(
+				{},
+				createContext(db, ['user']),
+			),
+		),
 	).rejects.toThrow('lacks required role "admin"')
 })
 
@@ -103,7 +116,9 @@ test('admins trace system sends with delivery reports and bounce state', async (
 	await seed(sqlite, db)
 	const ctx = createContext(db, ['admin'])
 
-	const all = await adminSystemEmailSendListCapability.handler({}, ctx)
+	const all = await Effect.runPromise(
+		adminSystemEmailSendListCapability.handler({}, ctx),
+	)
 	expect(all.has_more).toBe(false)
 	expect(
 		all.sends.map((send) => [send.provider_message_id, send.delivery_status]),
@@ -123,18 +138,22 @@ test('admins trace system sends with delivery reports and bounce state', async (
 	})
 	expect(all.sends[0]?.suppression).toBeNull()
 
-	const claims = await adminSystemEmailSendListCapability.handler(
-		{ recipient: 'PERSON@example.test', kind: 'guest_claim_code', limit: 1 },
-		ctx,
+	const claims = await Effect.runPromise(
+		adminSystemEmailSendListCapability.handler(
+			{ recipient: 'PERSON@example.test', kind: 'guest_claim_code', limit: 1 },
+			ctx,
+		),
 	)
 	expect(claims.sends.map((send) => send.provider_message_id)).toEqual([
 		'<claim-2@kody.codes>',
 	])
 	expect(claims.has_more).toBe(true)
 
-	const one = await adminSystemEmailSendListCapability.handler(
-		{ provider_message_id: '<claim-1@kody.codes>' },
-		ctx,
+	const one = await Effect.runPromise(
+		adminSystemEmailSendListCapability.handler(
+			{ provider_message_id: '<claim-1@kody.codes>' },
+			ctx,
+		),
 	)
 	expect(one.sends).toEqual([
 		expect.objectContaining({
@@ -144,9 +163,11 @@ test('admins trace system sends with delivery reports and bounce state', async (
 		}),
 	])
 
-	const recent = await adminSystemEmailSendListCapability.handler(
-		{ since: '2026-11-04T00:00:00Z' },
-		ctx,
+	const recent = await Effect.runPromise(
+		adminSystemEmailSendListCapability.handler(
+			{ since: '2026-11-04T00:00:00Z' },
+			ctx,
+		),
 	)
 	expect(recent.sends).toHaveLength(2)
 })

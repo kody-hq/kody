@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -26,27 +24,25 @@ export const adminCreditWalletGetCapability = defineDomainCapability(
 		inputSchema: adminCreditTargetSchema,
 		outputSchema: adminCreditWalletSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminCreditWalletGet',
-					Effect.gen(function* () {
-						const wallet = yield* loadAdminCreditWallet(ctx.env, {
-								stableUserId: args.stableUserId,
-								email: args.email,
-								username: args.username,
-							})
-						// Missing target is caller-supplied; keep off Sentry via McpCallerError.
-						if (!wallet)
-							return yield* Effect.fail(new McpCallerError('User not found.'))
-						const { ok: _ok, ...rest } = wallet
-						return rest
-					}),
-					{
-						successReason: (wallet) =>
-							`target_stable_user_id=${wallet.stableUserId}`,
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminCreditWalletGet',
+				Effect.gen(function* () {
+					const wallet = yield* loadAdminCreditWallet(ctx.env, {
+						stableUserId: args.stableUserId,
+						email: args.email,
+						username: args.username,
+					})
+					// Missing target is caller-supplied; keep off Sentry via McpCallerError.
+					if (!wallet)
+						return yield* Effect.fail(new McpCallerError('User not found.'))
+					const { ok: _ok, ...rest } = wallet
+					return rest
+				}),
+				{
+					successReason: (wallet) =>
+						`target_stable_user_id=${wallet.stableUserId}`,
+				},
 			)
 		},
 	},

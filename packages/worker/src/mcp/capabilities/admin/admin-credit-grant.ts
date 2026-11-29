@@ -1,11 +1,9 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import {
 	catchThrown,
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -75,75 +73,64 @@ export const adminCreditGrantCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const reason = legacyReason(
-						'adminCreditGrant',
-						args.reason,
-						args.note,
-					)
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminCreditGrant',
-						Effect.gen(function* () {
-							return yield* Effect.gen(function* () {
-								const { user, orgId } = yield* resolveLegacyPersonalOrg(
-									ctx,
-									args,
-								)
-								const { admin, audit } = yield* legacyAuditWriter(ctx)
-								const result = yield* grantAdminCreditsToOrg({
-										env: ctx.env,
-										audit,
-										target: { orgId },
-										grantedBy: {
-											stableUserId: admin.stableUserId,
-											email: admin.email,
-										},
-										amountCents: args.amountCents,
-										reason,
-										platformAudit: false,
-									})
-								const wallet = yield* loadAdminCreditWallet(ctx.env, {
-										stableUserId: user.stableUserId,
-									})
-								if (!wallet)
-									return yield* Effect.fail(
-										new McpCallerError('User not found.'),
-									)
-								const { ok: _ok, ...legacyWallet } = wallet
-								return {
-									entryId: result.entryId,
-									amountCents: result.amountCents,
-									wallet: legacyWallet,
-								}
-							}).pipe(
-								catchThrown((error) =>
-									Effect.gen(function* () {
-										if (
-											error instanceof AdminCreditGrantError ||
-											error instanceof AdminOrgBillingMutationError
-										) {
-											return yield* Effect.fail(
-												new McpCallerError(error.message, { cause: error }),
-											)
-										}
-										return yield* Effect.fail(error)
-									}),
-								),
-							)
-						}),
-						{
-							successReason: (result) =>
-								`${formatAdminCreditGrantAuditReason({
-									stableUserId: result.wallet.stableUserId,
-									amountCents: result.amountCents,
-									entryId: result.entryId,
-								})};reason=${reason}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				const reason = legacyReason('adminCreditGrant', args.reason, args.note)
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminCreditGrant',
+					Effect.gen(function* () {
+						return yield* Effect.gen(function* () {
+							const { user, orgId } = yield* resolveLegacyPersonalOrg(ctx, args)
+							const { admin, audit } = yield* legacyAuditWriter(ctx)
+							const result = yield* grantAdminCreditsToOrg({
+								env: ctx.env,
+								audit,
+								target: { orgId },
+								grantedBy: {
+									stableUserId: admin.stableUserId,
+									email: admin.email,
+								},
+								amountCents: args.amountCents,
+								reason,
+								platformAudit: false,
+							})
+							const wallet = yield* loadAdminCreditWallet(ctx.env, {
+								stableUserId: user.stableUserId,
+							})
+							if (!wallet)
+								return yield* Effect.fail(new McpCallerError('User not found.'))
+							const { ok: _ok, ...legacyWallet } = wallet
+							return {
+								entryId: result.entryId,
+								amountCents: result.amountCents,
+								wallet: legacyWallet,
+							}
+						}).pipe(
+							catchThrown((error) =>
+								Effect.gen(function* () {
+									if (
+										error instanceof AdminCreditGrantError ||
+										error instanceof AdminOrgBillingMutationError
+									) {
+										return yield* Effect.fail(
+											new McpCallerError(error.message, { cause: error }),
+										)
+									}
+									return yield* Effect.fail(error)
+								}),
+							),
+						)
+					}),
+					{
+						successReason: (result) =>
+							`${formatAdminCreditGrantAuditReason({
+								stableUserId: result.wallet.stableUserId,
+								amountCents: result.amountCents,
+								entryId: result.entryId,
+							})};reason=${reason}`,
+					},
+				)
+			})
 		},
 	},
 )

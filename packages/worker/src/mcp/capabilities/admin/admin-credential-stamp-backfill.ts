@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -198,31 +196,29 @@ export const adminCredentialStampBackfillCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const dryRun = args.dryRun !== false
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminCredentialStampBackfill',
-						Effect.gen(function* () {
-							return yield* runCredentialStampFleet({
-									env: ctx.env,
-									baseUrl: ctx.callerContext.baseUrl,
-									dryRun,
-									afterId: args.cursor ?? null,
-									limit: args.limit,
-									packageIds: args.packageIds,
-									ownerUserIds: args.ownerUserIds,
-									sourceIds: args.sourceIds,
-								})
-						}),
-						{
-							successReason: (result) =>
-								`dry_run=${result.dryRun};scanned=${result.scannedPackages};stamped=${result.stampedPackages};missing=${result.missingStampPackages};needs_manifest=${result.needsManifestPackages};unconvertible=${result.unconvertiblePackages};deferred_scan_budget=${result.deferredScanBudgetPackages};restamped=${result.restampedPackages};failed=${result.failedPackages}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				const dryRun = args.dryRun !== false
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminCredentialStampBackfill',
+					Effect.gen(function* () {
+						return yield* runCredentialStampFleet({
+							env: ctx.env,
+							baseUrl: ctx.callerContext.baseUrl,
+							dryRun,
+							afterId: args.cursor ?? null,
+							limit: args.limit,
+							packageIds: args.packageIds,
+							ownerUserIds: args.ownerUserIds,
+							sourceIds: args.sourceIds,
+						})
+					}),
+					{
+						successReason: (result) =>
+							`dry_run=${result.dryRun};scanned=${result.scannedPackages};stamped=${result.stampedPackages};missing=${result.missingStampPackages};needs_manifest=${result.needsManifestPackages};unconvertible=${result.unconvertiblePackages};deferred_scan_budget=${result.deferredScanBudgetPackages};restamped=${result.restampedPackages};failed=${result.failedPackages}`,
+					},
+				)
+			})
 		},
 	},
 )

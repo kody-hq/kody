@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import './admin-audit-effect.test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
@@ -48,17 +50,20 @@ test('adminOrgGet is admin-only and resolves deleted organizations by slug and i
 	const userCaller = callerFor(['user'])
 	const adminCaller = callerFor(['admin'])
 	await expect(
-		assertCallerCanAccessCapability(userCaller, adminOrgGetCapability),
+		Effect.runPromise(
+			assertCallerCanAccessCapability(userCaller, adminOrgGetCapability),
+		),
 	).rejects.toThrow('lacks required role "admin"')
-	await assertCallerCanAccessCapability(adminCaller, adminOrgGetCapability)
+	await Effect.runPromise(
+		assertCallerCanAccessCapability(adminCaller, adminOrgGetCapability),
+	)
 
 	const ctx = {
 		env: { APP_DB: db } as Env,
 		callerContext: adminCaller,
 	}
-	const bySlug = await adminOrgGetCapability.handler(
-		{ org: '@archived-team' },
-		ctx as never,
+	const bySlug = await Effect.runPromise(
+		adminOrgGetCapability.handler({ org: '@archived-team' }, ctx as never),
 	)
 	expect(adminOrgDetailSchema.parse(bySlug)).toMatchObject({
 		org: { id: orgId, slug: 'archived-team' },
@@ -67,6 +72,8 @@ test('adminOrgGet is admin-only and resolves deleted organizations by slug and i
 			restoreDeadline: '2026-02-03T00:00:00.000Z',
 		},
 	})
-	const byId = await adminOrgGetCapability.handler({ orgId }, ctx as never)
+	const byId = await Effect.runPromise(
+		adminOrgGetCapability.handler({ orgId }, ctx as never),
+	)
 	expect(byId).toMatchObject({ org: { id: orgId, slug: 'archived-team' } })
 })

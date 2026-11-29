@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { redactEmailRecipient } from '#worker/audit-log.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -50,46 +48,44 @@ export const adminEmailSuppressionClearCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminEmailSuppressionClear',
-					Effect.gen(function* () {
-						if (!canonicalSuppressionRecipient(args.recipient)) {
-							return yield* Effect.fail(
-								new McpCallerError(
-									`Invalid recipient email address: ${args.recipient}`,
-								),
-							)
-						}
-						const previous = yield* loadRecipientSuppression({
-								db: ctx.env.APP_DB,
-								recipient: args.recipient,
-							})
-						if (!previous) {
-							return yield* Effect.fail(
-								new McpCallerError(
-									`No email suppression found for ${args.recipient}.`,
-								),
-							)
-						}
-						yield* clearRecipientSuppression({
-								db: ctx.env.APP_DB,
-								recipient: previous.recipient,
-							})
-						return {
-							cleared: true as const,
-							previous: toEmailSuppression(previous),
-						}
-					}),
-					{
-						successReason: (result) =>
-							[
-								`recipient=${redactEmailRecipient(result.previous.recipient)}`,
-								`scope=${result.previous.scope}`,
-							].join(';'),
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminEmailSuppressionClear',
+				Effect.gen(function* () {
+					if (!canonicalSuppressionRecipient(args.recipient)) {
+						return yield* Effect.fail(
+							new McpCallerError(
+								`Invalid recipient email address: ${args.recipient}`,
+							),
+						)
+					}
+					const previous = yield* loadRecipientSuppression({
+						db: ctx.env.APP_DB,
+						recipient: args.recipient,
+					})
+					if (!previous) {
+						return yield* Effect.fail(
+							new McpCallerError(
+								`No email suppression found for ${args.recipient}.`,
+							),
+						)
+					}
+					yield* clearRecipientSuppression({
+						db: ctx.env.APP_DB,
+						recipient: previous.recipient,
+					})
+					return {
+						cleared: true as const,
+						previous: toEmailSuppression(previous),
+					}
+				}),
+				{
+					successReason: (result) =>
+						[
+							`recipient=${redactEmailRecipient(result.previous.recipient)}`,
+							`scope=${result.previous.scope}`,
+						].join(';'),
+				},
 			)
 		},
 	},

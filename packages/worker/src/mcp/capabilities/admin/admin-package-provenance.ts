@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -184,48 +182,46 @@ export const adminPackageProvenanceCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const target = args.packageId
-						? { packageId: args.packageId }
-						: { packageName: args.packageName ?? '' }
-					const targetReason = target.packageId
-						? `package_id=${target.packageId}`
-						: `package_name=${target.packageName}`
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminPackageProvenance',
-						Effect.gen(function* () {
-							const result = yield* loadPackageProvenance({
-									env: ctx.env,
-									target,
-									ancestry: args.ancestry ?? null,
-								}).pipe(
-								Effect.mapError(
-									(error: unknown) =>
-										new Error(`${targetReason} provenance_read_failed`, {
-											cause: error,
-										}),
-								),
+			return Effect.gen(function* () {
+				const target = args.packageId
+					? { packageId: args.packageId }
+					: { packageName: args.packageName ?? '' }
+				const targetReason = target.packageId
+					? `package_id=${target.packageId}`
+					: `package_name=${target.packageName}`
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminPackageProvenance',
+					Effect.gen(function* () {
+						const result = yield* loadPackageProvenance({
+							env: ctx.env,
+							target,
+							ancestry: args.ancestry ?? null,
+						}).pipe(
+							Effect.mapError(
+								(error: unknown) =>
+									new Error(`${targetReason} provenance_read_failed`, {
+										cause: error,
+									}),
+							),
+						)
+						if (!result) {
+							return yield* Effect.fail(
+								new McpCallerError(`Package not found (${targetReason}).`),
 							)
-							if (!result) {
-								return yield* Effect.fail(
-									new McpCallerError(`Package not found (${targetReason}).`),
-								)
-							}
-							return result
-						}),
-						{
-							successReason: (result) =>
-								[
-									`package_id=${result.package.packageId}`,
-									`owner_id=${result.package.ownerId}`,
-									`ancestry=${result.ancestry?.result ?? 'none'}`,
-								].join(' '),
-						},
-					)
-				}),
-			)
+						}
+						return result
+					}),
+					{
+						successReason: (result) =>
+							[
+								`package_id=${result.package.packageId}`,
+								`owner_id=${result.package.ownerId}`,
+								`ancestry=${result.ancestry?.result ?? 'none'}`,
+							].join(' '),
+					},
+				)
+			})
 		},
 	},
 )
