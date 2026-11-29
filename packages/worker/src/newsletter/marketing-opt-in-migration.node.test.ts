@@ -173,10 +173,6 @@ test('marketing opt-in migration mirrors writes the previous Worker makes before
 		DELETE FROM whats_new_consent_outbox WHERE id = 'delivered-by-old-worker';
 		INSERT INTO system_email_sends (provider_message_id, recipient, sender, kind, sent_at)
 			VALUES ('m9', 'y@example.com', 'news@kody.codes', 'whats_new', '2026-11-29T00:00:00.000Z');
-		INSERT INTO system_email_send_keys (kind, idempotency_key, recipient, state, created_at, updated_at)
-			VALUES ('whats_new', 'newsletter:c:2', 'y@example.com', 'pending', '2026-11-29T00:00:00.000Z', '2026-11-29T00:00:00.000Z');
-		UPDATE system_email_send_keys SET state = 'sent', provider_message_id = 'm9'
-			WHERE kind = 'whats_new' AND idempotency_key = 'newsletter:c:2';
 	`)
 
 	expect(
@@ -217,12 +213,8 @@ test('marketing opt-in migration mirrors writes the previous Worker makes before
 	expect(
 		sqlite
 			.prepare(
-				`SELECT kind, state, provider_message_id FROM system_email_send_keys
-				 WHERE idempotency_key = 'newsletter:c:2' ORDER BY kind`,
+				`SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'system_email_send_keys'`,
 			)
 			.all(),
-	).toEqual([
-		{ kind: 'marketing', state: 'sent', provider_message_id: 'm9' },
-		{ kind: 'whats_new', state: 'sent', provider_message_id: 'm9' },
-	])
+	).toEqual([])
 })
