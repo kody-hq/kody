@@ -402,6 +402,7 @@ async function createCommunityInstall(
 	})
 	// The installer publishes the fork, so its app acts as their profile.
 	// Outside the profiles rollout a fork keeps no publisher, as before.
+	// Remove when: the profiles flag is on for everyone (ADR 0104 rollout).
 	if (
 		input.creatorUserId &&
 		(await isProfilesEnabledFor(
