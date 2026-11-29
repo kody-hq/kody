@@ -10,13 +10,23 @@
  * {@link secretRedactionWarningHeaderName}.
  */
 import { redactedSecretText } from './execution-secret-redactor.ts'
+import {
+	advanceJsonState,
+	binaryToBytes,
+	bodyDelimiters,
+	bytesToBinary,
+	isWeakSecretValue,
+	type JsonStringState,
+	minSubstringRedactionDistinctCharacters,
+	minSubstringRedactionLength,
+	redactBinary,
+	redactFormsInText,
+	type RedactionForm,
+	urlDelimiters,
+} from './secret-text-redaction.ts'
 import { encodePathSegmentData } from './placeholders.ts'
 
 const encoder = new TextEncoder()
-
-/** Shortest value redacted inside surrounding text. */
-export const minSubstringRedactionLength = 12
-const minSubstringRedactionDistinctCharacters = 5
 
 /** Response header the gateway sets when a weak value was only redacted standalone. */
 export const secretRedactionWarningHeaderName =
@@ -25,96 +35,11 @@ export const secretRedactionWarningHeaderName =
 export const secretRedactionWarning = `A credential filled into this request is shorter than ${minSubstringRedactionLength} characters or has fewer than ${minSubstringRedactionDistinctCharacters} distinct characters, so the gateway redacted it from the response only where it stands alone (a whole header value, path segment, query value, or word; in a JSON body, only inside a string), not inside longer values such as ids, numbers, or timestamps. Use a longer, random credential for full echo redaction.`
 
 /**
- * True when `value` is too short or repetitive to redact inside other text
- * without corrupting unrelated values that happen to contain it.
- */
-export function isWeakSecretValue(value: string) {
-	return (
-		value.length < minSubstringRedactionLength ||
-		new Set(value).size < minSubstringRedactionDistinctCharacters
-	)
-}
-
-/** One char per byte, so string search runs on raw bytes of any encoding. */
-function bytesToBinary(bytes: Uint8Array) {
-	let binary = ''
-	for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-		binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
-	}
-	return binary
-}
-
-function binaryToBytes(binary: string) {
-	const bytes = new Uint8Array(binary.length)
-	for (let index = 0; index < binary.length; index += 1) {
-		bytes[index] = binary.charCodeAt(index)
-	}
-	return bytes
-}
-
-type EchoForm = {
-	text: string
-	/** Redact only where both neighbors are delimiters (weak values). */
-	standaloneOnly: boolean
-}
-
-/**
- * Bytes that end a standalone value: whitespace, quotes, and the separators of
- * headers, query strings, and JSON. `.`, `:`, `-`, `/`, and alphanumerics do
- * not, so ids, decimals, dates, times, and paths stay whole.
- */
-const bodyDelimiters = new Set(' \t\r\n\f\v"\'`,;=&?()[]{}<>|\\')
-
-/**
- * Headers and URLs also end a value at `/`, so a weak value echoed as a whole
- * path segment (a redirect `Location`, say) is redacted there.
- */
-const urlDelimiters = new Set([...bodyDelimiters, '/'])
-
-/**
- * JSON string state at a byte offset, so weak values in a JSON body are
- * redacted only inside strings, where the marker stays valid JSON.
- */
-type JsonStringState = { inString: boolean; escaped: boolean }
-
-/**
- * Advances `state` over `text[0, end)`, marking bytes inside a string: 1 for a
- * literal, 2 for an escape's backslash, 3 for the escaped byte.
- */
-function advanceJsonState(
-	state: JsonStringState,
-	text: string,
-	end: number,
-	inside?: Uint8Array,
-) {
-	for (let index = 0; index < end; index += 1) {
-		const char = text[index]
-		if (!state.inString) {
-			if (char === '"') state.inString = true
-			continue
-		}
-		let mark = 1
-		if (state.escaped) {
-			state.escaped = false
-			mark = 3
-		} else if (char === '\\') {
-			state.escaped = true
-			mark = 2
-		} else if (char === '"') {
-			state.inString = false
-			continue
-		}
-		if (inside) inside[index] = mark
-	}
-	return state
-}
-
-/**
  * Each value as written, plus the forms it takes once filled into a URL, a
  * form-encoded body, or a JSON string, since a remote echoes what it got. A
  * form keeps the strength of the value it came from. Longest first.
  */
-function echoedForms(values: Iterable<string>): Array<EchoForm> {
+function echoedForms(values: Iterable<string>): Array<RedactionForm> {
 	const forms = new Map<string, boolean>()
 	for (const value of new Set(values)) {
 		if (value.length === 0) continue
@@ -137,82 +62,8 @@ function echoedForms(values: Iterable<string>): Array<EchoForm> {
 		.sort((left, right) => right.text.length - left.text.length)
 }
 
-function hasWeakForm(forms: ReadonlyArray<EchoForm>) {
+function hasWeakForm(forms: ReadonlyArray<RedactionForm>) {
 	return forms.some((form) => form.standaloneOnly)
-}
-
-/**
- * Replaces matches in `text` from left to right. `before` is the source byte
- * just before `text` (`undefined` at the start). Unless `final`, a match is
- * only taken once one byte past the longest form is visible, so a longer
- * form or a standalone check is never decided early; `consumed` is how much
- * of `text` was settled.
- */
-function redactBinary(input: {
-	text: string
-	forms: ReadonlyArray<EchoForm>
-	before: string | undefined
-	final: boolean
-	replacementFor: (form: string) => string
-	delimiters: ReadonlySet<string>
-	/** Set for JSON bodies: the marks of {@link advanceJsonState}. */
-	insideJsonString?: Uint8Array
-}) {
-	const { text, forms, before, final, delimiters, insideJsonString } = input
-	const longest = Math.max(0, ...forms.map((form) => form.text.length))
-	const isDelimiter = (char: string | undefined) =>
-		char === undefined || delimiters.has(char)
-	let output = ''
-	let position = 0
-	const acceptableIndex = (form: EchoForm, from: number) => {
-		let index = text.indexOf(form.text, from)
-		while (index !== -1 && form.standaloneOnly) {
-			const end = index + form.text.length
-			// Undecided until the next byte arrives; the caller waits for it.
-			if (!final && end >= text.length) return index
-			const previous = index > 0 ? text[index - 1] : before
-			// In JSON, a match may not split an escape sequence.
-			const startMark = insideJsonString?.[index]
-			const endMark = insideJsonString?.[end - 1]
-			const inString =
-				!insideJsonString ||
-				((startMark === 1 || startMark === 2) &&
-					(endMark === 1 || endMark === 3))
-			if (inString && isDelimiter(previous) && isDelimiter(text[end])) {
-				return index
-			}
-			index = text.indexOf(form.text, index + 1)
-		}
-		return index
-	}
-	// A form's next acceptable index depends only on the source text, so it is
-	// found once and searched again only after a replacement passes it.
-	const nextIndex = forms.map((form) => acceptableIndex(form, 0))
-	for (;;) {
-		let matchAt = -1
-		let matched = ''
-		for (const [formIndex, form] of forms.entries()) {
-			let index = nextIndex[formIndex]!
-			if (index !== -1 && index < position) {
-				index = acceptableIndex(form, position)
-				nextIndex[formIndex] = index
-			}
-			if (index !== -1 && (matchAt === -1 || index < matchAt)) {
-				matchAt = index
-				matched = form.text
-			}
-		}
-		if (matchAt === -1) break
-		if (!final && matchAt + longest + 1 > text.length) break
-		output += text.slice(position, matchAt) + input.replacementFor(matched)
-		position = matchAt + matched.length
-	}
-	// Anything before `consumed` cannot start a match that ends past `text`.
-	const consumed = final
-		? text.length
-		: Math.max(position, text.length - longest)
-	output += text.slice(position, consumed)
-	return { output, consumed }
 }
 
 /**
@@ -225,7 +76,7 @@ function redactBinary(input: {
  * responses whose headers describe byte offsets (range responses).
  */
 function createFormRedactionStream(
-	forms: ReadonlyArray<EchoForm>,
+	forms: ReadonlyArray<RedactionForm>,
 	options: { preserveLength?: boolean; json?: boolean } = {},
 ): TransformStream<Uint8Array, Uint8Array> {
 	const redactionText = bytesToBinary(encoder.encode(redactedSecretText))
@@ -276,25 +127,17 @@ export function createEchoRedactionStream(
 
 function redactText(
 	text: string,
-	forms: ReadonlyArray<EchoForm>,
+	forms: ReadonlyArray<RedactionForm>,
 	delimiters: ReadonlySet<string> = bodyDelimiters,
 ) {
-	const binary = bytesToBinary(encoder.encode(text))
-	const { output } = redactBinary({
-		text: binary,
-		forms,
-		before: undefined,
-		final: true,
-		replacementFor: () => redactedSecretText,
+	return redactFormsInText(text, forms, {
+		replacement: redactedSecretText,
 		delimiters,
 	})
-	return output === binary
-		? text
-		: new TextDecoder().decode(binaryToBytes(output))
 }
 
 /** Errors are never parsed, so every form is redacted wherever it appears. */
-function redactEverywhere(text: string, forms: ReadonlyArray<EchoForm>) {
+function redactEverywhere(text: string, forms: ReadonlyArray<RedactionForm>) {
 	return redactText(
 		text,
 		forms.map((form) => ({ ...form, standaloneOnly: false })),
@@ -321,7 +164,7 @@ const urlHeaderNames = new Set([
 /** Byte counts the body depends on; only strong values are redacted there. */
 const framingHeaderNames = new Set(['content-length', 'content-range'])
 
-function redactHeaders(headers: Headers, forms: ReadonlyArray<EchoForm>) {
+function redactHeaders(headers: Headers, forms: ReadonlyArray<RedactionForm>) {
 	const next = new Headers()
 	const strongForms = forms.filter((form) => !form.standaloneOnly)
 	for (const [name, value] of headers) {
@@ -445,7 +288,7 @@ function mentionsAny(
 
 function rebuildRedacted(
 	value: unknown,
-	forms: ReadonlyArray<EchoForm>,
+	forms: ReadonlyArray<RedactionForm>,
 	texts: ReadonlyArray<string>,
 	depth: number,
 ): unknown {

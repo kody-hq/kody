@@ -465,8 +465,9 @@ test('a deleted person cannot finish a previously issued TOTP challenge or mint 
 					cookie.startsWith('kody_session=') && !cookie.includes('Max-Age=0'),
 			),
 	).toBe(false)
+	// A fresh password sign-in only opens the restore page, never a session.
 	const retry = await login()
-	expect(retry.status).toBe(401)
+	expect(await retry.json()).toMatchObject({ accountRestoreRequired: true })
 	expect(
 		retry.headers
 			.getSetCookie()

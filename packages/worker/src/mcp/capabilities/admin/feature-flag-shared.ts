@@ -170,21 +170,21 @@ export async function resolveTargetUser(
 
 export async function resolveTargetOrg(
 	db: D1Database,
-	input: { orgId?: string; orgSlug?: string },
+	input: { orgId?: string; org?: string },
 ): Promise<{ orgId: string; slug: string }> {
-	if (input.orgId !== undefined && input.orgSlug !== undefined) {
-		throw new McpCallerError('Provide either orgId or orgSlug, not both.')
+	if (input.orgId !== undefined && input.org !== undefined) {
+		throw new McpCallerError('Provide either orgId or org, not both.')
 	}
-	if (input.orgId === undefined && input.orgSlug === undefined) {
-		throw new McpCallerError('Provide either orgId or orgSlug.')
+	if (input.orgId === undefined && input.org === undefined) {
+		throw new McpCallerError('Provide either orgId or org.')
 	}
 	const byId = input.orgId !== undefined
 	const value = byId
 		? (input.orgId ?? '').trim()
-		: (input.orgSlug ?? '').trim().replace(/^@/, '').toLowerCase()
+		: (input.org ?? '').trim().replace(/^@/, '').toLowerCase()
 	if (!value) {
 		throw new McpCallerError(
-			byId ? 'orgId must not be empty.' : 'orgSlug must not be empty.',
+			byId ? 'orgId must not be empty.' : 'org must not be empty.',
 		)
 	}
 	const row = await db
@@ -197,7 +197,7 @@ export async function resolveTargetOrg(
 		throw new McpCallerError(
 			byId
 				? `Organization not found for orgId ${value}.`
-				: `Organization not found for orgSlug "${value}".`,
+				: `Organization not found for org "${value}".`,
 		)
 	}
 	return { orgId: row.id, slug: row.slug }

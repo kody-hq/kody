@@ -1,6 +1,10 @@
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import { authOperationResult } from './auth-operation-result.ts'
 import {
+	findRestorableDeletedAccountById,
+	startAccountRecovery,
+} from './account-recovery-operations.ts'
+import {
 	generateAuthenticationOptions,
 	generateRegistrationOptions,
 	verifyAuthenticationResponse,
@@ -349,6 +353,28 @@ export async function webauthnAuthenticationVerify({
 	const userRecord = await db.findOne(usersTable, {
 		where: { id: passkey.user_id },
 	})
+	if (userRecord?.deleted_at) {
+		const restorable = await findRestorableDeletedAccountById(
+			env.APP_DB,
+			userRecord.id,
+		)
+		if (restorable) {
+			const recoveryHeaders = new Headers({ 'Cache-Control': 'no-store' })
+			recoveryHeaders.append('Set-Cookie', clearChallengeCookie)
+			for (const cookie of await startAccountRecovery({
+				env,
+				request,
+				account: restorable,
+				proof: 'passkey',
+			})) {
+				recoveryHeaders.append('Set-Cookie', cookie)
+			}
+			return authOperationResult(
+				{ ok: true, accountRestoreRequired: true },
+				{ status: 200, headers: recoveryHeaders },
+			)
+		}
+	}
 	if (!userRecord || userRecord.deleted_at) {
 		return authOperationResult(
 			{ ok: false, error: 'Passkey sign-in failed.' },

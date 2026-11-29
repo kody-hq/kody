@@ -113,8 +113,8 @@ export type IsolatedCheckPhaseOutcome = {
 	failureOrigin?: 'platform'
 	/** `credentials-plan` phase only. */
 	credentialPlan?: CredentialTreeScanPlan
-	/** `credentials-chunk` phase only. */
-	credentialChunk?: CredentialTreeChunk
+	/** `credentials-chunk` phase only: one part per module of the chunk. */
+	credentialChunkModules?: Array<CredentialTreeChunk>
 }
 
 type IsolatedCheckPhaseStub = {

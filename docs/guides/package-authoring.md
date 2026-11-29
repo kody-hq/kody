@@ -337,6 +337,24 @@ publishes with the same `sha256` reuse the stored copy. The path must not also
 exist in the repo. `target` defaults to `"server"`, the only value supported so
 far.
 
+Declare provenance on any entry with `source` (a repo and commit, or a URL) and
+`build` (a one-line recipe). For a `.wasm` file committed to the repo, an entry
+with only `source` and `build` (no `url` or `sha256`) describes it. Publish
+checks and reviews show `no provenance declared` when both are missing.
+
+```json
+{
+	"kody": {
+		"wasm": {
+			"./src/engine.wasm": {
+				"source": "github.com/example/engine@3f2c1e0",
+				"build": "cargo build --release --target wasm32-unknown-unknown"
+			}
+		}
+	}
+}
+```
+
 ## Work that does not fit a Worker isolate
 
 Package checks and publish rebuilds bundle every declared npm dependency inside

@@ -26,10 +26,12 @@ const inputSchema = z
 			.string()
 			.optional()
 			.describe('Stable organization id (orgs.id) for the org row.'),
-		orgSlug: z
+		org: z
 			.string()
 			.optional()
-			.describe('Organization handle when orgId is omitted.'),
+			.describe(
+				'Org slug / handle, with or without "@" (for example "@kody"), when orgId is omitted.',
+			),
 		enabled: z
 			.boolean()
 			.optional()
@@ -60,18 +62,18 @@ const inputSchema = z
 				path: ['enabled'],
 			})
 		}
-		if (value.orgId === undefined && value.orgSlug === undefined) {
+		if (value.orgId === undefined && value.org === undefined) {
 			context.addIssue({
 				code: 'custom',
-				message: 'Provide either orgId or orgSlug.',
+				message: 'Provide either orgId or org.',
 				path: ['orgId'],
 			})
 		}
-		if (value.orgId !== undefined && value.orgSlug !== undefined) {
+		if (value.orgId !== undefined && value.org !== undefined) {
 			context.addIssue({
 				code: 'custom',
-				message: 'Provide either orgId or orgSlug, not both.',
-				path: ['orgSlug'],
+				message: 'Provide either orgId or org, not both.',
+				path: ['org'],
 			})
 		}
 	})
@@ -109,7 +111,7 @@ export const adminFeatureFlagOrgOverrideCapability = defineDomainCapability(
 					const key = assertFeatureFlagKey(args.key)
 					const target = await resolveTargetOrg(ctx.env.APP_DB, {
 						orgId: args.orgId,
-						orgSlug: args.orgSlug,
+						org: args.org,
 					})
 					const clear = args.clear === true
 					if (clear) {

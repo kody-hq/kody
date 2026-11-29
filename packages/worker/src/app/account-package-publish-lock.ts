@@ -174,7 +174,10 @@ export async function loadAccountPackageApprovePublishData(input: {
 		diff:
 			unpublishedCompare || pendingMissing
 				? { files: [], omittedCount: 0 }
-				: buildPublishCommitDiff(publishedFiles.files, pendingFiles.files),
+				: await buildPublishCommitDiff(
+						publishedFiles.files,
+						pendingFiles.files,
+					),
 	}
 }
 

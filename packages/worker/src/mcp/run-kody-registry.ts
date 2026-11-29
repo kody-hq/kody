@@ -2099,13 +2099,17 @@ function sanitizeExecuteResult(
 	result: ExecuteResult,
 	secretRedactor: ExecutionSecretRedactor,
 ): ExecuteResult {
+	const redactedResult = secretRedactor.redactUnknown(result.result)
+	const logs = Array.isArray(result.logs)
+		? result.logs.map((entry) => secretRedactor.redactLogMessage(entry))
+		: result.logs
+	const error = redactExecuteError(result.error, secretRedactor)
+	const note = secretRedactor.weakRedactionNote()
 	return {
 		...result,
-		result: secretRedactor.redactUnknown(result.result),
-		logs: Array.isArray(result.logs)
-			? result.logs.map((entry) => secretRedactor.redactErrorMessage(entry))
-			: result.logs,
-		error: redactExecuteError(result.error, secretRedactor),
+		result: redactedResult,
+		logs: note ? [...(logs ?? []), note] : logs,
+		error,
 	}
 }
 
@@ -2114,6 +2118,8 @@ function redactExecuteError(
 	secretRedactor: ExecutionSecretRedactor,
 ): ExecuteResult['error'] {
 	if (error === undefined) return undefined
+	// A thrown message is not parsed, so every value goes wherever it appears.
+	if (typeof error === 'string') return secretRedactor.redactErrorMessage(error)
 	const redacted = secretRedactor.redactUnknown(error)
 	if (typeof redacted === 'string') return redacted
 	if (redacted instanceof Error) return redacted.message

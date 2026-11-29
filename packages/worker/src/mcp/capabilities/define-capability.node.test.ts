@@ -209,3 +209,110 @@ test('the dispatch gate checks the declared org permission before the handler ru
 	)
 	expect(handler).toHaveBeenCalledTimes(1)
 })
+
+function defineUnknownFieldCapability(options: {
+	readOnly: boolean
+	domain: 'packages' | 'admin'
+}) {
+	const handler = vi.fn(async (args: { package_id: string }) => ({
+		package_id: args.package_id,
+	}))
+	const capability = defineCapability({
+		name: 'packageThing',
+		orgPermission: 'none',
+		contextRuns: 'deny',
+		domain: options.domain,
+		readOnly: options.readOnly,
+		description: 'Do a package thing.',
+		inputSchema: z.object({
+			package_id: z.string(),
+			limit: z.number().optional(),
+		}),
+		outputSchema: z.object({ package_id: z.string() }),
+		handler,
+	})
+	return { capability, handler }
+}
+
+test('a read-only capability rejects an unknown input field and names the closest one', async () => {
+	const { capability, handler } = defineUnknownFieldCapability({
+		readOnly: true,
+		domain: 'packages',
+	})
+
+	const error = await capability
+		.handler(
+			{ package_id: 'github', Limit: 5 } as never,
+			createCapabilityContext(),
+		)
+		.catch((caught: unknown) => caught)
+
+	expect(error).toBeInstanceOf(McpCallerError)
+	expect((error as Error).message).toBe(
+		[
+			'Invalid input for capability "packageThing".',
+			'Limit is not a parameter; did you mean limit? Valid fields: package_id, limit.',
+			'Repair: Call search({ entity: "capability:packageThing" }) for the exact input shape.',
+		].join('\n'),
+	)
+	expect(handler).not.toHaveBeenCalled()
+})
+
+test('an admin capability that writes rejects an unknown input field', async () => {
+	const { capability, handler } = defineUnknownFieldCapability({
+		readOnly: false,
+		domain: 'admin',
+	})
+
+	await expect(
+		capability.handler(
+			{ package_id: 'github', packageId: 'github' } as never,
+			createCapabilityContext(),
+		),
+	).rejects.toThrow('packageId is not a parameter; did you mean package_id?')
+	expect(handler).not.toHaveBeenCalled()
+})
+
+test('a writing capability logs dropped field names until the rejection date, then rejects', async () => {
+	const { capability, handler } = defineUnknownFieldCapability({
+		readOnly: false,
+		domain: 'packages',
+	})
+	const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		vi.setSystemTime(new Date('2026-12-13T23:59:00-07:00'))
+		await expect(
+			capability.handler(
+				{ package_id: 'github', extra: 'secret-value' } as never,
+				createCapabilityContext(),
+			),
+		).resolves.toEqual({ package_id: 'github' })
+		expect(handler).toHaveBeenCalledWith(
+			{ package_id: 'github' },
+			expect.anything(),
+		)
+		const logged = info.mock.calls
+			.filter(([label]) => label === 'mcp-event')
+			.map(([, line]) => String(line))
+		expect(logged).toHaveLength(1)
+		expect(JSON.parse(logged[0] ?? '')).toMatchObject({
+			capabilityName: 'packageThing',
+			outcome: 'success',
+			ignoredInputFields: ['extra'],
+		})
+		expect(logged[0]).not.toContain('secret-value')
+
+		vi.setSystemTime(new Date('2026-12-14T00:00:00-07:00'))
+		await expect(
+			capability.handler(
+				{ package_id: 'github', extra: 'secret-value' } as never,
+				createCapabilityContext(),
+			),
+		).rejects.toThrow('extra is not a parameter.')
+		expect(handler).toHaveBeenCalledTimes(1)
+	} finally {
+		vi.useRealTimers()
+		info.mockRestore()
+	}
+})

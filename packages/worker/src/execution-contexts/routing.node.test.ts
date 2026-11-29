@@ -10,6 +10,7 @@ import {
 	grantRefusal,
 	markQueuedAttemptExpired,
 	markQueuedAttemptRan,
+	lostRunCanMoveOn,
 	planTargets,
 	publishBuildSupported,
 	withRunTiming,
@@ -559,4 +560,54 @@ test('publish builds skip a context whose daemon did not report git, and say how
 	expect(text).toContain('family-vault')
 	expect(text).toContain('git')
 	expect(text).toContain('--context cloud')
+})
+
+test('a run its context never started moves on only when routing left a later target', () => {
+	const chain = planTargets({
+		named: null,
+		fallback: undefined,
+		chain: [{ kind: 'context', id: 'ec_a' }, { kind: 'cloud' }],
+		strict: false,
+		requires: [],
+	})
+	expect(
+		lostRunCanMoveOn({ mayHaveStarted: false, laterTargets: chain.slice(1) }),
+	).toBe(true)
+	// A run that may have started is never run a second time.
+	expect(
+		lostRunCanMoveOn({ mayHaveStarted: true, laterTargets: chain.slice(1) }),
+	).toBe(false)
+	// A named context without fallback: "chain" has nowhere else to go.
+	const named = planTargets({
+		named: { id: 'ec_a' } as never,
+		fallback: undefined,
+		chain: [{ kind: 'context', id: 'ec_a' }, { kind: 'cloud' }],
+		strict: false,
+		requires: [],
+	})
+	expect(
+		lostRunCanMoveOn({ mayHaveStarted: false, laterTargets: named.slice(1) }),
+	).toBe(false)
+	// requires: fs removes cloud, so the lost run stays lost.
+	const needsFs = planTargets({
+		named: null,
+		fallback: undefined,
+		chain: [{ kind: 'context', id: 'ec_a' }, { kind: 'cloud' }],
+		strict: false,
+		requires: ['fs'],
+	})
+	expect(
+		lostRunCanMoveOn({ mayHaveStarted: false, laterTargets: needsFs.slice(1) }),
+	).toBe(false)
+})
+
+test('a cloud fallback after a lost run says the context dropped before it started the run', () => {
+	expect(
+		describeCloudFallback({
+			id: 'ec_box',
+			name: 'build-box',
+			fellBackToCloud: true,
+			attempts: [{ target: 'ec_box', name: 'build-box', outcome: 'lost' }],
+		}),
+	).toBe('Ran on Kody cloud after build-box dropped before it started the run.')
 })

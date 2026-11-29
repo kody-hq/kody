@@ -441,7 +441,7 @@ async function countUnpublishedPackageChanges(input: {
 			}),
 		])
 		if (!publishedFiles.resolved || !pendingFiles.resolved) return null
-		const diff = buildPublishCommitDiff(
+		const diff = await buildPublishCommitDiff(
 			publishedFiles.files,
 			pendingFiles.files,
 		)

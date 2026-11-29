@@ -137,26 +137,32 @@ test('fetch stops reading past the per-module cap', async () => {
 
 test('store reuses an object already stored under the pinned hash', async () => {
 	const fetchMock = stubFetch()
-	const bucket = { head: vi.fn(async () => ({ size: 16 })), put: vi.fn() }
+	const bucket = {
+		get: vi.fn(async () => ({
+			arrayBuffer: async () => wasmBytes.slice().buffer,
+		})),
+		put: vi.fn(),
+	}
 	const entry = await external()
-	const byteSizes = await storePackageWasmExternals({
+	const binaries = await storePackageWasmExternals({
 		env: { PACKAGE_WASM: bucket } as unknown as Env,
-		externals: [entry],
+		externals: [entry, { ...entry, path: 'again.wasm' }],
 	})
-	expect(byteSizes).toEqual(new Map([[entry.sha256, 16]]))
+	expect(binaries.get(entry.sha256)?.byteSize).toBe(wasmBytes.byteLength)
+	expect(bucket.get).toHaveBeenCalledTimes(1)
 	expect(fetchMock).not.toHaveBeenCalled()
 	expect(bucket.put).not.toHaveBeenCalled()
 })
 
 test('store writes fetched bytes under the content address with the source url', async () => {
 	stubFetch(new Response(wasmBytes))
-	const bucket = { head: vi.fn(async () => null), put: vi.fn() }
+	const bucket = { get: vi.fn(async () => null), put: vi.fn() }
 	const entry = await external()
-	const byteSizes = await storePackageWasmExternals({
+	const binaries = await storePackageWasmExternals({
 		env: { PACKAGE_WASM: bucket } as unknown as Env,
 		externals: [entry],
 	})
-	expect(byteSizes).toEqual(new Map([[entry.sha256, wasmBytes.byteLength]]))
+	expect(binaries.get(entry.sha256)?.byteSize).toBe(wasmBytes.byteLength)
 	expect(bucket.put).toHaveBeenCalledWith(
 		`sha256/${entry.sha256.slice(0, 2)}/${entry.sha256}.wasm`,
 		wasmBytes,
