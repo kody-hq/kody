@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { filesDomain } from './files/domain.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -85,8 +87,8 @@ function createCapability(
 		source: 'builtin',
 		inputSchema: { type: 'object', properties: {} },
 		inputTypeDefinition: 'type ExampleInput = Record<string, never>',
-		async handler() {
-			return { ok: true }
+		handler() {
+			return Effect.succeed({ ok: true })
 		},
 	}
 }
@@ -164,9 +166,11 @@ test('featureFlag-gated capabilities are denied and hidden when the flag is off'
 	)
 
 	await expect(
-		assertCallerCanAccessCapability(callerContext, flagged, {
-			featureFlags: disabledFlags,
-		}),
+		runCapabilityEffect(
+			assertCallerCanAccessCapability(callerContext, flagged, {
+				featureFlags: disabledFlags,
+			}),
+		),
 	).rejects.toThrow(/lacks required feature flag "demo-indicator"/)
 
 	const filtered = filterCapabilityRegistryForCaller(
@@ -185,9 +189,11 @@ test('featureFlag-gated capabilities are allowed when the flag is on', async () 
 		true,
 	)
 	await expect(
-		assertCallerCanAccessCapability(callerContext, flagged, {
-			featureFlags: enabledFlags,
-		}),
+		runCapabilityEffect(
+			assertCallerCanAccessCapability(callerContext, flagged, {
+				featureFlags: enabledFlags,
+			}),
+		),
 	).resolves.toBeUndefined()
 
 	const filtered = filterCapabilityRegistryForCaller(
@@ -214,9 +220,11 @@ test('featureFlag-gated capabilities require an authenticated caller', async () 
 		callerCanAccessCapability(anonymousContext, flagged, enabledFlags),
 	).toBe(false)
 	await expect(
-		assertCallerCanAccessCapability(anonymousContext, flagged, {
-			featureFlags: enabledFlags,
-		}),
+		runCapabilityEffect(
+			assertCallerCanAccessCapability(anonymousContext, flagged, {
+				featureFlags: enabledFlags,
+			}),
+		),
 	).rejects.toThrow(/Authenticated MCP user is required/)
 
 	const filtered = filterCapabilityRegistryForCaller(
@@ -420,11 +428,13 @@ test('one MCP request records flag exposures once and reuses the request evaluat
 	// Same request call sites as a tools/call: registerExecuteTool, live
 	// kill-switch re-read, and registry filtering (serial + overlapping).
 	const [registered, live, filtered] = await Promise.all([
-		resolveCallerFeatureFlags(env, requestContext),
-		resolveCallerFeatureFlags(env, requestContext),
-		resolveCallerFeatureFlags(env, requestContext),
+		runCapabilityEffect(resolveCallerFeatureFlags(env, requestContext)),
+		runCapabilityEffect(resolveCallerFeatureFlags(env, requestContext)),
+		runCapabilityEffect(resolveCallerFeatureFlags(env, requestContext)),
 	])
-	const fourth = await resolveCallerFeatureFlags(env, requestContext)
+	const fourth = await runCapabilityEffect(
+		resolveCallerFeatureFlags(env, requestContext),
+	)
 
 	expect(registered.profiles).toBe(true)
 	expect(live).toBe(registered)
@@ -450,7 +460,7 @@ test('one MCP request records flag exposures once and reuses the request evaluat
 			roles: ['user'],
 		},
 	})
-	await resolveCallerFeatureFlags(env, nextRequestContext)
+	await runCapabilityEffect(resolveCallerFeatureFlags(env, nextRequestContext))
 	expect(flagMocks.getFeatureFlagEvaluationsForUser).toHaveBeenCalledTimes(1)
 	expect(flagMocks.recordFeatureFlagExposures).toHaveBeenCalledTimes(1)
 
@@ -468,7 +478,7 @@ test('one MCP request records flag exposures once and reuses the request evaluat
 				roles: ['user'],
 			},
 		})
-		await resolveCallerFeatureFlags(env, afterTtl)
+		await runCapabilityEffect(resolveCallerFeatureFlags(env, afterTtl))
 		expect(flagMocks.getFeatureFlagEvaluationsForUser).toHaveBeenCalledTimes(2)
 		expect(flagMocks.recordFeatureFlagExposures).toHaveBeenCalledTimes(2)
 	} finally {
@@ -496,16 +506,22 @@ test('flag evaluation failure fails closed, skips exposures, and is not cached',
 		})
 
 	const firstContext = caller()
-	const flags = await resolveCallerFeatureFlags(env, firstContext)
+	const flags = await runCapabilityEffect(
+		resolveCallerFeatureFlags(env, firstContext),
+	)
 	expect(flags.profiles).toBe(false)
-	expect(await callerFeatureFlagEvaluationFailure(env, firstContext)).toEqual({
+	expect(
+		await runCapabilityEffect(
+			callerFeatureFlagEvaluationFailure(env, firstContext),
+		),
+	).toEqual({
 		cause: d1Error,
 	})
 	expect(flagMocks.recordFeatureFlagExposures).not.toHaveBeenCalled()
 	expect(flagMocks.getFeatureFlagEvaluationsForUser).toHaveBeenCalledTimes(1)
 
 	const secondContext = caller()
-	await resolveCallerFeatureFlags(env, secondContext)
+	await runCapabilityEffect(resolveCallerFeatureFlags(env, secondContext))
 	expect(flagMocks.getFeatureFlagEvaluationsForUser).toHaveBeenCalledTimes(2)
 })
 
@@ -536,10 +552,14 @@ test('an overloaded D1 flag read is retried and the call proceeds', async () => 
 		.mockResolvedValueOnce(createEvaluations({ profiles: true }))
 
 	const context = flagCaller('flag-overload-once@example.com')
-	const flags = await resolveCallerFeatureFlags(env, context)
+	const flags = await runCapabilityEffect(
+		resolveCallerFeatureFlags(env, context),
+	)
 
 	expect(flags.profiles).toBe(true)
-	expect(await callerFeatureFlagEvaluationFailure(env, context)).toBeNull()
+	expect(
+		await runCapabilityEffect(callerFeatureFlagEvaluationFailure(env, context)),
+	).toBeNull()
 	expect(flagMocks.getFeatureFlagEvaluationsForUser).toHaveBeenCalledTimes(2)
 })
 
@@ -551,7 +571,9 @@ test('persistent D1 overload refuses as a transient d1 hiccup, not a generic fai
 	flagMocks.getFeatureFlagEvaluationsForUser.mockRejectedValue(overloaded)
 
 	const context = flagCaller('flag-overload-persistent@example.com')
-	const failure = await callerFeatureFlagEvaluationFailure(env, context)
+	const failure = await runCapabilityEffect(
+		callerFeatureFlagEvaluationFailure(env, context),
+	)
 
 	expect(failure).toEqual({ cause: overloaded })
 	expect(flagMocks.getFeatureFlagEvaluationsForUser).toHaveBeenCalledTimes(3)
@@ -588,7 +610,10 @@ test('an overloaded flag user lookup is retried too', async () => {
 	)
 
 	const context = flagCaller('flag-user-overload@example.com')
-	expect((await resolveCallerFeatureFlags(env, context)).profiles).toBe(true)
+	expect(
+		(await runCapabilityEffect(resolveCallerFeatureFlags(env, context)))
+			.profiles,
+	).toBe(true)
 	expect(lookups).toBe(2)
 })
 
@@ -602,7 +627,9 @@ test('non-transient flag failures are not retried and stay a generic error', asy
 	flagMocks.getFeatureFlagEvaluationsForUser.mockRejectedValue(badSql)
 
 	const context = flagCaller('flag-bad-sql@example.com')
-	const failure = await callerFeatureFlagEvaluationFailure(env, context)
+	const failure = await runCapabilityEffect(
+		callerFeatureFlagEvaluationFailure(env, context),
+	)
 
 	expect(failure).toEqual({ cause: badSql })
 	expect(flagMocks.getFeatureFlagEvaluationsForUser).toHaveBeenCalledTimes(1)
@@ -660,13 +687,21 @@ test('an unresolved flag user is not cached across requests', async () => {
 			},
 		})
 
-	const missing = await resolveCallerFeatureFlags(env, caller())
+	const missing = await runCapabilityEffect(
+		resolveCallerFeatureFlags(env, caller()),
+	)
 	expect(missing.profiles).toBe(false)
-	expect(await callerFeatureFlagEvaluationFailure(env, caller())).toBeNull()
+	expect(
+		await runCapabilityEffect(
+			callerFeatureFlagEvaluationFailure(env, caller()),
+		),
+	).toBeNull()
 	expect(flagMocks.getFeatureFlagEvaluationsForUser).not.toHaveBeenCalled()
 
 	numericUserId = 11
-	const present = await resolveCallerFeatureFlags(env, caller())
+	const present = await runCapabilityEffect(
+		resolveCallerFeatureFlags(env, caller()),
+	)
 	expect(present.profiles).toBe(true)
 	expect(flagMocks.getFeatureFlagEvaluationsForUser).toHaveBeenCalledTimes(1)
 })
@@ -682,9 +717,11 @@ test('workspace file capabilities are hidden and denied when Files is off', asyn
 	for (const capability of filesDomain.capabilities) {
 		expect(filtered.capabilityMap[capability.name]).toBeUndefined()
 		await expect(
-			assertCallerCanAccessCapability(callerContext, capability, {
-				featureFlags: disabledFlags,
-			}),
+			runCapabilityEffect(
+				assertCallerCanAccessCapability(callerContext, capability, {
+					featureFlags: disabledFlags,
+				}),
+			),
 		).rejects.toThrow(/files-workspace/)
 	}
 	expect(filtered.capabilityMap.example_open).toBeTruthy()

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	listScopeIncludes,
 	loadResourceListScope,
@@ -40,38 +42,58 @@ export const jobListCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: emptyCapabilityInputSchema,
 		outputSchema: jobListOutputSchema,
-		async handler(_args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const request = requireMcpRequest(ctx.callerContext)
-			const [inspection, scope] = await Promise.all([
-				inspectJobsForUser({
-					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
-				}),
-				loadResourceListScope({ env: ctx.env, request }, 'job:read', 'job'),
-			])
-			const visibleJobs = inspection.jobs.filter((job) =>
-				listScopeIncludes(scope, job.id),
-			)
-			const jobs = await Promise.all(
-				visibleJobs.map(async (job) => {
-					const enablementHint = await resolveCronJobEnablementHint({
-						env: ctx.env,
-						orgId: ownerIdFromCaller(ctx.callerContext),
-						jobId: job.id,
-						jobName: job.name,
-						enabled: job.enabled,
-					})
-					return buildJobInspectionOutput(job, {
-						recentRuns: [],
-						enablementHint,
-					})
-				}),
-			)
-			return {
-				jobs,
-				alarm: buildJobManagerDebugOutput(inspection.alarm, scope),
-			}
+		handler(_args, ctx) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const request = requireMcpRequest(ctx.callerContext)
+				const [inspection, scope] = yield* Effect.all(
+					[
+						legacy('inspectJobsForUser', () =>
+							inspectJobsForUser({
+								env: ctx.env,
+								userId: ownerIdFromCaller(ctx.callerContext),
+							}),
+						),
+						legacy('loadResourceListScope', () =>
+							loadResourceListScope(
+								{ env: ctx.env, request },
+								'job:read',
+								'job',
+							),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const visibleJobs = inspection.jobs.filter((job) =>
+					listScopeIncludes(scope, job.id),
+				)
+				const jobs = yield* Effect.forEach(
+					visibleJobs,
+					(job) =>
+						Effect.gen(function* () {
+							const enablementHint = yield* legacy(
+								'resolveCronJobEnablementHint',
+								() =>
+									resolveCronJobEnablementHint({
+										env: ctx.env,
+										orgId: ownerIdFromCaller(ctx.callerContext),
+										jobId: job.id,
+										jobName: job.name,
+										enabled: job.enabled,
+									}),
+							)
+							return buildJobInspectionOutput(job, {
+								recentRuns: [],
+								enablementHint,
+							})
+						}),
+					{ concurrency: 'unbounded' },
+				)
+				return {
+					jobs,
+					alarm: buildJobManagerDebugOutput(inspection.alarm, scope),
+				}
+			})
 		},
 	},
 )

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -161,14 +162,16 @@ function envStub() {
 type EscalationInput = Parameters<typeof dispatchDurableRun>[0]
 
 function escalate(overrides: Partial<EscalationInput> = {}) {
-	return dispatchDurableRun({
-		env: envStub(),
-		userId: ownerIdFromStored('user-1'),
-		idempotencyParts: publishParts,
-		workflowName,
-		durableCode: 'export default async function main() { return null }',
-		...overrides,
-	} as EscalationInput)
+	return runCapabilityEffect(
+		dispatchDurableRun({
+			env: envStub(),
+			userId: ownerIdFromStored('user-1'),
+			idempotencyParts: publishParts,
+			workflowName,
+			durableCode: 'export default async function main() { return null }',
+			...overrides,
+		} as EscalationInput),
+	)
 }
 
 function created(id: string, status = 'queued') {

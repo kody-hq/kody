@@ -1,5 +1,8 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { z } from 'zod'
-import type { ExecuteResult } from '@cloudflare/codemode'
 import { buildExecuteAttributionMetadata } from '#worker/run-records/execute-attribution.ts'
 import {
 	defaultExecutionResponseLimitBytes,
@@ -107,7 +110,7 @@ export const executeCapability = defineDomainCapability(
 				),
 		}),
 		outputSchema: executeOutputSchema,
-		async handler(
+		handler(
 			args: {
 				code: string
 				params?: Record<string, unknown>
@@ -117,247 +120,266 @@ export const executeCapability = defineDomainCapability(
 			},
 			ctx: CapabilityContext,
 		) {
-			const callerContext = ctx.callerContext
-			const conversationId = resolveConversationId(args.conversationId)
-			const idempotencyKey = args.idempotencyKey?.trim() || null
-			// person-keyed (not personal org): metering / run records
-			const userId = callerContext.user
-				? personalOrgId(callerContext.user.userId)
-				: null
-			const existingStorageId = callerContext.storageContext?.storageId || null
+			return Effect.gen(function* () {
+				const callerContext = ctx.callerContext
+				const conversationId = resolveConversationId(args.conversationId)
+				const idempotencyKey = args.idempotencyKey?.trim() || null
+				// person-keyed (not personal org): metering / run records
+				const userId = callerContext.user
+					? personalOrgId(callerContext.user.userId)
+					: null
+				const existingStorageId =
+					callerContext.storageContext?.storageId || null
 
-			if (idempotencyKey && userId) {
-				const existing = await getRunRecordByIdempotencyKey({
-					env: ctx.env,
-					userId,
-					idempotencyKey,
-					surface: 'execute',
-				})
-				if (existing) {
-					if (existing.status === 'running') {
+				if (idempotencyKey && userId) {
+					const existing = yield* legacy('getRunRecordByIdempotencyKey', () =>
+						getRunRecordByIdempotencyKey({
+							env: ctx.env,
+							userId,
+							idempotencyKey,
+							surface: 'execute',
+						}),
+					)
+					if (existing) {
+						if (existing.status === 'running') {
+							return {
+								// Match the public execute tool: in-progress is not a
+								// failure — callers should poll runGet / retry the key.
+								ok: true,
+								conversationId,
+								runId: existing.id,
+								inProgress: true,
+								status: 'running' as const,
+								logs: [],
+							}
+						}
+						const retained = existing.metadata['result']
+						if (existing.status === 'error') {
+							return {
+								ok: false,
+								conversationId,
+								runId: existing.id,
+								replayed: true,
+								status: 'error' as const,
+								...replayedExecuteError(existing.errorMessage),
+								...(retained !== undefined ? { result: retained } : {}),
+								logs: [],
+							}
+						}
 						return {
-							// Match the public execute tool: in-progress is not a
-							// failure — callers should poll runGet / retry the key.
 							ok: true,
 							conversationId,
 							runId: existing.id,
-							inProgress: true,
-							status: 'running' as const,
+							replayed: true,
+							status: 'success' as const,
+							result: retained,
 							logs: [],
 						}
 					}
-					const retained = existing.metadata['result']
-					if (existing.status === 'error') {
+				}
+
+				// This starts a run on Kody cloud, so it passes the same runaway brake
+				// and daily ceiling as the execute tool. The identical-call loop brake
+				// is left out: package code may repeat one call on purpose.
+				const ownerId = ownerIdFromCaller(callerContext)
+				if (callerContext.user && ownerId) {
+					yield* legacy('admitHostedExecuteCall', () =>
+						admitHostedExecuteCall({
+							env: ctx.env,
+							ownerId,
+							email: entitlementEmailForOwner(callerContext, ownerId),
+							actorUserId: walletGuardActorUserId(callerContext.request),
+						}),
+					)
+				}
+
+				let claimedRunHandle: RunRecordHandle | null = null
+				const executeRunMetadata = {
+					conversationId,
+					...buildExecuteAttributionMetadata(),
+				}
+				if (idempotencyKey && userId) {
+					const claim = yield* legacy('claimRunRecord', () =>
+						claimRunRecord({
+							env: ctx.env,
+							userId,
+							request: callerContext.request,
+							context: {
+								surface: 'execute',
+								name: null,
+								storageId: existingStorageId,
+								idempotencyKey,
+								metadata: executeRunMetadata,
+							},
+						}),
+					)
+					if (!claim) {
 						return {
 							ok: false,
 							conversationId,
-							runId: existing.id,
-							replayed: true,
-							status: 'error' as const,
-							...replayedExecuteError(existing.errorMessage),
-							...(retained !== undefined ? { result: retained } : {}),
+							error:
+								'Unable to claim execute idempotency key; RUN_LOG is unavailable.',
 							logs: [],
 						}
 					}
-					return {
-						ok: true,
-						conversationId,
-						runId: existing.id,
-						replayed: true,
-						status: 'success' as const,
-						result: retained,
-						logs: [],
+					if (!claim.claimed) {
+						if (claim.run.status === 'running') {
+							return {
+								ok: true,
+								conversationId,
+								runId: claim.run.id,
+								inProgress: true,
+								status: 'running' as const,
+								logs: [],
+							}
+						}
+						const retained = claim.run.metadata['result']
+						if (claim.run.status === 'error') {
+							return {
+								ok: false,
+								conversationId,
+								runId: claim.run.id,
+								replayed: true,
+								status: 'error' as const,
+								...replayedExecuteError(claim.run.errorMessage),
+								...(retained !== undefined ? { result: retained } : {}),
+								logs: [],
+							}
+						}
+						return {
+							ok: true,
+							conversationId,
+							runId: claim.run.id,
+							replayed: true,
+							status: 'success' as const,
+							result: retained,
+							logs: [],
+						}
 					}
+					claimedRunHandle = claim.handle
 				}
-			}
 
-			// This starts a run on Kody cloud, so it passes the same runaway brake
-			// and daily ceiling as the execute tool. The identical-call loop brake
-			// is left out: package code may repeat one call on purpose.
-			const ownerId = ownerIdFromCaller(callerContext)
-			if (callerContext.user && ownerId) {
-				await admitHostedExecuteCall({
-					env: ctx.env,
-					ownerId,
-					email: entitlementEmailForOwner(callerContext, ownerId),
-					actorUserId: walletGuardActorUserId(callerContext.request),
-				})
-			}
+				const tryExit = yield* Effect.exit(
+					Effect.gen(function* () {
+						const execution = runModuleWithRegistry(
+							ctx.env,
+							callerContext,
+							args.code,
+							args.params,
+							{
+								runRecordHandle: claimedRunHandle,
+								waitUntil: ctx.waitUntil,
+								reportProgress: ctx.reportProgress,
+								signal: getInboundRequestSignal(),
+								runRecord: {
+									surface: 'execute',
+									name: null,
+									storageId: existingStorageId,
+									idempotencyKey,
+									metadata: executeRunMetadata,
+								},
+							},
+						)
+						ctx.waitUntil?.(
+							execution.then(
+								() => undefined,
+								() => undefined,
+							),
+						)
+						return yield* legacy('execution', () => execution)
+					}),
+				)
+				if (Exit.isFailure(tryExit)) {
+					if (Cause.hasInterrupts(tryExit.cause))
+						return yield* Effect.failCause(tryExit.cause)
+					const cause = Cause.squash(tryExit.cause)
 
-			let claimedRunHandle: RunRecordHandle | null = null
-			const executeRunMetadata = {
-				conversationId,
-				...buildExecuteAttributionMetadata(),
-			}
-			if (idempotencyKey && userId) {
-				const claim = await claimRunRecord({
-					env: ctx.env,
-					userId,
-					request: callerContext.request,
-					context: {
-						surface: 'execute',
-						name: null,
-						storageId: existingStorageId,
-						idempotencyKey,
-						metadata: executeRunMetadata,
-					},
-				})
-				if (!claim) {
+					if (claimedRunHandle) {
+						const current = yield* legacy('getRunRecord', () =>
+							getRunRecord({
+								env: ctx.env,
+								userId: claimedRunHandle.userId,
+								runId: claimedRunHandle.id,
+							}),
+						)
+						if (current?.run.status === 'running') {
+							yield* legacy('finishRunRecord', () =>
+								finishRunRecord({
+									env: ctx.env,
+									handle: claimedRunHandle,
+									status: 'error',
+									error: cause,
+								}),
+							)
+						} else if (!current) {
+							yield* legacy('abandonRunRecord', () =>
+								abandonRunRecord({
+									env: ctx.env,
+									handle: claimedRunHandle,
+								}),
+							)
+						}
+					}
 					return {
 						ok: false,
 						conversationId,
-						error:
-							'Unable to claim execute idempotency key; RUN_LOG is unavailable.',
+						...(claimedRunHandle ? { runId: claimedRunHandle.id } : {}),
+						error: getErrorMessage(cause),
+						errorDetails: getExecutionErrorDetails(cause, {
+							orgSlug: callerContext.request?.org.slug,
+							adHocExecute: true,
+						}),
+						...entitlementStructuredContent(cause),
 						logs: [],
 					}
 				}
-				if (!claim.claimed) {
-					if (claim.run.status === 'running') {
-						return {
-							ok: true,
-							conversationId,
-							runId: claim.run.id,
-							inProgress: true,
-							status: 'running' as const,
-							logs: [],
-						}
-					}
-					const retained = claim.run.metadata['result']
-					if (claim.run.status === 'error') {
-						return {
-							ok: false,
-							conversationId,
-							runId: claim.run.id,
-							replayed: true,
-							status: 'error' as const,
-							...replayedExecuteError(claim.run.errorMessage),
-							...(retained !== undefined ? { result: retained } : {}),
-							logs: [],
-						}
-					}
+				const result = tryExit.value
+				const logs = result.logs ?? []
+				const serverTiming =
+					result.serverTiming && result.serverTiming.length > 0
+						? result.serverTiming
+						: undefined
+				const runId =
+					typeof result.runId === 'string'
+						? result.runId
+						: (claimedRunHandle?.id ?? undefined)
+
+				if (result.error) {
 					return {
-						ok: true,
+						ok: false,
 						conversationId,
-						runId: claim.run.id,
-						replayed: true,
-						status: 'success' as const,
-						result: retained,
-						logs: [],
+						...(runId ? { runId } : {}),
+						error: getErrorMessage(result.error),
+						errorDetails: getExecutionErrorDetails(result.error, {
+							orgSlug: callerContext.request?.org.slug,
+							adHocExecute: true,
+						}),
+						...entitlementStructuredContent(result.error),
+						logs,
+						...(serverTiming ? { serverTiming } : {}),
 					}
 				}
-				claimedRunHandle = claim.handle
-			}
 
-			let result: ExecuteResult & {
-				runId?: string
-				serverTiming?: Array<{ name: string; durationMs: number }>
-			}
-			try {
-				const execution = runModuleWithRegistry(
-					ctx.env,
-					callerContext,
-					args.code,
-					args.params,
-					{
-						runRecordHandle: claimedRunHandle,
-						waitUntil: ctx.waitUntil,
-						reportProgress: ctx.reportProgress,
-						signal: getInboundRequestSignal(),
-						runRecord: {
-							surface: 'execute',
-							name: null,
-							storageId: existingStorageId,
-							idempotencyKey,
-							metadata: executeRunMetadata,
-						},
-					},
+				const limitedResult = limitExecutionResultValue(
+					result.result,
+					args.responseLimit ?? defaultExecutionResponseLimitBytes,
 				)
-				ctx.waitUntil?.(
-					execution.then(
-						() => undefined,
-						() => undefined,
-					),
-				)
-				result = await execution
-			} catch (cause) {
-				if (claimedRunHandle) {
-					const current = await getRunRecord({
-						env: ctx.env,
-						userId: claimedRunHandle.userId,
-						runId: claimedRunHandle.id,
-					})
-					if (current?.run.status === 'running') {
-						await finishRunRecord({
-							env: ctx.env,
-							handle: claimedRunHandle,
-							status: 'error',
-							error: cause,
-						})
-					} else if (!current) {
-						await abandonRunRecord({
-							env: ctx.env,
-							handle: claimedRunHandle,
-						})
-					}
-				}
 				return {
-					ok: false,
-					conversationId,
-					...(claimedRunHandle ? { runId: claimedRunHandle.id } : {}),
-					error: getErrorMessage(cause),
-					errorDetails: getExecutionErrorDetails(cause, {
-						orgSlug: callerContext.request?.org.slug,
-						adHocExecute: true,
-					}),
-					...entitlementStructuredContent(cause),
-					logs: [],
-				}
-			}
-			const logs = result.logs ?? []
-			const serverTiming =
-				result.serverTiming && result.serverTiming.length > 0
-					? result.serverTiming
-					: undefined
-			const runId =
-				typeof result.runId === 'string'
-					? result.runId
-					: (claimedRunHandle?.id ?? undefined)
-
-			if (result.error) {
-				return {
-					ok: false,
+					ok: true,
 					conversationId,
 					...(runId ? { runId } : {}),
-					error: getErrorMessage(result.error),
-					errorDetails: getExecutionErrorDetails(result.error, {
-						orgSlug: callerContext.request?.org.slug,
-						adHocExecute: true,
-					}),
-					...entitlementStructuredContent(result.error),
+					returnedBytes: limitedResult.returnedBytes,
+					...(limitedResult.truncated
+						? {
+								truncated: true,
+								note: limitedResult.note,
+							}
+						: {}),
+					result: limitedResult.value,
 					logs,
 					...(serverTiming ? { serverTiming } : {}),
 				}
-			}
-
-			const limitedResult = limitExecutionResultValue(
-				result.result,
-				args.responseLimit ?? defaultExecutionResponseLimitBytes,
-			)
-			return {
-				ok: true,
-				conversationId,
-				...(runId ? { runId } : {}),
-				returnedBytes: limitedResult.returnedBytes,
-				...(limitedResult.truncated
-					? {
-							truncated: true,
-							note: limitedResult.note,
-						}
-					: {}),
-				result: limitedResult.value,
-				logs,
-				...(serverTiming ? { serverTiming } : {}),
-			}
+			})
 		},
 	},
 )

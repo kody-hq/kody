@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -43,58 +45,64 @@ export const mcpServerReconnectCapability = defineDomainCapability(
 			server: z.string().min(1).describe('The saved MCP server id or name.'),
 		}),
 		outputSchema,
-		async handler(args: { server: string }, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			const setting = await resolveMcpServerSetting({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				server: args.server,
+		handler(args: { server: string }, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const setting = yield* resolveMcpServerSetting({
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					server: args.server,
+				})
+				yield* authorizeMcpServer(ctx, 'integration:write', setting)
+				const oauth = resolveMcpServerOAuthClientUrls({
+					env: ctx.env,
+					requestUrl: ctx.callerContext.baseUrl,
+				})
+				const ownerOrgId = ownerIdFromCaller(ctx.callerContext)
+				const hub = createMcpClientHubClient({
+					env: ctx.env,
+					userId: ownerOrgId,
+					waitUntil: ctx.waitUntil,
+				})
+				const result = yield* legacy('reconnectServer', () =>
+					hub.reconnectServer({
+						serverId: setting.id,
+						callbackUrl: oauth.callbackUrl,
+						actor: mcpOAuthAttemptActorFromIds({
+							ownerOrgId,
+							personId: ctx.callerContext.user?.userId,
+						}),
+					}),
+				)
+				yield* legacy('persistMcpServerLastErrorIfChanged', () =>
+					persistMcpServerLastErrorIfChanged({
+						env: ctx.env,
+						userId: ownerOrgId,
+						id: setting.id,
+						state: result.state,
+						lastError: result.lastError ?? null,
+					}),
+				)
+				return {
+					id: setting.id,
+					name: setting.name,
+					state: result.state,
+					toolCount: result.toolCount,
+					authUrl: result.authorizationPending
+						? buildMcpServerAuthorizeUrl({
+								appOrigin: oauth.clientOrigin,
+								orgSlug: mcpServerCallerOrgSlug(ctx.callerContext),
+								serverId: setting.id,
+							})
+						: null,
+					error: result.error
+						? enrichMcpOAuthProviderError(result.error, oauth)
+						: null,
+					oauthClientOrigin: oauth.clientOrigin,
+					oauthCallbackUrl: oauth.callbackUrl,
+					oauthClientMetadataUrl: oauth.clientMetadataUrl,
+				}
 			})
-			await authorizeMcpServer(ctx, 'integration:write', setting)
-			const oauth = resolveMcpServerOAuthClientUrls({
-				env: ctx.env,
-				requestUrl: ctx.callerContext.baseUrl,
-			})
-			const ownerOrgId = ownerIdFromCaller(ctx.callerContext)
-			const hub = createMcpClientHubClient({
-				env: ctx.env,
-				userId: ownerOrgId,
-				waitUntil: ctx.waitUntil,
-			})
-			const result = await hub.reconnectServer({
-				serverId: setting.id,
-				callbackUrl: oauth.callbackUrl,
-				actor: mcpOAuthAttemptActorFromIds({
-					ownerOrgId,
-					personId: ctx.callerContext.user?.userId,
-				}),
-			})
-			await persistMcpServerLastErrorIfChanged({
-				env: ctx.env,
-				userId: ownerOrgId,
-				id: setting.id,
-				state: result.state,
-				lastError: result.lastError ?? null,
-			})
-			return {
-				id: setting.id,
-				name: setting.name,
-				state: result.state,
-				toolCount: result.toolCount,
-				authUrl: result.authorizationPending
-					? buildMcpServerAuthorizeUrl({
-							appOrigin: oauth.clientOrigin,
-							orgSlug: mcpServerCallerOrgSlug(ctx.callerContext),
-							serverId: setting.id,
-						})
-					: null,
-				error: result.error
-					? enrichMcpOAuthProviderError(result.error, oauth)
-					: null,
-				oauthClientOrigin: oauth.clientOrigin,
-				oauthCallbackUrl: oauth.callbackUrl,
-				oauthClientMetadataUrl: oauth.clientMetadataUrl,
-			}
 		},
 	},
 )

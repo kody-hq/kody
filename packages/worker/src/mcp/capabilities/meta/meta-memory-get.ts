@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -32,34 +34,38 @@ export const metaMemoryGetCapability = defineDomainCapability(
 			memory_id: z.string().min(1).describe('Stored memory id to load.'),
 		}),
 		outputSchema: memoryRecordSchema.nullable(),
-		async handler(args, ctx: CapabilityContext) {
-			const auth = await authorizePersonalMemory(
-				ctx,
-				'memory:read',
-				args.memory_id,
-			)
-			const memory = await getMemory({
-				env: ctx.env,
-				userId: auth.userId,
-				memoryId: args.memory_id,
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				const auth = yield* authorizePersonalMemory(
+					ctx,
+					'memory:read',
+					args.memory_id,
+				)
+				const memory = yield* legacy('getMemory', () =>
+					getMemory({
+						env: ctx.env,
+						userId: auth.userId,
+						memoryId: args.memory_id,
+					}),
+				)
+				return memory
+					? {
+							id: memory.id,
+							category: memory.category,
+							status: memory.status,
+							subject: memory.subject,
+							summary: memory.summary,
+							details: memory.details,
+							tags: memory.tags,
+							source_uris: memory.sourceUris,
+							dedupe_key: memory.dedupeKey,
+							created_at: memory.createdAt,
+							updated_at: memory.updatedAt,
+							last_accessed_at: memory.lastAccessedAt,
+							deleted_at: memory.deletedAt,
+						}
+					: null
 			})
-			return memory
-				? {
-						id: memory.id,
-						category: memory.category,
-						status: memory.status,
-						subject: memory.subject,
-						summary: memory.summary,
-						details: memory.details,
-						tags: memory.tags,
-						source_uris: memory.sourceUris,
-						dedupe_key: memory.dedupeKey,
-						created_at: memory.createdAt,
-						updated_at: memory.updatedAt,
-						last_accessed_at: memory.lastAccessedAt,
-						deleted_at: memory.deletedAt,
-					}
-				: null
 		},
 	},
 )

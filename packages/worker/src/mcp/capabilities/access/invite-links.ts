@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -135,11 +140,8 @@ function asAccessError(error: unknown, fallback: string): never {
 function publicInviteLinkUrl(baseUrl: string, token: string) {
 	const origin = baseUrl.trim()
 	if (!origin) return undefined
-	try {
-		return inviteLinkUrl(new Request(origin), token)
-	} catch {
-		return undefined
-	}
+	if (!URL.canParse(origin)) return undefined
+	return inviteLinkUrl(new Request(origin), token)
 }
 
 export const inviteLinkCreateCapability = defineDomainCapability(
@@ -179,188 +181,260 @@ export const inviteLinkCreateCapability = defineDomainCapability(
 					'Share-time warnings, e.g. the package has unmappable credentials people joining through this link could make its code use. The link was still created.',
 				),
 		}),
-		async handler(args, ctx) {
-			try {
-				const user = requireMcpUser(ctx.callerContext)
-				const request = requireMcpRequest(ctx.callerContext)
-				const db = ctx.env.APP_DB
-				const org = await requireLiveOrg(db, request.org.id)
-				const kind = args.kind ?? 'membership'
-				const parsedOptions = readInviteLinkOptions({
-					allowedEmailDomains: args.allowed_email_domains,
-					maxUses: args.max_uses,
-					expiresInDays: args.expires_in_days,
-				})
-				if (!parsedOptions.ok) {
-					throw new McpCallerError(parsedOptions.error)
-				}
-				const { allowedEmailDomains, maxUses, expiresAt } =
-					parsedOptions.options
-				let target: InviteLinkTarget
-				let teamIds: Array<string> | null = null
-				switch (kind) {
-					case 'membership': {
-						await authorize({ env: ctx.env, request }, 'member:write')
-						if (await isPersonalOrg(db, request.org.id)) {
-							throw new McpCallerError(
-								'Membership for your personal organization is managed with your account. Create a team organization to invite people.',
-							)
-						}
-						if (
-							args.team_id ||
-							args.resource_type ||
-							args.resource_id ||
-							args.preset
-						) {
-							throw new McpCallerError(
-								'Membership invite links do not take team_id, resource_type, resource_id, or preset. Use kind team or kind resource for that.',
-							)
-						}
-						const role = args.role ?? 'member'
-						if (!isInviteLinkRole(role)) {
-							throw new McpCallerError(
-								'Invite links cannot grant the Owner or Admin role.',
-							)
-						}
-						teamIds = args.team_ids ?? []
-						target = { kind: 'membership', role }
-						break
-					}
-					case 'team': {
-						await authorize({ env: ctx.env, request }, 'team:write')
-						await authorize({ env: ctx.env, request }, 'member:write')
-						if (await isPersonalOrg(db, request.org.id)) {
-							throw new McpCallerError(
-								'Teams are not available in a personal organization.',
-							)
-						}
-						if (
-							args.role ||
-							(args.team_ids && args.team_ids.length > 0) ||
-							args.resource_type ||
-							args.resource_id ||
-							args.preset
-						) {
-							throw new McpCallerError(
-								'Team invite links take team_id only. Use kind membership for a role and teams, or kind resource for a package.',
-							)
-						}
-						const teamId = args.team_id?.trim() ?? ''
-						if (!teamId) {
-							throw new McpCallerError('Team invite links need team_id.')
-						}
-						target = { kind: 'team', teamId }
-						break
-					}
-					case 'resource': {
-						if (
-							args.role ||
-							args.team_id ||
-							(args.team_ids && args.team_ids.length > 0)
-						) {
-							throw new McpCallerError(
-								'Resource invite links do not take a role or teams. Use kind membership or kind team for that.',
-							)
-						}
-						if (args.resource_type && args.resource_type !== 'package') {
-							throw new McpCallerError(
-								'Resource invite links only support resource_type package.',
-							)
-						}
-						if (!args.resource_id) {
-							throw new McpCallerError(
-								'Resource invite links need resource_id.',
-							)
-						}
-						if (!args.preset) {
-							throw new McpCallerError(
-								'Resource invite links need a preset (read, use, contribute, or manage).',
-							)
-						}
-						const savedPackage = await resolveSavedPackage({
-							db,
-							userId: request.org.id,
-							packageIdOrKodyId: args.resource_id.trim(),
-						})
-						if (!savedPackage) {
-							throw new McpCallerError(
-								'Package was not found in this organization.',
-							)
-						}
-						await authorizeGrantTarget(ctx, 'package', savedPackage.id)
-						target = {
-							kind: 'resource',
-							resourceType: 'package',
-							resourceId: savedPackage.id,
-							preset: args.preset,
-						}
-						break
-					}
-					default: {
-						const exhaustive: never = kind
-						throw new Error(`Unknown invite link kind: ${String(exhaustive)}`)
-					}
-				}
-				const token = generateInviteLinkToken()
-				const tokenHash = await hashInviteLinkToken(token)
-				let created: Awaited<ReturnType<typeof createOrgInviteLink>>
-				try {
-					created = await createOrgInviteLink({
-						db,
-						orgId: request.org.id,
-						target,
-						createdByUserId: user.userId,
-						tokenHash,
-						allowedEmailDomains,
-						teamIds,
-						label: args.label,
-						maxUses,
-						expiresAt,
-						audit: orgAuditWriterFromRequest(ctx.env, request),
-					})
-				} catch (error) {
-					asAccessError(error, 'Unable to create that invite link.')
-				}
-				const url = publicInviteLinkUrl(ctx.callerContext.baseUrl, token)
-				const warnings =
-					target.kind === 'resource'
-						? await unmappableCredentialGrantWarnings({
-								env: ctx.env,
-								orgId: request.org.id,
-								resourceType: target.resourceType,
-								resourceId: target.resourceId,
-								permissions: resolveGrantPermissions({
-									family: 'package',
-									preset: target.preset,
-									permissions: null,
-								}),
-								changesAllowed: false,
-								request,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const user = requireMcpUser(ctx.callerContext)
+							const request = requireMcpRequest(ctx.callerContext)
+							const db = ctx.env.APP_DB
+							const org = yield* requireLiveOrg(db, request.org.id)
+							const kind = args.kind ?? 'membership'
+							const parsedOptions = readInviteLinkOptions({
+								allowedEmailDomains: args.allowed_email_domains,
+								maxUses: args.max_uses,
+								expiresInDays: args.expires_in_days,
 							})
-						: []
-				return {
-					warnings,
-					invite_link: toInviteLinkPayload({
-						id: created.id,
-						target,
-						teamIds: created.teamIds,
-						label: created.label,
-						maxUses: created.maxUses,
-						useCount: 0,
-						lastUsedAt: null,
-						expiresAt: created.expiresAt,
-					}),
-					token,
-					...(url ? { url } : {}),
-					prompt: inviteLinkAcceptPrompt({
-						orgSlug: org.slug,
-						token,
-						url,
-					}),
+							if (!parsedOptions.ok) {
+								return yield* Effect.fail(
+									new McpCallerError(parsedOptions.error),
+								)
+							}
+							const { allowedEmailDomains, maxUses, expiresAt } =
+								parsedOptions.options
+							let target: InviteLinkTarget
+							let teamIds: Array<string> | null = null
+							switch (kind) {
+								case 'membership': {
+									yield* legacy('authorize', () =>
+										authorize({ env: ctx.env, request }, 'member:write'),
+									)
+									if (
+										yield* legacy('isPersonalOrg', () =>
+											isPersonalOrg(db, request.org.id),
+										)
+									) {
+										return yield* Effect.fail(
+											new McpCallerError(
+												'Membership for your personal organization is managed with your account. Create a team organization to invite people.',
+											),
+										)
+									}
+									if (
+										args.team_id ||
+										args.resource_type ||
+										args.resource_id ||
+										args.preset
+									) {
+										return yield* Effect.fail(
+											new McpCallerError(
+												'Membership invite links do not take team_id, resource_type, resource_id, or preset. Use kind team or kind resource for that.',
+											),
+										)
+									}
+									const role = args.role ?? 'member'
+									if (!isInviteLinkRole(role)) {
+										return yield* Effect.fail(
+											new McpCallerError(
+												'Invite links cannot grant the Owner or Admin role.',
+											),
+										)
+									}
+									teamIds = args.team_ids ?? []
+									target = { kind: 'membership', role }
+									break
+								}
+								case 'team': {
+									yield* legacy('authorize', () =>
+										authorize({ env: ctx.env, request }, 'team:write'),
+									)
+									yield* legacy('authorize', () =>
+										authorize({ env: ctx.env, request }, 'member:write'),
+									)
+									if (
+										yield* legacy('isPersonalOrg', () =>
+											isPersonalOrg(db, request.org.id),
+										)
+									) {
+										return yield* Effect.fail(
+											new McpCallerError(
+												'Teams are not available in a personal organization.',
+											),
+										)
+									}
+									if (
+										args.role ||
+										(args.team_ids && args.team_ids.length > 0) ||
+										args.resource_type ||
+										args.resource_id ||
+										args.preset
+									) {
+										return yield* Effect.fail(
+											new McpCallerError(
+												'Team invite links take team_id only. Use kind membership for a role and teams, or kind resource for a package.',
+											),
+										)
+									}
+									const teamId = args.team_id?.trim() ?? ''
+									if (!teamId) {
+										return yield* Effect.fail(
+											new McpCallerError('Team invite links need team_id.'),
+										)
+									}
+									target = { kind: 'team', teamId }
+									break
+								}
+								case 'resource': {
+									if (
+										args.role ||
+										args.team_id ||
+										(args.team_ids && args.team_ids.length > 0)
+									) {
+										return yield* Effect.fail(
+											new McpCallerError(
+												'Resource invite links do not take a role or teams. Use kind membership or kind team for that.',
+											),
+										)
+									}
+									if (args.resource_type && args.resource_type !== 'package') {
+										return yield* Effect.fail(
+											new McpCallerError(
+												'Resource invite links only support resource_type package.',
+											),
+										)
+									}
+									const resourceId = args.resource_id
+									if (!resourceId) {
+										return yield* Effect.fail(
+											new McpCallerError(
+												'Resource invite links need resource_id.',
+											),
+										)
+									}
+									if (!args.preset) {
+										return yield* Effect.fail(
+											new McpCallerError(
+												'Resource invite links need a preset (read, use, contribute, or manage).',
+											),
+										)
+									}
+									const savedPackage = yield* legacy(
+										'resolveSavedPackage',
+										() =>
+											resolveSavedPackage({
+												db,
+												userId: request.org.id,
+												packageIdOrKodyId: resourceId.trim(),
+											}),
+									)
+									if (!savedPackage) {
+										return yield* Effect.fail(
+											new McpCallerError(
+												'Package was not found in this organization.',
+											),
+										)
+									}
+									yield* authorizeGrantTarget(ctx, 'package', savedPackage.id)
+									target = {
+										kind: 'resource',
+										resourceType: 'package',
+										resourceId: savedPackage.id,
+										preset: args.preset,
+									}
+									break
+								}
+								default: {
+									const exhaustive: never = kind
+									return yield* Effect.fail(
+										new Error(
+											`Unknown invite link kind: ${String(exhaustive)}`,
+										),
+									)
+								}
+							}
+							const token = generateInviteLinkToken()
+							const tokenHash = yield* legacy('hashInviteLinkToken', () =>
+								hashInviteLinkToken(token),
+							)
+							const createExit = yield* Effect.exit(
+								legacy('createOrgInviteLink', () =>
+									createOrgInviteLink({
+										db,
+										orgId: request.org.id,
+										target,
+										createdByUserId: user.userId,
+										tokenHash,
+										allowedEmailDomains,
+										teamIds,
+										label: args.label,
+										maxUses,
+										expiresAt,
+										audit: orgAuditWriterFromRequest(ctx.env, request),
+									}),
+								),
+							)
+							if (Exit.isFailure(createExit)) {
+								if (Cause.hasInterrupts(createExit.cause))
+									return yield* Effect.failCause(createExit.cause)
+								const error = Cause.squash(createExit.cause)
+
+								return asAccessError(
+									error,
+									'Unable to create that invite link.',
+								)
+							}
+							const created = createExit.value
+							const url = publicInviteLinkUrl(ctx.callerContext.baseUrl, token)
+							const warnings =
+								target.kind === 'resource'
+									? yield* unmappableCredentialGrantWarnings({
+											env: ctx.env,
+											orgId: request.org.id,
+											resourceType: target.resourceType,
+											resourceId: target.resourceId,
+											permissions: resolveGrantPermissions({
+												family: 'package',
+												preset: target.preset,
+												permissions: null,
+											}),
+											changesAllowed: false,
+											request,
+										})
+									: []
+							return {
+								warnings,
+								invite_link: toInviteLinkPayload({
+									id: created.id,
+									target,
+									teamIds: created.teamIds,
+									label: created.label,
+									maxUses: created.maxUses,
+									useCount: 0,
+									lastUsedAt: null,
+									expiresAt: created.expiresAt,
+								}),
+								token,
+								...(url ? { url } : {}),
+								prompt: inviteLinkAcceptPrompt({
+									orgSlug: org.slug,
+									token,
+									url,
+								}),
+							}
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
 				}
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )
@@ -394,38 +468,53 @@ export const inviteLinkListCapability = defineDomainCapability(
 				}),
 			),
 		}),
-		async handler(_args, ctx) {
-			try {
-				const request = requireMcpRequest(ctx.callerContext)
-				await authorize({ env: ctx.env, request }, 'member:write')
-				const links = await listActiveOrgInviteLinks(
-					ctx.env.APP_DB,
-					request.org.id,
-					new Date().toISOString(),
-					{ kind: 'membership' },
-				)
-				return {
-					invite_links: links.flatMap((link) => {
-						if (link.target.kind !== 'membership') return []
-						return [
-							{
-								id: link.id,
-								role: link.target.role,
-								team_ids: link.teamIds,
-								label: link.label,
-								max_uses: link.maxUses,
-								use_count: link.useCount,
-								last_used_at: link.lastUsedAt,
-								expires_at: link.expiresAt,
-								created_at: link.createdAt,
-								created_by_username: link.createdByUsername,
-							},
-						]
-					}),
+		handler(_args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const request = requireMcpRequest(ctx.callerContext)
+							yield* legacy('authorize', () =>
+								authorize({ env: ctx.env, request }, 'member:write'),
+							)
+							const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+							const links = yield* legacy('listActiveOrgInviteLinks', () =>
+								listActiveOrgInviteLinks(ctx.env.APP_DB, request.org.id, now, {
+									kind: 'membership',
+								}),
+							)
+							return {
+								invite_links: links.flatMap((link) => {
+									if (link.target.kind !== 'membership') return []
+									return [
+										{
+											id: link.id,
+											role: link.target.role,
+											team_ids: link.teamIds,
+											label: link.label,
+											max_uses: link.maxUses,
+											use_count: link.useCount,
+											last_used_at: link.lastUsedAt,
+											expires_at: link.expiresAt,
+											created_at: link.createdAt,
+											created_by_username: link.createdByUsername,
+										},
+									]
+								}),
+							}
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
 				}
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )
@@ -450,36 +539,66 @@ export const inviteLinkRevokeCapability = defineDomainCapability(
 			invite_link_id: z.string(),
 			status: z.literal('revoked'),
 		}),
-		async handler(args, ctx) {
-			try {
-				const request = requireMcpRequest(ctx.callerContext)
-				await authorize({ env: ctx.env, request }, 'member:write')
-				const db = ctx.env.APP_DB
-				const link = await getInviteLinkById({
-					db,
-					orgId: request.org.id,
-					linkId: args.invite_link_id,
-				})
-				if (!link || link.target.kind !== 'membership') {
-					throw new McpCallerError(
-						'Invite link was not found in this organization.',
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const request = requireMcpRequest(ctx.callerContext)
+							yield* legacy('authorize', () =>
+								authorize({ env: ctx.env, request }, 'member:write'),
+							)
+							const db = ctx.env.APP_DB
+							const link = yield* legacy('getInviteLinkById', () =>
+								getInviteLinkById({
+									db,
+									orgId: request.org.id,
+									linkId: args.invite_link_id,
+								}),
+							)
+							if (!link || link.target.kind !== 'membership') {
+								return yield* Effect.fail(
+									new McpCallerError(
+										'Invite link was not found in this organization.',
+									),
+								)
+							}
+							{
+								const tryExit = yield* Effect.exit(
+									Effect.gen(function* () {
+										yield* legacy('revokeOrgInviteLink', () =>
+											revokeOrgInviteLink({
+												db,
+												orgId: request.org.id,
+												linkId: link.id,
+												scope: { kind: 'membership' },
+												audit: orgAuditWriterFromRequest(ctx.env, request),
+											}),
+										)
+									}),
+								)
+								if (Exit.isFailure(tryExit)) {
+									if (Cause.hasInterrupts(tryExit.cause))
+										return yield* Effect.failCause(tryExit.cause)
+									const error = Cause.squash(tryExit.cause)
+
+									asAccessError(error, 'Unable to revoke that invite link.')
+								}
+							}
+							return { invite_link_id: link.id, status: 'revoked' as const }
+						}),
 					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
 				}
-				try {
-					await revokeOrgInviteLink({
-						db,
-						orgId: request.org.id,
-						linkId: link.id,
-						scope: { kind: 'membership' },
-						audit: orgAuditWriterFromRequest(ctx.env, request),
-					})
-				} catch (error) {
-					asAccessError(error, 'Unable to revoke that invite link.')
-				}
-				return { invite_link_id: link.id, status: 'revoked' as const }
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )
@@ -506,49 +625,76 @@ export const inviteLinkAcceptCapability = defineDomainCapability(
 			role: inviteLinkRoleSchema.nullable(),
 			kind: inviteLinkKindSchema,
 		}),
-		async handler(args, ctx) {
-			try {
-				const { user, request, db } = await requireOrgPermission(
-					ctx,
-					'org:read',
-				)
-				const tokenHash = await hashInviteLinkToken(args.token)
-				const link = await getInviteLinkByTokenHash(db, tokenHash)
-				if (
-					!link ||
-					!(await timingSafeEqualString(link.tokenHash, tokenHash))
-				) {
-					throw new McpCallerError('Invite link token is not valid.')
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const { user, request, db } = yield* requireOrgPermission(
+								ctx,
+								'org:read',
+							)
+							const tokenHash = yield* legacy('hashInviteLinkToken', () =>
+								hashInviteLinkToken(args.token),
+							)
+							const link = yield* legacy('getInviteLinkByTokenHash', () =>
+								getInviteLinkByTokenHash(db, tokenHash),
+							)
+							if (
+								!link ||
+								!(yield* legacy('timingSafeEqualString', () =>
+									timingSafeEqualString(link.tokenHash, tokenHash),
+								))
+							) {
+								return yield* Effect.fail(
+									new McpCallerError('Invite link token is not valid.'),
+								)
+							}
+							const emailVerified = yield* legacy(
+								'isAccountEmailVerified',
+								() =>
+									isAccountEmailVerified({
+										db,
+										email: user.email,
+										stableUserId: user.userId,
+									}),
+							)
+							const result = yield* legacy('redeemOrgInviteLink', () =>
+								redeemOrgInviteLink({
+									db,
+									env: ctx.env,
+									link,
+									user: {
+										userId: user.userId,
+										email: user.email,
+										emailVerified,
+									},
+									audit: orgAuditWriterFromRequest(ctx.env, request),
+								}),
+							)
+							if (!result.ok) {
+								return yield* Effect.fail(new McpCallerError(result.error))
+							}
+							const org = yield* requireLiveOrg(db, result.orgId)
+							return {
+								org_slug: org.slug,
+								already_member: result.alreadyMember,
+								role: result.role,
+								kind: result.target.kind,
+							}
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
 				}
-				const emailVerified = await isAccountEmailVerified({
-					db,
-					email: user.email,
-					stableUserId: user.userId,
-				})
-				const result = await redeemOrgInviteLink({
-					db,
-					env: ctx.env,
-					link,
-					user: {
-						userId: user.userId,
-						email: user.email,
-						emailVerified,
-					},
-					audit: orgAuditWriterFromRequest(ctx.env, request),
-				})
-				if (!result.ok) {
-					throw new McpCallerError(result.error)
-				}
-				const org = await requireLiveOrg(db, result.orgId)
-				return {
-					org_slug: org.slug,
-					already_member: result.alreadyMember,
-					role: result.role,
-					kind: result.target.kind,
-				}
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )

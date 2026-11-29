@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -57,25 +58,29 @@ function createUserContext(userId = 'user-1') {
 
 test('emailMessageDelete requires a signed-in, verified owner and deletes that message', async () => {
 	await expect(
-		emailMessageDeleteCapability.handler(
-			{ message_id: 'message-1' },
-			{
-				env: createEnv(),
-				callerContext: createMcpCallerContext({
-					source: { kind: 'mcp-oauth' },
-					baseUrl: 'https://example.com',
-				}),
-			},
+		runCapabilityEffect(
+			emailMessageDeleteCapability.handler(
+				{ message_id: 'message-1' },
+				{
+					env: createEnv(),
+					callerContext: createMcpCallerContext({
+						source: { kind: 'mcp-oauth' },
+						baseUrl: 'https://example.com',
+					}),
+				},
+			),
 		),
 	).rejects.toThrow(/Authenticated MCP user/)
 
 	await expect(
-		emailMessageDeleteCapability.handler(
-			{ message_id: 'message-1' },
-			{
-				env: createEnv({ emailVerifiedAt: null }),
-				callerContext: createUserContext(),
-			},
+		runCapabilityEffect(
+			emailMessageDeleteCapability.handler(
+				{ message_id: 'message-1' },
+				{
+					env: createEnv({ emailVerifiedAt: null }),
+					callerContext: createUserContext(),
+				},
+			),
 		),
 	).rejects.toThrow(/Account email is not verified/)
 	expect(mocks.deleteEmailMessage).not.toHaveBeenCalled()
@@ -83,9 +88,11 @@ test('emailMessageDelete requires a signed-in, verified owner and deletes that m
 	const env = createEnv()
 	mocks.deleteEmailMessage.mockResolvedValueOnce(true)
 	await expect(
-		emailMessageDeleteCapability.handler(
-			{ message_id: 'message-1' },
-			{ env, callerContext: createUserContext() },
+		runCapabilityEffect(
+			emailMessageDeleteCapability.handler(
+				{ message_id: 'message-1' },
+				{ env, callerContext: createUserContext() },
+			),
 		),
 	).resolves.toEqual({
 		deleted: true,
@@ -104,9 +111,11 @@ test('emailMessageDelete fails fast on missing or foreign message ids', async ()
 	mocks.deleteEmailMessage.mockResolvedValueOnce(false)
 
 	await expect(
-		emailMessageDeleteCapability.handler(
-			{ message_id: 'foreign-or-missing' },
-			{ env, callerContext: createUserContext('user-1') },
+		runCapabilityEffect(
+			emailMessageDeleteCapability.handler(
+				{ message_id: 'foreign-or-missing' },
+				{ env, callerContext: createUserContext('user-1') },
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>

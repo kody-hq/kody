@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -132,15 +133,17 @@ test('usageByPackageGet attributes past-include Worker compute credits by packag
 	const day = `${month}-01`
 	const { env, stableUserId, sqlite } = createAttributionEnv()
 	await expect(
-		usageByPackageGetCapability.handler(
-			{},
-			{
-				env,
-				callerContext: createMcpCallerContext({
-					source: { kind: 'mcp-oauth' },
-					baseUrl: 'https://example.com',
-				}),
-			},
+		runCapabilityEffect(
+			usageByPackageGetCapability.handler(
+				{},
+				{
+					env,
+					callerContext: createMcpCallerContext({
+						source: { kind: 'mcp-oauth' },
+						baseUrl: 'https://example.com',
+					}),
+				},
+			),
 		),
 	).rejects.toThrow(/Authenticated MCP user/)
 	// Free include is 50 Worker compute days; 55 units → 5 past-include.
@@ -153,12 +156,14 @@ test('usageByPackageGet attributes past-include Worker compute credits by packag
 		units: 55,
 	})
 
-	const result = await usageByPackageGetCapability.handler(
-		{},
-		{
-			env,
-			callerContext: callerContext(stableUserId),
-		},
+	const result = await runCapabilityEffect(
+		usageByPackageGetCapability.handler(
+			{},
+			{
+				env,
+				callerContext: callerContext(stableUserId),
+			},
+		),
 	)
 
 	expect(result.month).toBe(month)
@@ -237,9 +242,11 @@ test('usageByPackageGet includes combined anonymous and named visitor spend', as
 		units: 100,
 		day: `${utcMonthKey(now)}-02`,
 	})
-	const result = await usageByPackageGetCapability.handler(
-		{ packageId: 'pkg-alpha' },
-		{ env, callerContext: callerContext(stableUserId) },
+	const result = await runCapabilityEffect(
+		usageByPackageGetCapability.handler(
+			{ packageId: 'pkg-alpha' },
+			{ env, callerContext: callerContext(stableUserId) },
+		),
 	)
 	const alpha = result.rows[0]
 	expect(alpha?.visitors?.map((visitor) => visitor.displayName)).toEqual([
@@ -304,26 +311,32 @@ test('usageByPackageGet packageId returns that package slice of the period', asy
 		units: 10,
 	})
 
-	const full = await usageByPackageGetCapability.handler(
-		{},
-		{
-			env,
-			callerContext: callerContext(stableUserId),
-		},
+	const full = await runCapabilityEffect(
+		usageByPackageGetCapability.handler(
+			{},
+			{
+				env,
+				callerContext: callerContext(stableUserId),
+			},
+		),
 	)
-	const filtered = await usageByPackageGetCapability.handler(
-		{ packageId: 'pkg-alpha' },
-		{
-			env,
-			callerContext: callerContext(stableUserId),
-		},
+	const filtered = await runCapabilityEffect(
+		usageByPackageGetCapability.handler(
+			{ packageId: 'pkg-alpha' },
+			{
+				env,
+				callerContext: callerContext(stableUserId),
+			},
+		),
 	)
-	const missing = await usageByPackageGetCapability.handler(
-		{ packageId: 'pkg-missing' },
-		{
-			env,
-			callerContext: callerContext(stableUserId),
-		},
+	const missing = await runCapabilityEffect(
+		usageByPackageGetCapability.handler(
+			{ packageId: 'pkg-missing' },
+			{
+				env,
+				callerContext: callerContext(stableUserId),
+			},
+		),
 	)
 
 	expect(filtered.month).toBe(full.month)
@@ -339,12 +352,14 @@ test('usageByPackageGet packageId returns that package slice of the period', asy
 		isAdHoc: false,
 	})
 
-	const unspentOwned = await usageByPackageGetCapability.handler(
-		{ packageId: 'pkg-alpha' },
-		{
-			env: createAttributionEnv().env,
-			callerContext: callerContext(testStableUserIdFromEmail(email)),
-		},
+	const unspentOwned = await runCapabilityEffect(
+		usageByPackageGetCapability.handler(
+			{ packageId: 'pkg-alpha' },
+			{
+				env: createAttributionEnv().env,
+				callerContext: callerContext(testStableUserIdFromEmail(email)),
+			},
+		),
 	)
 	expect(unspentOwned.rows).toHaveLength(1)
 	expect(unspentOwned.rows[0]).toEqual({
@@ -384,25 +399,27 @@ test('usageByPackageGet on a team-bound connection attributes the team org packa
 		units: 55,
 	})
 
-	const result = await usageByPackageGetCapability.handler(
-		{},
-		{
-			env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://example.com',
-				user: {
-					userId: personIdFromStored(stableUserId),
-					email,
-					username,
-					displayName: 'Usage By Package',
-				},
-				orgBinding: {
-					org: { id: ownerIdFromStored(teamOrgId), slug: teamSlug },
-					role: 'owner',
-				},
-			}),
-		},
+	const result = await runCapabilityEffect(
+		usageByPackageGetCapability.handler(
+			{},
+			{
+				env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://example.com',
+					user: {
+						userId: personIdFromStored(stableUserId),
+						email,
+						username,
+						displayName: 'Usage By Package',
+					},
+					orgBinding: {
+						org: { id: ownerIdFromStored(teamOrgId), slug: teamSlug },
+						role: 'owner',
+					},
+				}),
+			},
+		),
 	)
 	expect(result.totalCreditsMicroUsd).toBeGreaterThan(0)
 	expect(result.rows.find((row) => row.packageId === 'pkg-team')).toMatchObject(

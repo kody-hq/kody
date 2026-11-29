@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { compileAccessForRequest } from '#worker/authorization/access-compile.ts'
@@ -105,27 +106,31 @@ test('package use grants compile only read and execute access', async () => {
 		email: 'owner@example.com',
 		username: 'owneruser',
 	})
-	const created = await orgCreateCapability.handler(
-		{ slug: 'Rocket-Co', display_name: 'Rocket Co' },
-		owner,
+	const created = await runCapabilityEffect(
+		orgCreateCapability.handler(
+			{ slug: 'Rocket-Co', display_name: 'Rocket Co' },
+			owner,
+		),
 	)
 	const guestId = testStableUserIdFromEmail('guest@example.com')
 	const packageId = crypto.randomUUID()
-	await accessGrantCapability.handler(
-		{
-			resource_type: 'package',
-			resource_id: packageId,
-			subject_type: 'user',
-			subject_id: guestId,
-			preset: 'use',
-		},
-		capabilityContext({
-			db,
-			userId: ownerId,
-			email: 'owner@example.com',
-			username: 'owneruser',
-			org: { id: created.org.id, slug: created.org.slug, role: 'owner' },
-		}),
+	await runCapabilityEffect(
+		accessGrantCapability.handler(
+			{
+				resource_type: 'package',
+				resource_id: packageId,
+				subject_type: 'user',
+				subject_id: guestId,
+				preset: 'use',
+			},
+			capabilityContext({
+				db,
+				userId: ownerId,
+				email: 'owner@example.com',
+				username: 'owneruser',
+				org: { id: created.org.id, slug: created.org.slug, role: 'owner' },
+			}),
+		),
 	)
 	const request = deriveRequestContext({
 		user: {
@@ -171,9 +176,11 @@ test('teamCreate refuses the personal organization', async () => {
 		username: 'personalteamowner',
 	})
 	await expect(
-		teamCreateCapability.handler(
-			{ slug: 'core', name: 'Core' },
-			ownerOnPersonal,
+		runCapabilityEffect(
+			teamCreateCapability.handler(
+				{ slug: 'core', name: 'Core' },
+				ownerOnPersonal,
+			),
 		),
 	).rejects.toThrow(/team organizations/i)
 })
@@ -197,15 +204,19 @@ test('inviteCreate membership refuses the personal organization', async () => {
 		username: 'personalowner',
 	})
 	await expect(
-		inviteCreateCapability.handler(
-			{ kind: 'membership', email: 'guest@example.com', role: 'member' },
-			ownerOnPersonal,
+		runCapabilityEffect(
+			inviteCreateCapability.handler(
+				{ kind: 'membership', email: 'guest@example.com', role: 'member' },
+				ownerOnPersonal,
+			),
 		),
 	).rejects.toBeInstanceOf(McpCallerError)
 	await expect(
-		inviteCreateCapability.handler(
-			{ kind: 'membership', email: 'guest@example.com', role: 'member' },
-			ownerOnPersonal,
+		runCapabilityEffect(
+			inviteCreateCapability.handler(
+				{ kind: 'membership', email: 'guest@example.com', role: 'member' },
+				ownerOnPersonal,
+			),
 		),
 	).rejects.toThrow(/personal organization/i)
 })
@@ -228,9 +239,8 @@ test('inviteCreate prompt names the org and inviteAccept writes membership', asy
 		email: 'owner2@example.com',
 		username: 'owneracct',
 	})
-	const created = await orgCreateCapability.handler(
-		{ slug: 'northwind' },
-		ownerOnPersonal,
+	const created = await runCapabilityEffect(
+		orgCreateCapability.handler({ slug: 'northwind' }, ownerOnPersonal),
 	)
 	const ownerOnOrg = capabilityContext({
 		db,
@@ -239,9 +249,11 @@ test('inviteCreate prompt names the org and inviteAccept writes membership', asy
 		username: 'owneracct',
 		org: { id: created.org.id, slug: created.org.slug, role: 'owner' },
 	})
-	const invited = await inviteCreateCapability.handler(
-		{ kind: 'membership', email: 'Guest2@Example.com', role: 'member' },
-		ownerOnOrg,
+	const invited = await runCapabilityEffect(
+		inviteCreateCapability.handler(
+			{ kind: 'membership', email: 'Guest2@Example.com', role: 'member' },
+			ownerOnOrg,
+		),
 	)
 	expect(invited.prompt).toContain(invited.token)
 	expect(invited.token).toMatch(/^[a-f0-9]{64}$/)
@@ -253,7 +265,9 @@ test('inviteCreate prompt names the org and inviteAccept writes membership', asy
 		username: 'owneracct',
 	})
 	await expect(
-		inviteAcceptCapability.handler({ token: invited.token }, wrongAccount),
+		runCapabilityEffect(
+			inviteAcceptCapability.handler({ token: invited.token }, wrongAccount),
+		),
 	).rejects.toBeInstanceOf(McpCallerError)
 
 	const guestAuditDb = createAuditTestDb()
@@ -264,9 +278,8 @@ test('inviteCreate prompt names the org and inviteAccept writes membership', asy
 		username: 'guestacct',
 		auditDb: guestAuditDb,
 	})
-	const accepted = await inviteAcceptCapability.handler(
-		{ token: invited.token },
-		guest,
+	const accepted = await runCapabilityEffect(
+		inviteAcceptCapability.handler({ token: invited.token }, guest),
 	)
 	expect(accepted).toEqual({
 		invite_id: invited.invite.id,
@@ -328,14 +341,16 @@ test('orgMemberList returns live members and requires member:read', async () => 
 		)
 		.bind(guestId)
 		.run()
-	const created = await orgCreateCapability.handler(
-		{ slug: 'listed-co' },
-		capabilityContext({
-			db,
-			userId: ownerId,
-			email: 'lister@example.com',
-			username: 'lister',
-		}),
+	const created = await runCapabilityEffect(
+		orgCreateCapability.handler(
+			{ slug: 'listed-co' },
+			capabilityContext({
+				db,
+				userId: ownerId,
+				email: 'lister@example.com',
+				username: 'lister',
+			}),
+		),
 	)
 	await db
 		.prepare(
@@ -344,15 +359,17 @@ test('orgMemberList returns live members and requires member:read', async () => 
 		)
 		.bind(created.org.id, guestId)
 		.run()
-	const listed = await orgMemberListCapability.handler(
-		{},
-		capabilityContext({
-			db,
-			userId: ownerId,
-			email: 'lister@example.com',
-			username: 'lister',
-			org: { id: created.org.id, slug: created.org.slug, role: 'owner' },
-		}),
+	const listed = await runCapabilityEffect(
+		orgMemberListCapability.handler(
+			{},
+			capabilityContext({
+				db,
+				userId: ownerId,
+				email: 'lister@example.com',
+				username: 'lister',
+				org: { id: created.org.id, slug: created.org.slug, role: 'owner' },
+			}),
+		),
 	)
 	expect(
 		listed.members.map((member) => [member.username, member.role]),
@@ -362,15 +379,17 @@ test('orgMemberList returns live members and requires member:read', async () => 
 	])
 
 	await expect(
-		orgMemberListCapability.handler(
-			{},
-			capabilityContext({
-				db,
-				userId: guestId,
-				email: 'listed@example.com',
-				username: 'listed',
-				org: { id: created.org.id, slug: created.org.slug, role: 'member' },
-			}),
+		runCapabilityEffect(
+			orgMemberListCapability.handler(
+				{},
+				capabilityContext({
+					db,
+					userId: guestId,
+					email: 'listed@example.com',
+					username: 'listed',
+					org: { id: created.org.id, slug: created.org.slug, role: 'member' },
+				}),
+			),
 		),
 	).resolves.toMatchObject({
 		members: expect.arrayContaining([
@@ -397,9 +416,8 @@ test('inviteAccept rejects invites for suspended orgs', async () => {
 		email: 'owner3@example.com',
 		username: 'owneracct3',
 	})
-	const created = await orgCreateCapability.handler(
-		{ slug: 'paused-co' },
-		ownerOnPersonal,
+	const created = await runCapabilityEffect(
+		orgCreateCapability.handler({ slug: 'paused-co' }, ownerOnPersonal),
 	)
 	const ownerOnOrg = capabilityContext({
 		db,
@@ -408,9 +426,11 @@ test('inviteAccept rejects invites for suspended orgs', async () => {
 		username: 'owneracct3',
 		org: { id: created.org.id, slug: created.org.slug, role: 'owner' },
 	})
-	const invited = await inviteCreateCapability.handler(
-		{ kind: 'membership', email: 'guest3@example.com', role: 'member' },
-		ownerOnOrg,
+	const invited = await runCapabilityEffect(
+		inviteCreateCapability.handler(
+			{ kind: 'membership', email: 'guest3@example.com', role: 'member' },
+			ownerOnOrg,
+		),
 	)
 	await db
 		.prepare(
@@ -426,7 +446,9 @@ test('inviteAccept rejects invites for suspended orgs', async () => {
 		username: 'guestacct3',
 	})
 	await expect(
-		inviteAcceptCapability.handler({ token: invited.token }, guest),
+		runCapabilityEffect(
+			inviteAcceptCapability.handler({ token: invited.token }, guest),
+		),
 	).rejects.toThrow('organization is not active')
 	const stored = await db
 		.prepare(`SELECT status FROM invites WHERE id = ?`)
@@ -448,12 +470,18 @@ test('orgCreate surfaces the free-org cap instead of Access change failed', asyn
 		email: 'capped@example.com',
 		username: 'cappeduser',
 	})
-	await orgCreateCapability.handler({ slug: 'capped-team' }, ctx)
+	await runCapabilityEffect(
+		orgCreateCapability.handler({ slug: 'capped-team' }, ctx),
+	)
 	await expect(
-		orgCreateCapability.handler({ slug: 'capped-overflow' }, ctx),
+		runCapabilityEffect(
+			orgCreateCapability.handler({ slug: 'capped-overflow' }, ctx),
+		),
 	).rejects.toThrow('You already own 2 free organizations')
 	await expect(
-		orgCreateCapability.handler({ slug: 'capped-overflow' }, ctx),
+		runCapabilityEffect(
+			orgCreateCapability.handler({ slug: 'capped-overflow' }, ctx),
+		),
 	).rejects.toBeInstanceOf(McpCallerError)
 })
 
@@ -467,15 +495,15 @@ test('orgCreate rejects reserved and malformed slugs with the shared validation'
 		username: 'creator',
 	})
 	await expect(
-		orgCreateCapability.handler({ slug: 'admin' }, ctx),
+		runCapabilityEffect(orgCreateCapability.handler({ slug: 'admin' }, ctx)),
 	).rejects.toThrow('This username is reserved.')
 	for (const slug of ['me', 'ME']) {
-		await expect(orgCreateCapability.handler({ slug }, ctx)).rejects.toThrow(
-			'This username is reserved.',
-		)
+		await expect(
+			runCapabilityEffect(orgCreateCapability.handler({ slug }, ctx)),
+		).rejects.toThrow('This username is reserved.')
 	}
 	await expect(
-		orgCreateCapability.handler({ slug: '-bad-' }, ctx),
+		runCapabilityEffect(orgCreateCapability.handler({ slug: '-bad-' }, ctx)),
 	).rejects.toThrow(/3 to 32 characters/)
 	const orgs = await db
 		.prepare(`SELECT COUNT(*) AS n FROM orgs`)
@@ -490,14 +518,16 @@ test('org grants that hand out Owner-held permissions require an Owner', async (
 		stableUserId: ownerId,
 		username: 'owneruser',
 	})
-	const created = await orgCreateCapability.handler(
-		{ slug: 'delegateco' },
-		capabilityContext({
-			db,
-			userId: ownerId,
-			email: 'owner@example.com',
-			username: 'owneruser',
-		}),
+	const created = await runCapabilityEffect(
+		orgCreateCapability.handler(
+			{ slug: 'delegateco' },
+			capabilityContext({
+				db,
+				userId: ownerId,
+				email: 'owner@example.com',
+				username: 'owneruser',
+			}),
+		),
 	)
 	const org = { id: created.org.id, slug: created.org.slug }
 	const delegateId = testStableUserIdFromEmail('delegate@example.com')
@@ -512,15 +542,17 @@ test('org grants that hand out Owner-held permissions require an Owner', async (
 		username: 'owneruser',
 		org: { ...org, role: 'owner' },
 	})
-	const delegated = await accessGrantCapability.handler(
-		{
-			resource_type: 'org',
-			resource_id: org.id,
-			subject_type: 'user',
-			subject_id: delegateId,
-			permissions: ['member:read', 'member:write'],
-		},
-		owner,
+	const delegated = await runCapabilityEffect(
+		accessGrantCapability.handler(
+			{
+				resource_type: 'org',
+				resource_id: org.id,
+				subject_type: 'user',
+				subject_id: delegateId,
+				permissions: ['member:read', 'member:write'],
+			},
+			owner,
+		),
 	)
 	expect(delegated.grant.permissions).toEqual(['member:read', 'member:write'])
 
@@ -542,15 +574,17 @@ test('org grants that hand out Owner-held permissions require an Owner', async (
 	] as const) {
 		for (const subjectId of [delegateId, otherId]) {
 			await expect(
-				accessGrantCapability.handler(
-					{
-						resource_type: 'org',
-						resource_id: org.id,
-						subject_type: 'user',
-						subject_id: subjectId,
-						permissions: [permission],
-					},
-					delegate,
+				runCapabilityEffect(
+					accessGrantCapability.handler(
+						{
+							resource_type: 'org',
+							resource_id: org.id,
+							subject_type: 'user',
+							subject_id: subjectId,
+							permissions: [permission],
+						},
+						delegate,
+					),
 				),
 			).rejects.toThrow(
 				new McpCallerError(
@@ -561,29 +595,33 @@ test('org grants that hand out Owner-held permissions require an Owner', async (
 	}
 
 	await expect(
-		accessGrantCapability.handler(
-			{
-				resource_type: 'org',
-				resource_id: org.id,
-				subject_type: 'user',
-				subject_id: delegateId,
-				permissions: ['billing:write'],
-			},
-			owner,
+		runCapabilityEffect(
+			accessGrantCapability.handler(
+				{
+					resource_type: 'org',
+					resource_id: org.id,
+					subject_type: 'user',
+					subject_id: delegateId,
+					permissions: ['billing:write'],
+				},
+				owner,
+			),
 		),
 	).rejects.toThrow(
 		new McpCallerError('Permission billing:write cannot be granted on org.'),
 	)
 
-	const teamRead = await accessGrantCapability.handler(
-		{
-			resource_type: 'org',
-			resource_id: org.id,
-			subject_type: 'user',
-			subject_id: otherId,
-			permissions: ['team:read'],
-		},
-		delegate,
+	const teamRead = await runCapabilityEffect(
+		accessGrantCapability.handler(
+			{
+				resource_type: 'org',
+				resource_id: org.id,
+				subject_type: 'user',
+				subject_id: otherId,
+				permissions: ['team:read'],
+			},
+			delegate,
+		),
 	)
 	expect(teamRead.grant.permissions).toEqual(['team:read'])
 })
@@ -601,9 +639,11 @@ test('member and billing grant changes need a live person; other grants do not',
 		email: 'owner-live@example.com',
 		username: 'liveowner',
 	}
-	const created = await orgCreateCapability.handler(
-		{ slug: 'liveco' },
-		capabilityContext(ownerIdentity),
+	const created = await runCapabilityEffect(
+		orgCreateCapability.handler(
+			{ slug: 'liveco' },
+			capabilityContext(ownerIdentity),
+		),
 	)
 	const org = {
 		id: created.org.id,
@@ -638,43 +678,50 @@ test('member and billing grant changes need a live person; other grants do not',
 	}
 
 	await expect(
-		accessGrantCapability.handler(memberGrant as never, scheduled),
+		runCapabilityEffect(
+			accessGrantCapability.handler(memberGrant as never, scheduled),
+		),
 	).rejects.toMatchObject({
 		name: 'LivePersonRequiredError',
 		capabilityName: 'accessGrant',
 	})
-	const granted = await accessGrantCapability.handler(
-		memberGrant as never,
-		live,
+	const granted = await runCapabilityEffect(
+		accessGrantCapability.handler(memberGrant as never, live),
 	)
 	await expect(
-		accessGrantCapability.handler(
-			{ ...memberGrant, permissions: ['team:read'] } as never,
-			scheduled,
+		runCapabilityEffect(
+			accessGrantCapability.handler(
+				{ ...memberGrant, permissions: ['team:read'] } as never,
+				scheduled,
+			),
 		),
 	).rejects.toMatchObject({
 		name: 'LivePersonRequiredError',
 		capabilityName: 'accessGrant',
 	})
 
-	const teamRead = await accessGrantCapability.handler(
-		{
-			...memberGrant,
-			subject_id: otherSubjectId,
-			permissions: ['team:read'],
-		} as never,
-		scheduled,
+	const teamRead = await runCapabilityEffect(
+		accessGrantCapability.handler(
+			{
+				...memberGrant,
+				subject_id: otherSubjectId,
+				permissions: ['team:read'],
+			} as never,
+			scheduled,
+		),
 	)
 	expect(teamRead.grant.permissions).toEqual(['team:read'])
 
-	const orgPreset = accessGrantCapability.handler(
-		{
-			...memberGrant,
-			subject_id: otherSubjectId,
-			permissions: undefined,
-			preset: 'manage',
-		} as never,
-		scheduled,
+	const orgPreset = runCapabilityEffect(
+		accessGrantCapability.handler(
+			{
+				...memberGrant,
+				subject_id: otherSubjectId,
+				permissions: undefined,
+				preset: 'manage',
+			} as never,
+			scheduled,
+		),
 	)
 	await expect(orgPreset).rejects.toThrow(
 		'Grant presets do not apply to the org resource',
@@ -706,18 +753,22 @@ test('member and billing grant changes need a live person; other grants do not',
 		},
 	})
 	await expect(
-		accessGrantCapability.handler(
-			{ ...memberGrant, permissions: ['team:read'] } as never,
-			scheduledMember,
+		runCapabilityEffect(
+			accessGrantCapability.handler(
+				{ ...memberGrant, permissions: ['team:read'] } as never,
+				scheduledMember,
+			),
 		),
 	).rejects.toMatchObject({
 		name: 'AuthorizationError',
 		permission: 'member:write',
 	})
 	await expect(
-		accessRevokeCapability.handler(
-			{ grant_id: granted.grant.id },
-			scheduledMember,
+		runCapabilityEffect(
+			accessRevokeCapability.handler(
+				{ grant_id: granted.grant.id },
+				scheduledMember,
+			),
 		),
 	).rejects.toMatchObject({
 		name: 'AuthorizationError',
@@ -725,16 +776,25 @@ test('member and billing grant changes need a live person; other grants do not',
 	})
 
 	await expect(
-		accessRevokeCapability.handler({ grant_id: granted.grant.id }, scheduled),
+		runCapabilityEffect(
+			accessRevokeCapability.handler({ grant_id: granted.grant.id }, scheduled),
+		),
 	).rejects.toMatchObject({
 		name: 'LivePersonRequiredError',
 		capabilityName: 'accessRevoke',
 	})
 	await expect(
-		accessRevokeCapability.handler({ grant_id: teamRead.grant.id }, scheduled),
+		runCapabilityEffect(
+			accessRevokeCapability.handler(
+				{ grant_id: teamRead.grant.id },
+				scheduled,
+			),
+		),
 	).resolves.toMatchObject({ revoked: true })
 	await expect(
-		accessRevokeCapability.handler({ grant_id: granted.grant.id }, live),
+		runCapabilityEffect(
+			accessRevokeCapability.handler({ grant_id: granted.grant.id }, live),
+		),
 	).resolves.toMatchObject({ revoked: true })
 })
 
@@ -745,14 +805,16 @@ test('org grants carry read-only resource permissions but refuse writes outside 
 		stableUserId: ownerId,
 		username: 'readowner',
 	})
-	const created = await orgCreateCapability.handler(
-		{ slug: 'readco' },
-		capabilityContext({
-			db,
-			userId: ownerId,
-			email: 'owner-read@example.com',
-			username: 'readowner',
-		}),
+	const created = await runCapabilityEffect(
+		orgCreateCapability.handler(
+			{ slug: 'readco' },
+			capabilityContext({
+				db,
+				userId: ownerId,
+				email: 'owner-read@example.com',
+				username: 'readowner',
+			}),
+		),
 	)
 	const org = { id: created.org.id, slug: created.org.slug }
 	const owner = capabilityContext({
@@ -763,15 +825,17 @@ test('org grants carry read-only resource permissions but refuse writes outside 
 		org: { ...org, role: 'owner' },
 	})
 	const memberId = testStableUserIdFromEmail('reader@example.com')
-	const granted = await accessGrantCapability.handler(
-		{
-			resource_type: 'org',
-			resource_id: org.id,
-			subject_type: 'user',
-			subject_id: memberId,
-			permissions: ['job:read', 'app:read', 'package:read'],
-		},
-		owner,
+	const granted = await runCapabilityEffect(
+		accessGrantCapability.handler(
+			{
+				resource_type: 'org',
+				resource_id: org.id,
+				subject_type: 'user',
+				subject_id: memberId,
+				permissions: ['job:read', 'app:read', 'package:read'],
+			},
+			owner,
+		),
 	)
 	expect([...granted.grant.permissions].sort()).toEqual([
 		'app:read',
@@ -787,15 +851,17 @@ test('org grants carry read-only resource permissions but refuse writes outside 
 		'memory:read',
 	]) {
 		await expect(
-			accessGrantCapability.handler(
-				{
-					resource_type: 'org',
-					resource_id: org.id,
-					subject_type: 'user',
-					subject_id: memberId,
-					permissions: [permission],
-				},
-				owner,
+			runCapabilityEffect(
+				accessGrantCapability.handler(
+					{
+						resource_type: 'org',
+						resource_id: org.id,
+						subject_type: 'user',
+						subject_id: memberId,
+						permissions: [permission],
+					},
+					owner,
+				),
 			),
 		).rejects.toThrow(
 			new McpCallerError(`Permission ${permission} cannot be granted on org.`),
@@ -843,14 +909,16 @@ test('teamDelete soft-deletes, keeps grants inert, and frees the slug', async ()
 		stableUserId: ownerId,
 		username: 'teamdeleteowner',
 	})
-	const created = await orgCreateCapability.handler(
-		{ slug: 'deleteco' },
-		capabilityContext({
-			db,
-			userId: ownerId,
-			email: 'owner-team-delete@example.com',
-			username: 'teamdeleteowner',
-		}),
+	const created = await runCapabilityEffect(
+		orgCreateCapability.handler(
+			{ slug: 'deleteco' },
+			capabilityContext({
+				db,
+				userId: ownerId,
+				email: 'owner-team-delete@example.com',
+				username: 'teamdeleteowner',
+			}),
+		),
 	)
 	const org = { id: created.org.id, slug: created.org.slug }
 	const owner = capabilityContext({
@@ -897,24 +965,27 @@ test('teamDelete soft-deletes, keeps grants inert, and frees the slug', async ()
 			auditDb,
 		})
 
-	const team = await teamCreateCapability.handler(
-		{ slug: 'core', name: 'Core' },
-		owner,
+	const team = await runCapabilityEffect(
+		teamCreateCapability.handler({ slug: 'core', name: 'Core' }, owner),
 	)
-	await teamMemberAddCapability.handler(
-		{ team_slug: 'core', user_id: people.seat.id },
-		owner,
+	await runCapabilityEffect(
+		teamMemberAddCapability.handler(
+			{ team_slug: 'core', user_id: people.seat.id },
+			owner,
+		),
 	)
 	const packageId = crypto.randomUUID()
-	await accessGrantCapability.handler(
-		{
-			resource_type: 'package',
-			resource_id: packageId,
-			subject_type: 'team',
-			subject_id: team.team.id,
-			preset: 'use',
-		},
-		owner,
+	await runCapabilityEffect(
+		accessGrantCapability.handler(
+			{
+				resource_type: 'package',
+				resource_id: packageId,
+				subject_type: 'team',
+				subject_id: team.team.id,
+				preset: 'use',
+			},
+			owner,
+		),
 	)
 	const seatRequest = deriveRequestContext({
 		user: {
@@ -939,30 +1010,38 @@ test('teamDelete soft-deletes, keeps grants inert, and frees the slug', async ()
 	expect(teamDeleteCapability.destructive).toBe(true)
 
 	await expect(
-		teamDeleteCapability.handler(
-			{ team_slug: 'core' },
-			asPerson(people.writer),
+		runCapabilityEffect(
+			teamDeleteCapability.handler(
+				{ team_slug: 'core' },
+				asPerson(people.writer),
+			),
 		),
 	).rejects.toThrow(/team:write/)
 
-	await accessGrantCapability.handler(
-		{
-			resource_type: 'org',
-			resource_id: org.id,
-			subject_type: 'user',
-			subject_id: people.writer.id,
-			permissions: ['team:write'],
-		},
-		owner,
+	await runCapabilityEffect(
+		accessGrantCapability.handler(
+			{
+				resource_type: 'org',
+				resource_id: org.id,
+				subject_type: 'user',
+				subject_id: people.writer.id,
+				permissions: ['team:write'],
+			},
+			owner,
+		),
 	)
 	expect(teamMemberRemoveCapability.orgPermission).toBe('team:write')
-	await teamMemberAddCapability.handler(
-		{ team_slug: 'core', user_id: people.writer.id },
-		owner,
+	await runCapabilityEffect(
+		teamMemberAddCapability.handler(
+			{ team_slug: 'core', user_id: people.writer.id },
+			owner,
+		),
 	)
-	await teamMemberRemoveCapability.handler(
-		{ team_slug: 'core', user_id: people.writer.id },
-		asPerson(people.writer),
+	await runCapabilityEffect(
+		teamMemberRemoveCapability.handler(
+			{ team_slug: 'core', user_id: people.writer.id },
+			asPerson(people.writer),
+		),
 	)
 	const epochBefore = orgEpochFromRow(
 		await db
@@ -970,9 +1049,11 @@ test('teamDelete soft-deletes, keeps grants inert, and frees the slug', async ()
 			.bind(org.id)
 			.first(),
 	)
-	const deleted = await teamDeleteCapability.handler(
-		{ team_slug: 'core' },
-		asPerson(people.writer),
+	const deleted = await runCapabilityEffect(
+		teamDeleteCapability.handler(
+			{ team_slug: 'core' },
+			asPerson(people.writer),
+		),
 	)
 	expect(deleted).toEqual({
 		team_id: team.team.id,
@@ -1017,28 +1098,35 @@ test('teamDelete soft-deletes, keeps grants inert, and frees the slug', async ()
 	expect(after.epoch).toBe(epochAfter)
 	expect(after.resourcePermissions.has(`package:${packageId}`)).toBe(false)
 
-	const listed = await teamListCapability.handler({}, owner)
+	const listed = await runCapabilityEffect(
+		teamListCapability.handler({}, owner),
+	)
 	expect(listed.teams.map((t: { slug: string }) => t.slug)).not.toContain(
 		'core',
 	)
 	await expect(
-		teamMemberAddCapability.handler(
-			{ team_slug: 'core', user_id: people.writer.id },
-			owner,
+		runCapabilityEffect(
+			teamMemberAddCapability.handler(
+				{ team_slug: 'core', user_id: people.writer.id },
+				owner,
+			),
 		),
 	).rejects.toThrow(/not found/i)
 	await expect(
-		teamDeleteCapability.handler({ team_id: team.team.id }, owner),
+		runCapabilityEffect(
+			teamDeleteCapability.handler({ team_id: team.team.id }, owner),
+		),
 	).rejects.toThrow(/not found/i)
 
-	const recreated = await teamCreateCapability.handler(
-		{ slug: 'core', name: 'Core again' },
-		owner,
+	const recreated = await runCapabilityEffect(
+		teamCreateCapability.handler({ slug: 'core', name: 'Core again' }, owner),
 	)
 	expect(recreated.team.id).not.toBe(team.team.id)
-	await teamMemberAddCapability.handler(
-		{ team_slug: 'core', user_id: people.seat.id },
-		owner,
+	await runCapabilityEffect(
+		teamMemberAddCapability.handler(
+			{ team_slug: 'core', user_id: people.seat.id },
+			owner,
+		),
 	)
 	const reborn = await compileAccessForRequest({ db, request: seatRequest })
 	expect(reborn.resourcePermissions.has(`package:${packageId}`)).toBe(false)
@@ -1056,24 +1144,28 @@ test('inviteAccept refuses a member invite once its inviter can no longer invite
 		stableUserId: guestId,
 		username: 'guestacct9',
 	})
-	const created = await orgCreateCapability.handler(
-		{ slug: 'demoted-co' },
-		capabilityContext({
-			db,
-			userId: ownerId,
-			email: 'owner9@example.com',
-			username: 'owneracct9',
-		}),
+	const created = await runCapabilityEffect(
+		orgCreateCapability.handler(
+			{ slug: 'demoted-co' },
+			capabilityContext({
+				db,
+				userId: ownerId,
+				email: 'owner9@example.com',
+				username: 'owneracct9',
+			}),
+		),
 	)
-	const invited = await inviteCreateCapability.handler(
-		{ kind: 'membership', email: 'guest9@example.com', role: 'member' },
-		capabilityContext({
-			db,
-			userId: ownerId,
-			email: 'owner9@example.com',
-			username: 'owneracct9',
-			org: { id: created.org.id, slug: created.org.slug, role: 'owner' },
-		}),
+	const invited = await runCapabilityEffect(
+		inviteCreateCapability.handler(
+			{ kind: 'membership', email: 'guest9@example.com', role: 'member' },
+			capabilityContext({
+				db,
+				userId: ownerId,
+				email: 'owner9@example.com',
+				username: 'owneracct9',
+				org: { id: created.org.id, slug: created.org.slug, role: 'owner' },
+			}),
+		),
 	)
 	await db
 		.prepare(
@@ -1083,14 +1175,16 @@ test('inviteAccept refuses a member invite once its inviter can no longer invite
 		.run()
 
 	await expect(
-		inviteAcceptCapability.handler(
-			{ token: invited.token },
-			capabilityContext({
-				db,
-				userId: guestId,
-				email: 'guest9@example.com',
-				username: 'guestacct9',
-			}),
+		runCapabilityEffect(
+			inviteAcceptCapability.handler(
+				{ token: invited.token },
+				capabilityContext({
+					db,
+					userId: guestId,
+					email: 'guest9@example.com',
+					username: 'guestacct9',
+				}),
+			),
 		),
 	).rejects.toThrow('the inviter can no longer grant this access')
 })

@@ -1,12 +1,7 @@
-/**
- * Host-side config read behind `createAuthenticatedFetch(name)`. Not a
- * capability (no search, Open API, or MCP tool). It answers exactly like the
- * public `integrationGet` run-org read, except that when the run org has no
- * connection of that name it may return the actor's own personal connection
- * granted to the run org: the same set, with the same checks, the
- * integration-token gateway resolves. Non-secret config only; tokens stay
- * host-side.
- */
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import {
@@ -43,56 +38,81 @@ function toRuntimeConfig(
 	}
 }
 
-async function readGrantedPersonalConfig(input: {
+const readGrantedPersonalConfig: (input: {
 	env: Env
 	callerContext: McpCallerContext
 	integrationGet: Capability
 	packageStamp: PackageStamp | null
 	name: string
-}): Promise<IntegrationRuntimeConfig | null> {
+}) => Effect.Effect<IntegrationRuntimeConfig | null, unknown> = Effect.fn(
+	'integrations.integration-runtime-config.readGrantedPersonalConfig',
+)(function* (input: {
+	env: Env
+	callerContext: McpCallerContext
+	integrationGet: Capability
+	packageStamp: PackageStamp | null
+	name: string
+}) {
 	const { env, callerContext, name } = input
 	const request = callerContext.request ?? null
 	const orgId = ownerIdFromCaller(callerContext)
-	const lookup = await findIntegrationLookupByName({
-		env,
-		orgId,
-		actor: request,
-		name,
-	})
-	if (lookup.owner !== 'personal' || !lookup.credentialId) return null
-	requireMcpUser(callerContext)
-	await assertCallerCanAccessCapability(callerContext, input.integrationGet, {
-		env,
-	})
-	try {
-		// The gateway resolver's personal checks: integration:use token scope,
-		// live grant to the run org, actor is the owner, live org binding.
-		await authorizePersonalIntegrationLookup({
+	const lookup = yield* legacy('findIntegrationLookupByName', () =>
+		findIntegrationLookupByName({
 			env,
 			orgId,
 			actor: request,
-			credentialId: lookup.credentialId,
 			name,
-		})
-	} catch (error) {
-		// Answer exactly as the run-org read does, without hinting the personal
-		// connection exists.
-		if (error instanceof AuthorizationError) return null
-		throw error
-	}
-	await assertCanUseIntegration({
-		env,
-		baseUrl: callerContext.baseUrl,
-		userId: lookup.ownerId,
-		name,
-		packageId: input.packageStamp?.packageId ?? null,
-	})
-	return toRuntimeConfig(
-		await getIntegration({ env, userId: lookup.ownerId, name }),
+		}),
 	)
-}
+	if (lookup.owner !== 'personal' || !lookup.credentialId) return null
+	requireMcpUser(callerContext)
+	yield* assertCallerCanAccessCapability(callerContext, input.integrationGet, {
+		env,
+	})
+	{
+		const tryExit = yield* Effect.exit(
+			Effect.gen(function* () {
+				// The gateway resolver's personal checks: integration:use token scope,
+				// live grant to the run org, actor is the owner, live org binding.
+				yield* legacy('authorizePersonalIntegrationLookup', () =>
+					authorizePersonalIntegrationLookup({
+						env,
+						orgId,
+						actor: request,
+						credentialId: lookup.credentialId,
+						name,
+					}),
+				)
+			}),
+		)
+		if (Exit.isFailure(tryExit)) {
+			if (Cause.hasInterrupts(tryExit.cause))
+				return yield* Effect.failCause(tryExit.cause)
+			const error = Cause.squash(tryExit.cause)
 
-export async function readIntegrationRuntimeConfig(input: {
+			// Answer exactly as the run-org read does, without hinting the personal
+			// connection exists.
+			if (error instanceof AuthorizationError) return null
+			return yield* Effect.fail(error)
+		}
+	}
+	yield* legacy('assertCanUseIntegration', () =>
+		assertCanUseIntegration({
+			env,
+			baseUrl: callerContext.baseUrl,
+			userId: lookup.ownerId,
+			name,
+			packageId: input.packageStamp?.packageId ?? null,
+		}),
+	)
+	return toRuntimeConfig(
+		yield* legacy('getIntegration', () =>
+			getIntegration({ env, userId: lookup.ownerId, name }),
+		),
+	)
+})
+
+export const readIntegrationRuntimeConfig: (input: {
 	env: Env
 	callerContext: McpCallerContext
 	/** The public run-org read; every other answer comes from it unchanged. */
@@ -103,22 +123,36 @@ export async function readIntegrationRuntimeConfig(input: {
 	 */
 	packageStamp: PackageStamp | null
 	args: unknown
-}): Promise<{ integration: IntegrationRuntimeConfig | null }> {
-	const { env, callerContext, integrationGet, packageStamp, args } = input
-	const rawName = (args as { name?: unknown } | null)?.name
-	if (typeof rawName === 'string' && rawName.trim()) {
-		const personal = await readGrantedPersonalConfig({
-			env,
-			callerContext,
-			integrationGet,
-			packageStamp,
-			name: canonicalIntegrationName(rawName),
-		})
-		if (personal) return { integration: personal }
-	}
-	const result = (await integrationGet.handler(
-		(args ?? {}) as Record<string, unknown>,
-		{ env, callerContext },
-	)) as { integration?: Parameters<typeof toRuntimeConfig>[0] }
-	return { integration: toRuntimeConfig(result.integration ?? null) }
-}
+}) => Effect.Effect<{ integration: IntegrationRuntimeConfig | null }, unknown> =
+	Effect.fn(
+		'integrations.integration-runtime-config.readIntegrationRuntimeConfig',
+	)(function* (input: {
+		env: Env
+		callerContext: McpCallerContext
+		/** The public run-org read; every other answer comes from it unchanged. */
+		integrationGet: Capability
+		/**
+		 * The package this read acts as, the same stamp the token gateway and
+		 * refresh use. Required so a caller cannot silently drop it (#4889).
+		 */
+		packageStamp: PackageStamp | null
+		args: unknown
+	}) {
+		const { env, callerContext, integrationGet, packageStamp, args } = input
+		const rawName = (args as { name?: unknown } | null)?.name
+		if (typeof rawName === 'string' && rawName.trim()) {
+			const personal = yield* readGrantedPersonalConfig({
+				env,
+				callerContext,
+				integrationGet,
+				packageStamp,
+				name: canonicalIntegrationName(rawName),
+			})
+			if (personal) return { integration: personal }
+		}
+		const result = (yield* integrationGet.handler(
+			(args ?? {}) as Record<string, unknown>,
+			{ env, callerContext },
+		)) as { integration?: Parameters<typeof toRuntimeConfig>[0] }
+		return { integration: toRuntimeConfig(result.integration ?? null) }
+	})

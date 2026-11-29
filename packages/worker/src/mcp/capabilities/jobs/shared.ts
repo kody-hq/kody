@@ -1,3 +1,11 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	authorize,
@@ -439,7 +447,8 @@ export function buildJobViewOutput(
 		enablementHint?: string | null
 	} = {},
 ) {
-	const now = input.now ?? new Date()
+	const now =
+		input.now ?? new Date(Clock.Clock.defaultValue().currentTimeMillisUnsafe())
 	const expiresAt = job.expiresAt ?? null
 	const expired =
 		expiresAt != null &&
@@ -499,7 +508,8 @@ export function buildJobInspectionOutput(
 		enablementHint?: string | null
 	} = {},
 ) {
-	const now = input.now ?? new Date()
+	const now =
+		input.now ?? new Date(Clock.Clock.defaultValue().currentTimeMillisUnsafe())
 	const nextRunAtValue = new Date(job.nextRunAt).valueOf()
 	const expiresAt = job.expiresAt ?? null
 	const expired =
@@ -596,80 +606,104 @@ export function resolveJobUpdateBody(
 }
 
 /** Every single-job surface checks the job itself, not only the surface. */
-export async function authorizeJob(input: {
-	env: Env
-	callerContext: CapabilityContext['callerContext']
-	permission: Extract<OrgPermission, `job:${string}`>
-	jobId: string
-}) {
-	const request = requireMcpRequest(input.callerContext)
-	await authorize(
-		{ env: input.env, request },
-		input.permission,
-		orgResource(request, 'job', input.jobId),
-	)
-}
+export const authorizeJob = Effect.fn('jobs.shared.authorizeJob')(
+	function* (input: {
+		env: Env
+		callerContext: CapabilityContext['callerContext']
+		permission: Extract<OrgPermission, `job:${string}`>
+		jobId: string
+	}) {
+		const request = requireMcpRequest(input.callerContext)
+		yield* legacy('authorize', () =>
+			authorize(
+				{ env: input.env, request },
+				input.permission,
+				orgResource(request, 'job', input.jobId),
+			),
+		)
+	},
+)
 
-export async function runJobNowFromArgs(input: {
-	env: Env
-	callerContext: CapabilityContext['callerContext']
-	args: JobRunNowCapabilityInput
-}) {
-	requireMcpUser(input.callerContext)
-	await authorizeJob({
-		env: input.env,
-		callerContext: input.callerContext,
-		permission: 'job:execute',
-		jobId: input.args.id,
-	})
-	const { runJobNowViaManager } = await import('#worker/jobs/manager-client.ts')
-	const result = await runJobNowViaManager({
-		env: input.env,
-		userId: ownerIdFromCaller(input.callerContext),
-		jobId: input.args.id,
-		callerContext: input.callerContext,
-	})
-	const enablementHint = await resolveCronJobEnablementHint({
-		env: input.env,
-		orgId: ownerIdFromCaller(input.callerContext),
-		jobId: result.job.id,
-		jobName: result.job.name,
-		enabled: result.job.enabled,
-	})
-	return buildJobRunNowOutput({ ...result, enablementHint })
-}
+export const runJobNowFromArgs = Effect.fn('jobs.shared.runJobNowFromArgs')(
+	function* (input: {
+		env: Env
+		callerContext: CapabilityContext['callerContext']
+		args: JobRunNowCapabilityInput
+	}) {
+		requireMcpUser(input.callerContext)
+		yield* authorizeJob({
+			env: input.env,
+			callerContext: input.callerContext,
+			permission: 'job:execute',
+			jobId: input.args.id,
+		})
+		const { runJobNowViaManager } = yield* outbound(
+			'jobs.shared.call',
+			() => import('#worker/jobs/manager-client.ts'),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
+		const result = yield* legacy('runJobNowViaManager', () =>
+			runJobNowViaManager({
+				env: input.env,
+				userId: ownerIdFromCaller(input.callerContext),
+				jobId: input.args.id,
+				callerContext: input.callerContext,
+			}),
+		)
+		const enablementHint = yield* legacy('resolveCronJobEnablementHint', () =>
+			resolveCronJobEnablementHint({
+				env: input.env,
+				orgId: ownerIdFromCaller(input.callerContext),
+				jobId: result.job.id,
+				jobName: result.job.name,
+				enabled: result.job.enabled,
+			}),
+		)
+		return buildJobRunNowOutput({ ...result, enablementHint })
+	},
+)
 
-export async function updateJobFromArgs(input: {
-	env: Env
-	callerContext: CapabilityContext['callerContext']
-	args: JobUpdateCapabilityInput
-}) {
-	requireMcpUser(input.callerContext)
-	await authorizeJob({
-		env: input.env,
-		callerContext: input.callerContext,
-		permission: 'job:write',
-		jobId: input.args.id,
-	})
-	const { updateJob } = await import('#worker/jobs/service.ts')
-	const updated = await updateJob({
-		env: input.env,
-		callerContext: input.callerContext,
-		body: resolveJobUpdateBody(input.args),
-	})
-	logJobSchedulerEvent({
-		event: 'job_updated',
-		userId: ownerIdFromCaller(input.callerContext),
-		jobId: updated.id,
-		scheduleType: updated.schedule.type,
-		nextRunAt: updated.nextRunAt,
-	})
-	const enablementHint = await resolveCronJobEnablementHint({
-		env: input.env,
-		orgId: ownerIdFromCaller(input.callerContext),
-		jobId: updated.id,
-		jobName: updated.name,
-		enabled: updated.enabled,
-	})
-	return buildJobViewOutput(updated, { enablementHint })
-}
+export const updateJobFromArgs = Effect.fn('jobs.shared.updateJobFromArgs')(
+	function* (input: {
+		env: Env
+		callerContext: CapabilityContext['callerContext']
+		args: JobUpdateCapabilityInput
+	}) {
+		requireMcpUser(input.callerContext)
+		yield* authorizeJob({
+			env: input.env,
+			callerContext: input.callerContext,
+			permission: 'job:write',
+			jobId: input.args.id,
+		})
+		const { updateJob } = yield* outbound(
+			'jobs.shared.call',
+			() => import('#worker/jobs/service.ts'),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
+		const updated = yield* legacy('updateJob', () =>
+			updateJob({
+				env: input.env,
+				callerContext: input.callerContext,
+				body: resolveJobUpdateBody(input.args),
+			}),
+		)
+		logJobSchedulerEvent({
+			event: 'job_updated',
+			userId: ownerIdFromCaller(input.callerContext),
+			jobId: updated.id,
+			scheduleType: updated.schedule.type,
+			nextRunAt: updated.nextRunAt,
+		})
+		const enablementHint = yield* legacy('resolveCronJobEnablementHint', () =>
+			resolveCronJobEnablementHint({
+				env: input.env,
+				orgId: ownerIdFromCaller(input.callerContext),
+				jobId: updated.id,
+				jobName: updated.name,
+				enabled: updated.enabled,
+			}),
+		)
+		return buildJobViewOutput(updated, { enablementHint })
+	},
+)

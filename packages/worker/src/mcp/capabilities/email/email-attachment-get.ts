@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -36,41 +38,51 @@ export const emailAttachmentGetCapability = defineDomainCapability(
 			attachment_id: z.string().min(1),
 		}),
 		outputSchema: emailAttachmentContentSchema,
-		async handler(args, ctx) {
-			const user = await requireVerifiedEmailAccountUser(ctx)
-			const attachment = await getOwnerEmailAttachmentById({
-				env: ctx.env,
-				ownerId: emailOwnerOrgId(ctx, user),
-				blobs: ctx.env.EMAIL_BLOBS,
-				attachmentId: args.attachment_id,
-			})
-			if (!attachment) {
-				throw new McpCallerError(
-					`Email attachment not found: ${args.attachment_id}`,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = yield* requireVerifiedEmailAccountUser(ctx)
+				const attachment = yield* legacy('getOwnerEmailAttachmentById', () =>
+					getOwnerEmailAttachmentById({
+						env: ctx.env,
+						ownerId: emailOwnerOrgId(ctx, user),
+						blobs: ctx.env.EMAIL_BLOBS,
+						attachmentId: args.attachment_id,
+					}),
 				)
-			}
-			await authorizeEmailMessageChange({
-				env: ctx.env,
-				request: ctx.callerContext.request,
-				ownerId: emailOwnerOrgId(ctx, user),
-				messageId: attachment.messageId,
-				permission: 'email:read',
-			})
-			if (attachment.contentBase64 == null) {
-				throw new Error(
-					`Email attachment "${args.attachment_id}" is unavailable because the stored message has no raw MIME payload.`,
+				if (!attachment) {
+					return yield* Effect.fail(
+						new McpCallerError(
+							`Email attachment not found: ${args.attachment_id}`,
+						),
+					)
+				}
+				yield* legacy('authorizeEmailMessageChange', () =>
+					authorizeEmailMessageChange({
+						env: ctx.env,
+						request: ctx.callerContext.request,
+						ownerId: emailOwnerOrgId(ctx, user),
+						messageId: attachment.messageId,
+						permission: 'email:read',
+					}),
 				)
-			}
-			return {
-				id: attachment.id,
-				message_id: attachment.messageId,
-				filename: attachment.filename,
-				content_type: attachment.contentType,
-				content_id: attachment.contentId,
-				disposition: attachment.disposition,
-				size: attachment.size,
-				data_base64: attachment.contentBase64,
-			}
+				if (attachment.contentBase64 == null) {
+					return yield* Effect.fail(
+						new Error(
+							`Email attachment "${args.attachment_id}" is unavailable because the stored message has no raw MIME payload.`,
+						),
+					)
+				}
+				return {
+					id: attachment.id,
+					message_id: attachment.messageId,
+					filename: attachment.filename,
+					content_type: attachment.contentType,
+					content_id: attachment.contentId,
+					disposition: attachment.disposition,
+					size: attachment.size,
+					data_base64: attachment.contentBase64,
+				}
+			})
 		},
 	},
 )

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	authorizeOrgWide,
 	listScopeIncludes,
@@ -173,38 +175,46 @@ export const runListCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const auth = {
-				env: ctx.env,
-				request: requireMcpRequest(ctx.callerContext),
-			}
-			const scope = await loadResourceListScope(auth, 'job:read', 'job')
-			// A job grant covers that job's runs, never the org's run history.
-			if (!args.job_id || !listScopeIncludes(scope, args.job_id)) {
-				await authorizeOrgWide(auth, 'job:read')
-			}
-			const page = await listRunRecords({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				filter: {
-					surface: args.surface ?? null,
-					status: args.status ?? null,
-					packageId: args.package_id ?? null,
-					jobId: args.job_id ?? null,
-					workflowId: args.workflow_id ?? null,
-					since: args.since ?? null,
-					errorTriage: args.error_triage ?? 'open',
-					startedByUserId: args.started_by ?? null,
-					executionContextId: args.execution_context_id ?? null,
-				},
-				limit: args.limit ?? null,
-				cursor: args.cursor ?? null,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const auth = {
+					env: ctx.env,
+					request: requireMcpRequest(ctx.callerContext),
+				}
+				const scope = yield* legacy('loadResourceListScope', () =>
+					loadResourceListScope(auth, 'job:read', 'job'),
+				)
+				// A job grant covers that job's runs, never the org's run history.
+				if (!args.job_id || !listScopeIncludes(scope, args.job_id)) {
+					yield* legacy('authorizeOrgWide', () =>
+						authorizeOrgWide(auth, 'job:read'),
+					)
+				}
+				const page = yield* legacy('listRunRecords', () =>
+					listRunRecords({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						filter: {
+							surface: args.surface ?? null,
+							status: args.status ?? null,
+							packageId: args.package_id ?? null,
+							jobId: args.job_id ?? null,
+							workflowId: args.workflow_id ?? null,
+							since: args.since ?? null,
+							errorTriage: args.error_triage ?? 'open',
+							startedByUserId: args.started_by ?? null,
+							executionContextId: args.execution_context_id ?? null,
+						},
+						limit: args.limit ?? null,
+						cursor: args.cursor ?? null,
+					}),
+				)
+				return {
+					runs: page.runs.map(formatRunRecord),
+					next_cursor: page.nextCursor,
+				}
 			})
-			return {
-				runs: page.runs.map(formatRunRecord),
-				next_cursor: page.nextCursor,
-			}
 		},
 	},
 )

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -48,42 +50,52 @@ export const integrationOauthAppRotateCredentialsCapability =
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			await authorizeIntegrationOrgWide(ctx, 'integration:write')
-			const existing = await getOauthApp({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				slug: args.slug,
-			})
-			if (!existing) {
-				throw new Error(
-					`OAuth app "${args.slug.trim()}" was not found for this user.`,
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				yield* authorizeIntegrationOrgWide(ctx, 'integration:write')
+				const existing = yield* legacy('getOauthApp', () =>
+					getOauthApp({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						slug: args.slug,
+					}),
 				)
-			}
-			const rotated = await rotateOauthAppClientCredentials({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				slug: args.slug,
-				clientId: args.clientId,
-			})
-			const joined = await listJoinedIntegrations({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-			})
-			const connections = joined
-				.filter(
-					(entry) => entry.lane === 'user' && entry.app.slug === rotated.slug,
+				if (!existing) {
+					return yield* Effect.fail(
+						new Error(
+							`OAuth app "${args.slug.trim()}" was not found for this user.`,
+						),
+					)
+				}
+				const rotated = yield* legacy('rotateOauthAppClientCredentials', () =>
+					rotateOauthAppClientCredentials({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						slug: args.slug,
+						clientId: args.clientId,
+					}),
 				)
-				.map(({ connection }) => ({
-					name: connection.name,
-					accountLabel: connection.accountLabel,
-				}))
-			return {
-				app: toOauthAppPublic(
-					{ ...rotated, connectionCount: connections.length },
-					connections,
-				),
-			}
+				const joined = yield* legacy('listJoinedIntegrations', () =>
+					listJoinedIntegrations({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+					}),
+				)
+				const connections = joined
+					.filter(
+						(entry) => entry.lane === 'user' && entry.app.slug === rotated.slug,
+					)
+					.map(({ connection }) => ({
+						name: connection.name,
+						accountLabel: connection.accountLabel,
+					}))
+				return {
+					app: toOauthAppPublic(
+						{ ...rotated, connectionCount: connections.length },
+						connections,
+					),
+				}
+			})
 		},
 	})

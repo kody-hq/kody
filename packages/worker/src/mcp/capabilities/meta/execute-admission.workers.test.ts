@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { env, runInDurableObject } from 'cloudflare:test'
 import {
 	ownerIdFromStored,
@@ -71,9 +72,11 @@ test('the execute capability is refused at the daily execute ceiling before it s
 	})
 
 	await expect(
-		executeCapability.handler(
-			{ code: 'export default async function main() { return 1 }' },
-			{ env, callerContext },
+		runCapabilityEffect(
+			executeCapability.handler(
+				{ code: 'export default async function main() { return 1 }' },
+				{ env, callerContext },
+			),
 		),
 	).rejects.toMatchObject({
 		name: 'WalletGuardLimitError',
@@ -91,9 +94,11 @@ test('an admitted execute capability call runs and counts against the daily exec
 	// The sandbox bundler warns that it is experimental.
 	consoleWarn.mockImplementation(() => {})
 	const { ownerId, callerContext } = await seedCaller()
-	const result = await executeCapability.handler(
-		{ code: 'export default async function main() { return 1 }' },
-		{ env, callerContext },
+	const result = await runCapabilityEffect(
+		executeCapability.handler(
+			{ code: 'export default async function main() { return 1 }' },
+			{ env, callerContext },
+		),
 	)
 	expect(result).toMatchObject({ ok: true, result: 1 })
 

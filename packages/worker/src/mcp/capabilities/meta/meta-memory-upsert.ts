@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	optionalOrgAuditWriter,
 	orgAuditCauseFromCaller,
@@ -96,54 +98,60 @@ export const metaMemoryUpsertCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			if (!args.verified_by_agent) {
-				throw new Error(
-					'Agents must run metaMemoryVerify before calling metaMemoryUpsert. Set verified_by_agent=true only after review.',
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				if (!args.verified_by_agent) {
+					return yield* Effect.fail(
+						new Error(
+							'Agents must run metaMemoryVerify before calling metaMemoryUpsert. Set verified_by_agent=true only after review.',
+						),
+					)
+				}
+				const auth = args.memory_id
+					? yield* authorizePersonalMemory(ctx, 'memory:write', args.memory_id)
+					: yield* authorizePersonalMemory(ctx, 'memory:create')
+				const result = yield* legacy('upsertMemory', () =>
+					upsertMemory({
+						env: ctx.env,
+						userId: auth.userId,
+						userEmail: auth.email,
+						memoryId: args.memory_id ?? null,
+						category: args.category ?? null,
+						subject: args.subject,
+						summary: args.summary,
+						details: args.details ?? '',
+						tags: args.tags ?? [],
+						sourceUris: args.source_uris ?? [],
+						dedupeKey: args.dedupe_key ?? null,
+						status: args.status ?? 'active',
+						verificationReference: args.verification_reference ?? null,
+						audit: optionalOrgAuditWriter(
+							ctx.env,
+							ctx.callerContext.request ?? null,
+							orgAuditCauseFromCaller(ctx.callerContext),
+						),
+					}),
 				)
-			}
-			const auth = args.memory_id
-				? await authorizePersonalMemory(ctx, 'memory:write', args.memory_id)
-				: await authorizePersonalMemory(ctx, 'memory:create')
-			const result = await upsertMemory({
-				env: ctx.env,
-				userId: auth.userId,
-				userEmail: auth.email,
-				memoryId: args.memory_id ?? null,
-				category: args.category ?? null,
-				subject: args.subject,
-				summary: args.summary,
-				details: args.details ?? '',
-				tags: args.tags ?? [],
-				sourceUris: args.source_uris ?? [],
-				dedupeKey: args.dedupe_key ?? null,
-				status: args.status ?? 'active',
-				verificationReference: args.verification_reference ?? null,
-				audit: optionalOrgAuditWriter(
-					ctx.env,
-					ctx.callerContext.request ?? null,
-					orgAuditCauseFromCaller(ctx.callerContext),
-				),
+				return {
+					mode: result.mode,
+					memory: {
+						id: result.memory.id,
+						category: result.memory.category,
+						status: result.memory.status,
+						subject: result.memory.subject,
+						summary: result.memory.summary,
+						details: result.memory.details,
+						tags: result.memory.tags,
+						source_uris: result.memory.sourceUris,
+						dedupe_key: result.memory.dedupeKey,
+						created_at: result.memory.createdAt,
+						updated_at: result.memory.updatedAt,
+						last_accessed_at: result.memory.lastAccessedAt,
+						deleted_at: result.memory.deletedAt,
+					},
+					warnings: result.warnings,
+				}
 			})
-			return {
-				mode: result.mode,
-				memory: {
-					id: result.memory.id,
-					category: result.memory.category,
-					status: result.memory.status,
-					subject: result.memory.subject,
-					summary: result.memory.summary,
-					details: result.memory.details,
-					tags: result.memory.tags,
-					source_uris: result.memory.sourceUris,
-					dedupe_key: result.memory.dedupeKey,
-					created_at: result.memory.createdAt,
-					updated_at: result.memory.updatedAt,
-					last_accessed_at: result.memory.lastAccessedAt,
-					deleted_at: result.memory.deletedAt,
-				},
-				warnings: result.warnings,
-			}
 		},
 	},
 )

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { resolveReadableEmailInboxFilter } from '#worker/email/authorize-email-message.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -50,27 +52,35 @@ export const emailMessageListCapability = defineDomainCapability(
 		outputSchema: z.object({
 			messages: z.array(emailMessageSummarySchema),
 		}),
-		async handler(args, ctx) {
-			const user = await requireVerifiedEmailAccountUser(ctx)
-			const ownerId = emailOwnerOrgId(ctx, user)
-			const inboxFilter = await resolveReadableEmailInboxFilter({
-				env: ctx.env,
-				request: ctx.callerContext.request,
-				ownerId,
-				inboxId: args.inbox_id ?? null,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = yield* requireVerifiedEmailAccountUser(ctx)
+				const ownerId = emailOwnerOrgId(ctx, user)
+				const inboxFilter = yield* legacy(
+					'resolveReadableEmailInboxFilter',
+					() =>
+						resolveReadableEmailInboxFilter({
+							env: ctx.env,
+							request: ctx.callerContext.request,
+							ownerId,
+							inboxId: args.inbox_id ?? null,
+						}),
+				)
+				const messages = yield* legacy('listOwnerEmailMessages', () =>
+					listOwnerEmailMessages({
+						env: ctx.env,
+						ownerId,
+						...inboxFilter,
+						direction: args.direction ?? null,
+						processingStatus: args.processing_status ?? null,
+						deliveryStatus: args.delivery_status ?? null,
+						classification: args.classification ?? null,
+						view: resolveEmailMessageView(args),
+						limit: args.limit,
+					}),
+				)
+				return { messages: messages.map(toMessageSummary) }
 			})
-			const messages = await listOwnerEmailMessages({
-				env: ctx.env,
-				ownerId,
-				...inboxFilter,
-				direction: args.direction ?? null,
-				processingStatus: args.processing_status ?? null,
-				deliveryStatus: args.delivery_status ?? null,
-				classification: args.classification ?? null,
-				view: resolveEmailMessageView(args),
-				limit: args.limit,
-			})
-			return { messages: messages.map(toMessageSummary) }
 		},
 	},
 )

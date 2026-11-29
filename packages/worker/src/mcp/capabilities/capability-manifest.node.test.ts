@@ -1,3 +1,6 @@
+// effect-migration: blocked searchUnified still derives its registry type from the old Promise signature outside S04.
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -24,7 +27,7 @@ const manifestPath = fileURLToPath(
 function loadRealDomains() {
 	return Promise.all(
 		Object.keys(builtinDomainModuleLoaders).map((name) =>
-			loadBuiltinDomainModule(name),
+			runCapabilityEffect(loadBuiltinDomainModule(name)),
 		),
 	)
 }
@@ -74,7 +77,7 @@ function withoutTimings(value: unknown): unknown {
 async function buildEagerAndManifestRegistries() {
 	const [realDomains, manifestDomains] = await Promise.all([
 		loadRealDomains(),
-		loadBuiltinDomains(),
+		runCapabilityEffect(loadBuiltinDomains()),
 	])
 	return {
 		eager: buildCapabilityRegistry(realDomains),
@@ -209,7 +212,7 @@ test('search returns the same results from the manifest registry', async () => {
 
 test('manifest handlers dispatch to the real capability handler', async () => {
 	const realDomains = await loadRealDomains()
-	const manifestDomains = await loadBuiltinDomains()
+	const manifestDomains = await runCapabilityEffect(loadBuiltinDomains())
 	const ctx = { marker: 'ctx' } as never
 	for (const [index, domain] of manifestDomains.entries()) {
 		const realCapabilities = new Map(
@@ -221,9 +224,13 @@ test('manifest handlers dispatch to the real capability handler', async () => {
 		for (const capability of domain.capabilities) {
 			const real = realCapabilities.get(capability.name)!
 			const result = { name: capability.name }
-			const spy = vi.spyOn(real, 'handler').mockResolvedValue(result)
+			const spy = vi
+				.spyOn(real, 'handler')
+				.mockReturnValue(Effect.succeed(result))
 			const args = { input: capability.name }
-			await expect(capability.handler(args, ctx)).resolves.toBe(result)
+			await expect(
+				runCapabilityEffect(capability.handler(args, ctx)),
+			).resolves.toBe(result)
 			expect(spy).toHaveBeenCalledWith(args, ctx)
 			spy.mockRestore()
 		}

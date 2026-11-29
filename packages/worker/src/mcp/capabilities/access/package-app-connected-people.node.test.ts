@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import {
@@ -193,9 +194,11 @@ test('lists live people for the app by last used, paginated, with plain-language
 	const seed = await createSeed()
 	seedConnectedPeople(seed)
 	const ctx = collaboratorCapabilityContext(seed, 'ada', 'owner')
-	const first = await packageAppConnectedPeopleListCapability.handler(
-		{ package_id: 'demo-package', page_size: 2 },
-		ctx,
+	const first = await runCapabilityEffect(
+		packageAppConnectedPeopleListCapability.handler(
+			{ package_id: 'demo-package', page_size: 2 },
+			ctx,
+		),
 	)
 	expect(first.package).toEqual({
 		id: 'pkg-1',
@@ -230,9 +233,11 @@ test('lists live people for the app by last used, paginated, with plain-language
 	})
 	expect(JSON.stringify(first)).not.toMatch(/need:|unknown-key|payroll"/)
 
-	const second = await packageAppConnectedPeopleListCapability.handler(
-		{ package_id: 'demo-package', page: 2, page_size: 2 },
-		ctx,
+	const second = await runCapabilityEffect(
+		packageAppConnectedPeopleListCapability.handler(
+			{ package_id: 'demo-package', page: 2, page_size: 2 },
+			ctx,
+		),
 	)
 	expect(second.total).toBe(3)
 	expect(second.people.map((person) => person.grant_id)).toEqual(['g-erin'])
@@ -255,15 +260,19 @@ test('people without Manage on the package cannot list or revoke', async () => {
 		collaboratorCapabilityContext(seed, 'erin', null),
 	]) {
 		await expect(
-			packageAppConnectedPeopleListCapability.handler(
-				{ package_id: 'demo-package' },
-				ctx,
+			runCapabilityEffect(
+				packageAppConnectedPeopleListCapability.handler(
+					{ package_id: 'demo-package' },
+					ctx,
+				),
 			),
 		).rejects.toThrow(/Manage on this package|not found/)
 		await expect(
-			packageAppConnectedPersonRevokeCapability.handler(
-				{ package_id: 'demo-package', grant_id: 'g-bob' },
-				ctx,
+			runCapabilityEffect(
+				packageAppConnectedPersonRevokeCapability.handler(
+					{ package_id: 'demo-package', grant_id: 'g-bob' },
+					ctx,
+				),
 			),
 		).rejects.toThrow(/Manage on this package|not found/)
 	}
@@ -280,9 +289,11 @@ test('a Manage collaborator can list', async () => {
 		subjectId: collaboratorPeople.dan.personId,
 		preset: 'manage',
 	})
-	const result = await packageAppConnectedPeopleListCapability.handler(
-		{ package_id: 'demo-package' },
-		collaboratorCapabilityContext(seed, 'dan', null),
+	const result = await runCapabilityEffect(
+		packageAppConnectedPeopleListCapability.handler(
+			{ package_id: 'demo-package' },
+			collaboratorCapabilityContext(seed, 'dan', null),
+		),
 	)
 	expect(result.total).toBe(3)
 })
@@ -290,9 +301,11 @@ test('a Manage collaborator can list', async () => {
 test('a package without an app has no connected people', async () => {
 	const seed = await createSeed()
 	await expect(
-		packageAppConnectedPeopleListCapability.handler(
-			{ package_id: 'other-package' },
-			collaboratorCapabilityContext(seed, 'ada', 'owner'),
+		runCapabilityEffect(
+			packageAppConnectedPeopleListCapability.handler(
+				{ package_id: 'other-package' },
+				collaboratorCapabilityContext(seed, 'ada', 'owner'),
+			),
 		),
 	).rejects.toThrow(/no app/)
 })
@@ -310,20 +323,26 @@ test('owner revoke ends the grant, keeps the visitor credentials, and is audited
 	)
 	const ctx = collaboratorCapabilityContext(seed, 'ada', 'owner')
 	await expect(
-		packageAppConnectedPersonRevokeCapability.handler(
-			{ package_id: 'demo-package', grant_id: 'g-dan-other' },
-			ctx,
+		runCapabilityEffect(
+			packageAppConnectedPersonRevokeCapability.handler(
+				{ package_id: 'demo-package', grant_id: 'g-dan-other' },
+				ctx,
+			),
 		),
 	).rejects.toThrow(/no longer signed in/)
-	const result = await packageAppConnectedPersonRevokeCapability.handler(
-		{ package_id: 'demo-package', grant_id: 'g-bob' },
-		ctx,
+	const result = await runCapabilityEffect(
+		packageAppConnectedPersonRevokeCapability.handler(
+			{ package_id: 'demo-package', grant_id: 'g-bob' },
+			ctx,
+		),
 	)
 	expect(result).toEqual({ grant_id: 'g-bob', revoked: true })
 	expect(liveGrantIds(seed)).not.toContain('g-bob')
-	const listed = await packageAppConnectedPeopleListCapability.handler(
-		{ package_id: 'demo-package' },
-		ctx,
+	const listed = await runCapabilityEffect(
+		packageAppConnectedPeopleListCapability.handler(
+			{ package_id: 'demo-package' },
+			ctx,
+		),
 	)
 	expect(listed.total).toBe(2)
 	expect(listed.people.map((person) => person.grant_id)).not.toContain('g-bob')
@@ -338,9 +357,11 @@ test('owner revoke ends the grant, keeps the visitor credentials, and is audited
 			.all(),
 	).toEqual([{ id: 'map-bob', credential_ids_json: '["cred-bob"]' }])
 	await expect(
-		packageAppConnectedPersonRevokeCapability.handler(
-			{ package_id: 'demo-package', grant_id: 'g-bob' },
-			ctx,
+		runCapabilityEffect(
+			packageAppConnectedPersonRevokeCapability.handler(
+				{ package_id: 'demo-package', grant_id: 'g-bob' },
+				ctx,
+			),
 		),
 	).rejects.toThrow(/no longer signed in/)
 	const audit = await seed.auditDb

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import { z } from 'zod'
 import { buildCapabilityRegistry } from './build-capability-registry.ts'
@@ -6,10 +7,8 @@ import { defineDomainCapability } from './define-domain-capability.ts'
 import { capabilityDomainNames } from './domain-metadata.ts'
 import type { CapabilityContext } from './types.ts'
 
-const noopHandler = async (
-	_args: Record<string, unknown>,
-	_ctx: CapabilityContext,
-) => ({})
+const noopHandler = (_args: Record<string, unknown>, _ctx: CapabilityContext) =>
+	Effect.succeed({})
 
 test('capability domain registration rejects mismatched and duplicate invariants', () => {
 	const misplacedCapability = defineDomainCapability(

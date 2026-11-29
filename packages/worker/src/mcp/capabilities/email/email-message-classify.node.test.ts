@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -54,9 +55,11 @@ test('emailMessageClassify sets classification reasons and maps missing messages
 	const context = createContext()
 	mocks.setEmailMessageClassification.mockResolvedValueOnce(true)
 
-	await emailMessageClassifyCapability.handler(
-		{ message_id: 'message-1', classification: 'quarantined' },
-		context,
+	await runCapabilityEffect(
+		emailMessageClassifyCapability.handler(
+			{ message_id: 'message-1', classification: 'quarantined' },
+			context,
+		),
 	)
 	expect(mocks.setEmailMessageClassification).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -66,9 +69,11 @@ test('emailMessageClassify sets classification reasons and maps missing messages
 	)
 
 	mocks.setEmailMessageClassification.mockResolvedValueOnce(true)
-	await emailMessageClassifyCapability.handler(
-		{ message_id: 'message-1', classification: 'accepted' },
-		context,
+	await runCapabilityEffect(
+		emailMessageClassifyCapability.handler(
+			{ message_id: 'message-1', classification: 'accepted' },
+			context,
+		),
 	)
 	expect(mocks.setEmailMessageClassification).toHaveBeenLastCalledWith(
 		expect.objectContaining({ classificationReason: null }),
@@ -76,9 +81,11 @@ test('emailMessageClassify sets classification reasons and maps missing messages
 
 	mocks.setEmailMessageClassification.mockResolvedValueOnce(false)
 	await expect(
-		emailMessageClassifyCapability.handler(
-			{ message_id: 'missing', classification: 'quarantined' },
-			context,
+		runCapabilityEffect(
+			emailMessageClassifyCapability.handler(
+				{ message_id: 'missing', classification: 'quarantined' },
+				context,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -92,9 +99,11 @@ test('emailMessageClassify marks spam, archives independently, and audits each c
 	mocks.setEmailMessageClassification.mockResolvedValue(true)
 
 	await expect(
-		emailMessageClassifyCapability.handler(
-			{ message_id: 'message-1', classification: 'spam' },
-			context,
+		runCapabilityEffect(
+			emailMessageClassifyCapability.handler(
+				{ message_id: 'message-1', classification: 'spam' },
+				context,
+			),
 		),
 	).resolves.toEqual({ message_id: 'message-1', classification: 'spam' })
 	expect(mocks.setEmailMessageClassification).toHaveBeenLastCalledWith(
@@ -115,9 +124,11 @@ test('emailMessageClassify marks spam, archives independently, and audits each c
 	)
 
 	await expect(
-		emailMessageClassifyCapability.handler(
-			{ message_id: 'message-1', archived: true },
-			context,
+		runCapabilityEffect(
+			emailMessageClassifyCapability.handler(
+				{ message_id: 'message-1', archived: true },
+				context,
+			),
 		),
 	).resolves.toEqual({ message_id: 'message-1', archived: true })
 	const archiveCall = mocks.setEmailMessageClassification.mock.lastCall?.[0]
@@ -129,9 +140,11 @@ test('emailMessageClassify marks spam, archives independently, and audits each c
 		}),
 	)
 
-	await emailMessageClassifyCapability.handler(
-		{ message_id: 'message-1', classification: 'accepted', archived: false },
-		context,
+	await runCapabilityEffect(
+		emailMessageClassifyCapability.handler(
+			{ message_id: 'message-1', classification: 'accepted', archived: false },
+			context,
+		),
 	)
 	expect(mocks.setEmailMessageClassification).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -143,9 +156,11 @@ test('emailMessageClassify marks spam, archives independently, and audits each c
 
 	mocks.setEmailMessageClassification.mockResolvedValueOnce(false)
 	await expect(
-		emailMessageClassifyCapability.handler(
-			{ message_id: 'missing', archived: true },
-			context,
+		runCapabilityEffect(
+			emailMessageClassifyCapability.handler(
+				{ message_id: 'missing', archived: true },
+				context,
+			),
 		),
 	).rejects.toThrow('Email message not found: missing')
 	expect(logAuditEventSpy).toHaveBeenLastCalledWith(
@@ -184,9 +199,11 @@ test('emailMessageClassify refuses the operator system inbox', async () => {
 		},
 	}
 	await expect(
-		emailMessageClassifyCapability.handler(
-			{ message_id: 'system-message', classification: 'spam' },
-			systemContext,
+		runCapabilityEffect(
+			emailMessageClassifyCapability.handler(
+				{ message_id: 'system-message', classification: 'spam' },
+				systemContext,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>

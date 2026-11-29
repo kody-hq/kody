@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -44,14 +45,15 @@ function createTenant(label: string) {
 		userId,
 		ctx,
 		list: (input: Parameters<typeof runListCapability.handler>[0] = {}) =>
-			runListCapability.handler(input, ctx),
-		get: (runId: string) => runGetCapability.handler({ run_id: runId }, ctx),
-		summary: () => runSummaryCapability.handler({}, ctx),
+			runCapabilityEffect(runListCapability.handler(input, ctx)),
+		get: (runId: string) =>
+			runCapabilityEffect(runGetCapability.handler({ run_id: runId }, ctx)),
+		summary: () => runCapabilityEffect(runSummaryCapability.handler({}, ctx)),
 		update: (input: Parameters<typeof runUpdateCapability.handler>[0]) =>
-			runUpdateCapability.handler(input, ctx),
+			runCapabilityEffect(runUpdateCapability.handler(input, ctx)),
 		updateBulk: (
 			input: Parameters<typeof runUpdateBulkCapability.handler>[0],
-		) => runUpdateBulkCapability.handler(input, ctx),
+		) => runCapabilityEffect(runUpdateBulkCapability.handler(input, ctx)),
 		async finishRun(input: {
 			id: string
 			offsetMs: number
@@ -91,25 +93,31 @@ test(
 			}),
 		}
 		const authRequired = /Authenticated MCP user/
-		await expect(runListCapability.handler({}, anonymous)).rejects.toThrow(
-			authRequired,
-		)
 		await expect(
-			runGetCapability.handler({ run_id: 'missing' }, anonymous),
+			runCapabilityEffect(runListCapability.handler({}, anonymous)),
 		).rejects.toThrow(authRequired)
-		await expect(runSummaryCapability.handler({}, anonymous)).rejects.toThrow(
-			authRequired,
-		)
 		await expect(
-			runUpdateCapability.handler(
-				{ run_id: 'missing', triage: 'ignored' },
-				anonymous,
+			runCapabilityEffect(
+				runGetCapability.handler({ run_id: 'missing' }, anonymous),
 			),
 		).rejects.toThrow(authRequired)
 		await expect(
-			runUpdateBulkCapability.handler(
-				{ run_ids: ['missing'], triage: 'ignored' },
-				anonymous,
+			runCapabilityEffect(runSummaryCapability.handler({}, anonymous)),
+		).rejects.toThrow(authRequired)
+		await expect(
+			runCapabilityEffect(
+				runUpdateCapability.handler(
+					{ run_id: 'missing', triage: 'ignored' },
+					anonymous,
+				),
+			),
+		).rejects.toThrow(authRequired)
+		await expect(
+			runCapabilityEffect(
+				runUpdateBulkCapability.handler(
+					{ run_ids: ['missing'], triage: 'ignored' },
+					anonymous,
+				),
 			),
 		).rejects.toThrow(authRequired)
 

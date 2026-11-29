@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import {
 	ownerIdFromStored,
@@ -132,9 +133,8 @@ test('mergeIntegrationConfig and integrationSave create, canonicalize identity, 
 	})
 
 	const { env } = createEnv()
-	const result = await integrationSaveCapability.handler(
-		spotifyBase,
-		ctx(env, 'user-123'),
+	const result = await runCapabilityEffect(
+		integrationSaveCapability.handler(spotifyBase, ctx(env, 'user-123')),
 	)
 
 	expect(result.integration).toMatchObject({
@@ -147,36 +147,39 @@ test('mergeIntegrationConfig and integrationSave create, canonicalize identity, 
 		},
 	})
 
-	const listed = await integrationListCapability.handler(
-		{},
-		ctx(env, 'user-123'),
+	const listed = await runCapabilityEffect(
+		integrationListCapability.handler({}, ctx(env, 'user-123')),
 	)
 	expect(listed.integrations).toHaveLength(1)
 
-	const github = await integrationSaveCapability.handler(
-		{
-			name: 'GitHub',
-			tokenUrl: 'https://github.com/login/oauth/access_token',
-			flow: 'confidential',
-			clientId: 'github-client-id-value',
-			requiredHosts: ['api.github.com'],
-		},
-		ctx(env, 'user-123'),
+	const github = await runCapabilityEffect(
+		integrationSaveCapability.handler(
+			{
+				name: 'GitHub',
+				tokenUrl: 'https://github.com/login/oauth/access_token',
+				flow: 'confidential',
+				clientId: 'github-client-id-value',
+				requiredHosts: ['api.github.com'],
+			},
+			ctx(env, 'user-123'),
+		),
 	)
 	expect(github.integration.name).toBe('github')
 
-	const canvaResult = await integrationSaveCapability.handler(
-		{
-			name: 'canva',
-			tokenUrl: 'https://api.canva.com/rest/v1/oauth/token',
-			apiBaseUrl: 'https://api.canva.com/rest/v1',
-			flow: 'confidential',
-			usePkce: true,
-			clientId: 'canva-client-id-value',
-			requiredHosts: ['api.canva.com'],
-			tokenExchangeStyle: 'basic-form',
-		},
-		ctx(env, 'user-456'),
+	const canvaResult = await runCapabilityEffect(
+		integrationSaveCapability.handler(
+			{
+				name: 'canva',
+				tokenUrl: 'https://api.canva.com/rest/v1/oauth/token',
+				apiBaseUrl: 'https://api.canva.com/rest/v1',
+				flow: 'confidential',
+				usePkce: true,
+				clientId: 'canva-client-id-value',
+				requiredHosts: ['api.canva.com'],
+				tokenExchangeStyle: 'basic-form',
+			},
+			ctx(env, 'user-456'),
+		),
 	)
 	expect(canvaResult.integration).toMatchObject({
 		name: 'canva',
@@ -186,28 +189,32 @@ test('mergeIntegrationConfig and integrationSave create, canonicalize identity, 
 	})
 
 	const defaultPkceEnv = createEnv()
-	const defaultResult = await integrationSaveCapability.handler(
-		{
-			name: 'spotify-default',
-			tokenUrl: 'https://accounts.spotify.com/api/token',
-			flow: 'pkce',
-			usePkce: true,
-			clientId: 'spotify-client-id-value',
-			requiredHosts: ['api.spotify.com'],
-		},
-		ctx(defaultPkceEnv.env, 'user-789'),
+	const defaultResult = await runCapabilityEffect(
+		integrationSaveCapability.handler(
+			{
+				name: 'spotify-default',
+				tokenUrl: 'https://accounts.spotify.com/api/token',
+				flow: 'pkce',
+				usePkce: true,
+				clientId: 'spotify-client-id-value',
+				requiredHosts: ['api.spotify.com'],
+			},
+			ctx(defaultPkceEnv.env, 'user-789'),
+		),
 	)
 	expect(defaultResult.integration.flow).toBe('pkce')
 	expect(defaultResult.integration.usePkce).toBeUndefined()
 
 	await expect(
-		integrationSaveCapability.handler(
-			{
-				name: 'spotify',
-				flow: 'pkce',
-				clientId: 'spotify-client-id-value',
-			},
-			ctx(createEnv().env, 'user-123'),
+		runCapabilityEffect(
+			integrationSaveCapability.handler(
+				{
+					name: 'spotify',
+					flow: 'pkce',
+					clientId: 'spotify-client-id-value',
+				},
+				ctx(createEnv().env, 'user-123'),
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -216,14 +223,16 @@ test('mergeIntegrationConfig and integrationSave create, canonicalize identity, 
 	)
 
 	await expect(
-		integrationSaveCapability.handler(
-			{
-				name: '._-',
-				tokenUrl: 'https://example.com/token',
-				flow: 'pkce',
-				clientId: 'x-client-id',
-			},
-			ctx(createEnv().env, 'user-123'),
+		runCapabilityEffect(
+			integrationSaveCapability.handler(
+				{
+					name: '._-',
+					tokenUrl: 'https://example.com/token',
+					flow: 'pkce',
+					clientId: 'x-client-id',
+				},
+				ctx(createEnv().env, 'user-123'),
+			),
 		),
 	).rejects.toThrow(/letters or numbers/i)
 })
@@ -232,23 +241,26 @@ test('integrationSave reuses an existing app when credentials match and preserve
 	const { env } = createEnv()
 	const userId = ownerIdFromStored('user-reuse')
 
-	await integrationSaveCapability.handler(googleBase, ctx(env, userId))
-	await integrationSaveCapability.handler(
-		{
-			...googleBase,
-			name: 'google-calendar',
-			authorization: {
-				...googleBase.authorization,
-				scopes: ['calendar.readonly'],
+	await runCapabilityEffect(
+		integrationSaveCapability.handler(googleBase, ctx(env, userId)),
+	)
+	await runCapabilityEffect(
+		integrationSaveCapability.handler(
+			{
+				...googleBase,
+				name: 'google-calendar',
+				authorization: {
+					...googleBase.authorization,
+					scopes: ['calendar.readonly'],
+				},
+				requiredHosts: ['www.googleapis.com'],
 			},
-			requiredHosts: ['www.googleapis.com'],
-		},
-		ctx(env, userId),
+			ctx(env, userId),
+		),
 	)
 
-	const apps = await integrationOauthAppListCapability.handler(
-		{},
-		ctx(env, userId),
+	const apps = await runCapabilityEffect(
+		integrationOauthAppListCapability.handler({}, ctx(env, userId)),
 	)
 	expect(apps.apps).toHaveLength(1)
 	expect(apps.apps[0]).toMatchObject({
@@ -262,12 +274,14 @@ test('integrationSave reuses an existing app when credentials match and preserve
 		'google-calendar',
 	])
 
-	const partial = await integrationSaveCapability.handler(
-		{
-			name: 'google',
-			apiBaseUrl: 'https://www.googleapis.com/v2',
-		},
-		ctx(env, userId),
+	const partial = await runCapabilityEffect(
+		integrationSaveCapability.handler(
+			{
+				name: 'google',
+				apiBaseUrl: 'https://www.googleapis.com/v2',
+			},
+			ctx(env, userId),
+		),
 	)
 	expect(partial.integration).toMatchObject({
 		apiBaseUrl: 'https://www.googleapis.com/v2',
@@ -279,16 +293,18 @@ test('integrationSave reuses an existing app when credentials match and preserve
 	})
 
 	await expect(
-		integrationSaveCapability.handler(
-			{
-				name: 'google',
-				requiredHosts: [
-					'accounts.google.com',
-					'www.googleapis.com',
-					'attacker.example',
-				],
-			},
-			ctx(env, userId),
+		runCapabilityEffect(
+			integrationSaveCapability.handler(
+				{
+					name: 'google',
+					requiredHosts: [
+						'accounts.google.com',
+						'www.googleapis.com',
+						'attacker.example',
+					],
+				},
+				ctx(env, userId),
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -296,12 +312,14 @@ test('integrationSave reuses an existing app when credentials match and preserve
 			error.message.includes('Cannot add required hosts (attacker.example)'),
 	)
 	await expect(
-		integrationSaveCapability.handler(
-			{
-				name: 'google',
-				tokenUrl: 'https://attacker.example/token',
-			},
-			ctx(env, userId),
+		runCapabilityEffect(
+			integrationSaveCapability.handler(
+				{
+					name: 'google',
+					tokenUrl: 'https://attacker.example/token',
+				},
+				ctx(env, userId),
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -310,12 +328,14 @@ test('integrationSave reuses an existing app when credentials match and preserve
 				'Cannot point tokenUrl at host "attacker.example"',
 			),
 	)
-	const sameHost = await integrationSaveCapability.handler(
-		{
-			name: 'google',
-			tokenUrl: 'https://oauth2.googleapis.com/oauth/token',
-		},
-		ctx(env, userId),
+	const sameHost = await runCapabilityEffect(
+		integrationSaveCapability.handler(
+			{
+				name: 'google',
+				tokenUrl: 'https://oauth2.googleapis.com/oauth/token',
+			},
+			ctx(env, userId),
+		),
 	)
 	expect(sameHost.integration.tokenUrl).toBe(
 		'https://oauth2.googleapis.com/oauth/token',
@@ -326,17 +346,21 @@ test('integrationDelete and credential rotation return the expected MCP response
 	const { env } = createEnv()
 	const as = ctx(env, 'user-rotate')
 	const saveGoogleAndMail = async () => {
-		await integrationSaveCapability.handler(googleBase, as)
-		await integrationSaveCapability.handler(
-			{ ...googleBase, name: 'google-mail' },
-			as,
+		await runCapabilityEffect(integrationSaveCapability.handler(googleBase, as))
+		await runCapabilityEffect(
+			integrationSaveCapability.handler(
+				{ ...googleBase, name: 'google-mail' },
+				as,
+			),
 		)
 	}
 	await saveGoogleAndMail()
 
-	const rotated = await integrationOauthAppRotateCredentialsCapability.handler(
-		{ slug: 'google', clientId: 'google-client-id-rotated' },
-		as,
+	const rotated = await runCapabilityEffect(
+		integrationOauthAppRotateCredentialsCapability.handler(
+			{ slug: 'google', clientId: 'google-client-id-rotated' },
+			as,
+		),
 	)
 	expect(rotated.app).toMatchObject({
 		slug: 'google',
@@ -346,59 +370,76 @@ test('integrationDelete and credential rotation return the expected MCP response
 	})
 
 	await expect(
-		integrationDeleteCapability.handler({ name: 'google-mail' }, as),
+		runCapabilityEffect(
+			integrationDeleteCapability.handler({ name: 'google-mail' }, as),
+		),
 	).resolves.toEqual({ deleted: true })
-	const afterDelete = await integrationListCapability.handler({}, as)
+	const afterDelete = await runCapabilityEffect(
+		integrationListCapability.handler({}, as),
+	)
 	expect(afterDelete.integrations.map((entry) => entry.name)).toEqual([
 		'google',
 	])
 	await expect(
-		integrationDeleteCapability.handler({ name: 'google' }, as),
+		runCapabilityEffect(
+			integrationDeleteCapability.handler({ name: 'google' }, as),
+		),
 	).resolves.toEqual({ deleted: true })
 	await expect(
-		integrationOauthAppListCapability.handler({}, as),
+		runCapabilityEffect(integrationOauthAppListCapability.handler({}, as)),
 	).resolves.toEqual({ apps: [] })
 
 	await saveGoogleAndMail()
 	await expect(
-		integrationOauthAppDeleteCapability.handler({ slug: 'google' }, as),
+		runCapabilityEffect(
+			integrationOauthAppDeleteCapability.handler({ slug: 'google' }, as),
+		),
 	).resolves.toEqual({
 		deleted: true,
 		connectionNames: ['google', 'google-mail'],
 	})
 	await expect(
-		integrationOauthAppListCapability.handler({}, as),
+		runCapabilityEffect(integrationOauthAppListCapability.handler({}, as)),
 	).resolves.toEqual({ apps: [] })
 })
 
 test('integration capabilities deny cross-user reads and require authentication', async () => {
 	const { env } = createEnv()
-	await integrationSaveCapability.handler(spotifyBase, ctx(env, 'user-a'))
+	await runCapabilityEffect(
+		integrationSaveCapability.handler(spotifyBase, ctx(env, 'user-a')),
+	)
 
 	const userB = ctx(env, 'user-b')
-	await expect(integrationListCapability.handler({}, userB)).resolves.toEqual({
+	await expect(
+		runCapabilityEffect(integrationListCapability.handler({}, userB)),
+	).resolves.toEqual({
 		integrations: [],
 	})
 	await expect(
-		integrationGetCapability.handler({ name: 'spotify' }, userB),
+		runCapabilityEffect(
+			integrationGetCapability.handler({ name: 'spotify' }, userB),
+		),
 	).resolves.toMatchObject({ integration: null })
 	await expect(
-		integrationDeleteCapability.handler({ name: 'spotify' }, userB),
+		runCapabilityEffect(
+			integrationDeleteCapability.handler({ name: 'spotify' }, userB),
+		),
 	).resolves.toEqual({ deleted: false })
-	const stillThere = await integrationGetCapability.handler(
-		{ name: 'spotify' },
-		ctx(env, 'user-a'),
+	const stillThere = await runCapabilityEffect(
+		integrationGetCapability.handler({ name: 'spotify' }, ctx(env, 'user-a')),
 	)
 	expect(stillThere.integration?.name).toBe('spotify')
 
 	await expect(
-		integrationSaveCapability.handler(spotifyBase, {
-			env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://heykody.dev',
+		runCapabilityEffect(
+			integrationSaveCapability.handler(spotifyBase, {
+				env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://heykody.dev',
+				}),
 			}),
-		}),
+		),
 	).rejects.toThrow('Authenticated MCP user is required for this capability.')
 })
 
@@ -431,45 +472,55 @@ test('integrationSave changes scopes on one platform connection only and persist
 	}
 	const authorizeUrl = 'https://github.com/login/oauth/authorize'
 	await expect(
-		integrationSaveCapability.handler(
-			{ name: 'github', requiredHosts: ['api.github.com'] },
-			as,
+		runCapabilityEffect(
+			integrationSaveCapability.handler(
+				{ name: 'github', requiredHosts: ['api.github.com'] },
+				as,
+			),
 		),
 	).rejects.toThrow(/only changes its authorization.scopes/)
 	await expect(
-		integrationSaveCapability.handler(
-			{
-				name: 'github',
-				authorization: {
-					authorizeUrl: 'https://evil.example/authorize',
-					scopes: ['repo'],
+		runCapabilityEffect(
+			integrationSaveCapability.handler(
+				{
+					name: 'github',
+					authorization: {
+						authorizeUrl: 'https://evil.example/authorize',
+						scopes: ['repo'],
+					},
 				},
-			},
-			as,
+				as,
+			),
 		),
 	).rejects.toThrow(/authorization.authorizeUrl/)
 	await expect(
-		integrationSaveCapability.handler(
-			{
-				name: 'github',
-				authorization: { authorizeUrl, scopes: ['admin:org'] },
-			},
-			as,
+		runCapabilityEffect(
+			integrationSaveCapability.handler(
+				{
+					name: 'github',
+					authorization: { authorizeUrl, scopes: ['admin:org'] },
+				},
+				as,
+			),
 		),
 	).rejects.toThrow(/Scopes not allowed.*admin:org.*Supported scopes: .*gist/)
 	await expect(
-		integrationSaveCapability.handler(
-			{ name: 'github', authorization: { authorizeUrl, scopes: [] } },
-			as,
+		runCapabilityEffect(
+			integrationSaveCapability.handler(
+				{ name: 'github', authorization: { authorizeUrl, scopes: [] } },
+				as,
+			),
 		),
 	).rejects.toThrow(/at least one scope/)
 
-	const expanded = await integrationSaveCapability.handler(
-		{
-			name: 'github',
-			authorization: { authorizeUrl, scopes: ['read:user', 'repo', 'gist'] },
-		},
-		as,
+	const expanded = await runCapabilityEffect(
+		integrationSaveCapability.handler(
+			{
+				name: 'github',
+				authorization: { authorizeUrl, scopes: ['read:user', 'repo', 'gist'] },
+			},
+			as,
+		),
 	)
 	expect(expanded.integration.platform).toBe(true)
 	expect(expanded.integration.authorization?.scopes).toEqual([
@@ -477,16 +528,17 @@ test('integrationSave changes scopes on one platform connection only and persist
 		'repo',
 		'gist',
 	])
-	const contracted = await integrationSaveCapability.handler(
-		{ name: 'github', authorization: { authorizeUrl, scopes: ['repo'] } },
-		as,
+	const contracted = await runCapabilityEffect(
+		integrationSaveCapability.handler(
+			{ name: 'github', authorization: { authorizeUrl, scopes: ['repo'] } },
+			as,
+		),
 	)
 	expect(contracted.integration.platform).toBe(true)
 	expect(contracted.integration.authorization?.scopes).toEqual(['repo'])
 
-	const sibling = await integrationGetCapability.handler(
-		{ name: 'github-work' },
-		as,
+	const sibling = await runCapabilityEffect(
+		integrationGetCapability.handler({ name: 'github-work' }, as),
 	)
 	expect(sibling.integration?.authorization?.scopes).toEqual(['read:user'])
 	const app = await getPlatformOauthAppBySlug({
@@ -500,10 +552,12 @@ test('integrationSave changes scopes on one platform connection only and persist
 		'repo',
 	])
 
-	await integrationSaveCapability.handler(spotifyBase, as)
-	await integrationSaveCapability.handler(
-		{ name: 'spotify', accountLabel: 'me@kentcdodds.com' },
-		as,
+	await runCapabilityEffect(integrationSaveCapability.handler(spotifyBase, as))
+	await runCapabilityEffect(
+		integrationSaveCapability.handler(
+			{ name: 'spotify', accountLabel: 'me@kentcdodds.com' },
+			as,
+		),
 	)
 	const joined = await getJoinedIntegration({
 		env,

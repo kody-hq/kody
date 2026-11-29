@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -57,16 +61,18 @@ export const integrationTokenRefreshCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			const { packageStamp } = attestedPackageStampFromCaller({
-				storageContext: ctx.callerContext.storageContext,
-			})
-			return await refreshIntegrationTokenForPackage({
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-				waitUntil: ctx.waitUntil,
-				packageStamp,
-				name: args.name,
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				const { packageStamp } = attestedPackageStampFromCaller({
+					storageContext: ctx.callerContext.storageContext,
+				})
+				return yield* refreshIntegrationTokenForPackage({
+					env: ctx.env,
+					callerContext: ctx.callerContext,
+					waitUntil: ctx.waitUntil,
+					packageStamp,
+					name: args.name,
+				})
 			})
 		},
 	},
@@ -77,13 +83,21 @@ export const integrationTokenRefreshCapability = defineDomainCapability(
  * (`execute --local`) passes the verified package binding as a claimed stamp,
  * so the integration's package lock still sees the calling package.
  */
-export async function refreshIntegrationTokenForPackage(input: {
+export const refreshIntegrationTokenForPackage: (input: {
 	env: Env
 	callerContext: CapabilityContext['callerContext']
 	waitUntil?: (promise: Promise<unknown>) => void
 	packageStamp: PackageStamp | null
 	name: string
-}): Promise<z.infer<typeof outputSchema>> {
+}) => Effect.Effect<z.infer<typeof outputSchema>, unknown> = Effect.fn(
+	'integrations.integration-token-refresh.refreshIntegrationTokenForPackage',
+)(function* (input: {
+	env: Env
+	callerContext: CapabilityContext['callerContext']
+	waitUntil?: (promise: Promise<unknown>) => void
+	packageStamp: PackageStamp | null
+	name: string
+}) {
 	const { env, callerContext, packageStamp, name } = input
 	// Direct callers skip the capability wrapper, so apply its gates here too.
 	assertContextRunAllowed(
@@ -91,62 +105,83 @@ export async function refreshIntegrationTokenForPackage(input: {
 		integrationTokenRefreshCapability.name,
 		integrationTokenRefreshCapability.contextRuns,
 	)
-	await assertCallerCanAccessCapability(
+	yield* assertCallerCanAccessCapability(
 		callerContext,
 		integrationTokenRefreshCapability,
 		{ env },
 	)
-	await assertGuestCapabilityAllowed({
-		env,
-		callerContext,
-		capabilityName: integrationTokenRefreshCapability.name,
-		readOnly: false,
-		args: { name },
-	})
-	await authorizeSurface(
-		{ env, request: callerContext.request },
-		integrationTokenRefreshCapability.orgPermission,
+	yield* legacy('assertGuestCapabilityAllowed', () =>
+		assertGuestCapabilityAllowed({
+			env,
+			callerContext,
+			capabilityName: integrationTokenRefreshCapability.name,
+			readOnly: false,
+			args: { name },
+		}),
+	)
+	yield* legacy('authorizeSurface', () =>
+		authorizeSurface(
+			{ env, request: callerContext.request },
+			integrationTokenRefreshCapability.orgPermission,
+		),
 	)
 	const user = requireMcpUser(callerContext)
 	const orgId = ownerIdFromCaller(callerContext)
 	// Webhook 401 retry shares integration-refresh and picks names
 	// that are not stamp keys. Only this capability is package code.
 	if (packageStamp?.packageId && orgId) {
-		await assertCredentialUsesDeclared({
-			env,
-			request: callerContext.request,
-			orgId,
-			packageId: packageStamp.packageId,
-			references: [{ use: 'integration', name }],
-		})
+		yield* legacy('assertCredentialUsesDeclared', () =>
+			assertCredentialUsesDeclared({
+				env,
+				request: callerContext.request,
+				orgId,
+				packageId: packageStamp.packageId,
+				references: [{ use: 'integration', name }],
+			}),
+		)
 	}
-	try {
-		const result = await resolveCredential({
-			env,
-			orgId,
-			actor: callerContext.request,
-			packageStamp,
-			baseUrl: callerContext.baseUrl,
-			credential: {
-				use: 'integration-refresh',
-				name,
-				userEmail: user.email,
-				waitUntil: input.waitUntil,
-			},
-		})
-		return {
-			ok: true as const,
-			refreshed: result.refreshed,
-			skippedReason: result.refreshed ? null : result.skippedReason,
-			refreshedAt: result.refreshedAt,
-			refreshTokenRotated: result.refreshTokenRotated,
+	{
+		const tryExit = yield* Effect.exit(
+			Effect.gen(function* () {
+				const result = yield* legacy('resolveCredential', () =>
+					resolveCredential({
+						env,
+						orgId,
+						actor: callerContext.request,
+						packageStamp,
+						baseUrl: callerContext.baseUrl,
+						credential: {
+							use: 'integration-refresh',
+							name,
+							userEmail: user.email,
+							waitUntil: input.waitUntil,
+						},
+					}),
+				)
+				return {
+					ok: true as const,
+					refreshed: result.refreshed,
+					skippedReason: result.refreshed ? null : result.skippedReason,
+					refreshedAt: result.refreshedAt,
+					refreshTokenRotated: result.refreshTokenRotated,
+				}
+			}),
+		)
+		if (Exit.isFailure(tryExit)) {
+			if (Cause.hasInterrupts(tryExit.cause))
+				return yield* Effect.failCause(tryExit.cause)
+			const error = Cause.squash(tryExit.cause)
+
+			// Missing refresh token, revoked grant (HTTP 4xx), host-approval
+			// gaps — caller-clearable reconnect state, not platform defects.
+			if (error instanceof IntegrationTokenRefreshCallerError) {
+				return yield* Effect.fail(
+					new McpCallerError(error.message, { cause: error }),
+				)
+			}
+			return yield* Effect.fail(error)
+		} else {
+			return tryExit.value
 		}
-	} catch (error) {
-		// Missing refresh token, revoked grant (HTTP 4xx), host-approval
-		// gaps — caller-clearable reconnect state, not platform defects.
-		if (error instanceof IntegrationTokenRefreshCallerError) {
-			throw new McpCallerError(error.message, { cause: error })
-		}
-		throw error
 	}
-}
+})

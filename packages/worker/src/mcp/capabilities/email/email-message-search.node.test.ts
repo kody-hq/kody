@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -51,25 +52,29 @@ function createUserContext() {
 
 test('emailMessageSearch requires a signed-in, verified user and forwards the query scoped to that user', async () => {
 	await expect(
-		emailMessageSearchCapability.handler(
-			{ query: 'invoice', limit: 25 },
-			{
-				env: createEnv(),
-				callerContext: createMcpCallerContext({
-					source: { kind: 'mcp-oauth' },
-					baseUrl: 'https://example.com',
-				}),
-			},
+		runCapabilityEffect(
+			emailMessageSearchCapability.handler(
+				{ query: 'invoice', limit: 25 },
+				{
+					env: createEnv(),
+					callerContext: createMcpCallerContext({
+						source: { kind: 'mcp-oauth' },
+						baseUrl: 'https://example.com',
+					}),
+				},
+			),
 		),
 	).rejects.toThrow(/Authenticated MCP user/)
 
 	await expect(
-		emailMessageSearchCapability.handler(
-			{ query: 'invoice', limit: 25 },
-			{
-				env: createEnv({ emailVerifiedAt: null }),
-				callerContext: createUserContext(),
-			},
+		runCapabilityEffect(
+			emailMessageSearchCapability.handler(
+				{ query: 'invoice', limit: 25 },
+				{
+					env: createEnv({ emailVerifiedAt: null }),
+					callerContext: createUserContext(),
+				},
+			),
 		),
 	).rejects.toThrow(/Account email is not verified/)
 	expect(mockModule.searchOwnerEmailMessages).not.toHaveBeenCalled()
@@ -99,14 +104,16 @@ test('emailMessageSearch requires a signed-in, verified user and forwards the qu
 		},
 	])
 
-	const result = await emailMessageSearchCapability.handler(
-		{
-			query: 'invoice',
-			inbox_id: 'inbox-1',
-			direction: 'inbound',
-			limit: 10,
-		},
-		{ env, callerContext: createUserContext() },
+	const result = await runCapabilityEffect(
+		emailMessageSearchCapability.handler(
+			{
+				query: 'invoice',
+				inbox_id: 'inbox-1',
+				direction: 'inbound',
+				limit: 10,
+			},
+			{ env, callerContext: createUserContext() },
+		),
 	)
 
 	expect(mockModule.searchOwnerEmailMessages).toHaveBeenCalledWith({

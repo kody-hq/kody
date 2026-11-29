@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -32,29 +34,33 @@ export const mcpServerSetEnabledCapability = defineDomainCapability(
 			enabled: z.boolean().describe('Whether the server should be enabled.'),
 		}),
 		outputSchema,
-		async handler(
+		handler(
 			args: { server: string; enabled: boolean },
 			ctx: CapabilityContext,
 		) {
-			requireMcpUser(ctx.callerContext)
-			const setting = await resolveMcpServerSetting({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				server: args.server,
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const setting = yield* resolveMcpServerSetting({
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					server: args.server,
+				})
+				yield* authorizeMcpServer(ctx, 'integration:write', setting)
+				const updated = yield* legacy('setMcpServerEnabled', () =>
+					setMcpServerEnabled({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						id: setting.id,
+						enabled: args.enabled,
+						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+					}),
+				)
+				return {
+					id: updated.id,
+					name: updated.name,
+					enabled: updated.enabled,
+				}
 			})
-			await authorizeMcpServer(ctx, 'integration:write', setting)
-			const updated = await setMcpServerEnabled({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				id: setting.id,
-				enabled: args.enabled,
-				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-			})
-			return {
-				id: updated.id,
-				name: updated.name,
-				enabled: updated.enabled,
-			}
 		},
 	},
 )

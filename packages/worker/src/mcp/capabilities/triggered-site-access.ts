@@ -1,3 +1,11 @@
+import * as Cause from 'effect/Cause'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
 import type { NonInteractiveTrigger } from '#worker/authorization/authorize.ts'
@@ -52,42 +60,50 @@ export class PackageAppSiteAccessDeniedError extends Error {
 	}
 }
 
-export async function assertTriggeredRunCanAccessSiteCapability(input: {
+export const assertTriggeredRunCanAccessSiteCapability = Effect.fn(
+	'triggeredSiteAccess.assertTriggeredRunCanAccessSiteCapability',
+)(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
 	capability: SiteAccessRequirement
 	trigger: SiteAccessActorTrigger
-}): Promise<void> {
+}) {
 	const { capability, trigger } = input
 	const actor = input.callerContext.request?.actor
 	const access = actor
-		? await getActiveStableUserRolesAndPermissions(
-				input.env.APP_DB,
-				String(actor.userId),
+		? yield* legacy('getActiveStableUserRolesAndPermissions', () =>
+				getActiveStableUserRolesAndPermissions(
+					input.env.APP_DB,
+					String(actor.userId),
+				),
 			)
 		: null
 	const denial =
 		describeDenial(access, capability, trigger) ??
 		(trigger.type === 'package-app'
-			? await describeProfileSiteRoleDenial(
+			? yield* describeProfileSiteRoleDenial(
 					input.env,
 					input.callerContext,
 					capability,
 				)
 			: null)
 	if (!denial) return
-	await recordMcpAuthDenial({
-		db: auditDatabaseFromEnv(input.env),
-		action: 'mcp_capability_denied',
-		reason: denial.reason,
-		email: input.callerContext.user?.email,
-		path: capability.name,
-	})
+	yield* legacy('recordMcpAuthDenial', () =>
+		recordMcpAuthDenial({
+			db: auditDatabaseFromEnv(input.env),
+			action: 'mcp_capability_denied',
+			reason: denial.reason,
+			email: input.callerContext.user?.email,
+			path: capability.name,
+		}),
+	)
 	if (trigger.type === 'package-app') {
-		throw new PackageAppSiteAccessDeniedError(denial.message)
+		return yield* Effect.fail(
+			new PackageAppSiteAccessDeniedError(denial.message),
+		)
 	}
-	throw new Error(denial.message)
-}
+	return yield* Effect.fail(new Error(denial.message))
+})
 
 function describeDenial(
 	access: Awaited<ReturnType<typeof getActiveStableUserRolesAndPermissions>>,
@@ -128,22 +144,29 @@ function describeDenial(
  * site-role grant; without it the app cannot use a site-admin capability even
  * while its publisher holds the role.
  */
-async function describeProfileSiteRoleDenial(
+const describeProfileSiteRoleDenial = Effect.fn(
+	'triggeredSiteAccess.describeProfileSiteRoleDenial',
+)(function* (
 	env: Env,
 	callerContext: McpCallerContext,
 	capability: SiteAccessRequirement,
-): Promise<{ reason: McpAuthDenialReason; message: string } | null> {
+) {
 	const profileId = callerContext.profileId
 	const orgId = callerContext.orgBinding?.org.id
 	const row =
 		profileId && orgId
-			? await env.APP_DB.prepare(
-					`SELECT site_role FROM profiles
+			? yield* outbound(
+					'triggeredSiteAccess.readProfileSiteRole',
+					() =>
+						env.APP_DB.prepare(
+							`SELECT site_role FROM profiles
 					 WHERE id = ? AND org_id = ? AND package_app_id IS NOT NULL
 					   AND revoked_at IS NULL`,
-				)
-					.bind(profileId, orgId)
-					.first<{ site_role: string | null }>()
+						)
+							.bind(profileId, orgId)
+							.first<{ site_role: string | null }>(),
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
 			: null
 	const siteRole = row?.site_role
 	if (
@@ -155,32 +178,36 @@ async function describeProfileSiteRoleDenial(
 		return null
 	}
 	return {
-		reason: 'role',
+		reason: 'role' as const,
 		message: `This app was not granted the "${capability.requiredRole ?? 'site'}" site role it needs for capability "${capability.name}". Its publisher must publish it again while holding that role.`,
 	}
-}
+})
 
 /**
  * Email for the deferred site-admin wrapper audit row. Team-org background
  * callers have an empty org email; prefer that when set, otherwise the
  * actor's live users.email so email-hash filters find the clicker/enabler.
  */
-async function resolveTriggeredSiteAuditEmail(
-	env: Env,
-	callerContext: McpCallerContext,
-): Promise<string | undefined> {
+const resolveTriggeredSiteAuditEmail = Effect.fn(
+	'triggeredSiteAccess.resolveTriggeredSiteAuditEmail',
+)(function* (env: Env, callerContext: McpCallerContext) {
 	const callerEmail = callerContext.user?.email?.trim()
 	if (callerEmail) return callerEmail
 	const actorId = callerContext.request?.actor?.userId
 	if (!actorId || !env.APP_DB) return undefined
-	const row = await env.APP_DB.prepare(
-		`SELECT email FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-	)
-		.bind(String(actorId))
-		.first<{ email: string }>()
+	const row = yield* outbound(
+		'triggeredSiteAccess.readAuditEmail',
+		() =>
+			env.APP_DB.prepare(
+				`SELECT email FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+			)
+				.bind(String(actorId))
+				.first<{ email: string }>(),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 	const actorEmail = row?.email?.trim()
 	return actorEmail || undefined
-}
+})
 
 /**
  * Run a site-admin capability called from a deferred actor-gated run and
@@ -189,15 +216,17 @@ async function resolveTriggeredSiteAuditEmail(
  * returned or threw. A capability that reports a failure in its returned
  * result records that verdict in its own audit row.
  */
-export async function auditTriggeredSiteCapabilityCall<TResult>(
+export const auditTriggeredSiteCapabilityCall = Effect.fn(
+	'triggeredSiteAccess.auditTriggeredSiteCapabilityCall',
+)(function* <TResult>(
 	input: {
 		env: Env
 		callerContext: McpCallerContext
 		capabilityName: string
 		trigger: SiteAccessActorTrigger
 	},
-	run: () => Promise<TResult>,
-): Promise<TResult> {
+	run: () => Effect.Effect<TResult, unknown>,
+) {
 	const { callerContext, trigger } = input
 	const reason = [
 		`trigger=${trigger.type}`,
@@ -205,24 +234,28 @@ export async function auditTriggeredSiteCapabilityCall<TResult>(
 		`actor=${callerContext.request?.actor?.userId ?? ''}`,
 		`package_id=${callerContext.storageContext?.packageId ?? ''}`,
 	].join(';')
-	const email = await resolveTriggeredSiteAuditEmail(input.env, callerContext)
+	const email = yield* resolveTriggeredSiteAuditEmail(input.env, callerContext)
 	const audit = (result: 'success' | 'failure', detail?: string) =>
-		logAuditEvent({
-			db: auditDatabaseFromEnv(input.env),
-			category: 'admin',
-			action: input.capabilityName,
-			result,
-			email,
-			path: '/mcp',
-			reason: detail ? `${reason};error=${detail}` : reason,
-		})
-	try {
-		const result = await run()
-		await audit('success')
-		return result
-	} catch (error) {
-		const message = error instanceof Error ? error.message.trim() : ''
-		await audit('failure', message.slice(0, 200) || 'unknown_error')
-		throw error
-	}
-}
+		legacy('logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'admin',
+				action: input.capabilityName,
+				result,
+				email,
+				path: '/mcp',
+				reason: detail ? `${reason};error=${detail}` : reason,
+			}),
+		)
+	return yield* Effect.suspend(run).pipe(
+		Effect.tap(() => audit('success')),
+		Effect.catchCause((cause) => {
+			if (Cause.hasInterrupts(cause)) return Effect.failCause(cause)
+			const error = Cause.squash(cause)
+			const message = error instanceof Error ? error.message.trim() : ''
+			return audit('failure', message.slice(0, 200) || 'unknown_error').pipe(
+				Effect.andThen(Effect.fail(error)),
+			)
+		}),
+	)
+})

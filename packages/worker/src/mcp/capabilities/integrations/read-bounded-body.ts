@@ -1,3 +1,21 @@
+import * as Effect from 'effect/Effect'
+import * as Duration from 'effect/Duration'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
+
+function cancelReader(reader: ReadableStreamDefaultReader<Uint8Array>) {
+	return outbound(
+		'integrations.readBoundedBody.cancel',
+		() => reader.cancel(),
+		{
+			timeout: Duration.infinity,
+		},
+	).pipe(Effect.ignore, Effect.forkDetach({ startImmediately: true }))
+}
 export class BoundedBodyTooLargeError extends Error {
 	constructor(maxBytes: number) {
 		super(`response exceeds ${maxBytes} bytes`)
@@ -17,19 +35,27 @@ function parseContentLength(response: Response): number | null {
 	return length
 }
 
-export async function readBoundedBodyBytes(
+export const readBoundedBodyBytes: (
 	response: Response,
 	maxBytes: number,
-): Promise<Uint8Array> {
+) => Effect.Effect<Uint8Array, unknown> = Effect.fn(
+	'integrations.read-bounded-body.readBoundedBodyBytes',
+)(function* (response: Response, maxBytes: number) {
 	const contentLength = parseContentLength(response)
 	if (contentLength != null && contentLength > maxBytes) {
-		throw new BoundedBodyTooLargeError(maxBytes)
+		return yield* Effect.fail(new BoundedBodyTooLargeError(maxBytes))
 	}
 
 	if (response.body == null) {
-		const body = new Uint8Array(await response.arrayBuffer())
+		const body = new Uint8Array(
+			yield* outbound(
+				'integrations.read-bounded-body.arrayBuffer',
+				() => response.arrayBuffer(),
+				{ timeout: Duration.infinity },
+			).pipe(Effect.mapError(outboundCause)),
+		)
 		if (body.byteLength > maxBytes) {
-			throw new BoundedBodyTooLargeError(maxBytes)
+			return yield* Effect.fail(new BoundedBodyTooLargeError(maxBytes))
 		}
 		return body
 	}
@@ -38,9 +64,13 @@ export async function readBoundedBodyBytes(
 	const chunks: Array<Uint8Array> = []
 	let totalBytes = 0
 
-	try {
+	yield* Effect.gen(function* () {
 		while (true) {
-			const { done, value } = await reader.read()
+			const { done, value } = yield* outbound(
+				'integrations.read-bounded-body.read',
+				() => reader.read(),
+				{ timeout: Duration.infinity },
+			).pipe(Effect.mapError(outboundCause))
 			if (done) {
 				break
 			}
@@ -50,19 +80,25 @@ export async function readBoundedBodyBytes(
 
 			totalBytes += value.byteLength
 			if (totalBytes > maxBytes) {
-				void reader.cancel().catch(() => {})
-				throw new BoundedBodyTooLargeError(maxBytes)
+				yield* cancelReader(reader)
+				return yield* Effect.fail(new BoundedBodyTooLargeError(maxBytes))
 			}
 
 			chunks.push(value)
 		}
-	} catch (error) {
-		if (error instanceof BoundedBodyTooLargeError) {
-			throw error
-		}
-		void reader.cancel().catch(() => {})
-		throw error
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				if (error instanceof BoundedBodyTooLargeError) {
+					return yield* Effect.fail(error)
+				}
+				yield* cancelReader(reader)
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
 
 	const bytes = new Uint8Array(totalBytes)
 	let offset = 0
@@ -71,21 +107,27 @@ export async function readBoundedBodyBytes(
 		offset += chunk.byteLength
 	}
 	return bytes
-}
+})
 
-export async function readBoundedBody(
+export const readBoundedBody: (
 	response: Response,
 	maxBytes: number,
-): Promise<string> {
+) => Effect.Effect<string, unknown> = Effect.fn(
+	'integrations.read-bounded-body.readBoundedBody',
+)(function* (response: Response, maxBytes: number) {
 	const contentLength = parseContentLength(response)
 	if (contentLength != null && contentLength > maxBytes) {
-		throw new BoundedBodyTooLargeError(maxBytes)
+		return yield* Effect.fail(new BoundedBodyTooLargeError(maxBytes))
 	}
 
 	if (response.body == null) {
-		const body = await response.text()
+		const body = yield* outbound(
+			'integrations.read-bounded-body.text',
+			() => response.text(),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
 		if (new TextEncoder().encode(body).byteLength > maxBytes) {
-			throw new BoundedBodyTooLargeError(maxBytes)
+			return yield* Effect.fail(new BoundedBodyTooLargeError(maxBytes))
 		}
 		return body
 	}
@@ -95,32 +137,47 @@ export async function readBoundedBody(
 	let body = ''
 	let totalBytes = 0
 
-	try {
-		while (true) {
-			const { done, value } = await reader.read()
-			if (done) {
-				break
-			}
-			if (value.byteLength === 0) {
-				continue
-			}
+	{
+		const tryExit = yield* Effect.exit(
+			Effect.gen(function* () {
+				while (true) {
+					const { done, value } = yield* outbound(
+						'integrations.read-bounded-body.read',
+						() => reader.read(),
+						{ timeout: Duration.infinity },
+					).pipe(Effect.mapError(outboundCause))
+					if (done) {
+						break
+					}
+					if (value.byteLength === 0) {
+						continue
+					}
 
-			totalBytes += value.byteLength
-			if (totalBytes > maxBytes) {
-				void reader.cancel().catch(() => {})
-				throw new BoundedBodyTooLargeError(maxBytes)
-			}
+					totalBytes += value.byteLength
+					if (totalBytes > maxBytes) {
+						yield* cancelReader(reader)
+						return yield* Effect.fail(new BoundedBodyTooLargeError(maxBytes))
+					}
 
-			body += decoder.decode(value, { stream: true })
+					body += decoder.decode(value, { stream: true })
+				}
+
+				body += decoder.decode()
+				return body
+			}),
+		)
+		if (Exit.isFailure(tryExit)) {
+			if (Cause.hasInterrupts(tryExit.cause))
+				return yield* Effect.failCause(tryExit.cause)
+			const error = Cause.squash(tryExit.cause)
+
+			if (error instanceof BoundedBodyTooLargeError) {
+				return yield* Effect.fail(error)
+			}
+			yield* cancelReader(reader)
+			return yield* Effect.fail(error)
+		} else {
+			return tryExit.value
 		}
-
-		body += decoder.decode()
-		return body
-	} catch (error) {
-		if (error instanceof BoundedBodyTooLargeError) {
-			throw error
-		}
-		void reader.cancel().catch(() => {})
-		throw error
 	}
-}
+})

@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -46,27 +50,42 @@ export const emailSenderRuleSetCapability = defineDomainCapability(
 		outputSchema: z.object({
 			rule: emailSenderRuleSchema,
 		}),
-		async handler(args, ctx) {
-			const user = await requireVerifiedEmailAccountUser(ctx)
-			try {
-				const rule = await upsertEmailSenderRule({
-					db: ctx.env.APP_DB,
-					userId: emailOwnerOrgId(ctx, user),
-					kind: args.kind,
-					value: args.value,
-					effect: args.effect,
-					note: args.note,
-				})
-				return { rule: toSenderRule(rule) }
-			} catch (error) {
-				if (
-					error instanceof EmailSenderRuleValidationError ||
-					error instanceof EmailSenderRuleLimitError
-				) {
-					throw new McpCallerError(error.message)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = yield* requireVerifiedEmailAccountUser(ctx)
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const rule = yield* legacy('upsertEmailSenderRule', () =>
+								upsertEmailSenderRule({
+									db: ctx.env.APP_DB,
+									userId: emailOwnerOrgId(ctx, user),
+									kind: args.kind,
+									value: args.value,
+									effect: args.effect,
+									note: args.note,
+								}),
+							)
+							return { rule: toSenderRule(rule) }
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						if (
+							error instanceof EmailSenderRuleValidationError ||
+							error instanceof EmailSenderRuleLimitError
+						) {
+							return yield* Effect.fail(new McpCallerError(error.message))
+						}
+						return yield* Effect.fail(error)
+					} else {
+						return tryExit.value
+					}
 				}
-				throw error
-			}
+			})
 		},
 	},
 )

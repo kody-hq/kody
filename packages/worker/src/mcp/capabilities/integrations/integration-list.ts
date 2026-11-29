@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -37,20 +39,27 @@ export const integrationListCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: emptyCapabilityInputSchema,
 		outputSchema,
-		async handler(_args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			const [integrations, scope] = await Promise.all([
-				listIntegrations({
-					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
-				}),
-				loadIntegrationListScope(ctx, 'integration:read'),
-			])
-			return {
-				integrations: integrations.filter((integration) =>
-					listScopeIncludes(scope, integration.credentialId ?? ''),
-				),
-			}
+		handler(_args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const [integrations, scope] = yield* Effect.all(
+					[
+						legacy('listIntegrations', () =>
+							listIntegrations({
+								env: ctx.env,
+								userId: ownerIdFromCaller(ctx.callerContext),
+							}),
+						),
+						loadIntegrationListScope(ctx, 'integration:read'),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return {
+					integrations: integrations.filter((integration) =>
+						listScopeIncludes(scope, integration.credentialId ?? ''),
+					),
+				}
+			})
 		},
 	},
 )

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -53,27 +55,30 @@ export const metaSetMcpServerInstructionsCapability = defineDomainCapability(
 				),
 		}),
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			const user = requireMcpUser(ctx.callerContext)
-			await saveMcpUserServerInstructions(
-				ctx.env.APP_DB,
-				user.userId,
-				args.instructions,
-			)
-			const stored = await getMcpUserServerInstructions(
-				ctx.env.APP_DB,
-				user.userId,
-			)
-			const assembly = describeUserMcpServerInstructionOverlay({
-				overlay: stored,
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				yield* legacy('saveMcpUserServerInstructions', () =>
+					saveMcpUserServerInstructions(
+						ctx.env.APP_DB,
+						user.userId,
+						args.instructions,
+					),
+				)
+				const stored = yield* legacy('getMcpUserServerInstructions', () =>
+					getMcpUserServerInstructions(ctx.env.APP_DB, user.userId),
+				)
+				const assembly = describeUserMcpServerInstructionOverlay({
+					overlay: stored,
+				})
+				return {
+					ok: true as const,
+					max_length: maxUserMcpServerInstructionsChars,
+					instructions: stored,
+					assembled_chars: assembly.assembled_chars,
+					warning: assembly.warning,
+				}
 			})
-			return {
-				ok: true as const,
-				max_length: maxUserMcpServerInstructionsChars,
-				instructions: stored,
-				assembled_chars: assembly.assembled_chars,
-				warning: assembly.warning,
-			}
 		},
 	},
 )

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -68,11 +69,13 @@ test('memory capabilities support a verify-first mutation workflow', async () =>
 		suppressedCount: 0,
 	})
 
-	const searchResult = await metaMemorySearchCapability.handler(
-		{
-			query: 'theme preference',
-		},
-		createSignedInCapabilityContext(),
+	const searchResult = await runCapabilityEffect(
+		metaMemorySearchCapability.handler(
+			{
+				query: 'theme preference',
+			},
+			createSignedInCapabilityContext(),
+		),
 	)
 
 	expect(mockModule.searchMemoryRecords).toHaveBeenCalledWith(
@@ -118,17 +121,19 @@ test('memory capabilities support a verify-first mutation workflow', async () =>
 		suppressedCount: 0,
 	})
 
-	const verifyResult = await metaMemoryVerifyCapability.handler(
-		{
-			subject: 'Editor theme preference',
-			summary: 'User prefers dark mode in editors.',
-			details: 'Candidate details still need to reach the verify service.',
-			category: 'preference',
-			tags: ['theme'],
-			source_uris: ['https://docs.example.com/preferences/editor-theme'],
-			dedupe_key: 'pref:editor-theme',
-		},
-		createSignedInCapabilityContext(),
+	const verifyResult = await runCapabilityEffect(
+		metaMemoryVerifyCapability.handler(
+			{
+				subject: 'Editor theme preference',
+				summary: 'User prefers dark mode in editors.',
+				details: 'Candidate details still need to reach the verify service.',
+				category: 'preference',
+				tags: ['theme'],
+				source_uris: ['https://docs.example.com/preferences/editor-theme'],
+				dedupe_key: 'pref:editor-theme',
+			},
+			createSignedInCapabilityContext(),
+		),
 	)
 
 	expect(mockModule.verifyMemoryCandidate).toHaveBeenCalledWith(
@@ -189,12 +194,14 @@ test('memory capabilities support a verify-first mutation workflow', async () =>
 		deletedAt: '2026-01-03T00:00:00.000Z',
 	})
 
-	const deleteResult = await metaMemoryDeleteCapability.handler(
-		{
-			memory_id: 'memory-1',
-			verified_by_agent: true,
-		},
-		createSignedInCapabilityContext(),
+	const deleteResult = await runCapabilityEffect(
+		metaMemoryDeleteCapability.handler(
+			{
+				memory_id: 'memory-1',
+				verified_by_agent: true,
+			},
+			createSignedInCapabilityContext(),
+		),
 	)
 
 	expect(mockModule.getMemory).toHaveBeenCalledWith(

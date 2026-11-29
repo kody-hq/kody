@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -30,25 +34,44 @@ export const emailDestinationRemoveCapability = defineDomainCapability(
 		outputSchema: z.object({
 			destinations: z.array(emailDestinationSchema),
 		}),
-		async handler(args, ctx) {
-			const user = await requireVerifiedEmailAccountUser(ctx)
-			const account = await loadEmailDestinationAccount({
-				db: ctx.env.APP_DB,
-				stableUserId: user.userId,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = yield* requireVerifiedEmailAccountUser(ctx)
+				const account = yield* legacy('loadEmailDestinationAccount', () =>
+					loadEmailDestinationAccount({
+						db: ctx.env.APP_DB,
+						stableUserId: user.userId,
+					}),
+				)
+				if (!account) {
+					return yield* Effect.fail(new Error('Account was not found.'))
+				}
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const destinations = yield* legacy(
+								'removeEmailNotificationDestination',
+								() =>
+									removeEmailNotificationDestination({
+										db: ctx.env.APP_DB,
+										dbUserId: account.id,
+										destinationId: args.id,
+									}),
+							)
+							return { destinations: destinations.map(toEmailDestination) }
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						mapEmailDestinationError(error)
+					} else {
+						return tryExit.value
+					}
+				}
 			})
-			if (!account) {
-				throw new Error('Account was not found.')
-			}
-			try {
-				const destinations = await removeEmailNotificationDestination({
-					db: ctx.env.APP_DB,
-					dbUserId: account.id,
-					destinationId: args.id,
-				})
-				return { destinations: destinations.map(toEmailDestination) }
-			} catch (error) {
-				mapEmailDestinationError(error)
-			}
 		},
 	},
 )

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -34,18 +36,24 @@ export const orgDeleteCapability = defineDomainCapability(
 		orgPermission: 'org:delete',
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			const request = requireMcpRequest(ctx.callerContext)
-			if (args.orgId !== request.org.id) {
-				throw new McpCallerError(
-					'orgId must match the organization bound to this request.',
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				const request = requireMcpRequest(ctx.callerContext)
+				if (args.orgId !== request.org.id) {
+					return yield* Effect.fail(
+						new McpCallerError(
+							'orgId must match the organization bound to this request.',
+						),
+					)
+				}
+				return yield* legacy('softDeleteOrg', () =>
+					softDeleteOrg({
+						env: ctx.env,
+						orgId: request.org.id,
+						actorUserId: user.userId,
+					}),
 				)
-			}
-			return await softDeleteOrg({
-				env: ctx.env,
-				orgId: request.org.id,
-				actorUserId: user.userId,
 			})
 		},
 	},

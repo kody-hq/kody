@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -68,9 +69,11 @@ test('emailDestinationRemove scopes the caller account and maps identity protect
 	)
 	mocks.removeEmailNotificationDestination.mockRejectedValueOnce(identityError)
 	await expect(
-		emailDestinationRemoveCapability.handler(
-			{ id: identityEmailDestinationId },
-			{ env, callerContext: createUserContext() },
+		runCapabilityEffect(
+			emailDestinationRemoveCapability.handler(
+				{ id: identityEmailDestinationId },
+				{ env, callerContext: createUserContext() },
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>

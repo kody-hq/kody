@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -74,56 +76,60 @@ export const mcpServerAddCapability = defineDomainCapability(
 				),
 		}),
 		outputSchema,
-		async handler(
+		handler(
 			args: { name: string; url: string; bearerToken?: string },
 			ctx: CapabilityContext,
 		) {
-			requireMcpUser(ctx.callerContext)
-			const oauth = resolveMcpServerOAuthClientUrls({
-				env: ctx.env,
-				requestUrl: ctx.callerContext.baseUrl,
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const oauth = resolveMcpServerOAuthClientUrls({
+					env: ctx.env,
+					requestUrl: ctx.callerContext.baseUrl,
+				})
+				const { setting, connection } = yield* legacy('addMcpServer', () =>
+					addMcpServer({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						personId: ctx.callerContext.user?.userId,
+						name: args.name,
+						url: args.url,
+						baseUrl: oauth.clientOrigin,
+						bearerToken: args.bearerToken,
+						waitUntil: ctx.waitUntil,
+						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+					}),
+				)
+				const error = connection.error
+					? enrichMcpOAuthProviderError(connection.error, oauth)
+					: null
+				const authUrl = connection.authorizationPending
+					? buildMcpServerAuthorizeUrl({
+							appOrigin: oauth.clientOrigin,
+							orgSlug: mcpServerCallerOrgSlug(ctx.callerContext),
+							serverId: setting.id,
+						})
+					: null
+				const nextStep = authUrl
+					? `The server requires OAuth authorization. Ask the user to open ${authUrl}, review the server and authorization server shown there, and click Continue to authorize Kody. If the provider rejects Kody's origin, redirect URI, or CIMD client_id, they must allow ${oauth.clientOrigin}, ${oauth.callbackUrl}${oauth.clientMetadataUrl ? `, and ${oauth.clientMetadataUrl}` : ''}, then reconnect the server. After authorizing, check mcpServerList.`
+					: connection.state === 'ready'
+						? `Connected with ${connection.toolCount} tool(s). Use search or metaListCapabilities to discover kody.mcp["${setting.name}"] capabilities.`
+						: error
+							? `Connection state is "${connection.state}": ${error}`
+							: `Connection state is "${connection.state}". Check mcpServerList and use mcpServerReconnect if it does not become ready.`
+				return {
+					id: setting.id,
+					name: setting.name,
+					url: setting.url,
+					state: connection.state,
+					toolCount: connection.toolCount,
+					authUrl,
+					error,
+					oauthClientOrigin: oauth.clientOrigin,
+					oauthCallbackUrl: oauth.callbackUrl,
+					oauthClientMetadataUrl: oauth.clientMetadataUrl,
+					nextStep,
+				}
 			})
-			const { setting, connection } = await addMcpServer({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				personId: ctx.callerContext.user?.userId,
-				name: args.name,
-				url: args.url,
-				baseUrl: oauth.clientOrigin,
-				bearerToken: args.bearerToken,
-				waitUntil: ctx.waitUntil,
-				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-			})
-			const error = connection.error
-				? enrichMcpOAuthProviderError(connection.error, oauth)
-				: null
-			const authUrl = connection.authorizationPending
-				? buildMcpServerAuthorizeUrl({
-						appOrigin: oauth.clientOrigin,
-						orgSlug: mcpServerCallerOrgSlug(ctx.callerContext),
-						serverId: setting.id,
-					})
-				: null
-			const nextStep = authUrl
-				? `The server requires OAuth authorization. Ask the user to open ${authUrl}, review the server and authorization server shown there, and click Continue to authorize Kody. If the provider rejects Kody's origin, redirect URI, or CIMD client_id, they must allow ${oauth.clientOrigin}, ${oauth.callbackUrl}${oauth.clientMetadataUrl ? `, and ${oauth.clientMetadataUrl}` : ''}, then reconnect the server. After authorizing, check mcpServerList.`
-				: connection.state === 'ready'
-					? `Connected with ${connection.toolCount} tool(s). Use search or metaListCapabilities to discover kody.mcp["${setting.name}"] capabilities.`
-					: error
-						? `Connection state is "${connection.state}": ${error}`
-						: `Connection state is "${connection.state}". Check mcpServerList and use mcpServerReconnect if it does not become ready.`
-			return {
-				id: setting.id,
-				name: setting.name,
-				url: setting.url,
-				state: connection.state,
-				toolCount: connection.toolCount,
-				authUrl,
-				error,
-				oauthClientOrigin: oauth.clientOrigin,
-				oauthCallbackUrl: oauth.callbackUrl,
-				oauthClientMetadataUrl: oauth.clientMetadataUrl,
-				nextStep,
-			}
 		},
 	},
 )

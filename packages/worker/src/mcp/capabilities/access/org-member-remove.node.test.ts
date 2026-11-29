@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
@@ -77,24 +78,26 @@ test('orgMemberRemove revokes org credentials and disconnects own-login integrat
 		.bind(orgId, memberId, ts, ts, ts)
 		.run()
 
-	const result = await orgMemberRemoveCapability.handler(
-		{ user_id: memberId },
-		{
-			env: { APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://heykody.dev',
-				user: {
-					userId: personIdFromStored(ownerId),
-					email: 'remove-owner@example.com',
-					displayName: 'Owner',
-				},
-				orgBinding: {
-					org: { id: orgId, slug: 'remove-org' },
-					role: 'owner',
-				},
-			}),
-		},
+	const result = await runCapabilityEffect(
+		orgMemberRemoveCapability.handler(
+			{ user_id: memberId },
+			{
+				env: { APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://heykody.dev',
+					user: {
+						userId: personIdFromStored(ownerId),
+						email: 'remove-owner@example.com',
+						displayName: 'Owner',
+					},
+					orgBinding: {
+						org: { id: orgId, slug: 'remove-org' },
+						role: 'owner',
+					},
+				}),
+			},
+		),
 	)
 	expect(result).toMatchObject({ removed: true })
 
@@ -167,24 +170,26 @@ test('orgMemberRemove retries credential revoke after the membership is already 
 		.bind(memberId, orgId, ts, ts, ts, ts)
 		.run()
 
-	const result = await orgMemberRemoveCapability.handler(
-		{ user_id: memberId },
-		{
-			env: { APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://heykody.dev',
-				user: {
-					userId: personIdFromStored(ownerId),
-					email: 'retry-owner@example.com',
-					displayName: 'Owner',
-				},
-				orgBinding: {
-					org: { id: orgId, slug: 'retry-org' },
-					role: 'owner',
-				},
-			}),
-		},
+	const result = await runCapabilityEffect(
+		orgMemberRemoveCapability.handler(
+			{ user_id: memberId },
+			{
+				env: { APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://heykody.dev',
+					user: {
+						userId: personIdFromStored(ownerId),
+						email: 'retry-owner@example.com',
+						displayName: 'Owner',
+					},
+					orgBinding: {
+						org: { id: orgId, slug: 'retry-org' },
+						role: 'owner',
+					},
+				}),
+			},
+		),
 	)
 	expect(result).toMatchObject({ removed: true })
 	const token = await db
@@ -259,24 +264,26 @@ test('a non-owner cannot resume offboarding of a tombstoned owner', async () => 
 		.run()
 
 	await expect(
-		orgMemberRemoveCapability.handler(
-			{ user_id: ownerId },
-			{
-				env: { APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env,
-				callerContext: createMcpCallerContext({
-					source: { kind: 'mcp-oauth' },
-					baseUrl: 'https://heykody.dev',
-					user: {
-						userId: personIdFromStored(memberId),
-						email: 'tomb-member@example.com',
-						displayName: 'Member',
-					},
-					orgBinding: {
-						org: { id: orgId, slug: 'owner-retry' },
-						role: 'member',
-					},
-				}),
-			},
+		runCapabilityEffect(
+			orgMemberRemoveCapability.handler(
+				{ user_id: ownerId },
+				{
+					env: { APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env,
+					callerContext: createMcpCallerContext({
+						source: { kind: 'mcp-oauth' },
+						baseUrl: 'https://heykody.dev',
+						user: {
+							userId: personIdFromStored(memberId),
+							email: 'tomb-member@example.com',
+							displayName: 'Member',
+						},
+						orgBinding: {
+							org: { id: orgId, slug: 'owner-retry' },
+							role: 'member',
+						},
+					}),
+				},
+			),
 		),
 	).rejects.toThrow(/Only an Owner can remove an Owner/)
 	const token = await db

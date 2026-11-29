@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
@@ -127,12 +128,14 @@ test('an Admin cannot delete the org', async () => {
 	expect(access.isOwner).toBe(false)
 	expect(access.isAdmin).toBe(true)
 	expect(access.permissions.has('org:delete')).toBe(false)
-	await expect(requireOrgPermission(ctx, 'org:delete')).rejects.toThrow(
-		/org:delete/,
-	)
-	await expect(requireOrgPermission(ctx, 'member:delete')).resolves.toBeTruthy()
 	await expect(
-		requireOrgPermission(as('owner'), 'org:delete'),
+		runCapabilityEffect(requireOrgPermission(ctx, 'org:delete')),
+	).rejects.toThrow(/org:delete/)
+	await expect(
+		runCapabilityEffect(requireOrgPermission(ctx, 'member:delete')),
+	).resolves.toBeTruthy()
+	await expect(
+		runCapabilityEffect(requireOrgPermission(as('owner'), 'org:delete')),
 	).resolves.toBeTruthy()
 })
 
@@ -140,9 +143,11 @@ test('an Admin cannot demote or change an Owner', async () => {
 	const { as, roleOf } = await setup()
 	for (const role of ['admin', 'member', 'billing'] as const) {
 		await expect(
-			orgMemberUpdateCapability.handler(
-				{ user_id: people.owner, role },
-				as('admin'),
+			runCapabilityEffect(
+				orgMemberUpdateCapability.handler(
+					{ user_id: people.owner, role },
+					as('admin'),
+				),
 			),
 		).rejects.toThrow(/Only an Owner can change the Owner role/)
 	}
@@ -153,16 +158,20 @@ test('an Admin cannot promote anyone, including themselves, to Owner', async () 
 	const { as, roleOf } = await setup()
 	for (const target of ['admin', 'admin2', 'member'] as const) {
 		await expect(
-			orgMemberUpdateCapability.handler(
-				{ user_id: people[target], role: 'owner' },
-				as('admin'),
+			runCapabilityEffect(
+				orgMemberUpdateCapability.handler(
+					{ user_id: people[target], role: 'owner' },
+					as('admin'),
+				),
 			),
 		).rejects.toThrow(/Only an Owner can change the Owner role/)
 	}
 	await expect(
-		inviteCreateCapability.handler(
-			{ kind: 'membership', email: 'new-owner@example.com', role: 'owner' },
-			as('admin'),
+		runCapabilityEffect(
+			inviteCreateCapability.handler(
+				{ kind: 'membership', email: 'new-owner@example.com', role: 'owner' },
+				as('admin'),
+			),
 		),
 	).rejects.toThrow(/Only an Owner can invite another Owner/)
 	expect(await roleOf('admin')).toBe('admin')
@@ -172,7 +181,12 @@ test('an Admin cannot promote anyone, including themselves, to Owner', async () 
 test('an Admin cannot remove an Owner', async () => {
 	const { as, roleOf } = await setup()
 	await expect(
-		orgMemberRemoveCapability.handler({ user_id: people.owner2 }, as('admin')),
+		runCapabilityEffect(
+			orgMemberRemoveCapability.handler(
+				{ user_id: people.owner2 },
+				as('admin'),
+			),
+		),
 	).rejects.toThrow(/Only an Owner can remove an Owner/)
 	expect(await roleOf('owner2')).toBe('owner')
 })
@@ -180,19 +194,28 @@ test('an Admin cannot remove an Owner', async () => {
 test('an Admin manages Admins, Members, and Billing', async () => {
 	const { as, roleOf } = await setup()
 	await expect(
-		orgMemberUpdateCapability.handler(
-			{ user_id: people.member, role: 'admin' },
-			as('admin'),
+		runCapabilityEffect(
+			orgMemberUpdateCapability.handler(
+				{ user_id: people.member, role: 'admin' },
+				as('admin'),
+			),
 		),
 	).resolves.toMatchObject({ role: 'admin' })
 	await expect(
-		orgMemberUpdateCapability.handler(
-			{ user_id: people.admin2, role: 'billing' },
-			as('admin'),
+		runCapabilityEffect(
+			orgMemberUpdateCapability.handler(
+				{ user_id: people.admin2, role: 'billing' },
+				as('admin'),
+			),
 		),
 	).resolves.toMatchObject({ role: 'billing' })
 	await expect(
-		orgMemberRemoveCapability.handler({ user_id: people.admin2 }, as('admin')),
+		runCapabilityEffect(
+			orgMemberRemoveCapability.handler(
+				{ user_id: people.admin2 },
+				as('admin'),
+			),
+		),
 	).resolves.toMatchObject({ removed: true })
 	expect(await roleOf('member')).toBe('admin')
 	expect(await roleOf('admin2')).toBe('removed')
@@ -201,30 +224,43 @@ test('an Admin manages Admins, Members, and Billing', async () => {
 test('a Member granted member:write cannot reach the Admin or Owner role', async () => {
 	const { as, roleOf } = await setup()
 	await expect(
-		orgMemberUpdateCapability.handler(
-			{ user_id: people.member, role: 'admin' },
-			as('manager'),
+		runCapabilityEffect(
+			orgMemberUpdateCapability.handler(
+				{ user_id: people.member, role: 'admin' },
+				as('manager'),
+			),
 		),
 	).rejects.toThrow(/Only an Owner or Admin can change the Admin role/)
 	await expect(
-		orgMemberUpdateCapability.handler(
-			{ user_id: people.manager, role: 'admin' },
-			as('manager'),
+		runCapabilityEffect(
+			orgMemberUpdateCapability.handler(
+				{ user_id: people.manager, role: 'admin' },
+				as('manager'),
+			),
 		),
 	).rejects.toThrow(/Only an Owner or Admin can change the Admin role/)
 	await expect(
-		orgMemberUpdateCapability.handler(
-			{ user_id: people.admin, role: 'member' },
-			as('manager'),
+		runCapabilityEffect(
+			orgMemberUpdateCapability.handler(
+				{ user_id: people.admin, role: 'member' },
+				as('manager'),
+			),
 		),
 	).rejects.toThrow(/Only an Owner or Admin can change the Admin role/)
 	await expect(
-		orgMemberRemoveCapability.handler({ user_id: people.admin }, as('manager')),
+		runCapabilityEffect(
+			orgMemberRemoveCapability.handler(
+				{ user_id: people.admin },
+				as('manager'),
+			),
+		),
 	).rejects.toThrow(/Only an Owner or Admin can remove an Admin/)
 	await expect(
-		inviteCreateCapability.handler(
-			{ kind: 'membership', email: 'new-admin@example.com', role: 'admin' },
-			as('manager'),
+		runCapabilityEffect(
+			inviteCreateCapability.handler(
+				{ kind: 'membership', email: 'new-admin@example.com', role: 'admin' },
+				as('manager'),
+			),
 		),
 	).rejects.toThrow(/Only an Owner or Admin can invite an Admin/)
 	expect(await roleOf('member')).toBe('member')
@@ -234,15 +270,19 @@ test('a Member granted member:write cannot reach the Admin or Owner role', async
 test('an Owner can make and unmake Admins', async () => {
 	const { as, roleOf } = await setup()
 	await expect(
-		orgMemberUpdateCapability.handler(
-			{ user_id: people.admin, role: 'owner' },
-			as('owner'),
+		runCapabilityEffect(
+			orgMemberUpdateCapability.handler(
+				{ user_id: people.admin, role: 'owner' },
+				as('owner'),
+			),
 		),
 	).resolves.toMatchObject({ role: 'owner' })
 	await expect(
-		orgMemberUpdateCapability.handler(
-			{ user_id: people.admin2, role: 'member' },
-			as('owner'),
+		runCapabilityEffect(
+			orgMemberUpdateCapability.handler(
+				{ user_id: people.admin2, role: 'member' },
+				as('owner'),
+			),
 		),
 	).resolves.toMatchObject({ role: 'member' })
 	expect(await roleOf('admin')).toBe('owner')

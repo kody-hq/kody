@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -51,7 +52,9 @@ function context() {
 async function refresh(name: string) {
 	return await runWithSecretAuthorityScope(new Set([packageId]), () =>
 		runWithCurrentSecretAuthority(packageId, () =>
-			integrationTokenRefreshCapability.handler({ name }, context()),
+			runCapabilityEffect(
+				integrationTokenRefreshCapability.handler({ name }, context()),
+			),
 		),
 	)
 }
@@ -120,26 +123,28 @@ test('integrationTokenRefresh on a stamped package requires a declared integrati
 test('refreshIntegrationTokenForPackage keeps the contextRuns deny gate for direct callers', async () => {
 	resolveCredential.mockClear()
 	const base = context()
-	const denied = await refreshIntegrationTokenForPackage({
-		env: base.env,
-		callerContext: {
-			...base.callerContext,
-			request: deriveRequestContext({
-				user: {
-					userId: personIdFromStored('user-alice'),
-					username: 'alice',
-				},
-				source: {
-					kind: 'execution-context-run',
-					ecid: 'ec_1',
-					runId: 'run_1',
-				},
-				contextRunByOperator: false,
-			}),
-		},
-		packageStamp: claimedPackageStamp(packageId),
-		name: 'github',
-	}).then(
+	const denied = await runCapabilityEffect(
+		refreshIntegrationTokenForPackage({
+			env: base.env,
+			callerContext: {
+				...base.callerContext,
+				request: deriveRequestContext({
+					user: {
+						userId: personIdFromStored('user-alice'),
+						username: 'alice',
+					},
+					source: {
+						kind: 'execution-context-run',
+						ecid: 'ec_1',
+						runId: 'run_1',
+					},
+					contextRunByOperator: false,
+				}),
+			},
+			packageStamp: claimedPackageStamp(packageId),
+			name: 'github',
+		}),
+	).then(
 		() => null,
 		(thrown: unknown) => thrown,
 	)

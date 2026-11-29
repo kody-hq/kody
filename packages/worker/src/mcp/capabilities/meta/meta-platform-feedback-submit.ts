@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -66,54 +70,70 @@ export const metaPlatformFeedbackSubmitCapability = defineDomainCapability(
 			status: z.literal('open'),
 			created_at: z.string(),
 		}),
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			if (ctx.callerContext.executionOrigin !== 'interactive') {
-				throw new Error(interactiveApprovalErrorMessage)
-			}
-			const packageId =
-				ctx.callerContext.storageContext?.packageId?.trim() ?? ''
-			if (packageId) {
-				throw new Error(interactiveApprovalErrorMessage)
-			}
-			const submitterUsername = user.username?.trim()
-			if (!submitterUsername) {
-				throw new Error(
-					'Platform feedback requires an authenticated account username.',
-				)
-			}
-			let feedback
-			try {
-				feedback = await submitPlatformFeedback({
-					db: ctx.env.APP_DB,
-					submitterUserId: user.userId,
-					submitterUsername,
-					submitterEmail: user.email,
-					category: args.category,
-					summary: args.summary,
-					details: args.details,
-				})
-			} catch (error) {
-				// Rate limits, active-queue caps, and concurrent conflicts are
-				// caller-clearable; keep them off Sentry as user errors.
-				if (isPlatformFeedbackDomainError(error)) {
-					throw new McpCallerError(error.message, { cause: error })
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				if (ctx.callerContext.executionOrigin !== 'interactive') {
+					return yield* Effect.fail(new Error(interactiveApprovalErrorMessage))
 				}
-				throw error
-			}
-			try {
-				await enqueuePlatformFeedbackDispatch({
-					queue: ctx.env.PLATFORM_FEEDBACK_DISPATCH_QUEUE,
-					feedbackId: feedback.id,
-				})
-			} catch (error) {
-				console.error('platform-feedback-dispatch-enqueue-failed', error)
-			}
-			return {
-				feedback_id: feedback.id,
-				status: 'open' as const,
-				created_at: feedback.createdAt,
-			}
+				const packageId =
+					ctx.callerContext.storageContext?.packageId?.trim() ?? ''
+				if (packageId) {
+					return yield* Effect.fail(new Error(interactiveApprovalErrorMessage))
+				}
+				const submitterUsername = user.username?.trim()
+				if (!submitterUsername) {
+					return yield* Effect.fail(
+						new Error(
+							'Platform feedback requires an authenticated account username.',
+						),
+					)
+				}
+				const feedback = yield* legacy('submitPlatformFeedback', () =>
+					submitPlatformFeedback({
+						db: ctx.env.APP_DB,
+						submitterUserId: user.userId,
+						submitterUsername,
+						submitterEmail: user.email,
+						category: args.category,
+						summary: args.summary,
+						details: args.details,
+					}),
+				).pipe(
+					Effect.mapError((error) => {
+						// Rate limits, active-queue caps, and concurrent conflicts are
+						// caller-clearable; keep them off Sentry as user errors.
+						if (isPlatformFeedbackDomainError(error)) {
+							return new McpCallerError(error.message, { cause: error })
+						}
+						return error
+					}),
+				)
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							yield* legacy('enqueuePlatformFeedbackDispatch', () =>
+								enqueuePlatformFeedbackDispatch({
+									queue: ctx.env.PLATFORM_FEEDBACK_DISPATCH_QUEUE,
+									feedbackId: feedback.id,
+								}),
+							)
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						console.error('platform-feedback-dispatch-enqueue-failed', error)
+					}
+				}
+				return {
+					feedback_id: feedback.id,
+					status: 'open' as const,
+					created_at: feedback.createdAt,
+				}
+			})
 		},
 	},
 )

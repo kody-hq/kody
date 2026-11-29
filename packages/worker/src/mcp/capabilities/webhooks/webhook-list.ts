@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -52,22 +54,28 @@ export const webhookListCapability = defineDomainCapability(
 					'Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete.',
 				),
 		}),
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const { webhooks, orphanedEndpoints } = await listWebhooksForUser({
-				env: ctx.env,
-				request: requireMcpRequest(ctx.callerContext),
-				baseUrl: ctx.callerContext.baseUrl,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				packageId: args.packageId,
-				kodyId: args.kodyId,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const { webhooks, orphanedEndpoints } = yield* legacy(
+					'listWebhooksForUser',
+					() =>
+						listWebhooksForUser({
+							env: ctx.env,
+							request: requireMcpRequest(ctx.callerContext),
+							baseUrl: ctx.callerContext.baseUrl,
+							userId: ownerIdFromCaller(ctx.callerContext),
+							packageId: args.packageId,
+							kodyId: args.kodyId,
+						}),
+				)
+				return {
+					webhooks: webhooks.map(toListedWebhookCapability),
+					orphaned_endpoints: orphanedEndpoints.map(
+						toOrphanedWebhookEndpointCapability,
+					),
+				}
 			})
-			return {
-				webhooks: webhooks.map(toListedWebhookCapability),
-				orphaned_endpoints: orphanedEndpoints.map(
-					toOrphanedWebhookEndpointCapability,
-				),
-			}
 		},
 	},
 )

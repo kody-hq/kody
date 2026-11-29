@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -26,23 +30,38 @@ export const packageAppCustomHostnameListCapability = defineDomainCapability(
 		outputSchema: z.object({
 			hostnames: z.array(packageAppCustomHostnameRowSchema),
 		}),
-		async handler(_args, ctx) {
-			const request = requireMcpRequest(ctx.callerContext)
-			await resolvePackageAppCustomHostnameActingUserId({
-				db: ctx.env.APP_DB,
-				stableUserId: request.actor?.userId,
-			})
-			try {
-				return await listPackageAppCustomHostnames({
-					env: ctx.env,
-					orgId: request.org.id,
+		handler(_args, ctx) {
+			return Effect.gen(function* () {
+				const request = requireMcpRequest(ctx.callerContext)
+				yield* resolvePackageAppCustomHostnameActingUserId({
+					db: ctx.env.APP_DB,
+					stableUserId: request.actor?.userId,
 				})
-			} catch (error) {
-				if (error instanceof PackageAppCustomHostnameError) {
-					throw new McpCallerError(error.message)
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							return yield* legacy('listPackageAppCustomHostnames', () =>
+								listPackageAppCustomHostnames({
+									env: ctx.env,
+									orgId: request.org.id,
+								}),
+							)
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						if (error instanceof PackageAppCustomHostnameError) {
+							return yield* Effect.fail(new McpCallerError(error.message))
+						}
+						return yield* Effect.fail(error)
+					} else {
+						return tryExit.value
+					}
 				}
-				throw error
-			}
+			})
 		},
 	},
 )

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -53,63 +55,74 @@ export const mcpServerListCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: emptyCapabilityInputSchema,
 		outputSchema,
-		async handler(_args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			const oauth = resolveMcpServerOAuthClientUrls({
-				env: ctx.env,
-				requestUrl: ctx.callerContext.baseUrl,
-			})
-			const [allSettings, hubSnapshot, scope] = await Promise.all([
-				listMcpServerSettings({
+		handler(_args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const oauth = resolveMcpServerOAuthClientUrls({
 					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
-				}),
-				loadMcpClientHubSnapshotOrNull({
-					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
-					waitUntil: ctx.waitUntil,
-				}),
-				loadIntegrationListScope(ctx, 'integration:read'),
-			])
-			const settings = allSettings.filter((setting) =>
-				listScopeIncludes(scope, setting.id),
-			)
-			await Promise.all(
-				settings.map((setting) => {
-					const snapshot =
-						hubSnapshot?.servers.find(
-							(server) => server.serverId === setting.id,
-						) ?? null
-					return persistMcpServerLastErrorIfChanged({
-						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
-						id: setting.id,
-						state: snapshot?.state ?? 'disconnected',
-						lastError: snapshot?.lastError ?? null,
-					})
-				}),
-			)
-			return {
-				oauthClientOrigin: oauth.clientOrigin,
-				oauthCallbackUrl: oauth.callbackUrl,
-				oauthClientMetadataUrl: oauth.clientMetadataUrl,
-				servers: settings.map((setting) =>
-					buildMcpServerStatusView({
-						setting,
-						snapshot:
+					requestUrl: ctx.callerContext.baseUrl,
+				})
+				const [allSettings, hubSnapshot, scope] = yield* Effect.all(
+					[
+						legacy('listMcpServerSettings', () =>
+							listMcpServerSettings({
+								env: ctx.env,
+								userId: ownerIdFromCaller(ctx.callerContext),
+							}),
+						),
+						loadMcpClientHubSnapshotOrNull({
+							env: ctx.env,
+							userId: ownerIdFromCaller(ctx.callerContext),
+							waitUntil: ctx.waitUntil,
+						}),
+						loadIntegrationListScope(ctx, 'integration:read'),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const settings = allSettings.filter((setting) =>
+					listScopeIncludes(scope, setting.id),
+				)
+				yield* Effect.forEach(
+					settings,
+					(setting) => {
+						const snapshot =
 							hubSnapshot?.servers.find(
 								(server) => server.serverId === setting.id,
-							) ?? null,
-						authorizeLink: {
-							appOrigin: oauth.clientOrigin,
-							orgSlug: mcpServerCallerOrgSlug(ctx.callerContext),
-						},
-						oauthCallbackUrl: oauth.callbackUrl,
-						oauthClientOrigin: oauth.clientOrigin,
-						oauthClientMetadataUrl: oauth.clientMetadataUrl,
-					}),
-				),
-			}
+							) ?? null
+						return legacy('persistMcpServerLastErrorIfChanged', () =>
+							persistMcpServerLastErrorIfChanged({
+								env: ctx.env,
+								userId: ownerIdFromCaller(ctx.callerContext),
+								id: setting.id,
+								state: snapshot?.state ?? 'disconnected',
+								lastError: snapshot?.lastError ?? null,
+							}),
+						)
+					},
+					{ concurrency: 'unbounded', discard: true },
+				)
+				return {
+					oauthClientOrigin: oauth.clientOrigin,
+					oauthCallbackUrl: oauth.callbackUrl,
+					oauthClientMetadataUrl: oauth.clientMetadataUrl,
+					servers: settings.map((setting) =>
+						buildMcpServerStatusView({
+							setting,
+							snapshot:
+								hubSnapshot?.servers.find(
+									(server) => server.serverId === setting.id,
+								) ?? null,
+							authorizeLink: {
+								appOrigin: oauth.clientOrigin,
+								orgSlug: mcpServerCallerOrgSlug(ctx.callerContext),
+							},
+							oauthCallbackUrl: oauth.callbackUrl,
+							oauthClientOrigin: oauth.clientOrigin,
+							oauthClientMetadataUrl: oauth.clientMetadataUrl,
+						}),
+					),
+				}
+			})
 		},
 	},
 )

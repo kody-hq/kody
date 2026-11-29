@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -106,106 +108,128 @@ export const orgUpdateCapability = defineDomainCapability(
 				session_analytics: z.enum(sessionAnalyticsStates),
 			}),
 		}),
-		async handler(args, ctx) {
-			const request = requireMcpRequest(ctx.callerContext)
-			const touchesProfile =
-				args.display_name !== undefined ||
-				args.slug !== undefined ||
-				args.profile_visibility !== undefined ||
-				args.members_can_create_packages !== undefined ||
-				args.members_can_create_credentials !== undefined
-			if (
-				!touchesProfile &&
-				args.usage_warnings === undefined &&
-				args.session_analytics === undefined
-			) {
-				throw new McpCallerError(
-					'Pass display_name, slug, profile_visibility, members_can_create_packages, members_can_create_credentials, usage_warnings, or session_analytics.',
-				)
-			}
-			const updated = touchesProfile
-				? await updateOrgProfile(ctx.env.APP_DB, {
-						orgId: request.org.id,
-						displayName: args.display_name,
-						slug: args.slug,
-						profileVisibility: args.profile_visibility,
-						...(args.profile_visibility === undefined
-							? {}
-							: { audit: orgAuditWriterFromRequest(ctx.env, request) }),
-					})
-				: await readOrgIdentity(ctx.env.APP_DB, request.org.id)
-			if (!updated.ok) {
-				throw new McpCallerError(updated.error)
-			}
-			// updateOrgProfile already refused personal orgs for member settings.
-			const memberCreation =
-				args.members_can_create_packages === undefined &&
-				args.members_can_create_credentials === undefined
-					? null
-					: await updateOrgMemberCreation(ctx.env.APP_DB, {
-							orgId: request.org.id,
-							packages: args.members_can_create_packages,
-							credentials: args.members_can_create_credentials,
-							audit: orgAuditWriterFromRequest(ctx.env, request),
-						})
-			if (memberCreation && !memberCreation.ok) {
-				throw new McpCallerError(memberCreation.error)
-			}
-			const usageWarnings =
-				args.usage_warnings === undefined
-					? null
-					: await updateOrgUsageWarnings(ctx.env.APP_DB, {
-							orgId: request.org.id,
-							enabled: args.usage_warnings,
-							audit: orgAuditWriterFromRequest(ctx.env, request),
-						})
-			if (usageWarnings && !usageWarnings.ok) {
-				throw new McpCallerError(usageWarnings.error)
-			}
-			const sessionAnalytics =
-				args.session_analytics === undefined
-					? null
-					: await updateOrgSessionAnalytics(ctx.env.APP_DB, {
-							orgId: request.org.id,
-							enabled: args.session_analytics,
-							audit: orgAuditWriterFromRequest(ctx.env, request),
-						})
-			if (sessionAnalytics && !sessionAnalytics.ok) {
-				throw new McpCallerError(sessionAnalytics.error)
-			}
-			const settings = memberCreation?.ok
-				? memberCreation.settings
-				: await loadOrgMemberCreation(ctx.env.APP_DB, request.org.id)
-			return {
-				org: {
-					id: request.org.id,
-					slug: updated.slug,
-					display_name: updated.displayName,
-					profile_visibility: updated.profileVisibility,
-					members_can_create_packages: settings.packages,
-					members_can_create_credentials: settings.credentials,
-					usage_warnings: usageWarnings?.ok
-						? usageWarnings.enabled
-						: await loadOrgUsageWarningsEnabled(ctx.env.APP_DB, request.org.id),
-					session_analytics: sessionAnalytics?.ok
-						? sessionAnalytics.state
-						: await loadOrgSessionAnalyticsState(
-								ctx.env.APP_DB,
-								request.org.id,
-							),
-				},
-			}
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const request = requireMcpRequest(ctx.callerContext)
+				const touchesProfile =
+					args.display_name !== undefined ||
+					args.slug !== undefined ||
+					args.profile_visibility !== undefined ||
+					args.members_can_create_packages !== undefined ||
+					args.members_can_create_credentials !== undefined
+				if (
+					!touchesProfile &&
+					args.usage_warnings === undefined &&
+					args.session_analytics === undefined
+				) {
+					return yield* Effect.fail(
+						new McpCallerError(
+							'Pass display_name, slug, profile_visibility, members_can_create_packages, members_can_create_credentials, usage_warnings, or session_analytics.',
+						),
+					)
+				}
+				const updated = touchesProfile
+					? yield* legacy('updateOrgProfile', () =>
+							updateOrgProfile(ctx.env.APP_DB, {
+								orgId: request.org.id,
+								displayName: args.display_name,
+								slug: args.slug,
+								profileVisibility: args.profile_visibility,
+								...(args.profile_visibility === undefined
+									? {}
+									: { audit: orgAuditWriterFromRequest(ctx.env, request) }),
+							}),
+						)
+					: yield* readOrgIdentity(ctx.env.APP_DB, request.org.id)
+				if (!updated.ok) {
+					return yield* Effect.fail(new McpCallerError(updated.error))
+				}
+				// updateOrgProfile already refused personal orgs for member settings.
+				const memberCreation =
+					args.members_can_create_packages === undefined &&
+					args.members_can_create_credentials === undefined
+						? null
+						: yield* legacy('updateOrgMemberCreation', () =>
+								updateOrgMemberCreation(ctx.env.APP_DB, {
+									orgId: request.org.id,
+									packages: args.members_can_create_packages,
+									credentials: args.members_can_create_credentials,
+									audit: orgAuditWriterFromRequest(ctx.env, request),
+								}),
+							)
+				if (memberCreation && !memberCreation.ok) {
+					return yield* Effect.fail(new McpCallerError(memberCreation.error))
+				}
+				const usageWarningsEnabled = args.usage_warnings
+				const usageWarnings =
+					usageWarningsEnabled === undefined
+						? null
+						: yield* legacy('updateOrgUsageWarnings', () =>
+								updateOrgUsageWarnings(ctx.env.APP_DB, {
+									orgId: request.org.id,
+									enabled: usageWarningsEnabled,
+									audit: orgAuditWriterFromRequest(ctx.env, request),
+								}),
+							)
+				if (usageWarnings && !usageWarnings.ok) {
+					return yield* Effect.fail(new McpCallerError(usageWarnings.error))
+				}
+				const sessionAnalyticsEnabled = args.session_analytics
+				const sessionAnalytics =
+					sessionAnalyticsEnabled === undefined
+						? null
+						: yield* legacy('updateOrgSessionAnalytics', () =>
+								updateOrgSessionAnalytics(ctx.env.APP_DB, {
+									orgId: request.org.id,
+									enabled: sessionAnalyticsEnabled,
+									audit: orgAuditWriterFromRequest(ctx.env, request),
+								}),
+							)
+				if (sessionAnalytics && !sessionAnalytics.ok) {
+					return yield* Effect.fail(new McpCallerError(sessionAnalytics.error))
+				}
+				const settings = memberCreation?.ok
+					? memberCreation.settings
+					: yield* legacy('loadOrgMemberCreation', () =>
+							loadOrgMemberCreation(ctx.env.APP_DB, request.org.id),
+						)
+				return {
+					org: {
+						id: request.org.id,
+						slug: updated.slug,
+						display_name: updated.displayName,
+						profile_visibility: updated.profileVisibility,
+						members_can_create_packages: settings.packages,
+						members_can_create_credentials: settings.credentials,
+						usage_warnings: usageWarnings?.ok
+							? usageWarnings.enabled
+							: yield* legacy('loadOrgUsageWarningsEnabled', () =>
+									loadOrgUsageWarningsEnabled(ctx.env.APP_DB, request.org.id),
+								),
+						session_analytics: sessionAnalytics?.ok
+							? sessionAnalytics.state
+							: yield* legacy('loadOrgSessionAnalyticsState', () =>
+									loadOrgSessionAnalyticsState(ctx.env.APP_DB, request.org.id),
+								),
+					},
+				}
+			})
 		},
 	},
 )
 
-async function readOrgIdentity(db: D1Database, orgId: string) {
-	const org = await getOrgById(db, orgId)
+const readOrgIdentity = Effect.fn('orgs.org-update.readOrgIdentity')(function* (
+	db: D1Database,
+	orgId: string,
+) {
+	const org = yield* legacy('getOrgById', () => getOrgById(db, orgId))
 	if (!org) return { ok: false as const, error: 'Organization was not found.' }
 	return {
 		ok: true as const,
 		slug: org.slug,
 		displayName: org.display_name,
-		profileVisibility: await loadOrgProfileVisibility(db, orgId),
+		profileVisibility: yield* legacy('loadOrgProfileVisibility', () =>
+			loadOrgProfileVisibility(db, orgId),
+		),
 	}
-}
+})

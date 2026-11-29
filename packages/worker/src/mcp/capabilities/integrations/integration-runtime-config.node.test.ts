@@ -1,8 +1,4 @@
-/**
- * createAuthenticatedFetch(name) reads config through the host-side runtime
- * tool: run-org connection by name first, else the actor's own personal
- * connection granted to the run org, the set the token gateway resolves.
- */
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -197,13 +193,15 @@ async function setup() {
 		callerContext: ReturnType<typeof callerAs>,
 		name = 'svc',
 	) =>
-		readIntegrationRuntimeConfig({
-			env,
-			callerContext,
-			integrationGet: integrationGetCapability,
-			packageStamp: stampOf(callerContext),
-			args: { name },
-		})
+		runCapabilityEffect(
+			readIntegrationRuntimeConfig({
+				env,
+				callerContext,
+				integrationGet: integrationGetCapability,
+				packageStamp: stampOf(callerContext),
+				args: { name },
+			}),
+		)
 
 	/** The sandbox helper wired to the host tool and the token gateway. */
 	async function fetchAs(
@@ -212,13 +210,15 @@ async function setup() {
 	) {
 		const kody = {
 			[INTEGRATION_RUNTIME_CONFIG_TOOL_NAME]: (args) =>
-				readIntegrationRuntimeConfig({
-					env,
-					callerContext,
-					integrationGet: integrationGetCapability,
-					packageStamp: stampOf(callerContext),
-					args,
-				}),
+				runCapabilityEffect(
+					readIntegrationRuntimeConfig({
+						env,
+						callerContext,
+						integrationGet: integrationGetCapability,
+						packageStamp: stampOf(callerContext),
+						args,
+					}),
+				),
 			async integrationTokenRefresh(args) {
 				const result = await resolveCredential({
 					env,
@@ -323,9 +323,11 @@ test('a personal connection not granted to the run org answers like integrationG
 	const ann = t.callerAs('ann', 'member')
 
 	const publicRead = await settle(
-		integrationGetCapability.handler(
-			{ name: 'svc' },
-			{ env: t.env, callerContext: ann },
+		runCapabilityEffect(
+			integrationGetCapability.handler(
+				{ name: 'svc' },
+				{ env: t.env, callerContext: ann },
+			),
 		),
 	)
 	expect(await settle(t.readConfig(ann))).toEqual(publicRead)
@@ -340,9 +342,11 @@ test("another member's granted personal connection is never used", async () => {
 	const ann = t.callerAs('ann', 'member')
 
 	const publicRead = await settle(
-		integrationGetCapability.handler(
-			{ name: 'svc' },
-			{ env: t.env, callerContext: ann },
+		runCapabilityEffect(
+			integrationGetCapability.handler(
+				{ name: 'svc' },
+				{ env: t.env, callerContext: ann },
+			),
 		),
 	)
 	expect(await settle(t.readConfig(ann))).toEqual(publicRead)
@@ -365,9 +369,11 @@ test("Owner and Automation runs cannot use a member's personal connection", asyn
 	})
 	expect(automation.request?.actor).toBeNull()
 	const publicRead = await settle(
-		integrationGetCapability.handler(
-			{ name: 'svc' },
-			{ env: t.env, callerContext: automation },
+		runCapabilityEffect(
+			integrationGetCapability.handler(
+				{ name: 'svc' },
+				{ env: t.env, callerContext: automation },
+			),
 		),
 	)
 	expect(await settle(t.readConfig(automation))).toEqual(publicRead)
@@ -467,9 +473,12 @@ test('public integrationGet stays run-org only', async () => {
 	await (await t.savePersonalConnection('ann')).grant()
 	const callerContext = t.callerAs('ann', 'member')
 
-	const result = await integrationGetCapability
-		.handler({ name: 'svc' }, { env: t.env, callerContext })
-		.catch(() => ({ integration: null }))
+	const result = await runCapabilityEffect(
+		integrationGetCapability.handler(
+			{ name: 'svc' },
+			{ env: t.env, callerContext },
+		),
+	).catch(() => ({ integration: null }))
 	expect(result).toEqual({ integration: null })
 	// The runtime read still finds Ann's granted connection.
 	await expect(t.readConfig(callerContext)).resolves.toMatchObject({

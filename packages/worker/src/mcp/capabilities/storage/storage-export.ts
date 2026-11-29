@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -31,32 +33,36 @@ export const storageExportCapability = defineDomainCapability(
 			start_after: z.string().min(1).optional(),
 		}),
 		outputSchema: storageExportOutputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			requireStorageUser(ctx)
-			const storageId = authorizeCapabilityStorageId({
-				callerContext: ctx.callerContext,
-				capabilityName: 'storageExport',
-				storageId: args.storage_id,
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				requireStorageUser(ctx)
+				const storageId = authorizeCapabilityStorageId({
+					callerContext: ctx.callerContext,
+					capabilityName: 'storageExport',
+					storageId: args.storage_id,
+				})
+				const ownerId = ownerIdFromCaller(ctx.callerContext)
+				yield* authorizePackageBucketAccess({
+					env: ctx.env,
+					callerContext: ctx.callerContext,
+					storageId,
+					permission: 'package:read',
+				})
+				const result = yield* legacy('exportStorage', () =>
+					storageRunnerRpc({
+						env: ctx.env,
+						userId: ownerId,
+						storageId,
+					}).exportStorage({
+						pageSize: args.page_size,
+						startAfter: args.start_after,
+					}),
+				)
+				return {
+					storage_id: storageId,
+					export: result,
+				}
 			})
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
-			await authorizePackageBucketAccess({
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-				storageId,
-				permission: 'package:read',
-			})
-			const result = await storageRunnerRpc({
-				env: ctx.env,
-				userId: ownerId,
-				storageId,
-			}).exportStorage({
-				pageSize: args.page_size,
-				startAfter: args.start_after,
-			})
-			return {
-				storage_id: storageId,
-				export: result,
-			}
 		},
 	},
 )

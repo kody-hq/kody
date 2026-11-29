@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -30,25 +32,31 @@ export const emailDestinationListCapability = defineDomainCapability(
 			additional_limit: z.number(),
 			additional_remaining: z.number(),
 		}),
-		async handler(_args, ctx) {
-			const user = await requireVerifiedEmailAccountUser(ctx)
-			const destinations = await listEmailNotificationDestinations({
-				db: ctx.env.APP_DB,
-				stableUserId: user.userId,
-				accountEmail: user.email,
-				accountEmailVerified: true,
+		handler(_args, ctx) {
+			return Effect.gen(function* () {
+				const user = yield* requireVerifiedEmailAccountUser(ctx)
+				const destinations = yield* legacy(
+					'listEmailNotificationDestinations',
+					() =>
+						listEmailNotificationDestinations({
+							db: ctx.env.APP_DB,
+							stableUserId: user.userId,
+							accountEmail: user.email,
+							accountEmailVerified: true,
+						}),
+				)
+				const additionalCount = destinations.filter(
+					(destination) => destination.kind === 'additional',
+				).length
+				return {
+					destinations: destinations.map(toEmailDestination),
+					additional_limit: maxAdditionalEmailNotificationDestinations,
+					additional_remaining: Math.max(
+						0,
+						maxAdditionalEmailNotificationDestinations - additionalCount,
+					),
+				}
 			})
-			const additionalCount = destinations.filter(
-				(destination) => destination.kind === 'additional',
-			).length
-			return {
-				destinations: destinations.map(toEmailDestination),
-				additional_limit: maxAdditionalEmailNotificationDestinations,
-				additional_remaining: Math.max(
-					0,
-					maxAdditionalEmailNotificationDestinations - additionalCount,
-				),
-			}
 		},
 	},
 )

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -32,22 +34,26 @@ export const sessionListCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			const realtimeContext = await requirePackageRealtimeContext({
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-				explicitPackageId: args.package_id,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const realtimeContext = yield* requirePackageRealtimeContext({
+					env: ctx.env,
+					callerContext: ctx.callerContext,
+					explicitPackageId: args.package_id,
+				})
+				const result = yield* legacy('listSessions', () =>
+					realtimeContext.realtime.listSessions({
+						facet: args.facet ?? null,
+						topic: args.topic ?? null,
+					}),
+				)
+				const sessions = Array.isArray(result?.sessions) ? result.sessions : []
+				return {
+					package_id: realtimeContext.savedPackage.id,
+					kody_id: realtimeContext.savedPackage.kodyId,
+					sessions,
+				}
 			})
-			const result = await realtimeContext.realtime.listSessions({
-				facet: args.facet ?? null,
-				topic: args.topic ?? null,
-			})
-			const sessions = Array.isArray(result?.sessions) ? result.sessions : []
-			return {
-				package_id: realtimeContext.savedPackage.id,
-				kody_id: realtimeContext.savedPackage.kodyId,
-				sessions,
-			}
 		},
 	},
 )

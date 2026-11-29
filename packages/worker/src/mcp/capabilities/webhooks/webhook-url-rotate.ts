@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -9,7 +11,7 @@ import { rotateWebhookUrlForUser } from '#worker/webhooks/service.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	mintedWebhookHandleSchema,
-	requirePackageRef,
+	packageRefError,
 	toMintedWebhookCapability,
 	webhookPackageRefSchema,
 } from './shared.ts'
@@ -39,35 +41,37 @@ export const webhookUrlRotateCapability = defineDomainCapability(
 					),
 			})
 			.superRefine((input, ctx) => {
-				try {
-					requirePackageRef(input)
-				} catch (error) {
+				const message = packageRefError(input)
+				if (message) {
 					ctx.addIssue({
 						code: 'custom',
 						path: ['packageId'],
-						message:
-							error instanceof Error ? error.message : 'Invalid package ref.',
+						message,
 					})
 				}
 			}),
 		outputSchema: z.object({
 			webhook: mintedWebhookHandleSchema,
 		}),
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			const rotated = await rotateWebhookUrlForUser({
-				env: ctx.env,
-				request: requireMcpRequest(ctx.callerContext),
-				userId: ownerIdFromCaller(ctx.callerContext),
-				email: user.email,
-				username: user.username,
-				packageId: args.packageId,
-				kodyId: args.kodyId,
-				webhookName: args.webhookName,
-				endpointId: args.endpointId,
-				requestUrl: ctx.callerContext.baseUrl,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				const rotated = yield* legacy('rotateWebhookUrlForUser', () =>
+					rotateWebhookUrlForUser({
+						env: ctx.env,
+						request: requireMcpRequest(ctx.callerContext),
+						userId: ownerIdFromCaller(ctx.callerContext),
+						email: user.email,
+						username: user.username,
+						packageId: args.packageId,
+						kodyId: args.kodyId,
+						webhookName: args.webhookName,
+						endpointId: args.endpointId,
+						requestUrl: ctx.callerContext.baseUrl,
+					}),
+				)
+				return { webhook: toMintedWebhookCapability(rotated) }
 			})
-			return { webhook: toMintedWebhookCapability(rotated) }
 		},
 	},
 )

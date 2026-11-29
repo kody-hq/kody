@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -29,29 +31,41 @@ export const emailMessageGetCapability = defineDomainCapability(
 			message_id: z.string().min(1),
 		}),
 		outputSchema: emailMessageDetailSchema,
-		async handler(args, ctx) {
-			const user = await requireVerifiedEmailAccountUser(ctx)
-			const message = await getOwnerEmailMessageById({
-				env: ctx.env,
-				ownerId: emailOwnerOrgId(ctx, user),
-				messageId: args.message_id,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = yield* requireVerifiedEmailAccountUser(ctx)
+				const message = yield* legacy('getOwnerEmailMessageById', () =>
+					getOwnerEmailMessageById({
+						env: ctx.env,
+						ownerId: emailOwnerOrgId(ctx, user),
+						messageId: args.message_id,
+					}),
+				)
+				if (!message) {
+					return yield* Effect.fail(
+						new McpCallerError(`Email message not found: ${args.message_id}`),
+					)
+				}
+				yield* legacy('authorizeEmailMessageInbox', () =>
+					authorizeEmailMessageInbox({
+						env: ctx.env,
+						request: ctx.callerContext.request,
+						ownerId: emailOwnerOrgId(ctx, user),
+						message,
+						permission: 'email:read',
+					}),
+				)
+				const attachments = yield* legacy(
+					'listOwnerEmailAttachmentsForMessage',
+					() =>
+						listOwnerEmailAttachmentsForMessage({
+							env: ctx.env,
+							ownerId: emailOwnerOrgId(ctx, user),
+							messageId: message.id,
+						}),
+				)
+				return toMessageDetail(message, attachments)
 			})
-			if (!message) {
-				throw new McpCallerError(`Email message not found: ${args.message_id}`)
-			}
-			await authorizeEmailMessageInbox({
-				env: ctx.env,
-				request: ctx.callerContext.request,
-				ownerId: emailOwnerOrgId(ctx, user),
-				message,
-				permission: 'email:read',
-			})
-			const attachments = await listOwnerEmailAttachmentsForMessage({
-				env: ctx.env,
-				ownerId: emailOwnerOrgId(ctx, user),
-				messageId: message.id,
-			})
-			return toMessageDetail(message, attachments)
 		},
 	},
 )

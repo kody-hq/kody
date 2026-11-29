@@ -1,8 +1,12 @@
-/**
- * Shared personal-memory owner resolution for metaMemory* capabilities.
- * Surface orgPermission is `none` so team-org connections can invoke; handlers
- * authorize against the personal org and store under that owner id (ADR 0072).
- */
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type {
 	OwnerId,
@@ -81,30 +85,53 @@ export function requirePersonalMemoryAuth(
 	}
 }
 
-async function loadPersonEmail(
+const loadPersonEmail: (
 	db: D1Database | undefined,
 	personOwnerId: OwnerId,
-): Promise<string | null> {
+) => Effect.Effect<string | null, unknown> = Effect.fn(
+	'meta.meta-memory-owner.loadPersonEmail',
+)(function* (db: D1Database | undefined, personOwnerId: OwnerId) {
 	if (!db) return null
-	try {
-		const row = await db
-			.prepare(
-				`SELECT email FROM users
+	{
+		const tryExit = yield* Effect.exit(
+			Effect.gen(function* () {
+				const row = yield* outbound(
+					'meta.meta-memory-owner.first',
+					() =>
+						db
+							.prepare(
+								`SELECT email FROM users
 				 WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(personOwnerId)
-			.first<{ email: string | null }>()
-		return row?.email ?? null
-	} catch {
-		return null
-	}
-}
+							)
+							.bind(personOwnerId)
+							.first<{ email: string | null }>(),
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
+				return row?.email ?? null
+			}),
+		)
+		if (Exit.isFailure(tryExit)) {
+			if (Cause.hasInterrupts(tryExit.cause))
+				return yield* Effect.failCause(tryExit.cause)
 
-export async function authorizePersonalMemory(
+			return null
+		} else {
+			return tryExit.value
+		}
+	}
+})
+
+export const authorizePersonalMemory: (
 	ctx: CapabilityContext,
 	permission: OrgPermission,
 	memoryId?: string,
-): Promise<PersonalMemoryAuth> {
+) => Effect.Effect<PersonalMemoryAuth, unknown> = Effect.fn(
+	'meta.meta-memory-owner.authorizePersonalMemory',
+)(function* (
+	ctx: CapabilityContext,
+	permission: OrgPermission,
+	memoryId?: string,
+) {
 	const auth = requirePersonalMemoryAuth(ctx)
 	const user = requireMcpUser(ctx.callerContext)
 	const personId = resolvePersonalMemoryPersonId(ctx)
@@ -113,25 +140,34 @@ export async function authorizePersonalMemory(
 	// When memory is owned by the request actor (team job enabler), never use
 	// the synthetic MCP user's email for entitlements.
 	const email = actorDiffersFromMcpUser
-		? (await loadPersonEmail(ctx.env.APP_DB, auth.userId)) || ''
-		: auth.email || (await loadPersonEmail(ctx.env.APP_DB, auth.userId)) || ''
+		? (yield* loadPersonEmail(ctx.env.APP_DB, auth.userId)) || ''
+		: auth.email || (yield* loadPersonEmail(ctx.env.APP_DB, auth.userId)) || ''
 	const resolved: PersonalMemoryAuth = { ...auth, email }
-	await authorize(
-		{ env: ctx.env, request: resolved.request },
-		permission,
-		memoryId ? orgResource(resolved.request, 'memory', memoryId) : undefined,
+	yield* legacy('authorize', () =>
+		authorize(
+			{ env: ctx.env, request: resolved.request },
+			permission,
+			memoryId ? orgResource(resolved.request, 'memory', memoryId) : undefined,
+		),
 	)
 	return resolved
-}
+})
 
-export async function personalMemoryReadScope(
+export const personalMemoryReadScope: (
 	ctx: CapabilityContext,
-): Promise<{ auth: PersonalMemoryAuth; scope: ResourceListScope }> {
-	const auth = await authorizePersonalMemory(ctx, 'memory:read')
-	const scope = await loadResourceListScope(
-		{ env: ctx.env, request: auth.request },
-		'memory:read',
-		'memory',
+) => Effect.Effect<
+	{ auth: PersonalMemoryAuth; scope: ResourceListScope },
+	unknown
+> = Effect.fn('meta.meta-memory-owner.personalMemoryReadScope')(function* (
+	ctx: CapabilityContext,
+) {
+	const auth = yield* authorizePersonalMemory(ctx, 'memory:read')
+	const scope = yield* legacy('loadResourceListScope', () =>
+		loadResourceListScope(
+			{ env: ctx.env, request: auth.request },
+			'memory:read',
+			'memory',
+		),
 	)
 	return { auth, scope }
-}
+})

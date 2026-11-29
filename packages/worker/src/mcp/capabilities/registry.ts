@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	buildCapabilityRegistry,
@@ -12,12 +14,12 @@ import { loadBuiltinDomains } from './builtin-domains.ts'
 import { synthesizeMcpServerToolDomain } from './mcp-server/index.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { McpServerRef } from '@kody-internal/shared/mcp-servers.ts'
-import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import { getCachedMcpClientHubSnapshot } from '#worker/mcp-client/hub-client.ts'
 import { listEnabledMcpServerRefsCached } from '#worker/mcp-client/settings-service.ts'
 import type { McpServerSnapshot } from '#worker/mcp-client/types.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
-import { isolateMemo } from '#worker/isolate-memo.ts'
+import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
+import { createCapabilityCache } from './capability-cache.ts'
 
 /**
  * Building the builtin registry loads every domain module (Zod schema
@@ -26,22 +28,21 @@ import { isolateMemo } from '#worker/isolate-memo.ts'
  * Memoized so the work happens at most once per isolate, on first use. Async
  * because the domain modules are loaded lazily (see `builtin-domains.ts`).
  */
-export const getStaticRegistry: () => Promise<BuiltCapabilityRegistry> =
-	isolateMemo(() =>
-		loadBuiltinDomains().then((domains) => buildCapabilityRegistry(domains)),
+const staticRegistry = isolateCollection(
+	createCapabilityCache<BuiltCapabilityRegistry, unknown>(Infinity, 1),
+)
+export const getStaticRegistry = () =>
+	staticRegistry.getOrCreate(
+		'builtin',
+		loadBuiltinDomains().pipe(Effect.map(buildCapabilityRegistry)),
 	)
-
 export const capabilityRegistryCacheTtlMs = 30_000
 export const capabilityRegistryCacheLimit = 50
 
-function createCapabilityRegistryCache() {
-	return new PromiseLruCache<BuiltCapabilityRegistry>({
-		ttlMs: capabilityRegistryCacheTtlMs,
-		limit: capabilityRegistryCacheLimit,
-	})
-}
-
-const capabilityRegistryCache = createCapabilityRegistryCache()
+const capabilityRegistryCache = createCapabilityCache<
+	BuiltCapabilityRegistry,
+	unknown
+>(capabilityRegistryCacheTtlMs, capabilityRegistryCacheLimit)
 
 function createCapabilityRegistryCacheKey(input: {
 	userId: OwnerId
@@ -65,10 +66,12 @@ function createCapabilityRegistryCacheKey(input: {
 	return `${input.userId}:mcp:${mcpServerParts.join('|')}`
 }
 
-async function buildCapabilityRegistryForDynamicSources(input: {
+const buildCapabilityRegistryForDynamicSources = Effect.fn(
+	'registry.buildCapabilityRegistryForDynamicSources',
+)(function* (input: {
 	mcpServerRefs: ReadonlyArray<McpServerRef>
 	mcpServerSnapshots: ReadonlyArray<McpServerSnapshot | null>
-}): Promise<BuiltCapabilityRegistry> {
+}) {
 	const synthesizedDomains = input.mcpServerRefs
 		.map((ref, index) =>
 			synthesizeMcpServerToolDomain({
@@ -78,11 +81,11 @@ async function buildCapabilityRegistryForDynamicSources(input: {
 		)
 		.flatMap((domain) => (domain ? [domain.domain] : []))
 	if (synthesizedDomains.length === 0) {
-		return getStaticRegistry()
+		return yield* getStaticRegistry()
 	}
-	const builtinDomains = await loadBuiltinDomains()
+	const builtinDomains = yield* loadBuiltinDomains()
 	return buildCapabilityRegistry([...builtinDomains, ...synthesizedDomains])
-}
+})
 
 function filterRegistryForContext(input: {
 	registry: BuiltCapabilityRegistry
@@ -96,11 +99,13 @@ function filterRegistryForContext(input: {
 	)
 }
 
-async function resolveFeatureFlagsForRegistry(input: {
+const resolveFeatureFlagsForRegistry = Effect.fn(
+	'registry.resolveFeatureFlagsForRegistry',
+)(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
 	registry: BuiltCapabilityRegistry
-}): Promise<CallerFeatureFlags | null> {
+}) {
 	// Skip the D1 reads when nothing in this registry is gated by a flag.
 	// `callerCanAccessCapability` already fails closed on a missing map.
 	if (
@@ -108,62 +113,55 @@ async function resolveFeatureFlagsForRegistry(input: {
 	) {
 		return null
 	}
-	return resolveCallerFeatureFlags(input.env, input.callerContext)
-}
+	return yield* resolveCallerFeatureFlags(input.env, input.callerContext)
+})
 
-async function loadEnabledMcpServerRefs(input: {
-	env: Pick<Env, 'APP_DB'>
-	userId: OwnerId
-}): Promise<ReadonlyArray<McpServerRef>> {
-	try {
+const loadEnabledMcpServerRefs = Effect.fn('registry.loadEnabledMcpServerRefs')(
+	function* (input: { env: Pick<Env, 'APP_DB'>; userId: OwnerId }) {
 		// Per-owner 30s cache (bound org id): registry assembly runs on every
 		// execute / package invocation, so this must not cost a D1 read per
 		// call. Include package-locked servers so an approved package export
 		// imported into execute can still dispatch kody.mcp["server"].tool —
 		// assertCanUseMcpServer enforces the grant at call time via the
 		// bundler stamp (secret-authority ALS), not via this listing filter.
-		const refs = await listEnabledMcpServerRefsCached({
-			env: input.env,
-			userId: input.userId,
-		})
+		const refs = yield* legacy('listEnabledMcpServerRefsCached', () =>
+			listEnabledMcpServerRefsCached({
+				env: input.env,
+				userId: input.userId,
+			}),
+		).pipe(Effect.catch(() => Effect.succeed([])))
 		return refs.map((ref) => ({
 			serverId: ref.serverId,
 			name: ref.name,
 		}))
-	} catch {
-		// A missing/unavailable settings table must not break builtin
-		// capabilities; the caller just sees no MCP server domains.
-		return []
-	}
-}
+	},
+)
 
-async function loadMcpServerSnapshots(input: {
-	env: Env
-	userId: OwnerId
-	refs: ReadonlyArray<McpServerRef>
-}): Promise<Array<McpServerSnapshot | null>> {
-	if (input.refs.length === 0) return []
-	try {
-		const hubSnapshot = await getCachedMcpClientHubSnapshot({
-			env: input.env,
-			userId: input.userId,
-		})
+const loadMcpServerSnapshots = Effect.fn('registry.loadMcpServerSnapshots')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		refs: ReadonlyArray<McpServerRef>
+	}) {
+		if (input.refs.length === 0) return []
+		const hubSnapshot = yield* legacy('getCachedMcpClientHubSnapshot', () =>
+			getCachedMcpClientHubSnapshot({
+				env: input.env,
+				userId: input.userId,
+			}),
+		).pipe(Effect.catch(() => Effect.succeed(null)))
 		return input.refs.map(
 			(ref) =>
-				hubSnapshot.servers.find(
+				hubSnapshot?.servers.find(
 					(server) => server.serverId === ref.serverId,
 				) ?? null,
 		)
-	} catch {
-		// A hub that cannot be reached must not break builtin capabilities.
-		return input.refs.map(() => null)
-	}
-}
+	},
+)
 
-export async function getCapabilityRegistryForContext(input: {
-	env: Env
-	callerContext: McpCallerContext
-}): Promise<BuiltCapabilityRegistry> {
+export const getCapabilityRegistryForContext = Effect.fn(
+	'registry.getCapabilityRegistryForContext',
+)(function* (input: { env: Env; callerContext: McpCallerContext }) {
 	// MCP servers (and their hub connections) are org-owned. Use the bound
 	// org — the same owner mcpServerList, kody.mcp metadata, and tool calls
 	// already use — not the acting person's personal org. After an org
@@ -175,59 +173,58 @@ export async function getCapabilityRegistryForContext(input: {
 	// Start it with the static registry so those reads overlap the flag D1
 	// round trips. Dynamic registries reuse this result when the static
 	// registry already has a gated capability (the common case).
-	const staticRegistryPromise = getStaticRegistry()
-	const flagsPromise = staticRegistryPromise.then((registry) =>
-		resolveFeatureFlagsForRegistry({
+	const staticRegistryAndFlags = Effect.gen(function* () {
+		const registry = yield* getStaticRegistry()
+		const featureFlags = yield* resolveFeatureFlagsForRegistry({
 			env: input.env,
 			callerContext: input.callerContext,
 			registry,
-		}),
-	)
-	// MCP ref reads sit between this start and the await. Observe a rejection
-	// now; awaiting `flagsPromise` later still throws.
-	void flagsPromise.catch(() => {})
+		})
+		return { registry, featureFlags }
+	})
 	if (!ownerId) {
+		const { registry, featureFlags } = yield* staticRegistryAndFlags
 		return filterRegistryForContext({
-			registry: await staticRegistryPromise,
+			registry,
 			callerContext: input.callerContext,
-			featureFlags: await flagsPromise,
+			featureFlags,
 		})
 	}
-	const mcpServerRefs = await loadEnabledMcpServerRefs({
-		env: input.env,
-		userId: ownerId,
-	})
-	if (mcpServerRefs.length === 0) {
-		return filterRegistryForContext({
-			registry: await staticRegistryPromise,
-			callerContext: input.callerContext,
-			featureFlags: await flagsPromise,
+	const dynamicRegistry = Effect.gen(function* () {
+		const mcpServerRefs = yield* loadEnabledMcpServerRefs({
+			env: input.env,
+			userId: ownerId,
 		})
-	}
-	const mcpServerSnapshots = await loadMcpServerSnapshots({
-		env: input.env,
-		userId: ownerId,
-		refs: mcpServerRefs,
-	})
-	const cacheKey = createCapabilityRegistryCacheKey({
-		userId: ownerId,
-		mcpServerRefs,
-		mcpServerSnapshots,
-	})
-	const registry = await capabilityRegistryCache.getOrCreate({
-		cacheKey,
-		create: () =>
+		if (mcpServerRefs.length === 0) return null
+		const mcpServerSnapshots = yield* loadMcpServerSnapshots({
+			env: input.env,
+			userId: ownerId,
+			refs: mcpServerRefs,
+		})
+		const cacheKey = createCapabilityRegistryCacheKey({
+			userId: ownerId,
+			mcpServerRefs,
+			mcpServerSnapshots,
+		})
+		return yield* capabilityRegistryCache.getOrCreate(
+			cacheKey,
 			buildCapabilityRegistryForDynamicSources({
 				mcpServerRefs,
 				mcpServerSnapshots,
 			}),
+		)
 	})
-	let featureFlags = await flagsPromise
+	const [staticResult, dynamicResult] = yield* Effect.all(
+		[staticRegistryAndFlags, dynamicRegistry],
+		{ concurrency: 2 },
+	)
+	const registry = dynamicResult ?? staticResult.registry
+	let featureFlags = staticResult.featureFlags
 	if (
 		featureFlags == null &&
 		registry.capabilityList.some((capability) => capability.featureFlag)
 	) {
-		featureFlags = await resolveCallerFeatureFlags(
+		featureFlags = yield* resolveCallerFeatureFlags(
 			input.env,
 			input.callerContext,
 		)
@@ -237,4 +234,4 @@ export async function getCapabilityRegistryForContext(input: {
 		callerContext: input.callerContext,
 		featureFlags,
 	})
-}
+})

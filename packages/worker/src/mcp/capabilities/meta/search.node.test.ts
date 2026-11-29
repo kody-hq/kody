@@ -1,3 +1,5 @@
+import type * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -148,7 +150,7 @@ vi.mock('#mcp/capabilities/access-control.ts', async (importOriginal) => {
 			...args: Parameters<typeof actual.resolveCallerFeatureFlags>
 		) => {
 			if (mockFeatureFlags.override) return mockFeatureFlags.override
-			return actual.resolveCallerFeatureFlags(...args)
+			return runCapabilityEffect(actual.resolveCallerFeatureFlags(...args))
 		},
 		resolveCallerFeatureFlagEvaluations: async (
 			...args: Parameters<typeof actual.resolveCallerFeatureFlagEvaluations>
@@ -159,11 +161,13 @@ vi.mock('#mcp/capabilities/access-control.ts', async (importOriginal) => {
 						key,
 						{ enabled, source: 'global' as const },
 					]),
-				) as Awaited<
+				) as Effect.Success<
 					ReturnType<typeof actual.resolveCallerFeatureFlagEvaluations>
 				>
 			}
-			return actual.resolveCallerFeatureFlagEvaluations(...args)
+			return runCapabilityEffect(
+				actual.resolveCallerFeatureFlagEvaluations(...args),
+			)
 		},
 	}
 })
@@ -239,50 +243,60 @@ test('meta search wires exact package identity, hidden gating, and natural-langu
 		username: 'user',
 	})
 
-	const byAccountUrl = await searchCapability.handler(
-		{
-			query: `https://heykody.dev/account/packages/${packageId}`,
-			conversationId: 'meta-account-url',
-		},
-		context,
+	const byAccountUrl = await runCapabilityEffect(
+		searchCapability.handler(
+			{
+				query: `https://heykody.dev/account/packages/${packageId}`,
+				conversationId: 'meta-account-url',
+			},
+			context,
+		),
 	)
 	expect(byAccountUrl.matches).toMatchObject([
 		{ type: 'package', packageId, hidden: false },
 	])
 
-	const byHostedUrl = await searchCapability.handler(
-		{
-			query: '/@user/packages/daily-notes',
-			conversationId: 'meta-hosted-url',
-		},
-		context,
+	const byHostedUrl = await runCapabilityEffect(
+		searchCapability.handler(
+			{
+				query: '/@user/packages/daily-notes',
+				conversationId: 'meta-hosted-url',
+			},
+			context,
+		),
 	)
 	expect(byHostedUrl.matches).toMatchObject([
 		{ type: 'package', packageId, kodyId: 'daily-notes' },
 	])
 
-	const hidden = await searchCapability.handler(
-		{ query: packageId, conversationId: 'meta-hidden' },
-		context,
+	const hidden = await runCapabilityEffect(
+		searchCapability.handler(
+			{ query: packageId, conversationId: 'meta-hidden' },
+			context,
+		),
 	)
 	expect(hidden.matches).toEqual([])
 	expect(hidden.telemetry?.jevRerank).toBeUndefined()
 	expect(hidden.phaseTimings?.jevRerankMs).toBeUndefined()
-	const included = await searchCapability.handler(
-		{
-			query: packageId,
-			includeHiddenPackages: true,
-			conversationId: 'meta-hidden-included',
-		},
-		context,
+	const included = await runCapabilityEffect(
+		searchCapability.handler(
+			{
+				query: packageId,
+				includeHiddenPackages: true,
+				conversationId: 'meta-hidden-included',
+			},
+			context,
+		),
 	)
 	expect(included.matches).toMatchObject([
 		{ type: 'package', packageId, hidden: true },
 	])
 
-	const naturalLanguage = await searchCapability.handler(
-		{ query: 'search docs', conversationId: 'meta-natural-language' },
-		context,
+	const naturalLanguage = await runCapabilityEffect(
+		searchCapability.handler(
+			{ query: 'search docs', conversationId: 'meta-natural-language' },
+			context,
+		),
 	)
 	expect(naturalLanguage.matches).toMatchObject([
 		{ type: 'capability', entityRef: 'capability:search_docs' },
@@ -295,9 +309,11 @@ test('meta search wires exact package identity, hidden gating, and natural-langu
 	expect(naturalLanguage.phaseTimings?.jevRerankMs).toEqual(expect.any(Number))
 
 	await expect(
-		searchCapability.handler(
-			{ query: packageId, conversationId: 'meta-unauthenticated' },
-			createContext(null),
+		runCapabilityEffect(
+			searchCapability.handler(
+				{ query: packageId, conversationId: 'meta-unauthenticated' },
+				createContext(null),
+			),
 		),
 	).rejects.toThrow(/Authenticated MCP user is required/)
 
@@ -320,9 +336,11 @@ test('meta search wires exact package identity, hidden gating, and natural-langu
 
 	mockUserPlan.plan = 'standard'
 	try {
-		const jevEnabled = await searchCapability.handler(
-			{ query: 'search docs', conversationId: 'meta-jev-timing' },
-			context,
+		const jevEnabled = await runCapabilityEffect(
+			searchCapability.handler(
+				{ query: 'search docs', conversationId: 'meta-jev-timing' },
+				context,
+			),
 		)
 		const jevEntry = jevEnabled.serverTiming?.find(
 			(entry) => entry.name === 'jevRerank',
@@ -362,9 +380,11 @@ test('meta search supports domain browsing and empty discovery', async () => {
 		username: 'user',
 	})
 
-	const browse = await searchCapability.handler(
-		{ domain: 'meta', conversationId: 'meta-domain-browse' },
-		context,
+	const browse = await runCapabilityEffect(
+		searchCapability.handler(
+			{ domain: 'meta', conversationId: 'meta-domain-browse' },
+			context,
+		),
 	)
 	expect(browse.matches).toEqual([
 		expect.objectContaining({
@@ -376,9 +396,8 @@ test('meta search supports domain browsing and empty discovery', async () => {
 
 	const memoryCallsBeforeEmpty =
 		mockModule.loadRelevantMemoriesForTool.mock.calls.length
-	const empty = await searchCapability.handler(
-		{ conversationId: 'meta-empty-index' },
-		context,
+	const empty = await runCapabilityEffect(
+		searchCapability.handler({ conversationId: 'meta-empty-index' }, context),
 	)
 	expect(empty.matches).toEqual([
 		expect.objectContaining({

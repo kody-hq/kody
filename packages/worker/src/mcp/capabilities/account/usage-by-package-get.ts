@@ -1,3 +1,11 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -136,70 +144,86 @@ export const usageByPackageGetCapability = defineDomainCapability(
 					'Which connections (MCP agent, Kody CLI, API token, Automation) started the most Ad hoc workers: Worker compute units since sinceDay, heaviest first, including units inside the include. Covers at most the last 14 days of this month.',
 				),
 		}),
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			const db = ctx.env.APP_DB
-			const now = new Date()
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
-			const teamSlug =
-				ownerId === personalOrgIdForPerson(user)
-					? null
-					: ctx.callerContext.request?.org.slug?.trim() || null
-			const entitlement = await getUserEntitlement(db, {
-				userId: ownerId,
-				email: entitlementEmailForOwner(ctx.callerContext, ownerId),
-			})
-			const [computeOverage, username] = await Promise.all([
-				readAccountComputeOverage({
-					db,
-					stableUserId: ownerId,
-					plan: entitlement.plan,
-					ladder: entitlement.ladder,
-					creditWallet: entitlement.creditWallet,
-					limitOverrides: entitlement.limitOverrides,
-					now,
-				}),
-				teamSlug ??
-					resolvePublicUsername({
-						db,
-						username: user.username,
-						email: user.email,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				const db = ctx.env.APP_DB
+				const now = new Date(yield* Clock.currentTimeMillis)
+				const ownerId = ownerIdFromCaller(ctx.callerContext)
+				const teamSlug =
+					ownerId === personalOrgIdForPerson(user)
+						? null
+						: ctx.callerContext.request?.org.slug?.trim() || null
+				const entitlement = yield* legacy('getUserEntitlement', () =>
+					getUserEntitlement(db, {
+						userId: ownerId,
+						email: entitlementEmailForOwner(ctx.callerContext, ownerId),
 					}),
-			])
-			if (!username) {
-				throw new Error(
-					'Authenticated MCP user username is required for usage attribution.',
 				)
-			}
-			const breakdown = await loadCreditAttributionBreakdown({
-				db,
-				stableUserId: ownerId,
-				username,
-				computeOverage,
-				now,
-			})
-			const packageId = args.packageId
-			if (!packageId) return breakdown
-			const row = creditAttributionForPackage(breakdown, packageId)
-			if (!row) {
-				return {
-					month: breakdown.month,
-					totalCreditsMicroUsd: breakdown.totalCreditsMicroUsd,
-					rows: [],
+				const [computeOverage, username] = yield* Effect.all(
+					[
+						legacy('readAccountComputeOverage', () =>
+							readAccountComputeOverage({
+								db,
+								stableUserId: ownerId,
+								plan: entitlement.plan,
+								ladder: entitlement.ladder,
+								creditWallet: entitlement.creditWallet,
+								limitOverrides: entitlement.limitOverrides,
+								now,
+							}),
+						),
+						teamSlug !== null
+							? Effect.succeed(teamSlug)
+							: legacy('resolvePublicUsername', () =>
+									resolvePublicUsername({
+										db,
+										username: user.username,
+										email: user.email,
+									}),
+								),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				if (!username) {
+					return yield* Effect.fail(
+						new Error(
+							'Authenticated MCP user username is required for usage attribution.',
+						),
+					)
 				}
-			}
-			return {
-				month: breakdown.month,
-				totalCreditsMicroUsd: breakdown.totalCreditsMicroUsd,
-				rows: [
-					await enrichUnspentPackageAttributionRow({
+				const breakdown = yield* legacy('loadCreditAttributionBreakdown', () =>
+					loadCreditAttributionBreakdown({
 						db,
 						stableUserId: ownerId,
 						username,
-						row,
+						computeOverage,
+						now,
 					}),
-				],
-			}
+				)
+				const packageId = args.packageId
+				if (!packageId) return breakdown
+				const row = creditAttributionForPackage(breakdown, packageId)
+				if (!row) {
+					return {
+						month: breakdown.month,
+						totalCreditsMicroUsd: breakdown.totalCreditsMicroUsd,
+						rows: [],
+					}
+				}
+				return {
+					month: breakdown.month,
+					totalCreditsMicroUsd: breakdown.totalCreditsMicroUsd,
+					rows: [
+						yield* enrichUnspentPackageAttributionRow({
+							db,
+							stableUserId: ownerId,
+							username,
+							row,
+						}),
+					],
+				}
+			})
 		},
 	},
 )
@@ -209,21 +233,33 @@ export const usageByPackageGetCapability = defineDomainCapability(
  * raw package id as the name and a null href. Restore the saved package label
  * and community link the same way the package settings page does.
  */
-async function enrichUnspentPackageAttributionRow(input: {
+const enrichUnspentPackageAttributionRow: (input: {
 	db: D1Database
 	stableUserId: string
 	username: string
 	row: CreditAttributionRow
-}): Promise<CreditAttributionRow> {
+}) => Effect.Effect<CreditAttributionRow, unknown> = Effect.fn(
+	'account.usage-by-package-get.enrichUnspentPackageAttributionRow',
+)(function* (input: {
+	db: D1Database
+	stableUserId: string
+	username: string
+	row: CreditAttributionRow
+}) {
 	const { row } = input
 	if (row.isAdHoc) return row
 	if (row.name !== row.packageId && row.href) return row
-	const saved = await input.db
-		.prepare(
-			`SELECT kody_id, name FROM saved_packages WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(row.packageId, input.stableUserId)
-		.first<{ kody_id: string; name: string }>()
+	const saved = yield* outbound(
+		'account.usage-by-package-get.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT kody_id, name FROM saved_packages WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(row.packageId, input.stableUserId)
+				.first<{ kody_id: string; name: string }>(),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 	if (!saved) return row
 	return {
 		...row,
@@ -233,4 +269,4 @@ async function enrichUnspentPackageAttributionRow(input: {
 			kodyId: saved.kody_id,
 		}),
 	}
-}
+})

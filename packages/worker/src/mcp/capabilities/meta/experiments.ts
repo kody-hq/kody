@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -30,25 +32,38 @@ const experimentSchema = z.object({
 	manage_url: z.string().describe('Experiments page with every toggle.'),
 })
 
-async function requirePerson(ctx: CapabilityContext) {
+const requirePerson = Effect.fn('meta.experiments.requirePerson')(function* (
+	ctx: CapabilityContext,
+) {
 	const request = requireMcpRequest(ctx.callerContext)
-	if (!request.actor) {
-		throw new McpCallerError(
-			'Experiments belong to a person. Sign in as a person, not a team org or service token.',
+	const actor = request.actor
+	if (!actor) {
+		return yield* Effect.fail(
+			new McpCallerError(
+				'Experiments belong to a person. Sign in as a person, not a team org or service token.',
+			),
 		)
 	}
-	const userId = await readUserIdForPerson(ctx.env.APP_DB, request.actor.userId)
+	const userId = yield* legacy('readUserIdForPerson', () =>
+		readUserIdForPerson(ctx.env.APP_DB, actor.userId),
+	)
 	if (userId === null) {
-		throw new McpCallerError('No Kody account for this person.')
+		return yield* Effect.fail(
+			new McpCallerError('No Kody account for this person.'),
+		)
 	}
 	return { request, userId }
-}
+})
 
-async function listFor(ctx: CapabilityContext, userId: number, orgId: string) {
+const listFor = Effect.fn('meta.experiments.listFor')(function* (
+	ctx: CapabilityContext,
+	userId: number,
+	orgId: string,
+) {
 	const base = ctx.callerContext.baseUrl
-	return (
-		await listSelfServeExperimentsForUser(ctx.env.APP_DB, userId, orgId)
-	).map((experiment) => ({
+	return (yield* legacy('listSelfServeExperimentsForUser', () =>
+		listSelfServeExperimentsForUser(ctx.env.APP_DB, userId, orgId),
+	)).map((experiment) => ({
 		id: experiment.id,
 		title: experiment.title,
 		summary: experiment.summary,
@@ -58,7 +73,7 @@ async function listFor(ctx: CapabilityContext, userId: number, orgId: string) {
 		docs_url: new URL(experiment.docsPath, base).href,
 		manage_url: new URL('/account/experiments', base).href,
 	}))
-}
+})
 
 export const experimentListCapability = defineDomainCapability(
 	capabilityDomainNames.meta,
@@ -86,9 +101,11 @@ export const experimentListCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: emptyCapabilityInputSchema,
 		outputSchema: z.object({ experiments: z.array(experimentSchema) }),
-		async handler(_args, ctx: CapabilityContext) {
-			const { request, userId } = await requirePerson(ctx)
-			return { experiments: await listFor(ctx, userId, request.org.id) }
+		handler(_args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				const { request, userId } = yield* requirePerson(ctx)
+				return { experiments: yield* listFor(ctx, userId, request.org.id) }
+			})
 		},
 	},
 )
@@ -124,29 +141,34 @@ export const experimentSetCapability = defineDomainCapability(
 			enabled: z.boolean().describe('true turns it on, false turns it off.'),
 		}),
 		outputSchema: experimentSchema,
-		async handler(args, ctx: CapabilityContext) {
-			const { request, userId } = await requirePerson(ctx)
-			const definition = await setSelfServeExperimentForUser(ctx.env.APP_DB, {
-				userId,
-				id: args.experiment,
-				enabled: args.enabled,
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				const { request, userId } = yield* requirePerson(ctx)
+				const definition = yield* legacy('setSelfServeExperimentForUser', () =>
+					setSelfServeExperimentForUser(ctx.env.APP_DB, {
+						userId,
+						id: args.experiment,
+						enabled: args.enabled,
+					}),
+				)
+				void logAuditEvent({
+					db: auditDatabaseFromEnv(ctx.env),
+					category: 'account',
+					action: args.enabled
+						? 'feature_flag_self_opt_in'
+						: 'feature_flag_self_opt_out',
+					result: 'success',
+					email: requireMcpUser(ctx.callerContext).email,
+					path: '/mcp',
+					reason: `key=${definition.flagKey}`,
+				})
+				const state = (yield* listFor(ctx, userId, request.org.id)).find(
+					(experiment) => experiment.id === args.experiment,
+				)
+				if (!state)
+					return yield* Effect.fail(new McpCallerError('Unknown experiment.'))
+				return state
 			})
-			void logAuditEvent({
-				db: auditDatabaseFromEnv(ctx.env),
-				category: 'account',
-				action: args.enabled
-					? 'feature_flag_self_opt_in'
-					: 'feature_flag_self_opt_out',
-				result: 'success',
-				email: requireMcpUser(ctx.callerContext).email,
-				path: '/mcp',
-				reason: `key=${definition.flagKey}`,
-			})
-			const state = (await listFor(ctx, userId, request.org.id)).find(
-				(experiment) => experiment.id === args.experiment,
-			)
-			if (!state) throw new McpCallerError('Unknown experiment.')
-			return state
 		},
 	},
 )

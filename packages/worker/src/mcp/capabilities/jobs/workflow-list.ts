@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -198,49 +205,58 @@ export const workflowListCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: workflowRunListInputSchema,
 		outputSchema: workflowRunListOutputSchema,
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			await authorizeOrgWide(
-				{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-				'job:read',
-			)
-			const { listWorkflowRunPageForUser } =
-				await import('#worker/package-runtime/package-workflows.ts')
-			const page = await listWorkflowRunPageForUser({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				limit: args.limit,
-				cursor: args.cursor ?? null,
-				filter: {
-					workflowId: args.workflow_id ?? null,
-					status: args.status ?? null,
-					packageId: args.package_id ?? null,
-					since: args.since ?? null,
-				},
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				yield* legacy('authorizeOrgWide', () =>
+					authorizeOrgWide(
+						{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+						'job:read',
+					),
+				)
+				const { listWorkflowRunPageForUser } = yield* outbound(
+					'jobs.workflow-list.call',
+					() => import('#worker/package-runtime/package-workflows.ts'),
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
+				const page = yield* legacy('listWorkflowRunPageForUser', () =>
+					listWorkflowRunPageForUser({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						limit: args.limit,
+						cursor: args.cursor ?? null,
+						filter: {
+							workflowId: args.workflow_id ?? null,
+							status: args.status ?? null,
+							packageId: args.package_id ?? null,
+							since: args.since ?? null,
+						},
+					}),
+				)
+				return {
+					next_cursor: page.nextCursor,
+					workflows: page.workflows.map((workflow) => ({
+						id: workflow.id,
+						source_type: workflow.sourceType,
+						package_id: workflow.packageId,
+						kody_id: workflow.kodyId,
+						source_id: workflow.sourceId,
+						workflow_name: workflow.workflowName,
+						export_name: workflow.exportName,
+						idempotency_key: workflow.idempotencyKey,
+						run_at: workflow.runAt,
+						plan_date: workflow.planDate,
+						status: workflow.status,
+						created_at: workflow.createdAt,
+						updated_at: workflow.updatedAt,
+						completed_at: workflow.completedAt,
+						last_error: workflow.lastError,
+						enqueued_commit: workflow.enqueuedCommit,
+						source_revision: workflow.sourceRevision,
+						progress: workflow.progress ?? null,
+					})),
+				}
 			})
-			return {
-				next_cursor: page.nextCursor,
-				workflows: page.workflows.map((workflow) => ({
-					id: workflow.id,
-					source_type: workflow.sourceType,
-					package_id: workflow.packageId,
-					kody_id: workflow.kodyId,
-					source_id: workflow.sourceId,
-					workflow_name: workflow.workflowName,
-					export_name: workflow.exportName,
-					idempotency_key: workflow.idempotencyKey,
-					run_at: workflow.runAt,
-					plan_date: workflow.planDate,
-					status: workflow.status,
-					created_at: workflow.createdAt,
-					updated_at: workflow.updatedAt,
-					completed_at: workflow.completedAt,
-					last_error: workflow.lastError,
-					enqueued_commit: workflow.enqueuedCommit,
-					source_revision: workflow.sourceRevision,
-					progress: workflow.progress ?? null,
-				})),
-			}
 		},
 	},
 )

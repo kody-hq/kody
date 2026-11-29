@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { normalizeMcpServerName } from '@kody-internal/shared/mcp-servers.ts'
@@ -120,55 +124,94 @@ export function buildMcpServerStatusView(input: {
 	}
 }
 
-export async function loadMcpClientHubSnapshotOrNull(input: {
+export const loadMcpClientHubSnapshotOrNull = Effect.fn(
+	'mcp-servers.shared.loadMcpClientHubSnapshotOrNull',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	try {
-		return await getCachedMcpClientHubSnapshot(input)
-	} catch {
-		return null
+	{
+		const tryExit = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* legacy('getCachedMcpClientHubSnapshot', () =>
+					getCachedMcpClientHubSnapshot(input),
+				)
+			}),
+		)
+		if (Exit.isFailure(tryExit)) {
+			if (Cause.hasInterrupts(tryExit.cause))
+				return yield* Effect.failCause(tryExit.cause)
+
+			return null
+		} else {
+			return tryExit.value
+		}
 	}
-}
+})
 
 /** Resolve a saved MCP server setting by exact id or (normalized) name. */
-export async function resolveMcpServerSetting(input: {
+export const resolveMcpServerSetting: (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	server: string
-}): Promise<McpServerSettingMetadata> {
+}) => Effect.Effect<McpServerSettingMetadata, unknown> = Effect.fn(
+	'mcp-servers.shared.resolveMcpServerSetting',
+)(function* (input: {
+	env: Pick<Env, 'APP_DB'>
+	userId: OwnerId
+	server: string
+}) {
 	const identifier = input.server.trim()
 	if (!identifier) {
-		throw new McpCallerError('Provide the MCP server id or name in "server".')
+		return yield* Effect.fail(
+			new McpCallerError('Provide the MCP server id or name in "server".'),
+		)
 	}
-	const byId = await getMcpServerSettingById({
-		env: input.env,
-		userId: input.userId,
-		id: identifier,
-	})
+	const byId = yield* legacy('getMcpServerSettingById', () =>
+		getMcpServerSettingById({
+			env: input.env,
+			userId: input.userId,
+			id: identifier,
+		}),
+	)
 	if (byId) return byId
-	const settings = await listMcpServerSettings({
-		env: input.env,
-		userId: input.userId,
-	})
+	const settings = yield* legacy('listMcpServerSettings', () =>
+		listMcpServerSettings({
+			env: input.env,
+			userId: input.userId,
+		}),
+	)
 	const normalized = normalizeMcpServerName(identifier)
 	const byName = settings.find((setting) => setting.name === normalized)
 	if (byName) return byName
 	const available = settings.map((setting) => setting.name).join(', ') || 'none'
 	// Unknown id/name is a caller mistake (stale name, typo). Keep it off Sentry.
-	throw new McpCallerError(
-		`No MCP server matches "${identifier}". Saved servers: ${available}.`,
+	return yield* Effect.fail(
+		new McpCallerError(
+			`No MCP server matches "${identifier}". Saved servers: ${available}.`,
+		),
 	)
-}
+})
 
-export async function loadMcpClientHubReadSnapshotOrNull(input: {
-	env: Env
-	userId: OwnerId
-}) {
-	try {
-		return await getCachedMcpClientHubReadSnapshot(input)
-	} catch {
-		return null
+export const loadMcpClientHubReadSnapshotOrNull = Effect.fn(
+	'mcp-servers.shared.loadMcpClientHubReadSnapshotOrNull',
+)(function* (input: { env: Env; userId: OwnerId }) {
+	{
+		const tryExit = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* legacy('getCachedMcpClientHubReadSnapshot', () =>
+					getCachedMcpClientHubReadSnapshot(input),
+				)
+			}),
+		)
+		if (Exit.isFailure(tryExit)) {
+			if (Cause.hasInterrupts(tryExit.cause))
+				return yield* Effect.failCause(tryExit.cause)
+
+			return null
+		} else {
+			return tryExit.value
+		}
 	}
-}
+})

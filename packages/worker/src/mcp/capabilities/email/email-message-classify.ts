@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { authorizeEmailMessageChange } from '#worker/email/authorize-email-message.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -70,61 +72,73 @@ export const emailMessageClassifyCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: emailMessageTriageInputSchema,
 		outputSchema: emailMessageTriageOutputSchema,
-		async handler(args, ctx) {
-			const user = await requireVerifiedEmailAccountUser(ctx)
-			const ownerId = emailOwnerOrgId(ctx, user)
-			if (ownerId === systemEmailOwnerId) {
-				throw new McpCallerError(
-					'System inbox messages are triaged with adminSystemEmailClassify.',
-				)
-			}
-			const change = {
-				messageId: args.message_id,
-				classification: args.classification,
-				archived: args.archived,
-			}
-			const message = await authorizeEmailMessageChange({
-				env: ctx.env,
-				request: ctx.callerContext.request,
-				ownerId,
-				messageId: args.message_id,
-				permission: 'email:write',
-			})
-			const updated = message
-				? await setEmailMessageClassification({
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = yield* requireVerifiedEmailAccountUser(ctx)
+				const ownerId = emailOwnerOrgId(ctx, user)
+				if (ownerId === systemEmailOwnerId) {
+					return yield* Effect.fail(
+						new McpCallerError(
+							'System inbox messages are triaged with adminSystemEmailClassify.',
+						),
+					)
+				}
+				const change = {
+					messageId: args.message_id,
+					classification: args.classification,
+					archived: args.archived,
+				}
+				const message = yield* legacy('authorizeEmailMessageChange', () =>
+					authorizeEmailMessageChange({
 						env: ctx.env,
-						db: ctx.env.APP_DB,
-						userId: ownerId,
+						request: ctx.callerContext.request,
+						ownerId,
 						messageId: args.message_id,
-						...(args.classification === undefined
-							? {}
-							: {
-									classification: args.classification,
-									classificationReason: manualEmailClassificationReason(
-										args.classification,
-									),
-								}),
-						archived: args.archived,
-					})
-				: false
-			await auditUserEmailMessageTriage({
-				env: ctx.env,
-				actorEmail: user.email,
-				path: '/mcp',
-				result: updated ? 'success' : 'failure',
-				change,
-				outcome: updated ? undefined : 'not_found',
+						permission: 'email:write',
+					}),
+				)
+				const updated = message
+					? yield* legacy('setEmailMessageClassification', () =>
+							setEmailMessageClassification({
+								env: ctx.env,
+								db: ctx.env.APP_DB,
+								userId: ownerId,
+								messageId: args.message_id,
+								...(args.classification === undefined
+									? {}
+									: {
+											classification: args.classification,
+											classificationReason: manualEmailClassificationReason(
+												args.classification,
+											),
+										}),
+								archived: args.archived,
+							}),
+						)
+					: false
+				yield* legacy('auditUserEmailMessageTriage', () =>
+					auditUserEmailMessageTriage({
+						env: ctx.env,
+						actorEmail: user.email,
+						path: '/mcp',
+						result: updated ? 'success' : 'failure',
+						change,
+						outcome: updated ? undefined : 'not_found',
+					}),
+				)
+				if (!updated) {
+					return yield* Effect.fail(
+						new McpCallerError(`Email message not found: ${args.message_id}`),
+					)
+				}
+				return {
+					message_id: args.message_id,
+					...(args.classification === undefined
+						? {}
+						: { classification: args.classification }),
+					...(args.archived === undefined ? {} : { archived: args.archived }),
+				}
 			})
-			if (!updated) {
-				throw new McpCallerError(`Email message not found: ${args.message_id}`)
-			}
-			return {
-				message_id: args.message_id,
-				...(args.classification === undefined
-					? {}
-					: { classification: args.classification }),
-				...(args.archived === undefined ? {} : { archived: args.archived }),
-			}
 		},
 	},
 )

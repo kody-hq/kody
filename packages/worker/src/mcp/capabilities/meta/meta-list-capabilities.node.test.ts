@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -85,25 +86,27 @@ test('metaListCapabilities keeps team MCP tools when visibility uses the bound o
 		ref: { name: teamServerName },
 		toolName: teamToolName,
 	})
-	const result = await metaListCapabilitiesCapability.handler(
-		{ domain: `mcp:${teamServerName}` },
-		{
-			env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://kody.example',
-				user: {
-					userId: personId,
-					email: 'brad@example.com',
-					displayName: 'brad',
-					roles: ['user'],
-				},
-				orgBinding: {
-					org: { id: teamOrgId, slug: 'haveman' },
-					role: 'owner',
-				},
-			}),
-		},
+	const result = await runCapabilityEffect(
+		metaListCapabilitiesCapability.handler(
+			{ domain: `mcp:${teamServerName}` },
+			{
+				env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://kody.example',
+					user: {
+						userId: personId,
+						email: 'brad@example.com',
+						displayName: 'brad',
+						roles: ['user'],
+					},
+					orgBinding: {
+						org: { id: teamOrgId, slug: 'haveman' },
+						role: 'owner',
+					},
+				}),
+			},
+		),
 	)
 
 	expect(visibilityOwnerIds).toEqual([teamOrgId])

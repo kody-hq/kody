@@ -1,3 +1,12 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -184,7 +193,7 @@ export const searchCapability = defineDomainCapability(
 				),
 		}),
 		outputSchema: searchOutputSchema,
-		async handler(
+		handler(
 			args: {
 				query?: string
 				domain?: string
@@ -195,109 +204,137 @@ export const searchCapability = defineDomainCapability(
 			},
 			ctx: CapabilityContext,
 		) {
-			const query = args.query?.trim() ?? ''
-			const domainFilter = args.domain?.trim() || undefined
-			const conversationId = resolveConversationId(args.conversationId)
-			// person-keyed (not personal org): metering / conversation identity
-			const userId = ctx.callerContext.user
-				? personalOrgId(ctx.callerContext.user.userId)
-				: null
-			const includeHiddenPackages = !!args.includeHiddenPackages
-			const startedAt = performance.now()
-			// Deliberately dynamic: search-execution loads the capability registry,
-			// which includes this meta capability.
-			const { executeSearchList } =
-				await import('#mcp/tools/search-execution.ts')
-			const execution = await runWithSearchDeadline((signal) =>
-				executeSearchList({
-					signal,
-					env: ctx.env,
-					callerContext: ctx.callerContext,
-					conversationId,
-					query,
-					...(args.query !== undefined ? { memoryQuery: args.query } : {}),
-					limit: normalizeLimit(
-						args.limit,
-						domainFilter && !query ? domainBrowseDefaultLimit : undefined,
+			return Effect.gen(function* () {
+				const query = args.query?.trim() ?? ''
+				const domainFilter = args.domain?.trim() || undefined
+				const conversationId = resolveConversationId(args.conversationId)
+				// person-keyed (not personal org): metering / conversation identity
+				const userId = ctx.callerContext.user
+					? personalOrgId(ctx.callerContext.user.userId)
+					: null
+				const includeHiddenPackages = !!args.includeHiddenPackages
+				const startedAt = performance.now()
+				// Deliberately dynamic: search-execution loads the capability registry,
+				// which includes this meta capability.
+				const { executeSearchList } = yield* outbound(
+					'meta.search.call',
+					() => import('#mcp/tools/search-execution.ts'),
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
+				const execution = yield* legacy('runWithSearchDeadline', () =>
+					runWithSearchDeadline((signal) =>
+						executeSearchList({
+							signal,
+							env: ctx.env,
+							callerContext: ctx.callerContext,
+							conversationId,
+							query,
+							...(args.query !== undefined ? { memoryQuery: args.query } : {}),
+							limit: normalizeLimit(
+								args.limit,
+								domainFilter && !query ? domainBrowseDefaultLimit : undefined,
+							),
+							userId,
+							includeHiddenPackages,
+							memoryContext: args.memoryContext,
+							...(domainFilter ? { domain: domainFilter } : {}),
+						}),
 					),
-					userId,
-					includeHiddenPackages,
-					memoryContext: args.memoryContext,
-					...(domainFilter ? { domain: domainFilter } : {}),
-				}),
-			)
-			const contextNotices = await searchContextNotices(ctx)
-			const jevRerank = execution.result.telemetry.jevRerank
-			const jevRerankMs = execution.result.phaseTimings.jevRerankMs
-			const serverTiming = toSearchServerTiming({
-				phaseTimings: reconcileSearchPhaseTimings({
-					durationMs: elapsedMs(startedAt),
-					phaseTimings: {
-						...execution.result.phaseTimings,
-						...execution.phaseTimings,
-					},
-				}),
-				jevRerank,
+				)
+				const contextNotices = yield* searchContextNotices(ctx)
+				const jevRerank = execution.result.telemetry.jevRerank
+				const jevRerankMs = execution.result.phaseTimings.jevRerankMs
+				const serverTiming = toSearchServerTiming({
+					phaseTimings: reconcileSearchPhaseTimings({
+						durationMs: elapsedMs(startedAt),
+						phaseTimings: {
+							...execution.result.phaseTimings,
+							...execution.phaseTimings,
+						},
+					}),
+					jevRerank,
+				})
+				return {
+					conversationId,
+					matches: toSlimStructuredMatches({
+						matches: execution.result.matches,
+						baseUrl: ctx.callerContext.baseUrl,
+						username: execution.username,
+					}) as Array<SlimSearchMatch>,
+					offline: execution.result.offline,
+					warnings: [
+						...execution.warnings,
+						...contextNotices.map((notice) => notice.summary),
+					],
+					...(contextNotices.length > 0 ? { notices: contextNotices } : {}),
+					...(execution.capabilityGuidance
+						? { guidance: execution.capabilityGuidance }
+						: {}),
+					...(execution.memorySettlement.memories
+						? {
+								memories: execution.memorySettlement.memories,
+							}
+						: {}),
+					...(jevRerank
+						? {
+								telemetry: { jevRerank },
+							}
+						: {}),
+					...(jevRerankMs != null
+						? {
+								phaseTimings: { jevRerankMs },
+							}
+						: {}),
+					...(serverTiming.length > 0 ? { serverTiming } : {}),
+				}
 			})
-			return {
-				conversationId,
-				matches: toSlimStructuredMatches({
-					matches: execution.result.matches,
-					baseUrl: ctx.callerContext.baseUrl,
-					username: execution.username,
-				}) as Array<SlimSearchMatch>,
-				offline: execution.result.offline,
-				warnings: [
-					...execution.warnings,
-					...contextNotices.map((notice) => notice.summary),
-				],
-				...(contextNotices.length > 0 ? { notices: contextNotices } : {}),
-				...(execution.capabilityGuidance
-					? { guidance: execution.capabilityGuidance }
-					: {}),
-				...(execution.memorySettlement.memories
-					? {
-							memories: execution.memorySettlement.memories,
-						}
-					: {}),
-				...(jevRerank
-					? {
-							telemetry: { jevRerank },
-						}
-					: {}),
-				...(jevRerankMs != null
-					? {
-							phaseTimings: { jevRerankMs },
-						}
-					: {}),
-				...(serverTiming.length > 0 ? { serverTiming } : {}),
-			}
 		},
 	},
 )
 
 /** Execution-context notices new to search for this caller (never recomputed here). */
-async function searchContextNotices(ctx: CapabilityContext) {
-	const userId = ctx.callerContext.user?.userId
-	const org = ctx.callerContext.request?.org
-	if (!userId || !org?.slug) return []
-	const slug = org.slug
-	try {
-		const { takeUndeliveredNotices, noticePayload } =
-			await import('#worker/execution-contexts/notices.ts')
-		const { orgResourcePath } = await import('#universal/org-pages.ts')
-		const notices = await takeUndeliveredNotices(ctx.env.APP_DB, {
-			userId,
-			orgId: org.id,
-			surface: 'search',
-		})
-		return notices.map((notice) =>
-			noticePayload(
-				notice,
-				`${ctx.callerContext.baseUrl}${orgResourcePath(slug, 'execution-contexts', notice.contextId)}`,
-			),
-		)
-	} catch {
-		return []
-	}
-}
+const searchContextNotices = Effect.fn('meta.search.searchContextNotices')(
+	function* (ctx: CapabilityContext) {
+		const userId = ctx.callerContext.user?.userId
+		const org = ctx.callerContext.request?.org
+		if (!userId || !org?.slug) return []
+		const slug = org.slug
+		{
+			const tryExit = yield* Effect.exit(
+				Effect.gen(function* () {
+					const { takeUndeliveredNotices, noticePayload } = yield* outbound(
+						'meta.search.call',
+						() => import('#worker/execution-contexts/notices.ts'),
+						{ timeout: Duration.infinity },
+					).pipe(Effect.mapError(outboundCause))
+					const { orgResourcePath } = yield* outbound(
+						'meta.search.call',
+						() => import('#universal/org-pages.ts'),
+						{ timeout: Duration.infinity },
+					).pipe(Effect.mapError(outboundCause))
+					const notices = yield* legacy('takeUndeliveredNotices', () =>
+						takeUndeliveredNotices(ctx.env.APP_DB, {
+							userId,
+							orgId: org.id,
+							surface: 'search',
+						}),
+					)
+					return notices.map((notice) =>
+						noticePayload(
+							notice,
+							`${ctx.callerContext.baseUrl}${orgResourcePath(slug, 'execution-contexts', notice.contextId)}`,
+						),
+					)
+				}),
+			)
+			if (Exit.isFailure(tryExit)) {
+				if (Cause.hasInterrupts(tryExit.cause))
+					return yield* Effect.failCause(tryExit.cause)
+
+				return []
+			} else {
+				return tryExit.value
+			}
+		}
+	},
+)

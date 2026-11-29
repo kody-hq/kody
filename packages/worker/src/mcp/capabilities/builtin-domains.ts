@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { importCapabilityManifest } from '#worker/capability-manifest-module.ts'
 import type { Capability, DomainSpec } from './types.ts'
 import { isolateMemo, isolateMemoByKey } from '#worker/isolate-memo.ts'
@@ -26,7 +28,7 @@ import { isolateMemo, isolateMemoByKey } from '#worker/isolate-memo.ts'
  * (`{domain}/shared.ts`) are the supported static entry points.
  *
  * For optional dynamic additions later: pass
- * `[...(await loadBuiltinDomains()), ...extraDomains]` where each extra domain
+ * `[...(yield* loadBuiltinDomains()), ...extraDomains]` where each extra domain
  * is a real `DomainSpec` with bundled `Capability` handlers.
  */
 export const builtinDomainModuleLoaders: Readonly<
@@ -72,39 +74,46 @@ const loadBuiltinDomainModuleMemo = isolateMemoByKey(
 )
 
 /** Loads and memoizes one domain's real definitions and handlers per isolate. */
-export function loadBuiltinDomainModule(name: string): Promise<DomainSpec> {
+export const loadBuiltinDomainModule = Effect.fn(
+	'builtinDomains.loadBuiltinDomainModule',
+)(function* (name: string) {
 	if (!Object.hasOwn(builtinDomainModuleLoaders, name)) {
-		return Promise.reject(new Error(`Unknown builtin domain "${name}"`))
+		return yield* Effect.fail(new Error(`Unknown builtin domain "${name}"`))
 	}
-	return loadBuiltinDomainModuleMemo(name)
-}
+	return yield* legacy('isolateMemoByKey.loadBuiltinDomainModule', () =>
+		loadBuiltinDomainModuleMemo(name),
+	)
+})
 
-async function loadBuiltinCapabilityHandler(
-	domainName: string,
-	capabilityName: string,
-): Promise<Capability['handler']> {
-	const domain = await loadBuiltinDomainModule(domainName)
+const loadBuiltinCapabilityHandler = Effect.fn(
+	'builtinDomains.loadBuiltinCapabilityHandler',
+)(function* (domainName: string, capabilityName: string) {
+	const domain = yield* loadBuiltinDomainModule(domainName)
 	const capability = domain.capabilities.find(
 		(candidate) => candidate.name === capabilityName,
 	)
 	if (!capability) {
-		throw new Error(
-			`Builtin capability "${capabilityName}" is missing from domain "${domainName}"; run npm run capabilities:manifest`,
+		return yield* Effect.fail(
+			new Error(
+				`Builtin capability "${capabilityName}" is missing from domain "${domainName}"; run npm run capabilities:manifest`,
+			),
 		)
 	}
 	return capability.handler
-}
+})
 
 function createLazyHandler(
 	domainName: string,
 	capabilityName: string,
 ): Capability['handler'] {
-	return async (args, ctx) =>
-		(await loadBuiltinCapabilityHandler(domainName, capabilityName))(args, ctx)
+	return (args, ctx) =>
+		loadBuiltinCapabilityHandler(domainName, capabilityName).pipe(
+			Effect.flatMap((handler) => handler(args, ctx)),
+		)
 }
 
 /** Loads memoized manifest definitions; their handlers load domains on demand. */
-export const loadBuiltinDomains: () => Promise<ReadonlyArray<DomainSpec>> =
+const loadBuiltinDomainsMemo: () => Promise<ReadonlyArray<DomainSpec>> =
 	isolateMemo(() =>
 		importCapabilityManifest().then(({ capabilityManifest }) =>
 			capabilityManifest.domains.map(
@@ -118,3 +127,6 @@ export const loadBuiltinDomains: () => Promise<ReadonlyArray<DomainSpec>> =
 			),
 		),
 	)
+
+export const loadBuiltinDomains = () =>
+	legacy('isolateMemo.loadBuiltinDomains', loadBuiltinDomainsMemo)

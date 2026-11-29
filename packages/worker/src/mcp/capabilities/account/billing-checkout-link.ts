@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -103,65 +106,73 @@ export const billingCheckoutLinkCapability = defineDomainCapability(
 					.describe('Why checkout does not apply, in plain words.'),
 			}),
 		]),
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			const request = requireMcpRequest(ctx.callerContext)
-			requireInteractiveMcpCaller(ctx.callerContext, runtimeCallerErrorMessage)
-			const decision = await evaluateCheckoutLink({
-				env: ctx.env,
-				userId: user.userId,
-				requestForOrg: (binding) =>
-					binding.org.id === request.org.id ? request : null,
-				org: args.org ?? request.org.slug,
-				plan: args.plan ?? 'pro',
-				interval: args.interval ?? 'month',
-				promoCode: args.promoCode,
-				baseUrl: ctx.callerContext.baseUrl,
-				now: new Date(),
-			})
-			if (!decision.ok) {
-				return {
-					ok: false as const,
-					reason: decision.paidPlan
-						? `${decision.reason} Use billingManageLink when the person needs that page.`
-						: decision.reason,
-				}
-			}
-			const url = new URL(
-				checkoutLinkPath({
-					orgSlug: decision.org.slug,
-					interval: decision.interval,
-				}),
-				ctx.callerContext.baseUrl,
-			).toString()
-			const offer = decision.offer
-				? {
-						applies: decision.offer.applies,
-						message: decision.offer.applies
-							? decision.offer.summary
-							: decision.offer.reason,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				const request = requireMcpRequest(ctx.callerContext)
+				requireInteractiveMcpCaller(
+					ctx.callerContext,
+					runtimeCallerErrorMessage,
+				)
+				const now = new Date(yield* Clock.currentTimeMillis)
+				const decision = yield* legacy('evaluateCheckoutLink', () =>
+					evaluateCheckoutLink({
+						env: ctx.env,
+						userId: user.userId,
+						requestForOrg: (binding) =>
+							binding.org.id === request.org.id ? request : null,
+						org: args.org ?? request.org.slug,
+						plan: args.plan ?? 'pro',
+						interval: args.interval ?? 'month',
+						promoCode: args.promoCode,
+						baseUrl: ctx.callerContext.baseUrl,
+						now,
+					}),
+				)
+				if (!decision.ok) {
+					return {
+						ok: false as const,
+						reason: decision.paidPlan
+							? `${decision.reason} Use billingManageLink when the person needs that page.`
+							: decision.reason,
 					}
-				: null
-			return {
-				ok: true as const,
-				url,
-				org: decision.org.slug,
-				plan: decision.plan,
-				interval: decision.interval,
-				offer,
-				...(decision.codeNote ? { note: decision.codeNote } : {}),
-				message: [
-					`Open this link to check out Pro for @${decision.org.slug}. You sign in, confirm, and pay on Stripe.`,
-					decision.codeNote,
-					offer?.applies
-						? offer.message
-						: offer
-							? `${offer.message} Checkout is at the regular price.`
-							: null,
-				]
-					.filter(Boolean)
-					.join(' '),
-			}
+				}
+				const url = new URL(
+					checkoutLinkPath({
+						orgSlug: decision.org.slug,
+						interval: decision.interval,
+					}),
+					ctx.callerContext.baseUrl,
+				).toString()
+				const offer = decision.offer
+					? {
+							applies: decision.offer.applies,
+							message: decision.offer.applies
+								? decision.offer.summary
+								: decision.offer.reason,
+						}
+					: null
+				return {
+					ok: true as const,
+					url,
+					org: decision.org.slug,
+					plan: decision.plan,
+					interval: decision.interval,
+					offer,
+					...(decision.codeNote ? { note: decision.codeNote } : {}),
+					message: [
+						`Open this link to check out Pro for @${decision.org.slug}. You sign in, confirm, and pay on Stripe.`,
+						decision.codeNote,
+						offer?.applies
+							? offer.message
+							: offer
+								? `${offer.message} Checkout is at the regular price.`
+								: null,
+					]
+						.filter(Boolean)
+						.join(' '),
+				}
+			})
 		},
 	},
 )

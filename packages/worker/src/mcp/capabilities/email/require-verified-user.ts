@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -15,18 +17,24 @@ import type { CapabilityContext } from '#mcp/capabilities/types.ts'
  * `users.email_verified_at` so email access stays gated on paths that do not
  * go through `handleMcpRequest` (execute runtime, jobs, future callers).
  */
-export async function requireVerifiedEmailAccountUser(ctx: CapabilityContext) {
+export const requireVerifiedEmailAccountUser = Effect.fn(
+	'email.require-verified-user.requireVerifiedEmailAccountUser',
+)(function* (ctx: CapabilityContext) {
 	const user = requireMcpUser(ctx.callerContext)
-	const verified = await isAccountEmailVerified({
-		db: ctx.env.APP_DB,
-		email: user.email,
-		stableUserId: user.userId,
-	})
+	const verified = yield* legacy('isAccountEmailVerified', () =>
+		isAccountEmailVerified({
+			db: ctx.env.APP_DB,
+			email: user.email,
+			stableUserId: user.userId,
+		}),
+	)
 	if (!verified) {
-		throw new McpCallerError(emailVerificationRequiredMessage)
+		return yield* Effect.fail(
+			new McpCallerError(emailVerificationRequiredMessage),
+		)
 	}
 	return user
-}
+})
 
 /** Mailbox / outbound owner: bound request org, else stamped personal org. */
 export function emailOwnerOrgId(

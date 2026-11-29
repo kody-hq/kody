@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -38,14 +40,18 @@ export const metaPlatformFeedbackGetCapability = defineDomainCapability(
 				),
 		}),
 		outputSchema: metaPlatformFeedbackRecordSchema.nullable(),
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			const feedback = await getPlatformFeedbackForSubmitter({
-				db: ctx.env.APP_DB,
-				feedbackId: args.feedback_id,
-				submitterUserId: user.userId,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				const feedback = yield* legacy('getPlatformFeedbackForSubmitter', () =>
+					getPlatformFeedbackForSubmitter({
+						db: ctx.env.APP_DB,
+						feedbackId: args.feedback_id,
+						submitterUserId: user.userId,
+					}),
+				)
+				return feedback ? formatMetaPlatformFeedbackRecord(feedback) : null
 			})
-			return feedback ? formatMetaPlatformFeedbackRecord(feedback) : null
 		},
 	},
 )

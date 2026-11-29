@@ -176,13 +176,11 @@ export const webhookDeliverySchema = z.object({
 	payload_bytes: z.number().int(),
 })
 
-export function requirePackageRef(input: {
+export function packageRefError(input: {
 	packageId?: string
 	kodyId?: string
 }) {
-	if (!input.packageId && !input.kodyId) {
-		throw new Error('Provide packageId or kodyId.')
-	}
+	return input.packageId || input.kodyId ? null : 'Provide packageId or kodyId.'
 }
 
 export const orphanedWebhookEndpointSchema = z.object({

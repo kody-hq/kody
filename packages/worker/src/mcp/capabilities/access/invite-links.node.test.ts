@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { LivePersonRequiredError } from '#worker/authorization/authorize.ts'
@@ -113,9 +114,8 @@ async function createTeamOrg(db: D1Database, email: string, username: string) {
 		email,
 		username,
 	})
-	const created = await orgCreateCapability.handler(
-		{ slug: `${username}-co` },
-		ownerOnPersonal,
+	const created = await runCapabilityEffect(
+		orgCreateCapability.handler({ slug: `${username}-co` }, ownerOnPersonal),
 	)
 	const ownerOnOrg = capabilityContext({
 		db,
@@ -145,14 +145,16 @@ test('inviteLinkCreate returns token once, list omits it, accept joins, revoke b
 		username: 'linkguest',
 	})
 
-	const createdLink = await inviteLinkCreateCapability.handler(
-		{
-			kind: 'membership',
-			role: 'member',
-			label: 'Launch week',
-			expires_in_days: 14,
-		},
-		ownerOnOrg,
+	const createdLink = await runCapabilityEffect(
+		inviteLinkCreateCapability.handler(
+			{
+				kind: 'membership',
+				role: 'member',
+				label: 'Launch week',
+				expires_in_days: 14,
+			},
+			ownerOnOrg,
+		),
 	)
 	expect(createdLink.token).toMatch(/^[a-f0-9]{64}$/)
 	expect(createdLink.url).toBe(`https://heykody.dev/join/${createdLink.token}`)
@@ -167,7 +169,9 @@ test('inviteLinkCreate returns token once, list omits it, accept joins, revoke b
 		team_ids: [],
 	})
 
-	const listed = await inviteLinkListCapability.handler({}, ownerOnOrg)
+	const listed = await runCapabilityEffect(
+		inviteLinkListCapability.handler({}, ownerOnOrg),
+	)
 	expect(listed.invite_links).toHaveLength(1)
 	expect(listed.invite_links[0]).toMatchObject({
 		id: createdLink.invite_link.id,
@@ -183,9 +187,8 @@ test('inviteLinkCreate returns token once, list omits it, accept joins, revoke b
 		email: 'link-guest@example.com',
 		username: 'linkguest',
 	})
-	const accepted = await inviteLinkAcceptCapability.handler(
-		{ token: createdLink.token },
-		guest,
+	const accepted = await runCapabilityEffect(
+		inviteLinkAcceptCapability.handler({ token: createdLink.token }, guest),
 	)
 	expect(accepted).toEqual({
 		org_slug: created.org.slug,
@@ -209,19 +212,24 @@ test('inviteLinkCreate returns token once, list omits it, accept joins, revoke b
 	expect(stored?.token_hash).not.toBe(createdLink.token)
 	expect(stored?.use_count).toBe(1)
 
-	const second = await inviteLinkCreateCapability.handler(
-		{ role: 'billing' },
-		ownerOnOrg,
+	const second = await runCapabilityEffect(
+		inviteLinkCreateCapability.handler({ role: 'billing' }, ownerOnOrg),
 	)
-	await inviteLinkRevokeCapability.handler(
-		{ invite_link_id: second.invite_link.id },
-		ownerOnOrg,
+	await runCapabilityEffect(
+		inviteLinkRevokeCapability.handler(
+			{ invite_link_id: second.invite_link.id },
+			ownerOnOrg,
+		),
 	)
 	await expect(
-		inviteLinkAcceptCapability.handler({ token: second.token }, guest),
+		runCapabilityEffect(
+			inviteLinkAcceptCapability.handler({ token: second.token }, guest),
+		),
 	).rejects.toBeInstanceOf(McpCallerError)
 	await expect(
-		inviteLinkAcceptCapability.handler({ token: second.token }, guest),
+		runCapabilityEffect(
+			inviteLinkAcceptCapability.handler({ token: second.token }, guest),
+		),
 	).rejects.toThrow(/revoked/i)
 })
 
@@ -244,7 +252,12 @@ test('inviteLinkCreate refuses Owner and personal orgs; needs a live person', as
 		username: 'personallink',
 	})
 	await expect(
-		inviteLinkCreateCapability.handler({ kind: 'membership' }, ownerOnPersonal),
+		runCapabilityEffect(
+			inviteLinkCreateCapability.handler(
+				{ kind: 'membership' },
+				ownerOnPersonal,
+			),
+		),
 	).rejects.toThrow(/personal organization/i)
 
 	const { ownerOnOrg } = await createTeamOrg(
@@ -253,23 +266,25 @@ test('inviteLinkCreate refuses Owner and personal orgs; needs a live person', as
 		'livelink',
 	)
 	await expect(
-		inviteLinkCreateCapability.handler(
-			{ kind: 'membership' },
-			{
-				...ownerOnOrg,
-				callerContext: createMcpCallerContext({
-					source: { kind: 'schedule', jobId: 'job-1' },
-					baseUrl: 'https://heykody.dev',
-					user: ownerOnOrg.callerContext.user,
-					orgBinding: {
-						org: {
-							id: ownerOnOrg.callerContext.request!.org.id,
-							slug: ownerOnOrg.callerContext.request!.org.slug,
+		runCapabilityEffect(
+			inviteLinkCreateCapability.handler(
+				{ kind: 'membership' },
+				{
+					...ownerOnOrg,
+					callerContext: createMcpCallerContext({
+						source: { kind: 'schedule', jobId: 'job-1' },
+						baseUrl: 'https://heykody.dev',
+						user: ownerOnOrg.callerContext.user,
+						orgBinding: {
+							org: {
+								id: ownerOnOrg.callerContext.request!.org.id,
+								slug: ownerOnOrg.callerContext.request!.org.slug,
+							},
+							role: 'owner',
 						},
-						role: 'owner',
-					},
-				}),
-			},
+					}),
+				},
+			),
 		),
 	).rejects.toBeInstanceOf(LivePersonRequiredError)
 })

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -30,15 +31,17 @@ function createUsersDb(emailVerifiedAt: string | null) {
 
 test('email capabilities require a signed-in user and return attachment content or reject missing ids', async () => {
 	await expect(
-		emailAttachmentGetCapability.handler(
-			{ attachment_id: 'attachment-1' },
-			{
-				env: { APP_DB: {} } as Env,
-				callerContext: createMcpCallerContext({
-					source: { kind: 'mcp-oauth' },
-					baseUrl: 'https://example.com',
-				}),
-			},
+		runCapabilityEffect(
+			emailAttachmentGetCapability.handler(
+				{ attachment_id: 'attachment-1' },
+				{
+					env: { APP_DB: {} } as Env,
+					callerContext: createMcpCallerContext({
+						source: { kind: 'mcp-oauth' },
+						baseUrl: 'https://example.com',
+					}),
+				},
+			),
 		),
 	).rejects.toThrow(/Authenticated MCP user/)
 
@@ -58,12 +61,14 @@ test('email capabilities require a signed-in user and return attachment content 
 	} as Env
 
 	await expect(
-		emailAttachmentGetCapability.handler(
-			{ attachment_id: 'attachment-1' },
-			{
-				env: { APP_DB: createUsersDb(null) } as Env,
-				callerContext,
-			},
+		runCapabilityEffect(
+			emailAttachmentGetCapability.handler(
+				{ attachment_id: 'attachment-1' },
+				{
+					env: { APP_DB: createUsersDb(null) } as Env,
+					callerContext,
+				},
+			),
 		),
 	).rejects.toThrow(/Account email is not verified/)
 	expect(mockModule.getOwnerEmailAttachmentById).not.toHaveBeenCalled()
@@ -82,9 +87,11 @@ test('email capabilities require a signed-in user and return attachment content 
 		contentBase64: 'QXR0YWNobWVudCB0ZXh0',
 	})
 
-	const result = await emailAttachmentGetCapability.handler(
-		{ attachment_id: 'attachment-1' },
-		{ env, callerContext },
+	const result = await runCapabilityEffect(
+		emailAttachmentGetCapability.handler(
+			{ attachment_id: 'attachment-1' },
+			{ env, callerContext },
+		),
 	)
 
 	expect(mockModule.getOwnerEmailAttachmentById).toHaveBeenCalledWith({
@@ -107,9 +114,11 @@ test('email capabilities require a signed-in user and return attachment content 
 	mockModule.getOwnerEmailAttachmentById.mockResolvedValueOnce(null)
 
 	await expect(
-		emailAttachmentGetCapability.handler(
-			{ attachment_id: 'missing-attachment' },
-			{ env, callerContext },
+		runCapabilityEffect(
+			emailAttachmentGetCapability.handler(
+				{ attachment_id: 'missing-attachment' },
+				{ env, callerContext },
+			),
 		),
 	).rejects.toThrow('Email attachment not found: missing-attachment')
 })

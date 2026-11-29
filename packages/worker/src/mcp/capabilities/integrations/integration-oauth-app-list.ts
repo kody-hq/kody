@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -41,37 +43,46 @@ export const integrationOauthAppListCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: emptyCapabilityInputSchema,
 		outputSchema,
-		async handler(_args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			await authorizeIntegrationOrgWide(ctx, 'integration:read')
-			const [apps, joined] = await Promise.all([
-				listOauthApps({
-					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
-				}),
-				listJoinedIntegrations({
-					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
-				}),
-			])
-			const connectionsByAppSlug = new Map<
-				string,
-				Array<{ name: string; accountLabel: string | null }>
-			>()
-			for (const entry of joined) {
-				if (entry.lane !== 'user') continue
-				const existing = connectionsByAppSlug.get(entry.app.slug) ?? []
-				existing.push({
-					name: entry.connection.name,
-					accountLabel: entry.connection.accountLabel,
-				})
-				connectionsByAppSlug.set(entry.app.slug, existing)
-			}
-			return {
-				apps: apps.map((app) =>
-					toOauthAppPublic(app, connectionsByAppSlug.get(app.slug) ?? []),
-				),
-			}
+		handler(_args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				yield* authorizeIntegrationOrgWide(ctx, 'integration:read')
+				const [apps, joined] = yield* Effect.all(
+					[
+						legacy('listOauthApps', () =>
+							listOauthApps({
+								env: ctx.env,
+								userId: ownerIdFromCaller(ctx.callerContext),
+							}),
+						),
+						legacy('listJoinedIntegrations', () =>
+							listJoinedIntegrations({
+								env: ctx.env,
+								userId: ownerIdFromCaller(ctx.callerContext),
+							}),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const connectionsByAppSlug = new Map<
+					string,
+					Array<{ name: string; accountLabel: string | null }>
+				>()
+				for (const entry of joined) {
+					if (entry.lane !== 'user') continue
+					const existing = connectionsByAppSlug.get(entry.app.slug) ?? []
+					existing.push({
+						name: entry.connection.name,
+						accountLabel: entry.connection.accountLabel,
+					})
+					connectionsByAppSlug.set(entry.app.slug, existing)
+				}
+				return {
+					apps: apps.map((app) =>
+						toOauthAppPublic(app, connectionsByAppSlug.get(app.slug) ?? []),
+					),
+				}
+			})
 		},
 	},
 )

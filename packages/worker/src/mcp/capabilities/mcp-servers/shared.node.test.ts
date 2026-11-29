@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -61,10 +62,12 @@ const owner = {
 }
 
 test('resolveMcpServerSetting resolves by id/name and rejects blank or unknown servers', async () => {
-	const blank = resolveMcpServerSetting({
-		...owner,
-		server: '   ',
-	})
+	const blank = runCapabilityEffect(
+		resolveMcpServerSetting({
+			...owner,
+			server: '   ',
+		}),
+	)
 	await expect(blank).rejects.toThrow(McpCallerError)
 	expect(mockModule.getMcpServerSettingById).not.toHaveBeenCalled()
 	expect(mockModule.listMcpServerSettings).not.toHaveBeenCalled()
@@ -72,10 +75,12 @@ test('resolveMcpServerSetting resolves by id/name and rejects blank or unknown s
 	const byId = setting({ id: 'server-by-id', name: 'ha' })
 	mockModule.getMcpServerSettingById.mockResolvedValueOnce(byId)
 	await expect(
-		resolveMcpServerSetting({
-			...owner,
-			server: 'server-by-id',
-		}),
+		runCapabilityEffect(
+			resolveMcpServerSetting({
+				...owner,
+				server: 'server-by-id',
+			}),
+		),
 	).resolves.toEqual(byId)
 
 	mockModule.getMcpServerSettingById.mockResolvedValueOnce(null)
@@ -83,18 +88,22 @@ test('resolveMcpServerSetting resolves by id/name and rejects blank or unknown s
 		setting({ id: 'server-by-name', name: 'ha' }),
 	])
 	await expect(
-		resolveMcpServerSetting({
-			...owner,
-			server: 'HA',
-		}),
+		runCapabilityEffect(
+			resolveMcpServerSetting({
+				...owner,
+				server: 'HA',
+			}),
+		),
 	).resolves.toMatchObject({ id: 'server-by-name', name: 'ha' })
 
 	mockModule.getMcpServerSettingById.mockResolvedValueOnce(null)
 	mockModule.listMcpServerSettings.mockResolvedValueOnce([setting()])
-	const missing = resolveMcpServerSetting({
-		...owner,
-		server: 'recipe-keeper',
-	})
+	const missing = runCapabilityEffect(
+		resolveMcpServerSetting({
+			...owner,
+			server: 'recipe-keeper',
+		}),
+	)
 	await expect(missing).rejects.toThrow(McpCallerError)
 })
 

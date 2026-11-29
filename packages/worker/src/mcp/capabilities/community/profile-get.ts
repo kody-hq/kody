@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	getCommunityProfileByStableId,
@@ -45,77 +47,94 @@ export const communityProfileGetCapability = defineDomainCapability(
 				),
 		}),
 		outputSchema: communityProfileGetOutputSchema,
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			const { baseUrl } = callerContextFields(ctx.callerContext)
-			const requestedUsername = args.username
-			const isSelfByUsername =
-				requestedUsername !== undefined &&
-				user.username != null &&
-				requestedUsername.toLowerCase() === user.username.toLowerCase()
-			const isSelf = requestedUsername === undefined || isSelfByUsername
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				const { baseUrl } = callerContextFields(ctx.callerContext)
+				const requestedUsername = args.username
+				const isSelfByUsername =
+					requestedUsername !== undefined &&
+					user.username != null &&
+					requestedUsername.toLowerCase() === user.username.toLowerCase()
+				const isSelf = requestedUsername === undefined || isSelfByUsername
 
-			const profile =
-				requestedUsername === undefined || isSelfByUsername
-					? await getCommunityProfileByStableId({
-							env: ctx.env,
-							stableUserId: user.userId,
-							includePrivate: true,
-						})
-					: await getCommunityProfileByUsername({
-							env: ctx.env,
-							username: requestedUsername,
-							includePrivate: false,
-						})
+				const profile =
+					requestedUsername === undefined || isSelfByUsername
+						? yield* legacy('getCommunityProfileByStableId', () =>
+								getCommunityProfileByStableId({
+									env: ctx.env,
+									stableUserId: user.userId,
+									includePrivate: true,
+								}),
+							)
+						: yield* legacy('getCommunityProfileByUsername', () =>
+								getCommunityProfileByUsername({
+									env: ctx.env,
+									username: requestedUsername,
+									includePrivate: false,
+								}),
+							)
 
-			if (!profile) {
-				return {
-					user_found: false,
-					profile: null,
-					packages: [],
-					recent_activity: [],
+				if (!profile) {
+					return {
+						user_found: false,
+						profile: null,
+						packages: [],
+						recent_activity: [],
+					}
 				}
-			}
 
-			// Packages are keyed by personal org id; person id misses post-#3053 orgs.
-			const identity = await findPublicOwnerIdentityByHandle({
-				db: ctx.env.APP_DB,
-				handle: profile.username,
-			})
-			const ownerOrgId =
-				identity?.ownerId ??
-				(await loadPersonalOrgIdForPerson(
-					ctx.env.APP_DB,
-					personIdFromStored(profile.userId),
-				))
-
-			const [packages, recentActivity] = await Promise.all([
-				listPublicProfilePackages({
-					env: ctx.env,
-					ownerStableUserId: ownerOrgId,
-					limit: profilePackageLimit,
-					includePrivate: isSelf,
-				}),
-				getProfileActivity({
-					env: ctx.env,
-					actorUserId: profile.userId,
-					limit: profileActivityLimit,
-					isSelf,
-				}),
-			])
-
-			return {
-				user_found: true,
-				profile: toCommunityProfileOutput(profile, baseUrl),
-				packages: packages.map((pkg) =>
-					toCommunityProfilePackageOutput(pkg, {
-						includePackageId: isSelf,
+				// Packages are keyed by personal org id; person id misses post-#3053 orgs.
+				const identity = yield* legacy('findPublicOwnerIdentityByHandle', () =>
+					findPublicOwnerIdentityByHandle({
+						db: ctx.env.APP_DB,
+						handle: profile.username,
 					}),
-				),
-				recent_activity: recentActivity.map((item) =>
-					toCommunityActivityItemOutput(item, baseUrl),
-				),
-			}
+				)
+				const ownerOrgId =
+					identity?.ownerId ??
+					(yield* legacy('loadPersonalOrgIdForPerson', () =>
+						loadPersonalOrgIdForPerson(
+							ctx.env.APP_DB,
+							personIdFromStored(profile.userId),
+						),
+					))
+
+				const [packages, recentActivity] = yield* Effect.all(
+					[
+						legacy('listPublicProfilePackages', () =>
+							listPublicProfilePackages({
+								env: ctx.env,
+								ownerStableUserId: ownerOrgId,
+								limit: profilePackageLimit,
+								includePrivate: isSelf,
+							}),
+						),
+						legacy('getProfileActivity', () =>
+							getProfileActivity({
+								env: ctx.env,
+								actorUserId: profile.userId,
+								limit: profileActivityLimit,
+								isSelf,
+							}),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+
+				return {
+					user_found: true,
+					profile: toCommunityProfileOutput(profile, baseUrl),
+					packages: packages.map((pkg) =>
+						toCommunityProfilePackageOutput(pkg, {
+							includePackageId: isSelf,
+						}),
+					),
+					recent_activity: recentActivity.map((item) =>
+						toCommunityActivityItemOutput(item, baseUrl),
+					),
+				}
+			})
 		},
 	},
 )

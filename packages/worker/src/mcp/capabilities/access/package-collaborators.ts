@@ -1,3 +1,12 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -127,14 +136,18 @@ function toCollaboratorPayload(
 	}
 }
 
-async function decorateCollaborators(
+const decorateCollaborators = Effect.fn(
+	'access.package-collaborators.decorateCollaborators',
+)(function* (
 	ctx: CapabilityContext,
-	managed: Awaited<ReturnType<typeof loadManagedPackage>>,
+	managed: Effect.Success<ReturnType<typeof loadManagedPackage>>,
 	collaborators: ReadonlyArray<PackageCollaboratorView>,
 ) {
 	const request = requireMcpRequest(ctx.callerContext)
-	const access = await computeEffectivePermissions({ env: ctx.env, request })
-	const described = await describeCollaboratorUnmappableCredentials({
+	const access = yield* legacy('computeEffectivePermissions', () =>
+		computeEffectivePermissions({ env: ctx.env, request }),
+	)
+	const described = yield* describeCollaboratorUnmappableCredentials({
 		env: ctx.env,
 		orgId: managed.orgId,
 		packageId: managed.package.id,
@@ -157,20 +170,26 @@ async function decorateCollaborators(
 				}
 			: null,
 	}
-}
+})
 
 /** The package in the bound org, once the caller may manage access to it. */
-async function loadManagedPackage(ctx: CapabilityContext, packageId: string) {
+const loadManagedPackage = Effect.fn(
+	'access.package-collaborators.loadManagedPackage',
+)(function* (ctx: CapabilityContext, packageId: string) {
 	const request = requireMcpRequest(ctx.callerContext)
-	const savedPackage = await resolveSavedPackage({
-		db: ctx.env.APP_DB,
-		userId: request.org.id,
-		packageIdOrKodyId: packageId.trim(),
-	})
+	const savedPackage = yield* legacy('resolveSavedPackage', () =>
+		resolveSavedPackage({
+			db: ctx.env.APP_DB,
+			userId: request.org.id,
+			packageIdOrKodyId: packageId.trim(),
+		}),
+	)
 	if (!savedPackage) {
-		throw new McpCallerError('Package was not found in this organization.')
+		return yield* Effect.fail(
+			new McpCallerError('Package was not found in this organization.'),
+		)
 	}
-	await authorizeGrantTarget(ctx, 'package', savedPackage.id)
+	yield* authorizeGrantTarget(ctx, 'package', savedPackage.id)
 	return {
 		orgId: request.org.id,
 		package: {
@@ -179,7 +198,7 @@ async function loadManagedPackage(ctx: CapabilityContext, packageId: string) {
 			name: savedPackage.name,
 		},
 	}
-}
+})
 
 function readSelector(value: string | undefined) {
 	const trimmed = value?.trim()
@@ -190,7 +209,7 @@ function readSelector(value: string | undefined) {
  * The team, person, or everyone in the org to add. A person outside the org
  * becomes an outside collaborator, the same direct grant `accessGrant` writes.
  */
-async function resolveCollaboratorSubject(
+const resolveCollaboratorSubject: (
 	db: D1Database,
 	orgId: string,
 	input: {
@@ -200,49 +219,81 @@ async function resolveCollaboratorSubject(
 		user_id?: string
 		everyone?: boolean
 	},
-): Promise<{ type: 'user' | 'team' | 'org'; id: string }> {
-	const teamSlug = readSelector(input.team_slug)
-	const teamId = readSelector(input.team_id)
-	const username = readSelector(input.username)
-	const userIdInput = readSelector(input.user_id)
-	const everyone = input.everyone === true
-	if (
-		[teamSlug, teamId, username, userIdInput, everyone].filter(Boolean)
-			.length !== 1
-	) {
-		throw new McpCallerError(
-			'Pass exactly one of team_slug, team_id, username, user_id, or everyone: true.',
-		)
-	}
-	if (everyone) return { type: 'org', id: orgId }
-	if (teamSlug || teamId) {
-		return {
-			type: 'team',
-			id: await resolveTeamId(db, orgId, { teamId, teamSlug }),
-		}
-	}
-	const userId = await resolvePersonId(db, { userId: userIdInput, username })
-	const membership = await getLiveOrgMembership(db, orgId, userId)
-	if (membership?.role === 'owner' || membership?.role === 'admin') {
-		throw new McpCallerError(
-			'Owners and Admins already have full access to every package in this organization.',
-		)
-	}
-	if (!membership && userIdInput) {
-		const user = await db
-			.prepare(
-				`SELECT 1 AS found FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+) => Effect.Effect<{ type: 'user' | 'team' | 'org'; id: string }, unknown> =
+	Effect.fn('access.package-collaborators.resolveCollaboratorSubject')(
+		function* (
+			db: D1Database,
+			orgId: string,
+			input: {
+				team_slug?: string
+				team_id?: string
+				username?: string
+				user_id?: string
+				everyone?: boolean
+			},
+		) {
+			const teamSlug = readSelector(input.team_slug)
+			const teamId = readSelector(input.team_id)
+			const username = readSelector(input.username)
+			const userIdInput = readSelector(input.user_id)
+			const everyone = input.everyone === true
+			if (
+				[teamSlug, teamId, username, userIdInput, everyone].filter(Boolean)
+					.length !== 1
+			) {
+				return yield* Effect.fail(
+					new McpCallerError(
+						'Pass exactly one of team_slug, team_id, username, user_id, or everyone: true.',
+					),
+				)
+			}
+			if (everyone) return { type: 'org', id: orgId }
+			if (teamSlug || teamId) {
+				return {
+					type: 'team',
+					id: yield* resolveTeamId(db, orgId, { teamId, teamSlug }),
+				}
+			}
+			const userId = yield* resolvePersonId(db, {
+				userId: userIdInput,
+				username,
+			})
+			const membership = yield* legacy('getLiveOrgMembership', () =>
+				getLiveOrgMembership(db, orgId, userId),
 			)
-			.bind(userId)
-			.first<{ found: number }>()
-		if (!user) throw new McpCallerError('No user with that user_id.')
-	}
-	return { type: 'user', id: userId }
-}
+			if (membership?.role === 'owner' || membership?.role === 'admin') {
+				return yield* Effect.fail(
+					new McpCallerError(
+						'Owners and Admins already have full access to every package in this organization.',
+					),
+				)
+			}
+			if (!membership && userIdInput) {
+				const user = yield* outbound(
+					'access.package-collaborators.first',
+					() =>
+						db
+							.prepare(
+								`SELECT 1 AS found FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+							)
+							.bind(userId)
+							.first<{ found: number }>(),
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
+				if (!user)
+					return yield* Effect.fail(
+						new McpCallerError('No user with that user_id.'),
+					)
+			}
+			return { type: 'user', id: userId }
+		},
+	)
 
 /** Shared write operation. MCP enriches its response separately; website writes
  * return an acknowledgement without depending on a subsequent list read. */
-export async function setPackageCollaboratorAccess(
+export const setPackageCollaboratorAccess = Effect.fn(
+	'access.package-collaborators.setPackageCollaboratorAccess',
+)(function* (
 	args: Parameters<typeof resolveCollaboratorSubject>[2] & {
 		package_id: string
 		preset?: z.infer<typeof grantPresetSchema>
@@ -252,7 +303,7 @@ export async function setPackageCollaboratorAccess(
 	},
 	ctx: CapabilityContext,
 ) {
-	const managed = await loadManagedPackage(ctx, args.package_id)
+	const managed = yield* loadManagedPackage(ctx, args.package_id)
 	const profileId = readSelector(args.profile_id)
 	if (profileId) {
 		if (
@@ -261,39 +312,48 @@ export async function setPackageCollaboratorAccess(
 			) ||
 			args.everyone
 		) {
-			throw new McpCallerError(
-				'Pass exactly one of team_slug, team_id, username, user_id, everyone: true, or profile_id.',
+			return yield* Effect.fail(
+				new McpCallerError(
+					'Pass exactly one of team_slug, team_id, username, user_id, everyone: true, or profile_id.',
+				),
 			)
 		}
-		if (!args.preset) {
-			throw new McpCallerError(
-				'Profile grants take a preset (read, use, contribute, or manage), not a permissions list.',
+		const preset = args.preset
+		if (!preset) {
+			return yield* Effect.fail(
+				new McpCallerError(
+					'Profile grants take a preset (read, use, contribute, or manage), not a permissions list.',
+				),
 			)
 		}
 		if (args.allow_changes_despite_unmappable_credentials !== undefined) {
-			throw new McpCallerError(
-				'allow_changes_despite_unmappable_credentials is per person or team. A profile follows the person it acts for.',
+			return yield* Effect.fail(
+				new McpCallerError(
+					'allow_changes_despite_unmappable_credentials is per person or team. A profile follows the person it acts for.',
+				),
 			)
 		}
-		await grantPackageToProfile({
-			env: ctx.env,
-			request: requireMcpRequest(ctx.callerContext),
-			packageId: managed.package.id,
-			profileId,
-			preset: args.preset,
-		})
+		yield* legacy('grantPackageToProfile', () =>
+			grantPackageToProfile({
+				env: ctx.env,
+				request: requireMcpRequest(ctx.callerContext),
+				packageId: managed.package.id,
+				profileId,
+				preset,
+			}),
+		)
 		return {
 			managed,
 			subject: { type: 'profile' as const, id: profileId },
 			warnings: [] as Array<string>,
 		}
 	}
-	const subject = await resolveCollaboratorSubject(
+	const subject = yield* resolveCollaboratorSubject(
 		ctx.env.APP_DB,
 		managed.orgId,
 		args,
 	)
-	const granted = await accessGrantCapability.handler(
+	const granted = yield* accessGrantCapability.handler(
 		{
 			resource_type: 'package',
 			resource_id: managed.package.id,
@@ -311,7 +371,7 @@ export async function setPackageCollaboratorAccess(
 		ctx,
 	)
 	return { managed, subject, warnings: granted.warnings }
-}
+})
 
 export const packageCollaboratorListCapability = defineDomainCapability(
 	capabilityDomainNames.access,
@@ -340,27 +400,44 @@ export const packageCollaboratorListCapability = defineDomainCapability(
 			collaborators: z.array(collaboratorSchema),
 			unmappable_credentials: unmappableCredentialsSchema,
 		}),
-		async handler(args, ctx) {
-			try {
-				const managed = await loadManagedPackage(ctx, args.package_id)
-				const listed = await listPackageCollaborators({
-					db: ctx.env.APP_DB,
-					orgId: managed.orgId,
-					packageId: managed.package.id,
-				})
-				const decorated = await decorateCollaborators(
-					ctx,
-					managed,
-					listed.collaborators,
-				)
-				return {
-					package: managed.package,
-					collaborators: decorated.collaborators.map(toCollaboratorPayload),
-					unmappable_credentials: decorated.unmappable_credentials,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const managed = yield* loadManagedPackage(ctx, args.package_id)
+							const listed = yield* legacy('listPackageCollaborators', () =>
+								listPackageCollaborators({
+									db: ctx.env.APP_DB,
+									orgId: managed.orgId,
+									packageId: managed.package.id,
+								}),
+							)
+							const decorated = yield* decorateCollaborators(
+								ctx,
+								managed,
+								listed.collaborators,
+							)
+							return {
+								package: managed.package,
+								collaborators: decorated.collaborators.map(
+									toCollaboratorPayload,
+								),
+								unmappable_credentials: decorated.unmappable_credentials,
+							}
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
 				}
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )
@@ -435,35 +512,53 @@ export const packageCollaboratorSetCapability = defineDomainCapability(
 					'Share-time warnings, e.g. the package has unmappable credentials this collaborator could make its code use. The grant was still saved.',
 				),
 		}),
-		async handler(args, ctx) {
-			try {
-				const { managed, subject, warnings } =
-					await setPackageCollaboratorAccess(args, ctx)
-				const db = ctx.env.APP_DB
-				const listed = await listPackageCollaborators({
-					db,
-					orgId: managed.orgId,
-					packageId: managed.package.id,
-				})
-				const collaborator = listed.collaborators.find(
-					(entry) =>
-						entry.subjectType === subject.type &&
-						entry.subjectId === subject.id,
-				)
-				if (!collaborator) throw new Error('Collaborator grant was not saved.')
-				const decorated = await decorateCollaborators(ctx, managed, [
-					collaborator,
-				])
-				return {
-					package: managed.package,
-					collaborator: toCollaboratorPayload(
-						decorated.collaborators[0] ?? collaborator,
-					),
-					warnings,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const { managed, subject, warnings } =
+								yield* setPackageCollaboratorAccess(args, ctx)
+							const db = ctx.env.APP_DB
+							const listed = yield* legacy('listPackageCollaborators', () =>
+								listPackageCollaborators({
+									db,
+									orgId: managed.orgId,
+									packageId: managed.package.id,
+								}),
+							)
+							const collaborator = listed.collaborators.find(
+								(entry) =>
+									entry.subjectType === subject.type &&
+									entry.subjectId === subject.id,
+							)
+							if (!collaborator)
+								return yield* Effect.fail(
+									new Error('Collaborator grant was not saved.'),
+								)
+							const decorated = yield* decorateCollaborators(ctx, managed, [
+								collaborator,
+							])
+							return {
+								package: managed.package,
+								collaborator: toCollaboratorPayload(
+									decorated.collaborators[0] ?? collaborator,
+								),
+								warnings,
+							}
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
 				}
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )
@@ -488,39 +583,61 @@ export const packageCollaboratorRemoveCapability = defineDomainCapability(
 			grant_id: z.string(),
 			removed: z.literal(true),
 		}),
-		async handler(args, ctx) {
-			try {
-				const managed = await loadManagedPackage(ctx, args.package_id)
-				const grant = await getGrantById({
-					db: ctx.env.APP_DB,
-					orgId: managed.orgId,
-					grantId: args.grant_id.trim(),
-				})
-				if (
-					!grant &&
-					(await removePackageProfileGrant({
-						db: ctx.env.APP_DB,
-						orgId: managed.orgId,
-						packageId: managed.package.id,
-						grantId: args.grant_id.trim(),
-					}))
-				) {
-					return { grant_id: args.grant_id.trim(), removed: true as const }
-				}
-				if (
-					!grant ||
-					grant.resourceType !== 'package' ||
-					grant.resourceId !== managed.package.id
-				) {
-					throw new McpCallerError(
-						'That collaborator no longer has access to this package.',
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const managed = yield* loadManagedPackage(ctx, args.package_id)
+							const grant = yield* legacy('getGrantById', () =>
+								getGrantById({
+									db: ctx.env.APP_DB,
+									orgId: managed.orgId,
+									grantId: args.grant_id.trim(),
+								}),
+							)
+							if (
+								!grant &&
+								(yield* legacy('removePackageProfileGrant', () =>
+									removePackageProfileGrant({
+										db: ctx.env.APP_DB,
+										orgId: managed.orgId,
+										packageId: managed.package.id,
+										grantId: args.grant_id.trim(),
+									}),
+								))
+							) {
+								return {
+									grant_id: args.grant_id.trim(),
+									removed: true as const,
+								}
+							}
+							if (
+								!grant ||
+								grant.resourceType !== 'package' ||
+								grant.resourceId !== managed.package.id
+							) {
+								return yield* Effect.fail(
+									new McpCallerError(
+										'That collaborator no longer has access to this package.',
+									),
+								)
+							}
+							yield* accessRevokeCapability.handler({ grant_id: grant.id }, ctx)
+							return { grant_id: grant.id, removed: true as const }
+						}),
 					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
 				}
-				await accessRevokeCapability.handler({ grant_id: grant.id }, ctx)
-				return { grant_id: grant.id, removed: true as const }
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )

@@ -1,7 +1,4 @@
-/**
- * accessGrant / accessRevoke / grant invites on credentials keyed by stable
- * credential id, against a fully migrated APP_DB.
- */
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -108,7 +105,9 @@ async function setup() {
 		}),
 	})
 	const owner = ctx(ownerId, 'owneruser', 'owner')
-	const listed = await secretListCapability.handler({ scope: 'user' }, owner)
+	const listed = await runCapabilityEffect(
+		secretListCapability.handler({ scope: 'user' }, owner),
+	)
 	const credentialId = listed.secrets.find(
 		(secret) => secret.name === 'apiKey',
 	)?.credential_id
@@ -128,53 +127,7 @@ async function setup() {
 
 test('accessGrant keys a credential grant by its id and uses the credential family presets', async () => {
 	const t = await setup()
-	const granted = await accessGrantCapability.handler(
-		{
-			resource_type: 'credential',
-			resource_id: t.credentialId,
-			subject_type: 'user',
-			username: 'guestuser',
-			preset: 'use',
-		},
-		t.owner,
-	)
-	expect(granted.grant).toMatchObject({
-		resource_type: 'credential',
-		resource_id: t.credentialId,
-		subject_id: t.guestId,
-	})
-	expect(granted.grant.permissions).toEqual(['secret:use'])
-
-	const listed = await accessListCapability.handler(
-		{ resource_type: 'credential', resource_id: t.credentialId },
-		t.owner,
-	)
-	expect(listed.grants.map((grant) => grant.id)).toEqual([granted.grant.id])
-})
-
-test('accessGrant refuses a credential name, an unknown id, and a member without manage access', async () => {
-	const t = await setup()
-	for (const resourceId of ['apiKey', crypto.randomUUID()]) {
-		const error = await accessGrantCapability
-			.handler(
-				{
-					resource_type: 'credential',
-					resource_id: resourceId,
-					subject_type: 'user',
-					username: 'guestuser',
-					preset: 'use',
-				},
-				t.owner,
-			)
-			.then(
-				() => null,
-				(caught: unknown) => caught,
-			)
-		expect(error).toBeInstanceOf(McpCallerError)
-		expect(String(error)).toMatch(/credential_id from secretList/)
-	}
-
-	await expect(
+	const granted = await runCapabilityEffect(
 		accessGrantCapability.handler(
 			{
 				resource_type: 'credential',
@@ -183,7 +136,59 @@ test('accessGrant refuses a credential name, an unknown id, and a member without
 				username: 'guestuser',
 				preset: 'use',
 			},
-			t.ctx(t.memberId, 'memberuser', 'member'),
+			t.owner,
+		),
+	)
+	expect(granted.grant).toMatchObject({
+		resource_type: 'credential',
+		resource_id: t.credentialId,
+		subject_id: t.guestId,
+	})
+	expect(granted.grant.permissions).toEqual(['secret:use'])
+
+	const listed = await runCapabilityEffect(
+		accessListCapability.handler(
+			{ resource_type: 'credential', resource_id: t.credentialId },
+			t.owner,
+		),
+	)
+	expect(listed.grants.map((grant) => grant.id)).toEqual([granted.grant.id])
+})
+
+test('accessGrant refuses a credential name, an unknown id, and a member without manage access', async () => {
+	const t = await setup()
+	for (const resourceId of ['apiKey', crypto.randomUUID()]) {
+		const error = await runCapabilityEffect(
+			accessGrantCapability.handler(
+				{
+					resource_type: 'credential',
+					resource_id: resourceId,
+					subject_type: 'user',
+					username: 'guestuser',
+					preset: 'use',
+				},
+				t.owner,
+			),
+		).then(
+			() => null,
+			(caught: unknown) => caught,
+		)
+		expect(error).toBeInstanceOf(McpCallerError)
+		expect(String(error)).toMatch(/credential_id from secretList/)
+	}
+
+	await expect(
+		runCapabilityEffect(
+			accessGrantCapability.handler(
+				{
+					resource_type: 'credential',
+					resource_id: t.credentialId,
+					subject_type: 'user',
+					username: 'guestuser',
+					preset: 'use',
+				},
+				t.ctx(t.memberId, 'memberuser', 'member'),
+			),
 		),
 	).rejects.toThrow(/secret:manage_access/)
 })
@@ -216,26 +221,30 @@ test('an integration name shared by an OAuth connection and an MCP server is ref
 
 	for (const create of [
 		() =>
-			accessGrantCapability.handler(
-				{
-					resource_type: 'integration',
-					resource_id: 'shared',
-					subject_type: 'user',
-					username: 'guestuser',
-					preset: 'use',
-				},
-				t.owner,
+			runCapabilityEffect(
+				accessGrantCapability.handler(
+					{
+						resource_type: 'integration',
+						resource_id: 'shared',
+						subject_type: 'user',
+						username: 'guestuser',
+						preset: 'use',
+					},
+					t.owner,
+				),
 			),
 		() =>
-			inviteCreateCapability.handler(
-				{
-					kind: 'grant',
-					username: 'memberuser',
-					resource_type: 'integration',
-					resource_id: 'shared',
-					preset: 'use',
-				},
-				t.owner,
+			runCapabilityEffect(
+				inviteCreateCapability.handler(
+					{
+						kind: 'grant',
+						username: 'memberuser',
+						resource_type: 'integration',
+						resource_id: 'shared',
+						preset: 'use',
+					},
+					t.owner,
+				),
 			),
 	]) {
 		const error = await create().then(
@@ -248,46 +257,54 @@ test('an integration name shared by an OAuth connection and an MCP server is ref
 
 	const granted = []
 	for (const resourceId of [connection?.id ?? '', serverId]) {
-		const { grant } = await accessGrantCapability.handler(
-			{
-				resource_type: 'credential',
-				resource_id: resourceId,
-				subject_type: 'user',
-				username: 'guestuser',
-				preset: 'use',
-			},
-			t.owner,
+		const { grant } = await runCapabilityEffect(
+			accessGrantCapability.handler(
+				{
+					resource_type: 'credential',
+					resource_id: resourceId,
+					subject_type: 'user',
+					username: 'guestuser',
+					preset: 'use',
+				},
+				t.owner,
+			),
 		)
 		granted.push(grant.id)
 	}
-	const listed = await accessListCapability.handler(
-		{ resource_type: 'integration', resource_id: 'shared' },
-		t.owner,
+	const listed = await runCapabilityEffect(
+		accessListCapability.handler(
+			{ resource_type: 'integration', resource_id: 'shared' },
+			t.owner,
+		),
 	)
 	expect(listed.grants.map((grant) => grant.id).sort()).toEqual(granted.sort())
 })
 
 test('deleting a credential revokes its grants and pending invites, and a recreate starts with none', async () => {
 	const t = await setup()
-	const granted = await accessGrantCapability.handler(
-		{
-			resource_type: 'credential',
-			resource_id: t.credentialId,
-			subject_type: 'user',
-			username: 'guestuser',
-			preset: 'use',
-		},
-		t.owner,
+	const granted = await runCapabilityEffect(
+		accessGrantCapability.handler(
+			{
+				resource_type: 'credential',
+				resource_id: t.credentialId,
+				subject_type: 'user',
+				username: 'guestuser',
+				preset: 'use',
+			},
+			t.owner,
+		),
 	)
-	const invited = await inviteCreateCapability.handler(
-		{
-			kind: 'grant',
-			username: 'memberuser',
-			resource_type: 'credential',
-			resource_id: t.credentialId,
-			preset: 'use',
-		},
-		t.owner,
+	const invited = await runCapabilityEffect(
+		inviteCreateCapability.handler(
+			{
+				kind: 'grant',
+				username: 'memberuser',
+				resource_type: 'credential',
+				resource_id: t.credentialId,
+				preset: 'use',
+			},
+			t.owner,
+		),
 	)
 	expect(invited.invite).toMatchObject({
 		resource_type: 'credential',
@@ -311,21 +328,24 @@ test('deleting a credential revokes its grants and pending invites, and a recrea
 	})
 
 	await expect(
-		inviteAcceptCapability.handler(
-			{ token: invited.token },
-			t.ctx(t.memberId, 'memberuser', 'owner', {
-				id: t.memberId,
-				slug: 'memberuser',
-			}),
+		runCapabilityEffect(
+			inviteAcceptCapability.handler(
+				{ token: invited.token },
+				t.ctx(t.memberId, 'memberuser', 'owner', {
+					id: t.memberId,
+					slug: 'memberuser',
+				}),
+			),
 		),
 	).rejects.toThrow(/invite was revoked/)
 
 	await expect(
-		accessRevokeCapability.handler({ grant_id: granted.grant.id }, t.owner),
+		runCapabilityEffect(
+			accessRevokeCapability.handler({ grant_id: granted.grant.id }, t.owner),
+		),
 	).rejects.toThrow(/Grant was not found/)
-	const listed = await accessListCapability.handler(
-		{ resource_type: 'credential' },
-		t.owner,
+	const listed = await runCapabilityEffect(
+		accessListCapability.handler({ resource_type: 'credential' }, t.owner),
 	)
 	expect(listed.grants).toEqual([])
 })

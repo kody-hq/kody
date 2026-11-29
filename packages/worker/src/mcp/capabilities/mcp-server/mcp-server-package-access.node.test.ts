@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -118,7 +119,7 @@ test('locked MCP server honors stamp packageId from package-via-execute and deni
 	expect(capability).toBeDefined()
 	const ctx = createExecuteContext()
 
-	await capability!.handler({}, ctx)
+	await runCapabilityEffect(capability!.handler({}, ctx))
 	expect(mocks.assertCanUseMcpServer).toHaveBeenLastCalledWith(
 		expect.objectContaining({
 			serverId: 'server-notion',
@@ -130,7 +131,7 @@ test('locked MCP server honors stamp packageId from package-via-execute and deni
 	const granted = new Set([approvedPackageId])
 	await runWithSecretAuthorityScope(granted, async () => {
 		await runWithCurrentSecretAuthority(approvedPackageId, async () => {
-			await capability!.handler({}, ctx)
+			await runCapabilityEffect(capability!.handler({}, ctx))
 		})
 	})
 	expect(mocks.assertCanUseMcpServer).toHaveBeenLastCalledWith(
@@ -146,7 +147,7 @@ test('locked MCP server honors stamp packageId from package-via-execute and deni
 			`MCP server "notion" is limited to specific packages and cannot be used from execute. Approve a package at ${usageUrl}, or switch the server back to any context.`,
 		),
 	)
-	const denied = await capability!.handler({}, ctx).then(
+	const denied = await runCapabilityEffect(capability!.handler({}, ctx)).then(
 		() => null,
 		(thrown: unknown) => thrown,
 	)
@@ -183,7 +184,9 @@ test('dispatcher restores grant set after ALS gap so secret-free package stamp r
 		name: 'kody',
 		fns: {
 			invokeLockedMcp: async (args: unknown) =>
-				capability!.handler((args ?? {}) as Record<string, unknown>, ctx),
+				runCapabilityEffect(
+					capability!.handler((args ?? {}) as Record<string, unknown>, ctx),
+				),
 		},
 	}
 	const dispatchers = createToolDispatchers(
@@ -313,7 +316,7 @@ test('a stamped package cannot call an undeclared MCP server capability', async 
 			new Set([approvedPackageId]),
 			() =>
 				runWithCurrentSecretAuthority(approvedPackageId, () =>
-					capability!.handler({}, ctx),
+					runCapabilityEffect(capability!.handler({}, ctx)),
 				),
 		).then(
 			() => null,
@@ -337,7 +340,7 @@ test('a stamped package cannot call an undeclared MCP server capability', async 
 		const allowed = createExecuteContext()
 		await runWithSecretAuthorityScope(new Set([approvedPackageId]), () =>
 			runWithCurrentSecretAuthority(approvedPackageId, () =>
-				capability!.handler({}, allowed),
+				runCapabilityEffect(capability!.handler({}, allowed)),
 			),
 		)
 		expect(mocks.callTool).toHaveBeenCalledTimes(1)
@@ -378,13 +381,15 @@ test('a local kody.mcp hop acts as its claimed package binding; no binding stays
 		})?.domain.capabilities[0]
 		expect(capability).toBeDefined()
 
-		await capability!.handler(
-			{},
-			{
-				...createExecuteContext(),
-				localExecuteHop: true,
-				localPackageStamp: { kind: 'claimed', packageId: approvedPackageId },
-			},
+		await runCapabilityEffect(
+			capability!.handler(
+				{},
+				{
+					...createExecuteContext(),
+					localExecuteHop: true,
+					localPackageStamp: { kind: 'claimed', packageId: approvedPackageId },
+				},
+			),
 		)
 		expect(mocks.assertCanUseMcpServer).toHaveBeenLastCalledWith(
 			expect.objectContaining({
@@ -395,9 +400,11 @@ test('a local kody.mcp hop acts as its claimed package binding; no binding stays
 		expect(needs).toHaveBeenCalled()
 
 		needs.mockClear()
-		await capability!.handler(
-			{},
-			{ ...createExecuteContext(), localExecuteHop: true },
+		await runCapabilityEffect(
+			capability!.handler(
+				{},
+				{ ...createExecuteContext(), localExecuteHop: true },
+			),
 		)
 		expect(mocks.assertCanUseMcpServer).toHaveBeenLastCalledWith(
 			expect.objectContaining({ serverId: 'server-notion', packageId: null }),
@@ -413,13 +420,15 @@ test('a local kody.mcp hop acts as its claimed package binding; no binding stays
 			),
 		)
 		await expect(
-			capability!.handler(
-				{},
-				{
-					...createExecuteContext(),
-					localExecuteHop: true,
-					localPackageStamp: { kind: 'claimed', packageId: 'pkg-other' },
-				},
+			runCapabilityEffect(
+				capability!.handler(
+					{},
+					{
+						...createExecuteContext(),
+						localExecuteHop: true,
+						localPackageStamp: { kind: 'claimed', packageId: 'pkg-other' },
+					},
+				),
 			),
 		).rejects.toBeInstanceOf(McpServerPackageAccessDeniedError)
 		expect(mocks.assertCanUseMcpServer).toHaveBeenLastCalledWith(

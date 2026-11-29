@@ -1,3 +1,7 @@
+// effect-edge: device authorization callback must return a Promise
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -73,41 +77,47 @@ export const integrationDeviceConnectPollCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			const user = requireMcpUser(ctx.callerContext)
-			const request = requireMcpRequest(ctx.callerContext)
-			const polled = await pollIntegrationDeviceConnect({
-				env: ctx.env,
-				request,
-				mcpUser: user,
-				sessionId: args.sessionId,
-				authorizePersist: (session) =>
-					authorizeIntegrationConnect(
-						ctx,
-						canonicalIntegrationName(session.provider),
-					),
-			})
-			if (!polled.ok) {
-				return {
-					ok: false as const,
-					status: polled.status,
-					error: polled.error,
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				const request = requireMcpRequest(ctx.callerContext)
+				const polled = yield* legacy('pollIntegrationDeviceConnect', () =>
+					pollIntegrationDeviceConnect({
+						env: ctx.env,
+						request,
+						mcpUser: user,
+						sessionId: args.sessionId,
+						authorizePersist: (session) =>
+							runEdge(
+								authorizeIntegrationConnect(
+									ctx,
+									canonicalIntegrationName(session.provider),
+								),
+							),
+					}),
+				)
+				if (!polled.ok) {
+					return {
+						ok: false as const,
+						status: polled.status,
+						error: polled.error,
+					}
 				}
-			}
-			if (polled.status !== 'approved') {
+				if (polled.status !== 'approved') {
+					return {
+						ok: true as const,
+						status: polled.status,
+						interval: polled.interval,
+						expiresIn: polled.expiresIn,
+					}
+				}
 				return {
 					ok: true as const,
-					status: polled.status,
-					interval: polled.interval,
-					expiresIn: polled.expiresIn,
+					status: 'approved' as const,
+					integrationName: polled.integrationName,
+					refreshTokenSaved: polled.refreshTokenSaved,
 				}
-			}
-			return {
-				ok: true as const,
-				status: 'approved' as const,
-				integrationName: polled.integrationName,
-				refreshTokenSaved: polled.refreshTokenSaved,
-			}
+			})
 		},
 	},
 )

@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { z } from 'zod'
@@ -40,7 +47,7 @@ export const sessionBroadcastOutputSchema = z.object({
 export type PackageRealtimeContext = {
 	user: ReturnType<typeof requireMcpUser>
 	savedPackage: NonNullable<Awaited<ReturnType<typeof getSavedPackageById>>>
-	realtime: Awaited<ReturnType<typeof createPackageRealtimeClient>>
+	realtime: Effect.Success<ReturnType<typeof createPackageRealtimeClient>>
 }
 
 function resolvePackageId(
@@ -62,11 +69,17 @@ function resolvePackageId(
 	)
 }
 
-export async function requirePackageRealtimeContext(input: {
+export const requirePackageRealtimeContext: (input: {
 	env: Env
 	callerContext: McpCallerContext
 	explicitPackageId?: string | null
-}): Promise<PackageRealtimeContext> {
+}) => Effect.Effect<PackageRealtimeContext, unknown> = Effect.fn(
+	'apps.shared.requirePackageRealtimeContext',
+)(function* (input: {
+	env: Env
+	callerContext: McpCallerContext
+	explicitPackageId?: string | null
+}) {
 	const user = requireMcpUser(input.callerContext)
 	const packageId = resolvePackageId(
 		input.callerContext,
@@ -75,19 +88,23 @@ export async function requirePackageRealtimeContext(input: {
 	// saved_packages.user_id and realtime DO names are org-keyed (ADR 0060/0063).
 	const ownerOrgId =
 		input.callerContext.request?.org.id ?? personalOrgIdForPerson(user)
-	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: ownerOrgId,
-		packageId,
-	})
+	const savedPackage = yield* legacy('getSavedPackageById', () =>
+		getSavedPackageById(input.env.APP_DB, {
+			userId: ownerOrgId,
+			packageId,
+		}),
+	)
 	if (!savedPackage || !savedPackage.hasApp) {
-		throw new McpCallerError(
-			'Saved package app was not found for realtime operations.',
+		return yield* Effect.fail(
+			new McpCallerError(
+				'Saved package app was not found for realtime operations.',
+			),
 		)
 	}
 	return {
 		user,
 		savedPackage,
-		realtime: await createPackageRealtimeClient({
+		realtime: yield* createPackageRealtimeClient({
 			env: input.env,
 			userId: ownerOrgId,
 			packageId: savedPackage.id,
@@ -96,9 +113,11 @@ export async function requirePackageRealtimeContext(input: {
 			baseUrl: input.callerContext.baseUrl,
 		}),
 	}
-}
+})
 
-async function createPackageRealtimeClient(input: {
+const createPackageRealtimeClient = Effect.fn(
+	'apps.shared.createPackageRealtimeClient',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	packageId: string
@@ -106,7 +125,10 @@ async function createPackageRealtimeClient(input: {
 	sourceId: string
 	baseUrl: string
 }) {
-	const { packageRealtimeSessionRpc } =
-		await import('#worker/package-runtime/realtime-session.ts')
+	const { packageRealtimeSessionRpc } = yield* outbound(
+		'apps.shared.call',
+		() => import('#worker/package-runtime/realtime-session.ts'),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 	return packageRealtimeSessionRpc(input)
-}
+})

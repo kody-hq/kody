@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -212,9 +213,11 @@ test('meta platform feedback submission gates consent and isolates post-persiste
 	}
 
 	await expect(
-		metaPlatformFeedbackSubmitCapability.handler(
-			input,
-			createCapabilityContext(),
+		runCapabilityEffect(
+			metaPlatformFeedbackSubmitCapability.handler(
+				input,
+				createCapabilityContext(),
+			),
 		),
 	).rejects.toThrow('Authenticated MCP user is required')
 	for (const invalid of [
@@ -222,9 +225,11 @@ test('meta platform feedback submission gates consent and isolates post-persiste
 		{ ...input, metadata: { conversation: 'private' } },
 	]) {
 		await expect(
-			metaPlatformFeedbackSubmitCapability.handler(
-				invalid as never,
-				createCapabilityContext({ userId: ownerIdFromStored('user-1') }),
+			runCapabilityEffect(
+				metaPlatformFeedbackSubmitCapability.handler(
+					invalid as never,
+					createCapabilityContext({ userId: ownerIdFromStored('user-1') }),
+				),
 			),
 		).rejects.toThrow(
 			'Invalid input for capability "metaPlatformFeedbackSubmit"',
@@ -244,9 +249,11 @@ test('meta platform feedback submission gates consent and isolates post-persiste
 		},
 	]) {
 		await expect(
-			metaPlatformFeedbackSubmitCapability.handler(
-				input,
-				createCapabilityContext(context),
+			runCapabilityEffect(
+				metaPlatformFeedbackSubmitCapability.handler(
+					input,
+					createCapabilityContext(context),
+				),
 			),
 		).rejects.toThrow(
 			'only available from an interactive MCP agent flow after explicit user approval',
@@ -270,7 +277,9 @@ test('meta platform feedback submission gates consent and isolates post-persiste
 		),
 	)
 	await expect(
-		metaPlatformFeedbackSubmitCapability.handler(input, interactive),
+		runCapabilityEffect(
+			metaPlatformFeedbackSubmitCapability.handler(input, interactive),
+		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
 			error instanceof McpCallerError &&
@@ -283,7 +292,9 @@ test('meta platform feedback submission gates consent and isolates post-persiste
 		new PlatformFeedbackActiveQueueLimitError(platformFeedbackActiveQueueLimit),
 	)
 	await expect(
-		metaPlatformFeedbackSubmitCapability.handler(input, interactive),
+		runCapabilityEffect(
+			metaPlatformFeedbackSubmitCapability.handler(input, interactive),
+		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
 			error instanceof McpCallerError &&
@@ -294,9 +305,8 @@ test('meta platform feedback submission gates consent and isolates post-persiste
 	)
 	expect(mockModule.queueSend).not.toHaveBeenCalled()
 
-	const result = await metaPlatformFeedbackSubmitCapability.handler(
-		input,
-		interactive,
+	const result = await runCapabilityEffect(
+		metaPlatformFeedbackSubmitCapability.handler(input, interactive),
 	)
 	expect(mockModule.submitPlatformFeedback).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -312,7 +322,9 @@ test('meta platform feedback submission gates consent and isolates post-persiste
 	consoleError.mockImplementation(() => {})
 	mockModule.queueSend.mockRejectedValueOnce(new Error('Queue unavailable'))
 	await expect(
-		metaPlatformFeedbackSubmitCapability.handler(input, interactive),
+		runCapabilityEffect(
+			metaPlatformFeedbackSubmitCapability.handler(input, interactive),
+		),
 	).resolves.toEqual(result)
 	expect(mockModule.queueSend).toHaveBeenCalledWith({
 		feedbackId: openFeedback.id,
@@ -328,12 +340,14 @@ test('meta platform feedback submission gates consent and isolates post-persiste
 
 test('admin platform feedback capabilities enforce role access, redact lists, paginate, and audit', async () => {
 	await expect(
-		adminPlatformFeedbackListCapability.handler(
-			{},
-			createCapabilityContext({
-				userId: ownerIdFromStored('member-1'),
-				roles: ['user'],
-			}),
+		runCapabilityEffect(
+			adminPlatformFeedbackListCapability.handler(
+				{},
+				createCapabilityContext({
+					userId: ownerIdFromStored('member-1'),
+					roles: ['user'],
+				}),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mockModule.listPlatformFeedbackForAdmin).not.toHaveBeenCalled()
@@ -371,9 +385,11 @@ test('admin platform feedback capabilities enforce role access, redact lists, pa
 		roles: ['admin'],
 	})
 
-	const list = await adminPlatformFeedbackListCapability.handler(
-		{ page: 2, pageSize: 1, status: 'open', category: 'friction' },
-		adminContext,
+	const list = await runCapabilityEffect(
+		adminPlatformFeedbackListCapability.handler(
+			{ page: 2, pageSize: 1, status: 'open', category: 'friction' },
+			adminContext,
+		),
 	)
 	expect(list).toMatchObject({
 		total: 3,
@@ -385,9 +401,11 @@ test('admin platform feedback capabilities enforce role access, redact lists, pa
 	expect(list.feedback[0]).not.toHaveProperty('details')
 	expect(list.feedback[0]).not.toHaveProperty('admin_note')
 
-	const get = await adminPlatformFeedbackGetCapability.handler(
-		{ id: 'feedback-1' },
-		adminContext,
+	const get = await runCapabilityEffect(
+		adminPlatformFeedbackGetCapability.handler(
+			{ id: 'feedback-1' },
+			adminContext,
+		),
 	)
 	expect(get.feedback).toMatchObject({
 		id: 'feedback-1',
@@ -395,13 +413,15 @@ test('admin platform feedback capabilities enforce role access, redact lists, pa
 	expect(get.feedback).not.toHaveProperty('summary')
 	expect(get.feedback).not.toHaveProperty('details')
 
-	const updated = await adminPlatformFeedbackUpdateCapability.handler(
-		{
-			id: 'feedback-1',
-			action: 'triage',
-			admin_note: 'Needs setup review.',
-		},
-		adminContext,
+	const updated = await runCapabilityEffect(
+		adminPlatformFeedbackUpdateCapability.handler(
+			{
+				id: 'feedback-1',
+				action: 'triage',
+				admin_note: 'Needs setup review.',
+			},
+			adminContext,
+		),
 	)
 	expect(updated.feedback).toMatchObject({
 		id: 'feedback-1',
@@ -418,9 +438,11 @@ test('admin platform feedback capabilities enforce role access, redact lists, pa
 		}),
 	)
 	await expect(
-		adminPlatformFeedbackUpdateCapability.handler(
-			{ id: 'feedback-1', action: 'dismiss' },
-			adminContext,
+		runCapabilityEffect(
+			adminPlatformFeedbackUpdateCapability.handler(
+				{ id: 'feedback-1', action: 'dismiss' },
+				adminContext,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -431,12 +453,14 @@ test('admin platform feedback capabilities enforce role access, redact lists, pa
 		new PlatformFeedbackNotFoundError('missing-feedback'),
 	)
 	await expect(
-		adminPlatformFeedbackUpdateCapability.handler(
-			{
-				id: 'missing-feedback',
-				action: 'triage',
-			},
-			adminContext,
+		runCapabilityEffect(
+			adminPlatformFeedbackUpdateCapability.handler(
+				{
+					id: 'missing-feedback',
+					action: 'triage',
+				},
+				adminContext,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -484,15 +508,17 @@ test('admin platform feedback resolve and dismiss email the submitter without fa
 		previousStatus: 'open',
 		didChangeStatus: true,
 	})
-	const resolved = await adminPlatformFeedbackUpdateCapability.handler(
-		{
-			id: 'feedback-1',
-			action: 'resolve',
-			admin_note: 'Internal only.',
-			user_message: 'We shipped a clearer setup path.',
-			pr_urls: ['https://github.com/example/repo/pull/42'],
-		},
-		adminContext,
+	const resolved = await runCapabilityEffect(
+		adminPlatformFeedbackUpdateCapability.handler(
+			{
+				id: 'feedback-1',
+				action: 'resolve',
+				admin_note: 'Internal only.',
+				user_message: 'We shipped a clearer setup path.',
+				pr_urls: ['https://github.com/example/repo/pull/42'],
+			},
+			adminContext,
+		),
 	)
 	expect(resolved.outcome_email).toEqual({ sent: true, reason: null })
 	expect(resolved.submitter_contact).toEqual({
@@ -530,9 +556,11 @@ test('admin platform feedback resolve and dismiss email the submitter without fa
 		previousStatus: 'resolved',
 		didChangeStatus: false,
 	})
-	const noop = await adminPlatformFeedbackUpdateCapability.handler(
-		{ id: 'feedback-1', action: 'resolve' },
-		adminContext,
+	const noop = await runCapabilityEffect(
+		adminPlatformFeedbackUpdateCapability.handler(
+			{ id: 'feedback-1', action: 'resolve' },
+			adminContext,
+		),
 	)
 	expect(mockModule.sendPlatformFeedbackOutcomeEmail).not.toHaveBeenCalled()
 	expect(noop.outcome_email).toEqual({
@@ -545,9 +573,11 @@ test('admin platform feedback resolve and dismiss email the submitter without fa
 		previousStatus: 'triaged',
 		didChangeStatus: true,
 	})
-	const dismissed = await adminPlatformFeedbackUpdateCapability.handler(
-		{ id: 'feedback-2', action: 'dismiss' },
-		adminContext,
+	const dismissed = await runCapabilityEffect(
+		adminPlatformFeedbackUpdateCapability.handler(
+			{ id: 'feedback-2', action: 'dismiss' },
+			adminContext,
+		),
 	)
 	expect(dismissed.feedback.status).toBe('dismissed')
 	expect(mockModule.sendPlatformFeedbackOutcomeEmail).toHaveBeenCalledWith({
@@ -568,9 +598,11 @@ test('admin platform feedback resolve and dismiss email the submitter without fa
 		previousStatus: 'open',
 		didChangeStatus: true,
 	})
-	const stillUpdated = await adminPlatformFeedbackUpdateCapability.handler(
-		{ id: 'feedback-3', action: 'dismiss' },
-		adminContext,
+	const stillUpdated = await runCapabilityEffect(
+		adminPlatformFeedbackUpdateCapability.handler(
+			{ id: 'feedback-3', action: 'dismiss' },
+			adminContext,
+		),
 	)
 	expect(stillUpdated.feedback.id).toBe('feedback-3')
 	expect(stillUpdated.feedback.status).toBe('dismissed')
@@ -642,13 +674,15 @@ test('admin platform feedback follow_up stores and emails a new note on closed f
 	mockModule.sendPlatformFeedbackOutcomeEmail.mockResolvedValueOnce({
 		sent: true,
 	})
-	const result = await adminPlatformFeedbackUpdateCapability.handler(
-		{
-			id: 'feedback-1',
-			action: 'follow_up',
-			user_message: 'Also fixed on mobile.',
-		},
-		adminContext,
+	const result = await runCapabilityEffect(
+		adminPlatformFeedbackUpdateCapability.handler(
+			{
+				id: 'feedback-1',
+				action: 'follow_up',
+				user_message: 'Also fixed on mobile.',
+			},
+			adminContext,
+		),
 	)
 	expect(result.outcome_email).toEqual({ sent: true, reason: null })
 	expect(result.feedback).toMatchObject({
@@ -669,13 +703,15 @@ test('admin platform feedback follow_up stores and emails a new note on closed f
 		reason: 'send_not_delivered',
 	})
 	await expect(
-		adminPlatformFeedbackUpdateCapability.handler(
-			{
-				id: 'feedback-1',
-				action: 'follow_up',
-				user_message: 'Also fixed on mobile.',
-			},
-			adminContext,
+		runCapabilityEffect(
+			adminPlatformFeedbackUpdateCapability.handler(
+				{
+					id: 'feedback-1',
+					action: 'follow_up',
+					user_message: 'Also fixed on mobile.',
+				},
+				adminContext,
+			),
 		),
 	).rejects.toThrow(/Stored the follow-up note.*email was not sent/)
 
@@ -686,37 +722,47 @@ test('admin platform feedback follow_up stores and emails a new note on closed f
 		unreachableReason: 'account_suspended',
 	})
 	await expect(
-		adminPlatformFeedbackUpdateCapability.handler(
-			{ id: 'feedback-1', action: 'follow_up', user_message: 'Hello again.' },
-			adminContext,
+		runCapabilityEffect(
+			adminPlatformFeedbackUpdateCapability.handler(
+				{ id: 'feedback-1', action: 'follow_up', user_message: 'Hello again.' },
+				adminContext,
+			),
 		),
 	).rejects.toThrow(/suspended\. Nothing was stored or emailed/)
 	await expect(
-		adminPlatformFeedbackUpdateCapability.handler(
-			{ id: 'feedback-1', action: 'follow_up', user_message: 'Hello again.' },
-			{ ...adminContext, env: base.env },
+		runCapabilityEffect(
+			adminPlatformFeedbackUpdateCapability.handler(
+				{ id: 'feedback-1', action: 'follow_up', user_message: 'Hello again.' },
+				{ ...adminContext, env: base.env },
+			),
 		),
 	).rejects.toThrow(/not configured.*Nothing was stored or emailed/)
 	await expect(
-		adminPlatformFeedbackUpdateCapability.handler(
-			{ id: 'feedback-1', action: 'follow_up', user_message: 'Hello again.' },
-			{
-				...adminContext,
-				env: { ...adminContext.env, CLOUDFLARE_API_TOKEN: '' } as Env,
-			},
+		runCapabilityEffect(
+			adminPlatformFeedbackUpdateCapability.handler(
+				{ id: 'feedback-1', action: 'follow_up', user_message: 'Hello again.' },
+				{
+					...adminContext,
+					env: { ...adminContext.env, CLOUDFLARE_API_TOKEN: '' } as Env,
+				},
+			),
 		),
 	).rejects.toThrow(/not configured.*Nothing was stored or emailed/)
 	await expect(
-		adminPlatformFeedbackUpdateCapability.handler(
-			{ id: 'feedback-1', action: 'follow_up' },
-			adminContext,
+		runCapabilityEffect(
+			adminPlatformFeedbackUpdateCapability.handler(
+				{ id: 'feedback-1', action: 'follow_up' },
+				adminContext,
+			),
 		),
 	).rejects.toThrow(/non-empty user_message/)
 	mockModule.getPlatformFeedbackForAdmin.mockResolvedValueOnce(openFeedback)
 	await expect(
-		adminPlatformFeedbackUpdateCapability.handler(
-			{ id: 'feedback-1', action: 'follow_up', user_message: 'Hello again.' },
-			adminContext,
+		runCapabilityEffect(
+			adminPlatformFeedbackUpdateCapability.handler(
+				{ id: 'feedback-1', action: 'follow_up', user_message: 'Hello again.' },
+				adminContext,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -771,9 +817,12 @@ test('admin platform feedback update rejects misnamed outcome fields before any 
 		},
 	]
 	for (const { args, hints } of cases) {
-		const error = await adminPlatformFeedbackUpdateCapability
-			.handler({ id: 'feedback-1', ...args }, adminContext)
-			.catch((caught: unknown) => caught)
+		const error = await runCapabilityEffect(
+			adminPlatformFeedbackUpdateCapability.handler(
+				{ id: 'feedback-1', ...args },
+				adminContext,
+			),
+		).catch((caught: unknown) => caught)
 		expect(error).toBeInstanceOf(McpCallerError)
 		const message = (error as Error).message
 		for (const hint of hints) expect(message).toContain(hint)
@@ -824,9 +873,11 @@ test('meta platform feedback get and list scope to the signed-in submitter and r
 	const context = createCapabilityContext({
 		userId: ownerIdFromStored('user-1'),
 	})
-	const got = await metaPlatformFeedbackGetCapability.handler(
-		{ feedback_id: 'feedback-1' },
-		context,
+	const got = await runCapabilityEffect(
+		metaPlatformFeedbackGetCapability.handler(
+			{ feedback_id: 'feedback-1' },
+			context,
+		),
 	)
 	expect(mockModule.getPlatformFeedbackForSubmitter).toHaveBeenCalledWith({
 		db: expect.anything(),
@@ -838,9 +889,11 @@ test('meta platform feedback get and list scope to the signed-in submitter and r
 	expect(got).not.toHaveProperty('reviewed_at')
 	expect(got).not.toHaveProperty('admin_note')
 
-	const notOwned = await metaPlatformFeedbackGetCapability.handler(
-		{ feedback_id: 'feedback-other' },
-		context,
+	const notOwned = await runCapabilityEffect(
+		metaPlatformFeedbackGetCapability.handler(
+			{ feedback_id: 'feedback-other' },
+			context,
+		),
 	)
 	expect(notOwned).toBeNull()
 	expect(mockModule.getPlatformFeedbackForSubmitter).toHaveBeenLastCalledWith({
@@ -849,9 +902,8 @@ test('meta platform feedback get and list scope to the signed-in submitter and r
 		submitterUserId: 'user-1',
 	})
 
-	const listed = await metaPlatformFeedbackListCapability.handler(
-		{ status: 'resolved' },
-		context,
+	const listed = await runCapabilityEffect(
+		metaPlatformFeedbackListCapability.handler({ status: 'resolved' }, context),
 	)
 	expect(mockModule.listPlatformFeedbackForSubmitter).toHaveBeenCalledWith({
 		db: expect.anything(),
@@ -898,11 +950,13 @@ test('meta platform feedback list surfaces at-cap quota with next_slot_at', asyn
 			nextSlotAt: '2026-07-20T06:00:00.000Z',
 		},
 	})
-	const listed = await metaPlatformFeedbackListCapability.handler(
-		{},
-		createCapabilityContext({
-			userId: ownerIdFromStored('user-1'),
-		}),
+	const listed = await runCapabilityEffect(
+		metaPlatformFeedbackListCapability.handler(
+			{},
+			createCapabilityContext({
+				userId: ownerIdFromStored('user-1'),
+			}),
+		),
 	)
 	expect(listed).toMatchObject({
 		submission_rate_limit: platformFeedbackSubmissionRateLimit,
@@ -955,12 +1009,14 @@ test('admin platform feedback reopen to triaged needs an admin and a note, recor
 
 	const resolvedRow = readRow()
 	await expect(
-		adminPlatformFeedbackUpdateCapability.handler(
-			{ id: submitted.id, action: 'triage', admin_note: 'Not an admin.' },
-			createCapabilityContext({
-				userId: ownerIdFromStored('member-1'),
-				roles: ['user'],
-			}),
+		runCapabilityEffect(
+			adminPlatformFeedbackUpdateCapability.handler(
+				{ id: submitted.id, action: 'triage', admin_note: 'Not an admin.' },
+				createCapabilityContext({
+					userId: ownerIdFromStored('member-1'),
+					roles: ['user'],
+				}),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mockModule.updatePlatformFeedbackForAdmin).not.toHaveBeenCalled()
@@ -972,9 +1028,11 @@ test('admin platform feedback reopen to triaged needs an admin and a note, recor
 	})
 	for (const admin_note of [undefined, '', '   ']) {
 		await expect(
-			adminPlatformFeedbackUpdateCapability.handler(
-				{ id: submitted.id, action: 'triage', admin_note },
-				adminContext,
+			runCapabilityEffect(
+				adminPlatformFeedbackUpdateCapability.handler(
+					{ id: submitted.id, action: 'triage', admin_note },
+					adminContext,
+				),
 			),
 		).rejects.toSatisfy(
 			(error: unknown) =>
@@ -987,28 +1045,32 @@ test('admin platform feedback reopen to triaged needs an admin and a note, recor
 
 	// Caller-supplied attribution is not part of the schema and is refused.
 	await expect(
+		runCapabilityEffect(
+			adminPlatformFeedbackUpdateCapability.handler(
+				{
+					id: submitted.id,
+					action: 'triage',
+					admin_note: 'Reopened: synthetic regression.',
+					...({
+						actor_user_id: 'spoofed-admin',
+						reviewed_at: '1999-01-01T00:00:00.000Z',
+					} as Record<string, unknown>),
+				},
+				adminContext,
+			),
+		),
+	).rejects.toThrow('actor_user_id is not a parameter.')
+	expect(readRow()).toEqual(resolvedRow)
+
+	const reopened = await runCapabilityEffect(
 		adminPlatformFeedbackUpdateCapability.handler(
 			{
 				id: submitted.id,
 				action: 'triage',
 				admin_note: 'Reopened: synthetic regression.',
-				...({
-					actor_user_id: 'spoofed-admin',
-					reviewed_at: '1999-01-01T00:00:00.000Z',
-				} as Record<string, unknown>),
 			},
 			adminContext,
 		),
-	).rejects.toThrow('actor_user_id is not a parameter.')
-	expect(readRow()).toEqual(resolvedRow)
-
-	const reopened = await adminPlatformFeedbackUpdateCapability.handler(
-		{
-			id: submitted.id,
-			action: 'triage',
-			admin_note: 'Reopened: synthetic regression.',
-		},
-		adminContext,
 	)
 	expect(reopened.outcome_email).toBeNull()
 	expect(reopened.feedback).toMatchObject({
@@ -1039,13 +1101,15 @@ test('admin platform feedback reopen to triaged needs an admin and a note, recor
 		}),
 	)
 
-	const retry = await adminPlatformFeedbackUpdateCapability.handler(
-		{
-			id: submitted.id,
-			action: 'triage',
-			admin_note: 'Reopened: synthetic regression.',
-		},
-		adminContext,
+	const retry = await runCapabilityEffect(
+		adminPlatformFeedbackUpdateCapability.handler(
+			{
+				id: submitted.id,
+				action: 'triage',
+				admin_note: 'Reopened: synthetic regression.',
+			},
+			adminContext,
+		),
 	)
 	expect(retry.feedback.reopen_history).toHaveLength(1)
 	expect(mockModule.sendPlatformFeedbackOutcomeEmail).not.toHaveBeenCalled()

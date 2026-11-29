@@ -1,3 +1,13 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { z } from 'zod'
 import { orgProfileVisibilitySchema } from '#worker/orgs/org-profile-visibility-schema.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -31,26 +41,40 @@ function seatRole(role: string) {
 	return isSeatRole(role)
 }
 
-async function liveMembership(db: D1Database, orgId: string, userId: string) {
-	return await db
-		.prepare(
-			`SELECT role FROM org_memberships
+const liveMembership = Effect.fn('access.org-members.liveMembership')(
+	function* (db: D1Database, orgId: string, userId: string) {
+		return yield* outbound(
+			'access.org-members.first',
+			() =>
+				db
+					.prepare(
+						`SELECT role FROM org_memberships
 			 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(orgId, userId)
-		.first<{ role: string }>()
-}
+					)
+					.bind(orgId, userId)
+					.first<{ role: string }>(),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
-async function liveOwnerCount(db: D1Database, orgId: string) {
-	const row = await db
-		.prepare(
-			`SELECT COUNT(*) AS count FROM org_memberships
+const liveOwnerCount = Effect.fn('access.org-members.liveOwnerCount')(
+	function* (db: D1Database, orgId: string) {
+		const row = yield* outbound(
+			'access.org-members.first',
+			() =>
+				db
+					.prepare(
+						`SELECT COUNT(*) AS count FROM org_memberships
 			 WHERE org_id = ? AND role = 'owner' AND deleted_at IS NULL`,
-		)
-		.bind(orgId)
-		.first<{ count: number }>()
-	return Number(row?.count ?? 0)
-}
+					)
+					.bind(orgId)
+					.first<{ count: number }>(),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
+		return Number(row?.count ?? 0)
+	},
+)
 
 export const orgCreateCapability = defineDomainCapability(
 	capabilityDomainNames.access,
@@ -86,33 +110,48 @@ export const orgCreateCapability = defineDomainCapability(
 				profile_visibility: orgProfileVisibilitySchema,
 			}),
 		}),
-		async handler(args, ctx) {
-			try {
-				const { user, request, db } = await requireOrgPermission(
-					ctx,
-					'org:write',
-				)
-				const created = await createOrg({
-					db,
-					env: ctx.env,
-					slug: args.slug,
-					displayName: args.display_name,
-					profileVisibility: args.profile_visibility,
-					createdByUserId: user.userId,
-					audit: orgAuditWriterFromRequest(ctx.env, request),
-				})
-				const org = await requireLiveOrg(db, created.id)
-				return {
-					org: {
-						id: org.id,
-						slug: org.slug,
-						display_name: org.display_name ?? org.slug,
-						profile_visibility: created.profileVisibility,
-					},
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const { user, request, db } = yield* requireOrgPermission(
+								ctx,
+								'org:write',
+							)
+							const created = yield* legacy('createOrg', () =>
+								createOrg({
+									db,
+									env: ctx.env,
+									slug: args.slug,
+									displayName: args.display_name,
+									profileVisibility: args.profile_visibility,
+									createdByUserId: user.userId,
+									audit: orgAuditWriterFromRequest(ctx.env, request),
+								}),
+							)
+							const org = yield* requireLiveOrg(db, created.id)
+							return {
+								org: {
+									id: org.id,
+									slug: org.slug,
+									display_name: org.display_name ?? org.slug,
+									profile_visibility: created.profileVisibility,
+								},
+							}
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
 				}
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )
@@ -141,27 +180,45 @@ export const orgMemberListCapability = defineDomainCapability(
 				}),
 			),
 		}),
-		async handler(_args, ctx) {
-			try {
-				const { db, request } = await requireOrgPermission(ctx, 'member:read')
-				const members = await listOrgMembers(db, request.org.id)
-				return {
-					members: members.map((member) => ({
-						user_id: member.userId,
-						username: member.username,
-						display_name: member.displayName,
-						avatar_url: member.username
-							? buildUserAvatarUrl({
+		handler(_args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const { db, request } = yield* requireOrgPermission(
+								ctx,
+								'member:read',
+							)
+							const members = yield* legacy('listOrgMembers', () =>
+								listOrgMembers(db, request.org.id),
+							)
+							return {
+								members: members.map((member) => ({
+									user_id: member.userId,
 									username: member.username,
-									avatarKey: member.avatarKey,
-								})
-							: null,
-						role: member.role,
-					})),
+									display_name: member.displayName,
+									avatar_url: member.username
+										? buildUserAvatarUrl({
+												username: member.username,
+												avatarKey: member.avatarKey,
+											})
+										: null,
+									role: member.role,
+								})),
+							}
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
 				}
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )
@@ -188,59 +245,92 @@ export const orgMemberUpdateCapability = defineDomainCapability(
 			user_id: z.string(),
 			role: orgRoleSchema,
 		}),
-		async handler(args, ctx) {
-			try {
-				const { request, db } = await requireOrgPermission(ctx, 'member:write')
-				const userId = await resolvePersonId(db, {
-					userId: args.user_id,
-					username: args.username,
-				})
-				const membership = await liveMembership(db, request.org.id, userId)
-				if (!membership) {
-					throw new McpCallerError(
-						'That person is not a member of this organization.',
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const { request, db } = yield* requireOrgPermission(
+								ctx,
+								'member:write',
+							)
+							const userId = yield* resolvePersonId(db, {
+								userId: args.user_id,
+								username: args.username,
+							})
+							const membership = yield* liveMembership(
+								db,
+								request.org.id,
+								userId,
+							)
+							if (!membership) {
+								return yield* Effect.fail(
+									new McpCallerError(
+										'That person is not a member of this organization.',
+									),
+								)
+							}
+							const roleDenial = roleChangeDenial({
+								actor: yield* legacy('computeEffectivePermissions', () =>
+									computeEffectivePermissions({ env: ctx.env, request }),
+								),
+								currentRole: membership.role,
+								nextRole: args.role,
+							})
+							if (roleDenial)
+								return yield* Effect.fail(new McpCallerError(roleDenial))
+							const demotingOwner =
+								membership.role === 'owner' && args.role !== 'owner'
+							if (demotingOwner) {
+								const owners = yield* liveOwnerCount(db, request.org.id)
+								if (owners <= 1) {
+									return yield* Effect.fail(
+										new McpCallerError('The last Owner cannot be demoted.'),
+									)
+								}
+							}
+							if (args.role === 'owner' && membership.role !== 'owner') {
+								yield* legacy('assertCanAcceptFreeOrgOwnership', () =>
+									assertCanAcceptFreeOrgOwnership({
+										db,
+										orgId: request.org.id,
+										userId,
+									}),
+								)
+							}
+							yield* legacy('updateOrgMemberRole', () =>
+								updateOrgMemberRole({
+									db,
+									orgId: request.org.id,
+									userId,
+									role: args.role,
+									protectLastOwner: demotingOwner,
+									audit: orgAuditWriterFromRequest(ctx.env, request),
+								}),
+							)
+							if (seatRole(membership.role) !== seatRole(args.role)) {
+								yield* legacy('syncSeatsAfterMembershipChange', () =>
+									syncSeatsAfterMembershipChange({
+										db,
+										env: ctx.env,
+										orgId: request.org.id,
+									}),
+								)
+							}
+							return { user_id: userId, role: args.role }
+						}),
 					)
-				}
-				const roleDenial = roleChangeDenial({
-					actor: await computeEffectivePermissions({ env: ctx.env, request }),
-					currentRole: membership.role,
-					nextRole: args.role,
-				})
-				if (roleDenial) throw new McpCallerError(roleDenial)
-				const demotingOwner =
-					membership.role === 'owner' && args.role !== 'owner'
-				if (demotingOwner) {
-					const owners = await liveOwnerCount(db, request.org.id)
-					if (owners <= 1) {
-						throw new McpCallerError('The last Owner cannot be demoted.')
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
 					}
 				}
-				if (args.role === 'owner' && membership.role !== 'owner') {
-					await assertCanAcceptFreeOrgOwnership({
-						db,
-						orgId: request.org.id,
-						userId,
-					})
-				}
-				await updateOrgMemberRole({
-					db,
-					orgId: request.org.id,
-					userId,
-					role: args.role,
-					protectLastOwner: demotingOwner,
-					audit: orgAuditWriterFromRequest(ctx.env, request),
-				})
-				if (seatRole(membership.role) !== seatRole(args.role)) {
-					await syncSeatsAfterMembershipChange({
-						db,
-						env: ctx.env,
-						orgId: request.org.id,
-					})
-				}
-				return { user_id: userId, role: args.role }
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )
@@ -266,77 +356,122 @@ export const orgMemberRemoveCapability = defineDomainCapability(
 			user_id: z.string(),
 			removed: z.literal(true),
 		}),
-		async handler(args, ctx) {
-			try {
-				const { db, request } = await requireOrgPermission(ctx, 'member:delete')
-				const userId = await resolvePersonId(db, {
-					userId: args.user_id,
-					username: args.username,
-				})
-				const membership = await liveMembership(db, request.org.id, userId)
-				if (!membership) {
-					const tombstone = await readTombstonedOrgMembership({
-						db,
-						orgId: request.org.id,
-						userId,
-					})
-					if (!tombstone) {
-						throw new McpCallerError(
-							'That person is not a member of this organization.',
-						)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const { db, request } = yield* requireOrgPermission(
+								ctx,
+								'member:delete',
+							)
+							const userId = yield* resolvePersonId(db, {
+								userId: args.user_id,
+								username: args.username,
+							})
+							const membership = yield* liveMembership(
+								db,
+								request.org.id,
+								userId,
+							)
+							if (!membership) {
+								const tombstone = yield* legacy(
+									'readTombstonedOrgMembership',
+									() =>
+										readTombstonedOrgMembership({
+											db,
+											orgId: request.org.id,
+											userId,
+										}),
+								)
+								if (!tombstone) {
+									return yield* Effect.fail(
+										new McpCallerError(
+											'That person is not a member of this organization.',
+										),
+									)
+								}
+								const tombstoneDenial = removalDenial({
+									actor: yield* legacy('computeEffectivePermissions', () =>
+										computeEffectivePermissions({ env: ctx.env, request }),
+									),
+									targetRole: tombstone.role,
+								})
+								if (tombstoneDenial)
+									return yield* Effect.fail(new McpCallerError(tombstoneDenial))
+								yield* legacy('onMemberSoftRemoved', () =>
+									onMemberSoftRemoved({
+										env: ctx.env,
+										orgId: request.org.id,
+										userId,
+										deletedAt: tombstone.deletedAt,
+										resume: true,
+										audit: orgAuditWriterFromRequest(ctx.env, request),
+									}),
+								)
+								if (seatRole(tombstone.role)) {
+									yield* legacy('syncSeatsAfterMembershipChange', () =>
+										syncSeatsAfterMembershipChange({
+											db,
+											env: ctx.env,
+											orgId: request.org.id,
+										}),
+									)
+								}
+								return { user_id: userId, removed: true as const }
+							}
+							const removeDenial = removalDenial({
+								actor: yield* legacy('computeEffectivePermissions', () =>
+									computeEffectivePermissions({ env: ctx.env, request }),
+								),
+								targetRole: membership.role,
+							})
+							if (removeDenial)
+								return yield* Effect.fail(new McpCallerError(removeDenial))
+							const removingOwner = membership.role === 'owner'
+							if (removingOwner) {
+								const owners = yield* liveOwnerCount(db, request.org.id)
+								if (owners <= 1) {
+									return yield* Effect.fail(
+										new McpCallerError('The last Owner cannot be removed.'),
+									)
+								}
+							}
+							const deletedAt = new Date(
+								yield* Clock.currentTimeMillis,
+							).toISOString()
+							yield* legacy('onMemberSoftRemoved', () =>
+								onMemberSoftRemoved({
+									env: ctx.env,
+									orgId: request.org.id,
+									userId,
+									deletedAt,
+									audit: orgAuditWriterFromRequest(ctx.env, request),
+								}),
+							)
+							if (seatRole(membership.role)) {
+								yield* legacy('syncSeatsAfterMembershipChange', () =>
+									syncSeatsAfterMembershipChange({
+										db,
+										env: ctx.env,
+										orgId: request.org.id,
+									}),
+								)
+							}
+							return { user_id: userId, removed: true as const }
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
 					}
-					const tombstoneDenial = removalDenial({
-						actor: await computeEffectivePermissions({ env: ctx.env, request }),
-						targetRole: tombstone.role,
-					})
-					if (tombstoneDenial) throw new McpCallerError(tombstoneDenial)
-					await onMemberSoftRemoved({
-						env: ctx.env,
-						orgId: request.org.id,
-						userId,
-						deletedAt: tombstone.deletedAt,
-						resume: true,
-						audit: orgAuditWriterFromRequest(ctx.env, request),
-					})
-					if (seatRole(tombstone.role)) {
-						await syncSeatsAfterMembershipChange({
-							db,
-							env: ctx.env,
-							orgId: request.org.id,
-						})
-					}
-					return { user_id: userId, removed: true as const }
 				}
-				const removeDenial = removalDenial({
-					actor: await computeEffectivePermissions({ env: ctx.env, request }),
-					targetRole: membership.role,
-				})
-				if (removeDenial) throw new McpCallerError(removeDenial)
-				const removingOwner = membership.role === 'owner'
-				if (removingOwner) {
-					const owners = await liveOwnerCount(db, request.org.id)
-					if (owners <= 1) {
-						throw new McpCallerError('The last Owner cannot be removed.')
-					}
-				}
-				await onMemberSoftRemoved({
-					env: ctx.env,
-					orgId: request.org.id,
-					userId,
-					deletedAt: new Date().toISOString(),
-					audit: orgAuditWriterFromRequest(ctx.env, request),
-				})
-				if (seatRole(membership.role)) {
-					await syncSeatsAfterMembershipChange({
-						db,
-						env: ctx.env,
-						orgId: request.org.id,
-					})
-				}
-				return { user_id: userId, removed: true as const }
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )

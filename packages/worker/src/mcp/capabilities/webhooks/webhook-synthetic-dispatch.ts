@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -9,7 +11,7 @@ import {
 import { requireInteractiveMcpCaller } from '#mcp/capabilities/meta/require-interactive-caller.ts'
 import { dispatchSyntheticWebhookForUser } from '#worker/webhooks/service.ts'
 import { webhookSyntheticDispatchCapabilityName } from '#worker/webhooks/synthetic.ts'
-import { requirePackageRef, webhookPackageRefSchema } from './shared.ts'
+import { packageRefError, webhookPackageRefSchema } from './shared.ts'
 
 const packageRuntimeCallerErrorMessage = `${webhookSyntheticDispatchCapabilityName} is unavailable from package runtime contexts. It is the interactive-MCP post-publish webhook smoke test. Compose another package with a static kody:@scope/pkg/export import.`
 
@@ -66,14 +68,12 @@ export const webhookSyntheticDispatchCapability = defineDomainCapability(
 					),
 			})
 			.superRefine((input, ctx) => {
-				try {
-					requirePackageRef(input)
-				} catch (error) {
+				const message = packageRefError(input)
+				if (message) {
 					ctx.addIssue({
 						code: 'custom',
 						path: ['packageId'],
-						message:
-							error instanceof Error ? error.message : 'Invalid package ref.',
+						message,
 					})
 				}
 				const hasRequest = input.request !== undefined
@@ -103,36 +103,42 @@ export const webhookSyntheticDispatchCapability = defineDomainCapability(
 				})
 				.optional(),
 		}),
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			requireInteractiveMcpCaller(
-				ctx.callerContext,
-				packageRuntimeCallerErrorMessage,
-			)
-			const dispatched = await dispatchSyntheticWebhookForUser({
-				env: ctx.env,
-				requestContext: requireMcpRequest(ctx.callerContext),
-				userId: ownerIdFromCaller(ctx.callerContext),
-				baseUrl: ctx.callerContext.baseUrl,
-				packageId: args.packageId,
-				kodyId: args.kodyId,
-				webhookName: args.webhookName,
-				request: args.request,
-				params: args.params,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				requireInteractiveMcpCaller(
+					ctx.callerContext,
+					packageRuntimeCallerErrorMessage,
+				)
+				const dispatched = yield* legacy(
+					'dispatchSyntheticWebhookForUser',
+					() =>
+						dispatchSyntheticWebhookForUser({
+							env: ctx.env,
+							requestContext: requireMcpRequest(ctx.callerContext),
+							userId: ownerIdFromCaller(ctx.callerContext),
+							baseUrl: ctx.callerContext.baseUrl,
+							packageId: args.packageId,
+							kodyId: args.kodyId,
+							webhookName: args.webhookName,
+							request: args.request,
+							params: args.params,
+						}),
+				)
+				return {
+					package_id: dispatched.packageId,
+					package_kody_id: dispatched.packageKodyId,
+					webhook_name: dispatched.webhookName,
+					input_mode: dispatched.inputMode,
+					synthetic: true as const,
+					status: dispatched.status,
+					run_id: dispatched.runId,
+					idempotency_key: dispatched.idempotencyKey,
+					...(dispatched.error
+						? { error: dispatched.error }
+						: { result: dispatched.result }),
+				}
 			})
-			return {
-				package_id: dispatched.packageId,
-				package_kody_id: dispatched.packageKodyId,
-				webhook_name: dispatched.webhookName,
-				input_mode: dispatched.inputMode,
-				synthetic: true as const,
-				status: dispatched.status,
-				run_id: dispatched.runId,
-				idempotency_key: dispatched.idempotencyKey,
-				...(dispatched.error
-					? { error: dispatched.error }
-					: { result: dispatched.result }),
-			}
 		},
 	},
 )

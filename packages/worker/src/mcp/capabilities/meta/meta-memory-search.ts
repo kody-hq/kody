@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -61,39 +63,43 @@ export const metaMemorySearchCapability = defineDomainCapability(
 			matches: z.array(mutableMemoryMatchSchema),
 			warning: z.string(),
 		}),
-		async handler(args, ctx: CapabilityContext) {
-			const { auth, scope } = await personalMemoryReadScope(ctx)
-			const result = await searchMemoryRecords({
-				env: ctx.env,
-				userId: auth.userId,
-				scope,
-				query: args.query,
-				category: args.category ?? null,
-				limit: args.limit,
-				includeDeleted: args.include_deleted ?? false,
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				const { auth, scope } = yield* personalMemoryReadScope(ctx)
+				const result = yield* legacy('searchMemoryRecords', () =>
+					searchMemoryRecords({
+						env: ctx.env,
+						userId: auth.userId,
+						scope,
+						query: args.query,
+						category: args.category ?? null,
+						limit: args.limit,
+						includeDeleted: args.include_deleted ?? false,
+					}),
+				)
+				return {
+					query: args.query,
+					matches: result.matches.map((match) => ({
+						id: match.id,
+						category: match.category,
+						status: match.status,
+						subject: match.subject,
+						summary: match.summary,
+						details: match.details,
+						tags: match.tags,
+						source_uris: match.sourceUris,
+						dedupe_key: match.dedupeKey,
+						created_at: match.createdAt,
+						updated_at: match.updatedAt,
+						last_accessed_at: match.lastAccessedAt,
+						deleted_at: match.deletedAt,
+						score: match.score,
+						can_mutate: true,
+						mutation_guidance: memorySearchMutationGuidance,
+					})),
+					warning: verifyFirstWarning,
+				}
 			})
-			return {
-				query: args.query,
-				matches: result.matches.map((match) => ({
-					id: match.id,
-					category: match.category,
-					status: match.status,
-					subject: match.subject,
-					summary: match.summary,
-					details: match.details,
-					tags: match.tags,
-					source_uris: match.sourceUris,
-					dedupe_key: match.dedupeKey,
-					created_at: match.createdAt,
-					updated_at: match.updatedAt,
-					last_accessed_at: match.lastAccessedAt,
-					deleted_at: match.deletedAt,
-					score: match.score,
-					can_mutate: true,
-					mutation_guidance: memorySearchMutationGuidance,
-				})),
-				warning: verifyFirstWarning,
-			}
 		},
 	},
 )

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -141,9 +142,11 @@ test('jobUpdate and jobRunNow require authentication and jobUpdate mutates exist
 	}
 	for (const capability of [jobUpdateCapability, jobRunNowCapability]) {
 		await expect(
-			capability.handler(
-				{ id: 'job-123', enabled: false } as never,
-				unauthenticated,
+			runCapabilityEffect<unknown, unknown>(
+				capability.handler(
+					{ id: 'job-123', enabled: false } as never,
+					unauthenticated,
+				),
 			),
 		).rejects.toThrow('Authenticated MCP user is required for this capability.')
 	}
@@ -175,16 +178,18 @@ test('jobUpdate and jobRunNow require authentication and jobUpdate mutates exist
 			],
 		}),
 	)
-	const result = await jobUpdateCapability.handler(
-		{
-			id: 'job-123',
-			params: { room: 'office' },
-			schedule: { type: 'cron', expression: '0 3 * * *' },
-			timezone: 'America/Denver',
-			enabled: false,
-			kill_switch_enabled: true,
-		},
-		ctx,
+	const result = await runCapabilityEffect(
+		jobUpdateCapability.handler(
+			{
+				id: 'job-123',
+				params: { room: 'office' },
+				schedule: { type: 'cron', expression: '0 3 * * *' },
+				timezone: 'America/Denver',
+				enabled: false,
+				kill_switch_enabled: true,
+			},
+			ctx,
+		),
 	)
 	expect(mockModule.updateJob).toHaveBeenCalledWith({
 		env,
@@ -227,12 +232,14 @@ test('jobUpdate and jobRunNow require authentication and jobUpdate mutates exist
 			schedule: { type: 'interval', every: '2h' },
 		}),
 	)
-	await jobUpdateCapability.handler(
-		{
-			id: 'job-interval',
-			schedule: { type: 'interval', every: '2h' },
-		},
-		ctx,
+	await runCapabilityEffect(
+		jobUpdateCapability.handler(
+			{
+				id: 'job-interval',
+				schedule: { type: 'interval', every: '2h' },
+			},
+			ctx,
+		),
 	)
 	expect(mockModule.updateJob).toHaveBeenLastCalledWith({
 		env,
@@ -262,7 +269,7 @@ test('jobUpdate and jobRunNow require authentication and jobUpdate mutates exist
 		],
 	] as const) {
 		await expect(
-			jobUpdateCapability.handler(input as never, ctx),
+			runCapabilityEffect(jobUpdateCapability.handler(input as never, ctx)),
 		).rejects.toThrow(message)
 	}
 	expect(mockModule.updateJob).toHaveBeenCalledTimes(2)
@@ -325,7 +332,9 @@ test('jobUpdate accepts interval and cron schedule replacements and round-trips 
 			mockModule.updateJob.mockResolvedValueOnce(
 				job({ id: input.id, ...returned }),
 			)
-			const result = await jobUpdateCapability.handler(input as never, ctx)
+			const result = await runCapabilityEffect(
+				jobUpdateCapability.handler(input as never, ctx),
+			)
 			expect(mockModule.updateJob).toHaveBeenLastCalledWith(updateBody(body))
 			expect(result).toMatchObject({ job_id: input.id, ...expected })
 		}
@@ -346,7 +355,7 @@ test('jobUpdate accepts interval and cron schedule replacements and round-trips 
 				nextRunnableRunAt: null,
 			}),
 		})
-		const listed = await jobListCapability.handler({}, ctx)
+		const listed = await runCapabilityEffect(jobListCapability.handler({}, ctx))
 		expect(listed.jobs[0]).toMatchObject({
 			id: 'job-expired',
 			expires_at: '2026-04-20T18:00:00.000Z',
@@ -394,9 +403,11 @@ test('jobRunNow executes jobs immediately', async () => {
 		execution: { ok: true, result: { ok: true }, logs: ['ran job'] },
 	})
 
-	const successResult = await jobRunNowCapability.handler(
-		{ id: 'job-123' },
-		{ env, callerContext: appContext },
+	const successResult = await runCapabilityEffect(
+		jobRunNowCapability.handler(
+			{ id: 'job-123' },
+			{ env, callerContext: appContext },
+		),
 	)
 	expect(mockModule.runJobNowViaManager).toHaveBeenCalledWith({
 		env,
@@ -437,7 +448,7 @@ test('jobRunNow refuses a caller without job:execute', async () => {
 		new Error('Missing job:execute. An org Owner can grant it.'),
 	)
 	await expect(
-		jobRunNowCapability.handler({ id: 'job-123' }, ctx),
+		runCapabilityEffect(jobRunNowCapability.handler({ id: 'job-123' }, ctx)),
 	).rejects.toThrow('Missing job:execute')
 	expect(mockModule.runJobNowViaManager).not.toHaveBeenCalled()
 	mockModule.authorize.mockResolvedValue(undefined)
@@ -484,7 +495,9 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 	})
 
 	try {
-		const listResult = await jobListCapability.handler({}, ctx)
+		const listResult = await runCapabilityEffect(
+			jobListCapability.handler({}, ctx),
+		)
 		expect(mockModule.listRunRecords).not.toHaveBeenCalled()
 		expect(mockModule.inspectJobsForUser).toHaveBeenCalledWith(
 			expect.objectContaining({ userId: ownerIdFromStored('user-123') }),
@@ -501,7 +514,9 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 			alarm_in_sync: true,
 		})
 
-		const getResult = await jobGetCapability.handler({ id: 'job-123' }, ctx)
+		const getResult = await runCapabilityEffect(
+			jobGetCapability.handler({ id: 'job-123' }, ctx),
+		)
 		expect(mockModule.getJobInspection).toHaveBeenCalledWith(
 			expect.objectContaining({
 				userId: ownerIdFromStored('user-123'),
@@ -543,9 +558,8 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 			source,
 		})
 		mockModule.listRunRecords.mockResolvedValue({ runs: [], nextCursor: null })
-		const sourceResult = await jobGetCapability.handler(
-			{ job_id: 'job-123', includeCode: true },
-			ctx,
+		const sourceResult = await runCapabilityEffect(
+			jobGetCapability.handler({ job_id: 'job-123', includeCode: true }, ctx),
 		)
 		expect(mockModule.getJobInspection).toHaveBeenLastCalledWith(
 			expect.objectContaining({
@@ -603,9 +617,8 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 				},
 			],
 		})
-		const workflowListResult = await workflowListCapability.handler(
-			{ limit: 5 },
-			ctx,
+		const workflowListResult = await runCapabilityEffect(
+			workflowListCapability.handler({ limit: 5 }, ctx),
 		)
 		expect(mockModule.listWorkflowRunPageForUser).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -656,16 +669,18 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 				},
 			],
 		})
-		const filtered = await workflowListCapability.handler(
-			{
-				workflow_id: 'dynwf-123',
-				status: 'complete',
-				package_id: 'pkg-1',
-				since: '2026-05-01T00:00:00.000Z',
-				limit: 3,
-				cursor: 'cursor-next',
-			},
-			ctx,
+		const filtered = await runCapabilityEffect(
+			workflowListCapability.handler(
+				{
+					workflow_id: 'dynwf-123',
+					status: 'complete',
+					package_id: 'pkg-1',
+					since: '2026-05-01T00:00:00.000Z',
+					limit: 3,
+					cursor: 'cursor-next',
+				},
+				ctx,
+			),
 		)
 		expect(mockModule.listWorkflowRunPageForUser).toHaveBeenCalledWith(
 			expect.objectContaining({

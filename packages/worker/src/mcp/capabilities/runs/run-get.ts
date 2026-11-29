@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	authorizeOrgWide,
 	listScopeIncludes,
@@ -69,42 +71,64 @@ export const runGetCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const request = ctx.callerContext.request
-			const result =
-				(await getRunRecord({
-					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
-					runId: args.run_id,
-				})) ??
-				(request?.actor
-					? await findStartedContextRun(ctx.env, {
-							orgId: request.org.id,
-							userId: request.actor.userId,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const request = ctx.callerContext.request
+				const actor = request?.actor
+				const result =
+					(yield* legacy('getRunRecord', () =>
+						getRunRecord({
+							env: ctx.env,
+							userId: ownerIdFromCaller(ctx.callerContext),
 							runId: args.run_id,
-						}).then((run) => (run ? { run, logs: [] } : null))
-					: null)
-			if (!result) {
-				throw new McpCallerError(`Run "${args.run_id}" was not found.`)
-			}
-			const auth = {
-				env: ctx.env,
-				request: requireMcpRequest(ctx.callerContext),
-			}
-			const scope = await loadResourceListScope(auth, 'job:read', 'job')
-			const jobId = result.run.jobId
-			if (!jobId || !listScopeIncludes(scope, jobId)) {
-				await authorizeOrgWide(auth, 'job:read')
-			}
-			const retained = result.run.metadata['result']
-			return {
-				run: formatRunRecord(result.run),
-				...(result.run.status !== 'running' && retained !== undefined
-					? { result: retained }
-					: {}),
-				logs: result.logs.map(formatRunRecordLog),
-			}
+						}),
+					)) ??
+					(request && actor
+						? yield* legacy('findStartedContextRun', () =>
+								findStartedContextRun(ctx.env, {
+									orgId: request.org.id,
+									userId: actor.userId,
+									runId: args.run_id,
+								}),
+							).pipe(
+								Effect.flatMap((run) =>
+									run
+										? Effect.try({
+												try: () => ({ run, logs: [] }),
+												catch: (error) => error,
+											})
+										: Effect.try({ try: () => null, catch: (error) => error }),
+								),
+							)
+						: null)
+				if (!result) {
+					return yield* Effect.fail(
+						new McpCallerError(`Run "${args.run_id}" was not found.`),
+					)
+				}
+				const auth = {
+					env: ctx.env,
+					request: requireMcpRequest(ctx.callerContext),
+				}
+				const scope = yield* legacy('loadResourceListScope', () =>
+					loadResourceListScope(auth, 'job:read', 'job'),
+				)
+				const jobId = result.run.jobId
+				if (!jobId || !listScopeIncludes(scope, jobId)) {
+					yield* legacy('authorizeOrgWide', () =>
+						authorizeOrgWide(auth, 'job:read'),
+					)
+				}
+				const retained = result.run.metadata['result']
+				return {
+					run: formatRunRecord(result.run),
+					...(result.run.status !== 'running' && retained !== undefined
+						? { result: retained }
+						: {}),
+					logs: result.logs.map(formatRunRecordLog),
+				}
+			})
 		},
 	},
 )

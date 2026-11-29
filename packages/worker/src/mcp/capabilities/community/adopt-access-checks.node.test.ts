@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -196,12 +197,16 @@ test('team member with Use on package A can adopt-inspect A in the bound org and
 	const { a, b, ctx } = await setupTeamMemberWithUseOnA()
 
 	await expect(
-		communityForkAdoptCapability.handler({ package_id: a }, ctx),
+		runCapabilityEffect(
+			communityForkAdoptCapability.handler({ package_id: a }, ctx),
+		),
 	).resolves.toMatchObject({ status: 'approval_required' })
 
 	expect(
 		await rejection(
-			communityForkAdoptCapability.handler({ package_id: b }, ctx),
+			runCapabilityEffect(
+				communityForkAdoptCapability.handler({ package_id: b }, ctx),
+			),
 		),
 	).toBeInstanceOf(AuthorizationError)
 })
@@ -278,12 +283,16 @@ test('denied adopt probes do not leak self-authored vs forked vs kodyId', async 
 	})
 
 	const forkedError = await rejection(
-		communityForkAdoptCapability.handler({ package_id: forkedDenied }, ctx),
+		runCapabilityEffect(
+			communityForkAdoptCapability.handler({ package_id: forkedDenied }, ctx),
+		),
 	)
 	const selfError = await rejection(
-		communityForkAdoptCapability.handler(
-			{ package_id: selfAuthoredDenied },
-			ctx,
+		runCapabilityEffect(
+			communityForkAdoptCapability.handler(
+				{ package_id: selfAuthoredDenied },
+				ctx,
+			),
 		),
 	)
 	expect(forkedError).toBeInstanceOf(AuthorizationError)

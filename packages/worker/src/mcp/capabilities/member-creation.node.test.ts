@@ -1,7 +1,5 @@
-/**
- * Team-org Members create credentials over MCP by default, and an Owner turns
- * that off with "Members can create credentials". Owners always can.
- */
+import type * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -117,11 +115,13 @@ async function setup() {
 }
 
 const call = (
-	capability: { handler: (args: never, ctx: never) => Promise<unknown> },
+	capability: {
+		handler: (args: never, ctx: never) => Effect.Effect<unknown, unknown>
+	},
 	args: Record<string, unknown>,
 	ctx: unknown,
 ) =>
-	capability.handler(args as never, ctx as never).then(
+	runCapabilityEffect(capability.handler(args as never, ctx as never)).then(
 		(value) => ({ ok: true as const, value }),
 		(error: unknown) => ({
 			ok: false as const,
