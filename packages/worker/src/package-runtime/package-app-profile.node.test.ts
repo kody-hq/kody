@@ -6,7 +6,7 @@ import { expect, test, vi } from 'vitest'
 import type { SurfacePermission } from '#worker/authorization/authorize.ts'
 import { isMcpCallerError } from '#worker/mcp/caller-error.ts'
 import { assertTriggeredRunCanAccessSiteCapability } from '#worker/mcp/capabilities/triggered-site-access.ts'
-import type { McpCallerContext } from '#worker/mcp/context.ts'
+import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import {
