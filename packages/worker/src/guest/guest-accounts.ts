@@ -22,6 +22,7 @@ export const guestFullAccessMs = 24 * 60 * 60 * 1000
 export const guestHoldMs = 7 * 24 * 60 * 60 * 1000
 /** Agent guidance: show the claim link again once this much time is left. */
 export const guestReminderWindowMs = 2 * 60 * 60 * 1000
+export const guestClaimReservationStaleWindowMs = 10 * 60 * 1000
 
 /** Guest addresses never receive mail; `.invalid` is reserved (RFC 2606). */
 export const guestEmailDomain = 'guest.kody.invalid'
@@ -86,6 +87,8 @@ type GuestAccountRow = {
 	claimed_at: string | null
 	claimed_into_person_id: string | null
 	claimed_into_org_id: string | null
+	claim_attempt_id: string | null
+	claim_attempt_at: string | null
 }
 
 function toGuestAccount(row: GuestAccountRow): GuestAccount {
@@ -206,6 +209,56 @@ export async function readGuestAccountByPerson(
 		.bind(personId)
 		.first<GuestAccountRow>()
 	return row ? toGuestAccount(row) : null
+}
+
+export async function reserveGuestClaim(
+	db: D1Database,
+	input: {
+		personId: string
+		attemptId: string
+		now: string
+		staleBefore: string
+	},
+): Promise<boolean> {
+	const result = await db
+		.prepare(
+			`UPDATE guest_accounts
+			 SET claim_attempt_id = ?, claim_attempt_at = ?
+			 WHERE person_id = ? AND claimed_at IS NULL
+			   AND (claim_attempt_id IS NULL OR claim_attempt_at < ?)`,
+		)
+		.bind(input.attemptId, input.now, input.personId, input.staleBefore)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
+export async function renewGuestClaim(
+	db: D1Database,
+	input: { personId: string; attemptId: string; now: string },
+): Promise<boolean> {
+	const result = await db
+		.prepare(
+			`UPDATE guest_accounts SET claim_attempt_at = ?
+			 WHERE person_id = ? AND claim_attempt_id = ? AND claimed_at IS NULL`,
+		)
+		.bind(input.now, input.personId, input.attemptId)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
+export async function releaseGuestClaim(
+	db: D1Database,
+	input: { personId: string; attemptId: string },
+): Promise<boolean> {
+	const result = await db
+		.prepare(
+			`UPDATE guest_accounts
+			 SET claim_attempt_id = NULL, claim_attempt_at = NULL
+			 WHERE person_id = ? AND claim_attempt_id = ? AND claimed_at IS NULL`,
+		)
+		.bind(input.personId, input.attemptId)
+		.run()
+	return (result.meta.changes ?? 0) > 0
 }
 
 export async function readGuestAccountByClaimCode(
@@ -466,33 +519,55 @@ export function guestConversionStatements(
 		personId: string
 		orgId: string
 		now: string
+		attemptId: string
 		intoPersonId?: string
 		intoOrgId?: string
+		convertedUser?: { id: number; username: string }
 	},
 ) {
-	return [
-		db
-			.prepare(
-				`UPDATE guest_accounts
-				 SET claimed_at = ?, claimed_into_person_id = ?, claimed_into_org_id = ?,
-				     claim_code_encrypted = NULL
-				 WHERE person_id = ? AND claimed_at IS NULL`,
-			)
-			.bind(
-				input.now,
-				input.intoPersonId ?? null,
-				input.intoOrgId ?? null,
-				input.personId,
-			),
-		db
-			.prepare(
-				`DELETE FROM org_limit_overrides WHERE org_id = ? AND reason = ?`,
-			)
-			.bind(input.orgId, guestLimitOverrideReason),
-		db
-			.prepare(`DELETE FROM guest_claim_codes WHERE person_id = ?`)
-			.bind(input.personId),
-	]
+	const convertedUserGuard = input.convertedUser
+		? `AND EXISTS (
+				SELECT 1 FROM users
+				WHERE id = ? AND username = ? AND guest_expires_at IS NULL AND deleted_at IS NULL
+			)`
+		: ''
+	const convertedUserBindings = input.convertedUser
+		? [input.convertedUser.id, input.convertedUser.username]
+		: []
+	return {
+		claimStatementIndex: 0,
+		statements: [
+			db
+				.prepare(
+					`UPDATE guest_accounts
+					 SET claimed_at = ?, claimed_into_person_id = ?, claimed_into_org_id = ?,
+					     claim_code_encrypted = NULL, claim_attempt_id = NULL, claim_attempt_at = NULL
+					 WHERE person_id = ? AND claimed_at IS NULL
+					   AND EXISTS (
+					     SELECT 1 FROM guest_accounts
+					     WHERE person_id = ? AND claimed_at IS NULL AND claim_attempt_id = ?
+					   )
+					   ${convertedUserGuard}`,
+				)
+				.bind(
+					input.now,
+					input.intoPersonId ?? null,
+					input.intoOrgId ?? null,
+					input.personId,
+					input.personId,
+					input.attemptId,
+					...convertedUserBindings,
+				),
+			db
+				.prepare(
+					`DELETE FROM org_limit_overrides WHERE org_id = ? AND reason = ?`,
+				)
+				.bind(input.orgId, guestLimitOverrideReason),
+			db
+				.prepare(`DELETE FROM guest_claim_codes WHERE person_id = ?`)
+				.bind(input.personId),
+		],
+	}
 }
 
 /** Grant props for a merged guest's grant, rebound to the claiming person. */
