@@ -25,6 +25,7 @@ import {
 	createSavedPackageClosureLoader,
 	scanPackageAppImportClosure,
 } from '#worker/package-codemods/package-app-capability-closure.ts'
+import { getLatestPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import { computePackageCapabilitySet } from '#worker/package-capabilities/compute-package-capability-set.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
@@ -306,6 +307,24 @@ export async function reconcilePackageAppProfile(input: {
 		siteRole,
 	})
 	if (approvalReasons) {
+		// Publishing an approved commit again, perhaps by a new publisher, keeps
+		// its approval: the new profile gets the approved grants if live.
+		const approval = await getLatestPackageCapabilityApproval(db, {
+			packageId,
+			ownerUserId: orgId,
+		})
+		if (approval?.publishedCommit === input.publishedCommit) {
+			const applied = await applyApprovedPackageAppProfileGrants({
+				env,
+				orgId,
+				packageId,
+				commit: input.publishedCommit,
+				approvedByUserId: approval.approvedByUserId,
+			})
+			if (applied.status === 'granted') {
+				return { status: 'granted', profileId, added: applied.added }
+			}
+		}
 		return { status: 'needs-approval', profileId, reasons: approvalReasons }
 	}
 	const added = await replacePackageAppProfileGrants({
