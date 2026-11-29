@@ -1,3 +1,8 @@
+// effect-edge: TanStack Start server functions
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { routes } from '#universal/routes.ts'
@@ -17,36 +22,54 @@ export const loadLocalReadsApprovalPage = createServerFn({ method: 'GET' })
 	.validator((data: z.input<typeof approvalPageInput>) =>
 		parseRouteInput(approvalPageInput, data),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ loadScopedCollection },
-			{ loadLocalReadsApproval },
-			{ loadDocumentHead },
-		] = await Promise.all([
-			import('./collection-context.ts'),
-			import('../../src/app/credential-local-reads'),
-			import('./document-head'),
-		])
-		const pathname = `${routes.orgCredentials.href({
-			orgSlug: data.orgSlug,
-		})}/${encodeURIComponent(data.credentialId)}/local-reads`
-		const { bindings, user } = await loadScopedCollection({
-			orgSlug: data.orgSlug,
-			section: 'credentials',
-			returnTo: pathname,
-		})
-		const approval = await loadLocalReadsApproval({
-			env: bindings,
-			user,
-			orgSlug: data.orgSlug,
-			credentialId: data.credentialId,
-		})
-		return {
-			approval,
-			orgSlug: data.orgSlug,
-			head: loadDocumentHead('orgCredentialLocalReads', pathname),
-		}
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ loadScopedCollection },
+					{ loadLocalReadsApproval },
+					{ loadDocumentHead },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./collection-context.ts',
+							() => import('./collection-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/credential-local-reads',
+							() => import('../../src/app/credential-local-reads'),
+						),
+						loadServerModule(
+							'./document-head',
+							() => import('./document-head'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const pathname = `${routes.orgCredentials.href({
+					orgSlug: data.orgSlug,
+				})}/${encodeURIComponent(data.credentialId)}/local-reads`
+				const { bindings, user } = yield* loadScopedCollection({
+					orgSlug: data.orgSlug,
+					section: 'credentials',
+					returnTo: pathname,
+				})
+				const approval = yield* legacy('loadLocalReadsApproval', () =>
+					loadLocalReadsApproval({
+						env: bindings,
+						user,
+						orgSlug: data.orgSlug,
+						credentialId: data.credentialId,
+					}),
+				)
+				return {
+					approval,
+					orgSlug: data.orgSlug,
+					head: loadDocumentHead('orgCredentialLocalReads', pathname),
+				}
+			}),
+		),
+	)
 
 /** Turns local reads on or off for one secret. Website sessions only. */
 export const saveCredentialLocalReads = createServerFn({ method: 'POST' })
@@ -57,21 +80,37 @@ export const saveCredentialLocalReads = createServerFn({ method: 'POST' })
 			enabled: z.boolean(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const { withWebsiteMutation } = await import('./mutation-context.ts')
-		const { setCredentialLocalReads } =
-			await import('#app/credential-local-reads.ts')
-		const { requireOperationResult } = await import('#app/operation-result.ts')
-		return withWebsiteMutation(
-			{ scope: { orgSlug: data.orgSlug } },
-			async ({ env, user }) =>
-				requireOperationResult(
-					await setCredentialLocalReads({
-						env,
-						user,
-						credentialId: data.credentialId,
-						enabled: data.enabled,
-					}),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { withWebsiteMutation } = yield* loadServerModule(
+					'./mutation-context.ts',
+					() => import('./mutation-context.ts'),
+				)
+				const { setCredentialLocalReads } = yield* loadServerModule(
+					'#app/credential-local-reads.ts',
+					() => import('#app/credential-local-reads.ts'),
+				)
+				const { requireOperationResult } = yield* loadServerModule(
+					'#app/operation-result.ts',
+					() => import('#app/operation-result.ts'),
+				)
+				return yield* withWebsiteMutation(
+					{ scope: { orgSlug: data.orgSlug } },
+					({ env, user }) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('setCredentialLocalReads', () =>
+									setCredentialLocalReads({
+										env,
+										user,
+										credentialId: data.credentialId,
+										enabled: data.enabled,
+									}),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)

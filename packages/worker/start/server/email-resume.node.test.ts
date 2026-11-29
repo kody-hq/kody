@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({ resume: vi.fn(), scope: vi.fn() }))
 vi.mock('@tanstack/react-start', () => ({
@@ -17,17 +18,16 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: async (
-		options: unknown,
-		run: (context: unknown) => unknown,
-	) => {
-		state.scope(options)
-		return run({
-			env: {},
-			user: { mcpUser: { userId: 'person-a' } },
-			request: new Request('https://kody.test/_serverFn/resume'),
-		})
-	},
+	withWebsiteMutation: mockEffect(
+		async (options: unknown, run: (context: unknown) => unknown) => {
+			state.scope(options)
+			return run({
+				env: {},
+				user: { mcpUser: { userId: 'person-a' } },
+				request: new Request('https://kody.test/_serverFn/resume'),
+			})
+		},
+	),
 }))
 vi.mock('../../src/app/handlers/account-email.ts', () => ({
 	resumeAccountOutboundDelivery: state.resume,

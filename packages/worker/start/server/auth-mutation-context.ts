@@ -1,36 +1,42 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getRequest, setResponseHeader } from '@tanstack/react-start/server'
 import { getStartRequestEnv } from './request-env.ts'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
 import { checkAuthRateLimit } from '#app/rate-limit.ts'
 import { getRequestIp } from '#worker/audit-log.ts'
 
-export async function publicAuthContext() {
+export const publicAuthContext = Effect.fn(
+	'auth-mutation-context.publicAuthContext',
+)(function* () {
 	const request = getRequest()
 	const env = getStartRequestEnv()
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	setResponseHeader('Cache-Control', 'private, no-store')
-	const limit = await checkAuthRateLimit(
-		env,
-		`auth:ip:${getRequestIp(request) ?? 'unknown'}`,
+	const limit = yield* legacy('checkAuthRateLimit', () =>
+		checkAuthRateLimit(env, `auth:ip:${getRequestIp(request) ?? 'unknown'}`),
 	)
 	if (!limit.allowed) {
 		setResponseHeader('Retry-After', String(limit.retryAfterSeconds ?? 60))
-		throw new Error('Too many attempts. Please try again later.')
+		return yield* Effect.fail(
+			new Error('Too many attempts. Please try again later.'),
+		)
 	}
 	return { request, env }
-}
+})
 
 /**
  * Username availability checks while typing need a higher per-IP budget than
  * auth POSTs. The operation applies its own dedicated rate limit.
  */
-export async function publicUsernameCheckContext() {
-	const request = getRequest()
-	const env = getStartRequestEnv()
-	setAuthSessionSecret(env.COOKIE_SECRET)
-	setResponseHeader('Cache-Control', 'private, no-store')
-	return { request, env }
-}
+export const publicUsernameCheckContext = () =>
+	Effect.sync(() => {
+		const request = getRequest()
+		const env = getStartRequestEnv()
+		setAuthSessionSecret(env.COOKIE_SECRET)
+		setResponseHeader('Cache-Control', 'private, no-store')
+		return { request, env }
+	}).pipe(Effect.withSpan('auth-mutation-context.publicUsernameCheckContext'))
 
 type UnionKeys<T> = T extends T ? keyof T : never
 type ResultFields<T> = {

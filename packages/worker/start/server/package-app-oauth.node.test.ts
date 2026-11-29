@@ -1,3 +1,5 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	resolve: vi.fn(),
@@ -38,13 +40,12 @@ vi.mock('./request-env.ts', () => ({
 	getStartRequestEnv: () => ({ COOKIE_SECRET: 'secret' }),
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: async (
-		options: unknown,
-		run: (context: unknown) => Promise<unknown>,
-	) => {
-		state.mutation(options)
-		return run({ request: state.request, env: {}, user: { id: 'actor' } })
-	},
+	withWebsiteMutation: mockEffect(
+		async (options: unknown, run: (context: unknown) => Promise<unknown>) => {
+			state.mutation(options)
+			return run({ request: state.request, env: {}, user: { id: 'actor' } })
+		},
+	),
 }))
 vi.mock('../../src/app/package-app-oauth-authorize.ts', () => ({
 	handlePackageAppOauthAuthorizeRequest: state.resolve,
@@ -95,7 +96,9 @@ test('native consent reads cannot skip consent or mint a code, document dispatch
 	state.resolve.mockResolvedValue(response)
 	const next = vi.fn()
 	expect(
-		await packageAppOauthAuthorizeDocument({ request: state.request, next }),
+		await runEdge(
+			packageAppOauthAuthorizeDocument({ request: state.request, next }),
+		),
 	).toBe(response)
 	expect(next).not.toHaveBeenCalled()
 	expect(state.resolve).toHaveBeenLastCalledWith(
@@ -151,9 +154,11 @@ test('a plain consent POST that lands on the app host continues with a page', as
 			},
 		}),
 	)
-	const response = await packageAppOauthAuthorizePost({
-		request: state.request,
-	})
+	const response = await runEdge(
+		packageAppOauthAuthorizePost({
+			request: state.request,
+		}),
+	)
 	expect(response.status).toBe(200)
 	expect(response.headers.get('Refresh')).toBe(
 		'0; url=https://owner.kody.run/-/auth/callback?code=c&state=s',
@@ -167,16 +172,16 @@ test('a plain consent POST that lands on the app host continues with a page', as
 test('real protocol POST remains a response and host-auth fallback runs only without a dedicated host', async () => {
 	const response = new Response(null, { status: 302 })
 	state.resolve.mockResolvedValue(response)
-	expect(await packageAppOauthAuthorizePost({ request: state.request })).toBe(
-		response,
-	)
+	expect(
+		await runEdge(packageAppOauthAuthorizePost({ request: state.request })),
+	).toBe(response)
 	state.host.mockResolvedValue(response)
-	expect(await packageAppOauthHostAuth({ request: state.request })).toBe(
-		response,
-	)
+	expect(
+		await runEdge(packageAppOauthHostAuth({ request: state.request })),
+	).toBe(response)
 	state.dedicatedHost = 'https://packages.test'
 	expect(
-		(await packageAppOauthHostAuth({ request: state.request })).status,
+		(await runEdge(packageAppOauthHostAuth({ request: state.request }))).status,
 	).toBe(404)
 	expect(state.host).toHaveBeenCalledOnce()
 })

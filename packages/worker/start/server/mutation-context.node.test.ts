@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	authenticated: vi.fn(),
@@ -54,26 +56,30 @@ beforeEach(() => {
 test('unauthenticated or suspended sessions fail before reading or writing', async () => {
 	state.authenticated.mockResolvedValue(null)
 	const operation = vi.fn()
-	await expect(withWebsiteRead({}, operation)).rejects.toBeInstanceOf(
+	await expect(runEdge(withWebsiteRead({}, operation))).rejects.toBeInstanceOf(
 		WebsiteAuthenticationError,
 	)
-	await expect(withWebsiteMutation({}, operation)).rejects.toThrow('sign in')
+	await expect(runEdge(withWebsiteMutation({}, operation))).rejects.toThrow(
+		'sign in',
+	)
 	expect(operation).not.toHaveBeenCalled()
 	expect(state.lease).not.toHaveBeenCalled()
 })
 test('deletion gate refuses writes before acquiring a lease', async () => {
 	state.auth.mockResolvedValue({ user: { accountDeleting: true } })
-	await expect(withWebsiteMutation({}, vi.fn())).rejects.toThrow('deletion')
+	await expect(runEdge(withWebsiteMutation({}, vi.fn()))).rejects.toThrow(
+		'deletion',
+	)
 	expect(state.lease).not.toHaveBeenCalled()
 })
 test('unknown org and grant-only org membership fail closed', async () => {
 	state.binding.mockResolvedValue(null)
 	await expect(
-		withWebsiteRead({ scope: { orgSlug: 'team' } }, vi.fn()),
+		runEdge(withWebsiteRead({ scope: { orgSlug: 'team' } }, vi.fn())),
 	).rejects.toThrow('Organization')
 	state.binding.mockResolvedValue({ org: { slug: 'team' }, role: null })
 	await expect(
-		withWebsiteMutation({ scope: { orgSlug: 'team' } }, vi.fn()),
+		runEdge(withWebsiteMutation({ scope: { orgSlug: 'team' } }, vi.fn())),
 	).rejects.toThrow('Organization')
 })
 test('resource-grant reads explicitly allow no membership without modifying cached session scope', async () => {
@@ -83,11 +89,14 @@ test('resource-grant reads explicitly allow no membership without modifying cach
 	}
 	state.authenticated.mockResolvedValue(original)
 	state.binding.mockResolvedValue({ org: { slug: 'team' }, role: null })
-	await withWebsiteRead(
-		{ scope: { orgSlug: 'team', requireMembership: false } },
-		async ({ user }) => {
-			expect(user.request).not.toEqual(original.request)
-		},
+	await runEdge(
+		withWebsiteRead(
+			{ scope: { orgSlug: 'team', requireMembership: false } },
+			({ user }) =>
+				Effect.sync(() => {
+					expect(user.request).not.toEqual(original.request)
+				}),
+		),
 	)
 	expect(original.request).toEqual({ original: true })
 	expect(state.binding).toHaveBeenCalledWith(
@@ -104,7 +113,7 @@ test('resource-grant reads explicitly allow no membership without modifying cach
 test('invalid explicit org slugs never reach storage or the operation', async () => {
 	const operation = vi.fn()
 	await expect(
-		withWebsiteMutation({ scope: { orgSlug: '../other' } }, operation),
+		runEdge(withWebsiteMutation({ scope: { orgSlug: '../other' } }, operation)),
 	).rejects.toThrow('Organization')
 	expect(state.binding).not.toHaveBeenCalled()
 	expect(state.lease).not.toHaveBeenCalled()
@@ -113,15 +122,18 @@ test('invalid explicit org slugs never reach storage or the operation', async ()
 
 test('resource-grant writes keep explicit scope and acquire the actor deletion lease', async () => {
 	state.binding.mockResolvedValue({ org: { slug: 'granted' }, role: null })
-	const result = await withWebsiteMutation(
-		{ scope: { orgSlug: 'granted', requireMembership: false } },
-		async ({ request, user }) => {
-			expect(request.url).toBe('https://kody.test/_serverFn/test')
-			expect(user.request).toMatchObject({
-				orgBinding: { org: { slug: 'granted' }, role: null },
-			})
-			return { ok: true }
-		},
+	const result = await runEdge(
+		withWebsiteMutation(
+			{ scope: { orgSlug: 'granted', requireMembership: false } },
+			({ request, user }) =>
+				Effect.sync(() => {
+					expect(request.url).toBe('https://kody.test/_serverFn/test')
+					expect(user.request).toMatchObject({
+						orgBinding: { org: { slug: 'granted' }, role: null },
+					})
+					return { ok: true }
+				}),
+		),
 	)
 	expect(result).toEqual({ ok: true })
 	expect(state.binding).toHaveBeenCalledWith(
@@ -141,9 +153,7 @@ test('resource-grant writes keep explicit scope and acquire the actor deletion l
 test('domain authorization failures propagate without successful mutation data', async () => {
 	const denied = new Error('Not authorized for this resource')
 	await expect(
-		withWebsiteMutation({}, async () => {
-			throw denied
-		}),
+		runEdge(withWebsiteMutation({}, () => Effect.fail(denied))),
 	).rejects.toBe(denied)
 	expect(state.lease).toHaveBeenCalledOnce()
 })
@@ -153,19 +163,27 @@ test('write leases use the stamped personal org instead of the person id', async
 		mcpUser: { userId: 'person_test', personalOrgId: 'org_distinct' },
 		request: { original: true },
 	})
-	await withWebsiteMutation({}, async () => ({ ok: true }))
+	await runEdge(withWebsiteMutation({}, () => Effect.succeed({ ok: true })))
 	expect(state.lease).toHaveBeenCalledWith(
 		expect.objectContaining({ stableUserId: 'org_distinct' }),
 	)
 })
 
 test('request OAuth helpers reach reads, authenticated writes, and deletion leases', async () => {
-	await withWebsiteRead({}, async ({ env }) => {
-		expect(env).toBe(state.env)
-	})
-	await withWebsiteMutation({}, async ({ env }) => {
-		expect(env).toBe(state.env)
-	})
+	await runEdge(
+		withWebsiteRead({}, ({ env }) =>
+			Effect.sync(() => {
+				expect(env).toBe(state.env)
+			}),
+		),
+	)
+	await runEdge(
+		withWebsiteMutation({}, ({ env }) =>
+			Effect.sync(() => {
+				expect(env).toBe(state.env)
+			}),
+		),
+	)
 	expect(state.authenticated).toHaveBeenCalledWith(
 		expect.any(Request),
 		state.env,
@@ -180,12 +198,12 @@ test('native reads and writes clear invalidated session cookies before rejecting
 	const setCookie = 'kody_session=; Max-Age=0; Path=/; HttpOnly'
 	state.auth.mockResolvedValue({ user: null, setCookie })
 	const operation = vi.fn()
-	await expect(withWebsiteRead({}, operation)).rejects.toBeInstanceOf(
+	await expect(runEdge(withWebsiteRead({}, operation))).rejects.toBeInstanceOf(
 		WebsiteAuthenticationError,
 	)
-	await expect(withWebsiteMutation({}, operation)).rejects.toBeInstanceOf(
-		WebsiteAuthenticationError,
-	)
+	await expect(
+		runEdge(withWebsiteMutation({}, operation)),
+	).rejects.toBeInstanceOf(WebsiteAuthenticationError)
 	expect(state.header).toHaveBeenCalledWith('Set-Cookie', setCookie)
 	expect(state.header).toHaveBeenCalledWith(
 		'Cache-Control',

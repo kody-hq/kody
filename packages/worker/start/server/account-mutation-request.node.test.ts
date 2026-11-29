@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	request: new Request('https://kody.test/_serverFn/mutation', {
@@ -23,10 +24,10 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: async (
-		_options: unknown,
-		run: (context: unknown) => unknown,
-	) => run({ request: state.request, env: {}, user: {} }),
+	withWebsiteMutation: mockEffect(
+		async (_options: unknown, run: (context: unknown) => unknown) =>
+			run({ request: state.request, env: {}, user: {} }),
+	),
 }))
 vi.mock('../../src/app/handlers/account-jobs.ts', () => ({
 	setAccountJobKillSwitch: state.mutate,
@@ -109,7 +110,7 @@ test('experiments preference rejects untyped input before the domain write', asy
 	state.mutate.mockClear()
 	expect(() =>
 		updateExperiments({ data: { experimentsOptIn: 'true' } as never }),
-	).toThrow()
+	).toThrow('experimentsOptIn')
 	expect(state.mutate).not.toHaveBeenCalled()
 	await updateExperiments({ data: { experimentsOptIn: false } })
 	expect(state.mutate).toHaveBeenCalledWith(
@@ -131,7 +132,7 @@ test('provider mutation validation rejects non-string configuration before domai
 				config: { host: 42 },
 			} as never,
 		}),
-	).toThrow()
+	).toThrow('config')
 	expect(state.mutate).not.toHaveBeenCalled()
 })
 

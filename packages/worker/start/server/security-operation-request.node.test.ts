@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	request: new Request('https://kody.test/_serverFn/security', {
@@ -26,13 +27,12 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: async (
-		options: unknown,
-		run: (context: unknown) => unknown,
-	) => {
-		state.lease(options)
-		return run({ request: state.request, env: {}, user: { userId: 7 } })
-	},
+	withWebsiteMutation: mockEffect(
+		async (options: unknown, run: (context: unknown) => unknown) => {
+			state.lease(options)
+			return run({ request: state.request, env: {}, user: { userId: 7 } })
+		},
+	),
 }))
 vi.mock('../../src/app/handlers/account-passkeys.ts', () => ({
 	renameAccountPasskey: state.rename,

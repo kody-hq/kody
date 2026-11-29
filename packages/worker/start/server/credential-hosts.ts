@@ -1,3 +1,8 @@
+// effect-edge: TanStack Start server functions
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 export const saveCredentialHosts = createServerFn({ method: 'POST' })
@@ -8,16 +13,32 @@ export const saveCredentialHosts = createServerFn({ method: 'POST' })
 			hosts: z.array(z.string()),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const { withWebsiteMutation } = await import('./mutation-context.ts')
-		const { setCredentialHosts } =
-			await import('#app/credential-host-mutation.ts')
-		const { requireOperationResult } = await import('#app/operation-result.ts')
-		return withWebsiteMutation(
-			{ scope: { orgSlug: data.orgSlug } },
-			async ({ env, user }) =>
-				requireOperationResult(
-					await setCredentialHosts({ env, user, body: data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { withWebsiteMutation } = yield* loadServerModule(
+					'./mutation-context.ts',
+					() => import('./mutation-context.ts'),
+				)
+				const { setCredentialHosts } = yield* loadServerModule(
+					'#app/credential-host-mutation.ts',
+					() => import('#app/credential-host-mutation.ts'),
+				)
+				const { requireOperationResult } = yield* loadServerModule(
+					'#app/operation-result.ts',
+					() => import('#app/operation-result.ts'),
+				)
+				return yield* withWebsiteMutation(
+					{ scope: { orgSlug: data.orgSlug } },
+					({ env, user }) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('setCredentialHosts', () =>
+									setCredentialHosts({ env, user, body: data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)

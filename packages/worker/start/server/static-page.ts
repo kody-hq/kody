@@ -1,3 +1,7 @@
+// effect-edge: TanStack Start server functions
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createServerFn } from '@tanstack/react-start'
 
 const staticPages = {
@@ -16,7 +20,14 @@ export const loadStaticPage = createServerFn({ method: 'GET' })
 		if (!Object.hasOwn(staticPages, pathname)) throw new Error('Unknown page')
 		return pathname as keyof typeof staticPages
 	})
-	.handler(async ({ data: pathname }) => {
-		const { loadDocumentHead } = await import('./document-head.ts')
-		return { head: loadDocumentHead(staticPages[pathname], pathname) }
-	})
+	.handler(({ data: pathname }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { loadDocumentHead } = yield* loadServerModule(
+					'./document-head.ts',
+					() => import('./document-head.ts'),
+				)
+				return { head: loadDocumentHead(staticPages[pathname], pathname) }
+			}),
+		),
+	)

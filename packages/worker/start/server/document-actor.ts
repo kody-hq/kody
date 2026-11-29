@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getRequest, setResponseHeader } from '@tanstack/react-start/server'
 import { env } from 'cloudflare:workers'
 import { loadResolvedRequestAuth } from '../../src/app/request-auth-cache.ts'
@@ -12,11 +14,15 @@ export function markRpcResponsePrivate() {
 	setResponseHeader('Cache-Control', 'private, no-store')
 }
 
-export async function verifyBrowserDocument() {
+export const verifyBrowserDocument = Effect.fn(
+	'document-actor.verifyBrowserDocument',
+)(function* () {
 	const request = getRequest()
-	if (!request.headers.has(documentActorHeader)) return
+	if (!request.headers.has(documentActorHeader)) return undefined
 	setAuthSessionSecret(getEnv(env).COOKIE_SECRET)
-	const { user } = await loadResolvedRequestAuth(request, env)
+	const { user } = yield* legacy('loadResolvedRequestAuth', () =>
+		loadResolvedRequestAuth(request, env),
+	)
 	verifyDocumentActor({
 		headers: request.headers,
 		requestUrl: request.url,
@@ -25,4 +31,4 @@ export async function verifyBrowserDocument() {
 				? user.mcpUser.userId
 				: null,
 	})
-}
+})

@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	authenticated: true,
@@ -49,14 +50,13 @@ vi.mock('./mutation-context.ts', () => {
 	}
 	return {
 		WebsiteAuthenticationError,
-		withWebsiteRead: read,
-		withWebsiteMutation: async (
-			options: unknown,
-			run: (context: unknown) => Promise<unknown>,
-		) => {
-			state.lease()
-			return read(options, run)
-		},
+		withWebsiteRead: mockEffect(read),
+		withWebsiteMutation: mockEffect(
+			async (options: unknown, run: (context: unknown) => Promise<unknown>) => {
+				state.lease()
+				return read(options, run)
+			},
+		),
 	}
 })
 vi.mock('../../src/app/approval-bundle-decisions.ts', () => ({

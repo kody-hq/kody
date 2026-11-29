@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	authenticated: true,
@@ -21,17 +22,19 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: async (
-		options: unknown,
-		write: (context: unknown) => unknown,
-	) => {
-		if (!state.authenticated) throw new Error('Please sign in again.')
-		state.scope(options)
-		return write({
-			env: { APP_DB: {} },
-			user: { username: 'old-handle', mcpUser: { userId: 'signed-in-person' } },
-		})
-	},
+	withWebsiteMutation: mockEffect(
+		async (options: unknown, write: (context: unknown) => unknown) => {
+			if (!state.authenticated) throw new Error('Please sign in again.')
+			state.scope(options)
+			return write({
+				env: { APP_DB: {} },
+				user: {
+					username: 'old-handle',
+					mcpUser: { userId: 'signed-in-person' },
+				},
+			})
+		},
+	),
 }))
 vi.mock('../../src/orgs/convert-personal-org.ts', () => ({
 	convertPersonalOrg: state.convert,

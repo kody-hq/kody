@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	read: vi.fn(),
@@ -46,9 +47,9 @@ beforeEach(() => {
 })
 test('unauthenticated reads clear stale cookies and redirect to the explicit admin destination', async () => {
 	state.read.mockResolvedValue(null)
-	const failure = await readAdminPageContext('/admin/users?q=ada').catch(
-		(error) => error,
-	)
+	const failure = await runEdge(
+		readAdminPageContext('/admin/users?q=ada'),
+	).catch((error) => error)
 	expect(failure.options.href).toBe(
 		'/login?redirectTo=%2Fadmin%2Fusers%3Fq%3Dada',
 	)
@@ -59,7 +60,7 @@ test('unauthenticated reads clear stale cookies and redirect to the explicit adm
 })
 test('non-admin reads return forbidden state without serializing a transport response', async () => {
 	state.read.mockResolvedValue({ roles: ['user'] })
-	const context = await readAdminPageContext('/admin/users')
+	const context = await runEdge(readAdminPageContext('/admin/users'))
 	expect(context.user).toBeNull()
 	expect(state.status).toHaveBeenCalledWith(403)
 	expect(context.request).toBe(state.request)
@@ -68,7 +69,7 @@ test('non-admin reads return forbidden state without serializing a transport res
 test('admin reads use the original authenticated request and private cache policy', async () => {
 	const user = { roles: ['admin'] }
 	state.read.mockResolvedValue(user)
-	const context = await readAdminPageContext('/admin/users')
+	const context = await runEdge(readAdminPageContext('/admin/users'))
 	expect(context.user).toBe(user)
 	expect(state.read).toHaveBeenCalledWith(state.request, expect.anything(), {
 		prefetchFeatureFlags: true,
@@ -107,7 +108,9 @@ test.each([
 ])(
 	'admin index refuses an unrelated destination %s before authentication',
 	async (href) => {
-		await expect(loadAdminIndex({ data: { returnTo: href } })).rejects.toThrow()
+		await expect(loadAdminIndex({ data: { returnTo: href } })).rejects.toThrow(
+			'returnTo',
+		)
 		expect(state.read).not.toHaveBeenCalled()
 	},
 )

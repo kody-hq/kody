@@ -1,3 +1,7 @@
+// effect-edge: anonymous document cache render callback
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { anonymousDocumentCachePolicy } from '../document-cache-policy.ts'
 import {
 	getResponseHeaders,
@@ -9,55 +13,63 @@ import { secureNativeResponse } from '../../src/app/native-response-envelope.ts'
 import { serveAnonymousHtmlFromCache } from '../../src/app/anonymous-html-edge-cache.ts'
 import { deferWork } from '../../src/deferred-work.ts'
 
-export async function serveNativeDocument(
-	request: Request,
-	next: () => Promise<Response>,
-) {
+export const serveNativeDocument = Effect.fn(
+	'document-cache.serveNativeDocument',
+)(function* (request: Request, next: () => Promise<Response>) {
 	const context = getGlobalStartContext()
 	if (!context?.nonce)
-		throw new Error('Document cache requires its request nonce')
+		return yield* Effect.fail(
+			new Error('Document cache requires its request nonce'),
+		)
 	const env = getStartRequestEnv()
-	const router = await getRouterInstance()
+	const router = yield* legacy('getRouterInstance', () =>
+		Promise.resolve(getRouterInstance()),
+	)
 	const policy = anonymousDocumentCachePolicy(
 		router,
 		new URL(request.url).pathname,
 	)
 	let source: Response | undefined
-	const result = await serveAnonymousHtmlFromCache(
-		request,
-		env,
-		{
-			waitUntil: (promise) => {
-				void deferWork('anonymous-document-cache-write-failed', () => promise)
+	const result = yield* legacy('serveAnonymousHtmlFromCache', () =>
+		serveAnonymousHtmlFromCache(
+			request,
+			env,
+			{
+				waitUntil: (promise) => {
+					void deferWork('anonymous-document-cache-write-failed', () => promise)
+				},
 			},
-		},
-		async () => {
-			source = await next()
-			const response = secureNativeResponse(
-				request,
-				source,
-				env,
-				context.nonce,
-				context.documentFailure,
-				policy,
-			)
-			// Event cookies are merged after route middleware. They disqualify every
-			// content type, including text indexes with an existing public policy.
-			if (getResponseHeaders().has('Set-Cookie'))
-				response.headers.set('Cache-Control', 'no-store')
-			return response
-		},
-		{
-			policy:
-				context.documentFailure || getResponseHeaders().has('Set-Cookie')
-					? undefined
-					: policy,
-			nonce: context.nonce,
-		},
+			() =>
+				runEdge(
+					Effect.gen(function* () {
+						source = yield* legacy('document-cache.next', () => next())
+						const response = secureNativeResponse(
+							request,
+							source,
+							env,
+							context.nonce,
+							context.documentFailure,
+							policy,
+						)
+						// Event cookies are merged after route middleware. They disqualify every
+						// content type, including text indexes with an existing public policy.
+						if (getResponseHeaders().has('Set-Cookie'))
+							response.headers.set('Cache-Control', 'no-store')
+						return response
+					}),
+				),
+			{
+				policy:
+					context.documentFailure || getResponseHeaders().has('Set-Cookie')
+						? undefined
+						: policy,
+				nonce: context.nonce,
+			},
+		),
 	)
 	// Cloning for cache storage tees the SSR body. Tell Start that the returned
 	// branch still owns its stream, otherwise middleware replacement disposes it.
 	return source?.body && result.body
 		? transferResponseBodyOwnership(source, result)
 		: result
-}
+})

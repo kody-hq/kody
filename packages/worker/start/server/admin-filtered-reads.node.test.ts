@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	context: vi.fn(),
@@ -21,7 +22,7 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./admin-page-context.ts', () => ({
-	readAdminPageContext: state.context,
+	readAdminPageContext: mockEffect(state.context),
 }))
 vi.mock('./document-head.ts', () => ({ loadDocumentHead: state.head }))
 vi.mock('../../src/app/admin-platform-feedback-data.ts', () => ({

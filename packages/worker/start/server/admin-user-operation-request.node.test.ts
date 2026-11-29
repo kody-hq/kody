@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	request: new Request('https://kody.test/_serverFn/admin', {
@@ -24,13 +25,12 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: async (
-		options: unknown,
-		run: (context: unknown) => unknown,
-	) => {
-		state.lease(options)
-		return run({ env: {}, request: state.request, user: {} })
-	},
+	withWebsiteMutation: mockEffect(
+		async (options: unknown, run: (context: unknown) => unknown) => {
+			state.lease(options)
+			return run({ env: {}, request: state.request, user: {} })
+		},
+	),
 }))
 vi.mock('../../src/admin/users-operations.ts', () => ({
 	assignAdminUserRole: state.write,

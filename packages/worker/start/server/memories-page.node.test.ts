@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({ scope: vi.fn(), read: vi.fn() }))
 vi.mock('@tanstack/react-start', () => ({
@@ -23,7 +24,7 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./collection-context.ts', () => ({
-	loadScopedCollection: state.scope,
+	loadScopedCollection: mockEffect(state.scope),
 }))
 vi.mock('../../src/app/account-memories-data.ts', () => ({
 	loadAccountMemoriesData: state.read,

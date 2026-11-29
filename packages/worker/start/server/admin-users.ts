@@ -1,3 +1,8 @@
+// effect-edge: TanStack Start server functions
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { adminUsersReadInput } from './admin-users-input.ts'
@@ -12,33 +17,51 @@ export const loadAdminUsers = createServerFn({ method: 'GET' })
 				.regex(/^\/admin\/users(?:\/[^/?#\\]+)?(?:\?[^#\\]*)?$/),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ readAdminUsersData },
-			{ loadDocumentHead },
-			{ readAdminPageContext },
-		] = await Promise.all([
-			import('../../src/admin/users-data.ts'),
-			import('./document-head.ts'),
-			import('./admin-page-context.ts'),
-		])
-		const { bindings, user } = await readAdminPageContext(data.returnTo)
-		const head = loadDocumentHead(
-			data.detail ? 'adminUserDetail' : 'adminUsers',
-			data.returnTo,
-		)
-		if (!user) return { forbidden: true as const, head }
-		return {
-			forbidden: false as const,
-			payload: await readAdminUsersData(bindings, {
-				query: data.query,
-				role: data.role,
-				verification: data.verification,
-				status: data.status,
-				pageSize: data.pageSize,
-				selectedStableUserId: data.selectedStableUserId,
-				page: 1,
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ readAdminUsersData },
+					{ loadDocumentHead },
+					{ readAdminPageContext },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'../../src/admin/users-data.ts',
+							() => import('../../src/admin/users-data.ts'),
+						),
+						loadServerModule(
+							'./document-head.ts',
+							() => import('./document-head.ts'),
+						),
+						loadServerModule(
+							'./admin-page-context.ts',
+							() => import('./admin-page-context.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const { bindings, user } = yield* readAdminPageContext(data.returnTo)
+				const head = loadDocumentHead(
+					data.detail ? 'adminUserDetail' : 'adminUsers',
+					data.returnTo,
+				)
+				if (!user) return { forbidden: true as const, head }
+				return {
+					forbidden: false as const,
+					payload: yield* legacy('readAdminUsersData', () =>
+						readAdminUsersData(bindings, {
+							query: data.query,
+							role: data.role,
+							verification: data.verification,
+							status: data.status,
+							pageSize: data.pageSize,
+							selectedStableUserId: data.selectedStableUserId,
+							page: 1,
+						}),
+					),
+					head,
+				}
 			}),
-			head,
-		}
-	})
+		),
+	)

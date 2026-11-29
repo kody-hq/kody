@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
 	env: { OAUTH_PROVIDER: { marker: 'request provider' } },
@@ -47,7 +48,9 @@ test('interactive authorization falls through once without pre-reading consent o
 		headers: { 'Set-Cookie': 'session=rotated' },
 	})
 	const next = vi.fn(async () => response)
-	expect(await oauthAuthorizeDocument({ request, next })).toBe(response)
+	expect(await runEdge(oauthAuthorizeDocument({ request, next }))).toBe(
+		response,
+	)
 	expect(mocks.silent).toHaveBeenCalledExactlyOnceWith(request, mocks.env)
 	expect(next).toHaveBeenCalledTimes(1)
 })
@@ -59,10 +62,12 @@ test('silent authorization returns its response without rendering or reading con
 	mocks.silent.mockResolvedValueOnce(response)
 	const next = vi.fn(async () => new Response('unexpected'))
 	expect(
-		await oauthAuthorizeDocument({
-			request: new Request('https://kody.test/oauth/authorize?prompt=none'),
-			next,
-		}),
+		await runEdge(
+			oauthAuthorizeDocument({
+				request: new Request('https://kody.test/oauth/authorize?prompt=none'),
+				next,
+			}),
+		),
 	).toBe(response)
 	expect(next).not.toHaveBeenCalled()
 })
@@ -85,7 +90,7 @@ test('credential submissions retain bot protection before authorization', async 
 			password: 'secret',
 		}),
 	})
-	expect((await oauthAuthorizePost({ request })).status).toBe(403)
+	expect((await runEdge(oauthAuthorizePost({ request }))).status).toBe(403)
 	expect(mocks.post).not.toHaveBeenCalled()
 	expect(mocks.discard).toHaveBeenCalledWith(request)
 })
@@ -94,7 +99,7 @@ test('approval posts preserve the original body and operation response', async (
 		method: 'POST',
 		body: new URLSearchParams({ decision: 'approve' }),
 	})
-	await oauthAuthorizePost({ request })
+	await runEdge(oauthAuthorizePost({ request }))
 	expect(mocks.protect).not.toHaveBeenCalled()
 	expect(mocks.post).toHaveBeenCalledExactlyOnceWith(request, mocks.env)
 	expect((await request.formData()).get('decision')).toBe('approve')

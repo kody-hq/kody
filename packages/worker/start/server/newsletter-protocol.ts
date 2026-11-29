@@ -1,3 +1,10 @@
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getStartRequestEnv } from './request-env.ts'
 import { mediaType } from '@kody-internal/shared/media-type.ts'
 
@@ -31,81 +38,113 @@ function seeOther(
 	})
 }
 
-async function readForm(request: Request) {
+const readForm = Effect.fn('newsletter-protocol.readForm')(function* (
+	request: Request,
+) {
 	const contentType = mediaType(request.headers.get('Content-Type'))
 	if (contentType !== 'application/x-www-form-urlencoded') return null
-	const form = await request.formData().catch(() => null)
+	const form = yield* Effect.catch(
+		Effect.mapError(
+			outbound('newsletter-protocol.formData', () => request.formData(), {
+				timeout: 'Infinity',
+			}),
+			outboundCause,
+		),
+		() =>
+			Effect.sync(() => {
+				return null
+			}),
+	)
 	if (!form) return null
 	const fields: Record<string, string> = {}
 	for (const [name, value] of form)
 		if (typeof value === 'string') fields[name] = value
 	return fields
-}
+})
 
-async function rejectForm(request: Request, status: 403 | 415) {
-	const { discardUnreadRequestBody } = await import('../../src/request-body.ts')
-	await discardUnreadRequestBody(request)
+const rejectForm = Effect.fn('newsletter-protocol.rejectForm')(function* (
+	request: Request,
+	status: 403 | 415,
+) {
+	const { discardUnreadRequestBody } = yield* loadServerModule(
+		'../../src/request-body.ts',
+		() => import('../../src/request-body.ts'),
+	)
+	yield* legacy('discardUnreadRequestBody', () =>
+		discardUnreadRequestBody(request),
+	)
 	return new Response(
 		status === 403 ? 'Forbidden' : 'Unsupported form submission',
 		{ status },
 	)
-}
+})
 
 /**
  * `POST /newsletter`: a plain form post, so it works without JavaScript. It
  * only emails a confirmation link; the outcome is shown after a redirect.
  */
-export async function handleNewsletterSignupPost({
-	request,
-}: {
-	request: Request
-}) {
-	if (!isSameOriginPost(request)) return rejectForm(request, 403)
-	const form = await readForm(request)
-	if (!form) return rejectForm(request, 415)
-	const [{ requestNewsletterSignup }, { waitUntil }] = await Promise.all([
-		import('../../src/newsletter/signup.ts'),
-		import('cloudflare:workers'),
-	])
-	const result = await requestNewsletterSignup({
-		env: getStartRequestEnv(),
-		request,
-		form,
-		waitUntil,
-	})
+export const handleNewsletterSignupPost = Effect.fn(
+	'newsletter-protocol.handleNewsletterSignupPost',
+)(function* ({ request }: { request: Request }) {
+	if (!isSameOriginPost(request)) return yield* rejectForm(request, 403)
+	const form = yield* readForm(request)
+	if (!form) return yield* rejectForm(request, 415)
+	const [{ requestNewsletterSignup }, { waitUntil }] = yield* Effect.all(
+		[
+			loadServerModule(
+				'../../src/newsletter/signup.ts',
+				() => import('../../src/newsletter/signup.ts'),
+			),
+			loadServerModule(
+				'cloudflare:workers',
+				() => import('cloudflare:workers'),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
+	const result = yield* legacy('requestNewsletterSignup', () =>
+		requestNewsletterSignup({
+			env: getStartRequestEnv(),
+			request,
+			form,
+			waitUntil,
+		}),
+	)
 	return seeOther(
 		request,
 		'/newsletter',
 		result.ok ? { status: 'sent' } : { error: result.error },
 	)
-}
+})
 
 /**
  * `POST /newsletter/confirm`: the button on the page the emailed link opens.
  * Opening the link (GET) changes nothing, so mail scanners cannot subscribe
  * an address by prefetching it.
  */
-export async function handleNewsletterConfirmPost({
-	request,
-}: {
-	request: Request
-}) {
-	if (!isSameOriginPost(request)) return rejectForm(request, 403)
-	const form = await readForm(request)
-	if (!form) return rejectForm(request, 415)
-	const { confirmNewsletterSignup } =
-		await import('../../src/newsletter/signup.ts')
-	const result = await confirmNewsletterSignup({
-		env: getStartRequestEnv(),
-		request,
-		token: form.token ?? null,
-	})
+export const handleNewsletterConfirmPost = Effect.fn(
+	'newsletter-protocol.handleNewsletterConfirmPost',
+)(function* ({ request }: { request: Request }) {
+	if (!isSameOriginPost(request)) return yield* rejectForm(request, 403)
+	const form = yield* readForm(request)
+	if (!form) return yield* rejectForm(request, 415)
+	const { confirmNewsletterSignup } = yield* loadServerModule(
+		'../../src/newsletter/signup.ts',
+		() => import('../../src/newsletter/signup.ts'),
+	)
+	const result = yield* legacy('confirmNewsletterSignup', () =>
+		confirmNewsletterSignup({
+			env: getStartRequestEnv(),
+			request,
+			token: form.token ?? null,
+		}),
+	)
 	return seeOther(
 		request,
 		'/newsletter',
 		result.ok ? { status: 'confirmed' } : { error: result.error },
 	)
-}
+})
 
 export function rejectNewsletterMethod() {
 	return new Response('Method not allowed', {

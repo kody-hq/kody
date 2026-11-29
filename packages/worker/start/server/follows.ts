@@ -1,3 +1,8 @@
+// effect-edge: TanStack Start server functions
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { PermissionDeniedError } from '#universal/permission-denied.ts'
 import { notFound, redirect } from '@tanstack/react-router'
@@ -14,34 +19,54 @@ const orgInput = z.object({ orgSlug })
 
 export const loadOrgFollows = createServerFn({ method: 'GET' })
 	.validator(orgInput)
-	.handler(async ({ data }) => {
-		const [
-			{ loadScopedCollection },
-			{ resolveOrgManagementAccess },
-			{ loadOrgFollowsData },
-		] = await Promise.all([
-			import('./collection-context.ts'),
-			import('#app/org-management-access.ts'),
-			import('#app/follows-web.ts'),
-		])
-		const context = await loadScopedCollection({
-			orgSlug: data.orgSlug,
-			section: 'follows',
-			returnTo: `/@${encodeURIComponent(data.orgSlug)}/-/follows`,
-		})
-		const access = await resolveOrgManagementAccess({
-			env: context.bindings,
-			request: context.request,
-			user: context.user,
-			orgSlug: data.orgSlug,
-			permission: 'org:read',
-		})
-		if (!access.ok) {
-			if (access.status === 404) throw notFound()
-			throw new PermissionDeniedError(access.error)
-		}
-		return loadOrgFollowsData({ env: context.bindings, org: access.org })
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ loadScopedCollection },
+					{ resolveOrgManagementAccess },
+					{ loadOrgFollowsData },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./collection-context.ts',
+							() => import('./collection-context.ts'),
+						),
+						loadServerModule(
+							'#app/org-management-access.ts',
+							() => import('#app/org-management-access.ts'),
+						),
+						loadServerModule(
+							'#app/follows-web.ts',
+							() => import('#app/follows-web.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const context = yield* loadScopedCollection({
+					orgSlug: data.orgSlug,
+					section: 'follows',
+					returnTo: `/@${encodeURIComponent(data.orgSlug)}/-/follows`,
+				})
+				const access = yield* legacy('resolveOrgManagementAccess', () =>
+					resolveOrgManagementAccess({
+						env: context.bindings,
+						request: context.request,
+						user: context.user,
+						orgSlug: data.orgSlug,
+						permission: 'org:read',
+					}),
+				)
+				if (!access.ok) {
+					if (access.status === 404) return yield* Effect.fail(notFound())
+					return yield* Effect.fail(new PermissionDeniedError(access.error))
+				}
+				return yield* legacy('loadOrgFollowsData', () =>
+					loadOrgFollowsData({ env: context.bindings, org: access.org }),
+				)
+			}),
+		),
+	)
 
 export const loadPackageFollow = createServerFn({ method: 'GET' })
 	.validator(
@@ -51,73 +76,117 @@ export const loadPackageFollow = createServerFn({ method: 'GET' })
 			kind: z.enum(['package', 'repo']).optional(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteRead, WebsiteAuthenticationError },
-			{ loadPackageFollowState },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('#app/follows-web.ts'),
-		])
-		return withWebsiteRead({}, async ({ env, user }) => {
-			const result = await loadPackageFollowState({
-				env,
-				user,
-				...data,
-				kind: data.kind,
-			})
-			if (!result) throw notFound()
-			return result
-		}).catch((error: unknown) => {
-			if (error instanceof WebsiteAuthenticationError) {
-				const redirectTo = `/@${encodeURIComponent(data.username)}/${encodeURIComponent(data.kodyId)}#follow`
-				throw redirect({
-					href: `/login?${new URLSearchParams({ redirectTo })}`,
-				})
-			}
-			throw error
-		})
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteRead, WebsiteAuthenticationError },
+					{ loadPackageFollowState },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'#app/follows-web.ts',
+							() => import('#app/follows-web.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* Effect.catch(
+					withWebsiteRead({}, ({ env, user }) =>
+						Effect.gen(function* () {
+							const result = yield* legacy('loadPackageFollowState', () =>
+								loadPackageFollowState({
+									env,
+									user,
+									...data,
+									kind: data.kind,
+								}),
+							)
+							if (!result) return yield* Effect.fail(notFound())
+							return result
+						}),
+					),
+					(error: unknown) =>
+						Effect.gen(function* () {
+							if (error instanceof WebsiteAuthenticationError) {
+								const redirectTo = `/@${encodeURIComponent(data.username)}/${encodeURIComponent(data.kodyId)}#follow`
+								return yield* Effect.fail(
+									redirect({
+										href: `/login?${new URLSearchParams({ redirectTo })}`,
+									}),
+								)
+							}
+							return yield* Effect.fail(error)
+						}),
+				)
+			}),
+		),
+	)
 
-async function write(
+const write = Effect.fn('follows.write')(function* (
 	orgSlug: string,
 	operation: (context: {
 		env: Env
 		user: AuthenticatedAppUser
 		org: { id: string }
-	}) => Promise<FollowOperationResult>,
+	}) => Effect.Effect<FollowOperationResult, unknown>,
 ) {
 	const [
 		{ withWebsiteMutation },
 		{ resolveOrgManagementAccess },
 		{ followOperationStatus },
 		{ setResponseStatus },
-	] = await Promise.all([
-		import('./mutation-context.ts'),
-		import('#app/org-management-access.ts'),
-		import('#app/follows-web.ts'),
-		import('@tanstack/react-start/server'),
-	])
-	return withWebsiteMutation({ scope: { orgSlug } }, async (context) => {
-		const access = await resolveOrgManagementAccess({
-			...context,
-			orgSlug,
-			permission: 'org:read',
-		})
-		if (!access.ok) {
-			setResponseStatus(access.status)
-			throw access.status === 403
-				? new PermissionDeniedError(access.error)
-				: new Error(access.error)
-		}
-		const result = await operation({ ...context, org: access.org })
-		if (!result.ok) {
-			setResponseStatus(followOperationStatus(result))
-			throw new Error(result.error)
-		}
-		return result
-	})
-}
+	] = yield* Effect.all(
+		[
+			loadServerModule(
+				'./mutation-context.ts',
+				() => import('./mutation-context.ts'),
+			),
+			loadServerModule(
+				'#app/org-management-access.ts',
+				() => import('#app/org-management-access.ts'),
+			),
+			loadServerModule(
+				'#app/follows-web.ts',
+				() => import('#app/follows-web.ts'),
+			),
+			loadServerModule(
+				'@tanstack/react-start/server',
+				() => import('@tanstack/react-start/server'),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
+	return yield* withWebsiteMutation({ scope: { orgSlug } }, (context) =>
+		Effect.gen(function* () {
+			const access = yield* legacy('resolveOrgManagementAccess', () =>
+				resolveOrgManagementAccess({
+					...context,
+					orgSlug,
+					permission: 'org:read',
+				}),
+			)
+			if (!access.ok) {
+				setResponseStatus(access.status)
+				return yield* Effect.fail(
+					access.status === 403
+						? new PermissionDeniedError(access.error)
+						: new Error(access.error),
+				)
+			}
+			const result = yield* operation({ ...context, org: access.org })
+			if (!result.ok) {
+				setResponseStatus(followOperationStatus(result))
+				return yield* Effect.fail(new Error(result.error))
+			}
+			return result
+		}),
+	)
+})
 
 export const followTarget = createServerFn({ method: 'POST' })
 	.validator(
@@ -127,10 +196,24 @@ export const followTarget = createServerFn({ method: 'POST' })
 		}),
 	)
 	.handler(({ data: { orgSlug, ...data } }) =>
-		write(orgSlug, async (context) =>
-			(await import('#app/follows-web.ts')).followOrgTarget({
-				...context,
-				...data,
+		runEdge(
+			Effect.gen(function* () {
+				return yield* write(orgSlug, (context) =>
+					Effect.gen(function* () {
+						return yield* Effect.gen(function* () {
+							const effectValue1 = yield* loadServerModule(
+								'#app/follows-web.ts',
+								() => import('#app/follows-web.ts'),
+							)
+							return yield* legacy('followOrgTarget', () =>
+								effectValue1.followOrgTarget({
+									...context,
+									...data,
+								}),
+							)
+						})
+					}),
+				)
 			}),
 		),
 	)
@@ -138,10 +221,24 @@ export const followTarget = createServerFn({ method: 'POST' })
 export const resumeFollow = createServerFn({ method: 'POST' })
 	.validator(orgInput.extend({ id: z.string().trim().min(1) }))
 	.handler(({ data }) =>
-		write(data.orgSlug, async (context) =>
-			(await import('#app/follows-web.ts')).resumeOrgFollow({
-				...context,
-				id: data.id,
+		runEdge(
+			Effect.gen(function* () {
+				return yield* write(data.orgSlug, (context) =>
+					Effect.gen(function* () {
+						return yield* Effect.gen(function* () {
+							const effectValue2 = yield* loadServerModule(
+								'#app/follows-web.ts',
+								() => import('#app/follows-web.ts'),
+							)
+							return yield* legacy('resumeOrgFollow', () =>
+								effectValue2.resumeOrgFollow({
+									...context,
+									id: data.id,
+								}),
+							)
+						})
+					}),
+				)
 			}),
 		),
 	)
@@ -154,10 +251,24 @@ export const unfollowTarget = createServerFn({ method: 'POST' })
 		]),
 	)
 	.handler(({ data: { orgSlug, ...data } }) =>
-		write(orgSlug, async (context) =>
-			(await import('#app/follows-web.ts')).unfollowOrgTarget({
-				...context,
-				...data,
+		runEdge(
+			Effect.gen(function* () {
+				return yield* write(orgSlug, (context) =>
+					Effect.gen(function* () {
+						return yield* Effect.gen(function* () {
+							const effectValue3 = yield* loadServerModule(
+								'#app/follows-web.ts',
+								() => import('#app/follows-web.ts'),
+							)
+							return yield* legacy('unfollowOrgTarget', () =>
+								effectValue3.unfollowOrgTarget({
+									...context,
+									...data,
+								}),
+							)
+						})
+					}),
+				)
 			}),
 		),
 	)

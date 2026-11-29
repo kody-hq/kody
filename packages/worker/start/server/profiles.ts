@@ -1,3 +1,9 @@
+// effect-edge: TanStack Start server functions
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -15,53 +21,76 @@ const grant = z.object({
 
 export const loadProfilesPage = createServerFn({ method: 'GET' })
 	.validator(z.object({ orgSlug, members: z.enum(['all']).optional() }))
-	.handler(async ({ data }) => {
-		const [
-			{ loadScopedCollection },
-			{ loadProfilesPageData },
-			{ loadDocumentHead },
-		] = await Promise.all([
-			import('./collection-context.ts'),
-			import('../../src/app/handlers/profiles.ts'),
-			import('./document-head.ts'),
-		])
-		const pathname = routes.orgProfiles.href({ orgSlug: data.orgSlug })
-		const search = data.members ? `?members=${data.members}` : ''
-		const { bindings, request, user } = await loadScopedCollection({
-			orgSlug: data.orgSlug,
-			section: 'profiles',
-			returnTo: pathname + search,
-		})
-		const payload = await loadProfilesPageData({
-			env: bindings,
-			request,
-			user,
-			orgSlug: data.orgSlug,
-			allMembers: data.members === 'all',
-		})
-		if ('notFound' in payload) throw notFound()
-		return {
-			payload,
-			head: loadDocumentHead('orgProfiles', pathname, undefined, search),
-		}
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ loadScopedCollection },
+					{ loadProfilesPageData },
+					{ loadDocumentHead },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./collection-context.ts',
+							() => import('./collection-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/profiles.ts',
+							() => import('../../src/app/handlers/profiles.ts'),
+						),
+						loadServerModule(
+							'./document-head.ts',
+							() => import('./document-head.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const pathname = routes.orgProfiles.href({ orgSlug: data.orgSlug })
+				const search = data.members ? `?members=${data.members}` : ''
+				const { bindings, request, user } = yield* loadScopedCollection({
+					orgSlug: data.orgSlug,
+					section: 'profiles',
+					returnTo: pathname + search,
+				})
+				const payload = yield* legacy('loadProfilesPageData', () =>
+					loadProfilesPageData({
+						env: bindings,
+						request,
+						user,
+						orgSlug: data.orgSlug,
+						allMembers: data.members === 'all',
+					}),
+				)
+				if ('notFound' in payload) return yield* Effect.fail(notFound())
+				return {
+					payload,
+					head: loadDocumentHead('orgProfiles', pathname, undefined, search),
+				}
+			}),
+		),
+	)
 
-async function mutate<T>(
+const mutate = Effect.fn('profiles.mutate')(function* <T>(
 	orgSlugValue: string,
 	write: (input: {
 		env: Env
 		request: Request
 		user: Parameters<typeof loadProfilesPageData>[0]['user']
 		orgSlug: string
-	}) => Promise<T>,
+	}) => Effect.Effect<T, unknown>,
 ) {
-	const { withWebsiteMutation } = await import('./mutation-context.ts')
-	return withWebsiteMutation(
+	const { withWebsiteMutation } = yield* loadServerModule(
+		'./mutation-context.ts',
+		() => import('./mutation-context.ts'),
+	)
+	return yield* withWebsiteMutation(
 		{ scope: { orgSlug: orgSlugValue, requireMembership: false } },
 		({ env, request, user }) =>
-			write({ env, request, user, orgSlug: orgSlugValue }),
+			Effect.gen(function* () {
+				return yield* write({ env, request, user, orgSlug: orgSlugValue })
+			}),
 	)
-}
+})
 
 export const createProfile = createServerFn({ method: 'POST' })
 	.validator(
@@ -73,67 +102,117 @@ export const createProfile = createServerFn({ method: 'POST' })
 			grants: z.array(grant).max(50),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const { createProfileForUser } =
-			await import('../../src/app/handlers/profiles.ts')
-		return mutate(data.orgSlug, (input) =>
-			createProfileForUser({
-				...input,
-				name: data.name,
-				parentProfileId: data.parentProfileId,
-				expiresAt: data.expiresAt,
-				grants: data.grants,
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { createProfileForUser } = yield* loadServerModule(
+					'../../src/app/handlers/profiles.ts',
+					() => import('../../src/app/handlers/profiles.ts'),
+				)
+				return yield* mutate(data.orgSlug, (input) =>
+					Effect.gen(function* () {
+						return yield* legacy('createProfileForUser', () =>
+							createProfileForUser({
+								...input,
+								name: data.name,
+								parentProfileId: data.parentProfileId,
+								expiresAt: data.expiresAt,
+								grants: data.grants,
+							}),
+						)
+					}),
+				)
 			}),
-		)
-	})
+		),
+	)
 
 export const shortenProfileExpiry = createServerFn({ method: 'POST' })
 	.validator(z.object({ orgSlug, profileId: id, expiresAt: isoTime }))
-	.handler(async ({ data }) => {
-		const { shortenProfileExpiryForUser } =
-			await import('../../src/app/handlers/profiles.ts')
-		return mutate(data.orgSlug, (input) =>
-			shortenProfileExpiryForUser({
-				...input,
-				profileId: data.profileId,
-				expiresAt: data.expiresAt,
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { shortenProfileExpiryForUser } = yield* loadServerModule(
+					'../../src/app/handlers/profiles.ts',
+					() => import('../../src/app/handlers/profiles.ts'),
+				)
+				return yield* mutate(data.orgSlug, (input) =>
+					Effect.gen(function* () {
+						return yield* legacy('shortenProfileExpiryForUser', () =>
+							shortenProfileExpiryForUser({
+								...input,
+								profileId: data.profileId,
+								expiresAt: data.expiresAt,
+							}),
+						)
+					}),
+				)
 			}),
-		)
-	})
+		),
+	)
 
 export const revokeProfile = createServerFn({ method: 'POST' })
 	.validator(z.object({ orgSlug, profileId: id }))
-	.handler(async ({ data }) => {
-		const { revokeProfileForUser } =
-			await import('../../src/app/handlers/profiles.ts')
-		return mutate(data.orgSlug, (input) =>
-			revokeProfileForUser({ ...input, profileId: data.profileId }),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { revokeProfileForUser } = yield* loadServerModule(
+					'../../src/app/handlers/profiles.ts',
+					() => import('../../src/app/handlers/profiles.ts'),
+				)
+				return yield* mutate(data.orgSlug, (input) =>
+					Effect.gen(function* () {
+						return yield* legacy('revokeProfileForUser', () =>
+							revokeProfileForUser({ ...input, profileId: data.profileId }),
+						)
+					}),
+				)
+			}),
+		),
+	)
 
 export const grantProfileAccess = createServerFn({ method: 'POST' })
 	.validator(z.object({ orgSlug, profileId: id, grant }))
-	.handler(async ({ data }) => {
-		const { grantProfileAccessForUser } =
-			await import('../../src/app/handlers/profiles.ts')
-		return mutate(data.orgSlug, (input) =>
-			grantProfileAccessForUser({
-				...input,
-				profileId: data.profileId,
-				grant: data.grant,
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { grantProfileAccessForUser } = yield* loadServerModule(
+					'../../src/app/handlers/profiles.ts',
+					() => import('../../src/app/handlers/profiles.ts'),
+				)
+				return yield* mutate(data.orgSlug, (input) =>
+					Effect.gen(function* () {
+						return yield* legacy('grantProfileAccessForUser', () =>
+							grantProfileAccessForUser({
+								...input,
+								profileId: data.profileId,
+								grant: data.grant,
+							}),
+						)
+					}),
+				)
 			}),
-		)
-	})
+		),
+	)
 
 export const revokeProfileGrant = createServerFn({ method: 'POST' })
 	.validator(z.object({ orgSlug, grantId: id }))
-	.handler(async ({ data }) => {
-		const { revokeProfileGrantForUser } =
-			await import('../../src/app/handlers/profiles.ts')
-		return mutate(data.orgSlug, (input) =>
-			revokeProfileGrantForUser({ ...input, grantId: data.grantId }),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { revokeProfileGrantForUser } = yield* loadServerModule(
+					'../../src/app/handlers/profiles.ts',
+					() => import('../../src/app/handlers/profiles.ts'),
+				)
+				return yield* mutate(data.orgSlug, (input) =>
+					Effect.gen(function* () {
+						return yield* legacy('revokeProfileGrantForUser', () =>
+							revokeProfileGrantForUser({ ...input, grantId: data.grantId }),
+						)
+					}),
+				)
+			}),
+		),
+	)
 
 export const createProfileToken = createServerFn({ method: 'POST' })
 	.validator(
@@ -145,29 +224,49 @@ export const createProfileToken = createServerFn({ method: 'POST' })
 			lifetime: z.enum(['short', 'long']),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const { createProfileTokenForUser } =
-			await import('../../src/app/handlers/profiles.ts')
-		return mutate(data.orgSlug, (input) =>
-			createProfileTokenForUser({
-				...input,
-				profileId: data.profileId,
-				name: data.name,
-				scopes: data.scopes,
-				lifetime: data.lifetime,
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { createProfileTokenForUser } = yield* loadServerModule(
+					'../../src/app/handlers/profiles.ts',
+					() => import('../../src/app/handlers/profiles.ts'),
+				)
+				return yield* mutate(data.orgSlug, (input) =>
+					Effect.gen(function* () {
+						return yield* legacy('createProfileTokenForUser', () =>
+							createProfileTokenForUser({
+								...input,
+								profileId: data.profileId,
+								name: data.name,
+								scopes: data.scopes,
+								lifetime: data.lifetime,
+							}),
+						)
+					}),
+				)
 			}),
-		)
-	})
+		),
+	)
 
 export const revokeProfileToken = createServerFn({ method: 'POST' })
 	.validator(z.object({ orgSlug, tokenId: id }))
-	.handler(async ({ data }) => {
-		const { revokeProfileTokenForUser } =
-			await import('../../src/app/handlers/profiles.ts')
-		return mutate(data.orgSlug, (input) =>
-			revokeProfileTokenForUser({ ...input, tokenId: data.tokenId }),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { revokeProfileTokenForUser } = yield* loadServerModule(
+					'../../src/app/handlers/profiles.ts',
+					() => import('../../src/app/handlers/profiles.ts'),
+				)
+				return yield* mutate(data.orgSlug, (input) =>
+					Effect.gen(function* () {
+						return yield* legacy('revokeProfileTokenForUser', () =>
+							revokeProfileTokenForUser({ ...input, tokenId: data.tokenId }),
+						)
+					}),
+				)
+			}),
+		),
+	)
 
 export const redirectProfilesEntry = createServerFn({ method: 'GET' })
 	.validator((href: string) => {
@@ -178,28 +277,55 @@ export const redirectProfilesEntry = createServerFn({ method: 'GET' })
 			throw new Error('Invalid profiles entry URL.')
 		return href
 	})
-	.handler(async ({ data: href }) => {
-		const { withWebsiteRead, WebsiteAuthenticationError } =
-			await import('./mutation-context.ts')
-		const { orgResourcePath } = await import('#universal/org-pages.ts')
-		const { personalUsageSlug } = await import('#app/handlers/account-usage.ts')
-		const url = new URL(href, 'https://kody.local')
-		try {
-			return await withWebsiteRead({}, async ({ user, env }) => {
-				const slug = await personalUsageSlug(env, user)
-				throw redirect({
-					href: orgResourcePath(slug, 'profiles') + url.search,
-					statusCode: 302,
-					headers: { 'Cache-Control': 'private, no-store' },
-				})
-			})
-		} catch (error) {
-			if (error instanceof WebsiteAuthenticationError)
-				throw redirect({
-					href: `/login?redirectTo=${encodeURIComponent(href)}`,
-					statusCode: 302,
-					headers: { 'Cache-Control': 'private, no-store' },
-				})
-			throw error
-		}
-	})
+	.handler(({ data: href }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { withWebsiteRead, WebsiteAuthenticationError } =
+					yield* loadServerModule(
+						'./mutation-context.ts',
+						() => import('./mutation-context.ts'),
+					)
+				const { orgResourcePath } = yield* loadServerModule(
+					'#universal/org-pages.ts',
+					() => import('#universal/org-pages.ts'),
+				)
+				const { personalUsageSlug } = yield* loadServerModule(
+					'#app/handlers/account-usage.ts',
+					() => import('#app/handlers/account-usage.ts'),
+				)
+				const url = new URL(href, 'https://kody.local')
+				return yield* Effect.catchCause(
+					Effect.gen(function* () {
+						return yield* withWebsiteRead({}, ({ user, env }) =>
+							Effect.gen(function* () {
+								const slug = yield* legacy('personalUsageSlug', () =>
+									personalUsageSlug(env, user),
+								)
+								return yield* Effect.fail(
+									redirect({
+										href: orgResourcePath(slug, 'profiles') + url.search,
+										statusCode: 302,
+										headers: { 'Cache-Control': 'private, no-store' },
+									}),
+								)
+							}),
+						)
+					}),
+					(cause1) => {
+						const error = Cause.squash(cause1)
+						return Effect.gen(function* () {
+							if (error instanceof WebsiteAuthenticationError)
+								return yield* Effect.fail(
+									redirect({
+										href: `/login?redirectTo=${encodeURIComponent(href)}`,
+										statusCode: 302,
+										headers: { 'Cache-Control': 'private, no-store' },
+									}),
+								)
+							return yield* Effect.fail(error)
+						})
+					},
+				)
+			}),
+		),
+	)

@@ -1,39 +1,83 @@
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 // HEAD validates the link without consuming it or emitting a verification event.
-export async function verifyEmailDestinationHead({
-	request,
-}: {
-	request: Request
-}) {
+export const verifyEmailDestinationHead = Effect.fn(
+	'action-page-http.verifyEmailDestinationHead',
+)(function* ({ request }: { request: Request }) {
 	const [{ env }, { getEnv }, { verifyEmailDestinationToken }] =
-		await Promise.all([
-			import('cloudflare:workers'),
-			import('../../src/app/env.ts'),
-			import('../../src/email/destination-verification.ts'),
-		])
-	const result = await verifyEmailDestinationToken({
-		db: getEnv(env).APP_DB,
-		token: new URL(request.url).searchParams.get('token'),
-		consume: false,
-	})
+		yield* Effect.all(
+			[
+				loadServerModule(
+					'cloudflare:workers',
+					() => import('cloudflare:workers'),
+				),
+				loadServerModule(
+					'../../src/app/env.ts',
+					() => import('../../src/app/env.ts'),
+				),
+				loadServerModule(
+					'../../src/email/destination-verification.ts',
+					() => import('../../src/email/destination-verification.ts'),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+	const result = yield* legacy('verifyEmailDestinationToken', () =>
+		verifyEmailDestinationToken({
+			db: getEnv(env).APP_DB,
+			token: new URL(request.url).searchParams.get('token'),
+			consume: false,
+		}),
+	)
 	return new Response(null, { status: result.ok ? 200 : 400 })
-}
+})
 
-export async function unsubscribeTipsPost({ request }: { request: Request }) {
+export const unsubscribeTipsPost = Effect.fn(
+	'action-page-http.unsubscribeTipsPost',
+)(function* ({ request }: { request: Request }) {
 	const [
 		{ env },
 		{ getEnv },
 		{ executeUnsubscribeTips },
 		{ tipsUnsubscribeOneClickBody },
-	] = await Promise.all([
-		import('cloudflare:workers'),
-		import('../../src/app/env.ts'),
-		import('../../src/app/handlers/unsubscribe-tips.ts'),
-		import('../../src/usage/tips-unsubscribe.ts'),
-	])
-	const body = (await request.text()).trim()
+	] = yield* Effect.all(
+		[
+			loadServerModule(
+				'cloudflare:workers',
+				() => import('cloudflare:workers'),
+			),
+			loadServerModule(
+				'../../src/app/env.ts',
+				() => import('../../src/app/env.ts'),
+			),
+			loadServerModule(
+				'../../src/app/handlers/unsubscribe-tips.ts',
+				() => import('../../src/app/handlers/unsubscribe-tips.ts'),
+			),
+			loadServerModule(
+				'../../src/usage/tips-unsubscribe.ts',
+				() => import('../../src/usage/tips-unsubscribe.ts'),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
+	const body = (yield* Effect.mapError(
+		outbound('action-page-http.text', () => request.text(), {
+			timeout: 'Infinity',
+		}),
+		outboundCause,
+	)).trim()
 	if (body && body !== tipsUnsubscribeOneClickBody) {
 		const { auditDatabaseFromEnv, getRequestIp, logAuditEvent } =
-			await import('../../src/audit-log.ts')
+			yield* loadServerModule(
+				'../../src/audit-log.ts',
+				() => import('../../src/audit-log.ts'),
+			)
 		void logAuditEvent({
 			db: auditDatabaseFromEnv(getEnv(env)),
 			category: 'auth',
@@ -48,13 +92,15 @@ export async function unsubscribeTipsPost({ request }: { request: Request }) {
 			headers: { 'content-type': 'text/plain; charset=utf-8' },
 		})
 	}
-	const result = await executeUnsubscribeTips({
-		request,
-		env: getEnv(env),
-		token: new URL(request.url).searchParams.get('token'),
-	})
+	const result = yield* legacy('executeUnsubscribeTips', () =>
+		executeUnsubscribeTips({
+			request,
+			env: getEnv(env),
+			token: new URL(request.url).searchParams.get('token'),
+		}),
+	)
 	return new Response(result.ok ? result.message : result.error, {
 		status: result.status ?? 200,
 		headers: { 'content-type': 'text/plain; charset=utf-8' },
 	})
-}
+})

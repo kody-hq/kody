@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	page: {} as Record<string, unknown>,
@@ -38,31 +39,29 @@ vi.mock('./mutation-context.ts', () => {
 	}
 	return {
 		WebsiteAuthenticationError,
-		withWebsiteMutation: async (
-			options: unknown,
-			run: (context: unknown) => Promise<unknown>,
-		) => {
-			state.mutation(options)
-			if (!state.authenticated) throw new WebsiteAuthenticationError()
-			return run({
-				request: new Request('https://kody.test/_serverFn/write', {
-					method: 'POST',
-				}),
-				env: {},
-				user: { userId: 'viewer' },
-			})
-		},
-		withWebsiteRead: async (
-			_: unknown,
-			run: (context: unknown) => Promise<unknown>,
-		) => {
-			if (!state.authenticated) throw new WebsiteAuthenticationError()
-			return run({
-				request: new Request('https://kody.test/_serverFn/test'),
-				env: {},
-				user: { userId: 'viewer' },
-			})
-		},
+		withWebsiteMutation: mockEffect(
+			async (options: unknown, run: (context: unknown) => Promise<unknown>) => {
+				state.mutation(options)
+				if (!state.authenticated) throw new WebsiteAuthenticationError()
+				return run({
+					request: new Request('https://kody.test/_serverFn/write', {
+						method: 'POST',
+					}),
+					env: {},
+					user: { userId: 'viewer' },
+				})
+			},
+		),
+		withWebsiteRead: mockEffect(
+			async (_: unknown, run: (context: unknown) => Promise<unknown>) => {
+				if (!state.authenticated) throw new WebsiteAuthenticationError()
+				return run({
+					request: new Request('https://kody.test/_serverFn/test'),
+					env: {},
+					user: { userId: 'viewer' },
+				})
+			},
+		),
 	}
 })
 vi.mock('../../src/app/package-page.ts', () => ({

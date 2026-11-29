@@ -1,3 +1,9 @@
+// effect-edge: TanStack Start server functions
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	saveSecretSchema,
 	deleteSecretSchema,
@@ -26,14 +32,27 @@ export const saveProfile = createServerFn({ method: 'POST' })
 			profileVisibility: z.enum(['public', 'private']),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const { withWebsiteMutation } = await import('./mutation-context.ts')
-		return withWebsiteMutation({}, async (context) => {
-			const { saveAccountProfile } =
-				await import('../../src/app/handlers/account-profile.ts')
-			return saveAccountProfile({ ...context, body: data })
-		})
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { withWebsiteMutation } = yield* loadServerModule(
+					'./mutation-context.ts',
+					() => import('./mutation-context.ts'),
+				)
+				return yield* withWebsiteMutation({}, (context) =>
+					Effect.gen(function* () {
+						const { saveAccountProfile } = yield* loadServerModule(
+							'../../src/app/handlers/account-profile.ts',
+							() => import('../../src/app/handlers/account-profile.ts'),
+						)
+						return yield* legacy('saveAccountProfile', () =>
+							saveAccountProfile({ ...context, body: data }),
+						)
+					}),
+				)
+			}),
+		),
+	)
 
 const resourceInput = z.object({
 	orgSlug: z
@@ -59,64 +78,103 @@ export const saveSecret = createServerFn({ method: 'POST' })
 	.validator(
 		resourceInput.omit({ search: true }).extend({ fields: saveSecretSchema }),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ saveAccountSecret },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-secrets.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) => {
-				const result = await saveAccountSecret({ ...context, ...data })
-				if (
-					result.status === 400 &&
-					!result.data.ok &&
-					'selectedSecret' in result.data
-				) {
-					const recovery = z
-						.strictObject({
-							ok: z.literal(false),
-							error: z.string(),
-							selectedSecret: z.strictObject({
-								id: z.string(),
-								name: z.string(),
-							}),
-						})
-						.parse(result.data)
-					return recovery
-				}
-				return requireOperationResult(result)
-			},
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ saveAccountSecret },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-secrets.ts',
+							() => import('../../src/app/handlers/account-secrets.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							const result = yield* legacy('saveAccountSecret', () =>
+								saveAccountSecret({ ...context, ...data }),
+							)
+							if (
+								result.status === 400 &&
+								!result.data.ok &&
+								'selectedSecret' in result.data
+							) {
+								const recovery = z
+									.strictObject({
+										ok: z.literal(false),
+										error: z.string(),
+										selectedSecret: z.strictObject({
+											id: z.string(),
+											name: z.string(),
+										}),
+									})
+									.parse(result.data)
+								return recovery
+							}
+							return requireOperationResult(result)
+						}),
+				)
+			}),
+		),
+	)
 
 export const deleteSecret = createServerFn({ method: 'POST' })
 	.validator(
 		resourceInput.omit({ search: true }).extend({ fields: deleteSecretSchema }),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ deleteAccountSecret },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-secrets.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await deleteAccountSecret({ ...context, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ deleteAccountSecret },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-secrets.ts',
+							() => import('../../src/app/handlers/account-secrets.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('deleteAccountSecret', () =>
+									deleteAccountSecret({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const disconnectSecret = createServerFn({ method: 'POST' })
 	.validator(
@@ -124,144 +182,270 @@ export const disconnectSecret = createServerFn({ method: 'POST' })
 			.omit({ search: true })
 			.extend({ fields: disconnectSecretSchema }),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ disconnectAccountSecret },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-secrets.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await disconnectAccountSecret({ ...context, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ disconnectAccountSecret },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-secrets.ts',
+							() => import('../../src/app/handlers/account-secrets.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('disconnectAccountSecret', () =>
+									disconnectAccountSecret({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const approveSecretAccess = createServerFn({ method: 'POST' })
 	.validator(secretMutationScope)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ approveAccountSecretAccess },
-			{ requireOperationResult, operationResult },
-			{ pinnedCredentialMismatchFor },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-secrets.ts'),
-			import('../../src/app/operation-result.ts'),
-			import('../../src/app/credential-placement-approval.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) => {
-				const mismatch = await pinnedCredentialMismatchFor({
-					env: context.env,
-					user: context.user,
-					names: data.refresh.approval.names,
-					credentialId: data.refresh.placementCredentialId,
-					target: data.refresh.approval,
-				})
-				if (mismatch) {
-					return requireOperationResult(
-						operationResult({ ok: false, error: mismatch }, 409),
-					)
-				}
-				return requireOperationResult(
-					await approveAccountSecretAccess({ ...context, ...data }),
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ approveAccountSecretAccess },
+					{ requireOperationResult, operationResult },
+					{ pinnedCredentialMismatchFor },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-secrets.ts',
+							() => import('../../src/app/handlers/account-secrets.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+						loadServerModule(
+							'../../src/app/credential-placement-approval.ts',
+							() => import('../../src/app/credential-placement-approval.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
 				)
-			},
-		)
-	})
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							const mismatch = yield* legacy(
+								'pinnedCredentialMismatchFor',
+								() =>
+									pinnedCredentialMismatchFor({
+										env: context.env,
+										user: context.user,
+										names: data.refresh.approval.names,
+										credentialId: data.refresh.placementCredentialId,
+										target: data.refresh.approval,
+									}),
+							)
+							if (mismatch) {
+								return requireOperationResult(
+									operationResult({ ok: false, error: mismatch }, 409),
+								)
+							}
+							return requireOperationResult(
+								yield* legacy('approveAccountSecretAccess', () =>
+									approveAccountSecretAccess({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const rejectSecretAccess = createServerFn({ method: 'POST' })
 	.validator(secretMutationScope)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ rejectAccountSecretAccess },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-secrets.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await rejectAccountSecretAccess({ ...context, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ rejectAccountSecretAccess },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-secrets.ts',
+							() => import('../../src/app/handlers/account-secrets.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('rejectAccountSecretAccess', () =>
+									rejectAccountSecretAccess({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const saveOAuthApp = createServerFn({ method: 'POST' })
 	.validator(secretMutationScope.extend({ fields: saveOAuthAppSchema }))
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ saveAccountOAuthApp },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-secrets.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await saveAccountOAuthApp({ ...context, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ saveAccountOAuthApp },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-secrets.ts',
+							() => import('../../src/app/handlers/account-secrets.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('saveAccountOAuthApp', () =>
+									saveAccountOAuthApp({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const connectOAuth = createServerFn({ method: 'POST' })
 	.validator(secretMutationScope.extend({ fields: connectOAuthSchema }))
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ connectAccountOAuth },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-secrets.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await connectAccountOAuth({ ...context, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ connectAccountOAuth },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-secrets.ts',
+							() => import('../../src/app/handlers/account-secrets.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('connectAccountOAuth', () =>
+									connectAccountOAuth({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const exchangeOAuthToken = createServerFn({ method: 'POST' })
 	.validator(secretMutationScope.extend({ fields: exchangeOAuthTokenSchema }))
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ exchangeAccountOAuthToken },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-secrets.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await exchangeAccountOAuthToken({ ...context, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ exchangeAccountOAuthToken },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-secrets.ts',
+							() => import('../../src/app/handlers/account-secrets.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('exchangeAccountOAuthToken', () =>
+									exchangeAccountOAuthToken({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 const deviceConnectStartSchema = z.object({
 	provider: z.string(),
@@ -287,37 +471,69 @@ const deviceConnectPollSchema = z.object({
 
 export const startDeviceConnect = createServerFn({ method: 'POST' })
 	.validator(secretMutationScope.extend({ fields: deviceConnectStartSchema }))
-	.handler(async ({ data }) => {
-		const [{ withWebsiteMutation }, { startAccountDeviceConnect }] =
-			await Promise.all([
-				import('./mutation-context.ts'),
-				import('../../src/app/handlers/account-secrets.ts'),
-			])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) => {
-				const result = await startAccountDeviceConnect({ ...context, ...data })
-				return result.data
-			},
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [{ withWebsiteMutation }, { startAccountDeviceConnect }] =
+					yield* Effect.all(
+						[
+							loadServerModule(
+								'./mutation-context.ts',
+								() => import('./mutation-context.ts'),
+							),
+							loadServerModule(
+								'../../src/app/handlers/account-secrets.ts',
+								() => import('../../src/app/handlers/account-secrets.ts'),
+							),
+						],
+						{ concurrency: 'unbounded' },
+					)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							const result = yield* legacy('startAccountDeviceConnect', () =>
+								startAccountDeviceConnect({ ...context, ...data }),
+							)
+							return result.data
+						}),
+				)
+			}),
+		),
+	)
 
 export const pollDeviceConnect = createServerFn({ method: 'POST' })
 	.validator(secretMutationScope.extend({ fields: deviceConnectPollSchema }))
-	.handler(async ({ data }) => {
-		const [{ withWebsiteMutation }, { pollAccountDeviceConnect }] =
-			await Promise.all([
-				import('./mutation-context.ts'),
-				import('../../src/app/handlers/account-secrets.ts'),
-			])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) => {
-				const result = await pollAccountDeviceConnect({ ...context, ...data })
-				return result.data
-			},
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [{ withWebsiteMutation }, { pollAccountDeviceConnect }] =
+					yield* Effect.all(
+						[
+							loadServerModule(
+								'./mutation-context.ts',
+								() => import('./mutation-context.ts'),
+							),
+							loadServerModule(
+								'../../src/app/handlers/account-secrets.ts',
+								() => import('../../src/app/handlers/account-secrets.ts'),
+							),
+						],
+						{ concurrency: 'unbounded' },
+					)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							const result = yield* legacy('pollAccountDeviceConnect', () =>
+								pollAccountDeviceConnect({ ...context, ...data }),
+							)
+							return result.data
+						}),
+				)
+			}),
+		),
+	)
 
 export const deleteAccountMemory = createServerFn({ method: 'POST' })
 	.validator(
@@ -326,31 +542,50 @@ export const deleteAccountMemory = createServerFn({ method: 'POST' })
 			force: z.boolean(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ deleteAccountMemoryRecord },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-memories.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{
-				scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined,
-			},
-			async (context) => {
-				return requireOperationResult(
-					await deleteAccountMemoryRecord({
-						...context,
-						memoryId: data.memoryId,
-						force: data.force,
-					}),
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ deleteAccountMemoryRecord },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-memories.ts',
+							() => import('../../src/app/handlers/account-memories.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
 				)
-			},
-		)
-	})
+				return yield* withWebsiteMutation(
+					{
+						scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined,
+					},
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('deleteAccountMemoryRecord', () =>
+									deleteAccountMemoryRecord({
+										...context,
+										memoryId: data.memoryId,
+										force: data.force,
+									}),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const setJobKillSwitch = createServerFn({ method: 'POST' })
 	.validator(
@@ -358,30 +593,49 @@ export const setJobKillSwitch = createServerFn({ method: 'POST' })
 			.omit({ search: true })
 			.extend({ id: z.string().trim().min(1), killSwitchEnabled: z.boolean() }),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ setAccountJobKillSwitch },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-jobs.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) => {
-				const result = requireOperationResult(
-					await setAccountJobKillSwitch({
-						...context,
-						id: data.id,
-						killSwitchEnabled: data.killSwitchEnabled,
-					}),
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ setAccountJobKillSwitch },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-jobs.ts',
+							() => import('../../src/app/handlers/account-jobs.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
 				)
-				return result
-			},
-		)
-	})
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							const result = requireOperationResult(
+								yield* legacy('setAccountJobKillSwitch', () =>
+									setAccountJobKillSwitch({
+										...context,
+										id: data.id,
+										killSwitchEnabled: data.killSwitchEnabled,
+									}),
+								),
+							)
+							return result
+						}),
+				)
+			}),
+		),
+	)
 
 export const runJobNow = createServerFn({ method: 'POST' })
 	.validator(
@@ -389,26 +643,45 @@ export const runJobNow = createServerFn({ method: 'POST' })
 			.omit({ search: true })
 			.extend({ id: z.string().trim().min(1) }),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ runAccountJobNow },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-jobs.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) => {
-				const result = requireOperationResult(
-					await runAccountJobNow({ ...context, id: data.id }),
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ runAccountJobNow },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-jobs.ts',
+							() => import('../../src/app/handlers/account-jobs.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
 				)
-				return result
-			},
-		)
-	})
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							const result = requireOperationResult(
+								yield* legacy('runAccountJobNow', () =>
+									runAccountJobNow({ ...context, id: data.id }),
+								),
+							)
+							return result
+						}),
+				)
+			}),
+		),
+	)
 
 export const cancelWorkflowRun = createServerFn({ method: 'POST' })
 	.validator(
@@ -416,26 +689,45 @@ export const cancelWorkflowRun = createServerFn({ method: 'POST' })
 			.omit({ search: true })
 			.extend({ id: z.string().trim().min(1) }),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ cancelAccountWorkflowRun },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-workflows.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) => {
-				const result = requireOperationResult(
-					await cancelAccountWorkflowRun({ ...context, id: data.id }),
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ cancelAccountWorkflowRun },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-workflows.ts',
+							() => import('../../src/app/handlers/account-workflows.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
 				)
-				return result
-			},
-		)
-	})
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							const result = requireOperationResult(
+								yield* legacy('cancelAccountWorkflowRun', () =>
+									cancelAccountWorkflowRun({ ...context, id: data.id }),
+								),
+							)
+							return result
+						}),
+				)
+			}),
+		),
+	)
 export const bindSecretProvider = createServerFn({ method: 'POST' })
 	.validator(
 		z.object({
@@ -449,44 +741,70 @@ export const bindSecretProvider = createServerFn({ method: 'POST' })
 			config: z.record(z.string(), z.string()).default({}),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ bindAccountSecretProvider },
-			{ requireOperationResult, operationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-secret-providers.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) => {
-				try {
-					return requireOperationResult(
-						await bindAccountSecretProvider({
-							...context,
-							...data,
-							requestUrl: context.request.url,
-						}),
-					)
-				} catch (error) {
-					return requireOperationResult(
-						operationResult(
-							{
-								ok: false,
-								error:
-									error instanceof Error
-										? error.message
-										: 'Unable to update secret providers.',
-							},
-							400,
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ bindAccountSecretProvider },
+					{ requireOperationResult, operationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
 						),
-					)
-				}
-			},
-		)
-	})
+						loadServerModule(
+							'../../src/app/handlers/account-secret-providers.ts',
+							() =>
+								import('../../src/app/handlers/account-secret-providers.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return yield* Effect.catchCause(
+								Effect.gen(function* () {
+									return requireOperationResult(
+										yield* legacy('bindAccountSecretProvider', () =>
+											bindAccountSecretProvider({
+												...context,
+												...data,
+												requestUrl: context.request.url,
+											}),
+										),
+									)
+								}),
+								(cause1) => {
+									const error = Cause.squash(cause1)
+									return Effect.sync(() => {
+										return requireOperationResult(
+											operationResult(
+												{
+													ok: false,
+													error:
+														error instanceof Error
+															? error.message
+															: 'Unable to update secret providers.',
+												},
+												400,
+											),
+										)
+									})
+								},
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const unbindSecretProvider = createServerFn({ method: 'POST' })
 	.validator(
@@ -498,43 +816,69 @@ export const unbindSecretProvider = createServerFn({ method: 'POST' })
 			provider: z.string(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ unbindAccountSecretProvider },
-			{ requireOperationResult, operationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-secret-providers.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) => {
-				try {
-					return requireOperationResult(
-						await unbindAccountSecretProvider({
-							...context,
-							...data,
-						}),
-					)
-				} catch (error) {
-					return requireOperationResult(
-						operationResult(
-							{
-								ok: false,
-								error:
-									error instanceof Error
-										? error.message
-										: 'Unable to update secret providers.',
-							},
-							400,
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ unbindAccountSecretProvider },
+					{ requireOperationResult, operationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
 						),
-					)
-				}
-			},
-		)
-	})
+						loadServerModule(
+							'../../src/app/handlers/account-secret-providers.ts',
+							() =>
+								import('../../src/app/handlers/account-secret-providers.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return yield* Effect.catchCause(
+								Effect.gen(function* () {
+									return requireOperationResult(
+										yield* legacy('unbindAccountSecretProvider', () =>
+											unbindAccountSecretProvider({
+												...context,
+												...data,
+											}),
+										),
+									)
+								}),
+								(cause2) => {
+									const error = Cause.squash(cause2)
+									return Effect.sync(() => {
+										return requireOperationResult(
+											operationResult(
+												{
+													ok: false,
+													error:
+														error instanceof Error
+															? error.message
+															: 'Unable to update secret providers.',
+												},
+												400,
+											),
+										)
+									})
+								},
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const saveVaultItemCredential = createServerFn({ method: 'POST' })
 	.validator(
@@ -551,40 +895,66 @@ export const saveVaultItemCredential = createServerFn({ method: 'POST' })
 			provider: z.string().optional(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ createAccountVaultItemCredential },
-			{ requireOperationResult, operationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-secret-providers.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) => {
-				try {
-					return requireOperationResult(
-						await createAccountVaultItemCredential({ ...context, ...data }),
-					)
-				} catch (error) {
-					return requireOperationResult(
-						operationResult(
-							{
-								ok: false,
-								error:
-									error instanceof Error
-										? error.message
-										: 'Unable to create the vault Key.',
-							},
-							400,
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ createAccountVaultItemCredential },
+					{ requireOperationResult, operationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
 						),
-					)
-				}
-			},
-		)
-	})
+						loadServerModule(
+							'../../src/app/handlers/account-secret-providers.ts',
+							() =>
+								import('../../src/app/handlers/account-secret-providers.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return yield* Effect.catchCause(
+								Effect.gen(function* () {
+									return requireOperationResult(
+										yield* legacy('createAccountVaultItemCredential', () =>
+											createAccountVaultItemCredential({ ...context, ...data }),
+										),
+									)
+								}),
+								(cause3) => {
+									const error = Cause.squash(cause3)
+									return Effect.sync(() => {
+										return requireOperationResult(
+											operationResult(
+												{
+													ok: false,
+													error:
+														error instanceof Error
+															? error.message
+															: 'Unable to create the vault Key.',
+												},
+												400,
+											),
+										)
+									})
+								},
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const grantSecretProvider = createServerFn({ method: 'POST' })
 	.validator(
@@ -598,43 +968,69 @@ export const grantSecretProvider = createServerFn({ method: 'POST' })
 			ref: z.string(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ grantAccountSecretProvider },
-			{ requireOperationResult, operationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-secret-providers.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) => {
-				try {
-					return requireOperationResult(
-						await grantAccountSecretProvider({
-							...context,
-							...data,
-						}),
-					)
-				} catch (error) {
-					return requireOperationResult(
-						operationResult(
-							{
-								ok: false,
-								error:
-									error instanceof Error
-										? error.message
-										: 'Unable to update secret providers.',
-							},
-							400,
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ grantAccountSecretProvider },
+					{ requireOperationResult, operationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
 						),
-					)
-				}
-			},
-		)
-	})
+						loadServerModule(
+							'../../src/app/handlers/account-secret-providers.ts',
+							() =>
+								import('../../src/app/handlers/account-secret-providers.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return yield* Effect.catchCause(
+								Effect.gen(function* () {
+									return requireOperationResult(
+										yield* legacy('grantAccountSecretProvider', () =>
+											grantAccountSecretProvider({
+												...context,
+												...data,
+											}),
+										),
+									)
+								}),
+								(cause4) => {
+									const error = Cause.squash(cause4)
+									return Effect.sync(() => {
+										return requireOperationResult(
+											operationResult(
+												{
+													ok: false,
+													error:
+														error instanceof Error
+															? error.message
+															: 'Unable to update secret providers.',
+												},
+												400,
+											),
+										)
+									})
+								},
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const revokeSecretProvider = createServerFn({ method: 'POST' })
 	.validator(
@@ -648,43 +1044,69 @@ export const revokeSecretProvider = createServerFn({ method: 'POST' })
 			ref: z.string(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ revokeAccountSecretProvider },
-			{ requireOperationResult, operationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-secret-providers.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) => {
-				try {
-					return requireOperationResult(
-						await revokeAccountSecretProvider({
-							...context,
-							...data,
-						}),
-					)
-				} catch (error) {
-					return requireOperationResult(
-						operationResult(
-							{
-								ok: false,
-								error:
-									error instanceof Error
-										? error.message
-										: 'Unable to update secret providers.',
-							},
-							400,
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ revokeAccountSecretProvider },
+					{ requireOperationResult, operationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
 						),
-					)
-				}
-			},
-		)
-	})
+						loadServerModule(
+							'../../src/app/handlers/account-secret-providers.ts',
+							() =>
+								import('../../src/app/handlers/account-secret-providers.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return yield* Effect.catchCause(
+								Effect.gen(function* () {
+									return requireOperationResult(
+										yield* legacy('revokeAccountSecretProvider', () =>
+											revokeAccountSecretProvider({
+												...context,
+												...data,
+											}),
+										),
+									)
+								}),
+								(cause5) => {
+									const error = Cause.squash(cause5)
+									return Effect.sync(() => {
+										return requireOperationResult(
+											operationResult(
+												{
+													ok: false,
+													error:
+														error instanceof Error
+															? error.message
+															: 'Unable to update secret providers.',
+												},
+												400,
+											),
+										)
+									})
+								},
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const rotateOauthAppCredentials = createServerFn({ method: 'POST' })
 	.validator(
@@ -696,25 +1118,45 @@ export const rotateOauthAppCredentials = createServerFn({ method: 'POST' })
 			input: rotateOauthAppCredentialsSchema,
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ rotateAccountOauthAppCredentials },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-integrations.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		const input = data.input
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await rotateAccountOauthAppCredentials({ ...context, ...input }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ rotateAccountOauthAppCredentials },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-integrations.ts',
+							() => import('../../src/app/handlers/account-integrations.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const input = data.input
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('rotateAccountOauthAppCredentials', () =>
+									rotateAccountOauthAppCredentials({ ...context, ...input }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const disconnectIntegration = createServerFn({ method: 'POST' })
 	.validator(
@@ -726,25 +1168,48 @@ export const disconnectIntegration = createServerFn({ method: 'POST' })
 			input: disconnectConnectionSchema,
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ disconnectAccountIntegration },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-integrations.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		const input = data.input
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await disconnectAccountIntegration({ ...context, name: input.name }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ disconnectAccountIntegration },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-integrations.ts',
+							() => import('../../src/app/handlers/account-integrations.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const input = data.input
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('disconnectAccountIntegration', () =>
+									disconnectAccountIntegration({
+										...context,
+										name: input.name,
+									}),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const deleteOauthApp = createServerFn({ method: 'POST' })
 	.validator(
@@ -756,25 +1221,45 @@ export const deleteOauthApp = createServerFn({ method: 'POST' })
 			input: deleteOauthAppSchema,
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ deleteAccountOauthApp },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-integrations.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		const input = data.input
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await deleteAccountOauthApp({ ...context, appSlug: input.appSlug }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ deleteAccountOauthApp },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-integrations.ts',
+							() => import('../../src/app/handlers/account-integrations.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const input = data.input
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('deleteAccountOauthApp', () =>
+									deleteAccountOauthApp({ ...context, appSlug: input.appSlug }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const setIntegrationUsage = createServerFn({ method: 'POST' })
 	.validator(
@@ -786,25 +1271,45 @@ export const setIntegrationUsage = createServerFn({ method: 'POST' })
 			input: setUsageSchema,
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ setAccountIntegrationUsage },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-integrations.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		const input = data.input
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await setAccountIntegrationUsage({ ...context, ...input }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ setAccountIntegrationUsage },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-integrations.ts',
+							() => import('../../src/app/handlers/account-integrations.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const input = data.input
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('setAccountIntegrationUsage', () =>
+									setAccountIntegrationUsage({ ...context, ...input }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const approveIntegrationPackage = createServerFn({ method: 'POST' })
 	.validator(
@@ -816,62 +1321,122 @@ export const approveIntegrationPackage = createServerFn({ method: 'POST' })
 			input: approvePackageSchema,
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ approveAccountIntegrationPackage },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-integrations.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		const input = data.input
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await approveAccountIntegrationPackage({ ...context, ...input }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ approveAccountIntegrationPackage },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-integrations.ts',
+							() => import('../../src/app/handlers/account-integrations.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const input = data.input
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('approveAccountIntegrationPackage', () =>
+									approveAccountIntegrationPackage({ ...context, ...input }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 export const disconnectAccountProvider = createServerFn({ method: 'POST' })
 	.validator(
 		z.object({ provider: z.enum(['github', 'google', 'x', 'discord']) }),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ disconnectAccountProvider: operation },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-connections.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation({}, async (context) =>
-			requireOperationResult(
-				await operation({ ...context, provider: data.provider }),
-			),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ disconnectAccountProvider: operation },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-connections.ts',
+							() => import('../../src/app/handlers/account-connections.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation({}, (context) =>
+					Effect.gen(function* () {
+						return requireOperationResult(
+							yield* legacy('operation', () =>
+								operation({ ...context, provider: data.provider }),
+							),
+						)
+					}),
+				)
+			}),
+		),
+	)
 
 export const syncDiscordMemberRole = createServerFn({ method: 'POST' })
 	.validator(z.object({}))
-	.handler(async () => {
-		const [
-			{ withWebsiteMutation },
-			{ syncAccountDiscordRole: operation },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-connections.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation({}, async (context) =>
-			requireOperationResult(await operation({ ...context })),
-		)
-	})
+	.handler(() =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ syncAccountDiscordRole: operation },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-connections.ts',
+							() => import('../../src/app/handlers/account-connections.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation({}, (context) =>
+					Effect.gen(function* () {
+						return requireOperationResult(
+							yield* legacy('operation', () => operation({ ...context })),
+						)
+					}),
+				)
+			}),
+		),
+	)
 export const addMcpServer = createServerFn({ method: 'POST' })
 	.validator(
 		z.object({
@@ -884,24 +1449,44 @@ export const addMcpServer = createServerFn({ method: 'POST' })
 			bearerToken: z.string().optional(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ addAccountMcpServer },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-mcp-servers.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await addAccountMcpServer({ ...context, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ addAccountMcpServer },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-mcp-servers.ts',
+							() => import('../../src/app/handlers/account-mcp-servers.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('addAccountMcpServer', () =>
+									addAccountMcpServer({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const reconnectMcpServer = createServerFn({ method: 'POST' })
 	.validator(
@@ -913,24 +1498,44 @@ export const reconnectMcpServer = createServerFn({ method: 'POST' })
 			id: z.string(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ reconnectAccountMcpServer },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-mcp-servers.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await reconnectAccountMcpServer({ ...context, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ reconnectAccountMcpServer },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-mcp-servers.ts',
+							() => import('../../src/app/handlers/account-mcp-servers.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('reconnectAccountMcpServer', () =>
+									reconnectAccountMcpServer({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const refreshMcpServer = createServerFn({ method: 'POST' })
 	.validator(
@@ -942,24 +1547,44 @@ export const refreshMcpServer = createServerFn({ method: 'POST' })
 			id: z.string(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ refreshAccountMcpServer },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-mcp-servers.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await refreshAccountMcpServer({ ...context, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ refreshAccountMcpServer },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-mcp-servers.ts',
+							() => import('../../src/app/handlers/account-mcp-servers.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('refreshAccountMcpServer', () =>
+									refreshAccountMcpServer({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const setMcpServerEnabled = createServerFn({ method: 'POST' })
 	.validator(
@@ -972,24 +1597,44 @@ export const setMcpServerEnabled = createServerFn({ method: 'POST' })
 			enabled: z.boolean(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ setAccountMcpServerEnabled },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-mcp-servers.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await setAccountMcpServerEnabled({ ...context, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ setAccountMcpServerEnabled },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-mcp-servers.ts',
+							() => import('../../src/app/handlers/account-mcp-servers.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('setAccountMcpServerEnabled', () =>
+									setAccountMcpServerEnabled({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const setMcpServerUsage = createServerFn({ method: 'POST' })
 	.validator(
@@ -1003,24 +1648,44 @@ export const setMcpServerUsage = createServerFn({ method: 'POST' })
 			allowedPackageIds: z.array(z.string()),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ setAccountMcpServerUsage },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-mcp-servers.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await setAccountMcpServerUsage({ ...context, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ setAccountMcpServerUsage },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-mcp-servers.ts',
+							() => import('../../src/app/handlers/account-mcp-servers.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('setAccountMcpServerUsage', () =>
+									setAccountMcpServerUsage({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const deleteMcpServer = createServerFn({ method: 'POST' })
 	.validator(
@@ -1032,24 +1697,44 @@ export const deleteMcpServer = createServerFn({ method: 'POST' })
 			id: z.string(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ deleteAccountMcpServer },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-mcp-servers.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await deleteAccountMcpServer({ ...context, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ deleteAccountMcpServer },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-mcp-servers.ts',
+							() => import('../../src/app/handlers/account-mcp-servers.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('deleteAccountMcpServer', () =>
+									deleteAccountMcpServer({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const setMcpServerOAuthClient = createServerFn({ method: 'POST' })
 	.validator(
@@ -1063,24 +1748,44 @@ export const setMcpServerOAuthClient = createServerFn({ method: 'POST' })
 			clientSecret: z.string(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ setAccountMcpServerOAuthClient },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-mcp-servers.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await setAccountMcpServerOAuthClient({ ...context, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ setAccountMcpServerOAuthClient },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-mcp-servers.ts',
+							() => import('../../src/app/handlers/account-mcp-servers.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('setAccountMcpServerOAuthClient', () =>
+									setAccountMcpServerOAuthClient({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const removeMcpServerOAuthClient = createServerFn({ method: 'POST' })
 	.validator(
@@ -1092,24 +1797,44 @@ export const removeMcpServerOAuthClient = createServerFn({ method: 'POST' })
 			id: z.string(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ removeAccountMcpServerOAuthClient },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-mcp-servers.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await removeAccountMcpServerOAuthClient({ ...context, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ removeAccountMcpServerOAuthClient },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-mcp-servers.ts',
+							() => import('../../src/app/handlers/account-mcp-servers.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('removeAccountMcpServerOAuthClient', () =>
+									removeAccountMcpServerOAuthClient({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const deleteEmailMessage = createServerFn({ method: 'POST' })
 	.validator(
@@ -1117,31 +1842,50 @@ export const deleteEmailMessage = createServerFn({ method: 'POST' })
 			messageId: z.string().trim().min(1),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ deleteAccountEmailMessage },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-email.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{
-				scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined,
-			},
-			async (context) => {
-				const result = requireOperationResult(
-					await deleteAccountEmailMessage({
-						...context,
-						messageId: data.messageId,
-					}),
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ deleteAccountEmailMessage },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-email.ts',
+							() => import('../../src/app/handlers/account-email.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
 				)
-				return result
-			},
-		)
-	})
+				return yield* withWebsiteMutation(
+					{
+						scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined,
+					},
+					(context) =>
+						Effect.gen(function* () {
+							const result = requireOperationResult(
+								yield* legacy('deleteAccountEmailMessage', () =>
+									deleteAccountEmailMessage({
+										...context,
+										messageId: data.messageId,
+									}),
+								),
+							)
+							return result
+						}),
+				)
+			}),
+		),
+	)
 
 export const classifyEmailMessage = createServerFn({ method: 'POST' })
 	.validator(
@@ -1158,33 +1902,52 @@ export const classifyEmailMessage = createServerFn({ method: 'POST' })
 				'Provide classification, archived, or both.',
 			),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ classifyAccountEmailMessage },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-email.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{
-				scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined,
-			},
-			async (context) => {
-				const result = requireOperationResult(
-					await classifyAccountEmailMessage({
-						...context,
-						messageId: data.messageId,
-						classification: data.classification,
-						archived: data.archived,
-					}),
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ classifyAccountEmailMessage },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-email.ts',
+							() => import('../../src/app/handlers/account-email.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
 				)
-				return result
-			},
-		)
-	})
+				return yield* withWebsiteMutation(
+					{
+						scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined,
+					},
+					(context) =>
+						Effect.gen(function* () {
+							const result = requireOperationResult(
+								yield* legacy('classifyAccountEmailMessage', () =>
+									classifyAccountEmailMessage({
+										...context,
+										messageId: data.messageId,
+										classification: data.classification,
+										archived: data.archived,
+									}),
+								),
+							)
+							return result
+						}),
+				)
+			}),
+		),
+	)
 
 export const blockEmailMessageSender = createServerFn({ method: 'POST' })
 	.validator(
@@ -1192,133 +1955,251 @@ export const blockEmailMessageSender = createServerFn({ method: 'POST' })
 			messageId: z.string().trim().min(1),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ blockAccountEmailSender },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-email.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{
-				scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined,
-			},
-			async (context) =>
-				requireOperationResult(
-					await blockAccountEmailSender({
-						...context,
-						messageId: data.messageId,
-					}),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ blockAccountEmailSender },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-email.ts',
+							() => import('../../src/app/handlers/account-email.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{
+						scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined,
+					},
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('blockAccountEmailSender', () =>
+									blockAccountEmailSender({
+										...context,
+										messageId: data.messageId,
+									}),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const addEmailDestination = createServerFn({ method: 'POST' })
 	.validator(z.object({ email: z.string().trim().min(1) }))
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ addAccountEmailDestination },
-			{ requireOperationResult },
-			{ setResponseHeader },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-email-destinations.ts'),
-			import('../../src/app/operation-result.ts'),
-			import('@tanstack/react-start/server'),
-		])
-		return withWebsiteMutation({}, async (context) => {
-			const result = await addAccountEmailDestination({
-				...context,
-				email: data.email,
-			})
-			new Headers(result.headers).forEach((value, key) =>
-				setResponseHeader(key, value),
-			)
-			return requireOperationResult(result)
-		})
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ addAccountEmailDestination },
+					{ requireOperationResult },
+					{ setResponseHeader },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-email-destinations.ts',
+							() =>
+								import('../../src/app/handlers/account-email-destinations.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+						loadServerModule(
+							'@tanstack/react-start/server',
+							() => import('@tanstack/react-start/server'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation({}, (context) =>
+					Effect.gen(function* () {
+						const result = yield* legacy('addAccountEmailDestination', () =>
+							addAccountEmailDestination({
+								...context,
+								email: data.email,
+							}),
+						)
+						new Headers(result.headers).forEach((value, key) =>
+							setResponseHeader(key, value),
+						)
+						return requireOperationResult(result)
+					}),
+				)
+			}),
+		),
+	)
 
 export const resendEmailDestination = createServerFn({ method: 'POST' })
 	.validator(z.object({ destinationId: z.string().trim().min(1) }))
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ resendAccountEmailDestination },
-			{ requireOperationResult },
-			{ setResponseHeader },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-email-destinations.ts'),
-			import('../../src/app/operation-result.ts'),
-			import('@tanstack/react-start/server'),
-		])
-		return withWebsiteMutation({}, async (context) => {
-			const result = await resendAccountEmailDestination({
-				...context,
-				destinationId: data.destinationId,
-			})
-			new Headers(result.headers).forEach((value, key) =>
-				setResponseHeader(key, value),
-			)
-			return requireOperationResult(result)
-		})
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ resendAccountEmailDestination },
+					{ requireOperationResult },
+					{ setResponseHeader },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-email-destinations.ts',
+							() =>
+								import('../../src/app/handlers/account-email-destinations.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+						loadServerModule(
+							'@tanstack/react-start/server',
+							() => import('@tanstack/react-start/server'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation({}, (context) =>
+					Effect.gen(function* () {
+						const result = yield* legacy('resendAccountEmailDestination', () =>
+							resendAccountEmailDestination({
+								...context,
+								destinationId: data.destinationId,
+							}),
+						)
+						new Headers(result.headers).forEach((value, key) =>
+							setResponseHeader(key, value),
+						)
+						return requireOperationResult(result)
+					}),
+				)
+			}),
+		),
+	)
 
 export const setDefaultEmailDestination = createServerFn({ method: 'POST' })
 	.validator(z.object({ destinationId: z.string().trim().min(1) }))
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ setDefaultAccountEmailDestination },
-			{ requireOperationResult },
-			{ setResponseHeader },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-email-destinations.ts'),
-			import('../../src/app/operation-result.ts'),
-			import('@tanstack/react-start/server'),
-		])
-		return withWebsiteMutation({}, async (context) => {
-			const result = await setDefaultAccountEmailDestination({
-				...context,
-				destinationId: data.destinationId,
-			})
-			new Headers(result.headers).forEach((value, key) =>
-				setResponseHeader(key, value),
-			)
-			return requireOperationResult(result)
-		})
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ setDefaultAccountEmailDestination },
+					{ requireOperationResult },
+					{ setResponseHeader },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-email-destinations.ts',
+							() =>
+								import('../../src/app/handlers/account-email-destinations.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+						loadServerModule(
+							'@tanstack/react-start/server',
+							() => import('@tanstack/react-start/server'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation({}, (context) =>
+					Effect.gen(function* () {
+						const result = yield* legacy(
+							'setDefaultAccountEmailDestination',
+							() =>
+								setDefaultAccountEmailDestination({
+									...context,
+									destinationId: data.destinationId,
+								}),
+						)
+						new Headers(result.headers).forEach((value, key) =>
+							setResponseHeader(key, value),
+						)
+						return requireOperationResult(result)
+					}),
+				)
+			}),
+		),
+	)
 
 export const removeEmailDestination = createServerFn({ method: 'POST' })
 	.validator(z.object({ destinationId: z.string().trim().min(1) }))
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ removeAccountEmailDestination },
-			{ requireOperationResult },
-			{ setResponseHeader },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-email-destinations.ts'),
-			import('../../src/app/operation-result.ts'),
-			import('@tanstack/react-start/server'),
-		])
-		return withWebsiteMutation({}, async (context) => {
-			const result = await removeAccountEmailDestination({
-				...context,
-				destinationId: data.destinationId,
-			})
-			new Headers(result.headers).forEach((value, key) =>
-				setResponseHeader(key, value),
-			)
-			return requireOperationResult(result)
-		})
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ removeAccountEmailDestination },
+					{ requireOperationResult },
+					{ setResponseHeader },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-email-destinations.ts',
+							() =>
+								import('../../src/app/handlers/account-email-destinations.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+						loadServerModule(
+							'@tanstack/react-start/server',
+							() => import('@tanstack/react-start/server'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation({}, (context) =>
+					Effect.gen(function* () {
+						const result = yield* legacy('removeAccountEmailDestination', () =>
+							removeAccountEmailDestination({
+								...context,
+								destinationId: data.destinationId,
+							}),
+						)
+						new Headers(result.headers).forEach((value, key) =>
+							setResponseHeader(key, value),
+						)
+						return requireOperationResult(result)
+					}),
+				)
+			}),
+		),
+	)
 
 export const updateAvatar = createServerFn({ method: 'POST' })
 	.validator((data: FormData) => {
@@ -1329,20 +2210,39 @@ export const updateAvatar = createServerFn({ method: 'POST' })
 			throw new Error('Avatar file is required.')
 		return data
 	})
-	.handler(async ({ data }) => {
-		const [{ withWebsiteMutation }, { updateAccountAvatar }] =
-			await Promise.all([
-				import('./mutation-context.ts'),
-				import('../../src/app/handlers/account-avatar.ts'),
-			])
-		return withWebsiteMutation({}, (context) =>
-			updateAccountAvatar({
-				...context,
-				avatar:
-					data.get('remove') === 'true' ? null : (data.get('avatar') as File),
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [{ withWebsiteMutation }, { updateAccountAvatar }] =
+					yield* Effect.all(
+						[
+							loadServerModule(
+								'./mutation-context.ts',
+								() => import('./mutation-context.ts'),
+							),
+							loadServerModule(
+								'../../src/app/handlers/account-avatar.ts',
+								() => import('../../src/app/handlers/account-avatar.ts'),
+							),
+						],
+						{ concurrency: 'unbounded' },
+					)
+				return yield* withWebsiteMutation({}, (context) =>
+					Effect.gen(function* () {
+						return yield* legacy('updateAccountAvatar', () =>
+							updateAccountAvatar({
+								...context,
+								avatar:
+									data.get('remove') === 'true'
+										? null
+										: (data.get('avatar') as File),
+							}),
+						)
+					}),
+				)
 			}),
-		)
-	})
+		),
+	)
 
 export const revokeConnectedAgent = createServerFn({ method: 'POST' })
 	.validator(
@@ -1350,27 +2250,48 @@ export const revokeConnectedAgent = createServerFn({ method: 'POST' })
 			.omit({ search: true })
 			.extend({ clientId: z.string().trim().min(1) }),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ revokeAccountConnectedAgent },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-connected-agents.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(
-					await revokeAccountConnectedAgent({
-						...context,
-						clientId: data.clientId,
-					}),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ revokeAccountConnectedAgent },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-connected-agents.ts',
+							() =>
+								import('../../src/app/handlers/account-connected-agents.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('revokeAccountConnectedAgent', () =>
+									revokeAccountConnectedAgent({
+										...context,
+										clientId: data.clientId,
+									}),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const continueMcpAuthorization = createServerFn({ method: 'POST' })
 	.validator(
@@ -1380,37 +2301,60 @@ export const continueMcpAuthorization = createServerFn({ method: 'POST' })
 			token: z.string(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ loadConsentContext, isConsentRefusal, continueMcpServerAuthorization },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/org-mcp-server-authorize.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
-			async (context) => {
-				const consent = await loadConsentContext({
-					...context,
-					params: { orgSlug: data.orgSlug, serverId: data.serverId },
-				})
-				if (isConsentRefusal(consent))
-					throw new Error(
-						consent.kind === 'signed-out'
-							? 'Please sign in again.'
-							: consent.title,
-					)
-				return (
-					await continueMcpServerAuthorization({
-						env: context.env,
-						context: consent,
-						token: data.token,
-					})
-				).data
-			},
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{
+						loadConsentContext,
+						isConsentRefusal,
+						continueMcpServerAuthorization,
+					},
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/org-mcp-server-authorize.ts',
+							() =>
+								import('../../src/app/handlers/org-mcp-server-authorize.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
+					(context) =>
+						Effect.gen(function* () {
+							const consent = yield* legacy('loadConsentContext', () =>
+								loadConsentContext({
+									...context,
+									params: { orgSlug: data.orgSlug, serverId: data.serverId },
+								}),
+							)
+							if (isConsentRefusal(consent))
+								return yield* Effect.fail(
+									new Error(
+										consent.kind === 'signed-out'
+											? 'Please sign in again.'
+											: consent.title,
+									),
+								)
+							return (yield* legacy('continueMcpServerAuthorization', () =>
+								continueMcpServerAuthorization({
+									env: context.env,
+									context: consent,
+									token: data.token,
+								}),
+							)).data
+						}),
+				)
+			}),
+		),
+	)
 export const recordWaitingClick = createServerFn({ method: 'POST' })
 	.validator(
 		z.object({
@@ -1421,53 +2365,90 @@ export const recordWaitingClick = createServerFn({ method: 'POST' })
 			cardId: z.string(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ sanitizeWaitingCardId },
-			{ recordOnboardingFunnelEvent },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('#universal/onboarding-funnel.ts'),
-			import('#worker/identity/onboarding-funnel.ts'),
-		])
-		const cardId = sanitizeWaitingCardId(data.cardId)
-		if (!cardId) throw new Error('Unknown card.')
-		return withWebsiteMutation(
-			{
-				scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined,
-			},
-			async ({ env, user }) => {
-				recordOnboardingFunnelEvent(env, {
-					stage: 'waiting_card_clicked',
-					userId: user.mcpUser.userId,
-					dimension: cardId,
-				})
-				return { ok: true }
-			},
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ sanitizeWaitingCardId },
+					{ recordOnboardingFunnelEvent },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'#universal/onboarding-funnel.ts',
+							() => import('#universal/onboarding-funnel.ts'),
+						),
+						loadServerModule(
+							'#worker/identity/onboarding-funnel.ts',
+							() => import('#worker/identity/onboarding-funnel.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const cardId = sanitizeWaitingCardId(data.cardId)
+				if (!cardId) return yield* Effect.fail(new Error('Unknown card.'))
+				return yield* withWebsiteMutation(
+					{
+						scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined,
+					},
+					({ env, user }) =>
+						Effect.sync(() => {
+							recordOnboardingFunnelEvent(env, {
+								stage: 'waiting_card_clicked',
+								userId: user.mcpUser.userId,
+								dimension: cardId,
+							})
+							return { ok: true }
+						}),
+				)
+			}),
+		),
+	)
 export const updateExperiments = createServerFn({ method: 'POST' })
 	.validator(z.object({ experimentsOptIn: z.boolean() }))
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ saveExperimentsPreference },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-experiments.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation({}, async (context) =>
-			requireOperationResult(
-				await saveExperimentsPreference({
-					...context,
-					experimentsOptIn: data.experimentsOptIn,
-				}),
-			),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ saveExperimentsPreference },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-experiments.ts',
+							() => import('../../src/app/handlers/account-experiments.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation({}, (context) =>
+					Effect.gen(function* () {
+						return requireOperationResult(
+							yield* legacy('saveExperimentsPreference', () =>
+								saveExperimentsPreference({
+									...context,
+									experimentsOptIn: data.experimentsOptIn,
+								}),
+							),
+						)
+					}),
+				)
+			}),
+		),
+	)
 
 export const revokeConnectedApp = createServerFn({ method: 'POST' })
 	.validator(
@@ -1479,40 +2460,77 @@ export const revokeConnectedApp = createServerFn({ method: 'POST' })
 				.optional(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ revokeAccountConnectedApp },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-connected-apps.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation({}, async (context) =>
-			requireOperationResult(
-				await revokeAccountConnectedApp({ ...context, ...data }),
-			),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ revokeAccountConnectedApp },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-connected-apps.ts',
+							() => import('../../src/app/handlers/account-connected-apps.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation({}, (context) =>
+					Effect.gen(function* () {
+						return requireOperationResult(
+							yield* legacy('revokeAccountConnectedApp', () =>
+								revokeAccountConnectedApp({ ...context, ...data }),
+							),
+						)
+					}),
+				)
+			}),
+		),
+	)
 
 export const removeConnectedAppRunApproval = createServerFn({ method: 'POST' })
 	.validator(z.object({ packageId: z.string().trim().min(1).max(300) }))
-	.handler(async ({ data }) => {
-		const [{ withWebsiteMutation }, { removePackageAppRunApproval }] =
-			await Promise.all([
-				import('./mutation-context.ts'),
-				import('../../src/app/package-app-run-consent.ts'),
-			])
-		return withWebsiteMutation({}, async ({ env, user }) => {
-			await removePackageAppRunApproval(
-				env.APP_DB,
-				user.mcpUser.userId,
-				data.packageId,
-			)
-			return { ok: true as const }
-		})
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [{ withWebsiteMutation }, { removePackageAppRunApproval }] =
+					yield* Effect.all(
+						[
+							loadServerModule(
+								'./mutation-context.ts',
+								() => import('./mutation-context.ts'),
+							),
+							loadServerModule(
+								'../../src/app/package-app-run-consent.ts',
+								() => import('../../src/app/package-app-run-consent.ts'),
+							),
+						],
+						{ concurrency: 'unbounded' },
+					)
+				return yield* withWebsiteMutation({}, ({ env, user }) =>
+					Effect.gen(function* () {
+						yield* legacy('removePackageAppRunApproval', () =>
+							removePackageAppRunApproval(
+								env.APP_DB,
+								user.mcpUser.userId,
+								data.packageId,
+							),
+						)
+						return { ok: true as const }
+					}),
+				)
+			}),
+		),
+	)
 
 export const revokeConnectedAppScope = createServerFn({ method: 'POST' })
 	.validator(
@@ -1525,82 +2543,164 @@ export const revokeConnectedAppScope = createServerFn({ method: 'POST' })
 				.optional(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ revokeAccountConnectedAppScope },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-connected-apps.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation({}, async (context) =>
-			requireOperationResult(
-				await revokeAccountConnectedAppScope({ ...context, ...data }),
-			),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ revokeAccountConnectedAppScope },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-connected-apps.ts',
+							() => import('../../src/app/handlers/account-connected-apps.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation({}, (context) =>
+					Effect.gen(function* () {
+						return requireOperationResult(
+							yield* legacy('revokeAccountConnectedAppScope', () =>
+								revokeAccountConnectedAppScope({ ...context, ...data }),
+							),
+						)
+					}),
+				)
+			}),
+		),
+	)
 
 export const revokeConnectedAppAgent = createServerFn({ method: 'POST' })
 	.validator(z.object({ clientId: z.string().trim().min(1).max(300) }))
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ revokeAccountConnectedAppAgent },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-connected-apps.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation({}, async (context) =>
-			requireOperationResult(
-				await revokeAccountConnectedAppAgent({
-					...context,
-					clientId: data.clientId,
-				}),
-			),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ revokeAccountConnectedAppAgent },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-connected-apps.ts',
+							() => import('../../src/app/handlers/account-connected-apps.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation({}, (context) =>
+					Effect.gen(function* () {
+						return requireOperationResult(
+							yield* legacy('revokeAccountConnectedAppAgent', () =>
+								revokeAccountConnectedAppAgent({
+									...context,
+									clientId: data.clientId,
+								}),
+							),
+						)
+					}),
+				)
+			}),
+		),
+	)
 
 export const createMcpOauthClient = createServerFn({ method: 'POST' })
 	.validator(z.object({ label: z.string(), redirectUris: z.string() }))
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ createAccountMcpOauthClient },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-mcp-oauth-clients.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation({}, async (context) =>
-			requireOperationResult(
-				await createAccountMcpOauthClient({ ...context, ...data }),
-			),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ createAccountMcpOauthClient },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-mcp-oauth-clients.ts',
+							() =>
+								import('../../src/app/handlers/account-mcp-oauth-clients.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation({}, (context) =>
+					Effect.gen(function* () {
+						return requireOperationResult(
+							yield* legacy('createAccountMcpOauthClient', () =>
+								createAccountMcpOauthClient({ ...context, ...data }),
+							),
+						)
+					}),
+				)
+			}),
+		),
+	)
 
 export const revokeMcpOauthClient = createServerFn({ method: 'POST' })
 	.validator(z.object({ id: z.string().trim().min(1) }))
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ revokeAccountMcpOauthClient },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-mcp-oauth-clients.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation({}, async (context) =>
-			requireOperationResult(
-				await revokeAccountMcpOauthClient({ ...context, ...data }),
-			),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ revokeAccountMcpOauthClient },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-mcp-oauth-clients.ts',
+							() =>
+								import('../../src/app/handlers/account-mcp-oauth-clients.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation({}, (context) =>
+					Effect.gen(function* () {
+						return requireOperationResult(
+							yield* legacy('revokeAccountMcpOauthClient', () =>
+								revokeAccountMcpOauthClient({ ...context, ...data }),
+							),
+						)
+					}),
+				)
+			}),
+		),
+	)
 
 export const resumeOutboundEmailDelivery = createServerFn({ method: 'POST' })
 	.validator(
@@ -1611,19 +2711,41 @@ export const resumeOutboundEmailDelivery = createServerFn({ method: 'POST' })
 				.optional(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ resumeAccountOutboundDelivery },
-			{ requireOperationResult },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/handlers/account-email.ts'),
-			import('../../src/app/operation-result.ts'),
-		])
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async (context) =>
-				requireOperationResult(await resumeAccountOutboundDelivery(context)),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ resumeAccountOutboundDelivery },
+					{ requireOperationResult },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/handlers/account-email.ts',
+							() => import('../../src/app/handlers/account-email.ts'),
+						),
+						loadServerModule(
+							'../../src/app/operation-result.ts',
+							() => import('../../src/app/operation-result.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('resumeAccountOutboundDelivery', () =>
+									resumeAccountOutboundDelivery(context),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)

@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	role: vi.fn(),
@@ -37,8 +38,9 @@ vi.mock('../../src/app/permissions-server.ts', () => ({
 	requireUserWithPermission: state.permission,
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: async (_: unknown, write: () => Promise<unknown>) =>
-		write(),
+	withWebsiteMutation: mockEffect(
+		async (_: unknown, write: () => Promise<unknown>) => write(),
+	),
 }))
 vi.mock('../../src/admin/org-limit-overrides.ts', () => ({
 	loadAdminOrgLimits: state.readLimits,

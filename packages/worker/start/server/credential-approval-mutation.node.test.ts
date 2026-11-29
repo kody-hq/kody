@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { parseCredentialApprovalQuery } from '#universal/credential-contracts.ts'
 import { expect, test, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({ loadScope: vi.fn(), approve: vi.fn() }))
@@ -18,15 +19,14 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: async (
-		_options: unknown,
-		run: (context: unknown) => unknown,
-	) =>
-		run({
-			env: {},
-			request: new Request('https://kody.test/_server'),
-			user: { id: 'viewer' },
-		}),
+	withWebsiteMutation: mockEffect(
+		async (_options: unknown, run: (context: unknown) => unknown) =>
+			run({
+				env: {},
+				request: new Request('https://kody.test/_server'),
+				user: { id: 'viewer' },
+			}),
+	),
 }))
 vi.mock('../../src/app/package-credentials-access.ts', () => ({
 	loadPackageMappingScopeForViewer: mocks.loadScope,
@@ -49,7 +49,7 @@ test('credential approval validates, enforces execute scope and preserves every 
 	mocks.loadScope.mockResolvedValue(scope)
 	await expect(
 		approvePackageCredentials({ data: { ...data, fingerprint: '' } }),
-	).rejects.toThrow()
+	).rejects.toThrow('fingerprint')
 	expect(mocks.approve).not.toHaveBeenCalled()
 	mocks.loadScope.mockResolvedValueOnce(null)
 	await expect(approvePackageCredentials({ data })).rejects.toThrow(

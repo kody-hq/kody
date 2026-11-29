@@ -1,3 +1,8 @@
+// effect-edge: TanStack Start server functions
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { emailMessageViewValues } from '#universal/email-message-view.ts'
@@ -12,44 +17,66 @@ export const loadAdminSystemEmail = createServerFn({ method: 'GET' })
 			view: z.enum(emailMessageViewValues),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [{ readAdminSystemEmailData }, { loadDocumentHead }] =
-			await Promise.all([
-				import('../../src/admin/system-email-data.ts'),
-				import('./document-head.ts'),
-			])
-		const { readAdminPageContext } = await import('./admin-page-context.ts')
-		const { bindings, request, url, user } = await readAdminPageContext(
-			data.returnTo,
-		)
-		if (!user) {
-			return {
-				forbidden: true as const,
-				head: loadDocumentHead('adminSystemEmail', data.returnTo),
-			}
-		}
-		const payload = await readAdminSystemEmailData(bindings, data)
-		const { auditSystemEmailAccess } =
-			await import('../../src/admin/system-email-operations.ts')
-		await auditSystemEmailAccess({
-			env: bindings,
-			request,
-			actorEmail: user.email,
-			action: payload.selectedMessage
-				? 'adminSystemEmailGet'
-				: 'adminSystemEmailList',
-			reason: payload.selectedMessage
-				? `target_message_id=${payload.selectedMessage.id}`
-				: `system_email_list;view=${payload.view}`,
-		})
-		return {
-			forbidden: false as const,
-			payload,
-			head: loadDocumentHead(
-				'adminSystemEmail',
-				url.pathname,
-				undefined,
-				url.search,
-			),
-		}
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [{ readAdminSystemEmailData }, { loadDocumentHead }] =
+					yield* Effect.all(
+						[
+							loadServerModule(
+								'../../src/admin/system-email-data.ts',
+								() => import('../../src/admin/system-email-data.ts'),
+							),
+							loadServerModule(
+								'./document-head.ts',
+								() => import('./document-head.ts'),
+							),
+						],
+						{ concurrency: 'unbounded' },
+					)
+				const { readAdminPageContext } = yield* loadServerModule(
+					'./admin-page-context.ts',
+					() => import('./admin-page-context.ts'),
+				)
+				const { bindings, request, url, user } = yield* readAdminPageContext(
+					data.returnTo,
+				)
+				if (!user) {
+					return {
+						forbidden: true as const,
+						head: loadDocumentHead('adminSystemEmail', data.returnTo),
+					}
+				}
+				const payload = yield* legacy('readAdminSystemEmailData', () =>
+					readAdminSystemEmailData(bindings, data),
+				)
+				const { auditSystemEmailAccess } = yield* loadServerModule(
+					'../../src/admin/system-email-operations.ts',
+					() => import('../../src/admin/system-email-operations.ts'),
+				)
+				yield* legacy('auditSystemEmailAccess', () =>
+					auditSystemEmailAccess({
+						env: bindings,
+						request,
+						actorEmail: user.email,
+						action: payload.selectedMessage
+							? 'adminSystemEmailGet'
+							: 'adminSystemEmailList',
+						reason: payload.selectedMessage
+							? `target_message_id=${payload.selectedMessage.id}`
+							: `system_email_list;view=${payload.view}`,
+					}),
+				)
+				return {
+					forbidden: false as const,
+					payload,
+					head: loadDocumentHead(
+						'adminSystemEmail',
+						url.pathname,
+						undefined,
+						url.search,
+					),
+				}
+			}),
+		),
+	)

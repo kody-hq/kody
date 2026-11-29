@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as StartServer from '@tanstack/react-start/server'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
@@ -67,7 +68,7 @@ test('native middleware secures its response and serves GET/HEAD hits before loa
 	const request = new Request('https://kody.test/llms.txt')
 	const source = document()
 	const next = vi.fn(async () => source)
-	const miss = await serveNativeDocument(request, next)
+	const miss = await runEdge(serveNativeDocument(request, next))
 	expect(transferResponseBodyOwnership).toHaveBeenCalledExactlyOnceWith(
 		source,
 		miss,
@@ -79,12 +80,11 @@ test('native middleware secures its response and serves GET/HEAD hits before loa
 	expect(await miss.text()).toBe('index')
 	await Promise.all(state.pending)
 	state.context.nonce = 'nextrequestnonce'
-	const hit = await serveNativeDocument(request, next)
+	const hit = await runEdge(serveNativeDocument(request, next))
 	expect(hit.headers.get('X-Kody-Cache')).toBe('HIT')
 	expect(await hit.text()).toBe('index')
-	const head = await serveNativeDocument(
-		new Request(request.url, { method: 'HEAD' }),
-		next,
+	const head = await runEdge(
+		serveNativeDocument(new Request(request.url, { method: 'HEAD' }), next),
 	)
 	expect(head.headers.get('X-Kody-Cache')).toBe('HIT')
 	expect(await head.text()).toBe('')
@@ -93,9 +93,8 @@ test('native middleware secures its response and serves GET/HEAD hits before loa
 	expect(transferResponseBodyOwnership).toHaveBeenCalledTimes(1)
 })
 test('native middleware never stores pending Start cookies or error pages', async () => {
-	const response = await serveNativeDocument(
-		new Request('https://kody.test/login'),
-		async () => {
+	const response = await runEdge(
+		serveNativeDocument(new Request('https://kody.test/login'), async () => {
 			// Start merges event cookies after route middleware, so storage must see them now.
 			state.headers.append('Set-Cookie', 'kody_session=secret')
 			return new Response('index', {
@@ -104,19 +103,21 @@ test('native middleware never stores pending Start cookies or error pages', asyn
 					'Cache-Control': 'public, max-age=60, stale-while-revalidate=300',
 				},
 			})
-		},
+		}),
 	)
 	expect(response.headers.get('Cache-Control')).toBe('no-store')
 	await Promise.all(state.pending)
 	expect(stored.size).toBe(0)
 	state.headers = new Headers()
-	const missing = await serveNativeDocument(
-		new Request('https://kody.test/missing'),
-		async () =>
-			new Response('missing', {
-				status: 404,
-				headers: { 'Content-Type': 'text/html' },
-			}),
+	const missing = await runEdge(
+		serveNativeDocument(
+			new Request('https://kody.test/missing'),
+			async () =>
+				new Response('missing', {
+					status: 404,
+					headers: { 'Content-Type': 'text/html' },
+				}),
+		),
 	)
 	expect(missing.status).toBe(404)
 	await Promise.all(state.pending)
@@ -125,13 +126,17 @@ test('native middleware never stores pending Start cookies or error pages', asyn
 test('routes without explicit public policy and session requests always run the loader', async () => {
 	const next = vi.fn(async () => document())
 	state.policy = undefined
-	await serveNativeDocument(new Request('https://kody.test/verify-email'), next)
+	await runEdge(
+		serveNativeDocument(new Request('https://kody.test/verify-email'), next),
+	)
 	state.policy = 'marketing'
-	await serveNativeDocument(
-		new Request('https://kody.test/login', {
-			headers: { Cookie: 'kody_session=secret' },
-		}),
-		next,
+	await runEdge(
+		serveNativeDocument(
+			new Request('https://kody.test/login', {
+				headers: { Cookie: 'kody_session=secret' },
+			}),
+			next,
+		),
 	)
 	expect(next).toHaveBeenCalledTimes(2)
 	await Promise.all(state.pending)

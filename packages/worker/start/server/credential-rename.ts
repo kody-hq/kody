@@ -1,3 +1,8 @@
+// effect-edge: TanStack Start server functions
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 
@@ -9,21 +14,37 @@ export const renameCredential = createServerFn({ method: 'POST' })
 			name: z.string().trim().min(1).max(100),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const { withWebsiteMutation } = await import('./mutation-context.ts')
-		const { renameCredentialFromWebsite } =
-			await import('#app/credential-rename-mutation.ts')
-		const { requireOperationResult } = await import('#app/operation-result.ts')
-		return withWebsiteMutation(
-			{ scope: { orgSlug: data.orgSlug } },
-			async ({ env, user }) =>
-				requireOperationResult(
-					await renameCredentialFromWebsite({
-						env,
-						user,
-						credentialId: data.credentialId,
-						name: data.name,
-					}),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { withWebsiteMutation } = yield* loadServerModule(
+					'./mutation-context.ts',
+					() => import('./mutation-context.ts'),
+				)
+				const { renameCredentialFromWebsite } = yield* loadServerModule(
+					'#app/credential-rename-mutation.ts',
+					() => import('#app/credential-rename-mutation.ts'),
+				)
+				const { requireOperationResult } = yield* loadServerModule(
+					'#app/operation-result.ts',
+					() => import('#app/operation-result.ts'),
+				)
+				return yield* withWebsiteMutation(
+					{ scope: { orgSlug: data.orgSlug } },
+					({ env, user }) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('renameCredentialFromWebsite', () =>
+									renameCredentialFromWebsite({
+										env,
+										user,
+										credentialId: data.credentialId,
+										name: data.name,
+									}),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)

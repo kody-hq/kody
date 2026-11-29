@@ -1,3 +1,8 @@
+// effect-edge: TanStack Start server functions
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { getStartRequestEnv } from './request-env.ts'
 // Top-level `import type` is erased; an inline `{ type X }` would keep a
@@ -64,83 +69,111 @@ export const loadDevicePage = createServerFn({ method: 'GET' })
 			throw new Error('Invalid search')
 		return search
 	})
-	.handler(async ({ data: search }): Promise<DevicePageData> => {
-		const [
-			{ getRequest, setResponseHeader },
-			{ setAuthSessionSecret },
-			{ readAuthenticatedAppUser },
-			{ lookupDeviceAuthorization },
-			{ redirect },
-		] = await Promise.all([
-			import('@tanstack/react-start/server'),
-			import('../../src/app/auth-session.ts'),
-			import('../../src/app/authenticated-user.ts'),
-			import('../../src/oauth-device/verification.ts'),
-			import('@tanstack/react-router'),
-		])
-		const env = getStartRequestEnv()
-		const request = getRequest()
-		setAuthSessionSecret(env.COOKIE_SECRET)
-		setResponseHeader('Cache-Control', 'private, no-store')
-		const params = new URLSearchParams(search)
-		const result = params.get('result')
-		if (result === 'approved' || result === 'denied') {
-			const kind = params.get('kind')
-			return {
-				kind: 'done',
-				result,
-				target: kind === 'package_app' || kind === 'account' ? kind : 'cli',
-			}
-		}
-		const userCode = params.get('user_code')?.trim() || null
-		const user = await readAuthenticatedAppUser(request, env)
-		if (!user) {
-			const redirectTo = new URL('/device', request.url)
-			if (userCode) redirectTo.searchParams.set('user_code', userCode)
-			return {
-				kind: 'signed_out',
-				userCode,
-				redirectTo: `${redirectTo.pathname}${redirectTo.search}`,
-			}
-		}
-		const error = readDevicePageError(params.get('error'))
-		if (!userCode) {
-			return { kind: 'enter', userCode: null, error }
-		}
-		const lookup = await lookupDeviceAuthorization({
-			request,
-			env,
-			user: { personId: user.mcpUser.userId, email: user.email },
-			userCode,
-		})
-		if (lookup.kind === 'package_app') {
-			// App visitor sign-ins are approved on that app's consent screen.
-			const consent = new URL('/oauth/package-app/authorize', request.url)
-			consent.searchParams.set('device_user_code', lookup.userCode)
-			throw redirect({
-				href: `${consent.pathname}${consent.search}`,
-				reloadDocument: true,
-			})
-		}
-		if (lookup.kind === 'account') {
-			return {
-				kind: 'account_consent',
-				request: lookup.request,
-				account: { email: user.email, displayName: user.displayName },
-				error,
-			}
-		}
-		if (lookup.kind !== 'found') {
-			return {
-				kind: 'enter',
-				userCode,
-				error: lookup.kind,
-			}
-		}
-		return {
-			kind: 'consent',
-			request: lookup.request,
-			account: { email: user.email, displayName: user.displayName },
-			error,
-		}
-	})
+	.handler(({ data: search }) =>
+		runEdge(
+			Effect.gen(function* (): Effect.fn.Return<DevicePageData, unknown> {
+				const [
+					{ getRequest, setResponseHeader },
+					{ setAuthSessionSecret },
+					{ readAuthenticatedAppUser },
+					{ lookupDeviceAuthorization },
+					{ redirect },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'@tanstack/react-start/server',
+							() => import('@tanstack/react-start/server'),
+						),
+						loadServerModule(
+							'../../src/app/auth-session.ts',
+							() => import('../../src/app/auth-session.ts'),
+						),
+						loadServerModule(
+							'../../src/app/authenticated-user.ts',
+							() => import('../../src/app/authenticated-user.ts'),
+						),
+						loadServerModule(
+							'../../src/oauth-device/verification.ts',
+							() => import('../../src/oauth-device/verification.ts'),
+						),
+						loadServerModule(
+							'@tanstack/react-router',
+							() => import('@tanstack/react-router'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const env = getStartRequestEnv()
+				const request = getRequest()
+				setAuthSessionSecret(env.COOKIE_SECRET)
+				setResponseHeader('Cache-Control', 'private, no-store')
+				const params = new URLSearchParams(search)
+				const result = params.get('result')
+				if (result === 'approved' || result === 'denied') {
+					const kind = params.get('kind')
+					return {
+						kind: 'done',
+						result,
+						target: kind === 'package_app' || kind === 'account' ? kind : 'cli',
+					}
+				}
+				const userCode = params.get('user_code')?.trim() || null
+				const user = yield* legacy('readAuthenticatedAppUser', () =>
+					readAuthenticatedAppUser(request, env),
+				)
+				if (!user) {
+					const redirectTo = new URL('/device', request.url)
+					if (userCode) redirectTo.searchParams.set('user_code', userCode)
+					return {
+						kind: 'signed_out',
+						userCode,
+						redirectTo: `${redirectTo.pathname}${redirectTo.search}`,
+					}
+				}
+				const error = readDevicePageError(params.get('error'))
+				if (!userCode) {
+					return { kind: 'enter', userCode: null, error }
+				}
+				const lookup = yield* legacy('lookupDeviceAuthorization', () =>
+					lookupDeviceAuthorization({
+						request,
+						env,
+						user: { personId: user.mcpUser.userId, email: user.email },
+						userCode,
+					}),
+				)
+				if (lookup.kind === 'package_app') {
+					// App visitor sign-ins are approved on that app's consent screen.
+					const consent = new URL('/oauth/package-app/authorize', request.url)
+					consent.searchParams.set('device_user_code', lookup.userCode)
+					return yield* Effect.fail(
+						redirect({
+							href: `${consent.pathname}${consent.search}`,
+							reloadDocument: true,
+						}),
+					)
+				}
+				if (lookup.kind === 'account') {
+					return {
+						kind: 'account_consent',
+						request: lookup.request,
+						account: { email: user.email, displayName: user.displayName },
+						error,
+					}
+				}
+				if (lookup.kind !== 'found') {
+					return {
+						kind: 'enter',
+						userCode,
+						error: lookup.kind,
+					}
+				}
+				return {
+					kind: 'consent',
+					request: lookup.request,
+					account: { email: user.email, displayName: user.displayName },
+					error,
+				}
+			}),
+		),
+	)

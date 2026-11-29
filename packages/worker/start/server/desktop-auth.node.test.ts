@@ -1,3 +1,5 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import { test, expect, vi, beforeEach } from 'vitest'
@@ -5,10 +7,12 @@ import { desktopAuthHash } from '#app/desktop-auth-request.ts'
 const state = vi.hoisted(() => ({ env: {} as Env, audit: vi.fn() }))
 vi.mock('./request-env.ts', () => ({ getStartRequestEnv: () => state.env }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteRead: vi.fn(),
-	withWebsiteMutation: vi.fn(),
+	withWebsiteRead: mockEffect(vi.fn()),
+	withWebsiteMutation: mockEffect(vi.fn()),
 }))
-vi.mock('./auth-mutation-context.ts', () => ({ publicAuthContext: vi.fn() }))
+vi.mock('./auth-mutation-context.ts', () => ({
+	publicAuthContext: mockEffect(vi.fn()),
+}))
 vi.mock('#app/authenticated-user.ts', () => ({
 	readAuthenticatedAppUser: vi.fn(),
 }))
@@ -67,13 +71,15 @@ function redeem(
 	body: unknown = { code, verifier },
 	headers: Record<string, string> = {},
 ) {
-	return desktopSessionHttp({
-		request: new Request('https://kody.test/desktop/session', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', ...headers },
-			body: JSON.stringify(body),
+	return runEdge(
+		desktopSessionHttp({
+			request: new Request('https://kody.test/desktop/session', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', ...headers },
+				body: JSON.stringify(body),
+			}),
 		}),
-	})
+	)
 }
 test('PKCE rejects a wrong verifier without consuming the code, success sets only an HttpOnly cookie and replay fails', async () => {
 	expect((await redeem({ code, verifier: 'w'.repeat(43) })).status).toBe(400)
