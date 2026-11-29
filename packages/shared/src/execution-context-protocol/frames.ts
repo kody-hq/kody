@@ -28,6 +28,12 @@ export const ecpCommitGraceMs = 2_000
 /** Kody cancels a committed run this long after its deadline (`deadline`). */
 export const ecpDeadlineCancelGraceMs = 5_000
 export const ecpLostAfterDeadlineMs = 30_000
+/**
+ * A daemon with {@link ecpRunStartAckFeature} answers `run.commit` with
+ * `run.ready` and starts on `run.start`. A committed run with no `run.ready`
+ * this long after the commit is lost unstarted.
+ */
+export const ecpRunReadyWindowMs = 5_000
 export const ecpMaxRunLogLines = 200
 export const ecpMaxConcurrentRunsCap = 8
 export const ecpMaxChainContexts = 8
@@ -37,6 +43,7 @@ export const ecpServerFrameTypes = [
 	'welcome',
 	'run.request',
 	'run.commit',
+	'run.start',
 	'run.abort',
 	'run.cancel',
 	'run.result.ack',
@@ -53,6 +60,7 @@ export const ecpContextFrameTypes = [
 	'capabilities.update',
 	'run.accept',
 	'run.reject',
+	'run.ready',
 	'run.log',
 	'run.result',
 	'run.cancel.ack',
@@ -199,6 +207,15 @@ export type EcpPublishBuildSource = {
  * when its daemon does not advertise it (older daemons mount them for all).
  */
 export const ecpHostOperatorOnlyFeature = 'host-operator-only'
+/**
+ * The daemon starts a committed run only after Kody confirms it heard the
+ * daemon was ready (`run.commit` with `startAck`, then `run.ready`, then
+ * `run.start`). A run lost before `run.ready` never started, so Kody can
+ * send it to the next target. Daemons from CLI releases before this feature
+ * start on `run.commit`; Kody keeps serving them, as it does for every
+ * feature here, and treats their lost runs as possibly started.
+ */
+export const ecpRunStartAckFeature = 'run-start-ack'
 /**
  * The daemon transpiles execute code as TypeScript, like Kody cloud. Older
  * daemons run it as plain JavaScript, so TypeScript skips them.

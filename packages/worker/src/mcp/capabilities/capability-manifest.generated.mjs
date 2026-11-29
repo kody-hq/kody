@@ -26320,8 +26320,8 @@ export const capabilityManifest = {
 								"description": "Stable organization id (orgs.id) for the org row.",
 								"type": "string"
 							},
-							"orgSlug": {
-								"description": "Organization handle when orgId is omitted.",
+							"org": {
+								"description": "Org slug / handle, with or without \"@\" (for example \"@kody\"), when orgId is omitted.",
 								"type": "string"
 							},
 							"enabled": {
@@ -26940,7 +26940,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminFeatureFlagOrgOverrideInput = {\n\t/** Feature flag key from the code registry. */\n\tkey: string\n\t/** Stable organization id (orgs.id) for the org row. */\n\torgId?: string\n\t/** Organization handle when orgId is omitted. */\n\torgSlug?: string\n\t/** Org row enabled state. Required unless clear is true. */\n\tenabled?: boolean\n\t/** Operator note for why the org row exists. */\n\tnote?: string\n\t/** When true, remove the org row instead of setting it. */\n\tclear?: boolean\n}",
+					"inputTypeDefinition": "type AdminFeatureFlagOrgOverrideInput = {\n\t/** Feature flag key from the code registry. */\n\tkey: string\n\t/** Stable organization id (orgs.id) for the org row. */\n\torgId?: string\n\t/** Org slug / handle, with or without \"@\" (for example \"@kody\"), when orgId is omitted. */\n\torg?: string\n\t/** Org row enabled state. Required unless clear is true. */\n\tenabled?: boolean\n\t/** Operator note for why the org row exists. */\n\tnote?: string\n\t/** When true, remove the org row instead of setting it. */\n\tclear?: boolean\n}",
 					"outputTypeDefinition": "type AdminFeatureFlagOrgOverrideOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n\tcleared: boolean\n}"
 				},
 				{
@@ -61739,7 +61739,7 @@ export const capabilityManifest = {
 								"description": "Removed. Sending the tree inline is refused with `upgrade_required`; upload it and pass `upload_id`."
 							}
 						},
-						"additionalProperties": false
+						"additionalProperties": {}
 					},
 					"outputSchema": {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -61779,7 +61779,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageCheckInput = {\n\t/** Id returned by `POST /v1/packages/check-uploads` for the uploaded tree. Required. */\n\tupload_id?: string\n\t/** Removed. Sending the tree inline is refused with `upgrade_required`; upload it and pass `upload_id`. */\n\tfiles?: unknown\n}",
+					"inputTypeDefinition": "type PackageCheckInput = {\n\t/** Id returned by `POST /v1/packages/check-uploads` for the uploaded tree. Required. */\n\tupload_id?: string\n\t/** Removed. Sending the tree inline is refused with `upgrade_required`; upload it and pass `upload_id`. */\n\tfiles?: unknown\n\t[key: string]: unknown\n}",
 					"outputTypeDefinition": "type PackageCheckOutput = {\n\tstatus: \"dispatched\"\n\t/** Poll with packageRunResult({ workflow_id }). */\n\tworkflow_id: string\n\tworkflow_name: string\n\tidempotency_key: string\n\trun_status: string | null\n\tmessage: string\n}"
 				},
 				{

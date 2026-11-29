@@ -161,6 +161,7 @@ const authDocumentFormPaths = new Set(['/login', '/verify'])
 // Sign-in documents a limited browser is sent to without the app bundle.
 const plainDocumentPaths = new Set([
 	...authDocumentFormPaths,
+	'/restore-account',
 	packageAppOauthPaths.authorize,
 ])
 

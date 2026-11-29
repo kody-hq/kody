@@ -646,6 +646,74 @@ test('bootstrapSource runs publish repo checks before advancing a package publis
 	)
 })
 
+test('a first publish stores its snapshot before published_commit names the commit', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const unpublishedPackage = sourceRow({
+		published_commit: null,
+		manifest_path: 'package.json',
+	})
+	const files = {
+		'package.json': userPackageJson,
+		'src/index.ts': 'export const ready = true\n',
+		'README.md': '# Demo\n',
+		'AGENTS.md': '# Agents\n',
+	}
+	const bootstrap = (env: Env) =>
+		repoSession(env).bootstrapSource({
+			sessionId: 'session-bootstrap-snapshot',
+			sourceId: 'source-1',
+			userId: ownerIdFromStored('user-1'),
+			bootstrapAccess: {
+				defaultBranch: 'main',
+				remote: artifactsRemote('package-package-1'),
+				token: 'art_v1_bootstrap?expires=1760000000',
+				expiresAt: '2025-10-09T08:53:20.000Z',
+			},
+			edits: [
+				{ kind: 'write', path: 'package.json', content: userPackageJson },
+			],
+		})
+	const arrange = () => {
+		restoreRepoSessionMockBaseline()
+		mockModule.getEntitySourceById.mockResolvedValue(unpublishedPackage)
+		seedWorkspace(files, { fallback: null })
+		mockModule.gitState.headCommit = 'commit-first'
+		mockModule.gitState.statusEntries = [{ status: 'modified' }]
+	}
+
+	// The caller that would have written the snapshot afterwards can die at
+	// any point: the pointer must never name a commit with no snapshot.
+	arrange()
+	const kv = { delete: vi.fn(async () => {}) }
+	await bootstrap(kvEnv(kv))
+	expect(mockModule.writePublishedSourceSnapshot).toHaveBeenCalledWith(
+		expect.objectContaining({
+			source: expect.objectContaining({ published_commit: 'commit-first' }),
+			files: expect.objectContaining({ 'src/index.ts': files['src/index.ts'] }),
+		}),
+	)
+	expect(
+		mockModule.writePublishedSourceSnapshot.mock.invocationCallOrder[0],
+	).toBeLessThan(mockModule.updateEntitySource.mock.invocationCallOrder[0]!)
+	expect(kv.delete).not.toHaveBeenCalled()
+
+	// A snapshot that cannot be stored leaves the source unpublished.
+	arrange()
+	mockModule.writePublishedSourceSnapshot.mockRejectedValueOnce(
+		new Error('kv write failed'),
+	)
+	await expect(bootstrap(kvEnv(kv))).rejects.toThrow('kv write failed')
+	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+
+	// A pointer write that fails removes the snapshot it would have named.
+	arrange()
+	mockModule.updateEntitySource.mockRejectedValueOnce(new Error('d1 busy'))
+	await expect(bootstrap(kvEnv(kv))).rejects.toThrow('d1 busy')
+	expect(kv.delete).toHaveBeenCalledWith(
+		expect.stringContaining('source-1:commit-first'),
+	)
+})
+
 test('applyEdits rejects write, replace, and writeJson targets that are directories', async () => {
 	setCommonSessionFixtures()
 	mockModule.workspaceStat.mockImplementation(async (path: string) =>
@@ -1025,6 +1093,45 @@ test('a session publish with no known person clears the publisher; a platform re
 			clears ? 1 : 0,
 		)
 	}
+})
+
+test('a package that has never published takes the live repo head as its base', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const packageFile = { 'package.json': userPackageJson }
+	const neverPublished = async () => {
+		setCommonSessionFixtures()
+		const source = await mockModule.getEntitySourceById(
+			{} as D1Database,
+			'source-1',
+		)
+		mockModule.getEntitySourceById.mockResolvedValue({
+			...source!,
+			published_commit: null,
+		})
+		seedWorkspace(packageFile)
+		return await checkedPublishState(packageFile)
+	}
+
+	// The session was opened on the live head ('commit-base'): the publish
+	// goes ahead with no pointer seeded first.
+	let state = await neverPublished()
+	await expect(
+		repoSession(createEnv(), state).publishSession(session),
+	).resolves.toMatchObject({ status: 'ok' })
+
+	// The repo moved after the session opened.
+	state = await neverPublished()
+	mockModule.resolveArtifactSourceHead.mockResolvedValue({
+		branch: 'main',
+		commit: 'commit-pushed-since',
+	})
+	await expect(
+		repoSession(createEnv(), state).publishSession(session),
+	).resolves.toMatchObject({
+		status: 'base_moved',
+		sessionBaseCommit: 'commit-base',
+	})
+	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
 })
 
 test('publishSession stays ok when scratch inventory delete throws', async () => {

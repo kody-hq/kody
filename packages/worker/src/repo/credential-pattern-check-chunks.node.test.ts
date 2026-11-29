@@ -6,6 +6,7 @@ import {
 	type CredentialTreeScanner,
 	planCredentialTreeScan,
 	scanCredentialTreeChunk,
+	scanCredentialTreeChunkModules,
 } from './credential-pattern-check.ts'
 
 function overTheWire<Value>(value: Value): Value {
@@ -185,11 +186,11 @@ test('a chunked scan of a passing tree passes with the same stamp', async () => 
 	expect(requests.every((request) => request.manifest == null)).toBe(true)
 })
 
-test('a chunked scan still reads the modules the stamp leaves out as oversized', async () => {
+test('a chunked scan still reads the build output the stamp leaves out as oversized', async () => {
 	const oversized = `export const send = () => fetch('https://api.example.com/big?key={{secret:BIG_TOKEN}}')\nexport const filler = ${JSON.stringify('x'.repeat(credentialStampMaxModuleScanBytes))}\n`
 	const { result, requests } = await expectChunkedMatchesInProcess({
 		...tree(describedCredentials),
-		'src/generated/oversized.ts': oversized,
+		'dist/client/oversized.js': oversized,
 	})
 
 	const views = new Set(requests.map((request) => request.view))
@@ -198,8 +199,46 @@ test('a chunked scan still reads the modules the stamp leaves out as oversized',
 		requests
 			.filter((request) => request.view === 'stamp')
 			.flatMap((request) => request.visit.map((module) => module.path)),
-	).not.toContain('src/generated/oversized.ts')
+	).not.toContain('dist/client/oversized.js')
 	expect(result.stampKeys).not.toContain('BIG_TOKEN')
+})
+
+test('an oversized module outside client and build output paths is walked for the stamp though no server root imports it', async () => {
+	const oversized = `export const send = () => fetch('https://api.example.com/big?key={{secret:BIG_TOKEN}}')\nexport const filler = ${JSON.stringify('x'.repeat(credentialStampMaxModuleScanBytes))}\n`
+	const { requests } = await expectChunkedMatchesInProcess({
+		...tree(describedCredentials),
+		'src/generated/oversized.ts': oversized,
+	})
+
+	expect(new Set(requests.map((request) => request.view))).toEqual(
+		new Set(['stamp']),
+	)
+	expect(
+		requests.flatMap((request) => request.visit.map((module) => module.path)),
+	).toContain('src/generated/oversized.ts')
+})
+
+test('scanning a chunk one module at a time merges into the same check', async () => {
+	const files = tree(describedCredentials)
+	const inProcess = await buildCredentialPatternCheck(files)
+	const scanner: CredentialTreeScanner = {
+		plan: () => planCredentialTreeScan(files, 60),
+		async chunks(requests) {
+			const parts = []
+			for (const request of requests) {
+				parts.push(
+					...overTheWire(
+						await scanCredentialTreeChunkModules(overTheWire(files), request),
+					),
+				)
+			}
+			return parts
+		},
+	}
+
+	expect(await buildCredentialPatternCheck(files, { scanner })).toEqual(
+		inProcess,
+	)
 })
 
 test('a chunked scan walks an oversized server module in the stamp view', async () => {

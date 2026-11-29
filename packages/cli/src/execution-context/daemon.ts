@@ -10,6 +10,7 @@ import {
 	ecpDefaultGrant,
 	ecpHostOperatorOnlyFeature,
 	ecpTypeScriptSourceFeature,
+	ecpRunStartAckFeature,
 	ecpLostAfterDeadlineMs,
 	publishedKeyJwk,
 	signFrame,
@@ -363,6 +364,7 @@ export async function runDaemonConnection(
 				),
 				ecpHostOperatorOnlyFeature,
 				ecpTypeScriptSourceFeature,
+				ecpRunStartAckFeature,
 				...(input.control ? [daemonControlFeature] : []),
 				...fsFeatures(state.hostFs),
 			],
@@ -635,9 +637,16 @@ export async function runDaemonConnection(
 				await send('run.accept', { runId }, frame.seq)
 				return
 			}
-			case 'run.commit': {
+			case 'run.commit':
+			case 'run.start': {
 				const run = runs.get(runId)
 				if (!run || run.committed) return
+				// Kody asked to hear this daemon is ready before the run starts.
+				// Until `run.start` the run is uncommitted here: a drop discards it.
+				if (frame.t === 'run.commit' && body.startAck === true) {
+					await send('run.ready', { runId }, frame.seq)
+					return
+				}
 				run.committed = true
 				run.committedAt = Date.now()
 				input.log(

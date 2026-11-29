@@ -479,8 +479,20 @@ cases:
   the alarm logs the error and retries on a later alarm rather than closing the
   socket based on that error.
 
-Team-org realtime (team-scoped sockets) is still not supported
-([#5067](https://github.com/kody-hq/kody/issues/5067)).
+Realtime serves apps a team org owns the same way. The upgrade goes through the
+HTTP serving path, so the visitor is resolved and authorized against the owning
+org exactly as for a page load, and a visitor HTTP would refuse gets no socket.
+Hooks run as the app's
+[runs-as person](../../packages/worker/src/package-runtime/package-app-authority.ts)
+in the owning org, checked live. When the app has nobody to run as (no chosen
+person and no known publisher, or that person left the org or is suspended),
+[the hook is refused](../../packages/worker/src/package-runtime/realtime-session.workers.test.ts)
+instead of running as anyone else. A team-org hook serves every socket, so the
+visit it carries
+[names no visitor](../../packages/worker/src/package-runtime/realtime-session.node.test.ts):
+the runs-as person's identity, storage and consent are never handed to whoever
+sent the frame. Public sockets keep the approved-commit pin and the anonymous
+caps for team-org apps too.
 
 ### Redirects and origin configuration
 

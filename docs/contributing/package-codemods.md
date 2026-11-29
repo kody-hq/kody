@@ -383,10 +383,17 @@ unstampable patterns. This module yields a publish gate failure for `index.ts`
 (computed integration/secret names and `|scope=`). Literal `kody.mcp.linear` is
 reported by this codemod as `kody.mcp` and is stampable once a `kind: "mcp"`
 slot is declared; dynamic `kody.mcp[variable]` in a scanned module fails the
-stamp gate. Modules over 256 KiB that no server runtime root reaches are omitted
-from those AST walks (`omitOversizedClientCredentialStampModules`) so prebuilt
-client bundles do not blow the Durable Object CPU budget. Server modules are
-walked whatever their size:
+stamp gate. A module is omitted from those AST walks
+(`omitOversizedClientCredentialStampModules`) only by its path: it sits under
+the declared `kody.app.assets` directory, under the directory of the
+`kody.app.client` entry (when no server module lives there), or under a build
+output directory (`dist`, `build`, `out`, `.output`), no server runtime root
+reaches it, and it is over 256 KiB. That keeps prebuilt client bundles from
+blowing the Durable Object CPU budget. Every other module is walked whatever its
+size, and one that cannot be walked fails the check with its path. Larger trees
+are walked in throwaway isolates, and the cloud keeps each module's result
+(keyed by its content and `credentialScanCacheVersion`) so the next check walks
+only what changed. Server modules are walked whatever their size:
 
 ```ts
 import { createAuthenticatedFetch, kody } from 'kody:runtime'

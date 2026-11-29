@@ -261,6 +261,7 @@ export function LoginPage({
 					const destination = resolvePasswordAuthRedirect({
 						mode,
 						requiresTwoFactor: payload?.requiresTwoFactor === true,
+						accountRestoreRequired: payload?.accountRestoreRequired === true,
 						emailVerificationRequired:
 							payload?.emailVerificationRequired === true,
 						redirectTo: redirectTo,
@@ -277,6 +278,7 @@ export function LoginPage({
 					resolvePasswordAuthRedirect({
 						mode,
 						requiresTwoFactor: payload?.requiresTwoFactor === true,
+						accountRestoreRequired: payload?.accountRestoreRequired === true,
 						emailVerificationRequired:
 							payload?.emailVerificationRequired === true,
 						redirectTo: redirectTo,
@@ -374,6 +376,8 @@ export function LoginPage({
 				resolvePasswordAuthRedirect({
 					mode: 'login',
 					requiresTwoFactor: verificationPayload.requiresTwoFactor === true,
+					accountRestoreRequired:
+						verificationPayload.accountRestoreRequired === true,
 					redirectTo: redirectTo,
 				}),
 			)

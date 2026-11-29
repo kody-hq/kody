@@ -246,6 +246,10 @@ API response, MCP tool, or page returns the secret after save.
 - Execute: the `kody.mcp` proxy exposes tools as
   `kody.mcp["<server-name>"].<tool>(input)` and never as flat `kody.*`
   functions. Search capability detail returns the exact accessor.
+- A call to a tool the saved tool list does not have (the server restarted with
+  new tools) re-reads that server's tools once, like `mcpServerRefresh`, then
+  calls the tool. A tool that is still missing fails with the refreshed list.
+  One refresh per call, on a connected server only.
 - Package-local CLI hops (`kody dev`, unpublished package runs) send the signed
   package binding as a second argument `{ packageBinding }` so the MCP
   capability acts as that package, claimed. No binding means no package. See

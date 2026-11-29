@@ -163,33 +163,6 @@ function buildSyncSessionId(sourceId: string) {
 	return `${sourceSyncSessionIdPrefix}${sourceId}-${crypto.randomUUID()}`
 }
 
-async function writePublishedSnapshotWithRevert(input: {
-	env: Env
-	source: EntitySourceRow
-	files: Record<string, string>
-	publishedCommit: string
-}) {
-	try {
-		await writePublishedSourceSnapshot({
-			env: input.env,
-			source: {
-				...input.source,
-				published_commit: input.publishedCommit,
-			},
-			files: input.files,
-		})
-	} catch (error) {
-		await updateEntitySource(input.env.APP_DB, {
-			id: input.source.id,
-			userId: input.source.user_id,
-			publishedCommit: input.source.published_commit,
-			manifestPath: input.source.manifest_path,
-			sourceRoot: input.source.source_root,
-		})
-		throw error
-	}
-}
-
 async function hasSnapshotOnlySourceRemote(env: Env, repoId: string) {
 	if (!hasArtifactSourceSnapshotApi(env)) return false
 	const repo = await resolveExistingArtifactSourceRepo(env, repoId)
@@ -403,14 +376,8 @@ export async function syncArtifactSourceSnapshot(
 					`Source "${source.id}" first-publish from dest HEAD produced no workspace snapshot.`,
 				)
 			}
-			await pushServerTiming(input.serverTiming, 'published-snapshot', () =>
-				writePublishedSnapshotWithRevert({
-					env: input.env,
-					source,
-					files: snapshotFiles,
-					publishedCommit: bootstrapResult.publishedCommit,
-				}),
-			)
+			// bootstrapSource stored the published snapshot before it set
+			// `published_commit`.
 			await storePublishedCredentialNeeds({
 				env: input.env,
 				source,
@@ -533,8 +500,8 @@ export async function syncArtifactSourceSnapshot(
 		}
 		// publishSession persists the workspace snapshot to
 		// BUNDLE_ARTIFACTS_KV and reverts entity_sources.published_commit
-		// itself if that KV write fails, so a second
-		// writePublishedSnapshotWithRevert here would be redundant on
+		// itself if that KV write fails, so a second snapshot write with
+		// its own revert here would be redundant on
 		// success and actively harmful on failure: its revert would undo
 		// the consistent D1+KV state that publishSession already
 		// established, while leaving the repo session row marked
