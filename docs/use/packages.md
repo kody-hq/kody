@@ -1030,11 +1030,14 @@ full 40-character SHA-1 of the resolved default-branch HEAD, to publish with
 ahead. The five-minute reconcile job still auto-publishes unlocked packages;
 this page is the explicit website path. Reconcile starts a durable publish run
 for the pushed HEAD and moves on, so a publish that takes minutes still lands.
-The run builds on Kody cloud. A HEAD whose run fails its checks or dies is
-skipped for six hours; push a fix, or publish it yourself with
-`kody package publish` or `packagePublishExternalPush`. Both return a workflow
-id at once, and the run picks where it builds (an execution context or Kody
-cloud) after that.
+The run builds on Kody cloud and counts toward the account's concurrent workflow
+limit like any publish; when no slot is free, reconcile tries again on a later
+tick. A HEAD whose run fails its checks or dies is skipped for six hours; push a
+fix, or publish it yourself with `kody package publish` or
+`packagePublishExternalPush`. Both start a durable run at once, and the run
+picks where it builds (an execution context or Kody cloud) after that.
+`packagePublishExternalPush` returns the workflow id; the CLI follows the run to
+its result.
 
 A reconcile publish runs as the person who pushed that HEAD over git (through
 the Kody git remote, or the one holder of a `packageGetGitRemote` write token),
