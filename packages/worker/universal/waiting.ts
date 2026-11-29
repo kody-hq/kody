@@ -566,7 +566,7 @@ const waitingFirstUseCopy: Record<
 	},
 	execute: {
 		title: 'Run your first execute',
-		why: 'Execute is how your agent does work in Kody — tools, packages, and jobs.',
+		why: 'Execute is how your agent does work in Kody: tools, packages, and jobs.',
 		doLabel: 'Read how execute works',
 		href: routes.docDetail.href({ slug: 'search-and-execute' }),
 	},
