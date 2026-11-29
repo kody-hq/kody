@@ -100,10 +100,13 @@ const nullBodyStatuses = new Set([204, 205, 304])
  * rewritten (rebuilt as 200 + the same socket, which Workers turns back into
  * 101); cache headers, run-id strip, and Server-Timing skip it.
  */
-export function applyPackageAppResponseRewrite(
+export const applyPackageAppResponseRewrite = Effect.fnUntraced(function* (
 	response: Response,
 	rewrite: PackageAppResponseRewrite,
-): { response: Response; report: PackageAppResponseRewriteReport } {
+): Effect.fn.Return<{
+	response: Response
+	report: PackageAppResponseRewriteReport
+}> {
 	const report: PackageAppResponseRewriteReport = {
 		stripped: [],
 		dropped: [],
@@ -117,7 +120,7 @@ export function applyPackageAppResponseRewrite(
 	}
 	if (response.status === 101 && !webSocket) {
 		if (rewrite.visitNonce) {
-			watchPackageAppVisitBody(null, rewrite.visitNonce)
+			yield* watchPackageAppVisitBody(null, rewrite.visitNonce)
 		}
 		return finish(response)
 	}
@@ -220,10 +223,10 @@ export function applyPackageAppResponseRewrite(
 
 	const watchBody = Boolean(rewrite.visitNonce) && !webSocket
 	if (!webSocket && rewrite.visitNonce && !response.body) {
-		watchPackageAppVisitBody(null, rewrite.visitNonce)
+		yield* watchPackageAppVisitBody(null, rewrite.visitNonce)
 	}
 	if (webSocket && rewrite.visitNonce) {
-		watchPackageAppVisitBody(null, rewrite.visitNonce)
+		yield* watchPackageAppVisitBody(null, rewrite.visitNonce)
 	}
 	if (!changed && !(watchBody && response.body)) return finish(response)
 
@@ -232,7 +235,10 @@ export function applyPackageAppResponseRewrite(
 		nullBody || webSocket
 			? null
 			: watchBody && response.body
-				? watchPackageAppVisitBody(response.body, rewrite.visitNonce ?? null)
+				? yield* watchPackageAppVisitBody(
+						response.body,
+						rewrite.visitNonce ?? null,
+					)
 				: response.body
 	const init: ResponseInit & { webSocket?: WebSocket } = {
 		status: webSocket ? 200 : response.status,
@@ -248,7 +254,7 @@ export function applyPackageAppResponseRewrite(
 		})
 	}
 	return finish(rebuilt)
-}
+})
 
 type RewriteScope = { pending: WeakMap<Response, PackageAppResponseRewrite> }
 
@@ -275,13 +281,14 @@ export const runWithPackageAppResponseRewrite = Effect.fn(
 	)
 	if (!response) return null
 	const pending = scope.pending.get(response)
-	return applyPackageAppResponseRewrite(
+	const rewritten = yield* applyPackageAppResponseRewrite(
 		response,
 		mergeRewrite(
 			pending ?? {},
 			boundary({ reported: (pending?.onReport?.length ?? 0) > 0 }),
 		),
-	).response
+	)
+	return rewritten.response
 })
 
 /**
@@ -290,16 +297,18 @@ export const runWithPackageAppResponseRewrite = Effect.fn(
  * at the boundary and `response` comes back unchanged; anywhere else (RPC
  * serve, inline package-app routes) it is applied now.
  */
-export function deferPackageAppResponseRewrite(
+export const deferPackageAppResponseRewrite = Effect.fnUntraced(function* (
 	response: Response,
 	rewrite: PackageAppResponseRewrite,
-): Response {
+): Effect.fn.Return<Response> {
 	const scope = rewriteScope.getStore()
-	if (!scope) return applyPackageAppResponseRewrite(response, rewrite).response
+	if (!scope) {
+		return (yield* applyPackageAppResponseRewrite(response, rewrite)).response
+	}
 	const existing = scope.pending.get(response)
 	scope.pending.set(
 		response,
 		existing ? mergeRewrite(existing, rewrite) : mergeRewrite({}, rewrite),
 	)
 	return response
-}
+})

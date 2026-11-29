@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
@@ -30,15 +31,17 @@ test('one pass filters, scrubs, and HttpOnly-enforces package cookies and adds p
 			'x-kody-runtime-run-id': 'run-1',
 		},
 	})
-	const { response, report } = applyPackageAppResponseRewrite(fetched, {
-		domainScrub,
-		cookiePrefix: prefix,
-		httpOnly: { clientReadable: [] },
-		stripRuntimeRunId: true,
-		cacheAudience: 'signed-in',
-		appendSetCookies: ['__Host-kody_app_ticket=t; Path=/; HttpOnly'],
-		serverTiming: [{ name: 'entrypoint', durationMs: 3 }],
-	})
+	const { response, report } = Effect.runSync(
+		applyPackageAppResponseRewrite(fetched, {
+			domainScrub,
+			cookiePrefix: prefix,
+			httpOnly: { clientReadable: [] },
+			stripRuntimeRunId: true,
+			cacheAudience: 'signed-in',
+			appendSetCookies: ['__Host-kody_app_ticket=t; Path=/; HttpOnly'],
+			serverTiming: [{ name: 'entrypoint', durationMs: 3 }],
+		}),
+	)
 	expect(response.headers.getSetCookie()).toEqual([
 		`${prefix}session=1; Path=/; HttpOnly`,
 		`${prefix}theme=dark; Path=/`,
@@ -63,19 +66,20 @@ test('one pass filters, scrubs, and HttpOnly-enforces package cookies and adds p
 test('an unchanged response is returned as is', () => {
 	const fetched = new Response('ok')
 	expect(
-		applyPackageAppResponseRewrite(fetched, { cookiePrefix: prefix }).response,
+		Effect.runSync(
+			applyPackageAppResponseRewrite(fetched, { cookiePrefix: prefix }),
+		).response,
 	).toBe(fetched)
 })
 
 test('null-body statuses keep their status without a body', () => {
 	for (const status of [204, 205, 304]) {
-		const { response } = applyPackageAppResponseRewrite(
-			appResponse({ status }, null),
-			{
+		const { response } = Effect.runSync(
+			applyPackageAppResponseRewrite(appResponse({ status }, null), {
 				cookiePrefix: prefix,
 				domainScrub,
 				serverTiming: [{ name: 'total', durationMs: 1 }],
-			},
+			}),
 		)
 		expect(response.status).toBe(status)
 		expect(response.body).toBeNull()
@@ -90,13 +94,15 @@ test('WebSocket handshakes only get cookie rewrites and keep the paired socket',
 		value: socket,
 		configurable: true,
 	})
-	const { response } = applyPackageAppResponseRewrite(handshake, {
-		cookiePrefix: prefix,
-		domainScrub,
-		cacheAudience: 'signed-in',
-		appendSetCookies: ['ticket=1'],
-		serverTiming: [{ name: 'total', durationMs: 1 }],
-	})
+	const { response } = Effect.runSync(
+		applyPackageAppResponseRewrite(handshake, {
+			cookiePrefix: prefix,
+			domainScrub,
+			cacheAudience: 'signed-in',
+			appendSetCookies: ['ticket=1'],
+			serverTiming: [{ name: 'total', durationMs: 1 }],
+		}),
+	)
 	expect(response.webSocket).toBe(socket)
 	expect(response.headers.getSetCookie()).toEqual([
 		`${prefix}session=1; Path=/`,
@@ -112,15 +118,19 @@ test('inside the boundary scope, layers defer and the response is rewritten once
 		runWithPackageAppResponseRewrite(
 			async () => {
 				served = appResponse({ headers: { 'x-kody-runtime-run-id': 'run-2' } })
-				const fromServe = deferPackageAppResponseRewrite(served, {
-					cookiePrefix: prefix,
-					serverTiming: [{ name: 'entrypoint', durationMs: 2 }],
-				})
+				const fromServe = Effect.runSync(
+					deferPackageAppResponseRewrite(served, {
+						cookiePrefix: prefix,
+						serverTiming: [{ name: 'entrypoint', durationMs: 2 }],
+					}),
+				)
 				expect(fromServe).toBe(served)
-				const fromOrigin = deferPackageAppResponseRewrite(fromServe, {
-					cacheAudience: 'anonymous',
-					appendSetCookies: ['ticket=1; Path=/'],
-				})
+				const fromOrigin = Effect.runSync(
+					deferPackageAppResponseRewrite(fromServe, {
+						cacheAudience: 'anonymous',
+						appendSetCookies: ['ticket=1; Path=/'],
+					}),
+				)
 				expect(fromOrigin).toBe(served)
 				expect(fromOrigin.headers.get('Vary')).toBeNull()
 				return fromOrigin
@@ -149,17 +159,21 @@ test('inside the boundary scope, layers defer and the response is rewritten once
 })
 
 test('outside a boundary scope, a deferred rewrite applies immediately', () => {
-	const response = deferPackageAppResponseRewrite(appResponse(), {
-		cookiePrefix: prefix,
-	})
+	const response = Effect.runSync(
+		deferPackageAppResponseRewrite(appResponse(), {
+			cookiePrefix: prefix,
+		}),
+	)
 	expect(response.headers.getSetCookie()).toHaveLength(2)
 })
 
 test('a visit nonce wraps the body so the visit ends when it is read', async () => {
 	const fetched = new Response('ok')
-	const { response } = applyPackageAppResponseRewrite(fetched, {
-		visitNonce: 'nonce-1',
-	})
+	const { response } = Effect.runSync(
+		applyPackageAppResponseRewrite(fetched, {
+			visitNonce: 'nonce-1',
+		}),
+	)
 	expect(response).not.toBe(fetched)
 	expect(await response.text()).toBe('ok')
 })

@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import {
 	ownerIdFromStored,
@@ -56,30 +58,36 @@ function mintFor(
 	visitor: RuntimePackageAppVisitor,
 	extra: Partial<Parameters<typeof mintPackageAppVisitTicket>[0]> = {},
 ) {
-	return mintPackageAppVisitTicket({
-		env: secretEnv,
-		visitor,
-		owner,
-		audience,
-		credentialClientBinding: `run:${visitor.userId}`,
-		...extra,
-	})
+	return runEdge(
+		mintPackageAppVisitTicket({
+			env: secretEnv,
+			visitor,
+			owner,
+			audience,
+			credentialClientBinding: `run:${visitor.userId}`,
+			...extra,
+		}),
+	)
 }
 
 test('a visit ticket names only its visitor and refuses another visitor, app, commit, or host', async () => {
 	resetIsolateState()
 	const a = await mintFor(visitorA)
 	const b = await mintFor(visitorB)
-	const claimsA = await verifyPackageAppVisitTicket({
-		env: secretEnv,
-		ticket: a.ticket,
-		audience,
-	})
-	const claimsB = await verifyPackageAppVisitTicket({
-		env: secretEnv,
-		ticket: b.ticket,
-		audience,
-	})
+	const claimsA = await runEdge(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket: a.ticket,
+			audience,
+		}),
+	)
+	const claimsB = await runEdge(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket: b.ticket,
+			audience,
+		}),
+	)
 	expect(claimsA.visitor).toEqual(visitorA)
 	expect(claimsA.credentialClientBinding).toBe('run:person-a')
 	expect(claimsB.visitor).toEqual(visitorB)
@@ -88,25 +96,31 @@ test('a visit ticket names only its visitor and refuses another visitor, app, co
 	expect(claimsA.nonce).not.toBe(claimsB.nonce)
 
 	await expect(
-		verifyPackageAppVisitTicket({
-			env: secretEnv,
-			ticket: a.ticket,
-			audience: { ...audience, packageId: 'pkg-other' },
-		}),
+		runEdge(
+			verifyPackageAppVisitTicket({
+				env: secretEnv,
+				ticket: a.ticket,
+				audience: { ...audience, packageId: 'pkg-other' },
+			}),
+		),
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 	await expect(
-		verifyPackageAppVisitTicket({
-			env: secretEnv,
-			ticket: a.ticket,
-			audience: { ...audience, publishedCommit: 'commit-other' },
-		}),
+		runEdge(
+			verifyPackageAppVisitTicket({
+				env: secretEnv,
+				ticket: a.ticket,
+				audience: { ...audience, publishedCommit: 'commit-other' },
+			}),
+		),
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 	await expect(
-		verifyPackageAppVisitTicket({
-			env: secretEnv,
-			ticket: a.ticket,
-			audience: { ...audience, host: 'https://other.example' },
-		}),
+		runEdge(
+			verifyPackageAppVisitTicket({
+				env: secretEnv,
+				ticket: a.ticket,
+				audience: { ...audience, host: 'https://other.example' },
+			}),
+		),
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 })
 
@@ -116,11 +130,13 @@ test('a package app visit ticket binds the live consent grant scopes', async () 
 		grantId: 'grant-live',
 		scopes: ['profile', 'email', 'need:calendar'],
 	})
-	const claims = await verifyPackageAppVisitTicket({
-		env: secretEnv,
-		ticket: minted.ticket,
-		audience,
-	})
+	const claims = await runEdge(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket: minted.ticket,
+			audience,
+		}),
+	)
 	expect(claims).toMatchObject({
 		grantId: 'grant-live',
 		scopes: ['profile', 'email', 'need:calendar'],
@@ -131,50 +147,60 @@ test('a replayed, expired, or forged visit ticket is refused', async () => {
 	resetIsolateState()
 	const now = 1_700_000_000_000
 	const minted = await mintFor(visitorA, { now })
-	await verifyPackageAppVisitTicket({
-		env: secretEnv,
-		ticket: minted.ticket,
-		audience,
-		now,
-	})
-
-	endPackageAppVisit(minted.nonce)
-	await expect(
+	await runEdge(
 		verifyPackageAppVisitTicket({
 			env: secretEnv,
 			ticket: minted.ticket,
 			audience,
 			now,
 		}),
+	)
+
+	Effect.runSync(endPackageAppVisit(minted.nonce))
+	await expect(
+		runEdge(
+			verifyPackageAppVisitTicket({
+				env: secretEnv,
+				ticket: minted.ticket,
+				audience,
+				now,
+			}),
+		),
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 
 	resetIsolateState()
 	const otherIsolate = await mintFor(visitorA, { now })
 	resetIsolateState()
-	await verifyPackageAppVisitTicket({
-		env: secretEnv,
-		ticket: otherIsolate.ticket,
-		audience,
-		now,
-	})
-	await expect(
+	await runEdge(
 		verifyPackageAppVisitTicket({
 			env: secretEnv,
 			ticket: otherIsolate.ticket,
 			audience,
-			now: now + packageAppVisitTicketTtlMs + 1,
+			now,
 		}),
+	)
+	await expect(
+		runEdge(
+			verifyPackageAppVisitTicket({
+				env: secretEnv,
+				ticket: otherIsolate.ticket,
+				audience,
+				now: now + packageAppVisitTicketTtlMs + 1,
+			}),
+		),
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 
 	resetIsolateState()
 	const live = await mintFor(visitorA, { now })
 	await expect(
-		verifyPackageAppVisitTicket({
-			env: secretEnv,
-			ticket: live.ticket,
-			audience,
-			now: now + packageAppVisitTicketTtlMs + 1,
-		}),
+		runEdge(
+			verifyPackageAppVisitTicket({
+				env: secretEnv,
+				ticket: live.ticket,
+				audience,
+				now: now + packageAppVisitTicketTtlMs + 1,
+			}),
+		),
 	).resolves.toMatchObject({ nonce: live.nonce })
 
 	const [prefix, payload, signature] = [
@@ -184,28 +210,34 @@ test('a replayed, expired, or forged visit ticket is refused', async () => {
 	expect(payload && signature).toBeTruthy()
 	const forgedSig = `${prefix}${payload}.${String(signature)}x`
 	await expect(
-		verifyPackageAppVisitTicket({
-			env: secretEnv,
-			ticket: forgedSig,
-			audience,
-			now,
-		}),
+		runEdge(
+			verifyPackageAppVisitTicket({
+				env: secretEnv,
+				ticket: forgedSig,
+				audience,
+				now,
+			}),
+		),
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 	await expect(
-		verifyPackageAppVisitTicket({
-			env: secretEnv,
-			ticket: `${prefix}not-json.sig`,
-			audience,
-			now,
-		}),
+		runEdge(
+			verifyPackageAppVisitTicket({
+				env: secretEnv,
+				ticket: `${prefix}not-json.sig`,
+				audience,
+				now,
+			}),
+		),
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 	await expect(
-		verifyPackageAppVisitTicket({
-			env: { SECRET_STORE_KEY: 'a-different-secret-store-key-32chars' },
-			ticket: live.ticket,
-			audience,
-			now,
-		}),
+		runEdge(
+			verifyPackageAppVisitTicket({
+				env: { SECRET_STORE_KEY: 'a-different-secret-store-key-32chars' },
+				ticket: live.ticket,
+				audience,
+				now,
+			}),
+		),
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 })
 
@@ -218,18 +250,22 @@ test('the visit ticket header is platform-set and verify reads only that header'
 		}),
 		minted.ticket,
 	)
-	const claims = await verifyPackageAppVisitTicketFromRequest({
-		env: secretEnv,
-		request,
-		audience,
-	})
-	expect(claims?.visitor).toEqual(visitorA)
-	expect(
-		await verifyPackageAppVisitTicketFromRequest({
+	const claims = await runEdge(
+		verifyPackageAppVisitTicketFromRequest({
 			env: secretEnv,
-			request: new Request('https://apps.example/app'),
+			request,
 			audience,
 		}),
+	)
+	expect(claims?.visitor).toEqual(visitorA)
+	expect(
+		await runEdge(
+			verifyPackageAppVisitTicketFromRequest({
+				env: secretEnv,
+				request: new Request('https://apps.example/app'),
+				audience,
+			}),
+		),
 	).toBeNull()
 })
 
@@ -247,31 +283,37 @@ test('createPackageAppRequestVisit mints a ticket only when the visitor is the a
 		},
 		membership: { role: 'owner' as const },
 	}
-	const acting = await createPackageAppRequestVisit({
-		env: secretEnv,
-		visitor: visitorA,
-		owner,
-		audience,
-		request,
-	})
+	const acting = await runEdge(
+		createPackageAppRequestVisit({
+			env: secretEnv,
+			visitor: visitorA,
+			owner,
+			audience,
+			request,
+		}),
+	)
 	expect(acting.ticket).toMatch(/^kvt1\./)
 	expect(acting.visitor).toEqual(visitorA)
 	expect(acting.credentialClientBinding).toMatch(/^run:/)
-	const claims = await verifyPackageAppVisitTicket({
-		env: secretEnv,
-		ticket: acting.ticket!,
-		audience,
-	})
+	const claims = await runEdge(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket: acting.ticket!,
+			audience,
+		}),
+	)
 	expect(claims.visitor).toEqual(visitorA)
 	expect(claims.credentialClientBinding).toBe(acting.credentialClientBinding)
 
-	const anonymous = await createPackageAppRequestVisit({
-		env: secretEnv,
-		visitor: null,
-		owner,
-		audience,
-		request: null,
-	})
+	const anonymous = await runEdge(
+		createPackageAppRequestVisit({
+			env: secretEnv,
+			visitor: null,
+			owner,
+			audience,
+			request: null,
+		}),
+	)
 	expect(anonymous.ticket).toMatch(/^kva1\./)
 	expect(anonymous.nonce).toBeTruthy()
 	expect(anonymous.visitor).toBeNull()
@@ -282,11 +324,13 @@ test('createPackageAppRequestVisit mints a ticket only when the visitor is the a
 		acting.credentialClientBinding,
 	)
 	await expect(
-		verifyPackageAppVisitTicket({
-			env: secretEnv,
-			ticket: anonymous.ticket!,
-			audience,
-		}),
+		runEdge(
+			verifyPackageAppVisitTicket({
+				env: secretEnv,
+				ticket: anonymous.ticket!,
+				audience,
+			}),
+		),
 	).resolves.toEqual({
 		visitor: null,
 		audience,
@@ -298,24 +342,34 @@ test('createPackageAppRequestVisit mints a ticket only when the visitor is the a
 
 test('an anonymous ticket names nobody, binds one request, and follows the ticket rules', async () => {
 	resetIsolateState()
-	const first = await createPackageAppRequestVisit({
-		env: secretEnv,
-		visitor: null,
-		owner,
-		audience,
-		request: null,
-	})
-	const second = await createPackageAppRequestVisit({
-		env: secretEnv,
-		visitor: null,
-		owner,
-		audience,
-		request: null,
-	})
+	const first = await runEdge(
+		createPackageAppRequestVisit({
+			env: secretEnv,
+			visitor: null,
+			owner,
+			audience,
+			request: null,
+		}),
+	)
+	const second = await runEdge(
+		createPackageAppRequestVisit({
+			env: secretEnv,
+			visitor: null,
+			owner,
+			audience,
+			request: null,
+		}),
+	)
 	expect(first.credentialClientBinding).not.toBe(second.credentialClientBinding)
 	expect(first.nonce).not.toBe(second.nonce)
 	const verify = (ticket: string, against = audience) =>
-		verifyPackageAppVisitTicket({ env: secretEnv, ticket, audience: against })
+		runEdge(
+			verifyPackageAppVisitTicket({
+				env: secretEnv,
+				ticket,
+				audience: against,
+			}),
+		)
 	const firstClaims = await verify(first.ticket!)
 	expect(firstClaims.visitor).toBeNull()
 	expect(firstClaims).not.toHaveProperty('owner')
@@ -353,7 +407,7 @@ test('an anonymous ticket names nobody, binds one request, and follows the ticke
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 
 	// The request's end burns it; the other request is unaffected.
-	endPackageAppVisit(first.nonce)
+	Effect.runSync(endPackageAppVisit(first.nonce))
 	await expect(verify(first.ticket!)).rejects.toBeInstanceOf(
 		PackageAppVisitTicketError,
 	)
@@ -366,11 +420,13 @@ test('an anonymous ticket names nobody, binds one request, and follows the ticke
 test('a visit ticket is never minted without a credential client binding', async () => {
 	resetIsolateState()
 	await expect(
-		mintPackageAppAnonymousVisitTicket({
-			env: secretEnv,
-			audience,
-			credentialClientBinding: ' ',
-		}),
+		runEdge(
+			mintPackageAppAnonymousVisitTicket({
+				env: secretEnv,
+				audience,
+				credentialClientBinding: ' ',
+			}),
+		),
 	).rejects.toThrow('credential client binding')
 	await expect(
 		mintFor(visitorA, { credentialClientBinding: '' }),
@@ -381,26 +437,29 @@ test('endPackageAppVisitWithResponse keeps the ticket live until the body ends',
 	resetIsolateState()
 	const minted = await mintFor(visitorA)
 	const { readable, writable } = new TransformStream()
-	const response = endPackageAppVisitWithResponse(
-		new Response(readable),
-		minted.nonce,
+	const response = Effect.runSync(
+		endPackageAppVisitWithResponse(new Response(readable), minted.nonce),
 	)
-	await verifyPackageAppVisitTicket({
-		env: secretEnv,
-		ticket: minted.ticket,
-		audience,
-	})
+	await runEdge(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket: minted.ticket,
+			audience,
+		}),
+	)
 	const writer = writable.getWriter()
 	await writer.write(new TextEncoder().encode('chunk'))
 	await writer.close()
 	await expect(response.text()).resolves.toBe('chunk')
 	await vi.waitFor(async () => {
 		await expect(
-			verifyPackageAppVisitTicket({
-				env: secretEnv,
-				ticket: minted.ticket,
-				audience,
-			}),
+			runEdge(
+				verifyPackageAppVisitTicket({
+					env: secretEnv,
+					ticket: minted.ticket,
+					audience,
+				}),
+			),
 		).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 	})
 })
@@ -409,47 +468,54 @@ test('endPackageAppVisitWithResponse burns the nonce when the client cancels', a
 	resetIsolateState()
 	const minted = await mintFor(visitorA)
 	const { readable } = new TransformStream()
-	const response = endPackageAppVisitWithResponse(
-		new Response(readable),
-		minted.nonce,
+	const response = Effect.runSync(
+		endPackageAppVisitWithResponse(new Response(readable), minted.nonce),
 	)
-	await verifyPackageAppVisitTicket({
-		env: secretEnv,
-		ticket: minted.ticket,
-		audience,
-	})
+	await runEdge(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket: minted.ticket,
+			audience,
+		}),
+	)
 	await response.body?.cancel()
 	await vi.waitFor(async () => {
 		await expect(
-			verifyPackageAppVisitTicket({
-				env: secretEnv,
-				ticket: minted.ticket,
-				audience,
-			}),
+			runEdge(
+				verifyPackageAppVisitTicket({
+					env: secretEnv,
+					ticket: minted.ticket,
+					audience,
+				}),
+			),
 		).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 	})
 })
 
 test('an outside-org visitor gets an executor-only ticket that names them without a role', async () => {
 	resetIsolateState()
-	const outsider = await createPackageAppRequestVisit({
-		env: secretEnv,
-		visitor: null,
-		owner,
-		audience,
-		request: null,
-		grantId: 'grant-outsider',
-		scopes: ['profile', 'need:github'],
-		executorVisitor: visitorB,
-	})
+	const outsider = await runEdge(
+		createPackageAppRequestVisit({
+			env: secretEnv,
+			visitor: null,
+			owner,
+			audience,
+			request: null,
+			grantId: 'grant-outsider',
+			scopes: ['profile', 'need:github'],
+			executorVisitor: visitorB,
+		}),
+	)
 	expect(outsider.ticket).toMatch(/^kvt1\./)
 	expect(outsider.visitor).toBeNull()
 	expect(outsider.request).toBeNull()
-	const claims = await verifyPackageAppVisitTicket({
-		env: secretEnv,
-		ticket: outsider.ticket!,
-		audience,
-	})
+	const claims = await runEdge(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket: outsider.ticket!,
+			audience,
+		}),
+	)
 	expect(claims).toMatchObject({
 		executorOnly: true,
 		visitor: { userId: visitorB.userId, username: 'beta', role: null },
@@ -459,11 +525,13 @@ test('an outside-org visitor gets an executor-only ticket that names them withou
 	const member = await mintFor(visitorA)
 	expect(
 		(
-			await verifyPackageAppVisitTicket({
-				env: secretEnv,
-				ticket: member.ticket,
-				audience,
-			})
+			await runEdge(
+				verifyPackageAppVisitTicket({
+					env: secretEnv,
+					ticket: member.ticket,
+					audience,
+				}),
+			)
 		).executorOnly,
 	).toBeUndefined()
 })
@@ -482,21 +550,25 @@ test('a narrowed visitor credential stays narrowed through the visit ticket', as
 		},
 		membership: { role: 'member' as const },
 	}
-	const visit = await createPackageAppRequestVisit({
-		env: secretEnv,
-		visitor: visitorB,
-		owner,
-		audience,
-		request,
-	})
+	const visit = await runEdge(
+		createPackageAppRequestVisit({
+			env: secretEnv,
+			visitor: visitorB,
+			owner,
+			audience,
+			request,
+		}),
+	)
 	expect(visit.request?.credential).toMatchObject({
 		scopes: ['package:execute', 'secret:use'],
 	})
-	const claims = await verifyPackageAppVisitTicket({
-		env: secretEnv,
-		ticket: visit.ticket!,
-		audience,
-	})
+	const claims = await runEdge(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket: visit.ticket!,
+			audience,
+		}),
+	)
 	if (!claims.visitor) throw new Error('expected a visitor ticket')
 	expect(requestContextFromVisitClaims(claims).credential).toEqual({
 		kind: 'package-app',
@@ -506,11 +578,13 @@ test('a narrowed visitor credential stays narrowed through the visit ticket', as
 	})
 
 	const unscoped = await mintFor(visitorA)
-	const unscopedClaims = await verifyPackageAppVisitTicket({
-		env: secretEnv,
-		ticket: unscoped.ticket,
-		audience,
-	})
+	const unscopedClaims = await runEdge(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket: unscoped.ticket,
+			audience,
+		}),
+	)
 	if (!unscopedClaims.visitor) throw new Error('expected a visitor ticket')
 	expect(
 		requestContextFromVisitClaims(unscopedClaims).credential,
@@ -519,31 +593,35 @@ test('a narrowed visitor credential stays narrowed through the visit ticket', as
 
 test('a profile visitor keeps its profile and chain through the visit ticket', async () => {
 	resetIsolateState()
-	const visit = await createPackageAppRequestVisit({
-		env: secretEnv,
-		visitor: visitorB,
-		owner,
-		audience,
-		request: {
-			org: { id: owner.userId, slug: owner.orgSlug },
-			actor: { userId: visitorB.userId, username: visitorB.username },
-			attribution: { kind: 'user' as const, userId: visitorB.userId },
-			credential: {
-				kind: 'package-app' as const,
-				id: null,
-				orgId: owner.userId,
-				scopes: null,
-				profileId: 'prf_child',
-				profileChain: ['prf_root', 'prf_child'],
+	const visit = await runEdge(
+		createPackageAppRequestVisit({
+			env: secretEnv,
+			visitor: visitorB,
+			owner,
+			audience,
+			request: {
+				org: { id: owner.userId, slug: owner.orgSlug },
+				actor: { userId: visitorB.userId, username: visitorB.username },
+				attribution: { kind: 'user' as const, userId: visitorB.userId },
+				credential: {
+					kind: 'package-app' as const,
+					id: null,
+					orgId: owner.userId,
+					scopes: null,
+					profileId: 'prf_child',
+					profileChain: ['prf_root', 'prf_child'],
+				},
+				membership: { role: 'member' as const },
 			},
-			membership: { role: 'member' as const },
-		},
-	})
-	const claims = await verifyPackageAppVisitTicket({
-		env: secretEnv,
-		ticket: visit.ticket!,
-		audience,
-	})
+		}),
+	)
+	const claims = await runEdge(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket: visit.ticket!,
+			audience,
+		}),
+	)
 	if (!claims.visitor) throw new Error('expected a visitor ticket')
 	expect(requestContextFromVisitClaims(claims).credential).toMatchObject({
 		profileId: 'prf_child',
@@ -559,11 +637,13 @@ test('a visit ticket carries the billed org of a cross-org visit into the rebuil
 		role: null,
 	}
 	const billing = { orgId: ownerIdFromStored('org-visitor') }
-	const billed = await verifyPackageAppVisitTicket({
-		env: secretEnv,
-		ticket: (await mintFor(outsider, { billing })).ticket,
-		audience,
-	})
+	const billed = await runEdge(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket: (await mintFor(outsider, { billing })).ticket,
+			audience,
+		}),
+	)
 	expect(billed.visitor).not.toBeNull()
 	if (!billed.visitor) throw new Error('expected a named visit')
 	expect(billed.billing).toEqual(billing)
@@ -571,11 +651,13 @@ test('a visit ticket carries the billed org of a cross-org visit into the rebuil
 	expect(request.org.id).toBe(owner.userId)
 	expect(request.billing).toEqual(billing)
 
-	const member = await verifyPackageAppVisitTicket({
-		env: secretEnv,
-		ticket: (await mintFor(visitorB)).ticket,
-		audience,
-	})
+	const member = await runEdge(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket: (await mintFor(visitorB)).ticket,
+			audience,
+		}),
+	)
 	if (!member.visitor) throw new Error('expected a named visit')
 	expect(member.billing).toBeUndefined()
 	expect(requestContextFromVisitClaims(member).billing).toBeUndefined()
