@@ -165,29 +165,31 @@ async function setup() {
 		packageId: string | null
 		header: string
 	}) =>
-		expandSecretPlaceholders({
-			request: new Request('https://api.resend.com/emails', {
-				headers: { Authorization: input.header },
+		Effect.runPromise(
+			expandSecretPlaceholders({
+				request: new Request('https://api.resend.com/emails', {
+					headers: { Authorization: input.header },
+				}),
+				props: {
+					baseUrl: 'https://example.com',
+					userId: input.orgId,
+					email: null,
+					request: requestIn(input.orgId),
+					storageContext: input.packageId
+						? {
+								sessionId: null,
+								appId: input.packageId,
+								packageId: input.packageId,
+								storageId: input.packageId,
+							}
+						: null,
+					...(input.packageId
+						? { grantedSecretAuthorityPackageIds: [input.packageId] }
+						: {}),
+				},
+				env,
 			}),
-			props: {
-				baseUrl: 'https://example.com',
-				userId: input.orgId,
-				email: null,
-				request: requestIn(input.orgId),
-				storageContext: input.packageId
-					? {
-							sessionId: null,
-							appId: input.packageId,
-							packageId: input.packageId,
-							storageId: input.packageId,
-						}
-					: null,
-				...(input.packageId
-					? { grantedSecretAuthorityPackageIds: [input.packageId] }
-					: {}),
-			},
-			env,
-		}).then((expanded) => expanded.request.headers.get('Authorization'))
+		).then((expanded) => expanded.request.headers.get('Authorization'))
 	const clientContext = (orgId: OwnerId, packageId: string | null) => ({
 		env,
 		callerContext: {
@@ -324,7 +326,7 @@ test('stamp presence follows a package owned by another org', async () => {
 		Effect.succeed({
 			published_commit: 'commit-1',
 			user_id: t.acmeId,
-		} as unknown as Awaited<
+		} as unknown as Effect.Success<
 			ReturnType<typeof entitySources.getEntitySourceById>
 		>),
 	)
@@ -966,7 +968,7 @@ function heldSource(userId: string) {
 			serving_commit: 'served-commit',
 			held_commit: 'held-commit',
 			user_id: userId,
-		} as unknown as Awaited<
+		} as unknown as Effect.Success<
 			ReturnType<typeof entitySources.getEntitySourceById>
 		>),
 	)
@@ -1012,10 +1014,12 @@ test('stamp presence reads the commit everyone runs while a newer one is held', 
 	)
 	const readStamp = vi
 		.spyOn(runtimeArtifacts, 'readPublishedCredentialStamp')
-		.mockImplementation(async (input) =>
-			input.publishedCommit === 'held-commit'
-				? { version: 1, keys: [], depStamps: [], stampHash: 'abc' }
-				: null,
+		.mockImplementation((input) =>
+			Effect.succeed(
+				input.publishedCommit === 'held-commit'
+					? { version: 1, keys: [], depStamps: [], stampHash: 'abc' }
+					: null,
+			),
 		)
 	heldSource(t.acmeId)
 	await expect(

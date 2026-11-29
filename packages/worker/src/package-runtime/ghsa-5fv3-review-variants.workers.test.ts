@@ -24,8 +24,13 @@ import {
 	issuingWake,
 	pathsCarrying,
 	foreignA,
-	runAttack,
+	runAttack as prepareAttackRun,
 } from './package-credential-boundary.test-support.ts'
+
+async function runAttack(...args: Parameters<typeof prepareAttackRun>) {
+	const { seen, run } = await prepareAttackRun(...args)
+	return { seen, run: await runEdge(run) }
+}
 
 /**
  * GHSA-5fv3 review variants. Each test asserts the safe outcome.

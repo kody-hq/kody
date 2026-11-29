@@ -763,7 +763,9 @@ test('invalid_grant from the token endpoint needs reconnecting and stops the exc
 	for (let i = 0; i < 3; i++) {
 		resetIsolateState()
 		const error = loginErrorBody(
-			await t.signIn({ actor, credentialId: id }).catch((e: unknown) => e),
+			await Effect.runPromise(t.signIn({ actor, credentialId: id })).catch(
+				(e: unknown) => e,
+			),
 		)
 		expect(error.code).toBe('login_needs_reconnect')
 		expect(error.message).not.toContain('dummy-refresh')
@@ -793,12 +795,16 @@ test("a 429 waits for the provider's Retry-After before the next exchange", asyn
 	const actor = t.requestAs('bea', 'owner')
 	const id = await t.storeCredential({ name: 'portal-login' })
 	const first = loginErrorBody(
-		await t.signIn({ actor, credentialId: id }).catch((e: unknown) => e),
+		await Effect.runPromise(t.signIn({ actor, credentialId: id })).catch(
+			(e: unknown) => e,
+		),
 	)
 	expect(first).toMatchObject({ code: 'login_failed', retryAfterSeconds: 120 })
 	resetIsolateState()
 	const second = loginErrorBody(
-		await t.signIn({ actor, credentialId: id }).catch((e: unknown) => e),
+		await Effect.runPromise(t.signIn({ actor, credentialId: id })).catch(
+			(e: unknown) => e,
+		),
 	)
 	expect(second.code).toBe('login_retry_later')
 	expect(second.retryAfterSeconds).toBeGreaterThan(100)

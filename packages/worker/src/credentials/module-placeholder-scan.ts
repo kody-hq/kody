@@ -10,7 +10,6 @@ import * as Exit from 'effect/Exit'
 import * as Result from 'effect/Result'
 import { isInertExamplePlaceholder } from '#mcp/secrets/placeholders.ts'
 import {
-	// effect-migration: needs packages/worker/src/module-source.ts:loadModuleSourceParser pass an Effect loader to the migrated isolate cache
 	parseModuleSourceAllowingTypeAssertions,
 	type ModuleAstNode,
 } from '#worker/module-source.ts'

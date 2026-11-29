@@ -433,7 +433,9 @@ test('a failed exchange reports only its status and keeps no session', async () 
 	)
 	const actor = t.requestAs('bea', 'owner')
 	const id = await t.storeCredential({ name: 'portal-login' })
-	const failure = await t.signIn({ actor, credentialId: id }).catch((e) => e)
+	const failure = await runEdge(t.signIn({ actor, credentialId: id })).catch(
+		(e) => e,
+	)
 	expect(failure).toBeInstanceOf(CredentialLoginFailedError)
 	expect(failure).toMatchObject({ status: 401 })
 	expect(String(failure.message)).not.toContain(password)

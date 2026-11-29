@@ -300,11 +300,13 @@ test('account deletion refunds unused time with a credit note before canceling e
 		]),
 	)
 	stripe.listPaidInvoicesForSubscription.mockImplementation(
-		async (_env, subscriptionId) =>
-			subscriptionId === 'sub_active'
-				? [paidInvoice({ id: 'in_active', amountPaid: 1201 })]
-				: // A trial that has not converted has a $0 paid invoice.
-					[paidInvoice({ id: 'in_trial', amountPaid: 0 })],
+		(_env, subscriptionId) =>
+			Effect.succeed(
+				subscriptionId === 'sub_active'
+					? [paidInvoice({ id: 'in_active', amountPaid: 1201 })]
+					: // A trial that has not converted has a $0 paid invoice.
+						[paidInvoice({ id: 'in_trial', amountPaid: 0 })],
+			),
 	)
 	stripe.createProratedRefundCreditNote.mockReturnValue(
 		Effect.succeed({
@@ -903,9 +905,10 @@ test('a retried deletion reuses its earlier credit note and reports refunds from
 		]),
 	)
 	stripe.listPaidInvoicesForSubscription.mockImplementation(
-		async (_env, subscriptionId) => [
-			paidInvoice({ id: `in_${subscriptionId}`, amountPaid: 1200 }),
-		],
+		(_env, subscriptionId) =>
+			Effect.succeed([
+				paidInvoice({ id: `in_${subscriptionId}`, amountPaid: 1200 }),
+			]),
 	)
 	const note = (
 		id: string,
@@ -921,8 +924,8 @@ test('a retried deletion reuses its earlier credit note and reports refunds from
 			marker: extra.marker,
 			subscriptionId: extra.linked === false ? undefined : subscriptionId,
 		})
-	stripe.listCreditNotesForInvoice.mockImplementation(
-		async (_env, invoiceId) =>
+	stripe.listCreditNotesForInvoice.mockImplementation((_env, invoiceId) =>
+		Effect.succeed(
 			invoiceId === 'in_sub_retry'
 				? [
 						// Voided notes and notes without the metadata marker (even
@@ -939,6 +942,7 @@ test('a retried deletion reuses its earlier credit note and reports refunds from
 						note('cn_retry_earlier', 'sub_retry', 600),
 					]
 				: [],
+		),
 	)
 	stripe.createProratedRefundCreditNote.mockReturnValue(
 		Effect.succeed({

@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import type * as Effect from 'effect/Effect'
 /**
  * A team-org `webhookUrlApply` approval link must name its org, and the page
  * and Allow/Reject must re-bind that org from the session's verified
@@ -184,7 +185,7 @@ async function setup() {
 }
 
 async function linkFrom(
-	gate: Awaited<
+	gate: Effect.Success<
 		ReturnType<typeof requireWebhookApplyDestinationGrantOrPending>
 	>,
 ) {

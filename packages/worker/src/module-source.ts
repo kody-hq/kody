@@ -1,6 +1,7 @@
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { isolateMemo } from '#worker/isolate-memo.ts'
+import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
+import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 /**
  * `@babel/parser` loads from the deferred
  * `node_modules/.kody-generated/module-source-parser.mjs` additional module so
@@ -12,16 +13,28 @@ import { isolateMemo } from '#worker/isolate-memo.ts'
 type BabelParse = typeof import('@babel/parser').parse
 type ParserPlugin = import('@babel/parser').ParserPlugin
 
+const moduleSourceParserCache = isolateCollection(
+	new PromiseLruCache<ModuleSourceParser>({
+		ttlMs: Number.POSITIVE_INFINITY,
+		limit: 1,
+	}),
+)
+
 /**
  * The one async boundary for parsing: loads `@babel/parser` once and returns
  * sync parse functions. Code that parses many files in a sync walk awaits
  * this once and passes the parser down.
  */
-export const loadModuleSourceParser = isolateMemo(() =>
-	import('./node_modules/.kody-generated/module-source-parser.mjs').then(
-		(module) => createModuleSourceParser(module.parse),
-	),
-)
+export const loadModuleSourceParser = () =>
+	moduleSourceParserCache.getOrCreate({
+		cacheKey: 'value',
+		create: () =>
+			Effect.tryPromise({
+				try: () =>
+					import('./node_modules/.kody-generated/module-source-parser.mjs'),
+				catch: (error) => error,
+			}).pipe(Effect.map((module) => createModuleSourceParser(module.parse))),
+	})
 
 export type ModuleAstNode = {
 	type: string

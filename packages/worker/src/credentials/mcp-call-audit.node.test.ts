@@ -372,7 +372,7 @@ test('a payload the caller rejects is a failure row and the rejection is rethrow
 test('a denied connection writes credential.resolve and does not call the server', async () => {
 	const t = await setup()
 	hub.impl = async () => ({ content: [] })
-	const error = await t.connect(t.requestAs('ann', 'member')).then(
+	const error = await runEdge(t.connect(t.requestAs('ann', 'member'))).then(
 		() => null,
 		(thrown: unknown) => thrown,
 	)

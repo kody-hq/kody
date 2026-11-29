@@ -37,7 +37,7 @@ const mockModule = vi.hoisted(() => ({
 	getUserSocialRowByUsername: vi.fn(),
 	resolveListingPinAncestry: vi.fn<
 		typeof forkListingRelation.resolveListingPinAncestry
-	>(async () => null),
+	>(() => Effect.succeed(null)),
 	loadViewerPrivateCommunityForks: vi.fn(() =>
 		Effect.succeed([] as Array<unknown>),
 	),
