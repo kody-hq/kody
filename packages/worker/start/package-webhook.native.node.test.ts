@@ -278,6 +278,19 @@ test.each([{ webhooks: [] }, { webhooks: [run] }])(
 )
 
 test('native settings list a URL the package no longer declares with a remove button', async () => {
+	const payload: PackageWebhooksLoaderData = {
+		...listPayload([run]),
+		orphanedEndpoints: [
+			{
+				endpointId: 'endpoint-old',
+				name: 'ship-report',
+				instanceLabel: null,
+				handle: 'whk_old',
+				approved: false,
+				createdAt: '2026-01-01T00:00:00.000Z',
+			},
+		],
+	}
 	const html = await renderStartPage(
 		jsx(PackageWebhookSettings, { username: 'jane', kodyId: 'raycast' }),
 		'/@jane/raycast/settings',
@@ -286,19 +299,7 @@ test('native settings list a URL the package no longer declares with a remove bu
 			client.setQueryData(
 				packageWebhooksQuery(null, { username: 'jane', kodyId: 'raycast' })
 					.queryKey,
-				{
-					...listPayload([run]),
-					orphanedEndpoints: [
-						{
-							endpointId: 'endpoint-old',
-							name: 'ship-report',
-							instanceLabel: null,
-							handle: 'whk_old',
-							approved: false,
-							createdAt: '2026-01-01T00:00:00.000Z',
-						},
-					],
-				},
+				payload,
 			)
 		},
 	)
