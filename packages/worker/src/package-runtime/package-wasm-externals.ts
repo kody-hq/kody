@@ -1,6 +1,11 @@
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
-import { hasWasmBinaryHeader } from '@kody-internal/shared/wasm-binary.ts'
+import {
+	formatWasmExport,
+	formatWasmImport,
+	hasWasmBinaryHeader,
+	readWasmBinaryInfo,
+} from '@kody-internal/shared/wasm-binary.ts'
 import { assertPublicHttpsUrl } from '#worker/mcp/events/ssrf.ts'
 import { normalizePackageWorkspacePath } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
@@ -18,6 +23,18 @@ export type PackageWasmExternal = {
 	url: string
 	sha256: string
 	target: 'server' | 'client' | 'both'
+	source?: string
+	build?: string
+}
+
+/** Declared `source` and `build` for one `.wasm` path. */
+export type PackageWasmProvenance = { source?: string; build?: string }
+
+/** Size and import/export labels for one binary, for review output. */
+export type PackageWasmBinaryLabelInfo = {
+	byteSize: number
+	imports: Array<string>
+	exports: Array<string>
 }
 
 export class PackageWasmExternalError extends Error {
@@ -27,13 +44,94 @@ export class PackageWasmExternalError extends Error {
 export const packageWasmFetchTimeoutMs = 15_000
 const packageWasmFetchMaxRedirects = 5
 
+function readPackageWasmEntries(manifest: AuthoredPackageJson) {
+	return Object.entries(manifest.kody.wasm ?? {}).map(([path, entry]) => ({
+		...entry,
+		path: normalizePackageWorkspacePath(path),
+	}))
+}
+
+/** `kody.wasm` entries with a pinned URL: binaries fetched at publish. */
 export function readPackageWasmExternals(
 	manifest: AuthoredPackageJson,
 ): Array<PackageWasmExternal> {
-	return Object.entries(manifest.kody.wasm ?? {}).map(([path, entry]) => ({
-		path: normalizePackageWorkspacePath(path),
-		...entry,
-	}))
+	return readPackageWasmEntries(manifest).flatMap(
+		({ url, sha256, ...entry }) =>
+			url !== undefined && sha256 !== undefined
+				? [{ ...entry, url, sha256 }]
+				: [],
+	)
+}
+
+/** Declared provenance by `.wasm` path, for URL and repo-file entries. */
+export function readPackageWasmProvenance(
+	manifest: AuthoredPackageJson,
+): Map<string, PackageWasmProvenance> {
+	return new Map(
+		readPackageWasmEntries(manifest).map((entry) => [
+			entry.path,
+			{ source: entry.source, build: entry.build },
+		]),
+	)
+}
+
+/**
+ * `kody.wasm` entries without a URL only describe a repo file, so the path
+ * must be one.
+ */
+export function findPackageWasmProvenanceProblems(input: {
+	manifest: AuthoredPackageJson
+	sourceFiles: Record<string, string>
+}): Array<string> {
+	const sourcePaths = new Set(
+		Object.keys(input.sourceFiles).map(normalizePackageWorkspacePath),
+	)
+	return readPackageWasmEntries(input.manifest).flatMap((entry) =>
+		entry.url === undefined && !sourcePaths.has(entry.path)
+			? [
+					`kody.wasm "${entry.path}" has no url and is not a file in the package; add the file or a url and sha256.`,
+				]
+			: [],
+	)
+}
+
+/** Import and export labels; empty when the bytes do not parse. */
+export function readPackageWasmBinaryLabelInfo(
+	bytes: Uint8Array,
+): PackageWasmBinaryLabelInfo {
+	try {
+		const info = readWasmBinaryInfo(bytes)
+		return {
+			byteSize: bytes.byteLength,
+			imports: info.imports.map(formatWasmImport),
+			exports: info.exports.map(formatWasmExport),
+		}
+	} catch {
+		return { byteSize: bytes.byteLength, imports: [], exports: [] }
+	}
+}
+
+/**
+ * One review line per binary: size, hash, where it comes from, what it
+ * imports (its reach outside itself), what it exports, and provenance.
+ */
+export function formatPackageWasmLabel(input: {
+	path: string
+	sha256: string
+	origin: string
+	info: PackageWasmBinaryLabelInfo
+	provenance: PackageWasmProvenance | undefined
+}) {
+	const list = (values: Array<string>) =>
+		values.length > 0 ? values.join(', ') : 'none'
+	const { source, build } = input.provenance ?? {}
+	const provenance =
+		source || build
+			? [source && `source ${source}`, build && `build ${build}`]
+					.filter(Boolean)
+					.join('; ')
+			: 'no provenance declared'
+	return `WebAssembly ${input.path}: ${input.info.byteSize} bytes, sha256 ${input.sha256}, ${input.origin}. Imports: ${list(input.info.imports)}. Exports: ${list(input.info.exports)}. Provenance: ${provenance}.`
 }
 
 /**
@@ -72,9 +170,9 @@ export function findPackageWasmExternalProblems(input: {
 export async function storePackageWasmExternals(input: {
 	env: Env
 	externals: ReadonlyArray<PackageWasmExternal>
-}): Promise<Map<string, number>> {
+}): Promise<Map<string, PackageWasmBinaryLabelInfo>> {
 	const bucket = getPackageWasmBucket(input.env)
-	const byteSizes = new Map<string, number>()
+	const binaries = new Map<string, PackageWasmBinaryLabelInfo>()
 	for (const external of input.externals) {
 		try {
 			assertPackageWasmSha256Allowed(external.sha256)
@@ -84,9 +182,15 @@ export async function storePackageWasmExternals(input: {
 			)
 		}
 		const key = buildPackageWasmR2Key(external.sha256)
-		const existing = await bucket.head(key)
+		if (binaries.has(external.sha256)) continue
+		const existing = await bucket.get(key)
 		if (existing) {
-			byteSizes.set(external.sha256, existing.size)
+			binaries.set(
+				external.sha256,
+				readPackageWasmBinaryLabelInfo(
+					new Uint8Array(await existing.arrayBuffer()),
+				),
+			)
 			continue
 		}
 		const bytes = await fetchPackageWasmExternal(external)
@@ -94,9 +198,9 @@ export async function storePackageWasmExternals(input: {
 			sha256: external.sha256,
 			customMetadata: { sourceUrl: external.url },
 		})
-		byteSizes.set(external.sha256, bytes.byteLength)
+		binaries.set(external.sha256, readPackageWasmBinaryLabelInfo(bytes))
 	}
-	return byteSizes
+	return binaries
 }
 
 const loadedExternalFiles = new WeakMap<object, Map<string, Promise<string>>>()
