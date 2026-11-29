@@ -2,7 +2,6 @@ import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
-import type * as packageSourceModule from '#worker/package-registry/source.ts'
 import {
 	consoleError,
 	consoleWarn,
@@ -19,6 +18,7 @@ import {
 	seedRuntimeDispatchPackages,
 	createRuntimeEventTools,
 } from '#worker/test-support/package-invocations.ts'
+import { packageSourceMocks } from './package-source.test-support.ts'
 
 function runMock<A>(mock: () => PromiseLike<A> | A) {
 	return Effect.tryPromise({
@@ -39,6 +39,19 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
+	loadPackageSourceRowForUser: (
+		input: Parameters<typeof packageSourceMocks.loadPackageSourceRowForUser>[0],
+	) => packageSourceMocks.loadPackageSourceRowForUser(input),
+	loadPackageSourceRowsForUser: (
+		input: Parameters<
+			typeof packageSourceMocks.loadPackageSourceRowsForUser
+		>[0],
+	) => packageSourceMocks.loadPackageSourceRowsForUser(input),
+	loadPackageManifestForSource: (
+		input: Parameters<
+			typeof packageSourceMocks.loadPackageManifestForSource
+		>[0],
+	) => packageSourceMocks.loadPackageManifestForSource(input),
 	loadPackageManifestBySourceId: (...args: Array<unknown>) =>
 		runMock(() => repoMockModule.loadPackageManifestBySourceId(...args)),
 	loadServingPackageManifestBySourceId: (...args: Array<unknown>) =>
@@ -47,21 +60,6 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 		runMock(() => repoMockModule.loadPackageSourceBySourceId(...args)),
 	loadServingPackageSourceBySourceId: (...args: Array<unknown>) =>
 		runMock(() => repoMockModule.loadPackageSourceBySourceId(...args)),
-	loadPackageSourceRowForUser(
-		...args: Parameters<typeof packageSourceModule.loadPackageSourceRowForUser>
-	) {
-		return runMock(() => repoMockModule.loadPackageSourceRowForUser(...args))
-	},
-	loadPackageSourceRowsForUser(
-		...args: Parameters<typeof packageSourceModule.loadPackageSourceRowsForUser>
-	) {
-		return runMock(() => repoMockModule.loadPackageSourceRowsForUser(...args))
-	},
-	loadPackageManifestForSource(
-		...args: Parameters<typeof packageSourceModule.loadPackageManifestForSource>
-	) {
-		return runMock(() => repoMockModule.loadPackageManifestForSource(...args))
-	},
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({

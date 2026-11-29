@@ -174,6 +174,7 @@ export const loadInvokeManifestBySourceId = Effect.fn(
 	const source = yield* loadSourceRowWithFreshnessCache({
 		userId: input.userId,
 		sourceId: input.sourceId,
+		// effect-migration: needs packages/worker/src/package-registry/source.ts:loadPackageSourceRowsForUser compose the converted source-row lookup in the request batcher
 		load: () =>
 			loadPackageSourceRowForUser({
 				env: input.env,

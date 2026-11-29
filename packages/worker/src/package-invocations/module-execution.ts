@@ -242,6 +242,7 @@ export const runSavedPackageModuleOnce = Effect.fn(
 ): Effect.fn.Return<SavedPackageModuleRunOutcome, never> {
 	let executionStarted = false
 	return yield* Effect.gen(function* () {
+		// effect-migration: needs packages/worker/src/identity/background-mcp-user.ts:resolveBackgroundMcpUser pass an Effect to the converted cache initializer
 		const user = yield* resolveBackgroundMcpUser(
 			input.env.APP_DB,
 			input.actor.orgId,
