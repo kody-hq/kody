@@ -27,6 +27,7 @@ import {
 } from './access-control.ts'
 import type { BuiltCapabilityRegistry } from './build-capability-registry.ts'
 import type { Capability } from './types.ts'
+import { everyFeatureFlag } from '#worker/test-support/feature-flag-map.ts'
 
 const flagMocks = vi.hoisted(() => ({
 	getFeatureFlagEvaluationsForUser:
@@ -62,21 +63,7 @@ vi.mock('#worker/feature-flags/exposure.ts', async (importOriginal) => {
 })
 
 function createFlagMap(enabled: boolean): CallerFeatureFlags {
-	return {
-		'files-workspace': false,
-		'd1-replica-reads': false,
-		'demo-indicator': enabled,
-		'package-wasm-modules': false,
-		profiles: false,
-		'mcp-events-extension': false,
-		'package-credential-suppliers': false,
-		'repo-push-queue': false,
-		'execution-contexts': false,
-		'publish-offload': false,
-		'credential-need-enforcement': false,
-		'credential-allowed-packages-safety-window': false,
-		'desktop-install-package-apps': false,
-	}
+	return everyFeatureFlag(false, { 'demo-indicator': enabled })
 }
 
 function createCapability(
