@@ -17,6 +17,8 @@ const mockModule = vi.hoisted(() => ({
 	assertWithinEntitlement: vi.fn(),
 	repoSessionRpc: vi.fn(),
 	updateEntitySource: vi.fn(),
+	getEntitySourceById: vi.fn(),
+	readPublishedSourceSnapshot: vi.fn(),
 	upsertSavedPackageVector: vi.fn(),
 	refreshSavedPackageProjection: vi.fn(),
 	deleteUserRepo: vi.fn(),
@@ -60,6 +62,25 @@ vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	updateEntitySource: (...args: Array<unknown>) =>
 		mockModule.updateEntitySource(...args),
+	getEntitySourceById: (...args: Array<unknown>) =>
+		mockModule.getEntitySourceById(...args),
+}))
+
+vi.mock(
+	'#worker/package-runtime/published-runtime-artifacts.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<
+			typeof import('#worker/package-runtime/published-runtime-artifacts.ts')
+		>()),
+		readPublishedSourceSnapshot: (...args: Array<unknown>) =>
+			mockModule.readPublishedSourceSnapshot(...args),
+	}),
+)
+
+const auditWriter = { write: vi.fn() }
+vi.mock('#worker/orgs/org-audit.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#worker/orgs/org-audit.ts')>()),
+	optionalOrgAuditWriter: () => auditWriter,
 }))
 
 vi.mock('#worker/package-registry/vectorize.ts', () => ({
@@ -300,6 +321,29 @@ test('repoPromoteToPackage leaves the first publish audit row to publishSession'
 	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
 		expect.objectContaining({ firstPublish: true, audit: null }),
 	)
+})
+
+test('repoPromoteToPackage records the first publish itself when publish threw after finalize', async () => {
+	const { rpc, promote } = setup()
+	rpc.publishSession.mockRejectedValue(new Error('session bookkeeping failed'))
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		published_commit: 'commit-1',
+	})
+	mockModule.readPublishedSourceSnapshot.mockResolvedValue({ files: {} })
+	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+	await promote()
+
+	// The publish may have stopped before its audit row, so the recovered
+	// promote writes the row that emits `package.created`.
+	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
+		expect.objectContaining({
+			firstPublish: true,
+			audit: auditWriter,
+		}),
+	)
+	consoleError.mockRestore()
 })
 
 test('repoPromoteToPackage inherits repo visibility, not package.json private', async () => {

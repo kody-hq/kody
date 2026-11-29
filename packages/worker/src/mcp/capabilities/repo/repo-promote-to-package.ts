@@ -1,3 +1,7 @@
+import {
+	optionalOrgAuditWriter,
+	orgAuditCauseFromCaller,
+} from '#worker/orgs/org-audit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { z } from 'zod'
 import { authorizePackageCreate } from '#worker/authorization/authorize.ts'
@@ -234,6 +238,7 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 					.catch(() => undefined)
 			}
 			let publishResult: Awaited<ReturnType<typeof session.publishSession>>
+			let recoveredAfterFinalize = false
 			try {
 				publishResult = await session.publishSession({
 					sessionId,
@@ -277,6 +282,7 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 					packageId,
 					error,
 				)
+				recoveredAfterFinalize = true
 				publishResult = {
 					status: 'ok',
 					sessionId,
@@ -320,9 +326,17 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 				sourceId: source.id,
 				firstPublish: true,
 				creatorUserId: owner.actorUserId,
-				// publishSession already recorded this first publish. A second
-				// audit row here would emit `package.created` twice.
-				audit: null,
+				// publishSession records the first publish, and a second audit
+				// row would emit `package.created` twice. A publish that threw
+				// after finalize may have stopped before that row, so the
+				// recovered promote writes it here.
+				audit: recoveredAfterFinalize
+					? optionalOrgAuditWriter(
+							ctx.env,
+							ctx.callerContext.request ?? null,
+							orgAuditCauseFromCaller(ctx.callerContext),
+						)
+					: null,
 			}).catch(() => undefined)
 			// Listing is best-effort after publish committed: throwing here
 			// would fail a successful promote, leave the plain-repo row, and
