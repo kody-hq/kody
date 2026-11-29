@@ -69,6 +69,11 @@ export class OrgRestoreWindowExpiredError extends Error {
  * deletion ({@link softDeleteUserAccount}), which tombstones the person first
  * so hard purge can defer owner inventory to the following user purge.
  */
+/** Memberships a restore would revive: same generation (or live) and a live account. */
+const survivingMembershipSql = `SELECT 1 FROM org_memberships m
+	INNER JOIN users u ON u.stable_user_id = m.user_id AND u.deleted_at IS NULL
+	WHERE m.org_id = ? AND (m.deleted_at = ? OR m.deleted_at IS NULL)`
+
 /** Restore would revive members with no Owner, and only an Owner can grant ownership. */
 export class OrgRestoreNoOwnerError extends Error {
 	constructor() {
@@ -719,22 +724,25 @@ export async function restoreOrg(input: {
 			deletedAt,
 		})
 	if (freeOrg) await assertUnderCap()
-	const survivors = await appDb
-		.prepare(
-			`SELECT COUNT(*) AS members,
+	const assertSurvivingOwner = async () => {
+		const survivors = await appDb
+			.prepare(
+				`SELECT COUNT(*) AS members,
 			        COALESCE(SUM(CASE WHEN m.role = 'owner' THEN 1 ELSE 0 END), 0) AS owners
 			 FROM org_memberships m
 			 INNER JOIN users u ON u.stable_user_id = m.user_id AND u.deleted_at IS NULL
 			 WHERE m.org_id = ? AND (m.deleted_at = ? OR m.deleted_at IS NULL)`,
-		)
-		.bind(input.orgId, deletedAt)
-		.first<{ members: number; owners: number }>()
-	if (
-		Number(survivors?.members ?? 0) > 0 &&
-		Number(survivors?.owners ?? 0) === 0
-	) {
-		throw new OrgRestoreNoOwnerError()
+			)
+			.bind(input.orgId, deletedAt)
+			.first<{ members: number; owners: number }>()
+		if (
+			Number(survivors?.members ?? 0) > 0 &&
+			Number(survivors?.owners ?? 0) === 0
+		) {
+			throw new OrgRestoreNoOwnerError()
+		}
 	}
+	await assertSurvivingOwner()
 	const restoredAt = now.toISOString()
 
 	// The org row and its Owner memberships go live in one atomic batch so the
@@ -750,10 +758,18 @@ export async function restoreOrg(input: {
 				 SET deleted_at = NULL, deleting_at = NULL, updated_at = ?,
 				     access_epoch = access_epoch + 1
 				 WHERE id = ? AND deleted_at = ?
-				   AND slug NOT LIKE '~released-%'${freeOrg ? freeOrgCapRestoreGuardSql : ''}`,
+				   AND slug NOT LIKE '~released-%'
+				   AND (
+				     NOT EXISTS (${survivingMembershipSql})
+				     OR EXISTS (${survivingMembershipSql} AND m.role = 'owner')
+				   )${freeOrg ? freeOrgCapRestoreGuardSql : ''}`,
 			)
 			.bind(
 				restoredAt,
+				input.orgId,
+				deletedAt,
+				input.orgId,
+				deletedAt,
 				input.orgId,
 				deletedAt,
 				...(freeOrg ? [MAX_FREE_ORGS_PER_USER] : []),
@@ -772,9 +788,11 @@ export async function restoreOrg(input: {
 			.bind(input.orgId, deletedAt, input.orgId),
 	])
 	if ((orgUpdate?.meta.changes ?? 0) === 0) {
-		// Either another restore won, or a concurrent restore for one of the
-		// Owners went live first and the guard refused this one.
+		// Either another restore won, a concurrent restore for one of the
+		// Owners went live first and the guard refused this one, or the last
+		// Owner account went away after the early check.
 		if (freeOrg) await assertUnderCap()
+		await assertSurvivingOwner()
 		throw new Error('org_restore_race')
 	}
 

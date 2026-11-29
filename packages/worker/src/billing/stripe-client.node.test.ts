@@ -847,6 +847,31 @@ test('isStripeIdempotencyParameterMismatchError detects Stripe idempotency body 
 	).toBe(false)
 })
 
+test('listSubscriptions follows has_more pages', async () => {
+	const subscription = (id: string) => ({
+		id,
+		status: 'active',
+		cancel_at: null,
+		items: { data: [{ price: { id: 'price_1' } }] },
+	})
+	using fetchMock = fetchReturning(
+		jsonResponse({ data: [subscription('sub_page1')], has_more: true }),
+		jsonResponse({ data: [subscription('sub_page2')], has_more: false }),
+	)
+	const subscriptions = await listSubscriptions(
+		{ ...env, STRIPE_API_BASE_URL: 'https://stripe.mock' },
+		'cus_1',
+	)
+	expect(subscriptions.map((item) => item.id)).toEqual([
+		'sub_page1',
+		'sub_page2',
+	])
+	expect(queryOf(fetchMock.mock.calls[1]?.[0])).toMatchObject({
+		customer: 'cus_1',
+		starting_after: 'sub_page1',
+	})
+})
+
 test('listPaymentIntentsForCustomer follows has_more pages', async () => {
 	using fetchMock = fetchReturning(
 		jsonResponse({

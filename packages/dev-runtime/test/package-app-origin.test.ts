@@ -105,7 +105,7 @@ before(async () => {
 		})
 		if (saved.status !== 503) break
 	}
-	assert.equal(saved?.status, 200, await saved?.clone().text())
+	assert.equal(saved?.status, 200, (await saved?.clone().text()) ?? '')
 })
 
 after(async () => {

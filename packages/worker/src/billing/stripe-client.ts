@@ -125,7 +125,10 @@ const subscriptionSchema = object({
 
 const subscriptionListSchema = object({
 	data: array(subscriptionSchema),
+	has_more: optional(boolean()),
 })
+
+const subscriptionListMaxPages = 20
 
 const billingPortalSessionSchema = object({
 	url: string(),
@@ -588,22 +591,36 @@ export async function listSubscriptions(
 	if (!trimmed) {
 		throw new StripeApiError('Customer id is required.', { status: 400 })
 	}
-	const body = await stripeRequest(env, {
-		method: 'GET',
-		path: '/v1/subscriptions',
-		query: {
+	const collected: Array<StripeSubscription> = []
+	let startingAfter: string | undefined
+	for (let page = 0; page < subscriptionListMaxPages; page += 1) {
+		const query: Record<string, string> = {
 			customer: trimmed,
 			status: 'all',
 			limit: '100',
-		},
-	})
-	const parsed = parseSafe(subscriptionListSchema, body)
-	if (!parsed.success) {
-		throw new StripeApiError('Unexpected Stripe subscriptions list shape.', {
-			status: 502,
+		}
+		if (startingAfter) query.starting_after = startingAfter
+		const body = await stripeRequest(env, {
+			method: 'GET',
+			path: '/v1/subscriptions',
+			query,
 		})
+		const parsed = parseSafe(subscriptionListSchema, body)
+		if (!parsed.success) {
+			throw new StripeApiError('Unexpected Stripe subscriptions list shape.', {
+				status: 502,
+			})
+		}
+		const pageData = parsed.value.data
+		collected.push(...pageData)
+		startingAfter = pageData[pageData.length - 1]?.id
+		if (!parsed.value.has_more || !startingAfter) return collected
 	}
-	return parsed.value.data
+	// Callers cancel what this returns before deleting billing rows, so a
+	// partial listing must fail rather than look complete.
+	throw new StripeApiError('Stripe subscriptions listing did not finish.', {
+		status: 502,
+	})
 }
 
 /**
