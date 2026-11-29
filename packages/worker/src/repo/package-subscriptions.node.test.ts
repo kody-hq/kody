@@ -36,7 +36,7 @@ const mocks = vi.hoisted(() => ({
 	refreshIdentityIconForSource: vi.fn<
 		typeof IdentityIcon.refreshIdentityIconForSource
 	>(() => Effect.sync(() => {})),
-	recordFollowDefaultBranchPush: vi.fn(async () => undefined),
+	recordFollowDefaultBranchPush: vi.fn(() => Effect.void),
 }))
 
 vi.mock('#worker/package-invocations/service.ts', async (importOriginal) => {

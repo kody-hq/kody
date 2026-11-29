@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 	applyOutboundEmailAbusePause: vi.fn(),
 	applyOutboundConsecutiveFailureTracking: vi.fn(),
 	dispatchEmailDeliverySubscriptionEvents: vi.fn(),
-	notifyAdminsOfVerificationDeliveryFailure: vi.fn(),
+	notifyAdminsOfVerificationDeliveryFailure: vi.fn(() => Effect.void),
 }))
 
 vi.mock('./delivery-events.ts', () => ({

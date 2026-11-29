@@ -17,6 +17,8 @@ import type { EmailMessageRecord } from './types.ts'
 const supportInbox = 'inbox-support'
 const billingInbox = 'inbox-billing'
 
+vi.unmock('#worker/audit-log.ts')
+
 const mocks = vi.hoisted(() => ({
 	messages: new Map<string, { id: string; inboxId: string | null }>(),
 	deleteEmailMessage: vi.fn(() => Effect.succeed(true)),
