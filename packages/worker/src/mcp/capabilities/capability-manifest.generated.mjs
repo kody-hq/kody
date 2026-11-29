@@ -18249,6 +18249,86 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminPackageAppUnknownPublisherReportOutput = {\n\t/** Live app packages whose last publish had no known person and that have no Owner-picked runs-as person. */\n\tunknownPublisherApps: number\n\t/** Of those, apps in a personal org: they run as the org owner. */\n\tpersonalOrgApps: number\n\t/** Of those, apps in a team org: no one to run as until an Owner publishes or picks someone. */\n\tteamOrgApps: number\n}"
 				},
 				{
+					"name": "adminPackageAppRunsAsMigrationReport",
+					"domain": "admin",
+					"description": "Read-only list of live app packages whose Owner-picked runs-as person is not their last publisher. Those apps now act as their publisher (ADR 0104). Admin-only; the list names orgs, packages, and people, so keep it out of public places.",
+					"keywords": [
+						"admin",
+						"package app",
+						"runs as",
+						"publisher",
+						"report"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"switchedApps": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991,
+								"description": "Live app packages whose Owner-picked runs-as person is not their last publisher. They now act as the publisher."
+							},
+							"apps": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"org": {
+											"type": "string",
+											"description": "Owning org slug."
+										},
+										"package": {
+											"type": "string",
+											"description": "Package name."
+										},
+										"runsAs": {
+											"type": "string",
+											"description": "Username of the old runs-as pick."
+										},
+										"publisher": {
+											"description": "Username of the last publisher, or null if unknown.",
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"org",
+										"package",
+										"runsAs",
+										"publisher"
+									],
+									"additionalProperties": false
+								},
+								"description": "One row per switched app, for the migration report."
+							}
+						},
+						"required": [
+							"switchedApps",
+							"apps"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageAppRunsAsMigrationReportInput = Record<string, never>",
+					"outputTypeDefinition": "type AdminPackageAppRunsAsMigrationReportOutput = {\n\t/** Live app packages whose Owner-picked runs-as person is not their last publisher. They now act as the publisher. */\n\tswitchedApps: number\n\t/** One row per switched app, for the migration report. */\n\tapps: Array<{\n\t/** Owning org slug. */\n\torg: string\n\t/** Package name. */\n\tpackage: string\n\t/** Username of the old runs-as pick. */\n\trunsAs: string\n\t/** Username of the last publisher, or null if unknown. */\n\tpublisher: string | null\n}>\n}"
+				},
+				{
 					"name": "adminUnmappableCredentialLockReport",
 					"domain": "admin",
 					"description": "Read-only, counts-only report of packages whose unmappable credentials lock collaborator changes: packages and change-capable grants locked, distinct collaborators locked, grants an Owner allowed, and packages that could not be inspected. Pages with runId until complete. Never returns names, handles, emails, need keys, credential names, or ids. Admin-only.",
