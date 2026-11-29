@@ -5,6 +5,8 @@ import {
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { getEntitySourceByIdForUser } from '#worker/repo/entity-sources.ts'
+import type { RepoCheckResult } from '#worker/repo/checks.ts'
+import { isPlatformCheckFailure } from '#worker/repo/repo-checks-failed-error.ts'
 
 /**
  * Statuses whose commit is live. `held_for_approval` is not one: its commit
@@ -51,6 +53,27 @@ export function durablePublishRefusalReason(value: unknown): string | null {
 		: ''
 	const detail = failedChecks || String(result['message'] ?? '').slice(0, 1200)
 	return `packagePublishExternalPush returned ${String(status)}${detail ? `: ${detail}` : ''}`
+}
+
+/**
+ * True when a durable publish refusal came from a check Kody's own
+ * infrastructure failed, so the refusal is a platform failure, not the
+ * owner's outcome.
+ */
+export function durablePublishFailedOnPlatform(value: unknown): boolean {
+	const failedChecks =
+		value && typeof value === 'object' && !Array.isArray(value)
+			? (value as Record<string, unknown>)['failed_checks']
+			: null
+	return (
+		Array.isArray(failedChecks) &&
+		failedChecks.some(
+			(check) =>
+				Boolean(check) &&
+				typeof check === 'object' &&
+				isPlatformCheckFailure(check as RepoCheckResult),
+		)
+	)
 }
 
 /**

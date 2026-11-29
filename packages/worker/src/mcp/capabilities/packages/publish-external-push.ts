@@ -283,6 +283,12 @@ const checkSchema = z.object({
 	kind: z.enum(repoCheckKinds),
 	ok: z.boolean(),
 	message: z.string(),
+	failureOrigin: z
+		.enum(['platform', 'author'])
+		.optional()
+		.describe(
+			'platform when Kody infrastructure failed the check, not the package; retry instead of editing it.',
+		),
 })
 
 const staticDependentItemSchema = z

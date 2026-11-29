@@ -621,11 +621,12 @@ test('suspended owners fail inline and package workflow steps once without retri
 			},
 		})
 
-		await expect(run()).rejects.toSatisfy(
-			(error: unknown) =>
-				error instanceof NonRetryableError &&
-				error.message === accountSuspendedMessage,
-		)
+		const failure = await run().catch((caught: unknown) => caught)
+		if (!(failure instanceof NonRetryableError)) {
+			throw new Error('Expected a NonRetryableError.')
+		}
+		expect(failure.message).toBe(accountSuspendedMessage)
+		expect(sentryEventFor(failure)).toBeNull()
 		expect(invocationMocks.runModuleWithRegistry).not.toHaveBeenCalled()
 		expect(
 			attempts.get(
@@ -662,12 +663,14 @@ test('inline code that throws a kody-terminal error fails its step once with tha
 		logs: [],
 	})
 
-	await expect(run()).rejects.toSatisfy(
-		(error: unknown) =>
-			error instanceof NonRetryableError &&
-			error.message ===
-				'packagePublishExternalPush returned checks_failed: bundle: too big',
+	const failure = await run().catch((caught: unknown) => caught)
+	if (!(failure instanceof NonRetryableError)) {
+		throw new Error('Expected a NonRetryableError.')
+	}
+	expect(failure.message).toBe(
+		'packagePublishExternalPush returned checks_failed: bundle: too big',
 	)
+	expect(sentryEventFor(failure)).toBeNull()
 	expect(attempts.get('execute inline workflow code')).toBe(1)
 	expect(findRun(created.id)).toMatchObject({
 		status: 'errored',
@@ -766,7 +769,10 @@ function sentryEventFor(error: Error) {
 	return filterSentryEvent(event, { originalException: error })
 }
 
-async function failDurablePublish(idempotencyKey: string, error: string) {
+async function failDurablePublish(
+	idempotencyKey: string,
+	outcome: { error: string } | { result: unknown },
+) {
 	const { step, attempts } = createRetryingStep()
 	const { env, queued, created, run } = await queueWorkflow(
 		{
@@ -780,7 +786,7 @@ async function failDurablePublish(idempotencyKey: string, error: string) {
 	)
 	const invoke = invocationMocks.runModuleWithRegistry
 	invoke.mockReset()
-	invoke.mockResolvedValue({ result: undefined, error, logs: [] })
+	invoke.mockResolvedValue({ result: undefined, ...outcome, logs: [] })
 	try {
 		const failure = await run({
 			...(queued.params as object),
@@ -809,7 +815,7 @@ test('a durable publish that loses the HEAD race fails off Sentry and reopens re
 		'a'.repeat(40),
 		'b'.repeat(40),
 	)
-	const result = await failDurablePublish('publish-head-race', race)
+	const result = await failDurablePublish('publish-head-race', { error: race })
 	expect(result.failure).toBeInstanceOf(NonRetryableError)
 	expect(isMcpCallerError(result.failure)).toBe(true)
 	expect(sentryEventFor(result.failure)).toBeNull()
@@ -822,12 +828,51 @@ test('a durable publish that loses the HEAD race fails off Sentry and reopens re
 	expect(result.externalCheckUntil).not.toBeNull()
 })
 
+test('a durable publish refused by its checks fails once off Sentry', async () => {
+	runRecordMocks.resetProjections()
+	const result = await failDurablePublish('publish-checks-failed', {
+		result: {
+			status: 'checks_failed',
+			failed_checks: [{ kind: 'bundle', ok: false, message: 'too big' }],
+		},
+	})
+	expect(result.failure).toBeInstanceOf(NonRetryableError)
+	expect(sentryEventFor(result.failure)).toBeNull()
+	expect(result.attempts).toBe(1)
+	expect(result.run?.lastError).toContain(
+		'packagePublishExternalPush returned checks_failed: bundle: too big',
+	)
+})
+
+test('a durable publish refused by a check Kody itself failed still reaches Sentry', async () => {
+	runRecordMocks.resetProjections()
+	const result = await failDurablePublish('publish-checks-platform', {
+		result: {
+			status: 'checks_failed',
+			failed_checks: [
+				{
+					kind: 'dependencies',
+					ok: false,
+					message: 'saved dependency manifest would not load',
+					failureOrigin: 'platform',
+				},
+			],
+		},
+	})
+	expect(result.failure).toBeInstanceOf(NonRetryableError)
+	expect(isMcpCallerError(result.failure)).toBe(false)
+	expect(sentryEventFor(result.failure)).not.toBeNull()
+	expect(result.attempts).toBe(1)
+	expect(result.run?.lastError).toContain(
+		'dependencies: saved dependency manifest would not load',
+	)
+})
+
 test('an unrelated durable publish failure still reaches Sentry', async () => {
 	runRecordMocks.resetProjections()
-	const result = await failDurablePublish(
-		'publish-server-fault',
-		'Artifacts fetch failed with status 500.',
-	)
+	const result = await failDurablePublish('publish-server-fault', {
+		error: 'Artifacts fetch failed with status 500.',
+	})
 	expect(isMcpCallerError(result.failure)).toBe(false)
 	expect(sentryEventFor(result.failure)).not.toBeNull()
 	expect(result.run?.lastError).toContain(
@@ -1103,7 +1148,8 @@ test('workflow steps use the live org role of their starter, not the enqueue sna
 		await expect(run()).rejects.toSatisfy(
 			(error: unknown) =>
 				error instanceof NonRetryableError &&
-				error.message.includes('no longer has access'),
+				error.message.includes('no longer has access') &&
+				sentryEventFor(error) === null,
 		)
 		expect(invocationMocks.runModuleWithRegistry).not.toHaveBeenCalled()
 		expect(invocationMocks.invokePackageExport).not.toHaveBeenCalled()
@@ -1250,10 +1296,13 @@ test('pinned package workflows run only the enqueue commit and fail once when it
 			},
 		}),
 	)
-	await expect(run()).rejects.toSatisfy(
-		(error: unknown) =>
-			error instanceof NonRetryableError && error.message === refusal,
-	)
+	const failure = await run().catch((caught: unknown) => caught)
+	if (!(failure instanceof NonRetryableError)) {
+		throw new Error('Expected a NonRetryableError.')
+	}
+	expect(failure.message).toBe(refusal)
+	// The owner's republish is not a platform defect.
+	expect(sentryEventFor(failure)).toBeNull()
 	// The engine must not retry the refused step.
 	expect(invocationMocks.invokePackageExport).toHaveBeenCalledTimes(1)
 	expect(pinnedStep.attempts.get('invoke saved package workflow export')).toBe(
@@ -1489,6 +1538,27 @@ test('a durable publish whose routing is refused fails once with the refusal and
 	expect(findRun(created.id)).toMatchObject({
 		status: 'errored',
 		lastError: expect.stringContaining('bound to execution context'),
+	})
+})
+
+test('a durable publish whose owner was suspended before routing fails once off Sentry', async () => {
+	const { created, run, attempts, invoke } = await queuePublishRun({
+		context: 'laptop',
+	})
+	publishRunMocks.routeDurablePublishBuild.mockRejectedValueOnce(
+		new AccountSuspendedError(),
+	)
+	const failure = await run().catch((caught: unknown) => caught)
+	if (!(failure instanceof NonRetryableError)) {
+		throw new Error('Expected a NonRetryableError.')
+	}
+	expect(failure.message).toBe(accountSuspendedMessage)
+	expect(sentryEventFor(failure)).toBeNull()
+	expect(attempts.get('route publish build')).toBe(1)
+	expect(invoke).not.toHaveBeenCalled()
+	expect(findRun(created.id)).toMatchObject({
+		status: 'errored',
+		lastError: accountSuspendedMessage,
 	})
 })
 
