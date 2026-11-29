@@ -300,3 +300,83 @@ render(html, useState);
 		/unresolved bare package imports after bundling \("@preact\/signals"\)[\s\S]*kody\.app\.client\.externals/,
 	)
 })
+
+test('buildKodyAppClientBundle ships each .wasm?url import as a content-addressed module', async () => {
+	const wasmBytes = new Uint8Array([
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+	])
+	mockModule.createWorker.mockReset()
+	mockModule.createWorker.mockImplementation(
+		async (options: {
+			__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: Array<{
+				name: string
+				setup: (build: unknown) => void
+			}>
+		}) => {
+			const plugin =
+				options.__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired.find(
+					(candidate) => candidate.name === 'kody-wasm-url',
+				)!
+			let resolveWasm:
+				| ((args: Record<string, unknown>) => Promise<unknown>)
+				| undefined
+			plugin.setup({
+				onResolve: (_options: unknown, callback: typeof resolveWasm) => {
+					resolveWasm = callback
+				},
+				onLoad: () => {},
+			})
+			await resolveWasm!({
+				path: './add.wasm?url',
+				kind: 'import-statement',
+				resolveDir: 'src',
+			})
+			return { mainModule: 'bundle.js', modules: { 'bundle.js': 'run()' } }
+		},
+	)
+	const bundle = await buildKodyAppClientBundle({
+		sourceFiles: {
+			'package.json': packageJson,
+			'src/client.ts': "import url from './add.wasm?url'\nrun(url)",
+			'src/add.wasm': String.fromCharCode(...wasmBytes),
+		},
+		entryPoint: './src/client.ts',
+	})
+	const wasmPaths = Object.keys(bundle.modules).filter((path) =>
+		path.endsWith('.wasm'),
+	)
+	expect(wasmPaths).toEqual([
+		expect.stringMatching(/^\.__kody_wasm__\/[0-9a-f]{64}\.wasm$/),
+	])
+	expect(
+		new Uint8Array(
+			(bundle.modules[wasmPaths[0]!] as { wasm: ArrayBuffer }).wasm,
+		),
+	).toEqual(wasmBytes)
+})
+
+test('buildKodyAppClientBundle needs env to read browser kody.wasm externals', async () => {
+	mockBundledOutput('run()')
+	const sha256 = 'a'.repeat(64)
+	await expect(
+		buildKodyAppClientBundle({
+			sourceFiles: {
+				'package.json': JSON.stringify({
+					...JSON.parse(packageJson),
+					kody: {
+						...JSON.parse(packageJson).kody,
+						wasm: {
+							'./vendor/engine.wasm': {
+								url: 'https://cdn.example.com/engine.wasm',
+								sha256,
+								target: 'client',
+							},
+						},
+					},
+				}),
+				'src/client.ts': 'run()',
+			},
+			entryPoint: './src/client.ts',
+		}),
+	).rejects.toThrow(/needs the stored kody\.wasm externals/)
+})

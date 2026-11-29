@@ -2267,10 +2267,30 @@ Without the org flag, publish and `kody dev check` fail with
 `Cannot import "./x.wasm": A server .wasm import needs WebAssembly support, which is in early access ...`,
 naming the importing file.
 
-Browser `kody.app.client` bundles cannot import `.wasm` yet. Put the file in
-`kody.app.assets` (served as `application/wasm`) and load it with
-`WebAssembly.instantiateStreaming(fetch(<asset URL>))`, building the URL from
-`packageContext.assetBasePath` as in the asset examples above.
+The browser `kody.app.client` bundle imports Wasm as a URL with `?url` and
+instantiates it itself:
+
+```ts
+import engineUrl from './engine.wasm?url'
+
+const { instance } = await WebAssembly.instantiateStreaming(
+	fetch(engineUrl),
+	{},
+)
+```
+
+Add `declare module '*.wasm?url' { const url: string; export default url }` for
+types. The URL points at `<assetBasePath>/wasm/<sha256>.wasm`, next to the
+compiled client module, so it holds on any mount. Published apps serve it as
+`application/wasm` with `Cache-Control: private, max-age=31536000, immutable`
+and the SHA-256 as the ETag; `kody dev` serves it with `no-store`. A plain
+`import x from './x.wasm'` in the client is an error that names `?url`, because
+a browser bundle cannot hold a compiled module. Browser Wasm shares the server
+checks and the 16 MiB per module and 32 MiB per package caps, and publish checks
+note any browser binary over 2 MiB, which every first visit downloads.
+`kody.wasm` entries with `target: "client"` or `"both"` work in the client the
+same way. If your app sends a `Content-Security-Policy`, its `script-src` needs
+`'wasm-unsafe-eval'` for the browser to compile Wasm.
 
 ## Same-origin proxy
 

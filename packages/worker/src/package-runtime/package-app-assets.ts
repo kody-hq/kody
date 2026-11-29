@@ -27,6 +27,11 @@ import {
 	persistPublishedBundleArtifact,
 } from './published-bundle-artifacts.ts'
 import { assertPublishedSourceCanRebuildWithoutInstallingDeps } from './published-source-dependencies.ts'
+import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
+import {
+	bundledWasmModulePath,
+	clientWasmAssetDirectory,
+} from '@kody-internal/shared/wasm-bundle-plugin.ts'
 
 /**
  * Platform-served static surface of a hosted package app.
@@ -37,6 +42,9 @@ import { assertPublishedSourceCanRebuildWithoutInstallingDeps } from './publishe
  * - `client.<hash>.js` — the browser ESM built from `kody.app.client`,
  *   served with immutable caching because the hash is in the URL. Only the
  *   current artifact's exact name matches; anything else falls through.
+ * - `wasm/<sha256>.wasm` — a WebAssembly file the client imports with
+ *   `?url`, served from the current artifact with the same immutable
+ *   caching; the hash is the ETag.
  * - `__version.json` — the current `clientModuleUrl`, `assetBasePath`, and
  *   published commit, never cached, so a service worker or page script can
  *   discover the fingerprinted URL instead of hardcoding a hash.
@@ -52,6 +60,9 @@ const packageAppAssetsPathPrefix = `/${packageAppAssetsPathSegment}/`
 const clientModuleCacheControl = 'private, max-age=31536000, immutable'
 const staticAssetCacheControl = 'private, max-age=300'
 const versionAssetCacheControl = 'private, no-cache'
+const clientWasmAssetPattern = new RegExp(
+	`^${clientWasmAssetDirectory}/([0-9a-f]{64})\\.wasm$`,
+)
 
 export type PackageAppClientArtifact = {
 	mainModule: string
@@ -196,6 +207,7 @@ async function resolvePackageAppClientArtifactUncached(input: {
 		bundleLabel: `Saved package app client "${input.savedPackage.kodyId}"`,
 	})
 	const compiled = await buildKodyAppClientBundle({
+		env: input.env,
 		sourceFiles,
 		entryPoint: rebuildEntry,
 	})
@@ -363,6 +375,23 @@ export async function servePackageAppAssetRequest(input: {
 				? `"${publishedCommit}:${artifact?.mainModule ?? 'no-client'}"`
 				: null,
 		})
+	}
+	const clientWasmSha256 = clientWasmAssetPattern.exec(input.relativePath)?.[1]
+	if (getPackageAppClientEntryPath(input.manifest) && clientWasmSha256) {
+		const artifact = await resolvePackageAppClientArtifact(input)
+		const module = artifact?.modules[bundledWasmModulePath(clientWasmSha256)]
+		if (typeof module === 'object' && module.wasm !== undefined) {
+			const denied = await loadPackageWasmDeniedSha256s(input.env)
+			if (denied.has(clientWasmSha256)) return assetNotFound()
+			return createAssetResponse({
+				request: input.request,
+				body: new Uint8Array(module.wasm),
+				contentType: 'application/wasm',
+				cacheControl: clientModuleCacheControl,
+				etag: `"${clientWasmSha256}"`,
+			})
+		}
+		// Not in the current publish: fall through like a stale client hash.
 	}
 	if (
 		getPackageAppClientEntryPath(input.manifest) &&
