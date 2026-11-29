@@ -545,6 +545,9 @@ function publishItemState(
 
 function capabilityKey(entry: CapabilitySetEntry) {
 	if (entry.kind === 'realtime') return 'realtime:anonymous'
+	if (entry.kind === 'profile-grant') {
+		return `profile-grant:${entry.profileGrant?.resourceType ?? ''}:${entry.profileGrant?.resourceId ?? ''}`
+	}
 	return entry.kind === 'credential'
 		? `credential:${entry.credentialId ?? entry.name ?? ''}`
 		: `storage:${entry.storageId ?? ''}`
@@ -568,6 +571,9 @@ function readApprovedEntries(json: string | null): Array<CapabilitySetEntry> {
 
 function describeCapabilityEntry(entry: CapabilitySetEntry) {
 	if (entry.kind === 'storage') return 'Package storage'
+	if (entry.kind === 'profile-grant') {
+		return `The app may use ${(entry.profileGrant?.permissions ?? []).join(', ')} on ${entry.profileGrant?.resourceType ?? 'resource'} ${entry.profileGrant?.resourceId ?? ''}`
+	}
 	if (entry.kind === 'realtime') return describeAnonymousRealtime(entry)
 	const hosts =
 		entry.hosts.length > 0 ? entry.hosts.join(', ') : 'no hosts listed'
@@ -583,6 +589,7 @@ function capabilityEntrySignature(entry: CapabilitySetEntry) {
 		entry.placement ?? null,
 		entry.storageId ?? null,
 		entry.anonymousRealtime ?? null,
+		entry.profileGrant ?? null,
 		entry.via,
 	])
 }
@@ -617,7 +624,9 @@ export function capabilityGrantLines(
 				? 'Storage'
 				: entry.kind === 'realtime'
 					? 'Anonymous realtime'
-					: (entry.name ?? entry.credentialId ?? 'Credential'),
+					: entry.kind === 'profile-grant'
+						? 'App access'
+						: (entry.name ?? entry.credentialId ?? 'Credential'),
 		where: entry.via.length > 1 ? `Reached via ${entry.via.join(' → ')}` : null,
 		kind: entry.kind === 'credential' ? kindLabel(entry.credentialKind) : null,
 		provider: null,

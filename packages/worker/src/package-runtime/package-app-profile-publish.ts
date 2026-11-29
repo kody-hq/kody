@@ -30,6 +30,7 @@ import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { declaredCapabilitiesOf } from './package-app-effective-capabilities.ts'
+import type { RequestedProfileGrant } from '#worker/profiles/rules.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
 	packageAppProfileIsCurrent,
@@ -38,8 +39,10 @@ import {
 import {
 	ensurePackageAppProfile,
 	isPackageAppProfileEnabled,
+	loadPackageAppProfile,
 	loadPublisherAccess,
 	PackageAppProfileGrantsMissingError,
+	recordPackageAppProfileGrantNeeds,
 	packageAppProfileNeeds,
 	type PackageAppProfileMissing,
 	replacePackageAppProfileGrants,
@@ -191,25 +194,16 @@ export async function reconcilePackageAppProfile(input: {
 		}),
 	})
 	const now = new Date().toISOString()
-	if (scan.status === 'uncertain' || savedPackage?.isInternetVisible) {
-		const { profileId } = await ensurePackageAppProfile({
-			db,
-			orgId,
-			packageId,
-			publisherId: input.publisherId,
-			now,
-		})
-		return {
-			status: 'needs-approval',
-			profileId,
-			reasons:
-				scan.status === 'uncertain'
-					? scan.reasons
-					: [
-							'The app is visible on the internet, so an owner approves its access.',
-						],
-		}
-	}
+	// An uncertain scan falls back to the declared names (the outer cap), and
+	// the owner approves what they reach.
+	const approvalReasons =
+		scan.status === 'uncertain'
+			? scan.reasons
+			: savedPackage?.isInternetVisible
+				? [
+						'The app is visible on the internet, so an owner approves its access.',
+					]
+				: null
 	// Stored credential needs still describe the serving version until this
 	// one serves, so read this version's needs from its files.
 	const own = packageSourceFiles({ source, files: input.files })
@@ -242,7 +236,10 @@ export async function reconcilePackageAppProfile(input: {
 	const needs = packageAppProfileNeeds({
 		orgId,
 		packageId,
-		capabilities: scan.capabilities,
+		capabilities:
+			scan.status === 'clean'
+				? scan.capabilities
+				: declaredCapabilitiesOf(manifest),
 		surfacePermissionOf: (name) =>
 			registry.capabilityMap[name]?.orgPermission ?? null,
 		capabilityEntries: computed.capabilitySet.entries,
@@ -280,6 +277,16 @@ export async function reconcilePackageAppProfile(input: {
 		publisherId: input.publisherId,
 		now,
 	})
+	await recordPackageAppProfileGrantNeeds({
+		db,
+		orgId,
+		packageId,
+		commit: input.publishedCommit,
+		grants: resolved.grants,
+	})
+	if (approvalReasons) {
+		return { status: 'needs-approval', profileId, reasons: approvalReasons }
+	}
 	const added = await replacePackageAppProfileGrants({
 		db,
 		orgId,
@@ -288,19 +295,40 @@ export async function reconcilePackageAppProfile(input: {
 		grants: resolved.grants,
 		now,
 	})
-	for (const grant of added) {
+	await auditAddedProfileGrants({
+		env,
+		orgId,
+		packageId,
+		profileId,
+		actorUserId: input.publisherId,
+		commit: input.publishedCommit,
+		added,
+	})
+	return { status: 'granted', profileId, added: added.length }
+}
+
+async function auditAddedProfileGrants(input: {
+	env: Env
+	orgId: string
+	packageId: string
+	profileId: string
+	actorUserId: string
+	commit: string
+	added: ReadonlyArray<RequestedProfileGrant>
+}) {
+	for (const grant of input.added) {
 		try {
 			await logOrgAuditEvent({
-				env,
-				orgId,
+				env: input.env,
+				orgId: input.orgId,
 				action: packageAppProfileGrantAddedAuditAction,
 				result: 'success',
-				actorUserId: input.publisherId,
+				actorUserId: input.actorUserId,
 				resourceType: 'package',
-				resourceId: packageId,
+				resourceId: input.packageId,
 				details: {
-					profileId,
-					commit: input.publishedCommit,
+					profileId: input.profileId,
+					commit: input.commit,
 					grantResourceType: grant.resourceType,
 					grantResourceId: grant.resourceId,
 					permissions: grant.permissions,
@@ -310,7 +338,82 @@ export async function reconcilePackageAppProfile(input: {
 			console.error('package-app-profile-audit-failed', error)
 		}
 	}
-	return { status: 'granted', profileId, added: added.length }
+}
+
+/**
+ * Give the app's profile the grants an owner approved with its capability
+ * set. Each must still be one its publisher holds live; a missing one fails
+ * the approval, naming it. Visitors never reach this: only owners approve.
+ */
+export async function applyApprovedPackageAppProfileGrants(input: {
+	env: Env
+	orgId: string
+	packageId: string
+	commit: string
+	approvedByUserId: string
+	grants: ReadonlyArray<RequestedProfileGrant>
+}): Promise<
+	| { status: 'skipped' }
+	| { status: 'granted'; added: number }
+	| { status: 'missing'; missing: Array<PackageAppProfileMissing> }
+> {
+	const db = input.env.APP_DB
+	const row = await db
+		.prepare(
+			`SELECT published_by_person_id FROM package_app_authority
+			 WHERE package_id = ? AND owner_id = ?`,
+		)
+		.bind(input.packageId, input.orgId)
+		.first<{ published_by_person_id: string | null }>()
+	const publisherId = row?.published_by_person_id?.trim()
+	if (!publisherId) return { status: 'skipped' }
+	const profile = await loadPackageAppProfile({
+		db,
+		orgId: input.orgId,
+		packageId: input.packageId,
+		publisherId,
+	})
+	if (profile.status !== 'ready') return { status: 'skipped' }
+	const publisherAccess = await loadPublisherAccess({
+		env: input.env,
+		orgId: input.orgId,
+		publisherId,
+	})
+	if (!publisherAccess) {
+		return {
+			status: 'missing',
+			missing: [{ label: 'this org', permission: 'org:read' }],
+		}
+	}
+	const resolved = resolvePackageAppProfileNeeds({
+		needs: input.grants.map((grant) => ({
+			...grant,
+			orgId: input.orgId,
+			label: `${grant.resourceType} ${grant.resourceId}`,
+		})),
+		publisherAccess,
+	})
+	if (resolved.missing.length > 0) {
+		return { status: 'missing', missing: resolved.missing }
+	}
+	const added = await replacePackageAppProfileGrants({
+		db,
+		orgId: input.orgId,
+		profileId: profile.profileId,
+		publisherId,
+		grants: resolved.grants,
+		now: new Date().toISOString(),
+	})
+	await auditAddedProfileGrants({
+		env: input.env,
+		orgId: input.orgId,
+		packageId: input.packageId,
+		profileId: profile.profileId,
+		actorUserId: input.approvedByUserId,
+		commit: input.commit,
+		added,
+	})
+	return { status: 'granted', added: added.length }
 }
 
 /**

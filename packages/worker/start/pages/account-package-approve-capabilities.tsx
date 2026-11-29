@@ -92,6 +92,14 @@ function approveCapabilitiesDetailItems(
 					<IdValue value={entry.credentialId} label={`${name} credential ID`} />
 				),
 			})
+		} else if (entry.kind === 'profile-grant' && entry.profileGrant) {
+			const grant = entry.profileGrant
+			const label = `App access: ${grant.permissions.join(', ')} on ${grant.resourceType}`
+			items.push({
+				key: `profile-grant:${grant.resourceType}:${grant.resourceId}`,
+				label,
+				value: <IdValue value={grant.resourceId} label={label} />,
+			})
 		} else if (entry.kind === 'storage' && entry.storageId) {
 			const dependency = reachingDependency(entry)
 			const label = dependency

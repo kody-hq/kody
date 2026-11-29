@@ -17,9 +17,10 @@ export type CapabilityCredentialSource = 'need' | 'mount' | 'grant' | 'package'
 export type CapabilitySetEntry = {
 	/**
 	 * `realtime` is the app's `kody.app.realtime.anonymous` opt-in: sockets
-	 * from visitors who are not signed in to the owning org.
+	 * from visitors who are not signed in to the owning org. `profile-grant`
+	 * is a grant this version's app profile needs (ADR 0104).
 	 */
-	kind: 'credential' | 'storage' | 'realtime'
+	kind: 'credential' | 'storage' | 'realtime' | 'profile-grant'
 	/** Stable credential id (#3442). Required when kind is credential. */
 	credentialId?: string
 	/** Display name only; never part of the fingerprint. */
@@ -45,6 +46,14 @@ export type CapabilitySetEntry = {
 	storageId?: string
 	/** Anonymous realtime mode when kind is realtime. */
 	anonymousRealtime?: PackageAppAnonymousRealtimeMode
+	/** The grant when kind is profile-grant. */
+	profileGrant?: PackageAppProfileGrantEntry
+}
+
+export type PackageAppProfileGrantEntry = {
+	resourceType: string
+	resourceId: string
+	permissions: Array<string>
 }
 
 export type CapabilitySet = {
@@ -62,6 +71,7 @@ type CanonicalFingerprintEntry = {
 	ownerCredentialForVisitors?: true
 	storageId?: string
 	anonymousRealtime?: PackageAppAnonymousRealtimeMode
+	profileGrant?: PackageAppProfileGrantEntry
 }
 
 function sortHosts(hosts: ReadonlyArray<string>) {
@@ -86,6 +96,17 @@ function toCanonicalEntry(
 						ownerCredentialForVisitors: true as const,
 					}
 				: {}),
+		}
+	}
+	if (entry.kind === 'profile-grant') {
+		return {
+			kind: 'profile-grant',
+			hosts: [],
+			profileGrant: {
+				resourceType: entry.profileGrant?.resourceType ?? '',
+				resourceId: entry.profileGrant?.resourceId ?? '',
+				permissions: [...(entry.profileGrant?.permissions ?? [])].sort(),
+			},
 		}
 	}
 	if (entry.kind === 'realtime') {

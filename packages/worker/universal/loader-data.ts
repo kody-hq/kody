@@ -2678,7 +2678,7 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 	publishedCommit: string | null
 	fingerprint: string
 	entries: Array<{
-		kind: 'credential' | 'storage' | 'realtime'
+		kind: 'credential' | 'storage' | 'realtime' | 'profile-grant'
 		credentialId?: string
 		name?: string
 		/** How the package reaches the credential: need, mount, grant, or package. */
@@ -2694,6 +2694,12 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 		storageId?: string
 		/** `kody.app.realtime.anonymous` when kind is realtime. */
 		anonymousRealtime?: 'receive' | 'two-way'
+		/** A grant the app's profile needs, when kind is profile-grant. */
+		profileGrant?: {
+			resourceType: string
+			resourceId: string
+			permissions: Array<string>
+		}
 	}>
 	/**
 	 * Declared `kody.credentials` needs no credential fills yet. Not part of the

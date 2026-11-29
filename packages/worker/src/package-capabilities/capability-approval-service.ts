@@ -37,6 +37,8 @@ import {
 	type PackageApprovalRequest,
 } from './approval-requests-repo.ts'
 import { enqueueWentPublicApproval } from './went-public-approval.ts'
+import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
+import type { RequestedProfileGrant } from '#worker/profiles/rules.ts'
 
 export type CapabilityApprovalSummary = {
 	capabilitySet: CapabilitySet
@@ -168,6 +170,30 @@ export async function approvePackageCapabilitySet(input: {
 		throw new CapabilityApprovalError(
 			'The capability set changed since you loaded this page. Reload, review the updated summary, and approve again.',
 		)
+	}
+
+	const profileGrants = summary.capabilitySet.entries.flatMap((entry) =>
+		entry.kind === 'profile-grant' && entry.profileGrant
+			? [entry.profileGrant]
+			: [],
+	)
+	if (profileGrants.length > 0) {
+		const { applyApprovedPackageAppProfileGrants } =
+			await import('#worker/package-runtime/package-app-profile-publish.ts')
+		const applied = await applyApprovedPackageAppProfileGrants({
+			env: input.env,
+			orgId: input.ownerUserId,
+			packageId: input.savedPackage.id,
+			commit: summary.publishedCommit,
+			approvedByUserId: input.actorUserId,
+			grants: profileGrants as Array<RequestedProfileGrant>,
+		})
+		if (applied.status === 'missing') {
+			throw new CapabilityApprovalError(
+				new PackageAppProfileGrantsMissingError({ missing: applied.missing })
+					.message,
+			)
+		}
 	}
 
 	const existing = await findPackageCapabilityApprovalByFingerprint(
