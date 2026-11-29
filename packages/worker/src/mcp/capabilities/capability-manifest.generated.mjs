@@ -9062,6 +9062,49 @@ export const capabilityManifest = {
 														"modulesTruncated": {
 															"type": "boolean"
 														},
+														"wasmModules": {
+															"type": "array",
+															"items": {
+																"type": "object",
+																"properties": {
+																	"sha256": {
+																		"type": "string"
+																	},
+																	"byteSize": {
+																		"type": "number"
+																	},
+																	"storage": {
+																		"type": "string",
+																		"enum": [
+																			"inline",
+																			"r2",
+																			"artifact"
+																		]
+																	},
+																	"imports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	},
+																	"exports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	}
+																},
+																"required": [
+																	"sha256",
+																	"byteSize",
+																	"storage",
+																	"imports",
+																	"exports"
+																],
+																"additionalProperties": false
+															},
+															"description": "Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes)."
+														},
 														"sizeBytes": {
 															"type": [
 																"number",
@@ -9102,6 +9145,7 @@ export const capabilityManifest = {
 														"bundleSha256",
 														"moduleCount",
 														"modulesTruncated",
+														"wasmModules",
 														"sizeBytes",
 														"modules"
 													],
@@ -9221,6 +9265,49 @@ export const capabilityManifest = {
 														"modulesTruncated": {
 															"type": "boolean"
 														},
+														"wasmModules": {
+															"type": "array",
+															"items": {
+																"type": "object",
+																"properties": {
+																	"sha256": {
+																		"type": "string"
+																	},
+																	"byteSize": {
+																		"type": "number"
+																	},
+																	"storage": {
+																		"type": "string",
+																		"enum": [
+																			"inline",
+																			"r2",
+																			"artifact"
+																		]
+																	},
+																	"imports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	},
+																	"exports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	}
+																},
+																"required": [
+																	"sha256",
+																	"byteSize",
+																	"storage",
+																	"imports",
+																	"exports"
+																],
+																"additionalProperties": false
+															},
+															"description": "Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes)."
+														},
 														"sizeBytes": {
 															"type": [
 																"number",
@@ -9261,6 +9348,7 @@ export const capabilityManifest = {
 														"bundleSha256",
 														"moduleCount",
 														"modulesTruncated",
+														"wasmModules",
 														"sizeBytes",
 														"modules"
 													],
@@ -9413,6 +9501,49 @@ export const capabilityManifest = {
 														"modulesTruncated": {
 															"type": "boolean"
 														},
+														"wasmModules": {
+															"type": "array",
+															"items": {
+																"type": "object",
+																"properties": {
+																	"sha256": {
+																		"type": "string"
+																	},
+																	"byteSize": {
+																		"type": "number"
+																	},
+																	"storage": {
+																		"type": "string",
+																		"enum": [
+																			"inline",
+																			"r2",
+																			"artifact"
+																		]
+																	},
+																	"imports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	},
+																	"exports": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	}
+																},
+																"required": [
+																	"sha256",
+																	"byteSize",
+																	"storage",
+																	"imports",
+																	"exports"
+																],
+																"additionalProperties": false
+															},
+															"description": "Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes)."
+														},
 														"sizeBytes": {
 															"type": [
 																"number",
@@ -9434,6 +9565,7 @@ export const capabilityManifest = {
 														"bundleSha256",
 														"moduleCount",
 														"modulesTruncated",
+														"wasmModules",
 														"sizeBytes"
 													],
 													"additionalProperties": false
@@ -9543,7 +9675,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageArtifactEvidenceInput = {\n\t/** Saved package id (UUID) of any owner. */\n\tpackageId?: string\n\t/** Scoped package name, @owner/name. */\n\tpackageName?: string\n\t/** Targets per page (default 10, max 20). */\n\tlimit?: number\n\t/** page.nextCursor from the previous page. Refused when the package state changed between pages; restart without a cursor. */\n\tcursor?: string\n}",
-					"outputTypeDefinition": "type AdminPackageArtifactEvidenceOutput = {\n\tpackage: {\n\tpackageId: string\n\tname: string\n\townerId: string\n\tsourceId: string\n}\n\tsource: {\n\tpublishedCommit: string | null\n\tservingCommit: string | null\n\tservingArtifactCommit: string | null\n} | null\n\tmanifest: {\n\t/** Declared targets come from the KV manifest snapshot only (never recovered or written on read). snapshot_missing and unavailable fall back to identity rows and jobs. */\n\tstatus: \"loaded\" | \"snapshot_missing\" | \"unavailable\"\n\t/** Commit the declared targets were read from (the serving commit). */\n\tcommit: string | null\n}\n\ttargets: Array<{\n\tkey: string\n\tkind: \"app\" | \"app-client\" | \"importable-module\" | \"job\" | \"module\"\n\tartifactName: string | null\n\tentryPoint: string | null\n\t/** Declared by the serving-commit manifest. */\n\tdeclared: boolean\n\t/** Which source pointer the runtime reader passes. */\n\tselector: \"serving_commit\" | \"serving_artifact_commit\"\n\t/** Newest-build identity row (published_bundle_artifacts). */\n\tidentityRow: {\n\tbuiltFromCommit: string\n\tbuiltFromCommitValid: boolean\n\tupdatedAt: string\n} | null\n\t/** Payload a runtime reader selects for this target. */\n\tselected: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\tsizeBytes: number | null\n\tmodules: Array<{\n\tpath: string\n\tsha256: string\n}>\n} | null\n\t/** Stored bytes runtime serves: the app publish-time worker template (read first), the identity-row path, or none. */\n\tservedFrom: \"template\" | \"identity_row\" | \"none\"\n\truntimeLoads: boolean\n\t/** App only: publish-time worker template payload. */\n\ttemplate: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\tsizeBytes: number | null\n\tmodules: Array<{\n\tpath: string\n\tsha256: string\n}>\n} | null\n\t/** App client only: template client pointer (picks the client module URL; bytes still come from selected). */\n\tclientPointer: {\n\tkvKey: string\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmainModule: string | null\n\tmatchesSelectedMainModule: boolean | null\n} | null\n\t/** Payload at the newest identity row commit, only when it differs from the selected commit. */\n\tnewestRow: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\tsizeBytes: number | null\n} | null\n\tselectedMatchesNewestRowBytes: boolean | null\n\tjobs: Array<{\n\tjobId: string\n\tenabled: boolean\n\trecordedCommit: string | null\n}>\n}>\n\tpage: {\n\ttotal: number\n\toffset: number\n\tlimit: number\n\treturned: number\n\tnextCursor: string | null\n\tstateFingerprint: string\n}\n}"
+					"outputTypeDefinition": "type AdminPackageArtifactEvidenceOutput = {\n\tpackage: {\n\tpackageId: string\n\tname: string\n\townerId: string\n\tsourceId: string\n}\n\tsource: {\n\tpublishedCommit: string | null\n\tservingCommit: string | null\n\tservingArtifactCommit: string | null\n} | null\n\tmanifest: {\n\t/** Declared targets come from the KV manifest snapshot only (never recovered or written on read). snapshot_missing and unavailable fall back to identity rows and jobs. */\n\tstatus: \"loaded\" | \"snapshot_missing\" | \"unavailable\"\n\t/** Commit the declared targets were read from (the serving commit). */\n\tcommit: string | null\n}\n\ttargets: Array<{\n\tkey: string\n\tkind: \"app\" | \"app-client\" | \"importable-module\" | \"job\" | \"module\"\n\tartifactName: string | null\n\tentryPoint: string | null\n\t/** Declared by the serving-commit manifest. */\n\tdeclared: boolean\n\t/** Which source pointer the runtime reader passes. */\n\tselector: \"serving_commit\" | \"serving_artifact_commit\"\n\t/** Newest-build identity row (published_bundle_artifacts). */\n\tidentityRow: {\n\tbuiltFromCommit: string\n\tbuiltFromCommitValid: boolean\n\tupdatedAt: string\n} | null\n\t/** Payload a runtime reader selects for this target. */\n\tselected: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\t/** Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes). */\n\twasmModules: Array<{\n\tsha256: string\n\tbyteSize: number\n\tstorage: \"inline\" | \"r2\" | \"artifact\"\n\timports: Array<string>\n\texports: Array<string>\n}>\n\tsizeBytes: number | null\n\tmodules: Array<{\n\tpath: string\n\tsha256: string\n}>\n} | null\n\t/** Stored bytes runtime serves: the app publish-time worker template (read first), the identity-row path, or none. */\n\tservedFrom: \"template\" | \"identity_row\" | \"none\"\n\truntimeLoads: boolean\n\t/** App only: publish-time worker template payload. */\n\ttemplate: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\t/** Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes). */\n\twasmModules: Array<{\n\tsha256: string\n\tbyteSize: number\n\tstorage: \"inline\" | \"r2\" | \"artifact\"\n\timports: Array<string>\n\texports: Array<string>\n}>\n\tsizeBytes: number | null\n\tmodules: Array<{\n\tpath: string\n\tsha256: string\n}>\n} | null\n\t/** App client only: template client pointer (picks the client module URL; bytes still come from selected). */\n\tclientPointer: {\n\tkvKey: string\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmainModule: string | null\n\tmatchesSelectedMainModule: boolean | null\n} | null\n\t/** Payload at the newest identity row commit, only when it differs from the selected commit. */\n\tnewestRow: {\n\t/** Commit this KV key is keyed by. */\n\tcommit: string | null\n\t/** KV key the reader reads. Null when the stored identity-row key is not the derived commit-keyed form (kvKeyDerived false). */\n\tkvKey: string | null\n\tkvKeyDerived: boolean\n\tstatus: \"valid\" | \"missing\" | \"malformed\" | \"identity_mismatch\" | \"kv_unavailable\"\n\tmalformedReason: \"invalid_json\" | \"not_object\" | \"unsupported_version\" | \"invalid_modules\" | null\n\t/** Identity fields the payload disagrees on (names only). */\n\tidentityMismatchFields: Array<string>\n\t/** publishedCommit embedded in the payload, when it is a commit SHA. */\n\tembeddedCommit: string | null\n\tembeddedCommitMatches: boolean | null\n\tmainModule: string | null\n\tmainModuleSha256: string | null\n\t/** SHA-256 over the main module name and sorted module path/hash pairs. */\n\tbundleSha256: string | null\n\tmoduleCount: number | null\n\tmodulesTruncated: boolean\n\t/** Distinct Wasm binaries the modules point at, with size, storage, and import/export names (never bytes). */\n\twasmModules: Array<{\n\tsha256: string\n\tbyteSize: number\n\tstorage: \"inline\" | \"r2\" | \"artifact\"\n\timports: Array<string>\n\texports: Array<string>\n}>\n\tsizeBytes: number | null\n} | null\n\tselectedMatchesNewestRowBytes: boolean | null\n\tjobs: Array<{\n\tjobId: string\n\tenabled: boolean\n\trecordedCommit: string | null\n}>\n}>\n\tpage: {\n\ttotal: number\n\toffset: number\n\tlimit: number\n\treturned: number\n\tnextCursor: string | null\n\tstateFingerprint: string\n}\n}"
 				},
 				{
 					"name": "adminPackageJobAttributionRepair",
