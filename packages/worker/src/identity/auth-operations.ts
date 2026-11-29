@@ -2,6 +2,7 @@ import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import { findSoftDeletedAccountsHoldingEmail } from '#worker/identity/deleted-account-identity-release.ts'
 import { createDeletedAccountReleaseVerification } from '#app/email-claim-release.ts'
 import { authOperationResult } from './auth-operation-result.ts'
+import { isUsablePasswordHash } from '#worker/identity/usable-password.ts'
 import {
 	findRestorableDeletedAccountByEmail,
 	startAccountRecovery,
@@ -808,10 +809,15 @@ export async function authenticateWebsite({
 	const liveUserRecord = userRecord?.deleted_at ? null : userRecord
 	// One derivation for every address, so timing does not tell a deleted
 	// account from an unknown one.
-	const passwordMatches = await verifyPassword(
-		normalizedPassword,
-		userRecord?.password_hash ?? dummyPasswordHash,
-	)
+	const storedHash =
+		userRecord && isUsablePasswordHash(userRecord.password_hash)
+			? userRecord.password_hash
+			: null
+	const passwordMatches =
+		(await verifyPassword(
+			normalizedPassword,
+			storedHash ?? dummyPasswordHash,
+		)) && storedHash !== null
 	const passwordValid = Boolean(liveUserRecord) && passwordMatches
 	if (userRecord?.deleted_at && passwordMatches) {
 		// A correct password for a deleted account opens the restore page,

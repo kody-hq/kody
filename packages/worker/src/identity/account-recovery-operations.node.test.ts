@@ -459,3 +459,15 @@ test('a google identity linked to a live account signs in there, not into a dele
 		),
 	).toBe(true)
 })
+
+test('a deleted account with no usable password reads as any failed password sign-in', async () => {
+	const { sqlite, env } = await seedDeletedAccount()
+	sqlite.exec(
+		`UPDATE users SET password_hash = 'oauth_created_no_usable_password' WHERE id = 7;`,
+	)
+
+	const login = await passwordLogin(env, 'oauth_created_no_usable_password')
+
+	expect(login.status).toBe(401)
+	expect(recoveryCookieFrom(login.headers)).toBe('')
+})
