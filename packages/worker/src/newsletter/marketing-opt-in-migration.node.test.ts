@@ -244,3 +244,80 @@ test('marketing opt-in migration mirrors writes the previous Worker makes before
 		},
 	])
 })
+
+test('cleanup migration drops the What’s New schema and keeps every marketing choice', () => {
+	const sqlite = new DatabaseSync(':memory:')
+	sqlite.exec(
+		`CREATE TABLE users (id INTEGER PRIMARY KEY, stable_user_id TEXT NOT NULL);`,
+	)
+	sqlite.exec(systemEmailSendsTable)
+	for (const name of [
+		'0300-system-email-send-keys.sql',
+		'0268-whats-new-email-opt-in.sql',
+		'0278-whats-new-consent-outbox.sql',
+	]) {
+		sqlite.exec(migration(name))
+	}
+	sqlite.exec(`
+		INSERT INTO users (id, stable_user_id, whats_new_email_opt_in, whats_new_email_opt_in_updated_at, whats_new_email_opt_in_source)
+			VALUES (1, 'in', 1, '2026-11-01T00:00:00.000Z', 'signup'), (2, 'never', 0, NULL, NULL);
+	`)
+	sqlite.exec(migration('0305-marketing-email-opt-in.sql'))
+	sqlite.exec(`
+		INSERT INTO users (id, stable_user_id, marketing_email_opt_in, marketing_email_opt_in_updated_at, marketing_email_opt_in_source)
+			VALUES (3, 'new-worker', 1, '2026-11-29T01:00:00.000Z', 'settings');
+		INSERT INTO marketing_consent_outbox (id, recipient_id, opted_in, source, occurred_at, attempts, created_at)
+			VALUES ('pending', 'new-worker', 1, 'settings', '2026-11-29T01:00:00.000Z', 0, '2026-11-29T01:00:01.000Z');
+		INSERT INTO system_email_send_keys (kind, idempotency_key, recipient, state, created_at, updated_at)
+			VALUES ('whats_new', 'newsletter:c:1', 'x@example.com', 'sent', '2026-11-29T00:00:00.000Z', '2026-11-29T00:00:00.000Z');
+	`)
+	sqlite.exec(migration('0307-drop-whats-new-consent.sql'))
+
+	expect(
+		sqlite
+			.prepare(
+				`SELECT stable_user_id, marketing_email_opt_in, marketing_email_opt_in_source FROM users ORDER BY id`,
+			)
+			.all(),
+	).toEqual([
+		{
+			stable_user_id: 'in',
+			marketing_email_opt_in: 1,
+			marketing_email_opt_in_source: 'signup',
+		},
+		{
+			stable_user_id: 'never',
+			marketing_email_opt_in: 0,
+			marketing_email_opt_in_source: null,
+		},
+		{
+			stable_user_id: 'new-worker',
+			marketing_email_opt_in: 1,
+			marketing_email_opt_in_source: 'settings',
+		},
+	])
+	expect(
+		sqlite
+			.prepare(
+				`SELECT name FROM pragma_table_info('users') WHERE name LIKE 'whats_new%'`,
+			)
+			.all(),
+	).toEqual([])
+	expect(
+		sqlite
+			.prepare(`SELECT name FROM sqlite_master WHERE name LIKE '%whats_new%'`)
+			.all(),
+	).toEqual([])
+	expect(
+		sqlite.prepare(`SELECT id FROM marketing_consent_outbox`).all(),
+	).toEqual([{ id: 'pending' }])
+	expect(
+		sqlite
+			.prepare(
+				`SELECT kind, idempotency_key, state FROM system_email_send_keys`,
+			)
+			.all(),
+	).toEqual([
+		{ kind: 'marketing', idempotency_key: 'newsletter:c:1', state: 'sent' },
+	])
+})
