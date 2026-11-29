@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -34,34 +38,41 @@ export const adminPackageCodemodRevertCapability = defineDomainCapability(
 		tags: ['codemod'],
 		inputSchema: adminPackageCodemodRevertInputSchema,
 		outputSchema: packageCodemodStepResultSchema,
-		async handler(args, ctx) {
-			return await auditAdminCapabilityInvocation(
-				ctx,
-				'adminPackageCodemodRevert',
-				async () => {
-					const priorRun = await getPackageCodemodRunById(
-						ctx.env.APP_DB,
-						args.revertOfRunId,
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminPackageCodemodRevert',
+						Effect.gen(function* () {
+							const priorRun = yield* legacy('getPackageCodemodRunById', () =>
+								getPackageCodemodRunById(ctx.env.APP_DB, args.revertOfRunId),
+							)
+							if (!priorRun) {
+								return yield* Effect.fail(
+									new McpCallerError(
+										`Package codemod run "${args.revertOfRunId}" was not found.`,
+									),
+								)
+							}
+							return yield* legacy('runFleetPackageCodemodStep', () =>
+								runFleetPackageCodemodStep(ctx, {
+									codemodId: priorRun.codemodId,
+									mode: 'revert',
+									filters: args.filters,
+									runId: args.runId,
+									cursor: args.cursor,
+									limit: args.limit,
+									revertOfRunId: args.revertOfRunId,
+								}),
+							)
+						}),
+						{
+							successReason: (result) =>
+								`codemod=${result.codemodId};run=${result.runId};revert_of=${args.revertOfRunId}`,
+						},
 					)
-					if (!priorRun) {
-						throw new McpCallerError(
-							`Package codemod run "${args.revertOfRunId}" was not found.`,
-						)
-					}
-					return await runFleetPackageCodemodStep(ctx, {
-						codemodId: priorRun.codemodId,
-						mode: 'revert',
-						filters: args.filters,
-						runId: args.runId,
-						cursor: args.cursor,
-						limit: args.limit,
-						revertOfRunId: args.revertOfRunId,
-					})
-				},
-				{
-					successReason: (result) =>
-						`codemod=${result.codemodId};run=${result.runId};revert_of=${args.revertOfRunId}`,
-				},
+				}),
 			)
 		},
 	},

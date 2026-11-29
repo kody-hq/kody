@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	auditEventCategories,
@@ -91,11 +95,17 @@ export const adminAuditLogQueryCapability = defineDomainCapability(
 		keywords: ['admin', 'audit', 'log', 'events', 'account metadata'],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminAuditLogQuery',
-				async () => queryAuditLog(ctx.env.AUDIT_DB, args),
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminAuditLogQuery',
+					Effect.gen(function* () {
+						return yield* legacy('queryAuditLog', () =>
+							queryAuditLog(ctx.env.AUDIT_DB, args),
+						)
+					}),
+				),
 			)
 		},
 	},

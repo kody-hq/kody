@@ -1,3 +1,8 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { recordMarketingConsentChange } from '#worker/newsletter/consent-outbox.ts'
 import {
@@ -50,11 +55,15 @@ export const adminMarketingDeliveryEventListCapability = defineDomainCapability(
 			),
 			next_cursor: z.string().nullable(),
 		}),
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminMarketingDeliveryEventList',
-				() => listMarketingDeliveryEvents({ db: ctx.env.APP_DB, ...args }),
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminMarketingDeliveryEventList',
+					legacy('listMarketingDeliveryEvents', () =>
+						listMarketingDeliveryEvents({ db: ctx.env.APP_DB, ...args }),
+					),
+				),
 			)
 		},
 	},
@@ -83,11 +92,15 @@ export const adminMarketingRecipientListCapability = defineDomainCapability(
 			),
 			next_cursor: z.string().nullable(),
 		}),
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminMarketingRecipientList',
-				() => listMarketingRecipients({ db: ctx.env.APP_DB, ...args }),
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminMarketingRecipientList',
+					legacy('listMarketingRecipients', () =>
+						listMarketingRecipients({ db: ctx.env.APP_DB, ...args }),
+					),
+				),
 			)
 		},
 	},
@@ -113,39 +126,50 @@ export const adminMarketingOptInSetCapability = defineDomainCapability(
 				),
 		}),
 		outputSchema: optInSchema.extend({ opt_in_updated_at: z.string() }),
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminMarketingOptInSet',
-				async () => {
-					if (args.occurred_at && Date.parse(args.occurred_at) > Date.now()) {
-						throw new Error('occurred_at must not be in the future.')
-					}
-					const result = await setMarketingOptIn({
-						db: ctx.env.APP_DB,
-						...args,
-					})
-					// `email_link` is the newsletter package reporting a choice it
-					// already recorded, so only admin changes are announced back.
-					const superseded =
-						args.occurred_at !== undefined &&
-						result.opt_in_updated_at !==
-							new Date(args.occurred_at).toISOString()
-					if (args.source === 'admin' && !superseded) {
-						await recordMarketingConsentChange({
-							env: ctx.env,
-							stableUserId: result.stable_user_id,
-							optedIn: result.opted_in,
-							source: 'admin',
-							occurredAt: result.opt_in_updated_at,
-						})
-					}
-					return result
-				},
-				{
-					successReason: (result) =>
-						`target_stable_user_id=${result.stable_user_id};opted_in=${result.opted_in}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminMarketingOptInSet',
+					Effect.gen(function* () {
+						if (
+							args.occurred_at &&
+							Date.parse(args.occurred_at) > (yield* Clock.currentTimeMillis)
+						) {
+							return yield* Effect.fail(
+								new Error('occurred_at must not be in the future.'),
+							)
+						}
+						const result = yield* legacy('setMarketingOptIn', () =>
+							setMarketingOptIn({
+								db: ctx.env.APP_DB,
+								...args,
+							}),
+						)
+						// `email_link` is the newsletter package reporting a choice it
+						// already recorded, so only admin changes are announced back.
+						const superseded =
+							args.occurred_at !== undefined &&
+							result.opt_in_updated_at !==
+								new Date(args.occurred_at).toISOString()
+						if (args.source === 'admin' && !superseded) {
+							yield* legacy('recordMarketingConsentChange', () =>
+								recordMarketingConsentChange({
+									env: ctx.env,
+									stableUserId: result.stable_user_id,
+									optedIn: result.opted_in,
+									source: 'admin',
+									occurredAt: result.opt_in_updated_at,
+								}),
+							)
+						}
+						return result
+					}),
+					{
+						successReason: (result) =>
+							`target_stable_user_id=${result.stable_user_id};opted_in=${result.opted_in}`,
+					},
+				),
 			)
 		},
 	},
@@ -201,32 +225,36 @@ export const adminMarketingEmailSendCapability = defineDomainCapability(
 					'True when idempotency_key matched an earlier finished send; nothing was sent by this call.',
 				),
 		}),
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminMarketingEmailSend',
-				async () => {
-					const { idempotency_key, ...message } = args
-					const result = await sendNewsletterEmail({
-						env: ctx.env,
-						...message,
-						...(idempotency_key ? { idempotencyKey: idempotency_key } : {}),
-						waitUntil: ctx.waitUntil,
-					})
-					return {
-						from: result.from,
-						to: result.to,
-						provider_message_id: result.providerMessageId,
-						send_id: result.providerMessageId
-							? JSON.stringify([result.providerMessageId, result.to[0]])
-							: null,
-						replayed: result.replayed === true,
-					}
-				},
-				{
-					successReason: (result) =>
-						`to=${result.to.map(redactEmailRecipient).join(',')}${result.replayed ? ' replayed' : ''}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminMarketingEmailSend',
+					Effect.gen(function* () {
+						const { idempotency_key, ...message } = args
+						const result = yield* legacy('sendNewsletterEmail', () =>
+							sendNewsletterEmail({
+								env: ctx.env,
+								...message,
+								...(idempotency_key ? { idempotencyKey: idempotency_key } : {}),
+								waitUntil: ctx.waitUntil,
+							}),
+						)
+						return {
+							from: result.from,
+							to: result.to,
+							provider_message_id: result.providerMessageId,
+							send_id: result.providerMessageId
+								? JSON.stringify([result.providerMessageId, result.to[0]])
+								: null,
+							replayed: result.replayed === true,
+						}
+					}),
+					{
+						successReason: (result) =>
+							`to=${result.to.map(redactEmailRecipient).join(',')}${result.replayed ? ' replayed' : ''}`,
+					},
+				),
 			)
 		},
 	},

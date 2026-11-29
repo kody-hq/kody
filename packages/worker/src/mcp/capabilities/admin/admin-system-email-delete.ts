@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -49,30 +53,34 @@ export const adminSystemEmailDeleteCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminSystemEmailDelete',
-				async () => {
-					const deletion = await deleteSystemEmailMessageById({
-						db: ctx.env.APP_DB,
-						blobs: ctx.env.EMAIL_BLOBS,
-						messageId: args.message_id,
-					})
-					if (!deletion.messageFound) {
-						throw new Error(
-							`System email message not found: ${args.message_id}`,
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminSystemEmailDelete',
+					Effect.gen(function* () {
+						const deletion = yield* legacy('deleteSystemEmailMessageById', () =>
+							deleteSystemEmailMessageById({
+								db: ctx.env.APP_DB,
+								blobs: ctx.env.EMAIL_BLOBS,
+								messageId: args.message_id,
+							}),
 						)
-					}
-					return {
-						ownerId: systemEmailOwnerId,
-						deleted: true as const,
-						message_id: args.message_id,
-					}
-				},
-				{
-					successReason: () => `target_message_id=${args.message_id}`,
-				},
+						if (!deletion.messageFound) {
+							return yield* Effect.fail(
+								new Error(`System email message not found: ${args.message_id}`),
+							)
+						}
+						return {
+							ownerId: systemEmailOwnerId,
+							deleted: true as const,
+							message_id: args.message_id,
+						}
+					}),
+					{
+						successReason: () => `target_message_id=${args.message_id}`,
+					},
+				),
 			)
 		},
 	},

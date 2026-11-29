@@ -1,3 +1,8 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -98,7 +103,7 @@ const outputSchema = z.object({
 })
 
 /** Today plus the 6 UTC days before it: 7 calendar days with `day >= since`. */
-export function defaultSinceDay(now = new Date()) {
+export function defaultSinceDay(now: Date) {
 	return new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000)
 		.toISOString()
 		.slice(0, 10)
@@ -122,23 +127,32 @@ export const adminCredentialAllowedPackagesWouldBlockReportCapability =
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			await resolveActingAdminPerson(ctx)
-			const since = args.since ?? defaultSinceDay()
-			return await auditAdminCapabilityInvocation(
-				ctx,
-				'adminCredentialAllowedPackagesWouldBlockReport',
-				async () =>
-					await buildAllowedPackagesWouldBlockReport({
-						db: ctx.env.APP_DB,
-						since,
-						until: args.until ?? null,
-						ownerLimit: args.ownerLimit,
-					}),
-				{
-					successReason: (result) =>
-						`since=${result.since};owners=${String(result.totals.owners)};credentials=${String(result.totals.credentials)};packages=${String(result.totals.packages)};observations=${String(result.totals.observations)}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					yield* resolveActingAdminPerson(ctx)
+					const since =
+						args.since ??
+						defaultSinceDay(new Date(yield* Clock.currentTimeMillis))
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminCredentialAllowedPackagesWouldBlockReport',
+						Effect.gen(function* () {
+							return yield* legacy('buildAllowedPackagesWouldBlockReport', () =>
+								buildAllowedPackagesWouldBlockReport({
+									db: ctx.env.APP_DB,
+									since,
+									until: args.until ?? null,
+									ownerLimit: args.ownerLimit,
+								}),
+							)
+						}),
+						{
+							successReason: (result) =>
+								`since=${result.since};owners=${String(result.totals.owners)};credentials=${String(result.totals.credentials)};packages=${String(result.totals.packages)};observations=${String(result.totals.observations)}`,
+						},
+					)
+				}),
 			)
 		},
 	})

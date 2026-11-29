@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { loadAdminUserByTarget } from '#worker/admin/users-data.ts'
 import { inspectRunLogSqlBilling } from '#worker/run-records/service.ts'
@@ -107,31 +111,37 @@ export const adminRunLogSqlBillingCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminRunLogSqlBilling',
-				async () => {
-					const user = await loadAdminUserByTarget(ctx.env.APP_DB, args)
-					if (!user) return { report: null }
-					const inspection = await inspectRunLogSqlBilling({
-						env: ctx.env,
-						userId: user.stableUserId,
-					})
-					return {
-						report: {
-							stableUserId: user.stableUserId,
-							username: user.username,
-							...inspection,
-						},
-					}
-				},
-				{
-					successReason: (result) =>
-						result.report
-							? `target_stable_user_id=${result.report.stableUserId}`
-							: 'user_not_found',
-				},
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminRunLogSqlBilling',
+					Effect.gen(function* () {
+						const user = yield* legacy('loadAdminUserByTarget', () =>
+							loadAdminUserByTarget(ctx.env.APP_DB, args),
+						)
+						if (!user) return { report: null }
+						const inspection = yield* legacy('inspectRunLogSqlBilling', () =>
+							inspectRunLogSqlBilling({
+								env: ctx.env,
+								userId: user.stableUserId,
+							}),
+						)
+						return {
+							report: {
+								stableUserId: user.stableUserId,
+								username: user.username,
+								...inspection,
+							},
+						}
+					}),
+					{
+						successReason: (result) =>
+							result.report
+								? `target_stable_user_id=${result.report.stableUserId}`
+								: 'user_not_found',
+					},
+				),
 			)
 		},
 	},

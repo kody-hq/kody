@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { loadAdminUserOauthGrants } from '#worker/admin/user-oauth-grants.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -74,20 +78,26 @@ export const adminUserOauthGrantsCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminUserOauthGrants',
-				async () => ({
-					result: await loadAdminUserOauthGrants({
-						env: ctx.env,
-						target: {
-							stableUserId: args.stableUserId,
-							email: args.email,
-							username: args.username,
-						},
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminUserOauthGrants',
+					Effect.gen(function* () {
+						return {
+							result: yield* legacy('loadAdminUserOauthGrants', () =>
+								loadAdminUserOauthGrants({
+									env: ctx.env,
+									target: {
+										stableUserId: args.stableUserId,
+										email: args.email,
+										username: args.username,
+									},
+								}),
+							),
+						}
 					}),
-				}),
+				),
 			)
 		},
 	},

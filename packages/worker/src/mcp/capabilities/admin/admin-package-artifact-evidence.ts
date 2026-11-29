@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -223,47 +227,59 @@ export const adminPackageArtifactEvidenceCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			const target = args.packageId
-				? { packageId: args.packageId }
-				: { packageName: args.packageName ?? '' }
-			const targetReason = target.packageId
-				? `package_id=${target.packageId}`
-				: `package_name=${target.packageName}`
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminPackageArtifactEvidence',
-				async () => {
-					const result = await loadPackageArtifactEvidence({
-						env: ctx.env,
-						target,
-						limit: args.limit,
-						cursor: args.cursor ?? null,
-					}).catch((error: unknown) => {
-						if (error instanceof PackageArtifactEvidenceCursorError) {
-							throw new McpCallerError(
-								`${targetReason} ${error.message}: restart without a cursor.`,
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					const target = args.packageId
+						? { packageId: args.packageId }
+						: { packageName: args.packageName ?? '' }
+					const targetReason = target.packageId
+						? `package_id=${target.packageId}`
+						: `package_name=${target.packageName}`
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminPackageArtifactEvidence',
+						Effect.gen(function* () {
+							const result = yield* legacy('loadPackageArtifactEvidence', () =>
+								loadPackageArtifactEvidence({
+									env: ctx.env,
+									target,
+									limit: args.limit,
+									cursor: args.cursor ?? null,
+								}),
+							).pipe(
+								Effect.mapError((error: unknown) =>
+									error instanceof PackageArtifactEvidenceCursorError
+										? new McpCallerError(
+												`${targetReason} ${error.message}: restart without a cursor.`,
+											)
+										: new Error(
+												`${targetReason} artifact_evidence_read_failed`,
+												{
+													cause: error,
+												},
+											),
+								),
 							)
-						}
-						throw new Error(`${targetReason} artifact_evidence_read_failed`, {
-							cause: error,
-						})
-					})
-					if (!result) {
-						throw new McpCallerError(`Package not found (${targetReason}).`)
-					}
-					return result
-				},
-				{
-					successReason: (result) =>
-						[
-							`package_id=${result.package.packageId}`,
-							`owner_id=${result.package.ownerId}`,
-							`offset=${result.page.offset}`,
-							`returned=${result.page.returned}`,
-							`total=${result.page.total}`,
-						].join(' '),
-				},
+							if (!result) {
+								return yield* Effect.fail(
+									new McpCallerError(`Package not found (${targetReason}).`),
+								)
+							}
+							return result
+						}),
+						{
+							successReason: (result) =>
+								[
+									`package_id=${result.package.packageId}`,
+									`owner_id=${result.package.ownerId}`,
+									`offset=${result.page.offset}`,
+									`returned=${result.page.returned}`,
+									`total=${result.page.total}`,
+								].join(' '),
+						},
+					)
+				}),
 			)
 		},
 	},

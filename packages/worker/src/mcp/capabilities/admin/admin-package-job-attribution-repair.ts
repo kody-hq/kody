@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -110,48 +114,59 @@ export const adminPackageJobAttributionRepairCapability =
 				.nullable(),
 			compensated: z.boolean(),
 		}),
-		async handler(args, ctx) {
-			const target = args.packageId
-				? { packageId: args.packageId }
-				: { packageName: args.packageName ?? '' }
-			const targetReason = target.packageId
-				? `package_id=${target.packageId}`
-				: `package_name=${target.packageName}`
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminPackageJobAttributionRepair',
-				async () => {
-					const result = await repairPackageJobAttribution({
-						env: ctx.env,
-						target,
-						jobId: args.jobId,
-						expectedRecordedCommit: args.expectedRecordedCommit,
-						expectedServingCommit: args.expectedServingCommit,
-						apply: args.apply === true,
-					}).catch((error: unknown) => {
-						throw new Error(`${targetReason} job_attribution_repair_failed`, {
-							cause: error,
-						})
-					})
-					if (!result) {
-						throw new McpCallerError(`Package not found (${targetReason}).`)
-					}
-					return result
-				},
-				{
-					successReason: (result) =>
-						[
-							`package_id=${result.package.packageId}`,
-							`owner_id=${result.package.ownerId}`,
-							`job_id=${args.jobId}`,
-							`mode=${result.mode}`,
-							`outcome=${result.outcome}`,
-							`from=${args.expectedRecordedCommit}`,
-							`to=${args.expectedServingCommit}`,
-							`refusals=${result.refusalReasons.join(',') || 'none'}`,
-							`compensated=${result.compensated}`,
-						].join(' '),
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					const target = args.packageId
+						? { packageId: args.packageId }
+						: { packageName: args.packageName ?? '' }
+					const targetReason = target.packageId
+						? `package_id=${target.packageId}`
+						: `package_name=${target.packageName}`
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminPackageJobAttributionRepair',
+						Effect.gen(function* () {
+							const result = yield* legacy('repairPackageJobAttribution', () =>
+								repairPackageJobAttribution({
+									env: ctx.env,
+									target,
+									jobId: args.jobId,
+									expectedRecordedCommit: args.expectedRecordedCommit,
+									expectedServingCommit: args.expectedServingCommit,
+									apply: args.apply === true,
+								}),
+							).pipe(
+								Effect.mapError(
+									(error: unknown) =>
+										new Error(`${targetReason} job_attribution_repair_failed`, {
+											cause: error,
+										}),
+								),
+							)
+							if (!result) {
+								return yield* Effect.fail(
+									new McpCallerError(`Package not found (${targetReason}).`),
+								)
+							}
+							return result
+						}),
+						{
+							successReason: (result) =>
+								[
+									`package_id=${result.package.packageId}`,
+									`owner_id=${result.package.ownerId}`,
+									`job_id=${args.jobId}`,
+									`mode=${result.mode}`,
+									`outcome=${result.outcome}`,
+									`from=${args.expectedRecordedCommit}`,
+									`to=${args.expectedServingCommit}`,
+									`refusals=${result.refusalReasons.join(',') || 'none'}`,
+									`compensated=${result.compensated}`,
+								].join(' '),
+						},
+					)
+				}),
 			)
 		},
 	})

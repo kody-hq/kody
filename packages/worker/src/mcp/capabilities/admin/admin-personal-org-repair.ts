@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -87,25 +91,32 @@ export const adminPersonalOrgRepairCapability = defineDomainCapability(
 		keywords: ['admin', 'personal org', 'org', 'repair', 'backfill', 'missing'],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			const dryRun = args.dryRun !== false
-			return await auditAdminCapabilityInvocation(
-				ctx,
-				'adminPersonalOrgRepair',
-				async () =>
-					await runPersonalOrgRepair({
-						env: ctx.env,
-						dryRun,
-						actorEmail: ctx.callerContext.user?.email ?? null,
-						stableUserId: args.stableUserId,
-						limit: args.limit,
-						cursor: args.cursor ?? null,
-					}),
-				{
-					resultOf: (r) => (r.counts.failed > 0 ? 'failure' : 'success'),
-					successReason: (r) =>
-						`dry_run=${r.dryRun};scanned=${r.counts.scanned};needs_repair=${r.counts.needsRepair};repaired=${r.counts.repaired};failed=${r.counts.failed}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					const dryRun = args.dryRun !== false
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminPersonalOrgRepair',
+						Effect.gen(function* () {
+							return yield* legacy('runPersonalOrgRepair', () =>
+								runPersonalOrgRepair({
+									env: ctx.env,
+									dryRun,
+									actorEmail: ctx.callerContext.user?.email ?? null,
+									stableUserId: args.stableUserId,
+									limit: args.limit,
+									cursor: args.cursor ?? null,
+								}),
+							)
+						}),
+						{
+							resultOf: (r) => (r.counts.failed > 0 ? 'failure' : 'success'),
+							successReason: (r) =>
+								`dry_run=${r.dryRun};scanned=${r.counts.scanned};needs_repair=${r.counts.needsRepair};repaired=${r.counts.repaired};failed=${r.counts.failed}`,
+						},
+					)
+				}),
 			)
 		},
 	},

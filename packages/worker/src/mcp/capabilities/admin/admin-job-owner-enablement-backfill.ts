@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -91,21 +95,28 @@ export const adminJobOwnerEnablementBackfillCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return await auditAdminCapabilityInvocation(
-				ctx,
-				'adminJobOwnerEnablementBackfill',
-				async () =>
-					await backfillOwnerCronEnablements({
-						env: ctx.env,
-						dryRun: args.dryRun !== false,
-						limit: args.limit,
-						cursor: args.cursor ?? null,
-					}),
-				{
-					successReason: (result) =>
-						`dry_run=${result.dryRun};scanned=${result.counts.scanned};inserted=${result.counts.inserted};already_present=${result.counts.alreadyPresent};skipped_no_owner=${result.counts.skippedNoOwner};skipped_bad_job_id=${result.counts.skippedBadJobId};skipped_not_enabled=${result.counts.skippedNotEnabled};failed=${result.counts.failed}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminJobOwnerEnablementBackfill',
+						Effect.gen(function* () {
+							return yield* legacy('backfillOwnerCronEnablements', () =>
+								backfillOwnerCronEnablements({
+									env: ctx.env,
+									dryRun: args.dryRun !== false,
+									limit: args.limit,
+									cursor: args.cursor ?? null,
+								}),
+							)
+						}),
+						{
+							successReason: (result) =>
+								`dry_run=${result.dryRun};scanned=${result.counts.scanned};inserted=${result.counts.inserted};already_present=${result.counts.alreadyPresent};skipped_no_owner=${result.counts.skippedNoOwner};skipped_bad_job_id=${result.counts.skippedBadJobId};skipped_not_enabled=${result.counts.skippedNotEnabled};failed=${result.counts.failed}`,
+						},
+					)
+				}),
 			)
 		},
 	},

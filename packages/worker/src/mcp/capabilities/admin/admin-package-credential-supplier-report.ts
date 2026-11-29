@@ -1,3 +1,14 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import {
+	catchThrown,
+	adminCapabilityAccess,
+	auditAdminCapabilityInvocation,
+	resolveActingAdminPerson,
+} from './admin-shared.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { kv, d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { z } from 'zod'
 import {
 	getNodeName,
@@ -9,11 +20,6 @@ import { listSavedPackagesPage } from '#worker/package-registry/repo.ts'
 import { loadPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import {
-	adminCapabilityAccess,
-	auditAdminCapabilityInvocation,
-	resolveActingAdminPerson,
-} from './admin-shared.ts'
 
 const pageSizeMax = 50
 const reportTtlSeconds = 24 * 60 * 60
@@ -70,8 +76,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return value != null && typeof value === 'object' && !Array.isArray(value)
 }
 
-async function readsCredentialVisitorCall(source: string) {
-	const parsed = await parseModule(source)
+const readsCredentialVisitorCall = Effect.fn(
+	'admin-package-credential-supplier-report.readsCredentialVisitorCall',
+)(function* (source: string) {
+	const parsed = yield* legacy('parseModule', () => parseModule(source))
 	if (!parsed) return false
 	let found = false
 	walkAst(parsed, (node) => {
@@ -94,16 +102,17 @@ async function readsCredentialVisitorCall(source: string) {
 		}
 	})
 	return found
-}
+})
 
-export async function analyzePackageCredentialSupplierSource(input: {
-	files: Record<string, string>
-	manifestPath: string
-}) {
+export const analyzePackageCredentialSupplierSource = Effect.fn(
+	'admin-package-credential-supplier-report.analyzePackageCredentialSupplierSource',
+)(function* (input: { files: Record<string, string>; manifestPath: string }) {
 	let callsCredentialVisitor = false
-	for (const path of await listScannableModulePaths(input.files)) {
+	for (const path of yield* legacy('listScannableModulePaths', () =>
+		listScannableModulePaths(input.files),
+	)) {
 		const source = input.files[path]
-		if (source && (await readsCredentialVisitorCall(source))) {
+		if (source && (yield* readsCredentialVisitorCall(source))) {
 			callsCredentialVisitor = true
 			break
 		}
@@ -111,7 +120,7 @@ export async function analyzePackageCredentialSupplierSource(input: {
 
 	let visitorNeeds = false
 	const ownerNeedKeys: Array<string> = []
-	try {
+	yield* Effect.sync(() => {
 		const manifest: unknown = JSON.parse(input.files[input.manifestPath] ?? '')
 		if (isRecord(manifest) && isRecord(manifest.kody)) {
 			const kody = manifest.kody
@@ -126,16 +135,19 @@ export async function analyzePackageCredentialSupplierSource(input: {
 				}
 			}
 		}
-	} catch {
+	}).pipe(
 		// Invalid manifests are skipped by the package runtime as well.
-	}
+		catchThrown(() => Effect.void),
+	)
 
 	return { callsCredentialVisitor, visitorNeeds, ownerNeedKeys }
-}
+})
 
 export function addPackageCredentialSupplierCounts(
 	counts: ReportCounts,
-	analysis: Awaited<ReturnType<typeof analyzePackageCredentialSupplierSource>>,
+	analysis: Effect.Success<
+		ReturnType<typeof analyzePackageCredentialSupplierSource>
+	>,
 	mappingRows: ReadonlyArray<{ target: string; count: number }> = [],
 ) {
 	if (analysis.callsCredentialVisitor) {
@@ -163,7 +175,9 @@ export function addPackageCredentialSupplierMappingCounts(
 	}
 }
 
-async function addMappingCounts(input: {
+const addMappingCounts = Effect.fn(
+	'admin-package-credential-supplier-report.addMappingCounts',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	packageId: string
@@ -173,23 +187,27 @@ async function addMappingCounts(input: {
 	if (input.needKeys.length === 0) return
 	for (let index = 0; index < input.needKeys.length; index += 90) {
 		const needKeys = input.needKeys.slice(index, index + 90)
-		const result = await input.db
-			.prepare(
-				`SELECT target, COUNT(*) AS count
+		const result = yield* d1(
+			'admin-package-credential-supplier-report.select_credential_mappings',
+			() =>
+				input.db
+					.prepare(
+						`SELECT target, COUNT(*) AS count
 				FROM credential_mappings
 				WHERE org_id = ? AND package_id = ?
 					AND target IN ('mine', 'enablement')
 					AND need_key IN (${needKeys.map(() => '?').join(', ')})
 				GROUP BY target`,
-			)
-			.bind(input.orgId, input.packageId, ...needKeys)
-			.all<{ target: string; count: number }>()
+					)
+					.bind(input.orgId, input.packageId, ...needKeys)
+					.all<{ target: string; count: number }>(),
+		)
 		addPackageCredentialSupplierMappingCounts(
 			input.counts,
 			result.results ?? [],
 		)
 	}
-}
+})
 
 function mergeCounts(target: ReportCounts, source: ReportCounts) {
 	for (const key of Object.keys(target) as Array<keyof ReportCounts>) {
@@ -197,33 +215,39 @@ function mergeCounts(target: ReportCounts, source: ReportCounts) {
 	}
 }
 
-export async function scanPackageCredentialSupplierReportStep(input: {
+export const scanPackageCredentialSupplierReportStep = Effect.fn(
+	'admin-package-credential-supplier-report.scanPackageCredentialSupplierReportStep',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	state: ReportState
 	limit: number
 }) {
-	const packages = await listSavedPackagesPage(input.env.APP_DB, {
-		afterId: input.state.cursor,
-		limit: input.limit + 1,
-	})
+	const packages = yield* legacy('listSavedPackagesPage', () =>
+		listSavedPackagesPage(input.env.APP_DB, {
+			afterId: input.state.cursor,
+			limit: input.limit + 1,
+		}),
+	)
 	const page = packages.slice(0, input.limit)
 	for (const savedPackage of page) {
 		const packageCounts = emptyCounts()
-		try {
-			const loaded = await loadPackageSourceBySourceId({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: savedPackage.userId,
-				sourceId: savedPackage.sourceId,
-			})
-			const analysis = await analyzePackageCredentialSupplierSource({
+		yield* Effect.gen(function* () {
+			const loaded = yield* legacy('loadPackageSourceBySourceId', () =>
+				loadPackageSourceBySourceId({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					userId: savedPackage.userId,
+					sourceId: savedPackage.sourceId,
+				}),
+			)
+			const analysis = yield* analyzePackageCredentialSupplierSource({
 				files: loaded.files,
 				manifestPath: loaded.source.manifest_path,
 			})
 			addPackageCredentialSupplierCounts(packageCounts, analysis)
 			if (analysis.ownerNeedKeys.length > 0) {
-				await addMappingCounts({
+				yield* addMappingCounts({
 					db: input.env.APP_DB,
 					orgId: savedPackage.userId,
 					packageId: savedPackage.id,
@@ -232,14 +256,18 @@ export async function scanPackageCredentialSupplierReportStep(input: {
 				})
 			}
 			mergeCounts(input.state.counts, packageCounts)
-		} catch {
-			input.state.counts.packagesSkipped += 1
-		}
+		}).pipe(
+			catchThrown(() =>
+				Effect.sync(() => {
+					input.state.counts.packagesSkipped += 1
+				}),
+			),
+		)
 		input.state.cursor = savedPackage.id
 	}
 	input.state.complete = packages.length <= input.limit
 	return input.state
-}
+})
 
 export const adminPackageCredentialSupplierReportCapability =
 	defineDomainCapability(capabilityDomainNames.admin, {
@@ -259,46 +287,64 @@ export const adminPackageCredentialSupplierReportCapability =
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return await auditAdminCapabilityInvocation(
-				ctx,
-				'adminPackageCredentialSupplierReport',
-				async () => {
-					await resolveActingAdminPerson(ctx)
-					const runId = args.runId ?? crypto.randomUUID()
-					const key = `${reportKeyPrefix}${runId}`
-					const current = args.runId
-						? await ctx.env.BUNDLE_ARTIFACTS_KV.get<ReportState>(key, 'json')
-						: null
-					if (args.runId && !current) {
-						throw new Error('Credential supplier report run was not found.')
-					}
-					const state: ReportState = current ?? {
-						cursor: null,
-						complete: false,
-						counts: emptyCounts(),
-					}
-					if (!state.complete) {
-						await scanPackageCredentialSupplierReportStep({
-							env: ctx.env,
-							baseUrl: ctx.callerContext.baseUrl,
-							state,
-							limit: args.limit,
-						})
-						await ctx.env.BUNDLE_ARTIFACTS_KV.put(key, JSON.stringify(state), {
-							expirationTtl: reportTtlSeconds,
-						})
-					}
-					return {
-						runId,
-						complete: state.complete,
-						counts: state.counts,
-					}
-				},
-				{
-					successReason: (result) =>
-						`complete=${String(result.complete)};visitorCalls=${String(result.counts.packagesCallingCredentialVisitor)};ownerNeeds=${String(result.counts.ownerCredentialForVisitorsNeeds)}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminPackageCredentialSupplierReport',
+						Effect.gen(function* () {
+							yield* resolveActingAdminPerson(ctx)
+							const runId = args.runId ?? crypto.randomUUID()
+							const key = `${reportKeyPrefix}${runId}`
+							const current = args.runId
+								? yield* kv(
+										'admin-package-credential-supplier-report.get_report_state',
+										() =>
+											ctx.env.BUNDLE_ARTIFACTS_KV.get<ReportState>(key, 'json'),
+									)
+								: null
+							if (args.runId && !current) {
+								return yield* Effect.fail(
+									new Error('Credential supplier report run was not found.'),
+								)
+							}
+							const state: ReportState = current ?? {
+								cursor: null,
+								complete: false,
+								counts: emptyCounts(),
+							}
+							if (!state.complete) {
+								yield* scanPackageCredentialSupplierReportStep({
+									env: ctx.env,
+									baseUrl: ctx.callerContext.baseUrl,
+									state,
+									limit: args.limit,
+								})
+								yield* kv(
+									'admin-package-credential-supplier-report.put_report_state',
+									() =>
+										ctx.env.BUNDLE_ARTIFACTS_KV.put(
+											key,
+											JSON.stringify(state),
+											{
+												expirationTtl: reportTtlSeconds,
+											},
+										),
+								)
+							}
+							return {
+								runId,
+								complete: state.complete,
+								counts: state.counts,
+							}
+						}),
+						{
+							successReason: (result) =>
+								`complete=${String(result.complete)};visitorCalls=${String(result.counts.packagesCallingCredentialVisitor)};ownerNeeds=${String(result.counts.ownerCredentialForVisitorsNeeds)}`,
+						},
+					)
+				}),
 			)
 		},
 	})

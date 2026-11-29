@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -84,28 +88,38 @@ export const adminPackageAppCapabilityMigrationReportCapability =
 		tags: ['codemod'],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			await resolveActingAdminPerson(ctx)
-			return await auditAdminCapabilityInvocation(
-				ctx,
-				'adminPackageAppCapabilityMigrationReport',
-				async () => {
-					const report = await buildPackageAppCapabilityMigrationReport({
-						db: ctx.env.APP_DB,
-						runId: args.runId,
-						packageId: args.packageId,
-					})
-					if (!report) {
-						throw new Error(
-							`No ${declarePackageAppCapabilitiesCodemodId} dry run or apply with that id.`,
-						)
-					}
-					return report
-				},
-				{
-					successReason: (result) =>
-						`run=${result.runId};apps=${String(result.appsAffected)};owners=${String(result.ownersAffected)};added=${String(result.capabilitiesAdded.total)};unresolved=${String(result.unresolvedApps.count)}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					yield* resolveActingAdminPerson(ctx)
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminPackageAppCapabilityMigrationReport',
+						Effect.gen(function* () {
+							const report = yield* legacy(
+								'buildPackageAppCapabilityMigrationReport',
+								() =>
+									buildPackageAppCapabilityMigrationReport({
+										db: ctx.env.APP_DB,
+										runId: args.runId,
+										packageId: args.packageId,
+									}),
+							)
+							if (!report) {
+								return yield* Effect.fail(
+									new Error(
+										`No ${declarePackageAppCapabilitiesCodemodId} dry run or apply with that id.`,
+									),
+								)
+							}
+							return report
+						}),
+						{
+							successReason: (result) =>
+								`run=${result.runId};apps=${String(result.appsAffected)};owners=${String(result.ownersAffected)};added=${String(result.capabilitiesAdded.total)};unresolved=${String(result.unresolvedApps.count)}`,
+						},
+					)
+				}),
 			)
 		},
 	})

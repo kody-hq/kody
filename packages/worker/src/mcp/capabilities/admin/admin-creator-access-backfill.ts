@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -77,26 +81,33 @@ export const adminCreatorAccessBackfillCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			const dryRun = args.dryRun !== false
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminCreatorAccessBackfill',
-				async () =>
-					await runCreatorAccessBackfill({
-						env: ctx.env,
-						audit: dryRun
-							? null
-							: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-						dryRun,
-						afterOrgId: args.cursor ?? null,
-						limit: args.limit,
-						orgIds: args.orgIds,
-					}),
-				{
-					successReason: (result) =>
-						`dry_run=${result.dryRun};orgs=${result.orgsScanned};would_grant=${result.would_grant};granted=${result.granted};already=${result.already_granted};revoked=${result.previously_revoked}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					const dryRun = args.dryRun !== false
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminCreatorAccessBackfill',
+						Effect.gen(function* () {
+							return yield* legacy('runCreatorAccessBackfill', () =>
+								runCreatorAccessBackfill({
+									env: ctx.env,
+									audit: dryRun
+										? null
+										: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+									dryRun,
+									afterOrgId: args.cursor ?? null,
+									limit: args.limit,
+									orgIds: args.orgIds,
+								}),
+							)
+						}),
+						{
+							successReason: (result) =>
+								`dry_run=${result.dryRun};orgs=${result.orgsScanned};would_grant=${result.would_grant};granted=${result.granted};already=${result.already_granted};revoked=${result.previously_revoked}`,
+						},
+					)
+				}),
 			)
 		},
 	},

@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -31,12 +35,15 @@ const outputSchema = z.object({
 export type PackageAppUnknownPublisherReport = z.infer<typeof outputSchema>
 
 /** Counts only; never package, org, or person ids. */
-export async function buildPackageAppUnknownPublisherReport(
-	db: D1Database,
-): Promise<PackageAppUnknownPublisherReport> {
-	const row = await db
-		.prepare(
-			`SELECT COUNT(*) AS total,
+export const buildPackageAppUnknownPublisherReport = Effect.fn(
+	'admin-package-app-unknown-publisher-report.buildPackageAppUnknownPublisherReport',
+)(function* (db: D1Database) {
+	const row = yield* d1(
+		'admin-package-app-unknown-publisher-report.select_users',
+		() =>
+			db
+				.prepare(
+					`SELECT COUNT(*) AS total,
 				COALESCE(SUM(CASE WHEN EXISTS (
 					SELECT 1 FROM users u
 					WHERE (u.personal_org_id = a.owner_id OR u.stable_user_id = a.owner_id)${andLiveDeletedAtSql('u')}
@@ -45,8 +52,9 @@ export async function buildPackageAppUnknownPublisherReport(
 			JOIN saved_packages p ON p.id = a.package_id AND p.user_id = a.owner_id
 			WHERE a.publisher_unknown = 1
 				AND p.has_app = 1${andLiveDeletedAtSql('p')}`,
-		)
-		.first<{ total: number; personal: number }>()
+				)
+				.first<{ total: number; personal: number }>(),
+	)
 	const total = Number(row?.total ?? 0)
 	const personal = Number(row?.personal ?? 0)
 	return {
@@ -54,7 +62,7 @@ export async function buildPackageAppUnknownPublisherReport(
 		personalOrgApps: personal,
 		teamOrgApps: total - personal,
 	}
-}
+})
 
 export const adminPackageAppUnknownPublisherReportCapability =
 	defineDomainCapability(capabilityDomainNames.admin, {
@@ -73,16 +81,24 @@ export const adminPackageAppUnknownPublisherReportCapability =
 		],
 		inputSchema: z.object({}),
 		outputSchema,
-		async handler(_args, ctx) {
-			await resolveActingAdminPerson(ctx)
-			return await auditAdminCapabilityInvocation(
-				ctx,
-				'adminPackageAppUnknownPublisherReport',
-				async () => await buildPackageAppUnknownPublisherReport(ctx.env.APP_DB),
-				{
-					successReason: (result) =>
-						`apps=${String(result.unknownPublisherApps)};team=${String(result.teamOrgApps)}`,
-				},
+		handler(_args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					yield* resolveActingAdminPerson(ctx)
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminPackageAppUnknownPublisherReport',
+						Effect.gen(function* () {
+							return yield* buildPackageAppUnknownPublisherReport(
+								ctx.env.APP_DB,
+							)
+						}),
+						{
+							successReason: (result) =>
+								`apps=${String(result.unknownPublisherApps)};team=${String(result.teamOrgApps)}`,
+						},
+					)
+				}),
 			)
 		},
 	})

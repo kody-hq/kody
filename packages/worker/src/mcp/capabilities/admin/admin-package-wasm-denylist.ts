@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -42,12 +46,20 @@ export const adminPackageWasmDenylistCapability = defineDomainCapability(
 		keywords: ['admin', 'wasm', 'webassembly', 'denylist', 'takedown'],
 		inputSchema: emptyCapabilityInputSchema,
 		outputSchema,
-		async handler(_args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminPackageWasmDenylist',
-				async () => ({ denylist: await listPackageWasmDenylist(ctx.env) }),
-				{ successReason: ({ denylist }) => `entries=${denylist.length}` },
+		handler(_args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminPackageWasmDenylist',
+					Effect.gen(function* () {
+						return {
+							denylist: yield* legacy('listPackageWasmDenylist', () =>
+								listPackageWasmDenylist(ctx.env),
+							),
+						}
+					}),
+					{ successReason: ({ denylist }) => `entries=${denylist.length}` },
+				),
 			)
 		},
 	},
@@ -72,24 +84,33 @@ export const adminPackageWasmDenyCapability = defineDomainCapability(
 				.describe('Why the binaries are blocked, kept for the audit trail.'),
 		}),
 		outputSchema: outputSchema.extend({ added: z.array(z.string()) }),
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminPackageWasmDeny',
-				async () => {
-					const admin = await resolveActingAdminPerson(ctx)
-					const { added } = await denyPackageWasmSha256s({
-						env: ctx.env,
-						sha256s: args.sha256s,
-						reason: args.reason,
-						deniedBy: admin.stableUserId,
-					})
-					return { added, denylist: await listPackageWasmDenylist(ctx.env) }
-				},
-				{
-					successReason: ({ added }) =>
-						`added=${added.join(',')};reason=${args.reason}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminPackageWasmDeny',
+					Effect.gen(function* () {
+						const admin = yield* resolveActingAdminPerson(ctx)
+						const { added } = yield* legacy('denyPackageWasmSha256s', () =>
+							denyPackageWasmSha256s({
+								env: ctx.env,
+								sha256s: args.sha256s,
+								reason: args.reason,
+								deniedBy: admin.stableUserId,
+							}),
+						)
+						return {
+							added,
+							denylist: yield* legacy('listPackageWasmDenylist', () =>
+								listPackageWasmDenylist(ctx.env),
+							),
+						}
+					}),
+					{
+						successReason: ({ added }) =>
+							`added=${added.join(',')};reason=${args.reason}`,
+					},
+				),
 			)
 		},
 	},
@@ -109,29 +130,35 @@ export const adminPackageWasmAllowCapability = defineDomainCapability(
 			removed: z.array(z.string()),
 			restored: denylistSchema,
 		}),
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminPackageWasmAllow',
-				async () => {
-					await resolveActingAdminPerson(ctx)
-					const { removed } = await allowPackageWasmSha256s({
-						env: ctx.env,
-						sha256s: args.sha256s,
-					})
-					return {
-						removed: removed.map((entry) => entry.sha256),
-						restored: removed,
-						denylist: await listPackageWasmDenylist(ctx.env),
-					}
-				},
-				{
-					// Keep each restored hash and why it was blocked: the entry is gone.
-					successReason: ({ restored }) =>
-						`removed=${restored
-							.map((entry) => `${entry.sha256}(${entry.reason})`)
-							.join(',')}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminPackageWasmAllow',
+					Effect.gen(function* () {
+						yield* resolveActingAdminPerson(ctx)
+						const { removed } = yield* legacy('allowPackageWasmSha256s', () =>
+							allowPackageWasmSha256s({
+								env: ctx.env,
+								sha256s: args.sha256s,
+							}),
+						)
+						return {
+							removed: removed.map((entry) => entry.sha256),
+							restored: removed,
+							denylist: yield* legacy('listPackageWasmDenylist', () =>
+								listPackageWasmDenylist(ctx.env),
+							),
+						}
+					}),
+					{
+						// Keep each restored hash and why it was blocked: the entry is gone.
+						successReason: ({ restored }) =>
+							`removed=${restored
+								.map((entry) => `${entry.sha256}(${entry.reason})`)
+								.join(',')}`,
+					},
+				),
 			)
 		},
 	},

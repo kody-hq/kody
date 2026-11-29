@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { loadAdminSystemEmailData } from '#worker/admin/system-email-data.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -85,28 +89,32 @@ export const adminSystemEmailListCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminSystemEmailList',
-				async () => {
-					const url = new URL('https://kody.local/admin/system-email.json')
-					if (args.page) url.searchParams.set('page', String(args.page))
-					if (args.pageSize) {
-						url.searchParams.set('pageSize', String(args.pageSize))
-					}
-					if (args.view) url.searchParams.set('view', args.view)
-					const data = await loadAdminSystemEmailData(ctx.env, url.toString())
-					return {
-						total: data.total,
-						page: data.page,
-						pageSize: data.pageSize,
-						view: data.view,
-						ownerId: data.ownerId,
-						systemLocals: data.systemLocals,
-						messages: data.messages,
-					}
-				},
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminSystemEmailList',
+					Effect.gen(function* () {
+						const url = new URL('https://kody.local/admin/system-email.json')
+						if (args.page) url.searchParams.set('page', String(args.page))
+						if (args.pageSize) {
+							url.searchParams.set('pageSize', String(args.pageSize))
+						}
+						if (args.view) url.searchParams.set('view', args.view)
+						const data = yield* legacy('loadAdminSystemEmailData', () =>
+							loadAdminSystemEmailData(ctx.env, url.toString()),
+						)
+						return {
+							total: data.total,
+							page: data.page,
+							pageSize: data.pageSize,
+							view: data.view,
+							ownerId: data.ownerId,
+							systemLocals: data.systemLocals,
+							messages: data.messages,
+						}
+					}),
+				),
 			)
 		},
 	},

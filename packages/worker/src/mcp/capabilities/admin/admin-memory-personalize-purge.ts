@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -140,28 +144,35 @@ export const adminMemoryPersonalizePurgeCapability = defineDomainCapability(
 		destructive: true,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			const request = requireMcpRequest(ctx.callerContext)
-			return await auditAdminCapabilityInvocation(
-				ctx,
-				'adminMemoryPersonalizePurge',
-				async () =>
-					await runMemoryPersonalizePurge({
-						env: ctx.env,
-						audit: orgAuditWriterFromRequest(ctx.env, request),
-						dryRun: args.dryRun !== false,
-						orgCursor: args.orgCursor ?? null,
-						memoryCursor: args.memoryCursor ?? null,
-						plannedPurgeMemoryIds: args.plannedPurgeMemoryIds ?? null,
-						orgLimit: args.orgLimit,
-						memoryLimitPerOrg: args.memoryLimitPerOrg,
-						orgIds: args.orgIds ?? null,
-						purgeOrphans: args.purgeOrphans,
-					}),
-				{
-					successReason: (result) =>
-						`dry_run=${result.dryRun};orgs=${result.scannedOrgs};memories=${result.scannedMemories};would=${result.wouldPurge};purged=${result.purged};blocked=${result.blockedMissingCopy};orphanWould=${result.orphanWouldPurge};orphanPurged=${result.orphanPurged};grantsWould=${result.grantsWouldRevoke};grantsRevoked=${result.grantsRevoked};vectorFailed=${result.vectorCleanupFailed};nextOrg=${result.nextOrgCursor ?? 'done'};nextMemory=${result.nextMemoryCursor ?? 'done'}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					const request = requireMcpRequest(ctx.callerContext)
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminMemoryPersonalizePurge',
+						Effect.gen(function* () {
+							return yield* legacy('runMemoryPersonalizePurge', () =>
+								runMemoryPersonalizePurge({
+									env: ctx.env,
+									audit: orgAuditWriterFromRequest(ctx.env, request),
+									dryRun: args.dryRun !== false,
+									orgCursor: args.orgCursor ?? null,
+									memoryCursor: args.memoryCursor ?? null,
+									plannedPurgeMemoryIds: args.plannedPurgeMemoryIds ?? null,
+									orgLimit: args.orgLimit,
+									memoryLimitPerOrg: args.memoryLimitPerOrg,
+									orgIds: args.orgIds ?? null,
+									purgeOrphans: args.purgeOrphans,
+								}),
+							)
+						}),
+						{
+							successReason: (result) =>
+								`dry_run=${result.dryRun};orgs=${result.scannedOrgs};memories=${result.scannedMemories};would=${result.wouldPurge};purged=${result.purged};blocked=${result.blockedMissingCopy};orphanWould=${result.orphanWouldPurge};orphanPurged=${result.orphanPurged};grantsWould=${result.grantsWouldRevoke};grantsRevoked=${result.grantsRevoked};vectorFailed=${result.vectorCleanupFailed};nextOrg=${result.nextOrgCursor ?? 'done'};nextMemory=${result.nextMemoryCursor ?? 'done'}`,
+						},
+					)
+				}),
 			)
 		},
 	},

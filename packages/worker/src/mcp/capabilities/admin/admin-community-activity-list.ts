@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -107,25 +111,29 @@ export const adminCommunityActivityListCapability = defineDomainCapability(
 			pageSize: z.number().int().positive(),
 			activity: z.array(communityActivitySchema),
 		}),
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminCommunityActivityList',
-				async () => {
-					const result = await listCommunityActivityForAdmin({
-						db: ctx.env.APP_DB,
-						page: args.page,
-						pageSize: args.pageSize,
-						kind: args.kind,
-						listingId: args.listing_id,
-					})
-					return {
-						total: result.total,
-						page: result.page,
-						pageSize: result.pageSize,
-						activity: result.items.map(formatCommunityActivity),
-					}
-				},
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminCommunityActivityList',
+					Effect.gen(function* () {
+						const result = yield* legacy('listCommunityActivityForAdmin', () =>
+							listCommunityActivityForAdmin({
+								db: ctx.env.APP_DB,
+								page: args.page,
+								pageSize: args.pageSize,
+								kind: args.kind,
+								listingId: args.listing_id,
+							}),
+						)
+						return {
+							total: result.total,
+							page: result.page,
+							pageSize: result.pageSize,
+							activity: result.items.map(formatCommunityActivity),
+						}
+					}),
+				),
 			)
 		},
 	},

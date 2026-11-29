@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -36,37 +40,43 @@ export const adminPlatformFeedbackGetCapability = defineDomainCapability(
 		keywords: ['admin', 'platform feedback', 'details', 'review'],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminPlatformFeedbackGet',
-				async () => {
-					const feedback = await getPlatformFeedbackForAdmin({
-						db: ctx.env.APP_DB,
-						feedbackId: args.id,
-					})
-					const submitterContact = feedback
-						? await readPlatformFeedbackSubmitterContact({
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminPlatformFeedbackGet',
+					Effect.gen(function* () {
+						const feedback = yield* legacy('getPlatformFeedbackForAdmin', () =>
+							getPlatformFeedbackForAdmin({
 								db: ctx.env.APP_DB,
-								stableUserId: feedback.submitterUserId,
-							})
-						: null
-					return {
-						feedback: feedback
-							? formatAdminPlatformFeedbackRecord(feedback)
-							: null,
-						submitter_contact: submitterContact
-							? formatAdminPlatformFeedbackSubmitterContact(submitterContact)
-							: null,
-						content_warning: platformFeedbackContentWarning,
-					}
-				},
-				{
-					successReason: ({ feedback }) =>
-						feedback
-							? `feedback_id=${feedback.id}`
-							: `feedback_id=${args.id};not_found`,
-				},
+								feedbackId: args.id,
+							}),
+						)
+						const submitterContact = feedback
+							? yield* legacy('readPlatformFeedbackSubmitterContact', () =>
+									readPlatformFeedbackSubmitterContact({
+										db: ctx.env.APP_DB,
+										stableUserId: feedback.submitterUserId,
+									}),
+								)
+							: null
+						return {
+							feedback: feedback
+								? formatAdminPlatformFeedbackRecord(feedback)
+								: null,
+							submitter_contact: submitterContact
+								? formatAdminPlatformFeedbackSubmitterContact(submitterContact)
+								: null,
+							content_warning: platformFeedbackContentWarning,
+						}
+					}),
+					{
+						successReason: ({ feedback }) =>
+							feedback
+								? `feedback_id=${feedback.id}`
+								: `feedback_id=${args.id};not_found`,
+					},
+				),
 			)
 		},
 	},

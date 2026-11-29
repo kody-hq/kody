@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	loadAdminUserByTarget,
@@ -25,31 +28,36 @@ export function legacyReason(
 	)
 }
 
-export async function resolveLegacyPersonalOrg(
-	ctx: CapabilityContext,
-	target: AdminUserTarget,
-) {
-	const user = await loadAdminUserByTarget(ctx.env.APP_DB, target)
-	if (!user) throw new McpCallerError('User not found.')
-	const row = await ctx.env.APP_DB.prepare(
-		`SELECT COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id) AS org_id
+export const resolveLegacyPersonalOrg = Effect.fn(
+	'admin-legacy-billing.resolveLegacyPersonalOrg',
+)(function* (ctx: CapabilityContext, target: AdminUserTarget) {
+	const user = yield* legacy('loadAdminUserByTarget', () =>
+		loadAdminUserByTarget(ctx.env.APP_DB, target),
+	)
+	if (!user) return yield* Effect.fail(new McpCallerError('User not found.'))
+	const row = yield* d1('admin-legacy-billing.select_users', () =>
+		ctx.env.APP_DB.prepare(
+			`SELECT COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id) AS org_id
 			 FROM users u
 			 INNER JOIN orgs o
 			   ON o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)
 			  AND o.deleted_at IS NULL
 			 WHERE u.stable_user_id = ? AND u.deleted_at IS NULL`,
+		)
+			.bind(user.stableUserId)
+			.first<{ org_id: string }>(),
 	)
-		.bind(user.stableUserId)
-		.first<{ org_id: string }>()
-	if (!row?.org_id) throw new McpCallerError('Personal organization not found.')
+	if (!row?.org_id)
+		return yield* Effect.fail(
+			new McpCallerError('Personal organization not found.'),
+		)
 	return { user, orgId: row.org_id }
-}
+})
 
-export async function legacyAuditWriter(
-	ctx: CapabilityContext,
-	admin?: ActingAdminPerson,
-) {
-	const person = admin ?? (await resolveActingAdminPerson(ctx))
+export const legacyAuditWriter = Effect.fn(
+	'admin-legacy-billing.legacyAuditWriter',
+)(function* (ctx: CapabilityContext, admin?: ActingAdminPerson) {
+	const person = admin ?? (yield* resolveActingAdminPerson(ctx))
 	const audit = ctx.callerContext.request
 		? orgAuditWriterFromRequest(ctx.env, ctx.callerContext.request)
 		: orgAuditWriterForPerson(ctx.env, {
@@ -60,4 +68,4 @@ export async function legacyAuditWriter(
 		admin: person,
 		audit: { ...audit, actorUserId: audit.actorUserId ?? person.stableUserId },
 	}
-}
+})

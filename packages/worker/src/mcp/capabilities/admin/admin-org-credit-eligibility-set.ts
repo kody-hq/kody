@@ -1,3 +1,13 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import {
+	catchThrown,
+	adminMutationCapabilityAccess,
+	auditAdminCapabilityInvocation,
+	resolveActingAdminPerson,
+} from './admin-shared.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -14,11 +24,6 @@ import {
 	orgAuditWriterForPerson,
 	orgAuditWriterFromRequest,
 } from '#worker/orgs/org-audit.ts'
-import {
-	adminMutationCapabilityAccess,
-	auditAdminCapabilityInvocation,
-	resolveActingAdminPerson,
-} from './admin-shared.ts'
 import { adminOrgTargetSchema } from './org-limit-override-shared.ts'
 
 const inputSchema = z.intersection(
@@ -47,45 +52,57 @@ export const adminOrgCreditEligibilitySetCapability = defineDomainCapability(
 		keywords: ['admin', 'org', 'organization', 'credits', 'eligibility'],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			const admin = await resolveActingAdminPerson(ctx)
-			const audit = ctx.callerContext.request
-				? orgAuditWriterFromRequest(ctx.env, ctx.callerContext.request)
-				: orgAuditWriterForPerson(ctx.env, {
-						userId: admin.stableUserId,
-						username: admin.username,
-					})
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminOrgCreditEligibilitySet',
-				async () => {
-					try {
-						return await setAdminOrgCreditEligibility({
-							env: ctx.env,
-							audit: {
-								...audit,
-								actorUserId: audit.actorUserId ?? admin.stableUserId,
-							},
-							target: { orgId: args.orgId, org: args.org },
-							creditsEligible: args.creditsEligible,
-							reason: args.reason,
-							platformAudit: false,
-						})
-					} catch (error) {
-						if (
-							error instanceof AdminOrgLimitOverrideError ||
-							error instanceof AdminOrgBillingMutationError
-						) {
-							throw new McpCallerError(error.message, { cause: error })
-						}
-						throw error
-					}
-				},
-				{
-					successReason: (result) =>
-						`org_id=${result.orgId};credits_eligible=${result.next};previous=${result.previous};changed=${result.changed};reason=${args.reason}`,
-					skipSuccessAudit: (result) => !result.changed,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					const admin = yield* resolveActingAdminPerson(ctx)
+					const audit = ctx.callerContext.request
+						? orgAuditWriterFromRequest(ctx.env, ctx.callerContext.request)
+						: orgAuditWriterForPerson(ctx.env, {
+								userId: admin.stableUserId,
+								username: admin.username,
+							})
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminOrgCreditEligibilitySet',
+						Effect.gen(function* () {
+							return yield* Effect.gen(function* () {
+								return yield* legacy('setAdminOrgCreditEligibility', () =>
+									setAdminOrgCreditEligibility({
+										env: ctx.env,
+										audit: {
+											...audit,
+											actorUserId: audit.actorUserId ?? admin.stableUserId,
+										},
+										target: { orgId: args.orgId, org: args.org },
+										creditsEligible: args.creditsEligible,
+										reason: args.reason,
+										platformAudit: false,
+									}),
+								)
+							}).pipe(
+								catchThrown((error) =>
+									Effect.gen(function* () {
+										if (
+											error instanceof AdminOrgLimitOverrideError ||
+											error instanceof AdminOrgBillingMutationError
+										) {
+											return yield* Effect.fail(
+												new McpCallerError(error.message, { cause: error }),
+											)
+										}
+										return yield* Effect.fail(error)
+									}),
+								),
+							)
+						}),
+						{
+							successReason: (result) =>
+								`org_id=${result.orgId};credits_eligible=${result.next};previous=${result.previous};changed=${result.changed};reason=${args.reason}`,
+							skipSuccessAudit: (result) => !result.changed,
+						},
+					)
+				}),
 			)
 		},
 	},

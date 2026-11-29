@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { loadAdminOrgDetail } from '#worker/admin/orgs-data.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -95,15 +99,24 @@ export const adminOrgGetCapability = defineDomainCapability(
 		],
 		inputSchema: adminOrgTargetSchema,
 		outputSchema: adminOrgDetailSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(ctx, 'adminOrgGet', async () => {
-				const detail = await loadAdminOrgDetail(ctx.env, {
-					orgId: args.orgId,
-					slug: args.org,
-				})
-				if (!detail) throw new Error('Organization not found.')
-				return detail
-			})
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminOrgGet',
+					Effect.gen(function* () {
+						const detail = yield* legacy('loadAdminOrgDetail', () =>
+							loadAdminOrgDetail(ctx.env, {
+								orgId: args.orgId,
+								slug: args.org,
+							}),
+						)
+						if (!detail)
+							return yield* Effect.fail(new Error('Organization not found.'))
+						return detail
+					}),
+				),
+			)
 		},
 	},
 )

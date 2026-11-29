@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -55,26 +59,30 @@ export const adminPlatformFeedbackListCapability = defineDomainCapability(
 		keywords: ['admin', 'platform feedback', 'triage', 'friction', 'bugs'],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminPlatformFeedbackList',
-				async () => {
-					const result = await listPlatformFeedbackForAdmin({
-						db: ctx.env.APP_DB,
-						page: args.page,
-						pageSize: args.pageSize,
-						status: args.status,
-						category: args.category,
-					})
-					return {
-						total: result.total,
-						page: result.page,
-						pageSize: result.pageSize,
-						feedback: result.items.map(formatAdminPlatformFeedbackListItem),
-						content_warning: platformFeedbackContentWarning,
-					}
-				},
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminPlatformFeedbackList',
+					Effect.gen(function* () {
+						const result = yield* legacy('listPlatformFeedbackForAdmin', () =>
+							listPlatformFeedbackForAdmin({
+								db: ctx.env.APP_DB,
+								page: args.page,
+								pageSize: args.pageSize,
+								status: args.status,
+								category: args.category,
+							}),
+						)
+						return {
+							total: result.total,
+							page: result.page,
+							pageSize: result.pageSize,
+							feedback: result.items.map(formatAdminPlatformFeedbackListItem),
+							content_warning: platformFeedbackContentWarning,
+						}
+					}),
+				),
 			)
 		},
 	},

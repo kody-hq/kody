@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -129,25 +133,32 @@ export const adminPublishedSourceSnapshotBackfillCapability =
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			const dryRun = args.dryRun !== false
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminPublishedSourceSnapshotBackfill',
-				async () =>
-					await runPublishedSourceSnapshotBackfill({
-						env: ctx.env,
-						dryRun,
-						afterId: args.cursor ?? null,
-						limit: args.limit,
-						packageIds: args.packageIds,
-						ownerUserIds: args.ownerUserIds,
-						sourceIds: args.sourceIds,
-					}),
-				{
-					successReason: (result) =>
-						`dry_run=${result.dryRun};scanned=${result.scannedPackages};need=${result.packagesNeedingRebuild};rebuilt=${result.rebuiltPackages};failed=${result.failedPackages}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					const dryRun = args.dryRun !== false
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminPublishedSourceSnapshotBackfill',
+						Effect.gen(function* () {
+							return yield* legacy('runPublishedSourceSnapshotBackfill', () =>
+								runPublishedSourceSnapshotBackfill({
+									env: ctx.env,
+									dryRun,
+									afterId: args.cursor ?? null,
+									limit: args.limit,
+									packageIds: args.packageIds,
+									ownerUserIds: args.ownerUserIds,
+									sourceIds: args.sourceIds,
+								}),
+							)
+						}),
+						{
+							successReason: (result) =>
+								`dry_run=${result.dryRun};scanned=${result.scannedPackages};need=${result.packagesNeedingRebuild};rebuilt=${result.rebuiltPackages};failed=${result.failedPackages}`,
+						},
+					)
+				}),
 			)
 		},
 	})

@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -108,24 +112,31 @@ export const adminMemoryPersonalizeCopyCapability = defineDomainCapability(
 		destructive: true,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return await auditAdminCapabilityInvocation(
-				ctx,
-				'adminMemoryPersonalizeCopy',
-				async () =>
-					await runMemoryPersonalizeCopy({
-						env: ctx.env,
-						dryRun: args.dryRun !== false,
-						orgCursor: args.orgCursor ?? null,
-						memoryCursor: args.memoryCursor ?? null,
-						orgLimit: args.orgLimit,
-						memoryLimitPerOrg: args.memoryLimitPerOrg,
-						orgIds: args.orgIds ?? null,
-					}),
-				{
-					successReason: (result) =>
-						`dry_run=${result.dryRun};orgs=${result.scannedOrgs};memories=${result.scannedMemories};copied=${result.copied};would=${result.wouldCopy};already=${result.skippedAlreadyCopied};dup=${result.skippedContentDuplicate};orphan=${result.orphanNoReader};nextOrg=${result.nextOrgCursor ?? 'done'};nextMemory=${result.nextMemoryCursor ?? 'done'}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminMemoryPersonalizeCopy',
+						Effect.gen(function* () {
+							return yield* legacy('runMemoryPersonalizeCopy', () =>
+								runMemoryPersonalizeCopy({
+									env: ctx.env,
+									dryRun: args.dryRun !== false,
+									orgCursor: args.orgCursor ?? null,
+									memoryCursor: args.memoryCursor ?? null,
+									orgLimit: args.orgLimit,
+									memoryLimitPerOrg: args.memoryLimitPerOrg,
+									orgIds: args.orgIds ?? null,
+								}),
+							)
+						}),
+						{
+							successReason: (result) =>
+								`dry_run=${result.dryRun};orgs=${result.scannedOrgs};memories=${result.scannedMemories};copied=${result.copied};would=${result.wouldCopy};already=${result.skippedAlreadyCopied};dup=${result.skippedContentDuplicate};orphan=${result.orphanNoReader};nextOrg=${result.nextOrgCursor ?? 'done'};nextMemory=${result.nextMemoryCursor ?? 'done'}`,
+						},
+					)
+				}),
 			)
 		},
 	},

@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -42,33 +46,45 @@ export const adminPlatformProviderMarkDeleteCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminPlatformProviderMarkDelete',
-				async () => {
-					const existing = await getPlatformProviderMarkBySlug({
-						db: ctx.env.APP_DB,
-						slug: args.slug,
-					})
-					if (existing?.logoKey && !ctx.env.COMMUNITY_ASSETS) {
-						throw new McpCallerError('Logo storage is not configured.')
-					}
-					const deleted = await deletePlatformProviderMark({
-						db: ctx.env.APP_DB,
-						slug: args.slug,
-					})
-					if (deleted && ctx.env.COMMUNITY_ASSETS) {
-						await deletePlatformProviderMarkLogoAsset({
-							env: { COMMUNITY_ASSETS: ctx.env.COMMUNITY_ASSETS },
-							logoKey: existing?.logoKey ?? null,
-						})
-					}
-					return { deleted }
-				},
-				{
-					successReason: () => `platform_provider_mark=${args.slug.trim()}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminPlatformProviderMarkDelete',
+					Effect.gen(function* () {
+						const existing = yield* legacy(
+							'getPlatformProviderMarkBySlug',
+							() =>
+								getPlatformProviderMarkBySlug({
+									db: ctx.env.APP_DB,
+									slug: args.slug,
+								}),
+						)
+						if (existing?.logoKey && !ctx.env.COMMUNITY_ASSETS) {
+							return yield* Effect.fail(
+								new McpCallerError('Logo storage is not configured.'),
+							)
+						}
+						const deleted = yield* legacy('deletePlatformProviderMark', () =>
+							deletePlatformProviderMark({
+								db: ctx.env.APP_DB,
+								slug: args.slug,
+							}),
+						)
+						if (deleted && ctx.env.COMMUNITY_ASSETS) {
+							yield* legacy('deletePlatformProviderMarkLogoAsset', () =>
+								deletePlatformProviderMarkLogoAsset({
+									env: { COMMUNITY_ASSETS: ctx.env.COMMUNITY_ASSETS },
+									logoKey: existing?.logoKey ?? null,
+								}),
+							)
+						}
+						return { deleted }
+					}),
+					{
+						successReason: () => `platform_provider_mark=${args.slug.trim()}`,
+					},
+				),
 			)
 		},
 	},

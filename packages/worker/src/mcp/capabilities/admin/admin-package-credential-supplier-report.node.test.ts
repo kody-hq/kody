@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 
 const packageSourceMocks = vi.hoisted(() => ({
@@ -20,27 +21,29 @@ import {
 } from './admin-package-credential-supplier-report.ts'
 
 test('credential supplier report counts package sources without returning identifiers', async () => {
-	const analysis = await analyzePackageCredentialSupplierSource({
-		manifestPath: 'package.json',
-		files: {
-			'package.json': JSON.stringify({
-				name: 'private-fixture-package',
-				kody: {
-					app: { visitorNeeds: { calendar: { provider: 'example' } } },
-					credentials: {
-						calendar: {
-							provider: 'example',
-							ownerCredentialForVisitors: true,
+	const analysis = await Effect.runPromise(
+		analyzePackageCredentialSupplierSource({
+			manifestPath: 'package.json',
+			files: {
+				'package.json': JSON.stringify({
+					name: 'private-fixture-package',
+					kody: {
+						app: { visitorNeeds: { calendar: { provider: 'example' } } },
+						credentials: {
+							calendar: {
+								provider: 'example',
+								ownerCredentialForVisitors: true,
+							},
 						},
 					},
-				},
-			}),
-			'src/index.ts': `
+				}),
+				'src/index.ts': `
 				import { credential } from 'kody:runtime'
 				await credential.visitor('calendar')
 			`,
-		},
-	})
+			},
+		}),
+	)
 	const counts = {
 		packagesCallingCredentialVisitor: 0,
 		appsWithVisitorNeeds: 0,
@@ -73,20 +76,22 @@ test('credential supplier report counts package sources without returning identi
 })
 
 test('credential supplier report recognizes multiple owner needs but no visitor call', async () => {
-	const analysis = await analyzePackageCredentialSupplierSource({
-		manifestPath: 'package.json',
-		files: {
-			'package.json': JSON.stringify({
-				kody: {
-					credentials: {
-						first: { ownerCredentialForVisitors: true },
-						second: { ownerCredentialForVisitors: true },
+	const analysis = await Effect.runPromise(
+		analyzePackageCredentialSupplierSource({
+			manifestPath: 'package.json',
+			files: {
+				'package.json': JSON.stringify({
+					kody: {
+						credentials: {
+							first: { ownerCredentialForVisitors: true },
+							second: { ownerCredentialForVisitors: true },
+						},
 					},
-				},
-			}),
-			'src/index.ts': 'export const value = 1',
-		},
-	})
+				}),
+				'src/index.ts': 'export const value = 1',
+			},
+		}),
+	)
 	const counts = {
 		packagesCallingCredentialVisitor: 0,
 		appsWithVisitorNeeds: 0,
@@ -148,12 +153,12 @@ test('credential supplier report skips a failed package and advances the page cu
 		state,
 		limit: 1,
 	}
-	await scanPackageCredentialSupplierReportStep(input)
+	await Effect.runPromise(scanPackageCredentialSupplierReportStep(input))
 
 	expect(state.cursor).toBe('failed')
 	expect(state.counts.packagesSkipped).toBe(1)
 
-	await scanPackageCredentialSupplierReportStep(input)
+	await Effect.runPromise(scanPackageCredentialSupplierReportStep(input))
 
 	expect(state.cursor).toBe('next')
 	expect(state.counts.packagesSkipped).toBe(1)
@@ -205,26 +210,30 @@ test('credential supplier mapping queries chunk need keys for D1 parameter limit
 		},
 	}
 
-	await scanPackageCredentialSupplierReportStep({
-		env: { APP_DB: db } as unknown as Env,
-		baseUrl: 'https://app.example.test',
-		state,
-		limit: 1,
-	})
+	await Effect.runPromise(
+		scanPackageCredentialSupplierReportStep({
+			env: { APP_DB: db } as unknown as Env,
+			baseUrl: 'https://app.example.test',
+			state,
+			limit: 1,
+		}),
+	)
 
 	expect(boundCounts).toEqual([92, 32])
 	expect(state.counts.ownerCredentialForVisitorsNeeds).toBe(120)
 })
 
 test('credential supplier report counts an explicitly declared empty visitor needs object', async () => {
-	const analysis = await analyzePackageCredentialSupplierSource({
-		manifestPath: 'package.json',
-		files: {
-			'package.json': JSON.stringify({
-				kody: { app: { visitorNeeds: {} } },
-			}),
-		},
-	})
+	const analysis = await Effect.runPromise(
+		analyzePackageCredentialSupplierSource({
+			manifestPath: 'package.json',
+			files: {
+				'package.json': JSON.stringify({
+					kody: { app: { visitorNeeds: {} } },
+				}),
+			},
+		}),
+	)
 
 	expect(analysis.visitorNeeds).toBe(true)
 })

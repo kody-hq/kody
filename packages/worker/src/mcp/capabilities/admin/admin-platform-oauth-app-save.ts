@@ -1,3 +1,12 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import {
+	catchThrown,
+	adminMutationCapabilityAccess,
+	auditAdminCapabilityInvocation,
+} from './admin-shared.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -19,10 +28,6 @@ import {
 	renamePlatformOauthApp,
 	upsertPlatformOauthApp,
 } from '#worker/integrations/platform-apps.ts'
-import {
-	adminMutationCapabilityAccess,
-	auditAdminCapabilityInvocation,
-} from './admin-shared.ts'
 
 const inputSchema = z
 	.object({
@@ -127,98 +132,114 @@ export const adminPlatformOauthAppSaveCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminPlatformOauthAppSave',
-				async () => {
-					// A changed slug renames in place first (carrying the
-					// write-only secret, logo, and user connections), then the
-					// upsert applies the rest of the edit to it. Case-only
-					// changes canonicalize equal and are not renames.
-					const renameTo =
-						args.newSlug &&
-						canonicalIntegrationName(args.newSlug) !==
-							canonicalIntegrationName(args.slug)
-							? args.newSlug
-							: null
-					let renamedSlug: string | null = null
-					try {
-						if (renameTo) {
-							const renamed = await renamePlatformOauthApp({
-								db: ctx.env.APP_DB,
-								env: ctx.env,
-								slug: args.slug,
-								newSlug: renameTo,
-							})
-							renamedSlug = renamed.slug
-						}
-						const targetSlug = renamedSlug ?? args.slug
-						// Omitted optional fields stay `undefined` so the upsert's
-						// retain-on-omit semantics apply: a partial save never
-						// silently clears the scope menu, hosts, or stored secret.
-						let app = await upsertPlatformOauthApp({
-							db: ctx.env.APP_DB,
-							env: ctx.env,
-							app: {
-								slug: targetSlug,
-								provider: args.provider,
-								label: args.label,
-								description: args.description,
-								clientId: args.clientId,
-								clientSecret: args.clientSecret,
-								tokenUrl: args.tokenUrl,
-								authorizeUrl: args.authorizeUrl,
-								deviceAuthorizationUrl: args.deviceAuthorizationUrl,
-								apiBaseUrl: args.apiBaseUrl,
-								flow: args.flow,
-								usePkce: args.usePkce,
-								tokenExchangeStyle: args.tokenExchangeStyle,
-								scopeSeparator: args.scopeSeparator,
-								extraAuthorizeParams: args.extraAuthorizeParams,
-								allowedScopes: args.allowedScopes,
-								defaultScopes: args.defaultScopes,
-								requiredHosts: args.requiredHosts,
-								enabled: args.enabled,
-								visibility: args.visibility,
-							},
-						})
-						if (args.logoBase64 !== undefined) {
-							app = await setPlatformOauthAppLogo({
-								db: ctx.env.APP_DB,
-								env: ctx.env,
-								slug: app.slug,
-								sourceBytes:
-									args.logoBase64 === null
-										? null
-										: base64ToBytes(args.logoBase64),
-							})
-						}
-						return { app: toPlatformOauthAppPublic(app) }
-					} catch (error) {
-						// The rename committed before the failing step; undo it
-						// (best effort) so a rejected edit never leaves the row
-						// under a half-applied slug.
-						if (renamedSlug) {
-							await renamePlatformOauthApp({
-								db: ctx.env.APP_DB,
-								env: ctx.env,
-								slug: renamedSlug,
-								newSlug: args.slug,
-							}).catch(() => {})
-						}
-						// Staging/enable mistakes (secretless confidential while
-						// enabled, empty required fields) are caller-clearable —
-						// keep them off Sentry via McpCallerError.
-						if (error instanceof PlatformOauthAppValidationError) {
-							throw new McpCallerError(error.message, { cause: error })
-						}
-						throw error
-					}
-				},
-				{
-					successReason: ({ app }) => `platform_oauth_app=${app.slug}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminPlatformOauthAppSave',
+					Effect.gen(function* () {
+						// A changed slug renames in place first (carrying the
+						// write-only secret, logo, and user connections), then the
+						// upsert applies the rest of the edit to it. Case-only
+						// changes canonicalize equal and are not renames.
+						const renameTo =
+							args.newSlug &&
+							canonicalIntegrationName(args.newSlug) !==
+								canonicalIntegrationName(args.slug)
+								? args.newSlug
+								: null
+						let renamedSlug: string | null = null
+						return yield* Effect.gen(function* () {
+							if (renameTo) {
+								const renamed = yield* legacy('renamePlatformOauthApp', () =>
+									renamePlatformOauthApp({
+										db: ctx.env.APP_DB,
+										env: ctx.env,
+										slug: args.slug,
+										newSlug: renameTo,
+									}),
+								)
+								renamedSlug = renamed.slug
+							}
+							const targetSlug = renamedSlug ?? args.slug
+							// Omitted optional fields stay `undefined` so the upsert's
+							// retain-on-omit semantics apply: a partial save never
+							// silently clears the scope menu, hosts, or stored secret.
+							let app = yield* legacy('upsertPlatformOauthApp', () =>
+								upsertPlatformOauthApp({
+									db: ctx.env.APP_DB,
+									env: ctx.env,
+									app: {
+										slug: targetSlug,
+										provider: args.provider,
+										label: args.label,
+										description: args.description,
+										clientId: args.clientId,
+										clientSecret: args.clientSecret,
+										tokenUrl: args.tokenUrl,
+										authorizeUrl: args.authorizeUrl,
+										deviceAuthorizationUrl: args.deviceAuthorizationUrl,
+										apiBaseUrl: args.apiBaseUrl,
+										flow: args.flow,
+										usePkce: args.usePkce,
+										tokenExchangeStyle: args.tokenExchangeStyle,
+										scopeSeparator: args.scopeSeparator,
+										extraAuthorizeParams: args.extraAuthorizeParams,
+										allowedScopes: args.allowedScopes,
+										defaultScopes: args.defaultScopes,
+										requiredHosts: args.requiredHosts,
+										enabled: args.enabled,
+										visibility: args.visibility,
+									},
+								}),
+							)
+							const logoBase64 = args.logoBase64
+							if (logoBase64 !== undefined) {
+								app = yield* legacy('setPlatformOauthAppLogo', () =>
+									setPlatformOauthAppLogo({
+										db: ctx.env.APP_DB,
+										env: ctx.env,
+										slug: app.slug,
+										sourceBytes:
+											logoBase64 === null ? null : base64ToBytes(logoBase64),
+									}),
+								)
+							}
+							return { app: toPlatformOauthAppPublic(app) }
+						}).pipe(
+							catchThrown((error) =>
+								Effect.gen(function* () {
+									// The rename committed before the failing step; undo it
+									// (best effort) so a rejected edit never leaves the row
+									// under a half-applied slug.
+									const slugToRestore = renamedSlug
+									if (slugToRestore) {
+										yield* legacy('renamePlatformOauthApp', () =>
+											renamePlatformOauthApp({
+												db: ctx.env.APP_DB,
+												env: ctx.env,
+												slug: slugToRestore,
+												newSlug: args.slug,
+											}),
+										).pipe(Effect.ignore)
+									}
+									// Staging/enable mistakes (secretless confidential while
+									// enabled, empty required fields) are caller-clearable —
+									// keep them off Sentry via McpCallerError.
+									if (error instanceof PlatformOauthAppValidationError) {
+										return yield* Effect.fail(
+											new McpCallerError(error.message, { cause: error }),
+										)
+									}
+									return yield* Effect.fail(error)
+								}),
+							),
+						)
+					}),
+					{
+						successReason: ({ app }) => `platform_oauth_app=${app.slug}`,
+					},
+				),
 			)
 		},
 	},

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type * as UnmappableCredentialsModule from '#worker/credentials/package-unmappable-credentials.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -90,17 +91,21 @@ test('counts locked packages and collaborators without naming them', async () =>
 			packagesUnchecked: 0,
 		},
 	}
-	await scanUnmappableCredentialLockReportStep({
-		env: { APP_DB: seed.db } as Env,
-		state,
-		limit: 1,
-	})
+	await Effect.runPromise(
+		scanUnmappableCredentialLockReportStep({
+			env: { APP_DB: seed.db } as Env,
+			state,
+			limit: 1,
+		}),
+	)
 	expect(state).toMatchObject({ cursor: 'pkg-1', complete: false })
-	await scanUnmappableCredentialLockReportStep({
-		env: { APP_DB: seed.db } as Env,
-		state,
-		limit: 1,
-	})
+	await Effect.runPromise(
+		scanUnmappableCredentialLockReportStep({
+			env: { APP_DB: seed.db } as Env,
+			state,
+			limit: 1,
+		}),
+	)
 	expect(state).toEqual({
 		cursor: 'pkg-2',
 		complete: true,

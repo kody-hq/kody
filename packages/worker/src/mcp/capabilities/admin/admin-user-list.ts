@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { adminUserVerificationFilterValues } from '#universal/email-verification-delivery.ts'
 import { loadAdminUsersData } from '#worker/admin/users-data.ts'
@@ -66,26 +70,34 @@ export const adminUserListCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(ctx, 'adminUserList', async () => {
-				const url = new URL('https://kody.local/admin/users.json')
-				if (args.page) url.searchParams.set('page', String(args.page))
-				if (args.pageSize) {
-					url.searchParams.set('pageSize', String(args.pageSize))
-				}
-				if (args.query) url.searchParams.set('q', args.query)
-				if (args.role) url.searchParams.set('role', args.role)
-				if (args.verification) {
-					url.searchParams.set('verification', args.verification)
-				}
-				const data = await loadAdminUsersData(ctx.env, url.toString())
-				return {
-					total: data.total,
-					page: data.page,
-					pageSize: data.pageSize,
-					users: data.users,
-				}
-			})
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminUserList',
+					Effect.gen(function* () {
+						const url = new URL('https://kody.local/admin/users.json')
+						if (args.page) url.searchParams.set('page', String(args.page))
+						if (args.pageSize) {
+							url.searchParams.set('pageSize', String(args.pageSize))
+						}
+						if (args.query) url.searchParams.set('q', args.query)
+						if (args.role) url.searchParams.set('role', args.role)
+						if (args.verification) {
+							url.searchParams.set('verification', args.verification)
+						}
+						const data = yield* legacy('loadAdminUsersData', () =>
+							loadAdminUsersData(ctx.env, url.toString()),
+						)
+						return {
+							total: data.total,
+							page: data.page,
+							pageSize: data.pageSize,
+							users: data.users,
+						}
+					}),
+				),
+			)
 		},
 	},
 )

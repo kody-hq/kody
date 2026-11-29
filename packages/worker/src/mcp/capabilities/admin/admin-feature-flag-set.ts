@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -64,33 +68,45 @@ export const adminFeatureFlagSetCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminFeatureFlagSet',
-				async () => {
-					const key = assertFeatureFlagKey(args.key)
-					const updatedBy = await resolveActingAdminUserId(ctx)
-					await setFeatureFlagGlobalState(ctx.env.APP_DB, {
-						key,
-						enabled: args.enabled,
-						rolloutPercent:
-							args.rolloutPercent === undefined ? null : args.rolloutPercent,
-						...(args.audience === undefined ? {} : { audience: args.audience }),
-						note: args.note,
-						updatedBy,
-					})
-					const flags = await listFeatureFlagsForAdmin(ctx.env.APP_DB)
-					const flag = flags.find((entry) => entry.key === key)
-					if (!flag) {
-						throw new Error(`Feature flag "${key}" was not found after update.`)
-					}
-					return { flag }
-				},
-				{
-					successReason: ({ flag }) =>
-						`key=${flag.key};enabled=${flag.global?.enabled ?? false};rollout=${flag.global?.rolloutPercent ?? 'null'};audience=${flag.global?.audience ?? 'everyone'}`,
-				},
+		handler(args, ctx: CapabilityContext) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminFeatureFlagSet',
+					Effect.gen(function* () {
+						const key = assertFeatureFlagKey(args.key)
+						const updatedBy = yield* resolveActingAdminUserId(ctx)
+						yield* legacy('setFeatureFlagGlobalState', () =>
+							setFeatureFlagGlobalState(ctx.env.APP_DB, {
+								key,
+								enabled: args.enabled,
+								rolloutPercent:
+									args.rolloutPercent === undefined
+										? null
+										: args.rolloutPercent,
+								...(args.audience === undefined
+									? {}
+									: { audience: args.audience }),
+								note: args.note,
+								updatedBy,
+							}),
+						)
+						const flags = yield* legacy('listFeatureFlagsForAdmin', () =>
+							listFeatureFlagsForAdmin(ctx.env.APP_DB),
+						)
+						const flag = flags.find((entry) => entry.key === key)
+						if (!flag) {
+							return yield* Effect.fail(
+								new Error(`Feature flag "${key}" was not found after update.`),
+							)
+						}
+						return { flag }
+					}),
+					{
+						successReason: ({ flag }) =>
+							`key=${flag.key};enabled=${flag.global?.enabled ?? false};rollout=${flag.global?.rolloutPercent ?? 'null'};audience=${flag.global?.audience ?? 'everyone'}`,
+					},
+				),
 			)
 		},
 	},

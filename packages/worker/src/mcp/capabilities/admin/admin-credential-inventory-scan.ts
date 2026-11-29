@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -162,29 +166,36 @@ export const adminCredentialInventoryScanCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			const admin = await resolveActingAdminPerson(ctx)
-			return await auditAdminCapabilityInvocation(
-				ctx,
-				'adminCredentialInventoryScan',
-				async () => {
-					const step = await runCredentialInventoryScanStep({
-						env: ctx.env,
-						baseUrl: ctx.callerContext.baseUrl,
-						initiatedByUserId: admin.stableUserId,
-						runId: args.runId,
-						limit: args.limit,
-					})
-					const report = step.complete
-						? (await getCredentialInventoryReport(ctx.env.APP_DB, step.runId))
-								.report
-						: null
-					return { ...step, report }
-				},
-				{
-					successReason: (result) =>
-						`run=${result.runId};complete=${result.complete};scanned=${result.page.scanned};failed=${result.page.failed}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					const admin = yield* resolveActingAdminPerson(ctx)
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminCredentialInventoryScan',
+						Effect.gen(function* () {
+							const step = yield* legacy('runCredentialInventoryScanStep', () =>
+								runCredentialInventoryScanStep({
+									env: ctx.env,
+									baseUrl: ctx.callerContext.baseUrl,
+									initiatedByUserId: admin.stableUserId,
+									runId: args.runId,
+									limit: args.limit,
+								}),
+							)
+							const report = step.complete
+								? (yield* legacy('getCredentialInventoryReport', () =>
+										getCredentialInventoryReport(ctx.env.APP_DB, step.runId),
+									)).report
+								: null
+							return { ...step, report }
+						}),
+						{
+							successReason: (result) =>
+								`run=${result.runId};complete=${result.complete};scanned=${result.page.scanned};failed=${result.page.failed}`,
+						},
+					)
+				}),
 			)
 		},
 	},

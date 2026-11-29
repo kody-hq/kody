@@ -1,3 +1,15 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import {
+	catchThrown,
+	adminMutationCapabilityAccess,
+	adminStableOwnerId,
+	auditAdminCapabilityInvocation,
+	stableUserIdSchema,
+} from './admin-shared.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
  *
@@ -15,12 +27,6 @@ import {
 	OrgRestoreWindowExpiredError,
 	restoreOrg,
 } from '#worker/orgs/soft-delete.ts'
-import {
-	adminMutationCapabilityAccess,
-	adminStableOwnerId,
-	auditAdminCapabilityInvocation,
-	stableUserIdSchema,
-} from './admin-shared.ts'
 
 const inputSchema = z.object({
 	org_id: stableUserIdSchema.describe(
@@ -64,79 +70,110 @@ export const adminOrgRestoreCapability = defineDomainCapability(
 		destructive: true,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminOrgRestore',
-				async () => {
-					const orgId = adminStableOwnerId(args.org_id) as OwnerId
-					const org = await ctx.env.APP_DB.prepare(
-						`SELECT slug, deleted_at FROM orgs WHERE id = ?`,
-					)
-						.bind(orgId)
-						.first<{ slug: string; deleted_at: string | null }>()
-					if (!org) {
-						throw new McpCallerError('Organization not found.')
-					}
-					if (!org.deleted_at) {
-						throw new McpCallerError('That organization is not soft-deleted.')
-					}
-					// Refuse personal orgs: those restore with the person account.
-					const personal = await ctx.env.APP_DB.prepare(
-						`SELECT 1 AS ok FROM users
-						 WHERE stable_user_id = ? OR personal_org_id = ?`,
-					)
-						.bind(orgId, orgId)
-						.first<{ ok: number }>()
-					if (personal) {
-						throw new McpCallerError(
-							'Personal organizations restore with the account, not adminOrgRestore.',
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminOrgRestore',
+					Effect.gen(function* () {
+						const orgId = adminStableOwnerId(args.org_id) as OwnerId
+						const org = yield* d1('admin-org-restore.select_orgs', () =>
+							ctx.env.APP_DB.prepare(
+								`SELECT slug, deleted_at FROM orgs WHERE id = ?`,
+							)
+								.bind(orgId)
+								.first<{ slug: string; deleted_at: string | null }>(),
 						)
-					}
-					try {
-						const restored = await restoreOrg({
-							env: ctx.env,
-							orgId,
-							actorUserId: ctx.callerContext.user?.userId ?? null,
-							actorUsername: ctx.callerContext.user?.username ?? null,
-						})
-						return {
-							orgId: restored.orgId,
-							slug: org.slug,
-							restoredAt: restored.restoredAt,
-						}
-					} catch (error) {
-						if (error instanceof OrgRestoreWindowExpiredError) {
-							throw new McpCallerError(
-								'The 30-day restore window for this organization has expired.',
+						if (!org) {
+							return yield* Effect.fail(
+								new McpCallerError('Organization not found.'),
 							)
 						}
-						if (error instanceof OrgRestoreNoOwnerError) {
-							throw new McpCallerError(
-								'No Owner of this organization is left to restore it with, so its members could not manage it. Restore refused.',
+						if (!org.deleted_at) {
+							return yield* Effect.fail(
+								new McpCallerError('That organization is not soft-deleted.'),
 							)
 						}
-						if (error instanceof FreeOrgLimitError) {
-							throw new McpCallerError(error.message)
-						}
-						if (error instanceof Error && error.message === 'org_not_deleted') {
-							throw new McpCallerError('That organization is not soft-deleted.')
-						}
-						if (
-							error instanceof Error &&
-							error.message === 'org_restore_race'
-						) {
-							throw new McpCallerError(
-								'That organization was already restored. Try again.',
+						// Refuse personal orgs: those restore with the person account.
+						const personal = yield* d1('admin-org-restore.select_users', () =>
+							ctx.env.APP_DB.prepare(
+								`SELECT 1 AS ok FROM users
+						 WHERE stable_user_id = ? OR personal_org_id = ?`,
+							)
+								.bind(orgId, orgId)
+								.first<{ ok: number }>(),
+						)
+						if (personal) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									'Personal organizations restore with the account, not adminOrgRestore.',
+								),
 							)
 						}
-						throw error
-					}
-				},
-				{
-					successReason: (result) =>
-						`org_id=${result.orgId};slug=${result.slug};reason=${args.reason}`,
-				},
+						return yield* Effect.gen(function* () {
+							const restored = yield* legacy('restoreOrg', () =>
+								restoreOrg({
+									env: ctx.env,
+									orgId,
+									actorUserId: ctx.callerContext.user?.userId ?? null,
+									actorUsername: ctx.callerContext.user?.username ?? null,
+								}),
+							)
+							return {
+								orgId: restored.orgId,
+								slug: org.slug,
+								restoredAt: restored.restoredAt,
+							}
+						}).pipe(
+							catchThrown((error) =>
+								Effect.gen(function* () {
+									if (error instanceof OrgRestoreWindowExpiredError) {
+										return yield* Effect.fail(
+											new McpCallerError(
+												'The 30-day restore window for this organization has expired.',
+											),
+										)
+									}
+									if (error instanceof OrgRestoreNoOwnerError) {
+										return yield* Effect.fail(
+											new McpCallerError(
+												'No Owner of this organization is left to restore it with, so its members could not manage it. Restore refused.',
+											),
+										)
+									}
+									if (error instanceof FreeOrgLimitError) {
+										return yield* Effect.fail(new McpCallerError(error.message))
+									}
+									if (
+										error instanceof Error &&
+										error.message === 'org_not_deleted'
+									) {
+										return yield* Effect.fail(
+											new McpCallerError(
+												'That organization is not soft-deleted.',
+											),
+										)
+									}
+									if (
+										error instanceof Error &&
+										error.message === 'org_restore_race'
+									) {
+										return yield* Effect.fail(
+											new McpCallerError(
+												'That organization was already restored. Try again.',
+											),
+										)
+									}
+									return yield* Effect.fail(error)
+								}),
+							),
+						)
+					}),
+					{
+						successReason: (result) =>
+							`org_id=${result.orgId};slug=${result.slug};reason=${args.reason}`,
+					},
+				),
 			)
 		},
 	},

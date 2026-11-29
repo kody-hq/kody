@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
@@ -156,61 +160,68 @@ export const adminOrgResourceTransferCapability = defineDomainCapability(
 				}),
 			),
 		}),
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminOrgResourceTransfer',
-				async () => {
-					const actor = ctx.callerContext.user
-					if (!actor) throw new Error('A signed-in admin is required.')
-					const baseUrl = getAppBaseUrl({
-						env: ctx.env,
-						requestUrl: ctx.callerContext.baseUrl,
-					})
-					const result = await runOrgResourceTransfer({
-						db: ctx.env.APP_DB,
-						effects: defaultOrgTransferEffects({
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminOrgResourceTransfer',
+					Effect.gen(function* () {
+						const actor = ctx.callerContext.user
+						if (!actor)
+							return yield* Effect.fail(
+								new Error('A signed-in admin is required.'),
+							)
+						const baseUrl = getAppBaseUrl({
 							env: ctx.env,
-							baseUrl,
-							actor: {
-								userId: actor.userId,
-								username: actor.username ?? null,
-							},
-						}),
-						actorUserId: actor.userId,
-						fromOrgId: args.fromOrgId,
-						toOrgId: args.toOrgId,
-						mode: args.mode,
-						skipOrphans: args.skipOrphans ?? false,
-						expectedFingerprint: args.expectedFingerprint,
-					})
-					return {
-						mode: result.mode,
-						outcome: result.outcome,
-						applied: result.applied,
-						fingerprint: result.fingerprint,
-						...result.summary,
-						refusals: result.refusals,
-						failure: result.failure,
-						backup_key: result.backupKey,
-						storage_copies: result.storage.map((copy) => ({
-							storage_id: copy.storageId,
-							kv_entries: copy.kvEntries,
-							sql_rows: copy.sqlRows,
-						})),
-						leftovers: result.leftovers,
-						post_commit_warnings: result.postCommitWarnings,
-						mcp_connections: result.mcpConnections,
-					}
-				},
-				{
-					resultOf: (result) =>
-						result.outcome === 'refused' || result.outcome === 'failed'
-							? 'failure'
-							: 'success',
-					successReason: (result) =>
-						`mode=${result.mode};outcome=${result.outcome};${result.failure ? `failed_step=${result.failure.failed_step};failed_undo=${result.failure.failed_undo?.join(',') ?? 'none'};` : ''}fingerprint=${result.fingerprint};from=${result.from.id};to=${result.to.id};packages=${result.packages.length};orphans=${result.orphans.length};clashes=${result.clashes.length};blockers=${result.blockers.length};refusals=${result.refusals.map((finding) => finding.code).join(',')};backup=${result.backup_key ?? 'none'}`,
-				},
+							requestUrl: ctx.callerContext.baseUrl,
+						})
+						const result = yield* legacy('runOrgResourceTransfer', () =>
+							runOrgResourceTransfer({
+								db: ctx.env.APP_DB,
+								effects: defaultOrgTransferEffects({
+									env: ctx.env,
+									baseUrl,
+									actor: {
+										userId: actor.userId,
+										username: actor.username ?? null,
+									},
+								}),
+								actorUserId: actor.userId,
+								fromOrgId: args.fromOrgId,
+								toOrgId: args.toOrgId,
+								mode: args.mode,
+								skipOrphans: args.skipOrphans ?? false,
+								expectedFingerprint: args.expectedFingerprint,
+							}),
+						)
+						return {
+							mode: result.mode,
+							outcome: result.outcome,
+							applied: result.applied,
+							fingerprint: result.fingerprint,
+							...result.summary,
+							refusals: result.refusals,
+							failure: result.failure,
+							backup_key: result.backupKey,
+							storage_copies: result.storage.map((copy) => ({
+								storage_id: copy.storageId,
+								kv_entries: copy.kvEntries,
+								sql_rows: copy.sqlRows,
+							})),
+							leftovers: result.leftovers,
+							post_commit_warnings: result.postCommitWarnings,
+							mcp_connections: result.mcpConnections,
+						}
+					}),
+					{
+						resultOf: (result) =>
+							result.outcome === 'refused' || result.outcome === 'failed'
+								? 'failure'
+								: 'success',
+						successReason: (result) =>
+							`mode=${result.mode};outcome=${result.outcome};${result.failure ? `failed_step=${result.failure.failed_step};failed_undo=${result.failure.failed_undo?.join(',') ?? 'none'};` : ''}fingerprint=${result.fingerprint};from=${result.from.id};to=${result.to.id};packages=${result.packages.length};orphans=${result.orphans.length};clashes=${result.clashes.length};blockers=${result.blockers.length};refusals=${result.refusals.map((finding) => finding.code).join(',')};backup=${result.backup_key ?? 'none'}`,
+					},
+				),
 			)
 		},
 	},

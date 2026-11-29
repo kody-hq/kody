@@ -1,3 +1,12 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import {
+	catchThrown,
+	adminMutationCapabilityAccess,
+	auditAdminCapabilityInvocation,
+} from './admin-shared.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -8,10 +17,6 @@ import {
 	packageOwnerNoticeMaxLimit,
 	runPackageOwnerNotice,
 } from '#worker/package-codemods/owner-notice.ts'
-import {
-	adminMutationCapabilityAccess,
-	auditAdminCapabilityInvocation,
-} from './admin-shared.ts'
 
 const statusSchema = z.enum([
 	'would_send',
@@ -122,38 +127,50 @@ export const adminPackageCodemodOwnerNoticeCapability = defineDomainCapability(
 		tags: ['codemod'],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return await auditAdminCapabilityInvocation(
-				ctx,
-				'adminPackageCodemodOwnerNotice',
-				async () => {
-					try {
-						return await runPackageOwnerNotice({
-							env: ctx.env,
-							runId: args.runId,
-							noticeId: args.noticeId,
-							content: {
-								subject: args.subject,
-								whatBreaks: args.whatBreaks,
-								howToFix: args.howToFix,
-								effectiveAt: args.effectiveAt,
-							},
-							findingMessages: args.findingMessages ?? null,
-							dryRun: args.dryRun,
-							cursor: args.cursor ?? null,
-							limit: args.limit,
-						})
-					} catch (error) {
-						if (error instanceof PackageOwnerNoticeError) {
-							throw new McpCallerError(error.message, { cause: error })
-						}
-						throw error
-					}
-				},
-				{
-					successReason: (result) =>
-						`notice=${result.noticeId};run=${result.runId};dryRun=${result.dryRun};owners=${result.owners.length}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminPackageCodemodOwnerNotice',
+						Effect.gen(function* () {
+							return yield* Effect.gen(function* () {
+								return yield* legacy('runPackageOwnerNotice', () =>
+									runPackageOwnerNotice({
+										env: ctx.env,
+										runId: args.runId,
+										noticeId: args.noticeId,
+										content: {
+											subject: args.subject,
+											whatBreaks: args.whatBreaks,
+											howToFix: args.howToFix,
+											effectiveAt: args.effectiveAt,
+										},
+										findingMessages: args.findingMessages ?? null,
+										dryRun: args.dryRun,
+										cursor: args.cursor ?? null,
+										limit: args.limit,
+									}),
+								)
+							}).pipe(
+								catchThrown((error) =>
+									Effect.gen(function* () {
+										if (error instanceof PackageOwnerNoticeError) {
+											return yield* Effect.fail(
+												new McpCallerError(error.message, { cause: error }),
+											)
+										}
+										return yield* Effect.fail(error)
+									}),
+								),
+							)
+						}),
+						{
+							successReason: (result) =>
+								`notice=${result.noticeId};run=${result.runId};dryRun=${result.dryRun};owners=${result.owners.length}`,
+						},
+					)
+				}),
 			)
 		},
 	},
