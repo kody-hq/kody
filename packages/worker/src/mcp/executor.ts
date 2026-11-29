@@ -22,7 +22,7 @@ import { loadNormalizeCode } from '#worker/codemode-normalize-load.ts'
 import {
 	isSandboxCpuLimitError,
 	sandboxCpuLimitExecutionMessage,
-} from '#mcp/sandbox-cpu-limit.ts'
+} from './sandbox-cpu-limit.ts'
 import {
 	dynamicWorkerUsageTailLoaderIdSuffix,
 	type DynamicWorkerUsageTailProps,
