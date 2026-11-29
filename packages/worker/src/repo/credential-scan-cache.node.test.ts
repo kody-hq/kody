@@ -268,6 +268,10 @@ function scannerSourceFingerprint() {
 			workerSource,
 			'package-codemods/codemods/0010-detect-legacy-credential-patterns.ts',
 		),
+		join(
+			workerSource,
+			'package-codemods/codemods/0013-infer-credential-names.ts',
+		),
 		join(workerSource, 'repo/credential-pattern-check.ts'),
 		join(workerSource, 'module-source.ts'),
 	].sort()
@@ -280,5 +284,5 @@ test('the cache version is raised whenever the scanner sources change', () => {
 	expect({
 		version: credentialScanCacheVersion,
 		fingerprint: scannerSourceFingerprint(),
-	}).toEqual({ version: 2, fingerprint: 'a10cb1f4ca57e8a2' })
+	}).toEqual({ version: 4, fingerprint: '601fb6a74413af65' })
 })

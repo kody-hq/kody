@@ -124,9 +124,15 @@ test('0010 flags a computed |scope= suffix', async () => {
 	).toEqual(['computed secret', '|scope='])
 	expect(
 		await modulePatterns(
-			"export const note = 'Use |scope=user for user secrets.'",
+			"export const note = 'Use |scope=package for package secrets.'",
 		),
 	).toEqual(['|scope='])
+	// `|scope=user` is the caller's own secret, the one no scope fills.
+	expect(
+		await modulePatterns(
+			"export const note = 'Use |scope=user for user secrets.'",
+		),
+	).toEqual([])
 	expect(
 		await modulePatterns("export const note = 'the |scope= suffix is retired'"),
 	).toEqual([])
@@ -246,6 +252,11 @@ test('0010 does not report references that name a declared slot of their kind', 
 	expect(
 		await declared(
 			"export const h = { Authorization: 'Bearer {{secret:cursorApiKey|scope=user}}' }",
+		),
+	).toEqual([])
+	expect(
+		await declared(
+			"export const h = { Authorization: 'Bearer {{secret:cursorApiKey|scope=package}}' }",
 		),
 	).toEqual(['|scope='])
 	expect(

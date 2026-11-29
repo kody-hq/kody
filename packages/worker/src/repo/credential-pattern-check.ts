@@ -53,7 +53,7 @@ const credentialPatternCheckLabel = `codemod ${detectLegacyCredentialPatternsCod
 const credentialStampGateHeading =
 	'Credential stamp publish gate (issue #3836 phase 1):'
 const credentialStampGateFixIntro =
-	'Publish failed. Declare each need in kody.credentials with a real description and use its literal key with credential(key) or credentials(key). Callers pick stable credential ids in a run or use stored mappings. Keep existing mount bindings until their static dependents migrate. Fix each item below, then publish again.'
+	'Publish failed. Declare each need in kody.credentials with a real description. Use its literal key with credential(key) or credentials(key), or fill it by name with a placeholder or createAuthenticatedFetch: a name built at run time must match a slot key, or a "prefix": true slot\'s "<key>-<account>" names. Callers pick stable credential ids in a run or use stored mappings. Keep existing mount bindings until their static dependents migrate. Fix each item below, then publish again.'
 const credentialPatternFindingsHeading = `Credential placeholder references (${credentialPatternCheckLabel}):`
 const credentialPatternLabelsDoc =
 	'Labels are described under "Credential slots" in the packages docs.'
@@ -238,6 +238,7 @@ function credentialSlotFromManifest(
 		declared.provider = slot.provider
 	}
 	if (typeof slot.multiple === 'boolean') declared.multiple = slot.multiple
+	if (slot.prefix === true) declared.prefix = true
 	return declared
 }
 

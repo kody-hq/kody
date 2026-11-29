@@ -394,6 +394,8 @@ async function planDeclarations(
 	for (const [path, summary] of summaries) {
 		let bounded = 0
 		for (const site of summary.sites) {
+			// A token refresh resolves outside the gateway, so it gets no slot.
+			if (site.refresh) continue
 			const inferred = inferCredentialNames(site.value, path, summaries)
 			const names = [...inferred.exact, ...inferred.prefix]
 			if (
