@@ -7,6 +7,10 @@ import type {
 } from '@kody-internal/shared/runtime-worker.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { waitUntil as scheduleWorkerWaitUntil } from 'cloudflare:workers'
+import {
+	isSandboxCpuLimitError,
+	sandboxCpuLimitExecutionMessage,
+} from '#mcp/sandbox-cpu-limit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { html } from 'remix/html-template'
 import { createHtmlResponse } from 'remix/response/html'
@@ -863,7 +867,9 @@ export const packageAppEntrypointFailureMessage =
  * Record an `app_fetch` error run for a request whose app worker threw before
  * the wrapper could start its own run. Returns the run id, or null when the run
  * could not be stored. The host exception text stays out of the run: it
- * is platform-internal, not something the package owner can act on.
+ * is platform-internal, not something the package owner can act on. The one
+ * exception is the app's own code running past its CPU limit, which the
+ * owner can fix.
  */
 export async function recordPackageAppEntrypointFailure(input: {
 	env: Env
@@ -896,7 +902,11 @@ export async function recordPackageAppEntrypointFailure(input: {
 			waitUntil: sink,
 		})
 		if (!handle) return null
-		const failure = new Error(packageAppEntrypointFailureMessage)
+		const failure = new Error(
+			isSandboxCpuLimitError(input.error)
+				? sandboxCpuLimitExecutionMessage
+				: packageAppEntrypointFailureMessage,
+		)
 		failure.name =
 			input.error instanceof Error && input.error.name
 				? input.error.name

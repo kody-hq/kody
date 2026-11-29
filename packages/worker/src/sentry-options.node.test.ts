@@ -6,6 +6,8 @@ import {
 	getWorkerSentryOptions,
 	resolveWorkerSentryDsn,
 } from './sentry-options.ts'
+import { sandboxCpuLimitExecutionMessage } from '#mcp/sandbox-cpu-limit.ts'
+import { UserCodeError } from '#worker/user-code-error.ts'
 
 test('filterSentryEvent redacts Kody credentials from event messages', () => {
 	const apiToken = `kody_at_${'a'.repeat(20)}_${'B'.repeat(43)}`
@@ -51,4 +53,25 @@ test('test-env config with a DSN present still yields no Sentry options', () => 
 	} as Env
 	expect(resolveWorkerSentryDsn(productionEnv)).toBe(testEnvDsn)
 	expect(getWorkerSentryOptions(productionEnv)?.dsn).toBe(testEnvDsn)
+})
+
+test('a sandbox CPU-limit run stays off Sentry; a host Worker CPU-limit error still reaches it', () => {
+	const ownerError = new UserCodeError(sandboxCpuLimitExecutionMessage)
+	const ownerEvent: ErrorEvent = {
+		type: undefined,
+		exception: {
+			values: [{ type: 'Error', value: sandboxCpuLimitExecutionMessage }],
+		},
+	}
+	expect(
+		filterSentryEvent(ownerEvent, { originalException: ownerError }),
+	).toBeNull()
+
+	const event: ErrorEvent = {
+		type: undefined,
+		exception: {
+			values: [{ type: 'Error', value: 'Worker exceeded CPU time limit.' }],
+		},
+	}
+	expect(filterSentryEvent(event)).toBe(event)
 })

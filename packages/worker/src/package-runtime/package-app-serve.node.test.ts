@@ -12,6 +12,7 @@ import {
 import { ComputeOverageLimitError } from '#worker/entitlements/errors.ts'
 import { CredentialClientError } from '#worker/credentials/credential-client.ts'
 import { PackageSourceNotPublishedError } from '#worker/repo/source-not-published-error.ts'
+import { sandboxCpuLimitExecutionMessage } from '#mcp/sandbox-cpu-limit.ts'
 import {
 	packageAppRuntimeErrorHeader,
 	packageAppRuntimeRunIdHeader,
@@ -1578,6 +1579,7 @@ test('an entrypoint rejection records an owner-visible error run and shows its i
 	// The app worker can fail before its wrapper starts a run (no runList
 	// entry, app try/catch never runs). The host records the run instead.
 	consoleError.mockImplementation(() => {})
+	let entrypointError = new Error('internal platform detail')
 	seedFixture({ kodyId: 'entrypoint-reject-app' })
 	mockModule.buildPackageAppWorker.mockResolvedValue({
 		entrypointName: 'PackageAppWorker',
@@ -1585,7 +1587,7 @@ test('an entrypoint rejection records an owner-visible error run and shows its i
 		stub: {
 			getEntrypoint: () => ({
 				async fetch() {
-					throw new Error('internal platform detail')
+					throw entrypointError
 				},
 			}),
 		},
@@ -1644,6 +1646,15 @@ test('an entrypoint rejection records an owner-visible error run and shows its i
 		/<dt>Ray ID<\/dt>\s*<dd><code>8f00aa11bb22cc33-DEN<\/code><\/dd>/,
 	)
 	expect(pageWithRun).not.toContain('internal platform detail')
+
+	// The app's own code over its CPU limit is the owner's to fix.
+	entrypointError = new Error('Worker exceeded CPU time limit.')
+	mockModule.finishRunRecord.mockClear()
+	await serveHelloWorld({ kodyId: 'entrypoint-reject-app' })
+	const cpu = mockModule.finishRunRecord.mock.calls[0]?.[0] as unknown as {
+		error: Error
+	}
+	expect(cpu.error.message).toBe(sandboxCpuLimitExecutionMessage)
 
 	// No run recorded and no well-formed ray: neither row is shown.
 	mockModule.beginRunRecord.mockReset()
