@@ -1,5 +1,6 @@
 import type {
 	PackageCodemod,
+	PackageCodemodContext,
 	PackageCodemodFinding,
 	PackageCodemodTransformResult,
 } from '../types.ts'
@@ -23,10 +24,44 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return value != null && typeof value === 'object' && !Array.isArray(value)
 }
 
+function normalizeSnapshotPath(path: string) {
+	return path.replace(/^\/+/, '')
+}
+
+/**
+ * The snapshot key of the package's own manifest. Nested packages may arrive
+ * keyed from the repo root or from their source root.
+ */
+function locateManifestKey(
+	files: Record<string, string>,
+	context: PackageCodemodContext | undefined,
+): string {
+	const manifestPath = normalizeSnapshotPath(
+		context?.manifestPath ?? packageManifestPath,
+	)
+	const root = normalizeSnapshotPath(context?.sourceRoot ?? '').replace(
+		/\/+$/,
+		'',
+	)
+	const candidates = [manifestPath]
+	if (root !== '' && manifestPath.startsWith(`${root}/`)) {
+		candidates.push(manifestPath.slice(root.length + 1))
+	}
+	for (const candidate of candidates) {
+		const key = Object.keys(files).find(
+			(fileKey) => normalizeSnapshotPath(fileKey) === candidate,
+		)
+		if (key !== undefined) return key
+	}
+	return manifestPath
+}
+
 function detectForkUpstreamUpdatedSubscription(
 	files: Record<string, string>,
+	context?: PackageCodemodContext,
 ): Array<PackageCodemodFinding> {
-	const source = files[packageManifestPath]
+	const manifestKey = locateManifestKey(files, context)
+	const source = files[manifestKey]
 	let parsed: unknown = null
 	try {
 		parsed = typeof source === 'string' ? JSON.parse(source) : null
@@ -34,31 +69,32 @@ function detectForkUpstreamUpdatedSubscription(
 		parsed = null
 	}
 	if (!isPlainObject(parsed)) {
-		return [{ path: packageManifestPath, message: invalidJsonMessage }]
+		return [{ path: manifestKey, message: invalidJsonMessage }]
 	}
 	const kody = parsed['kody']
 	if (kody === undefined) return []
 	if (!isPlainObject(kody)) {
-		return [{ path: packageManifestPath, message: invalidShapeMessage }]
+		return [{ path: manifestKey, message: invalidShapeMessage }]
 	}
 	const subscriptions = kody['subscriptions']
 	if (subscriptions === undefined) return []
 	if (!isPlainObject(subscriptions)) {
-		return [{ path: packageManifestPath, message: invalidShapeMessage }]
+		return [{ path: manifestKey, message: invalidShapeMessage }]
 	}
 	return forkUpstreamUpdatedTopic in subscriptions
-		? [{ path: packageManifestPath, message: subscribedMessage }]
+		? [{ path: manifestKey, message: subscribedMessage }]
 		: []
 }
 
 function transformForkUpstreamUpdatedSubscription(
 	files: Record<string, string>,
+	context?: PackageCodemodContext,
 ): PackageCodemodTransformResult {
 	return {
 		files: { ...files },
 		changed: false,
 		changedPaths: [],
-		needsManual: detectForkUpstreamUpdatedSubscription(files),
+		needsManual: detectForkUpstreamUpdatedSubscription(files, context),
 	}
 }
 

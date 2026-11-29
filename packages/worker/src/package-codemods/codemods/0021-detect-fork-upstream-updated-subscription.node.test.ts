@@ -58,3 +58,35 @@ test('0021 asks for manual review when the manifest cannot be read', async () =>
 		expect(findings[0]?.message).toContain('manually')
 	}
 })
+
+test('0021 reads the nested manifest of a package that is not at the repo root', async () => {
+	const subscribed = manifest({
+		'community.fork.upstream_updated': { handler: './src/on-fork.ts' },
+	})
+	const context = {
+		packageName: '@user/demo',
+		manifestPath: 'apps/notes/package.json',
+		sourceRoot: 'apps/notes',
+	}
+	const expected = (path: string) => [
+		{ path, message: expect.stringContaining('follow.published') },
+	]
+	// Keyed from the repo root: the root manifest has no subscription.
+	expect(
+		await codemod.detect(
+			{ 'package.json': manifest(), 'apps/notes/package.json': subscribed },
+			context,
+		),
+	).toEqual(expected('apps/notes/package.json'))
+	// Keyed from the package's source root.
+	expect(await codemod.detect({ 'package.json': subscribed }, context)).toEqual(
+		expected('package.json'),
+	)
+	// A subscribed root manifest does not count against a clean nested package.
+	expect(
+		await codemod.detect(
+			{ 'package.json': subscribed, 'apps/notes/package.json': manifest() },
+			context,
+		),
+	).toEqual([])
+})
