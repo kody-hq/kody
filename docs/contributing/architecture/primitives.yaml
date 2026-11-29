@@ -453,6 +453,8 @@ primitives:
     code:
       - packages/worker/src/package-runtime/package-app.ts
       - packages/worker/src/package-runtime/package-app-authority.ts
+      - packages/worker/src/package-runtime/package-app-profile.ts
+      - packages/worker/src/package-runtime/package-app-profile-publish.ts
       - packages/worker/src/package-runtime/package-app-assets.ts
       - packages/worker/src/package-runtime/package-app-tsconfig.ts
       - packages/worker/src/package-runtime/module-graph-client-bundle.ts
@@ -466,6 +468,7 @@ primitives:
       - docs/contributing/decisions/0071-package-app-custom-domains.md
       - docs/contributing/decisions/0089-packages-declare-capabilities.md
       - docs/contributing/decisions/0098-kody-hosted-build-boxes.md
+      - docs/contributing/decisions/0104-package-apps-act-as-a-publisher-profile.md
 
   - id: jobs
     group: assistant
