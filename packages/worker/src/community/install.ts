@@ -1,11 +1,12 @@
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { refreshSavedPackageProjection } from '#worker/package-registry/service.ts'
 import {
-	deleteSavedPackageProjection,
-	refreshSavedPackageProjection,
-} from '#worker/package-registry/service.ts'
-import { recordPackageAppPublish } from '#worker/package-runtime/package-app-authority.ts'
+	packageAppProfileIsCurrent,
+	recordPackageAppPublish,
+} from '#worker/package-runtime/package-app-authority.ts'
 import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
+import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
 	createSnapshotFilesWorkspace,
 	runRepoChecks,
@@ -229,7 +230,7 @@ export async function installPrivatePackageFork(
 async function existingInstallResult(
 	input: Pick<
 		InstallCommunityListingInput,
-		'env' | 'userId' | 'expectedPackageScope'
+		'env' | 'userId' | 'expectedPackageScope' | 'creatorUserId'
 	>,
 	fork: CommunityForkRecord,
 	subject: 'listing' | 'package',
@@ -256,13 +257,42 @@ async function existingInstallResult(
 			subject,
 		}),
 	}
-	if (saved) return { ...summary, status: 'installed' }
+	const appProfileCurrent =
+		!saved?.hasApp ||
+		(await forkAppProfileIsCurrent({
+			db: input.env.APP_DB,
+			scope: { orgId: input.userId, packageId: fork.forkedPackageId },
+			sourceId: saved.sourceId,
+			personId: input.creatorUserId ?? null,
+		}))
+	if (saved && appProfileCurrent) return { ...summary, status: 'installed' }
 	return {
 		...summary,
 		status: 'adaptation_required',
-		failedChecks: [],
+		failedChecks: appProfileCurrent
+			? []
+			: [{ kind: 'capabilities', ok: false, message: forkAppProfileNotReady }],
 		crossScopeReferences: [],
 	}
+}
+
+const forkAppProfileNotReady =
+	"This fork's app has no working profile yet, so its calls are denied. Its publish needed access the installer does not have. Ask an owner of this org for that access, then publish the fork again."
+
+async function forkAppProfileIsCurrent(input: {
+	db: D1Database
+	scope: { orgId: OwnerId; packageId: string }
+	sourceId: string
+	personId: string | null
+}) {
+	const source = await getEntitySourceById(input.db, input.sourceId)
+	if (!source?.published_commit) return true
+	return await packageAppProfileIsCurrent({
+		db: input.db,
+		scope: input.scope,
+		personId: input.personId,
+		commit: source.published_commit,
+	})
 }
 
 async function createCommunityInstall(
@@ -412,9 +442,6 @@ async function createCommunityInstall(
 		})
 	}
 	const projectionStartedAt = Date.now()
-	const audit = optionalOrgAuditWriter(input.env, {
-		userId: input.creatorUserId ?? null,
-	})
 	try {
 		await refreshSavedPackageProjection({
 			env: input.env,
@@ -426,19 +453,14 @@ async function createCommunityInstall(
 			sourceFiles: fork.files,
 			waitUntil: input.waitUntil,
 			creatorUserId: input.creatorUserId ?? null,
-			audit,
+			audit: optionalOrgAuditWriter(input.env, {
+				userId: input.creatorUserId ?? null,
+			}),
 		})
 	} catch (error) {
 		if (!(error instanceof PackageAppProfileGrantsMissingError)) throw error
-		// The first publish saved the package before its app profile failed.
-		// Keep the fork as source to adapt, but not as a live package.
-		await deleteSavedPackageProjection({
-			env: input.env,
-			userId: input.userId,
-			packageId: fork.packageId,
-			actorUserId: input.creatorUserId,
-			audit,
-		})
+		// The package is saved, but its app fails closed until the installer
+		// gets the access it needs and publishes again.
 		return {
 			...summary,
 			status: 'adaptation_required',
