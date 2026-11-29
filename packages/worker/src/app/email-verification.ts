@@ -37,7 +37,6 @@ import {
  */
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 export {
-	assertAccountEmailVerified,
 	emailVerificationRequiredMessage,
 	isAccountEmailVerified,
 } from '#worker/identity/email-verification-state.ts'

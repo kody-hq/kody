@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -22,7 +23,7 @@ export async function requireVerifiedEmailAccountUser(ctx: CapabilityContext) {
 		stableUserId: user.userId,
 	})
 	if (!verified) {
-		throw new Error(emailVerificationRequiredMessage)
+		throw new McpCallerError(emailVerificationRequiredMessage)
 	}
 	return user
 }

@@ -1,5 +1,6 @@
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
+import { isMcpCallerError } from '#mcp/caller-error.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
@@ -113,7 +114,8 @@ async function runDestinationOperation(
 		}
 		if (
 			error instanceof Error &&
-			(error.message === 'Email destination was not found.' ||
+			(isMcpCallerError(error) ||
+				error.message === 'Email destination was not found.' ||
 				error.message === 'That address is already verified.')
 		) {
 			return operationResult({ ok: false, error: error.message }, 400)
