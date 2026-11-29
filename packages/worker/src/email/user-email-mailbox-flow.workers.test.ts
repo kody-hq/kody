@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
@@ -77,12 +78,14 @@ async function seedSubscribedPackage(input: {
 					'package.json', '/', ?, ?)`,
 		).bind(sourceId, input.userId, packageId, now, now),
 	])
-	await enableSubscriptionForOwner({
-		db: env.APP_DB,
-		userId: input.userId,
-		packageId,
-		topic: inboundTopic,
-	})
+	await Effect.runPromise(
+		await enableSubscriptionForOwner({
+			db: env.APP_DB,
+			userId: input.userId,
+			packageId,
+			topic: inboundTopic,
+		}),
+	)
 	const manifest = {
 		name: '@flow/mailbox-flow',
 		exports: { '.': './src/index.ts' },
@@ -207,7 +210,7 @@ function bundleArtifactsKv(bundleKv: Map<string, string>) {
 test('USER inbound attachment, package event, reply, and provider index stay Mailbox-authoritative', async () => {
 	silenceIncidentalRuntimeWarnings()
 	await runEdge(ensureEmailTestSchema(env.APP_DB))
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
 	const username = `mailbox-flow-${crypto.randomUUID().slice(0, 8)}`
 	const accountEmail = `${username}@example.com`
@@ -219,7 +222,9 @@ test('USER inbound attachment, package event, reply, and provider index stay Mai
 		plan: 'max',
 		stableUserId: userId,
 	})
-	await clearRunRecords({ env, userId: ownerIdFromStored(userId) })
+	await Effect.runPromise(
+		clearRunRecords({ env, userId: ownerIdFromStored(userId) }),
+	)
 	const bundleKv = new Map<string, string>()
 	const packageId = await seedSubscribedPackage({ bundleKv, userId })
 	const captured = captureD1Sql(env.APP_DB)
@@ -269,7 +274,7 @@ test('USER inbound attachment, package event, reply, and provider index stay Mai
 		].join('\r\n'),
 	})
 
-	await handleInboundEmail(inbound, flowEnv, ctx)
+	await Effect.runPromise(handleInboundEmail(inbound, flowEnv, ctx))
 	for (const promise of waitUntilPromises) await promise
 	expect(inbound.rejectedReason).toBeNull()
 
@@ -295,11 +300,13 @@ test('USER inbound attachment, package event, reply, and provider index stay Mai
 	])
 
 	const invocations = (
-		await exportRunRecords({
-			env: flowEnv,
-			userId: ownerIdFromStored(userId),
-			pageSize: 100,
-		})
+		await Effect.runPromise(
+			exportRunRecords({
+				env: flowEnv,
+				userId: ownerIdFromStored(userId),
+				pageSize: 100,
+			}),
+		)
 	).packageInvocations
 	expect(invocations).toHaveLength(1)
 	expect(invocations[0]).toMatchObject({

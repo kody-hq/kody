@@ -1,7 +1,6 @@
 // effect-edge: account write leases run their callback through a Promise boundary
 import * as Effect from 'effect/Effect'
 import { emailD1 as d1 } from './outbound-d1.ts'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Clock from 'effect/Clock'
 import {
 	outboundCause,
@@ -68,10 +67,10 @@ export const sweepStaleInboundDeliveries = Effect.fn(
 	// Thin coordination rows discover only owner Mailboxes that reported due
 	// work. Runtime is independent of total account fleet size.
 	const userRows = yield* listDueInboundOwners({
-				db: input.env.APP_DB,
-				now,
-				limit: reconciliationUserBatchSize,
-			})
+		db: input.env.APP_DB,
+		now,
+		limit: reconciliationUserBatchSize,
+	})
 	const systemDue = yield* d1(
 		'reconcile-inbound-deliveries.sweepStaleInboundDeliveries.first',
 		() =>
@@ -191,37 +190,37 @@ export const sweepStaleInboundDeliveries = Effect.fn(
 								deadlineMs,
 							})
 						: yield* reconcileUserStaleInboundDeliveries({
-										env: input.env,
-										userId,
-										now,
-										deadlineMs,
-									})
+								env: input.env,
+								userId,
+								now,
+								deadlineMs,
+							})
 					const pruned = systemOwner
 						? yield* pruneSystemExpiredInboundDedupePointers({
 								db: input.env.APP_DB,
 								now,
 							})
 						: yield* pruneUserExpiredInboundDedupePointers({
-										env: input.env,
-										userId,
-										now,
-									})
-					const effectResult = yield* reconcileInboundDeliveryEffectsForUser({
 								env: input.env,
 								userId,
 								now,
 							})
+					const effectResult = yield* reconcileInboundDeliveryEffectsForUser({
+						env: input.env,
+						userId,
+						now,
+					})
 					return { result, pruned, effectResult }
 				})
 				const { result, pruned, effectResult } =
 					userId === systemEmailOwnerId
 						? yield* reconcileUser()
 						: yield* withAccountWriteLease({
-										db: input.env.APP_DB,
-										stableUserId: userId,
-										env: input.env,
-										write: () => runEdge(reconcileUser()),
-									})
+								db: input.env.APP_DB,
+								stableUserId: userId,
+								env: input.env,
+								write: reconcileUser,
+							})
 				recovered += result.recovered
 				cleaned += result.cleaned
 				pointersPruned += pruned
@@ -237,11 +236,11 @@ export const sweepStaleInboundDeliveries = Effect.fn(
 			usersProcessed += 1
 			if (userId !== systemEmailOwnerId) {
 				yield* deferInboundDueOwner({
-							db: input.env.APP_DB,
-							userId,
-							error,
-							now,
-						}).pipe(Effect.catch(() => Effect.sync(() => undefined)))
+					db: input.env.APP_DB,
+					userId,
+					error,
+					now,
+				}).pipe(Effect.catch(() => Effect.sync(() => undefined)))
 			}
 			console.warn('inbound-email-user-reconciliation-failed', userId, error)
 			continue
@@ -262,23 +261,23 @@ export const sweepStaleInboundDeliveries = Effect.fn(
 							}),
 					).pipe(Effect.mapError(outboundCause))
 					yield* replaceInboundDueOwnerHint({
-								db: input.env.APP_DB,
-								userId,
-								dueAt: hint.dueAt,
-								reason: 'scheduled-refresh',
-								now,
-							})
+						db: input.env.APP_DB,
+						userId,
+						dueAt: hint.dueAt,
+						reason: 'scheduled-refresh',
+						now,
+					})
 				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 			)
 			if (attempt2._tag === 'Failure') {
 				const error = attempt2.failure
 				errors += 1
 				yield* deferInboundDueOwner({
-							db: input.env.APP_DB,
-							userId,
-							error,
-							now,
-						}).pipe(Effect.catch(() => Effect.sync(() => undefined)))
+					db: input.env.APP_DB,
+					userId,
+					error,
+					now,
+				}).pipe(Effect.catch(() => Effect.sync(() => undefined)))
 				console.warn('inbound-email-due-hint-refresh-failed', userId, error)
 			}
 		}

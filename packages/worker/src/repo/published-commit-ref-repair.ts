@@ -1,5 +1,3 @@
-// effect-edge: Artifacts retry helper expects a Promise callback
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	outbound,
 	outboundCause,
@@ -26,7 +24,7 @@ import {
 import { getEntitySourceById } from './entity-sources.ts'
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
 import { finalizePublishedEntitySource } from './external-publish.ts'
-import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
+import { loadIsomorphicGit, type IsomorphicGit } from './isomorphic-git-lazy.ts'
 import { syncWorkspaceFiles } from './published-source-sync.ts'
 import { listRepoSessionsBySource, updateRepoSession } from './repo-sessions.ts'
 import type { EntitySourceRow } from './types.ts'
@@ -96,8 +94,6 @@ export type PublishedCommitRefRepairResult = {
 	outcomes: Array<PublishedCommitRefRepairOutcome>
 }
 
-type GitApi = Awaited<ReturnType<typeof loadIsomorphicGit>>
-
 type RemoteInspection = {
 	remote: string
 	token: string
@@ -106,7 +102,7 @@ type RemoteInspection = {
 	refs: Array<{ ref: string; oid: string }>
 	reachable: boolean
 	workspace: ReturnType<typeof createEphemeralGitWorkspace> | null
-	gitApi: GitApi | null
+	gitApi: IsomorphicGit | null
 }
 
 export function buildPublishedCommitRefRepairBackupKey(input: {
@@ -144,25 +140,30 @@ const inspectRemote = Effect.fn('published-commit-ref-repair.inspectRemote')(
 		scope: 'read' | 'write'
 		keepWorkspace: boolean
 	}): Effect.fn.Return<RemoteInspection, unknown> {
-		const repo = yield* resolveExistingArtifactSourceRepo(input.env, input.source.repo_id)
+		const repo = yield* resolveExistingArtifactSourceRepo(
+			input.env,
+			input.source.repo_id,
+		)
 		if (!repo) {
 			return yield* Effect.fail(
 				new Error(`Artifact repo "${input.source.repo_id}" was not found.`),
 			)
 		}
-		const info = yield* repairIo('repo.info', () => repo.info())
+		const info = yield* repo.info()
 		if (!info?.remote) {
 			return yield* Effect.fail(
 				new Error('Artifact repo remote URL is unavailable.'),
 			)
 		}
 		const { remote } = info
-		const token = (yield* repairIo('repo.createToken', () =>
-			repo.createToken(input.scope, input.scope === 'write' ? 1800 : 300),
+		const token = (yield* repo.createToken(
+			input.scope,
+			input.scope === 'write' ? 1800 : 300,
 		)).plaintext
 		const defaultBranch = info.defaultBranch || 'main'
-		const refs = (yield* listArtifactServerRefs({ remote, token })).filter((entry): entry is { ref: string; oid: string } =>
-			Boolean(entry.ref && entry.oid),
+		const refs = (yield* listArtifactServerRefs({ remote, token })).filter(
+			(entry): entry is { ref: string; oid: string } =>
+				Boolean(entry.ref && entry.oid),
 		)
 		const defaultBranchHead =
 			refs.find((entry) => entry.ref === toFullBranchRef(defaultBranch))?.oid ??
@@ -192,35 +193,33 @@ const inspectRemote = Effect.fn('published-commit-ref-repair.inspectRemote')(
 		const { git, http } = gitApi
 		const auth = buildArtifactsGitAuth({ token })
 		const workspace = yield* runArtifactsGitWithRetry(() =>
-				runEdge(
-					Effect.gen(function* () {
-						const next = createEphemeralGitWorkspace()
-						yield* repairIo('git.init', () =>
-							git.init({ fs: next.fs, dir: next.dir }),
-						)
-						yield* repairIo('git.addRemote', () =>
-							git.addRemote({
-								fs: next.fs,
-								dir: next.dir,
-								remote: 'origin',
-								url: buildAuthenticatedArtifactsRemote({ remote, token }),
-							}),
-						)
-						yield* repairIo('git.fetch', () =>
-							git.fetch({
-								fs: next.fs,
-								http,
-								dir: next.dir,
-								remote: 'origin',
-								singleBranch: false,
-								tags: false,
-								onAuth: () => auth,
-							}),
-						)
-						return next
+			Effect.gen(function* () {
+				const next = createEphemeralGitWorkspace()
+				yield* repairIo('git.init', () =>
+					git.init({ fs: next.fs, dir: next.dir }),
+				)
+				yield* repairIo('git.addRemote', () =>
+					git.addRemote({
+						fs: next.fs,
+						dir: next.dir,
+						remote: 'origin',
+						url: buildAuthenticatedArtifactsRemote({ remote, token }),
 					}),
-				),
-			)
+				)
+				yield* repairIo('git.fetch', () =>
+					git.fetch({
+						fs: next.fs,
+						http,
+						dir: next.dir,
+						remote: 'origin',
+						singleBranch: false,
+						tags: false,
+						onAuth: () => auth,
+					}),
+				)
+				return next
+			}),
+		)
 		const reachable = yield* repairIo('git.readCommit', () =>
 			git.readCommit({
 				fs: workspace.fs,
@@ -365,11 +364,11 @@ const applyRepair = Effect.fn('published-commit-ref-repair.applyRepair')(
 			}),
 		)
 		yield* confirmRemoteRefAtCommit({
-				remote: inspection.remote,
-				token: inspection.token,
-				ref: inspection.defaultBranch,
-				commit: repairedCommit,
-			})
+			remote: inspection.remote,
+			token: inspection.token,
+			ref: inspection.defaultBranch,
+			commit: repairedCommit,
+		})
 		// 4. Move session branches and records that pointed at the lost commit.
 		const movedSessionIds: Array<string> = []
 		for (const session of affectedSessions) {
@@ -387,11 +386,11 @@ const applyRepair = Effect.fn('published-commit-ref-repair.applyRepair')(
 					}),
 				)
 				yield* confirmRemoteRefAtCommit({
-						remote: inspection.remote,
-						token: inspection.token,
-						ref: session.session_branch,
-						commit: repairedCommit,
-					})
+					remote: inspection.remote,
+					token: inspection.token,
+					ref: session.session_branch,
+					commit: repairedCommit,
+				})
 			}
 			yield* updateRepoSession(input.env, {
 				id: session.id,
@@ -415,16 +414,16 @@ const applyRepair = Effect.fn('published-commit-ref-repair.applyRepair')(
 			)
 		}
 		yield* finalizePublishedEntitySource({
-				env: input.env,
-				source: live,
-				publishedCommit: repairedCommit,
-				files: input.files,
-				baseUrl: live.source_root,
-				rebuildPackageArtifacts: false,
-				// Repair re-points the already published tree; a package lock blocks
-				// new content, not restoring what is already live.
-				allowLockedPublish: true,
-			})
+			env: input.env,
+			source: live,
+			publishedCommit: repairedCommit,
+			files: input.files,
+			baseUrl: live.source_root,
+			rebuildPackageArtifacts: false,
+			// Repair re-points the already published tree; a package lock blocks
+			// new content, not restoring what is already live.
+			allowLockedPublish: true,
+		})
 		yield* repairIo('input.rebuildArtifacts', () =>
 			input.rebuildArtifacts({
 				sourceId: live.id,
@@ -449,21 +448,21 @@ const listCandidatePackages = Effect.fn(
 	let cursor = input.afterId
 	for (let pages = 1; ; pages += 1) {
 		const page = yield* listSavedPackagesPage(input.env.APP_DB, {
-				afterId: cursor,
-				limit: scanPageSize,
-			})
+			afterId: cursor,
+			limit: scanPageSize,
+		})
 		if (page.length === 0) {
 			return { packages, nextCursor: null, skippedOwnerDeleting }
 		}
 		const ownersPendingDeletion = yield* listOwnerIdsPendingDeletion(
-					input.env.APP_DB,
-					page
-						.filter(
-							(savedPackage) =>
-								!input.packageIds || input.packageIds.has(savedPackage.id),
-						)
-						.map((savedPackage) => savedPackage.userId),
+			input.env.APP_DB,
+			page
+				.filter(
+					(savedPackage) =>
+						!input.packageIds || input.packageIds.has(savedPackage.id),
 				)
+				.map((savedPackage) => savedPackage.userId),
+		)
 		for (const savedPackage of page) {
 			cursor = savedPackage.id
 			if (input.packageIds && !input.packageIds.has(savedPackage.id)) continue
@@ -564,7 +563,10 @@ export const runPublishedCommitRefRepair = Effect.fn(
 		}
 		let publishedCommit: string | null = null
 		yield* Effect.gen(function* () {
-			const source = yield* getEntitySourceById(input.env.APP_DB, savedPackage.sourceId)
+			const source = yield* getEntitySourceById(
+				input.env.APP_DB,
+				savedPackage.sourceId,
+			)
 			publishedCommit = source?.published_commit?.trim() || null
 			if (!source || source.entity_kind !== 'package' || !publishedCommit) {
 				result.skippedUnpublished += 1
@@ -600,10 +602,10 @@ export const runPublishedCommitRefRepair = Effect.fn(
 				return
 			}
 			const snapshot = yield* readPublishedSourceSnapshot({
-					env: input.env,
-					sourceId: source.id,
-					publishedCommit,
-				})
+				env: input.env,
+				sourceId: source.id,
+				publishedCommit,
+			})
 			const files = snapshot?.files
 			if (
 				!files ||

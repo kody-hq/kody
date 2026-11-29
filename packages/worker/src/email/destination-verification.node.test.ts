@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -84,7 +85,11 @@ test('destination verification tokens mark one extra address verified and reject
 				 (user_id, destination_id, token_hash, expires_at)
 				 VALUES (1, ?, ?, ?)`,
 			)
-			.run(added.destination.id, await hashVerificationToken(token), expiresAt)
+			.run(
+				added.destination.id,
+				await Effect.runPromise(hashVerificationToken(token)),
+				expiresAt,
+			)
 	const isVerified = () =>
 		sqlite
 			.prepare(

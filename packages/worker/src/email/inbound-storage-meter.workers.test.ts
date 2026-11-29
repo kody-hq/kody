@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { beforeEach, expect, test } from 'vitest'
@@ -74,11 +75,13 @@ async function seedAccountWithPlan(label: string, plan: 'free' | 'max') {
 	)
 		.bind(username, email, new Date().toISOString(), userId)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId: userId,
-		username,
-		plan,
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId: userId,
+			username,
+			plan,
+		}),
+	)
 	const address = `${username}@${platformDomain}`
 	return {
 		address,
@@ -124,8 +127,8 @@ test(
 	'inbound storage reservation is UserMeter-authoritative',
 	async () => {
 		silenceIncidentalRuntimeWarnings()
-		await ensureEmailTestSchema(env.APP_DB)
-		await ensureUsageRollupsTestSchema(env.APP_DB)
+		await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
+		await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 
 		// Part 1: UserMeter is authoritative. It starts empty; the reserve path
 		// zero-initializes on cold bootstrap, then seed it to a known baseline.

@@ -78,7 +78,7 @@ async function ensurePublishedBundleArtifactDependencySchema() {
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`)
-	await ensureSoftDeleteTestColumns(env.APP_DB)
+	await Effect.runPromise(ensureSoftDeleteTestColumns(env.APP_DB))
 }
 
 async function insertPackage(input: {
@@ -222,12 +222,14 @@ test('static dependent summary runs JSON dependency queries against D1', async (
 		})
 	}
 
-	const summary = await getStaticPackageDependentsSummary({
-		db: env.APP_DB,
-		userId,
-		sourceId: sourceOf('a'),
-		currentDependencyCommit: 'commit-a-new',
-	})
+	const summary = await Effect.runPromise(
+		getStaticPackageDependentsSummary({
+			db: env.APP_DB,
+			userId,
+			sourceId: sourceOf('a'),
+			currentDependencyCommit: 'commit-a-new',
+		}),
+	)
 
 	expect(summary).toEqual(
 		expect.objectContaining({

@@ -7,6 +7,7 @@ import {
 	loadPostalMime,
 	type PostalMimeAddress as PostalAddress,
 	type PostalMimeAttachment as PostalAttachment,
+	type PostalMimeParser,
 } from '#worker/postal-mime-load.ts'
 import {
 	normalizeAddrSpec,
@@ -209,7 +210,8 @@ export function mergePreparedInboundParse(
 export const parseForwardableEmailRawMime = Effect.fn(
 	'parser.parseForwardableEmailRawMime',
 )(function* (message: ForwardableEmailMessage, rawMime: string) {
-	const PostalMime = yield* loadPostalMime()
+	// effect-migration: needs packages/worker/src/isolate-memo.ts:isolateMemo adapt the Promise loader to the Effect-native cache.
+	const PostalMime: PostalMimeParser = yield* loadPostalMime()
 	const parsed = yield* outbound(
 		'parser.parseForwardableEmailRawMime.parse',
 		() =>

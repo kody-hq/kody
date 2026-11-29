@@ -129,24 +129,25 @@ vi.mock('@cloudflare/shell/git', () => ({
 }))
 
 vi.mock('./isomorphic-git-lazy.ts', () => ({
-	loadIsomorphicGit: async () => ({
-		git: {
-			push: (...args: Parameters<typeof git.push>) =>
-				mockModule.rawPush(...args),
-			commit: (...args: Parameters<typeof git.commit>) =>
-				mockModule.rawCommit(...args),
-			readBlob: mockModule.readBlob,
-			fetch: mockModule.rawFetch,
-			merge: mockModule.rawMerge,
-			checkout: mockModule.rawCheckout,
-			resolveRef: (...args: Parameters<typeof git.resolveRef>) =>
-				mockModule.rawResolveRef(...args),
-			writeRef: (...args: Parameters<typeof git.writeRef>) =>
-				mockModule.rawWriteRef(...args),
-		},
-		http: {},
-		createGit: () => mockModule.git,
-	}),
+	loadIsomorphicGit: () =>
+		Effect.succeed({
+			git: {
+				push: (...args: Parameters<typeof git.push>) =>
+					mockModule.rawPush(...args),
+				commit: (...args: Parameters<typeof git.commit>) =>
+					mockModule.rawCommit(...args),
+				readBlob: mockModule.readBlob,
+				fetch: mockModule.rawFetch,
+				merge: mockModule.rawMerge,
+				checkout: mockModule.rawCheckout,
+				resolveRef: (...args: Parameters<typeof git.resolveRef>) =>
+					mockModule.rawResolveRef(...args),
+				writeRef: (...args: Parameters<typeof git.writeRef>) =>
+					mockModule.rawWriteRef(...args),
+			},
+			http: {},
+			createGit: () => mockModule.git,
+		}),
 }))
 
 vi.mock('./repo-sessions.ts', () => ({
@@ -163,7 +164,11 @@ vi.mock('./repo-sessions.ts', () => ({
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (
 		...args: Parameters<typeof EntitySources.getEntitySourceById>
-	) => mockModule.getEntitySourceById(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mockModule.getEntitySourceById(...args),
+			catch: (cause) => cause,
+		}),
 	updateEntitySource: (
 		...args: Parameters<typeof EntitySources.updateEntitySource>
 	) => mockModule.updateEntitySource(...args),
@@ -287,7 +292,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 
 vi.mock('#worker/package-runtime/package-app-authority.ts')
 vi.mock('#worker/package-registry/service.ts', () => ({
-	refreshSavedPackageProjection: vi.fn(async () => undefined),
+	refreshSavedPackageProjection: vi.fn(() => Effect.succeed(undefined)),
 }))
 
 const needsGate = vi.hoisted(() => ({
@@ -306,11 +311,11 @@ vi.mock(
 )
 
 vi.mock('#worker/repo/identity-icon.ts', () => ({
-	refreshIdentityIconForSource: vi.fn(async () => undefined),
+	refreshIdentityIconForSource: vi.fn(() => Effect.succeed(undefined)),
 }))
 
 vi.mock('#worker/community/community-icon.ts', () => ({
-	refreshCommunityIconForPackagePublish: vi.fn(async () => undefined),
+	refreshCommunityIconForPackagePublish: vi.fn(() => Effect.succeed(undefined)),
 }))
 
 vi.mock('#worker/storage-buckets/service.ts', () => ({
@@ -462,10 +467,12 @@ function publishExternal(
 }
 
 function mockExternalClone(overrides: Record<string, unknown> = {}) {
-	mockModule.cloneExternalPublishWorkspace.mockResolvedValueOnce({
-		...createExternalClone('commit-new'),
-		...overrides,
-	} as never)
+	mockModule.cloneExternalPublishWorkspace.mockReturnValueOnce(
+		Effect.succeed({
+			...createExternalClone('commit-new'),
+			...overrides,
+		} as never),
+	)
 }
 
 function openSession(
@@ -574,11 +581,13 @@ test('rebaseSession and publishSession use Artifacts username/password auth with
 	mockModule.git.push.mockClear()
 	mockModule.rawPush.mockClear()
 	seedWorkspace(packageFile)
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
-		publishedSnapshot(packageFile, {
-			repoId: 'source-repo',
-			publishedCommit: 'commit-base',
-		}),
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(
+			publishedSnapshot(packageFile, {
+				repoId: 'source-repo',
+				publishedCommit: 'commit-base',
+			}),
+		),
 	)
 	await repo.publishSession({
 		...session,
@@ -1112,11 +1121,13 @@ test('openSession sanitizes repo names, persists namespace metadata, and rejects
 		publishedCommit: 'commit-release',
 		defaultBranch: 'release',
 	})
-	mockModule.resolveArtifactDefaultBranchHead.mockResolvedValueOnce({
-		defaultBranch: 'release',
-		commit: 'commit-release',
-		remote: artifactsRemote('package-event-runner'),
-	})
+	mockModule.resolveArtifactDefaultBranchHead.mockReturnValueOnce(
+		Effect.succeed({
+			defaultBranch: 'release',
+			commit: 'commit-release',
+			remote: artifactsRemote('package-event-runner'),
+		}),
+	)
 	await openSession('session-release-branch')
 	expect(insertRepoSession).toHaveBeenCalledWith(
 		expect.anything(),
@@ -1336,8 +1347,8 @@ test('publishSession persists the workspace snapshot to BUNDLE_ARTIFACTS_KV for 
 	await expect(
 		publishChecked('commit-published-fail', packageFiles, {
 			setup() {
-				mockModule.writePublishedSourceSnapshot.mockRejectedValueOnce(
-					new Error('kv write failed'),
+				mockModule.writePublishedSourceSnapshot.mockReturnValueOnce(
+					Effect.fail(new Error('kv write failed')),
 				)
 			},
 		}),
@@ -1541,8 +1552,8 @@ test('isolated check phases and artifact rebuilds load staged files from KV, ski
 		results: [expect.objectContaining({ kvKey: 'kv:artifact', target })],
 	}
 
-	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValueOnce(
-		true,
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockReturnValueOnce(
+		Effect.succeed(true),
 	)
 	await expect(rebuild()).resolves.toMatchObject({
 		ok: true,
@@ -1653,11 +1664,11 @@ test('published artifact rebuild stages the published snapshot first and falls b
 	restoreRepoSessionMockBaseline()
 	mockModule.getEntitySourceById.mockResolvedValue(sourceRow())
 	mockModule.workspaceReadFile.mockResolvedValue(null)
-	mockModule.loadPublishedSourceManifestSnapshot.mockResolvedValue(
-		manifestSnapshot(demoPackageJson),
+	mockModule.loadPublishedSourceManifestSnapshot.mockReturnValue(
+		Effect.succeed(manifestSnapshot(demoPackageJson)),
 	)
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
-		publishedSnapshot(workspaceFiles),
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(publishedSnapshot(workspaceFiles)),
 	)
 	await expect(listTargets()).resolves.toEqual([
 		{
@@ -1694,11 +1705,11 @@ test('published artifact rebuild stages the published snapshot first and falls b
 		},
 		{ fallback: null },
 	)
-	mockModule.loadPublishedSourceManifestSnapshot.mockResolvedValue(
-		manifestSnapshot(demoPackageJson),
+	mockModule.loadPublishedSourceManifestSnapshot.mockReturnValue(
+		Effect.succeed(manifestSnapshot(demoPackageJson)),
 	)
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
-		publishedSnapshot(snapshotFiles),
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(publishedSnapshot(snapshotFiles)),
 	)
 	await expect(listTargets()).resolves.toEqual(
 		expect.arrayContaining([
@@ -1737,8 +1748,8 @@ test('already_published external publish refreshes the snapshot from the in-memo
 		mockModule.getEntitySourceById.mockResolvedValue(
 			sourceRow({ repo_id: 'source-repo', published_commit: 'commit-new' }),
 		)
-		mockModule.loadPublishedSourceSnapshot.mockResolvedValueOnce(
-			stored as never,
+		mockModule.loadPublishedSourceSnapshot.mockReturnValueOnce(
+			Effect.succeed(stored as never),
 		)
 		const collectFiles = vi.fn(async () => collected)
 		mockExternalClone({ collectFiles })
@@ -1805,10 +1816,12 @@ test('publishSession maps non-fast-forward PushRejectedError to base_moved witho
 	seedWorkspace(packageFile)
 	const state = await checkedPublishState(packageFile)
 	// Post-rejection tip refresh (precheck uses D1 published_commit only).
-	mockModule.resolveArtifactSourceHead.mockResolvedValueOnce({
-		branch: 'main',
-		commit: 'commit-published-new',
-	})
+	mockModule.resolveArtifactSourceHead.mockReturnValueOnce(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-published-new',
+		}),
+	)
 
 	await expect(
 		repoSession(createEnv(), state).publishSession(session),
@@ -1877,17 +1890,19 @@ test('publishSession requires overwrite confirmation for forced publishes of alr
 	mockModule.getEntitySourceById.mockResolvedValue(
 		sourceRow({ repo_id: 'source-repo', published_commit: 'commit-base' }),
 	)
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
-		publishedSnapshot(
-			{
-				'package.json': userPackageJson,
-				'src/index.ts': 'export const prior = true\n',
-			},
-			{
-				repoId: 'source-repo',
-				publishedCommit: 'commit-base',
-				createdAt: '2026-09-28T00:00:00.000Z',
-			},
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(
+			publishedSnapshot(
+				{
+					'package.json': userPackageJson,
+					'src/index.ts': 'export const prior = true\n',
+				},
+				{
+					repoId: 'source-repo',
+					publishedCommit: 'commit-base',
+					createdAt: '2026-09-28T00:00:00.000Z',
+				},
+			),
 		),
 	)
 
@@ -1926,17 +1941,19 @@ test('confirmed destructive overwrite replaces history with an orphan root commi
 			last_checkpoint_commit: priorCanaryCommit,
 		}),
 	)
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
-		publishedSnapshot(
-			{
-				'package.json': userPackageJson,
-				'src/index.ts': 'export const canary = "FAKE-CANARY-7f3a"\n',
-			},
-			{
-				repoId: 'source-repo',
-				publishedCommit: priorCanaryCommit,
-				createdAt: '2026-09-28T00:00:00.000Z',
-			},
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(
+			publishedSnapshot(
+				{
+					'package.json': userPackageJson,
+					'src/index.ts': 'export const canary = "FAKE-CANARY-7f3a"\n',
+				},
+				{
+					repoId: 'source-repo',
+					publishedCommit: priorCanaryCommit,
+					createdAt: '2026-09-28T00:00:00.000Z',
+				},
+			),
 		),
 	)
 	for (const ref of [

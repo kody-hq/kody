@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -24,10 +25,10 @@ const systemDomain = 'kody.example.com'
 const packageSubscriptionMocks = vi.hoisted(() => ({
 	dispatchInboundEmailSubscriptionEvents: vi.fn<
 		typeof PackageSubscriptionsModule.dispatchInboundEmailSubscriptionEvents
-	>(async () => []),
+	>(() => Effect.succeed([])),
 	dispatchSystemInboundEmailSubscriptionEvents: vi.fn<
 		typeof PackageSubscriptionsModule.dispatchSystemInboundEmailSubscriptionEvents
-	>(async () => []),
+	>(() => Effect.succeed([])),
 }))
 
 vi.mock('./package-subscriptions.ts', async () => {
@@ -68,11 +69,13 @@ async function seedVerifiedAccount(prefix: string) {
 			userId,
 		)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId: userId,
-		username,
-		plan: 'max',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId: userId,
+			username,
+			plan: 'max',
+		}),
+	)
 	return { userId, address: `${username}@${platformDomain}` }
 }
 
@@ -138,20 +141,22 @@ async function addSenderRules(
 	>,
 ) {
 	for (const [kind, value, effect] of rules) {
-		await upsertEmailSenderRule({
-			db: env.APP_DB,
-			userId,
-			kind,
-			value,
-			effect,
-		})
+		await Effect.runPromise(
+			upsertEmailSenderRule({
+				db: env.APP_DB,
+				userId,
+				kind,
+				value,
+				effect,
+			}),
+		)
 	}
 }
 
 test('user sender rules block before quota, quarantine/allow, and fall back to auth verdicts', async () => {
 	silenceIncidentalRuntimeWarnings()
-	await ensureEmailTestSchema(env.APP_DB)
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	const { userId, address } = await seedVerifiedAccount('spam')
 
 	await addSenderRules(userId, [
@@ -254,7 +259,7 @@ test('user quarantined and accepted messages dispatch matching subscription topi
 	silenceIncidentalRuntimeWarnings()
 	packageSubscriptionMocks.dispatchInboundEmailSubscriptionEvents.mockClear()
 	packageSubscriptionMocks.dispatchSystemInboundEmailSubscriptionEvents.mockClear()
-	await ensureEmailTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
 	const { userId, address } = await seedVerifiedAccount('dispatch')
 	await addSenderRules(userId, [['address', 'hold@example.net', 'quarantine']])
 
@@ -297,8 +302,8 @@ test('system sender rules reject/block and suppress quarantined subscription dis
 	silenceIncidentalRuntimeWarnings()
 	packageSubscriptionMocks.dispatchInboundEmailSubscriptionEvents.mockClear()
 	packageSubscriptionMocks.dispatchSystemInboundEmailSubscriptionEvents.mockClear()
-	await ensureEmailTestSchema(env.APP_DB)
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEmailTestSchema(env.APP_DB))
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 
 	await addSenderRules(systemEmailOwnerId, [
 		['address', 'blocked@spam.example', 'block'],
@@ -313,10 +318,12 @@ test('system sender rules reject/block and suppress quarantined subscription dis
 	await runEdge(handleInboundEmail(blocked, createInboundEnv()))
 	expect(blocked.rejectedReason).toBe('Message rejected by recipient policy.')
 	expect(
-		await listSystemEmailMessages({
-			db: env.APP_DB,
-			limit: 10,
-		}),
+		await Effect.runPromise(
+			listSystemEmailMessages({
+				db: env.APP_DB,
+				limit: 10,
+			}),
+		),
 	).toEqual([])
 
 	const { ctx, waitUntilPromises } = createWaitUntilContext()
@@ -329,10 +336,12 @@ test('system sender rules reject/block and suppress quarantined subscription dis
 	expect(quarantined.rejectedReason).toBeNull()
 	await waitAll(waitUntilPromises)
 
-	const [stored] = await listSystemEmailMessages({
-		db: env.APP_DB,
-		limit: 1,
-	})
+	const [stored] = await Effect.runPromise(
+		listSystemEmailMessages({
+			db: env.APP_DB,
+			limit: 1,
+		}),
+	)
 	expect(stored).toMatchObject({
 		classification: 'quarantined',
 		classificationReason: 'Sender matched quarantine rule suspect.example.',

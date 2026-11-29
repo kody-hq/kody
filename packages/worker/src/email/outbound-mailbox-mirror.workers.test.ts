@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -34,11 +35,13 @@ async function seedVerifiedAccount(input: { email: string }) {
 			stableUserId,
 		)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId,
-		username,
-		plan: 'max',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId,
+			username,
+			plan: 'max',
+		}),
+	)
 	return { username, from: `${username}@${platformDomain}` }
 }
 

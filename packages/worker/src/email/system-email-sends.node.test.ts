@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -108,27 +109,31 @@ test('delivery reports for recorded system sends match per recipient', async () 
 	const db = createDb()
 	await recordSend(db, 'cf-multi', ['Ada@Example.com', 'grace@example.com'])
 
-	const ada = await process(
-		db,
-		providerEvent({
-			messageId: 'cf-multi',
-			eventId: 'ev-ada',
-			status: 'delivered',
-			recipient: 'ada@example.com',
-		}),
+	const ada = await Effect.runPromise(
+		process(
+			db,
+			providerEvent({
+				messageId: 'cf-multi',
+				eventId: 'ev-ada',
+				status: 'delivered',
+				recipient: 'ada@example.com',
+			}),
+		),
 	)
 	expect(ada).toMatchObject({
 		outcome: 'recorded_system',
 		send: { recipient: 'ada@example.com', kind: 'connect_agent' },
 	})
-	const grace = await process(
-		db,
-		providerEvent({
-			messageId: 'cf-multi',
-			eventId: 'ev-grace',
-			...hardBounce,
-			recipient: 'Grace <grace@example.com>',
-		}),
+	const grace = await Effect.runPromise(
+		process(
+			db,
+			providerEvent({
+				messageId: 'cf-multi',
+				eventId: 'ev-grace',
+				...hardBounce,
+				recipient: 'Grace <grace@example.com>',
+			}),
+		),
 	)
 	expect(grace).toMatchObject({
 		outcome: 'recorded_system',
@@ -148,14 +153,16 @@ test('delivery reports for recorded system sends match per recipient', async () 
 
 	expect(
 		(
-			await process(
-				db,
-				providerEvent({
-					messageId: 'cf-never-sent',
-					eventId: 'ev-unknown',
-					status: 'delivered',
-					recipient: 'ada@example.com',
-				}),
+			await Effect.runPromise(
+				process(
+					db,
+					providerEvent({
+						messageId: 'cf-never-sent',
+						eventId: 'ev-unknown',
+						status: 'delivered',
+						recipient: 'ada@example.com',
+					}),
+				),
 			)
 		).outcome,
 	).toBe('unmatched')
@@ -175,9 +182,9 @@ test('repeated hard bounces suppress all system mail until a delivery or clear',
 		...hardBounce,
 		recipient,
 	})
-	await process(db, first)
+	await Effect.runPromise(process(db, first))
 	// A queue retry of the same event does not count twice.
-	await process(db, first)
+	await Effect.runPromise(process(db, first))
 	expect(
 		await runEdge(loadRecipientSuppression({ db, recipient })),
 	).toMatchObject({
@@ -197,27 +204,31 @@ test('repeated hard bounces suppress all system mail until a delivery or clear',
 	).toEqual({ allowed: true })
 
 	// Temporary failures and sender-domain blocks never count.
-	await process(
-		db,
-		providerEvent({
-			messageId: 'cf-2',
-			eventId: 'ev-2-deferred',
-			status: 'deferred',
-			recipient,
-			smtpResponse: '451 try again later',
-			at: '2026-11-03T10:01:00.000Z',
-		}),
+	await Effect.runPromise(
+		process(
+			db,
+			providerEvent({
+				messageId: 'cf-2',
+				eventId: 'ev-2-deferred',
+				status: 'deferred',
+				recipient,
+				smtpResponse: '451 try again later',
+				at: '2026-11-03T10:01:00.000Z',
+			}),
+		),
 	)
-	await process(
-		db,
-		providerEvent({
-			messageId: 'cf-2',
-			eventId: 'ev-2-block',
-			status: 'bounced',
-			recipient,
-			smtpResponse: '550 kody.codes is blacklisted - RLR613',
-			at: '2026-11-03T10:02:00.000Z',
-		}),
+	await Effect.runPromise(
+		process(
+			db,
+			providerEvent({
+				messageId: 'cf-2',
+				eventId: 'ev-2-block',
+				status: 'bounced',
+				recipient,
+				smtpResponse: '550 kody.codes is blacklisted - RLR613',
+				at: '2026-11-03T10:02:00.000Z',
+			}),
+		),
 	)
 	expect(
 		await runEdge(loadRecipientSuppression({ db, recipient })),
@@ -225,16 +236,18 @@ test('repeated hard bounces suppress all system mail until a delivery or clear',
 		hardBounceCount: 1,
 	})
 
-	const second = await process(
-		db,
-		providerEvent({
-			messageId: 'cf-3',
-			eventId: 'ev-3',
-			status: 'failed',
-			recipient,
-			smtpResponse: '550 5.1.1 no such user',
-			smtpStatusCode: '550',
-		}),
+	const second = await Effect.runPromise(
+		process(
+			db,
+			providerEvent({
+				messageId: 'cf-3',
+				eventId: 'ev-3',
+				status: 'failed',
+				recipient,
+				smtpResponse: '550 5.1.1 no such user',
+				smtpStatusCode: '550',
+			}),
+		),
 	)
 	expect(second).toMatchObject({ outcome: 'recorded_system', suppressed: true })
 	expect(consoleWarn).toHaveBeenCalledWith(
@@ -287,15 +300,17 @@ test('repeated hard bounces suppress all system mail until a delivery or clear',
 	).toEqual([expect.objectContaining({ recipient, scope: 'all' })])
 
 	await recordSend(db, 'cf-4', [recipient])
-	await process(
-		db,
-		providerEvent({
-			messageId: 'cf-4',
-			eventId: 'ev-4',
-			status: 'delivered',
-			recipient,
-			at: '2026-11-03T11:00:00.000Z',
-		}),
+	await Effect.runPromise(
+		process(
+			db,
+			providerEvent({
+				messageId: 'cf-4',
+				eventId: 'ev-4',
+				status: 'delivered',
+				recipient,
+				at: '2026-11-03T11:00:00.000Z',
+			}),
+		),
 	)
 	expect(await runEdge(loadRecipientSuppression({ db, recipient }))).toBeNull()
 })
@@ -304,25 +319,29 @@ test('a late bounce after delivery of the same send is stale', async () => {
 	const db = createDb()
 	const recipient = 'ada@example.com'
 	await recordSend(db, 'cf-late', [recipient])
-	await process(
-		db,
-		providerEvent({
-			messageId: 'cf-late',
-			eventId: 'ev-delivered',
-			status: 'delivered',
-			recipient,
-			at: '2026-11-03T11:00:00.000Z',
-		}),
+	await Effect.runPromise(
+		process(
+			db,
+			providerEvent({
+				messageId: 'cf-late',
+				eventId: 'ev-delivered',
+				status: 'delivered',
+				recipient,
+				at: '2026-11-03T11:00:00.000Z',
+			}),
+		),
 	)
-	const late = await process(
-		db,
-		providerEvent({
-			messageId: 'cf-late',
-			eventId: 'ev-bounce',
-			...hardBounce,
-			recipient,
-			at: '2026-11-03T10:00:00.000Z',
-		}),
+	const late = await Effect.runPromise(
+		process(
+			db,
+			providerEvent({
+				messageId: 'cf-late',
+				eventId: 'ev-bounce',
+				...hardBounce,
+				recipient,
+				at: '2026-11-03T10:00:00.000Z',
+			}),
+		),
 	)
 	expect(late.outcome).toBe('stale_system')
 	expect(await runEdge(loadRecipientSuppression({ db, recipient }))).toBeNull()
@@ -356,14 +375,16 @@ test('a verification hard bounce suppresses verification at once and counts towa
 			kind: 'password_reset',
 		}),
 	)
-	const result = await process(
-		db,
-		providerEvent({
-			messageId: 'cf-reset',
-			eventId: 'ev-reset',
-			...hardBounce,
-			recipient,
-		}),
+	const result = await Effect.runPromise(
+		process(
+			db,
+			providerEvent({
+				messageId: 'cf-reset',
+				eventId: 'ev-reset',
+				...hardBounce,
+				recipient,
+			}),
+		),
 	)
 	expect(result.outcome).toBe('recorded_transactional')
 	expect(
@@ -399,14 +420,16 @@ test('a verification hard bounce suppresses verification at once and counts towa
 test('retention prunes old send records and stale below-threshold tracking rows', async () => {
 	const db = createDb()
 	await recordSend(db, 'cf-old', ['old@example.com'])
-	await process(
-		db,
-		providerEvent({
-			messageId: 'cf-old',
-			eventId: 'ev-old',
-			...hardBounce,
-			recipient: 'old@example.com',
-		}),
+	await Effect.runPromise(
+		process(
+			db,
+			providerEvent({
+				messageId: 'cf-old',
+				eventId: 'ev-old',
+				...hardBounce,
+				recipient: 'old@example.com',
+			}),
+		),
 	)
 	const now = new Date('2027-03-01T00:00:00.000Z')
 	expect(await runEdge(pruneSystemEmailSends({ db, now }))).toBe(1)
@@ -471,30 +494,34 @@ test('a bounce older than a later delivery on another send does not count', asyn
 	await recordSend(db, 'cf-b', [recipient])
 	await recordSend(db, 'cf-c', [recipient])
 
-	await process(
-		db,
-		providerEvent({
-			messageId: 'cf-c',
-			eventId: 'ev-c-delivered',
-			status: 'delivered',
-			recipient,
-			at: '2026-11-03T10:05:00.000Z',
-		}),
+	await Effect.runPromise(
+		process(
+			db,
+			providerEvent({
+				messageId: 'cf-c',
+				eventId: 'ev-c-delivered',
+				status: 'delivered',
+				recipient,
+				at: '2026-11-03T10:05:00.000Z',
+			}),
+		),
 	)
 	// Both bounces happened before that delivery but are reported after it.
 	for (const [messageId, at] of [
 		['cf-a', '2026-11-03T10:01:00.000Z'],
 		['cf-b', '2026-11-03T10:02:00.000Z'],
 	] as const) {
-		await process(
-			db,
-			providerEvent({
-				messageId,
-				eventId: `ev-${messageId}-bounced`,
-				...hardBounce,
-				recipient,
-				at,
-			}),
+		await Effect.runPromise(
+			process(
+				db,
+				providerEvent({
+					messageId,
+					eventId: `ev-${messageId}-bounced`,
+					...hardBounce,
+					recipient,
+					at,
+				}),
+			),
 		)
 	}
 	expect(await runEdge(loadRecipientSuppression({ db, recipient }))).toBeNull()
@@ -510,15 +537,17 @@ test('gated transactional mail is held when any recipient is suppressed', async 
 		['cf-1', '2026-11-03T10:01:00.000Z'],
 		['cf-2', '2026-11-03T10:02:00.000Z'],
 	] as const) {
-		await process(
-			db,
-			providerEvent({
-				messageId,
-				eventId: `ev-${messageId}`,
-				...hardBounce,
-				recipient: suppressed,
-				at,
-			}),
+		await Effect.runPromise(
+			process(
+				db,
+				providerEvent({
+					messageId,
+					eventId: `ev-${messageId}`,
+					...hardBounce,
+					recipient: suppressed,
+					at,
+				}),
+			),
 		)
 	}
 	const fetchImpl = vi.fn(stubMxFetch)

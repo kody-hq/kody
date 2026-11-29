@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -214,9 +215,9 @@ test('internal reads route USER owners to Mailbox and system:email to the dedica
 		id: 'system-attachment',
 		messageId: 'system-message',
 	}
-	getSystemEmailMessageByIdMock.mockResolvedValue(d1Message)
-	listSystemEmailAttachmentsMock.mockResolvedValue([attachment])
-	countSystemEmailMessagesMock.mockResolvedValue(7)
+	getSystemEmailMessageByIdMock.mockReturnValue(Effect.succeed(d1Message))
+	listSystemEmailAttachmentsMock.mockReturnValue(Effect.succeed([attachment]))
+	countSystemEmailMessagesMock.mockReturnValue(Effect.succeed(7))
 
 	await expect(
 		runEdge(

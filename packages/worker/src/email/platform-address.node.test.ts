@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -113,7 +114,9 @@ test('accepted inbound domains are canonical first plus legacy lists', () => {
 test('resolveUserPlatformSender sends from an unreserved built-in username and blocks permanently reserved locals', async () => {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureUsersTestSchema({ db, columns: ['email_verified_at'] })
+	await Effect.runPromise(
+		ensureUsersTestSchema({ db, columns: ['email_verified_at'] }),
+	)
 	const env = { APP_BASE_URL: 'https://kody.example.com' }
 
 	const seedUser = async (username: string) => {

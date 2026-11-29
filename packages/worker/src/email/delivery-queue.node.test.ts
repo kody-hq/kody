@@ -138,15 +138,19 @@ test('delivery queue handles terminal outcomes without a D1-to-Mailbox graph mir
 			retry: vi.fn(),
 		}
 	})
-	mocks.applyOutboundEmailAbusePause.mockResolvedValue(undefined)
-	mocks.applyOutboundConsecutiveFailureTracking.mockResolvedValue({
-		paused: false,
-		consecutiveFailures: 0,
-	})
+	mocks.applyOutboundEmailAbusePause.mockReturnValue(Effect.succeed(undefined))
+	mocks.applyOutboundConsecutiveFailureTracking.mockReturnValue(
+		Effect.succeed({
+			paused: false,
+			consecutiveFailures: 0,
+		}),
+	)
 	mocks.dispatchEmailDeliverySubscriptionEvents
-		.mockResolvedValueOnce([])
-		.mockResolvedValueOnce([])
-		.mockRejectedValueOnce(new Error('transient subscription failure'))
+		.mockReturnValueOnce(Effect.succeed([]))
+		.mockReturnValueOnce(Effect.succeed([]))
+		.mockReturnValueOnce(
+			Effect.fail(new Error('transient subscription failure')),
+		)
 	const waitUntilPromises: Array<Promise<unknown>> = []
 	const ctx = {
 		waitUntil(promise: Promise<unknown>) {

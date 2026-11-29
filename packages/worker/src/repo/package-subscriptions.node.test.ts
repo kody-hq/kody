@@ -8,7 +8,9 @@ import type * as Artifacts from './artifacts.ts'
 import type * as IdentityIcon from './identity-icon.ts'
 
 const mocks = vi.hoisted(() => ({
-	invokePackageSubscription: vi.fn(async () => ({ status: 200, body: {} })),
+	invokePackageSubscription: vi.fn(() =>
+		Effect.succeed({ status: 200, body: {} }),
+	),
 	listSavedPackagesByUserId: vi.fn(),
 	loadPackageManifestBySourceId: vi.fn(),
 	getEntitySourceByRepoId: vi.fn(),
@@ -20,17 +22,20 @@ const mocks = vi.hoisted(() => ({
 	})),
 	getArtifactsNamespace: vi.fn(() => 'production'),
 	resolveArtifactSourceHead: vi.fn<typeof Artifacts.resolveArtifactSourceHead>(
-		() => Effect.succeed({
-			branch: 'main',
-			commit: 'def789ghi012def789ghi012def789ghi012def7',
-		}),
+		() =>
+			Effect.succeed({
+				branch: 'main',
+				commit: 'def789ghi012def789ghi012def789ghi012def7',
+			}),
 	),
-	applyArtifactSourcePushToHeadCache: vi.fn(async () => {}),
+	applyArtifactSourcePushToHeadCache: vi.fn(() => Effect.void),
 	isDeletedArtifactRefCommit: (commit: string) => /^0+$/.test(commit),
-	readCachedArtifactSourceBranch: vi.fn(async () => null as string | null),
+	readCachedArtifactSourceBranch: vi.fn(() =>
+		Effect.succeed(null as string | null),
+	),
 	refreshIdentityIconForSource: vi.fn<
 		typeof IdentityIcon.refreshIdentityIconForSource
-	>(async () => {}),
+	>(() => Effect.sync(() => {})),
 	recordFollowDefaultBranchPush: vi.fn(async () => undefined),
 }))
 
@@ -47,9 +52,28 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: mocks.getSavedPackageById,
 }))
 
-vi.mock('#worker/package-registry/source.ts', () =>
-	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
-)
+vi.mock('#worker/package-registry/source.ts', () => {
+	const source = createSubscriptionDiscoverySourceMocks(
+		mocks.loadPackageManifestBySourceId,
+	)
+	return {
+		...source,
+		loadPackageSourceRowsForUser: (
+			input: Parameters<typeof source.loadPackageSourceRowsForUser>[0],
+		) =>
+			Effect.tryPromise({
+				try: () => source.loadPackageSourceRowsForUser(input),
+				catch: (cause) => cause,
+			}),
+		loadPackageManifestForSource: (
+			input: Parameters<typeof source.loadPackageManifestForSource>[0],
+		) =>
+			Effect.tryPromise({
+				try: () => source.loadPackageManifestForSource(input),
+				catch: (cause) => cause,
+			}),
+	}
+})
 
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceByRepoId: mocks.getEntitySourceByRepoId,
@@ -156,8 +180,8 @@ function pushEvent(payload: Partial<typeof pushedEvent.payload> = {}) {
 }
 
 function seedMatchedSource() {
-	mocks.getEntitySourceByRepoId.mockResolvedValueOnce(source)
-	mocks.listSavedPackagesByUserId.mockResolvedValueOnce([])
+	mocks.getEntitySourceByRepoId.mockReturnValueOnce(Effect.succeed(source))
+	mocks.listSavedPackagesByUserId.mockReturnValueOnce(Effect.succeed([]))
 	mocks.getUserRepoById.mockReturnValueOnce(Effect.succeed(userRepo))
 }
 
@@ -169,7 +193,9 @@ test('repo.pushed fans out only to the owning user packages', async () => {
 		kodyId: 'skills-resync',
 		name: '@user/skills-resync',
 	}
-	mocks.listSavedPackagesByUserId.mockResolvedValueOnce([savedPackage])
+	mocks.listSavedPackagesByUserId.mockReturnValueOnce(
+		Effect.succeed([savedPackage]),
+	)
 	mocks.loadPackageManifestBySourceId.mockResolvedValueOnce({
 		manifest: {
 			name: '@user/skills-resync',
@@ -249,7 +275,7 @@ test('processCloudflareArtifactsRepoEvent ignores, unmatched, and dispatches by 
 	// Ignored events never touch the cached HEAD.
 	expect(mocks.applyArtifactSourcePushToHeadCache).not.toHaveBeenCalled()
 
-	mocks.getEntitySourceByRepoId.mockResolvedValueOnce(null)
+	mocks.getEntitySourceByRepoId.mockReturnValueOnce(Effect.succeed(null))
 	const unmatched = await Effect.runPromise(
 		processCloudflareArtifactsRepoEvent({
 			env,
@@ -335,9 +361,7 @@ test('repo.pushed refreshes identity icons only for the current default-branch H
 	]
 	for (const { name, ref, after: pushAfter, head, iconCommit } of cases) {
 		mocks.refreshIdentityIconForSource.mockClear()
-		mocks.resolveArtifactSourceHead.mockReturnValueOnce(
-			Effect.succeed(head),
-		)
+		mocks.resolveArtifactSourceHead.mockReturnValueOnce(Effect.succeed(head))
 		seedMatchedSource()
 		const result = await Effect.runPromise(
 			processCloudflareArtifactsRepoEvent({
@@ -364,7 +388,7 @@ test('repo.pushed refreshes identity icons only for the current default-branch H
 	mocks.resolveArtifactSourceHead.mockReturnValueOnce(
 		Effect.fail(
 			new Error(
-			'Artifacts repo "repo-user-repo-1" is importing. Retry after 5s.',
+				'Artifacts repo "repo-user-repo-1" is importing. Retry after 5s.',
 			),
 		),
 	)
@@ -391,8 +415,8 @@ test('repo.pushed refreshes identity icons only for the current default-branch H
 test('a default-branch tip is recorded for follows when icon refresh throws', async () => {
 	consoleError.mockImplementation(() => {})
 	mocks.recordFollowDefaultBranchPush.mockClear()
-	mocks.refreshIdentityIconForSource.mockRejectedValueOnce(
-		new Error('icon bytes missing'),
+	mocks.refreshIdentityIconForSource.mockReturnValueOnce(
+		Effect.fail(new Error('icon bytes missing')),
 	)
 	seedMatchedSource()
 	const result = await Effect.runPromise(
@@ -418,10 +442,12 @@ test('a default-branch tip is recorded for follows when icon refresh throws', as
 test('a default-branch push that is not the live tip is still recorded', async () => {
 	mocks.recordFollowDefaultBranchPush.mockClear()
 	mocks.refreshIdentityIconForSource.mockClear()
-	mocks.resolveArtifactSourceHead.mockReturnValueOnce(Effect.succeed({
-		branch: 'main',
-		commit: 'live-head-commit-not-this-push-000000000000',
-	}))
+	mocks.resolveArtifactSourceHead.mockReturnValueOnce(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'live-head-commit-not-this-push-000000000000',
+		}),
+	)
 	seedMatchedSource()
 	const result = await Effect.runPromise(
 		processCloudflareArtifactsRepoEvent({
@@ -472,7 +498,9 @@ test('a default-branch push is recorded from the cached branch when head lookup 
 	mocks.resolveArtifactSourceHead.mockReturnValueOnce(
 		Effect.fail(new Error('Artifacts repo is importing')),
 	)
-	mocks.readCachedArtifactSourceBranch.mockResolvedValueOnce('main')
+	mocks.readCachedArtifactSourceBranch.mockReturnValueOnce(
+		Effect.succeed('main'),
+	)
 	seedMatchedSource()
 	const result = await Effect.runPromise(
 		processCloudflareArtifactsRepoEvent({

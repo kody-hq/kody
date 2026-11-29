@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -42,23 +41,25 @@ export class PackageServingUpdateQueue {
 		return this.semaphore.withPermit(
 			Effect.gen(function* () {
 				if (update.kind === 'advance') {
-					const { advancePackageServingCommit } = yield* legacy(
+					const { advancePackageServingCommit } = yield* outbound(
 						'loadServingCommitAdvance',
 						() =>
 							import('#worker/package-capabilities/serving-commit-advance.ts'),
-					)
+						{ timeout: Number.POSITIVE_INFINITY },
+					).pipe(Effect.mapError(outboundCause))
 					return yield* advancePackageServingCommit({ env, ...update })
 				}
-				const { syncPublishedPackageJobs } = yield* legacy(
+				const { syncPublishedPackageJobs } = yield* outbound(
 					'loadJobsService',
 					() => import('#worker/jobs/service.ts'),
-				)
+					{ timeout: Number.POSITIVE_INFINITY },
+				).pipe(Effect.mapError(outboundCause))
 				yield* syncPublishedPackageJobs({
-						env,
-						...update,
-						actorUserId: update.actor?.userId,
-						actorCredential: update.actor?.credential ?? null,
-					})
+					env,
+					...update,
+					actorUserId: update.actor?.userId,
+					actorCredential: update.actor?.credential ?? null,
+				})
 				return { advanced: false }
 			}),
 		)

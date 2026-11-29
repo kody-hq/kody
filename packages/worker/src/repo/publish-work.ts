@@ -1,6 +1,5 @@
 // effect-edge: snapshot workspace and external publish callbacks require Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -472,7 +471,7 @@ export function createInlinePublishHeavyWork(input: {
 	publishedFilesSourceRoot?: string
 	kodyIgnoredDeclarationFiles?: Array<string>
 	checkWorkspace?: Parameters<typeof runRepoChecks>[0]['workspace']
-	onStep?: (step: RepoCheckStep) => Promise<void>
+	onStep?: (step: RepoCheckStep) => Effect.Effect<void, unknown>
 }): PublishHeavyWork {
 	const { env, publishedFiles } = input
 	return {
@@ -511,23 +510,23 @@ export function createInlinePublishHeavyWork(input: {
 					const checks =
 						checksInput.mode === 'authoring'
 							? yield* runAuthoringPublishChecks({
-										...common,
-										...(checksInput.deferBundleCheckToRebuild === true
-											? { deferBundleCheckToRebuild: true }
-											: {}),
-										...(checksInput.typecheckRanOffWorker === true
-											? { typecheckRanOffWorker: true }
-											: {}),
-									})
+									...common,
+									...(checksInput.deferBundleCheckToRebuild === true
+										? { deferBundleCheckToRebuild: true }
+										: {}),
+									...(checksInput.typecheckRanOffWorker === true
+										? { typecheckRanOffWorker: true }
+										: {}),
+								})
 							: yield* runRepoChecks({
-										...common,
-										...(checksInput.requirePackageDocs === false
-											? { requirePackageDocs: false }
-											: {}),
-										...(checksInput.enforceCredentialStamp === false
-											? { enforceCredentialStamp: false }
-											: {}),
-									})
+									...common,
+									...(checksInput.requirePackageDocs === false
+										? { requirePackageDocs: false }
+										: {}),
+									...(checksInput.enforceCredentialStamp === false
+										? { enforceCredentialStamp: false }
+										: {}),
+								})
 					return {
 						ok: checks.ok,
 						results: checks.results,
@@ -550,30 +549,31 @@ export function createInlinePublishHeavyWork(input: {
 					}
 					const patternNotice = noticesInput.includePatternNotice
 						? yield* credentialPatternNoticeForFiles(
-									publishedFiles,
-									input.publishedFilesSourceRoot ?? source.source_root,
-								)
+								publishedFiles,
+								input.publishedFilesSourceRoot ?? source.source_root,
+							)
 						: null
 					const secretMountCompat = yield* loadSecretMountCompatNotice({
-								env,
-								userId: source.user_id,
-								sourceId: source.id,
-								nextCommit: noticesInput.nextCommit,
-								nextFiles: publishedFiles,
-								previousCommit: source.published_commit,
-								sourceRoot: source.source_root,
-							})
+						env,
+						userId: source.user_id,
+						sourceId: source.id,
+						nextCommit: noticesInput.nextCommit,
+						nextFiles: publishedFiles,
+						previousCommit: source.published_commit,
+						sourceRoot: source.source_root,
+					})
 					// Independent of the locked-publish gate: lookup/scan failures
 					// never change lock or approve results.
-					const allowedPackagesPublishNotice = yield* loadCredentialAllowedPackagesPublishWarningNotice({
-								env,
-								baseUrl: noticesInput.baseUrl,
-								userId: source.user_id as OwnerId,
-								packageId: source.entity_id,
-								files: publishedFiles,
-								sourceRoot: input.publishedFilesSourceRoot,
-								...(noticesInput.slots ? { slots: noticesInput.slots } : {}),
-							})
+					const allowedPackagesPublishNotice =
+						yield* loadCredentialAllowedPackagesPublishWarningNotice({
+							env,
+							baseUrl: noticesInput.baseUrl,
+							userId: source.user_id as OwnerId,
+							packageId: source.entity_id,
+							files: publishedFiles,
+							sourceRoot: input.publishedFilesSourceRoot,
+							...(noticesInput.slots ? { slots: noticesInput.slots } : {}),
+						})
 					return {
 						patternNotice,
 						secretMountCompat,
@@ -586,18 +586,18 @@ export function createInlinePublishHeavyWork(input: {
 			return runEdge(
 				Effect.gen(function* () {
 					return yield* requireCredentialNeedsApproval({
-							env,
-							source: approvalInput.source,
-							pendingCommit: approvalInput.pendingCommit,
-							files: publishedFiles,
-							requestedByUserId: approvalInput.requestedByUserId,
-							...(approvalInput.pausedSession
-								? { pausedSession: approvalInput.pausedSession }
-								: {}),
-							...(approvalInput.pausedExternalPublish
-								? { pausedExternalPublish: approvalInput.pausedExternalPublish }
-								: {}),
-						})
+						env,
+						source: approvalInput.source,
+						pendingCommit: approvalInput.pendingCommit,
+						files: publishedFiles,
+						requestedByUserId: approvalInput.requestedByUserId,
+						...(approvalInput.pausedSession
+							? { pausedSession: approvalInput.pausedSession }
+							: {}),
+						...(approvalInput.pausedExternalPublish
+							? { pausedExternalPublish: approvalInput.pausedExternalPublish }
+							: {}),
+					})
 				}),
 			)
 		},
@@ -606,13 +606,13 @@ export function createInlinePublishHeavyWork(input: {
 				Effect.gen(function* () {
 					if (!hasPublishedRuntimeArtifacts(env)) return { written: false }
 					yield* writePublishedSourceSnapshot({
-							env,
-							source: {
-								...snapshotInput.source,
-								published_commit: snapshotInput.publishedCommit,
-							},
-							files: publishedFiles,
-						})
+						env,
+						source: {
+							...snapshotInput.source,
+							published_commit: snapshotInput.publishedCommit,
+						},
+						files: publishedFiles,
+					})
 					return { written: true }
 				}),
 			)
@@ -621,11 +621,11 @@ export function createInlinePublishHeavyWork(input: {
 			return runEdge(
 				Effect.gen(function* () {
 					yield* storePublishedCredentialNeeds({
-							env,
-							source: needsInput.source,
-							publishedCommit: needsInput.publishedCommit,
-							files: publishedFiles,
-						})
+						env,
+						source: needsInput.source,
+						publishedCommit: needsInput.publishedCommit,
+						files: publishedFiles,
+					})
 				}),
 			)
 		},
@@ -633,11 +633,11 @@ export function createInlinePublishHeavyWork(input: {
 			return runEdge(
 				Effect.gen(function* () {
 					const stamp = yield* storePublishedCredentialStamp({
-							env,
-							source: stampInput.source,
-							publishedCommit: stampInput.publishedCommit,
-							files: publishedFiles,
-						})
+						env,
+						source: stampInput.source,
+						publishedCommit: stampInput.publishedCommit,
+						files: publishedFiles,
+					})
 					// The checker version is sealed by finalize once the whole publish is
 					// durable, so an interrupted finalize stays resumable.
 					return { stamped: Boolean(stamp) }
@@ -646,47 +646,48 @@ export function createInlinePublishHeavyWork(input: {
 		},
 		refreshProjection(projectionInput) {
 			return runEdge(
+				// effect-migration: needs packages/worker/src/package-registry/service.ts:refreshSavedPackageProjection infer a context-free Effect after its internal calls are migrated.
 				Effect.gen(function* () {
 					const { source } = projectionInput
 					yield* refreshSavedPackageProjection({
-							env,
-							baseUrl: projectionInput.baseUrl,
-							userId: source.user_id,
-							// No account email in this publish path; plan lookup fails open per entitlements.md.
-							packageId: source.entity_id,
-							sourceId: source.id,
-							rebuildArtifacts: projectionInput.rebuildArtifacts,
-							// Always pass the published file set so skills indexing runs even
-							// when artifact rebuild is deferred (`rebuildArtifacts: false`).
-							sourceFiles: publishedFiles,
-							firstPublish: projectionInput.firstPublish,
-							creatorUserId: projectionInput.creatorUserId,
-							creatorProfileId: projectionInput.creatorProfileId ?? null,
-							audit: projectionInput.writeAudit
-								? optionalOrgAuditWriter(env, {
-										userId: projectionInput.auditUserId,
-									})
-								: null,
-						})
+						env,
+						baseUrl: projectionInput.baseUrl,
+						userId: source.user_id,
+						// No account email in this publish path; plan lookup fails open per entitlements.md.
+						packageId: source.entity_id,
+						sourceId: source.id,
+						rebuildArtifacts: projectionInput.rebuildArtifacts,
+						// Always pass the published file set so skills indexing runs even
+						// when artifact rebuild is deferred (`rebuildArtifacts: false`).
+						sourceFiles: publishedFiles,
+						firstPublish: projectionInput.firstPublish,
+						creatorUserId: projectionInput.creatorUserId,
+						creatorProfileId: projectionInput.creatorProfileId ?? null,
+						audit: projectionInput.writeAudit
+							? optionalOrgAuditWriter(env, {
+									userId: projectionInput.auditUserId,
+								})
+							: null,
+					})
 				}),
 			)
 		},
 		reconcilePackageAppProfile(profileInput) {
 			return runEdge(
 				Effect.gen(function* () {
-					const { reconcilePackageAppProfile } = yield* legacy(
+					const { reconcilePackageAppProfile } = yield* publishIo(
 						'import.package-app-profile-publish',
 						() =>
 							import('#worker/package-runtime/package-app-profile-publish.ts'),
 					)
 					return yield* reconcilePackageAppProfile({
-							env,
-							source: profileInput.source,
-							publishedCommit: profileInput.publishedCommit,
-							publisherId: profileInput.publisherId,
-							files: publishedFiles,
-							baseUrl: profileInput.baseUrl,
-						})
+						env,
+						source: profileInput.source,
+						publishedCommit: profileInput.publishedCommit,
+						publisherId: profileInput.publisherId,
+						files: publishedFiles,
+						baseUrl: profileInput.baseUrl,
+					})
 				}),
 			)
 		},
@@ -708,10 +709,10 @@ export function createInlinePublishHeavyWork(input: {
 						published_commit: publishedCommit,
 					}
 					const existingSnapshot = yield* loadPublishedSourceSnapshot({
-								env,
-								userId: source.user_id,
-								source: publishedSource,
-							})
+						env,
+						userId: source.user_id,
+						source: publishedSource,
+					})
 					if (
 						publishedSourceSnapshotFilesMatch(existingSnapshot, publishedFiles)
 					) {
@@ -724,11 +725,11 @@ export function createInlinePublishHeavyWork(input: {
 					// leftovers. Rows are kept so invoke stays online.
 					const snapshotExisted = existingSnapshot?.files != null
 					yield* writePublishedSourceSnapshot({
-							env,
-							source: publishedSource,
-							files: publishedFiles,
-							invalidateExistingArtifacts: snapshotExisted,
-						})
+						env,
+						source: publishedSource,
+						files: publishedFiles,
+						invalidateExistingArtifacts: snapshotExisted,
+					})
 					return { forceArtifactRebuild: snapshotExisted }
 				}),
 			)
@@ -758,12 +759,11 @@ export const runPublishWorkStep = Effect.fn('publish-work.runPublishWorkStep')(
 		env: Env
 		request: PublishWorkRequestFor<Op>
 		tree: PublishWorkTree
-		onStep?: (step: RepoCheckStep) => Promise<void>
+		onStep?: (step: RepoCheckStep) => Effect.Effect<void, unknown>
 	}): Effect.fn.Return<PublishWorkResult<Op>, unknown> {
 		const { request, tree } = input
 		const opStep = publishWorkOpSteps[request.op]
-		if (opStep)
-			yield* publishIo('PublishWork.onStep', async () => input.onStep?.(opStep))
+		if (opStep && input.onStep) yield* input.onStep(opStep)
 		const source =
 			'source' in request.input
 				? (request.input.source as EntitySourceRow)
@@ -842,7 +842,7 @@ export const runStagedPublishWorkStep = Effect.fn(
 )(function* (input: {
 	env: Env
 	request: PublishWorkRequest
-	onStep?: (step: RepoCheckStep) => Promise<void>
+	onStep?: (step: RepoCheckStep) => Effect.Effect<void, unknown>
 }): Effect.fn.Return<unknown, unknown> {
 	if (
 		!isolatedCheckStagingKeyBelongsToUser({
@@ -856,7 +856,7 @@ export const runStagedPublishWorkStep = Effect.fn(
 			),
 		)
 	}
-	yield* publishIo('PublishWork.onStep', async () => input.onStep?.('staging'))
+	if (input.onStep) yield* input.onStep('staging')
 	const tree = yield* loadStagedPublishWorkFiles({
 		kv: input.env.BUNDLE_ARTIFACTS_KV,
 		stagingKey: input.request.stagingKey,
@@ -1068,7 +1068,7 @@ export function createIsolatedPublishWorkRunner(
 export function createInlinePublishWorkRunner(input: {
 	env: Env
 	cloneExternalRefFiles: ExternalRefCloneFiles
-	onStep?: (step: RepoCheckStep) => Promise<void>
+	onStep?: (step: RepoCheckStep) => Effect.Effect<void, unknown>
 }): PublishWorkRunner {
 	const staged = new Map<string, PublishWorkTree>()
 	const stage = (stageInput: { userId: OwnerId; tree: PublishWorkTree }) => {
@@ -1101,9 +1101,7 @@ export function createInlinePublishWorkRunner(input: {
 		},
 		cloneExternalRef(request) {
 			return Effect.gen(function* () {
-				yield* publishIo('PublishWork.onStep', async () =>
-					input.onStep?.('clone'),
-				)
+				if (input.onStep) yield* input.onStep('clone')
 				const cloned = yield* input.cloneExternalRefFiles(request)
 				return {
 					stagingKey: yield* stage({

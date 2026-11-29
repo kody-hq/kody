@@ -242,11 +242,12 @@ const resolveSelfRecipients = Effect.fn('outbound.resolveSelfRecipients')(
 		to: string | Array<string> | null | undefined
 		accountEmail: string
 	}) {
-		const { acceptable, defaultEmail } = yield* resolveAcceptableNotificationEmails({
-					db: input.db,
-					stableUserId: input.stableUserId,
-					accountEmail: input.accountEmail,
-				})
+		const { acceptable, defaultEmail } =
+			yield* resolveAcceptableNotificationEmails({
+				db: input.db,
+				stableUserId: input.stableUserId,
+				accountEmail: input.accountEmail,
+			})
 		const values =
 			input.to == null ? [] : Array.isArray(input.to) ? input.to : [input.to]
 		if (values.length === 0) {
@@ -377,11 +378,12 @@ const resolveReplyAllRecipients = Effect.fn(
 		handles: [...mailboxHandles, input.sender.username],
 		acceptedDomains,
 	})
-	const { acceptable: ownerAddresses } = yield* resolveAcceptableNotificationEmails({
-				db: input.env.APP_DB,
-				stableUserId: input.actorPersonId,
-				accountEmail: input.sender.accountEmail,
-			})
+	const { acceptable: ownerAddresses } =
+		yield* resolveAcceptableNotificationEmails({
+			db: input.env.APP_DB,
+			stableUserId: input.actorPersonId,
+			accountEmail: input.sender.accountEmail,
+		})
 	let cursor: string | null = null
 	let allowed = false
 	do {
@@ -768,7 +770,10 @@ export const sendOutboundEmail = Effect.fn('outbound.sendOutboundEmail')(
 					user: {
 						userId: actorPersonId,
 						email: sender.accountEmail,
-						personalOrgId: yield* loadPersonalOrgIdForPerson(input.env.APP_DB, actorPersonId),
+						personalOrgId: yield* loadPersonalOrgIdForPerson(
+							input.env.APP_DB,
+							actorPersonId,
+						),
 					},
 				},
 				input.userId,
@@ -783,10 +788,10 @@ export const sendOutboundEmail = Effect.fn('outbound.sendOutboundEmail')(
 							acceptedDomains: acceptedSenderDomains,
 						})
 			const accountEmailVerified = yield* isAccountEmailVerified({
-						db: input.env.APP_DB,
-						email: sender.accountEmail,
-						stableUserId: actorPersonId,
-					})
+				db: input.env.APP_DB,
+				email: sender.accountEmail,
+				stableUserId: actorPersonId,
+			})
 			if (!accountEmailVerified) {
 				return yield* Effect.fail(
 					new McpCallerError(emailVerificationRequiredMessage),
@@ -798,9 +803,9 @@ export const sendOutboundEmail = Effect.fn('outbound.sendOutboundEmail')(
 			// clears the pause. Both protect the shared platform sending
 			// domain's reputation.
 			const restrictions = yield* getAccountRestrictionsByStableUserId({
-						db: input.env.APP_DB,
-						stableUserId: actorPersonId,
-					})
+				db: input.env.APP_DB,
+				stableUserId: actorPersonId,
+			})
 			if (restrictions?.suspendedAt) {
 				return yield* Effect.fail(new McpCallerError(accountSuspendedMessage))
 			}
@@ -970,20 +975,20 @@ export const sendOutboundEmail = Effect.fn('outbound.sendOutboundEmail')(
 				// as inbound mail. Body-only sends keep their pre-attachment
 				// behavior (no per-message cap).
 				yield* assertWithinEntitlement({
-						db: input.env.APP_DB,
-						userId: input.userId,
-						email: entitlementEmail,
-						resource: 'email_message_bytes',
-						requested: 0,
-						getCurrent: () =>
-							runEdge(
-								Effect.sync(
-									() =>
-										(outboundEmailContentBytes(text, html) ?? 0) +
-										attachmentBytesTotal,
-								),
+					db: input.env.APP_DB,
+					userId: input.userId,
+					email: entitlementEmail,
+					resource: 'email_message_bytes',
+					requested: 0,
+					getCurrent: () =>
+						runEdge(
+							Effect.sync(
+								() =>
+									(outboundEmailContentBytes(text, html) ?? 0) +
+									attachmentBytesTotal,
 							),
-					})
+						),
+				})
 			}
 			const messageIdHeader = `<${crypto.randomUUID()}@kody.local>`
 			const storedHeaders = buildStoredHeaders({
@@ -993,36 +998,36 @@ export const sendOutboundEmail = Effect.fn('outbound.sendOutboundEmail')(
 				replyAll,
 			})
 			yield* assertWithinStorageBytesEntitlement({
-					db: input.env.APP_DB,
-					env: input.env,
-					userId: input.userId,
-					email: entitlementEmail,
-					requested:
-						estimateEntitlementStorageEntryBytes({
-							key: messageIdHeader,
-							value: {
-								from,
-								to,
-								cc,
-								subject,
-								replyTo,
-								text,
-								html,
-								headers: storedHeaders,
-							},
-						}) + attachmentBytesTotal,
-				})
+				db: input.env.APP_DB,
+				env: input.env,
+				userId: input.userId,
+				email: entitlementEmail,
+				requested:
+					estimateEntitlementStorageEntryBytes({
+						key: messageIdHeader,
+						value: {
+							from,
+							to,
+							cc,
+							subject,
+							replyTo,
+							text,
+							html,
+							headers: storedHeaders,
+						},
+					}) + attachmentBytesTotal,
+			})
 
 			// Atomic check-and-increment via UserMeter (sole daily authority).
 			const entitlementNow = new Date(yield* Clock.currentTimeMillis)
 			yield* consumeDailyEntitlement({
-					db: input.env.APP_DB,
-					env: input.env,
-					userId: input.userId,
-					email: entitlementEmail,
-					resource: 'email_sends_per_day',
-					now: entitlementNow,
-				})
+				db: input.env.APP_DB,
+				env: input.env,
+				userId: input.userId,
+				email: entitlementEmail,
+				resource: 'email_sends_per_day',
+				now: entitlementNow,
+			})
 
 			const now = entitlementNow.toISOString()
 			const inboxId = original?.inboxId ?? input.inboxId ?? null
@@ -1143,11 +1148,11 @@ export const sendOutboundEmail = Effect.fn('outbound.sendOutboundEmail')(
 			if (attempt4._tag === 'Failure') {
 				const error = attempt4.failure
 				yield* refundDailyEntitlement({
-						env: input.env,
-						userId: input.userId,
-						resource: 'email_sends_per_day',
-						now: entitlementNow,
-					}).pipe(
+					env: input.env,
+					userId: input.userId,
+					resource: 'email_sends_per_day',
+					now: entitlementNow,
+				}).pipe(
 					Effect.catch((refundError: unknown) =>
 						Effect.sync(() => {
 							console.warn(
@@ -1335,17 +1340,17 @@ export const sendOutboundEmail = Effect.fn('outbound.sendOutboundEmail')(
 						if (acceptedProviderMessageId) {
 							const providerMessageId = acceptedProviderMessageId
 							yield* runD1WithRetry(() =>
-									runEdge(
-										upsertOutboundProviderIndexRow({
-											db: input.env.APP_DB,
-											providerMessageId,
-											userId: input.userId,
-											messageId: message.id,
-											inboxId,
-											now: sentAt,
-										}),
-									),
-								)
+								runEdge(
+									upsertOutboundProviderIndexRow({
+										db: input.env.APP_DB,
+										providerMessageId,
+										userId: input.userId,
+										messageId: message.id,
+										inboxId,
+										now: sentAt,
+									}),
+								),
+							)
 								.pipe(
 									Effect.flatMap(() =>
 										Effect.gen(function* () {
@@ -1394,14 +1399,14 @@ export const sendOutboundEmail = Effect.fn('outbound.sendOutboundEmail')(
 						yield* Effect.gen(function* () {
 							const outboundArg0 = yield* Clock.currentTimeMillis
 							return yield* recordUsage(input.env, {
-									userId: billedOrgIdOf(input.request, input.userId),
-									eventType: 'email_send',
-									entityId: message.id,
-									bytes: messageContentBytes,
-									durationMs: outboundArg0 - sendStartedAtMs,
-									outcome: sendOutcome,
-									...usageAttributionFieldsFromRequest(input.request),
-								})
+								userId: billedOrgIdOf(input.request, input.userId),
+								eventType: 'email_send',
+								entityId: message.id,
+								bytes: messageContentBytes,
+								durationMs: outboundArg0 - sendStartedAtMs,
+								outcome: sendOutcome,
+								...usageAttributionFieldsFromRequest(input.request),
+							})
 						})
 					}
 				}
@@ -1411,11 +1416,11 @@ export const sendOutboundEmail = Effect.fn('outbound.sendOutboundEmail')(
 		return (
 			input.userId
 				? yield* withAccountWriteLease({
-								db: input.env.APP_DB,
-								stableUserId: input.userId,
-								env: input.env,
-								write: () => runEdge(write()),
-							})
+						db: input.env.APP_DB,
+						stableUserId: input.userId,
+						env: input.env,
+						write,
+					})
 				: yield* write()
 		) satisfies EmailSendResult
 	},

@@ -15,22 +15,24 @@ import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 const evaluateRepoFeatureFlag = vi.fn()
 
 vi.mock('#worker/api-tokens/service.ts', () => ({
-	authenticateApiToken: async () => ({
-		ok: true,
-		record: { user_id: 'user-1', scopes: null },
-	}),
+	authenticateApiToken: () =>
+		Effect.succeed({
+			ok: true,
+			record: { user_id: 'user-1', scopes: null },
+		}),
 	getApiTokenIssuedAtMs: () => 0,
-	slideApiTokenExpiry: () => null,
-	touchApiToken: async () => false,
+	slideApiTokenExpiry: () => Effect.succeed(null),
+	touchApiToken: () => Effect.succeed(false),
 }))
 
 vi.mock('#worker/mcp-auth-user-context.ts', () => ({
-	buildMcpUserContextFromGrantProps: async () => ({
-		user: { userId: 'user-1', username: 'kody' },
-		emailVerified: true,
-		suspended: false,
-		passwordChangedAt: null,
-	}),
+	buildMcpUserContextFromGrantProps: () =>
+		Effect.succeed({
+			user: { userId: 'user-1', username: 'kody' },
+			emailVerified: true,
+			suspended: false,
+			passwordChangedAt: null,
+		}),
 }))
 
 vi.mock('#worker/password-change-lockout.ts', () => ({
@@ -38,17 +40,18 @@ vi.mock('#worker/password-change-lockout.ts', () => ({
 }))
 
 vi.mock('#worker/repo/git-http-target.ts', () => ({
-	resolveGitHttpTargetAccess: async () => ({
-		ownerHandle: 'kody',
-		repoName: 'probe',
-		resourceKind: 'repo',
-		resourceId: 'user-repo-1',
-		resourceOrgId: ownerIdFromStored('owner-1'),
-		sourceId,
-		repoId: 'probe',
-		canRead: true,
-		canWrite: true,
-	}),
+	resolveGitHttpTargetAccess: () =>
+		Effect.succeed({
+			ownerHandle: 'kody',
+			repoName: 'probe',
+			resourceKind: 'repo',
+			resourceId: 'user-repo-1',
+			resourceOrgId: ownerIdFromStored('owner-1'),
+			sourceId,
+			repoId: 'probe',
+			canRead: true,
+			canWrite: true,
+		}),
 }))
 
 vi.mock('#worker/feature-flags/repo-flags.ts', () => ({
@@ -59,14 +62,16 @@ vi.mock('#worker/feature-flags/repo-flags.ts', () => ({
 vi.mock('#worker/repo/artifacts.ts', () => ({
 	buildAuthenticatedArtifactsRemote: ({ remote }: { remote: string }) => remote,
 	parseArtifactTokenSecret: (token: string) => token,
-	resolveExistingArtifactSourceRepo: async () => ({
-		info: async () => ({ remote: artifactsRemote, defaultBranch: 'main' }),
-		createToken: async () => ({ plaintext: artifactToken }),
-	}),
+	resolveExistingArtifactSourceRepo: () =>
+		Effect.succeed({
+			info: () =>
+				Effect.succeed({ remote: artifactsRemote, defaultBranch: 'main' }),
+			createToken: () => Effect.succeed({ plaintext: artifactToken }),
+		}),
 }))
 
 vi.mock('#app/rate-limit.ts', () => ({
-	checkRateLimit: async () => ({ allowed: true }),
+	checkRateLimit: () => Effect.succeed({ allowed: true }),
 }))
 
 vi.mock('#worker/audit-log.ts', () => ({
@@ -95,11 +100,13 @@ function analyticsDataset() {
 
 async function pushOnce(input: { flagEnabled: boolean; queue: Fetcher }) {
 	evaluateRepoFeatureFlag.mockReset()
-	evaluateRepoFeatureFlag.mockResolvedValue({
-		enabled: input.flagEnabled,
-		source: 'global',
-		repoOverride: false,
-	})
+	evaluateRepoFeatureFlag.mockReturnValue(
+		Effect.succeed({
+			enabled: input.flagEnabled,
+			source: 'global',
+			repoOverride: false,
+		}),
+	)
 	const usageEvents = analyticsDataset()
 	const response = await Effect.runPromise(
 		handlePublicPackageGitHttpRequest(

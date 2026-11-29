@@ -1,10 +1,8 @@
 import {
 	durableObject,
 	kv,
-	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -164,10 +162,10 @@ const assertPackageBootstrapUnlocked = Effect.fn(
 	if (input.source.entity_kind !== 'package') return
 	if (input.allowLockedPublish === true) return
 	const lockedPackage = yield* loadLockedSavedPackage({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			packageId: input.source.entity_id,
-		})
+		db: input.env.APP_DB,
+		userId: input.userId,
+		packageId: input.source.entity_id,
+	})
 	if (!lockedPackage) return
 	return yield* Effect.fail(
 		new Error(
@@ -288,48 +286,48 @@ export const syncArtifactSourceSnapshot = Effect.fn(
 				input.runPublishChecks !== false
 			) {
 				const checks = yield* runRepoChecks({
-						workspace: createSnapshotFilesWorkspace(input.files),
-						manifestPath: source.manifest_path,
-						sourceRoot: source.source_root || '/',
-						env: input.env,
-						baseUrl: input.baseUrl,
-						userId: input.userId,
-						sourceId: source.id,
-						...(input.expectedPackageScope !== undefined
-							? { expectedPackageScope: input.expectedPackageScope }
-							: {}),
-						...(input.requirePackageDocs === false
-							? { requirePackageDocs: false }
-							: {}),
-						...(input.enforceCredentialStamp === false
-							? { enforceCredentialStamp: false }
-							: {}),
-					})
+					workspace: createSnapshotFilesWorkspace(input.files),
+					manifestPath: source.manifest_path,
+					sourceRoot: source.source_root || '/',
+					env: input.env,
+					baseUrl: input.baseUrl,
+					userId: input.userId,
+					sourceId: source.id,
+					...(input.expectedPackageScope !== undefined
+						? { expectedPackageScope: input.expectedPackageScope }
+						: {}),
+					...(input.requirePackageDocs === false
+						? { requirePackageDocs: false }
+						: {}),
+					...(input.enforceCredentialStamp === false
+						? { enforceCredentialStamp: false }
+						: {}),
+				})
 				if (!checks.ok) {
 					return yield* Effect.fail(createRepoChecksError(checks.results))
 				}
 			}
 			const snapshot = yield* writeArtifactSourceSnapshot({
-					env: input.env,
-					repoId: source.repo_id,
-					files: input.files,
-				})
+				env: input.env,
+				repoId: source.repo_id,
+				files: input.files,
+			})
 			yield* writePublishedSourceSnapshot({
-					env: input.env,
-					source: {
-						...source,
-						published_commit: snapshot.published_commit,
-					},
-					files: input.files,
-				})
+				env: input.env,
+				source: {
+					...source,
+					published_commit: snapshot.published_commit,
+				},
+				files: input.files,
+			})
 			yield* Effect.gen(function* () {
 				yield* updateEntitySource(input.env.APP_DB, {
-						id: source.id,
-						userId: source.user_id,
-						publishedCommit: snapshot.published_commit,
-						manifestPath: source.manifest_path,
-						sourceRoot: source.source_root,
-					})
+					id: source.id,
+					userId: source.user_id,
+					publishedCommit: snapshot.published_commit,
+					manifestPath: source.manifest_path,
+					sourceRoot: source.source_root,
+				})
 			}).pipe(
 				Effect.catch((error) =>
 					Effect.gen(function* () {
@@ -346,17 +344,17 @@ export const syncArtifactSourceSnapshot = Effect.fn(
 				),
 			)
 			yield* storePublishedCredentialNeeds({
-					env: input.env,
-					source,
-					publishedCommit: snapshot.published_commit,
-					files: input.files,
-				})
+				env: input.env,
+				source,
+				publishedCommit: snapshot.published_commit,
+				files: input.files,
+			})
 			yield* storePublishedCredentialStamp({
-					env: input.env,
-					source,
-					publishedCommit: snapshot.published_commit,
-					files: input.files,
-				})
+				env: input.env,
+				source,
+				publishedCommit: snapshot.published_commit,
+				files: input.files,
+			})
 			return snapshot.published_commit
 		}),
 	)
@@ -374,10 +372,10 @@ export const syncArtifactSourceSnapshot = Effect.fn(
 			const requestedByUserId = input.requestedByUserId
 			if (source.entity_kind === 'package' && requestedByUserId !== undefined) {
 				yield* recordPackageAppPublish({
-						db: input.env.APP_DB,
-						scope: { orgId: source.user_id, packageId: source.entity_id },
-						personId: requestedByUserId,
-					})
+					db: input.env.APP_DB,
+					scope: { orgId: source.user_id, packageId: source.entity_id },
+					personId: requestedByUserId,
+				})
 			}
 			if (
 				input.bootstrapAccess?.remote &&
@@ -440,17 +438,17 @@ export const syncArtifactSourceSnapshot = Effect.fn(
 			// bootstrapSource stored the published snapshot before it set
 			// `published_commit`.
 			yield* storePublishedCredentialNeeds({
-					env: input.env,
-					source,
-					publishedCommit: bootstrapResult.publishedCommit,
-					files: snapshotFiles,
-				})
+				env: input.env,
+				source,
+				publishedCommit: bootstrapResult.publishedCommit,
+				files: snapshotFiles,
+			})
 			yield* storePublishedCredentialStamp({
-					env: input.env,
-					source,
-					publishedCommit: bootstrapResult.publishedCommit,
-					files: snapshotFiles,
-				})
+				env: input.env,
+				source,
+				publishedCommit: bootstrapResult.publishedCommit,
+				files: snapshotFiles,
+			})
 			return bootstrapResult.publishedCommit
 		}
 		if (

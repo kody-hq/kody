@@ -377,8 +377,7 @@ function readRepoSessionWithRetry(
 
 function readEntitySourceWithRetry(db: D1Database, sourceId: string) {
 	return retryRepoLookup(
-		() =>
-			getEntitySourceById(db, sourceId),
+		() => getEntitySourceById(db, sourceId),
 		repoLookupRetryDelaysMs,
 	)
 }
@@ -418,7 +417,9 @@ function buildPendingExternalReconcile(
 }
 
 function resolveLiveSourceHeadCommit(env: Env, source: EntitySourceRow) {
-	return resolveArtifactSourceHead(env, source.repo_id).pipe(Effect.map((head) => head.commit))
+	return resolveArtifactSourceHead(env, source.repo_id).pipe(
+		Effect.map((head) => head.commit),
+	)
 }
 
 function ensureArtifactRepoRemote(input: {
@@ -443,10 +444,10 @@ function ensureArtifactRepoRemote(input: {
 		if (scope === 'write' && pendingReconcile) {
 			const now = yield* Clock.currentTimeMillis
 			yield* markEntitySourcePendingExternalReconcile(pendingReconcile.db, {
-					id: pendingReconcile.source.id,
-					userId: pendingReconcile.source.user_id,
-					tokenExpiresAt: new Date(now + tokenTtlSeconds * 1000).toISOString(),
-				})
+				id: pendingReconcile.source.id,
+				userId: pendingReconcile.source.user_id,
+				tokenExpiresAt: new Date(now + tokenTtlSeconds * 1000).toISOString(),
+			})
 		}
 		return {
 			remote: info.remote,
@@ -530,33 +531,33 @@ class RepoSessionBase extends DurableObject<Env> {
 			let attempt = 0
 			return runArtifactsGitWithRetry(() =>
 				Effect.gen({ self: this }, function* () {
-							if (attempt > 0 || input.resetBeforeFirstAttempt) {
-								yield* this.resetWorkspace()
-							}
-							attempt += 1
-							yield* repoSessionIo('Workspace.mkdir', () =>
-								this.workspace.mkdir(repoSessionWorkspacePrefix, {
-									recursive: true,
-								}),
-							)
-							const git = yield* this.ensureGit()
-							yield* repoSessionIo('Git.clone', () =>
-								git.clone({
-									dir: repoSessionWorkspacePrefix,
-									...(input.branch
-										? {
-												branch: input.branch,
-												singleBranch: true,
-											}
-										: {}),
-									...buildGitCloneAuth({
-										remote: input.remote,
-										token: input.token,
-									}),
-								}),
-							)
+					if (attempt > 0 || input.resetBeforeFirstAttempt) {
+						yield* this.resetWorkspace()
+					}
+					attempt += 1
+					yield* repoSessionIo('Workspace.mkdir', () =>
+						this.workspace.mkdir(repoSessionWorkspacePrefix, {
+							recursive: true,
 						}),
-				).pipe(
+					)
+					const git = yield* this.ensureGit()
+					yield* repoSessionIo('Git.clone', () =>
+						git.clone({
+							dir: repoSessionWorkspacePrefix,
+							...(input.branch
+								? {
+										branch: input.branch,
+										singleBranch: true,
+									}
+								: {}),
+							...buildGitCloneAuth({
+								remote: input.remote,
+								token: input.token,
+							}),
+						}),
+					)
+				}),
+			).pipe(
 				Effect.mapError((error) => {
 					// Only wrap Artifacts-transient signatures (HTTP 5xx / packfile
 					// corruption). Bare Cloudflare opaque internals must stay unwrapped
@@ -628,10 +629,10 @@ class RepoSessionBase extends DurableObject<Env> {
 
 	private deleteStorageInventory(sessionId: string, userId: OwnerId) {
 		return deleteStorageBucketInventory({
-				db: this.env.APP_DB,
-				userId,
-				storageId: repoSessionStorageBucketId(sessionId),
-			})
+			db: this.env.APP_DB,
+			userId,
+			storageId: repoSessionStorageBucketId(sessionId),
+		})
 	}
 
 	/**
@@ -662,8 +663,8 @@ class RepoSessionBase extends DurableObject<Env> {
 						}),
 					)
 				}),
-			)
-			)
+			),
+		)
 	}
 
 	private readCachedSessionState(sessionId: string) {
@@ -772,7 +773,10 @@ class RepoSessionBase extends DurableObject<Env> {
 				)
 			}
 			yield* this.writeCachedSessionState({ sessionRow, source })
-			const sourceRepo = yield* resolveArtifactSourceRepo(this.env, source.repo_id)
+			const sourceRepo = yield* resolveArtifactSourceRepo(
+				this.env,
+				source.repo_id,
+			)
 			const access = yield* ensureArtifactRepoRemote({
 				repo: sourceRepo,
 				scope: 'write',
@@ -1102,11 +1106,11 @@ class RepoSessionBase extends DurableObject<Env> {
 				}),
 			)
 			yield* confirmRemoteRefAtCommit({
-					remote: input.remote,
-					token: input.token,
-					ref: input.remoteRef,
-					commit: input.expectedCommit,
-				})
+				remote: input.remote,
+				token: input.token,
+				ref: input.remoteRef,
+				commit: input.expectedCommit,
+			})
 			return result
 		})
 	}
@@ -1163,10 +1167,10 @@ class RepoSessionBase extends DurableObject<Env> {
 		return Effect.gen({ self: this }, function* () {
 			const branches = new Set<string>([input.sessionBranch])
 			const refs = yield* listArtifactServerRefs({
-					remote: input.remote,
-					token: input.token,
-					prefix: 'refs/heads/sessions/',
-				}).pipe(
+				remote: input.remote,
+				token: input.token,
+				prefix: 'refs/heads/sessions/',
+			}).pipe(
 				Effect.catch((error) =>
 					Effect.sync(() => {
 						console.warn(
@@ -1514,10 +1518,10 @@ class RepoSessionBase extends DurableObject<Env> {
 	private readPackageManifestForPublishedArtifacts(source: EntitySourceRow) {
 		return Effect.gen({ self: this }, function* () {
 			const manifestSnapshot = yield* loadPublishedSourceManifestSnapshot({
-						env: this.env,
-						userId: source.user_id,
-						source,
-					})
+				env: this.env,
+				userId: source.user_id,
+				source,
+			})
 			if (typeof manifestSnapshot?.manifestContent === 'string') {
 				return parseAuthoredPackageJson({
 					content: manifestSnapshot.manifestContent,
@@ -1525,10 +1529,10 @@ class RepoSessionBase extends DurableObject<Env> {
 				})
 			}
 			const snapshot = yield* loadPublishedSourceSnapshot({
-					env: this.env,
-					userId: source.user_id,
-					source,
-				})
+				env: this.env,
+				userId: source.user_id,
+				source,
+			})
 			const snapshotContent = snapshot?.files[source.manifest_path]
 			if (typeof snapshotContent === 'string') {
 				return parseAuthoredPackageJson({
@@ -1586,10 +1590,10 @@ class RepoSessionBase extends DurableObject<Env> {
 				published_commit: publishedCommit,
 			}
 			const snapshot = yield* loadPublishedSourceSnapshot({
-					env: this.env,
-					userId: source.user_id,
-					source: sourceAtPublishedCommit,
-				})
+				env: this.env,
+				userId: source.user_id,
+				source: sourceAtPublishedCommit,
+			})
 			if (
 				snapshot &&
 				typeof snapshot.files[source.manifest_path] === 'string'
@@ -2179,7 +2183,10 @@ class RepoSessionBase extends DurableObject<Env> {
 					sessionId: input.sessionId,
 				})
 				if (!sessionRow) {
-					const source = yield* getEntitySourceById(this.env.APP_DB, input.sourceId)
+					const source = yield* getEntitySourceById(
+						this.env.APP_DB,
+						input.sourceId,
+					)
 					if (!source) {
 						return yield* Effect.fail(
 							new Error(`Source "${input.sourceId}" was not found.`),
@@ -2228,8 +2235,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					const sourceBranch =
 						sourceHead?.defaultBranch ??
 						input.defaultBranch ??
-						(yield* sourceRepo.info())
-							?.defaultBranch ??
+						(yield* sourceRepo.info())?.defaultBranch ??
 						defaultSessionBranch
 					if (
 						sourceHead &&
@@ -2327,13 +2333,19 @@ class RepoSessionBase extends DurableObject<Env> {
 						)
 					}
 					const existingSession = sessionRow
-					const source = yield* getEntitySourceById(this.env.APP_DB, existingSession.source_id)
+					const source = yield* getEntitySourceById(
+						this.env.APP_DB,
+						existingSession.source_id,
+					)
 					if (!source) {
 						return yield* Effect.fail(
 							new Error(`Source "${sessionRow.source_id}" was not found.`),
 						)
 					}
-					const sourceRepo = yield* resolveArtifactSourceRepo(this.env, source.repo_id)
+					const sourceRepo = yield* resolveArtifactSourceRepo(
+						this.env,
+						source.repo_id,
+					)
 					const access = yield* ensureArtifactRepoRemote({
 						repo: sourceRepo,
 						scope: 'write',
@@ -2349,7 +2361,10 @@ class RepoSessionBase extends DurableObject<Env> {
 						sessionBranch: existingSession.session_branch,
 					})
 				}
-				const source = yield* getEntitySourceById(this.env.APP_DB, sessionRow.source_id)
+				const source = yield* getEntitySourceById(
+					this.env.APP_DB,
+					sessionRow.source_id,
+				)
 				if (!source) {
 					return yield* Effect.fail(
 						new Error(`Source "${sessionRow.source_id}" was not found.`),
@@ -2357,11 +2372,11 @@ class RepoSessionBase extends DurableObject<Env> {
 				}
 				yield* this.writeCachedSessionState({ sessionRow, source })
 				yield* registerStorageBucketAndWait({
-						env: this.env,
-						userId: sessionRow.user_id,
-						storageId: repoSessionStorageBucketId(sessionRow.id),
-						kind: 'repo_session',
-					})
+					env: this.env,
+					userId: sessionRow.user_id,
+					storageId: repoSessionStorageBucketId(sessionRow.id),
+					kind: 'repo_session',
+				})
 				this.refreshStoredEstimate(sessionRow.id, sessionRow.user_id)
 				return toRepoSessionInfoResult(sessionRow, source)
 			}),
@@ -2421,7 +2436,10 @@ class RepoSessionBase extends DurableObject<Env> {
 				unknown
 			> {
 				const serverTiming: Array<ServerTimingEntry> = []
-				const source = yield* getEntitySourceById(this.env.APP_DB, input.sourceId)
+				const source = yield* getEntitySourceById(
+					this.env.APP_DB,
+					input.sourceId,
+				)
 				if (!source) {
 					return yield* Effect.fail(
 						new Error(`Source "${input.sourceId}" was not found.`),
@@ -2441,32 +2459,38 @@ class RepoSessionBase extends DurableObject<Env> {
 						),
 					)
 				}
-				const remoteSetup = yield* pushServerTiming(serverTiming, 'bootstrap-artifact-remote', () =>
+				const remoteSetup = yield* pushServerTiming(
+					serverTiming,
+					'bootstrap-artifact-remote',
+					() =>
 						Effect.gen({ self: this }, function* () {
-								if (input.bootstrapAccess) {
-									return {
-										remote: input.bootstrapAccess.remote,
-										token: input.bootstrapAccess.token,
-										sourceInfo: null,
-									}
-								}
-								const sourceRepo = yield* resolveArtifactSourceRepo(this.env, source.repo_id)
-								const sourceInfo = yield* sourceRepo.info()
-								const access = yield* ensureArtifactRepoRemote({
-									repo: sourceRepo,
-									scope: 'write',
-									pendingReconcile: buildPendingExternalReconcile(
-										this.env.APP_DB,
-										source,
-									),
-								})
+							if (input.bootstrapAccess) {
 								return {
-									remote: access.remote,
-									token: access.token,
-									sourceInfo,
+									remote: input.bootstrapAccess.remote,
+									token: input.bootstrapAccess.token,
+									sourceInfo: null,
 								}
-							}),
-					)
+							}
+							const sourceRepo = yield* resolveArtifactSourceRepo(
+								this.env,
+								source.repo_id,
+							)
+							const sourceInfo = yield* sourceRepo.info()
+							const access = yield* ensureArtifactRepoRemote({
+								repo: sourceRepo,
+								scope: 'write',
+								pendingReconcile: buildPendingExternalReconcile(
+									this.env.APP_DB,
+									source,
+								),
+							})
+							return {
+								remote: access.remote,
+								token: access.token,
+								sourceInfo,
+							}
+						}),
+				)
 				const targetBranch =
 					input.bootstrapAccess?.defaultBranch ??
 					remoteSetup.sourceInfo?.defaultBranch ??
@@ -2477,128 +2501,129 @@ class RepoSessionBase extends DurableObject<Env> {
 				})
 				if (input.existingHeadCommit) {
 					yield* pushServerTiming(serverTiming, 'bootstrap-git-clone', () =>
-							Effect.gen({ self: this }, function* () {
-									yield* this.cloneArtifactsRepoWithRetry({
-										remote: remoteSetup.remote,
-										token: remoteSetup.token,
-										branch: targetBranch,
-										resetBeforeFirstAttempt: true,
-									})
-									const head = yield* this.getHeadCommit()
-									if (head !== input.existingHeadCommit) {
-										return yield* Effect.fail(
-											new Error(
-												`Forked dest HEAD "${head ?? 'none'}" does not match expected "${input.existingHeadCommit}".`,
-											),
-										)
-									}
-									yield* this.ensureRemote({
-										name: 'source',
-										url: sourceRemoteUrl,
-									})
-									}),
-							)
-				} else {
-					yield* pushServerTiming(serverTiming, 'bootstrap-git-init', () =>
-							Effect.gen({ self: this }, function* () {
-									yield* this.resetWorkspace()
-									yield* repoSessionIo('Workspace.mkdir', () =>
-										this.workspace.mkdir(repoSessionWorkspacePrefix, {
-											recursive: true,
-										}),
-									)
-									yield* this.ensureGit().pipe(
-										Effect.flatMap((git) =>
-											repoSessionIo('Git.init', () =>
-												git.init({
-													dir: repoSessionWorkspacePrefix,
-													defaultBranch: targetBranch,
-												}),
-											),
-										),
-									)
-									yield* this.ensureRemote({
-										name: 'source',
-										url: sourceRemoteUrl,
-									})
-									}),
-							)
-				}
-				yield* pushServerTiming(serverTiming, 'bootstrap-write-files', () =>
-						this.applyWorkspaceEdits({
-							edits: input.edits as Array<RepoSessionEdit>,
-							dryRun: false,
-							rollbackOnError: true,
+						Effect.gen({ self: this }, function* () {
+							yield* this.cloneArtifactsRepoWithRetry({
+								remote: remoteSetup.remote,
+								token: remoteSetup.token,
+								branch: targetBranch,
+								resetBeforeFirstAttempt: true,
+							})
+							const head = yield* this.getHeadCommit()
+							if (head !== input.existingHeadCommit) {
+								return yield* Effect.fail(
+									new Error(
+										`Forked dest HEAD "${head ?? 'none'}" does not match expected "${input.existingHeadCommit}".`,
+									),
+								)
+							}
+							yield* this.ensureRemote({
+								name: 'source',
+								url: sourceRemoteUrl,
+							})
 						}),
 					)
-				const publishedCommit = yield* pushServerTiming(serverTiming, 'bootstrap-commit', () =>
+				} else {
+					yield* pushServerTiming(serverTiming, 'bootstrap-git-init', () =>
 						Effect.gen({ self: this }, function* () {
-								const commit = yield* this.commitIfDirty(
-									`Bootstrap source repo ${source.id}`,
+							yield* this.resetWorkspace()
+							yield* repoSessionIo('Workspace.mkdir', () =>
+								this.workspace.mkdir(repoSessionWorkspacePrefix, {
+									recursive: true,
+								}),
+							)
+							yield* this.ensureGit().pipe(
+								Effect.flatMap((git) =>
+									repoSessionIo('Git.init', () =>
+										git.init({
+											dir: repoSessionWorkspacePrefix,
+											defaultBranch: targetBranch,
+										}),
+									),
+								),
+							)
+							yield* this.ensureRemote({
+								name: 'source',
+								url: sourceRemoteUrl,
+							})
+						}),
+					)
+				}
+				yield* pushServerTiming(serverTiming, 'bootstrap-write-files', () =>
+					this.applyWorkspaceEdits({
+						edits: input.edits as Array<RepoSessionEdit>,
+						dryRun: false,
+						rollbackOnError: true,
+					}),
+				)
+				const publishedCommit = yield* pushServerTiming(
+					serverTiming,
+					'bootstrap-commit',
+					() =>
+						Effect.gen({ self: this }, function* () {
+							const commit = yield* this.commitIfDirty(
+								`Bootstrap source repo ${source.id}`,
+							)
+							if (!commit) {
+								return yield* Effect.fail(
+									new Error(
+										`Source "${source.id}" bootstrap produced no commit.`,
+									),
 								)
-								if (!commit) {
+							}
+							switch (source.entity_kind) {
+								case 'package':
+									yield* this.readManifestFromWorkspace(source.manifest_path)
+									break
+								case 'repo':
+									break
+								default: {
+									const entityKind: never = source.entity_kind
 									return yield* Effect.fail(
-										new Error(
-											`Source "${source.id}" bootstrap produced no commit.`,
-										),
+										new Error(`Unsupported entity kind: ${String(entityKind)}`),
 									)
 								}
-								switch (source.entity_kind) {
-									case 'package':
-										yield* this.readManifestFromWorkspace(source.manifest_path)
-										break
-									case 'repo':
-										break
-									default: {
-										const entityKind: never = source.entity_kind
-										return yield* Effect.fail(
-											new Error(
-												`Unsupported entity kind: ${String(entityKind)}`,
-											),
-										)
-									}
-								}
-								return commit
-							}),
-					)
+							}
+							return commit
+						}),
+				)
 				if (
 					source.entity_kind === 'package' &&
 					input.runPublishChecks !== false
 				) {
 					yield* pushServerTiming(serverTiming, 'bootstrap-repo-checks', () =>
-							Effect.gen({ self: this }, function* () {
-									const checks = yield* this.runSessionTreeChecks({
-										tree: (yield* this.collectWorkspacePublishWorkTree(source))
-											.tree,
-										userId: input.userId,
-										checks: {
-											mode: 'session',
-											manifestPath: source.manifest_path,
-											sourceRoot: source.source_root || '/',
-											baseUrl: source.source_root,
-											sourceId: source.id,
-											...(input.expectedPackageScope !== undefined
-												? { expectedPackageScope: input.expectedPackageScope }
-												: {}),
-											...(input.requirePackageDocs === false
-												? { requirePackageDocs: false }
-												: {}),
-											...(input.enforceCredentialStamp === false
-												? { enforceCredentialStamp: false }
-												: {}),
-										},
-									})
-									if (!checks.ok) {
-										return yield* Effect.fail(
-											createRepoChecksError(checks.results),
-										)
-									}
-								}),
-						)
-				}
-				const snapshotFiles = yield* pushServerTiming(serverTiming, 'bootstrap-workspace-snapshot', () =>
-						this.collectWorkspaceFiles(),
+						Effect.gen({ self: this }, function* () {
+							const checks = yield* this.runSessionTreeChecks({
+								tree: (yield* this.collectWorkspacePublishWorkTree(source))
+									.tree,
+								userId: input.userId,
+								checks: {
+									mode: 'session',
+									manifestPath: source.manifest_path,
+									sourceRoot: source.source_root || '/',
+									baseUrl: source.source_root,
+									sourceId: source.id,
+									...(input.expectedPackageScope !== undefined
+										? { expectedPackageScope: input.expectedPackageScope }
+										: {}),
+									...(input.requirePackageDocs === false
+										? { requirePackageDocs: false }
+										: {}),
+									...(input.enforceCredentialStamp === false
+										? { enforceCredentialStamp: false }
+										: {}),
+								},
+							})
+							if (!checks.ok) {
+								return yield* Effect.fail(createRepoChecksError(checks.results))
+							}
+						}),
 					)
+				}
+				const snapshotFiles = yield* pushServerTiming(
+					serverTiming,
+					'bootstrap-workspace-snapshot',
+					() => this.collectWorkspaceFiles(),
+				)
 				if (
 					input.existingHeadCommit &&
 					Object.keys(snapshotFiles).length === 0
@@ -2610,51 +2635,54 @@ class RepoSessionBase extends DurableObject<Env> {
 					)
 				}
 				yield* pushServerTiming(serverTiming, 'bootstrap-git-push', () =>
-						Effect.gen({ self: this }, function* () {
-								yield* this.ensureGit().pipe(
-									Effect.flatMap((git) =>
-										repoSessionIo('Git.push', () =>
-											git.push({
-												dir: repoSessionWorkspacePrefix,
-												remote: 'source',
-												ref: targetBranch,
-												...buildArtifactsGitAuth({ token: remoteSetup.token }),
-											}),
-										),
-									),
-								)
-								// published_commit is set below; require the ref to hold it first.
-								yield* confirmRemoteRefAtCommit({
-										remote: remoteSetup.remote,
-										token: remoteSetup.token,
+					Effect.gen({ self: this }, function* () {
+						yield* this.ensureGit().pipe(
+							Effect.flatMap((git) =>
+								repoSessionIo('Git.push', () =>
+									git.push({
+										dir: repoSessionWorkspacePrefix,
+										remote: 'source',
 										ref: targetBranch,
-										commit: publishedCommit,
-									})
-							}),
-					)
+										...buildArtifactsGitAuth({ token: remoteSetup.token }),
+									}),
+								),
+							),
+						)
+						// published_commit is set below; require the ref to hold it first.
+						yield* confirmRemoteRefAtCommit({
+							remote: remoteSetup.remote,
+							token: remoteSetup.token,
+							ref: targetBranch,
+							commit: publishedCommit,
+						})
+					}),
+				)
 				yield* pushServerTiming(serverTiming, 'bootstrap-git-note', () =>
-						this.attachSourcePublishGitNote({
-								source,
-								commitOid: publishedCommit,
-								remote: remoteSetup.remote,
-								token: remoteSetup.token,
-								remoteName: 'source',
-								publishedBy: 'source_bootstrap',
-								sessionId: input.sessionId,
-								previousPublishedCommit: null,
-								scope: 'repo.bootstrapSource.publish-git-note',
-							}),
-					)
+					this.attachSourcePublishGitNote({
+						source,
+						commitOid: publishedCommit,
+						remote: remoteSetup.remote,
+						token: remoteSetup.token,
+						remoteName: 'source',
+						publishedBy: 'source_bootstrap',
+						sessionId: input.sessionId,
+						previousPublishedCommit: null,
+						scope: 'repo.bootstrapSource.publish-git-note',
+					}),
+				)
 				// The snapshot is stored before `published_commit` names the commit. A
 				// caller that dies after this call returns then leaves a source whose
 				// published commit can be read, never a pointer to a missing snapshot.
-				yield* pushServerTiming(serverTiming, 'bootstrap-published-snapshot', () =>
+				yield* pushServerTiming(
+					serverTiming,
+					'bootstrap-published-snapshot',
+					() =>
 						writePublishedSourceSnapshot({
 							env: this.env,
 							source: { ...source, published_commit: publishedCommit },
 							files: snapshotFiles,
 						}),
-					)
+				)
 				yield* pushServerTiming(
 					serverTiming,
 					'bootstrap-published-commit',
@@ -2715,10 +2743,10 @@ class RepoSessionBase extends DurableObject<Env> {
 				if (
 					sessionRow.status === 'published' &&
 					(yield* storageBucketInventoryExists({
-							db: this.env.APP_DB,
-							userId: sessionRow.user_id,
-							storageId: repoSessionStorageBucketId(sessionRow.id),
-						}))
+						db: this.env.APP_DB,
+						userId: sessionRow.user_id,
+						storageId: repoSessionStorageBucketId(sessionRow.id),
+					}))
 				) {
 					yield* this.releasePublishedSessionScratch(
 						sessionRow.id,
@@ -2899,12 +2927,15 @@ class RepoSessionBase extends DurableObject<Env> {
 			unknown
 		> {
 			const sessionBranch = input.sessionRow.session_branch
-			const source = yield* getEntitySourceById(this.env.APP_DB, input.sessionRow.source_id)
+			const source = yield* getEntitySourceById(
+				this.env.APP_DB,
+				input.sessionRow.source_id,
+			)
 			if (!source) {
 				const sourceRepo = yield* resolveExistingArtifactSourceRepo(
-							this.env,
-							input.sessionRow.source_repo_id,
-						)
+					this.env,
+					input.sessionRow.source_repo_id,
+				)
 				if (!sourceRepo) {
 					return true
 				}
@@ -2924,7 +2955,10 @@ class RepoSessionBase extends DurableObject<Env> {
 				})
 				return true
 			}
-			const sourceRepo = yield* resolveArtifactSourceRepo(this.env, source.repo_id)
+			const sourceRepo = yield* resolveArtifactSourceRepo(
+				this.env,
+				source.repo_id,
+			)
 			const access = yield* ensureArtifactRepoRemote({
 				repo: sourceRepo,
 				scope: 'write',
@@ -3195,9 +3229,9 @@ class RepoSessionBase extends DurableObject<Env> {
 						new Error(
 							buildRepoLargeFileMessage({
 								path: targetPath,
-									byteLength: patchedByteLength,
-								}),
-						)
+								byteLength: patchedByteLength,
+							}),
+						),
 					)
 				}
 				const isDelete = resolvedNames.newFileName === '/dev/null'
@@ -3423,10 +3457,10 @@ class RepoSessionBase extends DurableObject<Env> {
 					() => import('#universal/package-file-media.ts'),
 				)
 				const snapshot = yield* readPublishedSourceSnapshot({
-						env: this.env,
-						sourceId: sessionRow.source_id,
-						publishedCommit: input.commit,
-					})
+					env: this.env,
+					sourceId: sessionRow.source_id,
+					publishedCommit: input.commit,
+				})
 				if (!snapshot)
 					return yield* Effect.fail(
 						new Error('This published snapshot is unavailable.'),
@@ -3805,31 +3839,37 @@ class RepoSessionBase extends DurableObject<Env> {
 				}
 				if (input.phase === 'bundle-chunk') {
 					return yield* validatePackageBundles({
-							env: this.env,
-							baseUrl: input.baseUrl,
-							userId: input.userId,
-							sourceFiles,
-							entryPoints: input.bundleTargets,
-						})
+						env: this.env,
+						baseUrl: input.baseUrl,
+						userId: input.userId,
+						sourceFiles,
+						entryPoints: input.bundleTargets,
+					})
 				}
 				if (input.phase === 'typecheck') {
 					return yield* runPackageTypecheckLanguageService({
-							sourceFiles,
-							targets: input.typecheckTargets,
-						})
+						sourceFiles,
+						targets: input.typecheckTargets,
+					})
 				}
 				if (input.phase === 'credentials-plan') {
 					return {
 						ok: true,
 						message: '',
-						credentialPlan: yield* planCredentialTreeScan(sourceFiles, input.maxChunkAstNodes),
+						credentialPlan: yield* planCredentialTreeScan(
+							sourceFiles,
+							input.maxChunkAstNodes,
+						),
 					}
 				}
 				if (input.phase === 'credentials-chunk') {
 					return {
 						ok: true,
 						message: '',
-						credentialChunkModules: yield* scanCredentialTreeChunkModules(sourceFiles, input.chunk),
+						credentialChunkModules: yield* scanCredentialTreeChunkModules(
+							sourceFiles,
+							input.chunk,
+						),
 					}
 				}
 				const exhaustive: never = input
@@ -3848,16 +3888,14 @@ class RepoSessionBase extends DurableObject<Env> {
 	 */
 	private checkStepRecorder() {
 		return (step: RepoCheckStep) =>
-			runEdge(
-				Effect.gen({ self: this }, function* () {
-					yield* repoSessionIo('RepoSession.storage.put.checkStep', () =>
-						this.ctx.storage.put(lastCheckStepStorageKey, step),
-					)
-					yield* repoSessionIo('RepoSession.storage.sync', () =>
-						this.ctx.storage.sync(),
-					)
-				}),
-			)
+			Effect.gen({ self: this }, function* () {
+				yield* repoSessionIo('RepoSession.storage.put.checkStep', () =>
+					this.ctx.storage.put(lastCheckStepStorageKey, step),
+				)
+				yield* repoSessionIo('RepoSession.storage.sync', () =>
+					this.ctx.storage.sync(),
+				)
+			})
 	}
 
 	private clearCheckStep() {
@@ -3939,26 +3977,20 @@ class RepoSessionBase extends DurableObject<Env> {
 			const { previousCommit } = request
 			const isFastForward =
 				previousCommit && previousCommit !== request.commit
-					? yield* repoSessionIo('publishClone.isAncestorCommit', () =>
-							publishClone.isAncestorCommit({
-								ancestor: previousCommit,
-								descendant: request.commit,
-							}),
-						)
+					? yield* publishClone.isAncestorCommit({
+							ancestor: previousCommit,
+							descendant: request.commit,
+						})
 					: null
 			// Drop the pack before flattening the tree so both are never resident.
-			yield* repoSessionIo('publishClone.releaseGitObjects', () =>
-				publishClone.releaseGitObjects(),
-			)
+			yield* publishClone.releaseGitObjects()
 			// Always collect a binary-safe snapshot. Do not skip this based on the
 			// pre-clone D1 row: a concurrent snapshot-failure revert can clear
 			// published_commit so publish still finalizes, and UTF-8 check source
 			// files would corrupt PNG magic.
-			const collected = yield* repoSessionIo('publishClone.collectFiles', () =>
-				publishClone.collectFiles({
-					sourceRoot: request.source.source_root,
-				}),
-			)
+			const collected = yield* publishClone.collectFiles({
+				sourceRoot: request.source.source_root,
+			})
 			const tree: PublishWorkTree = {
 				files: collected.files,
 				kodyIgnoredDeclarationFiles: publishWorkIgnoredDeclarationFiles(
@@ -3984,9 +4016,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
 				const recordCheckStep = this.checkStepRecorder()
-				yield* repoSessionIo('RepoSession.recordCheckStep', () =>
-					recordCheckStep('clone'),
-				)
+				yield* recordCheckStep('clone')
 				// A memory or CPU reset kills this isolate before `finally`, leaving the
 				// step for `takeLastCheckStep`.
 				const result = yield* Effect.exit(
@@ -4191,29 +4221,29 @@ class RepoSessionBase extends DurableObject<Env> {
 				const loadedByIdentity =
 					!input.force && hasPublishedRuntimeArtifacts(this.env)
 						? yield* loadPublishedBundleArtifactsForPackageTargets({
-										env: this.env,
-										userId: input.userId,
-										sourceId: input.sourceId,
-										targets: input.targets,
-									})
+								env: this.env,
+								userId: input.userId,
+								sourceId: input.sourceId,
+								targets: input.targets,
+							})
 						: null
 				for (const target of input.targets) {
 					const alreadyBuilt =
 						!input.force &&
 						loadedByIdentity != null &&
 						(yield* isPublishedPackageArtifactBuiltForCommit({
-								env: this.env,
-								userId: input.userId,
+							env: this.env,
+							userId: input.userId,
+							sourceId: input.sourceId,
+							publishedCommit: input.publishedCommit,
+							target,
+							snapshotCache,
+							preloaded: publishedBundleArtifactForPackageTarget({
 								sourceId: input.sourceId,
-								publishedCommit: input.publishedCommit,
 								target,
-								snapshotCache,
-								preloaded: publishedBundleArtifactForPackageTarget({
-									sourceId: input.sourceId,
-									target,
-									loadedByIdentity,
-								}),
-							}))
+								loadedByIdentity,
+							}),
+						}))
 					if (alreadyBuilt) {
 						results.push({
 							ok: true,
@@ -4274,9 +4304,9 @@ class RepoSessionBase extends DurableObject<Env> {
 						publishedCommit: input.publishedCommit,
 					})
 					const savedPackage = yield* getSavedPackageById(this.env.APP_DB, {
-							userId: input.userId,
-							packageId: source.entity_id,
-						})
+						userId: input.userId,
+						packageId: source.entity_id,
+					})
 					if (!savedPackage) {
 						const message = `Saved package "${source.entity_id}" was not found.`
 						results.push(...failTargets(remaining, message))
@@ -4382,9 +4412,9 @@ class RepoSessionBase extends DurableObject<Env> {
 					publishedCommit: input.publishedCommit,
 				})
 				const savedPackage = yield* getSavedPackageById(this.env.APP_DB, {
-						userId: input.userId,
-						packageId: source.entity_id,
-					})
+					userId: input.userId,
+					packageId: source.entity_id,
+				})
 				if (!savedPackage) {
 					return yield* Effect.fail(
 						new Error(`Saved package "${source.entity_id}" was not found.`),
@@ -4414,35 +4444,35 @@ class RepoSessionBase extends DurableObject<Env> {
 				const largest: LinkedPublishArtifactSizes['largest'] = []
 				let count = 0
 				return yield* persistUploadedPublishBuild({
-						env: this.env,
-						buildId: input.buildId,
-						baseUrl,
-						userId: input.userId,
-						source: sourceAtCommit,
-						savedPackage,
-						publishedCommit: input.publishedCommit,
-						sourceFiles,
-						targets,
-						onLinkedArtifact: diagnosticsId
-							? (artifact) =>
-									runEdge(
-										Effect.gen({ self: this }, function* () {
-											count++
-											largest.push(artifact)
-											largest.sort((a, b) => b.bytes - a.bytes)
-											largest.splice(6)
-											// Keep one bounded checkpoint. The caller reads it after an
-											// isolate reset, and only for its own attempt.
-											yield* repoSessionIo('RepoSession.storage.put', () =>
-												this.ctx.storage.put(linkedPublishSizesStorageKey, {
-													diagnosticsId,
-													sizes: { count, largest },
-												}),
-											).pipe(Effect.ignore)
-										}),
-									)
-							: undefined,
-					})
+					env: this.env,
+					buildId: input.buildId,
+					baseUrl,
+					userId: input.userId,
+					source: sourceAtCommit,
+					savedPackage,
+					publishedCommit: input.publishedCommit,
+					sourceFiles,
+					targets,
+					onLinkedArtifact: diagnosticsId
+						? (artifact) =>
+								runEdge(
+									Effect.gen({ self: this }, function* () {
+										count++
+										largest.push(artifact)
+										largest.sort((a, b) => b.bytes - a.bytes)
+										largest.splice(6)
+										// Keep one bounded checkpoint. The caller reads it after an
+										// isolate reset, and only for its own attempt.
+										yield* repoSessionIo('RepoSession.storage.put', () =>
+											this.ctx.storage.put(linkedPublishSizesStorageKey, {
+												diagnosticsId,
+												sizes: { count, largest },
+											}),
+										).pipe(Effect.ignore)
+									}),
+								)
+						: undefined,
+				})
 			}),
 		)
 	}
@@ -4502,9 +4532,9 @@ class RepoSessionBase extends DurableObject<Env> {
 					publishedCommit: input.publishedCommit,
 				})
 				const savedPackage = yield* getSavedPackageById(this.env.APP_DB, {
-						userId: input.userId,
-						packageId: source.entity_id,
-					})
+					userId: input.userId,
+					packageId: source.entity_id,
+				})
 				if (!savedPackage) {
 					return yield* Effect.fail(
 						new Error(`Saved package "${source.entity_id}" was not found.`),
@@ -4567,57 +4597,57 @@ class RepoSessionBase extends DurableObject<Env> {
 			)
 			const prepareCache = input.prepareCache ?? new Map()
 			return yield* persistPublishedPackageArtifactTarget({
-					env: this.env,
-					userId: input.userId,
-					source: sourceAtPublishedCommit,
-					savedPackage: input.savedPackage,
-					target: input.target,
-					buildAppBundle: ({ entryPoint }) =>
-						runEdge(
-							buildKodyAppBundle({
-									env: this.env,
-									baseUrl: input.baseUrl ?? input.source.source_root,
-									userId: input.userId,
-									sourceFiles: input.sourceFiles,
-									entryPoint,
-									rootPackageId: input.savedPackage.id,
-									cacheKey: null,
-									prepareCache,
-								}),
-						),
-					buildAppClientBundle: ({ entryPoint }) =>
-						runEdge(
-							buildKodyAppClientBundle({
-									env: this.env,
-									sourceFiles: input.sourceFiles,
-									entryPoint,
-								}),
-						),
-					buildModuleBundle: ({ entryPoint }) =>
-						runEdge(
-							buildKodyModuleBundle({
-									env: this.env,
-									baseUrl: input.baseUrl ?? input.source.source_root,
-									userId: input.userId,
-									sourceFiles: input.sourceFiles,
-									entryPoint,
-									rootPackageId: input.savedPackage.id,
-									prepareCache,
-								}),
-						),
-					buildImportableModuleBundle: ({ entryPoint }) =>
-						runEdge(
-							buildKodyImportableModuleBundle({
-									env: this.env,
-									baseUrl: input.baseUrl ?? input.source.source_root,
-									userId: input.userId,
-									sourceFiles: input.sourceFiles,
-									entryPoint,
-									rootPackageId: input.savedPackage.id,
-									prepareCache,
-								}),
-						),
-				})
+				env: this.env,
+				userId: input.userId,
+				source: sourceAtPublishedCommit,
+				savedPackage: input.savedPackage,
+				target: input.target,
+				buildAppBundle: ({ entryPoint }) =>
+					runEdge(
+						buildKodyAppBundle({
+							env: this.env,
+							baseUrl: input.baseUrl ?? input.source.source_root,
+							userId: input.userId,
+							sourceFiles: input.sourceFiles,
+							entryPoint,
+							rootPackageId: input.savedPackage.id,
+							cacheKey: null,
+							prepareCache,
+						}),
+					),
+				buildAppClientBundle: ({ entryPoint }) =>
+					runEdge(
+						buildKodyAppClientBundle({
+							env: this.env,
+							sourceFiles: input.sourceFiles,
+							entryPoint,
+						}),
+					),
+				buildModuleBundle: ({ entryPoint }) =>
+					runEdge(
+						buildKodyModuleBundle({
+							env: this.env,
+							baseUrl: input.baseUrl ?? input.source.source_root,
+							userId: input.userId,
+							sourceFiles: input.sourceFiles,
+							entryPoint,
+							rootPackageId: input.savedPackage.id,
+							prepareCache,
+						}),
+					),
+				buildImportableModuleBundle: ({ entryPoint }) =>
+					runEdge(
+						buildKodyImportableModuleBundle({
+							env: this.env,
+							baseUrl: input.baseUrl ?? input.source.source_root,
+							userId: input.userId,
+							sourceFiles: input.sourceFiles,
+							entryPoint,
+							rootPackageId: input.savedPackage.id,
+							prepareCache,
+						}),
+					),
+			})
 		})
 	}
 
@@ -4662,19 +4692,15 @@ class RepoSessionBase extends DurableObject<Env> {
 				buildAppClientBundle: ({ entryPoint }) =>
 					runEdge(
 						buildKodyAppClientBundle({
-								env: this.env,
-								sourceFiles: input.sourceFiles,
-								entryPoint,
-							}),
+							env: this.env,
+							sourceFiles: input.sourceFiles,
+							entryPoint,
+						}),
 					),
 				buildModuleBundle: ({ entryPoint }) =>
-					runEdge(
-						buildKodyModuleBundle({ ...shared, entryPoint }),
-					),
+					runEdge(buildKodyModuleBundle({ ...shared, entryPoint })),
 				buildImportableModuleBundle: ({ entryPoint }) =>
-					runEdge(
-						buildKodyImportableModuleBundle({ ...shared, entryPoint }),
-					),
+					runEdge(buildKodyImportableModuleBundle({ ...shared, entryPoint })),
 			})
 		})
 	}
@@ -4687,9 +4713,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	buildIsolatedLocalExecutePackageGraph(
 		input: IsolatedLocalExecutePackageGraphRequest,
 	): Promise<IsolatedLocalExecutePackageGraphOutcome> {
-		return runEdge(
-			runIsolatedLocalExecutePackageGraphBuild(this.env, input),
-		)
+		return runEdge(runIsolatedLocalExecutePackageGraphBuild(this.env, input))
 	}
 
 	/**
@@ -4700,9 +4724,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	rebuildIsolatedModuleArtifact(
 		input: IsolatedModuleArtifactRebuildRequest,
 	): Promise<IsolatedModuleArtifactRebuildOutcome> {
-		return runEdge(
-			runIsolatedModuleArtifactRebuild(this.env, input),
-		)
+		return runEdge(runIsolatedModuleArtifactRebuild(this.env, input))
 	}
 
 	/**
@@ -4713,9 +4735,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	scanIsolatedCredentialStampFleetPackage(
 		input: IsolatedCredentialStampFleetPackageRequest,
 	): Promise<IsolatedCredentialStampFleetPackageResult> {
-		return runEdge(
-			runIsolatedCredentialStampFleetPackage(this.env, input),
-		)
+		return runEdge(runIsolatedCredentialStampFleetPackage(this.env, input))
 	}
 
 	/**
@@ -4726,9 +4746,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	buildIsolatedExecuteBundle(
 		input: IsolatedExecuteBundleRequest,
 	): Promise<IsolatedExecuteBundleOutcome> {
-		return runEdge(
-			runIsolatedExecuteBundleBuild(this.env, input),
-		)
+		return runEdge(runIsolatedExecuteBundleBuild(this.env, input))
 	}
 
 	/**
@@ -4786,9 +4804,9 @@ class RepoSessionBase extends DurableObject<Env> {
 				for (const target of input.targets) {
 					const outcome = yield* Effect.result(
 						buildPublishedPackageArtifactTargetBundle({
-								...builders,
-								target,
-							}),
+							...builders,
+							target,
+						}),
 					)
 					if (Result.isFailure(outcome)) {
 						const error = outcome.failure
@@ -4856,13 +4874,15 @@ class RepoSessionBase extends DurableObject<Env> {
 							'Isolated artifact reuse scan staging data expired or is missing; run the check again.',
 					}
 				}
-				const reusable = yield* publishedPackageArtifactTargetsReusableForFiles({
-							env: this.env,
-							userId: input.userId,
-							source: input.source,
-							targets: input.targets,
-							files: sourceFiles,
-						})
+				const reusable = yield* publishedPackageArtifactTargetsReusableForFiles(
+					{
+						env: this.env,
+						userId: input.userId,
+						source: input.source,
+						targets: input.targets,
+						files: sourceFiles,
+					},
+				)
 				return {
 					ok: true,
 					reusableIndexes: input.targets.flatMap((target, index) =>
@@ -4899,13 +4919,13 @@ class RepoSessionBase extends DurableObject<Env> {
 			if (input.targets.length === 1) {
 				const target = input.targets[0]!
 				return yield* persistPublishedPackageArtifactTarget({
-						env: this.env,
-						userId: input.userId,
-						source: sourceAtPublishedCommit,
-						savedPackage: input.savedPackage,
-						target,
-						...builders,
-					}).pipe(
+					env: this.env,
+					userId: input.userId,
+					source: sourceAtPublishedCommit,
+					savedPackage: input.savedPackage,
+					target,
+					...builders,
+				}).pipe(
 					Effect.match({
 						onSuccess: (kvKey) => [{ ok: true as const, target, kvKey }],
 						onFailure: (error) => [{ ok: false as const, target, error }],
@@ -4913,13 +4933,13 @@ class RepoSessionBase extends DurableObject<Env> {
 				)
 			}
 			return yield* persistPublishedPackageArtifactTargets({
-					env: this.env,
-					userId: input.userId,
-					source: sourceAtPublishedCommit,
-					savedPackage: input.savedPackage,
-					targets: input.targets,
-					...builders,
-				})
+				env: this.env,
+				userId: input.userId,
+				source: sourceAtPublishedCommit,
+				savedPackage: input.savedPackage,
+				targets: input.targets,
+				...builders,
+			})
 		})
 	}
 
@@ -5034,9 +5054,9 @@ class RepoSessionBase extends DurableObject<Env> {
 				repoSessionWorkspacePrefix,
 			)
 			const walk = yield* runRepoSourceWalkChecks({
-					workspace: this.workspace,
-					sourceRoot,
-				})
+				workspace: this.workspace,
+				sourceRoot,
+			})
 			if (!walk.ok) {
 				return {
 					status: 'checks_outdated',
@@ -5408,12 +5428,12 @@ class RepoSessionBase extends DurableObject<Env> {
 				input.expectedPackageScope,
 			)
 			yield* assertProfileCanPublishImports({
-					env: this.env,
-					request: input.publisherRequest,
-					ownerUserId: input.userId,
-					packageName: sessionManifest.name,
-					dependencies: sessionManifest.kody?.dependencies,
-				})
+				env: this.env,
+				request: input.publisherRequest,
+				ownerUserId: input.userId,
+				packageName: sessionManifest.name,
+				dependencies: sessionManifest.kody?.dependencies,
+			})
 			yield* this.ensureGit().pipe(
 				Effect.flatMap((git) =>
 					repoSessionIo('Git.push', () =>
@@ -5476,10 +5496,10 @@ class RepoSessionBase extends DurableObject<Env> {
 							input.allowLockedPublish !== true &&
 							input.promotePublished !== false
 								? yield* loadLockedSavedPackage({
-											db: this.env.APP_DB,
-											userId: input.userId,
-											packageId: source.entity_id,
-										})
+										db: this.env.APP_DB,
+										userId: input.userId,
+										packageId: source.entity_id,
+									})
 								: null
 						// The pause runs before the source branch moves, so the published commit
 						// stays at HEAD and new sessions open as usual. The session (and its
@@ -5582,22 +5602,22 @@ class RepoSessionBase extends DurableObject<Env> {
 							}
 						}
 						yield* finalizePublishedEntitySource({
-								env: this.env,
-								source,
-								publishedCommit,
-								work,
-								baseUrl: source.source_root,
-								rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
-								allowLockedPublish: input.allowLockedPublish,
-								actorUserId: input.requestedByUserId ?? undefined,
-								actorProfileId:
-									input.publisherRequest?.credential.profileId ?? null,
-								// Omitted: a platform rewrite of code a person already published.
-								publisherUnknown: input.requestedByUserId === null,
-								...(resumingLiveCommit
-									? { resumeInterruptedFinalize: true }
-									: {}),
-							})
+							env: this.env,
+							source,
+							publishedCommit,
+							work,
+							baseUrl: source.source_root,
+							rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
+							allowLockedPublish: input.allowLockedPublish,
+							actorUserId: input.requestedByUserId ?? undefined,
+							actorProfileId:
+								input.publisherRequest?.credential.profileId ?? null,
+							// Omitted: a platform rewrite of code a person already published.
+							publisherUnknown: input.requestedByUserId === null,
+							...(resumingLiveCommit
+								? { resumeInterruptedFinalize: true }
+								: {}),
+						})
 						if (
 							replaceHistory &&
 							(!resumingLiveCommit || (yield* this.headCommitReplacedHistory()))
@@ -5691,7 +5711,10 @@ class RepoSessionBase extends DurableObject<Env> {
 	}) {
 		return Effect.gen({ self: this }, function* () {
 			const { source } = input
-			const sourceRepo = yield* resolveArtifactSourceRepo(this.env, source.repo_id)
+			const sourceRepo = yield* resolveArtifactSourceRepo(
+				this.env,
+				source.repo_id,
+			)
 			const sourceInfo = yield* sourceRepo.info()
 			const sourceAccess = yield* ensureArtifactRepoRemote({
 				repo: sourceRepo,
@@ -5707,11 +5730,11 @@ class RepoSessionBase extends DurableObject<Env> {
 					runEdge(
 						Effect.gen(function* () {
 							const cloned = yield* cloneExternalPublishWorkspace({
-										remote: sourceAccess.remote,
-										token: sourceAccess.token,
-										branch: targetBranch,
-										checkoutCommit: input.commit,
-									})
+								remote: sourceAccess.remote,
+								token: sourceAccess.token,
+								branch: targetBranch,
+								checkoutCommit: input.commit,
+							})
 							// Race protection without a second Artifacts REST HEAD resolve:
 							// the single-branch clone tip is the remote branch tip (default
 							// branch unless `branch` is set) at clone time. Compare it to the worker-resolved expectedHead
@@ -5786,7 +5809,10 @@ class RepoSessionBase extends DurableObject<Env> {
 	}): Promise<RepoExternalRefCheckResult> {
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
-				const source = yield* getEntitySourceById(this.env.APP_DB, input.sourceId)
+				const source = yield* getEntitySourceById(
+					this.env.APP_DB,
+					input.sourceId,
+				)
 				if (!source || source.user_id !== input.userId) {
 					return yield* Effect.fail(
 						new Error('Repo source was not found for this user.'),
@@ -5869,7 +5895,10 @@ class RepoSessionBase extends DurableObject<Env> {
 	}) {
 		const { source } = note
 		return Effect.gen({ self: this }, function* () {
-			const sourceRepo = yield* resolveArtifactSourceRepo(this.env, source.repo_id)
+			const sourceRepo = yield* resolveArtifactSourceRepo(
+				this.env,
+				source.repo_id,
+			)
 			const sourceWriteAccess = yield* ensureArtifactRepoRemote({
 				repo: sourceRepo,
 				scope: 'write',
@@ -5944,7 +5973,10 @@ class RepoSessionBase extends DurableObject<Env> {
 	}): Promise<RepoExternalPublishResult> {
 		return runEdge(
 			Effect.gen({ self: this }, function* () {
-				const source = yield* getEntitySourceById(this.env.APP_DB, input.sourceId)
+				const source = yield* getEntitySourceById(
+					this.env.APP_DB,
+					input.sourceId,
+				)
 				if (!source || source.user_id !== input.userId) {
 					return yield* Effect.fail(
 						new Error('Repo source was not found for this user.'),
@@ -5977,51 +6009,50 @@ class RepoSessionBase extends DurableObject<Env> {
 					Effect.gen({ self: this }, function* () {
 						const published = yield* Effect.exit(
 							publishExternalRefSource({
-									env: this.env,
-									sourceId: source.id,
-									userId: input.userId,
-									newCommit: input.newCommit,
-									runId,
-									isFastForward: ({ previousCommit }) =>
-										runEdge(
-											Effect.suspend(() => {
-												// Ancestry was settled in the clone isolate against the published
-												// commit read before cloning.
-												if (
-													previousCommit !== source.published_commit ||
-													cloned.isFastForward === null
-												) {
-													return Effect.fail(
-														new Error(
-															buildPublishedCommitMovedDuringPublishMessage(),
-														),
-													)
-												}
-												return Effect.succeed(cloned.isFastForward)
-											}),
-										),
-									allowForce: input.allowForce,
-									destructiveOverwriteConfirmed:
-										input.destructiveOverwriteConfirmed,
-									work,
-									baseUrl: input.baseUrl ?? source.source_root,
-									rebuildPackageArtifacts:
-										input.rebuildPackageArtifacts ?? true,
-									expectedPackageScope: input.expectedPackageScope,
-									allowLockedPublish: input.allowLockedPublish,
-									credentialNeedsApproved: input.credentialNeedsApproved,
-									requestedByUserId: input.requestedByUserId,
-									publisherRequest: input.publisherRequest ?? null,
-									phaseTimings,
-									...(recordCheckStep ? { onCheckStep: recordCheckStep } : {}),
-									...(input.deferBundleCheckToRebuild
-										? { deferBundleCheckToRebuild: true }
-										: {}),
-									...(input.uploadedBuildId
-										? { uploadedBuildId: input.uploadedBuildId }
-										: {}),
-									...(input.resumeFinalize ? { resumeFinalize: true } : {}),
-								}),
+								env: this.env,
+								sourceId: source.id,
+								userId: input.userId,
+								newCommit: input.newCommit,
+								runId,
+								isFastForward: ({ previousCommit }) =>
+									runEdge(
+										Effect.suspend(() => {
+											// Ancestry was settled in the clone isolate against the published
+											// commit read before cloning.
+											if (
+												previousCommit !== source.published_commit ||
+												cloned.isFastForward === null
+											) {
+												return Effect.fail(
+													new Error(
+														buildPublishedCommitMovedDuringPublishMessage(),
+													),
+												)
+											}
+											return Effect.succeed(cloned.isFastForward)
+										}),
+									),
+								allowForce: input.allowForce,
+								destructiveOverwriteConfirmed:
+									input.destructiveOverwriteConfirmed,
+								work,
+								baseUrl: input.baseUrl ?? source.source_root,
+								rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
+								expectedPackageScope: input.expectedPackageScope,
+								allowLockedPublish: input.allowLockedPublish,
+								credentialNeedsApproved: input.credentialNeedsApproved,
+								requestedByUserId: input.requestedByUserId,
+								publisherRequest: input.publisherRequest ?? null,
+								phaseTimings,
+								...(recordCheckStep ? { onCheckStep: recordCheckStep } : {}),
+								...(input.deferBundleCheckToRebuild
+									? { deferBundleCheckToRebuild: true }
+									: {}),
+								...(input.uploadedBuildId
+									? { uploadedBuildId: input.uploadedBuildId }
+									: {}),
+								...(input.resumeFinalize ? { resumeFinalize: true } : {}),
+							}),
 						)
 						yield* this.clearCheckStep()
 						const publishResult = Exit.isSuccess(published)

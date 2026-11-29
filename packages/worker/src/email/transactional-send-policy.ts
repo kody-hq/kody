@@ -214,7 +214,7 @@ type CloudflareConfig = {
 }
 
 export type GatedTransactionalSendResult =
-	| Awaited<ReturnType<typeof sendCloudflareEmail>>
+	| Effect.Success<ReturnType<typeof sendCloudflareEmail>>
 	| {
 			ok: false
 			skipped: true

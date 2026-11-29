@@ -1,4 +1,3 @@
-// effect-edge: email integrations retain Promise callbacks
 /**
  * Record of mail sent from reserved system senders (`kody@` transactional
  * mail through `sendGatedTransactionalEmail`, and operator correspondence
@@ -12,7 +11,6 @@ import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { emailD1 as d1 } from './outbound-d1.ts'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { EmailDeliveryStatus } from './types.ts'
 import {
 	canonicalSuppressionRecipient,
@@ -208,22 +206,16 @@ export function systemEmailSendCursorGuard(input: {
 	const at = canonicalIsoTimestamp(input.at)
 	return {
 		ownsEvent() {
-			return runEdge(
-				Effect.gen(function* () {
-					const cursor = yield* readSendCursor(input)
-					return (
-						cursor?.lastStatus === input.status && cursor.lastStatusAt === at
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				const cursor = yield* readSendCursor(input)
+				return cursor?.lastStatus === input.status && cursor.lastStatusAt === at
+			})
 		},
 		deliveredWon() {
-			return runEdge(
-				Effect.gen(function* () {
-					const cursor = yield* readSendCursor(input)
-					return cursor?.lastStatus === 'delivered'
-				}),
-			)
+			return Effect.gen(function* () {
+				const cursor = yield* readSendCursor(input)
+				return cursor?.lastStatus === 'delivered'
+			})
 		},
 	}
 }

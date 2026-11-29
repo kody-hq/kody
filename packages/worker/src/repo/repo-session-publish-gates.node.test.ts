@@ -121,24 +121,25 @@ vi.mock('@cloudflare/shell/git', () => ({
 }))
 
 vi.mock('./isomorphic-git-lazy.ts', () => ({
-	loadIsomorphicGit: async () => ({
-		git: {
-			push: (...args: Parameters<typeof git.push>) =>
-				mockModule.rawPush(...args),
-			commit: (...args: Parameters<typeof git.commit>) =>
-				mockModule.rawCommit(...args),
-			readBlob: mockModule.readBlob,
-			fetch: mockModule.rawFetch,
-			merge: mockModule.rawMerge,
-			checkout: mockModule.rawCheckout,
-			resolveRef: (...args: Parameters<typeof git.resolveRef>) =>
-				mockModule.rawResolveRef(...args),
-			writeRef: (...args: Parameters<typeof git.writeRef>) =>
-				mockModule.rawWriteRef(...args),
-		},
-		http: {},
-		createGit: () => mockModule.git,
-	}),
+	loadIsomorphicGit: () =>
+		Effect.succeed({
+			git: {
+				push: (...args: Parameters<typeof git.push>) =>
+					mockModule.rawPush(...args),
+				commit: (...args: Parameters<typeof git.commit>) =>
+					mockModule.rawCommit(...args),
+				readBlob: mockModule.readBlob,
+				fetch: mockModule.rawFetch,
+				merge: mockModule.rawMerge,
+				checkout: mockModule.rawCheckout,
+				resolveRef: (...args: Parameters<typeof git.resolveRef>) =>
+					mockModule.rawResolveRef(...args),
+				writeRef: (...args: Parameters<typeof git.writeRef>) =>
+					mockModule.rawWriteRef(...args),
+			},
+			http: {},
+			createGit: () => mockModule.git,
+		}),
 }))
 
 vi.mock('./repo-sessions.ts', () => ({
@@ -155,7 +156,11 @@ vi.mock('./repo-sessions.ts', () => ({
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (
 		...args: Parameters<typeof EntitySources.getEntitySourceById>
-	) => mockModule.getEntitySourceById(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mockModule.getEntitySourceById(...args),
+			catch: (cause) => cause,
+		}),
 	updateEntitySource: (
 		...args: Parameters<typeof EntitySources.updateEntitySource>
 	) => mockModule.updateEntitySource(...args),
@@ -283,9 +288,10 @@ vi.mock('#worker/package-registry/service.ts', () => ({
 }))
 
 const needsGate = vi.hoisted(() => ({
-	requireCredentialNeedsApproval: vi.fn(
-		async (): Promise<CredentialNeedsApproval.CredentialNeedsApprovalRequired | null> =>
+	requireCredentialNeedsApproval: vi.fn(() =>
+		Effect.succeed<CredentialNeedsApproval.CredentialNeedsApprovalRequired | null>(
 			null,
+		),
 	),
 }))
 
@@ -298,11 +304,11 @@ vi.mock(
 )
 
 vi.mock('#worker/repo/identity-icon.ts', () => ({
-	refreshIdentityIconForSource: vi.fn(async () => undefined),
+	refreshIdentityIconForSource: vi.fn(() => Effect.succeed(undefined)),
 }))
 
 vi.mock('#worker/community/community-icon.ts', () => ({
-	refreshCommunityIconForPackagePublish: vi.fn(async () => undefined),
+	refreshCommunityIconForPackagePublish: vi.fn(() => Effect.succeed(undefined)),
 }))
 
 vi.mock('#worker/storage-buckets/service.ts', () => ({
@@ -497,14 +503,16 @@ test('bootstrapSource runs publish repo checks before advancing a package publis
 	seedWorkspace(files, { fallback: null })
 	mockModule.gitState.headCommit = 'commit-bootstrap-pkg'
 	mockModule.gitState.statusEntries = [{ status: 'modified' }]
-	mockModule.runRepoChecks.mockResolvedValueOnce({
-		ok: false,
-		results: [
-			{ kind: 'typecheck', ok: false, message: 'src/index.ts type error' },
-		],
-		manifest: null,
-		sourceFiles: files,
-	})
+	mockModule.runRepoChecks.mockReturnValueOnce(
+		Effect.succeed({
+			ok: false,
+			results: [
+				{ kind: 'typecheck', ok: false, message: 'src/index.ts type error' },
+			],
+			manifest: null,
+			sourceFiles: files,
+		}),
+	)
 
 	await expect(
 		repoSession().bootstrapSource({
@@ -700,8 +708,8 @@ test('a first publish stores its snapshot before published_commit names the comm
 
 	// A snapshot that cannot be stored leaves the source unpublished.
 	arrange()
-	mockModule.writePublishedSourceSnapshot.mockRejectedValueOnce(
-		new Error('kv write failed'),
+	mockModule.writePublishedSourceSnapshot.mockReturnValueOnce(
+		Effect.fail(new Error('kv write failed')),
 	)
 	await expect(bootstrap(kvEnv(kv))).rejects.toThrow('kv write failed')
 	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
@@ -883,15 +891,16 @@ test('published artifact rebuild rejects when a concurrent publish moves the com
 		sourceRow({ published_commit: commitB }),
 	)
 	mockModule.loadPublishedSourceSnapshot.mockImplementation(
-		async (input: { source: { published_commit: string | null } }) => {
-			if (input.source.published_commit === commitA) {
-				return publishedSnapshot(filesA, { publishedCommit: commitA })
-			}
-			if (input.source.published_commit === commitB) {
-				return publishedSnapshot(filesB, { publishedCommit: commitB })
-			}
-			return null
-		},
+		(input: { source: { published_commit: string | null } }) =>
+			Effect.sync(() => {
+				if (input.source.published_commit === commitA) {
+					return publishedSnapshot(filesA, { publishedCommit: commitA })
+				}
+				if (input.source.published_commit === commitB) {
+					return publishedSnapshot(filesB, { publishedCommit: commitB })
+				}
+				return null
+			}),
 	)
 	await expect(
 		repoSession(
@@ -912,8 +921,8 @@ test('published artifact rebuild rejects when a concurrent publish moves the com
 	mockModule.getEntitySourceById
 		.mockResolvedValueOnce(sourceRow({ published_commit: commitA }))
 		.mockResolvedValue(sourceRow({ published_commit: commitB }))
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
-		publishedSnapshot(filesA, { publishedCommit: commitA }),
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(publishedSnapshot(filesA, { publishedCommit: commitA })),
 	)
 	const put = vi.fn(
 		async (_key: string, _body: string, _options: unknown) => undefined,
@@ -963,8 +972,8 @@ test('published artifact rebuild rejects when a concurrent publish moves the com
 	mockModule.getEntitySourceById
 		.mockResolvedValueOnce(sourceRow({ published_commit: commitA }))
 		.mockResolvedValue(sourceRow({ published_commit: commitB }))
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
-		publishedSnapshot(filesA, { publishedCommit: commitA }),
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(publishedSnapshot(filesA, { publishedCommit: commitA })),
 	)
 	await expect(
 		repoSession(kvEnv()).rebuildPublishedPackageArtifact({
@@ -994,7 +1003,9 @@ test('a publish paused for credential needs keeps the source branch and records 
 		changes: [],
 		message: 'Package "@user/pkg" changed its credential needs.',
 	}
-	needsGate.requireCredentialNeedsApproval.mockResolvedValueOnce(approval)
+	needsGate.requireCredentialNeedsApproval.mockReturnValueOnce(
+		Effect.succeed(approval),
+	)
 	mockModule.rawPush.mockClear()
 	mockModule.updateRepoSession.mockClear()
 
@@ -1122,10 +1133,12 @@ test('a package that has never published takes the live repo head as its base', 
 
 	// The repo moved after the session opened.
 	state = await neverPublished()
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-pushed-since',
-	})
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-pushed-since',
+		}),
+	)
 	await expect(
 		repoSession(createEnv(), state).publishSession(session),
 	).resolves.toMatchObject({
@@ -1141,8 +1154,8 @@ test('publishSession stays ok when scratch inventory delete throws', async () =>
 	const packageFile = { 'package.json': userPackageJson }
 	seedWorkspace(packageFile)
 	const state = await checkedPublishState(packageFile)
-	mockModule.deleteStorageBucketInventory.mockRejectedValueOnce(
-		new Error('d1 inventory delete failed'),
+	mockModule.deleteStorageBucketInventory.mockReturnValueOnce(
+		Effect.fail(new Error('d1 inventory delete failed')),
 	)
 	await expect(
 		repoSession(createEnv(), state).publishSession(session),
@@ -1228,9 +1241,11 @@ test('getSessionInfo heals published inventory without failing on cleanup errors
 			expires_at: '2026-11-01T00:00:00.000Z',
 		}),
 	)
-	mockModule.storageBucketInventoryExists.mockResolvedValueOnce(true)
-	mockModule.deleteStorageBucketInventory.mockRejectedValueOnce(
-		new Error('inventory delete failed'),
+	mockModule.storageBucketInventoryExists.mockReturnValueOnce(
+		Effect.succeed(true),
+	)
+	mockModule.deleteStorageBucketInventory.mockReturnValueOnce(
+		Effect.fail(new Error('inventory delete failed')),
 	)
 	await expect(repoSession().getSessionInfo(session)).resolves.toMatchObject({
 		id: 'session-1',
@@ -1246,7 +1261,9 @@ test('getSessionInfo skips workspace clone for published sessions', async () => 
 			expires_at: '2026-11-01T00:00:00.000Z',
 		}),
 	)
-	mockModule.storageBucketInventoryExists.mockResolvedValueOnce(true)
+	mockModule.storageBucketInventoryExists.mockReturnValueOnce(
+		Effect.succeed(true),
+	)
 	mockModule.workspaceExists.mockResolvedValue(false)
 	mockModule.git.clone.mockClear()
 	await expect(repoSession().getSessionInfo(session)).resolves.toMatchObject({
@@ -1265,14 +1282,16 @@ test('listPublishedPackageArtifactTargets skips clone for published sessions', a
 			expires_at: '2026-11-01T00:00:00.000Z',
 		}),
 	)
-	mockModule.loadPublishedSourceManifestSnapshot.mockResolvedValue({
-		version: 1,
-		sourceId: 'source-1',
-		publishedCommit: 'commit-base',
-		manifestPath: 'package.json',
-		manifestContent: userPackageJson,
-		createdAt: '2026-08-17T20:00:00.000Z',
-	})
+	mockModule.loadPublishedSourceManifestSnapshot.mockReturnValue(
+		Effect.succeed({
+			version: 1,
+			sourceId: 'source-1',
+			publishedCommit: 'commit-base',
+			manifestPath: 'package.json',
+			manifestContent: userPackageJson,
+			createdAt: '2026-08-17T20:00:00.000Z',
+		}),
+	)
 	mockModule.workspaceExists.mockResolvedValue(false)
 	mockModule.git.clone.mockClear()
 	await expect(
