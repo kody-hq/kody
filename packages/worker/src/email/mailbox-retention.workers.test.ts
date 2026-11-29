@@ -583,8 +583,12 @@ test('Mailbox retention selects one message per turn and revalidates before dele
 				runEdge(
 					enforceMailboxRetention({
 						store,
-						deleteMessage: Effect.fn(function* (cutoff) {
-							const candidate = selectMailboxRetentionCandidate(store, cutoff)
+						deleteMessage: Effect.fn(function* (cutoff: string) {
+							const candidate = selectMailboxRetentionCandidate(
+								store,
+								cutoff,
+								new Date().toISOString(),
+							)
 							if (candidate == null) return null
 							calls.push(candidate.id)
 							if (candidate.id === messages[1]!.id) {

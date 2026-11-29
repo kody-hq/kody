@@ -8,6 +8,7 @@ import { createUserInboundDeliveryAuthority } from './inbound-delivery-authority
 import {
 	buildInboundDelivery,
 	inboundDeliveryDedupeWindowMs,
+	type InboundDelivery,
 	InboundDeliveryLeaseLostError,
 } from './inbound-delivery.ts'
 import { replaceInboundDueOwnerHint } from './inbound-due-owners.ts'
@@ -151,7 +152,7 @@ async function claimPendingDelivery(input: {
 
 function graphFor(
 	userId: string,
-	delivery: Awaited<ReturnType<typeof buildInboundDelivery>>,
+	delivery: InboundDelivery,
 	now: Date,
 	messageOverrides: Partial<ReturnType<typeof baseMessage>> = {},
 ) {
