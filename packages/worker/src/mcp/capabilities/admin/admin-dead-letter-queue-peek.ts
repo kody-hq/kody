@@ -1,7 +1,5 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -89,47 +87,47 @@ export const adminDeadLetterQueuePeekCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const queue = requireDeadLetterQueue(args.queue)
-					const nowMs = yield* Clock.currentTimeMillis
-					const summaries = yield* summarizeParkedDeadLetterMessages(ctx.env.APP_DB)
-					const parkedCount = summaries.get(queue.name)?.count ?? 0
-					const messageId = args.message_id
-					if (messageId) {
-						const message = yield* getParkedDeadLetterMessage(ctx.env.APP_DB, {
-								deadLetterQueue: queue.name,
-								messageId,
-							})
-						return {
-							queue: queue.name,
-							source_queue: queue.sourceQueue,
-							parked_count: parkedCount,
-							messages: message
-								? [formatDeadLetterMessageMetadata(queue, message, nowMs)]
-								: [],
-							next_cursor: null,
-							redaction: redactionNote,
-						}
-					}
-					const after = args.cursor ? yield* decodeCursor(args.cursor) : null
-					const page = yield* listParkedDeadLetterMessages(ctx.env.APP_DB, {
-							deadLetterQueue: queue.name,
-							limit: args.limit ?? 20,
-							after,
-						})
+			return Effect.gen(function* () {
+				const queue = requireDeadLetterQueue(args.queue)
+				const nowMs = yield* Clock.currentTimeMillis
+				const summaries = yield* summarizeParkedDeadLetterMessages(
+					ctx.env.APP_DB,
+				)
+				const parkedCount = summaries.get(queue.name)?.count ?? 0
+				const messageId = args.message_id
+				if (messageId) {
+					const message = yield* getParkedDeadLetterMessage(ctx.env.APP_DB, {
+						deadLetterQueue: queue.name,
+						messageId,
+					})
 					return {
 						queue: queue.name,
 						source_queue: queue.sourceQueue,
 						parked_count: parkedCount,
-						messages: page.messages.map((message) =>
-							formatDeadLetterMessageMetadata(queue, message, nowMs),
-						),
-						next_cursor: page.next ? encodeCursor(page.next) : null,
+						messages: message
+							? [formatDeadLetterMessageMetadata(queue, message, nowMs)]
+							: [],
+						next_cursor: null,
 						redaction: redactionNote,
 					}
-				}),
-			)
+				}
+				const after = args.cursor ? yield* decodeCursor(args.cursor) : null
+				const page = yield* listParkedDeadLetterMessages(ctx.env.APP_DB, {
+					deadLetterQueue: queue.name,
+					limit: args.limit ?? 20,
+					after,
+				})
+				return {
+					queue: queue.name,
+					source_queue: queue.sourceQueue,
+					parked_count: parkedCount,
+					messages: page.messages.map((message) =>
+						formatDeadLetterMessageMetadata(queue, message, nowMs),
+					),
+					next_cursor: page.next ? encodeCursor(page.next) : null,
+					redaction: redactionNote,
+				}
+			})
 		},
 	},
 )

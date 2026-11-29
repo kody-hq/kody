@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -132,34 +130,32 @@ export const adminCredentialAllowedPackagesGrandfatherCapability =
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const dryRun = args.dryRun !== false
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminCredentialAllowedPackagesGrandfather',
-						Effect.gen(function* () {
-							return yield* runAllowedPackagesGrandfather({
-									env: ctx.env,
-									audit: dryRun
-										? null
-										: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-									dryRun,
-									afterId: args.cursor ?? null,
-									limit: args.limit,
-									logSince: args.logSince ?? '2026-10-23',
-									logLastSeenAfter: args.logLastSeenAfter ?? null,
-									includeLogOnly: args.includeLogOnly,
-									packageIds: args.packageIds,
-									ownerUserIds: args.ownerUserIds,
-								})
-						}),
-						{
-							successReason: (result) =>
-								`dry_run=${result.dryRun};scanned=${result.scannedPackages};pairs=${result.pairs};static=${result.staticPairs};log=${result.logPairs};unresolved=${result.unresolvedPackages};granted=${result.granted};conflicts=${result.conflicts}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				const dryRun = args.dryRun !== false
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminCredentialAllowedPackagesGrandfather',
+					Effect.gen(function* () {
+						return yield* runAllowedPackagesGrandfather({
+							env: ctx.env,
+							audit: dryRun
+								? null
+								: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+							dryRun,
+							afterId: args.cursor ?? null,
+							limit: args.limit,
+							logSince: args.logSince ?? '2026-10-23',
+							logLastSeenAfter: args.logLastSeenAfter ?? null,
+							includeLogOnly: args.includeLogOnly,
+							packageIds: args.packageIds,
+							ownerUserIds: args.ownerUserIds,
+						})
+					}),
+					{
+						successReason: (result) =>
+							`dry_run=${result.dryRun};scanned=${result.scannedPackages};pairs=${result.pairs};static=${result.staticPairs};log=${result.logPairs};unresolved=${result.unresolvedPackages};granted=${result.granted};conflicts=${result.conflicts}`,
+					},
+				)
+			})
 		},
 	})

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import './admin-audit-effect.test-support.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -36,9 +38,11 @@ function createContext(roles: Array<string>) {
 
 test('admin orphan package storage cleanup enforces admin role, previews by default, and applies only when asked', async () => {
 	await expect(
-		adminOrphanPackageStorageCleanupCapability.handler(
-			{},
-			createContext(['user']),
+		Effect.runPromise(
+			adminOrphanPackageStorageCleanupCapability.handler(
+				{},
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.cleanupOrphanedPackageStorageBuckets).not.toHaveBeenCalled()
@@ -57,16 +61,20 @@ test('admin orphan package storage cleanup enforces admin role, previews by defa
 		packageId: '11111111-1111-4111-8111-111111111111',
 		estimatedBytes: 2048,
 	}
-	mocks.cleanupOrphanedPackageStorageBuckets.mockResolvedValueOnce({
-		applied: false,
-		clearedCount: 0,
-		failedCount: 0,
-		skippedCount: 0,
-		orphans: [orphan],
-	})
-	await adminOrphanPackageStorageCleanupCapability.handler(
-		{},
-		createContext(['admin']),
+	mocks.cleanupOrphanedPackageStorageBuckets.mockReturnValueOnce(
+		Effect.succeed({
+			applied: false,
+			clearedCount: 0,
+			failedCount: 0,
+			skippedCount: 0,
+			orphans: [orphan],
+		}),
+	)
+	await Effect.runPromise(
+		adminOrphanPackageStorageCleanupCapability.handler(
+			{},
+			createContext(['admin']),
+		),
 	)
 	expect(mocks.cleanupOrphanedPackageStorageBuckets).toHaveBeenLastCalledWith({
 		env: expect.anything(),
@@ -74,16 +82,20 @@ test('admin orphan package storage cleanup enforces admin role, previews by defa
 		limit: undefined,
 	})
 
-	mocks.cleanupOrphanedPackageStorageBuckets.mockResolvedValueOnce({
-		applied: true,
-		clearedCount: 1,
-		failedCount: 0,
-		skippedCount: 0,
-		orphans: [orphan],
-	})
-	const result = await adminOrphanPackageStorageCleanupCapability.handler(
-		{ apply: true, limit: 5 },
-		createContext(['admin']),
+	mocks.cleanupOrphanedPackageStorageBuckets.mockReturnValueOnce(
+		Effect.succeed({
+			applied: true,
+			clearedCount: 1,
+			failedCount: 0,
+			skippedCount: 0,
+			orphans: [orphan],
+		}),
+	)
+	const result = await Effect.runPromise(
+		adminOrphanPackageStorageCleanupCapability.handler(
+			{ apply: true, limit: 5 },
+			createContext(['admin']),
+		),
 	)
 	expect(mocks.cleanupOrphanedPackageStorageBuckets).toHaveBeenLastCalledWith({
 		env: expect.anything(),
@@ -113,16 +125,20 @@ test('admin orphan package storage cleanup enforces admin role, previews by defa
 
 test('admin orphan package storage cleanup audits partial failures as failure', async () => {
 	logAuditEventSpy.mockClear()
-	mocks.cleanupOrphanedPackageStorageBuckets.mockResolvedValueOnce({
-		applied: true,
-		clearedCount: 0,
-		failedCount: 1,
-		skippedCount: 0,
-		orphans: [],
-	})
-	await adminOrphanPackageStorageCleanupCapability.handler(
-		{ apply: true },
-		createContext(['admin']),
+	mocks.cleanupOrphanedPackageStorageBuckets.mockReturnValueOnce(
+		Effect.succeed({
+			applied: true,
+			clearedCount: 0,
+			failedCount: 1,
+			skippedCount: 0,
+			orphans: [],
+		}),
+	)
+	await Effect.runPromise(
+		adminOrphanPackageStorageCleanupCapability.handler(
+			{ apply: true },
+			createContext(['admin']),
+		),
 	)
 	expect(auditEventSummaries()).toEqual([
 		'adminOrphanPackageStorageCleanup:failure',

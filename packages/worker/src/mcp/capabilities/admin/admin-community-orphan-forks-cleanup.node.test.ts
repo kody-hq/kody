@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import './admin-audit-effect.test-support.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -34,9 +36,11 @@ function createContext(roles: Array<string>) {
 
 test('admin orphan fork cleanup enforces admin role, previews by default, and applies only when asked', async () => {
 	await expect(
-		adminCommunityOrphanForksCleanupCapability.handler(
-			{},
-			createContext(['user']),
+		Effect.runPromise(
+			adminCommunityOrphanForksCleanupCapability.handler(
+				{},
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.cleanupOrphanedCommunityForks).not.toHaveBeenCalled()
@@ -49,30 +53,34 @@ test('admin orphan fork cleanup enforces admin role, previews by default, and ap
 		}),
 	)
 
-	mocks.cleanupOrphanedCommunityForks.mockResolvedValue({
-		applied: true,
-		deletedCount: 1,
-		orphans: [
-			{
-				forkId: 'fork-orphan',
-				listingId: 'listing-1',
-				listingName: '@kody/plaid',
-				listingKodyId: 'plaid',
-				forkerUserId: 'user-kent',
-				forkedPackageId: 'package-missing',
-				forkedSourceId: 'source-missing',
-				targetKodyId: 'plaid-fork-test-cleanup',
-				createdAt: '2026-09-10T00:00:00.000Z',
-			},
-		],
-	})
+	mocks.cleanupOrphanedCommunityForks.mockReturnValue(
+		Effect.succeed({
+			applied: true,
+			deletedCount: 1,
+			orphans: [
+				{
+					forkId: 'fork-orphan',
+					listingId: 'listing-1',
+					listingName: '@kody/plaid',
+					listingKodyId: 'plaid',
+					forkerUserId: 'user-kent',
+					forkedPackageId: 'package-missing',
+					forkedSourceId: 'source-missing',
+					targetKodyId: 'plaid-fork-test-cleanup',
+					createdAt: '2026-09-10T00:00:00.000Z',
+				},
+			],
+		}),
+	)
 
-	const result = await adminCommunityOrphanForksCleanupCapability.handler(
-		{
-			apply: true,
-			fork_ids: ['fork-orphan'],
-		},
-		createContext(['admin']),
+	const result = await Effect.runPromise(
+		adminCommunityOrphanForksCleanupCapability.handler(
+			{
+				apply: true,
+				fork_ids: ['fork-orphan'],
+			},
+			createContext(['admin']),
+		),
 	)
 
 	expect(mocks.cleanupOrphanedCommunityForks).toHaveBeenCalledWith({

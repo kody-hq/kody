@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import {
 	listUnverifiedAccountPurgeCandidates,
@@ -99,47 +97,46 @@ export const adminUnverifiedAccountPurgeRunCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const dryRun = args.dryRun ?? false
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminUnverifiedAccountPurgeRun',
-						Effect.gen(function* () {
-							if (dryRun) {
-								const preview = yield* listUnverifiedAccountPurgeCandidates({
-											env: ctx.env,
-											batchSize: args.batchSize,
-										})
-								return {
-									dryRun: true,
-									scanned: preview.scanned,
-									purged: 0,
-									failed: 0,
-									timeBudgetExhausted: false,
-									outcomes: preview.candidates.map((candidate) => ({
-										stableUserId: candidate.stableUserId,
-										ageDays: candidate.ageDays,
-										outcome: candidate.blockedAsSoleOwner
-											? ('skipped_sole_owner' as const)
-											: ('would_claim' as const),
-									})),
-								}
+			return Effect.gen(function* () {
+				const dryRun = args.dryRun ?? false
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminUnverifiedAccountPurgeRun',
+					Effect.gen(function* () {
+						if (dryRun) {
+							const preview = yield* listUnverifiedAccountPurgeCandidates({
+								env: ctx.env,
+								batchSize: args.batchSize,
+							})
+							return {
+								dryRun: true,
+								scanned: preview.scanned,
+								purged: 0,
+								failed: 0,
+								timeBudgetExhausted: false,
+								outcomes: preview.candidates.map((candidate) => ({
+									stableUserId: candidate.stableUserId,
+									ageDays: candidate.ageDays,
+									outcome: candidate.blockedAsSoleOwner
+										? ('skipped_sole_owner' as const)
+										: ('would_claim' as const),
+								})),
 							}
-							const result = yield* pruneUnverifiedAccounts({
-									env: ctx.env,
-									batchSize: args.batchSize,
-									timeBudgetMs: adminUnverifiedAccountPurgeRunTimeBudgetMs,
-								})
-							return { dryRun: false, ...result }
-						}),
-						{
-							successReason: (result) =>
-								`dry_run=${result.dryRun};scanned=${result.scanned};purged=${result.purged};failed=${result.failed}`,
-						},
-					)
-				}),
-			)
+						}
+						// effect-migration: needs packages/worker/src/jobs/jobs-data.ts:jobsData adapt RPC Promises before Effect-based deletion inventory consumes them.
+						const result = yield* pruneUnverifiedAccounts({
+							env: ctx.env,
+							batchSize: args.batchSize,
+							timeBudgetMs: adminUnverifiedAccountPurgeRunTimeBudgetMs,
+						})
+						return { dryRun: false, ...result }
+					}),
+					{
+						successReason: (result) =>
+							`dry_run=${result.dryRun};scanned=${result.scanned};purged=${result.purged};failed=${result.failed}`,
+					},
+				)
+			})
 		},
 	},
 )

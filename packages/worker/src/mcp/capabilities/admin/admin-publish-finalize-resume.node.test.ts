@@ -1,7 +1,14 @@
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
+import './admin-audit-effect.test-support.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import type * as PublishedCommitRefRepair from '#worker/repo/published-commit-ref-repair.ts'
 import { adminPublishFinalizeResumeCapability } from './admin-publish-finalize-resume.ts'
+import { adminPublishedCommitRefRepairCapability } from './admin-published-commit-ref-repair.ts'
 
 const mocks = vi.hoisted(() => ({
 	getSavedPackageByIdInAnyOrg: vi.fn(),
@@ -14,7 +21,17 @@ const mocks = vi.hoisted(() => ({
 	publishFromExternalRef: vi.fn(),
 	rebuildPublishedPackageArtifactsViaRepoSession: vi.fn(),
 	countUnbuiltPublishedPackageArtifactTargets: vi.fn(),
+	runPublishedCommitRefRepair:
+		vi.fn<typeof PublishedCommitRefRepair.runPublishedCommitRefRepair>(),
 }))
+
+vi.mock(
+	'#worker/repo/published-commit-ref-repair.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<typeof PublishedCommitRefRepair>()),
+		runPublishedCommitRefRepair: mocks.runPublishedCommitRefRepair,
+	}),
+)
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageByIdInAnyOrg: (...args: Array<unknown>) =>
@@ -77,55 +94,75 @@ function createContext(roles: Array<string>) {
 
 beforeEach(() => {
 	vi.clearAllMocks()
-	mocks.getSavedPackageByIdInAnyOrg.mockResolvedValue({
-		id: 'package-1',
-		userId: 'owner-1',
-		sourceId: 'source-1',
-	})
-	mocks.getEntitySourceById.mockResolvedValue({
-		id: 'source-1',
-		user_id: 'owner-1',
-		entity_kind: 'package',
-		repo_id: 'repo-1',
-		published_commit: 'commit-new',
-	})
-	mocks.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-new',
-	})
-	mocks.resolveArtifactSourceKodyPublishedTip.mockResolvedValue(null)
-	mocks.publishedPublishChecksAreCurrent.mockResolvedValue(false)
-	mocks.listJobsForUser.mockResolvedValue([
-		{ source_id: 'source-1', record: { publishedCommit: 'commit-old' } },
-		{ source_id: 'source-other', record: { publishedCommit: 'commit-x' } },
-	])
-	mocks.readPublishGitNoteFromArtifactsRepo.mockResolvedValue({ found: false })
-	mocks.countUnbuiltPublishedPackageArtifactTargets.mockResolvedValue({
-		targetCount: 3,
-		unbuiltCount: 3,
-	})
+	mocks.getSavedPackageByIdInAnyOrg.mockReturnValue(
+		Effect.succeed({
+			id: 'package-1',
+			userId: 'owner-1',
+			sourceId: 'source-1',
+		}),
+	)
+	mocks.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			id: 'source-1',
+			user_id: 'owner-1',
+			entity_kind: 'package',
+			repo_id: 'repo-1',
+			published_commit: 'commit-new',
+		}),
+	)
+	mocks.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-new',
+		}),
+	)
+	mocks.resolveArtifactSourceKodyPublishedTip.mockReturnValue(
+		Effect.succeed(null),
+	)
+	mocks.publishedPublishChecksAreCurrent.mockReturnValue(Effect.succeed(false))
+	mocks.listJobsForUser.mockReturnValue(
+		Effect.succeed([
+			{ source_id: 'source-1', record: { publishedCommit: 'commit-old' } },
+			{ source_id: 'source-other', record: { publishedCommit: 'commit-x' } },
+		]),
+	)
+	mocks.readPublishGitNoteFromArtifactsRepo.mockReturnValue(
+		Effect.succeed({ found: false }),
+	)
+	mocks.countUnbuiltPublishedPackageArtifactTargets.mockReturnValue(
+		Effect.succeed({
+			targetCount: 3,
+			unbuiltCount: 3,
+		}),
+	)
 	mocks.publishFromExternalRef.mockResolvedValue({
 		status: 'already_published',
 		published_commit: 'commit-new',
 		checks_rerun: true,
 	})
-	mocks.rebuildPublishedPackageArtifactsViaRepoSession.mockResolvedValue({
-		rebuiltTargetCount: 3,
-	})
+	mocks.rebuildPublishedPackageArtifactsViaRepoSession.mockReturnValue(
+		Effect.succeed({
+			rebuiltTargetCount: 3,
+		}),
+	)
 })
 
 test('requires admin and defaults to a dry-run report of the interrupted publish', async () => {
 	await expect(
-		adminPublishFinalizeResumeCapability.handler(
-			{ packageIds: ['package-1'] },
-			createContext(['user']),
+		Effect.runPromise(
+			adminPublishFinalizeResumeCapability.handler(
+				{ packageIds: ['package-1'] },
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 
 	await expect(
-		adminPublishFinalizeResumeCapability.handler(
-			{ packageIds: ['package-1'] },
-			createContext(['admin']),
+		Effect.runPromise(
+			adminPublishFinalizeResumeCapability.handler(
+				{ packageIds: ['package-1'] },
+				createContext(['admin']),
+			),
 		),
 	).resolves.toEqual({
 		dryRun: true,
@@ -150,9 +187,11 @@ test('requires admin and defaults to a dry-run report of the interrupted publish
 })
 
 test('apply finishes the live commit and rebuilds its artifacts without moving the source', async () => {
-	const result = await adminPublishFinalizeResumeCapability.handler(
-		{ packageIds: ['package-1'], dryRun: false },
-		createContext(['admin']),
+	const result = await Effect.runPromise(
+		adminPublishFinalizeResumeCapability.handler(
+			{ packageIds: ['package-1'], dryRun: false },
+			createContext(['admin']),
+		),
 	)
 	expect(result.outcomes[0]).toMatchObject({
 		outcome: 'resumed',
@@ -183,13 +222,17 @@ test('apply finishes the live commit and rebuilds its artifacts without moving t
 })
 
 test('apply with maxTargets reports a partial rebuild so the caller can call again', async () => {
-	mocks.rebuildPublishedPackageArtifactsViaRepoSession.mockResolvedValueOnce({
-		rebuiltTargetCount: 25,
-		remainingTargetCount: 125,
-	})
-	const result = await adminPublishFinalizeResumeCapability.handler(
-		{ packageIds: ['package-1'], dryRun: false, maxTargets: 25 },
-		createContext(['admin']),
+	mocks.rebuildPublishedPackageArtifactsViaRepoSession.mockReturnValueOnce(
+		Effect.succeed({
+			rebuiltTargetCount: 25,
+			remainingTargetCount: 125,
+		}),
+	)
+	const result = await Effect.runPromise(
+		adminPublishFinalizeResumeCapability.handler(
+			{ packageIds: ['package-1'], dryRun: false, maxTargets: 25 },
+			createContext(['admin']),
+		),
 	)
 	expect(result.outcomes[0]).toMatchObject({
 		outcome: 'partially_resumed',
@@ -202,28 +245,40 @@ test('apply with maxTargets reports a partial rebuild so the caller can call aga
 })
 
 test('apply skips a package whose Artifacts HEAD and kody-published tip both differ from published_commit', async () => {
-	mocks.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-newer',
-	})
-	mocks.resolveArtifactSourceKodyPublishedTip.mockResolvedValue('commit-older')
-	const result = await adminPublishFinalizeResumeCapability.handler(
-		{ packageIds: ['package-1'], dryRun: false },
-		createContext(['admin']),
+	mocks.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-newer',
+		}),
+	)
+	mocks.resolveArtifactSourceKodyPublishedTip.mockReturnValue(
+		Effect.succeed('commit-older'),
+	)
+	const result = await Effect.runPromise(
+		adminPublishFinalizeResumeCapability.handler(
+			{ packageIds: ['package-1'], dryRun: false },
+			createContext(['admin']),
+		),
 	)
 	expect(result.outcomes[0]).toMatchObject({ outcome: 'skipped_head_differs' })
 	expect(mocks.publishFromExternalRef).not.toHaveBeenCalled()
 })
 
 test('apply finishes a published-only codemod publish from the kody-published branch when HEAD drifted', async () => {
-	mocks.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-owner-head',
-	})
-	mocks.resolveArtifactSourceKodyPublishedTip.mockResolvedValue('commit-new')
-	const result = await adminPublishFinalizeResumeCapability.handler(
-		{ packageIds: ['package-1'], dryRun: false },
-		createContext(['admin']),
+	mocks.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-owner-head',
+		}),
+	)
+	mocks.resolveArtifactSourceKodyPublishedTip.mockReturnValue(
+		Effect.succeed('commit-new'),
+	)
+	const result = await Effect.runPromise(
+		adminPublishFinalizeResumeCapability.handler(
+			{ packageIds: ['package-1'], dryRun: false },
+			createContext(['admin']),
+		),
 	)
 	expect(result.outcomes[0]).toMatchObject({
 		outcome: 'resumed',
@@ -245,30 +300,42 @@ test('apply finishes a published-only codemod publish from the kody-published br
 })
 
 test('dry-run reports complete only once sealed, jobs attributed, note attached, and artifacts built', async () => {
-	mocks.publishedPublishChecksAreCurrent.mockResolvedValue(true)
-	mocks.listJobsForUser.mockResolvedValue([
-		{ source_id: 'source-1', record: { publishedCommit: 'commit-new' } },
-	])
-	mocks.readPublishGitNoteFromArtifactsRepo.mockResolvedValue({ found: true })
-	mocks.countUnbuiltPublishedPackageArtifactTargets.mockResolvedValue({
-		targetCount: 3,
-		unbuiltCount: 1,
-	})
-	const incomplete = await adminPublishFinalizeResumeCapability.handler(
-		{ packageIds: ['package-1'] },
-		createContext(['admin']),
+	mocks.publishedPublishChecksAreCurrent.mockReturnValue(Effect.succeed(true))
+	mocks.listJobsForUser.mockReturnValue(
+		Effect.succeed([
+			{ source_id: 'source-1', record: { publishedCommit: 'commit-new' } },
+		]),
+	)
+	mocks.readPublishGitNoteFromArtifactsRepo.mockReturnValue(
+		Effect.succeed({ found: true }),
+	)
+	mocks.countUnbuiltPublishedPackageArtifactTargets.mockReturnValue(
+		Effect.succeed({
+			targetCount: 3,
+			unbuiltCount: 1,
+		}),
+	)
+	const incomplete = await Effect.runPromise(
+		adminPublishFinalizeResumeCapability.handler(
+			{ packageIds: ['package-1'] },
+			createContext(['admin']),
+		),
 	)
 	expect(incomplete.outcomes[0]).toMatchObject({
 		outcome: 'incomplete',
 		unbuiltArtifactTargetCount: 1,
 	})
-	mocks.countUnbuiltPublishedPackageArtifactTargets.mockResolvedValue({
-		targetCount: 3,
-		unbuiltCount: 0,
-	})
-	const result = await adminPublishFinalizeResumeCapability.handler(
-		{ packageIds: ['package-1'] },
-		createContext(['admin']),
+	mocks.countUnbuiltPublishedPackageArtifactTargets.mockReturnValue(
+		Effect.succeed({
+			targetCount: 3,
+			unbuiltCount: 0,
+		}),
+	)
+	const result = await Effect.runPromise(
+		adminPublishFinalizeResumeCapability.handler(
+			{ packageIds: ['package-1'] },
+			createContext(['admin']),
+		),
 	)
 	expect(result.outcomes[0]).toMatchObject({
 		outcome: 'complete',
@@ -279,14 +346,20 @@ test('dry-run reports complete only once sealed, jobs attributed, note attached,
 })
 
 test('apply on a sealed, attributed, noted commit only rebuilds artifacts and names failed checks otherwise', async () => {
-	mocks.publishedPublishChecksAreCurrent.mockResolvedValue(true)
-	mocks.listJobsForUser.mockResolvedValue([
-		{ source_id: 'source-1', record: { publishedCommit: 'commit-new' } },
-	])
-	mocks.readPublishGitNoteFromArtifactsRepo.mockResolvedValue({ found: true })
-	const sealed = await adminPublishFinalizeResumeCapability.handler(
-		{ packageIds: ['package-1'], dryRun: false },
-		createContext(['admin']),
+	mocks.publishedPublishChecksAreCurrent.mockReturnValue(Effect.succeed(true))
+	mocks.listJobsForUser.mockReturnValue(
+		Effect.succeed([
+			{ source_id: 'source-1', record: { publishedCommit: 'commit-new' } },
+		]),
+	)
+	mocks.readPublishGitNoteFromArtifactsRepo.mockReturnValue(
+		Effect.succeed({ found: true }),
+	)
+	const sealed = await Effect.runPromise(
+		adminPublishFinalizeResumeCapability.handler(
+			{ packageIds: ['package-1'], dryRun: false },
+			createContext(['admin']),
+		),
 	)
 	expect(sealed.outcomes[0]).toMatchObject({
 		outcome: 'resumed',
@@ -302,7 +375,7 @@ test('apply on a sealed, attributed, noted commit only rebuilds artifacts and na
 		}),
 	)
 
-	mocks.publishedPublishChecksAreCurrent.mockResolvedValue(false)
+	mocks.publishedPublishChecksAreCurrent.mockReturnValue(Effect.succeed(false))
 	mocks.publishFromExternalRef.mockResolvedValue({
 		status: 'checks_failed',
 		failed_checks: [
@@ -312,12 +385,70 @@ test('apply on a sealed, attributed, noted commit only rebuilds artifacts and na
 		manifest: null,
 		run_id: 'attempt-1',
 	})
-	const failed = await adminPublishFinalizeResumeCapability.handler(
-		{ packageIds: ['package-1'], dryRun: false },
-		createContext(['admin']),
+	const failed = await Effect.runPromise(
+		adminPublishFinalizeResumeCapability.handler(
+			{ packageIds: ['package-1'], dryRun: false },
+			createContext(['admin']),
+		),
 	)
 	expect(failed.outcomes[0]).toMatchObject({
 		outcome: 'failed',
 		error: 'Resume returned checks_failed: bundle: ran out of CPU',
+	})
+})
+
+test('published commit repair waits for the artifact rebuild Effect', async () => {
+	const userId = ownerIdFromStored('owner-1')
+	const rebuild = vi.fn()
+	mocks.rebuildPublishedPackageArtifactsViaRepoSession.mockReturnValue(
+		Effect.sync(() => {
+			rebuild()
+			return { rebuiltTargetCount: 3 }
+		}),
+	)
+	mocks.runPublishedCommitRefRepair.mockImplementation(({ rebuildArtifacts }) =>
+		Effect.gen(function* () {
+			yield* Effect.promise(() =>
+				rebuildArtifacts({
+					sourceId: 'source-1',
+					userId,
+					publishedCommit: 'commit-new',
+				}),
+			)
+			expect(rebuild).toHaveBeenCalledOnce()
+			return {
+				dryRun: false,
+				scannedPackages: 1,
+				consistent: 0,
+				repairable: 1,
+				unrecoverable: 0,
+				repaired: 1,
+				failed: 0,
+				skippedUnpublished: 0,
+				skippedOwnerDeleting: 0,
+				nextCursor: null,
+				outcomes: [],
+			}
+		}),
+	)
+
+	const ctx = createContext(['admin'])
+	await expect(
+		Effect.runPromise(
+			adminPublishedCommitRefRepairCapability.handler(
+				{ packageIds: ['package-1'], dryRun: false },
+				ctx,
+			),
+		),
+	).resolves.toMatchObject({ repaired: 1 })
+	expect(
+		mocks.rebuildPublishedPackageArtifactsViaRepoSession,
+	).toHaveBeenCalledWith({
+		env: ctx.env,
+		rpcSessionId: 'source-ref-repair-source-1',
+		sourceId: 'source-1',
+		userId,
+		publishedCommit: 'commit-new',
+		baseUrl: 'https://heykody.dev',
 	})
 })

@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { loadAdminUserMeterParityReport } from '#worker/admin/user-meter-parity.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
@@ -96,24 +94,22 @@ export const adminUserMeterParityCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminUserMeterParity',
-					Effect.gen(function* () {
-						return {
-							report: yield* loadAdminUserMeterParityReport({
-									db: ctx.env.APP_DB,
-									env: ctx.env,
-									jobs: jobsData(ctx.env),
-									stableUserId: args.stable_user_id,
-								}),
-						}
-					}),
-					{
-						successReason: () => `target_stable_user_id=${args.stable_user_id}`,
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminUserMeterParity',
+				Effect.gen(function* () {
+					return {
+						report: yield* loadAdminUserMeterParityReport({
+							db: ctx.env.APP_DB,
+							env: ctx.env,
+							jobs: jobsData(ctx.env),
+							stableUserId: args.stable_user_id,
+						}),
+					}
+				}),
+				{
+					successReason: () => `target_stable_user_id=${args.stable_user_id}`,
+				},
 			)
 		},
 	},

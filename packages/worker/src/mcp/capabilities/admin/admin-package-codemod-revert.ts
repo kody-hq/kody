@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -38,37 +36,38 @@ export const adminPackageCodemodRevertCapability = defineDomainCapability(
 		inputSchema: adminPackageCodemodRevertInputSchema,
 		outputSchema: packageCodemodStepResultSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminPackageCodemodRevert',
-						Effect.gen(function* () {
-							const priorRun = yield* getPackageCodemodRunById(ctx.env.APP_DB, args.revertOfRunId)
-							if (!priorRun) {
-								return yield* Effect.fail(
-									new McpCallerError(
-										`Package codemod run "${args.revertOfRunId}" was not found.`,
-									),
-								)
-							}
-							return yield* runFleetPackageCodemodStep(ctx, {
-									codemodId: priorRun.codemodId,
-									mode: 'revert',
-									filters: args.filters,
-									runId: args.runId,
-									cursor: args.cursor,
-									limit: args.limit,
-									revertOfRunId: args.revertOfRunId,
-								})
-						}),
-						{
-							successReason: (result) =>
-								`codemod=${result.codemodId};run=${result.runId};revert_of=${args.revertOfRunId}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminPackageCodemodRevert',
+					Effect.gen(function* () {
+						const priorRun = yield* getPackageCodemodRunById(
+							ctx.env.APP_DB,
+							args.revertOfRunId,
+						)
+						if (!priorRun) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									`Package codemod run "${args.revertOfRunId}" was not found.`,
+								),
+							)
+						}
+						return yield* runFleetPackageCodemodStep(ctx, {
+							codemodId: priorRun.codemodId,
+							mode: 'revert',
+							filters: args.filters,
+							runId: args.runId,
+							cursor: args.cursor,
+							limit: args.limit,
+							revertOfRunId: args.revertOfRunId,
+						})
+					}),
+					{
+						successReason: (result) =>
+							`codemod=${result.codemodId};run=${result.runId};revert_of=${args.revertOfRunId}`,
+					},
+				)
+			})
 		},
 	},
 )

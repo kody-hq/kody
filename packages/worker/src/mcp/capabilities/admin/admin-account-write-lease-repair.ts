@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { repairAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -32,38 +30,36 @@ export const adminAccountWriteLeaseRepairCapability = defineDomainCapability(
 			repair_id: z.string().uuid(),
 		}),
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const repairedByUserId = ctx.callerContext.user?.userId
-					if (!repairedByUserId)
-						return yield* Effect.fail(
-							new Error('Admin user context is required.'),
-						)
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminAccountWriteLeaseRepair',
-						Effect.gen(function* () {
-							const result = yield* repairAccountWriteLease({
-									db: ctx.env.APP_DB,
-									stableUserId: adminStableOwnerId(args.stable_user_id),
-									token: args.token,
-									expectedAcquiredAt: args.expected_acquired_at,
-									repairedByUserId,
-									reason: args.reason,
-									env: ctx.env,
-								})
-							return {
-								repaired: result.repaired,
-								repair_id: result.repairId,
-							}
-						}),
-						{
-							successReason: () =>
-								`target=${args.stable_user_id};token=${args.token};reason=${args.reason}`,
-						},
+			return Effect.gen(function* () {
+				const repairedByUserId = ctx.callerContext.user?.userId
+				if (!repairedByUserId)
+					return yield* Effect.fail(
+						new Error('Admin user context is required.'),
 					)
-				}),
-			)
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminAccountWriteLeaseRepair',
+					Effect.gen(function* () {
+						const result = yield* repairAccountWriteLease({
+							db: ctx.env.APP_DB,
+							stableUserId: adminStableOwnerId(args.stable_user_id),
+							token: args.token,
+							expectedAcquiredAt: args.expected_acquired_at,
+							repairedByUserId,
+							reason: args.reason,
+							env: ctx.env,
+						})
+						return {
+							repaired: result.repaired,
+							repair_id: result.repairId,
+						}
+					}),
+					{
+						successReason: () =>
+							`target=${args.stable_user_id};token=${args.token};reason=${args.reason}`,
+					},
+				)
+			})
 		},
 	},
 )

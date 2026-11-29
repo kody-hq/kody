@@ -1,4 +1,3 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import {
 	catchThrown,
 	adminMutationCapabilityAccess,
@@ -7,7 +6,6 @@ import {
 	stableUserIdSchema,
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import { onEmailVerified } from '#worker/identity/email-verified.ts'
 import { z } from 'zod'
@@ -75,58 +73,59 @@ export const adminUserVerifyCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminUserVerify',
-					Effect.gen(function* () {
-						const target = {
-							stableUserId: args.stableUserId,
-							email: args.email,
-							username: args.username,
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminUserVerify',
+				Effect.gen(function* () {
+					const target = {
+						stableUserId: args.stableUserId,
+						email: args.email,
+						username: args.username,
+					}
+					return yield* Effect.gen(function* () {
+						if (args.action === 'mark_verified') {
+							const user = yield* markAdminUserEmailVerified(
+								ctx.env.APP_DB,
+								target,
+							)
+							yield* recordMarketingVerifiedAccount({
+								env: ctx.env,
+								stableUserId: user.stableUserId,
+							})
+							yield* onEmailVerified({
+								env: ctx.env,
+								stableUserId: user.stableUserId,
+							})
+							return { user, verifyUrl: null, expiresAt: null }
 						}
-						return yield* Effect.gen(function* () {
-							if (args.action === 'mark_verified') {
-								const user = yield* markAdminUserEmailVerified(ctx.env.APP_DB, target)
-								yield* recordMarketingVerifiedAccount({
-										env: ctx.env,
-										stableUserId: user.stableUserId,
-									})
-								yield* onEmailVerified({
-										env: ctx.env,
-										stableUserId: user.stableUserId,
-									})
-								return { user, verifyUrl: null, expiresAt: null }
-							}
-							const minted = yield* mintAdminEmailVerificationUrl({
-										db: ctx.env.APP_DB,
-										appBaseUrl: ctx.callerContext.baseUrl,
-										target,
-									})
-							return {
-								user: minted.user,
-								verifyUrl: minted.verifyUrl,
-								expiresAt: minted.expiresAt,
-							}
-						}).pipe(
-							catchThrown((error) =>
-								Effect.gen(function* () {
-									// Missing users / already-verified are caller-clearable.
-									if (error instanceof AdminEmailVerificationError) {
-										return yield* Effect.fail(
-											new McpCallerError(error.message, { cause: error }),
-										)
-									}
-									return yield* Effect.fail(error)
-								}),
-							),
-						)
-					}),
-					{
-						successReason: ({ user }) =>
-							`target_stable_user_id=${user.stableUserId};action=${args.action}`,
-					},
-				),
+						const minted = yield* mintAdminEmailVerificationUrl({
+							db: ctx.env.APP_DB,
+							appBaseUrl: ctx.callerContext.baseUrl,
+							target,
+						})
+						return {
+							user: minted.user,
+							verifyUrl: minted.verifyUrl,
+							expiresAt: minted.expiresAt,
+						}
+					}).pipe(
+						catchThrown((error) =>
+							Effect.gen(function* () {
+								// Missing users / already-verified are caller-clearable.
+								if (error instanceof AdminEmailVerificationError) {
+									return yield* Effect.fail(
+										new McpCallerError(error.message, { cause: error }),
+									)
+								}
+								return yield* Effect.fail(error)
+							}),
+						),
+					)
+				}),
+				{
+					successReason: ({ user }) =>
+						`target_stable_user_id=${user.stableUserId};action=${args.action}`,
+				},
 			)
 		},
 	},

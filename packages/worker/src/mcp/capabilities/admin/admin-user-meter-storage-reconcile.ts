@@ -1,7 +1,5 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import {
 	d1StorageReconciliationBatchSize,
@@ -63,36 +61,34 @@ export const adminUserMeterStorageReconcileCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const batchSize = args.batch_size ?? d1StorageReconciliationBatchSize
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminUserMeterStorageReconcile',
-						Effect.gen(function* () {
-							const now = new Date(yield* Clock.currentTimeMillis)
-							const result = yield* reconcileD1StorageBytes({
-									db: ctx.env.APP_DB,
-									env: ctx.env,
-									jobs: jobsData(ctx.env),
-									batchSize,
-									now,
-								})
-							return {
-								...result,
-								batchSize,
-								completedAt: new Date(
-									yield* Clock.currentTimeMillis,
-								).toISOString(),
-							}
-						}),
-						{
-							successReason: (result) =>
-								`scanned=${result.scanned};updated=${result.updated};failed=${result.failed};deferred=${result.deferred};batch_size=${result.batchSize}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				const batchSize = args.batch_size ?? d1StorageReconciliationBatchSize
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminUserMeterStorageReconcile',
+					Effect.gen(function* () {
+						const now = new Date(yield* Clock.currentTimeMillis)
+						const result = yield* reconcileD1StorageBytes({
+							db: ctx.env.APP_DB,
+							env: ctx.env,
+							jobs: jobsData(ctx.env),
+							batchSize,
+							now,
+						})
+						return {
+							...result,
+							batchSize,
+							completedAt: new Date(
+								yield* Clock.currentTimeMillis,
+							).toISOString(),
+						}
+					}),
+					{
+						successReason: (result) =>
+							`scanned=${result.scanned};updated=${result.updated};failed=${result.failed};deferred=${result.deferred};batch_size=${result.batchSize}`,
+					},
+				)
+			})
 		},
 	},
 )

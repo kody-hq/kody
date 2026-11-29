@@ -1,20 +1,23 @@
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as AuditLog from '#worker/audit-log.ts'
+import type * as OrgSoftDelete from '#worker/orgs/soft-delete.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 const mocks = vi.hoisted(() => ({
 	restoreOrg: vi.fn(),
-	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(async () => ({
-		persisted: false,
-		failedSinks: [],
-	})),
+	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
+		Effect.succeed({
+			persisted: false,
+			failedSinks: [],
+		}),
+	),
 }))
 
 vi.mock('#worker/orgs/soft-delete.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/orgs/soft-delete.ts')>()
+	const actual = await importOriginal<typeof OrgSoftDelete>()
 	return {
 		...actual,
 		restoreOrg: mocks.restoreOrg,
@@ -45,22 +48,24 @@ test('adminOrgRestore maps org_restore_race to a caller error', async () => {
 	const prepare = vi.fn(() => ({
 		bind: vi.fn(() => ({ first })),
 	}))
-	mocks.restoreOrg.mockRejectedValue(new Error('org_restore_race'))
+	mocks.restoreOrg.mockReturnValue(Effect.fail(new Error('org_restore_race')))
 	await expect(
-		adminOrgRestoreCapability.handler({ org_id: orgId, reason }, {
-			env: { APP_DB: { prepare } } as unknown as Env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://heykody.dev',
-				user: {
-					userId: personIdFromStored(
-						testStableUserIdFromEmail('admin@example.com'),
-					),
-					email: 'admin@example.com',
-					displayName: 'Admin',
-					roles: ['admin'],
-				},
-			}),
-		} as never),
+		Effect.runPromise(
+			adminOrgRestoreCapability.handler({ org_id: orgId, reason }, {
+				env: { APP_DB: { prepare } } as unknown as Env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://heykody.dev',
+					user: {
+						userId: personIdFromStored(
+							testStableUserIdFromEmail('admin@example.com'),
+						),
+						email: 'admin@example.com',
+						displayName: 'Admin',
+						roles: ['admin'],
+					},
+				}),
+			} as never),
+		),
 	).rejects.toThrow('That organization was already restored. Try again.')
 })

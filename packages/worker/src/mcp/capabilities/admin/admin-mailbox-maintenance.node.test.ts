@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -16,10 +17,12 @@ import {
 import { McpCallerError } from '#mcp/caller-error.ts'
 
 const mockModule = vi.hoisted(() => ({
-	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(async () => ({
-		persisted: false,
-		failedSinks: [],
-	})),
+	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
+		Effect.succeed({
+			persisted: false,
+			failedSinks: [],
+		}),
+	),
 	runAdminMailboxMaintenanceDeleteMessage: vi.fn(),
 }))
 
@@ -101,20 +104,22 @@ function createAdminCtx() {
 }
 
 test('adminMailboxMaintenance deletes the system mail graph and audits the result', async () => {
-	mockModule.runAdminMailboxMaintenanceDeleteMessage.mockResolvedValue(
-		emptyDeleteResult,
+	mockModule.runAdminMailboxMaintenanceDeleteMessage.mockReturnValue(
+		Effect.succeed(emptyDeleteResult),
 	)
 	const ctx = createAdminCtx()
 	const stableUserId = testStableUserIdFromEmail('target@example.com')
 	const messageId = 'canary-message-1'
 
-	const deleted = await adminMailboxMaintenanceCapability.handler(
-		{
-			action: 'delete_message',
-			stable_user_id: stableUserId,
-			message_id: messageId,
-		},
-		ctx,
+	const deleted = await Effect.runPromise(
+		adminMailboxMaintenanceCapability.handler(
+			{
+				action: 'delete_message',
+				stable_user_id: stableUserId,
+				message_id: messageId,
+			},
+			ctx,
+		),
 	)
 	expect(deleted).toMatchObject({
 		action: 'delete_message',
@@ -150,7 +155,9 @@ test('adminMailboxMaintenance deletes the system mail graph and audits the resul
 		},
 	]) {
 		await expect(
-			adminMailboxMaintenanceCapability.handler(invalid as never, ctx),
+			Effect.runPromise(
+				adminMailboxMaintenanceCapability.handler(invalid as never, ctx),
+			),
 		).rejects.toThrow('Invalid input for capability "adminMailboxMaintenance"')
 	}
 
@@ -158,17 +165,19 @@ test('adminMailboxMaintenance deletes the system mail graph and audits the resul
 		stableUserId: ownerIdFromStored(stableUserId),
 		messageId: 'already-gone',
 	})
-	mockModule.runAdminMailboxMaintenanceDeleteMessage.mockRejectedValueOnce(
-		notFound,
+	mockModule.runAdminMailboxMaintenanceDeleteMessage.mockReturnValueOnce(
+		Effect.fail(notFound),
 	)
 	await expect(
-		adminMailboxMaintenanceCapability.handler(
-			{
-				action: 'delete_message',
-				stable_user_id: stableUserId,
-				message_id: 'already-gone',
-			},
-			ctx,
+		Effect.runPromise(
+			adminMailboxMaintenanceCapability.handler(
+				{
+					action: 'delete_message',
+					stable_user_id: stableUserId,
+					message_id: 'already-gone',
+				},
+				ctx,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>

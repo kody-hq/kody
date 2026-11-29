@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -166,32 +164,33 @@ export const adminCredentialInventoryScanCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const admin = yield* resolveActingAdminPerson(ctx)
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminCredentialInventoryScan',
-						Effect.gen(function* () {
-							const step = yield* runCredentialInventoryScanStep({
-									env: ctx.env,
-									baseUrl: ctx.callerContext.baseUrl,
-									initiatedByUserId: admin.stableUserId,
-									runId: args.runId,
-									limit: args.limit,
-								})
-							const report = step.complete
-								? (yield* getCredentialInventoryReport(ctx.env.APP_DB, step.runId)).report
-								: null
-							return { ...step, report }
-						}),
-						{
-							successReason: (result) =>
-								`run=${result.runId};complete=${result.complete};scanned=${result.page.scanned};failed=${result.page.failed}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				const admin = yield* resolveActingAdminPerson(ctx)
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminCredentialInventoryScan',
+					Effect.gen(function* () {
+						const step = yield* runCredentialInventoryScanStep({
+							env: ctx.env,
+							baseUrl: ctx.callerContext.baseUrl,
+							initiatedByUserId: admin.stableUserId,
+							runId: args.runId,
+							limit: args.limit,
+						})
+						const report = step.complete
+							? (yield* getCredentialInventoryReport(
+									ctx.env.APP_DB,
+									step.runId,
+								)).report
+							: null
+						return { ...step, report }
+					}),
+					{
+						successReason: (result) =>
+							`run=${result.runId};complete=${result.complete};scanned=${result.page.scanned};failed=${result.page.failed}`,
+					},
+				)
+			})
 		},
 	},
 )

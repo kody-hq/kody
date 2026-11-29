@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import './admin-audit-effect.test-support.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -43,9 +45,11 @@ function createContext(roles: Array<string>) {
 
 test('memberless team org cleanup needs the admin role, lists by default, and purges only when asked', async () => {
 	await expect(
-		adminMemberlessTeamOrgsCleanupCapability.handler(
-			{ dryRun: false },
-			createContext(['user']),
+		Effect.runPromise(
+			adminMemberlessTeamOrgsCleanupCapability.handler(
+				{ dryRun: false },
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.cleanupMemberlessTeamOrgs).not.toHaveBeenCalled()
@@ -57,17 +61,21 @@ test('memberless team org cleanup needs the admin role, lists by default, and pu
 		creatorDeleted: true,
 		packageCount: 2,
 	}
-	mocks.cleanupMemberlessTeamOrgs.mockResolvedValue({
-		dryRun: true,
-		total: 1,
-		orgs: [org],
-		purgedOrgIds: [],
-		failures: [],
-	})
+	mocks.cleanupMemberlessTeamOrgs.mockReturnValue(
+		Effect.succeed({
+			dryRun: true,
+			total: 1,
+			orgs: [org],
+			purgedOrgIds: [],
+			failures: [],
+		}),
+	)
 	expect(
-		await adminMemberlessTeamOrgsCleanupCapability.handler(
-			{},
-			createContext(['admin']),
+		await Effect.runPromise(
+			adminMemberlessTeamOrgsCleanupCapability.handler(
+				{},
+				createContext(['admin']),
+			),
 		),
 	).toEqual({
 		dryRun: true,
@@ -88,16 +96,20 @@ test('memberless team org cleanup needs the admin role, lists by default, and pu
 		expect.objectContaining({ dryRun: undefined }),
 	)
 
-	mocks.cleanupMemberlessTeamOrgs.mockResolvedValue({
-		dryRun: false,
-		total: 1,
-		orgs: [org],
-		purgedOrgIds: ['org-1'],
-		failures: [],
-	})
-	const applied = await adminMemberlessTeamOrgsCleanupCapability.handler(
-		{ dryRun: false, org_ids: ['org-1'] },
-		createContext(['admin']),
+	mocks.cleanupMemberlessTeamOrgs.mockReturnValue(
+		Effect.succeed({
+			dryRun: false,
+			total: 1,
+			orgs: [org],
+			purgedOrgIds: ['org-1'],
+			failures: [],
+		}),
+	)
+	const applied = await Effect.runPromise(
+		adminMemberlessTeamOrgsCleanupCapability.handler(
+			{ dryRun: false, org_ids: ['org-1'] },
+			createContext(['admin']),
+		),
 	)
 	expect(applied.purged_org_ids).toEqual(['org-1'])
 	expect(mocks.cleanupMemberlessTeamOrgs).toHaveBeenLastCalledWith(

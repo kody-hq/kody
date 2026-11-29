@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { loadAdminHandleHolders } from '#worker/admin/handle-get.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -88,18 +86,16 @@ export const adminHandleGetCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminHandleGet',
-					Effect.gen(function* () {
-						return yield* loadAdminHandleHolders(ctx.env.APP_DB, args.handle)
-					}),
-					{
-						successReason: (result) =>
-							`compact=${result.compact};returned=${String(result.holders.length)};total=${String(result.total)};truncated=${String(result.truncated)}`,
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminHandleGet',
+				Effect.gen(function* () {
+					return yield* loadAdminHandleHolders(ctx.env.APP_DB, args.handle)
+				}),
+				{
+					successReason: (result) =>
+						`compact=${result.compact};returned=${String(result.holders.length)};total=${String(result.total)};truncated=${String(result.truncated)}`,
+				},
 			)
 		},
 	},

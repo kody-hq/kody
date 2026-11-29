@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import './admin-audit-effect.test-support.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -82,16 +84,20 @@ test('newsletter list paginates live verified users and distinguishes never-chos
 	user(4, 1, null, { verified: false })
 	user(5, 1, null, { deleted: true })
 	user(6, 1, null, { deleting: true })
-	const page = await list.handler({ audience: 'all-users', limit: 2 }, ctx)
+	const page = await Effect.runPromise(
+		list.handler({ audience: 'all-users', limit: 2 }, ctx),
+	)
 	expect(page.users.map((row) => row.stable_user_id)).toEqual([first, second])
 	expect(page.users.map((row) => [row.opted_in, row.unsubscribed])).toEqual([
 		[true, false],
 		[false, false],
 	])
 	expect(page.next_cursor).toBe(second)
-	const last = await list.handler(
-		{ audience: 'all-users', cursor: page.next_cursor, limit: 2 },
-		ctx,
+	const last = await Effect.runPromise(
+		list.handler(
+			{ audience: 'all-users', cursor: page.next_cursor, limit: 2 },
+			ctx,
+		),
 	)
 	expect(last.users).toEqual([
 		expect.objectContaining({
@@ -102,18 +108,22 @@ test('newsletter list paginates live verified users and distinguishes never-chos
 	])
 	expect(last.next_cursor).toBeNull()
 	expect(
-		(await list.handler({ audience: 'opted-in' }, ctx)).users.map(
-			(row) => row.stable_user_id,
-		),
+		(
+			await Effect.runPromise(list.handler({ audience: 'opted-in' }, ctx))
+		).users.map((row) => row.stable_user_id),
 	).toEqual([first])
 	expect(
-		await list.handler({ audience: 'all-users', cursor: third }, ctx),
+		await Effect.runPromise(
+			list.handler({ audience: 'all-users', cursor: third }, ctx),
+		),
 	).toEqual({ users: [], next_cursor: null })
 	await expect(
-		list.handler({ audience: 'all-users', limit: 501 }, ctx),
+		Effect.runPromise(list.handler({ audience: 'all-users', limit: 501 }, ctx)),
 	).rejects.toThrow('Invalid input')
 	await expect(
-		list.handler({ audience: 'all-users', cursor: 'bad' }, ctx),
+		Effect.runPromise(
+			list.handler({ audience: 'all-users', cursor: 'bad' }, ctx),
+		),
 	).rejects.toThrow('Invalid input')
 })
 
@@ -121,14 +131,18 @@ test('newsletter preferences always stamp explicit choices and reject missing or
 	const { ctx, user } = setup()
 	const id = user(1)
 	for (const opted_in of [false, true, false]) {
-		const result = await set.handler({ stable_user_id: id, opted_in }, ctx)
+		const result = await Effect.runPromise(
+			set.handler({ stable_user_id: id, opted_in }, ctx),
+		)
 		expect(result).toEqual({
 			stable_user_id: id,
 			opted_in,
 			opt_in_updated_at: expect.any(String),
 			opt_in_source: 'admin',
 		})
-		const all = await list.handler({ audience: 'all-users' }, ctx)
+		const all = await Effect.runPromise(
+			list.handler({ audience: 'all-users' }, ctx),
+		)
 		expect(all.users[0]).toMatchObject({
 			opted_in,
 			opt_in_updated_at: result.opt_in_updated_at,
@@ -137,22 +151,29 @@ test('newsletter preferences always stamp explicit choices and reject missing or
 		})
 	}
 	const deleted = user(2, 0, null, { deleted: true })
-	const linked = await set.handler(
-		{ stable_user_id: id, opted_in: false, source: 'email_link' },
-		ctx,
+	const linked = await Effect.runPromise(
+		set.handler(
+			{ stable_user_id: id, opted_in: false, source: 'email_link' },
+			ctx,
+		),
 	)
 	expect(linked.opt_in_source).toBe('email_link')
 	expect(
-		(await list.handler({ audience: 'all-users' }, ctx)).users[0]
-			?.opt_in_source,
+		(await Effect.runPromise(list.handler({ audience: 'all-users' }, ctx)))
+			.users[0]?.opt_in_source,
 	).toBe('email_link')
 	await expect(
-		set.handler({ stable_user_id: id, opted_in: true, source: 'signup' }, ctx),
+		Effect.runPromise(
+			set.handler(
+				{ stable_user_id: id, opted_in: true, source: 'signup' },
+				ctx,
+			),
+		),
 	).rejects.toThrow('Invalid input')
 	const deleting = user(3, 0, null, { deleting: true })
 	for (const stable_user_id of [deleted, deleting, 'f'.repeat(64)]) {
 		await expect(
-			set.handler({ stable_user_id, opted_in: true }, ctx),
+			Effect.runPromise(set.handler({ stable_user_id, opted_in: true }, ctx)),
 		).rejects.toThrow('User not found.')
 	}
 	expect(logAuditEventSpy).toHaveBeenCalledWith(
@@ -167,9 +188,11 @@ test('a choice recorded elsewhere first keeps its own time, and a future time is
 	const { ctx, user } = setup()
 	const id = user(1)
 	const occurred_at = '2026-11-15T20:06:42.050Z'
-	const result = await set.handler(
-		{ stable_user_id: id, opted_in: true, source: 'email_link', occurred_at },
-		ctx,
+	const result = await Effect.runPromise(
+		set.handler(
+			{ stable_user_id: id, opted_in: true, source: 'email_link', occurred_at },
+			ctx,
+		),
 	)
 	expect(result).toMatchObject({
 		opted_in: true,
@@ -177,20 +200,23 @@ test('a choice recorded elsewhere first keeps its own time, and a future time is
 		opt_in_source: 'email_link',
 	})
 	expect(
-		(await list.handler({ audience: 'all-users' }, ctx)).users[0],
+		(await Effect.runPromise(list.handler({ audience: 'all-users' }, ctx)))
+			.users[0],
 	).toMatchObject({
 		opted_in: true,
 		opt_in_updated_at: occurred_at,
 		opt_in_source: 'email_link',
 	})
 	await expect(
-		set.handler(
-			{
-				stable_user_id: id,
-				opted_in: false,
-				occurred_at: new Date(Date.now() + 60_000).toISOString(),
-			},
-			ctx,
+		Effect.runPromise(
+			set.handler(
+				{
+					stable_user_id: id,
+					opted_in: false,
+					occurred_at: new Date(Date.now() + 60_000).toISOString(),
+				},
+				ctx,
+			),
 		),
 	).rejects.toThrow('occurred_at must not be in the future.')
 })
@@ -204,28 +230,33 @@ test('a choice older than the saved one is not applied', async () => {
 		opt_in_updated_at: unsubscribedAt,
 	}
 	expect(
-		await set.handler(
-			{
-				stable_user_id: id,
-				opted_in: true,
-				source: 'email_link',
-				occurred_at: '2026-11-15T20:06:42.050Z',
-			},
-			ctx,
+		await Effect.runPromise(
+			set.handler(
+				{
+					stable_user_id: id,
+					opted_in: true,
+					source: 'email_link',
+					occurred_at: '2026-11-15T20:06:42.050Z',
+				},
+				ctx,
+			),
 		),
 	).toMatchObject(stored)
 	expect(
-		(await list.handler({ audience: 'all-users' }, ctx)).users[0],
+		(await Effect.runPromise(list.handler({ audience: 'all-users' }, ctx)))
+			.users[0],
 	).toMatchObject(stored)
 	expect(
-		await set.handler(
-			{
-				stable_user_id: id,
-				opted_in: true,
-				source: 'email_link',
-				occurred_at: '2026-11-15T21:00:01.000Z',
-			},
-			ctx,
+		await Effect.runPromise(
+			set.handler(
+				{
+					stable_user_id: id,
+					opted_in: true,
+					source: 'email_link',
+					occurred_at: '2026-11-15T21:00:01.000Z',
+				},
+				ctx,
+			),
 		),
 	).toMatchObject({
 		opted_in: true,
@@ -236,23 +267,25 @@ test('a choice older than the saved one is not applied', async () => {
 test('newsletter capabilities require a site admin and send exactly one recipient with redacted audit', async () => {
 	const { ctx } = setup(['user'])
 	for (const capability of [list, set, send, events]) {
-		await expect(capability.handler({}, ctx)).rejects.toThrow(
-			'lacks required role',
-		)
+		await expect(
+			Effect.runPromise<unknown, unknown>(capability.handler({}, ctx)),
+		).rejects.toThrow('lacks required role')
 	}
 	const admin = setup().ctx
-	mocks.sendNewsletterEmail.mockResolvedValue({
-		from: 'news@kody.example.com',
-		to: ['reader@example.com'],
-		providerMessageId: 'message-1',
-	})
+	mocks.sendNewsletterEmail.mockReturnValue(
+		Effect.succeed({
+			from: 'news@kody.example.com',
+			to: ['reader@example.com'],
+			providerMessageId: 'message-1',
+		}),
+	)
 	const input = {
 		to: 'reader@example.com',
 		subject: "What's New",
 		text: 'Updates',
 		headers: { 'List-Unsubscribe': '<https://example.com/unsubscribe>' },
 	}
-	expect(await send.handler(input, admin)).toMatchObject({
+	expect(await Effect.runPromise(send.handler(input, admin))).toMatchObject({
 		provider_message_id: 'message-1',
 		send_id: JSON.stringify(['message-1', input.to]),
 		replayed: false,
@@ -266,21 +299,25 @@ test('newsletter capabilities require a site admin and send exactly one recipien
 	})
 	expect(logAuditEventSpy.mock.calls.at(-1)?.[0].reason).not.toContain(input.to)
 	for (const to of [[], ['reader@example.com'], 'not-an-email']) {
-		await expect(send.handler({ ...input, to }, admin)).rejects.toThrow(
-			'Invalid input',
-		)
+		await expect(
+			Effect.runPromise(send.handler({ ...input, to }, admin)),
+		).rejects.toThrow('Invalid input')
 	}
 	await expect(
-		send.handler({ to: input.to, subject: 'Empty' }, admin),
+		Effect.runPromise(send.handler({ to: input.to, subject: 'Empty' }, admin)),
 	).rejects.toThrow('Email text or HTML')
-	mocks.sendNewsletterEmail.mockResolvedValueOnce({
-		from: 'news@kody.example.com',
-		to: [input.to],
-		providerMessageId: 'message-1',
-		replayed: true,
-	})
+	mocks.sendNewsletterEmail.mockReturnValueOnce(
+		Effect.succeed({
+			from: 'news@kody.example.com',
+			to: [input.to],
+			providerMessageId: 'message-1',
+			replayed: true,
+		}),
+	)
 	expect(
-		await send.handler({ ...input, idempotency_key: 'campaign:user' }, admin),
+		await Effect.runPromise(
+			send.handler({ ...input, idempotency_key: 'campaign:user' }, admin),
+		),
 	).toMatchObject({ provider_message_id: 'message-1', replayed: true })
 	expect(mocks.sendNewsletterEmail.mock.calls.at(-1)?.[0]).toMatchObject({
 		idempotencyKey: 'campaign:user',
@@ -289,14 +326,20 @@ test('newsletter capabilities require a site admin and send exactly one recipien
 		'idempotency_key',
 	)
 	expect(logAuditEventSpy.mock.calls.at(-1)?.[0].reason).toContain('replayed')
-	mocks.sendNewsletterEmail.mockRejectedValueOnce(new Error('Provider failed'))
-	await expect(send.handler(input, admin)).rejects.toThrow('Provider failed')
-	mocks.sendNewsletterEmail.mockResolvedValueOnce({
-		from: 'news@example.com',
-		to: [input.to],
-		providerMessageId: null,
-	})
-	expect(await send.handler(input, admin)).toMatchObject({
+	mocks.sendNewsletterEmail.mockReturnValueOnce(
+		Effect.fail(new Error('Provider failed')),
+	)
+	await expect(Effect.runPromise(send.handler(input, admin))).rejects.toThrow(
+		'Provider failed',
+	)
+	mocks.sendNewsletterEmail.mockReturnValueOnce(
+		Effect.succeed({
+			from: 'news@example.com',
+			to: [input.to],
+			providerMessageId: null,
+		}),
+	)
+	expect(await Effect.runPromise(send.handler(input, admin))).toMatchObject({
 		provider_message_id: null,
 		send_id: null,
 	})
@@ -304,7 +347,7 @@ test('newsletter capabilities require a site admin and send exactly one recipien
 
 test('newsletter delivery listing pages latest matched reports only, with an inclusive since filter', async () => {
 	const { ctx } = setup()
-	expect(await events.handler({}, ctx)).toEqual({
+	expect(await Effect.runPromise(events.handler({}, ctx))).toEqual({
 		events: [],
 		next_cursor: null,
 	})
@@ -315,23 +358,29 @@ test('newsletter delivery listing pages latest matched reports only, with an inc
 		['c', 'delivered', 'operator'],
 		['d', null, 'marketing'],
 	] as const) {
-		await recordSystemEmailSends({
-			db: ctx.env.APP_DB,
-			providerMessageId,
-			recipients: ['reader@example.com'],
-			sender: 'news@example.com',
-			kind,
-		})
-		if (status)
-			await recordSystemEmailSendDeliveryEvent({
+		await Effect.runPromise(
+			recordSystemEmailSends({
 				db: ctx.env.APP_DB,
 				providerMessageId,
-				recipient: 'reader@example.com',
-				deliveryStatus: status,
-				eventTimestamp: at,
-			})
+				recipients: ['reader@example.com'],
+				sender: 'news@example.com',
+				kind,
+			}),
+		)
+		if (status)
+			await Effect.runPromise(
+				recordSystemEmailSendDeliveryEvent({
+					db: ctx.env.APP_DB,
+					providerMessageId,
+					recipient: 'reader@example.com',
+					deliveryStatus: status,
+					eventTimestamp: at,
+				}),
+			)
 	}
-	const first = await events.handler({ since: at, limit: 1 }, ctx)
+	const first = await Effect.runPromise(
+		events.handler({ since: at, limit: 1 }, ctx),
+	)
 	expect(first.events).toEqual([
 		{
 			provider_message_id: 'a',
@@ -341,25 +390,25 @@ test('newsletter delivery listing pages latest matched reports only, with an inc
 		},
 	])
 	expect(first.next_cursor).toEqual(expect.any(String))
-	const last = await events.handler(
-		{ cursor: first.next_cursor, limit: 1 },
-		ctx,
+	const last = await Effect.runPromise(
+		events.handler({ cursor: first.next_cursor, limit: 1 }, ctx),
 	)
 	expect(last.events[0]).toMatchObject({
 		provider_message_id: 'b',
 		event: 'complained',
 	})
 	expect(last.next_cursor).toBeNull()
-	await recordSystemEmailSendDeliveryEvent({
-		db: ctx.env.APP_DB,
-		providerMessageId: 'a',
-		recipient: 'reader@example.com',
-		deliveryStatus: 'delivered',
-		eventTimestamp: '2026-11-14T02:00:00.000Z',
-	})
-	const updated = await events.handler(
-		{ since: '2026-11-14T02:00:00.000Z' },
-		ctx,
+	await Effect.runPromise(
+		recordSystemEmailSendDeliveryEvent({
+			db: ctx.env.APP_DB,
+			providerMessageId: 'a',
+			recipient: 'reader@example.com',
+			deliveryStatus: 'delivered',
+			eventTimestamp: '2026-11-14T02:00:00.000Z',
+		}),
+	)
+	const updated = await Effect.runPromise(
+		events.handler({ since: '2026-11-14T02:00:00.000Z' }, ctx),
 	)
 	expect(updated.events).toEqual([
 		{
@@ -370,17 +419,19 @@ test('newsletter delivery listing pages latest matched reports only, with an inc
 		},
 	])
 	expect(
-		await events.handler({ since: '2026-11-15T00:00:00.000Z' }, ctx),
+		await Effect.runPromise(
+			events.handler({ since: '2026-11-15T00:00:00.000Z' }, ctx),
+		),
 	).toEqual({ events: [], next_cursor: null })
-	await expect(events.handler({ cursor: 'bad' }, ctx)).rejects.toThrow(
-		'Invalid cursor',
-	)
-	await expect(events.handler({ since: 'yesterday' }, ctx)).rejects.toThrow(
-		'Invalid input',
-	)
-	await expect(events.handler({ limit: 501 }, ctx)).rejects.toThrow(
-		'Invalid input',
-	)
+	await expect(
+		Effect.runPromise(events.handler({ cursor: 'bad' }, ctx)),
+	).rejects.toThrow('Invalid cursor')
+	await expect(
+		Effect.runPromise(events.handler({ since: 'yesterday' }, ctx)),
+	).rejects.toThrow('Invalid input')
+	await expect(
+		Effect.runPromise(events.handler({ limit: 501 }, ctx)),
+	).rejects.toThrow('Invalid input')
 })
 
 test('package-app runs-as callers without site roles fail closed rather than inheriting publisher admin access', async () => {
@@ -399,6 +450,8 @@ test('package-app runs-as callers without site roles fail closed rather than inh
 	})
 	expect(shouldDeferSiteAccessToActor(callerContext)).toBe(false)
 	await expect(
-		list.handler({ audience: 'opted-in' }, { ...ctx, callerContext }),
+		Effect.runPromise(
+			list.handler({ audience: 'opted-in' }, { ...ctx, callerContext }),
+		),
 	).rejects.toThrow('lacks required role "admin"')
 })

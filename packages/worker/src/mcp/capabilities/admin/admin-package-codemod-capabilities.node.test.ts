@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -6,7 +7,9 @@ import type * as AuditLog from '#worker/audit-log.ts'
 const mockModule = vi.hoisted(() => ({
 	runPackageCodemodStep: vi.fn(),
 	getPackageCodemodRunById: vi.fn(),
-	logAuditEvent: vi.fn(),
+	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
+		Effect.succeed({ persisted: true, failedSinks: [] }),
+	),
 }))
 
 vi.mock('#worker/package-codemods/engine.ts', () => ({
@@ -23,7 +26,7 @@ vi.mock('#worker/audit-log.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof AuditLog>()
 	return {
 		...actual,
-		logAuditEvent: (...args: Array<unknown>) =>
+		logAuditEvent: (...args: Parameters<typeof AuditLog.logAuditEvent>) =>
 			mockModule.logAuditEvent(...args),
 	}
 })
@@ -70,24 +73,28 @@ function stepResult(
 
 test('admin package codemod capabilities are fleet-scoped, audited, and role-gated', async () => {
 	await expect(
-		adminPackageCodemodScanCapability.handler(
-			{ codemodId },
-			createAdminCtx('user-1', ['user']),
+		Effect.runPromise(
+			adminPackageCodemodScanCapability.handler(
+				{ codemodId },
+				createAdminCtx('user-1', ['user']),
+			),
 		),
 	).rejects.toThrow(/lacks required role/)
 
-	mockModule.runPackageCodemodStep.mockResolvedValue(
-		stepResult('fleet-scan-1', 'scan'),
+	mockModule.runPackageCodemodStep.mockReturnValue(
+		Effect.succeed(stepResult('fleet-scan-1', 'scan')),
 	)
 
 	await expect(
-		adminPackageCodemodScanCapability.handler(
-			{
-				codemodId,
-				filters: { userIds: ['user-a'], packageIds: ['pkg-a'] },
-				limit: 5,
-			},
-			createAdminCtx(),
+		Effect.runPromise(
+			adminPackageCodemodScanCapability.handler(
+				{
+					codemodId,
+					filters: { userIds: ['user-a'], packageIds: ['pkg-a'] },
+					limit: 5,
+				},
+				createAdminCtx(),
+			),
 		),
 	).resolves.toMatchObject({ runId: 'fleet-scan-1', mode: 'scan' })
 	expect(mockModule.runPackageCodemodStep).toHaveBeenCalledWith({
@@ -110,16 +117,18 @@ test('admin package codemod capabilities are fleet-scoped, audited, and role-gat
 		}),
 	)
 
-	mockModule.runPackageCodemodStep.mockResolvedValue(
-		stepResult('fleet-apply-1', 'apply'),
+	mockModule.runPackageCodemodStep.mockReturnValue(
+		Effect.succeed(stepResult('fleet-apply-1', 'apply')),
 	)
 	await expect(
-		adminPackageCodemodApplyCapability.handler(
-			{
-				codemodId,
-				packageIds: ['pkg-canary'],
-			},
-			createAdminCtx(),
+		Effect.runPromise(
+			adminPackageCodemodApplyCapability.handler(
+				{
+					codemodId,
+					packageIds: ['pkg-canary'],
+				},
+				createAdminCtx(),
+			),
 		),
 	).resolves.toMatchObject({
 		mode: 'apply',
@@ -133,17 +142,19 @@ test('admin package codemod capabilities are fleet-scoped, audited, and role-gat
 			initiatedByUserId: 'admin-1',
 		}),
 	)
-	mockModule.runPackageCodemodStep.mockResolvedValue(
-		stepResult('fleet-apply-1', 'apply', 'cursor-2'),
+	mockModule.runPackageCodemodStep.mockReturnValue(
+		Effect.succeed(stepResult('fleet-apply-1', 'apply', 'cursor-2')),
 	)
 	await expect(
-		adminPackageCodemodApplyCapability.handler(
-			{
-				codemodId,
-				runId: 'fleet-apply-1',
-				cursor: 'cursor-1',
-			},
-			createAdminCtx(),
+		Effect.runPromise(
+			adminPackageCodemodApplyCapability.handler(
+				{
+					codemodId,
+					runId: 'fleet-apply-1',
+					cursor: 'cursor-1',
+				},
+				createAdminCtx(),
+			),
 		),
 	).resolves.toMatchObject({
 		mode: 'apply',
@@ -161,25 +172,29 @@ test('admin package codemod capabilities are fleet-scoped, audited, and role-gat
 		}),
 	)
 
-	mockModule.getPackageCodemodRunById.mockResolvedValue({
-		id: 'fleet-apply-1',
-		codemodId,
-		mode: 'apply',
-		scopeUserId: null,
-		initiatedByUserId: 'admin-1',
-		filtersJson: '{}',
-		status: 'completed',
-		revertOfRunId: null,
-		createdAt: '2026-01-01T00:00:00.000Z',
-		updatedAt: '2026-01-01T00:00:00.000Z',
-	})
-	mockModule.runPackageCodemodStep.mockResolvedValue(
-		stepResult('fleet-revert-1', 'revert'),
+	mockModule.getPackageCodemodRunById.mockReturnValue(
+		Effect.succeed({
+			id: 'fleet-apply-1',
+			codemodId,
+			mode: 'apply',
+			scopeUserId: null,
+			initiatedByUserId: 'admin-1',
+			filtersJson: '{}',
+			status: 'completed',
+			revertOfRunId: null,
+			createdAt: '2026-01-01T00:00:00.000Z',
+			updatedAt: '2026-01-01T00:00:00.000Z',
+		}),
+	)
+	mockModule.runPackageCodemodStep.mockReturnValue(
+		Effect.succeed(stepResult('fleet-revert-1', 'revert')),
 	)
 	await expect(
-		adminPackageCodemodRevertCapability.handler(
-			{ revertOfRunId: 'fleet-apply-1' },
-			createAdminCtx(),
+		Effect.runPromise(
+			adminPackageCodemodRevertCapability.handler(
+				{ revertOfRunId: 'fleet-apply-1' },
+				createAdminCtx(),
+			),
 		),
 	).resolves.toMatchObject({ runId: 'fleet-revert-1', mode: 'revert' })
 	expect(mockModule.runPackageCodemodStep).toHaveBeenLastCalledWith(

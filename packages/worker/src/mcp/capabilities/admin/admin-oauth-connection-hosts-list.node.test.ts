@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import './admin-audit-effect.test-support.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -61,15 +63,19 @@ function setup() {
 test('adminOauthConnectionHostsList rejects non-admins', async () => {
 	const { ctx } = setup()
 	await expect(
-		adminOauthConnectionHostsListCapability.handler({ orgId }, ctx(['user'])),
+		Effect.runPromise(
+			adminOauthConnectionHostsListCapability.handler({ orgId }, ctx(['user'])),
+		),
 	).rejects.toThrow('lacks required role "admin"')
 })
 
 test('adminOauthConnectionHostsList reports hosts and status, never a value', async () => {
 	const { ctx } = setup()
-	const all = await adminOauthConnectionHostsListCapability.handler(
-		{ org: '@ale' },
-		ctx(['admin']),
+	const all = await Effect.runPromise(
+		adminOauthConnectionHostsListCapability.handler(
+			{ org: '@ale' },
+			ctx(['admin']),
+		),
 	)
 	expect(
 		all.connections.map(({ name, lane, hosts, appHosts }) => ({
@@ -99,9 +105,11 @@ test('adminOauthConnectionHostsList reports hosts and status, never a value', as
 	const serialized = JSON.stringify(all)
 	expect(serialized).not.toContain('never-shown')
 
-	const dropbox = await adminOauthConnectionHostsListCapability.handler(
-		{ orgId, provider: 'Dropbox' },
-		ctx(['admin']),
+	const dropbox = await Effect.runPromise(
+		adminOauthConnectionHostsListCapability.handler(
+			{ orgId, provider: 'Dropbox' },
+			ctx(['admin']),
+		),
 	)
 	expect(dropbox.connections.map((connection) => connection.name)).toEqual([
 		'dropbox',

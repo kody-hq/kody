@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -70,24 +68,22 @@ export const adminCredentialPathSegmentImpactCapability =
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					yield* resolveActingAdminPerson(ctx)
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminCredentialPathSegmentImpact',
-						Effect.gen(function* () {
-							return yield* analyzeCredentialPathSegmentImpact({
-									env: ctx.env,
-									runId: args.runId,
-								})
-						}),
-						{
-							successReason: (result) =>
-								`run=${result.runId};pathRefs=${result.pathReferences};packagesPath=${result.packagesWithPathPlacement};packagesRouting=${result.packagesWithRoutingChars}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				yield* resolveActingAdminPerson(ctx)
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminCredentialPathSegmentImpact',
+					Effect.gen(function* () {
+						return yield* analyzeCredentialPathSegmentImpact({
+							env: ctx.env,
+							runId: args.runId,
+						})
+					}),
+					{
+						successReason: (result) =>
+							`run=${result.runId};pathRefs=${result.pathReferences};packagesPath=${result.packagesWithPathPlacement};packagesRouting=${result.packagesWithRoutingChars}`,
+					},
+				)
+			})
 		},
 	})

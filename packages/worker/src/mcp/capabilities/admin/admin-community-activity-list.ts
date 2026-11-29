@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -111,26 +109,24 @@ export const adminCommunityActivityListCapability = defineDomainCapability(
 			activity: z.array(communityActivitySchema),
 		}),
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminCommunityActivityList',
-					Effect.gen(function* () {
-						const result = yield* listCommunityActivityForAdmin({
-								db: ctx.env.APP_DB,
-								page: args.page,
-								pageSize: args.pageSize,
-								kind: args.kind,
-								listingId: args.listing_id,
-							})
-						return {
-							total: result.total,
-							page: result.page,
-							pageSize: result.pageSize,
-							activity: result.items.map(formatCommunityActivity),
-						}
-					}),
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminCommunityActivityList',
+				Effect.gen(function* () {
+					const result = yield* listCommunityActivityForAdmin({
+						db: ctx.env.APP_DB,
+						page: args.page,
+						pageSize: args.pageSize,
+						kind: args.kind,
+						listingId: args.listing_id,
+					})
+					return {
+						total: result.total,
+						page: result.page,
+						pageSize: result.pageSize,
+						activity: result.items.map(formatCommunityActivity),
+					}
+				}),
 			)
 		},
 	},

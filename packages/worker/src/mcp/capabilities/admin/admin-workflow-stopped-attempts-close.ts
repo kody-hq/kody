@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -39,40 +37,38 @@ export const adminWorkflowStoppedAttemptsCloseCapability =
 			closed_run_ids: z.array(z.string()),
 		}),
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminWorkflowStoppedAttemptsClose',
-					Effect.gen(function* () {
-						const userId = adminStableOwnerId(args.stable_user_id)
-						const page = yield* listRunRecords({
-								env: ctx.env,
-								userId,
-								filter: {
-									surface: 'workflow',
-									status: 'running',
-									workflowId: args.workflow_id,
-								},
-								limit: 100,
-							})
-						const running = page.runs.map((run) => run.id)
-						if (args.dry_run || running.length === 0) {
-							return { running_run_ids: running, closed_run_ids: [] }
-						}
-						const closed = yield* closeStoppedWorkflowAttemptRuns({
-									env: ctx.env,
-									userId,
-									workflowId: args.workflow_id,
-									// A finished instance: every attempt that will ever run has run.
-									outcome: args.outcome === 'failed' ? 'failed' : 'succeeded',
-								})
-						return { running_run_ids: running, closed_run_ids: closed }
-					}),
-					{
-						successReason: () =>
-							`target=${args.stable_user_id};workflow=${args.workflow_id};dry_run=${args.dry_run};reason=${args.reason}`,
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminWorkflowStoppedAttemptsClose',
+				Effect.gen(function* () {
+					const userId = adminStableOwnerId(args.stable_user_id)
+					const page = yield* listRunRecords({
+						env: ctx.env,
+						userId,
+						filter: {
+							surface: 'workflow',
+							status: 'running',
+							workflowId: args.workflow_id,
+						},
+						limit: 100,
+					})
+					const running = page.runs.map((run) => run.id)
+					if (args.dry_run || running.length === 0) {
+						return { running_run_ids: running, closed_run_ids: [] }
+					}
+					const closed = yield* closeStoppedWorkflowAttemptRuns({
+						env: ctx.env,
+						userId,
+						workflowId: args.workflow_id,
+						// A finished instance: every attempt that will ever run has run.
+						outcome: args.outcome === 'failed' ? 'failed' : 'succeeded',
+					})
+					return { running_run_ids: running, closed_run_ids: closed }
+				}),
+				{
+					successReason: () =>
+						`target=${args.stable_user_id};workflow=${args.workflow_id};dry_run=${args.dry_run};reason=${args.reason}`,
+				},
 			)
 		},
 	})

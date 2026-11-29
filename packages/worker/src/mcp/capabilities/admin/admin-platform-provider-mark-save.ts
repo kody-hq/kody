@@ -1,11 +1,9 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import {
 	catchThrown,
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -90,72 +88,70 @@ export const adminPlatformProviderMarkSaveCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminPlatformProviderMarkSave',
-					Effect.gen(function* () {
-						return yield* Effect.gen(function* () {
-							const slug = canonicalIntegrationName(args.slug)
-							let logoBytes: Uint8Array | null | undefined
-							const logoBase64 = args.logoBase64
-							if (logoBase64 !== undefined) {
-								if (!ctx.env.COMMUNITY_ASSETS || !ctx.env.IMAGES) {
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminPlatformProviderMarkSave',
+				Effect.gen(function* () {
+					return yield* Effect.gen(function* () {
+						const slug = canonicalIntegrationName(args.slug)
+						let logoBytes: Uint8Array | null | undefined
+						const logoBase64 = args.logoBase64
+						if (logoBase64 !== undefined) {
+							if (!ctx.env.COMMUNITY_ASSETS || !ctx.env.IMAGES) {
+								return yield* Effect.fail(
+									new McpCallerError('Logo storage is not configured.'),
+								)
+							}
+							if (logoBase64 === null) {
+								logoBytes = null
+							} else {
+								yield* Effect.sync(() => {
+									logoBytes = base64ToBytes(logoBase64)
+								}).pipe(
+									catchThrown((error) =>
+										Effect.gen(function* () {
+											return yield* Effect.fail(
+												new McpCallerError('Logo file is not valid base64.', {
+													cause: error,
+												}),
+											)
+										}),
+									),
+								)
+							}
+						}
+						let mark = yield* upsertPlatformProviderMark({
+							db: ctx.env.APP_DB,
+							slug: args.slug,
+							label: args.label,
+							aliases: args.aliases,
+						})
+						const sourceBytes = logoBytes
+						if (sourceBytes !== undefined) {
+							mark = yield* setPlatformProviderMarkLogo({
+								db: ctx.env.APP_DB,
+								env: ctx.env,
+								slug: mark.slug || slug,
+								sourceBytes,
+							})
+						}
+						return { mark: toPlatformProviderMarkPublic(mark) }
+					}).pipe(
+						catchThrown((error) =>
+							Effect.gen(function* () {
+								if (error instanceof PlatformProviderMarkValidationError) {
 									return yield* Effect.fail(
-										new McpCallerError('Logo storage is not configured.'),
+										new McpCallerError(error.message, { cause: error }),
 									)
 								}
-								if (logoBase64 === null) {
-									logoBytes = null
-								} else {
-									yield* Effect.sync(() => {
-										logoBytes = base64ToBytes(logoBase64)
-									}).pipe(
-										catchThrown((error) =>
-											Effect.gen(function* () {
-												return yield* Effect.fail(
-													new McpCallerError('Logo file is not valid base64.', {
-														cause: error,
-													}),
-												)
-											}),
-										),
-									)
-								}
-							}
-							let mark = yield* upsertPlatformProviderMark({
-									db: ctx.env.APP_DB,
-									slug: args.slug,
-									label: args.label,
-									aliases: args.aliases,
-								})
-							const sourceBytes = logoBytes
-							if (sourceBytes !== undefined) {
-								mark = yield* setPlatformProviderMarkLogo({
-										db: ctx.env.APP_DB,
-										env: ctx.env,
-										slug: mark.slug || slug,
-										sourceBytes,
-									})
-							}
-							return { mark: toPlatformProviderMarkPublic(mark) }
-						}).pipe(
-							catchThrown((error) =>
-								Effect.gen(function* () {
-									if (error instanceof PlatformProviderMarkValidationError) {
-										return yield* Effect.fail(
-											new McpCallerError(error.message, { cause: error }),
-										)
-									}
-									return yield* Effect.fail(error)
-								}),
-							),
-						)
-					}),
-					{
-						successReason: ({ mark }) => `platform_provider_mark=${mark.slug}`,
-					},
-				),
+								return yield* Effect.fail(error)
+							}),
+						),
+					)
+				}),
+				{
+					successReason: ({ mark }) => `platform_provider_mark=${mark.slug}`,
+				},
 			)
 		},
 	},

@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -94,26 +92,24 @@ export const adminJobCallerContextPackageIdBackfillCapability =
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminJobCallerContextPackageIdBackfill',
-						Effect.gen(function* () {
-							return yield* backfillJobCallerContextPackageIds({
-									env: ctx.env,
-									dryRun: args.dryRun !== false,
-									limit: args.limit,
-									cursor: args.cursor ?? null,
-									baseUrl: ctx.callerContext.baseUrl,
-								})
-						}),
-						{
-							successReason: (result) =>
-								`dry_run=${result.dryRun};scanned=${result.counts.scanned};repaired=${result.counts.repaired};already_ok=${result.counts.alreadyOk};skipped_bad_job_id=${result.counts.skippedBadJobId};skipped_deleted=${result.counts.skippedDeleted};failed=${result.counts.failed}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminJobCallerContextPackageIdBackfill',
+					Effect.gen(function* () {
+						return yield* backfillJobCallerContextPackageIds({
+							env: ctx.env,
+							dryRun: args.dryRun !== false,
+							limit: args.limit,
+							cursor: args.cursor ?? null,
+							baseUrl: ctx.callerContext.baseUrl,
+						})
+					}),
+					{
+						successReason: (result) =>
+							`dry_run=${result.dryRun};scanned=${result.counts.scanned};repaired=${result.counts.repaired};already_ok=${result.counts.alreadyOk};skipped_bad_job_id=${result.counts.skippedBadJobId};skipped_deleted=${result.counts.skippedDeleted};failed=${result.counts.failed}`,
+					},
+				)
+			})
 		},
 	})

@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -46,17 +44,16 @@ export const adminPackageWasmDenylistCapability = defineDomainCapability(
 		inputSchema: emptyCapabilityInputSchema,
 		outputSchema,
 		handler(_args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminPackageWasmDenylist',
-					Effect.gen(function* () {
-						return {
-							denylist: yield* listPackageWasmDenylist(ctx.env),
-						}
-					}),
-					{ successReason: ({ denylist }) => `entries=${denylist.length}` },
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminPackageWasmDenylist',
+				Effect.gen(function* () {
+					return {
+						// effect-migration: needs packages/worker/src/package-runtime/package-wasm-denylist.ts:listPackageWasmDenylist cache loaders must return Effects, not Promises.
+						denylist: yield* listPackageWasmDenylist(ctx.env),
+					}
+				}),
+				{ successReason: ({ denylist }) => `entries=${denylist.length}` },
 			)
 		},
 	},
@@ -82,28 +79,26 @@ export const adminPackageWasmDenyCapability = defineDomainCapability(
 		}),
 		outputSchema: outputSchema.extend({ added: z.array(z.string()) }),
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminPackageWasmDeny',
-					Effect.gen(function* () {
-						const admin = yield* resolveActingAdminPerson(ctx)
-						const { added } = yield* denyPackageWasmSha256s({
-								env: ctx.env,
-								sha256s: args.sha256s,
-								reason: args.reason,
-								deniedBy: admin.stableUserId,
-							})
-						return {
-							added,
-							denylist: yield* listPackageWasmDenylist(ctx.env),
-						}
-					}),
-					{
-						successReason: ({ added }) =>
-							`added=${added.join(',')};reason=${args.reason}`,
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminPackageWasmDeny',
+				Effect.gen(function* () {
+					const admin = yield* resolveActingAdminPerson(ctx)
+					const { added } = yield* denyPackageWasmSha256s({
+						env: ctx.env,
+						sha256s: args.sha256s,
+						reason: args.reason,
+						deniedBy: admin.stableUserId,
+					})
+					return {
+						added,
+						denylist: yield* listPackageWasmDenylist(ctx.env),
+					}
+				}),
+				{
+					successReason: ({ added }) =>
+						`added=${added.join(',')};reason=${args.reason}`,
+				},
 			)
 		},
 	},
@@ -124,30 +119,28 @@ export const adminPackageWasmAllowCapability = defineDomainCapability(
 			restored: denylistSchema,
 		}),
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminPackageWasmAllow',
-					Effect.gen(function* () {
-						yield* resolveActingAdminPerson(ctx)
-						const { removed } = yield* allowPackageWasmSha256s({
-								env: ctx.env,
-								sha256s: args.sha256s,
-							})
-						return {
-							removed: removed.map((entry) => entry.sha256),
-							restored: removed,
-							denylist: yield* listPackageWasmDenylist(ctx.env),
-						}
-					}),
-					{
-						// Keep each restored hash and why it was blocked: the entry is gone.
-						successReason: ({ restored }) =>
-							`removed=${restored
-								.map((entry) => `${entry.sha256}(${entry.reason})`)
-								.join(',')}`,
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminPackageWasmAllow',
+				Effect.gen(function* () {
+					yield* resolveActingAdminPerson(ctx)
+					const { removed } = yield* allowPackageWasmSha256s({
+						env: ctx.env,
+						sha256s: args.sha256s,
+					})
+					return {
+						removed: removed.map((entry) => entry.sha256),
+						restored: removed,
+						denylist: yield* listPackageWasmDenylist(ctx.env),
+					}
+				}),
+				{
+					// Keep each restored hash and why it was blocked: the entry is gone.
+					successReason: ({ restored }) =>
+						`removed=${restored
+							.map((entry) => `${entry.sha256}(${entry.reason})`)
+							.join(',')}`,
+				},
 			)
 		},
 	},

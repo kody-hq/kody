@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -82,23 +80,19 @@ export const adminPackageAppUnknownPublisherReportCapability =
 		inputSchema: z.object({}),
 		outputSchema,
 		handler(_args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					yield* resolveActingAdminPerson(ctx)
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminPackageAppUnknownPublisherReport',
-						Effect.gen(function* () {
-							return yield* buildPackageAppUnknownPublisherReport(
-								ctx.env.APP_DB,
-							)
-						}),
-						{
-							successReason: (result) =>
-								`apps=${String(result.unknownPublisherApps)};team=${String(result.teamOrgApps)}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				yield* resolveActingAdminPerson(ctx)
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminPackageAppUnknownPublisherReport',
+					Effect.gen(function* () {
+						return yield* buildPackageAppUnknownPublisherReport(ctx.env.APP_DB)
+					}),
+					{
+						successReason: (result) =>
+							`apps=${String(result.unknownPublisherApps)};team=${String(result.teamOrgApps)}`,
+					},
+				)
+			})
 		},
 	})

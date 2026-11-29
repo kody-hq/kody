@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import './admin-audit-effect.test-support.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -42,9 +44,11 @@ function createContext(roles: Array<string>) {
 
 test('admin published importable artifact backfill enforces admin and defaults to dry-run', async () => {
 	await expect(
-		adminPublishedImportableArtifactBackfillCapability.handler(
-			{},
-			createContext(['user']),
+		Effect.runPromise(
+			adminPublishedImportableArtifactBackfillCapability.handler(
+				{},
+				createContext(['user']),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.runPublishedImportableArtifactBackfill).not.toHaveBeenCalled()
@@ -57,26 +61,29 @@ test('admin published importable artifact backfill enforces admin and defaults t
 		}),
 	)
 
-	mocks.runPublishedImportableArtifactBackfill.mockResolvedValue({
-		dryRun: true,
-		scannedPackages: 2,
-		publishedPackages: 2,
-		packagesNeedingRebuild: 1,
-		missingImportableArtifacts: 3,
-		packagesMissingSubpathImportable: 1,
-		rebuiltPackages: 0,
-		failedPackages: 0,
-		alreadyBuiltPackages: 1,
-		skippedUnpublished: 0,
-		nextCursor: null,
-		outcomes: [],
-	})
+	mocks.runPublishedImportableArtifactBackfill.mockReturnValue(
+		Effect.succeed({
+			dryRun: true,
+			scannedPackages: 2,
+			publishedPackages: 2,
+			packagesNeedingRebuild: 1,
+			missingImportableArtifacts: 3,
+			packagesMissingSubpathImportable: 1,
+			rebuiltPackages: 0,
+			failedPackages: 0,
+			alreadyBuiltPackages: 1,
+			skippedUnpublished: 0,
+			nextCursor: null,
+			outcomes: [],
+		}),
+	)
 
-	const result =
-		await adminPublishedImportableArtifactBackfillCapability.handler(
+	const result = await Effect.runPromise(
+		adminPublishedImportableArtifactBackfillCapability.handler(
 			{},
 			createContext(['admin']),
-		)
+		),
+	)
 
 	expect(mocks.runPublishedImportableArtifactBackfill).toHaveBeenCalledWith({
 		env: expect.anything(),

@@ -272,14 +272,14 @@ export const auditAdminCapabilityInvocation = Effect.fn(
 	const actorEmail = yield* resolveAuditActorEmail(ctx)
 	const logAudit = (input: { result: 'success' | 'failure'; reason: string }) =>
 		logAuditEvent({
-				db: auditDatabaseFromEnv(ctx.env),
-				category: 'admin',
-				action: capabilityName,
-				result: input.result,
-				email: actorEmail,
-				path: '/mcp',
-				reason: input.reason,
-			})
+			db: auditDatabaseFromEnv(ctx.env),
+			category: 'admin',
+			action: capabilityName,
+			result: input.result,
+			email: actorEmail,
+			path: '/mcp',
+			reason: input.reason,
+		})
 	return yield* Effect.gen(function* () {
 		const result = yield* run
 		if (!options.skipSuccessAudit?.(result)) {

@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { cleanupOrphanedCommunityForks } from '#worker/community/service.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -60,40 +58,38 @@ export const adminCommunityOrphanForksCleanupCapability =
 			orphans: z.array(orphanedForkSchema),
 		}),
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const apply = args.apply === true
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminCommunityOrphanForksCleanup',
-						Effect.gen(function* () {
-							const result = yield* cleanupOrphanedCommunityForks({
-										env: ctx.env,
-										apply,
-										forkIds: args.fork_ids,
-									})
-							return {
-								applied: result.applied,
-								deleted_count: result.deletedCount,
-								orphans: result.orphans.map((orphan) => ({
-									fork_id: orphan.forkId,
-									listing_id: orphan.listingId,
-									listing_name: orphan.listingName,
-									listing_kody_id: orphan.listingKodyId,
-									forker_user_id: orphan.forkerUserId,
-									forked_package_id: orphan.forkedPackageId,
-									forked_source_id: orphan.forkedSourceId,
-									target_kody_id: orphan.targetKodyId,
-									created_at: orphan.createdAt,
-								})),
-							}
-						}),
-						{
-							successReason: (result) =>
-								`applied=${result.applied ? 1 : 0};deleted=${result.deleted_count};orphans=${result.orphans.length}`,
-						},
-					)
-				}),
-			)
+			return Effect.gen(function* () {
+				const apply = args.apply === true
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminCommunityOrphanForksCleanup',
+					Effect.gen(function* () {
+						const result = yield* cleanupOrphanedCommunityForks({
+							env: ctx.env,
+							apply,
+							forkIds: args.fork_ids,
+						})
+						return {
+							applied: result.applied,
+							deleted_count: result.deletedCount,
+							orphans: result.orphans.map((orphan) => ({
+								fork_id: orphan.forkId,
+								listing_id: orphan.listingId,
+								listing_name: orphan.listingName,
+								listing_kody_id: orphan.listingKodyId,
+								forker_user_id: orphan.forkerUserId,
+								forked_package_id: orphan.forkedPackageId,
+								forked_source_id: orphan.forkedSourceId,
+								target_kody_id: orphan.targetKodyId,
+								created_at: orphan.createdAt,
+							})),
+						}
+					}),
+					{
+						successReason: (result) =>
+							`applied=${result.applied ? 1 : 0};deleted=${result.deleted_count};orphans=${result.orphans.length}`,
+					},
+				)
+			})
 		},
 	})

@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -41,17 +39,15 @@ export const adminPlatformProviderMarkListCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(_args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminPlatformProviderMarkList',
-					Effect.gen(function* () {
-						const marks = yield* listPlatformProviderMarks({
-								db: ctx.env.APP_DB,
-							})
-						return { marks: marks.map(toPlatformProviderMarkPublic) }
-					}),
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminPlatformProviderMarkList',
+				Effect.gen(function* () {
+					const marks = yield* listPlatformProviderMarks({
+						db: ctx.env.APP_DB,
+					})
+					return { marks: marks.map(toPlatformProviderMarkPublic) }
+				}),
 			)
 		},
 	},

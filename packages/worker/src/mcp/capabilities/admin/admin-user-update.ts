@@ -1,4 +1,3 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import {
 	catchThrown,
 	adminMutationCapabilityAccess,
@@ -8,7 +7,6 @@ import {
 	stableUserIdSchema,
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -67,57 +65,55 @@ export const adminUserUpdateCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				Effect.gen(function* () {
-					const reason = legacyReason('adminUserUpdate', args.reason)
-					const { admin, audit } = yield* legacyAuditWriter(ctx)
-					return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'adminUserUpdate',
-						Effect.gen(function* () {
-							const { user: target, orgId } = yield* resolveLegacyPersonalOrg(
-								ctx,
-								args,
-							)
-							yield* Effect.gen(function* () {
-								yield* setAdminOrgPlan({
-										env: ctx.env,
-										audit: {
-											...audit,
-											actorUserId: audit.actorUserId ?? admin.stableUserId,
-										},
-										target: { orgId },
-										plan: resolvePlanWrite(args.plan),
-										reason,
-										platformAudit: false,
-									})
-							}).pipe(
-								catchThrown((error) =>
-									Effect.gen(function* () {
-										if (
-											error instanceof FreeOrgLimitError ||
-											error instanceof AdminOrgBillingMutationError
-										) {
-											return yield* Effect.fail(
-												new McpCallerError(error.message, { cause: error }),
-											)
-										}
-										return yield* Effect.fail(error)
-									}),
-								),
-							)
-							const { user } = yield* resolveLegacyPersonalOrg(ctx, {
-								stableUserId: target.stableUserId,
+			return Effect.gen(function* () {
+				const reason = legacyReason('adminUserUpdate', args.reason)
+				const { admin, audit } = yield* legacyAuditWriter(ctx)
+				return yield* auditAdminCapabilityInvocation(
+					ctx,
+					'adminUserUpdate',
+					Effect.gen(function* () {
+						const { user: target, orgId } = yield* resolveLegacyPersonalOrg(
+							ctx,
+							args,
+						)
+						yield* Effect.gen(function* () {
+							yield* setAdminOrgPlan({
+								env: ctx.env,
+								audit: {
+									...audit,
+									actorUserId: audit.actorUserId ?? admin.stableUserId,
+								},
+								target: { orgId },
+								plan: resolvePlanWrite(args.plan),
+								reason,
+								platformAudit: false,
 							})
-							return { user }
-						}),
-						{
-							successReason: ({ user }) =>
-								`target_stable_user_id=${user.stableUserId};plan=${user.plan};reason=${reason}`,
-						},
-					)
-				}),
-			)
+						}).pipe(
+							catchThrown((error) =>
+								Effect.gen(function* () {
+									if (
+										error instanceof FreeOrgLimitError ||
+										error instanceof AdminOrgBillingMutationError
+									) {
+										return yield* Effect.fail(
+											new McpCallerError(error.message, { cause: error }),
+										)
+									}
+									return yield* Effect.fail(error)
+								}),
+							),
+						)
+						const { user } = yield* resolveLegacyPersonalOrg(ctx, {
+							stableUserId: target.stableUserId,
+						})
+						return { user }
+					}),
+					{
+						successReason: ({ user }) =>
+							`target_stable_user_id=${user.stableUserId};plan=${user.plan};reason=${reason}`,
+					},
+				)
+			})
 		},
 	},
 )

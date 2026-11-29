@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import './admin-audit-effect.test-support.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
@@ -58,9 +60,11 @@ test('a denied Wasm sha256 stops publish writes and running modules until it is 
 		BUNDLE_ARTIFACTS_KV: createMemoryKvNamespace().kv,
 	} as Env
 	const bytes = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]).buffer
-	const sha256 = await sha256Hex(bytes)
+	const sha256 = await Effect.runPromise(sha256Hex(bytes))
 	const stored: Parameters<typeof writeWasmModuleRecord>[0]['records'] = {}
-	await writeWasmModuleRecord({ env, bytes, records: stored })
+	await Effect.runPromise(
+		writeWasmModuleRecord({ env, bytes, records: stored }),
+	)
 	const hydrate = () =>
 		hydrateWasmModuleRecords({
 			env,
@@ -68,50 +72,57 @@ test('a denied Wasm sha256 stops publish writes and running modules until it is 
 			shas: [sha256],
 			readArtifactRecords: async () => null,
 		})
-	expect((await hydrate()).get(sha256)?.byteLength).toBe(8)
+	expect((await Effect.runPromise(hydrate())).get(sha256)?.byteLength).toBe(8)
 
 	await expect(
-		adminPackageWasmDenyCapability.handler(
-			{ sha256s: [sha256], reason: 'malware' },
-			createContext(['user'], env),
+		Effect.runPromise(
+			adminPackageWasmDenyCapability.handler(
+				{ sha256s: [sha256], reason: 'malware' },
+				createContext(['user'], env),
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 
 	const adminCtx = createContext(['admin'], env)
-	const denied = await adminPackageWasmDenyCapability.handler(
-		{ sha256s: [sha256], reason: 'malware' },
-		adminCtx,
+	const denied = await Effect.runPromise(
+		adminPackageWasmDenyCapability.handler(
+			{ sha256s: [sha256], reason: 'malware' },
+			adminCtx,
+		),
 	)
 	expect(denied.added).toEqual([sha256])
 	expect(denied.denylist).toEqual([
 		expect.objectContaining({ sha256, reason: 'malware' }),
 	])
 	// Storage reads still work so a replacement publish can load the old version.
-	expect((await hydrate()).get(sha256)?.byteLength).toBe(8)
+	expect((await Effect.runPromise(hydrate())).get(sha256)?.byteLength).toBe(8)
 	const warmModules = {
 		'index.js': 'export default {}',
 		[`.__kody_wasm__/${sha256}.wasm`]: { wasm: bytes },
 	}
 	await expect(
-		assertWorkerModulesWasmAllowed(env, warmModules),
+		Effect.runPromise(assertWorkerModulesWasmAllowed(env, warmModules)),
 	).rejects.toThrow(`Package Wasm module ${sha256} is blocked.`)
 	await expect(
-		writeWasmModuleRecord({ env, bytes, records: {} }),
+		Effect.runPromise(writeWasmModuleRecord({ env, bytes, records: {} })),
 	).rejects.toThrow('is blocked')
 
-	const allowed = await adminPackageWasmAllowCapability.handler(
-		{ sha256s: [sha256] },
-		adminCtx,
+	const allowed = await Effect.runPromise(
+		adminPackageWasmAllowCapability.handler({ sha256s: [sha256] }, adminCtx),
 	)
 	expect(allowed.removed).toEqual([sha256])
 	expect(allowed.restored).toEqual([
 		expect.objectContaining({ sha256, reason: 'malware' }),
 	])
 	expect(
-		(await adminPackageWasmDenylistCapability.handler({}, adminCtx)).denylist,
+		(
+			await Effect.runPromise(
+				adminPackageWasmDenylistCapability.handler({}, adminCtx),
+			)
+		).denylist,
 	).toEqual([])
-	expect((await hydrate()).get(sha256)?.byteLength).toBe(8)
-	await assertWorkerModulesWasmAllowed(env, warmModules)
+	expect((await Effect.runPromise(hydrate())).get(sha256)?.byteLength).toBe(8)
+	await Effect.runPromise(assertWorkerModulesWasmAllowed(env, warmModules))
 })
 
 test('a deny that reads a stale list keeps entries written elsewhere', async () => {
@@ -133,12 +144,14 @@ test('a deny that reads a stale list keeps entries written elsewhere', async () 
 		delete: kv.delete.bind(kv),
 		list: async () => ({ keys: [], list_complete: true, cacheStatus: null }),
 	} as unknown as KVNamespace
-	await denyPackageWasmSha256s({
-		env: { BUNDLE_ARTIFACTS_KV: staleKv },
-		sha256s: ['b'.repeat(64)],
-		reason: 'second',
-		deniedBy: 'admin',
-	})
+	await Effect.runPromise(
+		denyPackageWasmSha256s({
+			env: { BUNDLE_ARTIFACTS_KV: staleKv },
+			sha256s: ['b'.repeat(64)],
+			reason: 'second',
+			deniedBy: 'admin',
+		}),
+	)
 	expect([...store.keys()].sort()).toEqual([
 		`${packageWasmDenylistKvPrefix}${earlier}`,
 		`${packageWasmDenylistKvPrefix}${'b'.repeat(64)}`,
@@ -149,13 +162,17 @@ test('runtime denylist checks read key names only', async () => {
 	const { kv } = createMemoryKvNamespace()
 	const env = { BUNDLE_ARTIFACTS_KV: kv }
 	const sha256 = 'c'.repeat(64)
-	await denyPackageWasmSha256s({
-		env,
-		sha256s: [sha256],
-		reason: 'malware',
-		deniedBy: 'admin',
-	})
+	await Effect.runPromise(
+		denyPackageWasmSha256s({
+			env,
+			sha256s: [sha256],
+			reason: 'malware',
+			deniedBy: 'admin',
+		}),
+	)
 	const get = vi.spyOn(kv, 'get')
-	expect(await loadPackageWasmDeniedSha256s(env)).toEqual(new Set([sha256]))
+	expect(await Effect.runPromise(loadPackageWasmDeniedSha256s(env))).toEqual(
+		new Set([sha256]),
+	)
 	expect(get).not.toHaveBeenCalled()
 })

@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -115,23 +113,21 @@ export const adminListedPackageFetchBindingScanCapability =
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminListedPackageFetchBindingScan',
-					Effect.gen(function* () {
-						return yield* runListedPackageFetchBindingScan({
-								env: ctx.env,
-								cursor: args.cursor ?? null,
-								limit: args.limit,
-								bundlesPerCall: args.bundlesPerCall,
-							})
-					}),
-					{
-						successReason: (result) =>
-							`packages=${result.packages.length};done=${result.nextCursor === null}`,
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminListedPackageFetchBindingScan',
+				Effect.gen(function* () {
+					return yield* runListedPackageFetchBindingScan({
+						env: ctx.env,
+						cursor: args.cursor ?? null,
+						limit: args.limit,
+						bundlesPerCall: args.bundlesPerCall,
+					})
+				}),
+				{
+					successReason: (result) =>
+						`packages=${result.packages.length};done=${result.nextCursor === null}`,
+				},
 			)
 		},
 	})

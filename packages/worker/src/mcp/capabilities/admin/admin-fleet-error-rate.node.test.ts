@@ -1,8 +1,11 @@
+import * as Effect from 'effect/Effect'
+import './admin-audit-effect.test-support.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
+import type * as FleetErrorRateData from '#worker/admin/fleet-error-rate-data.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { auditEventSummaries } from '#worker/test-support/audit-log-spy.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -14,10 +17,7 @@ const loadMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/admin/fleet-error-rate-data.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<
-			typeof import('#worker/admin/fleet-error-rate-data.ts')
-		>()
+	const actual = await importOriginal<typeof FleetErrorRateData>()
 	return {
 		...actual,
 		loadAdminFleetErrorRateData: (...args: Array<unknown>) =>
@@ -66,53 +66,57 @@ test('adminFleetErrorRate rejects non-admins and returns private-safe aggregates
 
 	const userCtx = createContext(['user'], db)
 	await expect(
-		adminFleetErrorRateCapability.handler({}, userCtx),
+		Effect.runPromise(adminFleetErrorRateCapability.handler({}, userCtx)),
 	).rejects.toThrow('lacks required role "admin"')
 
-	loadMocks.loadAdminFleetErrorRateData.mockResolvedValue({
-		snapshot: {
-			available: true,
-			updatedAt: '2026-10-20T12:00:00.000Z',
-			environment: 'production',
-			day: null,
-			hour: null,
-			lastAlertAt: null,
-			concentration: null,
-		},
-		days: 7,
-		startDay: '2026-10-14',
-		endDay: '2026-10-20',
-		dailyAvailable: true,
-		daily: [
-			{
-				day: '2026-10-20',
-				errorCount: 4,
-				caughtCount: 11,
-				usersWithErrors: 2,
+	loadMocks.loadAdminFleetErrorRateData.mockReturnValue(
+		Effect.succeed({
+			snapshot: {
+				available: true,
+				updatedAt: '2026-10-20T12:00:00.000Z',
+				environment: 'production',
+				day: null,
+				hour: null,
+				lastAlertAt: null,
+				concentration: null,
 			},
-		],
-		byErrorName: {
-			available: true,
-			failedRuns: [
+			days: 7,
+			startDay: '2026-10-14',
+			endDay: '2026-10-20',
+			dailyAvailable: true,
+			daily: [
 				{
 					day: '2026-10-20',
-					errorName: 'credential_need_undeclared',
-					count: 3,
+					errorCount: 4,
+					caughtCount: 11,
+					usersWithErrors: 2,
 				},
 			],
-			staticCalls: [
-				{
-					day: '2026-10-20',
-					errorName: 'credential_need_undeclared',
-					count: 40,
-				},
-			],
-		},
-		filter: null,
-	})
+			byErrorName: {
+				available: true,
+				failedRuns: [
+					{
+						day: '2026-10-20',
+						errorName: 'credential_need_undeclared',
+						count: 3,
+					},
+				],
+				staticCalls: [
+					{
+						day: '2026-10-20',
+						errorName: 'credential_need_undeclared',
+						count: 40,
+					},
+				],
+			},
+			filter: null,
+		}),
+	)
 
 	const adminCtx = createContext(['admin'], db)
-	const result = await adminFleetErrorRateCapability.handler({}, adminCtx)
+	const result = await Effect.runPromise(
+		adminFleetErrorRateCapability.handler({}, adminCtx),
+	)
 	expect(result.snapshot.available).toBe(true)
 	expect(result.daily[0]).toMatchObject({
 		day: '2026-10-20',

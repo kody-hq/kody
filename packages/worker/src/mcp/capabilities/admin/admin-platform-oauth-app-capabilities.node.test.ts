@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -63,9 +64,8 @@ const saveInput = {
 test('save/list/delete platform OAuth apps never expose the client secret and write audit rows', async () => {
 	const { auditSqlite, ctx, env } = createHarness()
 
-	const saved = await adminPlatformOauthAppSaveCapability.handler(
-		saveInput,
-		ctx,
+	const saved = await Effect.runPromise(
+		adminPlatformOauthAppSaveCapability.handler(saveInput, ctx),
 	)
 	expect(saved.app).toMatchObject({
 		slug: 'github',
@@ -77,32 +77,36 @@ test('save/list/delete platform OAuth apps never expose the client secret and wr
 		'platform-github-client-secret-value',
 	)
 
-	const published = await adminPlatformOauthAppSaveCapability.handler(
-		{
-			slug: 'github',
-			clientId: saveInput.clientId,
-			tokenUrl: saveInput.tokenUrl,
-			authorizeUrl: saveInput.authorizeUrl,
-			flow: 'confidential',
-			visibility: 'published',
-		},
-		ctx,
+	const published = await Effect.runPromise(
+		adminPlatformOauthAppSaveCapability.handler(
+			{
+				slug: 'github',
+				clientId: saveInput.clientId,
+				tokenUrl: saveInput.tokenUrl,
+				authorizeUrl: saveInput.authorizeUrl,
+				flow: 'confidential',
+				visibility: 'published',
+			},
+			ctx,
+		),
 	)
 	expect(published.app).toMatchObject({
 		enabled: true,
 		visibility: 'published',
 	})
 
-	const disabled = await adminPlatformOauthAppSaveCapability.handler(
-		{
-			slug: 'github',
-			clientId: saveInput.clientId,
-			tokenUrl: saveInput.tokenUrl,
-			authorizeUrl: saveInput.authorizeUrl,
-			flow: 'confidential',
-			enabled: false,
-		},
-		ctx,
+	const disabled = await Effect.runPromise(
+		adminPlatformOauthAppSaveCapability.handler(
+			{
+				slug: 'github',
+				clientId: saveInput.clientId,
+				tokenUrl: saveInput.tokenUrl,
+				authorizeUrl: saveInput.authorizeUrl,
+				flow: 'confidential',
+				enabled: false,
+			},
+			ctx,
+		),
 	)
 	expect(disabled.app.enabled).toBe(false)
 	// Disable is independent of visibility.
@@ -115,7 +119,9 @@ test('save/list/delete platform OAuth apps never expose the client secret and wr
 		}),
 	).resolves.toBe('platform-github-client-secret-value')
 
-	const listed = await adminPlatformOauthAppListCapability.handler({}, ctx)
+	const listed = await Effect.runPromise(
+		adminPlatformOauthAppListCapability.handler({}, ctx),
+	)
 	expect(listed.apps).toHaveLength(1)
 	expect(listed.apps[0]).toMatchObject({
 		slug: 'github',
@@ -125,9 +131,8 @@ test('save/list/delete platform OAuth apps never expose the client secret and wr
 		'platform-github-client-secret-value',
 	)
 
-	const deleted = await adminPlatformOauthAppDeleteCapability.handler(
-		{ slug: 'github' },
-		ctx,
+	const deleted = await Effect.runPromise(
+		adminPlatformOauthAppDeleteCapability.handler({ slug: 'github' }, ctx),
 	)
 	expect(deleted).toEqual({ deleted: true })
 
@@ -145,7 +150,9 @@ test('save/list/delete platform OAuth apps never expose the client secret and wr
 
 test('delete refuses while connections exist and records the failure in the audit log', async () => {
 	const { sqlite, auditSqlite, ctx } = createHarness()
-	await adminPlatformOauthAppSaveCapability.handler(saveInput, ctx)
+	await Effect.runPromise(
+		adminPlatformOauthAppSaveCapability.handler(saveInput, ctx),
+	)
 	sqlite
 		.prepare(
 			`INSERT INTO user_integrations (
@@ -155,10 +162,14 @@ test('delete refuses while connections exist and records the failure in the audi
 		.run('user-1', 'github', 'github')
 
 	await expect(
-		adminPlatformOauthAppDeleteCapability.handler({ slug: 'github' }, ctx),
+		Effect.runPromise(
+			adminPlatformOauthAppDeleteCapability.handler({ slug: 'github' }, ctx),
+		),
 	).rejects.toThrow('still has 1 user connection')
 
-	const listed = await adminPlatformOauthAppListCapability.handler({}, ctx)
+	const listed = await Effect.runPromise(
+		adminPlatformOauthAppListCapability.handler({}, ctx),
+	)
 	expect(listed.apps[0]?.connectionCount).toBe(1)
 
 	const failures = auditSqlite
@@ -172,16 +183,18 @@ test('delete refuses while connections exist and records the failure in the audi
 test('enabling a confidential app without a client secret is an McpCallerError with audit failure', async () => {
 	const { ctx, auditSqlite } = createHarness()
 	await expect(
-		adminPlatformOauthAppSaveCapability.handler(
-			{
-				slug: 'github',
-				clientId: saveInput.clientId,
-				clientSecret: null,
-				tokenUrl: saveInput.tokenUrl,
-				authorizeUrl: saveInput.authorizeUrl,
-				flow: 'confidential',
-			},
-			ctx,
+		Effect.runPromise(
+			adminPlatformOauthAppSaveCapability.handler(
+				{
+					slug: 'github',
+					clientId: saveInput.clientId,
+					clientSecret: null,
+					tokenUrl: saveInput.tokenUrl,
+					authorizeUrl: saveInput.authorizeUrl,
+					flow: 'confidential',
+				},
+				ctx,
+			),
 		),
 	).rejects.toBeInstanceOf(McpCallerError)
 

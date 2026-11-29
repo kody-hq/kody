@@ -1,11 +1,9 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import {
 	catchThrown,
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -60,43 +58,41 @@ export const adminSystemEmailSenderRuleSetCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminSystemEmailSenderRuleSet',
-					Effect.gen(function* () {
-						return yield* Effect.gen(function* () {
-							const rule = yield* upsertEmailSenderRule({
-									db: ctx.env.APP_DB,
-									userId: systemEmailOwnerId,
-									kind: args.kind,
-									value: args.value,
-									effect: args.effect,
-									note: args.note,
-								})
-							return {
-								ownerId: systemEmailOwnerId,
-								rule: toSenderRule(rule),
-							}
-						}).pipe(
-							catchThrown((error) =>
-								Effect.gen(function* () {
-									if (
-										error instanceof EmailSenderRuleValidationError ||
-										error instanceof EmailSenderRuleLimitError
-									) {
-										return yield* Effect.fail(new Error(error.message))
-									}
-									return yield* Effect.fail(error)
-								}),
-							),
-						)
-					}),
-					{
-						successReason: ({ rule }) =>
-							`rule_id=${rule.id};kind=${rule.kind};effect=${rule.effect}`,
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminSystemEmailSenderRuleSet',
+				Effect.gen(function* () {
+					return yield* Effect.gen(function* () {
+						const rule = yield* upsertEmailSenderRule({
+							db: ctx.env.APP_DB,
+							userId: systemEmailOwnerId,
+							kind: args.kind,
+							value: args.value,
+							effect: args.effect,
+							note: args.note,
+						})
+						return {
+							ownerId: systemEmailOwnerId,
+							rule: toSenderRule(rule),
+						}
+					}).pipe(
+						catchThrown((error) =>
+							Effect.gen(function* () {
+								if (
+									error instanceof EmailSenderRuleValidationError ||
+									error instanceof EmailSenderRuleLimitError
+								) {
+									return yield* Effect.fail(new Error(error.message))
+								}
+								return yield* Effect.fail(error)
+							}),
+						),
+					)
+				}),
+				{
+					successReason: ({ rule }) =>
+						`rule_id=${rule.id};kind=${rule.kind};effect=${rule.effect}`,
+				},
 			)
 		},
 	},

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as AuditLog from '#worker/audit-log.ts'
@@ -6,10 +7,12 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 const mockModule = vi.hoisted(() => ({
-	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(async () => ({
-		persisted: false,
-		failedSinks: [],
-	})),
+	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
+		Effect.succeed({
+			persisted: false,
+			failedSinks: [],
+		}),
+	),
 	inspectRunLogSqlBilling: vi.fn(),
 	loadAdminUserByTarget: vi.fn(),
 }))
@@ -115,18 +118,19 @@ function createCtx(roles: Array<'admin' | 'user'>) {
 test('adminRunLogSqlBilling is admin-only and returns content-free schema stats', async () => {
 	const userCtx = createCtx(['user'])
 	await expect(
-		adminRunLogSqlBillingCapability.handler(
-			{ username: 'kentcdodds' },
-			userCtx,
+		Effect.runPromise(
+			adminRunLogSqlBillingCapability.handler(
+				{ username: 'kentcdodds' },
+				userCtx,
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mockModule.inspectRunLogSqlBilling).not.toHaveBeenCalled()
 
 	const ctx = createCtx(['admin'])
-	mockModule.loadAdminUserByTarget.mockResolvedValueOnce(null)
-	const missing = await adminRunLogSqlBillingCapability.handler(
-		{ username: 'missing' },
-		ctx,
+	mockModule.loadAdminUserByTarget.mockReturnValueOnce(Effect.succeed(null))
+	const missing = await Effect.runPromise(
+		adminRunLogSqlBillingCapability.handler({ username: 'missing' }, ctx),
 	)
 	expect(missing).toEqual({ report: null })
 	expect(mockModule.inspectRunLogSqlBilling).not.toHaveBeenCalled()
@@ -138,15 +142,18 @@ test('adminRunLogSqlBilling is admin-only and returns content-free schema stats'
 		}),
 	)
 
-	mockModule.loadAdminUserByTarget.mockResolvedValueOnce({
-		stableUserId: targetStableUserId,
-		username: 'kentcdodds',
-		email: 'kent@example.com',
-	})
-	mockModule.inspectRunLogSqlBilling.mockResolvedValueOnce(inspectionFixture())
-	const present = await adminRunLogSqlBillingCapability.handler(
-		{ username: 'kentcdodds' },
-		ctx,
+	mockModule.loadAdminUserByTarget.mockReturnValueOnce(
+		Effect.succeed({
+			stableUserId: targetStableUserId,
+			username: 'kentcdodds',
+			email: 'kent@example.com',
+		}),
+	)
+	mockModule.inspectRunLogSqlBilling.mockReturnValueOnce(
+		Effect.succeed(inspectionFixture()),
+	)
+	const present = await Effect.runPromise(
+		adminRunLogSqlBillingCapability.handler({ username: 'kentcdodds' }, ctx),
 	)
 	expect(mockModule.loadAdminUserByTarget).toHaveBeenCalledWith(
 		ctx.env.APP_DB,

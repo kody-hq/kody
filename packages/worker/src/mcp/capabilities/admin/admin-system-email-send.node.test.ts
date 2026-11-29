@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -7,10 +8,12 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 const mockModule = vi.hoisted(() => ({
-	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(async () => ({
-		persisted: false,
-		failedSinks: [],
-	})),
+	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
+		Effect.succeed({
+			persisted: false,
+			failedSinks: [],
+		}),
+	),
 	sendSystemEmail: vi.fn(),
 }))
 
@@ -68,49 +71,59 @@ test('adminSystemEmailSend is admin-gated, validates input, and audits a redacte
 	const ctx = createAdminCtx()
 	mockModule.sendSystemEmail.mockClear()
 	await expect(
-		adminSystemEmailSendCapability.handler(
-			{
-				to: 'reporter@example.com',
-				subject: 'No body',
-				text: 'Body',
-			},
-			createAdminCtx(['user']),
+		Effect.runPromise(
+			adminSystemEmailSendCapability.handler(
+				{
+					to: 'reporter@example.com',
+					subject: 'No body',
+					text: 'Body',
+				},
+				createAdminCtx(['user']),
+			),
 		),
 	).rejects.toThrow(/lacks required role/)
 
 	await expect(
-		adminSystemEmailSendCapability.handler(
-			{ to: 'reporter@example.com', subject: 'No body' },
-			ctx,
+		Effect.runPromise(
+			adminSystemEmailSendCapability.handler(
+				{ to: 'reporter@example.com', subject: 'No body' },
+				ctx,
+			),
 		),
 	).rejects.toThrow(/text/iu)
 
 	await expect(
-		adminSystemEmailSendCapability.handler(
-			{
-				to: Array.from({ length: 6 }, (_, index) => `r${index}@example.com`),
-				subject: 'Too many',
-				text: 'Body',
-			},
-			ctx,
+		Effect.runPromise(
+			adminSystemEmailSendCapability.handler(
+				{
+					to: Array.from({ length: 6 }, (_, index) => `r${index}@example.com`),
+					subject: 'Too many',
+					text: 'Body',
+				},
+				ctx,
+			),
 		),
 	).rejects.toThrow('Invalid input for capability "adminSystemEmailSend"')
 	expect(mockModule.sendSystemEmail).not.toHaveBeenCalled()
 
-	mockModule.sendSystemEmail.mockResolvedValue({
-		from: 'support@heykody.dev',
-		to: ['reporter@example.com'],
-		providerMessageId: 'provider-1',
-	})
+	mockModule.sendSystemEmail.mockReturnValue(
+		Effect.succeed({
+			from: 'support@heykody.dev',
+			to: ['reporter@example.com'],
+			providerMessageId: 'provider-1',
+		}),
+	)
 
-	const result = await adminSystemEmailSendCapability.handler(
-		{
-			to: 'reporter@example.com',
-			subject: 'Thanks for the report',
-			text: 'We shipped the fix.',
-			from_local: 'support',
-		},
-		ctx,
+	const result = await Effect.runPromise(
+		adminSystemEmailSendCapability.handler(
+			{
+				to: 'reporter@example.com',
+				subject: 'Thanks for the report',
+				text: 'We shipped the fix.',
+				from_local: 'support',
+			},
+			ctx,
+		),
 	)
 
 	expect(result).toEqual({

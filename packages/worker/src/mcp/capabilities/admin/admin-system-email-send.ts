@@ -1,6 +1,4 @@
-// effect-edge: capability handlers return Promises to the MCP capability registry
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { redactEmailRecipient } from '#worker/audit-log.ts'
 import {
@@ -81,36 +79,34 @@ export const adminSystemEmailSendCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		handler(args, ctx) {
-			return runEdge(
-				auditAdminCapabilityInvocation(
-					ctx,
-					'adminSystemEmailSend',
-					Effect.gen(function* () {
-						const result = yield* sendSystemEmail({
-								env: ctx.env,
-								localPart: args.from_local,
-								to: args.to,
-								subject: args.subject,
-								text: args.text ?? null,
-								html: args.html ?? null,
-								replyTo: args.reply_to ?? null,
-								headers: args.headers,
-								waitUntil: ctx.waitUntil,
-							})
-						return {
-							from: result.from,
-							to: result.to,
-							provider_message_id: result.providerMessageId,
-						}
-					}),
-					{
-						successReason: (result) =>
-							[
-								`from=${result.from}`,
-								`to=${result.to.map(redactEmailRecipient).join(',')}`,
-							].join(';'),
-					},
-				),
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminSystemEmailSend',
+				Effect.gen(function* () {
+					const result = yield* sendSystemEmail({
+						env: ctx.env,
+						localPart: args.from_local,
+						to: args.to,
+						subject: args.subject,
+						text: args.text ?? null,
+						html: args.html ?? null,
+						replyTo: args.reply_to ?? null,
+						headers: args.headers,
+						waitUntil: ctx.waitUntil,
+					})
+					return {
+						from: result.from,
+						to: result.to,
+						provider_message_id: result.providerMessageId,
+					}
+				}),
+				{
+					successReason: (result) =>
+						[
+							`from=${result.from}`,
+							`to=${result.to.map(redactEmailRecipient).join(',')}`,
+						].join(';'),
+				},
 			)
 		},
 	},
