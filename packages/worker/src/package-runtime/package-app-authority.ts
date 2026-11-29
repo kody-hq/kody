@@ -3,7 +3,8 @@
  *
  * The app acts as its last publisher: through their derived profile with
  * profiles enabled, or directly otherwise. Nobody picks someone else. With no
- * known publisher, a personal-org app acts as the org owner. The cached
+ * known publisher, a personal-org app acts as the org owner while profiles are
+ * off for them, and fails closed once they are on. The cached
  * resolver checks for a live account and an org role. Missing authority
  * returns an owner-facing error.
  */
