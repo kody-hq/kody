@@ -1,3 +1,12 @@
+import * as Cause from 'effect/Cause'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Schedule from 'effect/Schedule'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -112,10 +121,6 @@ function logArtifactRebuildRetry(input: {
 	)
 }
 
-async function delay(ms: number) {
-	await new Promise((resolve) => setTimeout(resolve, ms))
-}
-
 function describePackageArtifactTarget(
 	target: PublishedPackageArtifactBuildTarget,
 ) {
@@ -166,7 +171,7 @@ function buildRebuildFailureMessage(input: {
  * failures as caller errors for Sentry, while leaving platform rebuild
  * failures as plain Errors.
  */
-function throwRebuildFailure(input: {
+function buildRebuildFailure(input: {
 	sourceId: string
 	publishedCommit: string
 	succeeded: ReadonlyArray<PublishedPackageArtifactBuildTarget>
@@ -175,7 +180,7 @@ function throwRebuildFailure(input: {
 		error: unknown
 	}>
 	error?: unknown
-}): never {
+}) {
 	const message = buildRebuildFailureMessage(input)
 	const causes = [
 		...input.failed.map((entry) => entry.error),
@@ -184,13 +189,13 @@ function throwRebuildFailure(input: {
 	const callerOnly =
 		causes.length > 0 && causes.every((cause) => isUserCodeError(cause))
 	if (callerOnly) {
-		throw new UserCodeError(message, { cause: causes[0] })
+		return new UserCodeError(message, { cause: causes[0] })
 	}
 	// Prefer a platform cause so a mixed wave (caller + platform) still
 	// reaches Sentry via isUserCodeError / beforeSend. Attaching a
 	// UserCodeError cause would drop the whole rebuild failure.
 	const platformCause = causes.find((cause) => !isUserCodeError(cause))
-	throw new Error(message, { cause: platformCause ?? causes[0] })
+	return new Error(message, { cause: platformCause ?? causes[0] })
 }
 
 function rebuildFailureFromTargetResult(input: {
@@ -206,7 +211,9 @@ function rebuildFailureFromTargetResult(input: {
 	}
 }
 
-async function filterTargetsNeedingRebuild(input: {
+const filterTargetsNeedingRebuild = Effect.fn(
+	'package-artifact-rebuild.filterTargetsNeedingRebuild',
+)(function* (input: {
 	env: Env
 	userId: string
 	sourceId: string
@@ -234,23 +241,27 @@ async function filterTargetsNeedingRebuild(input: {
 	// copy a bundle that still embeds the older dependency commit.
 	const publishedSnapshot: PublishedSourceSnapshot | null | undefined =
 		hasPublishedRuntimeArtifacts(input.env)
-			? await readPublishedSourceSnapshot({
-					env: input.env,
-					sourceId: input.sourceId,
-					publishedCommit: input.publishedCommit,
-				})
+			? yield* legacy('readPublishedSourceSnapshot', () =>
+					readPublishedSourceSnapshot({
+						env: input.env,
+						sourceId: input.sourceId,
+						publishedCommit: input.publishedCommit,
+					}),
+				)
 			: undefined
 	const sharedSnapshot =
 		publishedSnapshot !== undefined ? { publishedSnapshot } : {}
 	const snapshotCache: PublishedPackageArtifactReuseSnapshotCache = new Map()
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	const loadedByIdentity = hasPublishedRuntimeArtifacts(input.env)
-		? await loadPublishedBundleArtifactsForPackageTargets({
-				env: input.env,
-				userId: input.userId,
-				sourceId: input.sourceId,
-				targets: input.targets,
-			})
+		? yield* legacy('loadPublishedBundleArtifactsForPackageTargets', () =>
+				loadPublishedBundleArtifactsForPackageTargets({
+					env: input.env,
+					userId: input.userId,
+					sourceId: input.sourceId,
+					targets: input.targets,
+				}),
+			)
 		: null
 	for (const target of input.targets) {
 		const preloaded = loadedByIdentity
@@ -260,30 +271,38 @@ async function filterTargetsNeedingRebuild(input: {
 					loadedByIdentity,
 				})
 			: undefined
-		const built = await isPublishedPackageArtifactBuiltForCommit({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-			target,
-			...sharedSnapshot,
-			...(preloaded !== undefined ? { preloaded } : {}),
-		})
+		const built = yield* legacy(
+			'isPublishedPackageArtifactBuiltForCommit',
+			() =>
+				isPublishedPackageArtifactBuiltForCommit({
+					env: input.env,
+					userId: input.userId,
+					sourceId: input.sourceId,
+					publishedCommit: input.publishedCommit,
+					target,
+					...sharedSnapshot,
+					...(preloaded !== undefined ? { preloaded } : {}),
+				}),
+		)
 		if (built) {
 			alreadyBuilt.push(target)
 			continue
 		}
-		const didReuse = await reusePublishedPackageArtifactIfUnchanged({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-			target,
-			snapshotCache,
-			importNodesCache,
-			...sharedSnapshot,
-			...(preloaded !== undefined ? { preloaded } : {}),
-		})
+		const didReuse = yield* legacy(
+			'reusePublishedPackageArtifactIfUnchanged',
+			() =>
+				reusePublishedPackageArtifactIfUnchanged({
+					env: input.env,
+					userId: input.userId,
+					sourceId: input.sourceId,
+					publishedCommit: input.publishedCommit,
+					target,
+					snapshotCache,
+					importNodesCache,
+					...sharedSnapshot,
+					...(preloaded !== undefined ? { preloaded } : {}),
+				}),
+		)
 		if (didReuse) {
 			// Reuse copies prior-commit bytes under this tip — that is artifact
 			// work for artifacts_rebuilt, not a no-op skip.
@@ -293,74 +312,102 @@ async function filterTargetsNeedingRebuild(input: {
 		remaining.push(target)
 	}
 	return { remaining, alreadyBuilt, reused }
-}
+})
 
-async function listTargetsOrThrow(input: {
+const listTargetsOrThrow = Effect.fn(
+	'package-artifact-rebuild.listTargetsOrThrow',
+)(function* (input: {
 	session: ReturnType<typeof repoSessionRpc>
 	repoSessionId?: string
 	sourceId: string
 	userId: string
 	publishedCommit: string
 }) {
-	try {
-		return await input.session.listPublishedPackageArtifactTargets({
-			sessionId: input.repoSessionId,
-			sourceId: input.sourceId,
-			userId: input.userId,
-		})
-	} catch (error) {
-		throwRebuildFailure({
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-			succeeded: [],
-			failed: [],
-			error,
-		})
-	}
-}
+	return yield* outbound(
+		'package-artifact-rebuild.session.listPublishedPackageArtifactTargets',
+		() =>
+			input.session.listPublishedPackageArtifactTargets({
+				sessionId: input.repoSessionId,
+				sourceId: input.sourceId,
+				userId: input.userId,
+			}),
+		{ timeout: Duration.infinity },
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(
+			Effect.catch((error) =>
+				Effect.gen(function* () {
+					return yield* Effect.fail(
+						buildRebuildFailure({
+							sourceId: input.sourceId,
+							publishedCommit: input.publishedCommit,
+							succeeded: [],
+							failed: [],
+							error,
+						}),
+					)
+				}),
+			),
+		)
+})
 
 /**
  * Read-only: how many of the package's artifact targets are not built for
  * `publishedCommit`. Unlike the rebuild filter it never reuses or writes.
  */
-export async function countUnbuiltPublishedPackageArtifactTargets(input: {
+export const countUnbuiltPublishedPackageArtifactTargets = Effect.fn(
+	'package-artifact-rebuild.countUnbuiltPublishedPackageArtifactTargets',
+)(function* (input: {
 	env: Env
 	rpcSessionId: string
 	sourceId: string
 	userId: OwnerId
 	publishedCommit: string
 }) {
-	const targets = await repoSessionRpc(
-		input.env,
-		input.rpcSessionId,
-	).listPublishedPackageArtifactTargets({
-		sourceId: input.sourceId,
-		userId: input.userId,
-	})
-	const loadedByIdentity = await loadPublishedBundleArtifactsForPackageTargets({
-		env: input.env,
-		userId: input.userId,
-		sourceId: input.sourceId,
-		targets,
-	})
+	const targets = yield* outbound(
+		'package-artifact-rebuild.session.listPublishedPackageArtifactTargets',
+		() =>
+			repoSessionRpc(
+				input.env,
+				input.rpcSessionId,
+			).listPublishedPackageArtifactTargets({
+				sourceId: input.sourceId,
+				userId: input.userId,
+			}),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
+	const loadedByIdentity = yield* legacy(
+		'loadPublishedBundleArtifactsForPackageTargets',
+		() =>
+			loadPublishedBundleArtifactsForPackageTargets({
+				env: input.env,
+				userId: input.userId,
+				sourceId: input.sourceId,
+				targets,
+			}),
+	)
 	let unbuilt = 0
 	for (const target of targets) {
-		const built = await isPublishedPackageArtifactBuiltForCommit({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-			target,
-			preloaded: publishedBundleArtifactForPackageTarget({
-				sourceId: input.sourceId,
-				target,
-				loadedByIdentity,
-			}),
-		})
+		const built = yield* legacy(
+			'isPublishedPackageArtifactBuiltForCommit',
+			() =>
+				isPublishedPackageArtifactBuiltForCommit({
+					env: input.env,
+					userId: input.userId,
+					sourceId: input.sourceId,
+					publishedCommit: input.publishedCommit,
+					target,
+					preloaded: publishedBundleArtifactForPackageTarget({
+						sourceId: input.sourceId,
+						target,
+						loadedByIdentity,
+					}),
+				}),
+		)
 		if (!built) unbuilt += 1
 	}
 	return { targetCount: targets.length, unbuiltCount: unbuilt }
-}
+})
 
 export type RebuildPublishedPackageArtifactsResult = {
 	/**
@@ -385,7 +432,9 @@ function capRebuildTargets<T>(remaining: Array<T>, maxTargets?: number) {
 	}
 }
 
-async function rebuildPublishedPackageArtifactsOnSession(input: {
+const rebuildPublishedPackageArtifactsOnSession = Effect.fn(
+	'package-artifact-rebuild.rebuildPublishedPackageArtifactsOnSession',
+)(function* (input: {
 	env: Env
 	rpcSessionId: string
 	repoSessionId?: string
@@ -396,10 +445,10 @@ async function rebuildPublishedPackageArtifactsOnSession(input: {
 	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>
 	force?: boolean
 	maxTargets?: number
-}): Promise<RebuildPublishedPackageArtifactsResult> {
+}): Effect.fn.Return<RebuildPublishedPackageArtifactsResult, unknown> {
 	const session = repoSessionRpc(input.env, input.rpcSessionId)
 	const succeeded: Array<PublishedPackageArtifactBuildTarget> = []
-	const filtered = await filterTargetsNeedingRebuild({
+	const filtered = yield* filterTargetsNeedingRebuild({
 		env: input.env,
 		userId: input.userId,
 		sourceId: input.sourceId,
@@ -425,28 +474,35 @@ async function rebuildPublishedPackageArtifactsOnSession(input: {
 	)) {
 		if (failed.length > 0) break
 
-		const settled = await Promise.allSettled(
-			targetChunk.map(async (target) => {
-				await session.rebuildPublishedPackageArtifact({
-					sessionId: input.repoSessionId,
-					sourceId: input.sourceId,
-					userId: input.userId,
-					publishedCommit: input.publishedCommit,
-					target,
-					baseUrl: input.baseUrl,
-				})
-				return target
-			}),
+		const settled = yield* Effect.forEach(
+			targetChunk,
+			(target) =>
+				Effect.result(
+					outbound(
+						'package-artifact-rebuild.session.rebuildPublishedPackageArtifact',
+						() =>
+							session.rebuildPublishedPackageArtifact({
+								sessionId: input.repoSessionId,
+								sourceId: input.sourceId,
+								userId: input.userId,
+								publishedCommit: input.publishedCommit,
+								target,
+								baseUrl: input.baseUrl,
+							}),
+						{ timeout: Duration.infinity },
+					).pipe(Effect.mapError(outboundCause)),
+				),
+			{ concurrency: publishedPackageArtifactRebuildConcurrency },
 		)
 
 		for (const [index, result] of settled.entries()) {
 			const target = targetChunk[index]
 			if (!target) continue
-			if (result.status === 'fulfilled') {
+			if (result._tag === 'Success') {
 				succeeded.push(target)
 				continue
 			}
-			failed.push({ target, error: result.reason })
+			failed.push({ target, error: result.failure })
 		}
 	}
 
@@ -457,33 +513,42 @@ async function rebuildPublishedPackageArtifactsOnSession(input: {
 		}
 	}
 
-	throwRebuildFailure({
-		sourceId: input.sourceId,
-		publishedCommit: input.publishedCommit,
-		succeeded,
-		failed,
-	})
-}
+	return yield* Effect.fail(
+		buildRebuildFailure({
+			sourceId: input.sourceId,
+			publishedCommit: input.publishedCommit,
+			succeeded,
+			failed,
+		}),
+	)
+})
 
-async function resolveRebuildTargets(input: {
+const resolveRebuildTargets = Effect.fn(
+	'package-artifact-rebuild.resolveRebuildTargets',
+)(function* (input: {
 	session: ReturnType<typeof repoSessionRpc>
 	repoSessionId?: string
 	sourceId: string
 	userId: OwnerId
 	publishedCommit: string
 	targets?: ReadonlyArray<PublishedPackageArtifactBuildTarget>
-}): Promise<ReadonlyArray<PublishedPackageArtifactBuildTarget>> {
+}): Effect.fn.Return<
+	ReadonlyArray<PublishedPackageArtifactBuildTarget>,
+	unknown
+> {
 	if (input.targets) return input.targets
-	return await listTargetsOrThrow({
+	return yield* listTargetsOrThrow({
 		session: input.session,
 		repoSessionId: input.repoSessionId,
 		sourceId: input.sourceId,
 		userId: input.userId,
 		publishedCommit: input.publishedCommit,
 	})
-}
+})
 
-async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
+const rebuildPublishedPackageArtifactsViaRepoSessionOnce = Effect.fn(
+	'package-artifact-rebuild.rebuildPublishedPackageArtifactsViaRepoSessionOnce',
+)(function* (input: {
 	env: Env
 	rpcSessionId: string
 	repoSessionId?: string
@@ -494,12 +559,12 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 	targets?: ReadonlyArray<PublishedPackageArtifactBuildTarget>
 	force?: boolean
 	maxTargets?: number
-}): Promise<RebuildPublishedPackageArtifactsResult> {
+}): Effect.fn.Return<RebuildPublishedPackageArtifactsResult, unknown> {
 	const session = repoSessionRpc(input.env, input.rpcSessionId)
 	const isolatedRunner = createIsolatedArtifactRebuildRunner(input.env)
 
 	if (!isolatedRunner) {
-		const targets = await resolveRebuildTargets({
+		const targets = yield* resolveRebuildTargets({
 			session,
 			repoSessionId: input.repoSessionId,
 			sourceId: input.sourceId,
@@ -507,7 +572,7 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 			publishedCommit: input.publishedCommit,
 			targets: input.targets,
 		})
-		return await rebuildPublishedPackageArtifactsOnSession({
+		return yield* rebuildPublishedPackageArtifactsOnSession({
 			...input,
 			targets,
 		})
@@ -517,7 +582,7 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 	// unchanged prior-commit targets do not pay collectWorkspaceFiles + KV
 	// stage when nothing remains to rebuild. Callers such as the importable
 	// backfill may pass a filtered target list to stay in scope.
-	const targets = await resolveRebuildTargets({
+	const targets = yield* resolveRebuildTargets({
 		session,
 		repoSessionId: input.repoSessionId,
 		sourceId: input.sourceId,
@@ -526,7 +591,7 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 		targets: input.targets,
 	})
 
-	const filtered = await filterTargetsNeedingRebuild({
+	const filtered = yield* filterTargetsNeedingRebuild({
 		env: input.env,
 		userId: input.userId,
 		sourceId: input.sourceId,
@@ -547,31 +612,36 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 		return { rebuiltTargetCount: reused.length }
 	}
 
-	let stagingKey: string
-	try {
-		;({ stagingKey } = await session.stagePublishedPackageArtifactRebuild({
-			sessionId: input.repoSessionId,
-			sourceId: input.sourceId,
-			userId: input.userId,
-			publishedCommit: input.publishedCommit,
-		}))
-	} catch (error) {
-		throwRebuildFailure({
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-			succeeded,
-			failed: [],
-			error,
-		})
-	}
+	const { stagingKey } = yield* outbound(
+		'package-artifact-rebuild.session.stagePublishedPackageArtifactRebuild',
+		() =>
+			session.stagePublishedPackageArtifactRebuild({
+				sessionId: input.repoSessionId,
+				sourceId: input.sourceId,
+				userId: input.userId,
+				publishedCommit: input.publishedCommit,
+			}),
+		{ timeout: Duration.infinity },
+	).pipe(
+		Effect.mapError(outboundCause),
+		Effect.mapError((error) =>
+			buildRebuildFailure({
+				sourceId: input.sourceId,
+				publishedCommit: input.publishedCommit,
+				succeeded,
+				failed: [],
+				error,
+			}),
+		),
+	)
 
 	const failed: Array<{
 		target: PublishedPackageArtifactBuildTarget
 		error: unknown
 	}> = []
 
-	try {
-		await runIsolatedArtifactRebuildWaves({
+	yield* legacy('runIsolatedArtifactRebuildWaves', () =>
+		runIsolatedArtifactRebuildWaves({
 			targets: remaining,
 			runChunk: (targets) =>
 				isolatedRunner.run({
@@ -619,10 +689,16 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 				}
 				return true
 			},
-		})
-	} finally {
-		await isolatedRunner.discard(stagingKey)
-	}
+		}),
+	).pipe(
+		Effect.onExit(() =>
+			outbound(
+				'package-artifact-rebuild.isolated.discard',
+				() => isolatedRunner.discard(stagingKey),
+				{ timeout: Duration.infinity },
+			).pipe(Effect.mapError(outboundCause)),
+		),
+	)
 
 	if (failed.length === 0) {
 		return {
@@ -631,15 +707,19 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 		}
 	}
 
-	throwRebuildFailure({
-		sourceId: input.sourceId,
-		publishedCommit: input.publishedCommit,
-		succeeded,
-		failed,
-	})
-}
+	return yield* Effect.fail(
+		buildRebuildFailure({
+			sourceId: input.sourceId,
+			publishedCommit: input.publishedCommit,
+			succeeded,
+			failed,
+		}),
+	)
+})
 
-export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
+export const rebuildPublishedPackageArtifactsViaRepoSession = Effect.fn(
+	'package-artifact-rebuild.rebuildPublishedPackageArtifactsViaRepoSession',
+)(function* (input: {
 	env: Env
 	rpcSessionId: string
 	repoSessionId?: string
@@ -659,86 +739,123 @@ export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
 	uploadedBuild?: {
 		buildId: string
 	}
-}): Promise<RebuildPublishedPackageArtifactsResult> {
-	if (input.uploadedBuild) {
+}): Effect.fn.Return<RebuildPublishedPackageArtifactsResult, unknown> {
+	const { uploadedBuild } = input
+	if (uploadedBuild) {
 		const diagnosticsId = crypto.randomUUID()
-		const persisted = await repoSessionRpc(input.env, input.rpcSessionId)
-			.persistUploadedPublishBuild({
-				...(input.repoSessionId ? { sessionId: input.repoSessionId } : {}),
+		const persisted = yield* outbound(
+			'package-artifact-rebuild.session.persistUploadedPublishBuild',
+			() =>
+				repoSessionRpc(
+					input.env,
+					input.rpcSessionId,
+				).persistUploadedPublishBuild({
+					...(input.repoSessionId ? { sessionId: input.repoSessionId } : {}),
+					sourceId: input.sourceId,
+					userId: input.userId,
+					publishedCommit: input.publishedCommit,
+					buildId: uploadedBuild.buildId,
+					baseUrl: input.baseUrl,
+					diagnosticsId,
+				}),
+			{ timeout: Duration.infinity },
+		)
+			.pipe(Effect.mapError(outboundCause))
+			.pipe(
+				Effect.catch((error: unknown) =>
+					Effect.gen(function* () {
+						if (!isDurableObjectIsolateResourceLimitResetError(error))
+							return yield* Effect.fail(error)
+						// A reset breaks the original stub. Read the checkpoint on a fresh one.
+						const sizes = yield* outbound(
+							'package-artifact-rebuild.session.getLinkedPublishArtifactSizes',
+							() =>
+								repoSessionRpc(
+									input.env,
+									input.rpcSessionId,
+								).getLinkedPublishArtifactSizes(diagnosticsId),
+							{ timeout: Duration.infinity },
+						)
+							.pipe(Effect.mapError(outboundCause))
+							.pipe(Effect.catch(() => Effect.succeed(null)))
+						return yield* Effect.fail(
+							new Error(uploadedBuildPersistLimitMessage(sizes), {
+								cause: error,
+							}),
+						)
+					}),
+				),
+			)
+		if (!persisted.ok)
+			return yield* Effect.fail(new UserCodeError(persisted.message))
+		// Every target is written: the commit is complete enough to serve.
+		yield* legacy('advanceServingCommit', () =>
+			advanceServingCommit({
+				env: input.env,
 				sourceId: input.sourceId,
 				userId: input.userId,
-				publishedCommit: input.publishedCommit,
-				buildId: input.uploadedBuild.buildId,
-				baseUrl: input.baseUrl,
-				diagnosticsId,
-			})
-			.catch(async (error: unknown) => {
-				if (!isDurableObjectIsolateResourceLimitResetError(error)) throw error
-				// A reset breaks the original stub. Read the checkpoint on a fresh one.
-				const sizes = await repoSessionRpc(input.env, input.rpcSessionId)
-					.getLinkedPublishArtifactSizes(diagnosticsId)
-					.catch(() => null)
-				throw new Error(uploadedBuildPersistLimitMessage(sizes), {
-					cause: error,
-				})
-			})
-		if (!persisted.ok) throw new UserCodeError(persisted.message)
-		// Every target is written: the commit is complete enough to serve.
-		await advanceServingCommit({
-			env: input.env,
-			sourceId: input.sourceId,
-			userId: input.userId,
-			commit: input.publishedCommit,
-		})
+				commit: input.publishedCommit,
+			}),
+		)
 		return { rebuiltTargetCount: persisted.targetCount }
 	}
-	let lastTransientError: unknown = null
-	let attempt = 0
-	for (;;) {
-		attempt += 1
-		try {
-			const result =
-				await rebuildPublishedPackageArtifactsViaRepoSessionOnce(input)
-			// Only a full pass (every package target, none left for a later
-			// batch) proves the commit is complete enough to serve.
-			if (input.targets == null && (result.remainingTargetCount ?? 0) === 0) {
-				await advanceServingCommit({
+	let exhaustedAt: number | undefined
+	const retrySchedule = Schedule.fromStepWithMetadata(
+		Effect.succeed(
+			({ input: error, attempt }: Schedule.InputMetadata<unknown>) =>
+				Effect.gen(function* (): Effect.fn.Return<
+					[void, Duration.Duration],
+					Cause.Done<void>
+				> {
+					if (!isTransientArtifactRebuildError(error))
+						return yield* Cause.done()
+					const delays = artifactRebuildRetryDelaysMsFor(error)
+					const delayIndex = attempt - 1
+					const willRetry = delayIndex < delays.length
+					const nextDelayMs = willRetry ? (delays[delayIndex] ?? 0) : 0
+					logArtifactRebuildRetry({
+						sourceId: input.sourceId,
+						publishedCommit: input.publishedCommit,
+						attempt,
+						nextDelayMs,
+						error,
+					})
+					if (!willRetry) {
+						exhaustedAt = attempt
+						return yield* Cause.done()
+					}
+					return [undefined, Duration.millis(nextDelayMs)]
+				}),
+		),
+	)
+	return yield* Effect.gen(function* () {
+		const result =
+			yield* rebuildPublishedPackageArtifactsViaRepoSessionOnce(input)
+		// Only a full pass (every package target, none left for a later
+		// batch) proves the commit is complete enough to serve.
+		if (input.targets == null && (result.remainingTargetCount ?? 0) === 0) {
+			yield* legacy('advanceServingCommit', () =>
+				advanceServingCommit({
 					env: input.env,
 					sourceId: input.sourceId,
 					userId: input.userId,
 					commit: input.publishedCommit,
-				})
-			}
-			return result
-		} catch (error) {
-			if (!isTransientArtifactRebuildError(error)) {
-				throw error
-			}
-			lastTransientError = error
-			const delays = artifactRebuildRetryDelaysMsFor(error)
-			const delayIndex = attempt - 1
-			const willRetry = delayIndex < delays.length
-			const nextDelayMs = willRetry ? (delays[delayIndex] ?? 0) : 0
-			logArtifactRebuildRetry({
-				sourceId: input.sourceId,
-				publishedCommit: input.publishedCommit,
-				attempt,
-				nextDelayMs,
-				error,
-			})
-			if (!willRetry) {
-				break
-			}
-			await delay(nextDelayMs)
+				}),
+			)
 		}
-	}
-	// Preserve the last transient as `cause` so toApiError / Sentry remap can
-	// walk exact D1 platform sentences (export, overload, internal error with
-	// reference) that are only embedded — not bare — in the outer message.
-	throw new Error(
-		`rebuildPublishedPackageArtifactsViaRepoSession could not recover after ${attempt} transient platform error attempts: ${getErrorMessage(
-			lastTransientError,
-		)}`,
-		lastTransientError === null ? undefined : { cause: lastTransientError },
+		return result
+	}).pipe(
+		Effect.catchCause((cause) => Effect.fail(Cause.squash(cause))),
+		Effect.retry(retrySchedule),
+		Effect.mapError((error) => {
+			if (exhaustedAt === undefined) return error
+			// Preserve the last transient as `cause` so toApiError / Sentry remap can
+			// walk exact D1 platform sentences (export, overload, internal error with
+			// reference) that are only embedded — not bare — in the outer message.
+			return new Error(
+				`rebuildPublishedPackageArtifactsViaRepoSession could not recover after ${exhaustedAt} transient platform error attempts: ${getErrorMessage(error)}`,
+				error === null ? undefined : { cause: error },
+			)
+		}),
 	)
-}
+})

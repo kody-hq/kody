@@ -1,3 +1,16 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -62,6 +75,295 @@ function toPublishComputeLimitCallerError(error: unknown) {
 	return error
 }
 
+const repoPublishSessionEffect = Effect.fn(
+	'repo-publish-session.repoPublishSession',
+)(function* (
+	args: InferCapabilitySchema<typeof repoPublishSessionInputSchema>,
+	ctx: CapabilityContext,
+) {
+	const owner = yield* legacy('resolvePackageOwnerContext', () =>
+		resolvePackageOwnerContext(ctx.env, {
+			user: requireMcpUser(ctx.callerContext),
+			request: requireMcpRequest(ctx.callerContext),
+		}),
+	)
+	yield* authorizeRepoSessionPackageWrite({
+		env: ctx.env,
+		request: ctx.callerContext.request,
+		userId: owner.ownerUserId,
+		sessionId: args.session_id,
+	})
+	const session = repoSessionRpc(ctx.env, args.session_id)
+	const sessionInfo = yield* outbound(
+		'repo-publish-session.session.getSessionInfo',
+		() =>
+			session.getSessionInfo({
+				sessionId: args.session_id,
+				userId: owner.ownerUserId,
+			}),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
+	const isPackageSession = sessionInfo.entity_type === 'package'
+	const progressTotal = isPackageSession ? 3 : 2
+	yield* legacy('reportCapabilityProgress', () =>
+		reportCapabilityProgress(ctx.reportProgress, {
+			progress: 1,
+			total: progressTotal,
+			message:
+				'Running publish checks on the session tree — lint, typecheck, the works…',
+		}),
+	)
+	const result = yield* outbound(
+		'repo-publish-session.session.publishSession',
+		() =>
+			session.publishSession({
+				sessionId: args.session_id,
+				userId: owner.ownerUserId,
+				requestedByUserId: ctx.callerContext.user?.userId ?? null,
+				publisherRequest: ctx.callerContext.request ?? null,
+				rebuildPackageArtifacts: false,
+				expectedPackageScope: isPackageSession ? owner.ownerScope : undefined,
+				privateVisibilityChangeConfirmed:
+					args.confirm_private_visibility_change,
+			}),
+		{ timeout: Duration.infinity },
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(
+			Effect.catch((error: unknown) =>
+				Effect.gen(function* () {
+					return yield* Effect.fail(toPublishComputeLimitCallerError(error))
+				}),
+			),
+		)
+	if (result.status === 'ok') {
+		if (isPackageSession) {
+			yield* legacy('reportCapabilityProgress', () =>
+				reportCapabilityProgress(ctx.reportProgress, {
+					progress: 2,
+					total: progressTotal,
+					message:
+						'Rebuilding published package artifacts — bundling for the big leagues…',
+				}),
+			)
+			yield* rebuildPublishedPackageArtifactsViaRepoSession({
+				env: ctx.env,
+				rpcSessionId: args.session_id,
+				repoSessionId: args.session_id,
+				sourceId: sessionInfo.source_id,
+				userId: owner.ownerUserId,
+				publishedCommit: result.publishedCommit,
+				baseUrl: ctx.callerContext.baseUrl,
+			}).pipe(
+				Effect.catch((error: unknown) =>
+					Effect.gen(function* () {
+						return yield* Effect.fail(
+							toPublishComputeLimitCallerError(
+								yield* settleFailedSessionRebuild({
+									env: ctx.env,
+									baseUrl: ctx.callerContext.baseUrl,
+									ownerUserId: owner.ownerUserId,
+									sourceId: sessionInfo.source_id,
+									failedCommit: result.publishedCommit,
+									error,
+								}),
+							),
+						)
+					}),
+				),
+			)
+			const absorbNotice = args.absorbed_upstream_commit
+				? yield* absorbForkUpstreamAfterPublish({
+						env: ctx.env,
+						userId: owner.ownerUserId,
+						sourceId: sessionInfo.source_id,
+						originCommit: args.absorbed_upstream_commit,
+					})
+				: null
+			const held = yield* loadHeldForApprovalStatusForSource({
+				env: ctx.env,
+				baseUrl: ctx.callerContext.baseUrl,
+				ownerUserId: owner.ownerUserId,
+				ownerScope: owner.ownerScope,
+				sourceId: sessionInfo.source_id,
+			})
+			yield* legacy('reportCapabilityProgress', () =>
+				reportCapabilityProgress(ctx.reportProgress, {
+					progress: 3,
+					total: progressTotal,
+					message: 'Confirming the published commit.',
+				}),
+			)
+			yield* assertPackagePublishCurrent({
+				env: ctx.env,
+				sourceId: sessionInfo.source_id,
+				userId: owner.ownerUserId,
+				commit: result.publishedCommit,
+			})
+			if (held) {
+				return {
+					status: 'held_for_approval' as const,
+					session_id: result.sessionId,
+					published_commit: null,
+					...held,
+					...(absorbNotice ? { notice: absorbNotice } : {}),
+				}
+			}
+			return {
+				status: 'ok' as const,
+				session_id: result.sessionId,
+				published_commit: result.publishedCommit,
+				message: result.message,
+				...(absorbNotice ? { notice: absorbNotice } : {}),
+			}
+		}
+		const source = yield* legacy('getEntitySourceByIdForUser', () =>
+			getEntitySourceByIdForUser(ctx.env.APP_DB, {
+				id: sessionInfo.source_id,
+				userId: owner.ownerUserId,
+			}),
+		)
+		const packageShaped = source
+			? yield* isPlainRepoPackageShapedAtCommit({
+					env: ctx.env,
+					repoId: source.repo_id,
+					commit: result.publishedCommit,
+				})
+			: false
+		const shapedFields = buildPlainRepoPackageShapedFields({
+			packageShaped,
+		})
+		yield* legacy('reportCapabilityProgress', () =>
+			reportCapabilityProgress(ctx.reportProgress, {
+				progress: progressTotal,
+				total: progressTotal,
+				message: 'Repo session published. Ship it.',
+			}),
+		)
+		return {
+			status: 'ok' as const,
+			session_id: result.sessionId,
+			published_commit: result.publishedCommit,
+			message: result.message,
+			...shapedFields,
+		}
+	}
+	if (result.status === 'locked') {
+		const savedPackage = yield* legacy('getSavedPackageById', () =>
+			getSavedPackageById(ctx.env.APP_DB, {
+				userId: owner.ownerUserId,
+				packageId: result.packageId,
+			}),
+		)
+		if (!savedPackage) {
+			return yield* Effect.fail(new Error('Locked package was not found.'))
+		}
+		const approvalUrl = buildPackagePublishApprovalUrl({
+			baseUrl: ctx.callerContext.baseUrl,
+			username: owner.ownerScope,
+			kodyId: savedPackage.kodyId,
+			commit: result.pendingCommit,
+		})
+		const lockedMessage = createPackagePublishLockedMessage({
+			packageName: result.packageName,
+			approvalUrl,
+		})
+		yield* legacy('reportCapabilityProgress', () =>
+			reportCapabilityProgress(ctx.reportProgress, {
+				progress: progressTotal,
+				total: progressTotal,
+				message: 'This package is locked — approve the publish in the app.',
+			}),
+		)
+		return {
+			status: 'locked' as const,
+			session_id: result.sessionId,
+			published_commit: null,
+			pending_commit: result.pendingCommit,
+			current_published_commit: result.currentPublishedCommit,
+			approval_url: approvalUrl,
+			message: result.credentialNotice
+				? `${lockedMessage}\n\n${result.credentialNotice}`
+				: lockedMessage,
+		}
+	}
+	if (result.status === 'approval_required') {
+		const approvalUrl = buildPackageCapabilityApprovalUrl({
+			baseUrl: ctx.callerContext.baseUrl,
+			username: owner.ownerScope,
+			kodyId: result.approval.kodyId,
+		})
+		const bundle = yield* legacy('bundlePausedPublishes', () =>
+			bundlePausedPublishes({
+				viewer: optionalApprovalViewerForCaller(ctx),
+				ownerUserId: owner.ownerUserId,
+			}),
+		)
+		const needsMessage = createCredentialNeedsApprovalMessage({
+			packageName: result.approval.packageName,
+			changes: result.approval.changes,
+			approvalUrl,
+		})
+		const approvalMessage = bundle
+			? `${needsMessage} ${pausedPublishBundleMessage(bundle)}`
+			: needsMessage
+		yield* legacy('reportCapabilityProgress', () =>
+			reportCapabilityProgress(ctx.reportProgress, {
+				progress: progressTotal,
+				total: progressTotal,
+				message:
+					'Credential needs changed — the owner approves this publish in the app.',
+			}),
+		)
+		return {
+			status: 'approval_required' as const,
+			session_id: result.sessionId,
+			published_commit: null,
+			pending_commit: result.approval.pendingCommit,
+			current_published_commit: result.currentPublishedCommit,
+			approval_url: approvalUrl,
+			...(bundle ? { approval_bundle_url: bundle.url } : {}),
+			credential_need_changes: result.approval.changes,
+			message: result.credentialNotice
+				? `${approvalMessage}\n\n${result.credentialNotice}`
+				: approvalMessage,
+		}
+	}
+	if (result.status === 'checks_outdated') {
+		yield* legacy('reportCapabilityProgress', () =>
+			reportCapabilityProgress(ctx.reportProgress, {
+				progress: progressTotal,
+				total: progressTotal,
+				message:
+					'Publish checks are stale — refresh the session tree and try again.',
+			}),
+		)
+		return {
+			status: 'checks_outdated' as const,
+			session_id: result.sessionId,
+			published_commit: null,
+			message: result.message,
+		}
+	}
+	yield* legacy('reportCapabilityProgress', () =>
+		reportCapabilityProgress(ctx.reportProgress, {
+			progress: progressTotal,
+			total: progressTotal,
+			message:
+				'The published base moved out from under this session — rebase, then retry.',
+		}),
+	)
+	return {
+		status: 'base_moved' as const,
+		session_id: result.sessionId,
+		published_commit: null,
+		message: result.message,
+		repair_hint: result.repairHint,
+		session_base_commit: result.sessionBaseCommit,
+		current_published_commit: result.currentPublishedCommit,
+	}
+})
+
 export const repoPublishSessionCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
 	{
@@ -77,250 +379,14 @@ export const repoPublishSessionCapability = defineDomainCapability(
 		destructive: true,
 		inputSchema: repoPublishSessionInputSchema,
 		outputSchema: repoPublishSessionOutputSchema,
-		async handler(args, ctx) {
-			const owner = await resolvePackageOwnerContext(ctx.env, {
-				user: requireMcpUser(ctx.callerContext),
-				request: requireMcpRequest(ctx.callerContext),
-			})
-			await authorizeRepoSessionPackageWrite({
-				env: ctx.env,
-				request: ctx.callerContext.request,
-				userId: owner.ownerUserId,
-				sessionId: args.session_id,
-			})
-			const session = repoSessionRpc(ctx.env, args.session_id)
-			const sessionInfo = await session.getSessionInfo({
-				sessionId: args.session_id,
-				userId: owner.ownerUserId,
-			})
-			const isPackageSession = sessionInfo.entity_type === 'package'
-			const progressTotal = isPackageSession ? 3 : 2
-			await reportCapabilityProgress(ctx.reportProgress, {
-				progress: 1,
-				total: progressTotal,
-				message:
-					'Running publish checks on the session tree — lint, typecheck, the works…',
-			})
-			const result = await session
-				.publishSession({
-					sessionId: args.session_id,
-					userId: owner.ownerUserId,
-					requestedByUserId: ctx.callerContext.user?.userId ?? null,
-					publisherRequest: ctx.callerContext.request ?? null,
-					rebuildPackageArtifacts: false,
-					expectedPackageScope: isPackageSession ? owner.ownerScope : undefined,
-					privateVisibilityChangeConfirmed:
-						args.confirm_private_visibility_change,
-				})
-				.catch((error: unknown) => {
-					throw toPublishComputeLimitCallerError(error)
-				})
-			if (result.status === 'ok') {
-				if (isPackageSession) {
-					await reportCapabilityProgress(ctx.reportProgress, {
-						progress: 2,
-						total: progressTotal,
-						message:
-							'Rebuilding published package artifacts — bundling for the big leagues…',
-					})
-					await rebuildPublishedPackageArtifactsViaRepoSession({
-						env: ctx.env,
-						rpcSessionId: args.session_id,
-						repoSessionId: args.session_id,
-						sourceId: sessionInfo.source_id,
-						userId: owner.ownerUserId,
-						publishedCommit: result.publishedCommit,
-						baseUrl: ctx.callerContext.baseUrl,
-					}).catch(async (error: unknown) => {
-						throw toPublishComputeLimitCallerError(
-							await settleFailedSessionRebuild({
-								env: ctx.env,
-								baseUrl: ctx.callerContext.baseUrl,
-								ownerUserId: owner.ownerUserId,
-								sourceId: sessionInfo.source_id,
-								failedCommit: result.publishedCommit,
-								error,
-							}),
-						)
-					})
-					const absorbNotice = args.absorbed_upstream_commit
-						? await absorbForkUpstreamAfterPublish({
-								env: ctx.env,
-								userId: owner.ownerUserId,
-								sourceId: sessionInfo.source_id,
-								originCommit: args.absorbed_upstream_commit,
-							})
-						: null
-					const held = await loadHeldForApprovalStatusForSource({
-						env: ctx.env,
-						baseUrl: ctx.callerContext.baseUrl,
-						ownerUserId: owner.ownerUserId,
-						ownerScope: owner.ownerScope,
-						sourceId: sessionInfo.source_id,
-					})
-					await reportCapabilityProgress(ctx.reportProgress, {
-						progress: 3,
-						total: progressTotal,
-						message: 'Confirming the published commit.',
-					})
-					await assertPackagePublishCurrent({
-						env: ctx.env,
-						sourceId: sessionInfo.source_id,
-						userId: owner.ownerUserId,
-						commit: result.publishedCommit,
-					})
-					if (held) {
-						return {
-							status: 'held_for_approval' as const,
-							session_id: result.sessionId,
-							published_commit: null,
-							...held,
-							...(absorbNotice ? { notice: absorbNotice } : {}),
-						}
-					}
-					return {
-						status: 'ok' as const,
-						session_id: result.sessionId,
-						published_commit: result.publishedCommit,
-						message: result.message,
-						...(absorbNotice ? { notice: absorbNotice } : {}),
-					}
-				}
-				const source = await getEntitySourceByIdForUser(ctx.env.APP_DB, {
-					id: sessionInfo.source_id,
-					userId: owner.ownerUserId,
-				})
-				const packageShaped = source
-					? await isPlainRepoPackageShapedAtCommit({
-							env: ctx.env,
-							repoId: source.repo_id,
-							commit: result.publishedCommit,
-						})
-					: false
-				const shapedFields = buildPlainRepoPackageShapedFields({
-					packageShaped,
-				})
-				await reportCapabilityProgress(ctx.reportProgress, {
-					progress: progressTotal,
-					total: progressTotal,
-					message: 'Repo session published. Ship it.',
-				})
-				return {
-					status: 'ok' as const,
-					session_id: result.sessionId,
-					published_commit: result.publishedCommit,
-					message: result.message,
-					...shapedFields,
-				}
-			}
-			if (result.status === 'locked') {
-				const savedPackage = await getSavedPackageById(ctx.env.APP_DB, {
-					userId: owner.ownerUserId,
-					packageId: result.packageId,
-				})
-				if (!savedPackage) {
-					throw new Error('Locked package was not found.')
-				}
-				const approvalUrl = buildPackagePublishApprovalUrl({
-					baseUrl: ctx.callerContext.baseUrl,
-					username: owner.ownerScope,
-					kodyId: savedPackage.kodyId,
-					commit: result.pendingCommit,
-				})
-				const lockedMessage = createPackagePublishLockedMessage({
-					packageName: result.packageName,
-					approvalUrl,
-				})
-				await reportCapabilityProgress(ctx.reportProgress, {
-					progress: progressTotal,
-					total: progressTotal,
-					message: 'This package is locked — approve the publish in the app.',
-				})
-				return {
-					status: 'locked' as const,
-					session_id: result.sessionId,
-					published_commit: null,
-					pending_commit: result.pendingCommit,
-					current_published_commit: result.currentPublishedCommit,
-					approval_url: approvalUrl,
-					message: result.credentialNotice
-						? `${lockedMessage}\n\n${result.credentialNotice}`
-						: lockedMessage,
-				}
-			}
-			if (result.status === 'approval_required') {
-				const approvalUrl = buildPackageCapabilityApprovalUrl({
-					baseUrl: ctx.callerContext.baseUrl,
-					username: owner.ownerScope,
-					kodyId: result.approval.kodyId,
-				})
-				const bundle = await bundlePausedPublishes({
-					viewer: optionalApprovalViewerForCaller(ctx),
-					ownerUserId: owner.ownerUserId,
-				})
-				const needsMessage = createCredentialNeedsApprovalMessage({
-					packageName: result.approval.packageName,
-					changes: result.approval.changes,
-					approvalUrl,
-				})
-				const approvalMessage = bundle
-					? `${needsMessage} ${pausedPublishBundleMessage(bundle)}`
-					: needsMessage
-				await reportCapabilityProgress(ctx.reportProgress, {
-					progress: progressTotal,
-					total: progressTotal,
-					message:
-						'Credential needs changed — the owner approves this publish in the app.',
-				})
-				return {
-					status: 'approval_required' as const,
-					session_id: result.sessionId,
-					published_commit: null,
-					pending_commit: result.approval.pendingCommit,
-					current_published_commit: result.currentPublishedCommit,
-					approval_url: approvalUrl,
-					...(bundle ? { approval_bundle_url: bundle.url } : {}),
-					credential_need_changes: result.approval.changes,
-					message: result.credentialNotice
-						? `${approvalMessage}\n\n${result.credentialNotice}`
-						: approvalMessage,
-				}
-			}
-			if (result.status === 'checks_outdated') {
-				await reportCapabilityProgress(ctx.reportProgress, {
-					progress: progressTotal,
-					total: progressTotal,
-					message:
-						'Publish checks are stale — refresh the session tree and try again.',
-				})
-				return {
-					status: 'checks_outdated' as const,
-					session_id: result.sessionId,
-					published_commit: null,
-					message: result.message,
-				}
-			}
-			await reportCapabilityProgress(ctx.reportProgress, {
-				progress: progressTotal,
-				total: progressTotal,
-				message:
-					'The published base moved out from under this session — rebase, then retry.',
-			})
-			return {
-				status: 'base_moved' as const,
-				session_id: result.sessionId,
-				published_commit: null,
-				message: result.message,
-				repair_hint: result.repairHint,
-				session_base_commit: result.sessionBaseCommit,
-				current_published_commit: result.currentPublishedCommit,
-			}
-		},
+		handler: (args, ctx) => runEdge(repoPublishSessionEffect(args, ctx)),
 	},
 )
 
 /** Returns the rebuild error with the current rollback outcome. */
-async function settleFailedSessionRebuild(input: {
+const settleFailedSessionRebuild = Effect.fn(
+	'repo-publish-session.settleFailedSessionRebuild',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	ownerUserId: OwnerId
@@ -328,23 +394,23 @@ async function settleFailedSessionRebuild(input: {
 	failedCommit: string
 	error: unknown
 }) {
-	const source = await getEntitySourceByIdForUser(input.env.APP_DB, {
-		id: input.sourceId,
-		userId: input.ownerUserId,
-	})
+	const source = yield* legacy('getEntitySourceByIdForUser', () =>
+		getEntitySourceByIdForUser(input.env.APP_DB, {
+			id: input.sourceId,
+			userId: input.ownerUserId,
+		}),
+	)
 	if (!source) return input.error
-	let settled: Awaited<ReturnType<typeof settleFailedPublishRebuild>>
-	try {
-		settled = await settleFailedPublishRebuild({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			ownerUserId: input.ownerUserId,
-			packageId: source.entity_id,
-			sourceId: input.sourceId,
-			failedCommit: input.failedCommit,
-			sentryScope: 'repoPublishSession.restore-after-rebuild-failure',
-		})
-	} catch {
+	const settled = yield* settleFailedPublishRebuild({
+		env: input.env,
+		baseUrl: input.baseUrl,
+		ownerUserId: input.ownerUserId,
+		packageId: source.entity_id,
+		sourceId: input.sourceId,
+		failedCommit: input.failedCommit,
+		sentryScope: 'repoPublishSession.restore-after-rebuild-failure',
+	}).pipe(Effect.catchCause(() => Effect.succeed(null)))
+	if (!settled) {
 		// The settle reported its own failure; the caller needs the rebuild's.
 		return input.error
 	}
@@ -364,63 +430,79 @@ async function settleFailedSessionRebuild(input: {
 		return new UserCodeError(message, options)
 	}
 	return new Error(message, options)
-}
+})
 
-async function absorbForkUpstreamAfterPublish(input: {
+const absorbForkUpstreamAfterPublish = Effect.fn(
+	'repo-publish-session.absorbForkUpstreamAfterPublish',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	sourceId: string
 	originCommit: string
 }) {
-	const source = await getEntitySourceByIdForUser(input.env.APP_DB, {
-		id: input.sourceId,
-		userId: input.userId,
-	})
+	const source = yield* legacy('getEntitySourceByIdForUser', () =>
+		getEntitySourceByIdForUser(input.env.APP_DB, {
+			id: input.sourceId,
+			userId: input.userId,
+		}),
+	)
 	if (!source) {
 		return 'Published, but absorb could not find the package source for this session. Retry repoPublishSession with absorbed_upstream_commit.'
 	}
-	try {
-		await absorbCommunityForkUpstream({
+	return yield* legacy('absorbCommunityForkUpstream', () =>
+		absorbCommunityForkUpstream({
 			env: input.env,
 			userId: input.userId,
 			packageId: source.entity_id,
 			originCommit: input.originCommit,
-		})
-		return null
-	} catch (error) {
-		if (
-			error instanceof CommunityActionError &&
-			error.message.includes('self-authored')
-		) {
-			return null
-		}
-		return `Published, but the behind-upstream banner did not clear: ${getErrorMessage(error)}. Retry repoPublishSession with absorbed_upstream_commit.`
-	}
-}
+		}),
+	).pipe(
+		Effect.match({
+			onSuccess: () => null,
+			onFailure: (error) => {
+				if (
+					error instanceof CommunityActionError &&
+					error.message.includes('self-authored')
+				) {
+					return null
+				}
+				return `Published, but the behind-upstream banner did not clear: ${getErrorMessage(error)}. Retry repoPublishSession with absorbed_upstream_commit.`
+			},
+		}),
+	)
+})
 
-async function loadHeldForApprovalStatusForSource(input: {
+const loadHeldForApprovalStatusForSource = Effect.fn(
+	'repo-publish-session.loadHeldForApprovalStatusForSource',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	ownerUserId: OwnerId
 	ownerScope: string
 	sourceId: string
 }) {
-	const source = await getEntitySourceByIdForUser(input.env.APP_DB, {
-		id: input.sourceId,
-		userId: input.ownerUserId,
-	})
+	const source = yield* legacy('getEntitySourceByIdForUser', () =>
+		getEntitySourceByIdForUser(input.env.APP_DB, {
+			id: input.sourceId,
+			userId: input.ownerUserId,
+		}),
+	)
 	if (!source || source.entity_kind !== 'package') return null
-	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.ownerUserId,
-		packageId: source.entity_id,
-	})
+	const savedPackage = yield* legacy('getSavedPackageById', () =>
+		getSavedPackageById(input.env.APP_DB, {
+			userId: input.ownerUserId,
+			packageId: source.entity_id,
+		}),
+	)
 	if (!savedPackage) return null
-	return await loadHeldForApprovalPublishStatus({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		ownerUserId: input.ownerUserId,
-		ownerScope: input.ownerScope,
-		packageId: savedPackage.id,
-		kodyId: savedPackage.kodyId,
-	})
-}
+	return yield* legacy('loadHeldForApprovalPublishStatus', () =>
+		loadHeldForApprovalPublishStatus({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			ownerUserId: input.ownerUserId,
+			ownerScope: input.ownerScope,
+			packageId: savedPackage.id,
+			kodyId: savedPackage.kodyId,
+		}),
+	)
+})

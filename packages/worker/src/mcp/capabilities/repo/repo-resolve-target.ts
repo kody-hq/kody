@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -19,20 +21,26 @@ type RepoTarget = z.infer<typeof repoTargetSchema>
 type RepoOpenSessionInput = z.infer<typeof repoOpenSessionInputSchema>
 type RepoResolvedTarget = z.infer<typeof repoResolvedTargetSchema>
 
-async function requireOwnedEntitySource(input: {
+const requireOwnedEntitySource = Effect.fn(
+	'repo-resolve-target.requireOwnedEntitySource',
+)(function* (input: {
 	db: D1Database
 	userId: OwnerId
 	sourceId: string
-}): Promise<EntitySourceRow> {
-	const source = await getEntitySourceByIdForUser(input.db, {
-		id: input.sourceId,
-		userId: input.userId,
-	})
+}): Effect.fn.Return<EntitySourceRow, unknown> {
+	const source = yield* legacy('getEntitySourceByIdForUser', () =>
+		getEntitySourceByIdForUser(input.db, {
+			id: input.sourceId,
+			userId: input.userId,
+		}),
+	)
 	if (!source) {
-		throw new McpCallerError('Repo source was not found for this user.')
+		return yield* Effect.fail(
+			new McpCallerError('Repo source was not found for this user.'),
+		)
 	}
 	return source
-}
+})
 
 function toResolvedSourceTarget(source: EntitySourceRow): RepoResolvedTarget {
 	return {
@@ -43,21 +51,28 @@ function toResolvedSourceTarget(source: EntitySourceRow): RepoResolvedTarget {
 	}
 }
 
-async function requirePackageTarget(input: {
+const requirePackageTarget = Effect.fn(
+	'repo-resolve-target.requirePackageTarget',
+)(function* (input: {
 	db: D1Database
 	userId: OwnerId
 	ownerScope: string
 	target: Extract<RepoTarget, { kind: 'package' }>
-}): Promise<{ source: EntitySourceRow; resolvedTarget: RepoResolvedTarget }> {
-	const resolved = await resolveOwnedPackageSource({
-		db: input.db,
-		userId: input.userId,
-		ownerScope: input.ownerScope,
-		args:
-			'package_id' in input.target
-				? { package_id: input.target.package_id }
-				: { kody_id: input.target.kody_id },
-	})
+}): Effect.fn.Return<
+	{ source: EntitySourceRow; resolvedTarget: RepoResolvedTarget },
+	unknown
+> {
+	const resolved = yield* legacy('resolveOwnedPackageSource', () =>
+		resolveOwnedPackageSource({
+			db: input.db,
+			userId: input.userId,
+			ownerScope: input.ownerScope,
+			args:
+				'package_id' in input.target
+					? { package_id: input.target.package_id }
+					: { kody_id: input.target.kody_id },
+		}),
+	)
 	return {
 		source: resolved.source,
 		resolvedTarget: {
@@ -68,35 +83,51 @@ async function requirePackageTarget(input: {
 			name: resolved.name,
 		},
 	}
-}
+})
 
-async function requirePlainRepoTarget(input: {
+const requirePlainRepoTarget = Effect.fn(
+	'repo-resolve-target.requirePlainRepoTarget',
+)(function* (input: {
 	db: D1Database
 	userId: OwnerId
 	target: Extract<RepoTarget, { kind: 'repo' }>
-}): Promise<{ source: EntitySourceRow; resolvedTarget: RepoResolvedTarget }> {
+}): Effect.fn.Return<
+	{ source: EntitySourceRow; resolvedTarget: RepoResolvedTarget },
+	unknown
+> {
+	const { target } = input
 	const userRepo =
-		'repo_id' in input.target
-			? await getUserRepoById(input.db, {
-					userId: input.userId,
-					repoId: input.target.repo_id,
-				})
-			: await getUserRepoByName(input.db, {
-					userId: input.userId,
-					name: input.target.name,
-				})
+		'repo_id' in target
+			? yield* legacy('getUserRepoById', () =>
+					getUserRepoById(input.db, {
+						userId: input.userId,
+						repoId: target.repo_id,
+					}),
+				)
+			: yield* legacy('getUserRepoByName', () =>
+					getUserRepoByName(input.db, {
+						userId: input.userId,
+						name: target.name,
+					}),
+				)
 	if (!userRepo) {
 		const missingId =
 			'repo_id' in input.target ? input.target.repo_id : input.target.name
-		throw new McpCallerError(`Plain repo "${missingId}" was not found.`)
+		return yield* Effect.fail(
+			new McpCallerError(`Plain repo "${missingId}" was not found.`),
+		)
 	}
-	const source = await getEntitySourceByEntity(input.db, {
-		userId: input.userId,
-		entityKind: 'repo',
-		entityId: userRepo.id,
-	})
+	const source = yield* legacy('getEntitySourceByEntity', () =>
+		getEntitySourceByEntity(input.db, {
+			userId: input.userId,
+			entityKind: 'repo',
+			entityId: userRepo.id,
+		}),
+	)
 	if (!source) {
-		throw new McpCallerError('Repo source was not found for this user.')
+		return yield* Effect.fail(
+			new McpCallerError('Repo source was not found for this user.'),
+		)
 	}
 	return {
 		source,
@@ -107,23 +138,28 @@ async function requirePlainRepoTarget(input: {
 			name: userRepo.name,
 		},
 	}
-}
+})
 
-export async function resolveRepoSourceReference(input: {
+export const resolveRepoSourceReference = Effect.fn(
+	'repo-resolve-target.resolveRepoSourceReference',
+)(function* (input: {
 	db: D1Database
 	userId: OwnerId
 	ownerScope: string
 	args: Pick<RepoOpenSessionInput, 'source_id' | 'target'>
-}): Promise<{ source: EntitySourceRow; resolvedTarget: RepoResolvedTarget }> {
+}): Effect.fn.Return<
+	{ source: EntitySourceRow; resolvedTarget: RepoResolvedTarget },
+	unknown
+> {
 	if (input.args.source_id) {
-		const source = await requireOwnedEntitySource({
+		const source = yield* requireOwnedEntitySource({
 			db: input.db,
 			userId: input.userId,
 			sourceId: input.args.source_id,
 		})
 		return {
 			source,
-			resolvedTarget: await resolveRepoTargetFromSource({
+			resolvedTarget: yield* resolveRepoTargetFromSource({
 				db: input.db,
 				userId: input.userId,
 				sourceId: source.id,
@@ -131,47 +167,53 @@ export async function resolveRepoSourceReference(input: {
 		}
 	}
 	if (!input.args.target) {
-		throw new McpCallerError('Repo source identity is required.')
+		return yield* Effect.fail(
+			new McpCallerError('Repo source identity is required.'),
+		)
 	}
 	switch (input.args.target.kind) {
 		case 'package':
-			return requirePackageTarget({
+			return yield* requirePackageTarget({
 				db: input.db,
 				userId: input.userId,
 				ownerScope: input.ownerScope,
 				target: input.args.target,
 			})
 		case 'repo':
-			return requirePlainRepoTarget({
+			return yield* requirePlainRepoTarget({
 				db: input.db,
 				userId: input.userId,
 				target: input.args.target,
 			})
 		default: {
 			const target: never = input.args.target
-			throw new McpCallerError(
-				`Unsupported repo target kind: ${String(target)}`,
+			return yield* Effect.fail(
+				new McpCallerError(`Unsupported repo target kind: ${String(target)}`),
 			)
 		}
 	}
-}
+})
 
-export async function resolveRepoTargetFromSource(input: {
+export const resolveRepoTargetFromSource = Effect.fn(
+	'repo-resolve-target.resolveRepoTargetFromSource',
+)(function* (input: {
 	db: D1Database
 	userId: OwnerId
 	sourceId: string
-}): Promise<RepoResolvedTarget> {
-	const source = await requireOwnedEntitySource({
+}): Effect.fn.Return<RepoResolvedTarget, unknown> {
+	const source = yield* requireOwnedEntitySource({
 		db: input.db,
 		userId: input.userId,
 		sourceId: input.sourceId,
 	})
 	switch (source.entity_kind) {
 		case 'package': {
-			const savedPackage = await getSavedPackageById(input.db, {
-				userId: input.userId,
-				packageId: source.entity_id,
-			})
+			const savedPackage = yield* legacy('getSavedPackageById', () =>
+				getSavedPackageById(input.db, {
+					userId: input.userId,
+					packageId: source.entity_id,
+				}),
+			)
 			if (!savedPackage) {
 				return toResolvedSourceTarget(source)
 			}
@@ -184,10 +226,12 @@ export async function resolveRepoTargetFromSource(input: {
 			}
 		}
 		case 'repo': {
-			const userRepo = await getUserRepoById(input.db, {
-				userId: input.userId,
-				repoId: source.entity_id,
-			})
+			const userRepo = yield* legacy('getUserRepoById', () =>
+				getUserRepoById(input.db, {
+					userId: input.userId,
+					repoId: source.entity_id,
+				}),
+			)
 			if (!userRepo) {
 				return toResolvedSourceTarget(source)
 			}
@@ -200,9 +244,11 @@ export async function resolveRepoTargetFromSource(input: {
 		}
 		default: {
 			const entityKind: never = source.entity_kind
-			throw new McpCallerError(
-				`Unsupported entity source kind: ${String(entityKind)}`,
+			return yield* Effect.fail(
+				new McpCallerError(
+					`Unsupported entity source kind: ${String(entityKind)}`,
+				),
 			)
 		}
 	}
-}
+})

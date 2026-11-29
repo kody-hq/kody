@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -56,22 +57,26 @@ function resetMocks() {
 test('resolveOwnedUserRepo resolves names and prefers matching ids', async () => {
 	resetMocks()
 	mockModule.getUserRepoByName.mockResolvedValue(userRepo)
-	const byName = await resolveOwnedUserRepo({
-		db,
-		userId,
-		args: { name: 'notes' },
-	})
+	const byName = await Effect.runPromise(
+		resolveOwnedUserRepo({
+			db,
+			userId,
+			args: { name: 'notes' },
+		}),
+	)
 	expect(byName.userRepo.id).toBe(userRepo.id)
 	expect(byName.source.id).toBe(source.id)
 	expect(mockModule.getUserRepoById).not.toHaveBeenCalled()
 
 	resetMocks()
 	mockModule.getUserRepoById.mockResolvedValue(userRepo)
-	const byIdResult = await resolveOwnedUserRepo({
-		db,
-		userId,
-		args: { repo_id: userRepo.id },
-	})
+	const byIdResult = await Effect.runPromise(
+		resolveOwnedUserRepo({
+			db,
+			userId,
+			args: { repo_id: userRepo.id },
+		}),
+	)
 	expect(byIdResult.userRepo.id).toBe(userRepo.id)
 	expect(mockModule.getUserRepoByName).not.toHaveBeenCalled()
 
@@ -79,32 +84,38 @@ test('resolveOwnedUserRepo resolves names and prefers matching ids', async () =>
 	const conflictingIdResult = { ...userRepo, name: 'other' }
 	mockModule.getUserRepoById.mockResolvedValue(conflictingIdResult)
 	mockModule.getUserRepoByName.mockResolvedValue(userRepo)
-	const preferred = await resolveOwnedUserRepo({
-		db,
-		userId,
-		args: { repo_id: userRepo.id },
-	})
+	const preferred = await Effect.runPromise(
+		resolveOwnedUserRepo({
+			db,
+			userId,
+			args: { repo_id: userRepo.id },
+		}),
+	)
 	expect(preferred.userRepo.name).toBe('other')
 	expect(mockModule.getUserRepoByName).not.toHaveBeenCalled()
 })
 
 test('resolveOwnedUserRepo validates identifiers and reports missing repos', async () => {
 	resetMocks()
-	await expect(resolveOwnedUserRepo({ db, userId, args: {} })).rejects.toThrow(
-		McpCallerError,
-	)
 	await expect(
-		resolveOwnedUserRepo({
-			db,
-			userId,
-			args: { repo_id: userRepo.id, name: 'notes' },
-		}),
+		Effect.runPromise(resolveOwnedUserRepo({ db, userId, args: {} })),
+	).rejects.toThrow(McpCallerError)
+	await expect(
+		Effect.runPromise(
+			resolveOwnedUserRepo({
+				db,
+				userId,
+				args: { repo_id: userRepo.id, name: 'notes' },
+			}),
+		),
 	).rejects.toThrow(/exactly one/)
 
 	resetMocks()
 	mockModule.getUserRepoById.mockResolvedValue(null)
 	mockModule.getUserRepoByName.mockResolvedValue(null)
 	await expect(
-		resolveOwnedUserRepo({ db, userId, args: { repo_id: 'missing' } }),
+		Effect.runPromise(
+			resolveOwnedUserRepo({ db, userId, args: { repo_id: 'missing' } }),
+		),
 	).rejects.toThrow(/Plain repo "missing" was not found/)
 })

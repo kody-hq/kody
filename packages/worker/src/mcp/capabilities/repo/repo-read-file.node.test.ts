@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -5,7 +6,7 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 
 const mocks = vi.hoisted(() => ({
 	repoSessionRpc: vi.fn(),
-	authorizeRead: vi.fn(async (): Promise<unknown> => undefined),
+	authorizeRead: vi.fn((): Effect.Effect<unknown> => Effect.succeed(undefined)),
 }))
 
 vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
@@ -178,7 +179,9 @@ test('repoReadFile leaves other read failures platform-visible', async () => {
 
 test('repoReadFile still returns the file when skill-read analytics fail', async () => {
 	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-	mocks.authorizeRead.mockResolvedValueOnce({ entity_id: 'pkg-1' })
+	mocks.authorizeRead.mockReturnValueOnce(
+		Effect.succeed({ entity_id: 'pkg-1' }),
+	)
 	const readFile = vi.fn(async ({ path }: { path: string }) => {
 		if (path.endsWith('/notes.md')) return { path, content: 'notes' }
 		throw new Error('manifest lookup failed')

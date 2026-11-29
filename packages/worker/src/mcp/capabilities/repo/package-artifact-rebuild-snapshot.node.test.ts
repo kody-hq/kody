@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type * as EntitySourcesModule from '#worker/repo/entity-sources.ts'
@@ -185,14 +186,16 @@ test('external artifact rebuild reads the published snapshot once per rebuild an
 	})
 
 	const rebuild = () =>
-		rebuildPublishedPackageArtifactsViaRepoSession({
-			env,
-			rpcSessionId: 'session-1',
-			sourceId,
-			userId: ownerIdFromStored('user-1'),
-			publishedCommit,
-			baseUrl: 'https://kody.test',
-		})
+		Effect.runPromise(
+			rebuildPublishedPackageArtifactsViaRepoSession({
+				env,
+				rpcSessionId: 'session-1',
+				sourceId,
+				userId: ownerIdFromStored('user-1'),
+				publishedCommit,
+				baseUrl: 'https://kody.test',
+			}),
+		)
 
 	await rebuild()
 
@@ -218,14 +221,16 @@ test('empty artifact target list skips the published snapshot read', async () =>
 		new Error('transient kv get failed'),
 	)
 
-	await rebuildPublishedPackageArtifactsViaRepoSession({
-		env,
-		rpcSessionId: 'session-1',
-		sourceId,
-		userId: ownerIdFromStored('user-1'),
-		publishedCommit,
-		baseUrl: 'https://kody.test',
-	})
+	await Effect.runPromise(
+		rebuildPublishedPackageArtifactsViaRepoSession({
+			env,
+			rpcSessionId: 'session-1',
+			sourceId,
+			userId: ownerIdFromStored('user-1'),
+			publishedCommit,
+			baseUrl: 'https://kody.test',
+		}),
+	)
 
 	expect(mockModule.readPublishedSourceSnapshot).not.toHaveBeenCalled()
 	expect(mockModule.rebuildPublishedPackageArtifact).not.toHaveBeenCalled()

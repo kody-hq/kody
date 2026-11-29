@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { clearPublishedPublishChecksVersion } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -22,7 +24,9 @@ import {
  * so a refresh that throws leaves the pointer already at a built commit. A
  * retry finishes the refresh if the pointer is already on that built commit.
  */
-export async function settleFailedPublishRebuild(input: {
+export const settleFailedPublishRebuild = Effect.fn(
+	'settle-failed-publish-rebuild.settleFailedPublishRebuild',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	ownerUserId: OwnerId
@@ -30,24 +34,28 @@ export async function settleFailedPublishRebuild(input: {
 	sourceId: string
 	failedCommit: string
 	sentryScope: string
-}): Promise<
+}): Effect.fn.Return<
 	| { status: 'restored'; commit: string }
-	| { status: 'superseded' | 'unchanged' }
+	| { status: 'superseded' | 'unchanged' },
+	unknown
 > {
-	await clearPublishedPublishChecksVersion({
-		env: input.env,
-		sourceId: input.sourceId,
-		publishedCommit: input.failedCommit,
-	})
+	yield* legacy('clearPublishedPublishChecksVersion', () =>
+		clearPublishedPublishChecksVersion({
+			env: input.env,
+			sourceId: input.sourceId,
+			publishedCommit: input.failedCommit,
+		}),
+	)
 	const sourceKey = { id: input.sourceId, userId: input.ownerUserId }
-	let restoredCommit = await revertEntitySourcePublishedCommit(
-		input.env.APP_DB,
-		{ ...sourceKey, failedCommit: input.failedCommit },
+	let restoredCommit = yield* legacy('revertEntitySourcePublishedCommit', () =>
+		revertEntitySourcePublishedCommit(input.env.APP_DB, {
+			...sourceKey,
+			failedCommit: input.failedCommit,
+		}),
 	)
 	if (!restoredCommit) {
-		const current = await getEntitySourceByIdForUser(
-			input.env.APP_DB,
-			sourceKey,
+		const current = yield* legacy('getEntitySourceByIdForUser', () =>
+			getEntitySourceByIdForUser(input.env.APP_DB, sourceKey),
 		)
 		if (current?.published_commit === input.failedCommit) {
 			return { status: 'unchanged' }
@@ -58,8 +66,8 @@ export async function settleFailedPublishRebuild(input: {
 		}
 		restoredCommit = builtCommit
 	}
-	try {
-		await refreshSavedPackageProjection({
+	yield* legacy('refreshSavedPackageProjection', () =>
+		refreshSavedPackageProjection({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			userId: input.ownerUserId,
@@ -67,17 +75,21 @@ export async function settleFailedPublishRebuild(input: {
 			sourceId: input.sourceId,
 			rebuildArtifacts: false,
 			audit: null,
-		})
-	} catch (error) {
-		Sentry.captureException(error, {
-			tags: { scope: input.sentryScope },
-			extra: {
-				sourceId: input.sourceId,
-				failedCommit: input.failedCommit,
-				restoredCommit,
-			},
-		})
-		throw error
-	}
+		}),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.gen(function* () {
+				Sentry.captureException(error, {
+					tags: { scope: input.sentryScope },
+					extra: {
+						sourceId: input.sourceId,
+						failedCommit: input.failedCommit,
+						restoredCommit,
+					},
+				})
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
 	return { status: 'restored', commit: restoredCommit }
-}
+})

@@ -1,3 +1,11 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -64,6 +72,80 @@ const outputSchema = z.object({
 	note: kodyPublishGitNoteSchema.nullable(),
 })
 
+const repoShowPublishNoteEffect = Effect.fn(
+	'repo-show-publish-note.repoShowPublishNote',
+)(function* (
+	args: InferCapabilitySchema<typeof inputSchema>,
+	ctx: CapabilityContext,
+) {
+	const owner = yield* legacy('resolvePackageOwnerContext', () =>
+		resolvePackageOwnerContext(ctx.env, {
+			user: requireMcpUser(ctx.callerContext),
+			request: requireMcpRequest(ctx.callerContext),
+		}),
+	)
+	const sourceId = args.source_id
+	const source =
+		sourceId !== undefined
+			? yield* legacy('getEntitySourceByIdForUser', () =>
+					getEntitySourceByIdForUser(ctx.env.APP_DB, {
+						id: sourceId,
+						userId: owner.ownerUserId,
+					}),
+				)
+			: (yield* legacy('resolveOwnedPackageSource', () =>
+					resolveOwnedPackageSource({
+						db: ctx.env.APP_DB,
+						userId: owner.ownerUserId,
+						ownerScope: owner.ownerScope,
+						args: {
+							package_id: args.package_id,
+							kody_id: args.kody_id,
+						},
+					}),
+				)).source
+	if (!source) {
+		return yield* Effect.fail(
+			new McpCallerError('Repo source was not found for this user.'),
+		)
+	}
+	if (source.entity_kind === 'package') {
+		yield* legacy('authorize', () =>
+			authorize(
+				{ env: ctx.env, request: ctx.callerContext.request },
+				'package:read',
+				packageResource({
+					id: source.entity_id,
+					userId: source.user_id,
+				}),
+			),
+		)
+	}
+	const commit = args.commit ?? source.published_commit
+	if (!commit) {
+		return yield* Effect.fail(
+			new McpCallerError(
+				`Source "${source.id}" has no published commit yet. Pass an explicit \`commit\` or publish source first.`,
+			),
+		)
+	}
+	const result = yield* legacy('readPublishGitNoteFromArtifactsRepo', () =>
+		readPublishGitNoteFromArtifactsRepo({
+			env: ctx.env,
+			repoId: source.repo_id,
+			commitOid: commit,
+		}),
+	)
+	return {
+		found: result.found,
+		commit: result.commit,
+		source_id: source.id,
+		repo_id: source.repo_id,
+		raw_note: result.rawNote,
+		note: result.note,
+	}
+})
+
 export const repoShowPublishNoteCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
 	{
@@ -86,57 +168,6 @@ export const repoShowPublishNoteCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			const owner = await resolvePackageOwnerContext(ctx.env, {
-				user: requireMcpUser(ctx.callerContext),
-				request: requireMcpRequest(ctx.callerContext),
-			})
-			const source =
-				args.source_id !== undefined
-					? await getEntitySourceByIdForUser(ctx.env.APP_DB, {
-							id: args.source_id,
-							userId: owner.ownerUserId,
-						})
-					: (
-							await resolveOwnedPackageSource({
-								db: ctx.env.APP_DB,
-								userId: owner.ownerUserId,
-								ownerScope: owner.ownerScope,
-								args: {
-									package_id: args.package_id,
-									kody_id: args.kody_id,
-								},
-							})
-						).source
-			if (!source) {
-				throw new McpCallerError('Repo source was not found for this user.')
-			}
-			if (source.entity_kind === 'package') {
-				await authorize(
-					{ env: ctx.env, request: ctx.callerContext.request },
-					'package:read',
-					packageResource({ id: source.entity_id, userId: source.user_id }),
-				)
-			}
-			const commit = args.commit ?? source.published_commit
-			if (!commit) {
-				throw new McpCallerError(
-					`Source "${source.id}" has no published commit yet. Pass an explicit \`commit\` or publish source first.`,
-				)
-			}
-			const result = await readPublishGitNoteFromArtifactsRepo({
-				env: ctx.env,
-				repoId: source.repo_id,
-				commitOid: commit,
-			})
-			return {
-				found: result.found,
-				commit: result.commit,
-				source_id: source.id,
-				repo_id: source.repo_id,
-				raw_note: result.rawNote,
-				note: result.note,
-			}
-		},
+		handler: (args, ctx) => runEdge(repoShowPublishNoteEffect(args, ctx)),
 	},
 )

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type * as EntitySourcesModule from '#worker/repo/entity-sources.ts'
@@ -175,15 +176,17 @@ function rebuild(
 		targets?: Array<Target>
 	} = {},
 ) {
-	return rebuildPublishedPackageArtifactsViaRepoSession({
-		env: isolatedEnv,
-		rpcSessionId: 'session-1',
-		sourceId: 'source-1',
-		userId: ownerIdFromStored('user-1'),
-		publishedCommit: 'commit-1',
-		baseUrl: 'https://kody.test',
-		...overrides,
-	})
+	return Effect.runPromise(
+		rebuildPublishedPackageArtifactsViaRepoSession({
+			env: isolatedEnv,
+			rpcSessionId: 'session-1',
+			sourceId: 'source-1',
+			userId: ownerIdFromStored('user-1'),
+			publishedCommit: 'commit-1',
+			baseUrl: 'https://kody.test',
+			...overrides,
+		}),
+	)
 }
 
 function createGate<Input, Output>(finish: (input: Input) => Output) {

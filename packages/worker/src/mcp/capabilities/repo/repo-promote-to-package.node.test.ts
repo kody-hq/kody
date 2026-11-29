@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import type * as OrgAuditModule from '#worker/orgs/org-audit.ts'
+import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -69,9 +72,7 @@ vi.mock('#worker/repo/entity-sources.ts', () => ({
 vi.mock(
 	'#worker/package-runtime/published-runtime-artifacts.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/package-runtime/published-runtime-artifacts.ts')
-		>()),
+		...(await importOriginal<typeof PublishedRuntimeArtifactsModule>()),
 		readPublishedSourceSnapshot: (...args: Array<unknown>) =>
 			mockModule.readPublishedSourceSnapshot(...args),
 	}),
@@ -79,7 +80,7 @@ vi.mock(
 
 const auditWriter = { write: vi.fn() }
 vi.mock('#worker/orgs/org-audit.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#worker/orgs/org-audit.ts')>()),
+	...(await importOriginal<typeof OrgAuditModule>()),
 	optionalOrgAuditWriter: () => auditWriter,
 }))
 
@@ -124,33 +125,35 @@ function setup({
 	}
 } = {}) {
 	for (const fn of Object.values(mockModule)) fn.mockReset()
-	mockModule.resolveOwnedUserRepo.mockResolvedValue({
-		userRepo: {
-			id: 'repo-1',
-			userId: ownerIdFromStored('user-1'),
-			name: 'brave-search',
-			description: null,
-			isPrivate: repoIsPrivate,
-			isInternetVisible: false,
-			createdAt: '2026-01-01T00:00:00.000Z',
-			updatedAt: '2026-01-01T00:00:00.000Z',
-		},
-		source: {
-			id: 'source-1',
-			user_id: ownerIdFromStored('user-1'),
-			entity_kind: 'repo' as const,
-			entity_id: 'repo-1',
-			repo_id: 'repo-artifacts-1',
-			published_commit: null,
-			indexed_commit: null,
-			manifest_path: 'package.json',
-			source_root: '/',
-			last_external_check_at: null,
-			external_check_until: null,
-			created_at: '2026-01-01T00:00:00.000Z',
-			updated_at: '2026-01-01T00:00:00.000Z',
-		},
-	})
+	mockModule.resolveOwnedUserRepo.mockReturnValue(
+		Effect.succeed({
+			userRepo: {
+				id: 'repo-1',
+				userId: ownerIdFromStored('user-1'),
+				name: 'brave-search',
+				description: null,
+				isPrivate: repoIsPrivate,
+				isInternetVisible: false,
+				createdAt: '2026-01-01T00:00:00.000Z',
+				updatedAt: '2026-01-01T00:00:00.000Z',
+			},
+			source: {
+				id: 'source-1',
+				user_id: ownerIdFromStored('user-1'),
+				entity_kind: 'repo' as const,
+				entity_id: 'repo-1',
+				repo_id: 'repo-artifacts-1',
+				published_commit: null,
+				indexed_commit: null,
+				manifest_path: 'package.json',
+				source_root: '/',
+				last_external_check_at: null,
+				external_check_until: null,
+				created_at: '2026-01-01T00:00:00.000Z',
+				updated_at: '2026-01-01T00:00:00.000Z',
+			},
+		}),
+	)
 	mockModule.resolveArtifactSourceHead.mockResolvedValue({
 		branch: 'main',
 		commit: 'commit-1',

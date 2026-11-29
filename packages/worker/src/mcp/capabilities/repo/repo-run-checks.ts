@@ -1,3 +1,16 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -12,6 +25,58 @@ import {
 	repoRunChecksOutputSchema,
 	repoSessionIdSchema,
 } from './repo-shared.ts'
+
+const repoRunChecksEffect = Effect.fn('repo-run-checks.repoRunChecks')(
+	function* (
+		args: InferCapabilitySchema<typeof repoSessionIdSchema>,
+		ctx: CapabilityContext,
+	) {
+		const owner = yield* legacy('resolvePackageOwnerContext', () =>
+			resolvePackageOwnerContext(ctx.env, {
+				user: requireMcpUser(ctx.callerContext),
+				request: requireMcpRequest(ctx.callerContext),
+			}),
+		)
+		yield* authorizeRepoSessionPackageWrite({
+			env: ctx.env,
+			request: ctx.callerContext.request,
+			userId: owner.ownerUserId,
+			sessionId: args.session_id,
+		})
+		const session = repoSessionRpc(ctx.env, args.session_id)
+		const sessionInfo = yield* outbound(
+			'repo-run-checks.session.getSessionInfo',
+			() =>
+				session.getSessionInfo({
+					sessionId: args.session_id,
+					userId: owner.ownerUserId,
+				}),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
+		const result = yield* outbound(
+			'repo-run-checks.session.runChecks',
+			() =>
+				session.runChecks({
+					sessionId: args.session_id,
+					userId: owner.ownerUserId,
+					expectedPackageScope:
+						sessionInfo.entity_type === 'package'
+							? owner.ownerScope
+							: undefined,
+				}),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
+		return {
+			ok: result.ok,
+			results: result.results.map((entry) => ({
+				kind: entry.kind,
+				ok: entry.ok,
+				message: entry.message,
+			})),
+			manifest: normalizeRepoManifestSummary(result.manifest),
+		}
+	},
+)
 
 export const repoRunChecksCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
@@ -39,37 +104,6 @@ export const repoRunChecksCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: repoSessionIdSchema,
 		outputSchema: repoRunChecksOutputSchema,
-		async handler(args, ctx) {
-			const owner = await resolvePackageOwnerContext(ctx.env, {
-				user: requireMcpUser(ctx.callerContext),
-				request: requireMcpRequest(ctx.callerContext),
-			})
-			await authorizeRepoSessionPackageWrite({
-				env: ctx.env,
-				request: ctx.callerContext.request,
-				userId: owner.ownerUserId,
-				sessionId: args.session_id,
-			})
-			const session = repoSessionRpc(ctx.env, args.session_id)
-			const sessionInfo = await session.getSessionInfo({
-				sessionId: args.session_id,
-				userId: owner.ownerUserId,
-			})
-			const result = await session.runChecks({
-				sessionId: args.session_id,
-				userId: owner.ownerUserId,
-				expectedPackageScope:
-					sessionInfo.entity_type === 'package' ? owner.ownerScope : undefined,
-			})
-			return {
-				ok: result.ok,
-				results: result.results.map((entry) => ({
-					kind: entry.kind,
-					ok: entry.ok,
-					message: entry.message,
-				})),
-				manifest: normalizeRepoManifestSummary(result.manifest),
-			}
-		},
+		handler: (args, ctx) => runEdge(repoRunChecksEffect(args, ctx)),
 	},
 )

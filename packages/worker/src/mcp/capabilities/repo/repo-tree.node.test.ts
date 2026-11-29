@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -15,7 +16,7 @@ vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 }))
 
 vi.mock('./authorize-repo-session-package.ts', () => ({
-	authorizeRepoSessionPackageRead: async () => undefined,
+	authorizeRepoSessionPackageRead: () => Effect.succeed(undefined),
 }))
 
 const { repoTreeCapability } = await import('./repo-tree.ts')

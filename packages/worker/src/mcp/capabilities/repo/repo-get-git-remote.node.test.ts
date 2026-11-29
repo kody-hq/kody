@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import type * as AuthorizationModule from '#worker/authorization/authorize.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -30,9 +32,9 @@ vi.mock('#worker/repo/artifacts.ts', async () => {
 })
 
 vi.mock('#worker/authorization/authorize.ts', async () => {
-	const actual = await vi.importActual<
-		typeof import('#worker/authorization/authorize.ts')
-	>('#worker/authorization/authorize.ts')
+	const actual = await vi.importActual<typeof AuthorizationModule>(
+		'#worker/authorization/authorize.ts',
+	)
 	return {
 		...actual,
 		computeEffectivePermissions: (...args: Array<unknown>) =>
@@ -108,32 +110,34 @@ function mockRepoRemote() {
 	}))
 	const remote =
 		'https://acct.artifacts.cloudflare.net/git/default/repo-notes.git'
-	mockModule.resolveOwnedUserRepo.mockResolvedValue({
-		userRepo: {
-			id: 'repo-1',
-			userId: ownerIdFromStored('user-1'),
-			name: 'notes',
-			description: null,
-			isPrivate: true,
-			createdAt: '2026-05-04T00:00:00.000Z',
-			updatedAt: '2026-05-04T00:00:00.000Z',
-		},
-		source: {
-			id: 'source-1',
-			user_id: 'user-1',
-			entity_kind: 'repo',
-			entity_id: 'repo-1',
-			repo_id: 'repo-notes',
-			published_commit: null,
-			indexed_commit: null,
-			manifest_path: null,
-			source_root: '/',
-			last_external_check_at: null,
-			external_check_until: null,
-			created_at: '2026-05-04T00:00:00.000Z',
-			updated_at: '2026-05-04T00:00:00.000Z',
-		},
-	})
+	mockModule.resolveOwnedUserRepo.mockReturnValue(
+		Effect.succeed({
+			userRepo: {
+				id: 'repo-1',
+				userId: ownerIdFromStored('user-1'),
+				name: 'notes',
+				description: null,
+				isPrivate: true,
+				createdAt: '2026-05-04T00:00:00.000Z',
+				updatedAt: '2026-05-04T00:00:00.000Z',
+			},
+			source: {
+				id: 'source-1',
+				user_id: 'user-1',
+				entity_kind: 'repo',
+				entity_id: 'repo-1',
+				repo_id: 'repo-notes',
+				published_commit: null,
+				indexed_commit: null,
+				manifest_path: null,
+				source_root: '/',
+				last_external_check_at: null,
+				external_check_until: null,
+				created_at: '2026-05-04T00:00:00.000Z',
+				updated_at: '2026-05-04T00:00:00.000Z',
+			},
+		}),
+	)
 	mockModule.resolveArtifactSourceHead.mockResolvedValue({
 		branch: 'main',
 		oid: 'commit-1',

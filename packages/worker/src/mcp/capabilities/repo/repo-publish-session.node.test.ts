@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -99,8 +100,8 @@ function resetMocks() {
 		fn.mockReset()
 	}
 	mockModule.getMcpUserPackageScope.mockResolvedValue('user')
-	mockModule.rebuildPublishedPackageArtifactsViaRepoSession.mockResolvedValue(
-		undefined,
+	mockModule.rebuildPublishedPackageArtifactsViaRepoSession.mockReturnValue(
+		Effect.succeed(undefined),
 	)
 	mockModule.getRepoSessionById.mockResolvedValue({
 		id: 'session-1',
@@ -364,14 +365,17 @@ test('repoPublishSession rolls a failed artifact rebuild back to the last built 
 			}),
 		})
 		mockModule.rebuildPublishedPackageArtifactsViaRepoSession.mockImplementation(
-			async () => {
-				if (input.concurrentPublishedCommit) {
-					setPublishedCommit(input.concurrentPublishedCommit)
-				}
-				throw new Error(
-					'Package source publish succeeded, but bundle artifact rebuild failed for source "source-1" at commit "commit-new".',
-				)
-			},
+			() =>
+				Effect.gen(function* () {
+					if (input.concurrentPublishedCommit) {
+						setPublishedCommit(input.concurrentPublishedCommit)
+					}
+					return yield* Effect.fail(
+						new Error(
+							'Package source publish succeeded, but bundle artifact rebuild failed for source "source-1" at commit "commit-new".',
+						),
+					)
+				}),
 		)
 		const ctx = createCtx()
 		ctx.env = {
