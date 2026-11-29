@@ -228,14 +228,8 @@ test('repoPromoteToPackage rejects repos without package.json at HEAD', async ()
 	expect(mockModule.repoSessionRpc).not.toHaveBeenCalled()
 })
 
-test('repoPromoteToPackage seeds published_commit from the opened session base so publish is not treated as a stale session', async () => {
+test('repoPromoteToPackage leaves published_commit unset until publish stores the snapshot', async () => {
 	const { rpc, promote } = setup()
-	// HEAD snapshot can lag a concurrent git-lane push; the opened session
-	// base is the commit publishSession will compare against.
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-stale',
-	})
 
 	const result = await promote()
 
@@ -256,15 +250,21 @@ test('repoPromoteToPackage seeds published_commit from the opened session base s
 			expectedPackageScope: 'user',
 		}),
 	)
-	expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
-		expect.anything(),
-		expect.objectContaining({
-			id: 'source-1',
-			entityKind: 'package',
-			manifestPath: 'package.json',
-			publishedCommit: 'commit-1',
-		}),
-	)
+	// Only publishSession writes the pointer, after the snapshot is stored.
+	// A promote that dies before then leaves no published commit behind.
+	expect(mockModule.updateEntitySource.mock.calls).toEqual([
+		[
+			expect.anything(),
+			{
+				id: 'source-1',
+				userId: ownerIdFromStored('user-1'),
+				entityKind: 'package',
+				entityId: result.package_id,
+				manifestPath: 'package.json',
+				sourceRoot: '/',
+			},
+		],
+	])
 	expect(rpc.publishSession).toHaveBeenCalled()
 	expect(mockModule.publishCommunityListing).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -302,7 +302,7 @@ test('repoPromoteToPackage inherits repo visibility, not package.json private', 
 	expect(mockModule.publishCommunityListing).not.toHaveBeenCalled()
 })
 
-test('repoPromoteToPackage rolls back the kind flip and published_commit when publish reports base_moved', async () => {
+test('repoPromoteToPackage rolls back the kind flip when publish reports base_moved', async () => {
 	const { rpc, deleted, promote } = setup({
 		publish: {
 			status: 'base_moved',
@@ -317,10 +317,7 @@ test('repoPromoteToPackage rolls back the kind flip and published_commit when pu
 	expect(mockModule.updateEntitySource.mock.calls).toEqual([
 		[
 			expect.anything(),
-			expect.objectContaining({
-				entityKind: 'package',
-				publishedCommit: 'commit-1',
-			}),
+			expect.not.objectContaining({ publishedCommit: expect.anything() }),
 		],
 		[
 			expect.anything(),

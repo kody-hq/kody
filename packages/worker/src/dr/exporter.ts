@@ -246,6 +246,11 @@ export type DrExporterProgress = {
 	blobsWritten: number
 	blobsReused: number
 	warnings: Array<string>
+	/**
+	 * `sourceId@commit` of sources whose published commit has no snapshot and
+	 * that never built a bundle: nothing was ever produced to back up.
+	 */
+	neverBundledSources: Array<string>
 }
 
 type ProgressSession = {
@@ -271,6 +276,7 @@ export type DrExportTickResult = {
 	blobsWritten: number
 	blobsReused: number
 	warnings: number
+	neverBundledSources: number
 	summaryWritten: boolean
 }
 
@@ -379,6 +385,7 @@ function createInitialProgress(day: string, now: Date): DrExporterProgress {
 		blobsWritten: 0,
 		blobsReused: 0,
 		warnings: [],
+		neverBundledSources: [],
 	}
 }
 
@@ -411,7 +418,11 @@ function parseProgress(value: unknown): DrExporterProgress | null {
 	) {
 		return null
 	}
-	return { ...(value as DrExporterProgress), revision }
+	// A day that was in flight before this list existed resumes with it empty.
+	const neverBundledSources = Array.isArray(record.neverBundledSources)
+		? (record.neverBundledSources as Array<string>)
+		: []
+	return { ...(value as DrExporterProgress), revision, neverBundledSources }
 }
 
 function isNonNegativeInteger(candidate: unknown): candidate is number {
@@ -1557,9 +1568,17 @@ async function exportArtifactsPhase(input: {
 				}
 			}
 			if (snapshotSha256 === null) {
-				progress.warnings.push(
-					`Missing source snapshot KV key ${kvKey} for source ${item.sourceId}`,
-				)
+				if (item.hasBundle) {
+					progress.warnings.push(
+						`Missing source snapshot KV key ${kvKey} for source ${item.sourceId}`,
+					)
+				} else {
+					// The source never built anything, so there is nothing to
+					// back up. A warning is for a snapshot that went missing.
+					progress.neverBundledSources.push(
+						`${item.sourceId}@${item.publishedCommit}`,
+					)
+				}
 				continue
 			}
 			progress.artifactPendingEntries.push({
@@ -1710,6 +1729,7 @@ async function finalizeExport(input: {
 		blobsWritten: progress.blobsWritten,
 		blobsReused: progress.blobsReused,
 		warnings: progress.warnings,
+		neverBundledSources: progress.neverBundledSources,
 	}
 	await putCompletionSummary({
 		s3,
@@ -1765,6 +1785,7 @@ export async function runDrExportTick(input: {
 		blobsWritten: 0,
 		blobsReused: 0,
 		warnings: 0,
+		neverBundledSources: 0,
 		summaryWritten: false,
 	})
 
@@ -1962,6 +1983,7 @@ export async function runDrExportTick(input: {
 			blobsWritten: progress.blobsWritten,
 			blobsReused: progress.blobsReused,
 			warnings: progress.warnings.length,
+			neverBundledSources: progress.neverBundledSources.length,
 			summaryWritten,
 		}
 		console.info('dr_export_tick', JSON.stringify(result))

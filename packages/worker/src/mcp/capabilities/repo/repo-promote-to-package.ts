@@ -160,7 +160,7 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 			})
 			const sessionId = `repo-promote-${source.id}-${crypto.randomUUID()}`
 			const session = repoSessionRpc(ctx.env, sessionId)
-			const opened = await session.openSession({
+			await session.openSession({
 				sessionId,
 				sourceId: source.id,
 				userId: owner.ownerUserId,
@@ -204,11 +204,10 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 				null,
 				{ stamp: false },
 			)
-			// Seed published_commit from the opened session base, not the
-			// earlier HEAD snapshot. A git-lane push between those two reads
-			// would otherwise seed the old commit and fail publish as
-			// base_moved. A null pointer looks like "source has moved" even
-			// though this is the first package publish.
+			// The source becomes a package with no published commit yet.
+			// publishSession writes the pointer after it stores the snapshot,
+			// so a promote that dies here never leaves a published commit
+			// that has no snapshot.
 			await updateEntitySource(ctx.env.APP_DB, {
 				id: source.id,
 				userId: owner.ownerUserId,
@@ -216,7 +215,6 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 				entityId: packageId,
 				manifestPath: 'package.json',
 				sourceRoot: source.source_root,
-				publishedCommit: opened.base_commit || head.commit,
 			})
 			const revertFailedPromote = async () => {
 				await ctx.env.APP_DB.prepare(
@@ -255,19 +253,19 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 				// the tip was never finalized. If finalize already wrote KV,
 				// finish the promote happy path so we do not leave a package
 				// that packageGet can load but promote cannot retry (#3497).
-				const seededCommit = opened.base_commit || head.commit
 				const liveSource = await getEntitySourceById(
 					ctx.env.APP_DB,
 					source.id,
 				).catch(() => null)
-				const finalizedCommit =
-					liveSource?.published_commit?.trim() || seededCommit
-				const finalizedSnapshot = await readPublishedSourceSnapshot({
-					env: ctx.env,
-					sourceId: source.id,
-					publishedCommit: finalizedCommit,
-				}).catch(() => null)
-				if (!finalizedSnapshot) {
+				const finalizedCommit = liveSource?.published_commit?.trim() || null
+				const finalizedSnapshot = finalizedCommit
+					? await readPublishedSourceSnapshot({
+							env: ctx.env,
+							sourceId: source.id,
+							publishedCommit: finalizedCommit,
+						}).catch(() => null)
+					: null
+				if (!finalizedCommit || !finalizedSnapshot) {
 					await revertFailedPromote()
 					throw error
 				}

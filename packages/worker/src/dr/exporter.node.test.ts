@@ -204,6 +204,7 @@ function createDb(results: {
 		entityKind: string
 		entityId: string
 		publishedCommit: string
+		hasBundle: number
 	}>
 }) {
 	return {
@@ -406,6 +407,7 @@ test('exporter progresses phases with mocked bindings and S3, writing summary la
 					entityKind: 'package',
 					entityId: 'pkg-1',
 					publishedCommit: 'commit-1',
+					hasBundle: 1,
 				},
 			],
 		}),
@@ -1608,10 +1610,11 @@ test('artifact snapshots are settled in waves and only a new blob is buffered', 
 		`source-snapshot:v1:src-${pad(index)}:commit-${pad(index)}`
 	const newIndex = 5
 	const missingIndex = 11
+	const neverBundledIndex = 14
 	const { client, readText } = createMemoryS3()
 	const snapshots: Record<string, string> = {}
 	for (let index = 0; index < count; index += 1) {
-		if (index === missingIndex) continue
+		if (index === missingIndex || index === neverBundledIndex) continue
 		snapshots[kvKeyFor(index)] = snapshotFor(index)
 		// Every blob but one is already stored from an earlier night.
 		if (index === newIndex) continue
@@ -1652,6 +1655,8 @@ test('artifact snapshots are settled in waves and only a new blob is buffered', 
 				entityKind: 'package',
 				entityId: `pkg-${pad(index)}`,
 				publishedCommit: `commit-${pad(index)}`,
+				// One source has a published commit but never built anything.
+				hasBundle: index === neverBundledIndex ? 0 : 1,
 			})),
 		}),
 		BUNDLE_ARTIFACTS_KV: kv,
@@ -1668,8 +1673,9 @@ test('artifact snapshots are settled in waves and only a new blob is buffered', 
 		summaryWritten: true,
 		artifactsProcessed: count,
 		blobsWritten: 1,
-		blobsReused: count - 2,
+		blobsReused: count - 3,
 		warnings: 1,
+		neverBundledSources: 1,
 	})
 	// Serial export persisted progress once per snapshot (20 here). Waves of
 	// 8 persist three times, plus the transition into the phase.
@@ -1690,7 +1696,7 @@ test('artifact snapshots are settled in waves and only a new blob is buffered', 
 	}
 	const expectedEntries = []
 	for (let position = 0; position < count; position += 1) {
-		if (position === missingIndex) continue
+		if (position === missingIndex || position === neverBundledIndex) continue
 		expectedEntries.push({
 			sourceId: `src-${pad(position)}`,
 			snapshotSha256: await sha256Hex(encode(snapshotFor(position))),
@@ -1704,9 +1710,15 @@ test('artifact snapshots are settled in waves and only a new blob is buffered', 
 	).toEqual(expectedEntries)
 	const summary = JSON.parse(await readText(stagingSummaryKey(day))) as {
 		warnings: Array<string>
+		neverBundledSources: Array<string>
 	}
+	// A snapshot that went missing is a warning. A source that never built
+	// anything has nothing to back up and is listed on its own.
 	expect(summary.warnings).toEqual([
 		`Missing source snapshot KV key ${kvKeyFor(missingIndex)} for source src-${pad(missingIndex)}`,
+	])
+	expect(summary.neverBundledSources).toEqual([
+		`src-${pad(neverBundledIndex)}@commit-${pad(neverBundledIndex)}`,
 	])
 })
 
@@ -1728,6 +1740,7 @@ test('artifact export resumes at the next wave after the tick budget runs out', 
 				entityKind: 'package',
 				entityId: `pkg-${pad(index)}`,
 				publishedCommit: 'commit-1',
+				hasBundle: 1,
 			})),
 		}),
 		BUNDLE_ARTIFACTS_KV: kv,
