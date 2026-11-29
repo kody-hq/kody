@@ -1,5 +1,13 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import * as Sentry from '@sentry/cloudflare'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import { z } from 'zod'
 import {
 	buildArtifactsGitAuth,
@@ -127,7 +135,11 @@ export function buildPublishGitNote(input: {
 }): KodyPublishGitNote {
 	return {
 		v: kodyPublishGitNoteVersion,
-		publishedAt: input.publishedAt ?? new Date().toISOString(),
+		publishedAt:
+			input.publishedAt ??
+			new Date(
+				Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+			).toISOString(),
 		publishedBy: input.publishedBy,
 		sourceId: input.source.id,
 		entityKind: input.source.entity_kind,
@@ -151,7 +163,14 @@ export function buildPublishGitNote(input: {
  * Without this, reads never find a note and `addNote` starts a parentless
  * notes commit whose force push drops every earlier note.
  */
-async function writeFetchedPublishGitNotesRef(input: {
+const gitNoteIo = <A>(operation: string, work: () => PromiseLike<A>) =>
+	outbound(operation, work, { timeout: Number.POSITIVE_INFINITY }).pipe(
+		Effect.mapError(outboundCause),
+	)
+
+const writeFetchedPublishGitNotesRef = Effect.fn(
+	'publish-git-notes.writeFetchedPublishGitNotesRef',
+)(function* (input: {
 	git: IsomorphicGit['git']
 	fs: Parameters<IsomorphicGit['git']['writeRef']>[0]['fs']
 	dir: string
@@ -159,16 +178,20 @@ async function writeFetchedPublishGitNotesRef(input: {
 }) {
 	const fetchHead = input.fetched?.fetchHead
 	if (!fetchHead) return
-	await input.git.writeRef({
-		fs: input.fs,
-		dir: input.dir,
-		ref: kodyPublishGitNotesRef,
-		value: fetchHead,
-		force: true,
-	})
-}
+	yield* gitNoteIo('Git.writeRef', () =>
+		input.git.writeRef({
+			fs: input.fs,
+			dir: input.dir,
+			ref: kodyPublishGitNotesRef,
+			value: fetchHead,
+			force: true,
+		}),
+	)
+})
 
-export async function writeAndPushPublishGitNote(input: {
+export const writeAndPushPublishGitNote = Effect.fn(
+	'publish-git-notes.writeAndPushPublishGitNote',
+)(function* (input: {
 	filesystem: PublishGitNoteFileSystem
 	dir: string
 	commitOid: string
@@ -180,95 +203,108 @@ export async function writeAndPushPublishGitNote(input: {
 	const fs = createIsomorphicGitFs(input.filesystem)
 	const remoteName = input.remoteName ?? 'source'
 	const onAuth = () => buildArtifactsGitAuth({ token: input.token })
-	const { git, http } = await loadIsomorphicGit()
+	const { git, http } = yield* legacy('loadIsomorphicGit', loadIsomorphicGit)
 	// External publish may release the ephemeral clone's `.git` before checks
 	// to free pack memory. Notes then run on a fresh workspace and must init
 	// plus fetch the published commit before addNote can resolve the oid.
-	const gitDirExists = await input.filesystem
-		.stat(`${input.dir}/.git`)
-		.then(() => true)
-		.catch(() => false)
+	const gitDirExists = yield* gitNoteIo('Workspace.stat', () =>
+		input.filesystem.stat(`${input.dir}/.git`),
+	).pipe(Effect.match({ onSuccess: () => true, onFailure: () => false }))
 	if (!gitDirExists) {
-		await git.init({
-			fs,
-			dir: input.dir,
-		})
-		await git.addRemote({
-			fs,
-			dir: input.dir,
-			remote: remoteName,
-			url: input.remote,
-		})
+		yield* gitNoteIo('Git.init', () =>
+			git.init({
+				fs,
+				dir: input.dir,
+			}),
+		)
+		yield* gitNoteIo('Git.addRemote', () =>
+			git.addRemote({
+				fs,
+				dir: input.dir,
+				remote: remoteName,
+				url: input.remote,
+			}),
+		)
 	}
-	let hasCommit = true
-	try {
-		await git.readCommit({
+	const hasCommit = yield* gitNoteIo('Git.readCommit', () =>
+		git.readCommit({
 			fs,
 			dir: input.dir,
 			oid: input.commitOid,
-		})
-	} catch {
-		hasCommit = false
-	}
+		}),
+	).pipe(Effect.match({ onSuccess: () => true, onFailure: () => false }))
 	if (!hasCommit) {
-		await git.fetch({
-			fs,
-			http,
-			dir: input.dir,
-			remote: remoteName,
-			url: input.remote,
-			ref: input.commitOid,
-			depth: 1,
-			singleBranch: true,
-			onAuth,
-		})
+		yield* gitNoteIo('Git.fetch.commit', () =>
+			git.fetch({
+				fs,
+				http,
+				dir: input.dir,
+				remote: remoteName,
+				url: input.remote,
+				ref: input.commitOid,
+				depth: 1,
+				singleBranch: true,
+				onAuth,
+			}),
+		)
 	}
-	try {
-		const fetched = await git.fetch({
+	yield* Effect.gen(function* () {
+		const fetched = yield* gitNoteIo('Git.fetch.notes', () =>
+			git.fetch({
+				fs,
+				http,
+				dir: input.dir,
+				remote: remoteName,
+				url: input.remote,
+				ref: kodyPublishGitNotesRef,
+				onAuth,
+			}),
+		)
+		yield* writeFetchedPublishGitNotesRef({
+			git,
+			fs,
+			dir: input.dir,
+			fetched,
+		})
+	}).pipe(
+		Effect.catch((error) =>
+			isMissingPublishGitNoteError(error) ? Effect.void : Effect.fail(error),
+		),
+	)
+	const noteText = yield* Effect.try({
+		try: () => `${JSON.stringify(input.note, null, 2)}\n`,
+		catch: (error) => error,
+	})
+	yield* gitNoteIo('Git.addNote', () =>
+		git.addNote({
+			fs,
+			dir: input.dir,
+			ref: kodyPublishGitNotesRef,
+			oid: input.commitOid,
+			note: noteText,
+			force: true,
+			author: kodyNoteAuthor,
+			committer: kodyNoteAuthor,
+		}),
+	)
+	yield* gitNoteIo('Git.push.notes', () =>
+		git.push({
 			fs,
 			http,
 			dir: input.dir,
 			remote: remoteName,
 			url: input.remote,
 			ref: kodyPublishGitNotesRef,
+			remoteRef: kodyPublishGitNotesRef,
+			force: true,
 			onAuth,
-		})
-		await writeFetchedPublishGitNotesRef({
-			git,
-			fs,
-			dir: input.dir,
-			fetched,
-		})
-	} catch (error) {
-		if (!isMissingPublishGitNoteError(error)) {
-			throw error
-		}
-	}
-	const noteText = `${JSON.stringify(input.note, null, 2)}\n`
-	await git.addNote({
-		fs,
-		dir: input.dir,
-		ref: kodyPublishGitNotesRef,
-		oid: input.commitOid,
-		note: noteText,
-		force: true,
-		author: kodyNoteAuthor,
-		committer: kodyNoteAuthor,
-	})
-	await git.push({
-		fs,
-		http,
-		dir: input.dir,
-		remote: remoteName,
-		url: input.remote,
-		ref: kodyPublishGitNotesRef,
-		remoteRef: kodyPublishGitNotesRef,
-		force: true,
-		onAuth,
-	})
-}
+		}),
+	)
+})
 
-export async function attachPublishGitNoteBestEffort(input: {
+export const attachPublishGitNoteBestEffort = Effect.fn(
+	'publish-git-notes.attachPublishGitNoteBestEffort',
+)(function* (input: {
 	filesystem: PublishGitNoteFileSystem
 	dir: string
 	commitOid: string
@@ -278,26 +314,28 @@ export async function attachPublishGitNoteBestEffort(input: {
 	note: KodyPublishGitNote
 	scope: string
 }) {
-	try {
-		await writeAndPushPublishGitNote(input)
-	} catch (error) {
-		Sentry.captureException(error, {
-			tags: { scope: input.scope },
-			extra: {
-				sourceId: input.note.sourceId,
-				commit: input.note.commit,
-				publishedBy: input.note.publishedBy,
-			},
-		})
-		console.warn('publish_git_note failed', {
-			scope: input.scope,
-			sourceId: input.note.sourceId,
-			commit: input.note.commit,
-			publishedBy: input.note.publishedBy,
-			error: getErrorMessage(error),
-		})
-	}
-}
+	yield* writeAndPushPublishGitNote(input).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				Sentry.captureException(error, {
+					tags: { scope: input.scope },
+					extra: {
+						sourceId: input.note.sourceId,
+						commit: input.note.commit,
+						publishedBy: input.note.publishedBy,
+					},
+				})
+				console.warn('publish_git_note failed', {
+					scope: input.scope,
+					sourceId: input.note.sourceId,
+					commit: input.note.commit,
+					publishedBy: input.note.publishedBy,
+					error: getErrorMessage(error),
+				})
+			}),
+		),
+	)
+})
 
 function isMissingPublishGitNoteError(error: unknown) {
 	if (
@@ -317,29 +355,38 @@ function isMissingPublishGitNoteError(error: unknown) {
 export function parsePublishGitNote(raw: string): KodyPublishGitNote | null {
 	const trimmed = raw.trim()
 	if (!trimmed) return null
-	try {
-		return kodyPublishGitNoteSchema.parse(JSON.parse(trimmed))
-	} catch {
-		return null
-	}
+	return Result.getOrNull(
+		Result.try(() => kodyPublishGitNoteSchema.parse(JSON.parse(trimmed))),
+	)
 }
 
-export async function readPublishGitNoteFromArtifactsRepo(input: {
+export const readPublishGitNoteFromArtifactsRepo = Effect.fn(
+	'publish-git-notes.readPublishGitNoteFromArtifactsRepo',
+)(function* (input: {
 	env: Env
 	repoId: string
 	commitOid: string
-}): Promise<{
-	found: boolean
-	commit: string
-	rawNote: string | null
-	note: KodyPublishGitNote | null
-}> {
-	const repo = await resolveArtifactSourceRepo(input.env, input.repoId)
-	const info = await repo.info()
+}): Effect.fn.Return<
+	{
+		found: boolean
+		commit: string
+		rawNote: string | null
+		note: KodyPublishGitNote | null
+	},
+	unknown
+> {
+	const repo = yield* legacy('resolveArtifactSourceRepo', () =>
+		resolveArtifactSourceRepo(input.env, input.repoId),
+	)
+	const info = yield* gitNoteIo('ArtifactRepo.info', () => repo.info())
 	if (!info?.remote) {
-		throw new Error('Artifact repo remote URL is unavailable.')
+		return yield* Effect.fail(
+			new Error('Artifact repo remote URL is unavailable.'),
+		)
 	}
-	const token = await repo.createToken('read', 300)
+	const token = yield* gitNoteIo('ArtifactRepo.createToken', () =>
+		repo.createToken('read', 300),
+	)
 	const remote = buildAuthenticatedArtifactsRemote({
 		remote: info.remote,
 		token: token.plaintext,
@@ -349,52 +396,48 @@ export async function readPublishGitNoteFromArtifactsRepo(input: {
 	// ephemeral FS walker on `lstat('/repo/.')` and pulled an unused branch tip.
 	const workspace = createEphemeralGitWorkspace()
 	const auth = buildArtifactsGitAuth({ token: token.plaintext })
-	const { git, http } = await loadIsomorphicGit()
-	await git.init({
-		fs: workspace.fs,
-		dir: workspace.dir,
-	})
-	await git.addRemote({
-		fs: workspace.fs,
-		dir: workspace.dir,
-		remote: 'origin',
-		url: remote,
-	})
-	try {
-		const fetched = await git.fetch({
+	const { git, http } = yield* legacy('loadIsomorphicGit', loadIsomorphicGit)
+	yield* gitNoteIo('Git.init', () =>
+		git.init({
 			fs: workspace.fs,
-			http,
+			dir: workspace.dir,
+		}),
+	)
+	yield* gitNoteIo('Git.addRemote', () =>
+		git.addRemote({
+			fs: workspace.fs,
 			dir: workspace.dir,
 			remote: 'origin',
-			ref: kodyPublishGitNotesRef,
-			onAuth() {
-				return auth
-			},
-		})
-		await writeFetchedPublishGitNotesRef({
+			url: remote,
+		}),
+	)
+	return yield* Effect.gen(function* () {
+		const fetched = yield* gitNoteIo('Git.fetch.notes', () =>
+			git.fetch({
+				fs: workspace.fs,
+				http,
+				dir: workspace.dir,
+				remote: 'origin',
+				ref: kodyPublishGitNotesRef,
+				onAuth() {
+					return auth
+				},
+			}),
+		)
+		yield* writeFetchedPublishGitNotesRef({
 			git,
 			fs: workspace.fs,
 			dir: workspace.dir,
 			fetched,
 		})
-	} catch (error) {
-		if (!isMissingPublishGitNoteError(error)) {
-			throw error
-		}
-		return {
-			found: false,
-			commit: input.commitOid,
-			rawNote: null,
-			note: null,
-		}
-	}
-	try {
-		const noteBytes = await git.readNote({
-			fs: workspace.fs,
-			dir: workspace.dir,
-			ref: kodyPublishGitNotesRef,
-			oid: input.commitOid,
-		})
+		const noteBytes = yield* gitNoteIo('Git.readNote', () =>
+			git.readNote({
+				fs: workspace.fs,
+				dir: workspace.dir,
+				ref: kodyPublishGitNotesRef,
+				oid: input.commitOid,
+			}),
+		)
 		const rawNote = new TextDecoder().decode(noteBytes)
 		return {
 			found: true,
@@ -402,15 +445,17 @@ export async function readPublishGitNoteFromArtifactsRepo(input: {
 			rawNote,
 			note: parsePublishGitNote(rawNote),
 		}
-	} catch (error) {
-		if (!isMissingPublishGitNoteError(error)) {
-			throw error
-		}
-		return {
-			found: false,
-			commit: input.commitOid,
-			rawNote: null,
-			note: null,
-		}
-	}
-}
+	}).pipe(
+		Effect.catch((error) => {
+			if (!isMissingPublishGitNoteError(error)) {
+				return Effect.fail(error)
+			}
+			return Effect.succeed({
+				found: false,
+				commit: input.commitOid,
+				rawNote: null,
+				note: null,
+			})
+		}),
+	)
+})

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import {
 	attachPublishPhaseTimings,
@@ -10,9 +11,11 @@ import {
 
 test('timePublishExternalPushPhase records stable capability field names', async () => {
 	const timings: PublishPhaseTimings = {}
-	await timePublishExternalPushPhase(
-		{ phase: 'checks/typecheck', timings },
-		async () => 'ok',
+	await Effect.runPromise(
+		timePublishExternalPushPhase(
+			{ phase: 'checks/typecheck', timings },
+			async () => 'ok',
+		),
 	)
 	expect(timings).toEqual({
 		checks_typecheck_ms: expect.any(Number),

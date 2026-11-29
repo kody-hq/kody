@@ -1,3 +1,11 @@
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+
 export const publishExternalPushPhaseNames = [
 	'clone',
 	'checks/typecheck',
@@ -78,7 +86,7 @@ export function mergePublishPhaseTimings(
 export function withPublishAttemptTotalMs(
 	timings: PublishPhaseTimings,
 	startedAt: number,
-	endedAt = Date.now(),
+	endedAt = Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
 ): PublishPhaseTimings {
 	return {
 		...timings,
@@ -120,7 +128,9 @@ export function logPublishExternalPushPhase(input: {
 	)
 }
 
-export async function timePublishExternalPushPhase<T>(
+export const timePublishExternalPushPhase = Effect.fn(
+	'publish-phase-timing.timePublishExternalPushPhase',
+)(function* <T>(
 	input: {
 		phase: PublishExternalPushPhase
 		sourceId?: string
@@ -128,28 +138,25 @@ export async function timePublishExternalPushPhase<T>(
 		timings?: PublishPhaseTimings
 	},
 	work: () => Promise<T>,
-): Promise<{ value: T; durationMs: number }> {
-	const startedAt = Date.now()
-	const finish = () => {
-		const durationMs = Date.now() - startedAt
-		logPublishExternalPushPhase({
-			phase: input.phase,
-			durationMs,
-			...(input.sourceId ? { sourceId: input.sourceId } : {}),
-			...(input.publishedCommit
-				? { publishedCommit: input.publishedCommit }
-				: {}),
-		})
-		if (input.timings) {
-			recordPublishPhaseTiming(input.timings, input.phase, durationMs)
-		}
-		return durationMs
+) {
+	const startedAt = yield* Clock.currentTimeMillis
+	const result = yield* Effect.result(
+		outbound('PublishExternalPush.phase', work, {
+			timeout: Number.POSITIVE_INFINITY,
+		}).pipe(Effect.mapError(outboundCause)),
+	)
+	const durationMs = (yield* Clock.currentTimeMillis) - startedAt
+	logPublishExternalPushPhase({
+		phase: input.phase,
+		durationMs,
+		...(input.sourceId ? { sourceId: input.sourceId } : {}),
+		...(input.publishedCommit
+			? { publishedCommit: input.publishedCommit }
+			: {}),
+	})
+	if (input.timings) {
+		recordPublishPhaseTiming(input.timings, input.phase, durationMs)
 	}
-	try {
-		const value = await work()
-		return { value, durationMs: finish() }
-	} catch (error) {
-		finish()
-		throw error
-	}
-}
+	if (Result.isFailure(result)) return yield* Effect.fail(result.failure)
+	return { value: result.success, durationMs }
+})

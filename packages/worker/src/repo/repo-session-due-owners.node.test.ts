@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -15,46 +16,60 @@ test('due-owners upsert, page, and delete stay one row per user', async () => {
 	const db = createD1FromSqlite(sqlite)
 	const now = new Date('2026-06-24T20:00:00.000Z')
 
-	await replaceRepoSessionDueOwner({
-		db,
-		userId: ownerIdFromStored('user-b'),
-		dueAt: '2026-06-24T21:00:00.000Z',
-		now,
-	})
-	await replaceRepoSessionDueOwner({
-		db,
-		userId: ownerIdFromStored('user-a'),
-		dueAt: '2026-06-24T19:00:00.000Z',
-		now,
-	})
-	await replaceRepoSessionDueOwner({
-		db,
-		userId: ownerIdFromStored('user-a'),
-		dueAt: '2026-06-24T18:00:00.000Z',
-		now,
-	})
+	await Effect.runPromise(
+		replaceRepoSessionDueOwner({
+			db,
+			userId: ownerIdFromStored('user-b'),
+			dueAt: '2026-06-24T21:00:00.000Z',
+			now,
+		}),
+	)
+	await Effect.runPromise(
+		replaceRepoSessionDueOwner({
+			db,
+			userId: ownerIdFromStored('user-a'),
+			dueAt: '2026-06-24T19:00:00.000Z',
+			now,
+		}),
+	)
+	await Effect.runPromise(
+		replaceRepoSessionDueOwner({
+			db,
+			userId: ownerIdFromStored('user-a'),
+			dueAt: '2026-06-24T18:00:00.000Z',
+			now,
+		}),
+	)
 
 	expect(
-		await listDueRepoSessionOwners({
-			db,
-			now,
-			limit: 10,
-		}),
+		await Effect.runPromise(
+			listDueRepoSessionOwners({
+				db,
+				now,
+				limit: 10,
+			}),
+		),
 	).toEqual([
 		{ userId: ownerIdFromStored('user-a'), dueAt: '2026-06-24T18:00:00.000Z' },
 	])
-	expect(await listRepoSessionDueOwnersPage({ db, limit: 10 })).toEqual([
+	expect(
+		await Effect.runPromise(listRepoSessionDueOwnersPage({ db, limit: 10 })),
+	).toEqual([
 		{ userId: ownerIdFromStored('user-a'), dueAt: '2026-06-24T18:00:00.000Z' },
 		{ userId: ownerIdFromStored('user-b'), dueAt: '2026-06-24T21:00:00.000Z' },
 	])
 
-	await replaceRepoSessionDueOwner({
-		db,
-		userId: ownerIdFromStored('user-a'),
-		dueAt: null,
-		now,
-	})
-	expect(await listRepoSessionDueOwnersPage({ db, limit: 10 })).toEqual([
+	await Effect.runPromise(
+		replaceRepoSessionDueOwner({
+			db,
+			userId: ownerIdFromStored('user-a'),
+			dueAt: null,
+			now,
+		}),
+	)
+	expect(
+		await Effect.runPromise(listRepoSessionDueOwnersPage({ db, limit: 10 })),
+	).toEqual([
 		{ userId: ownerIdFromStored('user-b'), dueAt: '2026-06-24T21:00:00.000Z' },
 	])
 })

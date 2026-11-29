@@ -1,3 +1,8 @@
+// effect-edge: dynamic worker evaluation budget requires a Promise callback
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { runQueueableDynamicWorkerWork } from '#worker/dynamic-worker-evaluation-budget.ts'
 import {
@@ -82,15 +87,17 @@ export type RepoLifecycleSubscriptionEnvelope = {
 	}
 }
 
-async function resolveRepoSubscriptionEntity(input: {
+const resolveRepoSubscriptionEntity = Effect.fn(
+	'package-subscriptions.resolveRepoSubscriptionEntity',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	source: EntitySourceRow
-}): Promise<RepoSubscriptionEntity> {
+}): Effect.fn.Return<RepoSubscriptionEntity, unknown> {
 	let name: string | null = null
 	let kodyId: string | null = null
 	switch (input.source.entity_kind) {
 		case 'repo': {
-			const userRepo = await getUserRepoById(input.env.APP_DB, {
+			const userRepo = yield* getUserRepoById(input.env.APP_DB, {
 				userId: input.source.user_id,
 				repoId: input.source.entity_id,
 			})
@@ -98,17 +105,21 @@ async function resolveRepoSubscriptionEntity(input: {
 			break
 		}
 		case 'package': {
-			const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-				userId: input.source.user_id,
-				packageId: input.source.entity_id,
-			})
+			const savedPackage = yield* legacy('getSavedPackageById', () =>
+				getSavedPackageById(input.env.APP_DB, {
+					userId: input.source.user_id,
+					packageId: input.source.entity_id,
+				}),
+			)
 			name = savedPackage?.name ?? null
 			kodyId = savedPackage?.kodyId ?? null
 			break
 		}
 		default: {
 			const exhaustive: never = input.source.entity_kind
-			throw new Error(`Unsupported entity kind: ${exhaustive}`)
+			return yield* Effect.fail(
+				new Error(`Unsupported entity kind: ${exhaustive}`),
+			)
 		}
 	}
 	return {
@@ -119,7 +130,7 @@ async function resolveRepoSubscriptionEntity(input: {
 		name,
 		kody_id: kodyId,
 	}
-}
+})
 
 function buildRepoPushedPayload(input: {
 	repo: RepoSubscriptionEntity
@@ -202,18 +213,25 @@ function buildSubscriptionIdempotencyKey(input: {
 	}
 }
 
-async function loadMatchingRepoSubscriptions(input: {
+const loadMatchingRepoSubscriptions = Effect.fn(
+	'package-subscriptions.loadMatchingRepoSubscriptions',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
 	baseUrl: string
 	userId: string
 	topic: RepoSubscriptionTopic
 }) {
-	try {
-		return await loadMatchingPackageSubscriptions(input)
-	} catch (error) {
-		return { subscriptions: [], discoveryErrors: [error] }
-	}
-}
+	return yield* legacy('loadMatchingPackageSubscriptions', () =>
+		loadMatchingPackageSubscriptions(input),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.succeed({
+				subscriptions: [],
+				discoveryErrors: [error],
+			}),
+		),
+	)
+})
 
 function buildEventParams(input: {
 	topic: RepoSubscriptionTopic
@@ -251,7 +269,9 @@ function buildEventParams(input: {
 	}
 }
 
-export async function dispatchRepoSubscriptionEvents(input: {
+export const dispatchRepoSubscriptionEvents = Effect.fn(
+	'package-subscriptions.dispatchRepoSubscriptionEvents',
+)(function* (input: {
 	env: Env
 	providerEvent: CloudflareArtifactsRepoEvent
 	source: EntitySourceRow
@@ -259,7 +279,7 @@ export async function dispatchRepoSubscriptionEvents(input: {
 }) {
 	const topic = topicForArtifactsRepoEvent(input.providerEvent)
 	const baseUrl = getAppBaseUrl({ env: input.env })
-	const repo = await resolveRepoSubscriptionEntity({
+	const repo = yield* resolveRepoSubscriptionEntity({
 		env: input.env,
 		source: input.source,
 	})
@@ -270,71 +290,83 @@ export async function dispatchRepoSubscriptionEvents(input: {
 	})
 
 	const { subscriptions, discoveryErrors } =
-		await loadMatchingRepoSubscriptions({
+		yield* loadMatchingRepoSubscriptions({
 			env: input.env,
 			baseUrl,
 			userId: input.source.user_id,
 			topic,
 		})
 
-	const settled = await runQueueableDynamicWorkerWork(
-		async () =>
-			await Promise.allSettled(
-				subscriptions.map(async ({ savedPackage }) => {
-					const response = await invokePackageSubscription({
-						env: input.env,
-						baseUrl,
-						savedPackage,
-						topic,
-						params: eventPayload as unknown as Record<string, unknown>,
-						idempotencyKey: buildSubscriptionIdempotencyKey({
-							topic,
-							repoId: input.source.repo_id,
-							packageId: savedPackage.id,
-							event: input.providerEvent,
-						}),
-						source: 'repo',
-						request: { kind: 'platform-event', sourceId: 'repo' },
-						waitUntil: input.waitUntil,
-					})
-					const retryableCode =
-						readPreExecutionPackageInvocationInfrastructureCode(response)
-					if (retryableCode) {
-						throw new Error(
-							`Retryable package invocation infrastructure response: ${retryableCode}.`,
-						)
-					}
-					return response
-				}),
+	const settled = yield* legacy('runQueueableDynamicWorkerWork', () =>
+		runQueueableDynamicWorkerWork(() =>
+			runEdge(
+				Effect.forEach(
+					subscriptions,
+					({ savedPackage }) =>
+						Effect.gen(function* () {
+							const response = yield* legacy('invokePackageSubscription', () =>
+								invokePackageSubscription({
+									env: input.env,
+									baseUrl,
+									savedPackage,
+									topic,
+									params: eventPayload as unknown as Record<string, unknown>,
+									idempotencyKey: buildSubscriptionIdempotencyKey({
+										topic,
+										repoId: input.source.repo_id,
+										packageId: savedPackage.id,
+										event: input.providerEvent,
+									}),
+									source: 'repo',
+									request: { kind: 'platform-event', sourceId: 'repo' },
+									waitUntil: input.waitUntil,
+								}),
+							)
+							const retryableCode =
+								readPreExecutionPackageInvocationInfrastructureCode(response)
+							if (retryableCode) {
+								return yield* Effect.fail(
+									new Error(
+										`Retryable package invocation infrastructure response: ${retryableCode}.`,
+									),
+								)
+							}
+							return response
+						}).pipe(Effect.result),
+					{ concurrency: 'unbounded' },
+				),
 			),
+		),
 	)
 
 	for (const result of settled) {
-		if (result.status === 'rejected') {
+		if (Result.isFailure(result)) {
 			console.error('repo-subscription-invoke-failed', {
 				topic,
 				repoId: input.source.repo_id,
-				error: result.reason,
+				error: result.failure,
 			})
 		}
 	}
 	if (discoveryErrors.length > 0) {
-		throw new Error('Repo package subscription discovery was incomplete.', {
-			cause: discoveryErrors[0],
-		})
+		return yield* Effect.fail(
+			new Error('Repo package subscription discovery was incomplete.', {
+				cause: discoveryErrors[0],
+			}),
+		)
 	}
-	const invocationError = settled.find(
-		(result): result is PromiseRejectedResult => result.status === 'rejected',
-	)
+	const invocationError = settled.find(Result.isFailure)
 	if (invocationError) {
-		throw new Error('Repo package subscription dispatch was incomplete.', {
-			cause: invocationError.reason,
-		})
+		return yield* Effect.fail(
+			new Error('Repo package subscription dispatch was incomplete.', {
+				cause: invocationError.failure,
+			}),
+		)
 	}
 	return settled.map((result) =>
-		result.status === 'fulfilled' ? result.value : null,
+		Result.isSuccess(result) ? result.success : null,
 	)
-}
+})
 
 export type ProcessArtifactsRepoEventResult =
 	| { outcome: 'invalid'; providerEvent: null }
@@ -349,11 +381,13 @@ export type ProcessArtifactsRepoEventResult =
 			source: EntitySourceRow
 	  }
 
-export async function processCloudflareArtifactsRepoEvent(input: {
+export const processCloudflareArtifactsRepoEvent = Effect.fn(
+	'package-subscriptions.processCloudflareArtifactsRepoEvent',
+)(function* (input: {
 	env: Env
 	body: unknown
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<ProcessArtifactsRepoEventResult> {
+}): Effect.fn.Return<ProcessArtifactsRepoEventResult, unknown> {
 	const providerEvent = parseCloudflareArtifactsRepoEvent(input.body)
 	if (!providerEvent) {
 		return { outcome: 'invalid', providerEvent: null }
@@ -376,17 +410,19 @@ export async function processCloudflareArtifactsRepoEvent(input: {
 	}
 
 	if (providerEvent.type === 'cf.artifacts.repo.pushed') {
-		await applyArtifactSourcePushToHeadCache({
-			env: input.env,
-			repoId: providerEvent.source.repoName,
-			ref: providerEvent.payload.ref,
-			after: providerEvent.payload.after,
-		})
+		const event = providerEvent
+		yield* legacy('applyArtifactSourcePushToHeadCache', () =>
+			applyArtifactSourcePushToHeadCache({
+				env: input.env,
+				repoId: providerEvent.source.repoName,
+				ref: event.payload.ref,
+				after: event.payload.after,
+			}),
+		)
 	}
 
-	const source = await getEntitySourceByRepoId(
-		input.env.APP_DB,
-		providerEvent.source.repoName,
+	const source = yield* legacy('getEntitySourceByRepoId', () =>
+		getEntitySourceByRepoId(input.env.APP_DB, providerEvent.source.repoName),
 	)
 	if (!source) {
 		return { outcome: 'unmatched', providerEvent }
@@ -398,28 +434,37 @@ export async function processCloudflareArtifactsRepoEvent(input: {
 		let defaultBranch: string | null = null
 		let headCommit: string | null = null
 		let headResolved = false
-		try {
-			// Live HEAD, not the KV cache: applyArtifactSourcePushToHeadCache
-			// already wrote payload.after into that entry for viewed repos.
-			const head = await resolveArtifactSourceHead(input.env, source.repo_id)
+		// Live HEAD, not the KV cache: applyArtifactSourcePushToHeadCache
+		// already wrote payload.after into that entry for viewed repos.
+		const liveHead = yield* legacy('resolveArtifactSourceHead', () =>
+			resolveArtifactSourceHead(input.env, source.repo_id),
+		).pipe(Effect.result)
+		if (Result.isSuccess(liveHead)) {
+			const head = liveHead.success
 			headResolved = true
 			const branch = head.branch.trim()
 			defaultBranch = branch.length > 0 ? branch : null
 			headCommit = head.commit
-		} catch (error) {
-			console.error('identity-icon-push-refresh-failed', source.repo_id, error)
-			try {
-				defaultBranch = await readCachedArtifactSourceBranch(
-					input.env,
-					source.repo_id,
-				)
-			} catch (fallbackError) {
-				console.error(
-					'follow-default-branch-lookup-failed',
-					source.repo_id,
-					fallbackError,
-				)
-			}
+		} else {
+			console.error(
+				'identity-icon-push-refresh-failed',
+				source.repo_id,
+				liveHead.failure,
+			)
+			defaultBranch = yield* legacy('readCachedArtifactSourceBranch', () =>
+				readCachedArtifactSourceBranch(input.env, source.repo_id),
+			).pipe(
+				Effect.catch((fallbackError) =>
+					Effect.sync(() => {
+						console.error(
+							'follow-default-branch-lookup-failed',
+							source.repo_id,
+							fallbackError,
+						)
+						return null
+					}),
+				),
+			)
 			if (!defaultBranch) {
 				console.error(
 					'follow-push-skipped-unknown-default-branch',
@@ -434,42 +479,51 @@ export async function processCloudflareArtifactsRepoEvent(input: {
 		const onDefaultBranchTip =
 			onDefaultBranch && headResolved && headCommit === after
 		if (onDefaultBranchTip && source.entity_kind === 'repo') {
-			try {
-				await refreshIdentityIconForSource({
+			yield* legacy('refreshIdentityIconForSource', () =>
+				refreshIdentityIconForSource({
 					env: input.env,
 					source,
 					iconCommit: after,
 					indexLiveHead: true,
-				})
-			} catch (error) {
-				console.error(
-					'identity-icon-push-refresh-failed',
-					source.repo_id,
-					error,
-				)
-			}
+				}),
+			).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						console.error(
+							'identity-icon-push-refresh-failed',
+							source.repo_id,
+							error,
+						)
+					}),
+				),
+			)
 		}
 		// Every non-delete push of the default branch is recorded, including
 		// a force-push or raced webhook whose `after` is no longer live HEAD.
 		// Icon refresh stays tip-only and its failure does not skip recording.
 		if (onDefaultBranch) {
-			try {
-				await recordFollowDefaultBranchPush({
+			const event = providerEvent
+			yield* legacy('recordFollowDefaultBranchPush', () =>
+				recordFollowDefaultBranchPush({
 					env: input.env,
 					source,
-					event: providerEvent,
-				})
-			} catch (error) {
-				console.error('follow-push-ingress-failed', source.repo_id, error)
-			}
+					event,
+				}),
+			).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						console.error('follow-push-ingress-failed', source.repo_id, error)
+					}),
+				),
+			)
 		}
 	}
 
-	await dispatchRepoSubscriptionEvents({
+	yield* dispatchRepoSubscriptionEvents({
 		env: input.env,
 		providerEvent,
 		source,
 		waitUntil: input.waitUntil,
 	})
 	return { outcome: 'dispatched', providerEvent, source }
-}
+})

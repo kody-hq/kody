@@ -1,4 +1,7 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
 import {
 	buildEntityRepoId,
 	hasArtifactsAccess,
@@ -30,9 +33,8 @@ function buildEntitySourceRow(input: {
 	indexedCommit?: string | null
 	manifestPath?: string
 	sourceRoot?: string
-	now?: string
+	now: string
 }): EntitySourceRow {
-	const now = input.now ?? new Date().toISOString()
 	return {
 		id: input.id ?? crypto.randomUUID(),
 		user_id: input.userId,
@@ -50,12 +52,14 @@ function buildEntitySourceRow(input: {
 		source_root: input.sourceRoot ?? '/',
 		last_external_check_at: null,
 		external_check_until: null,
-		created_at: now,
-		updated_at: now,
+		created_at: input.now,
+		updated_at: input.now,
 	}
 }
 
-export async function ensureEntitySource(input: {
+export const ensureEntitySource = Effect.fn(
+	'source-service.ensureEntitySource',
+)(function* (input: {
 	db: D1Database
 	env: Env
 	id?: string
@@ -68,18 +72,20 @@ export async function ensureEntitySource(input: {
 	requirePersistence?: boolean
 	/** Request-scoped phase timings; omitted when the caller does not collect. */
 	serverTiming?: Array<ServerTimingEntry>
-}): Promise<EnsuredEntitySource> {
+}): Effect.fn.Return<EnsuredEntitySource, unknown> {
 	const hasDbPrepare = hasAppDbBinding(input.db)
 	const hasArtifactsAccessResult = hasArtifactsAccess(input.env)
 	if (!hasDbPrepare || hasArtifactsAccessResult === false) {
 		if (input.requirePersistence) {
-			throw new Error(
-				`Repo-backed source persistence requires ${missingPersistenceRequirements(
-					{
-						hasDbPrepare,
-						hasArtifactsAccess: hasArtifactsAccessResult,
-					},
-				).join(' and ')}.`,
+			return yield* Effect.fail(
+				new Error(
+					`Repo-backed source persistence requires ${missingPersistenceRequirements(
+						{
+							hasDbPrepare,
+							hasArtifactsAccess: hasArtifactsAccessResult,
+						},
+					).join(' and ')}.`,
+				),
 			)
 		}
 		return buildEntitySourceRow({
@@ -90,18 +96,21 @@ export async function ensureEntitySource(input: {
 			repoId: input.repoId,
 			manifestPath: input.manifestPath,
 			sourceRoot: input.sourceRoot,
+			now: DateTime.formatIso(yield* DateTime.now),
 		})
 	}
-	const existing = await getEntitySourceByEntity(input.db, {
-		userId: input.userId,
-		entityKind: input.entityKind,
-		entityId: input.entityId,
-	})
+	const existing = yield* legacy('getEntitySourceByEntity', () =>
+		getEntitySourceByEntity(input.db, {
+			userId: input.userId,
+			entityKind: input.entityKind,
+			entityId: input.entityId,
+		}),
+	)
 	if (existing) {
-		const repoReady = await pushServerTiming(
-			input.serverTiming,
-			'artifacts-repo-ready',
-			() => ensureArtifactRepoReady(input.env, existing.repo_id),
+		const repoReady = yield* legacy('ensureArtifactRepoReady', () =>
+			pushServerTiming(input.serverTiming, 'artifacts-repo-ready', () =>
+				ensureArtifactRepoReady(input.env, existing.repo_id),
+			),
 		)
 		const source = repoReady.recreated
 			? {
@@ -112,12 +121,14 @@ export async function ensureEntitySource(input: {
 				}
 			: existing
 		if (repoReady.recreated) {
-			await updateEntitySource(input.db, {
-				id: existing.id,
-				userId: existing.user_id,
-				publishedCommit: null,
-				indexedCommit: null,
-			})
+			yield* legacy('updateEntitySource', () =>
+				updateEntitySource(input.db, {
+					id: existing.id,
+					userId: existing.user_id,
+					publishedCommit: null,
+					indexedCommit: null,
+				}),
+			)
 		}
 		return source
 	}
@@ -129,20 +140,23 @@ export async function ensureEntitySource(input: {
 		repoId: input.repoId,
 		manifestPath: input.manifestPath,
 		sourceRoot: input.sourceRoot,
+		now: DateTime.formatIso(yield* DateTime.now),
 	})
-	const repoReady = await pushServerTiming(
-		input.serverTiming,
-		'artifacts-repo-ready',
-		() => ensureArtifactRepoReady(input.env, row.repo_id),
+	const repoReady = yield* legacy('ensureArtifactRepoReady', () =>
+		pushServerTiming(input.serverTiming, 'artifacts-repo-ready', () =>
+			ensureArtifactRepoReady(input.env, row.repo_id),
+		),
 	)
-	await pushServerTiming(input.serverTiming, 'entity-source-insert', () =>
-		insertEntitySource(input.db, row),
+	yield* legacy('insertEntitySource', () =>
+		pushServerTiming(input.serverTiming, 'entity-source-insert', () =>
+			insertEntitySource(input.db, row),
+		),
 	)
 	return {
 		...row,
 		bootstrapAccess: repoReady.recreated ? repoReady.bootstrapAccess : null,
 	}
-}
+})
 
 function hasAppDbBinding(db: D1Database | null | undefined) {
 	return typeof db?.prepare === 'function'

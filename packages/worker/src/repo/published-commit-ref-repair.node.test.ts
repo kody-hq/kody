@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 
@@ -75,13 +76,13 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 }))
 vi.mock('./published-source-sync.ts', () => ({
 	syncWorkspaceFiles: (...args: Array<unknown>) =>
-		mocks.syncWorkspaceFiles(...args),
+		Effect.promise(async () => mocks.syncWorkspaceFiles(...args)),
 }))
 vi.mock('./repo-sessions.ts', () => ({
 	listRepoSessionsBySource: (...args: Array<unknown>) =>
-		mocks.listRepoSessionsBySource(...args),
+		Effect.promise(async () => mocks.listRepoSessionsBySource(...args)),
 	updateRepoSession: (...args: Array<unknown>) =>
-		mocks.updateRepoSession(...args),
+		Effect.promise(async () => mocks.updateRepoSession(...args)),
 }))
 
 const { runPublishedCommitRefRepair, isPublishedCommitAdvertised } =
@@ -228,11 +229,13 @@ test('dry-run classifies packages without writing anything', async () => {
 		.mockResolvedValueOnce({ files: snapshotFiles })
 		.mockResolvedValueOnce(null)
 
-	const result = await runPublishedCommitRefRepair({
-		env,
-		baseUrl: 'https://kody.test',
-		rebuildArtifacts,
-	})
+	const result = await Effect.runPromise(
+		runPublishedCommitRefRepair({
+			env,
+			baseUrl: 'https://kody.test',
+			rebuildArtifacts,
+		}),
+	)
 
 	expect(result).toMatchObject({
 		dryRun: true,
@@ -257,12 +260,14 @@ test('dry-run classifies packages without writing anything', async () => {
 
 test('apply requires explicit package ids', async () => {
 	await expect(
-		runPublishedCommitRefRepair({
-			env,
-			baseUrl: 'https://kody.test',
-			dryRun: false,
-			rebuildArtifacts,
-		}),
+		Effect.runPromise(
+			runPublishedCommitRefRepair({
+				env,
+				baseUrl: 'https://kody.test',
+				dryRun: false,
+				rebuildArtifacts,
+			}),
+		),
 	).rejects.toThrow('Apply requires explicit packageIds')
 	expect(mocks.listSavedPackagesPage).not.toHaveBeenCalled()
 })
@@ -270,13 +275,15 @@ test('apply requires explicit package ids', async () => {
 test('apply backs up, fast-forwards with the snapshot tree, confirms refs, then moves pointers', async () => {
 	mocks.listSavedPackagesPage.mockResolvedValueOnce([savedPackage()])
 
-	const result = await runPublishedCommitRefRepair({
-		env,
-		baseUrl: 'https://kody.test',
-		dryRun: false,
-		packageIds: ['package-1'],
-		rebuildArtifacts,
-	})
+	const result = await Effect.runPromise(
+		runPublishedCommitRefRepair({
+			env,
+			baseUrl: 'https://kody.test',
+			dryRun: false,
+			packageIds: ['package-1'],
+			rebuildArtifacts,
+		}),
+	)
 
 	expect(result.repaired).toBe(1)
 	expect(result.outcomes[0]).toMatchObject({
@@ -328,13 +335,15 @@ test('apply leaves published pointers alone when the repaired ref is not confirm
 		new Error('The source repo did not confirm the push'),
 	)
 
-	const result = await runPublishedCommitRefRepair({
-		env,
-		baseUrl: 'https://kody.test',
-		dryRun: false,
-		packageIds: ['package-1'],
-		rebuildArtifacts,
-	})
+	const result = await Effect.runPromise(
+		runPublishedCommitRefRepair({
+			env,
+			baseUrl: 'https://kody.test',
+			dryRun: false,
+			packageIds: ['package-1'],
+			rebuildArtifacts,
+		}),
+	)
 
 	expect(result.failed).toBe(1)
 	expect(result.outcomes[0]?.error).toContain('did not confirm')
@@ -349,13 +358,15 @@ test('apply refuses to advance published_commit if it moved during repair', asyn
 		.mockResolvedValueOnce(sourceRow())
 		.mockResolvedValueOnce(sourceRow({ published_commit: 'd'.repeat(40) }))
 
-	const result = await runPublishedCommitRefRepair({
-		env,
-		baseUrl: 'https://kody.test',
-		dryRun: false,
-		packageIds: ['package-1'],
-		rebuildArtifacts,
-	})
+	const result = await Effect.runPromise(
+		runPublishedCommitRefRepair({
+			env,
+			baseUrl: 'https://kody.test',
+			dryRun: false,
+			packageIds: ['package-1'],
+			rebuildArtifacts,
+		}),
+	)
 
 	expect(result.failed).toBe(1)
 	expect(result.outcomes[0]?.error).toContain('published_commit moved')
@@ -366,13 +377,15 @@ test('apply never repairs a package whose published commit is reachable', async 
 	mocks.listSavedPackagesPage.mockResolvedValueOnce([savedPackage()])
 	mocks.git.readCommit.mockResolvedValue({ oid: lostCommit })
 
-	const result = await runPublishedCommitRefRepair({
-		env,
-		baseUrl: 'https://kody.test',
-		dryRun: false,
-		packageIds: ['package-1'],
-		rebuildArtifacts,
-	})
+	const result = await Effect.runPromise(
+		runPublishedCommitRefRepair({
+			env,
+			baseUrl: 'https://kody.test',
+			dryRun: false,
+			packageIds: ['package-1'],
+			rebuildArtifacts,
+		}),
+	)
 
 	expect(result).toMatchObject({ consistent: 1, repaired: 0 })
 	expect(kvPut).not.toHaveBeenCalled()
@@ -390,11 +403,13 @@ test('scan skips packages whose owner is mid-deletion or deleted', async () => {
 		async (_db: unknown, sourceId: string) =>
 			sourceRow({ id: sourceId, published_commit: lostCommit }),
 	)
-	const result = await runPublishedCommitRefRepair({
-		env,
-		baseUrl: 'https://kody.test',
-		rebuildArtifacts,
-	})
+	const result = await Effect.runPromise(
+		runPublishedCommitRefRepair({
+			env,
+			baseUrl: 'https://kody.test',
+			rebuildArtifacts,
+		}),
+	)
 	expect(mocks.listOwnerIdsPendingDeletion).toHaveBeenCalledWith(env.APP_DB, [
 		ownerUserId,
 		deletingOwner,
@@ -418,13 +433,15 @@ test('apply with explicit ids still skips a package whose owner is being deleted
 		savedPackage('pkg-deleting', 'src-deleting', deletingOwner),
 	])
 	mocks.listOwnerIdsPendingDeletion.mockResolvedValue(new Set([deletingOwner]))
-	const result = await runPublishedCommitRefRepair({
-		env,
-		baseUrl: 'https://kody.test',
-		dryRun: false,
-		packageIds: ['pkg-deleting'],
-		rebuildArtifacts,
-	})
+	const result = await Effect.runPromise(
+		runPublishedCommitRefRepair({
+			env,
+			baseUrl: 'https://kody.test',
+			dryRun: false,
+			packageIds: ['pkg-deleting'],
+			rebuildArtifacts,
+		}),
+	)
 	expect(result.skippedOwnerDeleting).toBe(1)
 	expect(result.scannedPackages).toBe(0)
 	expect(result.repaired + result.failed).toBe(0)

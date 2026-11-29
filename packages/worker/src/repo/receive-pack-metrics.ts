@@ -10,6 +10,8 @@
  * Nothing here touches D1 in production and nothing here throws.
  */
 
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import {
 	repoPushQueueAttemptsHeader,
 	repoPushQueueDepthHeader,
@@ -145,32 +147,41 @@ function directWaitMs(
 	return outcome.kind === 'busy' ? elapsedMs : 0
 }
 
-export async function recordReceivePackMetrics(input: {
+export const recordReceivePackMetrics = Effect.fn(
+	'receive-pack-metrics.recordReceivePackMetrics',
+)(function* (input: {
 	env: UsageEnv & FeatureFlagExposureEnv
 	ownerId: string
 	metrics: ReceivePackMetrics
 	/** Present when the flag was evaluated (the queue binding exists). */
 	evaluation: FeatureFlagEvaluation | null
-}): Promise<void> {
-	const { metrics } = input
-	await Promise.all([
-		recordUsage(input.env, {
-			userId: input.ownerId,
-			eventType: 'git_push',
-			entityId: metrics.path,
-			durationMs: metrics.durationMs,
-			outcome: metrics.outcome.kind === 'ok' ? 'success' : 'error',
-			errorName: metrics.outcome.errorName,
-			waitMs: metrics.waitMs,
-			queueDepth: metrics.queueDepth,
-			attempts: metrics.attempts,
-		}),
-		input.evaluation
-			? recordRepoPushOwnersFlagExposure({
-					env: input.env,
-					ownerId: input.ownerId,
-					evaluation: input.evaluation,
-				})
-			: undefined,
-	])
-}
+}) {
+	const { metrics, evaluation } = input
+	yield* Effect.all(
+		[
+			legacy('recordUsage', () =>
+				recordUsage(input.env, {
+					userId: input.ownerId,
+					eventType: 'git_push',
+					entityId: metrics.path,
+					durationMs: metrics.durationMs,
+					outcome: metrics.outcome.kind === 'ok' ? 'success' : 'error',
+					errorName: metrics.outcome.errorName,
+					waitMs: metrics.waitMs,
+					queueDepth: metrics.queueDepth,
+					attempts: metrics.attempts,
+				}),
+			),
+			evaluation
+				? legacy('recordRepoPushOwnersFlagExposure', () =>
+						recordRepoPushOwnersFlagExposure({
+							env: input.env,
+							ownerId: input.ownerId,
+							evaluation,
+						}),
+					)
+				: Effect.void,
+		],
+		{ concurrency: 'unbounded' },
+	)
+})

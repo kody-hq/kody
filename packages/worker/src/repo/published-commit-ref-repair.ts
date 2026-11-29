@@ -1,3 +1,12 @@
+// effect-edge: Artifacts retry helper expects a Promise callback
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listOwnerIdsPendingDeletion } from '#worker/account/owner-deletion-state.ts'
@@ -123,272 +132,328 @@ export function isPublishedCommitAdvertised(input: {
 	)
 }
 
-async function inspectRemote(input: {
-	env: Env
-	source: EntitySourceRow
-	publishedCommit: string
-	scope: 'read' | 'write'
-	keepWorkspace: boolean
-}): Promise<RemoteInspection> {
-	const repo = await resolveExistingArtifactSourceRepo(
-		input.env,
-		input.source.repo_id,
+const repairIo = <A>(operation: string, work: () => PromiseLike<A>) =>
+	outbound(operation, work, { timeout: Number.POSITIVE_INFINITY }).pipe(
+		Effect.mapError(outboundCause),
 	)
-	if (!repo) {
-		throw new Error(`Artifact repo "${input.source.repo_id}" was not found.`)
-	}
-	const info = await repo.info()
-	if (!info?.remote) {
-		throw new Error('Artifact repo remote URL is unavailable.')
-	}
-	const token = (
-		await repo.createToken(input.scope, input.scope === 'write' ? 1800 : 300)
-	).plaintext
-	const defaultBranch = info.defaultBranch || 'main'
-	const refs = (
-		await listArtifactServerRefs({ remote: info.remote, token })
-	).filter((entry): entry is { ref: string; oid: string } =>
-		Boolean(entry.ref && entry.oid),
-	)
-	const defaultBranchHead =
-		refs.find((entry) => entry.ref === toFullBranchRef(defaultBranch))?.oid ??
-		null
-	if (
-		isPublishedCommitAdvertised({
-			refs,
-			publishedCommit: input.publishedCommit,
-		}) &&
-		!input.keepWorkspace
-	) {
+
+const inspectRemote = Effect.fn('published-commit-ref-repair.inspectRemote')(
+	function* (input: {
+		env: Env
+		source: EntitySourceRow
+		publishedCommit: string
+		scope: 'read' | 'write'
+		keepWorkspace: boolean
+	}): Effect.fn.Return<RemoteInspection, unknown> {
+		const repo = yield* legacy('resolveExistingArtifactSourceRepo', () =>
+			resolveExistingArtifactSourceRepo(input.env, input.source.repo_id),
+		)
+		if (!repo) {
+			return yield* Effect.fail(
+				new Error(`Artifact repo "${input.source.repo_id}" was not found.`),
+			)
+		}
+		const info = yield* repairIo('repo.info', () => repo.info())
+		if (!info?.remote) {
+			return yield* Effect.fail(
+				new Error('Artifact repo remote URL is unavailable.'),
+			)
+		}
+		const { remote } = info
+		const token = (yield* repairIo('repo.createToken', () =>
+			repo.createToken(input.scope, input.scope === 'write' ? 1800 : 300),
+		)).plaintext
+		const defaultBranch = info.defaultBranch || 'main'
+		const refs = (yield* legacy('listArtifactServerRefs', () =>
+			listArtifactServerRefs({ remote, token }),
+		)).filter((entry): entry is { ref: string; oid: string } =>
+			Boolean(entry.ref && entry.oid),
+		)
+		const defaultBranchHead =
+			refs.find((entry) => entry.ref === toFullBranchRef(defaultBranch))?.oid ??
+			null
+		if (
+			isPublishedCommitAdvertised({
+				refs,
+				publishedCommit: input.publishedCommit,
+			}) &&
+			!input.keepWorkspace
+		) {
+			return {
+				remote: info.remote,
+				token,
+				defaultBranch,
+				defaultBranchHead,
+				refs,
+				reachable: true,
+				workspace: null,
+				gitApi: null,
+			}
+		}
+		// Walk every advertised branch's history: a published commit that is an
+		// ancestor of some tip (for example HEAD ahead after a git-lane push) is
+		// still durable.
+		const gitApi = yield* legacy('loadIsomorphicGit', () => loadIsomorphicGit())
+		const { git, http } = gitApi
+		const auth = buildArtifactsGitAuth({ token })
+		const workspace = yield* legacy('runArtifactsGitWithRetry', () =>
+			runArtifactsGitWithRetry(() =>
+				runEdge(
+					Effect.gen(function* () {
+						const next = createEphemeralGitWorkspace()
+						yield* repairIo('git.init', () =>
+							git.init({ fs: next.fs, dir: next.dir }),
+						)
+						yield* repairIo('git.addRemote', () =>
+							git.addRemote({
+								fs: next.fs,
+								dir: next.dir,
+								remote: 'origin',
+								url: buildAuthenticatedArtifactsRemote({ remote, token }),
+							}),
+						)
+						yield* repairIo('git.fetch', () =>
+							git.fetch({
+								fs: next.fs,
+								http,
+								dir: next.dir,
+								remote: 'origin',
+								singleBranch: false,
+								tags: false,
+								onAuth: () => auth,
+							}),
+						)
+						return next
+					}),
+				),
+			),
+		)
+		const reachable = yield* repairIo('git.readCommit', () =>
+			git.readCommit({
+				fs: workspace.fs,
+				dir: workspace.dir,
+				oid: input.publishedCommit,
+			}),
+		).pipe(Effect.match({ onSuccess: () => true, onFailure: () => false }))
 		return {
 			remote: info.remote,
 			token,
 			defaultBranch,
 			defaultBranchHead,
 			refs,
-			reachable: true,
-			workspace: null,
-			gitApi: null,
+			reachable,
+			workspace,
+			gitApi,
 		}
-	}
-	// Walk every advertised branch's history: a published commit that is an
-	// ancestor of some tip (for example HEAD ahead after a git-lane push) is
-	// still durable.
-	const gitApi = await loadIsomorphicGit()
-	const { git, http } = gitApi
-	const auth = buildArtifactsGitAuth({ token })
-	const workspace = await runArtifactsGitWithRetry(async () => {
-		const next = createEphemeralGitWorkspace()
-		await git.init({ fs: next.fs, dir: next.dir })
-		await git.addRemote({
-			fs: next.fs,
-			dir: next.dir,
-			remote: 'origin',
-			url: buildAuthenticatedArtifactsRemote({ remote: info.remote, token }),
-		})
-		await git.fetch({
-			fs: next.fs,
-			http,
-			dir: next.dir,
-			remote: 'origin',
-			singleBranch: false,
-			tags: false,
-			onAuth: () => auth,
-		})
-		return next
-	})
-	let reachable = false
-	try {
-		await git.readCommit({
-			fs: workspace.fs,
-			dir: workspace.dir,
-			oid: input.publishedCommit,
-		})
-		reachable = true
-	} catch {
-		reachable = false
-	}
-	return {
-		remote: info.remote,
-		token,
-		defaultBranch,
-		defaultBranchHead,
-		refs,
-		reachable,
-		workspace,
-		gitApi,
-	}
-}
+	},
+)
 
 /**
  * Apply the repair for one package source. Callers must have classified it
  * as `repairable` in the same run.
  */
-async function applyRepair(input: {
-	env: Env
-	baseUrl: string
-	source: EntitySourceRow
-	publishedCommit: string
-	inspection: RemoteInspection
-	files: Record<string, string>
-	rebuildArtifacts: (input: {
-		sourceId: string
-		userId: OwnerId
+const applyRepair = Effect.fn('published-commit-ref-repair.applyRepair')(
+	function* (input: {
+		env: Env
+		baseUrl: string
+		source: EntitySourceRow
 		publishedCommit: string
-	}) => Promise<void>
-}): Promise<{
-	repairedCommit: string
-	movedSessionIds: Array<string>
-	backupKey: string
-}> {
-	const { inspection, source } = input
-	const kv = input.env.BUNDLE_ARTIFACTS_KV
-	if (!kv) throw new Error('BUNDLE_ARTIFACTS_KV binding is required.')
-	if (!inspection.workspace || !inspection.gitApi) {
-		throw new Error('Repair needs a fetched workspace.')
-	}
-	if (!inspection.defaultBranchHead) {
-		throw new Error(
-			`Default branch "${inspection.defaultBranch}" has no tip to build on.`,
+		inspection: RemoteInspection
+		files: Record<string, string>
+		rebuildArtifacts: (input: {
+			sourceId: string
+			userId: OwnerId
+			publishedCommit: string
+		}) => Promise<void>
+	}): Effect.fn.Return<
+		{
+			repairedCommit: string
+			movedSessionIds: Array<string>
+			backupKey: string
+		},
+		unknown
+	> {
+		const { inspection, source } = input
+		const kv = input.env.BUNDLE_ARTIFACTS_KV
+		if (!kv)
+			return yield* Effect.fail(
+				new Error('BUNDLE_ARTIFACTS_KV binding is required.'),
+			)
+		if (!inspection.workspace || !inspection.gitApi) {
+			return yield* Effect.fail(new Error('Repair needs a fetched workspace.'))
+		}
+		const { defaultBranchHead } = inspection
+		if (!defaultBranchHead) {
+			return yield* Effect.fail(
+				new Error(
+					`Default branch "${inspection.defaultBranch}" has no tip to build on.`,
+				),
+			)
+		}
+		const sessions = yield* listRepoSessionsBySource(input.env, {
+			userId: source.user_id as OwnerId,
+			sourceId: source.id,
+		})
+		const affectedSessions = sessions.filter(
+			(session) =>
+				session.base_commit === input.publishedCommit ||
+				session.last_checkpoint_commit === input.publishedCommit,
 		)
-	}
-	const sessions = await listRepoSessionsBySource(input.env, {
-		userId: source.user_id as OwnerId,
-		sourceId: source.id,
-	})
-	const affectedSessions = sessions.filter(
-		(session) =>
-			session.base_commit === input.publishedCommit ||
-			session.last_checkpoint_commit === input.publishedCommit,
-	)
-	// 1. Back up the current records and ref advertisement before any write.
-	const at = new Date().toISOString()
-	const backupKey = buildPublishedCommitRefRepairBackupKey({
-		sourceId: source.id,
-		publishedCommit: input.publishedCommit,
-		at,
-	})
-	await kv.put(
-		backupKey,
-		JSON.stringify({
-			version: 1,
-			createdAt: at,
-			source,
-			defaultBranch: inspection.defaultBranch,
-			defaultBranchHead: inspection.defaultBranchHead,
-			refs: inspection.refs,
-			sessions: affectedSessions,
-			snapshotPublishedCommit: input.publishedCommit,
-		}),
-	)
-	// 2. Commit the published snapshot tree on top of the current tip.
-	const { git, http } = inspection.gitApi
-	const workspace = inspection.workspace
-	await git.branch({
-		fs: workspace.fs,
-		dir: workspace.dir,
-		ref: repairBranch,
-		object: inspection.defaultBranchHead,
-		checkout: true,
-		force: true,
-	})
-	await git.checkout({
-		fs: workspace.fs,
-		dir: workspace.dir,
-		ref: repairBranch,
-		force: true,
-	})
-	await syncWorkspaceFiles({
-		git,
-		filesystem: workspace.filesystem,
-		fs: workspace.fs,
-		dir: workspace.dir,
-		files: input.files,
-	})
-	const repairedCommit = await git.commit({
-		fs: workspace.fs,
-		dir: workspace.dir,
-		message: `Restore published source ${input.publishedCommit}\n\nThe published commit was not reachable from any ref. This commit restores\nits tree from the published source snapshot.\n`,
-		author: repairCommitAuthor,
-		committer: repairCommitAuthor,
-	})
-	// 3. Fast-forward the default branch (never force) and confirm it landed.
-	const auth = buildArtifactsGitAuth({ token: inspection.token })
-	await git.push({
-		fs: workspace.fs,
-		http,
-		dir: workspace.dir,
-		remote: 'origin',
-		ref: repairBranch,
-		remoteRef: inspection.defaultBranch,
-		onAuth: () => auth,
-	})
-	await confirmRemoteRefAtCommit({
-		remote: inspection.remote,
-		token: inspection.token,
-		ref: inspection.defaultBranch,
-		commit: repairedCommit,
-	})
-	// 4. Move session branches and records that pointed at the lost commit.
-	const movedSessionIds: Array<string> = []
-	for (const session of affectedSessions) {
-		if (session.session_branch) {
-			await git.push({
+		// 1. Back up the current records and ref advertisement before any write.
+		const at = DateTime.formatIso(yield* DateTime.now)
+		const backupKey = buildPublishedCommitRefRepairBackupKey({
+			sourceId: source.id,
+			publishedCommit: input.publishedCommit,
+			at,
+		})
+		yield* repairIo('kv.put', () =>
+			kv.put(
+				backupKey,
+				JSON.stringify({
+					version: 1,
+					createdAt: at,
+					source,
+					defaultBranch: inspection.defaultBranch,
+					defaultBranchHead: inspection.defaultBranchHead,
+					refs: inspection.refs,
+					sessions: affectedSessions,
+					snapshotPublishedCommit: input.publishedCommit,
+				}),
+			),
+		)
+		// 2. Commit the published snapshot tree on top of the current tip.
+		const { git, http } = inspection.gitApi
+		const workspace = inspection.workspace
+		yield* repairIo('git.branch', () =>
+			git.branch({
+				fs: workspace.fs,
+				dir: workspace.dir,
+				ref: repairBranch,
+				object: defaultBranchHead,
+				checkout: true,
+				force: true,
+			}),
+		)
+		yield* repairIo('git.checkout', () =>
+			git.checkout({
+				fs: workspace.fs,
+				dir: workspace.dir,
+				ref: repairBranch,
+				force: true,
+			}),
+		)
+		yield* syncWorkspaceFiles({
+			git,
+			filesystem: workspace.filesystem,
+			fs: workspace.fs,
+			dir: workspace.dir,
+			files: input.files,
+		})
+		const repairedCommit = yield* repairIo('git.commit', () =>
+			git.commit({
+				fs: workspace.fs,
+				dir: workspace.dir,
+				message: `Restore published source ${input.publishedCommit}\n\nThe published commit was not reachable from any ref. This commit restores\nits tree from the published source snapshot.\n`,
+				author: repairCommitAuthor,
+				committer: repairCommitAuthor,
+			}),
+		)
+		// 3. Fast-forward the default branch (never force) and confirm it landed.
+		const auth = buildArtifactsGitAuth({ token: inspection.token })
+		yield* repairIo('git.push', () =>
+			git.push({
 				fs: workspace.fs,
 				http,
 				dir: workspace.dir,
 				remote: 'origin',
 				ref: repairBranch,
-				remoteRef: session.session_branch,
-				force: true,
+				remoteRef: inspection.defaultBranch,
 				onAuth: () => auth,
-			})
-			await confirmRemoteRefAtCommit({
+			}),
+		)
+		yield* legacy('confirmRemoteRefAtCommit', () =>
+			confirmRemoteRefAtCommit({
 				remote: inspection.remote,
 				token: inspection.token,
-				ref: session.session_branch,
+				ref: inspection.defaultBranch,
 				commit: repairedCommit,
-			})
-		}
-		await updateRepoSession(input.env, {
-			id: session.id,
-			userId: session.user_id,
-			...(session.base_commit === input.publishedCommit
-				? { baseCommit: repairedCommit }
-				: {}),
-			...(session.last_checkpoint_commit === input.publishedCommit
-				? { lastCheckpointCommit: repairedCommit }
-				: {}),
-		})
-		movedSessionIds.push(session.id)
-	}
-	// 5. Advance published_commit only if nobody published meanwhile.
-	const live = await getEntitySourceById(input.env.APP_DB, source.id)
-	if (live?.published_commit !== input.publishedCommit) {
-		throw new Error(
-			`published_commit moved to "${live?.published_commit ?? 'none'}" during repair; the default branch now holds ${repairedCommit}. Re-run the scan.`,
+			}),
 		)
-	}
-	await finalizePublishedEntitySource({
-		env: input.env,
-		source: live,
-		publishedCommit: repairedCommit,
-		files: input.files,
-		baseUrl: live.source_root,
-		rebuildPackageArtifacts: false,
-		// Repair re-points the already published tree; a package lock blocks
-		// new content, not restoring what is already live.
-		allowLockedPublish: true,
-	})
-	await input.rebuildArtifacts({
-		sourceId: live.id,
-		userId: live.user_id as OwnerId,
-		publishedCommit: repairedCommit,
-	})
-	return { repairedCommit, movedSessionIds, backupKey }
-}
+		// 4. Move session branches and records that pointed at the lost commit.
+		const movedSessionIds: Array<string> = []
+		for (const session of affectedSessions) {
+			if (session.session_branch) {
+				yield* repairIo('git.push', () =>
+					git.push({
+						fs: workspace.fs,
+						http,
+						dir: workspace.dir,
+						remote: 'origin',
+						ref: repairBranch,
+						remoteRef: session.session_branch,
+						force: true,
+						onAuth: () => auth,
+					}),
+				)
+				yield* legacy('confirmRemoteRefAtCommit', () =>
+					confirmRemoteRefAtCommit({
+						remote: inspection.remote,
+						token: inspection.token,
+						ref: session.session_branch,
+						commit: repairedCommit,
+					}),
+				)
+			}
+			yield* updateRepoSession(input.env, {
+				id: session.id,
+				userId: session.user_id,
+				...(session.base_commit === input.publishedCommit
+					? { baseCommit: repairedCommit }
+					: {}),
+				...(session.last_checkpoint_commit === input.publishedCommit
+					? { lastCheckpointCommit: repairedCommit }
+					: {}),
+			})
+			movedSessionIds.push(session.id)
+		}
+		// 5. Advance published_commit only if nobody published meanwhile.
+		const live = yield* legacy('getEntitySourceById', () =>
+			getEntitySourceById(input.env.APP_DB, source.id),
+		)
+		if (live?.published_commit !== input.publishedCommit) {
+			return yield* Effect.fail(
+				new Error(
+					`published_commit moved to "${live?.published_commit ?? 'none'}" during repair; the default branch now holds ${repairedCommit}. Re-run the scan.`,
+				),
+			)
+		}
+		yield* legacy('finalizePublishedEntitySource', () =>
+			finalizePublishedEntitySource({
+				env: input.env,
+				source: live,
+				publishedCommit: repairedCommit,
+				files: input.files,
+				baseUrl: live.source_root,
+				rebuildPackageArtifacts: false,
+				// Repair re-points the already published tree; a package lock blocks
+				// new content, not restoring what is already live.
+				allowLockedPublish: true,
+			}),
+		)
+		yield* repairIo('input.rebuildArtifacts', () =>
+			input.rebuildArtifacts({
+				sourceId: live.id,
+				userId: live.user_id as OwnerId,
+				publishedCommit: repairedCommit,
+			}),
+		)
+		return { repairedCommit, movedSessionIds, backupKey }
+	},
+)
 
-async function listCandidatePackages(input: {
+const listCandidatePackages = Effect.fn(
+	'published-commit-ref-repair.listCandidatePackages',
+)(function* (input: {
 	env: Env
 	afterId: string | null
 	limit: number
@@ -398,21 +463,27 @@ async function listCandidatePackages(input: {
 	const skippedOwnerDeleting: Array<SavedPackageRecord> = []
 	let cursor = input.afterId
 	for (let pages = 1; ; pages += 1) {
-		const page = await listSavedPackagesPage(input.env.APP_DB, {
-			afterId: cursor,
-			limit: scanPageSize,
-		})
+		const page = yield* legacy('listSavedPackagesPage', () =>
+			listSavedPackagesPage(input.env.APP_DB, {
+				afterId: cursor,
+				limit: scanPageSize,
+			}),
+		)
 		if (page.length === 0) {
 			return { packages, nextCursor: null, skippedOwnerDeleting }
 		}
-		const ownersPendingDeletion = await listOwnerIdsPendingDeletion(
-			input.env.APP_DB,
-			page
-				.filter(
-					(savedPackage) =>
-						!input.packageIds || input.packageIds.has(savedPackage.id),
-				)
-				.map((savedPackage) => savedPackage.userId),
+		const ownersPendingDeletion = yield* legacy(
+			'listOwnerIdsPendingDeletion',
+			() =>
+				listOwnerIdsPendingDeletion(
+					input.env.APP_DB,
+					page
+						.filter(
+							(savedPackage) =>
+								!input.packageIds || input.packageIds.has(savedPackage.id),
+						)
+						.map((savedPackage) => savedPackage.userId),
+				),
 		)
 		for (const savedPackage of page) {
 			cursor = savedPackage.id
@@ -437,9 +508,11 @@ async function listCandidatePackages(input: {
 			return { packages, nextCursor: cursor, skippedOwnerDeleting }
 		}
 	}
-}
+})
 
-export async function runPublishedCommitRefRepair(input: {
+export const runPublishedCommitRefRepair = Effect.fn(
+	'published-commit-ref-repair.runPublishedCommitRefRepair',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	dryRun?: boolean
@@ -451,14 +524,16 @@ export async function runPublishedCommitRefRepair(input: {
 		userId: OwnerId
 		publishedCommit: string
 	}) => Promise<void>
-}): Promise<PublishedCommitRefRepairResult> {
+}): Effect.fn.Return<PublishedCommitRefRepairResult, unknown> {
 	const dryRun = input.dryRun !== false
 	const packageIds = input.packageIds?.length
 		? new Set(input.packageIds.map((id) => id.trim()).filter(Boolean))
 		: undefined
 	if (!dryRun && !packageIds) {
-		throw new Error(
-			'Apply requires explicit packageIds. Run a dry-run scan first and pass the repairable package ids.',
+		return yield* Effect.fail(
+			new Error(
+				'Apply requires explicit packageIds. Run a dry-run scan first and pass the repairable package ids.',
+			),
 		)
 	}
 	const limit = Math.max(
@@ -471,7 +546,7 @@ export async function runPublishedCommitRefRepair(input: {
 		),
 	)
 	const { packages, nextCursor, skippedOwnerDeleting } =
-		await listCandidatePackages({
+		yield* listCandidatePackages({
 			env: input.env,
 			afterId: input.afterId ?? null,
 			limit,
@@ -509,10 +584,9 @@ export async function runPublishedCommitRefRepair(input: {
 			sourceId: savedPackage.sourceId,
 		}
 		let publishedCommit: string | null = null
-		try {
-			const source = await getEntitySourceById(
-				input.env.APP_DB,
-				savedPackage.sourceId,
+		yield* Effect.gen(function* () {
+			const source = yield* legacy('getEntitySourceById', () =>
+				getEntitySourceById(input.env.APP_DB, savedPackage.sourceId),
 			)
 			publishedCommit = source?.published_commit?.trim() || null
 			if (!source || source.entity_kind !== 'package' || !publishedCommit) {
@@ -522,9 +596,9 @@ export async function runPublishedCommitRefRepair(input: {
 					publishedCommit,
 					outcome: 'skipped_unpublished',
 				})
-				continue
+				return
 			}
-			const inspection = await inspectRemote({
+			const inspection = yield* inspectRemote({
 				env: input.env,
 				source,
 				publishedCommit,
@@ -546,13 +620,15 @@ export async function runPublishedCommitRefRepair(input: {
 						outcome: 'consistent',
 					})
 				}
-				continue
+				return
 			}
-			const snapshot = await readPublishedSourceSnapshot({
-				env: input.env,
-				sourceId: source.id,
-				publishedCommit,
-			})
+			const snapshot = yield* legacy('readPublishedSourceSnapshot', () =>
+				readPublishedSourceSnapshot({
+					env: input.env,
+					sourceId: source.id,
+					publishedCommit,
+				}),
+			)
 			const files = snapshot?.files
 			if (
 				!files ||
@@ -568,7 +644,7 @@ export async function runPublishedCommitRefRepair(input: {
 					error:
 						'No published source snapshot exists for the unreachable published commit.',
 				})
-				continue
+				return
 			}
 			if (dryRun) {
 				result.repairable += 1
@@ -578,9 +654,9 @@ export async function runPublishedCommitRefRepair(input: {
 					publishedCommit,
 					outcome: 'repairable',
 				})
-				continue
+				return
 			}
-			const repaired = await applyRepair({
+			const repaired = yield* applyRepair({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				source,
@@ -597,15 +673,19 @@ export async function runPublishedCommitRefRepair(input: {
 				outcome: 'repaired',
 				...repaired,
 			})
-		} catch (error) {
-			result.failed += 1
-			result.outcomes.push({
-				...base,
-				publishedCommit,
-				outcome: 'failed',
-				error: getErrorMessage(error),
-			})
-		}
+		}).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					result.failed += 1
+					result.outcomes.push({
+						...base,
+						publishedCommit,
+						outcome: 'failed',
+						error: getErrorMessage(error),
+					})
+				}),
+			),
+		)
 	}
 	return result
-}
+})

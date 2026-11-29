@@ -1,4 +1,8 @@
+// effect-edge: isolated artifact wave runner requires Promise callbacks
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import {
 	collectPublishedPackageArtifactTargets,
@@ -29,7 +33,9 @@ function describeFailedTarget(
  * per-isolate chunks and waves), keeping nothing. Returns the bundle check
  * result that replaces the deferred one.
  */
-export async function runPackageCheckArtifactBuild(input: {
+export const runPackageCheckArtifactBuild = Effect.fn(
+	'package-check-artifact-build.runPackageCheckArtifactBuild',
+)(function* (input: {
 	runner: IsolatedArtifactRebuildRunner
 	/** Key the tree was staged under with `runner.stage`; the caller discards it. */
 	stagingKey: string
@@ -50,13 +56,17 @@ export async function runPackageCheckArtifactBuild(input: {
 	onReuseScanDone?: () => Promise<void>
 	/** Called as build chunks (one throwaway isolate each) settle. */
 	onChunkDone?: (progress: { done: number; total: number }) => Promise<void>
-}): Promise<RepoCheckResult> {
-	const manifest = parseAuthoredPackageJson({
-		content: input.manifestContent,
-		manifestPath: 'package.json',
-		...(input.expectedPackageScope !== undefined
-			? { expectedPackageScope: input.expectedPackageScope }
-			: {}),
+}): Effect.fn.Return<RepoCheckResult, unknown> {
+	const manifest = yield* Effect.try({
+		try: () =>
+			parseAuthoredPackageJson({
+				content: input.manifestContent,
+				manifestPath: 'package.json',
+				...(input.expectedPackageScope !== undefined
+					? { expectedPackageScope: input.expectedPackageScope }
+					: {}),
+			}),
+		catch: (error) => error,
 	})
 	const allTargets = collectPublishedPackageArtifactTargets(manifest)
 	if (allTargets.length === 0) {
@@ -67,10 +77,12 @@ export async function runPackageCheckArtifactBuild(input: {
 				'No runtime artifacts to build: the package has no entry points.',
 		}
 	}
-	return await buildStagedTargets({ ...input, allTargets })
-}
+	return yield* buildStagedTargets({ ...input, allTargets })
+})
 
-async function buildStagedTargets(input: {
+const buildStagedTargets = Effect.fn(
+	'package-check-artifact-build.buildStagedTargets',
+)(function* (input: {
 	runner: IsolatedArtifactRebuildRunner
 	userId: OwnerId
 	baseUrl: string
@@ -80,26 +92,29 @@ async function buildStagedTargets(input: {
 	onChunkDone?: (progress: { done: number; total: number }) => Promise<void>
 	allTargets: Array<PublishedPackageArtifactBuildTarget>
 	stagingKey: string
-}): Promise<RepoCheckResult> {
+}): Effect.fn.Return<RepoCheckResult, unknown> {
 	const { allTargets, stagingKey } = input
 	const reusable = new Set<PublishedPackageArtifactBuildTarget>()
-	if (input.reuseSource) {
-		const scan = await input.runner.reuseScan({
-			stagingKey,
-			userId: input.userId,
-			source: {
-				id: input.reuseSource.id,
-				manifest_path: input.reuseSource.manifest_path,
-				source_root: input.reuseSource.source_root,
-			},
-			targets: allTargets,
-		})
+	const { reuseSource, onReuseScanDone, onChunkDone } = input
+	if (reuseSource) {
+		const scan = yield* legacy('IsolatedArtifactRebuildRunner.reuseScan', () =>
+			input.runner.reuseScan({
+				stagingKey,
+				userId: input.userId,
+				source: {
+					id: reuseSource.id,
+					manifest_path: reuseSource.manifest_path,
+					source_root: reuseSource.source_root,
+				},
+				targets: allTargets,
+			}),
+		)
 		if (!scan.ok) return { kind: 'bundle', ok: false, message: scan.message }
 		for (const index of scan.reusableIndexes) {
 			const target = allTargets[index]
 			if (target) reusable.add(target)
 		}
-		await input.onReuseScanDone?.()
+		if (onReuseScanDone) yield* legacy('onReuseScanDone', onReuseScanDone)
 	}
 	const targets = allTargets.filter((target) => !reusable.has(target))
 	const reusedNote =
@@ -118,46 +133,68 @@ async function buildStagedTargets(input: {
 	let built = 0
 	const totalChunks = chunkArtifactTargetsPerIsolate(targets).length
 	let doneChunks = 0
-	await input.onChunkDone?.({ done: 0, total: totalChunks })
-	await runIsolatedArtifactRebuildWaves({
-		targets,
-		runChunk: (chunk) =>
-			input.runner.buildCheck({
-				stagingKey,
-				userId: input.userId,
-				baseUrl: input.baseUrl,
-				...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
-				targets: chunk,
-			}),
-		beforeNextWave: () => input.runner.touch(stagingKey),
-		recordChunk: (chunk, result) => {
-			doneChunks += 1
-			// Progress is best effort and must not hold up or fail the build.
-			void input
-				.onChunkDone?.({ done: doneChunks, total: totalChunks })
-				.catch(() => {})
-			if (result.status === 'rejected') {
-				platformError ??= result.reason
-				return true
-			}
-			const before = failures.length
-			for (const targetResult of result.value.results) {
-				if (targetResult.ok) built += 1
-				else {
-					failures.push(
-						describeFailedTarget(targetResult.target, targetResult.message),
+	if (onChunkDone) {
+		yield* legacy('onChunkDone', () =>
+			onChunkDone({ done: 0, total: totalChunks }),
+		)
+	}
+	yield* legacy('runIsolatedArtifactRebuildWaves', () =>
+		runIsolatedArtifactRebuildWaves({
+			targets,
+			runChunk: (chunk) =>
+				runEdge(
+					legacy('IsolatedArtifactRebuildRunner.buildCheck', () =>
+						input.runner.buildCheck({
+							stagingKey,
+							userId: input.userId,
+							baseUrl: input.baseUrl,
+							...(input.rootPackageId
+								? { rootPackageId: input.rootPackageId }
+								: {}),
+							targets: chunk,
+						}),
+					),
+				),
+			beforeNextWave: () =>
+				runEdge(
+					legacy('IsolatedArtifactRebuildRunner.touch', () =>
+						input.runner.touch(stagingKey),
+					),
+				),
+			recordChunk: (chunk, result) => {
+				doneChunks += 1
+				// Progress is best effort and must not hold up or fail the build.
+				if (onChunkDone) {
+					const progress = { done: doneChunks, total: totalChunks }
+					void runEdge(
+						legacy('onChunkDone', () => onChunkDone(progress)).pipe(
+							Effect.ignore,
+						),
 					)
 				}
-			}
-			if (result.value.results.length === 0 && !result.value.ok) {
-				for (const target of chunk) {
-					failures.push(describeFailedTarget(target, result.value.message))
+				if (result.status === 'rejected') {
+					platformError ??= result.reason
+					return true
 				}
-			}
-			return failures.length > before
-		},
-	})
-	if (platformError !== null) throw platformError
+				const before = failures.length
+				for (const targetResult of result.value.results) {
+					if (targetResult.ok) built += 1
+					else {
+						failures.push(
+							describeFailedTarget(targetResult.target, targetResult.message),
+						)
+					}
+				}
+				if (result.value.results.length === 0 && !result.value.ok) {
+					for (const target of chunk) {
+						failures.push(describeFailedTarget(target, result.value.message))
+					}
+				}
+				return failures.length > before
+			},
+		}),
+	)
+	if (platformError !== null) return yield* Effect.fail(platformError)
 	if (failures.length > 0) {
 		return {
 			kind: 'bundle',
@@ -171,4 +208,4 @@ async function buildStagedTargets(input: {
 		ok: true,
 		message: `Built all ${built} runtime artifact(s) the way the publish rebuild does (${isolates} isolate(s), up to ${isolatedArtifactRebuildChunkSize} distinct builds per isolate); nothing was saved.${reusedNote}`,
 	}
-}
+})

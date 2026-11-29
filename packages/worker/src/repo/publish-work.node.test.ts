@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -53,11 +54,13 @@ test('publish work staging round-trips a tree larger than one KV value, binary b
 		'src/big.ts': `export const big = '${'é'.repeat(11 * 1024 * 1024)}'\n`,
 		'assets/logo.png': png,
 	}
-	const stagingKey = await stagePublishWorkFiles({
-		kv: kv as unknown as KVNamespace,
-		userId,
-		tree: { files, kodyIgnoredDeclarationFiles: [] },
-	})
+	const stagingKey = await Effect.runPromise(
+		stagePublishWorkFiles({
+			kv: kv as unknown as KVNamespace,
+			userId,
+			tree: { files, kodyIgnoredDeclarationFiles: [] },
+		}),
+	)
 	expect(stagingKey.startsWith('repo-checks-staging:v1:user-1:')).toBe(true)
 	const chunkPuts = kv.put.mock.calls.filter(([key]) =>
 		String(key).includes(':chunk:'),
@@ -69,17 +72,21 @@ test('publish work staging round-trips a tree larger than one KV value, binary b
 		)
 	}
 	await expect(
-		loadStagedPublishWorkFiles({
-			kv: kv as unknown as KVNamespace,
-			stagingKey,
-		}),
+		Effect.runPromise(
+			loadStagedPublishWorkFiles({
+				kv: kv as unknown as KVNamespace,
+				stagingKey,
+			}),
+		),
 	).resolves.toEqual({ files, kodyIgnoredDeclarationFiles: [] })
 	kv.store.delete(`${stagingKey}:chunk:1`)
 	await expect(
-		loadStagedPublishWorkFiles({
-			kv: kv as unknown as KVNamespace,
-			stagingKey,
-		}),
+		Effect.runPromise(
+			loadStagedPublishWorkFiles({
+				kv: kv as unknown as KVNamespace,
+				stagingKey,
+			}),
+		),
 	).resolves.toBeNull()
 })
 
@@ -135,33 +142,39 @@ test('every publish work step runs on its own fresh throwaway isolate', async ()
 		BUNDLE_ARTIFACTS_KV: kv,
 	} as unknown as Env)
 	expect(runner?.isolated).toBe(true)
-	const stagingKey = await runner!.stage({
-		userId,
-		tree: createPublishWorkTree({
-			files: { 'package.json': '{}' },
-			sourceRoot: '/',
+	const stagingKey = await Effect.runPromise(
+		runner!.stage({
+			userId,
+			tree: createPublishWorkTree({
+				files: { 'package.json': '{}' },
+				sourceRoot: '/',
+			}),
 		}),
-	})
-	await runner!.run({
-		op: 'store-credential-needs',
-		stagingKey,
-		userId,
-		input: { source, publishedCommit: 'commit-2' },
-	})
-	await expect(
+	)
+	await Effect.runPromise(
 		runner!.run({
-			op: 'store-credential-stamp',
+			op: 'store-credential-needs',
 			stagingKey,
 			userId,
 			input: { source, publishedCommit: 'commit-2' },
 		}),
+	)
+	await expect(
+		Effect.runPromise(
+			runner!.run({
+				op: 'store-credential-stamp',
+				stagingKey,
+				userId,
+				input: { source, publishedCommit: 'commit-2' },
+			}),
+		),
 	).resolves.toEqual({ stamped: true })
 	expect(fake.names).toHaveLength(2)
 	expect(new Set(fake.names).size).toBe(2)
 	expect(fake.names[0]).toMatch(
 		/^isolated-publish-store-credential-needs-user-1-/,
 	)
-	await runner!.discard(stagingKey)
+	await Effect.runPromise(runner!.discard(stagingKey))
 	expect([...kv.store.keys()]).toEqual([])
 	expect(
 		createIsolatedPublishWorkRunner({ APP_DB: {} } as unknown as Env),
@@ -178,29 +191,31 @@ test('a credential-step compute-limit error names large ignorable files, not the
 		REPO_SESSION: fake.namespace,
 		BUNDLE_ARTIFACTS_KV: createFakeKv(),
 	} as unknown as Env)!
-	const stagingKey = await runner.stage({
-		userId,
-		tree: createPublishWorkTree({
-			files: {
-				'package.json': JSON.stringify({
-					name: '@example/demo',
-					exports: { '.': './src/index.ts' },
-				}),
-				'src/index.ts': 'export default async () => null',
-				'scripts/generate.ts': 'x'.repeat(40 * 1024),
-				'tsconfig.json': '{}',
-			},
-			sourceRoot: '/',
+	const stagingKey = await Effect.runPromise(
+		runner.stage({
+			userId,
+			tree: createPublishWorkTree({
+				files: {
+					'package.json': JSON.stringify({
+						name: '@example/demo',
+						exports: { '.': './src/index.ts' },
+					}),
+					'src/index.ts': 'export default async () => null',
+					'scripts/generate.ts': 'x'.repeat(40 * 1024),
+					'tsconfig.json': '{}',
+				},
+				sourceRoot: '/',
+			}),
 		}),
-	})
-	const error = await runner
-		.run({
+	)
+	const error = await Effect.runPromise(
+		runner.run({
 			op: 'store-credential-stamp',
 			stagingKey,
 			userId,
 			input: { source, publishedCommit: 'commit-2' },
-		})
-		.catch((caught: unknown) => caught as Error)
+		}),
+	).catch((caught: unknown) => caught as Error)
 	expect((error as Error).message).toContain('exceeded a Kody compute limit')
 	expect((error as Error).message).toContain('the credential stamp scan')
 	expect((error as Error).message).toContain('`scripts/generate.ts`')
@@ -222,14 +237,14 @@ test('a step that still hits the CPU limit on its own fails with a compute-limit
 		REPO_SESSION: fake.namespace,
 		BUNDLE_ARTIFACTS_KV: createFakeKv(),
 	} as unknown as Env)!
-	const error = await runner
-		.run({
+	const error = await Effect.runPromise(
+		runner.run({
 			op: 'store-credential-stamp',
 			stagingKey: 'repo-checks-staging:v1:user-1:key',
 			userId,
 			input: { source, publishedCommit: 'commit-2' },
-		})
-		.catch((caught: unknown) => caught as Error)
+		}),
+	).catch((caught: unknown) => caught as Error)
 	expect(error).toBeInstanceOf(Error)
 	expect((error as Error).message).toContain('exceeded a Kody compute limit')
 	expect((error as Error).message).toContain('the credential stamp scan')
@@ -237,17 +252,19 @@ test('a step that still hits the CPU limit on its own fails with a compute-limit
 
 	// Checks report the limit as a failed check, like packageCheck.
 	await expect(
-		runner.run({
-			op: 'checks',
-			stagingKey: 'repo-checks-staging:v1:user-1:key',
-			userId,
-			input: {
-				mode: 'authoring',
-				manifestPath: 'package.json',
-				sourceRoot: '/',
-				baseUrl: 'https://kody.test',
-			},
-		}),
+		Effect.runPromise(
+			runner.run({
+				op: 'checks',
+				stagingKey: 'repo-checks-staging:v1:user-1:key',
+				userId,
+				input: {
+					mode: 'authoring',
+					manifestPath: 'package.json',
+					sourceRoot: '/',
+					baseUrl: 'https://kody.test',
+				},
+			}),
+		),
 	).resolves.toMatchObject({
 		ok: false,
 		manifest: null,
@@ -268,15 +285,17 @@ test('a step that still hits the CPU limit on its own fails with a compute-limit
 		throw deployReset
 	})
 	await expect(
-		createIsolatedPublishWorkRunner({
-			REPO_SESSION: deployFake.namespace,
-			BUNDLE_ARTIFACTS_KV: createFakeKv(),
-		} as unknown as Env)!.run({
-			op: 'notices',
-			stagingKey: 'repo-checks-staging:v1:user-1:key',
-			userId,
-			input: { source, nextCommit: 'commit-2', baseUrl: 'https://kody.test' },
-		}),
+		Effect.runPromise(
+			createIsolatedPublishWorkRunner({
+				REPO_SESSION: deployFake.namespace,
+				BUNDLE_ARTIFACTS_KV: createFakeKv(),
+			} as unknown as Env)!.run({
+				op: 'notices',
+				stagingKey: 'repo-checks-staging:v1:user-1:key',
+				userId,
+				input: { source, nextCommit: 'commit-2', baseUrl: 'https://kody.test' },
+			}),
+		),
 	).rejects.toBe(deployReset)
 })
 
@@ -306,19 +325,23 @@ test('.kodyignore drops ignored files before staging, so they never count toward
 	})
 
 	const kv = createFakeKv()
-	const stagingKey = await stagePublishWorkFiles({
-		kv: kv as unknown as KVNamespace,
-		userId,
-		tree,
-	})
+	const stagingKey = await Effect.runPromise(
+		stagePublishWorkFiles({
+			kv: kv as unknown as KVNamespace,
+			userId,
+			tree,
+		}),
+	)
 	expect(stagedBytes(kv)).toBe(
 		new TextEncoder().encode(JSON.stringify(kept)).byteLength,
 	)
 	await expect(
-		loadStagedPublishWorkFiles({
-			kv: kv as unknown as KVNamespace,
-			stagingKey,
-		}),
+		Effect.runPromise(
+			loadStagedPublishWorkFiles({
+				kv: kv as unknown as KVNamespace,
+				stagingKey,
+			}),
+		),
 	).resolves.toEqual(tree)
 })
 
@@ -347,23 +370,25 @@ test('without .kodyignore matches the staged tree is the snapshot unchanged', as
 test('a staged step records the staging step before it loads the tree', async () => {
 	const steps: Array<string> = []
 	await expect(
-		runStagedPublishWorkStep({
-			env: { BUNDLE_ARTIFACTS_KV: createFakeKv() } as unknown as Env,
-			request: {
-				op: 'checks',
-				stagingKey: 'repo-checks-staging:v1:user-1:missing',
-				userId,
-				input: {
-					mode: 'session',
-					manifestPath: 'package.json',
-					sourceRoot: '/',
-					baseUrl: '/',
+		Effect.runPromise(
+			runStagedPublishWorkStep({
+				env: { BUNDLE_ARTIFACTS_KV: createFakeKv() } as unknown as Env,
+				request: {
+					op: 'checks',
+					stagingKey: 'repo-checks-staging:v1:user-1:missing',
+					userId,
+					input: {
+						mode: 'session',
+						manifestPath: 'package.json',
+						sourceRoot: '/',
+						baseUrl: '/',
+					},
 				},
-			},
-			onStep: async (step) => {
-				steps.push(step)
-			},
-		}),
+				onStep: async (step) => {
+					steps.push(step)
+				},
+			}),
+		),
 	).rejects.toThrow(/staging data expired or is missing/)
 	expect(steps).toEqual(['staging'])
 })
@@ -396,24 +421,28 @@ test('a checks reset reads the recorded step through a new stub, not the broken 
 		REPO_SESSION: namespace,
 		BUNDLE_ARTIFACTS_KV: kv,
 	} as unknown as Env)
-	const stagingKey = await runner!.stage({
-		userId,
-		tree: createPublishWorkTree({
-			files: { 'package.json': '{}' },
-			sourceRoot: '/',
+	const stagingKey = await Effect.runPromise(
+		runner!.stage({
+			userId,
+			tree: createPublishWorkTree({
+				files: { 'package.json': '{}' },
+				sourceRoot: '/',
+			}),
 		}),
-	})
-	const result = (await runner!.run({
-		op: 'checks',
-		stagingKey,
-		userId,
-		input: {
-			mode: 'authoring',
-			manifestPath: 'package.json',
-			sourceRoot: '/',
-			baseUrl: 'https://kody.test',
-		},
-	} as never)) as {
+	)
+	const result = (await Effect.runPromise(
+		runner!.run({
+			op: 'checks',
+			stagingKey,
+			userId,
+			input: {
+				mode: 'authoring',
+				manifestPath: 'package.json',
+				sourceRoot: '/',
+				baseUrl: 'https://kody.test',
+			},
+		} as never),
+	)) as {
 		ok: boolean
 		results: Array<{ kind: string; message: string }>
 	}

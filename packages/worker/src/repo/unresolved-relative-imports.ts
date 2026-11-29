@@ -1,3 +1,6 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import { scannableModuleFilePattern } from '#worker/credentials/module-placeholder-scan.ts'
 import { collectModuleImportNodes } from '#worker/package-runtime/import-specifiers.ts'
 import {
@@ -21,7 +24,9 @@ export type UnresolvedRelativeImport = {
  * `collectModuleImportNodes` (lazy Babel parse). Files that do not parse are
  * skipped: other checks report them.
  */
-export async function collectUnbundleableImports(input: {
+export const collectUnbundleableImports = Effect.fn(
+	'unresolved-relative-imports.collectUnbundleableImports',
+)(function* (input: {
 	files: Record<string, string>
 	entryPoints: ReadonlyArray<string>
 }) {
@@ -47,14 +52,11 @@ export async function collectUnbundleableImports(input: {
 		}
 		const source = input.files[filePath]
 		if (source == null) continue
-		let imports
-		try {
-			imports = (await collectModuleImportNodes(source, { filePath }))
-				.literalImports
-		} catch {
-			continue
-		}
-		for (const node of imports) {
+		const parsed = yield* legacy('collectModuleImportNodes', () =>
+			collectModuleImportNodes(source, { filePath }),
+		).pipe(Effect.result)
+		if (Result.isFailure(parsed)) continue
+		for (const node of parsed.success.literalImports) {
 			const { specifier } = node
 			if (isWasmImportSpecifier(specifier)) {
 				wasm.push({ importer: filePath, specifier })
@@ -76,7 +78,7 @@ export async function collectUnbundleableImports(input: {
 		}
 	}
 	return { unresolved, wasm }
-}
+})
 
 export function formatWasmImportsMessage(
 	wasm: ReadonlyArray<UnresolvedRelativeImport>,

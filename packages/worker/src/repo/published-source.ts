@@ -1,3 +1,6 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { PackageSourceNotPublishedError } from '#worker/repo/source-not-published-error.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
@@ -31,16 +34,16 @@ function freezeFiles(files: Record<string, string>) {
 	return Object.freeze({ ...files }) as Record<string, string>
 }
 
-function assertPublishedCommit(
+const assertPublishedCommit = (
 	source: NonNullable<PublishedEntitySource['source']>,
-) {
-	if (!source.published_commit) {
-		throw new PackageSourceNotPublishedError(source.id)
-	}
-	return source.published_commit
-}
+) =>
+	source.published_commit
+		? Effect.succeed(source.published_commit)
+		: Effect.fail(new PackageSourceNotPublishedError(source.id))
 
-async function describeMissingPublishedSnapshot(input: {
+const describeMissingPublishedSnapshot = Effect.fn(
+	'published-source.describeMissingPublishedSnapshot',
+)(function* (input: {
 	env: Env
 	source: NonNullable<PublishedEntitySource['source']>
 	publishedCommit: string
@@ -48,10 +51,12 @@ async function describeMissingPublishedSnapshot(input: {
 }) {
 	let packageLabel = `source "${input.source.id}"`
 	if (input.source.entity_kind === 'package') {
-		const saved = await getSavedPackageById(input.env.APP_DB, {
-			userId: input.source.user_id,
-			packageId: input.source.entity_id,
-		}).catch(() => null)
+		const saved = yield* legacy('getSavedPackageById', () =>
+			getSavedPackageById(input.env.APP_DB, {
+				userId: input.source.user_id,
+				packageId: input.source.entity_id,
+			}),
+		).pipe(Effect.orElseSucceed(() => null))
 		packageLabel = saved
 			? `package "${saved.name}" (${saved.id})`
 			: `package "${input.source.entity_id}"`
@@ -62,184 +67,219 @@ async function describeMissingPublishedSnapshot(input: {
 		`Published snapshot for ${packageLabel} at commit "${input.publishedCommit}" is missing and could not be recovered from the artifact repo. Republish the package to restore it.`,
 		input.cause !== undefined ? { cause: input.cause } : undefined,
 	)
-}
+})
 
 /**
  * Load the published file tree when the KV snapshot is missing. Production
  * never enables the mock artifact-API stand-in, so we rebuild from the
  * Artifacts git tip at `published_commit` and let the caller persist KV.
  */
-async function loadSourceSnapshotFromArtifacts(input: {
+const loadSourceSnapshotFromArtifacts = Effect.fn(
+	'published-source.loadSourceSnapshotFromArtifacts',
+)(function* (input: {
 	env: Env
 	source: NonNullable<PublishedEntitySource['source']>
 }) {
-	const publishedCommit = assertPublishedCommit(input.source)
-	try {
-		const mockSnapshot = await readArtifactSourceSnapshot({
+	const publishedCommit = yield* assertPublishedCommit(input.source)
+	// Local mock API is optional; fall through to Artifacts git.
+	const mockSnapshot = yield* legacy('readArtifactSourceSnapshot', () =>
+		readArtifactSourceSnapshot({
 			env: input.env,
 			repoId: input.source.repo_id,
 			commit: publishedCommit,
-		})
-		if (mockSnapshot?.files) {
-			return mockSnapshot.files
-		}
-	} catch {
-		// Local mock API is optional; fall through to Artifacts git.
+		}),
+	).pipe(Effect.orElseSucceed(() => null))
+	if (mockSnapshot?.files) return mockSnapshot.files
+	const tree = yield* legacy('readArtifactTreeAtCommit', () =>
+		readArtifactTreeAtCommit({
+			env: input.env,
+			repoId: input.source.repo_id,
+			commit: publishedCommit,
+		}),
+	).pipe(Effect.result)
+	if (
+		Result.isSuccess(tree) &&
+		tree.success &&
+		Object.keys(tree.success).length > 0
+	) {
+		return tree.success
 	}
-	try {
-		const files = await readArtifactTreeAtCommit({
-			env: input.env,
-			repoId: input.source.repo_id,
-			commit: publishedCommit,
-		})
-		if (files && Object.keys(files).length > 0) {
-			return files
-		}
-	} catch (error) {
-		throw await describeMissingPublishedSnapshot({
+	return yield* Effect.fail(
+		yield* describeMissingPublishedSnapshot({
 			env: input.env,
 			source: input.source,
 			publishedCommit,
-			cause: error,
-		})
-	}
-	throw await describeMissingPublishedSnapshot({
-		env: input.env,
-		source: input.source,
-		publishedCommit,
-	})
-}
+			...(Result.isFailure(tree) ? { cause: tree.failure } : {}),
+		}),
+	)
+})
 
 function parsePublishedManifest(input: {
 	source: NonNullable<PublishedEntitySource['source']>
 	content: string
 }) {
-	return parseAuthoredPackageJson({
-		content: input.content,
-		manifestPath: input.source.manifest_path,
-		mode: 'published',
+	return Effect.try({
+		try: () =>
+			parseAuthoredPackageJson({
+				content: input.content,
+				manifestPath: input.source.manifest_path,
+				mode: 'published',
+			}),
+		catch: (error) => error,
 	})
 }
 
-async function loadManifestSnapshotFromArtifacts(input: {
+const loadManifestSnapshotFromArtifacts = Effect.fn(
+	'published-source.loadManifestSnapshotFromArtifacts',
+)(function* (input: {
 	env: Env
 	source: NonNullable<PublishedEntitySource['source']>
 }) {
-	const files = await loadSourceSnapshotFromArtifacts(input)
+	const files = yield* loadSourceSnapshotFromArtifacts(input)
 	const content = files[input.source.manifest_path]
 	if (!content) {
-		throw new McpCallerError(
-			`Published manifest for source "${input.source.id}" at path "${input.source.manifest_path}" was not found. Republish the package to restore it.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`Published manifest for source "${input.source.id}" at path "${input.source.manifest_path}" was not found. Republish the package to restore it.`,
+			),
 		)
 	}
 	return { content, files }
-}
+})
 
-export async function loadPublishedEntitySource(input: {
+export const loadPublishedEntitySource = Effect.fn(
+	'published-source.loadPublishedEntitySource',
+)(function* (input: {
 	env: Env
 	userId: string
 	sourceId: string
 	source?: NonNullable<PublishedEntitySource['source']>
-}): Promise<PublishedEntitySource> {
+}): Effect.fn.Return<PublishedEntitySource, unknown> {
 	const source =
 		input.source ??
-		(await getEntitySourceById(input.env.APP_DB, input.sourceId))
+		(yield* legacy('getEntitySourceById', () =>
+			getEntitySourceById(input.env.APP_DB, input.sourceId),
+		))
 	if (!source || source.user_id !== input.userId) {
-		throw new Error(`Published source "${input.sourceId}" was not found.`)
+		return yield* Effect.fail(
+			new Error(`Published source "${input.sourceId}" was not found.`),
+		)
 	}
 	if (input.source && input.source.id !== input.sourceId) {
-		throw new Error(`Published source "${input.sourceId}" was not found.`)
+		return yield* Effect.fail(
+			new Error(`Published source "${input.sourceId}" was not found.`),
+		)
 	}
-	assertPublishedCommit(source)
-	const storedSnapshot = await loadPublishedSourceSnapshot({
-		env: input.env,
-		userId: input.userId,
-		source,
-	})
+	yield* assertPublishedCommit(source)
+	const storedSnapshot = yield* legacy('loadPublishedSourceSnapshot', () =>
+		loadPublishedSourceSnapshot({
+			env: input.env,
+			userId: input.userId,
+			source,
+		}),
+	)
 	const files =
 		storedSnapshot?.files ??
-		(await loadSourceSnapshotFromArtifacts({
+		(yield* loadSourceSnapshotFromArtifacts({
 			env: input.env,
 			source,
 		}))
 	if (!storedSnapshot) {
-		await persistPublishedSourceSnapshot({
-			env: input.env,
-			userId: input.userId,
-			source,
-			snapshot: {
-				files,
-			},
-			recoveredFromArtifacts: true,
-		})
+		yield* legacy('persistPublishedSourceSnapshot', () =>
+			persistPublishedSourceSnapshot({
+				env: input.env,
+				userId: input.userId,
+				source,
+				snapshot: {
+					files,
+				},
+				recoveredFromArtifacts: true,
+			}),
+		)
 	}
 	return {
 		source,
 		files: freezeFiles(files),
 		snapshotCreatedAt: publishedSourceSnapshotCreatedAt(storedSnapshot),
 	}
-}
+})
 
-export async function loadPublishedEntityManifest(input: {
+export const loadPublishedEntityManifest = Effect.fn(
+	'published-source.loadPublishedEntityManifest',
+)(function* (input: {
 	env: Env
 	userId: string
 	sourceId: string
 	source?: NonNullable<PublishedEntityManifest['source']>
-}): Promise<PublishedEntityManifest> {
+}): Effect.fn.Return<PublishedEntityManifest, unknown> {
 	const source =
 		input.source ??
-		(await getEntitySourceById(input.env.APP_DB, input.sourceId))
+		(yield* legacy('getEntitySourceById', () =>
+			getEntitySourceById(input.env.APP_DB, input.sourceId),
+		))
 	if (!source || source.user_id !== input.userId) {
-		throw new Error(`Published source "${input.sourceId}" was not found.`)
+		return yield* Effect.fail(
+			new Error(`Published source "${input.sourceId}" was not found.`),
+		)
 	}
 	if (input.source && input.source.id !== input.sourceId) {
-		throw new Error(`Published source "${input.sourceId}" was not found.`)
+		return yield* Effect.fail(
+			new Error(`Published source "${input.sourceId}" was not found.`),
+		)
 	}
-	assertPublishedCommit(source)
-	const storedManifest = await loadPublishedSourceManifestSnapshot({
-		env: input.env,
-		userId: input.userId,
-		source,
-	})
+	yield* assertPublishedCommit(source)
+	const storedManifest = yield* legacy(
+		'loadPublishedSourceManifestSnapshot',
+		() =>
+			loadPublishedSourceManifestSnapshot({
+				env: input.env,
+				userId: input.userId,
+				source,
+			}),
+	)
 	if (storedManifest) {
 		return {
 			source,
 			content: storedManifest.manifestContent,
-			manifest: parsePublishedManifest({
+			manifest: yield* parsePublishedManifest({
 				source,
 				content: storedManifest.manifestContent,
 			}),
 		}
 	}
-	const recovered = await loadManifestSnapshotFromArtifacts({
+	const recovered = yield* loadManifestSnapshotFromArtifacts({
 		env: input.env,
 		source,
 	})
-	await persistPublishedSourceManifestSnapshot({
-		env: input.env,
-		userId: input.userId,
-		source,
-		snapshot: {
-			manifestContent: recovered.content,
-		},
-	})
+	yield* legacy('persistPublishedSourceManifestSnapshot', () =>
+		persistPublishedSourceManifestSnapshot({
+			env: input.env,
+			userId: input.userId,
+			source,
+			snapshot: {
+				manifestContent: recovered.content,
+			},
+		}),
+	)
 	// Also persist the full tree when recovering from artifacts so the next
 	// source load does not pay another git fetch.
-	await persistPublishedSourceSnapshot({
-		env: input.env,
-		userId: input.userId,
-		source,
-		snapshot: {
-			files: recovered.files,
-		},
-		recoveredFromArtifacts: true,
-	}).catch(() => undefined)
+	yield* legacy('persistPublishedSourceSnapshot', () =>
+		persistPublishedSourceSnapshot({
+			env: input.env,
+			userId: input.userId,
+			source,
+			snapshot: {
+				files: recovered.files,
+			},
+			recoveredFromArtifacts: true,
+		}),
+	).pipe(Effect.ignore)
 	return {
 		source,
 		content: recovered.content,
-		manifest: parsePublishedManifest({
+		manifest: yield* parsePublishedManifest({
 			source,
 			content: recovered.content,
 		}),
 	}
-}
+})

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	repoPushQueueAttemptsHeader,
@@ -152,12 +153,14 @@ test('flagged repos hand receive-pack to the push queue, not Artifacts', async (
 		})
 	})
 
-	const response = await handlePlainRepoGitHttpRequest(pushRequest('PACK-Q'), {
-		APP_DB: {},
-		USAGE_EVENTS: usageEvents.binding,
-		FLAG_EXPOSURES: flagExposures.binding,
-		REPO_PUSH_QUEUE: queue.binding,
-	} as unknown as Env)
+	const response = await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(pushRequest('PACK-Q'), {
+			APP_DB: {},
+			USAGE_EVENTS: usageEvents.binding,
+			FLAG_EXPOSURES: flagExposures.binding,
+			REPO_PUSH_QUEUE: queue.binding,
+		} as unknown as Env),
+	)
 
 	expect(response!.status).toBe(200)
 	expect(await response!.text()).toBe(packResult)
@@ -191,12 +194,14 @@ test('unflagged repos keep the isolate-local wait-and-retry path', async () => {
 	using _server = direct.server
 	const queue = fakeQueue(async () => new Response('unexpected'))
 
-	const response = await handlePlainRepoGitHttpRequest(pushRequest('PACK-D'), {
-		APP_DB: {},
-		USAGE_EVENTS: usageEvents.binding,
-		FLAG_EXPOSURES: flagExposures.binding,
-		REPO_PUSH_QUEUE: queue.binding,
-	} as unknown as Env)
+	const response = await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(pushRequest('PACK-D'), {
+			APP_DB: {},
+			USAGE_EVENTS: usageEvents.binding,
+			FLAG_EXPOSURES: flagExposures.binding,
+			REPO_PUSH_QUEUE: queue.binding,
+		} as unknown as Env),
+	)
 
 	expect(response!.status).toBe(200)
 	expect(await response!.text()).toBe(packResult)
@@ -213,12 +218,14 @@ test('flag evaluation failures fail closed to the direct path', async () => {
 	using _server = direct.server
 	const queue = fakeQueue(async () => new Response('unexpected'))
 
-	const response = await handlePlainRepoGitHttpRequest(pushRequest(), {
-		APP_DB: {},
-		USAGE_EVENTS: usageEvents.binding,
-		FLAG_EXPOSURES: flagExposures.binding,
-		REPO_PUSH_QUEUE: queue.binding,
-	} as unknown as Env)
+	const response = await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(pushRequest(), {
+			APP_DB: {},
+			USAGE_EVENTS: usageEvents.binding,
+			FLAG_EXPOSURES: flagExposures.binding,
+			REPO_PUSH_QUEUE: queue.binding,
+		} as unknown as Env),
+	)
 
 	expect(response!.status).toBe(200)
 	expect(response!.headers.get(repoPushQueuePathHeader)).toBe('off')
@@ -243,12 +250,14 @@ test('an unhealthy queue returns a retryable 503 with no fallback to Artifacts',
 		throw new Error('Durable Object reset because its code was updated.')
 	})
 
-	const response = await handlePlainRepoGitHttpRequest(pushRequest(), {
-		APP_DB: {},
-		USAGE_EVENTS: usageEvents.binding,
-		FLAG_EXPOSURES: flagExposures.binding,
-		REPO_PUSH_QUEUE: queue.binding,
-	} as unknown as Env)
+	const response = await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(pushRequest(), {
+			APP_DB: {},
+			USAGE_EVENTS: usageEvents.binding,
+			FLAG_EXPOSURES: flagExposures.binding,
+			REPO_PUSH_QUEUE: queue.binding,
+		} as unknown as Env),
+	)
 
 	expect(response!.status).toBe(503)
 	expect(response!.headers.get('Retry-After')).toBe('2')
@@ -262,11 +271,13 @@ test('without the queue binding (local dev, tests) the flag is not consulted', a
 	const direct = directArtifactsServer()
 	using _server = direct.server
 
-	const response = await handlePlainRepoGitHttpRequest(pushRequest(), {
-		APP_DB: {},
-		USAGE_EVENTS: usageEvents.binding,
-		FLAG_EXPOSURES: flagExposures.binding,
-	} as unknown as Env)
+	const response = await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(pushRequest(), {
+			APP_DB: {},
+			USAGE_EVENTS: usageEvents.binding,
+			FLAG_EXPOSURES: flagExposures.binding,
+		} as unknown as Env),
+	)
 
 	expect(response!.status).toBe(200)
 	expect(response!.headers.get(repoPushQueuePathHeader)).toBe('off')
@@ -314,12 +325,14 @@ test('queued pushes record git_push cost from queue headers and an owner exposur
 			}),
 	)
 
-	const response = await handlePlainRepoGitHttpRequest(pushRequest(), {
-		APP_DB: {},
-		USAGE_EVENTS: usageEvents.binding,
-		FLAG_EXPOSURES: flagExposures.binding,
-		REPO_PUSH_QUEUE: queue.binding,
-	} as unknown as Env)
+	const response = await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(pushRequest(), {
+			APP_DB: {},
+			USAGE_EVENTS: usageEvents.binding,
+			FLAG_EXPOSURES: flagExposures.binding,
+			REPO_PUSH_QUEUE: queue.binding,
+		} as unknown as Env),
+	)
 
 	expect(response!.status).toBe(200)
 	expect(gitPushPoints()).toEqual([
@@ -363,12 +376,14 @@ test('queue timeouts and busy rejections are recorded as git_push errors', async
 					},
 				}),
 		)
-		const response = await handlePlainRepoGitHttpRequest(pushRequest(), {
-			APP_DB: {},
-			USAGE_EVENTS: usageEvents.binding,
-			FLAG_EXPOSURES: flagExposures.binding,
-			REPO_PUSH_QUEUE: queue.binding,
-		} as unknown as Env)
+		const response = await Effect.runPromise(
+			handlePlainRepoGitHttpRequest(pushRequest(), {
+				APP_DB: {},
+				USAGE_EVENTS: usageEvents.binding,
+				FLAG_EXPOSURES: flagExposures.binding,
+				REPO_PUSH_QUEUE: queue.binding,
+			} as unknown as Env),
+		)
 		expect(response!.status).toBe(503)
 		expect(gitPushPoints()).toEqual([
 			expect.objectContaining({
@@ -393,12 +408,14 @@ test('direct pushes record the wait-and-retry outcome and an off exposure', asyn
 	using _server = direct.server
 	const queue = fakeQueue(async () => new Response('unexpected'))
 
-	await handlePlainRepoGitHttpRequest(pushRequest(), {
-		APP_DB: {},
-		USAGE_EVENTS: usageEvents.binding,
-		FLAG_EXPOSURES: flagExposures.binding,
-		REPO_PUSH_QUEUE: queue.binding,
-	} as unknown as Env)
+	await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(pushRequest(), {
+			APP_DB: {},
+			USAGE_EVENTS: usageEvents.binding,
+			FLAG_EXPOSURES: flagExposures.binding,
+			REPO_PUSH_QUEUE: queue.binding,
+		} as unknown as Env),
+	)
 
 	const [point] = gitPushPoints()
 	expect(point).toEqual(
@@ -424,12 +441,14 @@ test('pushes record git_push without an exposure when the flag was not evaluated
 	using _server = direct.server
 	const queue = fakeQueue(async () => new Response('unexpected'))
 
-	await handlePlainRepoGitHttpRequest(pushRequest(), {
-		APP_DB: {},
-		USAGE_EVENTS: usageEvents.binding,
-		FLAG_EXPOSURES: flagExposures.binding,
-		REPO_PUSH_QUEUE: queue.binding,
-	} as unknown as Env)
+	await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(pushRequest(), {
+			APP_DB: {},
+			USAGE_EVENTS: usageEvents.binding,
+			FLAG_EXPOSURES: flagExposures.binding,
+			REPO_PUSH_QUEUE: queue.binding,
+		} as unknown as Env),
+	)
 
 	expect(gitPushPoints()).toEqual([
 		expect.objectContaining({ path: 'direct', outcome: 'success' }),

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
@@ -217,19 +218,21 @@ test('proxy waits through Artifacts receive-pack busy then succeeds', async () =
 			})
 		}),
 	])
-	const response = await handlePlainRepoGitHttpRequest(
-		new Request(
-			`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
-			{
-				method: 'POST',
-				headers: {
-					Authorization: `Bearer ${artifactToken}`,
-					'Content-Type': 'application/x-git-receive-pack-request',
+	const response = await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(
+			new Request(
+				`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
+				{
+					method: 'POST',
+					headers: {
+						Authorization: `Bearer ${artifactToken}`,
+						'Content-Type': 'application/x-git-receive-pack-request',
+					},
+					body: 'PACK-RETRY',
 				},
-				body: 'PACK-RETRY',
-			},
+			),
+			testEnv(),
 		),
-		testEnv(),
 	)
 	expect(response).not.toBeNull()
 	expect(response!.status).toBe(200)
@@ -257,19 +260,21 @@ test('proxy waits through in-band HTTP 200 busy (sideband fatal) then succeeds',
 			})
 		}),
 	])
-	const response = await handlePlainRepoGitHttpRequest(
-		new Request(
-			`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
-			{
-				method: 'POST',
-				headers: {
-					Authorization: `Bearer ${artifactToken}`,
-					'Content-Type': 'application/x-git-receive-pack-request',
+	const response = await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(
+			new Request(
+				`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
+				{
+					method: 'POST',
+					headers: {
+						Authorization: `Bearer ${artifactToken}`,
+						'Content-Type': 'application/x-git-receive-pack-request',
+					},
+					body: 'PACK-IN-BAND',
 				},
-				body: 'PACK-IN-BAND',
-			},
+			),
+			testEnv(),
 		),
-		testEnv(),
 	)
 	expect(response).not.toBeNull()
 	expect(response!.status).toBe(200)
@@ -289,19 +294,21 @@ test('proxy returns 503 Retry-After after the receive-pack wait budget', async (
 		),
 	])
 	try {
-		const responsePromise = handlePlainRepoGitHttpRequest(
-			new Request(
-				`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
-				{
-					method: 'POST',
-					headers: {
-						Authorization: `Bearer ${artifactToken}`,
-						'Content-Type': 'application/x-git-receive-pack-request',
+		const responsePromise = Effect.runPromise(
+			handlePlainRepoGitHttpRequest(
+				new Request(
+					`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
+					{
+						method: 'POST',
+						headers: {
+							Authorization: `Bearer ${artifactToken}`,
+							'Content-Type': 'application/x-git-receive-pack-request',
+						},
+						body: 'PACK',
 					},
-					body: 'PACK',
-				},
+				),
+				testEnv(),
 			),
-			testEnv(),
 		)
 		await vi.advanceTimersByTimeAsync(artifactsReceivePackWaitBudgetMs + 1_000)
 		const response = await responsePromise
@@ -332,19 +339,21 @@ test('proxy streams successful receive-pack unchanged', async () => {
 			})
 		}),
 	])
-	const response = await handlePlainRepoGitHttpRequest(
-		new Request(
-			`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
-			{
-				method: 'POST',
-				headers: {
-					Authorization: `Bearer ${artifactToken}`,
-					'Content-Type': 'application/x-git-receive-pack-request',
+	const response = await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(
+			new Request(
+				`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
+				{
+					method: 'POST',
+					headers: {
+						Authorization: `Bearer ${artifactToken}`,
+						'Content-Type': 'application/x-git-receive-pack-request',
+					},
+					body: 'PACK-OK',
 				},
-				body: 'PACK-OK',
-			},
+			),
+			testEnv(),
 		),
-		testEnv(),
 	)
 	expect(response).not.toBeNull()
 	expect(response!.status).toBe(200)
@@ -382,39 +391,43 @@ test('proxy forwards gzip-encoded upload-pack requests to Artifacts decoded', as
 			.stream()
 			.pipeThrough(new CompressionStream('gzip')),
 	).arrayBuffer()
-	const response = await handlePlainRepoGitHttpRequest(
-		new Request(
-			`https://kody.codes/git/sources/${sourceId}.git/git-upload-pack`,
-			{
-				method: 'POST',
-				headers: {
-					Authorization: `Bearer ${artifactToken}`,
-					'Content-Type': 'application/x-git-upload-pack-request',
-					'Content-Encoding': 'gzip',
-					'Git-Protocol': 'version=2',
+	const response = await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(
+			new Request(
+				`https://kody.codes/git/sources/${sourceId}.git/git-upload-pack`,
+				{
+					method: 'POST',
+					headers: {
+						Authorization: `Bearer ${artifactToken}`,
+						'Content-Type': 'application/x-git-upload-pack-request',
+						'Content-Encoding': 'gzip',
+						'Git-Protocol': 'version=2',
+					},
+					body: gzipped,
 				},
-				body: gzipped,
-			},
+			),
+			testEnv(),
 		),
-		testEnv(),
 	)
 	expect(response!.status).toBe(200)
 	expect(await response!.text()).toBe('000dpackfile\n0000')
 	expect(seen).toEqual([{ encoding: null, body: fetchRequest }])
 
-	const rejected = await handlePlainRepoGitHttpRequest(
-		new Request(
-			`https://kody.codes/git/sources/${sourceId}.git/git-upload-pack`,
-			{
-				method: 'POST',
-				headers: {
-					Authorization: `Bearer ${artifactToken}`,
-					'Content-Encoding': 'br',
+	const rejected = await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(
+			new Request(
+				`https://kody.codes/git/sources/${sourceId}.git/git-upload-pack`,
+				{
+					method: 'POST',
+					headers: {
+						Authorization: `Bearer ${artifactToken}`,
+						'Content-Encoding': 'br',
+					},
+					body: 'x',
 				},
-				body: 'x',
-			},
+			),
+			testEnv(),
 		),
-		testEnv(),
 	)
 	expect(rejected!.status).toBe(415)
 	expect(seen).toHaveLength(1)
@@ -438,20 +451,22 @@ test('proxy forwards a gzip-encoded receive-pack body decoded', async () => {
 	const gzipped = await new Response(
 		new Blob(['PACK-OK']).stream().pipeThrough(new CompressionStream('gzip')),
 	).arrayBuffer()
-	const response = await handlePlainRepoGitHttpRequest(
-		new Request(
-			`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
-			{
-				method: 'POST',
-				headers: {
-					Authorization: `Bearer ${artifactToken}`,
-					'Content-Type': 'application/x-git-receive-pack-request',
-					'Content-Encoding': 'gzip',
+	const response = await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(
+			new Request(
+				`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
+				{
+					method: 'POST',
+					headers: {
+						Authorization: `Bearer ${artifactToken}`,
+						'Content-Type': 'application/x-git-receive-pack-request',
+						'Content-Encoding': 'gzip',
+					},
+					body: gzipped,
 				},
-				body: gzipped,
-			},
+			),
+			testEnv(),
 		),
-		testEnv(),
 	)
 	expect(response!.status).toBe(200)
 	expect(await response!.text()).toBe(packResult)
@@ -466,16 +481,18 @@ test('proxy does not claim busy for unrelated upstream errors', async () => {
 			HttpResponse.text('internal blowup', { status: 500 }),
 		),
 	])
-	const response = await handlePlainRepoGitHttpRequest(
-		new Request(
-			`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
-			{
-				method: 'POST',
-				headers: { Authorization: `Bearer ${artifactToken}` },
-				body: 'PACK',
-			},
+	const response = await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(
+			new Request(
+				`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
+				{
+					method: 'POST',
+					headers: { Authorization: `Bearer ${artifactToken}` },
+					body: 'PACK',
+				},
+			),
+			testEnv(),
 		),
-		testEnv(),
 	)
 	expect(response!.status).toBe(500)
 	expect(await response!.text()).toBe('internal blowup')
@@ -483,29 +500,33 @@ test('proxy does not claim busy for unrelated upstream errors', async () => {
 
 test('proxy requires auth and 404s unknown repos', async () => {
 	resetMocks()
-	const missingAuth = await handlePlainRepoGitHttpRequest(
-		new Request(
-			`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
-			{
-				method: 'POST',
-				body: 'PACK',
-			},
+	const missingAuth = await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(
+			new Request(
+				`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
+				{
+					method: 'POST',
+					body: 'PACK',
+				},
+			),
+			testEnv(),
 		),
-		testEnv(),
 	)
 	expect(missingAuth!.status).toBe(401)
 
 	getEntitySourceById.mockResolvedValue(null)
-	const missingRepo = await handlePlainRepoGitHttpRequest(
-		new Request(
-			`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
-			{
-				method: 'POST',
-				headers: { Authorization: `Bearer ${artifactToken}` },
-				body: 'PACK',
-			},
+	const missingRepo = await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(
+			new Request(
+				`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
+				{
+					method: 'POST',
+					headers: { Authorization: `Bearer ${artifactToken}` },
+					body: 'PACK',
+				},
+			),
+			testEnv(),
 		),
-		testEnv(),
 	)
 	expect(missingRepo!.status).toBe(404)
 })
@@ -542,19 +563,21 @@ test('proxy keeps working after promote flips entity_kind to package', async () 
 			})
 		}),
 	])
-	const response = await handlePlainRepoGitHttpRequest(
-		new Request(
-			`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
-			{
-				method: 'POST',
-				headers: {
-					Authorization: `Bearer ${artifactToken}`,
-					'Content-Type': 'application/x-git-receive-pack-request',
+	const response = await Effect.runPromise(
+		handlePlainRepoGitHttpRequest(
+			new Request(
+				`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
+				{
+					method: 'POST',
+					headers: {
+						Authorization: `Bearer ${artifactToken}`,
+						'Content-Type': 'application/x-git-receive-pack-request',
+					},
+					body: 'PACK',
 				},
-				body: 'PACK',
-			},
+			),
+			testEnv(),
 		),
-		testEnv(),
 	)
 	expect(response).not.toBeNull()
 	expect(response!.status).toBe(200)
@@ -595,12 +618,14 @@ test('a full git ceiling answers 429, and a forged token never spends the org al
 		),
 	])
 	const infoRefs = (token: string) =>
-		handlePlainRepoGitHttpRequest(
-			new Request(
-				`https://kody.codes/git/sources/${sourceId}.git/info/refs?service=git-upload-pack`,
-				{ headers: { Authorization: `Bearer ${token}` } },
+		Effect.runPromise(
+			handlePlainRepoGitHttpRequest(
+				new Request(
+					`https://kody.codes/git/sources/${sourceId}.git/info/refs?service=git-upload-pack`,
+					{ headers: { Authorization: `Bearer ${token}` } },
+				),
+				env,
 			),
-			env,
 		)
 
 	for (let attempt = 0; attempt < 3; attempt += 1) {

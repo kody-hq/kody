@@ -1,4 +1,10 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import * as Effect from 'effect/Effect'
 import {
 	isCloudflareOpaqueInternalError,
 	isCloudflareOpaqueInternalErrorMessage,
@@ -191,7 +197,7 @@ export function isSourceRecoveryOpaqueInternalErrorMessage(message: string) {
 	)
 }
 
-function rethrowPublishedPackageSourceRepoArtifactsError(input: {
+function mapPublishedPackageSourceRepoArtifactsError(input: {
 	source: EntitySourceRow
 	operation: string
 	error: unknown
@@ -202,10 +208,10 @@ function rethrowPublishedPackageSourceRepoArtifactsError(input: {
 	 * as a hung git remote.
 	 */
 	failure: 'repo-lookup' | 'git-head'
-}): never {
+}): Error {
 	if (isArtifactsGitTimeoutError(input.error)) {
 		const reason = getErrorMessage(input.error)
-		throw new Error(
+		return new Error(
 			input.failure === 'repo-lookup'
 				? buildArtifactsRepoLookupTimeoutMessage({
 						operation: input.operation,
@@ -219,7 +225,7 @@ function rethrowPublishedPackageSourceRepoArtifactsError(input: {
 		)
 	}
 	if (isCloudflareOpaqueInternalError(input.error)) {
-		throw new Error(
+		return new Error(
 			buildArtifactsOpaqueInternalErrorMessage({
 				operation: input.operation,
 				reason: getErrorMessage(input.error),
@@ -227,7 +233,7 @@ function rethrowPublishedPackageSourceRepoArtifactsError(input: {
 			{ cause: input.error },
 		)
 	}
-	throw new Error(
+	return new Error(
 		buildSourceRecoveryProblemMessage({
 			source: input.source,
 			operation: input.operation,
@@ -262,7 +268,9 @@ export function isDestructiveOverwriteConfirmationMessage(message: string) {
 	)
 }
 
-export async function assertRestorablePackageSourceSnapshot(input: {
+export const assertRestorablePackageSourceSnapshot = Effect.fn(
+	'source-safety-policy.assertRestorablePackageSourceSnapshot',
+)(function* (input: {
 	env: Env
 	userId: string
 	source: EntitySourceRow
@@ -272,39 +280,44 @@ export async function assertRestorablePackageSourceSnapshot(input: {
 		return null
 	}
 	if (!input.source.published_commit) {
-		throw new Error(
-			buildSourceRecoveryProblemMessage({
-				source: input.source,
-				operation: input.operation,
-				reason: 'the source has no published commit',
-			}),
+		return yield* Effect.fail(
+			new Error(
+				buildSourceRecoveryProblemMessage({
+					source: input.source,
+					operation: input.operation,
+					reason: 'the source has no published commit',
+				}),
+			),
 		)
 	}
-	let snapshot: Awaited<ReturnType<typeof loadPublishedSourceSnapshot>>
-	try {
-		snapshot = await loadPublishedSourceSnapshot({
+	const snapshot = yield* legacy('loadPublishedSourceSnapshot', () =>
+		loadPublishedSourceSnapshot({
 			env: input.env,
 			userId: input.userId,
 			source: input.source,
-		})
-	} catch (error) {
-		const message = getErrorMessage(error)
-		throw new Error(
-			buildSourceRecoveryProblemMessage({
-				source: input.source,
-				operation: input.operation,
-				reason: message,
-			}),
-			{ cause: error },
-		)
-	}
+		}),
+	).pipe(
+		Effect.mapError((error) => {
+			const message = getErrorMessage(error)
+			return new Error(
+				buildSourceRecoveryProblemMessage({
+					source: input.source,
+					operation: input.operation,
+					reason: message,
+				}),
+				{ cause: error },
+			)
+		}),
+	)
 	if (!snapshot) {
-		throw new Error(
-			buildSourceRecoveryProblemMessage({
-				source: input.source,
-				operation: input.operation,
-				reason: 'no published source snapshot was found',
-			}),
+		return yield* Effect.fail(
+			new Error(
+				buildSourceRecoveryProblemMessage({
+					source: input.source,
+					operation: input.operation,
+					reason: 'no published source snapshot was found',
+				}),
+			),
 		)
 	}
 	if (
@@ -312,33 +325,39 @@ export async function assertRestorablePackageSourceSnapshot(input: {
 		snapshot.files == null ||
 		Array.isArray(snapshot.files)
 	) {
-		throw new Error(
-			buildSourceRecoveryProblemMessage({
-				source: input.source,
-				operation: input.operation,
-				reason: 'the published source snapshot is missing or malformed',
-			}),
+		return yield* Effect.fail(
+			new Error(
+				buildSourceRecoveryProblemMessage({
+					source: input.source,
+					operation: input.operation,
+					reason: 'the published source snapshot is missing or malformed',
+				}),
+			),
 		)
 	}
 	const files = snapshot.files
 	const fileCount = Object.keys(files).length
 	const manifestContent = files[input.source.manifest_path]
 	if (fileCount === 0) {
-		throw new Error(
-			buildSourceRecoveryProblemMessage({
-				source: input.source,
-				operation: input.operation,
-				reason: 'the published source snapshot is empty',
-			}),
+		return yield* Effect.fail(
+			new Error(
+				buildSourceRecoveryProblemMessage({
+					source: input.source,
+					operation: input.operation,
+					reason: 'the published source snapshot is empty',
+				}),
+			),
 		)
 	}
 	if (typeof manifestContent !== 'string' || manifestContent.trim() === '') {
-		throw new Error(
-			buildSourceRecoveryProblemMessage({
-				source: input.source,
-				operation: input.operation,
-				reason: `the published source snapshot is missing manifest "${input.source.manifest_path}"`,
-			}),
+		return yield* Effect.fail(
+			new Error(
+				buildSourceRecoveryProblemMessage({
+					source: input.source,
+					operation: input.operation,
+					reason: `the published source snapshot is missing manifest "${input.source.manifest_path}"`,
+				}),
+			),
 		)
 	}
 	return {
@@ -346,9 +365,11 @@ export async function assertRestorablePackageSourceSnapshot(input: {
 		publishedCommit: input.source.published_commit,
 		fileCount,
 	}
-}
+})
 
-export async function assertPublishedPackageSourceRepoHead(input: {
+export const assertPublishedPackageSourceRepoHead = Effect.fn(
+	'source-safety-policy.assertPublishedPackageSourceRepoHead',
+)(function* (input: {
 	env: Env
 	source: EntitySourceRow
 	operation: string
@@ -357,94 +378,117 @@ export async function assertPublishedPackageSourceRepoHead(input: {
 		scope: 'read' | 'write'
 		ttlSeconds: number
 	}
-}): Promise<{
-	sourceId: string
-	publishedCommit: string
-	commit: string
-	defaultBranch: string
-	remote: string
-	repo: ArtifactRepoHandle
-	accessToken: ArtifactToken | null
-} | null> {
+}): Effect.fn.Return<
+	{
+		sourceId: string
+		publishedCommit: string
+		commit: string
+		defaultBranch: string
+		remote: string
+		repo: ArtifactRepoHandle
+		accessToken: ArtifactToken | null
+	} | null,
+	unknown
+> {
 	if (input.source.entity_kind !== 'package') {
 		return null
 	}
 	if (!input.source.published_commit) {
-		throw new Error(
-			buildSourceRecoveryProblemMessage({
+		return yield* Effect.fail(
+			new Error(
+				buildSourceRecoveryProblemMessage({
+					source: input.source,
+					operation: input.operation,
+					reason: 'the source has no published commit',
+				}),
+			),
+		)
+	}
+	const repo = yield* legacy('resolveExistingArtifactSourceRepo', () =>
+		resolveExistingArtifactSourceRepo(input.env, input.source.repo_id),
+	).pipe(
+		Effect.mapError((error) =>
+			mapPublishedPackageSourceRepoArtifactsError({
 				source: input.source,
 				operation: input.operation,
-				reason: 'the source has no published commit',
+				error,
+				failure: 'repo-lookup',
 			}),
-		)
-	}
-	let repo: ArtifactRepoHandle | null
-	try {
-		repo = await resolveExistingArtifactSourceRepo(
-			input.env,
-			input.source.repo_id,
-		)
-	} catch (error) {
-		rethrowPublishedPackageSourceRepoArtifactsError({
-			source: input.source,
-			operation: input.operation,
-			error,
-			failure: 'repo-lookup',
-		})
-	}
+		),
+	)
 	if (!repo) {
-		throw new Error(
-			buildSourceRecoveryProblemMessage({
-				source: input.source,
-				operation: input.operation,
-				reason: `artifact source repo "${input.source.repo_id}" was not found`,
-			}),
+		return yield* Effect.fail(
+			new Error(
+				buildSourceRecoveryProblemMessage({
+					source: input.source,
+					operation: input.operation,
+					reason: `artifact source repo "${input.source.repo_id}" was not found`,
+				}),
+			),
 		)
 	}
-	let head: Awaited<ReturnType<typeof resolveArtifactDefaultBranchHead>>
-	let accessToken: ArtifactToken | null = null
-	try {
-		if (input.accessToken) {
-			const [info, minted] = await Promise.all([
-				repo.info(),
-				repo.createToken(input.accessToken.scope, input.accessToken.ttlSeconds),
-			])
-			accessToken = minted
-			head = await resolveArtifactDefaultBranchHead({
-				repo,
-				token: minted.plaintext,
-				info,
-			})
-		} else {
-			head = await resolveArtifactDefaultBranchHead({ repo })
+	const { head, accessToken } = yield* Effect.gen(function* () {
+		const token = input.accessToken
+		if (token) {
+			const [info, minted] = yield* Effect.all(
+				[
+					outbound('ArtifactRepo.info', () => repo.info(), {
+						timeout: Number.POSITIVE_INFINITY,
+					}).pipe(Effect.mapError(outboundCause)),
+					outbound(
+						'ArtifactRepo.createToken',
+						() => repo.createToken(token.scope, token.ttlSeconds),
+						{ timeout: Number.POSITIVE_INFINITY },
+					).pipe(Effect.mapError(outboundCause)),
+				],
+				{ concurrency: 'unbounded' },
+			)
+			const head = yield* legacy('resolveArtifactDefaultBranchHead', () =>
+				resolveArtifactDefaultBranchHead({
+					repo,
+					token: minted.plaintext,
+					info,
+				}),
+			)
+			return { head, accessToken: minted }
 		}
-	} catch (error) {
-		rethrowPublishedPackageSourceRepoArtifactsError({
-			source: input.source,
-			operation: input.operation,
-			error,
-			failure: 'git-head',
-		})
-	}
-	if (!head) {
-		throw new Error(
-			buildSourceRecoveryProblemMessage({
+		const head = yield* legacy('resolveArtifactDefaultBranchHead', () =>
+			resolveArtifactDefaultBranchHead({ repo }),
+		)
+		return { head, accessToken: null }
+	}).pipe(
+		Effect.mapError((error) =>
+			mapPublishedPackageSourceRepoArtifactsError({
 				source: input.source,
 				operation: input.operation,
-				reason: `artifact source repo "${input.source.repo_id}" default branch has no HEAD`,
+				error,
+				failure: 'git-head',
 			}),
+		),
+	)
+	if (!head) {
+		return yield* Effect.fail(
+			new Error(
+				buildSourceRecoveryProblemMessage({
+					source: input.source,
+					operation: input.operation,
+					reason: `artifact source repo "${input.source.repo_id}" default branch has no HEAD`,
+				}),
+			),
 		)
 	}
 	if (
 		input.requirePublishedCommitHead === true &&
 		head.commit !== input.source.published_commit
 	) {
-		throw new Error(
-			buildSourceRecoveryProblemMessage({
-				source: input.source,
-				operation: input.operation,
-				reason: `artifact source repo "${input.source.repo_id}" default branch HEAD "${head.commit}" does not match published commit "${input.source.published_commit}"`,
-			}),
+		return yield* Effect.fail(
+			new Error(
+				buildSourceRecoveryProblemMessage({
+					source: input.source,
+					operation: input.operation,
+					reason: `artifact source repo "${input.source.repo_id}" default branch HEAD "${head.commit}" does not match published commit "${input.source.published_commit}"`,
+				}),
+			),
 		)
 	}
 	return {
@@ -456,9 +500,11 @@ export async function assertPublishedPackageSourceRepoHead(input: {
 		repo,
 		accessToken,
 	}
-}
+})
 
-export async function assertPackageSourceOverwriteAllowed(input: {
+export const assertPackageSourceOverwriteAllowed = Effect.fn(
+	'source-safety-policy.assertPackageSourceOverwriteAllowed',
+)(function* (input: {
 	env: Env
 	userId: string
 	source: EntitySourceRow
@@ -469,15 +515,17 @@ export async function assertPackageSourceOverwriteAllowed(input: {
 		return null
 	}
 	if (input.confirmed !== true) {
-		throw new Error(
-			buildDestructiveOverwriteConfirmationMessage({
-				source: input.source,
-				operation: input.operation,
-			}),
+		return yield* Effect.fail(
+			new Error(
+				buildDestructiveOverwriteConfirmationMessage({
+					source: input.source,
+					operation: input.operation,
+				}),
+			),
 		)
 	}
-	return await assertRestorablePackageSourceSnapshot(input)
-}
+	return yield* assertRestorablePackageSourceSnapshot(input)
+})
 
 function describePackagePrivateField(
 	value: PackagePrivateFieldValue | 'missing',
@@ -548,25 +596,29 @@ export function assertPackagePrivateVisibilityChangeAllowed(input: {
 	}
 }
 
-export async function loadPriorPackageManifestContent(input: {
+export const loadPriorPackageManifestContent = Effect.fn(
+	'source-safety-policy.loadPriorPackageManifestContent',
+)(function* (input: {
 	env: Env
 	userId: string
 	source: EntitySourceRow
-}): Promise<string | null> {
+}): Effect.fn.Return<string | null, unknown> {
 	if (
 		input.source.entity_kind !== 'package' ||
 		!input.source.published_commit
 	) {
 		return null
 	}
-	const snapshot = await loadPublishedSourceSnapshot({
-		env: input.env,
-		userId: input.userId,
-		source: input.source,
-	})
+	const snapshot = yield* legacy('loadPublishedSourceSnapshot', () =>
+		loadPublishedSourceSnapshot({
+			env: input.env,
+			userId: input.userId,
+			source: input.source,
+		}),
+	)
 	if (!snapshot) {
 		return null
 	}
 	const manifestContent = snapshot.files[input.source.manifest_path]
 	return typeof manifestContent === 'string' ? manifestContent : null
-}
+})

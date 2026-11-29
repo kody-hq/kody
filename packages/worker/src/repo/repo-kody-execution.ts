@@ -1,3 +1,8 @@
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 import type { RepoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { normalizeRepoWorkspacePath } from './manifest.ts'
 import type { RepoSessionTreeResult } from './types.ts'
@@ -51,17 +56,21 @@ export function getRepoSourceRelativePath(path: string, sourceRoot: string) {
 	return toRelativeSourcePath(path, sourceRoot)
 }
 
-export async function loadRepoSourceFilesFromSession(input: {
+export const loadRepoSourceFilesFromSession = Effect.fn(
+	'repo-kody-execution.loadRepoSourceFilesFromSession',
+)(function* (input: {
 	sessionClient: Pick<RepoSessionRpc, 'readFile' | 'tree'>
 	sessionId: string
 	userId: string
 	sourceRoot: string
-}): Promise<Record<string, string>> {
-	const tree = await input.sessionClient.tree({
-		sessionId: input.sessionId,
-		userId: input.userId,
-		path: input.sourceRoot,
-	})
+}) {
+	const tree = yield* durableObject('RepoSession.tree', () =>
+		input.sessionClient.tree({
+			sessionId: input.sessionId,
+			userId: input.userId,
+			path: input.sourceRoot,
+		}),
+	).pipe(Effect.mapError(outboundCause))
 	const filePaths = collectTreeFilePaths(tree)
 	const files: Array<readonly [string, string]> = []
 	const encoder = new TextEncoder()
@@ -70,37 +79,41 @@ export async function loadRepoSourceFilesFromSession(input: {
 	let limitError: string | null = null
 	let shouldStop = false
 
-	const readNextFile = async () => {
-		while (!shouldStop) {
-			const fileIndex = nextIndex
-			nextIndex += 1
-			if (fileIndex >= filePaths.length) return
-			const path = filePaths[fileIndex]!
-			const file = await input.sessionClient.readFile({
-				sessionId: input.sessionId,
-				userId: input.userId,
-				path,
-			})
-			if (shouldStop || file.content == null) continue
-			const relativePath = toRelativeSourcePath(path, input.sourceRoot)
-			if (!relativePath) continue
-			if (files.length >= repoCapabilitiesSourceMaxFiles) {
-				limitError = `Repo-backed source root "${input.sourceRoot}" exceeded the ${repoCapabilitiesSourceMaxFiles}-file bundle limit.`
-				shouldStop = true
-				return
+	const readNextFile = Effect.fn('repo-kody-execution.readNextFile')(
+		function* () {
+			while (!shouldStop) {
+				const fileIndex = nextIndex
+				nextIndex += 1
+				if (fileIndex >= filePaths.length) return
+				const path = filePaths[fileIndex]!
+				const file = yield* durableObject('RepoSession.readFile', () =>
+					input.sessionClient.readFile({
+						sessionId: input.sessionId,
+						userId: input.userId,
+						path,
+					}),
+				).pipe(Effect.mapError(outboundCause))
+				if (shouldStop || file.content == null) continue
+				const relativePath = toRelativeSourcePath(path, input.sourceRoot)
+				if (!relativePath) continue
+				if (files.length >= repoCapabilitiesSourceMaxFiles) {
+					limitError = `Repo-backed source root "${input.sourceRoot}" exceeded the ${repoCapabilitiesSourceMaxFiles}-file bundle limit.`
+					shouldStop = true
+					return
+				}
+				const fileBytes = encoder.encode(file.content).byteLength
+				if (totalBytes + fileBytes > repoCapabilitiesSourceMaxBytes) {
+					limitError = `Repo-backed source root "${input.sourceRoot}" exceeded the ${repoCapabilitiesSourceMaxBytes}-byte bundle limit.`
+					shouldStop = true
+					return
+				}
+				totalBytes += fileBytes
+				files.push([relativePath, file.content] as const)
 			}
-			const fileBytes = encoder.encode(file.content).byteLength
-			if (totalBytes + fileBytes > repoCapabilitiesSourceMaxBytes) {
-				limitError = `Repo-backed source root "${input.sourceRoot}" exceeded the ${repoCapabilitiesSourceMaxBytes}-byte bundle limit.`
-				shouldStop = true
-				return
-			}
-			totalBytes += fileBytes
-			files.push([relativePath, file.content] as const)
-		}
-	}
+		},
+	)
 
-	await Promise.all(
+	yield* Effect.all(
 		Array.from(
 			{
 				length: Math.max(
@@ -110,12 +123,13 @@ export async function loadRepoSourceFilesFromSession(input: {
 			},
 			() => readNextFile(),
 		),
+		{ concurrency: repoCapabilitiesSourceReadConcurrency, discard: true },
 	)
 	if (limitError) {
-		throw new Error(limitError)
+		return yield* Effect.fail(new Error(limitError))
 	}
 	return Object.fromEntries(files)
-}
+})
 
 export function createRepoCapabilitiesModuleTypecheckHarness(input: {
 	entryPoints: ReadonlyArray<string>

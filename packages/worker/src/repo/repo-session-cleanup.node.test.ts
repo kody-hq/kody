@@ -1,4 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import type * as RepoSessionDueOwners from './repo-session-due-owners.ts'
 
@@ -7,7 +8,7 @@ const mockModule = vi.hoisted(() => ({
 	runDueCleanup: vi.fn(),
 	deferRepoSessionDueOwner: vi.fn<
 		typeof RepoSessionDueOwners.deferRepoSessionDueOwner
-	>(async () => undefined),
+	>(() => Effect.void),
 }))
 
 vi.mock('./repo-session-due-owners.ts', () => ({
@@ -29,19 +30,29 @@ vi.mock('./repo-session-index-client.ts', () => ({
 const { cleanupRepoSessionBranches } = await import('./repo-session-cleanup.ts')
 
 test('repo session cleanup pages due owners and runs per-user index cleanup', async () => {
-	mockModule.listDueRepoSessionOwners.mockResolvedValue([
-		{ userId: ownerIdFromStored('user-1'), dueAt: '2026-06-24T19:00:00.000Z' },
-		{ userId: ownerIdFromStored('user-2'), dueAt: '2026-06-24T19:30:00.000Z' },
-	])
+	mockModule.listDueRepoSessionOwners.mockReturnValue(
+		Effect.succeed([
+			{
+				userId: ownerIdFromStored('user-1'),
+				dueAt: '2026-06-24T19:00:00.000Z',
+			},
+			{
+				userId: ownerIdFromStored('user-2'),
+				dueAt: '2026-06-24T19:30:00.000Z',
+			},
+		]),
+	)
 	mockModule.runDueCleanup
 		.mockResolvedValueOnce({ checked: 2, deleted: 2, errors: 0 })
 		.mockResolvedValueOnce({ checked: 1, deleted: 1, errors: 0 })
 
-	const result = await cleanupRepoSessionBranches({
-		env: { APP_DB: {} } as Env,
-		now: new Date('2026-06-24T20:00:00.000Z'),
-		batchSize: 10,
-	})
+	const result = await Effect.runPromise(
+		cleanupRepoSessionBranches({
+			env: { APP_DB: {} } as Env,
+			now: new Date('2026-06-24T20:00:00.000Z'),
+			batchSize: 10,
+		}),
+	)
 
 	expect(mockModule.listDueRepoSessionOwners).toHaveBeenCalledWith({
 		db: expect.anything(),
@@ -67,24 +78,28 @@ test('a wedged index RPC defers its owner and later owners still run', async () 
 	vi.clearAllMocks()
 	vi.useFakeTimers()
 	try {
-		mockModule.listDueRepoSessionOwners.mockResolvedValue([
-			{
-				userId: ownerIdFromStored('user-1'),
-				dueAt: '2026-06-24T19:00:00.000Z',
-			},
-			{
-				userId: ownerIdFromStored('user-2'),
-				dueAt: '2026-06-24T19:30:00.000Z',
-			},
-		])
+		mockModule.listDueRepoSessionOwners.mockReturnValue(
+			Effect.succeed([
+				{
+					userId: ownerIdFromStored('user-1'),
+					dueAt: '2026-06-24T19:00:00.000Z',
+				},
+				{
+					userId: ownerIdFromStored('user-2'),
+					dueAt: '2026-06-24T19:30:00.000Z',
+				},
+			]),
+		)
 		mockModule.runDueCleanup
 			.mockReturnValueOnce(new Promise(() => {}))
 			.mockResolvedValueOnce({ checked: 1, deleted: 1, errors: 0 })
 		let result: unknown
-		void cleanupRepoSessionBranches({
-			env: { APP_DB: {} } as Env,
-			now: new Date('2026-06-24T20:00:00.000Z'),
-		}).then((value) => {
+		void Effect.runPromise(
+			cleanupRepoSessionBranches({
+				env: { APP_DB: {} } as Env,
+				now: new Date('2026-06-24T20:00:00.000Z'),
+			}),
+		).then((value) => {
 			result = value
 		})
 		await vi.advanceTimersByTimeAsync(10 * 60_000)

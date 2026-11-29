@@ -1,4 +1,11 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import {
 	bytesToSnapshotString,
 	snapshotStringToBytes,
@@ -47,14 +54,13 @@ function normalizePackageCheckPath(path: string) {
 }
 
 function decodeBinaryContent(path: string, base64: string) {
-	let binary: string
-	try {
-		binary = atob(base64)
-	} catch {
+	const decoded = Result.try(() => atob(base64))
+	if (Result.isFailure(decoded)) {
 		throw new PackageCheckUploadError(
 			`binary_contents[${JSON.stringify(path)}] is not valid base64.`,
 		)
 	}
+	const binary = decoded.success
 	const bytes = new Uint8Array(binary.length)
 	for (let index = 0; index < binary.length; index += 1) {
 		bytes[index] = binary.charCodeAt(index)
@@ -82,14 +88,12 @@ function readStringRecord(value: unknown, field: string) {
 function readManifestName(files: Record<string, string>): string | null {
 	const content = files['package.json']
 	if (typeof content !== 'string') return null
-	try {
-		const parsed = JSON.parse(content) as unknown
-		if (parsed && typeof parsed === 'object' && 'name' in parsed) {
-			const name = (parsed as { name?: unknown }).name
-			return typeof name === 'string' && name.trim() ? name.trim() : null
-		}
-	} catch {
-		// The manifest check reports the parse error.
+	const parsed = Result.getOrNull(
+		Result.try(() => JSON.parse(content) as unknown),
+	)
+	if (parsed && typeof parsed === 'object' && 'name' in parsed) {
+		const name = (parsed as { name?: unknown }).name
+		return typeof name === 'string' && name.trim() ? name.trim() : null
 	}
 	return null
 }
@@ -113,12 +117,11 @@ export type ParsedPackageCheckUpload = {
 export function parsePackageCheckUpload(
 	text: string,
 ): ParsedPackageCheckUpload {
-	let body: unknown
-	try {
-		body = JSON.parse(text)
-	} catch {
+	const parsed = Result.try(() => JSON.parse(text) as unknown)
+	if (Result.isFailure(parsed)) {
 		throw new PackageCheckUploadError('The uploaded check body is not JSON.')
 	}
+	const body = parsed.success
 	if (!body || typeof body !== 'object' || Array.isArray(body)) {
 		throw new PackageCheckUploadError(
 			'The uploaded check body must be an object with `files`.',
@@ -202,16 +205,23 @@ export type PackageCheckPrepareResult =
  * uploaded body from R2 in this throwaway isolate, build the publish tree, and
  * stage it for the phases that follow. Only this isolate ever parses the body.
  */
-export async function prepareStagedPackageCheckUpload(input: {
+const checkUploadIo = <A>(operation: string, work: () => PromiseLike<A>) =>
+	outbound(operation, work, { timeout: Number.POSITIVE_INFINITY }).pipe(
+		Effect.mapError(outboundCause),
+	)
+
+export const prepareStagedPackageCheckUpload = Effect.fn(
+	'package-check-upload.prepareStagedPackageCheckUpload',
+)(function* (input: {
 	env: Env
 	request: PackageCheckPrepareRequest
-}): Promise<PackageCheckPrepareResult> {
+}): Effect.fn.Return<PackageCheckPrepareResult, unknown> {
 	const { userId, uploadId } = input.request
 	if (!isPackageCheckUploadId(uploadId)) {
 		return { ok: false, message: 'upload_id is not valid.', packageName: null }
 	}
-	const object = await input.env.REPO_SESSION_BLOBS.get(
-		packageCheckUploadKey(userId, uploadId),
+	const object = yield* checkUploadIo('R2.get.packageCheckUpload', () =>
+		input.env.REPO_SESSION_BLOBS.get(packageCheckUploadKey(userId, uploadId)),
 	)
 	if (!object) {
 		return {
@@ -221,15 +231,23 @@ export async function prepareStagedPackageCheckUpload(input: {
 			packageName: null,
 		}
 	}
-	let parsed: ParsedPackageCheckUpload
-	try {
-		parsed = parsePackageCheckUpload(await object.text())
-	} catch (error) {
+	const parsedUpload = yield* Effect.result(
+		Effect.gen(function* () {
+			const text = yield* checkUploadIo('R2Object.text', () => object.text())
+			return yield* Effect.try({
+				try: () => parsePackageCheckUpload(text),
+				catch: (error) => error,
+			})
+		}),
+	)
+	if (Result.isFailure(parsedUpload)) {
+		const error = parsedUpload.failure
 		if (error instanceof PackageCheckUploadError) {
 			return { ok: false, message: error.message, packageName: null }
 		}
-		throw error
+		return yield* Effect.fail(error)
 	}
+	const parsed = parsedUpload.success
 	if (parsed.tooLargeMessage) {
 		return {
 			ok: false,
@@ -237,14 +255,16 @@ export async function prepareStagedPackageCheckUpload(input: {
 			packageName: parsed.packageName,
 		}
 	}
-	const stagingKey = await stagePublishWorkFiles({
+	const stagingKey = yield* stagePublishWorkFiles({
 		kv: input.env.BUNDLE_ARTIFACTS_KV,
 		userId,
 		tree: parsed.tree,
 	})
 	const artifactRunner = createIsolatedArtifactRebuildRunner(input.env)
 	const artifactStagingKey = artifactRunner
-		? await artifactRunner.stage({ userId, sourceFiles: parsed.tree.files })
+		? yield* legacy('artifactRunner.stage', () =>
+				artifactRunner.stage({ userId, sourceFiles: parsed.tree.files }),
+			)
 		: null
 	return {
 		ok: true,
@@ -255,4 +275,4 @@ export async function prepareStagedPackageCheckUpload(input: {
 		stagingKey,
 		artifactStagingKey,
 	}
-}
+})

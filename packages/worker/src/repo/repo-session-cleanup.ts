@@ -1,4 +1,11 @@
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import {
 	deferRepoSessionDueOwner,
 	listDueRepoSessionOwners,
@@ -15,13 +22,15 @@ export type RepoSessionBranchCleanupResult = {
 	errors: number
 }
 
-export async function cleanupRepoSessionBranches(input: {
+export const cleanupRepoSessionBranches = Effect.fn(
+	'repo-session-cleanup.cleanupRepoSessionBranches',
+)(function* (input: {
 	env: Env
 	now?: Date
 	batchSize?: number
-}): Promise<RepoSessionBranchCleanupResult> {
-	const now = input.now ?? new Date()
-	const owners = await listDueRepoSessionOwners({
+}): Effect.fn.Return<RepoSessionBranchCleanupResult, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const owners = yield* listDueRepoSessionOwners({
 		db: input.env.APP_DB,
 		now,
 		limit: input.batchSize ?? repoSessionDueOwnerBatchSize,
@@ -30,9 +39,9 @@ export async function cleanupRepoSessionBranches(input: {
 	let deleted = 0
 	let errors = 0
 	for (const owner of owners) {
-		let timeout: ReturnType<typeof setTimeout> | undefined
-		try {
-			const result = await Promise.race([
+		const result = yield* outbound(
+			'RepoSessionIndex.runDueCleanup',
+			() =>
 				repoSessionIndexRpc({
 					env: input.env,
 					userId: owner.userId,
@@ -40,33 +49,35 @@ export async function cleanupRepoSessionBranches(input: {
 					ownerId: owner.userId,
 					now: now.toISOString(),
 				}),
-				new Promise<never>((_, reject) => {
-					timeout = setTimeout(
-						() => reject(new Error('repo_session_owner_cleanup_timeout')),
-						repoSessionOwnerCleanupTimeoutMs,
-					)
-				}),
-			])
-			checked += result.checked
-			deleted += result.deleted
-			errors += result.errors
-		} catch (error) {
+			{ timeout: repoSessionOwnerCleanupTimeoutMs },
+		).pipe(Effect.result)
+		if (Result.isSuccess(result)) {
+			checked += result.success.checked
+			deleted += result.success.deleted
+			errors += result.success.errors
+		} else {
 			errors += 1
-			await deferRepoSessionDueOwner({
+			const error =
+				result.failure.reason === 'timeout'
+					? new Error('repo_session_owner_cleanup_timeout')
+					: outboundCause(result.failure)
+			yield* deferRepoSessionDueOwner({
 				db: input.env.APP_DB,
 				userId: owner.userId,
 				error,
 				now,
-			}).catch((deferError: unknown) => {
-				console.warn(
-					JSON.stringify({
-						message: 'repo session due-owner defer failed',
-						error: getErrorMessage(deferError),
+			}).pipe(
+				Effect.catch((deferError) =>
+					Effect.sync(() => {
+						console.warn(
+							JSON.stringify({
+								message: 'repo session due-owner defer failed',
+								error: getErrorMessage(deferError),
+							}),
+						)
 					}),
-				)
-			})
-		} finally {
-			clearTimeout(timeout)
+				),
+			)
 		}
 	}
 	return {
@@ -74,4 +85,4 @@ export async function cleanupRepoSessionBranches(input: {
 		deleted,
 		errors,
 	}
-}
+})

@@ -1,4 +1,10 @@
+import {
+	outbound,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { IsomorphicGit } from '#worker/isomorphic-git-load.ts'
+import * as Effect from 'effect/Effect'
 import { toRepoSessionRebaseCallerError } from './repo-session-caller-error.ts'
 
 type Git = IsomorphicGit['git']
@@ -9,7 +15,9 @@ type Git = IsomorphicGit['git']
  * or checkout conflict leaves HEAD, index, and working tree untouched.
  * Conflicts surface as caller errors that name the files.
  */
-export async function mergeSourceIntoSessionBranch(input: {
+export const mergeSourceIntoSessionBranch = Effect.fn(
+	'repo-session-rebase-merge.mergeSourceIntoSessionBranch',
+)(function* (input: {
 	git: Pick<Git, 'merge' | 'checkout' | 'writeRef'>
 	fs: Parameters<Git['merge']>[0]['fs']
 	dir: string
@@ -28,38 +36,61 @@ export async function mergeSourceIntoSessionBranch(input: {
 		message: `Merge branch '${input.sourceBranch}' into ${input.sessionBranch}`,
 		author: input.author,
 	}
-	try {
+	return yield* Effect.gen(function* () {
 		// isomorphic-git decodes blobs changed on both sides as UTF-8 and
 		// text-merges them, which corrupts binary bytes. A dry run first reports
 		// those files as conflicts instead, using git's NUL byte heuristic plus
 		// invalid UTF-8.
-		await git.merge({
-			...mergeArgs,
-			dryRun: true,
-			mergeDriver: ({ contents }) => ({
-				cleanMerge: !contents.some(
-					(text) => text.includes('\uFFFD') || text.includes('\0'),
-				),
-				mergedText: contents[1] ?? '',
-			}),
+		yield* outbound(
+			'Git.merge.dryRun',
+			() =>
+				git.merge({
+					...mergeArgs,
+					dryRun: true,
+					mergeDriver: ({ contents }) => ({
+						cleanMerge: !contents.some(
+							(text) => text.includes('\uFFFD') || text.includes('\0'),
+						),
+						mergedText: contents[1] ?? '',
+					}),
+				}),
+			{ timeout: Number.POSITIVE_INFINITY },
+		)
+		const merge = yield* outbound('Git.merge', () => git.merge(mergeArgs), {
+			timeout: Number.POSITIVE_INFINITY,
 		})
-		const merge = await git.merge(mergeArgs)
-		if (!merge.oid) {
-			throw new Error(
-				`Merging "${input.sourceBranch}" into "${input.sessionBranch}" returned no commit.`,
+		const oid = merge.oid
+		if (!oid) {
+			return yield* Effect.fail(
+				new Error(
+					`Merging "${input.sourceBranch}" into "${input.sessionBranch}" returned no commit.`,
+				),
 			)
 		}
-		if (merge.alreadyMerged) return merge.oid
-		await git.checkout({ fs, dir, ref: merge.oid, noUpdateHead: true })
-		await git.writeRef({
-			fs,
-			dir,
-			ref: `refs/heads/${input.sessionBranch}`,
-			value: merge.oid,
-			force: true,
-		})
-		return merge.oid
-	} catch (error) {
-		throw toRepoSessionRebaseCallerError(error) ?? error
-	}
-}
+		if (merge.alreadyMerged) return oid
+		yield* outbound(
+			'Git.checkout',
+			() => git.checkout({ fs, dir, ref: oid, noUpdateHead: true }),
+			{ timeout: Number.POSITIVE_INFINITY },
+		)
+		yield* outbound(
+			'Git.writeRef',
+			() =>
+				git.writeRef({
+					fs,
+					dir,
+					ref: `refs/heads/${input.sessionBranch}`,
+					value: oid,
+					force: true,
+				}),
+			{ timeout: Number.POSITIVE_INFINITY },
+		)
+		return oid
+	}).pipe(
+		Effect.mapError((error) => {
+			const cause =
+				error instanceof OutboundCallError ? outboundCause(error) : error
+			return toRepoSessionRebaseCallerError(cause) ?? cause
+		}),
+	)
+})

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import { planRepoSessionContentEdits } from './plan-repo-session-content-edits.ts'
 
@@ -16,42 +17,44 @@ test('same-path replace and write instructions compose in order instead of keepi
 	])
 	const reads: Array<string> = []
 
-	const plan = await planRepoSessionContentEdits(
-		[
-			{
-				kind: 'replace',
-				path: '/session/src/ci-secrets.ts',
-				search: 'const accountId = status.accountId',
-				replacement: 'const accountId = accountId',
+	const plan = await Effect.runPromise(
+		planRepoSessionContentEdits(
+			[
+				{
+					kind: 'replace',
+					path: '/session/src/ci-secrets.ts',
+					search: 'const accountId = status.accountId',
+					replacement: 'const accountId = accountId',
+				},
+				{
+					kind: 'replace',
+					path: '/session/src/ci-secrets.ts',
+					search: 'const value = status.accountId',
+					replacement: 'const value = accountId',
+				},
+				{
+					kind: 'replace',
+					path: '/session/src/other.ts',
+					search: '"todo"',
+					replacement: '"done"',
+				},
+				{
+					kind: 'replace',
+					path: '/session/src/ci-secrets.ts',
+					search: 'const extra = status.accountId',
+					replacement: 'const extra = accountId',
+				},
+				{
+					kind: 'write',
+					path: '/session/src/other.ts',
+					content: 'export const flag = "written"\n',
+				},
+			],
+			async (path) => {
+				reads.push(path)
+				return files.get(path) ?? null
 			},
-			{
-				kind: 'replace',
-				path: '/session/src/ci-secrets.ts',
-				search: 'const value = status.accountId',
-				replacement: 'const value = accountId',
-			},
-			{
-				kind: 'replace',
-				path: '/session/src/other.ts',
-				search: '"todo"',
-				replacement: '"done"',
-			},
-			{
-				kind: 'replace',
-				path: '/session/src/ci-secrets.ts',
-				search: 'const extra = status.accountId',
-				replacement: 'const extra = accountId',
-			},
-			{
-				kind: 'write',
-				path: '/session/src/other.ts',
-				content: 'export const flag = "written"\n',
-			},
-		],
-		async (path) => {
-			reads.push(path)
-			return files.get(path) ?? null
-		},
+		),
 	)
 
 	expect(reads).toEqual(['/session/src/ci-secrets.ts', '/session/src/other.ts'])
@@ -100,9 +103,11 @@ test('replace options, missing files, and no-op searches keep the shell contract
 		replacement: string,
 		options?: Record<string, boolean>,
 	) =>
-		planRepoSessionContentEdits(
-			[{ kind: 'replace', path: notePath, search, replacement, options }],
-			readNote,
+		Effect.runPromise(
+			planRepoSessionContentEdits(
+				[{ kind: 'replace', path: notePath, search, replacement, options }],
+				readNote,
+			),
 		)
 
 	const replaceCases: Array<
@@ -130,29 +135,33 @@ test('replace options, missing files, and no-op searches keep the shell contract
 		content: 'Foo foo FOO\n',
 	})
 
-	const writeJson = await planRepoSessionContentEdits(
-		[
-			{
-				kind: 'writeJson',
-				path: '/session/src/config.json',
-				value: { enabled: true },
-			},
-		],
-		async () => null,
+	const writeJson = await Effect.runPromise(
+		planRepoSessionContentEdits(
+			[
+				{
+					kind: 'writeJson',
+					path: '/session/src/config.json',
+					value: { enabled: true },
+				},
+			],
+			async () => null,
+		),
 	)
 	expect(writeJson.edits[0]?.content).toBe('{\n  "enabled": true\n}\n')
 
 	await expect(
-		planRepoSessionContentEdits(
-			[
-				{
-					kind: 'replace',
-					path: '/session/src/missing.ts',
-					search: 'x',
-					replacement: 'y',
-				},
-			],
-			async () => null,
+		Effect.runPromise(
+			planRepoSessionContentEdits(
+				[
+					{
+						kind: 'replace',
+						path: '/session/src/missing.ts',
+						search: 'x',
+						replacement: 'y',
+					},
+				],
+				async () => null,
+			),
 		),
 	).rejects.toThrow('ENOENT: no such file: /session/src/missing.ts')
 	await expect(replaceNote('', 'y')).rejects.toThrow(

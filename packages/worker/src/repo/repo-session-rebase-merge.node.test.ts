@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import rawGit from 'isomorphic-git'
 import { expect, test } from 'vitest'
 import type { IsomorphicGit } from '#worker/isomorphic-git-load.ts'
@@ -50,15 +51,17 @@ async function createSessionRepo() {
 }
 
 function merge(repo: Awaited<ReturnType<typeof createSessionRepo>>) {
-	return mergeSourceIntoSessionBranch({
-		git,
-		fs: repo.fs,
-		dir: repo.dir,
-		sessionBranch: 'sessions/s1',
-		sourceBranch: 'main',
-		sourceCommit: repo.sourceCommit,
-		author,
-	})
+	return Effect.runPromise(
+		mergeSourceIntoSessionBranch({
+			git,
+			fs: repo.fs,
+			dir: repo.dir,
+			sessionBranch: 'sessions/s1',
+			sourceBranch: 'main',
+			sourceCommit: repo.sourceCommit,
+			author,
+		}),
+	)
 }
 
 test('session edits to a file the source also changed merge onto the new base', async () => {

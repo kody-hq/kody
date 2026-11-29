@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import {
@@ -17,16 +18,20 @@ test('REPO_SESSION_BLOBS prefix purge removes only that Durable Object workspace
 	await env.REPO_SESSION_BLOBS.put(keepKey, 'keep-me')
 
 	await expect(
-		measureRepoSessionWorkspaceBlobBytes({
+		Effect.runPromise(
+			measureRepoSessionWorkspaceBlobBytes({
+				blobs: env.REPO_SESSION_BLOBS,
+				durableObjectId,
+			}),
+		),
+	).resolves.toBe(10)
+
+	await Effect.runPromise(
+		purgeRepoSessionWorkspaceBlobs({
 			blobs: env.REPO_SESSION_BLOBS,
 			durableObjectId,
 		}),
-	).resolves.toBe(10)
-
-	await purgeRepoSessionWorkspaceBlobs({
-		blobs: env.REPO_SESSION_BLOBS,
-		durableObjectId,
-	})
+	)
 
 	expect(
 		await env.REPO_SESSION_BLOBS.get(`${prefix}default/session/a.pack`),

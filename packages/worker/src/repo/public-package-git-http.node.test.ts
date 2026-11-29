@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { gzipSync } from 'node:zlib'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -263,18 +264,20 @@ test('browser GET to bare .git redirects to the package page; git info/refs is u
 		kodyId: 'cloudflare-demo-slideshow',
 	})
 
-	const browser = await handlePublicPackageGitHttpRequest(
-		new Request(
-			'https://kody.codes/@kentcdodds/cloudflare-demo-slideshow.git?utm=docs',
-			{
-				headers: {
-					Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
-					'User-Agent':
-						'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
+	const browser = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request(
+				'https://kody.codes/@kentcdodds/cloudflare-demo-slideshow.git?utm=docs',
+				{
+					headers: {
+						Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+						'User-Agent':
+							'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
+					},
 				},
-			},
+			),
+			envStub(),
 		),
-		envStub(),
 	)
 	expect(browser).not.toBeNull()
 	expect(browser!.status).toBe(301)
@@ -305,16 +308,18 @@ test('browser GET to bare .git redirects to the package page; git info/refs is u
 		}),
 	])
 
-	const infoRefs = await handlePublicPackageGitHttpRequest(
-		new Request(
-			'https://kody.codes/@kentcdodds/cloudflare-demo-slideshow.git/info/refs?service=git-upload-pack',
-			{
-				headers: {
-					'User-Agent': 'git/2.46.0',
+	const infoRefs = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request(
+				'https://kody.codes/@kentcdodds/cloudflare-demo-slideshow.git/info/refs?service=git-upload-pack',
+				{
+					headers: {
+						'User-Agent': 'git/2.46.0',
+					},
 				},
-			},
+			),
+			envStub(),
 		),
-		envStub(),
 	)
 	expect(infoRefs).not.toBeNull()
 	expect(infoRefs!.status).toBe(200)
@@ -397,11 +402,13 @@ test('public package git HTTP advertises the published snapshot and proxies uplo
 		}),
 	])
 
-	const infoRefs = await handlePublicPackageGitHttpRequest(
-		new Request(
-			'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-upload-pack',
+	const infoRefs = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request(
+				'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-upload-pack',
+			),
+			envStub(),
 		),
-		envStub(),
 	)
 	expect(infoRefs).not.toBeNull()
 	expect(infoRefs!.status).toBe(200)
@@ -416,22 +423,24 @@ test('public package git HTTP advertises the published snapshot and proxies uplo
 	expect(advertisement).not.toContain('art_v1_secret')
 	expect(advertisement).not.toContain('artifacts.example.test')
 
-	const uploadPack = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/x-git-upload-pack-request',
-				Accept: 'application/x-git-upload-pack-result',
-				'Git-Protocol': 'version=2',
-			},
-			body:
-				encodeGitPktLine(
-					`want ${publishedCommit} multi_ack side-band-64k ofs-delta\n`,
-				) +
-				encodeGitFlushPkt() +
-				encodeGitPktLine('done\n'),
-		}),
-		envStub(),
+	const uploadPack = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/x-git-upload-pack-request',
+					Accept: 'application/x-git-upload-pack-result',
+					'Git-Protocol': 'version=2',
+				},
+				body:
+					encodeGitPktLine(
+						`want ${publishedCommit} multi_ack side-band-64k ofs-delta\n`,
+					) +
+					encodeGitFlushPkt() +
+					encodeGitPktLine('done\n'),
+			}),
+			envStub(),
+		),
 	)
 	expect(uploadPack).not.toBeNull()
 	expect(uploadPack!.status).toBe(200)
@@ -454,18 +463,20 @@ test('public package git HTTP advertises the published snapshot and proxies uplo
 	expect(uploadCall?.method).toBe('POST')
 	expect(uploadCall?.headers.get('Git-Protocol')).toBe('version=1')
 
-	const unpublishedWant = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/x-git-upload-pack-request',
-			},
-			body:
-				encodeGitPktLine(`want ${liveCommit}\n`) +
-				encodeGitFlushPkt() +
-				encodeGitPktLine('done\n'),
-		}),
-		envStub(),
+	const unpublishedWant = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/x-git-upload-pack-request',
+				},
+				body:
+					encodeGitPktLine(`want ${liveCommit}\n`) +
+					encodeGitFlushPkt() +
+					encodeGitPktLine('done\n'),
+			}),
+			envStub(),
+		),
 	)
 	expect(unpublishedWant!.status).toBe(200)
 	expect(unpublishedWant!.headers.get('Content-Type')).toBe(
@@ -479,16 +490,18 @@ test('public package git HTTP advertises the published snapshot and proxies uplo
 	// Rejected before upstream fetch.
 	expect(fetchCalls).toHaveLength(2)
 
-	const oversized = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/x-git-upload-pack-request',
-				'Content-Length': String(300 * 1024),
-			},
-			body: new Uint8Array(300 * 1024),
-		}),
-		envStub(),
+	const oversized = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/x-git-upload-pack-request',
+					'Content-Length': String(300 * 1024),
+				},
+				body: new Uint8Array(300 * 1024),
+			}),
+			envStub(),
+		),
 	)
 	expect(oversized!.status).toBe(200)
 	expect(oversized!.headers.get('Content-Type')).toBe(
@@ -503,32 +516,38 @@ test('public package git HTTP advertises the published snapshot and proxies uplo
 test('public package git HTTP challenges auth for anonymous push and private packages', async () => {
 	resetMocks()
 
-	const receivePack = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/cloudflare.git/git-receive-pack', {
-			method: 'POST',
-			body: 'push',
-		}),
-		envStub(),
+	const receivePack = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/cloudflare.git/git-receive-pack', {
+				method: 'POST',
+				body: 'push',
+			}),
+			envStub(),
+		),
 	)
 	expect(receivePack!.status).toBe(401)
 	expect(receivePack!.headers.get('WWW-Authenticate')).toMatch(/Basic/i)
 	expect(resolveCommunityPackageUrl).not.toHaveBeenCalled()
 
-	const receiveInfo = await handlePublicPackageGitHttpRequest(
-		new Request(
-			'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-receive-pack',
+	const receiveInfo = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request(
+				'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-receive-pack',
+			),
+			envStub(),
 		),
-		envStub(),
 	)
 	expect(receiveInfo!.status).toBe(401)
 	expect(receiveInfo!.headers.get('WWW-Authenticate')).toMatch(/Basic/i)
 
 	resolveCommunityPackageUrl.mockResolvedValue(null)
-	const missing = await handlePublicPackageGitHttpRequest(
-		new Request(
-			'https://kody.codes/@someone/private-pkg.git/info/refs?service=git-upload-pack',
+	const missing = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request(
+				'https://kody.codes/@someone/private-pkg.git/info/refs?service=git-upload-pack',
+			),
+			envStub(),
 		),
-		envStub(),
 	)
 	// Non-public paths challenge for credentials so `git` invokes the helper.
 	expect(missing!.status).toBe(401)
@@ -564,11 +583,13 @@ test('public package git HTTP redirects listing renames and falls back to a loca
 		kodyId: 'workers',
 	})
 
-	const redirected = await handlePublicPackageGitHttpRequest(
-		new Request(
-			'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-upload-pack',
+	const redirected = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request(
+				'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-upload-pack',
+			),
+			envStub(),
 		),
-		envStub(),
 	)
 	expect(redirected!.status).toBe(301)
 	expect(redirected!.headers.get('Location')).toBe(
@@ -587,11 +608,13 @@ test('public package git HTTP redirects listing renames and falls back to a loca
 			},
 		),
 	])
-	const fallback = await handlePublicPackageGitHttpRequest(
-		new Request(
-			'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-upload-pack',
+	const fallback = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request(
+				'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-upload-pack',
+			),
+			envStub(),
 		),
-		envStub(),
 	)
 	expect(fallback!.status).toBe(200)
 	expect(upstreamFetches).toBe(1)
@@ -635,52 +658,58 @@ test('upload-pack negotiation rewrites a bare ACK and leaves done responses unch
 		}),
 	])
 
-	const negotiation = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/x-git-upload-pack-request' },
-			body:
-				encodeGitPktLine(
-					`want ${publishedCommit} multi_ack_detailed no-done side-band-64k\n`,
-				) +
-				encodeGitFlushPkt() +
-				encodeGitPktLine(`have ${liveCommit}\n`) +
-				encodeGitFlushPkt(),
-		}),
-		envStub(),
+	const negotiation = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/x-git-upload-pack-request' },
+				body:
+					encodeGitPktLine(
+						`want ${publishedCommit} multi_ack_detailed no-done side-band-64k\n`,
+					) +
+					encodeGitFlushPkt() +
+					encodeGitPktLine(`have ${liveCommit}\n`) +
+					encodeGitFlushPkt(),
+			}),
+			envStub(),
+		),
 	)
 	expect(negotiation!.status).toBe(200)
 	expect(await negotiation!.text()).toBe(
 		encodeGitPktLine(`ACK ${liveCommit} common\n`) + encodeGitPktLine('NAK\n'),
 	)
 
-	const done = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/x-git-upload-pack-request' },
-			body:
-				encodeGitPktLine(
-					`want ${publishedCommit} multi_ack_detailed no-done side-band-64k\n`,
-				) +
-				encodeGitFlushPkt() +
-				encodeGitPktLine(`have ${liveCommit}\n`) +
-				encodeGitPktLine('done\n'),
-		}),
-		envStub(),
+	const done = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/x-git-upload-pack-request' },
+				body:
+					encodeGitPktLine(
+						`want ${publishedCommit} multi_ack_detailed no-done side-band-64k\n`,
+					) +
+					encodeGitFlushPkt() +
+					encodeGitPktLine(`have ${liveCommit}\n`) +
+					encodeGitPktLine('done\n'),
+			}),
+			envStub(),
+		),
 	)
 	expect(await done!.text()).toBe(plainAck + 'PACK-AFTER-DONE')
 
-	const single = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/x-git-upload-pack-request' },
-			body:
-				encodeGitPktLine(`want ${publishedCommit} side-band-64k\n`) +
-				encodeGitFlushPkt() +
-				encodeGitPktLine(`have ${liveCommit}\n`) +
-				encodeGitFlushPkt(),
-		}),
-		envStub(),
+	const single = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/x-git-upload-pack-request' },
+				body:
+					encodeGitPktLine(`want ${publishedCommit} side-band-64k\n`) +
+					encodeGitFlushPkt() +
+					encodeGitPktLine(`have ${liveCommit}\n`) +
+					encodeGitFlushPkt(),
+			}),
+			envStub(),
+		),
 	)
 	expect(await single!.text()).toBe(plainAck)
 })
@@ -698,16 +727,18 @@ test('upload-pack failures are git ERR packets and do not echo upstream URLs', a
 			)
 		}),
 	])
-	const rejected = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/x-git-upload-pack-request' },
-			body:
-				encodeGitPktLine(`want ${publishedCommit} side-band-64k\n`) +
-				encodeGitFlushPkt() +
-				encodeGitPktLine('done\n'),
-		}),
-		envStub(),
+	const rejected = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/x-git-upload-pack-request' },
+				body:
+					encodeGitPktLine(`want ${publishedCommit} side-band-64k\n`) +
+					encodeGitFlushPkt() +
+					encodeGitPktLine('done\n'),
+			}),
+			envStub(),
+		),
 	)
 	expect(rejected!.status).toBe(200)
 	expect(rejected!.headers.get('Content-Type')).toBe(
@@ -721,11 +752,13 @@ test('upload-pack failures are git ERR packets and do not echo upstream URLs', a
 
 	resetMocks()
 	seedPublicListing({ publishedCommit: null, pinnedCommit: 'not-a-sha' })
-	const infoRefs = await handlePublicPackageGitHttpRequest(
-		new Request(
-			'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-upload-pack',
+	const infoRefs = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request(
+				'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-upload-pack',
+			),
+			envStub(),
 		),
-		envStub(),
 	)
 	expect(infoRefs!.status).toBe(200)
 	expect(infoRefs!.headers.get('Content-Type')).toBe(
@@ -739,11 +772,13 @@ test('upload-pack failures are git ERR packets and do not echo upstream URLs', a
 		'ERR Public package has no published snapshot commit to clone.',
 	)
 
-	const repoRoot = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/cloudflare.git', {
-			headers: { Accept: '*/*', 'User-Agent': 'git/2.47.0' },
-		}),
-		envStub(),
+	const repoRoot = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/cloudflare.git', {
+				headers: { Accept: '*/*', 'User-Agent': 'git/2.47.0' },
+			}),
+			envStub(),
+		),
 	)
 	expect(repoRoot!.status).toBe(503)
 	expect(await repoRoot!.text()).toMatch(/published snapshot/i)
@@ -768,19 +803,21 @@ test('upload-pack negotiation bodies over 64KiB pass through unchanged', async (
 			})
 		}),
 	])
-	const response = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/x-git-upload-pack-request' },
-			body:
-				encodeGitPktLine(
-					`want ${publishedCommit} multi_ack_detailed no-done side-band-64k\n`,
-				) +
-				encodeGitFlushPkt() +
-				encodeGitPktLine(`have ${liveCommit}\n`) +
-				encodeGitFlushPkt(),
-		}),
-		envStub(),
+	const response = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/x-git-upload-pack-request' },
+				body:
+					encodeGitPktLine(
+						`want ${publishedCommit} multi_ack_detailed no-done side-band-64k\n`,
+					) +
+					encodeGitFlushPkt() +
+					encodeGitPktLine(`have ${liveCommit}\n`) +
+					encodeGitFlushPkt(),
+			}),
+			envStub(),
+		),
 	)
 	expect(response!.status).toBe(200)
 	expect(await response!.text()).toBe(upstreamBody)
@@ -811,16 +848,18 @@ test('gzip upload-pack bodies are decoded before the size cap and negotiation pa
 		}),
 	])
 
-	const gzipped = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/x-git-upload-pack-request',
-				'Content-Encoding': 'gzip',
-			},
-			body: gzipSync(plain),
-		}),
-		envStub(),
+	const gzipped = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/x-git-upload-pack-request',
+					'Content-Encoding': 'gzip',
+				},
+				body: gzipSync(plain),
+			}),
+			envStub(),
+		),
 	)
 	expect(gzipped!.status).toBe(200)
 	expect(await gzipped!.text()).toBe(
@@ -829,30 +868,34 @@ test('gzip upload-pack bodies are decoded before the size cap and negotiation pa
 	expect(upstreamBodies).toEqual([plain])
 	expect(upstreamEncodings).toEqual([null])
 
-	const xGzip = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/x-git-upload-pack-request',
-				'Content-Encoding': 'x-gzip',
-			},
-			body: gzipSync(plain),
-		}),
-		envStub(),
+	const xGzip = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/x-git-upload-pack-request',
+					'Content-Encoding': 'x-gzip',
+				},
+				body: gzipSync(plain),
+			}),
+			envStub(),
+		),
 	)
 	expect(await xGzip!.text()).toContain(`ACK ${liveCommit} common`)
 	expect(upstreamBodies).toEqual([plain, plain])
 
-	const unsupported = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/x-git-upload-pack-request',
-				'Content-Encoding': 'br',
-			},
-			body: plain,
-		}),
-		envStub(),
+	const unsupported = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/x-git-upload-pack-request',
+					'Content-Encoding': 'br',
+				},
+				body: plain,
+			}),
+			envStub(),
+		),
 	)
 	expect(unsupported!.status).toBe(200)
 	expect(await unsupported!.text()).toContain(
@@ -860,16 +903,18 @@ test('gzip upload-pack bodies are decoded before the size cap and negotiation pa
 	)
 	expect(upstreamBodies).toHaveLength(2)
 
-	const corrupt = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/x-git-upload-pack-request',
-				'Content-Encoding': 'gzip',
-			},
-			body: new Uint8Array([1, 2, 3, 4]),
-		}),
-		envStub(),
+	const corrupt = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/x-git-upload-pack-request',
+					'Content-Encoding': 'gzip',
+				},
+				body: new Uint8Array([1, 2, 3, 4]),
+			}),
+			envStub(),
+		),
 	)
 	expect(await corrupt!.text()).toContain(
 		'ERR Upload-pack request body could not be decoded.',
@@ -882,16 +927,18 @@ test('gzip upload-pack bodies are decoded before the size cap and negotiation pa
 	while (Buffer.byteLength(inflated) <= 256 * 1024) {
 		inflated += encodeGitPktLine(`have ${liveCommit}\n`)
 	}
-	const tooLarge = await handlePublicPackageGitHttpRequest(
-		new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/x-git-upload-pack-request',
-				'Content-Encoding': 'gzip',
-			},
-			body: gzipSync(inflated),
-		}),
-		envStub(),
+	const tooLarge = await Effect.runPromise(
+		handlePublicPackageGitHttpRequest(
+			new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/x-git-upload-pack-request',
+					'Content-Encoding': 'gzip',
+				},
+				body: gzipSync(inflated),
+			}),
+			envStub(),
+		),
 	)
 	expect(await tooLarge!.text()).toContain(
 		'ERR Upload-pack request body too large.',
