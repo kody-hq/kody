@@ -1,3 +1,6 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -30,12 +33,14 @@ export function normalizeInstallOrgSlug(value: unknown): string | null {
  * personal org; a named org must exist for the viewer and pass the same
  * `package:create` check `repoCreate` uses.
  */
-export async function resolveCommunityInstallOwner(input: {
+export const resolveCommunityInstallOwner = Effect.fn(
+	'community-install-org.resolveCommunityInstallOwner',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedAppUser
 	orgSlug: string | null | undefined
-}): Promise<CommunityInstallOwnerResult> {
+}): Effect.fn.Return<CommunityInstallOwnerResult, unknown> {
 	const { env, request, user } = input
 	const orgSlug = normalizeInstallOrgSlug(input.orgSlug)
 	if (!orgSlug) {
@@ -50,10 +55,9 @@ export async function resolveCommunityInstallOwner(input: {
 		status: 404 as const,
 		error: `Organization @${orgSlug} was not found.`,
 	}
-	const binding = await loadOrgBindingForSlug(
-		env.APP_DB,
-		user.mcpUser.userId,
-		orgSlug,
+	const binding = yield* legacy(
+		'community-install-org.loadOrgBindingForSlug',
+		() => loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, orgSlug),
 	)
 	if (!binding) return notFound
 	const callerContext = createMcpCallerContext({
@@ -69,11 +73,24 @@ export async function resolveCommunityInstallOwner(input: {
 		error: `You do not have permission to create packages in @${orgSlug}.`,
 	}
 	if (!callerContext.request) return forbidden
-	try {
-		await authorizePackageCreate({ env, request: callerContext.request })
-	} catch (error) {
-		if (error instanceof AuthorizationError) return forbidden
-		throw error
-	}
+	const attempt = yield* Effect.gen(function* () {
+		yield* legacy('community-install-org.authorizePackageCreate', () =>
+			authorizePackageCreate({ env, request: callerContext.request }),
+		)
+
+		return { kind: 'continue' } as const
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
+
+				if (error instanceof AuthorizationError)
+					return { kind: 'return', value: forbidden } as const
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+	if (attempt.kind === 'return') return attempt.value
+
 	return { ok: true, ownerId: binding.org.id as OwnerId, orgSlug }
-}
+})

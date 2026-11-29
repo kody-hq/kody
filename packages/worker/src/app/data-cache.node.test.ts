@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	buildCommunityIndexCacheKey,
@@ -21,14 +22,18 @@ test('getOrSetDataCache returns miss then hit for the same key', async () => {
 	const key = buildCommunityIndexCacheKey(indexKeyInput)
 	const load = vi.fn(async () => ({ listings: ['a'] }))
 
-	const first = await getOrSetDataCache({
-		key,
-		load,
-	})
-	const second = await getOrSetDataCache({
-		key,
-		load,
-	})
+	const first = await runEdge(
+		getOrSetDataCache({
+			key,
+			load,
+		}),
+	)
+	const second = await runEdge(
+		getOrSetDataCache({
+			key,
+			load,
+		}),
+	)
 
 	expect(first.lookup).toBe('miss')
 	expect(second.lookup).toBe('hit')
@@ -58,7 +63,7 @@ test('invalidateCommunityPublicCache bumps version and clears entries', async ()
 	const versionBefore = getCommunityPublicCacheVersion()
 	const keyBefore = buildCommunityIndexCacheKey(indexKeyInput)
 
-	await getOrSetDataCache({ key: keyBefore, load })
+	await runEdge(getOrSetDataCache({ key: keyBefore, load }))
 	expect(getCommunityPublicCacheVersion()).toBe(versionBefore)
 	expect(peekDataCache(keyBefore)).toEqual(['listing'])
 
@@ -69,7 +74,7 @@ test('invalidateCommunityPublicCache bumps version and clears entries', async ()
 
 	const keyAfter = buildCommunityIndexCacheKey(indexKeyInput)
 	expect(keyAfter).toContain(`:v${versionBefore + 1}:`)
-	const next = await getOrSetDataCache({ key: keyAfter, load })
+	const next = await runEdge(getOrSetDataCache({ key: keyAfter, load }))
 	expect(next.lookup).toBe('miss')
 	expect(load).toHaveBeenCalledTimes(2)
 })

@@ -1,3 +1,13 @@
+// effect-edge: Promise callback for a framework or external API
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { cachified } from '@epic-web/cachified'
 import { deferWork } from '#worker/deferred-work.ts'
 import { createKvCachifiedCache } from '#worker/kv-cachified.ts'
@@ -34,116 +44,160 @@ export function buildLandingHeroVideosCacheKey(playlistId: string) {
  * youtube-watch allowlist can reuse the cache.
  * Missing key / failed YouTube fail open to `[]`.
  */
-export async function loadLandingHeroVideos(input: {
+export const loadLandingHeroVideos = Effect.fn(
+	'landing-hero-videos.loadLandingHeroVideos',
+)(function* (input: {
 	env: Env
 	playlistId?: string
-}): Promise<Array<LandingHeroVideo>> {
+}): Effect.fn.Return<Array<LandingHeroVideo>, unknown> {
 	const playlistId = input.playlistId ?? landingHeroSourcePlaylistId
-	try {
+	return yield* Effect.gen(function* () {
 		const kv = input.env.BUNDLE_ARTIFACTS_KV
 		if (!kv) {
-			return await fetchLandingHeroVideos({
+			return yield* fetchLandingHeroVideos({
 				env: input.env,
 				playlistId,
 			})
 		}
-		return await cachified({
-			key: buildLandingHeroVideosCacheKey(playlistId),
-			cache: createKvCachifiedCache(kv),
-			ttl: heroVideosTtlMs,
-			staleWhileRevalidate: heroVideosStaleWhileRevalidateMs,
-			checkValue: isLandingHeroVideoList,
-			getFreshValue: () =>
-				fetchLandingHeroVideos({
-					env: input.env,
-					playlistId,
+		return yield* outbound(
+			'landing-hero-videos.cachified',
+			() =>
+				cachified({
+					key: buildLandingHeroVideosCacheKey(playlistId),
+					cache: createKvCachifiedCache(kv),
+					ttl: heroVideosTtlMs,
+					staleWhileRevalidate: heroVideosStaleWhileRevalidateMs,
+					checkValue: isLandingHeroVideoList,
+					getFreshValue: () =>
+						runEdge(
+							fetchLandingHeroVideos({
+								env: input.env,
+								playlistId,
+							}),
+						),
+					waitUntil(promise) {
+						void deferWork('landing-hero-videos-refresh', () => {
+							return runEdge(
+								Effect.gen(function* () {
+									return yield* legacy(
+										'landing-hero-videos.await',
+										() => promise,
+									)
+								}),
+							)
+						})
+					},
 				}),
-			waitUntil(promise) {
-				void deferWork('landing-hero-videos-refresh', () => promise)
-			},
-		})
-	} catch (error) {
-		console.warn('landing-hero-videos', error)
-		return []
-	}
-}
+			{ timeout: outboundTimeoutMs.http },
+		).pipe(Effect.mapError(outboundCause))
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
 
-async function fetchLandingHeroVideos(input: {
+				console.warn('landing-hero-videos', error)
+				return []
+			}),
+		),
+	)
+})
+
+const fetchLandingHeroVideos = Effect.fn(
+	'landing-hero-videos.fetchLandingHeroVideos',
+)(function* (input: {
 	env: Env
 	playlistId: string
-}): Promise<Array<LandingHeroVideo>> {
+}): Effect.fn.Return<Array<LandingHeroVideo>, unknown> {
 	const apiKey = input.env.YOUTUBE_DATA_API_KEY?.trim()
 	if (apiKey) {
-		const fromApi = await fetchPlaylistItemsApi({
+		const fromApi = yield* fetchPlaylistItemsApi({
 			playlistId: input.playlistId,
 			apiKey,
 		})
 		if (fromApi.length > 0) return fromApi
 	}
-	return await fetchPlaylistBrowse({
+	return yield* fetchPlaylistBrowse({
 		playlistId: input.playlistId,
 	})
-}
+})
 
-async function fetchPlaylistItemsApi(input: {
+const fetchPlaylistItemsApi = Effect.fn(
+	'landing-hero-videos.fetchPlaylistItemsApi',
+)(function* (input: {
 	playlistId: string
 	apiKey: string
-}): Promise<Array<LandingHeroVideo>> {
+}): Effect.fn.Return<Array<LandingHeroVideo>, unknown> {
 	const videos: Array<LandingHeroVideo> = []
 	let pageToken: string | undefined
-	try {
+	return yield* Effect.gen(function* () {
 		for (let page = 0; page < youtubePlaylistBrowseMaxPages; page += 1) {
 			// workerd's `fetch` is not a bound function; call the global.
-			const response = await fetch(
-				youtubePlaylistItemsApiUrl({
-					playlistId: input.playlistId,
-					apiKey: input.apiKey,
-					pageToken,
-				}),
-				{
-					headers: { 'User-Agent': youtubePlaylistUserAgent },
-					signal: AbortSignal.timeout(youtubeFetchTimeoutMs),
-				},
+			const response = yield* legacy('landing-hero-videos.fetch', () =>
+				fetch(
+					youtubePlaylistItemsApiUrl({
+						playlistId: input.playlistId,
+						apiKey: input.apiKey,
+						pageToken,
+					}),
+					{
+						headers: { 'User-Agent': youtubePlaylistUserAgent },
+						signal: AbortSignal.timeout(youtubeFetchTimeoutMs),
+					},
+				),
 			)
 			if (!response.ok) return uniqueLandingHeroVideos(videos)
-			const parsed = parseYoutubePlaylistItemsApi(await response.json())
+			const parsed = parseYoutubePlaylistItemsApi(
+				yield* legacy('landing-hero-videos.json', () => response.json()),
+			)
 			videos.push(...parsed.videos)
 			if (!parsed.nextPageToken) break
 			pageToken = parsed.nextPageToken
 		}
 		return uniqueLandingHeroVideos(videos)
-	} catch {
-		return uniqueLandingHeroVideos(videos)
-	}
-}
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.sync(() => {
+				return uniqueLandingHeroVideos(videos)
+			}),
+		),
+	)
+})
 
-async function fetchPlaylistBrowse(input: {
+const fetchPlaylistBrowse = Effect.fn(
+	'landing-hero-videos.fetchPlaylistBrowse',
+)(function* (input: {
 	playlistId: string
-}): Promise<Array<LandingHeroVideo>> {
+}): Effect.fn.Return<Array<LandingHeroVideo>, unknown> {
 	const videos: Array<LandingHeroVideo> = []
 	let continuation: string | undefined
-	try {
+	return yield* Effect.gen(function* () {
 		for (let page = 0; page < youtubePlaylistBrowseMaxPages; page += 1) {
 			// workerd's `fetch` is not a bound function; call the global.
-			const response = await fetch(youtubePlaylistBrowseUrl, {
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json',
-					'User-Agent': youtubePlaylistUserAgent,
-				},
-				body: JSON.stringify(
-					youtubePlaylistBrowseBody({
-						playlistId: input.playlistId,
-						continuation,
-					}),
-				),
-				signal: AbortSignal.timeout(youtubeFetchTimeoutMs),
-			})
+			const response = yield* legacy('landing-hero-videos.fetch', () =>
+				fetch(youtubePlaylistBrowseUrl, {
+					method: 'POST',
+					headers: {
+						'Content-Type': 'application/json',
+						'User-Agent': youtubePlaylistUserAgent,
+					},
+					body: JSON.stringify(
+						youtubePlaylistBrowseBody({
+							playlistId: input.playlistId,
+							continuation,
+						}),
+					),
+					signal: AbortSignal.timeout(youtubeFetchTimeoutMs),
+				}),
+			)
 			if (!response.ok) {
 				if (videos.length > 0) return uniqueLandingHeroVideos(videos)
-				throw new Error(`youtube browse ${String(response.status)}`)
+				return yield* Effect.fail(
+					new Error(`youtube browse ${String(response.status)}`),
+				)
 			}
-			const parsed = parseYoutubePlaylistBrowseJson(await response.json())
+			const parsed = parseYoutubePlaylistBrowseJson(
+				yield* legacy('landing-hero-videos.json', () => response.json()),
+			)
 			const before = videos.length
 			videos.push(...parsed.videos)
 			if (
@@ -156,8 +210,14 @@ async function fetchPlaylistBrowse(input: {
 			continuation = parsed.continuation
 		}
 		return uniqueLandingHeroVideos(videos)
-	} catch (error) {
-		if (videos.length > 0) return uniqueLandingHeroVideos(videos)
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
+
+				if (videos.length > 0) return uniqueLandingHeroVideos(videos)
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})

@@ -1,3 +1,13 @@
+import * as Result from 'effect/Result'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as DateTime from 'effect/DateTime'
+import * as Cause from 'effect/Cause'
 import { createCookie } from 'remix/cookie'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -140,34 +150,36 @@ export function formatDeviceLocation(location: AccountDeviceLocation | null) {
 export function parseAccountDeviceRequest(
 	row: Pick<DeviceAuthorizationRow, 'request_json'>,
 ): AccountDeviceRequest | null {
-	try {
-		const parsed = JSON.parse(
-			row.request_json ?? '',
-		) as Partial<AccountDeviceRequest>
-		if (parsed?.v !== 1) return null
-		const location =
-			parsed.location && typeof parsed.location === 'object'
-				? {
-						city: cleanLocationPart(parsed.location.city),
-						region: cleanLocationPart(parsed.location.region),
-						country: cleanLocationPart(parsed.location.country),
-					}
-				: null
-		return {
-			v: 1,
-			requester:
-				typeof parsed.requester === 'string'
-					? parsed.requester
-					: 'An unknown browser',
-			location,
-			redirectTo: normalizeRedirectTo(
-				typeof parsed.redirectTo === 'string' ? parsed.redirectTo : null,
-			),
-			rememberMe: parsed.rememberMe === true,
-		}
-	} catch {
-		return null
-	}
+	const parsed = Result.try({
+		try: (): AccountDeviceRequest | null => {
+			const value = JSON.parse(
+				row.request_json ?? '',
+			) as Partial<AccountDeviceRequest>
+			if (value?.v !== 1) return null
+			const location =
+				value.location && typeof value.location === 'object'
+					? {
+							city: cleanLocationPart(value.location.city),
+							region: cleanLocationPart(value.location.region),
+							country: cleanLocationPart(value.location.country),
+						}
+					: null
+			return {
+				v: 1,
+				requester:
+					typeof value.requester === 'string'
+						? value.requester
+						: 'An unknown browser',
+				location,
+				redirectTo: normalizeRedirectTo(
+					typeof value.redirectTo === 'string' ? value.redirectTo : null,
+				),
+				rememberMe: value.rememberMe === true,
+			}
+		},
+		catch: (error) => error,
+	})
+	return Result.isSuccess(parsed) ? parsed.success : null
 }
 
 const cookieSecretPurpose = 'kody-account-device-sign-in:v1'
@@ -178,13 +190,19 @@ let cachedCookies: {
 	insecure: ReturnType<typeof createCookie>
 } | null = null
 
-async function getCookies(env: Env) {
+const getCookies = Effect.fn('account-device-sign-in.getCookies')(function* (
+	env: Env,
+) {
 	const secret = env.COOKIE_SECRET?.trim()
 	if (!secret) {
-		throw new Error('Missing COOKIE_SECRET for account device sign-in.')
+		return yield* Effect.fail(
+			new Error('Missing COOKIE_SECRET for account device sign-in.'),
+		)
 	}
 	if (cachedCookies?.sourceSecret === secret) return cachedCookies
-	const derived = await sha256Base64Url(`${cookieSecretPurpose}:${secret}`)
+	const derived = yield* legacy('account-device-sign-in.sha256Base64Url', () =>
+		sha256Base64Url(`${cookieSecretPurpose}:${secret}`),
+	)
 	const shared = {
 		httpOnly: true,
 		sameSite: 'Lax' as const,
@@ -201,42 +219,67 @@ async function getCookies(env: Env) {
 		insecure: createCookie(accountDeviceSignInCookieNameInsecure, shared),
 	}
 	return cachedCookies
-}
+})
 
-async function serializeDeviceCookie(input: {
-	env: Env
-	secure: boolean
-	deviceCode: string | null
-}) {
-	const cookies = await getCookies(input.env)
+const serializeDeviceCookie = Effect.fn(
+	'account-device-sign-in.serializeDeviceCookie',
+)(function* (input: { env: Env; secure: boolean; deviceCode: string | null }) {
+	const cookies = yield* getCookies(input.env)
 	const cookie = input.secure ? cookies.secure : cookies.insecure
-	return input.deviceCode
-		? await cookie.serialize(input.deviceCode, {
-				secure: input.secure,
-				maxAge: accountDeviceCodeTtlSeconds,
-			})
-		: await cookie.serialize('', {
-				secure: input.secure,
-				maxAge: 0,
-				expires: new Date(0),
-			})
-}
+	const { deviceCode } = input
+	return deviceCode
+		? yield* outbound(
+				'account-device-sign-in.serialize',
+				() =>
+					cookie.serialize(deviceCode, {
+						secure: input.secure,
+						maxAge: accountDeviceCodeTtlSeconds,
+					}),
+				{ timeout: outboundTimeoutMs.http },
+			).pipe(Effect.mapError(outboundCause))
+		: yield* outbound(
+				'account-device-sign-in.serialize',
+				() =>
+					cookie.serialize('', {
+						secure: input.secure,
+						maxAge: 0,
+						expires: new Date(0),
+					}),
+				{ timeout: outboundTimeoutMs.http },
+			).pipe(Effect.mapError(outboundCause))
+})
 
-async function readDeviceRow(request: Request, env: Env) {
-	const header = request.headers.get('Cookie')
-	if (!header) return null
-	const cookies = await getCookies(env)
-	for (const cookie of [cookies.secure, cookies.insecure]) {
-		const value = await cookie.parse(header)
-		if (typeof value !== 'string' || !value.startsWith('kody_dc_')) continue
-		const row = await findDeviceAuthorizationByDeviceCodeHash(
-			env.APP_DB,
-			await hashDeviceCode(value),
-		)
-		return row?.kind === 'account' ? row : null
-	}
-	return null
-}
+const readDeviceRow = Effect.fn('account-device-sign-in.readDeviceRow')(
+	function* (request: Request, env: Env) {
+		const header = request.headers.get('Cookie')
+		if (!header) return null
+		const cookies = yield* getCookies(env)
+		for (const cookie of [cookies.secure, cookies.insecure]) {
+			const value = yield* outbound(
+				'account-device-sign-in.parse',
+				() => cookie.parse(header),
+				{ timeout: outboundTimeoutMs.http },
+			).pipe(Effect.mapError(outboundCause))
+			if (typeof value !== 'string' || !value.startsWith('kody_dc_')) continue
+			const row = yield* Effect.gen(function* () {
+				const resolvedArgument = yield* legacy(
+					'account-device-sign-in.hashDeviceCode',
+					() => hashDeviceCode(value),
+				)
+				return yield* legacy(
+					'account-device-sign-in.findDeviceAuthorizationByDeviceCodeHash',
+					() =>
+						findDeviceAuthorizationByDeviceCodeHash(
+							env.APP_DB,
+							resolvedArgument,
+						),
+				)
+			})
+			return row?.kind === 'account' ? row : null
+		}
+		return null
+	},
+)
 
 function isSameOriginPost(request: Request, env: Env) {
 	const appOrigin = new URL(getAppBaseUrl({ env, requestUrl: request.url }))
@@ -269,10 +312,12 @@ function devicePagePath(error?: AccountDeviceSignInError) {
  * code; from the code screen (`intent=remember`) it saves "Keep this browser
  * signed in" on the request in progress.
  */
-export async function startAccountDeviceSignIn(input: {
+export const startAccountDeviceSignIn = Effect.fn(
+	'account-device-sign-in.startAccountDeviceSignIn',
+)(function* (input: {
 	request: Request
 	env: Env
-}): Promise<Response> {
+}): Effect.fn.Return<Response, unknown> {
 	const { request, env } = input
 	if (!isSameOriginPost(request, env)) {
 		return new Response('Cross-origin sign-in requests are not allowed.', {
@@ -283,11 +328,13 @@ export async function startAccountDeviceSignIn(input: {
 	const contentType = mediaType(request.headers.get('Content-Type'))
 	const form =
 		contentType === 'application/x-www-form-urlencoded'
-			? await request.formData().catch(() => null)
+			? yield* legacy('account-device-sign-in.formData', () =>
+					request.formData(),
+				).pipe(Effect.catch(() => Effect.sync(() => null)))
 			: null
 	if (!form) return seeOther(devicePagePath('invalid_request'))
 	if (form.get('intent') === 'remember') {
-		await saveAccountDeviceRememberMe({
+		yield* saveAccountDeviceRememberMe({
 			request,
 			env,
 			rememberMe: form.get('rememberMe') === 'on',
@@ -299,17 +346,24 @@ export async function startAccountDeviceSignIn(input: {
 		typeof redirectToValue === 'string' ? redirectToValue : null,
 	)
 	const ip = getRequestIp(request) ?? 'unknown'
-	const limit = await checkRateLimit(
-		env.APP_DB,
-		`oauth-device:account-start:ip:${ip}`,
-		accountDeviceStartRateLimit,
+	const limit = yield* legacy('account-device-sign-in.checkRateLimit', () =>
+		checkRateLimit(
+			env.APP_DB,
+			`oauth-device:account-start:ip:${ip}`,
+			accountDeviceStartRateLimit,
+		),
 	)
 	if (!limit.allowed) return seeOther(devicePagePath('rate_limited'))
 
 	const now = nowSeconds()
-	await purgeExpiredDeviceAuthorizations(env.APP_DB, now)
+	yield* legacy('account-device-sign-in.purgeExpiredDeviceAuthorizations', () =>
+		purgeExpiredDeviceAuthorizations(env.APP_DB, now),
+	)
 	const deviceCode = generateDeviceCode()
-	const deviceCodeHash = await hashDeviceCode(deviceCode)
+	const deviceCodeHash = yield* legacy(
+		'account-device-sign-in.hashDeviceCode',
+		() => hashDeviceCode(deviceCode),
+	)
 	const details: AccountDeviceRequest = {
 		v: 1,
 		requester: describeRequestingBrowser(request.headers.get('User-Agent')),
@@ -320,20 +374,24 @@ export async function startAccountDeviceSignIn(input: {
 	const appOrigin = getAppBaseUrl({ env, requestUrl: request.url })
 	let inserted = false
 	for (let attempt = 0; attempt < 5 && !inserted; attempt += 1) {
-		inserted = await insertDeviceAuthorization(env.APP_DB, {
-			id: crypto.randomUUID(),
-			device_code_hash: deviceCodeHash,
-			user_code: generateUserCode(),
-			client_id: accountDeviceClientId,
-			scope: '',
-			resource: new URL(appOrigin).origin,
-			requested_org_slug: null,
-			interval_seconds: accountDeviceRefreshSeconds,
-			created_at: now,
-			expires_at: now + accountDeviceCodeTtlSeconds,
-			kind: 'account',
-			request_json: JSON.stringify(details),
-		})
+		inserted = yield* legacy(
+			'account-device-sign-in.insertDeviceAuthorization',
+			() =>
+				insertDeviceAuthorization(env.APP_DB, {
+					id: crypto.randomUUID(),
+					device_code_hash: deviceCodeHash,
+					user_code: generateUserCode(),
+					client_id: accountDeviceClientId,
+					scope: '',
+					resource: new URL(appOrigin).origin,
+					requested_org_slug: null,
+					interval_seconds: accountDeviceRefreshSeconds,
+					created_at: now,
+					expires_at: now + accountDeviceCodeTtlSeconds,
+					kind: 'account',
+					request_json: JSON.stringify(details),
+				}),
+		)
 	}
 	if (!inserted) {
 		return new Response('Could not allocate a sign-in code. Try again.', {
@@ -349,27 +407,32 @@ export async function startAccountDeviceSignIn(input: {
 		ip,
 	})
 	return seeOther(devicePagePath(), [
-		await serializeDeviceCookie({
+		yield* serializeDeviceCookie({
 			env,
 			secure: isSecureRequest(request),
 			deviceCode,
 		}),
 	])
-}
+})
 
-async function saveAccountDeviceRememberMe(input: {
-	request: Request
-	env: Env
-	rememberMe: boolean
-}) {
-	const row = await readDeviceRow(input.request, input.env)
+const saveAccountDeviceRememberMe = Effect.fn(
+	'account-device-sign-in.saveAccountDeviceRememberMe',
+)(function* (input: { request: Request; env: Env; rememberMe: boolean }) {
+	const row = yield* readDeviceRow(input.request, input.env)
 	const details = row ? parseAccountDeviceRequest(row) : null
 	if (!row || !details) return false
-	return updateAccountDeviceRequestJson(input.env.APP_DB, {
-		id: row.id,
-		requestJson: JSON.stringify({ ...details, rememberMe: input.rememberMe }),
-	})
-}
+	return yield* legacy(
+		'account-device-sign-in.updateAccountDeviceRequestJson',
+		() =>
+			updateAccountDeviceRequestJson(input.env.APP_DB, {
+				id: row.id,
+				requestJson: JSON.stringify({
+					...details,
+					rememberMe: input.rememberMe,
+				}),
+			}),
+	)
+})
 
 function startAgainUrl(details: AccountDeviceRequest | null) {
 	const redirectTo = details?.redirectTo
@@ -395,12 +458,14 @@ export type AccountDeviceSignInView =
 	| { kind: 'denied' | 'expired'; startAgainUrl: string }
 
 /** Loader view for the asking browser's `/login/device` page. */
-export async function loadAccountDeviceSignInView(input: {
+export const loadAccountDeviceSignInView = Effect.fn(
+	'account-device-sign-in.loadAccountDeviceSignInView',
+)(function* (input: {
 	request: Request
 	env: Env
 	error: string | null
-}): Promise<AccountDeviceSignInView> {
-	const row = await readDeviceRow(input.request, input.env)
+}): Effect.fn.Return<AccountDeviceSignInView, unknown> {
+	const row = yield* readDeviceRow(input.request, input.env)
 	const error =
 		input.error === 'rate_limited' || input.error === 'invalid_request'
 			? input.error
@@ -431,7 +496,7 @@ export async function loadAccountDeviceSignInView(input: {
 		refreshSeconds: accountDeviceRefreshSeconds,
 		rememberMe: parseAccountDeviceRequest(row)?.rememberMe ?? false,
 	}
-}
+})
 
 /**
  * Document GET for `/login/device`. An approved request is consumed once and
@@ -439,12 +504,14 @@ export async function loadAccountDeviceSignInView(input: {
  * while the page should keep checking and `{ refreshSeconds: null }` when it
  * should just render.
  */
-export async function handleAccountDeviceSignInDocument(input: {
+export const handleAccountDeviceSignInDocument = Effect.fn(
+	'account-device-sign-in.handleAccountDeviceSignInDocument',
+)(function* (input: {
 	request: Request
 	env: Env
-}): Promise<Response | { refreshSeconds: number | null }> {
+}): Effect.fn.Return<Response | { refreshSeconds: number | null }, unknown> {
 	const { request, env } = input
-	const row = await readDeviceRow(request, env)
+	const row = yield* readDeviceRow(request, env)
 	if (!row) return { refreshSeconds: null }
 	const now = nowSeconds()
 	if (row.expires_at <= now || row.status === 'denied') {
@@ -454,16 +521,23 @@ export async function handleAccountDeviceSignInDocument(input: {
 		return { refreshSeconds: null }
 	}
 	const ip = getRequestIp(request) ?? 'unknown'
-	const poll = await checkRateLimit(
-		env.APP_DB,
-		`oauth-device:account-poll:ip:${ip}`,
-		accountDevicePollRateLimit,
+	const poll = yield* legacy('account-device-sign-in.checkRateLimit', () =>
+		checkRateLimit(
+			env.APP_DB,
+			`oauth-device:account-poll:ip:${ip}`,
+			accountDevicePollRateLimit,
+		),
 	)
 	if (!poll.allowed) return { refreshSeconds: accountDeviceSlowRefreshSeconds }
 	if (row.status === 'pending') {
 		return { refreshSeconds: accountDeviceRefreshSeconds }
 	}
-	if (!(await consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))) {
+	if (
+		!(yield* legacy(
+			'account-device-sign-in.consumeApprovedDeviceAuthorization',
+			() => consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now),
+		))
+	) {
 		return { refreshSeconds: null }
 	}
 	const fail = (reason: string) => {
@@ -479,17 +553,24 @@ export async function handleAccountDeviceSignInDocument(input: {
 	}
 	const details = parseAccountDeviceRequest(row)
 	if (!details || !row.user_id) return fail('invalid_row')
-	const user = await createDb(env.APP_DB).findOne(usersTable, {
-		where: { stable_user_id: row.user_id },
-	})
+	const user = yield* outbound(
+		'account-device-sign-in.findOne',
+		() =>
+			createDb(env.APP_DB).findOne(usersTable, {
+				where: { stable_user_id: row.user_id },
+			}),
+		{ timeout: outboundTimeoutMs.http },
+	).pipe(Effect.mapError(outboundCause))
 	if (!user || user.deleted_at) return fail('approver_unavailable')
 	const stableUserId = personIdFromStored(user.stable_user_id)
 	const secure = isSecureRequest(request)
-	const sessionCookie = await createAuthCookie(
+	const sessionCookie = yield* createAuthCookie(
 		{ stableUserId, email: user.email, rememberMe: details.rememberMe },
 		secure,
 	)
-	await touchLastActiveAt(env.APP_DB, { stableUserId })
+	yield* legacy('account-device-sign-in.touchLastActiveAt', () =>
+		touchLastActiveAt(env.APP_DB, { stableUserId }),
+	)
 	void logAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
@@ -502,11 +583,11 @@ export async function handleAccountDeviceSignInDocument(input: {
 	return seeOther(
 		resolvePostAuthLandingPath(details.redirectTo) ?? '/account',
 		[
-			await serializeDeviceCookie({ env, secure, deviceCode: null }),
+			yield* serializeDeviceCookie({ env, secure, deviceCode: null }),
 			sessionCookie,
 		],
 	)
-}
+})
 
 /** What `/device` shows about a pending full-account sign-in. */
 export type AccountDeviceVerificationRequest = {
@@ -552,7 +633,9 @@ export function describeAccountDeviceRequest(input: {
  * Emails the account after a full-account device sign-in is approved, so a
  * person tricked into approving someone else's code finds out right away.
  */
-export async function notifyAccountDeviceSignInApproved(input: {
+export const notifyAccountDeviceSignInApproved = Effect.fn(
+	'account-device-sign-in.notifyAccountDeviceSignInApproved',
+)(function* (input: {
 	env: Env
 	requestUrl: string
 	email: string
@@ -572,31 +655,35 @@ export async function notifyAccountDeviceSignInApproved(input: {
 	const email = buildAccountDeviceSignInApprovedEmail({
 		appBaseUrl: config.appBaseUrl,
 		email: input.email,
-		approvedAt: input.approvedAt ?? new Date(),
+		approvedAt: input.approvedAt ?? (yield* DateTime.nowAsDate),
 		requester: details?.requester ?? 'An unknown browser',
 		location: formatDeviceLocation(details?.location ?? null),
 		accountUrl: new URL('/account', config.appBaseUrl).toString(),
 		resetPasswordUrl: new URL('/reset-password', config.appBaseUrl).toString(),
 		supportEmail: systemDomain ? `support@${systemDomain}` : undefined,
 	})
-	try {
-		const result = await sendGatedTransactionalEmail({
-			db: input.env.APP_DB,
-			config: {
-				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-				apiToken: input.env.CLOUDFLARE_API_TOKEN,
-			},
-			category: 'essential',
-			kind: 'account_device_sign_in',
-			message: {
-				to: input.email,
-				from: config.fromEmail,
-				subject: email.subject,
-				html: email.html,
-				text: email.text,
-			},
-		})
+	yield* Effect.gen(function* () {
+		const result = yield* legacy(
+			'account-device-sign-in.sendGatedTransactionalEmail',
+			() =>
+				sendGatedTransactionalEmail({
+					db: input.env.APP_DB,
+					config: {
+						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+						apiToken: input.env.CLOUDFLARE_API_TOKEN,
+					},
+					category: 'essential',
+					kind: 'account_device_sign_in',
+					message: {
+						to: input.email,
+						from: config.fromEmail,
+						subject: email.subject,
+						html: email.html,
+						text: email.text,
+					},
+				}),
+		)
 		// `skipped` means no email API is configured here (local dev, tests).
 		if (!result.ok && !result.skipped) {
 			console.warn(
@@ -604,7 +691,13 @@ export async function notifyAccountDeviceSignInApproved(input: {
 				result.error ?? 'send skipped',
 			)
 		}
-	} catch (error) {
-		console.warn('account-device-sign-in-notice-error', error)
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
+
+				console.warn('account-device-sign-in-notice-error', error)
+			}),
+		),
+	)
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	auth: vi.fn(),
@@ -62,10 +63,12 @@ test('denied resource cannot inherit personal binding or execute a website write
 	const env = state.env as unknown as Env
 	const resourceRequest = new Request('https://kody.test/@blocked/-/secrets')
 	expect(
-		await readAuthenticatedAppUser(
-			new Request('https://kody.test/_serverFn/read'),
-			env,
-			{ resourceRequest, prefetchFeatureFlags: true },
+		await runEdge(
+			readAuthenticatedAppUser(
+				new Request('https://kody.test/_serverFn/read'),
+				env,
+				{ resourceRequest, prefetchFeatureFlags: true },
+			),
 		),
 	).toBeNull()
 	expect(state.resolution).toHaveBeenCalledWith(
@@ -85,11 +88,15 @@ test('denied resource cannot inherit personal binding or execute a website write
 test('normal personal and granted organization bindings remain distinct', async () => {
 	const env = state.env as unknown as Env
 	state.resolution.mockResolvedValue('personal')
-	expect(await readAuthenticatedAppUser(state.request, env)).not.toBeNull()
+	expect(
+		await runEdge(readAuthenticatedAppUser(state.request, env)),
+	).not.toBeNull()
 	expect(state.personal).toHaveBeenCalledOnce()
 	const organization = { org: { id: 'team' }, role: 'member' }
 	state.resolution.mockResolvedValue(organization)
-	expect(await readAuthenticatedAppUser(state.request, env)).not.toBeNull()
+	expect(
+		await runEdge(readAuthenticatedAppUser(state.request, env)),
+	).not.toBeNull()
 	expect(state.personal).toHaveBeenCalledTimes(2)
 	expect(state.derive).toHaveBeenLastCalledWith(
 		expect.objectContaining({ orgBinding: organization }),
@@ -106,9 +113,11 @@ test('deletion retries do not bypass denied organization access', async () => {
 		},
 	})
 	expect(
-		await readAuthenticatedAppUserForDeletion(
-			state.request,
-			state.env as unknown as Env,
+		await runEdge(
+			readAuthenticatedAppUserForDeletion(
+				state.request,
+				state.env as unknown as Env,
+			),
 		),
 	).toBeNull()
 	expect(state.personal).toHaveBeenCalledWith(state.env.APP_DB, 'person_test')
@@ -123,9 +132,8 @@ test.each(['accountSuspended', 'accountDeleting'])(
 			user: { mcpUser: { userId: 'person_test' }, [flag]: true },
 		})
 		expect(
-			await readAuthenticatedAppUser(
-				state.request,
-				state.env as unknown as Env,
+			await runEdge(
+				readAuthenticatedAppUser(state.request, state.env as unknown as Env),
 			),
 		).toBeNull()
 		expect(state.resolution).not.toHaveBeenCalled()

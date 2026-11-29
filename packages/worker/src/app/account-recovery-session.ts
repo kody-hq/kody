@@ -1,3 +1,13 @@
+// effect-edge: Promise callback for a framework or external API
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as DateTime from 'effect/DateTime'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { createCookie } from 'remix/cookie'
 import { isolateMemoByKey } from '#worker/isolate-memo.ts'
 
@@ -24,17 +34,21 @@ export type AccountRecoverySession = {
 
 type StoredAccountRecoverySession = AccountRecoverySession & { v: 1 }
 
-const recoveryCookies = isolateMemoByKey((secret) =>
-	Promise.resolve(
-		createCookie('kody_account_recovery', {
-			httpOnly: true,
-			sameSite: 'Lax',
-			path: '/',
-			maxAge: accountRecoveryMaxAgeSeconds,
-			secrets: [secret],
+const recoveryCookies = isolateMemoByKey((secret: string) => {
+	return runEdge(
+		Effect.gen(function* () {
+			return yield* Effect.succeed(
+				createCookie('kody_account_recovery', {
+					httpOnly: true,
+					sameSite: 'Lax',
+					path: '/',
+					maxAge: accountRecoveryMaxAgeSeconds,
+					secrets: [secret],
+				}),
+			)
 		}),
-	),
-)
+	)
+})
 
 function recoveryCookie(secret: string) {
 	if (!secret) {
@@ -65,7 +79,9 @@ function isStoredAccountRecoverySession(
 	)
 }
 
-export async function createAccountRecoveryCookie(
+export const createAccountRecoveryCookie = Effect.fn(
+	'account-recovery-session.createAccountRecoveryCookie',
+)(function* (
 	secret: string,
 	input: {
 		stableUserId: string
@@ -74,7 +90,7 @@ export async function createAccountRecoveryCookie(
 		rememberMe: boolean
 	},
 	secure: boolean,
-	now: Date = new Date(),
+	now: Date = DateTime.toDate(DateTime.nowUnsafe()),
 ) {
 	const stored: StoredAccountRecoverySession = {
 		v: 1,
@@ -85,29 +101,48 @@ export async function createAccountRecoveryCookie(
 		csrf: crypto.randomUUID(),
 		issuedAt: now.getTime(),
 	}
-	const cookie = await recoveryCookie(secret)
-	return cookie.serialize(JSON.stringify(stored), { secure })
-}
+	const cookie = yield* legacy('account-recovery-session.recoveryCookie', () =>
+		recoveryCookie(secret),
+	)
+	return yield* outbound(
+		'account-recovery-session.serialize',
+		() => cookie.serialize(JSON.stringify(stored), { secure }),
+		{ timeout: outboundTimeoutMs.http },
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function destroyAccountRecoveryCookie(
-	secret: string,
-	secure: boolean,
-) {
-	const cookie = await recoveryCookie(secret)
-	return cookie.serialize('', { secure, maxAge: 0, expires: new Date(0) })
-}
+export const destroyAccountRecoveryCookie = Effect.fn(
+	'account-recovery-session.destroyAccountRecoveryCookie',
+)(function* (secret: string, secure: boolean) {
+	const cookie = yield* legacy('account-recovery-session.recoveryCookie', () =>
+		recoveryCookie(secret),
+	)
+	return yield* outbound(
+		'account-recovery-session.serialize',
+		() => cookie.serialize('', { secure, maxAge: 0, expires: new Date(0) }),
+		{ timeout: outboundTimeoutMs.http },
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function readAccountRecoverySession(
+export const readAccountRecoverySession = Effect.fn(
+	'account-recovery-session.readAccountRecoverySession',
+)(function* (
 	secret: string,
 	request: Request,
-	now: Date = new Date(),
-): Promise<AccountRecoverySession | null> {
+	now: Date = DateTime.toDate(DateTime.nowUnsafe()),
+): Effect.fn.Return<AccountRecoverySession | null, unknown> {
 	const cookieHeader = request.headers.get('Cookie')
 	if (!cookieHeader) return null
-	const cookie = await recoveryCookie(secret)
-	const stored = await cookie.parse(cookieHeader)
+	const cookie = yield* legacy('account-recovery-session.recoveryCookie', () =>
+		recoveryCookie(secret),
+	)
+	const stored = yield* outbound(
+		'account-recovery-session.parse',
+		() => cookie.parse(cookieHeader),
+		{ timeout: outboundTimeoutMs.http },
+	).pipe(Effect.mapError(outboundCause))
 	if (!stored || typeof stored !== 'string') return null
-	try {
+	return yield* Effect.sync(() => {
 		const parsed: unknown = JSON.parse(stored)
 		if (!isStoredAccountRecoverySession(parsed)) return null
 		const ageMs = now.getTime() - parsed.issuedAt
@@ -120,7 +155,5 @@ export async function readAccountRecoverySession(
 			csrf: parsed.csrf,
 			issuedAt: parsed.issuedAt,
 		}
-	} catch {
-		return null
-	}
-}
+	}).pipe(Effect.catchCause(() => Effect.succeed(null)))
+})

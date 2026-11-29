@@ -1,3 +1,6 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
 import {
 	AuthorizationError,
 	authorizePackageWrite,
@@ -21,27 +24,34 @@ function callerOwnerId(user: AuthenticatedAppUser) {
  * decide it: approving lets `webhookUrlApply` send the webhook URL there, so
  * it needs Write on the webhook's package, like `webhookUrlApply` itself.
  */
-async function loadAuthorizedApprovalView(input: {
+const loadAuthorizedApprovalView = Effect.fn(
+	'connect-webhook-apply-data.loadAuthorizedApprovalView',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedAppUser
 	handle: string
 	fingerprint: string
-}): Promise<
+}): Effect.fn.Return<
 	| {
 			ok: true
 			view: NonNullable<
 				Awaited<ReturnType<typeof loadWebhookApplyDestinationApprovalView>>
 			>
 	  }
-	| { ok: false; error: string }
+	| { ok: false; error: string },
+	unknown
 > {
 	const ownerId = callerOwnerId(input.user)
-	const view = await loadWebhookApplyDestinationApprovalView({
-		db: input.env.APP_DB,
-		userId: ownerId,
-		handle: input.handle,
-		fingerprint: input.fingerprint,
-	})
+	const view = yield* legacy(
+		'connect-webhook-apply-data.loadWebhookApplyDestinationApprovalView',
+		() =>
+			loadWebhookApplyDestinationApprovalView({
+				db: input.env.APP_DB,
+				userId: ownerId,
+				handle: input.handle,
+				fingerprint: input.fingerprint,
+			}),
+	)
 	if (!view) {
 		return {
 			ok: false,
@@ -49,30 +59,47 @@ async function loadAuthorizedApprovalView(input: {
 				'No pending or approved webhook apply destination matches this link.',
 		}
 	}
-	try {
-		await authorizePackageWrite(
-			{ env: input.env, request: input.user.request },
-			{ id: view.packageId, userId: ownerId, label: view.packageName },
+	const attempt = yield* Effect.gen(function* () {
+		yield* legacy('connect-webhook-apply-data.authorizePackageWrite', () =>
+			authorizePackageWrite(
+				{ env: input.env, request: input.user.request },
+				{ id: view.packageId, userId: ownerId, label: view.packageName },
+			),
 		)
-	} catch (error) {
-		if (
-			error instanceof AuthorizationError &&
-			error.code === 'missing_permission' &&
-			error.permission === 'package:write'
-		) {
-			return { ok: false, error: error.message }
-		}
-		throw error
-	}
-	return { ok: true, view }
-}
 
-export async function loadConnectWebhookApplyData(input: {
+		return { kind: 'continue' } as const
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
+
+				if (
+					error instanceof AuthorizationError &&
+					error.code === 'missing_permission' &&
+					error.permission === 'package:write'
+				) {
+					return {
+						kind: 'return',
+						value: { ok: false, error: error.message },
+					} as const
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+	if (attempt.kind === 'return') return attempt.value
+
+	return { ok: true, view }
+})
+
+export const loadConnectWebhookApplyData = Effect.fn(
+	'connect-webhook-apply-data.loadConnectWebhookApplyData',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedAppUser
 	handle: string | null
 	fingerprint: string | null
-}): Promise<ConnectWebhookApplyLoaderData> {
+}): Effect.fn.Return<ConnectWebhookApplyLoaderData, unknown> {
 	const { handle, fingerprint } = input
 	if (!handle || !fingerprint) {
 		return {
@@ -83,7 +110,7 @@ export async function loadConnectWebhookApplyData(input: {
 		}
 	}
 
-	const authorized = await loadAuthorizedApprovalView({
+	const authorized = yield* loadAuthorizedApprovalView({
 		env: input.env,
 		user: input.user,
 		handle,
@@ -105,14 +132,16 @@ export async function loadConnectWebhookApplyData(input: {
 		destination: view.destination,
 		alreadyGranted: view.alreadyGranted,
 	}
-}
+})
 
-export async function approveConnectWebhookApply(input: {
+export const approveConnectWebhookApply = Effect.fn(
+	'connect-webhook-apply-data.approveConnectWebhookApply',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedAppUser
 	handle: string
 	fingerprint: string
-}): Promise<ConnectWebhookApplyLoaderData> {
+}): Effect.fn.Return<ConnectWebhookApplyLoaderData, unknown> {
 	const endpointId = parseWebhookUrlHandle(input.handle)
 	if (!endpointId) {
 		return {
@@ -122,7 +151,7 @@ export async function approveConnectWebhookApply(input: {
 			fingerprint: input.fingerprint,
 		}
 	}
-	const authorized = await loadAuthorizedApprovalView(input)
+	const authorized = yield* loadAuthorizedApprovalView(input)
 	if (!authorized.ok) {
 		return {
 			ok: false,
@@ -131,26 +160,32 @@ export async function approveConnectWebhookApply(input: {
 			fingerprint: input.fingerprint,
 		}
 	}
-	await approveWebhookApplyDestination({
-		db: input.env.APP_DB,
-		userId: callerOwnerId(input.user),
-		endpointId,
-		fingerprint: input.fingerprint,
-	})
-	return loadConnectWebhookApplyData({
+	yield* legacy(
+		'connect-webhook-apply-data.approveWebhookApplyDestination',
+		() =>
+			approveWebhookApplyDestination({
+				db: input.env.APP_DB,
+				userId: callerOwnerId(input.user),
+				endpointId,
+				fingerprint: input.fingerprint,
+			}),
+	)
+	return yield* loadConnectWebhookApplyData({
 		env: input.env,
 		user: input.user,
 		handle: input.handle,
 		fingerprint: input.fingerprint,
 	})
-}
+})
 
-export async function rejectConnectWebhookApply(input: {
+export const rejectConnectWebhookApply = Effect.fn(
+	'connect-webhook-apply-data.rejectConnectWebhookApply',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedAppUser
 	handle: string
 	fingerprint: string
-}): Promise<ConnectWebhookApplyLoaderData> {
+}): Effect.fn.Return<ConnectWebhookApplyLoaderData, unknown> {
 	const endpointId = parseWebhookUrlHandle(input.handle)
 	if (!endpointId) {
 		return {
@@ -160,7 +195,7 @@ export async function rejectConnectWebhookApply(input: {
 			fingerprint: input.fingerprint,
 		}
 	}
-	const authorized = await loadAuthorizedApprovalView(input)
+	const authorized = yield* loadAuthorizedApprovalView(input)
 	if (!authorized.ok) {
 		return {
 			ok: false,
@@ -169,16 +204,20 @@ export async function rejectConnectWebhookApply(input: {
 			fingerprint: input.fingerprint,
 		}
 	}
-	await rejectWebhookApplyDestination({
-		db: input.env.APP_DB,
-		userId: callerOwnerId(input.user),
-		endpointId,
-		fingerprint: input.fingerprint,
-	})
+	yield* legacy(
+		'connect-webhook-apply-data.rejectWebhookApplyDestination',
+		() =>
+			rejectWebhookApplyDestination({
+				db: input.env.APP_DB,
+				userId: callerOwnerId(input.user),
+				endpointId,
+				fingerprint: input.fingerprint,
+			}),
+	)
 	return {
 		ok: false,
 		error: 'Approval rejected. The agent must request a new approval link.',
 		handle: input.handle,
 		fingerprint: input.fingerprint,
 	}
-}
+})

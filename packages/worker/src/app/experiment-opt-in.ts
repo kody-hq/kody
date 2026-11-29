@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	auditDatabaseFromEnv,
@@ -7,7 +9,9 @@ import {
 import { setSelfServeExperimentForUser } from '#worker/feature-flags/self-serve-experiments.ts'
 import type { SelfServeExperimentId } from '#universal/feature-flags/experiments.ts'
 
-export async function setWebsiteExperiment(input: {
+export const setWebsiteExperiment = Effect.fn(
+	'experiment-opt-in.setWebsiteExperiment',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: Pick<AuthenticatedAppUser, 'userId' | 'email'>
@@ -15,11 +19,15 @@ export async function setWebsiteExperiment(input: {
 	enabled: boolean
 }) {
 	const { env, request, user, experiment, enabled } = input
-	const definition = await setSelfServeExperimentForUser(env.APP_DB, {
-		userId: user.userId,
-		id: experiment,
-		enabled,
-	})
+	const definition = yield* legacy(
+		'experiment-opt-in.setSelfServeExperimentForUser',
+		() =>
+			setSelfServeExperimentForUser(env.APP_DB, {
+				userId: user.userId,
+				id: experiment,
+				enabled,
+			}),
+	)
 	void logAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
@@ -31,4 +39,4 @@ export async function setWebsiteExperiment(input: {
 		reason: `key=${definition.flagKey}`,
 	})
 	return { ok: true as const, enabled }
-}
+})

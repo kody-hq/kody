@@ -1,3 +1,13 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
+import {
+	d1 as callD1,
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	type AppDatabase,
@@ -53,7 +63,9 @@ type ApplyPasswordChangeCredential =
  * attacker-added TOTP, passkeys, and linked providers cannot survive the
  * new password. Signed-in password change leaves those factors in place.
  */
-export async function applyPasswordChange(
+export const applyPasswordChange = Effect.fn(
+	'apply-password-change.applyPasswordChange',
+)(function* (
 	input: {
 		db: AppDatabase
 		d1: D1Database
@@ -64,33 +76,47 @@ export async function applyPasswordChange(
 		/** Stamp with `AND deleting_at IS NULL` and throw if the fence landed. */
 		requireWritableAccount?: boolean
 	} & ApplyPasswordChangeCredential,
-): Promise<ApplyPasswordChangeResult> {
+): Effect.fn.Return<ApplyPasswordChangeResult, unknown> {
 	if (!input.helpers) {
 		return { ok: false, reason: 'oauth_provider_unavailable', stamped: false }
 	}
 
 	const helpers = input.helpers
-	async function revoke(): Promise<string | null> {
-		try {
-			await revokeAllOAuthGrantsForUser({
-				helpers,
-				userId: input.stableUserId,
-			})
-			await deleteMcpEventSubscriptionsForUser({
-				db: input.d1,
-				userId: input.stableUserId,
-			})
-			return null
-		} catch (error) {
-			return error instanceof Error
-				? error.message
-				: 'oauth_grant_revoke_failed'
-		}
-	}
+	const revoke = Effect.fn('apply-password-change.revoke')(
+		function* (): Effect.fn.Return<string | null, unknown> {
+			return yield* Effect.gen(function* () {
+				yield* legacy('apply-password-change.revokeAllOAuthGrantsForUser', () =>
+					revokeAllOAuthGrantsForUser({
+						helpers,
+						userId: input.stableUserId,
+					}),
+				)
+				yield* legacy(
+					'apply-password-change.deleteMcpEventSubscriptionsForUser',
+					() =>
+						deleteMcpEventSubscriptionsForUser({
+							db: input.d1,
+							userId: input.stableUserId,
+						}),
+				)
+				return null
+			}).pipe(
+				Effect.catchCause((caughtCause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(caughtCause)
+
+						return error instanceof Error
+							? error.message
+							: 'oauth_grant_revoke_failed'
+					}),
+				),
+			)
+		},
+	)
 
 	// Revoke before stamping so a failed listing/revoke cannot leave refresh
 	// tokens alive after the user thinks lockout succeeded.
-	const beforeStampFailure = await revoke()
+	const beforeStampFailure = yield* revoke()
 	if (beforeStampFailure) {
 		return {
 			ok: false,
@@ -103,37 +129,44 @@ export async function applyPasswordChange(
 	// Hash before touching account state: PBKDF2 is slow by design, and any
 	// time spent between the timestamp and the row write is a window where a
 	// login could mint a cookie that postdates the stamp.
-	const passwordHash = await resolvePasswordHash(input)
+	const passwordHash = yield* resolvePasswordHash(input)
 
 	// Clear second factors and linked providers before the stamp: a passkey or
 	// provider sign-in that completes after `password_changed_at` would mint a
 	// cookie that postdates it and survives the lockout. A failure here leaves
 	// the account unstamped and the reset token intact so the caller can retry.
 	const clearedBeforeStamp = input.clearSecondFactorsAndConnections
-		? await clearSecondFactorsAndConnections(input.d1, input.userId)
+		? yield* clearSecondFactorsAndConnections(input.d1, input.userId)
 		: null
 
-	const changedAtMs = Date.now()
+	const changedAtMs = yield* Clock.currentTimeMillis
 	const changedAt = new Date(changedAtMs).toISOString()
 	const updatedAt = utcSqliteTimestamp()
 	if (input.requireWritableAccount) {
-		const stamped = await input.d1
-			.prepare(
-				`UPDATE users
+		const stamped = yield* callD1('apply-password-change.run', () =>
+			input.d1
+				.prepare(
+					`UPDATE users
 				 SET password_hash = ?, password_changed_at = ?, updated_at = ?
 				 WHERE id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-			)
-			.bind(passwordHash, changedAt, updatedAt, input.userId)
-			.run()
+				)
+				.bind(passwordHash, changedAt, updatedAt, input.userId)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
 		if ((stamped.meta.changes ?? 0) !== 1) {
-			throw new AccountDeletionInProgressError()
+			return yield* Effect.fail(new AccountDeletionInProgressError())
 		}
 	} else {
-		await input.db.update(usersTable, input.userId, {
-			password_hash: passwordHash,
-			password_changed_at: changedAt,
-			updated_at: updatedAt,
-		})
+		yield* outbound(
+			'apply-password-change.update',
+			() =>
+				input.db.update(usersTable, input.userId, {
+					password_hash: passwordHash,
+					password_changed_at: changedAt,
+					updated_at: updatedAt,
+				}),
+			{ timeout: outboundTimeoutMs.http },
+		).pipe(Effect.mapError(outboundCause))
 	}
 
 	// Invalidate immediately after the stamp so same-isolate package-app
@@ -143,7 +176,7 @@ export async function applyPasswordChange(
 
 	// Stamp, then revoke again so a grant created in that window is still
 	// collected.
-	const afterStampFailure = await revoke()
+	const afterStampFailure = yield* revoke()
 	if (afterStampFailure) {
 		return {
 			ok: false,
@@ -157,7 +190,7 @@ export async function applyPasswordChange(
 	// Same double-pass for factors: a still-live session could have enrolled a
 	// passkey or TOTP between the first sweep and the stamp.
 	const clearedAfterStamp = input.clearSecondFactorsAndConnections
-		? await clearSecondFactorsAndConnections(input.d1, input.userId)
+		? yield* clearSecondFactorsAndConnections(input.d1, input.userId)
 		: null
 	const cleared =
 		clearedBeforeStamp && clearedAfterStamp
@@ -173,23 +206,34 @@ export async function applyPasswordChange(
 
 	// An email change started before the password change (possibly by whoever
 	// the change locks out) must not complete after it.
-	await input.d1
-		.prepare(`DELETE FROM pending_email_changes WHERE user_id = ?`)
-		.bind(input.userId)
-		.run()
+	yield* callD1('apply-password-change.run', () =>
+		input.d1
+			.prepare(`DELETE FROM pending_email_changes WHERE user_id = ?`)
+			.bind(input.userId)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 
 	// Reset tokens go last so every earlier step can be retried with the same
 	// token if it fails.
-	await input.db.deleteMany(passwordResetsTable, {
-		where: { user_id: input.userId },
-	})
+	yield* outbound(
+		'apply-password-change.deleteMany',
+		() =>
+			input.db.deleteMany(passwordResetsTable, {
+				where: { user_id: input.userId },
+			}),
+		{ timeout: outboundTimeoutMs.http },
+	).pipe(Effect.mapError(outboundCause))
 
 	return { ok: true, changedAtMs, cleared }
-}
+})
 
-async function resolvePasswordHash(input: ApplyPasswordChangeCredential) {
+const resolvePasswordHash = Effect.fn(
+	'apply-password-change.resolvePasswordHash',
+)(function* (input: ApplyPasswordChangeCredential) {
 	if (input.unusablePasswordHash !== undefined) {
 		return input.unusablePasswordHash
 	}
-	return createPasswordHash(input.password)
-}
+	return yield* legacy('apply-password-change.createPasswordHash', () =>
+		createPasswordHash(input.password),
+	)
+})

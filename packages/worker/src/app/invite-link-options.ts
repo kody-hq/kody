@@ -1,3 +1,4 @@
+import * as DateTime from 'effect/DateTime'
 import { routes } from '#universal/routes.ts'
 
 const MAX_INVITE_LINK_EXPIRY_DAYS = 365
@@ -89,7 +90,9 @@ export function readInviteLinkOptions(
 				error: `Expiry days must be between 1 and ${MAX_INVITE_LINK_EXPIRY_DAYS}.`,
 			}
 		}
-		expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString()
+		expiresAt = new Date(
+			DateTime.toEpochMillis(DateTime.nowUnsafe()) + days * 24 * 60 * 60 * 1000,
+		).toISOString()
 	}
 	return {
 		ok: true,

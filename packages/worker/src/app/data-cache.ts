@@ -1,3 +1,6 @@
+import * as DateTime from 'effect/DateTime'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 /**
  * Short-TTL in-isolate cache for **public, viewer-independent** server data.
  *
@@ -53,7 +56,9 @@ export function buildCommunityOnboardingMcpPackagesCacheKey() {
 	return `community-onboarding-mcp-packages:v${communityPublicCacheVersion}`
 }
 
-function sweepExpiredEntries(now = Date.now()) {
+function sweepExpiredEntries(
+	now = DateTime.toEpochMillis(DateTime.nowUnsafe()),
+) {
 	for (const [key, entry] of store) {
 		if (entry.expiresAt <= now) {
 			store.delete(key)
@@ -71,7 +76,7 @@ function evictOldestEntry() {
 export function peekDataCache<T>(key: string): T | undefined {
 	const entry = store.get(key)
 	if (!entry) return undefined
-	if (entry.expiresAt <= Date.now()) {
+	if (entry.expiresAt <= DateTime.toEpochMillis(DateTime.nowUnsafe())) {
 		store.delete(key)
 		return undefined
 	}
@@ -89,24 +94,26 @@ export function setDataCache<T>(
 	sweepExpiredEntries()
 	store.set(key, {
 		value,
-		expiresAt: Date.now() + ttlMs,
+		expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + ttlMs,
 	})
 	while (store.size > maxCacheEntries) {
 		evictOldestEntry()
 	}
 }
 
-export async function getOrSetDataCache<T>(input: {
-	key: string
-	ttlMs?: number
-	load: () => Promise<T>
-}): Promise<{ value: T; lookup: DataCacheLookup }> {
-	const cached = peekDataCache<T>(input.key)
-	if (cached !== undefined) {
-		return { value: cached, lookup: 'hit' }
-	}
+export const getOrSetDataCache = Effect.fn('data-cache.getOrSetDataCache')(
+	function* <T>(input: {
+		key: string
+		ttlMs?: number
+		load: () => Promise<T>
+	}): Effect.fn.Return<{ value: T; lookup: DataCacheLookup }, unknown> {
+		const cached = peekDataCache<T>(input.key)
+		if (cached !== undefined) {
+			return { value: cached, lookup: 'hit' }
+		}
 
-	const value = await input.load()
-	setDataCache(input.key, value, input.ttlMs)
-	return { value, lookup: 'miss' }
-}
+		const value = yield* legacy('data-cache.load', () => input.load())
+		setDataCache(input.key, value, input.ttlMs)
+		return { value, lookup: 'miss' }
+	},
+)

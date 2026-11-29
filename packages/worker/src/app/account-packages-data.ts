@@ -1,3 +1,10 @@
+// effect-edge: Promise callback for a framework or external API
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Cause from 'effect/Cause'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as DateTime from 'effect/DateTime'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	knownUnmappableCredentials,
@@ -71,6 +78,7 @@ import { loadPackageSourceRowForUser } from '#worker/package-registry/source.ts'
 import { loadPublishedEntityManifest } from '#worker/repo/published-source.ts'
 import { resolveFreshArtifactSourceHead } from '#worker/repo/artifact-head-cache.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import type { EntitySourceRow } from '#worker/repo/types.ts'
 import type {
 	SavedPackageRecord,
 	SavedPackageWithCommunityProvenanceRecord,
@@ -78,7 +86,7 @@ import type {
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 const accountPackagesBasePath = '/account/packages'
@@ -222,28 +230,41 @@ function toListItem(
 	}
 }
 
-async function loadPackageExportsAndPublishedVersion(input: {
+const loadPackageExportsAndPublishedVersion = Effect.fn(
+	'account-packages-data.loadPackageExportsAndPublishedVersion',
+)(function* (input: {
 	env: Env
 	requestUrl: string
 	userId: string
 	sourceId: string
-}): Promise<{
-	exports: Array<string> | null
-	publishedVersion: string | null
-}> {
+}): Effect.fn.Return<
+	{
+		exports: Array<string> | null
+		publishedVersion: string | null
+	},
+	unknown
+> {
 	void input.requestUrl
-	try {
-		const source = await loadPackageSourceRowForUser({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.sourceId,
-		})
-		const published = await loadPublishedEntityManifest({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.sourceId,
-			source,
-		})
+	return yield* Effect.gen(function* () {
+		const source = yield* legacy(
+			'account-packages-data.loadPackageSourceRowForUser',
+			() =>
+				loadPackageSourceRowForUser({
+					env: input.env,
+					userId: input.userId,
+					sourceId: input.sourceId,
+				}),
+		)
+		const published = yield* legacy(
+			'account-packages-data.loadPublishedEntityManifest',
+			() =>
+				loadPublishedEntityManifest({
+					env: input.env,
+					userId: input.userId,
+					sourceId: input.sourceId,
+					source,
+				}),
+		)
 		const manifest = parseAuthoredPackageJson({
 			content: published.content,
 			manifestPath: source.manifest_path,
@@ -253,32 +274,43 @@ async function loadPackageExportsAndPublishedVersion(input: {
 			exports: listPackageManifestExportNames(manifest.exports),
 			publishedVersion: readPackageManifestVersion(published.content),
 		}
-	} catch {
-		return { exports: null, publishedVersion: null }
-	}
-}
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.sync(() => {
+				return { exports: null, publishedVersion: null }
+			}),
+		),
+	)
+})
 
-async function resolveOwnerPendingCommit(input: {
+const resolveOwnerPendingCommit = Effect.fn(
+	'account-packages-data.resolveOwnerPendingCommit',
+)(function* (input: {
 	env: Env
 	userId: string
 	source: Awaited<ReturnType<typeof getEntitySourceById>>
-}): Promise<{ commit: string | null; known: boolean }> {
-	if (!input.source || input.source.user_id !== input.userId) {
+}): Effect.fn.Return<{ commit: string | null; known: boolean }, unknown> {
+	const { source } = input
+	if (!source || source.user_id !== input.userId) {
 		return { commit: null, known: true }
 	}
-	if (!input.source.repo_id) return { commit: null, known: true }
-	try {
-		const head = await resolveFreshArtifactSourceHead(
-			input.env,
-			input.source.repo_id,
+	if (!source.repo_id) return { commit: null, known: true }
+	return yield* Effect.gen(function* () {
+		const head = yield* legacy(
+			'account-packages-data.resolveFreshArtifactSourceHead',
+			() => resolveFreshArtifactSourceHead(input.env, source.repo_id),
 		)
 		return { commit: head.commit, known: true }
-	} catch {
-		return { commit: null, known: false }
-	}
-}
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.sync(() => {
+				return { commit: null, known: false }
+			}),
+		),
+	)
+})
 
-async function toDetail(input: {
+const toDetail = Effect.fn('account-packages-data.toDetail')(function* (input: {
 	env: Env
 	requestUrl: string
 	userId: string
@@ -287,66 +319,80 @@ async function toDetail(input: {
 	hasCommunityListing: boolean
 	listingNeedsRepublish: boolean
 	ownerIsPersonal: boolean
-}): Promise<AccountPackageDetail> {
+}): Effect.fn.Return<AccountPackageDetail, unknown> {
 	const [packageMetadata, sourceAndPending, communityFork, creditAttribution] =
-		await Promise.all([
-			loadPackageExportsAndPublishedVersion({
-				env: input.env,
-				requestUrl: input.requestUrl,
-				userId: input.userId,
-				sourceId: input.record.sourceId,
-			}),
-			getEntitySourceById(input.env.APP_DB, input.record.sourceId).then(
-				async (source) => {
-					const ownedSource = source?.user_id === input.userId ? source : null
-					const pending = await resolveOwnerPendingCommit({
-						env: input.env,
-						userId: input.userId,
-						source: ownedSource,
-					})
-					return {
-						ownedSource,
-						pendingCommit: pending.commit,
-						pendingCommitKnown: pending.known,
-					}
-				},
-			),
-			input.record.sourceListingId == null
-				? Promise.resolve(null)
-				: getCommunityForkByForkedPackageId(input.env.APP_DB, {
-						forkerUserId: input.userId,
-						forkedPackageId: input.record.id,
-					}),
-			loadPackageCreditAttributionRow({
-				env: input.env,
-				stableUserId: input.userId,
-				username: input.username ?? '',
-				packageId: input.record.id,
-			}),
-		])
+		yield* Effect.all(
+			[
+				loadPackageExportsAndPublishedVersion({
+					env: input.env,
+					requestUrl: input.requestUrl,
+					userId: input.userId,
+					sourceId: input.record.sourceId,
+				}),
+				legacy('account-packages-data.getEntitySourceById', () =>
+					getEntitySourceById(input.env.APP_DB, input.record.sourceId),
+				).pipe(
+					Effect.flatMap(
+						Effect.fnUntraced(function* (source: EntitySourceRow | null) {
+							const ownedSource =
+								source?.user_id === input.userId ? source : null
+							const pending = yield* resolveOwnerPendingCommit({
+								env: input.env,
+								userId: input.userId,
+								source: ownedSource,
+							})
+							return {
+								ownedSource,
+								pendingCommit: pending.commit,
+								pendingCommitKnown: pending.known,
+							}
+						}),
+					),
+				),
+				input.record.sourceListingId == null
+					? Effect.succeed(null)
+					: legacy(
+							'account-packages-data.getCommunityForkByForkedPackageId',
+							() =>
+								getCommunityForkByForkedPackageId(input.env.APP_DB, {
+									forkerUserId: input.userId,
+									forkedPackageId: input.record.id,
+								}),
+						),
+				loadPackageCreditAttributionRow({
+					env: input.env,
+					stableUserId: input.userId,
+					username: input.username ?? '',
+					packageId: input.record.id,
+				}),
+			],
+			{ concurrency: 'unbounded' },
+		)
 	const publishedCommit = sourceAndPending.ownedSource?.published_commit ?? null
 	const pendingCommit = sourceAndPending.pendingCommit
-	const [unpublishedChangeCount, unpublishedCommits] = await Promise.all([
-		countUnpublishedPackageChanges({
-			env: input.env,
-			requestUrl: input.requestUrl,
-			sourceId: input.record.sourceId,
-			sourceRepoId: sourceAndPending.ownedSource?.repo_id ?? null,
-			publishedCommit,
-			pendingCommit,
-			pendingCommitKnown: sourceAndPending.pendingCommitKnown,
-		}),
-		// Owner-only, like credit attribution.
-		input.username
-			? loadUnpublishedPackageCommits({
-					env: input.env,
-					sourceRepoId: sourceAndPending.ownedSource?.repo_id ?? null,
-					publishedCommit,
-					pendingCommit,
-					pendingCommitKnown: sourceAndPending.pendingCommitKnown,
-				})
-			: Promise.resolve(null),
-	])
+	const [unpublishedChangeCount, unpublishedCommits] = yield* Effect.all(
+		[
+			countUnpublishedPackageChanges({
+				env: input.env,
+				requestUrl: input.requestUrl,
+				sourceId: input.record.sourceId,
+				sourceRepoId: sourceAndPending.ownedSource?.repo_id ?? null,
+				publishedCommit,
+				pendingCommit,
+				pendingCommitKnown: sourceAndPending.pendingCommitKnown,
+			}),
+			input.username
+				? loadUnpublishedPackageCommits({
+						env: input.env,
+						sourceRepoId: sourceAndPending.ownedSource?.repo_id ?? null,
+						publishedCommit,
+						pendingCommit,
+						pendingCommitKnown: sourceAndPending.pendingCommitKnown,
+					})
+				: Effect.succeed(null),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		...toListItem(
 			input.record,
@@ -373,40 +419,53 @@ async function toDetail(input: {
 		creditAttribution,
 		...(unpublishedCommits ? { unpublishedCommits } : {}),
 	}
-}
+})
 
 const unpublishedCommitPickerLimit = 20
 
-async function loadUnpublishedPackageCommits(input: {
+const loadUnpublishedPackageCommits = Effect.fn(
+	'account-packages-data.loadUnpublishedPackageCommits',
+)(function* (input: {
 	env: Env
 	sourceRepoId: string | null
 	publishedCommit: string | null
 	pendingCommit: string | null
 	pendingCommitKnown: boolean
-}): Promise<AccountPackageUnpublishedCommits | null> {
+}): Effect.fn.Return<AccountPackageUnpublishedCommits | null, unknown> {
+	const { pendingCommit, sourceRepoId } = input
 	if (
 		!input.pendingCommitKnown ||
-		!input.pendingCommit ||
-		!input.sourceRepoId ||
-		input.pendingCommit === input.publishedCommit
+		!pendingCommit ||
+		!sourceRepoId ||
+		pendingCommit === input.publishedCommit
 	) {
 		return null
 	}
-	try {
-		return await listArtifactCommitsAfter({
-			env: input.env,
-			repoId: input.sourceRepoId,
-			head: input.pendingCommit,
-			after: input.publishedCommit,
-			limit: unpublishedCommitPickerLimit,
-		})
-	} catch (error) {
-		console.warn('package-unpublished-commits-load-failed', error)
-		return null
-	}
-}
+	return yield* Effect.gen(function* () {
+		return yield* legacy('account-packages-data.listArtifactCommitsAfter', () =>
+			listArtifactCommitsAfter({
+				env: input.env,
+				repoId: sourceRepoId,
+				head: pendingCommit,
+				after: input.publishedCommit,
+				limit: unpublishedCommitPickerLimit,
+			}),
+		)
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
 
-async function countUnpublishedPackageChanges(input: {
+				console.warn('package-unpublished-commits-load-failed', error)
+				return null
+			}),
+		),
+	)
+})
+
+const countUnpublishedPackageChanges = Effect.fn(
+	'account-packages-data.countUnpublishedPackageChanges',
+)(function* (input: {
 	env: Env
 	requestUrl: string
 	sourceId: string
@@ -414,7 +473,7 @@ async function countUnpublishedPackageChanges(input: {
 	publishedCommit: string | null
 	pendingCommit: string | null
 	pendingCommitKnown: boolean
-}): Promise<number | null> {
+}): Effect.fn.Return<number | null, unknown> {
 	if (!input.pendingCommitKnown) return null
 	if (!input.pendingCommit) return null
 	if (
@@ -423,118 +482,155 @@ async function countUnpublishedPackageChanges(input: {
 	) {
 		return null
 	}
-	try {
-		const [publishedFiles, pendingFiles] = await Promise.all([
-			loadPublishCompareTreeForCount({
-				env: input.env,
-				requestUrl: input.requestUrl,
-				sourceId: input.sourceId,
-				sourceRepoId: input.sourceRepoId,
-				commit: input.publishedCommit,
-			}),
-			loadPublishCompareTreeForCount({
-				env: input.env,
-				requestUrl: input.requestUrl,
-				sourceId: input.sourceId,
-				sourceRepoId: input.sourceRepoId,
-				commit: input.pendingCommit,
-			}),
-		])
+	return yield* Effect.gen(function* () {
+		const [publishedFiles, pendingFiles] = yield* Effect.all(
+			[
+				loadPublishCompareTreeForCount({
+					env: input.env,
+					requestUrl: input.requestUrl,
+					sourceId: input.sourceId,
+					sourceRepoId: input.sourceRepoId,
+					commit: input.publishedCommit,
+				}),
+				loadPublishCompareTreeForCount({
+					env: input.env,
+					requestUrl: input.requestUrl,
+					sourceId: input.sourceId,
+					sourceRepoId: input.sourceRepoId,
+					commit: input.pendingCommit,
+				}),
+			],
+			{ concurrency: 'unbounded' },
+		)
 		if (!publishedFiles.resolved || !pendingFiles.resolved) return null
-		const diff = await buildPublishCommitDiff(
-			publishedFiles.files,
-			pendingFiles.files,
+		const diff = yield* legacy(
+			'account-packages-data.buildPublishCommitDiff',
+			() => buildPublishCommitDiff(publishedFiles.files, pendingFiles.files),
 		)
 		return diff.files.length + diff.omittedCount
-	} catch {
-		return null
-	}
-}
+	}).pipe(Effect.catchCause(() => Effect.succeed(null)))
+})
 
-async function loadPublishCompareTreeForCount(input: {
+const loadPublishCompareTreeForCount = Effect.fn(
+	'account-packages-data.loadPublishCompareTreeForCount',
+)(function* (input: {
 	env: Env
 	requestUrl: string
 	sourceId: string
 	sourceRepoId: string | null
 	commit: string | null
-}): Promise<{ files: Record<string, string>; resolved: boolean }> {
-	if (!input.commit) return { files: {}, resolved: false }
-	const publicTree = await loadPublicTreeFiles({
-		env: input.env,
-		request: new Request(input.requestUrl),
-		sourceId: input.sourceId,
-		sourceRepoId: input.sourceRepoId,
-		commit: input.commit,
-		pinnedCommit: input.commit,
-	})
+}): Effect.fn.Return<
+	{ files: Record<string, string>; resolved: boolean },
+	unknown
+> {
+	const { commit, sourceRepoId } = input
+	if (!commit) return { files: {}, resolved: false }
+	const publicTree = yield* legacy(
+		'account-packages-data.loadPublicTreeFiles',
+		() =>
+			loadPublicTreeFiles({
+				env: input.env,
+				request: new Request(input.requestUrl),
+				sourceId: input.sourceId,
+				sourceRepoId: input.sourceRepoId,
+				commit,
+				pinnedCommit: commit,
+			}),
+	)
 	if (Object.keys(publicTree.files).length > 0) {
 		return { files: publicTree.files, resolved: true }
 	}
-	if (!input.sourceRepoId) return { files: {}, resolved: false }
-	try {
-		const files = await readArtifactTreeAtCommit({
-			env: input.env,
-			repoId: input.sourceRepoId,
-			commit: input.commit,
-		})
+	if (!sourceRepoId) return { files: {}, resolved: false }
+	return yield* Effect.gen(function* () {
+		const files = yield* legacy(
+			'account-packages-data.readArtifactTreeAtCommit',
+			() =>
+				readArtifactTreeAtCommit({
+					env: input.env,
+					repoId: sourceRepoId,
+					commit,
+				}),
+		)
 		if (files == null) return { files: {}, resolved: false }
 		return { files, resolved: true }
-	} catch {
-		return { files: {}, resolved: false }
-	}
-}
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.sync(() => {
+				return { files: {}, resolved: false }
+			}),
+		),
+	)
+})
 
-async function loadPackageCreditAttributionRow(input: {
+const loadPackageCreditAttributionRow = Effect.fn(
+	'account-packages-data.loadPackageCreditAttributionRow',
+)(function* (input: {
 	env: Env
 	stableUserId: string
 	username: string
 	packageId: string
-}): Promise<CreditAttributionRow | null> {
+}): Effect.fn.Return<CreditAttributionRow | null, unknown> {
 	if (!input.username.trim()) return null
 	if (typeof input.env.APP_DB?.prepare !== 'function') return null
-	try {
-		const userRow = await input.env.APP_DB.prepare(
-			`SELECT ${userEntitlementColumnsSql('o')}
+	return yield* Effect.gen(function* () {
+		const userRow = yield* d1('account-packages-data.first', () =>
+			input.env.APP_DB.prepare(
+				`SELECT ${userEntitlementColumnsSql('o')}
 			 FROM orgs o
 			 WHERE o.id = ?${andLiveDeletedAtSql('o')}`,
-		)
-			.bind(input.stableUserId)
-			.first<UserEntitlementRow>()
+			)
+				.bind(input.stableUserId)
+				.first<UserEntitlementRow>(),
+		).pipe(Effect.mapError(outboundCause))
 		if (!userRow) return null
-		const now = new Date()
-		const entitlement = await resolveUserEntitlementFromRow({
-			db: input.env.APP_DB,
-			stableUserId: input.stableUserId,
-			row: userRow,
-			now,
-		})
-		const computeOverage = await readAccountComputeOverage({
-			db: input.env.APP_DB,
-			stableUserId: input.stableUserId,
-			plan: entitlement.plan,
-			ladder: entitlement.ladder,
-			creditWallet: entitlement.creditWallet,
-			limitOverrides: entitlement.limitOverrides,
-			now,
-		})
-		const breakdown = await loadCreditAttributionBreakdown({
-			db: input.env.APP_DB,
-			stableUserId: input.stableUserId,
-			username: input.username,
-			computeOverage,
-			now,
-		})
+		const now = yield* DateTime.nowAsDate
+		const entitlement = yield* legacy(
+			'account-packages-data.resolveUserEntitlementFromRow',
+			() =>
+				resolveUserEntitlementFromRow({
+					db: input.env.APP_DB,
+					stableUserId: input.stableUserId,
+					row: userRow,
+					now,
+				}),
+		)
+		const computeOverage = yield* legacy(
+			'account-packages-data.readAccountComputeOverage',
+			() =>
+				readAccountComputeOverage({
+					db: input.env.APP_DB,
+					stableUserId: input.stableUserId,
+					plan: entitlement.plan,
+					ladder: entitlement.ladder,
+					creditWallet: entitlement.creditWallet,
+					limitOverrides: entitlement.limitOverrides,
+					now,
+				}),
+		)
+		const breakdown = yield* legacy(
+			'account-packages-data.loadCreditAttributionBreakdown',
+			() =>
+				loadCreditAttributionBreakdown({
+					db: input.env.APP_DB,
+					stableUserId: input.stableUserId,
+					username: input.username,
+					computeOverage,
+					now,
+				}),
+		)
 		const attribution = creditAttributionForPackage(breakdown, input.packageId)
 		if (!attribution) return null
 		if (
 			attribution.name === input.packageId ||
 			attribution.name === attribution.packageId
 		) {
-			const saved = await input.env.APP_DB.prepare(
-				`SELECT kody_id, name FROM saved_packages WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-			)
-				.bind(input.packageId, input.stableUserId)
-				.first<{ kody_id: string; name: string }>()
+			const saved = yield* d1('account-packages-data.first', () =>
+				input.env.APP_DB.prepare(
+					`SELECT kody_id, name FROM saved_packages WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
+				)
+					.bind(input.packageId, input.stableUserId)
+					.first<{ kody_id: string; name: string }>(),
+			).pipe(Effect.mapError(outboundCause))
 			if (saved) {
 				attribution.name = saved.name?.trim() || saved.kody_id
 				attribution.href = routes.communityPackage.href({
@@ -544,22 +640,34 @@ async function loadPackageCreditAttributionRow(input: {
 			}
 		}
 		return attribution
-	} catch (error) {
-		console.warn('package-credit-attribution-load-failed', error)
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
 
-async function loadActiveCommunityListingState(input: {
+				console.warn('package-credit-attribution-load-failed', error)
+				return null
+			}),
+		),
+	)
+})
+
+const loadActiveCommunityListingState = Effect.fn(
+	'account-packages-data.loadActiveCommunityListingState',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	packageId: string
 	publishedCommit: string | null | undefined
 }) {
-	const listing = await getCommunityListingByOwnerAndPackage(input.db, {
-		ownerUserId: input.userId,
-		packageId: input.packageId,
-	})
+	const listing = yield* legacy(
+		'account-packages-data.getCommunityListingByOwnerAndPackage',
+		() =>
+			getCommunityListingByOwnerAndPackage(input.db, {
+				ownerUserId: input.userId,
+				packageId: input.packageId,
+			}),
+	)
 	const hasCommunityListing = listing?.status === 'active'
 	return {
 		hasCommunityListing,
@@ -570,9 +678,11 @@ async function loadActiveCommunityListingState(input: {
 				sourcePublishedCommit: input.publishedCommit,
 			}),
 	}
-}
+})
 
-export async function loadAccountPackageDetail(input: {
+export const loadAccountPackageDetail = Effect.fn(
+	'account-packages-data.loadAccountPackageDetail',
+)(function* (input: {
 	env: Env
 	requestUrl: string
 	userId: string
@@ -583,120 +693,149 @@ export async function loadAccountPackageDetail(input: {
 	creditAttributionUsername?: string
 	packageId?: string
 	kodyId?: string
-}): Promise<AccountPackageDetail | null> {
-	const record = input.kodyId
-		? await resolveSavedPackageRefWithCommunityProvenance(input.env.APP_DB, {
-				userId: input.userId,
-				ref: input.kodyId,
-				match: 'slug',
-			})
-		: input.packageId
-			? await getSavedPackageWithCommunityProvenanceById(input.env.APP_DB, {
-					userId: input.userId,
-					packageId: input.packageId,
-				})
+}): Effect.fn.Return<AccountPackageDetail | null, unknown> {
+	const { kodyId, packageId } = input
+	const record = kodyId
+		? yield* legacy(
+				'account-packages-data.resolveSavedPackageRefWithCommunityProvenance',
+				() =>
+					resolveSavedPackageRefWithCommunityProvenance(input.env.APP_DB, {
+						userId: input.userId,
+						ref: kodyId,
+						match: 'slug',
+					}),
+			)
+		: packageId
+			? yield* legacy(
+					'account-packages-data.getSavedPackageWithCommunityProvenanceById',
+					() =>
+						getSavedPackageWithCommunityProvenanceById(input.env.APP_DB, {
+							userId: input.userId,
+							packageId,
+						}),
+				)
 			: null
 	if (!record) return null
-	const [enriched] = await applySavedPackageForkListingAncestry({
-		env: input.env,
-		records: [record],
-	})
+	const [enriched] = yield* legacy(
+		'account-packages-data.applySavedPackageForkListingAncestry',
+		() =>
+			applySavedPackageForkListingAncestry({
+				env: input.env,
+				records: [record],
+			}),
+	)
 	if (!enriched) return null
-	return recordServerTiming('owner-package', () =>
-		toDetailWithListingState({
-			env: input.env,
-			requestUrl: input.requestUrl,
-			userId: input.userId,
-			username: input.creditAttributionUsername,
-			record: enriched,
+	return yield* legacy('account-packages-data.recordServerTiming', () =>
+		recordServerTiming('owner-package', () => {
+			return runEdge(
+				Effect.gen(function* () {
+					return yield* toDetailWithListingState({
+						env: input.env,
+						requestUrl: input.requestUrl,
+						userId: input.userId,
+						username: input.creditAttributionUsername,
+						record: enriched,
+					})
+				}),
+			)
 		}),
 	)
-}
+})
 
 /**
  * The listing lookup and the detail reads (manifest, source row) are
  * independent D1/KV round trips; run them together.
  */
-async function toDetailWithListingState(input: {
+const toDetailWithListingState = Effect.fn(
+	'account-packages-data.toDetailWithListingState',
+)(function* (input: {
 	env: Env
 	requestUrl: string
 	userId: string
 	username?: string
 	record: SavedPackageWithCommunityProvenanceRecord
-}): Promise<AccountPackageDetail> {
+}): Effect.fn.Return<AccountPackageDetail, unknown> {
 	const [
 		ownerIsPersonal,
 		detailBase,
 		customDomains,
 		cookieWarnings,
 		unmappableCredentials,
-	] = await Promise.all([
-		resolveOwnerIsPersonal(input.env.APP_DB, input.userId),
-		toDetail({
-			env: input.env,
-			requestUrl: input.requestUrl,
-			userId: input.userId,
-			username: input.username,
-			record: input.record,
-			hasCommunityListing: false,
-			listingNeedsRepublish: false,
-			ownerIsPersonal: true,
-		}),
-		// Owner-only, like credit attribution: `username` is set only for
-		// viewers who can manage the package.
-		input.username
-			? loadPackageCustomDomains(input.env, input.record.id)
-			: Promise.resolve(undefined),
-		loadPackageCookieWarningsForOwner({
-			env: input.env,
-			packageId: input.record.id,
-			ownerUsername: input.username,
-		}),
-		input.username
-			? loadOnePackageUnmappableCredentials({
-					env: input.env,
-					orgId: input.userId,
-					packageId: input.record.id,
-				}).then(knownUnmappableCredentials)
-			: Promise.resolve([]),
-	])
+	] = yield* Effect.all(
+		[
+			resolveOwnerIsPersonal(input.env.APP_DB, input.userId),
+			toDetail({
+				env: input.env,
+				requestUrl: input.requestUrl,
+				userId: input.userId,
+				username: input.username,
+				record: input.record,
+				hasCommunityListing: false,
+				listingNeedsRepublish: false,
+				ownerIsPersonal: true,
+			}),
+			input.username
+				? loadPackageCustomDomains(input.env, input.record.id)
+				: Effect.succeed(undefined),
+			loadPackageCookieWarningsForOwner({
+				env: input.env,
+				packageId: input.record.id,
+				ownerUsername: input.username,
+			}),
+			input.username
+				? legacy(
+						'account-packages-data.loadOnePackageUnmappableCredentials',
+						() =>
+							loadOnePackageUnmappableCredentials({
+								env: input.env,
+								orgId: input.userId,
+								packageId: input.record.id,
+							}),
+					).pipe(Effect.map(knownUnmappableCredentials))
+				: Effect.succeed([]),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const [
 		listingState,
 		capabilityAllowance,
 		anonymousVisitorExposure,
 		heldForApproval,
-	] = await Promise.all([
-		loadActiveCommunityListingState({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			packageId: input.record.id,
-			publishedCommit: detailBase.publishedCommit,
-		}),
-		input.username
-			? loadPackageCapabilityAllowanceForOwner({
-					env: input.env,
-					packageId: input.record.id,
-					publishedCommit: detailBase.publishedCommit,
-				})
-			: Promise.resolve(undefined),
-		input.username &&
-		input.record.hasApp &&
-		!input.record.isInternetVisible &&
-		detailBase.publishedCommit
-			? loadAnonymousVisitorExposure({
-					env: input.env,
-					requestUrl: input.requestUrl,
-					record: input.record,
-				})
-			: Promise.resolve(undefined),
-		input.username && input.record.hasApp && input.record.isInternetVisible
-			? loadHeldForApprovalForOwner({
-					env: input.env,
-					packageId: input.record.id,
-					ownerUserId: input.userId,
-				})
-			: Promise.resolve(null),
-	])
+	] = yield* Effect.all(
+		[
+			loadActiveCommunityListingState({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				packageId: input.record.id,
+				publishedCommit: detailBase.publishedCommit,
+			}),
+			input.username
+				? loadPackageCapabilityAllowanceForOwner({
+						env: input.env,
+						packageId: input.record.id,
+						publishedCommit: detailBase.publishedCommit,
+					})
+				: Effect.succeed(undefined),
+			input.username &&
+			input.record.hasApp &&
+			!input.record.isInternetVisible &&
+			detailBase.publishedCommit
+				? loadAnonymousVisitorExposure({
+						env: input.env,
+						requestUrl: input.requestUrl,
+						record: input.record,
+					})
+				: Effect.succeed(undefined),
+			input.username && input.record.hasApp && input.record.isInternetVisible
+				? loadHeldForApprovalForOwner({
+						env: input.env,
+						packageId: input.record.id,
+						ownerUserId: input.userId,
+					})
+				: Effect.succeed(null),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		...detailBase,
 		...(anonymousVisitorExposure ? { anonymousVisitorExposure } : {}),
@@ -715,87 +854,144 @@ async function toDetailWithListingState(input: {
 				}
 			: {}),
 	}
-}
+})
 
-async function loadHeldForApprovalForOwner(input: {
+const loadHeldForApprovalForOwner = Effect.fn(
+	'account-packages-data.loadHeldForApprovalForOwner',
+)(function* (input: {
 	env: Env
 	packageId: string
 	ownerUserId: string
-}): Promise<HeldForApproval | null> {
-	try {
-		return await loadHeldForApproval(input)
-	} catch (error) {
-		console.warn('held-for-approval-load-failed', error)
-		return null
-	}
-}
+}): Effect.fn.Return<HeldForApproval | null, unknown> {
+	return yield* Effect.gen(function* () {
+		return yield* legacy('account-packages-data.loadHeldForApproval', () =>
+			loadHeldForApproval(input),
+		)
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
 
-export async function loadPackageCapabilityAllowanceForOwner(input: {
+				console.warn('held-for-approval-load-failed', error)
+				return null
+			}),
+		),
+	)
+})
+
+export const loadPackageCapabilityAllowanceForOwner = Effect.fn(
+	'account-packages-data.loadPackageCapabilityAllowanceForOwner',
+)(function* (input: {
 	env: Env
 	packageId: string
 	publishedCommit: string | null
-}): Promise<Array<string> | undefined> {
+}): Effect.fn.Return<Array<string> | undefined, unknown> {
 	if (typeof input.env.APP_DB?.prepare !== 'function') return undefined
-	try {
-		return await loadPackageAppCapabilityAllowance(input.env.APP_DB, {
-			packageId: input.packageId,
-			publishedCommit: input.publishedCommit,
-		})
-	} catch (error) {
-		if (!/no such table/i.test(String(error))) {
-			console.warn('package-capability-allowance-load-failed', error)
-		}
-		return undefined
-	}
-}
+	return yield* Effect.gen(function* () {
+		return yield* legacy(
+			'account-packages-data.loadPackageAppCapabilityAllowance',
+			() =>
+				loadPackageAppCapabilityAllowance(input.env.APP_DB, {
+					packageId: input.packageId,
+					publishedCommit: input.publishedCommit,
+				}),
+		)
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
 
-export async function loadPackageCookieWarningsForOwner(input: {
+				if (!/no such table/i.test(String(error))) {
+					console.warn('package-capability-allowance-load-failed', error)
+				}
+				return undefined
+			}),
+		),
+	)
+})
+
+export const loadPackageCookieWarningsForOwner = Effect.fn(
+	'account-packages-data.loadPackageCookieWarningsForOwner',
+)(function* (input: {
 	env: Env
 	packageId: string
 	ownerUsername?: string
 	now?: number
-}): Promise<Array<PackageAppCookieWarningView> | undefined> {
+}): Effect.fn.Return<Array<PackageAppCookieWarningView> | undefined, unknown> {
 	if (!input.ownerUsername || typeof input.env.APP_DB?.prepare !== 'function') {
 		return undefined
 	}
-	try {
-		return await listPackageAppCookieWarnings({
-			db: input.env.APP_DB,
-			packageId: input.packageId,
-			now: input.now,
-		})
-	} catch (error) {
-		if (!/no such table/i.test(String(error))) {
-			console.warn('package-cookie-warnings-load-failed', error)
-		}
-		return undefined
-	}
-}
+	return yield* Effect.gen(function* () {
+		return yield* legacy(
+			'account-packages-data.listPackageAppCookieWarnings',
+			() =>
+				listPackageAppCookieWarnings({
+					db: input.env.APP_DB,
+					packageId: input.packageId,
+					now: input.now,
+				}),
+		)
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
 
-async function loadPackageCustomDomains(env: Env, packageId: string) {
+				if (!/no such table/i.test(String(error))) {
+					console.warn('package-cookie-warnings-load-failed', error)
+				}
+				return undefined
+			}),
+		),
+	)
+})
+
+const loadPackageCustomDomains = Effect.fn(
+	'account-packages-data.loadPackageCustomDomains',
+)(function* (env: Env, packageId: string) {
 	if (typeof env.APP_DB?.prepare !== 'function') return undefined
-	try {
-		return await listPackageAppCustomDomainViewsForPackage({ env, packageId })
-	} catch (error) {
-		// Fixture databases without the custom-hostnames table read as none.
-		if (!/no such table/i.test(String(error))) {
-			console.warn('package-custom-domains-load-failed', error)
-		}
-		return undefined
-	}
-}
+	return yield* Effect.gen(function* () {
+		return yield* legacy(
+			'account-packages-data.listPackageAppCustomDomainViewsForPackage',
+			() => listPackageAppCustomDomainViewsForPackage({ env, packageId }),
+		)
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
 
-async function resolveOwnerIsPersonal(db: D1Database, userId: string) {
+				// Fixture databases without the custom-hostnames table read as none.
+				if (!/no such table/i.test(String(error))) {
+					console.warn('package-custom-domains-load-failed', error)
+				}
+				return undefined
+			}),
+		),
+	)
+})
+
+const resolveOwnerIsPersonal = Effect.fn(
+	'account-packages-data.resolveOwnerIsPersonal',
+)(function* (db: D1Database, userId: string) {
 	if (typeof db?.prepare !== 'function') return true
-	try {
-		return await isPersonalOrg(db, userId)
-	} catch (error) {
-		console.warn('package-owner-is-personal-lookup-failed', error)
-		return true
-	}
-}
+	return yield* Effect.gen(function* () {
+		return yield* legacy('account-packages-data.isPersonalOrg', () =>
+			isPersonalOrg(db, userId),
+		)
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
 
-export async function loadAccountPackagesData(input: {
+				console.warn('package-owner-is-personal-lookup-failed', error)
+				return true
+			}),
+		),
+	)
+})
+
+export const loadAccountPackagesData = Effect.fn(
+	'account-packages-data.loadAccountPackagesData',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedUser
@@ -803,7 +999,7 @@ export async function loadAccountPackagesData(input: {
 	/** When the selected package lives in another org (e.g. team), load it there. */
 	selectedPackageOwnerUserId?: OwnerId
 	selectedPackageOwnerUsername?: string
-}): Promise<AccountPackagesLoaderData> {
+}): Effect.fn.Return<AccountPackagesLoaderData, unknown> {
 	const userId = ownerIdFromCaller({
 		request: input.user.request,
 		user: input.user.mcpUser,
@@ -824,46 +1020,74 @@ export async function loadAccountPackagesData(input: {
 		input.pathPackageId,
 	)
 
-	const [{ items, total }, selectedRecord] = await Promise.all([
-		searchSavedPackagesByUserId(input.env.APP_DB, {
-			userId,
-			query,
-			hasApp: appFilterToHasApp(appFilter),
-			sort,
-			limit: pageSize,
-			offset,
-		}),
-		selectedPackageId
-			? getSavedPackageWithCommunityProvenanceById(input.env.APP_DB, {
-					userId: selectedOwnerUserId,
-					packageId: selectedPackageId,
-				})
-			: Promise.resolve(null),
-	])
-	const [provenanceRecords, selectedPackage] = await Promise.all([
-		listSavedPackageCommunityProvenanceByIds(input.env.APP_DB, {
-			userId,
-			packageIds: items.map((item) => item.id),
-		}).then((records) =>
-			applySavedPackageForkListingAncestry({ env: input.env, records }),
-		),
-		selectedRecord
-			? applySavedPackageForkListingAncestry({
-					env: input.env,
-					records: [selectedRecord],
-				}).then(([enrichedSelected]) =>
-					enrichedSelected
-						? toDetailWithListingState({
-								env: input.env,
-								requestUrl: input.request.url,
+	const [{ items, total }, selectedRecord] = yield* Effect.all(
+		[
+			legacy('account-packages-data.searchSavedPackagesByUserId', () =>
+				searchSavedPackagesByUserId(input.env.APP_DB, {
+					userId,
+					query,
+					hasApp: appFilterToHasApp(appFilter),
+					sort,
+					limit: pageSize,
+					offset,
+				}),
+			),
+			selectedPackageId
+				? legacy(
+						'account-packages-data.getSavedPackageWithCommunityProvenanceById',
+						() =>
+							getSavedPackageWithCommunityProvenanceById(input.env.APP_DB, {
 								userId: selectedOwnerUserId,
-								username: selectedOwnerUsername,
-								record: enrichedSelected,
-							})
-						: null,
-				)
-			: null,
-	])
+								packageId: selectedPackageId,
+							}),
+					)
+				: Effect.succeed(null),
+		],
+		{ concurrency: 'unbounded' },
+	)
+	const [provenanceRecords, selectedPackage] = yield* Effect.all(
+		[
+			legacy(
+				'account-packages-data.listSavedPackageCommunityProvenanceByIds',
+				() =>
+					listSavedPackageCommunityProvenanceByIds(input.env.APP_DB, {
+						userId,
+						packageIds: items.map((item) => item.id),
+					}),
+			).pipe(
+				Effect.flatMap((records) =>
+					legacy(
+						'account-packages-data.applySavedPackageForkListingAncestry',
+						() =>
+							applySavedPackageForkListingAncestry({ env: input.env, records }),
+					),
+				),
+			),
+			selectedRecord
+				? legacy(
+						'account-packages-data.applySavedPackageForkListingAncestry',
+						() =>
+							applySavedPackageForkListingAncestry({
+								env: input.env,
+								records: [selectedRecord],
+							}),
+					).pipe(
+						Effect.flatMap(([enrichedSelected]) =>
+							enrichedSelected
+								? toDetailWithListingState({
+										env: input.env,
+										requestUrl: input.request.url,
+										userId: selectedOwnerUserId,
+										username: selectedOwnerUsername,
+										record: enrichedSelected,
+									})
+								: Effect.succeed(null),
+						),
+					)
+				: Effect.succeed(null),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const provenanceById = new Map(
 		provenanceRecords.map((record) => [record.id, record]),
 	)
@@ -892,4 +1116,4 @@ export async function loadAccountPackagesData(input: {
 		appFilter,
 		sort,
 	}
-}
+})

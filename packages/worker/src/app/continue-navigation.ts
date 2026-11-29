@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 /**
  * Kody's CSP locks `form-action` to 'self', and browsers apply it to every
  * redirect that follows a form submission. A plain HTML form (ADR 0094) whose
@@ -31,11 +32,12 @@ export function isCrossOriginRedirect(response: Response, requestUrl: string) {
 	if (response.status < 300 || response.status >= 400) return false
 	const location = response.headers.get('Location')
 	if (!location) return false
-	try {
-		return new URL(location, requestUrl).origin !== new URL(requestUrl).origin
-	} catch {
-		return false
-	}
+	const result = Result.try({
+		try: () =>
+			new URL(location, requestUrl).origin !== new URL(requestUrl).origin,
+		catch: (error) => error,
+	})
+	return Result.isSuccess(result) && result.success
 }
 
 function escapeHtml(value: string) {

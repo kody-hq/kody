@@ -1,3 +1,6 @@
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { AccountConnectionsLoaderData } from '#universal/loader-data.ts'
 import { isDiscordGuildRoleSyncConfigured } from '#worker/discord/guild-role.ts'
 import {
@@ -16,41 +19,56 @@ type ConnectionRow = {
 	created_at: string
 }
 
-async function listConnections(db: D1Database, userId: number) {
-	const result = await db
-		.prepare(
-			`SELECT id, provider_name, provider_display_name, created_at
+const listConnections = Effect.fn('account-connections-data.listConnections')(
+	function* (db: D1Database, userId: number) {
+		const result = yield* d1('account-connections-data.all', () =>
+			db
+				.prepare(
+					`SELECT id, provider_name, provider_display_name, created_at
 			 FROM oauth_connections
 			 WHERE user_id = ?
 			 ORDER BY created_at, id`,
-		)
-		.bind(userId)
-		.all<ConnectionRow>()
-	return result.results ?? []
-}
+				)
+				.bind(userId)
+				.all<ConnectionRow>(),
+		).pipe(Effect.mapError(outboundCause))
+		return result.results ?? []
+	},
+)
 
-async function hasUsablePassword(db: D1Database, userId: number) {
-	const row = await db
-		.prepare(
-			`SELECT password_hash FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(userId)
-		.first<{ password_hash: string }>()
+const hasUsablePassword = Effect.fn(
+	'account-connections-data.hasUsablePassword',
+)(function* (db: D1Database, userId: number) {
+	const row = yield* d1('account-connections-data.first', () =>
+		db
+			.prepare(
+				`SELECT password_hash FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(userId)
+			.first<{ password_hash: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	// Sentinel hashes (admin-created / OAuth-created accounts) never verify,
 	// so only a real PBKDF2 hash counts as a usable password.
 	return isUsablePasswordHash(row?.password_hash)
-}
+})
 
-export async function loadAccountConnectionsData(input: {
+export const loadAccountConnectionsData = Effect.fn(
+	'account-connections-data.loadAccountConnectionsData',
+)(function* (input: {
 	env: Env
 	userId: number
-}): Promise<AccountConnectionsLoaderData> {
+}): Effect.fn.Return<AccountConnectionsLoaderData, unknown> {
 	const { env, userId } = input
-	const [connections, usablePassword, passkeys] = await Promise.all([
-		listConnections(env.APP_DB, userId),
-		hasUsablePassword(env.APP_DB, userId),
-		listPasskeysForUser(env.APP_DB, userId),
-	])
+	const [connections, usablePassword, passkeys] = yield* Effect.all(
+		[
+			listConnections(env.APP_DB, userId),
+			hasUsablePassword(env.APP_DB, userId),
+			legacy('account-connections-data.listPasskeysForUser', () =>
+				listPasskeysForUser(env.APP_DB, userId),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	// Disconnecting the last connection is only safe when another first
 	// factor (password or passkey) can still sign the account in.
 	const canDisconnect =
@@ -80,4 +98,4 @@ export async function loadAccountConnectionsData(input: {
 			connectedProviders.has('discord') &&
 			isDiscordGuildRoleSyncConfigured(env),
 	}
-}
+})

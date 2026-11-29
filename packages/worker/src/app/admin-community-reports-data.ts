@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { AdminCommunityReportsLoaderData } from '#universal/loader-data.ts'
 import { listCommunityReports } from '#worker/community/service.ts'
 import type { CommunityReportRecord } from '#worker/community/types.ts'
@@ -15,43 +17,56 @@ type AdminCommunityReportListItem = {
 	resolutionNote: string | null
 }
 
-export async function loadAdminCommunityReportsData(
+export const loadAdminCommunityReportsData = Effect.fn(
+	'admin-community-reports-data.loadAdminCommunityReportsData',
+)(function* (
 	env: Env,
 	requestUrl: string,
-): Promise<AdminCommunityReportsLoaderData> {
+): Effect.fn.Return<AdminCommunityReportsLoaderData, unknown> {
 	const url = new URL(requestUrl, 'http://localhost')
 	const rawStatusFilter = url.searchParams.get('status') ?? 'open'
-	return readAdminCommunityReportsData(env, { status: rawStatusFilter })
-}
-export async function readAdminCommunityReportsData(
+	return yield* readAdminCommunityReportsData(env, { status: rawStatusFilter })
+})
+export const readAdminCommunityReportsData = Effect.fn(
+	'admin-community-reports-data.readAdminCommunityReportsData',
+)(function* (
 	env: Env,
 	input: { status: string | null },
-): Promise<AdminCommunityReportsLoaderData> {
+): Effect.fn.Return<AdminCommunityReportsLoaderData, unknown> {
 	const statusFilter = normalizeReportStatusFilter(input.status ?? 'open')
-	const reports = await loadAdminCommunityReports(env, statusFilter)
+	const reports = yield* loadAdminCommunityReports(env, statusFilter)
 	return {
 		ok: true,
 		reports,
 		statusFilter,
 	}
-}
+})
 
-async function loadAdminCommunityReports(
+const loadAdminCommunityReports = Effect.fn(
+	'admin-community-reports-data.loadAdminCommunityReports',
+)(function* (
 	env: Env,
 	statusFilter: string,
-): Promise<Array<AdminCommunityReportListItem>> {
+): Effect.fn.Return<Array<AdminCommunityReportListItem>, unknown> {
 	if (statusFilter === 'all') {
-		const reports = await listCommunityReports({ env })
+		const reports = yield* legacy(
+			'admin-community-reports-data.listCommunityReports',
+			() => listCommunityReports({ env }),
+		)
 		return reports.map(toAdminCommunityReportListItem)
 	}
 
 	const status = readReportStatusFilter(statusFilter)
-	const reports = await listCommunityReports({
-		env,
-		status,
-	})
+	const reports = yield* legacy(
+		'admin-community-reports-data.listCommunityReports',
+		() =>
+			listCommunityReports({
+				env,
+				status,
+			}),
+	)
 	return reports.map(toAdminCommunityReportListItem)
-}
+})
 
 function normalizeReportStatusFilter(statusFilter: string): string {
 	if (statusFilter === 'all') return 'all'

@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
+import { r2, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { communityIconR2ListingPrefixes } from '#worker/community/community-icon.ts'
 import { orgAvatarR2OrgPrefix } from '#worker/orgs/org-avatar.ts'
 import { identityIconR2RepoPrefixes } from '#worker/repo/identity-icon.ts'
@@ -7,7 +11,9 @@ function userAvatarPrefix(stableUserId: string) {
 	return `user-avatars/${stableUserId}/`
 }
 
-async function deletePrefixStrict(input: {
+const deletePrefixStrict = Effect.fn(
+	'account-r2-prefix-cleanup.deletePrefixStrict',
+)(function* (input: {
 	bucket: Pick<R2Bucket, 'list' | 'delete'>
 	prefix: string
 	label: string
@@ -16,42 +22,69 @@ async function deletePrefixStrict(input: {
 	let cursor: string | undefined
 	do {
 		let page: R2Objects
-		try {
-			page = await input.bucket.list({ prefix: input.prefix, cursor })
-		} catch (error) {
-			throw new Error(
-				`${input.label} prefix listing failed for ${input.prefix}: ${getErrorMessage(error)}`,
+		{
+			const attempt = yield* Effect.exit(
+				Effect.gen(function* () {
+					return yield* r2('account-r2-prefix-cleanup.list', () =>
+						input.bucket.list({ prefix: input.prefix, cursor }),
+					).pipe(Effect.mapError(outboundCause))
+				}),
 			)
+			if (Exit.isFailure(attempt)) {
+				const error = Cause.squash(attempt.cause)
+
+				return yield* Effect.fail(
+					new Error(
+						`${input.label} prefix listing failed for ${input.prefix}: ${getErrorMessage(error)}`,
+					),
+				)
+			} else {
+				page = attempt.value
+			}
 		}
 		const keys = page.objects.map((object) => object.key)
 		const outOfScope = keys.find((key) => !key.startsWith(input.prefix))
 		if (outOfScope) {
-			throw new Error(
-				`${input.label} prefix listing returned an out-of-scope key for ${input.prefix}: ${outOfScope}`,
+			return yield* Effect.fail(
+				new Error(
+					`${input.label} prefix listing returned an out-of-scope key for ${input.prefix}: ${outOfScope}`,
+				),
 			)
 		}
 		if (keys.length > 0) {
-			try {
-				await input.bucket.delete(keys)
+			yield* Effect.gen(function* () {
+				yield* r2('account-r2-prefix-cleanup.delete', () =>
+					input.bucket.delete(keys),
+				).pipe(Effect.mapError(outboundCause))
 				deleted += keys.length
-			} catch (error) {
-				throw new Error(
-					`${input.label} prefix delete failed for ${input.prefix}: ${getErrorMessage(error)}`,
-				)
-			}
+			}).pipe(
+				Effect.catchCause((caughtCause) =>
+					Effect.gen(function* () {
+						const error = Cause.squash(caughtCause)
+
+						return yield* Effect.fail(
+							new Error(
+								`${input.label} prefix delete failed for ${input.prefix}: ${getErrorMessage(error)}`,
+							),
+						)
+					}),
+				),
+			)
 		}
 		cursor = page.truncated ? page.cursor : undefined
 	} while (cursor)
 	return deleted
-}
+})
 
-export async function deleteAccountCommunityAssetPrefixes(input: {
+export const deleteAccountCommunityAssetPrefixes = Effect.fn(
+	'account-r2-prefix-cleanup.deleteAccountCommunityAssetPrefixes',
+)(function* (input: {
 	bucket: Pick<R2Bucket, 'list' | 'delete'>
 	stableUserId: string
 	listingIds: ReadonlyArray<string>
 	repoIds?: ReadonlyArray<string>
 }) {
-	let deleted = await deletePrefixStrict({
+	let deleted = yield* deletePrefixStrict({
 		bucket: input.bucket,
 		prefix: userAvatarPrefix(input.stableUserId),
 		label: 'User avatar',
@@ -59,14 +92,14 @@ export async function deleteAccountCommunityAssetPrefixes(input: {
 	// Team (and personal) org avatars live under org-avatars/{ownerId}/, not
 	// user-avatars/. Owner hard-purge and account deletion share this helper,
 	// so sweep both prefixes for the same owner id.
-	deleted += await deletePrefixStrict({
+	deleted += yield* deletePrefixStrict({
 		bucket: input.bucket,
 		prefix: orgAvatarR2OrgPrefix(input.stableUserId),
 		label: 'Org avatar',
 	})
 	for (const listingId of new Set(input.listingIds)) {
 		for (const prefix of communityIconR2ListingPrefixes(listingId)) {
-			deleted += await deletePrefixStrict({
+			deleted += yield* deletePrefixStrict({
 				bucket: input.bucket,
 				prefix,
 				label: 'Community icon',
@@ -75,7 +108,7 @@ export async function deleteAccountCommunityAssetPrefixes(input: {
 	}
 	for (const repoId of new Set(input.repoIds ?? [])) {
 		for (const prefix of identityIconR2RepoPrefixes(repoId)) {
-			deleted += await deletePrefixStrict({
+			deleted += yield* deletePrefixStrict({
 				bucket: input.bucket,
 				prefix,
 				label: 'Identity icon',
@@ -83,22 +116,24 @@ export async function deleteAccountCommunityAssetPrefixes(input: {
 		}
 	}
 	return deleted
-}
+})
 
-export async function deleteAccountEmailBlobPrefixes(input: {
+export const deleteAccountEmailBlobPrefixes = Effect.fn(
+	'account-r2-prefix-cleanup.deleteAccountEmailBlobPrefixes',
+)(function* (input: {
 	bucket: Pick<R2Bucket, 'list' | 'delete'>
 	stableUserId: string
 }) {
 	return (
-		(await deletePrefixStrict({
+		(yield* deletePrefixStrict({
 			bucket: input.bucket,
 			prefix: `email-raw:v1:${input.stableUserId}/`,
 			label: 'Email raw MIME',
 		})) +
-		(await deletePrefixStrict({
+		(yield* deletePrefixStrict({
 			bucket: input.bucket,
 			prefix: `email-attachment:v1:${input.stableUserId}/`,
 			label: 'Email attachment',
 		}))
 	)
-}
+})

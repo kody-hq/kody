@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -17,28 +19,29 @@ const mockModule = vi.hoisted(() => ({
 
 vi.mock('#app/account-package-write-access.ts', () => ({
 	loadWritableAccountSavedPackage: vi.fn(
-		async (input: {
-			packageId: string
-			user: { mcpUser: { userId: string } }
-		}) => {
-			if (!mockModule.writablePackage) {
-				return {
-					ok: false as const,
-					response: new Response(
-						JSON.stringify({ ok: false, error: 'Package not found.' }),
-						{ status: 404 },
-					),
-				}
-			}
-			return {
-				ok: true as const,
-				package: {
-					savedPackage: mockModule.writablePackage,
-					ownerUserId: mockModule.writablePackage.userId,
-					actorUserId: input.user.mcpUser.userId,
+		(input: { packageId: string; user: { mcpUser: { userId: string } } }) =>
+			Effect.try({
+				try: () => {
+					if (!mockModule.writablePackage) {
+						return {
+							ok: false as const,
+							response: new Response(
+								JSON.stringify({ ok: false, error: 'Package not found.' }),
+								{ status: 404 },
+							),
+						}
+					}
+					return {
+						ok: true as const,
+						package: {
+							savedPackage: mockModule.writablePackage,
+							ownerUserId: mockModule.writablePackage.userId,
+							actorUserId: input.user.mcpUser.userId,
+						},
+					}
 				},
-			}
-		},
+				catch: (error) => error,
+			}),
 	),
 }))
 
@@ -117,14 +120,16 @@ test('making a package public or private requires typing the slug', async () => 
 	mockModule.reloadAccountPackagesAfterWrite.mockResolvedValue({ ok: true })
 
 	mockModule.writablePackage = createSavedPackage(true)
-	const missingPublicConfirm = await setAccountPackageVisibility({
-		env,
-		request,
-		user,
-		packageId: 'pkg-1',
-		visibility: 'public',
-		confirmName: '',
-	})
+	const missingPublicConfirm = await runEdge(
+		setAccountPackageVisibility({
+			env,
+			request,
+			user,
+			packageId: 'pkg-1',
+			visibility: 'public',
+			confirmName: '',
+		}),
+	)
 	expect(missingPublicConfirm?.status).toBe(400)
 	expect(missingPublicConfirm?.data).toMatchObject({
 		ok: false,
@@ -132,27 +137,31 @@ test('making a package public or private requires typing the slug', async () => 
 	})
 	expect(mockModule.publishCommunityListing).not.toHaveBeenCalled()
 
-	const publicOk = await setAccountPackageVisibility({
-		env,
-		request,
-		user,
-		packageId: 'pkg-1',
-		visibility: 'public',
-		confirmName: 'notes',
-	})
+	const publicOk = await runEdge(
+		setAccountPackageVisibility({
+			env,
+			request,
+			user,
+			packageId: 'pkg-1',
+			visibility: 'public',
+			confirmName: 'notes',
+		}),
+	)
 	expect(publicOk?.status).toBe(200)
 	expect(mockModule.publishCommunityListing).toHaveBeenCalled()
 
 	mockModule.publishCommunityListing.mockClear()
 	mockModule.writablePackage = createSavedPackage(false)
-	const missingRepublishConfirm = await setAccountPackageVisibility({
-		env,
-		request,
-		user,
-		packageId: 'pkg-1',
-		visibility: 'public',
-		confirmName: '',
-	})
+	const missingRepublishConfirm = await runEdge(
+		setAccountPackageVisibility({
+			env,
+			request,
+			user,
+			packageId: 'pkg-1',
+			visibility: 'public',
+			confirmName: '',
+		}),
+	)
 	expect(missingRepublishConfirm?.status).toBe(400)
 	expect(missingRepublishConfirm?.data).toMatchObject({
 		ok: false,
@@ -160,26 +169,30 @@ test('making a package public or private requires typing the slug', async () => 
 	})
 	expect(mockModule.publishCommunityListing).not.toHaveBeenCalled()
 
-	const republishOk = await setAccountPackageVisibility({
-		env,
-		request,
-		user,
-		packageId: 'pkg-1',
-		visibility: 'public',
-		confirmName: 'notes',
-	})
+	const republishOk = await runEdge(
+		setAccountPackageVisibility({
+			env,
+			request,
+			user,
+			packageId: 'pkg-1',
+			visibility: 'public',
+			confirmName: 'notes',
+		}),
+	)
 	expect(republishOk?.status).toBe(200)
 	expect(mockModule.publishCommunityListing).toHaveBeenCalled()
 
 	mockModule.writablePackage = createSavedPackage(false)
-	const missingPrivateConfirm = await setAccountPackageVisibility({
-		env,
-		request,
-		user,
-		packageId: 'pkg-1',
-		visibility: 'private',
-		confirmName: '',
-	})
+	const missingPrivateConfirm = await runEdge(
+		setAccountPackageVisibility({
+			env,
+			request,
+			user,
+			packageId: 'pkg-1',
+			visibility: 'private',
+			confirmName: '',
+		}),
+	)
 	expect(missingPrivateConfirm?.status).toBe(400)
 	expect(mockModule.unpublishCommunityListing).not.toHaveBeenCalled()
 })

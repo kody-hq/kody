@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
@@ -60,18 +61,20 @@ test('authenticated delayed mutation holds web lease through handler completion'
 	const finish = new Promise<void>((resolve) => {
 		finishHandler = resolve
 	})
-	const responsePromise = withProtocolAccountWriteLease(
-		new Request('https://example.com/auth', { method: 'POST' }),
-		{
-			APP_DB: db,
-			USER_METER: meter.env.USER_METER,
-		} as Env,
-		async () => {
-			expect(await meterA.countActiveWriteLeases()).toEqual({ count: 1 })
-			startHandler()
-			await finish
-			return Response.json({ ok: true })
-		},
+	const responsePromise = runEdge(
+		withProtocolAccountWriteLease(
+			new Request('https://example.com/auth', { method: 'POST' }),
+			{
+				APP_DB: db,
+				USER_METER: meter.env.USER_METER,
+			} as Env,
+			async () => {
+				expect(await meterA.countActiveWriteLeases()).toEqual({ count: 1 })
+				startHandler()
+				await finish
+				return Response.json({ ok: true })
+			},
+		),
 	)
 	await started
 	expect(await meterA.countActiveWriteLeases()).toEqual({ count: 1 })
@@ -98,10 +101,12 @@ test.each([
 			},
 		})
 		const next = vi.fn(async () => ({ response: new Response('unsafe') }))
-		const result = await withProtocolAccountWriteLease(
-			new Request(`https://example.com${path}`, { method }),
-			{} as Env,
-			next,
+		const result = await runEdge(
+			withProtocolAccountWriteLease(
+				new Request(`https://example.com${path}`, { method }),
+				{} as Env,
+				next,
+			),
 		)
 		expect(result).toBeInstanceOf(Response)
 		if (!(result instanceof Response))
@@ -123,10 +128,12 @@ test.each([
 	async (path) => {
 		authMock.loadResolvedRequestAuth.mockClear()
 		const next = vi.fn(async () => ({ response: new Response('checkout') }))
-		await withProtocolAccountWriteLease(
-			new Request(`https://example.com${path}`),
-			{} as Env,
-			next,
+		await runEdge(
+			withProtocolAccountWriteLease(
+				new Request(`https://example.com${path}`),
+				{} as Env,
+				next,
+			),
 		)
 		expect(next).toHaveBeenCalledOnce()
 		expect(authMock.loadResolvedRequestAuth).not.toHaveBeenCalled()

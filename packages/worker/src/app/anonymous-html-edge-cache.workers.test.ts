@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { anonymousHtmlCacheControl } from '#app/anonymous-html-cache.ts'
@@ -12,12 +13,16 @@ import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.
 async function serveAnonymousHtmlFromCache(
 	...args: Parameters<typeof serveWithPolicy>
 ) {
-	return deliverAnonymousDocument(
-		args[0],
-		await serveWithPolicy(args[0], args[1], args[2], args[3], {
-			policy: 'marketing',
-			...args[4],
-		}),
+	return runEdge(
+		deliverAnonymousDocument(
+			args[0],
+			await runEdge(
+				serveWithPolicy(args[0], args[1], args[2], args[3], {
+					policy: 'marketing',
+					...args[4],
+				}),
+			),
+		),
 	)
 }
 

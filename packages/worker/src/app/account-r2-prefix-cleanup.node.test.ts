@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -54,20 +55,22 @@ test('community asset prefix cleanup paginates and preserves other users', async
 		}
 	})
 	const deleted: Array<string> = []
-	const count = await deleteAccountCommunityAssetPrefixes({
-		bucket: createPrefixBucket({
-			list,
-			async delete(value: string | Array<string>) {
-				for (const key of Array.isArray(value) ? value : [value]) {
-					deleted.push(key)
-					keys.delete(key)
-				}
-			},
+	const count = await runEdge(
+		deleteAccountCommunityAssetPrefixes({
+			bucket: createPrefixBucket({
+				list,
+				async delete(value: string | Array<string>) {
+					for (const key of Array.isArray(value) ? value : [value]) {
+						deleted.push(key)
+						keys.delete(key)
+					}
+				},
+			}),
+			stableUserId: ownerIdFromStored('user-aaa'),
+			listingIds: ['listing-a'],
+			repoIds: ['repo-a'],
 		}),
-		stableUserId: ownerIdFromStored('user-aaa'),
-		listingIds: ['listing-a'],
-		repoIds: ['repo-a'],
-	})
+	)
 	expect(count).toBe(10)
 	expect(list).toHaveBeenCalledTimes(11)
 	expect(deleted.sort()).toEqual([
@@ -94,35 +97,39 @@ test('community asset prefix cleanup paginates and preserves other users', async
 
 test('community asset prefix cleanup fails closed on listing or deletion errors', async () => {
 	await expect(
-		deleteAccountCommunityAssetPrefixes({
-			bucket: createPrefixBucket({
-				async list() {
-					throw new Error('list unavailable')
-				},
-				delete: vi.fn(),
+		runEdge(
+			deleteAccountCommunityAssetPrefixes({
+				bucket: createPrefixBucket({
+					async list() {
+						throw new Error('list unavailable')
+					},
+					delete: vi.fn(),
+				}),
+				stableUserId: ownerIdFromStored('user-aaa'),
+				listingIds: [],
 			}),
-			stableUserId: ownerIdFromStored('user-aaa'),
-			listingIds: [],
-		}),
+		),
 	).rejects.toThrow('User avatar prefix listing failed')
 
 	await expect(
-		deleteAccountCommunityAssetPrefixes({
-			bucket: createPrefixBucket({
-				async list() {
-					return {
-						objects: [{ key: 'user-avatars/user-aaa/old.png' }],
-						delimitedPrefixes: [],
-						truncated: false,
-					}
-				},
-				async delete() {
-					throw new Error('delete unavailable')
-				},
+		runEdge(
+			deleteAccountCommunityAssetPrefixes({
+				bucket: createPrefixBucket({
+					async list() {
+						return {
+							objects: [{ key: 'user-avatars/user-aaa/old.png' }],
+							delimitedPrefixes: [],
+							truncated: false,
+						}
+					},
+					async delete() {
+						throw new Error('delete unavailable')
+					},
+				}),
+				stableUserId: ownerIdFromStored('user-aaa'),
+				listingIds: [],
 			}),
-			stableUserId: ownerIdFromStored('user-aaa'),
-			listingIds: [],
-		}),
+		),
 	).rejects.toThrow('User avatar prefix delete failed')
 })
 
@@ -132,25 +139,27 @@ test('email prefix cleanup removes orphan raw MIME and attachment objects', asyn
 		'email-attachment:v1:user-aaa/message/attachment',
 		'email-raw:v1:user-bbb/other',
 	])
-	const count = await deleteAccountEmailBlobPrefixes({
-		bucket: createPrefixBucket({
-			async list(options?: { prefix?: string }) {
-				return {
-					objects: [...keys]
-						.filter((key) => key.startsWith(options?.prefix ?? ''))
-						.map((key) => ({ key })),
-					delimitedPrefixes: [],
-					truncated: false,
-				}
-			},
-			async delete(value: string | Array<string>) {
-				for (const key of Array.isArray(value) ? value : [value]) {
-					keys.delete(key)
-				}
-			},
+	const count = await runEdge(
+		deleteAccountEmailBlobPrefixes({
+			bucket: createPrefixBucket({
+				async list(options?: { prefix?: string }) {
+					return {
+						objects: [...keys]
+							.filter((key) => key.startsWith(options?.prefix ?? ''))
+							.map((key) => ({ key })),
+						delimitedPrefixes: [],
+						truncated: false,
+					}
+				},
+				async delete(value: string | Array<string>) {
+					for (const key of Array.isArray(value) ? value : [value]) {
+						keys.delete(key)
+					}
+				},
+			}),
+			stableUserId: ownerIdFromStored('user-aaa'),
 		}),
-		stableUserId: ownerIdFromStored('user-aaa'),
-	})
+	)
 	expect(count).toBe(2)
 	expect(keys).toEqual(new Set(['email-raw:v1:user-bbb/other']))
 })

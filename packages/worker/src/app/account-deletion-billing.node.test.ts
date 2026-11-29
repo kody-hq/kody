@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import * as stripeClient from '#worker/billing/stripe-client.ts'
@@ -83,11 +84,13 @@ function stripeUser(
 		deleteVectors,
 		meter: userMeterRpc({ env, userId: ownerIdFromStored(stableUserId) }),
 		deleteAccount: () =>
-			deleteUserAccount({
-				env,
-				dbUserId: 1,
-				mcpUserId: ownerIdFromStored(stableUserId),
-			}),
+			runEdge(
+				deleteUserAccount({
+					env,
+					dbUserId: 1,
+					mcpUserId: ownerIdFromStored(stableUserId),
+				}),
+			),
 	}
 }
 

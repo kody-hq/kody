@@ -1,3 +1,15 @@
+// effect-edge: cachified requires a Promise loader
+import * as DateTime from 'effect/DateTime'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import {
+	outbound,
+	outboundCause,
+	d1,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Cause from 'effect/Cause'
 import { cachified } from '@epic-web/cachified'
 import {
 	utcDayKey,
@@ -80,213 +92,261 @@ type AuthCategoryRow = { category: string; n: number }
 type HeatmapRow = { day: string; hour: string; n: number }
 type ForkActorRow = { actor: string | null; n: number }
 
-export async function loadAdminInsightsData(
+export const loadAdminInsightsData = Effect.fn(
+	'admin-insights-data.loadAdminInsightsData',
+)(function* (
 	env: Env,
-	now: Date = new Date(),
-): Promise<AdminInsightsLoaderData> {
+	now: Date = DateTime.toDate(DateTime.nowUnsafe()),
+): Effect.fn.Return<AdminInsightsLoaderData, unknown> {
 	// Fall through to direct D1 queries when KV is unavailable (some tests
 	// construct a partial Env without the binding).
 	const cache = env.BUNDLE_ARTIFACTS_KV
 		? createKvCachifiedCache(env.BUNDLE_ARTIFACTS_KV)
 		: null
-	if (!cache) return await queryAdminInsights(env, now)
-	return await cachified({
-		key: 'admin-insights:v13',
-		cache,
-		ttl: insightsCacheTtlMs,
-		getFreshValue: () => queryAdminInsights(env, now),
-	})
-}
+	if (!cache) return yield* queryAdminInsights(env, now)
+	return yield* outbound(
+		'admin-insights-data.cachified',
+		() =>
+			cachified({
+				key: 'admin-insights:v13',
+				cache,
+				ttl: insightsCacheTtlMs,
+				getFreshValue: () => runEdge(queryAdminInsights(env, now)),
+			}),
+		{ timeout: outboundTimeoutMs.http },
+	).pipe(Effect.mapError(outboundCause))
+})
 
-async function queryAdminInsights(
-	env: Env,
-	now: Date,
-): Promise<AdminInsightsLoaderData> {
-	const db = env.APP_DB
-	const auditDb = env.AUDIT_DB
-	const signupCutoff =
-		listUtcWeekStarts(now, adminInsightsSignupWeeks)[0] ?? utcDayKey(now)
-	const monthCutoff = utcMonthKey(
-		new Date(
-			Date.UTC(
-				now.getUTCFullYear(),
-				now.getUTCMonth() - (adminInsightsUsageMonths - 1),
-				1,
+const queryAdminInsights = Effect.fn('admin-insights-data.queryAdminInsights')(
+	function* (
+		env: Env,
+		now: Date,
+	): Effect.fn.Return<AdminInsightsLoaderData, unknown> {
+		const db = env.APP_DB
+		const auditDb = env.AUDIT_DB
+		const signupCutoff =
+			listUtcWeekStarts(now, adminInsightsSignupWeeks)[0] ?? utcDayKey(now)
+		const monthCutoff = utcMonthKey(
+			new Date(
+				Date.UTC(
+					now.getUTCFullYear(),
+					now.getUTCMonth() - (adminInsightsUsageMonths - 1),
+					1,
+				),
 			),
-		),
-	)
-	const dayCutoff =
-		listUtcDayKeys(now, adminInsightsActivityDays)[0] ?? utcDayKey(now)
-	const emailInsightsRows = loadEmailInsightsRows({ env, dayCutoff, now })
+		)
+		const dayCutoff =
+			listUtcDayKeys(now, adminInsightsActivityDays)[0] ?? utcDayKey(now)
+		const emailInsightsRows = yield* Effect.cached(
+			loadEmailInsightsRows({ env, dayCutoff, now }),
+		)
 
-	const [
-		totals,
-		jobStats,
-		signupRows,
-		usersBeforeWindow,
-		usageRows,
-		emailRows,
-		emailDeliveryRows,
-		planRows,
-		authDayRows,
-		authCategoryRows,
-		heatmapRows,
-		activationBase,
-		launchSignals,
-		runLogInsights,
-		onboardingFunnel,
-	] = await Promise.all([
-		queryTotals(db),
-		jobsData(env).getJobInsights(),
-		db
-			.prepare(
-				`SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n
+		const [
+			totals,
+			jobStats,
+			signupRows,
+			usersBeforeWindow,
+			usageRows,
+			emailRows,
+			emailDeliveryRows,
+			planRows,
+			authDayRows,
+			authCategoryRows,
+			heatmapRows,
+			activationBase,
+			launchSignals,
+			runLogInsights,
+			onboardingFunnel,
+		] = yield* Effect.all(
+			[
+				queryTotals(db),
+				legacy('admin-insights-data.getJobInsights', () =>
+					jobsData(env).getJobInsights(),
+				),
+				d1('admin-insights-data.all', () =>
+					db
+						.prepare(
+							`SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n
 				 FROM users
 				 WHERE created_at >= ?${andLiveDeletedAtSql()}
 				 GROUP BY day
 				 ORDER BY day ASC`,
-			)
-			.bind(signupCutoff)
-			.all<DayCountRow>(),
-		db
-			.prepare(
-				`SELECT COUNT(*) AS n FROM users WHERE created_at < ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(signupCutoff)
-			.first<CountRow>(),
-		db
-			.prepare(
-				`SELECT month, metric, SUM(event_count) AS events, SUM(error_count) AS errors
+						)
+						.bind(signupCutoff)
+						.all<DayCountRow>(),
+				).pipe(Effect.mapError(outboundCause)),
+				d1('admin-insights-data.first', () =>
+					db
+						.prepare(
+							`SELECT COUNT(*) AS n FROM users WHERE created_at < ?${andLiveDeletedAtSql()}`,
+						)
+						.bind(signupCutoff)
+						.first<CountRow>(),
+				).pipe(Effect.mapError(outboundCause)),
+				d1('admin-insights-data.all', () =>
+					db
+						.prepare(
+							`SELECT month, metric, SUM(event_count) AS events, SUM(error_count) AS errors
 				 FROM usage_rollups
 				 WHERE month >= ?
 				 GROUP BY month, metric
 				 ORDER BY month ASC`,
-			)
-			.bind(monthCutoff)
-			.all<UsageMonthRow>(),
-		emailInsightsRows.then((rows) => ({ results: rows.emailRows })),
-		emailInsightsRows.then((rows) => ({ results: rows.deliveryRows })),
-		// Billing lives on orgs after Teams P9 (0100 dropped users.plan).
-		db
-			.prepare(
-				`SELECT plan AS plan, COUNT(*) AS n
+						)
+						.bind(monthCutoff)
+						.all<UsageMonthRow>(),
+				).pipe(Effect.mapError(outboundCause)),
+				emailInsightsRows.pipe(
+					Effect.map((rows) => ({ results: rows.emailRows })),
+				),
+				emailInsightsRows.pipe(
+					Effect.map((rows) => ({ results: rows.deliveryRows })),
+				),
+				d1('admin-insights-data.all', () =>
+					db
+						.prepare(
+							`SELECT plan AS plan, COUNT(*) AS n
 				 FROM orgs
 				 WHERE ${liveDeletedAtSql()}
 				 GROUP BY plan
 				 ORDER BY n DESC`,
-			)
-			.all<PlanRow>(),
-		auditDb
-			.prepare(
-				`SELECT substr(timestamp, 1, 10) AS day, result, COUNT(*) AS n
+						)
+						.all<PlanRow>(),
+				).pipe(Effect.mapError(outboundCause)),
+				d1('admin-insights-data.all', () =>
+					auditDb
+						.prepare(
+							`SELECT substr(timestamp, 1, 10) AS day, result, COUNT(*) AS n
 				 FROM audit_events
 				 WHERE timestamp >= ?
 				 GROUP BY day, result`,
-			)
-			.bind(dayCutoff)
-			.all<AuthDayRow>(),
-		auditDb
-			.prepare(
-				`SELECT category, COUNT(*) AS n
+						)
+						.bind(dayCutoff)
+						.all<AuthDayRow>(),
+				).pipe(Effect.mapError(outboundCause)),
+				d1('admin-insights-data.all', () =>
+					auditDb
+						.prepare(
+							`SELECT category, COUNT(*) AS n
 				 FROM audit_events
 				 WHERE timestamp >= ?
 				 GROUP BY category
 				 ORDER BY n DESC`,
-			)
-			.bind(dayCutoff)
-			.all<AuthCategoryRow>(),
-		auditDb
-			.prepare(
-				`SELECT substr(timestamp, 1, 10) AS day, substr(timestamp, 12, 2) AS hour, COUNT(*) AS n
+						)
+						.bind(dayCutoff)
+						.all<AuthCategoryRow>(),
+				).pipe(Effect.mapError(outboundCause)),
+				d1('admin-insights-data.all', () =>
+					auditDb
+						.prepare(
+							`SELECT substr(timestamp, 1, 10) AS day, substr(timestamp, 12, 2) AS hour, COUNT(*) AS n
 				 FROM audit_events
 				 WHERE timestamp >= ?
 				 GROUP BY day, hour`,
-			)
-			.bind(dayCutoff)
-			.all<HeatmapRow>(),
-		queryActivationBase(db),
-		loadAdminLaunchSignals({ db, env, now }),
-		readAdminInsightsRunLogSnapshot(env.BUNDLE_ARTIFACTS_KV),
-		loadOnboardingFunnelSummary(env),
-	])
+						)
+						.bind(dayCutoff)
+						.all<HeatmapRow>(),
+				).pipe(Effect.mapError(outboundCause)),
+				queryActivationBase(db),
+				legacy('admin-insights-data.loadAdminLaunchSignals', () =>
+					loadAdminLaunchSignals({ db, env, now }),
+				),
+				legacy('admin-insights-data.readAdminInsightsRunLogSnapshot', () =>
+					readAdminInsightsRunLogSnapshot(env.BUNDLE_ARTIFACTS_KV),
+				),
+				legacy('admin-insights-data.loadOnboardingFunnelSummary', () =>
+					loadOnboardingFunnelSummary(env),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
 
-	const [fleetUsage, packageErrorRateSnapshot] = await Promise.all([
-		loadFleetUsageInsights({ db, env, now }),
-		loadFleetPackageErrorRateSnapshot(env),
-	])
+		const [fleetUsage, packageErrorRateSnapshot] = yield* Effect.all(
+			[
+				legacy('admin-insights-data.loadFleetUsageInsights', () =>
+					loadFleetUsageInsights({ db, env, now }),
+				),
+				legacy('admin-insights-data.loadFleetPackageErrorRateSnapshot', () =>
+					loadFleetPackageErrorRateSnapshot(env),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
 
-	const jobHealth: AdminInsightsJobHealth = {
-		totalJobs: jobStats.total,
-		enabledJobs: jobStats.enabled,
-		successRuns: runLogInsights.jobSuccessRuns,
-		errorRuns: runLogInsights.jobErrorRuns,
-	}
+		const jobHealth: AdminInsightsJobHealth = {
+			totalJobs: jobStats.total,
+			enabledJobs: jobStats.enabled,
+			successRuns: runLogInsights.jobSuccessRuns,
+			errorRuns: runLogInsights.jobErrorRuns,
+		}
 
-	return {
-		ok: true,
-		generatedAt: now.toISOString(),
-		totals: {
-			...totals,
-			workflowRuns: runLogInsights.workflowRuns,
-			scheduledJobs: jobHealth.totalJobs,
-			enabledJobs: jobHealth.enabledJobs,
-		},
-		signupsByWeek: buildSignupWeeks({
-			dayRows: signupRows.results ?? [],
-			usersBeforeWindow: Number(usersBeforeWindow?.n ?? 0),
-			now,
-			weeks: adminInsightsSignupWeeks,
-		}),
-		usageByMonth: buildUsageMonths(
-			usageRows.results ?? [],
-			now,
-			adminInsightsUsageMonths,
-		),
-		emailByDay: buildEmailDays(
-			emailRows.results ?? [],
-			now,
-			adminInsightsActivityDays,
-		),
-		emailDeliveryByDay: buildEmailDeliveryDays(
-			emailDeliveryRows.results ?? [],
-			now,
-			adminInsightsActivityDays,
-		),
-		plans: (planRows.results ?? []).map((row): AdminInsightsPlanSlice => ({
-			plan: row.plan,
-			count: Number(row.n),
-		})),
-		authByDay: buildAuthDays(
-			authDayRows.results ?? [],
-			now,
-			adminInsightsActivityDays,
-		),
-		authByCategory: (authCategoryRows.results ?? []).map(
-			(row): AdminInsightsAuthCategory => ({
-				category: row.category,
-				count: Number(row.n),
+		return {
+			ok: true,
+			generatedAt: now.toISOString(),
+			totals: {
+				...totals,
+				workflowRuns: runLogInsights.workflowRuns,
+				scheduledJobs: jobHealth.totalJobs,
+				enabledJobs: jobHealth.enabledJobs,
+			},
+			signupsByWeek: buildSignupWeeks({
+				dayRows: signupRows.results ?? [],
+				usersBeforeWindow: Number(usersBeforeWindow?.n ?? 0),
+				now,
+				weeks: adminInsightsSignupWeeks,
 			}),
-		),
-		authHeatmap: buildHeatmapCells(heatmapRows.results ?? []),
-		workflowStatuses: runLogInsights.workflowStatuses,
-		jobHealth,
-		activation: mergeActivation(activationBase, runLogInsights),
-		onboardingFunnel,
-		launchSignals,
-		runLogCompleteness: {
-			usersAttempted: runLogInsights.usersAttempted,
-			usersLoaded: runLogInsights.usersLoaded,
-			complete: runLogInsights.complete,
-			snapshotUpdatedAt: runLogInsights.snapshotUpdatedAt,
-		},
-		topRuntimeDurationConsumers: fleetUsage.topRuntimeDurationConsumers,
-		topEventCountConsumers: fleetUsage.topEventCountConsumers,
-		topDurationConsumersByMetric: fleetUsage.topDurationConsumersByMetric,
-		entitlementPressure: fleetUsage.entitlementPressure,
-		dynamicWorkerCost: fleetUsage.dynamicWorkerCost,
-		packageErrorRate: toAdminInsightsPackageErrorRate(packageErrorRateSnapshot),
-	}
-}
+			usageByMonth: buildUsageMonths(
+				usageRows.results ?? [],
+				now,
+				adminInsightsUsageMonths,
+			),
+			emailByDay: buildEmailDays(
+				emailRows.results ?? [],
+				now,
+				adminInsightsActivityDays,
+			),
+			emailDeliveryByDay: buildEmailDeliveryDays(
+				emailDeliveryRows.results ?? [],
+				now,
+				adminInsightsActivityDays,
+			),
+			plans: (planRows.results ?? []).map((row): AdminInsightsPlanSlice => ({
+				plan: row.plan,
+				count: Number(row.n),
+			})),
+			authByDay: buildAuthDays(
+				authDayRows.results ?? [],
+				now,
+				adminInsightsActivityDays,
+			),
+			authByCategory: (authCategoryRows.results ?? []).map(
+				(row): AdminInsightsAuthCategory => ({
+					category: row.category,
+					count: Number(row.n),
+				}),
+			),
+			authHeatmap: buildHeatmapCells(heatmapRows.results ?? []),
+			workflowStatuses: runLogInsights.workflowStatuses,
+			jobHealth,
+			activation: mergeActivation(activationBase, runLogInsights),
+			onboardingFunnel,
+			launchSignals,
+			runLogCompleteness: {
+				usersAttempted: runLogInsights.usersAttempted,
+				usersLoaded: runLogInsights.usersLoaded,
+				complete: runLogInsights.complete,
+				snapshotUpdatedAt: runLogInsights.snapshotUpdatedAt,
+			},
+			topRuntimeDurationConsumers: fleetUsage.topRuntimeDurationConsumers,
+			topEventCountConsumers: fleetUsage.topEventCountConsumers,
+			topDurationConsumersByMetric: fleetUsage.topDurationConsumersByMetric,
+			entitlementPressure: fleetUsage.entitlementPressure,
+			dynamicWorkerCost: fleetUsage.dynamicWorkerCost,
+			packageErrorRate: toAdminInsightsPackageErrorRate(
+				packageErrorRateSnapshot,
+			),
+		}
+	},
+)
 
 export function resolveEmailEventsDataset(env: {
 	SENTRY_ENVIRONMENT?: string
@@ -296,14 +356,19 @@ export function resolveEmailEventsDataset(env: {
 		: 'kody_email_events'
 }
 
-async function loadEmailInsightsRows(input: {
+const loadEmailInsightsRows = Effect.fn(
+	'admin-insights-data.loadEmailInsightsRows',
+)(function* (input: {
 	env: Env
 	dayCutoff: string
 	now: Date
-}): Promise<{
-	emailRows: Array<EmailDayRow>
-	deliveryRows: Array<EmailDeliveryDayRow>
-}> {
+}): Effect.fn.Return<
+	{
+		emailRows: Array<EmailDayRow>
+		deliveryRows: Array<EmailDeliveryDayRow>
+	},
+	unknown
+> {
 	// Wrangler exposes a local Analytics Engine binding, but its SQL API cannot
 	// query the emulated dataset. The D1 entitlement_daily_counters mirror is
 	// retired, so local/dev email aggregates degrade explicitly to empty rather
@@ -346,15 +411,19 @@ WHERE blob3 >= '${input.dayCutoff}T00:00:00.000Z'
 GROUP BY day, event_type, outcome
 FORMAT JSON
 `.trim()
-	try {
-		const rows = await queryAnalyticsEngineSql<EmailAnalyticsRow>({
-			accountId,
-			apiToken,
-			baseUrl:
-				input.env.CLOUDFLARE_API_BASE_URL?.trim() ||
-				'https://api.cloudflare.com',
-			query,
-		})
+	return yield* Effect.gen(function* () {
+		const rows = yield* legacy(
+			'admin-insights-data.queryAnalyticsEngineSql',
+			() =>
+				queryAnalyticsEngineSql<EmailAnalyticsRow>({
+					accountId,
+					apiToken,
+					baseUrl:
+						input.env.CLOUDFLARE_API_BASE_URL?.trim() ||
+						'https://api.cloudflare.com',
+					query,
+				}),
+		)
 		const emailRows: Array<EmailDayRow> = []
 		const deliveryRows: Array<EmailDeliveryDayRow> = []
 		for (const row of rows) {
@@ -381,14 +450,20 @@ FORMAT JSON
 			}
 		}
 		return { emailRows, deliveryRows }
-	} catch (error) {
-		// Email reporting is operational context, not an availability
-		// dependency for the admin page. Render the rest of the dashboard and
-		// zero-fill these charts until Analytics Engine recovers.
-		console.warn('admin-insights-email-analytics-unavailable', { error })
-		return { emailRows: [], deliveryRows: [] }
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
+
+				// Email reporting is operational context, not an availability
+				// dependency for the admin page. Render the rest of the dashboard and
+				// zero-fill these charts until Analytics Engine recovers.
+				console.warn('admin-insights-email-analytics-unavailable', { error })
+				return { emailRows: [], deliveryRows: [] }
+			}),
+		),
+	)
+})
 
 /**
  * D1-backed activation funnel steps that are not run-derived.
@@ -399,38 +474,48 @@ FORMAT JSON
  * `aggregateRunLogInsights` and
  * `packages/worker/src/run-records/package-activation-state.ts`.
  */
-async function queryActivationBase(db: D1Database): Promise<{
-	steps: Array<AdminInsightsActivationStep>
-	forksByActor: AdminInsightsActivation['forksByActor']
-}> {
+const queryActivationBase = Effect.fn(
+	'admin-insights-data.queryActivationBase',
+)(function* (db: D1Database): Effect.fn.Return<
+	{
+		steps: Array<AdminInsightsActivationStep>
+		forksByActor: AdminInsightsActivation['forksByActor']
+	},
+	unknown
+> {
 	const [
 		signedUp,
 		emailVerified,
 		agentConnected,
 		packageForked,
 		forkActorRows,
-	] = await Promise.all([
-		countQuery(db, `SELECT COUNT(*) AS n FROM users`),
-		countQuery(
-			db,
-			`SELECT COUNT(*) AS n FROM users WHERE email_verified_at IS NOT NULL`,
-		),
-		countQuery(
-			db,
-			`SELECT COUNT(DISTINCT user_id) AS n FROM mcp_agent_sessions`,
-		),
-		countQuery(
-			db,
-			`SELECT COUNT(DISTINCT forker_user_id) AS n FROM community_forks`,
-		),
-		db
-			.prepare(
-				`SELECT COALESCE(actor, 'unknown') AS actor, COUNT(*) AS n
+	] = yield* Effect.all(
+		[
+			countQuery(db, `SELECT COUNT(*) AS n FROM users`),
+			countQuery(
+				db,
+				`SELECT COUNT(*) AS n FROM users WHERE email_verified_at IS NOT NULL`,
+			),
+			countQuery(
+				db,
+				`SELECT COUNT(DISTINCT user_id) AS n FROM mcp_agent_sessions`,
+			),
+			countQuery(
+				db,
+				`SELECT COUNT(DISTINCT forker_user_id) AS n FROM community_forks`,
+			),
+			d1('admin-insights-data.all', () =>
+				db
+					.prepare(
+						`SELECT COALESCE(actor, 'unknown') AS actor, COUNT(*) AS n
 				 FROM community_forks
 				 GROUP BY COALESCE(actor, 'unknown')`,
-			)
-			.all<ForkActorRow>(),
-	])
+					)
+					.all<ForkActorRow>(),
+			).pipe(Effect.mapError(outboundCause)),
+		],
+		{ concurrency: 'unbounded' },
+	)
 
 	const forksByActor = { human: 0, agent: 0, unknown: 0 }
 	for (const row of forkActorRows.results ?? []) {
@@ -448,10 +533,10 @@ async function queryActivationBase(db: D1Database): Promise<{
 		],
 		forksByActor,
 	}
-}
+})
 
 function mergeActivation(
-	base: Awaited<ReturnType<typeof queryActivationBase>>,
+	base: Effect.Success<ReturnType<typeof queryActivationBase>>,
 	runLog: Pick<
 		AggregatedRunLogInsights,
 		| 'packageRunSucceededUsers'
@@ -476,10 +561,11 @@ function mergeActivation(
 	}
 }
 
-async function queryTotals(
+const queryTotals = Effect.fn('admin-insights-data.queryTotals')(function* (
 	db: D1Database,
-): Promise<
-	Omit<AdminInsightsTotals, 'scheduledJobs' | 'enabledJobs' | 'workflowRuns'>
+): Effect.fn.Return<
+	Omit<AdminInsightsTotals, 'scheduledJobs' | 'enabledJobs' | 'workflowRuns'>,
+	unknown
 > {
 	const [
 		users,
@@ -490,25 +576,28 @@ async function queryTotals(
 		activeCommunityListings,
 		passkeys,
 		oauthConnections,
-	] = await Promise.all([
-		countQuery(db, `SELECT COUNT(*) AS n FROM users`),
-		countQuery(
-			db,
-			`SELECT COUNT(*) AS n FROM users WHERE email_verified_at IS NOT NULL`,
-		),
-		countQuery(db, `SELECT COUNT(*) AS n FROM saved_packages`),
-		countQuery(
-			db,
-			`SELECT COUNT(*) AS n FROM mcp_memories WHERE status = 'active'`,
-		),
-		countQuery(db, `SELECT COUNT(*) AS n FROM secret_entries`),
-		countQuery(
-			db,
-			`SELECT COUNT(*) AS n FROM community_listings WHERE status = 'active'`,
-		),
-		countQuery(db, `SELECT COUNT(*) AS n FROM passkeys`),
-		countQuery(db, `SELECT COUNT(*) AS n FROM oauth_connections`),
-	])
+	] = yield* Effect.all(
+		[
+			countQuery(db, `SELECT COUNT(*) AS n FROM users`),
+			countQuery(
+				db,
+				`SELECT COUNT(*) AS n FROM users WHERE email_verified_at IS NOT NULL`,
+			),
+			countQuery(db, `SELECT COUNT(*) AS n FROM saved_packages`),
+			countQuery(
+				db,
+				`SELECT COUNT(*) AS n FROM mcp_memories WHERE status = 'active'`,
+			),
+			countQuery(db, `SELECT COUNT(*) AS n FROM secret_entries`),
+			countQuery(
+				db,
+				`SELECT COUNT(*) AS n FROM community_listings WHERE status = 'active'`,
+			),
+			countQuery(db, `SELECT COUNT(*) AS n FROM passkeys`),
+			countQuery(db, `SELECT COUNT(*) AS n FROM oauth_connections`),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		users,
 		verifiedUsers,
@@ -520,12 +609,17 @@ async function queryTotals(
 		passkeys,
 		oauthConnections,
 	}
-}
+})
 
-async function countQuery(db: D1Database, query: string) {
-	const row = await db.prepare(query).first<CountRow>()
+const countQuery = Effect.fn('admin-insights-data.countQuery')(function* (
+	db: D1Database,
+	query: string,
+) {
+	const row = yield* d1('admin-insights-data.first', () =>
+		db.prepare(query).first<CountRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return Number(row?.n ?? 0)
-}
+})
 
 export { utcWeekStart }
 

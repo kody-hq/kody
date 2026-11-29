@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import type { ResolvedRequestAuth } from '#app/request-auth-cache.ts'
 import {
@@ -46,9 +47,8 @@ function signedOut(setCookie?: string) {
 }
 
 function redirectFor(path: string, init?: RequestInit) {
-	return handleMeHandleRedirect(
-		new Request(`https://kody.test${path}`, init),
-		env,
+	return runEdge(
+		handleMeHandleRedirect(new Request(`https://kody.test${path}`, init), env),
 	)
 }
 

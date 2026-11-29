@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { authDenialBurstTopic } from './auth-denial-subscription-event.ts'
@@ -5,7 +7,7 @@ import type * as authDenialPackageSubscriptions from './auth-denial-package-subs
 
 const dispatchAuthDenialBurstSubscriptionEvent = vi.fn<
 	typeof authDenialPackageSubscriptions.dispatchAuthDenialBurstSubscriptionEvent
->(async () => [])
+>(() => Effect.succeed([]))
 
 vi.mock('./auth-denial-package-subscriptions.ts', () => ({
 	dispatchAuthDenialBurstSubscriptionEvent: (
@@ -49,14 +51,16 @@ test('auth denial burst alerts stay quiet below threshold, then notify and cool 
 	).toBe(false)
 
 	dispatchAuthDenialBurstSubscriptionEvent.mockClear()
-	const quiet = await checkAuthDenialBurstAndNotify({
-		env: {
-			APP_DB: createDb(10),
-			AUDIT_DB: createDb(10),
-			APP_BASE_URL: 'https://heykody.dev',
-		},
-		threshold: 50,
-	})
+	const quiet = await runEdge(
+		checkAuthDenialBurstAndNotify({
+			env: {
+				APP_DB: createDb(10),
+				AUDIT_DB: createDb(10),
+				APP_BASE_URL: 'https://heykody.dev',
+			},
+			threshold: 50,
+		}),
+	)
 	expect(quiet).toEqual({ status: 'below_threshold', count: 10 })
 	expect(dispatchAuthDenialBurstSubscriptionEvent).not.toHaveBeenCalled()
 
@@ -79,11 +83,13 @@ test('auth denial burst alerts stay quiet below threshold, then notify and cool 
 	}
 	const now = new Date('2026-07-25T12:00:00.000Z')
 	try {
-		const first = await checkAuthDenialBurstAndNotify({
-			env,
-			now,
-			threshold: 50,
-		})
+		const first = await runEdge(
+			checkAuthDenialBurstAndNotify({
+				env,
+				now,
+				threshold: 50,
+			}),
+		)
 		expect(first).toEqual({ status: 'notified', count: 80 })
 		expect(dispatchAuthDenialBurstSubscriptionEvent).toHaveBeenCalledTimes(1)
 		expect(dispatchAuthDenialBurstSubscriptionEvent).toHaveBeenCalledWith({
@@ -102,11 +108,13 @@ test('auth denial burst alerts stay quiet below threshold, then notify and cool 
 			expect.objectContaining({ count: 80 }),
 		)
 
-		const second = await checkAuthDenialBurstAndNotify({
-			env,
-			now: new Date(now.getTime() + 60_000),
-			threshold: 50,
-		})
+		const second = await runEdge(
+			checkAuthDenialBurstAndNotify({
+				env,
+				now: new Date(now.getTime() + 60_000),
+				threshold: 50,
+			}),
+		)
 		expect(second).toEqual({ status: 'cooldown', count: 80 })
 		expect(dispatchAuthDenialBurstSubscriptionEvent).toHaveBeenCalledTimes(1)
 	} finally {

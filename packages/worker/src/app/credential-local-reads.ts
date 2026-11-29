@@ -1,3 +1,7 @@
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Cause from 'effect/Cause'
 /**
  * Website views and settings for local credential reads (ADR 0097).
  */
@@ -73,12 +77,14 @@ function toReadView(event: LocalReadEvent): CredentialLocalReadView {
  * Null when an account or org Key, or a vault, can be read locally. A
  * package's own Key, a session Key, and a connection cannot, and say why.
  */
-async function localReadsIneligibility(input: {
+const localReadsIneligibility = Effect.fn(
+	'credential-local-reads.localReadsIneligibility',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	orgSlug: string | null
 	credential: OrgCredential
-}): Promise<LocalReadsIneligibility | null> {
+}): Effect.fn.Return<LocalReadsIneligibility | null, unknown> {
 	const { credential } = input
 	switch (credential.kind) {
 		case 'vault':
@@ -93,15 +99,17 @@ async function localReadsIneligibility(input: {
 			return exhaustive
 		}
 	}
-	const bucket = await input.db
-		.prepare(
-			`SELECT e.kind AS kind, b.scope AS scope, b.binding_key AS binding_key
+	const bucket = yield* d1('credential-local-reads.first', () =>
+		input.db
+			.prepare(
+				`SELECT e.kind AS kind, b.scope AS scope, b.binding_key AS binding_key
 			 FROM secret_entries e
 			 JOIN secret_buckets b ON b.id = e.bucket_id
 			 WHERE e.id = ? AND e.deleted_at IS NULL AND b.deleted_at IS NULL`,
-		)
-		.bind(credential.id)
-		.first<{ kind: string; scope: string; binding_key: string }>()
+			)
+			.bind(credential.id)
+			.first<{ kind: string; scope: string; binding_key: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!bucket) return null
 	if (
 		bucket.kind === 'url' ||
@@ -113,50 +121,67 @@ async function localReadsIneligibility(input: {
 	if (bucket.scope === 'user') return null
 	if (bucket.scope !== 'package')
 		return sessionSecretLocalReads(credential.name)
-	const owner = await getSavedPackageById(input.db, {
-		userId: input.orgId,
-		packageId: bucket.binding_key,
-	})
+	const owner = yield* legacy(
+		'credential-local-reads.getSavedPackageById',
+		() =>
+			getSavedPackageById(input.db, {
+				userId: input.orgId,
+				packageId: bucket.binding_key,
+			}),
+	)
 	return packageSecretLocalReads({
 		orgSlug: input.orgSlug,
 		name: credential.name,
 		packageId: bucket.binding_key,
 		packageLabel: owner?.kodyId ?? bucket.binding_key,
 	})
-}
+})
 
-async function canWrite(
+const canWrite = Effect.fn('credential-local-reads.canWrite')(function* (
 	env: Env,
 	request: RequestContext,
 	credential: OrgCredential,
 ) {
 	if (request.credential.kind !== 'session') return false
-	try {
-		await authorize(
-			{ env, request },
-			'secret:write',
-			credentialResource(request.org.id, credential),
+	return yield* Effect.gen(function* () {
+		yield* legacy('credential-local-reads.authorize', () =>
+			authorize(
+				{ env, request },
+				'secret:write',
+				credentialResource(request.org.id, credential),
+			),
 		)
 		return true
-	} catch (error) {
-		if (error instanceof AuthorizationError) return false
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
+
+				if (error instanceof AuthorizationError) return false
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
 
 /**
  * Local reads for one credential on this org's Credentials page. A personal
  * credential seen from a team org links to the owner's own page to change it.
  */
-export async function loadCredentialLocalReadsView(input: {
+export const loadCredentialLocalReadsView = Effect.fn(
+	'credential-local-reads.loadCredentialLocalReadsView',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	credentialId: string
 	/** Set when the credential is the viewer's own, shown from a team org. */
 	personalOrgSlug?: string | null
-}): Promise<CredentialLocalReadsView | null> {
+}): Effect.fn.Return<CredentialLocalReadsView | null, unknown> {
 	const { env, request } = input
-	const setting = await readLocalReadSetting(env.APP_DB, input.credentialId)
+	const setting = yield* legacy(
+		'credential-local-reads.readLocalReadSetting',
+		() => readLocalReadSetting(env.APP_DB, input.credentialId),
+	)
 	const own = input.personalOrgSlug !== undefined
 	if (own) {
 		return {
@@ -171,22 +196,21 @@ export async function loadCredentialLocalReadsView(input: {
 					)
 				: null,
 			lastReadAt: setting?.lastReadAt ?? null,
-			reads: (
-				await listLocalReadEvents({
+			reads: (yield* legacy('credential-local-reads.listLocalReadEvents', () =>
+				listLocalReadEvents({
 					db: env.APP_DB,
 					credentialId: input.credentialId,
-				})
-			).map(toReadView),
+				}),
+			)).map(toReadView),
 		}
 	}
-	const credential = await getOrgCredential(
-		env.APP_DB,
-		request.org.id,
-		input.credentialId,
+	const credential = yield* legacy(
+		'credential-local-reads.getOrgCredential',
+		() => getOrgCredential(env.APP_DB, request.org.id, input.credentialId),
 	)
 	if (!credential?.live) return null
 	if (
-		await localReadsIneligibility({
+		yield* localReadsIneligibility({
 			db: env.APP_DB,
 			orgId: request.org.id,
 			orgSlug: request.org.slug,
@@ -195,7 +219,7 @@ export async function loadCredentialLocalReadsView(input: {
 	) {
 		return null
 	}
-	const writer = await canWrite(env, request, credential)
+	const writer = yield* canWrite(env, request, credential)
 	return {
 		credentialId: credential.id,
 		enabled: setting?.enabled ?? false,
@@ -203,15 +227,15 @@ export async function loadCredentialLocalReadsView(input: {
 		manageHref: null,
 		lastReadAt: setting?.lastReadAt ?? null,
 		reads: writer
-			? (
-					await listLocalReadEvents({
+			? (yield* legacy('credential-local-reads.listLocalReadEvents', () =>
+					listLocalReadEvents({
 						db: env.APP_DB,
 						credentialId: credential.id,
-					})
-				).map(toReadView)
+					}),
+				)).map(toReadView)
 			: null,
 	}
-}
+})
 
 export type LocalReadsApproval =
 	| {
@@ -233,18 +257,19 @@ export type LocalReadsApproval =
 	  }
 
 /** The one-step page: what it would turn on. Loading it never changes anything. */
-export async function loadLocalReadsApproval(input: {
+export const loadLocalReadsApproval = Effect.fn(
+	'credential-local-reads.loadLocalReadsApproval',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedAppUser
 	orgSlug: string
 	credentialId: string
-}): Promise<LocalReadsApproval> {
+}): Effect.fn.Return<LocalReadsApproval, unknown> {
 	const request = input.user.request
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
-	const credential = await getOrgCredential(
-		input.env.APP_DB,
-		orgId,
-		input.credentialId,
+	const credential = yield* legacy(
+		'credential-local-reads.getOrgCredential',
+		() => getOrgCredential(input.env.APP_DB, orgId, input.credentialId),
 	)
 	const missing = {
 		ok: false as const,
@@ -255,22 +280,35 @@ export async function loadLocalReadsApproval(input: {
 		detailHref: null,
 	}
 	if (!credential?.live) return missing
-	try {
-		await authorize(
-			{ env: input.env, request },
-			'secret:use',
-			credentialResource(request.org.id, credential),
+	const attempt2 = yield* Effect.gen(function* () {
+		yield* legacy('credential-local-reads.authorize', () =>
+			authorize(
+				{ env: input.env, request },
+				'secret:use',
+				credentialResource(request.org.id, credential),
+			),
 		)
-	} catch (error) {
-		if (error instanceof AuthorizationError) return missing
-		throw error
-	}
+
+		return { kind: 'continue' } as const
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
+
+				if (error instanceof AuthorizationError)
+					return { kind: 'return', value: missing } as const
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+	if (attempt2.kind === 'return') return attempt2.value
+
 	const detailHref = orgResourcePath(
 		input.orgSlug,
 		'credentials',
 		encodeURIComponent(credential.id),
 	)
-	const ineligible = await localReadsIneligibility({
+	const ineligible = yield* localReadsIneligibility({
 		db: input.env.APP_DB,
 		orgId,
 		orgSlug: input.orgSlug,
@@ -285,29 +323,35 @@ export async function loadLocalReadsApproval(input: {
 			detailHref,
 		}
 	}
-	const setting = await readLocalReadSetting(input.env.APP_DB, credential.id)
+	const setting = yield* legacy(
+		'credential-local-reads.readLocalReadSetting',
+		() => readLocalReadSetting(input.env.APP_DB, credential.id),
+	)
 	return {
 		ok: true,
 		credentialId: credential.id,
 		name: credential.name,
 		vault: credential.kind === 'vault',
 		enabled: setting?.enabled ?? false,
-		canChange: await canWrite(input.env, request, credential),
+		canChange: yield* canWrite(input.env, request, credential),
 		detailHref,
 	}
-}
+})
 
 export type SetCredentialLocalReadsResponse = { ok: true; enabled: boolean }
 
 /** Turns local reads on or off. A website session with write access only. */
-export async function setCredentialLocalReads(input: {
+export const setCredentialLocalReads = Effect.fn(
+	'credential-local-reads.setCredentialLocalReads',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedAppUser
 	credentialId: string
 	enabled: boolean
 }) {
 	const request = input.user.request
-	if (request.credential.kind !== 'session' || !request.actor) {
+	const { actor } = request
+	if (request.credential.kind !== 'session' || !actor) {
 		return operationResult(
 			{
 				ok: false,
@@ -318,29 +362,32 @@ export async function setCredentialLocalReads(input: {
 		)
 	}
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
-	try {
-		const credential = await getOrgCredential(
-			input.env.APP_DB,
-			orgId,
-			input.credentialId,
+	return yield* Effect.gen(function* () {
+		const credential = yield* legacy(
+			'credential-local-reads.getOrgCredential',
+			() => getOrgCredential(input.env.APP_DB, orgId, input.credentialId),
 		)
 		if (!credential?.live) {
-			await authorize(
-				{ env: input.env, request },
-				'secret:write',
-				missingCredentialResource(request.org.id, input.credentialId),
+			yield* legacy('credential-local-reads.authorize', () =>
+				authorize(
+					{ env: input.env, request },
+					'secret:write',
+					missingCredentialResource(request.org.id, input.credentialId),
+				),
 			)
 			return operationResult(
 				{ ok: false, error: 'Kody could not find that secret here.' },
 				404,
 			)
 		}
-		await authorize(
-			{ env: input.env, request },
-			'secret:write',
-			credentialResource(request.org.id, credential),
+		yield* legacy('credential-local-reads.authorize', () =>
+			authorize(
+				{ env: input.env, request },
+				'secret:write',
+				credentialResource(request.org.id, credential),
+			),
 		)
-		const ineligible = await localReadsIneligibility({
+		const ineligible = yield* localReadsIneligibility({
 			db: input.env.APP_DB,
 			orgId,
 			orgSlug: request.org.slug,
@@ -349,30 +396,40 @@ export async function setCredentialLocalReads(input: {
 		if (ineligible) {
 			return operationResult({ ok: false, error: ineligible.reason }, 400)
 		}
-		await setLocalReadEnabled({
-			db: input.env.APP_DB,
-			credentialId: credential.id,
-			orgId,
-			enabled: input.enabled,
-			userId: request.actor.userId,
-		})
-		await recordOrgAuditEvent(orgAuditWriterFromRequest(input.env, request), {
-			orgId,
-			action: input.enabled
-				? 'credential.local_reads_enabled'
-				: 'credential.local_reads_disabled',
-			resourceType: 'credential',
-			resourceId: credential.id,
-			details: { name: credential.name, kind: credential.kind },
-		})
+		yield* legacy('credential-local-reads.setLocalReadEnabled', () =>
+			setLocalReadEnabled({
+				db: input.env.APP_DB,
+				credentialId: credential.id,
+				orgId,
+				enabled: input.enabled,
+				userId: actor.userId,
+			}),
+		)
+		yield* legacy('credential-local-reads.recordOrgAuditEvent', () =>
+			recordOrgAuditEvent(orgAuditWriterFromRequest(input.env, request), {
+				orgId,
+				action: input.enabled
+					? 'credential.local_reads_enabled'
+					: 'credential.local_reads_disabled',
+				resourceType: 'credential',
+				resourceId: credential.id,
+				details: { name: credential.name, kind: credential.kind },
+			}),
+		)
 		return operationResult({
 			ok: true,
 			enabled: input.enabled,
 		} satisfies SetCredentialLocalReadsResponse)
-	} catch (error) {
-		if (error instanceof AuthorizationError) {
-			return operationResult({ ok: false, error: error.message }, 403)
-		}
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
+
+				if (error instanceof AuthorizationError) {
+					return operationResult({ ok: false, error: error.message }, 403)
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})

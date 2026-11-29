@@ -1,3 +1,6 @@
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type {
 	AccountUsageComputeOverage,
@@ -20,22 +23,26 @@ import {
 } from '#worker/billing/credit-wallet.ts'
 
 /** This UTC month's activity counts from the hourly `usage_rollups`. */
-export async function readAccountActivity(input: {
+export const readAccountActivity = Effect.fn(
+	'account-usage-story.readAccountActivity',
+)(function* (input: {
 	db: D1Database
 	stableUserId: string
 	month: string
-}): Promise<AccountActivity> {
+}): Effect.fn.Return<AccountActivity, unknown> {
 	const placeholders = accountActivityMetrics.map(() => '?').join(', ')
-	const rows = await input.db
-		.prepare(
-			`SELECT metric, event_count
+	const rows = yield* d1('account-usage-story.all', () =>
+		input.db
+			.prepare(
+				`SELECT metric, event_count
 			 FROM usage_rollups
 			 WHERE user_id = ?
 				AND month = ?
 				AND metric IN (${placeholders})`,
-		)
-		.bind(input.stableUserId, input.month, ...accountActivityMetrics)
-		.all<{ metric: string; event_count: number }>()
+			)
+			.bind(input.stableUserId, input.month, ...accountActivityMetrics)
+			.all<{ metric: string; event_count: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const counts: Partial<Record<AccountActivityMetric, number>> = {}
 	for (const row of rows.results ?? []) {
 		if (
@@ -45,13 +52,15 @@ export async function readAccountActivity(input: {
 		}
 	}
 	return toAccountActivity({ month: input.month, counts })
-}
+})
 
 /**
  * Activity, included compute, and the credits alarm on `/account/usage`,
  * told once above plan limits and the Credits section.
  */
-export async function loadAccountUsageStory(input: {
+export const loadAccountUsageStory = Effect.fn(
+	'account-usage-story.loadAccountUsageStory',
+)(function* (input: {
 	db: D1Database
 	stableUserId: string
 	plan: PlanName
@@ -66,23 +75,25 @@ export async function loadAccountUsageStory(input: {
 		balanceMicroUsd: number
 		autoRefill: CreditsAlarmAutoRefill
 	}
-}): Promise<AccountUsageStoryData> {
+}): Effect.fn.Return<AccountUsageStoryData, unknown> {
 	const month = utcMonthKey(input.now)
-	const [activity, wallet] = await Promise.all([
-		readAccountActivity({
-			db: input.db,
-			stableUserId: input.stableUserId,
-			month,
-		}),
-		input.wallet ??
-			(input.creditWallet === 'none'
-				? null
+	const [activity, wallet] = yield* Effect.all(
+		[
+			readAccountActivity({
+				db: input.db,
+				stableUserId: input.stableUserId,
+				month,
+			}),
+			input.wallet || input.creditWallet === 'none'
+				? Effect.succeed(input.wallet ?? null)
 				: readWalletForAlarm({
 						db: input.db,
 						stableUserId: input.stableUserId,
 						month,
-					})),
-	])
+					}),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const includedCompute = input.computeOverage
 		? presentIncludedCompute({
 				meters: input.computeOverage.meters,
@@ -107,23 +118,28 @@ export async function loadAccountUsageStory(input: {
 			autoRefill: wallet?.autoRefill ?? null,
 		}),
 	}
-}
+})
 
-async function readWalletForAlarm(input: {
-	db: D1Database
-	stableUserId: string
-	month: string
-}) {
-	const [wallet, refilledThisMonthCents] = await Promise.all([
-		readCreditWallet(input.db, input.stableUserId),
-		sumCreditAutoRefillCents({
-			db: input.db,
-			userId: input.stableUserId,
-			month: input.month,
-		}),
-	])
-	return {
-		balanceMicroUsd: wallet.balanceMicroUsd,
-		autoRefill: { ...wallet.autoRefill, refilledThisMonthCents },
-	}
-}
+const readWalletForAlarm = Effect.fn('account-usage-story.readWalletForAlarm')(
+	function* (input: { db: D1Database; stableUserId: string; month: string }) {
+		const [wallet, refilledThisMonthCents] = yield* Effect.all(
+			[
+				legacy('account-usage-story.readCreditWallet', () =>
+					readCreditWallet(input.db, input.stableUserId),
+				),
+				legacy('account-usage-story.sumCreditAutoRefillCents', () =>
+					sumCreditAutoRefillCents({
+						db: input.db,
+						userId: input.stableUserId,
+						month: input.month,
+					}),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		return {
+			balanceMicroUsd: wallet.balanceMicroUsd,
+			autoRefill: { ...wallet.autoRefill, refilledThisMonthCents },
+		}
+	},
+)

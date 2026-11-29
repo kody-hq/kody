@@ -1,3 +1,11 @@
+// effect-edge: Promise callback for a framework or external API
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as DateTime from 'effect/DateTime'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { orgUsageCreditsPath, orgUsagePath } from '#universal/org-pages.ts'
 import type { AccountBillingLoaderData } from '#universal/loader-data.ts'
@@ -32,10 +40,18 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
  * linked customer is treated as already paid so the entry stays closed.
  */
 export function referralPaidInvoiceLister(env: Env): ListCustomerPaidInvoices {
-	return async (customerId) =>
-		isBillingConfigured(env)
-			? listPaidInvoicesForCustomer(env, customerId)
-			: { invoices: [], hasMore: true }
+	return (customerId: string) => {
+		return runEdge(
+			Effect.gen(function* () {
+				return isBillingConfigured(env)
+					? yield* legacy(
+							'account-billing-data.listPaidInvoicesForCustomer',
+							() => listPaidInvoicesForCustomer(env, customerId),
+						)
+					: { invoices: [], hasMore: true }
+			}),
+		)
+	}
 }
 
 const billingErrorMessages: Record<string, string> = {
@@ -150,24 +166,30 @@ type RefreshedPlan = {
 	subscriptionStatus: string | null
 }
 
-async function readPersonalPlanState(
+const readPersonalPlanState = Effect.fn(
+	'account-billing-data.readPersonalPlanState',
+)(function* (
 	env: Env,
 	userId: number,
-): Promise<PlanState & { stableUserId: OwnerId | null }> {
-	const row = await env.APP_DB.prepare(
-		`SELECT o.id AS org_id, o.plan, u.username, o.stripe_plan, o.stripe_credits_eligible,
+): Effect.fn.Return<PlanState & { stableUserId: OwnerId | null }, unknown> {
+	const row = yield* d1('account-billing-data.first', () =>
+		env.APP_DB.prepare(
+			`SELECT o.id AS org_id, o.plan, u.username, o.stripe_plan, o.stripe_credits_eligible,
 		        o.stripe_customer_id, o.stripe_plan_refreshed_at,
 		        u.stable_user_id, o.second_agent_standard_gift_expires_at,
 		        o.referral_standard_credit_expires_at
 		 FROM users u
 		 INNER JOIN orgs o ON o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)
 		 WHERE u.id = ?${andLiveDeletedAtSql('u')}${andLiveDeletedAtSql('o')}`,
-	)
-		.bind(userId)
-		.first<BillingUserRow>()
+		)
+			.bind(userId)
+			.first<BillingUserRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) {
-		throw new BillingPlanUnavailableError(
-			`Cannot load billing: missing personal org for user ${String(userId)}.`,
+		return yield* Effect.fail(
+			new BillingPlanUnavailableError(
+				`Cannot load billing: missing personal org for user ${String(userId)}.`,
+			),
 		)
 	}
 	return {
@@ -189,37 +211,45 @@ async function readPersonalPlanState(
 				: null,
 		stableUserId: row.stable_user_id ?? null,
 	}
-}
+})
 
-async function readTeamPlanState(env: Env, orgId: OwnerId): Promise<PlanState> {
-	const row = await env.APP_DB.prepare(
-		`SELECT plan, slug, stripe_plan, stripe_credits_eligible, stripe_customer_id,
+const readTeamPlanState = Effect.fn('account-billing-data.readTeamPlanState')(
+	function* (env: Env, orgId: OwnerId): Effect.fn.Return<PlanState, unknown> {
+		const row = yield* d1('account-billing-data.first', () =>
+			env.APP_DB.prepare(
+				`SELECT plan, slug, stripe_plan, stripe_credits_eligible, stripe_customer_id,
 		        second_agent_standard_gift_expires_at,
 		        referral_standard_credit_expires_at
 		 FROM orgs
 		 WHERE id = ?${andLiveDeletedAtSql()}`,
-	)
-		.bind(orgId)
-		.first<BillingOrgRow>()
-	if (!row) {
-		throw new BillingPlanUnavailableError(
-			`Cannot load billing: missing org ${orgId}.`,
-		)
-	}
-	return {
-		manualPlan: parseStoredPlanName(row.plan),
-		stripePlan: parseStripePlanName(row.stripe_plan),
-		creditsEligible: Number(row.stripe_credits_eligible) === 1,
-		customerId: row.stripe_customer_id?.trim() || null,
-		overlayExpiresAt: laterIsoTimestamp(
-			row.second_agent_standard_gift_expires_at,
-			row.referral_standard_credit_expires_at,
-		),
-		referral: { orgId, handle: row.slug, refereeStableUserId: null },
-	}
-}
+			)
+				.bind(orgId)
+				.first<BillingOrgRow>(),
+		).pipe(Effect.mapError(outboundCause))
+		if (!row) {
+			return yield* Effect.fail(
+				new BillingPlanUnavailableError(
+					`Cannot load billing: missing org ${orgId}.`,
+				),
+			)
+		}
+		return {
+			manualPlan: parseStoredPlanName(row.plan),
+			stripePlan: parseStripePlanName(row.stripe_plan),
+			creditsEligible: Number(row.stripe_credits_eligible) === 1,
+			customerId: row.stripe_customer_id?.trim() || null,
+			overlayExpiresAt: laterIsoTimestamp(
+				row.second_agent_standard_gift_expires_at,
+				row.referral_standard_credit_expires_at,
+			),
+			referral: { orgId, handle: row.slug, refereeStableUserId: null },
+		}
+	},
+)
 
-export async function loadAccountBillingData(input: {
+export const loadAccountBillingData = Effect.fn(
+	'account-billing-data.loadAccountBillingData',
+)(function* (input: {
 	env: Env
 	/** `users.id` of the signed-in person (signup-organization plan columns). */
 	userId: number
@@ -228,17 +258,17 @@ export async function loadAccountBillingData(input: {
 	errorCode?: string | null
 	noticeCode?: string | null
 	now?: Date
-}): Promise<AccountBillingLoaderData> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<AccountBillingLoaderData, unknown> {
+	const now = input.now ?? (yield* DateTime.nowAsDate)
 	const configured = isBillingConfigured(input.env)
 	const error = resolveBillingErrorMessage(input.errorCode)
 	const notice = resolveBillingNoticeMessage(input.noticeCode)
 	const { org } = input
 
 	const personal = org.personal
-		? await readPersonalPlanState(input.env, input.userId)
+		? yield* readPersonalPlanState(input.env, input.userId)
 		: null
-	const state = personal ?? (await readTeamPlanState(input.env, org.id))
+	const state = personal ?? (yield* readTeamPlanState(input.env, org.id))
 	let refreshed: RefreshedPlan = {
 		stripePlan: state.stripePlan,
 		creditsEligible: state.creditsEligible,
@@ -251,40 +281,61 @@ export async function loadAccountBillingData(input: {
 	if (configured && customerId) {
 		const backstopId = personal ? personal.stableUserId : org.id
 		if (backstopId) {
-			await scheduleStripePlanRefreshBackstop({
-				env: input.env,
-				userId: backstopId,
-				now,
-			})
+			yield* legacy(
+				'account-billing-data.scheduleStripePlanRefreshBackstop',
+				() =>
+					scheduleStripePlanRefreshBackstop({
+						env: input.env,
+						userId: backstopId,
+						now,
+					}),
+			)
 		}
 		// Always refresh on page view: cancel_at and subscriptionStatus are not
 		// persisted, so serving the stored stripe_plan would hide a scheduled
 		// cancellation or past_due state. Billing page loads are rare enough
 		// that one Stripe call per view is fine; failures fall back to the
 		// stored plan with null status.
-		try {
-			refreshed = personal
-				? await refreshStripePlanForUser({
-						env: input.env,
-						userId: input.userId,
-						customerId,
-						now,
-					})
-				: await refreshStripePlanForOrg({
-						env: input.env,
-						orgId: org.id,
-						customerId,
-						now,
-					})
-		} catch (refreshError) {
-			console.error('account_billing_refresh_failed', {
-				userId: input.userId,
-				orgId: org.id,
-				error:
-					refreshError instanceof Error
-						? refreshError.message
-						: String(refreshError),
-			})
+		{
+			const attempt = yield* Effect.exit(
+				Effect.gen(function* () {
+					return personal
+						? yield* legacy(
+								'account-billing-data.refreshStripePlanForUser',
+								() =>
+									refreshStripePlanForUser({
+										env: input.env,
+										userId: input.userId,
+										customerId,
+										now,
+									}),
+							)
+						: yield* legacy(
+								'account-billing-data.refreshStripePlanForOrg',
+								() =>
+									refreshStripePlanForOrg({
+										env: input.env,
+										orgId: org.id,
+										customerId,
+										now,
+									}),
+							)
+				}),
+			)
+			if (Exit.isFailure(attempt)) {
+				const refreshError = Cause.squash(attempt.cause)
+
+				console.error('account_billing_refresh_failed', {
+					userId: input.userId,
+					orgId: org.id,
+					error:
+						refreshError instanceof Error
+							? refreshError.message
+							: String(refreshError),
+				})
+			} else {
+				refreshed = attempt.value
+			}
 		}
 	}
 
@@ -293,33 +344,39 @@ export async function loadAccountBillingData(input: {
 	const referral = state.referral
 	const refereeStableUserId = referral?.refereeStableUserId ?? null
 	const referralProgram = referral
-		? await loadReferralProgramSummary({
-				db: input.env.APP_DB,
-				orgId: referral.orgId,
-				handle: referral.handle,
-				origin,
-				referee: refereeStableUserId
-					? {
-							stableUserId: refereeStableUserId,
-							personHasPaid: () =>
-								personHasPaidKodyInvoice({
-									db: input.env.APP_DB,
-									stableUserId: refereeStableUserId,
-									listPaidInvoices: referralPaidInvoiceLister(input.env),
-								}),
-						}
-					: undefined,
-				now,
-			}).catch((referralError) => {
-				console.error('account_billing_referral_failed', {
-					userId: input.userId,
-					error:
-						referralError instanceof Error
-							? referralError.message
-							: String(referralError),
-				})
-				return null
-			})
+		? yield* legacy('account-billing-data.loadReferralProgramSummary', () =>
+				loadReferralProgramSummary({
+					db: input.env.APP_DB,
+					orgId: referral.orgId,
+					handle: referral.handle,
+					origin,
+					referee: refereeStableUserId
+						? {
+								stableUserId: refereeStableUserId,
+								personHasPaid: () =>
+									personHasPaidKodyInvoice({
+										db: input.env.APP_DB,
+										stableUserId: refereeStableUserId,
+										listPaidInvoices: referralPaidInvoiceLister(input.env),
+									}),
+							}
+						: undefined,
+					now,
+				}),
+			).pipe(
+				Effect.catch((referralError) =>
+					Effect.sync(() => {
+						console.error('account_billing_referral_failed', {
+							userId: input.userId,
+							error:
+								referralError instanceof Error
+									? referralError.message
+									: String(referralError),
+						})
+						return null
+					}),
+				),
+			)
 		: null
 
 	return {
@@ -352,4 +409,4 @@ export async function loadAccountBillingData(input: {
 		...(error ? { error } : {}),
 		...(notice ? { notice } : {}),
 	}
-}
+})

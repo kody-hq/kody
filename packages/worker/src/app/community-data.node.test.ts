@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
@@ -36,7 +38,9 @@ const mockModule = vi.hoisted(() => ({
 	resolveListingPinAncestry: vi.fn<
 		typeof forkListingRelation.resolveListingPinAncestry
 	>(async () => null),
-	loadViewerPrivateCommunityForks: vi.fn(async () => [] as Array<unknown>),
+	loadViewerPrivateCommunityForks: vi.fn(() =>
+		Effect.succeed([] as Array<unknown>),
+	),
 	countCommunityForksByListingIds: vi.fn(
 		async () => ({}) as Record<string, number>,
 	),
@@ -174,23 +178,30 @@ const request = (path: string) => new Request(`https://example.com${path}`)
 
 test('community index overlays fork installs and ignores same-leaf packages without a fork', async () => {
 	invalidateCommunityPublicCache()
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(signedInUser())
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(signedInUser()),
+	)
 	mockModule.listCommunityIndexOverview.mockResolvedValue(sampleOverview())
 	mockModule.getMcpUserPackageScope.mockResolvedValue('burhan')
 	mockModule.listCommunityForksByListingIdsAndUser.mockResolvedValue([])
 	mockModule.listSavedPackagesBySlugs.mockResolvedValue([viewerGithubPackage])
 	mockModule.listSavedPackagesByIds.mockResolvedValue([])
 
-	const sameLeafOnly = await loadCommunityIndexData(
-		{} as Env,
-		request('/community'),
-		{ query: '', sort: null, category: null, limit: 50 },
+	const sameLeafOnly = await runEdge(
+		loadCommunityIndexData({} as Env, request('/community'), {
+			query: '',
+			sort: null,
+			category: null,
+			limit: 50,
+		}),
 	)
 	expect(sameLeafOnly.listings).toHaveLength(1)
 	expect(sameLeafOnly.listings[0]?.viewerInstall).toBeUndefined()
 
 	invalidateCommunityPublicCache()
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(signedInUser())
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(signedInUser()),
+	)
 	mockModule.listCommunityIndexOverview.mockResolvedValue(sampleOverview())
 	mockModule.getMcpUserPackageScope.mockResolvedValue('burhan')
 	mockModule.listCommunityForksByListingIdsAndUser.mockResolvedValue([
@@ -199,12 +210,14 @@ test('community index overlays fork installs and ignores same-leaf packages with
 	mockModule.listSavedPackagesBySlugs.mockResolvedValue([viewerGithubPackage])
 	mockModule.listSavedPackagesByIds.mockResolvedValue([])
 
-	const data = await loadCommunityIndexData({} as Env, request('/community'), {
-		query: '',
-		sort: null,
-		category: null,
-		limit: 50,
-	})
+	const data = await runEdge(
+		loadCommunityIndexData({} as Env, request('/community'), {
+			query: '',
+			sort: null,
+			category: null,
+			limit: 50,
+		}),
+	)
 	expect(data.listings).toHaveLength(1)
 	expect(data.listings[0]?.viewerInstall).toEqual(
 		expect.objectContaining({
@@ -234,11 +247,13 @@ test('community detail overlays viewerInstall for forked listings and omits it w
 	})
 	mockModule.getMcpUserPackageScope.mockResolvedValue('burhan')
 	mockModule.listSavedPackagesByIds.mockResolvedValue([])
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(signedInUser())
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(signedInUser()),
+	)
 	mockModule.listCommunityForksByListingIdsAndUser.mockResolvedValue([])
 	mockModule.listSavedPackagesBySlugs.mockResolvedValue([])
 	const loadDetail = (path: string) =>
-		loadCommunityDetailData({} as Env, request(path), 'listing-github')
+		runEdge(loadCommunityDetailData({} as Env, request(path), 'listing-github'))
 
 	const notForked = await loadDetail('/community/listing-github')
 	expect(notForked?.viewerInstall).toBeNull()
@@ -249,10 +264,12 @@ test('community detail overlays viewerInstall for forked listings and omits it w
 	mockModule.countCommunityForksByListingIds.mockResolvedValueOnce({
 		'listing-github': 0,
 	})
-	mockModule.loadViewerPrivateCommunityForks.mockResolvedValueOnce([
-		{ forkId: 'private-fork' },
-		{ forkId: 'other-private-fork' },
-	])
+	mockModule.loadViewerPrivateCommunityForks.mockReturnValueOnce(
+		Effect.succeed([
+			{ forkId: 'private-fork' },
+			{ forkId: 'other-private-fork' },
+		]),
+	)
 	const withPrivateForks = await loadDetail('/community/listing-github-private')
 	expect(withPrivateForks?.listing?.forkCount).toBe(2)
 
@@ -323,7 +340,7 @@ test('community detail overlays viewerInstall for forked listings and omits it w
 
 test('sourceAhead compares HEAD to the runtime pin, not the community catalog snapshot', async () => {
 	invalidateCommunityPublicCache()
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	mockModule.getCommunityListingWithAggregates.mockResolvedValue(sampleListing)
 	mockModule.getCommunityListingById.mockResolvedValue(sampleListing)
 	mockModule.getUserSocialRowByUsername.mockResolvedValue({
@@ -345,10 +362,12 @@ test('sourceAhead compares HEAD to the runtime pin, not the community catalog sn
 		commit: runtimePin,
 	})
 
-	const published = await loadCommunityDetailData(
-		{} as Env,
-		request('/community/listing-github-published'),
-		'listing-github',
+	const published = await runEdge(
+		loadCommunityDetailData(
+			{} as Env,
+			request('/community/listing-github-published'),
+			'listing-github',
+		),
 	)
 	const publishedListing = published?.listing
 	if (!publishedListing) throw new Error('Expected published listing detail')
@@ -362,10 +381,12 @@ test('sourceAhead compares HEAD to the runtime pin, not the community catalog sn
 		branch: 'main',
 		commit: unpublishedHead,
 	})
-	const aheadOfRuntime = await loadCommunityDetailData(
-		{} as Env,
-		request('/community/listing-github-runtime-ahead'),
-		'listing-github',
+	const aheadOfRuntime = await runEdge(
+		loadCommunityDetailData(
+			{} as Env,
+			request('/community/listing-github-runtime-ahead'),
+			'listing-github',
+		),
 	)
 	const aheadListing = aheadOfRuntime?.listing
 	if (!aheadListing) throw new Error('Expected runtime-ahead listing detail')
@@ -375,25 +396,31 @@ test('sourceAhead compares HEAD to the runtime pin, not the community catalog sn
 
 test('community index omits viewerInstall for anonymous viewers and auth failures', async () => {
 	invalidateCommunityPublicCache()
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	mockModule.listCommunityIndexOverview.mockResolvedValue(sampleOverview())
 
-	const anonymous = await loadCommunityIndexData(
-		{} as Env,
-		request('/community'),
-		{ query: '', sort: null, category: null, limit: 50 },
+	const anonymous = await runEdge(
+		loadCommunityIndexData({} as Env, request('/community'), {
+			query: '',
+			sort: null,
+			category: null,
+			limit: 50,
+		}),
 	)
 	expect(anonymous.listings[0]?.viewerInstall).toBeUndefined()
 	expect(mockModule.listSavedPackagesBySlugs).not.toHaveBeenCalled()
 
-	mockModule.readAuthenticatedAppUser.mockRejectedValue(
-		new Error('Missing COOKIE_SECRET for session signing.'),
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.fail(new Error('Missing COOKIE_SECRET for session signing.')),
 	)
 	consoleError.mockImplementation(() => {})
-	const failedAuth = await loadCommunityIndexData(
-		{} as Env,
-		request('/community'),
-		{ query: '', sort: null, category: null, limit: 50 },
+	const failedAuth = await runEdge(
+		loadCommunityIndexData({} as Env, request('/community'), {
+			query: '',
+			sort: null,
+			category: null,
+			limit: 50,
+		}),
 	)
 	expect(failedAuth.ok).toBe(true)
 	expect(failedAuth.listings).toHaveLength(1)
@@ -409,7 +436,7 @@ test('loadCommunityDetailData forgets rejected loads so D1 retries can re-read (
 	const d1Export = new Error(
 		'D1_ERROR: Currently processing a long-running export.',
 	)
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(null))
 	mockModule.getCommunityListingWithAggregates
 		.mockRejectedValueOnce(d1Export)
 		.mockResolvedValueOnce(sampleListing)
@@ -421,12 +448,10 @@ test('loadCommunityDetailData forgets rejected loads so D1 retries can re-read (
 	})
 
 	await expect(
-		loadCommunityDetailData({} as Env, sameRequest, 'listing-github'),
+		runEdge(loadCommunityDetailData({} as Env, sameRequest, 'listing-github')),
 	).rejects.toBe(d1Export)
-	const recovered = await loadCommunityDetailData(
-		{} as Env,
-		sameRequest,
-		'listing-github',
+	const recovered = await runEdge(
+		loadCommunityDetailData({} as Env, sameRequest, 'listing-github'),
 	)
 	expect(recovered?.listing?.id).toBe('listing-github')
 	expect(mockModule.getCommunityListingWithAggregates).toHaveBeenCalledTimes(2)
@@ -435,15 +460,23 @@ test('loadCommunityDetailData forgets rejected loads so D1 retries can re-read (
 test('install badges follow the picked org and fall back to personal when it is rejected', async () => {
 	const teamOwnerId = ownerIdFromStored('org-example-team')
 	const loadIndex = (installOrg: string) =>
-		loadCommunityIndexData({} as Env, request(`/community?org=${installOrg}`), {
-			query: '',
-			sort: null,
-			category: null,
-			limit: 50,
-			installOrg,
-		})
+		runEdge(
+			loadCommunityIndexData(
+				{} as Env,
+				request(`/community?org=${installOrg}`),
+				{
+					query: '',
+					sort: null,
+					category: null,
+					limit: 50,
+					installOrg,
+				},
+			),
+		)
 	invalidateCommunityPublicCache()
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(signedInUser())
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(signedInUser()),
+	)
 	mockModule.listCommunityIndexOverview.mockResolvedValue(sampleOverview())
 	mockModule.getMcpUserPackageScope.mockResolvedValue('burhan')
 	mockModule.getPackageScopeByUserId.mockResolvedValue('example-team')
@@ -457,11 +490,13 @@ test('install badges follow the picked org and fall back to personal when it is 
 		async (_db: unknown, input: { userId: string }) =>
 			input.userId === teamOwnerId ? [] : [viewerGithubPackage],
 	)
-	mockModule.resolveCommunityInstallOwner.mockResolvedValue({
-		ok: true,
-		ownerId: teamOwnerId,
-		orgSlug: 'example-team',
-	})
+	mockModule.resolveCommunityInstallOwner.mockReturnValue(
+		Effect.succeed({
+			ok: true,
+			ownerId: teamOwnerId,
+			orgSlug: 'example-team',
+		}),
+	)
 	const team = await loadIndex('example-team')
 	expect(team.installOrg).toBe('example-team')
 	expect(team.listings[0]?.viewerInstall).toBeUndefined()
@@ -471,11 +506,13 @@ test('install badges follow the picked org and fall back to personal when it is 
 	)
 
 	// A stale or forbidden ?org= renders the personal badges instead.
-	mockModule.resolveCommunityInstallOwner.mockResolvedValue({
-		ok: false,
-		status: 403,
-		error: 'nope',
-	})
+	mockModule.resolveCommunityInstallOwner.mockReturnValue(
+		Effect.succeed({
+			ok: false,
+			status: 403,
+			error: 'nope',
+		}),
+	)
 	const rejected = await loadIndex('other-team')
 	expect(rejected.installOrg).toBeNull()
 	expect(rejected.listings[0]?.viewerInstall?.status).toBe('installed')
@@ -494,7 +531,9 @@ test('detail outdated badge is relative to the picked org', async () => {
 		profile_visibility: 'public',
 		stable_user_id: 'owner-mcp-id',
 	})
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(signedInUser())
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(signedInUser()),
+	)
 	mockModule.getPackageScopeByUserId.mockResolvedValue('example-team')
 	mockModule.listSavedPackagesByIds.mockResolvedValue([])
 	// Only the picked org holds a fork, and it is behind the listing.
@@ -511,16 +550,20 @@ test('detail outdated badge is relative to the picked org', async () => {
 				: [],
 	)
 	mockModule.resolveListingPinAncestry.mockResolvedValue(false)
-	mockModule.resolveCommunityInstallOwner.mockResolvedValue({
-		ok: true,
-		ownerId: teamOwnerId,
-		orgSlug: 'example-team',
-	})
-	const team = await loadCommunityDetailData(
-		{} as Env,
-		request('/community/listing-github?org=example-team'),
-		'listing-github',
-		'example-team',
+	mockModule.resolveCommunityInstallOwner.mockReturnValue(
+		Effect.succeed({
+			ok: true,
+			ownerId: teamOwnerId,
+			orgSlug: 'example-team',
+		}),
+	)
+	const team = await runEdge(
+		loadCommunityDetailData(
+			{} as Env,
+			request('/community/listing-github?org=example-team'),
+			'listing-github',
+			'example-team',
+		),
 	)
 	expect(team?.viewerInstall).toEqual(
 		expect.objectContaining({
@@ -529,10 +572,12 @@ test('detail outdated badge is relative to the picked org', async () => {
 		}),
 	)
 
-	const personal = await loadCommunityDetailData(
-		{} as Env,
-		request('/community/listing-github'),
-		'listing-github',
+	const personal = await runEdge(
+		loadCommunityDetailData(
+			{} as Env,
+			request('/community/listing-github'),
+			'listing-github',
+		),
 	)
 	expect(personal?.viewerInstall).toBeNull()
 })

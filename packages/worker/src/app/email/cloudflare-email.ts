@@ -1,3 +1,12 @@
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseSafe } from 'remix/data-schema'
 import { toCloudflareSendBody } from '@kody-internal/shared/cloudflare-send-body.ts'
 import {
@@ -91,116 +100,144 @@ function isRetryableFetchError(error: unknown) {
 	)
 }
 
-async function sendViaCloudflareApi(
-	config: Required<
-		Pick<CloudflareEmailClientConfig, 'accountId' | 'apiBaseUrl' | 'apiToken'>
-	> &
-		Pick<CloudflareEmailClientConfig, 'retryTransportErrors'>,
-	message: OutboundEmail & OutboundEmailCc,
-): Promise<CloudflareSendResult> {
-	const endpoint = new URL(
-		`client/v4/accounts/${config.accountId}/email/sending/send`,
-		normalizeApiBaseUrl(config.apiBaseUrl),
-	)
-	const send = () =>
-		fetch(endpoint.toString(), {
-			method: 'POST',
-			headers: {
-				Authorization: `Bearer ${config.apiToken}`,
-				'Content-Type': 'application/json',
-			},
-			body: JSON.stringify(toCloudflareSendBody(message)),
-		})
-	let response: Response
-	try {
-		response = await send().catch(async (error: unknown) => {
-			// workerd flags transient transport drops ("Network connection
-			// lost.") as retryable; retry those once (#5077).
-			if (
-				config.retryTransportErrors === false ||
-				!isRetryableFetchError(error)
+const sendViaCloudflareApi = Effect.fn('cloudflare-email.sendViaCloudflareApi')(
+	function* (
+		config: Required<
+			Pick<CloudflareEmailClientConfig, 'accountId' | 'apiBaseUrl' | 'apiToken'>
+		> &
+			Pick<CloudflareEmailClientConfig, 'retryTransportErrors'>,
+		message: OutboundEmail & OutboundEmailCc,
+	): Effect.fn.Return<CloudflareSendResult, unknown> {
+		const endpoint = new URL(
+			`client/v4/accounts/${config.accountId}/email/sending/send`,
+			normalizeApiBaseUrl(config.apiBaseUrl),
+		)
+		const send = () =>
+			fetch(endpoint.toString(), {
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${config.apiToken}`,
+					'Content-Type': 'application/json',
+				},
+				body: JSON.stringify(toCloudflareSendBody(message)),
+			})
+		let response: Response
+		{
+			const attempt = yield* Effect.exit(
+				Effect.gen(function* () {
+					return yield* outbound('cloudflare-email.send', () => send(), {
+						timeout: outboundTimeoutMs.http,
+					})
+						.pipe(Effect.mapError(outboundCause))
+						.pipe(
+							Effect.catch(
+								Effect.fnUntraced(function* (error: unknown) {
+									// workerd flags transient transport drops ("Network connection
+									// lost.") as retryable; retry those once (#5077).
+									if (
+										config.retryTransportErrors === false ||
+										!isRetryableFetchError(error)
+									)
+										return yield* Effect.fail(error)
+									console.warn('cloudflare-email-api-request-retrying', error)
+									yield* Effect.sleep(250)
+									return yield* outbound(
+										'cloudflare-email.send',
+										() => send(),
+										{ timeout: outboundTimeoutMs.http },
+									).pipe(Effect.mapError(outboundCause))
+								}),
+							),
+						)
+				}),
 			)
-				throw error
-			console.warn('cloudflare-email-api-request-retrying', error)
-			await new Promise((resolve) => setTimeout(resolve, 250))
-			return send()
-		})
-	} catch (error) {
-		console.warn('cloudflare-email-api-request-failed', error)
-		return {
-			ok: false,
-			error:
-				error instanceof Error
-					? error.message
-					: 'Cloudflare Email API request failed.',
-		}
-	}
+			if (Exit.isFailure(attempt)) {
+				const error = Cause.squash(attempt.cause)
 
-	// A 2xx must parse: it may have queued mail. An unreadable error body is
-	// still a definite rejection with its status.
-	let bodyError: string | undefined
-	const payload = (
-		response.ok
-			? await response.json()
-			: await response.json().catch((error: unknown) => {
-					bodyError = error instanceof Error ? error.message : String(error)
-					return null
-				})
-	) as CloudflareApiEnvelope | null
-	if (!response.ok || payload?.success !== true) {
-		console.warn(
-			'cloudflare-email-api-failed',
-			JSON.stringify({
+				console.warn('cloudflare-email-api-request-failed', error)
+				return {
+					ok: false,
+					error:
+						error instanceof Error
+							? error.message
+							: 'Cloudflare Email API request failed.',
+				}
+			} else {
+				response = attempt.value
+			}
+		}
+
+		// A 2xx must parse: it may have queued mail. An unreadable error body is
+		// still a definite rejection with its status.
+		let bodyError: string | undefined
+		const payload = (
+			response.ok
+				? yield* legacy('cloudflare-email.json', () => response.json())
+				: yield* legacy('cloudflare-email.json', () => response.json()).pipe(
+						Effect.catch((error: unknown) =>
+							Effect.sync(() => {
+								bodyError =
+									error instanceof Error ? error.message : String(error)
+								return null
+							}),
+						),
+					)
+		) as CloudflareApiEnvelope | null
+		if (!response.ok || payload?.success !== true) {
+			console.warn(
+				'cloudflare-email-api-failed',
+				JSON.stringify({
+					status: response.status,
+					body: payload,
+					...(bodyError ? { bodyError } : {}),
+					to: redactRecipients(message.to),
+					from: message.from,
+				}),
+			)
+			const providerCode = payload?.errors?.[0]?.code
+			return {
+				ok: false,
+				error:
+					payload?.errors?.[0]?.message ??
+					'Cloudflare Email API returned an error response.',
 				status: response.status,
-				body: payload,
-				...(bodyError ? { bodyError } : {}),
-				to: redactRecipients(message.to),
-				from: message.from,
-			}),
-		)
-		const providerCode = payload?.errors?.[0]?.code
-		return {
-			ok: false,
-			error:
-				payload?.errors?.[0]?.message ??
-				'Cloudflare Email API returned an error response.',
-			status: response.status,
-			...(providerCode === undefined ? {} : { providerCode }),
+				...(providerCode === undefined ? {} : { providerCode }),
+			}
 		}
-	}
 
-	const bounceError = permanentBounceError(
-		[
-			...(Array.isArray(message.to) ? message.to : [message.to]),
-			...(message.cc ?? []),
-		],
-		payload.result,
-	)
-	if (bounceError) {
-		console.warn(
-			'cloudflare-email-api-permanent-bounce',
-			JSON.stringify({
-				to: redactRecipients(message.to),
-				from: message.from,
-				subject: message.subject,
-				permanent_bounces: redactRecipients(
-					payload.result?.permanent_bounces ?? [],
-				),
-				message_id: payload.result?.message_id ?? null,
-			}),
+		const bounceError = permanentBounceError(
+			[
+				...(Array.isArray(message.to) ? message.to : [message.to]),
+				...(message.cc ?? []),
+			],
+			payload.result,
 		)
+		if (bounceError) {
+			console.warn(
+				'cloudflare-email-api-permanent-bounce',
+				JSON.stringify({
+					to: redactRecipients(message.to),
+					from: message.from,
+					subject: message.subject,
+					permanent_bounces: redactRecipients(
+						payload.result?.permanent_bounces ?? [],
+					),
+					message_id: payload.result?.message_id ?? null,
+				}),
+			)
+			return {
+				ok: false,
+				error: bounceError,
+				messageId: payload.result?.message_id ?? null,
+			}
+		}
+
 		return {
-			ok: false,
-			error: bounceError,
+			ok: true,
 			messageId: payload.result?.message_id ?? null,
 		}
-	}
-
-	return {
-		ok: true,
-		messageId: payload.result?.message_id ?? null,
-	}
-}
+	},
+)
 
 const requestRejectionHints: Record<string, string> = {
 	'10001':
@@ -331,7 +368,9 @@ function permanentBounceError(
 	return `Cloudflare Email API permanently bounced every recipient (${failedRecipients.join(', ')}).`
 }
 
-export async function sendCloudflareEmail(
+export const sendCloudflareEmail = Effect.fn(
+	'cloudflare-email.sendCloudflareEmail',
+)(function* (
 	config: CloudflareEmailClientConfig,
 	message: Omit<
 		OutboundEmail,
@@ -341,7 +380,7 @@ export async function sendCloudflareEmail(
 			Pick<OutboundEmail, 'replyTo' | 'headers' | 'attachments' | 'fromName'>
 		> &
 		OutboundEmailCc,
-): Promise<CloudflareSendResult> {
+): Effect.fn.Return<CloudflareSendResult, unknown> {
 	const normalized: OutboundEmail & OutboundEmailCc = {
 		...normalizeEmailPayload({
 			...message,
@@ -366,7 +405,7 @@ export async function sendCloudflareEmail(
 		config.accountId.trim().length > 0
 
 	if (hasApiConfig) {
-		return sendViaCloudflareApi(
+		return yield* sendViaCloudflareApi(
 			{
 				accountId: config.accountId!.trim(),
 				apiBaseUrl,
@@ -379,4 +418,4 @@ export async function sendCloudflareEmail(
 
 	logSkippedEmail('cloudflare-email-unconfigured', normalized)
 	return { ok: false, skipped: true }
-}
+})

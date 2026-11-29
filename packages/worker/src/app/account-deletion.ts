@@ -1,3 +1,17 @@
+// effect-edge: Promise callback for a framework or external API
+import {
+	d1,
+	outboundCause,
+	kv as callKv,
+	r2,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as DateTime from 'effect/DateTime'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { fileStoreRpc } from '#worker/files/client.ts'
 /**
  * soft-delete-read-filter: opt-out
@@ -279,184 +293,230 @@ const vectorIdBuildersBySurfaceId = {
 	saved_package: savedPackageVectorId,
 } as const
 
-async function listUserVectorSourceRowIds(
+const listUserVectorSourceRowIds = Effect.fn(
+	'account-deletion.listUserVectorSourceRowIds',
+)(function* (
 	env: Env,
 	userId: OwnerId,
 	source: UserOwnedVectorizeSource,
-): Promise<Array<string>> {
+): Effect.fn.Return<Array<string>, unknown> {
 	switch (source.kind) {
 		case 'app_db': {
-			const rows = await env.APP_DB.prepare(
-				`SELECT id FROM ${source.table} WHERE user_id = ?`,
-			)
-				.bind(userId)
-				.all<{ id: string }>()
+			const rows = yield* d1('account-deletion.all', () =>
+				env.APP_DB.prepare(`SELECT id FROM ${source.table} WHERE user_id = ?`)
+					.bind(userId)
+					.all<{ id: string }>(),
+			).pipe(Effect.mapError(outboundCause))
 			return (rows.results ?? []).map((row) => row.id)
 		}
 		case 'jobs_rpc': {
 			const jobs = jobsService(env)
 			if (!jobs) {
-				throw new Error(
-					'JOBS service binding is required to enumerate job vector ids (jobs live in the jobs worker D1, not APP_DB).',
+				return yield* Effect.fail(
+					new Error(
+						'JOBS service binding is required to enumerate job vector ids (jobs live in the jobs worker D1, not APP_DB).',
+					),
 				)
 			}
-			return jobs.listJobIdsForUser({ userId })
+			return yield* legacy('account-deletion.listJobIdsForUser', () =>
+				jobs.listJobIdsForUser({ userId }),
+			)
 		}
 		default: {
 			const unknownSource: never = source
-			throw new Error(
-				`Unknown vectorize surface source: ${JSON.stringify(unknownSource)}`,
+			return yield* Effect.fail(
+				new Error(
+					`Unknown vectorize surface source: ${JSON.stringify(unknownSource)}`,
+				),
 			)
 		}
 	}
-}
+})
 
-async function listUserVectorIds(env: Env, userId: OwnerId) {
-	const ids: Array<string> = []
-	for (const surface of accountUserOwnedVectorizeSurfaces) {
-		const buildId = vectorIdBuildersBySurfaceId[surface.id]
-		const rowIds = await listUserVectorSourceRowIds(env, userId, surface.source)
-		for (const rowId of rowIds) {
-			ids.push(buildId(rowId))
+const listUserVectorIds = Effect.fn('account-deletion.listUserVectorIds')(
+	function* (env: Env, userId: OwnerId) {
+		const ids: Array<string> = []
+		for (const surface of accountUserOwnedVectorizeSurfaces) {
+			const buildId = vectorIdBuildersBySurfaceId[surface.id]
+			const rowIds = yield* listUserVectorSourceRowIds(
+				env,
+				userId,
+				surface.source,
+			)
+			for (const rowId of rowIds) {
+				ids.push(buildId(rowId))
+			}
 		}
-	}
-	return ids
-}
+		return ids
+	},
+)
 
-async function getUserBillingIdentity(env: Env, dbUserId: number) {
+const getUserBillingIdentity = Effect.fn(
+	'account-deletion.getUserBillingIdentity',
+)(function* (env: Env, dbUserId: number) {
 	// Look up by primary key during deletion/purge; do not require a live row.
-	const row = await env.APP_DB.prepare(
-		`SELECT o.stripe_customer_id, u.email
+	const row = yield* d1('account-deletion.first', () =>
+		env.APP_DB.prepare(
+			`SELECT o.stripe_customer_id, u.email
 		 FROM users u
 		 LEFT JOIN orgs o ON o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)
 		 WHERE u.id = ?`,
-	)
-		.bind(dbUserId)
-		.first<{ stripe_customer_id: string | null; email: string | null }>()
+		)
+			.bind(dbUserId)
+			.first<{ stripe_customer_id: string | null; email: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		stripeCustomerId: row?.stripe_customer_id?.trim() || null,
 		email: row?.email?.trim() || null,
 	}
-}
+})
 
-async function listUserStorageIds(env: Env, userId: OwnerId) {
-	return await listAccountUserStorageIds({
-		env,
-		userId,
-	})
-}
+const listUserStorageIds = Effect.fn('account-deletion.listUserStorageIds')(
+	function* (env: Env, userId: OwnerId) {
+		return yield* legacy('account-deletion.listAccountUserStorageIds', () =>
+			listAccountUserStorageIds({
+				env,
+				userId,
+			}),
+		)
+	},
+)
 
-async function listUserSourceSnapshots(env: Env, userId: OwnerId) {
-	const sourceRows = await env.APP_DB.prepare(
-		`SELECT id, published_commit, repo_id
+const listUserSourceSnapshots = Effect.fn(
+	'account-deletion.listUserSourceSnapshots',
+)(function* (env: Env, userId: OwnerId) {
+	const sourceRows = yield* d1('account-deletion.all', () =>
+		env.APP_DB.prepare(
+			`SELECT id, published_commit, repo_id
 		FROM entity_sources
 		WHERE user_id = ?`,
-	)
-		.bind(userId)
-		.all<{ id: string; published_commit: string | null; repo_id: string }>()
+		)
+			.bind(userId)
+			.all<{ id: string; published_commit: string | null; repo_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (sourceRows.results ?? []).map((row) => ({
 		sourceId: row.id,
 		publishedCommit: row.published_commit,
 		repoId: row.repo_id,
 	}))
-}
+})
 
-async function listUserSavedPackages(env: Env, userId: OwnerId) {
-	const rows = await env.APP_DB.prepare(
-		`SELECT id, kody_id, source_id, has_app
+const listUserSavedPackages = Effect.fn(
+	'account-deletion.listUserSavedPackages',
+)(function* (env: Env, userId: OwnerId) {
+	const rows = yield* d1('account-deletion.all', () =>
+		env.APP_DB.prepare(
+			`SELECT id, kody_id, source_id, has_app
 		FROM saved_packages
 		WHERE user_id = ?`,
-	)
-		.bind(userId)
-		.all<{
-			id: string
-			kody_id: string
-			source_id: string
-			has_app: number | string | boolean
-		}>()
+		)
+			.bind(userId)
+			.all<{
+				id: string
+				kody_id: string
+				source_id: string
+				has_app: number | string | boolean
+			}>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (rows.results ?? []).map((row) => ({
 		id: row.id,
 		kodyId: row.kody_id,
 		sourceId: row.source_id,
 		hasApp: row.has_app === 1 || row.has_app === '1' || row.has_app === true,
 	}))
-}
+})
 
-async function listUserRepoSessions(env: Env, userId: OwnerId) {
-	if (!env.REPO_SESSION_INDEX) {
-		throw new Error(
-			'REPO_SESSION_INDEX binding is required for account deletion.',
-		)
-	}
-	return (await listRepoSessionsByUser(env, userId)).map((row) => ({
-		id: row.id,
-	}))
-}
+const listUserRepoSessions = Effect.fn('account-deletion.listUserRepoSessions')(
+	function* (env: Env, userId: OwnerId) {
+		if (!env.REPO_SESSION_INDEX) {
+			return yield* Effect.fail(
+				new Error(
+					'REPO_SESSION_INDEX binding is required for account deletion.',
+				),
+			)
+		}
+		return (yield* legacy('account-deletion.listRepoSessionsByUser', () =>
+			listRepoSessionsByUser(env, userId),
+		)).map((row) => ({
+			id: row.id,
+		}))
+	},
+)
 
-async function listUserMcpServers(env: Env, userId: OwnerId) {
-	const rows = await env.APP_DB.prepare(
-		`SELECT id
+const listUserMcpServers = Effect.fn('account-deletion.listUserMcpServers')(
+	function* (env: Env, userId: OwnerId) {
+		const rows = yield* d1('account-deletion.all', () =>
+			env.APP_DB.prepare(
+				`SELECT id
 		FROM mcp_server_settings
 		WHERE user_id = ?`,
-	)
-		.bind(userId)
-		.all<{ id: string }>()
-	return (rows.results ?? []).map((row) => ({ id: row.id }))
-}
+			)
+				.bind(userId)
+				.all<{ id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
+		return (rows.results ?? []).map((row) => ({ id: row.id }))
+	},
+)
 
-async function listUserBundleKvKeys(input: {
-	env: Env
-	userId: OwnerId
-	sourceSnapshots: ReadonlyArray<UserSourceSnapshot>
-	communityListings: ReadonlyArray<AccountCommunityListingSnapshot>
-}) {
-	const published = await input.env.APP_DB.prepare(
-		`SELECT kv_key FROM published_bundle_artifacts WHERE user_id = ?`,
-	)
-		.bind(input.userId)
-		.all<{ kv_key: string }>()
-	return uniqueStrings([
-		...(published.results ?? []).map((row) => row.kv_key),
-		...input.sourceSnapshots.flatMap((source) =>
-			source.publishedCommit
-				? [
-						buildPublishedSourceSnapshotKvKey({
-							sourceId: source.sourceId,
-							publishedCommit: source.publishedCommit,
-						}),
-						buildPublishedSourceManifestSnapshotKvKey({
-							sourceId: source.sourceId,
-							publishedCommit: source.publishedCommit,
-						}),
-						buildPublishedCredentialNeedsKvKey({
-							sourceId: source.sourceId,
-							publishedCommit: source.publishedCommit,
-						}),
-					]
-				: [],
-		),
-		...input.communityListings.flatMap((listing) => [
-			buildCommunitySnapshotKvKey(listing.id),
-			derivedCacheKeyPrefix +
-				buildCommunityIconCacheKey({
-					listingId: listing.id,
-					commit: listing.pinnedCommit,
-				}),
-			derivedCacheKeyPrefix +
-				buildCommunityIconCacheKey({
-					listingId: listing.id,
-					commit: listing.iconCommit,
-				}),
-		]),
-	])
-}
+const listUserBundleKvKeys = Effect.fn('account-deletion.listUserBundleKvKeys')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		sourceSnapshots: ReadonlyArray<UserSourceSnapshot>
+		communityListings: ReadonlyArray<AccountCommunityListingSnapshot>
+	}) {
+		const published = yield* d1('account-deletion.all', () =>
+			input.env.APP_DB.prepare(
+				`SELECT kv_key FROM published_bundle_artifacts WHERE user_id = ?`,
+			)
+				.bind(input.userId)
+				.all<{ kv_key: string }>(),
+		).pipe(Effect.mapError(outboundCause))
+		return uniqueStrings([
+			...(published.results ?? []).map((row) => row.kv_key),
+			...input.sourceSnapshots.flatMap((source) =>
+				source.publishedCommit
+					? [
+							buildPublishedSourceSnapshotKvKey({
+								sourceId: source.sourceId,
+								publishedCommit: source.publishedCommit,
+							}),
+							buildPublishedSourceManifestSnapshotKvKey({
+								sourceId: source.sourceId,
+								publishedCommit: source.publishedCommit,
+							}),
+							buildPublishedCredentialNeedsKvKey({
+								sourceId: source.sourceId,
+								publishedCommit: source.publishedCommit,
+							}),
+						]
+					: [],
+			),
+			...input.communityListings.flatMap((listing) => [
+				buildCommunitySnapshotKvKey(listing.id),
+				derivedCacheKeyPrefix +
+					buildCommunityIconCacheKey({
+						listingId: listing.id,
+						commit: listing.pinnedCommit,
+					}),
+				derivedCacheKeyPrefix +
+					buildCommunityIconCacheKey({
+						listingId: listing.id,
+						commit: listing.iconCommit,
+					}),
+			]),
+		])
+	},
+)
 
-async function collectUserDeletionInventory(input: {
+const collectUserDeletionInventory = Effect.fn(
+	'account-deletion.collectUserDeletionInventory',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	dbUserId: number
 	warnings: Array<string>
-}): Promise<UserDeletionInventory> {
+}): Effect.fn.Return<UserDeletionInventory, unknown> {
 	const inventoryErrors: Array<string> = []
 	const recordInventoryError = (label: string, error: unknown) => {
 		const warning = `Failed to enumerate ${label}: ${getErrorMessage(error)}`
@@ -473,64 +533,111 @@ async function collectUserDeletionInventory(input: {
 		repoSessions,
 		mcpServers,
 		mcpAgentSessions,
-	] = await Promise.all([
-		getUserBillingIdentity(input.env, input.dbUserId).catch((error) => {
-			recordInventoryError('Stripe customer id', error)
-			return { stripeCustomerId: null, email: null }
-		}),
-		listUserVectorIds(input.env, input.userId).catch((error) => {
-			recordInventoryError('vector ids', error)
-			return [] as Array<string>
-		}),
-		listUserStorageIds(input.env, input.userId).catch((error) => {
-			recordInventoryError('storage ids', error)
-			return [] as Array<string>
-		}),
-		collectAccountR2Inventory({
-			env: input.env,
-			userId: input.userId,
-			dbUserId: input.dbUserId,
-		}).catch((error) => {
-			recordInventoryError('R2 objects', error)
-			return {
-				objects: [] as Array<AccountR2ObjectRef>,
-				communityListings: [] as Array<AccountCommunityListingSnapshot>,
-			}
-		}),
-		listUserSourceSnapshots(input.env, input.userId).catch((error) => {
-			recordInventoryError('source snapshots', error)
-			return [] as Array<UserSourceSnapshot>
-		}),
-		listUserSavedPackages(input.env, input.userId).catch((error) => {
-			recordInventoryError('saved packages', error)
-			return [] as Array<UserSavedPackageSnapshot>
-		}),
-		listUserRepoSessions(input.env, input.userId).catch((error) => {
-			recordInventoryError('repo sessions', error)
-			return [] as Array<UserRepoSessionSnapshot>
-		}),
-		listUserMcpServers(input.env, input.userId).catch((error) => {
-			recordInventoryError('MCP servers', error)
-			return [] as Array<UserMcpServerSnapshot>
-		}),
-		listMcpAgentSessionsForUser(input.env.APP_DB, input.userId).catch(
-			(error) => {
-				recordInventoryError('MCP agent sessions', error)
-				return [] as Array<McpAgentSession>
-			},
-		),
-	])
-	const bundleKvKeys = await listUserBundleKvKeys({
+	] = yield* Effect.all(
+		[
+			getUserBillingIdentity(input.env, input.dbUserId).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						recordInventoryError('Stripe customer id', error)
+						return { stripeCustomerId: null, email: null }
+					}),
+				),
+			),
+			listUserVectorIds(input.env, input.userId).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						recordInventoryError('vector ids', error)
+						return [] as Array<string>
+					}),
+				),
+			),
+			listUserStorageIds(input.env, input.userId).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						recordInventoryError('storage ids', error)
+						return [] as Array<string>
+					}),
+				),
+			),
+			legacy('account-deletion.collectAccountR2Inventory', () =>
+				collectAccountR2Inventory({
+					env: input.env,
+					userId: input.userId,
+					dbUserId: input.dbUserId,
+				}),
+			).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						recordInventoryError('R2 objects', error)
+						return {
+							objects: [] as Array<AccountR2ObjectRef>,
+							communityListings: [] as Array<AccountCommunityListingSnapshot>,
+						}
+					}),
+				),
+			),
+			listUserSourceSnapshots(input.env, input.userId).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						recordInventoryError('source snapshots', error)
+						return [] as Array<UserSourceSnapshot>
+					}),
+				),
+			),
+			listUserSavedPackages(input.env, input.userId).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						recordInventoryError('saved packages', error)
+						return [] as Array<UserSavedPackageSnapshot>
+					}),
+				),
+			),
+			listUserRepoSessions(input.env, input.userId).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						recordInventoryError('repo sessions', error)
+						return [] as Array<UserRepoSessionSnapshot>
+					}),
+				),
+			),
+			listUserMcpServers(input.env, input.userId).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						recordInventoryError('MCP servers', error)
+						return [] as Array<UserMcpServerSnapshot>
+					}),
+				),
+			),
+			legacy('account-deletion.listMcpAgentSessionsForUser', () =>
+				listMcpAgentSessionsForUser(input.env.APP_DB, input.userId),
+			).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						recordInventoryError('MCP agent sessions', error)
+						return [] as Array<McpAgentSession>
+					}),
+				),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
+	const bundleKvKeys = yield* listUserBundleKvKeys({
 		env: input.env,
 		userId: input.userId,
 		sourceSnapshots,
 		communityListings: r2Inventory.communityListings,
-	}).catch((error) => {
-		recordInventoryError('bundle KV keys', error)
-		return [] as Array<string>
-	})
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				recordInventoryError('bundle KV keys', error)
+				return [] as Array<string>
+			}),
+		),
+	)
 	if (inventoryErrors.length > 0) {
-		throw new AccountDeletionInventoryError(inventoryErrors)
+		return yield* Effect.fail(
+			new AccountDeletionInventoryError(inventoryErrors),
+		)
 	}
 	return {
 		stripeCustomerId: billingIdentity.stripeCustomerId,
@@ -546,7 +653,7 @@ async function collectUserDeletionInventory(input: {
 		mcpAgentSessions,
 		communityListings: r2Inventory.communityListings,
 	}
-}
+})
 
 function isStripeSubscriptionBillable(subscription: StripeSubscription) {
 	return stripeSubscriptionStatusesCanceledOnAccountDeletion.has(
@@ -581,20 +688,20 @@ function creditNoteToRefund(
  * refund on an edge case is a support ticket, a blocked deletion is a broken
  * promise. `reason` carries only ids and amounts, never PII.
  */
-async function auditSkippedRefund(input: {
-	env: Env
-	email: string | null
-	reason: string
-}) {
-	await logAuditEvent({
-		db: auditDatabaseFromEnv(input.env),
-		category: 'account',
-		action: 'account_deletion_refund_skipped',
-		result: 'failure',
-		email: input.email ?? undefined,
-		reason: input.reason,
-	})
-}
+const auditSkippedRefund = Effect.fn('account-deletion.auditSkippedRefund')(
+	function* (input: { env: Env; email: string | null; reason: string }) {
+		yield* legacy('account-deletion.logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'account',
+				action: 'account_deletion_refund_skipped',
+				result: 'failure',
+				email: input.email ?? undefined,
+				reason: input.reason,
+			}),
+		)
+	},
+)
 
 /**
  * Refunds the unused remainder of the current billing period for one
@@ -609,15 +716,20 @@ async function auditSkippedRefund(input: {
  * instead of issuing another when a previous deletion attempt already
  * refunded this invoice.
  */
-async function refundUnusedSubscriptionTime(input: {
+const refundUnusedSubscriptionTime = Effect.fn(
+	'account-deletion.refundUnusedSubscriptionTime',
+)(function* (input: {
 	env: Env
 	subscriptionId: string
 	email: string | null
 	nowSeconds: number
-}): Promise<{ refund: AccountDeletionStripeRefund; created: boolean } | null> {
-	const invoices = await listPaidInvoicesForSubscription(
-		input.env,
-		input.subscriptionId,
+}): Effect.fn.Return<
+	{ refund: AccountDeletionStripeRefund; created: boolean } | null,
+	unknown
+> {
+	const invoices = yield* legacy(
+		'account-deletion.listPaidInvoicesForSubscription',
+		() => listPaidInvoicesForSubscription(input.env, input.subscriptionId),
 	)
 	const selected = selectRefundableInvoice(invoices, input.nowSeconds)
 	if (!selected) return null
@@ -635,27 +747,36 @@ async function refundUnusedSubscriptionTime(input: {
 	if (lines.length === 0) return null
 
 	let creditNotes: Array<StripeCreditNote>
-	try {
-		creditNotes = await listCreditNotesForInvoice(
-			input.env,
-			selected.invoice.id,
+	{
+		const attempt = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* legacy('account-deletion.listCreditNotesForInvoice', () =>
+					listCreditNotesForInvoice(input.env, selected.invoice.id),
+				)
+			}),
 		)
-	} catch (error) {
-		if (!(error instanceof StripeCreditNoteListIncompleteError)) throw error
-		// The cap is amount_paid minus what was already credited; with an
-		// unknown remainder the only safe cap is zero.
-		console.warn('account_deletion_refund_credit_notes_incomplete', {
-			subscriptionId: input.subscriptionId,
-			invoiceId: selected.invoice.id,
-			amountPaid: selected.invoice.amount_paid,
-			pages: error.pages,
-		})
-		await auditSkippedRefund({
-			env: input.env,
-			email: input.email,
-			reason: `credit_notes_incomplete:${selected.invoice.id}`,
-		})
-		return null
+		if (Exit.isFailure(attempt)) {
+			const error = Cause.squash(attempt.cause)
+
+			if (!(error instanceof StripeCreditNoteListIncompleteError))
+				return yield* Effect.fail(error)
+			// The cap is amount_paid minus what was already credited; with an
+			// unknown remainder the only safe cap is zero.
+			console.warn('account_deletion_refund_credit_notes_incomplete', {
+				subscriptionId: input.subscriptionId,
+				invoiceId: selected.invoice.id,
+				amountPaid: selected.invoice.amount_paid,
+				pages: error.pages,
+			})
+			yield* auditSkippedRefund({
+				env: input.env,
+				email: input.email,
+				reason: `credit_notes_incomplete:${selected.invoice.id}`,
+			})
+			return null
+		} else {
+			creditNotes = attempt.value
+		}
 	}
 	const existing = creditNotes.find(isAccountDeletionCreditNote)
 	if (existing) {
@@ -674,14 +795,18 @@ async function refundUnusedSubscriptionTime(input: {
 		return null
 	}
 
-	try {
-		const creditNote = await createProratedRefundCreditNote(input.env, {
-			invoiceId: selected.invoice.id,
-			subscriptionId: input.subscriptionId,
-			lines,
-			maxRefundMinor,
-			reason: 'order_change',
-		})
+	return yield* Effect.gen(function* () {
+		const creditNote = yield* legacy(
+			'account-deletion.createProratedRefundCreditNote',
+			() =>
+				createProratedRefundCreditNote(input.env, {
+					invoiceId: selected.invoice.id,
+					subscriptionId: input.subscriptionId,
+					lines,
+					maxRefundMinor,
+					reason: 'order_change',
+				}),
+		)
 		switch (creditNote.outcome) {
 			case 'issued':
 				return {
@@ -706,7 +831,7 @@ async function refundUnusedSubscriptionTime(input: {
 					maxRefundMinor,
 					lastPreviewMinor: creditNote.lastPreviewMinor,
 				})
-				await auditSkippedRefund({
+				yield* auditSkippedRefund({
 					env: input.env,
 					email: input.email,
 					reason: `unfittable:${selected.invoice.currency}:${maxRefundMinor}`,
@@ -714,31 +839,39 @@ async function refundUnusedSubscriptionTime(input: {
 				return null
 			default: {
 				const unknownOutcome: never = creditNote
-				throw new Error(
-					`Unknown credit note outcome: ${JSON.stringify(unknownOutcome)}`,
+				return yield* Effect.fail(
+					new Error(
+						`Unknown credit note outcome: ${JSON.stringify(unknownOutcome)}`,
+					),
 				)
 			}
 		}
-	} catch (error) {
-		if (isStripeNothingToRefundError(error)) {
-			console.info('account_deletion_refund_already_refunded', {
-				subscriptionId: input.subscriptionId,
-			})
-			return null
-		}
-		// Ids and amounts only (no PII): enough to reconcile against the Stripe
-		// dashboard when a rejection repeats.
-		console.warn('account_deletion_refund_rejected', {
-			subscriptionId: input.subscriptionId,
-			invoiceId: selected.invoice.id,
-			amountPaid: selected.invoice.amount_paid,
-			maxRefundMinor,
-			requestedMinor: lines.reduce((sum, line) => sum + line.amount, 0),
-			error: getErrorMessage(error),
-		})
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
+
+				if (isStripeNothingToRefundError(error)) {
+					console.info('account_deletion_refund_already_refunded', {
+						subscriptionId: input.subscriptionId,
+					})
+					return null
+				}
+				// Ids and amounts only (no PII): enough to reconcile against the Stripe
+				// dashboard when a rejection repeats.
+				console.warn('account_deletion_refund_rejected', {
+					subscriptionId: input.subscriptionId,
+					invoiceId: selected.invoice.id,
+					amountPaid: selected.invoice.amount_paid,
+					maxRefundMinor,
+					requestedMinor: lines.reduce((sum, line) => sum + line.amount, 0),
+					error: getErrorMessage(error),
+				})
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
 
 /**
  * Adds every issued Kody deletion credit note for the customer that this run
@@ -746,19 +879,33 @@ async function refundUnusedSubscriptionTime(input: {
  * reports refunds for subscriptions that are no longer billable. Reporting
  * only: a listing failure never blocks the deletion.
  */
-async function appendEarlierAccountDeletionRefunds(input: {
+const appendEarlierAccountDeletionRefunds = Effect.fn(
+	'account-deletion.appendEarlierAccountDeletionRefunds',
+)(function* (input: {
 	env: Env
 	customerId: string
 	refunds: Array<AccountDeletionStripeRefund>
 }) {
 	let creditNotes: Array<StripeCreditNote>
-	try {
-		creditNotes = await listCreditNotesForCustomer(input.env, input.customerId)
-	} catch (error) {
-		console.warn('account_deletion_refund_report_incomplete', {
-			error: getErrorMessage(error),
-		})
-		return
+	{
+		const attempt3 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* legacy(
+					'account-deletion.listCreditNotesForCustomer',
+					() => listCreditNotesForCustomer(input.env, input.customerId),
+				)
+			}),
+		)
+		if (Exit.isFailure(attempt3)) {
+			const error = Cause.squash(attempt3.cause)
+
+			console.warn('account_deletion_refund_report_incomplete', {
+				error: getErrorMessage(error),
+			})
+			return
+		} else {
+			creditNotes = attempt3.value
+		}
 	}
 	const known = new Set(input.refunds.map((refund) => refund.creditNoteId))
 	for (const creditNote of creditNotes) {
@@ -767,7 +914,7 @@ async function appendEarlierAccountDeletionRefunds(input: {
 		known.add(creditNote.id)
 		input.refunds.push(creditNoteToRefund(creditNote, null))
 	}
-}
+})
 
 /**
  * Refunds unused time on, then cancels, every **Kody** subscription that can
@@ -795,18 +942,36 @@ async function appendEarlierAccountDeletionRefunds(input: {
  * The returned refunds also include Kody credit notes from earlier attempts
  * so the report covers everything refunded for this deletion.
  */
-async function cancelActiveStripeSubscriptions(input: {
+const cancelActiveStripeSubscriptions = Effect.fn(
+	'account-deletion.cancelActiveStripeSubscriptions',
+)(function* (input: {
 	env: Env
 	customerId: string
 	email: string | null
-}): Promise<{ canceled: number; refunds: Array<AccountDeletionStripeRefund> }> {
+}): Effect.fn.Return<
+	{ canceled: number; refunds: Array<AccountDeletionStripeRefund> },
+	unknown
+> {
 	let subscriptions: Array<StripeSubscription>
-	try {
-		subscriptions = await listSubscriptions(input.env, input.customerId)
-	} catch (error) {
-		throw new AccountDeletionBillingError([
-			`Stripe subscriptions could not be listed: ${getErrorMessage(error)}`,
-		])
+	{
+		const attempt4 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* legacy('account-deletion.listSubscriptions', () =>
+					listSubscriptions(input.env, input.customerId),
+				)
+			}),
+		)
+		if (Exit.isFailure(attempt4)) {
+			const error = Cause.squash(attempt4.cause)
+
+			return yield* Effect.fail(
+				new AccountDeletionBillingError([
+					`Stripe subscriptions could not be listed: ${getErrorMessage(error)}`,
+				]),
+			)
+		} else {
+			subscriptions = attempt4.value
+		}
 	}
 	// Shared Stripe account: only cancel Kody subscriptions. Never touch
 	// other products on the same customer (for example GratiText Premium).
@@ -817,78 +982,112 @@ async function cancelActiveStripeSubscriptions(input: {
 	)
 	const refunds: Array<AccountDeletionStripeRefund> = []
 
-	const nowSeconds = Math.floor(Date.now() / 1000)
+	const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000)
 	const failures: Array<string> = []
 	let canceled = 0
 	for (const subscription of billable) {
 		if (isStripeSubscriptionRefundable(subscription)) {
-			let refunded: Awaited<ReturnType<typeof refundUnusedSubscriptionTime>>
-			try {
-				refunded = await refundUnusedSubscriptionTime({
-					env: input.env,
-					subscriptionId: subscription.id,
-					email: input.email,
-					nowSeconds,
-				})
-			} catch (error) {
-				throw new AccountDeletionBillingError([
-					...failures,
-					`Stripe subscription ${subscription.id} unused time could not be refunded: ${getErrorMessage(error)}`,
-				])
+			let refunded: Effect.Success<
+				ReturnType<typeof refundUnusedSubscriptionTime>
+			>
+			{
+				const attempt5 = yield* Effect.exit(
+					Effect.gen(function* () {
+						return yield* refundUnusedSubscriptionTime({
+							env: input.env,
+							subscriptionId: subscription.id,
+							email: input.email,
+							nowSeconds,
+						})
+					}),
+				)
+				if (Exit.isFailure(attempt5)) {
+					const error = Cause.squash(attempt5.cause)
+
+					return yield* Effect.fail(
+						new AccountDeletionBillingError([
+							...failures,
+							`Stripe subscription ${subscription.id} unused time could not be refunded: ${getErrorMessage(error)}`,
+						]),
+					)
+				} else {
+					refunded = attempt5.value
+				}
 			}
 			if (refunded) {
 				refunds.push(refunded.refund)
 				if (refunded.created) {
-					await logAuditEvent({
-						db: auditDatabaseFromEnv(input.env),
-						category: 'account',
-						action: 'account_deletion_refund',
-						result: 'success',
-						email: input.email ?? undefined,
-						reason: `${refunded.refund.currency}:${refunded.refund.amountMinor}`,
-					})
+					yield* legacy('account-deletion.logAuditEvent', () =>
+						logAuditEvent({
+							db: auditDatabaseFromEnv(input.env),
+							category: 'account',
+							action: 'account_deletion_refund',
+							result: 'success',
+							email: input.email ?? undefined,
+							reason: `${refunded.refund.currency}:${refunded.refund.amountMinor}`,
+						}),
+					)
 				}
 			}
 		}
-		try {
-			await cancelSubscription(input.env, subscription.id)
-			canceled += 1
-		} catch (error) {
-			failures.push(
-				`Stripe subscription ${subscription.id} could not be canceled: ${getErrorMessage(error)}`,
+		yield* Effect.gen(function* () {
+			yield* legacy('account-deletion.cancelSubscription', () =>
+				cancelSubscription(input.env, subscription.id),
 			)
-		}
+			canceled += 1
+		}).pipe(
+			Effect.catchCause((caughtCause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(caughtCause)
+
+					failures.push(
+						`Stripe subscription ${subscription.id} could not be canceled: ${getErrorMessage(error)}`,
+					)
+				}),
+			),
+		)
 	}
 
 	if (failures.length > 0) {
 		let stillBillable: Array<StripeSubscription>
-		try {
-			stillBillable = (
-				await listSubscriptions(input.env, input.customerId)
-			).filter(
-				(subscription) =>
-					isStripeSubscriptionBillable(subscription) &&
-					isKodySubscription(input.env, subscription),
+		{
+			const attempt7 = yield* Effect.exit(
+				Effect.gen(function* () {
+					return (yield* legacy('account-deletion.listSubscriptions', () =>
+						listSubscriptions(input.env, input.customerId),
+					)).filter(
+						(subscription) =>
+							isStripeSubscriptionBillable(subscription) &&
+							isKodySubscription(input.env, subscription),
+					)
+				}),
 			)
-		} catch (error) {
-			throw new AccountDeletionBillingError([
-				...failures,
-				`Stripe subscriptions could not be re-verified: ${getErrorMessage(error)}`,
-			])
+			if (Exit.isFailure(attempt7)) {
+				const error = Cause.squash(attempt7.cause)
+
+				return yield* Effect.fail(
+					new AccountDeletionBillingError([
+						...failures,
+						`Stripe subscriptions could not be re-verified: ${getErrorMessage(error)}`,
+					]),
+				)
+			} else {
+				stillBillable = attempt7.value
+			}
 		}
 		if (stillBillable.length > 0) {
-			throw new AccountDeletionBillingError(failures)
+			return yield* Effect.fail(new AccountDeletionBillingError(failures))
 		}
 		canceled = billable.length
 	}
 
-	await appendEarlierAccountDeletionRefunds({
+	yield* appendEarlierAccountDeletionRefunds({
 		env: input.env,
 		customerId: input.customerId,
 		refunds,
 	})
 	return { canceled, refunds }
-}
+})
 
 /**
  * Best-effort Stripe customer deletion after every subscription is already
@@ -896,247 +1095,363 @@ async function cancelActiveStripeSubscriptions(input: {
  * warning only: nothing bills a customer with no billable subscription, and a
  * deleted Kody account has no path back to this customer id.
  */
-async function deleteStripeCustomer(input: {
-	env: Env
-	customerId: string
-	userId: OwnerId
-	warnings: Array<string>
-}) {
-	try {
-		await deleteCustomer(input.env, input.customerId)
-	} catch (error) {
-		const warning = `Stripe customer cleanup failed during account deletion: ${getErrorMessage(error)}`
-		input.warnings.push(warning)
-		console.error('account_deletion_stripe_cleanup_failed', {
-			userId: input.userId,
-			error,
-		})
-	}
-}
+const deleteStripeCustomer = Effect.fn('account-deletion.deleteStripeCustomer')(
+	function* (input: {
+		env: Env
+		customerId: string
+		userId: OwnerId
+		warnings: Array<string>
+	}) {
+		yield* Effect.gen(function* () {
+			yield* legacy('account-deletion.deleteCustomer', () =>
+				deleteCustomer(input.env, input.customerId),
+			)
+		}).pipe(
+			Effect.catchCause((caughtCause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(caughtCause)
 
-async function clearStorageRunners(input: {
+					const warning = `Stripe customer cleanup failed during account deletion: ${getErrorMessage(error)}`
+					input.warnings.push(warning)
+					console.error('account_deletion_stripe_cleanup_failed', {
+						userId: input.userId,
+						error,
+					})
+				}),
+			),
+		)
+	},
+)
+
+const clearStorageRunners = Effect.fn('account-deletion.clearStorageRunners')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		storageIds: ReadonlyArray<string>
+		warnings: Array<string>
+	}): Effect.fn.Return<number, unknown> {
+		let cleared = 0
+		for (const storageId of input.storageIds) {
+			yield* Effect.gen(function* () {
+				const stub = storageRunnerRpc({
+					env: input.env,
+					userId: input.userId,
+					storageId,
+				})
+				yield* legacy('account-deletion.clearStorage', () =>
+					stub.clearStorage(),
+				)
+				cleared += 1
+			}).pipe(
+				Effect.catchCause((caughtCause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(caughtCause)
+
+						const message = getErrorMessage(error)
+						input.warnings.push(
+							`Storage runner clear failed for ${storageId}: ${message}`,
+						)
+					}),
+				),
+			)
+		}
+		return cleared
+	},
+)
+
+const cancelActiveWorkflowRuns = Effect.fn(
+	'account-deletion.cancelActiveWorkflowRuns',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
-	storageIds: ReadonlyArray<string>
 	warnings: Array<string>
-}): Promise<number> {
-	let cleared = 0
-	for (const storageId of input.storageIds) {
-		try {
-			const stub = storageRunnerRpc({
+}): Effect.fn.Return<boolean, unknown> {
+	return yield* Effect.gen(function* () {
+		yield* legacy('account-deletion.cancelActiveWorkflowRunsForUser', () =>
+			cancelActiveWorkflowRunsForUser({
 				env: input.env,
 				userId: input.userId,
-				storageId,
-			})
-			await stub.clearStorage()
-			cleared += 1
-		} catch (error) {
-			const message = getErrorMessage(error)
-			input.warnings.push(
-				`Storage runner clear failed for ${storageId}: ${message}`,
-			)
-		}
-	}
-	return cleared
-}
-
-async function cancelActiveWorkflowRuns(input: {
-	env: Env
-	userId: OwnerId
-	warnings: Array<string>
-}): Promise<boolean> {
-	try {
-		await cancelActiveWorkflowRunsForUser({
-			env: input.env,
-			userId: input.userId,
-		})
-		return true
-	} catch (error) {
-		input.warnings.push(
-			`Workflow run cancellation failed: ${getErrorMessage(error)}`,
+			}),
 		)
-		return false
-	}
-}
+		return true
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
 
-async function clearRunLog(input: {
-	env: Env
-	userId: OwnerId
-	warnings: Array<string>
-}): Promise<number> {
-	try {
-		if (!(input.env as Partial<Env>).RUN_LOG) {
-			input.warnings.push(
-				'RUN_LOG binding was unavailable; the user run log Durable Object was not purged.',
+				input.warnings.push(
+					`Workflow run cancellation failed: ${getErrorMessage(error)}`,
+				)
+				return false
+			}),
+		),
+	)
+})
+
+const clearRunLog = Effect.fn('account-deletion.clearRunLog')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		warnings: Array<string>
+	}): Effect.fn.Return<number, unknown> {
+		return yield* Effect.gen(function* () {
+			if (!(input.env as Partial<Env>).RUN_LOG) {
+				input.warnings.push(
+					'RUN_LOG binding was unavailable; the user run log Durable Object was not purged.',
+				)
+				return 0
+			}
+			yield* legacy('account-deletion.clearRunRecords', () =>
+				clearRunRecords({ env: input.env, userId: input.userId }),
 			)
-			return 0
-		}
-		await clearRunRecords({ env: input.env, userId: input.userId })
-		return 1
-	} catch (error) {
-		const message = getErrorMessage(error)
-		input.warnings.push(`Run log clear failed: ${message}`)
-		return 0
-	}
-}
+			return 1
+		}).pipe(
+			Effect.catchCause((caughtCause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(caughtCause)
 
-async function purgeUserMeter(input: {
-	env: Env
-	userId: OwnerId
-	warnings: Array<string>
-}): Promise<number> {
-	try {
-		if (!userMeterNamespace(input.env)) {
-			input.warnings.push(
-				'USER_METER binding was unavailable; the user meter Durable Object was not purged.',
+					const message = getErrorMessage(error)
+					input.warnings.push(`Run log clear failed: ${message}`)
+					return 0
+				}),
+			),
+		)
+	},
+)
+
+const purgeUserMeter = Effect.fn('account-deletion.purgeUserMeter')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		warnings: Array<string>
+	}): Effect.fn.Return<number, unknown> {
+		return yield* Effect.gen(function* () {
+			if (!userMeterNamespace(input.env)) {
+				input.warnings.push(
+					'USER_METER binding was unavailable; the user meter Durable Object was not purged.',
+				)
+				return 0
+			}
+			yield* legacy('account-deletion.purge', () =>
+				userMeterRpc({ env: input.env, userId: input.userId }).purge(),
 			)
-			return 0
-		}
-		await userMeterRpc({ env: input.env, userId: input.userId }).purge()
-		return 1
-	} catch (error) {
-		const message = getErrorMessage(error)
-		input.warnings.push(`User meter purge failed: ${message}`)
-		return 0
-	}
-}
+			return 1
+		}).pipe(
+			Effect.catchCause((caughtCause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(caughtCause)
 
-async function purgeStripePlanRefresh(input: {
+					const message = getErrorMessage(error)
+					input.warnings.push(`User meter purge failed: ${message}`)
+					return 0
+				}),
+			),
+		)
+	},
+)
+
+const purgeStripePlanRefresh = Effect.fn(
+	'account-deletion.purgeStripePlanRefresh',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	warnings: Array<string>
-}): Promise<number> {
-	try {
-		const result = await purgeStripePlanRefreshForUser({
-			env: input.env,
-			userId: input.userId,
-		})
+}): Effect.fn.Return<number, unknown> {
+	return yield* Effect.gen(function* () {
+		const result = yield* legacy(
+			'account-deletion.purgeStripePlanRefreshForUser',
+			() =>
+				purgeStripePlanRefreshForUser({
+					env: input.env,
+					userId: input.userId,
+				}),
+		)
 		if (!result.purged) {
 			input.warnings.push(
 				'STRIPE_PLAN_REFRESH binding was unavailable; the user Stripe refresh alarm was not purged.',
 			)
 		}
 		return result.purged ? 1 : 0
-	} catch (error) {
-		const message = getErrorMessage(error)
-		input.warnings.push(`Stripe plan refresh purge failed: ${message}`)
-		return 0
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
 
-async function purgeMailbox(input: {
-	env: Env
-	userId: OwnerId
-	warnings: Array<string>
-}): Promise<number> {
-	try {
-		await mailboxRpc({ env: input.env, userId: input.userId }).purge({
-			ownerId: input.userId,
-		})
-		return 1
-	} catch (error) {
-		const message = getErrorMessage(error)
-		input.warnings.push(`Mailbox purge failed: ${message}`)
-		return 0
-	}
-}
+				const message = getErrorMessage(error)
+				input.warnings.push(`Stripe plan refresh purge failed: ${message}`)
+				return 0
+			}),
+		),
+	)
+})
 
-async function purgeJobManager(input: {
-	env: Env
-	userId: OwnerId
-	warnings: Array<string>
-}): Promise<number> {
-	try {
-		const result = await purgeJobManagerForUser({
-			env: input.env,
-			userId: input.userId,
-		})
-		if (!result.purged) {
-			input.warnings.push(
-				'JOBS service binding was unavailable; the user scheduler Durable Object was not purged.',
+const purgeMailbox = Effect.fn('account-deletion.purgeMailbox')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		warnings: Array<string>
+	}): Effect.fn.Return<number, unknown> {
+		return yield* Effect.gen(function* () {
+			yield* legacy('account-deletion.purge', () =>
+				mailboxRpc({ env: input.env, userId: input.userId }).purge({
+					ownerId: input.userId,
+				}),
 			)
-		}
-		return result.purged ? 1 : 0
-	} catch (error) {
-		const message = getErrorMessage(error)
-		input.warnings.push(`Job manager purge failed: ${message}`)
-		return 0
-	}
-}
+			return 1
+		}).pipe(
+			Effect.catchCause((caughtCause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(caughtCause)
 
-async function purgeRepoSessions(input: {
-	env: Env
-	userId: OwnerId
-	sessions: ReadonlyArray<UserRepoSessionSnapshot>
-	warnings: Array<string>
-}): Promise<number> {
-	let purged = 0
-	for (const session of input.sessions) {
-		try {
-			await repoSessionRpc(input.env, session.id).purgeSession({
-				sessionId: session.id,
-				userId: input.userId,
-			})
-			purged += 1
-		} catch (error) {
-			const message = getErrorMessage(error)
-			input.warnings.push(
-				`Repo session purge failed for ${session.id}: ${message}`,
-			)
-		}
-	}
-	return purged
-}
-
-async function purgeRepoSessionIndex(input: {
-	env: Env
-	userId: OwnerId
-	warnings: Array<string>
-}): Promise<number> {
-	try {
-		await repoSessionIndexRpc({
-			env: input.env,
-			userId: input.userId,
-		}).purge({ ownerId: input.userId })
-		return 1
-	} catch (error) {
-		const message = getErrorMessage(error)
-		input.warnings.push(`Repo session index purge failed: ${message}`)
-		return 0
-	}
-}
-
-async function purgeMcpClientHub(input: {
-	env: Env
-	userId: OwnerId
-	warnings: Array<string>
-}): Promise<number> {
-	// Always purge, even when no mcp_server_settings rows remain: the hub DO
-	// can still hold OAuth tokens and SDK registrations (for example after a
-	// failed add), and those must not survive account deletion.
-	const namespace = input.env.MCP_CLIENT_HUB
-	if (!namespace) {
-		input.warnings.push(
-			'MCP_CLIENT_HUB binding was unavailable; the MCP client hub was not purged.',
+					const message = getErrorMessage(error)
+					input.warnings.push(`Mailbox purge failed: ${message}`)
+					return 0
+				}),
+			),
 		)
-		return 0
-	}
-	try {
-		const stub = namespace.get(
-			namespace.idFromName(mcpClientHubDurableObjectName(input.userId)),
-		) as unknown as {
-			purgeForAccountDeletion: () => Promise<void>
-		}
-		await stub.purgeForAccountDeletion()
-		return 1
-	} catch (error) {
-		const message = getErrorMessage(error)
-		input.warnings.push(`MCP client hub purge failed: ${message}`)
-		return 0
-	}
-}
+	},
+)
 
-async function purgeMcpAgentSessions(input: {
+const purgeJobManager = Effect.fn('account-deletion.purgeJobManager')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		warnings: Array<string>
+	}): Effect.fn.Return<number, unknown> {
+		return yield* Effect.gen(function* () {
+			const result = yield* legacy(
+				'account-deletion.purgeJobManagerForUser',
+				() =>
+					purgeJobManagerForUser({
+						env: input.env,
+						userId: input.userId,
+					}),
+			)
+			if (!result.purged) {
+				input.warnings.push(
+					'JOBS service binding was unavailable; the user scheduler Durable Object was not purged.',
+				)
+			}
+			return result.purged ? 1 : 0
+		}).pipe(
+			Effect.catchCause((caughtCause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(caughtCause)
+
+					const message = getErrorMessage(error)
+					input.warnings.push(`Job manager purge failed: ${message}`)
+					return 0
+				}),
+			),
+		)
+	},
+)
+
+const purgeRepoSessions = Effect.fn('account-deletion.purgeRepoSessions')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		sessions: ReadonlyArray<UserRepoSessionSnapshot>
+		warnings: Array<string>
+	}): Effect.fn.Return<number, unknown> {
+		let purged = 0
+		for (const session of input.sessions) {
+			yield* Effect.gen(function* () {
+				yield* legacy('account-deletion.purgeSession', () =>
+					repoSessionRpc(input.env, session.id).purgeSession({
+						sessionId: session.id,
+						userId: input.userId,
+					}),
+				)
+				purged += 1
+			}).pipe(
+				Effect.catchCause((caughtCause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(caughtCause)
+
+						const message = getErrorMessage(error)
+						input.warnings.push(
+							`Repo session purge failed for ${session.id}: ${message}`,
+						)
+					}),
+				),
+			)
+		}
+		return purged
+	},
+)
+
+const purgeRepoSessionIndex = Effect.fn(
+	'account-deletion.purgeRepoSessionIndex',
+)(function* (input: {
+	env: Env
+	userId: OwnerId
+	warnings: Array<string>
+}): Effect.fn.Return<number, unknown> {
+	return yield* Effect.gen(function* () {
+		yield* legacy('account-deletion.purge', () =>
+			repoSessionIndexRpc({
+				env: input.env,
+				userId: input.userId,
+			}).purge({ ownerId: input.userId }),
+		)
+		return 1
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
+
+				const message = getErrorMessage(error)
+				input.warnings.push(`Repo session index purge failed: ${message}`)
+				return 0
+			}),
+		),
+	)
+})
+
+const purgeMcpClientHub = Effect.fn('account-deletion.purgeMcpClientHub')(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		warnings: Array<string>
+	}): Effect.fn.Return<number, unknown> {
+		// Always purge, even when no mcp_server_settings rows remain: the hub DO
+		// can still hold OAuth tokens and SDK registrations (for example after a
+		// failed add), and those must not survive account deletion.
+		const namespace = input.env.MCP_CLIENT_HUB
+		if (!namespace) {
+			input.warnings.push(
+				'MCP_CLIENT_HUB binding was unavailable; the MCP client hub was not purged.',
+			)
+			return 0
+		}
+		return yield* Effect.gen(function* () {
+			const stub = namespace.get(
+				namespace.idFromName(mcpClientHubDurableObjectName(input.userId)),
+			) as unknown as {
+				purgeForAccountDeletion: () => Promise<void>
+			}
+			yield* legacy('account-deletion.purgeForAccountDeletion', () =>
+				stub.purgeForAccountDeletion(),
+			)
+			return 1
+		}).pipe(
+			Effect.catchCause((caughtCause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(caughtCause)
+
+					const message = getErrorMessage(error)
+					input.warnings.push(`MCP client hub purge failed: ${message}`)
+					return 0
+				}),
+			),
+		)
+	},
+)
+
+const purgeMcpAgentSessions = Effect.fn(
+	'account-deletion.purgeMcpAgentSessions',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	sessions: ReadonlyArray<McpAgentSession>
@@ -1153,129 +1468,184 @@ async function purgeMcpAgentSessions(input: {
 	}
 	let purged = 0
 	for (const session of input.sessions) {
-		try {
+		yield* Effect.gen(function* () {
 			const stub = namespace.get(
 				namespace.idFromString(session.doId),
 			) as unknown as {
 				purgeForAccountDeletion: (payload: { userId: OwnerId }) => Promise<void>
 			}
-			await stub.purgeForAccountDeletion({ userId: input.userId })
-			purged += 1
-		} catch (error) {
-			input.warnings.push(
-				`MCP agent session purge failed for ${session.doId}: ${getErrorMessage(error)}`,
+			yield* legacy('account-deletion.purgeForAccountDeletion', () =>
+				stub.purgeForAccountDeletion({ userId: input.userId }),
 			)
-		}
+			purged += 1
+		}).pipe(
+			Effect.catchCause((caughtCause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(caughtCause)
+
+					input.warnings.push(
+						`MCP agent session purge failed for ${session.doId}: ${getErrorMessage(error)}`,
+					)
+				}),
+			),
+		)
 	}
 	return purged
-}
+})
 
-async function purgePackageRealtimeSessions(input: {
+const purgePackageRealtimeSessions = Effect.fn(
+	'account-deletion.purgePackageRealtimeSessions',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	packages: ReadonlyArray<UserSavedPackageSnapshot>
 	warnings: Array<string>
-}): Promise<number> {
+}): Effect.fn.Return<number, unknown> {
 	let purged = 0
 	for (const savedPackage of input.packages.filter((pkg) => pkg.hasApp)) {
-		try {
-			await packageRealtimeSessionRpc({
-				env: input.env,
-				userId: input.userId,
-				packageId: savedPackage.id,
-				kodyId: savedPackage.kodyId,
-				sourceId: savedPackage.sourceId,
-				baseUrl: 'https://account-deletion.invalid',
-			}).purge()
-			purged += 1
-		} catch (error) {
-			const message = getErrorMessage(error)
-			input.warnings.push(
-				`Package realtime session purge failed for ${savedPackage.id}: ${message}`,
+		yield* Effect.gen(function* () {
+			yield* legacy('account-deletion.purge', () =>
+				packageRealtimeSessionRpc({
+					env: input.env,
+					userId: input.userId,
+					packageId: savedPackage.id,
+					kodyId: savedPackage.kodyId,
+					sourceId: savedPackage.sourceId,
+					baseUrl: 'https://account-deletion.invalid',
+				}).purge(),
 			)
-		}
+			purged += 1
+		}).pipe(
+			Effect.catchCause((caughtCause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(caughtCause)
+
+					const message = getErrorMessage(error)
+					input.warnings.push(
+						`Package realtime session purge failed for ${savedPackage.id}: ${message}`,
+					)
+				}),
+			),
+		)
 	}
 	return purged
-}
+})
 
-async function deleteVectorsByIds(input: {
-	env: Env
-	ids: ReadonlyArray<string>
-	warnings: Array<string>
-}): Promise<number> {
-	if (input.ids.length === 0) return 0
-	const index = getCapabilityVectorIndex(input.env)
-	if (!index) {
-		input.warnings.push(
-			`CAPABILITY_VECTOR_INDEX binding was unavailable; ${input.ids.length} user vector(s) were not removed.`,
-		)
-		return 0
-	}
-	let deleted = 0
-	const batchSize = 100
-	for (let offset = 0; offset < input.ids.length; offset += batchSize) {
-		const batch = input.ids.slice(offset, offset + batchSize)
-		try {
-			await index.deleteByIds(batch)
-			deleted += batch.length
-		} catch (error) {
-			const message = getErrorMessage(error)
-			input.warnings.push(`Vectorize deleteByIds batch failed: ${message}`)
+const deleteVectorsByIds = Effect.fn('account-deletion.deleteVectorsByIds')(
+	function* (input: {
+		env: Env
+		ids: ReadonlyArray<string>
+		warnings: Array<string>
+	}): Effect.fn.Return<number, unknown> {
+		if (input.ids.length === 0) return 0
+		const index = getCapabilityVectorIndex(input.env)
+		if (!index) {
+			input.warnings.push(
+				`CAPABILITY_VECTOR_INDEX binding was unavailable; ${input.ids.length} user vector(s) were not removed.`,
+			)
+			return 0
 		}
-	}
-	return deleted
-}
+		let deleted = 0
+		const batchSize = 100
+		for (let offset = 0; offset < input.ids.length; offset += batchSize) {
+			const batch = input.ids.slice(offset, offset + batchSize)
+			yield* Effect.gen(function* () {
+				yield* legacy('account-deletion.deleteByIds', () =>
+					index.deleteByIds(batch),
+				)
+				deleted += batch.length
+			}).pipe(
+				Effect.catchCause((caughtCause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(caughtCause)
 
-async function deleteKvKeys(input: {
-	kv: KVNamespace
-	keys: ReadonlyArray<string>
-	warnings: Array<string>
-}): Promise<number> {
-	let deleted = 0
-	for (const key of input.keys) {
-		try {
-			await input.kv.delete(key)
-			deleted += 1
-		} catch (error) {
-			const message = getErrorMessage(error)
-			input.warnings.push(`KV delete failed for ${key}: ${message}`)
+						const message = getErrorMessage(error)
+						input.warnings.push(
+							`Vectorize deleteByIds batch failed: ${message}`,
+						)
+					}),
+				),
+			)
 		}
-	}
-	return deleted
-}
+		return deleted
+	},
+)
 
-async function deleteR2Objects(input: {
-	blobs: R2Bucket
-	keys: ReadonlyArray<string>
-	label: string
-	warnings: Array<string>
-}): Promise<{ deleted: number; complete: boolean }> {
-	let deleted = 0
-	let complete = true
-	for (const key of input.keys) {
-		try {
-			await input.blobs.delete(key)
-			deleted += 1
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error)
-			input.warnings.push(`${input.label} delete failed for ${key}: ${message}`)
-			complete = false
+const deleteKvKeys = Effect.fn('account-deletion.deleteKvKeys')(
+	function* (input: {
+		kv: KVNamespace
+		keys: ReadonlyArray<string>
+		warnings: Array<string>
+	}): Effect.fn.Return<number, unknown> {
+		let deleted = 0
+		for (const key of input.keys) {
+			yield* Effect.gen(function* () {
+				yield* callKv('account-deletion.delete', () =>
+					input.kv.delete(key),
+				).pipe(Effect.mapError(outboundCause))
+				deleted += 1
+			}).pipe(
+				Effect.catchCause((caughtCause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(caughtCause)
+
+						const message = getErrorMessage(error)
+						input.warnings.push(`KV delete failed for ${key}: ${message}`)
+					}),
+				),
+			)
 		}
-	}
-	return { deleted, complete }
-}
+		return deleted
+	},
+)
+
+const deleteR2Objects = Effect.fn('account-deletion.deleteR2Objects')(
+	function* (input: {
+		blobs: R2Bucket
+		keys: ReadonlyArray<string>
+		label: string
+		warnings: Array<string>
+	}): Effect.fn.Return<{ deleted: number; complete: boolean }, unknown> {
+		let deleted = 0
+		let complete = true
+		for (const key of input.keys) {
+			yield* Effect.gen(function* () {
+				yield* r2('account-deletion.delete', () =>
+					input.blobs.delete(key),
+				).pipe(Effect.mapError(outboundCause))
+				deleted += 1
+			}).pipe(
+				Effect.catchCause((caughtCause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(caughtCause)
+
+						const message =
+							error instanceof Error ? error.message : String(error)
+						input.warnings.push(
+							`${input.label} delete failed for ${key}: ${message}`,
+						)
+						complete = false
+					}),
+				),
+			)
+		}
+		return { deleted, complete }
+	},
+)
 
 type AccountEmailCleanupOutcome = {
 	deletedEmailBlobs: number
 	emailCleanupComplete: boolean
 }
 
-async function cleanupAccountEmailBlobs(input: {
+const cleanupAccountEmailBlobs = Effect.fn(
+	'account-deletion.cleanupAccountEmailBlobs',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	r2Objects: ReadonlyArray<AccountR2ObjectRef>
 	warnings: Array<string>
-}): Promise<AccountEmailCleanupOutcome> {
+}): Effect.fn.Return<AccountEmailCleanupOutcome, unknown> {
 	const emailBlobs = input.env.EMAIL_BLOBS
 	if (!emailBlobs) {
 		input.warnings.push(
@@ -1286,16 +1656,25 @@ async function cleanupAccountEmailBlobs(input: {
 
 	let deletedEmailBlobs = 0
 	let emailCleanupComplete = true
-	try {
-		deletedEmailBlobs = await deleteAccountEmailBlobPrefixes({
-			bucket: emailBlobs,
-			stableUserId: input.userId,
-		})
-	} catch (error) {
-		input.warnings.push(getErrorMessage(error))
-		emailCleanupComplete = false
+	{
+		const attempt24 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* deleteAccountEmailBlobPrefixes({
+					bucket: emailBlobs,
+					stableUserId: input.userId,
+				})
+			}),
+		)
+		if (Exit.isFailure(attempt24)) {
+			const error = Cause.squash(attempt24.cause)
+
+			input.warnings.push(getErrorMessage(error))
+			emailCleanupComplete = false
+		} else {
+			deletedEmailBlobs = attempt24.value
+		}
 	}
-	const exactDeletes = await deleteR2Objects({
+	const exactDeletes = yield* deleteR2Objects({
 		blobs: emailBlobs,
 		keys: input.r2Objects
 			.filter((object) => object.binding === 'EMAIL_BLOBS')
@@ -1313,69 +1692,102 @@ async function cleanupAccountEmailBlobs(input: {
 		deletedEmailBlobs,
 		emailCleanupComplete: emailCleanupComplete && exactDeletes.complete,
 	}
-}
+})
 
-async function listKvKeysByPrefix(input: {
-	kv: KVNamespace
-	prefixes: ReadonlyArray<string>
-	warnings: Array<string>
-}) {
-	const keys = new Set<string>()
-	if (typeof input.kv.list !== 'function') return keys
-	for (const prefix of input.prefixes) {
-		let cursor: string | undefined
-		do {
-			try {
-				const result = await input.kv.list({
-					prefix,
-					cursor,
-				})
-				for (const key of result.keys) {
-					keys.add(key.name)
-				}
-				cursor = result.list_complete ? undefined : result.cursor
-			} catch (error) {
+const listKvKeysByPrefix = Effect.fn('account-deletion.listKvKeysByPrefix')(
+	function* (input: {
+		kv: KVNamespace
+		prefixes: ReadonlyArray<string>
+		warnings: Array<string>
+	}) {
+		const keys = new Set<string>()
+		if (typeof input.kv.list !== 'function') return keys
+		for (const prefix of input.prefixes) {
+			let cursor: string | undefined
+			do {
+				yield* Effect.gen(function* () {
+					const result = yield* callKv('account-deletion.list', () =>
+						input.kv.list({
+							prefix,
+							cursor,
+						}),
+					).pipe(Effect.mapError(outboundCause))
+					for (const key of result.keys) {
+						keys.add(key.name)
+					}
+					cursor = result.list_complete ? undefined : result.cursor
+				}).pipe(
+					Effect.catchCause((caughtCause) =>
+						Effect.sync(() => {
+							const error = Cause.squash(caughtCause)
+
+							const message = getErrorMessage(error)
+							input.warnings.push(
+								`KV prefix listing failed for ${prefix}: ${message}`,
+							)
+							cursor = undefined
+						}),
+					),
+				)
+			} while (cursor)
+		}
+		return keys
+	},
+)
+
+const deletePackageSkillsIndexCache = Effect.fn(
+	'account-deletion.deletePackageSkillsIndexCache',
+)(function* (input: { env: Env; userId: OwnerId; warnings: Array<string> }) {
+	let deleted = 0
+	{
+		const attempt26 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* legacy(
+					'account-deletion.deleteAllPackageSkillsIndexEntriesForUser',
+					() =>
+						deleteAllPackageSkillsIndexEntriesForUser({
+							env: input.env,
+							userId: input.userId,
+						}),
+				)
+			}),
+		)
+		if (Exit.isFailure(attempt26)) {
+			const error = Cause.squash(attempt26.cause)
+
+			const message = getErrorMessage(error)
+			input.warnings.push(`Package skills index KV cleanup failed: ${message}`)
+		} else {
+			deleted = attempt26.value
+		}
+	}
+	yield* Effect.gen(function* () {
+		yield* legacy(
+			'account-deletion.deletePackageSubscriptionTopicCacheForUser',
+			() =>
+				deletePackageSubscriptionTopicCacheForUser({
+					env: input.env,
+					userId: input.userId,
+				}),
+		)
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
+
 				const message = getErrorMessage(error)
 				input.warnings.push(
-					`KV prefix listing failed for ${prefix}: ${message}`,
+					`Package subscription topic map KV cleanup failed: ${message}`,
 				)
-				cursor = undefined
-			}
-		} while (cursor)
-	}
-	return keys
-}
-
-async function deletePackageSkillsIndexCache(input: {
-	env: Env
-	userId: OwnerId
-	warnings: Array<string>
-}) {
-	let deleted = 0
-	try {
-		deleted = await deleteAllPackageSkillsIndexEntriesForUser({
-			env: input.env,
-			userId: input.userId,
-		})
-	} catch (error) {
-		const message = getErrorMessage(error)
-		input.warnings.push(`Package skills index KV cleanup failed: ${message}`)
-	}
-	try {
-		await deletePackageSubscriptionTopicCacheForUser({
-			env: input.env,
-			userId: input.userId,
-		})
-	} catch (error) {
-		const message = getErrorMessage(error)
-		input.warnings.push(
-			`Package subscription topic map KV cleanup failed: ${message}`,
-		)
-	}
+			}),
+		),
+	)
 	return deleted
-}
+})
 
-async function deleteUserScopedRowsAndUser(input: {
+const deleteUserScopedRowsAndUser = Effect.fn(
+	'account-deletion.deleteUserScopedRowsAndUser',
+)(function* (input: {
 	env: Env
 	mcpUserId: OwnerId
 	dbUserId: number
@@ -1383,10 +1795,13 @@ async function deleteUserScopedRowsAndUser(input: {
 	personUserId?: string
 	/** When true, delete a soft-deleted users row (purge lane). */
 	allowSoftDeletedUser?: boolean
-}): Promise<{
-	deletedRowCounts: Record<string, number>
-	updatedRowCounts: Record<string, number>
-}> {
+}): Effect.fn.Return<
+	{
+		deletedRowCounts: Record<string, number>
+		updatedRowCounts: Record<string, number>
+	},
+	unknown
+> {
 	const deletedRowCounts: Record<string, number> = {}
 	const updatedRowCounts: Record<string, number> = {}
 	function recordDeleted(tableName: string, changes: number | undefined) {
@@ -1415,10 +1830,12 @@ async function deleteUserScopedRowsAndUser(input: {
 			? `DELETE FROM users WHERE id = ? AND deleted_at IS NOT NULL`
 			: `DELETE FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
 	).bind(input.dbUserId)
-	const results = await input.env.APP_DB.batch([
-		...operations.map((operation) => operation.statement),
-		userStatement,
-	])
+	const results = yield* d1('account-deletion.batch', () =>
+		input.env.APP_DB.batch([
+			...operations.map((operation) => operation.statement),
+			userStatement,
+		]),
+	).pipe(Effect.mapError(outboundCause))
 	for (const [index, operation] of operations.entries()) {
 		const changes = results[index]?.meta.changes
 		if (operation.match.mutation.kind === 'delete') {
@@ -1430,7 +1847,7 @@ async function deleteUserScopedRowsAndUser(input: {
 	deletedRowCounts.users = results.at(-1)?.meta.changes ?? 0
 	invalidatePackageAppOwnerCache({ stableUserId: input.mcpUserId })
 	return { deletedRowCounts, updatedRowCounts }
-}
+})
 
 function emptyAccountDeletionResult(
 	warnings: Array<string>,
@@ -1464,113 +1881,132 @@ function emptyAccountDeletionResult(
  * Omit `dbUserId` for team orgs (no person row). Inventory still enumerates
  * owner-scoped KV/R2/Vectorize/Artifacts/DO surfaces keyed by `ownerId`.
  */
-export async function purgeOwnerOutOfBandSurfaces(input: {
+export const purgeOwnerOutOfBandSurfaces = Effect.fn(
+	'account-deletion.purgeOwnerOutOfBandSurfaces',
+)(function* (input: {
 	env: AccountDeletionEnv
 	ownerId: OwnerId
 	dbUserId?: number
-}): Promise<AccountDeletionResult> {
+}): Effect.fn.Return<AccountDeletionResult, unknown> {
 	const warnings: Array<string> = []
 	const result = emptyAccountDeletionResult(warnings)
 	const dbUserId = input.dbUserId ?? -1
 
-	const inventory = await collectUserDeletionInventory({
+	const inventory = yield* collectUserDeletionInventory({
 		env: input.env,
 		userId: input.ownerId,
 		dbUserId,
 		warnings,
 	})
 
-	const workflowRunsCancelled = await cancelActiveWorkflowRuns({
+	const workflowRunsCancelled = yield* cancelActiveWorkflowRuns({
 		env: input.env,
 		userId: input.ownerId,
 		warnings,
 	})
 	if (!workflowRunsCancelled) {
-		throw new AccountDeletionCleanupError(warnings, result)
+		return yield* Effect.fail(new AccountDeletionCleanupError(warnings, result))
 	}
 
-	result.deletedVectors = await deleteVectorsByIds({
+	result.deletedVectors = yield* deleteVectorsByIds({
 		env: input.env,
 		ids: inventory.vectorIds,
 		warnings,
 	})
 
-	result.deletedArtifactRepos = await cleanupAllUserArtifactRepos({
-		env: input.env,
-		userId: input.ownerId,
-		warnings,
-	}).catch((error) => {
-		const message = getErrorMessage(error)
-		warnings.push(`Artifact repo cleanup failed unexpectedly: ${message}`)
-		return 0
-	})
+	result.deletedArtifactRepos = yield* legacy(
+		'account-deletion.cleanupAllUserArtifactRepos',
+		() =>
+			cleanupAllUserArtifactRepos({
+				env: input.env,
+				userId: input.ownerId,
+				warnings,
+			}),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				const message = getErrorMessage(error)
+				warnings.push(`Artifact repo cleanup failed unexpectedly: ${message}`)
+				return 0
+			}),
+		),
+	)
 
 	if (input.env.FILE_STORE) {
-		try {
-			await fileStoreRpc(input.env, input.ownerId).purge(input.ownerId)
+		yield* Effect.gen(function* () {
+			yield* legacy('account-deletion.purge', () =>
+				fileStoreRpc(input.env, input.ownerId).purge(input.ownerId),
+			)
 			result.clearedDurableObjects.fileStores = 1
-		} catch (error) {
-			warnings.push(`File store purge failed: ${getErrorMessage(error)}`)
-			throw new AccountDeletionCleanupError(warnings, result)
-		}
+		}).pipe(
+			Effect.catchCause((caughtCause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(caughtCause)
+
+					warnings.push(`File store purge failed: ${getErrorMessage(error)}`)
+					return yield* Effect.fail(
+						new AccountDeletionCleanupError(warnings, result),
+					)
+				}),
+			),
+		)
 	}
 
-	result.clearedDurableObjects.repoSessions = await purgeRepoSessions({
+	result.clearedDurableObjects.repoSessions = yield* purgeRepoSessions({
 		env: input.env,
 		userId: input.ownerId,
 		sessions: inventory.repoSessions,
 		warnings,
 	})
-	result.clearedDurableObjects.repoSessionIndexes = await purgeRepoSessionIndex(
-		{
+	result.clearedDurableObjects.repoSessionIndexes =
+		yield* purgeRepoSessionIndex({
 			env: input.env,
 			userId: input.ownerId,
 			warnings,
-		},
-	)
-	result.clearedDurableObjects.mcpClientHubs = await purgeMcpClientHub({
+		})
+	result.clearedDurableObjects.mcpClientHubs = yield* purgeMcpClientHub({
 		env: input.env,
 		userId: input.ownerId,
 		warnings,
 	})
-	result.clearedDurableObjects.mcpAgentSessions = await purgeMcpAgentSessions({
+	result.clearedDurableObjects.mcpAgentSessions = yield* purgeMcpAgentSessions({
 		env: input.env,
 		userId: input.ownerId,
 		sessions: inventory.mcpAgentSessions,
 		warnings,
 	})
 	result.clearedDurableObjects.packageRealtimeSessions =
-		await purgePackageRealtimeSessions({
+		yield* purgePackageRealtimeSessions({
 			env: input.env,
 			userId: input.ownerId,
 			packages: inventory.savedPackages,
 			warnings,
 		})
-	result.clearedDurableObjects.storageRunners = await clearStorageRunners({
+	result.clearedDurableObjects.storageRunners = yield* clearStorageRunners({
 		env: input.env,
 		userId: input.ownerId,
 		storageIds: inventory.storageIds,
 		warnings,
 	})
-	result.clearedDurableObjects.runLogs = await clearRunLog({
+	result.clearedDurableObjects.runLogs = yield* clearRunLog({
 		env: input.env,
 		userId: input.ownerId,
 		warnings,
 	})
-	result.clearedDurableObjects.userMeters = await purgeUserMeter({
+	result.clearedDurableObjects.userMeters = yield* purgeUserMeter({
 		env: input.env,
 		userId: input.ownerId,
 		warnings,
 	})
 	result.clearedDurableObjects.stripePlanRefreshes =
-		await purgeStripePlanRefresh({
+		yield* purgeStripePlanRefresh({
 			env: input.env,
 			userId: input.ownerId,
 			warnings,
 		})
 
 	if (input.env.BUNDLE_ARTIFACTS_KV) {
-		const sourceSnapshotKeys = await listKvKeysByPrefix({
+		const sourceSnapshotKeys = yield* listKvKeysByPrefix({
 			kv: input.env.BUNDLE_ARTIFACTS_KV,
 			prefixes: [
 				...inventory.sourceSnapshots.flatMap((source) => [
@@ -1592,14 +2028,14 @@ export async function purgeOwnerOutOfBandSurfaces(input: {
 			warnings,
 		})
 		result.deletedKvKeys =
-			(await deleteKvKeys({
+			(yield* deleteKvKeys({
 				kv: input.env.BUNDLE_ARTIFACTS_KV,
 				keys: Array.from(
 					new Set([...inventory.bundleKvKeys, ...sourceSnapshotKeys]),
 				),
 				warnings,
 			})) +
-			(await deletePackageSkillsIndexCache({
+			(yield* deletePackageSkillsIndexCache({
 				env: input.env,
 				userId: input.ownerId,
 				warnings,
@@ -1613,17 +2049,23 @@ export async function purgeOwnerOutOfBandSurfaces(input: {
 		)
 	}
 
-	try {
-		result.deletedCommunityAssets = await deleteAccountCommunityAssetPrefixes({
+	yield* Effect.gen(function* () {
+		result.deletedCommunityAssets = yield* deleteAccountCommunityAssetPrefixes({
 			bucket: input.env.COMMUNITY_ASSETS,
 			stableUserId: input.ownerId,
 			listingIds: inventory.communityListings.map((listing) => listing.id),
 			repoIds: inventory.sourceSnapshots.map((source) => source.repoId),
 		})
-	} catch (error) {
-		warnings.push(getErrorMessage(error))
-	}
-	const emailCleanup = await cleanupAccountEmailBlobs({
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
+
+				warnings.push(getErrorMessage(error))
+			}),
+		),
+	)
+	const emailCleanup = yield* cleanupAccountEmailBlobs({
 		env: input.env,
 		userId: input.ownerId,
 		r2Objects: inventory.r2Objects,
@@ -1631,20 +2073,28 @@ export async function purgeOwnerOutOfBandSurfaces(input: {
 	})
 	result.deletedEmailBlobs = emailCleanup.deletedEmailBlobs
 	if (input.env.OPERATOR_BACKUPS) {
-		try {
-			await deleteOrgTransferBackupsForOwner({
-				bucket: input.env.OPERATOR_BACKUPS,
-				ownerId: input.ownerId,
-			})
-		} catch (error) {
-			warnings.push(
-				`Org transfer backup cleanup failed: ${getErrorMessage(error)}`,
+		yield* Effect.gen(function* () {
+			yield* legacy('account-deletion.deleteOrgTransferBackupsForOwner', () =>
+				deleteOrgTransferBackupsForOwner({
+					bucket: input.env.OPERATOR_BACKUPS,
+					ownerId: input.ownerId,
+				}),
 			)
-		}
+		}).pipe(
+			Effect.catchCause((caughtCause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(caughtCause)
+
+					warnings.push(
+						`Org transfer backup cleanup failed: ${getErrorMessage(error)}`,
+					)
+				}),
+			),
+		)
 	}
 
 	if (emailCleanup.emailCleanupComplete && warnings.length === 0) {
-		result.clearedDurableObjects.mailboxes = await purgeMailbox({
+		result.clearedDurableObjects.mailboxes = yield* purgeMailbox({
 			env: input.env,
 			userId: input.ownerId,
 			warnings,
@@ -1652,20 +2102,20 @@ export async function purgeOwnerOutOfBandSurfaces(input: {
 	}
 
 	if (warnings.length > 0) {
-		throw new AccountDeletionCleanupError(warnings, result)
+		return yield* Effect.fail(new AccountDeletionCleanupError(warnings, result))
 	}
 
-	result.clearedDurableObjects.jobManagers = await purgeJobManager({
+	result.clearedDurableObjects.jobManagers = yield* purgeJobManager({
 		env: input.env,
 		userId: input.ownerId,
 		warnings,
 	})
 	if (warnings.length > 0) {
-		throw new AccountDeletionCleanupError(warnings, result)
+		return yield* Effect.fail(new AccountDeletionCleanupError(warnings, result))
 	}
 
 	return result
-}
+})
 
 /**
  * Orchestrate a full per-user data cleanup. The caller is responsible for
@@ -1683,7 +2133,9 @@ export async function purgeOwnerOutOfBandSurfaces(input: {
  *      TTL-owned omission and does not participate in this gate.
  *   5. Atomically delete user-scoped D1 rows and the user row in one batch.
  */
-export async function deleteUserAccount(input: {
+export const deleteUserAccount = Effect.fn(
+	'account-deletion.deleteUserAccount',
+)(function* (input: {
 	env: AccountDeletionEnv
 	dbUserId: number
 	/**
@@ -1708,7 +2160,7 @@ export async function deleteUserAccount(input: {
 	 * through the guest alias, so they must survive the deletion.
 	 */
 	keepOAuthGrants?: boolean
-}): Promise<AccountDeletionResult> {
+}): Effect.fn.Return<AccountDeletionResult, unknown> {
 	const personUserId = input.personUserId ?? input.mcpUserId
 	const purgeSoftDeleted = input.purgeSoftDeleted === true
 	let marked: {
@@ -1718,47 +2170,58 @@ export async function deleteUserAccount(input: {
 		deletingAt: string
 	}
 	if (purgeSoftDeleted) {
-		const tombstone = await input.env.APP_DB.prepare(
-			`SELECT deleting_at
+		const tombstone = yield* d1('account-deletion.first', () =>
+			input.env.APP_DB.prepare(
+				`SELECT deleting_at
 			 FROM users
 			 WHERE id = ? AND deleted_at IS NOT NULL`,
-		)
-			.bind(input.dbUserId)
-			.first<{ deleting_at: string | null }>()
+			)
+				.bind(input.dbUserId)
+				.first<{ deleting_at: string | null }>(),
+		).pipe(Effect.mapError(outboundCause))
 		if (!tombstone) {
-			throw new Error(
-				`Account ${input.mcpUserId} is not soft-deleted for purge.`,
+			return yield* Effect.fail(
+				new Error(`Account ${input.mcpUserId} is not soft-deleted for purge.`),
 			)
 		}
 		marked = {
 			leaseCount: 0,
 			created: false,
-			deletingAt: tombstone.deleting_at ?? new Date().toISOString(),
+			deletingAt:
+				tombstone.deleting_at ?? (yield* DateTime.nowAsDate).toISOString(),
 		}
 	} else {
 		// A soft-deleted person's team orgs were settled by the soft delete.
 		// Every other caller must settle them first; see
 		// docs/contributing/architecture/data-storage/account-lifecycle.md.
-		await assertPersonHardDeleteLeavesNoTeamOrgBehind({
-			db: input.env.APP_DB,
-			userId: personUserId as OwnerId,
-			personalOrgId: input.mcpUserId,
-		})
-		marked = await markAccountDeleting({
-			db: input.env.APP_DB,
-			dbUserId: input.dbUserId,
-			env: input.env,
-		})
+		yield* legacy(
+			'account-deletion.assertPersonHardDeleteLeavesNoTeamOrgBehind',
+			() =>
+				assertPersonHardDeleteLeavesNoTeamOrgBehind({
+					db: input.env.APP_DB,
+					userId: personUserId as OwnerId,
+					personalOrgId: input.mcpUserId,
+				}),
+		)
+		marked = yield* legacy('account-deletion.markAccountDeleting', () =>
+			markAccountDeleting({
+				db: input.env.APP_DB,
+				dbUserId: input.dbUserId,
+				env: input.env,
+			}),
+		)
 		if (marked.leaseCount > 0) {
 			if (marked.created) {
-				await abortAccountDeleting({
-					db: input.env.APP_DB,
-					dbUserId: input.dbUserId,
-					env: input.env,
-					expectedDeletingAt: marked.deletingAt,
-				})
+				yield* legacy('account-deletion.abortAccountDeleting', () =>
+					abortAccountDeleting({
+						db: input.env.APP_DB,
+						dbUserId: input.dbUserId,
+						env: input.env,
+						expectedDeletingAt: marked.deletingAt,
+					}),
+				)
 			}
-			throw accountDeletionWritersActive(marked)
+			return yield* Effect.fail(accountDeletionWritersActive(marked))
 		}
 	}
 	const warnings: Array<string> = []
@@ -1781,150 +2244,187 @@ export async function deleteUserAccount(input: {
 	}
 
 	let inventory: UserDeletionInventory
-	try {
-		inventory = await collectUserDeletionInventory({
-			env: input.env,
-			userId: input.mcpUserId,
-			dbUserId: input.dbUserId,
-			warnings,
-		})
-	} catch (error) {
-		if (error instanceof AccountDeletionInventoryError && marked.created) {
-			await abortAccountDeleting({
-				db: input.env.APP_DB,
-				dbUserId: input.dbUserId,
-				env: input.env,
-				expectedDeletingAt: marked.deletingAt,
-			})
+	{
+		const attempt31 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* collectUserDeletionInventory({
+					env: input.env,
+					userId: input.mcpUserId,
+					dbUserId: input.dbUserId,
+					warnings,
+				})
+			}),
+		)
+		if (Exit.isFailure(attempt31)) {
+			const error = Cause.squash(attempt31.cause)
+
+			if (error instanceof AccountDeletionInventoryError && marked.created) {
+				yield* legacy('account-deletion.abortAccountDeleting', () =>
+					abortAccountDeleting({
+						db: input.env.APP_DB,
+						dbUserId: input.dbUserId,
+						env: input.env,
+						expectedDeletingAt: marked.deletingAt,
+					}),
+				)
+			}
+			return yield* Effect.fail(error)
+		} else {
+			inventory = attempt31.value
 		}
-		throw error
 	}
 
 	// Billing is a precondition of deletion, checked before anything
 	// destructive: if Stripe cannot refund unused time or confirm every
 	// subscription is canceled the account (and its portal access) must survive
 	// so the customer is not billed for an account that no longer exists.
-	if (inventory.stripeCustomerId) {
-		try {
-			const billing = await cancelActiveStripeSubscriptions({
+	const stripeCustomerId = inventory.stripeCustomerId
+	if (stripeCustomerId) {
+		yield* Effect.gen(function* () {
+			const billing = yield* cancelActiveStripeSubscriptions({
 				env: input.env,
-				customerId: inventory.stripeCustomerId,
+				customerId: stripeCustomerId,
 				email: inventory.email,
 			})
 			result.stripeRefunds = billing.refunds
-		} catch (error) {
-			if (error instanceof AccountDeletionBillingError) {
-				console.error('account_deletion_billing_cancel_failed', {
-					userId: input.mcpUserId,
-					billingErrors: error.billingErrors,
-				})
-				if (marked.created) {
-					await abortAccountDeleting({
-						db: input.env.APP_DB,
-						dbUserId: input.dbUserId,
-						env: input.env,
-						expectedDeletingAt: marked.deletingAt,
-					})
-				}
-			}
-			throw error
-		}
+		}).pipe(
+			Effect.catchCause((caughtCause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(caughtCause)
+
+					if (error instanceof AccountDeletionBillingError) {
+						console.error('account_deletion_billing_cancel_failed', {
+							userId: input.mcpUserId,
+							billingErrors: error.billingErrors,
+						})
+						if (marked.created) {
+							yield* legacy('account-deletion.abortAccountDeleting', () =>
+								abortAccountDeleting({
+									db: input.env.APP_DB,
+									dbUserId: input.dbUserId,
+									env: input.env,
+									expectedDeletingAt: marked.deletingAt,
+								}),
+							)
+						}
+					}
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
 	}
 
 	// Stop running package workflows before purging the storage their steps
 	// write to. On failure, stop with the deletion fence held and nothing
 	// purged: RunLog is the only index of the user's workflow instances, so a
 	// retry needs it to find and terminate them.
-	const workflowRunsCancelled = await cancelActiveWorkflowRuns({
+	const workflowRunsCancelled = yield* cancelActiveWorkflowRuns({
 		env: input.env,
 		userId: input.mcpUserId,
 		warnings,
 	})
 	if (!workflowRunsCancelled) {
-		throw new AccountDeletionCleanupError(warnings, result)
+		return yield* Effect.fail(new AccountDeletionCleanupError(warnings, result))
 	}
 
-	result.deletedVectors = await deleteVectorsByIds({
+	result.deletedVectors = yield* deleteVectorsByIds({
 		env: input.env,
 		ids: inventory.vectorIds,
 		warnings,
 	})
 
-	result.deletedArtifactRepos = await cleanupAllUserArtifactRepos({
-		env: input.env,
-		userId: input.mcpUserId,
-		warnings,
-	}).catch((error) => {
-		const message = getErrorMessage(error)
-		warnings.push(`Artifact repo cleanup failed unexpectedly: ${message}`)
-		return 0
-	})
+	result.deletedArtifactRepos = yield* legacy(
+		'account-deletion.cleanupAllUserArtifactRepos',
+		() =>
+			cleanupAllUserArtifactRepos({
+				env: input.env,
+				userId: input.mcpUserId,
+				warnings,
+			}),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				const message = getErrorMessage(error)
+				warnings.push(`Artifact repo cleanup failed unexpectedly: ${message}`)
+				return 0
+			}),
+		),
+	)
 
 	if (input.env.FILE_STORE) {
-		try {
-			await fileStoreRpc(input.env, input.mcpUserId).purge(input.mcpUserId)
+		yield* Effect.gen(function* () {
+			yield* legacy('account-deletion.purge', () =>
+				fileStoreRpc(input.env, input.mcpUserId).purge(input.mcpUserId),
+			)
 			result.clearedDurableObjects.fileStores = 1
-		} catch (error) {
-			warnings.push(`File store purge failed: ${getErrorMessage(error)}`)
-			throw new AccountDeletionCleanupError(warnings, result)
-		}
+		}).pipe(
+			Effect.catchCause((caughtCause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(caughtCause)
+
+					warnings.push(`File store purge failed: ${getErrorMessage(error)}`)
+					return yield* Effect.fail(
+						new AccountDeletionCleanupError(warnings, result),
+					)
+				}),
+			),
+		)
 	}
 
-	result.clearedDurableObjects.repoSessions = await purgeRepoSessions({
+	result.clearedDurableObjects.repoSessions = yield* purgeRepoSessions({
 		env: input.env,
 		userId: input.mcpUserId,
 		sessions: inventory.repoSessions,
 		warnings,
 	})
-	result.clearedDurableObjects.repoSessionIndexes = await purgeRepoSessionIndex(
-		{
+	result.clearedDurableObjects.repoSessionIndexes =
+		yield* purgeRepoSessionIndex({
 			env: input.env,
 			userId: input.mcpUserId,
 			warnings,
-		},
-	)
-	result.clearedDurableObjects.mcpClientHubs = await purgeMcpClientHub({
+		})
+	result.clearedDurableObjects.mcpClientHubs = yield* purgeMcpClientHub({
 		env: input.env,
 		userId: input.mcpUserId,
 		warnings,
 	})
-	result.clearedDurableObjects.mcpAgentSessions = await purgeMcpAgentSessions({
+	result.clearedDurableObjects.mcpAgentSessions = yield* purgeMcpAgentSessions({
 		env: input.env,
 		userId: input.mcpUserId,
 		sessions: inventory.mcpAgentSessions,
 		warnings,
 	})
 	result.clearedDurableObjects.packageRealtimeSessions =
-		await purgePackageRealtimeSessions({
+		yield* purgePackageRealtimeSessions({
 			env: input.env,
 			userId: input.mcpUserId,
 			packages: inventory.savedPackages,
 			warnings,
 		})
-	result.clearedDurableObjects.storageRunners = await clearStorageRunners({
+	result.clearedDurableObjects.storageRunners = yield* clearStorageRunners({
 		env: input.env,
 		userId: input.mcpUserId,
 		storageIds: inventory.storageIds,
 		warnings,
 	})
-	result.clearedDurableObjects.runLogs = await clearRunLog({
+	result.clearedDurableObjects.runLogs = yield* clearRunLog({
 		env: input.env,
 		userId: input.mcpUserId,
 		warnings,
 	})
-	result.clearedDurableObjects.userMeters = await purgeUserMeter({
+	result.clearedDurableObjects.userMeters = yield* purgeUserMeter({
 		env: input.env,
 		userId: input.mcpUserId,
 		warnings,
 	})
 	result.clearedDurableObjects.stripePlanRefreshes =
-		await purgeStripePlanRefresh({
+		yield* purgeStripePlanRefresh({
 			env: input.env,
 			userId: input.mcpUserId,
 			warnings,
 		})
 	if (input.env.BUNDLE_ARTIFACTS_KV) {
-		const sourceSnapshotKeys = await listKvKeysByPrefix({
+		const sourceSnapshotKeys = yield* listKvKeysByPrefix({
 			kv: input.env.BUNDLE_ARTIFACTS_KV,
 			prefixes: [
 				...inventory.sourceSnapshots.flatMap((source) => [
@@ -1951,14 +2451,14 @@ export async function deleteUserAccount(input: {
 			warnings,
 		})
 		result.deletedKvKeys =
-			(await deleteKvKeys({
+			(yield* deleteKvKeys({
 				kv: input.env.BUNDLE_ARTIFACTS_KV,
 				keys: Array.from(
 					new Set([...inventory.bundleKvKeys, ...sourceSnapshotKeys]),
 				),
 				warnings,
 			})) +
-			(await deletePackageSkillsIndexCache({
+			(yield* deletePackageSkillsIndexCache({
 				env: input.env,
 				userId: input.mcpUserId,
 				warnings,
@@ -1972,17 +2472,23 @@ export async function deleteUserAccount(input: {
 		)
 	}
 
-	try {
-		result.deletedCommunityAssets = await deleteAccountCommunityAssetPrefixes({
+	yield* Effect.gen(function* () {
+		result.deletedCommunityAssets = yield* deleteAccountCommunityAssetPrefixes({
 			bucket: input.env.COMMUNITY_ASSETS,
 			stableUserId: input.mcpUserId,
 			listingIds: inventory.communityListings.map((listing) => listing.id),
 			repoIds: inventory.sourceSnapshots.map((source) => source.repoId),
 		})
-	} catch (error) {
-		warnings.push(getErrorMessage(error))
-	}
-	const emailCleanup = await cleanupAccountEmailBlobs({
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
+
+				warnings.push(getErrorMessage(error))
+			}),
+		),
+	)
+	const emailCleanup = yield* cleanupAccountEmailBlobs({
 		env: input.env,
 		userId: input.mcpUserId,
 		r2Objects: inventory.r2Objects,
@@ -1990,35 +2496,54 @@ export async function deleteUserAccount(input: {
 	})
 	result.deletedEmailBlobs = emailCleanup.deletedEmailBlobs
 	if (input.env.OPERATOR_BACKUPS) {
-		try {
-			await deleteOrgTransferBackupsForOwner({
-				bucket: input.env.OPERATOR_BACKUPS,
-				ownerId: input.mcpUserId,
-			})
-		} catch (error) {
-			warnings.push(
-				`Org transfer backup cleanup failed: ${getErrorMessage(error)}`,
+		yield* Effect.gen(function* () {
+			yield* legacy('account-deletion.deleteOrgTransferBackupsForOwner', () =>
+				deleteOrgTransferBackupsForOwner({
+					bucket: input.env.OPERATOR_BACKUPS,
+					ownerId: input.mcpUserId,
+				}),
 			)
-		}
+		}).pipe(
+			Effect.catchCause((caughtCause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(caughtCause)
+
+					warnings.push(
+						`Org transfer backup cleanup failed: ${getErrorMessage(error)}`,
+					)
+				}),
+			),
+		)
 	}
 
-	const discordConnection = await input.env.APP_DB.prepare(
-		`SELECT provider_id FROM oauth_connections
+	const discordConnection = yield* d1('account-deletion.first', () =>
+		input.env.APP_DB.prepare(
+			`SELECT provider_id FROM oauth_connections
 		 WHERE user_id = ? AND provider_name = 'discord'`,
+		)
+			.bind(input.dbUserId)
+			.first<{ provider_id: string }>(),
 	)
-		.bind(input.dbUserId)
-		.first<{ provider_id: string }>()
-		.catch((error) => {
-			warnings.push(
-				`Discord connection lookup failed: ${getErrorMessage(error)}`,
-			)
-			return null
-		})
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					warnings.push(
+						`Discord connection lookup failed: ${getErrorMessage(error)}`,
+					)
+					return null
+				}),
+			),
+		)
 	if (discordConnection?.provider_id) {
-		const discordRoleCleanup = await maybeRemoveDiscordGuildRoles({
-			env: input.env,
-			discordUserId: discordConnection.provider_id,
-		})
+		const discordRoleCleanup = yield* legacy(
+			'account-deletion.maybeRemoveDiscordGuildRoles',
+			() =>
+				maybeRemoveDiscordGuildRoles({
+					env: input.env,
+					discordUserId: discordConnection.provider_id,
+				}),
+		)
 		const discordRoleResult = summarizeDiscordGuildRoleSync(discordRoleCleanup)
 		if (
 			discordRoleResult.status === 'error' ||
@@ -2035,26 +2560,33 @@ export async function deleteUserAccount(input: {
 	// Outside the provider's fetch wrapper (hourly unverified-account purge via
 	// `JobsHost.runScheduledLane`, admin MCP capability on kody-platform) this
 	// builds the same helpers through the library's `getOAuthApi`.
-	const helpers: OAuthHelpersShape | undefined = await resolveOAuthHelpers(
-		input.env,
+	const helpers: OAuthHelpersShape | undefined = yield* legacy(
+		'account-deletion.resolveOAuthHelpers',
+		() => resolveOAuthHelpers(input.env),
 	)
 	if (helpers) {
 		if (helpers.deleteClient) {
 			// The provider's OAuthHelpersImpl methods read `this.env`; a detached
 			// reference throws "Cannot read properties of undefined (reading 'env')".
 			const deleteClient = helpers.deleteClient.bind(helpers)
-			await deleteOwnedMcpOauthClients({
+			yield* deleteOwnedMcpOauthClients({
 				db: input.env.APP_DB,
 				helpers: {
-					async deleteClient(clientId) {
-						await deleteClient(clientId)
+					deleteClient(clientId: string) {
+						return runEdge(
+							Effect.gen(function* () {
+								yield* legacy('account-deletion.deleteClient', () =>
+									deleteClient(clientId),
+								)
+							}),
+						)
 					},
 				},
 				userId: input.dbUserId,
 				warnings,
 			})
 		} else {
-			const ownedClientIds = await listOwnedUserMcpOauthClientIds(
+			const ownedClientIds = yield* listOwnedUserMcpOauthClientIds(
 				input.env.APP_DB,
 				input.dbUserId,
 			)
@@ -2065,16 +2597,28 @@ export async function deleteUserAccount(input: {
 			}
 		}
 		if (!input.keepOAuthGrants)
-			try {
-				result.revokedOAuthGrants = await revokeAllOAuthGrantsBestEffort({
-					helpers,
-					userId: input.mcpUserId,
-					warnings,
-				})
-			} catch (error) {
-				const message = getErrorMessage(error)
-				warnings.push(`OAuth grant revocation failed unexpectedly: ${message}`)
-			}
+			yield* Effect.gen(function* () {
+				result.revokedOAuthGrants = yield* legacy(
+					'account-deletion.revokeAllOAuthGrantsBestEffort',
+					() =>
+						revokeAllOAuthGrantsBestEffort({
+							helpers,
+							userId: input.mcpUserId,
+							warnings,
+						}),
+				)
+			}).pipe(
+				Effect.catchCause((caughtCause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(caughtCause)
+
+						const message = getErrorMessage(error)
+						warnings.push(
+							`OAuth grant revocation failed unexpectedly: ${message}`,
+						)
+					}),
+				),
+			)
 	} else {
 		warnings.push(
 			'OAuth provider binding and OAUTH_KV were unavailable; OAuth grants were not revoked.',
@@ -2086,7 +2630,7 @@ export async function deleteUserAccount(input: {
 	// an unrelated warning-list refactor from purging after incomplete email
 	// cleanup; the existing all-surfaces policy additionally requires no warning.
 	if (emailCleanup.emailCleanupComplete && warnings.length === 0) {
-		result.clearedDurableObjects.mailboxes = await purgeMailbox({
+		result.clearedDurableObjects.mailboxes = yield* purgeMailbox({
 			env: input.env,
 			userId: input.mcpUserId,
 			warnings,
@@ -2094,24 +2638,24 @@ export async function deleteUserAccount(input: {
 	}
 
 	if (warnings.length > 0) {
-		throw new AccountDeletionCleanupError(warnings, result)
+		return yield* Effect.fail(new AccountDeletionCleanupError(warnings, result))
 	}
 
 	// Jobs data lives in the jobs worker's database (ADR 0016), so it cannot
 	// join the atomic APP_DB deletion below. Purge it fail-closed here, after
 	// every best-effort cleanup succeeded; a failure aborts before the user row
 	// is removed so a retry can purge again (purgeUser is idempotent).
-	result.clearedDurableObjects.jobManagers = await purgeJobManager({
+	result.clearedDurableObjects.jobManagers = yield* purgeJobManager({
 		env: input.env,
 		userId: input.mcpUserId,
 		warnings,
 	})
 	if (warnings.length > 0) {
-		throw new AccountDeletionCleanupError(warnings, result)
+		return yield* Effect.fail(new AccountDeletionCleanupError(warnings, result))
 	}
 
 	if (inventory.stripeCustomerId) {
-		await deleteStripeCustomer({
+		yield* deleteStripeCustomer({
 			env: input.env,
 			customerId: inventory.stripeCustomerId,
 			userId: input.mcpUserId,
@@ -2119,8 +2663,8 @@ export async function deleteUserAccount(input: {
 		})
 	}
 
-	try {
-		const d1Cleanup = await deleteUserScopedRowsAndUser({
+	yield* Effect.gen(function* () {
+		const d1Cleanup = yield* deleteUserScopedRowsAndUser({
 			env: input.env,
 			mcpUserId: input.mcpUserId,
 			dbUserId: input.dbUserId,
@@ -2133,29 +2677,47 @@ export async function deleteUserAccount(input: {
 		}
 		result.updatedRowCounts = d1Cleanup.updatedRowCounts
 		if (purgeSoftDeleted && (d1Cleanup.deletedRowCounts.users ?? 0) === 0) {
-			throw new Error(
-				`Soft-deleted user row was not removed for ${input.mcpUserId}.`,
+			return yield* Effect.fail(
+				new Error(
+					`Soft-deleted user row was not removed for ${input.mcpUserId}.`,
+				),
 			)
 		}
-	} catch (error) {
-		const failure = `Atomic D1 account deletion failed: ${getErrorMessage(error)}`
-		warnings.push(failure)
-		throw new AccountDeletionCleanupError(warnings, result)
-	}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
+
+				const failure = `Atomic D1 account deletion failed: ${getErrorMessage(error)}`
+				warnings.push(failure)
+				return yield* Effect.fail(
+					new AccountDeletionCleanupError(warnings, result),
+				)
+			}),
+		),
+	)
 
 	// The D1 user row is gone. Drop the UserMeter tombstone `purge()` restored
 	// so the purged object keeps no state for this stable id.
-	try {
-		await clearUserMeterDeletionTombstone({
-			env: input.env,
-			stableUserId: input.mcpUserId,
-		})
-	} catch (error) {
-		console.error('account_deletion_user_meter_tombstone_clear_failed', {
-			userId: input.mcpUserId,
-			error,
-		})
-	}
+	yield* Effect.gen(function* () {
+		yield* legacy('account-deletion.clearUserMeterDeletionTombstone', () =>
+			clearUserMeterDeletionTombstone({
+				env: input.env,
+				stableUserId: input.mcpUserId,
+			}),
+		)
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
+
+				console.error('account_deletion_user_meter_tombstone_clear_failed', {
+					userId: input.mcpUserId,
+					error,
+				})
+			}),
+		),
+	)
 
 	return result
-}
+})

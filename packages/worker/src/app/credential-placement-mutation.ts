@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { readNonEmptyTrimmedString } from '#app/request-body.ts'
@@ -31,7 +35,9 @@ export type SetCredentialPlacementResponse = {
 }
 
 /** Approves a typed request profile on a Key, or restores its default inject. */
-export async function setCredentialRequestProfile(input: {
+export const setCredentialRequestProfile = Effect.fn(
+	'credential-placement-mutation.setCredentialRequestProfile',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedAppUser
 	credentialId: string
@@ -44,15 +50,23 @@ export async function setCredentialRequestProfile(input: {
 			403,
 		)
 	let inject = defaultCredentialInject
-	if (input.profile !== null) {
+	const { profile } = input
+	if (profile !== null) {
 		let raw: unknown
-		try {
-			raw = JSON.parse(input.profile)
-		} catch {
-			return operationResult(
-				{ ok: false, error: 'Enter a valid JSON request profile.' },
-				400,
+		{
+			const attempt = yield* Effect.exit(
+				Effect.sync(() => {
+					return JSON.parse(profile)
+				}),
 			)
+			if (Exit.isFailure(attempt)) {
+				return operationResult(
+					{ ok: false, error: 'Enter a valid JSON request profile.' },
+					400,
+				)
+			} else {
+				raw = attempt.value
+			}
 		}
 		const parsed = credentialInjectSchema.safeParse(raw)
 		if (
@@ -69,55 +83,66 @@ export async function setCredentialRequestProfile(input: {
 		inject = parsed.data
 	}
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
-	try {
-		const credential = await getOrgCredential(
-			input.env.APP_DB,
-			orgId,
-			input.credentialId,
+	return yield* Effect.gen(function* () {
+		const credential = yield* legacy(
+			'credential-placement-mutation.getOrgCredential',
+			() => getOrgCredential(input.env.APP_DB, orgId, input.credentialId),
 		)
 		if (!credential?.live || credential.kind !== 'secret')
 			return operationResult(
 				{ ok: false, error: 'Select a Key in this organization.' },
 				404,
 			)
-		await authorize(
-			{ env: input.env, request },
-			'secret:write',
-			credentialResource(request.org.id, credential),
+		yield* legacy('credential-placement-mutation.authorize', () =>
+			authorize(
+				{ env: input.env, request },
+				'secret:write',
+				credentialResource(request.org.id, credential),
+			),
 		)
 		if (input.profile === null) {
-			const before = await readCredentialFields({
-				db: input.env.APP_DB,
-				credential,
-			})
+			const before = yield* legacy(
+				'credential-placement-mutation.readCredentialFields',
+				() =>
+					readCredentialFields({
+						db: input.env.APP_DB,
+						credential,
+					}),
+			)
 			if (!['body', 'path', 'composition'].includes(before.inject.kind))
 				return operationResult(
 					{ ok: false, error: 'This Key has no approved request profile.' },
 					400,
 				)
 		}
-		await updateCredentialFields({
-			db: input.env.APP_DB,
-			orgId,
-			credentialId: input.credentialId,
-			update: { inject },
-			audit: orgAuditWriterFromRequest(input.env, request),
-		})
+		yield* legacy('credential-placement-mutation.updateCredentialFields', () =>
+			updateCredentialFields({
+				db: input.env.APP_DB,
+				orgId,
+				credentialId: input.credentialId,
+				update: { inject },
+				audit: orgAuditWriterFromRequest(input.env, request),
+			}),
+		)
 		return operationResult({ ok: true })
-	} catch (error) {
-		if (error instanceof AuthorizationError)
-			return operationResult({ ok: false, error: error.message }, 403)
-		if (error instanceof McpCallerError)
-			return operationResult({ ok: false, error: error.message }, 400)
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
 
-export async function setCredentialPlacement(input: {
-	env: Env
-	user: AuthenticatedAppUser
-	body: object
-}) {
+				if (error instanceof AuthorizationError)
+					return operationResult({ ok: false, error: error.message }, 403)
+				if (error instanceof McpCallerError)
+					return operationResult({ ok: false, error: error.message }, 400)
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
+
+export const setCredentialPlacement = Effect.fn(
+	'credential-placement-mutation.setCredentialPlacement',
+)(function* (input: { env: Env; user: AuthenticatedAppUser; body: object }) {
 	const credentialId = readNonEmptyTrimmedString(input.body, 'credentialId')
 	if (!credentialId) {
 		return operationResult(
@@ -143,17 +168,18 @@ export async function setCredentialPlacement(input: {
 	}
 	const request = input.user.request
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
-	try {
-		const credential = await getOrgCredential(
-			input.env.APP_DB,
-			orgId,
-			credentialId,
+	return yield* Effect.gen(function* () {
+		const credential = yield* legacy(
+			'credential-placement-mutation.getOrgCredential',
+			() => getOrgCredential(input.env.APP_DB, orgId, credentialId),
 		)
 		if (!credential?.live) {
-			await authorize(
-				{ env: input.env, request },
-				'secret:write',
-				missingCredentialResource(request.org.id, credentialId),
+			yield* legacy('credential-placement-mutation.authorize', () =>
+				authorize(
+					{ env: input.env, request },
+					'secret:write',
+					missingCredentialResource(request.org.id, credentialId),
+				),
 			)
 			return operationResult(
 				{ ok: false, error: 'No credential with that id in this org.' },
@@ -169,51 +195,71 @@ export async function setCredentialPlacement(input: {
 				400,
 			)
 		}
-		await authorize(
-			{ env: input.env, request },
-			`${credentialPermissionFamily(credential.kind)}:write`,
-			credentialResource(request.org.id, credential),
+		yield* legacy('credential-placement-mutation.authorize', () =>
+			authorize(
+				{ env: input.env, request },
+				`${credentialPermissionFamily(credential.kind)}:write`,
+				credentialResource(request.org.id, credential),
+			),
 		)
-		const before = await readCredentialFields({
-			db: input.env.APP_DB,
-			credential,
-		})
+		const before = yield* legacy(
+			'credential-placement-mutation.readCredentialFields',
+			() =>
+				readCredentialFields({
+					db: input.env.APP_DB,
+					credential,
+				}),
+		)
 		const unchanged =
 			JSON.stringify(before.placement) === JSON.stringify(parsed.data)
 		if (unchanged) {
 			// Saving on the website is the owner's opt-in, even when a package
 			// or code already set the same placement.
-			await recordOwnerFillPlacementOptIn({
-				db: input.env.APP_DB,
-				credentialId: credential.id,
-				placement: before.placement,
-			})
+			yield* legacy(
+				'credential-placement-mutation.recordOwnerFillPlacementOptIn',
+				() =>
+					recordOwnerFillPlacementOptIn({
+						db: input.env.APP_DB,
+						credentialId: credential.id,
+						placement: before.placement,
+					}),
+			)
 			return operationResult({
 				ok: true,
 				placement: before.placement,
 				changed: false,
 			} satisfies SetCredentialPlacementResponse)
 		}
-		const updated = await updateCredentialFields({
-			db: input.env.APP_DB,
-			orgId,
-			credentialId: credential.id,
-			update: { placement: parsed.data },
-			audit: orgAuditWriterFromRequest(input.env, request),
-			ownerOptIn: true,
-		})
+		const updated = yield* legacy(
+			'credential-placement-mutation.updateCredentialFields',
+			() =>
+				updateCredentialFields({
+					db: input.env.APP_DB,
+					orgId,
+					credentialId: credential.id,
+					update: { placement: parsed.data },
+					audit: orgAuditWriterFromRequest(input.env, request),
+					ownerOptIn: true,
+				}),
+		)
 		return operationResult({
 			ok: true,
 			placement: updated.placement,
 			changed: true,
 		} satisfies SetCredentialPlacementResponse)
-	} catch (error) {
-		if (error instanceof AuthorizationError) {
-			return operationResult({ ok: false, error: error.message }, 403)
-		}
-		if (error instanceof McpCallerError) {
-			return operationResult({ ok: false, error: error.message }, 400)
-		}
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(caughtCause)
+
+				if (error instanceof AuthorizationError) {
+					return operationResult({ ok: false, error: error.message }, 403)
+				}
+				if (error instanceof McpCallerError) {
+					return operationResult({ ok: false, error: error.message }, 400)
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})

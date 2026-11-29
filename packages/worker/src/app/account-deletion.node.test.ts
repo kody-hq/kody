@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { quoteSqlIdentifier } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -77,7 +78,9 @@ test('deleteUserAccount enumerates job vectors through JOBS against the real pos
 		},
 	})
 
-	const result = await deleteUserAccount({ env, dbUserId, mcpUserId: userId })
+	const result = await runEdge(
+		deleteUserAccount({ env, dbUserId, mcpUserId: userId }),
+	)
 
 	expect(listJobIdsForUser).toHaveBeenCalledWith({ userId })
 	expect(deleteVectorsMock).toHaveBeenCalledWith([
@@ -111,11 +114,13 @@ test('account deletion preserves operator-owned system email configuration', asy
 		],
 	})
 
-	await deleteUserAccount({
-		env: createSuccessfulDeletionEnv(db),
-		dbUserId: 1,
-		mcpUserId: ownerIdFromStored('user-aaa'),
-	})
+	await runEdge(
+		deleteUserAccount({
+			env: createSuccessfulDeletionEnv(db),
+			dbUserId: 1,
+			mcpUserId: ownerIdFromStored('user-aaa'),
+		}),
+	)
 
 	expect(rows.email_inboxes).toEqual([
 		{ id: 'system-inbox', user_id: ownerIdFromStored('system:email') },
@@ -583,11 +588,13 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 	// password_resets.user_id is the database integer id; the deletion
 	// service must use the dbUserId (1) to clear the deleted user's reset
 	// tokens while leaving the other user's tokens in place.
-	const result = await deleteUserAccount({
-		env,
-		dbUserId: 1,
-		mcpUserId: userAaa,
-	})
+	const result = await runEdge(
+		deleteUserAccount({
+			env,
+			dbUserId: 1,
+			mcpUserId: userAaa,
+		}),
+	)
 
 	// Cross-user data is preserved.
 	expect(rows.jobs).toEqual([
@@ -848,11 +855,13 @@ test('account deletion preserves Mailbox references and retry marker when R2 del
 	})
 
 	await expect(
-		deleteUserAccount({
-			env,
-			dbUserId: 1,
-			mcpUserId: ownerIdFromStored('user-aaa'),
-		}),
+		runEdge(
+			deleteUserAccount({
+				env,
+				dbUserId: 1,
+				mcpUserId: ownerIdFromStored('user-aaa'),
+			}),
+		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
 			error instanceof AccountDeletionCleanupError &&
@@ -891,11 +900,13 @@ test('account deletion preserves Mailbox references and retry marker when R2 del
 		},
 	})
 	await expect(
-		deleteUserAccount({
-			env: unrelatedFailureEnv,
-			dbUserId: 1,
-			mcpUserId: ownerIdFromStored('user-bbb'),
-		}),
+		runEdge(
+			deleteUserAccount({
+				env: unrelatedFailureEnv,
+				dbUserId: 1,
+				mcpUserId: ownerIdFromStored('user-bbb'),
+			}),
+		),
 	).rejects.toBeInstanceOf(AccountDeletionCleanupError)
 	expect(purgeAfterUnrelatedFailure).not.toHaveBeenCalled()
 })
@@ -915,11 +926,13 @@ test('deleteUserAccount revokes OAuth grants via provider helpers, falls back to
 		})
 		return {
 			rows,
-			result: deleteUserAccount({
-				env: createSuccessfulDeletionEnv(db, overrides),
-				dbUserId: 1,
-				mcpUserId: ownerIdFromStored('user-aaa'),
-			}),
+			result: runEdge(
+				deleteUserAccount({
+					env: createSuccessfulDeletionEnv(db, overrides),
+					dbUserId: 1,
+					mcpUserId: ownerIdFromStored('user-aaa'),
+				}),
+			),
 		}
 	}
 

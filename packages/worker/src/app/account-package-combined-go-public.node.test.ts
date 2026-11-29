@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -62,7 +64,7 @@ async function setup() {
 		mcpUser: { userId: t.people.bea.personId, username: 'bea' },
 		request: t.requestAs('bea', 'owner'),
 	} as unknown as AuthenticatedAppUser
-	mocks.readAuthenticatedAppUser.mockResolvedValue(user)
+	mocks.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(user))
 	const context = {
 		env: t.env,
 		user,
@@ -77,11 +79,13 @@ async function setup() {
 		internetVisible: boolean
 		confirmName: string
 	}) =>
-		setAccountPackageInternetVisible({
-			...context,
-			internetVisible: input.internetVisible,
-			confirmName: input.confirmName,
-		})
+		runEdge(
+			setAccountPackageInternetVisible({
+				...context,
+				internetVisible: input.internetVisible,
+				confirmName: input.confirmName,
+			}),
+		)
 	const approve = (
 		input:
 			| { action: 'approve-capabilities'; fingerprint: string }
@@ -92,24 +96,30 @@ async function setup() {
 			  },
 	) =>
 		input.action === 'approve-capabilities-and-go-public'
-			? approveAccountPackageCapabilitiesAndGoPublic({
-					...context,
-					fingerprint: input.fingerprint,
-					requestId: input.requestId ?? '',
-				})
-			: approveAccountPackageCapabilities({
-					...context,
-					fingerprint: input.fingerprint,
-				})
+			? runEdge(
+					approveAccountPackageCapabilitiesAndGoPublic({
+						...context,
+						fingerprint: input.fingerprint,
+						requestId: input.requestId ?? '',
+					}),
+				)
+			: runEdge(
+					approveAccountPackageCapabilities({
+						...context,
+						fingerprint: input.fingerprint,
+					}),
+				)
 	const loadPage = async () => {
-		const data = await loadAccountPackageApproveCapabilitiesData({
-			env: t.env,
-			request: new Request(
-				`${mappingFixtureBaseUrl}/@acme-clients/digest/approve-capabilities`,
-			),
-			user,
-			packageId: t.savedPackage.id,
-		})
+		const data = await runEdge(
+			loadAccountPackageApproveCapabilitiesData({
+				env: t.env,
+				request: new Request(
+					`${mappingFixtureBaseUrl}/@acme-clients/digest/approve-capabilities`,
+				),
+				user,
+				packageId: t.savedPackage.id,
+			}),
+		)
 		if (!data.ok) throw new Error(data.error)
 		return data
 	}

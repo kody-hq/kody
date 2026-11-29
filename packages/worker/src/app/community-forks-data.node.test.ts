@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { CommunityForkListRow } from '#worker/community/repo.ts'
@@ -55,21 +56,25 @@ beforeEach(() => {
 })
 
 test('anonymous visitors only see public forks', async () => {
-	const result = await loadVisibleCommunityForks({
-		env,
-		listingId: 'listing-1',
-		viewer: null,
-	})
+	const result = await runEdge(
+		loadVisibleCommunityForks({
+			env,
+			listingId: 'listing-1',
+			viewer: null,
+		}),
+	)
 	expect(result.total).toBe(1)
 	expect(result.forks.map((item) => item.name)).toEqual(['@alice/ship-pr'])
 })
 
 test('signed-in viewers also see private forks they can read, newest first', async () => {
-	const result = await loadVisibleCommunityForks({
-		env,
-		listingId: 'listing-1',
-		viewer,
-	})
+	const result = await runEdge(
+		loadVisibleCommunityForks({
+			env,
+			listingId: 'listing-1',
+			viewer,
+		}),
+	)
 	expect(result.total).toBe(2)
 	expect(
 		result.forks.map((item) => [item.name, item.href, item.isPrivate]),

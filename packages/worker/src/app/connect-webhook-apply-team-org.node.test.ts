@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * A team-org `webhookUrlApply` approval link must name its org, and the page
  * and Allow/Reject must re-bind that org from the session's verified
@@ -215,18 +216,20 @@ test('team-org approval link names the org, persists pending before returning, a
 
 	const owner = await t.session('owner', link.orgSlug)
 	await expect(
-		loadConnectWebhookApplyData({ env: t.env, user: owner, ...link }),
+		runEdge(loadConnectWebhookApplyData({ env: t.env, user: owner, ...link })),
 	).resolves.toMatchObject({
 		ok: true,
 		packageId: 'pkg-team',
 		alreadyGranted: false,
 	})
 	await expect(
-		approveConnectWebhookApply({
-			env: t.env,
-			user: await t.session('owner', link.orgSlug),
-			...link,
-		}),
+		runEdge(
+			approveConnectWebhookApply({
+				env: t.env,
+				user: await t.session('owner', link.orgSlug),
+				...link,
+			}),
+		),
 	).resolves.toMatchObject({ ok: true, alreadyGranted: true })
 	expect(t.rows('grants', teamOrgId)).toEqual([
 		{ endpoint: t.endpoints.team, fingerprint: link.fingerprint },
@@ -243,7 +246,9 @@ test('a team-org link opened without its org scope finds nothing (the reported b
 	const link = await linkFrom(await t.requestApproval('team'))
 	const personal = await t.session('owner', undefined)
 	await expect(
-		loadConnectWebhookApplyData({ env: t.env, user: personal, ...link }),
+		runEdge(
+			loadConnectWebhookApplyData({ env: t.env, user: personal, ...link }),
+		),
 	).resolves.toEqual({
 		ok: false,
 		error:
@@ -252,7 +257,9 @@ test('a team-org link opened without its org scope finds nothing (the reported b
 		fingerprint: link.fingerprint,
 	})
 	await expect(
-		approveConnectWebhookApply({ env: t.env, user: personal, ...link }),
+		runEdge(
+			approveConnectWebhookApply({ env: t.env, user: personal, ...link }),
+		),
 	).resolves.toMatchObject({ ok: false })
 	expect(t.rows('grants', teamOrgId)).toEqual([])
 	expect(t.rows('pending', teamOrgId)).toHaveLength(1)
@@ -262,11 +269,13 @@ test('an owner can reject a team-org destination', async () => {
 	const t = await setup()
 	const link = await linkFrom(await t.requestApproval('team'))
 	await expect(
-		rejectConnectWebhookApply({
-			env: t.env,
-			user: await t.session('owner', link.orgSlug),
-			...link,
-		}),
+		runEdge(
+			rejectConnectWebhookApply({
+				env: t.env,
+				user: await t.session('owner', link.orgSlug),
+				...link,
+			}),
+		),
 	).resolves.toMatchObject({ ok: false, error: /Approval rejected/ })
 	expect(t.rows('pending', teamOrgId)).toEqual([])
 	expect(t.rows('grants', teamOrgId)).toEqual([])
@@ -275,11 +284,13 @@ test('an owner can reject a team-org destination', async () => {
 test('a team member without package Write cannot view, approve, or reject', async () => {
 	const t = await setup()
 	const link = await linkFrom(await t.requestApproval('team'))
-	const view = await loadConnectWebhookApplyData({
-		env: t.env,
-		user: await t.session('member', link.orgSlug),
-		...link,
-	})
+	const view = await runEdge(
+		loadConnectWebhookApplyData({
+			env: t.env,
+			user: await t.session('member', link.orgSlug),
+			...link,
+		}),
+	)
 	expect(view).toMatchObject({ ok: false })
 	expect(view).not.toHaveProperty('destination')
 	for (const decide of [
@@ -287,11 +298,13 @@ test('a team member without package Write cannot view, approve, or reject', asyn
 		rejectConnectWebhookApply,
 	]) {
 		await expect(
-			decide({
-				env: t.env,
-				user: await t.session('member', link.orgSlug),
-				...link,
-			}),
+			runEdge(
+				decide({
+					env: t.env,
+					user: await t.session('member', link.orgSlug),
+					...link,
+				}),
+			),
 		).resolves.toMatchObject({ ok: false })
 	}
 	expect(t.rows('grants', teamOrgId)).toEqual([])
@@ -307,14 +320,16 @@ test('a non-member cannot bind the team org from the link query', async () => {
 	// Their own personal scope does not own the rows either.
 	const personal = await t.session('outsider', undefined)
 	await expect(
-		loadConnectWebhookApplyData({ env: t.env, user: personal, ...link }),
+		runEdge(
+			loadConnectWebhookApplyData({ env: t.env, user: personal, ...link }),
+		),
 	).resolves.toMatchObject({ ok: false })
 	for (const decide of [
 		approveConnectWebhookApply,
 		rejectConnectWebhookApply,
 	]) {
 		await expect(
-			decide({ env: t.env, user: personal, ...link }),
+			runEdge(decide({ env: t.env, user: personal, ...link })),
 		).resolves.toMatchObject({ ok: false })
 	}
 	expect(t.rows('grants', teamOrgId)).toEqual([])
@@ -326,22 +341,26 @@ test('another org the same owner belongs to cannot view, approve, or reject the 
 	const link = await linkFrom(await t.requestApproval('team'))
 	const crossOrg = { ...link, orgSlug: otherSlug }
 	await expect(
-		loadConnectWebhookApplyData({
-			env: t.env,
-			user: await t.session('owner', crossOrg.orgSlug),
-			...crossOrg,
-		}),
+		runEdge(
+			loadConnectWebhookApplyData({
+				env: t.env,
+				user: await t.session('owner', crossOrg.orgSlug),
+				...crossOrg,
+			}),
+		),
 	).resolves.toMatchObject({ ok: false })
 	for (const decide of [
 		approveConnectWebhookApply,
 		rejectConnectWebhookApply,
 	]) {
 		await expect(
-			decide({
-				env: t.env,
-				user: await t.session('owner', crossOrg.orgSlug),
-				...crossOrg,
-			}),
+			runEdge(
+				decide({
+					env: t.env,
+					user: await t.session('owner', crossOrg.orgSlug),
+					...crossOrg,
+				}),
+			),
 		).resolves.toMatchObject({ ok: false })
 	}
 	expect(t.rows('grants', teamOrgId)).toEqual([])
@@ -355,18 +374,22 @@ test('personal approval links still work with and without the personal org slug'
 	expect(link.orgSlug).toBe('owner')
 	expect(t.rows('pending', t.people.owner)).toHaveLength(1)
 	await expect(
-		loadConnectWebhookApplyData({
-			env: t.env,
-			user: await t.session('owner', undefined),
-			...link,
-		}),
+		runEdge(
+			loadConnectWebhookApplyData({
+				env: t.env,
+				user: await t.session('owner', undefined),
+				...link,
+			}),
+		),
 	).resolves.toMatchObject({ ok: true, packageId: 'pkg-personal' })
 	await expect(
-		approveConnectWebhookApply({
-			env: t.env,
-			user: await t.session('owner', link.orgSlug),
-			...link,
-		}),
+		runEdge(
+			approveConnectWebhookApply({
+				env: t.env,
+				user: await t.session('owner', link.orgSlug),
+				...link,
+			}),
+		),
 	).resolves.toMatchObject({ ok: true, alreadyGranted: true })
 	expect(t.rows('grants', t.people.owner)).toHaveLength(1)
 	expect(t.rows('grants', teamOrgId)).toEqual([])

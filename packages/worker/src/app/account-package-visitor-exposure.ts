@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { loadCapabilityApprovalSummary } from '#worker/package-capabilities/capability-approval-service.ts'
@@ -18,24 +21,33 @@ import type {
  * visitors cannot fill) and the `mcp:` connector tools in
  * `kody.app.capabilities`. Names and hosts only, never secret values.
  */
-export async function loadAnonymousVisitorExposure(input: {
+export const loadAnonymousVisitorExposure = Effect.fn(
+	'account-package-visitor-exposure.loadAnonymousVisitorExposure',
+)(function* (input: {
 	env: Env
 	requestUrl: string
 	record: SavedPackageRecord
-}): Promise<AccountPackageAnonymousVisitorExposure> {
-	try {
-		const [summary, executorNeedKeys, connectors] = await Promise.all([
-			loadCapabilityApprovalSummary({
-				env: input.env,
-				ownerUserId: input.record.userId,
-				savedPackage: input.record,
-				requestUrl: input.requestUrl,
-			}),
-			loadExecutorNeedKeys(input),
-			loadAppConnectorCapabilities(input),
-		])
+}): Effect.fn.Return<AccountPackageAnonymousVisitorExposure, unknown> {
+	return yield* Effect.gen(function* () {
+		const [summary, executorNeedKeys, connectors] = yield* Effect.all(
+			[
+				legacy(
+					'account-package-visitor-exposure.loadCapabilityApprovalSummary',
+					() =>
+						loadCapabilityApprovalSummary({
+							env: input.env,
+							ownerUserId: input.record.userId,
+							savedPackage: input.record,
+							requestUrl: input.requestUrl,
+						}),
+				),
+				loadExecutorNeedKeys(input),
+				loadAppConnectorCapabilities(input),
+			],
+			{ concurrency: 'unbounded' },
+		)
 		return {
-			known: true,
+			known: true as const,
 			items: [
 				...ownerCredentialItems(
 					summary.capabilitySet.entries,
@@ -50,11 +62,17 @@ export async function loadAnonymousVisitorExposure(input: {
 				),
 			],
 		}
-	} catch (error) {
-		console.warn('package-anonymous-visitor-exposure-failed', error)
-		return { known: false }
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
+
+				console.warn('package-anonymous-visitor-exposure-failed', error)
+				return { known: false as const }
+			}),
+		),
+	)
+})
 
 export function ownerCredentialItems(
 	entries: ReadonlyArray<CapabilitySetEntry>,
@@ -81,21 +99,28 @@ export function ownerCredentialItems(
 	return [...items.values()]
 }
 
-async function loadExecutorNeedKeys(input: {
-	env: Env
-	record: SavedPackageRecord
-}) {
-	const suppliersEnabled = await isPackageCredentialSuppliersEnabled({
-		db: input.env.APP_DB,
-		orgId: input.record.userId,
-	})
+const loadExecutorNeedKeys = Effect.fn(
+	'account-package-visitor-exposure.loadExecutorNeedKeys',
+)(function* (input: { env: Env; record: SavedPackageRecord }) {
+	const suppliersEnabled = yield* legacy(
+		'account-package-visitor-exposure.isPackageCredentialSuppliersEnabled',
+		() =>
+			isPackageCredentialSuppliersEnabled({
+				db: input.env.APP_DB,
+				orgId: input.record.userId,
+			}),
+	)
 	if (!suppliersEnabled) return new Set<string>()
-	const needs = await loadPublishedCredentialNeeds({
-		env: input.env,
-		userId: input.record.userId,
-		sourceId: input.record.sourceId,
-		supplierSemanticsEnabled: true,
-	})
+	const needs = yield* legacy(
+		'account-package-visitor-exposure.loadPublishedCredentialNeeds',
+		() =>
+			loadPublishedCredentialNeeds({
+				env: input.env,
+				userId: input.record.userId,
+				sourceId: input.record.sourceId,
+				supplierSemanticsEnabled: true,
+			}),
+	)
 	return new Set(
 		needs.flatMap((need) =>
 			need.supplier === 'executor' && need.ownerCredentialForVisitors !== true
@@ -103,23 +128,30 @@ async function loadExecutorNeedKeys(input: {
 				: [],
 		),
 	)
-}
+})
 
-async function loadAppConnectorCapabilities(input: {
-	env: Env
-	record: SavedPackageRecord
-}) {
-	const source = await loadPackageSourceRowForUser({
-		env: input.env,
-		userId: input.record.userId,
-		sourceId: input.record.sourceId,
-	})
-	const published = await loadPublishedEntityManifest({
-		env: input.env,
-		userId: input.record.userId,
-		sourceId: input.record.sourceId,
-		source,
-	})
+const loadAppConnectorCapabilities = Effect.fn(
+	'account-package-visitor-exposure.loadAppConnectorCapabilities',
+)(function* (input: { env: Env; record: SavedPackageRecord }) {
+	const source = yield* legacy(
+		'account-package-visitor-exposure.loadPackageSourceRowForUser',
+		() =>
+			loadPackageSourceRowForUser({
+				env: input.env,
+				userId: input.record.userId,
+				sourceId: input.record.sourceId,
+			}),
+	)
+	const published = yield* legacy(
+		'account-package-visitor-exposure.loadPublishedEntityManifest',
+		() =>
+			loadPublishedEntityManifest({
+				env: input.env,
+				userId: input.record.userId,
+				sourceId: input.record.sourceId,
+				source,
+			}),
+	)
 	const manifest = parseAuthoredPackageJson({
 		content: published.content,
 		manifestPath: source.manifest_path,
@@ -132,4 +164,4 @@ async function loadAppConnectorCapabilities(input: {
 			),
 		),
 	]
-}
+})

@@ -1,3 +1,10 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as Cause from 'effect/Cause'
+import * as Exit from 'effect/Exit'
+import * as DateTime from 'effect/DateTime'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
@@ -53,7 +60,9 @@ function getEmailClaimReleaseConfig(input: {
 	)
 }
 
-export async function createEmailClaimReleaseVerification(input: {
+export const createEmailClaimReleaseVerification = Effect.fn(
+	'email-claim-release.createEmailClaimReleaseVerification',
+)(function* (input: {
 	env: Env
 	userId: number
 	currentEmail: string
@@ -61,35 +70,43 @@ export async function createEmailClaimReleaseVerification(input: {
 	requestUrl: string | URL
 }) {
 	const email = normalizeEmail(input.email)
-	const releasable = await resolveReleasableEmailClaim({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		currentEmail: input.currentEmail,
-		email,
-	})
+	const releasable = yield* legacy(
+		'email-claim-release.resolveReleasableEmailClaim',
+		() =>
+			resolveReleasableEmailClaim({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				currentEmail: input.currentEmail,
+				email,
+			}),
+	)
 	if (!releasable.ok) {
-		throw new EmailClaimReleaseRequestError(releasable.reason)
+		return yield* Effect.fail(
+			new EmailClaimReleaseRequestError(releasable.reason),
+		)
 	}
-	await sendEmailClaimReleaseLink({
+	yield* sendEmailClaimReleaseLink({
 		env: input.env,
 		userId: input.userId,
 		email,
 		requestUrl: input.requestUrl,
 		buildMessage: buildEmailClaimReleaseEmail,
 	})
-}
+})
 
 /**
  * Mail a link that proves the signup email before a soft-deleted account
  * holding it is superseded. Password signup alone is not proof.
  */
-export async function createDeletedAccountReleaseVerification(input: {
+export const createDeletedAccountReleaseVerification = Effect.fn(
+	'email-claim-release.createDeletedAccountReleaseVerification',
+)(function* (input: {
 	env: Env
 	deletedUserId: number
 	email: string
 	requestUrl: string | URL
 }) {
-	await sendEmailClaimReleaseLink({
+	yield* sendEmailClaimReleaseLink({
 		env: input.env,
 		userId: input.deletedUserId,
 		email: normalizeEmail(input.email),
@@ -99,9 +116,11 @@ export async function createDeletedAccountReleaseVerification(input: {
 		onlyIfNoneWithinSeconds:
 			emailClaimReleaseRequestRateLimitConfig.windowSeconds,
 	})
-}
+})
 
-async function sendEmailClaimReleaseLink(input: {
+const sendEmailClaimReleaseLink = Effect.fn(
+	'email-claim-release.sendEmailClaimReleaseLink',
+)(function* (input: {
 	env: Env
 	userId: number
 	email: string
@@ -116,96 +135,136 @@ async function sendEmailClaimReleaseLink(input: {
 }) {
 	const email = input.email
 	const token = generateEmailClaimReleaseToken()
-	const tokenHash = await hashVerificationToken(token)
-	const expiresAt = Date.now() + emailClaimReleaseTokenExpiryMs
-	let restorePrevious: (() => Promise<void>) | null = null
+	const tokenHash = yield* legacy(
+		'email-claim-release.hashVerificationToken',
+		() => hashVerificationToken(token),
+	)
+	const expiresAt =
+		(yield* Clock.currentTimeMillis) + emailClaimReleaseTokenExpiryMs
+	let restorePrevious: (() => Effect.Effect<void, unknown>) | null = null
 
 	if (input.onlyIfNoneWithinSeconds == null) {
-		await input.env.APP_DB.prepare(
-			`DELETE FROM pending_email_claim_releases WHERE user_id = ? AND email = ?`,
-		)
-			.bind(input.userId, email)
-			.run()
+		yield* d1('email-claim-release.run', () =>
+			input.env.APP_DB.prepare(
+				`DELETE FROM pending_email_claim_releases WHERE user_id = ? AND email = ?`,
+			)
+				.bind(input.userId, email)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
 
-		await input.env.APP_DB.prepare(
-			`INSERT INTO pending_email_claim_releases (user_id, email, token_hash, expires_at)
+		yield* d1('email-claim-release.run', () =>
+			input.env.APP_DB.prepare(
+				`INSERT INTO pending_email_claim_releases (user_id, email, token_hash, expires_at)
 			 VALUES (?, ?, ?, ?)`,
-		)
-			.bind(input.userId, email, tokenHash, expiresAt)
-			.run()
+			)
+				.bind(input.userId, email, tokenHash, expiresAt)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
 	} else {
 		// (user_id, email) is unique. A recent link wins; a stale one is
 		// swapped in place (restored if the new mail fails); a concurrent
 		// caller that loses the swap or insert sends nothing.
-		const existing = await input.env.APP_DB.prepare(
-			`SELECT id, token_hash, expires_at, created_at,
+		const existing = yield* d1('email-claim-release.first', () =>
+			input.env.APP_DB.prepare(
+				`SELECT id, token_hash, expires_at, created_at,
 			        created_at > datetime('now', ?) AS recent
 			 FROM pending_email_claim_releases
 			 WHERE user_id = ? AND email = ?`,
-		)
-			.bind(`-${input.onlyIfNoneWithinSeconds} seconds`, input.userId, email)
-			.first<{
-				id: number
-				token_hash: string
-				expires_at: number
-				created_at: string
-				recent: number
-			}>()
+			)
+				.bind(`-${input.onlyIfNoneWithinSeconds} seconds`, input.userId, email)
+				.first<{
+					id: number
+					token_hash: string
+					expires_at: number
+					created_at: string
+					recent: number
+				}>(),
+		).pipe(Effect.mapError(outboundCause))
 		if (existing?.recent) return
 		if (existing) {
-			const swapped = await input.env.APP_DB.prepare(
-				`UPDATE pending_email_claim_releases
+			const swapped = yield* d1('email-claim-release.run', () =>
+				input.env.APP_DB.prepare(
+					`UPDATE pending_email_claim_releases
 				 SET token_hash = ?, expires_at = ?, created_at = CURRENT_TIMESTAMP
 				 WHERE id = ? AND token_hash = ?`,
-			)
-				.bind(tokenHash, expiresAt, existing.id, existing.token_hash)
-				.run()
+				)
+					.bind(tokenHash, expiresAt, existing.id, existing.token_hash)
+					.run(),
+			).pipe(Effect.mapError(outboundCause))
 			if ((swapped.meta.changes ?? 0) === 0) return
-			restorePrevious = async () => {
-				await input.env.APP_DB.prepare(
-					`UPDATE pending_email_claim_releases
+			restorePrevious = Effect.fnUntraced(function* () {
+				yield* d1('email-claim-release.run', () =>
+					input.env.APP_DB.prepare(
+						`UPDATE pending_email_claim_releases
 					 SET token_hash = ?, expires_at = ?, created_at = ?
 					 WHERE token_hash = ?`,
-				)
-					.bind(
-						existing.token_hash,
-						existing.expires_at,
-						existing.created_at,
-						tokenHash,
 					)
-					.run()
-			}
-		} else
-			try {
-				const reserved = await input.env.APP_DB.prepare(
-					`INSERT INTO pending_email_claim_releases (user_id, email, token_hash, expires_at)
+						.bind(
+							existing.token_hash,
+							existing.expires_at,
+							existing.created_at,
+							tokenHash,
+						)
+						.run(),
+				).pipe(Effect.mapError(outboundCause))
+			})
+		} else {
+			const attempt = yield* Effect.gen(function* () {
+				const reserved = yield* d1('email-claim-release.run', () =>
+					input.env.APP_DB.prepare(
+						`INSERT INTO pending_email_claim_releases (user_id, email, token_hash, expires_at)
 				 SELECT ?, ?, ?, ?
 				 WHERE NOT EXISTS (
 				   SELECT 1 FROM pending_email_claim_releases
 				   WHERE user_id = ? AND email = ?
 				 )`,
-				)
-					.bind(input.userId, email, tokenHash, expiresAt, input.userId, email)
-					.run()
-				if ((reserved.meta.changes ?? 0) === 0) return
-			} catch (error) {
-				if (getUniqueConstraintField(error)) return
-				throw error
-			}
+					)
+						.bind(
+							input.userId,
+							email,
+							tokenHash,
+							expiresAt,
+							input.userId,
+							email,
+						)
+						.run(),
+				).pipe(Effect.mapError(outboundCause))
+				if ((reserved.meta.changes ?? 0) === 0)
+					return { kind: 'return', value: undefined } as const
+
+				return { kind: 'continue' } as const
+			}).pipe(
+				Effect.catchCause((caughtCause) =>
+					Effect.gen(function* () {
+						const error = Cause.squash(caughtCause)
+
+						if (getUniqueConstraintField(error))
+							return { kind: 'return', value: undefined } as const
+						return yield* Effect.fail(error)
+					}),
+				),
+			)
+			if (attempt.kind === 'return') return attempt.value
+		}
 	}
 
-	async function discardNewToken() {
-		if (restorePrevious) {
-			await restorePrevious().catch(() => undefined)
-			return
-		}
-		await input.env.APP_DB.prepare(
-			`DELETE FROM pending_email_claim_releases WHERE token_hash = ?`,
-		)
-			.bind(tokenHash)
-			.run()
-			.catch(() => undefined)
-	}
+	const discardNewToken = Effect.fn('email-claim-release.discardNewToken')(
+		function* () {
+			if (restorePrevious) {
+				yield* restorePrevious().pipe(Effect.ignore)
+				return
+			}
+			yield* d1('email-claim-release.run', () =>
+				input.env.APP_DB.prepare(
+					`DELETE FROM pending_email_claim_releases WHERE token_hash = ?`,
+				)
+					.bind(tokenHash)
+					.run(),
+			)
+				.pipe(Effect.mapError(outboundCause))
+				.pipe(Effect.catch(() => Effect.sync(() => undefined)))
+		},
+	)
 
 	const emailConfig = getEmailClaimReleaseConfig({
 		env: input.env,
@@ -223,40 +282,55 @@ async function sendEmailClaimReleaseLink(input: {
 	})
 
 	let sendResult: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
-	try {
-		sendResult = await sendGatedTransactionalEmail({
-			db: input.env.APP_DB,
-			config: {
-				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-				apiToken: input.env.CLOUDFLARE_API_TOKEN,
-			},
-			category: 'essential',
-			kind: 'email_claim_release',
-			message: {
-				to: email,
-				from: emailConfig.fromEmail,
-				subject: message.subject,
-				html: message.html,
-				text: message.text,
-			},
-		})
-	} catch (error) {
-		await discardNewToken()
-		throw error
+	{
+		const attempt2 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return yield* legacy(
+					'email-claim-release.sendGatedTransactionalEmail',
+					() =>
+						sendGatedTransactionalEmail({
+							db: input.env.APP_DB,
+							config: {
+								accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+								apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+								apiToken: input.env.CLOUDFLARE_API_TOKEN,
+							},
+							category: 'essential',
+							kind: 'email_claim_release',
+							message: {
+								to: email,
+								from: emailConfig.fromEmail,
+								subject: message.subject,
+								html: message.html,
+								text: message.text,
+							},
+						}),
+				)
+			}),
+		)
+		if (Exit.isFailure(attempt2)) {
+			const error = Cause.squash(attempt2.cause)
+
+			yield* discardNewToken()
+			return yield* Effect.fail(error)
+		} else {
+			sendResult = attempt2.value
+		}
 	}
 	if (!sendResult.ok) {
 		if ('hold' in sendResult && sendResult.hold) {
-			await discardNewToken()
-			throw new Error(sendResult.error)
+			yield* discardNewToken()
+			return yield* Effect.fail(new Error(sendResult.error))
 		}
 		if (!(sendResult.skipped && isNonProductionRuntime(input.env))) {
-			await discardNewToken()
-			throw new Error(sendResult.error ?? 'Release email could not be sent.')
+			yield* discardNewToken()
+			return yield* Effect.fail(
+				new Error(sendResult.error ?? 'Release email could not be sent.'),
+			)
 		}
 		console.warn('email-claim-release-send-skipped', input.userId)
 	}
-}
+})
 
 export type VerifyEmailClaimReleaseResult =
 	| {
@@ -276,59 +350,73 @@ export type VerifyEmailClaimReleaseResult =
 				| 'daily_cap'
 	  }
 
-export async function verifyEmailClaimReleaseToken(input: {
+export const verifyEmailClaimReleaseToken = Effect.fn(
+	'email-claim-release.verifyEmailClaimReleaseToken',
+)(function* (input: {
 	db: D1Database
 	token: unknown
 	now?: Date
-}): Promise<VerifyEmailClaimReleaseResult> {
+}): Effect.fn.Return<VerifyEmailClaimReleaseResult, unknown> {
 	const token = typeof input.token === 'string' ? input.token.trim() : ''
 	if (!token) return { ok: false, reason: 'missing_token' }
 
-	const tokenHash = await hashVerificationToken(token)
-	const now = input.now ?? new Date()
-	const deletedAccountRelease = await consumeDeletedAccountReleaseToken(
-		input.db,
-		tokenHash,
-		now,
+	const tokenHash = yield* legacy(
+		'email-claim-release.hashVerificationToken',
+		() => hashVerificationToken(token),
+	)
+	const now = input.now ?? (yield* DateTime.nowAsDate)
+	const deletedAccountRelease = yield* legacy(
+		'email-claim-release.consumeDeletedAccountReleaseToken',
+		() => consumeDeletedAccountReleaseToken(input.db, tokenHash, now),
 	)
 	if (deletedAccountRelease) return deletedAccountRelease
-	const record = await input.db
-		.prepare(
-			`SELECT pec.id, pec.user_id, pec.email, pec.expires_at,
+	const record = yield* d1('email-claim-release.first', () =>
+		input.db
+			.prepare(
+				`SELECT pec.id, pec.user_id, pec.email, pec.expires_at,
 			        u.email AS current_email
 			 FROM pending_email_claim_releases pec
 			 INNER JOIN users u ON u.id = pec.user_id
 			 WHERE pec.token_hash = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(tokenHash)
-		.first<{
-			id: number
-			user_id: number
-			email: string
-			expires_at: number
-			current_email: string
-		}>()
+			)
+			.bind(tokenHash)
+			.first<{
+				id: number
+				user_id: number
+				email: string
+				expires_at: number
+				current_email: string
+			}>(),
+	).pipe(Effect.mapError(outboundCause))
 
 	if (!record) return { ok: false, reason: 'invalid_token' }
 	if (record.expires_at < now.getTime()) {
-		await input.db
-			.prepare(`DELETE FROM pending_email_claim_releases WHERE id = ?`)
-			.bind(record.id)
-			.run()
+		yield* d1('email-claim-release.run', () =>
+			input.db
+				.prepare(`DELETE FROM pending_email_claim_releases WHERE id = ?`)
+				.bind(record.id)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
 		return { ok: false, reason: 'expired_token' }
 	}
 
-	const releasable = await resolveReleasableEmailClaim({
-		db: input.db,
-		userId: record.user_id,
-		currentEmail: record.current_email,
-		email: record.email,
-	})
+	const releasable = yield* legacy(
+		'email-claim-release.resolveReleasableEmailClaim',
+		() =>
+			resolveReleasableEmailClaim({
+				db: input.db,
+				userId: record.user_id,
+				currentEmail: record.current_email,
+				email: record.email,
+			}),
+	)
 	if (!releasable.ok) {
-		await input.db
-			.prepare(`DELETE FROM pending_email_claim_releases WHERE id = ?`)
-			.bind(record.id)
-			.run()
+		yield* d1('email-claim-release.run', () =>
+			input.db
+				.prepare(`DELETE FROM pending_email_claim_releases WHERE id = ?`)
+				.bind(record.id)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
 		return {
 			ok: false,
 			reason:
@@ -338,33 +426,41 @@ export async function verifyEmailClaimReleaseToken(input: {
 		}
 	}
 
-	const recentReleases = await countRecentEmailClaimReleases(input.db, {
-		userId: record.user_id,
-		windowSeconds: emailClaimReleaseSuccessRateLimitConfig.windowSeconds,
-		now,
-	})
+	const recentReleases = yield* legacy(
+		'email-claim-release.countRecentEmailClaimReleases',
+		() =>
+			countRecentEmailClaimReleases(input.db, {
+				userId: record.user_id,
+				windowSeconds: emailClaimReleaseSuccessRateLimitConfig.windowSeconds,
+				now,
+			}),
+	)
 	if (recentReleases >= emailClaimReleaseSuccessRateLimitConfig.maxRequests) {
 		return { ok: false, reason: 'daily_cap' }
 	}
 
-	await releaseAccountEmailClaim(input.db, {
-		userId: record.user_id,
-		email: releasable.email,
-		now,
-	})
-	await input.db
-		.prepare(
-			`DELETE FROM pending_email_claim_releases WHERE user_id = ? AND email = ?`,
-		)
-		.bind(record.user_id, releasable.email)
-		.run()
+	yield* legacy('email-claim-release.releaseAccountEmailClaim', () =>
+		releaseAccountEmailClaim(input.db, {
+			userId: record.user_id,
+			email: releasable.email,
+			now,
+		}),
+	)
+	yield* d1('email-claim-release.run', () =>
+		input.db
+			.prepare(
+				`DELETE FROM pending_email_claim_releases WHERE user_id = ? AND email = ?`,
+			)
+			.bind(record.user_id, releasable.email)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 
 	return {
 		ok: true,
 		userId: record.user_id,
 		email: releasable.email,
 	}
-}
+})
 
 export class EmailClaimReleaseRequestError extends Error {
 	readonly reason: 'current_email' | 'not_claimed' | 'already_released'

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	buildAppleAppSiteAssociation,
@@ -84,7 +85,7 @@ test('desktop app opens app pages and leaves marketing, files, and auth flows to
 })
 
 test('apple-app-site-association is plain JSON for the signed desktop app id', async () => {
-	const response = await createAppleAppSiteAssociationHandler()()
+	const response = await runEdge(createAppleAppSiteAssociationHandler()())
 	expect(response.status).toBe(200)
 	expect(response.headers.get('content-type')).toBe('application/json')
 	expect(response.headers.get('location')).toBeNull()

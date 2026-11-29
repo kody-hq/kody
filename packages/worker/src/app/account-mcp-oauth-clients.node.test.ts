@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -49,13 +50,15 @@ async function mintClients(
 	helpers = providerHelpers(),
 ) {
 	for (let index = 0; index < count; index += 1) {
-		const minted = await mintUserMcpOauthClient({
-			db,
-			helpers,
-			userId: 1,
-			label: `Client ${index + 1}`,
-			redirectUris: [callback],
-		})
+		const minted = await runEdge(
+			mintUserMcpOauthClient({
+				db,
+				helpers,
+				userId: 1,
+				label: `Client ${index + 1}`,
+				redirectUris: [callback],
+			}),
+		)
 		expect(minted.ok).toBe(true)
 	}
 }
@@ -99,20 +102,22 @@ test('mint stores ownership without the secret and revoke deletes the provider c
 	}
 	const redirectUri = 'http://100.64.0.2:8080/oauth/clients/mcp:kody/callback'
 
-	const minted = await mintUserMcpOauthClient({
-		db,
-		helpers,
-		userId: 1,
-		label: 'Open WebUI',
-		redirectUris: [redirectUri],
-	})
+	const minted = await runEdge(
+		mintUserMcpOauthClient({
+			db,
+			helpers,
+			userId: 1,
+			label: 'Open WebUI',
+			redirectUris: [redirectUri],
+		}),
+	)
 	if (!minted.ok) throw new Error('expected mint to succeed')
 	expect(minted.client.clientSecret).toBe('plain-secret-once')
-	expect(await listActiveUserMcpOauthClientIds(db, 1)).toEqual([
+	expect(await runEdge(listActiveUserMcpOauthClientIds(db, 1))).toEqual([
 		'oauth-client-1',
 	])
 
-	const listed = await listUserMcpOauthClients(db, 1)
+	const listed = await runEdge(listUserMcpOauthClients(db, 1))
 	expect(listed).toEqual([
 		{
 			id: minted.client.id,
@@ -135,16 +140,20 @@ test('mint stores ownership without the secret and revoke deletes the provider c
 	insertSubscription.run('sub_other_client', 'oauth-client-2')
 
 	expect(
-		await revokeUserMcpOauthClient({
-			db,
-			helpers,
-			userId: 1,
-			id: minted.client.id,
-		}),
+		await runEdge(
+			revokeUserMcpOauthClient({
+				db,
+				helpers,
+				userId: 1,
+				id: minted.client.id,
+			}),
+		),
 	).toEqual({ ok: true })
 	expect(helpers.deleteClient).toHaveBeenCalledWith('oauth-client-1')
-	expect(await listActiveUserMcpOauthClientIds(db, 1)).toEqual([])
-	expect((await listUserMcpOauthClients(db, 1))[0]?.revokedAt).toBeTruthy()
+	expect(await runEdge(listActiveUserMcpOauthClientIds(db, 1))).toEqual([])
+	expect(
+		(await runEdge(listUserMcpOauthClients(db, 1)))[0]?.revokedAt,
+	).toBeTruthy()
 	// The registration is gone, so its MCP event subscriptions go with it.
 	expect(
 		sqlite
@@ -159,13 +168,15 @@ test('mint rolls back the provider client when D1 insert fails', async () => {
 	const helpers = providerHelpers()
 
 	await expect(
-		mintUserMcpOauthClient({
-			db,
-			helpers,
-			userId: 99,
-			label: 'Broken',
-			redirectUris: [callback],
-		}),
+		runEdge(
+			mintUserMcpOauthClient({
+				db,
+				helpers,
+				userId: 99,
+				label: 'Broken',
+				redirectUris: [callback],
+			}),
+		),
 	).rejects.toThrow(/FOREIGN KEY|constraint/i)
 	expect(helpers.deleteClient).toHaveBeenCalledWith('oauth-client-1')
 })
@@ -176,17 +187,19 @@ test('mint rejects an eleventh active client and deletes the unused provider cli
 	await mintClients(db, maxUserMcpOauthClients, helpers)
 
 	expect(
-		await mintUserMcpOauthClient({
-			db,
-			helpers,
-			userId: 1,
-			label: 'Too many',
-			redirectUris: [callback],
-		}),
+		await runEdge(
+			mintUserMcpOauthClient({
+				db,
+				helpers,
+				userId: 1,
+				label: 'Too many',
+				redirectUris: [callback],
+			}),
+		),
 	).toMatchObject({ ok: false, status: 400 })
 	expect(helpers.createClient).toHaveBeenCalledTimes(maxUserMcpOauthClients)
 	expect(helpers.deleteClient).not.toHaveBeenCalled()
-	expect(await listActiveUserMcpOauthClientIds(db, 1)).toHaveLength(
+	expect(await runEdge(listActiveUserMcpOauthClientIds(db, 1))).toHaveLength(
 		maxUserMcpOauthClients,
 	)
 })
@@ -198,11 +211,12 @@ test('quota-race mint keeps a revoked ownership row when deleteClient fails', as
 		throw new Error('provider delete failed')
 	})
 
-	const raced = await mintUserMcpOauthClient({
-		db,
-		helpers: {
-			createClient: async () => {
-				sqlite.exec(`
+	const raced = await runEdge(
+		mintUserMcpOauthClient({
+			db,
+			helpers: {
+				createClient: async () => {
+					sqlite.exec(`
 					INSERT INTO user_mcp_oauth_clients (
 						id, user_id, client_id, label, redirect_uris_json, created_at
 					) VALUES (
@@ -210,20 +224,21 @@ test('quota-race mint keeps a revoked ownership row when deleteClient fails', as
 						'["https://example.com/callback"]', '2026-08-21T00:00:00.000Z'
 					);
 				`)
-				return { clientId: 'oauth-client-race', clientSecret: 'secret' }
+					return { clientId: 'oauth-client-race', clientSecret: 'secret' }
+				},
+				deleteClient,
 			},
-			deleteClient,
-		},
-		userId: 1,
-		label: 'Raced',
-		redirectUris: [callback],
-	})
+			userId: 1,
+			label: 'Raced',
+			redirectUris: [callback],
+		}),
+	)
 	expect(raced).toMatchObject({ ok: false, status: 400 })
 	expect(deleteClient).toHaveBeenCalledWith('oauth-client-race')
-	expect(await listActiveUserMcpOauthClientIds(db, 1)).toHaveLength(
+	expect(await runEdge(listActiveUserMcpOauthClientIds(db, 1))).toHaveLength(
 		maxUserMcpOauthClients,
 	)
-	const raceRows = (await listUserMcpOauthClients(db, 1)).filter(
+	const raceRows = (await runEdge(listUserMcpOauthClients(db, 1))).filter(
 		(client) => client.clientId === 'oauth-client-race',
 	)
 	expect(raceRows).toEqual([

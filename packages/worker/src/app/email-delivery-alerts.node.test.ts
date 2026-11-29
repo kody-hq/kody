@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { emailDeliveryBurstTopic } from './email-delivery-burst-subscription-event.ts'
@@ -5,7 +7,7 @@ import type * as emailDeliveryBurstPackageSubscriptions from './email-delivery-b
 
 const dispatchEmailDeliveryBurstSubscriptionEvent = vi.fn<
 	typeof emailDeliveryBurstPackageSubscriptions.dispatchEmailDeliveryBurstSubscriptionEvent
->(async () => [])
+>(() => Effect.succeed([]))
 
 vi.mock('./email-delivery-burst-package-subscriptions.ts', () => ({
 	dispatchEmailDeliveryBurstSubscriptionEvent: (
@@ -51,10 +53,12 @@ test('thin delivery alert signals notify once per cooldown window', async () => 
 		shouldRunEmailDeliveryAlertCron(new Date('2026-07-25T12:05:00.000Z')),
 	).toBe(false)
 	dispatchEmailDeliveryBurstSubscriptionEvent.mockClear()
-	const quiet = await checkEmailDeliveryBurstAndNotify({
-		env: { APP_DB: createDb(10), APP_BASE_URL: 'https://heykody.dev' },
-		threshold: 20,
-	})
+	const quiet = await runEdge(
+		checkEmailDeliveryBurstAndNotify({
+			env: { APP_DB: createDb(10), APP_BASE_URL: 'https://heykody.dev' },
+			threshold: 20,
+		}),
+	)
 	expect(quiet).toEqual({ status: 'below_threshold', count: 10 })
 	expect(dispatchEmailDeliveryBurstSubscriptionEvent).not.toHaveBeenCalled()
 
@@ -76,7 +80,7 @@ test('thin delivery alert signals notify once per cooldown window', async () => 
 	const now = new Date('2026-07-25T12:00:00.000Z')
 	try {
 		await expect(
-			checkEmailDeliveryBurstAndNotify({ env, now, threshold: 20 }),
+			runEdge(checkEmailDeliveryBurstAndNotify({ env, now, threshold: 20 })),
 		).resolves.toEqual({ status: 'notified', count: 35 })
 		expect(dispatchEmailDeliveryBurstSubscriptionEvent).toHaveBeenCalledWith({
 			env,
@@ -90,11 +94,13 @@ test('thin delivery alert signals notify once per cooldown window', async () => 
 		})
 		expect(kvStore.get(emailDeliveryAlertKvKey)).toBe(String(now.getTime()))
 		await expect(
-			checkEmailDeliveryBurstAndNotify({
-				env,
-				now: new Date(now.getTime() + 60_000),
-				threshold: 20,
-			}),
+			runEdge(
+				checkEmailDeliveryBurstAndNotify({
+					env,
+					now: new Date(now.getTime() + 60_000),
+					threshold: 20,
+				}),
+			),
 		).resolves.toEqual({ status: 'cooldown', count: 35 })
 		expect(dispatchEmailDeliveryBurstSubscriptionEvent).toHaveBeenCalledTimes(1)
 	} finally {

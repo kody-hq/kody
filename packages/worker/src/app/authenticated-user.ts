@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
 import {
 	loadResolvedRequestAuth,
@@ -37,7 +39,9 @@ export type ReadAuthenticatedAppUserOptions = {
 	resourceRequest?: Request
 }
 
-async function readAuthenticatedAppUserInternal(
+const readAuthenticatedAppUserInternal = Effect.fn(
+	'authenticated-user.readAuthenticatedAppUserInternal',
+)(function* (
 	request: Request,
 	env: Env,
 	allowDeleting: boolean,
@@ -45,35 +49,45 @@ async function readAuthenticatedAppUserInternal(
 	resourceRequest: Request = request,
 ) {
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const resolved = await loadResolvedRequestAuth(request, env)
+	const resolved = yield* legacy(
+		'authenticated-user.loadResolvedRequestAuth',
+		() => loadResolvedRequestAuth(request, env),
+	)
 	if (!resolved.user || !resolved.sessionUserId) return null
 	if (resolved.user.accountDeleting && !allowDeleting) return null
 	// Suspension is a platform kill switch: no surface honors a suspended
 	// session, so every consumer of this helper fails closed.
 	if (resolved.user.accountSuspended) return null
+	const { userId: personId } = resolved.user.mcpUser
 
 	// Every live person must have a personal-org membership. Check that even
 	// when the request is bound to a team org, so a broken personal row cannot
 	// keep acting on team surfaces. The two reads are independent.
-	const [resolution, personalBinding] = await Promise.all([
-		loadRequestOrgResolution(
-			resourceRequest,
-			env,
-			resolved.user.mcpUser.userId,
-		),
-		loadOrgBindingForPerson(env.APP_DB, resolved.user.mcpUser.userId).catch(
-			(error: unknown) => {
+	const [resolution, personalBinding] = yield* Effect.all(
+		[
+			legacy('authenticated-user.loadRequestOrgResolution', () =>
+				loadRequestOrgResolution(resourceRequest, env, personId),
+			),
+			legacy('authenticated-user.loadOrgBindingForPerson', () =>
+				loadOrgBindingForPerson(env.APP_DB, personId),
+			).pipe(
 				// Soft-deleted people (or otherwise missing personal-org
 				// membership) must not 500 on every authenticated surface: fail
 				// closed as signed out and destroy the cookie so /login does not
 				// bounce them back.
-				if (error instanceof PersonalOrgBindingMissingError) return null
-				throw error
-			},
-		),
-	])
+				Effect.catch((error: unknown) =>
+					error instanceof PersonalOrgBindingMissingError
+						? Effect.succeed(null)
+						: Effect.fail(error),
+				),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (!personalBinding) {
-		await markResolvedRequestAuthSignedOut(request)
+		yield* legacy('authenticated-user.markResolvedRequestAuthSignedOut', () =>
+			markResolvedRequestAuthSignedOut(request),
+		)
 		return null
 	}
 	// Denied resources cannot inherit the personal workspace.
@@ -104,25 +118,26 @@ async function readAuthenticatedAppUserInternal(
 		})
 	}
 	return user
-}
+})
 
-export async function readAuthenticatedAppUser(
+export const readAuthenticatedAppUser = Effect.fn(
+	'authenticated-user.readAuthenticatedAppUser',
+)(function* (
 	request: Request,
 	env: Env,
 	options?: ReadAuthenticatedAppUserOptions,
 ) {
-	return await readAuthenticatedAppUserInternal(
+	return yield* readAuthenticatedAppUserInternal(
 		request,
 		env,
 		false,
 		options?.prefetchFeatureFlags === true,
 		options?.resourceRequest,
 	)
-}
+})
 
-export async function readAuthenticatedAppUserForDeletion(
-	request: Request,
-	env: Env,
-) {
-	return await readAuthenticatedAppUserInternal(request, env, true, false)
-}
+export const readAuthenticatedAppUserForDeletion = Effect.fn(
+	'authenticated-user.readAuthenticatedAppUserForDeletion',
+)(function* (request: Request, env: Env) {
+	return yield* readAuthenticatedAppUserInternal(request, env, true, false)
+})

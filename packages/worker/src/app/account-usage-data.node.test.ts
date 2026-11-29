@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import type { DailyEntitlementResource } from '#universal/plans.ts'
@@ -153,28 +154,30 @@ async function loadUsage(
 		runLog.setActiveWorkflowCount(stableUserId, options.activeWorkflows)
 		runLog.setActiveWorkflowCount('other-user', 99)
 	}
-	const data = await loadAccountUsageData({
-		env: {
-			APP_DB: db,
-			...options.env,
-			...meter.env,
-			...runLog.env,
-			REPO_SESSION_INDEX:
-				createInMemoryRepoSessionIndexEnv(db).REPO_SESSION_INDEX,
-			MAILBOX: {
-				idFromName: (name: string) => name as unknown as DurableObjectId,
-				get: () => ({ countMessages }),
+	const data = await runEdge(
+		loadAccountUsageData({
+			env: {
+				APP_DB: db,
+				...options.env,
+				...meter.env,
+				...runLog.env,
+				REPO_SESSION_INDEX:
+					createInMemoryRepoSessionIndexEnv(db).REPO_SESSION_INDEX,
+				MAILBOX: {
+					idFromName: (name: string) => name as unknown as DurableObjectId,
+					get: () => ({ countMessages }),
+				},
+			} as unknown as Env,
+			userId: input.userId,
+			org: {
+				id: stableUserId as never,
+				slug: 'usage-user',
+				displayName: null,
+				personal: true,
 			},
-		} as unknown as Env,
-		userId: input.userId,
-		org: {
-			id: stableUserId as never,
-			slug: 'usage-user',
-			displayName: null,
-			personal: true,
-		},
-		now,
-	})
+			now,
+		}),
+	)
 	const row = (resource: string) =>
 		data?.entitlementConsumption.find((entry) => entry.resource === resource)
 	const meterFor = (resource: string) =>
@@ -431,27 +434,29 @@ test('team org usage loads plan and wallet by org id, not the viewer person', as
 	const db = createUsageTestDb(input, teamOrgId)
 	const meter = createInMemoryUserMeterEnv()
 	const runLog = createInMemoryRunLogUsageEnv()
-	const data = await loadAccountUsageData({
-		env: {
-			APP_DB: db,
-			...meter.env,
-			...runLog.env,
-			REPO_SESSION_INDEX:
-				createInMemoryRepoSessionIndexEnv(db).REPO_SESSION_INDEX,
-			MAILBOX: {
-				idFromName: (name: string) => name as unknown as DurableObjectId,
-				get: () => ({ countMessages: async () => ({ total: 0 }) }),
+	const data = await runEdge(
+		loadAccountUsageData({
+			env: {
+				APP_DB: db,
+				...meter.env,
+				...runLog.env,
+				REPO_SESSION_INDEX:
+					createInMemoryRepoSessionIndexEnv(db).REPO_SESSION_INDEX,
+				MAILBOX: {
+					idFromName: (name: string) => name as unknown as DurableObjectId,
+					get: () => ({ countMessages: async () => ({ total: 0 }) }),
+				},
+			} as unknown as Env,
+			userId: input.userId,
+			org: {
+				id: teamOrgId as never,
+				slug: 'acme',
+				displayName: 'Acme',
+				personal: false,
 			},
-		} as unknown as Env,
-		userId: input.userId,
-		org: {
-			id: teamOrgId as never,
-			slug: 'acme',
-			displayName: 'Acme',
-			personal: false,
-		},
-		now,
-	})
+			now,
+		}),
+	)
 	expect(data).toMatchObject({
 		ok: true,
 		plan: 'pro',

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -169,15 +170,17 @@ test('readAccountEmailData reads USER message graph only through owner Mailbox r
 		...meter.env,
 	} as Env
 
-	const result = await readAccountEmailData({
-		env,
-		page: 1,
-		pageSize: 25,
-		query: '',
-		view: 'inbox',
-		selectedMessageId: 'msg-1',
-		user: authenticatedUser,
-	})
+	const result = await runEdge(
+		readAccountEmailData({
+			env,
+			page: 1,
+			pageSize: 25,
+			query: '',
+			view: 'inbox',
+			selectedMessageId: 'msg-1',
+			user: authenticatedUser,
+		}),
+	)
 
 	expect(result.messages).toEqual([
 		expect.objectContaining({
@@ -238,26 +241,28 @@ test('readAccountEmailData uses the org slug for a team inbox and exposes a memb
 		COOKIE_SECRET: 'secret',
 		...meter.env,
 	} as Env
-	const result = await readAccountEmailData({
-		env,
-		page: 1,
-		pageSize: 25,
-		query: '',
-		view: 'inbox',
-		selectedMessageId: 'msg-1',
-		user: {
-			...authenticatedUser,
-			username: 'viewer',
-			request: deriveRequestContext({
-				user: {
-					userId: personIdFromStored('stable-user-1'),
-					username: 'viewer',
-				},
-				source: { kind: 'session' },
-				orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'owner' },
-			}),
-		},
-	})
+	const result = await runEdge(
+		readAccountEmailData({
+			env,
+			page: 1,
+			pageSize: 25,
+			query: '',
+			view: 'inbox',
+			selectedMessageId: 'msg-1',
+			user: {
+				...authenticatedUser,
+				username: 'viewer',
+				request: deriveRequestContext({
+					user: {
+						userId: personIdFromStored('stable-user-1'),
+						username: 'viewer',
+					},
+					source: { kind: 'session' },
+					orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'owner' },
+				}),
+			},
+		}),
+	)
 
 	expect(result.inboxAddress).toBe('acme@inbox.example.com')
 	expect(buildPlatformEmailAddress).toHaveBeenCalledWith({
@@ -307,30 +312,32 @@ test('readAccountEmailData never offers package approval for a spam sender', asy
 	const prepare = vi.fn()
 	const meter = createInMemoryUserMeterEnv()
 	const orgId = ownerIdFromStored('team-org')
-	const result = await readAccountEmailData({
-		env: {
-			APP_DB: { prepare } as unknown as D1Database,
-			APP_BASE_URL: 'https://example.com',
-			COOKIE_SECRET: 'secret',
-			...meter.env,
-		} as Env,
-		page: 1,
-		pageSize: 25,
-		query: '',
-		view: 'spam',
-		selectedMessageId: 'msg-1',
-		user: {
-			...authenticatedUser,
-			request: deriveRequestContext({
-				user: {
-					userId: personIdFromStored('stable-user-1'),
-					username: 'viewer',
-				},
-				source: { kind: 'session' },
-				orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'owner' },
-			}),
-		},
-	})
+	const result = await runEdge(
+		readAccountEmailData({
+			env: {
+				APP_DB: { prepare } as unknown as D1Database,
+				APP_BASE_URL: 'https://example.com',
+				COOKIE_SECRET: 'secret',
+				...meter.env,
+			} as Env,
+			page: 1,
+			pageSize: 25,
+			query: '',
+			view: 'spam',
+			selectedMessageId: 'msg-1',
+			user: {
+				...authenticatedUser,
+				request: deriveRequestContext({
+					user: {
+						userId: personIdFromStored('stable-user-1'),
+						username: 'viewer',
+					},
+					source: { kind: 'session' },
+					orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'owner' },
+				}),
+			},
+		}),
+	)
 	expect(result.view).toBe('spam')
 	expect(result.messages[0]).toMatchObject({
 		classification: 'spam',
@@ -359,48 +366,52 @@ test('readAccountEmailData refuses a member without email:read', async () => {
 		.run()
 	const meter = createInMemoryUserMeterEnv()
 	await expect(
-		readAccountEmailData({
-			env: {
-				APP_DB: db,
-				APP_BASE_URL: 'https://example.com',
-				COOKIE_SECRET: 'secret',
-				...meter.env,
-			} as Env,
-			page: 1,
-			pageSize: 25,
-			query: '',
-			view: 'inbox',
-			user: {
-				...authenticatedUser,
-				request: deriveRequestContext({
-					user: {
-						userId: personIdFromStored('e'.repeat(64)),
-						username: 'member',
-					},
-					source: { kind: 'session' },
-					orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'member' },
-				}),
-			},
-		}),
+		runEdge(
+			readAccountEmailData({
+				env: {
+					APP_DB: db,
+					APP_BASE_URL: 'https://example.com',
+					COOKIE_SECRET: 'secret',
+					...meter.env,
+				} as Env,
+				page: 1,
+				pageSize: 25,
+				query: '',
+				view: 'inbox',
+				user: {
+					...authenticatedUser,
+					request: deriveRequestContext({
+						user: {
+							userId: personIdFromStored('e'.repeat(64)),
+							username: 'member',
+						},
+						source: { kind: 'session' },
+						orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'member' },
+					}),
+				},
+			}),
+		),
 	).rejects.toMatchObject({ permission: 'email:read' })
 	expect(mocks.listOwnerEmailMessagesPage).not.toHaveBeenCalled()
 	mocks.getOwnerEmailMessageById.mockClear()
 	await expect(
-		loadAccountEmailDetail({
-			env: { APP_DB: db } as Env,
-			user: {
-				...authenticatedUser,
-				request: deriveRequestContext({
-					user: {
-						userId: personIdFromStored('e'.repeat(64)),
-						username: 'member',
-					},
-					source: { kind: 'session' },
-					orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'member' },
-				}),
-			},
-			messageId: 'msg-1',
-		}),
+		runEdge(
+			loadAccountEmailDetail({
+				env: { APP_DB: db } as Env,
+				user: {
+					...authenticatedUser,
+					request: deriveRequestContext({
+						user: {
+							userId: personIdFromStored('e'.repeat(64)),
+							username: 'member',
+						},
+						source: { kind: 'session' },
+						orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'member' },
+					}),
+				},
+				messageId: 'msg-1',
+			}),
+		),
 	).rejects.toMatchObject({ permission: 'email:read' })
 	expect(mocks.getOwnerEmailMessageById).not.toHaveBeenCalled()
 })
@@ -453,35 +464,37 @@ test('readAccountEmailData shows a team inbox to an unverified owner with email:
 		.bind(viewerId)
 		.run()
 	const meter = createInMemoryUserMeterEnv()
-	const result = await readAccountEmailData({
-		env: {
-			APP_DB: db,
-			APP_BASE_URL: 'https://example.com',
-			COOKIE_SECRET: 'secret',
-			...meter.env,
-		} as Env,
-		page: 1,
-		pageSize: 25,
-		query: '',
-		view: 'inbox',
-		user: {
-			...authenticatedUser,
-			email: 'ada@example.com',
-			emailVerified: false,
-			username: 'ada',
-			mcpUser: {
-				...authenticatedUser.mcpUser,
-				userId: viewerId,
+	const result = await runEdge(
+		readAccountEmailData({
+			env: {
+				APP_DB: db,
+				APP_BASE_URL: 'https://example.com',
+				COOKIE_SECRET: 'secret',
+				...meter.env,
+			} as Env,
+			page: 1,
+			pageSize: 25,
+			query: '',
+			view: 'inbox',
+			user: {
+				...authenticatedUser,
 				email: 'ada@example.com',
+				emailVerified: false,
 				username: 'ada',
+				mcpUser: {
+					...authenticatedUser.mcpUser,
+					userId: viewerId,
+					email: 'ada@example.com',
+					username: 'ada',
+				},
+				request: deriveRequestContext({
+					user: { userId: viewerId, username: 'ada' },
+					source: { kind: 'session' },
+					orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'owner' },
+				}),
 			},
-			request: deriveRequestContext({
-				user: { userId: viewerId, username: 'ada' },
-				source: { kind: 'session' },
-				orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'owner' },
-			}),
-		},
-	})
+		}),
+	)
 	expect(result.emailVerified).toBe(true)
 	expect(result.verificationMessage).toBeNull()
 	expect(result.messages).toEqual([
@@ -526,35 +539,37 @@ test('readAccountEmailData shows a paid team plan instead of the viewer email fr
 		.bind(viewerId)
 		.run()
 	const meter = createInMemoryUserMeterEnv()
-	const result = await readAccountEmailData({
-		env: {
-			APP_DB: db,
-			APP_BASE_URL: 'https://example.com',
-			COOKIE_SECRET: 'secret',
-			...meter.env,
-		} as Env,
-		page: 1,
-		pageSize: 25,
-		query: '',
-		view: 'inbox',
-		user: {
-			...authenticatedUser,
-			email: 'ada@example.com',
-			emailVerified: true,
-			username: 'ada',
-			mcpUser: {
-				...authenticatedUser.mcpUser,
-				userId: viewerId,
+	const result = await runEdge(
+		readAccountEmailData({
+			env: {
+				APP_DB: db,
+				APP_BASE_URL: 'https://example.com',
+				COOKIE_SECRET: 'secret',
+				...meter.env,
+			} as Env,
+			page: 1,
+			pageSize: 25,
+			query: '',
+			view: 'inbox',
+			user: {
+				...authenticatedUser,
 				email: 'ada@example.com',
+				emailVerified: true,
 				username: 'ada',
+				mcpUser: {
+					...authenticatedUser.mcpUser,
+					userId: viewerId,
+					email: 'ada@example.com',
+					username: 'ada',
+				},
+				request: deriveRequestContext({
+					user: { userId: viewerId, username: 'ada' },
+					source: { kind: 'session' },
+					orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'owner' },
+				}),
 			},
-			request: deriveRequestContext({
-				user: { userId: viewerId, username: 'ada' },
-				source: { kind: 'session' },
-				orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'owner' },
-			}),
-		},
-	})
+		}),
+	)
 	expect(getUserEntitlement).toHaveBeenCalledWith(
 		db,
 		expect.objectContaining({ userId: orgId, email: null }),
@@ -581,11 +596,13 @@ test('detail requires verified email before reading a personal inbox message', a
 		)
 		.bind(orgId)
 		.run()
-	const detail = await loadAccountEmailDetail({
-		env: { APP_DB: db } as Env,
-		user: { ...authenticatedUser, emailVerified: false },
-		messageId: 'msg-1',
-	})
+	const detail = await runEdge(
+		loadAccountEmailDetail({
+			env: { APP_DB: db } as Env,
+			user: { ...authenticatedUser, emailVerified: false },
+			messageId: 'msg-1',
+		}),
+	)
 	expect(detail).toBeNull()
 	expect(mocks.getOwnerEmailMessageById).not.toHaveBeenCalled()
 	expect(mocks.listOwnerEmailAttachmentsForMessage).not.toHaveBeenCalled()
@@ -620,27 +637,29 @@ test('detail shows a team inbox message to an unverified owner with email:read',
 		)
 		.bind(viewerId)
 		.run()
-	const detail = await loadAccountEmailDetail({
-		env: { APP_DB: db } as Env,
-		user: {
-			...authenticatedUser,
-			email: 'ada@example.com',
-			emailVerified: false,
-			username: 'ada',
-			mcpUser: {
-				...authenticatedUser.mcpUser,
-				userId: viewerId,
+	const detail = await runEdge(
+		loadAccountEmailDetail({
+			env: { APP_DB: db } as Env,
+			user: {
+				...authenticatedUser,
 				email: 'ada@example.com',
+				emailVerified: false,
 				username: 'ada',
+				mcpUser: {
+					...authenticatedUser.mcpUser,
+					userId: viewerId,
+					email: 'ada@example.com',
+					username: 'ada',
+				},
+				request: deriveRequestContext({
+					user: { userId: viewerId, username: 'ada' },
+					source: { kind: 'session' },
+					orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'owner' },
+				}),
 			},
-			request: deriveRequestContext({
-				user: { userId: viewerId, username: 'ada' },
-				source: { kind: 'session' },
-				orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'owner' },
-			}),
-		},
-		messageId: 'msg-1',
-	})
+			messageId: 'msg-1',
+		}),
+	)
 	expect(detail).toMatchObject({
 		id: 'msg-1',
 		subject: 'Hello from sender',
@@ -663,19 +682,21 @@ test('readAccountEmailData hides a personal inbox until the account email is ver
 		.bind(orgId)
 		.run()
 	const meter = createInMemoryUserMeterEnv()
-	const result = await readAccountEmailData({
-		env: {
-			APP_DB: db,
-			APP_BASE_URL: 'https://example.com',
-			COOKIE_SECRET: 'secret',
-			...meter.env,
-		} as Env,
-		page: 1,
-		pageSize: 25,
-		query: '',
-		view: 'inbox',
-		user: { ...authenticatedUser, emailVerified: false },
-	})
+	const result = await runEdge(
+		readAccountEmailData({
+			env: {
+				APP_DB: db,
+				APP_BASE_URL: 'https://example.com',
+				COOKIE_SECRET: 'secret',
+				...meter.env,
+			} as Env,
+			page: 1,
+			pageSize: 25,
+			query: '',
+			view: 'inbox',
+			user: { ...authenticatedUser, emailVerified: false },
+		}),
+	)
 	expect(result.emailVerified).toBe(false)
 	expect(result.messages).toEqual([])
 	expect(result.usage).toBeNull()

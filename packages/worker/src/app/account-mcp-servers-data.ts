@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { AccountMcpServersLoaderData } from '#universal/loader-data.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -17,15 +19,17 @@ import {
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
-export async function loadAccountMcpServersData(input: {
+export const loadAccountMcpServersData = Effect.fn(
+	'account-mcp-servers-data.loadAccountMcpServersData',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedUser
 	requestUrl?: string | URL | null
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<AccountMcpServersLoaderData> {
+}): Effect.fn.Return<AccountMcpServersLoaderData, unknown> {
 	const userId = ownerIdFromCaller({
 		request: input.user.request,
 		user: input.user.mcpUser,
@@ -34,17 +38,30 @@ export async function loadAccountMcpServersData(input: {
 		env: input.env,
 		requestUrl: input.requestUrl,
 	})
-	const [settings, savedPackages, marks] = await Promise.all([
-		listMcpServerSettings({ env: input.env, userId }),
-		listSavedPackagesByUserId(input.env.APP_DB, { userId }),
-		listPlatformProviderMarks({ db: input.env.APP_DB }),
-	])
+	const [settings, savedPackages, marks] = yield* Effect.all(
+		[
+			legacy('account-mcp-servers-data.listMcpServerSettings', () =>
+				listMcpServerSettings({ env: input.env, userId }),
+			),
+			legacy('account-mcp-servers-data.listSavedPackagesByUserId', () =>
+				listSavedPackagesByUserId(input.env.APP_DB, { userId }),
+			),
+			legacy('account-mcp-servers-data.listPlatformProviderMarks', () =>
+				listPlatformProviderMarks({ db: input.env.APP_DB }),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const snapshot =
 		settings.length > 0
-			? await loadMcpClientHubReadSnapshotOrNull({
-					env: input.env,
-					userId,
-				})
+			? yield* legacy(
+					'account-mcp-servers-data.loadMcpClientHubReadSnapshotOrNull',
+					() =>
+						loadMcpClientHubReadSnapshotOrNull({
+							env: input.env,
+							userId,
+						}),
+				)
 			: null
 	return {
 		ok: true,
@@ -82,4 +99,4 @@ export async function loadAccountMcpServersData(input: {
 			kodyId: entry.kodyId,
 		})),
 	}
-}
+})

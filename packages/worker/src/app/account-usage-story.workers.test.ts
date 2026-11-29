@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
@@ -73,12 +74,14 @@ async function loadStoryAndCredits(userId: number) {
 		.bind(userId)
 		.first<{ stable_user_id: string }>()
 	if (!row) throw new Error('seeded user missing')
-	const user = await loadAccountCreditsUser({
-		env,
-		userId,
-		orgId: row.stable_user_id,
-		now,
-	})
+	const user = await runEdge(
+		loadAccountCreditsUser({
+			env,
+			userId,
+			orgId: row.stable_user_id,
+			now,
+		}),
+	)
 	if (!user) throw new Error('seeded user missing')
 	const computeOverage = await readAccountComputeOverage({
 		db: env.APP_DB,
@@ -88,27 +91,31 @@ async function loadStoryAndCredits(userId: number) {
 		creditWallet: user.entitlement.creditWallet,
 		now,
 	})
-	const { credits, wallet } = await loadAccountUsageCredits({
-		env,
-		stableUserId: user.orgId,
-		entitlement: user.entitlement,
-		canBuyCredits: user.canBuyCredits,
-		hasPaidProSubscription: user.canBuyCredits,
-		computeOverage,
-		now,
-		billingHref: '/@usage/-/billing',
-	})
-	const story = await loadAccountUsageStory({
-		db: env.APP_DB,
-		stableUserId: user.orgId,
-		plan: user.entitlement.plan,
-		creditWallet: user.entitlement.creditWallet,
-		canBuyCredits: user.canBuyCredits,
-		hasPaidProSubscription: user.canBuyCredits,
-		computeOverage,
-		now,
-		...(wallet ? { wallet } : {}),
-	})
+	const { credits, wallet } = await runEdge(
+		loadAccountUsageCredits({
+			env,
+			stableUserId: user.orgId,
+			entitlement: user.entitlement,
+			canBuyCredits: user.canBuyCredits,
+			hasPaidProSubscription: user.canBuyCredits,
+			computeOverage,
+			now,
+			billingHref: '/@usage/-/billing',
+		}),
+	)
+	const story = await runEdge(
+		loadAccountUsageStory({
+			db: env.APP_DB,
+			stableUserId: user.orgId,
+			plan: user.entitlement.plan,
+			creditWallet: user.entitlement.creditWallet,
+			canBuyCredits: user.canBuyCredits,
+			hasPaidProSubscription: user.canBuyCredits,
+			computeOverage,
+			now,
+			...(wallet ? { wallet } : {}),
+		}),
+	)
 	return { ...story, credits }
 }
 

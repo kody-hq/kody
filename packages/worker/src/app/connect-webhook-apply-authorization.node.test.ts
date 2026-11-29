@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Approving a `/connect/webhook-apply` destination lets `webhookUrlApply`
  * send the org's webhook URL there, so viewing, approving, and rejecting the
@@ -151,21 +152,27 @@ async function setup() {
 test('a member without package Write cannot view, approve, or reject a webhook apply destination', async () => {
 	const t = await setup()
 
-	const view = await loadConnectWebhookApplyData({
-		env: t.env,
-		user: t.member(),
-		...t.link,
-	})
+	const view = await runEdge(
+		loadConnectWebhookApplyData({
+			env: t.env,
+			user: t.member(),
+			...t.link,
+		}),
+	)
 	expect(view).toMatchObject({ ok: false })
 	expect(view).not.toHaveProperty('destination')
 
 	await expect(
-		approveConnectWebhookApply({ env: t.env, user: t.member(), ...t.link }),
+		runEdge(
+			approveConnectWebhookApply({ env: t.env, user: t.member(), ...t.link }),
+		),
 	).resolves.toMatchObject({ ok: false })
 	await expect(t.granted()).resolves.toBe(false)
 
 	await expect(
-		rejectConnectWebhookApply({ env: t.env, user: t.member(), ...t.link }),
+		runEdge(
+			rejectConnectWebhookApply({ env: t.env, user: t.member(), ...t.link }),
+		),
 	).resolves.toMatchObject({ ok: false })
 	await expect(t.pendingCount()).resolves.toBe(1)
 })
@@ -174,20 +181,26 @@ test('an owner can view, approve, and reject a webhook apply destination', async
 	const t = await setup()
 
 	await expect(
-		loadConnectWebhookApplyData({ env: t.env, user: t.owner(), ...t.link }),
+		runEdge(
+			loadConnectWebhookApplyData({ env: t.env, user: t.owner(), ...t.link }),
+		),
 	).resolves.toMatchObject({ ok: true, packageId, alreadyGranted: false })
 	await expect(
-		approveConnectWebhookApply({ env: t.env, user: t.owner(), ...t.link }),
+		runEdge(
+			approveConnectWebhookApply({ env: t.env, user: t.owner(), ...t.link }),
+		),
 	).resolves.toMatchObject({ ok: true, alreadyGranted: true })
 	await expect(t.granted()).resolves.toBe(true)
 
 	const other = await setup()
 	await expect(
-		rejectConnectWebhookApply({
-			env: other.env,
-			user: other.owner(),
-			...other.link,
-		}),
+		runEdge(
+			rejectConnectWebhookApply({
+				env: other.env,
+				user: other.owner(),
+				...other.link,
+			}),
+		),
 	).resolves.toMatchObject({ ok: false })
 	await expect(other.pendingCount()).resolves.toBe(0)
 })

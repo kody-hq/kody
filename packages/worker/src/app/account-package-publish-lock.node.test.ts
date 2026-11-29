@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -40,25 +42,29 @@ const mockModule = vi.hoisted(() => ({
 
 vi.mock('#app/account-package-write-access.ts', () => ({
 	loadWritableAccountSavedPackage: vi.fn(
-		async (input: { user: { mcpUser: { userId: string } } }) => {
-			if (!mockModule.writablePackage) {
-				return {
-					ok: false as const,
-					response: new Response(
-						JSON.stringify({ ok: false, error: 'Package not found.' }),
-						{ status: 404 },
-					),
-				}
-			}
-			return {
-				ok: true as const,
-				package: {
-					savedPackage: mockModule.writablePackage,
-					ownerUserId: mockModule.writablePackage.userId,
-					actorUserId: input.user.mcpUser.userId,
+		(input: { user: { mcpUser: { userId: string } } }) =>
+			Effect.try({
+				try: () => {
+					if (!mockModule.writablePackage) {
+						return {
+							ok: false as const,
+							response: new Response(
+								JSON.stringify({ ok: false, error: 'Package not found.' }),
+								{ status: 404 },
+							),
+						}
+					}
+					return {
+						ok: true as const,
+						package: {
+							savedPackage: mockModule.writablePackage,
+							ownerUserId: mockModule.writablePackage.userId,
+							actorUserId: input.user.mcpUser.userId,
+						},
+					}
 				},
-			}
-		},
+				catch: (error) => error,
+			}),
 	),
 }))
 
@@ -171,24 +177,28 @@ function act(input: { action: string; packageId: string; commit?: string }) {
 		user,
 		packageId: input.packageId,
 	}
-	if (input.action === 'lock') return lockAccountPackage(context)
-	if (input.action === 'unlock') return unlockAccountPackage(context)
-	return approveAccountPackagePublish({
-		...context,
-		commit: input.commit ?? '',
-	})
+	if (input.action === 'lock') return runEdge(lockAccountPackage(context))
+	if (input.action === 'unlock') return runEdge(unlockAccountPackage(context))
+	return runEdge(
+		approveAccountPackagePublish({
+			...context,
+			commit: input.commit ?? '',
+		}),
+	)
 }
 
 function loadApprove(commit?: string) {
 	const query = commit ? `?commit=${commit}` : ''
-	return loadAccountPackageApprovePublishData({
-		env,
-		request: new Request(
-			`https://example.com/@test-user/discord-gateway/approve-publish${query}`,
-		),
-		user,
-		packageId: 'pkg-1',
-	})
+	return runEdge(
+		loadAccountPackageApprovePublishData({
+			env,
+			request: new Request(
+				`https://example.com/@test-user/discord-gateway/approve-publish${query}`,
+			),
+			user,
+			packageId: 'pkg-1',
+		}),
+	)
 }
 
 async function loadApproveOk(commit?: string) {
@@ -393,15 +403,17 @@ const stampGateFailure = {
 }
 
 function checkCommit(commit: string) {
-	return checkAccountPackagePublishCommit({
-		env,
-		request: new Request('https://example.com/_serverFn/package', {
-			method: 'POST',
+	return runEdge(
+		checkAccountPackagePublishCommit({
+			env,
+			request: new Request('https://example.com/_serverFn/package', {
+				method: 'POST',
+			}),
+			user,
+			packageId: 'pkg-1',
+			commit,
 		}),
-		user,
-		packageId: 'pkg-1',
-		commit,
-	})
+	)
 }
 
 test('approve-publish check shows the publish failures for a commit that cannot publish', async () => {

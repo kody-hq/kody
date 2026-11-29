@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -86,13 +87,15 @@ function makeRun(overrides: Partial<RunRecord> = {}): RunRecord {
 }
 
 function loadActivity(path: string, env = {} as Env) {
-	return loadAccountActivityData({
-		env,
-		...readAccountActivityFilters(path),
-		selectedRunId: readAccountActivitySelectedRunId(path),
-		user,
-		now: new Date('2026-07-26T12:00:00.000Z'),
-	})
+	return runEdge(
+		loadAccountActivityData({
+			env,
+			...readAccountActivityFilters(path),
+			selectedRunId: readAccountActivitySelectedRunId(path),
+			user,
+			now: new Date('2026-07-26T12:00:00.000Z'),
+		}),
+	)
 }
 
 test('loadAccountActivityData maps filters, summary, pagination, detail, and cursors', async () => {

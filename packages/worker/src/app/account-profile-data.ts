@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { buildUserAvatarUrl } from '#app/community-public.ts'
 import type {
 	AccountProfileLoaderData,
@@ -8,7 +15,7 @@ import { listFormerEmailClaims } from '#worker/identity/email-claims.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 function asProfileVisibility(
@@ -63,16 +70,22 @@ export function buildAccountProfilePayload(
  * profile fields from the users row so the settings form shows persisted
  * display name / bio / visibility / avatar.
  */
-export async function loadAccountProfileData(
+export const loadAccountProfileData = Effect.fn(
+	'account-profile-data.loadAccountProfileData',
+)(function* (
 	user: AuthenticatedUser,
 	env?: Env,
-): Promise<AccountProfileLoaderData> {
+): Effect.fn.Return<AccountProfileLoaderData, unknown> {
 	if (!env) {
 		return buildAccountProfilePayload(user)
 	}
 
 	const db = createDb(env.APP_DB)
-	const row = await db.findOne(usersTable, { where: { id: user.userId } })
+	const row = yield* outbound(
+		'account-profile-data.findOne',
+		() => db.findOne(usersTable, { where: { id: user.userId } }),
+		{ timeout: outboundTimeoutMs.http },
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) {
 		return buildAccountProfilePayload(user)
 	}
@@ -83,9 +96,13 @@ export async function loadAccountProfileData(
 		bio: row.bio,
 		avatarKey: row.avatar_key,
 		profileVisibility: asProfileVisibility(row.profile_visibility),
-		formerEmails: await listFormerEmailClaims(env.APP_DB, {
-			userId: user.userId,
-			currentEmail: user.email,
-		}),
+		formerEmails: yield* legacy(
+			'account-profile-data.listFormerEmailClaims',
+			() =>
+				listFormerEmailClaims(env.APP_DB, {
+					userId: user.userId,
+					currentEmail: user.email,
+				}),
+		),
 	})
-}
+})

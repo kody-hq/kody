@@ -1,3 +1,10 @@
+import * as DateTime from 'effect/DateTime'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 import { createCookie } from 'remix/cookie'
 import { isIssuedAtInvalidatedByPasswordChange } from '#worker/password-change-lockout.ts'
@@ -111,7 +118,7 @@ export function isAuthSessionExpired(input: {
 	issuedAt: number | undefined
 	now?: number
 }) {
-	const now = input.now ?? Date.now()
+	const now = input.now ?? DateTime.toEpochMillis(DateTime.nowUnsafe())
 	return now > getAuthSessionExpiresAtMs(input)
 }
 
@@ -197,27 +204,41 @@ export function isSecureRequest(request: Request) {
 	return new URL(request.url).protocol === 'https:'
 }
 
-export async function createAuthCookie(
-	session: AuthSession,
-	secure: boolean,
-	now = Date.now(),
-) {
-	return getSessionCookie().serialize(
-		JSON.stringify(createStoredAuthSession(session, now)),
-		{
-			secure,
-			maxAge: getSessionMaxAgeSeconds(session),
-		},
-	)
-}
+export const createAuthCookie = Effect.fn('auth-session.createAuthCookie')(
+	function* (
+		session: AuthSession,
+		secure: boolean,
+		now = DateTime.toEpochMillis(DateTime.nowUnsafe()),
+	) {
+		return yield* outbound(
+			'auth-session.serialize',
+			() =>
+				getSessionCookie().serialize(
+					JSON.stringify(createStoredAuthSession(session, now)),
+					{
+						secure,
+						maxAge: getSessionMaxAgeSeconds(session),
+					},
+				),
+			{ timeout: outboundTimeoutMs.http },
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
-export async function destroyAuthCookie(secure: boolean) {
-	return getSessionCookie().serialize('', {
-		secure,
-		maxAge: 0,
-		expires: new Date(0),
-	})
-}
+export const destroyAuthCookie = Effect.fn('auth-session.destroyAuthCookie')(
+	function* (secure: boolean) {
+		return yield* outbound(
+			'auth-session.serialize',
+			() =>
+				getSessionCookie().serialize('', {
+					secure,
+					maxAge: 0,
+					expires: new Date(0),
+				}),
+			{ timeout: outboundTimeoutMs.http },
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
 export type ParsedAuthSession = {
 	session: AuthSession
@@ -229,40 +250,46 @@ export type ParsedAuthSession = {
  * Parse the signed session cookie and optionally renew a remember-me cookie.
  * Callers that need password-change invalidation should use `issuedAt`.
  */
-export async function readParsedAuthSession(
+export const readParsedAuthSession = Effect.fn(
+	'auth-session.readParsedAuthSession',
+)(function* (
 	request: Request,
-	now = Date.now(),
-): Promise<ParsedAuthSession | null> {
+	now = DateTime.toEpochMillis(DateTime.nowUnsafe()),
+): Effect.fn.Return<ParsedAuthSession | null, unknown> {
 	const cookieHeader = request.headers.get('Cookie')
 	if (!cookieHeader) return null
 
-	const stored = await getSessionCookie().parse(cookieHeader)
+	const stored = yield* outbound(
+		'auth-session.parse',
+		() => getSessionCookie().parse(cookieHeader),
+		{ timeout: outboundTimeoutMs.http },
+	).pipe(Effect.mapError(outboundCause))
 	if (!stored || typeof stored !== 'string') return null
 
-	try {
+	return yield* Effect.gen(function* () {
 		const parsed = JSON.parse(stored)
 		if (!isStoredAuthSession(parsed)) return null
 		const session = normalizeAuthSession(parsed)
 		const setCookie = shouldRenewRememberedSession(parsed, now)
-			? await createAuthCookie(session, isSecureRequest(request), now)
+			? yield* createAuthCookie(session, isSecureRequest(request), now)
 			: null
 		return {
 			session,
 			issuedAt: parsed.issuedAt,
 			setCookie,
 		}
-	} catch {
-		return null
-	}
-}
+	}).pipe(Effect.catchCause(() => Effect.succeed(null)))
+})
 
-export async function readAuthSessionResult(
+export const readAuthSessionResult = Effect.fn(
+	'auth-session.readAuthSessionResult',
+)(function* (
 	request: Request,
-	now = Date.now(),
-): Promise<AuthSessionResult> {
-	const parsed = await readParsedAuthSession(request, now)
+	now = DateTime.toEpochMillis(DateTime.nowUnsafe()),
+): Effect.fn.Return<AuthSessionResult, unknown> {
+	const parsed = yield* readParsedAuthSession(request, now)
 	if (!parsed) {
 		return { session: null, setCookie: null }
 	}
 	return { session: parsed.session, setCookie: parsed.setCookie }
-}
+})

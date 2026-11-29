@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -105,11 +106,13 @@ test('loadAccountWorkflowsData lists runs, resolves selection, and falls back to
 	]
 	mockModule.listWorkflowRunsForUser.mockResolvedValueOnce(listed)
 
-	const payload = await loadAccountWorkflowsData({
-		env: {} as Env,
-		selectedWorkflowId: 'dynwf-1',
-		user,
-	})
+	const payload = await runEdge(
+		loadAccountWorkflowsData({
+			env: {} as Env,
+			selectedWorkflowId: 'dynwf-1',
+			user,
+		}),
+	)
 
 	expect(mockModule.listWorkflowRunsForUser).toHaveBeenCalledWith({
 		env: expect.anything(),
@@ -153,11 +156,13 @@ test('loadAccountWorkflowsData lists runs, resolves selection, and falls back to
 	})
 	mockModule.getWorkflowProjection.mockResolvedValueOnce(projection)
 
-	const projectionPayload = await loadAccountWorkflowsData({
-		env: {} as Env,
-		selectedWorkflowId: 'dynwf-old',
-		user,
-	})
+	const projectionPayload = await runEdge(
+		loadAccountWorkflowsData({
+			env: {} as Env,
+			selectedWorkflowId: 'dynwf-old',
+			user,
+		}),
+	)
 
 	expect(mockModule.getWorkflowProjection).toHaveBeenCalledWith({
 		env: expect.anything(),

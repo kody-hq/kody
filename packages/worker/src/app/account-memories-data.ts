@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as DateTime from 'effect/DateTime'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -15,7 +19,7 @@ import type {
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 
 type AuthenticatedUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 export type AccountMemoryListItem = {
@@ -79,11 +83,21 @@ export function readAccountMemoriesSelectedMemoryId(
 	if (url.pathname.startsWith(detailPrefix)) {
 		const segment = url.pathname.slice(detailPrefix.length)
 		if (segment && !segment.includes('/')) {
-			try {
-				const memoryId = decodeURIComponent(segment)
-				if (memoryId) return memoryId
-			} catch {
-				if (segment) return segment
+			{
+				const attempt = Result.try({
+					try: () => {
+						const memoryId = decodeURIComponent(segment)
+						if (memoryId) return { kind: 'return', value: memoryId } as const
+
+						return { kind: 'continue' } as const
+					},
+					catch: (error) => error,
+				})
+				if (Result.isFailure(attempt)) {
+					if (segment) return segment
+				} else {
+					if (attempt.success.kind === 'return') return attempt.success.value
+				}
 			}
 		}
 	}
@@ -169,26 +183,33 @@ export function memoryMatchesQuery(
 	return tokens.every((token) => haystack.includes(token))
 }
 
-export async function loadAccountMemoriesData(input: {
+export const loadAccountMemoriesData = Effect.fn(
+	'account-memories-data.loadAccountMemoriesData',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedUser
 	query: string
 	includeDeleted: boolean
 	selectedMemoryId: string | null
-}): Promise<AccountMemoriesLoaderData> {
+}): Effect.fn.Return<AccountMemoriesLoaderData, unknown> {
 	const userId = ownerIdFromCaller({
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
-	const legacyReadOnly = !(await isPersonalOrg(input.env.APP_DB, userId))
+	const legacyReadOnly = !(yield* legacy(
+		'account-memories-data.isPersonalOrg',
+		() => isPersonalOrg(input.env.APP_DB, userId),
+	))
 	const { query, includeDeleted, selectedMemoryId } = input
 	const statuses = memoryStatusesForExport(includeDeleted)
 
-	const rows = await listMemoriesByUserId(input.env.APP_DB, userId, {
-		includeDeleted,
-		statuses,
-		limit: 100,
-	})
+	const rows = yield* legacy('account-memories-data.listMemoriesByUserId', () =>
+		listMemoriesByUserId(input.env.APP_DB, userId, {
+			includeDeleted,
+			statuses,
+			limit: 100,
+		}),
+	)
 	const memories = rows
 		.map((row) =>
 			toListItem({
@@ -210,7 +231,7 @@ export async function loadAccountMemoriesData(input: {
 		.filter((memory) => memoryMatchesQuery(memory, query))
 
 	const selectedMemory = selectedMemoryId
-		? await resolveSelectedMemory({
+		? yield* resolveSelectedMemory({
 				env: input.env,
 				userId,
 				memoryId: selectedMemoryId,
@@ -228,28 +249,34 @@ export async function loadAccountMemoriesData(input: {
 		includeDeleted,
 		legacyReadOnly,
 	}
-}
+})
 
-async function resolveSelectedMemory(input: {
+const resolveSelectedMemory = Effect.fn(
+	'account-memories-data.resolveSelectedMemory',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	memoryId: string
 	includeDeleted: boolean
-}): Promise<AccountMemoryDetail | null> {
-	const memory = await getMemory({
-		env: input.env,
-		userId: input.userId,
-		memoryId: input.memoryId,
-		includeDeleted: input.includeDeleted,
-	})
+}): Effect.fn.Return<AccountMemoryDetail | null, unknown> {
+	const memory = yield* legacy('account-memories-data.getMemory', () =>
+		getMemory({
+			env: input.env,
+			userId: input.userId,
+			memoryId: input.memoryId,
+			includeDeleted: input.includeDeleted,
+		}),
+	)
 	return memory ? toDetail(memory) : null
-}
+})
 
-export async function loadAccountMemoriesExport(input: {
+export const loadAccountMemoriesExport = Effect.fn(
+	'account-memories-data.loadAccountMemoriesExport',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedUser
 	includeDeleted: boolean
-}): Promise<AccountMemoriesExport> {
+}): Effect.fn.Return<AccountMemoriesExport, unknown> {
 	const userId = ownerIdFromCaller({
 		request: input.user.request,
 		user: input.user.mcpUser,
@@ -258,14 +285,18 @@ export async function loadAccountMemoriesExport(input: {
 	const memories: Array<AccountMemoryDetail> = []
 	let afterId: string | null = null
 	while (true) {
-		const rows = await listMemoriesByUserIdPage({
-			db: input.env.APP_DB,
-			userId,
-			afterId,
-			statuses,
-			includeDeleted: input.includeDeleted,
-			limit: accountMemoriesExportPageSize,
-		})
+		const rows = yield* legacy(
+			'account-memories-data.listMemoriesByUserIdPage',
+			() =>
+				listMemoriesByUserIdPage({
+					db: input.env.APP_DB,
+					userId,
+					afterId,
+					statuses,
+					includeDeleted: input.includeDeleted,
+					limit: accountMemoriesExportPageSize,
+				}),
+		)
 		for (const row of rows) {
 			memories.push(toExportItem(row))
 		}
@@ -277,8 +308,8 @@ export async function loadAccountMemoriesExport(input: {
 	return {
 		kind: 'kody-memories',
 		version: 1,
-		exportedAt: new Date().toISOString(),
+		exportedAt: (yield* DateTime.nowAsDate).toISOString(),
 		includeDeleted: input.includeDeleted,
 		memories,
 	}
-}
+})

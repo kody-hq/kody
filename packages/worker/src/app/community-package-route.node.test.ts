@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { PackageFilesResource } from './community-package-route.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -38,13 +39,15 @@ function resolveRoute(
 ) {
 	const pathname = `/@${resource.username}/${resource.kodyId}/${resource.kind === 'package-tree' ? `tree/${resource.ref}` : 'files'}${resource.relativePath ? `/${resource.relativePath}` : ''}`
 	const url = `https://example.com${pathname}`
-	return resolveCommunityFilesRoute({
-		env,
-		resource,
-		pathname,
-		queryRef: '',
-		...(withRequest ? { request: new Request(url) } : {}),
-	})
+	return runEdge(
+		resolveCommunityFilesRoute({
+			env,
+			resource,
+			pathname,
+			queryRef: '',
+			...(withRequest ? { request: new Request(url) } : {}),
+		}),
+	)
 }
 
 const redirect = (to: string, shared: boolean) => ({

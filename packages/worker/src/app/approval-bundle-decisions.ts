@@ -1,3 +1,9 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as DateTime from 'effect/DateTime'
+import * as Exit from 'effect/Exit'
 /**
  * Applies approval bundle decisions through the per-item approval paths.
  * A denial also supersedes the request when the item is a paused publish.
@@ -56,16 +62,22 @@ import {
 } from '#universal/approval-bundles.ts'
 
 /** The signed-in person bound to the org named by `orgSlug`; null when not a member. */
-export async function loadApprovalViewerForSlug(input: {
+export const loadApprovalViewerForSlug = Effect.fn(
+	'approval-bundle-decisions.loadApprovalViewerForSlug',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedAppUser
 	orgSlug: string
-}): Promise<ApprovalViewer | null> {
-	const binding = await loadOrgBindingForSlug(
-		input.env.APP_DB,
-		input.user.mcpUser.userId,
-		input.orgSlug,
+}): Effect.fn.Return<ApprovalViewer | null, unknown> {
+	const binding = yield* legacy(
+		'approval-bundle-decisions.loadOrgBindingForSlug',
+		() =>
+			loadOrgBindingForSlug(
+				input.env.APP_DB,
+				input.user.mcpUser.userId,
+				input.orgSlug,
+			),
 	)
 	if (!binding) return null
 	return {
@@ -77,7 +89,7 @@ export async function loadApprovalViewerForSlug(input: {
 			orgBinding: binding,
 		}),
 	}
-}
+})
 
 type DecisionResult =
 	| { ok: true; status: 200; body: ApprovalBundleDecisionResponse }
@@ -97,192 +109,242 @@ function failure(
 	return { ok: false, status, body: { ok: false, error, item } }
 }
 
-async function approveItem(input: {
-	viewer: ApprovalViewer
-	request: Request
-	user: AuthenticatedAppUser
-	ref: ApprovalItemRef
-	fingerprint: string
-}): Promise<ApproveOutcome> {
-	const { viewer, ref } = input
-	const notFound = { ok: false as const, error: 'This item is not available.' }
-	switch (ref.type) {
-		case 'publish': {
-			const approval = await getPackageApprovalRequestForOwner(
-				viewer.env.APP_DB,
-				{ id: ref.requestId, ownerUserId: viewer.request.org.id },
-			)
-			if (!approval) return notFound
-			const writable = await loadWritableAccountSavedPackage({
-				env: viewer.env,
-				user: input.user,
-				packageId: approval.packageId,
-				permission: 'package:publish',
-			})
-			if (
-				!writable.ok ||
-				writable.package.ownerUserId !== viewer.request.org.id
-			) {
-				return notFound
-			}
-			const args = {
-				env: viewer.env,
-				request: input.request,
-				savedPackage: writable.package.savedPackage,
-				ownerUserId: writable.package.ownerUserId,
-				actorUserId: writable.package.actorUserId,
-				requestId: approval.id,
-			}
-			switch (approval.reason) {
-				case 'credential_needs_changed': {
-					const result = await approveCredentialNeedsRequest(args)
-					return result.ok ? result : { ok: false, error: result.error }
-				}
-				case 'went_public': {
-					const result = await approveWentPublicRequest(args)
-					return result.ok ? result : { ok: false, error: result.error }
-				}
-				default: {
-					const exhaustive: never = approval.reason
-					throw new Error(`Unknown approval reason: ${String(exhaustive)}`)
-				}
-			}
+const approveItem = Effect.fn('approval-bundle-decisions.approveItem')(
+	function* (input: {
+		viewer: ApprovalViewer
+		request: Request
+		user: AuthenticatedAppUser
+		ref: ApprovalItemRef
+		fingerprint: string
+	}): Effect.fn.Return<ApproveOutcome, unknown> {
+		const { viewer, ref } = input
+		const notFound = {
+			ok: false as const,
+			error: 'This item is not available.',
 		}
-		case 'capabilities': {
-			const writable = await loadWritableAccountSavedPackage({
-				env: viewer.env,
-				user: input.user,
-				packageId: ref.packageId,
-				permission: 'package:publish',
-			})
-			if (
-				!writable.ok ||
-				writable.package.ownerUserId !== viewer.request.org.id
-			) {
-				return notFound
-			}
-			try {
-				await approvePackageCapabilitySet({
+		switch (ref.type) {
+			case 'publish': {
+				const approval = yield* legacy(
+					'approval-bundle-decisions.getPackageApprovalRequestForOwner',
+					() =>
+						getPackageApprovalRequestForOwner(viewer.env.APP_DB, {
+							id: ref.requestId,
+							ownerUserId: viewer.request.org.id,
+						}),
+				)
+				if (!approval) return notFound
+				const writable = yield* loadWritableAccountSavedPackage({
 					env: viewer.env,
+					user: input.user,
+					packageId: approval.packageId,
+					permission: 'package:publish',
+				})
+				if (
+					!writable.ok ||
+					writable.package.ownerUserId !== viewer.request.org.id
+				) {
+					return notFound
+				}
+				const args = {
+					env: viewer.env,
+					request: input.request,
+					savedPackage: writable.package.savedPackage,
 					ownerUserId: writable.package.ownerUserId,
 					actorUserId: writable.package.actorUserId,
-					savedPackage: writable.package.savedPackage,
-					requestUrl: input.request.url,
-					expectedFingerprint: input.fingerprint,
-					recordPin: true,
+					requestId: approval.id,
+				}
+				switch (approval.reason) {
+					case 'credential_needs_changed': {
+						const result = yield* approveCredentialNeedsRequest(args)
+						return result.ok ? result : { ok: false, error: result.error }
+					}
+					case 'went_public': {
+						const result = yield* approveWentPublicRequest(args)
+						return result.ok ? result : { ok: false, error: result.error }
+					}
+					default: {
+						const exhaustive: never = approval.reason
+						return yield* Effect.fail(
+							new Error(`Unknown approval reason: ${String(exhaustive)}`),
+						)
+					}
+				}
+			}
+			case 'capabilities': {
+				const writable = yield* loadWritableAccountSavedPackage({
+					env: viewer.env,
+					user: input.user,
+					packageId: ref.packageId,
+					permission: 'package:publish',
 				})
-				return { ok: true }
-			} catch (error) {
-				if (error instanceof CapabilityApprovalError) {
-					return { ok: false, error: error.message }
+				if (
+					!writable.ok ||
+					writable.package.ownerUserId !== viewer.request.org.id
+				) {
+					return notFound
 				}
-				throw error
+				return yield* Effect.gen(function* () {
+					yield* legacy(
+						'approval-bundle-decisions.approvePackageCapabilitySet',
+						() =>
+							approvePackageCapabilitySet({
+								env: viewer.env,
+								ownerUserId: writable.package.ownerUserId,
+								actorUserId: writable.package.actorUserId,
+								savedPackage: writable.package.savedPackage,
+								requestUrl: input.request.url,
+								expectedFingerprint: input.fingerprint,
+								recordPin: true,
+							}),
+					)
+					return { ok: true as const }
+				}).pipe(
+					Effect.catchCause((caughtCause) =>
+						Effect.gen(function* () {
+							const error = Cause.squash(caughtCause)
+
+							if (error instanceof CapabilityApprovalError) {
+								return { ok: false as const, error: error.message }
+							}
+							return yield* Effect.fail(error)
+						}),
+					),
+				)
+			}
+			case 'credential-picks': {
+				const personId = viewer.request.actor?.userId
+				if (!personId) return notFound
+				const recorded = yield* legacy(
+					'approval-bundle-decisions.getRecordedCredentialProposal',
+					() =>
+						getRecordedCredentialProposal({
+							db: viewer.env.APP_DB,
+							id: ref.proposalId,
+							orgId: viewer.request.org.id,
+							personId,
+						}),
+				)
+				if (!recorded) return notFound
+				const scope = yield* legacy(
+					'approval-bundle-decisions.loadPackageMappingScopeForRequest',
+					() =>
+						loadPackageMappingScopeForRequest({
+							env: viewer.env,
+							baseUrl: viewer.baseUrl,
+							request: viewer.request,
+							packageIdOrKodyId: recorded.packageId,
+						}),
+				)
+				if (!scope) return notFound
+				const outcome = yield* legacy(
+					'approval-bundle-decisions.approveCredentialProposal',
+					() =>
+						approveCredentialProposal({
+							scope,
+							proposal: recorded.proposal,
+							fingerprint: input.fingerprint,
+							proposalId: recorded.id,
+						}),
+				)
+				switch (outcome.status) {
+					case 'approved':
+						return { ok: true }
+					case 'invalid':
+						return {
+							ok: false,
+							error:
+								'This proposal has errors to fix before it can be approved.',
+						}
+					case 'stale':
+						return {
+							ok: false,
+							error:
+								'Credentials or mappings changed since you reviewed this item. Review the updated changes and approve again.',
+						}
+					case 'conflict':
+						return { ok: false, error: outcome.message }
+					default: {
+						const exhaustive: never = outcome
+						return yield* Effect.fail(
+							new Error(`Unhandled approval outcome: ${String(exhaustive)}`),
+						)
+					}
+				}
+			}
+			default: {
+				const exhaustive: never = ref
+				return yield* Effect.fail(
+					new Error(`Unknown approval item: ${JSON.stringify(exhaustive)}`),
+				)
 			}
 		}
-		case 'credential-picks': {
-			const personId = viewer.request.actor?.userId
-			if (!personId) return notFound
-			const recorded = await getRecordedCredentialProposal({
-				db: viewer.env.APP_DB,
-				id: ref.proposalId,
-				orgId: viewer.request.org.id,
-				personId,
-			})
-			if (!recorded) return notFound
-			const scope = await loadPackageMappingScopeForRequest({
-				env: viewer.env,
-				baseUrl: viewer.baseUrl,
-				request: viewer.request,
-				packageIdOrKodyId: recorded.packageId,
-			})
-			if (!scope) return notFound
-			const outcome = await approveCredentialProposal({
-				scope,
-				proposal: recorded.proposal,
-				fingerprint: input.fingerprint,
-				proposalId: recorded.id,
-			})
-			switch (outcome.status) {
-				case 'approved':
-					return { ok: true }
-				case 'invalid':
-					return {
-						ok: false,
-						error: 'This proposal has errors to fix before it can be approved.',
-					}
-				case 'stale':
-					return {
-						ok: false,
-						error:
-							'Credentials or mappings changed since you reviewed this item. Review the updated changes and approve again.',
-					}
-				case 'conflict':
-					return { ok: false, error: outcome.message }
-				default: {
-					const exhaustive: never = outcome
-					throw new Error(`Unhandled approval outcome: ${String(exhaustive)}`)
-				}
-			}
-		}
-		default: {
-			const exhaustive: never = ref
-			throw new Error(`Unknown approval item: ${JSON.stringify(exhaustive)}`)
-		}
-	}
-}
+	},
+)
 
 /** Denying a paused publish drops it; other denials leave everything as is. */
-async function denyItem(input: {
-	viewer: ApprovalViewer
-	user: AuthenticatedAppUser
-	ref: ApprovalItemRef
-}): Promise<ApproveOutcome> {
-	const { viewer, ref } = input
-	const notFound = { ok: false as const, error: 'This item is not available.' }
-	switch (ref.type) {
-		case 'publish': {
-			const approval = await getPackageApprovalRequestForOwner(
-				viewer.env.APP_DB,
-				{ id: ref.requestId, ownerUserId: viewer.request.org.id },
-			)
-			if (!approval) return notFound
-			const writable = await loadWritableAccountSavedPackage({
-				env: viewer.env,
-				user: input.user,
-				packageId: approval.packageId,
-				permission: 'package:publish',
-			})
-			if (
-				!writable.ok ||
-				writable.package.ownerUserId !== viewer.request.org.id
-			) {
-				return notFound
+const denyItem = Effect.fn('approval-bundle-decisions.denyItem')(
+	function* (input: {
+		viewer: ApprovalViewer
+		user: AuthenticatedAppUser
+		ref: ApprovalItemRef
+	}): Effect.fn.Return<ApproveOutcome, unknown> {
+		const { viewer, ref } = input
+		const notFound = {
+			ok: false as const,
+			error: 'This item is not available.',
+		}
+		switch (ref.type) {
+			case 'publish': {
+				const approval = yield* legacy(
+					'approval-bundle-decisions.getPackageApprovalRequestForOwner',
+					() =>
+						getPackageApprovalRequestForOwner(viewer.env.APP_DB, {
+							id: ref.requestId,
+							ownerUserId: viewer.request.org.id,
+						}),
+				)
+				if (!approval) return notFound
+				const writable = yield* loadWritableAccountSavedPackage({
+					env: viewer.env,
+					user: input.user,
+					packageId: approval.packageId,
+					permission: 'package:publish',
+				})
+				if (
+					!writable.ok ||
+					writable.package.ownerUserId !== viewer.request.org.id
+				) {
+					return notFound
+				}
+				const superseded = yield* legacy(
+					'approval-bundle-decisions.resolvePackageApprovalRequest',
+					() =>
+						resolvePackageApprovalRequest(viewer.env.APP_DB, {
+							id: ref.requestId,
+							status: 'superseded',
+							resolvedByUserId: viewer.request.actor?.userId ?? null,
+						}),
+				)
+				return superseded
+					? { ok: true }
+					: {
+							ok: false,
+							error:
+								'This publish was already approved or replaced, so there is nothing to deny.',
+						}
 			}
-			const superseded = await resolvePackageApprovalRequest(
-				viewer.env.APP_DB,
-				{
-					id: ref.requestId,
-					status: 'superseded',
-					resolvedByUserId: viewer.request.actor?.userId ?? null,
-				},
-			)
-			return superseded
-				? { ok: true }
-				: {
-						ok: false,
-						error:
-							'This publish was already approved or replaced, so there is nothing to deny.',
-					}
+			case 'capabilities':
+			case 'credential-picks':
+				return { ok: true }
+			default: {
+				const exhaustive: never = ref
+				return yield* Effect.fail(
+					new Error(`Unknown approval item: ${JSON.stringify(exhaustive)}`),
+				)
+			}
 		}
-		case 'capabilities':
-		case 'credential-picks':
-			return { ok: true }
-		default: {
-			const exhaustive: never = ref
-			throw new Error(`Unknown approval item: ${JSON.stringify(exhaustive)}`)
-		}
-	}
-}
+	},
+)
 
 function auditDetails(
 	bundle: ApprovalBundleRecord,
@@ -300,56 +362,73 @@ function auditDetails(
 	}
 }
 
-async function auditFailure(input: {
-	viewer: ApprovalViewer
-	bundle: ApprovalBundleRecord
-	item: ApprovalItemView
-	action: 'approve' | 'deny'
-	error: string
-}) {
-	const { viewer } = input
-	await logOrgAuditEvent({
-		env: viewer.env,
-		orgId: viewer.request.org.id,
-		action: `approval.bundle.${input.action}`,
-		result: 'failure',
-		actorUserId: viewer.request.actor?.userId ?? null,
-		actorUsername: viewer.request.actor?.username ?? null,
-		credentialKind: viewer.request.credential.kind,
-		credentialId: viewer.request.credential.id,
-		resourceType: 'approval_bundle',
-		resourceId: input.bundle.id,
-		details: auditDetails(input.bundle, input.item, { error: input.error }),
-	}).catch((error: unknown) => {
-		console.error('Failed to audit approval bundle failure:', {
-			bundleId: input.bundle.id,
-			item: input.item.key,
-			error: getErrorMessage(error),
-		})
-	})
-}
+const auditFailure = Effect.fn('approval-bundle-decisions.auditFailure')(
+	function* (input: {
+		viewer: ApprovalViewer
+		bundle: ApprovalBundleRecord
+		item: ApprovalItemView
+		action: 'approve' | 'deny'
+		error: string
+	}) {
+		const { viewer } = input
+		yield* legacy('approval-bundle-decisions.logOrgAuditEvent', () =>
+			logOrgAuditEvent({
+				env: viewer.env,
+				orgId: viewer.request.org.id,
+				action: `approval.bundle.${input.action}`,
+				result: 'failure',
+				actorUserId: viewer.request.actor?.userId ?? null,
+				actorUsername: viewer.request.actor?.username ?? null,
+				credentialKind: viewer.request.credential.kind,
+				credentialId: viewer.request.credential.id,
+				resourceType: 'approval_bundle',
+				resourceId: input.bundle.id,
+				details: auditDetails(input.bundle, input.item, { error: input.error }),
+			}),
+		).pipe(
+			Effect.catch((error: unknown) =>
+				Effect.sync(() => {
+					console.error('Failed to audit approval bundle failure:', {
+						bundleId: input.bundle.id,
+						item: input.item.key,
+						error: getErrorMessage(error),
+					})
+				}),
+			),
+		)
+	},
+)
 
 /**
  * Approves or denies one item in a bundle. `fingerprint` must match what the
  * person reviewed, so a change after the page loaded asks them to look again.
  */
-export async function decideApprovalBundleItem(input: {
+export const decideApprovalBundleItem = Effect.fn(
+	'approval-bundle-decisions.decideApprovalBundleItem',
+)(function* (input: {
 	viewer: ApprovalViewer
 	request: Request
 	user: AuthenticatedAppUser
 	bundleId: string
 	decision: ApprovalBundleDecisionRequest
-}): Promise<DecisionResult> {
+}): Effect.fn.Return<DecisionResult, unknown> {
 	const { viewer } = input
 	const personId = viewer.request.actor?.userId
 	if (!personId) return failure(404, 'Approval bundle not found.', null)
-	const bundle = await getApprovalBundleForPerson(viewer.env.APP_DB, {
-		id: input.bundleId,
-		orgId: viewer.request.org.id,
-		personUserId: personId,
-	})
+	const bundle = yield* legacy(
+		'approval-bundle-decisions.getApprovalBundleForPerson',
+		() =>
+			getApprovalBundleForPerson(viewer.env.APP_DB, {
+				id: input.bundleId,
+				orgId: viewer.request.org.id,
+				personUserId: personId,
+			}),
+	)
 	if (!bundle) return failure(404, 'Approval bundle not found.', null)
-	if (approvalBundleExpiresAt(bundle).getTime() <= Date.now()) {
+	if (
+		approvalBundleExpiresAt(bundle).getTime() <=
+		(yield* Clock.currentTimeMillis)
+	) {
 		return failure(
 			409,
 			'This approval bundle expired. Ask your agent for a new one.',
@@ -366,12 +445,15 @@ export async function decideApprovalBundleItem(input: {
 		return failure(404, 'That item is not in this bundle.', null)
 	}
 	const itemKey = approvalItemKey(ref)
-	const decisions = await listApprovalBundleDecisions(
-		viewer.env.APP_DB,
-		bundle.id,
+	const decisions = yield* legacy(
+		'approval-bundle-decisions.listApprovalBundleDecisions',
+		() => listApprovalBundleDecisions(viewer.env.APP_DB, bundle.id),
 	)
 	const existing = decisions.get(itemKey) ?? null
-	const current = await loadApprovalItemView(viewer, ref, existing)
+	const current = yield* legacy(
+		'approval-bundle-decisions.loadApprovalItemView',
+		() => loadApprovalItemView(viewer, ref, existing),
+	)
 	if (existing) {
 		return failure(409, 'This item was already decided.', current)
 	}
@@ -399,15 +481,19 @@ export async function decideApprovalBundleItem(input: {
 		itemKey,
 		decision,
 		decidedByUserId: personId,
-		decidedAt: new Date().toISOString(),
+		decidedAt: (yield* DateTime.nowAsDate).toISOString(),
 	} as const
 	if (
-		!(await claimApprovalBundleDecision(viewer.env.APP_DB, {
-			...claim,
-			orgId: bundle.orgId,
-		}))
+		!(yield* legacy(
+			'approval-bundle-decisions.claimApprovalBundleDecision',
+			() =>
+				claimApprovalBundleDecision(viewer.env.APP_DB, {
+					...claim,
+					orgId: bundle.orgId,
+				}),
+		))
 	) {
-		const latest = await loadCurrentItemView(viewer, bundle.id, ref)
+		const latest = yield* loadCurrentItemView(viewer, bundle.id, ref)
 		return failure(
 			409,
 			latest.decision
@@ -417,27 +503,42 @@ export async function decideApprovalBundleItem(input: {
 		)
 	}
 	let outcome: ApproveOutcome
-	try {
-		outcome = approving
-			? await approveItem({
-					viewer,
-					request: input.request,
-					user: input.user,
-					ref,
-					fingerprint: input.decision.fingerprint,
-				})
-			: await denyItem({
-					viewer,
-					user: input.user,
-					ref,
-				})
-	} catch (error) {
-		await releaseApprovalBundleDecision(viewer.env.APP_DB, claim)
-		throw error
+	{
+		const attempt2 = yield* Effect.exit(
+			Effect.gen(function* () {
+				return approving
+					? yield* approveItem({
+							viewer,
+							request: input.request,
+							user: input.user,
+							ref,
+							fingerprint: input.decision.fingerprint,
+						})
+					: yield* denyItem({
+							viewer,
+							user: input.user,
+							ref,
+						})
+			}),
+		)
+		if (Exit.isFailure(attempt2)) {
+			const error = Cause.squash(attempt2.cause)
+
+			yield* legacy(
+				'approval-bundle-decisions.releaseApprovalBundleDecision',
+				() => releaseApprovalBundleDecision(viewer.env.APP_DB, claim),
+			)
+			return yield* Effect.fail(error)
+		} else {
+			outcome = attempt2.value
+		}
 	}
 	if (!outcome.ok) {
-		await releaseApprovalBundleDecision(viewer.env.APP_DB, claim)
-		await auditFailure({
+		yield* legacy(
+			'approval-bundle-decisions.releaseApprovalBundleDecision',
+			() => releaseApprovalBundleDecision(viewer.env.APP_DB, claim),
+		)
+		yield* auditFailure({
 			viewer,
 			bundle,
 			item: current,
@@ -447,62 +548,72 @@ export async function decideApprovalBundleItem(input: {
 		return failure(
 			409,
 			outcome.error,
-			await loadApprovalItemView(viewer, ref, null),
+			yield* legacy('approval-bundle-decisions.loadApprovalItemView', () =>
+				loadApprovalItemView(viewer, ref, null),
+			),
 		)
 	}
 	const { decidedAt } = claim
 	// The approve or deny already happened, so it is audited even when the
 	// claim expired mid-way and another request took it over.
-	const { changed: finalized } = await runAppDbBatchWithOrgAudit({
-		appDb: viewer.env.APP_DB,
-		audit: orgAuditWriterFromRequest(viewer.env, viewer.request),
-		statements: [
-			finalizeApprovalBundleDecisionStatement(
-				viewer.env.APP_DB,
-				claim,
-				new Date().toISOString(),
-			),
-		],
-		event: {
-			orgId: viewer.request.org.id,
-			action: approving ? 'approval.bundle.approve' : 'approval.bundle.deny',
-			resourceType: 'approval_bundle',
-			resourceId: bundle.id,
-			details: auditDetails(bundle, current),
-		},
-	})
+	const { changed: finalized } = yield* legacy(
+		'approval-bundle-decisions.runAppDbBatchWithOrgAudit',
+		() =>
+			runAppDbBatchWithOrgAudit({
+				appDb: viewer.env.APP_DB,
+				audit: orgAuditWriterFromRequest(viewer.env, viewer.request),
+				statements: [
+					finalizeApprovalBundleDecisionStatement(
+						viewer.env.APP_DB,
+						claim,
+						DateTime.toDate(DateTime.nowUnsafe()).toISOString(),
+					),
+				],
+				event: {
+					orgId: viewer.request.org.id,
+					action: approving
+						? 'approval.bundle.approve'
+						: 'approval.bundle.deny',
+					resourceType: 'approval_bundle',
+					resourceId: bundle.id,
+					details: auditDetails(bundle, current),
+				},
+			}),
+	)
 	return {
 		ok: true,
 		status: 200,
 		body: {
 			ok: true,
 			item: finalized
-				? await loadApprovalItemView(viewer, ref, {
-						itemKey,
-						decision,
-						decidedByUserId: personId,
-						decidedAt,
-					})
-				: await loadCurrentItemView(viewer, bundle.id, ref),
+				? yield* legacy('approval-bundle-decisions.loadApprovalItemView', () =>
+						loadApprovalItemView(viewer, ref, {
+							itemKey,
+							decision,
+							decidedByUserId: personId,
+							decidedAt,
+						}),
+					)
+				: yield* loadCurrentItemView(viewer, bundle.id, ref),
 		},
 	}
-}
+})
 
-async function loadCurrentItemView(
-	viewer: ApprovalViewer,
-	bundleId: string,
-	ref: ApprovalItemRef,
-) {
-	const decisions = await listApprovalBundleDecisions(
-		viewer.env.APP_DB,
-		bundleId,
+const loadCurrentItemView = Effect.fn(
+	'approval-bundle-decisions.loadCurrentItemView',
+)(function* (viewer: ApprovalViewer, bundleId: string, ref: ApprovalItemRef) {
+	const decisions = yield* legacy(
+		'approval-bundle-decisions.listApprovalBundleDecisions',
+		() => listApprovalBundleDecisions(viewer.env.APP_DB, bundleId),
 	)
-	return loadApprovalItemView(
-		viewer,
-		ref,
-		decisions.get(approvalItemKey(ref)) ?? null,
+	return yield* legacy('approval-bundle-decisions.loadApprovalItemView', () =>
+		loadApprovalItemView(
+			viewer,
+			ref,
+			decisions.get(approvalItemKey(ref)) ?? null,
+		),
 	)
-}
+})
 
 type ApproveAllEntry = { item: string; fingerprint: string }
 
@@ -523,7 +634,9 @@ const samePackageOrder: Record<ApprovalItemType, number> = {
  * Each group runs its items in order through `decideApprovalBundleItem`.
  * See `approveAllLanes` for package and dependency ordering.
  */
-export async function approveApprovalBundleItems(input: {
+export const approveApprovalBundleItems = Effect.fn(
+	'approval-bundle-decisions.approveApprovalBundleItems',
+)(function* (input: {
 	viewer: ApprovalViewer
 	request: Request
 	user: AuthenticatedAppUser
@@ -531,15 +644,22 @@ export async function approveApprovalBundleItems(input: {
 	items: ReadonlyArray<ApproveAllEntry>
 	concurrency?: number
 	onEvent?: (event: ApprovalBundleApproveAllEvent) => void
-}): Promise<Array<{ item: string; result: ApprovalBundleDecisionResponse }>> {
+}): Effect.fn.Return<
+	Array<{ item: string; result: ApprovalBundleDecisionResponse }>,
+	unknown
+> {
 	const { viewer } = input
 	const personId = viewer.request.actor?.userId
 	const bundle = personId
-		? await getApprovalBundleForPerson(viewer.env.APP_DB, {
-				id: input.bundleId,
-				orgId: viewer.request.org.id,
-				personUserId: personId,
-			})
+		? yield* legacy(
+				'approval-bundle-decisions.getApprovalBundleForPerson',
+				() =>
+					getApprovalBundleForPerson(viewer.env.APP_DB, {
+						id: input.bundleId,
+						orgId: viewer.request.org.id,
+						personUserId: personId,
+					}),
+			)
 		: null
 	const position = new Map(
 		(bundle?.items ?? []).map((ref, index) => [approvalItemKey(ref), index]),
@@ -551,10 +671,12 @@ export async function approveApprovalBundleItems(input: {
 			(position.get(a.item) ?? Number.MAX_SAFE_INTEGER) -
 			(position.get(b.item) ?? Number.MAX_SAFE_INTEGER),
 	)
-	const packageKeys = await Promise.all(
-		unique.map((entry) => approvalItemPackageKey(viewer, entry.item)),
+	const packageKeys = yield* Effect.forEach(
+		unique,
+		(entry) => approvalItemPackageKey(viewer, entry.item),
+		{ concurrency: 'unbounded' },
 	)
-	const lanes = await approveAllLanes(
+	const lanes = yield* approveAllLanes(
 		viewer,
 		unique.map((entry, index) => ({ entry, key: packageKeys[index]! })),
 	)
@@ -562,46 +684,58 @@ export async function approveApprovalBundleItems(input: {
 		item: string
 		result: ApprovalBundleDecisionResponse
 	}> = []
-	const approveOne = async (entry: ApproveAllEntry) => {
-		input.onEvent?.({ item: entry.item, phase: 'approving' })
-		let result: ApprovalBundleDecisionResponse
-		try {
-			const decided = await decideApprovalBundleItem({
-				viewer,
-				request: input.request,
-				user: input.user,
-				bundleId: input.bundleId,
-				decision: { action: 'approve', ...entry },
-			})
-			result = decided.body
-		} catch (error) {
-			console.error('Approve all could not finish an item:', {
-				bundleId: input.bundleId,
-				item: entry.item,
-				error: getErrorMessage(error),
-			})
-			result = {
-				ok: false,
-				error: 'Kody could not finish this approval. Try again.',
-				item: null,
-			}
-		}
-		results.push({ item: entry.item, result })
-		input.onEvent?.({ item: entry.item, phase: 'done', result })
-	}
+	const approveOne = Effect.fn('approval-bundle-decisions.approveOne')(
+		function* (entry: ApproveAllEntry) {
+			input.onEvent?.({ item: entry.item, phase: 'approving' })
+			const result = yield* Effect.gen(function* (): Effect.gen.Return<
+				ApprovalBundleDecisionResponse,
+				unknown
+			> {
+				const decided = yield* decideApprovalBundleItem({
+					viewer,
+					request: input.request,
+					user: input.user,
+					bundleId: input.bundleId,
+					decision: { action: 'approve', ...entry },
+				})
+				return decided.body
+			}).pipe(
+				Effect.catchCause((caughtCause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(caughtCause)
+
+						console.error('Approve all could not finish an item:', {
+							bundleId: input.bundleId,
+							item: entry.item,
+							error: getErrorMessage(error),
+						})
+						return {
+							ok: false as const,
+							error: 'Kody could not finish this approval. Try again.',
+							item: null,
+						}
+					}),
+				),
+			)
+			results.push({ item: entry.item, result })
+			input.onEvent?.({ item: entry.item, phase: 'done', result })
+		},
+	)
 	const queue = [...lanes]
-	const lane = async () => {
+	const lane = Effect.fn('approval-bundle-decisions.lane')(function* () {
 		for (let group = queue.shift(); group; group = queue.shift()) {
-			for (const entry of group) await approveOne(entry)
+			for (const entry of group) yield* approveOne(entry)
 		}
-	}
+	})
 	const laneCount = Math.min(
 		Math.max(1, input.concurrency ?? approvalBundleApproveConcurrency),
 		queue.length,
 	)
-	await Promise.all(Array.from({ length: laneCount }, lane))
+	yield* Effect.all(Array.from({ length: laneCount }, lane), {
+		concurrency: 'unbounded',
+	})
 	return results
-}
+})
 
 /**
  * Splits Approve all into lanes that may run at the same time. Each lane holds
@@ -610,85 +744,104 @@ export async function approveApprovalBundleItems(input: {
  * dependent builds against the newly published dependency. When an item's
  * package cannot be read, everything runs in one lane, publishes last.
  */
-async function approveAllLanes(
-	viewer: ApprovalViewer,
-	entries: ReadonlyArray<{ entry: ApproveAllEntry; key: string | null }>,
-): Promise<Array<Array<ApproveAllEntry>>> {
-	const rank = (entry: ApproveAllEntry) => {
-		const ref = parseApprovalItemKey(entry.item)
-		return ref ? samePackageOrder[ref.type] : 0
-	}
-	if (entries.some(({ key }) => key === null)) {
-		return [entries.map(({ entry }) => entry).sort((a, b) => rank(a) - rank(b))]
-	}
-	const byPackage = new Map<string, Array<ApproveAllEntry>>()
-	for (const { entry, key } of entries) {
-		byPackage.set(key!, [...(byPackage.get(key!) ?? []), entry])
-	}
-	for (const group of byPackage.values())
-		group.sort((a, b) => rank(a) - rank(b))
-	const packageIds = [...byPackage.keys()]
-		.filter((key) => key.startsWith('package:'))
-		.map((key) => key.slice('package:'.length))
-	const edges = await listPackageDependencyEdges(viewer.env.APP_DB, {
-		ownerUserId: viewer.request.org.id,
-		packageIds,
-	})
-	const lane = new Map<string, string>(
-		[...byPackage.keys()].map((key) => [key, key]),
-	)
-	const root = (key: string): string => {
-		const parent = lane.get(key)!
-		return parent === key ? key : root(parent)
-	}
-	for (const { dependent, dependency } of edges) {
-		lane.set(root(`package:${dependent}`), root(`package:${dependency}`))
-	}
-	const dependsOn = new Map<string, Set<string>>()
-	for (const { dependent, dependency } of edges) {
-		const key = `package:${dependent}`
-		dependsOn.set(
-			key,
-			(dependsOn.get(key) ?? new Set()).add(`package:${dependency}`),
-		)
-	}
-	const lanes = new Map<string, Array<string>>()
-	for (const key of byPackage.keys()) {
-		const id = root(key)
-		lanes.set(id, [...(lanes.get(id) ?? []), key])
-	}
-	return [...lanes.values()].map((keys) => {
-		const ordered: Array<string> = []
-		const visit = (key: string, path: Set<string>) => {
-			if (ordered.includes(key) || path.has(key)) return
-			path.add(key)
-			for (const dependency of dependsOn.get(key) ?? []) {
-				if (keys.includes(dependency)) visit(dependency, path)
-			}
-			path.delete(key)
-			ordered.push(key)
+const approveAllLanes = Effect.fn('approval-bundle-decisions.approveAllLanes')(
+	function* (
+		viewer: ApprovalViewer,
+		entries: ReadonlyArray<{ entry: ApproveAllEntry; key: string | null }>,
+	): Effect.fn.Return<Array<Array<ApproveAllEntry>>, unknown> {
+		const rank = (entry: ApproveAllEntry) => {
+			const ref = parseApprovalItemKey(entry.item)
+			return ref ? samePackageOrder[ref.type] : 0
 		}
-		for (const key of keys) visit(key, new Set())
-		return ordered.flatMap((key) => byPackage.get(key)!)
-	})
-}
+		if (entries.some(({ key }) => key === null)) {
+			return [
+				entries.map(({ entry }) => entry).sort((a, b) => rank(a) - rank(b)),
+			]
+		}
+		const byPackage = new Map<string, Array<ApproveAllEntry>>()
+		for (const { entry, key } of entries) {
+			byPackage.set(key!, [...(byPackage.get(key!) ?? []), entry])
+		}
+		for (const group of byPackage.values())
+			group.sort((a, b) => rank(a) - rank(b))
+		const packageIds = [...byPackage.keys()]
+			.filter((key) => key.startsWith('package:'))
+			.map((key) => key.slice('package:'.length))
+		const edges = yield* legacy(
+			'approval-bundle-decisions.listPackageDependencyEdges',
+			() =>
+				listPackageDependencyEdges(viewer.env.APP_DB, {
+					ownerUserId: viewer.request.org.id,
+					packageIds,
+				}),
+		)
+		const lane = new Map<string, string>(
+			[...byPackage.keys()].map((key) => [key, key]),
+		)
+		const root = (key: string): string => {
+			const parent = lane.get(key)!
+			return parent === key ? key : root(parent)
+		}
+		for (const { dependent, dependency } of edges) {
+			lane.set(root(`package:${dependent}`), root(`package:${dependency}`))
+		}
+		const dependsOn = new Map<string, Set<string>>()
+		for (const { dependent, dependency } of edges) {
+			const key = `package:${dependent}`
+			dependsOn.set(
+				key,
+				(dependsOn.get(key) ?? new Set()).add(`package:${dependency}`),
+			)
+		}
+		const lanes = new Map<string, Array<string>>()
+		for (const key of byPackage.keys()) {
+			const id = root(key)
+			lanes.set(id, [...(lanes.get(id) ?? []), key])
+		}
+		return [...lanes.values()].map((keys) => {
+			const ordered: Array<string> = []
+			const visit = (key: string, path: Set<string>) => {
+				if (ordered.includes(key) || path.has(key)) return
+				path.add(key)
+				for (const dependency of dependsOn.get(key) ?? []) {
+					if (keys.includes(dependency)) visit(dependency, path)
+				}
+				path.delete(key)
+				ordered.push(key)
+			}
+			for (const key of keys) visit(key, new Set())
+			return ordered.flatMap((key) => byPackage.get(key)!)
+		})
+	},
+)
 
 /** The package an item acts on; null when it could not be read. */
-async function approvalItemPackageKey(
+const approvalItemPackageKey = Effect.fn(
+	'approval-bundle-decisions.approvalItemPackageKey',
+)(function* (
 	viewer: ApprovalViewer,
 	key: string,
-): Promise<string | null> {
+): Effect.fn.Return<string | null, unknown> {
 	const ref = parseApprovalItemKey(key)
 	if (!ref) return `item:${key}`
 	if (ref.type === 'capabilities') return `package:${ref.packageId}`
-	try {
-		const view = await loadApprovalItemView(viewer, ref, null)
+	return yield* Effect.gen(function* () {
+		const view = yield* legacy(
+			'approval-bundle-decisions.loadApprovalItemView',
+			() => loadApprovalItemView(viewer, ref, null),
+		)
 		return view.package ? `package:${view.package.id}` : `item:${key}`
-	} catch (error) {
-		console.error('Approve all could not read an item package:', {
-			item: key,
-			error: getErrorMessage(error),
-		})
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((caughtCause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(caughtCause)
+
+				console.error('Approve all could not read an item package:', {
+					item: key,
+					error: getErrorMessage(error),
+				})
+				return null
+			}),
+		),
+	)
+})

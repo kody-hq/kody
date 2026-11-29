@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -81,10 +82,12 @@ test('connect chooser includes saved connections and hides unused built-ins', as
 		audit: null,
 	})
 
-	const chooser = await loadConnectOauthChooser({
-		env,
-		userId: ownerIdFromStored('user-chooser'),
-	})
+	const chooser = await runEdge(
+		loadConnectOauthChooser({
+			env,
+			userId: ownerIdFromStored('user-chooser'),
+		}),
+	)
 	expect(chooser.options.map((option) => option.id)).toEqual([
 		'connection:github',
 		'connection:spotify-home',
@@ -107,14 +110,16 @@ test('connect chooser includes saved connections and hides unused built-ins', as
 		userId: ownerIdFromStored('user-chooser'),
 		name: 'spotify-home',
 	})
-	const grantedOnly = await loadConnectOauthChooser({
-		env,
-		userId: ownerIdFromStored('user-chooser'),
-		listScope: {
-			kind: 'granted',
-			ids: new Set([spotify?.connection.credentialId ?? '']),
-		},
-	})
+	const grantedOnly = await runEdge(
+		loadConnectOauthChooser({
+			env,
+			userId: ownerIdFromStored('user-chooser'),
+			listScope: {
+				kind: 'granted',
+				ids: new Set([spotify?.connection.credentialId ?? '']),
+			},
+		}),
+	)
 	expect(grantedOnly.options.map((option) => option.id)).toEqual([
 		'connection:spotify-home',
 	])
@@ -149,10 +154,12 @@ test('connect chooser includes saved connections and hides unused built-ins', as
 		visibility: 'published',
 	})
 
-	const published = await loadConnectOauthChooser({
-		env,
-		userId: ownerIdFromStored('user-chooser'),
-	})
+	const published = await runEdge(
+		loadConnectOauthChooser({
+			env,
+			userId: ownerIdFromStored('user-chooser'),
+		}),
+	)
 	// Published + enabled only: disabled notion stays hidden, and the
 	// already-connected github is a reconnect rather than a new option.
 	expect(published.options.map((option) => option.id)).toEqual([

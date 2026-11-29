@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { createMemoryKv } from '#worker/test-support/auth-provider-harness.ts'
@@ -49,9 +50,9 @@ test('loadLandingHeroVideos reads Innertube browse order and serves SWR from KV'
 		}),
 	])
 	const env = { BUNDLE_ARTIFACTS_KV: createMemoryKv() } as Env
-	const loaded = await loadLandingHeroVideos({ env })
+	const loaded = await runEdge(loadLandingHeroVideos({ env }))
 	expect(loaded).toEqual([first, second])
-	const cached = await loadLandingHeroVideos({ env })
+	const cached = await runEdge(loadLandingHeroVideos({ env }))
 	expect(cached).toEqual([first, second])
 	expect(fetches).toBe(1)
 })
@@ -66,9 +67,11 @@ test('loadLandingHeroVideos falls back to Innertube when the Data API fails', as
 			HttpResponse.json(browsePayload([second, first])),
 		),
 	])
-	const loaded = await loadLandingHeroVideos({
-		env: { YOUTUBE_DATA_API_KEY: 'bad-key' } as Env,
-	})
+	const loaded = await runEdge(
+		loadLandingHeroVideos({
+			env: { YOUTUBE_DATA_API_KEY: 'bad-key' } as Env,
+		}),
+	)
 	expect(loaded).toEqual([second, first])
 })
 
@@ -78,7 +81,9 @@ test('loadLandingHeroVideos fails open offline or on YouTube errors and does not
 		using _offlineServer = createMswNodeServer([
 			http.post(youtubePlaylistBrowseUrl, () => HttpResponse.error()),
 		])
-		await expect(loadLandingHeroVideos({ env: {} as Env })).resolves.toEqual([])
+		await expect(
+			runEdge(loadLandingHeroVideos({ env: {} as Env })),
+		).resolves.toEqual([])
 	}
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'landing-hero-videos',
@@ -93,7 +98,7 @@ test('loadLandingHeroVideos fails open offline or on YouTube errors and does not
 		}),
 	])
 	const env = { BUNDLE_ARTIFACTS_KV: createMemoryKv() } as Env
-	await expect(loadLandingHeroVideos({ env })).resolves.toEqual([])
-	await expect(loadLandingHeroVideos({ env })).resolves.toEqual([])
+	await expect(runEdge(loadLandingHeroVideos({ env }))).resolves.toEqual([])
+	await expect(runEdge(loadLandingHeroVideos({ env }))).resolves.toEqual([])
 	expect(fetches).toBe(2)
 })

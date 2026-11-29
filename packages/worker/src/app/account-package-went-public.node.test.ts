@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -116,14 +117,16 @@ test('approveWentPublicRequest fails closed when clear bumps updated_at after cl
 	stubApproveWentPublicHappyPath()
 	mockModule.updateSavedPackage.mockResolvedValue(false)
 
-	const result = await approveWentPublicRequest({
-		env: { APP_DB: {} } as Env,
-		request: new Request('https://example.com/approve'),
-		savedPackage: savedPackage(false),
-		ownerUserId: 'owner-1',
-		actorUserId: personIdFromStored('actor-1'),
-		requestId: 'req-went',
-	})
+	const result = await runEdge(
+		approveWentPublicRequest({
+			env: { APP_DB: {} } as Env,
+			request: new Request('https://example.com/approve'),
+			savedPackage: savedPackage(false),
+			ownerUserId: 'owner-1',
+			actorUserId: personIdFromStored('actor-1'),
+			requestId: 'req-went',
+		}),
+	)
 	expect(result).toMatchObject({ ok: false, status: 409 })
 	expect(mockModule.resolvePackageApprovalRequest).toHaveBeenCalledWith(
 		expect.anything(),
@@ -150,14 +153,16 @@ test('approveWentPublicRequest is a no-op success when the same request already 
 		baseCommit: 'deadbeef',
 		details: {},
 	})
-	const result = await approveWentPublicRequest({
-		env: { APP_DB: {} } as Env,
-		request: new Request('https://example.com/approve'),
-		savedPackage: savedPackage(true),
-		ownerUserId: 'owner-1',
-		actorUserId: personIdFromStored('actor-1'),
-		requestId: 'req-went',
-	})
+	const result = await runEdge(
+		approveWentPublicRequest({
+			env: { APP_DB: {} } as Env,
+			request: new Request('https://example.com/approve'),
+			savedPackage: savedPackage(true),
+			ownerUserId: 'owner-1',
+			actorUserId: personIdFromStored('actor-1'),
+			requestId: 'req-went',
+		}),
+	)
 	expect(result).toEqual({ ok: true })
 	expect(mockModule.resolvePackageApprovalRequest).not.toHaveBeenCalled()
 	expect(mockModule.updateSavedPackage).not.toHaveBeenCalled()
@@ -183,14 +188,16 @@ test('approveWentPublicRequest succeeds when a concurrent duplicate claimed the 
 			details: {},
 		})
 	mockModule.resolvePackageApprovalRequest.mockResolvedValue(false)
-	const result = await approveWentPublicRequest({
-		env: { APP_DB: {} } as Env,
-		request: new Request('https://example.com/approve'),
-		savedPackage: savedPackage(false),
-		ownerUserId: 'owner-1',
-		actorUserId: personIdFromStored('actor-1'),
-		requestId: 'req-went',
-	})
+	const result = await runEdge(
+		approveWentPublicRequest({
+			env: { APP_DB: {} } as Env,
+			request: new Request('https://example.com/approve'),
+			savedPackage: savedPackage(false),
+			ownerUserId: 'owner-1',
+			actorUserId: personIdFromStored('actor-1'),
+			requestId: 'req-went',
+		}),
+	)
 	expect(result).toEqual({ ok: true })
 	expect(mockModule.updateSavedPackage).not.toHaveBeenCalled()
 })
@@ -216,14 +223,16 @@ test('approveWentPublicRequest requires a pin for the current published commit',
 	})
 	mockModule.findPackageCapabilityApprovalByFingerprint.mockResolvedValue(null)
 
-	const result = await approveWentPublicRequest({
-		env: { APP_DB: {} } as Env,
-		request: new Request('https://example.com/approve'),
-		savedPackage: savedPackage(false),
-		ownerUserId: 'owner-1',
-		actorUserId: 'actor-1',
-		requestId: 'req-went',
-	})
+	const result = await runEdge(
+		approveWentPublicRequest({
+			env: { APP_DB: {} } as Env,
+			request: new Request('https://example.com/approve'),
+			savedPackage: savedPackage(false),
+			ownerUserId: 'owner-1',
+			actorUserId: 'actor-1',
+			requestId: 'req-went',
+		}),
+	)
 	expect(result).toMatchObject({ ok: false, status: 409 })
 	expect(mockModule.updateSavedPackage).not.toHaveBeenCalled()
 })
@@ -244,14 +253,16 @@ test('approveWentPublicRequest supersedes when the published commit moved', asyn
 	})
 	mockModule.resolvePackageApprovalRequest.mockResolvedValue(true)
 
-	const result = await approveWentPublicRequest({
-		env: { APP_DB: {} } as Env,
-		request: new Request('https://example.com/approve'),
-		savedPackage: savedPackage(false),
-		ownerUserId: 'owner-1',
-		actorUserId: 'actor-1',
-		requestId: 'req-went',
-	})
+	const result = await runEdge(
+		approveWentPublicRequest({
+			env: { APP_DB: {} } as Env,
+			request: new Request('https://example.com/approve'),
+			savedPackage: savedPackage(false),
+			ownerUserId: 'owner-1',
+			actorUserId: 'actor-1',
+			requestId: 'req-went',
+		}),
+	)
 	expect(result).toMatchObject({ ok: false, status: 409 })
 	expect(mockModule.resolvePackageApprovalRequest).toHaveBeenCalledWith(
 		expect.anything(),

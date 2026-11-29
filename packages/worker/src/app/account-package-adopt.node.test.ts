@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -71,13 +72,15 @@ test('the signed-in owner adopts a community fork from the account API', async (
 		new Error('Page read unavailable'),
 	)
 
-	const response = await adoptAccountPackageFork({
-		env,
-		request,
-		user,
-		packageId: 'pkg-1',
-		reviewNote: '  Read src/ and package.json; no exfiltration.  ',
-	})
+	const response = await runEdge(
+		adoptAccountPackageFork({
+			env,
+			request,
+			user,
+			packageId: 'pkg-1',
+			reviewNote: '  Read src/ and package.json; no exfiltration.  ',
+		}),
+	)
 	expect(response?.status).toBe(200)
 	expect(response?.data).toEqual({
 		ok: true,
@@ -99,13 +102,15 @@ test('account adopt requires org owner role on the package owning org', async ()
 		method: 'POST',
 	})
 	mockModule.viewerIsOrgOwner = false
-	const denied = await adoptAccountPackageFork({
-		env,
-		request,
-		user,
-		packageId: 'pkg-1',
-		reviewNote: 'Reviewed source and trust this fork.',
-	})
+	const denied = await runEdge(
+		adoptAccountPackageFork({
+			env,
+			request,
+			user,
+			packageId: 'pkg-1',
+			reviewNote: 'Reviewed source and trust this fork.',
+		}),
+	)
 	expect(denied?.status).toBe(404)
 	expect(mockModule.adoptCommunityFork).not.toHaveBeenCalled()
 	mockModule.viewerIsOrgOwner = true

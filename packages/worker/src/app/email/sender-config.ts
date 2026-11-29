@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { getSystemEmailDomain } from '#worker/email/platform-address.ts'
 
 export type TransactionalEmailEnv = {
@@ -15,11 +16,11 @@ export type TransactionalEmailConfig = {
 
 function tryOrigin(value: string | URL | null | undefined) {
 	if (value == null || value === '') return null
-	try {
-		return new URL(value).origin
-	} catch {
-		return null
-	}
+	const result = Result.try({
+		try: () => new URL(value).origin,
+		catch: (error) => error,
+	})
+	return Result.isSuccess(result) ? result.success : null
 }
 
 /**
