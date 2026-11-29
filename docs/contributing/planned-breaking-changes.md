@@ -68,10 +68,13 @@ it fires once per active follow and its payload names the upstream package in
 Owners move by declaring `follow.published` in `package.json#kody.subscriptions`
 and updating the handler to the new payload.
 
-**Ready when:** an `adminPackageCodemodScan` of
-`0021-detect-fork-upstream-updated-subscription` reports zero packages (counts
-only). Then one removal PR drops the topic, its emission, and the codemod. See
-the factory card for [#3810](https://github.com/kody-hq/kody/issues/3810).
+**Ready when:** a full `adminPackageCodemodScan` of
+`0021-detect-fork-upstream-updated-subscription`, with no package filter and
+paged with the same `runId` until `nextCursor` is null, reports zero `detected`
+and zero `failed` packages across every page (counts only). A failed or
+interrupted page is not a zero. Then one removal PR drops the topic, its
+emission, and the codemod. See the factory card for
+[#3810](https://github.com/kody-hq/kody/issues/3810).
 
 **Introduced as leftover by:** Follow any repo phase 1, which moved fork
 notifications onto the follow pipeline and kept this topic for existing
