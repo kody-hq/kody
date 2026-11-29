@@ -171,6 +171,17 @@ vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (
 		...args: Parameters<typeof EntitySources.getEntitySourceById>
 	) => mockModule.getEntitySourceById(...args),
+	claimEntitySourcePublishAttempt: (
+		...args: Parameters<typeof EntitySources.claimEntitySourcePublishAttempt>
+	) => mockModule.claimEntitySourcePublishAttempt(...args),
+	moveEntitySourcePublishedCommit: (
+		...args: Parameters<typeof EntitySources.moveEntitySourcePublishedCommit>
+	) => mockModule.moveEntitySourcePublishedCommit(...args),
+	revertEntitySourcePublishedCommitTo: (
+		...args: Parameters<
+			typeof EntitySources.revertEntitySourcePublishedCommitTo
+		>
+	) => mockModule.revertEntitySourcePublishedCommitTo(...args),
 	updateEntitySource: (
 		...args: Parameters<typeof EntitySources.updateEntitySource>
 	) => mockModule.updateEntitySource(...args),
@@ -652,20 +663,25 @@ test.each([
 		})
 		// The pointer write is durable; the reset kills the revert with it.
 		const liveSource = await mockModule.getEntitySourceById()
-		mockModule.updateEntitySource.mockImplementation(async (_db, update) => {
-			if (update.publishedCommit === 'commit-base') throw new Error('reset')
-			mockModule.getEntitySourceById.mockResolvedValue({
-				...liveSource,
-				published_commit: update.publishedCommit,
-			})
-			return undefined
-		})
+		mockModule.moveEntitySourcePublishedCommit.mockImplementation(
+			async (_db, update) => {
+				mockModule.getEntitySourceById.mockResolvedValue({
+					...liveSource,
+					published_commit: update.publishedCommit,
+					published_attempt: update.attempt,
+				})
+				return true
+			},
+		)
+		mockModule.revertEntitySourcePublishedCommitTo.mockRejectedValueOnce(
+			new Error('reset'),
+		)
 		const sealKeys = () =>
 			[...kv.store.keys()].filter((key) => key.startsWith('publish-checks:'))
 
 		await expect(
 			repoSession(env, state).publishSession(session),
-		).rejects.toThrow()
+		).rejects.toThrow('Durable Object reset because its code was updated.')
 		expect(await mockModule.getEntitySourceById()).toMatchObject({
 			published_commit: 'commit-head',
 		})
@@ -925,7 +941,7 @@ test('a push the remote never confirms publishes nothing, reports failed in last
 	await expect(repo.publishSession(session)).rejects.toMatchObject({
 		name: 'RemoteRefNotConfirmedError',
 	})
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalledWith(
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({ publishedCommit: 'commit-head' }),
 	)

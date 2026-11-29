@@ -203,6 +203,9 @@ export const repoSessionMockModule = (() => {
 		moveEntitySourcePublishedCommit: vi.fn<
 			typeof entitySourcesModule.moveEntitySourcePublishedCommit
 		>(async () => true),
+		revertEntitySourcePublishedCommitTo: vi.fn<
+			typeof entitySourcesModule.revertEntitySourcePublishedCommitTo
+		>(async () => true),
 		markEntitySourcePendingExternalReconcile: vi.fn<
 			typeof entitySourcesModule.markEntitySourcePendingExternalReconcile
 		>(async () => true),
@@ -350,6 +353,7 @@ export function restoreRepoSessionMockBaseline() {
 		mocks.updateEntitySource,
 		mocks.claimEntitySourcePublishAttempt,
 		mocks.moveEntitySourcePublishedCommit,
+		mocks.revertEntitySourcePublishedCommitTo,
 		mocks.resolveArtifactDefaultBranchHead,
 		mocks.resolveArtifactSourceHead,
 		mocks.listArtifactServerRefs,
@@ -384,6 +388,7 @@ export function restoreRepoSessionMockBaseline() {
 	mocks.storageBucketInventoryExists.mockResolvedValue(false)
 	mocks.claimEntitySourcePublishAttempt.mockResolvedValue(1)
 	mocks.moveEntitySourcePublishedCommit.mockResolvedValue(true)
+	mocks.revertEntitySourcePublishedCommitTo.mockResolvedValue(true)
 	mocks.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(false)
 	mocks.loadPublishedBundleArtifactsForPackageTargets.mockResolvedValue(
 		new Map(),

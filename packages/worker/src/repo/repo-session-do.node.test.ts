@@ -163,6 +163,17 @@ vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (
 		...args: Parameters<typeof EntitySources.getEntitySourceById>
 	) => mockModule.getEntitySourceById(...args),
+	claimEntitySourcePublishAttempt: (
+		...args: Parameters<typeof EntitySources.claimEntitySourcePublishAttempt>
+	) => mockModule.claimEntitySourcePublishAttempt(...args),
+	moveEntitySourcePublishedCommit: (
+		...args: Parameters<typeof EntitySources.moveEntitySourcePublishedCommit>
+	) => mockModule.moveEntitySourcePublishedCommit(...args),
+	revertEntitySourcePublishedCommitTo: (
+		...args: Parameters<
+			typeof EntitySources.revertEntitySourcePublishedCommitTo
+		>
+	) => mockModule.revertEntitySourcePublishedCommitTo(...args),
 	updateEntitySource: (
 		...args: Parameters<typeof EntitySources.updateEntitySource>
 	) => mockModule.updateEntitySource(...args),
@@ -1343,7 +1354,7 @@ test('publishSession persists the workspace snapshot to BUNDLE_ARTIFACTS_KV for 
 	).rejects.toThrow('kv write failed')
 	// Snapshot write runs before the D1 pointer flip, so a KV failure must
 	// leave published_commit on the previous tip (no advance, no revert).
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 
 	await expect(
 		publishChecked(
@@ -1353,7 +1364,7 @@ test('publishSession persists the workspace snapshot to BUNDLE_ARTIFACTS_KV for 
 		),
 	).rejects.toThrow(/Failed to read repo session file/)
 	expect(mockModule.writePublishedSourceSnapshot).not.toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 
 	consoleWarn.mockImplementation(() => {})
 	const files = {
@@ -1364,7 +1375,7 @@ test('publishSession persists the workspace snapshot to BUNDLE_ARTIFACTS_KV for 
 	mockModule.workspaceGlob.mockClear()
 	mockModule.workspaceReadFileBytes.mockClear()
 	mockModule.writePublishedSourceSnapshot.mockClear()
-	mockModule.updateEntitySource.mockClear()
+	mockModule.moveEntitySourcePublishedCommit.mockClear()
 	await publish(
 		{ force: false },
 		kvEnv(),
@@ -1372,7 +1383,8 @@ test('publishSession persists the workspace snapshot to BUNDLE_ARTIFACTS_KV for 
 	)
 	const writeOrder =
 		mockModule.writePublishedSourceSnapshot.mock.invocationCallOrder[0]
-	const updateOrder = mockModule.updateEntitySource.mock.invocationCallOrder[0]
+	const updateOrder =
+		mockModule.moveEntitySourcePublishedCommit.mock.invocationCallOrder[0]
 	expect(writeOrder).toBeDefined()
 	expect(updateOrder).toBeDefined()
 	expect(writeOrder!).toBeLessThan(updateOrder!)
@@ -1385,7 +1397,7 @@ test('publishSession persists the workspace snapshot to BUNDLE_ARTIFACTS_KV for 
 			files: packageFiles,
 		}),
 	)
-	expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
+	expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({
 			id: 'source-1',
@@ -1447,7 +1459,7 @@ test('publishFromExternalRef rejects stale expected HEAD values and checks fast-
 		ancestor: 'commit-old',
 		descendant: 'commit-new',
 	})
-	expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
+	expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({ publishedCommit: 'commit-new' }),
 	)
@@ -1750,7 +1762,7 @@ test('already_published external publish refreshes the snapshot from the in-memo
 		})
 		expect(collectFiles).toHaveBeenCalledTimes(1)
 		expect(mockModule.loadPublishedSourceSnapshot).toHaveBeenCalledTimes(1)
-		expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+		expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 		expect(mockModule.runRepoChecks).not.toHaveBeenCalled()
 		// Live artifacts are never deleted; a mismatch only invalidates leftovers.
 		expect(mockModule.deletePublishedArtifactsForSource).not.toHaveBeenCalled()
@@ -1780,7 +1792,7 @@ test('already_published external publish refreshes the snapshot from the in-memo
 	// collectFiles runs before publish so a D1 race cannot finalize without a
 	// binary-safe map; failure never reaches the already_published refresh warn.
 	await expect(publishExternal()).rejects.toThrow('clone files unreadable')
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 	expect(mockModule.deletePublishedArtifactsForSource).not.toHaveBeenCalled()
 	expect(mockModule.writePublishedSourceSnapshot).not.toHaveBeenCalled()
 	expect(consoleWarn).not.toHaveBeenCalledWith(
@@ -1826,7 +1838,7 @@ test('publishSession maps non-fast-forward PushRejectedError to base_moved witho
 		expect.anything(),
 		'source-repo',
 	)
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 	expect(mockModule.git.push).toHaveBeenCalledWith(
 		expect.objectContaining({ ref: 'sessions/session1', force: true }),
 	)
@@ -1865,7 +1877,7 @@ test('publishSession requires overwrite confirmation for forced publishes of alr
 		'repo forced publish would overwrite existing package source "source-1"',
 	)
 	expect(mockModule.git.push).not.toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 
 	consoleWarn.mockImplementation(() => {})
 	preparePublish('commit-additive-locked', {

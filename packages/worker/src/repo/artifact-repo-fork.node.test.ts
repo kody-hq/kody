@@ -12,6 +12,10 @@ const mockModule = vi.hoisted(() => ({
 	writeArtifactSourceSnapshot: vi.fn(),
 	writePublishedSourceSnapshot: vi.fn(),
 	updateEntitySource: vi.fn(),
+	claimEntitySourcePublishAttempt: vi.fn(async (..._args: Array<unknown>) => 1),
+	moveEntitySourcePublishedCommit: vi.fn(
+		async (..._args: Array<unknown>) => true,
+	),
 	syncArtifactSourceSnapshot: vi.fn(),
 }))
 
@@ -46,6 +50,10 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
 }))
 
 vi.mock('./entity-sources.ts', () => ({
+	claimEntitySourcePublishAttempt: (...args: Array<unknown>) =>
+		mockModule.claimEntitySourcePublishAttempt(...args),
+	moveEntitySourcePublishedCommit: (...args: Array<unknown>) =>
+		mockModule.moveEntitySourcePublishedCommit(...args),
 	updateEntitySource: (...args: Array<unknown>) =>
 		mockModule.updateEntitySource(...args),
 }))
@@ -166,7 +174,7 @@ test('persistForkedArtifactRepoContents syncs only changed files on production r
 		copiedOriginCommit: 'commit-origin',
 		destCommit: 'commit-edited',
 	})
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 	expect(mockModule.syncArtifactSourceSnapshot).toHaveBeenCalledWith(
 		expect.objectContaining({
 			files: { 'package.json': janeManifest },
@@ -211,7 +219,7 @@ test('persistForkedArtifactRepoContents stamps dest HEAD and rewrites only dest 
 		copiedOriginCommit: 'commit-head',
 		destCommit: 'commit-rewritten',
 	})
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 	expect(mockModule.readArtifactFileAtCommit).toHaveBeenCalledWith({
 		env,
 		repoId: 'package-dest',
@@ -326,7 +334,7 @@ test('persistForkedArtifactRepoContents rejects a forked dest with no HEAD', asy
 			files: { 'package.json': janeManifest },
 		}),
 	).rejects.toThrow(/default branch has no HEAD/)
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 	expect(mockModule.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
 })
 
@@ -342,14 +350,18 @@ test('persistForkedArtifactRepoContents stamps dest HEAD only when the rewrite i
 		copiedOriginCommit: 'commit-head',
 		destCommit: 'commit-head',
 	})
-	expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
+	expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledWith(
 		env.APP_DB,
-		expect.objectContaining({ publishedCommit: 'commit-head' }),
+		expect.objectContaining({
+			expectedCommit: null,
+			publishedCommit: 'commit-head',
+			attempt: 1,
+		}),
 	)
 
-	mockModule.updateEntitySource.mockResolvedValue(false)
+	mockModule.moveEntitySourcePublishedCommit.mockResolvedValue(false)
 	await expect(persist(noOpRewrite)).rejects.toThrow(
-		/could not be marked at dest HEAD commit-head/,
+		'The published commit moved while this publish was running',
 	)
 	expect(mockModule.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
 })
