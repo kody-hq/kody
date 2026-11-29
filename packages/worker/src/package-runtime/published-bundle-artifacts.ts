@@ -1,4 +1,7 @@
-import { mapWithConcurrency } from '#worker/concurrency.ts'
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	deleteLinkedArtifactGroups,
 	linkedArtifactSourceKvPrefix,
@@ -88,14 +91,14 @@ export function publishedBundleLoadIdentityKey(input: {
 	})
 }
 
-async function hydratePublishedBundleArtifactRow(input: {
+const hydratePublishedBundleArtifactRow = Effect.fnUntraced(function* (input: {
 	env: Env
 	row: PublishedBundleArtifactRecord
 	kind: BundleArtifactKind
 	artifactName: string | null
 	entryPoint: string
 	commit?: string | null
-}): Promise<LoadedPublishedBundleArtifact> {
+}): Effect.fn.Return<LoadedPublishedBundleArtifact, unknown> {
 	// The identity row tracks the newest saved build. A runtime reader pinned
 	// to an older serving commit reads that commit's payload instead: payloads
 	// are commit-keyed and outlive the row moving on.
@@ -113,7 +116,7 @@ async function hydratePublishedBundleArtifactRow(input: {
 					}),
 				}
 			: input.row
-	const artifact = await readPublishedBundleArtifact({
+	const artifact = yield* readPublishedBundleArtifact({
 		env: input.env,
 		kvKey: row.kvKey,
 	})
@@ -142,9 +145,11 @@ async function hydratePublishedBundleArtifactRow(input: {
 		row: row,
 		artifact,
 	}
-}
+})
 
-export async function loadPublishedBundleArtifactByIdentity(input: {
+export const loadPublishedBundleArtifactByIdentity = Effect.fn(
+	'published-bundle-artifacts.loadPublishedBundleArtifactByIdentity',
+)(function* (input: {
 	env: Env
 	userId: string
 	sourceId: string
@@ -156,18 +161,20 @@ export async function loadPublishedBundleArtifactByIdentity(input: {
 	 * even when the identity row already names a newer build.
 	 */
 	commit?: string | null
-}): Promise<LoadedPublishedBundleArtifact | null> {
+}): Effect.fn.Return<LoadedPublishedBundleArtifact | null, unknown> {
 	const artifactName = normalizeArtifactName(input.artifactName)
 	const entryPoint = normalizeEntryPoint(input.entryPoint)
-	const row = await getPublishedBundleArtifactByIdentity(input.env.APP_DB, {
-		userId: input.userId,
-		sourceId: input.sourceId,
-		artifactKind: input.kind,
-		artifactName,
-		entryPoint,
-	})
+	const row = yield* legacy('getPublishedBundleArtifactByIdentity', () =>
+		getPublishedBundleArtifactByIdentity(input.env.APP_DB, {
+			userId: input.userId,
+			sourceId: input.sourceId,
+			artifactKind: input.kind,
+			artifactName,
+			entryPoint,
+		}),
+	)
 	if (!row) return null
-	return await hydratePublishedBundleArtifactRow({
+	return yield* hydratePublishedBundleArtifactRow({
 		env: input.env,
 		row,
 		kind: input.kind,
@@ -175,14 +182,16 @@ export async function loadPublishedBundleArtifactByIdentity(input: {
 		entryPoint,
 		commit: input.commit,
 	})
-}
+})
 
 /**
  * Batch form of {@link loadPublishedBundleArtifactByIdentity}: one D1 identity
  * SELECT (chunked only at the D1 bind cap), then parallel KV hydrations.
  * Keys use {@link publishedBundleLoadIdentityKey}.
  */
-export async function loadPublishedBundleArtifactsByIdentities(input: {
+export const loadPublishedBundleArtifactsByIdentities = Effect.fn(
+	'published-bundle-artifacts.loadPublishedBundleArtifactsByIdentities',
+)(function* (input: {
 	env: Env
 	userId: string
 	identities: ReadonlyArray<{
@@ -193,7 +202,10 @@ export async function loadPublishedBundleArtifactsByIdentities(input: {
 		/** See {@link loadPublishedBundleArtifactByIdentity}. */
 		commit?: string | null
 	}>
-}): Promise<Map<string, LoadedPublishedBundleArtifact | null>> {
+}): Effect.fn.Return<
+	Map<string, LoadedPublishedBundleArtifact | null>,
+	unknown
+> {
 	const normalized = new Map<
 		string,
 		{
@@ -231,17 +243,17 @@ export async function loadPublishedBundleArtifactsByIdentities(input: {
 	const loaded = new Map<string, LoadedPublishedBundleArtifact | null>()
 	if (normalized.size === 0) return loaded
 
-	const rowsByKey = await listPublishedBundleArtifactsByIdentities(
-		input.env.APP_DB,
-		{
-			userId: input.userId,
-			identities: [...normalized.values()].map((entry) => entry.identity),
-		},
+	const rowsByKey = yield* legacy(
+		'listPublishedBundleArtifactsByIdentities',
+		() =>
+			listPublishedBundleArtifactsByIdentities(input.env.APP_DB, {
+				userId: input.userId,
+				identities: [...normalized.values()].map((entry) => entry.identity),
+			}),
 	)
-	await mapWithConcurrency(
+	yield* Effect.forEach(
 		[...normalized.entries()],
-		publishedPackageArtifactRebuildConcurrency,
-		async ([key, entry]) => {
+		Effect.fnUntraced(function* ([key, entry]) {
 			const row = rowsByKey.get(key) ?? null
 			if (!row) {
 				loaded.set(key, null)
@@ -249,7 +261,7 @@ export async function loadPublishedBundleArtifactsByIdentities(input: {
 			}
 			loaded.set(
 				key,
-				await hydratePublishedBundleArtifactRow({
+				yield* hydratePublishedBundleArtifactRow({
 					env: input.env,
 					row,
 					kind: entry.kind,
@@ -258,10 +270,11 @@ export async function loadPublishedBundleArtifactsByIdentities(input: {
 					commit: entry.commit,
 				}),
 			)
-		},
+		}),
+		{ concurrency: publishedPackageArtifactRebuildConcurrency, discard: true },
 	)
 	return loaded
-}
+})
 
 /**
  * True when a loaded identity artifact may keep serving for the source tip.
@@ -287,13 +300,18 @@ export function isPublishedBundleArtifactCurrentForCommit(input: {
  * rebuild pre-checks should call this once and pass each result as `preloaded`
  * so D1 does not repeat the per-identity SELECT (Sentry KODY-B2).
  */
-export async function loadPublishedBundleArtifactsForPackageTargets(input: {
+export const loadPublishedBundleArtifactsForPackageTargets = Effect.fn(
+	'published-bundle-artifacts.loadPublishedBundleArtifactsForPackageTargets',
+)(function* (input: {
 	env: Env
 	userId: string
 	sourceId: string
 	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>
-}): Promise<Map<string, LoadedPublishedBundleArtifact | null>> {
-	return await loadPublishedBundleArtifactsByIdentities({
+}): Effect.fn.Return<
+	Map<string, LoadedPublishedBundleArtifact | null>,
+	unknown
+> {
+	return yield* loadPublishedBundleArtifactsByIdentities({
 		env: input.env,
 		userId: input.userId,
 		identities: input.targets.map((target) => ({
@@ -303,7 +321,7 @@ export async function loadPublishedBundleArtifactsForPackageTargets(input: {
 			entryPoint: target.entryPoint,
 		})),
 	})
-}
+})
 
 export function publishedBundleArtifactForPackageTarget(input: {
 	sourceId: string
@@ -322,29 +340,31 @@ export function publishedBundleArtifactForPackageTarget(input: {
 	)
 }
 
-async function resolvePublishedBundleArtifactForTarget(input: {
-	env: Env
-	userId: string
-	sourceId: string
-	target: PublishedPackageArtifactBuildTarget
-	/**
-	 * When the property is present (including `null`), skip the identity load.
-	 */
-	preloaded?: LoadedPublishedBundleArtifact | null
-	preloadedProvided: boolean
-}): Promise<LoadedPublishedBundleArtifact | null> {
-	if (input.preloadedProvided) {
-		return input.preloaded ?? null
-	}
-	return await loadPublishedBundleArtifactByIdentity({
-		env: input.env,
-		userId: input.userId,
-		sourceId: input.sourceId,
-		kind: input.target.kind,
-		artifactName: input.target.artifactName,
-		entryPoint: input.target.entryPoint,
-	})
-}
+const resolvePublishedBundleArtifactForTarget = Effect.fnUntraced(
+	function* (input: {
+		env: Env
+		userId: string
+		sourceId: string
+		target: PublishedPackageArtifactBuildTarget
+		/**
+		 * When the property is present (including `null`), skip the identity load.
+		 */
+		preloaded?: LoadedPublishedBundleArtifact | null
+		preloadedProvided: boolean
+	}): Effect.fn.Return<LoadedPublishedBundleArtifact | null, unknown> {
+		if (input.preloadedProvided) {
+			return input.preloaded ?? null
+		}
+		return yield* loadPublishedBundleArtifactByIdentity({
+			env: input.env,
+			userId: input.userId,
+			sourceId: input.sourceId,
+			kind: input.target.kind,
+			artifactName: input.target.artifactName,
+			entryPoint: input.target.entryPoint,
+		})
+	},
+)
 
 /**
  * True when a published bundle artifact already exists for this target
@@ -354,7 +374,9 @@ async function resolvePublishedBundleArtifactForTarget(input: {
  * while still repairing leftovers after a mismatched already_published
  * snapshot rewrite.
  */
-export async function isPublishedPackageArtifactBuiltForCommit(input: {
+export const isPublishedPackageArtifactBuiltForCommit = Effect.fn(
+	'published-bundle-artifacts.isPublishedPackageArtifactBuiltForCommit',
+)(function* (input: {
 	env: Env
 	userId: string
 	sourceId: string
@@ -374,7 +396,7 @@ export async function isPublishedPackageArtifactBuiltForCommit(input: {
 	preloaded?: LoadedPublishedBundleArtifact | null
 }) {
 	if (!hasPublishedRuntimeArtifacts(input.env)) return false
-	const loaded = await resolvePublishedBundleArtifactForTarget({
+	const loaded = yield* resolvePublishedBundleArtifactForTarget({
 		env: input.env,
 		userId: input.userId,
 		sourceId: input.sourceId,
@@ -389,7 +411,7 @@ export async function isPublishedPackageArtifactBuiltForCommit(input: {
 	) {
 		return false
 	}
-	const snapshot = await currentPublishedSnapshot(input)
+	const snapshot = yield* currentPublishedSnapshot(input)
 	const cutoff = snapshot?.invalidateArtifactsBefore
 	if (
 		cutoff &&
@@ -402,7 +424,7 @@ export async function isPublishedPackageArtifactBuiltForCommit(input: {
 	// packages) is a gap. Local execute has no source fallback and reports it
 	// as a missing importable artifact, so publish repair must rebuild it.
 	if (
-		await isPublishedArtifactRefusedByLoadSites({
+		yield* isPublishedArtifactRefusedByLoadSites({
 			artifact: loaded.artifact,
 			sourceFiles: snapshot?.files ?? null,
 		})
@@ -410,52 +432,47 @@ export async function isPublishedPackageArtifactBuiltForCommit(input: {
 		return false
 	}
 	return true
-}
+})
 
 export type PublishedPackageArtifactReuseSnapshotCache = Map<
 	string,
-	Promise<PublishedSourceSnapshot | null>
+	Effect.Effect<PublishedSourceSnapshot | null, unknown>
 >
 
 export type PublishedPackageArtifactDependencySourceCache = Map<
 	string,
-	Promise<{
+	Effect.Effect<{
 		id: string
 		user_id: string
 		published_commit: string | null
 	} | null>
 >
 
-function readPublishedSourceSnapshotCached(input: {
+const readPublishedSourceSnapshotCached = Effect.fnUntraced(function* (input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
 	snapshotCache?: PublishedPackageArtifactReuseSnapshotCache
 }) {
 	const cache = input.snapshotCache
-	if (!cache) {
-		return readPublishedSourceSnapshot({
-			env: input.env,
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-		})
-	}
-	const cached = cache.get(input.publishedCommit)
-	if (cached) return cached
-	const pending = readPublishedSourceSnapshot({
+	const read = readPublishedSourceSnapshot({
 		env: input.env,
 		sourceId: input.sourceId,
 		publishedCommit: input.publishedCommit,
 	})
+	if (!cache) return yield* read
+	const cached = cache.get(input.publishedCommit)
+	if (cached) return yield* cached
+	const pending = yield* Effect.cached(read)
 	cache.set(input.publishedCommit, pending)
-	return pending
-}
+	return yield* pending
+})
 
 /**
  * `publishedSnapshot` is the snapshot loaded for this rebuild. Callers pass
  * that same value to every target. A later rebuild loads again.
  */
-function currentPublishedSnapshot(input: {
+const currentPublishedSnapshot = Effect.fnUntraced(function* (input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
@@ -468,19 +485,21 @@ function currentPublishedSnapshot(input: {
 			(input.publishedSnapshot.sourceId !== input.sourceId ||
 				input.publishedSnapshot.publishedCommit !== input.publishedCommit)
 		) {
-			throw new Error(
-				`Published snapshot for source "${input.publishedSnapshot.sourceId}" at commit "${input.publishedSnapshot.publishedCommit}" does not match rebuild source "${input.sourceId}" at commit "${input.publishedCommit}".`,
+			return yield* Effect.fail(
+				new Error(
+					`Published snapshot for source "${input.publishedSnapshot.sourceId}" at commit "${input.publishedSnapshot.publishedCommit}" does not match rebuild source "${input.sourceId}" at commit "${input.publishedCommit}".`,
+				),
 			)
 		}
 		return input.publishedSnapshot
 	}
-	return readPublishedSourceSnapshotCached({
+	return yield* readPublishedSourceSnapshotCached({
 		env: input.env,
 		sourceId: input.sourceId,
 		publishedCommit: input.publishedCommit,
 		snapshotCache: input.snapshotCache,
 	})
-}
+})
 
 /**
  * Copy a prior-commit artifact onto `publishedCommit` when the target's
@@ -491,7 +510,9 @@ function currentPublishedSnapshot(input: {
  * artifacts or snapshots are missing, inputs changed, bundled dependency
  * snapshots are stale, or the copy fails.
  */
-export async function reusePublishedPackageArtifactIfUnchanged(input: {
+export const reusePublishedPackageArtifactIfUnchanged = Effect.fn(
+	'published-bundle-artifacts.reusePublishedPackageArtifactIfUnchanged',
+)(function* (input: {
 	env: Env
 	userId: string
 	sourceId: string
@@ -515,7 +536,7 @@ export async function reusePublishedPackageArtifactIfUnchanged(input: {
 	preloaded?: LoadedPublishedBundleArtifact | null
 }) {
 	if (!hasPublishedRuntimeArtifacts(input.env)) return false
-	const loaded = await resolvePublishedBundleArtifactForTarget({
+	const loaded = yield* resolvePublishedBundleArtifactForTarget({
 		env: input.env,
 		userId: input.userId,
 		sourceId: input.sourceId,
@@ -538,21 +559,24 @@ export async function reusePublishedPackageArtifactIfUnchanged(input: {
 	// commit. A pre-binding bundle that inlines other packages cannot be bound
 	// in place, so copying it forward would keep the gap at every later
 	// commit. Rebuild it from source instead.
-	if (await isUnrepairablePreBindingArtifact(loaded.artifact)) {
+	if (yield* isUnrepairablePreBindingArtifact(loaded.artifact)) {
 		return false
 	}
-	const [previousSnapshot, nextSnapshot] = await Promise.all([
-		readPublishedSourceSnapshotCached({
-			env: input.env,
-			sourceId: input.sourceId,
-			publishedCommit: priorCommit,
-			snapshotCache: input.snapshotCache,
-		}),
-		currentPublishedSnapshot(input),
-	])
+	const [previousSnapshot, nextSnapshot] = yield* Effect.all(
+		[
+			readPublishedSourceSnapshotCached({
+				env: input.env,
+				sourceId: input.sourceId,
+				publishedCommit: priorCommit,
+				snapshotCache: input.snapshotCache,
+			}),
+			currentPublishedSnapshot(input),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (!previousSnapshot?.files || !nextSnapshot?.files) return false
 	if (
-		await publishedPackageArtifactTargetInputsChanged({
+		yield* publishedPackageArtifactTargetInputsChanged({
 			entryPoint: input.target.entryPoint,
 			previousFiles: previousSnapshot.files,
 			nextFiles: nextSnapshot.files,
@@ -564,7 +588,7 @@ export async function reusePublishedPackageArtifactIfUnchanged(input: {
 		return false
 	}
 	if (
-		!(await publishedPackageArtifactDependenciesMatchCurrent({
+		!(yield* publishedPackageArtifactDependenciesMatchCurrent({
 			env: input.env,
 			userId: input.userId,
 			dependencies: loaded.artifact.dependencies,
@@ -585,7 +609,7 @@ export async function reusePublishedPackageArtifactIfUnchanged(input: {
 	const artifact: PublishedBundleArtifact = {
 		...loaded.artifact,
 		publishedCommit: input.publishedCommit,
-		createdAt: new Date().toISOString(),
+		createdAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
 	}
 	const rowInput = toDbRowInput({
 		userId: input.userId,
@@ -603,32 +627,39 @@ export async function reusePublishedPackageArtifactIfUnchanged(input: {
 					contextName: loaded.row.builtContextName,
 				}
 			: null,
-		bundleSha256: await bundleArtifactSha256(artifact),
+		bundleSha256: yield* bundleArtifactSha256(artifact),
 	})
-	try {
-		await writePublishedBundleArtifact({
+	return yield* Effect.gen(function* () {
+		yield* writePublishedBundleArtifact({
 			env: input.env,
 			artifact,
 			kvKey,
 		})
-		const updated = await updatePublishedBundleArtifactRow(input.env.APP_DB, {
-			id: loaded.row.id,
-			...rowInput,
-		})
+		const updated = yield* legacy('updatePublishedBundleArtifactRow', () =>
+			updatePublishedBundleArtifactRow(input.env.APP_DB, {
+				id: loaded.row.id,
+				...rowInput,
+			}),
+		)
 		if (!updated) {
-			throw new Error('Published bundle artifact identity row was not updated.')
+			return yield* Effect.fail(
+				new Error('Published bundle artifact identity row was not updated.'),
+			)
 		}
 		return true
-	} catch {
-		await deletePublishedBundleArtifact({
-			env: input.env,
-			kvKey,
-		}).catch(() => {
-			// Best effort; fall back to a real rebuild for this target.
-		})
-		return false
-	}
-}
+	}).pipe(
+		Effect.catchCause(() =>
+			deletePublishedBundleArtifact({
+				env: input.env,
+				kvKey,
+			}).pipe(
+				// Best effort; fall back to a real rebuild for this target.
+				Effect.catchCause(() => Effect.void),
+				Effect.as(false),
+			),
+		),
+	)
+})
 
 /**
  * Read-only twin of {@link reusePublishedPackageArtifactIfUnchanged} for a
@@ -638,23 +669,27 @@ export async function reusePublishedPackageArtifactIfUnchanged(input: {
  * and its bundled `kody:@` dependencies are still current. `files` are keyed
  * from the package root. Writes nothing.
  */
-export async function publishedPackageArtifactTargetsReusableForFiles(input: {
+export const publishedPackageArtifactTargetsReusableForFiles = Effect.fn(
+	'published-bundle-artifacts.publishedPackageArtifactTargetsReusableForFiles',
+)(function* (input: {
 	env: Env
 	userId: string
 	source: Pick<EntitySourceRow, 'id' | 'manifest_path' | 'source_root'>
 	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>
 	files: Record<string, string>
-}): Promise<Set<PublishedPackageArtifactBuildTarget>> {
+}): Effect.fn.Return<Set<PublishedPackageArtifactBuildTarget>, unknown> {
 	const reusable = new Set<PublishedPackageArtifactBuildTarget>()
 	if (!hasPublishedRuntimeArtifacts(input.env) || input.targets.length === 0) {
 		return reusable
 	}
-	const loadedByIdentity = await loadPublishedBundleArtifactsForPackageTargets({
-		env: input.env,
-		userId: input.userId,
-		sourceId: input.source.id,
-		targets: input.targets,
-	})
+	const loadedByIdentity = yield* loadPublishedBundleArtifactsForPackageTargets(
+		{
+			env: input.env,
+			userId: input.userId,
+			sourceId: input.source.id,
+			targets: input.targets,
+		},
+	)
 	const snapshotCache: PublishedPackageArtifactReuseSnapshotCache = new Map()
 	const dependencySourceCache: PublishedPackageArtifactDependencySourceCache =
 		new Map()
@@ -670,8 +705,8 @@ export async function publishedPackageArtifactTargetsReusableForFiles(input: {
 		if (!loaded?.artifact) continue
 		const priorCommit = loaded.artifact.publishedCommit
 		if (loaded.row.publishedCommit !== priorCommit) continue
-		if (await isUnrepairablePreBindingArtifact(loaded.artifact)) continue
-		const previousSnapshot = await readPublishedSourceSnapshotCached({
+		if (yield* isUnrepairablePreBindingArtifact(loaded.artifact)) continue
+		const previousSnapshot = yield* readPublishedSourceSnapshotCached({
 			env: input.env,
 			sourceId: input.source.id,
 			publishedCommit: priorCommit,
@@ -680,7 +715,7 @@ export async function publishedPackageArtifactTargetsReusableForFiles(input: {
 		if (!previousSnapshot?.files) continue
 		const previousFiles = packageRootFiles(input.source, previousSnapshot.files)
 		if (
-			await publishedPackageArtifactTargetInputsChanged({
+			yield* publishedPackageArtifactTargetInputsChanged({
 				entryPoint: target.entryPoint,
 				previousFiles,
 				nextFiles: input.files,
@@ -690,7 +725,7 @@ export async function publishedPackageArtifactTargetsReusableForFiles(input: {
 			continue
 		}
 		if (
-			!(await publishedPackageArtifactDependenciesMatchCurrent({
+			!(yield* publishedPackageArtifactDependenciesMatchCurrent({
 				env: input.env,
 				userId: input.userId,
 				dependencies: loaded.artifact.dependencies,
@@ -702,7 +737,7 @@ export async function publishedPackageArtifactTargetsReusableForFiles(input: {
 		reusable.add(target)
 	}
 	return reusable
-}
+})
 
 /** Snapshot files (keyed from the repo root) re-keyed from the package root. */
 function packageRootFiles(
@@ -727,70 +762,74 @@ function packageRootFiles(
 	return rekeyed
 }
 
-async function publishedPackageArtifactDependenciesMatchCurrent(input: {
-	env: Env
-	userId: string
-	dependencies: ReadonlyArray<BundleArtifactDependency>
-	dependencySourceCache?: PublishedPackageArtifactDependencySourceCache
-}) {
-	const directDependencies: Array<BundleArtifactDependency> = []
-	for (const dependency of input.dependencies) {
-		if (!isDirectBundleDependency(dependency)) continue
-		if (!dependency.publishedCommit) return false
-		directDependencies.push(dependency)
-	}
-	if (directDependencies.length === 0) return true
+const publishedPackageArtifactDependenciesMatchCurrent = Effect.fnUntraced(
+	function* (input: {
+		env: Env
+		userId: string
+		dependencies: ReadonlyArray<BundleArtifactDependency>
+		dependencySourceCache?: PublishedPackageArtifactDependencySourceCache
+	}) {
+		const directDependencies: Array<BundleArtifactDependency> = []
+		for (const dependency of input.dependencies) {
+			if (!isDirectBundleDependency(dependency)) continue
+			if (!dependency.publishedCommit) return false
+			directDependencies.push(dependency)
+		}
+		if (directDependencies.length === 0) return true
 
-	const uniqueIds = [
-		...new Set(directDependencies.map((dependency) => dependency.sourceId)),
-	]
-	const byId = new Map<
-		string,
-		{
-			id: string
-			user_id: string
-			published_commit: string | null
+		const uniqueIds = [
+			...new Set(directDependencies.map((dependency) => dependency.sourceId)),
+		]
+		const byId = new Map<
+			string,
+			{
+				id: string
+				user_id: string
+				published_commit: string | null
+			}
+		>()
+		const missingIds: Array<string> = []
+		for (const sourceId of uniqueIds) {
+			const cached = input.dependencySourceCache?.get(sourceId)
+			if (cached) {
+				const source = yield* cached
+				if (source) byId.set(sourceId, source)
+				continue
+			}
+			missingIds.push(sourceId)
 		}
-	>()
-	const missingIds: Array<string> = []
-	for (const sourceId of uniqueIds) {
-		const cached = input.dependencySourceCache?.get(sourceId)
-		if (cached) {
-			const source = await cached
-			if (source) byId.set(sourceId, source)
-			continue
-		}
-		missingIds.push(sourceId)
-	}
-	if (missingIds.length > 0) {
-		const loaded = await listEntitySourcesByIds(input.env.APP_DB, missingIds)
-		for (const source of loaded) {
-			byId.set(source.id, source)
-			input.dependencySourceCache?.set(
-				source.id,
-				Promise.resolve({
-					id: source.id,
-					user_id: source.user_id,
-					published_commit: source.published_commit,
-				}),
+		if (missingIds.length > 0) {
+			const loaded = yield* legacy('listEntitySourcesByIds', () =>
+				listEntitySourcesByIds(input.env.APP_DB, missingIds),
 			)
+			for (const source of loaded) {
+				byId.set(source.id, source)
+				input.dependencySourceCache?.set(
+					source.id,
+					Effect.succeed({
+						id: source.id,
+						user_id: source.user_id,
+						published_commit: source.published_commit,
+					}),
+				)
+			}
+			for (const sourceId of missingIds) {
+				if (byId.has(sourceId)) continue
+				input.dependencySourceCache?.set(sourceId, Effect.succeed(null))
+			}
 		}
-		for (const sourceId of missingIds) {
-			if (byId.has(sourceId)) continue
-			input.dependencySourceCache?.set(sourceId, Promise.resolve(null))
-		}
-	}
 
-	for (const dependency of directDependencies) {
-		const source = byId.get(dependency.sourceId)
-		if (!source?.published_commit) return false
-		// Deps must belong to the publishing owner (same as
-		// getEntitySourceByIdForUser).
-		if (source.user_id !== input.userId) return false
-		if (source.published_commit !== dependency.publishedCommit) return false
-	}
-	return true
-}
+		for (const dependency of directDependencies) {
+			const source = byId.get(dependency.sourceId)
+			if (!source?.published_commit) return false
+			// Deps must belong to the publishing owner (same as
+			// getEntitySourceByIdForUser).
+			if (source.user_id !== input.userId) return false
+			if (source.published_commit !== dependency.publishedCommit) return false
+		}
+		return true
+	},
+)
 
 function publishedArtifactCreatedAtIsAtLeast(
 	createdAt: string | undefined,
@@ -799,7 +838,9 @@ function publishedArtifactCreatedAtIsAtLeast(
 	return typeof createdAt === 'string' && createdAt >= cutoff
 }
 
-export async function rebuildPublishedPackageArtifacts(
+export const rebuildPublishedPackageArtifacts = Effect.fn(
+	'published-bundle-artifacts.rebuildPublishedPackageArtifacts',
+)(function* (
 	input: {
 		env: Env
 		userId: string
@@ -818,7 +859,7 @@ export async function rebuildPublishedPackageArtifacts(
 	const targets = collectPublishedPackageArtifactTargets(input.manifest)
 	const loadedByIdentity =
 		publishedCommit && hasPublishedRuntimeArtifacts(input.env)
-			? await loadPublishedBundleArtifactsForPackageTargets({
+			? yield* loadPublishedBundleArtifactsForPackageTargets({
 					env: input.env,
 					userId: input.userId,
 					sourceId: input.source.id,
@@ -826,17 +867,16 @@ export async function rebuildPublishedPackageArtifacts(
 				})
 			: null
 	const targetsNeedingPersist: Array<PublishedPackageArtifactBuildTarget> = []
-	await mapWithConcurrency(
+	yield* Effect.forEach(
 		targets,
-		publishedPackageArtifactRebuildConcurrency,
-		async (target) => {
+		Effect.fnUntraced(function* (target) {
 			if (publishedCommit && loadedByIdentity) {
 				const preloaded = publishedBundleArtifactForPackageTarget({
 					sourceId: input.source.id,
 					target,
 					loadedByIdentity,
 				})
-				const alreadyBuilt = await isPublishedPackageArtifactBuiltForCommit({
+				const alreadyBuilt = yield* isPublishedPackageArtifactBuiltForCommit({
 					env: input.env,
 					userId: input.userId,
 					sourceId: input.source.id,
@@ -846,7 +886,7 @@ export async function rebuildPublishedPackageArtifacts(
 					preloaded,
 				})
 				if (alreadyBuilt) return
-				const reused = await reusePublishedPackageArtifactIfUnchanged({
+				const reused = yield* reusePublishedPackageArtifactIfUnchanged({
 					env: input.env,
 					userId: input.userId,
 					sourceId: input.source.id,
@@ -860,10 +900,11 @@ export async function rebuildPublishedPackageArtifacts(
 				if (reused) return
 			}
 			targetsNeedingPersist.push(target)
-		},
+		}),
+		{ concurrency: publishedPackageArtifactRebuildConcurrency, discard: true },
 	)
 	if (targetsNeedingPersist.length === 0) {
-		await advanceServingCommitAfterCompleteRebuild(input)
+		yield* advanceServingCommitAfterCompleteRebuild(input)
 		return
 	}
 
@@ -872,19 +913,22 @@ export async function rebuildPublishedPackageArtifacts(
 	// still land (same as the prior per-target persist loop).
 	const pending: Array<PreparedPublishedBundleArtifactPersist> = []
 	let firstError: unknown = null
-	await mapWithConcurrency(
+	const recordFirstError = (cause: Cause.Cause<unknown>) =>
+		Effect.sync(() => {
+			firstError ??= Cause.squash(cause)
+		})
+	yield* Effect.forEach(
 		targetsNeedingPersist,
-		publishedPackageArtifactRebuildConcurrency,
-		async (target) => {
-			try {
-				const bundle = await buildPublishedPackageArtifactTargetBundle({
+		(target) =>
+			Effect.gen(function* () {
+				const bundle = yield* buildPublishedPackageArtifactTargetBundle({
 					target,
 					buildAppBundle: input.buildAppBundle,
 					buildAppClientBundle: input.buildAppClientBundle,
 					buildModuleBundle: input.buildModuleBundle,
 					buildImportableModuleBundle: input.buildImportableModuleBundle,
 				})
-				const prepared = await preparePublishedBundleArtifactPersist(
+				const prepared = yield* preparePublishedBundleArtifactPersist(
 					toPersistPublishedPackageArtifactInput({
 						env: input.env,
 						userId: input.userId,
@@ -896,79 +940,84 @@ export async function rebuildPublishedPackageArtifacts(
 				)
 				if (!prepared) return
 				pending.push(prepared)
-			} catch (error) {
-				firstError ??= error
-			}
-		},
+			}).pipe(Effect.catchCause(recordFirstError)),
+		{ concurrency: publishedPackageArtifactRebuildConcurrency, discard: true },
 	)
 	if (pending.length > 0) {
-		try {
+		yield* Effect.gen(function* () {
 			const written = pending.map((prepared) => ({
 				env: prepared.env,
 				kvKey: prepared.kvKey,
 				rowInput: prepared.rowInput,
 			}))
-			const rowIds = await upsertPreparedPublishedBundleArtifactRows(written)
+			const rowIds = yield* upsertPreparedPublishedBundleArtifactRows(written)
 			for (const [index, prepared] of pending.entries()) {
 				if (rowIds[index] == null) continue
-				await writePreparedPublishedBundleArtifact(prepared)
+				yield* writePreparedPublishedBundleArtifact(prepared)
 			}
-		} catch (error) {
-			firstError ??= error
-		}
+		}).pipe(Effect.catchCause(recordFirstError))
 	}
-	if (firstError != null) throw firstError
-	await advanceServingCommitAfterCompleteRebuild(input)
-}
+	if (firstError != null) return yield* Effect.fail(firstError)
+	yield* advanceServingCommitAfterCompleteRebuild(input)
+})
 
 /** Every target for the published commit is saved: start serving it. */
-async function advanceServingCommitAfterCompleteRebuild(input: {
-	env: Env
-	userId: string
-	source: EntitySourceRow
-	actor?: ServingAdvanceActor
-}) {
-	const publishedCommit = input.source.published_commit
-	if (!publishedCommit) return
-	await advanceServingCommit({
-		env: input.env,
-		sourceId: input.source.id,
-		userId: input.source.user_id,
-		commit: publishedCommit,
-		actor: input.actor,
-	})
-}
-
-export async function deletePublishedArtifactsForSource(input: {
-	env: Env
-	userId: string
-	sourceId: string
-}) {
-	const rows = await listPublishedBundleArtifactsBySourceId(
-		input.env.APP_DB,
-		input.userId,
-		input.sourceId,
-	)
-	if (hasPublishedRuntimeArtifacts(input.env)) {
-		await Promise.all(
-			rows.map(async (row: PublishedBundleArtifactRecord) => {
-				await deletePublishedBundleArtifact({
-					env: input.env,
-					kvKey: row.kvKey,
-				})
+const advanceServingCommitAfterCompleteRebuild = Effect.fnUntraced(
+	function* (input: {
+		env: Env
+		userId: string
+		source: EntitySourceRow
+		actor?: ServingAdvanceActor
+	}) {
+		const publishedCommit = input.source.published_commit
+		if (!publishedCommit) return
+		yield* legacy('advanceServingCommit', () =>
+			advanceServingCommit({
+				env: input.env,
+				sourceId: input.source.id,
+				userId: input.source.user_id,
+				commit: publishedCommit,
+				actor: input.actor,
 			}),
 		)
-		await deleteLinkedArtifactGroups({
-			kv: input.env.BUNDLE_ARTIFACTS_KV,
-			prefix: linkedArtifactSourceKvPrefix(input.sourceId),
-		})
-	}
-	await deletePublishedBundleArtifactRowsBySourceId(
-		input.env.APP_DB,
-		input.userId,
-		input.sourceId,
+	},
+)
+
+export const deletePublishedArtifactsForSource = Effect.fn(
+	'published-bundle-artifacts.deletePublishedArtifactsForSource',
+)(function* (input: { env: Env; userId: string; sourceId: string }) {
+	const rows = yield* legacy('listPublishedBundleArtifactsBySourceId', () =>
+		listPublishedBundleArtifactsBySourceId(
+			input.env.APP_DB,
+			input.userId,
+			input.sourceId,
+		),
 	)
-}
+	if (hasPublishedRuntimeArtifacts(input.env)) {
+		yield* Effect.forEach(
+			rows,
+			(row: PublishedBundleArtifactRecord) =>
+				deletePublishedBundleArtifact({
+					env: input.env,
+					kvKey: row.kvKey,
+				}),
+			{ concurrency: 'unbounded', discard: true },
+		)
+		yield* legacy('deleteLinkedArtifactGroups', () =>
+			deleteLinkedArtifactGroups({
+				kv: input.env.BUNDLE_ARTIFACTS_KV,
+				prefix: linkedArtifactSourceKvPrefix(input.sourceId),
+			}),
+		)
+	}
+	yield* legacy('deletePublishedBundleArtifactRowsBySourceId', () =>
+		deletePublishedBundleArtifactRowsBySourceId(
+			input.env.APP_DB,
+			input.userId,
+			input.sourceId,
+		),
+	)
+})
 
 export type { PublishedBundleArtifactRecord }
 export { collectPublishedPackageArtifactTargets }

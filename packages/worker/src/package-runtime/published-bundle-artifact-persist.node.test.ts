@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import {
@@ -15,17 +16,19 @@ test('bundleArtifactSha256 ignores module order and changes with any module cont
 			'blob.bin': { data },
 		},
 	}
-	const hash = await bundleArtifactSha256(base)
+	const hash = await runEdge(bundleArtifactSha256(base))
 	expect(hash).toMatch(/^[0-9a-f]{64}$/)
 	expect(
-		await bundleArtifactSha256({
-			mainModule: 'main.js',
-			modules: {
-				'blob.bin': { data },
-				'dep.js': { js: 'export const a = 1' },
-				'main.js': 'export default 1',
-			},
-		}),
+		await runEdge(
+			bundleArtifactSha256({
+				mainModule: 'main.js',
+				modules: {
+					'blob.bin': { data },
+					'dep.js': { js: 'export const a = 1' },
+					'main.js': 'export default 1',
+				},
+			}),
+		),
 	).toBe(hash)
 
 	const variants: Array<{
@@ -55,7 +58,7 @@ test('bundleArtifactSha256 ignores module order and changes with any module cont
 		},
 	]
 	for (const variant of variants) {
-		expect(await bundleArtifactSha256(variant)).not.toBe(hash)
+		expect(await runEdge(bundleArtifactSha256(variant))).not.toBe(hash)
 	}
 })
 

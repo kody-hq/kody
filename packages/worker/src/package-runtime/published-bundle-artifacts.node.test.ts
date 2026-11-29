@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type * as PublishedBundleArtifactRepo from '#worker/repo/published-bundle-artifacts-repo.ts'
@@ -166,14 +167,25 @@ vi.mock('./published-runtime-artifacts.ts', async () => {
 	const actual = await vi.importActual<typeof PublishedRuntimeArtifacts>(
 		'./published-runtime-artifacts.ts',
 	)
+	const Effect = await import('effect/Effect')
+	const fromMock =
+		(mock: (...args: Array<unknown>) => unknown) =>
+		(...args: Array<unknown>) =>
+			Effect.tryPromise({
+				try: async () => mock(...args),
+				catch: (error) => error,
+			})
 	return {
 		...actual,
-		readPublishedBundleArtifact: (...args: Array<unknown>) =>
+		readPublishedBundleArtifact: fromMock((...args) =>
 			mockModule.readPublishedBundleArtifact(...args),
-		readPublishedSourceSnapshot: (...args: Array<unknown>) =>
+		),
+		readPublishedSourceSnapshot: fromMock((...args) =>
 			mockModule.readPublishedSourceSnapshot(...args),
-		writePublishedBundleArtifact: (...args: Array<unknown>) =>
+		),
+		writePublishedBundleArtifact: fromMock((...args) =>
 			mockModule.writePublishedBundleArtifact(...args),
+		),
 	}
 })
 
@@ -369,14 +381,16 @@ test('loadPublishedBundleArtifactByIdentity treats mismatched and malformed KV a
 	// First read: identity mismatch; second read: malformed (empty entryPoint).
 	for (let read = 0; read < 2; read += 1) {
 		expect(
-			await loadPublishedBundleArtifactByIdentity({
-				env: kvEnv,
-				userId: ownerIdFromStored('user-1'),
-				sourceId: identity.sourceId,
-				kind: 'importable-module',
-				artifactName: identity.artifactName,
-				entryPoint: './src/workflow-approved-email.ts',
-			}),
+			await runEdge(
+				loadPublishedBundleArtifactByIdentity({
+					env: kvEnv,
+					userId: ownerIdFromStored('user-1'),
+					sourceId: identity.sourceId,
+					kind: 'importable-module',
+					artifactName: identity.artifactName,
+					entryPoint: './src/workflow-approved-email.ts',
+				}),
+			),
 		).toEqual({
 			row: expect.objectContaining({
 				sourceId: identity.sourceId,
@@ -391,18 +405,20 @@ test('loadPublishedBundleArtifactByIdentity treats mismatched and malformed KV a
 test('isPublishedPackageArtifactBuiltForCommit requires matching row and KV artifact for the commit', async () => {
 	mockModule.readPublishedSourceSnapshot.mockResolvedValue(null)
 	const isBuilt = (env = kvEnv) =>
-		isPublishedPackageArtifactBuiltForCommit({
-			env,
-			userId: ownerIdFromStored('user-1'),
-			sourceId: 'source-1',
-			publishedCommit: 'commit-1',
-			target: {
-				kind: 'module',
-				artifactName: '.',
-				entryPoint: 'src/index.ts',
-				bundleKind: 'module',
-			},
-		})
+		runEdge(
+			isPublishedPackageArtifactBuiltForCommit({
+				env,
+				userId: ownerIdFromStored('user-1'),
+				sourceId: 'source-1',
+				publishedCommit: 'commit-1',
+				target: {
+					kind: 'module',
+					artifactName: '.',
+					entryPoint: 'src/index.ts',
+					bundleKind: 'module',
+				},
+			}),
+		)
 
 	expect(await isBuilt(envWithoutKv)).toBe(false)
 	expect(mockModule.getPublishedBundleArtifactByIdentity).not.toHaveBeenCalled()
@@ -457,24 +473,26 @@ test('rebuildPublishedPackageArtifacts bundles declared subscription handlers', 
 		'export default async function run(input) { return input }',
 	)
 
-	await rebuildPublishedPackageArtifacts(
-		makeRebuildInput({
-			name: '@kentcdodds/email-automation',
-			description: 'Email automation package',
-			kody: {
-				subscriptions: {
-					'email.message.received': {
-						handler: './src/on-email-received.ts',
-					},
-					'email.message.quarantined': {
-						handler: './src/on-email-quarantined.ts',
+	await runEdge(
+		rebuildPublishedPackageArtifacts(
+			makeRebuildInput({
+				name: '@kentcdodds/email-automation',
+				description: 'Email automation package',
+				kody: {
+					subscriptions: {
+						'email.message.received': {
+							handler: './src/on-email-received.ts',
+						},
+						'email.message.quarantined': {
+							handler: './src/on-email-quarantined.ts',
+						},
 					},
 				},
-			},
-			buildAppBundle,
-			buildModuleBundle,
-			buildImportableModuleBundle,
-		}),
+				buildAppBundle,
+				buildModuleBundle,
+				buildImportableModuleBundle,
+			}),
+		),
 	)
 
 	expect(buildAppBundle).not.toHaveBeenCalled()
@@ -513,15 +531,17 @@ test('rebuildPublishedPackageArtifacts stores app bundles with artifactName null
 		dependencies: [],
 	}))
 
-	await rebuildPublishedPackageArtifacts(
-		makeRebuildInput({
-			name: '@kentcdodds/example-app',
-			description: 'Example app package',
-			exports: {},
-			kody: { app: { entry: 'app.js' } },
-			hasApp: true,
-			buildAppBundle,
-		}),
+	await runEdge(
+		rebuildPublishedPackageArtifacts(
+			makeRebuildInput({
+				name: '@kentcdodds/example-app',
+				description: 'Example app package',
+				exports: {},
+				kody: { app: { entry: 'app.js' } },
+				hasApp: true,
+				buildAppBundle,
+			}),
+		),
 	)
 
 	expect(buildAppBundle).toHaveBeenCalledWith({ entryPoint: 'app.js' })
@@ -548,19 +568,21 @@ test('rebuildPublishedPackageArtifacts stores app bundles with artifactName null
 test('rebuildPublishedPackageArtifacts uses builder dependency metadata instead of package-wide fallback scans', async () => {
 	stubFreshRebuildPersistence()
 
-	await rebuildPublishedPackageArtifacts(
-		makeRebuildInput({
-			name: '@kentcdodds/reachable-only',
-			description: 'Reachable-only dependency package',
-			buildModuleBundle: makeBuilder(
-				'',
-				'export default async function run() { return "ok" }',
-			),
-			buildImportableModuleBundle: makeBuilder(
-				'importable_',
-				'export const ready = true',
-			),
-		}),
+	await runEdge(
+		rebuildPublishedPackageArtifacts(
+			makeRebuildInput({
+				name: '@kentcdodds/reachable-only',
+				description: 'Reachable-only dependency package',
+				buildModuleBundle: makeBuilder(
+					'',
+					'export default async function run() { return "ok" }',
+				),
+				buildImportableModuleBundle: makeBuilder(
+					'importable_',
+					'export const ready = true',
+				),
+			}),
+		),
 	)
 
 	expect(mockModule.getEntitySourceById).not.toHaveBeenCalled()
@@ -693,19 +715,21 @@ test('reusePublishedPackageArtifactIfUnchanged copies clean targets and rebuilds
 		>[0]['snapshotCache']
 		env?: Env
 	}) =>
-		reusePublishedPackageArtifactIfUnchanged({
-			env: input.env ?? kvEnv,
-			userId: ownerIdFromStored('user-1'),
-			sourceId: 'source-1',
-			publishedCommit: input.publishedCommit ?? 'commit-2',
-			target: {
-				kind: 'module',
-				artifactName: input.entry === 'a' ? '.' : `./${input.entry}`,
-				entryPoint: `src/${input.entry}.ts`,
-				bundleKind: 'module',
-			},
-			...(input.snapshotCache ? { snapshotCache: input.snapshotCache } : {}),
-		})
+		runEdge(
+			reusePublishedPackageArtifactIfUnchanged({
+				env: input.env ?? kvEnv,
+				userId: ownerIdFromStored('user-1'),
+				sourceId: 'source-1',
+				publishedCommit: input.publishedCommit ?? 'commit-2',
+				target: {
+					kind: 'module',
+					artifactName: input.entry === 'a' ? '.' : `./${input.entry}`,
+					entryPoint: `src/${input.entry}.ts`,
+					bundleKind: 'module',
+				},
+				...(input.snapshotCache ? { snapshotCache: input.snapshotCache } : {}),
+			}),
+		)
 
 	const snapshotCache = new Map()
 	expect(await reuse({ entry: 'a', snapshotCache })).toBe(true)
@@ -810,16 +834,18 @@ test('rebuildPublishedPackageArtifacts reuses unchanged prior artifacts and only
 	const buildModuleBundle = makeBuilder('', rebuilt)
 	const buildImportableModuleBundle = makeBuilder('importable_', rebuilt)
 
-	await rebuildPublishedPackageArtifacts(
-		makeRebuildInput({
-			name: '@alice/multi-export',
-			description: 'fixture',
-			exports: { '.': './src/a.ts', './b': './src/b.ts' },
-			publishedCommit: 'commit-2',
-			env: kvEnv,
-			buildModuleBundle,
-			buildImportableModuleBundle,
-		}),
+	await runEdge(
+		rebuildPublishedPackageArtifacts(
+			makeRebuildInput({
+				name: '@alice/multi-export',
+				description: 'fixture',
+				exports: { '.': './src/a.ts', './b': './src/b.ts' },
+				publishedCommit: 'commit-2',
+				env: kvEnv,
+				buildModuleBundle,
+				buildImportableModuleBundle,
+			}),
+		),
 	)
 
 	expect(buildModuleBundle).toHaveBeenCalledTimes(1)
@@ -877,9 +903,13 @@ test('sequential reuse checks without a shared dependency cache see a dependency
 
 	// External rebuild filters targets without sharing dependencySourceCache
 	// across sequential targets, so each check loads current dependency rows.
-	expect(await reusePublishedPackageArtifactIfUnchanged(reuseInput)).toBe(true)
+	expect(
+		await runEdge(reusePublishedPackageArtifactIfUnchanged(reuseInput)),
+	).toBe(true)
 	depCommit = 'dep-2'
-	expect(await reusePublishedPackageArtifactIfUnchanged(reuseInput)).toBe(false)
+	expect(
+		await runEdge(reusePublishedPackageArtifactIfUnchanged(reuseInput)),
+	).toBe(false)
 	expect(mockModule.listEntitySourcesByIds).toHaveBeenCalledTimes(2)
 })
 
@@ -908,18 +938,20 @@ test('reuse refuses a prior artifact whose dependency source another owner now h
 	])
 
 	expect(
-		await reusePublishedPackageArtifactIfUnchanged({
-			env: kvEnv,
-			userId: ownerIdFromStored('user-1'),
-			sourceId: 'source-1',
-			publishedCommit: 'commit-reuse',
-			target: {
-				kind: 'module',
-				artifactName: '.',
-				entryPoint: 'src/a.ts',
-				bundleKind: 'module',
-			},
-		}),
+		await runEdge(
+			reusePublishedPackageArtifactIfUnchanged({
+				env: kvEnv,
+				userId: ownerIdFromStored('user-1'),
+				sourceId: 'source-1',
+				publishedCommit: 'commit-reuse',
+				target: {
+					kind: 'module',
+					artifactName: '.',
+					entryPoint: 'src/a.ts',
+					bundleKind: 'module',
+				},
+			}),
+		),
 	).toBe(false)
 	expect(mockModule.writePublishedBundleArtifact).not.toHaveBeenCalled()
 })
@@ -996,13 +1028,15 @@ function resetArtifactMocks() {
 test('isPublishedPackageArtifactBuiltForCommit treats a bundle the load sites refuse as not built', async () => {
 	resetArtifactMocks()
 	const isBuilt = () =>
-		isPublishedPackageArtifactBuiltForCommit({
-			env: kvEnv,
-			userId: ownerIdFromStored('user-1'),
-			sourceId: 'source-1',
-			publishedCommit: 'commit-1',
-			target: importableTargetA,
-		})
+		runEdge(
+			isPublishedPackageArtifactBuiltForCommit({
+				env: kvEnv,
+				userId: ownerIdFromStored('user-1'),
+				sourceId: 'source-1',
+				publishedCommit: 'commit-1',
+				target: importableTargetA,
+			}),
+		)
 	const stub = (
 		loaded: ReturnType<typeof preBindingCrossPackageArtifact>,
 		files: Record<string, string> | null = reusePreviousFiles,
@@ -1076,13 +1110,15 @@ test('reusePublishedPackageArtifactIfUnchanged never carries a refused pre-bindi
 	})
 	stubSnapshots({ 'commit-old': {}, 'commit-2': {} })
 	const reuse = () =>
-		reusePublishedPackageArtifactIfUnchanged({
-			env: kvEnv,
-			userId: ownerIdFromStored('user-1'),
-			sourceId: 'source-1',
-			publishedCommit: 'commit-2',
-			target: importableTargetA,
-		})
+		runEdge(
+			reusePublishedPackageArtifactIfUnchanged({
+				env: kvEnv,
+				userId: ownerIdFromStored('user-1'),
+				sourceId: 'source-1',
+				publishedCommit: 'commit-2',
+				target: importableTargetA,
+			}),
+		)
 	const stub = (loaded: ReturnType<typeof preBindingCrossPackageArtifact>) => {
 		mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValue(
 			loaded.row,
@@ -1136,16 +1172,18 @@ test('rebuildPublishedPackageArtifacts rebuilds a refused pre-binding importable
 	const buildModuleBundle = makeBuilder('', rebuilt)
 	const buildImportableModuleBundle = makeBuilder('importable_', rebuilt)
 
-	await rebuildPublishedPackageArtifacts(
-		makeRebuildInput({
-			name: '@alice/multi-export',
-			description: 'fixture',
-			exports: { './a': './src/a.ts' },
-			publishedCommit: 'commit-1',
-			env: kvEnv,
-			buildModuleBundle,
-			buildImportableModuleBundle,
-		}),
+	await runEdge(
+		rebuildPublishedPackageArtifacts(
+			makeRebuildInput({
+				name: '@alice/multi-export',
+				description: 'fixture',
+				exports: { './a': './src/a.ts' },
+				publishedCommit: 'commit-1',
+				env: kvEnv,
+				buildModuleBundle,
+				buildImportableModuleBundle,
+			}),
+		),
 	)
 
 	expect(buildImportableModuleBundle).toHaveBeenCalledWith({

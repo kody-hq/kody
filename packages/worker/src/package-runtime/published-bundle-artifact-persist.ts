@@ -1,8 +1,18 @@
+import * as Effect from 'effect/Effect'
 /**
  * Writing published bundle artifacts: identity normalization, the batched
  * D1-first identity upsert, and building + persisting package artifact
  * targets. Loading, reuse, and rebuild live in `published-bundle-artifacts.ts`.
  */
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Exit from 'effect/Exit'
+import * as Option from 'effect/Option'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
@@ -29,6 +39,11 @@ import {
 	hasPublishedRuntimeArtifacts,
 	writePublishedBundleArtifact,
 } from './published-runtime-artifacts.ts'
+
+const squashCause = (cause: Cause.Cause<unknown>) => {
+	const error = Cause.squash(cause)
+	return error instanceof OutboundCallError ? outboundCause(error) : error
+}
 
 export type PersistPublishedBundleArtifactInput = {
 	env: Env
@@ -58,24 +73,31 @@ export type BundleArtifactBuiltIn = {
  * the `[path, hash]` pairs in path order are hashed together. Two artifacts
  * with the same hash run the same code.
  */
-export async function bundleArtifactSha256(input: {
-	mainModule: string
-	modules: WorkerLoaderModules
-}) {
-	const moduleHashes = await Promise.all(
-		Object.keys(input.modules)
-			.sort()
-			.map(async (modulePath) => {
-				const module = input.modules[modulePath]!
-				const hashed =
-					typeof module === 'string' || module.data === undefined
-						? module
-						: { ...module, data: await sha256Hex(module.data) }
-				return [modulePath, await sha256Hex(JSON.stringify(hashed))]
-			}),
+export const bundleArtifactSha256 = Effect.fn(
+	'published-bundle-artifact-persist.bundleArtifactSha256',
+)(function* (input: { mainModule: string; modules: WorkerLoaderModules }) {
+	const moduleHashes = yield* Effect.forEach(
+		Object.keys(input.modules).sort(),
+		Effect.fnUntraced(function* (modulePath) {
+			const module = input.modules[modulePath]!
+			const hashed =
+				typeof module === 'string' || module.data === undefined
+					? module
+					: {
+							...module,
+							data: yield* legacy('sha256Hex', () => sha256Hex(module.data!)),
+						}
+			return [
+				modulePath,
+				yield* legacy('sha256Hex', () => sha256Hex(JSON.stringify(hashed))),
+			]
+		}),
+		{ concurrency: 'unbounded' },
 	)
-	return await sha256Hex(JSON.stringify([input.mainModule, moduleHashes]))
-}
+	return yield* legacy('sha256Hex', () =>
+		sha256Hex(JSON.stringify([input.mainModule, moduleHashes])),
+	)
+})
 
 export type PublishedPackageArtifactBuilders = {
 	buildAppBundle: (args: { entryPoint: string }) => Promise<{
@@ -156,12 +178,11 @@ export function matchesPublishedBundleArtifactIdentity(input: {
 	artifactName: string | null
 	entryPoint: string
 }) {
-	let artifactEntryPoint: string
-	try {
-		artifactEntryPoint = normalizeEntryPoint(input.artifact.entryPoint)
-	} catch {
-		return false
-	}
+	const normalizedEntryPoint = Option.liftThrowable(normalizeEntryPoint)(
+		input.artifact.entryPoint,
+	)
+	if (Option.isNone(normalizedEntryPoint)) return false
+	const artifactEntryPoint = normalizedEntryPoint.value
 	return (
 		input.artifact.sourceId === input.sourceId &&
 		input.artifact.publishedCommit === input.publishedCommit &&
@@ -179,9 +200,11 @@ export type PreparedPublishedBundleArtifactPersist = {
 	rowInput: PublishedBundleArtifactUpsertInput
 }
 
-export async function preparePublishedBundleArtifactPersist(
+export const preparePublishedBundleArtifactPersist = Effect.fn(
+	'published-bundle-artifact-persist.preparePublishedBundleArtifactPersist',
+)(function* (
 	input: PersistPublishedBundleArtifactInput,
-): Promise<PreparedPublishedBundleArtifactPersist | null> {
+): Effect.fn.Return<PreparedPublishedBundleArtifactPersist | null, unknown> {
 	if (
 		!input.source.published_commit ||
 		!hasPublishedRuntimeArtifacts(input.env)
@@ -209,11 +232,12 @@ export async function preparePublishedBundleArtifactPersist(
 		dependencies: input.dependencies,
 		dynamicDependencies: input.dynamicDependencies ?? [],
 		packageContext: input.packageContext ?? null,
-		createdAt: new Date().toISOString(),
+		createdAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
 		// Persisted modules come from the current builder, which binds package
 		// `fetch` lexically and never inlines an unbound pre-fetch bundle.
 		packageBindingRewrite: packageBindingRewriteVersion,
 	}
+	const bundleSha256 = yield* bundleArtifactSha256(artifact)
 	return {
 		env: input.env,
 		kvKey,
@@ -228,10 +252,10 @@ export async function preparePublishedBundleArtifactPersist(
 			kvKey,
 			dependencies: input.dependencies,
 			builtIn: input.builtIn,
-			bundleSha256: await bundleArtifactSha256(artifact),
+			bundleSha256,
 		}),
 	}
-}
+})
 
 type WrittenPublishedBundleArtifactPersist = {
 	env: Env
@@ -264,13 +288,17 @@ function dedupePreparedPublishedBundleArtifacts(
  * written only for accepted rows. That avoids same-commit KV overwrites that
  * can skip rebuild or strand committed rows when a later step fails.
  */
-export async function persistPublishedBundleArtifacts(
+export const persistPublishedBundleArtifacts = Effect.fn(
+	'published-bundle-artifact-persist.persistPublishedBundleArtifacts',
+)(function* (
 	inputs: ReadonlyArray<PersistPublishedBundleArtifactInput>,
-): Promise<Array<string | null>> {
+): Effect.fn.Return<Array<string | null>, unknown> {
 	if (inputs.length === 0) return []
 	const preparedByIndex: Array<PreparedPublishedBundleArtifactPersist | null> =
-		await Promise.all(
-			inputs.map((input) => preparePublishedBundleArtifactPersist(input)),
+		yield* Effect.forEach(
+			inputs,
+			(input) => preparePublishedBundleArtifactPersist(input),
+			{ concurrency: 'unbounded' },
 		)
 	const prepared = dedupePreparedPublishedBundleArtifacts(
 		preparedByIndex.filter(
@@ -285,24 +313,27 @@ export async function persistPublishedBundleArtifacts(
 		kvKey: entry.kvKey,
 		rowInput: entry.rowInput,
 	}))
-	const rowIds = await upsertPreparedPublishedBundleArtifactRows(written)
+	const rowIds = yield* upsertPreparedPublishedBundleArtifactRows(written)
 	const accepted: Array<PreparedPublishedBundleArtifactPersist> = []
 	for (const [index, entry] of prepared.entries()) {
 		if (rowIds[index] == null) continue
 		accepted.push(entry)
 	}
-	const settled = await Promise.allSettled(
-		accepted.map(async (entry) => {
-			await writePublishedBundleArtifact({
-				env: entry.env,
-				artifact: entry.artifact,
-				kvKey: entry.kvKey,
-			})
-		}),
+	const settled = yield* Effect.forEach(
+		accepted,
+		(entry) =>
+			Effect.exit(
+				writePublishedBundleArtifact({
+					env: entry.env,
+					artifact: entry.artifact,
+					kvKey: entry.kvKey,
+				}),
+			),
+		{ concurrency: 'unbounded' },
 	)
-	const rejected = settled.find((result) => result.status === 'rejected')
-	if (rejected && rejected.status === 'rejected') {
-		throw rejected.reason
+	const rejected = settled.find(Exit.isFailure)
+	if (rejected) {
+		return yield* Effect.failCause(rejected.cause)
 	}
 	const kvByIdentity = new Map<string, string>()
 	for (const [index, entry] of prepared.entries()) {
@@ -330,17 +361,17 @@ export async function persistPublishedBundleArtifacts(
 			) ?? null
 		)
 	})
-}
+})
 
-export async function writePreparedPublishedBundleArtifact(
-	prepared: PreparedPublishedBundleArtifactPersist,
-) {
-	await writePublishedBundleArtifact({
+export const writePreparedPublishedBundleArtifact = Effect.fn(
+	'published-bundle-artifact-persist.writePreparedPublishedBundleArtifact',
+)(function* (prepared: PreparedPublishedBundleArtifactPersist) {
+	yield* writePublishedBundleArtifact({
 		env: prepared.env,
 		artifact: prepared.artifact,
 		kvKey: prepared.kvKey,
 	})
-}
+})
 
 function writtenPublishedBundleArtifactIdentityKey(
 	entry: WrittenPublishedBundleArtifactPersist,
@@ -353,9 +384,11 @@ function writtenPublishedBundleArtifactIdentityKey(
 	})
 }
 
-export async function upsertPreparedPublishedBundleArtifactRows(
+export const upsertPreparedPublishedBundleArtifactRows = Effect.fn(
+	'published-bundle-artifact-persist.upsertPreparedPublishedBundleArtifactRows',
+)(function* (
 	prepared: ReadonlyArray<WrittenPublishedBundleArtifactPersist>,
-): Promise<Array<string | null>> {
+): Effect.fn.Return<Array<string | null>, unknown> {
 	if (prepared.length === 0) return []
 	const unique = new Map<string, WrittenPublishedBundleArtifactPersist>()
 	for (const entry of prepared) {
@@ -366,8 +399,14 @@ export async function upsertPreparedPublishedBundleArtifactRows(
 	const rowInputs = entries.map((entry) => entry.rowInput)
 	const uniqueRowIds =
 		rowInputs.length === 1
-			? [await upsertPublishedBundleArtifactRow(db, rowInputs[0]!)]
-			: await upsertPublishedBundleArtifactRows(db, rowInputs)
+			? [
+					yield* legacy('upsertPublishedBundleArtifactRow', () =>
+						upsertPublishedBundleArtifactRow(db, rowInputs[0]!),
+					),
+				]
+			: yield* legacy('upsertPublishedBundleArtifactRows', () =>
+					upsertPublishedBundleArtifactRows(db, rowInputs),
+				)
 	const idByIdentity = new Map<string, string | null>()
 	for (const [index, entry] of entries.entries()) {
 		idByIdentity.set(
@@ -381,16 +420,18 @@ export async function upsertPreparedPublishedBundleArtifactRows(
 			idByIdentity.get(writtenPublishedBundleArtifactIdentityKey(entry)) ??
 			null,
 	)
-}
+})
 
-export async function persistPublishedBundleArtifact(
-	input: PersistPublishedBundleArtifactInput,
-) {
-	const [kvKey] = await persistPublishedBundleArtifacts([input])
+export const persistPublishedBundleArtifact = Effect.fn(
+	'published-bundle-artifact-persist.persistPublishedBundleArtifact',
+)(function* (input: PersistPublishedBundleArtifactInput) {
+	const [kvKey] = yield* persistPublishedBundleArtifacts([input])
 	return kvKey ?? null
-}
+})
 
-export async function buildPublishedPackageArtifactTargetBundle(
+export const buildPublishedPackageArtifactTargetBundle = Effect.fn(
+	'published-bundle-artifact-persist.buildPublishedPackageArtifactTargetBundle',
+)(function* (
 	input: {
 		target: PublishedPackageArtifactBuildTarget
 	} & PublishedPackageArtifactBuilders,
@@ -398,19 +439,29 @@ export async function buildPublishedPackageArtifactTargetBundle(
 	const { entryPoint } = input.target
 	switch (input.target.bundleKind) {
 		case 'app':
-			return await input.buildAppBundle({ entryPoint })
+			return yield* legacy('buildAppBundle', () =>
+				input.buildAppBundle({ entryPoint }),
+			)
 		case 'app-client':
-			return await input.buildAppClientBundle({ entryPoint })
+			return yield* legacy('buildAppClientBundle', () =>
+				input.buildAppClientBundle({ entryPoint }),
+			)
 		case 'importable-module':
-			return await input.buildImportableModuleBundle({ entryPoint })
+			return yield* legacy('buildImportableModuleBundle', () =>
+				input.buildImportableModuleBundle({ entryPoint }),
+			)
 		case 'module':
-			return await input.buildModuleBundle({ entryPoint })
+			return yield* legacy('buildModuleBundle', () =>
+				input.buildModuleBundle({ entryPoint }),
+			)
 		default: {
 			const bundleKind: never = input.target.bundleKind
-			throw new Error(`Unhandled package artifact bundle kind: ${bundleKind}`)
+			return yield* Effect.fail(
+				new Error(`Unhandled package artifact bundle kind: ${bundleKind}`),
+			)
 		}
 	}
-}
+})
 
 /**
  * Builds each distinct bundle once. Five jobs and an export on one entry
@@ -484,7 +535,9 @@ export function toPersistPublishedPackageArtifactInput(input: {
 	}
 }
 
-export async function persistPublishedPackageArtifactTarget(
+export const persistPublishedPackageArtifactTarget = Effect.fn(
+	'published-bundle-artifact-persist.persistPublishedPackageArtifactTarget',
+)(function* (
 	input: {
 		env: Env
 		userId: string
@@ -493,11 +546,11 @@ export async function persistPublishedPackageArtifactTarget(
 		target: PublishedPackageArtifactBuildTarget
 	} & PublishedPackageArtifactBuilders,
 ) {
-	const bundle = await buildPublishedPackageArtifactTargetBundle(input)
-	return await persistPublishedBundleArtifact(
+	const bundle = yield* buildPublishedPackageArtifactTargetBundle(input)
+	return yield* persistPublishedBundleArtifact(
 		toPersistPublishedPackageArtifactInput({ ...input, bundle }),
 	)
-}
+})
 
 export type PersistPublishedPackageArtifactTargetResult =
 	| {
@@ -518,7 +571,9 @@ export type PersistPublishedPackageArtifactTargetResult =
  * isolated; a batch upsert failure marks built targets failed but leaves their
  * KV keys (orphan KV is safe; deleting keys identity rows may point at is not).
  */
-export async function persistPublishedPackageArtifactTargets(
+export const persistPublishedPackageArtifactTargets = Effect.fn(
+	'published-bundle-artifact-persist.persistPublishedPackageArtifactTargets',
+)(function* (
 	input: {
 		env: Env
 		userId: string
@@ -528,7 +583,10 @@ export async function persistPublishedPackageArtifactTargets(
 		/** Where the builders' modules were built. Omitted means Kody cloud. */
 		builtIn?: BundleArtifactBuiltIn
 	} & PublishedPackageArtifactBuilders,
-): Promise<Array<PersistPublishedPackageArtifactTargetResult>> {
+): Effect.fn.Return<
+	Array<PersistPublishedPackageArtifactTargetResult>,
+	unknown
+> {
 	if (input.targets.length === 0) return []
 	const results: Array<PersistPublishedPackageArtifactTargetResult | null> =
 		input.targets.map(() => null)
@@ -537,12 +595,12 @@ export async function persistPublishedPackageArtifactTargets(
 		prepared: PreparedPublishedBundleArtifactPersist
 	}> = []
 	for (const [index, target] of input.targets.entries()) {
-		try {
-			const bundle = await buildPublishedPackageArtifactTargetBundle({
+		yield* Effect.gen(function* () {
+			const bundle = yield* buildPublishedPackageArtifactTargetBundle({
 				...input,
 				target,
 			})
-			const prepared = await preparePublishedBundleArtifactPersist(
+			const prepared = yield* preparePublishedBundleArtifactPersist(
 				toPersistPublishedPackageArtifactInput({
 					env: input.env,
 					userId: input.userId,
@@ -555,21 +613,25 @@ export async function persistPublishedPackageArtifactTargets(
 			)
 			if (!prepared) {
 				results[index] = { ok: true, target, kvKey: null }
-				continue
+				return
 			}
 			pending.push({ index, prepared })
-		} catch (error) {
-			results[index] = { ok: false, target, error }
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					results[index] = { ok: false, target, error: squashCause(cause) }
+				}),
+			),
+		)
 	}
 	if (pending.length > 0) {
-		try {
+		yield* Effect.gen(function* () {
 			const written = pending.map(({ prepared }) => ({
 				env: prepared.env,
 				kvKey: prepared.kvKey,
 				rowInput: prepared.rowInput,
 			}))
-			const rowIds = await upsertPreparedPublishedBundleArtifactRows(written)
+			const rowIds = yield* upsertPreparedPublishedBundleArtifactRows(written)
 			for (const [persistOffset, entry] of pending.entries()) {
 				const target = input.targets[entry.index]
 				if (!target) continue
@@ -583,32 +645,44 @@ export async function persistPublishedPackageArtifactTargets(
 					}
 					continue
 				}
-				await writePreparedPublishedBundleArtifact(entry.prepared)
+				yield* writePreparedPublishedBundleArtifact(entry.prepared)
 				results[entry.index] = {
 					ok: true,
 					target,
 					kvKey: entry.prepared.kvKey,
 				}
 			}
-		} catch (error) {
-			for (const entry of pending) {
-				const target = input.targets[entry.index]
-				if (!target) continue
-				if (results[entry.index]) continue
-				results[entry.index] = { ok: false, target, error }
-			}
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const error = squashCause(cause)
+					for (const entry of pending) {
+						const target = input.targets[entry.index]
+						if (!target) continue
+						if (results[entry.index]) continue
+						results[entry.index] = { ok: false, target, error }
+					}
+				}),
+			),
+		)
 	}
-	return results.map((result, index) => {
-		if (result) return result
+	const settledResults: Array<PersistPublishedPackageArtifactTargetResult> = []
+	for (const [index, result] of results.entries()) {
+		if (result) {
+			settledResults.push(result)
+			continue
+		}
 		const target = input.targets[index]
 		if (!target) {
-			throw new Error('Published package artifact target missing at index.')
+			return yield* Effect.fail(
+				new Error('Published package artifact target missing at index.'),
+			)
 		}
-		return {
+		settledResults.push({
 			ok: false,
 			target,
 			error: new Error('Published package artifact target was not built.'),
-		}
-	})
-}
+		})
+	}
+	return settledResults
+})
