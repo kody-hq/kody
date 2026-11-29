@@ -1,0 +1,190 @@
+import { createHash } from 'node:crypto'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, test } from 'vitest'
+import {
+	buildCredentialPatternCheck,
+	type CredentialTreeChunkRequest,
+	planCredentialTreeScan,
+	scanCredentialTreeChunkModules,
+} from './credential-pattern-check.ts'
+import {
+	cachedCredentialTreeScanner,
+	type CredentialScanCacheEntries,
+	credentialScanCacheVersion,
+} from './credential-scan-cache.ts'
+
+function packageTree(overrides: Record<string, string> = {}) {
+	return {
+		'package.json': JSON.stringify({
+			name: '@example/cached',
+			exports: { '.': './src/index.ts' },
+			kody: {
+				id: 'cached',
+				description: 'Credential scan cache test.',
+				credentials: {
+					API_TOKEN: { description: 'API token.' },
+					BILLING: { description: 'Billing API key.' },
+				},
+			},
+		}),
+		'src/names.ts': "export const tokenName = 'API_TOKEN'\n",
+		'src/billing.ts':
+			"import { credential } from 'kody:runtime'\nexport const billing = () => credential('BILLING')\n",
+		'src/index.ts': [
+			"import { tokenName } from './names.ts'",
+			"export { billing } from './billing.ts'",
+			'export default async function main() {',
+			'\treturn await fetch(`https://api.example.com/items?key={{secret:${tokenName}}}`)',
+			'}',
+		].join('\n'),
+		...overrides,
+	}
+}
+
+function memoryStore() {
+	let entries: CredentialScanCacheEntries = {}
+	return {
+		read: async () => structuredClone(entries),
+		write: async (next: CredentialScanCacheEntries) => {
+			entries = structuredClone(next)
+		},
+		size: () => Object.keys(entries).length,
+	}
+}
+
+async function check(
+	files: Record<string, string>,
+	store: ReturnType<typeof memoryStore>,
+) {
+	const walked: Array<string> = []
+	const scanner = cachedCredentialTreeScanner({
+		sourceFiles: files,
+		store,
+		scanner: {
+			// Like the isolates, the plan and each walk read their own copy.
+			plan: () => planCredentialTreeScan({ ...files }, 1),
+			async modules(requests: ReadonlyArray<CredentialTreeChunkRequest>) {
+				const answers = []
+				for (const request of requests) {
+					walked.push(...request.visit.map((module) => module.path))
+					answers.push(
+						await scanCredentialTreeChunkModules({ ...files }, request),
+					)
+				}
+				return answers
+			},
+		},
+	})
+	const result = await buildCredentialPatternCheck(files, { scanner })
+	await scanner.save()
+	return { result, walked }
+}
+
+test('a cached scan reports what an uncached scan reports and walks nothing twice', async () => {
+	const files = packageTree()
+	const store = memoryStore()
+
+	const first = await check(files, store)
+	expect(first.result).toEqual(await buildCredentialPatternCheck(files))
+	expect(first.result.stampKeys).toEqual(['API_TOKEN', 'BILLING'])
+	expect(first.walked.sort()).toEqual([
+		'src/billing.ts',
+		'src/index.ts',
+		'src/names.ts',
+	])
+
+	const second = await check(files, store)
+	expect(second.walked).toEqual([])
+	expect(second.result).toEqual(first.result)
+})
+
+test('a changed module is walked again and its old result is dropped', async () => {
+	const store = memoryStore()
+	await check(packageTree(), store)
+	const kept = store.size()
+
+	const changed = packageTree({
+		'src/billing.ts':
+			"import { credential } from 'kody:runtime'\nexport const billing = (key: string) => credential(key)\n",
+	})
+	const { result, walked } = await check(changed, store)
+
+	expect(walked).toEqual(['src/billing.ts'])
+	expect(result).toEqual(await buildCredentialPatternCheck(changed))
+	expect(result.ok).toBe(false)
+	expect(result.message).toContain('src/billing.ts')
+	expect(store.size()).toBe(kept)
+})
+
+test('a constant that changes in one module rescans the module that reads it', async () => {
+	const store = memoryStore()
+	await check(packageTree(), store)
+
+	const renamed = packageTree({
+		'src/names.ts': "export const tokenName = 'BILLING'\n",
+	})
+	const { result, walked } = await check(renamed, store)
+
+	expect(walked.sort()).toEqual(['src/index.ts', 'src/names.ts'])
+	expect(result).toEqual(await buildCredentialPatternCheck(renamed))
+})
+
+test('a module that becomes server reachable, a new module, and a changed package.json each rescan', async () => {
+	const store = memoryStore()
+	const withLoose = packageTree({
+		'src/loose.ts': 'export const run = (code: string) => eval(code)\n',
+	})
+	await check(withLoose, store)
+
+	const reached = {
+		...withLoose,
+		'src/index.ts': `import './loose.ts'\n${withLoose['src/index.ts']}`,
+	}
+	const afterReach = await check(reached, store)
+	expect(afterReach.walked).toContain('src/loose.ts')
+	expect(afterReach.result).toEqual(await buildCredentialPatternCheck(reached))
+	expect(afterReach.result.ok).toBe(false)
+
+	const added = { ...reached, 'src/extra.ts': 'export const extra = 1\n' }
+	expect((await check(added, store)).walked).toContain('src/billing.ts')
+
+	const redeclared = {
+		...added,
+		'package.json': added['package.json'].replace(
+			'Billing API key.',
+			'Billing key.',
+		),
+	}
+	expect((await check(redeclared, store)).walked).toContain('src/billing.ts')
+})
+
+/**
+ * The sources whose behavior a cached module result depends on. A change to
+ * any of them can change what a walk finds, so it must come with a new
+ * `credentialScanCacheVersion`: record the new fingerprint next to it here.
+ */
+function scannerSourceFingerprint() {
+	const workerSource = join(import.meta.dirname, '..')
+	const credentialsDirectory = join(workerSource, 'credentials')
+	const paths = [
+		...readdirSync(credentialsDirectory)
+			.filter((name) => name.endsWith('.ts') && !name.includes('.test.'))
+			.map((name) => join(credentialsDirectory, name)),
+		join(
+			workerSource,
+			'package-codemods/codemods/0010-detect-legacy-credential-patterns.ts',
+		),
+		join(workerSource, 'repo/credential-pattern-check.ts'),
+	].sort()
+	const hash = createHash('sha256')
+	for (const path of paths) hash.update(readFileSync(path))
+	return hash.digest('hex').slice(0, 16)
+}
+
+test('the cache version is raised whenever the scanner sources change', () => {
+	expect({
+		version: credentialScanCacheVersion,
+		fingerprint: scannerSourceFingerprint(),
+	}).toEqual({ version: 1, fingerprint: 'ef21c5da0ddf1366' })
+})

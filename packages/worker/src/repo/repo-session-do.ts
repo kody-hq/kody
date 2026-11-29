@@ -112,7 +112,7 @@ import { confirmRemoteRefAtCommit } from './confirm-remote-ref.ts'
 import { readRemoteRefNotConfirmedError } from './remote-ref-not-confirmed-error.ts'
 import {
 	planCredentialTreeScan,
-	scanCredentialTreeChunk,
+	scanCredentialTreeChunkModules,
 } from './credential-pattern-check.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { pausedSessionMovedMessage } from '#worker/credentials/credential-needs-approval.ts'
@@ -3174,7 +3174,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			return {
 				ok: true,
 				message: '',
-				credentialChunk: await scanCredentialTreeChunk(
+				credentialChunkModules: await scanCredentialTreeChunkModules(
 					sourceFiles,
 					input.chunk,
 				),

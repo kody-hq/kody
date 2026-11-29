@@ -349,7 +349,10 @@ export type CredentialTreeChunk = {
  */
 export type CredentialTreeScanner = {
 	plan(): Promise<CredentialTreeScanPlan>
-	/** Results in `requests` order. */
+	/**
+	 * The parts of the scan in `requests` order. A scanner may answer a
+	 * request with several parts, one per module, in `visit` order.
+	 */
 	chunks(
 		requests: ReadonlyArray<CredentialTreeChunkRequest>,
 	): Promise<Array<CredentialTreeChunk>>
@@ -481,6 +484,24 @@ export async function scanCredentialTreeChunk(
 			}),
 	])
 	return { stamp: null, full: { inventory, legacyFindings }, fetchBodyHits }
+}
+
+/**
+ * Walk the modules of one chunk one at a time and answer each on its own,
+ * in `request.visit` order. The parts merge into the same result as one
+ * walk of the chunk, and each can be kept for the next scan of its module.
+ */
+export async function scanCredentialTreeChunkModules(
+	files: Record<string, string>,
+	request: CredentialTreeChunkRequest,
+): Promise<Array<CredentialTreeChunk>> {
+	const parts: Array<CredentialTreeChunk> = []
+	for (const module of request.visit) {
+		parts.push(
+			await scanCredentialTreeChunk(files, { ...request, visit: [module] }),
+		)
+	}
+	return parts
 }
 
 function inProcessCredentialTreeScanner(

@@ -98,8 +98,12 @@ import { partitionSecretPlaceholderRequestPlacementHits } from '#worker/credenti
 import {
 	buildCredentialPatternCheck,
 	type CredentialPatternCheckResult,
-	type CredentialTreeScanner,
 } from './credential-pattern-check.ts'
+import {
+	cachedCredentialTreeScanner,
+	type CredentialTreeModuleScanner,
+	kvCredentialScanCacheStore,
+} from './credential-scan-cache.ts'
 import {
 	resolveSecretProviderSlots,
 	type ResolvedSecretProviderSlots,
@@ -1684,6 +1688,16 @@ function credentialScanSourceBytes(sourceFiles: Record<string, string>) {
 	return bytes
 }
 
+function credentialScanPackageName(sourceFiles: Record<string, string>) {
+	try {
+		const parsed: unknown = JSON.parse(sourceFiles['package.json'] ?? '')
+		const name = (parsed as { name?: unknown } | null)?.name
+		return typeof name === 'string' ? name : ''
+	} catch {
+		return ''
+	}
+}
+
 /** An isolated credential scan phase that did not return its result. */
 class IsolatedCredentialScanFailure extends Error {
 	readonly outcome: IsolatedCheckPhaseOutcome
@@ -1699,7 +1713,7 @@ function isolatedCredentialTreeScanner(input: {
 	runner: IsolatedCheckPhaseRunner
 	stagingKey: string
 	userId: string
-}): CredentialTreeScanner {
+}): CredentialTreeModuleScanner {
 	const { runner, stagingKey, userId } = input
 	return {
 		async plan() {
@@ -1714,7 +1728,7 @@ function isolatedCredentialTreeScanner(input: {
 			}
 			return outcome.credentialPlan
 		},
-		chunks: (requests) =>
+		modules: (requests) =>
 			mapPool(
 				requests,
 				isolatedCredentialScanChunkConcurrency,
@@ -1725,10 +1739,10 @@ function isolatedCredentialTreeScanner(input: {
 						userId,
 						chunk,
 					})
-					if (!outcome.credentialChunk) {
+					if (!outcome.credentialChunkModules) {
 						throw new IsolatedCredentialScanFailure(outcome)
 					}
-					return outcome.credentialChunk
+					return outcome.credentialChunkModules
 				},
 			),
 	}
@@ -1750,21 +1764,33 @@ async function runCredentialPatternCheck(input: {
 			isolatedCredentialScanMinSourceBytes
 			? createIsolatedCheckPhaseRunner(input.env)
 			: null
-	if (!runner || !input.userId) {
+	const cacheKv = input.env?.BUNDLE_ARTIFACTS_KV
+	if (!runner || !input.userId || !cacheKv) {
 		return await buildCredentialPatternCheck(input.sourceFiles, options)
 	}
 	const stagingKey = await runner.stage({
 		userId: input.userId,
 		sourceFiles: input.sourceFiles,
 	})
+	// Only this cloud check fills and reads the cache, with results its own
+	// isolates produced. A module whose result is not held is walked again.
+	const scanner = cachedCredentialTreeScanner({
+		sourceFiles: input.sourceFiles,
+		scanner: isolatedCredentialTreeScanner({
+			runner,
+			stagingKey,
+			userId: input.userId,
+		}),
+		store: await kvCredentialScanCacheStore({
+			kv: cacheKv,
+			userId: input.userId,
+			packageName: credentialScanPackageName(input.sourceFiles),
+		}),
+	})
 	try {
 		return await buildCredentialPatternCheck(input.sourceFiles, {
 			...options,
-			scanner: isolatedCredentialTreeScanner({
-				runner,
-				stagingKey,
-				userId: input.userId,
-			}),
+			scanner,
 		})
 	} catch (error) {
 		if (!(error instanceof IsolatedCredentialScanFailure)) throw error
@@ -1777,7 +1803,7 @@ async function runCredentialPatternCheck(input: {
 			stampKeys: [],
 		}
 	} finally {
-		await runner.discard(stagingKey)
+		await Promise.all([scanner.save(), runner.discard(stagingKey)])
 	}
 }
 
