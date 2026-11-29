@@ -1074,13 +1074,11 @@ function visitedModulePaths(index: ScannableModuleIndex) {
 		: index.modulePaths
 }
 
-type ModuleVisitResult = void | Effect.Effect<void, unknown>
-
-type ModuleVisit<Result extends ModuleVisitResult = ModuleVisitResult> = (
+type ModuleVisit = (
 	path: string,
 	parsed: AstNode | null,
 	constants: ReadonlyMap<string, string>,
-) => Result
+) => void | Effect.Effect<void, unknown>
 
 type SharedModulePassWaiter = {
 	visit: ModuleVisit
@@ -1235,9 +1233,9 @@ export const shareModulePasses = Effect.fn(
  */
 export const forEachScannableModule = Effect.fn(
 	'module-placeholder-scan.forEachScannableModule',
-)(function* <Result extends ModuleVisitResult>(
+)(function* (
 	files: Record<string, string>,
-	visit: ModuleVisit<Result>,
+	visit: ModuleVisit,
 	options: { sorted?: boolean } = {},
 ) {
 	const pass = sharedModulePasses.get(files)
