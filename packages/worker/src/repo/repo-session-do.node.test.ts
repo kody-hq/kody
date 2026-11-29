@@ -1,7 +1,6 @@
 import { registerSkillRestoreTests } from '#worker/test-support/repo-session-skill-restore.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
-import { packageAppProfileIsCurrent } from '#worker/package-runtime/package-app-authority.ts'
+import { expect, test, vi } from 'vitest'
 import { createWorkspaceStateBackend, type Workspace } from '@cloudflare/shell'
 import type git from 'isomorphic-git'
 import {
@@ -286,9 +285,6 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts')
-beforeEach(() => {
-	vi.mocked(packageAppProfileIsCurrent).mockResolvedValue(true)
-})
 vi.mock('#worker/package-registry/service.ts', () => ({
 	refreshSavedPackageProjection: vi.fn(async () => undefined),
 }))
