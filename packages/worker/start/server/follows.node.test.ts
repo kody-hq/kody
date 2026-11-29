@@ -39,13 +39,13 @@ vi.mock('./mutation-context.ts', () => ({
 	),
 }))
 vi.mock('../../src/app/org-management-access.ts', () => ({
-	resolveOrgManagementAccess: state.access,
+	resolveOrgManagementAccess: mockEffect(state.access),
 }))
 vi.mock('../../src/app/follows-web.ts', () => ({
-	followOrgTarget: state.write,
-	resumeOrgFollow: state.write,
-	unfollowOrgTarget: state.write,
-	loadOrgFollowsData: state.read,
+	followOrgTarget: mockEffect(state.write),
+	resumeOrgFollow: mockEffect(state.write),
+	unfollowOrgTarget: mockEffect(state.write),
+	loadOrgFollowsData: mockEffect(state.read),
 	followOperationStatus: () => 403,
 }))
 import { followTarget, resumeFollow, unfollowTarget } from './follows.ts'

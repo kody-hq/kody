@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	target: {} as Record<string, unknown>,
@@ -40,27 +41,27 @@ vi.mock('../../src/app/auth-session.ts', () => ({
 	setAuthSessionSecret: vi.fn(),
 }))
 vi.mock('../../src/app/community-package-route.ts', () => ({
-	resolveCommunityFilesRoute: state.resolve,
+	resolveCommunityFilesRoute: mockEffect(state.resolve),
 }))
 vi.mock('../../src/app/package-files-data.ts', () => ({
-	loadAccessiblePackageFilesData: vi.fn(),
-	loadListingFilesData: vi.fn(),
+	loadAccessiblePackageFilesData: mockEffect(vi.fn()),
+	loadListingFilesData: mockEffect(vi.fn()),
 }))
 vi.mock('../../src/app/page-auth.ts', () => ({
-	requireAuthenticatedPageUser: state.auth,
+	requireAuthenticatedPageUser: mockEffect(state.auth),
 }))
 vi.mock('../../src/package-registry/repo.ts', () => ({
-	getSavedPackageByIdInAnyOrg: async () => ({
+	getSavedPackageByIdInAnyOrg: mockEffect(async () => ({
 		id: 'pkg',
 		userId: 'org-id',
 		kodyId: 'digest',
-	}),
+	})),
 }))
 vi.mock('../../src/app/package-viewer-access.ts', () => ({
-	viewerCanReadSavedPackage: async () => true,
+	viewerCanReadSavedPackage: mockEffect(async () => true),
 }))
 vi.mock('../../src/orgs/repo.ts', () => ({
-	loadOrgBindingForOrg: async () => ({ org: { slug: 'acme' } }),
+	loadOrgBindingForOrg: mockEffect(async () => ({ org: { slug: 'acme' } })),
 }))
 vi.mock('./document-head.ts', () => ({ loadDocumentHead: vi.fn() }))
 import { loadPackageFiles } from './package-files.ts'

@@ -30,7 +30,7 @@ vi.mock('./mutation-context.ts', () => ({
 	),
 }))
 vi.mock('../../src/app/handlers/account-email.ts', () => ({
-	resumeAccountOutboundDelivery: state.resume,
+	resumeAccountOutboundDelivery: mockEffect(state.resume),
 }))
 import { resumeOutboundEmailDelivery } from './account-mutations.ts'
 test('native outbound resume binds the explicit org through authenticated context and rejects owner-id injection', async () => {

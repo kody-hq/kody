@@ -34,10 +34,10 @@ vi.mock('./mutation-context.ts', () => ({
 	),
 }))
 vi.mock('../../src/app/package-credentials-access.ts', () => ({
-	loadPackageMappingScopeForViewer: state.scope,
+	loadPackageMappingScopeForViewer: mockEffect(state.scope),
 }))
 vi.mock('../../src/app/handlers/package-credentials.ts', () => ({
-	mutatePackageCredentialMappings: state.mutate,
+	mutatePackageCredentialMappings: mockEffect(state.mutate),
 }))
 import { savePackageCredentialMappings } from './credential-approval-mutation.ts'
 beforeEach(() => {

@@ -1,8 +1,6 @@
-// effect-edge: file ancestor metadata callback
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	outbound,
 	outboundCause,
@@ -77,12 +75,12 @@ export const publicFileAssetHttp = Effect.fn(
 			const result = signed
 				? yield* resolveSignedAsset(env, params, query.get('signature'))
 				: yield* publicFileScope(
-							env,
-							params.orgSlug,
-							params.rootId,
-							params.token,
-							params.itemId,
-						)
+						env,
+						params.orgSlug,
+						params.rootId,
+						params.token,
+						params.itemId,
+					)
 			const file = result.file
 			const revision = file.revisions.find(
 				(revision) => revision.id === file.revisionId,
@@ -146,9 +144,9 @@ export const publicFileAssetHttp = Effect.fn(
 				request.method === 'HEAD'
 					? null
 					: yield* fileObjectReader(env, result.ownerId).get(
-								fileBlobKey(result.ownerId, file.id, revision.id),
-								range ? { range } : undefined,
-							)
+							fileBlobKey(result.ownerId, file.id, revision.id),
+							range ? { range } : undefined,
+						)
 			if (request.method !== 'HEAD' && !object)
 				return yield* Effect.fail(new Error('Not found'))
 			if (signed || publicAsset) {
@@ -235,16 +233,14 @@ const resolveSignedAsset = Effect.fn('public-file-assets.resolveSignedAsset')(
 			() => import('../../src/files/tree-access.ts'),
 		)
 		const ancestors = yield* loadFileAncestors(
-				(id) =>
-					runEdge(
-						outbound(
-							'public-file-assets.metadata',
-							() => store.metadata(ownerId, id),
-							{ timeout: 'Infinity' },
-						),
-					),
-				params.itemId,
-			)
+			(id) =>
+				outbound(
+					'public-file-assets.metadata',
+					() => store.metadata(ownerId, id),
+					{ timeout: 'Infinity' },
+				),
+			params.itemId,
+		)
 		const file = ancestors.get(params.itemId)
 		if (!file || [...ancestors.values()].some((ancestor) => ancestor.trashedAt))
 			return yield* Effect.fail(new Error('File unavailable.'))

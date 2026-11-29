@@ -26,8 +26,8 @@ vi.mock('./admin-page-context.ts', () => ({
 	readAdminPageContext: mockEffect(state.authorize),
 }))
 vi.mock('../../src/admin/orgs-data.ts', () => ({
-	readAdminOrgsData: state.read,
-	loadAdminOrgDetail: state.readDetail,
+	readAdminOrgsData: mockEffect(state.read),
+	loadAdminOrgDetail: mockEffect(state.readDetail),
 }))
 vi.mock('./document-head.ts', () => ({
 	loadDocumentHead: (key: string) => ({ title: key }),

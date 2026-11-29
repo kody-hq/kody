@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -52,36 +53,36 @@ vi.mock('../../src/app/auth-session.ts', () => ({
 	setAuthSessionSecret: () => {},
 }))
 vi.mock('../../src/app/community-package-payload.ts', () => ({
-	loadCommunityPackagePayload: async (input: unknown) => {
+	loadCommunityPackagePayload: mockEffect(async (input: unknown) => {
 		mocks.packageRead(input)
 		return mocks.kind === 'redirect'
 			? mocks.moved
 			: mocks.kind === 'no_access'
 				? { kind: 'no_access', ...mocks.payload }
 				: { kind: mocks.kind, data: mocks.payload }
-	},
-	loadCommunityDetailPayload: async () => ({
+	}),
+	loadCommunityDetailPayload: mockEffect(async () => ({
 		kind: 'page',
 		data: mocks.payload,
-	}),
+	})),
 }))
 vi.mock('../../src/app/profile-data.ts', () => ({
-	loadProfileData: mocks.profileRead,
+	loadProfileData: mockEffect(mocks.profileRead),
 }))
 vi.mock('../../src/app/community-data.ts', () => ({
-	loadCommunityIndexData: mocks.communityRead,
-	loadCommunityDetailData: async () => ({
+	loadCommunityIndexData: mockEffect(mocks.communityRead),
+	loadCommunityDetailData: mockEffect(async () => ({
 		listing: { ownerUsername: 'owner', kodyId: 'package' },
-	}),
+	})),
 }))
 vi.mock('../../src/app/community-package-route.ts', () => ({
-	resolveCanonicalListingPath: async () => mocks.canonical,
+	resolveCanonicalListingPath: mockEffect(async () => mocks.canonical),
 }))
 vi.mock('./document-head.ts', () => ({
 	loadDocumentHead: () => ({ title: 'Package' }),
 }))
 vi.mock('../../src/app/session-info.ts', () => ({
-	loadSessionInfo: async () => ({ session: null, setCookie: null }),
+	loadSessionInfo: mockEffect(async () => ({ session: null, setCookie: null })),
 }))
 vi.mock('../../universal/identity-icon-urls.ts', () => ({
 	resolvePackageListIconUrl: () => null,

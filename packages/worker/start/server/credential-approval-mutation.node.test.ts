@@ -29,10 +29,10 @@ vi.mock('./mutation-context.ts', () => ({
 	),
 }))
 vi.mock('../../src/app/package-credentials-access.ts', () => ({
-	loadPackageMappingScopeForViewer: mocks.loadScope,
+	loadPackageMappingScopeForViewer: mockEffect(mocks.loadScope),
 }))
 vi.mock('../../src/credentials/credential-approval.ts', () => ({
-	approveCredentialProposal: mocks.approve,
+	approveCredentialProposal: mockEffect(mocks.approve),
 }))
 import { approvePackageCredentials } from './credential-approval-mutation.ts'
 const scope = { baseUrl: 'https://kody.test' }

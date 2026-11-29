@@ -1,3 +1,5 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import * as authenticatedUser from '#app/authenticated-user.ts'
@@ -11,48 +13,57 @@ import {
 
 vi.mock('./request-env.ts', () => ({ getStartRequestEnv: () => env }))
 vi.mock('#app/authenticated-user.ts', () => ({
-	readAuthenticatedAppUser: async () => ({
+	readAuthenticatedAppUser: mockEffect(async () => ({
 		email: 'visitor@example.com',
 		username: 'visitor',
 		displayName: 'Visitor',
 		mcpUser: { userId: personId, username: 'visitor' },
-	}),
+	})),
 }))
 vi.mock('#app/package-app-owner.ts', () => ({
-	resolvePackageAppOrgOwnerByHandle: async ({ handle }: { handle: string }) =>
-		handle === 'publisher'
-			? { userId: publisherId, username: 'publisher', displayName: 'Publisher' }
-			: null,
+	resolvePackageAppOrgOwnerByHandle: mockEffect(
+		async ({ handle }: { handle: string }) =>
+			handle === 'publisher'
+				? {
+						userId: publisherId,
+						username: 'publisher',
+						displayName: 'Publisher',
+					}
+				: null,
+	),
 }))
 vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
-	resolveSavedPackageForPackageAppSlug: async ({ slug }: { slug: string }) =>
-		slug === 'lantern'
-			? {
-					savedPackage: {
-						id: packageId,
-						name: '@publisher/lantern',
-						hasApp: true,
-					},
-					retired: false,
-				}
-			: null,
+	resolveSavedPackageForPackageAppSlug: mockEffect(
+		async ({ slug }: { slug: string }) =>
+			slug === 'lantern'
+				? {
+						savedPackage: {
+							id: packageId,
+							name: '@publisher/lantern',
+							hasApp: true,
+						},
+						retired: false,
+					}
+				: null,
+	),
 }))
 vi.mock('#app/package-viewer-access.ts', () => ({
-	viewerCanExecutePackageApp: async () => true,
+	viewerCanExecutePackageApp: mockEffect(async () => true),
 }))
 vi.mock('#app/package-app-run-consent.ts', () => ({
-	approvePackageAppRun: async () => ({}),
-	needsPackageAppRunConsentForPerson: async () => true,
+	approvePackageAppRun: mockEffect(async () => ({})),
+	needsPackageAppRunConsentForPerson: mockEffect(async () => true),
 }))
 vi.mock('#worker/account/deletion-state.ts', () => ({
-	withAccountWriteLease: async ({ write }: { write: () => Promise<unknown> }) =>
-		write(),
+	withAccountWriteLease: mockEffect(
+		async ({ write }: { write: () => Promise<unknown> }) => write(),
+	),
 }))
 vi.mock('#worker/oauth-device/verification.ts', () => ({
-	findPendingPackageAppDeviceAuthorization: async () => ({
+	findPendingPackageAppDeviceAuthorization: mockEffect(async () => ({
 		kind: 'found',
 		row: { client_id: 'publisher/lantern' },
-	}),
+	})),
 }))
 
 const env = { APP_DB: {} } as Env
@@ -189,7 +200,7 @@ test('rejects a device resume unavailable to the current visitor', async () => {
 	using approve = vi.spyOn(runConsent, 'approvePackageAppRun')
 	using findDevice = vi
 		.spyOn(deviceVerification, 'findPendingPackageAppDeviceAuthorization')
-		.mockResolvedValue({ kind: 'not_found' })
+		.mockReturnValue(Effect.succeed({ kind: 'not_found' }))
 
 	const response = await submit('approve', { resume: deviceResume })
 

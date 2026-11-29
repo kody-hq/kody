@@ -34,8 +34,8 @@ vi.mock('../../src/app/auth-session.ts', () => ({
 	setAuthSessionSecret: vi.fn(),
 }))
 vi.mock('../../src/app/permissions-server.ts', () => ({
-	requireUserWithRole: state.role,
-	requireUserWithPermission: state.permission,
+	requireUserWithRole: mockEffect(state.role),
+	requireUserWithPermission: mockEffect(state.permission),
 }))
 vi.mock('./mutation-context.ts', () => ({
 	withWebsiteMutation: mockEffect(
@@ -43,8 +43,8 @@ vi.mock('./mutation-context.ts', () => ({
 	),
 }))
 vi.mock('../../src/admin/org-limit-overrides.ts', () => ({
-	loadAdminOrgLimits: state.readLimits,
-	applyAdminOrgLimitOverrideChanges: state.writeLimits,
+	loadAdminOrgLimits: mockEffect(state.readLimits),
+	applyAdminOrgLimitOverrideChanges: mockEffect(state.writeLimits),
 }))
 import {
 	grantAdminCreditsToOrg,

@@ -35,12 +35,12 @@ vi.mock('./mutation-context.ts', () => ({
 	),
 }))
 vi.mock('../../src/app/handlers/account-passkeys.ts', () => ({
-	renameAccountPasskey: state.rename,
-	deleteAccountPasskey: state.remove,
+	renameAccountPasskey: mockEffect(state.rename),
+	deleteAccountPasskey: mockEffect(state.remove),
 }))
 vi.mock('../../src/app/handlers/account-two-factor.ts', () => ({
-	confirmAccountTwoFactorSetup: state.confirm,
-	disableAccountTwoFactor: state.disable,
+	confirmAccountTwoFactorSetup: mockEffect(state.confirm),
+	disableAccountTwoFactor: mockEffect(state.disable),
 }))
 import {
 	renamePasskey,

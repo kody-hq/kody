@@ -128,10 +128,16 @@ export const loadProfile = createServerFn({ method: 'GET' })
 				setAuthSessionSecret(bindings.COOKIE_SECRET)
 				const request = getRequest()
 				const path = `/@${encodeURIComponent(data.username)}`
-				const profile = yield* loadProfileData(bindings, request, data.username, undefined, {
+				const profile = yield* loadProfileData(
+					bindings,
+					request,
+					data.username,
+					undefined,
+					{
 						query: data.query,
 						limit: data.limit,
-					})
+					},
+				)
 				if (!profile) {
 					const member = yield* loadMemberOrgHome(
 						request,
@@ -290,8 +296,8 @@ export const loadPackage = createServerFn({ method: 'GET' })
 				const installOrg =
 					new URLSearchParams(data.search ?? '').get('org')?.trim() || null
 				let loaded:
-					| Awaited<ReturnType<typeof loadCommunityPackagePayload>>
-					| Awaited<ReturnType<typeof loadCommunityDetailPayload>>
+					| Effect.Success<ReturnType<typeof loadCommunityPackagePayload>>
+					| Effect.Success<ReturnType<typeof loadCommunityDetailPayload>>
 				const { listingId } = data
 				if (listingId) {
 					const { loadCommunityDetailData } = yield* loadServerModule(
@@ -302,15 +308,20 @@ export const loadPackage = createServerFn({ method: 'GET' })
 						'../../src/app/community-package-route.ts',
 						() => import('../../src/app/community-package-route.ts'),
 					)
-					const detail = yield* loadCommunityDetailData(bindings, request, listingId, installOrg)
+					const detail = yield* loadCommunityDetailData(
+						bindings,
+						request,
+						listingId,
+						installOrg,
+					)
 					const listing = detail?.listing
 					if (!listing) return yield* Effect.fail(notFound())
 					const canonical = yield* resolveCanonicalListingPath({
-							env: bindings,
-							listingId,
-							ownerUsername: listing.ownerUsername,
-							kodyId: listing.kodyId,
-						})
+						env: bindings,
+						listingId,
+						ownerUsername: listing.ownerUsername,
+						kodyId: listing.kodyId,
+					})
 					if (canonical) {
 						setResponseHeader('Cache-Control', 'public, max-age=3600')
 						return yield* Effect.fail(
@@ -320,15 +331,20 @@ export const loadPackage = createServerFn({ method: 'GET' })
 							}),
 						)
 					}
-					loaded = yield* loadCommunityDetailPayload(bindings, request, listingId, detail)
+					loaded = yield* loadCommunityDetailPayload(
+						bindings,
+						request,
+						listingId,
+						detail,
+					)
 				} else
 					loaded = yield* loadCommunityPackagePayload({
-							env: bindings,
-							request,
-							username: data.username,
-							kodyId: data.kodyId,
-							installOrg,
-						})
+						env: bindings,
+						request,
+						username: data.username,
+						kodyId: data.kodyId,
+						installOrg,
+					})
 				if (loaded.kind === 'redirect') {
 					const isPublic = loaded.shared
 					setResponseHeader(
@@ -359,6 +375,7 @@ export const loadPackage = createServerFn({ method: 'GET' })
 				}
 
 				if (loaded.kind === 'not_found') return yield* Effect.fail(notFound())
+				// effect-migration: needs packages/worker/src/app/community-package-payload.ts:loadCommunityDetailPayload hasAgentsDocs is unknown via Promise-typed recordServerTiming
 				const result: CommunityDetailApiPayload = loaded.data
 				if (
 					data.page === 'settings' &&

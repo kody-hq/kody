@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
@@ -23,15 +24,15 @@ vi.mock('@tanstack/react-start/server', () => ({
 	setResponseStatus: mocks.status,
 }))
 vi.mock('../../src/oauth-handlers.ts', () => ({
-	tryHandleSilentOidcAuthorize: mocks.silent,
-	handleAuthorizeRequest: mocks.post,
+	tryHandleSilentOidcAuthorize: mockEffect(mocks.silent),
+	handleAuthorizeRequest: mockEffect(mocks.post),
 	handleAuthorizeRouteException: () => new Response('failed', { status: 500 }),
 }))
 vi.mock('../../src/app/public-form-protection.ts', () => ({
-	verifyPublicFormProtection: mocks.protect,
+	verifyPublicFormProtection: mockEffect(mocks.protect),
 }))
 vi.mock('../../src/request-body.ts', () => ({
-	discardUnreadRequestBody: mocks.discard,
+	discardUnreadRequestBody: mockEffect(mocks.discard),
 }))
 import {
 	oauthAuthorizeDocument,

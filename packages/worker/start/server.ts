@@ -14,11 +14,13 @@ import { secureNativeResponse } from '../src/app/native-response-envelope.ts'
 import {
 	collectServerTiming,
 	getRequestContext,
-	recordServerTiming,
 } from '../src/request-context.ts'
 import { d1RoundTripServerTiming } from '../src/d1-round-trip-timing.ts'
 import { logDocumentErrors } from '../src/app/document-error-log.ts'
-import { applyServerTimingHeader } from '../src/server-timing.ts'
+import {
+	applyServerTimingHeader,
+	pushServerTiming,
+} from '../src/server-timing.ts'
 
 const startHandler = createStartHandler((context) =>
 	runEdge(
@@ -60,7 +62,11 @@ export const renderNativeDocument = Effect.fn('server.renderNativeDocument')(
 		documentFailure?: { status: 403 | 404 | 500 },
 	) {
 		const nonce = crypto.randomUUID().replaceAll('-', '')
-		const response = yield* recordServerTiming('ssr', () => Promise.resolve(renderStart()), request)
+		const response = yield* pushServerTiming(
+			getRequestContext(request)?.serverTiming,
+			'ssr',
+			() => legacy('startHandler', () => Promise.resolve(renderStart())),
+		)
 		function renderStart() {
 			return startHandler(request, {
 				context: {

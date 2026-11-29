@@ -27,7 +27,7 @@ vi.mock('./collection-context.ts', () => ({
 	loadScopedCollection: mockEffect(state.scope),
 }))
 vi.mock('../../src/app/account-memories-data.ts', () => ({
-	loadAccountMemoriesData: state.read,
+	loadAccountMemoriesData: mockEffect(state.read),
 }))
 vi.mock('./document-head.ts', () => ({
 	loadDocumentHead: () => ({ title: 'Memories' }),

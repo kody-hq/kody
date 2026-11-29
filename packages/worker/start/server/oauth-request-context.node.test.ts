@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	env: { OAUTH_PROVIDER: { marker: 'request provider' } },
@@ -37,10 +38,10 @@ vi.mock('@tanstack/react-start/server', () => ({
 }))
 vi.mock('../../src/app/env.ts', () => ({ getEnv: (env: unknown) => env }))
 vi.mock('../../src/app/session-info.ts', () => ({
-	loadSessionInfo: state.session,
+	loadSessionInfo: mockEffect(state.session),
 }))
 vi.mock('../../src/oauth-handlers.ts', () => ({
-	loadOAuthAuthorizeData: state.read,
+	loadOAuthAuthorizeData: mockEffect(state.read),
 }))
 vi.mock('../../src/app/public-auth-providers.ts', () => ({
 	publicAuthProvidersLoaderData: () => [],

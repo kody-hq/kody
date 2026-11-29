@@ -118,12 +118,12 @@ export const updateAdminOrgLimits = createServerFn({ method: 'POST' })
 						})
 						return {
 							...(yield* applyAdminOrgLimitOverrideChanges({
-									db: env.APP_DB,
-									audit: orgAuditWriterFromRequest(env, actor.request),
-									target: { orgId: data.orgId },
-									changes,
-									reason: data.reason,
-								})),
+								db: env.APP_DB,
+								audit: orgAuditWriterFromRequest(env, actor.request),
+								target: { orgId: data.orgId },
+								changes,
+								reason: data.reason,
+							})),
 						}
 					}),
 				)
@@ -171,17 +171,17 @@ export const setAdminOrgPlan = createServerFn({ method: 'POST' })
 							{ concurrency: 'unbounded' },
 						)
 						return yield* setAdminOrgPlan({
-								env,
-								audit: orgAuditWriterFromRequest(env, actor.request),
-								target: { orgId: data.orgId },
-								plan: data.plan,
-								reason: data.reason,
-								platformAudit: {
-									email: actor.email,
-									ip: getRequestIp(request) ?? undefined,
-									path: '/admin/orgs',
-								},
-							})
+							env,
+							audit: orgAuditWriterFromRequest(env, actor.request),
+							target: { orgId: data.orgId },
+							plan: data.plan,
+							reason: data.reason,
+							platformAudit: {
+								email: actor.email,
+								ip: getRequestIp(request) ?? undefined,
+								path: '/admin/orgs',
+							},
+						})
 					}),
 				)
 			}),
@@ -228,21 +228,21 @@ export const grantAdminCreditsToOrg = createServerFn({ method: 'POST' })
 							{ concurrency: 'unbounded' },
 						)
 						return yield* grantAdminCreditsToOrg({
-								env,
-								audit: orgAuditWriterFromRequest(env, actor.request),
-								target: { orgId: data.orgId },
-								grantedBy: {
-									stableUserId: actor.mcpUser.userId,
-									email: actor.email,
-								},
-								amountCents: data.amountCents,
-								reason: data.reason,
-								platformAudit: {
-									email: actor.email,
-									ip: getRequestIp(request) ?? undefined,
-									path: '/admin/orgs',
-								},
-							})
+							env,
+							audit: orgAuditWriterFromRequest(env, actor.request),
+							target: { orgId: data.orgId },
+							grantedBy: {
+								stableUserId: actor.mcpUser.userId,
+								email: actor.email,
+							},
+							amountCents: data.amountCents,
+							reason: data.reason,
+							platformAudit: {
+								email: actor.email,
+								ip: getRequestIp(request) ?? undefined,
+								path: '/admin/orgs',
+							},
+						})
 					}),
 				)
 			}),
@@ -289,17 +289,17 @@ export const setAdminOrgCreditEligibility = createServerFn({ method: 'POST' })
 							{ concurrency: 'unbounded' },
 						)
 						return yield* setAdminOrgCreditEligibility({
-								env,
-								audit: orgAuditWriterFromRequest(env, actor.request),
-								target: { orgId: data.orgId },
-								creditsEligible: data.creditsEligible,
-								reason: data.reason,
-								platformAudit: {
-									email: actor.email,
-									ip: getRequestIp(request) ?? undefined,
-									path: '/admin/orgs',
-								},
-							})
+							env,
+							audit: orgAuditWriterFromRequest(env, actor.request),
+							target: { orgId: data.orgId },
+							creditsEligible: data.creditsEligible,
+							reason: data.reason,
+							platformAudit: {
+								email: actor.email,
+								ip: getRequestIp(request) ?? undefined,
+								path: '/admin/orgs',
+							},
+						})
 					}),
 				)
 			}),
@@ -346,17 +346,17 @@ export const setAdminOrgCompedSeats = createServerFn({ method: 'POST' })
 							{ concurrency: 'unbounded' },
 						)
 						return yield* setAdminOrgCompedSeats({
-								env,
-								audit: orgAuditWriterFromRequest(env, actor.request),
-								target: { orgId: data.orgId },
-								compedSeats: data.compedSeats,
-								reason: data.reason,
-								platformAudit: {
-									email: actor.email,
-									ip: getRequestIp(request) ?? undefined,
-									path: '/admin/orgs',
-								},
-							})
+							env,
+							audit: orgAuditWriterFromRequest(env, actor.request),
+							target: { orgId: data.orgId },
+							compedSeats: data.compedSeats,
+							reason: data.reason,
+							platformAudit: {
+								email: actor.email,
+								ip: getRequestIp(request) ?? undefined,
+								path: '/admin/orgs',
+							},
+						})
 					}),
 				)
 			}),
@@ -440,6 +440,7 @@ export const readAdminFileStorageQuota = createServerFn({ method: 'GET' })
 					'../../src/admin/file-storage-quotas.ts',
 					() => import('../../src/admin/file-storage-quotas.ts'),
 				)
+				// effect-migration: needs packages/worker/src/admin/file-storage-quotas.ts:readAdminFileQuota returns an un-yielded readFileStorageQuota Effect
 				return yield* readAdminFileQuota(env, data.orgId)
 			}),
 		),
@@ -466,6 +467,7 @@ export const updateAdminFileStorageQuota = createServerFn({ method: 'POST' })
 							'../../src/admin/file-storage-quotas.ts',
 							() => import('../../src/admin/file-storage-quotas.ts'),
 						)
+						// effect-migration: needs packages/worker/src/admin/file-storage-quotas.ts:updateAdminFileQuota returns an un-yielded readFileStorageQuota Effect
 						return yield* updateAdminFileQuota({ env, actor, ...data })
 					}),
 				)

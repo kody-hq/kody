@@ -26,23 +26,23 @@ vi.mock('./admin-page-context.ts', () => ({
 }))
 vi.mock('./document-head.ts', () => ({ loadDocumentHead: state.head }))
 vi.mock('../../src/app/admin-platform-feedback-data.ts', () => ({
-	readAdminPlatformFeedbackData: state.read,
+	readAdminPlatformFeedbackData: mockEffect(state.read),
 	readAdminPlatformFeedbackId: (id: string | null) => id?.trim() || null,
 }))
 vi.mock('../../src/app/admin-community-reports-data.ts', () => ({
-	readAdminCommunityReportsData: state.read,
+	readAdminCommunityReportsData: mockEffect(state.read),
 }))
 vi.mock('../../src/admin/system-email-data.ts', () => ({
-	readAdminSystemEmailData: state.read,
+	readAdminSystemEmailData: mockEffect(state.read),
 }))
 vi.mock('../../src/app/admin-platform-integrations-data.ts', () => ({
-	loadAdminPlatformIntegrationsData: state.read,
+	loadAdminPlatformIntegrationsData: mockEffect(state.read),
 }))
 vi.mock('../../src/admin/platform-feedback-operations.ts', () => ({
-	auditPlatformFeedbackRead: state.audit,
+	auditPlatformFeedbackRead: mockEffect(state.audit),
 }))
 vi.mock('../../src/admin/system-email-operations.ts', () => ({
-	auditSystemEmailAccess: state.audit,
+	auditSystemEmailAccess: mockEffect(state.audit),
 }))
 import { loadAdminPlatformFeedback } from './admin-platform-feedback.ts'
 import { loadAdminCommunityReports } from './admin-community-reports.ts'

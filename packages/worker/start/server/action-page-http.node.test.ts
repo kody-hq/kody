@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -13,12 +14,12 @@ const { verifyToken, auditEvent, bindings } = vi.hoisted(() => ({
 vi.mock('cloudflare:workers', () => ({ env: bindings }))
 vi.mock('../../src/app/env.ts', () => ({ getEnv: () => bindings }))
 vi.mock('../../src/email/destination-verification.ts', () => ({
-	verifyEmailDestinationToken: verifyToken,
+	verifyEmailDestinationToken: mockEffect(verifyToken),
 }))
 vi.mock('../../src/audit-log.ts', () => ({
 	auditDatabaseFromEnv: vi.fn(),
 	getRequestIp: vi.fn(() => null),
-	logAuditEvent: auditEvent,
+	logAuditEvent: mockEffect(auditEvent),
 }))
 
 test.each([
@@ -50,7 +51,7 @@ test.each([
 
 const { unsubscribe } = vi.hoisted(() => ({ unsubscribe: vi.fn() }))
 vi.mock('../../src/app/handlers/unsubscribe-tips.ts', () => ({
-	executeUnsubscribeTips: unsubscribe,
+	executeUnsubscribeTips: mockEffect(unsubscribe),
 }))
 
 test.each(['List-Unsubscribe=One-Click', ''])(

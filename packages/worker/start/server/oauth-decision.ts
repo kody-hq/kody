@@ -59,10 +59,10 @@ export const submitOAuthDecision = createServerFn({ method: 'POST' })
 				// Use the original RPC request for identity, cookies, origin and IP checks.
 				if ('email' in data.fields || 'password' in data.fields) {
 					const protection = yield* checkPublicFormProtection({
-							env,
-							request,
-							body: data.fields,
-						})
+						env,
+						request,
+						body: data.fields,
+					})
 					if (!protection.ok) {
 						if (protection.status) {
 							const { setResponseStatus } = yield* loadServerModule(
@@ -81,9 +81,10 @@ export const submitOAuthDecision = createServerFn({ method: 'POST' })
 				const formData = new FormData()
 				for (const [key, value] of Object.entries(data.fields))
 					formData.set(key, value)
+				// effect-migration: needs packages/worker/src/app/account-write-lease-middleware.ts:withAccountRequestWriteLease write callback typed () => Promise<T>; it should take () => Effect like withAccountWriteLease
 				const result = yield* withAccountRequestWriteLease(request, env, () =>
-						decideOAuthAuthorization({ request, env, authorizeUrl, formData }),
-					)
+					decideOAuthAuthorization({ request, env, authorizeUrl, formData }),
+				)
 				if (result instanceof Response) {
 					const { setResponseStatus } = yield* loadServerModule(
 						'@tanstack/react-start/server',

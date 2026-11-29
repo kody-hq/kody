@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	request: new Request('https://kody.test/_serverFn/auth?redirectTo=%2Fwrong', {
@@ -29,7 +30,7 @@ vi.mock('../../src/app/auth-session.ts', () => ({
 	setAuthSessionSecret: vi.fn(),
 }))
 vi.mock('../../src/app/session-info.ts', () => ({
-	loadSessionInfo: state.session,
+	loadSessionInfo: mockEffect(state.session),
 }))
 vi.mock('../../src/app/oauth-providers.ts', () => ({
 	getEnabledOauthProviders: () => [],

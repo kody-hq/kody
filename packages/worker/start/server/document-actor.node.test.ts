@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, it, vi } from 'vitest'
 import {
@@ -16,7 +17,7 @@ vi.mock('@tanstack/react-start/server', () => ({
 }))
 vi.mock('cloudflare:workers', () => ({ env: {} }))
 vi.mock('../../src/app/request-auth-cache.ts', () => ({
-	loadResolvedRequestAuth: mocks.auth,
+	loadResolvedRequestAuth: mockEffect(mocks.auth),
 }))
 vi.mock('../../src/app/auth-session.ts', () => ({
 	setAuthSessionSecret: vi.fn(),

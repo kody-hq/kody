@@ -30,7 +30,7 @@ vi.mock('./mutation-context.ts', () => ({
 	),
 }))
 vi.mock('../../src/app/handlers/account-secrets.ts', () => ({
-	saveAccountSecret: state.save,
+	saveAccountSecret: mockEffect(state.save),
 }))
 import { saveSecret } from './account-mutations.ts'
 const data = {

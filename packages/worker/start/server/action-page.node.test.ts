@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
@@ -34,19 +35,19 @@ vi.mock('@tanstack/react-start/server', () => ({
 	setResponseHeader: state.header,
 }))
 vi.mock('../../src/app/handlers/verify-email.ts', () => ({
-	executeVerifyEmail: state.operation,
+	executeVerifyEmail: mockEffect(state.operation),
 }))
 vi.mock('../../src/app/handlers/verify-email-change.ts', () => ({
-	executeVerifyEmailChange: state.operation,
+	executeVerifyEmailChange: mockEffect(state.operation),
 }))
 vi.mock('../../src/app/handlers/verify-email-claim-release.ts', () => ({
-	executeVerifyEmailClaimRelease: state.operation,
+	executeVerifyEmailClaimRelease: mockEffect(state.operation),
 }))
 vi.mock('../../src/app/handlers/verify-email-destination.ts', () => ({
-	executeVerifyEmailDestination: state.operation,
+	executeVerifyEmailDestination: mockEffect(state.operation),
 }))
 vi.mock('../../src/app/handlers/unsubscribe-tips.ts', () => ({
-	executeUnsubscribeTips: state.operation,
+	executeUnsubscribeTips: mockEffect(state.operation),
 }))
 import {
 	loadVerifyEmail,

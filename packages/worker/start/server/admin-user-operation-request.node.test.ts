@@ -33,12 +33,12 @@ vi.mock('./mutation-context.ts', () => ({
 	),
 }))
 vi.mock('../../src/admin/users-operations.ts', () => ({
-	assignAdminUserRole: state.write,
-	removeAdminUserRole: state.write,
-	setAdminUserSuspension: state.write,
+	assignAdminUserRole: mockEffect(state.write),
+	removeAdminUserRole: mockEffect(state.write),
+	setAdminUserSuspension: mockEffect(state.write),
 }))
 vi.mock('../../src/admin/system-email-operations.ts', () => ({
-	deleteAdminSystemEmail: state.write,
+	deleteAdminSystemEmail: mockEffect(state.write),
 }))
 import {
 	assignAdminUserRole,
