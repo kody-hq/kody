@@ -129,7 +129,9 @@ function workerSourceFiles(dir = workerSrc): Array<string> {
 	return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
 		const path = join(dir, entry.name)
 		if (entry.isDirectory()) {
-			return entry.name === 'test-support' ? [] : workerSourceFiles(path)
+			return entry.name === 'test-support' || entry.name.startsWith('.')
+				? []
+				: workerSourceFiles(path)
 		}
 		if (!/\.tsx?$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name)) {
 			return []
