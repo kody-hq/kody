@@ -4,6 +4,10 @@
  * Shared by `/account/secrets.json` (`device_start` / `device_poll`) and MCP
  * `integrationDeviceConnectStart` / `integrationDeviceConnectPoll`.
  */
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
@@ -66,7 +70,9 @@ export type DeviceConnectPollInput = {
 	fetchImpl?: typeof fetch
 	nowMs?: number
 	/** Re-checks the caller may still persist this session right before tokens land. */
-	authorizePersist?: (session: DevicePollSuccess['session']) => Promise<void>
+	authorizePersist?: (
+		session: DevicePollSuccess['session'],
+	) => Effect.Effect<void, unknown> | Promise<void>
 }
 
 export type DeviceConnectPollApproved = {
@@ -86,12 +92,14 @@ export type DeviceConnectPollResult =
 	| DevicePollFailure
 	| { ok: false; status: 'persist_failed'; error: string; httpStatus: number }
 
-export async function startIntegrationDeviceConnect(
+export const startIntegrationDeviceConnect = Effect.fn(
+	'integrations.device-connect.startIntegrationDeviceConnect',
+)(function* (
 	input: DeviceConnectStartInput,
-): Promise<DeviceConnectStartResult> {
+): Effect.fn.Return<DeviceConnectStartResult, unknown> {
 	const platformAppSlug = input.platformAppSlug?.trim() || null
 	const platformApp = platformAppSlug
-		? await getAvailablePlatformApp({
+		? yield* getAvailablePlatformApp({
 				env: input.env,
 				slug: platformAppSlug,
 			})
@@ -156,9 +164,11 @@ export async function startIntegrationDeviceConnect(
 		}
 	}
 	if (platformApp) {
-		try {
-			assertScopesAllowedForPlatformApp(platformApp, scopes)
-		} catch (error) {
+		const scopeCheck = yield* Effect.exit(
+			Effect.try(() => assertScopesAllowedForPlatformApp(platformApp, scopes)),
+		)
+		if (Exit.isFailure(scopeCheck)) {
+			const error = Cause.squash(scopeCheck.cause)
 			return {
 				ok: false,
 				error:
@@ -176,13 +186,13 @@ export async function startIntegrationDeviceConnect(
 	})
 	let clientSecret: string | null = null
 	if (platformApp) {
-		clientSecret = await getPlatformOauthAppClientSecret({
+		clientSecret = yield* getPlatformOauthAppClientSecret({
 			db: input.env.APP_DB,
 			env: input.env,
 			slug: platformApp.slug,
 		})
 	} else {
-		clientSecret = await resolveTokenEndpointClientSecret({
+		clientSecret = yield* resolveTokenEndpointClientSecret({
 			env: input.env,
 			userId: ownerId,
 			provider,
@@ -193,7 +203,7 @@ export async function startIntegrationDeviceConnect(
 		})
 	}
 
-	return startDeviceAuthorization({
+	return yield* startDeviceAuthorization({
 		env: input.env,
 		userId: ownerId,
 		deviceAuthorizationUrl,
@@ -221,11 +231,13 @@ export async function startIntegrationDeviceConnect(
 			: { liveConnectionGuard: input.liveConnectionGuard }),
 		fetchImpl: input.fetchImpl,
 	})
-}
+})
 
-export async function pollIntegrationDeviceConnect(
+export const pollIntegrationDeviceConnect = Effect.fn(
+	'integrations.device-connect.pollIntegrationDeviceConnect',
+)(function* (
 	input: DeviceConnectPollInput,
-): Promise<DeviceConnectPollResult> {
+): Effect.fn.Return<DeviceConnectPollResult, unknown> {
 	const sessionId = input.sessionId.trim()
 	if (!sessionId) {
 		return {
@@ -241,7 +253,7 @@ export async function pollIntegrationDeviceConnect(
 	})
 
 	// Completion receipt: persist already succeeded; a lost response retries here.
-	const existing = await loadDevicePendingSession({
+	const existing = yield* loadDevicePendingSession({
 		env: input.env,
 		userId: ownerId,
 		sessionId,
@@ -260,7 +272,7 @@ export async function pollIntegrationDeviceConnect(
 		}
 	}
 
-	const polled = await pollDeviceAuthorization({
+	const polled = yield* pollDeviceAuthorization({
 		env: input.env,
 		userId: ownerId,
 		sessionId,
@@ -270,7 +282,7 @@ export async function pollIntegrationDeviceConnect(
 	if (!polled.ok || polled.status !== 'approved') {
 		// Concurrent poll may have persisted and written a completion receipt
 		// while this request was at the provider (e.g. expired_token race).
-		const after = await loadDevicePendingSession({
+		const after = yield* loadDevicePendingSession({
 			env: input.env,
 			userId: ownerId,
 			sessionId,
@@ -293,7 +305,7 @@ export async function pollIntegrationDeviceConnect(
 	}
 
 	const platformApp = polled.session.platformAppSlug
-		? await getAvailablePlatformApp({
+		? yield* getAvailablePlatformApp({
 				env: input.env,
 				slug: polled.session.platformAppSlug,
 			})
@@ -307,10 +319,16 @@ export async function pollIntegrationDeviceConnect(
 		}
 	}
 
-	if (!platformApp) await input.authorizePersist?.(polled.session)
-	let persisted: Awaited<ReturnType<typeof persistConnectOauthTokens>>
-	try {
-		persisted = await persistConnectOauthTokens({
+	if (!platformApp && input.authorizePersist) {
+		const authResult = input.authorizePersist(polled.session)
+		if (Effect.isEffect(authResult)) {
+			yield* authResult
+		} else {
+			yield* legacy('device-connect.authorizePersist', () => authResult)
+		}
+	}
+	const persistedExit = yield* Effect.exit(
+		persistConnectOauthTokens({
 			env: input.env,
 			request: input.request,
 			mcpUser: input.mcpUser,
@@ -335,8 +353,10 @@ export async function pollIntegrationDeviceConnect(
 					? null
 					: polled.clientSecret,
 			liveConnectionGuard: polled.session.liveConnectionGuard,
-		})
-	} catch (error) {
+		}),
+	)
+	if (Exit.isFailure(persistedExit)) {
+		const error = Cause.squash(persistedExit.cause)
 		// Leave the approved session in KV so a retry poll can re-read tokens.
 		return {
 			ok: false,
@@ -348,6 +368,7 @@ export async function pollIntegrationDeviceConnect(
 			httpStatus: 500,
 		}
 	}
+	const persisted = persistedExit.value
 	if (!persisted.ok) {
 		// Leave the approved session in KV so a retry poll can re-read tokens.
 		return {
@@ -368,21 +389,20 @@ export async function pollIntegrationDeviceConnect(
 		nextSteps: persisted.nextSteps,
 	}
 	// Receipt is best-effort: credentials are already saved.
-	try {
-		await completeDevicePendingSession({
-			env: input.env,
-			userId: ownerId,
-			sessionId,
-			completion: {
-				refreshTokenSaved: approved.refreshTokenSaved,
-				allowedHosts: approved.allowedHosts,
-				hostApprovalLinks: approved.hostApprovalLinks,
-				integrationName: approved.integrationName,
-				nextSteps: approved.nextSteps,
-			},
-		})
-	} catch {
+	yield* completeDevicePendingSession({
+		env: input.env,
+		userId: ownerId,
+		sessionId,
+		completion: {
+			refreshTokenSaved: approved.refreshTokenSaved,
+			allowedHosts: approved.allowedHosts,
+			hostApprovalLinks: approved.hostApprovalLinks,
+			integrationName: approved.integrationName,
+			nextSteps: approved.nextSteps,
+		},
+	}).pipe(
 		// Ignore — caller already has the approved result.
-	}
+		Effect.catch(() => Effect.void),
+	)
 	return approved
-}
+})

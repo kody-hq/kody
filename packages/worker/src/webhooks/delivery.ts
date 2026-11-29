@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { planEnablementRuns } from '#worker/enablements/run-gate.ts'
 import { buildJsonErrorResponse } from '#worker/package-invocations/responses.ts'
@@ -89,23 +92,30 @@ export const webhookAckOwnerStartedLimit = 4
  * {@link webhookAckOwnerStartedLimit} other deliveries started. Returns false
  * when the owner is at the limit; the row is left as it was. Never throws.
  */
-export async function startAckWebhookDeliveryAttempt(input: {
+export const startAckWebhookDeliveryAttempt = Effect.fn(
+	'webhooks.delivery.startAckWebhookDeliveryAttempt',
+)(function* (input: {
 	env: Env
 	delivery: AckWebhookDelivery
 	attempts?: number
-}): Promise<boolean> {
-	const handle = await ackWebhookDeliveryRunHandle({
+}): Effect.fn.Return<boolean, unknown> {
+	const handle = yield* ackWebhookDeliveryRunHandle({
 		...input,
 		state: 'started',
 	})
-	const { started } = await startWebhookDeliveryAttemptRecord({
-		env: input.env,
-		handle,
-		staleAfter: new Date(Date.now() + webhookAckStartedHoldMs).toISOString(),
-		limit: webhookAckOwnerStartedLimit,
-	})
+	const nowMs = yield* Clock.currentTimeMillis
+	const { started } = yield* legacy(
+		'run-records.startWebhookDeliveryAttemptRecord',
+		() =>
+			startWebhookDeliveryAttemptRecord({
+				env: input.env,
+				handle,
+				staleAfter: new Date(nowMs + webhookAckStartedHoldMs).toISOString(),
+				limit: webhookAckOwnerStartedLimit,
+			}),
+	)
 	return started
-}
+})
 
 /**
  * Write an ack delivery's in-flight state onto its run row (id = deliveryId),
@@ -113,7 +123,9 @@ export async function startAckWebhookDeliveryAttempt(input: {
  * it. `accepted` inserts the row; later states update it and extend its hold.
  * A row that already finished is left alone. Never throws.
  */
-async function ackWebhookDeliveryRunHandle(input: {
+const ackWebhookDeliveryRunHandle = Effect.fn(
+	'webhooks.delivery.ackWebhookDeliveryRunHandle',
+)(function* (input: {
 	env: Env
 	delivery: AckWebhookDelivery
 	state: WebhookDeliveryInFlightState
@@ -123,11 +135,11 @@ async function ackWebhookDeliveryRunHandle(input: {
 }) {
 	const { delivery } = input
 	const request = input.enablement
-		? await webhookRequestForEnablement({
+		? yield* webhookRequestForEnablement({
 				env: input.env,
 				endpoint: delivery.endpoint,
 				enablement: input.enablement,
-			}).catch(() => null)
+			}).pipe(Effect.catch(() => Effect.succeed(null)))
 		: null
 	return createRunRecordHandle({
 		env: input.env,
@@ -149,9 +161,11 @@ async function ackWebhookDeliveryRunHandle(input: {
 			},
 		}),
 	})
-}
+})
 
-export async function markAckWebhookDelivery(input: {
+export const markAckWebhookDelivery = Effect.fn(
+	'webhooks.delivery.markAckWebhookDelivery',
+)(function* (input: {
 	env: Env
 	delivery: AckWebhookDelivery
 	state: WebhookDeliveryInFlightState
@@ -159,18 +173,25 @@ export async function markAckWebhookDelivery(input: {
 	attempts?: number
 	lastError?: string | null
 	enablement?: EnablementRun
-}): Promise<boolean> {
-	const handle = await ackWebhookDeliveryRunHandle(input)
-	const started = await ensureRunRecordStarted({
-		env: input.env,
-		handle,
-		staleAfter: new Date(Date.now() + input.holdMs).toISOString(),
-	})
+}): Effect.fn.Return<boolean, unknown> {
+	const handle = yield* ackWebhookDeliveryRunHandle(input)
+	const nowMs = yield* Clock.currentTimeMillis
+	const started = yield* legacy('run-records.ensureRunRecordStarted', () =>
+		ensureRunRecordStarted({
+			env: input.env,
+			handle,
+			staleAfter: new Date(nowMs + input.holdMs).toISOString(),
+		}),
+	)
 	if (!started || input.state === 'accepted') return started
-	return await updateRunningRunRecordMetadata({ env: input.env, handle })
-}
+	return yield* legacy('run-records.updateRunningRunRecordMetadata', () =>
+		updateRunningRunRecordMetadata({ env: input.env, handle }),
+	)
+})
 
-export async function recordWebhookDelivery(input: {
+export const recordWebhookDelivery = Effect.fn(
+	'webhooks.delivery.recordWebhookDelivery',
+)(function* (input: {
 	env: Env
 	endpoint: WebhookDeliveryEndpoint
 	kodyId: string
@@ -217,87 +238,94 @@ export async function recordWebhookDelivery(input: {
 			: null
 	const request =
 		input.request ??
-		(await resolveWebhookDeliveryRequest({
+		(yield* resolveWebhookDeliveryRequest({
 			env: input.env,
 			endpoint: input.endpoint,
 		}))
 	const invocationId = input.invocationId ?? crypto.randomUUID()
-	const record = await recordRunRecord({
-		env: input.env,
-		userId: input.endpoint.userId,
-		request,
-		id: invocationId,
-		context: webhookDeliveryRunContext({
-			endpoint: input.endpoint,
-			kodyId: input.kodyId,
-			invocationId,
-			metadata: {
-				httpStatus: input.httpStatus,
-				payloadBytes: input.payloadBytes,
-				outcome: input.outcome,
-				state: webhookDeliveryStateByOutcome[input.outcome],
-				...(input.attempts ? { attempts: input.attempts } : {}),
-				...(input.receivedAt ? { receivedAt: input.receivedAt } : {}),
-				...(input.invocationErrorCode
-					? { invocationErrorCode: input.invocationErrorCode }
-					: {}),
-				...(input.synthetic === true ? { synthetic: true } : {}),
-			},
+	const record = yield* legacy('run-records.recordRunRecord', () =>
+		recordRunRecord({
+			env: input.env,
+			userId: input.endpoint.userId,
+			request,
+			id: invocationId,
+			context: webhookDeliveryRunContext({
+				endpoint: input.endpoint,
+				kodyId: input.kodyId,
+				invocationId,
+				metadata: {
+					httpStatus: input.httpStatus,
+					payloadBytes: input.payloadBytes,
+					outcome: input.outcome,
+					state: webhookDeliveryStateByOutcome[input.outcome],
+					...(input.attempts ? { attempts: input.attempts } : {}),
+					...(input.receivedAt ? { receivedAt: input.receivedAt } : {}),
+					...(input.invocationErrorCode
+						? { invocationErrorCode: input.invocationErrorCode }
+						: {}),
+					...(input.synthetic === true ? { synthetic: true } : {}),
+				},
+			}),
+			status,
+			error: failure?.error ?? input.error ?? undefined,
+			result: input.result,
+			logs:
+				failure?.log != null
+					? [...(input.logs ?? []), failure.log]
+					: input.logs,
+			startedAt: input.startedAt,
+			waitUntil: input.waitUntil,
 		}),
-		status,
-		error: failure?.error ?? input.error ?? undefined,
-		result: input.result,
-		logs:
-			failure?.log != null ? [...(input.logs ?? []), failure.log] : input.logs,
-		startedAt: input.startedAt,
-		waitUntil: input.waitUntil,
-	})
+	)
 	if (!record && input.requirePersistence) {
-		throw new Error('Webhook delivery record was not persisted.')
+		return yield* Effect.fail(
+			new Error('Webhook delivery record was not persisted.'),
+		)
 	}
 	return record
-}
+})
 
 /**
  * Request for a webhook delivery run. Prefer an enablement the caller already
  * chose (the one that invoked); only re-plan when recording a delivery that
  * never invoked (rejects, missing payload).
  */
-async function resolveWebhookDeliveryRequest(input: {
+const resolveWebhookDeliveryRequest = Effect.fn(
+	'webhooks.delivery.resolveWebhookDeliveryRequest',
+)(function* (input: {
 	env: Env
 	endpoint: Pick<WebhookEndpointRecord, 'id' | 'userId' | 'packageId'>
 	enablement?: EnablementRun | null
-}): Promise<RequestContext | null> {
-	try {
+}): Effect.fn.Return<RequestContext | null, never> {
+	return yield* Effect.gen(function* () {
 		const enablement =
 			input.enablement ??
-			(
-				await planEnablementRuns({
+			(yield* legacy('enablements.planEnablementRuns', () =>
+				planEnablementRuns({
 					env: input.env,
 					orgId: input.endpoint.userId,
 					packageId: input.endpoint.packageId,
 					trigger: { kind: 'webhook', instanceId: input.endpoint.id },
-				})
-			).runs[0]
+				}),
+			)).runs[0]
 		if (!enablement) return null
-		return await webhookRequestForEnablement({
+		return yield* webhookRequestForEnablement({
 			env: input.env,
 			endpoint: input.endpoint,
 			enablement,
 		})
-	} catch {
-		return null
-	}
-}
+	}).pipe(Effect.catch(() => Effect.succeed(null)))
+})
 
-async function webhookRequestForEnablement(input: {
+const webhookRequestForEnablement = Effect.fn(
+	'webhooks.delivery.webhookRequestForEnablement',
+)(function* (input: {
 	env: Env
 	endpoint: Pick<WebhookEndpointRecord, 'id' | 'userId'>
 	enablement: EnablementRun
-}): Promise<RequestContext> {
-	const user = await resolveBackgroundMcpUser(
-		input.env.APP_DB,
-		input.endpoint.userId,
+}): Effect.fn.Return<RequestContext, unknown> {
+	const user = yield* legacy('identity.resolveBackgroundMcpUser', () =>
+		resolveBackgroundMcpUser(input.env.APP_DB, input.endpoint.userId),
 	)
 	return deriveRequestContext({
 		user,
@@ -307,7 +335,7 @@ async function webhookRequestForEnablement(input: {
 			enablement: input.enablement,
 		},
 	})
-}
+})
 
 export function describeWebhookDeliveryFailure(input: {
 	error: string | null
@@ -422,18 +450,22 @@ export type WebhookInvocationDispatch = PackageInvocationResponse & {
  * enablement (paused, off, or never approved) nothing runs and the delivery
  * fails with 409 `enablement_not_on`, carrying the approval link.
  */
-export async function dispatchWebhookInvocation(
+export const dispatchWebhookInvocation = Effect.fn(
+	'webhooks.delivery.dispatchWebhookInvocation',
+)(function* (
 	input: WebhookInvocationInput,
-): Promise<WebhookInvocationDispatch> {
-	const plan = await planEnablementRuns({
-		env: input.env,
-		orgId: input.endpoint.userId,
-		packageId: input.endpoint.packageId,
-		trigger: { kind: 'webhook', instanceId: input.endpoint.id },
-	})
+): Effect.fn.Return<WebhookInvocationDispatch, unknown> {
+	const plan = yield* legacy('enablements.planEnablementRuns', () =>
+		planEnablementRuns({
+			env: input.env,
+			orgId: input.endpoint.userId,
+			packageId: input.endpoint.packageId,
+			trigger: { kind: 'webhook', instanceId: input.endpoint.id },
+		}),
+	)
 	const [run] = plan.runs
 	if (!run) {
-		const notOn = await describeWebhookNotOn({
+		const notOn = yield* describeWebhookNotOn({
 			env: input.env,
 			baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
 			endpoint: input.endpoint,
@@ -453,57 +485,61 @@ export async function dispatchWebhookInvocation(
 			request: null,
 		}
 	}
-	const request = await webhookRequestForEnablement({
+	const request = yield* webhookRequestForEnablement({
 		env: input.env,
 		endpoint: input.endpoint,
 		enablement: run,
-	}).catch(() => null)
-	const response = await invokeWebhookExport(
+	}).pipe(Effect.catch(() => Effect.succeed(null)))
+	const response = yield* invokeWebhookExport(
 		input,
 		run,
 		`${input.idempotencyKey}:enablement:${run.id}`,
 	)
 	return { ...response, request }
-}
+})
 
-async function invokeWebhookExport(
-	input: WebhookInvocationInput,
-	enablement: EnablementRun,
-	idempotencyKey: string,
-) {
-	return await invokePackageExport({
-		env: input.env,
-		baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
-		token: {
-			tokenId: `internal:webhook:${input.endpoint.id}`,
-			userId: input.endpoint.userId,
-			packageId: input.endpoint.packageId,
-			exportNames: [input.exportName],
-			request: {
-				kind: 'webhook',
-				sourceId: input.endpoint.id,
-				enablement,
-			},
-		},
-		request: {
-			packageIdOrKodyId: input.endpoint.packageId,
-			exportName: input.exportName,
-			params: input.params,
-			idempotencyKey,
-			...(input.idempotencyParamsHash === 'ignore'
-				? { idempotencyParamsHash: 'ignore' as const }
-				: {}),
-			...(input.idempotencyHashParams
-				? { idempotencyHashParams: input.idempotencyHashParams }
-				: {}),
-			...(input.claimOwner ? { claimOwner: input.claimOwner } : {}),
-			source: 'webhook',
-			topic: `webhook:${input.packageKodyId}:${input.endpoint.webhookName}`,
-		},
-		executionTarget: { kind: 'webhook', name: input.endpoint.webhookName },
-		...(input.signal ? { signal: input.signal } : {}),
-		...(input.executorTimeoutMs === undefined
-			? {}
-			: { executorTimeoutMs: input.executorTimeoutMs }),
-	})
-}
+const invokeWebhookExport = Effect.fn('webhooks.delivery.invokeWebhookExport')(
+	function* (
+		input: WebhookInvocationInput,
+		enablement: EnablementRun,
+		idempotencyKey: string,
+	) {
+		return yield* legacy('package-invocations.invokePackageExport', () =>
+			invokePackageExport({
+				env: input.env,
+				baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
+				token: {
+					tokenId: `internal:webhook:${input.endpoint.id}`,
+					userId: input.endpoint.userId,
+					packageId: input.endpoint.packageId,
+					exportNames: [input.exportName],
+					request: {
+						kind: 'webhook',
+						sourceId: input.endpoint.id,
+						enablement,
+					},
+				},
+				request: {
+					packageIdOrKodyId: input.endpoint.packageId,
+					exportName: input.exportName,
+					params: input.params,
+					idempotencyKey,
+					...(input.idempotencyParamsHash === 'ignore'
+						? { idempotencyParamsHash: 'ignore' as const }
+						: {}),
+					...(input.idempotencyHashParams
+						? { idempotencyHashParams: input.idempotencyHashParams }
+						: {}),
+					...(input.claimOwner ? { claimOwner: input.claimOwner } : {}),
+					source: 'webhook',
+					topic: `webhook:${input.packageKodyId}:${input.endpoint.webhookName}`,
+				},
+				executionTarget: { kind: 'webhook', name: input.endpoint.webhookName },
+				...(input.signal ? { signal: input.signal } : {}),
+				...(input.executorTimeoutMs === undefined
+					? {}
+					: { executorTimeoutMs: input.executorTimeoutMs }),
+			}),
+		)
+	},
+)

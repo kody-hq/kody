@@ -1,4 +1,6 @@
-import { mapWithConcurrency } from '#worker/concurrency.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { kv } from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -89,13 +91,15 @@ export function classifyWebhookAuthRegression(input: {
 	return null
 }
 
-export async function checkWebhookAuthRegressionsAndAlert(input: {
+export const checkWebhookAuthRegressionsAndAlert = Effect.fn(
+	'webhooks.auth-regression-alert.checkWebhookAuthRegressionsAndAlert',
+)(function* (input: {
 	env: Env
 	now?: Date
 	minStreak?: number
 	cooldownMinutes?: number
-}): Promise<WebhookAuthRegressionResult> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<WebhookAuthRegressionResult, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const minStreak = input.minStreak ?? webhookAuthRegressionMinStreak
 	const cooldownMinutes =
 		input.cooldownMinutes ?? webhookAuthRegressionCooldownMinutes
@@ -106,18 +110,17 @@ export async function checkWebhookAuthRegressionsAndAlert(input: {
 		now.getTime() - webhookAuthRegressionLookbackDays * 24 * 60 * 60_000,
 	).toISOString()
 
-	const owners = await listWebhookOwners({
+	const owners = yield* listWebhookOwners({
 		db: input.env.APP_DB,
 		scope: 'live',
 	})
 	let ownersFailed = 0
 	let candidates = 0
-	const perOwner = await mapWithConcurrency(
+	const perOwner = yield* Effect.forEach(
 		owners,
-		webhookOwnerScanConcurrency,
-		async (owner) => {
-			try {
-				const recent = await readWebhookDeliveries({
+		(owner) =>
+			Effect.gen(function* () {
+				const recent = yield* readWebhookDeliveries({
 					env: input.env,
 					ownerId: owner.ownerId,
 					filter: { status: 'error', since: recentSince },
@@ -135,7 +138,7 @@ export async function checkWebhookAuthRegressionsAndAlert(input: {
 					// shares both with the endpoint it replaced.
 					const isSameEndpoint = (delivery: WebhookDelivery) =>
 						delivery.endpointKey === sample.endpointKey
-					const history = await readWebhookDeliveries({
+					const history = yield* readWebhookDeliveries({
 						env: input.env,
 						ownerId: owner.ownerId,
 						filter: {
@@ -155,15 +158,19 @@ export async function checkWebhookAuthRegressionsAndAlert(input: {
 					if (regression) found.push(regression)
 				}
 				return found
-			} catch (error) {
-				ownersFailed += 1
-				console.warn('webhook-auth-regression-owner-failed', {
-					ownerId: owner.ownerId,
-					error,
-				})
-				return []
-			}
-		},
+			}).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						ownersFailed += 1
+						console.warn('webhook-auth-regression-owner-failed', {
+							ownerId: owner.ownerId,
+							error,
+						})
+						return [] as Array<WebhookAuthRegression>
+					}),
+				),
+			),
+		{ concurrency: webhookOwnerScanConcurrency },
 	)
 	const regressions = perOwner.flat()
 
@@ -171,15 +178,20 @@ export async function checkWebhookAuthRegressionsAndAlert(input: {
 	let cooldown = 0
 	for (const regression of regressions) {
 		const kvKey = `${webhookAuthRegressionKvKeyPrefix}${regression.endpointKey}`
-		if (await isOnCooldown({ env: input.env, kvKey, now, cooldownMinutes })) {
+		if (yield* isOnCooldown({ env: input.env, kvKey, now, cooldownMinutes })) {
 			cooldown += 1
 			continue
 		}
 		reportWebhookAuthRegression(regression)
 		alerted += 1
-		await input.env.BUNDLE_ARTIFACTS_KV?.put(kvKey, String(now.getTime()), {
-			expirationTtl: (cooldownMinutes + 60) * 60,
-		})
+		const kvBinding = input.env.BUNDLE_ARTIFACTS_KV
+		if (kvBinding) {
+			yield* kv('webhooks.auth-regression-alert.putCooldown', () =>
+				kvBinding.put(kvKey, String(now.getTime()), {
+					expirationTtl: (cooldownMinutes + 60) * 60,
+				}),
+			)
+		}
 	}
 
 	return {
@@ -190,7 +202,7 @@ export async function checkWebhookAuthRegressionsAndAlert(input: {
 		alerted,
 		cooldown,
 	}
-}
+})
 
 function reportWebhookAuthRegression(regression: WebhookAuthRegression) {
 	const label = `${regression.ownerSlug ?? regression.ownerId}/${regression.packageKodyId ?? regression.packageId ?? '?'}/${regression.webhookName ?? '?'}`
@@ -207,23 +219,32 @@ function reportWebhookAuthRegression(regression: WebhookAuthRegression) {
 	})
 }
 
-async function isOnCooldown(input: {
-	env: Env
-	kvKey: string
-	now: Date
-	cooldownMinutes: number
-}) {
-	const kv = input.env.BUNDLE_ARTIFACTS_KV
-	if (!kv) return false
-	try {
-		const lastSentMs = Number(await kv.get(input.kvKey))
-		return (
-			Number.isFinite(lastSentMs) &&
-			lastSentMs > 0 &&
-			input.now.getTime() - lastSentMs < input.cooldownMinutes * 60_000
+const isOnCooldown = Effect.fn('webhooks.auth-regression-alert.isOnCooldown')(
+	function* (input: {
+		env: Env
+		kvKey: string
+		now: Date
+		cooldownMinutes: number
+	}) {
+		const kvBinding = input.env.BUNDLE_ARTIFACTS_KV
+		if (!kvBinding) return false
+		return yield* kv('webhooks.auth-regression-alert.getCooldown', () =>
+			kvBinding.get(input.kvKey),
+		).pipe(
+			Effect.map((raw) => {
+				const lastSentMs = Number(raw)
+				return (
+					Number.isFinite(lastSentMs) &&
+					lastSentMs > 0 &&
+					input.now.getTime() - lastSentMs < input.cooldownMinutes * 60_000
+				)
+			}),
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.debug('webhook-auth-regression-cooldown-read-failed', error)
+					return false
+				}),
+			),
 		)
-	} catch (error) {
-		console.debug('webhook-auth-regression-cooldown-read-failed', error)
-		return false
-	}
-}
+	},
+)

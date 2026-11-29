@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -8,13 +9,26 @@ import {
 	tinyPngBytes,
 	tinyWebpBytes,
 } from '#worker/test-support/images-binding.ts'
-import { getOauthAppBySlug } from './repo.ts'
-import { upsertOauthAppWithoutConnection } from './service.ts'
+import { getOauthAppBySlug as getOauthAppBySlugEffect } from './repo.ts'
+import { upsertOauthAppWithoutConnection as upsertOauthAppWithoutConnectionEffect } from './service.ts'
 import { shouldFetchUserOauthAppFavicon } from './user-oauth-app-favicon.ts'
 import {
-	loadFittedUserOauthAppLogo,
-	setUserOauthAppLogo,
+	loadFittedUserOauthAppLogo as loadFittedUserOauthAppLogoEffect,
+	setUserOauthAppLogo as setUserOauthAppLogoEffect,
 } from './user-oauth-app-logo.ts'
+
+const getOauthAppBySlug = (
+	...args: Parameters<typeof getOauthAppBySlugEffect>
+) => Effect.runPromise(getOauthAppBySlugEffect(...args))
+const upsertOauthAppWithoutConnection = (
+	...args: Parameters<typeof upsertOauthAppWithoutConnectionEffect>
+) => Effect.runPromise(upsertOauthAppWithoutConnectionEffect(...args))
+const loadFittedUserOauthAppLogo = (
+	...args: Parameters<typeof loadFittedUserOauthAppLogoEffect>
+) => Effect.runPromise(loadFittedUserOauthAppLogoEffect(...args))
+const setUserOauthAppLogo = (
+	...args: Parameters<typeof setUserOauthAppLogoEffect>
+) => Effect.runPromise(setUserOauthAppLogoEffect(...args))
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 

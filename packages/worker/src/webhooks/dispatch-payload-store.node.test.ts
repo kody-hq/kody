@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import {
@@ -9,11 +10,21 @@ import {
 	withSpilledWebhookDispatchPayload,
 } from './dispatch-queue-producer.ts'
 import {
-	deleteWebhookDispatchPayload,
-	hydrateWebhookDispatchQueueMessage,
-	storeWebhookDispatchPayload,
+	deleteWebhookDispatchPayload as deleteWebhookDispatchPayloadEffect,
+	hydrateWebhookDispatchQueueMessage as hydrateWebhookDispatchQueueMessageEffect,
+	storeWebhookDispatchPayload as storeWebhookDispatchPayloadEffect,
 	webhookDispatchPayloadTtlSeconds,
 } from './dispatch-payload-store.ts'
+
+const deleteWebhookDispatchPayload = (
+	...args: Parameters<typeof deleteWebhookDispatchPayloadEffect>
+) => Effect.runPromise(deleteWebhookDispatchPayloadEffect(...args))
+const hydrateWebhookDispatchQueueMessage = (
+	...args: Parameters<typeof hydrateWebhookDispatchQueueMessageEffect>
+) => Effect.runPromise(hydrateWebhookDispatchQueueMessageEffect(...args))
+const storeWebhookDispatchPayload = (
+	...args: Parameters<typeof storeWebhookDispatchPayloadEffect>
+) => Effect.runPromise(storeWebhookDispatchPayloadEffect(...args))
 
 function createKv(initial: Record<string, string> = {}) {
 	const values = new Map(Object.entries(initial))

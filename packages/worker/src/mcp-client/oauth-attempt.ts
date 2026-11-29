@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import { durableObject } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	authorizationServerOriginFromDiscovery,
 	discoveryMatchesAttemptAuthorizationServerOrigin,
@@ -142,7 +146,7 @@ export function buildMcpOAuthAttemptIdentity(input: {
 		authorizationServerOrigin: authorizationServerOriginFromDiscovery(
 			input.discovery,
 		),
-		createdAt: input.createdAt ?? Date.now(),
+		createdAt: input.createdAt ?? DateTime.toEpochMillis(DateTime.nowUnsafe()),
 	}
 }
 
@@ -199,53 +203,64 @@ type McpOAuthAttemptStorage = {
 	delete(key: string | Array<string>): Promise<unknown>
 }
 
-export async function readMcpOAuthAttemptIdentity(
-	storage: McpOAuthAttemptStorage,
-	serverId: string,
-) {
-	return parseMcpOAuthAttemptIdentity(
-		await storage.get(mcpOAuthAttemptStorageKey(serverId)),
+export const readMcpOAuthAttemptIdentity = Effect.fn(
+	'mcp-client.oauth-attempt.readMcpOAuthAttemptIdentity',
+)(function* (storage: McpOAuthAttemptStorage, serverId: string) {
+	const value = yield* durableObject(
+		'mcp-client.oauth-attempt.readMcpOAuthAttemptIdentity',
+		() => storage.get(mcpOAuthAttemptStorageKey(serverId)),
 	)
-}
+	return parseMcpOAuthAttemptIdentity(value)
+})
 
-export async function writeMcpOAuthAttemptIdentity(
+export const writeMcpOAuthAttemptIdentity = Effect.fn(
+	'mcp-client.oauth-attempt.writeMcpOAuthAttemptIdentity',
+)(function* (
 	storage: McpOAuthAttemptStorage,
 	identity: McpOAuthAttemptIdentity,
 ) {
 	// A fresh attempt must not inherit a verified marker from a prior
 	// checkState that never completed saveTokens (or from a re-add that
 	// skipped clearOAuthAuthorizationStorage).
-	await storage.delete(mcpOAuthAttemptVerifiedStorageKey(identity.serverId))
-	await storage.put(mcpOAuthAttemptStorageKey(identity.serverId), identity)
-}
-
-export async function clearMcpOAuthAttemptIdentity(
-	storage: McpOAuthAttemptStorage,
-	serverId: string,
-) {
-	await storage.delete([
-		mcpOAuthAttemptStorageKey(serverId),
-		mcpOAuthAttemptVerifiedStorageKey(serverId),
-	])
-}
-
-export async function markMcpOAuthAttemptVerified(
-	storage: McpOAuthAttemptStorage,
-	serverId: string,
-) {
-	await storage.put(mcpOAuthAttemptVerifiedStorageKey(serverId), {
-		verifiedAt: Date.now(),
-	})
-}
-
-export async function isMcpOAuthAttemptVerified(
-	storage: McpOAuthAttemptStorage,
-	serverId: string,
-) {
-	return (
-		(await storage.get(mcpOAuthAttemptVerifiedStorageKey(serverId))) != null
+	yield* durableObject('mcp-client.oauth-attempt.deleteVerified', () =>
+		storage.delete(mcpOAuthAttemptVerifiedStorageKey(identity.serverId)),
 	)
-}
+	yield* durableObject('mcp-client.oauth-attempt.writeIdentity', () =>
+		storage.put(mcpOAuthAttemptStorageKey(identity.serverId), identity),
+	)
+})
+
+export const clearMcpOAuthAttemptIdentity = Effect.fn(
+	'mcp-client.oauth-attempt.clearMcpOAuthAttemptIdentity',
+)(function* (storage: McpOAuthAttemptStorage, serverId: string) {
+	yield* durableObject('mcp-client.oauth-attempt.clearIdentity', () =>
+		storage.delete([
+			mcpOAuthAttemptStorageKey(serverId),
+			mcpOAuthAttemptVerifiedStorageKey(serverId),
+		]),
+	)
+})
+
+export const markMcpOAuthAttemptVerified = Effect.fn(
+	'mcp-client.oauth-attempt.markMcpOAuthAttemptVerified',
+)(function* (storage: McpOAuthAttemptStorage, serverId: string) {
+	const verifiedAt = yield* Clock.currentTimeMillis
+	yield* durableObject('mcp-client.oauth-attempt.markVerified', () =>
+		storage.put(mcpOAuthAttemptVerifiedStorageKey(serverId), {
+			verifiedAt,
+		}),
+	)
+})
+
+export const isMcpOAuthAttemptVerified = Effect.fn(
+	'mcp-client.oauth-attempt.isMcpOAuthAttemptVerified',
+)(function* (storage: McpOAuthAttemptStorage, serverId: string) {
+	const value = yield* durableObject(
+		'mcp-client.oauth-attempt.isVerified',
+		() => storage.get(mcpOAuthAttemptVerifiedStorageKey(serverId)),
+	)
+	return value != null
+})
 
 export function mcpOAuthAttemptCheckFailure(input?: {
 	serverName?: string | null

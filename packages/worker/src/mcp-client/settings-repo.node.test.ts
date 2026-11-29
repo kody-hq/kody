@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -5,11 +6,24 @@ import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-su
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { stringifyMcpServerLastError } from './oauth-settle-error.ts'
 import {
-	getMcpServerOwnerId,
-	getMcpServerSettingRowById,
-	insertMcpServerSettingRow,
-	updateMcpServerSettingLastErrorRow,
+	getMcpServerOwnerId as getMcpServerOwnerIdEffect,
+	getMcpServerSettingRowById as getMcpServerSettingRowByIdEffect,
+	insertMcpServerSettingRow as insertMcpServerSettingRowEffect,
+	updateMcpServerSettingLastErrorRow as updateMcpServerSettingLastErrorRowEffect,
 } from './settings-repo.ts'
+
+const getMcpServerOwnerId = (
+	...args: Parameters<typeof getMcpServerOwnerIdEffect>
+) => Effect.runPromise(getMcpServerOwnerIdEffect(...args))
+const getMcpServerSettingRowById = (
+	...args: Parameters<typeof getMcpServerSettingRowByIdEffect>
+) => Effect.runPromise(getMcpServerSettingRowByIdEffect(...args))
+const insertMcpServerSettingRow = (
+	...args: Parameters<typeof insertMcpServerSettingRowEffect>
+) => Effect.runPromise(insertMcpServerSettingRowEffect(...args))
+const updateMcpServerSettingLastErrorRow = (
+	...args: Parameters<typeof updateMcpServerSettingLastErrorRowEffect>
+) => Effect.runPromise(updateMcpServerSettingLastErrorRowEffect(...args))
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 

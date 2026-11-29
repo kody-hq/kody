@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { queueSend } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { WebhookExportParams } from './types.ts'
 
@@ -211,9 +213,13 @@ export function getWebhookDispatchQueueMessageBytes(
 	return new TextEncoder().encode(JSON.stringify(message)).byteLength
 }
 
-export async function enqueueWebhookDispatch(input: {
+export const enqueueWebhookDispatch = Effect.fn(
+	'webhooks.dispatch-queue-producer.enqueueWebhookDispatch',
+)(function* (input: {
 	queue: Pick<Queue<WebhookDispatchQueueMessage>, 'send'>
 	message: WebhookDispatchQueueMessage
 }) {
-	await input.queue.send(input.message)
-}
+	yield* queueSend('webhooks.dispatch-queue-producer.enqueue', () =>
+		input.queue.send(input.message),
+	)
+})

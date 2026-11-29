@@ -1,20 +1,46 @@
+import * as Effect from 'effect/Effect'
 import { createHmac } from 'node:crypto'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import {
-	buildWebhookDeliveryIdempotencyKey,
+	buildWebhookDeliveryIdempotencyKey as buildWebhookDeliveryIdempotencyKeyEffect,
 	buildWebhookTimestampBodyPayload,
-	computeWebhookHmacSignature,
-	generateWebhookUrlSecret,
-	hashWebhookUrlSecret,
+	computeWebhookHmacSignature as computeWebhookHmacSignatureEffect,
+	generateWebhookUrlSecret as generateWebhookUrlSecretEffect,
+	hashWebhookUrlSecret as hashWebhookUrlSecretEffect,
 	isWebhookTimestampWithinTolerance,
-	matchWebhookIngressUrlSecret,
+	matchWebhookIngressUrlSecret as matchWebhookIngressUrlSecretEffect,
 	parseWebhookReplayTimestamp,
 	providedWebhookHmacValues,
-	verifyStandardWebhookSignature,
-	verifyWebhookHmacSignature,
-	webhookUrlSecretMatches,
+	verifyStandardWebhookSignature as verifyStandardWebhookSignatureEffect,
+	verifyWebhookHmacSignature as verifyWebhookHmacSignatureEffect,
+	webhookUrlSecretMatches as webhookUrlSecretMatchesEffect,
 } from './crypto.ts'
+
+const buildWebhookDeliveryIdempotencyKey = (
+	...args: Parameters<typeof buildWebhookDeliveryIdempotencyKeyEffect>
+) => Effect.runPromise(buildWebhookDeliveryIdempotencyKeyEffect(...args))
+const computeWebhookHmacSignature = (
+	...args: Parameters<typeof computeWebhookHmacSignatureEffect>
+) => Effect.runPromise(computeWebhookHmacSignatureEffect(...args))
+const generateWebhookUrlSecret = (
+	...args: Parameters<typeof generateWebhookUrlSecretEffect>
+) => Effect.runPromise(generateWebhookUrlSecretEffect(...args))
+const hashWebhookUrlSecret = (
+	...args: Parameters<typeof hashWebhookUrlSecretEffect>
+) => Effect.runPromise(hashWebhookUrlSecretEffect(...args))
+const matchWebhookIngressUrlSecret = (
+	...args: Parameters<typeof matchWebhookIngressUrlSecretEffect>
+) => Effect.runPromise(matchWebhookIngressUrlSecretEffect(...args))
+const verifyStandardWebhookSignature = (
+	...args: Parameters<typeof verifyStandardWebhookSignatureEffect>
+) => Effect.runPromise(verifyStandardWebhookSignatureEffect(...args))
+const verifyWebhookHmacSignature = (
+	...args: Parameters<typeof verifyWebhookHmacSignatureEffect>
+) => Effect.runPromise(verifyWebhookHmacSignatureEffect(...args))
+const webhookUrlSecretMatches = (
+	...args: Parameters<typeof webhookUrlSecretMatchesEffect>
+) => Effect.runPromise(webhookUrlSecretMatchesEffect(...args))
 
 test('Standard Webhooks verifies the raw key and binds the ID, timestamp, and unmodified body', async () => {
 	const key = Buffer.from(Array.from({ length: 32 }, (_, index) => 255 - index))

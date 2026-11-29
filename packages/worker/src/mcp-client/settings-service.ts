@@ -1,3 +1,10 @@
+// effect-edge: PromiseLruCache create callback expects a Promise-returning thunk
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
@@ -123,22 +130,26 @@ function toMetadata(row: McpServerSettingRow): McpServerSettingMetadata {
 	}
 }
 
-export async function listMcpServerSettings(input: {
+export const listMcpServerSettings = Effect.fn(
+	'mcp-client.settings-service.listMcpServerSettings',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
-}): Promise<Array<McpServerSettingMetadata>> {
-	const rows = await listMcpServerSettingRows({
+}): Effect.fn.Return<Array<McpServerSettingMetadata>, unknown> {
+	const rows = yield* listMcpServerSettingRows({
 		db: input.env.APP_DB,
 		userId: input.userId,
 	})
 	return rows.map(toMetadata)
-}
+})
 
-export async function listEnabledMcpServerRefs(input: {
+export const listEnabledMcpServerRefs = Effect.fn(
+	'mcp-client.settings-service.listEnabledMcpServerRefs',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
-}): Promise<Array<EnabledMcpServerRef>> {
-	const rows = await listEnabledMcpServerSettingRows({
+}): Effect.fn.Return<Array<EnabledMcpServerRef>, unknown> {
+	const rows = yield* listEnabledMcpServerSettingRows({
 		db: input.env.APP_DB,
 		userId: input.userId,
 	})
@@ -148,7 +159,7 @@ export async function listEnabledMcpServerRefs(input: {
 		usageMode: row.usage_mode,
 		allowedPackageIds: [...row.allowedPackageIds],
 	}))
-}
+})
 
 export const enabledMcpServerRefsCacheTtlMs = 30_000
 export const enabledMcpServerRefsCacheLimit = 200
@@ -171,27 +182,38 @@ const enabledMcpServerRefsCache = createEnabledMcpServerRefsCache()
  * the MCP hub snapshot cache already uses. Settings UI
  * reads should keep using the uncached functions.
  */
-export function listEnabledMcpServerRefsCached(input: {
+export const listEnabledMcpServerRefsCached = Effect.fn(
+	'mcp-client.settings-service.listEnabledMcpServerRefsCached',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
-}): Promise<ReadonlyArray<EnabledMcpServerRef>> {
-	return enabledMcpServerRefsCache.getOrCreate({
-		cacheKey: input.userId,
-		create: async () => Object.freeze(await listEnabledMcpServerRefs(input)),
-	})
-}
+}): Effect.fn.Return<ReadonlyArray<EnabledMcpServerRef>, unknown> {
+	return yield* legacy('mcp-client.enabledRefsCache.getOrCreate', () =>
+		enabledMcpServerRefsCache.getOrCreate({
+			cacheKey: input.userId,
+			create: () =>
+				runEdge(
+					listEnabledMcpServerRefs(input).pipe(
+						Effect.map((refs) => Object.freeze(refs)),
+					),
+				),
+		}),
+	)
+})
 
-export async function listVisibleEnabledMcpServerRefsCached(input: {
+export const listVisibleEnabledMcpServerRefsCached = Effect.fn(
+	'mcp-client.settings-service.listVisibleEnabledMcpServerRefsCached',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	packageId?: string | null
-}): Promise<ReadonlyArray<McpServerRef>> {
-	const refs = await listEnabledMcpServerRefsCached(input)
+}): Effect.fn.Return<ReadonlyArray<McpServerRef>, unknown> {
+	const refs = yield* listEnabledMcpServerRefsCached(input)
 	return filterEnabledMcpServerRefsForCaller({
 		refs,
 		packageId: input.packageId,
 	})
-}
+})
 
 export function invalidateEnabledMcpServerRefsCache(input: {
 	userId: OwnerId
@@ -217,7 +239,9 @@ const mcpServerSettingNotFoundMessage = 'MCP server setting not found.'
 const mcpServerDuplicateNameMessage =
 	'An MCP server with this name already exists. Pick another name, or call mcpServerList to find the existing server and use mcpServerReconnect or mcpServerRemove as needed.'
 
-export async function addMcpServer(input: {
+export const addMcpServer = Effect.fn(
+	'mcp-client.settings-service.addMcpServer',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	name: string
@@ -233,32 +257,40 @@ export async function addMcpServer(input: {
 	bearerToken?: string | null
 	waitUntil?: (promise: Promise<unknown>) => void
 	audit: OrgAuditWriter | null
-}): Promise<{
-	setting: McpServerSettingMetadata
-	connection: McpServerConnectResult
-}> {
-	const name = validateNameOrThrow(input.name)
+}): Effect.fn.Return<
+	{
+		setting: McpServerSettingMetadata
+		connection: McpServerConnectResult
+	},
+	unknown
+> {
+	const name = yield* Effect.try({
+		try: () => validateNameOrThrow(input.name),
+		catch: (error) => error,
+	})
 	const urlValidation = validateMcpServerUrl(input.url)
 	if (!urlValidation.ok || !urlValidation.url) {
-		throw new McpCallerError(urlValidation.error ?? 'Server URL is invalid.')
+		return yield* Effect.fail(
+			new McpCallerError(urlValidation.error ?? 'Server URL is invalid.'),
+		)
 	}
 	const tokenValidation = normalizeMcpServerBearerToken(input.bearerToken)
 	if (!tokenValidation.ok) {
-		throw new McpCallerError(
-			tokenValidation.error ?? 'Bearer token is invalid.',
+		return yield* Effect.fail(
+			new McpCallerError(tokenValidation.error ?? 'Bearer token is invalid.'),
 		)
 	}
 	const headers = mcpServerAuthorizationHeaders(tokenValidation.authorization)
-	const existing = await getMcpServerSettingRowByName({
+	const existing = yield* getMcpServerSettingRowByName({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name,
 	})
 	if (existing) {
-		throw new McpCallerError(mcpServerDuplicateNameMessage)
+		return yield* Effect.fail(new McpCallerError(mcpServerDuplicateNameMessage))
 	}
 
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const row = {
 		id: crypto.randomUUID(),
 		user_id: input.userId,
@@ -280,9 +312,8 @@ export async function addMcpServer(input: {
 		env: input.env,
 		userId: input.userId,
 	})
-	let connection: McpServerConnectResult
-	try {
-		connection = await hub.addServer({
+	const addExit = yield* Effect.exit(
+		hub.addServer({
 			serverId: row.id,
 			name,
 			url: urlValidation.url,
@@ -292,39 +323,46 @@ export async function addMcpServer(input: {
 				personId: input.personId,
 			}),
 			...(headers ? { headers } : {}),
-		})
-	} catch (error) {
-		const message = getErrorMessage(error)
-		throw new Error(`Unable to connect to MCP server: ${message}`)
+		}),
+	)
+	if (Exit.isFailure(addExit)) {
+		const message = getErrorMessage(Cause.squash(addExit.cause))
+		return yield* Effect.fail(
+			new Error(`Unable to connect to MCP server: ${message}`),
+		)
 	}
-	try {
-		await insertMcpServerSettingRow({ db: input.env.APP_DB, row })
-	} catch (error) {
+	const connection = addExit.value
+	const insertExit = yield* Effect.exit(
+		insertMcpServerSettingRow({ db: input.env.APP_DB, row }),
+	)
+	if (Exit.isFailure(insertExit)) {
 		// Roll back the hub registration so a failed insert does not leave
 		// orphaned connection state (or OAuth data) with no D1 record to
 		// manage it.
-		await hub.removeServer({ serverId: row.id }).catch(() => {})
-		throw error
+		yield* Effect.exit(hub.removeServer({ serverId: row.id }))
+		return yield* Effect.fail(Cause.squash(insertExit.cause))
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
-	await recordCredentialAudit(input.audit, {
-		orgId: input.userId,
-		credential: { id: row.id, kind: 'mcp-server', name },
-		action: credentialAuditActions.created,
-		details: { fields: [] },
-	})
+	yield* legacy('credentials.recordCredentialAudit', () =>
+		recordCredentialAudit(input.audit, {
+			orgId: input.userId,
+			credential: { id: row.id, kind: 'mcp-server', name },
+			action: credentialAuditActions.created,
+			details: { fields: [] },
+		}),
+	)
 	const lastErrorJson = connection.lastError
 		? stringifyMcpServerLastError(connection.lastError)
 		: null
 	if (connection.lastError) {
-		await setMcpServerLastError({
+		yield* setMcpServerLastError({
 			env: input.env,
 			userId: input.userId,
 			id: row.id,
 			lastError: connection.lastError,
 		})
 	}
-	await scheduleMcpServerFaviconFill({
+	yield* scheduleMcpServerFaviconFill({
 		db: input.env.APP_DB,
 		env: input.env,
 		userId: input.userId,
@@ -338,69 +376,88 @@ export async function addMcpServer(input: {
 		}),
 		connection,
 	}
-}
+})
 
-export async function setMcpServerEnabled(input: {
+export const setMcpServerEnabled = Effect.fn(
+	'mcp-client.settings-service.setMcpServerEnabled',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	id: string
 	enabled: boolean
 	audit: OrgAuditWriter | null
-}): Promise<McpServerSettingMetadata> {
-	const existing = await getMcpServerSettingRowById({
+}): Effect.fn.Return<McpServerSettingMetadata, unknown> {
+	const existing = yield* getMcpServerSettingRowById({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		id: input.id,
 	})
 	if (!existing) {
-		throw new McpCallerError(mcpServerSettingNotFoundMessage)
+		return yield* Effect.fail(
+			new McpCallerError(mcpServerSettingNotFoundMessage),
+		)
 	}
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const row = {
 		...existing,
 		enabled: input.enabled,
 		updated_at: now,
 	} satisfies McpServerSettingRow
-	const updated = await updateMcpServerSettingRow({
+	const updated = yield* updateMcpServerSettingRow({
 		db: input.env.APP_DB,
 		row,
 	})
 	if (!updated) {
-		throw new McpCallerError(mcpServerSettingNotFoundMessage)
+		return yield* Effect.fail(
+			new McpCallerError(mcpServerSettingNotFoundMessage),
+		)
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
 	if (Boolean(existing.enabled) !== input.enabled) {
-		await recordCredentialAudit(input.audit, {
-			orgId: input.userId,
-			credential: { id: existing.id, kind: 'mcp-server', name: existing.name },
-			action: credentialAuditActions.enabledChanged,
-			details: {
-				enabled: { before: Boolean(existing.enabled), after: input.enabled },
-				fields: ['enabled'],
-			},
-		})
+		yield* legacy('credentials.recordCredentialAudit', () =>
+			recordCredentialAudit(input.audit, {
+				orgId: input.userId,
+				credential: {
+					id: existing.id,
+					kind: 'mcp-server',
+					name: existing.name,
+				},
+				action: credentialAuditActions.enabledChanged,
+				details: {
+					enabled: { before: Boolean(existing.enabled), after: input.enabled },
+					fields: ['enabled'],
+				},
+			}),
+		)
 	}
 	return toMetadata(row)
-}
+})
 
 /**
  * Renames a saved server in place. Its id stays, so grants, package
  * credential mappings, OAuth state, and history follow.
  */
-export async function renameMcpServer(input: {
+export const renameMcpServer = Effect.fn(
+	'mcp-client.settings-service.renameMcpServer',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	id: string
 	name: string
-}): Promise<McpServerSettingMetadata> {
-	const name = validateNameOrThrow(input.name)
-	const existing = await getMcpServerSettingRowById({
+}): Effect.fn.Return<McpServerSettingMetadata, unknown> {
+	const name = yield* Effect.try({
+		try: () => validateNameOrThrow(input.name),
+		catch: (error) => error,
+	})
+	const existing = yield* getMcpServerSettingRowById({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		id: input.id,
 	})
 	if (!existing) {
-		throw new McpCallerError(mcpServerSettingNotFoundMessage)
+		return yield* Effect.fail(
+			new McpCallerError(mcpServerSettingNotFoundMessage),
+		)
 	}
 	const hub = createMcpClientHubClient({
 		env: input.env,
@@ -408,26 +465,28 @@ export async function renameMcpServer(input: {
 	})
 	if (existing.name === name) {
 		// Repairs the hub label when an earlier rename saved the name first.
-		await hub.renameServer({ serverId: existing.id, name })
+		yield* hub.renameServer({ serverId: existing.id, name })
 		return toMetadata(existing)
 	}
 	if (
-		await isIntegrationNameTaken({
+		yield* isIntegrationNameTaken({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			name,
 		})
 	) {
-		throw new McpCallerError(
-			`An OAuth connection or MCP server named "${name}" already exists in this org. Pick another name.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`An OAuth connection or MCP server named "${name}" already exists in this org. Pick another name.`,
+			),
 		)
 	}
 	const row = {
 		...existing,
 		name,
-		updated_at: new Date().toISOString(),
+		updated_at: new Date(yield* Clock.currentTimeMillis).toISOString(),
 	} satisfies McpServerSettingRow
-	const updated = await renameMcpServerSettingRow({
+	const updated = yield* renameMcpServerSettingRow({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		id: existing.id,
@@ -436,22 +495,26 @@ export async function renameMcpServer(input: {
 		updatedAt: row.updated_at,
 	})
 	if (!updated) {
-		throw new McpCallerError(
-			'The server changed while renaming it. Try the rename again.',
+		return yield* Effect.fail(
+			new McpCallerError(
+				'The server changed while renaming it. Try the rename again.',
+			),
 		)
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
-	await hub.renameServer({ serverId: existing.id, name })
+	yield* hub.renameServer({ serverId: existing.id, name })
 	return toMetadata(row)
-}
+})
 
-export async function deleteMcpServer(input: {
+export const deleteMcpServer = Effect.fn(
+	'mcp-client.settings-service.deleteMcpServer',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	id: string
 	audit: OrgAuditWriter | null
-}): Promise<boolean> {
-	const existing = await getMcpServerSettingRowById({
+}): Effect.fn.Return<boolean, unknown> {
+	const existing = yield* getMcpServerSettingRowById({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		id: input.id,
@@ -461,29 +524,35 @@ export async function deleteMcpServer(input: {
 		env: input.env,
 		userId: input.userId,
 	})
-	await hub.removeServer({ serverId: input.id })
+	yield* hub.removeServer({ serverId: input.id })
 	if ('COMMUNITY_ASSETS' in input.env && input.env.COMMUNITY_ASSETS) {
-		await deleteMcpServerLogoAsset({
+		yield* deleteMcpServerLogoAsset({
 			env: input.env,
 			logoKey: existing.logo_key,
 		})
 	}
-	const deleted = await deleteMcpServerSettingRow({
+	const deleted = yield* deleteMcpServerSettingRow({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		id: input.id,
 	})
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
 	if (deleted) {
-		await recordCredentialAudit(input.audit, {
-			orgId: input.userId,
-			credential: { id: existing.id, kind: 'mcp-server', name: existing.name },
-			action: credentialAuditActions.deleted,
-			details: { fields: [] },
-		})
+		yield* legacy('credentials.recordCredentialAudit', () =>
+			recordCredentialAudit(input.audit, {
+				orgId: input.userId,
+				credential: {
+					id: existing.id,
+					kind: 'mcp-server',
+					name: existing.name,
+				},
+				action: credentialAuditActions.deleted,
+				details: { fields: [] },
+			}),
+		)
 	}
 	return deleted
-}
+})
 
 /**
  * Save, replace, or remove (`client: null`) a server's pre-registered OAuth
@@ -491,31 +560,40 @@ export async function deleteMcpServer(input: {
  * only the sealed form reaches the hub, which is the one store for the
  * client; its snapshot carries the public client id.
  */
-export async function setMcpServerPreRegisteredOAuthClient(input: {
+export const setMcpServerPreRegisteredOAuthClient = Effect.fn(
+	'mcp-client.settings-service.setMcpServerPreRegisteredOAuthClient',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	id: string
 	callbackUrl: string
 	personId?: string | null
 	client: { clientId: string; clientSecret: string } | null
-}): Promise<
-	McpServerOAuthClientChange & { setting: McpServerSettingMetadata }
+}): Effect.fn.Return<
+	McpServerOAuthClientChange & { setting: McpServerSettingMetadata },
+	unknown
 > {
-	const existing = await getMcpServerSettingRowById({
+	const existing = yield* getMcpServerSettingRowById({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		id: input.id,
 	})
 	if (!existing) {
-		throw new McpCallerError(mcpServerSettingNotFoundMessage)
+		return yield* Effect.fail(
+			new McpCallerError(mcpServerSettingNotFoundMessage),
+		)
 	}
 	const sealed = input.client
 		? {
 				clientId: input.client.clientId,
-				sealedClientSecret: await encryptMcpServerOAuthClientSecret(
-					input.env,
-					input.client.clientSecret,
-					mcpServerOAuthClientSecretContext(existing.id),
+				sealedClientSecret: yield* legacy(
+					'secrets.encryptMcpServerOAuthClientSecret',
+					() =>
+						encryptMcpServerOAuthClientSecret(
+							input.env,
+							input.client!.clientSecret,
+							mcpServerOAuthClientSecretContext(existing.id),
+						),
 				),
 			}
 		: null
@@ -523,9 +601,8 @@ export async function setMcpServerPreRegisteredOAuthClient(input: {
 		env: input.env,
 		userId: input.userId,
 	})
-	let change: McpServerOAuthClientChange
-	try {
-		change = await hub.setPreRegisteredOAuthClient({
+	const changeExit = yield* Effect.exit(
+		hub.setPreRegisteredOAuthClient({
 			serverId: existing.id,
 			callbackUrl: input.callbackUrl,
 			client: sealed,
@@ -533,14 +610,18 @@ export async function setMcpServerPreRegisteredOAuthClient(input: {
 				ownerOrgId: input.userId,
 				personId: input.personId,
 			}),
-		})
-	} catch (error) {
-		throw new Error(
-			`Unable to update the OAuth client: ${getErrorMessage(error)}`,
+		}),
+	)
+	if (Exit.isFailure(changeExit)) {
+		return yield* Effect.fail(
+			new Error(
+				`Unable to update the OAuth client: ${getErrorMessage(Cause.squash(changeExit.cause))}`,
+			),
 		)
 	}
+	const change = changeExit.value
 	if (change.changed) {
-		await persistMcpServerLastErrorIfChanged({
+		yield* persistMcpServerLastErrorIfChanged({
 			env: input.env,
 			userId: input.userId,
 			id: existing.id,
@@ -549,43 +630,49 @@ export async function setMcpServerPreRegisteredOAuthClient(input: {
 		})
 	}
 	return { ...change, setting: toMetadata(existing) }
-}
+})
 
-export async function getMcpServerSettingById(input: {
+export const getMcpServerSettingById = Effect.fn(
+	'mcp-client.settings-service.getMcpServerSettingById',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	id: string
-}): Promise<McpServerSettingMetadata | null> {
-	const row = await getMcpServerSettingRowById({
+}): Effect.fn.Return<McpServerSettingMetadata | null, unknown> {
+	const row = yield* getMcpServerSettingRowById({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		id: input.id,
 	})
 	return row ? toMetadata(row) : null
-}
+})
 
-export async function setMcpServerUsage(input: {
+export const setMcpServerUsage = Effect.fn(
+	'mcp-client.settings-service.setMcpServerUsage',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	id: string
 	usageMode: McpServerUsageMode
 	allowedPackageIds?: Array<string>
 	audit: OrgAuditWriter | null
-}): Promise<McpServerSettingMetadata> {
-	const existing = await getMcpServerSettingRowById({
+}): Effect.fn.Return<McpServerSettingMetadata, unknown> {
+	const existing = yield* getMcpServerSettingRowById({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		id: input.id,
 	})
 	if (!existing) {
-		throw new McpCallerError(mcpServerSettingNotFoundMessage)
+		return yield* Effect.fail(
+			new McpCallerError(mcpServerSettingNotFoundMessage),
+		)
 	}
 	const usageMode = normalizeMcpServerUsageMode(input.usageMode)
 	const allowedPackageIds =
 		usageMode === 'packages'
 			? normalizeAllowedPackages(input.allowedPackageIds ?? [])
 			: []
-	const updated = await updateMcpServerSettingUsageRow({
+	const updated = yield* updateMcpServerSettingUsageRow({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		id: input.id,
@@ -593,7 +680,9 @@ export async function setMcpServerUsage(input: {
 		allowedPackageIds,
 	})
 	if (!updated) {
-		throw new McpCallerError(mcpServerSettingNotFoundMessage)
+		return yield* Effect.fail(
+			new McpCallerError(mcpServerSettingNotFoundMessage),
+		)
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
 	const usageChange = allowedPackagesAuditChange({
@@ -605,49 +694,66 @@ export async function setMcpServerUsage(input: {
 		},
 		after: { usageMode, allowedPackageIds },
 	})
-	if (usageChange) await recordCredentialAudit(input.audit, usageChange)
+	if (usageChange) {
+		yield* legacy('credentials.recordCredentialAudit', () =>
+			recordCredentialAudit(input.audit, usageChange),
+		)
+	}
 	return toMetadata({
 		...existing,
 		usage_mode: usageMode,
 		allowedPackageIds,
-		updated_at: new Date().toISOString(),
+		updated_at: new Date(yield* Clock.currentTimeMillis).toISOString(),
 	})
-}
+})
 
 /**
  * Agent-facing package lock. See `planPackageLock`: the first lock applies,
  * widening an existing lock returns `approval_required` and changes nothing.
  * Owners add packages on the website through `setMcpServerUsage`.
  */
-export async function lockMcpServerToPackage(input: {
+export const lockMcpServerToPackage = Effect.fn(
+	'mcp-client.settings-service.lockMcpServerToPackage',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	id: string
 	packageId: string
 	audit: OrgAuditWriter | null
-}): Promise<{
-	outcome: PackageLockOutcome
-	server: McpServerSettingMetadata
-	packageKodyId: string
-}> {
+}): Effect.fn.Return<
+	{
+		outcome: PackageLockOutcome
+		server: McpServerSettingMetadata
+		packageKodyId: string
+	},
+	unknown
+> {
 	const packageId = input.packageId.trim()
 	if (!packageId) {
-		throw new McpCallerError('Package id is required.')
+		return yield* Effect.fail(new McpCallerError('Package id is required.'))
 	}
-	const existing = await getMcpServerSettingRowById({
+	const existing = yield* getMcpServerSettingRowById({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		id: input.id,
 	})
 	if (!existing) {
-		throw new McpCallerError(mcpServerSettingNotFoundMessage)
+		return yield* Effect.fail(
+			new McpCallerError(mcpServerSettingNotFoundMessage),
+		)
 	}
-	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.userId,
-		packageId,
-	})
+	const savedPackage = yield* legacy(
+		'package-registry.getSavedPackageById',
+		() =>
+			getSavedPackageById(input.env.APP_DB, {
+				userId: input.userId,
+				packageId,
+			}),
+	)
 	if (!savedPackage) {
-		throw new McpCallerError('Saved package not found for this user.')
+		return yield* Effect.fail(
+			new McpCallerError('Saved package not found for this user.'),
+		)
 	}
 	const plan = planPackageLock({
 		usageMode: normalizeMcpServerUsageMode(existing.usage_mode),
@@ -662,7 +768,7 @@ export async function lockMcpServerToPackage(input: {
 			packageKodyId,
 		}
 	}
-	const server = await setMcpServerUsage({
+	const server = yield* setMcpServerUsage({
 		env: input.env,
 		userId: input.userId,
 		id: input.id,
@@ -671,74 +777,78 @@ export async function lockMcpServerToPackage(input: {
 		audit: input.audit,
 	})
 	return { outcome: 'locked', server, packageKodyId }
-}
+})
 
-export async function setMcpServerLastError(input: {
+export const setMcpServerLastError = Effect.fn(
+	'mcp-client.settings-service.setMcpServerLastError',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	id: string
 	lastError: McpServerLastError | null
-}): Promise<boolean> {
-	return updateMcpServerSettingLastErrorRow({
+}): Effect.fn.Return<boolean, unknown> {
+	return yield* updateMcpServerSettingLastErrorRow({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		id: input.id,
 		lastError: stringifyMcpServerLastError(input.lastError),
 	})
-}
+})
 
-export async function persistMcpServerLastErrorIfChanged(input: {
+export const persistMcpServerLastErrorIfChanged = Effect.fn(
+	'mcp-client.settings-service.persistMcpServerLastErrorIfChanged',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	id: string
 	state: string
 	lastError: McpServerLastError | null
-}): Promise<void> {
-	try {
-		const existing = await getMcpServerSettingById({
-			env: input.env,
-			userId: input.userId,
-			id: input.id,
-		})
-		if (!existing) return
-		const lastError = input.lastError
-		if (
-			lastError &&
-			input.state === 'ready' &&
-			isMcpOAuthMissingRefreshGrantLastError(lastError)
-		) {
-			if (existing.lastError === lastError.message) return
-			await setMcpServerLastError({
+}): Effect.fn.Return<void> {
+	yield* Effect.exit(
+		Effect.gen(function* () {
+			const existing = yield* getMcpServerSettingById({
 				env: input.env,
 				userId: input.userId,
 				id: input.id,
-				lastError,
 			})
-			return
-		}
-		if (
-			input.state === 'ready' ||
-			(input.state === 'authenticating' && !input.lastError)
-		) {
-			if (existing.lastError) {
-				await setMcpServerLastError({
+			if (!existing) return
+			const lastError = input.lastError
+			if (
+				lastError &&
+				input.state === 'ready' &&
+				isMcpOAuthMissingRefreshGrantLastError(lastError)
+			) {
+				if (existing.lastError === lastError.message) return
+				yield* setMcpServerLastError({
 					env: input.env,
 					userId: input.userId,
 					id: input.id,
-					lastError: null,
+					lastError,
 				})
+				return
 			}
-			return
-		}
-		if (!input.lastError) return
-		if (existing.lastError === input.lastError.message) return
-		await setMcpServerLastError({
-			env: input.env,
-			userId: input.userId,
-			id: input.id,
-			lastError: input.lastError,
-		})
-	} catch {
-		// Status reads and reconnect results stay valid if D1 persist fails.
-	}
-}
+			if (
+				input.state === 'ready' ||
+				(input.state === 'authenticating' && !input.lastError)
+			) {
+				if (existing.lastError) {
+					yield* setMcpServerLastError({
+						env: input.env,
+						userId: input.userId,
+						id: input.id,
+						lastError: null,
+					})
+				}
+				return
+			}
+			if (!input.lastError) return
+			if (existing.lastError === input.lastError.message) return
+			yield* setMcpServerLastError({
+				env: input.env,
+				userId: input.userId,
+				id: input.id,
+				lastError: input.lastError,
+			})
+		}),
+	)
+})

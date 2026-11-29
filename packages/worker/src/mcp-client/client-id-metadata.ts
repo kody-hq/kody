@@ -1,3 +1,17 @@
+// effect-edge: DurableObjectOAuthClientProvider methods must return Promise
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { durableObject } from '@kody-internal/shared/effect/outbound.ts'
+
+const sdkCall = <A>(
+	operation: string,
+	evaluate: () => PromiseLike<A> | A,
+): Effect.Effect<A, unknown> =>
+	legacy(operation, () => Promise.resolve(evaluate()))
 import { DurableObjectOAuthClientProvider } from 'agents/mcp/do-oauth-client-provider'
 import {
 	buildMcpOAuthAttemptIdentity,
@@ -45,13 +59,10 @@ export const mcpClientName = 'Kody'
  * authorization server advertises CIMD support *and* this URL is HTTPS.
  */
 export function resolveMcpClientMetadataUrl(callbackUrl: string) {
-	try {
-		const url = new URL(mcpClientIdMetadataPath, callbackUrl)
-		if (url.protocol !== 'https:') return undefined
-		return url.href
-	} catch {
-		return undefined
-	}
+	if (!URL.canParse(mcpClientIdMetadataPath, callbackUrl)) return undefined
+	const url = new URL(mcpClientIdMetadataPath, callbackUrl)
+	if (url.protocol !== 'https:') return undefined
+	return url.href
 }
 
 /**
@@ -220,15 +231,34 @@ function installMcpOAuthIssuerEndpointGuard(
 	}
 	const writeDiscovery = provider.saveDiscoveryState.bind(provider)
 	const readDiscovery = provider.discoveryState.bind(provider)
-	provider.saveDiscoveryState = async (state) => {
-		assertTrustedMcpOAuthDiscovery(state)
-		await writeDiscovery(state)
-	}
-	provider.discoveryState = async () => {
-		const state = await readDiscovery()
-		if (state) assertTrustedMcpOAuthDiscovery(state)
-		return state
-	}
+	provider.saveDiscoveryState = (state) =>
+		runEdge(
+			Effect.gen(function* () {
+				yield* Effect.try({
+					try: () => assertTrustedMcpOAuthDiscovery(state),
+					catch: (error) => error,
+				})
+				yield* sdkCall('mcp-client.oauth-provider.saveDiscoveryState', () =>
+					writeDiscovery(state),
+				)
+			}),
+		)
+	provider.discoveryState = () =>
+		runEdge(
+			Effect.gen(function* () {
+				const state = yield* sdkCall(
+					'mcp-client.oauth-provider.discoveryState',
+					() => readDiscovery(),
+				)
+				if (state) {
+					yield* Effect.try({
+						try: () => assertTrustedMcpOAuthDiscovery(state),
+						catch: (error) => error,
+					})
+				}
+				return state
+			}),
+		)
 }
 
 /**
@@ -248,104 +278,135 @@ function installMcpOAuthAttemptBinding(
 	if (!resolveLive) return
 	if (typeof provider.redirectToAuthorization === 'function') {
 		const redirect = provider.redirectToAuthorization.bind(provider)
-		provider.redirectToAuthorization = async (authUrl) => {
-			// Pre-validate the attempt stamp, commit SDK auth URL / PKCE, then
-			// write identity. Writing before redirect left the new attempt
-			// visible to a concurrent checkState while the prior PKCE state
-			// was still valid. Redirecting before validate (and returning)
-			// left users finishing consent for a flow checkState must refuse.
-			const serverId = readProviderString(provider, 'serverId')
-			const live = serverId ? await resolveLive(serverId) : null
-			const clientId =
-				authUrl.searchParams.get('client_id') ||
-				readProviderString(provider, 'clientId')
-			if (
-				!serverId ||
-				!live ||
-				!clientId ||
-				!live.ownerOrgId ||
-				!live.personId
-			) {
-				throw new McpOAuthAttemptIdentityError(
-					mcpOAuthAttemptIdentityInvalidMessage(live?.name),
-				)
-			}
-			const discovery =
-				typeof provider.discoveryState === 'function'
-					? await provider.discoveryState()
-					: undefined
-			const identity = buildMcpOAuthAttemptIdentity({
-				serverId: live.serverId,
-				serverUrl: live.serverUrl,
-				clientId,
-				ownerOrgId: live.ownerOrgId,
-				personId: live.personId,
-				discovery,
-			})
-			if (!identity) {
-				throw new McpOAuthAttemptIdentityError(
-					mcpOAuthAttemptIdentityInvalidMessage(live.name),
-				)
-			}
-			// Do not wipe the live grant here. The SDK can call redirect after a
-			// transient refresh failure; deleting first would drop a recoverable
-			// token. consumeVerifiedAttempt clears sibling blobs when the new
-			// authorization-code grant is saved.
-			if (clientId) provider.clientId = clientId
-			await redirect(authUrl)
-			try {
-				await writeMcpOAuthAttemptIdentity(provider.storage, identity)
-			} catch (error) {
-				clearMcpOAuthProviderAuthUrl(provider)
-				throw error
-			}
-		}
+		provider.redirectToAuthorization = (authUrl) =>
+			runEdge(
+				Effect.gen(function* () {
+					// Pre-validate the attempt stamp, commit SDK auth URL / PKCE, then
+					// write identity. Writing before redirect left the new attempt
+					// visible to a concurrent checkState while the prior PKCE state
+					// was still valid. Redirecting before validate (and returning)
+					// left users finishing consent for a flow checkState must refuse.
+					const serverId = yield* readProviderString(provider, 'serverId')
+					const live = serverId
+						? yield* sdkCall('mcp-client.oauth-provider.resolveLive', () =>
+								resolveLive(serverId),
+							)
+						: null
+					const clientId =
+						authUrl.searchParams.get('client_id') ||
+						(yield* readProviderString(provider, 'clientId'))
+					if (
+						!serverId ||
+						!live ||
+						!clientId ||
+						!live.ownerOrgId ||
+						!live.personId
+					) {
+						return yield* Effect.fail(
+							new McpOAuthAttemptIdentityError(
+								mcpOAuthAttemptIdentityInvalidMessage(live?.name),
+							),
+						)
+					}
+					const discovery =
+						typeof provider.discoveryState === 'function'
+							? yield* sdkCall('mcp-client.oauth-provider.discoveryState', () =>
+									provider.discoveryState!(),
+								)
+							: undefined
+					const identity = buildMcpOAuthAttemptIdentity({
+						serverId: live.serverId,
+						serverUrl: live.serverUrl,
+						clientId,
+						ownerOrgId: live.ownerOrgId,
+						personId: live.personId,
+						discovery,
+					})
+					if (!identity) {
+						return yield* Effect.fail(
+							new McpOAuthAttemptIdentityError(
+								mcpOAuthAttemptIdentityInvalidMessage(live.name),
+							),
+						)
+					}
+					// Do not wipe the live grant here. The SDK can call redirect after a
+					// transient refresh failure; deleting first would drop a recoverable
+					// token. consumeVerifiedAttempt clears sibling blobs when the new
+					// authorization-code grant is saved.
+					if (clientId) provider.clientId = clientId
+					yield* sdkCall(
+						'mcp-client.oauth-provider.redirectToAuthorization',
+						() => redirect(authUrl),
+					)
+					const writeExit = yield* Effect.exit(
+						writeMcpOAuthAttemptIdentity(provider.storage, identity),
+					)
+					if (Exit.isFailure(writeExit)) {
+						clearMcpOAuthProviderAuthUrl(provider)
+						return yield* Effect.fail(Cause.squash(writeExit.cause))
+					}
+				}),
+			)
 	}
 	if (typeof provider.checkState === 'function') {
 		const checkState = provider.checkState.bind(provider)
-		provider.checkState = async (state) => {
-			const result = await checkState(state)
-			if (!result.valid || !result.serverId) return result
-			const pending = await readMcpOAuthAttemptIdentity(
-				provider.storage,
-				result.serverId,
+		provider.checkState = (state) =>
+			runEdge(
+				Effect.gen(function* () {
+					const result = yield* sdkCall(
+						'mcp-client.oauth-provider.checkState',
+						() => checkState(state),
+					)
+					if (!result.valid || !result.serverId) return result
+					const pending = yield* readMcpOAuthAttemptIdentity(
+						provider.storage,
+						result.serverId,
+					)
+					const live = yield* sdkCall(
+						'mcp-client.oauth-provider.resolveLive',
+						() => resolveLive(result.serverId!),
+					)
+					const discovery =
+						typeof provider.discoveryState === 'function'
+							? yield* sdkCall('mcp-client.oauth-provider.discoveryState', () =>
+									provider.discoveryState!(),
+								)
+							: undefined
+					// Re-read after the awaits: a concurrent redirect can replace the
+					// pending attempt (and clear any verified marker). Binding the
+					// marker to the attempt we just checked keeps that race fail-closed.
+					const pendingNow = yield* readMcpOAuthAttemptIdentity(
+						provider.storage,
+						result.serverId,
+					)
+					if (
+						!pending ||
+						!pendingNow ||
+						pendingNow.clientId !== pending.clientId ||
+						pendingNow.personId !== pending.personId ||
+						pendingNow.ownerOrgId !== pending.ownerOrgId ||
+						pendingNow.serverUrl !== pending.serverUrl ||
+						pendingNow.serverOrigin !== pending.serverOrigin ||
+						pendingNow.authorizationServerOrigin !==
+							pending.authorizationServerOrigin ||
+						!oauthAttemptMatchesLiveServer({
+							pending: pendingNow,
+							live,
+							discovery,
+						})
+					) {
+						yield* clearMcpOAuthAttemptIdentity(
+							provider.storage,
+							result.serverId,
+						)
+						return mcpOAuthAttemptCheckFailure({ serverName: live?.name })
+					}
+					// Only authorization-code completion (after checkState) may consume
+					// the pending attempt in saveTokens; refresh must leave it alone.
+					yield* markMcpOAuthAttemptVerified(provider.storage, result.serverId)
+					return result
+				}),
 			)
-			const live = await resolveLive(result.serverId)
-			const discovery =
-				typeof provider.discoveryState === 'function'
-					? await provider.discoveryState()
-					: undefined
-			// Re-read after the awaits: a concurrent redirect can replace the
-			// pending attempt (and clear any verified marker). Binding the
-			// marker to the attempt we just checked keeps that race fail-closed.
-			const pendingNow = await readMcpOAuthAttemptIdentity(
-				provider.storage,
-				result.serverId,
-			)
-			if (
-				!pending ||
-				!pendingNow ||
-				pendingNow.clientId !== pending.clientId ||
-				pendingNow.personId !== pending.personId ||
-				pendingNow.ownerOrgId !== pending.ownerOrgId ||
-				pendingNow.serverUrl !== pending.serverUrl ||
-				pendingNow.serverOrigin !== pending.serverOrigin ||
-				pendingNow.authorizationServerOrigin !==
-					pending.authorizationServerOrigin ||
-				!oauthAttemptMatchesLiveServer({
-					pending: pendingNow,
-					live,
-					discovery,
-				})
-			) {
-				await clearMcpOAuthAttemptIdentity(provider.storage, result.serverId)
-				return mcpOAuthAttemptCheckFailure({ serverName: live?.name })
-			}
-			// Only authorization-code completion (after checkState) may consume
-			// the pending attempt in saveTokens; refresh must leave it alone.
-			await markMcpOAuthAttemptVerified(provider.storage, result.serverId)
-			return result
-		}
 	}
 }
 
@@ -374,37 +435,52 @@ function installMcpOAuthTokenPreservation(
 	const resolveLive = options?.resolveLiveServerIdentity
 	let saveQueue = Promise.resolve()
 	let tokenWriteGeneration = 0
-	provider.tokens = async (context) => {
-		const stored = await collectStoredMcpOAuthTokenSources(provider)
-		if (!readProviderString(provider, 'clientId') && stored.clientId) {
-			provider.clientId = stored.clientId
-		}
-		const blob = await readTokens(context).catch(() => undefined)
-		return restoreReadableMcpOAuthTokens({
-			blob,
-			sources: stored.sources,
-		}) as McpOAuthStoredTokens
-	}
-	provider.saveTokens = async (incoming, context) => {
-		const run = saveQueue.then(async () => {
-			const result = await savePreservedMcpOAuthTokens({
-				provider,
-				incoming,
-				context,
-				saveTokens,
-				readTokens,
-				readDiscovery,
-				writeDiscovery,
-				resolveLiveServerIdentity: resolveLive,
-			})
-			tokenWriteGeneration += 1
-			// Do not release coalesce here. The parent refresh token must stay
-			// shareable until grace expires so a concurrent auth() that already
-			// read it still joins the completed exchange. The rotated token is a
-			// different coalesce key, so the next refresh is unblocked. Invalidate
-			// clears the maps when the grant is dropped.
-			return result
-		})
+	provider.tokens = (context) =>
+		runEdge(
+			Effect.gen(function* () {
+				const stored = yield* collectStoredMcpOAuthTokenSources(provider)
+				if (
+					!(yield* readProviderString(provider, 'clientId')) &&
+					stored.clientId
+				) {
+					provider.clientId = stored.clientId
+				}
+				const blobExit = yield* Effect.exit(
+					sdkCall('mcp-client.oauth-provider.readTokens', () =>
+						readTokens(context),
+					),
+				)
+				const blob = Exit.isSuccess(blobExit) ? blobExit.value : undefined
+				return restoreReadableMcpOAuthTokens({
+					blob,
+					sources: stored.sources,
+				}) as McpOAuthStoredTokens
+			}),
+		)
+	provider.saveTokens = (incoming, context) => {
+		const run = saveQueue.then(() =>
+			runEdge(
+				Effect.gen(function* () {
+					const result = yield* savePreservedMcpOAuthTokens({
+						provider,
+						incoming,
+						context,
+						saveTokens,
+						readTokens,
+						readDiscovery,
+						writeDiscovery,
+						resolveLiveServerIdentity: resolveLive,
+					})
+					tokenWriteGeneration += 1
+					// Do not release coalesce here. The parent refresh token must stay
+					// shareable until grace expires so a concurrent auth() that already
+					// read it still joins the completed exchange. The rotated token is a
+					// different coalesce key, so the next refresh is unblocked. Invalidate
+					// clears the maps when the grant is dropped.
+					return result
+				}),
+			),
+		)
 		saveQueue = run.then(
 			() => {},
 			() => {},
@@ -412,31 +488,41 @@ function installMcpOAuthTokenPreservation(
 		return run
 	}
 	if (invalidateCredentials) {
-		provider.invalidateCredentials = async (scope) => {
+		provider.invalidateCredentials = (scope) => {
 			const generationAtRequest = tokenWriteGeneration
-			const run = saveQueue.then(async () => {
-				if (
-					scope === 'tokens' &&
-					tokenWriteGeneration !== generationAtRequest
-				) {
-					return
-				}
-				const stored = await collectStoredMcpOAuthTokenSources(provider)
-				if (!readProviderString(provider, 'clientId') && stored.clientId) {
-					provider.clientId = stored.clientId
-				}
-				await invalidateCredentials(scope)
-				if (scope !== 'all' && scope !== 'client' && scope !== 'tokens') {
-					return
-				}
-				const serverId = readProviderString(provider, 'serverId')
-				if (!serverId) return
-				await deleteStoredMcpOAuthTokenBlobs(provider, serverId)
-				releaseMcpOAuthRefreshCoalesce(provider)
-				if (scope === 'all' || scope === 'client') {
-					await clearMcpOAuthAttemptIdentity(provider.storage, serverId)
-				}
-			})
+			const run = saveQueue.then(() =>
+				runEdge(
+					Effect.gen(function* () {
+						if (
+							scope === 'tokens' &&
+							tokenWriteGeneration !== generationAtRequest
+						) {
+							return
+						}
+						const stored = yield* collectStoredMcpOAuthTokenSources(provider)
+						if (
+							!(yield* readProviderString(provider, 'clientId')) &&
+							stored.clientId
+						) {
+							provider.clientId = stored.clientId
+						}
+						yield* sdkCall(
+							'mcp-client.oauth-provider.invalidateCredentials',
+							() => invalidateCredentials(scope),
+						)
+						if (scope !== 'all' && scope !== 'client' && scope !== 'tokens') {
+							return
+						}
+						const serverId = yield* readProviderString(provider, 'serverId')
+						if (!serverId) return
+						yield* deleteStoredMcpOAuthTokenBlobs(provider, serverId)
+						releaseMcpOAuthRefreshCoalesce(provider)
+						if (scope === 'all' || scope === 'client') {
+							yield* clearMcpOAuthAttemptIdentity(provider.storage, serverId)
+						}
+					}),
+				),
+			)
 			saveQueue = run.then(
 				() => {},
 				() => {},
@@ -446,7 +532,9 @@ function installMcpOAuthTokenPreservation(
 	}
 }
 
-async function savePreservedMcpOAuthTokens(input: {
+const savePreservedMcpOAuthTokens = Effect.fn(
+	'mcp-client.client-id-metadata.savePreservedMcpOAuthTokens',
+)(function* (input: {
 	provider: DurableObjectOAuthClientProvider
 	incoming: McpOAuthSaveTokens
 	context: McpOAuthTokenContext
@@ -456,22 +544,32 @@ async function savePreservedMcpOAuthTokens(input: {
 	writeDiscovery: DurableObjectOAuthClientProvider['saveDiscoveryState']
 	resolveLiveServerIdentity?: ResolveMcpOAuthLiveServerIdentity
 }) {
-	const stored = await collectStoredMcpOAuthTokenSources(input.provider)
-	if (!readProviderString(input.provider, 'clientId') && stored.clientId) {
+	const stored = yield* collectStoredMcpOAuthTokenSources(input.provider)
+	if (
+		!(yield* readProviderString(input.provider, 'clientId')) &&
+		stored.clientId
+	) {
 		input.provider.clientId = stored.clientId
 	}
-	const serverId = readProviderString(input.provider, 'serverId')
+	const serverId = yield* readProviderString(input.provider, 'serverId')
 	const pending = serverId
-		? await readMcpOAuthAttemptIdentity(input.provider.storage, serverId)
+		? yield* readMcpOAuthAttemptIdentity(input.provider.storage, serverId)
 		: null
 	const completingAuthorization =
 		Boolean(pending) &&
 		Boolean(serverId) &&
-		(await isMcpOAuthAttemptVerified(input.provider.storage, serverId!))
-	const [existing, discovery] = await Promise.all([
-		input.readTokens(input.context).catch(() => undefined),
-		input.readDiscovery(),
-	])
+		(yield* isMcpOAuthAttemptVerified(input.provider.storage, serverId!))
+	const [existing, discovery] = yield* Effect.all(
+		[
+			sdkCall('mcp-client.oauth-provider.readTokens', () =>
+				input.readTokens(input.context),
+			).pipe(Effect.catch(() => Effect.succeed(undefined))),
+			sdkCall('mcp-client.oauth-provider.readDiscovery', () =>
+				input.readDiscovery(),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	// Authorization-code completion after checkState re-checks identity
 	// immediately before the grant write (kody-celld #57 / #65). Refresh has
 	// no OAuth actor, so live.ownerOrgId/personId are null. Treat that as a
@@ -482,16 +580,19 @@ async function savePreservedMcpOAuthTokens(input: {
 	let consumeVerifiedAttempt = false
 	if (completingAuthorization && pending) {
 		if (!serverId || !input.resolveLiveServerIdentity) {
-			await clearMcpOAuthAttemptIdentity(
+			yield* clearMcpOAuthAttemptIdentity(
 				input.provider.storage,
 				pending.serverId,
 			)
-			throw new McpOAuthAttemptIdentityError()
+			return yield* Effect.fail(new McpOAuthAttemptIdentityError())
 		}
-		const live = await input.resolveLiveServerIdentity(serverId)
+		const live = yield* sdkCall(
+			'mcp-client.oauth-provider.resolveLiveServerIdentity',
+			() => input.resolveLiveServerIdentity!(serverId),
+		)
 		if (!live) {
-			await clearMcpOAuthAttemptIdentity(input.provider.storage, serverId)
-			throw new McpOAuthAttemptIdentityError()
+			yield* clearMcpOAuthAttemptIdentity(input.provider.storage, serverId)
+			return yield* Effect.fail(new McpOAuthAttemptIdentityError())
 		}
 		if (live.ownerOrgId && live.personId) {
 			if (
@@ -501,9 +602,11 @@ async function savePreservedMcpOAuthTokens(input: {
 					discovery,
 				})
 			) {
-				await clearMcpOAuthAttemptIdentity(input.provider.storage, serverId)
-				throw new McpOAuthAttemptIdentityError(
-					mcpOAuthAttemptIdentityInvalidMessage(live.name),
+				yield* clearMcpOAuthAttemptIdentity(input.provider.storage, serverId)
+				return yield* Effect.fail(
+					new McpOAuthAttemptIdentityError(
+						mcpOAuthAttemptIdentityInvalidMessage(live.name),
+					),
 				)
 			}
 			consumeVerifiedAttempt = true
@@ -511,7 +614,7 @@ async function savePreservedMcpOAuthTokens(input: {
 	}
 	const activeClientId =
 		(consumeVerifiedAttempt && pending?.clientId ? pending.clientId : null) ||
-		readProviderString(input.provider, 'clientId') ||
+		(yield* readProviderString(input.provider, 'clientId')) ||
 		stored.clientId
 	if (activeClientId) {
 		input.provider.clientId = activeClientId
@@ -522,18 +625,20 @@ async function savePreservedMcpOAuthTokens(input: {
 	})
 	// Save the replacement first. Deleting sibling blobs before saveTokens
 	// would drop a recoverable grant if the write failed mid-exchange.
-	await input.saveTokens(
-		merged && typeof merged === 'object'
-			? (merged as McpOAuthSaveTokens)
-			: input.incoming,
-		input.context,
+	yield* sdkCall('mcp-client.oauth-provider.saveTokens', () =>
+		input.saveTokens(
+			merged && typeof merged === 'object'
+				? (merged as McpOAuthSaveTokens)
+				: input.incoming,
+			input.context,
+		),
 	)
 	if (consumeVerifiedAttempt && serverId) {
 		// Authorization-code completion succeeded: drop leftover DCR/CIMD
 		// sibling `/token` blobs so they cannot shadow the new active client.
 		// Keep the just-saved active-client key. Actor-less refresh during a
 		// verified window must not wipe the seed (consumeVerifiedAttempt false).
-		await deleteSiblingMcpOAuthTokenBlobs(
+		yield* deleteSiblingMcpOAuthTokenBlobs(
 			input.provider,
 			serverId,
 			activeClientId,
@@ -541,50 +646,68 @@ async function savePreservedMcpOAuthTokens(input: {
 	}
 	const refreshToken = parseStoredMcpOAuthRefreshToken(merged)
 	if (serverId && refreshToken) {
-		await input.provider.storage.put(mcpOAuthRefreshTokenStorageKey(serverId), {
-			refresh_token: refreshToken,
-		})
-		await input.provider.storage.delete(
-			mcpOAuthRefreshGrantOmittedStorageKey(serverId),
+		yield* durableObject('mcp-client.oauth-provider.putRefreshSidecar', () =>
+			input.provider.storage.put(mcpOAuthRefreshTokenStorageKey(serverId), {
+				refresh_token: refreshToken,
+			}),
+		)
+		yield* durableObject('mcp-client.oauth-provider.deleteRefreshOmitted', () =>
+			input.provider.storage.delete(
+				mcpOAuthRefreshGrantOmittedStorageKey(serverId),
+			),
 		)
 	} else if (serverId && !readMcpOAuthTokenPresence(merged).hasRefreshToken) {
 		if (consumeVerifiedAttempt) {
 			// New authorization-code grant without a refresh token: drop the
 			// prior sidecar so tokens() cannot resurrect the old rotating RT.
-			await input.provider.storage.delete(
-				mcpOAuthRefreshTokenStorageKey(serverId),
+			yield* durableObject(
+				'mcp-client.oauth-provider.deleteRefreshSidecar',
+				() =>
+					input.provider.storage.delete(
+						mcpOAuthRefreshTokenStorageKey(serverId),
+					),
 			)
 		}
 		if (mcpOAuthDiscoveryAdvertisesRefresh(discovery)) {
-			await input.provider.storage.put(
-				mcpOAuthRefreshGrantOmittedStorageKey(serverId),
-				{ omitted: true, at: new Date().toISOString() },
+			const at = new Date(yield* Clock.currentTimeMillis).toISOString()
+			yield* durableObject('mcp-client.oauth-provider.putRefreshOmitted', () =>
+				input.provider.storage.put(
+					mcpOAuthRefreshGrantOmittedStorageKey(serverId),
+					{ omitted: true, at },
+				),
 			)
 		}
 	}
 	if (discovery !== undefined) {
-		await input.writeDiscovery(discovery)
+		yield* sdkCall('mcp-client.oauth-provider.writeDiscovery', () =>
+			input.writeDiscovery(discovery),
+		)
 	}
 	if (consumeVerifiedAttempt && serverId) {
-		await clearMcpOAuthAttemptIdentity(input.provider.storage, serverId)
+		yield* clearMcpOAuthAttemptIdentity(input.provider.storage, serverId)
 	}
-}
+})
 
-async function collectStoredMcpOAuthTokenSources(
-	provider: DurableObjectOAuthClientProvider,
-) {
-	const serverId = readProviderString(provider, 'serverId')
+const collectStoredMcpOAuthTokenSources = Effect.fn(
+	'mcp-client.client-id-metadata.collectStoredMcpOAuthTokenSources',
+)(function* (provider: DurableObjectOAuthClientProvider) {
+	const serverId = yield* readProviderString(provider, 'serverId')
 	if (!serverId) {
 		return { sources: [] as Array<unknown>, clientId: null as string | null }
 	}
 	const sidecar = parseStoredMcpOAuthRefreshToken(
-		await provider.storage.get(mcpOAuthRefreshTokenStorageKey(serverId)),
+		yield* durableObject('mcp-client.oauth-provider.getRefreshSidecar', () =>
+			provider.storage.get(mcpOAuthRefreshTokenStorageKey(serverId)),
+		),
 	)
 	const prefix = mcpOAuthServerStoragePrefix({
 		clientName: mcpClientName,
 		serverId,
 	})
-	const entries = await provider.storage.list({ prefix })
+	const entries = yield* durableObject(
+		'mcp-client.oauth-provider.listTokenSources',
+		() => provider.storage.list({ prefix }),
+	)
 	const siblings: Array<{
 		clientId: string
 		value: unknown
@@ -604,7 +727,7 @@ async function collectStoredMcpOAuthTokenSources(
 		})
 	}
 	const preferredClientId =
-		readProviderString(provider, 'clientId') ||
+		(yield* readProviderString(provider, 'clientId')) ||
 		(provider as McpClientOAuthProvider).clientMetadataUrl ||
 		null
 	const inferredClientId = preferMcpOAuthStoredClientId({
@@ -618,27 +741,30 @@ async function collectStoredMcpOAuthTokenSources(
 		].filter((source) => source != null),
 		clientId: inferredClientId,
 	}
-}
+})
 
-async function deleteStoredMcpOAuthTokenBlobs(
-	provider: DurableObjectOAuthClientProvider,
-	serverId: string,
-) {
+const deleteStoredMcpOAuthTokenBlobs = Effect.fn(
+	'mcp-client.client-id-metadata.deleteStoredMcpOAuthTokenBlobs',
+)(function* (provider: DurableObjectOAuthClientProvider, serverId: string) {
 	const keys = [
 		mcpOAuthRefreshTokenStorageKey(serverId),
 		mcpOAuthRefreshGrantOmittedStorageKey(serverId),
-		...(await listMcpOAuthTokenBlobKeys(provider, serverId)),
+		...(yield* listMcpOAuthTokenBlobKeys(provider, serverId)),
 	]
-	await provider.storage.delete(keys)
-}
+	yield* durableObject('mcp-client.oauth-provider.deleteTokenBlobs', () =>
+		provider.storage.delete(keys),
+	)
+})
 
 /** After a successful authorization-code save, drop other client-id `/token` keys. */
-async function deleteSiblingMcpOAuthTokenBlobs(
+const deleteSiblingMcpOAuthTokenBlobs = Effect.fn(
+	'mcp-client.client-id-metadata.deleteSiblingMcpOAuthTokenBlobs',
+)(function* (
 	provider: DurableObjectOAuthClientProvider,
 	serverId: string,
 	activeClientId: string | null,
 ) {
-	const keys = (await listMcpOAuthTokenBlobKeys(provider, serverId)).filter(
+	const keys = (yield* listMcpOAuthTokenBlobKeys(provider, serverId)).filter(
 		(key) => {
 			const clientId = clientIdFromMcpOAuthTokenStorageKey({
 				clientName: mcpClientName,
@@ -649,20 +775,25 @@ async function deleteSiblingMcpOAuthTokenBlobs(
 		},
 	)
 	if (keys.length > 0) {
-		await provider.storage.delete(keys)
+		yield* durableObject(
+			'mcp-client.oauth-provider.deleteSiblingTokenBlobs',
+			() => provider.storage.delete(keys),
+		)
 	}
-}
+})
 
-async function listMcpOAuthTokenBlobKeys(
-	provider: DurableObjectOAuthClientProvider,
-	serverId: string,
-) {
+const listMcpOAuthTokenBlobKeys = Effect.fn(
+	'mcp-client.client-id-metadata.listMcpOAuthTokenBlobKeys',
+)(function* (provider: DurableObjectOAuthClientProvider, serverId: string) {
 	const keys: Array<string> = []
 	const prefix = mcpOAuthServerStoragePrefix({
 		clientName: mcpClientName,
 		serverId,
 	})
-	const entries = await provider.storage.list({ prefix })
+	const entries = yield* durableObject(
+		'mcp-client.oauth-provider.listTokenBlobKeys',
+		() => provider.storage.list({ prefix }),
+	)
 	for (const key of entries.keys()) {
 		if (
 			clientIdFromMcpOAuthTokenStorageKey({
@@ -675,18 +806,19 @@ async function listMcpOAuthTokenBlobKeys(
 		}
 	}
 	return keys
-}
+})
 
 function readProviderString(
 	provider: DurableObjectOAuthClientProvider,
 	key: 'serverId' | 'clientId',
 ) {
-	try {
-		const value = provider[key]
-		return typeof value === 'string' && value.trim().length > 0 ? value : null
-	} catch {
-		return null
-	}
+	return Effect.try({
+		try: () => {
+			const value = provider[key]
+			return typeof value === 'string' && value.trim().length > 0 ? value : null
+		},
+		catch: () => null,
+	}).pipe(Effect.catch(() => Effect.succeed(null)))
 }
 
 /** Drop a committed auth URL when attempt identity could not be persisted. */

@@ -1,13 +1,18 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RunRecord } from '#worker/run-records/types.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
-	checkWebhookAuthRegressionsAndAlert,
+	checkWebhookAuthRegressionsAndAlert as checkWebhookAuthRegressionsAndAlertEffect,
 	classifyWebhookAuthRegression,
 	webhookAuthRegressionKvKeyPrefix,
 } from './auth-regression-alert.ts'
 import { toWebhookDelivery } from './delivery-outcomes.ts'
+
+const checkWebhookAuthRegressionsAndAlert = (
+	...args: Parameters<typeof checkWebhookAuthRegressionsAndAlertEffect>
+) => Effect.runPromise(checkWebhookAuthRegressionsAndAlertEffect(...args))
 
 const mocks = vi.hoisted(() => ({
 	listRunRecords: vi.fn(),

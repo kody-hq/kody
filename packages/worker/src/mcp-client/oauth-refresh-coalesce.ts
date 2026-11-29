@@ -1,3 +1,9 @@
+// effect-edge: fetch wrapper for MCP SDK OAuth refresh coalescing must return Promise<Response>
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+
 /**
  * Coalesce concurrent refresh_token POSTs that present the same refresh
  * token. Rotating authorization servers revoke the whole family when a
@@ -38,11 +44,7 @@ export const mcpOAuthRefreshCoalesceGraceMs = 30_000
 
 function tokenRequestParamsFromBody(body: unknown): URLSearchParams | null {
 	if (typeof body === 'string') {
-		try {
-			return new URLSearchParams(body)
-		} catch {
-			return null
-		}
+		return new URLSearchParams(body)
 	}
 	if (body instanceof URLSearchParams) {
 		return new URLSearchParams(body)
@@ -79,7 +81,7 @@ function mapsFor(scope: object): RefreshFlightMaps {
 	return maps
 }
 
-function pruneCompleted(maps: RefreshFlightMaps, now = Date.now()) {
+function pruneCompleted(maps: RefreshFlightMaps, now: number) {
 	for (const [key, entry] of maps.completed) {
 		if (entry.expiresAt <= now) maps.completed.delete(key)
 	}
@@ -102,7 +104,7 @@ export function wrapFetchForMcpOAuthRefreshCoalesce(
 	scope: object,
 	baseFetch: typeof fetch = fetch,
 ): typeof fetch {
-	return async (input, init) => {
+	return (input, init) => {
 		const body = init?.body
 		if (!isMcpOAuthRefreshTokenGrantBody(body)) {
 			return baseFetch(input, init)
@@ -112,46 +114,72 @@ export function wrapFetchForMcpOAuthRefreshCoalesce(
 			return baseFetch(input, init)
 		}
 
-		const maps = mapsFor(scope)
-		pruneCompleted(maps)
+		return runEdge(
+			Effect.gen(function* () {
+				const maps = mapsFor(scope)
+				pruneCompleted(maps, yield* Clock.currentTimeMillis)
 
-		const existing = maps.inFlight.get(refreshToken)
-		if (existing) {
-			return responseFromBuffered(await existing)
-		}
-		const completed = maps.completed.get(refreshToken)
-		if (completed) {
-			return responseFromBuffered(completed.buffered)
-		}
+				const existing = maps.inFlight.get(refreshToken)
+				if (existing) {
+					const buffered = yield* legacy(
+						'mcp-client.oauth-refresh-coalesce.awaitExisting',
+						() => existing,
+					)
+					return responseFromBuffered(buffered)
+				}
+				const completed = maps.completed.get(refreshToken)
+				if (completed) {
+					return responseFromBuffered(completed.buffered)
+				}
 
-		const flight = (async (): Promise<BufferedRefreshResponse> => {
-			const response = await baseFetch(input, init)
-			return {
-				status: response.status,
-				statusText: response.statusText,
-				headers: new Headers(response.headers),
-				body: await response.arrayBuffer(),
-			}
-		})()
+				const flight = runEdge(
+					Effect.gen(function* () {
+						const response = yield* legacy(
+							'mcp-client.oauth-refresh-coalesce.fetch',
+							() => baseFetch(input, init),
+						)
+						const bodyBuffer = yield* legacy(
+							'mcp-client.oauth-refresh-coalesce.arrayBuffer',
+							() => response.arrayBuffer(),
+						)
+						return {
+							status: response.status,
+							statusText: response.statusText,
+							headers: new Headers(response.headers),
+							body: bodyBuffer,
+						}
+					}),
+				)
 
-		maps.inFlight.set(refreshToken, flight)
-		try {
-			const buffered = await flight
-			// Cache only successful exchanges. 4xx/5xx must not replay for the
-			// grace window — saveTokens never runs to release them, and a
-			// later 401 needs a fresh token-endpoint attempt.
-			if (buffered.status >= 200 && buffered.status < 300) {
-				maps.completed.set(refreshToken, {
-					buffered,
-					expiresAt: Date.now() + mcpOAuthRefreshCoalesceGraceMs,
-				})
-			}
-			return responseFromBuffered(buffered)
-		} finally {
-			if (maps.inFlight.get(refreshToken) === flight) {
-				maps.inFlight.delete(refreshToken)
-			}
-		}
+				maps.inFlight.set(refreshToken, flight)
+				return yield* Effect.gen(function* () {
+					const buffered = yield* legacy(
+						'mcp-client.oauth-refresh-coalesce.awaitFlight',
+						() => flight,
+					)
+					// Cache only successful exchanges. 4xx/5xx must not replay for the
+					// grace window — saveTokens never runs to release them, and a
+					// later 401 needs a fresh token-endpoint attempt.
+					if (buffered.status >= 200 && buffered.status < 300) {
+						maps.completed.set(refreshToken, {
+							buffered,
+							expiresAt:
+								(yield* Clock.currentTimeMillis) +
+								mcpOAuthRefreshCoalesceGraceMs,
+						})
+					}
+					return responseFromBuffered(buffered)
+				}).pipe(
+					Effect.ensuring(
+						Effect.sync(() => {
+							if (maps.inFlight.get(refreshToken) === flight) {
+								maps.inFlight.delete(refreshToken)
+							}
+						}),
+					),
+				)
+			}),
+		)
 	}
 }
 

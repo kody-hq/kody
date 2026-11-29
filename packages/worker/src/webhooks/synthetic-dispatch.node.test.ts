@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { expect, test, vi } from 'vitest'
@@ -74,7 +75,10 @@ vi.mock('#worker/package-registry/manifest.ts', async (importOriginal) => ({
 
 vi.mock('./repo.ts', () => ({
 	getWebhookEndpointByKey: (...args: Array<unknown>) =>
-		mocks.getWebhookEndpointByKey(...args),
+		Effect.tryPromise({
+			try: () => Promise.resolve(mocks.getWebhookEndpointByKey(...args)),
+			catch: (error) => error,
+		}),
 	getWebhookEndpointByIdForUser: vi.fn(),
 	listWebhookEndpointsForUser: vi.fn(),
 	upsertWebhookEndpointSecret: vi.fn(),
@@ -82,12 +86,18 @@ vi.mock('./repo.ts', () => ({
 
 vi.mock('./delivery.ts', () => ({
 	dispatchWebhookInvocation: (...args: Array<unknown>) =>
-		mocks.dispatchWebhookInvocation(...args),
+		Effect.tryPromise({
+			try: () => Promise.resolve(mocks.dispatchWebhookInvocation(...args)),
+			catch: (error) => error,
+		}),
 	readWebhookInvocationResult: (
 		...args: Parameters<typeof WebhookDelivery.readWebhookInvocationResult>
 	) => mocks.readWebhookInvocationResult(...args),
 	recordWebhookDelivery: (...args: Array<unknown>) =>
-		mocks.recordWebhookDelivery(...args),
+		Effect.tryPromise({
+			try: () => Promise.resolve(mocks.recordWebhookDelivery(...args)),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#worker/package-invocations/infrastructure-codes.ts', () => ({
@@ -113,7 +123,13 @@ vi.mock('./params.ts', () => ({
 	) => mocks.resolveWebhookParamsModeFirstArg(...args),
 }))
 
-const { dispatchSyntheticWebhookForUser } = await import('./service.ts')
+const {
+	dispatchSyntheticWebhookForUser: dispatchSyntheticWebhookForUserEffect,
+} = await import('./service.ts')
+
+const dispatchSyntheticWebhookForUser = (
+	...args: Parameters<typeof dispatchSyntheticWebhookForUserEffect>
+) => Effect.runPromise(dispatchSyntheticWebhookForUserEffect(...args))
 
 type DispatchInput = Parameters<typeof dispatchSyntheticWebhookForUser>[0]
 

@@ -12,9 +12,8 @@ export function parseWebhookUrlHandle(handle: string) {
 }
 
 export function webhookUrlHostFromOrigin(origin: string) {
-	try {
+	if (URL.canParse(origin)) {
 		return new URL(origin).host
-	} catch {
-		return origin.replace(/^https?:\/\//, '').replace(/\/.*$/, '')
 	}
+	return origin.replace(/^https?:\/\//, '').replace(/\/.*$/, '')
 }

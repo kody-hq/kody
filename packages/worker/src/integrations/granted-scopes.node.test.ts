@@ -1,20 +1,36 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { recordConnectGrantedScopes } from '#worker/integrations/connect-oauth-persist.ts'
-import { upsertPlatformOauthApp } from '#worker/integrations/platform-apps.ts'
+import { recordConnectGrantedScopes as recordConnectGrantedScopesEffect } from '#worker/integrations/connect-oauth-persist.ts'
+import { upsertPlatformOauthApp as upsertPlatformOauthAppEffect } from '#worker/integrations/platform-apps.ts'
 import {
-	getIntegration,
-	upsertPlatformIntegration,
+	getIntegration as getIntegrationEffect,
+	upsertPlatformIntegration as upsertPlatformIntegrationEffect,
 } from '#worker/integrations/service.ts'
 import {
 	compareRequestedAndGrantedScopes,
 	parseScopeList,
-	readGrantedScopes,
+	readGrantedScopes as readGrantedScopesEffect,
 } from './granted-scopes.ts'
+
+const recordConnectGrantedScopes = (
+	...args: Parameters<typeof recordConnectGrantedScopesEffect>
+) => Effect.runPromise(recordConnectGrantedScopesEffect(...args))
+const upsertPlatformOauthApp = (
+	...args: Parameters<typeof upsertPlatformOauthAppEffect>
+) => Effect.runPromise(upsertPlatformOauthAppEffect(...args))
+const getIntegration = (...args: Parameters<typeof getIntegrationEffect>) =>
+	Effect.runPromise(getIntegrationEffect(...args))
+const upsertPlatformIntegration = (
+	...args: Parameters<typeof upsertPlatformIntegrationEffect>
+) => Effect.runPromise(upsertPlatformIntegrationEffect(...args))
+const readGrantedScopes = (
+	...args: Parameters<typeof readGrantedScopesEffect>
+) => Effect.runPromise(readGrantedScopesEffect(...args))
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const github = {

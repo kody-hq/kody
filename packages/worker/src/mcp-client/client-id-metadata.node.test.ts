@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import {
 	buildMcpClientIdMetadataDocument,
@@ -10,12 +11,19 @@ import {
 } from './client-id-metadata.ts'
 import {
 	buildMcpOAuthAttemptIdentity,
-	markMcpOAuthAttemptVerified,
+	markMcpOAuthAttemptVerified as markMcpOAuthAttemptVerifiedEffect,
 	mcpOAuthAttemptStorageKey,
 	mcpOAuthAttemptVerifiedStorageKey,
 	McpOAuthAttemptIdentityError,
-	writeMcpOAuthAttemptIdentity,
+	writeMcpOAuthAttemptIdentity as writeMcpOAuthAttemptIdentityEffect,
 } from './oauth-attempt.ts'
+
+const markMcpOAuthAttemptVerified = (
+	...args: Parameters<typeof markMcpOAuthAttemptVerifiedEffect>
+) => Effect.runPromise(markMcpOAuthAttemptVerifiedEffect(...args))
+const writeMcpOAuthAttemptIdentity = (
+	...args: Parameters<typeof writeMcpOAuthAttemptIdentityEffect>
+) => Effect.runPromise(writeMcpOAuthAttemptIdentityEffect(...args))
 import {
 	McpOAuthFailedError,
 	mcpOAuthFailedCode,

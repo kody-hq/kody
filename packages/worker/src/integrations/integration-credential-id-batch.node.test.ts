@@ -1,10 +1,15 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { maxD1BoundParameters } from '@kody-internal/shared/chunk.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { getIntegrationCredentialId } from './repo.ts'
+import { getIntegrationCredentialId as getIntegrationCredentialIdEffect } from './repo.ts'
+
+const getIntegrationCredentialId = (
+	...args: Parameters<typeof getIntegrationCredentialIdEffect>
+) => Effect.runPromise(getIntegrationCredentialIdEffect(...args))
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 

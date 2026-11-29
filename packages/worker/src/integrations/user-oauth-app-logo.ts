@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { d1, outbound, r2 } from '@kody-internal/shared/effect/outbound.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { routes } from '#universal/routes.ts'
 import {
@@ -69,14 +73,22 @@ function extensionForContentType(contentType: PlatformOauthAppLogoContentType) {
 	}
 }
 
-async function sha256Hex(bytes: Uint8Array) {
-	const copy = new Uint8Array(bytes.byteLength)
-	copy.set(bytes)
-	const digest = await crypto.subtle.digest('SHA-256', copy)
-	return toHex(new Uint8Array(digest))
-}
+const sha256Hex = Effect.fn('integrations.user-oauth-app-logo.sha256Hex')(
+	function* (bytes: Uint8Array) {
+		const copy = new Uint8Array(bytes.byteLength)
+		copy.set(bytes)
+		const digest = yield* outbound(
+			'integrations.user-oauth-app-logo.sha256',
+			() => crypto.subtle.digest('SHA-256', copy),
+			{ timeout: Duration.seconds(5) },
+		)
+		return toHex(new Uint8Array(digest))
+	},
+)
 
-export async function setUserOauthAppLogo(input: {
+export const setUserOauthAppLogo = Effect.fn(
+	'integrations.user-oauth-app-logo.setUserOauthAppLogo',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES'>
 	userId: string
@@ -89,14 +101,16 @@ export async function setUserOauthAppLogo(input: {
 	 * concurrent ingest cannot be overwritten by a stale lazy refit.
 	 */
 	replaceLogoKey?: string | null
-}): Promise<UserOauthApp> {
-	const app = await getOauthAppBySlug({
+}): Effect.fn.Return<UserOauthApp, unknown> {
+	const app = yield* getOauthAppBySlug({
 		db: input.db,
 		userId: input.userId,
 		slug: input.slug,
 	})
 	if (!app) {
-		throw new Error(`OAuth app "${input.slug}" was not found.`)
+		return yield* Effect.fail(
+			new Error(`OAuth app "${input.slug}" was not found.`),
+		)
 	}
 	// Favicon fill is async; a user upload that lands while we are fetching
 	// must win. Re-read happens here so the write itself is the guard.
@@ -114,28 +128,31 @@ export async function setUserOauthAppLogo(input: {
 	let nextSource: UserOauthAppLogoSource | null = null
 	let nextFaviconHost: string | null = null
 	if (input.sourceBytes) {
-		const processed = await processPlatformOauthAppLogo(
+		const processed = yield* processPlatformOauthAppLogo(
 			input.sourceBytes,
 			input.env.IMAGES,
 		)
-		const contentHash = (await sha256Hex(processed.bytes)).slice(0, 16)
-		nextKey = `${userOauthAppLogoR2KeyPrefix}${input.userId}/${app.slug}/${contentHash}.${extensionForContentType(processed.contentType)}`
+		const contentHash = (yield* sha256Hex(processed.bytes)).slice(0, 16)
+		const key = `${userOauthAppLogoR2KeyPrefix}${input.userId}/${app.slug}/${contentHash}.${extensionForContentType(processed.contentType)}`
+		nextKey = key
 		nextContentType = processed.contentType
 		nextSource = input.source
 		nextFaviconHost =
 			input.source === 'favicon' ? (input.faviconSourceHost ?? null) : null
-		await input.env.COMMUNITY_ASSETS.put(nextKey, processed.bytes, {
-			httpMetadata: {
-				contentType: processed.contentType,
-				cacheControl: userOauthAppLogoCacheControl,
-			},
-			customMetadata: iconFitCustomMetadata({
-				userId: input.userId,
-				userAppSlug: app.slug,
-				logoSource: input.source,
-				contentHash,
+		yield* r2('integrations.user-oauth-app-logo.put', () =>
+			input.env.COMMUNITY_ASSETS.put(key, processed.bytes, {
+				httpMetadata: {
+					contentType: processed.contentType,
+					cacheControl: userOauthAppLogoCacheControl,
+				},
+				customMetadata: iconFitCustomMetadata({
+					userId: input.userId,
+					userAppSlug: app.slug,
+					logoSource: input.source,
+					contentHash,
+				}),
 			}),
-		})
+		)
 	}
 
 	const casLogoKey = input.replaceLogoKey !== undefined
@@ -151,25 +168,28 @@ export async function setUserOauthAppLogo(input: {
 		updateSql += `
 				AND logo_key IS ?`
 	}
-	const updated = await input.db
-		.prepare(updateSql)
-		.bind(
-			nextKey,
-			nextContentType,
-			nextSource,
-			nextFaviconHost,
-			new Date().toISOString(),
-			input.userId,
-			app.slug,
-			...(casLogoKey ? [input.replaceLogoKey] : []),
-		)
-		.run()
+	const nowIso = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const updated = yield* d1('integrations.user-oauth-app-logo.updateRow', () =>
+		input.db
+			.prepare(updateSql)
+			.bind(
+				nextKey,
+				nextContentType,
+				nextSource,
+				nextFaviconHost,
+				nowIso,
+				input.userId,
+				app.slug,
+				...(casLogoKey ? [input.replaceLogoKey] : []),
+			)
+			.run(),
+	)
 
 	if ((updated.meta.changes ?? 0) === 0) {
 		// Leave nextKey. A concurrent writer can store the same content hash
 		// after this lookup; deleting here can remove a live object.
 		return (
-			(await getOauthAppBySlug({
+			(yield* getOauthAppBySlug({
 				db: input.db,
 				userId: input.userId,
 				slug: app.slug,
@@ -178,61 +198,80 @@ export async function setUserOauthAppLogo(input: {
 	}
 
 	if (previousKey && previousKey !== nextKey) {
-		try {
-			await input.env.COMMUNITY_ASSETS.delete(previousKey)
-		} catch (error) {
-			console.error(
-				'user-oauth-app-logo-previous-delete-failed',
-				previousKey,
-				error,
-			)
-		}
+		yield* r2('integrations.user-oauth-app-logo.deletePrevious', () =>
+			input.env.COMMUNITY_ASSETS.delete(previousKey),
+		).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.error(
+						'user-oauth-app-logo-previous-delete-failed',
+						previousKey,
+						error,
+					)
+				}),
+			),
+		)
 	}
 
-	const saved = await getOauthAppBySlug({
+	const saved = yield* getOauthAppBySlug({
 		db: input.db,
 		userId: input.userId,
 		slug: app.slug,
 	})
 	if (!saved) {
-		throw new Error(`OAuth app "${app.slug}" disappeared during logo update.`)
+		return yield* Effect.fail(
+			new Error(`OAuth app "${app.slug}" disappeared during logo update.`),
+		)
 	}
 	return saved
-}
+})
 
-export async function deleteUserOauthAppLogoAsset(input: {
+export const deleteUserOauthAppLogoAsset = Effect.fn(
+	'integrations.user-oauth-app-logo.deleteUserOauthAppLogoAsset',
+)(function* (input: {
 	env: Pick<Env, 'COMMUNITY_ASSETS'>
 	logoKey: string | null
 }) {
 	if (!input.logoKey) return
 	if (!input.logoKey.startsWith(userOauthAppLogoR2KeyPrefix)) return
-	try {
-		await input.env.COMMUNITY_ASSETS.delete(input.logoKey)
-	} catch (error) {
-		console.error('user-oauth-app-logo-delete-failed', input.logoKey, error)
-	}
-}
+	const logoKey = input.logoKey
+	yield* r2('integrations.user-oauth-app-logo.delete', () =>
+		input.env.COMMUNITY_ASSETS.delete(logoKey),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.error('user-oauth-app-logo-delete-failed', logoKey, error)
+			}),
+		),
+	)
+})
 
-export async function getUserOauthAppLogoObject(input: {
+export const getUserOauthAppLogoObject = Effect.fn(
+	'integrations.user-oauth-app-logo.getUserOauthAppLogoObject',
+)(function* (input: {
 	env: Pick<Env, 'COMMUNITY_ASSETS'>
 	logoKey: string
-}): Promise<R2ObjectBody | null> {
+}): Effect.fn.Return<R2ObjectBody | null, unknown> {
 	if (!input.logoKey.startsWith(userOauthAppLogoR2KeyPrefix)) return null
-	return await input.env.COMMUNITY_ASSETS.get(input.logoKey)
-}
+	return yield* r2('integrations.user-oauth-app-logo.get', () =>
+		input.env.COMMUNITY_ASSETS.get(input.logoKey),
+	)
+})
 
-export async function loadFittedUserOauthAppLogo(input: {
+export const loadFittedUserOauthAppLogo = Effect.fn(
+	'integrations.user-oauth-app-logo.loadFittedUserOauthAppLogo',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES'>
 	userId: string
 	app: UserOauthApp
-}): Promise<ServedFittedLogo | null> {
+}): Effect.fn.Return<ServedFittedLogo | null, unknown> {
 	if (!input.app.logoKey) return null
-	const object = await getUserOauthAppLogoObject({
+	const object = yield* getUserOauthAppLogoObject({
 		env: input.env,
 		logoKey: input.app.logoKey,
 	})
-	if (!object) return await serveCurrentUserOauthAppLogo(input)
+	if (!object) return yield* serveCurrentUserOauthAppLogo(input)
 	if (!logoNeedsIconFit(object.customMetadata)) {
 		return servedLogoFromObject(
 			object,
@@ -240,9 +279,13 @@ export async function loadFittedUserOauthAppLogo(input: {
 			userOauthAppLogoCacheControl,
 		)
 	}
-	const sourceBytes = new Uint8Array(await object.arrayBuffer())
-	try {
-		const updated = await setUserOauthAppLogo({
+	const sourceBytes = new Uint8Array(
+		yield* r2('integrations.user-oauth-app-logo.arrayBuffer', () =>
+			object.arrayBuffer(),
+		),
+	)
+	const refitted = yield* Effect.gen(function* () {
+		const updated = yield* setUserOauthAppLogo({
 			db: input.db,
 			env: input.env,
 			userId: input.userId,
@@ -252,43 +295,57 @@ export async function loadFittedUserOauthAppLogo(input: {
 			faviconSourceHost: input.app.faviconSourceHost,
 			replaceLogoKey: input.app.logoKey,
 		})
-		if (!updated.logoKey) return null
-		const fitted = await getUserOauthAppLogoObject({
+		if (!updated.logoKey) return { done: true as const, value: null }
+		const fitted = yield* getUserOauthAppLogoObject({
 			env: input.env,
 			logoKey: updated.logoKey,
 		})
 		if (fitted) {
-			return servedLogoFromObject(
-				fitted,
-				updated.logoContentType,
-				userOauthAppLogoCacheControl,
-			)
+			return {
+				done: true as const,
+				value: servedLogoFromObject(
+					fitted,
+					updated.logoContentType,
+					userOauthAppLogoCacheControl,
+				),
+			}
 		}
-	} catch (error) {
-		console.error('user-oauth-app-logo-refit-failed', input.app.slug, error)
-		return servedFittedLogoFromBytes({
-			bytes: sourceBytes,
-			contentType: input.app.logoContentType,
-			httpEtag: object.httpEtag,
-			cacheControl: userOauthAppLogoCacheControl,
-		})
-	}
-	return await serveCurrentUserOauthAppLogo(input)
-}
+		return { done: false as const, value: null }
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.error('user-oauth-app-logo-refit-failed', input.app.slug, error)
+				return {
+					done: true as const,
+					value: servedFittedLogoFromBytes({
+						bytes: sourceBytes,
+						contentType: input.app.logoContentType,
+						httpEtag: object.httpEtag,
+						cacheControl: userOauthAppLogoCacheControl,
+					}),
+				}
+			}),
+		),
+	)
+	if (refitted.done) return refitted.value
+	return yield* serveCurrentUserOauthAppLogo(input)
+})
 
-async function serveCurrentUserOauthAppLogo(input: {
+const serveCurrentUserOauthAppLogo = Effect.fn(
+	'integrations.user-oauth-app-logo.serveCurrentUserOauthAppLogo',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES'>
 	userId: string
 	app: UserOauthApp
-}): Promise<ServedFittedLogo | null> {
-	const current = await getOauthAppBySlug({
+}): Effect.fn.Return<ServedFittedLogo | null, unknown> {
+	const current = yield* getOauthAppBySlug({
 		db: input.db,
 		userId: input.userId,
 		slug: input.app.slug,
 	})
 	if (!current?.logoKey || current.logoKey === input.app.logoKey) return null
-	const latest = await getUserOauthAppLogoObject({
+	const latest = yield* getUserOauthAppLogoObject({
 		env: input.env,
 		logoKey: current.logoKey,
 	})
@@ -298,4 +355,4 @@ async function serveCurrentUserOauthAppLogo(input: {
 		current.logoContentType,
 		userOauthAppLogoCacheControl,
 	)
-}
+})

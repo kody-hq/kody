@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -20,28 +21,76 @@ const mockModule = vi.hoisted(() => ({
 	hubClient: { addServer: vi.fn(), removeServer: vi.fn() },
 }))
 
-vi.mock('./settings-repo.ts', () => repo)
+const wrapMock =
+	<T extends (...args: Array<never>) => unknown>(fn: T) =>
+	(...args: Parameters<T>) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(fn(...args)),
+			catch: (error) => error,
+		})
+
+vi.mock('./settings-repo.ts', () => ({
+	listEnabledMcpServerSettingRows: wrapMock(
+		repo.listEnabledMcpServerSettingRows,
+	),
+	getMcpServerSettingRowById: wrapMock(repo.getMcpServerSettingRowById),
+	getMcpServerSettingRowByName: wrapMock(repo.getMcpServerSettingRowByName),
+	insertMcpServerSettingRow: wrapMock(repo.insertMcpServerSettingRow),
+	updateMcpServerSettingRow: wrapMock(repo.updateMcpServerSettingRow),
+	renameMcpServerSettingRow: wrapMock(repo.renameMcpServerSettingRow),
+	deleteMcpServerSettingRow: wrapMock(repo.deleteMcpServerSettingRow),
+	listMcpServerSettingRows: wrapMock(repo.listMcpServerSettingRows),
+	updateMcpServerSettingUsageRow: wrapMock(repo.updateMcpServerSettingUsageRow),
+	updateMcpServerSettingLastErrorRow: wrapMock(
+		repo.updateMcpServerSettingLastErrorRow,
+	),
+}))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: mockModule.getSavedPackageById,
 }))
 
 vi.mock('./hub-client.ts', () => ({
-	createMcpClientHubClient: () => mockModule.hubClient,
+	createMcpClientHubClient: () => ({
+		addServer: wrapMock(mockModule.hubClient.addServer),
+		removeServer: wrapMock(mockModule.hubClient.removeServer),
+	}),
 }))
 
 const {
-	addMcpServer,
+	addMcpServer: addMcpServerEffect,
 	enabledMcpServerRefsCacheTtlMs,
 	invalidateEnabledMcpServerRefsCache,
-	listEnabledMcpServerRefsCached,
+	listEnabledMcpServerRefsCached: listEnabledMcpServerRefsCachedEffect,
 	resolveMcpServerOAuthClientUrls,
-	listVisibleEnabledMcpServerRefsCached,
-	lockMcpServerToPackage,
-	persistMcpServerLastErrorIfChanged,
-	setMcpServerEnabled,
-	setMcpServerUsage,
+	listVisibleEnabledMcpServerRefsCached:
+		listVisibleEnabledMcpServerRefsCachedEffect,
+	lockMcpServerToPackage: lockMcpServerToPackageEffect,
+	persistMcpServerLastErrorIfChanged: persistMcpServerLastErrorIfChangedEffect,
+	setMcpServerEnabled: setMcpServerEnabledEffect,
+	setMcpServerUsage: setMcpServerUsageEffect,
 } = await import('./settings-service.ts')
+
+const addMcpServer = (...args: Parameters<typeof addMcpServerEffect>) =>
+	Effect.runPromise(addMcpServerEffect(...args))
+const listEnabledMcpServerRefsCached = (
+	...args: Parameters<typeof listEnabledMcpServerRefsCachedEffect>
+) => Effect.runPromise(listEnabledMcpServerRefsCachedEffect(...args))
+const listVisibleEnabledMcpServerRefsCached = (
+	...args: Parameters<typeof listVisibleEnabledMcpServerRefsCachedEffect>
+) => Effect.runPromise(listVisibleEnabledMcpServerRefsCachedEffect(...args))
+const lockMcpServerToPackage = (
+	...args: Parameters<typeof lockMcpServerToPackageEffect>
+) => Effect.runPromise(lockMcpServerToPackageEffect(...args))
+const persistMcpServerLastErrorIfChanged = (
+	...args: Parameters<typeof persistMcpServerLastErrorIfChangedEffect>
+) => Effect.runPromise(persistMcpServerLastErrorIfChangedEffect(...args))
+const setMcpServerEnabled = (
+	...args: Parameters<typeof setMcpServerEnabledEffect>
+) => Effect.runPromise(setMcpServerEnabledEffect(...args))
+const setMcpServerUsage = (
+	...args: Parameters<typeof setMcpServerUsageEffect>
+) => Effect.runPromise(setMcpServerUsageEffect(...args))
 
 const env = { APP_DB: {} } as Env
 

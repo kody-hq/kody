@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -9,11 +10,26 @@ import {
 	tinyWebpBytes,
 } from '#worker/test-support/images-binding.ts'
 import { shouldFetchMcpServerFavicon } from './mcp-server-favicon.ts'
-import { loadFittedMcpServerLogo, setMcpServerLogo } from './mcp-server-logo.ts'
 import {
-	getMcpServerSettingRowById,
-	insertMcpServerSettingRow,
+	loadFittedMcpServerLogo as loadFittedMcpServerLogoEffect,
+	setMcpServerLogo as setMcpServerLogoEffect,
+} from './mcp-server-logo.ts'
+import {
+	getMcpServerSettingRowById as getMcpServerSettingRowByIdEffect,
+	insertMcpServerSettingRow as insertMcpServerSettingRowEffect,
 } from './settings-repo.ts'
+
+const loadFittedMcpServerLogo = (
+	...args: Parameters<typeof loadFittedMcpServerLogoEffect>
+) => Effect.runPromise(loadFittedMcpServerLogoEffect(...args))
+const setMcpServerLogo = (...args: Parameters<typeof setMcpServerLogoEffect>) =>
+	Effect.runPromise(setMcpServerLogoEffect(...args))
+const getMcpServerSettingRowById = (
+	...args: Parameters<typeof getMcpServerSettingRowByIdEffect>
+) => Effect.runPromise(getMcpServerSettingRowByIdEffect(...args))
+const insertMcpServerSettingRow = (
+	...args: Parameters<typeof insertMcpServerSettingRowEffect>
+) => Effect.runPromise(insertMcpServerSettingRowEffect(...args))
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const userId = ownerIdFromStored('user-1')

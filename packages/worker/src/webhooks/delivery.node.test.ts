@@ -1,9 +1,14 @@
+import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	describeWebhookDeliveryFailure,
-	recordWebhookDelivery,
+	recordWebhookDelivery as recordWebhookDeliveryEffect,
 } from './delivery.ts'
+
+const recordWebhookDelivery = (
+	...args: Parameters<typeof recordWebhookDeliveryEffect>
+) => Effect.runPromise(recordWebhookDeliveryEffect(...args))
 
 const mocks = vi.hoisted(() => ({
 	recordRunRecord: vi.fn(),

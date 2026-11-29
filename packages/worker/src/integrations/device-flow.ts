@@ -6,6 +6,18 @@
  * provider `device_code` and client secret stay server-side; callers only see
  * an opaque session id plus the user-facing code and verification URI.
  */
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	kv,
+	outbound,
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
 import {
 	pickAuthorizeScopeHost,
@@ -187,12 +199,9 @@ export type DevicePollResult =
 	| DevicePollFailure
 
 function isSafeExternalUrl(raw: string) {
-	try {
-		const url = new URL(raw)
-		return url.protocol === 'http:' || url.protocol === 'https:'
-	} catch {
-		return false
-	}
+	if (!URL.canParse(raw)) return false
+	const url = new URL(raw)
+	return url.protocol === 'http:' || url.protocol === 'https:'
 }
 
 export function assertSafeTokenUrl(url: string): string | null {
@@ -255,21 +264,25 @@ export function assertSafeDeviceAuthorizationUrl(url: string): string | null {
 	return null
 }
 
-export async function storeDevicePendingSession(input: {
+export const storeDevicePendingSession = Effect.fn(
+	'integrations.device-flow.storeDevicePendingSession',
+)(function* (input: {
 	env: Pick<Env, 'OAUTH_KV' | 'SECRET_STORE_KEY'>
 	sessionId: string
 	session: DevicePendingSession
-}): Promise<void> {
+}) {
 	if (!input.env.OAUTH_KV) {
-		throw new Error('Device authorization storage is unavailable.')
+		return yield* Effect.fail(
+			new Error('Device authorization storage is unavailable.'),
+		)
 	}
-	const remainingSeconds = Math.ceil(
-		(input.session.expiresAtMs - Date.now()) / 1000,
-	)
+	const oauthKv = input.env.OAUTH_KV
+	const nowMs = yield* Clock.currentTimeMillis
+	const remainingSeconds = Math.ceil((input.session.expiresAtMs - nowMs) / 1000)
 	// Completion receipts must survive near/after provider expiry so a lost
 	// approved response can retry. Pending sessions with no remaining life go.
 	if (remainingSeconds < 1 && !input.session.completion) {
-		await deleteDevicePendingSession({
+		yield* deleteDevicePendingSession({
 			env: input.env,
 			userId: input.session.userId,
 			sessionId: input.sessionId,
@@ -284,86 +297,97 @@ export async function storeDevicePendingSession(input: {
 		remainingSeconds,
 		input.session.completion ? DEVICE_COMPLETION_RECEIPT_TTL_SECONDS : 0,
 	)
-	const sealed = await sealPlatformSecret(
-		input.env,
-		'integration-device-session',
-		deviceSessionSecretContext(input.session.userId, input.sessionId),
-		JSON.stringify(input.session),
+	const sealed = yield* legacy('secrets.sealPlatformSecret', () =>
+		sealPlatformSecret(
+			input.env,
+			'integration-device-session',
+			deviceSessionSecretContext(input.session.userId, input.sessionId),
+			JSON.stringify(input.session),
+		),
 	)
-	await input.env.OAUTH_KV.put(
-		deviceSessionKvKey(input.session.userId, input.sessionId),
-		sealed,
-		{ expirationTtl: ttlSeconds },
+	yield* kv('integrations.device-flow.storeSession', () =>
+		oauthKv.put(
+			deviceSessionKvKey(input.session.userId, input.sessionId),
+			sealed,
+			{ expirationTtl: ttlSeconds },
+		),
 	)
-}
+})
 
-export async function loadDevicePendingSession(input: {
+export const loadDevicePendingSession = Effect.fn(
+	'integrations.device-flow.loadDevicePendingSession',
+)(function* (input: {
 	env: Pick<Env, 'OAUTH_KV' | 'SECRET_STORE_KEY'>
 	userId: string
 	sessionId: string
-}): Promise<DevicePendingSession | null> {
+}): Effect.fn.Return<DevicePendingSession | null, OutboundCallError> {
 	if (!input.env.OAUTH_KV) return null
-	const stored = await input.env.OAUTH_KV.get(
-		deviceSessionKvKey(input.userId, input.sessionId),
+	const oauthKv = input.env.OAUTH_KV
+	const stored = yield* kv('integrations.device-flow.loadSession', () =>
+		oauthKv.get(deviceSessionKvKey(input.userId, input.sessionId)),
 	)
-	if (!stored) return null
-	let raw: unknown
-	try {
-		if (!isSealedSecretPayload(stored)) return null
-		raw = JSON.parse(
-			await openPlatformSecret(
-				input.env,
-				'integration-device-session',
-				deviceSessionSecretContext(input.userId, input.sessionId),
-				stored,
-			),
-		)
-	} catch {
-		return null
-	}
+	if (!stored || !isSealedSecretPayload(stored)) return null
+	const raw = yield* legacy('secrets.openPlatformSecret', () =>
+		openPlatformSecret(
+			input.env,
+			'integration-device-session',
+			deviceSessionSecretContext(input.userId, input.sessionId),
+			stored,
+		),
+	).pipe(
+		Effect.flatMap((plaintext) => Effect.try(() => JSON.parse(plaintext))),
+		Effect.catch(() => Effect.succeed(null)),
+	)
 	if (!raw || typeof raw !== 'object') return null
 	const session = raw as DevicePendingSession
 	if (session.userId !== input.userId) return null
 	return session
-}
+})
 
-export async function deleteDevicePendingSession(input: {
+export const deleteDevicePendingSession = Effect.fn(
+	'integrations.device-flow.deleteDevicePendingSession',
+)(function* (input: {
 	env: Pick<Env, 'OAUTH_KV' | 'SECRET_STORE_KEY'>
 	userId: string
 	sessionId: string
-}): Promise<void> {
+}) {
 	if (!input.env.OAUTH_KV) return
-	await input.env.OAUTH_KV.delete(
-		deviceSessionKvKey(input.userId, input.sessionId),
+	const oauthKv = input.env.OAUTH_KV
+	yield* kv('integrations.device-flow.deleteSession', () =>
+		oauthKv.delete(deviceSessionKvKey(input.userId, input.sessionId)),
 	)
-}
+})
 
 /** Delete the pending session (tests / hard abort). Prefer completion receipt. */
-export async function consumeDevicePendingSession(input: {
+export const consumeDevicePendingSession = Effect.fn(
+	'integrations.device-flow.consumeDevicePendingSession',
+)(function* (input: {
 	env: Pick<Env, 'OAUTH_KV' | 'SECRET_STORE_KEY'>
 	userId: string
 	sessionId: string
-}): Promise<void> {
-	await deleteDevicePendingSession(input)
-}
+}) {
+	yield* deleteDevicePendingSession(input)
+})
 
 /**
  * After persist succeeds: strip secrets and keep a completion receipt so a lost
  * `approved` response can be retried without becoming `invalid_session`.
  */
-export async function completeDevicePendingSession(input: {
+export const completeDevicePendingSession = Effect.fn(
+	'integrations.device-flow.completeDevicePendingSession',
+)(function* (input: {
 	env: Pick<Env, 'OAUTH_KV' | 'SECRET_STORE_KEY'>
 	userId: string
 	sessionId: string
 	completion: DeviceCompletionReceipt
-}): Promise<void> {
-	const session = await loadDevicePendingSession({
+}) {
+	const session = yield* loadDevicePendingSession({
 		env: input.env,
 		userId: input.userId,
 		sessionId: input.sessionId,
 	})
 	if (!session || session.userId !== input.userId) return
-	const now = Date.now()
+	const now = yield* Clock.currentTimeMillis
 	session.deviceCode = ''
 	session.clientSecret = null
 	session.approvedTokenPayload = null
@@ -373,12 +397,12 @@ export async function completeDevicePendingSession(input: {
 		session.expiresAtMs,
 		now + DEVICE_COMPLETION_RECEIPT_TTL_SECONDS * 1000,
 	)
-	await storeDevicePendingSession({
+	yield* storeDevicePendingSession({
 		env: input.env,
 		sessionId: input.sessionId,
 		session,
 	})
-}
+})
 
 function toApprovedPollResult(
 	session: DevicePendingSession,
@@ -400,7 +424,9 @@ function toApprovedPollResult(
 	}
 }
 
-export async function startDeviceAuthorization(input: {
+export const startDeviceAuthorization = Effect.fn(
+	'integrations.device-flow.startDeviceAuthorization',
+)(function* (input: {
 	env: Pick<Env, 'OAUTH_KV' | 'APP_DB' | 'SECRET_STORE_KEY'>
 	userId: string
 	deviceAuthorizationUrl: string
@@ -420,7 +446,7 @@ export async function startDeviceAuthorization(input: {
 	tokenExchangeStyle: TokenExchangeStyle | null
 	liveConnectionGuard?: { confirmed: boolean }
 	fetchImpl?: typeof fetch
-}): Promise<DeviceStartSuccess | DeviceStartFailure> {
+}): Effect.fn.Return<DeviceStartSuccess | DeviceStartFailure, unknown> {
 	const urlError = assertSafeDeviceAuthorizationUrl(
 		input.deviceAuthorizationUrl,
 	)
@@ -451,10 +477,12 @@ export async function startDeviceAuthorization(input: {
 		}
 	}
 
-	const rate = await checkRateLimit(
-		input.env.APP_DB,
-		`integration-device-start:${input.userId}`,
-		deviceStartRateLimitConfig,
+	const rate = yield* legacy('rate-limit.checkRateLimit', () =>
+		checkRateLimit(
+			input.env.APP_DB,
+			`integration-device-start:${input.userId}`,
+			deviceStartRateLimitConfig,
+		),
 	)
 	if (!rate.allowed) {
 		return {
@@ -494,21 +522,29 @@ export async function startDeviceAuthorization(input: {
 	}
 
 	const fetchImpl = input.fetchImpl ?? fetch
-	let response: Response
-	try {
-		response = await fetchImpl(input.deviceAuthorizationUrl, {
-			method: 'POST',
-			headers: {
-				Accept: 'application/json',
-				'Content-Type': 'application/x-www-form-urlencoded',
-			},
-			body: params.toString(),
-			// Never follow redirects: confidential device starts may POST
-			// client_secret, and 307/308 would resend that body to Location.
-			redirect: 'manual',
-			signal: AbortSignal.timeout(30_000),
-		})
-	} catch (error) {
+	const responseExit = yield* Effect.exit(
+		outbound(
+			'integrations.device-flow.start.fetch',
+			(signal) =>
+				fetchImpl(input.deviceAuthorizationUrl, {
+					method: 'POST',
+					headers: {
+						Accept: 'application/json',
+						'Content-Type': 'application/x-www-form-urlencoded',
+					},
+					body: params.toString(),
+					// Never follow redirects: confidential device starts may POST
+					// client_secret, and 307/308 would resend that body to Location.
+					redirect: 'manual',
+					signal,
+				}),
+			{ timeout: Duration.seconds(30) },
+		),
+	)
+	if (Exit.isFailure(responseExit)) {
+		const rawError = Cause.squash(responseExit.cause)
+		const error =
+			rawError instanceof OutboundCallError ? outboundCause(rawError) : rawError
 		return {
 			ok: false,
 			error:
@@ -518,8 +554,13 @@ export async function startDeviceAuthorization(input: {
 			status: 502,
 		}
 	}
+	const response = responseExit.value
 	if (response.status >= 300 && response.status < 400) {
-		await response.body?.cancel()
+		yield* outbound(
+			'integrations.device-flow.start.cancel',
+			() => response.body?.cancel(),
+			{ timeout: Duration.seconds(10) },
+		).pipe(Effect.catch(() => Effect.void))
 		return {
 			ok: false,
 			error:
@@ -528,7 +569,11 @@ export async function startDeviceAuthorization(input: {
 		}
 	}
 
-	const payload = (await response.json().catch(() => null)) as Record<
+	const payload = (yield* outbound(
+		'integrations.device-flow.start.json',
+		() => response.json(),
+		{ timeout: Duration.seconds(10) },
+	).pipe(Effect.catch(() => Effect.succeed(null)))) as Record<
 		string,
 		unknown
 	> | null
@@ -576,7 +621,7 @@ export async function startDeviceAuthorization(input: {
 		1,
 		readPositiveInt(payload.interval, DEVICE_DEFAULT_INTERVAL_SECONDS),
 	)
-	const now = Date.now()
+	const now = yield* Clock.currentTimeMillis
 	const sessionId = randomOpaqueId()
 	const session: DevicePendingSession = {
 		userId: input.userId,
@@ -606,7 +651,7 @@ export async function startDeviceAuthorization(input: {
 			? { liveConnectionGuard: input.liveConnectionGuard }
 			: {}),
 	}
-	await storeDevicePendingSession({
+	yield* storeDevicePendingSession({
 		env: input.env,
 		sessionId,
 		session,
@@ -621,16 +666,18 @@ export async function startDeviceAuthorization(input: {
 		expiresIn,
 		interval: intervalSeconds,
 	}
-}
+})
 
-export async function pollDeviceAuthorization(input: {
+export const pollDeviceAuthorization = Effect.fn(
+	'integrations.device-flow.pollDeviceAuthorization',
+)(function* (input: {
 	env: Pick<Env, 'OAUTH_KV' | 'SECRET_STORE_KEY'>
 	userId: string
 	sessionId: string
 	fetchImpl?: typeof fetch
 	nowMs?: number
-}): Promise<DevicePollResult> {
-	const session = await loadDevicePendingSession({
+}): Effect.fn.Return<DevicePollResult, unknown> {
+	const session = yield* loadDevicePendingSession({
 		env: input.env,
 		userId: input.userId,
 		sessionId: input.sessionId,
@@ -654,10 +701,10 @@ export async function pollDeviceAuthorization(input: {
 		}
 	}
 
-	const now = input.nowMs ?? Date.now()
+	const now = input.nowMs ?? (yield* Clock.currentTimeMillis)
 	const expiresIn = Math.max(0, Math.ceil((session.expiresAtMs - now) / 1000))
 	if (expiresIn <= 0) {
-		await deleteDevicePendingSession({
+		yield* deleteDevicePendingSession({
 			env: input.env,
 			userId: input.userId,
 			sessionId: input.sessionId,
@@ -704,15 +751,18 @@ export async function pollDeviceAuthorization(input: {
 		tokenUrl: session.tokenUrl,
 		tokenExchangeStyle: session.tokenExchangeStyle,
 	})
-	let exchangeRequest: { headers: Record<string, string>; body: string }
-	try {
-		exchangeRequest = buildOAuthTokenExchangeRequest({
-			params,
-			flow: clientAuthFlow,
-			clientSecret: session.clientSecret,
-			style,
-		})
-	} catch (error) {
+	const exchangeRequestExit = yield* Effect.exit(
+		Effect.try(() =>
+			buildOAuthTokenExchangeRequest({
+				params,
+				flow: clientAuthFlow,
+				clientSecret: session.clientSecret,
+				style,
+			}),
+		),
+	)
+	if (Exit.isFailure(exchangeRequestExit)) {
+		const error = Cause.squash(exchangeRequestExit.cause)
 		return {
 			ok: false,
 			status: 'provider_error',
@@ -723,24 +773,33 @@ export async function pollDeviceAuthorization(input: {
 			httpStatus: 400,
 		}
 	}
+	const exchangeRequest = exchangeRequestExit.value
 
 	const fetchImpl = input.fetchImpl ?? fetch
-	let response: Response
-	try {
-		response = await fetchImpl(session.tokenUrl, {
-			method: 'POST',
-			headers: exchangeRequest.headers,
-			body: exchangeRequest.body,
-			// Token poll may include client_secret / device_code; never follow
-			// redirects that could resend credentials to another origin.
-			redirect: 'manual',
-			signal: AbortSignal.timeout(30_000),
-		})
-	} catch (error) {
+	const responseExit = yield* Effect.exit(
+		outbound(
+			'integrations.device-flow.poll.fetch',
+			(signal) =>
+				fetchImpl(session.tokenUrl, {
+					method: 'POST',
+					headers: exchangeRequest.headers,
+					body: exchangeRequest.body,
+					// Token poll may include client_secret / device_code; never follow
+					// redirects that could resend credentials to another origin.
+					redirect: 'manual',
+					signal,
+				}),
+			{ timeout: Duration.seconds(30) },
+		),
+	)
+	if (Exit.isFailure(responseExit)) {
+		const rawError = Cause.squash(responseExit.cause)
+		const error =
+			rawError instanceof OutboundCallError ? outboundCause(rawError) : rawError
 		// RFC 8628 §3.5: increase the interval after a connection timeout.
 		session.intervalSeconds += DEVICE_SLOW_DOWN_INCREMENT_SECONDS
 		session.nextPollAtMs = now + session.intervalSeconds * 1000
-		await storeDevicePendingSession({
+		yield* storeDevicePendingSession({
 			env: input.env,
 			sessionId: input.sessionId,
 			session,
@@ -755,8 +814,13 @@ export async function pollDeviceAuthorization(input: {
 			httpStatus: 502,
 		}
 	}
+	const response = responseExit.value
 	if (response.status >= 300 && response.status < 400) {
-		await response.body?.cancel()
+		yield* outbound(
+			'integrations.device-flow.poll.cancel',
+			() => response.body?.cancel(),
+			{ timeout: Duration.seconds(10) },
+		).pipe(Effect.catch(() => Effect.void))
 		return {
 			ok: false,
 			status: 'provider_error',
@@ -766,7 +830,11 @@ export async function pollDeviceAuthorization(input: {
 		}
 	}
 
-	const payload = (await response.json().catch(() => null)) as Record<
+	const payload = (yield* outbound(
+		'integrations.device-flow.poll.json',
+		() => response.json(),
+		{ timeout: Duration.seconds(10) },
+	).pipe(Effect.catch(() => Effect.succeed(null)))) as Record<
 		string,
 		unknown
 	> | null
@@ -780,7 +848,7 @@ export async function pollDeviceAuthorization(input: {
 		(response.status === 400 && errorCode === 'authorization_pending')
 	) {
 		session.nextPollAtMs = now + session.intervalSeconds * 1000
-		await storeDevicePendingSession({
+		yield* storeDevicePendingSession({
 			env: input.env,
 			sessionId: input.sessionId,
 			session,
@@ -796,7 +864,7 @@ export async function pollDeviceAuthorization(input: {
 	if (errorCode === 'slow_down') {
 		session.intervalSeconds += DEVICE_SLOW_DOWN_INCREMENT_SECONDS
 		session.nextPollAtMs = now + session.intervalSeconds * 1000
-		await storeDevicePendingSession({
+		yield* storeDevicePendingSession({
 			env: input.env,
 			sessionId: input.sessionId,
 			session,
@@ -810,7 +878,7 @@ export async function pollDeviceAuthorization(input: {
 	}
 
 	if (errorCode === 'access_denied') {
-		await deleteDevicePendingSession({
+		yield* deleteDevicePendingSession({
 			env: input.env,
 			userId: input.userId,
 			sessionId: input.sessionId,
@@ -828,7 +896,7 @@ export async function pollDeviceAuthorization(input: {
 		// Do not delete here: a concurrent poll may have stored
 		// approvedTokenPayload for persist retry. Logical expiry still
 		// clears the session when expiresAtMs elapses.
-		const latest = await loadDevicePendingSession({
+		const latest = yield* loadDevicePendingSession({
 			env: input.env,
 			userId: input.userId,
 			sessionId: input.sessionId,
@@ -885,11 +953,11 @@ export async function pollDeviceAuthorization(input: {
 	// Keep tokens in KV until persist succeeds so a failed persist can retry
 	// without re-using the provider device_code.
 	session.approvedTokenPayload = tokenPayload
-	await storeDevicePendingSession({
+	yield* storeDevicePendingSession({
 		env: input.env,
 		sessionId: input.sessionId,
 		session,
 	})
 
 	return toApprovedPollResult(session, tokenPayload)
-}
+})

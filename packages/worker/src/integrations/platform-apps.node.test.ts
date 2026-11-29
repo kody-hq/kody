@@ -1,20 +1,49 @@
+import * as Effect from 'effect/Effect'
 import { readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
-	countConnectionsForPlatformApp,
-	deletePlatformOauthApp,
-	getDiscoverablePlatformOauthApp,
-	getPlatformOauthAppBySlug,
-	getPlatformOauthAppClientSecret,
-	listDiscoverablePlatformOauthApps,
-	listPlatformOauthApps,
+	countConnectionsForPlatformApp as countConnectionsForPlatformAppEffect,
+	deletePlatformOauthApp as deletePlatformOauthAppEffect,
+	getDiscoverablePlatformOauthApp as getDiscoverablePlatformOauthAppEffect,
+	getPlatformOauthAppBySlug as getPlatformOauthAppBySlugEffect,
+	getPlatformOauthAppClientSecret as getPlatformOauthAppClientSecretEffect,
+	listDiscoverablePlatformOauthApps as listDiscoverablePlatformOauthAppsEffect,
+	listPlatformOauthApps as listPlatformOauthAppsEffect,
 	PlatformOauthAppValidationError,
-	renamePlatformOauthApp,
-	upsertPlatformOauthApp,
+	renamePlatformOauthApp as renamePlatformOauthAppEffect,
+	upsertPlatformOauthApp as upsertPlatformOauthAppEffect,
 } from './platform-apps.ts'
+
+const countConnectionsForPlatformApp = (
+	...args: Parameters<typeof countConnectionsForPlatformAppEffect>
+) => Effect.runPromise(countConnectionsForPlatformAppEffect(...args))
+const deletePlatformOauthApp = (
+	...args: Parameters<typeof deletePlatformOauthAppEffect>
+) => Effect.runPromise(deletePlatformOauthAppEffect(...args))
+const getDiscoverablePlatformOauthApp = (
+	...args: Parameters<typeof getDiscoverablePlatformOauthAppEffect>
+) => Effect.runPromise(getDiscoverablePlatformOauthAppEffect(...args))
+const getPlatformOauthAppBySlug = (
+	...args: Parameters<typeof getPlatformOauthAppBySlugEffect>
+) => Effect.runPromise(getPlatformOauthAppBySlugEffect(...args))
+const getPlatformOauthAppClientSecret = (
+	...args: Parameters<typeof getPlatformOauthAppClientSecretEffect>
+) => Effect.runPromise(getPlatformOauthAppClientSecretEffect(...args))
+const listDiscoverablePlatformOauthApps = (
+	...args: Parameters<typeof listDiscoverablePlatformOauthAppsEffect>
+) => Effect.runPromise(listDiscoverablePlatformOauthAppsEffect(...args))
+const listPlatformOauthApps = (
+	...args: Parameters<typeof listPlatformOauthAppsEffect>
+) => Effect.runPromise(listPlatformOauthAppsEffect(...args))
+const renamePlatformOauthApp = (
+	...args: Parameters<typeof renamePlatformOauthAppEffect>
+) => Effect.runPromise(renamePlatformOauthAppEffect(...args))
+const upsertPlatformOauthApp = (
+	...args: Parameters<typeof upsertPlatformOauthAppEffect>
+) => Effect.runPromise(upsertPlatformOauthAppEffect(...args))
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const githubSecret = 'platform-github-client-secret-value'

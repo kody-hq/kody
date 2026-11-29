@@ -1,9 +1,19 @@
+import * as Clock from 'effect/Clock'
+import * as Deferred from 'effect/Deferred'
+import * as Effect from 'effect/Effect'
+import {
+	d1,
+	type OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { integrationAppOwnerSql } from './connected.ts'
 import {
 	chunkArray,
 	maxD1BoundParameters,
 } from '@kody-internal/shared/chunk.ts'
-import { parseJsonStringArray } from '@kody-internal/shared/json-parsing.ts'
+import {
+	parseJsonStringArray,
+	parseJsonWithFallback,
+} from '@kody-internal/shared/json-parsing.ts'
 import {
 	isIntegrationAuthFailureReason,
 	type IntegrationAuthFailureReason,
@@ -184,19 +194,20 @@ const joinedFromClause = `
 		ON p.slug = i.platform_app_slug
 `
 
-export async function listJoinedIntegrationsForUser(input: {
-	db: D1Database
-	userId: string
-}): Promise<Array<JoinedIntegration>> {
-	const result = await input.db
-		.prepare(
-			`SELECT ${joinedSelectColumns}
+export const listJoinedIntegrationsForUser = Effect.fn(
+	'integrations.repo.listJoinedIntegrationsForUser',
+)(function* (input: { db: D1Database; userId: string }) {
+	const result = yield* d1('integrations.repo.listJoined', () =>
+		input.db
+			.prepare(
+				`SELECT ${joinedSelectColumns}
 			${joinedFromClause}
 			WHERE i.user_id = ?${andLiveDeletedAtSql('i')}
 			ORDER BY i.name ASC`,
-		)
-		.bind(input.userId)
-		.all<JoinedIntegrationRow>()
+			)
+			.bind(input.userId)
+			.all<JoinedIntegrationRow>(),
+	)
 	// Skip orphan OAuth/platform joins so one soft-deleted app cannot fail
 	// the whole list (search, account UI, waiting probe). Single-get still
 	// throws via mapJoinedRow so callers learn the connection is broken.
@@ -206,100 +217,110 @@ export async function listJoinedIntegrationsForUser(input: {
 		joined.push(mapJoinedRow(row))
 	}
 	return joined
-}
+})
 
-export async function getJoinedIntegrationByName(input: {
-	db: D1Database
-	userId: string
-	name: string
-}): Promise<JoinedIntegration | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${joinedSelectColumns}
+export const getJoinedIntegrationByName = Effect.fn(
+	'integrations.repo.getJoinedIntegrationByName',
+)(function* (input: { db: D1Database; userId: string; name: string }) {
+	const row = yield* d1('integrations.repo.getJoinedByName', () =>
+		input.db
+			.prepare(
+				`SELECT ${joinedSelectColumns}
 			${joinedFromClause}
 			WHERE i.user_id = ? AND i.name = ?${andLiveDeletedAtSql('i')}
 			LIMIT 1`,
-		)
-		.bind(input.userId, input.name)
-		.first<JoinedIntegrationRow>()
+			)
+			.bind(input.userId, input.name)
+			.first<JoinedIntegrationRow>(),
+	)
 	return row ? mapJoinedRow(row) : null
-}
+})
 
-export async function getOauthAppBySlug(input: {
-	db: D1Database
-	userId: string
-	slug: string
-}): Promise<UserOauthApp | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${appSelectColumns}
+export const getOauthAppBySlug = Effect.fn(
+	'integrations.repo.getOauthAppBySlug',
+)(function* (input: { db: D1Database; userId: string; slug: string }) {
+	const row = yield* d1('integrations.repo.getOauthAppBySlug', () =>
+		input.db
+			.prepare(
+				`SELECT ${appSelectColumns}
 			FROM user_oauth_apps
 			WHERE user_id = ? AND slug = ?${andLiveDeletedAtSql()}
 			LIMIT 1`,
-		)
-		.bind(input.userId, input.slug)
-		.first<UserOauthAppRow>()
+			)
+			.bind(input.userId, input.slug)
+			.first<UserOauthAppRow>(),
+	)
 	return row ? mapOauthAppRow(row) : null
-}
+})
 
-export async function listOauthAppsByProvider(input: {
-	db: D1Database
-	userId: string
-	provider: string
-}): Promise<Array<UserOauthApp>> {
-	const result = await input.db
-		.prepare(
-			`SELECT ${appSelectColumns}
+export const listOauthAppsByProvider = Effect.fn(
+	'integrations.repo.listOauthAppsByProvider',
+)(function* (input: { db: D1Database; userId: string; provider: string }) {
+	const result = yield* d1('integrations.repo.listOauthAppsByProvider', () =>
+		input.db
+			.prepare(
+				`SELECT ${appSelectColumns}
 			FROM user_oauth_apps
 			WHERE user_id = ? AND provider = ?${andLiveDeletedAtSql()}
 			ORDER BY slug ASC`,
-		)
-		.bind(input.userId, input.provider)
-		.all<UserOauthAppRow>()
+			)
+			.bind(input.userId, input.provider)
+			.all<UserOauthAppRow>(),
+	)
 	return (result.results ?? []).map(mapOauthAppRow)
-}
+})
 
-export async function findOauthAppByClientCredentials(input: {
-	db: D1Database
-	userId: string
-	clientId: string
-}): Promise<UserOauthApp | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${appSelectColumns}
+export const findOauthAppByClientCredentials = Effect.fn(
+	'integrations.repo.findOauthAppByClientCredentials',
+)(function* (input: { db: D1Database; userId: string; clientId: string }) {
+	const row = yield* d1(
+		'integrations.repo.findOauthAppByClientCredentials',
+		() =>
+			input.db
+				.prepare(
+					`SELECT ${appSelectColumns}
 			FROM user_oauth_apps
 			WHERE user_id = ?
 				AND client_id = ?${andLiveDeletedAtSql()}
 			LIMIT 1`,
-		)
-		.bind(input.userId, input.clientId)
-		.first<UserOauthAppRow>()
+				)
+				.bind(input.userId, input.clientId)
+				.first<UserOauthAppRow>(),
+	)
 	return row ? mapOauthAppRow(row) : null
-}
+})
 
 /** Apps whose token endpoint and client id both match: who a stored secret may go to. */
-export async function listOauthAppsByTokenEndpoint(input: {
+export const listOauthAppsByTokenEndpoint = Effect.fn(
+	'integrations.repo.listOauthAppsByTokenEndpoint',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	clientId: string
 	tokenUrl: string
-}): Promise<Array<UserOauthApp>> {
-	const result = await input.db
-		.prepare(
-			`SELECT ${appSelectColumns}
+}) {
+	const result = yield* d1(
+		'integrations.repo.listOauthAppsByTokenEndpoint',
+		() =>
+			input.db
+				.prepare(
+					`SELECT ${appSelectColumns}
 			FROM user_oauth_apps
 			WHERE user_id = ?
 				AND client_id = ?
 				AND token_url = ?${andLiveDeletedAtSql()}
 			ORDER BY slug ASC`,
-		)
-		.bind(input.userId, input.clientId, input.tokenUrl)
-		.all<UserOauthAppRow>()
+				)
+				.bind(input.userId, input.clientId, input.tokenUrl)
+				.all<UserOauthAppRow>(),
+	)
 	return (result.results ?? []).map(mapOauthAppRow)
-}
+})
 
 /** Match an app only when the full app-level tuple agrees (not just credentials). */
-export async function findOauthAppByAppTuple(input: {
+export const findOauthAppByAppTuple = Effect.fn(
+	'integrations.repo.findOauthAppByAppTuple',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	clientId: string
@@ -312,10 +333,11 @@ export async function findOauthAppByAppTuple(input: {
 	tokenExchangeStyle: UserOauthAppRow['token_exchange_style']
 	scopeSeparator: string | null
 	extraAuthorizeParamsJson: string
-}): Promise<UserOauthApp | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${appSelectColumns}
+}) {
+	const row = yield* d1('integrations.repo.findOauthAppByAppTuple', () =>
+		input.db
+			.prepare(
+				`SELECT ${appSelectColumns}
 			FROM user_oauth_apps
 			WHERE user_id = ?
 				AND client_id = ?
@@ -329,31 +351,34 @@ export async function findOauthAppByAppTuple(input: {
 				AND scope_separator IS ?
 				AND extra_authorize_params_json = ?${andLiveDeletedAtSql()}
 			LIMIT 1`,
-		)
-		.bind(
-			input.userId,
-			input.clientId,
-			input.tokenUrl,
-			input.authorizeUrl,
-			input.deviceAuthorizationUrl,
-			input.apiBaseUrl,
-			input.flow,
-			input.usePkce,
-			input.tokenExchangeStyle,
-			input.scopeSeparator,
-			input.extraAuthorizeParamsJson,
-		)
-		.first<UserOauthAppRow>()
+			)
+			.bind(
+				input.userId,
+				input.clientId,
+				input.tokenUrl,
+				input.authorizeUrl,
+				input.deviceAuthorizationUrl,
+				input.apiBaseUrl,
+				input.flow,
+				input.usePkce,
+				input.tokenExchangeStyle,
+				input.scopeSeparator,
+				input.extraAuthorizeParamsJson,
+			)
+			.first<UserOauthAppRow>(),
+	)
 	return row ? mapOauthAppRow(row) : null
-}
+})
 
-export async function listOauthAppsWithConnectionCounts(input: {
-	db: D1Database
-	userId: string
-}): Promise<Array<UserOauthAppWithConnectionCount>> {
-	const result = await input.db
-		.prepare(
-			`SELECT
+export const listOauthAppsWithConnectionCounts = Effect.fn(
+	'integrations.repo.listOauthAppsWithConnectionCounts',
+)(function* (input: { db: D1Database; userId: string }) {
+	const result = yield* d1(
+		'integrations.repo.listOauthAppsWithConnectionCounts',
+		() =>
+			input.db
+				.prepare(
+					`SELECT
 				a.user_id, a.slug, a.provider, a.label, a.client_id,
 				CASE
 					WHEN a.client_secret_encrypted IS NOT NULL
@@ -374,47 +399,52 @@ export async function listOauthAppsWithConnectionCounts(input: {
 			FROM user_oauth_apps a
 			WHERE a.user_id = ?${andLiveDeletedAtSql()}
 			ORDER BY a.slug ASC`,
-		)
-		.bind(input.userId)
-		.all<UserOauthAppWithCountRow>()
-	return (result.results ?? []).map((row) => ({
+				)
+				.bind(input.userId)
+				.all<UserOauthAppWithCountRow>(),
+	)
+	return (result.results ?? []).map((row): UserOauthAppWithConnectionCount => ({
 		...mapOauthAppRow(row),
 		connectionCount: Number(row.connection_count),
 	}))
-}
+})
 
 /** The name of a member's live connection pinned to an org app, if any. */
-export async function getPinnedConnectionName(input: {
+export const getPinnedConnectionName = Effect.fn(
+	'integrations.repo.getPinnedConnectionName',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	appOwnerId: string
 	appSlug: string
-}): Promise<string | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT name FROM user_integrations
+}) {
+	const row = yield* d1('integrations.repo.getPinnedConnectionName', () =>
+		input.db
+			.prepare(
+				`SELECT name FROM user_integrations
 			WHERE user_id = ? AND app_owner_id = ? AND app_slug = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.userId, input.appOwnerId, input.appSlug)
-		.first<{ name: string }>()
+			)
+			.bind(input.userId, input.appOwnerId, input.appSlug)
+			.first<{ name: string }>(),
+	)
 	return row?.name ?? null
-}
+})
 
-export async function countConnectionsForApp(input: {
-	db: D1Database
-	userId: string
-	appSlug: string
-}): Promise<number> {
-	const row = await input.db
-		.prepare(
-			`SELECT count(*) AS count
+export const countConnectionsForApp = Effect.fn(
+	'integrations.repo.countConnectionsForApp',
+)(function* (input: { db: D1Database; userId: string; appSlug: string }) {
+	const row = yield* d1('integrations.repo.countConnectionsForApp', () =>
+		input.db
+			.prepare(
+				`SELECT count(*) AS count
 			FROM user_integrations
 			WHERE app_owner_id = ? AND app_slug = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.userId, input.appSlug)
-		.first<{ count: number }>()
+			)
+			.bind(input.userId, input.appSlug)
+			.first<{ count: number }>(),
+	)
 	return Number(row?.count ?? 0)
-}
+})
 
 /**
  * A stored client secret belongs to the client id and token URL it was saved
@@ -427,25 +457,27 @@ const keepSecretWhenSameEndpointSql = `CASE
 	ELSE NULL
 END`
 
-export async function upsertOauthApp(input: {
-	db: D1Database
-	row: Omit<
-		UserOauthAppRow,
-		| 'created_at'
-		| 'updated_at'
-		| 'logo_key'
-		| 'logo_content_type'
-		| 'logo_source'
-		| 'favicon_source_host'
-	> & {
-		created_at?: string
-		updated_at?: string
-	}
-}): Promise<void> {
-	const now = new Date().toISOString()
-	await input.db
-		.prepare(
-			`INSERT INTO user_oauth_apps (
+export const upsertOauthApp = Effect.fn('integrations.repo.upsertOauthApp')(
+	function* (input: {
+		db: D1Database
+		row: Omit<
+			UserOauthAppRow,
+			| 'created_at'
+			| 'updated_at'
+			| 'logo_key'
+			| 'logo_content_type'
+			| 'logo_source'
+			| 'favicon_source_host'
+		> & {
+			created_at?: string
+			updated_at?: string
+		}
+	}) {
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		yield* d1('integrations.repo.upsertOauthApp', () =>
+			input.db
+				.prepare(
+					`INSERT INTO user_oauth_apps (
 				user_id, slug, provider, label, client_id,
 				token_url, authorize_url, device_authorization_url, api_base_url,
 				flow, use_pkce, token_exchange_style, scope_separator,
@@ -467,29 +499,33 @@ export async function upsertOauthApp(input: {
 				scope_separator = excluded.scope_separator,
 				extra_authorize_params_json = excluded.extra_authorize_params_json,
 				updated_at = excluded.updated_at`,
+				)
+				.bind(
+					input.row.user_id,
+					input.row.slug,
+					input.row.provider,
+					input.row.label,
+					input.row.client_id,
+					input.row.token_url,
+					input.row.authorize_url,
+					input.row.device_authorization_url,
+					input.row.api_base_url,
+					input.row.flow,
+					input.row.use_pkce,
+					input.row.token_exchange_style,
+					input.row.scope_separator,
+					input.row.extra_authorize_params_json,
+					input.row.created_at ?? now,
+					input.row.updated_at ?? now,
+				)
+				.run(),
 		)
-		.bind(
-			input.row.user_id,
-			input.row.slug,
-			input.row.provider,
-			input.row.label,
-			input.row.client_id,
-			input.row.token_url,
-			input.row.authorize_url,
-			input.row.device_authorization_url,
-			input.row.api_base_url,
-			input.row.flow,
-			input.row.use_pkce,
-			input.row.token_exchange_style,
-			input.row.scope_separator,
-			input.row.extra_authorize_params_json,
-			input.row.created_at ?? now,
-			input.row.updated_at ?? now,
-		)
-		.run()
-}
+	},
+)
 
-export async function updateOauthAppClientCredentials(input: {
+export const updateOauthAppClientCredentials = Effect.fn(
+	'integrations.repo.updateOauthAppClientCredentials',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	slug: string
@@ -497,10 +533,15 @@ export async function updateOauthAppClientCredentials(input: {
 	/** Written with the new client id; otherwise a changed client id drops the old secret. */
 	clientSecretEncrypted?: string
 	updatedAt?: string
-}): Promise<boolean> {
-	const result = await input.db
-		.prepare(
-			`UPDATE user_oauth_apps
+}) {
+	const updatedAt =
+		input.updatedAt ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	const result = yield* d1(
+		'integrations.repo.updateOauthAppClientCredentials',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE user_oauth_apps
 			SET client_secret_encrypted = COALESCE(?, CASE
 					WHEN client_id = ? THEN client_secret_encrypted
 					ELSE NULL
@@ -508,52 +549,59 @@ export async function updateOauthAppClientCredentials(input: {
 				client_id = ?,
 				updated_at = ?
 			WHERE user_id = ? AND slug = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			input.clientSecretEncrypted ?? null,
-			input.clientId,
-			input.clientId,
-			input.updatedAt ?? new Date().toISOString(),
-			input.userId,
-			input.slug,
-		)
-		.run()
+				)
+				.bind(
+					input.clientSecretEncrypted ?? null,
+					input.clientId,
+					input.clientId,
+					updatedAt,
+					input.userId,
+					input.slug,
+				)
+				.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function deleteOauthApp(input: {
-	db: D1Database
-	userId: string
-	slug: string
-}): Promise<boolean> {
-	const result = await input.db
-		.prepare(
-			`DELETE FROM user_oauth_apps
+export const deleteOauthApp = Effect.fn('integrations.repo.deleteOauthApp')(
+	function* (input: { db: D1Database; userId: string; slug: string }) {
+		const result = yield* d1('integrations.repo.deleteOauthApp', () =>
+			input.db
+				.prepare(
+					`DELETE FROM user_oauth_apps
 			WHERE user_id = ? AND slug = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(input.userId, input.slug)
+				.run(),
 		)
-		.bind(input.userId, input.slug)
-		.run()
-	return (result.meta.changes ?? 0) > 0
-}
+		return (result.meta.changes ?? 0) > 0
+	},
+)
 
 /** Fill placement for an integration connection; null means anywhere. */
-export async function getIntegrationFillPlacement(input: {
+export const getIntegrationFillPlacement = Effect.fn(
+	'integrations.repo.getIntegrationFillPlacement',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	name: string
-}): Promise<CredentialFillPlacement | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT placement_json FROM user_integrations
+}): Effect.fn.Return<CredentialFillPlacement | null, OutboundCallError> {
+	const row = yield* d1('integrations.repo.getIntegrationFillPlacement', () =>
+		input.db
+			.prepare(
+				`SELECT placement_json FROM user_integrations
 			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
 			LIMIT 1`,
-		)
-		.bind(input.userId, input.name)
-		.first<{ placement_json: string | null }>()
+			)
+			.bind(input.userId, input.name)
+			.first<{ placement_json: string | null }>(),
+	)
 	return readCredentialFillPlacement(row?.placement_json)
-}
+})
 
-export async function upsertIntegrationConnection(input: {
+export const upsertIntegrationConnection = Effect.fn(
+	'integrations.repo.upsertIntegrationConnection',
+)(function* (input: {
 	db: D1Database
 	row: Omit<UserIntegrationRow, 'id' | 'created_at' | 'updated_at'> & {
 		created_at?: string
@@ -564,11 +612,12 @@ export async function upsertIntegrationConnection(input: {
 	 * connection made through that org's app, pinned to it (ADR 0068).
 	 */
 	appOwnerId?: string | null
-}): Promise<void> {
-	const now = new Date().toISOString()
-	await input.db
-		.prepare(
-			`INSERT INTO user_integrations (
+}) {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('integrations.repo.upsertIntegrationConnection', () =>
+		input.db
+			.prepare(
+				`INSERT INTO user_integrations (
 				user_id, name, app_slug, platform_app_slug, account_label, description,
 				scopes_json, required_hosts_json, connected_at, token_refreshed_at,
 				created_at, updated_at, provider, placement_json, app_owner_id
@@ -595,35 +644,39 @@ export async function upsertIntegrationConnection(input: {
 				connected_at = excluded.connected_at,
 				token_refreshed_at = excluded.token_refreshed_at,
 				updated_at = excluded.updated_at`,
-		)
-		.bind(
-			input.row.user_id,
-			input.row.name,
-			input.row.app_slug,
-			input.row.platform_app_slug,
-			input.row.account_label,
-			input.row.description,
-			input.row.scopes_json,
-			input.row.required_hosts_json,
-			input.row.connected_at,
-			input.row.token_refreshed_at,
-			input.row.created_at ?? now,
-			input.row.updated_at ?? now,
-			serializeCredentialFillPlacement(defaultNewCredentialFillPlacement),
-			input.appOwnerId ?? null,
-		)
-		.run()
-}
+			)
+			.bind(
+				input.row.user_id,
+				input.row.name,
+				input.row.app_slug,
+				input.row.platform_app_slug,
+				input.row.account_label,
+				input.row.description,
+				input.row.scopes_json,
+				input.row.required_hosts_json,
+				input.row.connected_at,
+				input.row.token_refreshed_at,
+				input.row.created_at ?? now,
+				input.row.updated_at ?? now,
+				serializeCredentialFillPlacement(defaultNewCredentialFillPlacement),
+				input.appOwnerId ?? null,
+			)
+			.run(),
+	)
+})
 
-export async function addPlatformIntegrationRequiredHosts(input: {
+export const addPlatformIntegrationRequiredHosts = Effect.fn(
+	'integrations.repo.addPlatformIntegrationRequiredHosts',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	name: string
 	hosts: Array<string>
-}): Promise<void> {
-	await input.db
-		.prepare(
-			`UPDATE user_integrations
+}) {
+	yield* d1('integrations.repo.addPlatformIntegrationRequiredHosts', () =>
+		input.db
+			.prepare(
+				`UPDATE user_integrations
 			SET required_hosts_json = (
 				SELECT json_group_array(host)
 				FROM (
@@ -636,10 +689,11 @@ export async function addPlatformIntegrationRequiredHosts(input: {
 				)
 			)
 			WHERE user_id = ? AND name = ? AND platform_app_slug IS NOT NULL${andLiveDeletedAtSql()}`,
-		)
-		.bind(JSON.stringify(input.hosts), input.userId, input.name)
-		.run()
-}
+			)
+			.bind(JSON.stringify(input.hosts), input.userId, input.name)
+			.run(),
+	)
+})
 
 /** Grant cleanup, then the row delete last (its `changes` tells if it existed). */
 export function integrationConnectionDeleteStatements(input: {
@@ -659,113 +713,117 @@ export function integrationConnectionDeleteStatements(input: {
 	]
 }
 
-export async function deleteIntegrationConnection(input: {
-	db: D1Database
-	userId: string
-	name: string
-}): Promise<boolean> {
-	const results = await input.db.batch(
-		integrationConnectionDeleteStatements(input),
+export const deleteIntegrationConnection = Effect.fn(
+	'integrations.repo.deleteIntegrationConnection',
+)(function* (input: { db: D1Database; userId: string; name: string }) {
+	const results = yield* d1(
+		'integrations.repo.deleteIntegrationConnection',
+		() => input.db.batch(integrationConnectionDeleteStatements(input)),
 	)
 	return (results.at(-1)?.meta.changes ?? 0) > 0
-}
+})
 
 type PendingIntegrationCredentialIdRequest = {
 	userId: string
 	name: string
-	resolve: (credentialId: string | null) => void
-	reject: (error: unknown) => void
+	deferred: Deferred.Deferred<string | null, OutboundCallError>
 }
 
 /**
  * Concurrent `getIntegrationCredentialId` calls against the same `APP_DB` in
- * one isolate turn share one batched `IN (…)` read per owner (KODY-AT). The
- * fetch gateway resolves N `{{integration-token}}` placeholders via
- * `Promise.all`, and each `resolveCredential` looked the id up one name at a
- * time; D1 still ran those as sequential spans. A lone lookup still uses the
- * single-name query.
+ * one isolate turn share one batched `IN (…)` read per owner (KODY-AT). A lone
+ * lookup still uses the single-name query.
  */
 const pendingIntegrationCredentialIdBatches = new WeakMap<
 	D1Database,
 	Array<PendingIntegrationCredentialIdRequest>
 >()
 
-export async function getIntegrationCredentialId(input: {
-	db: D1Database
-	userId: string
-	name: string
-}): Promise<string | null> {
-	const db = input.db
-	return await new Promise<string | null>((resolve, reject) => {
-		const pending = pendingIntegrationCredentialIdBatches.get(db)
-		if (pending) {
-			pending.push({
-				userId: input.userId,
-				name: input.name,
-				resolve,
-				reject,
-			})
-			return
-		}
-		pendingIntegrationCredentialIdBatches.set(db, [
-			{
-				userId: input.userId,
-				name: input.name,
-				resolve,
-				reject,
-			},
-		])
-		queueMicrotask(() => {
-			void flushIntegrationCredentialIdBatch(db)
-		})
+const nextMicrotask = Effect.callback<void>((resume) => {
+	queueMicrotask(() => {
+		resume(Effect.void)
 	})
-}
+})
 
-async function loadIntegrationCredentialId(input: {
-	db: D1Database
-	userId: string
-	name: string
-}): Promise<string | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT id FROM user_integrations
+export const getIntegrationCredentialId = Effect.fn(
+	'integrations.repo.getIntegrationCredentialId',
+)(function* (input: { db: D1Database; userId: string; name: string }) {
+	const db = input.db
+	const deferred = yield* Deferred.make<string | null, OutboundCallError>()
+	const pending = pendingIntegrationCredentialIdBatches.get(db)
+	if (pending) {
+		pending.push({
+			userId: input.userId,
+			name: input.name,
+			deferred,
+		})
+		return yield* Deferred.await(deferred)
+	}
+	pendingIntegrationCredentialIdBatches.set(db, [
+		{
+			userId: input.userId,
+			name: input.name,
+			deferred,
+		},
+	])
+	yield* nextMicrotask
+	yield* flushIntegrationCredentialIdBatch(db)
+	return yield* Deferred.await(deferred)
+})
+
+const loadIntegrationCredentialId = Effect.fn(
+	'integrations.repo.loadIntegrationCredentialId',
+)(function* (input: { db: D1Database; userId: string; name: string }) {
+	const row = yield* d1('integrations.repo.loadIntegrationCredentialId', () =>
+		input.db
+			.prepare(
+				`SELECT id FROM user_integrations
 			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(input.userId, input.name)
-		.first<{ id: string }>()
+			)
+			.bind(input.userId, input.name)
+			.first<{ id: string }>(),
+	)
 	return row?.id ?? null
-}
+})
 
 /**
  * Fresh D1 read of live integration credential ids for `names` under one
  * owner. Chunks to stay within D1's bound-parameter cap (one binding for
  * user id). Missing and soft-deleted names are omitted from the map.
  */
-async function loadIntegrationCredentialIdsByNames(input: {
+const loadIntegrationCredentialIdsByNames = Effect.fn(
+	'integrations.repo.loadIntegrationCredentialIdsByNames',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	names: ReadonlyArray<string>
-}): Promise<Map<string, string>> {
+}) {
 	const byName = new Map<string, string>()
 	if (input.names.length === 0) return byName
 	const nameChunks = chunkArray([...input.names], maxD1BoundParameters - 1)
 	for (const names of nameChunks) {
 		const placeholders = names.map(() => '?').join(', ')
-		const { results } = await input.db
-			.prepare(
-				`SELECT id, name FROM user_integrations
+		const { results } = yield* d1(
+			'integrations.repo.loadIntegrationCredentialIdsByNames',
+			() =>
+				input.db
+					.prepare(
+						`SELECT id, name FROM user_integrations
 				WHERE user_id = ? AND name IN (${placeholders})${andLiveDeletedAtSql()}`,
-			)
-			.bind(input.userId, ...names)
-			.all<{ id: string; name: string }>()
+					)
+					.bind(input.userId, ...names)
+					.all<{ id: string; name: string }>(),
+		)
 		for (const row of results ?? []) {
 			byName.set(row.name, row.id)
 		}
 	}
 	return byName
-}
+})
 
-async function flushIntegrationCredentialIdBatch(db: D1Database) {
+const flushIntegrationCredentialIdBatch = Effect.fn(
+	'integrations.repo.flushIntegrationCredentialIdBatch',
+)(function* (db: D1Database) {
 	const pending = pendingIntegrationCredentialIdBatches.get(db)
 	pendingIntegrationCredentialIdBatches.delete(db)
 	if (!pending || pending.length === 0) return
@@ -780,109 +838,137 @@ async function flushIntegrationCredentialIdBatch(db: D1Database) {
 		else byUserId.set(request.userId, [request])
 	}
 
-	await Promise.all(
-		[...byUserId.entries()].map(async ([userId, requests]) => {
-			try {
+	yield* Effect.forEach(
+		[...byUserId.entries()],
+		([userId, requests]) =>
+			Effect.gen(function* () {
 				const uniqueNames = [
 					...new Set(requests.map((request) => request.name)),
 				]
 				const [singleName] = uniqueNames
 				if (uniqueNames.length === 1 && singleName) {
-					const credentialId = await loadIntegrationCredentialId({
+					const credentialId = yield* loadIntegrationCredentialId({
 						db,
 						userId,
 						name: singleName,
 					})
-					for (const request of requests) request.resolve(credentialId)
+					for (const request of requests) {
+						yield* Deferred.succeed(request.deferred, credentialId)
+					}
 					return
 				}
-				const byName = await loadIntegrationCredentialIdsByNames({
+				const byName = yield* loadIntegrationCredentialIdsByNames({
 					db,
 					userId,
 					names: uniqueNames,
 				})
 				for (const request of requests) {
-					request.resolve(byName.get(request.name) ?? null)
+					yield* Deferred.succeed(
+						request.deferred,
+						byName.get(request.name) ?? null,
+					)
 				}
-			} catch (error) {
-				// Isolate failures per owner so one D1 error does not reject
-				// unrelated lookups that share the same microtask flush.
-				for (const request of requests) request.reject(error)
-			}
-		}),
+			}).pipe(
+				Effect.catch((error) =>
+					// Isolate failures per owner so one D1 error does not reject
+					// unrelated lookups that share the same microtask flush.
+					Effect.forEach(
+						requests,
+						(request) => Deferred.fail(request.deferred, error),
+						{ discard: true },
+					),
+				),
+			),
+		{ concurrency: 'unbounded', discard: true },
 	)
-}
+})
 
-export async function getIntegrationCredentialCiphertexts(input: {
-	db: D1Database
-	userId: string
-	name: string
-}): Promise<{
-	credentialId: string
-	accessTokenEncrypted: string | null
-	refreshTokenEncrypted: string | null
-} | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT id, access_token_encrypted, refresh_token_encrypted
+export const getIntegrationCredentialCiphertexts = Effect.fn(
+	'integrations.repo.getIntegrationCredentialCiphertexts',
+)(function* (input: { db: D1Database; userId: string; name: string }) {
+	const row = yield* d1(
+		'integrations.repo.getIntegrationCredentialCiphertexts',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id, access_token_encrypted, refresh_token_encrypted
 			FROM user_integrations
 			WHERE user_id = ? AND name = ?
 			${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(input.userId, input.name)
-		.first<{
-			id: string
-			access_token_encrypted: string | null
-			refresh_token_encrypted: string | null
-		}>()
+				)
+				.bind(input.userId, input.name)
+				.first<{
+					id: string
+					access_token_encrypted: string | null
+					refresh_token_encrypted: string | null
+				}>(),
+	)
 	if (!row) return null
 	return {
 		credentialId: row.id,
 		accessTokenEncrypted: row.access_token_encrypted,
 		refreshTokenEncrypted: row.refresh_token_encrypted,
 	}
-}
+})
 
 /**
  * The refresh token a lease holder may send. It reads only while the lease is
  * still held and the access token is the one the holder saw before claiming,
  * so a reconnect in between never has its tokens sent or replaced.
  */
-export async function getIntegrationRefreshTokenCiphertextForLease(input: {
+export const getIntegrationRefreshTokenCiphertextForLease = Effect.fn(
+	'integrations.repo.getIntegrationRefreshTokenCiphertextForLease',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	name: string
 	leaseId: string
 	accessTokenEncrypted: string | null
-}): Promise<
+}): Effect.fn.Return<
 	| { held: true; refreshTokenEncrypted: string | null }
-	| { held: false; savedAt: string | null }
+	| { held: false; savedAt: string | null },
+	OutboundCallError
 > {
-	const row = await input.db
-		.prepare(
-			`SELECT refresh_token_encrypted
+	const row = yield* d1(
+		'integrations.repo.getIntegrationRefreshTokenCiphertextForLease',
+		() =>
+			input.db
+				.prepare(
+					`SELECT refresh_token_encrypted
 			FROM user_integrations
 			WHERE user_id = ? AND name = ? AND token_refresh_lease_id = ?
 				AND access_token_encrypted IS ?${andLiveDeletedAtSql()}
 			LIMIT 1`,
-		)
-		.bind(input.userId, input.name, input.leaseId, input.accessTokenEncrypted)
-		.first<{ refresh_token_encrypted: string | null }>()
+				)
+				.bind(
+					input.userId,
+					input.name,
+					input.leaseId,
+					input.accessTokenEncrypted,
+				)
+				.first<{ refresh_token_encrypted: string | null }>(),
+	)
 	if (row)
 		return { held: true, refreshTokenEncrypted: row.refresh_token_encrypted }
-	const current = await input.db
-		.prepare(
-			`SELECT COALESCE(token_refreshed_at, updated_at) AS saved_at
+	const current = yield* d1(
+		'integrations.repo.getIntegrationRefreshTokenSavedAt',
+		() =>
+			input.db
+				.prepare(
+					`SELECT COALESCE(token_refreshed_at, updated_at) AS saved_at
 			FROM user_integrations
 			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
 			LIMIT 1`,
-		)
-		.bind(input.userId, input.name)
-		.first<{ saved_at: string | null }>()
+				)
+				.bind(input.userId, input.name)
+				.first<{ saved_at: string | null }>(),
+	)
 	return { held: false, savedAt: current?.saved_at ?? null }
-}
+})
 
-export async function updateIntegrationCredentialCiphertexts(input: {
+export const updateIntegrationCredentialCiphertexts = Effect.fn(
+	'integrations.repo.updateIntegrationCredentialCiphertexts',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	name: string
@@ -891,8 +977,8 @@ export async function updateIntegrationCredentialCiphertexts(input: {
 	refreshPolicy: IntegrationRefreshPolicy
 	/** When set, the write only lands while this refresh lease is still held. */
 	refreshLeaseId?: string
-}): Promise<{ written: boolean }> {
-	const now = new Date().toISOString()
+}) {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const leaseFence =
 		input.refreshLeaseId === undefined ? '' : ' AND token_refresh_lease_id = ?'
 	// A connect or manual token save replaces the grant, so it ends any
@@ -907,49 +993,53 @@ export async function updateIntegrationCredentialCiphertexts(input: {
 	// Stamp connected_at on first successful token write (user-lane OAuth
 	// connect used to leave it null). COALESCE keeps the original connect
 	// time across refreshes and reconnect token rotates.
-	const result = await input.db
-		.prepare(
-			`UPDATE user_integrations
+	const result = yield* d1(
+		'integrations.repo.updateIntegrationCredentialCiphertexts',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE user_integrations
 			SET access_token_encrypted = ?,
 				refresh_token_encrypted = COALESCE(?, refresh_token_encrypted),
 				refresh_policy = ?,
 				connected_at = COALESCE(connected_at, ?),
 				updated_at = ?${leaseRelease}
 			WHERE user_id = ? AND name = ?${leaseFence}${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			input.accessTokenEncrypted,
-			input.refreshTokenEncrypted,
-			input.refreshPolicy,
-			now,
-			now,
-			input.userId,
-			input.name,
-			...(input.refreshLeaseId === undefined ? [] : [input.refreshLeaseId]),
-		)
-		.run()
+				)
+				.bind(
+					input.accessTokenEncrypted,
+					input.refreshTokenEncrypted,
+					input.refreshPolicy,
+					now,
+					now,
+					input.userId,
+					input.name,
+					...(input.refreshLeaseId === undefined ? [] : [input.refreshLeaseId]),
+				)
+				.run(),
+	)
 	return { written: result.meta.changes > 0 }
-}
+})
 
 /** Live connection names and MCP server names share the by-name namespace. */
-export async function isIntegrationNameTaken(input: {
-	db: D1Database
-	userId: string
-	name: string
-}): Promise<boolean> {
+export const isIntegrationNameTaken = Effect.fn(
+	'integrations.repo.isIntegrationNameTaken',
+)(function* (input: { db: D1Database; userId: string; name: string }) {
 	// Soft-deleted connection rows keep their primary key, so they block too.
-	const row = await input.db
-		.prepare(
-			`SELECT 1 AS taken FROM user_integrations WHERE user_id = ? AND name = ?
+	const row = yield* d1('integrations.repo.isIntegrationNameTaken', () =>
+		input.db
+			.prepare(
+				`SELECT 1 AS taken FROM user_integrations WHERE user_id = ? AND name = ?
 			UNION ALL
 			SELECT 1 AS taken FROM mcp_server_settings
 			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
 			LIMIT 1`,
-		)
-		.bind(input.userId, input.name, input.userId, input.name)
-		.first<{ taken: number }>()
+			)
+			.bind(input.userId, input.name, input.userId, input.name)
+			.first<{ taken: number }>(),
+	)
 	return row != null
-}
+})
 
 /**
  * Renames a connection row in place with its tokens re-sealed under the new
@@ -957,7 +1047,9 @@ export async function isIntegrationNameTaken(input: {
  * caller read and no refresh lease is held, so a concurrent refresh or
  * reconnect is never overwritten.
  */
-export async function renameIntegrationConnectionRow(input: {
+export const renameIntegrationConnectionRow = Effect.fn(
+	'integrations.repo.renameIntegrationConnectionRow',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	credentialId: string
@@ -971,11 +1063,14 @@ export async function renameIntegrationConnectionRow(input: {
 		accessTokenEncrypted: string | null
 		refreshTokenEncrypted: string | null
 	}
-}): Promise<{ written: boolean }> {
-	const now = new Date().toISOString()
-	const result = await input.db
-		.prepare(
-			`UPDATE user_integrations
+}) {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const result = yield* d1(
+		'integrations.repo.renameIntegrationConnectionRow',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE user_integrations
 			SET name = ?, access_token_encrypted = ?, refresh_token_encrypted = ?,
 				updated_at = ?
 			WHERE user_id = ? AND id = ? AND name = ?
@@ -983,83 +1078,94 @@ export async function renameIntegrationConnectionRow(input: {
 				AND (token_refresh_lease_id IS NULL
 					OR token_refresh_lease_expires_at IS NULL
 					OR token_refresh_lease_expires_at <= ?)${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			input.toName,
-			input.after.accessTokenEncrypted,
-			input.after.refreshTokenEncrypted,
-			now,
-			input.userId,
-			input.credentialId,
-			input.fromName,
-			input.before.accessTokenEncrypted,
-			input.before.refreshTokenEncrypted,
-			now,
-		)
-		.run()
+				)
+				.bind(
+					input.toName,
+					input.after.accessTokenEncrypted,
+					input.after.refreshTokenEncrypted,
+					now,
+					input.userId,
+					input.credentialId,
+					input.fromName,
+					input.before.accessTokenEncrypted,
+					input.before.refreshTokenEncrypted,
+					now,
+				)
+				.run(),
+	)
 	return { written: result.meta.changes > 0 }
-}
+})
 
-export async function getOauthAppClientSecretCiphertext(input: {
-	db: D1Database
-	userId: string
-	slug: string
-}): Promise<string | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT client_secret_encrypted
+export const getOauthAppClientSecretCiphertext = Effect.fn(
+	'integrations.repo.getOauthAppClientSecretCiphertext',
+)(function* (input: { db: D1Database; userId: string; slug: string }) {
+	const row = yield* d1(
+		'integrations.repo.getOauthAppClientSecretCiphertext',
+		() =>
+			input.db
+				.prepare(
+					`SELECT client_secret_encrypted
 			FROM user_oauth_apps
 			WHERE user_id = ? AND slug = ?
 			${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(input.userId, input.slug)
-		.first<{ client_secret_encrypted: string | null }>()
+				)
+				.bind(input.userId, input.slug)
+				.first<{ client_secret_encrypted: string | null }>(),
+	)
 	return row?.client_secret_encrypted ?? null
-}
+})
 
-export async function updateOauthAppClientSecretCiphertext(input: {
+export const updateOauthAppClientSecretCiphertext = Effect.fn(
+	'integrations.repo.updateOauthAppClientSecretCiphertext',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	slug: string
 	clientSecretEncrypted: string
-}): Promise<void> {
-	const now = new Date().toISOString()
-	await input.db
-		.prepare(
-			`UPDATE user_oauth_apps
+}) {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('integrations.repo.updateOauthAppClientSecretCiphertext', () =>
+		input.db
+			.prepare(
+				`UPDATE user_oauth_apps
 			SET client_secret_encrypted = ?, updated_at = ?
 			WHERE user_id = ? AND slug = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.clientSecretEncrypted, now, input.userId, input.slug)
-		.run()
-}
+			)
+			.bind(input.clientSecretEncrypted, now, input.userId, input.slug)
+			.run(),
+	)
+})
 
-export async function updateIntegrationUsage(input: {
+export const updateIntegrationUsage = Effect.fn(
+	'integrations.repo.updateIntegrationUsage',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	name: string
 	usageMode: IntegrationUsageMode
 	allowedPackageIds: Array<string>
-}): Promise<boolean> {
-	const now = new Date().toISOString()
-	const result = await input.db
-		.prepare(
-			`UPDATE user_integrations
+}) {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const result = yield* d1('integrations.repo.updateIntegrationUsage', () =>
+		input.db
+			.prepare(
+				`UPDATE user_integrations
 			SET usage_mode = ?,
 				allowed_packages_json = ?,
 				updated_at = ?
 			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			input.usageMode,
-			stringifyAllowedPackages(input.allowedPackageIds),
-			now,
-			input.userId,
-			input.name,
-		)
-		.run()
+			)
+			.bind(
+				input.usageMode,
+				stringifyAllowedPackages(input.allowedPackageIds),
+				now,
+				input.userId,
+				input.name,
+			)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
 export function mapOauthAppRow(row: UserOauthAppRow): UserOauthApp {
 	return {
@@ -1104,56 +1210,62 @@ function mapGrantedScopes(row: UserIntegrationRow): GrantedScopes | null {
 }
 
 /** Records what the provider granted on the token just stored for one connection. */
-export async function recordIntegrationGrantedScopes(input: {
+export const recordIntegrationGrantedScopes = Effect.fn(
+	'integrations.repo.recordIntegrationGrantedScopes',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	name: string
 	granted: GrantedScopes | null
-}): Promise<void> {
-	await input.db
-		.prepare(
-			`UPDATE user_integrations
+}) {
+	yield* d1('integrations.repo.recordIntegrationGrantedScopes', () =>
+		input.db
+			.prepare(
+				`UPDATE user_integrations
 			SET granted_scopes_json = ?,
 				granted_scopes_source = ?,
 				granted_scopes_checked_at = ?
 			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			input.granted ? JSON.stringify(input.granted.scopes) : null,
-			input.granted?.source ?? null,
-			input.granted?.checkedAt ?? null,
-			input.userId,
-			input.name,
-		)
-		.run()
-}
+			)
+			.bind(
+				input.granted ? JSON.stringify(input.granted.scopes) : null,
+				input.granted?.source ?? null,
+				input.granted?.checkedAt ?? null,
+				input.userId,
+				input.name,
+			)
+			.run(),
+	)
+})
 
 /**
  * Changes the scopes one platform connection requests on its next connect.
  * Touches only that connection row: the platform app's default and allowed
  * scopes and every sibling connection keep their own lists.
  */
-export async function updatePlatformIntegrationRequestedScopes(input: {
+export const updatePlatformIntegrationRequestedScopes = Effect.fn(
+	'integrations.repo.updatePlatformIntegrationRequestedScopes',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	name: string
 	scopes: Array<string>
-}): Promise<boolean> {
-	const result = await input.db
-		.prepare(
-			`UPDATE user_integrations
+}) {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const result = yield* d1(
+		'integrations.repo.updatePlatformIntegrationRequestedScopes',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE user_integrations
 			SET scopes_json = ?, updated_at = ?
 			WHERE user_id = ? AND name = ? AND platform_app_slug IS NOT NULL${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			JSON.stringify(input.scopes),
-			new Date().toISOString(),
-			input.userId,
-			input.name,
-		)
-		.run()
+				)
+				.bind(JSON.stringify(input.scopes), now, input.userId, input.name)
+				.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
 export function mapIntegrationRow(
 	row: UserIntegrationRow,
@@ -1183,7 +1295,9 @@ export function mapIntegrationRow(
 	}
 }
 
-export async function writeIntegrationAuthFailure(input: {
+export const writeIntegrationAuthFailure = Effect.fn(
+	'integrations.repo.writeIntegrationAuthFailure',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	name: string
@@ -1199,11 +1313,13 @@ export async function writeIntegrationAuthFailure(input: {
 	 */
 	expectedTokenRefreshedAt: string | null
 	occurredAt?: string
-}): Promise<void> {
-	const now = input.occurredAt ?? new Date().toISOString()
-	await input.db
-		.prepare(
-			`UPDATE user_integrations
+}) {
+	const now =
+		input.occurredAt ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('integrations.repo.writeIntegrationAuthFailure', () =>
+		input.db
+			.prepare(
+				`UPDATE user_integrations
 			SET auth_failed_at = ?,
 				auth_failed_reason = ?,
 				auth_failed_provider_error = ?,
@@ -1212,31 +1328,31 @@ export async function writeIntegrationAuthFailure(input: {
 				auth_failed_reconnectable = ?,
 				updated_at = ?
 			WHERE user_id = ? AND name = ? AND token_refreshed_at IS ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			now,
-			input.reason,
-			input.providerError ?? null,
-			input.providerErrorDescription ?? null,
-			input.httpStatus ?? null,
-			input.reconnectable ? 1 : 0,
-			now,
-			input.userId,
-			input.name,
-			input.expectedTokenRefreshedAt,
-		)
-		.run()
-}
+			)
+			.bind(
+				now,
+				input.reason,
+				input.providerError ?? null,
+				input.providerErrorDescription ?? null,
+				input.httpStatus ?? null,
+				input.reconnectable ? 1 : 0,
+				now,
+				input.userId,
+				input.name,
+				input.expectedTokenRefreshedAt,
+			)
+			.run(),
+	)
+})
 
-export async function clearIntegrationAuthFailure(input: {
-	db: D1Database
-	userId: string
-	name: string
-}): Promise<void> {
-	const now = new Date().toISOString()
-	await input.db
-		.prepare(
-			`UPDATE user_integrations
+export const clearIntegrationAuthFailure = Effect.fn(
+	'integrations.repo.clearIntegrationAuthFailure',
+)(function* (input: { db: D1Database; userId: string; name: string }) {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('integrations.repo.clearIntegrationAuthFailure', () =>
+		input.db
+			.prepare(
+				`UPDATE user_integrations
 			SET auth_failed_at = NULL,
 				auth_failed_reason = NULL,
 				auth_failed_provider_error = NULL,
@@ -1245,10 +1361,11 @@ export async function clearIntegrationAuthFailure(input: {
 				auth_failed_reconnectable = NULL,
 				updated_at = ?
 			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(now, input.userId, input.name)
-		.run()
-}
+			)
+			.bind(now, input.userId, input.name)
+			.run(),
+	)
+})
 
 export type IntegrationTokenRefreshLeaseClaim =
 	| { status: 'claimed' }
@@ -1265,7 +1382,9 @@ export type IntegrationTokenRefreshLeaseClaim =
  * caller read it (`stale`: re-read and start over), or a lease is still held
  * (wait).
  */
-export async function claimIntegrationTokenRefreshLease(input: {
+export const claimIntegrationTokenRefreshLease = Effect.fn(
+	'integrations.repo.claimIntegrationTokenRefreshLease',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	name: string
@@ -1273,12 +1392,15 @@ export async function claimIntegrationTokenRefreshLease(input: {
 	expectedTokenRefreshedAt: string | null
 	now: Date
 	leaseMs: number
-}): Promise<IntegrationTokenRefreshLeaseClaim> {
+}): Effect.fn.Return<IntegrationTokenRefreshLeaseClaim, OutboundCallError> {
 	const nowIso = input.now.toISOString()
 	const expiresAt = new Date(input.now.getTime() + input.leaseMs).toISOString()
-	const claim = await input.db
-		.prepare(
-			`UPDATE user_integrations
+	const claim = yield* d1(
+		'integrations.repo.claimIntegrationTokenRefreshLease',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE user_integrations
 			SET token_refresh_lease_id = ?,
 				token_refresh_lease_expires_at = ?
 			WHERE user_id = ? AND name = ?
@@ -1287,50 +1409,59 @@ export async function claimIntegrationTokenRefreshLease(input: {
 					token_refresh_lease_expires_at IS NULL
 					OR token_refresh_lease_expires_at <= ?
 				)${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			input.leaseId,
-			expiresAt,
-			input.userId,
-			input.name,
-			input.expectedTokenRefreshedAt,
-			nowIso,
-		)
-		.run()
+				)
+				.bind(
+					input.leaseId,
+					expiresAt,
+					input.userId,
+					input.name,
+					input.expectedTokenRefreshedAt,
+					nowIso,
+				)
+				.run(),
+	)
 	if (claim.meta.changes === 1) return { status: 'claimed' }
-	const row = await input.db
-		.prepare(
-			`SELECT token_refreshed_at
+	const row = yield* d1(
+		'integrations.repo.readIntegrationTokenRefreshedAt',
+		() =>
+			input.db
+				.prepare(
+					`SELECT token_refreshed_at
 			FROM user_integrations
 			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
 			LIMIT 1`,
-		)
-		.bind(input.userId, input.name)
-		.first<{ token_refreshed_at: string | null }>()
+				)
+				.bind(input.userId, input.name)
+				.first<{ token_refreshed_at: string | null }>(),
+	)
 	if (!row) return { status: 'missing' }
 	if (row.token_refreshed_at === input.expectedTokenRefreshedAt) {
 		return { status: 'held' }
 	}
 	if (row.token_refreshed_at === null) return { status: 'stale' }
 	return { status: 'refreshed', tokenRefreshedAt: row.token_refreshed_at }
-}
+})
 
-export async function releaseIntegrationTokenRefreshLease(input: {
+export const releaseIntegrationTokenRefreshLease = Effect.fn(
+	'integrations.repo.releaseIntegrationTokenRefreshLease',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	name: string
 	leaseId: string
-}): Promise<void> {
-	await input.db
-		.prepare(
-			`UPDATE user_integrations
+}) {
+	yield* d1('integrations.repo.releaseIntegrationTokenRefreshLease', () =>
+		input.db
+			.prepare(
+				`UPDATE user_integrations
 			SET token_refresh_lease_id = NULL,
 				token_refresh_lease_expires_at = NULL
 			WHERE user_id = ? AND name = ? AND token_refresh_lease_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.userId, input.name, input.leaseId)
-		.run()
-}
+			)
+			.bind(input.userId, input.name, input.leaseId)
+			.run(),
+	)
+})
 
 function mapLastAuthFailure(
 	row: {
@@ -1473,17 +1604,13 @@ function mapJoinedRow(row: JoinedIntegrationRow): JoinedIntegration {
 }
 
 function parseJsonObject(raw: string): Record<string, string> {
-	try {
-		const parsed: unknown = JSON.parse(raw)
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-			return {}
-		}
-		const result: Record<string, string> = {}
-		for (const [key, value] of Object.entries(parsed)) {
-			if (typeof value === 'string') result[key] = value
-		}
-		return result
-	} catch {
+	const parsed = parseJsonWithFallback<unknown>(raw, null)
+	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
 		return {}
 	}
+	const result: Record<string, string> = {}
+	for (const [key, value] of Object.entries(parsed)) {
+		if (typeof value === 'string') result[key] = value
+	}
+	return result
 }

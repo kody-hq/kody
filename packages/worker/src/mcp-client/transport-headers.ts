@@ -1,3 +1,5 @@
+import { parseJsonWithFallback } from '@kody-internal/shared/json-parsing.ts'
+
 /**
  * Mirror static `transport.headers` into `transport.requestInit.headers`.
  *
@@ -51,12 +53,7 @@ export function splitPersistedStaticHeaders(serverOptions: string | null): {
 	headers: Record<string, string> | null
 } {
 	if (!serverOptions) return { serverOptions, headers: null }
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(serverOptions)
-	} catch {
-		return { serverOptions, headers: null }
-	}
+	const parsed = parseJsonWithFallback<unknown>(serverOptions, null)
 	if (!isPlainRecord(parsed) || !isPlainRecord(parsed.transport)) {
 		return { serverOptions, headers: null }
 	}

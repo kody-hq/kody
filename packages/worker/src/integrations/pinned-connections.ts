@@ -8,6 +8,9 @@
  * Wiping one deletes the row (and its grants) first, then revokes it upstream
  * best effort, so a provider outage never leaves it usable.
  */
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -85,14 +88,16 @@ type PinnedRow = {
  * Pinned personal connections on `pinnedOrgId`'s apps, newest owner first by
  * name. Metadata only: no token, scope, or host is read.
  */
-export async function listPinnedConnectionsForOrg(input: {
+export const listPinnedConnectionsForOrg = Effect.fn(
+	'integrations.pinned-connections.listPinnedConnectionsForOrg',
+)(function* (input: {
 	db: D1Database
 	pinnedOrgId: OwnerId
 	appSlug?: string
 	/** The owner's personal org. */
 	ownerOrgId?: OwnerId
 	credentialId?: string
-}): Promise<Array<PinnedConnection>> {
+}) {
 	const filters: Array<string> = []
 	const binds: Array<string> = [input.pinnedOrgId]
 	if (input.appSlug) {
@@ -107,9 +112,10 @@ export async function listPinnedConnectionsForOrg(input: {
 		filters.push('i.id = ?')
 		binds.push(input.credentialId)
 	}
-	const result = await input.db
-		.prepare(
-			`SELECT i.id, i.name, i.user_id, i.app_owner_id, i.app_slug, i.provider,
+	const result = yield* d1('integrations.pinned-connections.list', () =>
+		input.db
+			.prepare(
+				`SELECT i.id, i.name, i.user_id, i.app_owner_id, i.app_slug, i.provider,
 				i.account_label, i.connected_at, i.created_at,
 				u.stable_user_id AS person_id, u.username, u.display_name,
 				a.label AS app_label
@@ -126,10 +132,11 @@ export async function listPinnedConnectionsForOrg(input: {
 				AND i.app_slug IS NOT NULL AND i.deleted_at IS NULL
 				AND i.id IS NOT NULL${filters.map((filter) => ` AND ${filter}`).join('')}
 			ORDER BY COALESCE(u.username, i.user_id), i.app_slug, i.name`,
-		)
-		.bind(...binds)
-		.all<PinnedRow>()
-	return (result.results ?? []).map((row) => ({
+			)
+			.bind(...binds)
+			.all<PinnedRow>(),
+	)
+	return (result.results ?? []).map((row): PinnedConnection => ({
 		credentialId: row.id,
 		name: row.name,
 		ownerOrgId: ownerIdFromStored(row.user_id),
@@ -144,7 +151,7 @@ export async function listPinnedConnectionsForOrg(input: {
 		connectedAt: row.connected_at,
 		createdAt: row.created_at,
 	}))
-}
+})
 
 export type PinnedConnectionWipeResult = {
 	credentialId: string
@@ -165,14 +172,13 @@ function keyedEnv(env: WipeEnv): KeyedWipeEnv | null {
 		: null
 }
 
-async function readTokensForRevoke(
-	keyed: KeyedWipeEnv | null,
-	connection: PinnedConnection,
-) {
+const readTokensForRevoke = Effect.fn(
+	'integrations.pinned-connections.readTokensForRevoke',
+)(function* (keyed: KeyedWipeEnv | null, connection: PinnedConnection) {
 	if (!keyed) return { accessToken: null, refreshToken: null }
 	const env = keyed
-	try {
-		const [access, refreshToken] = await Promise.all([
+	return yield* Effect.all(
+		[
 			resolveIntegrationAccessToken({
 				env,
 				userId: connection.ownerOrgId,
@@ -183,74 +189,81 @@ async function readTokensForRevoke(
 				userId: connection.ownerOrgId,
 				name: connection.name,
 			}),
-		])
-		return {
+		],
+		{ concurrency: 'unbounded' },
+	).pipe(
+		Effect.map(([access, refreshToken]) => ({
 			accessToken: access?.accessToken ?? null,
 			refreshToken,
-		}
-	} catch {
-		return { accessToken: null, refreshToken: null }
-	}
-}
+		})),
+		Effect.catch(() =>
+			Effect.succeed({ accessToken: null, refreshToken: null }),
+		),
+	)
+})
 
-async function readAppForRevoke(
-	keyed: KeyedWipeEnv | null,
-	connection: PinnedConnection,
-) {
+const readAppForRevoke = Effect.fn(
+	'integrations.pinned-connections.readAppForRevoke',
+)(function* (keyed: KeyedWipeEnv | null, connection: PinnedConnection) {
 	if (!keyed) return null
 	const env = keyed
-	try {
-		const app = await getOauthAppBySlug({
+	return yield* Effect.gen(function* () {
+		const app = yield* getOauthAppBySlug({
 			db: env.APP_DB,
 			userId: connection.pinnedOrgId,
 			slug: connection.appSlug,
 		})
 		if (!app) return null
-		const clientSecret = await resolveUserOauthAppClientSecret({
+		const clientSecret = yield* resolveUserOauthAppClientSecret({
 			env,
 			userId: connection.pinnedOrgId,
 			slug: connection.appSlug,
 		})
 		return { app, clientSecret }
-	} catch {
-		return null
-	}
-}
+	}).pipe(Effect.catch(() => Effect.succeed(null)))
+})
 
 type PreparedPinnedWipe = {
 	connection: PinnedConnection
-	tokens: Awaited<ReturnType<typeof readTokensForRevoke>>
-	app: Awaited<ReturnType<typeof readAppForRevoke>>
+	tokens: Effect.Success<ReturnType<typeof readTokensForRevoke>>
+	app: Effect.Success<ReturnType<typeof readAppForRevoke>>
 	keyMissing: boolean
 }
 
 /** Reads what the upstream revoke needs before the row (or app) is gone. */
-async function preparePinnedWipe(
+const preparePinnedWipe = Effect.fn(
+	'integrations.pinned-connections.preparePinnedWipe',
+)(function* (
 	env: WipeEnv,
 	connection: PinnedConnection,
-): Promise<PreparedPinnedWipe> {
-	const [tokens, app] = await Promise.all([
-		readTokensForRevoke(keyedEnv(env), connection),
-		readAppForRevoke(keyedEnv(env), connection),
-	])
+): Effect.fn.Return<PreparedPinnedWipe> {
+	const [tokens, app] = yield* Effect.all(
+		[
+			readTokensForRevoke(keyedEnv(env), connection),
+			readAppForRevoke(keyedEnv(env), connection),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return { connection, tokens, app, keyMissing: !env.SECRET_STORE_KEY }
-}
+})
 
 /** After the local delete: best-effort upstream revoke, then audit. */
-async function finishPinnedWipe(input: {
+const finishPinnedWipe = Effect.fn(
+	'integrations.pinned-connections.finishPinnedWipe',
+)(function* (input: {
 	prepared: PreparedPinnedWipe
 	wiped: boolean
 	reason: PinnedConnectionWipeReason
 	audit: OrgAuditWriter | null
 	fetchImpl?: typeof fetch
-}): Promise<PinnedConnectionWipeResult> {
+}): Effect.fn.Return<PinnedConnectionWipeResult, unknown> {
 	const { connection, tokens, app } = input.prepared
 	const { wiped } = input
 	const upstream: UpstreamRevokeResult = input.prepared.keyMissing
 		? // Tokens could not be read, so the provider grant may still be live.
 			{ outcome: 'failed', status: null }
 		: app
-			? await revokeOauthTokensUpstream({
+			? yield* revokeOauthTokensUpstream({
 					app: {
 						provider: app.app.provider ?? connection.provider,
 						tokenUrl: app.app.tokenUrl,
@@ -272,22 +285,27 @@ async function finishPinnedWipe(input: {
 		upstreamStatus: upstream.status,
 	}
 	if (input.audit) {
-		await recordOrgAuditEvent(input.audit, {
-			orgId: connection.ownerOrgId,
-			action: pinnedConnectionAuditActions.wiped,
-			resourceType: 'credential',
-			resourceId: connection.credentialId,
-			details,
-		})
-		if (input.reason === 'admin_revoked') {
-			await recordOrgAuditEvent(input.audit, {
-				orgId: connection.pinnedOrgId,
-				action: pinnedConnectionAuditActions.revoked,
+		const audit = input.audit
+		yield* legacy('orgs.recordOrgAuditEvent', () =>
+			recordOrgAuditEvent(audit, {
+				orgId: connection.ownerOrgId,
+				action: pinnedConnectionAuditActions.wiped,
 				resourceType: 'credential',
 				resourceId: connection.credentialId,
-				targetUserId: connection.ownerPersonId,
 				details,
-			})
+			}),
+		)
+		if (input.reason === 'admin_revoked') {
+			yield* legacy('orgs.recordOrgAuditEvent', () =>
+				recordOrgAuditEvent(audit, {
+					orgId: connection.pinnedOrgId,
+					action: pinnedConnectionAuditActions.revoked,
+					resourceType: 'credential',
+					resourceId: connection.credentialId,
+					targetUserId: connection.ownerPersonId,
+					details,
+				}),
+			)
 		}
 	}
 	if (upstream.outcome === 'failed') {
@@ -299,7 +317,7 @@ async function finishPinnedWipe(input: {
 		})
 	}
 	return { credentialId: connection.credentialId, wiped, upstream }
-}
+})
 
 /**
  * Wipes one pinned connection: reads its tokens and the org app's client
@@ -307,41 +325,45 @@ async function finishPinnedWipe(input: {
  * upstream. Audits the wipe in the owner's personal org and, for an admin
  * revoke, the revoke in the pinned org. Tokens never leave this function.
  */
-export async function wipePinnedConnection(input: {
+export const wipePinnedConnection = Effect.fn(
+	'integrations.pinned-connections.wipePinnedConnection',
+)(function* (input: {
 	env: WipeEnv
 	connection: PinnedConnection
 	reason: PinnedConnectionWipeReason
 	audit: OrgAuditWriter | null
 	fetchImpl?: typeof fetch
-}): Promise<PinnedConnectionWipeResult> {
-	const prepared = await preparePinnedWipe(input.env, input.connection)
-	const wiped = await deleteIntegrationConnection({
+}) {
+	const prepared = yield* preparePinnedWipe(input.env, input.connection)
+	const wiped = yield* deleteIntegrationConnection({
 		db: input.env.APP_DB,
 		userId: input.connection.ownerOrgId,
 		name: input.connection.name,
 	})
 	if (wiped) bumpUsableCredentialsGeneration(input.env.APP_DB)
-	return finishPinnedWipe({ ...input, prepared, wiped })
-}
+	return yield* finishPinnedWipe({ ...input, prepared, wiped })
+})
 
 /**
  * Plans wipes that commit inside a caller's batch (org transfer): the delete
  * statements join the batch, and `afterCommit` revokes upstream and audits.
  * If the batch fails nothing was deleted or revoked.
  */
-export async function planPinnedConnectionWipes(input: {
+export const planPinnedConnectionWipes = Effect.fn(
+	'integrations.pinned-connections.planPinnedConnectionWipes',
+)(function* (input: {
 	env: WipeEnv
 	connections: ReadonlyArray<PinnedConnection>
 	reason: PinnedConnectionWipeReason
 	audit: OrgAuditWriter | null
 	fetchImpl?: typeof fetch
-}): Promise<{
+}): Effect.fn.Return<{
 	statements: Array<D1PreparedStatement>
-	afterCommit(): Promise<Array<PinnedConnectionWipeResult>>
+	afterCommit(): Effect.Effect<Array<PinnedConnectionWipeResult>>
 }> {
 	const prepared: Array<PreparedPinnedWipe> = []
 	for (const connection of input.connections) {
-		prepared.push(await preparePinnedWipe(input.env, connection))
+		prepared.push(yield* preparePinnedWipe(input.env, connection))
 	}
 	return {
 		statements: prepared.flatMap(({ connection }) =>
@@ -351,82 +373,98 @@ export async function planPinnedConnectionWipes(input: {
 				name: connection.name,
 			}),
 		),
-		async afterCommit() {
+		afterCommit: Effect.fn(
+			'integrations.pinned-connections.planPinnedConnectionWipes.afterCommit',
+		)(function* () {
 			if (prepared.length > 0) bumpUsableCredentialsGeneration(input.env.APP_DB)
 			const results: Array<PinnedConnectionWipeResult> = []
 			for (const item of prepared) {
 				results.push(
-					await finishPinnedWipe({
+					yield* finishPinnedWipe({
 						...input,
 						prepared: item,
 						wiped: true,
-					}).catch((): PinnedConnectionWipeResult => ({
-						credentialId: item.connection.credentialId,
-						wiped: true,
-						upstream: { outcome: 'failed', status: null },
-					})),
+					}).pipe(
+						Effect.catch(() =>
+							Effect.succeed({
+								credentialId: item.connection.credentialId,
+								wiped: true,
+								upstream: { outcome: 'failed', status: null },
+							} satisfies PinnedConnectionWipeResult),
+						),
+					),
 				)
 			}
 			return results
-		},
+		}),
 	}
-}
+})
 
 /**
  * Wipes every match, one at a time. A failure on one connection does not stop
  * the rest; local failures are rethrown together once every match was tried.
  */
-export async function wipePinnedConnections(input: {
+export const wipePinnedConnections = Effect.fn(
+	'integrations.pinned-connections.wipePinnedConnections',
+)(function* (input: {
 	env: WipeEnv
 	connections: ReadonlyArray<PinnedConnection>
 	reason: PinnedConnectionWipeReason
 	audit: OrgAuditWriter | null
 	fetchImpl?: typeof fetch
-}): Promise<Array<PinnedConnectionWipeResult>> {
+}) {
 	const results: Array<PinnedConnectionWipeResult> = []
 	const failures: Array<unknown> = []
 	for (const connection of input.connections) {
-		try {
-			results.push(await wipePinnedConnection({ ...input, connection }))
-		} catch (error) {
-			failures.push(error)
-			console.error('pinned-connection-wipe-failed', {
-				credentialId: connection.credentialId,
-				pinnedOrgId: connection.pinnedOrgId,
-			})
-		}
+		const outcome = yield* wipePinnedConnection({ ...input, connection }).pipe(
+			Effect.match({
+				onFailure: (error) => {
+					failures.push(error)
+					console.error('pinned-connection-wipe-failed', {
+						credentialId: connection.credentialId,
+						pinnedOrgId: connection.pinnedOrgId,
+					})
+					return null
+				},
+				onSuccess: (result) => result,
+			}),
+		)
+		if (outcome) results.push(outcome)
 	}
 	if (failures.length > 0) {
-		throw new AggregateError(
-			failures,
-			'Some pinned connections were not wiped.',
+		return yield* Effect.fail(
+			new AggregateError(failures, 'Some pinned connections were not wiped.'),
 		)
 	}
 	return results
-}
+})
 
 /** Org access ended: wipe the person's connections pinned to `orgId`. */
 /** Every member's connection pinned to an org that is being deleted. */
-export async function wipePinnedConnectionsForOrg(input: {
+export const wipePinnedConnectionsForOrg = Effect.fn(
+	'integrations.pinned-connections.wipePinnedConnectionsForOrg',
+)(function* (input: {
 	env: WipeEnv
 	orgId: OwnerId
 	audit: OrgAuditWriter | null
 	fetchImpl?: typeof fetch
 }) {
-	const connections = await listPinnedConnectionsForOrg({
+	const connections = yield* listPinnedConnectionsForOrg({
 		db: input.env.APP_DB,
 		pinnedOrgId: input.orgId,
 	})
-	return wipePinnedConnections({
+	return yield* wipePinnedConnections({
 		env: input.env,
 		connections,
 		reason: 'org_deleted',
 		audit: input.audit,
 		fetchImpl: input.fetchImpl,
 	})
-}
+})
 
-export async function wipePinnedConnectionsForMember(input: {
+export const wipePinnedConnectionsForMember = Effect.fn(
+	'integrations.pinned-connections.wipePinnedConnectionsForMember',
+)(function* (input: {
 	env: WipeEnv
 	orgId: OwnerId
 	personId: string
@@ -434,20 +472,22 @@ export async function wipePinnedConnectionsForMember(input: {
 	reason?: PinnedConnectionWipeReason
 	fetchImpl?: typeof fetch
 }) {
-	const ownerOrgId = await loadPersonalOrgIdForPerson(
-		input.env.APP_DB,
-		personIdFromStored(input.personId),
+	const ownerOrgId = yield* legacy('orgs.loadPersonalOrgIdForPerson', () =>
+		loadPersonalOrgIdForPerson(
+			input.env.APP_DB,
+			personIdFromStored(input.personId),
+		),
 	)
-	const connections = await listPinnedConnectionsForOrg({
+	const connections = yield* listPinnedConnectionsForOrg({
 		db: input.env.APP_DB,
 		pinnedOrgId: input.orgId,
 		ownerOrgId,
 	})
-	return wipePinnedConnections({
+	return yield* wipePinnedConnections({
 		env: input.env,
 		connections,
 		reason: input.reason ?? 'member_left',
 		audit: input.audit,
 		fetchImpl: input.fetchImpl,
 	})
-}
+})

@@ -51,62 +51,53 @@ function endpointSharesIssuerSite(issuerUrl: URL, endpointUrl: URL) {
 	return issuerDomain !== null && issuerDomain === endpointDomain
 }
 
-export function assertEndpointsOnIssuerOrigin(
+export function findEndpointsOnIssuerOriginError(
 	discovery: McpOAuthDiscoveryForIssuerEndpoints,
-) {
+): string | null {
 	const metadata = discovery.authorizationServerMetadata
-	if (!metadata || typeof metadata !== 'object') return
+	if (!metadata || typeof metadata !== 'object') return null
 	const record = metadata as Record<string, unknown>
 	const issuer = record['issuer']
 	if (typeof issuer !== 'string' || !issuer) {
-		throw new McpOAuthFailedError(
-			'Authorization server metadata is missing a usable issuer.',
-		)
+		return 'Authorization server metadata is missing a usable issuer.'
 	}
 
-	let issuerUrl: URL
-	try {
-		issuerUrl = new URL(issuer)
-	} catch {
-		throw new McpOAuthFailedError(
-			`Authorization server issuer (${issuer.slice(0, 200)}) is not a valid URL.`,
-		)
+	if (!URL.canParse(issuer)) {
+		return `Authorization server issuer (${issuer.slice(0, 200)}) is not a valid URL.`
 	}
+	const issuerUrl = new URL(issuer)
 	if (issuerUrl.protocol !== 'https:') {
-		throw new McpOAuthFailedError(
-			`Authorization server issuer must use https (got ${issuerUrl.protocol}).`,
-		)
+		return `Authorization server issuer must use https (got ${issuerUrl.protocol}).`
 	}
 
 	for (const field of ['authorization_endpoint', 'token_endpoint'] as const) {
 		const value = record[field]
 		if (typeof value !== 'string' || !value) continue
-		let endpointUrl: URL | null = null
-		try {
-			endpointUrl = new URL(value)
-		} catch {
-			/* refused below */
-		}
+		const endpointUrl = URL.canParse(value) ? new URL(value) : null
 		if (
 			endpointUrl == null ||
 			endpointUrl.protocol !== 'https:' ||
 			!endpointSharesIssuerSite(issuerUrl, endpointUrl)
 		) {
-			throw new McpOAuthFailedError(
-				`Authorization server ${field} (${endpointUrl?.origin ?? value.slice(0, 200)}) is not on its issuer's origin or registrable domain (${issuerUrl.origin}).`,
-			)
+			return `Authorization server ${field} (${endpointUrl?.origin ?? value.slice(0, 200)}) is not on its issuer's origin or registrable domain (${issuerUrl.origin}).`
 		}
 	}
+	return null
+}
+
+export function assertEndpointsOnIssuerOrigin(
+	discovery: McpOAuthDiscoveryForIssuerEndpoints,
+) {
+	const error = findEndpointsOnIssuerOriginError(discovery)
+	if (error) throw new McpOAuthFailedError(error)
 }
 
 /** The MCP SDK's `issuersMatch`: parsed URLs compared, one trailing slash tolerated. */
 function issuersMatch(a: string, b: string) {
-	let [x, y] = [a, b]
-	try {
-		;[x, y] = [new URL(a).href, new URL(b).href]
-	} catch {
-		// Not two URLs: compared as written.
-	}
+	const [x, y] =
+		URL.canParse(a) && URL.canParse(b)
+			? [new URL(a).href, new URL(b).href]
+			: [a, b]
 	return (
 		x === y ||
 		(x.endsWith('/') && x.slice(0, -1) === y) ||

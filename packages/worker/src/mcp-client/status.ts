@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { McpServerRef } from '@kody-internal/shared/mcp-servers.ts'
@@ -18,49 +21,22 @@ function serverLabel(name: string) {
 	return `MCP server "${name}"`
 }
 
-export async function getMcpServerStatus(input: {
+export const getMcpServerStatus = Effect.fn(
+	'mcp-client.status.getMcpServerStatus',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	ref: McpServerRef
-}): Promise<McpServerStatus> {
+}): Effect.fn.Return<McpServerStatus> {
 	const label = serverLabel(input.ref.name)
-	try {
-		const snapshot = await getCachedMcpClientHubSnapshot({
+	const exit = yield* Effect.exit(
+		getCachedMcpClientHubSnapshot({
 			env: input.env,
 			userId: input.userId,
-		})
-		const server = snapshot.servers.find(
-			(entry) => entry.serverId === input.ref.serverId,
-		)
-		if (!server) {
-			return {
-				state: 'unknown',
-				serverId: input.ref.serverId,
-				name: input.ref.name,
-				ready: false,
-				toolCount: 0,
-				message: `The ${label} has no active connection. Reconnect it from /account/mcp-servers or with mcpServerReconnect.`,
-				error: null,
-			}
-		}
-		const toolCount = server.tools.length
-		const ready = server.state === 'ready'
-		return {
-			state: server.state,
-			serverId: server.serverId,
-			name: server.name,
-			ready,
-			toolCount,
-			message: buildStatusMessage({
-				label,
-				state: server.state,
-				toolCount,
-				error: server.error,
-			}),
-			error: server.error,
-		}
-	} catch (error) {
-		const message = getErrorMessage(error)
+		}),
+	)
+	if (Exit.isFailure(exit)) {
+		const message = getErrorMessage(Cause.squash(exit.cause))
 		return {
 			state: 'unknown',
 			serverId: input.ref.serverId,
@@ -71,7 +47,38 @@ export async function getMcpServerStatus(input: {
 			error: message,
 		}
 	}
-}
+	const snapshot = exit.value
+	const server = snapshot.servers.find(
+		(entry) => entry.serverId === input.ref.serverId,
+	)
+	if (!server) {
+		return {
+			state: 'unknown',
+			serverId: input.ref.serverId,
+			name: input.ref.name,
+			ready: false,
+			toolCount: 0,
+			message: `The ${label} has no active connection. Reconnect it from /account/mcp-servers or with mcpServerReconnect.`,
+			error: null,
+		}
+	}
+	const toolCount = server.tools.length
+	const ready = server.state === 'ready'
+	return {
+		state: server.state,
+		serverId: server.serverId,
+		name: server.name,
+		ready,
+		toolCount,
+		message: buildStatusMessage({
+			label,
+			state: server.state,
+			toolCount,
+			error: server.error,
+		}),
+		error: server.error,
+	}
+})
 
 function buildStatusMessage(input: {
 	label: string

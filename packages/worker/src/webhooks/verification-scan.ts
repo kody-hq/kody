@@ -1,4 +1,6 @@
-import { mapWithConcurrency } from '#worker/concurrency.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { listPackageWebhooks } from '#worker/package-registry/manifest.ts'
@@ -68,16 +70,19 @@ type EndpointRow = {
 	source_id: string | null
 }
 
-async function listWebhookEndpoints(db: D1Database, includeDisabled: boolean) {
+const listWebhookEndpoints = Effect.fn(
+	'webhooks.verification-scan.listWebhookEndpoints',
+)(function* (db: D1Database, includeDisabled: boolean) {
 	const enabledSql = includeDisabled
 		? ''
 		: ` AND ${webhookEndpointNotOffSql('e')}`
 	const rows: Array<EndpointRow> = []
 	let after = ''
 	for (;;) {
+		const cursor = after
 		const page =
-			(
-				await db
+			(yield* d1('webhooks.verification-scan.listWebhookEndpoints', () =>
+				db
 					.prepare(
 						`SELECT e.id, ${webhookEndpointNotOffSql('e')} AS enabled,
 							e.user_id, e.package_id, e.webhook_name,
@@ -90,14 +95,14 @@ async function listWebhookEndpoints(db: D1Database, includeDisabled: boolean) {
 						 ORDER BY e.id
 						 LIMIT ?`,
 					)
-					.bind(after, endpointPageSize)
-					.all<EndpointRow>()
-			).results ?? []
+					.bind(cursor, endpointPageSize)
+					.all<EndpointRow>(),
+			)).results ?? []
 		rows.push(...page)
 		if (page.length < endpointPageSize) return rows
 		after = page[page.length - 1]!.id
 	}
-}
+})
 
 /**
  * Which live webhook URLs rely on URL-secret-only auth, judged from each
@@ -105,14 +110,16 @@ async function listWebhookEndpoints(db: D1Database, includeDisabled: boolean) {
  * deliveries since `since` from each owner's RunLog. Reporting only; nothing
  * here changes how a webhook authenticates.
  */
-export async function scanWebhookVerification(input: {
+export const scanWebhookVerification = Effect.fn(
+	'webhooks.verification-scan.scanWebhookVerification',
+)(function* (input: {
 	env: Env
 	since: string
 	includeSignature: boolean
 	includeDisabled?: boolean
-}): Promise<WebhookVerificationScan> {
+}): Effect.fn.Return<WebhookVerificationScan, unknown> {
 	const since = new Date(input.since).toISOString()
-	const rows = await listWebhookEndpoints(
+	const rows = yield* listWebhookEndpoints(
 		input.env.APP_DB,
 		input.includeDisabled === true,
 	)
@@ -131,27 +138,34 @@ export async function scanWebhookVerification(input: {
 		string,
 		ReturnType<typeof listPackageWebhooks> | null
 	>()
-	await mapWithConcurrency(
+	yield* Effect.forEach(
 		[...manifestKeys.entries()],
-		webhookOwnerScanConcurrency,
-		async ([key, source]) => {
-			try {
-				const loaded = await loadPackageManifestBySourceId({
+		([key, source]) =>
+			legacy('package-registry.loadPackageManifestBySourceId', () =>
+				loadPackageManifestBySourceId({
 					env: input.env,
 					baseUrl,
 					userId: source.userId,
 					sourceId: source.sourceId,
-				})
-				manifests.set(key, listPackageWebhooks(loaded.manifest))
-			} catch (cause) {
-				console.warn('webhook-verification-scan-manifest-failed', {
-					ownerId: source.userId,
-					sourceId: source.sourceId,
-					error: cause,
-				})
-				manifests.set(key, null)
-			}
-		},
+				}),
+			).pipe(
+				Effect.tap((loaded) =>
+					Effect.sync(() => {
+						manifests.set(key, listPackageWebhooks(loaded.manifest))
+					}),
+				),
+				Effect.catch((cause) =>
+					Effect.sync(() => {
+						console.warn('webhook-verification-scan-manifest-failed', {
+							ownerId: source.userId,
+							sourceId: source.sourceId,
+							error: cause,
+						})
+						manifests.set(key, null)
+					}),
+				),
+			),
+		{ concurrency: webhookOwnerScanConcurrency, discard: true },
 	)
 
 	const endpoints: Array<WebhookVerificationScanEndpoint> = rows.map((row) => {
@@ -202,41 +216,44 @@ export async function scanWebhookVerification(input: {
 		owned.push(endpoint)
 		byOwner.set(endpoint.ownerId, owned)
 	}
-	const deliveryScans = await mapWithConcurrency(
+	const deliveryScans = yield* Effect.forEach(
 		[...byOwner.entries()],
-		webhookOwnerScanConcurrency,
-		async ([ownerId, owned]) => {
-			try {
-				const result = await readWebhookDeliveries({
-					env: input.env,
-					ownerId,
-					filter: { since },
-				})
-				const byEndpointId = new Map(
-					owned.map((endpoint) => [endpoint.endpointId, endpoint]),
-				)
-				for (const delivery of result.deliveries) {
-					const endpoint = delivery.endpointId
-						? byEndpointId.get(delivery.endpointId)
-						: undefined
-					if (!endpoint || !delivery.delivered) continue
-					endpoint.delivered += 1
-					if (
-						endpoint.lastDeliveredAt === null ||
-						delivery.startedAt > endpoint.lastDeliveredAt
-					) {
-						endpoint.lastDeliveredAt = delivery.startedAt
+		([ownerId, owned]) =>
+			readWebhookDeliveries({
+				env: input.env,
+				ownerId,
+				filter: { since },
+			}).pipe(
+				Effect.map((result) => {
+					const byEndpointId = new Map(
+						owned.map((endpoint) => [endpoint.endpointId, endpoint]),
+					)
+					for (const delivery of result.deliveries) {
+						const endpoint = delivery.endpointId
+							? byEndpointId.get(delivery.endpointId)
+							: undefined
+						if (!endpoint || !delivery.delivered) continue
+						endpoint.delivered += 1
+						if (
+							endpoint.lastDeliveredAt === null ||
+							delivery.startedAt > endpoint.lastDeliveredAt
+						) {
+							endpoint.lastDeliveredAt = delivery.startedAt
+						}
 					}
-				}
-				return { ownerId, truncated: result.truncated, failed: false }
-			} catch (cause) {
-				console.warn('webhook-verification-scan-owner-failed', {
-					ownerId,
-					error: cause,
-				})
-				return { ownerId, truncated: false, failed: true }
-			}
-		},
+					return { ownerId, truncated: result.truncated, failed: false }
+				}),
+				Effect.catch((cause) =>
+					Effect.sync(() => {
+						console.warn('webhook-verification-scan-owner-failed', {
+							ownerId,
+							error: cause,
+						})
+						return { ownerId, truncated: false, failed: true }
+					}),
+				),
+			),
+		{ concurrency: webhookOwnerScanConcurrency },
 	)
 
 	const implicitUrlSecret = endpoints.filter(
@@ -275,4 +292,4 @@ export async function scanWebhookVerification(input: {
 		},
 		endpoints: reported,
 	}
-}
+})

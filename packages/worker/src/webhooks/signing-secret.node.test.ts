@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -15,20 +16,46 @@ import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
-	encryptWebhookVerificationSnapshot,
-	rotateWebhookHmacSecretsForSecretValueChange,
+	encryptWebhookVerificationSnapshot as encryptWebhookVerificationSnapshotEffect,
+	rotateWebhookHmacSecretsForSecretValueChange as rotateWebhookHmacSecretsForSecretValueChangeEffect,
 } from './hmac-rotation.ts'
 import {
-	getWebhookEndpointByIdForUser,
-	setWebhookEndpointHmacVerificationState,
-	upsertWebhookEndpointSecret,
+	getWebhookEndpointByIdForUser as getWebhookEndpointByIdForUserEffect,
+	setWebhookEndpointHmacVerificationState as setWebhookEndpointHmacVerificationStateEffect,
+	upsertWebhookEndpointSecret as upsertWebhookEndpointSecretEffect,
 } from './repo.ts'
 import {
-	resolveHmacCiphertextForMint,
-	resolveWebhookHmacSigningSecret,
-	resolveWebhookHmacVerificationSecrets,
+	resolveHmacCiphertextForMint as resolveHmacCiphertextForMintEffect,
+	resolveWebhookHmacSigningSecret as resolveWebhookHmacSigningSecretEffect,
+	resolveWebhookHmacVerificationSecrets as resolveWebhookHmacVerificationSecretsEffect,
 } from './signing-secret.ts'
 import type { WebhookEndpointRecord } from './types.ts'
+
+const encryptWebhookVerificationSnapshot = (
+	...args: Parameters<typeof encryptWebhookVerificationSnapshotEffect>
+) => Effect.runPromise(encryptWebhookVerificationSnapshotEffect(...args))
+const rotateWebhookHmacSecretsForSecretValueChange = (
+	...args: Parameters<typeof rotateWebhookHmacSecretsForSecretValueChangeEffect>
+) =>
+	Effect.runPromise(rotateWebhookHmacSecretsForSecretValueChangeEffect(...args))
+const getWebhookEndpointByIdForUser = (
+	...args: Parameters<typeof getWebhookEndpointByIdForUserEffect>
+) => Effect.runPromise(getWebhookEndpointByIdForUserEffect(...args))
+const setWebhookEndpointHmacVerificationState = (
+	...args: Parameters<typeof setWebhookEndpointHmacVerificationStateEffect>
+) => Effect.runPromise(setWebhookEndpointHmacVerificationStateEffect(...args))
+const upsertWebhookEndpointSecret = (
+	...args: Parameters<typeof upsertWebhookEndpointSecretEffect>
+) => Effect.runPromise(upsertWebhookEndpointSecretEffect(...args))
+const resolveHmacCiphertextForMint = (
+	...args: Parameters<typeof resolveHmacCiphertextForMintEffect>
+) => Effect.runPromise(resolveHmacCiphertextForMintEffect(...args))
+const resolveWebhookHmacSigningSecret = (
+	...args: Parameters<typeof resolveWebhookHmacSigningSecretEffect>
+) => Effect.runPromise(resolveWebhookHmacSigningSecretEffect(...args))
+const resolveWebhookHmacVerificationSecrets = (
+	...args: Parameters<typeof resolveWebhookHmacVerificationSecretsEffect>
+) => Effect.runPromise(resolveWebhookHmacVerificationSecretsEffect(...args))
 
 async function resolveSecrets(
 	...args: Parameters<typeof resolveWebhookHmacVerificationSecrets>

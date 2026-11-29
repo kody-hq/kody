@@ -1,14 +1,26 @@
+import * as Effect from 'effect/Effect'
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
-	fingerprintHttpApplyDestination,
-	fingerprintHttpApplyDestinationLegacy,
-	requireWebhookApplyDestinationGrantOrPending,
+	fingerprintHttpApplyDestination as fingerprintHttpApplyDestinationEffect,
+	fingerprintHttpApplyDestinationLegacy as fingerprintHttpApplyDestinationLegacyEffect,
+	requireWebhookApplyDestinationGrantOrPending as requireWebhookApplyDestinationGrantOrPendingEffect,
 	toHttpApplyDestinationSnapshot,
 } from './apply-destination-approval.ts'
+
+const fingerprintHttpApplyDestination = (
+	...args: Parameters<typeof fingerprintHttpApplyDestinationEffect>
+) => Effect.runPromise(fingerprintHttpApplyDestinationEffect(...args))
+const fingerprintHttpApplyDestinationLegacy = (
+	...args: Parameters<typeof fingerprintHttpApplyDestinationLegacyEffect>
+) => Effect.runPromise(fingerprintHttpApplyDestinationLegacyEffect(...args))
+const requireWebhookApplyDestinationGrantOrPending = (
+	...args: Parameters<typeof requireWebhookApplyDestinationGrantOrPendingEffect>
+) =>
+	Effect.runPromise(requireWebhookApplyDestinationGrantOrPendingEffect(...args))
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const migrationFileName = '0123-webhook-apply-destination-credential-ids.sql'

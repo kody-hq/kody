@@ -1,3 +1,4 @@
+import { parseJsonWithFallback } from '@kody-internal/shared/json-parsing.ts'
 import {
 	webhookIdempotencyKeyHeader,
 	type WebhookExportParams,
@@ -6,11 +7,7 @@ import {
 export function parseWebhookJsonBody(text: string): unknown | null {
 	const trimmed = text.trim()
 	if (!trimmed) return null
-	try {
-		return JSON.parse(trimmed) as unknown
-	} catch {
-		return null
-	}
+	return parseJsonWithFallback<unknown>(trimmed, null)
 }
 
 export function isWebhookJsonObject(

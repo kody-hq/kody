@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -8,19 +9,35 @@ import {
 } from '#worker/test-support/images-binding.ts'
 import {
 	buildProviderMarkLogoPath,
-	deletePlatformProviderMark,
-	getPlatformProviderMarkBySlug,
+	deletePlatformProviderMark as deletePlatformProviderMarkEffect,
+	getPlatformProviderMarkBySlug as getPlatformProviderMarkBySlugEffect,
 	hostMatchesProviderMarkToken,
-	listPlatformProviderMarks,
+	listPlatformProviderMarks as listPlatformProviderMarksEffect,
 	normalizeProviderMarkAliases,
 	providerMarkAliasTokens,
 	providerMarkMatches,
 	attachCatalogLogoPath,
 	resolveProviderMark,
 	resolveProviderMarkLogoPath,
-	setPlatformProviderMarkLogo,
-	upsertPlatformProviderMark,
+	setPlatformProviderMarkLogo as setPlatformProviderMarkLogoEffect,
+	upsertPlatformProviderMark as upsertPlatformProviderMarkEffect,
 } from './provider-marks.ts'
+
+const deletePlatformProviderMark = (
+	...args: Parameters<typeof deletePlatformProviderMarkEffect>
+) => Effect.runPromise(deletePlatformProviderMarkEffect(...args))
+const getPlatformProviderMarkBySlug = (
+	...args: Parameters<typeof getPlatformProviderMarkBySlugEffect>
+) => Effect.runPromise(getPlatformProviderMarkBySlugEffect(...args))
+const listPlatformProviderMarks = (
+	...args: Parameters<typeof listPlatformProviderMarksEffect>
+) => Effect.runPromise(listPlatformProviderMarksEffect(...args))
+const setPlatformProviderMarkLogo = (
+	...args: Parameters<typeof setPlatformProviderMarkLogoEffect>
+) => Effect.runPromise(setPlatformProviderMarkLogoEffect(...args))
+const upsertPlatformProviderMark = (
+	...args: Parameters<typeof upsertPlatformProviderMarkEffect>
+) => Effect.runPromise(upsertPlatformProviderMarkEffect(...args))
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 

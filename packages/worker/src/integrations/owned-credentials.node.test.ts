@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -10,25 +11,62 @@ import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-su
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import {
-	persistIntegrationTokens,
-	persistUserOauthAppClientSecret,
-	resolveIntegrationAccessToken,
-	resolveIntegrationRefreshToken,
-	resolveUserOauthAppClientSecret,
+	persistIntegrationTokens as persistIntegrationTokensEffect,
+	persistUserOauthAppClientSecret as persistUserOauthAppClientSecretEffect,
+	resolveIntegrationAccessToken as resolveIntegrationAccessTokenEffect,
+	resolveIntegrationRefreshToken as resolveIntegrationRefreshTokenEffect,
+	resolveUserOauthAppClientSecret as resolveUserOauthAppClientSecretEffect,
 } from './credentials.ts'
 import {
-	assertCanUseIntegration,
+	assertCanUseIntegration as assertCanUseIntegrationEffect,
 	buildIntegrationPackageApprovalUrl,
 	IntegrationPackageAccessDeniedError,
 } from './package-access.ts'
 import {
-	deleteIntegration,
-	deleteOauthAppWithConnections,
-	grantIntegrationPackage,
-	lockIntegrationToPackage,
-	setIntegrationUsage,
-	upsertIntegration,
+	deleteIntegration as deleteIntegrationEffect,
+	deleteOauthAppWithConnections as deleteOauthAppWithConnectionsEffect,
+	grantIntegrationPackage as grantIntegrationPackageEffect,
+	lockIntegrationToPackage as lockIntegrationToPackageEffect,
+	setIntegrationUsage as setIntegrationUsageEffect,
+	upsertIntegration as upsertIntegrationEffect,
 } from './service.ts'
+
+const persistIntegrationTokens = (
+	...args: Parameters<typeof persistIntegrationTokensEffect>
+) => Effect.runPromise(persistIntegrationTokensEffect(...args))
+const persistUserOauthAppClientSecret = (
+	...args: Parameters<typeof persistUserOauthAppClientSecretEffect>
+) => Effect.runPromise(persistUserOauthAppClientSecretEffect(...args))
+const resolveIntegrationAccessToken = (
+	...args: Parameters<typeof resolveIntegrationAccessTokenEffect>
+) => Effect.runPromise(resolveIntegrationAccessTokenEffect(...args))
+const resolveIntegrationRefreshToken = (
+	...args: Parameters<typeof resolveIntegrationRefreshTokenEffect>
+) => Effect.runPromise(resolveIntegrationRefreshTokenEffect(...args))
+const resolveUserOauthAppClientSecret = (
+	...args: Parameters<typeof resolveUserOauthAppClientSecretEffect>
+) => Effect.runPromise(resolveUserOauthAppClientSecretEffect(...args))
+const assertCanUseIntegration = (
+	...args: Parameters<typeof assertCanUseIntegrationEffect>
+) => Effect.runPromise(assertCanUseIntegrationEffect(...args))
+const deleteIntegration = (
+	...args: Parameters<typeof deleteIntegrationEffect>
+) => Effect.runPromise(deleteIntegrationEffect(...args))
+const deleteOauthAppWithConnections = (
+	...args: Parameters<typeof deleteOauthAppWithConnectionsEffect>
+) => Effect.runPromise(deleteOauthAppWithConnectionsEffect(...args))
+const grantIntegrationPackage = (
+	...args: Parameters<typeof grantIntegrationPackageEffect>
+) => Effect.runPromise(grantIntegrationPackageEffect(...args))
+const lockIntegrationToPackage = (
+	...args: Parameters<typeof lockIntegrationToPackageEffect>
+) => Effect.runPromise(lockIntegrationToPackageEffect(...args))
+const setIntegrationUsage = (
+	...args: Parameters<typeof setIntegrationUsageEffect>
+) => Effect.runPromise(setIntegrationUsageEffect(...args))
+const upsertIntegration = (
+	...args: Parameters<typeof upsertIntegrationEffect>
+) => Effect.runPromise(upsertIntegrationEffect(...args))
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const storageContext = { sessionId: null, appId: null, packageId: null }

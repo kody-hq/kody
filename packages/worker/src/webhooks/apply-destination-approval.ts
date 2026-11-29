@@ -1,3 +1,8 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import { parseJsonWithFallback } from '@kody-internal/shared/json-parsing.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getJoinedIntegration } from '#worker/integrations/service.ts'
@@ -182,17 +187,19 @@ export function toHttpApplyDestinationSnapshot(
 }
 
 /** Current consent pin: destination shape + stable credential id (not name). */
-export async function fingerprintHttpApplyDestination(
+export const fingerprintHttpApplyDestination = Effect.fn(
+	'webhooks.apply-destination-approval.fingerprintHttpApplyDestination',
+)(function* (
 	destination: WebhookUrlApplyHttpDestination,
 	options?: { credentialId?: string | null },
 ) {
 	const snapshot = toHttpApplyDestinationSnapshot(destination, options)
-	return fingerprintDestinationSnapshot(snapshot)
-}
+	return yield* fingerprintDestinationSnapshot(snapshot)
+})
 
-export async function fingerprintDestinationSnapshot(
-	snapshot: HttpApplyDestinationSnapshot,
-) {
+export const fingerprintDestinationSnapshot = Effect.fn(
+	'webhooks.apply-destination-approval.fingerprintDestinationSnapshot',
+)(function* (snapshot: HttpApplyDestinationSnapshot) {
 	const material = JSON.stringify({
 		method: snapshot.method,
 		url: snapshot.url,
@@ -200,13 +207,13 @@ export async function fingerprintDestinationSnapshot(
 		body: snapshot.body,
 		credentialId: snapshot.credentialId,
 	})
-	return sha256Hex(material)
-}
+	return yield* legacy('shared.sha256Hex', () => sha256Hex(material))
+})
 
 /** Pre-credential-id pin that keyed auth by secretName / integration string. */
-export async function fingerprintHttpApplyDestinationLegacy(
-	destination: WebhookUrlApplyHttpDestination,
-) {
+export const fingerprintHttpApplyDestinationLegacy = Effect.fn(
+	'webhooks.apply-destination-approval.fingerprintHttpApplyDestinationLegacy',
+)(function* (destination: WebhookUrlApplyHttpDestination) {
 	const snapshot = toHttpApplyDestinationSnapshot(destination)
 	const material = JSON.stringify({
 		method: snapshot.method,
@@ -216,8 +223,8 @@ export async function fingerprintHttpApplyDestinationLegacy(
 		secretName: snapshot.secretName,
 		integration: snapshot.integration,
 	})
-	return sha256Hex(material)
-}
+	return yield* legacy('shared.sha256Hex', () => sha256Hex(material))
+})
 
 /**
  * Pending and granted rows are keyed by the owning org, so the link names
@@ -264,18 +271,23 @@ export function buildWebhookApplyDestinationApprovalRequiredMessage(input: {
 	].join('\n')
 }
 
-async function lookupLiveSecretCredentialId(input: {
+const lookupLiveSecretCredentialId = Effect.fn(
+	'webhooks.apply-destination-approval.lookupLiveSecretCredentialId',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	packageId: string
 	secretName: string
-}): Promise<string | null> {
+}): Effect.fn.Return<string | null, unknown> {
 	// Match webhook-secret apply: package bucket first, then user; kind=secret;
 	// live and unexpired only (same filters as findSecretForUse).
-	const now = new Date().toISOString()
-	const packageRow = await input.db
-		.prepare(
-			`SELECT e.id AS id
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const packageRow = yield* d1(
+		'webhooks.apply-destination-approval.lookupPackageSecret',
+		() =>
+			input.db
+				.prepare(
+					`SELECT e.id AS id
 			FROM secret_entries e
 			JOIN secret_buckets b ON b.id = e.bucket_id
 			WHERE b.user_id = ? AND b.scope = 'package' AND b.binding_key = ?
@@ -284,13 +296,17 @@ async function lookupLiveSecretCredentialId(input: {
 				AND (e.expires_at IS NULL OR e.expires_at > ?)
 				AND (b.expires_at IS NULL OR b.expires_at > ?)
 			LIMIT 1`,
-		)
-		.bind(input.userId, input.packageId, input.secretName, now, now)
-		.first<{ id: string }>()
+				)
+				.bind(input.userId, input.packageId, input.secretName, now, now)
+				.first<{ id: string }>(),
+	)
 	if (packageRow?.id) return packageRow.id
-	const userRow = await input.db
-		.prepare(
-			`SELECT e.id AS id
+	const userRow = yield* d1(
+		'webhooks.apply-destination-approval.lookupUserSecret',
+		() =>
+			input.db
+				.prepare(
+					`SELECT e.id AS id
 			FROM secret_entries e
 			JOIN secret_buckets b ON b.id = e.bucket_id
 			WHERE b.user_id = ? AND b.scope = 'user' AND b.binding_key = ''
@@ -299,105 +315,124 @@ async function lookupLiveSecretCredentialId(input: {
 				AND (e.expires_at IS NULL OR e.expires_at > ?)
 				AND (b.expires_at IS NULL OR b.expires_at > ?)
 			LIMIT 1`,
-		)
-		.bind(input.userId, input.secretName, now, now)
-		.first<{ id: string }>()
+				)
+				.bind(input.userId, input.secretName, now, now)
+				.first<{ id: string }>(),
+	)
 	return userRow?.id ?? null
-}
+})
 
-async function resolveDestinationCredentialId(input: {
+const resolveDestinationCredentialId = Effect.fn(
+	'webhooks.apply-destination-approval.resolveDestinationCredentialId',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	packageId: string
 	destination: WebhookUrlApplyHttpDestination
-}): Promise<string | null> {
+}): Effect.fn.Return<string | null, unknown> {
 	const secretName = input.destination.secretName?.trim() || ''
 	const integrationName = input.destination.integration?.trim() || ''
 	if (secretName && integrationName) {
-		throw new Error('Provide either integration or secretName, not both.')
+		return yield* Effect.fail(
+			new Error('Provide either integration or secretName, not both.'),
+		)
 	}
 	if (secretName) {
-		const credentialId = await lookupLiveSecretCredentialId({
+		const credentialId = yield* lookupLiveSecretCredentialId({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			packageId: input.packageId,
 			secretName,
 		})
 		if (!credentialId) {
-			throw new Error(
-				`Secret "${secretName}" was not found. Save a live secret (not expired, kind secret), then retry webhookUrlApply so the owner can approve this destination for that credential.`,
+			return yield* Effect.fail(
+				new Error(
+					`Secret "${secretName}" was not found. Save a live secret (not expired, kind secret), then retry webhookUrlApply so the owner can approve this destination for that credential.`,
+				),
 			)
 		}
 		return credentialId
 	}
 	if (integrationName) {
 		// Same canonical name path as getJoinedIntegration / apply.
-		const joined = await getJoinedIntegration({
+		const joined = yield* getJoinedIntegration({
 			env: input.env,
 			userId: input.userId,
 			name: integrationName,
 		})
 		const credentialId = joined?.connection.credentialId?.trim() || null
 		if (!credentialId) {
-			throw new Error(
-				`Integration "${integrationName}" was not found. Connect it, then retry webhookUrlApply so the owner can approve this destination for that credential.`,
+			return yield* Effect.fail(
+				new Error(
+					`Integration "${integrationName}" was not found. Connect it, then retry webhookUrlApply so the owner can approve this destination for that credential.`,
+				),
 			)
 		}
 		return credentialId
 	}
 	return null
-}
+})
 
 function rowCredentialId(row: PendingOrGrantRow): string | null {
 	if (typeof row.credential_id === 'string' && row.credential_id.trim()) {
 		return row.credential_id.trim()
 	}
-	try {
-		const parsed = JSON.parse(row.destination_json) as {
-			credentialId?: unknown
-		}
-		if (typeof parsed.credentialId === 'string' && parsed.credentialId.trim()) {
-			return parsed.credentialId.trim()
-		}
-	} catch {
-		// Invalid JSON is handled by parseDestinationJson callers.
+	const parsed = parseJsonWithFallback<{ credentialId?: unknown } | null>(
+		row.destination_json,
+		null,
+	)
+	if (
+		parsed &&
+		typeof parsed === 'object' &&
+		typeof parsed.credentialId === 'string' &&
+		parsed.credentialId.trim()
+	) {
+		return parsed.credentialId.trim()
 	}
 	return null
 }
 
-async function readGrantRow(input: {
+const readGrantRow = Effect.fn(
+	'webhooks.apply-destination-approval.readGrantRow',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	endpointId: string
 	fingerprint: string
 }) {
-	return input.db
-		.prepare(
-			`SELECT *
+	return yield* d1('webhooks.apply-destination-approval.readGrantRow', () =>
+		input.db
+			.prepare(
+				`SELECT *
 			FROM webhook_apply_destination_grants
 			WHERE user_id = ? AND webhook_endpoint_id = ? AND destination_fingerprint = ?
 			LIMIT 1`,
-		)
-		.bind(input.userId, input.endpointId, input.fingerprint)
-		.first<PendingOrGrantRow>()
-}
+			)
+			.bind(input.userId, input.endpointId, input.fingerprint)
+			.first<PendingOrGrantRow>(),
+	)
+})
 
-async function readPendingRow(input: {
+const readPendingRow = Effect.fn(
+	'webhooks.apply-destination-approval.readPendingRow',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	endpointId: string
 	fingerprint: string
 }) {
-	return input.db
-		.prepare(
-			`SELECT *
+	return yield* d1('webhooks.apply-destination-approval.readPendingRow', () =>
+		input.db
+			.prepare(
+				`SELECT *
 			FROM webhook_apply_destination_pending
 			WHERE user_id = ? AND webhook_endpoint_id = ? AND destination_fingerprint = ?
 			LIMIT 1`,
-		)
-		.bind(input.userId, input.endpointId, input.fingerprint)
-		.first<PendingOrGrantRow>()
-}
+			)
+			.bind(input.userId, input.endpointId, input.fingerprint)
+			.first<PendingOrGrantRow>(),
+	)
+})
 
 function legacyRowMatchesCredential(
 	row: PendingOrGrantRow,
@@ -416,7 +451,9 @@ function legacyRowMatchesCredential(
 	return pinned === resolvedCredentialId
 }
 
-async function upgradeGrantFingerprint(input: {
+const upgradeGrantFingerprint = Effect.fn(
+	'webhooks.apply-destination-approval.upgradeGrantFingerprint',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	endpointId: string
@@ -427,10 +464,14 @@ async function upgradeGrantFingerprint(input: {
 }) {
 	const destinationJson = JSON.stringify(input.destination)
 	const credentialId = input.destination.credentialId
-	await input.db.batch([
-		input.db
-			.prepare(
-				`INSERT INTO webhook_apply_destination_grants (
+	const approvedAt =
+		input.row.approved_at ??
+		new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('webhooks.apply-destination-approval.upgradeGrantFingerprint', () =>
+		input.db.batch([
+			input.db
+				.prepare(
+					`INSERT INTO webhook_apply_destination_grants (
 					user_id,
 					webhook_endpoint_id,
 					destination_fingerprint,
@@ -446,35 +487,38 @@ async function upgradeGrantFingerprint(input: {
 					webhook_name = excluded.webhook_name,
 					credential_id = excluded.credential_id,
 					approved_at = excluded.approved_at`,
-			)
-			.bind(
-				input.userId,
-				input.endpointId,
-				input.newFingerprint,
-				destinationJson,
-				input.row.package_id,
-				input.row.webhook_name,
-				credentialId,
-				input.row.approved_at ?? new Date().toISOString(),
-			),
-		input.db
-			.prepare(
-				`DELETE FROM webhook_apply_destination_grants
+				)
+				.bind(
+					input.userId,
+					input.endpointId,
+					input.newFingerprint,
+					destinationJson,
+					input.row.package_id,
+					input.row.webhook_name,
+					credentialId,
+					approvedAt,
+				),
+			input.db
+				.prepare(
+					`DELETE FROM webhook_apply_destination_grants
 				WHERE user_id = ? AND webhook_endpoint_id = ? AND destination_fingerprint = ?`,
-			)
-			.bind(input.userId, input.endpointId, input.legacyFingerprint),
-	])
-}
+				)
+				.bind(input.userId, input.endpointId, input.legacyFingerprint),
+		]),
+	)
+})
 
-async function findGrantFingerprint(input: {
+const findGrantFingerprint = Effect.fn(
+	'webhooks.apply-destination-approval.findGrantFingerprint',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	endpointId: string
 	destination: WebhookUrlApplyHttpDestination
 	snapshot: HttpApplyDestinationSnapshot
-}): Promise<string | null> {
-	const fingerprint = await fingerprintDestinationSnapshot(input.snapshot)
-	const current = await readGrantRow({
+}): Effect.fn.Return<string | null, unknown> {
+	const fingerprint = yield* fingerprintDestinationSnapshot(input.snapshot)
+	const current = yield* readGrantRow({
 		db: input.db,
 		userId: input.userId,
 		endpointId: input.endpointId,
@@ -482,43 +526,47 @@ async function findGrantFingerprint(input: {
 	})
 	if (current) return fingerprint
 
-	const legacyFingerprint = await fingerprintHttpApplyDestinationLegacy(
+	const legacyFingerprint = yield* fingerprintHttpApplyDestinationLegacy(
 		input.destination,
 	)
 	if (legacyFingerprint === fingerprint) return null
-	const legacy = await readGrantRow({
+	const legacyRow = yield* readGrantRow({
 		db: input.db,
 		userId: input.userId,
 		endpointId: input.endpointId,
 		fingerprint: legacyFingerprint,
 	})
-	if (!legacy) return null
-	if (!legacyRowMatchesCredential(legacy, input.snapshot.credentialId)) {
+	if (!legacyRow) return null
+	if (!legacyRowMatchesCredential(legacyRow, input.snapshot.credentialId)) {
 		return null
 	}
-	await upgradeGrantFingerprint({
+	yield* upgradeGrantFingerprint({
 		db: input.db,
 		userId: input.userId,
 		endpointId: input.endpointId,
 		legacyFingerprint,
 		newFingerprint: fingerprint,
 		destination: input.snapshot,
-		row: legacy,
+		row: legacyRow,
 	})
 	return fingerprint
-}
+})
 
-export async function hasWebhookApplyDestinationGrant(input: {
+export const hasWebhookApplyDestinationGrant = Effect.fn(
+	'webhooks.apply-destination-approval.hasWebhookApplyDestinationGrant',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	endpointId: string
 	fingerprint: string
 }) {
-	const row = await readGrantRow(input)
+	const row = yield* readGrantRow(input)
 	return row != null
-}
+})
 
-export async function upsertWebhookApplyDestinationPending(input: {
+export const upsertWebhookApplyDestinationPending = Effect.fn(
+	'webhooks.apply-destination-approval.upsertWebhookApplyDestinationPending',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	endpointId: string
@@ -528,11 +576,15 @@ export async function upsertWebhookApplyDestinationPending(input: {
 	webhookName: string
 	now?: string
 }) {
-	const now = input.now ?? new Date().toISOString()
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 	const destinationJson = JSON.stringify(input.destination)
-	await input.db
-		.prepare(
-			`INSERT INTO webhook_apply_destination_pending (
+	yield* d1(
+		'webhooks.apply-destination-approval.upsertWebhookApplyDestinationPending',
+		() =>
+			input.db
+				.prepare(
+					`INSERT INTO webhook_apply_destination_pending (
 				user_id,
 				webhook_endpoint_id,
 				destination_fingerprint,
@@ -549,42 +601,51 @@ export async function upsertWebhookApplyDestinationPending(input: {
 				webhook_name = excluded.webhook_name,
 				credential_id = excluded.credential_id,
 				updated_at = excluded.updated_at`,
-		)
-		.bind(
-			input.userId,
-			input.endpointId,
-			input.fingerprint,
-			destinationJson,
-			input.packageId,
-			input.webhookName,
-			input.destination.credentialId,
-			now,
-			now,
-		)
-		.run()
-}
+				)
+				.bind(
+					input.userId,
+					input.endpointId,
+					input.fingerprint,
+					destinationJson,
+					input.packageId,
+					input.webhookName,
+					input.destination.credentialId,
+					now,
+					now,
+				)
+				.run(),
+	)
+})
 
-export async function approveWebhookApplyDestination(input: {
+export const approveWebhookApplyDestination = Effect.fn(
+	'webhooks.apply-destination-approval.approveWebhookApplyDestination',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	endpointId: string
 	fingerprint: string
 	now?: string
 }) {
-	const pending = await readPendingRow(input)
+	const pending = yield* readPendingRow(input)
 	if (!pending) {
-		const existing = await readGrantRow(input)
+		const existing = yield* readGrantRow(input)
 		if (existing) return { status: 'already_granted' as const }
-		throw new Error(
-			'No pending webhook apply destination matches this approval link.',
+		return yield* Effect.fail(
+			new Error(
+				'No pending webhook apply destination matches this approval link.',
+			),
 		)
 	}
-	const now = input.now ?? new Date().toISOString()
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 	const credentialId = rowCredentialId(pending)
-	await input.db.batch([
-		input.db
-			.prepare(
-				`INSERT INTO webhook_apply_destination_grants (
+	yield* d1(
+		'webhooks.apply-destination-approval.approveWebhookApplyDestination',
+		() =>
+			input.db.batch([
+				input.db
+					.prepare(
+						`INSERT INTO webhook_apply_destination_grants (
 					user_id,
 					webhook_endpoint_id,
 					destination_fingerprint,
@@ -600,42 +661,49 @@ export async function approveWebhookApplyDestination(input: {
 					webhook_name = excluded.webhook_name,
 					credential_id = excluded.credential_id,
 					approved_at = excluded.approved_at`,
-			)
-			.bind(
-				input.userId,
-				input.endpointId,
-				input.fingerprint,
-				pending.destination_json,
-				pending.package_id,
-				pending.webhook_name,
-				credentialId,
-				now,
-			),
-		input.db
-			.prepare(
-				`DELETE FROM webhook_apply_destination_pending
+					)
+					.bind(
+						input.userId,
+						input.endpointId,
+						input.fingerprint,
+						pending.destination_json,
+						pending.package_id,
+						pending.webhook_name,
+						credentialId,
+						now,
+					),
+				input.db
+					.prepare(
+						`DELETE FROM webhook_apply_destination_pending
 				WHERE user_id = ? AND webhook_endpoint_id = ? AND destination_fingerprint = ?`,
-			)
-			.bind(input.userId, input.endpointId, input.fingerprint),
-	])
+					)
+					.bind(input.userId, input.endpointId, input.fingerprint),
+			]),
+	)
 	return { status: 'approved' as const }
-}
+})
 
-export async function rejectWebhookApplyDestination(input: {
+export const rejectWebhookApplyDestination = Effect.fn(
+	'webhooks.apply-destination-approval.rejectWebhookApplyDestination',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	endpointId: string
 	fingerprint: string
 }) {
-	await input.db
-		.prepare(
-			`DELETE FROM webhook_apply_destination_pending
+	yield* d1(
+		'webhooks.apply-destination-approval.rejectWebhookApplyDestination',
+		() =>
+			input.db
+				.prepare(
+					`DELETE FROM webhook_apply_destination_pending
 			WHERE user_id = ? AND webhook_endpoint_id = ? AND destination_fingerprint = ?`,
-		)
-		.bind(input.userId, input.endpointId, input.fingerprint)
-		.run()
+				)
+				.bind(input.userId, input.endpointId, input.fingerprint)
+				.run(),
+	)
 	return { status: 'rejected' as const }
-}
+})
 
 function parseDestinationJson(raw: string): HttpApplyDestinationSnapshot {
 	const parsed = JSON.parse(raw) as Partial<HttpApplyDestinationSnapshot>
@@ -684,22 +752,24 @@ function parseDestinationJson(raw: string): HttpApplyDestinationSnapshot {
 	}
 }
 
-export async function loadWebhookApplyDestinationApprovalView(input: {
+export const loadWebhookApplyDestinationApprovalView = Effect.fn(
+	'webhooks.apply-destination-approval.loadWebhookApplyDestinationApprovalView',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	handle: string
 	fingerprint: string
-}): Promise<WebhookApplyDestinationApprovalView | null> {
+}): Effect.fn.Return<WebhookApplyDestinationApprovalView | null, unknown> {
 	const endpointId = parseWebhookUrlHandle(input.handle)
 	if (!endpointId) return null
-	const endpoint = await getWebhookEndpointByIdForUser({
+	const endpoint = yield* getWebhookEndpointByIdForUser({
 		db: input.db,
 		userId: input.userId,
 		endpointId,
 	})
 	if (!endpoint) return null
 
-	const grant = await readGrantRow({
+	const grant = yield* readGrantRow({
 		db: input.db,
 		userId: input.userId,
 		endpointId,
@@ -707,7 +777,7 @@ export async function loadWebhookApplyDestinationApprovalView(input: {
 	})
 	const pending =
 		grant == null
-			? await readPendingRow({
+			? yield* readPendingRow({
 					db: input.db,
 					userId: input.userId,
 					endpointId,
@@ -717,10 +787,14 @@ export async function loadWebhookApplyDestinationApprovalView(input: {
 	const row = grant ?? pending
 	if (!row) return null
 
-	const savedPackage = await getSavedPackageById(input.db, {
-		userId: input.userId,
-		packageId: row.package_id,
-	})
+	const savedPackage = yield* legacy(
+		'package-registry.getSavedPackageById',
+		() =>
+			getSavedPackageById(input.db, {
+				userId: input.userId,
+				packageId: row.package_id,
+			}),
+	)
 	if (!savedPackage) return null
 
 	return {
@@ -730,12 +804,17 @@ export async function loadWebhookApplyDestinationApprovalView(input: {
 		packageKodyId: savedPackage.kodyId,
 		packageName: savedPackage.name,
 		webhookName: row.webhook_name,
-		destination: parseDestinationJson(row.destination_json),
+		destination: yield* Effect.try({
+			try: () => parseDestinationJson(row.destination_json),
+			catch: (error) => error,
+		}),
 		alreadyGranted: grant != null,
 	}
-}
+})
 
-export async function requireWebhookApplyDestinationGrantOrPending(input: {
+export const requireWebhookApplyDestinationGrantOrPending = Effect.fn(
+	'webhooks.apply-destination-approval.requireWebhookApplyDestinationGrantOrPending',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	/** Slug of the verified caller org that owns `userId`'s rows. */
@@ -743,7 +822,7 @@ export async function requireWebhookApplyDestinationGrantOrPending(input: {
 	handle: string
 	destination: WebhookUrlApplyHttpDestination
 	baseUrl: string
-}): Promise<
+}): Effect.fn.Return<
 	| { status: 'granted'; fingerprint: string; credentialId: string | null }
 	| {
 			status: 'approval_required'
@@ -751,22 +830,25 @@ export async function requireWebhookApplyDestinationGrantOrPending(input: {
 			approvalUrl: string
 			destination: HttpApplyDestinationSnapshot
 			message: string
-	  }
+	  },
+	unknown
 > {
 	const endpointId = parseWebhookUrlHandle(input.handle)
 	if (!endpointId) {
-		throw new Error('Invalid webhook URL handle.')
+		return yield* Effect.fail(new Error('Invalid webhook URL handle.'))
 	}
-	const endpoint = await getWebhookEndpointByIdForUser({
+	const endpoint = yield* getWebhookEndpointByIdForUser({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		endpointId,
 	})
 	if (!endpoint) {
-		throw new Error('Webhook handle was not found for this user.')
+		return yield* Effect.fail(
+			new Error('Webhook handle was not found for this user.'),
+		)
 	}
 
-	const credentialId = await resolveDestinationCredentialId({
+	const credentialId = yield* resolveDestinationCredentialId({
 		env: input.env,
 		userId: input.userId,
 		packageId: endpoint.packageId,
@@ -775,7 +857,7 @@ export async function requireWebhookApplyDestinationGrantOrPending(input: {
 	const snapshot = toHttpApplyDestinationSnapshot(input.destination, {
 		credentialId,
 	})
-	const grantedFingerprint = await findGrantFingerprint({
+	const grantedFingerprint = yield* findGrantFingerprint({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		endpointId,
@@ -790,8 +872,8 @@ export async function requireWebhookApplyDestinationGrantOrPending(input: {
 		}
 	}
 
-	const fingerprint = await fingerprintDestinationSnapshot(snapshot)
-	await upsertWebhookApplyDestinationPending({
+	const fingerprint = yield* fingerprintDestinationSnapshot(snapshot)
+	yield* upsertWebhookApplyDestinationPending({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		endpointId,
@@ -816,4 +898,4 @@ export async function requireWebhookApplyDestinationGrantOrPending(input: {
 			destination: snapshot,
 		}),
 	}
-}
+})

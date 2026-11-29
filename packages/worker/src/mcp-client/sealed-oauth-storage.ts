@@ -1,3 +1,8 @@
+// effect-edge: DurableObjectStorage proxy get, list, and put methods must return Promise
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { durableObject } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	isSealedSecretPayload,
 	openPlatformSecret,
@@ -64,62 +69,72 @@ function sealedContext(ownerId: string, serverId: string, key: string) {
 	return `mcp-hub:${ownerId}|server:${serverId}|key:${key}`
 }
 
-export async function sealMcpOAuthStorageValue(input: {
+export const sealMcpOAuthStorageValue = Effect.fn(
+	'mcp-client.sealed-oauth-storage.sealMcpOAuthStorageValue',
+)(function* (input: {
 	env: SealedStorageEnv
 	ownerId: string
 	key: string
 	value: unknown
-}) {
+}): Effect.fn.Return<unknown, unknown> {
 	const serverId = mcpOAuthSecretServerId(input.key)
 	if (!serverId) return input.value
-	return sealPlatformSecret(
-		input.env,
-		'mcp-client-oauth-storage',
-		sealedContext(input.ownerId, serverId, input.key),
-		JSON.stringify(input.value),
-	)
-}
-
-export async function openMcpOAuthStorageValue(input: {
-	env: SealedStorageEnv
-	ownerId: string
-	key: string
-	value: unknown
-}): Promise<unknown> {
-	const serverId = mcpOAuthSecretServerId(input.key)
-	if (!serverId || input.value === undefined) return input.value
-	if (!isSealedSecretPayload(input.value)) {
-		throw new Error('Unable to decrypt platform secret.')
-	}
-	return JSON.parse(
-		await openPlatformSecret(
+	return yield* legacy('secrets.sealPlatformSecret', () =>
+		sealPlatformSecret(
 			input.env,
 			'mcp-client-oauth-storage',
 			sealedContext(input.ownerId, serverId, input.key),
-			input.value,
+			JSON.stringify(input.value),
 		),
-	) as unknown
-}
+	)
+})
 
-async function openEntries(input: {
+export const openMcpOAuthStorageValue = Effect.fn(
+	'mcp-client.sealed-oauth-storage.openMcpOAuthStorageValue',
+)(function* (input: {
 	env: SealedStorageEnv
 	ownerId: string
-	entries: Map<string, unknown>
-}) {
-	const opened = new Map<string, unknown>()
-	for (const [key, value] of input.entries) {
-		opened.set(
-			key,
-			await openMcpOAuthStorageValue({
-				env: input.env,
-				ownerId: input.ownerId,
-				key,
-				value,
-			}),
-		)
+	key: string
+	value: unknown
+}): Effect.fn.Return<unknown, unknown> {
+	const serverId = mcpOAuthSecretServerId(input.key)
+	if (!serverId || input.value === undefined) return input.value
+	if (!isSealedSecretPayload(input.value)) {
+		return yield* Effect.fail(new Error('Unable to decrypt platform secret.'))
 	}
-	return opened
-}
+	const sealedValue = input.value
+	const plaintext = yield* legacy('secrets.openPlatformSecret', () =>
+		openPlatformSecret(
+			input.env,
+			'mcp-client-oauth-storage',
+			sealedContext(input.ownerId, serverId, input.key),
+			sealedValue,
+		),
+	)
+	return JSON.parse(plaintext) as unknown
+})
+
+const openEntries = Effect.fn('mcp-client.sealed-oauth-storage.openEntries')(
+	function* (input: {
+		env: SealedStorageEnv
+		ownerId: string
+		entries: Map<string, unknown>
+	}) {
+		const opened = new Map<string, unknown>()
+		for (const [key, value] of input.entries) {
+			opened.set(
+				key,
+				yield* openMcpOAuthStorageValue({
+					env: input.env,
+					ownerId: input.ownerId,
+					key,
+					value,
+				}),
+			)
+		}
+		return opened
+	},
+)
 
 /**
  * DurableObjectStorage view for the MCP client hub. get/list open sealed
@@ -137,58 +152,77 @@ export function createSealedMcpOAuthStorage(input: {
 		if (!owner) throw new Error('MCP client hub owner is unknown.')
 		return owner
 	}
-	const get = async (keyOrKeys: string | Array<string>, options?: unknown) => {
-		if (Array.isArray(keyOrKeys)) {
-			const entries = (await storage.get(
-				keyOrKeys,
-				options as DurableObjectGetOptions,
-			)) as Map<string, unknown>
-			return openEntries({ env, ownerId: ownerId(), entries })
-		}
-		const value = await storage.get(
-			keyOrKeys,
-			options as DurableObjectGetOptions,
+	const get = (keyOrKeys: string | Array<string>, options?: unknown) =>
+		runEdge(
+			Effect.gen(function* () {
+				if (Array.isArray(keyOrKeys)) {
+					const entries = (yield* durableObject(
+						'mcp-client.sealed-oauth-storage.getMany',
+						() => storage.get(keyOrKeys, options as DurableObjectGetOptions),
+					)) as Map<string, unknown>
+					return yield* openEntries({ env, ownerId: ownerId(), entries })
+				}
+				const value = yield* durableObject(
+					'mcp-client.sealed-oauth-storage.get',
+					() => storage.get(keyOrKeys, options as DurableObjectGetOptions),
+				)
+				if (mcpOAuthSecretServerId(keyOrKeys) === null) return value
+				const opened = yield* openEntries({
+					env,
+					ownerId: ownerId(),
+					entries: new Map([[keyOrKeys, value]]),
+				})
+				return opened.get(keyOrKeys)
+			}),
 		)
-		if (mcpOAuthSecretServerId(keyOrKeys) === null) return value
-		const opened = await openEntries({
-			env,
-			ownerId: ownerId(),
-			entries: new Map([[keyOrKeys, value]]),
-		})
-		return opened.get(keyOrKeys)
-	}
-	const list = async (options?: DurableObjectListOptions) => {
-		const entries = await storage.list(options)
-		return openEntries({ env, ownerId: ownerId(), entries })
-	}
-	const put = async (
+	const list = (options?: DurableObjectListOptions) =>
+		runEdge(
+			Effect.gen(function* () {
+				const entries = yield* durableObject(
+					'mcp-client.sealed-oauth-storage.list',
+					() => storage.list(options),
+				)
+				return yield* openEntries({ env, ownerId: ownerId(), entries })
+			}),
+		)
+	const put = (
 		keyOrEntries: string | Record<string, unknown>,
 		valueOrOptions?: unknown,
 		options?: DurableObjectPutOptions,
-	) => {
-		if (typeof keyOrEntries === 'string') {
-			const sealed = await sealMcpOAuthStorageValue({
-				env,
-				ownerId: ownerId(),
-				key: keyOrEntries,
-				value: valueOrOptions,
-			})
-			return storage.put(keyOrEntries, sealed, options)
-		}
-		const sealedEntries: Record<string, unknown> = {}
-		for (const [key, value] of Object.entries(keyOrEntries)) {
-			sealedEntries[key] = await sealMcpOAuthStorageValue({
-				env,
-				ownerId: ownerId(),
-				key,
-				value,
-			})
-		}
-		return storage.put(
-			sealedEntries,
-			valueOrOptions as DurableObjectPutOptions | undefined,
+	) =>
+		runEdge(
+			Effect.gen(function* () {
+				if (typeof keyOrEntries === 'string') {
+					const sealed = yield* sealMcpOAuthStorageValue({
+						env,
+						ownerId: ownerId(),
+						key: keyOrEntries,
+						value: valueOrOptions,
+					})
+					return yield* durableObject(
+						'mcp-client.sealed-oauth-storage.put',
+						() => storage.put(keyOrEntries, sealed, options),
+					)
+				}
+				const sealedEntries: Record<string, unknown> = {}
+				for (const [key, value] of Object.entries(keyOrEntries)) {
+					sealedEntries[key] = yield* sealMcpOAuthStorageValue({
+						env,
+						ownerId: ownerId(),
+						key,
+						value,
+					})
+				}
+				return yield* durableObject(
+					'mcp-client.sealed-oauth-storage.putMany',
+					() =>
+						storage.put(
+							sealedEntries,
+							valueOrOptions as DurableObjectPutOptions | undefined,
+						),
+				)
+			}),
 		)
-	}
 	return new Proxy(storage, {
 		get(target, property, receiver) {
 			if (property === 'get') return get

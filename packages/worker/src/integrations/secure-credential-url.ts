@@ -18,13 +18,10 @@ export function isLoopbackHostname(hostname: string): boolean {
  * https always, http only for loopback / `*.localhost`.
  */
 export function isSecureCredentialUrl(raw: string): boolean {
-	try {
-		const url = new URL(raw)
-		if (url.protocol === 'https:') return true
-		return url.protocol === 'http:' && isLoopbackHostname(url.hostname)
-	} catch {
-		return false
-	}
+	if (!URL.canParse(raw)) return false
+	const url = new URL(raw)
+	if (url.protocol === 'https:') return true
+	return url.protocol === 'http:' && isLoopbackHostname(url.hostname)
 }
 
 /**

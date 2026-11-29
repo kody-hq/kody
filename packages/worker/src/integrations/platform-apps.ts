@@ -1,4 +1,11 @@
-import { parseJsonStringArray } from '@kody-internal/shared/json-parsing.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	parseJsonStringArray,
+	parseJsonWithFallback,
+} from '@kody-internal/shared/json-parsing.ts'
 import {
 	decryptPlatformOauthClientSecret,
 	encryptPlatformOauthClientSecret,
@@ -117,16 +124,17 @@ const platformAppSelectColumns = `
 
 const discoverableWhereClause = `enabled = 1 AND visibility = 'published'`
 
-export async function listPlatformOauthApps(input: {
-	db: D1Database
-	includeDisabled?: boolean
-}): Promise<Array<PlatformOauthApp>> {
+export const listPlatformOauthApps = Effect.fn(
+	'integrations.platform-apps.listPlatformOauthApps',
+)(function* (input: { db: D1Database; includeDisabled?: boolean }) {
 	const statement = input.includeDisabled
 		? `SELECT ${platformAppSelectColumns} FROM platform_oauth_apps ORDER BY slug ASC`
 		: `SELECT ${platformAppSelectColumns} FROM platform_oauth_apps WHERE enabled = 1 ORDER BY slug ASC`
-	const result = await input.db.prepare(statement).all<PlatformOauthAppRow>()
+	const result = yield* d1('integrations.platform-apps.list', () =>
+		input.db.prepare(statement).all<PlatformOauthAppRow>(),
+	)
 	return (result.results ?? []).map(mapPlatformOauthAppRow)
-}
+})
 
 export function isPlatformOauthAppDiscoverable(
 	app: Pick<PlatformOauthApp, 'enabled' | 'visibility'>,
@@ -135,60 +143,67 @@ export function isPlatformOauthAppDiscoverable(
 }
 
 /** Enabled + published apps: the only ones discovery surfaces may offer. */
-export async function listDiscoverablePlatformOauthApps(input: {
-	db: D1Database
-}): Promise<Array<PlatformOauthApp>> {
-	const result = await input.db
-		.prepare(
-			`SELECT ${platformAppSelectColumns} FROM platform_oauth_apps
+export const listDiscoverablePlatformOauthApps = Effect.fn(
+	'integrations.platform-apps.listDiscoverablePlatformOauthApps',
+)(function* (input: { db: D1Database }) {
+	const result = yield* d1('integrations.platform-apps.listDiscoverable', () =>
+		input.db
+			.prepare(
+				`SELECT ${platformAppSelectColumns} FROM platform_oauth_apps
 			WHERE ${discoverableWhereClause}
 			ORDER BY slug ASC`,
-		)
-		.all<PlatformOauthAppRow>()
+			)
+			.all<PlatformOauthAppRow>(),
+	)
 	return (result.results ?? []).map(mapPlatformOauthAppRow)
-}
+})
 
 /**
  * The enabled + published app for `slug`, or null. New platform-lane
  * connects (connect_oauth / oauth_exchange) resolve through this so a draft
  * app never accepts a connect even when a caller knows its slug.
  */
-export async function getDiscoverablePlatformOauthApp(input: {
-	db: D1Database
-	slug: string
-}): Promise<PlatformOauthApp | null> {
+export const getDiscoverablePlatformOauthApp = Effect.fn(
+	'integrations.platform-apps.getDiscoverablePlatformOauthApp',
+)(function* (input: { db: D1Database; slug: string }) {
 	const slug = canonicalIntegrationName(input.slug)
 	if (!slug) return null
-	const row = await input.db
-		.prepare(
-			`SELECT ${platformAppSelectColumns}
+	const row = yield* d1('integrations.platform-apps.getDiscoverable', () =>
+		input.db
+			.prepare(
+				`SELECT ${platformAppSelectColumns}
 			FROM platform_oauth_apps
 			WHERE slug = ? AND ${discoverableWhereClause}
 			LIMIT 1`,
-		)
-		.bind(slug)
-		.first<PlatformOauthAppRow>()
+			)
+			.bind(slug)
+			.first<PlatformOauthAppRow>(),
+	)
 	return row ? mapPlatformOauthAppRow(row) : null
-}
+})
 
-export async function getPlatformOauthAppBySlug(input: {
+export const getPlatformOauthAppBySlug = Effect.fn(
+	'integrations.platform-apps.getPlatformOauthAppBySlug',
+)(function* (input: {
 	db: D1Database
 	slug: string
 	includeDisabled?: boolean
-}): Promise<PlatformOauthApp | null> {
+}) {
 	const slug = canonicalIntegrationName(input.slug)
 	if (!slug) return null
-	const row = await input.db
-		.prepare(
-			`SELECT ${platformAppSelectColumns}
+	const row = yield* d1('integrations.platform-apps.getBySlug', () =>
+		input.db
+			.prepare(
+				`SELECT ${platformAppSelectColumns}
 			FROM platform_oauth_apps
 			WHERE slug = ?${input.includeDisabled ? '' : ' AND enabled = 1'}
 			LIMIT 1`,
-		)
-		.bind(slug)
-		.first<PlatformOauthAppRow>()
+			)
+			.bind(slug)
+			.first<PlatformOauthAppRow>(),
+	)
 	return row ? mapPlatformOauthAppRow(row) : null
-}
+})
 
 /**
  * Every optional field is retain-on-omit: `undefined` keeps the stored value
@@ -224,31 +239,41 @@ export type PlatformOauthAppSaveInput = {
 	visibility?: PlatformOauthAppVisibility
 }
 
-export async function upsertPlatformOauthApp(input: {
+export const upsertPlatformOauthApp = Effect.fn(
+	'integrations.platform-apps.upsertPlatformOauthApp',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	app: PlatformOauthAppSaveInput
-}): Promise<PlatformOauthApp> {
+}): Effect.fn.Return<PlatformOauthApp, unknown> {
 	const slug = canonicalIntegrationName(input.app.slug)
 	if (!slug) {
-		throw new PlatformOauthAppValidationError(
-			'Platform app slug must contain letters or numbers.',
+		return yield* Effect.fail(
+			new PlatformOauthAppValidationError(
+				'Platform app slug must contain letters or numbers.',
+			),
 		)
 	}
 	const clientId = input.app.clientId.trim()
 	if (!clientId) {
-		throw new PlatformOauthAppValidationError('Client id is required.')
+		return yield* Effect.fail(
+			new PlatformOauthAppValidationError('Client id is required.'),
+		)
 	}
 	const tokenUrl = input.app.tokenUrl.trim()
 	const authorizeUrl = input.app.authorizeUrl.trim()
 	if (!tokenUrl) {
-		throw new PlatformOauthAppValidationError('Token URL is required.')
+		return yield* Effect.fail(
+			new PlatformOauthAppValidationError('Token URL is required.'),
+		)
 	}
 	const tokenUrlError = assertSafeTokenUrl(tokenUrl)
 	if (tokenUrlError) {
-		throw new PlatformOauthAppValidationError(tokenUrlError)
+		return yield* Effect.fail(
+			new PlatformOauthAppValidationError(tokenUrlError),
+		)
 	}
-	const existing = await getPlatformOauthAppRowBySlug({ db: input.db, slug })
+	const existing = yield* getPlatformOauthAppRowBySlug({ db: input.db, slug })
 	const deviceAuthorizationUrl =
 		input.app.deviceAuthorizationUrl === undefined
 			? (existing?.device_authorization_url ?? null)
@@ -259,21 +284,27 @@ export async function upsertPlatformOauthApp(input: {
 				deviceAuthorizationUrl ?? '',
 			)
 			if (deviceUrlError) {
-				throw new PlatformOauthAppValidationError(deviceUrlError)
+				return yield* Effect.fail(
+					new PlatformOauthAppValidationError(deviceUrlError),
+				)
 			}
 			break
 		}
 		case 'pkce':
 		case 'confidential': {
 			if (!authorizeUrl) {
-				throw new PlatformOauthAppValidationError('Authorize URL is required.')
+				return yield* Effect.fail(
+					new PlatformOauthAppValidationError('Authorize URL is required.'),
+				)
 			}
 			break
 		}
 		default: {
 			const exhaustiveCheck: never = input.app.flow
-			throw new PlatformOauthAppValidationError(
-				`Unhandled OAuth flow: ${String(exhaustiveCheck)}`,
+			return yield* Effect.fail(
+				new PlatformOauthAppValidationError(
+					`Unhandled OAuth flow: ${String(exhaustiveCheck)}`,
+				),
 			)
 		}
 	}
@@ -283,10 +314,12 @@ export async function upsertPlatformOauthApp(input: {
 			? (existing?.client_secret_encrypted ?? null)
 			: input.app.clientSecret === null || input.app.clientSecret.trim() === ''
 				? null
-				: await encryptPlatformOauthClientSecret(
-						input.env,
-						input.app.clientSecret.trim(),
-						platformOauthAppContext(slug),
+				: yield* legacy('secrets.encryptPlatformOauthClientSecret', () =>
+						encryptPlatformOauthClientSecret(
+							input.env,
+							input.app.clientSecret!.trim(),
+							platformOauthAppContext(slug),
+						),
 					)
 	const enabled =
 		input.app.enabled === undefined
@@ -299,15 +332,17 @@ export async function upsertPlatformOauthApp(input: {
 	// enables) later. Confidential flow requires a client secret once
 	// enabled; device flow allows public (no-secret) clients.
 	if (enabled && input.app.flow === 'confidential' && !clientSecretEncrypted) {
-		throw new PlatformOauthAppValidationError(
-			'Confidential flow requires a client secret before the app can be enabled. Save it with enabled: false to stage the config first.',
+		return yield* Effect.fail(
+			new PlatformOauthAppValidationError(
+				'Confidential flow requires a client secret before the app can be enabled. Save it with enabled: false to stage the config first.',
+			),
 		)
 	}
 
 	const visibility =
 		input.app.visibility ?? existing?.visibility ?? ('draft' as const)
 
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const defaultScopes =
 		input.app.defaultScopes === undefined
 			? parseJsonStringArray(existing?.default_scopes_json ?? '[]')
@@ -326,9 +361,10 @@ export async function upsertPlatformOauthApp(input: {
 				: input.app.usePkce
 					? 1
 					: 0
-	await input.db
-		.prepare(
-			`INSERT INTO platform_oauth_apps (
+	yield* d1('integrations.platform-apps.upsert', () =>
+		input.db
+			.prepare(
+				`INSERT INTO platform_oauth_apps (
 				slug, provider, label, description, client_id,
 				client_secret_encrypted, token_url, authorize_url,
 				device_authorization_url, api_base_url, flow, use_pkce,
@@ -359,59 +395,62 @@ export async function upsertPlatformOauthApp(input: {
 				enabled = excluded.enabled,
 				visibility = excluded.visibility,
 				updated_at = excluded.updated_at`,
-		)
-		.bind(
-			slug,
-			input.app.provider === undefined
-				? (existing?.provider ?? providerFromSlug(slug))
-				: input.app.provider?.trim() || providerFromSlug(slug),
-			input.app.label === undefined
-				? (existing?.label ?? null)
-				: input.app.label?.trim() || null,
-			input.app.description === undefined
-				? (existing?.description ?? null)
-				: input.app.description?.trim() || null,
-			clientId,
-			clientSecretEncrypted,
-			tokenUrl,
-			authorizeUrl,
-			deviceAuthorizationUrl,
-			input.app.apiBaseUrl === undefined
-				? (existing?.api_base_url ?? null)
-				: input.app.apiBaseUrl?.trim() || null,
-			input.app.flow,
-			usePkce,
-			input.app.tokenExchangeStyle === undefined
-				? (existing?.token_exchange_style ?? null)
-				: (input.app.tokenExchangeStyle ?? null),
-			input.app.scopeSeparator === undefined
-				? (existing?.scope_separator ?? null)
-				: (input.app.scopeSeparator ?? null),
-			input.app.extraAuthorizeParams === undefined
-				? (existing?.extra_authorize_params_json ?? '{}')
-				: JSON.stringify(input.app.extraAuthorizeParams),
-			JSON.stringify(allowedScopes),
-			JSON.stringify(defaultScopes),
-			input.app.requiredHosts === undefined
-				? (existing?.required_hosts_json ?? '[]')
-				: JSON.stringify(input.app.requiredHosts),
-			enabled,
-			visibility,
-			existing?.created_at ?? now,
-			now,
-		)
-		.run()
+			)
+			.bind(
+				slug,
+				input.app.provider === undefined
+					? (existing?.provider ?? providerFromSlug(slug))
+					: input.app.provider?.trim() || providerFromSlug(slug),
+				input.app.label === undefined
+					? (existing?.label ?? null)
+					: input.app.label?.trim() || null,
+				input.app.description === undefined
+					? (existing?.description ?? null)
+					: input.app.description?.trim() || null,
+				clientId,
+				clientSecretEncrypted,
+				tokenUrl,
+				authorizeUrl,
+				deviceAuthorizationUrl,
+				input.app.apiBaseUrl === undefined
+					? (existing?.api_base_url ?? null)
+					: input.app.apiBaseUrl?.trim() || null,
+				input.app.flow,
+				usePkce,
+				input.app.tokenExchangeStyle === undefined
+					? (existing?.token_exchange_style ?? null)
+					: (input.app.tokenExchangeStyle ?? null),
+				input.app.scopeSeparator === undefined
+					? (existing?.scope_separator ?? null)
+					: (input.app.scopeSeparator ?? null),
+				input.app.extraAuthorizeParams === undefined
+					? (existing?.extra_authorize_params_json ?? '{}')
+					: JSON.stringify(input.app.extraAuthorizeParams),
+				JSON.stringify(allowedScopes),
+				JSON.stringify(defaultScopes),
+				input.app.requiredHosts === undefined
+					? (existing?.required_hosts_json ?? '[]')
+					: JSON.stringify(input.app.requiredHosts),
+				enabled,
+				visibility,
+				existing?.created_at ?? now,
+				now,
+			)
+			.run(),
+	)
 
-	const saved = await getPlatformOauthAppBySlug({
+	const saved = yield* getPlatformOauthAppBySlug({
 		db: input.db,
 		slug,
 		includeDisabled: true,
 	})
 	if (!saved) {
-		throw new Error(`Failed to save platform OAuth app "${slug}".`)
+		return yield* Effect.fail(
+			new Error(`Failed to save platform OAuth app "${slug}".`),
+		)
 	}
 	return saved
-}
+})
 
 /**
  * Renames a platform app slug in place, carrying every column (including the
@@ -422,62 +461,81 @@ export async function upsertPlatformOauthApp(input: {
  * sequence keeps the `user_integrations.platform_app_slug` foreign key
  * satisfied at every statement, and `db.batch` makes it atomic.
  */
-export async function renamePlatformOauthApp(input: {
+export const renamePlatformOauthApp = Effect.fn(
+	'integrations.platform-apps.renamePlatformOauthApp',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	slug: string
 	newSlug: string
-}): Promise<PlatformOauthApp> {
+}): Effect.fn.Return<PlatformOauthApp, unknown> {
 	const slug = canonicalIntegrationName(input.slug)
 	const newSlug = canonicalIntegrationName(input.newSlug)
 	if (!slug || !newSlug) {
-		throw new PlatformOauthAppValidationError(
-			'Platform app slugs must contain letters or numbers.',
+		return yield* Effect.fail(
+			new PlatformOauthAppValidationError(
+				'Platform app slugs must contain letters or numbers.',
+			),
 		)
 	}
 	if (slug === newSlug) {
-		throw new PlatformOauthAppValidationError(
-			'New slug matches the current slug.',
+		return yield* Effect.fail(
+			new PlatformOauthAppValidationError('New slug matches the current slug.'),
 		)
 	}
-	const existing = await getPlatformOauthAppBySlug({
+	const existing = yield* getPlatformOauthAppBySlug({
 		db: input.db,
 		slug,
 		includeDisabled: true,
 	})
 	if (!existing) {
-		throw new PlatformOauthAppValidationError(
-			`Platform OAuth app "${slug}" was not found.`,
+		return yield* Effect.fail(
+			new PlatformOauthAppValidationError(
+				`Platform OAuth app "${slug}" was not found.`,
+			),
 		)
 	}
-	const collision = await getPlatformOauthAppBySlug({
+	const collision = yield* getPlatformOauthAppBySlug({
 		db: input.db,
 		slug: newSlug,
 		includeDisabled: true,
 	})
 	if (collision) {
-		throw new PlatformOauthAppValidationError(
-			`Platform OAuth app "${newSlug}" already exists.`,
+		return yield* Effect.fail(
+			new PlatformOauthAppValidationError(
+				`Platform OAuth app "${newSlug}" already exists.`,
+			),
 		)
 	}
 	// The ciphertext is AAD-bound to the app slug, so a carried secret must be
 	// re-encrypted under the new slug's context.
-	const secretRow = await getPlatformOauthAppRowBySlug({ db: input.db, slug })
+	const secretRow = yield* getPlatformOauthAppRowBySlug({ db: input.db, slug })
 	const reboundSecret = secretRow?.client_secret_encrypted
-		? await encryptPlatformOauthClientSecret(
-				input.env,
-				await decryptPlatformOauthClientSecret(
-					input.env,
-					secretRow.client_secret_encrypted,
-					platformOauthAppContext(slug),
-				),
-				platformOauthAppContext(newSlug),
-			)
+		? yield* Effect.gen(function* () {
+				const plaintext = yield* legacy(
+					'secrets.decryptPlatformOauthClientSecret',
+					() =>
+						decryptPlatformOauthClientSecret(
+							input.env,
+							secretRow.client_secret_encrypted!,
+							platformOauthAppContext(slug),
+						),
+				)
+				return yield* legacy('secrets.encryptPlatformOauthClientSecret', () =>
+					encryptPlatformOauthClientSecret(
+						input.env,
+						plaintext,
+						platformOauthAppContext(newSlug),
+					),
+				)
+			})
 		: null
-	await input.db.batch([
-		input.db
-			.prepare(
-				`INSERT INTO platform_oauth_apps (
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('integrations.platform-apps.rename', () =>
+		input.db.batch([
+			input.db
+				.prepare(
+					`INSERT INTO platform_oauth_apps (
 					slug, provider, label, description, client_id,
 					client_secret_encrypted, token_url, authorize_url,
 					device_authorization_url, api_base_url, flow, use_pkce,
@@ -494,65 +552,72 @@ export async function renamePlatformOauthApp(input: {
 					allowed_scopes_json, default_scopes_json, required_hosts_json,
 					enabled, visibility, logo_key, logo_content_type, created_at, ?
 				FROM platform_oauth_apps WHERE slug = ?`,
-			)
-			.bind(newSlug, reboundSecret, new Date().toISOString(), slug),
-		input.db
-			.prepare(
-				`UPDATE user_integrations SET platform_app_slug = ?
+				)
+				.bind(newSlug, reboundSecret, now, slug),
+			input.db
+				.prepare(
+					`UPDATE user_integrations SET platform_app_slug = ?
 				WHERE platform_app_slug = ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(newSlug, slug),
-		input.db
-			.prepare(`DELETE FROM platform_oauth_apps WHERE slug = ?`)
-			.bind(slug),
-	])
-	const renamed = await getPlatformOauthAppBySlug({
+				)
+				.bind(newSlug, slug),
+			input.db
+				.prepare(`DELETE FROM platform_oauth_apps WHERE slug = ?`)
+				.bind(slug),
+		]),
+	)
+	const renamed = yield* getPlatformOauthAppBySlug({
 		db: input.db,
 		slug: newSlug,
 		includeDisabled: true,
 	})
 	if (!renamed) {
-		throw new Error(`Failed to rename platform OAuth app "${slug}".`)
+		return yield* Effect.fail(
+			new Error(`Failed to rename platform OAuth app "${slug}".`),
+		)
 	}
 	return renamed
-}
+})
 
-export async function deletePlatformOauthApp(input: {
-	db: D1Database
-	slug: string
-}): Promise<boolean> {
+export const deletePlatformOauthApp = Effect.fn(
+	'integrations.platform-apps.deletePlatformOauthApp',
+)(function* (input: { db: D1Database; slug: string }) {
 	const slug = canonicalIntegrationName(input.slug)
 	if (!slug) return false
-	const connectionCount = await countConnectionsForPlatformApp({
+	const connectionCount = yield* countConnectionsForPlatformApp({
 		db: input.db,
 		slug,
 	})
 	if (connectionCount > 0) {
-		throw new Error(
-			`Platform OAuth app "${slug}" still has ${connectionCount} user connection${connectionCount === 1 ? '' : 's'}. Disable it instead of deleting.`,
+		return yield* Effect.fail(
+			new Error(
+				`Platform OAuth app "${slug}" still has ${connectionCount} user connection${connectionCount === 1 ? '' : 's'}. Disable it instead of deleting.`,
+			),
 		)
 	}
-	const result = await input.db
-		.prepare(`DELETE FROM platform_oauth_apps WHERE slug = ?`)
-		.bind(slug)
-		.run()
+	const result = yield* d1('integrations.platform-apps.delete', () =>
+		input.db
+			.prepare(`DELETE FROM platform_oauth_apps WHERE slug = ?`)
+			.bind(slug)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function countConnectionsForPlatformApp(input: {
-	db: D1Database
-	slug: string
-}): Promise<number> {
-	const row = await input.db
-		.prepare(
-			`SELECT count(*) AS count
+export const countConnectionsForPlatformApp = Effect.fn(
+	'integrations.platform-apps.countConnectionsForPlatformApp',
+)(function* (input: { db: D1Database; slug: string }) {
+	const row = yield* d1('integrations.platform-apps.countConnections', () =>
+		input.db
+			.prepare(
+				`SELECT count(*) AS count
 			FROM user_integrations
 			WHERE platform_app_slug = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.slug)
-		.first<{ count: number }>()
+			)
+			.bind(input.slug)
+			.first<{ count: number }>(),
+	)
 	return Number(row?.count ?? 0)
-}
+})
 
 /**
  * Decrypts the shared client secret for host-side token exchange. This is the
@@ -560,37 +625,42 @@ export async function countConnectionsForPlatformApp(input: {
  * the `integrationTokenRefresh` capability, and never place the returned
  * value in a response, capability output, or log.
  */
-export async function getPlatformOauthAppClientSecret(input: {
+export const getPlatformOauthAppClientSecret = Effect.fn(
+	'integrations.platform-apps.getPlatformOauthAppClientSecret',
+)(function* (input: {
 	db: D1Database
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	slug: string
-}): Promise<string | null> {
+}) {
 	const slug = canonicalIntegrationName(input.slug)
 	if (!slug) return null
-	const row = await getPlatformOauthAppRowBySlug({ db: input.db, slug })
+	const row = yield* getPlatformOauthAppRowBySlug({ db: input.db, slug })
 	if (!row?.client_secret_encrypted) return null
-	return decryptPlatformOauthClientSecret(
-		input.env,
-		row.client_secret_encrypted,
-		platformOauthAppContext(slug),
+	return yield* legacy('secrets.decryptPlatformOauthClientSecret', () =>
+		decryptPlatformOauthClientSecret(
+			input.env,
+			row.client_secret_encrypted!,
+			platformOauthAppContext(slug),
+		),
 	)
-}
+})
 
-async function getPlatformOauthAppRowBySlug(input: {
-	db: D1Database
-	slug: string
-}): Promise<PlatformOauthAppRow | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${platformAppSelectColumns}
+const getPlatformOauthAppRowBySlug = Effect.fn(
+	'integrations.platform-apps.getPlatformOauthAppRowBySlug',
+)(function* (input: { db: D1Database; slug: string }) {
+	const row = yield* d1('integrations.platform-apps.getRowBySlug', () =>
+		input.db
+			.prepare(
+				`SELECT ${platformAppSelectColumns}
 			FROM platform_oauth_apps
 			WHERE slug = ?
 			LIMIT 1`,
-		)
-		.bind(input.slug)
-		.first<PlatformOauthAppRow>()
+			)
+			.bind(input.slug)
+			.first<PlatformOauthAppRow>(),
+	)
 	return row ?? null
-}
+})
 
 export function mapPlatformOauthAppRow(
 	row: PlatformOauthAppRow,
@@ -630,17 +700,13 @@ function normalizeScopes(scopes: Array<string>) {
 }
 
 function parseJsonRecord(raw: string): Record<string, string> {
-	try {
-		const parsed: unknown = JSON.parse(raw)
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-			return {}
-		}
-		const result: Record<string, string> = {}
-		for (const [key, value] of Object.entries(parsed)) {
-			if (typeof value === 'string') result[key] = value
-		}
-		return result
-	} catch {
+	const parsed = parseJsonWithFallback<unknown>(raw, null)
+	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
 		return {}
 	}
+	const result: Record<string, string> = {}
+	for (const [key, value] of Object.entries(parsed)) {
+		if (typeof value === 'string') result[key] = value
+	}
+	return result
 }

@@ -1,16 +1,36 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { sealPlatformSecret } from '#mcp/secrets/crypto.ts'
 import {
-	completeDevicePendingSession,
-	consumeDevicePendingSession,
-	loadDevicePendingSession,
-	pollDeviceAuthorization,
-	startDeviceAuthorization,
-	storeDevicePendingSession,
+	completeDevicePendingSession as completeDevicePendingSessionEffect,
+	consumeDevicePendingSession as consumeDevicePendingSessionEffect,
+	loadDevicePendingSession as loadDevicePendingSessionEffect,
+	pollDeviceAuthorization as pollDeviceAuthorizationEffect,
+	startDeviceAuthorization as startDeviceAuthorizationEffect,
+	storeDevicePendingSession as storeDevicePendingSessionEffect,
 } from './device-flow.ts'
+
+const completeDevicePendingSession = (
+	...args: Parameters<typeof completeDevicePendingSessionEffect>
+) => Effect.runPromise(completeDevicePendingSessionEffect(...args))
+const consumeDevicePendingSession = (
+	...args: Parameters<typeof consumeDevicePendingSessionEffect>
+) => Effect.runPromise(consumeDevicePendingSessionEffect(...args))
+const loadDevicePendingSession = (
+	...args: Parameters<typeof loadDevicePendingSessionEffect>
+) => Effect.runPromise(loadDevicePendingSessionEffect(...args))
+const pollDeviceAuthorization = (
+	...args: Parameters<typeof pollDeviceAuthorizationEffect>
+) => Effect.runPromise(pollDeviceAuthorizationEffect(...args))
+const startDeviceAuthorization = (
+	...args: Parameters<typeof startDeviceAuthorizationEffect>
+) => Effect.runPromise(startDeviceAuthorizationEffect(...args))
+const storeDevicePendingSession = (
+	...args: Parameters<typeof storeDevicePendingSessionEffect>
+) => Effect.runPromise(storeDevicePendingSessionEffect(...args))
 
 function createSqliteEnv() {
 	const { kv } = createMemoryKvNamespace()

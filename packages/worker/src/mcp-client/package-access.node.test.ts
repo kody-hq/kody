@@ -1,13 +1,18 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
-	assertCanUseMcpServer,
+	assertCanUseMcpServer as assertCanUseMcpServerEffect,
 	canCallerUseMcpServer,
 	filterEnabledMcpServerRefsForCaller,
 	McpServerPackageAccessDeniedError,
 	type EnabledMcpServerRef,
 } from './package-access.ts'
 import type * as SettingsRepo from './settings-repo.ts'
+
+const assertCanUseMcpServer = (
+	...args: Parameters<typeof assertCanUseMcpServerEffect>
+) => Effect.runPromise(assertCanUseMcpServerEffect(...args))
 
 const mocks = vi.hoisted(() => ({
 	getMcpServerSettingRowById: vi.fn(),
@@ -19,7 +24,10 @@ vi.mock('./settings-repo.ts', async () => {
 	return {
 		...actual,
 		getMcpServerSettingRowById: (...args: Array<unknown>) =>
-			mocks.getMcpServerSettingRowById(...args),
+			Effect.tryPromise({
+				try: () => Promise.resolve(mocks.getMcpServerSettingRowById(...args)),
+				catch: (error) => error,
+			}),
 	}
 })
 

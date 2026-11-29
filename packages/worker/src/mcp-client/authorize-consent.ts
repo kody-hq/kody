@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	base64UrlToBytes,
 	bytesToBase64Url,
@@ -36,18 +39,27 @@ type ConsentTokenBinding = {
 	authorizationUrl: string
 }
 
-async function consentSigningKey(secret: string) {
+const consentSigningKey = Effect.fn(
+	'mcp-client.authorize-consent.consentSigningKey',
+)(function* (secret: string) {
 	if (!secret.trim()) {
-		throw new Error('Missing COOKIE_SECRET for MCP authorize consent tokens.')
+		return yield* Effect.fail(
+			new Error('Missing COOKIE_SECRET for MCP authorize consent tokens.'),
+		)
 	}
-	return await crypto.subtle.importKey(
-		'raw',
-		new TextEncoder().encode(secret),
-		{ name: 'HMAC', hash: 'SHA-256' },
-		false,
-		['sign', 'verify'],
+	return yield* outbound(
+		'crypto.subtle.importKey',
+		() =>
+			crypto.subtle.importKey(
+				'raw',
+				new TextEncoder().encode(secret),
+				{ name: 'HMAC', hash: 'SHA-256' },
+				false,
+				['sign', 'verify'],
+			),
+		{ timeout: '5 seconds' },
 	)
-}
+})
 
 function consentMessage(binding: ConsentTokenBinding) {
 	return new TextEncoder().encode(
@@ -66,33 +78,47 @@ function consentMessage(binding: ConsentTokenBinding) {
  * organization, the server, and the pending authorization, so a token from
  * another session, org, or attempt does not verify.
  */
-export async function createMcpServerAuthorizeConsentToken(input: {
+export const createMcpServerAuthorizeConsentToken = Effect.fn(
+	'mcp-client.authorize-consent.createMcpServerAuthorizeConsentToken',
+)(function* (input: {
 	secret: string
 	binding: ConsentTokenBinding
-}) {
-	const signature = await crypto.subtle.sign(
-		'HMAC',
-		await consentSigningKey(input.secret),
-		consentMessage(input.binding),
+}): Effect.fn.Return<string, unknown> {
+	const key = yield* consentSigningKey(input.secret)
+	const signature = yield* outbound(
+		'crypto.subtle.sign',
+		() => crypto.subtle.sign('HMAC', key, consentMessage(input.binding)),
+		{ timeout: '5 seconds' },
 	)
 	return bytesToBase64Url(new Uint8Array(signature))
-}
+})
 
-export async function verifyMcpServerAuthorizeConsentToken(input: {
+export const verifyMcpServerAuthorizeConsentToken = Effect.fn(
+	'mcp-client.authorize-consent.verifyMcpServerAuthorizeConsentToken',
+)(function* (input: {
 	secret: string
 	token: string
 	binding: ConsentTokenBinding
-}) {
-	let signature: Uint8Array<ArrayBuffer>
-	try {
-		signature = new Uint8Array(base64UrlToBytes(input.token))
-	} catch {
+}): Effect.fn.Return<boolean, unknown> {
+	const signatureExit = yield* Effect.exit(
+		Effect.try({
+			try: () => new Uint8Array(base64UrlToBytes(input.token)),
+			catch: (error) => error,
+		}),
+	)
+	if (Exit.isFailure(signatureExit)) {
 		return false
 	}
-	return await crypto.subtle.verify(
-		'HMAC',
-		await consentSigningKey(input.secret),
-		signature,
-		consentMessage(input.binding),
+	const key = yield* consentSigningKey(input.secret)
+	return yield* outbound(
+		'crypto.subtle.verify',
+		() =>
+			crypto.subtle.verify(
+				'HMAC',
+				key,
+				signatureExit.value,
+				consentMessage(input.binding),
+			),
+		{ timeout: '5 seconds' },
 	)
-}
+})

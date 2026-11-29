@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { findIntegrationCredentialId } from '#worker/integrations/credentials.ts'
@@ -148,20 +150,27 @@ function buildSucceededEventPayload(input: {
 	}
 }
 
-async function loadMatchingAuthSubscriptions(input: {
+const loadMatchingAuthSubscriptions = Effect.fn(
+	'integrations.package-subscriptions.loadMatchingAuthSubscriptions',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
 	baseUrl: string
 	userId: string
 	topic: IntegrationAuthTopic
 }) {
-	try {
-		return await loadMatchingPackageSubscriptions(input)
-	} catch (error) {
-		return { subscriptions: [], discoveryErrors: [error] }
-	}
-}
+	return yield* legacy(
+		'package-invocations.loadMatchingPackageSubscriptions',
+		() => loadMatchingPackageSubscriptions(input),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.succeed({ subscriptions: [], discoveryErrors: [error] }),
+		),
+	)
+})
 
-async function dispatchIntegrationAuthSubscriptionEvents(input: {
+const dispatchIntegrationAuthSubscriptionEvents = Effect.fn(
+	'integrations.package-subscriptions.dispatchIntegrationAuthSubscriptionEvents',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'>
 	userId: string
 	eventId: string
@@ -171,23 +180,24 @@ async function dispatchIntegrationAuthSubscriptionEvents(input: {
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
-	const credentialId = await findIntegrationCredentialId({
+	const credentialId = yield* findIntegrationCredentialId({
 		env: input.env,
 		userId: ownerIdFromStored(input.userId),
 		name: input.integrationName,
 	})
 	const { subscriptions, discoveryErrors } =
-		await loadMatchingAuthSubscriptions({
+		yield* loadMatchingAuthSubscriptions({
 			env: input.env,
 			baseUrl,
 			userId: input.userId,
 			topic: input.topic,
 		})
-	const settled = await runQueueableDynamicWorkerWork(
-		async () =>
-			await Promise.allSettled(
-				subscriptions.map(async ({ savedPackage }) => {
-					const response = await invokePackageSubscription({
+	const settled = yield* Effect.forEach(
+		subscriptions,
+		({ savedPackage }) =>
+			legacy('dynamic-worker-budget.runQueueableDynamicWorkerWork', () =>
+				runQueueableDynamicWorkerWork(() =>
+					invokePackageSubscription({
 						env: input.env as Env,
 						baseUrl,
 						savedPackage,
@@ -206,27 +216,32 @@ async function dispatchIntegrationAuthSubscriptionEvents(input: {
 								: null,
 						},
 						waitUntil: input.waitUntil,
-					})
-					const retryableCode =
-						readPreExecutionPackageInvocationInfrastructureCode(response)
-					if (retryableCode) {
-						throw new Error(
-							`Retryable package invocation infrastructure response: ${retryableCode}.`,
-						)
-					}
-					return response
+					}).then((response) => {
+						const retryableCode =
+							readPreExecutionPackageInvocationInfrastructureCode(response)
+						if (retryableCode) {
+							throw new Error(
+								`Retryable package invocation infrastructure response: ${retryableCode}.`,
+							)
+						}
+						return response
+					}),
+				),
+			).pipe(
+				Effect.match({
+					onFailure: (error) => {
+						console.warn(`${input.topic} package subscription invoke failed`, {
+							eventId: input.eventId,
+							integrationName: input.integrationName,
+							error,
+						})
+						return null
+					},
+					onSuccess: (response) => response,
 				}),
 			),
+		{ concurrency: 'unbounded' },
 	)
-	for (const result of settled) {
-		if (result.status === 'rejected') {
-			console.warn(`${input.topic} package subscription invoke failed`, {
-				eventId: input.eventId,
-				integrationName: input.integrationName,
-				error: result.reason,
-			})
-		}
-	}
 	if (discoveryErrors.length > 0) {
 		console.warn(`${input.topic} package subscription discovery incomplete`, {
 			eventId: input.eventId,
@@ -235,24 +250,24 @@ async function dispatchIntegrationAuthSubscriptionEvents(input: {
 			error: discoveryErrors[0],
 		})
 	}
-	return settled.map((result) =>
-		result.status === 'fulfilled' ? result.value : null,
-	)
-}
+	return settled
+})
 
 /**
  * Fan a reconnectable OAuth refresh failure out to the owning user's packages
  * that declare `integration.auth.failed`. Best-effort: discovery and invocation
  * infrastructure failures are logged, never thrown — the refresh caller must
  * still receive the original error. Sibling handler terminal failures are
- * isolated via `Promise.allSettled`.
+ * isolated per subscription.
  *
  * Every classified caller-error emits. Sequential attempts are not coalesced;
  * concurrent in-flight refreshes of the same connection share one attempt.
  * Notifier packages decide how often to ping, typically by pairing this topic
  * with `integration.auth.succeeded` and storing last-known health.
  */
-export async function dispatchIntegrationAuthFailedSubscriptionEvents(input: {
+export const dispatchIntegrationAuthFailedSubscriptionEvents = Effect.fn(
+	'integrations.package-subscriptions.dispatchIntegrationAuthFailedSubscriptionEvents',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'>
 	userId: string
 	eventId: string
@@ -263,16 +278,14 @@ export async function dispatchIntegrationAuthFailedSubscriptionEvents(input: {
 	provider: IntegrationAuthFailedSubscriptionEnvelope['provider']
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	const orgSlug = await readSignupOrgSlugOrNull(
-		input.env.APP_DB,
-		input.userId,
-		input.orgSlug,
+	const orgSlug = yield* legacy('orgs.readSignupOrgSlugOrNull', () =>
+		readSignupOrgSlugOrNull(input.env.APP_DB, input.userId, input.orgSlug),
 	)
 	if (!orgSlug) {
 		return []
 	}
 	const baseUrl = getAppBaseUrl({ env: input.env })
-	return dispatchIntegrationAuthSubscriptionEvents({
+	return yield* dispatchIntegrationAuthSubscriptionEvents({
 		env: input.env,
 		userId: input.userId,
 		eventId: input.eventId,
@@ -289,7 +302,7 @@ export async function dispatchIntegrationAuthFailedSubscriptionEvents(input: {
 		integrationName: input.integration.name,
 		waitUntil: input.waitUntil,
 	})
-}
+})
 
 /**
  * Fan a successful OAuth grant (host-side refresh or `/connect/oauth` persist)
@@ -300,7 +313,9 @@ export async function dispatchIntegrationAuthFailedSubscriptionEvents(input: {
  * attempt. Notifier packages edge-detect working ↔ failed in their own
  * storage.
  */
-export async function dispatchIntegrationAuthSucceededSubscriptionEvents(input: {
+export const dispatchIntegrationAuthSucceededSubscriptionEvents = Effect.fn(
+	'integrations.package-subscriptions.dispatchIntegrationAuthSucceededSubscriptionEvents',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'>
 	userId: string
 	eventId: string
@@ -310,16 +325,14 @@ export async function dispatchIntegrationAuthSucceededSubscriptionEvents(input: 
 	orgSlug?: string
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	const orgSlug = await readSignupOrgSlugOrNull(
-		input.env.APP_DB,
-		input.userId,
-		input.orgSlug,
+	const orgSlug = yield* legacy('orgs.readSignupOrgSlugOrNull', () =>
+		readSignupOrgSlugOrNull(input.env.APP_DB, input.userId, input.orgSlug),
 	)
 	if (!orgSlug) {
 		return []
 	}
 	const baseUrl = getAppBaseUrl({ env: input.env })
-	return dispatchIntegrationAuthSubscriptionEvents({
+	return yield* dispatchIntegrationAuthSubscriptionEvents({
 		env: input.env,
 		userId: input.userId,
 		eventId: input.eventId,
@@ -335,4 +348,4 @@ export async function dispatchIntegrationAuthSucceededSubscriptionEvents(input: 
 		integrationName: input.integration.name,
 		waitUntil: input.waitUntil,
 	})
-}
+})

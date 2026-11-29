@@ -3,6 +3,7 @@
  * OAuth app lives in their personal org, is pinned to that org, and ends
  * when an admin revokes it, the member leaves, or the app is deleted.
  */
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -36,23 +37,53 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { integrationUsableInOrgSql } from './connected.ts'
 import {
-	persistUserOauthAppClientSecret,
-	renameIntegrationConnection,
+	persistUserOauthAppClientSecret as persistUserOauthAppClientSecretEffect,
+	renameIntegrationConnection as renameIntegrationConnectionEffect,
 } from './credentials.ts'
 import {
 	pinnedConnectionName,
-	resolvePinnedConnectTarget,
-	savePinnedConnection,
-	pinnedReconnectHref,
+	resolvePinnedConnectTarget as resolvePinnedConnectTargetEffect,
+	savePinnedConnection as savePinnedConnectionEffect,
+	pinnedReconnectHref as pinnedReconnectHrefEffect,
 } from './pinned-connect.ts'
 import {
-	listPinnedConnectionsForOrg,
+	listPinnedConnectionsForOrg as listPinnedConnectionsForOrgEffect,
 	pinnedConnectionAuditActions,
-	planPinnedConnectionWipes,
-	wipePinnedConnectionsForMember,
+	planPinnedConnectionWipes as planPinnedConnectionWipesEffect,
+	wipePinnedConnectionsForMember as wipePinnedConnectionsForMemberEffect,
 } from './pinned-connections.ts'
-import { upsertOauthApp } from './repo.ts'
-import { deleteOauthAppWithConnections } from './service.ts'
+import { upsertOauthApp as upsertOauthAppEffect } from './repo.ts'
+import { deleteOauthAppWithConnections as deleteOauthAppWithConnectionsEffect } from './service.ts'
+
+const persistUserOauthAppClientSecret = (
+	...args: Parameters<typeof persistUserOauthAppClientSecretEffect>
+) => Effect.runPromise(persistUserOauthAppClientSecretEffect(...args))
+const renameIntegrationConnection = (
+	...args: Parameters<typeof renameIntegrationConnectionEffect>
+) => Effect.runPromise(renameIntegrationConnectionEffect(...args))
+const resolvePinnedConnectTarget = (
+	...args: Parameters<typeof resolvePinnedConnectTargetEffect>
+) => Effect.runPromise(resolvePinnedConnectTargetEffect(...args))
+const savePinnedConnection = (
+	...args: Parameters<typeof savePinnedConnectionEffect>
+) => Effect.runPromise(savePinnedConnectionEffect(...args))
+const pinnedReconnectHref = (
+	...args: Parameters<typeof pinnedReconnectHrefEffect>
+) => Effect.runPromise(pinnedReconnectHrefEffect(...args))
+const listPinnedConnectionsForOrg = (
+	...args: Parameters<typeof listPinnedConnectionsForOrgEffect>
+) => Effect.runPromise(listPinnedConnectionsForOrgEffect(...args))
+const planPinnedConnectionWipes = (
+	...args: Parameters<typeof planPinnedConnectionWipesEffect>
+) => Effect.runPromise(planPinnedConnectionWipesEffect(...args))
+const wipePinnedConnectionsForMember = (
+	...args: Parameters<typeof wipePinnedConnectionsForMemberEffect>
+) => Effect.runPromise(wipePinnedConnectionsForMemberEffect(...args))
+const upsertOauthApp = (...args: Parameters<typeof upsertOauthAppEffect>) =>
+	Effect.runPromise(upsertOauthAppEffect(...args))
+const deleteOauthAppWithConnections = (
+	...args: Parameters<typeof deleteOauthAppWithConnectionsEffect>
+) => Effect.runPromise(deleteOauthAppWithConnectionsEffect(...args))
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
 	...(await importOriginal<typeof import('cloudflare:workers')>()),
@@ -553,7 +584,7 @@ test('a planned wipe (org transfer) deletes nothing and revokes nothing until it
 	expect(await count()).toBe(1)
 	expect(fetchMock).not.toHaveBeenCalled()
 	await t.db.batch(plan.statements)
-	await expect(plan.afterCommit()).resolves.toMatchObject([
+	await expect(Effect.runPromise(plan.afterCommit())).resolves.toMatchObject([
 		{ credentialId: saved.credentialId, wiped: true },
 	])
 	expect(await count()).toBe(0)
