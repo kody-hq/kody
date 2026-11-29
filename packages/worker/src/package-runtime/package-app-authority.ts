@@ -761,12 +761,15 @@ export function createPackageAppCredentialAuthority(input: {
 		) {
 			return null
 		}
+		const personId = visitor.actor.userId
+		const orgUsername = input.grantScope.orgSlug.toLowerCase()
+		const kodyId = input.grantScope.kodyId
 		const grant = yield* legacy('findLivePackageAppOauthGrant', () =>
 			findLivePackageAppOauthGrant({
 				db: input.env.APP_DB,
-				personId: visitor.actor.userId,
-				orgUsername: input.grantScope.orgSlug.toLowerCase(),
-				kodyId: input.grantScope.kodyId,
+				personId,
+				orgUsername,
+				kodyId,
 			}),
 		)
 		if (!grant?.scopes.includes(packageAppVisitorNeedScope(needKey))) {

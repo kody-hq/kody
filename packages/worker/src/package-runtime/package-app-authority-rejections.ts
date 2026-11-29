@@ -1,5 +1,4 @@
 // effect-edge: schedulePackageAppAuthorityRejection hands the background flush to waitUntil as a Promise
-// effect-migration: blocked schedulePackageAppAuthorityRejection must stay synchronous and never throw on the caller's path; its sync try/catch has no Effect equivalent without a runtime escape
 /**
  * Hard-rejection log for package apps (ADR 0068 amendment 2026-10-24).
  *
@@ -10,6 +9,7 @@
  * Hot path cost: the scheduler never awaits D1. Repeats inside one isolate
  * coalesce into one upsert through `waitUntil`.
  */
+import * as Result from 'effect/Result'
 import { waitUntil } from 'cloudflare:workers'
 import * as DateTime from 'effect/DateTime'
 import * as Duration from 'effect/Duration'
@@ -233,7 +233,17 @@ type ScheduleAuthorityEventInput = {
 export function schedulePackageAppAuthorityRejection(
 	input: ScheduleAuthorityEventInput,
 ): void {
-	try {
+	const scheduled = Result.try(() => scheduleRejection(input))
+	if (Result.isFailure(scheduled)) {
+		const error = scheduled.failure
+		console.error('package-app-authority-rejection-schedule-failed', {
+			error: error instanceof Error ? error.message : String(error),
+		})
+	}
+}
+
+function scheduleRejection(input: ScheduleAuthorityEventInput) {
+	{
 		const db = input.env.APP_DB
 		const { event } = input
 		if (!db || !event.ownerId.trim() || !event.packageId.trim()) return
@@ -285,9 +295,5 @@ export function schedulePackageAppAuthorityRejection(
 				),
 			),
 		)
-	} catch (error) {
-		console.error('package-app-authority-rejection-schedule-failed', {
-			error: error instanceof Error ? error.message : String(error),
-		})
 	}
 }
