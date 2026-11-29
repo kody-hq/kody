@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -142,20 +143,22 @@ async function run(upload: unknown | null) {
 	const harness = createEnv(upload)
 	const steps: Array<string> = []
 	const progress: Array<WorkflowProjectionProgress> = []
-	const summary = await runPackageCheckWorkflow({
-		env: harness.env,
-		userId,
-		workflowId,
-		params,
-		request: null,
-		step: async (name, callback) => {
-			steps.push(name)
-			return await callback()
-		},
-		reportProgress: async (value) => {
-			progress.push(value)
-		},
-	})
+	const summary = await runEdge(
+		runPackageCheckWorkflow({
+			env: harness.env,
+			userId,
+			workflowId,
+			params,
+			request: null,
+			step: async (name, callback) => {
+				steps.push(name)
+				return await callback()
+			},
+			reportProgress: async (value) => {
+				progress.push(value)
+			},
+		}),
+	)
 	const stored = harness.objects.get(packageRunResultKey(userId, workflowId))
 	return {
 		...harness,
