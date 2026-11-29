@@ -3,6 +3,7 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import type { SurfacePermission } from '#worker/authorization/authorize.ts'
+import { isMcpCallerError } from '#worker/mcp/caller-error.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import {
@@ -400,10 +401,12 @@ test('grants come only from what the publisher holds live, and a gap names what 
 		{ label: '`readAudit`', permission: 'audit:read' },
 	])
 	expect(resolved.ungranted).toEqual(['`editMembers`'])
-	expect(
-		new PackageAppProfileGrantsMissingError({ missing: resolved.missing })
-			.message,
-	).toContain('audit:read for `readAudit`')
+	const missingError = new PackageAppProfileGrantsMissingError({
+		missing: resolved.missing,
+	})
+	expect(missingError.message).toContain('audit:read for `readAudit`')
+	// Callers can fix it from the message, so APIs answer 400 with it.
+	expect(isMcpCallerError(missingError)).toBe(true)
 })
 
 test('a concrete grant covers a capability surface check, so no org grant is added', async () => {

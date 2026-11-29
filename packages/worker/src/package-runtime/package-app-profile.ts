@@ -20,6 +20,7 @@ import {
 	type OrgResource,
 	type SurfacePermission,
 } from '#worker/authorization/authorize.ts'
+import { McpCallerError } from '#worker/mcp/caller-error.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import type { CapabilitySetEntry } from '#worker/package-capabilities/capability-set.ts'
 import { isProfilesEnabledFor } from '#worker/profiles/flag.ts'
@@ -206,7 +207,7 @@ export function resolvePackageAppProfileNeeds(input: {
 	}
 }
 
-export class PackageAppProfileGrantsMissingError extends Error {
+export class PackageAppProfileGrantsMissingError extends McpCallerError {
 	readonly missing: Array<PackageAppProfileMissing>
 	constructor(input: { missing: Array<PackageAppProfileMissing> }) {
 		const lines = input.missing.map(
