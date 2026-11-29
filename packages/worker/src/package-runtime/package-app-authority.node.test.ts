@@ -166,7 +166,6 @@ test('a git push notes the pusher, and only a live member of the org is found fo
 	expect(
 		await findPackageAppPublishRequester({ db: t.db, scope: t.scope, commit }),
 	).toBe(t.member)
-	// Asking to publish the same commit again replaces who is noted for it.
 	await notePackageAppPublishRequester({
 		db: t.db,
 		scope: t.scope,
@@ -282,7 +281,6 @@ test('a publish that finishes as the org itself records the latest person who as
 		personId: t.owner,
 		source: 'publisher',
 	})
-	// Someone else asking for the same commit replaces the first.
 	await notePackageAppPublishRequester({
 		db: t.db,
 		scope: t.scope,
