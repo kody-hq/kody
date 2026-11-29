@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -65,10 +66,12 @@ test('destination verify send indexes a distinct kind and leaves signup verifica
 	}
 	const request = { env, userId: 1, requestUrl: 'http://example.com' }
 
-	const added = await createEmailDestinationVerification({
-		...request,
-		email: 'pager@example.com',
-	})
+	const added = await runEdge(
+		createEmailDestinationVerification({
+			...request,
+			email: 'pager@example.com',
+		}),
+	)
 	expect(added.created).toBe(true)
 	expect(sendCloudflareEmail.mock.calls[0]?.[1]).toMatchObject({
 		from: 'owner@inbox.example.com',
@@ -80,14 +83,18 @@ test('destination verify send indexes a distinct kind and leaves signup verifica
 		recipient: 'pager@example.com',
 	})
 
-	await resendEmailDestinationVerification({
-		...request,
-		destinationId: added.destination.id,
-	})
-	const alerts = await createEmailDestinationVerification({
-		...request,
-		email: 'alerts@example.com',
-	})
+	await runEdge(
+		resendEmailDestinationVerification({
+			...request,
+			destinationId: added.destination.id,
+		}),
+	)
+	const alerts = await runEdge(
+		createEmailDestinationVerification({
+			...request,
+			email: 'alerts@example.com',
+		}),
+	)
 	expect(alerts.created).toBe(true)
 	await createEmailVerification({ ...request, email: 'owner@example.com' })
 

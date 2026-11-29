@@ -1,3 +1,14 @@
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import {
+	d1,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Resolve a recipient domain's MX hosts and map them to provider keys used by
  * the rejecting-provider hold. Workers have no resolver.bind, so lookups use
@@ -70,10 +81,10 @@ function parseMxData(data: string): string | null {
 	return normalized.length > 0 ? normalized : null
 }
 
-export async function lookupMxViaDoh(
+export const lookupMxViaDoh = Effect.fn('mx-lookup.lookupMxViaDoh')(function* (
 	domain: string,
 	fetchImpl: typeof fetch = fetch,
-): Promise<{ mxHosts: Array<string>; ttlSeconds: number }> {
+): Effect.fn.Return<{ mxHosts: Array<string>; ttlSeconds: number }, unknown> {
 	const normalized = normalizeEmailDomain(domain)
 	if (!normalized)
 		return { mxHosts: [], ttlSeconds: emailMxLookupNegativeTtlSeconds }
@@ -82,16 +93,24 @@ export async function lookupMxViaDoh(
 	url.searchParams.set('name', normalized)
 	url.searchParams.set('type', 'MX')
 
-	let response: Response
-	try {
-		response = await fetchImpl(url.toString(), {
-			headers: { Accept: 'application/dns-json' },
-			signal: AbortSignal.timeout(emailMxDohTimeoutMs),
-		})
-	} catch (error) {
-		console.warn('email-mx-doh-request-failed', error)
+	const response = yield* outbound(
+		'mx-lookup.lookupMxViaDoh.dns-over-https',
+		(signal) =>
+			fetchImpl(url.toString(), {
+				headers: { Accept: 'application/dns-json' },
+				signal,
+			}),
+		{ timeout: emailMxDohTimeoutMs },
+	).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn('email-mx-doh-request-failed', outboundCause(error))
+				return null
+			}),
+		),
+	)
+	if (!response)
 		return { mxHosts: [], ttlSeconds: emailMxLookupNegativeTtlSeconds }
-	}
 	if (!response.ok) {
 		console.warn('email-mx-doh-http-failed', {
 			status: response.status,
@@ -100,13 +119,20 @@ export async function lookupMxViaDoh(
 		return { mxHosts: [], ttlSeconds: emailMxLookupNegativeTtlSeconds }
 	}
 
-	let payload: DohMxResponse
-	try {
-		payload = (await response.json()) as DohMxResponse
-	} catch (error) {
-		console.warn('email-mx-doh-parse-failed', error)
+	const payload = yield* outbound(
+		'mx-lookup.lookupMxViaDoh.read-dns-response',
+		() => response.json() as Promise<DohMxResponse>,
+		{ timeout: outboundTimeoutMs.http },
+	).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn('email-mx-doh-parse-failed', outboundCause(error))
+				return undefined
+			}),
+		),
+	)
+	if (payload === undefined)
 		return { mxHosts: [], ttlSeconds: emailMxLookupNegativeTtlSeconds }
-	}
 	const answers = Array.isArray(payload.Answer) ? payload.Answer : []
 	const mxHosts: Array<string> = []
 	let minTtl = emailMxLookupCacheTtlSeconds
@@ -133,7 +159,7 @@ export async function lookupMxViaDoh(
 			Math.min(emailMxLookupCacheTtlSeconds, minTtl),
 		),
 	}
-}
+})
 
 export function providerKeysFromMxHosts(mxHosts: ReadonlyArray<string>) {
 	const keys = new Set<string>()
@@ -144,36 +170,38 @@ export function providerKeysFromMxHosts(mxHosts: ReadonlyArray<string>) {
 	return [...keys].sort()
 }
 
-async function readMxCache(input: {
+const decodeCacheJson = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Unknown),
+)
+
+const readMxCache = Effect.fn('mx-lookup.readMxCache')(function* (input: {
 	db: D1Database
 	domain: string
 	now: Date
-}): Promise<EmailMxLookupResult | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT provider_keys_json, mx_hosts_json, expires_at
+}): Effect.fn.Return<EmailMxLookupResult | null, unknown> {
+	const row = yield* d1(
+		'mx-lookup.readMxCache.first-email_mx_lookup_cache',
+		() =>
+			input.db
+				.prepare(
+					`SELECT provider_keys_json, mx_hosts_json, expires_at
 			 FROM email_mx_lookup_cache
 			 WHERE domain = ?`,
-		)
-		.bind(input.domain)
-		.first<{
-			provider_keys_json: string
-			mx_hosts_json: string
-			expires_at: string
-		}>()
+				)
+				.bind(input.domain)
+				.first<{
+					provider_keys_json: string
+					mx_hosts_json: string
+					expires_at: string
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) return null
 	const expiresAt = Date.parse(row.expires_at)
 	if (!Number.isFinite(expiresAt) || expiresAt <= input.now.getTime()) {
 		return null
 	}
-	let mxHosts: Array<string>
-	let providerKeys: Array<string>
-	try {
-		mxHosts = JSON.parse(row.mx_hosts_json) as Array<string>
-		providerKeys = JSON.parse(row.provider_keys_json) as Array<string>
-	} catch {
-		return null
-	}
+	const mxHosts = Option.getOrNull(decodeCacheJson(row.mx_hosts_json))
+	const providerKeys = Option.getOrNull(decodeCacheJson(row.provider_keys_json))
 	if (!Array.isArray(mxHosts) || !Array.isArray(providerKeys)) return null
 	return {
 		domain: input.domain,
@@ -181,9 +209,9 @@ async function readMxCache(input: {
 		providerKeys: providerKeys.filter((value) => typeof value === 'string'),
 		fromCache: true,
 	}
-}
+})
 
-async function writeMxCache(input: {
+const writeMxCache = Effect.fn('mx-lookup.writeMxCache')(function* (input: {
 	db: D1Database
 	domain: string
 	mxHosts: Array<string>
@@ -195,9 +223,10 @@ async function writeMxCache(input: {
 	const expiresAt = new Date(
 		input.now.getTime() + input.ttlSeconds * 1000,
 	).toISOString()
-	await input.db
-		.prepare(
-			`INSERT INTO email_mx_lookup_cache (
+	yield* d1('mx-lookup.writeMxCache.run-email_mx_lookup_cache', () =>
+		input.db
+			.prepare(
+				`INSERT INTO email_mx_lookup_cache (
 				domain, provider_keys_json, mx_hosts_json, looked_up_at, expires_at
 			 ) VALUES (?, ?, ?, ?, ?)
 			 ON CONFLICT(domain) DO UPDATE SET
@@ -205,29 +234,32 @@ async function writeMxCache(input: {
 				mx_hosts_json = excluded.mx_hosts_json,
 				looked_up_at = excluded.looked_up_at,
 				expires_at = excluded.expires_at`,
-		)
-		.bind(
-			input.domain,
-			JSON.stringify(input.providerKeys),
-			JSON.stringify(input.mxHosts),
-			lookedUpAt,
-			expiresAt,
-		)
-		.run()
-}
+			)
+			.bind(
+				input.domain,
+				JSON.stringify(input.providerKeys),
+				JSON.stringify(input.mxHosts),
+				lookedUpAt,
+				expiresAt,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * Resolve MX provider keys for a recipient email domain, using D1 cache then
  * DoH. Failures return an empty provider list so sends fail open for the
  * provider-hold path (recipient cooldown still applies).
  */
-export async function resolveRecipientMxProviders(input: {
+export const resolveRecipientMxProviders = Effect.fn(
+	'mx-lookup.resolveRecipientMxProviders',
+)(function* (input: {
 	db: D1Database
 	recipientOrDomain: string
 	now?: Date
 	fetchImpl?: typeof fetch
-}): Promise<EmailMxLookupResult> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<EmailMxLookupResult, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const raw = input.recipientOrDomain.trim().toLowerCase()
 	const domain = normalizeEmailDomain(
 		raw.includes('@') ? (raw.split('@').pop() ?? '') : raw,
@@ -236,13 +268,13 @@ export async function resolveRecipientMxProviders(input: {
 		return { domain: '', mxHosts: [], providerKeys: [], fromCache: false }
 	}
 
-	const cached = await readMxCache({ db: input.db, domain, now })
+	const cached = yield* readMxCache({ db: input.db, domain, now })
 	if (cached) return cached
 
-	const lookedUp = await lookupMxViaDoh(domain, input.fetchImpl ?? fetch)
+	const lookedUp = yield* lookupMxViaDoh(domain, input.fetchImpl ?? fetch)
 	const providerKeys = providerKeysFromMxHosts(lookedUp.mxHosts)
-	try {
-		await writeMxCache({
+	yield* Effect.gen(function* () {
+		yield* writeMxCache({
 			db: input.db,
 			domain,
 			mxHosts: lookedUp.mxHosts,
@@ -250,24 +282,30 @@ export async function resolveRecipientMxProviders(input: {
 			ttlSeconds: lookedUp.ttlSeconds,
 			now,
 		})
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error)
-		// Incomplete test doubles and pre-migration schemas omit the cache
-		// table or `.run`. Fail open without noise; unexpected errors warn.
-		if (
-			!(
-				error instanceof TypeError ||
-				/no such table/i.test(message) ||
-				/\.run is not a function/i.test(message)
-			)
-		) {
-			console.warn('email-mx-cache-write-failed', error)
-		}
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(cause)
+
+				const message = error instanceof Error ? error.message : String(error)
+				// Incomplete test doubles and pre-migration schemas omit the cache
+				// table or `.run`. Fail open without noise; unexpected errors warn.
+				if (
+					!(
+						error instanceof TypeError ||
+						/no such table/i.test(message) ||
+						/\.run is not a function/i.test(message)
+					)
+				) {
+					console.warn('email-mx-cache-write-failed', error)
+				}
+			}),
+		),
+	)
 	return {
 		domain,
 		mxHosts: lookedUp.mxHosts,
 		providerKeys,
 		fromCache: false,
 	}
-}
+})

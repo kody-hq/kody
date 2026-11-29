@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -125,7 +126,9 @@ test('delivery queue handles terminal outcomes without a D1-to-Mailbox graph mir
 		],
 	] as const
 	const queueMessages = cases.map(([id, result]) => {
-		mocks.processCloudflareEmailDeliveryEvent.mockResolvedValueOnce(result)
+		mocks.processCloudflareEmailDeliveryEvent.mockReturnValueOnce(
+			Effect.succeed(result),
+		)
 		return {
 			id: `queue-${id}`,
 			timestamp: new Date('2026-07-17T20:00:00.000Z'),
@@ -224,8 +227,8 @@ test('an event held by another delivery retries after the claim window', async (
 	consoleError.mockImplementation(() => {})
 	const { DeliverabilityEffectsClaimHeldError, deliverabilityEffectsClaimMs } =
 		await import('./deliverability-side-effects.ts')
-	mocks.processCloudflareEmailDeliveryEvent.mockRejectedValueOnce(
-		new DeliverabilityEffectsClaimHeldError('event-held'),
+	mocks.processCloudflareEmailDeliveryEvent.mockReturnValueOnce(
+		Effect.fail(new DeliverabilityEffectsClaimHeldError('event-held')),
 	)
 	const queued = {
 		id: 'queue-held',
@@ -270,11 +273,13 @@ test('an unmatched status event acks on its last attempt instead of parking in t
 	})
 	const early = queuedAt(emailDeliveryMaxRetries)
 	const last = queuedAt(emailDeliveryMaxRetries + 1)
-	mocks.processCloudflareEmailDeliveryEvent.mockResolvedValue({
-		outcome: 'unmatched',
-		providerEvent,
-		message: null,
-	})
+	mocks.processCloudflareEmailDeliveryEvent.mockReturnValue(
+		Effect.succeed({
+			outcome: 'unmatched',
+			providerEvent,
+			message: null,
+		}),
+	)
 	await handleEmailDeliveryQueue(
 		{
 			queue: 'kody-email-delivery',

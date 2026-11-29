@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -35,24 +36,32 @@ async function makeOwner() {
 		sqlite,
 		db,
 		add: (email: string) =>
-			addEmailNotificationDestination({ db, dbUserId, email }),
+			runEdge(addEmailNotificationDestination({ db, dbUserId, email })),
 		verify: (destinationId: string) =>
-			markEmailNotificationDestinationVerified({
-				db,
-				destinationId,
-				userId: dbUserId,
-			}),
+			runEdge(
+				markEmailNotificationDestinationVerified({
+					db,
+					destinationId,
+					userId: dbUserId,
+				}),
+			),
 		setDefault: (destinationId: string) =>
-			setDefaultEmailNotificationDestination({ db, dbUserId, destinationId }),
+			runEdge(
+				setDefaultEmailNotificationDestination({ db, dbUserId, destinationId }),
+			),
 		remove: (destinationId: string) =>
-			removeEmailNotificationDestination({ db, dbUserId, destinationId }),
-		list: () => listEmailNotificationDestinations({ db, dbUserId }),
+			runEdge(
+				removeEmailNotificationDestination({ db, dbUserId, destinationId }),
+			),
+		list: () => runEdge(listEmailNotificationDestinations({ db, dbUserId })),
 		resolve: () =>
-			resolveAcceptableNotificationEmails({
-				db,
-				stableUserId,
-				accountEmail: 'owner@example.com',
-			}),
+			runEdge(
+				resolveAcceptableNotificationEmails({
+					db,
+					stableUserId,
+					accountEmail: 'owner@example.com',
+				}),
+			),
 	}
 }
 
@@ -171,18 +180,22 @@ test('changing identity email to an extra destination drops that extra row', asy
 	await owner.verify(added.destination.id)
 	await owner.setDefault(added.destination.id)
 
-	await reconcileDestinationsAfterIdentityEmailChange({
-		db: owner.db,
-		userId: 1,
-		newEmail: 'next@example.com',
-	})
-	expect(
-		await listEmailNotificationDestinations({
+	await runEdge(
+		reconcileDestinationsAfterIdentityEmailChange({
 			db: owner.db,
-			dbUserId: 1,
-			accountEmail: 'next@example.com',
-			accountEmailVerified: true,
+			userId: 1,
+			newEmail: 'next@example.com',
 		}),
+	)
+	expect(
+		await runEdge(
+			listEmailNotificationDestinations({
+				db: owner.db,
+				dbUserId: 1,
+				accountEmail: 'next@example.com',
+				accountEmailVerified: true,
+			}),
+		),
 	).toEqual([
 		{
 			id: identityEmailDestinationId,

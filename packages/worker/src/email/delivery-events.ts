@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { recordDeliveryAlertEvent } from './delivery-alert-events.ts'
 import {
@@ -118,7 +120,9 @@ function eventHoldsLatestStatus(input: {
 	)
 }
 
-export async function processCloudflareEmailDeliveryEvent(input: {
+export const processCloudflareEmailDeliveryEvent = Effect.fn(
+	'delivery-events.processCloudflareEmailDeliveryEvent',
+)(function* (input: {
 	env: MailboxEnv & { APP_DB: D1Database }
 	reportingEnv?: EmailReportingEnv
 	body: unknown
@@ -133,27 +137,29 @@ export async function processCloudflareEmailDeliveryEvent(input: {
 			message: null,
 		}
 	}
-	const result = await recordProviderEmailDeliveryEvent({
-		env: input.env,
-		reportingEnv: input.reportingEnv,
-		providerMessageId: providerEvent.payload.messageId,
-		providerEventId: providerEvent.payload.eventId,
-		deliveryStatus: providerEvent.payload.delivery.status,
-		eventTimestamp: providerEvent.metadata.eventTimestamp,
-		detail: {
-			source: providerEvent.source,
-			sender: providerEvent.payload.sender,
-			recipient: providerEvent.payload.recipient,
-			subject: providerEvent.payload.subject ?? null,
-			terminal: providerEvent.payload.terminal,
-			delivery: providerEvent.payload.delivery,
-			bounce: providerEvent.payload.bounce ?? null,
-			failure: providerEvent.payload.failure ?? null,
-			rejection: providerEvent.payload.rejection ?? null,
-			complaint: providerEvent.payload.complaint ?? null,
-			metadata: providerEvent.metadata,
-		},
-	})
+	const result = yield* legacy('recordProviderEmailDeliveryEvent', () =>
+		recordProviderEmailDeliveryEvent({
+			env: input.env,
+			reportingEnv: input.reportingEnv,
+			providerMessageId: providerEvent.payload.messageId,
+			providerEventId: providerEvent.payload.eventId,
+			deliveryStatus: providerEvent.payload.delivery.status,
+			eventTimestamp: providerEvent.metadata.eventTimestamp,
+			detail: {
+				source: providerEvent.source,
+				sender: providerEvent.payload.sender,
+				recipient: providerEvent.payload.recipient,
+				subject: providerEvent.payload.subject ?? null,
+				terminal: providerEvent.payload.terminal,
+				delivery: providerEvent.payload.delivery,
+				bounce: providerEvent.payload.bounce ?? null,
+				failure: providerEvent.payload.failure ?? null,
+				rejection: providerEvent.payload.rejection ?? null,
+				complaint: providerEvent.payload.complaint ?? null,
+				metadata: providerEvent.metadata,
+			},
+		}),
+	)
 	if (result.outcome !== 'unmatched') {
 		// Only the status that actually won latest-delivery writes should
 		// mutate cooldowns / rejecting providers. Stale and duplicate
@@ -171,7 +177,7 @@ export async function processCloudflareEmailDeliveryEvent(input: {
 					eventTimestamp: providerEvent.metadata.eventTimestamp,
 				}))
 		) {
-			await applyDeliverabilitySideEffectsOnce({
+			yield* applyDeliverabilitySideEffectsOnce({
 				db: input.env.APP_DB,
 				providerEventId: providerEvent.payload.eventId,
 				userId: result.message.userId,
@@ -194,17 +200,19 @@ export async function processCloudflareEmailDeliveryEvent(input: {
 	// recipient. Verification and password-reset mail is also in the
 	// transactional index, which keeps owning its side effects; the system
 	// record still counts the hard bounce toward full suppression.
-	const systemSend = await recordSystemEmailSendDeliveryEvent({
-		db: input.env.APP_DB,
-		providerMessageId: providerEvent.payload.messageId,
-		recipient: providerEvent.payload.recipient,
-		deliveryStatus: providerEvent.payload.delivery.status,
-		eventTimestamp: providerEvent.metadata.eventTimestamp,
-		smtpResponse: providerEvent.payload.delivery.smtpResponse,
-		smtpEnhancedStatusCode:
-			providerEvent.payload.delivery.smtpEnhancedStatusCode,
-		smtpStatusCode: providerEvent.payload.delivery.smtpStatusCode,
-	})
+	const systemSend = yield* legacy('recordSystemEmailSendDeliveryEvent', () =>
+		recordSystemEmailSendDeliveryEvent({
+			db: input.env.APP_DB,
+			providerMessageId: providerEvent.payload.messageId,
+			recipient: providerEvent.payload.recipient,
+			deliveryStatus: providerEvent.payload.delivery.status,
+			eventTimestamp: providerEvent.metadata.eventTimestamp,
+			smtpResponse: providerEvent.payload.delivery.smtpResponse,
+			smtpEnhancedStatusCode:
+				providerEvent.payload.delivery.smtpEnhancedStatusCode,
+			smtpStatusCode: providerEvent.payload.delivery.smtpStatusCode,
+		}),
+	)
 	if (systemSend.outcome === 'recorded' && systemSend.suppressed) {
 		console.warn('system-email-recipient-suppressed', {
 			kind: systemSend.send.kind,
@@ -212,15 +220,19 @@ export async function processCloudflareEmailDeliveryEvent(input: {
 		})
 	}
 
-	const transactional = await recordTransactionalEmailDeliveryEvent({
-		db: input.env.APP_DB,
-		providerMessageId: providerEvent.payload.messageId,
-		deliveryStatus: providerEvent.payload.delivery.status,
-		eventTimestamp: providerEvent.metadata.eventTimestamp,
-		smtpResponse: providerEvent.payload.delivery.smtpResponse,
-		smtpEnhancedStatusCode:
-			providerEvent.payload.delivery.smtpEnhancedStatusCode,
-	})
+	const transactional = yield* legacy(
+		'recordTransactionalEmailDeliveryEvent',
+		() =>
+			recordTransactionalEmailDeliveryEvent({
+				db: input.env.APP_DB,
+				providerMessageId: providerEvent.payload.messageId,
+				deliveryStatus: providerEvent.payload.delivery.status,
+				eventTimestamp: providerEvent.metadata.eventTimestamp,
+				smtpResponse: providerEvent.payload.delivery.smtpResponse,
+				smtpEnhancedStatusCode:
+					providerEvent.payload.delivery.smtpEnhancedStatusCode,
+			}),
+	)
 	if (transactional.outcome === 'stale') {
 		// Ackable: out-of-order against an already-written verification
 		// status. Must not fall through as mailbox `unmatched` (queue retry).
@@ -232,7 +244,7 @@ export async function processCloudflareEmailDeliveryEvent(input: {
 		}
 	}
 	if (transactional.outcome !== 'recorded') {
-		return await applySystemSendDeliveryEvent({
+		return yield* applySystemSendDeliveryEvent({
 			env: input.env,
 			providerEvent,
 			systemSend,
@@ -241,7 +253,7 @@ export async function processCloudflareEmailDeliveryEvent(input: {
 		})
 	}
 
-	await applyDeliverabilitySideEffects({
+	yield* applyDeliverabilitySideEffects({
 		db: input.env.APP_DB,
 		recipient: transactional.event.recipient || providerEvent.payload.recipient,
 		deliveryStatus: providerEvent.payload.delivery.status,
@@ -265,7 +277,7 @@ export async function processCloudflareEmailDeliveryEvent(input: {
 			: undefined,
 	})
 
-	await recordAlertEventForSystemMail({ db: input.env.APP_DB, providerEvent })
+	yield* recordAlertEventForSystemMail({ db: input.env.APP_DB, providerEvent })
 
 	return {
 		outcome: 'recorded_transactional' as const,
@@ -273,24 +285,28 @@ export async function processCloudflareEmailDeliveryEvent(input: {
 		event: transactional.event,
 		message: null,
 	}
-}
+})
 
-async function recordAlertEventForSystemMail(input: {
+const recordAlertEventForSystemMail = Effect.fn(
+	'delivery-events.recordAlertEventForSystemMail',
+)(function* (input: {
 	db: D1Database
 	providerEvent: CloudflareEmailDeliveryEvent
 }) {
 	const status = input.providerEvent.payload.delivery.status
 	if (status !== 'bounced' && status !== 'complained') return
-	await recordDeliveryAlertEvent({
+	yield* recordDeliveryAlertEvent({
 		db: input.db,
 		providerEventId: input.providerEvent.payload.eventId,
 		provider: 'cloudflare-email',
 		eventType: status,
 		occurredAt: input.providerEvent.metadata.eventTimestamp,
 	})
-}
+})
 
-async function applySystemSendDeliveryEvent<Unmatched extends object>(input: {
+const applySystemSendDeliveryEvent = Effect.fn(
+	'delivery-events.applySystemSendDeliveryEvent',
+)(function* <Unmatched extends object>(input: {
 	env: { APP_DB: D1Database }
 	providerEvent: CloudflareEmailDeliveryEvent
 	systemSend: SystemEmailSendDeliveryResult
@@ -309,7 +325,14 @@ async function applySystemSendDeliveryEvent<Unmatched extends object>(input: {
 			message: null,
 		}
 	}
-	await applyDeliverabilitySideEffects({
+	const cursorGuard = systemEmailSendCursorGuard({
+		db: input.env.APP_DB,
+		providerMessageId: systemSend.send.providerMessageId,
+		recipient: systemSend.send.recipient,
+		status: providerEvent.payload.delivery.status,
+		at: providerEvent.metadata.eventTimestamp,
+	})
+	yield* applyDeliverabilitySideEffects({
 		db: input.env.APP_DB,
 		recipient: systemSend.send.recipient,
 		deliveryStatus: providerEvent.payload.delivery.status,
@@ -318,15 +341,18 @@ async function applySystemSendDeliveryEvent<Unmatched extends object>(input: {
 			providerEvent.payload.delivery.smtpEnhancedStatusCode,
 		smtpStatusCode: providerEvent.payload.delivery.smtpStatusCode,
 		fetchImpl: input.fetchImpl,
-		cursorGuard: systemEmailSendCursorGuard({
-			db: input.env.APP_DB,
-			providerMessageId: systemSend.send.providerMessageId,
-			recipient: systemSend.send.recipient,
-			status: providerEvent.payload.delivery.status,
-			at: providerEvent.metadata.eventTimestamp,
-		}),
+		cursorGuard: {
+			ownsEvent: () =>
+				legacy('systemEmailSendCursorGuard.ownsEvent', () =>
+					cursorGuard.ownsEvent(),
+				),
+			deliveredWon: () =>
+				legacy('systemEmailSendCursorGuard.deliveredWon', () =>
+					cursorGuard.deliveredWon(),
+				),
+		},
 	})
-	await recordAlertEventForSystemMail({ db: input.env.APP_DB, providerEvent })
+	yield* recordAlertEventForSystemMail({ db: input.env.APP_DB, providerEvent })
 	return {
 		outcome: 'recorded_system' as const,
 		providerEvent,
@@ -335,4 +361,4 @@ async function applySystemSendDeliveryEvent<Unmatched extends object>(input: {
 		event: null,
 		message: null,
 	}
-}
+})

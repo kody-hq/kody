@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { beforeEach, expect, test } from 'vitest'
 import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
@@ -174,7 +175,9 @@ test('USER inbound commits graph, attachments, terminal event, and retry only in
 
 	for (let attempt = 0; attempt < 2; attempt += 1) {
 		const message = inboundMessage(input)
-		await handleInboundEmail(message, inboundEnv({ APP_DB: capturedDb }))
+		await runEdge(
+			handleInboundEmail(message, inboundEnv({ APP_DB: capturedDb })),
+		)
 		expect(message.rejectedReason).toBeNull()
 	}
 
@@ -234,7 +237,7 @@ test('preclaim USER rejection audit is bounded in Mailbox without D1 graph rows'
 		address,
 		messageId: `reject-${crypto.randomUUID()}@example.net`,
 	})
-	await handleInboundEmail(message, inboundEnv())
+	await runEdge(handleInboundEmail(message, inboundEnv()))
 	expect(message.rejectedReason).toBe('Account email is not verified.')
 
 	const events = await mailboxRpc({
@@ -277,7 +280,9 @@ test('USER inbound R2 failure retries idempotently without a second quota charge
 	})
 	const first = inboundMessage(input)
 	await expect(
-		handleInboundEmail(first, inboundEnv({ EMAIL_BLOBS: failingBlobs })),
+		runEdge(
+			handleInboundEmail(first, inboundEnv({ EMAIL_BLOBS: failingBlobs })),
+		),
 	).rejects.toBeInstanceOf(RetryableInboundStorageError)
 	expect(first.rejectedReason).toBeNull()
 	expect(await readDailyReceives(userId)).toMatchObject({
@@ -287,7 +292,7 @@ test('USER inbound R2 failure retries idempotently without a second quota charge
 	expect(await listUserMessages(userId)).toEqual([])
 
 	const retry = inboundMessage(input)
-	await handleInboundEmail(retry, inboundEnv())
+	await runEdge(handleInboundEmail(retry, inboundEnv()))
 	expect(retry.rejectedReason).toBeNull()
 	expect(await listUserMessages(userId)).toHaveLength(1)
 	expect(await readDailyReceives(userId)).toMatchObject({
@@ -303,31 +308,35 @@ test('pointer-only USER retry after midnight enforces the current quota day', as
 	await env.APP_DB.prepare(`UPDATE orgs SET plan = 'free' WHERE id = ?`)
 		.bind(userId)
 		.run()
-	const provisioned = await ensureDefaultEmailInbox({
-		db: env.APP_DB,
-		userId,
-		actorPersonId: userId,
-		username,
-		domain: platformDomain,
-	})
+	const provisioned = await runEdge(
+		ensureDefaultEmailInbox({
+			db: env.APP_DB,
+			userId,
+			actorPersonId: userId,
+			username,
+			domain: platformDomain,
+		}),
+	)
 	if (!provisioned) throw new Error('Expected provisioned default inbox.')
 	const buildDelivery = (quotaDay: string, now: Date) =>
-		buildInboundDelivery({
-			userId: ownerIdFromStored(userId),
-			inboxId: provisioned.inbox.id,
-			recipient: address,
-			envelopeFrom: 'sender@example.net',
-			rawMime: 'byte-identical mail spanning the quota-day boundary',
-			quotaDay,
-			now,
-		})
+		runEdge(
+			buildInboundDelivery({
+				userId: ownerIdFromStored(userId),
+				inboxId: provisioned.inbox.id,
+				recipient: address,
+				envelopeFrom: 'sender@example.net',
+				rawMime: 'byte-identical mail spanning the quota-day boundary',
+				quotaDay,
+				now,
+			}),
+		)
 	const oldPointer = await buildDelivery('2026-07-22', oldNow)
 	const retryDelivery = await buildDelivery('2026-07-23', retryNow)
 	const authority = createUserInboundDeliveryAuthority({
 		env,
 		userId: ownerIdFromStored(userId),
 	})
-	await authority.claimWindow(oldPointer, oldNow)
+	await runEdge(authority.claimWindow(oldPointer, oldNow))
 	const receiveLimit = planLimits.free.maxEmailReceivesPerDay
 	if (receiveLimit == null) throw new Error('Expected finite receive limit.')
 	await userMeterRpc({ env, userId: ownerIdFromStored(userId) }).initialize({
@@ -338,12 +347,14 @@ test('pointer-only USER retry after midnight enforces the current quota day', as
 	})
 
 	await expect(
-		authority.charge({
-			delivery: retryDelivery,
-			plan: 'free',
-			limit: receiveLimit,
-			now: retryNow,
-		}),
+		runEdge(
+			authority.charge({
+				delivery: retryDelivery,
+				plan: 'free',
+				limit: receiveLimit,
+				now: retryNow,
+			}),
+		),
 	).rejects.toBeInstanceOf(EntitlementLimitError)
 	expect(await listUserMessages(userId)).toEqual([])
 }, 30_000)
@@ -362,7 +373,7 @@ test('account deletion fence blocks the complete USER inbound write boundary', a
 	})
 
 	await expect(
-		handleInboundEmail(message, inboundEnv()),
+		runEdge(handleInboundEmail(message, inboundEnv())),
 	).rejects.toBeInstanceOf(AccountDeletionInProgressError)
 	expect(
 		await mailboxRpc({ env, userId: ownerIdFromStored(userId) }).countMailbox(),
@@ -394,7 +405,7 @@ test('max-plan plus-tag inbox stores a large multipart/related inline PNG', asyn
 		maxPlanEmailLimits.email_message_bytes,
 	)
 
-	await handleInboundEmail(message, inboundEnv())
+	await runEdge(handleInboundEmail(message, inboundEnv()))
 	expect(message.rejectedReason).toBeNull()
 
 	const { listed, stored, rawBlob } = await getStoredInbound(userId)
@@ -433,10 +444,12 @@ test('max-plan plus-tag inbox stores a large multipart/related inline PNG', asyn
 	expect(stored.id.startsWith(inboundMessagePrefix)).toBe(true)
 	const deliveryId = `email-inbound-delivery:${stored.id.slice(inboundMessagePrefix.length)}`
 	expect(
-		await createUserInboundDeliveryAuthority({
-			env,
-			userId: ownerIdFromStored(userId),
-		}).get(deliveryId),
+		await runEdge(
+			createUserInboundDeliveryAuthority({
+				env,
+				userId: ownerIdFromStored(userId),
+			}).get(deliveryId),
+		),
 	).toMatchObject({
 		state: 'received',
 		messageId: stored.id,
@@ -468,7 +481,7 @@ test('max-plan inbox stores oversized related mail by omitting the large part', 
 		maxPlanEmailLimits.email_message_bytes,
 	)
 
-	await handleInboundEmail(message, inboundEnv())
+	await runEdge(handleInboundEmail(message, inboundEnv()))
 	expect(message.rejectedReason).toBeNull()
 
 	const { listed, stored, rawBlob } = await getStoredInbound(userId)
@@ -546,7 +559,7 @@ test('a paid team-org slug routes inbound mail to that org', async () => {
 		messageId: `team-paid-${crypto.randomUUID()}@example.net`,
 	})
 
-	await handleInboundEmail(message, inboundEnv())
+	await runEdge(handleInboundEmail(message, inboundEnv()))
 
 	expect(message.rejectedReason).toBeNull()
 	const messages = await listUserMessages(orgId)
@@ -561,7 +574,7 @@ test('a free team org rejects inbound mail', async () => {
 		messageId: `team-free-${crypto.randomUUID()}@example.net`,
 	})
 
-	await handleInboundEmail(message, inboundEnv())
+	await runEdge(handleInboundEmail(message, inboundEnv()))
 
 	expect(message.rejectedReason).toBe('Team email requires a paid plan.')
 	expect(await listUserMessages(orgId)).toEqual([])
@@ -574,7 +587,7 @@ test('a stripe-paid team with free orgs.plan still receives mail', async () => {
 		messageId: `team-stripe-${crypto.randomUUID()}@example.net`,
 	})
 
-	await handleInboundEmail(message, inboundEnv())
+	await runEdge(handleInboundEmail(message, inboundEnv()))
 
 	expect(message.rejectedReason).toBeNull()
 	expect(await listUserMessages(orgId)).toHaveLength(1)

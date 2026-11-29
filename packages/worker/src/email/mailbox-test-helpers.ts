@@ -1,9 +1,13 @@
+import * as Effect from 'effect/Effect'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
-import { expect } from 'vitest'
 import { mailboxDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { emailAttachmentBlobKey, emailRawMimeKey } from './blob-keys.ts'
 import { mailboxRpc } from './mailbox-client.ts'
@@ -38,17 +42,27 @@ export function uniqueUserId(label: string): OwnerId {
 	return ownerIdFromStored(`mailbox-${label}-${crypto.randomUUID()}`)
 }
 
-export async function assertMailboxThrows(
-	pattern: RegExp,
-	run: () => Promise<unknown>,
-) {
-	try {
-		await run()
-		throw new Error(`Expected mailbox RPC to throw matching ${pattern}`)
-	} catch (error) {
-		expect(String(error)).toMatch(pattern)
+export const assertMailboxThrows = Effect.fn(
+	'mailbox-test-helpers.assertMailboxThrows',
+)(function* (pattern: RegExp, run: () => Promise<unknown>) {
+	const result = yield* Effect.result(
+		durableObject('mailbox-test-helpers.assertMailboxThrows.rpc', run).pipe(
+			Effect.mapError(outboundCause),
+		),
+	)
+	if (result._tag === 'Success') {
+		return yield* Effect.fail(
+			new Error(`Expected mailbox RPC to throw matching ${pattern}`),
+		)
 	}
-}
+	if (!String(result.failure).match(pattern)) {
+		return yield* Effect.fail(
+			new Error(`Expected mailbox RPC error to match ${pattern}`, {
+				cause: result.failure,
+			}),
+		)
+	}
+})
 
 /** Complete thread snapshot; overrides may be Partial. */
 export function baseThread(

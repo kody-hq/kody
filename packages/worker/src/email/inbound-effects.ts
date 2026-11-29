@@ -1,3 +1,9 @@
+// effect-edge: Promise callbacks and execution context handoffs
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { maxConcurrentDynamicWorkerEvaluationsPerRequest } from '#worker/dynamic-worker-evaluation-budget.ts'
@@ -23,21 +29,6 @@ const maxSubscriptionEffectAttempts = 3
 const reconciliationEffectConcurrency =
 	maxConcurrentDynamicWorkerEvaluationsPerRequest
 
-async function forEachWithConcurrency<T>(
-	items: ReadonlyArray<T>,
-	concurrency: number,
-	run: (item: T) => Promise<void>,
-) {
-	let next = 0
-	await Promise.all(
-		Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-			while (next < items.length) {
-				await run(items[next++]!)
-			}
-		}),
-	)
-}
-
 export function resolveSubscriptionEffectFailure(attemptCount: number) {
 	const nextAttempt = Math.max(0, Math.floor(attemptCount)) + 1
 	return {
@@ -56,7 +47,9 @@ type InboundEffectsEnv = Pick<
 	| 'USER_METER'
 >
 
-async function recordUserInboundUsageRollup(input: {
+const recordUserInboundUsageRollup = Effect.fn(
+	'inbound-effects.recordUserInboundUsageRollup',
+)(function* (input: {
 	env: InboundEffectsEnv
 	userId: OwnerId
 	deliveryId: string
@@ -66,21 +59,25 @@ async function recordUserInboundUsageRollup(input: {
 }) {
 	// Keep this aggregate in Analytics Engine; D1 has no USER delivery graph.
 	if (!input.env.USAGE_EVENTS) return 'suppressed' as const
-	await recordUsage(input.env, {
-		userId: input.userId,
-		eventType: 'email_received',
-		entityId: input.deliveryId,
-		bytes: input.usageBytes,
-		durationMs: input.usageDurationMs,
-		outcome: 'success',
-		timestamp: input.now.toISOString(),
-		actorUserId: '',
-		automationSource: 'email',
-	})
+	yield* legacy('recordUsage', () =>
+		recordUsage(input.env, {
+			userId: input.userId,
+			eventType: 'email_received',
+			entityId: input.deliveryId,
+			bytes: input.usageBytes,
+			durationMs: input.usageDurationMs,
+			outcome: 'success',
+			timestamp: input.now.toISOString(),
+			actorUserId: '',
+			automationSource: 'email',
+		}),
+	)
 	return 'recorded' as const
-}
+})
 
-async function processUserInboundDeliveryEffectsWithLeaseHeld(input: {
+const processUserInboundDeliveryEffectsWithLeaseHeld = Effect.fn(
+	'inbound-effects.processUserInboundDeliveryEffectsWithLeaseHeld',
+)(function* (input: {
 	env: InboundEffectsEnv
 	userId: OwnerId
 	deliveryId: string
@@ -89,12 +86,12 @@ async function processUserInboundDeliveryEffectsWithLeaseHeld(input: {
 	now?: Date
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const authority = createUserInboundDeliveryAuthority({
 		env: input.env,
 		userId: input.userId,
 	})
-	const delivery = await authority.get(input.deliveryId)
+	const delivery = yield* authority.get(input.deliveryId)
 	if (
 		delivery?.state !== 'received' ||
 		!delivery.finalizationToken ||
@@ -103,7 +100,7 @@ async function processUserInboundDeliveryEffectsWithLeaseHeld(input: {
 	) {
 		return { outcome: 'stale' as const }
 	}
-	const message = await getInternalEmailMessageById({
+	const message = yield* getInternalEmailMessageById({
 		env: input.env,
 		ownerId: input.userId,
 		messageId: delivery.messageId,
@@ -115,13 +112,13 @@ async function processUserInboundDeliveryEffectsWithLeaseHeld(input: {
 			: now.toISOString().slice(0, 7))
 	const usageBytes = delivery.usageBytes ?? message?.rawSize ?? 0
 	const usageDurationMs = delivery.usageDurationMs ?? input.durationMs ?? 0
-	const usageClaim = await authority.claimUsageEffect({
+	const usageClaim = yield* authority.claimUsageEffect({
 		deliveryId: delivery.deliveryId,
 		expectedFinalizationToken: delivery.finalizationToken,
 		now,
 	})
 	if (usageClaim.status === 'claimed') {
-		const usageMode = await recordUserInboundUsageRollup({
+		const usageMode = yield* recordUserInboundUsageRollup({
 			env: input.env,
 			userId: input.userId,
 			deliveryId: delivery.deliveryId,
@@ -129,7 +126,7 @@ async function processUserInboundDeliveryEffectsWithLeaseHeld(input: {
 			usageDurationMs,
 			now,
 		})
-		const completed = await authority.completeUsageEffect({
+		const completed = yield* authority.completeUsageEffect({
 			deliveryId: delivery.deliveryId,
 			usageEffectLease: usageClaim.delivery.usageEffectLease!,
 			expectedFinalizationToken: delivery.finalizationToken,
@@ -144,37 +141,40 @@ async function processUserInboundDeliveryEffectsWithLeaseHeld(input: {
 		}
 	}
 
-	const subscriptionClaim = await authority.claimSubscriptionEffect({
+	const finalizationToken = delivery.finalizationToken
+	const subscriptionClaim = yield* authority.claimSubscriptionEffect({
 		deliveryId: delivery.deliveryId,
-		expectedFinalizationToken: delivery.finalizationToken,
+		expectedFinalizationToken: finalizationToken,
 		now,
 	})
 	if (subscriptionClaim.status !== 'claimed') {
 		return { outcome: 'usage-only' as const }
 	}
 	const effectLease = subscriptionClaim.delivery.subscriptionEffectLease!
-	try {
+	return yield* Effect.gen(function* () {
 		if (!message) {
-			await authority.completeSubscriptionEffect({
+			yield* authority.completeSubscriptionEffect({
 				deliveryId: delivery.deliveryId,
 				subscriptionEffectLease: effectLease,
-				expectedFinalizationToken: delivery.finalizationToken,
+				expectedFinalizationToken: finalizationToken,
 				mode: 'suppressed',
 				suppressionReason: 'missing-message',
 				now,
 			})
 			return { outcome: 'missing-message' as const }
 		}
-		await dispatchInboundEmailSubscriptionEvents({
-			env: input.env,
-			userId: input.userId,
-			message,
-			waitUntil: input.waitUntil,
-		})
-		const completed = await authority.completeSubscriptionEffect({
+		yield* legacy('dispatchInboundEmailSubscriptionEvents', () =>
+			dispatchInboundEmailSubscriptionEvents({
+				env: input.env,
+				userId: input.userId,
+				message,
+				waitUntil: input.waitUntil,
+			}),
+		)
+		const completed = yield* authority.completeSubscriptionEffect({
 			deliveryId: delivery.deliveryId,
 			subscriptionEffectLease: effectLease,
-			expectedFinalizationToken: delivery.finalizationToken,
+			expectedFinalizationToken: finalizationToken,
 			mode: 'complete',
 			now,
 		})
@@ -182,29 +182,35 @@ async function processUserInboundDeliveryEffectsWithLeaseHeld(input: {
 			return { outcome: 'stale' as const }
 		}
 		return { outcome: 'complete' as const }
-	} catch (error) {
-		const failure = await authority.failSubscriptionEffect({
-			deliveryId: delivery.deliveryId,
-			subscriptionEffectLease: effectLease,
-			expectedFinalizationToken: delivery.finalizationToken,
-			error: error instanceof Error ? error.message : String(error),
-			now,
-		})
-		if (failure.status === 'lease-lost') {
-			return { outcome: 'stale' as const }
-		}
-		if (failure.status === 'dead-letter') {
-			console.error('inbound-email-subscription-effect-dead-lettered', {
-				userId: input.userId,
-				deliveryId: delivery.deliveryId,
-				attemptCount: failure.delivery.subscriptionEffectAttemptCount,
-				error,
-			})
-			return { outcome: 'dead-letter' as const }
-		}
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				const failure = yield* authority.failSubscriptionEffect({
+					deliveryId: delivery.deliveryId,
+					subscriptionEffectLease: effectLease,
+					expectedFinalizationToken: finalizationToken,
+					error: error instanceof Error ? error.message : String(error),
+					now,
+				})
+				if (failure.status === 'lease-lost') {
+					return { outcome: 'stale' as const }
+				}
+				if (failure.status === 'dead-letter') {
+					console.error('inbound-email-subscription-effect-dead-lettered', {
+						userId: input.userId,
+						deliveryId: delivery.deliveryId,
+						attemptCount: failure.delivery.subscriptionEffectAttemptCount,
+						error,
+					})
+					return { outcome: 'dead-letter' as const }
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
 
 export type ProcessInboundDeliveryEffectsInput = {
 	env: InboundEffectsEnv
@@ -216,14 +222,16 @@ export type ProcessInboundDeliveryEffectsInput = {
 	waitUntil?: (promise: Promise<unknown>) => void
 }
 
-async function processDedicatedSystemInboundDeliveryEffects(
-	input: ProcessInboundDeliveryEffectsInput,
-) {
-	const now = input.now ?? new Date()
-	const delivery = await getSystemInboundDelivery({
-		db: input.env.APP_DB,
-		deliveryId: input.deliveryId,
-	})
+const processDedicatedSystemInboundDeliveryEffects = Effect.fn(
+	'inbound-effects.processDedicatedSystemInboundDeliveryEffects',
+)(function* (input: ProcessInboundDeliveryEffectsInput) {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const delivery = yield* legacy('getSystemInboundDelivery', () =>
+		getSystemInboundDelivery({
+			db: input.env.APP_DB,
+			deliveryId: input.deliveryId,
+		}),
+	)
 	if (
 		delivery?.state !== 'received' ||
 		(input.expectedFinalizationToken != null &&
@@ -231,7 +239,7 @@ async function processDedicatedSystemInboundDeliveryEffects(
 	) {
 		return { outcome: 'stale' as const }
 	}
-	const message = await getInternalEmailMessageById({
+	const message = yield* getInternalEmailMessageById({
 		env: input.env,
 		ownerId: systemEmailOwnerId,
 		messageId: delivery.messageId,
@@ -244,102 +252,134 @@ async function processDedicatedSystemInboundDeliveryEffects(
 	const usageBytes = delivery.usageBytes ?? message?.rawSize ?? 0
 	const usageDurationMs = delivery.usageDurationMs ?? input.durationMs ?? 0
 	const includeRollup = !input.env.USAGE_EVENTS
-	await recordSystemInboundUsageEffect({
-		db: input.env.APP_DB,
-		delivery,
-		usageMonth,
-		usageBytes,
-		usageDurationMs,
-		now,
-		includeRollup,
-	})
-	const lease = await claimSystemInboundSubscriptionEffect({
-		db: input.env.APP_DB,
-		deliveryId: delivery.deliveryId,
-		finalizationToken: delivery.finalizationToken,
-		now,
-	})
+	yield* legacy('recordSystemInboundUsageEffect', () =>
+		recordSystemInboundUsageEffect({
+			db: input.env.APP_DB,
+			delivery,
+			usageMonth,
+			usageBytes,
+			usageDurationMs,
+			now,
+			includeRollup,
+		}),
+	)
+	const lease = yield* legacy('claimSystemInboundSubscriptionEffect', () =>
+		claimSystemInboundSubscriptionEffect({
+			db: input.env.APP_DB,
+			deliveryId: delivery.deliveryId,
+			finalizationToken: delivery.finalizationToken,
+			now,
+		}),
+	)
 	if (!lease) return { outcome: 'usage-only' as const }
-	try {
+	return yield* Effect.gen(function* () {
 		if (!message) {
-			const completed = await completeSystemInboundSubscriptionEffect({
-				db: input.env.APP_DB,
-				deliveryId: delivery.deliveryId,
-				lease,
-				now,
-				detailField: '$.subscriptionEffectMissingMessageAt',
-			})
+			const completed = yield* legacy(
+				'completeSystemInboundSubscriptionEffect',
+				() =>
+					completeSystemInboundSubscriptionEffect({
+						db: input.env.APP_DB,
+						deliveryId: delivery.deliveryId,
+						lease,
+						now,
+						detailField: '$.subscriptionEffectMissingMessageAt',
+					}),
+			)
 			if (!completed) return { outcome: 'stale' as const }
 			return { outcome: 'missing-message' as const }
 		}
 		if (message.classification !== 'quarantined') {
-			await dispatchSystemInboundEmailSubscriptionEvents({
-				env: input.env,
-				message,
-				waitUntil: input.waitUntil,
-			})
+			yield* legacy('dispatchSystemInboundEmailSubscriptionEvents', () =>
+				dispatchSystemInboundEmailSubscriptionEvents({
+					env: input.env,
+					message,
+					waitUntil: input.waitUntil,
+				}),
+			)
 		}
-		const completed = await completeSystemInboundSubscriptionEffect({
-			db: input.env.APP_DB,
-			deliveryId: delivery.deliveryId,
-			lease,
-			now,
-			detailField:
-				message.classification === 'quarantined'
-					? '$.subscriptionEffectSuppressedQuarantineAt'
-					: undefined,
-		})
+		const completed = yield* legacy(
+			'completeSystemInboundSubscriptionEffect',
+			() =>
+				completeSystemInboundSubscriptionEffect({
+					db: input.env.APP_DB,
+					deliveryId: delivery.deliveryId,
+					lease,
+					now,
+					detailField:
+						message.classification === 'quarantined'
+							? '$.subscriptionEffectSuppressedQuarantineAt'
+							: undefined,
+				}),
+		)
 		if (!completed) return { outcome: 'stale' as const }
 		return { outcome: 'complete' as const }
-	} catch (error) {
-		const failure = resolveSubscriptionEffectFailure(
-			delivery.subscriptionEffectAttemptCount ?? 0,
-		)
-		const failed = await failSystemInboundSubscriptionEffect({
-			db: input.env.APP_DB,
-			deliveryId: delivery.deliveryId,
-			lease,
-			error: error instanceof Error ? error.message : String(error),
-			attemptCount: failure.attemptCount,
-			deadLettered: failure.deadLettered,
-			now,
-		})
-		if (!failed) return { outcome: 'stale' as const }
-		if (failure.deadLettered) {
-			console.error('inbound-email-subscription-effect-dead-lettered', {
-				userId: systemEmailOwnerId,
-				deliveryId: delivery.deliveryId,
-				attemptCount: failure.attemptCount,
-				error,
-			})
-			return { outcome: 'dead-letter' as const }
-		}
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
 
-export async function processInboundDeliveryEffects(
-	input: ProcessInboundDeliveryEffectsInput,
-) {
+				const failure = resolveSubscriptionEffectFailure(
+					delivery.subscriptionEffectAttemptCount ?? 0,
+				)
+				const failed = yield* legacy(
+					'failSystemInboundSubscriptionEffect',
+					() =>
+						failSystemInboundSubscriptionEffect({
+							db: input.env.APP_DB,
+							deliveryId: delivery.deliveryId,
+							lease,
+							error: error instanceof Error ? error.message : String(error),
+							attemptCount: failure.attemptCount,
+							deadLettered: failure.deadLettered,
+							now,
+						}),
+				)
+				if (!failed) return { outcome: 'stale' as const }
+				if (failure.deadLettered) {
+					console.error('inbound-email-subscription-effect-dead-lettered', {
+						userId: systemEmailOwnerId,
+						deliveryId: delivery.deliveryId,
+						attemptCount: failure.attemptCount,
+						error,
+					})
+					return { outcome: 'dead-letter' as const }
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
+
+export const processInboundDeliveryEffects = Effect.fn(
+	'inbound-effects.processInboundDeliveryEffects',
+)(function* (input: ProcessInboundDeliveryEffectsInput) {
 	if (input.userId === systemEmailOwnerId) {
-		return await processDedicatedSystemInboundDeliveryEffects(input)
+		return yield* processDedicatedSystemInboundDeliveryEffects(input)
 	}
-	return await withAccountWriteLease({
-		db: input.env.APP_DB,
-		stableUserId: input.userId,
-		env: input.env,
-		write: async () =>
-			await processUserInboundDeliveryEffectsWithLeaseHeld(input),
-	})
-}
+	return yield* legacy('withAccountWriteLease', () =>
+		withAccountWriteLease({
+			db: input.env.APP_DB,
+			stableUserId: input.userId,
+			env: input.env,
+			write: () =>
+				runEdge(
+					Effect.gen(function* () {
+						return yield* processUserInboundDeliveryEffectsWithLeaseHeld(input)
+					}),
+				),
+		}),
+	)
+})
 
-export async function reconcileInboundDeliveryEffectsForUser(input: {
+export const reconcileInboundDeliveryEffectsForUser = Effect.fn(
+	'inbound-effects.reconcileInboundDeliveryEffectsForUser',
+)(function* (input: {
 	env: InboundEffectsEnv
 	userId: OwnerId
 	now?: Date
 	limit?: number
 }) {
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	if (input.userId !== systemEmailOwnerId) {
 		const authority = createUserInboundDeliveryAuthority({
 			env: input.env,
@@ -347,59 +387,74 @@ export async function reconcileInboundDeliveryEffectsForUser(input: {
 		})
 		let processed = 0
 		let errors = 0
-		const due = await authority.listDueEffects(now, input.limit)
+		const due = yield* authority.listDueEffects(now, input.limit)
 		// Due deliveries are independent; process a few at once so one slow
 		// subscription handler does not serialize the whole backlog.
-		await forEachWithConcurrency(
+		yield* Effect.forEach(
 			due.deliveries,
-			reconciliationEffectConcurrency,
-			async (delivery) => {
-				try {
-					await processInboundDeliveryEffects({
-						env: input.env,
-						userId: input.userId,
-						deliveryId: delivery.deliveryId,
-						now: input.now,
-					})
-					processed += 1
-				} catch (error) {
-					errors += 1
-					console.warn(
-						'inbound-email-effect-reconciliation-failed',
-						input.userId,
-						delivery.deliveryId,
-						error,
+			(delivery) =>
+				Effect.gen(function* () {
+					yield* Effect.gen(function* () {
+						yield* processInboundDeliveryEffects({
+							env: input.env,
+							userId: input.userId,
+							deliveryId: delivery.deliveryId,
+							now: input.now,
+						})
+						processed += 1
+					}).pipe(
+						Effect.catchCause((cause) =>
+							Effect.sync(() => {
+								const error = Cause.squash(cause)
+
+								errors += 1
+								console.warn(
+									'inbound-email-effect-reconciliation-failed',
+									input.userId,
+									delivery.deliveryId,
+									error,
+								)
+							}),
+						),
 					)
-				}
-			},
+				}),
+			{ concurrency: reconciliationEffectConcurrency, discard: true },
 		)
 		return { processed, errors }
 	}
-	const rows = await listDueSystemInboundEffects({
-		db: input.env.APP_DB,
-		now,
-		limit: input.limit ?? 20,
-	})
+	const rows = yield* legacy('listDueSystemInboundEffects', () =>
+		listDueSystemInboundEffects({
+			db: input.env.APP_DB,
+			now,
+			limit: input.limit ?? 20,
+		}),
+	)
 	let processed = 0
 	let errors = 0
 	for (const row of rows) {
-		try {
-			await processInboundDeliveryEffects({
+		yield* Effect.gen(function* () {
+			yield* processInboundDeliveryEffects({
 				env: input.env,
 				userId: input.userId,
 				deliveryId: row.id,
 				now: input.now,
 			})
 			processed += 1
-		} catch (error) {
-			errors += 1
-			console.warn(
-				'inbound-email-effect-reconciliation-failed',
-				input.userId,
-				row.id,
-				error,
-			)
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(cause)
+
+					errors += 1
+					console.warn(
+						'inbound-email-effect-reconciliation-failed',
+						input.userId,
+						row.id,
+						error,
+					)
+				}),
+			),
+		)
 	}
 	return { processed, errors }
-}
+})

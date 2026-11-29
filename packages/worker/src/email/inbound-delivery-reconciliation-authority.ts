@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { outboundCause, r2 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { emailRawMimeKey } from './blob-keys.ts'
 import {
@@ -10,31 +14,35 @@ import { getInternalEmailMessageById } from './mailbox-internal-read.ts'
 
 const staleBatchSize = 20
 
-async function recoverCommittedDelivery(input: {
+const recoverCommittedDelivery = Effect.fn(
+	'inbound-delivery-reconciliation-authority.recoverCommittedDelivery',
+)(function* (input: {
 	env: UserInboundDeliveryAuthorityEnv & { EMAIL_BLOBS: R2Bucket }
 	userId: OwnerId
 	deliveryId: string
 	now: Date
 }) {
 	const authority = createUserInboundDeliveryAuthority(input)
-	const delivery = await authority.get(input.deliveryId)
+	const delivery = yield* authority.get(input.deliveryId)
 	if (!delivery) return false
-	const message = await getInternalEmailMessageById({
+	const message = yield* getInternalEmailMessageById({
 		env: input.env,
 		ownerId: input.userId,
 		messageId: delivery.messageId,
 	})
-	if (!message?.rawMimeKey) return false
-	if (
-		message.rawMimeKey !== emailRawMimeKey(input.userId, delivery.messageId)
-	) {
-		throw new Error(
-			'Inbound message raw MIME key is outside its user namespace.',
+	const rawMimeKey = message?.rawMimeKey
+	if (!rawMimeKey) return false
+	if (rawMimeKey !== emailRawMimeKey(input.userId, delivery.messageId)) {
+		return yield* Effect.fail(
+			new Error('Inbound message raw MIME key is outside its user namespace.'),
 		)
 	}
-	const object = await input.env.EMAIL_BLOBS.get(message.rawMimeKey)
+	const object = yield* r2(
+		'inbound-delivery-reconciliation-authority.recoverCommittedDelivery.blobs-get',
+		() => input.env.EMAIL_BLOBS.get(rawMimeKey),
+	).pipe(Effect.mapError(outboundCause))
 	if (!object) return false
-	const claim = await authority.claimStorage(
+	const claim = yield* authority.claimStorage(
 		delivery,
 		delivery.expectedAttachmentCount ?? 0,
 		delivery.usageStartedAt,
@@ -43,12 +51,14 @@ async function recoverCommittedDelivery(input: {
 	if (!claim.claimed) return claim.delivery?.state === 'received'
 	const storageLease = claim.delivery.storageLease
 	if (!storageLease) {
-		throw new InboundDeliveryLeaseLostError(
-			'Recovered inbound delivery has no storage lease.',
+		return yield* Effect.fail(
+			new InboundDeliveryLeaseLostError(
+				'Recovered inbound delivery has no storage lease.',
+			),
 		)
 	}
-	try {
-		await authority.receive({
+	return yield* Effect.gen(function* () {
+		yield* authority.receive({
 			delivery: claim.delivery,
 			usageDurationMs: claim.delivery.usageStartedAt
 				? input.now.getTime() - Date.parse(claim.delivery.usageStartedAt)
@@ -58,41 +68,56 @@ async function recoverCommittedDelivery(input: {
 			now: input.now,
 		})
 		return true
-	} catch (error) {
-		await authority
-			.releaseStorage(claim.delivery, input.now)
-			.catch(() => undefined)
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
 
-export async function reconcileUserStaleInboundDeliveries(input: {
+				yield* authority.releaseStorage(claim.delivery, input.now).pipe(
+					Effect.catchCause(() =>
+						Effect.sync(() => {
+							return undefined
+						}),
+					),
+				)
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
+
+export const reconcileUserStaleInboundDeliveries = Effect.fn(
+	'inbound-delivery-reconciliation-authority.reconcileUserStaleInboundDeliveries',
+)(function* (input: {
 	env: UserInboundDeliveryAuthorityEnv & { EMAIL_BLOBS: R2Bucket }
 	userId: OwnerId
 	now?: Date
 	deadlineMs?: number
 }) {
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const authority = createUserInboundDeliveryAuthority(input)
-	const due = await authority.listDueStale(now, staleBatchSize)
+	const due = yield* authority.listDueStale(now, staleBatchSize)
 	const staleBefore = new Date(now.getTime() - mailboxStaleInboundDeliveryAgeMs)
 	let recovered = 0
 	let cleaned = 0
 	let budgetExhausted = false
 	for (const snapshot of due.deliveries) {
-		if (input.deadlineMs != null && Date.now() >= input.deadlineMs) {
+		if (
+			input.deadlineMs != null &&
+			(yield* Clock.currentTimeMillis) >= input.deadlineMs
+		) {
 			budgetExhausted = true
 			break
 		}
-		const message = await getInternalEmailMessageById({
+		const message = yield* getInternalEmailMessageById({
 			env: input.env,
 			ownerId: input.userId,
 			messageId: snapshot.messageId,
 		})
 		if (message) {
-			try {
+			yield* Effect.gen(function* () {
 				if (
-					await recoverCommittedDelivery({
+					yield* recoverCommittedDelivery({
 						env: input.env,
 						userId: input.userId,
 						deliveryId: snapshot.deliveryId,
@@ -101,22 +126,32 @@ export async function reconcileUserStaleInboundDeliveries(input: {
 				) {
 					recovered += 1
 				} else {
-					await authority.deferReconciliation(snapshot.deliveryId, now)
+					yield* authority.deferReconciliation(snapshot.deliveryId, now)
 				}
-			} catch (error) {
-				console.warn(
-					'inbound-email-partial-delivery-recovery-failed',
-					snapshot.deliveryId,
-					error,
-				)
-				await authority
-					.deferReconciliation(snapshot.deliveryId, now)
-					.catch(() => undefined)
-			}
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						const error = Cause.squash(cause)
+
+						console.warn(
+							'inbound-email-partial-delivery-recovery-failed',
+							snapshot.deliveryId,
+							error,
+						)
+						yield* authority.deferReconciliation(snapshot.deliveryId, now).pipe(
+							Effect.catchCause(() =>
+								Effect.sync(() => {
+									return undefined
+								}),
+							),
+						)
+					}),
+				),
+			)
 			continue
 		}
 
-		const claim = await authority.claimCleanup({
+		const claim = yield* authority.claimCleanup({
 			deliveryId: snapshot.deliveryId,
 			expectedState: snapshot.state,
 			expectedUpdatedAt: snapshot.updatedAt,
@@ -124,13 +159,13 @@ export async function reconcileUserStaleInboundDeliveries(input: {
 			now,
 		})
 		if (claim.status !== 'claimed') continue
-		const racedMessage = await getInternalEmailMessageById({
+		const racedMessage = yield* getInternalEmailMessageById({
 			env: input.env,
 			ownerId: input.userId,
 			messageId: snapshot.messageId,
 		})
 		if (racedMessage) {
-			await authority.releaseCleanup(
+			yield* authority.releaseCleanup(
 				snapshot.deliveryId,
 				claim.delivery.cleanupLease!,
 				now,
@@ -138,17 +173,26 @@ export async function reconcileUserStaleInboundDeliveries(input: {
 			continue
 		}
 		let outcome: 'deleted' | 'delete-failed' = 'deleted'
-		try {
-			await input.env.EMAIL_BLOBS.delete(snapshot.rawMimeKey)
-		} catch (error) {
-			outcome = 'delete-failed'
-			console.warn(
-				'inbound-email-orphan-blob-delete-failed',
-				snapshot.rawMimeKey,
-				error,
-			)
-		}
-		const finalized = await authority.markOrphanCleaned({
+		yield* Effect.gen(function* () {
+			yield* r2(
+				'inbound-delivery-reconciliation-authority.reconcileUserStaleInboundDeliveries.blobs-delete',
+				() => input.env.EMAIL_BLOBS.delete(snapshot.rawMimeKey),
+			).pipe(Effect.mapError(outboundCause))
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(cause)
+
+					outcome = 'delete-failed'
+					console.warn(
+						'inbound-email-orphan-blob-delete-failed',
+						snapshot.rawMimeKey,
+						error,
+					)
+				}),
+			),
+		)
+		const finalized = yield* authority.markOrphanCleaned({
 			deliveryId: snapshot.deliveryId,
 			cleanupLease: claim.delivery.cleanupLease!,
 			outcome,
@@ -163,15 +207,17 @@ export async function reconcileUserStaleInboundDeliveries(input: {
 		cleaned,
 		...(budgetExhausted ? { budgetExhausted: true as const } : {}),
 	}
-}
+})
 
-export async function pruneUserExpiredInboundDedupePointers(input: {
+export const pruneUserExpiredInboundDedupePointers = Effect.fn(
+	'inbound-delivery-reconciliation-authority.pruneUserExpiredInboundDedupePointers',
+)(function* (input: {
 	env: UserInboundDeliveryAuthorityEnv
 	userId: OwnerId
 	now?: Date
 	limit?: number
 }) {
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const authority = createUserInboundDeliveryAuthority(input)
-	return await authority.pruneExpiredDedupe(now, input.limit)
-}
+	return yield* authority.pruneExpiredDedupe(now, input.limit)
+})

@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { systemEmailOwnerId } from './email-owner.ts'
@@ -19,7 +22,9 @@ export type InboundDueOwnersHealth = {
 	oldestDueAt: string | null
 }
 
-export async function hintInboundDueOwner(input: {
+export const hintInboundDueOwner = Effect.fn(
+	'inbound-due-owners.hintInboundDueOwner',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	dueAt: string
@@ -27,10 +32,13 @@ export async function hintInboundDueOwner(input: {
 	now?: Date
 }) {
 	if (input.userId === systemEmailOwnerId) return
-	const now = input.now ?? new Date()
-	await input.db
-		.prepare(
-			`INSERT INTO email_inbound_due_owners (
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	yield* d1(
+		'inbound-due-owners.hintInboundDueOwner.run-email_inbound_due_owners',
+		() =>
+			input.db
+				.prepare(
+					`INSERT INTO email_inbound_due_owners (
 				user_id, due_at, reason, attempt_count, last_error, updated_at
 			) VALUES (?, ?, ?, 0, NULL, ?)
 			ON CONFLICT(user_id) DO UPDATE SET
@@ -41,12 +49,15 @@ export async function hintInboundDueOwner(input: {
 					ELSE email_inbound_due_owners.reason
 				END,
 				updated_at = excluded.updated_at`,
-		)
-		.bind(input.userId, input.dueAt, input.reason, now.toISOString())
-		.run()
-}
+				)
+				.bind(input.userId, input.dueAt, input.reason, now.toISOString())
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function replaceInboundDueOwnerHint(input: {
+export const replaceInboundDueOwnerHint = Effect.fn(
+	'inbound-due-owners.replaceInboundDueOwnerHint',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	dueAt: string | null
@@ -55,16 +66,23 @@ export async function replaceInboundDueOwnerHint(input: {
 }) {
 	if (input.userId === systemEmailOwnerId) return
 	if (input.dueAt == null) {
-		await input.db
-			.prepare(`DELETE FROM email_inbound_due_owners WHERE user_id = ?`)
-			.bind(input.userId)
-			.run()
+		yield* d1(
+			'inbound-due-owners.replaceInboundDueOwnerHint.run-email_inbound_due_owners',
+			() =>
+				input.db
+					.prepare(`DELETE FROM email_inbound_due_owners WHERE user_id = ?`)
+					.bind(input.userId)
+					.run(),
+		).pipe(Effect.mapError(outboundCause))
 		return
 	}
-	const now = input.now ?? new Date()
-	await input.db
-		.prepare(
-			`INSERT INTO email_inbound_due_owners (
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	yield* d1(
+		'inbound-due-owners.replaceInboundDueOwnerHint.run-email_inbound_due_owners',
+		() =>
+			input.db
+				.prepare(
+					`INSERT INTO email_inbound_due_owners (
 				user_id, due_at, reason, attempt_count, last_error, updated_at
 			) VALUES (?, ?, ?, 0, NULL, ?)
 			ON CONFLICT(user_id) DO UPDATE SET
@@ -73,95 +91,117 @@ export async function replaceInboundDueOwnerHint(input: {
 				attempt_count = 0,
 				last_error = NULL,
 				updated_at = excluded.updated_at`,
-		)
-		.bind(input.userId, input.dueAt, input.reason, now.toISOString())
-		.run()
-}
+				)
+				.bind(input.userId, input.dueAt, input.reason, now.toISOString())
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function listDueInboundOwners(input: {
+export const listDueInboundOwners = Effect.fn(
+	'inbound-due-owners.listDueInboundOwners',
+)(function* (input: {
 	db: D1Database
 	now?: Date
 	limit?: number
-}): Promise<Array<InboundDueOwner>> {
-	const rows = await input.db
-		.prepare(
-			`SELECT user_id, due_at, reason, attempt_count
+}): Effect.fn.Return<Array<InboundDueOwner>, unknown> {
+	const nowIso = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
+	const rows = yield* d1(
+		'inbound-due-owners.listDueInboundOwners.all-email_inbound_due_owners',
+		() =>
+			input.db
+				.prepare(
+					`SELECT user_id, due_at, reason, attempt_count
 			FROM email_inbound_due_owners
 			WHERE due_at <= ?
 			ORDER BY due_at ASC, user_id ASC
 			LIMIT ?`,
-		)
-		.bind(
-			(input.now ?? new Date()).toISOString(),
-			input.limit ?? inboundDueOwnerBatchSize,
-		)
-		.all<{
-			user_id: OwnerId
-			due_at: string
-			reason: string
-			attempt_count: number
-		}>()
+				)
+				.bind(nowIso, input.limit ?? inboundDueOwnerBatchSize)
+				.all<{
+					user_id: OwnerId
+					due_at: string
+					reason: string
+					attempt_count: number
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (rows.results ?? []).map((row) => ({
 		userId: row.user_id,
 		dueAt: row.due_at,
 		reason: row.reason,
 		attemptCount: Number(row.attempt_count),
 	}))
-}
+})
 
-export async function deferInboundDueOwner(input: {
+export const deferInboundDueOwner = Effect.fn(
+	'inbound-due-owners.deferInboundDueOwner',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	error: unknown
 	now?: Date
 }) {
-	const now = input.now ?? new Date()
-	await input.db
-		.prepare(
-			`UPDATE email_inbound_due_owners
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	yield* d1(
+		'inbound-due-owners.deferInboundDueOwner.run-email_inbound_due_owners',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE email_inbound_due_owners
 			SET due_at = ?, attempt_count = attempt_count + 1,
 				last_error = ?, updated_at = ?
 			WHERE user_id = ?`,
-		)
-		.bind(
-			new Date(now.getTime() + inboundDueOwnerFailureDelayMs).toISOString(),
-			getErrorMessage(input.error).slice(0, 1000),
-			now.toISOString(),
-			input.userId,
-		)
-		.run()
-}
+				)
+				.bind(
+					new Date(now.getTime() + inboundDueOwnerFailureDelayMs).toISOString(),
+					getErrorMessage(input.error).slice(0, 1000),
+					now.toISOString(),
+					input.userId,
+				)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function loadInboundDueOwnersHealth(input: {
+export const loadInboundDueOwnersHealth = Effect.fn(
+	'inbound-due-owners.loadInboundDueOwnersHealth',
+)(function* (input: {
 	db: D1Database
 	now?: Date
-}): Promise<InboundDueOwnersHealth> {
-	const row = await input.db
-		.prepare(
-			`SELECT
+}): Effect.fn.Return<InboundDueOwnersHealth, unknown> {
+	const nowIso = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
+	const row = yield* d1(
+		'inbound-due-owners.loadInboundDueOwnersHealth.first-email_inbound_due_owners',
+		() =>
+			input.db
+				.prepare(
+					`SELECT
 				COUNT(*) AS pending_owners,
 				COALESCE(SUM(CASE WHEN due_at <= ? THEN 1 ELSE 0 END), 0) AS due_owners,
 				MIN(due_at) AS oldest_due_at
 			FROM email_inbound_due_owners`,
-		)
-		.bind((input.now ?? new Date()).toISOString())
-		.first<{
-			pending_owners: number
-			due_owners: number
-			oldest_due_at: string | null
-		}>()
+				)
+				.bind(nowIso)
+				.first<{
+					pending_owners: number
+					due_owners: number
+					oldest_due_at: string | null
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		pendingOwners: Number(row?.pending_owners ?? 0),
 		dueOwners: Number(row?.due_owners ?? 0),
 		oldestDueAt: row?.oldest_due_at ?? null,
 	}
-}
+})
 
 export function getMailboxInboundDueAt(
 	sql: SqlStorage,
-	now?: Date,
+	now: Date,
 ): string | null {
-	const nowMs = (now ?? new Date()).getTime()
+	const nowMs = now.getTime()
 	const candidates: Array<string> = []
 	const stale = sql
 		.exec<{

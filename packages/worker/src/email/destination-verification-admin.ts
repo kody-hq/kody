@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	loadAdminUserByTarget,
 	loadAdminUserRowByStableUserId,
@@ -30,89 +33,124 @@ export class AdminEmailDestinationVerificationError extends Error {
  * Operator unblock for destination verification when mail never arrives
  * (strict DMARC receivers, silent provider drops). Audited by the caller.
  */
-export async function markAdminEmailDestinationVerified(input: {
+export const markAdminEmailDestinationVerified = Effect.fn(
+	'destination-verification-admin.markAdminEmailDestinationVerified',
+)(function* (input: {
 	db: D1Database
 	target: AdminUserTarget
 	destinationEmail: string
 	now?: Date
-}): Promise<{
-	user: AdminUserListItem
-	destination: EmailNotificationDestination
-}> {
+}): Effect.fn.Return<
+	{
+		user: AdminUserListItem
+		destination: EmailNotificationDestination
+	},
+	unknown
+> {
 	const destinationEmail = normalizeEmailAddress(input.destinationEmail)
 	if (!destinationEmail) {
-		throw new AdminEmailDestinationVerificationError(
-			'invalid_email',
-			'Enter a valid destination email address.',
+		return yield* Effect.fail(
+			new AdminEmailDestinationVerificationError(
+				'invalid_email',
+				'Enter a valid destination email address.',
+			),
 		)
 	}
 
-	const existing = await loadAdminUserByTarget(input.db, input.target)
+	const existing = yield* legacy('loadAdminUserByTarget', () =>
+		loadAdminUserByTarget(input.db, input.target),
+	)
 	if (!existing) {
-		throw new AdminEmailDestinationVerificationError(
-			'not_found',
-			'User not found.',
+		return yield* Effect.fail(
+			new AdminEmailDestinationVerificationError(
+				'not_found',
+				'User not found.',
+			),
 		)
 	}
-	const existingRow = await loadAdminUserRowByStableUserId(
-		input.db,
-		existing.stableUserId,
+	const existingRow = yield* legacy('loadAdminUserRowByStableUserId', () =>
+		loadAdminUserRowByStableUserId(input.db, existing.stableUserId),
 	)
 	if (!existingRow) {
-		throw new AdminEmailDestinationVerificationError(
-			'not_found',
-			'User not found.',
+		return yield* Effect.fail(
+			new AdminEmailDestinationVerificationError(
+				'not_found',
+				'User not found.',
+			),
 		)
 	}
-	await assertAccountWritableDb(input.db, existing.stableUserId)
+	yield* legacy('assertAccountWritableDb', () =>
+		assertAccountWritableDb(input.db, existing.stableUserId),
+	)
 
-	const row = await input.db
-		.prepare(
-			`SELECT id, email, verified_at, is_default
+	const row = yield* d1(
+		'destination-verification-admin.markAdminEmailDestinationVerified.first-email_notification_destinations',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id, email, verified_at, is_default
 			 FROM email_notification_destinations
 			 WHERE user_id = ? AND lower(email) = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(existingRow.id, destinationEmail)
-		.first<{
-			id: string
-			email: string
-			verified_at: string | null
-			is_default: number
-		}>()
+				)
+				.bind(existingRow.id, destinationEmail)
+				.first<{
+					id: string
+					email: string
+					verified_at: string | null
+					is_default: number
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) {
-		throw new AdminEmailDestinationVerificationError(
-			'not_found',
-			'Email destination was not found for that account.',
+		return yield* Effect.fail(
+			new AdminEmailDestinationVerificationError(
+				'not_found',
+				'Email destination was not found for that account.',
+			),
 		)
 	}
 	if (row.verified_at) {
-		throw new AdminEmailDestinationVerificationError(
-			'already_verified',
-			'That email destination is already verified.',
+		return yield* Effect.fail(
+			new AdminEmailDestinationVerificationError(
+				'already_verified',
+				'That email destination is already verified.',
+			),
 		)
 	}
 
-	const destination = await markEmailNotificationDestinationVerified({
+	const destination = yield* markEmailNotificationDestinationVerified({
 		db: input.db,
 		destinationId: row.id,
 		userId: existingRow.id,
 		now: input.now,
 	})
 	if (!destination) {
-		throw new AdminEmailDestinationVerificationError(
-			'not_found',
-			'Email destination was not found for that account.',
+		return yield* Effect.fail(
+			new AdminEmailDestinationVerificationError(
+				'not_found',
+				'Email destination was not found for that account.',
+			),
 		)
 	}
 
-	await input.db
-		.prepare(
-			`DELETE FROM pending_email_destination_verifications
+	yield* d1(
+		'destination-verification-admin.markAdminEmailDestinationVerified.run-pending_email_destination_verifications',
+		() =>
+			input.db
+				.prepare(
+					`DELETE FROM pending_email_destination_verifications
 			 WHERE destination_id = ?`,
+				)
+				.bind(row.id)
+				.run(),
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(
+			Effect.catchCause(() =>
+				Effect.sync(() => {
+					return undefined
+				}),
+			),
 		)
-		.bind(row.id)
-		.run()
-		.catch(() => undefined)
 
 	return { user: existing, destination }
-}
+})

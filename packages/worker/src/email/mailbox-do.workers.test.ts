@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
@@ -179,36 +180,42 @@ test('Mailbox upserts, reads, searches, isolates owners, and stays idempotent', 
 
 	// Cross-user ownerId and forged blob keys must be rejected.
 	await runInDurableObject(stubA, async (instance: Mailbox) => {
-		await assertMailboxThrows(/ownerId mismatch/, () =>
-			instance.upsertMessageGraph({
-				ownerId: ownerB,
-				message: baseMessage(ownerA, { id: 'cross-user' }),
-			}),
-		)
-		await assertMailboxThrows(/rawMimeKey must equal/, () =>
-			instance.upsertMessageGraph({
-				ownerId: ownerA,
-				message: baseMessage(ownerA, {
-					id: 'bad-key',
-					rawMimeKey: emailRawMimeKey(ownerB, 'bad-key'),
+		await runEdge(
+			assertMailboxThrows(/ownerId mismatch/, () =>
+				instance.upsertMessageGraph({
+					ownerId: ownerB,
+					message: baseMessage(ownerA, { id: 'cross-user' }),
 				}),
-			}),
+			),
 		)
-		await assertMailboxThrows(/storageKey must equal/, () =>
-			instance.upsertMessageGraph({
-				ownerId: ownerA,
-				message: baseMessage(ownerA, { id: 'bad-att-msg' }),
-				attachments: [
-					baseAttachment(ownerA, 'bad-att-msg', {
-						id: 'bad-att',
-						storageKey: emailAttachmentBlobKey(
-							ownerB,
-							'bad-att-msg',
-							'bad-att',
-						),
+		await runEdge(
+			assertMailboxThrows(/rawMimeKey must equal/, () =>
+				instance.upsertMessageGraph({
+					ownerId: ownerA,
+					message: baseMessage(ownerA, {
+						id: 'bad-key',
+						rawMimeKey: emailRawMimeKey(ownerB, 'bad-key'),
 					}),
-				],
-			}),
+				}),
+			),
+		)
+		await runEdge(
+			assertMailboxThrows(/storageKey must equal/, () =>
+				instance.upsertMessageGraph({
+					ownerId: ownerA,
+					message: baseMessage(ownerA, { id: 'bad-att-msg' }),
+					attachments: [
+						baseAttachment(ownerA, 'bad-att-msg', {
+							id: 'bad-att',
+							storageKey: emailAttachmentBlobKey(
+								ownerB,
+								'bad-att-msg',
+								'bad-att',
+							),
+						}),
+					],
+				}),
+			),
 		)
 	})
 })
@@ -482,23 +489,31 @@ test('Mailbox delivery status, delivery-event dedupe and stale replays, export p
 
 	const stub = stubFor(userId)
 	await runInDurableObject(stub, async (instance: Mailbox) => {
-		await assertMailboxThrows(/export cursor is invalid/, () =>
-			instance.exportMailbox({ pageSize: 1, startAfter: 'not-a-cursor' }),
+		await runEdge(
+			assertMailboxThrows(/export cursor is invalid/, () =>
+				instance.exportMailbox({ pageSize: 1, startAfter: 'not-a-cursor' }),
+			),
 		)
-		await assertMailboxThrows(/list cursor is invalid/, () =>
-			instance.listMessages({ limit: 1, cursor: '%%%' }),
+		await runEdge(
+			assertMailboxThrows(/list cursor is invalid/, () =>
+				instance.listMessages({ limit: 1, cursor: '%%%' }),
+			),
 		)
-		await assertMailboxThrows(/blob-reference cursor is invalid/, () =>
-			instance.listBlobReferences({ pageSize: 1, startAfter: 'bad' }),
+		await runEdge(
+			assertMailboxThrows(/blob-reference cursor is invalid/, () =>
+				instance.listBlobReferences({ pageSize: 1, startAfter: 'bad' }),
+			),
 		)
-		await assertMailboxThrows(/canonical ISO-8601/, () =>
-			instance.upsertMessageGraph({
-				ownerId: userId,
-				message: baseMessage(userId, {
-					id: 'bad-iso',
-					createdAt: '2026-07-01T12:00:00Z',
+		await runEdge(
+			assertMailboxThrows(/canonical ISO-8601/, () =>
+				instance.upsertMessageGraph({
+					ownerId: userId,
+					message: baseMessage(userId, {
+						id: 'bad-iso',
+						createdAt: '2026-07-01T12:00:00Z',
+					}),
 				}),
-			}),
+			),
 		)
 	})
 
@@ -613,11 +628,15 @@ test('Mailbox upsertDeliveryEvents validates bounds, owns batch, and arms retent
 			}),
 	)
 	await runInDurableObject(stub, async (instance: Mailbox, state) => {
-		await assertMailboxThrows(/events must be non-empty/, () =>
-			instance.upsertDeliveryEvents({ ownerId: userId, events: [] }),
+		await runEdge(
+			assertMailboxThrows(/events must be non-empty/, () =>
+				instance.upsertDeliveryEvents({ ownerId: userId, events: [] }),
+			),
 		)
-		await assertMailboxThrows(/exceed max of/, () =>
-			instance.upsertDeliveryEvents({ ownerId: userId, events: tooMany }),
+		await runEdge(
+			assertMailboxThrows(/exceed max of/, () =>
+				instance.upsertDeliveryEvents({ ownerId: userId, events: tooMany }),
+			),
 		)
 		await state.storage.deleteAlarm()
 	})
@@ -688,37 +707,41 @@ test('Mailbox upsertDeliveryEvents validates bounds, owns batch, and arms retent
 
 	const beforeCount = (await mailbox.countMailbox()).deliveryEvents
 	await runInDurableObject(stub, async (instance: Mailbox) => {
-		await assertMailboxThrows(/ownerId mismatch/, () =>
-			instance.upsertDeliveryEvents({
-				ownerId: otherUserId,
-				events: [
-					baseDeliveryEvent({
-						id: 'batch-evt-other',
-						messageId: message.id,
-						eventType: 'sent',
-					}),
-				],
-			}),
+		await runEdge(
+			assertMailboxThrows(/ownerId mismatch/, () =>
+				instance.upsertDeliveryEvents({
+					ownerId: otherUserId,
+					events: [
+						baseDeliveryEvent({
+							id: 'batch-evt-other',
+							messageId: message.id,
+							eventType: 'sent',
+						}),
+					],
+				}),
+			),
 		)
 		// A mid-batch validation failure rolls back prior writes.
-		await assertMailboxThrows(/canonical ISO-8601/, () =>
-			instance.upsertDeliveryEvents({
-				ownerId: userId,
-				events: [
-					baseDeliveryEvent({
-						id: 'batch-txn-ok',
-						messageId: message.id,
-						eventType: 'delivered',
-						createdAt: '2026-07-02T12:00:00.000Z',
-					}),
-					baseDeliveryEvent({
-						id: 'batch-txn-bad',
-						messageId: message.id,
-						eventType: 'delivered',
-						createdAt: '2026-07-02T12:00:00Z',
-					}),
-				],
-			}),
+		await runEdge(
+			assertMailboxThrows(/canonical ISO-8601/, () =>
+				instance.upsertDeliveryEvents({
+					ownerId: userId,
+					events: [
+						baseDeliveryEvent({
+							id: 'batch-txn-ok',
+							messageId: message.id,
+							eventType: 'delivered',
+							createdAt: '2026-07-02T12:00:00.000Z',
+						}),
+						baseDeliveryEvent({
+							id: 'batch-txn-bad',
+							messageId: message.id,
+							eventType: 'delivered',
+							createdAt: '2026-07-02T12:00:00Z',
+						}),
+					],
+				}),
+			),
 		)
 	})
 	expect((await mailbox.countMailbox()).deliveryEvents).toBe(beforeCount)
@@ -742,8 +765,10 @@ test('Mailbox restore state is owner-bound and gates normal reads and writes', a
 	const stub = stubFor(ownerId)
 
 	await runInDurableObject(stub, async (instance: Mailbox) => {
-		await assertMailboxThrows(/ownerId mismatch/, () =>
-			instance.inspectRestoreState({ ownerId: otherOwnerId }),
+		await runEdge(
+			assertMailboxThrows(/ownerId mismatch/, () =>
+				instance.inspectRestoreState({ ownerId: otherOwnerId }),
+			),
 		)
 	})
 	await mailbox.beginRestore({ ownerId })
@@ -755,23 +780,29 @@ test('Mailbox restore state is owner-bound and gates normal reads and writes', a
 		messages: 1,
 	})
 	await runInDurableObject(stub, async (instance: Mailbox) => {
-		await assertMailboxThrows(/restore is in progress/, () =>
-			instance.getMessage({ messageId: message.id }),
+		await runEdge(
+			assertMailboxThrows(/restore is in progress/, () =>
+				instance.getMessage({ messageId: message.id }),
+			),
 		)
-		await assertMailboxThrows(/restore is in progress/, () =>
-			instance.upsertMessageGraph({
-				ownerId,
-				message: { ...message, updatedAt: '2026-07-01T12:00:01.000Z' },
-			}),
-		)
-		await assertMailboxThrows(/restore is in progress/, () =>
-			instance.upsertDeliveryEvent({
-				ownerId,
-				event: baseDeliveryEvent({
-					id: 'restore-gated-event',
-					messageId: message.id,
+		await runEdge(
+			assertMailboxThrows(/restore is in progress/, () =>
+				instance.upsertMessageGraph({
+					ownerId,
+					message: { ...message, updatedAt: '2026-07-01T12:00:01.000Z' },
 				}),
-			}),
+			),
+		)
+		await runEdge(
+			assertMailboxThrows(/restore is in progress/, () =>
+				instance.upsertDeliveryEvent({
+					ownerId,
+					event: baseDeliveryEvent({
+						id: 'restore-gated-event',
+						messageId: message.id,
+					}),
+				}),
+			),
 		)
 	})
 

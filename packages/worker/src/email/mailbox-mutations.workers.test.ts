@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
@@ -81,7 +82,7 @@ test('Mailbox mutation RPCs: owner bind, accepted/missing/stale updates', async 
 				}),
 		]
 		for (const call of crossOwnerCalls) {
-			await assertMailboxThrows(/ownerId mismatch/, call)
+			await runEdge(assertMailboxThrows(/ownerId mismatch/, call))
 		}
 	})
 

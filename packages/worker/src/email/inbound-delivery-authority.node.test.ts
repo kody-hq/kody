@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { buildInboundDelivery } from './inbound-delivery.ts'
@@ -29,15 +30,17 @@ function authorityFor(
 const now = new Date('2026-08-02T12:00:00.000Z')
 
 async function createDelivery(userId: string, now: Date) {
-	return await buildInboundDelivery({
-		userId: ownerIdFromStored(userId),
-		inboxId: 'inbox-1',
-		recipient: 'owner@example.com',
-		envelopeFrom: 'sender@example.com',
-		rawMime: 'From: sender@example.com\r\n\r\nhello',
-		quotaDay: '2026-08-02',
-		now,
-	})
+	return await runEdge(
+		buildInboundDelivery({
+			userId: ownerIdFromStored(userId),
+			inboxId: 'inbox-1',
+			recipient: 'owner@example.com',
+			envelopeFrom: 'sender@example.com',
+			rawMime: 'From: sender@example.com\r\n\r\nhello',
+			quotaDay: '2026-08-02',
+			now,
+		}),
+	)
 }
 
 test('dedupe claim precedes UserMeter on Mailbox retry', async () => {
@@ -95,10 +98,10 @@ test('dedupe claim precedes UserMeter on Mailbox retry', async () => {
 	const authority = authorityFor(userId, { mailbox, meter, db: { prepare } })
 
 	await expect(
-		authority.charge({ delivery, plan: 'pro', limit: 100, now }),
+		runEdge(authority.charge({ delivery, plan: 'pro', limit: 100, now })),
 	).rejects.toThrow('injected Mailbox insert failure')
 	await expect(
-		authority.charge({ delivery, plan: 'pro', limit: 100, now }),
+		runEdge(authority.charge({ delivery, plan: 'pro', limit: 100, now })),
 	).resolves.toEqual({ delivery, charged: true })
 
 	expect(order).toEqual([
@@ -133,12 +136,14 @@ test('commitInboundMessageGraph forwards the active storage lease to one owner M
 	const message = { id: delivery.messageId, direction: 'inbound' } as never
 	const attachments = [{ id: 'attachment-1' }] as never
 
-	await authority.commitInboundMessageGraph({
-		delivery,
-		thread,
-		message,
-		attachments,
-	})
+	await runEdge(
+		authority.commitInboundMessageGraph({
+			delivery,
+			thread,
+			message,
+			attachments,
+		}),
+	)
 
 	expect(commitInboundMessageGraph).toHaveBeenCalledWith({
 		ownerId: userId,
@@ -154,12 +159,14 @@ test('commitInboundMessageGraph forwards the active storage lease to one owner M
 test('commitInboundMessageGraph rejects a delivery without an active lease', async () => {
 	const userId = ownerIdFromStored('user-3')
 	await expect(
-		authorityFor(userId).commitInboundMessageGraph({
-			delivery: await createDelivery(userId, now),
-			thread: {} as never,
-			message: {} as never,
-			attachments: [],
-		}),
+		runEdge(
+			authorityFor(userId).commitInboundMessageGraph({
+				delivery: await createDelivery(userId, now),
+				thread: {} as never,
+				message: {} as never,
+				attachments: [],
+			}),
+		),
 	).rejects.toThrow('active storage lease')
 })
 

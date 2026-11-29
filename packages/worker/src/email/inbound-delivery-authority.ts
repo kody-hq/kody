@@ -1,3 +1,11 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	buildEntitlementUpgradeHint,
@@ -130,78 +138,89 @@ export type UserInboundSubscriptionEffectFailInput = {
 }
 
 export type UserInboundDeliveryAuthority = {
-	get: (deliveryId: string) => Promise<InboundDelivery | null>
-	getWindow: (fingerprint: string, now: Date) => Promise<InboundDelivery | null>
+	get: (deliveryId: string) => Effect.Effect<InboundDelivery | null, unknown>
+	getWindow: (
+		fingerprint: string,
+		now: Date,
+	) => Effect.Effect<InboundDelivery | null, unknown>
 	claimWindow: (
 		delivery: InboundDelivery,
 		now: Date,
-	) => Promise<InboundDelivery>
+	) => Effect.Effect<InboundDelivery, unknown>
 	charge: (
 		input: UserInboundDeliveryChargeInput,
-	) => Promise<UserInboundDeliveryChargeResult>
+	) => Effect.Effect<UserInboundDeliveryChargeResult, unknown>
 	claimStorage: (
 		delivery: InboundDelivery,
 		expectedAttachmentCount: number,
 		usageStartedAt?: string,
 		now?: Date,
-	) => Promise<UserInboundDeliveryStorageClaimResult>
-	releaseStorage: (delivery: InboundDelivery, now?: Date) => Promise<void>
+	) => Effect.Effect<UserInboundDeliveryStorageClaimResult, unknown>
+	releaseStorage: (
+		delivery: InboundDelivery,
+		now?: Date,
+	) => Effect.Effect<void, unknown>
 	reject: (
 		delivery: InboundDelivery,
 		reason: string,
 		now?: Date,
-	) => Promise<InboundDelivery | null>
-	receive: (input: UserInboundDeliveryReceiveInput) => Promise<InboundDelivery>
+	) => Effect.Effect<InboundDelivery | null, unknown>
+	receive: (
+		input: UserInboundDeliveryReceiveInput,
+	) => Effect.Effect<InboundDelivery, unknown>
 	commitInboundMessageGraph: (input: {
 		delivery: InboundDelivery
 		thread: MailboxThreadInput
 		message: MailboxMessageInput
 		attachments: Array<MailboxAttachmentInput>
-	}) => Promise<MailboxCommitInboundMessageGraphResult>
+	}) => Effect.Effect<MailboxCommitInboundMessageGraphResult, unknown>
 	findThreadForInboundMessage: (input: {
 		inboxId?: string | null
 		references: Array<string>
 		inReplyToHeader?: string | null
-	}) => Promise<MailboxThreadInput | null>
+	}) => Effect.Effect<MailboxThreadInput | null, unknown>
 	deferReconciliation: (
 		deliveryId: string,
 		now?: Date,
-	) => Promise<MailboxDeferInboundDeliveryReconcileResult>
+	) => Effect.Effect<MailboxDeferInboundDeliveryReconcileResult, unknown>
 	listDueStale: (
 		now?: Date,
 		limit?: number,
-	) => Promise<MailboxListDueStaleInboundDeliveriesResult>
+	) => Effect.Effect<MailboxListDueStaleInboundDeliveriesResult, unknown>
 	claimCleanup: (
 		input: UserInboundDeliveryCleanupClaimInput,
-	) => Promise<MailboxClaimInboundDeliveryCleanupResult>
+	) => Effect.Effect<MailboxClaimInboundDeliveryCleanupResult, unknown>
 	releaseCleanup: (
 		deliveryId: string,
 		cleanupLease: string,
 		now?: Date,
-	) => Promise<MailboxReleaseInboundDeliveryCleanupResult>
+	) => Effect.Effect<MailboxReleaseInboundDeliveryCleanupResult, unknown>
 	markOrphanCleaned: (
 		input: UserInboundDeliveryOrphanCleanedInput,
-	) => Promise<MailboxMarkInboundDeliveryOrphanCleanedResult>
-	pruneExpiredDedupe: (now?: Date, limit?: number) => Promise<number>
+	) => Effect.Effect<MailboxMarkInboundDeliveryOrphanCleanedResult, unknown>
+	pruneExpiredDedupe: (
+		now?: Date,
+		limit?: number,
+	) => Effect.Effect<number, unknown>
 	claimUsageEffect: (
 		input: UserInboundUsageEffectClaimInput,
-	) => Promise<MailboxClaimInboundUsageEffectResult>
+	) => Effect.Effect<MailboxClaimInboundUsageEffectResult, unknown>
 	completeUsageEffect: (
 		input: UserInboundUsageEffectCompleteInput,
-	) => Promise<MailboxCompleteInboundUsageEffectResult>
+	) => Effect.Effect<MailboxCompleteInboundUsageEffectResult, unknown>
 	claimSubscriptionEffect: (
 		input: UserInboundSubscriptionEffectClaimInput,
-	) => Promise<MailboxClaimInboundSubscriptionEffectResult>
+	) => Effect.Effect<MailboxClaimInboundSubscriptionEffectResult, unknown>
 	completeSubscriptionEffect: (
 		input: UserInboundSubscriptionEffectCompleteInput,
-	) => Promise<MailboxCompleteInboundSubscriptionEffectResult>
+	) => Effect.Effect<MailboxCompleteInboundSubscriptionEffectResult, unknown>
 	failSubscriptionEffect: (
 		input: UserInboundSubscriptionEffectFailInput,
-	) => Promise<MailboxFailInboundSubscriptionEffectResult>
+	) => Effect.Effect<MailboxFailInboundSubscriptionEffectResult, unknown>
 	listDueEffects: (
 		now?: Date,
 		limit?: number,
-	) => Promise<MailboxListDueInboundEffectWorkResult>
+	) => Effect.Effect<MailboxListDueInboundEffectWorkResult, unknown>
 }
 
 function toInsertInput(
@@ -233,20 +252,33 @@ export function createUserInboundDeliveryAuthority(
 		)
 	}
 	const mailbox = mailboxRpc({ env, userId })
-	const refreshDueHint = async (reason: string, now = new Date()) => {
-		try {
-			const hint = await mailbox.getInboundDueWorkHint({ ownerId: userId })
-			await replaceInboundDueOwnerHint({
-				db: env.APP_DB,
-				userId,
-				dueAt: hint.dueAt,
-				reason,
-				now,
-			})
-		} catch (error) {
-			console.warn('inbound-due-owner-hint-write-failed', error)
-		}
-	}
+	const refreshDueHint = Effect.fn('inbound-delivery-authority.refreshDueHint')(
+		function* (reason: string, now?: Date) {
+			now ??= new Date(yield* Clock.currentTimeMillis)
+
+			yield* Effect.gen(function* () {
+				const hint = yield* durableObject(
+					'inbound-delivery-authority.refreshDueHint.mailbox-getInboundDueWorkHint',
+					() => mailbox.getInboundDueWorkHint({ ownerId: userId }),
+				).pipe(Effect.mapError(outboundCause))
+				yield* replaceInboundDueOwnerHint({
+					db: env.APP_DB,
+					userId,
+					dueAt: hint.dueAt,
+					reason,
+					now,
+				})
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(cause)
+
+						console.warn('inbound-due-owner-hint-write-failed', error)
+					}),
+				),
+			)
+		},
+	)
 	const toDelivery = (snapshot: MailboxInboundDeliverySnapshot) => {
 		const {
 			createdAt: _createdAt,
@@ -255,37 +287,57 @@ export function createUserInboundDeliveryAuthority(
 		} = snapshot
 		return { ...delivery, userId }
 	}
-	const get = async (deliveryId: string) => {
-		const current = await mailbox.getInboundDelivery({
-			ownerId: userId,
-			deliveryId,
-		})
+	const get = Effect.fn('inbound-delivery-authority.get')(function* (
+		deliveryId: string,
+	) {
+		const current = yield* durableObject(
+			'inbound-delivery-authority.get.mailbox-getInboundDelivery',
+			() =>
+				mailbox.getInboundDelivery({
+					ownerId: userId,
+					deliveryId,
+				}),
+		).pipe(Effect.mapError(outboundCause))
 		return current ? toDelivery(current) : null
-	}
-	const getWindow = async (fingerprint: string, now: Date) => {
-		const current = await mailbox.getInboundDeliveryWindow({
-			ownerId: userId,
-			fingerprint,
-			now: now.toISOString(),
-		})
-		return current ? toDelivery(current) : null
-	}
-	const claimWindow = async (delivery: InboundDelivery, now: Date) => {
-		const snapshot = await mailbox.claimInboundDeliveryWindow({
-			ownerId: userId,
-			delivery: toInsertInput(delivery),
-			now: now.toISOString(),
-		})
-		return toDelivery(snapshot)
-	}
-	const charge = async (chargeInput: UserInboundDeliveryChargeInput) => {
+	})
+	const getWindow = Effect.fn('inbound-delivery-authority.getWindow')(
+		function* (fingerprint: string, now: Date) {
+			const current = yield* durableObject(
+				'inbound-delivery-authority.getWindow.mailbox-getInboundDeliveryWindow',
+				() =>
+					mailbox.getInboundDeliveryWindow({
+						ownerId: userId,
+						fingerprint,
+						now: now.toISOString(),
+					}),
+			).pipe(Effect.mapError(outboundCause))
+			return current ? toDelivery(current) : null
+		},
+	)
+	const claimWindow = Effect.fn('inbound-delivery-authority.claimWindow')(
+		function* (delivery: InboundDelivery, now: Date) {
+			const snapshot = yield* durableObject(
+				'inbound-delivery-authority.claimWindow.mailbox-claimInboundDeliveryWindow',
+				() =>
+					mailbox.claimInboundDeliveryWindow({
+						ownerId: userId,
+						delivery: toInsertInput(delivery),
+						now: now.toISOString(),
+					}),
+			).pipe(Effect.mapError(outboundCause))
+			return toDelivery(snapshot)
+		},
+	)
+	const charge = Effect.fn('inbound-delivery-authority.charge')(function* (
+		chargeInput: UserInboundDeliveryChargeInput,
+	) {
 		// Resolve the canonical dedupe winner before charging. Concurrent
 		// boundary candidates therefore consume quota only under the winner id.
-		const claimedDelivery = await claimWindow(
+		const claimedDelivery = yield* claimWindow(
 			chargeInput.delivery,
 			chargeInput.now,
 		)
-		const existing = await get(claimedDelivery.deliveryId)
+		const existing = yield* get(claimedDelivery.deliveryId)
 		if (existing) return { delivery: existing, charged: false }
 		const chargedDelivery = {
 			...claimedDelivery,
@@ -297,56 +349,78 @@ export function createUserInboundDeliveryAuthority(
 		// after UserMeter consume but before Mailbox insert, one daily receive unit
 		// may burn until reset. Replays self-heal while retries continue and cannot
 		// duplicate a message because both operations use the dedupe winner id.
-		let meterResult = await meter.consumeInboundDelivery({
-			deliveryId: chargedDelivery.deliveryId,
-			resource: 'email_receives_per_day',
-			day: chargedDelivery.quotaDay,
-			limit: chargeInput.limit,
-			updatedAt,
-		})
+		let meterResult = yield* durableObject(
+			'inbound-delivery-authority.charge.meter-consumeInboundDelivery',
+			() =>
+				meter.consumeInboundDelivery({
+					deliveryId: chargedDelivery.deliveryId,
+					resource: 'email_receives_per_day',
+					day: chargedDelivery.quotaDay,
+					limit: chargeInput.limit,
+					updatedAt,
+				}),
+		).pipe(Effect.mapError(outboundCause))
 		if (meterResult.outcome === 'needs_bootstrap') {
-			await meter.initialize({
-				resource: 'email_receives_per_day',
-				day: chargedDelivery.quotaDay,
-				count: 0,
-				updatedAt,
-			})
-			meterResult = await meter.consumeInboundDelivery({
-				deliveryId: chargedDelivery.deliveryId,
-				resource: 'email_receives_per_day',
-				day: chargedDelivery.quotaDay,
-				limit: chargeInput.limit,
-				updatedAt,
-			})
+			yield* durableObject(
+				'inbound-delivery-authority.charge.meter-initialize',
+				() =>
+					meter.initialize({
+						resource: 'email_receives_per_day',
+						day: chargedDelivery.quotaDay,
+						count: 0,
+						updatedAt,
+					}),
+			).pipe(Effect.mapError(outboundCause))
+			meterResult = yield* durableObject(
+				'inbound-delivery-authority.charge.meter-consumeInboundDelivery',
+				() =>
+					meter.consumeInboundDelivery({
+						deliveryId: chargedDelivery.deliveryId,
+						resource: 'email_receives_per_day',
+						day: chargedDelivery.quotaDay,
+						limit: chargeInput.limit,
+						updatedAt,
+					}),
+			).pipe(Effect.mapError(outboundCause))
 			if (meterResult.outcome === 'needs_bootstrap') {
-				throw new Error(
-					'UserMeter inbound delivery consume still needs bootstrap after initialize.',
+				return yield* Effect.fail(
+					new Error(
+						'UserMeter inbound delivery consume still needs bootstrap after initialize.',
+					),
 				)
 			}
 		}
 		if (!meterResult.consumed && !meterResult.replayed) {
-			const paths = await entitlementOrgPaths(env.APP_DB, userId)
-			throw new EntitlementLimitError({
-				resource: 'email_receives_per_day',
-				plan: chargeInput.plan,
-				limit: chargeInput.limit,
-				current: meterResult.count,
-				...(paths.orgSlug ? { orgSlug: paths.orgSlug } : {}),
-				upgradeHint: buildEntitlementUpgradeHint({
+			const paths = yield* legacy('entitlementOrgPaths', () =>
+				entitlementOrgPaths(env.APP_DB, userId),
+			)
+			return yield* Effect.fail(
+				new EntitlementLimitError({
 					resource: 'email_receives_per_day',
 					plan: chargeInput.plan,
-					billingPath: paths.billingPath,
-					...(paths.usagePath ? { usagePath: paths.usagePath } : {}),
-					now: chargeInput.now,
+					limit: chargeInput.limit,
+					current: meterResult.count,
+					...(paths.orgSlug ? { orgSlug: paths.orgSlug } : {}),
+					upgradeHint: buildEntitlementUpgradeHint({
+						resource: 'email_receives_per_day',
+						plan: chargeInput.plan,
+						billingPath: paths.billingPath,
+						...(paths.usagePath ? { usagePath: paths.usagePath } : {}),
+						now: chargeInput.now,
+					}),
 				}),
-			})
+			)
 		}
-		const result = await mailbox.insertChargedPendingInboundDelivery({
-			ownerId: userId,
-			delivery: toInsertInput(chargedDelivery),
-			now: updatedAt,
-		})
-		await refreshDueHint('inbound-charge', chargeInput.now)
+		const result = yield* durableObject(
+			'inbound-delivery-authority.charge.mailbox-insertChargedPendingInboundDelivery',
+			() =>
+				mailbox.insertChargedPendingInboundDelivery({
+					ownerId: userId,
+					delivery: toInsertInput(chargedDelivery),
+					now: updatedAt,
+				}),
+		).pipe(Effect.mapError(outboundCause))
+		yield* refreshDueHint('inbound-charge', chargeInput.now)
 		const delivery = toDelivery(result.delivery)
 		return {
 			delivery,
@@ -354,61 +428,90 @@ export function createUserInboundDeliveryAuthority(
 				result.status === 'inserted' &&
 				claimedDelivery.deliveryId === chargeInput.delivery.deliveryId,
 		}
-	}
+	})
 	return {
 		get,
 		getWindow,
 		claimWindow,
 		charge,
-		async claimStorage(
-			delivery: InboundDelivery,
-			expectedAttachmentCount: number,
-			usageStartedAt?: string,
-			now = new Date(),
-		) {
-			const result = await mailbox.claimInboundDeliveryStorage({
-				ownerId: userId,
-				deliveryId: delivery.deliveryId,
-				expectedAttachmentCount,
-				usageStartedAt,
-				now: now.toISOString(),
-			})
-			if (result.status === 'claimed') {
-				const storageLease = result.delivery.storageLease
-				if (!storageLease) {
-					throw new Error(
-						'Mailbox returned a claimed inbound storage delivery without a lease.',
-					)
+		claimStorage: Effect.fn('inbound-delivery-authority.claimStorage')(
+			function* (
+				delivery: InboundDelivery,
+				expectedAttachmentCount: number,
+				usageStartedAt?: string,
+				now?: Date,
+			) {
+				now ??= new Date(yield* Clock.currentTimeMillis)
+
+				const result = yield* durableObject(
+					'inbound-delivery-authority.claimStorage.mailbox-claimInboundDeliveryStorage',
+					() =>
+						mailbox.claimInboundDeliveryStorage({
+							ownerId: userId,
+							deliveryId: delivery.deliveryId,
+							expectedAttachmentCount,
+							usageStartedAt,
+							now: now.toISOString(),
+						}),
+				).pipe(Effect.mapError(outboundCause))
+				if (result.status === 'claimed') {
+					const storageLease = result.delivery.storageLease
+					if (!storageLease) {
+						return yield* Effect.fail(
+							new Error(
+								'Mailbox returned a claimed inbound storage delivery without a lease.',
+							),
+						)
+					}
+					return {
+						claimed: true as const,
+						delivery: toDelivery(result.delivery),
+					}
 				}
 				return {
-					claimed: true as const,
-					delivery: toDelivery(result.delivery),
+					claimed: false as const,
+					delivery: result.delivery ? toDelivery(result.delivery) : null,
 				}
-			}
-			return {
-				claimed: false as const,
-				delivery: result.delivery ? toDelivery(result.delivery) : null,
-			}
-		},
-		async releaseStorage(delivery: InboundDelivery, now = new Date()) {
-			if (!delivery.storageLease) return
-			await mailbox.releaseInboundDeliveryStorage({
-				ownerId: userId,
-				deliveryId: delivery.deliveryId,
-				storageLease: delivery.storageLease,
-				now: now.toISOString(),
-			})
-		},
-		async reject(delivery: InboundDelivery, reason: string, now = new Date()) {
-			const result = await mailbox.markInboundDeliveryRejected({
-				ownerId: userId,
-				deliveryId: delivery.deliveryId,
-				reason,
-				expectedStorageLease: delivery.storageLease,
-				expectedState: delivery.state,
-				now: now.toISOString(),
-			})
-			await refreshDueHint('inbound-rejected', now)
+			},
+		),
+		releaseStorage: Effect.fn('inbound-delivery-authority.releaseStorage')(
+			function* (delivery: InboundDelivery, now?: Date) {
+				now ??= new Date(yield* Clock.currentTimeMillis)
+
+				const storageLease = delivery.storageLease
+				if (!storageLease) return
+				yield* durableObject(
+					'inbound-delivery-authority.releaseStorage.mailbox-releaseInboundDeliveryStorage',
+					() =>
+						mailbox.releaseInboundDeliveryStorage({
+							ownerId: userId,
+							deliveryId: delivery.deliveryId,
+							storageLease,
+							now: now.toISOString(),
+						}),
+				).pipe(Effect.mapError(outboundCause))
+			},
+		),
+		reject: Effect.fn('inbound-delivery-authority.reject')(function* (
+			delivery: InboundDelivery,
+			reason: string,
+			now?: Date,
+		) {
+			now ??= new Date(yield* Clock.currentTimeMillis)
+
+			const result = yield* durableObject(
+				'inbound-delivery-authority.reject.mailbox-markInboundDeliveryRejected',
+				() =>
+					mailbox.markInboundDeliveryRejected({
+						ownerId: userId,
+						deliveryId: delivery.deliveryId,
+						reason,
+						expectedStorageLease: delivery.storageLease,
+						expectedState: delivery.state,
+						now: now.toISOString(),
+					}),
+			).pipe(Effect.mapError(outboundCause))
+			yield* refreshDueHint('inbound-rejected', now)
 			if (
 				result.status === 'rejected' ||
 				result.status === 'already-rejected'
@@ -418,201 +521,329 @@ export function createUserInboundDeliveryAuthority(
 			if (result.status === 'already-received') {
 				return null
 			}
-			throw new InboundDeliveryLeaseLostError(
-				'Inbound rejection lost a state race; delivery should be retried.',
+			return yield* Effect.fail(
+				new InboundDeliveryLeaseLostError(
+					'Inbound rejection lost a state race; delivery should be retried.',
+				),
 			)
-		},
-		async receive(input: UserInboundDeliveryReceiveInput) {
-			if (!input.delivery.storageLease) {
-				throw new InboundDeliveryLeaseLostError(
-					'Inbound delivery finalization requires a storage lease.',
+		}),
+		receive: Effect.fn('inbound-delivery-authority.receive')(function* (
+			input: UserInboundDeliveryReceiveInput,
+		) {
+			const storageLease = input.delivery.storageLease
+			if (!storageLease) {
+				return yield* Effect.fail(
+					new InboundDeliveryLeaseLostError(
+						'Inbound delivery finalization requires a storage lease.',
+					),
 				)
 			}
-			const result = await mailbox.markInboundDeliveryReceived({
-				ownerId: userId,
-				deliveryId: input.delivery.deliveryId,
-				storageLease: input.delivery.storageLease,
-				usageDurationMs: input.usageDurationMs,
-				usageMonth: input.usageMonth,
-				usageBytes: input.usageBytes,
-				now: (input.now ?? new Date()).toISOString(),
+			const result = yield* Effect.gen(function* () {
+				const argument1 = {
+					ownerId: userId,
+					deliveryId: input.delivery.deliveryId,
+					storageLease,
+					usageDurationMs: input.usageDurationMs,
+					usageMonth: input.usageMonth,
+					usageBytes: input.usageBytes,
+					now: (
+						input.now ?? new Date(yield* Clock.currentTimeMillis)
+					).toISOString(),
+				}
+				return yield* durableObject(
+					'inbound-delivery-authority.receive.mailbox-markInboundDeliveryReceived',
+					() => mailbox.markInboundDeliveryReceived(argument1),
+				).pipe(Effect.mapError(outboundCause))
 			})
-			await refreshDueHint('inbound-received', input.now)
+			yield* refreshDueHint('inbound-received', input.now)
 			if (
 				result.status === 'received' ||
 				result.status === 'already-received'
 			) {
 				return toDelivery(result.delivery)
 			}
-			throw new InboundDeliveryLeaseLostError(
-				'Inbound delivery storage lease was lost before finalization.',
+			return yield* Effect.fail(
+				new InboundDeliveryLeaseLostError(
+					'Inbound delivery storage lease was lost before finalization.',
+				),
 			)
-		},
-		async commitInboundMessageGraph(input) {
+		}),
+		commitInboundMessageGraph: Effect.fn(
+			'inbound-delivery-authority.commitInboundMessageGraph',
+		)(function* (input) {
 			const storageLease = input.delivery.storageLease
 			if (!storageLease) {
-				throw new InboundDeliveryLeaseLostError(
-					'Inbound graph commit requires an active storage lease.',
+				return yield* Effect.fail(
+					new InboundDeliveryLeaseLostError(
+						'Inbound graph commit requires an active storage lease.',
+					),
 				)
 			}
-			return await mailbox.commitInboundMessageGraph({
-				ownerId: userId,
-				deliveryId: input.delivery.deliveryId,
-				storageLease,
-				thread: input.thread,
-				message: input.message,
-				attachments: input.attachments,
-			})
-		},
-		async findThreadForInboundMessage(input) {
-			const thread = await mailbox.findThreadForInboundMessage(input)
+			return yield* durableObject(
+				'inbound-delivery-authority.commitInboundMessageGraph.mailbox-commitInboundMessageGraph',
+				() =>
+					mailbox.commitInboundMessageGraph({
+						ownerId: userId,
+						deliveryId: input.delivery.deliveryId,
+						storageLease,
+						thread: input.thread,
+						message: input.message,
+						attachments: input.attachments,
+					}),
+			).pipe(Effect.mapError(outboundCause))
+		}),
+		findThreadForInboundMessage: Effect.fn(
+			'inbound-delivery-authority.findThreadForInboundMessage',
+		)(function* (input) {
+			const thread = yield* durableObject(
+				'inbound-delivery-authority.findThreadForInboundMessage.mailbox-findThreadForInboundMessage',
+				() => mailbox.findThreadForInboundMessage(input),
+			).pipe(Effect.mapError(outboundCause))
 			return thread
 				? {
 						...thread,
 						subjectNormalized: thread.subjectNormalized ?? '',
 					}
 				: null
-		},
-		async deferReconciliation(deliveryId: string, now = new Date()) {
-			const result = await mailbox.deferInboundDeliveryReconciliation({
-				ownerId: userId,
-				deliveryId,
-				now: now.toISOString(),
-			})
-			await refreshDueHint('inbound-reconcile-deferred', now)
+		}),
+		deferReconciliation: Effect.fn(
+			'inbound-delivery-authority.deferReconciliation',
+		)(function* (deliveryId: string, now?: Date) {
+			now ??= new Date(yield* Clock.currentTimeMillis)
+
+			const result = yield* durableObject(
+				'inbound-delivery-authority.deferReconciliation.mailbox-deferInboundDeliveryReconciliation',
+				() =>
+					mailbox.deferInboundDeliveryReconciliation({
+						ownerId: userId,
+						deliveryId,
+						now: now.toISOString(),
+					}),
+			).pipe(Effect.mapError(outboundCause))
+			yield* refreshDueHint('inbound-reconcile-deferred', now)
 			return result
-		},
-		async listDueStale(now = new Date(), limit?: number) {
-			return await mailbox.listDueStaleInboundDeliveries({
-				ownerId: userId,
-				now: now.toISOString(),
-				limit,
-			})
-		},
-		async claimCleanup(input: UserInboundDeliveryCleanupClaimInput) {
-			const now = input.now ?? new Date()
-			const result = await mailbox.claimInboundDeliveryCleanup({
-				ownerId: userId,
-				deliveryId: input.deliveryId,
-				expectedState: input.expectedState,
-				expectedUpdatedAt: input.expectedUpdatedAt,
-				staleBefore: input.staleBefore.toISOString(),
-				now: now.toISOString(),
-			})
-			if (result.status === 'claimed') {
-				const cleanupLease = result.delivery.cleanupLease
-				if (!cleanupLease) {
-					throw new Error(
-						'Mailbox returned a claimed inbound cleanup delivery without a lease.',
-					)
+		}),
+		listDueStale: Effect.fn('inbound-delivery-authority.listDueStale')(
+			function* (now?: Date, limit?: number) {
+				now ??= new Date(yield* Clock.currentTimeMillis)
+
+				return yield* durableObject(
+					'inbound-delivery-authority.listDueStale.mailbox-listDueStaleInboundDeliveries',
+					() =>
+						mailbox.listDueStaleInboundDeliveries({
+							ownerId: userId,
+							now: now.toISOString(),
+							limit,
+						}),
+				).pipe(Effect.mapError(outboundCause))
+			},
+		),
+		claimCleanup: Effect.fn('inbound-delivery-authority.claimCleanup')(
+			function* (input: UserInboundDeliveryCleanupClaimInput) {
+				const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+				const result = yield* durableObject(
+					'inbound-delivery-authority.claimCleanup.mailbox-claimInboundDeliveryCleanup',
+					() =>
+						mailbox.claimInboundDeliveryCleanup({
+							ownerId: userId,
+							deliveryId: input.deliveryId,
+							expectedState: input.expectedState,
+							expectedUpdatedAt: input.expectedUpdatedAt,
+							staleBefore: input.staleBefore.toISOString(),
+							now: now.toISOString(),
+						}),
+				).pipe(Effect.mapError(outboundCause))
+				if (result.status === 'claimed') {
+					const cleanupLease = result.delivery.cleanupLease
+					if (!cleanupLease) {
+						return yield* Effect.fail(
+							new Error(
+								'Mailbox returned a claimed inbound cleanup delivery without a lease.',
+							),
+						)
+					}
 				}
-			}
-			return result
-		},
-		async releaseCleanup(
-			deliveryId: string,
-			cleanupLease: string,
-			now = new Date(),
-		) {
-			const result = await mailbox.releaseInboundDeliveryCleanup({
-				ownerId: userId,
-				deliveryId,
-				cleanupLease,
-				now: now.toISOString(),
+				return result
+			},
+		),
+		releaseCleanup: Effect.fn('inbound-delivery-authority.releaseCleanup')(
+			function* (deliveryId: string, cleanupLease: string, now?: Date) {
+				now ??= new Date(yield* Clock.currentTimeMillis)
+
+				const result = yield* durableObject(
+					'inbound-delivery-authority.releaseCleanup.mailbox-releaseInboundDeliveryCleanup',
+					() =>
+						mailbox.releaseInboundDeliveryCleanup({
+							ownerId: userId,
+							deliveryId,
+							cleanupLease,
+							now: now.toISOString(),
+						}),
+				).pipe(Effect.mapError(outboundCause))
+				yield* refreshDueHint('inbound-cleanup-released', now)
+				return result
+			},
+		),
+		markOrphanCleaned: Effect.fn(
+			'inbound-delivery-authority.markOrphanCleaned',
+		)(function* (input: UserInboundDeliveryOrphanCleanedInput) {
+			const result = yield* Effect.gen(function* () {
+				const argument2 = {
+					ownerId: userId,
+					deliveryId: input.deliveryId,
+					cleanupLease: input.cleanupLease,
+					outcome: input.outcome,
+					now: (
+						input.now ?? new Date(yield* Clock.currentTimeMillis)
+					).toISOString(),
+				}
+				return yield* durableObject(
+					'inbound-delivery-authority.markOrphanCleaned.mailbox-markInboundDeliveryOrphanCleaned',
+					() => mailbox.markInboundDeliveryOrphanCleaned(argument2),
+				).pipe(Effect.mapError(outboundCause))
 			})
-			await refreshDueHint('inbound-cleanup-released', now)
+			yield* refreshDueHint('inbound-orphan-cleaned', input.now)
 			return result
-		},
-		async markOrphanCleaned(input: UserInboundDeliveryOrphanCleanedInput) {
-			const result = await mailbox.markInboundDeliveryOrphanCleaned({
-				ownerId: userId,
-				deliveryId: input.deliveryId,
-				cleanupLease: input.cleanupLease,
-				outcome: input.outcome,
-				now: (input.now ?? new Date()).toISOString(),
-			})
-			await refreshDueHint('inbound-orphan-cleaned', input.now)
-			return result
-		},
-		async pruneExpiredDedupe(now = new Date(), limit?: number) {
-			const result = await mailbox.pruneExpiredInboundDedupePointers({
-				ownerId: userId,
-				now: now.toISOString(),
-				limit,
-			})
-			await refreshDueHint('inbound-dedupe-pruned', now)
+		}),
+		pruneExpiredDedupe: Effect.fn(
+			'inbound-delivery-authority.pruneExpiredDedupe',
+		)(function* (now?: Date, limit?: number) {
+			now ??= new Date(yield* Clock.currentTimeMillis)
+
+			const result = yield* durableObject(
+				'inbound-delivery-authority.pruneExpiredDedupe.mailbox-pruneExpiredInboundDedupePointers',
+				() =>
+					mailbox.pruneExpiredInboundDedupePointers({
+						ownerId: userId,
+						now: now.toISOString(),
+						limit,
+					}),
+			).pipe(Effect.mapError(outboundCause))
+			yield* refreshDueHint('inbound-dedupe-pruned', now)
 			return result.pruned
-		},
-		async claimUsageEffect(input: UserInboundUsageEffectClaimInput) {
-			const result = await mailbox.claimInboundUsageEffect({
-				ownerId: userId,
-				deliveryId: input.deliveryId,
-				expectedFinalizationToken: input.expectedFinalizationToken,
-				now: (input.now ?? new Date()).toISOString(),
+		}),
+		claimUsageEffect: Effect.fn('inbound-delivery-authority.claimUsageEffect')(
+			function* (input: UserInboundUsageEffectClaimInput) {
+				const result = yield* Effect.gen(function* () {
+					const argument3 = {
+						ownerId: userId,
+						deliveryId: input.deliveryId,
+						expectedFinalizationToken: input.expectedFinalizationToken,
+						now: (
+							input.now ?? new Date(yield* Clock.currentTimeMillis)
+						).toISOString(),
+					}
+					return yield* durableObject(
+						'inbound-delivery-authority.claimUsageEffect.mailbox-claimInboundUsageEffect',
+						() => mailbox.claimInboundUsageEffect(argument3),
+					).pipe(Effect.mapError(outboundCause))
+				})
+				return result
+			},
+		),
+		completeUsageEffect: Effect.fn(
+			'inbound-delivery-authority.completeUsageEffect',
+		)(function* (input: UserInboundUsageEffectCompleteInput) {
+			const result = yield* Effect.gen(function* () {
+				const argument4 = {
+					ownerId: userId,
+					deliveryId: input.deliveryId,
+					usageEffectLease: input.usageEffectLease,
+					expectedFinalizationToken: input.expectedFinalizationToken,
+					mode: input.mode,
+					usageMonth: input.usageMonth,
+					usageBytes: input.usageBytes,
+					usageDurationMs: input.usageDurationMs,
+					now: (
+						input.now ?? new Date(yield* Clock.currentTimeMillis)
+					).toISOString(),
+				}
+				return yield* durableObject(
+					'inbound-delivery-authority.completeUsageEffect.mailbox-completeInboundUsageEffect',
+					() => mailbox.completeInboundUsageEffect(argument4),
+				).pipe(Effect.mapError(outboundCause))
+			})
+			yield* refreshDueHint('inbound-usage-effect-complete', input.now)
+			return result
+		}),
+		claimSubscriptionEffect: Effect.fn(
+			'inbound-delivery-authority.claimSubscriptionEffect',
+		)(function* (input: UserInboundSubscriptionEffectClaimInput) {
+			const result = yield* Effect.gen(function* () {
+				const argument5 = {
+					ownerId: userId,
+					deliveryId: input.deliveryId,
+					expectedFinalizationToken: input.expectedFinalizationToken,
+					now: (
+						input.now ?? new Date(yield* Clock.currentTimeMillis)
+					).toISOString(),
+				}
+				return yield* durableObject(
+					'inbound-delivery-authority.claimSubscriptionEffect.mailbox-claimInboundSubscriptionEffect',
+					() => mailbox.claimInboundSubscriptionEffect(argument5),
+				).pipe(Effect.mapError(outboundCause))
 			})
 			return result
-		},
-		async completeUsageEffect(input: UserInboundUsageEffectCompleteInput) {
-			const result = await mailbox.completeInboundUsageEffect({
-				ownerId: userId,
-				deliveryId: input.deliveryId,
-				usageEffectLease: input.usageEffectLease,
-				expectedFinalizationToken: input.expectedFinalizationToken,
-				mode: input.mode,
-				usageMonth: input.usageMonth,
-				usageBytes: input.usageBytes,
-				usageDurationMs: input.usageDurationMs,
-				now: (input.now ?? new Date()).toISOString(),
+		}),
+		completeSubscriptionEffect: Effect.fn(
+			'inbound-delivery-authority.completeSubscriptionEffect',
+		)(function* (input: UserInboundSubscriptionEffectCompleteInput) {
+			const result = yield* Effect.gen(function* () {
+				const argument6 = {
+					ownerId: userId,
+					deliveryId: input.deliveryId,
+					subscriptionEffectLease: input.subscriptionEffectLease,
+					expectedFinalizationToken: input.expectedFinalizationToken,
+					mode: input.mode,
+					suppressionReason: input.suppressionReason,
+					now: (
+						input.now ?? new Date(yield* Clock.currentTimeMillis)
+					).toISOString(),
+				}
+				return yield* durableObject(
+					'inbound-delivery-authority.completeSubscriptionEffect.mailbox-completeInboundSubscriptionEffect',
+					() => mailbox.completeInboundSubscriptionEffect(argument6),
+				).pipe(Effect.mapError(outboundCause))
 			})
-			await refreshDueHint('inbound-usage-effect-complete', input.now)
+			yield* refreshDueHint('inbound-subscription-effect-complete', input.now)
 			return result
-		},
-		async claimSubscriptionEffect(
-			input: UserInboundSubscriptionEffectClaimInput,
-		) {
-			const result = await mailbox.claimInboundSubscriptionEffect({
-				ownerId: userId,
-				deliveryId: input.deliveryId,
-				expectedFinalizationToken: input.expectedFinalizationToken,
-				now: (input.now ?? new Date()).toISOString(),
+		}),
+		failSubscriptionEffect: Effect.fn(
+			'inbound-delivery-authority.failSubscriptionEffect',
+		)(function* (input: UserInboundSubscriptionEffectFailInput) {
+			const result = yield* Effect.gen(function* () {
+				const argument7 = {
+					ownerId: userId,
+					deliveryId: input.deliveryId,
+					subscriptionEffectLease: input.subscriptionEffectLease,
+					expectedFinalizationToken: input.expectedFinalizationToken,
+					error: input.error,
+					now: (
+						input.now ?? new Date(yield* Clock.currentTimeMillis)
+					).toISOString(),
+				}
+				return yield* durableObject(
+					'inbound-delivery-authority.failSubscriptionEffect.mailbox-failInboundSubscriptionEffect',
+					() => mailbox.failInboundSubscriptionEffect(argument7),
+				).pipe(Effect.mapError(outboundCause))
 			})
+			yield* refreshDueHint('inbound-subscription-effect-failed', input.now)
 			return result
-		},
-		async completeSubscriptionEffect(
-			input: UserInboundSubscriptionEffectCompleteInput,
-		) {
-			const result = await mailbox.completeInboundSubscriptionEffect({
-				ownerId: userId,
-				deliveryId: input.deliveryId,
-				subscriptionEffectLease: input.subscriptionEffectLease,
-				expectedFinalizationToken: input.expectedFinalizationToken,
-				mode: input.mode,
-				suppressionReason: input.suppressionReason,
-				now: (input.now ?? new Date()).toISOString(),
-			})
-			await refreshDueHint('inbound-subscription-effect-complete', input.now)
-			return result
-		},
-		async failSubscriptionEffect(
-			input: UserInboundSubscriptionEffectFailInput,
-		) {
-			const result = await mailbox.failInboundSubscriptionEffect({
-				ownerId: userId,
-				deliveryId: input.deliveryId,
-				subscriptionEffectLease: input.subscriptionEffectLease,
-				expectedFinalizationToken: input.expectedFinalizationToken,
-				error: input.error,
-				now: (input.now ?? new Date()).toISOString(),
-			})
-			await refreshDueHint('inbound-subscription-effect-failed', input.now)
-			return result
-		},
-		async listDueEffects(now = new Date(), limit?: number) {
-			return await mailbox.listDueInboundEffectWork({
-				ownerId: userId,
-				now: now.toISOString(),
-				limit,
-			})
-		},
+		}),
+		listDueEffects: Effect.fn('inbound-delivery-authority.listDueEffects')(
+			function* (now?: Date, limit?: number) {
+				now ??= new Date(yield* Clock.currentTimeMillis)
+
+				return yield* durableObject(
+					'inbound-delivery-authority.listDueEffects.mailbox-listDueInboundEffectWork',
+					() =>
+						mailbox.listDueInboundEffectWork({
+							ownerId: userId,
+							now: now.toISOString(),
+							limit,
+						}),
+				).pipe(Effect.mapError(outboundCause))
+			},
+		),
 	} satisfies UserInboundDeliveryAuthority
 }

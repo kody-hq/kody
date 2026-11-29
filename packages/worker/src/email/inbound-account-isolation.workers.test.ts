@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
@@ -90,7 +91,7 @@ test(
 				'Must not inherit another account verification or plan.',
 			].join('\r\n'),
 		})
-		await handleInboundEmail(message, createInboundEnv())
+		await runEdge(handleInboundEmail(message, createInboundEnv()))
 
 		// Dual-scoped miss → unverified gate (not the other account's verified/max).
 		expect(message.rejectedReason).toBe('Account email is not verified.')

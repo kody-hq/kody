@@ -1,30 +1,39 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { normalizeEmailAddress } from './address.ts'
 import { resolveInboundEmailAuthVerdict } from './auth-verdict.ts'
 import { evaluateEmailSenderRules } from './sender-rules.ts'
 import type { EmailReceiveClassification } from './types.ts'
 
-export async function resolveInboundEmailClassification(input: {
+export const resolveInboundEmailClassification = Effect.fn(
+	'inbound-classification.resolveInboundEmailClassification',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	/** RFC5322 From; sender rules match this address, not the envelope. */
 	fromAddress: string | null
 	envelopeFrom: string
 	authResults: string | null
-}): Promise<{
-	classification: EmailReceiveClassification
-	classificationReason: string | null
-}> {
+}): Effect.fn.Return<
+	{
+		classification: EmailReceiveClassification
+		classificationReason: string | null
+	},
+	unknown
+> {
 	const verdict = resolveInboundEmailAuthVerdict(input.authResults)
 
 	const senderAddress = input.fromAddress
 		? normalizeEmailAddress(input.fromAddress)
 		: null
 	const ruleMatch = senderAddress
-		? await evaluateEmailSenderRules({
-				db: input.db,
-				userId: input.userId,
-				senderAddress,
-			})
+		? yield* legacy('evaluateEmailSenderRules', () =>
+				evaluateEmailSenderRules({
+					db: input.db,
+					userId: input.userId,
+					senderAddress,
+				}),
+			)
 		: null
 
 	if (ruleMatch) {
@@ -46,7 +55,9 @@ export async function resolveInboundEmailClassification(input: {
 				}
 			default: {
 				const exhaustive: never = ruleMatch.effect
-				throw new Error(`Unsupported sender rule effect: ${String(exhaustive)}`)
+				return yield* Effect.fail(
+					new Error(`Unsupported sender rule effect: ${String(exhaustive)}`),
+				)
 			}
 		}
 	}
@@ -58,4 +69,4 @@ export async function resolveInboundEmailClassification(input: {
 		}
 	}
 	return { classification: 'accepted', classificationReason: null }
-}
+})

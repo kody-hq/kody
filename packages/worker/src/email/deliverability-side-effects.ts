@@ -1,3 +1,8 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Shared side effects after a Cloudflare Email Sending lifecycle event:
  * recipient cooldowns, rejecting-provider observations, and clearing both on
@@ -26,9 +31,9 @@ import {
 
 export type DeliveryCursorGuard = {
 	/** The cursor still names this event. */
-	ownsEvent: () => Promise<boolean>
+	ownsEvent: () => Effect.Effect<boolean, unknown>
 	/** A `delivered` event holds the cursor. */
-	deliveredWon: () => Promise<boolean>
+	deliveredWon: () => Effect.Effect<boolean, unknown>
 }
 
 export const deliverabilityEffectsClaimMs = 2 * 60 * 1000
@@ -46,18 +51,23 @@ function canonicalIsoTimestamp(value: string): string {
  * event (including a retry of it); `stale` means a newer or same-instant
  * different event already holds it. `unavailable` is a pre-migration fixture.
  */
-async function claimMailboxDeliveryCursor(input: {
+const claimMailboxDeliveryCursor = Effect.fn(
+	'deliverability-side-effects.claimMailboxDeliveryCursor',
+)(function* (input: {
 	db: D1Database
 	providerMessageId: string
 	userId: string
 	status: string
 	at: string
 	nowIso: string
-}): Promise<'owns' | 'stale' | 'unavailable'> {
-	try {
-		await input.db
-			.prepare(
-				`INSERT INTO email_mailbox_delivery_cursors (
+}): Effect.fn.Return<'owns' | 'stale' | 'unavailable', unknown> {
+	return yield* Effect.gen(function* () {
+		yield* d1(
+			'deliverability-side-effects.claimMailboxDeliveryCursor.run-email_mailbox_delivery_cursors',
+			() =>
+				input.db
+					.prepare(
+						`INSERT INTO email_mailbox_delivery_cursors (
 					provider_message_id, user_id, last_status, last_status_at, updated_at
 				) VALUES (?, ?, ?, ?, ?)
 				ON CONFLICT(provider_message_id) DO UPDATE SET
@@ -65,31 +75,42 @@ async function claimMailboxDeliveryCursor(input: {
 					last_status_at = excluded.last_status_at,
 					updated_at = excluded.updated_at
 				WHERE excluded.last_status_at > email_mailbox_delivery_cursors.last_status_at`,
-			)
-			.bind(
-				input.providerMessageId,
-				input.userId,
-				input.status,
-				input.at,
-				input.nowIso,
-			)
-			.run()
-		const cursor = await input.db
-			.prepare(
-				`SELECT last_status AS lastStatus, last_status_at AS lastStatusAt
+					)
+					.bind(
+						input.providerMessageId,
+						input.userId,
+						input.status,
+						input.at,
+						input.nowIso,
+					)
+					.run(),
+		).pipe(Effect.mapError(outboundCause))
+		const cursor = yield* d1(
+			'deliverability-side-effects.claimMailboxDeliveryCursor.first-email_mailbox_delivery_cursors',
+			() =>
+				input.db
+					.prepare(
+						`SELECT last_status AS lastStatus, last_status_at AS lastStatusAt
 				FROM email_mailbox_delivery_cursors WHERE provider_message_id = ?`,
-			)
-			.bind(input.providerMessageId)
-			.first<{ lastStatus: string; lastStatusAt: string }>()
+					)
+					.bind(input.providerMessageId)
+					.first<{ lastStatus: string; lastStatusAt: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		return cursor?.lastStatus === input.status &&
 			cursor.lastStatusAt === input.at
-			? 'owns'
-			: 'stale'
-	} catch (error) {
-		if (isMissingPolicyTableError(error)) return 'unavailable'
-		throw error
-	}
-}
+			? ('owns' as const)
+			: ('stale' as const)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				if (isMissingPolicyTableError(error)) return 'unavailable' as const
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
 
 /** Another delivery of the same event holds the ledger claim. */
 export class DeliverabilityEffectsClaimHeldError extends Error {
@@ -128,7 +149,9 @@ function isMissingPolicyTableError(
  * written only while the cursor still names this event, so a newer delivered
  * event that cleared the holds during this event's MX lookup wins.
  */
-export async function applyDeliverabilitySideEffectsOnce(input: {
+export const applyDeliverabilitySideEffectsOnce = Effect.fn(
+	'deliverability-side-effects.applyDeliverabilitySideEffectsOnce',
+)(function* (input: {
 	db: D1Database
 	providerEventId: string
 	userId: string
@@ -139,38 +162,52 @@ export async function applyDeliverabilitySideEffectsOnce(input: {
 	deliveryCursor?: { providerMessageId: string; at: string }
 	now?: Date
 	fetchImpl?: typeof fetch
-}): Promise<void> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<void, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const nowIso = now.toISOString()
 	const claimExpiredBefore = new Date(
 		now.getTime() - deliverabilityEffectsClaimMs,
 	).toISOString()
-	await input.db
-		.prepare(
-			`INSERT OR IGNORE INTO email_deliverability_effects (
+	yield* d1(
+		'deliverability-side-effects.applyDeliverabilitySideEffectsOnce.run-email_deliverability_effects',
+		() =>
+			input.db
+				.prepare(
+					`INSERT OR IGNORE INTO email_deliverability_effects (
 				provider_event_id, user_id, created_at, claimed_at, applied_at
 			) VALUES (?, ?, ?, NULL, NULL)`,
-		)
-		.bind(input.providerEventId, input.userId, nowIso)
-		.run()
-	const claim = await input.db
-		.prepare(
-			`UPDATE email_deliverability_effects SET claimed_at = ?
+				)
+				.bind(input.providerEventId, input.userId, nowIso)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+	const claim = yield* d1(
+		'deliverability-side-effects.applyDeliverabilitySideEffectsOnce.run-email_deliverability_effects',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE email_deliverability_effects SET claimed_at = ?
 			WHERE provider_event_id = ? AND applied_at IS NULL
 				AND (claimed_at IS NULL OR claimed_at <= ?)`,
-		)
-		.bind(nowIso, input.providerEventId, claimExpiredBefore)
-		.run()
+				)
+				.bind(nowIso, input.providerEventId, claimExpiredBefore)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	if ((claim.meta.changes ?? 0) === 0) {
-		const row = await input.db
-			.prepare(
-				`SELECT applied_at FROM email_deliverability_effects
+		const row = yield* d1(
+			'deliverability-side-effects.applyDeliverabilitySideEffectsOnce.first-email_deliverability_effects',
+			() =>
+				input.db
+					.prepare(
+						`SELECT applied_at FROM email_deliverability_effects
 				WHERE provider_event_id = ?`,
-			)
-			.bind(input.providerEventId)
-			.first<{ applied_at: string | null }>()
+					)
+					.bind(input.providerEventId)
+					.first<{ applied_at: string | null }>(),
+		).pipe(Effect.mapError(outboundCause))
 		if (row?.applied_at != null) return
-		throw new DeliverabilityEffectsClaimHeldError(input.providerEventId)
+		return yield* Effect.fail(
+			new DeliverabilityEffectsClaimHeldError(input.providerEventId),
+		)
 	}
 	const markApplied = input.db
 		.prepare(
@@ -178,13 +215,13 @@ export async function applyDeliverabilitySideEffectsOnce(input: {
 			WHERE provider_event_id = ? AND claimed_at = ? AND applied_at IS NULL`,
 		)
 		.bind(nowIso, input.providerEventId, nowIso)
-	try {
+	return yield* Effect.gen(function* () {
 		const cursorAt = input.deliveryCursor
 			? canonicalIsoTimestamp(input.deliveryCursor.at)
 			: null
 		const cursor =
 			input.deliveryCursor && cursorAt
-				? await claimMailboxDeliveryCursor({
+				? yield* claimMailboxDeliveryCursor({
 						db: input.db,
 						providerMessageId: input.deliveryCursor.providerMessageId,
 						userId: input.userId,
@@ -194,12 +231,15 @@ export async function applyDeliverabilitySideEffectsOnce(input: {
 					})
 				: 'unavailable'
 		if (cursor === 'stale') {
-			await markApplied.run()
+			yield* d1(
+				'deliverability-side-effects.applyDeliverabilitySideEffectsOnce.run',
+				() => markApplied.run(),
+			).pipe(Effect.mapError(outboundCause))
 			return
 		}
 		if (input.deliveryStatus === 'delivered') {
 			// Clearing holds is idempotent, so a retry can repeat it safely.
-			await applyDeliverabilitySideEffects({
+			yield* applyDeliverabilitySideEffects({
 				db: input.db,
 				recipient: input.recipient,
 				deliveryStatus: input.deliveryStatus,
@@ -207,7 +247,10 @@ export async function applyDeliverabilitySideEffectsOnce(input: {
 				fetchImpl: input.fetchImpl,
 				throwOnFailure: true,
 			})
-			await markApplied.run()
+			yield* d1(
+				'deliverability-side-effects.applyDeliverabilitySideEffectsOnce.run',
+				() => markApplied.run(),
+			).pipe(Effect.mapError(outboundCause))
 			return
 		}
 		const ledgerGuard = {
@@ -243,32 +286,55 @@ export async function applyDeliverabilitySideEffectsOnce(input: {
 			onlyIf,
 		}
 		const cooldown = prepareEmailRecipientCooldownUpsert(failure)
-		const providers = await prepareRejectingProviderUpserts({
-			...failure,
-			fetchImpl: input.fetchImpl,
-		})
-		await input.db.batch([
-			markApplied,
-			...(cooldown ? [cooldown.statement] : []),
-			...providers.statements,
-		])
-	} catch (error) {
-		if (isMissingPolicyTableError(error)) {
-			await markApplied.run().catch(() => {})
-			return
-		}
-		await input.db
-			.prepare(
-				`UPDATE email_deliverability_effects SET claimed_at = NULL
-				WHERE provider_event_id = ? AND claimed_at = ? AND applied_at IS NULL`,
-			)
-			.bind(input.providerEventId, nowIso)
-			.run()
-		throw error
-	}
-}
+		const providers = yield* legacy('prepareRejectingProviderUpserts', () =>
+			prepareRejectingProviderUpserts({
+				...failure,
+				fetchImpl: input.fetchImpl,
+			}),
+		)
+		yield* d1(
+			'deliverability-side-effects.applyDeliverabilitySideEffectsOnce.batch',
+			() =>
+				input.db.batch([
+					markApplied,
+					...(cooldown ? [cooldown.statement] : []),
+					...providers.statements,
+				]),
+		).pipe(Effect.mapError(outboundCause))
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
 
-export async function applyDeliverabilitySideEffects(input: {
+				if (isMissingPolicyTableError(error)) {
+					yield* d1(
+						'deliverability-side-effects.applyDeliverabilitySideEffectsOnce.run',
+						() => markApplied.run(),
+					)
+						.pipe(Effect.mapError(outboundCause))
+						.pipe(Effect.catchCause(() => Effect.sync(() => {})))
+					return
+				}
+				yield* d1(
+					'deliverability-side-effects.applyDeliverabilitySideEffectsOnce.run-email_deliverability_effects',
+					() =>
+						input.db
+							.prepare(
+								`UPDATE email_deliverability_effects SET claimed_at = NULL
+				WHERE provider_event_id = ? AND claimed_at = ? AND applied_at IS NULL`,
+							)
+							.bind(input.providerEventId, nowIso)
+							.run(),
+				).pipe(Effect.mapError(outboundCause))
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
+
+export const applyDeliverabilitySideEffects = Effect.fn(
+	'deliverability-side-effects.applyDeliverabilitySideEffects',
+)(function* (input: {
 	db: D1Database
 	recipient: string
 	deliveryStatus: EmailDeliveryStatus
@@ -297,79 +363,97 @@ export async function applyDeliverabilitySideEffects(input: {
 	cursorGuard?: DeliveryCursorGuard
 	now?: Date
 	fetchImpl?: typeof fetch
-}): Promise<void> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<void, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const confirmCursor = input.confirmCursor
 	const guard: DeliveryCursorGuard | undefined =
 		input.cursorGuard ??
 		(confirmCursor
 			? {
 					ownsEvent: () =>
-						transactionalDeliveryCursorMatches({
-							db: input.db,
-							providerMessageId: confirmCursor.providerMessageId,
-							status: confirmCursor.status,
-							at: confirmCursor.at,
-						}),
+						legacy('transactionalDeliveryCursorMatches', () =>
+							transactionalDeliveryCursorMatches({
+								db: input.db,
+								providerMessageId: confirmCursor.providerMessageId,
+								status: confirmCursor.status,
+								at: confirmCursor.at,
+							}),
+						),
 					deliveredWon: () =>
-						transactionalDeliveryCursorIsDelivered({
-							db: input.db,
-							providerMessageId: confirmCursor.providerMessageId,
-						}),
+						legacy('transactionalDeliveryCursorIsDelivered', () =>
+							transactionalDeliveryCursorIsDelivered({
+								db: input.db,
+								providerMessageId: confirmCursor.providerMessageId,
+							}),
+						),
 				}
 			: undefined)
-	const cursorStillOwnsEvent = async () => {
+	const cursorStillOwnsEvent = Effect.fn(
+		'deliverability-side-effects.cursorStillOwnsEvent',
+	)(function* () {
 		if (!guard) return true
-		return await guard.ownsEvent()
-	}
-	try {
-		if (!(await cursorStillOwnsEvent())) return
+		return yield* guard.ownsEvent()
+	})
+	return yield* Effect.gen(function* () {
+		if (!(yield* cursorStillOwnsEvent())) return
 
 		if (input.deliveryStatus === 'delivered') {
-			await clearEmailRecipientCooldown({
-				db: input.db,
-				recipient: input.recipient,
-			})
-			await clearRejectingProvidersForRecipient({
-				db: input.db,
-				recipient: input.recipient,
-				now,
-				fetchImpl: input.fetchImpl,
-			})
-			await clearRecipientSuppression({
-				db: input.db,
-				recipient: input.recipient,
-			})
+			yield* legacy('clearEmailRecipientCooldown', () =>
+				clearEmailRecipientCooldown({
+					db: input.db,
+					recipient: input.recipient,
+				}),
+			)
+			yield* legacy('clearRejectingProvidersForRecipient', () =>
+				clearRejectingProvidersForRecipient({
+					db: input.db,
+					recipient: input.recipient,
+					now,
+					fetchImpl: input.fetchImpl,
+				}),
+			)
+			yield* legacy('clearRecipientSuppression', () =>
+				clearRecipientSuppression({
+					db: input.db,
+					recipient: input.recipient,
+				}),
+			)
 			return
 		}
 
-		await recordEmailRecipientCooldown({
-			db: input.db,
-			recipient: input.recipient,
-			status: input.deliveryStatus,
-			smtpResponse: input.smtpResponse,
-			smtpEnhancedStatusCode: input.smtpEnhancedStatusCode,
-			now,
-		})
-		await recordRejectingProvidersForRecipient({
-			db: input.db,
-			recipient: input.recipient,
-			status: input.deliveryStatus,
-			smtpResponse: input.smtpResponse,
-			smtpEnhancedStatusCode: input.smtpEnhancedStatusCode,
-			now,
-			fetchImpl: input.fetchImpl,
-		})
-		if (input.recordVerificationSuppression) {
-			await recordVerificationRecipientHardBounce({
+		yield* legacy('recordEmailRecipientCooldown', () =>
+			recordEmailRecipientCooldown({
 				db: input.db,
 				recipient: input.recipient,
 				status: input.deliveryStatus,
 				smtpResponse: input.smtpResponse,
 				smtpEnhancedStatusCode: input.smtpEnhancedStatusCode,
-				smtpStatusCode: input.smtpStatusCode,
 				now,
-			})
+			}),
+		)
+		yield* legacy('recordRejectingProvidersForRecipient', () =>
+			recordRejectingProvidersForRecipient({
+				db: input.db,
+				recipient: input.recipient,
+				status: input.deliveryStatus,
+				smtpResponse: input.smtpResponse,
+				smtpEnhancedStatusCode: input.smtpEnhancedStatusCode,
+				now,
+				fetchImpl: input.fetchImpl,
+			}),
+		)
+		if (input.recordVerificationSuppression) {
+			yield* legacy('recordVerificationRecipientHardBounce', () =>
+				recordVerificationRecipientHardBounce({
+					db: input.db,
+					recipient: input.recipient,
+					status: input.deliveryStatus,
+					smtpResponse: input.smtpResponse,
+					smtpEnhancedStatusCode: input.smtpEnhancedStatusCode,
+					smtpStatusCode: input.smtpStatusCode,
+					now,
+				}),
+			)
 		}
 
 		// A newer delivered event may have claimed the cursor while we were
@@ -377,28 +461,40 @@ export async function applyDeliverabilitySideEffects(input: {
 		// bounce/failed claim must keep its own holds.
 		if (
 			guard &&
-			!(await cursorStillOwnsEvent()) &&
-			(await guard.deliveredWon())
+			!(yield* cursorStillOwnsEvent()) &&
+			(yield* guard.deliveredWon())
 		) {
-			await clearEmailRecipientCooldown({
-				db: input.db,
-				recipient: input.recipient,
-			})
-			await clearRejectingProvidersForRecipient({
-				db: input.db,
-				recipient: input.recipient,
-				now,
-				fetchImpl: input.fetchImpl,
-			})
-			await clearRecipientSuppression({
-				db: input.db,
-				recipient: input.recipient,
-			})
+			yield* legacy('clearEmailRecipientCooldown', () =>
+				clearEmailRecipientCooldown({
+					db: input.db,
+					recipient: input.recipient,
+				}),
+			)
+			yield* legacy('clearRejectingProvidersForRecipient', () =>
+				clearRejectingProvidersForRecipient({
+					db: input.db,
+					recipient: input.recipient,
+					now,
+					fetchImpl: input.fetchImpl,
+				}),
+			)
+			yield* legacy('clearRecipientSuppression', () =>
+				clearRecipientSuppression({
+					db: input.db,
+					recipient: input.recipient,
+				}),
+			)
 		}
-	} catch (error) {
-		// Fail open quietly so delivery-event processing still acks.
-		if (isMissingPolicyTableError(error, { anySqliteError: true })) return
-		if (input.throwOnFailure) throw error
-		console.warn('email-deliverability-side-effects-failed', error)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				// Fail open quietly so delivery-event processing still acks.
+				if (isMissingPolicyTableError(error, { anySqliteError: true })) return
+				if (input.throwOnFailure) return yield* Effect.fail(error)
+				console.warn('email-deliverability-side-effects-failed', error)
+			}),
+		),
+	)
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -34,11 +35,13 @@ function createOwnerDb() {
 
 test('admin mark destination verified ignores the new-account verification wait', async () => {
 	const { sqlite, db, stableUserId } = createOwnerDb()
-	const added = await addEmailNotificationDestination({
-		db,
-		dbUserId: 1,
-		email: 'pager@example.com',
-	})
+	const added = await runEdge(
+		addEmailNotificationDestination({
+			db,
+			dbUserId: 1,
+			email: 'pager@example.com',
+		}),
+	)
 	sqlite
 		.prepare(
 			`INSERT INTO pending_email_destination_verifications
@@ -47,11 +50,13 @@ test('admin mark destination verified ignores the new-account verification wait'
 		)
 		.run(added.destination.id, Date.now() + 60_000)
 
-	const marked = await markAdminEmailDestinationVerified({
-		db,
-		target: { stableUserId },
-		destinationEmail: 'Pager@Example.com',
-	})
+	const marked = await runEdge(
+		markAdminEmailDestinationVerified({
+			db,
+			target: { stableUserId },
+			destinationEmail: 'Pager@Example.com',
+		}),
+	)
 	expect(marked.destination).toMatchObject({
 		id: added.destination.id,
 		email: 'pager@example.com',
@@ -74,20 +79,24 @@ test('admin mark destination verified ignores the new-account verification wait'
 	).toEqual({ count: 0 })
 
 	await expect(
-		markAdminEmailDestinationVerified({
-			db,
-			target: { stableUserId },
-			destinationEmail: 'pager@example.com',
-		}),
+		runEdge(
+			markAdminEmailDestinationVerified({
+				db,
+				target: { stableUserId },
+				destinationEmail: 'pager@example.com',
+			}),
+		),
 	).rejects.toMatchObject({
 		code: 'already_verified',
 	} satisfies Partial<AdminEmailDestinationVerificationError>)
 
 	await expect(
-		markAdminEmailDestinationVerified({
-			db,
-			target: { stableUserId },
-			destinationEmail: 'missing@example.com',
-		}),
+		runEdge(
+			markAdminEmailDestinationVerified({
+				db,
+				target: { stableUserId },
+				destinationEmail: 'missing@example.com',
+			}),
+		),
 	).rejects.toMatchObject({ code: 'not_found' })
 })

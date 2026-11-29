@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { AccountDeletionInProgressError } from '#worker/account/deletion-state.ts'
 import { normalizeEmailAddress } from './address.ts'
 import { normalizeEmail } from '#worker/identity/normalize-email.ts'
@@ -79,25 +82,31 @@ function canonicalizeStoredEmail(email: string) {
 	return normalizeEmailAddress(email) ?? normalizeEmail(email)
 }
 
-export async function loadEmailDestinationAccount(input: {
+export const loadEmailDestinationAccount = Effect.fn(
+	'destinations.loadEmailDestinationAccount',
+)(function* (input: {
 	db: D1Database
 	dbUserId?: number
 	stableUserId?: string
-}): Promise<EmailDestinationAccount | null> {
+}): Effect.fn.Return<EmailDestinationAccount | null, unknown> {
 	if (input.dbUserId != null) {
-		const row = await input.db
-			.prepare(
-				`SELECT id, email, email_verified_at, stable_user_id
+		const row = yield* d1(
+			'destinations.loadEmailDestinationAccount.first-users',
+			() =>
+				input.db
+					.prepare(
+						`SELECT id, email, email_verified_at, stable_user_id
 				 FROM users
 				 WHERE id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-			)
-			.bind(input.dbUserId)
-			.first<{
-				id: number
-				email: string
-				email_verified_at: string | null
-				stable_user_id: string
-			}>()
+					)
+					.bind(input.dbUserId)
+					.first<{
+						id: number
+						email: string
+						email_verified_at: string | null
+						stable_user_id: string
+					}>(),
+		).pipe(Effect.mapError(outboundCause))
 		if (!row) return null
 		return {
 			id: row.id,
@@ -107,19 +116,23 @@ export async function loadEmailDestinationAccount(input: {
 		}
 	}
 	if (input.stableUserId) {
-		const row = await input.db
-			.prepare(
-				`SELECT id, email, email_verified_at, stable_user_id
+		const row = yield* d1(
+			'destinations.loadEmailDestinationAccount.first-users',
+			() =>
+				input.db
+					.prepare(
+						`SELECT id, email, email_verified_at, stable_user_id
 				 FROM users
 				 WHERE stable_user_id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-			)
-			.bind(input.stableUserId)
-			.first<{
-				id: number
-				email: string
-				email_verified_at: string | null
-				stable_user_id: string
-			}>()
+					)
+					.bind(input.stableUserId)
+					.first<{
+						id: number
+						email: string
+						email_verified_at: string | null
+						stable_user_id: string
+					}>(),
+		).pipe(Effect.mapError(outboundCause))
 		if (!row) return null
 		return {
 			id: row.id,
@@ -129,44 +142,54 @@ export async function loadEmailDestinationAccount(input: {
 		}
 	}
 	return null
-}
+})
 
-async function requireEmailDestinationAccount(input: {
+const requireEmailDestinationAccount = Effect.fn(
+	'destinations.requireEmailDestinationAccount',
+)(function* (input: {
 	db: D1Database
 	dbUserId?: number
 	stableUserId?: string
-}): Promise<EmailDestinationAccount> {
-	const account = await loadEmailDestinationAccount(input)
+}): Effect.fn.Return<EmailDestinationAccount, unknown> {
+	const account = yield* loadEmailDestinationAccount(input)
 	if (!account) {
-		throw new AccountDeletionInProgressError()
+		return yield* Effect.fail(new AccountDeletionInProgressError())
 	}
 	return account
-}
+})
 
-async function listAdditionalDestinationRows(
+const listAdditionalDestinationRows = Effect.fn(
+	'destinations.listAdditionalDestinationRows',
+)(function* (
 	db: D1Database,
 	userId: number,
-): Promise<Array<DestinationRow>> {
-	const result = await db
-		.prepare(
-			`SELECT id, email, verified_at, is_default
+): Effect.fn.Return<Array<DestinationRow>, unknown> {
+	const result = yield* d1(
+		'destinations.listAdditionalDestinationRows.all-email_notification_destinations',
+		() =>
+			db
+				.prepare(
+					`SELECT id, email, verified_at, is_default
 			 FROM email_notification_destinations
 			 WHERE user_id = ?
 			${andLiveDeletedAtSql()} ORDER BY created_at ASC, email ASC`,
-		)
-		.bind(userId)
-		.all<DestinationRow>()
+				)
+				.bind(userId)
+				.all<DestinationRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.results ?? []
-}
+})
 
-export async function listEmailNotificationDestinations(input: {
+export const listEmailNotificationDestinations = Effect.fn(
+	'destinations.listEmailNotificationDestinations',
+)(function* (input: {
 	db: D1Database
 	dbUserId?: number
 	stableUserId?: string
 	accountEmail?: string
 	accountEmailVerified?: boolean
-}): Promise<Array<EmailNotificationDestination>> {
-	const account = await loadEmailDestinationAccount(input)
+}): Effect.fn.Return<Array<EmailNotificationDestination>, unknown> {
+	const account = yield* loadEmailDestinationAccount(input)
 	const identityEmail = canonicalizeStoredEmail(
 		input.accountEmail ?? account?.email ?? '',
 	)
@@ -175,7 +198,7 @@ export async function listEmailNotificationDestinations(input: {
 	if (!identityEmail) return []
 
 	const extras = account
-		? await listAdditionalDestinationRows(input.db, account.id)
+		? yield* listAdditionalDestinationRows(input.db, account.id)
 		: []
 	const extraIsDefault = extras.some((row) => row.is_default === 1)
 	return [
@@ -196,7 +219,7 @@ export async function listEmailNotificationDestinations(input: {
 			canRemove: true,
 		})),
 	]
-}
+})
 
 export function buildEmailDestinationsLoaderData(
 	destinations: Array<EmailNotificationDestination>,
@@ -215,40 +238,53 @@ export function buildEmailDestinationsLoaderData(
 	}
 }
 
-export async function addEmailNotificationDestination(input: {
+export const addEmailNotificationDestination = Effect.fn(
+	'destinations.addEmailNotificationDestination',
+)(function* (input: {
 	db: D1Database
 	dbUserId: number
 	email: string
 	now?: Date
-}): Promise<{
-	destination: EmailNotificationDestination
-	created: boolean
-}> {
-	const account = await requireEmailDestinationAccount({
+}): Effect.fn.Return<
+	{
+		destination: EmailNotificationDestination
+		created: boolean
+	},
+	unknown
+> {
+	const account = yield* requireEmailDestinationAccount({
 		db: input.db,
 		dbUserId: input.dbUserId,
 	})
 	const email = requireCanonicalDestinationEmail(input.email)
 	if (email === canonicalizeStoredEmail(account.email)) {
-		throw new EmailDestinationError(
-			'identity_email',
-			'That address is already your account email.',
+		return yield* Effect.fail(
+			new EmailDestinationError(
+				'identity_email',
+				'That address is already your account email.',
+			),
 		)
 	}
 
-	const existing = await input.db
-		.prepare(
-			`SELECT id, email, verified_at, is_default
+	const existing = yield* d1(
+		'destinations.addEmailNotificationDestination.first-email_notification_destinations',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id, email, verified_at, is_default
 			 FROM email_notification_destinations
 			 WHERE user_id = ? AND email = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(account.id, email)
-		.first<DestinationRow>()
+				)
+				.bind(account.id, email)
+				.first<DestinationRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (existing) {
 		if (existing.verified_at) {
-			throw new EmailDestinationError(
-				'already_added',
-				'That address is already an email destination.',
+			return yield* Effect.fail(
+				new EmailDestinationError(
+					'already_added',
+					'That address is already an email destination.',
+				),
 			)
 		}
 		return {
@@ -265,9 +301,12 @@ export async function addEmailNotificationDestination(input: {
 	}
 
 	const id = crypto.randomUUID()
-	const inserted = await input.db
-		.prepare(
-			`INSERT INTO email_notification_destinations (id, user_id, email, verified_at, is_default)
+	const inserted = yield* d1(
+		'destinations.addEmailNotificationDestination.run-email_notification_destinations',
+		() =>
+			input.db
+				.prepare(
+					`INSERT INTO email_notification_destinations (id, user_id, email, verified_at, is_default)
 			 SELECT ?, id, ?, NULL, 0
 			 FROM users
 			 WHERE id = ? AND deleting_at IS NULL
@@ -276,20 +315,23 @@ export async function addEmailNotificationDestination(input: {
 				 FROM email_notification_destinations
 				 WHERE user_id = users.id
 			   ) < ?`,
-		)
-		.bind(id, email, account.id, maxAdditionalEmailNotificationDestinations)
-		.run()
+				)
+				.bind(id, email, account.id, maxAdditionalEmailNotificationDestinations)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	if ((inserted.meta.changes ?? 0) !== 1) {
-		const stillPresent = await loadEmailDestinationAccount({
+		const stillPresent = yield* loadEmailDestinationAccount({
 			db: input.db,
 			dbUserId: account.id,
 		})
 		if (!stillPresent) {
-			throw new AccountDeletionInProgressError()
+			return yield* Effect.fail(new AccountDeletionInProgressError())
 		}
-		throw new EmailDestinationError(
-			'at_cap',
-			`You can add up to ${maxAdditionalEmailNotificationDestinations} extra email destinations.`,
+		return yield* Effect.fail(
+			new EmailDestinationError(
+				'at_cap',
+				`You can add up to ${maxAdditionalEmailNotificationDestinations} extra email destinations.`,
+			),
 		)
 	}
 
@@ -304,24 +346,32 @@ export async function addEmailNotificationDestination(input: {
 		},
 		created: true,
 	}
-}
+})
 
-export async function markEmailNotificationDestinationVerified(input: {
+export const markEmailNotificationDestinationVerified = Effect.fn(
+	'destinations.markEmailNotificationDestinationVerified',
+)(function* (input: {
 	db: D1Database
 	destinationId: string
 	userId: number
 	now?: Date
-}): Promise<EmailNotificationDestination | null> {
-	const verifiedAt = (input.now ?? new Date()).toISOString()
-	const row = await input.db
-		.prepare(
-			`UPDATE email_notification_destinations
+}): Effect.fn.Return<EmailNotificationDestination | null, unknown> {
+	const verifiedAt = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
+	const row = yield* d1(
+		'destinations.markEmailNotificationDestinationVerified.first-email_notification_destinations',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE email_notification_destinations
 			 SET verified_at = COALESCE(verified_at, ?)
 			 WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}
 			 RETURNING id, email, verified_at, is_default`,
-		)
-		.bind(verifiedAt, input.destinationId, input.userId)
-		.first<DestinationRow>()
+				)
+				.bind(verifiedAt, input.destinationId, input.userId)
+				.first<DestinationRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) return null
 	return {
 		id: row.id,
@@ -331,152 +381,186 @@ export async function markEmailNotificationDestinationVerified(input: {
 		isDefault: row.is_default === 1,
 		canRemove: true,
 	}
-}
+})
 
-export async function changeDefaultEmailNotificationDestination(input: {
+export const changeDefaultEmailNotificationDestination = Effect.fn(
+	'destinations.changeDefaultEmailNotificationDestination',
+)(function* (input: {
 	db: D1Database
 	dbUserId: number
 	destinationId: string
-}): Promise<void> {
-	const account = await requireEmailDestinationAccount({
+}): Effect.fn.Return<void, unknown> {
+	const account = yield* requireEmailDestinationAccount({
 		db: input.db,
 		dbUserId: input.dbUserId,
 	})
 
 	if (input.destinationId === identityEmailDestinationId) {
-		await input.db
-			.prepare(
-				`UPDATE email_notification_destinations
+		yield* d1(
+			'destinations.changeDefaultEmailNotificationDestination.run-email_notification_destinations',
+			() =>
+				input.db
+					.prepare(
+						`UPDATE email_notification_destinations
 				 SET is_default = 0
 				 WHERE user_id = ? AND is_default = 1${andLiveDeletedAtSql()}`,
-			)
-			.bind(account.id)
-			.run()
+					)
+					.bind(account.id)
+					.run(),
+		).pipe(Effect.mapError(outboundCause))
 		return
 	}
 
-	const row = await input.db
-		.prepare(
-			`SELECT id, email, verified_at, is_default
+	const row = yield* d1(
+		'destinations.changeDefaultEmailNotificationDestination.first-email_notification_destinations',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id, email, verified_at, is_default
 			 FROM email_notification_destinations
 			 WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.destinationId, account.id)
-		.first<DestinationRow>()
+				)
+				.bind(input.destinationId, account.id)
+				.first<DestinationRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) {
-		throw new EmailDestinationError(
-			'not_found',
-			'Email destination was not found.',
+		return yield* Effect.fail(
+			new EmailDestinationError(
+				'not_found',
+				'Email destination was not found.',
+			),
 		)
 	}
 	if (!row.verified_at) {
-		throw new EmailDestinationError(
-			'not_verified',
-			'Verify this address before making it the default.',
+		return yield* Effect.fail(
+			new EmailDestinationError(
+				'not_verified',
+				'Verify this address before making it the default.',
+			),
 		)
 	}
 
-	await input.db.batch([
-		input.db
-			.prepare(
-				`UPDATE email_notification_destinations
+	yield* d1(
+		'destinations.changeDefaultEmailNotificationDestination.batch-email_notification_destinations',
+		() =>
+			input.db.batch([
+				input.db
+					.prepare(
+						`UPDATE email_notification_destinations
 				 SET is_default = 0
 				 WHERE user_id = ? AND is_default = 1${andLiveDeletedAtSql()}`,
-			)
-			.bind(account.id),
-		input.db
-			.prepare(
-				`UPDATE email_notification_destinations
+					)
+					.bind(account.id),
+				input.db
+					.prepare(
+						`UPDATE email_notification_destinations
 				 SET is_default = 1
 				 WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(row.id, account.id),
-	])
-}
+					)
+					.bind(row.id, account.id),
+			]),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function deleteEmailNotificationDestination(input: {
+export const deleteEmailNotificationDestination = Effect.fn(
+	'destinations.deleteEmailNotificationDestination',
+)(function* (input: {
 	db: D1Database
 	dbUserId: number
 	destinationId: string
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	if (input.destinationId === identityEmailDestinationId) {
-		throw new EmailDestinationError(
-			'cannot_remove_identity',
-			'The account email stays on the destination list. Change it from account settings.',
+		return yield* Effect.fail(
+			new EmailDestinationError(
+				'cannot_remove_identity',
+				'The account email stays on the destination list. Change it from account settings.',
+			),
 		)
 	}
 
-	const account = await requireEmailDestinationAccount({
+	const account = yield* requireEmailDestinationAccount({
 		db: input.db,
 		dbUserId: input.dbUserId,
 	})
-	const deleted = await input.db
-		.prepare(
-			`DELETE FROM email_notification_destinations
+	const deleted = yield* d1(
+		'destinations.deleteEmailNotificationDestination.run-email_notification_destinations',
+		() =>
+			input.db
+				.prepare(
+					`DELETE FROM email_notification_destinations
 			 WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.destinationId, account.id)
-		.run()
+				)
+				.bind(input.destinationId, account.id)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	if ((deleted.meta.changes ?? 0) !== 1) {
-		throw new EmailDestinationError(
-			'not_found',
-			'Email destination was not found.',
+		return yield* Effect.fail(
+			new EmailDestinationError(
+				'not_found',
+				'Email destination was not found.',
+			),
 		)
 	}
-}
+})
 
-export async function setDefaultEmailNotificationDestination(
+export const setDefaultEmailNotificationDestination = Effect.fn(
+	'destinations.setDefaultEmailNotificationDestination',
+)(function* (
 	input: Parameters<typeof changeDefaultEmailNotificationDestination>[0],
 ) {
-	await changeDefaultEmailNotificationDestination(input)
-	return listEmailNotificationDestinations({
+	yield* changeDefaultEmailNotificationDestination(input)
+	return yield* listEmailNotificationDestinations({
 		db: input.db,
 		dbUserId: input.dbUserId,
 	})
-}
+})
 
-export async function removeEmailNotificationDestination(
-	input: Parameters<typeof deleteEmailNotificationDestination>[0],
-) {
-	await deleteEmailNotificationDestination(input)
-	return listEmailNotificationDestinations({
+export const removeEmailNotificationDestination = Effect.fn(
+	'destinations.removeEmailNotificationDestination',
+)(function* (input: Parameters<typeof deleteEmailNotificationDestination>[0]) {
+	yield* deleteEmailNotificationDestination(input)
+	return yield* listEmailNotificationDestinations({
 		db: input.db,
 		dbUserId: input.dbUserId,
 	})
-}
+})
 
-export async function deleteEmailNotificationDestinationRow(input: {
-	db: D1Database
-	destinationId: string
-	userId: number
-}) {
-	await input.db
-		.prepare(
-			`DELETE FROM email_notification_destinations
+export const deleteEmailNotificationDestinationRow = Effect.fn(
+	'destinations.deleteEmailNotificationDestinationRow',
+)(function* (input: { db: D1Database; destinationId: string; userId: number }) {
+	yield* d1(
+		'destinations.deleteEmailNotificationDestinationRow.run-email_notification_destinations',
+		() =>
+			input.db
+				.prepare(
+					`DELETE FROM email_notification_destinations
 			 WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.destinationId, input.userId)
-		.run()
-}
+				)
+				.bind(input.destinationId, input.userId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * When identity email changes to an address that was an extra destination,
  * drop that extra row so the address is owned only by the identity flow.
  */
-export async function reconcileDestinationsAfterIdentityEmailChange(input: {
-	db: D1Database
-	userId: number
-	newEmail: string
-}) {
+export const reconcileDestinationsAfterIdentityEmailChange = Effect.fn(
+	'destinations.reconcileDestinationsAfterIdentityEmailChange',
+)(function* (input: { db: D1Database; userId: number; newEmail: string }) {
 	const email = canonicalizeStoredEmail(input.newEmail)
-	await input.db
-		.prepare(
-			`DELETE FROM email_notification_destinations
+	yield* d1(
+		'destinations.reconcileDestinationsAfterIdentityEmailChange.run-email_notification_destinations',
+		() =>
+			input.db
+				.prepare(
+					`DELETE FROM email_notification_destinations
 			 WHERE user_id = ? AND email = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.userId, email)
-		.run()
-}
+				)
+				.bind(input.userId, email)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 export function collectAcceptableNotificationEmails(input: {
 	accountEmail: string
@@ -496,43 +580,54 @@ export function collectAcceptableNotificationEmails(input: {
 	return acceptable
 }
 
-export async function resolveDefaultNotificationEmail(input: {
+export const resolveDefaultNotificationEmail = Effect.fn(
+	'destinations.resolveDefaultNotificationEmail',
+)(function* (input: {
 	db: D1Database
 	stableUserId: string
 	accountEmail: string
-}): Promise<string> {
+}): Effect.fn.Return<string, unknown> {
 	const identity = canonicalizeStoredEmail(input.accountEmail)
-	const account = await loadEmailDestinationAccount({
+	const account = yield* loadEmailDestinationAccount({
 		db: input.db,
 		stableUserId: input.stableUserId,
 	})
 	if (!account) return identity
-	const defaultExtra = await input.db
-		.prepare(
-			`SELECT email
+	const defaultExtra = yield* d1(
+		'destinations.resolveDefaultNotificationEmail.first-email_notification_destinations',
+		() =>
+			input.db
+				.prepare(
+					`SELECT email
 			 FROM email_notification_destinations
 			 WHERE user_id = ? AND is_default = 1 AND verified_at IS NOT NULL${andLiveDeletedAtSql()}`,
-		)
-		.bind(account.id)
-		.first<{ email: string }>()
+				)
+				.bind(account.id)
+				.first<{ email: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return defaultExtra ? canonicalizeStoredEmail(defaultExtra.email) : identity
-}
+})
 
-export async function resolveAcceptableNotificationEmails(input: {
+export const resolveAcceptableNotificationEmails = Effect.fn(
+	'destinations.resolveAcceptableNotificationEmails',
+)(function* (input: {
 	db: D1Database
 	stableUserId: string
 	accountEmail: string
-}): Promise<{
-	acceptable: Set<string>
-	defaultEmail: string
-}> {
+}): Effect.fn.Return<
+	{
+		acceptable: Set<string>
+		defaultEmail: string
+	},
+	unknown
+> {
 	const identity = canonicalizeStoredEmail(input.accountEmail)
-	const account = await loadEmailDestinationAccount({
+	const account = yield* loadEmailDestinationAccount({
 		db: input.db,
 		stableUserId: input.stableUserId,
 	})
 	const extras = account
-		? await listAdditionalDestinationRows(input.db, account.id)
+		? yield* listAdditionalDestinationRows(input.db, account.id)
 		: []
 	const acceptable = collectAcceptableNotificationEmails({
 		accountEmail: identity,
@@ -548,4 +643,4 @@ export async function resolveAcceptableNotificationEmails(input: {
 			? canonicalizeStoredEmail(defaultExtra.email)
 			: identity,
 	}
-}
+})

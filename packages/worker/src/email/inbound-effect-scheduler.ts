@@ -1,7 +1,13 @@
+// effect-edge: schedules background email work through Cloudflare ExecutionContext.waitUntil
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { processInboundDeliveryEffects } from './inbound-effects.ts'
 
-export async function scheduleInboundDeliveryEffects(input: {
+export const scheduleInboundDeliveryEffects = Effect.fn(
+	'inbound-effect-scheduler.scheduleInboundDeliveryEffects',
+)(function* (input: {
 	env: Parameters<typeof processInboundDeliveryEffects>[0]['env']
 	userId: OwnerId
 	deliveryId: string
@@ -13,23 +19,21 @@ export async function scheduleInboundDeliveryEffects(input: {
 	const waitUntil = input.ctx
 		? (promise: Promise<unknown>) => input.ctx!.waitUntil(promise)
 		: undefined
-	const promise = processInboundDeliveryEffects({
+	const task = processInboundDeliveryEffects({
 		env: input.env,
 		userId: input.userId,
 		deliveryId: input.deliveryId,
 		expectedFinalizationToken: input.expectedFinalizationToken,
 		durationMs: input.durationMs,
 		waitUntil,
-	})
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => console.error(input.logLabel, Cause.squash(cause))),
+		),
+	)
 	if (input.ctx) {
-		input.ctx.waitUntil(
-			promise.catch((error) => {
-				console.error(input.logLabel, error)
-			}),
-		)
+		input.ctx.waitUntil(runEdge(task))
 		return
 	}
-	await promise.catch((error) => {
-		console.error(input.logLabel, error)
-	})
-}
+	yield* task
+})

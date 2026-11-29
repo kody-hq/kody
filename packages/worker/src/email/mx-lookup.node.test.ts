@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
@@ -74,12 +75,14 @@ test('resolveRecipientMxProviders caches DoH answers in D1', async () => {
 		)
 	}) as typeof fetch
 
-	const first = await resolveRecipientMxProviders({
-		db,
-		recipientOrDomain: 'accounts+kody@coderunr.net',
-		now: new Date('2026-10-17T12:00:00.000Z'),
-		fetchImpl,
-	})
+	const first = await runEdge(
+		resolveRecipientMxProviders({
+			db,
+			recipientOrDomain: 'accounts+kody@coderunr.net',
+			now: new Date('2026-10-17T12:00:00.000Z'),
+			fetchImpl,
+		}),
+	)
 	expect(first).toMatchObject({
 		domain: 'coderunr.net',
 		fromCache: false,
@@ -90,12 +93,14 @@ test('resolveRecipientMxProviders caches DoH answers in D1', async () => {
 	])
 	expect(fetchCount).toBe(1)
 
-	const second = await resolveRecipientMxProviders({
-		db,
-		recipientOrDomain: 'coderunr.net',
-		now: new Date('2026-10-17T12:05:00.000Z'),
-		fetchImpl,
-	})
+	const second = await runEdge(
+		resolveRecipientMxProviders({
+			db,
+			recipientOrDomain: 'coderunr.net',
+			now: new Date('2026-10-17T12:05:00.000Z'),
+			fetchImpl,
+		}),
+	)
 	expect(second.fromCache).toBe(true)
 	expect(second.providerKeys).toEqual(['messagingengine.com'])
 	expect(fetchCount).toBe(1)
@@ -103,9 +108,11 @@ test('resolveRecipientMxProviders caches DoH answers in D1', async () => {
 
 test('lookupMxViaDoh fails open on a malformed DoH body', async () => {
 	consoleWarn.mockImplementation(() => {})
-	const result = await lookupMxViaDoh(
-		'example.com',
-		async () => new Response('not json', { status: 200 }),
+	const result = await runEdge(
+		lookupMxViaDoh(
+			'example.com',
+			async () => new Response('not json', { status: 200 }),
+		),
 	)
 	expect(result.mxHosts).toEqual([])
 	expect(consoleWarn).toHaveBeenCalledWith(

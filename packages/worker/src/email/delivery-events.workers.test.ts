@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { processCloudflareEmailDeliveryEvent } from './delivery-events.ts'
@@ -91,10 +92,12 @@ test('provider lifecycle resolves the thin D1 index and mutates only Mailbox', a
 	})
 	const capturedD1 = captureD1Sql(env.APP_DB)
 	const flowEnv = { ...env, APP_DB: capturedD1.db }
-	const recorded = await processCloudflareEmailDeliveryEvent({
-		env: flowEnv,
-		body: event,
-	})
+	const recorded = await runEdge(
+		processCloudflareEmailDeliveryEvent({
+			env: flowEnv,
+			body: event,
+		}),
+	)
 	expect(recorded).toMatchObject({
 		outcome: 'recorded',
 		message: {
@@ -106,7 +109,9 @@ test('provider lifecycle resolves the thin D1 index and mutates only Mailbox', a
 		event: { messageId, userId, eventType: 'delivered' },
 	})
 	expect(
-		await processCloudflareEmailDeliveryEvent({ env: flowEnv, body: event }),
+		await runEdge(
+			processCloudflareEmailDeliveryEvent({ env: flowEnv, body: event }),
+		),
 	).toMatchObject({ outcome: 'duplicate' })
 	expect(await mailbox.getMessage({ messageId })).toMatchObject({
 		deliveryStatus: 'delivered',
@@ -128,7 +133,9 @@ test('provider lifecycle resolves the thin D1 index and mutates only Mailbox', a
 	})
 	for (const outcome of ['recorded', 'duplicate']) {
 		await expect(
-			processCloudflareEmailDeliveryEvent({ env: flowEnv, body: bounced }),
+			runEdge(
+				processCloudflareEmailDeliveryEvent({ env: flowEnv, body: bounced }),
+			),
 		).resolves.toMatchObject({ outcome })
 	}
 	expect(
@@ -222,11 +229,11 @@ test('a retry after a crash past the event write still records the bounce cooldo
 			.first()
 
 	await expect(
-		processCloudflareEmailDeliveryEvent({ env, body }),
+		runEdge(processCloudflareEmailDeliveryEvent({ env, body })),
 	).resolves.toMatchObject({ outcome: 'duplicate' })
 	expect(await cooldown()).toEqual({ failure_count: 1 })
 
-	await processCloudflareEmailDeliveryEvent({ env, body })
+	await runEdge(processCloudflareEmailDeliveryEvent({ env, body }))
 	expect(await cooldown()).toEqual({ failure_count: 1 })
 }, 30_000)
 
@@ -273,12 +280,12 @@ test('concurrent deliveries of one bounce apply the cooldown once', async () => 
 		},
 	}
 	const settled = await Promise.allSettled([
-		processCloudflareEmailDeliveryEvent({ env, body }),
-		processCloudflareEmailDeliveryEvent({ env, body }),
+		runEdge(processCloudflareEmailDeliveryEvent({ env, body })),
+		runEdge(processCloudflareEmailDeliveryEvent({ env, body })),
 	])
 	expect(settled.some((result) => result.status === 'fulfilled')).toBe(true)
 	// A queue retry of any delivery that lost the claim.
-	await processCloudflareEmailDeliveryEvent({ env, body })
+	await runEdge(processCloudflareEmailDeliveryEvent({ env, body }))
 	expect(
 		await env.APP_DB.prepare(
 			`SELECT failure_count FROM email_recipient_cooldowns WHERE recipient = ?`,
@@ -345,12 +352,14 @@ test('a transient failure while applying the cooldown is retried, not marked app
 		},
 	})
 	await expect(
-		processCloudflareEmailDeliveryEvent({
-			env: { ...env, APP_DB: flakyDb },
-			body,
-		}),
+		runEdge(
+			processCloudflareEmailDeliveryEvent({
+				env: { ...env, APP_DB: flakyDb },
+				body,
+			}),
+		),
 	).rejects.toThrow('Network connection lost')
-	await processCloudflareEmailDeliveryEvent({ env, body })
+	await runEdge(processCloudflareEmailDeliveryEvent({ env, body }))
 	expect(
 		await env.APP_DB.prepare(
 			`SELECT failure_count FROM email_recipient_cooldowns WHERE recipient = ?`,
@@ -432,12 +441,14 @@ test('a failure after the cooldown write does not count the cooldown twice on re
 		},
 	})
 	await expect(
-		processCloudflareEmailDeliveryEvent({
-			env: { ...env, APP_DB: flakyDb },
-			body,
-		}),
+		runEdge(
+			processCloudflareEmailDeliveryEvent({
+				env: { ...env, APP_DB: flakyDb },
+				body,
+			}),
+		),
 	).rejects.toThrow('Network connection lost')
-	await processCloudflareEmailDeliveryEvent({ env, body })
+	await runEdge(processCloudflareEmailDeliveryEvent({ env, body }))
 	expect(
 		await env.APP_DB.prepare(
 			`SELECT failure_count FROM email_recipient_cooldowns WHERE recipient = ?`,
@@ -514,16 +525,20 @@ test('an older bounce waiting on its MX lookup does not re-arm holds a newer del
 	const fetchImpl = (async () => {
 		if (!raced) {
 			raced = true
-			await processCloudflareEmailDeliveryEvent({
-				env,
-				body: delivered,
-				fetchImpl: mxResponse as unknown as typeof fetch,
-			})
+			await runEdge(
+				processCloudflareEmailDeliveryEvent({
+					env,
+					body: delivered,
+					fetchImpl: mxResponse as unknown as typeof fetch,
+				}),
+			)
 		}
 		return mxResponse()
 	}) as unknown as typeof fetch
 
-	await processCloudflareEmailDeliveryEvent({ env, body: bounce, fetchImpl })
+	await runEdge(
+		processCloudflareEmailDeliveryEvent({ env, body: bounce, fetchImpl }),
+	)
 
 	expect(raced).toBe(true)
 	expect(

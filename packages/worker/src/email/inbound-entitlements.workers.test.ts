@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { beforeEach, expect, test } from 'vitest'
@@ -187,7 +188,9 @@ test('daily receive caps reject through the Mailbox audit path, bounding detail 
 		await seedReceiveCount(account.userId, limit)
 		for (let index = 0; index < attempts; index += 1) {
 			const message = messageFor(account.address)
-			await handleInboundEmail(message, { ...env, APP_BASE_URL: appBaseUrl })
+			await runEdge(
+				handleInboundEmail(message, { ...env, APP_BASE_URL: appBaseUrl }),
+			)
 			expect(message.rejectedReason).toBe('Recipient mailbox is over quota.')
 		}
 		expect(
@@ -269,7 +272,7 @@ test('free-plan Mailbox count, storage, and size limits reject before charge whi
 		const account = await seedAccount(label, 'free')
 		const message = messageFor(account.address)
 		await prepare(account.userId, message)
-		await handleInboundEmail(message, inboundEnv)
+		await runEdge(handleInboundEmail(message, inboundEnv))
 		expect(message.rejectedReason).toBe('Recipient mailbox is over quota.')
 		expect(await readReceiveCount(account.userId)).toBe(0)
 		expect((await readRejections(account.userId)).detailed[0]).toMatchObject({
@@ -279,7 +282,7 @@ test('free-plan Mailbox count, storage, and size limits reject before charge whi
 
 	const acceptedAccount = await seedAccount('under-cap', 'free')
 	const accepted = messageFor(acceptedAccount.address)
-	await handleInboundEmail(accepted, inboundEnv)
+	await runEdge(handleInboundEmail(accepted, inboundEnv))
 	expect(accepted.rejectedReason).toBeNull()
 	expect(
 		await mailboxRpc({

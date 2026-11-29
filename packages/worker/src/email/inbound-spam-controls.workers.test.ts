@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { expect, test, vi } from 'vitest'
@@ -160,7 +161,7 @@ test('user sender rules block before quota, quarantine/allow, and fall back to a
 	])
 
 	const blocked = mail('blocked@spam.example', address, 'Blocked mail')
-	await handleInboundEmail(blocked, createInboundEnv())
+	await runEdge(handleInboundEmail(blocked, createInboundEnv()))
 	expect(blocked.rejectedReason).toBe('Message rejected by recipient policy.')
 	expect(
 		await mailboxRpc({ env, userId: ownerIdFromStored(userId) }).listMessages({
@@ -187,7 +188,7 @@ test('user sender rules block before quota, quarantine/allow, and fall back to a
 	})
 
 	const quarantined = mail('news@suspect.example', address, 'Quarantine me')
-	await handleInboundEmail(quarantined, createInboundEnv())
+	await runEdge(handleInboundEmail(quarantined, createInboundEnv()))
 	expect(quarantined.rejectedReason).toBeNull()
 
 	const spoofedAllow = mail(
@@ -196,7 +197,7 @@ test('user sender rules block before quota, quarantine/allow, and fall back to a
 		'Allow overrides failed auth',
 		[`Authentication-Results: ${dmarcFailAuthResults()}`],
 	)
-	await handleInboundEmail(spoofedAllow, createInboundEnv())
+	await runEdge(handleInboundEmail(spoofedAllow, createInboundEnv()))
 	expect(spoofedAllow.rejectedReason).toBeNull()
 
 	const allowedAuthenticated = mail(
@@ -207,16 +208,16 @@ test('user sender rules block before quota, quarantine/allow, and fall back to a
 			'Authentication-Results: mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass',
 		],
 	)
-	await handleInboundEmail(allowedAuthenticated, createInboundEnv())
+	await runEdge(handleInboundEmail(allowedAuthenticated, createInboundEnv()))
 	expect(allowedAuthenticated.rejectedReason).toBeNull()
 
 	const suspect = mail('stranger@example.net', address, 'Suspect auth', [
 		`Authentication-Results: ${dmarcFailAuthResults()}`,
 	])
-	await handleInboundEmail(suspect, createInboundEnv())
+	await runEdge(handleInboundEmail(suspect, createInboundEnv()))
 
 	const clean = mail('stranger@example.net', address, 'No auth header')
-	await handleInboundEmail(clean, createInboundEnv())
+	await runEdge(handleInboundEmail(clean, createInboundEnv()))
 
 	const { messages } = await mailboxRpc({
 		env,
@@ -259,11 +260,11 @@ test('user quarantined and accepted messages dispatch matching subscription topi
 
 	const { ctx, waitUntilPromises } = createWaitUntilContext()
 	const quarantined = mail('hold@example.net', address, 'Quarantined dispatch')
-	await handleInboundEmail(quarantined, createInboundEnv(), ctx)
+	await runEdge(handleInboundEmail(quarantined, createInboundEnv(), ctx))
 	expect(quarantined.rejectedReason).toBeNull()
 
 	const accepted = mail('ok@example.net', address, 'Accepted dispatch')
-	await handleInboundEmail(accepted, createInboundEnv(), ctx)
+	await runEdge(handleInboundEmail(accepted, createInboundEnv(), ctx))
 	expect(accepted.rejectedReason).toBeNull()
 
 	await waitAll(waitUntilPromises)
@@ -309,7 +310,7 @@ test('system sender rules reject/block and suppress quarantined subscription dis
 		`kody@${systemDomain}`,
 		'System blocked',
 	)
-	await handleInboundEmail(blocked, createInboundEnv())
+	await runEdge(handleInboundEmail(blocked, createInboundEnv()))
 	expect(blocked.rejectedReason).toBe('Message rejected by recipient policy.')
 	expect(
 		await listSystemEmailMessages({
@@ -324,7 +325,7 @@ test('system sender rules reject/block and suppress quarantined subscription dis
 		`postmaster@${systemDomain}`,
 		'System quarantine',
 	)
-	await handleInboundEmail(quarantined, createInboundEnv(), ctx)
+	await runEdge(handleInboundEmail(quarantined, createInboundEnv(), ctx))
 	expect(quarantined.rejectedReason).toBeNull()
 	await waitAll(waitUntilPromises)
 
@@ -362,11 +363,13 @@ test('system sender rules reject/block and suppress quarantined subscription dis
 		LIMIT 1`,
 	).first<{ id: string }>()
 	if (!delivery) throw new Error('Expected received system delivery.')
-	await processInboundDeliveryEffects({
-		env: createInboundEnv(),
-		userId: systemEmailOwnerId,
-		deliveryId: delivery.id,
-	})
+	await runEdge(
+		processInboundDeliveryEffects({
+			env: createInboundEnv(),
+			userId: systemEmailOwnerId,
+			deliveryId: delivery.id,
+		}),
+	)
 	expect(
 		packageSubscriptionMocks.dispatchSystemInboundEmailSubscriptionEvents,
 	).not.toHaveBeenCalled()

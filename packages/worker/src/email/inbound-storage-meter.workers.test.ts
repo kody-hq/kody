@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { beforeEach, expect, test } from 'vitest'
 import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
@@ -148,7 +149,7 @@ test(
 		})
 		// Direct/test callers may not have an ExecutionContext. The reservation
 		// must await its caught UserMeter accounting task before returning.
-		await handleInboundEmail(message, createInboundEnv())
+		await runEdge(handleInboundEmail(message, createInboundEnv()))
 		expect(message.rejectedReason).toBeNull()
 		expect(
 			await mailboxRpc({
@@ -183,10 +184,12 @@ test(
 				`over-cap-${crypto.randomUUID()}`,
 			),
 		)
-		await handleInboundEmail(overQuotaMessage, createInboundEnv(), {
-			waitUntil: overQuotaDrain.waitUntil,
-			passThroughOnException() {},
-		} as ExecutionContext)
+		await runEdge(
+			handleInboundEmail(overQuotaMessage, createInboundEnv(), {
+				waitUntil: overQuotaDrain.waitUntil,
+				passThroughOnException() {},
+			} as ExecutionContext),
+		)
 		expect(overQuotaMessage.rejectedReason).toBe(
 			'Recipient mailbox is over quota.',
 		)
@@ -220,10 +223,12 @@ test(
 		} as Parameters<typeof handleInboundEmail>[1]
 		const failCtx = createCapturedWaitUntilContext()
 		await expect(
-			handleInboundEmail(
-				mailFrom(retry.address, retryRaw),
-				failingEnv,
-				failCtx.ctx,
+			runEdge(
+				handleInboundEmail(
+					mailFrom(retry.address, retryRaw),
+					failingEnv,
+					failCtx.ctx,
+				),
 			),
 		).rejects.toBeInstanceOf(RetryableInboundStorageError)
 		await failCtx.drain()
@@ -234,7 +239,9 @@ test(
 
 		const retryCtx = createCapturedWaitUntilContext()
 		const retryAttempt = mailFrom(retry.address, retryRaw)
-		await handleInboundEmail(retryAttempt, createInboundEnv(), retryCtx.ctx)
+		await runEdge(
+			handleInboundEmail(retryAttempt, createInboundEnv(), retryCtx.ctx),
+		)
 		await retryCtx.drain()
 		expect(retryAttempt.rejectedReason).toBeNull()
 		// No double-count: UserMeter unchanged after retry.
@@ -242,14 +249,16 @@ test(
 			outcome: 'ready',
 			bytes: bytesAfterFailedAttempt,
 		})
-		const candidate = await buildInboundDelivery({
-			userId: ownerIdFromStored(retry.userId),
-			inboxId: 'unused',
-			recipient: retry.address,
-			envelopeFrom: 'sender@example.net',
-			rawMime: retryRaw,
-			quotaDay: new Date().toISOString().slice(0, 10),
-		})
+		const candidate = await runEdge(
+			buildInboundDelivery({
+				userId: ownerIdFromStored(retry.userId),
+				inboxId: 'unused',
+				recipient: retry.address,
+				envelopeFrom: 'sender@example.net',
+				rawMime: retryRaw,
+				quotaDay: new Date().toISOString().slice(0, 10),
+			}),
+		)
 		expect(
 			await mailboxRpc({
 				env,

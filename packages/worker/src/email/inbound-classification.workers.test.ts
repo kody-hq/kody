@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -17,13 +18,15 @@ test('failed DMARC auto-quarantines when no allow rule matches', async () => {
 	const userId = ownerIdFromStored(`class-dmarc-${crypto.randomUUID()}`)
 
 	await expect(
-		resolveInboundEmailClassification({
-			db: env.APP_DB,
-			userId,
-			fromAddress: 'stranger@example.net',
-			envelopeFrom: 'stranger@example.net',
-			authResults: dmarcFail,
-		}),
+		runEdge(
+			resolveInboundEmailClassification({
+				db: env.APP_DB,
+				userId,
+				fromAddress: 'stranger@example.net',
+				envelopeFrom: 'stranger@example.net',
+				authResults: dmarcFail,
+			}),
+		),
 	).resolves.toEqual({
 		classification: 'quarantined',
 		classificationReason: failedSenderAuthenticationReason,
@@ -35,13 +38,15 @@ test('SPF and DKIM both failing with no DMARC policy auto-quarantines', async ()
 	const userId = ownerIdFromStored(`class-spf-dkim-${crypto.randomUUID()}`)
 
 	await expect(
-		resolveInboundEmailClassification({
-			db: env.APP_DB,
-			userId,
-			fromAddress: 'stranger@example.net',
-			envelopeFrom: 'stranger@example.net',
-			authResults: bothSpfDkimFailNoDmarc,
-		}),
+		runEdge(
+			resolveInboundEmailClassification({
+				db: env.APP_DB,
+				userId,
+				fromAddress: 'stranger@example.net',
+				envelopeFrom: 'stranger@example.net',
+				authResults: bothSpfDkimFailNoDmarc,
+			}),
+		),
 	).resolves.toEqual({
 		classification: 'quarantined',
 		classificationReason: failedSenderAuthenticationReason,
@@ -53,13 +58,15 @@ test('missing auth results fail open as accepted', async () => {
 	const userId = ownerIdFromStored(`class-missing-${crypto.randomUUID()}`)
 
 	await expect(
-		resolveInboundEmailClassification({
-			db: env.APP_DB,
-			userId,
-			fromAddress: 'friend@example.net',
-			envelopeFrom: 'friend@example.net',
-			authResults: null,
-		}),
+		runEdge(
+			resolveInboundEmailClassification({
+				db: env.APP_DB,
+				userId,
+				fromAddress: 'friend@example.net',
+				envelopeFrom: 'friend@example.net',
+				authResults: null,
+			}),
+		),
 	).resolves.toEqual({
 		classification: 'accepted',
 		classificationReason: null,
@@ -78,13 +85,15 @@ test('allow address rule overrides auto-quarantine for failed auth', async () =>
 	})
 
 	await expect(
-		resolveInboundEmailClassification({
-			db: env.APP_DB,
-			userId,
-			fromAddress: 'friend@example.net',
-			envelopeFrom: 'friend@example.net',
-			authResults: dmarcFail,
-		}),
+		runEdge(
+			resolveInboundEmailClassification({
+				db: env.APP_DB,
+				userId,
+				fromAddress: 'friend@example.net',
+				envelopeFrom: 'friend@example.net',
+				authResults: dmarcFail,
+			}),
+		),
 	).resolves.toEqual({
 		classification: 'accepted',
 		classificationReason: null,
@@ -103,13 +112,15 @@ test('allow domain rule overrides auto-quarantine for failed auth', async () => 
 	})
 
 	await expect(
-		resolveInboundEmailClassification({
-			db: env.APP_DB,
-			userId,
-			fromAddress: 'news@trusted.example',
-			envelopeFrom: 'news@trusted.example',
-			authResults: dmarcFail,
-		}),
+		runEdge(
+			resolveInboundEmailClassification({
+				db: env.APP_DB,
+				userId,
+				fromAddress: 'news@trusted.example',
+				envelopeFrom: 'news@trusted.example',
+				authResults: dmarcFail,
+			}),
+		),
 	).resolves.toEqual({
 		classification: 'accepted',
 		classificationReason: null,
@@ -128,13 +139,15 @@ test('authenticated sender matching an allow rule is accepted', async () => {
 	})
 
 	await expect(
-		resolveInboundEmailClassification({
-			db: env.APP_DB,
-			userId,
-			fromAddress: 'friend@example.net',
-			envelopeFrom: 'friend@example.net',
-			authResults: dmarcPass,
-		}),
+		runEdge(
+			resolveInboundEmailClassification({
+				db: env.APP_DB,
+				userId,
+				fromAddress: 'friend@example.net',
+				envelopeFrom: 'friend@example.net',
+				authResults: dmarcPass,
+			}),
+		),
 	).resolves.toEqual({
 		classification: 'accepted',
 		classificationReason: null,
@@ -153,13 +166,15 @@ test('block rule quarantines authenticated mail', async () => {
 	})
 
 	await expect(
-		resolveInboundEmailClassification({
-			db: env.APP_DB,
-			userId,
-			fromAddress: 'blocked@spam.example',
-			envelopeFrom: 'blocked@spam.example',
-			authResults: dmarcPass,
-		}),
+		runEdge(
+			resolveInboundEmailClassification({
+				db: env.APP_DB,
+				userId,
+				fromAddress: 'blocked@spam.example',
+				envelopeFrom: 'blocked@spam.example',
+				authResults: dmarcPass,
+			}),
+		),
 	).resolves.toEqual({
 		classification: 'quarantined',
 		classificationReason: 'Sender matched block rule blocked@spam.example.',
@@ -178,13 +193,15 @@ test('allow rule matches RFC5322 From, not a different envelope sender', async (
 	})
 
 	await expect(
-		resolveInboundEmailClassification({
-			db: env.APP_DB,
-			userId,
-			fromAddress: 'victim@bank.example',
-			envelopeFrom: 'allowed@attacker.example',
-			authResults: bothSpfDkimFailNoDmarc,
-		}),
+		runEdge(
+			resolveInboundEmailClassification({
+				db: env.APP_DB,
+				userId,
+				fromAddress: 'victim@bank.example',
+				envelopeFrom: 'allowed@attacker.example',
+				authResults: bothSpfDkimFailNoDmarc,
+			}),
+		),
 	).resolves.toEqual({
 		classification: 'quarantined',
 		classificationReason: failedSenderAuthenticationReason,

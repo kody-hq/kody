@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import type { InboundEmailSender } from '#worker/request-context/request-context.ts'
@@ -58,18 +61,22 @@ export function authenticatesFromAddress(input: {
 	return envelopeDomain !== null && envelopeDomain === fromDomain
 }
 
-async function loadSenderAccount(db: D1Database, address: string) {
-	return await db
-		.prepare(
-			`SELECT stable_user_id, username, email_verified_at, suspended_at,
+const loadSenderAccount = Effect.fn('inbound-sender.loadSenderAccount')(
+	function* (db: D1Database, address: string) {
+		return yield* d1('inbound-sender.loadSenderAccount.first-users', () =>
+			db
+				.prepare(
+					`SELECT stable_user_id, username, email_verified_at, suspended_at,
 			        deleting_at
 			 FROM users
 			 WHERE email = ?${andLiveDeletedAtSql()}
 			 LIMIT 1`,
-		)
-		.bind(address)
-		.first<SenderAccountRow>()
-}
+				)
+				.bind(address)
+				.first<SenderAccountRow>(),
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
 /**
  * Decide who an inbound email to an org's inbox runs as.
@@ -86,7 +93,9 @@ async function loadSenderAccount(db: D1Database, address: string) {
  *   does not. Packages still run only through a matching sender rule;
  *   this kind does not fall back to an inbox-owner enablement.
  */
-export async function classifyInboundEmailSender(input: {
+export const classifyInboundEmailSender = Effect.fn(
+	'inbound-sender.classifyInboundEmailSender',
+)(function* (input: {
 	db: D1Database
 	/** The org that owns the inbox (`email_messages.user_id`). */
 	orgId: string
@@ -94,7 +103,7 @@ export async function classifyInboundEmailSender(input: {
 		EmailMessageRecord,
 		'fromAddress' | 'envelopeFrom' | 'authResults'
 	>
-}): Promise<InboundEmailSenderClassification> {
+}): Effect.fn.Return<InboundEmailSenderClassification, unknown> {
 	const verdict = resolveInboundEmailAuthVerdict(input.message.authResults)
 	if (verdict.suspect) {
 		return {
@@ -108,9 +117,11 @@ export async function classifyInboundEmailSender(input: {
 	if (!fromAddress) {
 		return { kind: 'unverified', reason: 'Message has no From address.' }
 	}
-	const account = await loadSenderAccount(input.db, fromAddress)
+	const account = yield* loadSenderAccount(input.db, fromAddress)
 	const binding = account
-		? await loadOrgBindingForOrg(input.db, account.stable_user_id, input.orgId)
+		? yield* legacy('loadOrgBindingForOrg', () =>
+				loadOrgBindingForOrg(input.db, account.stable_user_id, input.orgId),
+			)
 		: null
 	if (!account || !binding?.role) {
 		if (
@@ -162,4 +173,4 @@ export async function classifyInboundEmailSender(input: {
 		},
 		role: binding.role,
 	}
-}
+})

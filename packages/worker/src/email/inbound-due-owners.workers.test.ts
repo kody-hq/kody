@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
@@ -38,13 +39,15 @@ async function seedUsers(labels: Array<string>) {
 }
 
 function hint(userId: string, dueAt: string, reason: string) {
-	return replaceInboundDueOwnerHint({
-		db: env.APP_DB,
-		userId,
-		dueAt,
-		reason,
-		now,
-	})
+	return runEdge(
+		replaceInboundDueOwnerHint({
+			db: env.APP_DB,
+			userId,
+			dueAt,
+			reason,
+			now,
+		}),
+	)
 }
 
 async function readDueOwners(userIds: Array<string>) {
@@ -101,7 +104,9 @@ test('due-owner discovery is bounded and ordered without a users scan', async ()
 	].entries()) {
 		await hint(`due-owner-${index}`, dueAt, 'test')
 	}
-	const due = await listDueInboundOwners({ db: env.APP_DB, now, limit: 3 })
+	const due = await runEdge(
+		listDueInboundOwners({ db: env.APP_DB, now, limit: 3 }),
+	)
 	expect(due.map((owner) => owner.dueAt)).toEqual([
 		'2026-08-03T11:00:00.000Z',
 		'2026-08-03T11:01:00.000Z',
@@ -136,7 +141,7 @@ test('due-owner drain is bounded and ordered by due time', async () => {
 	const batchSizes: Array<number> = []
 	const drainedUserIds: Array<string> = []
 	for (;;) {
-		const due = await listDueInboundOwners({ db: env.APP_DB, now })
+		const due = await runEdge(listDueInboundOwners({ db: env.APP_DB, now }))
 		if (due.length === 0) break
 		batchSizes.push(due.length)
 		drainedUserIds.push(...due.map((owner) => owner.userId))
@@ -167,13 +172,15 @@ test('hint upsert keeps the earliest due time and its reason', async () => {
 	const at = (time: string) => `2026-08-03T${time}:00.000Z`
 	const stored: Array<unknown> = []
 	for (const [dueAt, reason] of hints) {
-		await hintInboundDueOwner({
-			db: env.APP_DB,
-			userId,
-			dueAt: at(dueAt),
-			reason,
-			now,
-		})
+		await runEdge(
+			hintInboundDueOwner({
+				db: env.APP_DB,
+				userId,
+				dueAt: at(dueAt),
+				reason,
+				now,
+			}),
+		)
 		stored.push((await readDueOwners([userId]))[0])
 	}
 	expect(stored).toMatchObject(

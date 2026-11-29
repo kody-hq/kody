@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
+import * as Result from 'effect/Result'
+import * as Schema from 'effect/Schema'
 import { statesOf, isState } from '@kody-internal/shared/state-machine.ts'
 import {
 	inboundDeliveryState,
@@ -64,7 +68,10 @@ export type MailboxExportPhase =
 	| 'delivery_event'
 
 export function mailboxNowIso() {
-	return new Date().toISOString()
+	// SQLite transaction callbacks are synchronous. Use the system clock there.
+	return new Date(
+		Context.get(Context.empty(), Clock.Clock).currentTimeMillisUnsafe(),
+	).toISOString()
 }
 
 export function normalizeMailboxPageSize(pageSize: number | undefined) {
@@ -221,15 +228,18 @@ export function encodeMailboxListCursor(payload: MailboxListCursorPayload) {
 	return btoa(JSON.stringify(payload))
 }
 
+const decodeCursorJson = Schema.decodeUnknownResult(
+	Schema.fromJsonString(Schema.Unknown),
+)
+
 export function decodeMailboxListCursor(
 	cursor: string,
 ): MailboxListCursorPayload {
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(atob(cursor)) as unknown
-	} catch {
-		throw new Error('Mailbox list cursor is invalid.')
-	}
+	// The cursor was encoded with btoa, so decode it with atob's Latin-1 semantics.
+	const decoded = Result.try(() => atob(cursor))
+	const parsed = Result.isSuccess(decoded)
+		? Result.getOrUndefined(decodeCursorJson(decoded.success))
+		: undefined
 	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
 		throw new Error('Mailbox list cursor is invalid.')
 	}

@@ -1,3 +1,15 @@
+// effect-edge: Promise callbacks and execution context handoffs
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	computeMailboxRetentionReschedule,
@@ -35,54 +47,73 @@ export class MailboxMaintenanceCommands {
 		this.store = store
 	}
 
-	async initializeAlarmState() {
-		this.alarmArmed = (await this.ctx.storage.getAlarm()) != null
+	initializeAlarmState() {
+		return Effect.gen({ self: this }, function* () {
+			this.alarmArmed =
+				(yield* durableObject(
+					'mailbox-maintenance-commands.initializeAlarmState.storage-getAlarm',
+					() => this.ctx.storage.getAlarm(),
+				).pipe(Effect.mapError(outboundCause))) != null
+		})
 	}
 
 	/**
 	 * Schedule at most one alarm for the earliest retention, provider repair, or
 	 * inbound coordination due-time. A write never postpones an earlier alarm.
 	 */
-	private async ensureAlarm() {
-		if (this.alarmArmed || this.idleConfirmed) return
-		const proposedAtMs = mailboxRetentionAlarmAtMs({
-			dueAtMs: this.nextAlarmDueAtMs(),
-		})
-		const existingAtMs = await this.ctx.storage.getAlarm()
-		const selection = selectMailboxRetentionWriteAlarm({
-			proposedAtMs,
-			existingAtMs,
-		})
-		switch (selection.action) {
-			case 'idle':
-				this.idleConfirmed = true
-				this.alarmArmed = false
-				return
-			case 'keep-existing':
-				this.idleConfirmed = false
-				this.alarmArmed = true
-				return
-			case 'set':
-				this.idleConfirmed = false
-				await this.ctx.storage.setAlarm(selection.atMs)
-				this.alarmArmed = true
-				return
-			default: {
-				const exhaustive: never = selection
-				throw new Error(
-					`Unhandled Mailbox write-alarm selection: ${String(exhaustive)}`,
-				)
+	private ensureAlarm() {
+		return Effect.gen({ self: this }, function* () {
+			if (this.alarmArmed || this.idleConfirmed) return
+			const proposedAtMs = mailboxRetentionAlarmAtMs({
+				dueAtMs: this.nextAlarmDueAtMs(yield* Clock.currentTimeMillis),
+				nowMs: yield* Clock.currentTimeMillis,
+			})
+			const existingAtMs = yield* durableObject(
+				'mailbox-maintenance-commands.ensureAlarm.storage-getAlarm',
+				() => this.ctx.storage.getAlarm(),
+			).pipe(Effect.mapError(outboundCause))
+			const selection = selectMailboxRetentionWriteAlarm({
+				proposedAtMs,
+				existingAtMs,
+			})
+			switch (selection.action) {
+				case 'idle':
+					this.idleConfirmed = true
+					this.alarmArmed = false
+					return
+				case 'keep-existing':
+					this.idleConfirmed = false
+					this.alarmArmed = true
+					return
+				case 'set':
+					this.idleConfirmed = false
+					yield* durableObject(
+						'mailbox-maintenance-commands.ensureAlarm.storage-setAlarm',
+						() => this.ctx.storage.setAlarm(selection.atMs),
+					).pipe(Effect.mapError(outboundCause))
+					this.alarmArmed = true
+					return
+				default: {
+					const exhaustive: never = selection
+					return yield* Effect.fail(
+						new Error(
+							`Unhandled Mailbox write-alarm selection: ${String(exhaustive)}`,
+						),
+					)
+				}
 			}
-		}
+		})
 	}
 
-	async markDirtyAndEnsure() {
-		this.idleConfirmed = false
-		this.alarmArmed = false
-		await this.ensureAlarm()
+	markDirtyAndEnsure() {
+		return Effect.gen({ self: this }, function* () {
+			this.idleConfirmed = false
+			this.alarmArmed = false
+			yield* this.ensureAlarm()
+		})
 	}
 
-	private nextAlarmDueAtMs(nowMs: number = Date.now()) {
+	private nextAlarmDueAtMs(nowMs: number) {
 		const inboundDueAt = getMailboxInboundDueAt(
 			this.ctx.storage.sql,
 			new Date(nowMs),
@@ -91,7 +122,7 @@ export class MailboxMaintenanceCommands {
 			inboundDueAt == null ? null : Date.parse(inboundDueAt)
 		const dueTimes = [
 			nextMailboxRetentionDueAtMs(this.store, nowMs),
-			nextMailboxProviderIndexRepairDueAtMs(this.ctx.storage.sql),
+			nextMailboxProviderIndexRepairDueAtMs(this.ctx.storage.sql, nowMs),
 			...(inboundDueAtMs != null && Number.isFinite(inboundDueAtMs)
 				? [inboundDueAtMs]
 				: []),
@@ -99,127 +130,195 @@ export class MailboxMaintenanceCommands {
 		return dueTimes.length > 0 ? Math.min(...dueTimes) : null
 	}
 
-	private async syncInboundDueOwnerHint() {
-		const ownerId = this.store.getOwnerId()
-		if (!ownerId) return
-		try {
-			await replaceInboundDueOwnerHint({
-				db: this.env.APP_DB,
-				userId: ownerId,
-				dueAt: getMailboxInboundDueAt(this.ctx.storage.sql),
-				reason: 'mailbox-due-work',
-			})
-		} catch (error) {
-			console.warn('mailbox-inbound-due-owner-hint-repair-failed', { error })
-		}
-	}
-
-	async syncProviderRepairHealth() {
-		const ownerId = this.store.getOwnerId()
-		if (!ownerId) return
-		try {
-			await syncProviderIndexRepairOwnerHealth({
-				db: this.env.APP_DB,
-				userId: ownerId,
-				status: getMailboxProviderIndexRepairStatus(this.ctx.storage.sql),
-			})
-		} catch (error) {
-			console.warn('mailbox-provider-index-repair-health-sync-failed', {
-				error,
-			})
-		}
-	}
-
-	async blockConcurrencySafely<T>(operation: () => Promise<T>): Promise<T> {
-		const outcome = await this.ctx.blockConcurrencyWhile(
-			async (): Promise<
-				{ ok: true; value: T } | { ok: false; error: unknown }
-			> => {
-				try {
-					return { ok: true, value: await operation() }
-				} catch (error) {
-					return { ok: false, error }
-				}
-			},
-		)
-		if (!outcome.ok) throw outcome.error
-		return outcome.value
-	}
-
-	private async deleteRetentionMessage(
-		cutoff: string,
-	): Promise<MailboxRetentionMessageDeleteResult | null> {
-		return await this.blockConcurrencySafely(async () => {
-			const candidate = selectMailboxRetentionCandidate(this.store, cutoff)
-			if (candidate == null) return null
+	private syncInboundDueOwnerHint() {
+		return Effect.gen({ self: this }, function* () {
 			const ownerId = this.store.getOwnerId()
-			if (ownerId == null) {
-				throw new Error('Mailbox retention candidate has no bound owner.')
-			}
-			return await deleteMailboxRetentionCandidate({
+			if (!ownerId) return
+			yield* Effect.gen({ self: this }, function* () {
+				yield* replaceInboundDueOwnerHint({
+					db: this.env.APP_DB,
+					userId: ownerId,
+					dueAt: getMailboxInboundDueAt(
+						this.ctx.storage.sql,
+						new Date(yield* Clock.currentTimeMillis),
+					),
+					reason: 'mailbox-due-work',
+				})
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(cause)
+
+						console.warn('mailbox-inbound-due-owner-hint-repair-failed', {
+							error,
+						})
+					}),
+				),
+			)
+		})
+	}
+
+	syncProviderRepairHealth() {
+		return Effect.gen({ self: this }, function* () {
+			const ownerId = this.store.getOwnerId()
+			if (!ownerId) return
+			yield* Effect.gen({ self: this }, function* () {
+				yield* legacy('syncProviderIndexRepairOwnerHealth', () =>
+					syncProviderIndexRepairOwnerHealth({
+						db: this.env.APP_DB,
+						userId: ownerId,
+						status: getMailboxProviderIndexRepairStatus(this.ctx.storage.sql),
+					}),
+				)
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(cause)
+
+						console.warn('mailbox-provider-index-repair-health-sync-failed', {
+							error,
+						})
+					}),
+				),
+			)
+		})
+	}
+
+	blockConcurrencySafely<T>(operation: () => Effect.Effect<T, unknown>) {
+		return Effect.gen({ self: this }, function* (): Effect.fn.Return<
+			T,
+			unknown
+		> {
+			const outcome = yield* outbound(
+				'mailbox-maintenance-commands.blockConcurrencySafely.block-concurrency',
+				() =>
+					this.ctx.blockConcurrencyWhile(() =>
+						runEdge(
+							Effect.gen(function* () {
+								return yield* Effect.gen(function* () {
+									return { ok: true as const, value: yield* operation() }
+								}).pipe(
+									Effect.catchCause((cause) =>
+										Effect.sync(() => {
+											const error = Cause.squash(cause)
+
+											return { ok: false as const, error }
+										}),
+									),
+								)
+							}),
+						),
+					),
+				{ timeout: Duration.seconds(30) },
+			).pipe(Effect.mapError(outboundCause))
+			if (!outcome.ok) return yield* Effect.fail(outcome.error)
+			return outcome.value
+		})
+	}
+
+	private deleteRetentionMessage(cutoff: string) {
+		return Effect.gen({ self: this }, function* (): Effect.fn.Return<
+			MailboxRetentionMessageDeleteResult | null,
+			unknown
+		> {
+			return yield* this.blockConcurrencySafely(() =>
+				Effect.gen({ self: this }, function* () {
+					const candidate = selectMailboxRetentionCandidate(
+						this.store,
+						cutoff,
+						new Date(yield* Clock.currentTimeMillis).toISOString(),
+					)
+					if (candidate == null) return null
+					const ownerId = this.store.getOwnerId()
+					if (ownerId == null) {
+						return yield* Effect.fail(
+							new Error('Mailbox retention candidate has no bound owner.'),
+						)
+					}
+					return yield* deleteMailboxRetentionCandidate({
+						store: this.store,
+						blobs: this.env.EMAIL_BLOBS,
+						ownerId,
+						candidate,
+						cutoff,
+					})
+				}),
+			)
+		})
+	}
+
+	private runRetentionPass() {
+		return Effect.gen({ self: this }, function* (): Effect.fn.Return<
+			MailboxRunRetentionNowResult,
+			unknown
+		> {
+			const before = this.store.countMailbox()
+			const result = yield* enforceMailboxRetention({
 				store: this.store,
-				blobs: this.env.EMAIL_BLOBS,
-				ownerId,
-				candidate,
-				cutoff,
+				deleteMessage: (cutoff) => this.deleteRetentionMessage(cutoff),
 			})
-		})
-	}
-
-	private async runRetentionPass(): Promise<MailboxRunRetentionNowResult> {
-		const before = this.store.countMailbox()
-		const result = await enforceMailboxRetention({
-			store: this.store,
-			deleteMessage: (cutoff) => this.deleteRetentionMessage(cutoff),
-		})
-		const after = this.store.countMailbox()
-		const nowMs = Date.now()
-		const nextDueAtMs = this.nextAlarmDueAtMs(nowMs)
-		const reschedule = computeMailboxRetentionReschedule({
-			nowMs,
-			eligibleExpiredWorkRemaining: result.eligibleExpiredWorkRemaining,
-			earliestRetryAtMs: result.earliestRetryAtMs,
-			nextDueAtMs,
-		})
-		if (reschedule.atMs == null) {
-			// runRetentionNow can finish work an earlier turn armed a continuation
-			// for; clear it so idle really means no pending alarm. Overdue work
-			// (nextDueAtMs <= now) keeps the alarm that is about to serve it.
-			if (nextDueAtMs == null) await this.ctx.storage.deleteAlarm()
-			this.alarmArmed = false
-			this.idleConfirmed = true
-		} else {
-			await this.ctx.storage.setAlarm(reschedule.atMs)
-			this.alarmArmed = true
-			this.idleConfirmed = false
-		}
-		return {
-			before,
-			after,
-			blobDeleteFailures: result.hadBlobDeleteFailures,
-			expiredRemaining: result.expiredWorkRemaining,
-		}
-	}
-
-	async alarm() {
-		await this.syncInboundDueOwnerHint()
-		const ownerId = this.store.getOwnerId()
-		if (ownerId) {
-			await repairPendingMailboxProviderIndexes({
-				sql: this.ctx.storage.sql,
-				db: this.env.APP_DB,
-				ownerId,
+			const after = this.store.countMailbox()
+			const nowMs = yield* Clock.currentTimeMillis
+			const nextDueAtMs = this.nextAlarmDueAtMs(nowMs)
+			const reschedule = computeMailboxRetentionReschedule({
+				nowMs,
+				eligibleExpiredWorkRemaining: result.eligibleExpiredWorkRemaining,
+				earliestRetryAtMs: result.earliestRetryAtMs,
+				nextDueAtMs,
 			})
-			await this.syncProviderRepairHealth()
-		}
-		await this.runRetentionPass()
+			if (reschedule.atMs == null) {
+				// runRetentionNow can finish work an earlier turn armed a continuation
+				// for; clear it so idle really means no pending alarm. Overdue work
+				// (nextDueAtMs <= now) keeps the alarm that is about to serve it.
+				if (nextDueAtMs == null)
+					yield* durableObject(
+						'mailbox-maintenance-commands.runRetentionPass.storage-deleteAlarm',
+						() => this.ctx.storage.deleteAlarm(),
+					).pipe(Effect.mapError(outboundCause))
+				this.alarmArmed = false
+				this.idleConfirmed = true
+			} else {
+				const atMs = reschedule.atMs
+				yield* durableObject(
+					'mailbox-maintenance-commands.runRetentionPass.storage-setAlarm',
+					() => this.ctx.storage.setAlarm(atMs),
+				).pipe(Effect.mapError(outboundCause))
+				this.alarmArmed = true
+				this.idleConfirmed = false
+			}
+			return {
+				before,
+				after,
+				blobDeleteFailures: result.hadBlobDeleteFailures,
+				expiredRemaining: result.expiredWorkRemaining,
+			}
+		})
 	}
 
-	async runRetentionNow(
-		ownerId: OwnerId,
-	): Promise<MailboxRunRetentionNowResult> {
-		this.store.assertOwner(ownerId)
-		return await this.runRetentionPass()
+	alarm() {
+		return Effect.gen({ self: this }, function* () {
+			yield* this.syncInboundDueOwnerHint()
+			const ownerId = this.store.getOwnerId()
+			if (ownerId) {
+				yield* repairPendingMailboxProviderIndexes({
+					sql: this.ctx.storage.sql,
+					db: this.env.APP_DB,
+					ownerId,
+				})
+				yield* this.syncProviderRepairHealth()
+			}
+			yield* this.runRetentionPass()
+		})
+	}
+
+	runRetentionNow(ownerId: OwnerId) {
+		return Effect.gen({ self: this }, function* (): Effect.fn.Return<
+			MailboxRunRetentionNowResult,
+			unknown
+		> {
+			this.store.assertOwner(ownerId)
+			return yield* this.runRetentionPass()
+		})
 	}
 
 	resetAfterPurge() {
