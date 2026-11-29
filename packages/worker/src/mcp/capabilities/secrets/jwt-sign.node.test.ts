@@ -2,6 +2,8 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import {
 	constants,
 	createHmac,
@@ -22,7 +24,11 @@ import { personalOrgAccessD1 } from '#worker/test-support/org-binding-query.ts'
 import * as sealedToken from '#worker/credentials/sealed-token.ts'
 import * as anyHostCallers from '#worker/credentials/jwt-sign-any-host.ts'
 import { jwtSignCapability } from './jwt-sign.ts'
-import { decodeHmacKeyMaterial, extractSecretMaterial } from './jwt-signing.ts'
+import {
+	decodeHmacKeyMaterial,
+	extractSecretMaterial,
+	signJwtWithSecret,
+} from './jwt-signing.ts'
 
 const pem = { type: 'pkcs8', format: 'pem' } as const
 const spki = { type: 'spki', format: 'pem' } as const
@@ -43,6 +49,21 @@ const ctx = {
 	}),
 }
 type SignInput = Parameters<typeof jwtSignCapability.handler>[0]
+
+test('JWT signing Effect signs empty claims and preserves caller failures', async () => {
+	const input = { algorithm: 'HS256', keyEncoding: 'utf8', claims: {} } as const
+	const jwt = await Effect.runPromise(signJwtWithSecret('a'.repeat(32), input))
+	expect(decodeJwtPart(jwt.split('.')[1])).toEqual({})
+
+	const failure = await Effect.runPromise(
+		Effect.result(signJwtWithSecret('', input)),
+	)
+	expect(failure).toEqual(
+		Result.fail(
+			new McpCallerError('HMAC signing key secret must be a non-empty string.'),
+		),
+	)
+})
 
 // Most cases sign without an https aud; pin the clock before enforcement
 // and grandfather the caller so they keep running. The enforcement tests

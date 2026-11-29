@@ -1,10 +1,13 @@
+// effect-edge: MCP capability handler must return a Promise
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
 import { filterCredentialList } from '#universal/credentials-list.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
-import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { resolveCallerSecretAuthority } from '#mcp/secrets/secret-authority.ts'
 import { credentialKinds } from '#universal/credential-contracts.ts'
@@ -106,25 +109,35 @@ export const credentialListCapability = defineDomainCapability(
 				.describe('true: locked to any package; a package id: locked to it.'),
 		}),
 		outputSchema: z.object({ credentials: z.array(credentialListItemSchema) }),
-		async handler(args, ctx: CapabilityContext) {
-			const request = requireMcpRequest(ctx.callerContext)
-			const { authorityPackageId } = resolveCallerSecretAuthority({
-				storageContext: ctx.callerContext.storageContext,
-			})
-			if (authorityPackageId) {
-				throw new McpCallerError(
-					'Package code cannot list credentials. Use credential(key) for the needs the package declares.',
-				)
-			}
-			const credentials = await listCredentialsForViewer({
-				env: ctx.env,
-				request,
-			})
-			// Open API query strings carry `locked=true` as the string "true".
-			const locked = args.locked === 'true' ? true : args.locked
-			return {
-				credentials: filterCredentialList(credentials, { ...args, locked }),
-			}
-		},
+		handler: (args, ctx) =>
+			runEdge(
+				Effect.fn('credential-list.credentialList')(function* () {
+					const request = yield* Effect.try({
+						try: () => requireMcpRequest(ctx.callerContext),
+						catch: (error) => error,
+					})
+					const { authorityPackageId } = resolveCallerSecretAuthority({
+						storageContext: ctx.callerContext.storageContext,
+					})
+					if (authorityPackageId) {
+						return yield* Effect.fail(
+							new McpCallerError(
+								'Package code cannot list credentials. Use credential(key) for the needs the package declares.',
+							),
+						)
+					}
+					const credentials = yield* legacy('listCredentialsForViewer', () =>
+						listCredentialsForViewer({
+							env: ctx.env,
+							request,
+						}),
+					)
+					// Open API query strings carry `locked=true` as the string "true".
+					const locked = args.locked === 'true' ? true : args.locked
+					return {
+						credentials: filterCredentialList(credentials, { ...args, locked }),
+					}
+				})(),
+			),
 	},
 )

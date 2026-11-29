@@ -1,3 +1,8 @@
+// effect-edge: MCP capability handler must return a Promise
+import type { CapabilityContext } from '#mcp/capabilities/types.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -5,6 +10,34 @@ import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { buildRepoIdentityIconUrl } from '#universal/identity-icon-urls.ts'
 import { listUserRepos } from '#worker/repo/user-repos.ts'
+
+const repoListEffect = Effect.fn('repo-list.repoList')(function* (
+	ctx: CapabilityContext,
+) {
+	yield* Effect.try({
+		try: () => requireMcpUser(ctx.callerContext),
+		catch: (error) => error,
+	})
+	const repos = yield* legacy('listUserRepos', () =>
+		listUserRepos(ctx.env.APP_DB, ownerIdFromCaller(ctx.callerContext)),
+	)
+	return {
+		repos: repos.map((repo) => ({
+			repo_id: repo.id,
+			name: repo.name,
+			description: repo.description,
+			visibility: repo.isPrivate ? ('private' as const) : ('public' as const),
+			icon_url: repo.iconCommit
+				? buildRepoIdentityIconUrl({
+						repoId: repo.id,
+						iconCommit: repo.iconCommit,
+					})
+				: null,
+			created_at: repo.createdAt,
+			updated_at: repo.updatedAt,
+		})),
+	}
+})
 
 export const repoListCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
@@ -37,30 +70,6 @@ export const repoListCapability = defineDomainCapability(
 				}),
 			),
 		}),
-		async handler(_args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const repos = await listUserRepos(
-				ctx.env.APP_DB,
-				ownerIdFromCaller(ctx.callerContext),
-			)
-			return {
-				repos: repos.map((repo) => ({
-					repo_id: repo.id,
-					name: repo.name,
-					description: repo.description,
-					visibility: repo.isPrivate
-						? ('private' as const)
-						: ('public' as const),
-					icon_url: repo.iconCommit
-						? buildRepoIdentityIconUrl({
-								repoId: repo.id,
-								iconCommit: repo.iconCommit,
-							})
-						: null,
-					created_at: repo.createdAt,
-					updated_at: repo.updatedAt,
-				})),
-			}
-		},
+		handler: (_args, ctx) => runEdge(repoListEffect(ctx)),
 	},
 )

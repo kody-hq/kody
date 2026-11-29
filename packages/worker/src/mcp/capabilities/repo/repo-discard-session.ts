@@ -1,3 +1,15 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -8,6 +20,40 @@ import {
 	repoSessionIdSchema,
 	repoDiscardSessionOutputSchema,
 } from './repo-shared.ts'
+
+const repoDiscardSessionEffect = Effect.fn(
+	'repo-discard-session.repoDiscardSession',
+)(function* (
+	args: InferCapabilitySchema<typeof repoSessionIdSchema>,
+	ctx: CapabilityContext,
+) {
+	yield* Effect.try({
+		try: () => requireMcpUser(ctx.callerContext),
+		catch: (error) => error,
+	})
+	const ownerId = ownerIdFromCaller(ctx.callerContext)
+	yield* authorizeRepoSessionPackageWrite({
+		env: ctx.env,
+		request: ctx.callerContext.request,
+		userId: ownerId,
+		sessionId: args.session_id,
+		allowMissingSession: true,
+	})
+	const result = yield* outbound(
+		'repo-discard-session.session.discardSession',
+		() =>
+			repoSessionRpc(ctx.env, args.session_id).discardSession({
+				sessionId: args.session_id,
+				userId: ownerId,
+			}),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
+	return {
+		ok: true as const,
+		session_id: result.sessionId,
+		deleted: result.deleted,
+	}
+})
 
 export const repoDiscardSessionCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
@@ -23,28 +69,6 @@ export const repoDiscardSessionCapability = defineDomainCapability(
 		destructive: true,
 		inputSchema: repoSessionIdSchema,
 		outputSchema: repoDiscardSessionOutputSchema,
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
-			await authorizeRepoSessionPackageWrite({
-				env: ctx.env,
-				request: ctx.callerContext.request,
-				userId: ownerId,
-				sessionId: args.session_id,
-				allowMissingSession: true,
-			})
-			const result = await repoSessionRpc(
-				ctx.env,
-				args.session_id,
-			).discardSession({
-				sessionId: args.session_id,
-				userId: ownerId,
-			})
-			return {
-				ok: true as const,
-				session_id: result.sessionId,
-				deleted: result.deleted,
-			}
-		},
+		handler: (args, ctx) => runEdge(repoDiscardSessionEffect(args, ctx)),
 	},
 )

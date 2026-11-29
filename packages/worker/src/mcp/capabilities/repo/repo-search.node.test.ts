@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -16,7 +17,7 @@ vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 }))
 
 vi.mock('./authorize-repo-session-package.ts', () => ({
-	authorizeRepoSessionPackageRead: async () => undefined,
+	authorizeRepoSessionPackageRead: () => Effect.succeed(undefined),
 }))
 
 const { repoSearchCapability } = await import('./repo-search.ts')

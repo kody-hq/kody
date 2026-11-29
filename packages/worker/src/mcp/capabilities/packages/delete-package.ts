@@ -1,3 +1,11 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	optionalOrgAuditWriter,
 	orgAuditCauseFromCaller,
@@ -30,6 +38,90 @@ function createPackageDeleteConfirmNameError(packageName: string) {
 	].join(' ')
 }
 
+const packageDeleteInputSchema = z.object({
+	package_id: z.string().min(1).describe('Saved package id to delete.'),
+	confirm_name: z
+		.string()
+		.min(1)
+		.optional()
+		.describe(
+			'Required. Must equal the package name (`package.json` name, for example @you/my-package). Ask the owner to type that name first. The capability refuses the delete and names the expected value when this is missing or wrong.',
+		),
+})
+
+const packageDeleteEffect = Effect.fn('delete-package.packageDelete')(
+	function* (
+		args: InferCapabilitySchema<typeof packageDeleteInputSchema>,
+		ctx: CapabilityContext,
+	) {
+		const user = yield* Effect.try({
+			try: () => requireMcpUser(ctx.callerContext),
+			catch: (error) => error,
+		})
+		const owner = yield* legacy('resolvePackageOwnerContext', () =>
+			resolvePackageOwnerContext(ctx.env, {
+				user,
+				request: requireMcpRequest(ctx.callerContext),
+			}),
+		)
+		const existing = yield* legacy('getSavedPackageById', () =>
+			getSavedPackageById(ctx.env.APP_DB, {
+				userId: owner.ownerUserId,
+				packageId: args.package_id,
+			}),
+		)
+		if (!existing) {
+			return yield* Effect.fail(
+				new McpCallerError('Saved package not found for this user.'),
+			)
+		}
+		yield* legacy('authorizePackageWrite', () =>
+			authorizePackageWrite(
+				{ env: ctx.env, request: ctx.callerContext.request },
+				{
+					id: existing.id,
+					userId: existing.userId,
+					label: existing.name,
+				},
+				'package:delete',
+			),
+		)
+		if (args.confirm_name?.trim() !== existing.name) {
+			return yield* Effect.fail(
+				new McpCallerError(createPackageDeleteConfirmNameError(existing.name)),
+			)
+		}
+		yield* legacy('deleteSavedPackageProjection', () =>
+			deleteSavedPackageProjection({
+				env: ctx.env,
+				userId: owner.ownerUserId,
+				actorUserId: owner.actorUserId,
+				packageId: args.package_id,
+				audit: optionalOrgAuditWriter(
+					ctx.env,
+					ctx.callerContext.request ?? null,
+					orgAuditCauseFromCaller(ctx.callerContext),
+				),
+			}),
+		).pipe(
+			Effect.catch((error) =>
+				Effect.gen(function* () {
+					if (error instanceof PackageStorageCleanupError) {
+						return yield* Effect.fail(
+							new McpCallerError(error.message, { cause: error }),
+						)
+					}
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+		return {
+			ok: true as const,
+			package_id: args.package_id,
+		}
+	},
+)
+
 export const deletePackageCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
 	{
@@ -51,69 +143,11 @@ export const deletePackageCapability = defineDomainCapability(
 		readOnly: false,
 		idempotent: false,
 		destructive: true,
-		inputSchema: z.object({
-			package_id: z.string().min(1).describe('Saved package id to delete.'),
-			confirm_name: z
-				.string()
-				.min(1)
-				.optional()
-				.describe(
-					'Required. Must equal the package name (`package.json` name, for example @you/my-package). Ask the owner to type that name first. The capability refuses the delete and names the expected value when this is missing or wrong.',
-				),
-		}),
+		inputSchema: packageDeleteInputSchema,
 		outputSchema: z.object({
 			ok: z.literal(true),
 			package_id: z.string(),
 		}),
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			const owner = await resolvePackageOwnerContext(ctx.env, {
-				user,
-				request: requireMcpRequest(ctx.callerContext),
-			})
-			const existing = await getSavedPackageById(ctx.env.APP_DB, {
-				userId: owner.ownerUserId,
-				packageId: args.package_id,
-			})
-			if (!existing) {
-				throw new McpCallerError('Saved package not found for this user.')
-			}
-			await authorizePackageWrite(
-				{ env: ctx.env, request: ctx.callerContext.request },
-				{
-					id: existing.id,
-					userId: existing.userId,
-					label: existing.name,
-				},
-				'package:delete',
-			)
-			if (args.confirm_name?.trim() !== existing.name) {
-				throw new McpCallerError(
-					createPackageDeleteConfirmNameError(existing.name),
-				)
-			}
-			try {
-				await deleteSavedPackageProjection({
-					env: ctx.env,
-					userId: owner.ownerUserId,
-					actorUserId: owner.actorUserId,
-					packageId: args.package_id,
-					audit: optionalOrgAuditWriter(
-						ctx.env,
-						ctx.callerContext.request ?? null,
-						orgAuditCauseFromCaller(ctx.callerContext),
-					),
-				})
-			} catch (error) {
-				if (error instanceof PackageStorageCleanupError) {
-					throw new McpCallerError(error.message, { cause: error })
-				}
-				throw error
-			}
-			return {
-				ok: true as const,
-				package_id: args.package_id,
-			}
-		},
+		handler: (args, ctx) => runEdge(packageDeleteEffect(args, ctx)),
 	},
 )

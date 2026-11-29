@@ -1,3 +1,7 @@
+// effect-edge: MCP capability handler must return a Promise
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	proposingAgentFor,
@@ -13,7 +17,6 @@ import {
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
-import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { resolveCallerSecretAuthority } from '#mcp/secrets/secret-authority.ts'
 import {
@@ -289,91 +292,120 @@ export const credentialMappingProposeCapability = defineDomainCapability(
 			view: viewSchema,
 			message: z.string(),
 		}),
-		async handler(args, ctx: CapabilityContext) {
-			const request = requireMcpRequest(ctx.callerContext)
-			const { authorityPackageId } = resolveCallerSecretAuthority({
-				storageContext: ctx.callerContext.storageContext,
-			})
-			if (authorityPackageId) {
-				throw new McpCallerError(
-					'Package code cannot propose credential mappings. Ask the person to map credentials on the package page.',
-				)
-			}
-			if (!request.actor) {
-				throw new McpCallerError(
-					'Proposing credential mappings needs a signed-in person.',
-				)
-			}
-			const username = request.org.slug
-			if (!username) {
-				throw new McpCallerError(
-					'This org has no username, so it has no approval page.',
-				)
-			}
-			const changes = proposalChanges(args)
-			const enable = args.enable ?? []
-			if (changes.length === 0 && enable.length === 0) {
-				throw new McpCallerError(
-					'Propose at least one mapping in defaults, mine, or triggers, or a trigger to enable.',
-				)
-			}
-			const scope = await loadPackageMappingScopeForRequest({
-				env: ctx.env,
-				baseUrl: ctx.callerContext.baseUrl,
-				request,
-				packageIdOrKodyId: args.packageId ?? args.kodyId ?? '',
-			})
-			if (!scope) {
-				throw new McpCallerError(
-					'Package not found in this org, or you lack package:execute on it.',
-				)
-			}
-			const sender = proposalSender(args.sender)
-			const href = buildCredentialApprovalHref({
-				username,
-				kodyId: scope.savedPackage.kodyId,
-				changes,
-				enable,
-				reason: args.reason ?? null,
-				sender,
-			})
-			// Resolve what the page will read back, so the view matches it.
-			const proposal = parseCredentialApprovalQuery(
-				new URL(href, ctx.callerContext.baseUrl).searchParams,
-			)
-			const { view } = await resolveCredentialApproval(scope, proposal)
-			const agent = proposingAgentFor(request)
-			const proposalId =
-				agent && view.canApprove
-					? await recordCredentialProposal({
-							db: ctx.env.APP_DB,
-							orgId: request.org.id,
-							packageId: scope.savedPackage.id,
-							agent,
-							proposal,
+		handler: (args, ctx) =>
+			runEdge(
+				Effect.fn('credential-mapping-propose.credentialMappingPropose')(
+					function* () {
+						const request = yield* Effect.try({
+							try: () => requireMcpRequest(ctx.callerContext),
+							catch: (error) => error,
 						})
-					: null
-			const approvalUrl = new URL(
-				proposalId
-					? buildCredentialApprovalHref({
+						const { authorityPackageId } = resolveCallerSecretAuthority({
+							storageContext: ctx.callerContext.storageContext,
+						})
+						if (authorityPackageId) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									'Package code cannot propose credential mappings. Ask the person to map credentials on the package page.',
+								),
+							)
+						}
+						if (!request.actor) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									'Proposing credential mappings needs a signed-in person.',
+								),
+							)
+						}
+						const username = request.org.slug
+						if (!username) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									'This org has no username, so it has no approval page.',
+								),
+							)
+						}
+						const changes = proposalChanges(args)
+						const enable = args.enable ?? []
+						if (changes.length === 0 && enable.length === 0) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									'Propose at least one mapping in defaults, mine, or triggers, or a trigger to enable.',
+								),
+							)
+						}
+						const scope = yield* legacy(
+							'loadPackageMappingScopeForRequest',
+							() =>
+								loadPackageMappingScopeForRequest({
+									env: ctx.env,
+									baseUrl: ctx.callerContext.baseUrl,
+									request,
+									packageIdOrKodyId: args.packageId ?? args.kodyId ?? '',
+								}),
+						)
+						if (!scope) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									'Package not found in this org, or you lack package:execute on it.',
+								),
+							)
+						}
+						const sender = yield* Effect.try({
+							try: () => proposalSender(args.sender),
+							catch: (error) => error,
+						})
+						const href = buildCredentialApprovalHref({
 							username,
 							kodyId: scope.savedPackage.kodyId,
 							changes,
 							enable,
 							reason: args.reason ?? null,
 							sender,
-							proposalId,
 						})
-					: href,
-				ctx.callerContext.baseUrl,
-			).toString()
-			return {
-				approvalUrl,
-				view,
-				message: view.canApprove
-					? `Send this link to the person to review and approve: ${approvalUrl}`
-					: 'This proposal cannot be approved yet. Fix the errors in view.changes[].error, view.enable[].error, and view.errors (createUrl links create a missing credential), then propose again.',
-			}
-		},
+						// Resolve what the page will read back, so the view matches it.
+						const proposal = parseCredentialApprovalQuery(
+							new URL(href, ctx.callerContext.baseUrl).searchParams,
+						)
+						const { view } = yield* legacy('resolveCredentialApproval', () =>
+							resolveCredentialApproval(scope, proposal),
+						)
+						const agent = proposingAgentFor(request)
+						const proposalId =
+							agent && view.canApprove
+								? yield* legacy('recordCredentialProposal', () =>
+										recordCredentialProposal({
+											db: ctx.env.APP_DB,
+											orgId: request.org.id,
+											packageId: scope.savedPackage.id,
+											agent,
+											proposal,
+										}),
+									)
+								: null
+						const approvalUrl = new URL(
+							proposalId
+								? buildCredentialApprovalHref({
+										username,
+										kodyId: scope.savedPackage.kodyId,
+										changes,
+										enable,
+										reason: args.reason ?? null,
+										sender,
+										proposalId,
+									})
+								: href,
+							ctx.callerContext.baseUrl,
+						).toString()
+						return {
+							approvalUrl,
+							view,
+							message: view.canApprove
+								? `Send this link to the person to review and approve: ${approvalUrl}`
+								: 'This proposal cannot be approved yet. Fix the errors in view.changes[].error, view.enable[].error, and view.errors (createUrl links create a missing credential), then propose again.',
+						}
+					},
+				)(),
+			),
 	},
 )

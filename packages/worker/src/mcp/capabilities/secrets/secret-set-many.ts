@@ -1,3 +1,7 @@
+// effect-edge: MCP capability handler must return a Promise
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	entitlementEmailForOwner,
 	ownerIdFromCaller,
@@ -7,7 +11,6 @@ import { defineDomainCapability } from '#mcp/capabilities/define-domain-capabili
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
-import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { assertCanSetSecrets } from '#mcp/secrets/package-access.ts'
 import { secretPageOrgSlugFromCaller } from '#mcp/secrets/package-approval-url.ts'
@@ -105,76 +108,92 @@ export const secretSetManyCapability = defineDomainCapability(
 		// Zod (not z.toJSONSchema): wrapper parse_input → McpCallerError (KODY-8T).
 		inputSchema: secretSetManyInputSchema,
 		outputSchema: secretSetManyOutputSchema,
-		async handler(parsed, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			const { authorityPackageId, storageContext } =
-				resolveCallerSecretAuthority({
-					storageContext: ctx.callerContext.storageContext,
-				})
-			if (
-				authorityPackageId &&
-				!parsed.assertOnly &&
-				parsed.secrets.some(
-					(secret) =>
-						secret.value !== undefined && containsSealedToken(secret.value),
-				)
-			) {
-				throw new McpCallerError(packageSealedTokenRefusal)
-			}
-			for (const secret of parsed.secrets) {
-				assertPackageScopedSecretWriteAvailable({
-					scope: secret.scope,
-					storageContext,
-				})
-				await authorizeSecretSet(ctx, {
-					name: secret.name,
-					scope: secret.scope,
-					storageContext,
-				})
-			}
-			await assertCanSetSecrets({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				baseUrl: ctx.callerContext.baseUrl,
-				orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
-				secrets: parsed.secrets.map((secret) => ({
-					name: secret.name,
-					scope: secret.scope,
-				})),
-				storageContext,
-			})
-			if (parsed.assertOnly) {
-				return {
-					ok: true as const,
-					assertOnly: true,
-					secrets: [],
-				}
-			}
-			const saved = await setSecretsAtomically({
-				env: ctx.env,
-				audit: parsed.secrets.some((secret) => secret.scope === 'user')
-					? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)
-					: null,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				userEmail: entitlementEmailForOwner(
-					ctx.callerContext,
-					ownerIdFromCaller(ctx.callerContext),
-				),
-				secrets: parsed.secrets.map((secret) => ({
-					name: secret.name,
-					value: secret.value as string,
-					scope: secret.scope,
-					description: secret.description,
-					expiresAt: secret.expires_at,
-				})),
-				storageContext,
-				baseUrl: ctx.callerContext.baseUrl,
-			})
-			return {
-				ok: true as const,
-				assertOnly: false,
-				secrets: saved.map((entry) => toSecretCapabilityOutput(entry)),
-			}
-		},
+		handler: (parsed, ctx) =>
+			runEdge(
+				Effect.fn('secret-set-many.secretSetMany')(function* () {
+					yield* Effect.try({
+						try: () => requireMcpUser(ctx.callerContext),
+						catch: (error) => error,
+					})
+					const { authorityPackageId, storageContext } =
+						resolveCallerSecretAuthority({
+							storageContext: ctx.callerContext.storageContext,
+						})
+					if (
+						authorityPackageId &&
+						!parsed.assertOnly &&
+						parsed.secrets.some(
+							(secret) =>
+								secret.value !== undefined && containsSealedToken(secret.value),
+						)
+					) {
+						return yield* Effect.fail(
+							new McpCallerError(packageSealedTokenRefusal),
+						)
+					}
+					for (const secret of parsed.secrets) {
+						yield* Effect.try({
+							try: () =>
+								assertPackageScopedSecretWriteAvailable({
+									scope: secret.scope,
+									storageContext,
+								}),
+							catch: (error) => error,
+						})
+						yield* authorizeSecretSet(ctx, {
+							name: secret.name,
+							scope: secret.scope,
+							storageContext,
+						})
+					}
+					yield* legacy('assertCanSetSecrets', () =>
+						assertCanSetSecrets({
+							env: ctx.env,
+							userId: ownerIdFromCaller(ctx.callerContext),
+							baseUrl: ctx.callerContext.baseUrl,
+							orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
+							secrets: parsed.secrets.map((secret) => ({
+								name: secret.name,
+								scope: secret.scope,
+							})),
+							storageContext,
+						}),
+					)
+					if (parsed.assertOnly) {
+						return {
+							ok: true as const,
+							assertOnly: true,
+							secrets: [],
+						}
+					}
+					const saved = yield* legacy('setSecretsAtomically', () =>
+						setSecretsAtomically({
+							env: ctx.env,
+							audit: parsed.secrets.some((secret) => secret.scope === 'user')
+								? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)
+								: null,
+							userId: ownerIdFromCaller(ctx.callerContext),
+							userEmail: entitlementEmailForOwner(
+								ctx.callerContext,
+								ownerIdFromCaller(ctx.callerContext),
+							),
+							secrets: parsed.secrets.map((secret) => ({
+								name: secret.name,
+								value: secret.value as string,
+								scope: secret.scope,
+								description: secret.description,
+								expiresAt: secret.expires_at,
+							})),
+							storageContext,
+							baseUrl: ctx.callerContext.baseUrl,
+						}),
+					)
+					return {
+						ok: true as const,
+						assertOnly: false,
+						secrets: saved.map((entry) => toSecretCapabilityOutput(entry)),
+					}
+				})(),
+			),
 	},
 )

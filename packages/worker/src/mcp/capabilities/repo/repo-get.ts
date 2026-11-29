@@ -1,3 +1,11 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -27,6 +35,46 @@ const repoIdentitySchema = z
 		}
 	})
 
+const repoGetEffect = Effect.fn('repo-get.repoGet')(function* (
+	args: InferCapabilitySchema<typeof repoIdentitySchema>,
+	ctx: CapabilityContext,
+) {
+	yield* Effect.try({
+		try: () => requireMcpUser(ctx.callerContext),
+		catch: (error) => error,
+	})
+	const ownerId = ownerIdFromCaller(ctx.callerContext)
+	const { userRepo, source } = yield* resolveOwnedUserRepo({
+		db: ctx.env.APP_DB,
+		userId: ownerId,
+		args,
+	})
+	const head = yield* legacy('resolveArtifactSourceHead', () =>
+		resolveArtifactSourceHead(ctx.env, source.repo_id),
+	)
+	const packageShaped = yield* isPlainRepoPackageShapedAtCommit({
+		env: ctx.env,
+		repoId: source.repo_id,
+		commit: head.commit,
+	})
+	const shapedFields = buildPlainRepoPackageShapedFields({
+		packageShaped,
+	})
+	return {
+		repo_id: userRepo.id,
+		name: userRepo.name,
+		description: userRepo.description,
+		visibility: userRepo.isPrivate ? ('private' as const) : ('public' as const),
+		source_id: source.id,
+		repo_git_id: source.repo_id,
+		head_branch: head.branch,
+		head_commit: head.commit,
+		created_at: userRepo.createdAt,
+		updated_at: userRepo.updatedAt,
+		...shapedFields,
+	}
+})
+
 export const repoGetCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
 	{
@@ -55,38 +103,6 @@ export const repoGetCapability = defineDomainCapability(
 			activated: z.literal(false),
 			notice: z.string().nullable(),
 		}),
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
-			const { userRepo, source } = await resolveOwnedUserRepo({
-				db: ctx.env.APP_DB,
-				userId: ownerId,
-				args,
-			})
-			const head = await resolveArtifactSourceHead(ctx.env, source.repo_id)
-			const packageShaped = await isPlainRepoPackageShapedAtCommit({
-				env: ctx.env,
-				repoId: source.repo_id,
-				commit: head.commit,
-			})
-			const shapedFields = buildPlainRepoPackageShapedFields({
-				packageShaped,
-			})
-			return {
-				repo_id: userRepo.id,
-				name: userRepo.name,
-				description: userRepo.description,
-				visibility: userRepo.isPrivate
-					? ('private' as const)
-					: ('public' as const),
-				source_id: source.id,
-				repo_git_id: source.repo_id,
-				head_branch: head.branch,
-				head_commit: head.commit,
-				created_at: userRepo.createdAt,
-				updated_at: userRepo.updatedAt,
-				...shapedFields,
-			}
-		},
+		handler: (args, ctx) => runEdge(repoGetEffect(args, ctx)),
 	},
 )

@@ -1,3 +1,11 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -26,6 +34,64 @@ const repoIdentitySchema = z
 		}
 	})
 
+const repoDeleteEffect = Effect.fn('repo-delete.repoDelete')(function* (
+	args: InferCapabilitySchema<typeof repoIdentitySchema>,
+	ctx: CapabilityContext,
+) {
+	yield* Effect.try({
+		try: () => requireMcpUser(ctx.callerContext),
+		catch: (error) => error,
+	})
+	const ownerId = ownerIdFromCaller(ctx.callerContext)
+	const { userRepo, source } = yield* resolveOwnedUserRepo({
+		db: ctx.env.APP_DB,
+		userId: ownerId,
+		args,
+	})
+	if (source.entity_kind !== 'repo') {
+		return yield* Effect.fail(
+			new McpCallerError(
+				'This source is no longer a plain repo. It may have been promoted to a package.',
+			),
+		)
+	}
+	const cleanup = yield* legacy('cleanupArtifactReposForSource', () =>
+		cleanupArtifactReposForSource({
+			env: ctx.env,
+			userId: ownerId,
+			sourceId: source.id,
+		}),
+	).pipe(
+		Effect.match({
+			onSuccess: () => 'ok' as const,
+			onFailure: () => 'failed' as const,
+		}),
+	)
+	yield* legacy('deleteEntitySource', () =>
+		deleteEntitySource(ctx.env, {
+			id: source.id,
+			userId: ownerId,
+		}),
+	).pipe(Effect.catch(() => Effect.succeed(undefined)))
+	yield* legacy('deleteUserRepo', () =>
+		deleteUserRepo(ctx.env.APP_DB, {
+			userId: ownerId,
+			repoId: userRepo.id,
+		}),
+	)
+	return {
+		ok: true as const,
+		repo_id: userRepo.id,
+		artifacts_cleanup: cleanup,
+		...(cleanup === 'failed'
+			? {
+					warning:
+						'The Artifacts repo could not be removed and may still exist; account retention lanes will retry cleanup.',
+				}
+			: {}),
+	}
+})
+
 export const repoDeleteCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
 	{
@@ -46,46 +112,6 @@ export const repoDeleteCapability = defineDomainCapability(
 			artifacts_cleanup: z.enum(['ok', 'failed']),
 			warning: z.string().optional(),
 		}),
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
-			const { userRepo, source } = await resolveOwnedUserRepo({
-				db: ctx.env.APP_DB,
-				userId: ownerId,
-				args,
-			})
-			if (source.entity_kind !== 'repo') {
-				throw new McpCallerError(
-					'This source is no longer a plain repo. It may have been promoted to a package.',
-				)
-			}
-			const cleanup = await cleanupArtifactReposForSource({
-				env: ctx.env,
-				userId: ownerId,
-				sourceId: source.id,
-			}).then(
-				() => 'ok' as const,
-				() => 'failed' as const,
-			)
-			await deleteEntitySource(ctx.env, {
-				id: source.id,
-				userId: ownerId,
-			}).catch(() => undefined)
-			await deleteUserRepo(ctx.env.APP_DB, {
-				userId: ownerId,
-				repoId: userRepo.id,
-			})
-			return {
-				ok: true as const,
-				repo_id: userRepo.id,
-				artifacts_cleanup: cleanup,
-				...(cleanup === 'failed'
-					? {
-							warning:
-								'The Artifacts repo could not be removed and may still exist; account retention lanes will retry cleanup.',
-						}
-					: {}),
-			}
-		},
+		handler: (args, ctx) => runEdge(repoDeleteEffect(args, ctx)),
 	},
 )

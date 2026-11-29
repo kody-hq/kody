@@ -1,9 +1,12 @@
+// effect-edge: MCP capability handler must return a Promise
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { credentialFillPlacementSchema } from '#worker/credentials/fill-placement.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { listBoundSecretProviders } from '#mcp/secrets/secret-providers/service.ts'
 import { authorizeSecretOrgWide } from './authorize-secret.ts'
@@ -37,23 +40,31 @@ export const secretProviderListCapability = defineDomainCapability(
 				}),
 			),
 		}),
-		async handler(_args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			await authorizeSecretOrgWide(ctx, 'secret:use')
-			const bindings = await listBoundSecretProviders({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-			})
-			return {
-				bindings: bindings.map((binding) => ({
-					credential_id: binding.credentialId,
-					provider: binding.providerId,
-					package_id: binding.packageId,
-					door_secret_name: binding.doorSecretName,
-					placement: binding.placement,
-					config: binding.config,
-				})),
-			}
-		},
+		handler: (_args, ctx) =>
+			runEdge(
+				Effect.fn('secret-provider-list.secretProviderList')(function* () {
+					yield* Effect.try({
+						try: () => requireMcpUser(ctx.callerContext),
+						catch: (error) => error,
+					})
+					yield* authorizeSecretOrgWide(ctx, 'secret:use')
+					const bindings = yield* legacy('listBoundSecretProviders', () =>
+						listBoundSecretProviders({
+							env: ctx.env,
+							userId: ownerIdFromCaller(ctx.callerContext),
+						}),
+					)
+					return {
+						bindings: bindings.map((binding) => ({
+							credential_id: binding.credentialId,
+							provider: binding.providerId,
+							package_id: binding.packageId,
+							door_secret_name: binding.doorSecretName,
+							placement: binding.placement,
+							config: binding.config,
+						})),
+					}
+				})(),
+			),
 	},
 )

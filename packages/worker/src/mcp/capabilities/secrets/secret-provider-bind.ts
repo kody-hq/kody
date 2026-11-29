@@ -1,10 +1,14 @@
+// effect-edge: MCP capability handler must return a Promise
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { bindSecretProvider } from '#mcp/secrets/secret-providers/service.ts'
 import { authorizeSecretOrgWide } from './authorize-secret.ts'
@@ -59,38 +63,52 @@ export const secretProviderBindCapability = defineDomainCapability(
 			door_credential_id: z.string(),
 			config: z.record(z.string(), z.string()),
 		}),
-		async handler(args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			await authorizeSecretOrgWide(ctx, 'secret:write')
-			try {
-				const bound = await bindSecretProvider({
-					env: ctx.env,
-					baseUrl: ctx.callerContext.baseUrl,
-					userId: ownerIdFromCaller(ctx.callerContext),
-					providerId: args.provider,
-					packageId: args.package_id,
-					doorSecretName: args.door_secret_name,
-					doorCredentialId: args.door_credential_id,
-					config: args.config,
-					audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-				})
-				return {
-					provider: bound.providerId,
-					package_id: bound.packageId,
-					kody_id: bound.kodyId,
-					door_secret_name: bound.doorSecretName,
-					door_credential_id: bound.doorCredentialId,
-					config: bound.config,
-				}
-			} catch (error) {
-				if (error instanceof McpCallerError) throw error
-				throw new McpCallerError(
-					error instanceof Error
-						? error.message
-						: 'Unable to bind this secret provider.',
-					{ cause: error },
-				)
-			}
-		},
+		handler: (args, ctx) =>
+			runEdge(
+				Effect.fn('secret-provider-bind.secretProviderBind')(function* () {
+					yield* Effect.try({
+						try: () => requireMcpUser(ctx.callerContext),
+						catch: (error) => error,
+					})
+					yield* authorizeSecretOrgWide(ctx, 'secret:write')
+					return yield* Effect.gen(function* () {
+						const bound = yield* legacy('bindSecretProvider', () =>
+							bindSecretProvider({
+								env: ctx.env,
+								baseUrl: ctx.callerContext.baseUrl,
+								userId: ownerIdFromCaller(ctx.callerContext),
+								providerId: args.provider,
+								packageId: args.package_id,
+								doorSecretName: args.door_secret_name,
+								doorCredentialId: args.door_credential_id,
+								config: args.config,
+								audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+							}),
+						)
+						return {
+							provider: bound.providerId,
+							package_id: bound.packageId,
+							kody_id: bound.kodyId,
+							door_secret_name: bound.doorSecretName,
+							door_credential_id: bound.doorCredentialId,
+							config: bound.config,
+						}
+					}).pipe(
+						Effect.catchCause((cause) => {
+							const error = Cause.squash(cause)
+							return Effect.fail(
+								error instanceof McpCallerError
+									? error
+									: new McpCallerError(
+											error instanceof Error
+												? error.message
+												: 'Unable to bind this secret provider.',
+											{ cause: error },
+										),
+							)
+						}),
+					)
+				})(),
+			),
 	},
 )

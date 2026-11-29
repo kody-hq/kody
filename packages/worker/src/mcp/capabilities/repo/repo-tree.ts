@@ -1,3 +1,15 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { authorizeRepoSessionPackageRead } from './authorize-repo-session-package.ts'
 import {
@@ -39,6 +51,56 @@ const outputSchema = z.object({
 	max_depth: z.number().int().min(0),
 })
 
+const repoTreeEffect = Effect.fn('repo-tree.repoTree')(function* (
+	args: InferCapabilitySchema<typeof inputSchema>,
+	ctx: CapabilityContext,
+) {
+	yield* Effect.try({
+		try: () => requireMcpUser(ctx.callerContext),
+		catch: (error) => error,
+	})
+	const ownerId = ownerIdFromCaller(ctx.callerContext)
+	yield* authorizeRepoSessionPackageRead({
+		env: ctx.env,
+		request: ctx.callerContext.request,
+		userId: ownerId,
+		sessionId: args.session_id,
+	})
+	let result
+	result = yield* outbound(
+		'repo-tree.session.tree',
+		() =>
+			repoSessionRpc(ctx.env, args.session_id).tree({
+				sessionId: args.session_id,
+				userId: ownerId,
+				path: args.path ?? null,
+				maxDepth: args.max_depth,
+			}),
+		{ timeout: Duration.infinity },
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(
+			Effect.catch((error) =>
+				Effect.gen(function* () {
+					// Agents often probe common subpaths (docs/, tests/, …) that are
+					// absent. Missing-path ENOENT is a caller-correctable miss, not a
+					// platform defect — keep it on mcp-event and out of Sentry.
+					if (isRepoTreeMissingPathError(error)) {
+						const pathLabel = args.path?.trim() || '.'
+						return yield* Effect.fail(
+							new McpCallerError(
+								`Path "${pathLabel}" was not found in the repo session workspace.`,
+								{ cause: error },
+							),
+						)
+					}
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+	return summarizeTree(result)
+})
+
 export const repoTreeCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
 	{
@@ -53,38 +115,7 @@ export const repoTreeCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
-			await authorizeRepoSessionPackageRead({
-				env: ctx.env,
-				request: ctx.callerContext.request,
-				userId: ownerId,
-				sessionId: args.session_id,
-			})
-			let result
-			try {
-				result = await repoSessionRpc(ctx.env, args.session_id).tree({
-					sessionId: args.session_id,
-					userId: ownerId,
-					path: args.path ?? null,
-					maxDepth: args.max_depth,
-				})
-			} catch (error) {
-				// Agents often probe common subpaths (docs/, tests/, …) that are
-				// absent. Missing-path ENOENT is a caller-correctable miss, not a
-				// platform defect — keep it on mcp-event and out of Sentry.
-				if (isRepoTreeMissingPathError(error)) {
-					const pathLabel = args.path?.trim() || '.'
-					throw new McpCallerError(
-						`Path "${pathLabel}" was not found in the repo session workspace.`,
-						{ cause: error },
-					)
-				}
-				throw error
-			}
-			return summarizeTree(result)
-		},
+		handler: (args, ctx) => runEdge(repoTreeEffect(args, ctx)),
 	},
 )
 

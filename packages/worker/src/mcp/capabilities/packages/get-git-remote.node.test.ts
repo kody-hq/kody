@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -226,10 +227,12 @@ function stubCreatedPackage(
 ) {
 	let remote: ReturnType<typeof mockPackageSource> | undefined
 	mockModule.resolveSavedPackageRef.mockResolvedValueOnce(null)
-	mockModule.createStubSavedPackage.mockImplementation(async () => {
-		remote = mockPackageSource(ownerUserId)
-		return { packageId: 'package-1', kodyId: 'unleashed-wifi', name }
-	})
+	mockModule.createStubSavedPackage.mockImplementation(() =>
+		Effect.sync(() => {
+			remote = mockPackageSource(ownerUserId)
+			return { packageId: 'package-1', kodyId: 'unleashed-wifi', name }
+		}),
+	)
 	return {
 		get createToken() {
 			return remote?.createToken

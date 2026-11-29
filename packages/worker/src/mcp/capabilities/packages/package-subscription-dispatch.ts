@@ -1,3 +1,11 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { utf8ByteLength } from '@kody-internal/shared/backup-restore-safety.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -85,6 +93,215 @@ function boundSyntheticSubscriptionResult(result: unknown) {
 	}
 }
 
+const packageSubscriptionDispatchCapabilityNameInputSchema = z
+	.object({
+		...packageIdentityInputShape,
+		topic: z
+			.string()
+			.min(1)
+			.describe(
+				'Exact subscription topic declared in package.json#kody.subscriptions.',
+			),
+		email_message_id: z
+			.string()
+			.min(1)
+			.optional()
+			.describe(
+				'Replay a stored inbound email by id. Builds the same metadata-first receipt envelope as real email dispatch, then marks it synthetic with replay_of.',
+			),
+		params: z
+			.record(z.string(), z.unknown())
+			.optional()
+			.describe(
+				'Custom subscription envelope object. Caller-supplied synthetic/replay_of fields are ignored; the platform adds synthetic: true.',
+			),
+	})
+	.superRefine((value, ctx) => {
+		if (
+			(value.package_id !== undefined ? 1 : 0) +
+				(value.kody_id !== undefined ? 1 : 0) !==
+			1
+		) {
+			ctx.addIssue({
+				code: 'custom',
+				message: packageIdentityCountMessage,
+			})
+		}
+		const dispatchModeCount =
+			(value.email_message_id !== undefined ? 1 : 0) +
+			(value.params !== undefined ? 1 : 0)
+		if (dispatchModeCount !== 1) {
+			ctx.addIssue({
+				code: 'custom',
+				message: 'Provide exactly one of `email_message_id` or `params`.',
+			})
+		}
+	})
+
+const packageSubscriptionDispatchCapabilityNameEffect = Effect.fn(
+	'package-subscription-dispatch.packageSubscriptionDispatchCapabilityName',
+)(function* (
+	args: InferCapabilitySchema<
+		typeof packageSubscriptionDispatchCapabilityNameInputSchema
+	>,
+	ctx: CapabilityContext,
+) {
+	const user = yield* Effect.try({
+		try: () => requireMcpUser(ctx.callerContext),
+		catch: (error) => error,
+	})
+	requireInteractiveMcpCaller(
+		ctx.callerContext,
+		packageRuntimeCallerErrorMessage,
+	)
+	requireExactlyOneDispatchInput(args)
+	const owner = yield* legacy('resolvePackageOwnerContext', () =>
+		resolvePackageOwnerContext(ctx.env, {
+			user,
+			request: requireMcpRequest(ctx.callerContext),
+		}),
+	)
+	const { savedPackage } = yield* findOwnedSavedPackage({
+		db: ctx.env.APP_DB,
+		userId: owner.ownerUserId,
+		ownerScope: owner.ownerScope,
+		args,
+	})
+	if (!savedPackage) {
+		const missingId = args.package_id ?? args.kody_id
+		return yield* Effect.fail(
+			new McpCallerError(`Saved package "${missingId}" was not found.`),
+		)
+	}
+	yield* legacy('authorize', () =>
+		authorize(
+			{ env: ctx.env, request: ctx.callerContext.request },
+			'package:execute',
+			packageResource(savedPackage),
+		),
+	)
+	const loaded = yield* legacy('loadPackageManifestBySourceId', () =>
+		loadPackageManifestBySourceId({
+			env: ctx.env,
+			baseUrl: ctx.callerContext.baseUrl,
+			userId: owner.ownerUserId,
+			sourceId: savedPackage.sourceId,
+		}),
+	)
+	const topic = args.topic.trim()
+	const declared = listPackageSubscriptions(loaded.manifest).find(
+		(subscription) => subscription.topic === topic,
+	)
+	if (!declared) {
+		return yield* Effect.fail(
+			new McpCallerError(
+				buildPackageSubscriptionNotFoundMessage({
+					kodyId: savedPackage.kodyId,
+					topic,
+				}),
+			),
+		)
+	}
+	let params: Record<string, unknown>
+	let replayOf: string | null = null
+	const idempotencyKey = buildFreshSyntheticSubscriptionIdempotencyKey()
+	const { email_message_id } = args
+	if (email_message_id !== undefined) {
+		const message = yield* legacy('getInternalEmailMessageById', () =>
+			getInternalEmailMessageById({
+				env: ctx.env,
+				ownerId: owner.ownerUserId,
+				messageId: email_message_id,
+			}),
+		)
+		if (!message) {
+			return yield* Effect.fail(
+				new McpCallerError(`Email message not found: ${email_message_id}`),
+			)
+		}
+		const expectedTopic =
+			message.classification === 'quarantined'
+				? inboundEmailQuarantinedTopic
+				: inboundEmailReceiptTopic
+		if (topic !== expectedTopic) {
+			return yield* Effect.fail(
+				new McpCallerError(
+					`Email message "${email_message_id}" would dispatch on topic "${expectedTopic}", not "${topic}".`,
+				),
+			)
+		}
+		const attachments = yield* legacy(
+			'listInternalEmailAttachmentsForMessage',
+			() =>
+				listInternalEmailAttachmentsForMessage({
+					env: ctx.env,
+					ownerId: owner.ownerUserId,
+					messageId: message.id,
+				}),
+		)
+		params = {
+			...buildEmailReceiptSubscriptionEnvelope({
+				event: expectedTopic,
+				message,
+				attachments,
+			}),
+			synthetic: true,
+			replay_of: email_message_id,
+		}
+		replayOf = email_message_id
+	} else {
+		const strippedParams = stripUntrustedSubscriptionEnvelopeFields(
+			args.params ?? {},
+		)
+		params = {
+			...strippedParams,
+			synthetic: true,
+		}
+	}
+	const response = yield* legacy('invokePackageSubscription', () =>
+		invokePackageSubscription({
+			env: ctx.env,
+			baseUrl: ctx.callerContext.baseUrl,
+			savedPackage,
+			topic,
+			params,
+			idempotencyKey,
+			trustedSyntheticDispatch: trustedSyntheticSubscriptionDispatch,
+			actorTokenId: internalSyntheticSubscriptionTokenId,
+			request: inheritRequest(requireMcpRequest(ctx.callerContext)),
+		}),
+	)
+	const retryableCode =
+		readPreExecutionPackageInvocationInfrastructureCode(response)
+	if (retryableCode) {
+		return yield* Effect.fail(
+			new Error(
+				`Retryable package invocation infrastructure response: ${retryableCode}.`,
+			),
+		)
+	}
+	const replayed =
+		(response.body['idempotency'] as { replayed?: unknown } | undefined)
+			?.replayed === true
+	const succeeded = response.status >= 200 && response.status < 400
+	const body = response.body as Record<string, unknown>
+	return {
+		package_id: savedPackage.id,
+		kody_id: savedPackage.kodyId,
+		slug: savedPackage.kodyId,
+		topic,
+		idempotency_key: idempotencyKey,
+		source: 'synthetic' as const,
+		synthetic: true as const,
+		replay_of: replayOf,
+		status: response.status,
+		replayed,
+		...(succeeded
+			? { result: boundSyntheticSubscriptionResult(body['result']) }
+			: { error: readInvocationError(response) }),
+	}
+})
+
 export const packageSubscriptionDispatchCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
 	{
@@ -117,50 +334,7 @@ export const packageSubscriptionDispatchCapability = defineDomainCapability(
 		readOnly: false,
 		idempotent: false,
 		destructive: true,
-		inputSchema: z
-			.object({
-				...packageIdentityInputShape,
-				topic: z
-					.string()
-					.min(1)
-					.describe(
-						'Exact subscription topic declared in package.json#kody.subscriptions.',
-					),
-				email_message_id: z
-					.string()
-					.min(1)
-					.optional()
-					.describe(
-						'Replay a stored inbound email by id. Builds the same metadata-first receipt envelope as real email dispatch, then marks it synthetic with replay_of.',
-					),
-				params: z
-					.record(z.string(), z.unknown())
-					.optional()
-					.describe(
-						'Custom subscription envelope object. Caller-supplied synthetic/replay_of fields are ignored; the platform adds synthetic: true.',
-					),
-			})
-			.superRefine((value, ctx) => {
-				if (
-					(value.package_id !== undefined ? 1 : 0) +
-						(value.kody_id !== undefined ? 1 : 0) !==
-					1
-				) {
-					ctx.addIssue({
-						code: 'custom',
-						message: packageIdentityCountMessage,
-					})
-				}
-				const dispatchModeCount =
-					(value.email_message_id !== undefined ? 1 : 0) +
-					(value.params !== undefined ? 1 : 0)
-				if (dispatchModeCount !== 1) {
-					ctx.addIssue({
-						code: 'custom',
-						message: 'Provide exactly one of `email_message_id` or `params`.',
-					})
-				}
-			}),
+		inputSchema: packageSubscriptionDispatchCapabilityNameInputSchema,
 		outputSchema: z.object({
 			package_id: z.string(),
 			kody_id: z.string().describe('Package name leaf (same value as `slug`).'),
@@ -180,135 +354,7 @@ export const packageSubscriptionDispatchCapability = defineDomainCapability(
 				})
 				.optional(),
 		}),
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			requireInteractiveMcpCaller(
-				ctx.callerContext,
-				packageRuntimeCallerErrorMessage,
-			)
-			requireExactlyOneDispatchInput(args)
-			const owner = await resolvePackageOwnerContext(ctx.env, {
-				user,
-				request: requireMcpRequest(ctx.callerContext),
-			})
-			const { savedPackage } = await findOwnedSavedPackage({
-				db: ctx.env.APP_DB,
-				userId: owner.ownerUserId,
-				ownerScope: owner.ownerScope,
-				args,
-			})
-			if (!savedPackage) {
-				const missingId = args.package_id ?? args.kody_id
-				throw new McpCallerError(`Saved package "${missingId}" was not found.`)
-			}
-			await authorize(
-				{ env: ctx.env, request: ctx.callerContext.request },
-				'package:execute',
-				packageResource(savedPackage),
-			)
-			const loaded = await loadPackageManifestBySourceId({
-				env: ctx.env,
-				baseUrl: ctx.callerContext.baseUrl,
-				userId: owner.ownerUserId,
-				sourceId: savedPackage.sourceId,
-			})
-			const topic = args.topic.trim()
-			const declared = listPackageSubscriptions(loaded.manifest).find(
-				(subscription) => subscription.topic === topic,
-			)
-			if (!declared) {
-				throw new McpCallerError(
-					buildPackageSubscriptionNotFoundMessage({
-						kodyId: savedPackage.kodyId,
-						topic,
-					}),
-				)
-			}
-			let params: Record<string, unknown>
-			let replayOf: string | null = null
-			const idempotencyKey = buildFreshSyntheticSubscriptionIdempotencyKey()
-			if (args.email_message_id !== undefined) {
-				const message = await getInternalEmailMessageById({
-					env: ctx.env,
-					ownerId: owner.ownerUserId,
-					messageId: args.email_message_id,
-				})
-				if (!message) {
-					throw new McpCallerError(
-						`Email message not found: ${args.email_message_id}`,
-					)
-				}
-				const expectedTopic =
-					message.classification === 'quarantined'
-						? inboundEmailQuarantinedTopic
-						: inboundEmailReceiptTopic
-				if (topic !== expectedTopic) {
-					throw new McpCallerError(
-						`Email message "${args.email_message_id}" would dispatch on topic "${expectedTopic}", not "${topic}".`,
-					)
-				}
-				const attachments = await listInternalEmailAttachmentsForMessage({
-					env: ctx.env,
-					ownerId: owner.ownerUserId,
-					messageId: message.id,
-				})
-				params = {
-					...buildEmailReceiptSubscriptionEnvelope({
-						event: expectedTopic,
-						message,
-						attachments,
-					}),
-					synthetic: true,
-					replay_of: args.email_message_id,
-				}
-				replayOf = args.email_message_id
-			} else {
-				const strippedParams = stripUntrustedSubscriptionEnvelopeFields(
-					args.params ?? {},
-				)
-				params = {
-					...strippedParams,
-					synthetic: true,
-				}
-			}
-			const response = await invokePackageSubscription({
-				env: ctx.env,
-				baseUrl: ctx.callerContext.baseUrl,
-				savedPackage,
-				topic,
-				params,
-				idempotencyKey,
-				trustedSyntheticDispatch: trustedSyntheticSubscriptionDispatch,
-				actorTokenId: internalSyntheticSubscriptionTokenId,
-				request: inheritRequest(requireMcpRequest(ctx.callerContext)),
-			})
-			const retryableCode =
-				readPreExecutionPackageInvocationInfrastructureCode(response)
-			if (retryableCode) {
-				throw new Error(
-					`Retryable package invocation infrastructure response: ${retryableCode}.`,
-				)
-			}
-			const replayed =
-				(response.body['idempotency'] as { replayed?: unknown } | undefined)
-					?.replayed === true
-			const succeeded = response.status >= 200 && response.status < 400
-			const body = response.body as Record<string, unknown>
-			return {
-				package_id: savedPackage.id,
-				kody_id: savedPackage.kodyId,
-				slug: savedPackage.kodyId,
-				topic,
-				idempotency_key: idempotencyKey,
-				source: 'synthetic' as const,
-				synthetic: true as const,
-				replay_of: replayOf,
-				status: response.status,
-				replayed,
-				...(succeeded
-					? { result: boundSyntheticSubscriptionResult(body['result']) }
-					: { error: readInvocationError(response) }),
-			}
-		},
+		handler: (args, ctx) =>
+			runEdge(packageSubscriptionDispatchCapabilityNameEffect(args, ctx)),
 	},
 )

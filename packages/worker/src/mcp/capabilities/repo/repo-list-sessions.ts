@@ -1,3 +1,11 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -57,6 +65,97 @@ function resolveListSessionTarget(input: {
 	return toResolvedSourceTarget(input.source)
 }
 
+const repoListSessionsEffect = Effect.fn('repo-list-sessions.repoListSessions')(
+	function* (
+		args: InferCapabilitySchema<typeof repoListSessionsInputSchema>,
+		ctx: CapabilityContext,
+	): Effect.fn.Return<RepoListSessionsOutput, unknown> {
+		yield* Effect.try({
+			try: () => requireMcpUser(ctx.callerContext),
+			catch: (error) => error,
+		})
+		const ownerId = ownerIdFromCaller(ctx.callerContext)
+		const access = yield* legacy('computeEffectivePermissions', () =>
+			computeEffectivePermissions({
+				env: ctx.env,
+				request: requireMcpRequest(ctx.callerContext),
+			}),
+		)
+		const sourceId = args.source_id
+		const rows = sourceId
+			? yield* legacy('listRepoSessionsBySource', () =>
+					listRepoSessionsBySource(ctx.env, {
+						userId: ownerId,
+						sourceId,
+					}),
+				)
+			: yield* legacy('listRepoSessionsByUser', () =>
+					listRepoSessionsByUser(ctx.env, ownerId),
+				)
+		const candidates = rows.filter(
+			(row) =>
+				row.user_id === ownerId &&
+				(args.status === 'all' || row.status === args.status),
+		)
+		const sourceIds = [...new Set(candidates.map((row) => row.source_id))]
+		const sources = yield* legacy('listEntitySourcesByIdsForUser', () =>
+			listEntitySourcesByIdsForUser(ctx.env.APP_DB, {
+				userId: ownerId,
+				ids: sourceIds,
+			}),
+		)
+		const sourceById = new Map(
+			sources.map((source) => [source.id, source] as const),
+		)
+		const packageIds = [
+			...new Set(
+				sources
+					.filter((source) => source.entity_kind === 'package')
+					.map((source) => source.entity_id),
+			),
+		]
+		const savedPackages = yield* legacy('listSavedPackagesByIds', () =>
+			listSavedPackagesByIds(ctx.env.APP_DB, {
+				userId: ownerId,
+				packageIds,
+			}),
+		)
+		const savedPackageById = new Map(
+			savedPackages.map(
+				(savedPackage) => [savedPackage.id, savedPackage] as const,
+			),
+		)
+		const sessions: RepoListSessionsOutput['sessions'] = []
+		for (const row of candidates) {
+			const source = sourceById.get(row.source_id)
+			if (
+				!source ||
+				(source.entity_kind === 'package' &&
+					!checkPermission(
+						access,
+						'package:read',
+						packageResource({
+							id: source.entity_id,
+							userId: source.user_id,
+						}),
+					).allowed)
+			) {
+				continue
+			}
+			sessions.push({
+				...toRepoSessionInfoResult(row, source),
+				status: row.status,
+				resolved_target: resolveListSessionTarget({
+					source,
+					savedPackageById,
+				}),
+			})
+			if (sessions.length >= args.limit) break
+		}
+		return { sessions }
+	},
+)
+
 export const repoListSessionsCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
 	{
@@ -80,76 +179,6 @@ export const repoListSessionsCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: repoListSessionsInputSchema,
 		outputSchema: repoListSessionsOutputSchema,
-		async handler(args, ctx): Promise<RepoListSessionsOutput> {
-			requireMcpUser(ctx.callerContext)
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
-			const access = await computeEffectivePermissions({
-				env: ctx.env,
-				request: requireMcpRequest(ctx.callerContext),
-			})
-			const rows = args.source_id
-				? await listRepoSessionsBySource(ctx.env, {
-						userId: ownerId,
-						sourceId: args.source_id,
-					})
-				: await listRepoSessionsByUser(ctx.env, ownerId)
-			const candidates = rows.filter(
-				(row) =>
-					row.user_id === ownerId &&
-					(args.status === 'all' || row.status === args.status),
-			)
-			const sourceIds = [...new Set(candidates.map((row) => row.source_id))]
-			const sources = await listEntitySourcesByIdsForUser(ctx.env.APP_DB, {
-				userId: ownerId,
-				ids: sourceIds,
-			})
-			const sourceById = new Map(
-				sources.map((source) => [source.id, source] as const),
-			)
-			const packageIds = [
-				...new Set(
-					sources
-						.filter((source) => source.entity_kind === 'package')
-						.map((source) => source.entity_id),
-				),
-			]
-			const savedPackages = await listSavedPackagesByIds(ctx.env.APP_DB, {
-				userId: ownerId,
-				packageIds,
-			})
-			const savedPackageById = new Map(
-				savedPackages.map(
-					(savedPackage) => [savedPackage.id, savedPackage] as const,
-				),
-			)
-			const sessions: RepoListSessionsOutput['sessions'] = []
-			for (const row of candidates) {
-				const source = sourceById.get(row.source_id)
-				if (
-					!source ||
-					(source.entity_kind === 'package' &&
-						!checkPermission(
-							access,
-							'package:read',
-							packageResource({
-								id: source.entity_id,
-								userId: source.user_id,
-							}),
-						).allowed)
-				) {
-					continue
-				}
-				sessions.push({
-					...toRepoSessionInfoResult(row, source),
-					status: row.status,
-					resolved_target: resolveListSessionTarget({
-						source,
-						savedPackageById,
-					}),
-				})
-				if (sessions.length >= args.limit) break
-			}
-			return { sessions }
-		},
+		handler: (args, ctx) => runEdge(repoListSessionsEffect(args, ctx)),
 	},
 )

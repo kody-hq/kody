@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
@@ -38,41 +41,58 @@ export function normalizeRequestedKodyId(input: {
 	kodyId: string | undefined
 	ownerScope: string
 }) {
-	if (input.kodyId === undefined) return undefined
-	try {
-		return normalizePackageNameInput({
-			value: input.kodyId,
-			ownerScope: input.ownerScope,
-			action: 'resolve',
+	const { kodyId } = input
+	if (kodyId === undefined) return undefined
+	const normalized = Result.try({
+		try: () =>
+			normalizePackageNameInput({
+				value: kodyId,
+				ownerScope: input.ownerScope,
+				action: 'resolve',
+			}),
+		catch: (error) => error,
+	})
+	if (normalized._tag === 'Failure') {
+		throw new McpCallerError(getErrorMessage(normalized.failure), {
+			cause: normalized.failure,
 		})
-	} catch (error) {
-		throw new McpCallerError(getErrorMessage(error), { cause: error })
 	}
+	return normalized.success
 }
 
-export async function findOwnedSavedPackage(input: {
+export const findOwnedSavedPackage = Effect.fn(
+	'owned-package-lookup.findOwnedSavedPackage',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	ownerScope: string
 	args: PackageIdentity
-}): Promise<{
-	savedPackage: SavedPackageRecord | null
-	requestedKodyId: string | undefined
-}> {
+}): Effect.fn.Return<
+	{
+		savedPackage: SavedPackageRecord | null
+		requestedKodyId: string | undefined
+	},
+	unknown
+> {
 	const requestedKodyId = normalizeRequestedKodyId({
 		kodyId: input.args.kody_id,
 		ownerScope: input.ownerScope,
 	})
+	const { package_id } = input.args
 	const savedPackage =
-		input.args.package_id !== undefined
-			? await getSavedPackageById(input.db, {
-					userId: input.userId,
-					packageId: input.args.package_id,
-				})
-			: await resolveSavedPackageRef(input.db, {
-					userId: input.userId,
-					ref: requestedKodyId ?? '',
-					match: 'slug',
-				})
+		package_id !== undefined
+			? yield* legacy('getSavedPackageById', () =>
+					getSavedPackageById(input.db, {
+						userId: input.userId,
+						packageId: package_id,
+					}),
+				)
+			: yield* legacy('resolveSavedPackageRef', () =>
+					resolveSavedPackageRef(input.db, {
+						userId: input.userId,
+						ref: requestedKodyId ?? '',
+						match: 'slug',
+					}),
+				)
 	return { savedPackage, requestedKodyId }
-}
+})

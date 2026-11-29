@@ -1,3 +1,11 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { authorizePackageCreate } from '#worker/authorization/authorize.ts'
 import { resolvePackageForkSource } from '#worker/community/package-fork-source.ts'
@@ -26,18 +34,118 @@ export const packageForkNextSteps =
 
 const packageRefPattern = /^@([^/\s]+)\/([^/\s]+)$/
 
-async function resolveForkSourceRef(env: Env, ref: string) {
-	const match = packageRefPattern.exec(ref.trim())
-	if (!match) {
-		throw new McpCallerError(
-			'Pass the package to fork as `@owner/package-name`.',
+const resolveForkSourceRef = Effect.fn('package-fork.resolveForkSourceRef')(
+	function* (env: Env, ref: string) {
+		const match = packageRefPattern.exec(ref.trim())
+		if (!match) {
+			return yield* Effect.fail(
+				new McpCallerError(
+					'Pass the package to fork as `@owner/package-name`.',
+				),
+			)
+		}
+		return yield* legacy('resolvePackageForkSource', () =>
+			resolvePackageForkSource(env, {
+				ownerHandle: match[1]!,
+				kodyId: match[2]!,
+			}),
+		)
+	},
+)
+
+const packageForkInputSchema = z.object({
+	package: z
+		.string()
+		.min(1)
+		.describe('The package to fork, as `@owner/package-name`.'),
+	kody_id: z
+		.string()
+		.min(1)
+		.optional()
+		.describe(
+			'Optional package name leaf (or `@owner/leaf`) for the fork. Omit to use the source leaf, or the next free alternate when it is taken.',
+		),
+})
+
+const packageForkEffect = Effect.fn('package-fork.packageFork')(function* (
+	args: InferCapabilitySchema<typeof packageForkInputSchema>,
+	ctx: CapabilityContext,
+) {
+	const user = yield* Effect.try({
+		try: () => requireMcpUser(ctx.callerContext),
+		catch: (error) => error,
+	})
+	yield* legacy('authorizePackageCreate', () =>
+		authorizePackageCreate({
+			env: ctx.env,
+			request: ctx.callerContext.request,
+		}),
+	)
+	const owner = yield* legacy('resolvePackageOwnerContext', () =>
+		resolvePackageOwnerContext(ctx.env, {
+			user,
+			request: requireMcpRequest(ctx.callerContext),
+		}),
+	)
+	const expectedPackageScope = owner.ownerScope
+	const kodyId =
+		args.kody_id === undefined
+			? undefined
+			: normalizePackageNameInput({
+					value: args.kody_id,
+					ownerScope: expectedPackageScope,
+					action: 'create',
+				})
+	const sourcePackage = yield* resolveForkSourceRef(ctx.env, args.package)
+	if (!sourcePackage) {
+		return yield* Effect.fail(
+			new McpCallerError(privatePackageForkNotFoundMessage),
 		)
 	}
-	return await resolvePackageForkSource(env, {
-		ownerHandle: match[1]!,
-		kodyId: match[2]!,
-	})
-}
+	yield* legacy('reportCapabilityProgress', () =>
+		reportCapabilityProgress(ctx.reportProgress, {
+			progress: 1,
+			total: 2,
+			message: 'Forking the package into your org.',
+		}),
+	)
+	const result = yield* legacy('forkPrivatePackage', () =>
+		forkPrivatePackage({
+			env: ctx.env,
+			baseUrl: ctx.callerContext.baseUrl,
+			userId: owner.ownerUserId,
+			followerOrgId: owner.ownerUserId,
+			creatorUserId: owner.actorUserId,
+			expectedPackageScope,
+			sourcePackage,
+			reader: user,
+			kodyId,
+			actor: 'agent',
+		}),
+	)
+	yield* legacy('reportCapabilityProgress', () =>
+		reportCapabilityProgress(ctx.reportProgress, {
+			progress: 2,
+			total: 2,
+			message: 'Fork ready as an inert source. Review, then publish.',
+		}),
+	)
+	return {
+		fork_id: result.forkId,
+		package_id: result.packageId,
+		source_id: result.sourceId,
+		target_kody_id: result.targetKodyId,
+		target_name: result.targetName,
+		origin_commit: result.originCommit,
+		...(result.alreadyForked ? {} : { files_count: result.filesCount }),
+		already_forked: result.alreadyForked === true,
+		...(result.message ? { message: result.message } : {}),
+		cross_scope_references: result.crossScopeReferences,
+		leftover_origin_references: result.leftoverOriginReferences,
+		next_steps: packageForkNextSteps,
+		content_warning: communityContentWarning,
+	}
+})
 
 export const packageForkCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
@@ -61,19 +169,7 @@ export const packageForkCapability = defineDomainCapability(
 		readOnly: false,
 		idempotent: true,
 		destructive: false,
-		inputSchema: z.object({
-			package: z
-				.string()
-				.min(1)
-				.describe('The package to fork, as `@owner/package-name`.'),
-			kody_id: z
-				.string()
-				.min(1)
-				.optional()
-				.describe(
-					'Optional package name leaf (or `@owner/leaf`) for the fork. Omit to use the source leaf, or the next free alternate when it is taken.',
-				),
-		}),
+		inputSchema: packageForkInputSchema,
 		outputSchema: z.object({
 			fork_id: z.string(),
 			package_id: z.string(),
@@ -98,66 +194,6 @@ export const packageForkCapability = defineDomainCapability(
 			next_steps: z.string(),
 			content_warning: z.string(),
 		}),
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			await authorizePackageCreate({
-				env: ctx.env,
-				request: ctx.callerContext.request,
-			})
-			const owner = await resolvePackageOwnerContext(ctx.env, {
-				user,
-				request: requireMcpRequest(ctx.callerContext),
-			})
-			const expectedPackageScope = owner.ownerScope
-			const kodyId =
-				args.kody_id === undefined
-					? undefined
-					: normalizePackageNameInput({
-							value: args.kody_id,
-							ownerScope: expectedPackageScope,
-							action: 'create',
-						})
-			const sourcePackage = await resolveForkSourceRef(ctx.env, args.package)
-			if (!sourcePackage) {
-				throw new McpCallerError(privatePackageForkNotFoundMessage)
-			}
-			await reportCapabilityProgress(ctx.reportProgress, {
-				progress: 1,
-				total: 2,
-				message: 'Forking the package into your org.',
-			})
-			const result = await forkPrivatePackage({
-				env: ctx.env,
-				baseUrl: ctx.callerContext.baseUrl,
-				userId: owner.ownerUserId,
-				followerOrgId: owner.ownerUserId,
-				creatorUserId: owner.actorUserId,
-				expectedPackageScope,
-				sourcePackage,
-				reader: user,
-				kodyId,
-				actor: 'agent',
-			})
-			await reportCapabilityProgress(ctx.reportProgress, {
-				progress: 2,
-				total: 2,
-				message: 'Fork ready as an inert source. Review, then publish.',
-			})
-			return {
-				fork_id: result.forkId,
-				package_id: result.packageId,
-				source_id: result.sourceId,
-				target_kody_id: result.targetKodyId,
-				target_name: result.targetName,
-				origin_commit: result.originCommit,
-				...(result.alreadyForked ? {} : { files_count: result.filesCount }),
-				already_forked: result.alreadyForked === true,
-				...(result.message ? { message: result.message } : {}),
-				cross_scope_references: result.crossScopeReferences,
-				leftover_origin_references: result.leftoverOriginReferences,
-				next_steps: packageForkNextSteps,
-				content_warning: communityContentWarning,
-			}
-		},
+		handler: (args, ctx) => runEdge(packageForkEffect(args, ctx)),
 	},
 )

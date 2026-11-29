@@ -1,3 +1,12 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	ApprovalBundleError,
@@ -30,6 +39,68 @@ function readItemKeys(keys: ReadonlyArray<string>): Array<ApprovalItemRef> {
 	})
 }
 
+const approvalBundleCreateInputSchema = z.object({
+	items: z
+		.array(z.string().min(1))
+		.max(approvalBundleMaxItems)
+		.optional()
+		.describe(
+			'Item keys from approvalPendingList. Omit to bundle everything pending.',
+		),
+	types: z
+		.array(approvalItemTypeSchema)
+		.optional()
+		.describe('When items is omitted: only these item types.'),
+	packages: z
+		.array(z.string().min(1))
+		.optional()
+		.describe(
+			'When items is omitted: only these packages, by package id or kody id.',
+		),
+	note: z
+		.string()
+		.max(2000)
+		.optional()
+		.describe('Shown to the person as an untrusted note from you.'),
+})
+
+const approvalBundleCreateEffect = Effect.fn(
+	'approval-bundle-create.approvalBundleCreate',
+)(function* (
+	args: InferCapabilitySchema<typeof approvalBundleCreateInputSchema>,
+	ctx: CapabilityContext,
+) {
+	const viewer = approvalViewerForCaller(ctx, 'create approval bundles')
+	return yield* Effect.gen(function* () {
+		const created = yield* legacy('createApprovalBundle', () =>
+			createApprovalBundle({
+				viewer,
+				items: args.items ? readItemKeys(args.items) : undefined,
+				filter: { types: args.types, packages: args.packages },
+				note: args.note ?? null,
+			}),
+		)
+		return {
+			bundleId: created.bundle.id,
+			url: created.url,
+			items: created.items.map(toApprovalItemOutput),
+			skipped: created.skipped,
+			message: `Send this link to the person to review ${created.items.length} approval${created.items.length === 1 ? '' : 's'}: ${created.url}`,
+		}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				if (error instanceof ApprovalBundleError) {
+					return yield* Effect.fail(new McpCallerError(error.message))
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
+
 export const approvalBundleCreateCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
 	{
@@ -50,30 +121,7 @@ export const approvalBundleCreateCapability = defineDomainCapability(
 		readOnly: false,
 		idempotent: false,
 		destructive: false,
-		inputSchema: z.object({
-			items: z
-				.array(z.string().min(1))
-				.max(approvalBundleMaxItems)
-				.optional()
-				.describe(
-					'Item keys from approvalPendingList. Omit to bundle everything pending.',
-				),
-			types: z
-				.array(approvalItemTypeSchema)
-				.optional()
-				.describe('When items is omitted: only these item types.'),
-			packages: z
-				.array(z.string().min(1))
-				.optional()
-				.describe(
-					'When items is omitted: only these packages, by package id or kody id.',
-				),
-			note: z
-				.string()
-				.max(2000)
-				.optional()
-				.describe('Shown to the person as an untrusted note from you.'),
-		}),
+		inputSchema: approvalBundleCreateInputSchema,
 		outputSchema: z.object({
 			bundleId: z.string(),
 			url: z.string(),
@@ -83,28 +131,6 @@ export const approvalBundleCreateCapability = defineDomainCapability(
 				.describe('Requested keys not waiting on the person, left out.'),
 			message: z.string(),
 		}),
-		async handler(args, ctx) {
-			const viewer = approvalViewerForCaller(ctx, 'create approval bundles')
-			try {
-				const created = await createApprovalBundle({
-					viewer,
-					items: args.items ? readItemKeys(args.items) : undefined,
-					filter: { types: args.types, packages: args.packages },
-					note: args.note ?? null,
-				})
-				return {
-					bundleId: created.bundle.id,
-					url: created.url,
-					items: created.items.map(toApprovalItemOutput),
-					skipped: created.skipped,
-					message: `Send this link to the person to review ${created.items.length} approval${created.items.length === 1 ? '' : 's'}: ${created.url}`,
-				}
-			} catch (error) {
-				if (error instanceof ApprovalBundleError) {
-					throw new McpCallerError(error.message)
-				}
-				throw error
-			}
-		},
+		handler: (args, ctx) => runEdge(approvalBundleCreateEffect(args, ctx)),
 	},
 )

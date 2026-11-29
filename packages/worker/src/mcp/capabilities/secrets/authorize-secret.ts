@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
@@ -31,36 +33,47 @@ export type SecretAuthorizationContext = {
  * resolves to (the key `resolveCredential` checks). A missing secret is
  * checked against a target no grant names, so only org-wide holders pass.
  */
-export async function authorizeSecret(
-	ctx: SecretAuthorizationContext,
-	permission: SecretPermission,
-	input: {
-		name: string
-		scope?: SecretScope | null
-		storageContext?: StorageContext | null
+export const authorizeSecret = Effect.fn('authorize-secret.authorizeSecret')(
+	function* (
+		ctx: SecretAuthorizationContext,
+		permission: SecretPermission,
+		input: {
+			name: string
+			scope?: SecretScope | null
+			storageContext?: StorageContext | null
+		},
+	) {
+		const request = yield* Effect.try({
+			try: () => requireMcpRequest(ctx.callerContext),
+			catch: (error) => error,
+		})
+		const name = input.name.trim()
+		const found = yield* legacy('findSecret', () =>
+			findSecret({
+				env: ctx.env,
+				userId: ownerIdFromCaller(ctx.callerContext),
+				name,
+				scope: input.scope ?? undefined,
+				storageContext: input.storageContext ?? null,
+				includeExpired: true,
+			}),
+		)
+		yield* legacy('authorize', () =>
+			authorize(
+				{ env: ctx.env, request },
+				permission,
+				found.credentialId
+					? credentialResource(request.org.id, { id: found.credentialId, name })
+					: missingCredentialResource(request.org.id, name),
+			),
+		)
 	},
-) {
-	const request = requireMcpRequest(ctx.callerContext)
-	const name = input.name.trim()
-	const found = await findSecret({
-		env: ctx.env,
-		userId: ownerIdFromCaller(ctx.callerContext),
-		name,
-		scope: input.scope ?? undefined,
-		storageContext: input.storageContext ?? null,
-		includeExpired: true,
-	})
-	await authorize(
-		{ env: ctx.env, request },
-		permission,
-		found.credentialId
-			? credentialResource(request.org.id, { id: found.credentialId, name })
-			: missingCredentialResource(request.org.id, name),
-	)
-}
+)
 
 /** Updating a secret needs Write on it; creating one needs org-level Create. */
-export async function authorizeSecretSet(
+export const authorizeSecretSet = Effect.fn(
+	'authorize-secret.authorizeSecretSet',
+)(function* (
 	ctx: SecretAuthorizationContext,
 	input: {
 		name: string
@@ -69,49 +82,58 @@ export async function authorizeSecretSet(
 	},
 ) {
 	const name = input.name.trim()
-	const existing = await findSecret({
-		env: ctx.env,
-		userId: ownerIdFromCaller(ctx.callerContext),
-		name,
-		scope: input.scope,
-		storageContext: input.storageContext,
-		includeExpired: true,
-	})
-	if (existing.credentialId) {
-		await authorize(
-			{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-			'secret:write',
-			credentialResource(requireMcpRequest(ctx.callerContext).org.id, {
-				id: existing.credentialId,
-				name,
-			}),
+	const existing = yield* legacy('findSecret', () =>
+		findSecret({
+			env: ctx.env,
+			userId: ownerIdFromCaller(ctx.callerContext),
+			name,
+			scope: input.scope,
+			storageContext: input.storageContext,
+			includeExpired: true,
+		}),
+	)
+	const credentialId = existing.credentialId
+	if (credentialId) {
+		yield* legacy('authorize', () =>
+			authorize(
+				{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+				'secret:write',
+				credentialResource(requireMcpRequest(ctx.callerContext).org.id, {
+					id: credentialId,
+					name,
+				}),
+			),
 		)
 		return
 	}
-	await authorize(
-		{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-		'secret:create',
+	yield* legacy('authorize', () =>
+		authorize(
+			{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+			'secret:create',
+		),
 	)
-}
+})
 
-export async function loadSecretListScope(
-	ctx: CapabilityContext,
-	permission: SecretPermission,
-) {
-	return await loadResourceListScope(
-		{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-		permission,
-		'credential',
+export const loadSecretListScope = Effect.fn(
+	'authorize-secret.loadSecretListScope',
+)(function* (ctx: CapabilityContext, permission: SecretPermission) {
+	return yield* legacy('loadResourceListScope', () =>
+		loadResourceListScope(
+			{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+			permission,
+			'credential',
+		),
 	)
-}
+})
 
 /** Vault provider bindings are org-wide configuration, not one secret. */
-export async function authorizeSecretOrgWide(
-	ctx: CapabilityContext,
-	permission: SecretPermission,
-) {
-	await authorizeOrgWide(
-		{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-		permission,
+export const authorizeSecretOrgWide = Effect.fn(
+	'authorize-secret.authorizeSecretOrgWide',
+)(function* (ctx: CapabilityContext, permission: SecretPermission) {
+	yield* legacy('authorizeOrgWide', () =>
+		authorizeOrgWide(
+			{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+			permission,
+		),
 	)
-}
+})

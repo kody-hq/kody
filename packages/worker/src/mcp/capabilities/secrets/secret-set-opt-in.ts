@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import {
@@ -120,44 +122,52 @@ function exchangeHost(exchange: z.infer<typeof loginExchangeSchema> | null) {
 	return exchange ? new URL(exchange.url).hostname : null
 }
 
-export async function planOptInCredentialFields(
+export const planOptInCredentialFields = Effect.fn(
+	'secret-set-opt-in.planOptInCredentialFields',
+)(function* (
 	ctx: CapabilityContext,
 	input: { input: OptInInput; authorityPackageId: string | null | undefined },
-): Promise<OptInCredentialPlan> {
+): Effect.fn.Return<OptInCredentialPlan, unknown> {
 	const orgId = ownerIdFromCaller(ctx.callerContext)
 	const { inject, placement } = input.input
 	const touchesSecurityFields = inject !== undefined || placement !== undefined
 	const existing = touchesSecurityFields
-		? await readStoredCredentialPlacement({
-				db: ctx.env.APP_DB,
-				orgId,
-				name: input.input.name.trim(),
-			})
+		? yield* legacy('readStoredCredentialPlacement', () =>
+				readStoredCredentialPlacement({
+					db: ctx.env.APP_DB,
+					orgId,
+					name: input.input.name.trim(),
+				}),
+			)
 		: null
-	const plan = await planOptInCredentialFieldsForOrg({
+	const plan = yield* planOptInCredentialFieldsForOrg({
 		db: ctx.env.APP_DB,
 		orgId,
 		...input,
 	})
 	if (touchesSecurityFields && plan.mode !== 'none') {
-		assertCredentialSecurityEditAllowed(ctx, {
-			credential: {
-				kind: 'secret',
-				name: input.input.name.trim(),
-				...(existing ? { id: existing.id } : {}),
-			},
-			before: existing ?? {
-				inject: defaultCredentialInject,
-				placement: defaultNewCredentialFillPlacement,
-			},
-			after: {
-				...(inject !== undefined ? { inject } : {}),
-				...(placement !== undefined ? { placement } : {}),
-			},
+		yield* Effect.try({
+			try: () =>
+				assertCredentialSecurityEditAllowed(ctx, {
+					credential: {
+						kind: 'secret',
+						name: input.input.name.trim(),
+						...(existing ? { id: existing.id } : {}),
+					},
+					before: existing ?? {
+						inject: defaultCredentialInject,
+						placement: defaultNewCredentialFillPlacement,
+					},
+					after: {
+						...(inject !== undefined ? { inject } : {}),
+						...(placement !== undefined ? { placement } : {}),
+					},
+				}),
+			catch: (error) => error,
 		})
 	}
 	return plan
-}
+})
 
 /**
  * Validates the opt-in fields before anything is written, so a bad kind,
@@ -165,12 +175,14 @@ export async function planOptInCredentialFields(
  * own user scope, outside package runtimes, carries these fields. Shared by
  * `secretSet` and the website save so both refuse the same inputs.
  */
-export async function planOptInCredentialFieldsForOrg(input: {
+export const planOptInCredentialFieldsForOrg = Effect.fn(
+	'secret-set-opt-in.planOptInCredentialFieldsForOrg',
+)(function* (input: {
 	db: D1Database
 	orgId: OwnerId
 	input: OptInInput
 	authorityPackageId: string | null | undefined
-}): Promise<OptInCredentialPlan> {
+}): Effect.fn.Return<OptInCredentialPlan, unknown> {
 	const { orgId } = input
 	const {
 		kind,
@@ -191,35 +203,49 @@ export async function planOptInCredentialFieldsForOrg(input: {
 		// A new value for an existing opt-in kind is still checked against it.
 		if (input.input.scope !== 'user' || !hasValue) return { mode: 'none' }
 	} else if (input.input.scope !== 'user' || input.authorityPackageId) {
-		throw new McpCallerError(
-			'kind, hosts, login_exchange, provider, inject, and placement apply only to user-scope secrets set outside a package.',
+		return yield* Effect.fail(
+			new McpCallerError(
+				'kind, hosts, login_exchange, provider, inject, and placement apply only to user-scope secrets set outside a package.',
+			),
 		)
 	}
 	if (touchesKind && !hasValue) {
-		throw new McpCallerError(
-			'Set kind, hosts, or login_exchange together with a value: whoever supplies the value decides where it may go.',
+		return yield* Effect.fail(
+			new McpCallerError(
+				'Set kind, hosts, or login_exchange together with a value: whoever supplies the value decides where it may go.',
+			),
 		)
 	}
-	const existing = await readStoredCredentialPlacement({
-		db: input.db,
-		orgId,
-		name,
-	})
+	const existing = yield* legacy('readStoredCredentialPlacement', () =>
+		readStoredCredentialPlacement({
+			db: input.db,
+			orgId,
+			name,
+		}),
+	)
 	if (touchesFields && !hasValue) {
 		if (!existing) {
-			throw new McpCallerError(
-				`No user-scope secret named "${name}" to update. Provide a value to create it.`,
+			return yield* Effect.fail(
+				new McpCallerError(
+					`No user-scope secret named "${name}" to update. Provide a value to create it.`,
+				),
 			)
 		}
 		if (
 			input.input.description !== undefined ||
 			input.input.expires_at !== undefined
 		) {
-			throw new McpCallerError(
-				'Without a value, change provider, inject, or placement in a call of their own, separate from description or expires_at.',
+			return yield* Effect.fail(
+				new McpCallerError(
+					'Without a value, change provider, inject, or placement in a call of their own, separate from description or expires_at.',
+				),
 			)
 		}
-		if (inject) assertInjectFitsKind({ kind: existing.kind, inject })
+		if (inject)
+			yield* Effect.try({
+				try: () => assertInjectFitsKind({ kind: existing.kind, inject }),
+				catch: (error) => error,
+			})
 		return {
 			mode: 'fields-only',
 			credentialId: existing.id,
@@ -240,8 +266,10 @@ export async function planOptInCredentialFieldsForOrg(input: {
 			(hosts && normalizeCredentialHosts(hosts)) ??
 			(existingKind === effectiveKind && existing ? existing.allowedHosts : [])
 		if (effectiveHosts.length === 0) {
-			throw new McpCallerError(
-				`A ${effectiveKind} credential needs hosts: the hosts it may be sent to.`,
+			return yield* Effect.fail(
+				new McpCallerError(
+					`A ${effectiveKind} credential needs hosts: the hosts it may be sent to.`,
+				),
 			)
 		}
 		if (effectiveKind === 'login') {
@@ -249,31 +277,45 @@ export async function planOptInCredentialFieldsForOrg(input: {
 				loginExchange ??
 				(existingKind === 'login' ? (existing?.loginExchange ?? null) : null)
 			if (!effectiveExchange) {
-				throw new McpCallerError(
-					'A login credential needs login_exchange: how its fields become a session token.',
+				return yield* Effect.fail(
+					new McpCallerError(
+						'A login credential needs login_exchange: how its fields become a session token.',
+					),
 				)
 			}
-			assertLoginExchangeOnHosts({
-				exchangeUrl: effectiveExchange.url,
-				hosts: effectiveHosts,
+			const exchangeUrl = effectiveExchange.url
+			yield* Effect.try({
+				try: () =>
+					assertLoginExchangeOnHosts({ exchangeUrl, hosts: effectiveHosts }),
+				catch: (error) => error,
 			})
 		} else if (loginExchange !== undefined) {
-			throw new McpCallerError('login_exchange applies only to kind "login".')
+			return yield* Effect.fail(
+				new McpCallerError('login_exchange applies only to kind "login".'),
+			)
 		}
-		assertOptInCredentialValue({
-			kind: effectiveKind,
-			value: value as string,
-			hosts: effectiveHosts,
+		yield* Effect.try({
+			try: () =>
+				assertOptInCredentialValue({
+					kind: effectiveKind,
+					value: value as string,
+					hosts: effectiveHosts,
+				}),
+			catch: (error) => error,
 		})
 		allowedHosts = effectiveHosts
 	} else {
 		if (hosts !== undefined) {
-			throw new McpCallerError(
-				'hosts apply only to the opt-in kinds (url, login, signing). A Key gets its hosts through host approvals.',
+			return yield* Effect.fail(
+				new McpCallerError(
+					'hosts apply only to the opt-in kinds (url, login, signing). A Key gets its hosts through host approvals.',
+				),
 			)
 		}
 		if (loginExchange !== undefined) {
-			throw new McpCallerError('login_exchange applies only to kind "login".')
+			return yield* Effect.fail(
+				new McpCallerError('login_exchange applies only to kind "login".'),
+			)
 		}
 		// Back to a Key: its hosts come only from the approval flow again.
 		if (existingKind !== 'secret') allowedHosts = []
@@ -295,7 +337,11 @@ export async function planOptInCredentialFieldsForOrg(input: {
 		inject: inject ?? before.inject,
 		placement: placement === undefined ? defaultPlacement : placement,
 	}
-	assertInjectFitsKind({ kind: report.kind, inject: report.inject })
+	yield* Effect.try({
+		try: () =>
+			assertInjectFitsKind({ kind: report.kind, inject: report.inject }),
+		catch: (error) => error,
+	})
 	const fieldDetails = touchesFields
 		? {
 				provider: { before: before.provider, after: report.provider },
@@ -342,7 +388,7 @@ export async function planOptInCredentialFieldsForOrg(input: {
 					},
 		report,
 	}
-}
+})
 
 /** The `saveSecret` credential input for a plan that saves with the value. */
 export function toSaveSecretCredential(
@@ -363,25 +409,29 @@ export function withCredentialAudit(
 }
 
 /** Applies a provider/inject-only plan without rewriting the secret entry. */
-export async function applyCredentialFieldsOnly(
+export const applyCredentialFieldsOnly = Effect.fn(
+	'secret-set-opt-in.applyCredentialFieldsOnly',
+)(function* (
 	ctx: CapabilityContext,
 	plan: Extract<OptInCredentialPlan, { mode: 'fields-only' }>,
-): Promise<CredentialReport> {
-	const updated = await updateCredentialFields({
-		db: ctx.env.APP_DB,
-		orgId: ownerIdFromCaller(ctx.callerContext),
-		credentialId: plan.credentialId,
-		update: plan.update,
-		placementOrigin: 'explicit',
-		audit: orgAuditWriterFromRequest(
-			ctx.env,
-			requireMcpRequest(ctx.callerContext),
-		),
-	})
+): Effect.fn.Return<CredentialReport, unknown> {
+	const updated = yield* legacy('updateCredentialFields', () =>
+		updateCredentialFields({
+			db: ctx.env.APP_DB,
+			orgId: ownerIdFromCaller(ctx.callerContext),
+			credentialId: plan.credentialId,
+			update: plan.update,
+			placementOrigin: 'explicit',
+			audit: orgAuditWriterFromRequest(
+				ctx.env,
+				requireMcpRequest(ctx.callerContext),
+			),
+		}),
+	)
 	return {
 		kind: plan.kind,
 		provider: updated.provider,
 		inject: updated.inject,
 		placement: updated.placement,
 	}
-}
+})

@@ -1,3 +1,7 @@
+// effect-edge: MCP capability handler must return a Promise
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { authorize } from '#worker/authorization/authorize.ts'
 import {
@@ -18,7 +22,6 @@ import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
-import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { resolveCallerSecretAuthority } from '#mcp/secrets/secret-authority.ts'
 import { renameOrgCredential } from '#worker/credentials/credential-rename.ts'
@@ -128,101 +131,126 @@ export const credentialUpdateCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(parsed, ctx: CapabilityContext) {
-			const request = requireMcpRequest(ctx.callerContext)
-			const { authorityPackageId } = resolveCallerSecretAuthority({
-				storageContext: ctx.callerContext.storageContext,
-			})
-			if (authorityPackageId) {
-				throw new McpCallerError(
-					'Package runtimes cannot rename a credential or change its provider, inject, or placement.',
-				)
-			}
-			const orgId = ownerIdFromCaller(ctx.callerContext)
-			const credential = await getOrgCredential(
-				ctx.env.APP_DB,
-				orgId,
-				parsed.credential_id,
-			)
-			if (!credential?.live) {
-				await authorize(
-					{ env: ctx.env, request },
-					'secret:write',
-					missingCredentialResource(request.org.id, parsed.credential_id),
-				)
-				throw new McpCallerError('No credential with that id in this org.')
-			}
-			await authorize(
-				{ env: ctx.env, request },
-				`${credentialPermissionFamily(credential.kind)}:write`,
-				credentialResource(request.org.id, credential),
-			)
-			if (parsed.name !== undefined) {
-				const renamed = await renameOrgCredential({
-					env: ctx.env,
-					orgId,
-					credential,
-					name: parsed.name,
-					audit: orgAuditWriterFromRequest(ctx.env, request),
-				})
-				const fields = await readCredentialFields({
-					db: ctx.env.APP_DB,
-					credential: { ...credential, name: renamed.name },
-				})
-				return {
-					credential_id: credential.id,
-					credential_kind: credential.kind,
-					name: renamed.name,
-					provider: fields.provider,
-					inject: fields.inject,
-					placement: fields.placement,
-					rename: {
-						previous_name: renamed.previousName,
-						known_references: renamed.knownReferences,
-						note: renamed.note,
-					},
-				}
-			}
-			if (parsed.inject || parsed.placement !== undefined) {
-				const before = await readCredentialFields({
-					db: ctx.env.APP_DB,
-					credential,
-				})
-				assertCredentialSecurityEditAllowed(ctx, {
-					credential,
-					before,
-					after: {
-						...(parsed.inject ? { inject: parsed.inject } : {}),
-						...(parsed.placement !== undefined
-							? { placement: parsed.placement }
-							: {}),
-					},
-				})
-			}
-			const updated = await updateCredentialFields({
-				db: ctx.env.APP_DB,
-				orgId,
-				credentialId: credential.id,
-				update: {
-					...(parsed.provider !== undefined
-						? { provider: parsed.provider }
-						: {}),
-					...(parsed.inject ? { inject: parsed.inject } : {}),
-					...(parsed.placement !== undefined
-						? { placement: parsed.placement }
-						: {}),
-				},
-				audit: orgAuditWriterFromRequest(ctx.env, request),
-				placementOrigin: 'explicit',
-			})
-			return {
-				credential_id: updated.credential.id,
-				credential_kind: updated.credential.kind,
-				name: updated.credential.name,
-				provider: updated.provider,
-				inject: updated.inject,
-				placement: updated.placement,
-			}
-		},
+		handler: (parsed, ctx) =>
+			runEdge(
+				Effect.fn('credential-update.credentialUpdate')(function* () {
+					const request = yield* Effect.try({
+						try: () => requireMcpRequest(ctx.callerContext),
+						catch: (error) => error,
+					})
+					const { authorityPackageId } = resolveCallerSecretAuthority({
+						storageContext: ctx.callerContext.storageContext,
+					})
+					if (authorityPackageId) {
+						return yield* Effect.fail(
+							new McpCallerError(
+								'Package runtimes cannot rename a credential or change its provider, inject, or placement.',
+							),
+						)
+					}
+					const orgId = ownerIdFromCaller(ctx.callerContext)
+					const credential = yield* legacy('getOrgCredential', () =>
+						getOrgCredential(ctx.env.APP_DB, orgId, parsed.credential_id),
+					)
+					if (!credential?.live) {
+						yield* legacy('authorize', () =>
+							authorize(
+								{ env: ctx.env, request },
+								'secret:write',
+								missingCredentialResource(request.org.id, parsed.credential_id),
+							),
+						)
+						return yield* Effect.fail(
+							new McpCallerError('No credential with that id in this org.'),
+						)
+					}
+					yield* legacy('authorize', () =>
+						authorize(
+							{ env: ctx.env, request },
+							`${credentialPermissionFamily(credential.kind)}:write`,
+							credentialResource(request.org.id, credential),
+						),
+					)
+					const name = parsed.name
+					if (name !== undefined) {
+						const renamed = yield* legacy('renameOrgCredential', () =>
+							renameOrgCredential({
+								env: ctx.env,
+								orgId,
+								credential,
+								name,
+								audit: orgAuditWriterFromRequest(ctx.env, request),
+							}),
+						)
+						const fields = yield* legacy('readCredentialFields', () =>
+							readCredentialFields({
+								db: ctx.env.APP_DB,
+								credential: { ...credential, name: renamed.name },
+							}),
+						)
+						return {
+							credential_id: credential.id,
+							credential_kind: credential.kind,
+							name: renamed.name,
+							provider: fields.provider,
+							inject: fields.inject,
+							placement: fields.placement,
+							rename: {
+								previous_name: renamed.previousName,
+								known_references: renamed.knownReferences,
+								note: renamed.note,
+							},
+						}
+					}
+					if (parsed.inject || parsed.placement !== undefined) {
+						const before = yield* legacy('readCredentialFields', () =>
+							readCredentialFields({
+								db: ctx.env.APP_DB,
+								credential,
+							}),
+						)
+						yield* Effect.try({
+							try: () =>
+								assertCredentialSecurityEditAllowed(ctx, {
+									credential,
+									before,
+									after: {
+										...(parsed.inject ? { inject: parsed.inject } : {}),
+										...(parsed.placement !== undefined
+											? { placement: parsed.placement }
+											: {}),
+									},
+								}),
+							catch: (error) => error,
+						})
+					}
+					const updated = yield* legacy('updateCredentialFields', () =>
+						updateCredentialFields({
+							db: ctx.env.APP_DB,
+							orgId,
+							credentialId: credential.id,
+							update: {
+								...(parsed.provider !== undefined
+									? { provider: parsed.provider }
+									: {}),
+								...(parsed.inject ? { inject: parsed.inject } : {}),
+								...(parsed.placement !== undefined
+									? { placement: parsed.placement }
+									: {}),
+							},
+							audit: orgAuditWriterFromRequest(ctx.env, request),
+							placementOrigin: 'explicit',
+						}),
+					)
+					return {
+						credential_id: updated.credential.id,
+						credential_kind: updated.credential.kind,
+						name: updated.credential.name,
+						provider: updated.provider,
+						inject: updated.inject,
+						placement: updated.placement,
+					}
+				})(),
+			),
 	},
 )

@@ -1,3 +1,15 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -18,6 +30,62 @@ const outputSchema = z.object({
 	merged: z.boolean(),
 })
 
+const repoRebaseSessionEffect = Effect.fn(
+	'repo-rebase-session.repoRebaseSession',
+)(function* (
+	args: InferCapabilitySchema<typeof repoSessionIdSchema>,
+	ctx: CapabilityContext,
+) {
+	yield* Effect.try({
+		try: () => requireMcpUser(ctx.callerContext),
+		catch: (error) => error,
+	})
+	const ownerId = ownerIdFromCaller(ctx.callerContext)
+	yield* authorizeRepoSessionPackageWrite({
+		env: ctx.env,
+		request: ctx.callerContext.request,
+		userId: ownerId,
+		sessionId: args.session_id,
+	})
+	let result
+	result = yield* outbound(
+		'repo-rebase-session.session.rebaseSession',
+		() =>
+			repoSessionRpc(ctx.env, args.session_id).rebaseSession({
+				sessionId: args.session_id,
+				userId: ownerId,
+			}),
+		{ timeout: Duration.infinity },
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(
+			Effect.catch((error) =>
+				Effect.gen(function* () {
+					// Merge/checkout conflicts are caller-correctable. DO RPC may lose
+					// Error subclass identity, so match the stable prefix. KODY-HH.
+					const conflict = getErrorCauseChain(error).find(
+						(entry) =>
+							entry instanceof Error &&
+							isRepoSessionRebaseStoppedMessage(entry.message),
+					)
+					if (conflict instanceof Error) {
+						return yield* Effect.fail(
+							new McpCallerError(conflict.message, { cause: error }),
+						)
+					}
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+	return {
+		ok: result.ok,
+		session_id: result.sessionId,
+		base_commit: result.baseCommit,
+		head_commit: result.headCommit ?? null,
+		merged: result.merged,
+	}
+})
+
 export const repoRebaseSessionCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
 	{
@@ -32,41 +100,6 @@ export const repoRebaseSessionCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: repoSessionIdSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
-			await authorizeRepoSessionPackageWrite({
-				env: ctx.env,
-				request: ctx.callerContext.request,
-				userId: ownerId,
-				sessionId: args.session_id,
-			})
-			let result
-			try {
-				result = await repoSessionRpc(ctx.env, args.session_id).rebaseSession({
-					sessionId: args.session_id,
-					userId: ownerId,
-				})
-			} catch (error) {
-				// Merge/checkout conflicts are caller-correctable. DO RPC may lose
-				// Error subclass identity, so match the stable prefix. KODY-HH.
-				const conflict = getErrorCauseChain(error).find(
-					(entry) =>
-						entry instanceof Error &&
-						isRepoSessionRebaseStoppedMessage(entry.message),
-				)
-				if (conflict instanceof Error) {
-					throw new McpCallerError(conflict.message, { cause: error })
-				}
-				throw error
-			}
-			return {
-				ok: result.ok,
-				session_id: result.sessionId,
-				base_commit: result.baseCommit,
-				head_commit: result.headCommit ?? null,
-				merged: result.merged,
-			}
-		},
+		handler: (args, ctx) => runEdge(repoRebaseSessionEffect(args, ctx)),
 	},
 )

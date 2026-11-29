@@ -1,3 +1,8 @@
+// effect-edge: MCP capability handler must return a Promise
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -135,9 +140,9 @@ const outputSchema = z.discriminatedUnion('kind', [
 
 type ResourceLockInput = z.infer<typeof inputSchema>
 
-function toCallerError(error: unknown, fallback: string): never {
-	if (error instanceof McpCallerError) throw error
-	throw new McpCallerError(error instanceof Error ? error.message : fallback, {
+function toCallerError(error: unknown, fallback: string): McpCallerError {
+	if (error instanceof McpCallerError) return error
+	return new McpCallerError(error instanceof Error ? error.message : fallback, {
 		cause: error,
 	})
 }
@@ -167,29 +172,35 @@ function resourceUsageOrgSlug(
 	)
 }
 
-async function handleSecret(
+const handleSecret = Effect.fn('resource-lock.handleSecret')(function* (
 	args: Extract<ResourceLockInput, { kind: 'secret' }>,
 	ctx: CapabilityContext,
 ) {
-	await authorizeSecret(ctx, 'secret:use', {
+	yield* authorizeSecret(ctx, 'secret:use', {
 		name: args.name,
 		scope: 'user',
 	})
-	try {
-		const state = await inspectUserSecretPackageGrant({
-			env: ctx.env,
-			userId: ownerIdFromCaller(ctx.callerContext),
-			name: args.name,
-			packageId: args.package_id,
-		})
-		const orgSlug = await resolveSecretPageOrgSlug({
-			db: ctx.env.APP_DB,
-			userId: ownerIdFromCaller(ctx.callerContext),
-			caller: ctx.callerContext,
-		})
+	return yield* Effect.gen(function* () {
+		const state = yield* legacy('inspectUserSecretPackageGrant', () =>
+			inspectUserSecretPackageGrant({
+				env: ctx.env,
+				userId: ownerIdFromCaller(ctx.callerContext),
+				name: args.name,
+				packageId: args.package_id,
+			}),
+		)
+		const orgSlug = yield* legacy('resolveSecretPageOrgSlug', () =>
+			resolveSecretPageOrgSlug({
+				db: ctx.env.APP_DB,
+				userId: ownerIdFromCaller(ctx.callerContext),
+				caller: ctx.callerContext,
+			}),
+		)
 		if (!orgSlug) {
-			throw new McpCallerError(
-				'Unable to build a secrets page URL because this account has no org slug.',
+			return yield* Effect.fail(
+				new McpCallerError(
+					'Unable to build a secrets page URL because this account has no org slug.',
+				),
 			)
 		}
 		const approvalUrl = buildSecretPackageApprovalUrl({
@@ -219,118 +230,160 @@ async function handleSecret(
 				approvalUrl,
 			}),
 		}
-	} catch (error) {
-		toCallerError(error, 'Unable to inspect this secret package grant.')
-	}
-}
-
-async function handleSecretProvider(
-	args: Extract<ResourceLockInput, { kind: 'secret_provider' }>,
-	ctx: CapabilityContext,
-) {
-	await authorizeSecretOrgWide(ctx, 'secret:use')
-	try {
-		const state = await inspectSecretProviderPackageGrant({
-			env: ctx.env,
-			userId: ownerIdFromCaller(ctx.callerContext),
-			providerId: args.provider,
-			ref: args.ref,
-			packageId: args.package_id,
-		})
-		const approvalUrl = buildSecretProviderPackageApprovalUrl({
-			baseUrl: ctx.callerContext.baseUrl,
-			providerId: state.providerId,
-			canonicalRef: state.canonicalRef,
-			packageId: state.savedPackage.id,
-			kodyId: state.savedPackage.kodyId,
-		})
-		const usageUrl = buildSecretProviderUsageUrl({
-			baseUrl: ctx.callerContext.baseUrl,
-		})
-		return {
-			kind: 'secret_provider' as const,
-			provider: state.providerId,
-			canonical_ref: state.canonicalRef,
-			package_id: state.savedPackage.id,
-			...lockResult({
-				outcome: state.alreadyGranted ? 'already_granted' : 'approval_required',
-				resource: `provider ref "${state.canonicalRef}"`,
-				packageName: state.savedPackage.kodyId,
-				usageUrl,
-				approvalUrl,
-			}),
-		}
-	} catch (error) {
-		toCallerError(error, 'Unable to inspect this secret provider grant.')
-	}
-}
-
-async function handleIntegration(
-	args: Extract<ResourceLockInput, { kind: 'integration' }>,
-	ctx: CapabilityContext,
-	orgSlug: string,
-) {
-	await authorizeIntegration(
-		ctx,
-		'integration:use',
-		canonicalIntegrationName(args.name),
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.fail(
+				toCallerError(
+					Cause.squash(cause),
+					'Unable to inspect this secret package grant.',
+				),
+			),
+		),
 	)
-	try {
-		const { outcome, connection, packageKodyId } =
-			await lockIntegrationToPackage({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				name: args.name,
-				packageId: args.package_id,
-				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-			})
-		return {
-			kind: 'integration' as const,
-			name: connection.name,
-			usage_mode: 'packages' as const,
-			allowed_package_ids: connection.allowedPackageIds,
-			...lockResult({
-				outcome,
-				resource: `integration "${connection.name}"`,
-				packageName: packageKodyId,
-				usageUrl: buildIntegrationUsageUrl({
-					baseUrl: ctx.callerContext.baseUrl,
-					orgSlug,
-					name: connection.name,
-				}),
-				approvalUrl: buildIntegrationPackageApprovalUrl({
-					baseUrl: ctx.callerContext.baseUrl,
-					orgSlug,
-					name: connection.name,
-					packageId: args.package_id.trim(),
-					kodyId: packageKodyId,
-				}),
-			}),
-		}
-	} catch (error) {
-		toCallerError(error, 'Unable to lock this integration to a package.')
-	}
-}
+})
 
-async function handleMcpServer(
+const handleSecretProvider = Effect.fn('resource-lock.handleSecretProvider')(
+	function* (
+		args: Extract<ResourceLockInput, { kind: 'secret_provider' }>,
+		ctx: CapabilityContext,
+	) {
+		yield* authorizeSecretOrgWide(ctx, 'secret:use')
+		return yield* Effect.gen(function* () {
+			const state = yield* legacy('inspectSecretProviderPackageGrant', () =>
+				inspectSecretProviderPackageGrant({
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					providerId: args.provider,
+					ref: args.ref,
+					packageId: args.package_id,
+				}),
+			)
+			const approvalUrl = buildSecretProviderPackageApprovalUrl({
+				baseUrl: ctx.callerContext.baseUrl,
+				providerId: state.providerId,
+				canonicalRef: state.canonicalRef,
+				packageId: state.savedPackage.id,
+				kodyId: state.savedPackage.kodyId,
+			})
+			const usageUrl = buildSecretProviderUsageUrl({
+				baseUrl: ctx.callerContext.baseUrl,
+			})
+			return {
+				kind: 'secret_provider' as const,
+				provider: state.providerId,
+				canonical_ref: state.canonicalRef,
+				package_id: state.savedPackage.id,
+				...lockResult({
+					outcome: state.alreadyGranted
+						? 'already_granted'
+						: 'approval_required',
+					resource: `provider ref "${state.canonicalRef}"`,
+					packageName: state.savedPackage.kodyId,
+					usageUrl,
+					approvalUrl,
+				}),
+			}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.fail(
+					toCallerError(
+						Cause.squash(cause),
+						'Unable to inspect this secret provider grant.',
+					),
+				),
+			),
+		)
+	},
+)
+
+const handleIntegration = Effect.fn('resource-lock.handleIntegration')(
+	function* (
+		args: Extract<ResourceLockInput, { kind: 'integration' }>,
+		ctx: CapabilityContext,
+		orgSlug: string,
+	) {
+		yield* legacy('authorizeIntegration', () =>
+			authorizeIntegration(
+				ctx,
+				'integration:use',
+				canonicalIntegrationName(args.name),
+			),
+		)
+		return yield* Effect.gen(function* () {
+			const { outcome, connection, packageKodyId } = yield* legacy(
+				'lockIntegrationToPackage',
+				() =>
+					lockIntegrationToPackage({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						name: args.name,
+						packageId: args.package_id,
+						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+					}),
+			)
+			return {
+				kind: 'integration' as const,
+				name: connection.name,
+				usage_mode: 'packages' as const,
+				allowed_package_ids: connection.allowedPackageIds,
+				...lockResult({
+					outcome,
+					resource: `integration "${connection.name}"`,
+					packageName: packageKodyId,
+					usageUrl: buildIntegrationUsageUrl({
+						baseUrl: ctx.callerContext.baseUrl,
+						orgSlug,
+						name: connection.name,
+					}),
+					approvalUrl: buildIntegrationPackageApprovalUrl({
+						baseUrl: ctx.callerContext.baseUrl,
+						orgSlug,
+						name: connection.name,
+						packageId: args.package_id.trim(),
+						kodyId: packageKodyId,
+					}),
+				}),
+			}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.fail(
+					toCallerError(
+						Cause.squash(cause),
+						'Unable to lock this integration to a package.',
+					),
+				),
+			),
+		)
+	},
+)
+
+const handleMcpServer = Effect.fn('resource-lock.handleMcpServer')(function* (
 	args: Extract<ResourceLockInput, { kind: 'mcp_server' }>,
 	ctx: CapabilityContext,
 	orgSlug: string,
 ) {
-	const setting = await resolveMcpServerSetting({
-		env: ctx.env,
-		userId: ownerIdFromCaller(ctx.callerContext),
-		server: args.server,
-	})
-	await authorizeMcpServer(ctx, 'integration:use', setting)
-	try {
-		const { outcome, server, packageKodyId } = await lockMcpServerToPackage({
+	const setting = yield* legacy('resolveMcpServerSetting', () =>
+		resolveMcpServerSetting({
 			env: ctx.env,
 			userId: ownerIdFromCaller(ctx.callerContext),
-			id: setting.id,
-			packageId: args.package_id,
-			audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-		})
+			server: args.server,
+		}),
+	)
+	yield* legacy('authorizeMcpServer', () =>
+		authorizeMcpServer(ctx, 'integration:use', setting),
+	)
+	return yield* Effect.gen(function* () {
+		const { outcome, server, packageKodyId } = yield* legacy(
+			'lockMcpServerToPackage',
+			() =>
+				lockMcpServerToPackage({
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					id: setting.id,
+					packageId: args.package_id,
+					audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+				}),
+		)
 		return {
 			kind: 'mcp_server' as const,
 			id: server.id,
@@ -355,10 +408,17 @@ async function handleMcpServer(
 				}),
 			}),
 		}
-	} catch (error) {
-		toCallerError(error, 'Unable to lock this MCP server to a package.')
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.fail(
+				toCallerError(
+					Cause.squash(cause),
+					'Unable to lock this MCP server to a package.',
+				),
+			),
+		),
+	)
+})
 
 export const resourceLockCapability = defineDomainCapability(
 	capabilityDomainNames.secrets,
@@ -391,28 +451,44 @@ export const resourceLockCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(args: ResourceLockInput, ctx: CapabilityContext) {
-			const user = requireMcpUser(ctx.callerContext)
-			const kindPermission = {
-				secret: 'secret:use',
-				secret_provider: 'secret:use',
-				integration: 'integration:use',
-				mcp_server: 'integration:use',
-			} as const satisfies Record<ResourceLockInput['kind'], OrgPermission>
-			await authorizeSurface(
-				{ env: ctx.env, request: ctx.callerContext.request },
-				kindPermission[args.kind],
-			)
-			switch (args.kind) {
-				case 'secret':
-					return handleSecret(args, ctx)
-				case 'secret_provider':
-					return handleSecretProvider(args, ctx)
-				case 'integration':
-					return handleIntegration(args, ctx, resourceUsageOrgSlug(ctx, user))
-				case 'mcp_server':
-					return handleMcpServer(args, ctx, resourceUsageOrgSlug(ctx, user))
-			}
-		},
+		handler: (args, ctx) =>
+			runEdge(
+				Effect.fn('resource-lock.resourceLock')(function* () {
+					const user = yield* Effect.try({
+						try: () => requireMcpUser(ctx.callerContext),
+						catch: (error) => error,
+					})
+					const kindPermission = {
+						secret: 'secret:use',
+						secret_provider: 'secret:use',
+						integration: 'integration:use',
+						mcp_server: 'integration:use',
+					} as const satisfies Record<ResourceLockInput['kind'], OrgPermission>
+					yield* legacy('authorizeSurface', () =>
+						authorizeSurface(
+							{ env: ctx.env, request: ctx.callerContext.request },
+							kindPermission[args.kind],
+						),
+					)
+					switch (args.kind) {
+						case 'secret':
+							return yield* handleSecret(args, ctx)
+						case 'secret_provider':
+							return yield* handleSecretProvider(args, ctx)
+						case 'integration':
+							return yield* handleIntegration(
+								args,
+								ctx,
+								resourceUsageOrgSlug(ctx, user),
+							)
+						case 'mcp_server':
+							return yield* handleMcpServer(
+								args,
+								ctx,
+								resourceUsageOrgSlug(ctx, user),
+							)
+					}
+				})(),
+			),
 	},
 )

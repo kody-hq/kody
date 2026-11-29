@@ -1,3 +1,16 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -32,6 +45,27 @@ export const minimumPackageCheckCliVersion = '3.46.0'
 
 export const packageCheckUpgradeRequiredMessage = `packageCheck no longer takes the package tree in the request and no longer answers synchronously. Upgrade @kodycodes/cli to ${minimumPackageCheckCliVersion} or newer (\`npm install -g @kodycodes/cli@latest\`), or upload the tree with POST /v1/packages/check-uploads and call packageCheck({ upload_id }).`
 
+const packageCheckUploadCreateEffect = Effect.fn(
+	'package-check.packageCheckUploadCreate',
+)(function* (ctx: CapabilityContext) {
+	const user = yield* Effect.try({
+		try: () => requireMcpUser(ctx.callerContext),
+		catch: (error) => error,
+	})
+	const owner = yield* legacy('resolvePackageOwnerContext', () =>
+		resolvePackageOwnerContext(ctx.env, {
+			user,
+			request: requireMcpRequest(ctx.callerContext),
+		}),
+	)
+	const uploadId = createPackageCheckUploadId()
+	return {
+		upload_id: uploadId,
+		object_key: packageCheckUploadKey(owner.ownerUserId, uploadId),
+		max_bytes: maxPackageCheckUploadBytes,
+	}
+})
+
 export const packageCheckUploadCreateCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
 	{
@@ -51,21 +85,105 @@ export const packageCheckUploadCreateCapability = defineDomainCapability(
 				.describe('Staging key the API edge writes the request body to.'),
 			max_bytes: z.number().describe('Largest accepted upload, in bytes.'),
 		}),
-		async handler(_args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			const owner = await resolvePackageOwnerContext(ctx.env, {
-				user,
-				request: requireMcpRequest(ctx.callerContext),
-			})
-			const uploadId = createPackageCheckUploadId()
-			return {
-				upload_id: uploadId,
-				object_key: packageCheckUploadKey(owner.ownerUserId, uploadId),
-				max_bytes: maxPackageCheckUploadBytes,
-			}
-		},
+		handler: (_args, ctx) => runEdge(packageCheckUploadCreateEffect(ctx)),
 	},
 )
+
+const packageCheckInputSchema = z.looseObject({
+	upload_id: z
+		.string()
+		.optional()
+		.describe(
+			'Id returned by `POST /v1/packages/check-uploads` for the uploaded tree. Required.',
+		),
+	files: z
+		.unknown()
+		.optional()
+		.describe(
+			'Removed. Sending the tree inline is refused with `upgrade_required`; upload it and pass `upload_id`.',
+		),
+})
+
+const packageCheckEffect = Effect.fn('package-check.packageCheck')(function* (
+	args: InferCapabilitySchema<typeof packageCheckInputSchema>,
+	ctx: CapabilityContext,
+) {
+	const { upload_id } = args
+	if (args.files !== undefined || !upload_id) {
+		return yield* Effect.fail(
+			new UpgradeRequiredError({
+				message: packageCheckUpgradeRequiredMessage,
+				minimumCliVersion: minimumPackageCheckCliVersion,
+			}),
+		)
+	}
+	if (!isPackageCheckUploadId(upload_id)) {
+		return yield* Effect.fail(new McpCallerError('upload_id is not valid.'))
+	}
+	const user = yield* Effect.try({
+		try: () => requireMcpUser(ctx.callerContext),
+		catch: (error) => error,
+	})
+	const request = yield* Effect.try({
+		try: () => requireMcpRequest(ctx.callerContext),
+		catch: (error) => error,
+	})
+	const owner = yield* legacy('resolvePackageOwnerContext', () =>
+		resolvePackageOwnerContext(ctx.env, {
+			user,
+			request,
+		}),
+	)
+	// Stage and read the tree under the same resolved workspace owner.
+	const upload = yield* outbound(
+		'package-check.artifact.head',
+		() =>
+			ctx.env.REPO_SESSION_BLOBS.head(
+				packageCheckUploadKey(owner.ownerUserId, upload_id),
+			),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
+	if (!upload) {
+		return yield* Effect.fail(
+			new McpCallerError(
+				'No uploaded tree for this upload_id. Uploads are deleted when their check finishes and expire after a day; upload the tree again.',
+			),
+		)
+	}
+	const outcome = yield* legacy('dispatchDurableRun', () =>
+		dispatchDurableRun({
+			env: ctx.env,
+			userId: owner.ownerUserId,
+			userEmail: packageOwnerEntitlementEmail(owner),
+			lineage: requestLineage(request),
+			// Caller plus content hash. The upload id is part of the key
+			// because the run reads and then deletes that one staged object.
+			idempotencyParts: [
+				packageCheckWorkflowName,
+				'v1',
+				upload.etag,
+				upload_id,
+			],
+			workflowName: packageCheckWorkflowName,
+			// A finished check is never replayed: its answer depends on the
+			// published package and credentials at the time it ran.
+			rerunComplete: true,
+			durableCode: durablePackageCheckWorkflowCode,
+			durableParams: {
+				upload_id: upload_id,
+				owner_scope: owner.ownerScope,
+				owner_email: packageOwnerEntitlementEmail(owner) ?? null,
+				base_url: ctx.callerContext.baseUrl,
+			},
+		}),
+	)
+	if (outcome.kind === 'failed') {
+		// Preserve typed errors (EntitlementLimitError, ...) for toApiError.
+		if (outcome.error instanceof Error) return yield* Effect.fail(outcome.error)
+		return yield* Effect.fail(new Error(getErrorMessage(outcome.error)))
+	}
+	return outcome.handle
+})
 
 export const packageCheckCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
@@ -95,20 +213,7 @@ export const packageCheckCapability = defineDomainCapability(
 		// unknown field error.
 		// Remove when: no `upgrade_required` responses appear in API logs for 4
 		// consecutive weeks (docs/contributing/planned-breaking-changes.md).
-		inputSchema: z.looseObject({
-			upload_id: z
-				.string()
-				.optional()
-				.describe(
-					'Id returned by `POST /v1/packages/check-uploads` for the uploaded tree. Required.',
-				),
-			files: z
-				.unknown()
-				.optional()
-				.describe(
-					'Removed. Sending the tree inline is refused with `upgrade_required`; upload it and pass `upload_id`.',
-				),
-		}),
+		inputSchema: packageCheckInputSchema,
 		outputSchema: z.object({
 			status: z.literal('dispatched'),
 			workflow_id: z
@@ -119,62 +224,6 @@ export const packageCheckCapability = defineDomainCapability(
 			run_status: z.string().nullable(),
 			message: z.string(),
 		}),
-		async handler(args, ctx) {
-			if (args.files !== undefined || !args.upload_id) {
-				throw new UpgradeRequiredError({
-					message: packageCheckUpgradeRequiredMessage,
-					minimumCliVersion: minimumPackageCheckCliVersion,
-				})
-			}
-			if (!isPackageCheckUploadId(args.upload_id)) {
-				throw new McpCallerError('upload_id is not valid.')
-			}
-			const user = requireMcpUser(ctx.callerContext)
-			const request = requireMcpRequest(ctx.callerContext)
-			const owner = await resolvePackageOwnerContext(ctx.env, {
-				user,
-				request,
-			})
-			// Stage and read the tree under the same resolved workspace owner.
-			const upload = await ctx.env.REPO_SESSION_BLOBS.head(
-				packageCheckUploadKey(owner.ownerUserId, args.upload_id),
-			)
-			if (!upload) {
-				throw new McpCallerError(
-					'No uploaded tree for this upload_id. Uploads are deleted when their check finishes and expire after a day; upload the tree again.',
-				)
-			}
-			const outcome = await dispatchDurableRun({
-				env: ctx.env,
-				userId: owner.ownerUserId,
-				userEmail: packageOwnerEntitlementEmail(owner),
-				lineage: requestLineage(request),
-				// Caller plus content hash. The upload id is part of the key
-				// because the run reads and then deletes that one staged object.
-				idempotencyParts: [
-					packageCheckWorkflowName,
-					'v1',
-					upload.etag,
-					args.upload_id,
-				],
-				workflowName: packageCheckWorkflowName,
-				// A finished check is never replayed: its answer depends on the
-				// published package and credentials at the time it ran.
-				rerunComplete: true,
-				durableCode: durablePackageCheckWorkflowCode,
-				durableParams: {
-					upload_id: args.upload_id,
-					owner_scope: owner.ownerScope,
-					owner_email: packageOwnerEntitlementEmail(owner) ?? null,
-					base_url: ctx.callerContext.baseUrl,
-				},
-			})
-			if (outcome.kind === 'failed') {
-				// Preserve typed errors (EntitlementLimitError, ...) for toApiError.
-				if (outcome.error instanceof Error) throw outcome.error
-				throw new Error(getErrorMessage(outcome.error))
-			}
-			return outcome.handle
-		},
+		handler: (args, ctx) => runEdge(packageCheckEffect(args, ctx)),
 	},
 )

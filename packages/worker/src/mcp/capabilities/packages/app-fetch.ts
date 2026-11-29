@@ -1,3 +1,18 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import * as Cause from 'effect/Cause'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { z } from 'zod'
@@ -109,13 +124,9 @@ function collectSafeResponseHeaders(response: Response) {
 }
 
 function decodeUtf8Body(bytes: Uint8Array) {
-	try {
-		return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
-			bytes,
-		)
-	} catch {
-		return null
-	}
+	return Result.try(() =>
+		new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes),
+	).pipe(Result.getOrElse(() => null))
 }
 
 function isTextualResponse(response: Response) {
@@ -154,12 +165,16 @@ function encodeAppFetchBody(response: Response, bytes: Uint8Array) {
 	return { body: bytesToBase64(bytes), encoding: 'base64' as const }
 }
 
-async function readResponseBodyWithTruncation(
+const readResponseBodyWithTruncation = Effect.fn(
+	'app-fetch.readResponseBodyWithTruncation',
+)(function* (
 	response: Response,
 	maxBytes: number,
-): Promise<{ bytes: Uint8Array; truncated: boolean }> {
+): Effect.fn.Return<{ bytes: Uint8Array; truncated: boolean }, unknown> {
 	if (response.body == null) {
-		const text = await response.text()
+		const text = yield* outbound('app-fetch.body.text', () => response.text(), {
+			timeout: Duration.infinity,
+		}).pipe(Effect.mapError(outboundCause))
 		const bytes = new TextEncoder().encode(text)
 		if (bytes.byteLength <= maxBytes) {
 			return { bytes, truncated: false }
@@ -171,9 +186,16 @@ async function readResponseBodyWithTruncation(
 	const chunks: Array<Uint8Array> = []
 	let totalBytes = 0
 	let truncated = false
-	try {
+	const cancel = outbound('app-fetch.body.cancel', () => reader.cancel(), {
+		timeout: Duration.infinity,
+	}).pipe(Effect.ignore, Effect.forkDetach({ startImmediately: true }))
+	yield* Effect.gen(function* () {
 		while (true) {
-			const { done, value } = await reader.read()
+			const { done, value } = yield* outbound(
+				'app-fetch.body.read',
+				() => reader.read(),
+				{ timeout: Duration.infinity },
+			).pipe(Effect.mapError(outboundCause))
 			if (done) {
 				break
 			}
@@ -187,16 +209,17 @@ async function readResponseBodyWithTruncation(
 					totalBytes += remaining
 				}
 				truncated = true
-				void reader.cancel().catch(() => {})
+				yield* cancel
 				break
 			}
 			totalBytes += value.byteLength
 			chunks.push(value)
 		}
-	} catch (error) {
-		void reader.cancel().catch(() => {})
-		throw error
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.andThen(cancel, Effect.fail(Cause.squash(cause))),
+		),
+	)
 
 	const merged = new Uint8Array(totalBytes)
 	let offset = 0
@@ -205,7 +228,7 @@ async function readResponseBodyWithTruncation(
 		offset += chunk.byteLength
 	}
 	return { bytes: merged, truncated }
-}
+})
 
 function assertRequestBodyWithinLimit(body: string | undefined) {
 	if (body == null) return
@@ -216,6 +239,168 @@ function assertRequestBodyWithinLimit(body: string | undefined) {
 		)
 	}
 }
+
+const appFetchCapabilityNameInputSchema = z
+	.object({
+		app: z
+			.string()
+			.min(1)
+			.optional()
+			.describe(
+				'The app: @org/app (the owning org handle and the app name) or its hosted URL. A path in the address is used when path is omitted.',
+			),
+		package_id: z
+			.string()
+			.min(1)
+			.optional()
+			.describe(
+				'Saved package id of the app, as appList and packageList return it. Use instead of app.',
+			),
+		path: z
+			.string()
+			.optional()
+			.describe(
+				'Path after the app mount that the handler sees, with any query string. Defaults to /.',
+			),
+		method: z
+			.string()
+			.optional()
+			.describe(
+				'HTTP method, case-insensitive: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Defaults to GET.',
+			),
+		headers: z
+			.record(z.string(), z.string())
+			.optional()
+			.describe(
+				'Extra request headers. Credential, internal, upgrade, and Kody-Synthetic headers are stripped.',
+			),
+		body: z
+			.string()
+			.max(appFetchDefaultMaxBodyBytes)
+			.optional()
+			.describe(
+				'Raw request body string for POST, PUT, or PATCH. At most 102,400 UTF-8 bytes; the schema bounds characters and the bytes are checked when the request is sent.',
+			),
+		synthetic: z
+			.boolean()
+			.optional()
+			.describe(
+				'True marks the request as a smoke test with the Kody-Synthetic: true header. Omit it for a real visit. The handler still runs with real side effects either way.',
+			),
+		max_bytes: z
+			.number()
+			.int()
+			.min(1)
+			.max(appFetchHardMaxBodyBytes)
+			.optional()
+			.describe(
+				'Most response body bytes to return before truncating. Defaults to 102,400. The Open API and the CLI (kody app fetch --out) may raise it to 10,485,760; MCP OAuth calls stay at 102,400.',
+			),
+	})
+	.superRefine((value, ctx) => {
+		if ((value.app === undefined) === (value.package_id === undefined)) {
+			ctx.addIssue({
+				code: 'custom',
+				message: 'Provide exactly one of `app` or `package_id`.',
+			})
+		}
+	})
+
+const appFetchCapabilityNameEffect = Effect.fn(
+	'app-fetch.appFetchCapabilityName',
+)(function* (
+	args: InferCapabilitySchema<typeof appFetchCapabilityNameInputSchema>,
+	ctx: CapabilityContext,
+) {
+	const method = (args.method?.trim().toUpperCase() || 'GET') as string
+	if (!allowedMethods.has(method)) {
+		return yield* Effect.fail(
+			new McpCallerError(
+				`appFetch does not support HTTP method "${method}". Use GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS.`,
+			),
+		)
+	}
+	if (
+		args.headers &&
+		Object.entries(args.headers).some(([name, value]) => {
+			const normalizedName = name.toLowerCase()
+			return (
+				normalizedName === 'upgrade' ||
+				(normalizedName === 'connection' &&
+					value
+						.toLowerCase()
+						.split(',')
+						.some((token) => token.trim() === 'upgrade'))
+			)
+		})
+	) {
+		return yield* Effect.fail(
+			new McpCallerError(
+				'appFetch does not support websocket Upgrade requests. Open the hosted URL in a browser for realtime.',
+			),
+		)
+	}
+	yield* Effect.try({
+		try: () => assertRequestBodyWithinLimit(args.body),
+		catch: (error) => error,
+	})
+
+	const target = yield* resolveAppVisitTarget(
+		ctx,
+		args,
+		appFetchCapabilityName,
+		runtimeCallerErrorMessage,
+	)
+
+	const requestHeaders = collectSafeRequestHeaders(args.headers)
+	if (!requestHeaders.has('accept')) {
+		requestHeaders.set('Accept', 'application/json')
+	}
+	const requestInit: RequestInit = {
+		method,
+		headers: requestHeaders,
+	}
+	if (args.body != null && method !== 'GET' && method !== 'HEAD') {
+		requestInit.body = args.body
+	}
+	const request = new Request(target.url, requestInit)
+
+	const response = yield* legacy('servePackageAppRequest', () =>
+		servePackageAppRequest({
+			request,
+			env: ctx.env,
+			owner: target.owner,
+			visitor: target.visitor,
+			packagePath: target.packagePath,
+			dispatch: { agent: true, synthetic: args.synthetic === true },
+		}),
+	)
+	yield* assertAppVisitConsent(target, response, request.url)
+
+	const maxBytes = responseBodyCap(target.callerRequest, args.max_bytes)
+	const { bytes, truncated } = yield* readResponseBodyWithTruncation(
+		response,
+		maxBytes,
+	)
+	const encoded = encodeAppFetchBody(response, bytes)
+	const maxBase64SourceBytes = Math.floor(maxBytes / 4) * 3
+	// Base64 only has to fit the cap where the body lands in an agent's
+	// context. A larger requested cap counts the bytes written to disk.
+	const encodedBodyTooLarge =
+		maxBytes <= appFetchDefaultMaxBodyBytes &&
+		encoded.encoding === 'base64' &&
+		bytes.byteLength > maxBase64SourceBytes
+	const body = encodedBodyTooLarge
+		? bytesToBase64(bytes.slice(0, maxBase64SourceBytes))
+		: encoded.body
+	return {
+		status: response.status,
+		headers: collectSafeResponseHeaders(response),
+		body,
+		body_encoding: encoded.encoding,
+		truncated: truncated || encodedBodyTooLarge,
+	}
+})
 
 export const appFetchCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
@@ -241,71 +426,7 @@ export const appFetchCapability = defineDomainCapability(
 		readOnly: false,
 		idempotent: false,
 		destructive: true,
-		inputSchema: z
-			.object({
-				app: z
-					.string()
-					.min(1)
-					.optional()
-					.describe(
-						'The app: @org/app (the owning org handle and the app name) or its hosted URL. A path in the address is used when path is omitted.',
-					),
-				package_id: z
-					.string()
-					.min(1)
-					.optional()
-					.describe(
-						'Saved package id of the app, as appList and packageList return it. Use instead of app.',
-					),
-				path: z
-					.string()
-					.optional()
-					.describe(
-						'Path after the app mount that the handler sees, with any query string. Defaults to /.',
-					),
-				method: z
-					.string()
-					.optional()
-					.describe(
-						'HTTP method, case-insensitive: GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS. Defaults to GET.',
-					),
-				headers: z
-					.record(z.string(), z.string())
-					.optional()
-					.describe(
-						'Extra request headers. Credential, internal, upgrade, and Kody-Synthetic headers are stripped.',
-					),
-				body: z
-					.string()
-					.max(appFetchDefaultMaxBodyBytes)
-					.optional()
-					.describe(
-						'Raw request body string for POST, PUT, or PATCH. At most 102,400 UTF-8 bytes; the schema bounds characters and the bytes are checked when the request is sent.',
-					),
-				synthetic: z
-					.boolean()
-					.optional()
-					.describe(
-						'True marks the request as a smoke test with the Kody-Synthetic: true header. Omit it for a real visit. The handler still runs with real side effects either way.',
-					),
-				max_bytes: z
-					.number()
-					.int()
-					.min(1)
-					.max(appFetchHardMaxBodyBytes)
-					.optional()
-					.describe(
-						'Most response body bytes to return before truncating. Defaults to 102,400. The Open API and the CLI (kody app fetch --out) may raise it to 10,485,760; MCP OAuth calls stay at 102,400.',
-					),
-			})
-			.superRefine((value, ctx) => {
-				if ((value.app === undefined) === (value.package_id === undefined)) {
-					ctx.addIssue({
-						code: 'custom',
-						message: 'Provide exactly one of `app` or `package_id`.',
-					})
-				}
-			}),
+		inputSchema: appFetchCapabilityNameInputSchema,
 		outputSchema: z.object({
 			status: z.number().int(),
 			headers: z.record(z.string(), z.string()),
@@ -315,86 +436,6 @@ export const appFetchCapability = defineDomainCapability(
 				.describe('base64 when the response body is not text.'),
 			truncated: z.boolean(),
 		}),
-		async handler(args, ctx) {
-			const method = (args.method?.trim().toUpperCase() || 'GET') as string
-			if (!allowedMethods.has(method)) {
-				throw new McpCallerError(
-					`appFetch does not support HTTP method "${method}". Use GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS.`,
-				)
-			}
-			if (
-				args.headers &&
-				Object.entries(args.headers).some(([name, value]) => {
-					const normalizedName = name.toLowerCase()
-					return (
-						normalizedName === 'upgrade' ||
-						(normalizedName === 'connection' &&
-							value
-								.toLowerCase()
-								.split(',')
-								.some((token) => token.trim() === 'upgrade'))
-					)
-				})
-			) {
-				throw new McpCallerError(
-					'appFetch does not support websocket Upgrade requests. Open the hosted URL in a browser for realtime.',
-				)
-			}
-			assertRequestBodyWithinLimit(args.body)
-
-			const target = await resolveAppVisitTarget(
-				ctx,
-				args,
-				appFetchCapabilityName,
-				runtimeCallerErrorMessage,
-			)
-
-			const requestHeaders = collectSafeRequestHeaders(args.headers)
-			if (!requestHeaders.has('accept')) {
-				requestHeaders.set('Accept', 'application/json')
-			}
-			const requestInit: RequestInit = {
-				method,
-				headers: requestHeaders,
-			}
-			if (args.body != null && method !== 'GET' && method !== 'HEAD') {
-				requestInit.body = args.body
-			}
-			const request = new Request(target.url, requestInit)
-
-			const response = await servePackageAppRequest({
-				request,
-				env: ctx.env,
-				owner: target.owner,
-				visitor: target.visitor,
-				packagePath: target.packagePath,
-				dispatch: { agent: true, synthetic: args.synthetic === true },
-			})
-			await assertAppVisitConsent(target, response, request.url)
-
-			const maxBytes = responseBodyCap(target.callerRequest, args.max_bytes)
-			const { bytes, truncated } = await readResponseBodyWithTruncation(
-				response,
-				maxBytes,
-			)
-			const encoded = encodeAppFetchBody(response, bytes)
-			const maxBase64SourceBytes = Math.floor(maxBytes / 4) * 3
-			// Base64 only has to fit the cap where the body lands in an agent's
-			// context. A larger requested cap counts the bytes written to disk.
-			const encodedBodyTooLarge =
-				maxBytes <= appFetchDefaultMaxBodyBytes &&
-				encoded.encoding === 'base64' &&
-				bytes.byteLength > maxBase64SourceBytes
-			const body = encodedBodyTooLarge
-				? bytesToBase64(bytes.slice(0, maxBase64SourceBytes))
-				: encoded.body
-			return {
-				status: response.status,
-				headers: collectSafeResponseHeaders(response),
-				body,
-				body_encoding: encoded.encoding,
-				truncated: truncated || encodedBodyTooLarge,
-			}
-		},
+		handler: (args, ctx) => runEdge(appFetchCapabilityNameEffect(args, ctx)),
 	},
 )
