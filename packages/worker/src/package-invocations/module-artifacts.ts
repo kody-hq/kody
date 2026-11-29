@@ -1,4 +1,3 @@
-import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
 import {
 	toPinnedSourceView,
 	toServingSourceView,
@@ -211,7 +210,6 @@ export async function ensureModuleArtifact(input: {
 				userId: input.userId,
 			}),
 	})
-	await assertWorkerModulesWasmAllowed(input.env, moduleArtifact.artifact.modules)
 	return moduleArtifact
 }
 

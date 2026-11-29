@@ -1,3 +1,4 @@
+import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
 import { executeModuleEntryFile } from '@kody-internal/shared/execute-module.ts'
 import { resolvePackageAppRunLocations } from '#worker/package-app-public-url.ts'
 import {
@@ -1506,6 +1507,9 @@ export async function runBundledModuleWithRegistry(
 				userId: ownerIdFromCaller(callerContext),
 				modules: bundle.modules,
 			})
+		// After every build cache and dynamic-import hydration, so a takedown
+		// reaches warm exports, jobs, and execute within the denylist TTL.
+		await assertWorkerModulesWasmAllowed(env, hydratedModules)
 		runServerTiming.push({
 			name: 'hydrate',
 			durationMs: Date.now() - hydrateStartedAtMs,
