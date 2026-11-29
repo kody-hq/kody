@@ -276,10 +276,8 @@ const stubEnv = {
 	},
 }
 
-const mockMonotonicTime = vi.spyOn(
-	Context.get(Context.empty(), Clock.Clock),
-	'monotonicTimeNanosUnsafe',
-)
+const clock: Clock.Clock = Context.get(Context.empty(), Clock.Clock)
+const mockMonotonicTime = vi.spyOn(clock, 'monotonicTimeNanosUnsafe')
 
 function mockMonotonicSequence(...values: Array<number>) {
 	let index = 0
