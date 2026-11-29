@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -39,44 +41,51 @@ function stubPackages(
 		subscriptions?: Subscriptions | Error
 	}>,
 ) {
-	mockModule.listSavedPackagesByUserId.mockResolvedValue(
-		packages.map(({ id, kodyId, sourceId }) => ({
-			id,
-			userId: ownerIdFromStored('user-1'),
-			name: `@kentcdodds/${kodyId}`,
-			kodyId,
-			description: `${kodyId} package`,
-			tags: [],
-			searchText: null,
-			sourceId,
-			hasApp: false,
-			hidden: false,
-			isPrivate: false,
-			isInternetVisible: false,
-			createdAt: '2026-04-25T00:00:00.000Z',
-			updatedAt: '2026-04-25T00:00:00.000Z',
-		})),
+	mockModule.listSavedPackagesByUserId.mockReturnValue(
+		Effect.succeed(
+			packages.map(({ id, kodyId, sourceId }) => ({
+				id,
+				userId: ownerIdFromStored('user-1'),
+				name: `@kentcdodds/${kodyId}`,
+				kodyId,
+				description: `${kodyId} package`,
+				tags: [],
+				searchText: null,
+				sourceId,
+				hasApp: false,
+				hidden: false,
+				isPrivate: false,
+				isInternetVisible: false,
+				createdAt: '2026-04-25T00:00:00.000Z',
+				updatedAt: '2026-04-25T00:00:00.000Z',
+			})),
+		),
 	)
 	mockModule.loadPackageManifestBySourceId.mockImplementation(
-		async (input: { sourceId: string }) => {
-			const match = packages.find((pkg) => pkg.sourceId === input.sourceId)
-			if (!match) throw new Error(`Unexpected source ${input.sourceId}`)
-			if (match.subscriptions instanceof Error) throw match.subscriptions
-			return {
-				source: { id: match.sourceId },
-				manifest: {
-					name: `@kentcdodds/${match.kodyId}`,
-					exports: { '.': './src/index.ts' },
-					kody: {
-						id: match.kodyId,
-						description: `${match.kodyId} package`,
-						...(match.subscriptions
-							? { subscriptions: match.subscriptions }
-							: {}),
+		(input: { sourceId: string }) =>
+			Effect.gen(function* () {
+				const match = packages.find((pkg) => pkg.sourceId === input.sourceId)
+				if (!match)
+					return yield* Effect.fail(
+						new Error(`Unexpected source ${input.sourceId}`),
+					)
+				if (match.subscriptions instanceof Error)
+					return yield* Effect.fail(match.subscriptions)
+				return {
+					source: { id: match.sourceId },
+					manifest: {
+						name: `@kentcdodds/${match.kodyId}`,
+						exports: { '.': './src/index.ts' },
+						kody: {
+							id: match.kodyId,
+							description: `${match.kodyId} package`,
+							...(match.subscriptions
+								? { subscriptions: match.subscriptions }
+								: {}),
+						},
 					},
-				},
-			}
-		},
+				}
+			}),
 	)
 }
 
@@ -114,9 +123,11 @@ test('listPackageSubscriptionsCapability filters, sorts, and skips broken manife
 		},
 		{ id: 'package-2', kodyId: 'other', sourceId: 'source-2' },
 	])
-	const filtered = await listSubscriptions({
-		topic: 'discord.message.created',
-	})
+	const filtered = await runCapabilityEffect(
+		listSubscriptions({
+			topic: 'discord.message.created',
+		}),
+	)
 	expect(filtered.subscriptions).toMatchObject([
 		{
 			package_id: 'package-1',
@@ -142,7 +153,7 @@ test('listPackageSubscriptionsCapability filters, sorts, and skips broken manife
 			subscriptions: { 'discord.message.created': messageHandler },
 		},
 	])
-	const sorted = await listSubscriptions()
+	const sorted = await runCapabilityEffect(listSubscriptions())
 	expect(sorted.subscriptions.map(({ kody_id }) => kody_id)).toEqual([
 		'a-package',
 		'z-package',
@@ -165,7 +176,7 @@ test('listPackageSubscriptionsCapability filters, sorts, and skips broken manife
 			subscriptions: new Error('manifest unavailable'),
 		},
 	])
-	const afterFailure = await listSubscriptions()
+	const afterFailure = await runCapabilityEffect(listSubscriptions())
 	expect(afterFailure.subscriptions.map(({ kody_id }) => kody_id)).toEqual([
 		'ok-package',
 	])

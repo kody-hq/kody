@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -73,7 +74,7 @@ function stepResult(
 
 test('admin package codemod capabilities are fleet-scoped, audited, and role-gated', async () => {
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageCodemodScanCapability.handler(
 				{ codemodId },
 				createAdminCtx('user-1', ['user']),
@@ -86,7 +87,7 @@ test('admin package codemod capabilities are fleet-scoped, audited, and role-gat
 	)
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageCodemodScanCapability.handler(
 				{
 					codemodId,
@@ -121,7 +122,7 @@ test('admin package codemod capabilities are fleet-scoped, audited, and role-gat
 		Effect.succeed(stepResult('fleet-apply-1', 'apply')),
 	)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageCodemodApplyCapability.handler(
 				{
 					codemodId,
@@ -146,7 +147,7 @@ test('admin package codemod capabilities are fleet-scoped, audited, and role-gat
 		Effect.succeed(stepResult('fleet-apply-1', 'apply', 'cursor-2')),
 	)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageCodemodApplyCapability.handler(
 				{
 					codemodId,
@@ -190,7 +191,7 @@ test('admin package codemod capabilities are fleet-scoped, audited, and role-gat
 		Effect.succeed(stepResult('fleet-revert-1', 'revert')),
 	)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageCodemodRevertCapability.handler(
 				{ revertOfRunId: 'fleet-apply-1' },
 				createAdminCtx(),

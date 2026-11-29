@@ -1,5 +1,8 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -48,7 +51,7 @@ export const storageExportCapability = defineDomainCapability(
 					storageId,
 					permission: 'package:read',
 				})
-				const result = yield* legacy('exportStorage', () =>
+				const result = yield* durableObject('storage.exportStorage', () =>
 					storageRunnerRpc({
 						env: ctx.env,
 						userId: ownerId,
@@ -57,7 +60,7 @@ export const storageExportCapability = defineDomainCapability(
 						pageSize: args.page_size,
 						startAfter: args.start_after,
 					}),
-				)
+				).pipe(Effect.mapError(outboundCause))
 				return {
 					storage_id: storageId,
 					export: result,

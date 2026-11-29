@@ -1,4 +1,5 @@
-// effect-edge: the published commit repair service requires a Promise-returning rebuild callback
+// effect-edge: published commit ref repair invokes the rebuild via a Promise callback
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { z } from 'zod'
@@ -134,7 +135,6 @@ export const adminPublishedCommitRefRepairCapability = defineDomainCapability(
 							afterId: args.cursor ?? null,
 							limit: args.limit,
 							packageIds: args.packageIds,
-							// effect-migration: needs packages/worker/src/repo/published-commit-ref-repair.ts:runPublishedCommitRefRepair rebuildArtifacts must accept and yield an Effect instead of requiring a Promise.
 							rebuildArtifacts: ({ sourceId, userId, publishedCommit }) =>
 								runEdge(
 									rebuildPublishedPackageArtifactsViaRepoSession({

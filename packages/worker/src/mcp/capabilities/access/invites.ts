@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import {
@@ -191,11 +190,11 @@ const inviterAccess = Effect.fn('access.invites.inviterAccess')(function* (
 	role: string | null,
 ) {
 	return yield* compileAccessForActor({
-			db,
-			orgId: ownerIdFromStored(invite.orgId),
-			userId: invite.invitedByUserId,
-			role: role as OrgRole | null,
-		})
+		db,
+		orgId: ownerIdFromStored(invite.orgId),
+		userId: invite.invitedByUserId,
+		role: role as OrgRole | null,
+	})
 })
 
 /** The permission that manages access to the resource a grant invite names. */
@@ -209,10 +208,10 @@ const inviteManagePermission: (
 	if (!resourceType || resourceType === 'org') return 'member:write'
 	if (resourceType === 'credential') {
 		const credential = yield* getOrgCredential(
-				db,
-				ownerIdFromStored(invite.orgId),
-				invite.resourceId ?? '',
-			)
+			db,
+			ownerIdFromStored(invite.orgId),
+			invite.resourceId ?? '',
+		)
 		if (!credential) return 'member:write'
 		return manageAccessPermission(credentialPermissionFamily(credential.kind))
 	}
@@ -382,9 +381,9 @@ const grantInviteFamily: (
 	switch (resourceType) {
 		case 'file': {
 			const owner = ownerIdFromStored(orgId)
-			const file = yield* legacy('metadata', () =>
+			const file = yield* durableObject('files.metadata', () =>
 				fileStoreRpc(env, owner).metadata(owner, resourceId),
-			)
+			).pipe(Effect.mapError(outboundCause))
 			if (!file?.revisionId)
 				return yield* Effect.fail(
 					new McpCallerError(
@@ -496,9 +495,7 @@ const acceptStoredInvite = Effect.fn('access.invites.acceptStoredInvite')(
 		audit: OrgAuditWriter
 	}) {
 		const { invite } = input
-		if (
-			!(yield* isOrgActive(input.db, invite.orgId))
-		) {
+		if (!(yield* isOrgActive(input.db, invite.orgId))) {
 			return yield* Effect.fail(
 				new McpCallerError(
 					'This invite is no longer valid because the organization is not active.',
@@ -513,24 +510,24 @@ const acceptStoredInvite = Effect.fn('access.invites.acceptStoredInvite')(
 		)
 		if (invite.kind === 'membership' && (invite.role ?? 'member') === 'owner') {
 			yield* assertCanAcceptFreeOrgOwnership({
-					db: input.db,
-					orgId: invite.orgId,
-					userId: input.acceptedByUserId,
-				})
+				db: input.db,
+				orgId: invite.orgId,
+				userId: input.acceptedByUserId,
+			})
 		}
 		if (invite.kind === 'membership' && isSeatRole(invite.role ?? 'member')) {
 			yield* assertCompedSeatAvailable(
-					input.db,
-					invite.orgId,
-					input.acceptedByUserId,
-				)
+				input.db,
+				invite.orgId,
+				input.acceptedByUserId,
+			)
 		}
 		// Block redeem of pending team-memory grants created before personal-only.
 		if (invite.kind === 'grant' && grantTarget?.resourceType === 'memory') {
 			yield* assertMemoryGrantsAllowedOnOrg(
-					input.db,
-					ownerIdFromStored(invite.orgId),
-				)
+				input.db,
+				ownerIdFromStored(invite.orgId),
+			)
 		}
 		// Claim the invite before side effects so a concurrent redeem loses the
 		// pending→accepted compare-and-set instead of applying access twice.
@@ -538,10 +535,10 @@ const acceptStoredInvite = Effect.fn('access.invites.acceptStoredInvite')(
 			const tryExit = yield* Effect.exit(
 				Effect.gen(function* () {
 					yield* markInviteAccepted({
-							db: input.db,
-							inviteId: invite.id,
-							acceptedByUserId: input.acceptedByUserId,
-						})
+						db: input.db,
+						inviteId: invite.id,
+						acceptedByUserId: input.acceptedByUserId,
+					})
 				}),
 			)
 			if (Exit.isFailure(tryExit)) {
@@ -565,29 +562,29 @@ const acceptStoredInvite = Effect.fn('access.invites.acceptStoredInvite')(
 			case 'membership': {
 				const role: OrgRole = invite.role ?? 'member'
 				yield* addOrgMember({
-						db: input.db,
-						orgId: invite.orgId,
-						userId: input.acceptedByUserId,
-						role,
-						invitedByUserId: invite.invitedByUserId,
-						audit: input.audit,
-					})
+					db: input.db,
+					orgId: invite.orgId,
+					userId: input.acceptedByUserId,
+					role,
+					invitedByUserId: invite.invitedByUserId,
+					audit: input.audit,
+				})
 				for (const teamId of invite.teamIds) {
 					yield* addTeamMember({
-							db: input.db,
-							orgId: invite.orgId,
-							teamId,
-							userId: input.acceptedByUserId,
-							addedByUserId: invite.invitedByUserId,
-							audit: input.audit,
-						})
+						db: input.db,
+						orgId: invite.orgId,
+						teamId,
+						userId: input.acceptedByUserId,
+						addedByUserId: invite.invitedByUserId,
+						audit: input.audit,
+					})
 				}
 				if (isSeatRole(role)) {
 					yield* syncSeatsAfterMembershipChange({
-							db: input.db,
-							env: input.env,
-							orgId: invite.orgId,
-						})
+						db: input.db,
+						env: input.env,
+						orgId: invite.orgId,
+					})
 				}
 				break
 			}
@@ -598,17 +595,17 @@ const acceptStoredInvite = Effect.fn('access.invites.acceptStoredInvite')(
 					)
 				}
 				yield* upsertGrant({
-						db: input.db,
-						orgId: invite.orgId,
-						resourceType: grantTarget.resourceType,
-						resourceId: grantTarget.resourceId,
-						family: grantTarget.family,
-						subject: { type: 'user', id: input.acceptedByUserId },
-						preset: invite.preset,
-						permissions: invite.permissions,
-						createdByUserId: invite.invitedByUserId,
-						audit: input.audit,
-					})
+					db: input.db,
+					orgId: invite.orgId,
+					resourceType: grantTarget.resourceType,
+					resourceId: grantTarget.resourceId,
+					family: grantTarget.family,
+					subject: { type: 'user', id: input.acceptedByUserId },
+					preset: invite.preset,
+					permissions: invite.permissions,
+					createdByUserId: invite.invitedByUserId,
+					audit: input.audit,
+				})
 				break
 			}
 			default: {
@@ -619,13 +616,13 @@ const acceptStoredInvite = Effect.fn('access.invites.acceptStoredInvite')(
 			}
 		}
 		yield* recordOrgAuditEvent(input.audit, {
-				orgId: invite.orgId,
-				action: 'invite.accepted',
-				resourceType: 'invite',
-				resourceId: invite.id,
-				targetUserId: input.acceptedByUserId,
-				details: { kind: invite.kind },
-			})
+			orgId: invite.orgId,
+			action: 'invite.accepted',
+			resourceType: 'invite',
+			resourceId: invite.id,
+			targetUserId: input.acceptedByUserId,
+			details: { kind: invite.kind },
+		})
 	},
 )
 
@@ -709,12 +706,12 @@ export const declineAddressedInvite = Effect.fn(
 	yield* assertInvitePending(input.db, input.invite)
 	assertInviteForRecipient(input.invite, input.user)
 	yield* markInviteDeclined({
-			db: input.db,
-			orgId: input.invite.orgId,
-			inviteId: input.invite.id,
-			declinedByUserId: input.user.userId,
-			audit: input.audit,
-		})
+		db: input.db,
+		orgId: input.invite.orgId,
+		inviteId: input.invite.id,
+		declinedByUserId: input.user.userId,
+		audit: input.audit,
+	})
 })
 
 export const inviteCreateCapability = defineDomainCapability(
@@ -772,9 +769,7 @@ export const inviteCreateCapability = defineDomainCapability(
 							switch (kind) {
 								case 'membership': {
 									yield* authorize({ env: ctx.env, request }, 'member:write')
-									if (
-										yield* isPersonalOrg(db, request.org.id)
-									) {
+									if (yield* isPersonalOrg(db, request.org.id)) {
 										return yield* Effect.fail(
 											new McpCallerError(
 												'Membership for your personal organization is managed with your account. Create a team organization to invite people.',
@@ -798,9 +793,9 @@ export const inviteCreateCapability = defineDomainCapability(
 									role = args.role ?? 'member'
 									const inviteDenial = inviteRoleDenial({
 										actor: yield* computeEffectivePermissions({
-												env: ctx.env,
-												request,
-											}),
+											env: ctx.env,
+											request,
+										}),
 										role,
 									})
 									if (inviteDenial)
@@ -870,26 +865,26 @@ export const inviteCreateCapability = defineDomainCapability(
 							const token = generateInviteToken()
 							const tokenHash = yield* hashInviteToken(token)
 							const created = yield* createInvite({
-									db,
-									orgId: request.org.id,
-									kind,
-									role,
-									teamIds,
-									resourceType,
-									resourceId,
-									preset,
-									permissions,
-									inviteeEmail: email,
-									inviteeUsername: username,
-									invitedByUserId: user.userId,
-									tokenHash,
-									audit: orgAuditWriterFromRequest(ctx.env, request),
-								})
+								db,
+								orgId: request.org.id,
+								kind,
+								role,
+								teamIds,
+								resourceType,
+								resourceId,
+								preset,
+								permissions,
+								inviteeEmail: email,
+								inviteeUsername: username,
+								invitedByUserId: user.userId,
+								tokenHash,
+								audit: orgAuditWriterFromRequest(ctx.env, request),
+							})
 							const invite = yield* getInviteById({
-									db,
-									orgId: request.org.id,
-									inviteId: created.id,
-								})
+								db,
+								orgId: request.org.id,
+								inviteId: created.id,
+							})
 							if (!invite)
 								return yield* Effect.fail(new Error('Invite was not saved.'))
 							const warnings =
@@ -1034,10 +1029,10 @@ export const inviteRevokeCapability = defineDomainCapability(
 							const request = requireMcpRequest(ctx.callerContext)
 							const db = ctx.env.APP_DB
 							const invite = yield* getInviteById({
-									db,
-									orgId: request.org.id,
-									inviteId: args.invite_id,
-								})
+								db,
+								orgId: request.org.id,
+								inviteId: args.invite_id,
+							})
 							if (!invite) {
 								return yield* Effect.fail(
 									new McpCallerError(
@@ -1073,11 +1068,11 @@ export const inviteRevokeCapability = defineDomainCapability(
 								}
 							}
 							yield* markInviteRevoked({
-									db,
-									orgId: request.org.id,
-									inviteId: invite.id,
-									audit: orgAuditWriterFromRequest(ctx.env, request),
-								})
+								db,
+								orgId: request.org.id,
+								inviteId: invite.id,
+								audit: orgAuditWriterFromRequest(ctx.env, request),
+							})
 							return { invite_id: invite.id, status: 'revoked' as const }
 						}),
 					)

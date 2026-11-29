@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -61,11 +63,13 @@ function callerContext() {
 function setup(staged: Record<string, { etag: string }> = {}) {
 	mockModule.resolvePackageOwnerContext.mockReset()
 	mockModule.dispatchDurableRun.mockReset()
-	mockModule.resolvePackageOwnerContext.mockResolvedValue(owner)
-	mockModule.dispatchDurableRun.mockResolvedValue({
-		kind: 'dispatched',
-		handle,
-	})
+	mockModule.resolvePackageOwnerContext.mockReturnValue(Effect.succeed(owner))
+	mockModule.dispatchDurableRun.mockReturnValue(
+		Effect.succeed({
+			kind: 'dispatched',
+			handle,
+		}),
+	)
 	const head = vi.fn(async (key: string) => staged[key] ?? null)
 	const env = { APP_DB: {}, REPO_SESSION_BLOBS: { head } } as unknown as Env
 	return { env, head }
@@ -73,9 +77,11 @@ function setup(staged: Record<string, { etag: string }> = {}) {
 
 test('reserving an upload returns a staging key under the caller account', async () => {
 	const { env } = setup()
-	const reserved = (await packageCheckUploadCreateCapability.handler(
-		{},
-		{ env, callerContext: callerContext() },
+	const reserved = (await runCapabilityEffect(
+		packageCheckUploadCreateCapability.handler(
+			{},
+			{ env, callerContext: callerContext() },
+		),
 	)) as { upload_id: string; object_key: string; max_bytes: number }
 	expect(reserved.upload_id).toMatch(/^pcu_[0-9a-f]{32}$/)
 	expect(reserved.object_key).toBe(
@@ -88,9 +94,11 @@ test('packageCheck dispatches a durable run keyed on the caller upload and its c
 	const { env } = setup({
 		[`package-runs/uploads/user-1/${uploadId}.json`]: { etag: 'etag-1' },
 	})
-	const result = await packageCheckCapability.handler(
-		{ upload_id: uploadId },
-		{ env, callerContext: callerContext() },
+	const result = await runCapabilityEffect(
+		packageCheckCapability.handler(
+			{ upload_id: uploadId },
+			{ env, callerContext: callerContext() },
+		),
 	)
 	expect(result).toEqual(handle)
 	expect(mockModule.dispatchDurableRun).toHaveBeenCalledTimes(1)
@@ -112,15 +120,15 @@ test('packageCheck dispatches a durable run keyed on the caller upload and its c
 
 test('packageCheck with an inline tree is refused with upgrade_required and the minimum CLI version', async () => {
 	const { env, head } = setup()
-	const error = await packageCheckCapability
-		.handler(
+	const error = await runCapabilityEffect(
+		packageCheckCapability.handler(
 			{
 				files: { 'package.json': '{}' },
 				binary_contents: { 'logo.png': 'AAAA' },
 			},
 			{ env, callerContext: callerContext() },
-		)
-		.catch((caught: unknown) => caught)
+		),
+	).catch((caught: unknown) => caught)
 	expect(error).toBeInstanceOf(UpgradeRequiredError)
 	expect(toApiError(error)).toMatchObject({
 		status: 426,
@@ -137,15 +145,19 @@ test('packageCheck refuses an upload it cannot find, including one staged by ano
 		[`package-runs/uploads/user-2/${uploadId}.json`]: { etag: 'etag-2' },
 	})
 	await expect(
-		packageCheckCapability.handler(
-			{ upload_id: uploadId },
-			{ env, callerContext: callerContext() },
+		runCapabilityEffect(
+			packageCheckCapability.handler(
+				{ upload_id: uploadId },
+				{ env, callerContext: callerContext() },
+			),
 		),
 	).rejects.toThrow(/No uploaded tree for this upload_id/)
 	await expect(
-		packageCheckCapability.handler(
-			{ upload_id: '../other' },
-			{ env, callerContext: callerContext() },
+		runCapabilityEffect(
+			packageCheckCapability.handler(
+				{ upload_id: '../other' },
+				{ env, callerContext: callerContext() },
+			),
 		),
 	).rejects.toThrow(/upload_id is not valid/)
 	expect(mockModule.dispatchDurableRun).not.toHaveBeenCalled()
@@ -156,14 +168,18 @@ test('packageCheck surfaces a dispatch failure instead of a handle', async () =>
 		[`package-runs/uploads/user-1/${uploadId}.json`]: { etag: 'etag-1' },
 	})
 	const failure = new Error('Missing DYNAMIC_CALLABLE_WORKFLOWS binding.')
-	mockModule.dispatchDurableRun.mockResolvedValue({
-		kind: 'failed',
-		error: failure,
-	})
+	mockModule.dispatchDurableRun.mockReturnValue(
+		Effect.succeed({
+			kind: 'failed',
+			error: failure,
+		}),
+	)
 	await expect(
-		packageCheckCapability.handler(
-			{ upload_id: uploadId },
-			{ env, callerContext: callerContext() },
+		runCapabilityEffect(
+			packageCheckCapability.handler(
+				{ upload_id: uploadId },
+				{ env, callerContext: callerContext() },
+			),
 		),
 	).rejects.toBe(failure)
 })

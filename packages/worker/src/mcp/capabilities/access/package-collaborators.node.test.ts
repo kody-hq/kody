@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -25,13 +26,16 @@ async function createSeed(): Promise<PackageCollaboratorsSeed> {
 	const seed = await seedPackageCollaborators()
 	mocks.resolveSavedPackage.mockReset()
 	mocks.resolveSavedPackage.mockImplementation(
-		async (input: { userId: string; packageIdOrKodyId: string }) =>
-			seed.savedPackages.find(
-				(savedPackage) =>
-					savedPackage.userId === input.userId &&
-					(savedPackage.id === input.packageIdOrKodyId ||
-						savedPackage.kodyId === input.packageIdOrKodyId),
-			) ?? null,
+		(input: { userId: string; packageIdOrKodyId: string }) =>
+			Effect.sync(
+				() =>
+					seed.savedPackages.find(
+						(savedPackage) =>
+							savedPackage.userId === input.userId &&
+							(savedPackage.id === input.packageIdOrKodyId ||
+								savedPackage.kodyId === input.packageIdOrKodyId),
+					) ?? null,
+			),
 	)
 	return seed
 }

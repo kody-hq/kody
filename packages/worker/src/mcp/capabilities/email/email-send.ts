@@ -61,25 +61,30 @@ export const emailSendCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
+				// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 				const result = yield* sendOutboundEmail({
-						env: ctx.env,
-						userId: emailOwnerOrgId(ctx, user),
-						actorPersonId: user.userId,
-						request: ctx.callerContext.request,
-						accountEmail: user.email,
-						recipientPolicy: 'self',
-						to: args.to ?? null,
-						subject: args.subject,
-						text: args.text ?? null,
-						html: args.html ?? null,
-						from: args.from ?? null,
-						replyTo: args.reply_to ?? null,
-						attachments: toOutboundEmailAttachments(args.attachments),
-					})
+					env: ctx.env,
+					userId: emailOwnerOrgId(ctx, user),
+					actorPersonId: user.userId,
+					request: ctx.callerContext.request,
+					accountEmail: user.email,
+					recipientPolicy: 'self',
+					to: args.to ?? null,
+					subject: args.subject,
+					text: args.text ?? null,
+					html: args.html ?? null,
+					from: args.from ?? null,
+					replyTo: args.reply_to ?? null,
+					attachments: toOutboundEmailAttachments(args.attachments),
+				})
 				return {
+					// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 					message: toMessageSummary(result.message),
+					// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 					provider_message_id: result.providerMessageId,
+					// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 					status: result.status,
+					// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 					error: result.error,
 				}
 			})

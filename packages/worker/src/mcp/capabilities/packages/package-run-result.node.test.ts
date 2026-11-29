@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -67,15 +69,19 @@ function setup(input: {
 	stored?: Record<string, unknown>
 }) {
 	for (const mock of Object.values(mockModule)) mock.mockReset()
-	mockModule.compileAccessForRequest.mockResolvedValue({
-		orgId: ownerUserId,
-		epoch: 0,
-		isOwner: true,
-		orgPermissions: new Set(orgPermissions),
-		resourcePermissions: new Map(),
-	})
-	mockModule.resolvePackageOwnerContext.mockResolvedValue({ ownerUserId })
-	mockModule.getPackageRunForUser.mockResolvedValue(input.run)
+	mockModule.compileAccessForRequest.mockReturnValue(
+		Effect.succeed({
+			orgId: ownerUserId,
+			epoch: 0,
+			isOwner: true,
+			orgPermissions: new Set(orgPermissions),
+			resourcePermissions: new Map(),
+		}),
+	)
+	mockModule.resolvePackageOwnerContext.mockReturnValue(
+		Effect.succeed({ ownerUserId }),
+	)
+	mockModule.getPackageRunForUser.mockReturnValue(Effect.succeed(input.run))
 	const get = vi.fn(async (key: string) =>
 		input.stored && key === packageRunResultKey(ownerUserId, workflowId)
 			? { json: async () => input.stored }
@@ -91,12 +97,16 @@ test('a token with package scopes only follows a run with packageRunResult, whic
 	const ctx = { env, callerContext: packageScopedToken() }
 
 	await expect(
-		workflowListCapability.handler({ workflow_id: workflowId }, ctx),
+		runCapabilityEffect(
+			workflowListCapability.handler({ workflow_id: workflowId }, ctx),
+		),
 	).rejects.toBeInstanceOf(AuthorizationError)
 	expect(mockModule.listWorkflowRunPageForUser).not.toHaveBeenCalled()
 
 	await expect(
-		packageRunResultCapability.handler({ workflow_id: workflowId }, ctx),
+		runCapabilityEffect(
+			packageRunResultCapability.handler({ workflow_id: workflowId }, ctx),
+		),
 	).resolves.toEqual({
 		available: false,
 		kind: null,
@@ -123,9 +133,11 @@ test('a finished run answers with its status and stored result together', async 
 		},
 	})
 	await expect(
-		packageRunResultCapability.handler(
-			{ workflow_id: workflowId },
-			{ env, callerContext: packageScopedToken() },
+		runCapabilityEffect(
+			packageRunResultCapability.handler(
+				{ workflow_id: workflowId },
+				{ env, callerContext: packageScopedToken() },
+			),
 		),
 	).resolves.toEqual({
 		available: true,
@@ -140,9 +152,11 @@ test('a finished run answers with its status and stored result together', async 
 test('a run id that is not a check or publish run answers nothing', async () => {
 	const env = setup({ run: null })
 	await expect(
-		packageRunResultCapability.handler(
-			{ workflow_id: workflowId },
-			{ env, callerContext: packageScopedToken() },
+		runCapabilityEffect(
+			packageRunResultCapability.handler(
+				{ workflow_id: workflowId },
+				{ env, callerContext: packageScopedToken() },
+			),
 		),
 	).resolves.toEqual({
 		available: false,

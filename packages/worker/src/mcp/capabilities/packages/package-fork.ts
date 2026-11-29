@@ -1,10 +1,8 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { authorizePackageCreate } from '#worker/authorization/authorize.ts'
 import { resolvePackageForkSource } from '#worker/community/package-fork-source.ts'
@@ -44,9 +42,9 @@ const resolveForkSourceRef = Effect.fn('package-fork.resolveForkSourceRef')(
 			)
 		}
 		return yield* resolvePackageForkSource(env, {
-				ownerHandle: match[1]!,
-				kodyId: match[2]!,
-			})
+			ownerHandle: match[1]!,
+			kodyId: match[2]!,
+		})
 	},
 )
 
@@ -73,13 +71,13 @@ const packageForkEffect = Effect.fn('package-fork.packageFork')(function* (
 		catch: (error) => error,
 	})
 	yield* authorizePackageCreate({
-			env: ctx.env,
-			request: ctx.callerContext.request,
-		})
+		env: ctx.env,
+		request: ctx.callerContext.request,
+	})
 	const owner = yield* resolvePackageOwnerContext(ctx.env, {
-			user,
-			request: requireMcpRequest(ctx.callerContext),
-		})
+		user,
+		request: requireMcpRequest(ctx.callerContext),
+	})
 	const expectedPackageScope = owner.ownerScope
 	const kodyId =
 		args.kody_id === undefined
@@ -96,27 +94,27 @@ const packageForkEffect = Effect.fn('package-fork.packageFork')(function* (
 		)
 	}
 	yield* reportCapabilityProgress(ctx.reportProgress, {
-			progress: 1,
-			total: 2,
-			message: 'Forking the package into your org.',
-		})
+		progress: 1,
+		total: 2,
+		message: 'Forking the package into your org.',
+	})
 	const result = yield* forkPrivatePackage({
-			env: ctx.env,
-			baseUrl: ctx.callerContext.baseUrl,
-			userId: owner.ownerUserId,
-			followerOrgId: owner.ownerUserId,
-			creatorUserId: owner.actorUserId,
-			expectedPackageScope,
-			sourcePackage,
-			reader: user,
-			kodyId,
-			actor: 'agent',
-		})
+		env: ctx.env,
+		baseUrl: ctx.callerContext.baseUrl,
+		userId: owner.ownerUserId,
+		followerOrgId: owner.ownerUserId,
+		creatorUserId: owner.actorUserId,
+		expectedPackageScope,
+		sourcePackage,
+		reader: user,
+		kodyId,
+		actor: 'agent',
+	})
 	yield* reportCapabilityProgress(ctx.reportProgress, {
-			progress: 2,
-			total: 2,
-			message: 'Fork ready as an inert source. Review, then publish.',
-		})
+		progress: 2,
+		total: 2,
+		message: 'Fork ready as an inert source. Review, then publish.',
+	})
 	return {
 		fork_id: result.forkId,
 		package_id: result.packageId,
@@ -181,6 +179,6 @@ export const packageForkCapability = defineDomainCapability(
 			next_steps: z.string(),
 			content_warning: z.string(),
 		}),
-		handler: (args, ctx) => runEdge(packageForkEffect(args, ctx)),
+		handler: (args, ctx) => packageForkEffect(args, ctx),
 	},
 )

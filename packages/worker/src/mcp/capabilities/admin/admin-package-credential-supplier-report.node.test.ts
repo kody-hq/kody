@@ -135,21 +135,19 @@ test('credential supplier report skips a failed package and advances the page cu
 		.mockReturnValueOnce(
 			Effect.succeed([savedPackage('failed'), savedPackage('next')]),
 		)
-		.mockReturnValueOnce(Effect.succeed([savedPackage('next')]))
+		.mockResolvedValueOnce([savedPackage('next')])
 	packageSourceMocks.loadPackageSourceBySourceId
 		.mockReturnValueOnce(Effect.fail(new Error('source unavailable')))
-		.mockReturnValueOnce(
-			Effect.succeed({
-				files: {
-					'package.json': JSON.stringify({
-						kody: {
-							app: { visitorNeeds: {} },
-						},
-					}),
-				},
-				source: { manifest_path: 'package.json' },
-			}),
-		)
+		.mockResolvedValueOnce({
+			files: {
+				'package.json': JSON.stringify({
+					kody: {
+						app: { visitorNeeds: {} },
+					},
+				}),
+			},
+			source: { manifest_path: 'package.json' },
+		})
 
 	const input = {
 		env: { APP_DB: {} } as Env,

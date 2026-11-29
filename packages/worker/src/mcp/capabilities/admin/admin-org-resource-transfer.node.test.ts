@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -65,7 +65,7 @@ const summary = {
 
 test('adminOrgResourceTransfer is admin-only, destructive, and audited', async () => {
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminOrgResourceTransferCapability.handler(
 				{ fromOrgId: 'org-a', toOrgId: 'org-b', mode: 'apply' },
 				createContext(['user']),
@@ -100,7 +100,7 @@ test('adminOrgResourceTransfer is admin-only, destructive, and audited', async (
 			],
 		}),
 	)
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminOrgResourceTransferCapability.handler(
 			{
 				fromOrgId: 'org-a',
@@ -167,7 +167,7 @@ test('refused and failed outcomes come back as structured results', async () => 
 			mcpConnections: [],
 		}),
 	)
-	const failed = await Effect.runPromise(
+	const failed = await runCapabilityEffect(
 		adminOrgResourceTransferCapability.handler(
 			{ fromOrgId: 'org-a', toOrgId: 'org-b', mode: 'apply' },
 			createContext(['admin']),
@@ -202,7 +202,7 @@ test('refused and failed outcomes come back as structured results', async () => 
 			mcpConnections: [],
 		}),
 	)
-	const refused = await Effect.runPromise(
+	const refused = await runCapabilityEffect(
 		adminOrgResourceTransferCapability.handler(
 			{
 				fromOrgId: 'org-a',

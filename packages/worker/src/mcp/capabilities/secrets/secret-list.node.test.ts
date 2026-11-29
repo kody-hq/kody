@@ -1,3 +1,5 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -19,7 +21,7 @@ import { secretListCapability } from './secret-list.ts'
 const mockModule = vi.hoisted(() => ({
 	getSavedPackageById: vi.fn(),
 	getCommunityForkByForkedPackageId: vi.fn(),
-	safetyWindowActive: vi.fn(async () => false),
+	safetyWindowActive: vi.fn(() => Effect.sync(() => false)),
 }))
 
 vi.mock(
@@ -95,7 +97,7 @@ const listedSecrets = [
 test('secretList matches implicit user-secret read access and still lists package secrets', async () => {
 	const listSecretsSpy = vi
 		.spyOn(secretService, 'listSecrets')
-		.mockResolvedValue(listedSecrets)
+		.mockReturnValue(Effect.succeed(listedSecrets))
 	const env = { APP_DB: {} } as Env
 	const executeContext = {
 		env,
@@ -128,7 +130,9 @@ test('secretList matches implicit user-secret read access and still lists packag
 		}),
 	}
 
-	const executeListed = await secretListCapability.handler({}, executeContext)
+	const executeListed = await runCapabilityEffect(
+		secretListCapability.handler({}, executeContext),
+	)
 	expect(executeListed.secrets.map((secret) => secret.name)).toEqual([
 		'BraveSearch',
 		'GrantedSearch',
@@ -165,9 +169,13 @@ test('secretList matches implicit user-secret read access and still lists packag
 		{ label: 'missing package', pkg: null, fork: null, names: grantedOnly },
 	]
 	for (const { label, pkg, fork, names } of packageCases) {
-		mockModule.getSavedPackageById.mockResolvedValueOnce(pkg)
-		mockModule.getCommunityForkByForkedPackageId.mockResolvedValueOnce(fork)
-		const listed = await secretListCapability.handler({}, packageContext)
+		mockModule.getSavedPackageById.mockReturnValueOnce(Effect.succeed(pkg))
+		mockModule.getCommunityForkByForkedPackageId.mockReturnValueOnce(
+			Effect.succeed(fork),
+		)
+		const listed = await runCapabilityEffect(
+			secretListCapability.handler({}, packageContext),
+		)
 		expect({
 			label,
 			names: listed.secrets.map((secret) => secret.name),
@@ -189,35 +197,39 @@ test('secretList from execute returns caller-owned package metadata with package
 		...createInMemoryUserMeterEnv().env,
 	} as Env
 	const userId = ownerIdFromStored('user-execute-list')
-	await secretService.saveSecret({
-		env,
-		userId,
-		scope: 'package',
-		name: 'discordBotToken',
-		value: 'package-only-value',
-		storageContext: {
-			sessionId: null,
-			appId: null,
-			packageId: 'pkg-discord',
-			storageId: 'pkg-discord',
-		},
-		audit: null,
-	})
-
-	const listed = await secretListCapability.handler(
-		{ scope: 'package' },
-		{
+	await runCapabilityEffect(
+		secretService.saveSecret({
 			env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://example.com',
-				user: {
-					userId: personIdFromStored('user-execute-list'),
-					email: `${userId}@example.com`,
-					displayName: userId,
-				},
-			}),
-		},
+			userId,
+			scope: 'package',
+			name: 'discordBotToken',
+			value: 'package-only-value',
+			storageContext: {
+				sessionId: null,
+				appId: null,
+				packageId: 'pkg-discord',
+				storageId: 'pkg-discord',
+			},
+			audit: null,
+		}),
+	)
+
+	const listed = await runCapabilityEffect(
+		secretListCapability.handler(
+			{ scope: 'package' },
+			{
+				env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://example.com',
+					user: {
+						userId: personIdFromStored('user-execute-list'),
+						email: `${userId}@example.com`,
+						displayName: userId,
+					},
+				}),
+			},
+		),
 	)
 
 	expect(listed.secrets).toEqual([
@@ -246,35 +258,39 @@ test('secretList package scope uses declaring-package authority like secretSet',
 	const providerPackageId = 'pkg-provider'
 	const consumerPackageId = 'pkg-consumer'
 	const secretValue = 'provider-secret-value-must-not-leak'
-	await secretService.saveSecret({
-		env,
-		userId,
-		scope: 'package',
-		name: 'providerToken',
-		value: secretValue,
-		description: 'provider owned',
-		storageContext: {
-			sessionId: null,
-			appId: null,
-			packageId: providerPackageId,
-			storageId: providerPackageId,
-		},
-		audit: null,
-	})
-	await secretService.saveSecret({
-		env,
-		userId,
-		scope: 'package',
-		name: 'consumerToken',
-		value: 'consumer-only-value',
-		storageContext: {
-			sessionId: null,
-			appId: null,
-			packageId: consumerPackageId,
-			storageId: consumerPackageId,
-		},
-		audit: null,
-	})
+	await runCapabilityEffect(
+		secretService.saveSecret({
+			env,
+			userId,
+			scope: 'package',
+			name: 'providerToken',
+			value: secretValue,
+			description: 'provider owned',
+			storageContext: {
+				sessionId: null,
+				appId: null,
+				packageId: providerPackageId,
+				storageId: providerPackageId,
+			},
+			audit: null,
+		}),
+	)
+	await runCapabilityEffect(
+		secretService.saveSecret({
+			env,
+			userId,
+			scope: 'package',
+			name: 'consumerToken',
+			value: 'consumer-only-value',
+			storageContext: {
+				sessionId: null,
+				appId: null,
+				packageId: consumerPackageId,
+				storageId: consumerPackageId,
+			},
+			audit: null,
+		}),
+	)
 
 	const consumerContext = {
 		env,
@@ -295,26 +311,28 @@ test('secretList package scope uses declaring-package authority like secretSet',
 		}),
 	}
 
-	const direct = await secretListCapability.handler(
-		{ scope: 'package' },
-		{
-			env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://example.com',
-				user: {
-					userId: personIdFromStored('user-cross-pkg-list'),
-					email: `${userId}@example.com`,
-					displayName: userId,
-				},
-				storageContext: {
-					sessionId: null,
-					appId: null,
-					packageId: providerPackageId,
-					storageId: providerPackageId,
-				},
-			}),
-		},
+	const direct = await runCapabilityEffect(
+		secretListCapability.handler(
+			{ scope: 'package' },
+			{
+				env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://example.com',
+					user: {
+						userId: personIdFromStored('user-cross-pkg-list'),
+						email: `${userId}@example.com`,
+						displayName: userId,
+					},
+					storageContext: {
+						sessionId: null,
+						appId: null,
+						packageId: providerPackageId,
+						storageId: providerPackageId,
+					},
+				}),
+			},
+		),
 	)
 	expect(direct.secrets.map((secret) => secret.name)).toEqual(['providerToken'])
 	expect(direct.secrets[0]).toMatchObject({
@@ -324,12 +342,14 @@ test('secretList package scope uses declaring-package authority like secretSet',
 	})
 	expect(JSON.stringify(direct)).not.toContain(secretValue)
 
-	const imported = await runWithSecretAuthorityScope(
-		new Set([providerPackageId, consumerPackageId]),
-		() =>
-			runWithCurrentSecretAuthority(providerPackageId, () =>
-				secretListCapability.handler({ scope: 'package' }, consumerContext),
-			),
+	const imported = await runCapabilityEffect(
+		runWithSecretAuthorityScope(
+			new Set([providerPackageId, consumerPackageId]),
+			() =>
+				runWithCurrentSecretAuthority(providerPackageId, () =>
+					secretListCapability.handler({ scope: 'package' }, consumerContext),
+				),
+		),
 	)
 	expect(imported.secrets.map((secret) => secret.name)).toEqual([
 		'providerToken',
@@ -341,12 +361,12 @@ test('secretList package scope uses declaring-package authority like secretSet',
 	})
 	expect(JSON.stringify(imported)).not.toContain(secretValue)
 
-	const forged = await runWithSecretAuthorityScope(
-		new Set([consumerPackageId]),
-		() =>
+	const forged = await runCapabilityEffect(
+		runWithSecretAuthorityScope(new Set([consumerPackageId]), () =>
 			runWithCurrentSecretAuthority(providerPackageId, () =>
 				secretListCapability.handler({ scope: 'package' }, consumerContext),
 			),
+		),
 	)
 	expect(forged.secrets.map((secret) => secret.name)).toEqual(['consumerToken'])
 	expect(forged.secrets[0]).toMatchObject({
@@ -355,9 +375,8 @@ test('secretList package scope uses declaring-package authority like secretSet',
 })
 
 test('secretList hides user secrets whose non-empty list excludes even an implicit package (#4129)', async () => {
-	const listSecretsSpy = vi
-		.spyOn(secretService, 'listSecrets')
-		.mockResolvedValue([
+	const listSecretsSpy = vi.spyOn(secretService, 'listSecrets').mockReturnValue(
+		Effect.succeed([
 			...listedSecrets,
 			secretMetadata({
 				name: 'LockedSearch',
@@ -370,7 +389,8 @@ test('secretList hides user secrets whose non-empty list excludes even an implic
 				allowedPackages: ['pkg-other'],
 				createdAt: '2026-12-01T00:00:00.000Z',
 			}),
-		])
+		]),
+	)
 	const ctx = {
 		env: { APP_DB: {} } as Env,
 		callerContext: createMcpCallerContext({
@@ -390,13 +410,15 @@ test('secretList hides user secrets whose non-empty list excludes even an implic
 		}),
 	}
 	const names = async () =>
-		(await secretListCapability.handler({}, ctx)).secrets.map(
-			(secret) => secret.name,
-		)
+		(
+			await runCapabilityEffect(secretListCapability.handler({}, ctx))
+		).secrets.map((secret) => secret.name)
 	const pkg = { ...savedPackage, createdAt: '2026-01-01T00:00:00.000Z' }
 
-	mockModule.getSavedPackageById.mockResolvedValueOnce(pkg)
-	mockModule.getCommunityForkByForkedPackageId.mockResolvedValueOnce(null)
+	mockModule.getSavedPackageById.mockReturnValueOnce(Effect.succeed(pkg))
+	mockModule.getCommunityForkByForkedPackageId.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	expect(await names()).toEqual([
 		'BraveSearch',
 		'GrantedSearch',
@@ -405,9 +427,11 @@ test('secretList hides user secrets whose non-empty list excludes even an implic
 
 	// Safety window: nothing is refused while it is open, so every locked
 	// secret stays listed.
-	mockModule.safetyWindowActive.mockResolvedValueOnce(true)
-	mockModule.getSavedPackageById.mockResolvedValue(pkg)
-	mockModule.getCommunityForkByForkedPackageId.mockResolvedValueOnce(null)
+	mockModule.safetyWindowActive.mockReturnValueOnce(Effect.succeed(true))
+	mockModule.getSavedPackageById.mockReturnValue(Effect.succeed(pkg))
+	mockModule.getCommunityForkByForkedPackageId.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	expect(await names()).toEqual([
 		'BraveSearch',
 		'GrantedSearch',

@@ -78,17 +78,17 @@ export const saveSealedTokenSecret = Effect.fn(
 	}
 	const orgId = ownerIdFromCaller(ctx.callerContext)
 	const opened = yield* openSealedTokenForSave({
-			env: ctx.env,
-			name: sealedName,
-			org: orgId,
-			binding: ctx.credentialClientBinding ?? null,
-		})
+		env: ctx.env,
+		name: sealedName,
+		org: orgId,
+		binding: ctx.credentialClientBinding ?? null,
+	})
 	const name = input.name.trim()
 	const existing = yield* readStoredCredentialPlacement({
-			db: ctx.env.APP_DB,
-			orgId,
-			name,
-		})
+		db: ctx.env.APP_DB,
+		orgId,
+		name,
+	})
 	if (input.loginExchange) {
 		return yield* saveSealedRefreshTokenLogin(ctx, {
 			...input,
@@ -128,60 +128,60 @@ export const saveSealedTokenSecret = Effect.fn(
 		)
 	}
 	const saved = yield* saveSecret({
-			env: ctx.env,
-			audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-			userId: orgId,
-			userEmail: input.userEmail,
-			scope: 'user',
-			name,
-			value: opened.value,
-			description: input.description ?? '',
-			expiresAt: input.expiresAt,
-			storageContext: input.storageContext,
-			baseUrl: ctx.callerContext.baseUrl,
-			credential: {
-				kind: 'secret',
-				allowedHosts: hosts,
-				configJson: null,
-				provider: existing?.provider ?? null,
-				injectJson: JSON.stringify(existing?.inject ?? defaultCredentialInject),
-				placementJson: serializeCredentialFillPlacement(placement),
-				audit: {
-					writer: orgAuditWriterFromRequest(
-						ctx.env,
-						requireMcpRequest(ctx.callerContext),
-					),
-					event: (credentialId) => ({
-						orgId,
-						action: 'credential.kind_set',
-						resourceType: 'credential',
-						resourceId: credentialId,
-						details: {
-							kind: { before: existing?.kind ?? null, after: 'secret' },
-							hosts: {
-								before: existing?.allowedHosts ?? null,
-								after: hosts,
-							},
-							placement: {
-								before: existing?.placement ?? null,
-								after: placement,
-							},
-							savedFrom: 'sealed_token',
+		env: ctx.env,
+		audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+		userId: orgId,
+		userEmail: input.userEmail,
+		scope: 'user',
+		name,
+		value: opened.value,
+		description: input.description ?? '',
+		expiresAt: input.expiresAt,
+		storageContext: input.storageContext,
+		baseUrl: ctx.callerContext.baseUrl,
+		credential: {
+			kind: 'secret',
+			allowedHosts: hosts,
+			configJson: null,
+			provider: existing?.provider ?? null,
+			injectJson: JSON.stringify(existing?.inject ?? defaultCredentialInject),
+			placementJson: serializeCredentialFillPlacement(placement),
+			audit: {
+				writer: orgAuditWriterFromRequest(
+					ctx.env,
+					requireMcpRequest(ctx.callerContext),
+				),
+				event: (credentialId) => ({
+					orgId,
+					action: 'credential.kind_set',
+					resourceType: 'credential',
+					resourceId: credentialId,
+					details: {
+						kind: { before: existing?.kind ?? null, after: 'secret' },
+						hosts: {
+							before: existing?.allowedHosts ?? null,
+							after: hosts,
 						},
-					}),
-				},
+						placement: {
+							before: existing?.placement ?? null,
+							after: placement,
+						},
+						savedFrom: 'sealed_token',
+					},
+				}),
 			},
-			...(existing
-				? {}
-				: {
-						fillPlacementOptInOnInsert: {
-							query: false,
-							path: false,
-							body: true,
-						},
-						fillPlacementOptInSource: 'sealed_token' as const,
-					}),
-		})
+		},
+		...(existing
+			? {}
+			: {
+					fillPlacementOptInOnInsert: {
+						query: false,
+						path: false,
+						body: true,
+					},
+					fillPlacementOptInSource: 'sealed_token' as const,
+				}),
+	})
 	return {
 		saved,
 		report: {
@@ -208,8 +208,8 @@ const saveSealedRefreshTokenLogin = Effect.fn(
 	input: {
 		name: string
 		orgId: ReturnType<typeof ownerIdFromCaller>
-		opened: Awaited<ReturnType<typeof openSealedTokenForSave>>
-		existing: Awaited<ReturnType<typeof readStoredCredentialPlacement>>
+		opened: Effect.Success<ReturnType<typeof openSealedTokenForSave>>
+		existing: Effect.Success<ReturnType<typeof readStoredCredentialPlacement>>
 		loginExchange: z.infer<typeof loginExchangeSchema>
 		description?: string
 		expiresAt?: string | null
@@ -258,52 +258,52 @@ const saveSealedRefreshTokenLogin = Effect.fn(
 		? existing.placement
 		: defaultNewCredentialFillPlacement
 	const saved = yield* saveSecret({
-			env: ctx.env,
-			audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-			userId: orgId,
-			userEmail: input.userEmail,
-			scope: 'user',
-			name,
-			value: JSON.stringify({ [field]: opened.value }),
-			description: input.description ?? '',
-			expiresAt: input.expiresAt,
-			storageContext: input.storageContext,
-			baseUrl: ctx.callerContext.baseUrl,
-			credential: {
-				kind: 'login',
-				allowedHosts: hosts,
-				configJson: JSON.stringify(loginExchange),
-				provider: existing?.provider ?? null,
-				injectJson: JSON.stringify(inject),
-				placementJson: serializeCredentialFillPlacement(placement),
-				audit: {
-					writer: orgAuditWriterFromRequest(
-						ctx.env,
-						requireMcpRequest(ctx.callerContext),
-					),
-					event: (credentialId) => ({
-						orgId,
-						action: 'credential.kind_set',
-						resourceType: 'credential',
-						resourceId: credentialId,
-						details: {
-							kind: { before: existing?.kind ?? null, after: 'login' },
-							hosts: {
-								before: existing?.allowedHosts ?? null,
-								after: hosts,
-							},
-							loginExchangeHost: {
-								before: existing?.loginExchange
-									? new URL(existing.loginExchange.url).host
-									: null,
-								after: new URL(loginExchange.url).host,
-							},
-							savedFrom: 'sealed_token',
+		env: ctx.env,
+		audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+		userId: orgId,
+		userEmail: input.userEmail,
+		scope: 'user',
+		name,
+		value: JSON.stringify({ [field]: opened.value }),
+		description: input.description ?? '',
+		expiresAt: input.expiresAt,
+		storageContext: input.storageContext,
+		baseUrl: ctx.callerContext.baseUrl,
+		credential: {
+			kind: 'login',
+			allowedHosts: hosts,
+			configJson: JSON.stringify(loginExchange),
+			provider: existing?.provider ?? null,
+			injectJson: JSON.stringify(inject),
+			placementJson: serializeCredentialFillPlacement(placement),
+			audit: {
+				writer: orgAuditWriterFromRequest(
+					ctx.env,
+					requireMcpRequest(ctx.callerContext),
+				),
+				event: (credentialId) => ({
+					orgId,
+					action: 'credential.kind_set',
+					resourceType: 'credential',
+					resourceId: credentialId,
+					details: {
+						kind: { before: existing?.kind ?? null, after: 'login' },
+						hosts: {
+							before: existing?.allowedHosts ?? null,
+							after: hosts,
 						},
-					}),
-				},
+						loginExchangeHost: {
+							before: existing?.loginExchange
+								? new URL(existing.loginExchange.url).host
+								: null,
+							after: new URL(loginExchange.url).host,
+						},
+						savedFrom: 'sealed_token',
+					},
+				}),
 			},
-		})
+		},
+	})
 	return {
 		saved,
 		report: {

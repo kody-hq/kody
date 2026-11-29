@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as AuditLog from '#worker/audit-log.ts'
@@ -9,10 +10,7 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 const mocks = vi.hoisted(() => ({
 	restoreOrg: vi.fn(),
 	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
-		Effect.succeed({
-			persisted: false,
-			failedSinks: [],
-		}),
+		Effect.succeed({ persisted: false, failedSinks: [] }),
 	),
 }))
 
@@ -50,7 +48,7 @@ test('adminOrgRestore maps org_restore_race to a caller error', async () => {
 	}))
 	mocks.restoreOrg.mockReturnValue(Effect.fail(new Error('org_restore_race')))
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminOrgRestoreCapability.handler({ org_id: orgId, reason }, {
 				env: { APP_DB: { prepare } } as unknown as Env,
 				callerContext: createMcpCallerContext({

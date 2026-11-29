@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -14,10 +15,7 @@ import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 
 const mockModule = vi.hoisted(() => ({
 	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
-		Effect.succeed({
-			persisted: false,
-			failedSinks: [],
-		}),
+		Effect.succeed({ persisted: false, failedSinks: [] }),
 	),
 }))
 
@@ -105,7 +103,7 @@ test('adminUserMeterParity returns null for missing users and omits lease secret
 		}),
 	}
 
-	const missing = await Effect.runPromise(
+	const missing = await runCapabilityEffect(
 		adminUserMeterParityCapability.handler(
 			{
 				stable_user_id: testStableUserIdFromEmail('missing@example.com'),
@@ -122,7 +120,7 @@ test('adminUserMeterParity returns null for missing users and omits lease secret
 		}),
 	)
 
-	const present = await Effect.runPromise(
+	const present = await runCapabilityEffect(
 		adminUserMeterParityCapability.handler(
 			{ stable_user_id: stableUserId },
 			ctx,

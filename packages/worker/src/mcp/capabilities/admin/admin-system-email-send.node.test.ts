@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -9,10 +10,7 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 
 const mockModule = vi.hoisted(() => ({
 	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
-		Effect.succeed({
-			persisted: false,
-			failedSinks: [],
-		}),
+		Effect.succeed({ persisted: false, failedSinks: [] }),
 	),
 	sendSystemEmail: vi.fn(),
 }))
@@ -71,7 +69,7 @@ test('adminSystemEmailSend is admin-gated, validates input, and audits a redacte
 	const ctx = createAdminCtx()
 	mockModule.sendSystemEmail.mockClear()
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminSystemEmailSendCapability.handler(
 				{
 					to: 'reporter@example.com',
@@ -84,7 +82,7 @@ test('adminSystemEmailSend is admin-gated, validates input, and audits a redacte
 	).rejects.toThrow(/lacks required role/)
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminSystemEmailSendCapability.handler(
 				{ to: 'reporter@example.com', subject: 'No body' },
 				ctx,
@@ -93,7 +91,7 @@ test('adminSystemEmailSend is admin-gated, validates input, and audits a redacte
 	).rejects.toThrow(/text/iu)
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminSystemEmailSendCapability.handler(
 				{
 					to: Array.from({ length: 6 }, (_, index) => `r${index}@example.com`),
@@ -114,7 +112,7 @@ test('adminSystemEmailSend is admin-gated, validates input, and audits a redacte
 		}),
 	)
 
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminSystemEmailSendCapability.handler(
 			{
 				to: 'reporter@example.com',

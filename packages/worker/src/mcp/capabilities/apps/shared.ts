@@ -45,7 +45,9 @@ export const sessionBroadcastOutputSchema = z.object({
 
 export type PackageRealtimeContext = {
 	user: ReturnType<typeof requireMcpUser>
-	savedPackage: NonNullable<Awaited<ReturnType<typeof getSavedPackageById>>>
+	savedPackage: NonNullable<
+		Effect.Success<ReturnType<typeof getSavedPackageById>>
+	>
 	realtime: Effect.Success<ReturnType<typeof createPackageRealtimeClient>>
 }
 
@@ -88,9 +90,9 @@ export const requirePackageRealtimeContext: (input: {
 	const ownerOrgId =
 		input.callerContext.request?.org.id ?? personalOrgIdForPerson(user)
 	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
-			userId: ownerOrgId,
-			packageId,
-		})
+		userId: ownerOrgId,
+		packageId,
+	})
 	if (!savedPackage || !savedPackage.hasApp) {
 		return yield* Effect.fail(
 			new McpCallerError(

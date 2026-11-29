@@ -1,10 +1,8 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { showBuildOrigin } from '#worker/publish-offload/policy.ts'
 import { getCommittedPublishBuildOrigin } from '#worker/publish-offload/store.ts'
 import { z } from 'zod'
@@ -68,24 +66,27 @@ const packageGetEffect = Effect.fn('get-package.packageGet')(function* (
 		catch: (error) => error,
 	})
 	const owner = yield* resolvePackageOwnerContext(ctx.env, {
-			user,
-			request,
-		})
-	const loadedRecord = yield* getSavedPackageWithCommunityProvenanceById(ctx.env.APP_DB, {
-				userId: owner.ownerUserId,
-				packageId: args.package_id,
-			})
+		user,
+		request,
+	})
+	const loadedRecord = yield* getSavedPackageWithCommunityProvenanceById(
+		ctx.env.APP_DB,
+		{
+			userId: owner.ownerUserId,
+			packageId: args.package_id,
+		},
+	)
 	const [saved] = loadedRecord
 		? yield* applySavedPackageForkListingAncestry({
-					env: ctx.env,
-					records: [loadedRecord],
-				})
+				env: ctx.env,
+				records: [loadedRecord],
+			})
 		: [null]
 	if (!saved) {
 		const plainRepo = yield* findPlainRepoPromotionHint(ctx.env.APP_DB, {
-				userId: owner.ownerUserId,
-				packageIdOrKodyId: args.package_id,
-			})
+			userId: owner.ownerUserId,
+			packageIdOrKodyId: args.package_id,
+		})
 		if (plainRepo) {
 			return yield* Effect.fail(
 				new McpCallerError(
@@ -93,10 +94,13 @@ const packageGetEffect = Effect.fn('get-package.packageGet')(function* (
 				),
 			)
 		}
-		const pendingFork = yield* findPendingCommunityForkForLookup(ctx.env.APP_DB, {
+		const pendingFork = yield* findPendingCommunityForkForLookup(
+			ctx.env.APP_DB,
+			{
 				forkerUserId: owner.ownerUserId,
 				packageIdOrKodyId: args.package_id,
-			})
+			},
+		)
 		if (pendingFork) {
 			return yield* Effect.fail(
 				new McpCallerError(
@@ -112,10 +116,10 @@ const packageGetEffect = Effect.fn('get-package.packageGet')(function* (
 		)
 	}
 	yield* authorize(
-			{ env: ctx.env, request },
-			'package:read',
-			packageResource(saved),
-		)
+		{ env: ctx.env, request },
+		'package:read',
+		packageResource(saved),
+	)
 	// A held publish is not live, so the record describes the serving
 	// commit and names the held one beside it.
 	const held =
@@ -124,22 +128,24 @@ const packageGetEffect = Effect.fn('get-package.packageGet')(function* (
 					yield* getEntitySourceById(ctx.env.APP_DB, saved.sourceId),
 				)
 			: null
-	const loaded = yield* (held ? loadServingPackageSourceBySourceId : loadPackageSourceBySourceId)({
-			env: ctx.env,
-			baseUrl: ctx.callerContext.baseUrl,
-			userId: owner.ownerUserId,
-			sourceId: saved.sourceId,
-		})
+	const loaded = yield* (
+		held ? loadServingPackageSourceBySourceId : loadPackageSourceBySourceId
+	)({
+		env: ctx.env,
+		baseUrl: ctx.callerContext.baseUrl,
+		userId: owner.ownerUserId,
+		sourceId: saved.sourceId,
+	})
 	// An approval can land between the two reads: trust the loaded row.
 	const servingCommit = servingCommitForSource(loaded.source)
 	const showHeld =
 		held !== null &&
 		servingCommit === held.servingCommit &&
 		(yield* authorize(
-				{ env: ctx.env, request },
-				'package:write',
-				packageResource(saved),
-			).pipe(
+			{ env: ctx.env, request },
+			'package:write',
+			packageResource(saved),
+		).pipe(
 			Effect.match({
 				onSuccess: () => true,
 				onFailure: (error: unknown) => {
@@ -153,48 +159,48 @@ const packageGetEffect = Effect.fn('get-package.packageGet')(function* (
 		parser: yield* loadModuleSourceParser(),
 	})
 	const packageSecretsById = yield* listPackageSecretsByPackageIds({
-				env: ctx.env,
-				userId: owner.ownerUserId,
-				packageIds: [saved.id],
-			})
+		env: ctx.env,
+		userId: owner.ownerUserId,
+		packageIds: [saved.id],
+	})
 	const packageSecrets = (packageSecretsById.get(saved.id) ?? []).map(
 		(secret) => toSecretCapabilityOutput(secret),
 	)
 	const suppliersEnabled = yield* isPackageCredentialSuppliersEnabled({
-				db: ctx.env.APP_DB,
-				orgId: owner.ownerUserId,
-				request,
-			}).pipe(Effect.catch(() => Effect.succeed(false)))
+		db: ctx.env.APP_DB,
+		orgId: owner.ownerUserId,
+		request,
+	}).pipe(Effect.catch(() => Effect.succeed(false)))
 	const credentialNeeds = yield* describePackageCredentialNeeds({
-			env: ctx.env,
-			request,
-			ownerUserId: owner.ownerUserId,
-			sourceId: saved.sourceId,
-			packageId: saved.id,
-			supplierSemanticsEnabled: suppliersEnabled,
-			...(held ? { source: loaded.source } : {}),
-		})
+		env: ctx.env,
+		request,
+		ownerUserId: owner.ownerUserId,
+		sourceId: saved.sourceId,
+		packageId: saved.id,
+		supplierSemanticsEnabled: suppliersEnabled,
+		...(held ? { source: loaded.source } : {}),
+	})
 	const publishedCommit = loaded.source.published_commit ?? null
 	const outsideBuild = showBuildOrigin
 		? yield* getCommittedPublishBuildOrigin({
-					db: ctx.env.APP_DB,
-					sourceId: saved.sourceId,
-					commit: publishedCommit,
-				})
+				db: ctx.env.APP_DB,
+				sourceId: saved.sourceId,
+				commit: publishedCommit,
+			})
 		: null
 	// Informational only: a failed read must not fail packageGet.
 	const provenanceArtifacts = publishedCommit
 		? yield* listPublishedBundleArtifactProvenance(ctx.env.APP_DB, {
-					userId: owner.ownerUserId,
-					sourceId: saved.sourceId,
-					publishedCommit,
-				}).pipe(Effect.catch(() => Effect.succeed([])))
+				userId: owner.ownerUserId,
+				sourceId: saved.sourceId,
+				publishedCommit,
+			}).pipe(Effect.catch(() => Effect.succeed([])))
 		: []
 	const runsAs = saved.hasApp
 		? yield* loadPackageAppRunsAs({
-					env: ctx.env,
-					scope: { orgId: owner.ownerUserId, packageId: saved.id },
-				}).pipe(
+				env: ctx.env,
+				scope: { orgId: owner.ownerUserId, packageId: saved.id },
+			}).pipe(
 				Effect.catch((error: unknown) =>
 					Effect.sync(() => {
 						console.warn(
@@ -321,6 +327,6 @@ export const getPackageCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: packageGetInputSchema,
 		outputSchema: packageDetailSchema,
-		handler: (args, ctx) => runEdge(packageGetEffect(args, ctx)),
+		handler: (args, ctx) => packageGetEffect(args, ctx),
 	},
 )

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -105,16 +106,18 @@ test('emailReply gates unverified accounts, surfaces failed delivery, and forwar
 	expect(mocks.sendOutboundEmail).not.toHaveBeenCalled()
 
 	mocks.getMessage.mockResolvedValue(inboundMessage)
-	mocks.sendOutboundEmail.mockResolvedValue({
-		status: 'failed',
-		error: 'Invalid email address: Invalid input',
-		providerMessageId: null,
-		message: outboundMessage({
-			id: 'outbound-1',
-			processingStatus: 'failed',
+	mocks.sendOutboundEmail.mockReturnValue(
+		Effect.succeed({
+			status: 'failed',
 			error: 'Invalid email address: Invalid input',
+			providerMessageId: null,
+			message: outboundMessage({
+				id: 'outbound-1',
+				processingStatus: 'failed',
+				error: 'Invalid email address: Invalid input',
+			}),
 		}),
-	})
+	)
 
 	await expect(
 		runCapabilityEffect(
@@ -143,17 +146,19 @@ test('emailReply gates unverified accounts, surfaces failed delivery, and forwar
 		}),
 	)
 
-	mocks.sendOutboundEmail.mockResolvedValue({
-		status: 'sent',
-		error: null,
-		providerMessageId: 'provider-1',
-		message: outboundMessage({
-			id: 'outbound-2',
-			processingStatus: 'sent',
+	mocks.sendOutboundEmail.mockReturnValue(
+		Effect.succeed({
+			status: 'sent',
+			error: null,
 			providerMessageId: 'provider-1',
-			sentAt: '2026-05-13T07:30:16.000Z',
+			message: outboundMessage({
+				id: 'outbound-2',
+				processingStatus: 'sent',
+				providerMessageId: 'provider-1',
+				sentAt: '2026-05-13T07:30:16.000Z',
+			}),
 		}),
-	})
+	)
 
 	await runCapabilityEffect(
 		emailReplyCapability.handler(
@@ -191,17 +196,19 @@ test('emailReply forwards an explicit from alias and dedupes References', async 
 		...inboundMessage,
 		references: ['<root@example.com>', '<inbound@example.com>'],
 	})
-	mocks.sendOutboundEmail.mockResolvedValue({
-		status: 'sent',
-		error: null,
-		providerMessageId: 'provider-3',
-		message: outboundMessage({
-			id: 'outbound-3',
-			processingStatus: 'sent',
+	mocks.sendOutboundEmail.mockReturnValue(
+		Effect.succeed({
+			status: 'sent',
+			error: null,
 			providerMessageId: 'provider-3',
-			sentAt: '2026-05-13T07:30:16.000Z',
+			message: outboundMessage({
+				id: 'outbound-3',
+				processingStatus: 'sent',
+				providerMessageId: 'provider-3',
+				sentAt: '2026-05-13T07:30:16.000Z',
+			}),
 		}),
-	})
+	)
 	await runCapabilityEffect(
 		emailReplyCapability.handler(
 			{
@@ -235,19 +242,21 @@ test('emailReply forwards an explicit from alias and dedupes References', async 
 
 test('emailReply reply_all forwards drop_recipients and returns the recorded Cc', async () => {
 	mocks.getMessage.mockResolvedValue(inboundMessage)
-	mocks.sendOutboundEmail.mockResolvedValue({
-		status: 'sent',
-		error: null,
-		providerMessageId: 'provider-4',
-		message: outboundMessage({
-			id: 'outbound-4',
-			toAddresses: ['sender@example.com', 'dan@example.com'],
-			ccAddresses: ['carol@example.com'],
-			processingStatus: 'sent',
+	mocks.sendOutboundEmail.mockReturnValue(
+		Effect.succeed({
+			status: 'sent',
+			error: null,
 			providerMessageId: 'provider-4',
-			sentAt: '2026-05-13T07:30:16.000Z',
+			message: outboundMessage({
+				id: 'outbound-4',
+				toAddresses: ['sender@example.com', 'dan@example.com'],
+				ccAddresses: ['carol@example.com'],
+				processingStatus: 'sent',
+				providerMessageId: 'provider-4',
+				sentAt: '2026-05-13T07:30:16.000Z',
+			}),
 		}),
-	})
+	)
 	const result = await runCapabilityEffect(
 		emailReplyCapability.handler(
 			{

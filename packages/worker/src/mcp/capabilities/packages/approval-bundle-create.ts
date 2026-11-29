@@ -1,11 +1,9 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import {
 	ApprovalBundleError,
@@ -72,11 +70,11 @@ const approvalBundleCreateEffect = Effect.fn(
 	const viewer = approvalViewerForCaller(ctx, 'create approval bundles')
 	return yield* Effect.gen(function* () {
 		const created = yield* createApprovalBundle({
-				viewer,
-				items: args.items ? readItemKeys(args.items) : undefined,
-				filter: { types: args.types, packages: args.packages },
-				note: args.note ?? null,
-			})
+			viewer,
+			items: args.items ? readItemKeys(args.items) : undefined,
+			filter: { types: args.types, packages: args.packages },
+			note: args.note ?? null,
+		})
 		return {
 			bundleId: created.bundle.id,
 			url: created.url,
@@ -128,6 +126,6 @@ export const approvalBundleCreateCapability = defineDomainCapability(
 				.describe('Requested keys not waiting on the person, left out.'),
 			message: z.string(),
 		}),
-		handler: (args, ctx) => runEdge(approvalBundleCreateEffect(args, ctx)),
+		handler: (args, ctx) => approvalBundleCreateEffect(args, ctx),
 	},
 )

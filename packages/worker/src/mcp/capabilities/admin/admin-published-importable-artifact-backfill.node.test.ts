@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -44,7 +44,7 @@ function createContext(roles: Array<string>) {
 
 test('admin published importable artifact backfill enforces admin and defaults to dry-run', async () => {
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPublishedImportableArtifactBackfillCapability.handler(
 				{},
 				createContext(['user']),
@@ -78,7 +78,7 @@ test('admin published importable artifact backfill enforces admin and defaults t
 		}),
 	)
 
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminPublishedImportableArtifactBackfillCapability.handler(
 			{},
 			createContext(['admin']),

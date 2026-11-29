@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -94,19 +95,25 @@ const savedPackage = {
 }
 
 function mockAdoptLookup(packageId = 'pkg-1') {
-	mocks.getSavedPackageById.mockResolvedValue({
-		...savedPackage,
-		id: packageId,
-	})
-	mocks.resolveSavedPackageRef.mockResolvedValue({
-		...savedPackage,
-		id: packageId,
-	})
-	mocks.authorize.mockResolvedValue(undefined)
-	mocks.inspectCommunityForkAdoption.mockResolvedValue({
-		...unadoptedState,
-		packageId,
-	})
+	mocks.getSavedPackageById.mockReturnValue(
+		Effect.succeed({
+			...savedPackage,
+			id: packageId,
+		}),
+	)
+	mocks.resolveSavedPackageRef.mockReturnValue(
+		Effect.succeed({
+			...savedPackage,
+			id: packageId,
+		}),
+	)
+	mocks.authorize.mockReturnValue(Effect.succeed(undefined))
+	mocks.inspectCommunityForkAdoption.mockReturnValue(
+		Effect.succeed({
+			...unadoptedState,
+			packageId,
+		}),
+	)
 }
 
 test('communityForkAdopt returns a website adoption link and never adopts', async () => {
@@ -147,10 +154,12 @@ test('communityForkAdopt returns a website adoption link and never adopts', asyn
 	expect(inspectOrder).toBeDefined()
 	expect(authorizeOrder!).toBeLessThan(inspectOrder!)
 
-	mocks.inspectCommunityForkAdoption.mockResolvedValueOnce({
-		...unadoptedState,
-		adoptedAt: '2026-07-21T12:00:00.000Z',
-	})
+	mocks.inspectCommunityForkAdoption.mockReturnValueOnce(
+		Effect.succeed({
+			...unadoptedState,
+			adoptedAt: '2026-07-21T12:00:00.000Z',
+		}),
+	)
 	await expect(
 		runCapabilityEffect(
 			communityForkAdoptCapability.handler(
@@ -165,9 +174,11 @@ test('communityForkAdopt returns a website adoption link and never adopts', asyn
 	})
 	expect(mocks.resolveSavedPackageRef).toHaveBeenCalled()
 
-	mocks.inspectCommunityForkAdoption.mockRejectedValueOnce(
-		new CommunityActionError(
-			'Package "demo" is already self-authored; adoption is not needed.',
+	mocks.inspectCommunityForkAdoption.mockReturnValueOnce(
+		Effect.fail(
+			new CommunityActionError(
+				'Package "demo" is already self-authored; adoption is not needed.',
+			),
 		),
 	)
 	await expect(

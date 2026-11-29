@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as AuditLog from '#worker/audit-log.ts'
@@ -8,10 +9,7 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 
 const mockModule = vi.hoisted(() => ({
 	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
-		Effect.succeed({
-			persisted: false,
-			failedSinks: [],
-		}),
+		Effect.succeed({ persisted: false, failedSinks: [] }),
 	),
 	inspectRunLogSqlBilling: vi.fn(),
 	loadAdminUserByTarget: vi.fn(),
@@ -118,7 +116,7 @@ function createCtx(roles: Array<'admin' | 'user'>) {
 test('adminRunLogSqlBilling is admin-only and returns content-free schema stats', async () => {
 	const userCtx = createCtx(['user'])
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminRunLogSqlBillingCapability.handler(
 				{ username: 'kentcdodds' },
 				userCtx,
@@ -129,7 +127,7 @@ test('adminRunLogSqlBilling is admin-only and returns content-free schema stats'
 
 	const ctx = createCtx(['admin'])
 	mockModule.loadAdminUserByTarget.mockReturnValueOnce(Effect.succeed(null))
-	const missing = await Effect.runPromise(
+	const missing = await runCapabilityEffect(
 		adminRunLogSqlBillingCapability.handler({ username: 'missing' }, ctx),
 	)
 	expect(missing).toEqual({ report: null })
@@ -152,7 +150,7 @@ test('adminRunLogSqlBilling is admin-only and returns content-free schema stats'
 	mockModule.inspectRunLogSqlBilling.mockReturnValueOnce(
 		Effect.succeed(inspectionFixture()),
 	)
-	const present = await Effect.runPromise(
+	const present = await runCapabilityEffect(
 		adminRunLogSqlBillingCapability.handler({ username: 'kentcdodds' }, ctx),
 	)
 	expect(mockModule.loadAdminUserByTarget).toHaveBeenCalledWith(

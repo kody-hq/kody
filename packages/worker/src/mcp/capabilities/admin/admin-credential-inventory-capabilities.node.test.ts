@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -133,7 +133,7 @@ function createContext(roles: Array<string>) {
 
 test('credential inventory scan is admin-only and returns the report once the run completes', async () => {
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminCredentialInventoryScanCapability.handler(
 				{},
 				createContext(['user']),
@@ -155,7 +155,7 @@ test('credential inventory scan is admin-only and returns the report once the ru
 			page: { scanned: 25, unpublished: 0, failed: 0 },
 		}),
 	)
-	const page = await Effect.runPromise(
+	const page = await runCapabilityEffect(
 		adminCredentialInventoryScanCapability.handler(
 			{},
 			createContext(['admin']),
@@ -185,7 +185,7 @@ test('credential inventory scan is admin-only and returns the report once the ru
 			report: fullReport,
 		}),
 	)
-	const last = await Effect.runPromise(
+	const last = await runCapabilityEffect(
 		adminCredentialInventoryScanCapability.handler(
 			{ runId: 'run-1' },
 			createContext(['admin']),
@@ -201,7 +201,7 @@ test('credential inventory scan is admin-only and returns the report once the ru
 
 test('credential backfill is admin-only and defaults to a dry run', async () => {
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminCredentialBackfillCapability.handler(
 				{ runId: 'run-1' },
 				createContext(['user']),
@@ -228,21 +228,21 @@ test('credential backfill is admin-only and defaults to a dry run', async () => 
 	}
 	mocks.runCredentialBackfill.mockImplementation(
 		(input: { runId: string; dryRun: boolean }) =>
-			Effect.succeed({
+			Effect.sync(() => ({
 				runId: input.runId,
 				dryRun: input.dryRun,
 				counts,
 				writtenRows: 0,
-			}),
+			})),
 	)
-	const dryRun = await Effect.runPromise(
+	const dryRun = await runCapabilityEffect(
 		adminCredentialBackfillCapability.handler(
 			{ runId: 'run-1' },
 			createContext(['admin']),
 		),
 	)
 	expect(dryRun.dryRun).toBe(true)
-	const applied = await Effect.runPromise(
+	const applied = await runCapabilityEffect(
 		adminCredentialBackfillCapability.handler(
 			{ runId: 'run-1', dryRun: false },
 			createContext(['admin']),

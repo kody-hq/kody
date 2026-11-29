@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -109,7 +110,7 @@ function createExecuteContext() {
 
 test('locked MCP server honors stamp packageId from package-via-execute and denies bare execute', async () => {
 	mocks.callTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
-	mocks.assertCanUseMcpServer.mockResolvedValue(undefined)
+	mocks.assertCanUseMcpServer.mockReturnValue(Effect.succeed(undefined))
 
 	const synthesized = synthesizeMcpServerToolDomain({
 		ref,
@@ -142,9 +143,11 @@ test('locked MCP server honors stamp packageId from package-via-execute and deni
 	)
 
 	const usageUrl = 'https://example.com/account/mcp-servers/server-notion'
-	mocks.assertCanUseMcpServer.mockRejectedValueOnce(
-		new McpServerPackageAccessDeniedError(
-			`MCP server "notion" is limited to specific packages and cannot be used from execute. Approve a package at ${usageUrl}, or switch the server back to any context.`,
+	mocks.assertCanUseMcpServer.mockReturnValueOnce(
+		Effect.fail(
+			new McpServerPackageAccessDeniedError(
+				`MCP server "notion" is limited to specific packages and cannot be used from execute. Approve a package at ${usageUrl}, or switch the server back to any context.`,
+			),
 		),
 	)
 	const denied = await runCapabilityEffect(capability!.handler({}, ctx)).then(
@@ -160,7 +163,7 @@ test('dispatcher restores grant set after ALS gap so secret-free package stamp r
 	// Production gap: sandbox → ToolDispatcher RPC drops host ALS. #2792's
 	// host-only ALS injection test stayed green while package-via-execute failed.
 	mocks.callTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
-	mocks.assertCanUseMcpServer.mockResolvedValue(undefined)
+	mocks.assertCanUseMcpServer.mockReturnValue(Effect.succeed(undefined))
 
 	const synthesized = synthesizeMcpServerToolDomain({
 		ref,
@@ -224,7 +227,7 @@ test('dispatcher restores grant set after ALS gap so secret-free package stamp r
 
 	// Bare execute: no stamp → packageId null (lock deny at assertCanUseMcpServer).
 	mocks.assertCanUseMcpServer.mockClear()
-	mocks.assertCanUseMcpServer.mockResolvedValue(undefined)
+	mocks.assertCanUseMcpServer.mockReturnValue(Effect.succeed(undefined))
 	await parseCall(kodyDispatcher.call('invokeLockedMcp', JSON.stringify({})))
 	expect(mocks.assertCanUseMcpServer).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -279,31 +282,33 @@ test('dispatcher restores grant set after ALS gap so secret-free package stamp r
 
 test('a stamped package cannot call an undeclared MCP server capability', async () => {
 	mocks.callTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
-	mocks.assertCanUseMcpServer.mockResolvedValue(undefined)
+	mocks.assertCanUseMcpServer.mockReturnValue(Effect.succeed(undefined))
 	const stamp = vi
 		.spyOn(stampPresence, 'packageCarriesCredentialStamp')
-		.mockResolvedValue(true)
-	vi.spyOn(packageRepo, 'getSavedPackageByIdInAnyOrg').mockResolvedValue({
-		id: approvedPackageId,
-		userId: personIdFromStored('user-alice'),
-		name: '@alice/notion',
-		kodyId: 'notion',
-		description: 'test',
-		tags: [],
-		searchText: null,
-		sourceId: 'source',
-		hasApp: false,
-		hasSkills: false,
-		hidden: false,
-		isPrivate: true,
-		isInternetVisible: false,
-		lockedAt: null,
-		createdAt: '2026-10-16T00:00:00.000Z',
-		updatedAt: '2026-10-16T00:00:00.000Z',
-	} as unknown as SavedPackageRecord)
+		.mockReturnValue(Effect.succeed(true))
+	vi.spyOn(packageRepo, 'getSavedPackageByIdInAnyOrg').mockReturnValue(
+		Effect.succeed({
+			id: approvedPackageId,
+			userId: personIdFromStored('user-alice'),
+			name: '@alice/notion',
+			kodyId: 'notion',
+			description: 'test',
+			tags: [],
+			searchText: null,
+			sourceId: 'source',
+			hasApp: false,
+			hasSkills: false,
+			hidden: false,
+			isPrivate: true,
+			isInternetVisible: false,
+			lockedAt: null,
+			createdAt: '2026-10-16T00:00:00.000Z',
+			updatedAt: '2026-10-16T00:00:00.000Z',
+		} as unknown as SavedPackageRecord),
+	)
 	const needs = vi
 		.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
-		.mockResolvedValue([])
+		.mockReturnValue(Effect.succeed([]))
 	try {
 		const synthesized = synthesizeMcpServerToolDomain({
 			ref,
@@ -328,15 +333,17 @@ test('a stamped package cannot call an undeclared MCP server capability', async 
 		})
 		expect(mocks.callTool).not.toHaveBeenCalled()
 
-		needs.mockResolvedValue([
-			{
-				key: 'notion',
-				kind: 'mcp',
-				provider: 'notion',
-				description: 'Notion',
-				multiple: false,
-			},
-		])
+		needs.mockReturnValue(
+			Effect.succeed([
+				{
+					key: 'notion',
+					kind: 'mcp',
+					provider: 'notion',
+					description: 'Notion',
+					multiple: false,
+				},
+			]),
+		)
 		const allowed = createExecuteContext()
 		await runWithSecretAuthorityScope(new Set([approvedPackageId]), () =>
 			runWithCurrentSecretAuthority(approvedPackageId, () =>
@@ -352,28 +359,32 @@ test('a stamped package cannot call an undeclared MCP server capability', async 
 
 test('a local kody.mcp hop acts as its claimed package binding; no binding stays no package', async () => {
 	mocks.callTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
-	mocks.assertCanUseMcpServer.mockResolvedValue(undefined)
+	mocks.assertCanUseMcpServer.mockReturnValue(Effect.succeed(undefined))
 	const stamp = vi
 		.spyOn(stampPresence, 'packageCarriesCredentialStamp')
-		.mockResolvedValue(true)
-	vi.spyOn(packageRepo, 'getSavedPackageByIdInAnyOrg').mockResolvedValue({
-		id: approvedPackageId,
-		userId: personIdFromStored('user-alice'),
-		name: '@alice/notion',
-		kodyId: 'notion',
-		lockedAt: null,
-	} as unknown as SavedPackageRecord)
+		.mockReturnValue(Effect.succeed(true))
+	vi.spyOn(packageRepo, 'getSavedPackageByIdInAnyOrg').mockReturnValue(
+		Effect.succeed({
+			id: approvedPackageId,
+			userId: personIdFromStored('user-alice'),
+			name: '@alice/notion',
+			kodyId: 'notion',
+			lockedAt: null,
+		} as unknown as SavedPackageRecord),
+	)
 	const needs = vi
 		.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
-		.mockResolvedValue([
-			{
-				key: 'notion',
-				kind: 'mcp',
-				provider: 'notion',
-				description: 'Notion',
-				multiple: false,
-			},
-		])
+		.mockReturnValue(
+			Effect.succeed([
+				{
+					key: 'notion',
+					kind: 'mcp',
+					provider: 'notion',
+					description: 'Notion',
+					multiple: false,
+				},
+			]),
+		)
 	try {
 		const capability = synthesizeMcpServerToolDomain({
 			ref,
@@ -414,9 +425,11 @@ test('a local kody.mcp hop acts as its claimed package binding; no binding stays
 		// The package lock still decides: a claimed package it does not
 		// approve is refused before the downstream tool runs.
 		mocks.callTool.mockClear()
-		mocks.assertCanUseMcpServer.mockRejectedValueOnce(
-			new McpServerPackageAccessDeniedError(
-				'MCP server "notion" is limited to specific packages.',
+		mocks.assertCanUseMcpServer.mockReturnValueOnce(
+			Effect.fail(
+				new McpServerPackageAccessDeniedError(
+					'MCP server "notion" is limited to specific packages.',
+				),
 			),
 		)
 		await expect(

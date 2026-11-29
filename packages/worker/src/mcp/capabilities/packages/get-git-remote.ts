@@ -1,11 +1,9 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
@@ -126,9 +124,9 @@ const packageGetGitRemoteEffect = Effect.fn(
 	}
 	const gitAuthor = gitAuthorIdentityFromUser(user)
 	const owner = yield* resolvePackageOwnerContext(ctx.env, {
-			user,
-			request,
-		})
+		user,
+		request,
+	})
 	const nameInput = args.name?.trim() || undefined
 	const leftoverKodyIdInput = args.kody_id?.trim() || undefined
 	if (nameInput !== undefined && leftoverKodyIdInput !== undefined) {
@@ -148,9 +146,9 @@ const packageGetGitRemoteEffect = Effect.fn(
 					action: args.create ? 'create' : 'resolve',
 				})
 	const access = yield* computeEffectivePermissions({
-			env: ctx.env,
-			request,
-		})
+		env: ctx.env,
+		request,
+	})
 	let created = false
 	let scope: 'read' | 'write' | undefined
 	if (args.create) {
@@ -162,10 +160,10 @@ const packageGetGitRemoteEffect = Effect.fn(
 			)
 		}
 		const existing = yield* resolveSavedPackageRef(ctx.env.APP_DB, {
-				userId: owner.ownerUserId,
-				ref: requestedKodyId,
-				match: 'slug',
-			})
+			userId: owner.ownerUserId,
+			ref: requestedKodyId,
+			match: 'slug',
+		})
 		if (!existing) {
 			// Creating is the grant: `package:create` covers minting the
 			// first remote, write included, for this new package only.
@@ -245,12 +243,12 @@ const packageGetGitRemoteEffect = Effect.fn(
 		)
 	}
 	const headEffect = assertPublishedPackageSourceRepoHead({
-			env: ctx.env,
-			source,
-			operation: 'packageGetGitRemote',
-			accessToken: { scope, ttlSeconds: args.ttl_seconds },
-		})
-	let sourceHead: Awaited<
+		env: ctx.env,
+		source,
+		operation: 'packageGetGitRemote',
+		accessToken: { scope, ttlSeconds: args.ttl_seconds },
+	})
+	let sourceHead: Effect.Success<
 		ReturnType<typeof assertPublishedPackageSourceRepoHead>
 	>
 	if (scope === 'write') {
@@ -259,11 +257,11 @@ const packageGetGitRemoteEffect = Effect.fn(
 				Effect.result(headEffect),
 				Effect.result(
 					assertRestorablePackageSourceSnapshot({
-							env: ctx.env,
-							userId: owner.ownerUserId,
-							source,
-							operation: 'packageGetGitRemote write access',
-						}),
+						env: ctx.env,
+						userId: owner.ownerUserId,
+						source,
+						operation: 'packageGetGitRemote write access',
+					}),
 				),
 			],
 			{ concurrency: 'unbounded' },
@@ -289,16 +287,16 @@ const packageGetGitRemoteEffect = Effect.fn(
 	}
 	if (scope === 'write') {
 		yield* markEntitySourcePendingExternalReconcile(ctx.env.APP_DB, {
-				id: source.id,
-				userId: owner.ownerUserId,
-				tokenExpiresAt: token.expiresAt,
-			})
+			id: source.id,
+			userId: owner.ownerUserId,
+			tokenExpiresAt: token.expiresAt,
+		})
 		yield* notePackageGitWriteMinter({
-				db: ctx.env.APP_DB,
-				scope: { orgId: owner.ownerUserId, packageId },
-				personId: user.userId,
-				expiresAt: token.expiresAt,
-			})
+			db: ctx.env.APP_DB,
+			scope: { orgId: owner.ownerUserId, packageId },
+			personId: user.userId,
+			expiresAt: token.expiresAt,
+		})
 	}
 	const gitExtraHeader = `Authorization: Bearer ${parseArtifactTokenSecret(token.plaintext)}`
 	const cloneDirectory = source.entity_id
@@ -361,6 +359,7 @@ export const getGitRemoteCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: getGitRemoteInputSchema,
 		outputSchema,
-		handler: (args, ctx) => runEdge(packageGetGitRemoteEffect(args, ctx)),
+		// effect-migration: needs packages/worker/src/package-registry/service.ts:refreshSavedPackageProjection to resolve the Effect requirement propagated by createStubSavedPackage
+		handler: (args, ctx) => packageGetGitRemoteEffect(args, ctx),
 	},
 )

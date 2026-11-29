@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -45,8 +47,8 @@ const mockModule = vi.hoisted(() => ({
 	deleteEntitySource: vi.fn(),
 	loadPriorPackageManifestContent: vi.fn(),
 	insertSavedPackage: vi.fn(),
-	loadHeldForApproval: vi.fn(
-		async (..._args: Array<unknown>): Promise<unknown> => null,
+	loadHeldForApproval: vi.fn((..._args: Array<unknown>) =>
+		Effect.succeed<unknown>(null),
 	),
 	realInsertSavedPackage: null as
 		| null
@@ -88,7 +90,9 @@ vi.mock('#worker/repo/source-safety-policy.ts', async (importOriginal) => {
 		...actual,
 		loadPriorPackageManifestContent: (...args: Array<unknown>) =>
 			mockModule.loadPriorPackageManifestContent(...args),
-		assertPackageSourceOverwriteAllowed: vi.fn(async () => undefined),
+		assertPackageSourceOverwriteAllowed: vi.fn(() =>
+			Effect.sync(() => undefined),
+		),
 	}
 })
 
@@ -108,7 +112,7 @@ vi.mock(
 		...(await importOriginal<
 			typeof import('#worker/credentials/package-unmappable-credentials.ts')
 		>()),
-		loadPackageUnmappableCredentials: async () => new Map(),
+		loadPackageUnmappableCredentials: () => Effect.sync(() => new Map()),
 	}),
 )
 
@@ -204,13 +208,15 @@ function createDatabase(
 	if (!realInsert) {
 		throw new Error('Expected real insertSavedPackage from importOriginal.')
 	}
-	mockModule.insertSavedPackage.mockImplementation(async (...args) => {
+	mockModule.insertSavedPackage.mockImplementation((...args) => {
 		if (failInsertWithUniqueName) {
-			throw new Error(
-				'D1_ERROR: UNIQUE constraint failed: saved_packages.user_id, saved_packages.name: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)',
+			return Effect.fail(
+				new Error(
+					'D1_ERROR: UNIQUE constraint failed: saved_packages.user_id, saved_packages.name: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)',
+				),
 			)
 		}
-		return await realInsert(
+		return realInsert(
 			...(args as Parameters<
 				typeof packageRegistryRepoModule.insertSavedPackage
 			>),
@@ -324,39 +330,47 @@ async function setup({
 	]) {
 		mock.mockReset()
 	}
-	mockModule.loadHeldForApproval.mockResolvedValue(null)
-	mockModule.ensureEntitySource.mockImplementation(async (input) => ({
-		...sourceRow(input),
-		bootstrapAccess: null,
-	}))
-	mockModule.syncArtifactSourceSnapshot.mockResolvedValue('published-commit-1')
+	mockModule.loadHeldForApproval.mockReturnValue(Effect.succeed(null))
+	mockModule.ensureEntitySource.mockImplementation((input) =>
+		Effect.sync(() => ({
+			...sourceRow(input),
+			bootstrapAccess: null,
+		})),
+	)
+	mockModule.syncArtifactSourceSnapshot.mockReturnValue(
+		Effect.succeed('published-commit-1'),
+	)
 	mockModule.refreshSavedPackageProjection.mockImplementation(
-		async ({ packageId, userId }) => ({
-			record: {
-				id: packageId,
-				userId,
-				name: '@planned/pkg',
-				kodyId: 'pkg',
-				description: 'Package pkg',
-				tags: [],
-				searchText: null,
-				sourceId: `source-${packageId}`,
-				hasApp: false,
-				hidden: false,
-				isPrivate: false,
-				isInternetVisible: false,
-				lockedAt: null,
-				createdAt: now,
-				updatedAt: now,
-			},
-		}),
+		({ packageId, userId }) =>
+			Effect.sync(() => ({
+				record: {
+					id: packageId,
+					userId,
+					name: '@planned/pkg',
+					kodyId: 'pkg',
+					description: 'Package pkg',
+					tags: [],
+					searchText: null,
+					sourceId: `source-${packageId}`,
+					hasApp: false,
+					hidden: false,
+					isPrivate: false,
+					isInternetVisible: false,
+					lockedAt: null,
+					createdAt: now,
+					updatedAt: now,
+				},
+			})),
 	)
-	mockModule.upsertSavedPackageVector.mockResolvedValue(undefined)
-	mockModule.getEntitySourceByEntity.mockImplementation(async (input) =>
-		sourceRow(input),
+	mockModule.upsertSavedPackageVector.mockReturnValue(Effect.succeed(undefined))
+	mockModule.deleteSavedPackageProjection.mockReturnValue(Effect.void)
+	mockModule.getEntitySourceByEntity.mockImplementation((input) =>
+		Effect.sync(() => sourceRow(input)),
 	)
-	mockModule.deleteEntitySource.mockResolvedValue(true)
-	mockModule.loadPriorPackageManifestContent.mockResolvedValue(null)
+	mockModule.deleteEntitySource.mockReturnValue(Effect.succeed(true))
+	mockModule.loadPriorPackageManifestContent.mockReturnValue(
+		Effect.succeed(null),
+	)
 
 	const userId = testStableUserIdFromEmail(email)
 	const ownerUserId = teamOrg ? ownerIdFromStored(teamOrg.id) : userId
@@ -413,61 +427,71 @@ async function joinAsMaintainer(input: {
 }) {
 	const { db, orgId, userId } = input
 	const audit = createTestOrgAuditWriter({ actorUserId: userId })
-	await addOrgMember({
-		db,
-		orgId,
-		userId,
-		role: 'member',
-		invitedByUserId: userId,
-		audit,
-	})
-	const team = await createTeam({
-		db,
-		orgId,
-		slug: 'maintainers',
-		name: 'Maintainers',
-		createdByUserId: userId,
-		audit,
-	})
-	await addTeamMember({
-		db,
-		orgId,
-		teamId: team.id,
-		userId,
-		addedByUserId: userId,
-		audit,
-	})
+	await runCapabilityEffect(
+		addOrgMember({
+			db,
+			orgId,
+			userId,
+			role: 'member',
+			invitedByUserId: userId,
+			audit,
+		}),
+	)
+	const team = await runCapabilityEffect(
+		createTeam({
+			db,
+			orgId,
+			slug: 'maintainers',
+			name: 'Maintainers',
+			createdByUserId: userId,
+			audit,
+		}),
+	)
+	await runCapabilityEffect(
+		addTeamMember({
+			db,
+			orgId,
+			teamId: team.id,
+			userId,
+			addedByUserId: userId,
+			audit,
+		}),
+	)
 	const subject = { type: 'team', id: team.id } as const
 	if (input.orgCreate) {
-		await upsertGrant({
-			db,
-			orgId,
-			resourceType: 'org',
-			resourceId: orgId,
-			subject,
-			preset: null,
-			permissions: ['package:create'],
-			createdByUserId: userId,
-			audit,
-		})
+		await runCapabilityEffect(
+			upsertGrant({
+				db,
+				orgId,
+				resourceType: 'org',
+				resourceId: orgId,
+				subject,
+				preset: null,
+				permissions: ['package:create'],
+				createdByUserId: userId,
+				audit,
+			}),
+		)
 	}
 	if (input.packageGrant) {
-		await upsertGrant({
-			db,
-			orgId,
-			resourceType: 'package',
-			resourceId: input.packageGrant.packageId,
-			subject,
-			preset: input.packageGrant.preset,
-			permissions: null,
-			createdByUserId: userId,
-			audit,
-		})
+		await runCapabilityEffect(
+			upsertGrant({
+				db,
+				orgId,
+				resourceType: 'package',
+				resourceId: input.packageGrant.packageId,
+				subject,
+				preset: input.packageGrant.preset,
+				permissions: null,
+				createdByUserId: userId,
+				audit,
+			}),
+		)
 	}
 }
 
-const rejection = (promise: Promise<unknown>) =>
-	promise.then(
+const rejection = (effect: Effect.Effect<unknown, unknown>) =>
+	runCapabilityEffect(effect).then(
 		() => null,
 		(thrown: unknown) => thrown,
 	)
@@ -491,9 +515,11 @@ test('packageSave under a paid team org enforces the org plan, not free', async 
 	})
 	// At the free ceiling under a max org: the old actor-email pairing denied
 	// this create; blank entitlement email resolves the org's max plan.
-	await save({
-		files: buildPackageFiles('team-org-package', { username: 'acme' }),
-	})
+	await runCapabilityEffect(
+		save({
+			files: buildPackageFiles('team-org-package', { username: 'acme' }),
+		}),
+	)
 	expect(mockModule.ensureEntitySource).toHaveBeenCalled()
 	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -511,9 +537,11 @@ test('packageSave allows below-limit creates and denies creates at the pro and m
 		savedPackages: (userId) =>
 			filledPackages(userId, planLimits.pro.maxSavedPackages),
 	})
-	await below.save({
-		files: buildPackageFiles('below-max-package', { username: 'max' }),
-	})
+	await runCapabilityEffect(
+		below.save({
+			files: buildPackageFiles('below-max-package', { username: 'max' }),
+		}),
+	)
 	expect(mockModule.ensureEntitySource).toHaveBeenCalled()
 
 	for (const plan of ['pro', 'max'] as const) {
@@ -551,11 +579,13 @@ test('packageSave does not gate updates to an existing package at the limit', as
 		],
 	})
 
-	await save({
-		package_id: 'package-existing',
-		confirm_destructive_overwrite: true,
-		files: buildPackageFiles('updatable-package'),
-	})
+	await runCapabilityEffect(
+		save({
+			package_id: 'package-existing',
+			confirm_destructive_overwrite: true,
+			files: buildPackageFiles('updatable-package'),
+		}),
+	)
 
 	expect(mockModule.ensureEntitySource).toHaveBeenCalled()
 	expect(mockModule.syncArtifactSourceSnapshot).toHaveBeenCalled()
@@ -567,10 +597,10 @@ test('packageSave maps id mismatch, rename name collision, and UNIQUE insert rac
 		confirm_private_visibility_change: false,
 	}
 	const expectCallerError = async (
-		promise: Promise<unknown>,
+		effect: Effect.Effect<unknown, unknown>,
 		message: string | RegExp,
 	) => {
-		const error = await rejection(promise)
+		const error = await rejection(effect)
 		expect(error).toBeInstanceOf(McpCallerError)
 		if (typeof message === 'string') {
 			expect((error as Error).message).toContain(message)
@@ -659,7 +689,9 @@ test('packageSave rolls back a new package when its jobs fail plan validation, b
 		minIntervalMs: 15 * 60_000,
 	})
 	const create = await setup({ email: 'rollback@example.com' })
-	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(intervalError)
+	mockModule.refreshSavedPackageProjection.mockReturnValueOnce(
+		Effect.fail(intervalError),
+	)
 	const created = await rejection(
 		create.save({
 			files: buildPackageFiles('pkg', { private: true }),
@@ -683,7 +715,9 @@ test('packageSave rolls back a new package when its jobs fail plan validation, b
 			}),
 		],
 	})
-	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(intervalError)
+	mockModule.refreshSavedPackageProjection.mockReturnValueOnce(
+		Effect.fail(intervalError),
+	)
 	expect(
 		await rejection(
 			update.save({
@@ -706,33 +740,39 @@ test('packageSave keeps new packages private unless an explicit private:false is
 	// The confirmation flag alone never requests public visibility; it
 	// only approves an explicit manifest state. Omission stays private.
 	const omitted = await setup(visibilityUser)
-	await omitted.save({
-		files: buildPackageFiles('new-package', { username: 'visibility' }),
-		confirm_private_visibility_change: true,
-	})
+	await runCapabilityEffect(
+		omitted.save({
+			files: buildPackageFiles('new-package', { username: 'visibility' }),
+			confirm_private_visibility_change: true,
+		}),
+	)
 	expect(readSyncedPackageJson()['private']).toBe(true)
 	expect(omitted.latestPackage()?.['is_private']).toBe(1)
 
 	// Leftover private:false stays in the manifest but not catalog visibility.
 	const leftover = await setup(visibilityUser)
-	await leftover.save({
-		files: buildPackageFiles('new-package', {
-			username: 'visibility',
-			private: false,
+	await runCapabilityEffect(
+		leftover.save({
+			files: buildPackageFiles('new-package', {
+				username: 'visibility',
+				private: false,
+			}),
+			confirm_private_visibility_change: true,
 		}),
-		confirm_private_visibility_change: true,
-	})
+	)
 	expect(readSyncedPackageJson()['private']).toBe(false)
 	expect(leftover.latestPackage()?.['is_private']).toBe(1)
 
 	const unconfirmed = await setup(visibilityUser)
 	await expect(
-		unconfirmed.save({
-			files: buildPackageFiles('new-package', {
-				username: 'visibility',
-				private: false,
+		runCapabilityEffect(
+			unconfirmed.save({
+				files: buildPackageFiles('new-package', {
+					username: 'visibility',
+					private: false,
+				}),
 			}),
-		}),
+		),
 	).rejects.toThrow('confirm_private_visibility_change')
 	expect(mockModule.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
 
@@ -748,19 +788,23 @@ test('packageSave keeps new packages private unless an explicit private:false is
 			}),
 		],
 	})
-	mockModule.loadPriorPackageManifestContent.mockResolvedValue(
-		JSON.stringify({
-			name: '@visibility/new-package',
-			private: true,
-			exports: { '.': './src/index.ts' },
-			kody: { id: 'new-package', description: 'Package new-package' },
+	mockModule.loadPriorPackageManifestContent.mockReturnValue(
+		Effect.succeed(
+			JSON.stringify({
+				name: '@visibility/new-package',
+				private: true,
+				exports: { '.': './src/index.ts' },
+				kody: { id: 'new-package', description: 'Package new-package' },
+			}),
+		),
+	)
+	await runCapabilityEffect(
+		resave.save({
+			package_id: 'package-existing',
+			confirm_destructive_overwrite: true,
+			files: buildPackageFiles('new-package', { username: 'visibility' }),
 		}),
 	)
-	await resave.save({
-		package_id: 'package-existing',
-		confirm_destructive_overwrite: true,
-		files: buildPackageFiles('new-package', { username: 'visibility' }),
-	})
 	expect(mockModule.syncArtifactSourceSnapshot).toHaveBeenCalled()
 	expect(readSyncedPackageJson()['private']).toBeUndefined()
 })
@@ -770,8 +814,8 @@ test('packageSave maps failed publish checks to McpCallerError (live and DO RPC 
 		"src/receive.js(12,3): Argument of type 'string' is not assignable to parameter of type 'EmailMessage'."
 
 	const live = await setup({ plan: 'max' })
-	mockModule.syncArtifactSourceSnapshot.mockRejectedValueOnce(
-		new RepoChecksFailedError(diagnostic),
+	mockModule.syncArtifactSourceSnapshot.mockReturnValueOnce(
+		Effect.fail(new RepoChecksFailedError(diagnostic)),
 	)
 	const liveError = await rejection(
 		live.save({ files: buildPackageFiles('checks-failed-live') }),
@@ -780,8 +824,8 @@ test('packageSave maps failed publish checks to McpCallerError (live and DO RPC 
 	expect((liveError as Error).message).toContain('EmailMessage')
 
 	const rpcFlattened = await setup({ plan: 'max' })
-	mockModule.syncArtifactSourceSnapshot.mockRejectedValueOnce(
-		new Error(`${repoChecksFailedErrorName}: ${diagnostic}`),
+	mockModule.syncArtifactSourceSnapshot.mockReturnValueOnce(
+		Effect.fail(new Error(`${repoChecksFailedErrorName}: ${diagnostic}`)),
 	)
 	const rpcError = await rejection(
 		rpcFlattened.save({ files: buildPackageFiles('checks-failed-rpc') }),
@@ -790,16 +834,18 @@ test('packageSave maps failed publish checks to McpCallerError (live and DO RPC 
 	expect((rpcError as Error).message).toContain('EmailMessage')
 
 	const checksPlatform = await setup({ plan: 'max' })
-	mockModule.syncArtifactSourceSnapshot.mockRejectedValueOnce(
-		createRepoChecksError([
-			{
-				kind: 'bundle',
-				ok: false,
-				failureOrigin: 'platform',
-				message:
-					'Isolated check phase staging data expired or is missing; run the checks again.',
-			},
-		]),
+	mockModule.syncArtifactSourceSnapshot.mockReturnValueOnce(
+		Effect.fail(
+			createRepoChecksError([
+				{
+					kind: 'bundle',
+					ok: false,
+					failureOrigin: 'platform',
+					message:
+						'Isolated check phase staging data expired or is missing; run the checks again.',
+				},
+			]),
+		),
 	)
 	const checksPlatformError = await rejection(
 		checksPlatform.save({ files: buildPackageFiles('checks-platform') }),
@@ -811,8 +857,8 @@ test('packageSave maps failed publish checks to McpCallerError (live and DO RPC 
 	)
 
 	const unrelated = await setup({ plan: 'max' })
-	mockModule.syncArtifactSourceSnapshot.mockRejectedValueOnce(
-		new Error('bundle artifact KV write failed'),
+	mockModule.syncArtifactSourceSnapshot.mockReturnValueOnce(
+		Effect.fail(new Error('bundle artifact KV write failed')),
 	)
 	const platformError = await rejection(
 		unrelated.save({ files: buildPackageFiles('checks-failed-platform') }),
@@ -834,13 +880,15 @@ test('packageSave lock approval keeps the stored kody id during a rename', async
 			}),
 		],
 	})
-	mockModule.syncArtifactSourceSnapshot.mockRejectedValue(
-		new PackagePublishLockedError({
-			packageId: 'package-existing',
-			packageName: '@planned/current-package',
-			pendingCommit: 'abc1234',
-			currentPublishedCommit: 'def5678',
-		}),
+	mockModule.syncArtifactSourceSnapshot.mockReturnValue(
+		Effect.fail(
+			new PackagePublishLockedError({
+				packageId: 'package-existing',
+				packageName: '@planned/current-package',
+				pendingCommit: 'abc1234',
+				currentPublishedCommit: 'def5678',
+			}),
+		),
 	)
 
 	const error = await rejection(
@@ -887,19 +935,22 @@ test('packageSave lists placeholder references from the published files, not onl
 	const submitted = buildPackageFiles('kept-file-package')
 	const refresh =
 		mockModule.refreshSavedPackageProjection.getMockImplementation()!
-	mockModule.refreshSavedPackageProjection.mockImplementationOnce(
-		async (input) => ({
-			...(await refresh(input)),
-			files: {
-				...Object.fromEntries(
-					submitted.map((file) => [file.path, file.content]),
-				),
-				'src/kept.ts': "export const h = { a: '{{secret:OLD_KEY}}' }\n",
-			},
+	mockModule.refreshSavedPackageProjection.mockImplementationOnce((input) =>
+		Effect.gen(function* () {
+			const projection = yield* refresh(input)
+			return {
+				...projection,
+				files: {
+					...Object.fromEntries(
+						submitted.map((file) => [file.path, file.content]),
+					),
+					'src/kept.ts': "export const h = { a: '{{secret:OLD_KEY}}' }\n",
+				},
+			}
 		}),
 	)
 
-	const result = await save({ files: submitted })
+	const result = await runCapabilityEffect(save({ files: submitted }))
 
 	expect(result.next_steps).toContain('Credential stamp publish gate')
 	expect(result.next_steps).toMatch(/missing a description|OLD_KEY/)
@@ -908,17 +959,23 @@ test('packageSave lists placeholder references from the published files, not onl
 test('packageSave reports a held publish as held_for_approval, not published', async () => {
 	const { save } = await setup({ plan: 'max' })
 
-	const plain = await save({ files: buildPackageFiles('plain-package') })
+	const plain = await runCapabilityEffect(
+		save({ files: buildPackageFiles('plain-package') }),
+	)
 	expect(plain.status).toBe('published')
 	expect(plain).not.toHaveProperty('held_commit')
 
 	const servingCommit = 'approved0deadbeef'
 	const heldCommit = 'heldnew1cafebabe'
-	mockModule.loadHeldForApproval.mockResolvedValueOnce({
-		servingCommit,
-		heldCommit,
-	})
-	const held = await save({ files: buildPackageFiles('held-package') })
+	mockModule.loadHeldForApproval.mockReturnValueOnce(
+		Effect.succeed({
+			servingCommit,
+			heldCommit,
+		}),
+	)
+	const held = await runCapabilityEffect(
+		save({ files: buildPackageFiles('held-package') }),
+	)
 	expect(held.kody_id).toBe('pkg')
 	expect(held).toMatchObject({
 		status: 'held_for_approval',
@@ -948,9 +1005,11 @@ test('packageSave create needs org package:create, not package:write', async () 
 		teamOrg: maintainersOrg,
 		member: { orgCreate: true },
 	})
-	await allowed.save({
-		files: buildPackageFiles('fresh-package', { username: 'kody' }),
-	})
+	await runCapabilityEffect(
+		allowed.save({
+			files: buildPackageFiles('fresh-package', { username: 'kody' }),
+		}),
+	)
 	expect(mockModule.ensureEntitySource).toHaveBeenCalled()
 	expect(allowed.latestPackage()).toMatchObject({ name: '@kody/fresh-package' })
 
@@ -1016,6 +1075,6 @@ test('packageSave update keeps per-package write, even with org package:create',
 			packageGrant: { packageId: 'package-existing', preset: 'contribute' },
 		},
 	})
-	await contributor.save(update)
+	await runCapabilityEffect(contributor.save(update))
 	expect(mockModule.syncArtifactSourceSnapshot).toHaveBeenCalled()
 })

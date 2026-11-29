@@ -1,5 +1,5 @@
-import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
+import type * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -59,12 +59,12 @@ function createStarterContext() {
 	}
 }
 
-async function captureFailure(run: () => Promise<unknown>) {
+async function captureFailure(run: () => Effect.Effect<unknown, unknown>) {
 	vi.spyOn(console, 'info').mockImplementation(() => {})
 	const sourceReadError = vi
 		.spyOn(console, 'error')
 		.mockImplementation(() => {})
-	const error = await run().then(
+	const error = await runCapabilityEffect(run()).then(
 		() => {
 			throw new Error('Expected the capability to fail.')
 		},

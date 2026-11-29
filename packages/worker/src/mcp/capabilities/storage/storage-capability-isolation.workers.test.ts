@@ -39,9 +39,9 @@ function createPackageCallerContext(input: {
 }
 
 test('storage capabilities keep a package out of another package bucket', async () => {
-	await ensureEntitlementTestSchema(env.APP_DB)
-	await ensureUserStorageBucketsTestSchema(env.APP_DB)
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await runCapabilityEffect(ensureEntitlementTestSchema(env.APP_DB))
+	await runCapabilityEffect(ensureUserStorageBucketsTestSchema(env.APP_DB))
+	await runCapabilityEffect(ensureUsageRollupsTestSchema(env.APP_DB))
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
 	resetIsolateState()
 

@@ -1,5 +1,5 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -52,7 +52,7 @@ function createContext(roles: Array<string>) {
 
 test('admin system email sender rules require admin and operate on systemEmailOwnerId', async () => {
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminSystemEmailSenderRuleListCapability.handler(
 				{},
 				createContext(['user']),
@@ -60,7 +60,7 @@ test('admin system email sender rules require admin and operate on systemEmailOw
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminSystemEmailSenderRuleSetCapability.handler(
 				{ kind: 'domain', value: 'spam.example', effect: 'block' },
 				createContext(['user']),
@@ -68,7 +68,7 @@ test('admin system email sender rules require admin and operate on systemEmailOw
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminSystemEmailSenderRuleDeleteCapability.handler(
 				{ rule_id: 'rule-1' },
 				createContext(['user']),
@@ -102,7 +102,7 @@ test('admin system email sender rules require admin and operate on systemEmailOw
 	mocks.deleteEmailSenderRule.mockReturnValueOnce(Effect.succeed(true))
 
 	const ctx = createContext(['admin'])
-	const list = await Effect.runPromise(
+	const list = await runCapabilityEffect(
 		adminSystemEmailSenderRuleListCapability.handler({}, ctx),
 	)
 	expect(mocks.listEmailSenderRules).toHaveBeenCalledWith({
@@ -124,7 +124,7 @@ test('admin system email sender rules require admin and operate on systemEmailOw
 		],
 	})
 
-	const set = await Effect.runPromise(
+	const set = await runCapabilityEffect(
 		adminSystemEmailSenderRuleSetCapability.handler(
 			{
 				kind: 'address',
@@ -145,7 +145,7 @@ test('admin system email sender rules require admin and operate on systemEmailOw
 	expect(set.ownerId).toBe(systemEmailOwnerId)
 	expect(set.rule.id).toBe('system-rule-1')
 
-	const deleted = await Effect.runPromise(
+	const deleted = await runCapabilityEffect(
 		adminSystemEmailSenderRuleDeleteCapability.handler(
 			{ rule_id: 'system-rule-1' },
 			ctx,

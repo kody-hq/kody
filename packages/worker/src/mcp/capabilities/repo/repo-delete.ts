@@ -1,10 +1,8 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -55,23 +53,23 @@ const repoDeleteEffect = Effect.fn('repo-delete.repoDelete')(function* (
 		)
 	}
 	const cleanup = yield* cleanupArtifactReposForSource({
-			env: ctx.env,
-			userId: ownerId,
-			sourceId: source.id,
-		}).pipe(
+		env: ctx.env,
+		userId: ownerId,
+		sourceId: source.id,
+	}).pipe(
 		Effect.match({
 			onSuccess: () => 'ok' as const,
 			onFailure: () => 'failed' as const,
 		}),
 	)
 	yield* deleteEntitySource(ctx.env, {
-			id: source.id,
-			userId: ownerId,
-		}).pipe(Effect.catch(() => Effect.succeed(undefined)))
+		id: source.id,
+		userId: ownerId,
+	}).pipe(Effect.catch(() => Effect.succeed(undefined)))
 	yield* deleteUserRepo(ctx.env.APP_DB, {
-			userId: ownerId,
-			repoId: userRepo.id,
-		})
+		userId: ownerId,
+		repoId: userRepo.id,
+	})
 	return {
 		ok: true as const,
 		repo_id: userRepo.id,
@@ -105,6 +103,6 @@ export const repoDeleteCapability = defineDomainCapability(
 			artifacts_cleanup: z.enum(['ok', 'failed']),
 			warning: z.string().optional(),
 		}),
-		handler: (args, ctx) => runEdge(repoDeleteEffect(args, ctx)),
+		handler: (args, ctx) => repoDeleteEffect(args, ctx),
 	},
 )

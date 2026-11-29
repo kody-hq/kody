@@ -54,11 +54,13 @@ async function setup() {
 				stableUserId,
 			)
 			.run()
-		await provisionPersonalOrg(db, {
-			stableUserId: stableUserId!,
-			username: username!,
-			createdAt: now,
-		})
+		await runCapabilityEffect(
+			provisionPersonalOrg(db, {
+				stableUserId: stableUserId!,
+				username: username!,
+				createdAt: now,
+			}),
+		)
 	}
 	await db
 		.prepare(
@@ -74,14 +76,16 @@ async function setup() {
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	} as unknown as Env
 	const orgId = ownerIdFromStored(ownerId)
-	await saveSecret({
-		env,
-		userId: orgId,
-		scope: 'user',
-		name: 'apiKey',
-		value: 'secret-value',
-		audit: null,
-	})
+	await runCapabilityEffect(
+		saveSecret({
+			env,
+			userId: orgId,
+			scope: 'user',
+			name: 'apiKey',
+			value: 'secret-value',
+			audit: null,
+		}),
+	)
 	const ctx = (
 		userId: string,
 		username: string,
@@ -311,21 +315,25 @@ test('deleting a credential revokes its grants and pending invites, and a recrea
 		resource_id: t.credentialId,
 	})
 
-	await deleteSecret({
-		env: t.env,
-		userId: t.orgId,
-		scope: 'user',
-		name: 'apiKey',
-		audit: null,
-	})
-	await saveSecret({
-		env: t.env,
-		userId: t.orgId,
-		scope: 'user',
-		name: 'apiKey',
-		value: 'recreated-value',
-		audit: null,
-	})
+	await runCapabilityEffect(
+		deleteSecret({
+			env: t.env,
+			userId: t.orgId,
+			scope: 'user',
+			name: 'apiKey',
+			audit: null,
+		}),
+	)
+	await runCapabilityEffect(
+		saveSecret({
+			env: t.env,
+			userId: t.orgId,
+			scope: 'user',
+			name: 'apiKey',
+			value: 'recreated-value',
+			audit: null,
+		}),
+	)
 
 	await expect(
 		runCapabilityEffect(

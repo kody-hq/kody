@@ -1,10 +1,8 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -100,6 +98,6 @@ export const repoGetCapability = defineDomainCapability(
 			activated: z.literal(false),
 			notice: z.string().nullable(),
 		}),
-		handler: (args, ctx) => runEdge(repoGetEffect(args, ctx)),
+		handler: (args, ctx) => repoGetEffect(args, ctx),
 	},
 )

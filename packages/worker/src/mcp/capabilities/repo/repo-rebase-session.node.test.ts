@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -36,12 +37,15 @@ function createContext() {
 
 function rebase(rebaseSession: ReturnType<typeof vi.fn>) {
 	mocks.repoSessionRpc.mockReturnValue({ rebaseSession })
-	return repoRebaseSessionCapability
-		.handler({ session_id: 'session-1' }, createContext())
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
+	return runCapabilityEffect(
+		repoRebaseSessionCapability.handler(
+			{ session_id: 'session-1' },
+			createContext(),
+		),
+	).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
 }
 
 test('repoRebaseSession maps rebase conflicts to McpCallerError', async () => {

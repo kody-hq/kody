@@ -1,16 +1,9 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Cause from 'effect/Cause'
-import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import {
-	outbound,
-	outboundCause,
-} from '@kody-internal/shared/effect/outbound.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import {
@@ -122,9 +115,9 @@ const repoGetGitRemoteEffect = Effect.fn(
 		args,
 	})
 	const access = yield* computeEffectivePermissions({
-			env: ctx.env,
-			request,
-		})
+		env: ctx.env,
+		request,
+	})
 	// Plain repos are not a grantable resource type. A write grant on one
 	// package must not mint write remotes for every repo in the org, so use
 	// org-wide access.
@@ -173,21 +166,13 @@ const repoGetGitRemoteEffect = Effect.fn(
 			new Error('Plain repo Artifacts backing store was not found.'),
 		)
 	}
-	const info = yield* outbound(
-		'repo-get-git-remote.artifacts.info',
-		() => repo.info(),
-		{ timeout: Duration.infinity },
-	).pipe(Effect.mapError(outboundCause))
+	const info = yield* repo.info()
 	if (!info?.remote) {
 		return yield* Effect.fail(
 			new Error('Artifact repo remote URL is unavailable.'),
 		)
 	}
-	const token = yield* outbound(
-		'repo-get-git-remote.artifacts.createToken',
-		() => repo.createToken(scope, args.ttl_seconds),
-		{ timeout: Duration.infinity },
-	).pipe(Effect.mapError(outboundCause))
+	const token = yield* repo.createToken(scope, args.ttl_seconds)
 	const gitExtraHeader = `Authorization: Bearer ${parseArtifactTokenSecret(token.plaintext)}`
 	const cloneDirectory = userRepo.name
 	// Proxy through Kody so receive-pack lock contention waits/retries
@@ -242,6 +227,6 @@ export const repoGetGitRemoteCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: repoGetGitRemoteInputSchema,
 		outputSchema,
-		handler: (args, ctx) => runEdge(repoGetGitRemoteEffect(args, ctx)),
+		handler: (args, ctx) => repoGetGitRemoteEffect(args, ctx),
 	},
 )

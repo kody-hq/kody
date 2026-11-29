@@ -1,10 +1,8 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -77,10 +75,10 @@ const repoUpdateEffect = Effect.fn('repo-update.repoUpdate')(function* (
 	const nextPrivate = args.changes.visibility === 'private'
 	if (nextPrivate !== userRepo.isPrivate) {
 		const changed = yield* updateUserRepo(ctx.env.APP_DB, {
-				userId: ownerId,
-				repoId: userRepo.id,
-				isPrivate: nextPrivate,
-			})
+			userId: ownerId,
+			repoId: userRepo.id,
+			isPrivate: nextPrivate,
+		})
 		if (!changed) {
 			return yield* Effect.fail(
 				new McpCallerError('Plain repo not found for this user.'),
@@ -114,6 +112,6 @@ export const repoUpdateCapability = defineDomainCapability(
 			name: z.string(),
 			visibility: z.enum(['public', 'private']),
 		}),
-		handler: (args, ctx) => runEdge(repoUpdateEffect(args, ctx)),
+		handler: (args, ctx) => repoUpdateEffect(args, ctx),
 	},
 )

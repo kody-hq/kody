@@ -1,4 +1,4 @@
-// effect-edge: MCP capability handler must return a Promise
+// effect-edge: entitlement usage override is a Promise callback
 import * as Duration from 'effect/Duration'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
@@ -77,9 +77,9 @@ const repoOpenSessionEffect = Effect.fn('repo-open-session.repoOpenSession')(
 		ctx: CapabilityContext,
 	) {
 		const owner = yield* resolvePackageOwnerContext(ctx.env, {
-				user: requireMcpUser(ctx.callerContext),
-				request: requireMcpRequest(ctx.callerContext),
-			})
+			user: requireMcpUser(ctx.callerContext),
+			request: requireMcpRequest(ctx.callerContext),
+		})
 		const requested = yield* resolveRepoSourceReference({
 			db: ctx.env.APP_DB,
 			userId: owner.ownerUserId,
@@ -89,22 +89,22 @@ const repoOpenSessionEffect = Effect.fn('repo-open-session.repoOpenSession')(
 		const { resolvedTarget } = requested
 		if (resolvedTarget.kind === 'package') {
 			yield* authorizePackageWrite(
-					{ env: ctx.env, request: ctx.callerContext.request },
-					{
-						id: resolvedTarget.package_id,
-						userId: requested.source.user_id,
-						label: resolvedTarget.name,
-					},
-				)
+				{ env: ctx.env, request: ctx.callerContext.request },
+				{
+					id: resolvedTarget.package_id,
+					userId: requested.source.user_id,
+					label: resolvedTarget.name,
+				},
+			)
 		}
 		const conversationId = args.conversation_id
 		const existingSession =
 			conversationId == null
 				? null
 				: yield* getActiveRepoSessionByConversation(ctx.env, {
-							userId: owner.ownerUserId,
-							conversationId,
-						})
+						userId: owner.ownerUserId,
+						conversationId,
+					})
 		if (existingSession) {
 			if (existingSession.source_id !== requested.source.id) {
 				return yield* Effect.fail(
@@ -129,12 +129,13 @@ const repoOpenSessionEffect = Effect.fn('repo-open-session.repoOpenSession')(
 		}
 
 		yield* assertWithinEntitlement({
-				db: ctx.env.APP_DB,
-				userId: owner.ownerUserId,
-				email: packageOwnerEntitlementEmail(owner),
-				resource: 'repo_sessions',
-				getCurrent: () => countActiveRepoSessions(ctx.env, owner.ownerUserId),
-			})
+			db: ctx.env.APP_DB,
+			userId: owner.ownerUserId,
+			email: packageOwnerEntitlementEmail(owner),
+			resource: 'repo_sessions',
+			getCurrent: () =>
+				runEdge(countActiveRepoSessions(ctx.env, owner.ownerUserId)),
+		})
 
 		// Opaque Cloudflare platform internals (KODY-CLOUDFLARE-4H) are brief
 		// infrastructure blips with no app signature. Each attempt uses a
@@ -204,6 +205,6 @@ export const repoOpenSessionCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: repoOpenSessionInputSchema,
 		outputSchema: repoOpenSessionOutputSchema,
-		handler: (args, ctx) => runEdge(repoOpenSessionEffect(args, ctx)),
+		handler: (args, ctx) => repoOpenSessionEffect(args, ctx),
 	},
 )

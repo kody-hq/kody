@@ -1,10 +1,8 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -206,7 +204,7 @@ export const publishBuildCreateCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		handler: (args, ctx) => runEdge(packagePublishBuildCreateEffect(args, ctx)),
+		handler: (args, ctx) => packagePublishBuildCreateEffect(args, ctx),
 	},
 )
 
@@ -239,7 +237,11 @@ const createBuild = Effect.fn('publish-build-create.createBuild')(function* (
 		catch: (error) => error,
 	})
 	if (
-		!(yield* isPublishOffloadEnabledFor(ctx.env.APP_DB, user.userId, request.org.id))
+		!(yield* isPublishOffloadEnabledFor(
+			ctx.env.APP_DB,
+			user.userId,
+			request.org.id,
+		))
 	) {
 		return failed({ kind: 'offload_flag_off' })
 	}
@@ -251,10 +253,10 @@ const createBuild = Effect.fn('publish-build-create.createBuild')(function* (
 				timeoutMs: outboundTimeoutMs.d1,
 			},
 			isExecutionContextsEnabledFor(
-					ctx.env.APP_DB,
-					user.userId,
-					request.org.id,
-				),
+				ctx.env.APP_DB,
+				user.userId,
+				request.org.id,
+			),
 		))
 	) {
 		return failed({ kind: 'context_flags_off' })
@@ -279,9 +281,9 @@ const createBuild = Effect.fn('publish-build-create.createBuild')(function* (
 	yield* withDeadline(
 		{ label: 'package_write.authorize', timeoutMs: outboundTimeoutMs.d1 },
 		authorizePackageWrite(
-				{ env: ctx.env, request },
-				{ id: packageId, userId, label: name },
-			),
+			{ env: ctx.env, request },
+			{ id: packageId, userId, label: name },
+		),
 	)
 	const head = yield* withDeadline(
 		{
@@ -304,9 +306,9 @@ const createBuild = Effect.fn('publish-build-create.createBuild')(function* (
 		})
 	}
 	yield* purgeExpiredPublishBuilds({
-			db: ctx.env.APP_DB,
-			bucket: ctx.env.REPO_SESSION_BLOBS,
-		}).pipe(
+		db: ctx.env.APP_DB,
+		bucket: ctx.env.REPO_SESSION_BLOBS,
+	}).pipe(
 		Effect.catch((error) => {
 			// The new build can proceed and a later sweep can retry leftover uploads.
 			reportHandledError('publish_builds.purge_expired', error)
@@ -314,15 +316,15 @@ const createBuild = Effect.fn('publish-build-create.createBuild')(function* (
 		}),
 	)
 	const created = yield* createPublishBuild({
-			db: ctx.env.APP_DB,
-			packageId,
-			sourceId: source.id,
-			ownerUserId: userId,
-			requesterUserId: user.userId,
-			orgId: request.org.id,
-			commit,
-			origin: args.origin,
-		})
+		db: ctx.env.APP_DB,
+		packageId,
+		sourceId: source.id,
+		ownerUserId: userId,
+		requesterUserId: user.userId,
+		orgId: request.org.id,
+		commit,
+		origin: args.origin,
+	})
 	const common = {
 		build_id: created.buildId,
 		package_id: packageId,
@@ -346,20 +348,20 @@ const createBuild = Effect.fn('publish-build-create.createBuild')(function* (
 		}
 	}
 	const dispatched = yield* dispatchContextPublishBuild({
-			env: ctx.env,
-			callerContext: ctx.callerContext,
-			request,
-			buildId: created.buildId,
-			ticket: created.ticket,
-			uploadPath: common.upload_path,
-			packageId,
-			packageName: name,
-			repoId: source.repo_id,
-			commit,
-			sourceRoot: source.source_root,
-			manifestPath: source.manifest_path,
-			context: args.context ?? null,
-		})
+		env: ctx.env,
+		callerContext: ctx.callerContext,
+		request,
+		buildId: created.buildId,
+		ticket: created.ticket,
+		uploadPath: common.upload_path,
+		packageId,
+		packageName: name,
+		repoId: source.repo_id,
+		commit,
+		sourceRoot: source.source_root,
+		manifestPath: source.manifest_path,
+		context: args.context ?? null,
+	})
 	if (dispatched.kind === 'cloud') {
 		return failed({ kind: 'no_context_took_build' })
 	}

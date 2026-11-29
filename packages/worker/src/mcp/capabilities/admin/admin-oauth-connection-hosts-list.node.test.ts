@@ -1,5 +1,4 @@
-import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -63,7 +62,7 @@ function setup() {
 test('adminOauthConnectionHostsList rejects non-admins', async () => {
 	const { ctx } = setup()
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminOauthConnectionHostsListCapability.handler({ orgId }, ctx(['user'])),
 		),
 	).rejects.toThrow('lacks required role "admin"')
@@ -71,7 +70,7 @@ test('adminOauthConnectionHostsList rejects non-admins', async () => {
 
 test('adminOauthConnectionHostsList reports hosts and status, never a value', async () => {
 	const { ctx } = setup()
-	const all = await Effect.runPromise(
+	const all = await runCapabilityEffect(
 		adminOauthConnectionHostsListCapability.handler(
 			{ org: '@ale' },
 			ctx(['admin']),
@@ -105,7 +104,7 @@ test('adminOauthConnectionHostsList reports hosts and status, never a value', as
 	const serialized = JSON.stringify(all)
 	expect(serialized).not.toContain('never-shown')
 
-	const dropbox = await Effect.runPromise(
+	const dropbox = await runCapabilityEffect(
 		adminOauthConnectionHostsListCapability.handler(
 			{ orgId, provider: 'Dropbox' },
 			ctx(['admin']),

@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -84,7 +84,7 @@ test('newsletter list paginates live verified users and distinguishes never-chos
 	user(4, 1, null, { verified: false })
 	user(5, 1, null, { deleted: true })
 	user(6, 1, null, { deleting: true })
-	const page = await Effect.runPromise(
+	const page = await runCapabilityEffect(
 		list.handler({ audience: 'all-users', limit: 2 }, ctx),
 	)
 	expect(page.users.map((row) => row.stable_user_id)).toEqual([first, second])
@@ -93,7 +93,7 @@ test('newsletter list paginates live verified users and distinguishes never-chos
 		[false, false],
 	])
 	expect(page.next_cursor).toBe(second)
-	const last = await Effect.runPromise(
+	const last = await runCapabilityEffect(
 		list.handler(
 			{ audience: 'all-users', cursor: page.next_cursor, limit: 2 },
 			ctx,
@@ -109,19 +109,21 @@ test('newsletter list paginates live verified users and distinguishes never-chos
 	expect(last.next_cursor).toBeNull()
 	expect(
 		(
-			await Effect.runPromise(list.handler({ audience: 'opted-in' }, ctx))
+			await runCapabilityEffect(list.handler({ audience: 'opted-in' }, ctx))
 		).users.map((row) => row.stable_user_id),
 	).toEqual([first])
 	expect(
-		await Effect.runPromise(
+		await runCapabilityEffect(
 			list.handler({ audience: 'all-users', cursor: third }, ctx),
 		),
 	).toEqual({ users: [], next_cursor: null })
 	await expect(
-		Effect.runPromise(list.handler({ audience: 'all-users', limit: 501 }, ctx)),
+		runCapabilityEffect(
+			list.handler({ audience: 'all-users', limit: 501 }, ctx),
+		),
 	).rejects.toThrow('Invalid input')
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			list.handler({ audience: 'all-users', cursor: 'bad' }, ctx),
 		),
 	).rejects.toThrow('Invalid input')
@@ -131,7 +133,7 @@ test('newsletter preferences always stamp explicit choices and reject missing or
 	const { ctx, user } = setup()
 	const id = user(1)
 	for (const opted_in of [false, true, false]) {
-		const result = await Effect.runPromise(
+		const result = await runCapabilityEffect(
 			set.handler({ stable_user_id: id, opted_in }, ctx),
 		)
 		expect(result).toEqual({
@@ -140,7 +142,7 @@ test('newsletter preferences always stamp explicit choices and reject missing or
 			opt_in_updated_at: expect.any(String),
 			opt_in_source: 'admin',
 		})
-		const all = await Effect.runPromise(
+		const all = await runCapabilityEffect(
 			list.handler({ audience: 'all-users' }, ctx),
 		)
 		expect(all.users[0]).toMatchObject({
@@ -151,7 +153,7 @@ test('newsletter preferences always stamp explicit choices and reject missing or
 		})
 	}
 	const deleted = user(2, 0, null, { deleted: true })
-	const linked = await Effect.runPromise(
+	const linked = await runCapabilityEffect(
 		set.handler(
 			{ stable_user_id: id, opted_in: false, source: 'email_link' },
 			ctx,
@@ -159,11 +161,11 @@ test('newsletter preferences always stamp explicit choices and reject missing or
 	)
 	expect(linked.opt_in_source).toBe('email_link')
 	expect(
-		(await Effect.runPromise(list.handler({ audience: 'all-users' }, ctx)))
+		(await runCapabilityEffect(list.handler({ audience: 'all-users' }, ctx)))
 			.users[0]?.opt_in_source,
 	).toBe('email_link')
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			set.handler(
 				{ stable_user_id: id, opted_in: true, source: 'signup' },
 				ctx,
@@ -173,7 +175,7 @@ test('newsletter preferences always stamp explicit choices and reject missing or
 	const deleting = user(3, 0, null, { deleting: true })
 	for (const stable_user_id of [deleted, deleting, 'f'.repeat(64)]) {
 		await expect(
-			Effect.runPromise(set.handler({ stable_user_id, opted_in: true }, ctx)),
+			runCapabilityEffect(set.handler({ stable_user_id, opted_in: true }, ctx)),
 		).rejects.toThrow('User not found.')
 	}
 	expect(logAuditEventSpy).toHaveBeenCalledWith(
@@ -188,7 +190,7 @@ test('a choice recorded elsewhere first keeps its own time, and a future time is
 	const { ctx, user } = setup()
 	const id = user(1)
 	const occurred_at = '2026-11-15T20:06:42.050Z'
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		set.handler(
 			{ stable_user_id: id, opted_in: true, source: 'email_link', occurred_at },
 			ctx,
@@ -200,7 +202,7 @@ test('a choice recorded elsewhere first keeps its own time, and a future time is
 		opt_in_source: 'email_link',
 	})
 	expect(
-		(await Effect.runPromise(list.handler({ audience: 'all-users' }, ctx)))
+		(await runCapabilityEffect(list.handler({ audience: 'all-users' }, ctx)))
 			.users[0],
 	).toMatchObject({
 		opted_in: true,
@@ -208,7 +210,7 @@ test('a choice recorded elsewhere first keeps its own time, and a future time is
 		opt_in_source: 'email_link',
 	})
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			set.handler(
 				{
 					stable_user_id: id,
@@ -230,7 +232,7 @@ test('a choice older than the saved one is not applied', async () => {
 		opt_in_updated_at: unsubscribedAt,
 	}
 	expect(
-		await Effect.runPromise(
+		await runCapabilityEffect(
 			set.handler(
 				{
 					stable_user_id: id,
@@ -243,11 +245,11 @@ test('a choice older than the saved one is not applied', async () => {
 		),
 	).toMatchObject(stored)
 	expect(
-		(await Effect.runPromise(list.handler({ audience: 'all-users' }, ctx)))
+		(await runCapabilityEffect(list.handler({ audience: 'all-users' }, ctx)))
 			.users[0],
 	).toMatchObject(stored)
 	expect(
-		await Effect.runPromise(
+		await runCapabilityEffect(
 			set.handler(
 				{
 					stable_user_id: id,
@@ -268,7 +270,7 @@ test('newsletter capabilities require a site admin and send exactly one recipien
 	const { ctx } = setup(['user'])
 	for (const capability of [list, set, send, events]) {
 		await expect(
-			Effect.runPromise<unknown, unknown>(capability.handler({}, ctx)),
+			runCapabilityEffect<unknown, unknown>(capability.handler({}, ctx)),
 		).rejects.toThrow('lacks required role')
 	}
 	const admin = setup().ctx
@@ -285,7 +287,7 @@ test('newsletter capabilities require a site admin and send exactly one recipien
 		text: 'Updates',
 		headers: { 'List-Unsubscribe': '<https://example.com/unsubscribe>' },
 	}
-	expect(await Effect.runPromise(send.handler(input, admin))).toMatchObject({
+	expect(await runCapabilityEffect(send.handler(input, admin))).toMatchObject({
 		provider_message_id: 'message-1',
 		send_id: JSON.stringify(['message-1', input.to]),
 		replayed: false,
@@ -300,11 +302,13 @@ test('newsletter capabilities require a site admin and send exactly one recipien
 	expect(logAuditEventSpy.mock.calls.at(-1)?.[0].reason).not.toContain(input.to)
 	for (const to of [[], ['reader@example.com'], 'not-an-email']) {
 		await expect(
-			Effect.runPromise(send.handler({ ...input, to }, admin)),
+			runCapabilityEffect(send.handler({ ...input, to }, admin)),
 		).rejects.toThrow('Invalid input')
 	}
 	await expect(
-		Effect.runPromise(send.handler({ to: input.to, subject: 'Empty' }, admin)),
+		runCapabilityEffect(
+			send.handler({ to: input.to, subject: 'Empty' }, admin),
+		),
 	).rejects.toThrow('Email text or HTML')
 	mocks.sendNewsletterEmail.mockReturnValueOnce(
 		Effect.succeed({
@@ -315,7 +319,7 @@ test('newsletter capabilities require a site admin and send exactly one recipien
 		}),
 	)
 	expect(
-		await Effect.runPromise(
+		await runCapabilityEffect(
 			send.handler({ ...input, idempotency_key: 'campaign:user' }, admin),
 		),
 	).toMatchObject({ provider_message_id: 'message-1', replayed: true })
@@ -329,7 +333,7 @@ test('newsletter capabilities require a site admin and send exactly one recipien
 	mocks.sendNewsletterEmail.mockReturnValueOnce(
 		Effect.fail(new Error('Provider failed')),
 	)
-	await expect(Effect.runPromise(send.handler(input, admin))).rejects.toThrow(
+	await expect(runCapabilityEffect(send.handler(input, admin))).rejects.toThrow(
 		'Provider failed',
 	)
 	mocks.sendNewsletterEmail.mockReturnValueOnce(
@@ -339,7 +343,7 @@ test('newsletter capabilities require a site admin and send exactly one recipien
 			providerMessageId: null,
 		}),
 	)
-	expect(await Effect.runPromise(send.handler(input, admin))).toMatchObject({
+	expect(await runCapabilityEffect(send.handler(input, admin))).toMatchObject({
 		provider_message_id: null,
 		send_id: null,
 	})
@@ -347,7 +351,7 @@ test('newsletter capabilities require a site admin and send exactly one recipien
 
 test('newsletter delivery listing pages latest matched reports only, with an inclusive since filter', async () => {
 	const { ctx } = setup()
-	expect(await Effect.runPromise(events.handler({}, ctx))).toEqual({
+	expect(await runCapabilityEffect(events.handler({}, ctx))).toEqual({
 		events: [],
 		next_cursor: null,
 	})
@@ -358,7 +362,7 @@ test('newsletter delivery listing pages latest matched reports only, with an inc
 		['c', 'delivered', 'operator'],
 		['d', null, 'marketing'],
 	] as const) {
-		await Effect.runPromise(
+		await runCapabilityEffect(
 			recordSystemEmailSends({
 				db: ctx.env.APP_DB,
 				providerMessageId,
@@ -368,7 +372,7 @@ test('newsletter delivery listing pages latest matched reports only, with an inc
 			}),
 		)
 		if (status)
-			await Effect.runPromise(
+			await runCapabilityEffect(
 				recordSystemEmailSendDeliveryEvent({
 					db: ctx.env.APP_DB,
 					providerMessageId,
@@ -378,7 +382,7 @@ test('newsletter delivery listing pages latest matched reports only, with an inc
 				}),
 			)
 	}
-	const first = await Effect.runPromise(
+	const first = await runCapabilityEffect(
 		events.handler({ since: at, limit: 1 }, ctx),
 	)
 	expect(first.events).toEqual([
@@ -390,7 +394,7 @@ test('newsletter delivery listing pages latest matched reports only, with an inc
 		},
 	])
 	expect(first.next_cursor).toEqual(expect.any(String))
-	const last = await Effect.runPromise(
+	const last = await runCapabilityEffect(
 		events.handler({ cursor: first.next_cursor, limit: 1 }, ctx),
 	)
 	expect(last.events[0]).toMatchObject({
@@ -398,7 +402,7 @@ test('newsletter delivery listing pages latest matched reports only, with an inc
 		event: 'complained',
 	})
 	expect(last.next_cursor).toBeNull()
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		recordSystemEmailSendDeliveryEvent({
 			db: ctx.env.APP_DB,
 			providerMessageId: 'a',
@@ -407,7 +411,7 @@ test('newsletter delivery listing pages latest matched reports only, with an inc
 			eventTimestamp: '2026-11-14T02:00:00.000Z',
 		}),
 	)
-	const updated = await Effect.runPromise(
+	const updated = await runCapabilityEffect(
 		events.handler({ since: '2026-11-14T02:00:00.000Z' }, ctx),
 	)
 	expect(updated.events).toEqual([
@@ -419,18 +423,18 @@ test('newsletter delivery listing pages latest matched reports only, with an inc
 		},
 	])
 	expect(
-		await Effect.runPromise(
+		await runCapabilityEffect(
 			events.handler({ since: '2026-11-15T00:00:00.000Z' }, ctx),
 		),
 	).toEqual({ events: [], next_cursor: null })
 	await expect(
-		Effect.runPromise(events.handler({ cursor: 'bad' }, ctx)),
+		runCapabilityEffect(events.handler({ cursor: 'bad' }, ctx)),
 	).rejects.toThrow('Invalid cursor')
 	await expect(
-		Effect.runPromise(events.handler({ since: 'yesterday' }, ctx)),
+		runCapabilityEffect(events.handler({ since: 'yesterday' }, ctx)),
 	).rejects.toThrow('Invalid input')
 	await expect(
-		Effect.runPromise(events.handler({ limit: 501 }, ctx)),
+		runCapabilityEffect(events.handler({ limit: 501 }, ctx)),
 	).rejects.toThrow('Invalid input')
 })
 
@@ -450,7 +454,7 @@ test('package-app runs-as callers without site roles fail closed rather than inh
 	})
 	expect(shouldDeferSiteAccessToActor(callerContext)).toBe(false)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			list.handler({ audience: 'opted-in' }, { ...ctx, callerContext }),
 		),
 	).rejects.toThrow('lacks required role "admin"')

@@ -75,21 +75,21 @@ async function setup() {
 		{ stableUserId: string; personId: ReturnType<typeof personIdFromStored> }
 	>
 	for (const [username, person] of Object.entries(people)) {
-		await provisionPersonalOrg(db, {
-			stableUserId: person.stableUserId,
-			username,
-			createdAt: now,
-		})
+		await runCapabilityEffect(
+			provisionPersonalOrg(db, {
+				stableUserId: person.stableUserId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runCapabilityEffect(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: people.bea.personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'acme-fetch',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -128,11 +128,15 @@ async function setup() {
 			.bind(
 				input.ownerId,
 				JSON.stringify([host, 'auth.example.com']),
-				await encryptUserOauthAccessToken(env, input.accessToken, context),
-				await encryptUserOauthRefreshToken(
-					env,
-					`${input.accessToken}-refresh`,
-					context,
+				await runCapabilityEffect(
+					encryptUserOauthAccessToken(env, input.accessToken, context),
+				),
+				await runCapabilityEffect(
+					encryptUserOauthRefreshToken(
+						env,
+						`${input.accessToken}-refresh`,
+						context,
+					),
 				),
 				now,
 			)
@@ -220,13 +224,15 @@ async function setup() {
 					}),
 				),
 			async integrationTokenRefresh(args) {
-				const result = await resolveCredential({
-					env,
-					orgId: acmeId,
-					actor: callerContext.request ?? null,
-					baseUrl: 'https://example.com',
-					credential: { use: 'integration-refresh', name: String(args.name) },
-				})
+				const result = await runCapabilityEffect(
+					resolveCredential({
+						env,
+						orgId: acmeId,
+						actor: callerContext.request ?? null,
+						baseUrl: 'https://example.com',
+						credential: { use: 'integration-refresh', name: String(args.name) },
+					}),
+				)
 				return { ok: true, refreshed: result.refreshed }
 			},
 		} satisfies KodyNamespace
@@ -235,17 +241,19 @@ async function setup() {
 			const url = new URL(request.url)
 			const header = request.headers.get('authorization')
 			expect(header).toBe('Bearer {{integration-token:svc}}')
-			const token = await resolveCredential({
-				env,
-				orgId: acmeId,
-				actor: callerContext.request ?? null,
-				baseUrl: 'https://example.com',
-				credential: {
-					use: 'integration-token',
-					name: 'svc',
-					requestHost: url.hostname,
-				},
-			})
+			const token = await runCapabilityEffect(
+				resolveCredential({
+					env,
+					orgId: acmeId,
+					actor: callerContext.request ?? null,
+					baseUrl: 'https://example.com',
+					credential: {
+						use: 'integration-token',
+						name: 'svc',
+						requestHost: url.hostname,
+					},
+				}),
+			)
 			if (token === options.rejectToken) {
 				return new Response('expired', { status: 401 })
 			}
@@ -289,7 +297,7 @@ async function settle<T>(promise: Promise<T>) {
 test('a personal connection granted to the run org resolves and fetches', async () => {
 	const t = await setup()
 	const ann = await t.savePersonalConnection('ann')
-	await ann.grant()
+	await runCapabilityEffect(ann.grant())
 
 	await expect(t.readConfig(t.callerAs('ann', 'member'))).resolves.toEqual({
 		integration: {
@@ -306,7 +314,7 @@ test('a personal connection granted to the run org resolves and fetches', async 
 
 test('only non-secret config reaches the sandbox', async () => {
 	const t = await setup()
-	await (await t.savePersonalConnection('ann')).grant()
+	await runCapabilityEffect((await t.savePersonalConnection('ann')).grant())
 	const result = await t.readConfig(t.callerAs('ann', 'member'))
 	expect(Object.keys(result.integration ?? {}).sort()).toEqual([
 		'apiBaseUrl',
@@ -338,7 +346,7 @@ test('a personal connection not granted to the run org answers like integrationG
 
 test("another member's granted personal connection is never used", async () => {
 	const t = await setup()
-	await (await t.savePersonalConnection('cal')).grant()
+	await runCapabilityEffect((await t.savePersonalConnection('cal')).grant())
 	const ann = t.callerAs('ann', 'member')
 
 	const publicRead = await settle(
@@ -355,7 +363,7 @@ test("another member's granted personal connection is never used", async () => {
 
 test("Owner and Automation runs cannot use a member's personal connection", async () => {
 	const t = await setup()
-	await (await t.savePersonalConnection('ann')).grant()
+	await runCapabilityEffect((await t.savePersonalConnection('ann')).grant())
 
 	await expect(t.readConfig(t.callerAs('bea', 'owner'))).resolves.toEqual({
 		integration: null,
@@ -382,7 +390,7 @@ test("Owner and Automation runs cannot use a member's personal connection", asyn
 
 test('a 401 on a granted personal connection refreshes host-side and retries', async () => {
 	const t = await setup()
-	await (await t.savePersonalConnection('ann')).grant()
+	await runCapabilityEffect((await t.savePersonalConnection('ann')).grant())
 	const tokenRequests: Array<string> = []
 	const realFetch = globalThis.fetch
 	vi.stubGlobal(
@@ -419,7 +427,7 @@ test('a 401 on a granted personal connection refreshes host-side and retries', a
 
 test('a token without integration:use cannot reach a granted personal connection', async () => {
 	const t = await setup()
-	await (await t.savePersonalConnection('ann')).grant()
+	await runCapabilityEffect((await t.savePersonalConnection('ann')).grant())
 	const scoped = t.callerAs('ann', 'member', { kind: 'mcp-oauth' }, [
 		'package:read',
 	])
@@ -433,7 +441,7 @@ test('a token without integration:use cannot reach a granted personal connection
 test("the package allowlist on the owner's personal org still applies", async () => {
 	const t = await setup()
 	const ann = await t.savePersonalConnection('ann')
-	await ann.grant()
+	await runCapabilityEffect(ann.grant())
 	await t.db
 		.prepare(
 			`UPDATE user_integrations SET usage_mode = 'packages', allowed_packages_json = '[]' WHERE id = ?`,
@@ -448,7 +456,7 @@ test("the package allowlist on the owner's personal org still applies", async ()
 
 test('an org connection of the same name wins over a personal one', async () => {
 	const t = await setup()
-	await (await t.savePersonalConnection('ann')).grant()
+	await runCapabilityEffect((await t.savePersonalConnection('ann')).grant())
 	await t.saveConnection({
 		ownerId: t.acmeId,
 		apiBaseUrl: 'https://org.example.com',
@@ -470,7 +478,7 @@ test('an org connection of the same name wins over a personal one', async () => 
 
 test('public integrationGet stays run-org only', async () => {
 	const t = await setup()
-	await (await t.savePersonalConnection('ann')).grant()
+	await runCapabilityEffect((await t.savePersonalConnection('ann')).grant())
 	const callerContext = t.callerAs('ann', 'member')
 
 	const result = await runCapabilityEffect(

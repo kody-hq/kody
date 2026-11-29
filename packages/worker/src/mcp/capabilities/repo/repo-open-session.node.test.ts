@@ -1,3 +1,5 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -22,7 +24,7 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 const mockModule = vi.hoisted(() => ({
 	getActiveRepoSessionByConversation: vi.fn(),
 	countActiveRepoSessions: vi.fn<typeof RepoSessions.countActiveRepoSessions>(
-		async () => 0,
+		() => Effect.succeed(0),
 	),
 	getEntitySourceByIdForUser: vi.fn(),
 	resolveSavedPackageRef: vi.fn(),
@@ -169,13 +171,17 @@ async function setup({
 }) {
 	for (const mock of Object.values(mockModule)) mock.mockReset()
 	const userId = testStableUserIdFromEmail(email)
-	mockModule.countActiveRepoSessions.mockResolvedValue(activeSessions ?? 0)
-	mockModule.getActiveRepoSessionByConversation.mockResolvedValue(null)
-	mockModule.resolveSavedPackageRef.mockResolvedValue(
-		createSavedPackageRow(userId),
+	mockModule.countActiveRepoSessions.mockReturnValue(
+		Effect.succeed(activeSessions ?? 0),
 	)
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue(
-		createPackageSourceRow(userId),
+	mockModule.getActiveRepoSessionByConversation.mockReturnValue(
+		Effect.succeed(null),
+	)
+	mockModule.resolveSavedPackageRef.mockReturnValue(
+		Effect.succeed(createSavedPackageRow(userId)),
+	)
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed(createPackageSourceRow(userId)),
 	)
 	const rpc = { openSession: vi.fn(), getSessionInfo: vi.fn() }
 	mockModule.repoSessionRpc.mockReturnValue(rpc)
@@ -214,8 +220,8 @@ async function setup({
 	return { userId, rpc, open }
 }
 
-const rejection = (promise: Promise<unknown>) =>
-	promise.then(
+const rejection = (effect: Effect.Effect<unknown, unknown>) =>
+	runCapabilityEffect(effect).then(
 		() => null,
 		(thrown: unknown) => thrown,
 	)
@@ -265,7 +271,7 @@ test('repoOpenSession maps published HEAD mismatch to McpCallerError', async () 
 test('repoOpenSession allows below-limit usage and denies new sessions at the pro and max plan ceilings', async () => {
 	const below = await setup({ email: 'max@example.com', plan: 'max' })
 	below.rpc.openSession.mockResolvedValueOnce(createOpenSessionResult())
-	expect((await below.open()).id).toBe('session-new')
+	expect((await runCapabilityEffect(below.open())).id).toBe('session-new')
 	expect(below.rpc.openSession).toHaveBeenCalled()
 
 	for (const plan of ['pro', 'max'] as const) {
@@ -299,15 +305,19 @@ test('repoOpenSession resumes an existing active session without enforcing the r
 		email: 'planned@example.com',
 		activeSessions: limit,
 	})
-	mockModule.getActiveRepoSessionByConversation.mockResolvedValueOnce({
-		id: 'session-existing',
-		source_id: 'source-package-1',
-	})
+	mockModule.getActiveRepoSessionByConversation.mockReturnValueOnce(
+		Effect.succeed({
+			id: 'session-existing',
+			source_id: 'source-package-1',
+		}),
+	)
 	rpc.getSessionInfo.mockResolvedValueOnce(
 		createOpenSessionResult('session-existing'),
 	)
 
-	const resumed = await open({ conversation_id: 'conversation-1' })
+	const resumed = await runCapabilityEffect(
+		open({ conversation_id: 'conversation-1' }),
+	)
 
 	expect(resumed.id).toBe('session-existing')
 	expect(rpc.getSessionInfo).toHaveBeenCalledWith({
@@ -323,7 +333,7 @@ test('repoOpenSession mints a new session when conversation_id is omitted', asyn
 		createOpenSessionResult('session-minted'),
 	)
 
-	const opened = await open()
+	const opened = await runCapabilityEffect(open())
 
 	expect(opened.id).toBe('session-minted')
 	expect(mockModule.getActiveRepoSessionByConversation).not.toHaveBeenCalled()
@@ -346,8 +356,10 @@ test('repoOpenSession opens a package by scoped @owner/leaf the same as the name
 		.mockResolvedValueOnce(createOpenSessionResult('session-scoped'))
 		.mockResolvedValueOnce(createOpenSessionResult('session-leaf'))
 
-	const scoped = await open({ kody_id: '@kody/triage-github-pr' })
-	const leaf = await open({ kody_id: 'triage-github-pr' })
+	const scoped = await runCapabilityEffect(
+		open({ kody_id: '@kody/triage-github-pr' }),
+	)
+	const leaf = await runCapabilityEffect(open({ kody_id: 'triage-github-pr' }))
 
 	expect(scoped.resolved_target).toEqual({
 		kind: 'package',
@@ -370,7 +382,7 @@ test('repoOpenSession retries opaque Cloudflare internal errors then rethrows wh
 		.mockRejectedValueOnce(new Error(cloudflareOpaqueInternalErrorMessage))
 		.mockResolvedValueOnce(createOpenSessionResult())
 
-	expect((await recovered.open()).id).toBe('session-new')
+	expect((await runCapabilityEffect(recovered.open())).id).toBe('session-new')
 	const sessionIds = recovered.rpc.openSession.mock.calls.map(
 		(call) => (call[0] as { sessionId: unknown }).sessionId,
 	)

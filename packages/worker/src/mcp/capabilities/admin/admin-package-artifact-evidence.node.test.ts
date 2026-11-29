@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { createD1JobsStore } from '@kody-internal/shared/jobs/store.ts'
 import {
 	ownerIdFromStored,
@@ -334,7 +335,7 @@ async function seedOldPublish(t: TestFixture) {
 		['./readiness', 'src/readiness.ts'],
 	] as const) {
 		for (const kind of ['module', 'importable-module'] as const) {
-			await Effect.runPromise(
+			await runCapabilityEffect(
 				t.writeArtifact({
 					commit: oldCommit,
 					kind,
@@ -345,7 +346,7 @@ async function seedOldPublish(t: TestFixture) {
 			)
 		}
 	}
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		t.writeArtifact({
 			commit: oldCommit,
 			kind: 'app',
@@ -357,7 +358,7 @@ async function seedOldPublish(t: TestFixture) {
 		['reconcile-active', 'src/jobs/reconcile.ts'],
 		['project-a-periodic', 'src/jobs/periodic.ts'],
 	] as const) {
-		await Effect.runPromise(
+		await runCapabilityEffect(
 			t.writeArtifact({
 				commit: oldCommit,
 				kind: 'job',
@@ -378,7 +379,7 @@ async function simulateFailedPublish(t: TestFixture) {
 	t.setSource(failedCommit, oldCommit)
 	t.setJobPins(failedCommit)
 	for (const kind of ['module', 'importable-module'] as const) {
-		await Effect.runPromise(
+		await runCapabilityEffect(
 			t.writeArtifact({
 				commit: failedCommit,
 				kind,
@@ -388,7 +389,7 @@ async function simulateFailedPublish(t: TestFixture) {
 			}),
 		)
 	}
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		t.writeArtifact({
 			commit: failedCommit,
 			kind: 'module',
@@ -403,7 +404,7 @@ async function evidence(t: TestFixture, args: { limit?: number } = {}) {
 	const targets = []
 	let cursor: string | undefined
 	for (;;) {
-		const page = await Effect.runPromise(
+		const page = await runCapabilityEffect(
 			adminPackageArtifactEvidenceCapability.handler(
 				{ packageId, limit: args.limit ?? 20, cursor },
 				t.admin,
@@ -425,30 +426,31 @@ function selectedHashes(
 
 /** Mirrors the job-pin write of `syncPackageJobsForPackage`: pins follow the source pointer, enabled is untouched. */
 function projectionRefreshThatSyncsJobPins(env: Env) {
-	return (input: { sourceId: string; userId: string }) =>
-		Effect.gen(function* () {
-			const source = yield* Effect.promise(() =>
-				env.APP_DB.prepare(
-					`SELECT published_commit FROM entity_sources WHERE id = ?`,
-				)
-					.bind(input.sourceId)
-					.first<{ published_commit: string }>(),
-			)
-			const store = jobsData(env)
-			for (const { record } of yield* store.listJobsForUser({
+	return async (input: { sourceId: string; userId: string }) => {
+		const source = await env.APP_DB.prepare(
+			`SELECT published_commit FROM entity_sources WHERE id = ?`,
+		)
+			.bind(input.sourceId)
+			.first<{ published_commit: string }>()
+		const store = jobsData(env)
+		for (const { record } of await runCapabilityEffect(
+			store.listJobsForUser({
 				userId: input.userId,
-			})) {
-				if (record.sourceId !== input.sourceId) continue
-				yield* store.refreshPackageJobIdentity({
+			}),
+		)) {
+			if (record.sourceId !== input.sourceId) continue
+			await runCapabilityEffect(
+				store.refreshPackageJobIdentity({
 					userId: input.userId,
 					jobId: record.id,
 					sourceId: record.sourceId,
 					publishedCommit: source?.published_commit ?? null,
 					callerContextJson: '{}',
 					updatedAt: new Date().toISOString(),
-				})
-			}
-		})
+				}),
+			)
+		}
+	}
 }
 
 beforeEach(() => {
@@ -715,7 +717,7 @@ test('evidence reports missing, malformed, and mismatched payloads explicitly', 
 	// identity rows and jobs are still reported.
 	await t.kv.delete(t.manifestSnapshotKey)
 	const putsBeforeDegraded = t.kvPut.mock.calls.length
-	const degraded = await Effect.runPromise(
+	const degraded = await runCapabilityEffect(
 		adminPackageArtifactEvidenceCapability.handler(
 			{ packageId, limit: 20 },
 			t.admin,
@@ -732,7 +734,7 @@ test('evidence reports missing, malformed, and mismatched payloads explicitly', 
 	expect(JSON.stringify(degraded)).not.toContain(secretMarker)
 
 	await t.kv.put(t.manifestSnapshotKey, `{bad ${secretMarker}`)
-	const unreadable = await Effect.runPromise(
+	const unreadable = await runCapabilityEffect(
 		adminPackageArtifactEvidenceCapability.handler(
 			{ packageId, limit: 20 },
 			t.admin,
@@ -801,7 +803,7 @@ test('evidence reads Wasm pointers and reports each binary without its bytes', a
 		0x03, 0x6d, 0x75, 0x6c, 0x00, 0x00, 0x0a, 0x09, 0x01, 0x07, 0x00, 0x20,
 		0x00, 0x20, 0x01, 0x6c, 0x0b,
 	])
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		t.writeArtifact({
 			commit: oldCommit,
 			kind: 'module',
@@ -837,7 +839,7 @@ test('evidence reads Wasm pointers and reports each binary without its bytes', a
 test('evidence cursors refuse a page after the package state changed', async () => {
 	const t = createTest()
 	await seedOldPublish(t)
-	const first = await Effect.runPromise(
+	const first = await runCapabilityEffect(
 		adminPackageArtifactEvidenceCapability.handler(
 			{ packageId, limit: 2 },
 			t.admin,
@@ -846,14 +848,14 @@ test('evidence cursors refuse a page after the package state changed', async () 
 	expect(first.page).toMatchObject({ total: 9, returned: 2, offset: 0 })
 	t.setJobPins(failedCommit)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageArtifactEvidenceCapability.handler(
 				{ packageId, limit: 2, cursor: first.page.nextCursor! },
 				t.admin,
 			),
 		),
 	).rejects.toThrow(/cursor_state_changed/)
-	const second = await Effect.runPromise(
+	const second = await runCapabilityEffect(
 		adminPackageArtifactEvidenceCapability.handler(
 			{ packageId, limit: 2 },
 			t.admin,
@@ -861,7 +863,7 @@ test('evidence cursors refuse a page after the package state changed', async () 
 	)
 	t.setSource(newerCommit, oldCommit)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageArtifactEvidenceCapability.handler(
 				{ packageId, limit: 2, cursor: second.page.nextCursor! },
 				t.admin,
@@ -869,7 +871,7 @@ test('evidence cursors refuse a page after the package state changed', async () 
 		),
 	).rejects.toThrow(/cursor_state_changed/)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageArtifactEvidenceCapability.handler(
 				{ packageId, cursor: 'bogus' },
 				t.admin,
@@ -888,7 +890,7 @@ test('job attribution repair dry-runs by default, applies only the pin, and is r
 		expectedRecordedCommit: failedCommit,
 		expectedServingCommit: oldCommit,
 	}
-	const dryRun = await Effect.runPromise(
+	const dryRun = await runCapabilityEffect(
 		adminPackageJobAttributionRepairCapability.handler(args, t.admin),
 	)
 	expect(dryRun).toMatchObject({
@@ -904,7 +906,7 @@ test('job attribution repair dry-runs by default, applies only the pin, and is r
 	})
 	expect(t.jobRow('job-periodic')).toEqual(before)
 
-	const applied = await Effect.runPromise(
+	const applied = await runCapabilityEffect(
 		adminPackageJobAttributionRepairCapability.handler(
 			{ ...args, apply: true },
 			t.admin,
@@ -926,7 +928,7 @@ test('job attribution repair dry-runs by default, applies only the pin, and is r
 	expect(rest.enabled).toBe(0)
 	expect(t.jobRow('job-reconcile').published_commit).toBe(failedCommit)
 
-	const retried = await Effect.runPromise(
+	const retried = await runCapabilityEffect(
 		adminPackageJobAttributionRepairCapability.handler(
 			{ ...args, apply: true },
 			t.admin,
@@ -971,29 +973,37 @@ test('job attribution repair refuses mismatched, newer, or in-flight state witho
 				t.admin,
 			),
 		)
-	expect(await apply({ expectedRecordedCommit: newerCommit })).toMatchObject({
+	expect(
+		await runCapabilityEffect(apply({ expectedRecordedCommit: newerCommit })),
+	).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['recorded_commit_mismatch'],
 	})
-	expect(await apply({ expectedServingCommit: newerCommit })).toMatchObject({
+	expect(
+		await runCapabilityEffect(apply({ expectedServingCommit: newerCommit })),
+	).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['serving_commit_mismatch'],
 	})
-	expect(await apply({ jobId: 'job-other-source' })).toMatchObject({
+	expect(
+		await runCapabilityEffect(apply({ jobId: 'job-other-source' })),
+	).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: expect.arrayContaining(['job_not_in_package']),
 	})
-	expect(await apply({ jobId: 'job-missing' })).toMatchObject({
+	expect(
+		await runCapabilityEffect(apply({ jobId: 'job-missing' })),
+	).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['job_not_found'],
 	})
 	t.setSource(newerCommit, oldCommit)
-	expect(await apply({})).toMatchObject({
+	expect(await runCapabilityEffect(apply({}))).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['publish_in_progress'],
 	})
 	t.setSource(newerCommit, newerCommit)
-	expect(await apply({})).toMatchObject({
+	expect(await runCapabilityEffect(apply({}))).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['serving_commit_mismatch'],
 	})
@@ -1036,7 +1046,7 @@ test('job attribution repair guards CAS mismatch and pointer races at write time
 				`UPDATE jobs SET published_commit = ? WHERE id = 'job-reconcile'`,
 			)
 			.run(newerCommit)
-	expect(await apply()).toMatchObject({
+	expect(await runCapabilityEffect(apply())).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['write_conflict', 'recorded_commit_mismatch'],
 	})
@@ -1050,18 +1060,16 @@ test('job attribution repair guards CAS mismatch and pointer races at write time
 		repairPackageJobPublishedCommit(
 			input: Parameters<typeof d1Store.repairPackageJobPublishedCommit>[0],
 		) {
-			return d1Store.repairPackageJobPublishedCommit(input).pipe(
-				Effect.tap(() =>
-					Effect.sync(() => {
-						if (input.publishedCommit === oldCommit) {
-							t.setSource(newerCommit, newerCommit)
-						}
-					}),
-				),
+			const wrote = await runCapabilityEffect(
+				d1Store.repairPackageJobPublishedCommit(input),
 			)
+			if (input.publishedCommit === oldCommit) {
+				t.setSource(newerCommit, newerCommit)
+			}
+			return wrote
 		},
 	}
-	expect(await apply()).toMatchObject({
+	expect(await runCapabilityEffect(apply())).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['source_changed_during_apply'],
 		compensated: true,
@@ -1074,12 +1082,12 @@ test('admin capabilities reject non-admin callers, including the owner', async (
 	const t = createTest()
 	for (const ctx of [t.jane, t.bob]) {
 		await expect(
-			Effect.runPromise(
+			runCapabilityEffect(
 				adminPackageArtifactEvidenceCapability.handler({ packageId }, ctx),
 			),
 		).rejects.toThrow('lacks required role "admin"')
 		await expect(
-			Effect.runPromise(
+			runCapabilityEffect(
 				adminPackageJobAttributionRepairCapability.handler(
 					{
 						packageId,
@@ -1118,7 +1126,7 @@ test('failed-publish settlement resumes after a refresh failure and restores old
 		.mockReturnValueOnce(Effect.fail(new Error('projection refresh failed')))
 		.mockImplementation(projectionRefreshThatSyncsJobPins(t.env))
 
-	await expect(Effect.runPromise(settle())).rejects.toThrow(
+	await expect(runCapabilityEffect(settle())).rejects.toThrow(
 		'projection refresh failed',
 	)
 	// The pointer was restored but job pins were not.
@@ -1132,7 +1140,7 @@ test('failed-publish settlement resumes after a refresh failure and restores old
 	expect(t.jobRow('job-reconcile').published_commit).toBe(failedCommit)
 
 	// Retry finishes the repair instead of reporting `superseded`.
-	expect(await Effect.runPromise(settle())).toEqual({
+	expect(await runCapabilityEffect(settle())).toEqual({
 		status: 'restored',
 		commit: oldCommit,
 	})
@@ -1149,7 +1157,7 @@ test('failed-publish settlement resumes after a refresh failure and restores old
 		enabled: 0,
 	})
 	// A further retry stays a safe repeat.
-	expect(await Effect.runPromise(settle())).toEqual({
+	expect(await runCapabilityEffect(settle())).toEqual({
 		status: 'restored',
 		commit: oldCommit,
 	})
@@ -1176,7 +1184,7 @@ test('failed-publish settlement never touches a pointer a newer publish owns', a
 	t.setSource(newerCommit, oldCommit)
 	t.setJobPins(newerCommit)
 	expect(
-		await Effect.runPromise(
+		await runCapabilityEffect(
 			settleFailedPublishRebuild({
 				env: t.env,
 				baseUrl: 'https://example.com',
@@ -1204,7 +1212,7 @@ test('failed-publish settlement keeps a commit already served by an overlapping 
 	t.setSource(failedCommit, failedCommit)
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			settleFailedPublishRebuild({
 				env: t.env,
 				baseUrl: 'https://example.com',

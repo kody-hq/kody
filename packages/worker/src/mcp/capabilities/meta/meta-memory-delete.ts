@@ -85,26 +85,26 @@ export const metaMemoryDeleteCapability = defineDomainCapability(
 					args.memory_id,
 				)
 				const existing = yield* getMemory({
-						env: ctx.env,
-						userId: auth.userId,
-						memoryId: args.memory_id,
-					})
+					env: ctx.env,
+					userId: auth.userId,
+					memoryId: args.memory_id,
+				})
 				if (!existing) {
 					return yield* Effect.fail(
 						new Error(getMemoryMutationNotFoundMessage(args.memory_id)),
 					)
 				}
 				const memory = yield* deleteMemory({
-						env: ctx.env,
-						userId: auth.userId,
-						memoryId: args.memory_id,
-						force: args.force ?? false,
-						audit: optionalOrgAuditWriter(
-							ctx.env,
-							ctx.callerContext.request ?? null,
-							orgAuditCauseFromCaller(ctx.callerContext),
-						),
-					})
+					env: ctx.env,
+					userId: auth.userId,
+					memoryId: args.memory_id,
+					force: args.force ?? false,
+					audit: optionalOrgAuditWriter(
+						ctx.env,
+						ctx.callerContext.request ?? null,
+						orgAuditCauseFromCaller(ctx.callerContext),
+					),
+				})
 				return {
 					ok: true,
 					force: args.force ?? false,
@@ -118,8 +118,8 @@ export const metaMemoryDeleteCapability = defineDomainCapability(
 
 function formatMemoryRecord(
 	memory:
-		| Awaited<ReturnType<typeof deleteMemory>>
-		| Awaited<ReturnType<typeof getMemory>>,
+		| Effect.Success<ReturnType<typeof deleteMemory>>
+		| Effect.Success<ReturnType<typeof getMemory>>,
 ) {
 	if (!memory) return null
 	return {

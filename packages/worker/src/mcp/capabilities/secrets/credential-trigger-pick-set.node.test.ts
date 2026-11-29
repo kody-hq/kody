@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import {
@@ -69,18 +70,20 @@ async function setup() {
 		agent: ReturnType<typeof caller> = caller('bea'),
 	) =>
 		(
-			await credentialMappingProposeCapability.handler(
-				{
-					kodyId: 'digest',
-					triggers: [
-						{
-							kind: 'cron',
-							name: 'daily',
-							credentials: { chat: { name: credential } },
-						},
-					],
-				},
-				agent,
+			await runCapabilityEffect(
+				credentialMappingProposeCapability.handler(
+					{
+						kodyId: 'digest',
+						triggers: [
+							{
+								kind: 'cron',
+								name: 'daily',
+								credentials: { chat: { name: credential } },
+							},
+						],
+					},
+					agent,
+				),
 			)
 		).approvalUrl
 	/** What the approval page does on Approve, for the link it was opened with. */
@@ -90,17 +93,20 @@ async function setup() {
 	) => {
 		const search = new URL(approvalUrl).searchParams
 		const proposal = parseCredentialApprovalQuery(search)
-		const scope = await t.scopeFor(
-			person,
-			person === 'bea' ? 'owner' : 'member',
+		const scope = await runCapabilityEffect(
+			t.scopeFor(person, person === 'bea' ? 'owner' : 'member'),
 		)
-		const { view } = await resolveCredentialApproval(scope, proposal)
-		const outcome = await approveCredentialProposal({
-			scope,
-			proposal,
-			fingerprint: view.fingerprint,
-			proposalId: readCredentialProposalId(search),
-		})
+		const { view } = await runCapabilityEffect(
+			resolveCredentialApproval(scope, proposal),
+		)
+		const outcome = await runCapabilityEffect(
+			approveCredentialProposal({
+				scope,
+				proposal,
+				fingerprint: view.fingerprint,
+				proposalId: readCredentialProposalId(search),
+			}),
+		)
 		expect(outcome.status).toBe('approved')
 	}
 	const setPick = (credential: string, agent = caller('bea')) =>
@@ -134,12 +140,15 @@ test('an agent sets a trigger pick back to a value it proposed and the person ap
 	await t.approve(approvalUrl)
 	expect(await t.dailyChatPick()).toEqual([t.team])
 
-	await t.apply('bea', 'owner', [
-		{ target: daily, needKey: 'chat', credentials: [{ name: 'ops-slack' }] },
-	])
+	// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture to resolve and write mapping changes inside apply
+	await runCapabilityEffect(
+		await t.apply('bea', 'owner', [
+			{ target: daily, needKey: 'chat', credentials: [{ name: 'ops-slack' }] },
+		]),
+	)
 	expect(await t.dailyChatPick()).toEqual([t.ops])
 
-	const result = await t.setPick('team-slack')
+	const result = await runCapabilityEffect(t.setPick('team-slack'))
 	expect(result).toMatchObject({
 		trigger: { kind: 'cron', name: 'daily' },
 		needKey: 'chat',
@@ -160,9 +169,9 @@ test('approving the same link again after its credential is replaced keeps the e
 	await t.approve(approvalUrl)
 	expect(await t.dailyChatPick()).toEqual([replacement])
 
-	await t.setPick('old-team-slack')
+	await runCapabilityEffect(t.setPick('old-team-slack'))
 	expect(await t.dailyChatPick()).toEqual([t.team])
-	await t.setPick('team-slack')
+	await runCapabilityEffect(t.setPick('team-slack'))
 	expect(await t.dailyChatPick()).toEqual([replacement])
 })
 
@@ -192,7 +201,7 @@ test('an agent cannot set a pick it never proposed, or one another agent propose
 	const t = await setup()
 	await t.approve(await t.propose('team-slack'))
 
-	await expect(t.setPick('ops-slack')).rejects.toThrow(
+	await expect(runCapabilityEffect(t.setPick('ops-slack'))).rejects.toThrow(
 		/only to a value you proposed/,
 	)
 	await t.approve(
@@ -202,16 +211,20 @@ test('an agent cannot set a pick it never proposed, or one another agent propose
 
 	// client-b proposed ops-slack; client-a only team-slack.
 	await expect(
-		t.setPick('team-slack', t.caller('bea', { clientId: 'client-b' })),
+		runCapabilityEffect(
+			t.setPick('team-slack', t.caller('bea', { clientId: 'client-b' })),
+		),
 	).rejects.toThrow(/only to a value you proposed/)
 	await expect(
-		t.setPick(
-			'team-slack',
-			t.caller('bea', { source: { kind: 'api-token', tokenId: 'client-a' } }),
+		runCapabilityEffect(
+			t.setPick(
+				'team-slack',
+				t.caller('bea', { source: { kind: 'api-token', tokenId: 'client-a' } }),
+			),
 		),
 	).rejects.toThrow(/only to a value you proposed/)
 	expect(await t.dailyChatPick()).toEqual([t.ops])
-	await t.setPick('team-slack')
+	await runCapabilityEffect(t.setPick('team-slack'))
 	expect(await t.dailyChatPick()).toEqual([t.team])
 })
 
@@ -220,7 +233,7 @@ test('a proposal nobody approved, an edited link, or another approver grants not
 	await t.approve(await t.propose('team-slack'))
 
 	await t.propose('ops-slack')
-	await expect(t.setPick('ops-slack')).rejects.toThrow(
+	await expect(runCapabilityEffect(t.setPick('ops-slack'))).rejects.toThrow(
 		/only to a value you proposed/,
 	)
 
@@ -229,7 +242,7 @@ test('a proposal nobody approved, an edited link, or another approver grants not
 	edited.searchParams.set('trigger[cron:daily][chat]', 'ops-slack')
 	await t.approve(edited.toString())
 	expect(await t.dailyChatPick()).toEqual([t.ops])
-	await expect(t.setPick('ops-slack')).rejects.toThrow(
+	await expect(runCapabilityEffect(t.setPick('ops-slack'))).rejects.toThrow(
 		/only to a value you proposed/,
 	)
 
@@ -245,7 +258,7 @@ test('a proposal nobody approved, an edited link, or another approver grants not
 		.bind(readCredentialProposalId(new URL(forAnn).searchParams))
 		.first<{ approved_at: string | null }>()
 	expect(row?.approved_at).toBeNull()
-	await expect(t.setPick('ops-slack')).rejects.toThrow(
+	await expect(runCapabilityEffect(t.setPick('ops-slack'))).rejects.toThrow(
 		/only to a value you proposed/,
 	)
 })
@@ -253,18 +266,26 @@ test('a proposal nobody approved, an edited link, or another approver grants not
 test('credentialTriggerPickSet refuses sessions, package code, and a trigger that is off', async () => {
 	const t = await setup()
 	await expect(
-		t.setPick('team-slack', t.caller('bea', { source: { kind: 'session' } })),
+		runCapabilityEffect(
+			t.setPick('team-slack', t.caller('bea', { source: { kind: 'session' } })),
+		),
 	).rejects.toThrow(/MCP client, the CLI, or an API token/)
 	await expect(
-		t.setPick('team-slack', t.caller('bea', { packageId: t.savedPackage.id })),
+		runCapabilityEffect(
+			t.setPick(
+				'team-slack',
+				// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture to run the package insert and lookup Effects
+				t.caller('bea', { packageId: t.savedPackage.id }),
+			),
+		),
 	).rejects.toThrow(/Package code cannot/)
-	await expect(t.setPick('team-slack', t.caller('cy'))).rejects.toThrow(
-		/Package not found/,
-	)
+	await expect(
+		runCapabilityEffect(t.setPick('team-slack', t.caller('cy'))),
+	).rejects.toThrow(/Package not found/)
 
 	// Approving would turn the job on, so the agent cannot.
 	await t.propose('team-slack')
-	await expect(t.setPick('team-slack')).rejects.toThrow(
+	await expect(runCapabilityEffect(t.setPick('team-slack'))).rejects.toThrow(
 		/cron "daily" is off\. Turning it on needs approval/,
 	)
 	expect(await t.enablementCount()).toBe(0)

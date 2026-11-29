@@ -81,7 +81,9 @@ export const adminUserAccountDeleteCapability = defineDomainCapability(
 				'adminUserAccountDelete',
 				Effect.gen(function* () {
 					const admin = yield* resolveActingAdminPerson(ctx)
-					const created = yield* createAdminAccountDeletionApproval({
+					const created: Effect.Success<
+						ReturnType<typeof createAdminAccountDeletionApproval>
+					> = yield* createAdminAccountDeletionApproval({
 						env: ctx.env,
 						actor: {
 							stableUserId: admin.stableUserId,

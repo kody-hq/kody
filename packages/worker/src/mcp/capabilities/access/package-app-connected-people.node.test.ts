@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
@@ -37,7 +38,9 @@ const {
 
 async function createSeed(): Promise<PackageCollaboratorsSeed> {
 	const seed = await seedPackageCollaborators()
-	await ensureUsersTestSchema({ db: seed.db, columns: ['profile_visibility'] })
+	await runCapabilityEffect(
+		ensureUsersTestSchema({ db: seed.db, columns: ['profile_visibility'] }),
+	)
 	seed.sqlite.exec(`
 		CREATE TABLE IF NOT EXISTS package_app_oauth_grants (
 			id TEXT PRIMARY KEY NOT NULL,
@@ -60,42 +63,47 @@ async function createSeed(): Promise<PackageCollaboratorsSeed> {
 	`)
 	mocks.resolveSavedPackage.mockReset()
 	mocks.resolveSavedPackage.mockImplementation(
-		async (input: { userId: string; packageIdOrKodyId: string }) => {
-			const savedPackage = seed.savedPackages.find(
-				(candidate) =>
-					candidate.userId === input.userId &&
-					(candidate.id === input.packageIdOrKodyId ||
-						candidate.kodyId === input.packageIdOrKodyId),
-			)
-			return savedPackage
-				? {
-						...savedPackage,
-						sourceId: `source-${savedPackage.id}`,
-						hasApp: savedPackage.id === 'pkg-1',
-					}
-				: null
-		},
+		(input: { userId: string; packageIdOrKodyId: string }) =>
+			Effect.sync(() => {
+				const savedPackage = seed.savedPackages.find(
+					(candidate) =>
+						candidate.userId === input.userId &&
+						(candidate.id === input.packageIdOrKodyId ||
+							candidate.kodyId === input.packageIdOrKodyId),
+				)
+				return savedPackage
+					? {
+							...savedPackage,
+							sourceId: `source-${savedPackage.id}`,
+							hasApp: savedPackage.id === 'pkg-1',
+						}
+					: null
+			}),
 	)
 	mocks.loadInvokeManifestBySourceId.mockReset()
-	mocks.loadInvokeManifestBySourceId.mockResolvedValue({
-		manifest: {
-			kody: {
-				app: {
-					visitorNeeds: {
-						calendar: { description: 'Read your calendar' },
+	mocks.loadInvokeManifestBySourceId.mockReturnValue(
+		Effect.succeed({
+			manifest: {
+				kody: {
+					app: {
+						visitorNeeds: {
+							calendar: { description: 'Read your calendar' },
+						},
 					},
 				},
 			},
-		},
-	})
+		}),
+	)
 	mocks.loadPublishedCredentialNeeds.mockReset()
-	mocks.loadPublishedCredentialNeeds.mockResolvedValue([
-		{
-			key: 'payroll',
-			supplier: 'executor',
-			description: 'Run payroll with your account',
-		},
-	])
+	mocks.loadPublishedCredentialNeeds.mockReturnValue(
+		Effect.succeed([
+			{
+				key: 'payroll',
+				supplier: 'executor',
+				description: 'Run payroll with your account',
+			},
+		]),
+	)
 	return seed
 }
 

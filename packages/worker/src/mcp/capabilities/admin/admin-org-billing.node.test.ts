@@ -1,4 +1,4 @@
-import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -96,11 +96,11 @@ test('org billing capabilities deny non-admins, audit successful mutations, and 
 	]
 	for (const capability of capabilities) {
 		await expect(
-			Effect.runPromise(
+			runCapabilityEffect(
 				assertCallerCanAccessCapability(userCaller, capability),
 			),
 		).rejects.toThrow('lacks required role "admin"')
-		await Effect.runPromise(
+		await runCapabilityEffect(
 			assertCallerCanAccessCapability(adminCaller, capability),
 		)
 	}
@@ -133,7 +133,7 @@ test('org billing capabilities deny non-admins, audit successful mutations, and 
 
 	const ctx = { env, callerContext: adminCaller } as never
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminOrgPlanSetCapability.handler(
 				{
 					orgId: paidOrg,
@@ -151,7 +151,7 @@ test('org billing capabilities deny non-admins, audit successful mutations, and 
 		.get()
 	expect(failedAudit).toEqual({ result: 'failure', path: '/mcp' })
 
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		adminOrgPlanSetCapability.handler(
 			{ orgId: target, plan: 'pro', reason: 'MCP plan request.' },
 			ctx,
@@ -163,14 +163,14 @@ test('org billing capabilities deny non-admins, audit successful mutations, and 
 		reason: 'MCP credit request.',
 		idempotencyKey: 'mcp-grant-1',
 	}
-	const grant = await Effect.runPromise(
+	const grant = await runCapabilityEffect(
 		adminOrgCreditGrantCapability.handler(grantArgs, ctx),
 	)
-	const retriedGrant = await Effect.runPromise(
+	const retriedGrant = await runCapabilityEffect(
 		adminOrgCreditGrantCapability.handler(grantArgs, ctx),
 	)
 	expect(retriedGrant).toEqual({ ...grant, replayed: true })
-	const eligibility = await Effect.runPromise(
+	const eligibility = await runCapabilityEffect(
 		adminOrgCreditEligibilitySetCapability.handler(
 			{
 				orgId: target,
@@ -191,13 +191,13 @@ test('org billing capabilities deny non-admins, audit successful mutations, and 
 		next: true,
 		changed: true,
 	})
-	const unchangedPlan = await Effect.runPromise(
+	const unchangedPlan = await runCapabilityEffect(
 		adminOrgPlanSetCapability.handler(
 			{ orgId: target, plan: 'pro', reason: 'MCP unchanged plan request.' },
 			ctx,
 		),
 	)
-	const unchangedEligibility = await Effect.runPromise(
+	const unchangedEligibility = await runCapabilityEffect(
 		adminOrgCreditEligibilitySetCapability.handler(
 			{
 				orgId: target,
@@ -278,7 +278,7 @@ test('legacy personal-org billing forwarders preserve outputs and audit once', a
 		)
 		.run(adminId, adminId)
 	const ctx = { env, callerContext: adminCaller } as never
-	const grant = await Effect.runPromise(
+	const grant = await runCapabilityEffect(
 		adminCreditGrantCapability.handler(
 			{
 				stableUserId: adminId,
@@ -297,7 +297,7 @@ test('legacy personal-org billing forwarders preserve outputs and audit once', a
 		'entryId',
 		'wallet',
 	])
-	const eligibility = await Effect.runPromise(
+	const eligibility = await runCapabilityEffect(
 		adminCreditEligibilitySetCapability.handler(
 			{ stableUserId: adminId, creditsEligible: true },
 			ctx,
@@ -375,7 +375,7 @@ test('legacy adminUserUpdate maps a free-org cap block to McpCallerError', async
 		)
 		.run(adminId, adminId, freeOne, adminId, freeTwo, adminId)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminUserUpdateCapability.handler(
 				{ stableUserId: adminId, plan: 'free' },
 				{
@@ -397,13 +397,13 @@ test('legacy credit forwarders preserve reason defaults and audit each call once
 		)
 		.run(adminId, adminId)
 	const ctx = { env, callerContext: adminCaller } as never
-	const grant = await Effect.runPromise(
+	const grant = await runCapabilityEffect(
 		adminCreditGrantCapability.handler(
 			{ stableUserId: adminId, amountCents: 50 },
 			ctx,
 		),
 	)
-	const eligibility = await Effect.runPromise(
+	const eligibility = await runCapabilityEffect(
 		adminCreditEligibilitySetCapability.handler(
 			{
 				stableUserId: adminId,
@@ -474,7 +474,7 @@ test('legacy adminUserUpdate writes the personal-org audit reason once', async (
 		)
 		.run(adminId, adminId)
 	const ctx = { env, callerContext: adminCaller } as never
-	const explicit = await Effect.runPromise(
+	const explicit = await runCapabilityEffect(
 		adminUserUpdateCapability.handler(
 			{
 				stableUserId: adminId,
@@ -484,7 +484,7 @@ test('legacy adminUserUpdate writes the personal-org audit reason once', async (
 			ctx,
 		),
 	)
-	const defaulted = await Effect.runPromise(
+	const defaulted = await runCapabilityEffect(
 		adminUserUpdateCapability.handler(
 			{ stableUserId: adminId, plan: 'free' },
 			ctx,
@@ -547,7 +547,7 @@ test('seat report aggregates events and rejects Stripe checks without a key', as
 				JSON.stringify({ previousQuantity: previous, nextQuantity: next }),
 			)
 	}
-	const report = await Effect.runPromise(
+	const report = await runCapabilityEffect(
 		buildSeatQuantityReport({
 			db: env.APP_DB,
 			env,
@@ -569,7 +569,7 @@ test('seat report aggregates events and rejects Stripe checks without a key', as
 	expect(JSON.stringify(report)).not.toContain('fixture-org-b')
 	expect(JSON.stringify(report)).not.toContain('fixture-org-c')
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			buildSeatQuantityReport({
 				db: env.APP_DB,
 				env,
@@ -670,7 +670,7 @@ test('seat report skips failed lookups, reads the seat item, and paginates witho
 		STRIPE_SECRET_KEY: 'sk_test_fixture',
 		STRIPE_PRO_PRICE_ID: 'price_pro',
 	} as unknown as Env
-	const firstPage = await Effect.runPromise(
+	const firstPage = await runCapabilityEffect(
 		buildSeatQuantityReport({
 			db: env.APP_DB,
 			env: stripeEnv,
@@ -687,7 +687,7 @@ test('seat report skips failed lookups, reads the seat item, and paginates witho
 		skipped: 1,
 		nextOffset: 2,
 	})
-	const secondPage = await Effect.runPromise(
+	const secondPage = await runCapabilityEffect(
 		buildSeatQuantityReport({
 			db: env.APP_DB,
 			env: stripeEnv,

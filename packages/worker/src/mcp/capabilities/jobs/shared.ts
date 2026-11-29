@@ -614,10 +614,10 @@ export const authorizeJob = Effect.fn('jobs.shared.authorizeJob')(
 	}) {
 		const request = requireMcpRequest(input.callerContext)
 		yield* authorize(
-				{ env: input.env, request },
-				input.permission,
-				orgResource(request, 'job', input.jobId),
-			)
+			{ env: input.env, request },
+			input.permission,
+			orgResource(request, 'job', input.jobId),
+		)
 	},
 )
 
@@ -640,18 +640,18 @@ export const runJobNowFromArgs = Effect.fn('jobs.shared.runJobNowFromArgs')(
 			{ timeout: Duration.infinity },
 		).pipe(Effect.mapError(outboundCause))
 		const result = yield* runJobNowViaManager({
-				env: input.env,
-				userId: ownerIdFromCaller(input.callerContext),
-				jobId: input.args.id,
-				callerContext: input.callerContext,
-			})
+			env: input.env,
+			userId: ownerIdFromCaller(input.callerContext),
+			jobId: input.args.id,
+			callerContext: input.callerContext,
+		})
 		const enablementHint = yield* resolveCronJobEnablementHint({
-				env: input.env,
-				orgId: ownerIdFromCaller(input.callerContext),
-				jobId: result.job.id,
-				jobName: result.job.name,
-				enabled: result.job.enabled,
-			})
+			env: input.env,
+			orgId: ownerIdFromCaller(input.callerContext),
+			jobId: result.job.id,
+			jobName: result.job.name,
+			enabled: result.job.enabled,
+		})
 		return buildJobRunNowOutput({ ...result, enablementHint })
 	},
 )
@@ -674,25 +674,33 @@ export const updateJobFromArgs = Effect.fn('jobs.shared.updateJobFromArgs')(
 			() => import('#worker/jobs/service.ts'),
 			{ timeout: Duration.infinity },
 		).pipe(Effect.mapError(outboundCause))
+		// effect-migration: needs packages/worker/src/jobs/service.ts:updateJob to return JobView after migrating its lease write callback
 		const updated = yield* updateJob({
-				env: input.env,
-				callerContext: input.callerContext,
-				body: resolveJobUpdateBody(input.args),
-			})
+			env: input.env,
+			callerContext: input.callerContext,
+			body: resolveJobUpdateBody(input.args),
+		})
 		logJobSchedulerEvent({
 			event: 'job_updated',
 			userId: ownerIdFromCaller(input.callerContext),
+			// effect-migration: needs packages/worker/src/jobs/service.ts:updateJob to return JobView after migrating its lease write callback
 			jobId: updated.id,
+			// effect-migration: needs packages/worker/src/jobs/service.ts:updateJob to return JobView after migrating its lease write callback
 			scheduleType: updated.schedule.type,
+			// effect-migration: needs packages/worker/src/jobs/service.ts:updateJob to return JobView after migrating its lease write callback
 			nextRunAt: updated.nextRunAt,
 		})
 		const enablementHint = yield* resolveCronJobEnablementHint({
-				env: input.env,
-				orgId: ownerIdFromCaller(input.callerContext),
-				jobId: updated.id,
-				jobName: updated.name,
-				enabled: updated.enabled,
-			})
+			env: input.env,
+			orgId: ownerIdFromCaller(input.callerContext),
+			// effect-migration: needs packages/worker/src/jobs/service.ts:updateJob to return JobView after migrating its lease write callback
+			jobId: updated.id,
+			// effect-migration: needs packages/worker/src/jobs/service.ts:updateJob to return JobView after migrating its lease write callback
+			jobName: updated.name,
+			// effect-migration: needs packages/worker/src/jobs/service.ts:updateJob to return JobView after migrating its lease write callback
+			enabled: updated.enabled,
+		})
+		// effect-migration: needs packages/worker/src/jobs/service.ts:updateJob to return JobView after migrating its lease write callback
 		return buildJobViewOutput(updated, { enablementHint })
 	},
 )

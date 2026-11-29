@@ -1,9 +1,11 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
-import { expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
@@ -60,13 +62,22 @@ const { packageSecurityAuditRecordCapability } =
 const publishedCommit = '34f338c19f91c698c3a28edd2992e0ab87dcb4e0'
 const fingerprint = 'fp-current'
 
+beforeEach(() => {
+	logAuditEventSpy.mockReturnValue(
+		Effect.succeed({ persisted: false, failedSinks: [] }),
+	)
+	mockModule.getPendingWentPublicApproval.mockReturnValue(Effect.succeed(null))
+})
+
 function createCtx(userId = 'user-1') {
-	mockModule.resolvePackageOwnerContext.mockResolvedValue({
-		ownerUserId: userId,
-		ownerScope: 'user',
-		ownerEmail: 'user@example.com',
-		actorUserId: userId,
-	})
+	mockModule.resolvePackageOwnerContext.mockReturnValue(
+		Effect.succeed({
+			ownerUserId: userId,
+			ownerScope: 'user',
+			ownerEmail: 'user@example.com',
+			actorUserId: userId,
+		}),
+	)
 	return {
 		env: { APP_DB: {} } as Env,
 		callerContext: createMcpCallerContext({
@@ -103,16 +114,21 @@ function createSavedPackage() {
 }
 
 function mockCurrentVersion(commit: string | null = publishedCommit) {
-	mockModule.getSavedPackageById.mockResolvedValue(createSavedPackage())
-	mockModule.loadCapabilityApprovalSummary.mockResolvedValue({
-		publishedCommit: commit,
-		capabilitySet: { entries: [], fingerprint },
-	})
-	mockModule.insertPackageSecurityAudit.mockImplementation(
-		async (_db: unknown, record: Record<string, unknown>) => ({
-			...record,
-			createdAt: record['recordedAt'],
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed(createSavedPackage()),
+	)
+	mockModule.loadCapabilityApprovalSummary.mockReturnValue(
+		Effect.succeed({
+			publishedCommit: commit,
+			capabilitySet: { entries: [], fingerprint },
 		}),
+	)
+	mockModule.insertPackageSecurityAudit.mockImplementation(
+		(_db: unknown, record: Record<string, unknown>) =>
+			Effect.sync(() => ({
+				...record,
+				createdAt: record['recordedAt'],
+			})),
 	)
 }
 
@@ -128,9 +144,8 @@ const validArgs = {
 test('packageSecurityAuditRecord stores the audit for the current version, audit-logs it, and approves nothing', async () => {
 	mockCurrentVersion()
 
-	const result = await packageSecurityAuditRecordCapability.handler(
-		validArgs,
-		createCtx(),
+	const result = await runCapabilityEffect(
+		packageSecurityAuditRecordCapability.handler(validArgs, createCtx()),
 	)
 
 	expect(result).toMatchObject({
@@ -161,17 +176,20 @@ test('packageSecurityAuditRecord stores the audit for the current version, audit
 
 test('packageSecurityAuditRecord re-evaluates a pending internet-visible request on a pass', async () => {
 	mockCurrentVersion()
-	mockModule.getPendingWentPublicApproval.mockResolvedValue({
-		id: 'request-1',
-		baseCommit: publishedCommit,
-	})
-	mockModule.attemptSelfPublish.mockResolvedValueOnce({
-		status: 'self_published',
-	})
+	mockModule.getPendingWentPublicApproval.mockReturnValue(
+		Effect.succeed({
+			id: 'request-1',
+			baseCommit: publishedCommit,
+		}),
+	)
+	mockModule.attemptSelfPublish.mockReturnValueOnce(
+		Effect.succeed({
+			status: 'self_published',
+		}),
+	)
 
-	const published = await packageSecurityAuditRecordCapability.handler(
-		validArgs,
-		createCtx(),
+	const published = await runCapabilityEffect(
+		packageSecurityAuditRecordCapability.handler(validArgs, createCtx()),
 	)
 	expect(published).toMatchObject({ self_published: true })
 	expect(published.next_step).toContain('self-published')
@@ -182,20 +200,21 @@ test('packageSecurityAuditRecord re-evaluates a pending internet-visible request
 		}),
 	)
 
-	mockModule.attemptSelfPublish.mockResolvedValueOnce({
-		status: 'blocked',
-		blocker: 'declares_credentials',
-		reasons: [{ kind: 'credential_entry', via: ['notes'] }],
-		detail: {
+	mockModule.attemptSelfPublish.mockReturnValueOnce(
+		Effect.succeed({
+			status: 'blocked',
 			blocker: 'declares_credentials',
 			reasons: [{ kind: 'credential_entry', via: ['notes'] }],
-			message:
-				'Capability set lists credential a credential. Owner approves at https://heykody.dev/@user/notes/approve-capabilities.',
-		},
-	})
-	const blocked = await packageSecurityAuditRecordCapability.handler(
-		validArgs,
-		createCtx(),
+			detail: {
+				blocker: 'declares_credentials',
+				reasons: [{ kind: 'credential_entry', via: ['notes'] }],
+				message:
+					'Capability set lists credential a credential. Owner approves at https://heykody.dev/@user/notes/approve-capabilities.',
+			},
+		}),
+	)
+	const blocked = await runCapabilityEffect(
+		packageSecurityAuditRecordCapability.handler(validArgs, createCtx()),
 	)
 	expect(blocked).toMatchObject({
 		self_publish_blocker: 'declares_credentials',
@@ -203,28 +222,38 @@ test('packageSecurityAuditRecord re-evaluates a pending internet-visible request
 	expect(blocked).not.toHaveProperty('self_published')
 
 	mockModule.attemptSelfPublish.mockClear()
-	await packageSecurityAuditRecordCapability.handler(
-		{ ...validArgs, verdict: 'concerns' },
-		createCtx(),
+	await runCapabilityEffect(
+		packageSecurityAuditRecordCapability.handler(
+			{ ...validArgs, verdict: 'concerns' },
+			createCtx(),
+		),
 	)
-	mockModule.getPendingWentPublicApproval.mockResolvedValue(null)
-	await packageSecurityAuditRecordCapability.handler(validArgs, createCtx())
+	mockModule.getPendingWentPublicApproval.mockReturnValue(Effect.succeed(null))
+	await runCapabilityEffect(
+		packageSecurityAuditRecordCapability.handler(validArgs, createCtx()),
+	)
 	expect(mockModule.attemptSelfPublish).not.toHaveBeenCalled()
 	mockModule.getPendingWentPublicApproval.mockReset()
 })
 
 test('packageSecurityAuditRecord does not bind self-publish to a pending request for an older publish', async () => {
 	mockCurrentVersion()
-	mockModule.getPendingWentPublicApproval.mockResolvedValue({
-		id: 'stale-request',
-		baseCommit: 'commit-older',
-	})
+	mockModule.getPendingWentPublicApproval.mockReturnValue(
+		Effect.succeed({
+			id: 'stale-request',
+			baseCommit: 'commit-older',
+		}),
+	)
 	mockModule.attemptSelfPublish.mockReset()
-	mockModule.attemptSelfPublish.mockResolvedValueOnce({
-		status: 'self_published',
-	})
+	mockModule.attemptSelfPublish.mockReturnValueOnce(
+		Effect.succeed({
+			status: 'self_published',
+		}),
+	)
 	try {
-		await packageSecurityAuditRecordCapability.handler(validArgs, createCtx())
+		await runCapabilityEffect(
+			packageSecurityAuditRecordCapability.handler(validArgs, createCtx()),
+		)
 		expect(mockModule.attemptSelfPublish).toHaveBeenCalledWith(
 			expect.objectContaining({ pendingRequestId: undefined }),
 		)
@@ -235,16 +264,19 @@ test('packageSecurityAuditRecord does not bind self-publish to a pending request
 
 test('packageSecurityAuditRecord keeps a recorded audit when the self-publish re-evaluation throws', async () => {
 	mockCurrentVersion()
-	mockModule.getPendingWentPublicApproval.mockResolvedValue({
-		id: 'request-1',
-		baseCommit: publishedCommit,
-	})
-	mockModule.attemptSelfPublish.mockRejectedValueOnce(new Error('D1 down'))
+	mockModule.getPendingWentPublicApproval.mockReturnValue(
+		Effect.succeed({
+			id: 'request-1',
+			baseCommit: publishedCommit,
+		}),
+	)
+	mockModule.attemptSelfPublish.mockReturnValueOnce(
+		Effect.fail(new Error('D1 down')),
+	)
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 	try {
-		const result = await packageSecurityAuditRecordCapability.handler(
-			validArgs,
-			createCtx(),
+		const result = await runCapabilityEffect(
+			packageSecurityAuditRecordCapability.handler(validArgs, createCtx()),
 		)
 		expect(result).toMatchObject({ ok: true, verdict: 'pass' })
 		expect(result).not.toHaveProperty('self_published')
@@ -262,9 +294,11 @@ test('packageSecurityAuditRecord keeps a recorded audit when the self-publish re
 test('packageSecurityAuditRecord leaves the auditor blank so the page credits the recorder', async () => {
 	mockCurrentVersion()
 
-	await packageSecurityAuditRecordCapability.handler(
-		{ ...validArgs, auditor: '  ' },
-		createCtx(),
+	await runCapabilityEffect(
+		packageSecurityAuditRecordCapability.handler(
+			{ ...validArgs, auditor: '  ' },
+			createCtx(),
+		),
 	)
 
 	expect(mockModule.insertPackageSecurityAudit).toHaveBeenCalledWith(
@@ -280,9 +314,9 @@ test('packageSecurityAuditRecord rejects an audit of a stale commit or capabilit
 		{ ...validArgs, published_commit: 'old-commit' },
 		{ ...validArgs, fingerprint: 'fp-old' },
 	]) {
-		const error = await packageSecurityAuditRecordCapability
-			.handler(args, createCtx())
-			.catch((caught: unknown) => caught)
+		const error = await runCapabilityEffect(
+			packageSecurityAuditRecordCapability.handler(args, createCtx()),
+		).catch((caught: unknown) => caught)
 		expect(error).toBeInstanceOf(McpCallerError)
 		expect(error).toMatchObject({
 			message: expect.stringContaining(
@@ -300,12 +334,16 @@ test('packageSecurityAuditRecord rejects an audit of a stale commit or capabilit
 test('packageSecurityAuditRecord refuses unpublished and missing packages', async () => {
 	mockCurrentVersion(null)
 	await expect(
-		packageSecurityAuditRecordCapability.handler(validArgs, createCtx()),
+		runCapabilityEffect(
+			packageSecurityAuditRecordCapability.handler(validArgs, createCtx()),
+		),
 	).rejects.toThrow(/has no published version to audit/)
 
-	mockModule.getSavedPackageById.mockResolvedValueOnce(null)
+	mockModule.getSavedPackageById.mockReturnValueOnce(Effect.succeed(null))
 	await expect(
-		packageSecurityAuditRecordCapability.handler(validArgs, createCtx()),
+		runCapabilityEffect(
+			packageSecurityAuditRecordCapability.handler(validArgs, createCtx()),
+		),
 	).rejects.toThrow(/not found/i)
 
 	expect(mockModule.insertPackageSecurityAudit).not.toHaveBeenCalled()
@@ -331,7 +369,9 @@ test('packageSecurityAuditRecord needs package:read to vouch for source it canno
 	}
 
 	await expect(
-		packageSecurityAuditRecordCapability.handler(validArgs, writeOnly),
+		runCapabilityEffect(
+			packageSecurityAuditRecordCapability.handler(validArgs, writeOnly),
+		),
 	).rejects.toThrow(/package:read/)
 	expect(mockModule.insertPackageSecurityAudit).not.toHaveBeenCalled()
 })
@@ -339,13 +379,15 @@ test('packageSecurityAuditRecord needs package:read to vouch for source it canno
 test('packageSecurityAuditRecord redacts token-shaped strings from the summary', async () => {
 	mockCurrentVersion()
 
-	await packageSecurityAuditRecordCapability.handler(
-		{
-			...validArgs,
-			summary:
-				'Found a hardcoded key sk_live_abcdefghijklmnop1234 in config.ts.',
-		},
-		createCtx(),
+	await runCapabilityEffect(
+		packageSecurityAuditRecordCapability.handler(
+			{
+				...validArgs,
+				summary:
+					'Found a hardcoded key sk_live_abcdefghijklmnop1234 in config.ts.',
+			},
+			createCtx(),
+		),
 	)
 
 	const [, record] = mockModule.insertPackageSecurityAudit.mock.calls[0]!

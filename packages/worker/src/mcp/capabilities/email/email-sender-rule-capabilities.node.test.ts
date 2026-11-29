@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -77,9 +78,9 @@ test('emailSenderRuleSet/list/delete scopes to the mailbox owner org and maps do
 		createdAt: '2026-07-01T00:00:00.000Z',
 		updatedAt: '2026-07-01T00:00:00.000Z',
 	}
-	mocks.upsertEmailSenderRule.mockResolvedValueOnce(rule)
-	mocks.listEmailSenderRules.mockResolvedValueOnce([rule])
-	mocks.deleteEmailSenderRule.mockResolvedValueOnce(true)
+	mocks.upsertEmailSenderRule.mockReturnValueOnce(Effect.succeed(rule))
+	mocks.listEmailSenderRules.mockReturnValueOnce(Effect.succeed([rule]))
+	mocks.deleteEmailSenderRule.mockReturnValueOnce(Effect.succeed(true))
 
 	const setResult = await runCapabilityEffect(
 		emailSenderRuleSetCapability.handler(
@@ -136,8 +137,8 @@ test('emailSenderRuleSet/list/delete scopes to the mailbox owner org and maps do
 	expect(deleteResult).toEqual({ deleted: true })
 
 	// Domain errors become plain Error with the original message (not typed classes).
-	mocks.upsertEmailSenderRule.mockRejectedValueOnce(
-		new EmailSenderRuleValidationError('validation-failed'),
+	mocks.upsertEmailSenderRule.mockReturnValueOnce(
+		Effect.fail(new EmailSenderRuleValidationError('validation-failed')),
 	)
 	const validationError = await runCapabilityEffect(
 		emailSenderRuleSetCapability.handler(
@@ -152,8 +153,8 @@ test('emailSenderRuleSet/list/delete scopes to the mailbox owner org and maps do
 	expect(validationError).not.toBeInstanceOf(EmailSenderRuleValidationError)
 	expect((validationError as Error).message).toBe('validation-failed')
 
-	mocks.upsertEmailSenderRule.mockRejectedValueOnce(
-		new EmailSenderRuleLimitError('limit-reached'),
+	mocks.upsertEmailSenderRule.mockReturnValueOnce(
+		Effect.fail(new EmailSenderRuleLimitError('limit-reached')),
 	)
 	await expect(
 		runCapabilityEffect(
@@ -164,7 +165,7 @@ test('emailSenderRuleSet/list/delete scopes to the mailbox owner org and maps do
 		),
 	).rejects.toThrow('limit-reached')
 
-	mocks.deleteEmailSenderRule.mockResolvedValueOnce(false)
+	mocks.deleteEmailSenderRule.mockReturnValueOnce(Effect.succeed(false))
 	await expect(
 		runCapabilityEffect(
 			emailSenderRuleDeleteCapability.handler(

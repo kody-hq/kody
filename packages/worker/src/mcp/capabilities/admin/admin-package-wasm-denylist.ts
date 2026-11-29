@@ -49,7 +49,6 @@ export const adminPackageWasmDenylistCapability = defineDomainCapability(
 				'adminPackageWasmDenylist',
 				Effect.gen(function* () {
 					return {
-						// effect-migration: needs packages/worker/src/package-runtime/package-wasm-denylist.ts:listPackageWasmDenylist cache loaders must return Effects, not Promises.
 						denylist: yield* listPackageWasmDenylist(ctx.env),
 					}
 				}),

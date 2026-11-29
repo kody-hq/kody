@@ -123,7 +123,6 @@ export const adminUnverifiedAccountPurgeRunCapability = defineDomainCapability(
 								})),
 							}
 						}
-						// effect-migration: needs packages/worker/src/jobs/jobs-data.ts:jobsData adapt RPC Promises before Effect-based deletion inventory consumes them.
 						const result = yield* pruneUnverifiedAccounts({
 							env: ctx.env,
 							batchSize: args.batchSize,

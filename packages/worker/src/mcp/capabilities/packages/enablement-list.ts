@@ -1,10 +1,8 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -33,11 +31,11 @@ const enablementListEffect = Effect.fn('enablement-list.enablementList')(
 			catch: (error) => error,
 		})
 		const enablements = yield* listEnablementsForCaller({
-				env: ctx.env,
-				request,
-				scope: args.scope ?? 'mine',
-				includeOff: args.includeOff ?? false,
-			})
+			env: ctx.env,
+			request,
+			scope: args.scope ?? 'mine',
+			includeOff: args.includeOff ?? false,
+		})
 		return {
 			enablements: enablements.map(toEnablementOutput),
 		}
@@ -69,6 +67,6 @@ export const enablementListCapability = defineDomainCapability(
 		outputSchema: z.object({
 			enablements: z.array(enablementSchema),
 		}),
-		handler: (args, ctx) => runEdge(enablementListEffect(args, ctx)),
+		handler: (args, ctx) => enablementListEffect(args, ctx),
 	},
 )

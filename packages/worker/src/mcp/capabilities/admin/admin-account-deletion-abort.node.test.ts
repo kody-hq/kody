@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -16,10 +17,7 @@ import { markAccountDeleting } from '#worker/account/deletion-state.ts'
 
 const mockModule = vi.hoisted(() => ({
 	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
-		Effect.succeed({
-			persisted: false,
-			failedSinks: [],
-		}),
+		Effect.succeed({ persisted: false, failedSinks: [] }),
 	),
 }))
 
@@ -92,7 +90,7 @@ test('adminAccountDeletionAbort clears D1 and UserMeter fences', async () => {
 	})
 	const ctx = createAdminContext(db, meter.env)
 
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		markAccountDeleting({
 			db,
 			dbUserId: 1,
@@ -107,7 +105,7 @@ test('adminAccountDeletionAbort clears D1 and UserMeter fences', async () => {
 		deletingAt: '2026-08-31 15:22:12',
 	})
 
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminAccountDeletionAbortCapability.handler(
 			{
 				stable_user_id: stableUserId,
@@ -137,7 +135,7 @@ test('adminAccountDeletionAbort fails closed for an unknown user', async () => {
 	const missingUserId = testStableUserIdFromEmail('missing@example.com')
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminAccountDeletionAbortCapability.handler(
 				{
 					stable_user_id: missingUserId,

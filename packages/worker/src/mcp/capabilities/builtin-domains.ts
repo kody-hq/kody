@@ -1,8 +1,13 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { importCapabilityManifest } from '#worker/capability-manifest-module.ts'
+import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import type { Capability, DomainSpec } from './types.ts'
-import { isolateMemo, isolateMemoByKey } from '#worker/isolate-memo.ts'
 
 /**
  * Builtin domains merged by `buildCapabilityRegistry` in `registry.ts`.
@@ -64,13 +69,11 @@ export const builtinDomainModuleLoaders: Readonly<
 	webhooks: () => import('./webhooks/domain.ts').then((m) => m.webhooksDomain),
 }
 
-const loadBuiltinDomainModuleMemo = isolateMemoByKey(
-	(name) => {
-		const load = builtinDomainModuleLoaders[name]
-		if (!load) throw new Error(`Unknown builtin domain "${name}"`)
-		return load()
-	},
-	{ limit: Number.POSITIVE_INFINITY },
+const builtinDomainModuleCache = isolateCollection(
+	new PromiseLruCache<DomainSpec>({
+		ttlMs: Number.POSITIVE_INFINITY,
+		limit: Number.POSITIVE_INFINITY,
+	}),
 )
 
 /** Loads and memoizes one domain's real definitions and handlers per isolate. */
@@ -80,7 +83,17 @@ export const loadBuiltinDomainModule = Effect.fn(
 	if (!Object.hasOwn(builtinDomainModuleLoaders, name)) {
 		return yield* Effect.fail(new Error(`Unknown builtin domain "${name}"`))
 	}
-	return yield* loadBuiltinDomainModuleMemo(name)
+	return yield* builtinDomainModuleCache.getOrCreate({
+		cacheKey: name,
+		create: () =>
+			outbound(
+				'builtinDomains.importDomain',
+				builtinDomainModuleLoaders[name]!,
+				{
+					timeout: Duration.infinity,
+				},
+			).pipe(Effect.mapError(outboundCause)),
+	})
 })
 
 const loadBuiltinCapabilityHandler = Effect.fn(
@@ -111,20 +124,28 @@ function createLazyHandler(
 }
 
 /** Loads memoized manifest definitions; their handlers load domains on demand. */
-const loadBuiltinDomainsMemo: () => Promise<ReadonlyArray<DomainSpec>> =
-	isolateMemo(() =>
-		importCapabilityManifest().then(({ capabilityManifest }) =>
-			capabilityManifest.domains.map(
-				({ capabilities, ...domain }): DomainSpec => ({
-					...domain,
-					capabilities: capabilities.map((capability): Capability => ({
-						...capability,
-						handler: createLazyHandler(domain.name, capability.name),
-					})),
-				}),
-			),
-		),
-	)
+const builtinDomainsCache = isolateCollection(
+	new PromiseLruCache<ReadonlyArray<DomainSpec>>({
+		ttlMs: Number.POSITIVE_INFINITY,
+		limit: 1,
+	}),
+)
 
 export const loadBuiltinDomains = () =>
-	legacy('isolateMemo.loadBuiltinDomains', loadBuiltinDomainsMemo)
+	builtinDomainsCache.getOrCreate({
+		cacheKey: 'value',
+		create: () =>
+			importCapabilityManifest().pipe(
+				Effect.map(({ capabilityManifest }) =>
+					capabilityManifest.domains.map(
+						({ capabilities, ...domain }): DomainSpec => ({
+							...domain,
+							capabilities: capabilities.map((capability): Capability => ({
+								...capability,
+								handler: createLazyHandler(domain.name, capability.name),
+							})),
+						}),
+					),
+				),
+			),
+	})

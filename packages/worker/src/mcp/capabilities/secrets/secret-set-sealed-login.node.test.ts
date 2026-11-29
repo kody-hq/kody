@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 /**
  * secretSet `sealed_token` with `login_exchange` (ADR 0090): a sealed refresh
  * token from this run is saved as a login credential the host opened, against
@@ -39,11 +40,13 @@ async function setup() {
 		)
 		.bind(now, now, ownerId)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'owneruser',
-		createdAt: now,
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'owneruser',
+			createdAt: now,
+		}),
+	)
 	const env = {
 		APP_DB: db,
 		AUDIT_DB: auditDb,
@@ -109,24 +112,26 @@ async function setup() {
 	}
 	/** A refresh token request through the gateway, as `sealTokenResponse` seals it. */
 	const exchange = async (input: { binding?: string } = {}) => {
-		const response = await sealTokenResponse({
-			env,
-			response: Response.json({
-				access_token: 'dummy-access-token',
-				refresh_token: refreshToken,
+		const response = await runCapabilityEffect(
+			sealTokenResponse({
+				env,
+				response: Response.json({
+					access_token: 'dummy-access-token',
+					refresh_token: refreshToken,
+				}),
+				requestUrl: 'https://auth.example.com/oauth/token',
+				mintedWith: [
+					{
+						secret: 'clientSecret',
+						scope: 'user',
+						hosts: ['auth.example.com', 'api.example.com'],
+					},
+				],
+				filledValues: ['dummy-client-secret'],
+				org,
+				binding: input.binding ?? 'run:1',
 			}),
-			requestUrl: 'https://auth.example.com/oauth/token',
-			mintedWith: [
-				{
-					secret: 'clientSecret',
-					scope: 'user',
-					hosts: ['auth.example.com', 'api.example.com'],
-				},
-			],
-			filledValues: ['dummy-client-secret'],
-			org,
-			binding: input.binding ?? 'run:1',
-		})
+		)
 		const body = (await response.json()) as { refresh_token: string }
 		return body.refresh_token
 	}
@@ -151,11 +156,13 @@ test('a sealed refresh token with a login exchange saves as a login credential o
 	const t = await setup()
 	const sealed = await t.exchange()
 	expect(sealed).not.toContain(refreshToken)
-	const saved = await t.set({
-		name: 'token-demo',
-		sealed_token: sealed,
-		login_exchange: loginExchange,
-	})
+	const saved = await runCapabilityEffect(
+		t.set({
+			name: 'token-demo',
+			sealed_token: sealed,
+			login_exchange: loginExchange,
+		}),
+	)
 	expect(JSON.stringify(saved)).not.toContain(refreshToken)
 	expect(saved).toMatchObject({ name: 'token-demo', kind: 'login' })
 	const row = await t.entry('token-demo')
@@ -165,7 +172,9 @@ test('a sealed refresh token with a login exchange saves as a login credential o
 		'auth.example.com',
 	])
 	await expect(
-		decryptSecretValue(t.env, row!.encrypted_value, userSecretContext(t.org)),
+		runCapabilityEffect(
+			decryptSecretValue(t.env, row!.encrypted_value, userSecretContext(t.org)),
+		),
 	).resolves.toBe(JSON.stringify({ refresh_token: refreshToken }))
 	const audits = await t.audits('credential.kind_set')
 	expect(audits).toEqual([
@@ -181,13 +190,15 @@ test('a sealed refresh token with a login exchange saves as a login credential o
 	expect(JSON.stringify(audits)).not.toContain(refreshToken)
 
 	// The next run's refresh token replaces the value under the same name.
-	await t.set(
-		{
-			name: 'token-demo',
-			sealed_token: await t.exchange({ binding: 'run:2' }),
-			login_exchange: loginExchange,
-		},
-		t.ctx('run:2'),
+	await runCapabilityEffect(
+		t.set(
+			{
+				name: 'token-demo',
+				sealed_token: await t.exchange({ binding: 'run:2' }),
+				login_exchange: loginExchange,
+			},
+			t.ctx('run:2'),
+		),
 	)
 	expect((await t.entry('token-demo'))!.id).toBe(row!.id)
 })
@@ -195,59 +206,71 @@ test('a sealed refresh token with a login exchange saves as a login credential o
 test('the exchange must go to a save host and send the sealed token as a login field', async () => {
 	const t = await setup()
 	await expect(
-		t.set({
-			name: 'token-demo',
-			sealed_token: await t.exchange(),
-			login_exchange: {
-				...loginExchange,
-				url: 'https://other.example.com/token',
-			},
-		}),
+		runCapabilityEffect(
+			t.set({
+				name: 'token-demo',
+				sealed_token: await t.exchange(),
+				login_exchange: {
+					...loginExchange,
+					url: 'https://other.example.com/token',
+				},
+			}),
+		),
 	).rejects.toThrow(
 		"The login exchange url's host must be one of the credential's hosts.",
 	)
 	await expect(
-		t.set({
-			name: 'token-demo',
-			sealed_token: await t.exchange(),
-			login_exchange: {
-				...loginExchange,
-				body: { grant_type: 'client_credentials', client_id: 'token-demo' },
-			},
-		}),
+		runCapabilityEffect(
+			t.set({
+				name: 'token-demo',
+				sealed_token: await t.exchange(),
+				login_exchange: {
+					...loginExchange,
+					body: { grant_type: 'client_credentials', client_id: 'token-demo' },
+				},
+			}),
+		),
 	).rejects.toThrow('login_exchange.body must send the sealed refresh token')
 	await expect(
-		t.set({
-			name: 'token-demo',
-			sealed_token: await t.exchange(),
-			login_exchange: {
-				...loginExchange,
-				body: {
-					...loginExchange.body,
-					client_secret: '{client_secret}',
+		runCapabilityEffect(
+			t.set({
+				name: 'token-demo',
+				sealed_token: await t.exchange(),
+				login_exchange: {
+					...loginExchange,
+					body: {
+						...loginExchange.body,
+						client_secret: '{client_secret}',
+					},
 				},
-			},
-		}),
+			}),
+		),
 	).rejects.toThrow('no other login field')
 	expect(await t.entry('token-demo')).toBeNull()
 })
 
 test('a sealed login never takes over a Key, and replacing a login keeps its narrower hosts', async () => {
 	const t = await setup()
-	await t.set({ name: 'demo-key', value: 'dummy-key-value' })
+	await runCapabilityEffect(
+		t.set({ name: 'demo-key', value: 'dummy-key-value' }),
+	)
 	await expect(
+		runCapabilityEffect(
+			t.set({
+				name: 'demo-key',
+				sealed_token: await t.exchange(),
+				login_exchange: loginExchange,
+			}),
+		),
+	).rejects.toThrow('is a secret credential')
+
+	await runCapabilityEffect(
 		t.set({
-			name: 'demo-key',
+			name: 'token-demo',
 			sealed_token: await t.exchange(),
 			login_exchange: loginExchange,
 		}),
-	).rejects.toThrow('is a secret credential')
-
-	await t.set({
-		name: 'token-demo',
-		sealed_token: await t.exchange(),
-		login_exchange: loginExchange,
-	})
+	)
 	await t.db
 		.prepare(`UPDATE secret_entries SET allowed_hosts = ? WHERE id = ?`)
 		.bind(
@@ -255,11 +278,13 @@ test('a sealed login never takes over a Key, and replacing a login keeps its nar
 			(await t.entry('token-demo'))!.id,
 		)
 		.run()
-	await t.set({
-		name: 'token-demo',
-		sealed_token: await t.exchange(),
-		login_exchange: loginExchange,
-	})
+	await runCapabilityEffect(
+		t.set({
+			name: 'token-demo',
+			sealed_token: await t.exchange(),
+			login_exchange: loginExchange,
+		}),
+	)
 	expect(JSON.parse((await t.entry('token-demo'))!.allowed_hosts)).toEqual([
 		'auth.example.com',
 	])
@@ -269,32 +294,38 @@ test('another run, package code, and explicit hosts or kind are still refused', 
 	const t = await setup()
 	const sealed = await t.exchange()
 	await expect(
-		t.set(
-			{
-				name: 'token-demo',
-				sealed_token: sealed,
-				login_exchange: loginExchange,
-			},
-			t.ctx('run:2'),
+		runCapabilityEffect(
+			t.set(
+				{
+					name: 'token-demo',
+					sealed_token: sealed,
+					login_exchange: loginExchange,
+				},
+				t.ctx('run:2'),
+			),
 		),
 	).rejects.toThrow('This sealed token belongs to another run.')
 	await expect(
-		t.set(
-			{
-				name: 'token-demo',
-				sealed_token: sealed,
-				login_exchange: loginExchange,
-			},
-			t.ctx('run:1', 'package-token-demo'),
+		runCapabilityEffect(
+			t.set(
+				{
+					name: 'token-demo',
+					sealed_token: sealed,
+					login_exchange: loginExchange,
+				},
+				t.ctx('run:1', 'package-token-demo'),
+			),
 		),
 	).rejects.toThrow('Package code cannot keep a sealed token')
 	await expect(
-		t.set({
-			name: 'token-demo',
-			sealed_token: sealed,
-			login_exchange: loginExchange,
-			hosts: ['api.example.com'],
-		}),
+		runCapabilityEffect(
+			t.set({
+				name: 'token-demo',
+				sealed_token: sealed,
+				login_exchange: loginExchange,
+				hosts: ['api.example.com'],
+			}),
+		),
 	).rejects.toThrow(
 		'sealed_token sets the value, hosts, and placement from the sealed token',
 	)

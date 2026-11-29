@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -21,7 +22,10 @@ vi.mock('#worker/storage-runner.ts', () => ({
 		legacyWrite: () => Promise<unknown>
 	}) => {
 		mockModule.writeStorageWithinEntitlement(input)
-		return input.legacyWrite()
+		return Effect.tryPromise({
+			try: input.legacyWrite,
+			catch: (error) => error,
+		})
 	},
 	isReadOnlyStorageSqlQuery: (query: string) =>
 		query.trim().toLowerCase().startsWith('select'),
@@ -80,8 +84,8 @@ function createPackageCallerContext(packageId: string) {
 }
 
 test('storageQuery wraps Durable Object SQL caller mistakes and rethrows platform failures', async () => {
-	mockModule.getSavedPackageById.mockResolvedValue(null)
-	mockModule.authorizePackageWrite.mockResolvedValue(undefined)
+	mockModule.getSavedPackageById.mockReturnValue(Effect.succeed(null))
+	mockModule.authorizePackageWrite.mockReturnValue(Effect.succeed(undefined))
 	mockModule.sqlQuery.mockRejectedValueOnce(
 		new Error('no such table: articles: SQLITE_ERROR'),
 	)
@@ -200,12 +204,15 @@ test('storageQuery denies package runtimes buckets their package does not own', 
 	)
 	expect(mockModule.sqlQuery).not.toHaveBeenCalled()
 
-	mockModule.getSavedPackageById.mockResolvedValueOnce({
-		id: packageId,
-		userId: ownerIdFromStored('user-1'),
-		name: '@user/pkg',
-		kodyId: 'pkg',
-	})
+	mockModule.getSavedPackageById.mockReturnValueOnce(
+		Effect.succeed({
+			id: packageId,
+			userId: ownerIdFromStored('user-1'),
+			name: '@user/pkg',
+			kodyId: 'pkg',
+		}),
+	)
+	mockModule.authorizePackageWrite.mockReturnValue(Effect.void)
 	mockModule.sqlQuery.mockResolvedValueOnce({
 		columns: ['id'],
 		rows: [{ id: 1 }],
@@ -233,13 +240,15 @@ test('storageQuery denies package runtimes buckets their package does not own', 
 test('writable storageQuery entitlements use the bound org, not the personal plan', async () => {
 	const teamOrgId = ownerIdFromStored('org-acme')
 	const packageId = 'b2fda105-005a-4e2b-9f22-1513b6752da2'
-	mockModule.getSavedPackageById.mockResolvedValue({
-		id: packageId,
-		userId: teamOrgId,
-		name: '@acme/pkg',
-		kodyId: 'pkg',
-	})
-	mockModule.authorizePackageWrite.mockResolvedValue(undefined)
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed({
+			id: packageId,
+			userId: teamOrgId,
+			name: '@acme/pkg',
+			kodyId: 'pkg',
+		}),
+	)
+	mockModule.authorizePackageWrite.mockReturnValue(Effect.succeed(undefined))
 	mockModule.sqlQuery.mockResolvedValue({
 		columns: [],
 		rows: [],

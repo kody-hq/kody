@@ -1,6 +1,4 @@
-// effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import {
 	agentHasApprovedPick,
@@ -96,123 +94,122 @@ export const credentialTriggerPickSetCapability = defineDomainCapability(
 			message: z.string(),
 		}),
 		handler: (args, ctx) =>
-			runEdge(
-				Effect.fn('credential-trigger-pick-set.credentialTriggerPickSet')(
-					function* () {
-						const request = yield* Effect.try({
-							try: () => requireMcpRequest(ctx.callerContext),
-							catch: (error) => error,
-						})
-						const { authorityPackageId } = resolveCallerSecretAuthority({
-							storageContext: ctx.callerContext.storageContext,
-						})
-						if (authorityPackageId) {
-							return yield* Effect.fail(
-								new McpCallerError(
-									'Package code cannot set credential picks. Ask the person to map credentials on the package page.',
-								),
-							)
-						}
-						const agent = proposingAgentFor(request)
-						if (!agent) {
-							return yield* Effect.fail(
-								new McpCallerError(
-									'Setting a trigger pick needs a signed-in person calling through an MCP client, the CLI, or an API token. Use credentialMappingPropose instead.',
-								),
-							)
-						}
-						const scope = yield* loadPackageMappingScopeForRequest({
-									env: ctx.env,
-									baseUrl: ctx.callerContext.baseUrl,
-									request,
-									packageIdOrKodyId: args.packageId ?? args.kodyId ?? '',
-								})
-						if (!scope) {
-							return yield* Effect.fail(
-								new McpCallerError(
-									'Package not found in this org, or you lack package:execute on it.',
-								),
-							)
-						}
-						const target = { type: 'trigger' as const, trigger: args.trigger }
-						const proposal: ParsedCredentialProposal = {
-							changes: [
-								{
-									target,
-									needKey: args.needKey,
-									credentials: Array.isArray(args.credentials)
-										? args.credentials
-										: [args.credentials],
-								},
-							],
-							enable: [],
-							sender: null,
-							reason: null,
-							errors: [],
-						}
-						const { view, resolved } = yield* resolveCredentialApproval(scope, proposal)
-						const [change] = resolved
-						if (!change || change.error) {
-							return yield* Effect.fail(
-								new McpCallerError(
-									change?.error?.message ?? 'This pick cannot be set.',
-								),
-							)
-						}
-						if (change.willEnable) {
-							return yield* Effect.fail(
-								new McpCallerError(
-									`Your ${describeCredentialMappingTarget(target)} is off. Turning it on needs approval: propose the mapping with credentialMappingPropose.`,
-								),
-							)
-						}
-						const approved = yield* agentHasApprovedPick({
-								db: ctx.env.APP_DB,
-								orgId: request.org.id,
-								packageId: scope.savedPackage.id,
-								agent,
-								pick: {
-									trigger: args.trigger,
-									instanceId: change.trigger?.instanceId ?? null,
-									needKey: args.needKey,
-									credentialIds: change.credentialIds ?? [],
-								},
-							})
-						if (!approved)
-							return yield* Effect.fail(new McpCallerError(notApprovedMessage))
-						const outcome = yield* approveCredentialProposal({
-								scope,
-								proposal,
-								fingerprint: view.fingerprint,
-							})
-						switch (outcome.status) {
-							case 'approved':
-								return {
-									trigger: args.trigger,
-									needKey: args.needKey,
-									credentials: change.after,
-									message: `Set ${args.needKey} for your ${describeCredentialMappingTarget(target)}.`,
-								}
-							case 'invalid':
-							case 'stale':
-								return yield* Effect.fail(
-									new McpCallerError(
-										'Credentials or mappings changed while setting this pick. Try again.',
-									),
-								)
-							case 'conflict':
-								return yield* Effect.fail(new McpCallerError(outcome.message))
-							default: {
-								const exhaustive: never = outcome
-								return yield* Effect.fail(
-									new Error(
-										`Unhandled approval outcome: ${String(exhaustive)}`,
-									),
-								)
+			Effect.fn('credential-trigger-pick-set.credentialTriggerPickSet')(
+				function* () {
+					const request = yield* Effect.try({
+						try: () => requireMcpRequest(ctx.callerContext),
+						catch: (error) => error,
+					})
+					const { authorityPackageId } = resolveCallerSecretAuthority({
+						storageContext: ctx.callerContext.storageContext,
+					})
+					if (authorityPackageId) {
+						return yield* Effect.fail(
+							new McpCallerError(
+								'Package code cannot set credential picks. Ask the person to map credentials on the package page.',
+							),
+						)
+					}
+					const agent = proposingAgentFor(request)
+					if (!agent) {
+						return yield* Effect.fail(
+							new McpCallerError(
+								'Setting a trigger pick needs a signed-in person calling through an MCP client, the CLI, or an API token. Use credentialMappingPropose instead.',
+							),
+						)
+					}
+					const scope = yield* loadPackageMappingScopeForRequest({
+						env: ctx.env,
+						baseUrl: ctx.callerContext.baseUrl,
+						request,
+						packageIdOrKodyId: args.packageId ?? args.kodyId ?? '',
+					})
+					if (!scope) {
+						return yield* Effect.fail(
+							new McpCallerError(
+								'Package not found in this org, or you lack package:execute on it.',
+							),
+						)
+					}
+					const target = { type: 'trigger' as const, trigger: args.trigger }
+					const proposal: ParsedCredentialProposal = {
+						changes: [
+							{
+								target,
+								needKey: args.needKey,
+								credentials: Array.isArray(args.credentials)
+									? args.credentials
+									: [args.credentials],
+							},
+						],
+						enable: [],
+						sender: null,
+						reason: null,
+						errors: [],
+					}
+					const { view, resolved } = yield* resolveCredentialApproval(
+						scope,
+						proposal,
+					)
+					const [change] = resolved
+					if (!change || change.error) {
+						return yield* Effect.fail(
+							new McpCallerError(
+								change?.error?.message ?? 'This pick cannot be set.',
+							),
+						)
+					}
+					if (change.willEnable) {
+						return yield* Effect.fail(
+							new McpCallerError(
+								`Your ${describeCredentialMappingTarget(target)} is off. Turning it on needs approval: propose the mapping with credentialMappingPropose.`,
+							),
+						)
+					}
+					const approved = yield* agentHasApprovedPick({
+						db: ctx.env.APP_DB,
+						orgId: request.org.id,
+						packageId: scope.savedPackage.id,
+						agent,
+						pick: {
+							trigger: args.trigger,
+							instanceId: change.trigger?.instanceId ?? null,
+							needKey: args.needKey,
+							credentialIds: change.credentialIds ?? [],
+						},
+					})
+					if (!approved)
+						return yield* Effect.fail(new McpCallerError(notApprovedMessage))
+					const outcome = yield* approveCredentialProposal({
+						scope,
+						proposal,
+						fingerprint: view.fingerprint,
+					})
+					switch (outcome.status) {
+						case 'approved':
+							return {
+								trigger: args.trigger,
+								needKey: args.needKey,
+								credentials: change.after,
+								message: `Set ${args.needKey} for your ${describeCredentialMappingTarget(target)}.`,
 							}
+						case 'invalid':
+						case 'stale':
+							return yield* Effect.fail(
+								new McpCallerError(
+									'Credentials or mappings changed while setting this pick. Try again.',
+								),
+							)
+						case 'conflict':
+							return yield* Effect.fail(new McpCallerError(outcome.message))
+						default: {
+							const exhaustive: never = outcome
+							return yield* Effect.fail(
+								new Error(`Unhandled approval outcome: ${String(exhaustive)}`),
+							)
 						}
-					},
-				)(),
-			),
+					}
+				},
+			)(),
 	},
 )

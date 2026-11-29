@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -79,7 +79,7 @@ const report = {
 
 test('allowed-packages would-block report is admin-only and read-only', async () => {
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
 				{ ownerLimit: 100 },
 				createContext(['user']),
@@ -97,7 +97,7 @@ test('allowed-packages would-block report is admin-only and read-only', async ()
 	mocks.buildAllowedPackagesWouldBlockReport.mockReturnValueOnce(
 		Effect.succeed(report),
 	)
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
 			{ since: '2026-10-16', ownerLimit: 100 },
 			createContext(['admin']),
@@ -114,7 +114,7 @@ test('allowed-packages would-block report is admin-only and read-only', async ()
 	mocks.buildAllowedPackagesWouldBlockReport.mockReturnValueOnce(
 		Effect.succeed(report),
 	)
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		adminCredentialAllowedPackagesWouldBlockReportCapability.handler(
 			{ ownerLimit: 100 },
 			createContext(['admin']),

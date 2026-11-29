@@ -1,5 +1,8 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -104,14 +107,14 @@ export const emailReplyCapability = defineDomainCapability(
 		handler(args, ctx) {
 			return Effect.gen(function* () {
 				const user = yield* requireVerifiedEmailAccountUser(ctx)
-				const originalRecord = yield* legacy('getMessage', () =>
+				const originalRecord = yield* durableObject('mailbox.getMessage', () =>
 					mailboxRpc({
 						env: ctx.env,
 						userId: emailOwnerOrgId(ctx, user),
 					}).getMessage({
 						messageId: args.message_id,
 					}),
-				)
+				).pipe(Effect.mapError(outboundCause))
 				const original = originalRecord
 					? mailboxMessageToEmailMessageRecord(
 							originalRecord,
@@ -124,52 +127,57 @@ export const emailReplyCapability = defineDomainCapability(
 					)
 				for (const permission of ['email:read', 'email:send'] as const) {
 					yield* authorizeEmailMessageInbox({
-							env: ctx.env,
-							request: ctx.callerContext.request,
-							ownerId: emailOwnerOrgId(ctx, user),
-							message: original,
-							permission,
-						})
+						env: ctx.env,
+						request: ctx.callerContext.request,
+						ownerId: emailOwnerOrgId(ctx, user),
+						message: original,
+						permission,
+					})
 				}
 				// The recipient is derived from the stored message inside
 				// sendOutboundEmail; this capability never chooses it.
+				// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 				const result = yield* sendOutboundEmail({
-						env: ctx.env,
-						userId: emailOwnerOrgId(ctx, user),
-						actorPersonId: user.userId,
-						request: ctx.callerContext.request,
-						accountEmail: user.email,
-						recipientPolicy: 'reply',
-						replyToMessageId: original.id,
-						replyAll: args.reply_all
-							? { dropRecipients: args.drop_recipients ?? [] }
-							: null,
-						from: args.from ?? null,
-						subject: original.subject?.toLowerCase().startsWith('re:')
-							? original.subject
-							: `Re: ${original.subject ?? '(no subject)'}`,
-						text: args.text ?? null,
-						html: args.html ?? null,
-						attachments: toOutboundEmailAttachments(args.attachments),
-						inReplyToHeader: original.messageIdHeader ?? null,
-						references: Array.from(
-							new Set([
-								...stringArray(original.references),
-								...(original.messageIdHeader ? [original.messageIdHeader] : []),
-							]),
-						),
-						threadId: original.threadId,
-						inboxId: original.inboxId,
-					})
+					env: ctx.env,
+					userId: emailOwnerOrgId(ctx, user),
+					actorPersonId: user.userId,
+					request: ctx.callerContext.request,
+					accountEmail: user.email,
+					recipientPolicy: 'reply',
+					replyToMessageId: original.id,
+					replyAll: args.reply_all
+						? { dropRecipients: args.drop_recipients ?? [] }
+						: null,
+					from: args.from ?? null,
+					subject: original.subject?.toLowerCase().startsWith('re:')
+						? original.subject
+						: `Re: ${original.subject ?? '(no subject)'}`,
+					text: args.text ?? null,
+					html: args.html ?? null,
+					attachments: toOutboundEmailAttachments(args.attachments),
+					inReplyToHeader: original.messageIdHeader ?? null,
+					references: Array.from(
+						new Set([
+							...stringArray(original.references),
+							...(original.messageIdHeader ? [original.messageIdHeader] : []),
+						]),
+					),
+					threadId: original.threadId,
+					inboxId: original.inboxId,
+				})
+				// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 				if (result.status === 'failed') {
 					return yield* Effect.fail(
 						new Error(
+							// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 							`Email reply delivery failed: ${result.error ?? 'Unknown provider error.'}`,
 						),
 					)
 				}
 				return {
+					// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 					...toMessageSummary(result.message),
+					// effect-migration: needs packages/worker/src/email/outbound.ts:sendOutboundEmail to return the lease write result rather than unknown
 					cc_addresses: stringArray(result.message.ccAddresses),
 				}
 			})

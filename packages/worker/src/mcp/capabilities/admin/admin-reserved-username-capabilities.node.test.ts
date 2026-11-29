@@ -1,5 +1,4 @@
-import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -75,10 +74,12 @@ test('admin reserved username capabilities: admin-only, audit, permanent refusal
 		BUNDLE_ARTIFACTS_KV: kv,
 	})
 	await expect(
-		Effect.runPromise(adminReservedUsernameListCapability.handler({}, userCtx)),
+		runCapabilityEffect(
+			adminReservedUsernameListCapability.handler({}, userCtx),
+		),
 	).rejects.toThrow('lacks required role "admin"')
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminReservedUsernameAddCapability.handler(
 				{ usernames: ['brandnew'] },
 				userCtx,
@@ -86,7 +87,7 @@ test('admin reserved username capabilities: admin-only, audit, permanent refusal
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminReservedUsernameRemoveCapability.handler(
 				{ usernames: ['faq'] },
 				userCtx,
@@ -126,7 +127,7 @@ test('admin reserved username capabilities: admin-only, audit, permanent refusal
 		APP_DB: db,
 		BUNDLE_ARTIFACTS_KV: kv,
 	})
-	const listed = await Effect.runPromise(
+	const listed = await runCapabilityEffect(
 		adminReservedUsernameListCapability.handler({}, adminCtx),
 	)
 	expect(listed.reservedUsernames.added).toEqual([])
@@ -134,7 +135,7 @@ test('admin reserved username capabilities: admin-only, audit, permanent refusal
 	expect(listed.reservedUsernames.builtIn).toContain('autodiscover')
 	expect(listed.reservedUsernames.conflicts).toEqual([])
 
-	const added = await Effect.runPromise(
+	const added = await runCapabilityEffect(
 		adminReservedUsernameAddCapability.handler(
 			{ usernames: ['brandnew'] },
 			adminCtx,
@@ -153,7 +154,7 @@ test('admin reserved username capabilities: admin-only, audit, permanent refusal
 	)
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminReservedUsernameRemoveCapability.handler(
 				{ usernames: ['kody'] },
 				adminCtx,
@@ -168,7 +169,7 @@ test('admin reserved username capabilities: admin-only, audit, permanent refusal
 		}),
 	)
 
-	const unreserved = await Effect.runPromise(
+	const unreserved = await runCapabilityEffect(
 		adminReservedUsernameRemoveCapability.handler(
 			{ usernames: ['faq'] },
 			adminCtx,

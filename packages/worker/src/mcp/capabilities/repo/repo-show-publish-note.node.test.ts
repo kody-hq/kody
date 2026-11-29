@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
@@ -47,7 +48,7 @@ function resetMocks() {
 	for (const fn of Object.values(mockModule)) {
 		fn.mockReset()
 	}
-	mockModule.getMcpUserPackageScope.mockResolvedValue('kent')
+	mockModule.getMcpUserPackageScope.mockReturnValue(Effect.succeed('kent'))
 }
 
 function createContext(userId = 'user-1') {
@@ -99,17 +100,23 @@ const sampleNote = {
 
 test('repoShowPublishNote reads notes by source or package identity and rejects cross-user access', async () => {
 	resetMocks()
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue(sampleSource)
-	mockModule.readPublishGitNoteFromArtifactsRepo.mockResolvedValue({
-		found: true,
-		commit: 'commit-published',
-		rawNote: JSON.stringify(sampleNote),
-		note: sampleNote,
-	})
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed(sampleSource),
+	)
+	mockModule.readPublishGitNoteFromArtifactsRepo.mockReturnValue(
+		Effect.succeed({
+			found: true,
+			commit: 'commit-published',
+			rawNote: JSON.stringify(sampleNote),
+			note: sampleNote,
+		}),
+	)
 
-	const bySource = await repoShowPublishNoteCapability.handler(
-		{ source_id: 'source-1' },
-		createContext(),
+	const bySource = await runCapabilityEffect(
+		repoShowPublishNoteCapability.handler(
+			{ source_id: 'source-1' },
+			createContext(),
+		),
 	)
 
 	expect(mockModule.readPublishGitNoteFromArtifactsRepo).toHaveBeenCalledWith({
@@ -127,16 +134,20 @@ test('repoShowPublishNote reads notes by source or package identity and rejects 
 		name: '@kent/demo',
 		source: sampleSource,
 	})
-	mockModule.readPublishGitNoteFromArtifactsRepo.mockResolvedValue({
-		found: false,
-		commit: 'commit-old',
-		rawNote: null,
-		note: null,
-	})
+	mockModule.readPublishGitNoteFromArtifactsRepo.mockReturnValue(
+		Effect.succeed({
+			found: false,
+			commit: 'commit-old',
+			rawNote: null,
+			note: null,
+		}),
+	)
 
-	const byPackage = await repoShowPublishNoteCapability.handler(
-		{ kody_id: 'demo', commit: 'commit-old' },
-		createContext(),
+	const byPackage = await runCapabilityEffect(
+		repoShowPublishNoteCapability.handler(
+			{ kody_id: 'demo', commit: 'commit-old' },
+			createContext(),
+		),
 	)
 
 	expect(byPackage.found).toBe(false)
@@ -145,11 +156,13 @@ test('repoShowPublishNote reads notes by source or package identity and rejects 
 	// Another user's source is filtered out by the query itself, so the lookup
 	// returns nothing rather than returning a row we then have to reject.
 	resetMocks()
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue(null)
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(Effect.succeed(null))
 	await expect(
-		repoShowPublishNoteCapability.handler(
-			{ source_id: 'source-1' },
-			createContext(),
+		runCapabilityEffect(
+			repoShowPublishNoteCapability.handler(
+				{ source_id: 'source-1' },
+				createContext(),
+			),
 		),
 	).rejects.toThrow('Repo source was not found for this user.')
 	expect(mockModule.getEntitySourceByIdForUser).toHaveBeenCalledWith(

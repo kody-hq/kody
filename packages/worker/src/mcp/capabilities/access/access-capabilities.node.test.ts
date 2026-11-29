@@ -39,8 +39,8 @@ import {
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
-	await ensureUsersTestSchema({ db })
+	await runCapabilityEffect(ensureOrgsTestSchema(db))
+	await runCapabilityEffect(ensureUsersTestSchema({ db }))
 	return db
 }
 
@@ -96,10 +96,12 @@ function capabilityContext(input: {
 test('package use grants compile only read and execute access', async () => {
 	const db = await createDb()
 	const ownerId = testStableUserIdFromEmail('owner@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'owneruser',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'owneruser',
+		}),
+	)
 	const owner = capabilityContext({
 		db,
 		userId: ownerId,
@@ -143,7 +145,9 @@ test('package use grants compile only read and execute access', async () => {
 			role: 'member',
 		},
 	})
-	const compiled = await compileAccessForRequest({ db, request })
+	const compiled = await runCapabilityEffect(
+		compileAccessForRequest({ db, request }),
+	)
 	expect(
 		compiled.resourcePermissions
 			.get(`package:${packageId}`)
@@ -165,10 +169,12 @@ test('teamCreate refuses the personal organization', async () => {
 		username: 'personalteamowner',
 		email: 'owner-personal-team@example.com',
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'personalteamowner',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'personalteamowner',
+		}),
+	)
 	const ownerOnPersonal = capabilityContext({
 		db,
 		userId: ownerId,
@@ -193,10 +199,12 @@ test('inviteCreate membership refuses the personal organization', async () => {
 		username: 'personalowner',
 		email: 'owner-personal-invite@example.com',
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'personalowner',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'personalowner',
+		}),
+	)
 	const ownerOnPersonal = capabilityContext({
 		db,
 		userId: ownerId,
@@ -225,14 +233,18 @@ test('inviteCreate prompt names the org and inviteAccept writes membership', asy
 	const db = await createDb()
 	const ownerId = testStableUserIdFromEmail('owner2@example.com')
 	const guestId = testStableUserIdFromEmail('guest2@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'owneracct',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: guestId,
-		username: 'guestacct',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'owneracct',
+		}),
+	)
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: guestId,
+			username: 'guestacct',
+		}),
+	)
 	const ownerOnPersonal = capabilityContext({
 		db,
 		userId: ownerId,
@@ -320,13 +332,17 @@ test('inviteCreate prompt names the org and inviteAccept writes membership', asy
 
 test('orgMemberList returns live members and requires member:read', async () => {
 	const db = await createDb()
-	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
+	await runCapabilityEffect(
+		ensureUsersTestSchema({ db, columns: ['avatar_key'] }),
+	)
 	const ownerId = testStableUserIdFromEmail('lister@example.com')
 	const guestId = testStableUserIdFromEmail('listed@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'lister',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'lister',
+		}),
+	)
 	await db
 		.prepare(
 			`INSERT INTO users (username, email, password_hash, stable_user_id, display_name)
@@ -402,14 +418,18 @@ test('inviteAccept rejects invites for suspended orgs', async () => {
 	const db = await createDb()
 	const ownerId = testStableUserIdFromEmail('owner3@example.com')
 	const guestId = testStableUserIdFromEmail('guest3@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'owneracct3',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: guestId,
-		username: 'guestacct3',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'owneracct3',
+		}),
+	)
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: guestId,
+			username: 'guestacct3',
+		}),
+	)
 	const ownerOnPersonal = capabilityContext({
 		db,
 		userId: ownerId,
@@ -460,10 +480,12 @@ test('inviteAccept rejects invites for suspended orgs', async () => {
 test('orgCreate surfaces the free-org cap instead of Access change failed', async () => {
 	const db = await createDb()
 	const creatorId = testStableUserIdFromEmail('capped@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: creatorId,
-		username: 'cappeduser',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: creatorId,
+			username: 'cappeduser',
+		}),
+	)
 	const ctx = capabilityContext({
 		db,
 		userId: creatorId,
@@ -514,10 +536,12 @@ test('orgCreate rejects reserved and malformed slugs with the shared validation'
 test('org grants that hand out Owner-held permissions require an Owner', async () => {
 	const db = await createDb()
 	const ownerId = testStableUserIdFromEmail('owner@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'owneruser',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'owneruser',
+		}),
+	)
 	const created = await runCapabilityEffect(
 		orgCreateCapability.handler(
 			{ slug: 'delegateco' },
@@ -531,10 +555,12 @@ test('org grants that hand out Owner-held permissions require an Owner', async (
 	)
 	const org = { id: created.org.id, slug: created.org.slug }
 	const delegateId = testStableUserIdFromEmail('delegate@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: delegateId,
-		username: 'delegateuser',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: delegateId,
+			username: 'delegateuser',
+		}),
+	)
 	const owner = capabilityContext({
 		db,
 		userId: ownerId,
@@ -629,10 +655,12 @@ test('org grants that hand out Owner-held permissions require an Owner', async (
 test('member and billing grant changes need a live person; other grants do not', async () => {
 	const db = await createDb()
 	const ownerId = testStableUserIdFromEmail('owner-live@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'liveowner',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'liveowner',
+		}),
+	)
 	const ownerIdentity = {
 		db,
 		userId: ownerId,
@@ -729,10 +757,12 @@ test('member and billing grant changes need a live person; other grants do not',
 	await expect(orgPreset).rejects.not.toBeInstanceOf(LivePersonRequiredError)
 
 	const memberId = testStableUserIdFromEmail('member-live@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: memberId,
-		username: 'livemember',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: memberId,
+			username: 'livemember',
+		}),
+	)
 	const scheduledMember = capabilityContext({
 		db,
 		userId: memberId,
@@ -801,10 +831,12 @@ test('member and billing grant changes need a live person; other grants do not',
 test('org grants carry read-only resource permissions but refuse writes outside packages and apps', async () => {
 	const db = await createDb()
 	const ownerId = testStableUserIdFromEmail('owner-read@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'readowner',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'readowner',
+		}),
+	)
 	const created = await runCapabilityEffect(
 		orgCreateCapability.handler(
 			{ slug: 'readco' },
@@ -868,17 +900,19 @@ test('org grants carry read-only resource permissions but refuse writes outside 
 		)
 	}
 
-	const compiled = await compileAccessForRequest({
-		db,
-		request: deriveRequestContext({
-			user: { userId: personIdFromStored(memberId), username: 'reader' },
-			source: { kind: 'session' },
-			orgBinding: {
-				org: { id: ownerIdFromStored(org.id), slug: org.slug },
-				role: 'member',
-			},
+	const compiled = await runCapabilityEffect(
+		compileAccessForRequest({
+			db,
+			request: deriveRequestContext({
+				user: { userId: personIdFromStored(memberId), username: 'reader' },
+				source: { kind: 'session' },
+				orgBinding: {
+					org: { id: ownerIdFromStored(org.id), slug: org.slug },
+					role: 'member',
+				},
+			}),
 		}),
-	})
+	)
 	for (const permission of ['job:read', 'app:read', 'package:read'] as const) {
 		expect(compiled.orgPermissions.has(permission)).toBe(true)
 	}
@@ -905,10 +939,12 @@ test('teamDelete soft-deletes, keeps grants inert, and frees the slug', async ()
 		username: 'teamdeleteowner',
 		email: 'owner-team-delete@example.com',
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'teamdeleteowner',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'teamdeleteowner',
+		}),
+	)
 	const created = await runCapabilityEffect(
 		orgCreateCapability.handler(
 			{ slug: 'deleteco' },
@@ -998,7 +1034,9 @@ test('teamDelete soft-deletes, keeps grants inert, and frees the slug', async ()
 			role: 'member',
 		},
 	})
-	const before = await compileAccessForRequest({ db, request: seatRequest })
+	const before = await runCapabilityEffect(
+		compileAccessForRequest({ db, request: seatRequest }),
+	)
 	expect(
 		before.resourcePermissions
 			.get(`package:${packageId}`)
@@ -1094,7 +1132,9 @@ test('teamDelete soft-deletes, keeps grants inert, and frees the slug', async ()
 		{ action: 'team.deleted', resource_id: team.team.id },
 	])
 
-	const after = await compileAccessForRequest({ db, request: seatRequest })
+	const after = await runCapabilityEffect(
+		compileAccessForRequest({ db, request: seatRequest }),
+	)
 	expect(after.epoch).toBe(epochAfter)
 	expect(after.resourcePermissions.has(`package:${packageId}`)).toBe(false)
 
@@ -1128,7 +1168,9 @@ test('teamDelete soft-deletes, keeps grants inert, and frees the slug', async ()
 			owner,
 		),
 	)
-	const reborn = await compileAccessForRequest({ db, request: seatRequest })
+	const reborn = await runCapabilityEffect(
+		compileAccessForRequest({ db, request: seatRequest }),
+	)
 	expect(reborn.resourcePermissions.has(`package:${packageId}`)).toBe(false)
 })
 
@@ -1136,14 +1178,18 @@ test('inviteAccept refuses a member invite once its inviter can no longer invite
 	const db = await createDb()
 	const ownerId = testStableUserIdFromEmail('owner9@example.com')
 	const guestId = testStableUserIdFromEmail('guest9@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'owneracct9',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: guestId,
-		username: 'guestacct9',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'owneracct9',
+		}),
+	)
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: guestId,
+			username: 'guestacct9',
+		}),
+	)
 	const created = await runCapabilityEffect(
 		orgCreateCapability.handler(
 			{ slug: 'demoted-co' },

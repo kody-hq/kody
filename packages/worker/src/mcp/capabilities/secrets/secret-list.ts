@@ -1,6 +1,4 @@
-// effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { listScopeIncludes } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -39,51 +37,49 @@ export const secretListCapability = defineDomainCapability(
 			secrets: z.array(listedSecretSchema),
 		}),
 		handler: (args, ctx) =>
-			runEdge(
-				Effect.fn('secret-list.secretList')(function* () {
-					yield* Effect.try({
-						try: () => requireMcpUser(ctx.callerContext),
-						catch: (error) => error,
+			Effect.fn('secret-list.secretList')(function* () {
+				yield* Effect.try({
+					try: () => requireMcpUser(ctx.callerContext),
+					catch: (error) => error,
+				})
+				// Same declaring-package stamp as secretSet / secretDelete so an
+				// imported provider export lists that package's bucket, not the
+				// consumer run's. Stamps outside the host grant set fall back to
+				// the run package id.
+				const { authorityPackageId, storageContext } =
+					resolveCallerSecretAuthority({
+						storageContext: ctx.callerContext.storageContext,
 					})
-					// Same declaring-package stamp as secretSet / secretDelete so an
-					// imported provider export lists that package's bucket, not the
-					// consumer run's. Stamps outside the host grant set fall back to
-					// the run package id.
-					const { authorityPackageId, storageContext } =
-						resolveCallerSecretAuthority({
-							storageContext: ctx.callerContext.storageContext,
-						})
-					const packageId = authorityPackageId?.trim() || null
-					const listScope = yield* loadSecretListScope(ctx, 'secret:use')
-					const listed = yield* listSecrets({
+				const packageId = authorityPackageId?.trim() || null
+				const listScope = yield* loadSecretListScope(ctx, 'secret:use')
+				const listed = yield* listSecrets({
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					scope: args.scope ?? null,
+					storageContext,
+				})
+				const secrets = listed.filter((secret) =>
+					listScopeIncludes(listScope, secret.credentialId),
+				)
+				const userId = ownerIdFromCaller(ctx.callerContext)
+				const accessibleSecrets = packageId
+					? yield* filterSecretsForPackage({
 							env: ctx.env,
-							userId: ownerIdFromCaller(ctx.callerContext),
-							scope: args.scope ?? null,
-							storageContext,
+							userId,
+							packageId,
+							secrets,
 						})
-					const secrets = listed.filter((secret) =>
-						listScopeIncludes(listScope, secret.credentialId),
-					)
-					const userId = ownerIdFromCaller(ctx.callerContext)
-					const accessibleSecrets = packageId
-						? yield* filterSecretsForPackage({
-								env: ctx.env,
-								userId,
-								packageId,
-								secrets,
-							})
-						: secrets
-					return {
-						secrets: accessibleSecrets.map((secret) =>
-							toListedSecretCapabilityOutput(secret),
-						),
-					}
-				})(),
-			),
+					: secrets
+				return {
+					secrets: accessibleSecrets.map((secret) =>
+						toListedSecretCapabilityOutput(secret),
+					),
+				}
+			})(),
 	},
 )
 
-type ListedSecret = Awaited<ReturnType<typeof listSecrets>>[number]
+type ListedSecret = Effect.Success<ReturnType<typeof listSecrets>>[number]
 
 /** Listing matches `assertPackageCanAccessResolvedSecret` for `use`. */
 const filterSecretsForPackage = Effect.fn(
@@ -97,19 +93,17 @@ const filterSecretsForPackage = Effect.fn(
 	const onList = (secret: ListedSecret) =>
 		secret.scope !== 'user' || secret.allowedPackages.includes(input.packageId)
 	const implicit = yield* packageHasImplicitUserSecretReadAccess({
-			env: input.env,
-			userId: input.userId,
-			packageId: input.packageId,
-		})
+		env: input.env,
+		userId: input.userId,
+		packageId: input.packageId,
+	})
 	if (!implicit) return input.secrets.filter(onList)
 	const locked = (secret: ListedSecret) =>
 		!onList(secret) && secret.allowedPackages.length > 0
 	if (!input.secrets.some(locked)) return input.secrets
 	// Safety window (#4129): nothing is refused while it is open, so locked
 	// secrets stay listed.
-	if (
-		yield* isAllowedPackagesSafetyWindowActive({ db: input.env.APP_DB })
-	) {
+	if (yield* isAllowedPackagesSafetyWindowActive({ db: input.env.APP_DB })) {
 		return input.secrets
 	}
 	return input.secrets.filter((secret) => !locked(secret))

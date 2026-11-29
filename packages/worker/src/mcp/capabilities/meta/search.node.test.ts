@@ -1,4 +1,4 @@
-import type * as Effect from 'effect/Effect'
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -18,51 +18,52 @@ import type { CapabilityContext } from '../types.ts'
 
 const mockModule = vi.hoisted(() => ({
 	getCapabilityRegistryForContext: vi.fn(
-		async (
+		(
 			..._args: Parameters<
 				typeof capabilityRegistry.getCapabilityRegistryForContext
 			>
-		) => ({
-			capabilityDomains: [
-				{
-					name: 'meta',
-					description: 'Search and registry metadata.',
+		) =>
+			Effect.sync(() => ({
+				capabilityDomains: [
+					{
+						name: 'meta',
+						description: 'Search and registry metadata.',
+					},
+				],
+				capabilitySpecs: {
+					search_docs: {
+						name: 'search_docs',
+						description: 'Search docs capability',
+						domain: 'meta',
+						keywords: [],
+						inputFields: [],
+						requiredInputFields: [],
+						outputFields: [],
+						readOnly: true,
+						idempotent: true,
+						destructive: false,
+						inputSchema: { type: 'object', properties: {} },
+					},
 				},
-			],
-			capabilitySpecs: {
-				search_docs: {
-					name: 'search_docs',
-					description: 'Search docs capability',
-					domain: 'meta',
-					keywords: [],
-					inputFields: [],
-					requiredInputFields: [],
-					outputFields: [],
-					readOnly: true,
-					idempotent: true,
-					destructive: false,
-					inputSchema: { type: 'object', properties: {} },
-				},
-			},
-		}),
+			})),
 	),
 	getSavedPackageById: vi.fn(),
 	resolveSavedPackageRef: vi.fn(),
 	listSavedPackagesByUserId: vi.fn<
 		typeof packageRepo.listSavedPackagesByUserId
-	>(async () => []),
+	>(() => Effect.succeed([])),
 	listUserSecretsForSearch: vi.fn<
 		typeof secretsService.listUserSecretsForSearch
-	>(async () => []),
+	>(() => Effect.succeed([])),
 	listJoinedIntegrations: vi.fn<
 		typeof integrationsService.listJoinedIntegrations
-	>(async () => []),
+	>(() => Effect.succeed([])),
 	loadRelevantMemoriesForTool: vi.fn<
 		typeof memoryToolContext.loadRelevantMemoriesForTool
-	>(async () => null),
+	>(() => Effect.succeed(null)),
 	acknowledgeToolMemories: vi.fn<
 		typeof memoryToolContext.acknowledgeToolMemories
-	>(async () => undefined),
+	>(() => Effect.void),
 	buildMemoryRetrievalQuery: vi.fn<
 		typeof memoryToolContext.buildMemoryRetrievalQuery
 	>((input) =>
@@ -86,11 +87,11 @@ vi.mock('#mcp/capabilities/registry.ts', () => ({
 }))
 
 vi.mock('#worker/community/fork-listing-relation.ts', () => ({
-	applySavedPackageForkListingAncestry: async ({
+	applySavedPackageForkListingAncestry: ({
 		records,
 	}: {
 		records: Array<unknown>
-	}) => records,
+	}) => Effect.sync(() => records),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -176,7 +177,7 @@ vi.mock('#worker/entitlements/service.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof entitlementsService>()
 	return {
 		...actual,
-		getUserPlan: async () => mockUserPlan.plan,
+		getUserPlan: () => Effect.sync(() => mockUserPlan.plan),
 	}
 })
 
@@ -184,7 +185,7 @@ vi.mock('#worker/search-rate-limit.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof searchRateLimit>()
 	return {
 		...actual,
-		consumeSearchRateLimit: vi.fn(async () => mockUserPlan.plan),
+		consumeSearchRateLimit: vi.fn(() => Effect.sync(() => mockUserPlan.plan)),
 	}
 })
 
@@ -234,10 +235,12 @@ function createSavedPackage(hidden = false) {
 
 test('meta search wires exact package identity, hidden gating, and natural-language discovery', async () => {
 	mockModule.getSavedPackageById
-		.mockResolvedValueOnce(createSavedPackage())
-		.mockResolvedValueOnce(createSavedPackage(true))
-		.mockResolvedValueOnce(createSavedPackage(true))
-	mockModule.resolveSavedPackageRef.mockResolvedValueOnce(createSavedPackage())
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage()))
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage(true)))
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage(true)))
+	mockModule.resolveSavedPackageRef.mockReturnValueOnce(
+		Effect.succeed(createSavedPackage()),
+	)
 	const context = createContext({
 		userId: ownerIdFromStored('user-1'),
 		username: 'user',

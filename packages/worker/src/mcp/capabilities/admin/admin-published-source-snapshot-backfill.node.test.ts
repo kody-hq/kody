@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -44,7 +44,7 @@ function createContext(roles: Array<string>) {
 
 test('admin published source snapshot backfill enforces admin and defaults to dry-run', async () => {
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPublishedSourceSnapshotBackfillCapability.handler(
 				{},
 				createContext(['user']),
@@ -76,7 +76,7 @@ test('admin published source snapshot backfill enforces admin and defaults to dr
 		}),
 	)
 
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminPublishedSourceSnapshotBackfillCapability.handler(
 			{},
 			createContext(['admin']),

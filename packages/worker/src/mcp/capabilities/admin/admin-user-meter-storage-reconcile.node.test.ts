@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -20,10 +21,7 @@ const mockModule = vi.hoisted(() => ({
 		}),
 	),
 	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
-		Effect.succeed({
-			persisted: false,
-			failedSinks: [],
-		}),
+		Effect.succeed({ persisted: false, failedSinks: [] }),
 	),
 }))
 
@@ -76,7 +74,7 @@ test('adminUserMeterStorageReconcile routes batch size, audits, and rejects OOB'
 	const env = { APP_DB: {} as D1Database, USER_METER: {} } as Env
 	const ctx = createAdminContext(env)
 
-	const custom = await Effect.runPromise(
+	const custom = await runCapabilityEffect(
 		adminUserMeterStorageReconcileCapability.handler({ batch_size: 5 }, ctx),
 	)
 	expect(custom.batchSize).toBe(5)
@@ -96,19 +94,19 @@ test('adminUserMeterStorageReconcile routes batch size, audits, and rejects OOB'
 			deferred: 0,
 		}),
 	)
-	const defaults = await Effect.runPromise(
+	const defaults = await runCapabilityEffect(
 		adminUserMeterStorageReconcileCapability.handler({}, ctx),
 	)
 	expect(defaults.batchSize).toBe(mockModule.d1StorageReconciliationBatchSize)
 
 	mockModule.reconcileD1StorageBytes.mockClear()
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminUserMeterStorageReconcileCapability.handler({ batch_size: 0 }, ctx),
 		),
 	).rejects.toBeInstanceOf(McpCallerError)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminUserMeterStorageReconcileCapability.handler({ batch_size: 9 }, ctx),
 		),
 	).rejects.toBeInstanceOf(McpCallerError)

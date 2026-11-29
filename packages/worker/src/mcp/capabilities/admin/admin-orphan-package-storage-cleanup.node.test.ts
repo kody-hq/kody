@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -38,7 +38,7 @@ function createContext(roles: Array<string>) {
 
 test('admin orphan package storage cleanup enforces admin role, previews by default, and applies only when asked', async () => {
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminOrphanPackageStorageCleanupCapability.handler(
 				{},
 				createContext(['user']),
@@ -70,7 +70,7 @@ test('admin orphan package storage cleanup enforces admin role, previews by defa
 			orphans: [orphan],
 		}),
 	)
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		adminOrphanPackageStorageCleanupCapability.handler(
 			{},
 			createContext(['admin']),
@@ -91,7 +91,7 @@ test('admin orphan package storage cleanup enforces admin role, previews by defa
 			orphans: [orphan],
 		}),
 	)
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminOrphanPackageStorageCleanupCapability.handler(
 			{ apply: true, limit: 5 },
 			createContext(['admin']),
@@ -134,7 +134,7 @@ test('admin orphan package storage cleanup audits partial failures as failure', 
 			orphans: [],
 		}),
 	)
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		adminOrphanPackageStorageCleanupCapability.handler(
 			{ apply: true },
 			createContext(['admin']),

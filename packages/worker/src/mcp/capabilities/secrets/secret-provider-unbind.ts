@@ -1,6 +1,4 @@
-// effect-edge: MCP capability handler must return a Promise
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -30,21 +28,19 @@ export const secretProviderUnbindCapability = defineDomainCapability(
 			unbound: z.boolean(),
 		}),
 		handler: (args, ctx) =>
-			runEdge(
-				Effect.fn('secret-provider-unbind.secretProviderUnbind')(function* () {
-					yield* Effect.try({
-						try: () => requireMcpUser(ctx.callerContext),
-						catch: (error) => error,
-					})
-					yield* authorizeSecretOrgWide(ctx, 'secret:delete')
-					const result = yield* unbindSecretProvider({
-							env: ctx.env,
-							userId: ownerIdFromCaller(ctx.callerContext),
-							providerId: args.provider,
-							audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-						})
-					return { provider: result.providerId, unbound: true }
-				})(),
-			),
+			Effect.fn('secret-provider-unbind.secretProviderUnbind')(function* () {
+				yield* Effect.try({
+					try: () => requireMcpUser(ctx.callerContext),
+					catch: (error) => error,
+				})
+				yield* authorizeSecretOrgWide(ctx, 'secret:delete')
+				const result = yield* unbindSecretProvider({
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					providerId: args.provider,
+					audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+				})
+				return { provider: result.providerId, unbound: true }
+			})(),
 	},
 )

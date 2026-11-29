@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import type * as OrgAuditModule from '#worker/orgs/org-audit.ts'
 import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -154,29 +155,40 @@ function setup({
 			},
 		}),
 	)
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-1',
-	})
-	mockModule.readArtifactFileAtCommit.mockResolvedValue(
-		new TextEncoder().encode(
-			JSON.stringify({
-				name: '@user/brave-search',
-				...manifest,
-				exports: { '.': './src/index.ts' },
-				kody: { id: 'brave-search', description: 'Search the web with Brave.' },
-			}),
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'commit-1',
+		}),
+	)
+	mockModule.readArtifactFileAtCommit.mockReturnValue(
+		Effect.succeed(
+			new TextEncoder().encode(
+				JSON.stringify({
+					name: '@user/brave-search',
+					...manifest,
+					exports: { '.': './src/index.ts' },
+					kody: {
+						id: 'brave-search',
+						description: 'Search the web with Brave.',
+					},
+				}),
+			),
 		),
 	)
-	mockModule.getSavedPackageById.mockResolvedValue(null)
-	mockModule.resolveSavedPackageRef.mockResolvedValue(null)
-	mockModule.insertSavedPackage.mockResolvedValue(undefined)
-	mockModule.assertWithinEntitlement.mockResolvedValue(undefined)
-	mockModule.updateEntitySource.mockResolvedValue(true)
-	mockModule.upsertSavedPackageVector.mockResolvedValue(undefined)
-	mockModule.refreshSavedPackageProjection.mockResolvedValue({ record: {} })
-	mockModule.deleteUserRepo.mockResolvedValue(undefined)
-	mockModule.publishCommunityListing.mockResolvedValue({ id: 'listing-1' })
+	mockModule.getSavedPackageById.mockReturnValue(Effect.succeed(null))
+	mockModule.resolveSavedPackageRef.mockReturnValue(Effect.succeed(null))
+	mockModule.insertSavedPackage.mockReturnValue(Effect.succeed(undefined))
+	mockModule.assertWithinEntitlement.mockReturnValue(Effect.succeed(undefined))
+	mockModule.updateEntitySource.mockReturnValue(Effect.succeed(true))
+	mockModule.upsertSavedPackageVector.mockReturnValue(Effect.succeed(undefined))
+	mockModule.refreshSavedPackageProjection.mockReturnValue(
+		Effect.succeed({ record: {} }),
+	)
+	mockModule.deleteUserRepo.mockReturnValue(Effect.succeed(undefined))
+	mockModule.publishCommunityListing.mockReturnValue(
+		Effect.succeed({ id: 'listing-1' }),
+	)
 
 	const rpc = {
 		openSession: vi.fn(async () => ({
@@ -247,15 +259,15 @@ const deletedRepo = [
 
 test('repoPromoteToPackage rejects repos without package.json at HEAD', async () => {
 	const { promote } = setup()
-	mockModule.readArtifactFileAtCommit.mockResolvedValueOnce(null)
-	await expect(promote()).rejects.toThrow(McpCallerError)
+	mockModule.readArtifactFileAtCommit.mockReturnValueOnce(Effect.succeed(null))
+	await expect(runCapabilityEffect(promote())).rejects.toThrow(McpCallerError)
 	expect(mockModule.repoSessionRpc).not.toHaveBeenCalled()
 })
 
 test('repoPromoteToPackage leaves published_commit unset until publish stores the snapshot', async () => {
 	const { rpc, promote } = setup()
 
-	const result = await promote()
+	const result = await runCapabilityEffect(promote())
 
 	expect(result).toMatchObject({
 		status: 'promoted',
@@ -302,7 +314,7 @@ test('repoPromoteToPackage leaves published_commit unset until publish stores th
 test('repoPromoteToPackage hands the promoting credential to the package projection', async () => {
 	const { promote } = setup({ scopes: ['package:create', 'package:write'] })
 
-	await promote()
+	await runCapabilityEffect(promote())
 
 	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -317,7 +329,7 @@ test('repoPromoteToPackage hands the promoting credential to the package project
 test('repoPromoteToPackage leaves the first publish audit row to publishSession', async () => {
 	const { promote } = setup()
 
-	await promote()
+	await runCapabilityEffect(promote())
 
 	// publishSession records the first publish. A second row from the
 	// projection refresh would emit `package.created` twice.
@@ -331,18 +343,24 @@ async function promoteRecoveredAfterFinalize(
 ) {
 	const { rpc, promote } = setup()
 	rpc.publishSession.mockRejectedValue(new Error('session bookkeeping failed'))
-	mockModule.getEntitySourceById.mockResolvedValue({
-		id: 'source-1',
-		published_commit: 'commit-1',
-	})
-	mockModule.readPublishedSourceSnapshot.mockResolvedValue({ files: {} })
-	mockModule.getSavedPackageById.mockImplementation(async () => ({
-		updatedAt: savedPackageStamp(
-			mockModule.insertSavedPackage.mock.calls[0]?.[1].updated_at,
-		),
-	}))
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			id: 'source-1',
+			published_commit: 'commit-1',
+		}),
+	)
+	mockModule.readPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed({ files: {} }),
+	)
+	mockModule.getSavedPackageById.mockImplementation(() =>
+		Effect.sync(() => ({
+			updatedAt: savedPackageStamp(
+				mockModule.insertSavedPackage.mock.calls[0]?.[1].updated_at,
+			),
+		})),
+	)
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-	await promote()
+	await runCapabilityEffect(promote())
 	consoleError.mockRestore()
 }
 
@@ -365,15 +383,21 @@ test('repoPromoteToPackage writes no second audit row when publish threw after i
 test('repoPromoteToPackage finishes a recovered promote when the saved package stamp cannot be read', async () => {
 	const { rpc, promote } = setup()
 	rpc.publishSession.mockRejectedValue(new Error('session bookkeeping failed'))
-	mockModule.getEntitySourceById.mockResolvedValue({
-		id: 'source-1',
-		published_commit: 'commit-1',
-	})
-	mockModule.readPublishedSourceSnapshot.mockResolvedValue({ files: {} })
-	mockModule.getSavedPackageById.mockRejectedValue(new Error('D1 is down'))
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			id: 'source-1',
+			published_commit: 'commit-1',
+		}),
+	)
+	mockModule.readPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed({ files: {} }),
+	)
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.fail(new Error('D1 is down')),
+	)
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 
-	await promote()
+	await runCapabilityEffect(promote())
 	consoleError.mockRestore()
 
 	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
@@ -388,7 +412,7 @@ test('repoPromoteToPackage inherits repo visibility, not package.json private', 
 		manifest: { private: false },
 	})
 
-	await promote()
+	await runCapabilityEffect(promote())
 
 	expect(mockModule.insertSavedPackage).toHaveBeenCalledWith(...insertedAs(1))
 	expect(mockModule.publishCommunityListing).not.toHaveBeenCalled()
@@ -404,7 +428,9 @@ test('repoPromoteToPackage rolls back the kind flip when publish reports base_mo
 		},
 	})
 
-	await expect(promote()).rejects.toThrow(/source repo has moved/)
+	await expect(runCapabilityEffect(promote())).rejects.toThrow(
+		/source repo has moved/,
+	)
 
 	expect(mockModule.updateEntitySource.mock.calls).toEqual([
 		[
@@ -430,11 +456,11 @@ test('repoPromoteToPackage rolls back the kind flip when publish reports base_mo
 
 test('repoPromoteToPackage still finishes when community listing publish fails', async () => {
 	const { promote } = setup()
-	mockModule.publishCommunityListing.mockRejectedValue(
-		new Error('listing failed'),
+	mockModule.publishCommunityListing.mockReturnValue(
+		Effect.fail(new Error('listing failed')),
 	)
 
-	const result = await promote()
+	const result = await runCapabilityEffect(promote())
 
 	expect(result).toMatchObject({
 		status: 'promoted',

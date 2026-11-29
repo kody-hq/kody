@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -15,7 +17,9 @@ const mockModule = vi.hoisted(() => ({
 	approvePackageCapabilitySet: vi.fn(),
 	enqueueWentPublicApproval: vi.fn(),
 	getPendingWentPublicApproval: vi.fn(),
-	loadCurrentPackageSecurityAudit: vi.fn(),
+	loadCurrentPackageSecurityAudit: vi.fn(
+		(..._args: Array<unknown>): Effect.Effect<unknown> => Effect.succeed(null),
+	),
 	attemptSelfPublish: vi.fn(),
 	applyMatchingPinInternetVisible: vi.fn(),
 }))
@@ -71,12 +75,14 @@ function update(
 	}: { userId?: string | null; packageId?: string } = {},
 ) {
 	if (userId) {
-		mockModule.resolvePackageOwnerContext.mockResolvedValue({
-			ownerUserId: userId,
-			ownerScope: 'user',
-			ownerEmail: 'user@example.com',
-			actorUserId: userId,
-		})
+		mockModule.resolvePackageOwnerContext.mockReturnValue(
+			Effect.succeed({
+				ownerUserId: userId,
+				ownerScope: 'user',
+				ownerEmail: 'user@example.com',
+				actorUserId: userId,
+			}),
+		)
 	}
 	return packageUpdateCapability.handler(
 		{ package_id: packageId, changes },
@@ -121,17 +127,21 @@ function createSavedPackage(input?: {
 }
 
 test('packageUpdate hides and unhides a user-scoped package and returns persisted summaries', async () => {
-	mockModule.updateSavedPackage.mockResolvedValue(true)
+	mockModule.updateSavedPackage.mockReturnValue(Effect.succeed(true))
 	mockModule.getSavedPackageById
-		.mockResolvedValueOnce(createSavedPackage())
-		.mockResolvedValueOnce(createSavedPackage({ hidden: true }))
-		.mockResolvedValueOnce(createSavedPackage({ hidden: true }))
-		.mockResolvedValueOnce(createSavedPackage({ hidden: false }))
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage()))
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage({ hidden: true })))
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage({ hidden: true })))
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage({ hidden: false })))
 
-	await expect(update({ hidden: true })).resolves.toMatchObject({
+	await expect(
+		runCapabilityEffect(update({ hidden: true })),
+	).resolves.toMatchObject({
 		package: { hidden: true },
 	})
-	await expect(update({ hidden: false })).resolves.toMatchObject({
+	await expect(
+		runCapabilityEffect(update({ hidden: false })),
+	).resolves.toMatchObject({
 		package: { hidden: false },
 	})
 
@@ -162,16 +172,18 @@ test('packageUpdate locks a package and rejects unlock with the owner website UR
 		lockedAt: '2026-08-28T12:00:00.000Z',
 	})
 	mockModule.getSavedPackageById
-		.mockResolvedValueOnce(createSavedPackage())
-		.mockResolvedValueOnce(lockedPackage)
-		.mockResolvedValue(lockedPackage)
-	mockModule.setSavedPackageLockedAt.mockResolvedValue(true)
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage()))
+		.mockReturnValueOnce(Effect.succeed(lockedPackage))
+		.mockReturnValue(Effect.succeed(lockedPackage))
+	mockModule.setSavedPackageLockedAt.mockReturnValue(Effect.succeed(true))
 	const lockedSummary = {
 		ok: true,
 		package: { package_id: 'pkg-1', locked_at: '2026-08-28T12:00:00.000Z' },
 	}
 
-	await expect(update({ locked: true })).resolves.toMatchObject(lockedSummary)
+	await expect(
+		runCapabilityEffect(update({ locked: true })),
+	).resolves.toMatchObject(lockedSummary)
 	expect(mockModule.setSavedPackageLockedAt).toHaveBeenCalledWith(
 		{},
 		{
@@ -181,12 +193,14 @@ test('packageUpdate locks a package and rejects unlock with the owner website UR
 		},
 	)
 
-	await expect(update({ locked: true })).resolves.toMatchObject({ ok: true })
+	await expect(
+		runCapabilityEffect(update({ locked: true })),
+	).resolves.toMatchObject({ ok: true })
 	expect(mockModule.setSavedPackageLockedAt).toHaveBeenCalledTimes(1)
 
-	const unlockError = await update({ locked: false }).catch(
-		(error: unknown) => error,
-	)
+	const unlockError = await runCapabilityEffect(
+		update({ locked: false }),
+	).catch((error: unknown) => error)
 	expect(unlockError).toBeInstanceOf(McpCallerError)
 	expect(unlockError).toMatchObject({
 		message:
@@ -194,61 +208,76 @@ test('packageUpdate locks a package and rejects unlock with the owner website UR
 	})
 	expect(mockModule.setSavedPackageLockedAt).toHaveBeenCalledTimes(1)
 
-	await expect(update({ hidden: true, locked: false })).rejects.toThrow(
-		/cannot unlock/i,
-	)
+	await expect(
+		runCapabilityEffect(update({ hidden: true, locked: false })),
+	).rejects.toThrow(/cannot unlock/i)
 	expect(mockModule.updateSavedPackage).not.toHaveBeenCalled()
 })
 
 test('packageUpdate rejects invalid changes and cross-user or unauthenticated access', async () => {
-	await expect(update({})).rejects.toThrow(
+	await expect(runCapabilityEffect(update({}))).rejects.toThrow(
 		'Provide at least one supported package change.',
 	)
-	await expect(update({ name: '@user/renamed' })).rejects.toThrow(
-		'Invalid input for capability "packageUpdate"',
-	)
-
-	mockModule.getSavedPackageById.mockResolvedValueOnce(null)
 	await expect(
-		update(
-			{ hidden: true },
-			{ userId: ownerIdFromStored('user-2'), packageId: 'other-user-package' },
+		runCapabilityEffect(update({ name: '@user/renamed' })),
+	).rejects.toThrow('Invalid input for capability "packageUpdate"')
+
+	mockModule.getSavedPackageById.mockReturnValueOnce(Effect.succeed(null))
+	await expect(
+		runCapabilityEffect(
+			update(
+				{ hidden: true },
+				{
+					userId: ownerIdFromStored('user-2'),
+					packageId: 'other-user-package',
+				},
+			),
 		),
 	).rejects.toThrow(/not found/i)
 
-	await expect(update({ hidden: true }, { userId: null })).rejects.toThrow(
-		/authenticated/i,
-	)
+	await expect(
+		runCapabilityEffect(update({ hidden: true }, { userId: null })),
+	).rejects.toThrow(/authenticated/i)
 	expect(mockModule.updateSavedPackage).not.toHaveBeenCalled()
 })
 
 test('packageUpdate internet_visible without an approved capability set records the ask for one owner Approve', async () => {
-	mockModule.getSavedPackageById.mockResolvedValue(createSavedPackage())
-	mockModule.loadCapabilityApprovalSummary.mockResolvedValue({
-		capabilitySet: { entries: [], fingerprint: 'fp-1' },
-		publishedCommit: 'commit-1',
-		fingerprintMatchesApproval: false,
-	})
-	mockModule.enqueueWentPublicApproval.mockResolvedValue({ id: 'request-1' })
-	mockModule.loadCurrentPackageSecurityAudit.mockResolvedValue({
-		verdict: 'pass',
-		summary: 'Checked',
-		auditor: 'Audit agent',
-		recordedBy: null,
-		recordedAt: '2026-10-15T00:00:00.000Z',
-	})
-	mockModule.attemptSelfPublish.mockResolvedValue({
-		status: 'blocked',
-		blocker: 'declares_credentials',
-		reasons: [{ kind: 'credential_entry', via: ['notes'] }],
-		detail: {
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed(createSavedPackage()),
+	)
+	mockModule.loadCapabilityApprovalSummary.mockReturnValue(
+		Effect.succeed({
+			capabilitySet: { entries: [], fingerprint: 'fp-1' },
+			publishedCommit: 'commit-1',
+			fingerprintMatchesApproval: false,
+		}),
+	)
+	mockModule.enqueueWentPublicApproval.mockReturnValue(
+		Effect.succeed({ id: 'request-1' }),
+	)
+	mockModule.loadCurrentPackageSecurityAudit.mockReturnValue(
+		Effect.succeed({
+			verdict: 'pass',
+			summary: 'Checked',
+			auditor: 'Audit agent',
+			recordedBy: null,
+			recordedAt: '2026-10-15T00:00:00.000Z',
+		}),
+	)
+	mockModule.attemptSelfPublish.mockReturnValue(
+		Effect.succeed({
+			status: 'blocked',
 			blocker: 'declares_credentials',
 			reasons: [{ kind: 'credential_entry', via: ['notes'] }],
-			message: 'Capability set lists credential a credential.',
-		},
-	})
+			detail: {
+				blocker: 'declares_credentials',
+				reasons: [{ kind: 'credential_entry', via: ['notes'] }],
+				message: 'Capability set lists credential a credential.',
+			},
+		}),
+	)
 
-	const result = await update({ internet_visible: true })
+	const result = await runCapabilityEffect(update({ internet_visible: true }))
 	expect(result).toMatchObject({
 		ok: true,
 		approval_url: 'https://heykody.dev/@user/notes/approve-capabilities',
@@ -273,36 +302,48 @@ test('packageUpdate internet_visible with a matching pin turns serving on withou
 	mockModule.enqueueWentPublicApproval.mockReset()
 	mockModule.applyMatchingPinInternetVisible.mockReset()
 	mockModule.getSavedPackageById
-		.mockResolvedValueOnce(createSavedPackage())
-		.mockResolvedValueOnce({
-			...createSavedPackage(),
-			isInternetVisible: true,
-		})
-	mockModule.loadCapabilityApprovalSummary.mockResolvedValue({
-		capabilitySet: { entries: [], fingerprint: 'fp-1' },
-		publishedCommit: 'commit-1',
-		fingerprintMatchesApproval: true,
-	})
-	mockModule.applyMatchingPinInternetVisible.mockResolvedValue({ ok: true })
-	mockModule.attemptSelfPublish.mockResolvedValue({
-		status: 'blocked',
-		blocker: 'declares_capabilities',
-		reasons: [{ kind: 'storage_entry', storageId: 'pkg-1', via: ['notes'] }],
-		detail: {
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage()))
+		.mockReturnValueOnce(
+			Effect.succeed({
+				...createSavedPackage(),
+				isInternetVisible: true,
+			}),
+		)
+	mockModule.loadCapabilityApprovalSummary.mockReturnValue(
+		Effect.succeed({
+			capabilitySet: { entries: [], fingerprint: 'fp-1' },
+			publishedCommit: 'commit-1',
+			fingerprintMatchesApproval: true,
+		}),
+	)
+	mockModule.applyMatchingPinInternetVisible.mockReturnValue(
+		Effect.succeed({ ok: true }),
+	)
+	mockModule.attemptSelfPublish.mockReturnValue(
+		Effect.succeed({
+			status: 'blocked',
 			blocker: 'declares_capabilities',
 			reasons: [{ kind: 'storage_entry', storageId: 'pkg-1', via: ['notes'] }],
-			message: 'Capability set lists package storage for pkg-1.',
-		},
-	})
-	mockModule.loadCurrentPackageSecurityAudit.mockResolvedValue({
-		verdict: 'pass',
-		summary: 'Checked',
-		auditor: 'Audit agent',
-		recordedBy: null,
-		recordedAt: '2026-10-15T00:00:00.000Z',
-	})
+			detail: {
+				blocker: 'declares_capabilities',
+				reasons: [
+					{ kind: 'storage_entry', storageId: 'pkg-1', via: ['notes'] },
+				],
+				message: 'Capability set lists package storage for pkg-1.',
+			},
+		}),
+	)
+	mockModule.loadCurrentPackageSecurityAudit.mockReturnValue(
+		Effect.succeed({
+			verdict: 'pass',
+			summary: 'Checked',
+			auditor: 'Audit agent',
+			recordedBy: null,
+			recordedAt: '2026-10-15T00:00:00.000Z',
+		}),
+	)
 
-	const result = await update({ internet_visible: true })
+	const result = await runCapabilityEffect(update({ internet_visible: true }))
 	expect(result).toMatchObject({
 		ok: true,
 		package: expect.objectContaining({ internet_visible: true }),
@@ -323,37 +364,53 @@ test('packageUpdate internet_visible with a matching pin asks to retry when appl
 	mockModule.applyMatchingPinInternetVisible.mockReset()
 	mockModule.enqueueWentPublicApproval.mockReset()
 	mockModule.getPendingWentPublicApproval.mockReset()
-	mockModule.getSavedPackageById.mockResolvedValue(createSavedPackage())
-	mockModule.loadCapabilityApprovalSummary.mockResolvedValue({
-		capabilitySet: { entries: [], fingerprint: 'fp-1' },
-		publishedCommit: 'commit-1',
-		fingerprintMatchesApproval: true,
-	})
-	mockModule.attemptSelfPublish.mockResolvedValue({
-		status: 'blocked',
-		blocker: 'declares_capabilities',
-		reasons: [{ kind: 'storage_entry', storageId: 'pkg-1', via: ['notes'] }],
-		detail: {
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed(createSavedPackage()),
+	)
+	mockModule.loadCapabilityApprovalSummary.mockReturnValue(
+		Effect.succeed({
+			capabilitySet: { entries: [], fingerprint: 'fp-1' },
+			publishedCommit: 'commit-1',
+			fingerprintMatchesApproval: true,
+		}),
+	)
+	mockModule.attemptSelfPublish.mockReturnValue(
+		Effect.succeed({
+			status: 'blocked',
 			blocker: 'declares_capabilities',
 			reasons: [{ kind: 'storage_entry', storageId: 'pkg-1', via: ['notes'] }],
-			message: 'Capability set lists package storage for pkg-1.',
-		},
-	})
-	mockModule.applyMatchingPinInternetVisible.mockResolvedValue({
-		ok: false,
-		error: 'The published version changed.',
-	})
-	mockModule.getPendingWentPublicApproval.mockResolvedValueOnce(null)
+			detail: {
+				blocker: 'declares_capabilities',
+				reasons: [
+					{ kind: 'storage_entry', storageId: 'pkg-1', via: ['notes'] },
+				],
+				message: 'Capability set lists package storage for pkg-1.',
+			},
+		}),
+	)
+	mockModule.applyMatchingPinInternetVisible.mockReturnValue(
+		Effect.succeed({
+			ok: false,
+			error: 'The published version changed.',
+		}),
+	)
+	mockModule.getPendingWentPublicApproval.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 
-	await expect(update({ internet_visible: true })).rejects.toThrow(
+	await expect(
+		runCapabilityEffect(update({ internet_visible: true })),
+	).rejects.toThrow(
 		'The published version changed. Nothing is pending for the owner',
 	)
 	expect(mockModule.enqueueWentPublicApproval).not.toHaveBeenCalled()
 
-	mockModule.getPendingWentPublicApproval.mockResolvedValueOnce({
-		id: 'request-1',
-	})
-	const result = await update({ internet_visible: true })
+	mockModule.getPendingWentPublicApproval.mockReturnValueOnce(
+		Effect.succeed({
+			id: 'request-1',
+		}),
+	)
+	const result = await runCapabilityEffect(update({ internet_visible: true }))
 	expect(result).toMatchObject({
 		internet_visible_pending: true,
 		approval_url: 'https://heykody.dev/@user/notes/approve-capabilities',
@@ -371,15 +428,21 @@ test('packageUpdate internet_visible self-publishes a package that declares noth
 		fingerprintMatchesApproval: false,
 	}
 	mockModule.getSavedPackageById
-		.mockResolvedValueOnce(createSavedPackage())
-		.mockResolvedValueOnce({
-			...createSavedPackage(),
-			isInternetVisible: true,
-		})
-	mockModule.loadCapabilityApprovalSummary.mockResolvedValue(summary)
-	mockModule.attemptSelfPublish.mockResolvedValue({ status: 'self_published' })
+		.mockReturnValueOnce(Effect.succeed(createSavedPackage()))
+		.mockReturnValueOnce(
+			Effect.succeed({
+				...createSavedPackage(),
+				isInternetVisible: true,
+			}),
+		)
+	mockModule.loadCapabilityApprovalSummary.mockReturnValue(
+		Effect.succeed(summary),
+	)
+	mockModule.attemptSelfPublish.mockReturnValue(
+		Effect.succeed({ status: 'self_published' }),
+	)
 
-	const result = await update({ internet_visible: true })
+	const result = await runCapabilityEffect(update({ internet_visible: true }))
 	expect(result).toMatchObject({ ok: true, self_published: true })
 	expect(result).not.toHaveProperty('approval_url')
 	expect(result).not.toHaveProperty('internet_visible_pending')
@@ -396,26 +459,36 @@ test('packageUpdate internet_visible self-publishes a package that declares noth
 })
 
 test('packageUpdate internet_visible on an unaudited version tells the agent to audit and record it before the handoff', async () => {
-	mockModule.attemptSelfPublish.mockResolvedValue({
-		status: 'blocked',
-		blocker: 'not_audited',
-		reasons: [{ kind: 'not_audited' }],
-		detail: {
+	mockModule.attemptSelfPublish.mockReturnValue(
+		Effect.succeed({
+			status: 'blocked',
 			blocker: 'not_audited',
 			reasons: [{ kind: 'not_audited' }],
-			message: 'No passing security audit is recorded for this version.',
-		},
-	})
-	mockModule.getSavedPackageById.mockResolvedValue(createSavedPackage())
-	mockModule.loadCapabilityApprovalSummary.mockResolvedValue({
-		capabilitySet: { entries: [], fingerprint: 'fp-1' },
-		publishedCommit: 'commit-1',
-		fingerprintMatchesApproval: false,
-	})
-	mockModule.enqueueWentPublicApproval.mockResolvedValue({ id: 'request-1' })
-	mockModule.loadCurrentPackageSecurityAudit.mockResolvedValue(null)
+			detail: {
+				blocker: 'not_audited',
+				reasons: [{ kind: 'not_audited' }],
+				message: 'No passing security audit is recorded for this version.',
+			},
+		}),
+	)
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed(createSavedPackage()),
+	)
+	mockModule.loadCapabilityApprovalSummary.mockReturnValue(
+		Effect.succeed({
+			capabilitySet: { entries: [], fingerprint: 'fp-1' },
+			publishedCommit: 'commit-1',
+			fingerprintMatchesApproval: false,
+		}),
+	)
+	mockModule.enqueueWentPublicApproval.mockReturnValue(
+		Effect.succeed({ id: 'request-1' }),
+	)
+	mockModule.loadCurrentPackageSecurityAudit.mockReturnValue(
+		Effect.succeed(null),
+	)
 
-	const result = await update({ internet_visible: true })
+	const result = await runCapabilityEffect(update({ internet_visible: true }))
 
 	expect(mockModule.loadCurrentPackageSecurityAudit).toHaveBeenCalledWith(
 		{},
@@ -455,21 +528,29 @@ test('packageUpdate internet_visible on an unaudited version tells the agent to 
 test('packageUpdate internet_visible leaves the pending request for the owner when self-publish fails', async () => {
 	mockModule.enqueueWentPublicApproval.mockReset()
 	mockModule.approvePackageCapabilitySet.mockReset()
-	mockModule.getSavedPackageById.mockResolvedValue(createSavedPackage())
-	mockModule.loadCapabilityApprovalSummary.mockResolvedValue({
-		capabilitySet: { entries: [], fingerprint: 'fp-1' },
-		publishedCommit: 'commit-1',
-		fingerprintMatchesApproval: false,
-	})
-	mockModule.attemptSelfPublish.mockResolvedValue({
-		status: 'failed',
-		error: 'The published version changed.',
-	})
-	mockModule.getPendingWentPublicApproval.mockResolvedValueOnce({
-		id: 'request-1',
-	})
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed(createSavedPackage()),
+	)
+	mockModule.loadCapabilityApprovalSummary.mockReturnValue(
+		Effect.succeed({
+			capabilitySet: { entries: [], fingerprint: 'fp-1' },
+			publishedCommit: 'commit-1',
+			fingerprintMatchesApproval: false,
+		}),
+	)
+	mockModule.attemptSelfPublish.mockReturnValue(
+		Effect.succeed({
+			status: 'failed',
+			error: 'The published version changed.',
+		}),
+	)
+	mockModule.getPendingWentPublicApproval.mockReturnValueOnce(
+		Effect.succeed({
+			id: 'request-1',
+		}),
+	)
 
-	const result = await update({ internet_visible: true })
+	const result = await runCapabilityEffect(update({ internet_visible: true }))
 	expect(result).toMatchObject({
 		internet_visible_pending: true,
 		approval_url: 'https://heykody.dev/@user/notes/approve-capabilities',
@@ -479,8 +560,12 @@ test('packageUpdate internet_visible leaves the pending request for the owner wh
 	expect(mockModule.enqueueWentPublicApproval).not.toHaveBeenCalled()
 	expect(mockModule.approvePackageCapabilitySet).not.toHaveBeenCalled()
 
-	mockModule.getPendingWentPublicApproval.mockResolvedValueOnce(null)
-	await expect(update({ internet_visible: true })).rejects.toThrow(
+	mockModule.getPendingWentPublicApproval.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
+	await expect(
+		runCapabilityEffect(update({ internet_visible: true })),
+	).rejects.toThrow(
 		'The published version changed. Nothing is pending for the owner',
 	)
 	expect(mockModule.enqueueWentPublicApproval).not.toHaveBeenCalled()

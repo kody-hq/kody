@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -8,7 +10,7 @@ const listed = vi.hoisted(() => ({ items: [] as Array<unknown> }))
 
 vi.mock('#worker/credentials/credential-list.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
-	listCredentialsForViewer: async () => listed.items,
+	listCredentialsForViewer: () => Effect.sync(() => listed.items),
 }))
 
 const item = (
@@ -72,14 +74,15 @@ test('credentialList returns MCP servers beside Keys and applies the filters', a
 			mcp: { url: 'https://mcp.linear.app/sse', enabled: true },
 		}),
 	]
-	const all = await credentialListCapability.handler({}, caller(null))
+	const all = await runCapabilityEffect(
+		credentialListCapability.handler({}, caller(null)),
+	)
 	expect(all.credentials.map((credential) => credential.kind)).toEqual([
 		'secret',
 		'mcp',
 	])
-	const mcpOnly = await credentialListCapability.handler(
-		{ kinds: ['mcp'] },
-		caller(null),
+	const mcpOnly = await runCapabilityEffect(
+		credentialListCapability.handler({ kinds: ['mcp'] }, caller(null)),
 	)
 	expect(mcpOnly.credentials.map((credential) => credential.id)).toEqual([
 		'mcp-linear',
@@ -98,7 +101,9 @@ test('credentialList reads locked=true from an Open API query string', async () 
 	]
 	const lockedIds = async (locked: true | string) =>
 		(
-			await credentialListCapability.handler({ locked }, caller(null))
+			await runCapabilityEffect(
+				credentialListCapability.handler({ locked }, caller(null)),
+			)
 		).credentials.map((credential) => credential.id)
 	expect(await lockedIds('true')).toEqual(['c-locked'])
 	expect(await lockedIds(true)).toEqual(['c-locked'])
@@ -107,6 +112,6 @@ test('credentialList reads locked=true from an Open API query string', async () 
 
 test('package code cannot list credentials', async () => {
 	await expect(
-		credentialListCapability.handler({}, caller('pkg-1')),
+		runCapabilityEffect(credentialListCapability.handler({}, caller('pkg-1'))),
 	).rejects.toThrow('Package code cannot list credentials')
 })

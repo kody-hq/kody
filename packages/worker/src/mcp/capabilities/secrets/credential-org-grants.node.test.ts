@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 /**
  * credentialOrgGrant / credentialOrgRevoke / credentialOrgGrantList: the
  * owner of a personal credential grants it to orgs they belong to.
@@ -71,22 +72,22 @@ async function setup() {
 				ids[username],
 			)
 			.run()
-		await provisionPersonalOrg(db, {
-			stableUserId: ids[username],
-			username,
-			createdAt: now,
-		})
+		await runCapabilityEffect(
+			provisionPersonalOrg(db, {
+				stableUserId: ids[username],
+				username,
+				createdAt: now,
+			}),
+		)
 	}
 	// Bea owns Acme; Ann is a member; Cy is not in it.
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runCapabilityEffect(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: personIdFromStored(ids.bea),
 			audit: createTestOrgAuditWriter(),
 			slug: 'quillworks-co',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -102,16 +103,20 @@ async function setup() {
 		.run()
 	const secretOf = async (username: Person, name: string) => {
 		const orgId = personalOrgId(personIdFromStored(ids[username]))
-		await saveSecret({
-			env,
-			userId: orgId,
-			scope: 'user',
-			name,
-			value: 'v',
-			audit: null,
-		})
+		await runCapabilityEffect(
+			saveSecret({
+				env,
+				userId: orgId,
+				scope: 'user',
+				name,
+				value: 'v',
+				audit: null,
+			}),
+		)
 		return (
-			await findCredentialIdsByLegacyName(db, orgId, { type: 'secret', name })
+			await runCapabilityEffect(
+				findCredentialIdsByLegacyName(db, orgId, { type: 'secret', name }),
+			)
 		)[0]!
 	}
 	const annToken = await secretOf('ann', 'annToken')
@@ -184,10 +189,10 @@ test('the owner grants a personal credential to the org the request is bound to,
 	const annPersonalOrg = personalOrgId(personIdFromStored(t.ids.ann))
 
 	await expect(
-		grant({ credential_id: t.annToken }, annInAcme),
+		runCapabilityEffect(grant({ credential_id: t.annToken }, annInAcme)),
 	).resolves.toMatchObject({ created: true })
 	await expect(
-		grant({ credential_id: t.annToken }, annInAcme),
+		runCapabilityEffect(grant({ credential_id: t.annToken }, annInAcme)),
 	).resolves.toMatchObject({ created: false })
 	expect(await t.audits('credential.personal_org_granted')).toEqual([
 		{
@@ -198,51 +203,65 @@ test('the owner grants a personal credential to the org the request is bound to,
 	])
 	expect(
 		(
-			await listPersonalCredentialCandidates({
-				db: t.db,
-				actorPersonId: personIdFromStored(t.ids.ann),
-				orgId: t.acmeId,
-			})
+			await runCapabilityEffect(
+				listPersonalCredentialCandidates({
+					db: t.db,
+					actorPersonId: personIdFromStored(t.ids.ann),
+					orgId: t.acmeId,
+				}),
+			)
 		).map((credential) => credential.id),
 	).toEqual([t.annToken])
-	await expect(list({}, annInAcme)).resolves.toMatchObject({
-		grants: [{ credential_id: t.annToken, active: true }],
-	})
+	await expect(runCapabilityEffect(list({}, annInAcme))).resolves.toMatchObject(
+		{
+			grants: [{ credential_id: t.annToken, active: true }],
+		},
+	)
 })
 
 test('from the personal org the target org is named by slug, and only orgs the owner belongs to take a grant', async () => {
 	const t = await setup()
 	const annHome = t.as('ann', t.personal('ann'))
-	await expect(grant({ credential_id: t.annToken }, annHome)).rejects.toThrow(
-		/Pass org/,
-	)
 	await expect(
-		grant({ credential_id: t.annToken, org: 'quillworks-co' }, annHome),
+		runCapabilityEffect(grant({ credential_id: t.annToken }, annHome)),
+	).rejects.toThrow(/Pass org/)
+	await expect(
+		runCapabilityEffect(
+			grant({ credential_id: t.annToken, org: 'quillworks-co' }, annHome),
+		),
 	).resolves.toMatchObject({ created: true })
 	await expect(
-		grant({ credential_id: t.annToken, org: 'no-such-org' }, annHome),
+		runCapabilityEffect(
+			grant({ credential_id: t.annToken, org: 'no-such-org' }, annHome),
+		),
 	).rejects.toThrow(/No org with the slug/)
 	await expect(
-		grant(
-			{ credential_id: t.cyToken, org: 'quillworks-co' },
-			t.as('cy', t.personal('cy')),
+		runCapabilityEffect(
+			grant(
+				{ credential_id: t.cyToken, org: 'quillworks-co' },
+				t.as('cy', t.personal('cy')),
+			),
 		),
 	).rejects.toThrow(/an org you belong to/)
 })
 
 test("nobody grants, revokes, or lists someone else's personal credential, whatever their role", async () => {
 	const t = await setup()
-	await grant({ credential_id: t.annToken }, t.as('ann', t.acmeAs('member')))
-	const beaInAcme = t.as('bea', t.acmeAs('owner'))
-	await expect(grant({ credential_id: t.annToken }, beaInAcme)).rejects.toThrow(
-		/No personal credential with that id/,
+	await runCapabilityEffect(
+		grant({ credential_id: t.annToken }, t.as('ann', t.acmeAs('member'))),
 	)
+	const beaInAcme = t.as('bea', t.acmeAs('owner'))
 	await expect(
-		revoke({ credential_id: t.annToken }, beaInAcme),
+		runCapabilityEffect(grant({ credential_id: t.annToken }, beaInAcme)),
+	).rejects.toThrow(/No personal credential with that id/)
+	await expect(
+		runCapabilityEffect(revoke({ credential_id: t.annToken }, beaInAcme)),
 	).resolves.toMatchObject({ revoked: false })
-	await expect(list({}, beaInAcme)).resolves.toEqual({ grants: [] })
+	await expect(runCapabilityEffect(list({}, beaInAcme))).resolves.toEqual({
+		grants: [],
+	})
 	await expect(
-		list({}, t.as('ann', t.acmeAs('member'))),
+		runCapabilityEffect(list({}, t.as('ann', t.acmeAs('member')))),
 	).resolves.toMatchObject({ grants: [{ credential_id: t.annToken }] })
 })
 
@@ -253,32 +272,36 @@ test('a token needs Write on the credential family to change grants, and lists o
 		'secret:use',
 	])
 	await expect(
-		grant({ credential_id: t.annToken }, readOnly),
+		runCapabilityEffect(grant({ credential_id: t.annToken }, readOnly)),
 	).rejects.toMatchObject({
 		code: 'credential_scope',
 		permission: 'secret:write',
 	})
 	await expect(
-		grant(
-			{ credential_id: t.annToken },
-			t.as('ann', t.acmeAs('member'), ['secret:write']),
+		runCapabilityEffect(
+			grant(
+				{ credential_id: t.annToken },
+				t.as('ann', t.acmeAs('member'), ['secret:write']),
+			),
 		),
 	).resolves.toMatchObject({ created: true })
-	await expect(list({}, readOnly)).resolves.toMatchObject({
+	await expect(runCapabilityEffect(list({}, readOnly))).resolves.toMatchObject({
 		grants: [{ credential_id: t.annToken }],
 	})
 	await expect(
-		list({}, t.as('ann', t.acmeAs('member'), ['integration:read'])),
+		runCapabilityEffect(
+			list({}, t.as('ann', t.acmeAs('member'), ['integration:read'])),
+		),
 	).resolves.toEqual({ grants: [] })
 	await expect(
-		revoke({ credential_id: t.annToken }, readOnly),
+		runCapabilityEffect(revoke({ credential_id: t.annToken }, readOnly)),
 	).rejects.toMatchObject({ code: 'credential_scope' })
 })
 
 test('revoke removes the grant at once and audits it; a lost membership shows the grant inactive', async () => {
 	const t = await setup()
 	const annInAcme = t.as('ann', t.acmeAs('member'))
-	await grant({ credential_id: t.annToken }, annInAcme)
+	await runCapabilityEffect(grant({ credential_id: t.annToken }, annInAcme))
 	await t.db
 		.prepare(
 			`UPDATE org_memberships SET deleted_at = ? WHERE org_id = ? AND user_id = ?`,
@@ -287,15 +310,19 @@ test('revoke removes the grant at once and audits it; a lost membership shows th
 		.run()
 	const annHome = t.as('ann', t.personal('ann'))
 	await expect(
-		list({ credential_id: t.annToken }, annHome),
+		runCapabilityEffect(list({ credential_id: t.annToken }, annHome)),
 	).resolves.toMatchObject({
 		grants: [{ credential_id: t.annToken, active: false }],
 	})
 	await expect(
-		revoke({ credential_id: t.annToken, org: 'quillworks-co' }, annHome),
+		runCapabilityEffect(
+			revoke({ credential_id: t.annToken, org: 'quillworks-co' }, annHome),
+		),
 	).resolves.toMatchObject({ revoked: true })
 	await expect(
-		revoke({ credential_id: t.annToken, org: 'quillworks-co' }, annHome),
+		runCapabilityEffect(
+			revoke({ credential_id: t.annToken, org: 'quillworks-co' }, annHome),
+		),
 	).resolves.toMatchObject({ revoked: false })
 	expect(await t.audits('credential.personal_org_revoked')).toEqual([
 		{
@@ -304,7 +331,9 @@ test('revoke removes the grant at once and audits it; a lost membership shows th
 			details: { credentialKind: 'secret', grantedOrgId: t.acmeId },
 		},
 	])
-	await expect(list({}, annHome)).resolves.toEqual({ grants: [] })
+	await expect(runCapabilityEffect(list({}, annHome))).resolves.toEqual({
+		grants: [],
+	})
 })
 
 test('a grant or revoke that a concurrent call already made reports false and audits nothing', async () => {
@@ -317,7 +346,7 @@ test('a grant or revoke that a concurrent call already made reports false and au
 		.bind(t.annToken, t.ids.ann, t.acmeId, now)
 		.run()
 	await expect(
-		grant({ credential_id: t.annToken }, annInAcme),
+		runCapabilityEffect(grant({ credential_id: t.annToken }, annInAcme)),
 	).resolves.toMatchObject({ created: false })
 	expect(await t.audits('credential.personal_org_granted')).toEqual([])
 	await t.db
@@ -325,7 +354,7 @@ test('a grant or revoke that a concurrent call already made reports false and au
 		.bind(t.annToken)
 		.run()
 	await expect(
-		revoke({ credential_id: t.annToken }, annInAcme),
+		runCapabilityEffect(revoke({ credential_id: t.annToken }, annInAcme)),
 	).resolves.toMatchObject({ revoked: false })
 	expect(await t.audits('credential.personal_org_revoked')).toEqual([])
 })
@@ -341,20 +370,24 @@ test('a disabled MCP server lists its grant inactive, and its grant needs integr
 		.run()
 	const annInAcme = t.as('ann', t.acmeAs('member'))
 	await expect(
-		grant(
-			{ credential_id: 'ann-mcp' },
-			t.as('ann', t.acmeAs('member'), ['secret:write']),
+		runCapabilityEffect(
+			grant(
+				{ credential_id: 'ann-mcp' },
+				t.as('ann', t.acmeAs('member'), ['secret:write']),
+			),
 		),
 	).rejects.toMatchObject({ permission: 'integration:write' })
 	await expect(
-		grant({ credential_id: 'ann-mcp' }, annInAcme),
+		runCapabilityEffect(grant({ credential_id: 'ann-mcp' }, annInAcme)),
 	).resolves.toMatchObject({ credential_kind: 'mcp-server', created: true })
 	await t.db
 		.prepare(`UPDATE mcp_server_settings SET enabled = 0 WHERE id = 'ann-mcp'`)
 		.run()
-	await expect(list({}, annInAcme)).resolves.toMatchObject({
-		grants: [{ credential_id: 'ann-mcp', active: false }],
-	})
+	await expect(runCapabilityEffect(list({}, annInAcme))).resolves.toMatchObject(
+		{
+			grants: [{ credential_id: 'ann-mcp', active: false }],
+		},
+	)
 	await t.db
 		.prepare(
 			`UPDATE mcp_server_settings SET deleted_at = ? WHERE id = 'ann-mcp'`,
@@ -362,18 +395,22 @@ test('a disabled MCP server lists its grant inactive, and its grant needs integr
 		.bind(now)
 		.run()
 	await expect(
-		revoke(
-			{ credential_id: 'ann-mcp' },
-			t.as('ann', t.acmeAs('member'), ['secret:write']),
+		runCapabilityEffect(
+			revoke(
+				{ credential_id: 'ann-mcp' },
+				t.as('ann', t.acmeAs('member'), ['secret:write']),
+			),
 		),
 	).rejects.toMatchObject({ permission: 'integration:write' })
 	await expect(
-		revoke(
-			{ credential_id: 'no-such-credential' },
-			t.as('ann', t.acmeAs('member'), ['secret:write']),
+		runCapabilityEffect(
+			revoke(
+				{ credential_id: 'no-such-credential' },
+				t.as('ann', t.acmeAs('member'), ['secret:write']),
+			),
 		),
 	).rejects.toMatchObject({ permission: 'integration:write' })
 	await expect(
-		revoke({ credential_id: 'ann-mcp' }, annInAcme),
+		runCapabilityEffect(revoke({ credential_id: 'ann-mcp' }, annInAcme)),
 	).resolves.toMatchObject({ revoked: true })
 })

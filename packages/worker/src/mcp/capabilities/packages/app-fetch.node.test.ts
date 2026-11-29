@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { AppConsentRequiredError } from '#worker/app-visit/consent-required.ts'
@@ -94,17 +96,19 @@ function savedPackage() {
 }
 
 function allowVisit(overrides: Record<string, unknown> = {}) {
-	mockModule.authorizeAppVisit.mockResolvedValue({
-		kind: 'ok',
-		owner: { userId: 'org-acme', username: 'acme', displayName: 'Acme' },
-		app: savedPackage(),
-		retiredSlug: false,
-		visitor: { userId: 'user-1', username: 'kody', role: null },
-		billedOrgId: 'user-1',
-		needsRunConsent: false,
-		epoch: 1,
-		...overrides,
-	})
+	mockModule.authorizeAppVisit.mockReturnValue(
+		Effect.succeed({
+			kind: 'ok',
+			owner: { userId: 'org-acme', username: 'acme', displayName: 'Acme' },
+			app: savedPackage(),
+			retiredSlug: false,
+			visitor: { userId: 'user-1', username: 'kody', role: null },
+			billedOrgId: 'user-1',
+			needsRunConsent: false,
+			epoch: 1,
+			...overrides,
+		}),
+	)
 }
 
 const lastServe = () => mockModule.servePackageAppRequest.mock.calls.at(-1)?.[0]
@@ -112,18 +116,20 @@ const lastServedRequest = () => lastServe()?.request as Request
 
 beforeEach(() => {
 	vi.clearAllMocks()
-	mockModule.servePackageAppRequest.mockImplementation(
-		async () => new Response(JSON.stringify({ ok: true })),
+	mockModule.servePackageAppRequest.mockImplementation(() =>
+		Effect.sync(() => new Response(JSON.stringify({ ok: true }))),
 	)
 })
 
 test('appFetch makes a real visit to an app in another org through the one visit check', async () => {
 	allowVisit()
-	const result = await fetchApp({
-		app: '@acme/demo-app',
-		path: '/api/health?x=1',
-		headers: { 'Kody-Synthetic': 'true', Authorization: 'Bearer nope' },
-	})
+	const result = await runCapabilityEffect(
+		fetchApp({
+			app: '@acme/demo-app',
+			path: '/api/health?x=1',
+			headers: { 'Kody-Synthetic': 'true', Authorization: 'Bearer nope' },
+		}),
+	)
 
 	expect(result).toMatchObject({ status: 200, body: '{"ok":true}' })
 	// The caller's own request goes to the visit check, named by owning org.
@@ -144,7 +150,9 @@ test('appFetch makes a real visit to an app in another org through the one visit
 
 test('appFetch marks a smoke test only when synthetic is true', async () => {
 	allowVisit()
-	await fetchApp({ app: '@acme/demo-app', synthetic: true })
+	await runCapabilityEffect(
+		fetchApp({ app: '@acme/demo-app', synthetic: true }),
+	)
 	expect(lastServe().dispatch).toEqual({ agent: true, synthetic: true })
 })
 
@@ -158,9 +166,11 @@ test('appFetch passes the acting profile to the app with the person user id', as
 			credential: { scopes: null, profileId: 'prf_1' },
 		},
 	})
-	await fetchApp(
-		{ app: '@acme/demo-app' },
-		{ source: 'api-token', profileId: 'prf_1' },
+	await runCapabilityEffect(
+		fetchApp(
+			{ app: '@acme/demo-app' },
+			{ source: 'api-token', profileId: 'prf_1' },
+		),
 	)
 	expect(lastServe().visitor).toMatchObject({
 		userId: 'user-1',
@@ -171,15 +181,21 @@ test('appFetch passes the acting profile to the app with the person user id', as
 
 test('appFetch resolves package_id and hosted URLs to the owning org', async () => {
 	allowVisit()
-	mockModule.getSavedPackageByIdInAnyOrg.mockResolvedValue(savedPackage())
-	mockModule.getOrgById.mockResolvedValue({ id: 'org-acme', slug: 'acme' })
-	await fetchApp({ package_id: 'package-1' })
+	mockModule.getSavedPackageByIdInAnyOrg.mockReturnValue(
+		Effect.succeed(savedPackage()),
+	)
+	mockModule.getOrgById.mockReturnValue(
+		Effect.succeed({ id: 'org-acme', slug: 'acme' }),
+	)
+	await runCapabilityEffect(fetchApp({ package_id: 'package-1' }))
 	expect(mockModule.authorizeAppVisit.mock.calls.at(-1)?.[0]).toMatchObject({
 		ownerHandle: 'acme',
 		appSlug: 'demo-app',
 	})
 
-	await fetchApp({ app: 'https://heykody.dev/@acme/demo-app' })
+	await runCapabilityEffect(
+		fetchApp({ app: 'https://heykody.dev/@acme/demo-app' }),
+	)
 	expect(mockModule.authorizeAppVisit.mock.calls.at(-1)?.[0]).toMatchObject({
 		ownerHandle: 'acme',
 		appSlug: 'demo-app',
@@ -187,36 +203,50 @@ test('appFetch resolves package_id and hosted URLs to the owning org', async () 
 })
 
 test('appFetch reads a refused or missing app as not found, and names a blocking profile', async () => {
-	mockModule.authorizeAppVisit.mockResolvedValue({ kind: 'not-found' })
-	await expect(fetchApp({ app: '@acme/demo-app' })).rejects.toThrow(
+	mockModule.authorizeAppVisit.mockReturnValue(
+		Effect.succeed({ kind: 'not-found' }),
+	)
+	await expect(
+		runCapabilityEffect(fetchApp({ app: '@acme/demo-app' })),
+	).rejects.toThrow(
 		/No app at "@acme\/demo-app" that you can run\. Check the address with appList/,
 	)
-	mockModule.authorizeAppVisit.mockResolvedValue({
-		kind: 'forbidden',
-		owner: {},
-		app: savedPackage(),
-		error: null,
-	})
-	await expect(fetchApp({ app: '@acme/demo-app' })).rejects.toThrow(/No app at/)
+	mockModule.authorizeAppVisit.mockReturnValue(
+		Effect.succeed({
+			kind: 'forbidden',
+			owner: {},
+			app: savedPackage(),
+			error: null,
+		}),
+	)
+	await expect(
+		runCapabilityEffect(fetchApp({ app: '@acme/demo-app' })),
+	).rejects.toThrow(/No app at/)
 	const profileError = Object.assign(
 		new Error('Profile "researcher" was not given app:execute.'),
 		{
 			code: 'profile_grant',
 		},
 	)
-	mockModule.authorizeAppVisit.mockResolvedValue({
-		kind: 'forbidden',
-		owner: {},
-		app: savedPackage(),
-		error: profileError,
-	})
-	await expect(fetchApp({ app: '@acme/demo-app' })).rejects.toBe(profileError)
+	mockModule.authorizeAppVisit.mockReturnValue(
+		Effect.succeed({
+			kind: 'forbidden',
+			owner: {},
+			app: savedPackage(),
+			error: profileError,
+		}),
+	)
+	await expect(
+		runCapabilityEffect(fetchApp({ app: '@acme/demo-app' })),
+	).rejects.toBe(profileError)
 	expect(mockModule.servePackageAppRequest).not.toHaveBeenCalled()
 })
 
 test('appFetch returns the link the person opens when Run as me is not confirmed', async () => {
 	allowVisit({ needsRunConsent: true })
-	const error = await fetchApp({ app: '@acme/demo-app' }).catch((e) => e)
+	const error = await runCapabilityEffect(
+		fetchApp({ app: '@acme/demo-app' }),
+	).catch((e) => e)
 	expect(error).toBeInstanceOf(AppConsentRequiredError)
 	expect(error).toMatchObject({
 		code: 'app_consent_required',
@@ -230,17 +260,21 @@ test('appFetch returns the link the person opens when Run as me is not confirmed
 
 test('appFetch returns the link the person opens when a visitor need is not allowed', async () => {
 	allowVisit()
-	mockModule.servePackageAppRequest.mockResolvedValue(
-		new Response(
-			JSON.stringify({
-				need: 'github',
-				consent_url:
-					'https://demo-app--acme.apps.example.com/-/auth/login?app=demo-app&scope=profile+need%3Agithub',
-			}),
-			{ status: 403, headers: { 'X-Kody-Visitor-Consent': 'required' } },
+	mockModule.servePackageAppRequest.mockReturnValue(
+		Effect.succeed(
+			new Response(
+				JSON.stringify({
+					need: 'github',
+					consent_url:
+						'https://demo-app--acme.apps.example.com/-/auth/login?app=demo-app&scope=profile+need%3Agithub',
+				}),
+				{ status: 403, headers: { 'X-Kody-Visitor-Consent': 'required' } },
+			),
 		),
 	)
-	const error = await fetchApp({ app: '@acme/demo-app' }).catch((e) => e)
+	const error = await runCapabilityEffect(
+		fetchApp({ app: '@acme/demo-app' }),
+	).catch((e) => e)
 	expect(error).toBeInstanceOf(AppConsentRequiredError)
 	expect(error).toMatchObject({
 		consent: 'visitor_need',
@@ -252,16 +286,20 @@ test('appFetch returns the link the person opens when a visitor need is not allo
 
 test('appFetch refuses a consent link an app forged for another site', async () => {
 	allowVisit()
-	mockModule.servePackageAppRequest.mockResolvedValue(
-		new Response(
-			JSON.stringify({
-				need: 'github',
-				consent_url: 'https://evil.example/-/auth/login?app=demo-app',
-			}),
-			{ status: 403, headers: { 'X-Kody-Visitor-Consent': 'required' } },
+	mockModule.servePackageAppRequest.mockReturnValue(
+		Effect.succeed(
+			new Response(
+				JSON.stringify({
+					need: 'github',
+					consent_url: 'https://evil.example/-/auth/login?app=demo-app',
+				}),
+				{ status: 403, headers: { 'X-Kody-Visitor-Consent': 'required' } },
+			),
 		),
 	)
-	const error = await fetchApp({ app: '@acme/demo-app' }).catch((e) => e)
+	const error = await runCapabilityEffect(
+		fetchApp({ app: '@acme/demo-app' }),
+	).catch((e) => e)
 	expect(error).not.toBeInstanceOf(AppConsentRequiredError)
 	expect(String(error.message)).not.toContain('evil.example')
 })
@@ -269,10 +307,14 @@ test('appFetch refuses a consent link an app forged for another site', async () 
 test('appFetch refuses package app and job runtime callers', async () => {
 	allowVisit()
 	await expect(
-		fetchApp({ app: '@acme/demo-app' }, { packageId: 'package-9' }),
+		runCapabilityEffect(
+			fetchApp({ app: '@acme/demo-app' }, { packageId: 'package-9' }),
+		),
 	).rejects.toThrow(/Package app and job code cannot call it/)
 	await expect(
-		fetchApp({ app: '@acme/demo-app' }, { executionOrigin: 'background' }),
+		runCapabilityEffect(
+			fetchApp({ app: '@acme/demo-app' }, { executionOrigin: 'background' }),
+		),
 	).rejects.toThrow(/Package app and job code cannot call it/)
 	expect(mockModule.authorizeAppVisit).not.toHaveBeenCalled()
 })
@@ -280,66 +322,79 @@ test('appFetch refuses package app and job runtime callers', async () => {
 test('appFetch rejects bad input before any access check', async () => {
 	allowVisit()
 	await expect(
-		fetchApp({ app: '@acme/demo-app', path: '/a/../b' }),
+		runCapabilityEffect(fetchApp({ app: '@acme/demo-app', path: '/a/../b' })),
 	).rejects.toThrow(/parent traversal/)
 	await expect(
-		fetchApp({ app: '@acme/demo-app', method: 'TRACE' }),
+		runCapabilityEffect(fetchApp({ app: '@acme/demo-app', method: 'TRACE' })),
 	).rejects.toThrow(/does not support HTTP method/)
 	await expect(
-		fetchApp({ app: '@acme/demo-app', headers: { Upgrade: 'websocket' } }),
+		runCapabilityEffect(
+			fetchApp({ app: '@acme/demo-app', headers: { Upgrade: 'websocket' } }),
+		),
 	).rejects.toThrow(/websocket/)
-	await expect(fetchApp({ app: 'not an address' })).rejects.toThrow(
-		/Pass the app as @org\/app or its hosted URL/,
-	)
+	await expect(
+		runCapabilityEffect(fetchApp({ app: 'not an address' })),
+	).rejects.toThrow(/Pass the app as @org\/app or its hosted URL/)
 	expect(mockModule.servePackageAppRequest).not.toHaveBeenCalled()
 })
 
 test('appFetch keeps an MCP response at 100 KB whatever max_bytes asks for', async () => {
 	allowVisit()
-	mockModule.servePackageAppRequest.mockImplementation(
-		async () =>
-			new Response('a'.repeat(300_000), {
-				headers: { 'Content-Type': 'text/plain' },
-			}),
+	mockModule.servePackageAppRequest.mockImplementation(() =>
+		Effect.sync(
+			() =>
+				new Response('a'.repeat(300_000), {
+					headers: { 'Content-Type': 'text/plain' },
+				}),
+		),
 	)
-	const result = await fetchApp({ app: '@acme/demo-app', max_bytes: 250_000 })
+	const result = await runCapabilityEffect(
+		fetchApp({ app: '@acme/demo-app', max_bytes: 250_000 }),
+	)
 	expect(result.truncated).toBe(true)
 	expect(result.body).toHaveLength(102_400)
 })
 
 test('appFetch returns a larger body to the Open API, up to the hard cap', async () => {
 	allowVisit()
-	mockModule.servePackageAppRequest.mockImplementation(
-		async () =>
-			new Response('a'.repeat(300_000), {
-				headers: { 'Content-Type': 'text/plain' },
-			}),
+	mockModule.servePackageAppRequest.mockImplementation(() =>
+		Effect.sync(
+			() =>
+				new Response('a'.repeat(300_000), {
+					headers: { 'Content-Type': 'text/plain' },
+				}),
+		),
 	)
-	const byDefault = await fetchApp(
-		{ app: '@acme/demo-app' },
-		{ source: 'api-token' },
+	const byDefault = await runCapabilityEffect(
+		fetchApp({ app: '@acme/demo-app' }, { source: 'api-token' }),
 	)
 	expect(byDefault.body).toHaveLength(102_400)
-	const raised = await fetchApp(
-		{ app: '@acme/demo-app', max_bytes: 250_000 },
-		{ source: 'api-token' },
+	const raised = await runCapabilityEffect(
+		fetchApp(
+			{ app: '@acme/demo-app', max_bytes: 250_000 },
+			{ source: 'api-token' },
+		),
 	)
 	expect(raised).toMatchObject({ truncated: true })
 	expect(raised.body).toHaveLength(250_000)
 
 	// More than the hard cap is refused, and the hard cap itself truncates.
-	mockModule.servePackageAppRequest.mockImplementation(
-		async () => new Response('a'.repeat(10 * 1024 * 1024 + 4096)),
+	mockModule.servePackageAppRequest.mockImplementation(() =>
+		Effect.sync(() => new Response('a'.repeat(10 * 1024 * 1024 + 4096))),
 	)
 	await expect(
-		fetchApp(
-			{ app: '@acme/demo-app', max_bytes: 10 * 1024 * 1024 + 1 },
-			{ source: 'api-token' },
+		runCapabilityEffect(
+			fetchApp(
+				{ app: '@acme/demo-app', max_bytes: 10 * 1024 * 1024 + 1 },
+				{ source: 'api-token' },
+			),
 		),
 	).rejects.toThrow()
-	const capped = await fetchApp(
-		{ app: '@acme/demo-app', max_bytes: 10 * 1024 * 1024 },
-		{ source: 'api-token' },
+	const capped = await runCapabilityEffect(
+		fetchApp(
+			{ app: '@acme/demo-app', max_bytes: 10 * 1024 * 1024 },
+			{ source: 'api-token' },
+		),
 	)
 	expect(capped.truncated).toBe(true)
 	expect(capped.body).toHaveLength(10 * 1024 * 1024)
@@ -347,25 +402,31 @@ test('appFetch returns a larger body to the Open API, up to the hard cap', async
 
 test('appFetch counts a raised cap in file bytes and keeps a UTF-8 marker', async () => {
 	allowVisit()
-	mockModule.servePackageAppRequest.mockImplementation(
-		async () =>
-			new Response(new Uint8Array(200_000).fill(0xff), {
-				headers: { 'Content-Type': 'application/zip' },
-			}),
+	mockModule.servePackageAppRequest.mockImplementation(() =>
+		Effect.sync(
+			() =>
+				new Response(new Uint8Array(200_000).fill(0xff), {
+					headers: { 'Content-Type': 'application/zip' },
+				}),
+		),
 	)
-	const binary = await fetchApp(
-		{ app: '@acme/demo-app', max_bytes: 250_000 },
-		{ source: 'api-token' },
+	const binary = await runCapabilityEffect(
+		fetchApp(
+			{ app: '@acme/demo-app', max_bytes: 250_000 },
+			{ source: 'api-token' },
+		),
 	)
 	expect(binary).toMatchObject({ body_encoding: 'base64', truncated: false })
 	expect(Buffer.from(binary.body, 'base64')).toHaveLength(200_000)
 
-	mockModule.servePackageAppRequest.mockImplementation(
-		async () =>
-			new Response(new Uint8Array([0xef, 0xbb, 0xbf, 0x61, 0x2c, 0x62]), {
-				headers: { 'Content-Type': 'text/csv' },
-			}),
+	mockModule.servePackageAppRequest.mockImplementation(() =>
+		Effect.sync(
+			() =>
+				new Response(new Uint8Array([0xef, 0xbb, 0xbf, 0x61, 0x2c, 0x62]), {
+					headers: { 'Content-Type': 'text/csv' },
+				}),
+		),
 	)
-	const csv = await fetchApp({ app: '@acme/demo-app' })
+	const csv = await runCapabilityEffect(fetchApp({ app: '@acme/demo-app' }))
 	expect(csv.body).toBe('\uFEFFa,b')
 })

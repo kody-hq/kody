@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 /**
  * secretSet `sealed_token` (ADR 0068, 2026-10-28): a sealed token from this
  * run is saved as a Key the host opened, against a fully migrated APP_DB.
@@ -45,11 +46,13 @@ async function setup() {
 		)
 		.bind(now, now, ownerId)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'owneruser',
-		createdAt: now,
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'owneruser',
+			createdAt: now,
+		}),
+	)
 	const env = {
 		APP_DB: db,
 		AUDIT_DB: auditDb,
@@ -121,21 +124,26 @@ async function setup() {
 			filledValues?: Array<string>
 		} = {},
 	) => {
-		const response = await sealTokenResponse({
-			env,
-			response: Response.json({ access_token: plaidToken, item_id: 'item-1' }),
-			requestUrl: 'https://sandbox.plaid.com/item/public_token/exchange',
-			mintedWith: [
-				{
-					secret: 'clientSecret',
-					scope: 'user',
-					hosts: ['sandbox.plaid.com', 'production.plaid.com'],
-				},
-			],
-			filledValues: input.filledValues ?? ['plaid-client-secret'],
-			org: input.org ?? org,
-			binding: input.binding ?? 'run:1',
-		})
+		const response = await runCapabilityEffect(
+			sealTokenResponse({
+				env,
+				response: Response.json({
+					access_token: plaidToken,
+					item_id: 'item-1',
+				}),
+				requestUrl: 'https://sandbox.plaid.com/item/public_token/exchange',
+				mintedWith: [
+					{
+						secret: 'clientSecret',
+						scope: 'user',
+						hosts: ['sandbox.plaid.com', 'production.plaid.com'],
+					},
+				],
+				filledValues: input.filledValues ?? ['plaid-client-secret'],
+				org: input.org ?? org,
+				binding: input.binding ?? 'run:1',
+			}),
+		)
 		const body = (await response.json()) as { access_token: string }
 		return body.access_token
 	}
@@ -147,7 +155,9 @@ async function setup() {
 test('a sealed Plaid access_token saves as a Key on its hosts, body-placed, never returned', async () => {
 	const t = await setup()
 	const sealed = await t.exchange()
-	const saved = await t.set({ name: 'plaidAccessToken', sealed_token: sealed })
+	const saved = await runCapabilityEffect(
+		t.set({ name: 'plaidAccessToken', sealed_token: sealed }),
+	)
 	expect(JSON.stringify(saved)).not.toContain(plaidToken)
 	expect(saved).toMatchObject({
 		name: 'plaidAccessToken',
@@ -158,9 +168,11 @@ test('a sealed Plaid access_token saves as a Key on its hosts, body-placed, neve
 	const row = await t.entry('plaidAccessToken')
 	expect(row).toMatchObject({ kind: 'secret' })
 	await expect(
-		decryptSecretValue(t.env, row!.encrypted_value, userSecretContext(t.org)),
+		runCapabilityEffect(
+			decryptSecretValue(t.env, row!.encrypted_value, userSecretContext(t.org)),
+		),
 	).resolves.toBe(plaidToken)
-	const optIn = await readFillPlacementOptIn(t.db, row!.id)
+	const optIn = await runCapabilityEffect(readFillPlacementOptIn(t.db, row!.id))
 	expect(optIn).toEqual({ query: false, path: false, body: true })
 	const source = await t.db
 		.prepare(
@@ -193,13 +205,17 @@ test('a sealed Plaid access_token saves as a Key on its hosts, body-placed, neve
 
 	// Re-linking the Item replaces the value under the same name.
 	const relinked = await t.exchange()
-	await t.set({ name: 'plaidAccessToken', sealed_token: relinked })
+	await runCapabilityEffect(
+		t.set({ name: 'plaidAccessToken', sealed_token: relinked }),
+	)
 	expect((await t.entry('plaidAccessToken'))!.id).toBe(row!.id)
 })
 
 test('re-linking an existing Key never widens its hosts, placement, or opt-ins', async () => {
 	const t = await setup()
-	await t.set({ name: 'plaidAccessToken', sealed_token: await t.exchange() })
+	await runCapabilityEffect(
+		t.set({ name: 'plaidAccessToken', sealed_token: await t.exchange() }),
+	)
 	const row = await t.entry('plaidAccessToken')
 	// The owner narrowed the Key to production and headers, and turned the body off.
 	await t.db
@@ -214,10 +230,12 @@ test('re-linking an existing Key never widens its hosts, placement, or opt-ins',
 		)
 		.bind(row!.id)
 		.run()
-	const saved = await t.set({
-		name: 'plaidAccessToken',
-		sealed_token: await t.exchange(),
-	})
+	const saved = await runCapabilityEffect(
+		t.set({
+			name: 'plaidAccessToken',
+			sealed_token: await t.exchange(),
+		}),
+	)
 	expect(saved).toMatchObject({
 		allowed_hosts: ['production.plaid.com'],
 		placement: { headers: true },
@@ -228,7 +246,9 @@ test('re-linking an existing Key never widens its hosts, placement, or opt-ins',
 		allowed_hosts: '["production.plaid.com"]',
 		placement_json: '{"headers":true}',
 	})
-	await expect(readFillPlacementOptIn(t.db, row!.id)).resolves.toEqual({
+	await expect(
+		runCapabilityEffect(readFillPlacementOptIn(t.db, row!.id)),
+	).resolves.toEqual({
 		query: false,
 		path: false,
 		body: false,
@@ -247,7 +267,9 @@ test('re-linking an existing Key never widens its hosts, placement, or opt-ins',
 		.bind('["api.example.com"]', row!.id)
 		.run()
 	await expect(
-		t.set({ name: 'plaidAccessToken', sealed_token: await t.exchange() }),
+		runCapabilityEffect(
+			t.set({ name: 'plaidAccessToken', sealed_token: await t.exchange() }),
+		),
 	).rejects.toThrow(/approved for hosts this sealed token may not go to/)
 	await t.db
 		.prepare(
@@ -256,82 +278,105 @@ test('re-linking an existing Key never widens its hosts, placement, or opt-ins',
 		.bind('["production.plaid.com"]', '{"query":true}', row!.id)
 		.run()
 	await expect(
-		t.set({ name: 'plaidAccessToken', sealed_token: await t.exchange() }),
+		runCapabilityEffect(
+			t.set({ name: 'plaidAccessToken', sealed_token: await t.exchange() }),
+		),
 	).rejects.toThrow(/may not fill a header or the body/)
 })
 
 test('a sealed token from another run, another account, or past its expiry is refused', async () => {
 	const t = await setup()
 	await expect(
-		t.set({ name: 'k', sealed_token: await t.exchange({ binding: 'run:2' }) }),
+		runCapabilityEffect(
+			t.set({
+				name: 'k',
+				sealed_token: await t.exchange({ binding: 'run:2' }),
+			}),
+		),
 	).rejects.toThrow(
 		'This sealed token belongs to another run. Mint a new one in this run.',
 	)
 	await expect(
-		t.set({ name: 'k', sealed_token: await t.exchange() }, t.ctx('')),
+		runCapabilityEffect(
+			t.set({ name: 'k', sealed_token: await t.exchange() }, t.ctx('')),
+		),
 	).rejects.toThrow(/another run/)
 	await expect(
-		t.set({ name: 'k', sealed_token: await t.exchange({ org: 'org-else' }) }),
+		runCapabilityEffect(
+			t.set({ name: 'k', sealed_token: await t.exchange({ org: 'org-else' }) }),
+		),
 	).rejects.toThrow('This sealed token belongs to another account.')
-	const expired = await sealToken({
-		env: t.env,
-		value: plaidToken,
-		to: {
-			org: t.org,
-			binding: 'run:1',
-			domains: ['plaid.com'],
-			source: 'token-response',
-			saveHosts: ['sandbox.plaid.com'],
-		},
-		now: 0,
-	})
-	await expect(t.set({ name: 'k', sealed_token: expired })).rejects.toThrow(
-		'This sealed token expired. Mint a new one.',
+	const expired = await runCapabilityEffect(
+		sealToken({
+			env: t.env,
+			value: plaidToken,
+			to: {
+				org: t.org,
+				binding: 'run:1',
+				domains: ['plaid.com'],
+				source: 'token-response',
+				saveHosts: ['sandbox.plaid.com'],
+			},
+			now: 0,
+		}),
 	)
 	await expect(
-		t.set({ name: 'k', sealed_token: 'kody-sealed.not-real.handle' }),
+		runCapabilityEffect(t.set({ name: 'k', sealed_token: expired })),
+	).rejects.toThrow('This sealed token expired. Mint a new one.')
+	await expect(
+		runCapabilityEffect(
+			t.set({ name: 'k', sealed_token: 'kody-sealed.not-real.handle' }),
+		),
 	).rejects.toThrow('This sealed token was not issued by this Kody.')
 	await expect(
-		t.set({ name: 'k', sealed_token: 'plain-text' }),
+		runCapabilityEffect(t.set({ name: 'k', sealed_token: 'plain-text' })),
 	).rejects.toThrow(/sealed_token must be the/)
 	expect(await t.entry('k')).toBeNull()
 })
 
 test('a signed JWT, an echoed credential, and a pre-save token cannot be saved', async () => {
 	const t = await setup()
-	const jwt = await sealToken({
-		env: t.env,
-		value: 'header.claims.signature',
-		to: { org: t.org, binding: 'run:1', domains: ['*'], source: 'jwt-sign' },
-	})
-	await expect(t.set({ name: 'k', sealed_token: jwt })).rejects.toThrow(
-		/signed JWT cannot be saved/,
+	const jwt = await runCapabilityEffect(
+		sealToken({
+			env: t.env,
+			value: 'header.claims.signature',
+			to: { org: t.org, binding: 'run:1', domains: ['*'], source: 'jwt-sign' },
+		}),
 	)
+	await expect(
+		runCapabilityEffect(t.set({ name: 'k', sealed_token: jwt })),
+	).rejects.toThrow(/signed JWT cannot be saved/)
 	const echoed = await t.exchange({ filledValues: [plaidToken] })
-	await expect(t.set({ name: 'k', sealed_token: echoed })).rejects.toThrow(
-		/repeats a credential/,
+	await expect(
+		runCapabilityEffect(t.set({ name: 'k', sealed_token: echoed })),
+	).rejects.toThrow(/repeats a credential/)
+	const legacy = await runCapabilityEffect(
+		sealToken({
+			env: t.env,
+			value: plaidToken,
+			to: { org: t.org, binding: 'run:1', domains: ['plaid.com'] },
+		}),
 	)
-	const legacy = await sealToken({
-		env: t.env,
-		value: plaidToken,
-		to: { org: t.org, binding: 'run:1', domains: ['plaid.com'] },
-	})
-	await expect(t.set({ name: 'k', sealed_token: legacy })).rejects.toThrow(
-		/cannot be saved/,
-	)
+	await expect(
+		runCapabilityEffect(t.set({ name: 'k', sealed_token: legacy })),
+	).rejects.toThrow(/cannot be saved/)
 	expect(await t.entry('k')).toBeNull()
 })
 
 test('a sealed token as a plain value is refused and points at sealed_token', async () => {
 	const t = await setup()
 	const sealed = await t.exchange()
-	await expect(t.set({ name: 'k', value: sealed })).rejects.toThrow(
+	await expect(
+		runCapabilityEffect(t.set({ name: 'k', value: sealed })),
+	).rejects.toThrow(
 		/Pass it as secretSet\(\{ name, scope: "user", sealed_token \}\)/,
 	)
 	await expect(
-		secretSetManyCapability.handler(
-			{ secrets: [{ name: 'k', scope: 'user', value: sealed }] } as never,
-			t.ctx(),
+		runCapabilityEffect(
+			secretSetManyCapability.handler(
+				{ secrets: [{ name: 'k', scope: 'user', value: sealed }] } as never,
+				t.ctx(),
+			),
 		),
 	).rejects.toThrow(/sealed_token/)
 	expect(await t.entry('k')).toBeNull()
@@ -341,42 +386,52 @@ test('sealed_token brings its own hosts and placement and saves only user scope'
 	const t = await setup()
 	const sealed = await t.exchange()
 	await expect(
-		t.set({ name: 'k', sealed_token: sealed, hosts: ['evil.test'] }),
+		runCapabilityEffect(
+			t.set({ name: 'k', sealed_token: sealed, hosts: ['evil.test'] }),
+		),
 	).rejects.toThrow(/drop hosts/)
 	await expect(
-		t.set({ name: 'k', sealed_token: sealed, placement: { query: true } }),
+		runCapabilityEffect(
+			t.set({ name: 'k', sealed_token: sealed, placement: { query: true } }),
+		),
 	).rejects.toThrow(/drop placement/)
 	await expect(
-		t.set({ name: 'k', sealed_token: sealed, scope: 'session' }),
+		runCapabilityEffect(
+			t.set({ name: 'k', sealed_token: sealed, scope: 'session' }),
+		),
 	).rejects.toThrow(/scope to "user"/)
-	await t.set({
-		name: 'hook',
-		value: 'https://hooks.example.com/x',
-		kind: 'url',
-		hosts: ['hooks.example.com'],
-	})
-	await expect(t.set({ name: 'hook', sealed_token: sealed })).rejects.toThrow(
-		/"hook" is a url credential/,
+	await runCapabilityEffect(
+		t.set({
+			name: 'hook',
+			value: 'https://hooks.example.com/x',
+			kind: 'url',
+			hosts: ['hooks.example.com'],
+		}),
 	)
+	await expect(
+		runCapabilityEffect(t.set({ name: 'hook', sealed_token: sealed })),
+	).rejects.toThrow(/"hook" is a url credential/)
 })
 
 test('package code that tries to keep a sealed token is pointed at a login credential', async () => {
 	const t = await setup()
-	const response = await sealTokenResponse({
-		env: t.env,
-		response: Response.json({ access_token: 'token-demo-access-token' }),
-		requestUrl: 'https://auth.example.com/oauth/token',
-		mintedWith: [
-			{
-				secret: 'clientSecret',
-				scope: 'user',
-				hosts: ['auth.example.com', 'api.example.com'],
-			},
-		],
-		filledValues: ['token-demo-refresh-token'],
-		org: t.org,
-		binding: 'run:1',
-	})
+	const response = await runCapabilityEffect(
+		sealTokenResponse({
+			env: t.env,
+			response: Response.json({ access_token: 'token-demo-access-token' }),
+			requestUrl: 'https://auth.example.com/oauth/token',
+			mintedWith: [
+				{
+					secret: 'clientSecret',
+					scope: 'user',
+					hosts: ['auth.example.com', 'api.example.com'],
+				},
+			],
+			filledValues: ['token-demo-refresh-token'],
+			org: t.org,
+			binding: 'run:1',
+		}),
+	)
 	const sealed = ((await response.json()) as { access_token: string })
 		.access_token
 	// A package run of @example/token-demo.
@@ -398,7 +453,9 @@ test('package code that tries to keep a sealed token is pointed at a login crede
 			),
 	]
 	for (const attempt of attempts) {
-		const error = await attempt().catch((caught: unknown) => caught)
+		const error = await runCapabilityEffect<unknown, unknown>(attempt()).catch(
+			(caught: unknown) => caught,
+		)
 		expect(error).toBeInstanceOf(Error)
 		const message = (error as Error).message
 		expect(message).toMatch(/login credential/)
@@ -410,24 +467,28 @@ test('package code that tries to keep a sealed token is pointed at a login crede
 	}
 	expect(await t.entry('k')).toBeNull()
 	// assertOnly never writes the value, so it gets no sealed-token refusal.
-	const assertOnlyResult = await secretSetManyCapability
-		.handler(
+	const assertOnlyResult = await runCapabilityEffect(
+		secretSetManyCapability.handler(
 			{
 				secrets: [{ name: 'k', scope: 'package', value: sealed }],
 				assertOnly: true,
 			} as never,
 			pkg,
-		)
-		.catch((caught: unknown) => caught)
+		),
+	).catch((caught: unknown) => caught)
 	expect(String((assertOnlyResult as Error)?.message)).not.toMatch(
 		/login credential/,
 	)
 
 	// Outside a package the same calls keep today's messages.
 	await expect(
-		t.set({ name: 'k', scope: 'package', sealed_token: sealed }),
+		runCapabilityEffect(
+			t.set({ name: 'k', scope: 'package', sealed_token: sealed }),
+		),
 	).rejects.toThrow('sealed_token saves a user-scope Key; set scope to "user".')
-	await expect(t.set({ name: 'k', value: sealed })).rejects.toThrow(
+	await expect(
+		runCapabilityEffect(t.set({ name: 'k', value: sealed })),
+	).rejects.toThrow(
 		/Pass it as secretSet\(\{ name, scope: "user", sealed_token \}\)/,
 	)
 })

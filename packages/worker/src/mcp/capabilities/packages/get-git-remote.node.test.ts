@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
@@ -13,8 +14,8 @@ const mockModule = vi.hoisted(() => ({
 	getSavedPackageById: vi.fn(),
 	resolveSavedPackageRef: vi.fn(),
 	getEntitySourceByIdForUser: vi.fn(),
-	markEntitySourcePendingExternalReconcile: vi.fn(),
-	notePackageGitWriteMinter: vi.fn(),
+	markEntitySourcePendingExternalReconcile: vi.fn(() => Effect.succeed(true)),
+	notePackageGitWriteMinter: vi.fn(() => Effect.void),
 	resolveExistingArtifactSourceRepo: vi.fn(),
 	createStubSavedPackage: vi.fn(),
 	resolvePackageOwnerContext: vi.fn(),
@@ -22,13 +23,14 @@ const mockModule = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/repo/isomorphic-git-lazy.ts', () => ({
-	loadIsomorphicGit: async () => ({
-		git: {
-			listServerRefs: (...args: Array<unknown>) =>
-				mockModule.listServerRefs(...args),
-		},
-		http: {},
-	}),
+	loadIsomorphicGit: () =>
+		Effect.sync(() => ({
+			git: {
+				listServerRefs: (...args: Array<unknown>) =>
+					mockModule.listServerRefs(...args),
+			},
+			http: {},
+		})),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -41,7 +43,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 vi.mock('#worker/community/pending-fork-lookup.ts', () => ({
 	buildPendingCommunityForkLookupMessage: () => '',
 	// No pending community fork in these cases; the not-found copy stays generic.
-	findPendingCommunityForkForLookup: async () => null,
+	findPendingCommunityForkForLookup: () => Effect.sync(() => null),
 }))
 
 vi.mock('#worker/package-registry/package-owner.ts', () => ({
@@ -50,15 +52,14 @@ vi.mock('#worker/package-registry/package-owner.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
-	notePackageGitWriteMinter: (...args: Array<unknown>) =>
-		mockModule.notePackageGitWriteMinter(...args),
+	notePackageGitWriteMinter: mockModule.notePackageGitWriteMinter,
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceByIdForUser: (...args: Array<unknown>) =>
 		mockModule.getEntitySourceByIdForUser(...args),
-	markEntitySourcePendingExternalReconcile: (...args: Array<unknown>) =>
-		mockModule.markEntitySourcePendingExternalReconcile(...args),
+	markEntitySourcePendingExternalReconcile:
+		mockModule.markEntitySourcePendingExternalReconcile,
 }))
 
 vi.mock('#worker/repo/artifacts.ts', async () => {
@@ -89,7 +90,9 @@ const createRequiresLeaf =
 
 function resetMocks() {
 	for (const fn of Object.values(mockModule)) fn.mockReset()
-	mockModule.resolvePackageOwnerContext.mockResolvedValue(personalOwner)
+	mockModule.resolvePackageOwnerContext.mockReturnValue(
+		Effect.succeed(personalOwner),
+	)
 }
 
 type GitRemoteResult = {
@@ -134,17 +137,19 @@ async function getRemote(
 		orgBinding?: { org: { id: string; slug: string | null }; role: 'owner' }
 	} = {},
 ) {
-	const result = await getGitRemoteCapability.handler(args, {
-		env: {
-			APP_DB: {},
-			BUNDLE_ARTIFACTS_KV: {
-				async get(_key: string, type?: 'text' | 'json') {
-					return type === 'json' ? snapshot : null
+	const result = await runCapabilityEffect(
+		getGitRemoteCapability.handler(args, {
+			env: {
+				APP_DB: {},
+				BUNDLE_ARTIFACTS_KV: {
+					async get(_key: string, type?: 'text' | 'json') {
+						return type === 'json' ? snapshot : null
+					},
 				},
-			},
-		} as unknown as Env,
-		callerContext: callerContextWithScopes(scopes, orgBinding),
-	})
+			} as unknown as Env,
+			callerContext: callerContextWithScopes(scopes, orgBinding),
+		}),
+	)
 	return result as GitRemoteResult
 }
 
@@ -181,40 +186,47 @@ function mockPackageSource(sourceUserId = 'user-1') {
 		name: '@kentcdodds/unleashed-wifi',
 		sourceId: 'source-1',
 	}
-	mockModule.getSavedPackageById.mockResolvedValue(savedPackage)
-	mockModule.resolveSavedPackageRef.mockResolvedValue(savedPackage)
-	mockModule.getEntitySourceByIdForUser.mockImplementation(
-		async (_db: unknown, input: { id: string; userId: string }) => {
-			if (input.userId !== sourceUserId) return null
-			return {
-				id: 'source-1',
-				user_id: sourceUserId,
-				entity_kind: 'package',
-				entity_id: 'package-1',
-				repo_id: 'package-package-1',
-				published_commit: 'commit-1',
-				indexed_commit: null,
-				manifest_path: 'package.json',
-				source_root: '/',
-				last_external_check_at: null,
-				external_check_until: null,
-				created_at: '2026-05-04T00:00:00.000Z',
-				updated_at: '2026-05-04T00:00:00.000Z',
-			}
-		},
+	mockModule.getSavedPackageById.mockReturnValue(Effect.succeed(savedPackage))
+	mockModule.resolveSavedPackageRef.mockReturnValue(
+		Effect.succeed(savedPackage),
 	)
-	const createToken = vi.fn(async (scope: 'read' | 'write', ttl: number) => ({
-		id: 'token-1',
-		plaintext: `art_v1_${scope}_token?expires=${Math.floor(Date.now() / 1000) + ttl}`,
-		scope,
-		expiresAt: new Date(Date.now() + ttl * 1000).toISOString(),
-	}))
+	mockModule.getEntitySourceByIdForUser.mockImplementation(
+		(_db: unknown, input: { id: string; userId: string }) =>
+			Effect.sync(() => {
+				if (input.userId !== sourceUserId) return null
+				return {
+					id: 'source-1',
+					user_id: sourceUserId,
+					entity_kind: 'package',
+					entity_id: 'package-1',
+					repo_id: 'package-package-1',
+					published_commit: 'commit-1',
+					indexed_commit: null,
+					manifest_path: 'package.json',
+					source_root: '/',
+					last_external_check_at: null,
+					external_check_until: null,
+					created_at: '2026-05-04T00:00:00.000Z',
+					updated_at: '2026-05-04T00:00:00.000Z',
+				}
+			}),
+	)
+	const createToken = vi.fn((scope: 'read' | 'write', ttl: number) =>
+		Effect.sync(() => ({
+			id: 'token-1',
+			plaintext: `art_v1_${scope}_token?expires=${Math.floor(Date.now() / 1000) + ttl}`,
+			scope,
+			expiresAt: new Date(Date.now() + ttl * 1000).toISOString(),
+		})),
+	)
 	const remote =
 		'https://acct.artifacts.cloudflare.net/git/default/package-package-1.git'
-	mockModule.resolveExistingArtifactSourceRepo.mockResolvedValue({
-		info: vi.fn(async () => ({ remote, defaultBranch: 'main' })),
-		createToken,
-	})
+	mockModule.resolveExistingArtifactSourceRepo.mockReturnValue(
+		Effect.succeed({
+			info: vi.fn(() => Effect.succeed({ remote, defaultBranch: 'main' })),
+			createToken,
+		}),
+	)
 	mockModule.listServerRefs.mockResolvedValue([
 		{ ref: 'refs/heads/main', oid: 'commit-1' },
 	])
@@ -226,7 +238,7 @@ function stubCreatedPackage(
 	name = '@kentcdodds/unleashed-wifi',
 ) {
 	let remote: ReturnType<typeof mockPackageSource> | undefined
-	mockModule.resolveSavedPackageRef.mockResolvedValueOnce(null)
+	mockModule.resolveSavedPackageRef.mockReturnValueOnce(Effect.succeed(null))
 	mockModule.createStubSavedPackage.mockImplementation(() =>
 		Effect.sync(() => {
 			remote = mockPackageSource(ownerUserId)
@@ -280,7 +292,7 @@ test('get_git_remote rejects invalid input before creating stubs', async () => {
 	expect(mockModule.resolvePackageOwnerContext).not.toHaveBeenCalled()
 
 	resetMocks()
-	mockModule.getSavedPackageById.mockResolvedValue(null)
+	mockModule.getSavedPackageById.mockReturnValue(Effect.succeed(null))
 	await expect(getRemote({ package_id: 'missing' })).rejects.toThrow(
 		'Saved package "missing" was not found in @kentcdodds, the org this connection is bound to. packageList lists the saved packages @kentcdodds owns with their package_id; to use a package another org owns, bind the connection to that org.',
 	)
@@ -536,7 +548,9 @@ test('get_git_remote create mode registers stubs for personal and org-bound owne
 		ownerEmail: 'acme@example.com',
 		actorUserId: 'user-1',
 	}
-	mockModule.resolvePackageOwnerContext.mockResolvedValue(orgOwner)
+	mockModule.resolvePackageOwnerContext.mockReturnValue(
+		Effect.succeed(orgOwner),
+	)
 	stubCreatedPackage('org-owner', '@acme/unleashed-wifi')
 	const orgResult = await getRemote(
 		{

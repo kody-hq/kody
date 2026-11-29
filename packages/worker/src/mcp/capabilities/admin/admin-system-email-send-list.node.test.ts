@@ -1,5 +1,4 @@
-import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
@@ -45,7 +44,7 @@ async function seed(sqlite: DatabaseSync, db: D1Database) {
 			kind,
 			now: new Date(at),
 		})
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		send(
 			'<claim-1@kody.codes>',
 			'person@example.test',
@@ -53,7 +52,7 @@ async function seed(sqlite: DatabaseSync, db: D1Database) {
 			'2026-11-04T18:58:00.000Z',
 		),
 	)
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		send(
 			'<claim-2@kody.codes>',
 			'Person@Example.test',
@@ -61,7 +60,7 @@ async function seed(sqlite: DatabaseSync, db: D1Database) {
 			'2026-11-04T19:02:00.000Z',
 		),
 	)
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		send(
 			'<verify-1@kody.codes>',
 			'typo@example.test',
@@ -102,7 +101,7 @@ async function seed(sqlite: DatabaseSync, db: D1Database) {
 test('adminSystemEmailSendList requires admin', async () => {
 	const { db } = createDb()
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminSystemEmailSendListCapability.handler(
 				{},
 				createContext(db, ['user']),
@@ -116,7 +115,7 @@ test('admins trace system sends with delivery reports and bounce state', async (
 	await seed(sqlite, db)
 	const ctx = createContext(db, ['admin'])
 
-	const all = await Effect.runPromise(
+	const all = await runCapabilityEffect(
 		adminSystemEmailSendListCapability.handler({}, ctx),
 	)
 	expect(all.has_more).toBe(false)
@@ -138,7 +137,7 @@ test('admins trace system sends with delivery reports and bounce state', async (
 	})
 	expect(all.sends[0]?.suppression).toBeNull()
 
-	const claims = await Effect.runPromise(
+	const claims = await runCapabilityEffect(
 		adminSystemEmailSendListCapability.handler(
 			{ recipient: 'PERSON@example.test', kind: 'guest_claim_code', limit: 1 },
 			ctx,
@@ -149,7 +148,7 @@ test('admins trace system sends with delivery reports and bounce state', async (
 	])
 	expect(claims.has_more).toBe(true)
 
-	const one = await Effect.runPromise(
+	const one = await runCapabilityEffect(
 		adminSystemEmailSendListCapability.handler(
 			{ provider_message_id: '<claim-1@kody.codes>' },
 			ctx,
@@ -163,7 +162,7 @@ test('admins trace system sends with delivery reports and bounce state', async (
 		}),
 	])
 
-	const recent = await Effect.runPromise(
+	const recent = await runCapabilityEffect(
 		adminSystemEmailSendListCapability.handler(
 			{ since: '2026-11-04T00:00:00Z' },
 			ctx,

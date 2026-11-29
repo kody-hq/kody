@@ -1,5 +1,5 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -41,7 +41,7 @@ function createContext(roles: Array<string>) {
 
 test('adminSystemEmailClassify requires admin and never touches mail for non-admins', async () => {
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminSystemEmailClassifyCapability.handler(
 				{ message_id: 'system-message-1', classification: 'spam' },
 				createContext(['user']),
@@ -63,7 +63,7 @@ test('adminSystemEmailClassify marks spam and archives on systemEmailOwnerId wit
 	mocks.setEmailMessageClassification.mockReturnValue(Effect.succeed(true))
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminSystemEmailClassifyCapability.handler(
 				{ message_id: 'system-message-1', classification: 'spam' },
 				ctx,
@@ -93,7 +93,7 @@ test('adminSystemEmailClassify marks spam and archives on systemEmailOwnerId wit
 	)
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminSystemEmailClassifyCapability.handler(
 				{ message_id: 'system-message-1', archived: true },
 				ctx,
@@ -108,7 +108,7 @@ test('adminSystemEmailClassify marks spam and archives on systemEmailOwnerId wit
 		mocks.setEmailMessageClassification.mock.lastCall?.[0],
 	).not.toHaveProperty('classification')
 
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		adminSystemEmailClassifyCapability.handler(
 			{ message_id: 'system-message-1', classification: 'accepted' },
 			ctx,
@@ -123,7 +123,7 @@ test('adminSystemEmailClassify marks spam and archives on systemEmailOwnerId wit
 
 	mocks.setEmailMessageClassification.mockReturnValueOnce(Effect.succeed(false))
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminSystemEmailClassifyCapability.handler(
 				{ message_id: 'missing', archived: false },
 				ctx,

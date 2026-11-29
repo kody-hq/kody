@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -45,7 +45,7 @@ function createContext(roles: Array<string>) {
 
 test('memberless team org cleanup needs the admin role, lists by default, and purges only when asked', async () => {
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminMemberlessTeamOrgsCleanupCapability.handler(
 				{ dryRun: false },
 				createContext(['user']),
@@ -71,7 +71,7 @@ test('memberless team org cleanup needs the admin role, lists by default, and pu
 		}),
 	)
 	expect(
-		await Effect.runPromise(
+		await runCapabilityEffect(
 			adminMemberlessTeamOrgsCleanupCapability.handler(
 				{},
 				createContext(['admin']),
@@ -105,7 +105,7 @@ test('memberless team org cleanup needs the admin role, lists by default, and pu
 			failures: [],
 		}),
 	)
-	const applied = await Effect.runPromise(
+	const applied = await runCapabilityEffect(
 		adminMemberlessTeamOrgsCleanupCapability.handler(
 			{ dryRun: false, org_ids: ['org-1'] },
 			createContext(['admin']),

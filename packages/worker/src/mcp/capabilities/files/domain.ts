@@ -129,13 +129,16 @@ export const filesDomain = defineDomain({
 				Effect.gen(function* () {
 					const files = []
 					for (const item of items) {
+						// effect-migration: needs packages/worker/src/files/service.ts:writeFile to return the resolved lease write result
 						const result = yield* writeFile(ctx, item)
+						// effect-migration: needs packages/worker/src/files/service.ts:writeFile to return the resolved lease write result
 						if (!result.ok)
 							return yield* Effect.fail(
 								new McpCallerError(
 									`Revision conflict on file ${item.file_id}.`,
 								),
 							)
+						// effect-migration: needs packages/worker/src/files/service.ts:writeFile to return the resolved lease write result
 						files.push(result.file)
 					}
 					return { files }
@@ -168,11 +171,11 @@ export const filesDomain = defineDomain({
 					const chunks = []
 					for (const item of items) {
 						const result = yield* getFileAsset(
-								ctx,
-								item.file_id,
-								item.revision_id,
-								`bytes=${item.offset}-${item.offset + item.length - 1}`,
-							)
+							ctx,
+							item.file_id,
+							item.revision_id,
+							`bytes=${item.offset}-${item.offset + item.length - 1}`,
+						)
 						if (result.range === false && item.offset !== result.revision.bytes)
 							return yield* Effect.fail(
 								new McpCallerError(`Offset is outside file ${item.file_id}.`),
@@ -216,8 +219,7 @@ export const filesDomain = defineDomain({
 				destination: z.string(),
 				fileId: fileIdSchema,
 			}),
-			handler: (args, ctx) =>
-				prepareSharedCopy(ctx, args),
+			handler: (args, ctx) => prepareSharedCopy(ctx, args),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -229,8 +231,7 @@ export const filesDomain = defineDomain({
 				'Copy one item from a prepared shared-folder copy. Start at index zero, use the same ticket and index to retry, and continue through count minus one.',
 			inputSchema: publicCopyStepSchema,
 			outputSchema: z.object({ ok: z.literal(true) }),
-			handler: (args, ctx) =>
-				copySharedItem(ctx, args),
+			handler: (args, ctx) => copySharedItem(ctx, args),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -276,8 +277,7 @@ export const filesDomain = defineDomain({
 				'Read file storage connections. Workspace owners only. Storage is hidden from the ordinary file browsing experience.',
 			inputSchema: z.object({}),
 			outputSchema: fileStorageStatusSchema,
-			handler: (_args, ctx) =>
-				getFileStorage(ctx),
+			handler: (_args, ctx) => getFileStorage(ctx),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -291,8 +291,8 @@ export const filesDomain = defineDomain({
 				configuration: fileStorageConfigSchema.nullable(),
 			}),
 			outputSchema: fileStorageStatusSchema,
-			handler: (args, ctx) =>
-				configureFileStorage(ctx, args.configuration),
+			// effect-migration: needs packages/worker/src/files/storage-settings.ts:configureFileStorage to return the resolved lease write result
+			handler: (args, ctx) => configureFileStorage(ctx, args.configuration),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -310,8 +310,7 @@ export const filesDomain = defineDomain({
 				revisions: fileMetadataSchema.shape.revisions,
 				nextCursor: fileIdSchema.nullable(),
 			}),
-			handler: (args, ctx) =>
-				getFileHistory(ctx, args.file_id, args.cursor),
+			handler: (args, ctx) => getFileHistory(ctx, args.file_id, args.cursor),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -421,7 +420,11 @@ export const filesDomain = defineDomain({
 			}),
 			handler: (args, ctx) =>
 				Effect.gen(function* () {
-					const signed = yield* mintFileAssetUrl(ctx, args.file_id, args.minutes)
+					const signed = yield* mintFileAssetUrl(
+						ctx,
+						args.file_id,
+						args.minutes,
+					)
 					return {
 						...signed,
 						url: new URL(signed.href, getAppBaseUrl(ctx)).href,
@@ -480,8 +483,8 @@ export const filesDomain = defineDomain({
 				nextCursor: z.string().nullable(),
 				commentCursors: z.record(z.string(), z.string().nullable()),
 			}),
-			handler: (args, ctx) =>
-				commentOnFile(ctx, args.file_id, args.command),
+			// effect-migration: needs packages/worker/src/files/service.ts:commentOnFile to return the resolved lease write result
+			handler: (args, ctx) => commentOnFile(ctx, args.file_id, args.command),
 		}),
 
 		defineDomainCapability(domain, {
@@ -498,8 +501,7 @@ export const filesDomain = defineDomain({
 				writes_enabled: z.boolean(),
 				storage: fileStorageUsageSchema,
 			}),
-			handler: (args, ctx) =>
-				listFiles(ctx, args.include_trash),
+			handler: (args, ctx) => listFiles(ctx, args.include_trash),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -517,8 +519,7 @@ export const filesDomain = defineDomain({
 				file: fileDocumentSchema,
 				access: fileAccessSchema,
 			}),
-			handler: (args, ctx) =>
-				getFile(ctx, args.file_id, args.revision_id),
+			handler: (args, ctx) => getFile(ctx, args.file_id, args.revision_id),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -530,6 +531,7 @@ export const filesDomain = defineDomain({
 				'Create a private file, up to 64 KiB for text or 16 MiB for binary. Set encoding to base64 for raw bytes. For a directory, use media_type application/vnd.kody.directory and empty content. Set parent_id to nest inside a directory or page. Supply unique file_id and write_id UUIDs. Reuse both for a retry of the same creation.',
 			inputSchema: fileCreateSchema,
 			outputSchema: fileWriteOutputSchema,
+			// effect-migration: needs packages/worker/src/files/service.ts:writeFile to return the resolved lease write result
 			handler: (args, ctx) => writeFile(ctx, args),
 		}),
 		defineDomainCapability(domain, {
@@ -542,6 +544,7 @@ export const filesDomain = defineDomain({
 				'Save a new immutable revision, up to 64 KiB for text or 16 MiB for binary. Supply the current base_revision_id and a unique write_id. Match the encoding returned by fileGet. Conflicts return current and proposed contents without overwriting either.',
 			inputSchema: fileWriteSchema,
 			outputSchema: fileWriteOutputSchema,
+			// effect-migration: needs packages/worker/src/files/service.ts:writeFile to return the resolved lease write result
 			handler: (args, ctx) => writeFile(ctx, args),
 		}),
 		defineDomainCapability(domain, {
@@ -554,6 +557,7 @@ export const filesDomain = defineDomain({
 				'Edit workspace page blocks by stable ID with an atomic batch of insert, replace, remove, and move operations. Read fileGet first, supply its headVersion (or revisionId when absent) as base_revision_id and a unique write_id. A null after_id inserts or moves to the beginning. Replacement retains the supplied block ID. Stale bases return a revision conflict without overwriting newer work. Reuse the same write_id and operations when retrying.',
 			inputSchema: pagePatchSchema,
 			outputSchema: fileWriteOutputSchema,
+			// effect-migration: needs packages/worker/src/files/service.ts:patchPage to return the resolved lease write result
 			handler: (args, ctx) => patchPage(ctx, args),
 		}),
 		defineDomainCapability(domain, {
@@ -566,6 +570,7 @@ export const filesDomain = defineDomain({
 				'Rename, move, trash, restore, or set an item’s inherited/restricted access policy. Access policy changes require manage_access. Use fileMovePreview before moving and include its token when inherited access changes. Use metadataVersion (or zero) as expected_version and a unique operation_id for safe retries. Folder trash and restore include descendants. Moves preserve existing grants and stable IDs.',
 			inputSchema: fileManageSchema,
 			outputSchema: z.object({ file: fileMetadataSchema }),
+			// effect-migration: needs packages/worker/src/files/service.ts:manageFile to return the resolved lease write result
 			handler: (args, ctx) => manageFile(ctx, args),
 		}),
 		defineDomainCapability(domain, {
@@ -578,8 +583,8 @@ export const filesDomain = defineDomain({
 				'Permanently delete a file and all its revisions. Its id cannot be reused.',
 			inputSchema: z.object({ file_id: fileIdSchema }),
 			outputSchema: z.object({ ok: z.literal(true) }),
-			handler: (args, ctx) =>
-				deleteFile(ctx, args.file_id),
+			// effect-migration: needs packages/worker/src/files/service.ts:deleteFile to return the resolved lease write result
+			handler: (args, ctx) => deleteFile(ctx, args.file_id),
 		}),
 	],
 })

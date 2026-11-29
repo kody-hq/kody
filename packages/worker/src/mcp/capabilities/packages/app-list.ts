@@ -1,10 +1,8 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { resolveHostedPackageAppLocation } from '@kody-internal/shared/public-urls.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
@@ -100,7 +98,9 @@ const appListCapabilityNameEffect = Effect.fn('app-list.appListCapabilityName')(
 		const limit = args.limit ?? appListDefaultLimit
 		const db = ctx.env.APP_DB
 		const onlyOrg = args.owner?.trim().replace(/^@/, '').toLowerCase()
-		const orgs = (yield* listOrgsForPerson(db, actor.userId)).filter((org) => !onlyOrg || org.slug.toLowerCase() === onlyOrg)
+		const orgs = (yield* listOrgsForPerson(db, actor.userId)).filter(
+			(org) => !onlyOrg || org.slug.toLowerCase() === onlyOrg,
+		)
 		const packageAppBaseUrl = getPackageAppBaseUrl({ env: ctx.env })
 		const perOrg = yield* Effect.forEach(
 			orgs,
@@ -111,13 +111,13 @@ const appListCapabilityNameEffect = Effect.fn('app-list.appListCapabilityName')(
 					// The visit check, in the org that owns the apps: the person's
 					// live access there, this token's scopes, and its profile chain.
 					const access = yield* computeEffectivePermissions({
-							env: ctx.env,
-							request: appVisitRequest(callerRequest, binding),
-						})
+						env: ctx.env,
+						request: appVisitRequest(callerRequest, binding),
+					})
 					const orgId = ownerIdFromStored(org.id)
 					const packages = yield* listSavedPackagesByUserId(db, {
-							userId: org.id,
-						})
+						userId: org.id,
+					})
 					return packages
 						.filter(
 							(saved) =>
@@ -191,6 +191,6 @@ export const appListCapability = defineDomainCapability(
 				.nullable()
 				.describe('Pass as cursor for the next page; null on the last page.'),
 		}),
-		handler: (args, ctx) => runEdge(appListCapabilityNameEffect(args, ctx)),
+		handler: (args, ctx) => appListCapabilityNameEffect(args, ctx),
 	},
 )

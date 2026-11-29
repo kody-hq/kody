@@ -70,13 +70,12 @@ export const adminDeadLetterQueuePurgeCapability = defineDomainCapability(
 								),
 							)
 						}
-						const purged = yield* purgeParkedDeadLetterMessages(
-							ctx.env.APP_DB,
-							{
-								deadLetterQueue: queue.name,
-								limit: deadLetterPurgeBatchSize,
-							},
-						).pipe(
+						const purged: Effect.Success<
+							ReturnType<typeof purgeParkedDeadLetterMessages>
+						> = yield* purgeParkedDeadLetterMessages(ctx.env.APP_DB, {
+							deadLetterQueue: queue.name,
+							limit: deadLetterPurgeBatchSize,
+						}).pipe(
 							catchThrown((error) =>
 								Effect.gen(function* () {
 									reportDeadLetterFailure({

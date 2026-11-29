@@ -1,7 +1,5 @@
-// effect-edge: MCP capability handler must return a Promise
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -17,7 +15,10 @@ const repoListEffect = Effect.fn('repo-list.repoList')(function* (
 		try: () => requireMcpUser(ctx.callerContext),
 		catch: (error) => error,
 	})
-	const repos = yield* listUserRepos(ctx.env.APP_DB, ownerIdFromCaller(ctx.callerContext))
+	const repos = yield* listUserRepos(
+		ctx.env.APP_DB,
+		ownerIdFromCaller(ctx.callerContext),
+	)
 	return {
 		repos: repos.map((repo) => ({
 			repo_id: repo.id,
@@ -67,6 +68,6 @@ export const repoListCapability = defineDomainCapability(
 				}),
 			),
 		}),
-		handler: (_args, ctx) => runEdge(repoListEffect(ctx)),
+		handler: (_args, ctx) => repoListEffect(ctx),
 	},
 )

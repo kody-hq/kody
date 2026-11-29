@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -255,7 +256,7 @@ beforeEach(() => {
 test('admin reads provenance for another owner package as SHAs and metadata only', async () => {
 	const t = createTest()
 
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminPackageProvenanceCapability.handler({ packageId }, t.admin),
 	)
 
@@ -349,7 +350,7 @@ test('admin reads provenance for another owner package as SHAs and metadata only
 	expect(serialized).not.toContain(secretMarker)
 	expect(serialized).not.toMatch(/token|secret|ticket|kv_?key|bundle:/i)
 
-	const byName = await Effect.runPromise(
+	const byName = await runCapabilityEffect(
 		adminPackageProvenanceCapability.handler(
 			{ packageName: '@bob/tool' },
 			t.admin,
@@ -377,12 +378,12 @@ test('non-admin callers are rejected, including the owner and another owner', as
 	const t = createTest()
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageProvenanceCapability.handler({ packageId }, t.jane),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageProvenanceCapability.handler(
 				{ packageName: '@bob/tool' },
 				t.bob,
@@ -440,7 +441,7 @@ test('ancestry is computed platform-side for ancestor, not ancestor, and unknown
 			}),
 	)
 
-	const ancestor = await Effect.runPromise(
+	const ancestor = await runCapabilityEffect(
 		adminPackageProvenanceCapability.handler(
 			{ packageId, ancestry: { ancestor: older, descendant: published } },
 			t.admin,
@@ -460,7 +461,7 @@ test('ancestry is computed platform-side for ancestor, not ancestor, and unknown
 		descendant: published,
 	})
 
-	const notAncestor = await Effect.runPromise(
+	const notAncestor = await runCapabilityEffect(
 		adminPackageProvenanceCapability.handler(
 			{ packageId, ancestry: { ancestor: published, descendant: older } },
 			t.admin,
@@ -471,7 +472,7 @@ test('ancestry is computed platform-side for ancestor, not ancestor, and unknown
 		isAncestor: false,
 	})
 
-	const unknown = await Effect.runPromise(
+	const unknown = await runCapabilityEffect(
 		adminPackageProvenanceCapability.handler(
 			{ packageId, ancestry: { ancestor: missing, descendant: published } },
 			t.admin,
@@ -490,7 +491,7 @@ test('ancestry is computed platform-side for ancestor, not ancestor, and unknown
 	])
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageProvenanceCapability.handler(
 				{ packageId, ancestry: { ancestor: 'abc', descendant: published } },
 				t.admin,
@@ -503,7 +504,7 @@ test('missing packages and ambiguous targets fail and the failure is audited', a
 	const t = createTest()
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageProvenanceCapability.handler(
 				{ packageName: '@bob/missing' },
 				t.admin,
@@ -511,7 +512,7 @@ test('missing packages and ambiguous targets fail and the failure is audited', a
 		),
 	).rejects.toThrow('Package not found (package_name=@bob/missing).')
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageProvenanceCapability.handler(
 				{ packageId, packageName: '@bob/tool' },
 				t.admin,
@@ -535,7 +536,7 @@ test('an unreadable owner RunLog marks publish runs incomplete', async () => {
 		Effect.fail(new Error(`RunLog unavailable ${secretMarker}`)),
 	)
 
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminPackageProvenanceCapability.handler({ packageId }, t.admin),
 	)
 	expect(result.publishRunsComplete).toBe(false)

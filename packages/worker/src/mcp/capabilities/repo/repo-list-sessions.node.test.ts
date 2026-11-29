@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -153,21 +155,19 @@ function stubSources({
 	for (const fn of Object.values(mockModule)) fn.mockReset()
 	const resolvedSources = sources ?? [packageSource('source-1')]
 	mockModule.listEntitySourcesByIdsForUser.mockImplementation(
-		async (
-			_db: D1Database,
-			input: { userId: string; ids: ReadonlyArray<string> },
-		) =>
-			input.userId !== 'user-1'
-				? []
-				: resolvedSources.filter((source) => input.ids.includes(source.id)),
+		(_db: D1Database, input: { userId: string; ids: ReadonlyArray<string> }) =>
+			Effect.sync(() =>
+				input.userId !== 'user-1'
+					? []
+					: resolvedSources.filter((source) => input.ids.includes(source.id)),
+			),
 	)
 	mockModule.listSavedPackagesByIds.mockImplementation(
-		async (
-			_db: D1Database,
-			input: { userId: string; packageIds: Array<string> },
-		) =>
-			(packages ?? [savedPackage()]).filter((row) =>
-				input.packageIds.includes(row.id),
+		(_db: D1Database, input: { userId: string; packageIds: Array<string> }) =>
+			Effect.sync(() =>
+				(packages ?? [savedPackage()]).filter((row) =>
+					input.packageIds.includes(row.id),
+				),
 			),
 	)
 	mockModule.checkPermission.mockImplementation(
@@ -186,19 +186,23 @@ const ids = (result: { sessions: Array<{ id: string }> }) =>
 
 test('repoListSessions defaults to active sessions for the signed-in user', async () => {
 	stubSources()
-	mockModule.listRepoSessionsByUser.mockResolvedValue([
-		createSession('session-active', { updated_at: '2026-04-28T00:03:00.000Z' }),
-		createSession('session-published', {
-			status: 'published',
-			updated_at: '2026-04-28T00:02:00.000Z',
-		}),
-		createSession('session-other-user', {
-			user_id: ownerIdFromStored('other-user'),
-			updated_at: '2026-04-28T00:01:00.000Z',
-		}),
-	])
+	mockModule.listRepoSessionsByUser.mockReturnValue(
+		Effect.succeed([
+			createSession('session-active', {
+				updated_at: '2026-04-28T00:03:00.000Z',
+			}),
+			createSession('session-published', {
+				status: 'published',
+				updated_at: '2026-04-28T00:02:00.000Z',
+			}),
+			createSession('session-other-user', {
+				user_id: ownerIdFromStored('other-user'),
+				updated_at: '2026-04-28T00:01:00.000Z',
+			}),
+		]),
+	)
 
-	const result = await listSessions()
+	const result = await runCapabilityEffect(listSessions())
 
 	expect(mockModule.listRepoSessionsByUser).toHaveBeenCalledWith(
 		expect.anything(),
@@ -217,13 +221,15 @@ test('repoListSessions defaults to active sessions for the signed-in user', asyn
 
 test('repoListSessions status all includes inactive sessions', async () => {
 	stubSources()
-	mockModule.listRepoSessionsByUser.mockResolvedValue([
-		createSession('session-active'),
-		createSession('session-published', { status: 'published' }),
-		createSession('session-discarded', { status: 'discarded' }),
-	])
+	mockModule.listRepoSessionsByUser.mockReturnValue(
+		Effect.succeed([
+			createSession('session-active'),
+			createSession('session-published', { status: 'published' }),
+			createSession('session-discarded', { status: 'discarded' }),
+		]),
+	)
 
-	const result = await listSessions({ status: 'all' })
+	const result = await runCapabilityEffect(listSessions({ status: 'all' }))
 
 	expect(result.sessions.map((session) => session.status)).toEqual([
 		'active',
@@ -235,13 +241,15 @@ test('repoListSessions status all includes inactive sessions', async () => {
 
 test('repoListSessions does not return rows for another user even if storage is malformed', async () => {
 	stubSources()
-	mockModule.listRepoSessionsByUser.mockResolvedValue([
-		createSession('session-other-user', {
-			user_id: ownerIdFromStored('other-user'),
-		}),
-	])
+	mockModule.listRepoSessionsByUser.mockReturnValue(
+		Effect.succeed([
+			createSession('session-other-user', {
+				user_id: ownerIdFromStored('other-user'),
+			}),
+		]),
+	)
 
-	expect((await listSessions()).sessions).toEqual([])
+	expect((await runCapabilityEffect(listSessions())).sessions).toEqual([])
 	expect(mockModule.listEntitySourcesByIdsForUser).toHaveBeenCalledWith(
 		expect.anything(),
 		{ userId: ownerIdFromStored('user-1'), ids: [] },
@@ -250,20 +258,26 @@ test('repoListSessions does not return rows for another user even if storage is 
 
 test('repoListSessions supports source_id narrowing and applies limit after dropping missing sources', async () => {
 	stubSources({ sources: [packageSource('source-2')] })
-	mockModule.listRepoSessionsBySource.mockResolvedValue([
-		createSession('session-source-new', {
-			source_id: 'source-2',
-			updated_at: '2026-04-28T00:02:00.000Z',
-		}),
-		createSession('session-source-old', {
-			source_id: 'source-2',
-			updated_at: '2026-04-28T00:01:00.000Z',
-		}),
-	])
+	mockModule.listRepoSessionsBySource.mockReturnValue(
+		Effect.succeed([
+			createSession('session-source-new', {
+				source_id: 'source-2',
+				updated_at: '2026-04-28T00:02:00.000Z',
+			}),
+			createSession('session-source-old', {
+				source_id: 'source-2',
+				updated_at: '2026-04-28T00:01:00.000Z',
+			}),
+		]),
+	)
 
-	expect(ids(await listSessions({ source_id: 'source-2', limit: 1 }))).toEqual([
-		'session-source-new',
-	])
+	expect(
+		ids(
+			await runCapabilityEffect(
+				listSessions({ source_id: 'source-2', limit: 1 }),
+			),
+		),
+	).toEqual(['session-source-new'])
 	expect(mockModule.listRepoSessionsBySource).toHaveBeenCalledWith(
 		expect.anything(),
 		{ userId: ownerIdFromStored('user-1'), sourceId: 'source-2' },
@@ -271,18 +285,22 @@ test('repoListSessions supports source_id narrowing and applies limit after drop
 	expect(mockModule.listRepoSessionsByUser).not.toHaveBeenCalled()
 
 	stubSources({ sources: [packageSource('source-1')] })
-	mockModule.listRepoSessionsByUser.mockResolvedValue([
-		createSession('session-missing-source', {
-			source_id: 'source-missing',
-			updated_at: '2026-04-28T00:03:00.000Z',
-		}),
-		createSession('session-valid', {
-			source_id: 'source-1',
-			updated_at: '2026-04-28T00:02:00.000Z',
-		}),
-	])
+	mockModule.listRepoSessionsByUser.mockReturnValue(
+		Effect.succeed([
+			createSession('session-missing-source', {
+				source_id: 'source-missing',
+				updated_at: '2026-04-28T00:03:00.000Z',
+			}),
+			createSession('session-valid', {
+				source_id: 'source-1',
+				updated_at: '2026-04-28T00:02:00.000Z',
+			}),
+		]),
+	)
 
-	expect(ids(await listSessions({ limit: 1 }))).toEqual(['session-valid'])
+	expect(ids(await runCapabilityEffect(listSessions({ limit: 1 })))).toEqual([
+		'session-valid',
+	])
 	expect(mockModule.listEntitySourcesByIdsForUser).toHaveBeenCalledTimes(1)
 	expect(mockModule.listEntitySourcesByIdsForUser).toHaveBeenCalledWith(
 		expect.anything(),
@@ -306,16 +324,20 @@ test('repoListSessions batch-loads sources and packages once for many sessions',
 		}),
 	)
 	stubSources({ sources, packages })
-	mockModule.listRepoSessionsByUser.mockResolvedValue(
-		sources.map((source, index) =>
-			createSession(`session-${index}`, {
-				source_id: source.id,
-				updated_at: `2026-04-28T00:${String(index).padStart(2, '0')}:00.000Z`,
-			}),
+	mockModule.listRepoSessionsByUser.mockReturnValue(
+		Effect.succeed(
+			sources.map((source, index) =>
+				createSession(`session-${index}`, {
+					source_id: source.id,
+					updated_at: `2026-04-28T00:${String(index).padStart(2, '0')}:00.000Z`,
+				}),
+			),
 		),
 	)
 
-	const result = await listSessions({ status: 'all', limit: 100 })
+	const result = await runCapabilityEffect(
+		listSessions({ status: 'all', limit: 100 }),
+	)
 
 	expect(result.sessions).toHaveLength(53)
 	expect(mockModule.listEntitySourcesByIdsForUser).toHaveBeenCalledTimes(1)
@@ -351,18 +373,22 @@ test('repoListSessions skips packages the caller cannot read and fills the limit
 		],
 		deniedPackageIds: ['package-denied'],
 	})
-	mockModule.listRepoSessionsByUser.mockResolvedValue([
-		createSession('session-denied', {
-			source_id: 'source-denied',
-			updated_at: '2026-04-28T00:02:00.000Z',
-		}),
-		createSession('session-allowed', {
-			source_id: 'source-allowed',
-			updated_at: '2026-04-28T00:01:00.000Z',
-		}),
-	])
+	mockModule.listRepoSessionsByUser.mockReturnValue(
+		Effect.succeed([
+			createSession('session-denied', {
+				source_id: 'source-denied',
+				updated_at: '2026-04-28T00:02:00.000Z',
+			}),
+			createSession('session-allowed', {
+				source_id: 'source-allowed',
+				updated_at: '2026-04-28T00:01:00.000Z',
+			}),
+		]),
+	)
 
-	expect(ids(await listSessions({ limit: 1 }))).toEqual(['session-allowed'])
+	expect(ids(await runCapabilityEffect(listSessions({ limit: 1 })))).toEqual([
+		'session-allowed',
+	])
 	expect(mockModule.checkPermission).toHaveBeenCalled()
 })
 
@@ -371,11 +397,11 @@ test('repoListSessions falls back to source resolved_target when the saved packa
 		sources: [packageSource('source-1', 'package-missing')],
 		packages: [],
 	})
-	mockModule.listRepoSessionsByUser.mockResolvedValue([
-		createSession('session-1'),
-	])
+	mockModule.listRepoSessionsByUser.mockReturnValue(
+		Effect.succeed([createSession('session-1')]),
+	)
 
-	const result = await listSessions()
+	const result = await runCapabilityEffect(listSessions())
 
 	expect(result.sessions[0]?.resolved_target).toEqual({
 		kind: 'source',
@@ -387,11 +413,13 @@ test('repoListSessions falls back to source resolved_target when the saved packa
 
 test('repoListSessions uses source resolved_target for non-package entity kinds', async () => {
 	stubSources({ sources: [repoSource('source-repo')], packages: [] })
-	mockModule.listRepoSessionsByUser.mockResolvedValue([
-		createSession('session-repo', { source_id: 'source-repo' }),
-	])
+	mockModule.listRepoSessionsByUser.mockReturnValue(
+		Effect.succeed([
+			createSession('session-repo', { source_id: 'source-repo' }),
+		]),
+	)
 
-	const result = await listSessions()
+	const result = await runCapabilityEffect(listSessions())
 
 	expect(mockModule.listSavedPackagesByIds).toHaveBeenCalledWith(
 		expect.anything(),

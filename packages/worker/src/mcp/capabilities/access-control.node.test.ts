@@ -1,8 +1,9 @@
 import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
+import { OutboundCallError } from '@kody-internal/shared/effect/outbound.ts'
 import { filesDomain } from './files/domain.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	featureFlagKeys,
@@ -30,18 +31,25 @@ import {
 import type { BuiltCapabilityRegistry } from './build-capability-registry.ts'
 import type { Capability } from './types.ts'
 import { everyFeatureFlag } from '#worker/test-support/feature-flag-map.ts'
+import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
+
+beforeEach(() => {
+	logAuditEventSpy.mockReturnValue(
+		Effect.succeed({ persisted: false, failedSinks: [] }),
+	)
+})
 
 const flagMocks = vi.hoisted(() => ({
 	getFeatureFlagEvaluationsForUser:
 		vi.fn<typeof FeatureFlagService.getFeatureFlagEvaluationsForUser>(),
 	recordFeatureFlagExposures: vi.fn<
 		typeof FeatureFlagExposure.recordFeatureFlagExposures
-	>(async () => undefined),
-	reportInfraHiccup: vi.fn(async (_report: unknown) => undefined),
+	>(() => Effect.void),
+	reportInfraHiccup: vi.fn((_report: unknown) => undefined),
 }))
 
 vi.mock('#worker/infra-hiccup-sentry.ts', () => ({
-	reportInfraHiccup: flagMocks.reportInfraHiccup,
+	captureInfraHiccup: flagMocks.reportInfraHiccup,
 }))
 
 vi.mock('#worker/feature-flags/service.ts', async (importOriginal) => {
@@ -50,7 +58,8 @@ vi.mock('#worker/feature-flags/service.ts', async (importOriginal) => {
 		...actual,
 		getFeatureFlagEvaluationsForUser: (
 			...args: Parameters<typeof actual.getFeatureFlagEvaluationsForUser>
-		) => flagMocks.getFeatureFlagEvaluationsForUser(...args),
+		) =>
+			Effect.suspend(() => flagMocks.getFeatureFlagEvaluationsForUser(...args)),
 	}
 })
 
@@ -421,7 +430,9 @@ test('one MCP request records flag exposures once and reuses the request evaluat
 	const evaluations = createEvaluations({ profiles: true })
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.recordFeatureFlagExposures.mockClear()
-	flagMocks.getFeatureFlagEvaluationsForUser.mockResolvedValue(evaluations)
+	flagMocks.getFeatureFlagEvaluationsForUser.mockReturnValue(
+		Effect.succeed(evaluations),
+	)
 
 	const env = createFlagResolveEnv(42)
 
@@ -486,13 +497,26 @@ test('one MCP request records flag exposures once and reuses the request evaluat
 	}
 })
 
+function failFlagRead(cause: Error) {
+	return Effect.fail(
+		new OutboundCallError({
+			operation: 'feature-flags.service.getFeatureFlagEvaluationsForUser.all',
+			reason: 'failed',
+			message: cause.message,
+			cause,
+		}),
+	)
+}
+
 test('flag evaluation failure fails closed, skips exposures, and is not cached', async () => {
 	const stableUserId = testStableUserIdFromEmail('flag-eval-fail@example.com')
 	const env = createFlagResolveEnv(7)
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.recordFeatureFlagExposures.mockClear()
 	const d1Error = new Error('d1 down')
-	flagMocks.getFeatureFlagEvaluationsForUser.mockRejectedValue(d1Error)
+	flagMocks.getFeatureFlagEvaluationsForUser.mockReturnValue(
+		failFlagRead(d1Error),
+	)
 	const caller = () =>
 		createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
@@ -548,8 +572,8 @@ test('an overloaded D1 flag read is retried and the call proceeds', async () => 
 	const env = createFlagResolveEnv(8)
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.getFeatureFlagEvaluationsForUser
-		.mockRejectedValueOnce(d1OverloadedError())
-		.mockResolvedValueOnce(createEvaluations({ profiles: true }))
+		.mockReturnValueOnce(failFlagRead(d1OverloadedError()))
+		.mockReturnValueOnce(Effect.succeed(createEvaluations({ profiles: true })))
 
 	const context = flagCaller('flag-overload-once@example.com')
 	const flags = await runCapabilityEffect(
@@ -568,7 +592,9 @@ test('persistent D1 overload refuses as a transient d1 hiccup, not a generic fai
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.reportInfraHiccup.mockClear()
 	const overloaded = d1OverloadedError()
-	flagMocks.getFeatureFlagEvaluationsForUser.mockRejectedValue(overloaded)
+	flagMocks.getFeatureFlagEvaluationsForUser.mockReturnValue(
+		failFlagRead(overloaded),
+	)
 
 	const context = flagCaller('flag-overload-persistent@example.com')
 	const failure = await runCapabilityEffect(
@@ -605,8 +631,8 @@ test('an overloaded flag user lookup is retried too', async () => {
 		},
 	} as unknown as Env
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
-	flagMocks.getFeatureFlagEvaluationsForUser.mockResolvedValue(
-		createEvaluations({ profiles: true }),
+	flagMocks.getFeatureFlagEvaluationsForUser.mockReturnValue(
+		Effect.succeed(createEvaluations({ profiles: true })),
 	)
 
 	const context = flagCaller('flag-user-overload@example.com')
@@ -624,7 +650,9 @@ test('non-transient flag failures are not retried and stay a generic error', asy
 	const badSql = new Error(
 		'D1_ERROR: no such table: feature_flags: SQLITE_ERROR',
 	)
-	flagMocks.getFeatureFlagEvaluationsForUser.mockRejectedValue(badSql)
+	flagMocks.getFeatureFlagEvaluationsForUser.mockReturnValue(
+		failFlagRead(badSql),
+	)
 
 	const context = flagCaller('flag-bad-sql@example.com')
 	const failure = await runCapabilityEffect(
@@ -672,8 +700,8 @@ test('an unresolved flag user is not cached across requests', async () => {
 	} as unknown as Env
 	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
 	flagMocks.recordFeatureFlagExposures.mockClear()
-	flagMocks.getFeatureFlagEvaluationsForUser.mockResolvedValue(
-		createEvaluations({ profiles: true }),
+	flagMocks.getFeatureFlagEvaluationsForUser.mockReturnValue(
+		Effect.succeed(createEvaluations({ profiles: true })),
 	)
 	const caller = () =>
 		createMcpCallerContext({

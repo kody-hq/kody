@@ -1,4 +1,4 @@
-import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -136,7 +136,7 @@ function createHarness(callerRoles: Array<string> = ['admin']) {
 		const definition = getDeadLetterQueue(queue)
 		if (!definition) throw new Error(`unknown fixture queue ${queue}`)
 		const acks: Array<string> = []
-		await Effect.runPromise(
+		await runCapabilityEffect(
 			handleDeadLetterQueueBatch(
 				{
 					queue,
@@ -220,7 +220,7 @@ test('the DLQ consumer reports park failures to Sentry with queue, message id, a
 	if (!definition) throw new Error('missing fixture queue')
 	const retry = vi.fn()
 	const ack = vi.fn()
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		handleDeadLetterQueueBatch(
 			{
 				queue: feedbackDlq,
@@ -280,7 +280,7 @@ test('admins list depth, peek redacted metadata, replay, ack, and confirmed purg
 	await t.park(feedbackDlq, [{ id: 'msg-fixture-a', body: secretBody }])
 	await t.park(emailDlq, [{ id: 'msg-fixture-email', body: { kind: 'x' } }])
 
-	const list = await Effect.runPromise(
+	const list = await runCapabilityEffect(
 		adminDeadLetterQueueListCapability.handler({}, t.ctx),
 	)
 	expect(list.queues.map((queue) => queue.queue)).toEqual(deadLetterQueueNames)
@@ -299,7 +299,7 @@ test('admins list depth, peek redacted metadata, replay, ack, and confirmed purg
 		replay_supported: false,
 	})
 
-	const firstPage = await Effect.runPromise(
+	const firstPage = await runCapabilityEffect(
 		adminDeadLetterQueuePeekCapability.handler(
 			{ queue: feedbackDlq, limit: 2 },
 			t.ctx,
@@ -329,7 +329,7 @@ test('admins list depth, peek redacted metadata, replay, ack, and confirmed purg
 		/user-authored text|fixture-token-value|fixture-session/,
 	)
 	expect(firstPage.next_cursor).toEqual(expect.any(String))
-	const secondPage = await Effect.runPromise(
+	const secondPage = await runCapabilityEffect(
 		adminDeadLetterQueuePeekCapability.handler(
 			{ queue: feedbackDlq, limit: 2, cursor: firstPage.next_cursor ?? '' },
 			t.ctx,
@@ -341,7 +341,7 @@ test('admins list depth, peek redacted metadata, replay, ack, and confirmed purg
 	expect(secondPage.next_cursor).toBeNull()
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminDeadLetterQueueReplayCapability.handler(
 				{ queue: feedbackDlq, message_id: 'msg-fixture-a' },
 				t.ctx,
@@ -356,7 +356,7 @@ test('admins list depth, peek redacted metadata, replay, ack, and confirmed purg
 	expect(t.send).toHaveBeenCalledWith(secretBody, { contentType: 'json' })
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminDeadLetterQueueReplayCapability.handler(
 				{ queue: emailDlq, message_id: 'msg-fixture-email' },
 				t.ctx,
@@ -365,7 +365,7 @@ test('admins list depth, peek redacted metadata, replay, ack, and confirmed purg
 	).rejects.toThrow(/Replay is unsupported for queue=kody-email-delivery-dlq/)
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminDeadLetterQueueAckCapability.handler(
 				{ queue: feedbackDlq, message_id: 'msg-fixture-b' },
 				t.ctx,
@@ -377,7 +377,7 @@ test('admins list depth, peek redacted metadata, replay, ack, and confirmed purg
 		outcome: 'acked',
 	})
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminDeadLetterQueueAckCapability.handler(
 				{ queue: feedbackDlq, message_id: 'msg-fixture-b' },
 				t.ctx,
@@ -386,7 +386,7 @@ test('admins list depth, peek redacted metadata, replay, ack, and confirmed purg
 	).rejects.toThrow('Dead-letter message not found')
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminDeadLetterQueuePurgeCapability.handler(
 				{ queue: feedbackDlq, confirm: emailDlq },
 				t.ctx,
@@ -394,7 +394,7 @@ test('admins list depth, peek redacted metadata, replay, ack, and confirmed purg
 		),
 	).rejects.toThrow('confirm must equal the queue name exactly')
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminDeadLetterQueuePurgeCapability.handler(
 				{ queue: feedbackDlq, confirm: feedbackDlq },
 				t.ctx,
@@ -407,7 +407,7 @@ test('admins list depth, peek redacted metadata, replay, ack, and confirmed purg
 		remaining_count: 0,
 		outcome: 'purged',
 	})
-	const after = await Effect.runPromise(
+	const after = await runCapabilityEffect(
 		adminDeadLetterQueueListCapability.handler({}, t.ctx),
 	)
 	expect(after.queues.find((queue) => queue.queue === feedbackDlq)?.depth).toBe(
@@ -469,7 +469,7 @@ test('a failed replay send keeps the message parked and reports to Sentry', asyn
 	])
 	t.send.mockRejectedValueOnce(new Error('queue send failed'))
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminDeadLetterQueueReplayCapability.handler(
 				{ queue: feedbackDlq, message_id: 'msg-fixture-send' },
 				t.ctx,
@@ -484,7 +484,7 @@ test('a failed replay send keeps the message parked and reports to Sentry', asyn
 		messageId: 'msg-fixture-send',
 		attempts: 4,
 	})
-	const peek = await Effect.runPromise(
+	const peek = await runCapabilityEffect(
 		adminDeadLetterQueuePeekCapability.handler(
 			{ queue: feedbackDlq, message_id: 'msg-fixture-send' },
 			t.ctx,
@@ -500,7 +500,7 @@ test('scheduled-dispatch DLQ replays through the jobs worker', async () => {
 	await t.park('kody-scheduled-dispatch-dlq', [
 		{ id: 'msg-fixture-lane', body },
 	])
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		adminDeadLetterQueueReplayCapability.handler(
 			{ queue: 'kody-scheduled-dispatch-dlq', message_id: 'msg-fixture-lane' },
 			t.ctx,
@@ -518,25 +518,25 @@ test('non-admins cannot list, peek, replay, ack, or purge dead-letter queues', a
 		message_id: 'msg-fixture-guard',
 	} as const
 	await expect(
-		Effect.runPromise(adminDeadLetterQueueListCapability.handler({}, t.ctx)),
+		runCapabilityEffect(adminDeadLetterQueueListCapability.handler({}, t.ctx)),
 	).rejects.toThrow(/admin/i)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminDeadLetterQueuePeekCapability.handler({ queue: feedbackDlq }, t.ctx),
 		),
 	).rejects.toThrow(/admin/i)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminDeadLetterQueueReplayCapability.handler(message, t.ctx),
 		),
 	).rejects.toThrow(/admin/i)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminDeadLetterQueueAckCapability.handler(message, t.ctx),
 		),
 	).rejects.toThrow(/admin/i)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminDeadLetterQueuePurgeCapability.handler(
 				{ queue: feedbackDlq, confirm: feedbackDlq },
 				t.ctx,
@@ -560,7 +560,7 @@ test('purge deletes a bounded oldest-first batch and reports what remains', asyn
 		{ id: 'msg-fixture-3', body: { feedbackId: 'feedback-fixture-3' } },
 	])
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			purgeParkedDeadLetterMessages(t.ctx.env.APP_DB, {
 				deadLetterQueue: queue,
 				limit: 2,
@@ -571,7 +571,7 @@ test('purge deletes a bounded oldest-first batch and reports what remains', asyn
 		remainingCount: 1,
 	})
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			purgeParkedDeadLetterMessages(t.ctx.env.APP_DB, {
 				deadLetterQueue: queue,
 				limit: 2,

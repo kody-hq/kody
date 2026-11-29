@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -134,10 +136,12 @@ const userEmail = 'repo-create@test.invalid'
 const stableUserId = testStableUserIdFromEmail(userEmail)
 
 test('repoCreate creates within entitlement, rejects duplicates, and gates side effects at the repos ceiling', async () => {
-	mockModule.ensureEntitySource.mockResolvedValue({
-		id: 'source-1',
-		repo_id: 'repo-artifacts-1',
-	})
+	mockModule.ensureEntitySource.mockReturnValue(
+		Effect.succeed({
+			id: 'source-1',
+			repo_id: 'repo-artifacts-1',
+		}),
+	)
 	const db = createDatabase({
 		users: [{ email: userEmail, plan: 'free', stable_user_id: stableUserId }],
 	})
@@ -154,9 +158,11 @@ test('repoCreate creates within entitlement, rejects duplicates, and gates side 
 			baseUrl: 'https://kody.test',
 		}),
 	}
-	const result = await repoCreateCapability.handler(
-		{ name: 'notes', description: 'scratch notes' },
-		ctx,
+	const result = await runCapabilityEffect(
+		repoCreateCapability.handler(
+			{ name: 'notes', description: 'scratch notes' },
+			ctx,
+		),
 	)
 	expect(result.name).toBe('notes')
 	expect(result.source_id).toBe('source-1')
@@ -168,7 +174,7 @@ test('repoCreate creates within entitlement, rejects duplicates, and gates side 
 	)
 
 	await expect(
-		repoCreateCapability.handler({ name: 'notes' }, ctx),
+		runCapabilityEffect(repoCreateCapability.handler({ name: 'notes' }, ctx)),
 	).rejects.toThrow(McpCallerError)
 
 	const limit = planLimits.free.maxRepos
@@ -196,7 +202,9 @@ test('repoCreate creates within entitlement, rejects duplicates, and gates side 
 		}),
 	}
 	await expect(
-		repoCreateCapability.handler({ name: 'another' }, ceilingCtx),
+		runCapabilityEffect(
+			repoCreateCapability.handler({ name: 'another' }, ceilingCtx),
+		),
 	).rejects.toSatisfy((error: unknown) => {
 		expect(isEntitlementLimitError(error)).toBe(true)
 		if (isEntitlementLimitError(error)) {

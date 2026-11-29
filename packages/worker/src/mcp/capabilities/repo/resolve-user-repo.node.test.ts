@@ -51,12 +51,12 @@ const source = {
 
 function resetMocks() {
 	for (const fn of Object.values(mockModule)) fn.mockReset()
-	mockModule.getEntitySourceByEntity.mockResolvedValue(source)
+	mockModule.getEntitySourceByEntity.mockReturnValue(Effect.succeed(source))
 }
 
 test('resolveOwnedUserRepo resolves names and prefers matching ids', async () => {
 	resetMocks()
-	mockModule.getUserRepoByName.mockResolvedValue(userRepo)
+	mockModule.getUserRepoByName.mockReturnValue(Effect.succeed(userRepo))
 	const byName = await Effect.runPromise(
 		resolveOwnedUserRepo({
 			db,
@@ -69,7 +69,7 @@ test('resolveOwnedUserRepo resolves names and prefers matching ids', async () =>
 	expect(mockModule.getUserRepoById).not.toHaveBeenCalled()
 
 	resetMocks()
-	mockModule.getUserRepoById.mockResolvedValue(userRepo)
+	mockModule.getUserRepoById.mockReturnValue(Effect.succeed(userRepo))
 	const byIdResult = await Effect.runPromise(
 		resolveOwnedUserRepo({
 			db,
@@ -82,8 +82,10 @@ test('resolveOwnedUserRepo resolves names and prefers matching ids', async () =>
 
 	resetMocks()
 	const conflictingIdResult = { ...userRepo, name: 'other' }
-	mockModule.getUserRepoById.mockResolvedValue(conflictingIdResult)
-	mockModule.getUserRepoByName.mockResolvedValue(userRepo)
+	mockModule.getUserRepoById.mockReturnValue(
+		Effect.succeed(conflictingIdResult),
+	)
+	mockModule.getUserRepoByName.mockReturnValue(Effect.succeed(userRepo))
 	const preferred = await Effect.runPromise(
 		resolveOwnedUserRepo({
 			db,
@@ -111,8 +113,8 @@ test('resolveOwnedUserRepo validates identifiers and reports missing repos', asy
 	).rejects.toThrow(/exactly one/)
 
 	resetMocks()
-	mockModule.getUserRepoById.mockResolvedValue(null)
-	mockModule.getUserRepoByName.mockResolvedValue(null)
+	mockModule.getUserRepoById.mockReturnValue(Effect.succeed(null))
+	mockModule.getUserRepoByName.mockReturnValue(Effect.succeed(null))
 	await expect(
 		Effect.runPromise(
 			resolveOwnedUserRepo({ db, userId, args: { repo_id: 'missing' } }),

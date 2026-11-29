@@ -58,13 +58,17 @@ const listFor = Effect.fn('meta.experiments.listFor')(function* (
 	orgId: string,
 ) {
 	const base = ctx.callerContext.baseUrl
-	return (yield* listSelfServeExperimentsForUser(ctx.env.APP_DB, userId, orgId)).map((experiment) => ({
+	return (yield* listSelfServeExperimentsForUser(
+		ctx.env.APP_DB,
+		userId,
+		orgId,
+	)).map((experiment) => ({
 		id: experiment.id,
 		title: experiment.title,
 		summary: experiment.summary,
 		stage: experiment.stage,
 		enabled: experiment.enabled,
-		choice: experiment.choice,
+		choice: experiment.choice as z.infer<typeof experimentSchema>['choice'],
 		docs_url: new URL(experiment.docsPath, base).href,
 		manage_url: new URL('/account/experiments', base).href,
 	}))
@@ -139,12 +143,15 @@ export const experimentSetCapability = defineDomainCapability(
 		handler(args, ctx: CapabilityContext) {
 			return Effect.gen(function* () {
 				const { request, userId } = yield* requirePerson(ctx)
-				const definition = yield* setSelfServeExperimentForUser(ctx.env.APP_DB, {
+				const definition = yield* setSelfServeExperimentForUser(
+					ctx.env.APP_DB,
+					{
 						userId,
 						id: args.experiment,
 						enabled: args.enabled,
-					})
-				void logAuditEvent({
+					},
+				)
+				yield* logAuditEvent({
 					db: auditDatabaseFromEnv(ctx.env),
 					category: 'account',
 					action: args.enabled
@@ -154,7 +161,7 @@ export const experimentSetCapability = defineDomainCapability(
 					email: requireMcpUser(ctx.callerContext).email,
 					path: '/mcp',
 					reason: `key=${definition.flagKey}`,
-				})
+				}).pipe(Effect.ignore, Effect.forkDetach({ startImmediately: true }))
 				const state = (yield* listFor(ctx, userId, request.org.id)).find(
 					(experiment) => experiment.id === args.experiment,
 				)

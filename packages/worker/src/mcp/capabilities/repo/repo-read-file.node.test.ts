@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -58,9 +59,11 @@ test('repoReadFile focuses # line and heading anchors and rejects missing ones',
 	})
 	mocks.repoSessionRpc.mockReturnValue({ readFile })
 
-	const line = await repoReadFileCapability.handler(
-		{ session_id: 'session-1', path: 'src/file.ts#L165' },
-		createContext(),
+	const line = await runCapabilityEffect(
+		repoReadFileCapability.handler(
+			{ session_id: 'session-1', path: 'src/file.ts#L165' },
+			createContext(),
+		),
 	)
 	expect(readFile).toHaveBeenCalledWith(
 		expect.objectContaining({ path: 'src/file.ts' }),
@@ -71,9 +74,11 @@ test('repoReadFile focuses # line and heading anchors and rejects missing ones',
 	expect(line.content).not.toContain('144|line 144')
 	expect(line.content).not.toBe(source)
 
-	const heading = await repoReadFileCapability.handler(
-		{ session_id: 'session-1', path: 'README.md#export-jsdoc' },
-		createContext(),
+	const heading = await runCapabilityEffect(
+		repoReadFileCapability.handler(
+			{ session_id: 'session-1', path: 'README.md#export-jsdoc' },
+			createContext(),
+		),
 	)
 	expect(heading.anchor).toMatchObject({
 		kind: 'heading',
@@ -82,21 +87,23 @@ test('repoReadFile focuses # line and heading anchors and rejects missing ones',
 	expect(heading.content).toContain('How to document an export.')
 	expect(heading.content).not.toContain('What the package does.')
 
-	const whole = await repoReadFileCapability.handler(
-		{ session_id: 'session-1', path: 'src/file.ts' },
-		createContext(),
+	const whole = await runCapabilityEffect(
+		repoReadFileCapability.handler(
+			{ session_id: 'session-1', path: 'src/file.ts' },
+			createContext(),
+		),
 	)
 	expect(whole).toEqual({ path: 'src/file.ts', content: source })
 
-	const missingLine = await repoReadFileCapability
-		.handler(
+	const missingLine = await runCapabilityEffect(
+		repoReadFileCapability.handler(
 			{ session_id: 'session-1', path: 'src/file.ts#L999' },
 			createContext(),
-		)
-		.then(
-			() => null,
-			(error: unknown) => error,
-		)
+		),
+	).then(
+		() => null,
+		(error: unknown) => error,
+	)
 	expect(missingLine).toBeInstanceOf(McpCallerError)
 	expect((missingLine as Error).message).toMatch(/past the end/)
 })
@@ -110,12 +117,15 @@ test('repoReadFile rewraps a folder path as a caller error (KODY-CA)', async () 
 		}),
 	})
 
-	const error = await repoReadFileCapability
-		.handler({ session_id: 'session-1', path: 'src' }, createContext())
-		.then(
-			() => null,
-			(caught: unknown) => caught,
-		)
+	const error = await runCapabilityEffect(
+		repoReadFileCapability.handler(
+			{ session_id: 'session-1', path: 'src' },
+			createContext(),
+		),
+	).then(
+		() => null,
+		(caught: unknown) => caught,
+	)
 	expect(error).toBeInstanceOf(McpCallerError)
 	expect((error as Error).message).toBe(directoryMessage)
 })
@@ -131,12 +141,15 @@ test('repoReadFile rewraps a nested directory-target cause as a caller error', a
 		}),
 	})
 
-	const error = await repoReadFileCapability
-		.handler({ session_id: 'session-1', path: 'src' }, createContext())
-		.then(
-			() => null,
-			(caught: unknown) => caught,
-		)
+	const error = await runCapabilityEffect(
+		repoReadFileCapability.handler(
+			{ session_id: 'session-1', path: 'src' },
+			createContext(),
+		),
+	).then(
+		() => null,
+		(caught: unknown) => caught,
+	)
 	expect(error).toBeInstanceOf(McpCallerError)
 	expect((error as Error).message).toBe(directoryMessage)
 })
@@ -148,12 +161,15 @@ test('repoReadFile maps a raw shell EISDIR to the directory-target caller error'
 		}),
 	})
 
-	const error = await repoReadFileCapability
-		.handler({ session_id: 'session-1', path: 'src' }, createContext())
-		.then(
-			() => null,
-			(caught: unknown) => caught,
-		)
+	const error = await runCapabilityEffect(
+		repoReadFileCapability.handler(
+			{ session_id: 'session-1', path: 'src' },
+			createContext(),
+		),
+	).then(
+		() => null,
+		(caught: unknown) => caught,
+	)
 	expect(error).toBeInstanceOf(McpCallerError)
 	expect((error as Error).message).toBe(
 		'repo session read target "src" is a directory. Pass a file path (for example src/index.ts), or use repoTree to list the folder.',
@@ -167,12 +183,15 @@ test('repoReadFile leaves other read failures platform-visible', async () => {
 		}),
 	})
 
-	const error = await repoReadFileCapability
-		.handler({ session_id: 'session-1', path: 'src/index.ts' }, createContext())
-		.then(
-			() => null,
-			(caught: unknown) => caught,
-		)
+	const error = await runCapabilityEffect(
+		repoReadFileCapability.handler(
+			{ session_id: 'session-1', path: 'src/index.ts' },
+			createContext(),
+		),
+	).then(
+		() => null,
+		(caught: unknown) => caught,
+	)
 	expect(error).toBeInstanceOf(Error)
 	expect(error).not.toBeInstanceOf(McpCallerError)
 })
@@ -189,9 +208,11 @@ test('repoReadFile still returns the file when skill-read analytics fail', async
 	mocks.repoSessionRpc.mockReturnValue({ readFile })
 
 	await expect(
-		repoReadFileCapability.handler(
-			{ session_id: 'session-1', path: './skills/example/notes.md' },
-			createContext(),
+		runCapabilityEffect(
+			repoReadFileCapability.handler(
+				{ session_id: 'session-1', path: './skills/example/notes.md' },
+				createContext(),
+			),
 		),
 	).resolves.toMatchObject({ content: 'notes' })
 	expect(warn).toHaveBeenCalledWith(

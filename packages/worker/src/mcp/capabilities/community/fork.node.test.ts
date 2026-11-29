@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -53,19 +54,21 @@ function createContext(user: { personalOrgId?: string }) {
 test('communityFork stores the fork under the personal org when it differs from the person id', async () => {
 	mocks.forkCommunityListing.mockReset()
 	mocks.authorizePackageCreate.mockReset()
-	mocks.authorizePackageCreate.mockResolvedValue(undefined)
-	mocks.forkCommunityListing.mockResolvedValue({
-		forkId: 'fork-1',
-		packageId: 'pkg-1',
-		sourceId: 'source-1',
-		targetKodyId: 'google',
-		targetName: '@adwin/google',
-		originCommit: 'commit-1',
-		crossScopeReferences: [],
-		leftoverOriginReferences: [],
-		filesCount: 3,
-		files: {},
-	})
+	mocks.authorizePackageCreate.mockReturnValue(Effect.succeed(undefined))
+	mocks.forkCommunityListing.mockReturnValue(
+		Effect.succeed({
+			forkId: 'fork-1',
+			packageId: 'pkg-1',
+			sourceId: 'source-1',
+			targetKodyId: 'google',
+			targetName: '@adwin/google',
+			originCommit: 'commit-1',
+			crossScopeReferences: [],
+			leftoverOriginReferences: [],
+			filesCount: 3,
+			files: {},
+		}),
+	)
 	// New signups mint a personal org id distinct from the person id
 	// (#3053). The fork must land in the org that packageList and
 	// repoOpenSession read, not under the person id.
@@ -91,19 +94,21 @@ test('communityFork stores the fork under the personal org when it differs from 
 test('communityFork keeps legacy equal-id personal orgs working', async () => {
 	mocks.forkCommunityListing.mockReset()
 	mocks.authorizePackageCreate.mockReset()
-	mocks.authorizePackageCreate.mockResolvedValue(undefined)
-	mocks.forkCommunityListing.mockResolvedValue({
-		forkId: 'fork-1',
-		packageId: 'pkg-1',
-		sourceId: 'source-1',
-		targetKodyId: 'google',
-		targetName: '@adwin/google',
-		originCommit: 'commit-1',
-		crossScopeReferences: [],
-		leftoverOriginReferences: [],
-		filesCount: 3,
-		files: {},
-	})
+	mocks.authorizePackageCreate.mockReturnValue(Effect.succeed(undefined))
+	mocks.forkCommunityListing.mockReturnValue(
+		Effect.succeed({
+			forkId: 'fork-1',
+			packageId: 'pkg-1',
+			sourceId: 'source-1',
+			targetKodyId: 'google',
+			targetName: '@adwin/google',
+			originCommit: 'commit-1',
+			crossScopeReferences: [],
+			leftoverOriginReferences: [],
+			filesCount: 3,
+			files: {},
+		}),
+	)
 	await runCapabilityEffect(
 		communityForkCapability.handler(
 			{ listing_id: 'listing-1' },
@@ -124,21 +129,23 @@ test('communityFork keeps legacy equal-id personal orgs working', async () => {
 test('communityFork returns an existing fork with already_forked and a message', async () => {
 	mocks.forkCommunityListing.mockReset()
 	mocks.authorizePackageCreate.mockReset()
-	mocks.authorizePackageCreate.mockResolvedValue(undefined)
-	mocks.forkCommunityListing.mockResolvedValue({
-		forkId: 'fork-1',
-		packageId: 'pkg-1',
-		sourceId: 'source-1',
-		targetKodyId: 'google',
-		targetName: '@adwin/google',
-		originCommit: 'commit-1',
-		crossScopeReferences: [],
-		leftoverOriginReferences: [],
-		filesCount: 0,
-		files: {},
-		alreadyForked: true,
-		message: 'You already forked this listing as "@adwin/google".',
-	})
+	mocks.authorizePackageCreate.mockReturnValue(Effect.succeed(undefined))
+	mocks.forkCommunityListing.mockReturnValue(
+		Effect.succeed({
+			forkId: 'fork-1',
+			packageId: 'pkg-1',
+			sourceId: 'source-1',
+			targetKodyId: 'google',
+			targetName: '@adwin/google',
+			originCommit: 'commit-1',
+			crossScopeReferences: [],
+			leftoverOriginReferences: [],
+			filesCount: 0,
+			files: {},
+			alreadyForked: true,
+			message: 'You already forked this listing as "@adwin/google".',
+		}),
+	)
 	const result = await runCapabilityEffect(
 		communityForkCapability.handler(
 			{ listing_id: 'listing-1' },
@@ -158,18 +165,20 @@ test('communityFork returns an existing fork with already_forked and a message',
 		line: 4,
 		snippet: "const scope = '\\u0040owner/google'",
 	}
-	mocks.forkCommunityListing.mockResolvedValue({
-		forkId: 'fork-2',
-		packageId: 'pkg-2',
-		sourceId: 'source-2',
-		targetKodyId: 'google-2',
-		targetName: '@adwin/google-2',
-		originCommit: 'commit-1',
-		crossScopeReferences: [],
-		leftoverOriginReferences: [leftover],
-		filesCount: 3,
-		files: {},
-	})
+	mocks.forkCommunityListing.mockReturnValue(
+		Effect.succeed({
+			forkId: 'fork-2',
+			packageId: 'pkg-2',
+			sourceId: 'source-2',
+			targetKodyId: 'google-2',
+			targetName: '@adwin/google-2',
+			originCommit: 'commit-1',
+			crossScopeReferences: [],
+			leftoverOriginReferences: [leftover],
+			filesCount: 3,
+			files: {},
+		}),
+	)
 	expect(
 		await runCapabilityEffect(
 			communityForkCapability.handler(

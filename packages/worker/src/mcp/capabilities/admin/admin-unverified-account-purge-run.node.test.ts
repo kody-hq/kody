@@ -1,5 +1,4 @@
-import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -94,7 +93,7 @@ test('adminUnverifiedAccountPurgeRun is admin-only and validates batchSize', asy
 	const { db } = createAppDb()
 	const env = createSuccessfulDeletionEnv(db) as Env
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminUnverifiedAccountPurgeRunCapability.handler(
 				{ dryRun: true },
 				createContext(['user'], env),
@@ -111,7 +110,7 @@ test('adminUnverifiedAccountPurgeRun is admin-only and validates batchSize', asy
 	)
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminUnverifiedAccountPurgeRunCapability.handler(
 				{ batchSize: 0 },
 				createContext(['admin'], env),
@@ -119,7 +118,7 @@ test('adminUnverifiedAccountPurgeRun is admin-only and validates batchSize', asy
 		),
 	).rejects.toThrow(/batchSize/)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminUnverifiedAccountPurgeRunCapability.handler(
 				{ batchSize: 21 },
 				createContext(['admin'], env),
@@ -147,7 +146,7 @@ test('adminUnverifiedAccountPurgeRun dryRun lists the claim page without claimin
 	})
 	const ctx = createContext(['admin'], createSuccessfulDeletionEnv(db) as Env)
 
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminUnverifiedAccountPurgeRunCapability.handler({ dryRun: true }, ctx),
 	)
 
@@ -177,7 +176,7 @@ test('adminUnverifiedAccountPurgeRun dryRun lists the claim page without claimin
 		}),
 	)
 
-	const limited = await Effect.runPromise(
+	const limited = await runCapabilityEffect(
 		adminUnverifiedAccountPurgeRunCapability.handler(
 			{ dryRun: true, batchSize: 1 },
 			ctx,
@@ -199,7 +198,7 @@ test('adminUnverifiedAccountPurgeRun surfaces a failing delete per account and r
 	const env = createSuccessfulDeletionEnv(withFailingMemoryInventory(db)) as Env
 	const ctx = createContext(['admin'], env)
 
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminUnverifiedAccountPurgeRunCapability.handler({}, ctx),
 	)
 
@@ -266,7 +265,7 @@ test('adminUnverifiedAccountPurgeRun purges eligible accounts and reports them b
 	})
 	const ctx = createContext(['admin'], createSuccessfulDeletionEnv(db) as Env)
 
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminUnverifiedAccountPurgeRunCapability.handler({ batchSize: 5 }, ctx),
 	)
 

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { z } from 'zod'
@@ -27,9 +28,9 @@ async function expectParseInputCallerError(args: {
 	input: Record<string, unknown>
 }) {
 	const logSpy = vi.spyOn(observability, 'logMcpEvent')
-	const error = await args.capability
-		.handler(args.input, createCapabilityContext())
-		.catch((caught: unknown) => caught)
+	const error = await runCapabilityEffect<unknown, unknown>(
+		args.capability.handler(args.input, createCapabilityContext()),
+	).catch((caught: unknown) => caught)
 
 	const failure = logSpy.mock.calls
 		.map(([event]) => event)

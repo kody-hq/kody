@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import { apiOperations } from '#worker/open-api/operations.ts'
@@ -6,7 +7,7 @@ import { buildPackageTestHints } from '#worker/package-registry/package-test-hin
 const oldName = /package[-_ ]?app[-_ ]?fetch|packages\/app-fetch/i
 
 test('appFetch and appList are the only names for calling apps', async () => {
-	const registry = await getStaticRegistry()
+	const registry = await runCapabilityEffect(getStaticRegistry())
 	const capabilityNames = Object.keys(registry.capabilitySpecs)
 	expect(capabilityNames).toContain('appFetch')
 	expect(capabilityNames).toContain('appList')

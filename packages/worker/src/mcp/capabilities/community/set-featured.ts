@@ -1,6 +1,4 @@
-// effect-edge: admin audit callback returns a Promise. Remove when: admin audit callback accepts Effect.
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { setCommunityListingFeatured } from '#worker/community/service.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -52,30 +50,27 @@ export const communitySetFeaturedCapability = defineDomainCapability(
 			return Effect.gen(function* () {
 				requireMcpUser(ctx.callerContext)
 				return yield* auditAdminCapabilityInvocation(
-						ctx,
-						'communitySetFeatured',
-						() =>
-							runEdge(
-								Effect.gen(function* () {
-									const listing = yield* setCommunityListingFeatured({
-												env: ctx.env,
-												listingId: args.listing_id,
-												featured: args.featured,
-											})
-									return {
-										listing_id: listing.id,
-										name: listing.name,
-										status: listing.status,
-										featured: listing.featured,
-										featured_at: listing.featuredAt,
-									}
-								}),
-							),
-						{
-							successReason: (result) =>
-								`listing_id=${result.listing_id};featured=${result.featured}`,
-						},
-					)
+					ctx,
+					'communitySetFeatured',
+					Effect.gen(function* () {
+						const listing = yield* setCommunityListingFeatured({
+							env: ctx.env,
+							listingId: args.listing_id,
+							featured: args.featured,
+						})
+						return {
+							listing_id: listing.id,
+							name: listing.name,
+							status: listing.status,
+							featured: listing.featured,
+							featured_at: listing.featuredAt,
+						}
+					}),
+					{
+						successReason: (result) =>
+							`listing_id=${result.listing_id};featured=${result.featured}`,
+					},
+				)
 			})
 		},
 	},

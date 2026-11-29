@@ -1,4 +1,3 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
@@ -6,7 +5,6 @@ import type {
 import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { assertProfileCanPublishImports } from '#worker/profiles/publish-imports.ts'
 import {
 	optionalOrgAuditWriter,
@@ -269,9 +267,9 @@ const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
 		catch: (error) => error,
 	})
 	const owner = yield* resolvePackageOwnerContext(ctx.env, {
-			user,
-			request: requireMcpRequest(ctx.callerContext),
-		})
+		user,
+		request: requireMcpRequest(ctx.callerContext),
+	})
 	let files = normalizeFiles(args.files)
 	let packageJsonContent = files['package.json']
 	if (!packageJsonContent) {
@@ -288,20 +286,20 @@ const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
 	let existing =
 		package_id !== undefined
 			? yield* getSavedPackageById(ctx.env.APP_DB, {
-						userId: owner.ownerUserId,
-						packageId: package_id,
-					})
+					userId: owner.ownerUserId,
+					packageId: package_id,
+				})
 			: yield* resolveSavedPackageRef(ctx.env.APP_DB, {
-						userId: owner.ownerUserId,
-						ref: lookupManifest.kody.id,
-						match: 'slug',
-					})
+					userId: owner.ownerUserId,
+					ref: lookupManifest.kody.id,
+					match: 'slug',
+				})
 	if (!existing && package_id !== undefined) {
 		const byKodyId = yield* resolveSavedPackageRef(ctx.env.APP_DB, {
-				userId: owner.ownerUserId,
-				ref: lookupManifest.kody.id,
-				match: 'slug',
-			})
+			userId: owner.ownerUserId,
+			ref: lookupManifest.kody.id,
+			match: 'slug',
+		})
 		if (byKodyId) {
 			return yield* Effect.fail(
 				new McpCallerError(
@@ -320,20 +318,20 @@ const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
 	}
 	if (existing) {
 		yield* authorizePackageWrite(authorizeCtx, {
-				id: existing.id,
-				userId: existing.userId,
-				label: existing.name,
-			})
+			id: existing.id,
+			userId: existing.userId,
+			label: existing.name,
+		})
 	} else {
 		yield* authorizePackageCreate(authorizeCtx)
 	}
 	if (!existing) {
 		yield* assertWithinEntitlement({
-				db: ctx.env.APP_DB,
-				userId: owner.ownerUserId,
-				email: packageOwnerEntitlementEmail(owner),
-				resource: 'saved_packages',
-			})
+			db: ctx.env.APP_DB,
+			userId: owner.ownerUserId,
+			email: packageOwnerEntitlementEmail(owner),
+			resource: 'saved_packages',
+		})
 		packageJsonContent = injectDefaultPrivateField(packageJsonContent)
 		files = { ...files, 'package.json': packageJsonContent }
 	}
@@ -351,9 +349,9 @@ const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
 	})
 	const packageId = existing?.id ?? args.package_id ?? crypto.randomUUID()
 	const nameOwner = yield* getSavedPackageByName(ctx.env.APP_DB, {
-			userId: owner.ownerUserId,
-			name: manifest.name,
-		})
+		userId: owner.ownerUserId,
+		name: manifest.name,
+	})
 	if (nameOwner && nameOwner.id !== packageId) {
 		return yield* Effect.fail(
 			new McpCallerError(
@@ -366,41 +364,41 @@ const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
 		)
 	}
 	yield* assertProfileCanPublishImports({
-			env: ctx.env,
-			request: ctx.callerContext.request,
-			ownerUserId: owner.ownerUserId,
-			packageName: lookupManifest.name,
-			dependencies: lookupManifest.kody.dependencies,
-		})
+		env: ctx.env,
+		request: ctx.callerContext.request,
+		ownerUserId: owner.ownerUserId,
+		packageName: lookupManifest.name,
+		dependencies: lookupManifest.kody.dependencies,
+	})
 	const canonicalExistingSource =
 		existing == null
 			? null
 			: yield* getEntitySourceByEntity(ctx.env.APP_DB, {
-						userId: owner.ownerUserId,
-						entityKind: 'package',
-						entityId: packageId,
-					})
+					userId: owner.ownerUserId,
+					entityKind: 'package',
+					entityId: packageId,
+				})
 	const ensuredSource = yield* ensureEntitySource({
-			db: ctx.env.APP_DB,
-			env: ctx.env,
-			userId: owner.ownerUserId,
-			entityKind: 'package',
-			entityId: packageId,
-			sourceRoot: '/',
-			manifestPath: 'package.json',
-			requirePersistence: true,
-		})
+		db: ctx.env.APP_DB,
+		env: ctx.env,
+		userId: owner.ownerUserId,
+		entityKind: 'package',
+		entityId: packageId,
+		sourceRoot: '/',
+		manifestPath: 'package.json',
+		requirePersistence: true,
+	})
 	const priorManifestContent =
 		existing == null
 			? null
 			: yield* loadPriorPackageManifestContent({
-						env: ctx.env,
-						userId: owner.ownerUserId,
-						source:
-							canonicalExistingSource?.id === ensuredSource.id
-								? canonicalExistingSource
-								: ensuredSource,
-					})
+					env: ctx.env,
+					userId: owner.ownerUserId,
+					source:
+						canonicalExistingSource?.id === ensuredSource.id
+							? canonicalExistingSource
+							: ensuredSource,
+				})
 	yield* Effect.gen(function* () {
 		yield* Effect.try({
 			try: () =>
@@ -430,15 +428,15 @@ const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
 	)
 	if (existing) {
 		yield* assertPackageSourceOverwriteAllowed({
-				env: ctx.env,
-				userId: owner.ownerUserId,
-				source:
-					canonicalExistingSource?.id === ensuredSource.id
-						? canonicalExistingSource
-						: ensuredSource,
-				operation: 'packageSave',
-				confirmed: args.confirm_destructive_overwrite,
-			}).pipe(
+			env: ctx.env,
+			userId: owner.ownerUserId,
+			source:
+				canonicalExistingSource?.id === ensuredSource.id
+					? canonicalExistingSource
+					: ensuredSource,
+			operation: 'packageSave',
+			confirmed: args.confirm_destructive_overwrite,
+		}).pipe(
 			Effect.catch((error) =>
 				Effect.gen(function* () {
 					const message = getErrorMessage(error)
@@ -456,21 +454,21 @@ const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
 		)
 	}
 	yield* reportCapabilityProgress(ctx.reportProgress, {
-			progress: 1,
-			total: 4,
-			message: 'Syncing your package source — filing bits into the vault…',
-		})
+		progress: 1,
+		total: 4,
+		message: 'Syncing your package source — filing bits into the vault…',
+	})
 	yield* syncArtifactSourceSnapshot({
-			env: ctx.env,
-			userId: owner.ownerUserId,
-			baseUrl: ctx.callerContext.baseUrl,
-			sourceId: ensuredSource.id,
-			bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
-			files,
-			destructiveOverwriteConfirmed: args.confirm_destructive_overwrite,
-			privateVisibilityChangeConfirmed: args.confirm_private_visibility_change,
-			requestedByUserId: ctx.callerContext.user?.userId ?? null,
-		}).pipe(
+		env: ctx.env,
+		userId: owner.ownerUserId,
+		baseUrl: ctx.callerContext.baseUrl,
+		sourceId: ensuredSource.id,
+		bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
+		files,
+		destructiveOverwriteConfirmed: args.confirm_destructive_overwrite,
+		privateVisibilityChangeConfirmed: args.confirm_private_visibility_change,
+		requestedByUserId: ctx.callerContext.user?.userId ?? null,
+	}).pipe(
 		Effect.catch((error) =>
 			Effect.gen(function* () {
 				if (error instanceof PackageCredentialNeedsApprovalError) {
@@ -484,9 +482,9 @@ const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
 						}),
 					})
 					const bundle = yield* bundlePausedPublishes({
-							viewer: optionalApprovalViewerForCaller(ctx),
-							ownerUserId: owner.ownerUserId,
-						})
+						viewer: optionalApprovalViewerForCaller(ctx),
+						ownerUserId: owner.ownerUserId,
+					})
 					return yield* Effect.fail(
 						new McpCallerError(
 							bundle
@@ -534,25 +532,25 @@ const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
 			// row and will not Kit-sync. Sync now when the actor was newly
 			// activated.
 			const stamped = yield* insertSavedPackage(
-					ctx.env.APP_DB,
-					{
-						id: packageId,
-						user_id: owner.ownerUserId,
-						name: manifest.name,
-						description: manifest.kody.description,
-						tags_json: JSON.stringify(manifest.kody.tags ?? []),
-						search_text: manifest.kody.searchText ?? null,
-						source_id: ensuredSource.id,
-						has_app: manifest.kody.app ? 1 : 0,
-						has_skills: 0,
-						hidden: 0,
-						is_private: 1,
-						created_at: now,
-						updated_at: now,
-					},
-					ctx.env,
-					{ actorUserId: owner.actorUserId },
-				)
+				ctx.env.APP_DB,
+				{
+					id: packageId,
+					user_id: owner.ownerUserId,
+					name: manifest.name,
+					description: manifest.kody.description,
+					tags_json: JSON.stringify(manifest.kody.tags ?? []),
+					search_text: manifest.kody.searchText ?? null,
+					source_id: ensuredSource.id,
+					has_app: manifest.kody.app ? 1 : 0,
+					has_skills: 0,
+					hidden: 0,
+					is_private: 1,
+					created_at: now,
+					updated_at: now,
+				},
+				ctx.env,
+				{ actorUserId: owner.actorUserId },
+			)
 			if (stamped) {
 				scheduleKitSubscriberSync({
 					env: ctx.env,
@@ -570,9 +568,9 @@ const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
 					// this invocation just created so a retry does not orphan it.
 					if (isSavedPackageUniqueConstraintMessage(message)) {
 						yield* deleteEntitySource(ctx.env, {
-								id: ensuredSource.id,
-								userId: owner.ownerUserId,
-							})
+							id: ensuredSource.id,
+							userId: owner.ownerUserId,
+						})
 						return yield* Effect.fail(
 							new McpCallerError(
 								buildSavedPackageUniqueConstraintCallerMessage({
@@ -590,30 +588,30 @@ const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
 		)
 	}
 	yield* reportCapabilityProgress(ctx.reportProgress, {
-			progress: 2,
-			total: 4,
-			message:
-				'Publishing the saved-package projection — jobs, artifacts, and a tidy D1 row…',
-		})
+		progress: 2,
+		total: 4,
+		message:
+			'Publishing the saved-package projection — jobs, artifacts, and a tidy D1 row…',
+	})
 	const refreshed = yield* refreshSavedPackageProjection({
-			env: ctx.env,
-			baseUrl: ctx.callerContext.baseUrl,
-			userId: owner.ownerUserId,
-			actorUserId: owner.actorUserId,
-			actorCredential: ctx.callerContext.request?.credential ?? null,
-			userEmail: packageOwnerEntitlementEmail(owner),
-			packageId,
-			sourceId: ensuredSource.id,
-			waitUntil: ctx.waitUntil,
-			firstPublish: !existing,
-			creatorUserId: owner.actorUserId,
-			creatorProfileId: ctx.callerContext.request?.credential.profileId ?? null,
-			audit: optionalOrgAuditWriter(
-				ctx.env,
-				ctx.callerContext.request ?? null,
-				orgAuditCauseFromCaller(ctx.callerContext),
-			),
-		}).pipe(
+		env: ctx.env,
+		baseUrl: ctx.callerContext.baseUrl,
+		userId: owner.ownerUserId,
+		actorUserId: owner.actorUserId,
+		actorCredential: ctx.callerContext.request?.credential ?? null,
+		userEmail: packageOwnerEntitlementEmail(owner),
+		packageId,
+		sourceId: ensuredSource.id,
+		waitUntil: ctx.waitUntil,
+		firstPublish: !existing,
+		creatorUserId: owner.actorUserId,
+		creatorProfileId: ctx.callerContext.request?.credential.profileId ?? null,
+		audit: optionalOrgAuditWriter(
+			ctx.env,
+			ctx.callerContext.request ?? null,
+			orgAuditCauseFromCaller(ctx.callerContext),
+		),
+	}).pipe(
 		Effect.catch((error: unknown) =>
 			Effect.gen(function* () {
 				// A first save that fails projection (for example the plan's job
@@ -633,41 +631,43 @@ const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
 	)
 	const saved = refreshed.record
 	yield* reportCapabilityProgress(ctx.reportProgress, {
-			progress: 3,
-			total: 4,
-			message: 'Checking pending secret approvals — no spoilers, just gates…',
-		})
+		progress: 3,
+		total: 4,
+		message: 'Checking pending secret approvals — no spoilers, just gates…',
+	})
 	const publishedFiles = refreshed.files ?? files
-	const pendingSecretApprovals = yield* buildPendingPackageSecretApprovalsSummary({
-				env: ctx.env,
-				baseUrl: ctx.callerContext.baseUrl,
-				userId: owner.ownerUserId,
-				orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
+	const pendingSecretApprovals =
+		yield* buildPendingPackageSecretApprovalsSummary({
+			env: ctx.env,
+			baseUrl: ctx.callerContext.baseUrl,
+			userId: owner.ownerUserId,
+			orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
+			packageId: saved.id,
+			kodyId: saved.kodyId,
+			secretMounts: manifest.kody.secretMounts,
+			files,
+			storageContext: {
+				sessionId: null,
+				appId: null,
 				packageId: saved.id,
-				kodyId: saved.kodyId,
-				secretMounts: manifest.kody.secretMounts,
-				files,
-				storageContext: {
-					sessionId: null,
-					appId: null,
-					packageId: saved.id,
-					storageId: null,
-				},
-			})
+				storageId: null,
+			},
+		})
 	// Warning is best-effort: never fail save after persistence.
-	const allowedPackagesPublishNotice = yield* buildCredentialAllowedPackagesPublishWarningNotice({
-				env: ctx.env,
-				baseUrl: ctx.callerContext.baseUrl,
-				userId: owner.ownerUserId,
-				orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
-				packageId: saved.id,
-				packageDisplayName: saved.name,
-				kodyId: saved.kodyId,
-				// An existing package keeps files this save omits, so scan the
-				// published set the projection loaded.
-				files: publishedFiles,
-				slots: manifest.kody.credentials,
-			}).pipe(Effect.catch(() => Effect.succeed(null)))
+	const allowedPackagesPublishNotice =
+		yield* buildCredentialAllowedPackagesPublishWarningNotice({
+			env: ctx.env,
+			baseUrl: ctx.callerContext.baseUrl,
+			userId: owner.ownerUserId,
+			orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
+			packageId: saved.id,
+			packageDisplayName: saved.name,
+			kodyId: saved.kodyId,
+			// An existing package keeps files this save omits, so scan the
+			// published set the projection loaded.
+			files: publishedFiles,
+			slots: manifest.kody.credentials,
+		}).pipe(Effect.catch(() => Effect.succeed(null)))
 	const held = yield* loadHeldForApprovalPublishStatus({
 		env: ctx.env,
 		baseUrl: ctx.callerContext.baseUrl,
@@ -677,10 +677,10 @@ const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
 		kodyId: saved.kodyId,
 	})
 	yield* reportCapabilityProgress(ctx.reportProgress, {
-			progress: 4,
-			total: 4,
-			message: 'Package save complete — ready when you are.',
-		})
+		progress: 4,
+		total: 4,
+		message: 'Package save complete — ready when you are.',
+	})
 	return {
 		package_id: saved.id,
 		kody_id: saved.kodyId,
@@ -705,7 +705,8 @@ const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
 			pendingSecretApprovalsGuidance: pendingSecretApprovals
 				? formatPendingPackageSecretApprovalsGuidance(pendingSecretApprovals)
 				: null,
-			credentialPatternsNotice: yield* credentialPatternNoticeForFiles(publishedFiles),
+			credentialPatternsNotice:
+				yield* credentialPatternNoticeForFiles(publishedFiles),
 			allowedPackagesPublishNotice,
 		}),
 	}
@@ -755,6 +756,7 @@ export const savePackageCapability = defineDomainCapability(
 					'Set with held_for_approval: what is held and how to approve.',
 				),
 		}),
-		handler: (args, ctx) => runEdge(packageSaveEffect(args, ctx)),
+		// effect-migration: needs packages/worker/src/package-registry/service.ts:refreshSavedPackageProjection to resolve the propagated unknown Effect requirement
+		handler: (args, ctx) => packageSaveEffect(args, ctx),
 	},
 )

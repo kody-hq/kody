@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -30,12 +32,14 @@ vi.mock('#worker/package-registry/package-owner.ts', () => ({
 const { deletePackageCapability } = await import('./delete-package.ts')
 
 function createCtx(userId = 'user-1') {
-	mockModule.resolvePackageOwnerContext.mockResolvedValue({
-		ownerUserId: userId,
-		ownerScope: 'user',
-		ownerEmail: 'user@example.com',
-		actorUserId: userId,
-	})
+	mockModule.resolvePackageOwnerContext.mockReturnValue(
+		Effect.succeed({
+			ownerUserId: userId,
+			ownerScope: 'user',
+			ownerEmail: 'user@example.com',
+			actorUserId: userId,
+		}),
+	)
 	return {
 		env: { APP_DB: {} } as Env,
 		callerContext: createMcpCallerContext({
@@ -71,29 +75,38 @@ function createSavedPackage() {
 }
 
 test('packageDelete requires the owner-typed package name before deleting', async () => {
-	mockModule.getSavedPackageById.mockResolvedValue(createSavedPackage())
-	mockModule.deleteSavedPackageProjection.mockResolvedValue(undefined)
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed(createSavedPackage()),
+	)
+	mockModule.deleteSavedPackageProjection.mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	const expectedError =
 		'This permanently deletes "@user/notes". It removes the package from the account, stops its jobs, clears package storage and package-scoped secrets, unlists a public catalog entry if one exists, and best-effort deletes Artifacts repos. Existing forks keep their copies. This cannot be undone. Hiding or making the package private is not deletion. Do not call this unless the owner explicitly asked to delete this package and typed its name. Then pass confirm_name: "@user/notes" (the package name).'
 
-	const missingName = await deletePackageCapability
-		.handler({ package_id: 'pkg-1' }, createCtx())
-		.catch((error: unknown) => error)
+	const missingName = await runCapabilityEffect(
+		deletePackageCapability.handler({ package_id: 'pkg-1' }, createCtx()),
+	).catch((error: unknown) => error)
 	expect(missingName).toBeInstanceOf(McpCallerError)
 	expect(missingName).toMatchObject({ message: expectedError })
 	expect(mockModule.deleteSavedPackageProjection).not.toHaveBeenCalled()
 
-	const wrongName = await deletePackageCapability
-		.handler({ package_id: 'pkg-1', confirm_name: 'notes' }, createCtx())
-		.catch((error: unknown) => error)
+	const wrongName = await runCapabilityEffect(
+		deletePackageCapability.handler(
+			{ package_id: 'pkg-1', confirm_name: 'notes' },
+			createCtx(),
+		),
+	).catch((error: unknown) => error)
 	expect(wrongName).toBeInstanceOf(McpCallerError)
 	expect(wrongName).toMatchObject({ message: expectedError })
 	expect(mockModule.deleteSavedPackageProjection).not.toHaveBeenCalled()
 
 	await expect(
-		deletePackageCapability.handler(
-			{ package_id: 'pkg-1', confirm_name: '@user/notes' },
-			createCtx(),
+		runCapabilityEffect(
+			deletePackageCapability.handler(
+				{ package_id: 'pkg-1', confirm_name: '@user/notes' },
+				createCtx(),
+			),
 		),
 	).resolves.toEqual({
 		ok: true,
@@ -107,26 +120,30 @@ test('packageDelete requires the owner-typed package name before deleting', asyn
 		packageId: 'pkg-1',
 	})
 
-	mockModule.getSavedPackageById.mockResolvedValueOnce(null)
+	mockModule.getSavedPackageById.mockReturnValueOnce(Effect.succeed(null))
 	await expect(
-		deletePackageCapability.handler(
-			{ package_id: 'missing', confirm_name: '@user/notes' },
-			createCtx(),
+		runCapabilityEffect(
+			deletePackageCapability.handler(
+				{ package_id: 'missing', confirm_name: '@user/notes' },
+				createCtx(),
+			),
 		),
 	).rejects.toThrow(/not found/i)
 	expect(mockModule.deleteSavedPackageProjection).toHaveBeenCalledTimes(1)
 
 	await expect(
-		deletePackageCapability.handler(
-			{ package_id: 'pkg-1', confirm_name: '@user/notes' },
-			{
-				env: { APP_DB: {} } as Env,
-				callerContext: createMcpCallerContext({
-					source: { kind: 'mcp-oauth' },
-					baseUrl: 'https://heykody.dev',
-					user: null,
-				}),
-			},
+		runCapabilityEffect(
+			deletePackageCapability.handler(
+				{ package_id: 'pkg-1', confirm_name: '@user/notes' },
+				{
+					env: { APP_DB: {} } as Env,
+					callerContext: createMcpCallerContext({
+						source: { kind: 'mcp-oauth' },
+						baseUrl: 'https://heykody.dev',
+						user: null,
+					}),
+				},
+			),
 		),
 	).rejects.toThrow(/authenticated/i)
 })

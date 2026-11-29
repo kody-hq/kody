@@ -213,6 +213,29 @@ const outputSchema = z.discriminatedUnion('action', [
 	}),
 ])
 
+type MailboxStatus = z.infer<typeof statusSchema>
+
+const resolveMailboxStatus = Effect.fn('adminMailboxMaintenance.resolveStatus')(
+	function* (
+		status: Omit<MailboxStatus, 'providerIndexRepair' | 'deliveryAlerts'> & {
+			[Key in 'providerIndexRepair' | 'deliveryAlerts']:
+				| MailboxStatus[Key]
+				| Effect.Effect<MailboxStatus[Key], unknown>
+		},
+	) {
+		const { providerIndexRepair, deliveryAlerts } = status
+		return {
+			...status,
+			providerIndexRepair: Effect.isEffect(providerIndexRepair)
+				? yield* providerIndexRepair
+				: providerIndexRepair,
+			deliveryAlerts: Effect.isEffect(deliveryAlerts)
+				? yield* deliveryAlerts
+				: deliveryAlerts,
+		}
+	},
+)
+
 export const adminMailboxMaintenanceCapability = defineDomainCapability(
 	capabilityDomainNames.admin,
 	{
@@ -246,7 +269,7 @@ export const adminMailboxMaintenanceCapability = defineDomainCapability(
 							})
 							return {
 								action: 'status' as const,
-								status: mailboxMaintenanceStatus(status),
+								status: yield* resolveMailboxStatus(status),
 							}
 						}
 						case 'retention': {
@@ -260,7 +283,7 @@ export const adminMailboxMaintenanceCapability = defineDomainCapability(
 								metrics: result.metrics,
 								nextStartAfter: result.nextStartAfter,
 								truncated: result.truncated,
-								status: mailboxMaintenanceStatus(result.status),
+								status: yield* resolveMailboxStatus(result.status),
 							}
 						}
 						case 'delete_message': {

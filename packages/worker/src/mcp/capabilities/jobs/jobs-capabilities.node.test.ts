@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -13,8 +14,12 @@ const mockModule = vi.hoisted(() => ({
 	listWorkflowRunPageForUser: vi.fn(),
 	runJobNowViaManager: vi.fn(),
 	updateJob: vi.fn(),
-	resolveCronJobEnablementHint: vi.fn(),
-	authorize: vi.fn(async (..._args: Array<unknown>) => undefined),
+	resolveCronJobEnablementHint: vi.fn((..._args: Array<unknown>) =>
+		Effect.succeed(null),
+	),
+	authorize: vi.fn(
+		(..._args: Array<unknown>): Effect.Effect<void, Error> => Effect.void,
+	),
 }))
 
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
@@ -62,8 +67,6 @@ const { jobListCapability } = await import('./job-list.ts')
 const { jobRunNowCapability } = await import('./job-run-now.ts')
 const { jobUpdateCapability } = await import('./job-update.ts')
 const { workflowListCapability } = await import('./workflow-list.ts')
-
-mockModule.resolveCronJobEnablementHint.mockResolvedValue(null)
 
 const env = {} as Env
 const user = {
@@ -153,30 +156,32 @@ test('jobUpdate and jobRunNow require authentication and jobUpdate mutates exist
 	expect(mockModule.updateJob).not.toHaveBeenCalled()
 	expect(mockModule.runJobNowViaManager).not.toHaveBeenCalled()
 
-	mockModule.updateJob.mockResolvedValue(
-		job({
-			name: 'Nightly cleanup v2',
-			publishedCommit: 'commit-456',
-			params: { room: 'office' },
-			schedule: { type: 'cron', expression: '0 3 * * *' },
-			timezone: 'America/Denver',
-			enabled: false,
-			killSwitchEnabled: true,
-			updatedAt: '2026-04-20T12:00:00.000Z',
-			nextRunAt: '2026-04-21T09:00:00.000Z',
-			runCount: 2,
-			successCount: 1,
-			errorCount: 1,
-			runHistory: [
-				{
-					startedAt: '2026-04-20T11:00:00.000Z',
-					finishedAt: '2026-04-20T11:01:00.000Z',
-					status: 'error',
-					durationMs: 60000,
-					error: 'Timed out',
-				},
-			],
-		}),
+	mockModule.updateJob.mockReturnValue(
+		Effect.succeed(
+			job({
+				name: 'Nightly cleanup v2',
+				publishedCommit: 'commit-456',
+				params: { room: 'office' },
+				schedule: { type: 'cron', expression: '0 3 * * *' },
+				timezone: 'America/Denver',
+				enabled: false,
+				killSwitchEnabled: true,
+				updatedAt: '2026-04-20T12:00:00.000Z',
+				nextRunAt: '2026-04-21T09:00:00.000Z',
+				runCount: 2,
+				successCount: 1,
+				errorCount: 1,
+				runHistory: [
+					{
+						startedAt: '2026-04-20T11:00:00.000Z',
+						finishedAt: '2026-04-20T11:01:00.000Z',
+						status: 'error',
+						durationMs: 60000,
+						error: 'Timed out',
+					},
+				],
+			}),
+		),
 	)
 	const result = await runCapabilityEffect(
 		jobUpdateCapability.handler(
@@ -226,11 +231,13 @@ test('jobUpdate and jobRunNow require authentication and jobUpdate mutates exist
 		enablement_hint: null,
 	})
 
-	mockModule.updateJob.mockResolvedValueOnce(
-		job({
-			id: 'job-interval',
-			schedule: { type: 'interval', every: '2h' },
-		}),
+	mockModule.updateJob.mockReturnValueOnce(
+		Effect.succeed(
+			job({
+				id: 'job-interval',
+				schedule: { type: 'interval', every: '2h' },
+			}),
+		),
 	)
 	await runCapabilityEffect(
 		jobUpdateCapability.handler(
@@ -329,8 +336,8 @@ test('jobUpdate accepts interval and cron schedule replacements and round-trips 
 			},
 		]
 		for (const { input, body, returned, expected } of cases) {
-			mockModule.updateJob.mockResolvedValueOnce(
-				job({ id: input.id, ...returned }),
+			mockModule.updateJob.mockReturnValueOnce(
+				Effect.succeed(job({ id: input.id, ...returned })),
 			)
 			const result = await runCapabilityEffect(
 				jobUpdateCapability.handler(input as never, ctx),
@@ -339,22 +346,24 @@ test('jobUpdate accepts interval and cron schedule replacements and round-trips 
 			expect(result).toMatchObject({ job_id: input.id, ...expected })
 		}
 
-		mockModule.inspectJobsForUser.mockResolvedValue({
-			jobs: [
-				job({
-					id: 'job-expired',
-					enabled: false,
-					expiresAt: '2026-04-20T18:00:00.000Z',
-					nextRunAt: '2026-04-20T19:00:00.000Z',
+		mockModule.inspectJobsForUser.mockReturnValue(
+			Effect.succeed({
+				jobs: [
+					job({
+						id: 'job-expired',
+						enabled: false,
+						expiresAt: '2026-04-20T18:00:00.000Z',
+						nextRunAt: '2026-04-20T19:00:00.000Z',
+					}),
+				],
+				alarm: alarm({
+					status: 'idle',
+					alarmScheduledFor: null,
+					nextRunnableJobId: null,
+					nextRunnableRunAt: null,
 				}),
-			],
-			alarm: alarm({
-				status: 'idle',
-				alarmScheduledFor: null,
-				nextRunnableJobId: null,
-				nextRunnableRunAt: null,
 			}),
-		})
+		)
 		const listed = await runCapabilityEffect(jobListCapability.handler({}, ctx))
 		expect(listed.jobs[0]).toMatchObject({
 			id: 'job-expired',
@@ -380,28 +389,30 @@ test('jobRunNow executes jobs immediately', async () => {
 			storageId: null,
 		},
 	})
-	mockModule.runJobNowViaManager.mockResolvedValueOnce({
-		job: job({
-			name: 'Immediate run',
-			publishedCommit: 'commit-123',
-			params: { room: 'office' },
-			lastRunAt: '2026-04-20T10:05:00.000Z',
-			lastRunStatus: 'success',
-			lastDurationMs: 42,
-			nextRunAt: '2026-04-20T10:20:00.000Z',
-			runCount: 1,
-			successCount: 1,
-			runHistory: [
-				{
-					startedAt: '2026-04-20T10:05:00.000Z',
-					finishedAt: '2026-04-20T10:05:00.000Z',
-					status: 'success',
-					durationMs: 42,
-				},
-			],
+	mockModule.runJobNowViaManager.mockReturnValueOnce(
+		Effect.succeed({
+			job: job({
+				name: 'Immediate run',
+				publishedCommit: 'commit-123',
+				params: { room: 'office' },
+				lastRunAt: '2026-04-20T10:05:00.000Z',
+				lastRunStatus: 'success',
+				lastDurationMs: 42,
+				nextRunAt: '2026-04-20T10:20:00.000Z',
+				runCount: 1,
+				successCount: 1,
+				runHistory: [
+					{
+						startedAt: '2026-04-20T10:05:00.000Z',
+						finishedAt: '2026-04-20T10:05:00.000Z',
+						status: 'success',
+						durationMs: 42,
+					},
+				],
+			}),
+			execution: { ok: true, result: { ok: true }, logs: ['ran job'] },
 		}),
-		execution: { ok: true, result: { ok: true }, logs: ['ran job'] },
-	})
+	)
 
 	const successResult = await runCapabilityEffect(
 		jobRunNowCapability.handler(
@@ -444,55 +455,63 @@ test('jobRunNow executes jobs immediately', async () => {
 
 test('jobRunNow refuses a caller without job:execute', async () => {
 	mockModule.runJobNowViaManager.mockClear()
-	mockModule.authorize.mockRejectedValueOnce(
-		new Error('Missing job:execute. An org Owner can grant it.'),
+	mockModule.authorize.mockReturnValueOnce(
+		Effect.fail(new Error('Missing job:execute. An org Owner can grant it.')),
 	)
 	await expect(
 		runCapabilityEffect(jobRunNowCapability.handler({ id: 'job-123' }, ctx)),
 	).rejects.toThrow('Missing job:execute')
 	expect(mockModule.runJobNowViaManager).not.toHaveBeenCalled()
-	mockModule.authorize.mockResolvedValue(undefined)
+	mockModule.authorize.mockReturnValue(Effect.succeed(undefined))
 })
 
 test('job inspection capabilities expose due-now state, history, alarm status, optional source code, and workflow runs', async () => {
 	vi.useFakeTimers()
 	vi.setSystemTime(new Date('2026-04-20T18:30:00.000Z'))
 	const recurringSchedule = { type: 'interval', every: '1h' }
-	mockModule.inspectJobsForUser.mockResolvedValue({
-		jobs: [job({ publishedCommit: 'commit-123', schedule: recurringSchedule })],
-		alarm: alarm(),
-	})
-	mockModule.getJobInspection.mockResolvedValue({
-		job: job({
-			params: { bridgeId: 'ZPGI01117' },
-			schedule: recurringSchedule,
-			lastRunAt: '2026-04-20T09:00:00.000Z',
-			lastRunStatus: 'error',
-			lastRunError: 'Timed out',
-			lastDurationMs: 1200,
-			runCount: 2,
-			successCount: 1,
-			errorCount: 1,
+	mockModule.inspectJobsForUser.mockReturnValue(
+		Effect.succeed({
+			jobs: [
+				job({ publishedCommit: 'commit-123', schedule: recurringSchedule }),
+			],
+			alarm: alarm(),
 		}),
-		alarm: alarm({
-			status: 'out_of_sync',
-			alarmScheduledFor: '2026-04-20T19:00:00.000Z',
-			alarmInSync: false,
+	)
+	mockModule.getJobInspection.mockReturnValue(
+		Effect.succeed({
+			job: job({
+				params: { bridgeId: 'ZPGI01117' },
+				schedule: recurringSchedule,
+				lastRunAt: '2026-04-20T09:00:00.000Z',
+				lastRunStatus: 'error',
+				lastRunError: 'Timed out',
+				lastDurationMs: 1200,
+				runCount: 2,
+				successCount: 1,
+				errorCount: 1,
+			}),
+			alarm: alarm({
+				status: 'out_of_sync',
+				alarmScheduledFor: '2026-04-20T19:00:00.000Z',
+				alarmInSync: false,
+			}),
 		}),
-	})
-	mockModule.listRunRecords.mockResolvedValue({
-		runs: [
-			{
-				id: 'run-err-1',
-				status: 'error',
-				startedAt: '2026-04-20T08:59:58.000Z',
-				finishedAt: '2026-04-20T09:00:00.000Z',
-				durationMs: 1200,
-				errorMessage: 'Timed out',
-			},
-		],
-		nextCursor: null,
-	})
+	)
+	mockModule.listRunRecords.mockReturnValue(
+		Effect.succeed({
+			runs: [
+				{
+					id: 'run-err-1',
+					status: 'error',
+					startedAt: '2026-04-20T08:59:58.000Z',
+					finishedAt: '2026-04-20T09:00:00.000Z',
+					durationMs: 1200,
+					errorMessage: 'Timed out',
+				},
+			],
+			nextCursor: null,
+		}),
+	)
 
 	try {
 		const listResult = await runCapabilityEffect(
@@ -552,12 +571,16 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 			code: 'export default async function main() { return { ok: true } }',
 			error: null,
 		}
-		mockModule.getJobInspection.mockResolvedValue({
-			job: job(),
-			alarm: alarm(),
-			source,
-		})
-		mockModule.listRunRecords.mockResolvedValue({ runs: [], nextCursor: null })
+		mockModule.getJobInspection.mockReturnValue(
+			Effect.succeed({
+				job: job(),
+				alarm: alarm(),
+				source,
+			}),
+		)
+		mockModule.listRunRecords.mockReturnValue(
+			Effect.succeed({ runs: [], nextCursor: null }),
+		)
 		const sourceResult = await runCapabilityEffect(
 			jobGetCapability.handler({ job_id: 'job-123', includeCode: true }, ctx),
 		)
@@ -572,51 +595,53 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 			code: source.code,
 		})
 
-		mockModule.listWorkflowRunPageForUser.mockResolvedValue({
-			nextCursor: 'cursor-next',
-			workflows: [
-				{
-					id: 'dynwf-123',
-					userId: ownerIdFromStored('user-123'),
-					sourceType: 'inline',
-					packageId: null,
-					kodyId: null,
-					sourceId: null,
-					workflowName: 'inline-code',
-					exportName: null,
-					idempotencyKey: 'execute-smoke',
-					runAt: '2026-05-03T12:00:00.000Z',
-					planDate: null,
-					status: 'complete',
-					createdAt: '2026-05-03T11:59:00.000Z',
-					updatedAt: '2026-05-03T12:00:01.000Z',
-					completedAt: '2026-05-03T12:00:01.000Z',
-					lastError: null,
-					enqueuedCommit: null,
-					sourceRevision: null,
-				},
-				{
-					id: 'pkgwf-123',
-					userId: ownerIdFromStored('user-123'),
-					sourceType: 'package',
-					packageId: 'pkg-1',
-					kodyId: 'shade-automation',
-					sourceId: 'source-1',
-					workflowName: './sync',
-					exportName: './sync',
-					idempotencyKey: 'pinned-sync',
-					runAt: '2026-05-03T12:00:00.000Z',
-					planDate: null,
-					status: 'queued',
-					createdAt: '2026-05-03T11:59:00.000Z',
-					updatedAt: '2026-05-03T11:59:00.000Z',
-					completedAt: null,
-					lastError: null,
-					enqueuedCommit: 'commit-a',
-					sourceRevision: 'pinned',
-				},
-			],
-		})
+		mockModule.listWorkflowRunPageForUser.mockReturnValue(
+			Effect.succeed({
+				nextCursor: 'cursor-next',
+				workflows: [
+					{
+						id: 'dynwf-123',
+						userId: ownerIdFromStored('user-123'),
+						sourceType: 'inline',
+						packageId: null,
+						kodyId: null,
+						sourceId: null,
+						workflowName: 'inline-code',
+						exportName: null,
+						idempotencyKey: 'execute-smoke',
+						runAt: '2026-05-03T12:00:00.000Z',
+						planDate: null,
+						status: 'complete',
+						createdAt: '2026-05-03T11:59:00.000Z',
+						updatedAt: '2026-05-03T12:00:01.000Z',
+						completedAt: '2026-05-03T12:00:01.000Z',
+						lastError: null,
+						enqueuedCommit: null,
+						sourceRevision: null,
+					},
+					{
+						id: 'pkgwf-123',
+						userId: ownerIdFromStored('user-123'),
+						sourceType: 'package',
+						packageId: 'pkg-1',
+						kodyId: 'shade-automation',
+						sourceId: 'source-1',
+						workflowName: './sync',
+						exportName: './sync',
+						idempotencyKey: 'pinned-sync',
+						runAt: '2026-05-03T12:00:00.000Z',
+						planDate: null,
+						status: 'queued',
+						createdAt: '2026-05-03T11:59:00.000Z',
+						updatedAt: '2026-05-03T11:59:00.000Z',
+						completedAt: null,
+						lastError: null,
+						enqueuedCommit: 'commit-a',
+						sourceRevision: 'pinned',
+					},
+				],
+			}),
+		)
 		const workflowListResult = await runCapabilityEffect(
 			workflowListCapability.handler({ limit: 5 }, ctx),
 		)
@@ -644,31 +669,33 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 		})
 
 		mockModule.listWorkflowRunPageForUser.mockClear()
-		mockModule.listWorkflowRunPageForUser.mockResolvedValue({
-			nextCursor: null,
-			workflows: [
-				{
-					id: 'dynwf-123',
-					userId: ownerIdFromStored('user-123'),
-					sourceType: 'inline',
-					packageId: null,
-					kodyId: null,
-					sourceId: null,
-					workflowName: 'inline-code',
-					exportName: null,
-					idempotencyKey: 'execute-smoke',
-					runAt: '2026-05-03T12:00:00.000Z',
-					planDate: null,
-					status: 'complete',
-					createdAt: '2026-05-03T11:59:00.000Z',
-					updatedAt: '2026-05-03T12:00:01.000Z',
-					completedAt: '2026-05-03T12:00:01.000Z',
-					lastError: null,
-					enqueuedCommit: null,
-					sourceRevision: null,
-				},
-			],
-		})
+		mockModule.listWorkflowRunPageForUser.mockReturnValue(
+			Effect.succeed({
+				nextCursor: null,
+				workflows: [
+					{
+						id: 'dynwf-123',
+						userId: ownerIdFromStored('user-123'),
+						sourceType: 'inline',
+						packageId: null,
+						kodyId: null,
+						sourceId: null,
+						workflowName: 'inline-code',
+						exportName: null,
+						idempotencyKey: 'execute-smoke',
+						runAt: '2026-05-03T12:00:00.000Z',
+						planDate: null,
+						status: 'complete',
+						createdAt: '2026-05-03T11:59:00.000Z',
+						updatedAt: '2026-05-03T12:00:01.000Z',
+						completedAt: '2026-05-03T12:00:01.000Z',
+						lastError: null,
+						enqueuedCommit: null,
+						sourceRevision: null,
+					},
+				],
+			}),
+		)
 		const filtered = await runCapabilityEffect(
 			workflowListCapability.handler(
 				{

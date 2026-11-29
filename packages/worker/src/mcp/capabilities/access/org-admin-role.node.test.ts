@@ -124,7 +124,9 @@ test('an Admin cannot delete the org', async () => {
 	const { as } = await setup()
 	const ctx = as('admin')
 	const request = ctx.callerContext.request!
-	const access = await computeEffectivePermissions({ env: ctx.env, request })
+	const access = await runCapabilityEffect(
+		computeEffectivePermissions({ env: ctx.env, request }),
+	)
 	expect(access.isOwner).toBe(false)
 	expect(access.isAdmin).toBe(true)
 	expect(access.permissions.has('org:delete')).toBe(false)

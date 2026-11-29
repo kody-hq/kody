@@ -1,12 +1,9 @@
 import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
-import {
-	ownerIdFromStored,
-	personIdFromStored,
-} from '@kody-internal/shared/owner-person-ids.ts'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
+import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import type * as PublishedCommitRefRepair from '#worker/repo/published-commit-ref-repair.ts'
+import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { adminPublishFinalizeResumeCapability } from './admin-publish-finalize-resume.ts'
 import { adminPublishedCommitRefRepairCapability } from './admin-published-commit-ref-repair.ts'
 
@@ -94,6 +91,9 @@ function createContext(roles: Array<string>) {
 
 beforeEach(() => {
 	vi.clearAllMocks()
+	logAuditEventSpy.mockReturnValue(
+		Effect.succeed({ persisted: false, failedSinks: [] }),
+	)
 	mocks.getSavedPackageByIdInAnyOrg.mockReturnValue(
 		Effect.succeed({
 			id: 'package-1',
@@ -149,7 +149,7 @@ beforeEach(() => {
 
 test('requires admin and defaults to a dry-run report of the interrupted publish', async () => {
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPublishFinalizeResumeCapability.handler(
 				{ packageIds: ['package-1'] },
 				createContext(['user']),
@@ -158,7 +158,7 @@ test('requires admin and defaults to a dry-run report of the interrupted publish
 	).rejects.toThrow('lacks required role "admin"')
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPublishFinalizeResumeCapability.handler(
 				{ packageIds: ['package-1'] },
 				createContext(['admin']),
@@ -187,7 +187,7 @@ test('requires admin and defaults to a dry-run report of the interrupted publish
 })
 
 test('apply finishes the live commit and rebuilds its artifacts without moving the source', async () => {
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminPublishFinalizeResumeCapability.handler(
 			{ packageIds: ['package-1'], dryRun: false },
 			createContext(['admin']),
@@ -228,7 +228,7 @@ test('apply with maxTargets reports a partial rebuild so the caller can call aga
 			remainingTargetCount: 125,
 		}),
 	)
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminPublishFinalizeResumeCapability.handler(
 			{ packageIds: ['package-1'], dryRun: false, maxTargets: 25 },
 			createContext(['admin']),
@@ -254,7 +254,7 @@ test('apply skips a package whose Artifacts HEAD and kody-published tip both dif
 	mocks.resolveArtifactSourceKodyPublishedTip.mockReturnValue(
 		Effect.succeed('commit-older'),
 	)
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminPublishFinalizeResumeCapability.handler(
 			{ packageIds: ['package-1'], dryRun: false },
 			createContext(['admin']),
@@ -274,7 +274,7 @@ test('apply finishes a published-only codemod publish from the kody-published br
 	mocks.resolveArtifactSourceKodyPublishedTip.mockReturnValue(
 		Effect.succeed('commit-new'),
 	)
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminPublishFinalizeResumeCapability.handler(
 			{ packageIds: ['package-1'], dryRun: false },
 			createContext(['admin']),
@@ -315,7 +315,7 @@ test('dry-run reports complete only once sealed, jobs attributed, note attached,
 			unbuiltCount: 1,
 		}),
 	)
-	const incomplete = await Effect.runPromise(
+	const incomplete = await runCapabilityEffect(
 		adminPublishFinalizeResumeCapability.handler(
 			{ packageIds: ['package-1'] },
 			createContext(['admin']),
@@ -331,7 +331,7 @@ test('dry-run reports complete only once sealed, jobs attributed, note attached,
 			unbuiltCount: 0,
 		}),
 	)
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminPublishFinalizeResumeCapability.handler(
 			{ packageIds: ['package-1'] },
 			createContext(['admin']),
@@ -355,7 +355,7 @@ test('apply on a sealed, attributed, noted commit only rebuilds artifacts and na
 	mocks.readPublishGitNoteFromArtifactsRepo.mockReturnValue(
 		Effect.succeed({ found: true }),
 	)
-	const sealed = await Effect.runPromise(
+	const sealed = await runCapabilityEffect(
 		adminPublishFinalizeResumeCapability.handler(
 			{ packageIds: ['package-1'], dryRun: false },
 			createContext(['admin']),
@@ -385,7 +385,7 @@ test('apply on a sealed, attributed, noted commit only rebuilds artifacts and na
 		manifest: null,
 		run_id: 'attempt-1',
 	})
-	const failed = await Effect.runPromise(
+	const failed = await runCapabilityEffect(
 		adminPublishFinalizeResumeCapability.handler(
 			{ packageIds: ['package-1'], dryRun: false },
 			createContext(['admin']),

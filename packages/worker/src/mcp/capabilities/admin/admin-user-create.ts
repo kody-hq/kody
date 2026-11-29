@@ -60,7 +60,9 @@ export const adminUserCreateCapability = defineDomainCapability(
 				ctx,
 				'adminUserCreate',
 				Effect.gen(function* () {
-					const createdUser = yield* adminCreateUserWithPasswordSetup({
+					const createdUser: Effect.Success<
+						ReturnType<typeof adminCreateUserWithPasswordSetup>
+					> = yield* adminCreateUserWithPasswordSetup({
 						db: ctx.env.APP_DB,
 						env: ctx.env,
 						email: args.email,

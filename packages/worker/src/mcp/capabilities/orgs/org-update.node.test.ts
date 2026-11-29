@@ -23,8 +23,8 @@ import {
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
-	await ensureUsersTestSchema({ db })
+	await runCapabilityEffect(ensureOrgsTestSchema(db))
+	await runCapabilityEffect(ensureUsersTestSchema({ db }))
 	return db
 }
 
@@ -69,10 +69,12 @@ test('orgUpdate changes a team org display name, keeps the handle permanent, and
 		)
 		.bind(ada)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada',
-	})
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada',
+		}),
+	)
 	const created = await runCapabilityEffect(
 		orgCreateCapability.handler(
 			{ slug: 'zeta-co', display_name: 'Zeta Co' },
@@ -148,15 +150,13 @@ test('orgUpdate changes a team org display name, keeps the handle permanent, and
 test('orgUpdate requires an input field', async () => {
 	const db = await createDb()
 	const ada = testStableUserIdFromEmail('ada2@example.com')
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runCapabilityEffect(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: ada,
 			slug: 'zeta',
 			displayName: 'Zeta',
 			audit: createTestOrgAuditWriter(),
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
@@ -187,8 +187,12 @@ test('orgCreate defaults to a public page and accepts private; orgUpdate toggles
 		)
 		.bind(ada, bea)
 		.run()
-	await provisionPersonalOrg(db, { stableUserId: ada, username: 'ada' })
-	await provisionPersonalOrg(db, { stableUserId: bea, username: 'bea' })
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, { stableUserId: ada, username: 'ada' }),
+	)
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, { stableUserId: bea, username: 'bea' }),
+	)
 	const auditDb = createAuditTestDb()
 	const env = { APP_DB: db, AUDIT_DB: auditDb } as Env
 	const signedInAda = createMcpCallerContext({
@@ -307,7 +311,9 @@ test('orgUpdate lets an Owner set member permissions on a team org and audits it
 		)
 		.bind(ada)
 		.run()
-	await provisionPersonalOrg(db, { stableUserId: ada, username: 'ada' })
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, { stableUserId: ada, username: 'ada' }),
+	)
 	const created = await runCapabilityEffect(
 		orgCreateCapability.handler(
 			{ slug: 'member-perms' },
@@ -410,7 +416,9 @@ test('orgUpdate turns usage warnings off for team and personal orgs, with an aud
 		)
 		.bind(ada)
 		.run()
-	await provisionPersonalOrg(db, { stableUserId: ada, username: 'ada' })
+	await runCapabilityEffect(
+		provisionPersonalOrg(db, { stableUserId: ada, username: 'ada' }),
+	)
 	const team = await runCapabilityEffect(
 		orgCreateCapability.handler(
 			{ slug: 'usage-warn' },

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -73,7 +74,7 @@ test('resolveMcpServerSetting resolves by id/name and rejects blank or unknown s
 	expect(mockModule.listMcpServerSettings).not.toHaveBeenCalled()
 
 	const byId = setting({ id: 'server-by-id', name: 'ha' })
-	mockModule.getMcpServerSettingById.mockResolvedValueOnce(byId)
+	mockModule.getMcpServerSettingById.mockReturnValueOnce(Effect.succeed(byId))
 	await expect(
 		runCapabilityEffect(
 			resolveMcpServerSetting({
@@ -83,10 +84,10 @@ test('resolveMcpServerSetting resolves by id/name and rejects blank or unknown s
 		),
 	).resolves.toEqual(byId)
 
-	mockModule.getMcpServerSettingById.mockResolvedValueOnce(null)
-	mockModule.listMcpServerSettings.mockResolvedValueOnce([
-		setting({ id: 'server-by-name', name: 'ha' }),
-	])
+	mockModule.getMcpServerSettingById.mockReturnValueOnce(Effect.succeed(null))
+	mockModule.listMcpServerSettings.mockReturnValueOnce(
+		Effect.succeed([setting({ id: 'server-by-name', name: 'ha' })]),
+	)
 	await expect(
 		runCapabilityEffect(
 			resolveMcpServerSetting({
@@ -96,8 +97,10 @@ test('resolveMcpServerSetting resolves by id/name and rejects blank or unknown s
 		),
 	).resolves.toMatchObject({ id: 'server-by-name', name: 'ha' })
 
-	mockModule.getMcpServerSettingById.mockResolvedValueOnce(null)
-	mockModule.listMcpServerSettings.mockResolvedValueOnce([setting()])
+	mockModule.getMcpServerSettingById.mockReturnValueOnce(Effect.succeed(null))
+	mockModule.listMcpServerSettings.mockReturnValueOnce(
+		Effect.succeed([setting()]),
+	)
 	const missing = runCapabilityEffect(
 		resolveMcpServerSetting({
 			...owner,

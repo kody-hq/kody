@@ -1,11 +1,9 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	outbound,
 	outboundCause,
@@ -99,7 +97,7 @@ export const repoSearchCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: repoSearchInputSchema,
 		outputSchema: repoSearchOutputSchema,
-		handler: (args, ctx) => runEdge(repoSearchEffect(args, ctx)),
+		handler: (args, ctx) => repoSearchEffect(args, ctx),
 	},
 )
 

@@ -1,5 +1,4 @@
-import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
@@ -87,7 +86,7 @@ test('admin email suppression capabilities require admin', async () => {
 	const db = createDb()
 	await seed(db)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminEmailSuppressionListCapability.handler(
 				{},
 				createContext(db, ['user']),
@@ -95,7 +94,7 @@ test('admin email suppression capabilities require admin', async () => {
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminEmailSuppressionClearCapability.handler(
 				{ recipient: 'gone@example.com' },
 				createContext(db, ['user']),
@@ -103,7 +102,7 @@ test('admin email suppression capabilities require admin', async () => {
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(
-		await Effect.runPromise(
+		await runCapabilityEffect(
 			loadRecipientSuppression({ db, recipient: 'gone@example.com' }),
 		),
 	).not.toBeNull()
@@ -121,7 +120,7 @@ test('admins list suppressions and clear one address', async () => {
 	await seed(db)
 	const ctx = createContext(db, ['admin'])
 
-	const list = await Effect.runPromise(
+	const list = await runCapabilityEffect(
 		adminEmailSuppressionListCapability.handler({}, ctx),
 	)
 	expect(list.threshold).toBe(2)
@@ -130,7 +129,7 @@ test('admins list suppressions and clear one address', async () => {
 		['gone@example.com', 'all'],
 		['typo@example.com', 'verification'],
 	])
-	const withTracking = await Effect.runPromise(
+	const withTracking = await runCapabilityEffect(
 		adminEmailSuppressionListCapability.handler(
 			{ include_tracking: true, limit: 1 },
 			ctx,
@@ -143,7 +142,7 @@ test('admins list suppressions and clear one address', async () => {
 		}),
 	])
 	expect(withTracking.has_more).toBe(true)
-	const one = await Effect.runPromise(
+	const one = await runCapabilityEffect(
 		adminEmailSuppressionListCapability.handler(
 			{ recipient: 'Gone@Example.com' },
 			ctx,
@@ -156,7 +155,7 @@ test('admins list suppressions and clear one address', async () => {
 		}),
 	])
 
-	const cleared = await Effect.runPromise(
+	const cleared = await runCapabilityEffect(
 		adminEmailSuppressionClearCapability.handler(
 			{ recipient: 'GONE@example.com' },
 			ctx,
@@ -167,12 +166,12 @@ test('admins list suppressions and clear one address', async () => {
 		previous: { recipient: 'gone@example.com', scope: 'all' },
 	})
 	expect(
-		await Effect.runPromise(
+		await runCapabilityEffect(
 			loadRecipientSuppression({ db, recipient: 'gone@example.com' }),
 		),
 	).toBeNull()
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminEmailSuppressionClearCapability.handler(
 				{ recipient: 'gone@example.com' },
 				ctx,

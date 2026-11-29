@@ -241,10 +241,10 @@ const filterTargetsNeedingRebuild = Effect.fn(
 	const publishedSnapshot: PublishedSourceSnapshot | null | undefined =
 		hasPublishedRuntimeArtifacts(input.env)
 			? yield* readPublishedSourceSnapshot({
-						env: input.env,
-						sourceId: input.sourceId,
-						publishedCommit: input.publishedCommit,
-					})
+					env: input.env,
+					sourceId: input.sourceId,
+					publishedCommit: input.publishedCommit,
+				})
 			: undefined
 	const sharedSnapshot =
 		publishedSnapshot !== undefined ? { publishedSnapshot } : {}
@@ -252,11 +252,11 @@ const filterTargetsNeedingRebuild = Effect.fn(
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	const loadedByIdentity = hasPublishedRuntimeArtifacts(input.env)
 		? yield* loadPublishedBundleArtifactsForPackageTargets({
-					env: input.env,
-					userId: input.userId,
-					sourceId: input.sourceId,
-					targets: input.targets,
-				})
+				env: input.env,
+				userId: input.userId,
+				sourceId: input.sourceId,
+				targets: input.targets,
+			})
 		: null
 	for (const target of input.targets) {
 		const preloaded = loadedByIdentity
@@ -267,29 +267,29 @@ const filterTargetsNeedingRebuild = Effect.fn(
 				})
 			: undefined
 		const built = yield* isPublishedPackageArtifactBuiltForCommit({
-					env: input.env,
-					userId: input.userId,
-					sourceId: input.sourceId,
-					publishedCommit: input.publishedCommit,
-					target,
-					...sharedSnapshot,
-					...(preloaded !== undefined ? { preloaded } : {}),
-				})
+			env: input.env,
+			userId: input.userId,
+			sourceId: input.sourceId,
+			publishedCommit: input.publishedCommit,
+			target,
+			...sharedSnapshot,
+			...(preloaded !== undefined ? { preloaded } : {}),
+		})
 		if (built) {
 			alreadyBuilt.push(target)
 			continue
 		}
 		const didReuse = yield* reusePublishedPackageArtifactIfUnchanged({
-					env: input.env,
-					userId: input.userId,
-					sourceId: input.sourceId,
-					publishedCommit: input.publishedCommit,
-					target,
-					snapshotCache,
-					importNodesCache,
-					...sharedSnapshot,
-					...(preloaded !== undefined ? { preloaded } : {}),
-				})
+			env: input.env,
+			userId: input.userId,
+			sourceId: input.sourceId,
+			publishedCommit: input.publishedCommit,
+			target,
+			snapshotCache,
+			importNodesCache,
+			...sharedSnapshot,
+			...(preloaded !== undefined ? { preloaded } : {}),
+		})
 		if (didReuse) {
 			// Reuse copies prior-commit bytes under this tip — that is artifact
 			// work for artifacts_rebuilt, not a no-op skip.
@@ -363,26 +363,28 @@ export const countUnbuiltPublishedPackageArtifactTargets = Effect.fn(
 			}),
 		{ timeout: Duration.infinity },
 	).pipe(Effect.mapError(outboundCause))
-	const loadedByIdentity = yield* loadPublishedBundleArtifactsForPackageTargets({
-				env: input.env,
-				userId: input.userId,
-				sourceId: input.sourceId,
-				targets,
-			})
+	const loadedByIdentity = yield* loadPublishedBundleArtifactsForPackageTargets(
+		{
+			env: input.env,
+			userId: input.userId,
+			sourceId: input.sourceId,
+			targets,
+		},
+	)
 	let unbuilt = 0
 	for (const target of targets) {
 		const built = yield* isPublishedPackageArtifactBuiltForCommit({
-					env: input.env,
-					userId: input.userId,
-					sourceId: input.sourceId,
-					publishedCommit: input.publishedCommit,
-					target,
-					preloaded: publishedBundleArtifactForPackageTarget({
-						sourceId: input.sourceId,
-						target,
-						loadedByIdentity,
-					}),
-				})
+			env: input.env,
+			userId: input.userId,
+			sourceId: input.sourceId,
+			publishedCommit: input.publishedCommit,
+			target,
+			preloaded: publishedBundleArtifactForPackageTarget({
+				sourceId: input.sourceId,
+				target,
+				loadedByIdentity,
+			}),
+		})
 		if (!built) unbuilt += 1
 	}
 	return { targetCount: targets.length, unbuiltCount: unbuilt }
@@ -620,62 +622,54 @@ const rebuildPublishedPackageArtifactsViaRepoSessionOnce = Effect.fn(
 	}> = []
 
 	yield* runIsolatedArtifactRebuildWaves({
-			targets: remaining,
-			runChunk: (targets) =>
-				isolatedRunner.run({
-					stagingKey,
-					sourceId: input.sourceId,
-					userId: input.userId,
-					publishedCommit: input.publishedCommit,
-					targets,
-					baseUrl: input.baseUrl,
-					force: input.force,
-				}),
-			beforeNextWave: () => isolatedRunner.touch(stagingKey),
-			recordChunk: (targets, result) => {
-				const failedBefore = failed.length
-				if (result.status === 'rejected') {
-					for (const target of targets) {
-						failed.push({ target, error: result.reason })
-					}
-					return true
-				}
-				const outcome = result.value
-				const targetResults = outcome.results ?? []
-				if (targetResults.length > 0) {
-					for (const targetResult of targetResults) {
-						if (targetResult.ok) {
-							succeeded.push(targetResult.target)
-							continue
-						}
-						failed.push(
-							rebuildFailureFromTargetResult({
-								target: targetResult.target,
-								message: targetResult.message,
-								callerFailure: targetResult.callerFailure,
-							}),
-						)
-					}
-					return failed.length > failedBefore
-				}
-				if (outcome.ok) {
-					succeeded.push(...targets)
-					return false
-				}
+		targets: remaining,
+		runChunk: (targets) =>
+			isolatedRunner.run({
+				stagingKey,
+				sourceId: input.sourceId,
+				userId: input.userId,
+				publishedCommit: input.publishedCommit,
+				targets,
+				baseUrl: input.baseUrl,
+				force: input.force,
+			}),
+		beforeNextWave: () => isolatedRunner.touch(stagingKey),
+		recordChunk: (targets, result) => {
+			const failedBefore = failed.length
+			if (result.status === 'rejected') {
 				for (const target of targets) {
-					failed.push({ target, error: new Error(outcome.message) })
+					failed.push({ target, error: result.reason })
 				}
 				return true
-			},
-		}).pipe(
-		Effect.onExit(() =>
-			outbound(
-				'package-artifact-rebuild.isolated.discard',
-				() => isolatedRunner.discard(stagingKey),
-				{ timeout: Duration.infinity },
-			).pipe(Effect.mapError(outboundCause)),
-		),
-	)
+			}
+			const outcome = result.value
+			const targetResults = outcome.results ?? []
+			if (targetResults.length > 0) {
+				for (const targetResult of targetResults) {
+					if (targetResult.ok) {
+						succeeded.push(targetResult.target)
+						continue
+					}
+					failed.push(
+						rebuildFailureFromTargetResult({
+							target: targetResult.target,
+							message: targetResult.message,
+							callerFailure: targetResult.callerFailure,
+						}),
+					)
+				}
+				return failed.length > failedBefore
+			}
+			if (outcome.ok) {
+				succeeded.push(...targets)
+				return false
+			}
+			for (const target of targets) {
+				failed.push({ target, error: new Error(outcome.message) })
+			}
+			return true
+		},
+	}).pipe(Effect.onExit(() => isolatedRunner.discard(stagingKey)))
 
 	if (failed.length === 0) {
 		return {
@@ -766,12 +760,13 @@ export const rebuildPublishedPackageArtifactsViaRepoSession = Effect.fn(
 		if (!persisted.ok)
 			return yield* Effect.fail(new UserCodeError(persisted.message))
 		// Every target is written: the commit is complete enough to serve.
+		// effect-migration: needs packages/worker/src/package-capabilities/serving-commit-advance.ts:advanceServingCommit to annotate the Effect and break the projection inference cycle
 		yield* advanceServingCommit({
-				env: input.env,
-				sourceId: input.sourceId,
-				userId: input.userId,
-				commit: input.publishedCommit,
-			})
+			env: input.env,
+			sourceId: input.sourceId,
+			userId: input.userId,
+			commit: input.publishedCommit,
+		})
 		return { rebuiltTargetCount: persisted.targetCount }
 	}
 	let exhaustedAt: number | undefined
@@ -803,6 +798,7 @@ export const rebuildPublishedPackageArtifactsViaRepoSession = Effect.fn(
 				}),
 		),
 	)
+	// effect-migration: needs packages/worker/src/package-capabilities/serving-commit-advance.ts:advanceServingCommit to annotate the Effect and break the projection inference cycle
 	return yield* Effect.gen(function* () {
 		const result =
 			yield* rebuildPublishedPackageArtifactsViaRepoSessionOnce(input)
@@ -810,11 +806,11 @@ export const rebuildPublishedPackageArtifactsViaRepoSession = Effect.fn(
 		// batch) proves the commit is complete enough to serve.
 		if (input.targets == null && (result.remainingTargetCount ?? 0) === 0) {
 			yield* advanceServingCommit({
-					env: input.env,
-					sourceId: input.sourceId,
-					userId: input.userId,
-					commit: input.publishedCommit,
-				})
+				env: input.env,
+				sourceId: input.sourceId,
+				userId: input.userId,
+				commit: input.publishedCommit,
+			})
 		}
 		return result
 	}).pipe(

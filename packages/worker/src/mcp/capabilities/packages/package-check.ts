@@ -1,11 +1,9 @@
-// effect-edge: MCP capability handler must return a Promise
 import type {
 	CapabilityContext,
 	InferCapabilitySchema,
 } from '#mcp/capabilities/types.ts'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	outbound,
 	outboundCause,
@@ -52,9 +50,9 @@ const packageCheckUploadCreateEffect = Effect.fn(
 		catch: (error) => error,
 	})
 	const owner = yield* resolvePackageOwnerContext(ctx.env, {
-			user,
-			request: requireMcpRequest(ctx.callerContext),
-		})
+		user,
+		request: requireMcpRequest(ctx.callerContext),
+	})
 	const uploadId = createPackageCheckUploadId()
 	return {
 		upload_id: uploadId,
@@ -82,7 +80,7 @@ export const packageCheckUploadCreateCapability = defineDomainCapability(
 				.describe('Staging key the API edge writes the request body to.'),
 			max_bytes: z.number().describe('Largest accepted upload, in bytes.'),
 		}),
-		handler: (_args, ctx) => runEdge(packageCheckUploadCreateEffect(ctx)),
+		handler: (_args, ctx) => packageCheckUploadCreateEffect(ctx),
 	},
 )
 
@@ -126,9 +124,9 @@ const packageCheckEffect = Effect.fn('package-check.packageCheck')(function* (
 		catch: (error) => error,
 	})
 	const owner = yield* resolvePackageOwnerContext(ctx.env, {
-			user,
-			request,
-		})
+		user,
+		request,
+	})
 	// Stage and read the tree under the same resolved workspace owner.
 	const upload = yield* outbound(
 		'package-check.artifact.head',
@@ -146,30 +144,25 @@ const packageCheckEffect = Effect.fn('package-check.packageCheck')(function* (
 		)
 	}
 	const outcome = yield* dispatchDurableRun({
-			env: ctx.env,
-			userId: owner.ownerUserId,
-			userEmail: packageOwnerEntitlementEmail(owner),
-			lineage: requestLineage(request),
-			// Caller plus content hash. The upload id is part of the key
-			// because the run reads and then deletes that one staged object.
-			idempotencyParts: [
-				packageCheckWorkflowName,
-				'v1',
-				upload.etag,
-				upload_id,
-			],
-			workflowName: packageCheckWorkflowName,
-			// A finished check is never replayed: its answer depends on the
-			// published package and credentials at the time it ran.
-			rerunComplete: true,
-			durableCode: durablePackageCheckWorkflowCode,
-			durableParams: {
-				upload_id: upload_id,
-				owner_scope: owner.ownerScope,
-				owner_email: packageOwnerEntitlementEmail(owner) ?? null,
-				base_url: ctx.callerContext.baseUrl,
-			},
-		})
+		env: ctx.env,
+		userId: owner.ownerUserId,
+		userEmail: packageOwnerEntitlementEmail(owner),
+		lineage: requestLineage(request),
+		// Caller plus content hash. The upload id is part of the key
+		// because the run reads and then deletes that one staged object.
+		idempotencyParts: [packageCheckWorkflowName, 'v1', upload.etag, upload_id],
+		workflowName: packageCheckWorkflowName,
+		// A finished check is never replayed: its answer depends on the
+		// published package and credentials at the time it ran.
+		rerunComplete: true,
+		durableCode: durablePackageCheckWorkflowCode,
+		durableParams: {
+			upload_id: upload_id,
+			owner_scope: owner.ownerScope,
+			owner_email: packageOwnerEntitlementEmail(owner) ?? null,
+			base_url: ctx.callerContext.baseUrl,
+		},
+	})
 	if (outcome.kind === 'failed') {
 		// Preserve typed errors (EntitlementLimitError, ...) for toApiError.
 		if (outcome.error instanceof Error) return yield* Effect.fail(outcome.error)
@@ -217,6 +210,6 @@ export const packageCheckCapability = defineDomainCapability(
 			run_status: z.string().nullable(),
 			message: z.string(),
 		}),
-		handler: (args, ctx) => runEdge(packageCheckEffect(args, ctx)),
+		handler: (args, ctx) => packageCheckEffect(args, ctx),
 	},
 )

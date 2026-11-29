@@ -1,4 +1,4 @@
-import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -66,7 +66,7 @@ function createHarness() {
 test('save/list/delete provider marks store a fitted logo and write audit rows', async () => {
 	const { ctx, auditSqlite } = createHarness()
 
-	const saved = await Effect.runPromise(
+	const saved = await runCapabilityEffect(
 		adminPlatformProviderMarkSaveCapability.handler(
 			{
 				slug: 'Google',
@@ -84,19 +84,19 @@ test('save/list/delete provider marks store a fitted logo and write audit rows',
 	expect(saved.mark.aliases).toEqual([])
 	expect(saved.mark.logoPath).toMatch(/^\/integrations\/provider-marks\/google/)
 
-	const listed = await Effect.runPromise(
+	const listed = await runCapabilityEffect(
 		adminPlatformProviderMarkListCapability.handler({}, ctx),
 	)
 	expect(listed.marks).toHaveLength(1)
 	expect(listed.marks[0]?.slug).toBe('google')
 
-	const deleted = await Effect.runPromise(
+	const deleted = await runCapabilityEffect(
 		adminPlatformProviderMarkDeleteCapability.handler({ slug: 'google' }, ctx),
 	)
 	expect(deleted).toEqual({ deleted: true })
 	expect(
 		(
-			await Effect.runPromise(
+			await runCapabilityEffect(
 				adminPlatformProviderMarkListCapability.handler({}, ctx),
 			)
 		).marks,
@@ -114,7 +114,7 @@ test('save/list/delete provider marks store a fitted logo and write audit rows',
 
 test('delete provider mark fails when logo storage is missing', async () => {
 	const { ctx, env } = createHarness()
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		adminPlatformProviderMarkSaveCapability.handler(
 			{
 				slug: 'google',
@@ -130,7 +130,7 @@ test('delete provider mark fails when logo storage is missing', async () => {
 	}
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPlatformProviderMarkDeleteCapability.handler(
 				{ slug: 'google' },
 				missingStorageCtx,
@@ -139,7 +139,7 @@ test('delete provider mark fails when logo storage is missing', async () => {
 	).rejects.toThrow(McpCallerError)
 	expect(
 		(
-			await Effect.runPromise(
+			await runCapabilityEffect(
 				adminPlatformProviderMarkListCapability.handler({}, ctx),
 			)
 		).marks,

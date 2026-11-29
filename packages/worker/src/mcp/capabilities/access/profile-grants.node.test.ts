@@ -57,11 +57,13 @@ async function setup() {
 				stableUserId,
 			)
 			.run()
-		await provisionPersonalOrg(db, {
-			stableUserId: stableUserId!,
-			username: username!,
-			createdAt: now,
-		})
+		await runCapabilityEffect(
+			provisionPersonalOrg(db, {
+				stableUserId: stableUserId!,
+				username: username!,
+				createdAt: now,
+			}),
+		)
 	}
 	await db
 		.prepare(
@@ -77,14 +79,16 @@ async function setup() {
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	} as unknown as Env
 	const orgId = ownerIdFromStored(ownerId)
-	await saveSecret({
-		env,
-		userId: orgId,
-		scope: 'user',
-		name: 'apiKey',
-		value: 'secret-value',
-		audit: null,
-	})
+	await runCapabilityEffect(
+		saveSecret({
+			env,
+			userId: orgId,
+			scope: 'user',
+			name: 'apiKey',
+			value: 'secret-value',
+			audit: null,
+		}),
+	)
 	const ctx = (
 		userId: string,
 		username: string,

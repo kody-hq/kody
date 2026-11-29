@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -44,17 +45,19 @@ function createCtx(
 }
 
 test('webhookSyntheticDispatch returns synthetic run metadata and rejects runtime callers', async () => {
-	mocks.dispatchSyntheticWebhookForUser.mockResolvedValue({
-		packageId: 'pkg-1',
-		packageKodyId: 'sentry-bridge',
-		webhookName: 'sentry',
-		inputMode: 'request',
-		synthetic: true,
-		status: 200,
-		runId: 'run-1',
-		idempotencyKey: 'synthetic:00000000-0000-4000-8000-000000000001',
-		result: { ok: true },
-	})
+	mocks.dispatchSyntheticWebhookForUser.mockReturnValue(
+		Effect.succeed({
+			packageId: 'pkg-1',
+			packageKodyId: 'sentry-bridge',
+			webhookName: 'sentry',
+			inputMode: 'request',
+			synthetic: true,
+			status: 200,
+			runId: 'run-1',
+			idempotencyKey: 'synthetic:00000000-0000-4000-8000-000000000001',
+			result: { ok: true },
+		}),
+	)
 
 	const requestResult = await runCapabilityEffect(
 		webhookSyntheticDispatchCapability.handler(
@@ -96,17 +99,19 @@ test('webhookSyntheticDispatch returns synthetic run metadata and rejects runtim
 		}),
 	)
 
-	mocks.dispatchSyntheticWebhookForUser.mockResolvedValue({
-		packageId: 'pkg-1',
-		packageKodyId: 'gateway',
-		webhookName: 'message-created',
-		inputMode: 'params',
-		synthetic: true,
-		status: 200,
-		runId: 'run-2',
-		idempotencyKey: 'synthetic:00000000-0000-4000-8000-000000000002',
-		result: { routed: true },
-	})
+	mocks.dispatchSyntheticWebhookForUser.mockReturnValue(
+		Effect.succeed({
+			packageId: 'pkg-1',
+			packageKodyId: 'gateway',
+			webhookName: 'message-created',
+			inputMode: 'params',
+			synthetic: true,
+			status: 200,
+			runId: 'run-2',
+			idempotencyKey: 'synthetic:00000000-0000-4000-8000-000000000002',
+			result: { routed: true },
+		}),
+	)
 
 	const paramsResult = await runCapabilityEffect(
 		webhookSyntheticDispatchCapability.handler(

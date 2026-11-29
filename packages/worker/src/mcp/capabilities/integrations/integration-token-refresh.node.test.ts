@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -60,35 +61,39 @@ async function refresh(name: string) {
 }
 
 test('integrationTokenRefresh on a stamped package requires a declared integration', async () => {
-	resolveCredential.mockResolvedValue({
-		refreshed: true,
-		refreshedAt: '2026-10-16T00:00:00.000Z',
-		refreshTokenRotated: false,
-	})
+	resolveCredential.mockReturnValue(
+		Effect.succeed({
+			refreshed: true,
+			refreshedAt: '2026-10-16T00:00:00.000Z',
+			refreshTokenRotated: false,
+		}),
+	)
 	const stamp = vi
 		.spyOn(stampPresence, 'packageCarriesCredentialStamp')
-		.mockResolvedValue(true)
-	vi.spyOn(packageRepo, 'getSavedPackageByIdInAnyOrg').mockResolvedValue({
-		id: packageId,
-		userId: personIdFromStored('user-alice'),
-		name: '@alice/mailer',
-		kodyId: 'mailer',
-		description: 'test',
-		tags: [],
-		searchText: null,
-		sourceId: 'source',
-		hasApp: false,
-		hasSkills: false,
-		hidden: false,
-		isPrivate: true,
-		isInternetVisible: false,
-		lockedAt: null,
-		createdAt: '2026-10-16T00:00:00.000Z',
-		updatedAt: '2026-10-16T00:00:00.000Z',
-	} as unknown as SavedPackageRecord)
+		.mockReturnValue(Effect.succeed(true))
+	vi.spyOn(packageRepo, 'getSavedPackageByIdInAnyOrg').mockReturnValue(
+		Effect.succeed({
+			id: packageId,
+			userId: personIdFromStored('user-alice'),
+			name: '@alice/mailer',
+			kodyId: 'mailer',
+			description: 'test',
+			tags: [],
+			searchText: null,
+			sourceId: 'source',
+			hasApp: false,
+			hasSkills: false,
+			hidden: false,
+			isPrivate: true,
+			isInternetVisible: false,
+			lockedAt: null,
+			createdAt: '2026-10-16T00:00:00.000Z',
+			updatedAt: '2026-10-16T00:00:00.000Z',
+		} as unknown as SavedPackageRecord),
+	)
 	const needs = vi
 		.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
-		.mockResolvedValue([])
+		.mockReturnValue(Effect.succeed([]))
 	try {
 		const denied = await refresh('github').then(
 			() => null,
@@ -100,15 +105,17 @@ test('integrationTokenRefresh on a stamped package requires a declared integrati
 		})
 		expect(resolveCredential).not.toHaveBeenCalled()
 
-		needs.mockResolvedValue([
-			{
-				key: 'github',
-				kind: 'oauth',
-				provider: 'github',
-				description: 'GitHub',
-				multiple: false,
-			},
-		])
+		needs.mockReturnValue(
+			Effect.succeed([
+				{
+					key: 'github',
+					kind: 'oauth',
+					provider: 'github',
+					description: 'GitHub',
+					multiple: false,
+				},
+			]),
+		)
 		await expect(refresh('github')).resolves.toMatchObject({
 			ok: true,
 			refreshed: true,

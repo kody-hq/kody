@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -91,12 +92,14 @@ function sentMessage(id = 'outbound-1') {
 }
 
 test('emailSend forwards optional attachments and rejects invalid attachment shapes', async () => {
-	mocks.sendOutboundEmail.mockResolvedValue({
-		status: 'sent',
-		error: null,
-		providerMessageId: 'provider-1',
-		message: sentMessage(),
-	})
+	mocks.sendOutboundEmail.mockReturnValue(
+		Effect.succeed({
+			status: 'sent',
+			error: null,
+			providerMessageId: 'provider-1',
+			message: sentMessage(),
+		}),
+	)
 
 	const withoutAttachments = await runCapabilityEffect(
 		emailSendCapability.handler(
@@ -185,12 +188,14 @@ test('emailSend forwards optional attachments and rejects invalid attachment sha
 })
 
 test('emailSend forwards an explicit from alias to the outbound sender', async () => {
-	mocks.sendOutboundEmail.mockResolvedValue({
-		status: 'sent',
-		error: null,
-		providerMessageId: 'provider-2',
-		message: sentMessage('outbound-2'),
-	})
+	mocks.sendOutboundEmail.mockReturnValue(
+		Effect.succeed({
+			status: 'sent',
+			error: null,
+			providerMessageId: 'provider-2',
+			message: sentMessage('outbound-2'),
+		}),
+	)
 	await runCapabilityEffect(
 		emailSendCapability.handler(
 			{
@@ -238,7 +243,7 @@ test('emailSend by an unverified account is a caller error kept off Sentry', asy
 test('emailSend platform failures still reach Sentry', async () => {
 	mocks.captureException.mockClear()
 	const platformFailure = new Error('Mailbox RPC failed.')
-	mocks.sendOutboundEmail.mockRejectedValueOnce(platformFailure)
+	mocks.sendOutboundEmail.mockReturnValueOnce(Effect.fail(platformFailure))
 	const error = await runCapabilityEffect(
 		emailSendCapability.handler(
 			{ subject: 'Daily triage', text: 'Body' },

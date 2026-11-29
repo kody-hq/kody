@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -66,7 +66,7 @@ test('adminFleetErrorRate rejects non-admins and returns private-safe aggregates
 
 	const userCtx = createContext(['user'], db)
 	await expect(
-		Effect.runPromise(adminFleetErrorRateCapability.handler({}, userCtx)),
+		runCapabilityEffect(adminFleetErrorRateCapability.handler({}, userCtx)),
 	).rejects.toThrow('lacks required role "admin"')
 
 	loadMocks.loadAdminFleetErrorRateData.mockReturnValue(
@@ -114,7 +114,7 @@ test('adminFleetErrorRate rejects non-admins and returns private-safe aggregates
 	)
 
 	const adminCtx = createContext(['admin'], db)
-	const result = await Effect.runPromise(
+	const result = await runCapabilityEffect(
 		adminFleetErrorRateCapability.handler({}, adminCtx),
 	)
 	expect(result.snapshot.available).toBe(true)

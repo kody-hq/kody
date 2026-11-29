@@ -1,5 +1,4 @@
-import * as Effect from 'effect/Effect'
-import './admin-audit-effect.test-support.ts'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -105,7 +104,7 @@ test('admin custom hostname takedown: admin-only, deletes from Cloudflare and th
 
 	const user = createContext(['user'], db)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageAppCustomHostnameRemoveCapability.handler(
 				{ hostname: 'phish.example.com', reason },
 				user.ctx,
@@ -117,7 +116,7 @@ test('admin custom hostname takedown: admin-only, deletes from Cloudflare and th
 
 	const admin = createContext(['admin'], db)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageAppCustomHostnameRemoveCapability.handler(
 				{ hostname: 'missing.example.com', reason },
 				admin.ctx,
@@ -126,7 +125,7 @@ test('admin custom hostname takedown: admin-only, deletes from Cloudflare and th
 	).rejects.toThrow('Custom hostname not found.')
 	expect(admin.fetch).not.toHaveBeenCalled()
 
-	const removed = await Effect.runPromise(
+	const removed = await runCapabilityEffect(
 		adminPackageAppCustomHostnameRemoveCapability.handler(
 			{ hostname: 'Phish.Example.com.', reason },
 			admin.ctx,

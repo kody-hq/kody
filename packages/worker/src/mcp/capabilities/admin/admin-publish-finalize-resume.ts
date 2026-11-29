@@ -5,7 +5,7 @@ import {
 } from './admin-shared.ts'
 import * as Effect from 'effect/Effect'
 import {
-	outbound,
+	durableObject,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -211,8 +211,8 @@ const resumePackage = Effect.fn('admin-publish-finalize-resume.resumePackage')(
 				})
 				return rebuiltOutcome(state, rebuild)
 			}
-			const result = yield* outbound(
-				'admin-publish-finalize-resume.publishFromExternalRef',
+			const result = yield* durableObject(
+				'repoSession.publishFromExternalRef',
 				() =>
 					repoSessionRpc(input.env, sessionId).publishFromExternalRef({
 						sessionId,
@@ -228,7 +228,6 @@ const resumePackage = Effect.fn('admin-publish-finalize-resume.resumePackage')(
 						deferBundleCheckToRebuild: true,
 						resumeFinalize: true,
 					}),
-				{ timeout: Number.POSITIVE_INFINITY },
 			).pipe(Effect.mapError(outboundCause))
 			if (result.status !== 'already_published') {
 				return {

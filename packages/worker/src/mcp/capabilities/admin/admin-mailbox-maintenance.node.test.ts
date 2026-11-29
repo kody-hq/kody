@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -18,10 +19,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 
 const mockModule = vi.hoisted(() => ({
 	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
-		Effect.succeed({
-			persisted: false,
-			failedSinks: [],
-		}),
+		Effect.succeed({ persisted: false, failedSinks: [] }),
 	),
 	runAdminMailboxMaintenanceDeleteMessage: vi.fn(),
 }))
@@ -111,7 +109,7 @@ test('adminMailboxMaintenance deletes the system mail graph and audits the resul
 	const stableUserId = testStableUserIdFromEmail('target@example.com')
 	const messageId = 'canary-message-1'
 
-	const deleted = await Effect.runPromise(
+	const deleted = await runCapabilityEffect(
 		adminMailboxMaintenanceCapability.handler(
 			{
 				action: 'delete_message',
@@ -155,7 +153,7 @@ test('adminMailboxMaintenance deletes the system mail graph and audits the resul
 		},
 	]) {
 		await expect(
-			Effect.runPromise(
+			runCapabilityEffect(
 				adminMailboxMaintenanceCapability.handler(invalid as never, ctx),
 			),
 		).rejects.toThrow('Invalid input for capability "adminMailboxMaintenance"')
@@ -169,7 +167,7 @@ test('adminMailboxMaintenance deletes the system mail graph and audits the resul
 		Effect.fail(notFound),
 	)
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminMailboxMaintenanceCapability.handler(
 				{
 					action: 'delete_message',

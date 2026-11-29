@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import type * as UnmappableCredentialsModule from '#worker/credentials/package-unmappable-credentials.ts'
 import type * as PackageRegistryRepoModule from '#worker/package-registry/repo.ts'
@@ -30,28 +31,31 @@ vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 
 vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageRegistryRepoModule>()),
-	getSavedPackageById: async (_db: unknown, input: { packageId: string }) => ({
-		id: input.packageId,
-		name: 'demo-package',
-	}),
+	getSavedPackageById: (_db: unknown, input: { packageId: string }) =>
+		Effect.sync(() => ({
+			id: input.packageId,
+			name: 'demo-package',
+		})),
 }))
 
 vi.mock(
 	'#worker/credentials/package-unmappable-credentials.ts',
 	async (importOriginal) => {
 		const actual = await importOriginal<typeof UnmappableCredentialsModule>()
-		const load = async (input: { packageIds: ReadonlyArray<string> }) =>
-			new Map(
-				input.packageIds
-					.filter((id) => mocks.locked.has(id))
-					.map((id) => [id, prodDb]),
+		const load = (input: { packageIds: ReadonlyArray<string> }) =>
+			Effect.sync(
+				() =>
+					new Map(
+						input.packageIds
+							.filter((id) => mocks.locked.has(id))
+							.map((id) => [id, prodDb]),
+					),
 			)
 		return {
 			...actual,
 			loadPackageUnmappableCredentials: load,
-			loadOnePackageUnmappableCredentials: async (input: {
-				packageId: string
-			}) => (mocks.locked.has(input.packageId) ? prodDb : []),
+			loadOnePackageUnmappableCredentials: (input: { packageId: string }) =>
+				Effect.sync(() => (mocks.locked.has(input.packageId) ? prodDb : [])),
 		}
 	},
 )
@@ -68,22 +72,31 @@ beforeEach(async () => {
 	mocks.locked = new Set(['pkg-1'])
 	mocks.resolveSavedPackage.mockReset()
 	mocks.resolveSavedPackage.mockImplementation(
-		async (input: { userId: string; packageIdOrKodyId: string }) =>
-			seed.savedPackages.find(
-				(savedPackage) =>
-					savedPackage.userId === input.userId &&
-					(savedPackage.id === input.packageIdOrKodyId ||
-						savedPackage.kodyId === input.packageIdOrKodyId),
-			) ?? null,
+		(input: { userId: string; packageIdOrKodyId: string }) =>
+			Effect.sync(
+				() =>
+					seed.savedPackages.find(
+						(savedPackage) =>
+							savedPackage.userId === input.userId &&
+							(savedPackage.id === input.packageIdOrKodyId ||
+								savedPackage.kodyId === input.packageIdOrKodyId),
+					) ?? null,
+			),
 	)
 })
 
 function bobCanWrite() {
 	const ctx = collaboratorCapabilityContext(seed, 'bob', 'member')
-	return authorize(
-		{ env: ctx.env, request: ctx.callerContext.request! },
-		'package:write',
-		{ type: 'package', id: 'pkg-1', orgId: ctx.callerContext.request!.org.id },
+	return runCapabilityEffect(
+		authorize(
+			{ env: ctx.env, request: ctx.callerContext.request! },
+			'package:write',
+			{
+				type: 'package',
+				id: 'pkg-1',
+				orgId: ctx.callerContext.request!.org.id,
+			},
+		),
 	).then(
 		() => true,
 		(error: Error) => error,

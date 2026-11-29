@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -72,51 +73,55 @@ const runRecordMocks = vi.hoisted(() => {
 			userStore(userId).set(projection.id, toRecord(projection))
 		},
 		upsertWorkflowProjection: vi.fn(
-			async (input: {
-				userId: string
-				projection: WorkflowProjectionUpsertInput
-			}) => {
-				userStore(input.userId).set(
-					input.projection.id,
-					toRecord(input.projection),
-				)
-				return { ok: true as const }
-			},
+			(input: { userId: string; projection: WorkflowProjectionUpsertInput }) =>
+				Effect.sync(() => {
+					userStore(input.userId).set(
+						input.projection.id,
+						toRecord(input.projection),
+					)
+					return { ok: true as const }
+				}),
 		),
 		findWorkflowProjectionByIdempotencyKey: vi.fn(
-			async (input: {
+			(input: {
 				userId: string
 				idempotencyKey: string
 				bindingName?: string | null
 			}) =>
-				[...userStore(input.userId).values()]
-					.filter(
-						(row) =>
-							row.idempotencyKey === input.idempotencyKey &&
-							row.status !== 'creating' &&
-							(input.bindingName
-								? row.bindingName === input.bindingName
-								: true),
-					)
-					.sort((left, right) =>
-						right.createdAt.localeCompare(left.createdAt),
-					)[0] ?? null,
+				Effect.sync(
+					() =>
+						[...userStore(input.userId).values()]
+							.filter(
+								(row) =>
+									row.idempotencyKey === input.idempotencyKey &&
+									row.status !== 'creating' &&
+									(input.bindingName
+										? row.bindingName === input.bindingName
+										: true),
+							)
+							.sort((left, right) =>
+								right.createdAt.localeCompare(left.createdAt),
+							)[0] ?? null,
+				),
 		),
 		findWorkflowProjectionByBindingIdempotencyKey: vi.fn(
-			async (input: {
+			(input: {
 				userId: string
 				bindingName: string
 				idempotencyKey: string
 			}) =>
-				[...userStore(input.userId).values()]
-					.filter(
-						(row) =>
-							row.bindingName === input.bindingName &&
-							row.idempotencyKey === input.idempotencyKey,
-					)
-					.sort((left, right) =>
-						right.createdAt.localeCompare(left.createdAt),
-					)[0] ?? null,
+				Effect.sync(
+					() =>
+						[...userStore(input.userId).values()]
+							.filter(
+								(row) =>
+									row.bindingName === input.bindingName &&
+									row.idempotencyKey === input.idempotencyKey,
+							)
+							.sort((left, right) =>
+								right.createdAt.localeCompare(left.createdAt),
+							)[0] ?? null,
+				),
 		),
 	}
 })
@@ -210,8 +215,8 @@ const keyFor = (userId: string, parts: ReadonlyArray<string> = publishParts) =>
 
 test('dispatches once and reuses an active run for the same caller', async () => {
 	runRecordMocks.resetProjections()
-	mockModule.createDynamicCallableWorkflow.mockResolvedValue(
-		created('dynwf-escalated-1'),
+	mockModule.createDynamicCallableWorkflow.mockReturnValue(
+		Effect.succeed(created('dynwf-escalated-1')),
 	)
 	const expectedKey = keyFor('user-1')
 
@@ -304,8 +309,8 @@ test('different acting callers get non-colliding dedupe; same caller still reuse
 		'delegate-b:packagePublishExternalPush:owner-platform:package-1:commit-new',
 	)
 	mockModule.createDynamicCallableWorkflow
-		.mockResolvedValueOnce(created('dynwf-delegate-a'))
-		.mockResolvedValueOnce(created('dynwf-delegate-b'))
+		.mockReturnValueOnce(Effect.succeed(created('dynwf-delegate-a')))
+		.mockReturnValueOnce(Effect.succeed(created('dynwf-delegate-b')))
 
 	await expect(
 		escalate({ userId: ownerIdFromStored('delegate-a') }),
@@ -372,7 +377,9 @@ test('dispatchDurableRun never throws and reports why it could not dispatch', as
 	)
 
 	const dispatchError = new Error('Missing DYNAMIC_CALLABLE_WORKFLOWS binding.')
-	mockModule.createDynamicCallableWorkflow.mockRejectedValueOnce(dispatchError)
+	mockModule.createDynamicCallableWorkflow.mockReturnValueOnce(
+		Effect.fail(dispatchError),
+	)
 	await expect(
 		escalate({ idempotencyParts: ['publish', 'pkg-1', 'dispatch-fail'] }),
 	).resolves.toEqual({
@@ -388,8 +395,8 @@ test('dispatchDurableRun never throws and reports why it could not dispatch', as
 		upgradeHint:
 			'Wait for a run to finish, or upgrade your plan at /@<slug>/-/billing.',
 	})
-	mockModule.createDynamicCallableWorkflow.mockRejectedValueOnce(
-		entitlementError,
+	mockModule.createDynamicCallableWorkflow.mockReturnValueOnce(
+		Effect.fail(entitlementError),
 	)
 	const entitlementOutcome = await escalate({
 		idempotencyParts: ['publish', 'pkg-1', 'entitlement'],
@@ -410,8 +417,8 @@ test('an errored run is re-dispatched once as a fresh run; running and complete 
 	const expectedKey = keyFor('user-1')
 	seedProjection('user-1', 'dynwf-errored-1', expectedKey, 'errored')
 	mockModule.createDynamicCallableWorkflow
-		.mockResolvedValueOnce(created('dynwf-errored-1', 'errored'))
-		.mockResolvedValueOnce(created('dynwf-retry-1', 'running'))
+		.mockReturnValueOnce(Effect.succeed(created('dynwf-errored-1', 'errored')))
+		.mockReturnValueOnce(Effect.succeed(created('dynwf-retry-1', 'running')))
 	await expect(escalate()).resolves.toEqual({
 		kind: 'dispatched',
 		handle: expect.objectContaining({
@@ -453,8 +460,8 @@ test('an errored run is re-dispatched once as a fresh run; running and complete 
 	})
 	expect(mockModule.createDynamicCallableWorkflow).not.toHaveBeenCalled()
 
-	mockModule.createDynamicCallableWorkflow.mockResolvedValueOnce(
-		created('dynwf-complete-1', 'complete'),
+	mockModule.createDynamicCallableWorkflow.mockReturnValueOnce(
+		Effect.succeed(created('dynwf-complete-1', 'complete')),
 	)
 	const completeParts = [...publishParts, 'complete-replay']
 	await expect(escalate({ idempotencyParts: completeParts })).resolves.toEqual({
@@ -473,8 +480,10 @@ test('a re-dispatched run that also ended dead surfaces both runs in the error',
 	runRecordMocks.resetProjections()
 	mockModule.createDynamicCallableWorkflow.mockReset()
 	mockModule.createDynamicCallableWorkflow
-		.mockResolvedValueOnce(created('dynwf-errored-1', 'errored'))
-		.mockResolvedValueOnce(created('dynwf-errored-2', 'terminated'))
+		.mockReturnValueOnce(Effect.succeed(created('dynwf-errored-1', 'errored')))
+		.mockReturnValueOnce(
+			Effect.succeed(created('dynwf-errored-2', 'terminated')),
+		)
 	const outcome = await escalate()
 	if (outcome.kind !== 'failed') {
 		throw new Error('expected failed')
@@ -491,8 +500,8 @@ test('rerunComplete starts a new run when the same operation already completed',
 	const parts = ['packageCheck', 'v1', 'etag-1', 'pcu_1']
 	seedProjection('user-1', 'dynwf-check-1', keyFor('user-1', parts), 'complete')
 	mockModule.createDynamicCallableWorkflow
-		.mockResolvedValueOnce(created('dynwf-check-1', 'complete'))
-		.mockResolvedValueOnce(created('dynwf-check-2', 'queued'))
+		.mockReturnValueOnce(Effect.succeed(created('dynwf-check-1', 'complete')))
+		.mockReturnValueOnce(Effect.succeed(created('dynwf-check-2', 'queued')))
 
 	await expect(
 		escalate({ idempotencyParts: parts, rerunComplete: true }),

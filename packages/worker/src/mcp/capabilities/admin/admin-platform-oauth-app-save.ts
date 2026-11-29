@@ -159,7 +159,6 @@ export const adminPlatformOauthAppSaveCapability = defineDomainCapability(
 						// Omitted optional fields stay `undefined` so the upsert's
 						// retain-on-omit semantics apply: a partial save never
 						// silently clears the scope menu, hosts, or stored secret.
-						// effect-migration: needs packages/worker/src/mcp/secrets/crypto.ts:deriveEncryptionKey yield the memoized key instead of passing an Effect through outbound.
 						let app = yield* upsertPlatformOauthApp({
 							db: ctx.env.APP_DB,
 							env: ctx.env,

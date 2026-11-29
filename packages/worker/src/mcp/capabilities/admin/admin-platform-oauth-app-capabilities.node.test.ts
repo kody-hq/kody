@@ -1,4 +1,4 @@
-import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -64,7 +64,7 @@ const saveInput = {
 test('save/list/delete platform OAuth apps never expose the client secret and write audit rows', async () => {
 	const { auditSqlite, ctx, env } = createHarness()
 
-	const saved = await Effect.runPromise(
+	const saved = await runCapabilityEffect(
 		adminPlatformOauthAppSaveCapability.handler(saveInput, ctx),
 	)
 	expect(saved.app).toMatchObject({
@@ -77,7 +77,7 @@ test('save/list/delete platform OAuth apps never expose the client secret and wr
 		'platform-github-client-secret-value',
 	)
 
-	const published = await Effect.runPromise(
+	const published = await runCapabilityEffect(
 		adminPlatformOauthAppSaveCapability.handler(
 			{
 				slug: 'github',
@@ -95,7 +95,7 @@ test('save/list/delete platform OAuth apps never expose the client secret and wr
 		visibility: 'published',
 	})
 
-	const disabled = await Effect.runPromise(
+	const disabled = await runCapabilityEffect(
 		adminPlatformOauthAppSaveCapability.handler(
 			{
 				slug: 'github',
@@ -112,14 +112,16 @@ test('save/list/delete platform OAuth apps never expose the client secret and wr
 	// Disable is independent of visibility.
 	expect(disabled.app.visibility).toBe('published')
 	await expect(
-		getPlatformOauthAppClientSecret({
-			db: env.APP_DB,
-			env,
-			slug: 'github',
-		}),
+		runCapabilityEffect(
+			getPlatformOauthAppClientSecret({
+				db: env.APP_DB,
+				env,
+				slug: 'github',
+			}),
+		),
 	).resolves.toBe('platform-github-client-secret-value')
 
-	const listed = await Effect.runPromise(
+	const listed = await runCapabilityEffect(
 		adminPlatformOauthAppListCapability.handler({}, ctx),
 	)
 	expect(listed.apps).toHaveLength(1)
@@ -131,7 +133,7 @@ test('save/list/delete platform OAuth apps never expose the client secret and wr
 		'platform-github-client-secret-value',
 	)
 
-	const deleted = await Effect.runPromise(
+	const deleted = await runCapabilityEffect(
 		adminPlatformOauthAppDeleteCapability.handler({ slug: 'github' }, ctx),
 	)
 	expect(deleted).toEqual({ deleted: true })
@@ -150,7 +152,7 @@ test('save/list/delete platform OAuth apps never expose the client secret and wr
 
 test('delete refuses while connections exist and records the failure in the audit log', async () => {
 	const { sqlite, auditSqlite, ctx } = createHarness()
-	await Effect.runPromise(
+	await runCapabilityEffect(
 		adminPlatformOauthAppSaveCapability.handler(saveInput, ctx),
 	)
 	sqlite
@@ -162,12 +164,12 @@ test('delete refuses while connections exist and records the failure in the audi
 		.run('user-1', 'github', 'github')
 
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPlatformOauthAppDeleteCapability.handler({ slug: 'github' }, ctx),
 		),
 	).rejects.toThrow('still has 1 user connection')
 
-	const listed = await Effect.runPromise(
+	const listed = await runCapabilityEffect(
 		adminPlatformOauthAppListCapability.handler({}, ctx),
 	)
 	expect(listed.apps[0]?.connectionCount).toBe(1)
@@ -183,7 +185,7 @@ test('delete refuses while connections exist and records the failure in the audi
 test('enabling a confidential app without a client secret is an McpCallerError with audit failure', async () => {
 	const { ctx, auditSqlite } = createHarness()
 	await expect(
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPlatformOauthAppSaveCapability.handler(
 				{
 					slug: 'github',

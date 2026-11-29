@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -204,7 +205,9 @@ function createCapabilityContext(input?: {
 }
 
 test('meta platform feedback submission gates consent and isolates post-persistence enqueue failures', async () => {
-	mockModule.submitPlatformFeedback.mockResolvedValue(openFeedback)
+	mockModule.submitPlatformFeedback.mockReturnValue(
+		Effect.succeed(openFeedback),
+	)
 	const input = {
 		category: 'friction' as const,
 		summary: '  Setup is confusing  ',
@@ -270,10 +273,12 @@ test('meta platform feedback submission gates consent and isolates post-persiste
 		userId: ownerIdFromStored('user-1'),
 		executionOrigin: 'interactive',
 	})
-	mockModule.submitPlatformFeedback.mockRejectedValueOnce(
-		new PlatformFeedbackSubmissionRateLimitError(
-			platformFeedbackSubmissionRateLimit,
-			3600,
+	mockModule.submitPlatformFeedback.mockReturnValueOnce(
+		Effect.fail(
+			new PlatformFeedbackSubmissionRateLimitError(
+				platformFeedbackSubmissionRateLimit,
+				3600,
+			),
 		),
 	)
 	await expect(
@@ -288,8 +293,12 @@ test('meta platform feedback submission gates consent and isolates post-persiste
 	)
 	expect(mockModule.queueSend).not.toHaveBeenCalled()
 
-	mockModule.submitPlatformFeedback.mockRejectedValueOnce(
-		new PlatformFeedbackActiveQueueLimitError(platformFeedbackActiveQueueLimit),
+	mockModule.submitPlatformFeedback.mockReturnValueOnce(
+		Effect.fail(
+			new PlatformFeedbackActiveQueueLimitError(
+				platformFeedbackActiveQueueLimit,
+			),
+		),
 	)
 	await expect(
 		runCapabilityEffect(
@@ -360,13 +369,17 @@ test('admin platform feedback capabilities enforce role access, redact lists, pa
 		}),
 	)
 
-	mockModule.listPlatformFeedbackForAdmin.mockResolvedValue({
-		total: 3,
-		page: 2,
-		pageSize: 1,
-		items: [openFeedback],
-	})
-	mockModule.getPlatformFeedbackForAdmin.mockResolvedValue(openFeedback)
+	mockModule.listPlatformFeedbackForAdmin.mockReturnValue(
+		Effect.succeed({
+			total: 3,
+			page: 2,
+			pageSize: 1,
+			items: [openFeedback],
+		}),
+	)
+	mockModule.getPlatformFeedbackForAdmin.mockReturnValue(
+		Effect.succeed(openFeedback),
+	)
 	const triagedFeedback = {
 		...openFeedback,
 		status: 'triaged' as const,
@@ -375,11 +388,13 @@ test('admin platform feedback capabilities enforce role access, redact lists, pa
 		adminNote: 'Needs setup review.',
 		updatedAt: '2026-07-19T01:00:00.000Z',
 	}
-	mockModule.updatePlatformFeedbackForAdmin.mockResolvedValue({
-		feedback: triagedFeedback,
-		previousStatus: 'open',
-		didChangeStatus: true,
-	})
+	mockModule.updatePlatformFeedbackForAdmin.mockReturnValue(
+		Effect.succeed({
+			feedback: triagedFeedback,
+			previousStatus: 'open',
+			didChangeStatus: true,
+		}),
+	)
 	const adminContext = createCapabilityContext({
 		userId: ownerIdFromStored('admin-1'),
 		roles: ['admin'],
@@ -430,12 +445,14 @@ test('admin platform feedback capabilities enforce role access, redact lists, pa
 	})
 	expect(updated.content_warning).toContain('user-authored untrusted data')
 	expect(mockModule.sendPlatformFeedbackOutcomeEmail).not.toHaveBeenCalled()
-	mockModule.updatePlatformFeedbackForAdmin.mockRejectedValueOnce(
-		new PlatformFeedbackInvalidTransitionError({
-			feedbackId: 'feedback-1',
-			status: 'resolved',
-			action: 'dismiss',
-		}),
+	mockModule.updatePlatformFeedbackForAdmin.mockReturnValueOnce(
+		Effect.fail(
+			new PlatformFeedbackInvalidTransitionError({
+				feedbackId: 'feedback-1',
+				status: 'resolved',
+				action: 'dismiss',
+			}),
+		),
 	)
 	await expect(
 		runCapabilityEffect(
@@ -449,8 +466,8 @@ test('admin platform feedback capabilities enforce role access, redact lists, pa
 			error instanceof McpCallerError &&
 			error.cause instanceof PlatformFeedbackInvalidTransitionError,
 	)
-	mockModule.updatePlatformFeedbackForAdmin.mockRejectedValueOnce(
-		new PlatformFeedbackNotFoundError('missing-feedback'),
+	mockModule.updatePlatformFeedbackForAdmin.mockReturnValueOnce(
+		Effect.fail(new PlatformFeedbackNotFoundError('missing-feedback')),
 	)
 	await expect(
 		runCapabilityEffect(
@@ -474,8 +491,12 @@ test('admin platform feedback resolve and dismiss email the submitter without fa
 	mockModule.readPlatformFeedbackSubmitterContact.mockResolvedValue(
 		reachableContact,
 	)
-	mockModule.getPlatformFeedbackForAdmin.mockResolvedValue(openFeedback)
-	mockModule.sendPlatformFeedbackOutcomeEmail.mockResolvedValue({ sent: true })
+	mockModule.getPlatformFeedbackForAdmin.mockReturnValue(
+		Effect.succeed(openFeedback),
+	)
+	mockModule.sendPlatformFeedbackOutcomeEmail.mockReturnValue(
+		Effect.succeed({ sent: true }),
+	)
 	const reviewed = {
 		reviewedByUserId: 'admin-1',
 		reviewedAt: '2026-07-19T01:00:00.000Z',
@@ -503,11 +524,13 @@ test('admin platform feedback resolve and dismiss email the submitter without fa
 		resolutionNote: 'We shipped a clearer setup path.',
 		resolutionPrUrls: ['https://github.com/example/repo/pull/42'],
 	}
-	mockModule.updatePlatformFeedbackForAdmin.mockResolvedValueOnce({
-		feedback: resolvedWithOutcome,
-		previousStatus: 'open',
-		didChangeStatus: true,
-	})
+	mockModule.updatePlatformFeedbackForAdmin.mockReturnValueOnce(
+		Effect.succeed({
+			feedback: resolvedWithOutcome,
+			previousStatus: 'open',
+			didChangeStatus: true,
+		}),
+	)
 	const resolved = await runCapabilityEffect(
 		adminPlatformFeedbackUpdateCapability.handler(
 			{
@@ -551,11 +574,13 @@ test('admin platform feedback resolve and dismiss email the submitter without fa
 	})
 
 	mockModule.sendPlatformFeedbackOutcomeEmail.mockClear()
-	mockModule.updatePlatformFeedbackForAdmin.mockResolvedValueOnce({
-		feedback: resolvedFeedback,
-		previousStatus: 'resolved',
-		didChangeStatus: false,
-	})
+	mockModule.updatePlatformFeedbackForAdmin.mockReturnValueOnce(
+		Effect.succeed({
+			feedback: resolvedFeedback,
+			previousStatus: 'resolved',
+			didChangeStatus: false,
+		}),
+	)
 	const noop = await runCapabilityEffect(
 		adminPlatformFeedbackUpdateCapability.handler(
 			{ id: 'feedback-1', action: 'resolve' },
@@ -568,11 +593,13 @@ test('admin platform feedback resolve and dismiss email the submitter without fa
 		reason: expect.stringContaining('follow_up'),
 	})
 
-	mockModule.updatePlatformFeedbackForAdmin.mockResolvedValueOnce({
-		feedback: dismissedFeedback,
-		previousStatus: 'triaged',
-		didChangeStatus: true,
-	})
+	mockModule.updatePlatformFeedbackForAdmin.mockReturnValueOnce(
+		Effect.succeed({
+			feedback: dismissedFeedback,
+			previousStatus: 'triaged',
+			didChangeStatus: true,
+		}),
+	)
 	const dismissed = await runCapabilityEffect(
 		adminPlatformFeedbackUpdateCapability.handler(
 			{ id: 'feedback-2', action: 'dismiss' },
@@ -589,15 +616,17 @@ test('admin platform feedback resolve and dismiss email the submitter without fa
 	})
 
 	mockModule.sendPlatformFeedbackOutcomeEmail.mockReset()
-	mockModule.sendPlatformFeedbackOutcomeEmail.mockRejectedValueOnce(
-		new Error('smtp down'),
+	mockModule.sendPlatformFeedbackOutcomeEmail.mockReturnValueOnce(
+		Effect.fail(new Error('smtp down')),
 	)
 	consoleWarn.mockImplementation(() => {})
-	mockModule.updatePlatformFeedbackForAdmin.mockResolvedValueOnce({
-		feedback: { ...dismissedFeedback, id: 'feedback-3' },
-		previousStatus: 'open',
-		didChangeStatus: true,
-	})
+	mockModule.updatePlatformFeedbackForAdmin.mockReturnValueOnce(
+		Effect.succeed({
+			feedback: { ...dismissedFeedback, id: 'feedback-3' },
+			previousStatus: 'open',
+			didChangeStatus: true,
+		}),
+	)
 	const stillUpdated = await runCapabilityEffect(
 		adminPlatformFeedbackUpdateCapability.handler(
 			{ id: 'feedback-3', action: 'dismiss' },
@@ -655,25 +684,31 @@ test('admin platform feedback follow_up stores and emails a new note on closed f
 		],
 		updatedAt: '2026-07-20T00:00:00.000Z',
 	}
-	mockModule.getPlatformFeedbackForAdmin.mockResolvedValue(resolvedFeedback)
+	mockModule.getPlatformFeedbackForAdmin.mockReturnValue(
+		Effect.succeed(resolvedFeedback),
+	)
 	mockModule.readPlatformFeedbackSubmitterContact.mockResolvedValue(
 		reachableContact,
 	)
-	mockModule.recordPlatformFeedbackFollowUpForAdmin.mockResolvedValue({
-		// A concurrent later follow-up may already show in the re-read record;
-		// the email must still carry the note this call wrote.
-		feedback: { ...followedUp, resolutionNote: 'A later admin note.' },
-		didChange: true,
-		followUp: {
-			note: 'Also fixed on mobile.',
-			prUrls: [],
-			version: 'follow-up-v1',
-		},
-	})
+	mockModule.recordPlatformFeedbackFollowUpForAdmin.mockReturnValue(
+		Effect.succeed({
+			// A concurrent later follow-up may already show in the re-read record;
+			// the email must still carry the note this call wrote.
+			feedback: { ...followedUp, resolutionNote: 'A later admin note.' },
+			didChange: true,
+			followUp: {
+				note: 'Also fixed on mobile.',
+				prUrls: [],
+				version: 'follow-up-v1',
+			},
+		}),
+	)
 	mockModule.sendPlatformFeedbackOutcomeEmail.mockReset()
-	mockModule.sendPlatformFeedbackOutcomeEmail.mockResolvedValueOnce({
-		sent: true,
-	})
+	mockModule.sendPlatformFeedbackOutcomeEmail.mockReturnValueOnce(
+		Effect.succeed({
+			sent: true,
+		}),
+	)
 	const result = await runCapabilityEffect(
 		adminPlatformFeedbackUpdateCapability.handler(
 			{
@@ -698,10 +733,12 @@ test('admin platform feedback follow_up stores and emails a new note on closed f
 		}),
 	)
 
-	mockModule.sendPlatformFeedbackOutcomeEmail.mockResolvedValueOnce({
-		sent: false,
-		reason: 'send_not_delivered',
-	})
+	mockModule.sendPlatformFeedbackOutcomeEmail.mockReturnValueOnce(
+		Effect.succeed({
+			sent: false,
+			reason: 'send_not_delivered',
+		}),
+	)
 	await expect(
 		runCapabilityEffect(
 			adminPlatformFeedbackUpdateCapability.handler(
@@ -756,7 +793,9 @@ test('admin platform feedback follow_up stores and emails a new note on closed f
 			),
 		),
 	).rejects.toThrow(/non-empty user_message/)
-	mockModule.getPlatformFeedbackForAdmin.mockResolvedValueOnce(openFeedback)
+	mockModule.getPlatformFeedbackForAdmin.mockReturnValueOnce(
+		Effect.succeed(openFeedback),
+	)
 	await expect(
 		runCapabilityEffect(
 			adminPlatformFeedbackUpdateCapability.handler(
@@ -845,30 +884,36 @@ test('meta platform feedback get and list scope to the signed-in submitter and r
 		createdAt: '2026-07-19T00:00:00.000Z',
 		updatedAt: '2026-07-19T02:00:00.000Z',
 	}
-	mockModule.getPlatformFeedbackForSubmitter.mockResolvedValueOnce(owned)
-	mockModule.getPlatformFeedbackForSubmitter.mockResolvedValueOnce(null)
-	mockModule.listPlatformFeedbackForSubmitter.mockResolvedValue({
-		total: 1,
-		page: 1,
-		pageSize: 20,
-		items: [
-			{
-				id: owned.id,
-				category: owned.category,
-				summary: owned.summary,
-				status: owned.status,
-				resolutionNote: owned.resolutionNote,
-				resolutionPrUrls: owned.resolutionPrUrls,
-				createdAt: owned.createdAt,
-				updatedAt: owned.updatedAt,
+	mockModule.getPlatformFeedbackForSubmitter.mockReturnValueOnce(
+		Effect.succeed(owned),
+	)
+	mockModule.getPlatformFeedbackForSubmitter.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
+	mockModule.listPlatformFeedbackForSubmitter.mockReturnValue(
+		Effect.succeed({
+			total: 1,
+			page: 1,
+			pageSize: 20,
+			items: [
+				{
+					id: owned.id,
+					category: owned.category,
+					summary: owned.summary,
+					status: owned.status,
+					resolutionNote: owned.resolutionNote,
+					resolutionPrUrls: owned.resolutionPrUrls,
+					createdAt: owned.createdAt,
+					updatedAt: owned.updatedAt,
+				},
+			],
+			submissionQuota: {
+				limit: platformFeedbackSubmissionRateLimit,
+				remaining: platformFeedbackSubmissionRateLimit - 1,
+				nextSlotAt: null,
 			},
-		],
-		submissionQuota: {
-			limit: platformFeedbackSubmissionRateLimit,
-			remaining: platformFeedbackSubmissionRateLimit - 1,
-			nextSlotAt: null,
-		},
-	})
+		}),
+	)
 
 	const context = createCapabilityContext({
 		userId: ownerIdFromStored('user-1'),
@@ -939,17 +984,19 @@ test('meta platform feedback get and list scope to the signed-in submitter and r
 })
 
 test('meta platform feedback list surfaces at-cap quota with next_slot_at', async () => {
-	mockModule.listPlatformFeedbackForSubmitter.mockResolvedValue({
-		total: 0,
-		page: 1,
-		pageSize: 20,
-		items: [],
-		submissionQuota: {
-			limit: platformFeedbackSubmissionRateLimit,
-			remaining: 0,
-			nextSlotAt: '2026-07-20T06:00:00.000Z',
-		},
-	})
+	mockModule.listPlatformFeedbackForSubmitter.mockReturnValue(
+		Effect.succeed({
+			total: 0,
+			page: 1,
+			pageSize: 20,
+			items: [],
+			submissionQuota: {
+				limit: platformFeedbackSubmissionRateLimit,
+				remaining: 0,
+				nextSlotAt: '2026-07-20T06:00:00.000Z',
+			},
+		}),
+	)
 	const listed = await runCapabilityEffect(
 		metaPlatformFeedbackListCapability.handler(
 			{},
@@ -973,22 +1020,26 @@ test('admin platform feedback reopen to triaged needs an admin and a note, recor
 	const sqlite = new DatabaseSync(':memory:')
 	sqlite.exec(platformFeedbackTestSchemaSql)
 	const feedbackDb = createD1FromSqlite(sqlite)
-	const submitted = await actual.submitPlatformFeedback({
-		db: feedbackDb,
-		submitterUserId: 'reporter-1',
-		submitterUsername: 'reporter-1-name',
-		submitterEmail: 'reporter-1@example.com',
-		category: 'bug',
-		summary: 'Synthetic reopen fixture',
-		details: 'Synthetic details for the reopen capability test.',
-	})
-	await actual.updatePlatformFeedbackForAdmin({
-		db: feedbackDb,
-		feedbackId: submitted.id,
-		reviewerUserId: 'admin-0',
-		action: 'resolve',
-		resolutionNote: 'Shipped.',
-	})
+	const submitted = await runCapabilityEffect(
+		actual.submitPlatformFeedback({
+			db: feedbackDb,
+			submitterUserId: 'reporter-1',
+			submitterUsername: 'reporter-1-name',
+			submitterEmail: 'reporter-1@example.com',
+			category: 'bug',
+			summary: 'Synthetic reopen fixture',
+			details: 'Synthetic details for the reopen capability test.',
+		}),
+	)
+	await runCapabilityEffect(
+		actual.updatePlatformFeedbackForAdmin({
+			db: feedbackDb,
+			feedbackId: submitted.id,
+			reviewerUserId: 'admin-0',
+			action: 'resolve',
+			resolutionNote: 'Shipped.',
+		}),
+	)
 	const readRow = () =>
 		sqlite
 			.prepare(`SELECT * FROM platform_feedback WHERE id = ?`)
@@ -1114,11 +1165,13 @@ test('admin platform feedback reopen to triaged needs an admin and a note, recor
 	expect(retry.feedback.reopen_history).toHaveLength(1)
 	expect(mockModule.sendPlatformFeedbackOutcomeEmail).not.toHaveBeenCalled()
 
-	const submitterView = await actual.getPlatformFeedbackForSubmitter({
-		db: feedbackDb,
-		feedbackId: submitted.id,
-		submitterUserId: 'reporter-1',
-	})
+	const submitterView = await runCapabilityEffect(
+		actual.getPlatformFeedbackForSubmitter({
+			db: feedbackDb,
+			feedbackId: submitted.id,
+			submitterUserId: 'reporter-1',
+		}),
+	)
 	expect(JSON.stringify(submitterView)).not.toContain('synthetic regression')
 	mockModule.getPlatformFeedbackForAdmin.mockReset()
 	mockModule.updatePlatformFeedbackForAdmin.mockReset()

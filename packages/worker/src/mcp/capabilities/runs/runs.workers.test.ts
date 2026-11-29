@@ -69,14 +69,16 @@ function createTenant(label: string) {
 				persistence: 'eager',
 				context: { surface: 'job', name: 'example-job', ...input.context },
 			}
-			await finishRunRecord({
-				env,
-				handle,
-				status: input.error ? 'error' : 'success',
-				logs: input.logs,
-				error: input.error ? new Error(input.error) : undefined,
-				result: input.result,
-			})
+			await runCapabilityEffect(
+				finishRunRecord({
+					env,
+					handle,
+					status: input.error ? 'error' : 'success',
+					logs: input.logs,
+					error: input.error ? new Error(input.error) : undefined,
+					result: input.result,
+				}),
+			)
 			return handle
 		},
 	}
