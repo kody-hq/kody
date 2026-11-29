@@ -150,6 +150,15 @@ function fakeKvEnv() {
 		async delete(key: string) {
 			store.delete(key)
 		},
+		async list(options?: { prefix?: string }) {
+			const prefix = options?.prefix ?? ''
+			return {
+				keys: [...store.keys()]
+					.filter((name) => name.startsWith(prefix))
+					.map((name) => ({ name })),
+				list_complete: true,
+			}
+		},
 	}
 	return { store, env: { BUNDLE_ARTIFACTS_KV: kv } as unknown as Env }
 }

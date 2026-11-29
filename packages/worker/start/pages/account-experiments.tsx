@@ -180,8 +180,8 @@ export function AccountExperimentsPage({
 							}}
 						>
 							No experiments are targeted at you while this is off. When
-							something is ready for a wider dogfood, it can use this audience —
-							you will only see it after you opt in and the flag is on for you.
+							something is ready for a wider dogfood, it can use this audience.
+							You will only see it after you opt in and the flag is on for you.
 						</p>
 					)}
 					{saving ? (

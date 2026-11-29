@@ -67,9 +67,9 @@ function formatCount(count: number, noun: string) {
 function communitySortHint(sort: CommunityListingSort) {
 	switch (sort) {
 		case 'newest':
-			return 'Newest first — last published, including updates.'
+			return 'Newest first: last published, including updates.'
 		case 'best':
-			return 'Best first — ratings, then recency.'
+			return 'Best first: ratings, then recency.'
 		default: {
 			const exhaustive: never = sort
 			throw new Error(`Unhandled community listing sort: ${String(exhaustive)}`)

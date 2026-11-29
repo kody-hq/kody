@@ -101,7 +101,7 @@ export function renderCommunityEmptyState(
 			</h2>
 			<p css={emptyTextCss}>
 				Nobody has published a public package yet. Ask your agent to share
-				something useful — forks keep their own history.
+				something useful. Forks keep their own history.
 			</p>
 			<p css={emptyCtaCss}>
 				<Button href={routes.onboarding.href()} variant="primary" size="lg">

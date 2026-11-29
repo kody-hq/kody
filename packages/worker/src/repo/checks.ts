@@ -56,6 +56,7 @@ import {
 	formatWasmImportsMessage,
 } from './unresolved-relative-imports.ts'
 import { isPackageWasmModulesEnabledForOwner } from '#worker/package-runtime/package-wasm-flag.ts'
+import { loadPackageWasmDeniedSha256s } from '#worker/package-runtime/package-wasm-denylist.ts'
 import { packageWasmPackageMaxBytes } from '#worker/package-runtime/package-wasm-bundle-plugin.ts'
 import { resolveRelativeModulePath } from '#worker/package-runtime/module-graph-paths.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
@@ -2487,6 +2488,21 @@ export async function runRepoChecks(input: {
 			if (problems.length > 0) {
 				return { ok: false, message: problems.join('\n') }
 			}
+			const denied = await loadPackageWasmDeniedSha256s(bundleContext.env)
+			const blockedMessage = (origin: string, sha256: string) =>
+				`${origin}: Package Wasm module ${sha256} is blocked.`
+			const blockedExternal = wasmExternals.find((external) =>
+				denied.has(external.sha256),
+			)
+			if (blockedExternal) {
+				return {
+					ok: false,
+					message: blockedMessage(
+						`kody.wasm ${blockedExternal.path}`,
+						blockedExternal.sha256,
+					),
+				}
+			}
 			let binaries = new Map<string, PackageWasmBinaryLabelInfo>()
 			if (wasmExternals.length > 0) {
 				try {
@@ -2520,6 +2536,9 @@ export async function runRepoChecks(input: {
 				labeledPaths.add(path)
 				const bytes = snapshotStringToBytes(content, path)
 				const sha256 = await sha256Hex(bytes)
+				if (denied.has(sha256)) {
+					return { ok: false, message: blockedMessage(path, sha256) }
+				}
 				const info = readPackageWasmBinaryLabelInfo(bytes)
 				binaries.set(sha256, info)
 				labels.push(

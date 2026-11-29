@@ -544,9 +544,7 @@ const filterSummaryCss = {
 	textTransform: 'uppercase' as const,
 	letterSpacing: '0.04em',
 	width: 'fit-content',
-	minHeight: '1.75rem',
-	display: 'flex',
-	alignItems: 'center',
+	lineHeight: '1.75rem',
 } satisfies CSSObject
 
 const filterToolbarCss = {

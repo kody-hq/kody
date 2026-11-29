@@ -32,8 +32,8 @@ const faqItems: ReadonlyArray<FaqItem> = [
 			<>
 				<p>
 					No. Kody is not a chat app and does not replace those products. You
-					connect the agent you already use — Claude, ChatGPT, Cursor, Codex, or
-					any other MCP-capable host — to your Kody account.
+					connect the agent you already use (Claude, ChatGPT, Cursor, Codex, or
+					any other MCP-capable host) to your Kody account.
 				</p>
 				<p>
 					That agent gains durable capabilities that outlive the conversation:
@@ -108,8 +108,8 @@ const faqItems: ReadonlyArray<FaqItem> = [
 					Email{' '}
 					<SiteLink href="mailto:support@kody.codes">
 						support@kody.codes
-					</SiteLink>{' '}
-					— we&rsquo;re shaping that and want to hear what you need.
+					</SiteLink>
+					. We&rsquo;re shaping that and want to hear what you need.
 				</p>
 				<p>
 					<SiteLink href={routes.community.href()}>Public packages</SiteLink>
@@ -123,8 +123,8 @@ const faqItems: ReadonlyArray<FaqItem> = [
 		answer: (
 			<>
 				<p>
-					Your agent cannot read the key. No capability returns a secret value —
-					there is deliberately no <code>secret_get</code>.
+					Your agent cannot read the key. No capability returns a secret value.
+					There is deliberately no <code>secret_get</code>.
 				</p>
 				<p>
 					Code and the agent refer to secrets by name. Kody substitutes them at
@@ -147,8 +147,8 @@ const faqItems: ReadonlyArray<FaqItem> = [
 					same assistant is available from every MCP-capable agent you connect.
 				</p>
 				<p>
-					Host-only context — a Claude Project, local Cursor rules, or notes
-					that never became Kody memories — does not transfer.
+					Host-only context (a Claude Project, local Cursor rules, or notes that
+					never became Kody memories) does not transfer.
 				</p>
 			</>
 		),
@@ -236,7 +236,7 @@ function renderGetStartedAnswer() {
 	return (
 		<>
 			<p>
-				Read <SiteLink href={whatIsKodyHref}>What is Kody?</SiteLink> — it needs
+				Read <SiteLink href={whatIsKodyHref}>What is Kody?</SiteLink>. It needs
 				no account. Then open{' '}
 				<SiteLink href={routes.onboarding.href()}>Get started</SiteLink>, pick
 				the agent you want to connect, and complete OAuth.
@@ -269,7 +269,7 @@ export function FaqRoute() {
 					<br />
 					before you <em>connect</em>.
 				</h1>
-				<p>Straight answers about what Kody is — and what it is not.</p>
+				<p>Straight answers about what Kody is and what it is not.</p>
 			</header>
 
 			<div css={faqListCss}>

@@ -13,6 +13,9 @@ const mockModule = vi.hoisted(() => ({
 	updateEntitySource: vi.fn<typeof EntitySources.updateEntitySource>(
 		async () => true,
 	),
+	revertEntitySourcePublishedCommitTo: vi.fn<
+		typeof EntitySources.revertEntitySourcePublishedCommitTo
+	>(async () => true),
 	runRepoChecks: vi.fn(),
 	writePublishedSourceSnapshot: vi.fn<
 		typeof PublishedRuntimeArtifacts.writePublishedSourceSnapshot
@@ -83,6 +86,11 @@ vi.mock('./entity-sources.ts', () => ({
 	updateEntitySource: (
 		...args: Parameters<typeof EntitySources.updateEntitySource>
 	) => mockModule.updateEntitySource(...args),
+	revertEntitySourcePublishedCommitTo: (
+		...args: Parameters<
+			typeof EntitySources.revertEntitySourcePublishedCommitTo
+		>
+	) => mockModule.revertEntitySourcePublishedCommitTo(...args),
 }))
 
 vi.mock('./checks.ts', () => ({
@@ -498,9 +506,10 @@ test('storage failure after the pointer advances leaves the commit unsealed and 
 	})
 	// The pointer write lands, then the isolate dies: projection fails and the
 	// revert cannot run, so published_commit stays on the new commit.
-	mockModule.updateEntitySource
-		.mockResolvedValueOnce(true)
-		.mockRejectedValueOnce(new Error('storage unavailable'))
+	mockModule.updateEntitySource.mockResolvedValueOnce(true)
+	mockModule.revertEntitySourcePublishedCommitTo.mockRejectedValueOnce(
+		new Error('storage unavailable'),
+	)
 	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
 		new Error('storage unavailable'),
 	)
@@ -699,12 +708,13 @@ test('publishFromExternalRef fails when projection refresh fails after commit', 
 	)
 
 	await expect(publish()).rejects.toThrow('projection failed')
-	for (const publishedCommit of ['commit-new', 'commit-old']) {
-		expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
-			expect.anything(),
-			expect.objectContaining({ publishedCommit }),
-		)
-	}
+	expect(mockModule.revertEntitySourcePublishedCommitTo).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			failedCommit: 'commit-new',
+			previousCommit: 'commit-old',
+		}),
+	)
 	// Failed publishes must not invalidate community icon caches.
 	expect(
 		mockModule.refreshCommunityIconForPackagePublish,
@@ -719,11 +729,7 @@ test('publishFromExternalRef fails when projection refresh fails after commit', 
 		'projection unavailable',
 	)
 	expect(mockModule.writePublishedSourceSnapshot).toHaveBeenCalled()
-	expect(mockModule.deletePublishedSourceSnapshot).toHaveBeenCalledWith({
-		env: { APP_DB: {}, BUNDLE_ARTIFACTS_KV: {} },
-		sourceId: 'source-1',
-		publishedCommit: 'commit-new',
-	})
+	expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
 })
 
 test('same-commit finalize keeps the live snapshot when projection fails', async () => {
@@ -748,10 +754,88 @@ test('same-commit finalize keeps the live snapshot when projection fails', async
 
 	expect(mockModule.writePublishedSourceSnapshot).toHaveBeenCalled()
 	expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
-	expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
+	expect(mockModule.revertEntitySourcePublishedCommitTo).toHaveBeenCalledWith(
 		expect.anything(),
-		expect.objectContaining({ publishedCommit: 'commit-same' }),
+		expect.objectContaining({
+			failedCommit: 'commit-same',
+			previousCommit: 'commit-same',
+		}),
 	)
+})
+
+test('finalize reverts the previous pointer after projection failure when it still owns the pointer', async () => {
+	setupPublish()
+	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
+	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
+		new Error('projection unavailable'),
+	)
+	mockModule.revertEntitySourcePublishedCommitTo.mockClear()
+	mockModule.revertEntitySourcePublishedCommitTo.mockResolvedValueOnce(true)
+	mockModule.deletePublishedSourceSnapshot.mockClear()
+
+	await expect(
+		finalizePublishedEntitySource({
+			env: kvEnv,
+			source: source() as ReturnType<typeof source> & {
+				entity_kind: 'package'
+			},
+			publishedCommit: 'commit-new',
+			files: { 'package.json': '{}' },
+			baseUrl: 'https://kody.test',
+		}),
+	).rejects.toThrow('projection unavailable')
+
+	expect(mockModule.revertEntitySourcePublishedCommitTo).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			failedCommit: 'commit-new',
+			previousCommit: 'commit-old',
+			manifestPath: 'package.json',
+			sourceRoot: '/',
+			externalCheckUntil: null,
+		}),
+	)
+	expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
+})
+
+test('finalize leaves a concurrent pointer alone after projection failure', async () => {
+	setupPublish()
+	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
+	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
+		new Error('projection unavailable'),
+	)
+	let livePublishedCommit: string | null = 'commit-concurrent'
+	mockModule.revertEntitySourcePublishedCommitTo.mockClear()
+	mockModule.revertEntitySourcePublishedCommitTo.mockImplementationOnce(
+		async (_db, input) => {
+			if (livePublishedCommit !== input.failedCommit) return false
+			livePublishedCommit = input.previousCommit
+			return true
+		},
+	)
+	mockModule.deletePublishedSourceSnapshot.mockClear()
+
+	await expect(
+		finalizePublishedEntitySource({
+			env: kvEnv,
+			source: source() as ReturnType<typeof source> & {
+				entity_kind: 'package'
+			},
+			publishedCommit: 'commit-new',
+			files: { 'package.json': '{}' },
+			baseUrl: 'https://kody.test',
+		}),
+	).rejects.toThrow('projection unavailable')
+
+	expect(livePublishedCommit).toBe('commit-concurrent')
+	expect(mockModule.revertEntitySourcePublishedCommitTo).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			failedCommit: 'commit-new',
+			previousCommit: 'commit-old',
+		}),
+	)
+	expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
 })
 
 test('finalize writes the published snapshot before flipping published_commit', async () => {

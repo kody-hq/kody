@@ -169,52 +169,55 @@ test('webhook capabilities expose mint once and never leak secrets on list', asy
 		rateLimitPerMinute: 60,
 		replay: null,
 	}
-	mockModule.listWebhooksForUser.mockResolvedValue([
-		{
-			...listedRow,
-			...mintedUrl(),
-			exportName: './handle-sentry-webhook',
-			verification: {
-				type: 'hmac-sha256',
-				header: 'sentry-hook-signature',
-				secretName: 'sentryWebhookSecret',
-				encoding: 'hex',
-			},
-			challenge: {
-				type: 'subscription-challenge',
-				method: 'GET',
-				challenge: { in: 'query', key: 'hub.challenge' },
-				when: { query: { 'hub.mode': 'subscribe' } },
-				prove: {
-					kind: 'verify-token',
-					in: 'query',
-					key: 'hub.verify_token',
-					secretName: 'metaVerify',
-					required: true,
+	mockModule.listWebhooksForUser.mockResolvedValue({
+		orphanedEndpoints: [],
+		webhooks: [
+			{
+				...listedRow,
+				...mintedUrl(),
+				exportName: './handle-sentry-webhook',
+				verification: {
+					type: 'hmac-sha256',
+					header: 'sentry-hook-signature',
+					secretName: 'sentryWebhookSecret',
+					encoding: 'hex',
 				},
-				respond: { as: 'text' },
+				challenge: {
+					type: 'subscription-challenge',
+					method: 'GET',
+					challenge: { in: 'query', key: 'hub.challenge' },
+					when: { query: { 'hub.mode': 'subscribe' } },
+					prove: {
+						kind: 'verify-token',
+						in: 'query',
+						key: 'hub.verify_token',
+						secretName: 'metaVerify',
+						required: true,
+					},
+					respond: { as: 'text' },
+				},
+				minted: true,
+				approved: false,
 			},
-			minted: true,
-			approved: false,
-		},
-		{
-			...listedRow,
-			name: 'unchallenged',
-			exportName: './handle-unchallenged',
-			verification: null,
-			challenge: null,
-			minted: false,
-			endpointId: null,
-			instanceLabel: null,
-			handle: null,
-			urlHost: null,
-			createdAt: null,
-			rotatedAt: null,
-			previousUrlActiveUntil: null,
-			approved: false,
-			approvalUrl: null,
-		},
-	])
+			{
+				...listedRow,
+				name: 'unchallenged',
+				exportName: './handle-unchallenged',
+				verification: null,
+				challenge: null,
+				minted: false,
+				endpointId: null,
+				instanceLabel: null,
+				handle: null,
+				urlHost: null,
+				createdAt: null,
+				rotatedAt: null,
+				previousUrlActiveUntil: null,
+				approved: false,
+				approvalUrl: null,
+			},
+		],
+	})
 	mockModule.mintWebhookUrlForUser.mockResolvedValue(mintedUrl())
 	mockModule.rotateWebhookUrlForUser.mockResolvedValue(
 		mintedUrl({

@@ -66,10 +66,7 @@ export function SiteFooter(props: SiteFooterProps) {
 					) : (
 						<SiteLink href={props.loginHref}>Log in</SiteLink>
 					)}
-					<section aria-labelledby="footer-for-heading" css={footerAudienceCss}>
-						<h2 id="footer-for-heading">For</h2>
-						<SiteLink href="/for/business">Business</SiteLink>
-					</section>
+					<SiteLink href="/for/business">For business</SiteLink>
 				</nav>
 			</div>
 		</footer>
@@ -163,19 +160,5 @@ const footerNavCss: CSSObject = {
 			minHeight: '44px',
 			padding: '0.55rem 0.75rem',
 		},
-	},
-}
-
-const footerAudienceCss: CSSObject = {
-	gridColumn: '1 / -1',
-	marginTop: '1rem',
-	'& h2': {
-		margin: '0 0 0.5rem',
-		color: colors.text,
-		font: `600 0.92rem/1.4 ${typography.fontFamily}`,
-	},
-	[footerStackMq]: {
-		textAlign: 'center' as const,
-		'& a': { display: 'inline-flex' },
 	},
 }

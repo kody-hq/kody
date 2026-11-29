@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/cloudflare'
+import { assertWorkerModulesWasmAllowed } from './package-wasm-modules.ts'
 import type { WorkerLoaderModule } from '#worker/worker-loader-types.ts'
 import {
 	sha256Hex,
@@ -4698,6 +4699,10 @@ export async function buildPackageAppWorker(input: {
 				}
 			},
 		})
+		await assertWorkerModulesWasmAllowed(
+			input.env,
+			build.template.options.modules,
+		)
 		// Acquire the request-bound stub before claiming the day. A failed
 		// `APP_LOADER.get()` must not persist a (day, workerId) that a retry
 		// would then skip without a `dynamic_worker_day` event. The loopback

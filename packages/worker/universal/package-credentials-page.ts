@@ -6,6 +6,7 @@
  */
 import {
 	type CredentialMappingSource,
+	type CredentialProposalSender,
 	type CredentialRef,
 	type CredentialTriggerKind,
 	type CredentialTriggerRef,
@@ -293,6 +294,24 @@ export function withheldTriggerMappingsNote(trigger: PackageTriggerView) {
 			return 'Someone else set up this trigger (it is off), so its credential mappings are theirs.'
 		default: {
 			const exhaustive: never = state
+			return exhaustive
+		}
+	}
+}
+
+/** Who an inbound-email rule runs for, as a short sentence. */
+export function emailSenderRuleLabel(sender: CredentialProposalSender) {
+	switch (sender.kind) {
+		case 'member':
+			return 'Runs for mail from one org member.'
+		case 'address':
+			return `Runs for mail from ${sender.value ?? 'one address'}.`
+		case 'domain':
+			return `Runs for mail from anyone at ${sender.value ?? 'one domain'}.`
+		case 'any_authenticated':
+			return 'Runs for mail from any authenticated sender.'
+		default: {
+			const exhaustive: never = sender.kind
 			return exhaustive
 		}
 	}

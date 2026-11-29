@@ -29398,6 +29398,280 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminReservedUsernameRemoveOutput = {\n\treservedUsernames: {\n\tbuiltIn: Array<string>\n\tadded: Array<string>\n\tremoved: Array<string>\n\tconflicts: Array<{\n\tusername: string\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n}>\n\tupdatedAt: string | null\n\tupdatedBy: string | null\n}\n}"
 				},
 				{
+					"name": "adminPackageWasmDenylist",
+					"domain": "admin",
+					"description": "List package WebAssembly binaries blocked by SHA-256, with reason, time, and the admin who blocked them. Admin-only.",
+					"keywords": [
+						"admin",
+						"wasm",
+						"webassembly",
+						"denylist",
+						"takedown"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"denylist": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sha256": {
+											"type": "string"
+										},
+										"reason": {
+											"type": "string"
+										},
+										"deniedAt": {
+											"type": "string"
+										},
+										"deniedBy": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"sha256",
+										"reason",
+										"deniedAt",
+										"deniedBy"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"denylist"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageWasmDenylistInput = Record<string, never>",
+					"outputTypeDefinition": "type AdminPackageWasmDenylistOutput = {\n\tdenylist: Array<{\n\tsha256: string\n\treason: string\n\tdeniedAt: string\n\tdeniedBy: string\n}>\n}"
+				},
+				{
+					"name": "adminPackageWasmDeny",
+					"domain": "admin",
+					"description": "Take down package WebAssembly binaries by SHA-256 everywhere: publishes that contain them fail, and package apps, exports, and jobs that load them stop within about a minute. Admin-only.",
+					"keywords": [
+						"admin",
+						"wasm",
+						"webassembly",
+						"denylist",
+						"takedown",
+						"block"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"sha256s": {
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"pattern": "^[0-9a-f]{64}$"
+								},
+								"description": "Lowercase hex SHA-256 values of package Wasm binaries."
+							},
+							"reason": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 500,
+								"description": "Why the binaries are blocked, kept for the audit trail."
+							}
+						},
+						"required": [
+							"sha256s",
+							"reason"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"denylist": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sha256": {
+											"type": "string"
+										},
+										"reason": {
+											"type": "string"
+										},
+										"deniedAt": {
+											"type": "string"
+										},
+										"deniedBy": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"sha256",
+										"reason",
+										"deniedAt",
+										"deniedBy"
+									],
+									"additionalProperties": false
+								}
+							},
+							"added": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							}
+						},
+						"required": [
+							"denylist",
+							"added"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageWasmDenyInput = {\n\t/** Lowercase hex SHA-256 values of package Wasm binaries. */\n\tsha256s: Array<string>\n\t/** Why the binaries are blocked, kept for the audit trail. */\n\treason: string\n}",
+					"outputTypeDefinition": "type AdminPackageWasmDenyOutput = {\n\tdenylist: Array<{\n\tsha256: string\n\treason: string\n\tdeniedAt: string\n\tdeniedBy: string\n}>\n\tadded: Array<string>\n}"
+				},
+				{
+					"name": "adminPackageWasmAllow",
+					"domain": "admin",
+					"description": "Remove package WebAssembly binaries from the SHA-256 denylist so they publish and load again. Admin-only.",
+					"keywords": [
+						"admin",
+						"wasm",
+						"webassembly",
+						"denylist",
+						"allow",
+						"restore"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"sha256s": {
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"pattern": "^[0-9a-f]{64}$"
+								},
+								"description": "Lowercase hex SHA-256 values of package Wasm binaries."
+							}
+						},
+						"required": [
+							"sha256s"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"denylist": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sha256": {
+											"type": "string"
+										},
+										"reason": {
+											"type": "string"
+										},
+										"deniedAt": {
+											"type": "string"
+										},
+										"deniedBy": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"sha256",
+										"reason",
+										"deniedAt",
+										"deniedBy"
+									],
+									"additionalProperties": false
+								}
+							},
+							"removed": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"restored": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sha256": {
+											"type": "string"
+										},
+										"reason": {
+											"type": "string"
+										},
+										"deniedAt": {
+											"type": "string"
+										},
+										"deniedBy": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"sha256",
+										"reason",
+										"deniedAt",
+										"deniedBy"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"denylist",
+							"removed",
+							"restored"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageWasmAllowInput = {\n\t/** Lowercase hex SHA-256 values of package Wasm binaries. */\n\tsha256s: Array<string>\n}",
+					"outputTypeDefinition": "type AdminPackageWasmAllowOutput = {\n\tdenylist: Array<{\n\tsha256: string\n\treason: string\n\tdeniedAt: string\n\tdeniedBy: string\n}>\n\tremoved: Array<string>\n\trestored: Array<{\n\tsha256: string\n\treason: string\n\tdeniedAt: string\n\tdeniedBy: string\n}>\n}"
+				},
+				{
 					"name": "adminSystemEmailList",
 					"domain": "admin",
 					"description": "List operator-owned system inbox messages for reserved platform addresses, with classification and archive state. The default \"inbox\" view hides spam and archived mail; pass view \"spam\", \"archived\", or \"all\" to see them. Admin-only; never returns user-owned email.",
@@ -60258,6 +60532,14 @@ export const capabilityManifest = {
 												},
 												"message": {
 													"type": "string"
+												},
+												"failureOrigin": {
+													"description": "platform when Kody infrastructure failed the check, not the package; retry instead of editing it.",
+													"type": "string",
+													"enum": [
+														"platform",
+														"author"
+													]
 												}
 											},
 											"required": [
@@ -60338,6 +60620,14 @@ export const capabilityManifest = {
 												},
 												"message": {
 													"type": "string"
+												},
+												"failureOrigin": {
+													"description": "platform when Kody infrastructure failed the check, not the package; retry instead of editing it.",
+													"type": "string",
+													"enum": [
+														"platform",
+														"author"
+													]
 												}
 											},
 											"required": [
@@ -61277,7 +61567,7 @@ export const capabilityManifest = {
 						]
 					},
 					"inputTypeDefinition": "type PackagePublishExternalPushInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id?: string\n\t/** Package name (`@owner/leaf` or the name leaf). Prefer this when you know the name. */\n\tname?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id?: string\n\tallow_force?: boolean\n\t/** Set to true only when the user explicitly approved destructive overwrite of existing package source history. Promoting publishes replace advertised history with a new root commit (and drop leftover session refs); promotePublished:false stays additive. Restorable backups retain prior content — secret scrub of backups still needs packageDelete or an explicit purge. */\n\tconfirm_destructive_overwrite?: boolean\n\tbaseline_published_commit?: string | null\n\texpected_head?: string\n\t/** Publish offload (publish-offload flag): the id of a publish build whose bundles were built by the Kody CLI or an execution context and uploaded for this exact commit. The server re-runs the cheap checks, verifies the uploaded tree and bundles, and only then serves the commit. Set by `kody package publish --build local|context`; agents should not set it by hand. */\n\tpublish_build_id?: string\n\t/** Execution context name or id to build this publish on, or \"cloud\" (execution-contexts and publish-offload flags). Overrides the package's kody.publish.execution.context binding and your chain, and never falls back. Without it, a bound package builds only on its bound context, and any other package follows your execution context chain like execute (contexts in order, Kody cloud last unless the chain is strict). */\n\tcontext?: string\n}",
-					"outputTypeDefinition": "type PackagePublishExternalPushOutput = {\n\tstatus: \"already_published\"\n\t/** Set when the package has unmappable credentials: explains that changes and publishes are owner-only unless a grant allows them, and how to allow one collaborator. */\n\tunmappable_credentials_notice?: string | null\n\tpublished_commit: string | null\n\t/** True when this already_published result still rebuilt one or more package bundle artifacts (true no-op tip that still repaired leftovers). False when every target was already current. Only present on already_published; a tip move relative to the pre-request tip always returns published. */\n\tartifacts_rebuilt: boolean\n\t/** True when tip already matched HEAD but publish checks were re-run because the stored check/stamp used an older checker version (or a prior attempt never sealed success). False/omitted on a true no-op (same commit, current checker, prior success). */\n\tchecks_rerun?: boolean\n\t/** When checks_rerun is true, explains that same-commit checks were re-validated and the stamp refreshed. Omitted on a true no-op. */\n\tmessage?: string\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n} | {\n\tstatus: \"not_fast_forward\"\n\tprevious_commit: string\n\tpublished_commit: string\n\tmessage: string\n} | {\n\tstatus: \"locked\"\n\tprevious_commit: string | null\n\t/** Full 40-character SHA-1 of the HEAD commit that passed checks. Promote it on the website approval page. Do not abbreviate it. */\n\tpending_commit: string\n\t/** Owner page for pending_commit. The commit query is that full 40-character SHA-1. */\n\tapproval_url: string\n\tmessage: string\n} | {\n\tstatus: \"approval_required\"\n\tprevious_commit: string | null\n\t/** HEAD commit that passed checks. The previously published commit keeps serving until the owner approves this one. */\n\tpending_commit: string\n\tapproval_url: string\n\t/** Present when other paused publishes also wait on the owner: one page that approves them together. */\n\tapproval_bundle_url?: string\n\tcredential_need_changes: Array<{\n\tkey: string\n\tchange: \"added\"\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n} | {\n\tkey: string\n\tchange: \"changed\"\n\tbefore: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n}>\n\tmessage: string\n} | {\n\tstatus: \"checks_failed\"\n\tfailed_checks: Array<{\n\tkind: \"manifest\" | \"docs\" | \"skills\" | \"dependencies\" | \"bundle\" | \"typecheck\" | \"lint\" | \"credentials\" | \"capabilities\" | \"smoke\"\n\tok: boolean\n\tmessage: string\n}>\n\t/** Parsed package.json when available; null when the manifest itself failed validation or was missing. */\n\tmanifest: unknown | null\n\t/** Deprecated and no longer returned: it was an internal check-attempt id that runGet cannot load. Use packageRunResult for a dispatched publish. */\n\trun_id?: string\n} | {\n\tstatus: \"published\"\n\t/** Set when the package has unmappable credentials: explains that changes and publishes are owner-only unless a grant allows them, and how to allow one collaborator. */\n\tunmappable_credentials_notice?: string | null\n\tprevious_commit: string | null\n\tpublished_commit: string\n\tmanifest: unknown\n\tchecks: Array<{\n\tkind: \"manifest\" | \"docs\" | \"skills\" | \"dependencies\" | \"bundle\" | \"typecheck\" | \"lint\" | \"credentials\" | \"capabilities\" | \"smoke\"\n\tok: boolean\n\tmessage: string\n}>\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n} | {\n\tstatus: \"held_for_approval\"\n\tunmappable_credentials_notice?: string | null\n\t/** The package tip before this publish request. */\n\tprevious_commit: string | null\n\t/** The approved commit everyone still runs. */\n\tserving_commit: string\n\t/** The commit this publish built. It serves nobody until the owner approves its capabilities. */\n\theld_commit: string\n\t/** Owner page that approves held_commit and makes it live. */\n\tapproval_url: string\n\tmessage: string\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n} | {\n\tstatus: \"dispatched\"\n\tworkflow_id: string\n\tworkflow_name: string\n\tidempotency_key: string\n\trun_status: string | null\n\tmessage: string\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n}"
+					"outputTypeDefinition": "type PackagePublishExternalPushOutput = {\n\tstatus: \"already_published\"\n\t/** Set when the package has unmappable credentials: explains that changes and publishes are owner-only unless a grant allows them, and how to allow one collaborator. */\n\tunmappable_credentials_notice?: string | null\n\tpublished_commit: string | null\n\t/** True when this already_published result still rebuilt one or more package bundle artifacts (true no-op tip that still repaired leftovers). False when every target was already current. Only present on already_published; a tip move relative to the pre-request tip always returns published. */\n\tartifacts_rebuilt: boolean\n\t/** True when tip already matched HEAD but publish checks were re-run because the stored check/stamp used an older checker version (or a prior attempt never sealed success). False/omitted on a true no-op (same commit, current checker, prior success). */\n\tchecks_rerun?: boolean\n\t/** When checks_rerun is true, explains that same-commit checks were re-validated and the stamp refreshed. Omitted on a true no-op. */\n\tmessage?: string\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n} | {\n\tstatus: \"not_fast_forward\"\n\tprevious_commit: string\n\tpublished_commit: string\n\tmessage: string\n} | {\n\tstatus: \"locked\"\n\tprevious_commit: string | null\n\t/** Full 40-character SHA-1 of the HEAD commit that passed checks. Promote it on the website approval page. Do not abbreviate it. */\n\tpending_commit: string\n\t/** Owner page for pending_commit. The commit query is that full 40-character SHA-1. */\n\tapproval_url: string\n\tmessage: string\n} | {\n\tstatus: \"approval_required\"\n\tprevious_commit: string | null\n\t/** HEAD commit that passed checks. The previously published commit keeps serving until the owner approves this one. */\n\tpending_commit: string\n\tapproval_url: string\n\t/** Present when other paused publishes also wait on the owner: one page that approves them together. */\n\tapproval_bundle_url?: string\n\tcredential_need_changes: Array<{\n\tkey: string\n\tchange: \"added\"\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n} | {\n\tkey: string\n\tchange: \"changed\"\n\tbefore: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n}>\n\tmessage: string\n} | {\n\tstatus: \"checks_failed\"\n\tfailed_checks: Array<{\n\tkind: \"manifest\" | \"docs\" | \"skills\" | \"dependencies\" | \"bundle\" | \"typecheck\" | \"lint\" | \"credentials\" | \"capabilities\" | \"smoke\"\n\tok: boolean\n\tmessage: string\n\t/** platform when Kody infrastructure failed the check, not the package; retry instead of editing it. */\n\tfailureOrigin?: \"platform\" | \"author\"\n}>\n\t/** Parsed package.json when available; null when the manifest itself failed validation or was missing. */\n\tmanifest: unknown | null\n\t/** Deprecated and no longer returned: it was an internal check-attempt id that runGet cannot load. Use packageRunResult for a dispatched publish. */\n\trun_id?: string\n} | {\n\tstatus: \"published\"\n\t/** Set when the package has unmappable credentials: explains that changes and publishes are owner-only unless a grant allows them, and how to allow one collaborator. */\n\tunmappable_credentials_notice?: string | null\n\tprevious_commit: string | null\n\tpublished_commit: string\n\tmanifest: unknown\n\tchecks: Array<{\n\tkind: \"manifest\" | \"docs\" | \"skills\" | \"dependencies\" | \"bundle\" | \"typecheck\" | \"lint\" | \"credentials\" | \"capabilities\" | \"smoke\"\n\tok: boolean\n\tmessage: string\n\t/** platform when Kody infrastructure failed the check, not the package; retry instead of editing it. */\n\tfailureOrigin?: \"platform\" | \"author\"\n}>\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n} | {\n\tstatus: \"held_for_approval\"\n\tunmappable_credentials_notice?: string | null\n\t/** The package tip before this publish request. */\n\tprevious_commit: string | null\n\t/** The approved commit everyone still runs. */\n\tserving_commit: string\n\t/** The commit this publish built. It serves nobody until the owner approves its capabilities. */\n\theld_commit: string\n\t/** Owner page that approves held_commit and makes it live. */\n\tapproval_url: string\n\tmessage: string\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n} | {\n\tstatus: \"dispatched\"\n\tworkflow_id: string\n\tworkflow_name: string\n\tidempotency_key: string\n\trun_status: string | null\n\tmessage: string\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n}"
 				},
 				{
 					"name": "packagePublishBuildCreate",
@@ -77383,7 +77673,7 @@ export const capabilityManifest = {
 				{
 					"name": "webhookList",
 					"domain": "webhooks",
-					"description": "List package.json#kody.webhooks declarations across the signed-in user's saved packages, joined with minted handles and approval state. Declaring a webhook does not open ingress until webhookUrlMint is called; open approval_url and click Approve to turn it on, or use enablementDisable to turn it off. URL secrets and credential URLs are never returned.",
+					"description": "List package.json#kody.webhooks declarations across the signed-in user's saved packages, joined with minted handles and approval state. Declaring a webhook does not open ingress until webhookUrlMint is called; open approval_url and click Approve to turn it on, or use enablementDisable to turn it off. orphaned_endpoints lists minted URLs whose webhook name the package no longer declares; remove one with webhookEndpointDelete. URL secrets and credential URLs are never returned.",
 					"keywords": [
 						"webhook",
 						"list",
@@ -77944,15 +78234,70 @@ export const capabilityManifest = {
 									],
 									"additionalProperties": false
 								}
+							},
+							"orphaned_endpoints": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"package_id": {
+											"type": "string"
+										},
+										"package_kody_id": {
+											"type": "string"
+										},
+										"package_name": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string",
+											"description": "Webhook name the URL was minted for. No longer declared."
+										},
+										"endpoint_id": {
+											"type": "string",
+											"description": "Pass to webhookEndpointDelete."
+										},
+										"instance_label": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"handle": {
+											"type": "string"
+										},
+										"approved": {
+											"type": "boolean",
+											"description": "True when an enablement is still live for this endpoint."
+										},
+										"created_at": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"package_id",
+										"package_kody_id",
+										"package_name",
+										"name",
+										"endpoint_id",
+										"instance_label",
+										"handle",
+										"approved",
+										"created_at"
+									],
+									"additionalProperties": false
+								},
+								"description": "Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete."
 							}
 						},
 						"required": [
-							"webhooks"
+							"webhooks",
+							"orphaned_endpoints"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WebhookListInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n}",
-					"outputTypeDefinition": "type WebhookListOutput = {\n\twebhooks: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\tname: string\n\texport_name: string\n\tdescription: string | null\n\tresponse_mode: \"ack\" | \"sync\"\n\tinput_mode: \"request\" | \"params\"\n\trate_limit_per_minute: number\n\tverification: {\n\ttype: \"hmac-sha256\" | \"hmac-sha1\"\n\theader: string\n\tsecretName?: string\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\tsignedPayload?: \"body\" | \"timestamp.body\"\n\tprofile?: \"standard-webhooks\"\n} | {\n\ttype: \"url-secret\"\n} | null\n\treplay: {\n\ttimestampHeader?: string\n\ttimestampFormat?: \"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\"\n\ttoleranceSeconds?: number\n\tdeliveryIdHeader?: string\n} | null\n\t/** Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared. */\n\tchallenge: {\n\ttype: \"subscription-challenge\"\n\tmethod: \"GET\" | \"POST\"\n\tchallenge: {\n\tin: \"query\" | \"json\"\n\tkey: string\n}\n\twhen?: {\n\tquery?: Record<string, string | Array<string>>\n\tjson?: Record<string, string>\n}\n\tprove?: {\n\tkind: \"none\"\n} | {\n\tkind: \"verify-token\"\n\tin: \"query\"\n\tkey: string\n\tsecretName: string\n\trequired?: boolean\n} | {\n\tkind: \"hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n} | {\n\tkind: \"request-hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\ttimestampHeader: string\n\tsignatureHeader: string\n\tsignedPayload: \"v0.timestamp.body\"\n}\n\trespond: {\n\tas: \"text\"\n} | {\n\tas: \"json\"\n\tkey: string\n} | {\n\tas: \"json-hmac\"\n\tkey: string\n}\n} | null\n\t/** True when a URL secret has been minted for this webhook. */\n\tminted: boolean\n\t/** True when this webhook has a live enablement. */\n\tapproved: boolean\n\t/** Open this and click Approve to turn the webhook on. Null when approved or not minted. */\n\tapproval_url: string | null\n\t/** Webhook endpoint id when minted. Pass to rotate when several URLs share the name. Turn it off with enablementDisable. Null when not minted. */\n\tendpoint_id: string | null\n\t/** Short label when several URLs share the declared webhook name. Null when unlabeled or not minted. */\n\tinstance_label: string | null\n\t/** Opaque handle for webhookUrlApply. Null when not minted. Never a credential. */\n\thandle: string | null\n\t/** Public hostname of the ingress origin. Null when not minted. */\n\turl_host: string | null\n\tcreated_at: string | null\n\trotated_at: string | null\n\t/** ISO timestamp while the previous URL still accepts deliveries after rotate. Null when there is no live overlap. */\n\tprevious_url_active_until: string | null\n}>\n}"
+					"outputTypeDefinition": "type WebhookListOutput = {\n\twebhooks: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\tname: string\n\texport_name: string\n\tdescription: string | null\n\tresponse_mode: \"ack\" | \"sync\"\n\tinput_mode: \"request\" | \"params\"\n\trate_limit_per_minute: number\n\tverification: {\n\ttype: \"hmac-sha256\" | \"hmac-sha1\"\n\theader: string\n\tsecretName?: string\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\tsignedPayload?: \"body\" | \"timestamp.body\"\n\tprofile?: \"standard-webhooks\"\n} | {\n\ttype: \"url-secret\"\n} | null\n\treplay: {\n\ttimestampHeader?: string\n\ttimestampFormat?: \"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\"\n\ttoleranceSeconds?: number\n\tdeliveryIdHeader?: string\n} | null\n\t/** Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared. */\n\tchallenge: {\n\ttype: \"subscription-challenge\"\n\tmethod: \"GET\" | \"POST\"\n\tchallenge: {\n\tin: \"query\" | \"json\"\n\tkey: string\n}\n\twhen?: {\n\tquery?: Record<string, string | Array<string>>\n\tjson?: Record<string, string>\n}\n\tprove?: {\n\tkind: \"none\"\n} | {\n\tkind: \"verify-token\"\n\tin: \"query\"\n\tkey: string\n\tsecretName: string\n\trequired?: boolean\n} | {\n\tkind: \"hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n} | {\n\tkind: \"request-hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\ttimestampHeader: string\n\tsignatureHeader: string\n\tsignedPayload: \"v0.timestamp.body\"\n}\n\trespond: {\n\tas: \"text\"\n} | {\n\tas: \"json\"\n\tkey: string\n} | {\n\tas: \"json-hmac\"\n\tkey: string\n}\n} | null\n\t/** True when a URL secret has been minted for this webhook. */\n\tminted: boolean\n\t/** True when this webhook has a live enablement. */\n\tapproved: boolean\n\t/** Open this and click Approve to turn the webhook on. Null when approved or not minted. */\n\tapproval_url: string | null\n\t/** Webhook endpoint id when minted. Pass to rotate when several URLs share the name. Turn it off with enablementDisable. Null when not minted. */\n\tendpoint_id: string | null\n\t/** Short label when several URLs share the declared webhook name. Null when unlabeled or not minted. */\n\tinstance_label: string | null\n\t/** Opaque handle for webhookUrlApply. Null when not minted. Never a credential. */\n\thandle: string | null\n\t/** Public hostname of the ingress origin. Null when not minted. */\n\turl_host: string | null\n\tcreated_at: string | null\n\trotated_at: string | null\n\t/** ISO timestamp while the previous URL still accepts deliveries after rotate. Null when there is no live overlap. */\n\tprevious_url_active_until: string | null\n}>\n\t/** Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete. */\n\torphaned_endpoints: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\t/** Webhook name the URL was minted for. No longer declared. */\n\tname: string\n\t/** Pass to webhookEndpointDelete. */\n\tendpoint_id: string\n\tinstance_label: string | null\n\thandle: string\n\t/** True when an enablement is still live for this endpoint. */\n\tapproved: boolean\n\tcreated_at: string\n}>\n}"
 				},
 				{
 					"name": "webhookUrlMint",
@@ -78494,6 +78839,80 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type WebhookDeliveryListInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n\twebhookName: string\n\tlimit?: number\n}",
 					"outputTypeDefinition": "type WebhookDeliveryListOutput = {\n\tdeliveries: Array<{\n\tid: string\n\tpackage_id: string\n\twebhook_name: string\n\treceived_at: string\n\t/** Terminal result; `pending` while an ack delivery is accepted, queued, or started. */\n\toutcome: \"delivered\" | \"rejected\" | \"failed\" | \"pending\"\n\t/** Delivery lifecycle: accepted (row written before the 202), queued, started (a consumer attempt is running), then succeeded, failed, or rejected. */\n\tstate: \"accepted\" | \"queued\" | \"started\" | \"succeeded\" | \"failed\" | \"rejected\"\n\t/** Queue delivery attempts so far (ack mode); null for sync. */\n\tattempts: number | null\n\thttp_status: number\n\terror: string | null\n\tpayload_bytes: number\n}>\n}"
+				},
+				{
+					"name": "webhookEndpointDelete",
+					"domain": "webhooks",
+					"description": "Remove a minted webhook URL whose webhook name the package no longer declares (an orphaned endpoint from webhookList orphaned_endpoints). The URL stops resolving and any enablement for it is turned off. A URL for a webhook the package still declares is refused: turn that off with enablementDisable, or rotate it.",
+					"keywords": [
+						"webhook",
+						"delete",
+						"remove",
+						"orphaned",
+						"endpoint",
+						"cleanup"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "package:write",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"packageId": {
+								"description": "Saved-package UUID. Use when the scoped name is not known, or for a stable ref.",
+								"type": "string",
+								"minLength": 1
+							},
+							"kodyId": {
+								"deprecated": true,
+								"description": "Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`.",
+								"type": "string",
+								"minLength": 1
+							},
+							"endpointId": {
+								"type": "string",
+								"minLength": 1,
+								"description": "endpoint_id from webhookList orphaned_endpoints."
+							}
+						},
+						"required": [
+							"endpointId"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"deleted": {
+								"type": "boolean",
+								"const": true
+							},
+							"package_kody_id": {
+								"type": "string"
+							},
+							"name": {
+								"type": "string"
+							},
+							"endpoint_id": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"deleted",
+							"package_kody_id",
+							"name",
+							"endpoint_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type WebhookEndpointDeleteInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n\t/** endpoint_id from webhookList orphaned_endpoints. */\n\tendpointId: string\n}",
+					"outputTypeDefinition": "type WebhookEndpointDeleteOutput = {\n\tdeleted: true\n\tpackage_kody_id: string\n\tname: string\n\tendpoint_id: string\n}"
 				},
 				{
 					"name": "webhookSyntheticDispatch",

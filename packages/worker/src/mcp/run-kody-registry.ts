@@ -1,3 +1,4 @@
+import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
 import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
@@ -1604,6 +1605,9 @@ export async function runBundledModuleWithRegistry(
 				userId: ownerIdFromCaller(callerContext),
 				modules: bundle.modules,
 			})
+		// After every build cache and dynamic-import hydration, so a takedown
+		// reaches warm exports, jobs, and execute within the denylist TTL.
+		await assertWorkerModulesWasmAllowed(env, hydratedModules)
 		runServerTiming.push({
 			name: 'hydrate',
 			durationMs: Date.now() - hydrateStartedAtMs,

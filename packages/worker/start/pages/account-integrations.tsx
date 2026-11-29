@@ -425,7 +425,7 @@ export function AccountIntegrationsPage({
 	const search = filters.q?.trim() ?? ''
 	const setupIntro =
 		apps.length === 0
-			? 'No integrations yet. Pick a service and copy its prompt into your agent — setup takes a few minutes.'
+			? 'No integrations yet. Pick a service and copy its prompt into your agent. Setup takes a few minutes.'
 			: 'Add another service: copy a prompt into your agent.'
 	const filteredApps = filterOauthApps(apps, search)
 	const { selectedApp, highlightedConnectionName, missingKind } =

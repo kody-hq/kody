@@ -231,19 +231,36 @@ export async function convertGuestInPlace(
 				`UPDATE orgs
 				 SET slug = ?, display_name = COALESCE(?, display_name), profile_visibility = 'public',
 				     signup_welcome_credits_pending = 1, updated_at = ?
-				 WHERE id = ? AND deleted_at IS NULL`,
+				 WHERE id = ? AND deleted_at IS NULL AND changes() > 0
+				   AND EXISTS (
+				     SELECT 1 FROM users
+				     WHERE id = ? AND username = ? AND guest_expires_at IS NULL AND deleted_at IS NULL
+				   )`,
 			)
-			.bind(username, input.displayName ?? null, now, orgId),
+			.bind(username, input.displayName ?? null, now, orgId, user.id, username),
 		db
-			.prepare(`UPDATE handles SET handle = ? WHERE handle = ? AND org_id = ?`)
-			.bind(username, user.username, orgId),
+			.prepare(
+				`UPDATE handles SET handle = ?
+				 WHERE handle = ? AND org_id = ? AND changes() > 0
+				   AND EXISTS (
+				     SELECT 1 FROM users
+				     WHERE id = ? AND username = ? AND guest_expires_at IS NULL AND deleted_at IS NULL
+				   )`,
+			)
+			.bind(username, user.username, orgId, user.id, username),
 		...guestConversionStatements(db, {
 			personId: guest.personId,
 			orgId,
 			now,
 		}),
 	]
-	await db.batch(statements)
+	const results = await db.batch(statements)
+	if ((results[0]?.meta.changes ?? 0) === 0) {
+		throw new GuestClaimError(
+			'already_claimed',
+			'This guest account was already claimed.',
+		)
+	}
 	await maybeGrantSignupWelcomeCredits({ db, userId: orgId })
 	void logAuditEvent({
 		db: auditDatabaseFromEnv(env),

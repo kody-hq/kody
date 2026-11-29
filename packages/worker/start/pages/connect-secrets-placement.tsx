@@ -387,8 +387,7 @@ export function ConnectSecretsPlacementApproval({
 										<li key={entry.host}>
 											<strong css={{ color: colors.text }}>{entry.host}</strong>
 											<span css={{ color: colors.textMuted }}>
-												{' '}
-												— {entry.message}
+												: {entry.message}
 											</span>
 										</li>
 									))}

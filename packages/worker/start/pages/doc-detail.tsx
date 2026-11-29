@@ -52,7 +52,7 @@ function describeDoc(doc: DocDetailLoaderData): string {
 		return `Verified against the ${doc.provider ?? 'provider'} console, ${formatLastVerified(doc.lastVerified)}`
 	}
 	if (doc.audience === 'agents') {
-		return 'Agent playbook — written for the agent connected to your account; you can read along'
+		return 'Agent playbook: written for the agent connected to your account; you can read along'
 	}
 	return 'Official Kody doc'
 }

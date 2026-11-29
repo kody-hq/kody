@@ -16,6 +16,7 @@ import {
 	markEntitySourcePendingExternalReconcile,
 	readEntitySourceById,
 	revertEntitySourcePublishedCommit,
+	revertEntitySourcePublishedCommitTo,
 } from './entity-sources.ts'
 
 function catalogSessionRow(
@@ -215,6 +216,79 @@ test('external reconcile selects token-pending packages and the daily backstop c
 		includeAll: true,
 	})
 	expect(dailyBackstop.map((row) => row.id)).toEqual(['dormant', 'pending'])
+})
+
+test('revertEntitySourcePublishedCommitTo only reverts the commit it was given', async () => {
+	const sqlite = entitySourcesSqlite()
+	sqlite.exec(`
+		INSERT INTO entity_sources (
+			id, user_id, entity_kind, entity_id, repo_id, published_commit,
+			indexed_commit, manifest_path, source_root, last_external_check_at,
+			external_check_until, deleted_at, created_at, updated_at
+		) VALUES (
+			'source-1', 'user-1', 'package', 'package-1', 'repo-1',
+			'commit-failed', NULL, 'package.json', '/', NULL,
+			'2026-06-24T19:00:00.000Z', NULL,
+			'2026-06-24T19:00:00.000Z', '2026-06-24T19:00:00.000Z'
+		);
+	`)
+	const db = createD1FromSqlite(sqlite)
+	const readSource = () =>
+		sqlite
+			.prepare(
+				`SELECT published_commit, manifest_path, source_root, external_check_until
+				FROM entity_sources WHERE id = 'source-1'`,
+			)
+			.get() as {
+			published_commit: string | null
+			manifest_path: string
+			source_root: string
+			external_check_until: string | null
+		}
+
+	expect(
+		await revertEntitySourcePublishedCommitTo(db, {
+			id: 'source-1',
+			userId: ownerIdFromStored('user-1'),
+			failedCommit: 'commit-failed',
+			previousCommit: null,
+			manifestPath: 'previous/package.json',
+			sourceRoot: '/previous',
+			externalCheckUntil: null,
+		}),
+	).toBe(true)
+	expect(readSource()).toMatchObject({
+		published_commit: null,
+		manifest_path: 'previous/package.json',
+		source_root: '/previous',
+		external_check_until: null,
+	})
+
+	sqlite.exec(`
+		UPDATE entity_sources
+		SET published_commit = 'commit-concurrent',
+			manifest_path = 'concurrent/package.json',
+			source_root = '/concurrent',
+			external_check_until = '2026-06-25T19:00:00.000Z'
+		WHERE id = 'source-1'
+	`)
+	expect(
+		await revertEntitySourcePublishedCommitTo(db, {
+			id: 'source-1',
+			userId: ownerIdFromStored('user-1'),
+			failedCommit: 'commit-failed',
+			previousCommit: 'commit-previous',
+			manifestPath: 'previous/package.json',
+			sourceRoot: '/previous',
+			externalCheckUntil: null,
+		}),
+	).toBe(false)
+	expect(readSource()).toMatchObject({
+		published_commit: 'commit-concurrent',
+		manifest_path: 'concurrent/package.json',
+		source_root: '/concurrent',
+		external_check_until: '2026-06-25T19:00:00.000Z',
+	})
 })
 
 test('listEntitySourcesByIds batches ids into IN queries and skips missing rows', async () => {

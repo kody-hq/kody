@@ -2078,12 +2078,26 @@ export type AccountWebhooksLoaderData = {
 	webhooks: Array<PackageWebhookListItem>
 }
 
+/**
+ * A minted URL whose webhook name is not in the package's current manifest.
+ * It cannot run; the owner can only remove it.
+ */
+type OrphanedPackageWebhookEndpoint = {
+	endpointId: string
+	name: string
+	instanceLabel: string | null
+	handle: string
+	approved: boolean
+	createdAt: string
+}
+
 /** `/profiles/:username/packages/:kodyId/webhooks.json`: one package's webhooks. */
 export type PackageWebhooksLoaderData = {
 	ok: true
 	username: string
 	kodyId: string
 	webhooks: Array<PackageWebhookListItem>
+	orphanedEndpoints: Array<OrphanedPackageWebhookEndpoint>
 }
 
 /** A webhooks read the viewer may not see, with the reason to show them. */
@@ -3265,6 +3279,7 @@ export type AccountEmailMessageDetail = AccountEmailMessageListItem & {
 	attachments: Array<AccountEmailAttachment>
 	delivery_events: Array<AccountEmailDeliveryEvent>
 	enable_sender: AccountEmailEnableSender | null
+	narrow_catch_alls: Array<{ kody_id: string; enablement_id: string }>
 }
 
 export type AccountEmailLoaderData = {
