@@ -131,8 +131,8 @@ export type ListedWebhook = {
 }
 
 /**
- * A minted URL whose webhook name the package no longer declares. It can
- * never run, and only webhookEndpointDelete removes it.
+ * A minted URL whose webhook name is not in the package's current manifest.
+ * It cannot run, and only webhookEndpointDelete removes it.
  */
 export type OrphanedWebhookEndpoint = {
 	packageId: string
@@ -450,8 +450,8 @@ export async function listWebhooksForUser(input: {
 }
 
 /**
- * Remove a minted URL the package no longer declares. A declared webhook's
- * URL is not removed here: turn it off with enablementDisable, or rotate it.
+ * A declared webhook's URL is refused: a provider may be calling it, and
+ * turning it off (enablementDisable) or rotating it keeps the endpoint.
  */
 export async function deleteOrphanedWebhookEndpointForUser(input: {
 	env: Env

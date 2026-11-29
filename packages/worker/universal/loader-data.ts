@@ -2079,8 +2079,8 @@ export type AccountWebhooksLoaderData = {
 }
 
 /**
- * A minted URL whose webhook name the package no longer declares. It cannot
- * run; the owner can only remove it.
+ * A minted URL whose webhook name is not in the package's current manifest.
+ * It cannot run; the owner can only remove it.
  */
 type OrphanedPackageWebhookEndpoint = {
 	endpointId: string

@@ -158,10 +158,7 @@ export function revealPackageWebhook(input: PackageWebhookInput) {
 		approvalUrl: null,
 	}))
 }
-/**
- * Remove a minted URL whose webhook name the package no longer declares.
- * Same access as the rest of this page: org Owners and package managers.
- */
+/** Same access as the rest of this page: org Owners and package managers. */
 export async function removeOrphanedPackageWebhookEndpoint(input: {
 	request: Request
 	params: { username: string; kodyId: string }
