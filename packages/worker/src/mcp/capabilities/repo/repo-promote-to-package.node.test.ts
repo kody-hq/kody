@@ -323,7 +323,9 @@ test('repoPromoteToPackage leaves the first publish audit row to publishSession'
 	)
 })
 
-test('repoPromoteToPackage records the first publish itself when publish threw after finalize', async () => {
+async function promoteRecoveredAfterFinalize(
+	savedPackageStamp: (insertedAt: string) => string,
+) {
 	const { rpc, promote } = setup()
 	rpc.publishSession.mockRejectedValue(new Error('session bookkeeping failed'))
 	mockModule.getEntitySourceById.mockResolvedValue({
@@ -331,19 +333,30 @@ test('repoPromoteToPackage records the first publish itself when publish threw a
 		published_commit: 'commit-1',
 	})
 	mockModule.readPublishedSourceSnapshot.mockResolvedValue({ files: {} })
+	mockModule.getSavedPackageById.mockImplementation(async () => ({
+		updatedAt: savedPackageStamp(
+			mockModule.insertSavedPackage.mock.calls[0]?.[1].updated_at,
+		),
+	}))
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-
 	await promote()
-
-	// The publish may have stopped before its audit row, so the recovered
-	// promote writes the row that emits `package.created`.
-	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
-		expect.objectContaining({
-			firstPublish: true,
-			audit: auditWriter,
-		}),
-	)
 	consoleError.mockRestore()
+}
+
+test('repoPromoteToPackage records the first publish itself when publish threw before its projection refresh', async () => {
+	await promoteRecoveredAfterFinalize((insertedAt) => insertedAt)
+
+	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
+		expect.objectContaining({ firstPublish: true, audit: auditWriter }),
+	)
+})
+
+test('repoPromoteToPackage writes no second audit row when publish threw after its projection refresh', async () => {
+	await promoteRecoveredAfterFinalize(() => '2999-01-01T00:00:00.000Z')
+
+	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
+		expect.objectContaining({ firstPublish: true, audit: null }),
+	)
 })
 
 test('repoPromoteToPackage inherits repo visibility, not package.json private', async () => {

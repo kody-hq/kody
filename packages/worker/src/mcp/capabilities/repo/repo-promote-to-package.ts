@@ -316,6 +316,22 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 				userId: owner.ownerUserId,
 				embedText: buildSavedPackageEmbedText(manifest),
 			}).catch(() => undefined)
+			// publishSession records the first publish, and a second audit row
+			// would emit `package.created` twice. A publish that threw after
+			// finalize may have stopped before that row. The publish's own
+			// projection refresh moves the saved package's `updated_at` in the
+			// same step that queues the row, so an unmoved stamp means the row
+			// is still owed and the recovered promote writes it here.
+			// Permanent: finalize and the projection refresh are separate
+			// writes, so an interruption between them is always possible.
+			const firstPublishAuditPending = recoveredAfterFinalize
+				? (
+						await getSavedPackageById(ctx.env.APP_DB, {
+							userId: owner.ownerUserId,
+							packageId,
+						})
+					)?.updatedAt === now
+				: false
 			await refreshSavedPackageProjection({
 				env: ctx.env,
 				baseUrl: ctx.callerContext.baseUrl,
@@ -326,18 +342,20 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 				sourceId: source.id,
 				firstPublish: true,
 				creatorUserId: owner.actorUserId,
-				// publishSession records the first publish, and a second audit
-				// row would emit `package.created` twice. A publish that threw
-				// after finalize may have stopped before that row, so the
-				// recovered promote writes it here.
-				audit: recoveredAfterFinalize
+				audit: firstPublishAuditPending
 					? optionalOrgAuditWriter(
 							ctx.env,
 							ctx.callerContext.request ?? null,
 							orgAuditCauseFromCaller(ctx.callerContext),
 						)
 					: null,
-			}).catch(() => undefined)
+			}).catch((error: unknown) => {
+				console.error(
+					'repo-promote-to-package-projection-refresh-failed',
+					packageId,
+					error,
+				)
+			})
 			// Listing is best-effort after publish committed: throwing here
 			// would fail a successful promote, leave the plain-repo row, and
 			// make retry report "already promoted". communityPublish retries
