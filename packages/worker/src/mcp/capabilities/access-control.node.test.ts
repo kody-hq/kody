@@ -51,7 +51,8 @@ vi.mock('#worker/feature-flags/service.ts', async (importOriginal) => {
 		...actual,
 		getFeatureFlagEvaluationsForUser: (
 			...args: Parameters<typeof actual.getFeatureFlagEvaluationsForUser>
-		) => flagMocks.getFeatureFlagEvaluationsForUser(...args),
+		) =>
+			Effect.suspend(() => flagMocks.getFeatureFlagEvaluationsForUser(...args)),
 	}
 })
 

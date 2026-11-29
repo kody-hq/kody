@@ -22,7 +22,10 @@ vi.mock('#worker/storage-runner.ts', () => ({
 		legacyWrite: () => Promise<unknown>
 	}) => {
 		mockModule.writeStorageWithinEntitlement(input)
-		return input.legacyWrite()
+		return Effect.tryPromise({
+			try: input.legacyWrite,
+			catch: (error) => error,
+		})
 	},
 	isReadOnlyStorageSqlQuery: (query: string) =>
 		query.trim().toLowerCase().startsWith('select'),
@@ -209,6 +212,7 @@ test('storageQuery denies package runtimes buckets their package does not own', 
 			kodyId: 'pkg',
 		}),
 	)
+	mockModule.authorizePackageWrite.mockReturnValue(Effect.void)
 	mockModule.sqlQuery.mockResolvedValueOnce({
 		columns: ['id'],
 		rows: [{ id: 1 }],
