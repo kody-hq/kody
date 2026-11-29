@@ -5,13 +5,22 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	createGuestAccount,
+	guestClaimReservationStaleWindowMs,
 	readClaimedGuestOrgForSlug,
 	readGuestAccountByPerson,
+	reserveGuestClaim,
 } from './guest-accounts.ts'
-import { convertGuestInPlace, guestClaimDonePath } from './guest-claim.ts'
+import {
+	convertGuestInPlace,
+	guestClaimDonePath,
+	mergeGuestIntoAccount,
+} from './guest-claim.ts'
 import { recordSystemEmailSends } from '#worker/email/system-email-sends.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
-import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import {
+	consoleError,
+	consoleWarn,
+} from '#worker/test-support/console-spies.ts'
 import {
 	describeClaimCodeDelivery,
 	finishGuestClaim,
@@ -30,6 +39,8 @@ const sendGatedTransactionalEmail = vi.hoisted(() =>
 const runtime = vi.hoisted(() => ({ nonProduction: true }))
 const maybeGrantSignupWelcomeCredits = vi.hoisted(() => vi.fn(async () => {}))
 const scheduleFounderWelcomeEmail = vi.hoisted(() => vi.fn())
+const runOrgResourceTransfer = vi.hoisted(() => vi.fn())
+vi.mock('#worker/org-transfer/apply.ts', () => ({ runOrgResourceTransfer }))
 vi.mock('#worker/email/transactional-send-policy.ts', () => ({
 	sendGatedTransactionalEmail,
 }))
@@ -139,13 +150,9 @@ test('racing in-place claims only convert the guest and schedule one welcome ema
 	const originalBatch = db.batch.bind(db)
 	let batchCalls = 0
 	let firstBatchEntered!: () => void
-	let bothBatchesEntered!: () => void
 	let releaseBatches!: () => void
 	const firstBatch = new Promise<void>((resolve) => {
 		firstBatchEntered = resolve
-	})
-	const bothBatches = new Promise<void>((resolve) => {
-		bothBatchesEntered = resolve
 	})
 	const batchGate = new Promise<void>((resolve) => {
 		releaseBatches = resolve
@@ -153,7 +160,6 @@ test('racing in-place claims only convert the guest and schedule one welcome ema
 	db.batch = async (statements) => {
 		batchCalls++
 		if (batchCalls === 1) firstBatchEntered()
-		if (batchCalls === 2) bothBatchesEntered()
 		await batchGate
 		return await originalBatch(statements)
 	}
@@ -168,27 +174,22 @@ test('racing in-place claims only convert the guest and schedule one welcome ema
 		now: start,
 	})
 	await firstBatch
-	const secondClaim = convertGuestInPlace({
-		env,
-		guest,
-		email: 'second@example.test',
-		username: 'second-claimer',
-		now: start,
-	})
-	await bothBatches
-	releaseBatches()
-
-	const results = await Promise.allSettled([firstClaim, secondClaim])
-	expect(results[0]?.status).toBe('fulfilled')
-	const losingResult = results[1]
-	expect(losingResult?.status).toBe('rejected')
-	if (losingResult?.status !== 'rejected') {
-		throw new Error('the second guest claim did not reject')
-	}
-	expect(losingResult.reason).toMatchObject({
+	await expect(
+		convertGuestInPlace({
+			env,
+			guest,
+			email: 'second@example.test',
+			username: 'second-claimer',
+			now: start,
+		}),
+	).rejects.toMatchObject({
 		code: 'already_claimed',
 		message: 'This guest account was already claimed.',
 	})
+	releaseBatches()
+
+	await expect(firstClaim).resolves.toMatchObject({ username: 'first-claimer' })
+	expect(batchCalls).toBe(1)
 	expect(
 		sqlite
 			.prepare('SELECT username FROM users WHERE stable_user_id = ?')
@@ -206,6 +207,115 @@ test('racing in-place claims only convert the guest and schedule one welcome ema
 	).toEqual([{ handle: 'first-claimer' }])
 	expect(scheduleFounderWelcomeEmail).toHaveBeenCalledTimes(1)
 	expect(maybeGrantSignupWelcomeCredits).toHaveBeenCalledTimes(1)
+})
+
+test('a concurrent merge loses its reservation without transferring resources', async () => {
+	const { sqlite, db, env, guest, created } = await setup()
+	runOrgResourceTransfer.mockClear()
+	expect(
+		await reserveGuestClaim(db, {
+			personId: guest.personId,
+			attemptId: 'first-merge',
+			now: start.toISOString(),
+			staleBefore: new Date(
+				start.getTime() - guestClaimReservationStaleWindowMs,
+			).toISOString(),
+		}),
+	).toBe(true)
+	await expect(
+		mergeGuestIntoAccount({
+			env,
+			guest,
+			target: {
+				dbUserId: 2,
+				personId: 'target-person',
+				personalOrgId: 'target-org',
+				username: 'target',
+				email: 'target@example.test',
+			},
+			baseUrl: 'https://kody.test',
+			now: start,
+		}),
+	).rejects.toMatchObject({ code: 'already_claimed' })
+	expect(runOrgResourceTransfer).not.toHaveBeenCalled()
+	expect(
+		sqlite
+			.prepare('SELECT username FROM users WHERE stable_user_id = ?')
+			.get(created.personId),
+	).toEqual({ username: created.username })
+	expect(
+		(await readGuestAccountByPerson(db, guest.personId))?.claimedAt,
+	).toBeNull()
+})
+
+test('a merge reservation prevents a concurrent in-place conversion', async () => {
+	const { sqlite, db, env, guest, created } = await setup()
+	expect(
+		await reserveGuestClaim(db, {
+			personId: guest.personId,
+			attemptId: 'first-merge',
+			now: start.toISOString(),
+			staleBefore: new Date(
+				start.getTime() - guestClaimReservationStaleWindowMs,
+			).toISOString(),
+		}),
+	).toBe(true)
+	await expect(
+		convertGuestInPlace({
+			env,
+			guest,
+			email: 'second@example.test',
+			username: 'second-claimer',
+			now: start,
+		}),
+	).rejects.toMatchObject({ code: 'already_claimed' })
+	expect(
+		sqlite
+			.prepare('SELECT username FROM users WHERE stable_user_id = ?')
+			.get(created.personId),
+	).toEqual({ username: created.username })
+})
+
+test('a failed merge transfer releases its reservation so the guest can retry', async () => {
+	const { sqlite, env, guest } = await setup()
+	consoleError.mockImplementation(() => {})
+	runOrgResourceTransfer.mockReset().mockResolvedValue({
+		outcome: 'failed',
+		failure: { failed_step: 'test' },
+		refusals: [],
+	})
+	await expect(
+		mergeGuestIntoAccount({
+			env,
+			guest,
+			target: {
+				dbUserId: 2,
+				personId: 'target-person',
+				personalOrgId: 'target-org',
+				username: 'target',
+				email: 'target@example.test',
+			},
+			baseUrl: 'https://kody.test',
+			now: start,
+		}),
+	).rejects.toMatchObject({ code: 'merge_blocked' })
+	expect(
+		sqlite
+			.prepare(
+				'SELECT claim_attempt_id FROM guest_accounts WHERE person_id = ?',
+			)
+			.get(guest.personId),
+	).toEqual({ claim_attempt_id: null })
+	await expect(
+		convertGuestInPlace({
+			env,
+			guest,
+			email: 'retry@example.test',
+			username: 'retry-claimer',
+			now: start,
+		}),
+	).resolves.toMatchObject({ username: 'retry-claimer' })
+	consoleError.mockRestore()
 })
 
 test('claim codes stop working after too many wrong tries or once expired', async () => {
