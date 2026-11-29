@@ -187,3 +187,18 @@ test('publishedPackageArtifactTargetInputsChanged parses each source once across
 	expect(cache.size).toBeGreaterThan(0)
 	expect(cache.size).toBeLessThanOrEqual(sourcePaths.length)
 })
+
+test('publishedPackageArtifactTargetInputsChanged rebuilds when a browser .wasm?url binary changes', async () => {
+	const files = (wasm: string) => ({
+		'package.json': packageJson,
+		'src/a.ts': "import url from './engine.wasm?url'\nexport default url\n",
+		'src/engine.wasm': wasm,
+	})
+	expect(
+		await publishedPackageArtifactTargetInputsChanged({
+			entryPoint: 'src/a.ts',
+			previousFiles: files('\0asm\x01\0\0\0'),
+			nextFiles: files('\0asm\x01\0\0\0\x00'),
+		}),
+	).toBe(true)
+})

@@ -156,7 +156,8 @@ export async function collectReachableSourceFilePaths(input: {
 			const localPath = resolveLocalImportPath({
 				files: input.files,
 				fromPath: filePath,
-				specifier: node.specifier,
+				// A browser `./x.wasm?url` import still reads `./x.wasm`.
+				specifier: node.specifier.replace(/\.wasm\?url$/, '.wasm'),
 			})
 			if (localPath && !reachable.has(localPath)) {
 				stack.push(localPath)
