@@ -15,13 +15,13 @@ export function SupportRoute() {
 				<h1 css={pageTitleCss}>Support</h1>
 				<p css={pageDescriptionCss}>
 					For help with the hosted Kody service at kody.codes, email{' '}
-					<TextLink tone="muted" href="mailto:support@kody.codes">
+					<TextLink tone="prose" href="mailto:support@kody.codes">
 						support@kody.codes
 					</TextLink>
 					.
 				</p>
 				<p css={pageDescriptionCss}>
-					A lot of what you experience as Kody is the agent you connected —
+					A lot of what you experience as Kody is the agent you connected:
 					ChatGPT, Claude, Cursor, Codex, or another host. If something feels
 					off, try the same request with a better model before writing in.
 					Stronger models usually get more out of search, packages, and memory.
@@ -30,7 +30,7 @@ export function SupportRoute() {
 
 			<p css={pageDescriptionCss}>
 				Site blocked by a DNS filter, or signup mail never arrives? See{' '}
-				<TextLink tone="muted" href="/docs/cant-open-or-get-mail">
+				<TextLink tone="prose" href="/docs/cant-open-or-get-mail">
 					If you can't open kody.codes or get mail from us
 				</TextLink>
 				.

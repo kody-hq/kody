@@ -129,7 +129,7 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 
 			<div css={communityCloseCss}>
 				<p>
-					Built something useful? Ask your agent to publish it back — every fork
+					Built something useful? Ask your agent to publish it back. Every fork
 					keeps its own history, and ratings come only from people who actually
 					ran it.
 				</p>

@@ -339,7 +339,7 @@ export function AccountWorkflowsPage({
 			<AccountPageHeader
 				entity="workflows"
 				title="Workflows"
-				description="Inspect deferred and long-running workflow runs — inline or package-backed — including status, schedule time, and errors. Cancel a run that has not finished yet."
+				description="Inspect deferred and long-running workflow runs, inline or package-backed, including status, schedule time, and errors. Cancel a run that has not finished yet."
 				currentHref={currentHref}
 			/>
 

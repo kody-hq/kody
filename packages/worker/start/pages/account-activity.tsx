@@ -86,7 +86,7 @@ export function AccountActivityPage({
 				<AccountPageHeader
 					entity="activity"
 					title="Activity"
-					description="Open failures first, plus a Recent runs week of jobs, executes, package apps, webhooks, and workflows — with the logs you need to diagnose them."
+					description="Open failures first, then the last 7 days of jobs, executes, package apps, webhooks, and workflows, with the logs you need to diagnose them."
 					currentHref={currentHref}
 				/>
 				<RunHistoryAccessNotice orgSlug={pageQueryInput.orgSlug} />
@@ -187,7 +187,7 @@ export function AccountActivityPage({
 			<AccountPageHeader
 				entity="activity"
 				title="Activity"
-				description="Open failures first, plus a Recent runs week of jobs, executes, package apps, webhooks, and workflows — with the logs you need to diagnose them."
+				description="Open failures first, then the last 7 days of jobs, executes, package apps, webhooks, and workflows, with the logs you need to diagnose them."
 				currentHref={currentHref}
 			/>
 			<figure
