@@ -1,3 +1,5 @@
+// effect-edge: Dynamic Worker evaluation-budget callback returns a Promise
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -192,6 +194,7 @@ const dispatchIntegrationAuthSubscriptionEvents = Effect.fn(
 		subscriptions,
 		({ savedPackage }) =>
 			runQueueableDynamicWorkerWork(() =>
+				runEdge(
 					invokePackageSubscription({
 						env: input.env as Env,
 						baseUrl,
@@ -211,17 +214,22 @@ const dispatchIntegrationAuthSubscriptionEvents = Effect.fn(
 								: null,
 						},
 						waitUntil: input.waitUntil,
-					}).then((response) => {
-						const retryableCode =
-							readPreExecutionPackageInvocationInfrastructureCode(response)
-						if (retryableCode) {
-							throw new Error(
-								`Retryable package invocation infrastructure response: ${retryableCode}.`,
-							)
-						}
-						return response
-					}),
-				).pipe(
+					}).pipe(
+						Effect.flatMap((response) => {
+							const retryableCode =
+								readPreExecutionPackageInvocationInfrastructureCode(response)
+							if (retryableCode) {
+								return Effect.fail(
+									new Error(
+										`Retryable package invocation infrastructure response: ${retryableCode}.`,
+									),
+								)
+							}
+							return Effect.succeed(response)
+						}),
+					),
+				),
+			).pipe(
 				Effect.match({
 					onFailure: (error) => {
 						console.warn(`${input.topic} package subscription invoke failed`, {
@@ -272,7 +280,11 @@ export const dispatchIntegrationAuthFailedSubscriptionEvents = Effect.fn(
 	provider: IntegrationAuthFailedSubscriptionEnvelope['provider']
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	const orgSlug = yield* readSignupOrgSlugOrNull(input.env.APP_DB, input.userId, input.orgSlug)
+	const orgSlug = yield* readSignupOrgSlugOrNull(
+		input.env.APP_DB,
+		input.userId,
+		input.orgSlug,
+	)
 	if (!orgSlug) {
 		return []
 	}
@@ -317,7 +329,11 @@ export const dispatchIntegrationAuthSucceededSubscriptionEvents = Effect.fn(
 	orgSlug?: string
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	const orgSlug = yield* readSignupOrgSlugOrNull(input.env.APP_DB, input.userId, input.orgSlug)
+	const orgSlug = yield* readSignupOrgSlugOrNull(
+		input.env.APP_DB,
+		input.userId,
+		input.orgSlug,
+	)
 	if (!orgSlug) {
 		return []
 	}

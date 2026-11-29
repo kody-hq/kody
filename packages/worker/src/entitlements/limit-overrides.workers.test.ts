@@ -62,15 +62,17 @@ async function seedOrg(input: {
 			stableUserId,
 		)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId,
-		username,
-		plan: input.plan ?? 'free',
-		stripeCustomerId: null,
-		stripePlan: input.stripePlan ?? null,
-		stripeCreditsEligible: input.creditsEligible ? 1 : 0,
-		createdAt: now.toISOString(),
-	})
+	await runEdge(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId,
+			username,
+			plan: input.plan ?? 'free',
+			stripeCustomerId: null,
+			stripePlan: input.stripePlan ?? null,
+			stripeCreditsEligible: input.creditsEligible ? 1 : 0,
+			createdAt: now.toISOString(),
+		}),
+	)
 	return { email, stableUserId, username }
 }
 
@@ -177,14 +179,16 @@ async function setOverrides(
 	changes: Parameters<typeof applyAdminOrgLimitOverrideChanges>[0]['changes'],
 	at = now,
 ) {
-	return applyAdminOrgLimitOverrideChanges({
-		db: env.APP_DB,
-		audit: await adminAudit(),
-		target: { orgId: org.stableUserId },
-		changes,
-		reason: 'limit override test',
-		now: at,
-	})
+	return runEdge(
+		applyAdminOrgLimitOverrideChanges({
+			db: env.APP_DB,
+			audit: await adminAudit(),
+			target: { orgId: org.stableUserId },
+			changes,
+			reason: 'limit override test',
+			now: at,
+		}),
+	)
 }
 
 test('no override: the plan cap is enforced through UserMeter', async () => {
@@ -193,11 +197,13 @@ test('no override: the plan cap is enforced through UserMeter', async () => {
 	await expectDenied(sendEmail(org), freeSendsPerDay)
 	expect(await sentToday(org)).toBe(freeSendsPerDay)
 
-	const limits = await loadAdminOrgLimits({
-		db: env.APP_DB,
-		target: { orgId: org.stableUserId },
-		now,
-	})
+	const limits = await runEdge(
+		loadAdminOrgLimits({
+			db: env.APP_DB,
+			target: { orgId: org.stableUserId },
+			now,
+		}),
+	)
 	expect(
 		limits.limits.find((row) => row.key === 'email_sends_per_day'),
 	).toEqual(
@@ -237,11 +243,13 @@ test('a raised cap applies on the next counted check, even with a warm entitleme
 
 	// An override below the plan limit never lowers it.
 	await setOverrides(org, [{ key: 'email_receives_per_day', value: 1 }])
-	const limits = await loadAdminOrgLimits({
-		db: env.APP_DB,
-		target: { orgId: org.stableUserId },
-		now,
-	})
+	const limits = await runEdge(
+		loadAdminOrgLimits({
+			db: env.APP_DB,
+			target: { orgId: org.stableUserId },
+			now,
+		}),
+	)
 	expect(
 		limits.limits.find((row) => row.key === 'email_receives_per_day'),
 	).toMatchObject({
@@ -311,11 +319,13 @@ test('unlimited lifts the cap; removing it restores the plan cap', async () => {
 	await sendEmails(org, freeSendsPerDay * 2)
 	expect(await sentToday(org)).toBe(freeSendsPerDay * 2)
 
-	const limits = await loadAdminOrgLimits({
-		db: env.APP_DB,
-		target: { orgId: org.stableUserId },
-		now,
-	})
+	const limits = await runEdge(
+		loadAdminOrgLimits({
+			db: env.APP_DB,
+			target: { orgId: org.stableUserId },
+			now,
+		}),
+	)
 	expect(
 		limits.limits.find((row) => row.key === 'email_sends_per_day'),
 	).toMatchObject({
@@ -354,11 +364,13 @@ test('an expired override stops applying', async () => {
 
 	const afterExpiry = new Date(expiresAt.getTime() + 1)
 	await expectDenied(sendEmail(org, afterExpiry), freeSendsPerDay)
-	const limits = await loadAdminOrgLimits({
-		db: env.APP_DB,
-		target: { orgId: org.stableUserId },
-		now: afterExpiry,
-	})
+	const limits = await runEdge(
+		loadAdminOrgLimits({
+			db: env.APP_DB,
+			target: { orgId: org.stableUserId },
+			now: afterExpiry,
+		}),
+	)
 	expect(
 		limits.limits.find((row) => row.key === 'email_sends_per_day'),
 	).toMatchObject({
@@ -424,14 +436,16 @@ test('every set, change, and remove writes an org audit event with the admin, ol
 	])
 
 	await expect(
-		applyAdminOrgLimitOverrideChanges({
-			db: env.APP_DB,
-			audit: await adminAudit(),
-			target: { orgId: org.stableUserId },
-			changes: [{ key: 'job_runs_per_day', value: 10 }],
-			reason: '   ',
-			now,
-		}),
+		runEdge(
+			applyAdminOrgLimitOverrideChanges({
+				db: env.APP_DB,
+				audit: await adminAudit(),
+				target: { orgId: org.stableUserId },
+				changes: [{ key: 'job_runs_per_day', value: 10 }],
+				reason: '   ',
+				now,
+			}),
+		),
 	).rejects.toThrow('A reason is required.')
 	await expect(
 		setOverrides(org, [
@@ -512,27 +526,33 @@ test('admin capabilities: non-admins are denied; admins set and read overrides b
 		adminOrgLimitsGetCapability,
 	]) {
 		await expect(
-			assertCallerCanAccessCapability(callerFor(['user']), capability),
+			runEdge(assertCallerCanAccessCapability(callerFor(['user']), capability)),
 		).rejects.toThrow('lacks required role "admin"')
-		await assertCallerCanAccessCapability(callerFor(['admin']), capability)
+		await runEdge(
+			assertCallerCanAccessCapability(callerFor(['admin']), capability),
+		)
 	}
 
 	const ctx = {
 		env: { ...env, AUDIT_DB: env.APP_DB } as Env,
 		callerContext: callerFor(['admin']),
 	}
-	const result = await adminOrgLimitOverridesSetCapability.handler(
-		{
-			org: `@${org.username}`,
-			changes: [{ key: 'outbound_fetches_per_day', value: 1_000_000 }],
-			reason: 'capability test',
-		},
-		ctx as never,
+	const result = await runEdge(
+		adminOrgLimitOverridesSetCapability.handler(
+			{
+				org: `@${org.username}`,
+				changes: [{ key: 'outbound_fetches_per_day', value: 1_000_000 }],
+				reason: 'capability test',
+			},
+			ctx as never,
+		),
 	)
 	expect(result.changedKeys).toEqual(['outbound_fetches_per_day'])
-	const read = await adminOrgLimitsGetCapability.handler(
-		{ orgId: org.stableUserId },
-		ctx as never,
+	const read = await runEdge(
+		adminOrgLimitsGetCapability.handler(
+			{ orgId: org.stableUserId },
+			ctx as never,
+		),
 	)
 	expect(
 		read.limits.find((row) => row.key === 'outbound_fetches_per_day'),

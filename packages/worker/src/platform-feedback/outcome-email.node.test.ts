@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -5,7 +6,7 @@ import type * as CloudflareEmail from '#app/email/cloudflare-email.ts'
 import type { PlatformFeedbackRecord } from './types.ts'
 
 const sendCloudflareEmail = vi.fn<typeof CloudflareEmail.sendCloudflareEmail>(
-	async () => ({ ok: true }),
+	() => Effect.succeed({ ok: true }),
 )
 
 vi.mock('#app/email/cloudflare-email.ts', () => ({
@@ -147,7 +148,7 @@ function claimKey(feedbackId: string) {
 
 test('platform feedback outcome emails send once per terminal status, escape summaries, and skip unsafe recipients', async () => {
 	sendCloudflareEmail.mockReset()
-	sendCloudflareEmail.mockResolvedValue({ ok: true })
+	sendCloudflareEmail.mockReturnValue(Effect.succeed({ ok: true }))
 
 	const shouldSendCases = [
 		{ didChangeStatus: true, status: 'triaged' as const, expected: false },
@@ -237,7 +238,7 @@ test('platform feedback outcome emails send once per terminal status, escape sum
 
 test('platform feedback outcome emails thread to the acknowledgement Message-ID when stored', async () => {
 	sendCloudflareEmail.mockReset()
-	sendCloudflareEmail.mockResolvedValue({ ok: true })
+	sendCloudflareEmail.mockReturnValue(Effect.succeed({ ok: true }))
 	const { kv } = createKv()
 	const ackId = '<ack-feedback-thread@email.cf.example>'
 	const env = createEnv({
@@ -261,10 +262,12 @@ test('platform feedback outcome emails reserve the KV claim before sending and r
 	const order: Array<string> = []
 	const { kv, store } = createKv(order)
 	sendCloudflareEmail.mockReset()
-	sendCloudflareEmail.mockImplementation(async () => {
-		order.push('send')
-		throw new Error('smtp down')
-	})
+	sendCloudflareEmail.mockImplementation(() =>
+		Effect.sync(() => {
+			order.push('send')
+			throw new Error('smtp down')
+		}),
+	)
 	consoleWarn.mockImplementation(() => {})
 
 	expect(await send(createEnv({ kv }), { id: 'feedback-claim' })).toMatchObject(

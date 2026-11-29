@@ -7,7 +7,10 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
@@ -324,7 +327,10 @@ export const pollIntegrationDeviceConnect = Effect.fn(
 		if (Effect.isEffect(authResult)) {
 			yield* authResult
 		} else {
-			yield* legacy('device-connect.authorizePersist', () => authResult)
+			// effect-migration: needs app/handlers/account-secrets.ts and mcp/capabilities/integrations/integration-device-connect-poll.ts:authorizePersist callers still return Promises
+			yield* outbound('device-connect.authorizePersist', () => authResult, {
+				timeout: Infinity,
+			}).pipe(Effect.mapError(outboundCause))
 		}
 	}
 	const persistedExit = yield* Effect.exit(

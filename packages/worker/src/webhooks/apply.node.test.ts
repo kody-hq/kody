@@ -238,37 +238,39 @@ async function setupOwner(
 		verificationMode === 'secret-name'
 			? (input.legacySecretValue ?? 'legacy_minted_hmac_value')
 			: null
-	vi.mocked(loadPackageManifestBySourceId).mockResolvedValue({
-		manifest: {
-			name: '@owner/sentry-bridge',
-			exports: {
-				'./handle-sentry-webhook': './src/handle-sentry-webhook.ts',
+	vi.mocked(loadPackageManifestBySourceId).mockReturnValue(
+		Effect.succeed({
+			manifest: {
+				name: '@owner/sentry-bridge',
+				exports: {
+					'./handle-sentry-webhook': './src/handle-sentry-webhook.ts',
+				},
+				kody: {
+					id: 'sentry-bridge',
+					description: 'Sentry bridge',
+					webhooks: [
+						{
+							name: 'sentry',
+							export: './handle-sentry-webhook',
+							responseMode: 'ack',
+							...(verificationMode
+								? {
+										verification: {
+											type: 'hmac-sha256',
+											header: 'x-hub-signature-256',
+											encoding: 'hex',
+											...(verificationMode === 'secret-name'
+												? { secretName: 'githubWebhookSecret' }
+												: {}),
+										},
+									}
+								: {}),
+						},
+					],
+				},
 			},
-			kody: {
-				id: 'sentry-bridge',
-				description: 'Sentry bridge',
-				webhooks: [
-					{
-						name: 'sentry',
-						export: './handle-sentry-webhook',
-						responseMode: 'ack',
-						...(verificationMode
-							? {
-									verification: {
-										type: 'hmac-sha256',
-										header: 'x-hub-signature-256',
-										encoding: 'hex',
-										...(verificationMode === 'secret-name'
-											? { secretName: 'githubWebhookSecret' }
-											: {}),
-									},
-								}
-							: {}),
-					},
-				],
-			},
-		},
-	} as never)
+		} as never),
+	)
 	const userId = testStableUserIdFromEmail('owner@example.com')
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
@@ -670,10 +672,12 @@ test('webhookUrlApply injects JSON-escaped {{webhookSecret}} from package-owned 
 		.bind(endpointId)
 		.first<{ hmac_secret_encrypted: string }>()
 	expect(row?.hmac_secret_encrypted).toBeTruthy()
-	const plaintext = await decryptWebhookHmacSecret(
-		env,
-		row!.hmac_secret_encrypted,
-		userWebhookHmacSecretContext(ownerIdFromStored(userId), endpointId!),
+	const plaintext = await Effect.runPromise(
+		decryptWebhookHmacSecret(
+			env,
+			row!.hmac_secret_encrypted,
+			userWebhookHmacSecretContext(ownerIdFromStored(userId), endpointId!),
+		),
 	)
 	using fetchMock = fetchResponding(JSON.stringify({ id: 99 }), {
 		status: 201,
@@ -701,10 +705,12 @@ test('webhookUrlApply injects the default signing secret when the manifest decla
 		.bind(endpointId)
 		.first<{ hmac_secret_encrypted: string | null }>()
 	expect(row?.hmac_secret_encrypted).toBeTruthy()
-	const plaintext = await decryptWebhookHmacSecret(
-		env,
-		row!.hmac_secret_encrypted!,
-		userWebhookHmacSecretContext(ownerIdFromStored(userId), endpointId),
+	const plaintext = await Effect.runPromise(
+		decryptWebhookHmacSecret(
+			env,
+			row!.hmac_secret_encrypted!,
+			userWebhookHmacSecretContext(ownerIdFromStored(userId), endpointId),
+		),
 	)
 	using fetchMock = fetchResponding(JSON.stringify({ id: 7 }), {
 		status: 201,
@@ -826,23 +832,27 @@ const teamOrgId = 'org-kody-team'
  * injected URL must name the owning namespace, never the acting person.
  */
 async function setupTeamOrgPackage() {
-	vi.mocked(loadPackageManifestBySourceId).mockResolvedValue({
-		manifest: {
-			name: '@kody/sentry-bridge',
-			exports: { './handle-sentry-webhook': './src/handle-sentry-webhook.ts' },
-			kody: {
-				id: 'sentry-bridge',
-				description: 'Sentry bridge',
-				webhooks: [
-					{
-						name: 'sentry',
-						export: './handle-sentry-webhook',
-						responseMode: 'ack',
-					},
-				],
+	vi.mocked(loadPackageManifestBySourceId).mockReturnValue(
+		Effect.succeed({
+			manifest: {
+				name: '@kody/sentry-bridge',
+				exports: {
+					'./handle-sentry-webhook': './src/handle-sentry-webhook.ts',
+				},
+				kody: {
+					id: 'sentry-bridge',
+					description: 'Sentry bridge',
+					webhooks: [
+						{
+							name: 'sentry',
+							export: './handle-sentry-webhook',
+							responseMode: 'ack',
+						},
+					],
+				},
 			},
-		},
-	} as never)
+		} as never),
+	)
 	const personId = testStableUserIdFromEmail('kent@example.com')
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
@@ -885,7 +895,9 @@ async function setupTeamOrgPackage() {
 			)
 			.bind(teamOrgId, personId, now),
 	])
-	const binding = await loadOrgBindingForSlug(db, personId, 'kody')
+	const binding = await Effect.runPromise(
+		loadOrgBindingForSlug(db, personId, 'kody'),
+	)
 	if (!binding) throw new Error('expected team org membership')
 	const mcpUser = {
 		userId: personIdFromStored(personId),
@@ -955,7 +967,7 @@ test('webhookUrlApply injects the owning team org namespace, not the acting pers
 	})
 	// Ingress resolves the namespace to the org that owns the endpoint row.
 	await expect(
-		findPublicOwnerIdentityByHandle({ db, handle: 'kody' }),
+		Effect.runPromise(findPublicOwnerIdentityByHandle({ db, handle: 'kody' })),
 	).resolves.toEqual({ handle: 'kody', ownerId: teamOrgId })
 	const endpoint = await db
 		.prepare(

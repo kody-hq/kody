@@ -444,28 +444,30 @@ test('meta submit and billing cancellation both send one acknowledgement through
 		},
 	})
 
-	const metaResult = await metaPlatformFeedbackSubmitCapability.handler(
-		{
-			category: 'bug',
-			summary: 'Meta path acknowledgement',
-			details: 'Submitted through metaPlatformFeedbackSubmit.',
-			user_confirmed: true,
-		},
-		{
-			env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://heykody.dev',
-				executionOrigin: 'interactive',
-				user: {
-					userId: personIdFromStored('user-meta'),
-					username: 'user-meta',
-					email: 'meta@example.com',
-					displayName: 'user-meta',
-					roles: ['user'],
-				},
-			}),
-		},
+	const metaResult = await runEdge(
+		metaPlatformFeedbackSubmitCapability.handler(
+			{
+				category: 'bug',
+				summary: 'Meta path acknowledgement',
+				details: 'Submitted through metaPlatformFeedbackSubmit.',
+				user_confirmed: true,
+			},
+			{
+				env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://heykody.dev',
+					executionOrigin: 'interactive',
+					user: {
+						userId: personIdFromStored('user-meta'),
+						username: 'user-meta',
+						email: 'meta@example.com',
+						displayName: 'user-meta',
+						roles: ['user'],
+					},
+				}),
+			},
+		),
 	)
 	expect(metaResult.status).toBe('open')
 	expect(typeof metaResult.feedback_id).toBe('string')
@@ -502,24 +504,28 @@ test('meta submit and billing cancellation both send one acknowledgement through
 		},
 		request: sessionRequestContext('stable-ada'),
 	}
-	authMock.readAuthenticatedAppUser.mockResolvedValue(authenticatedUser)
+	authMock.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(authenticatedUser),
+	)
 	const url = new URL(
 		'https://example.com/account/billing/cancellation-feedback.json',
 	)
-	const billingResponse = await submitWebsiteCancellationFeedback({
-		env,
-		user: authenticatedUser,
-		body: { details: 'Leaving because acknowledgement coverage matters.' },
-		request: new Request(url, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({
-				details: 'Leaving because acknowledgement coverage matters.',
+	const billingResponse = await runEdge(
+		submitWebsiteCancellationFeedback({
+			env,
+			user: authenticatedUser,
+			body: { details: 'Leaving because acknowledgement coverage matters.' },
+			request: new Request(url, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					details: 'Leaving because acknowledgement coverage matters.',
+				}),
 			}),
-		}),
-		params: {},
-		url,
-	} as never)
+			params: {},
+			url,
+		} as never),
+	)
 	expect(billingResponse.status).toBe(200)
 	expect(billingResponse.data).toEqual({ ok: true })
 	expect(sent).toHaveLength(1)

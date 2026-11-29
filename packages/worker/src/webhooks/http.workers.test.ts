@@ -154,13 +154,15 @@ function createHashedIdempotencyExportMock() {
 			return handledResponse
 		}
 		const ignoreParams = input.request.idempotencyParamsHash === 'ignore'
-		const requestHash = await createRequestHash({
-			packageId: input.request.packageIdOrKodyId,
-			exportName: input.request.exportName,
-			params: ignoreParams ? undefined : input.request.params,
-			source: input.request.source ?? null,
-			topic: input.request.topic ?? null,
-		})
+		const requestHash = await Effect.runPromise(
+			createRequestHash({
+				packageId: input.request.packageIdOrKodyId,
+				exportName: input.request.exportName,
+				params: ignoreParams ? undefined : input.request.params,
+				source: input.request.source ?? null,
+				topic: input.request.topic ?? null,
+			}),
+		)
 		const existing = ledger.get(key)
 		if (existing) {
 			return resolveExistingInvocation({
@@ -187,7 +189,7 @@ function createHashedIdempotencyExportMock() {
 }
 
 async function ensureSchema(db: D1Database) {
-	await ensureUsersTestSchema({ db })
+	await Effect.runPromise(ensureUsersTestSchema({ db }))
 	await db
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS saved_packages (
@@ -211,7 +213,7 @@ async function ensureSchema(db: D1Database) {
 			)`,
 		)
 		.run()
-	await ensureSavedPackageInternetVisibleColumn(db)
+	await Effect.runPromise(ensureSavedPackageInternetVisibleColumn(db))
 	for (const [table, slugColumn] of [
 		['package_slug_redirects', 'old_slug'],
 		['package_kody_id_redirects', 'old_kody_id'],
@@ -255,7 +257,7 @@ async function ensureSchema(db: D1Database) {
 		)
 		.run()
 	await db.prepare(communityForksTableSql).run()
-	await ensureSoftDeleteTestColumns(db)
+	await Effect.runPromise(ensureSoftDeleteTestColumns(db))
 }
 
 const urlSecret = 'url-secret-plain'
@@ -310,31 +312,35 @@ async function mintWebhook(input: {
 			now,
 		)
 		.run()
-	const enablement = await insertEnablement({
-		db: env.APP_DB,
-		enablement: {
-			orgId,
-			packageId: 'pkg-1',
-			triggerKind: 'webhook',
-			triggerName: input.webhookName,
-			instanceId: endpointId,
-			enablerUserId: input.userId,
-			origin: 'enabled',
-		},
-	})
-	if (input.enablementState === 'off') {
-		await disableEnablement({
+	const enablement = await Effect.runPromise(
+		insertEnablement({
 			db: env.APP_DB,
-			orgId,
-			id: enablement.id,
-		})
+			enablement: {
+				orgId,
+				packageId: 'pkg-1',
+				triggerKind: 'webhook',
+				triggerName: input.webhookName,
+				instanceId: endpointId,
+				enablerUserId: input.userId,
+				origin: 'enabled',
+			},
+		}),
+	)
+	if (input.enablementState === 'off') {
+		await Effect.runPromise(
+			disableEnablement({
+				db: env.APP_DB,
+				orgId,
+				id: enablement.id,
+			}),
+		)
 	}
 	return enablement
 }
 
 async function setupOwnerWithWebhooks(webhookNames: Array<string>) {
 	await ensureSchema(env.APP_DB)
-	await ensureOrgsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureOrgsTestSchema(env.APP_DB))
 	for (const table of [
 		'webhook_endpoints',
 		'saved_packages',
@@ -356,11 +362,13 @@ async function setupOwnerWithWebhooks(webhookNames: Array<string>) {
 	)
 		.bind(userId)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId: userId,
-		username: 'alice',
-		plan: 'max',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId: userId,
+			username: 'alice',
+			plan: 'max',
+		}),
+	)
 	await env.APP_DB.prepare(
 		`INSERT OR REPLACE INTO saved_packages (
 			id, user_id, name, kody_id, description, tags_json, source_id,
@@ -372,7 +380,9 @@ async function setupOwnerWithWebhooks(webhookNames: Array<string>) {
 	)
 		.bind(userId)
 		.run()
-	await clearRunRecords({ env, userId: ownerIdFromStored(userId) })
+	await Effect.runPromise(
+		clearRunRecords({ env, userId: ownerIdFromStored(userId) }),
+	)
 	for (const webhookName of webhookNames) {
 		await mintWebhook({ userId, webhookName })
 	}
@@ -559,12 +569,14 @@ const invoked = (index: number): InvokedRequest =>
 	mocks.invokePackageExport.mock.calls.at(index)![0].request
 
 async function listDeliveries(userId: string, webhookName: string) {
-	const page = await listRunRecords({
-		env,
-		userId: ownerIdFromStored(userId),
-		filter: { surface: 'webhook' },
-		limit: 100,
-	})
+	const page = await Effect.runPromise(
+		listRunRecords({
+			env,
+			userId: ownerIdFromStored(userId),
+			filter: { surface: 'webhook' },
+			limit: 100,
+		}),
+	)
 	return page.runs.filter((run) => run.name === webhookName)
 }
 
@@ -720,13 +732,15 @@ test('webhook ingress follows a package slug redirect after a rename', async () 
 	).run()
 
 	expect(await statusOf('sentry')).toBe(404)
-	await retirePackageSlug({
-		db: env.APP_DB,
-		userId,
-		packageId: 'pkg-1',
-		oldSlug: 'sentry-bridge',
-		newSlug: 'error-bridge',
-	})
+	await Effect.runPromise(
+		retirePackageSlug({
+			db: env.APP_DB,
+			userId,
+			packageId: 'pkg-1',
+			oldSlug: 'sentry-bridge',
+			newSlug: 'error-bridge',
+		}),
+	)
 
 	expect(await statusOf('sentry')).toBe(202)
 	expect(await statusOf('sentry', { packageSlug: 'error-bridge' })).toBe(202)
@@ -1377,12 +1391,14 @@ test('sync rejected dispatch does not retire previous HMAC grace', async () => {
 	const enablementId = await enablementIdOf('stripe-sync-rotate')
 	const removedAt = new Date().toISOString()
 	expect(
-		await pauseEnablement({
-			db: env.APP_DB,
-			orgId,
-			id: enablementId,
-			pause: { reason: 'org_access' },
-		}),
+		await Effect.runPromise(
+			pauseEnablement({
+				db: env.APP_DB,
+				orgId,
+				id: enablementId,
+				pause: { reason: 'org_access' },
+			}),
+		),
 	).toBe(true)
 	await env.APP_DB.prepare(
 		`UPDATE org_memberships SET deleted_at = ? WHERE org_id = ? AND user_id = ?`,
@@ -1428,7 +1444,9 @@ test('sync rejected dispatch does not retire previous HMAC grace', async () => {
 		.bind(orgId, userId)
 		.run()
 	expect(
-		await resumeEnablement({ db: env.APP_DB, orgId, id: enablementId }),
+		await Effect.runPromise(
+			resumeEnablement({ db: env.APP_DB, orgId, id: enablementId }),
+		),
 	).toBe(true)
 	expect(
 		await statusOf('stripe-sync-rotate', await stripeSigned(previousSecret)),
@@ -1820,7 +1838,9 @@ test('first-party trusted webhooks accept Idempotency-Key, params mode, and a hi
 
 	await mintWebhook({ userId, webhookName: 'retired' })
 	const retiredKey = `webhook:user:${userId}:endpoint:mint-retired`
-	await checkRateLimit(env.APP_DB, retiredKey, webhookRateLimitConfig)
+	await Effect.runPromise(
+		checkRateLimit(env.APP_DB, retiredKey, webhookRateLimitConfig),
+	)
 	const now = Math.floor(Date.now() / 1000)
 	await env.APP_DB.batch(
 		Array.from({ length: webhookRateLimitConfig.maxRequests - 1 }, () =>
@@ -2019,7 +2039,9 @@ test('a GitHub ping to the URL webhookUrlApply registered for a team-org package
 			)`,
 		).bind(teamOrgId, now, now),
 	])
-	await clearRunRecords({ env, userId: ownerIdFromStored(teamOrgId) })
+	await Effect.runPromise(
+		clearRunRecords({ env, userId: ownerIdFromStored(teamOrgId) }),
+	)
 	mocks.loadPackageManifestBySourceId.mockResolvedValue({
 		manifest: {
 			name: '@kody/kody-factory',
@@ -2043,7 +2065,9 @@ test('a GitHub ping to the URL webhookUrlApply registered for a team-org package
 			},
 		},
 	})
-	const binding = await loadOrgBindingForSlug(env.APP_DB, personId, 'kody')
+	const binding = await Effect.runPromise(
+		loadOrgBindingForSlug(env.APP_DB, personId, 'kody'),
+	)
 	if (!binding) throw new Error('expected team org membership')
 	const request = deriveRequestContext({
 		user: { userId: personIdFromStored(personId), username: 'alice' },
@@ -2061,18 +2085,20 @@ test('a GitHub ping to the URL webhookUrlApply registered for a team-org package
 		webhookName: 'github',
 		requestUrl: 'https://test.kody.dev',
 	})
-	await insertEnablement({
-		db: env.APP_DB,
-		enablement: {
-			orgId: ownerId,
-			packageId: 'pkg-team',
-			triggerKind: 'webhook',
-			triggerName: 'github',
-			instanceId: minted.endpointId,
-			enablerUserId: personId,
-			origin: 'enabled',
-		},
-	})
+	await Effect.runPromise(
+		insertEnablement({
+			db: env.APP_DB,
+			enablement: {
+				orgId: ownerId,
+				packageId: 'pkg-team',
+				triggerKind: 'webhook',
+				triggerName: 'github',
+				instanceId: minted.endpointId,
+				enablerUserId: personId,
+				origin: 'enabled',
+			},
+		}),
+	)
 
 	const registration = vi.fn(
 		async (_url: string, _init?: RequestInit) =>

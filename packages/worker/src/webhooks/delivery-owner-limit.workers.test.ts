@@ -43,11 +43,13 @@ function deliveryFor(owner: string, deliveryId: string): AckWebhookDelivery {
 }
 
 async function deliveryState(delivery: AckWebhookDelivery) {
-	const record = await getRunRecord({
-		env,
-		userId: delivery.endpoint.userId,
-		runId: delivery.deliveryId,
-	})
+	const record = await Effect.runPromise(
+		getRunRecord({
+			env,
+			userId: delivery.endpoint.userId,
+			runId: delivery.deliveryId,
+		}),
+	)
 	return record?.run.metadata?.['state'] ?? null
 }
 
@@ -132,21 +134,25 @@ test('accepted deliveries healed to interrupted while they waited take a slot wh
 
 	vi.setSystemTime(Date.now() + webhookAckQueuedHoldMs + 1_000)
 	for (const delivery of waited) {
-		const record = await getRunRecord({
-			env,
-			userId: delivery.endpoint.userId,
-			runId: delivery.deliveryId,
-		})
+		const record = await Effect.runPromise(
+			getRunRecord({
+				env,
+				userId: delivery.endpoint.userId,
+				runId: delivery.deliveryId,
+			}),
+		)
 		expect(record?.run.status).toBe('error')
 	}
 
 	for (const delivery of waited) {
 		expect(await startAckWebhookDeliveryAttempt({ env, delivery })).toBe(true)
-		const record = await getRunRecord({
-			env,
-			userId: delivery.endpoint.userId,
-			runId: delivery.deliveryId,
-		})
+		const record = await Effect.runPromise(
+			getRunRecord({
+				env,
+				userId: delivery.endpoint.userId,
+				runId: delivery.deliveryId,
+			}),
+		)
 		expect(record?.run.status).toBe('running')
 		expect(record?.run.metadata?.['state']).toBe('started')
 	}
@@ -177,11 +183,13 @@ test('a redelivery of a finished delivery leaves its recorded outcome in place',
 
 	expect(await startAckWebhookDeliveryAttempt({ env, delivery })).toBe(true)
 
-	const record = await getRunRecord({
-		env,
-		userId: delivery.endpoint.userId,
-		runId: delivery.deliveryId,
-	})
+	const record = await Effect.runPromise(
+		getRunRecord({
+			env,
+			userId: delivery.endpoint.userId,
+			runId: delivery.deliveryId,
+		}),
+	)
 	expect(record?.run.status).toBe('success')
 	expect(record?.run.metadata?.['state']).toBe('succeeded')
 })

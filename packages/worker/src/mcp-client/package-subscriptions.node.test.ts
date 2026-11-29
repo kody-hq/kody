@@ -13,7 +13,7 @@ import {
 const mocks = vi.hoisted(() => ({
 	invokePackageSubscription: vi.fn<
 		typeof packageInvocationsModule.invokePackageSubscription
-	>(async () => ({ status: 200, body: {} })),
+	>(() => Effect.succeed({ status: 200, body: {} })),
 	listSavedPackagesByUserId: vi.fn(),
 	loadPackageManifestBySourceId: vi.fn(),
 	listEnabledMcpServerSettingRows: vi.fn(),
@@ -200,10 +200,12 @@ test('mcp.server connection events skip disabled servers and never throw', async
 
 	enabledHome()
 	seedSubscribedPackage(mcpServerDisconnectedTopic)
-	mocks.invokePackageSubscription.mockResolvedValueOnce({
-		status: 503,
-		body: { error: { code: 'idempotency_lookup_failed' } },
-	})
+	mocks.invokePackageSubscription.mockReturnValueOnce(
+		Effect.succeed({
+			status: 503,
+			body: { error: { code: 'idempotency_lookup_failed' } },
+		}),
+	)
 	await expect(emit()).resolves.toBe(false)
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'mcp.server connection package subscription invoke failed',

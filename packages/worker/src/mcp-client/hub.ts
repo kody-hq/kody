@@ -29,6 +29,7 @@ import {
 	decryptMcpServerOAuthClientSecret,
 	mcpServerOAuthClientSecretContext,
 } from '#mcp/secrets/crypto.ts'
+import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import {
 	createMcpClientOAuthProvider,
@@ -207,10 +208,12 @@ class McpClientHubBase extends DurableObject<Env> {
 	private readonly connectLocks = new Map<string, Deferred.Deferred<void>>()
 	/** Why the last connect attempt failed; the SDK returns it but keeps none. */
 	private readonly connectErrors = new Map<string, string>()
-	private readonly preRegisteredClients = new Map<
-		string,
-		Promise<McpPreRegisteredOAuthClientInformation | null>
-	>()
+	private readonly preRegisteredClients =
+		new PromiseLruCache<McpPreRegisteredOAuthClientInformation | null>({
+			ttlMs: Infinity,
+			limit: Infinity,
+			inFlightWaitMs: Infinity,
+		})
 	/** Public ids of stored pre-registered clients, for snapshots. */
 	private readonly preRegisteredClientIds = new Map<string, string>()
 	private readonly oauthClientChangeLocks = new Map<
@@ -310,7 +313,7 @@ class McpClientHubBase extends DurableObject<Env> {
 			resolvePreRegisteredClient: (serverId) =>
 				this.resolvePreRegisteredOAuthClient(serverId),
 			resolveLiveServerIdentity: (serverId) =>
-				runEdge(this.resolveLiveOAuthServerIdentity(serverId)),
+				this.resolveLiveOAuthServerIdentity(serverId),
 		})
 	}
 
@@ -424,27 +427,25 @@ class McpClientHubBase extends DurableObject<Env> {
 	}
 
 	private resolvePreRegisteredOAuthClient(serverId: string) {
-		const cached = this.preRegisteredClients.get(serverId)
-		if (cached) return cached
 		const self = this
-		const pending = runEdge(
-			Effect.gen(function* () {
-				const sealed = yield* self.readSealedPreRegisteredOAuthClient(serverId)
-				if (!sealed) return null
-				const clientSecret = yield* decryptMcpServerOAuthClientSecret(
-							self.env,
-							sealed.sealedClientSecret,
-							mcpServerOAuthClientSecretContext(serverId),
-						)
-				return {
-					client_id: sealed.clientId,
-					client_secret: clientSecret,
-				}
-			}),
-		)
-		pending.catch(() => this.preRegisteredClients.delete(serverId))
-		this.preRegisteredClients.set(serverId, pending)
-		return pending
+		return this.preRegisteredClients.getOrCreate({
+			cacheKey: serverId,
+			create: () =>
+				Effect.gen(function* () {
+					const sealed =
+						yield* self.readSealedPreRegisteredOAuthClient(serverId)
+					if (!sealed) return null
+					const clientSecret = yield* decryptMcpServerOAuthClientSecret(
+						self.env,
+						sealed.sealedClientSecret,
+						mcpServerOAuthClientSecretContext(serverId),
+					)
+					return {
+						client_id: sealed.clientId,
+						client_secret: clientSecret,
+					}
+				}),
+		})
 	}
 
 	private ensureRestored() {
@@ -1424,9 +1425,11 @@ class McpClientHubBase extends DurableObject<Env> {
 				}),
 			)
 			if (Exit.isFailure(reRegisterExit)) {
-				yield* Effect.exit(
-					sdkCall('agents.mcp.removeServer', () =>
-						self.manager.removeServer(input.serverId),
+				yield* Effect.asVoid(
+					Effect.exit(
+						sdkCall('agents.mcp.removeServer', () =>
+							self.manager.removeServer(input.serverId),
+						),
 					),
 				)
 				if (input.resetClientRegistration) {
@@ -1435,29 +1438,33 @@ class McpClientHubBase extends DurableObject<Env> {
 					const freshAuthProvider = self.createAuthProvider(input.callbackUrl)
 					freshAuthProvider.serverId = input.serverId
 					const fresh = reconnectMcpServerOptions(existingOptions)
-					yield* Effect.exit(
-						sdkCall('agents.mcp.registerServer', () =>
-							self.manager.registerServer(input.serverId, {
-								url: row.server_url,
-								name: row.name,
-								callbackUrl: input.callbackUrl,
-								client: fresh.client,
-								transport: withStaticTransportHeaders(
-									withMcpOAuthTransportFetch({
-										...fresh.transport,
-										type: fresh.transport.type ?? 'auto',
-										authProvider: freshAuthProvider,
-									}),
-								),
-							}),
+					yield* Effect.asVoid(
+						Effect.exit(
+							sdkCall('agents.mcp.registerServer', () =>
+								self.manager.registerServer(input.serverId, {
+									url: row.server_url,
+									name: row.name,
+									callbackUrl: input.callbackUrl,
+									client: fresh.client,
+									transport: withStaticTransportHeaders(
+										withMcpOAuthTransportFetch({
+											...fresh.transport,
+											type: fresh.transport.type ?? 'auto',
+											authProvider: freshAuthProvider,
+										}),
+									),
+								}),
+							),
 						),
 					)
 					return yield* Effect.fail(Cause.squash(reRegisterExit.cause))
 				}
 				if (oauthStorageSnapshot.size > 0) {
-					yield* Effect.exit(
-						durableObject('mcp-client.hub.restoreOAuthStorageSnapshot', () =>
-							self.oauthStorage.put(Object.fromEntries(oauthStorageSnapshot)),
+					yield* Effect.asVoid(
+						Effect.exit(
+							durableObject('mcp-client.hub.restoreOAuthStorageSnapshot', () =>
+								self.oauthStorage.put(Object.fromEntries(oauthStorageSnapshot)),
+							),
 						),
 					)
 				}
@@ -1466,23 +1473,25 @@ class McpClientHubBase extends DurableObject<Env> {
 				originalAuthProvider.serverId = input.serverId
 				if (row.client_id) originalAuthProvider.clientId = row.client_id
 				const restored = reconnectMcpServerOptions(existingOptions)
-				yield* Effect.exit(
-					sdkCall('agents.mcp.registerServer', () =>
-						self.manager.registerServer(input.serverId, {
-							url: row.server_url,
-							name: row.name,
-							callbackUrl: row.callback_url,
-							...(row.client_id ? { clientId: row.client_id } : {}),
-							...(row.auth_url ? { authUrl: row.auth_url } : {}),
-							client: restored.client,
-							transport: withStaticTransportHeaders(
-								withMcpOAuthTransportFetch({
-									...restored.transport,
-									type: restored.transport.type ?? 'auto',
-									authProvider: originalAuthProvider,
-								}),
-							),
-						}),
+				yield* Effect.asVoid(
+					Effect.exit(
+						sdkCall('agents.mcp.registerServer', () =>
+							self.manager.registerServer(input.serverId, {
+								url: row.server_url,
+								name: row.name,
+								callbackUrl: row.callback_url,
+								...(row.client_id ? { clientId: row.client_id } : {}),
+								...(row.auth_url ? { authUrl: row.auth_url } : {}),
+								client: restored.client,
+								transport: withStaticTransportHeaders(
+									withMcpOAuthTransportFetch({
+										...restored.transport,
+										type: restored.transport.type ?? 'auto',
+										authProvider: originalAuthProvider,
+									}),
+								),
+							}),
+						),
 					),
 				)
 				return yield* Effect.fail(Cause.squash(reRegisterExit.cause))
@@ -1682,34 +1691,38 @@ class McpClientHubBase extends DurableObject<Env> {
 			)
 			if (Exit.isFailure(registerExit)) {
 				const error = Cause.squash(registerExit.cause)
-				yield* Effect.exit(
-					Effect.gen(function* () {
-						yield* Effect.exit(
-							sdkCall('agents.mcp.removeServer', () =>
-								self.manager.removeServer(serverId),
-							),
-						)
-						const authProvider = self.createAuthProvider(row.callback_url)
-						authProvider.serverId = serverId
-						if (row.client_id) authProvider.clientId = row.client_id
-						const restored = reconnectMcpServerOptions(existingOptions)
-						yield* sdkCall('agents.mcp.registerServer', () =>
-							self.manager.registerServer(serverId, {
-								url: row.server_url,
-								name: row.name,
-								callbackUrl: row.callback_url,
-								...(row.client_id ? { clientId: row.client_id } : {}),
-								client: restored.client,
-								transport: withStaticTransportHeaders(
-									withMcpOAuthTransportFetch({
-										...restored.transport,
-										type: restored.transport.type ?? 'auto',
-										authProvider,
-									}),
+				yield* Effect.asVoid(
+					Effect.exit(
+						Effect.gen(function* () {
+							yield* Effect.asVoid(
+								Effect.exit(
+									sdkCall('agents.mcp.removeServer', () =>
+										self.manager.removeServer(serverId),
+									),
 								),
-							}),
-						)
-					}),
+							)
+							const authProvider = self.createAuthProvider(row.callback_url)
+							authProvider.serverId = serverId
+							if (row.client_id) authProvider.clientId = row.client_id
+							const restored = reconnectMcpServerOptions(existingOptions)
+							yield* sdkCall('agents.mcp.registerServer', () =>
+								self.manager.registerServer(serverId, {
+									url: row.server_url,
+									name: row.name,
+									callbackUrl: row.callback_url,
+									...(row.client_id ? { clientId: row.client_id } : {}),
+									client: restored.client,
+									transport: withStaticTransportHeaders(
+										withMcpOAuthTransportFetch({
+											...restored.transport,
+											type: restored.transport.type ?? 'auto',
+											authProvider,
+										}),
+									),
+								}),
+							)
+						}),
+					),
 				)
 				return self.keepCatalogLastError(
 					serverId,
@@ -2087,9 +2100,11 @@ class McpClientHubBase extends DurableObject<Env> {
 				authProvider &&
 				typeof authProvider.invalidateCredentials === 'function'
 			) {
-				yield* Effect.exit(
-					sdkCall('mcp-client.oauth-provider.invalidateCredentials', () =>
-						authProvider.invalidateCredentials!('tokens'),
+				yield* Effect.asVoid(
+					Effect.exit(
+						sdkCall('mcp-client.oauth-provider.invalidateCredentials', () =>
+							authProvider.invalidateCredentials!('tokens'),
+						),
 					),
 				)
 			}
@@ -3082,9 +3097,11 @@ class McpClientHubBase extends DurableObject<Env> {
 		const self = this
 		return runEdge(
 			Effect.gen(function* () {
-				yield* Effect.exit(
-					sdkCall('agents.mcp.closeAllConnections', () =>
-						self.manager.closeAllConnections(),
+				yield* Effect.asVoid(
+					Effect.exit(
+						sdkCall('agents.mcp.closeAllConnections', () =>
+							self.manager.closeAllConnections(),
+						),
 					),
 				)
 				self.restored = null

@@ -48,7 +48,7 @@ async function seed() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, migrationsDirectory)
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	const env = { APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env
 	const people = {
 		owner: testStableUserIdFromEmail('pf-owner@example.com'),
@@ -56,26 +56,30 @@ async function seed() {
 		stranger: testStableUserIdFromEmail('pf-stranger@example.com'),
 	}
 	for (const [name, id] of Object.entries(people)) {
-		await provisionPersonalOrg(db, {
-			stableUserId: id,
-			username: `pf-${name}`,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: id,
+				username: `pf-${name}`,
+			}),
+		)
 	}
 	const packageId = crypto.randomUUID()
-	await insertSavedPackage(db, {
-		id: packageId,
-		user_id: ownerIdFromStored(people.owner),
-		name: '@pf-owner/notes',
-		kody_id: 'notes',
-		description: 'notes',
-		tags_json: '[]',
-		search_text: null,
-		source_id: `source-${packageId}`,
-		has_app: 1,
-		has_skills: 0,
-		hidden: 0,
-		is_private: 1,
-	})
+	await runEdge(
+		insertSavedPackage(db, {
+			id: packageId,
+			user_id: ownerIdFromStored(people.owner),
+			name: '@pf-owner/notes',
+			kody_id: 'notes',
+			description: 'notes',
+			tags_json: '[]',
+			search_text: null,
+			source_id: `source-${packageId}`,
+			has_app: 1,
+			has_skills: 0,
+			hidden: 0,
+			is_private: 1,
+		}),
+	)
 	await db
 		.prepare(
 			`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id,
@@ -91,27 +95,29 @@ async function seed() {
 			'2026-01-01T00:00:00.000Z',
 		)
 		.run()
-	await accessGrantCapability.handler(
-		{
-			resource_type: 'package',
-			resource_id: packageId,
-			subject_type: 'user',
-			subject_id: people.reader,
-			preset: 'read',
-		},
-		{
-			env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://heykody.dev',
-				user: {
-					userId: personIdFromStored(people.owner),
-					email: 'pf-owner@example.com',
-					displayName: 'pf-owner',
-					username: 'pf-owner',
-				},
-			}),
-		},
+	await runEdge(
+		accessGrantCapability.handler(
+			{
+				resource_type: 'package',
+				resource_id: packageId,
+				subject_type: 'user',
+				subject_id: people.reader,
+				preset: 'read',
+			},
+			{
+				env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://heykody.dev',
+					user: {
+						userId: personIdFromStored(people.owner),
+						email: 'pf-owner@example.com',
+						displayName: 'pf-owner',
+						username: 'pf-owner',
+					},
+				}),
+			},
+		),
 	)
 	const viewer = (name: keyof typeof people) => ({
 		userId: personIdFromStored(people[name]),
@@ -257,8 +263,8 @@ test('a Read grantee can clone the private package; a stranger cannot see it', a
 			scopes: null,
 			needWrite: false,
 		})
-	expect(await clone('reader')).not.toBeNull()
-	expect(await clone('stranger')).toBeNull()
+	expect(await runEdge(clone('reader'))).not.toBeNull()
+	expect(await runEdge(clone('stranger'))).toBeNull()
 })
 
 function noteFiles(readme: string) {

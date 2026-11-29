@@ -32,9 +32,9 @@ afterEach(() => {
 
 async function ensureSchema() {
 	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
-	await ensureCommunityFlowSchema(env.APP_DB)
+	await runEdge(ensureCommunityFlowSchema(env.APP_DB))
 	await env.APP_DB.prepare(
 		`CREATE TABLE IF NOT EXISTS api_tokens (
 			id TEXT PRIMARY KEY NOT NULL,
@@ -73,13 +73,15 @@ async function ensureSchema() {
 			disabled_reason TEXT
 		)`,
 	).run()
-	await ensureSoftDeleteTestColumns(env.APP_DB, [
-		'users',
-		'orgs',
-		'saved_packages',
-		'api_tokens',
-		'jobs',
-	])
+	await runEdge(
+		ensureSoftDeleteTestColumns(env.APP_DB, [
+			'users',
+			'orgs',
+			'saved_packages',
+			'api_tokens',
+			'jobs',
+		]),
+	)
 }
 
 async function seedPerson(label: string) {

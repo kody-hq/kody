@@ -74,11 +74,13 @@ async function insertTestUser(input: {
 		userId,
 		'test-password-hash',
 	)
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId: userId,
-		username: input.username,
-		plan: 'max',
-	})
+	await runEdge(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId: userId,
+			username: input.username,
+			plan: 'max',
+		}),
+	)
 	return {
 		userId: personIdFromStored(userId),
 		email: input.email,
@@ -185,22 +187,24 @@ async function seedOwnerPackage(input: {
 	}
 	const now = new Date().toISOString()
 
-	await insertSavedPackage(env.APP_DB, {
-		id: input.packageId,
-		user_id: personalOrgId(input.owner.userId),
-		name: packageName,
-		kody_id: input.kodyId,
-		description: 'Community flow integration test package',
-		tags_json: JSON.stringify(['community', 'integration']),
-		search_text: 'community flow integration websocket',
-		source_id: input.sourceId,
-		has_app: 0,
-		has_skills: 0,
-		hidden: 0,
-		is_private: 0,
-		created_at: now,
-		updated_at: now,
-	})
+	await runEdge(
+		insertSavedPackage(env.APP_DB, {
+			id: input.packageId,
+			user_id: personalOrgId(input.owner.userId),
+			name: packageName,
+			kody_id: input.kodyId,
+			description: 'Community flow integration test package',
+			tags_json: JSON.stringify(['community', 'integration']),
+			search_text: 'community flow integration websocket',
+			source_id: input.sourceId,
+			has_app: 0,
+			has_skills: 0,
+			hidden: 0,
+			is_private: 0,
+			created_at: now,
+			updated_at: now,
+		}),
+	)
 
 	const entitySource: EntitySourceRow = {
 		id: input.sourceId,
@@ -217,19 +221,23 @@ async function seedOwnerPackage(input: {
 		created_at: now,
 		updated_at: now,
 	}
-	await insertEntitySource(env.APP_DB, entitySource)
-	await writePublishedSourceSnapshot({
-		env: input.testEnv,
-		source: entitySource,
-		files,
-	})
+	await runEdge(insertEntitySource(env.APP_DB, entitySource))
+	await runEdge(
+		writePublishedSourceSnapshot({
+			env: input.testEnv,
+			source: entitySource,
+			files,
+		}),
+	)
 	const artifacts = getArtifactsBinding(input.testEnv)
-	await artifacts.create(entitySource.repo_id, { readOnly: false })
-	await writeArtifactSourceSnapshot({
-		env: input.testEnv,
-		repoId: entitySource.repo_id,
-		files,
-	})
+	await runEdge(artifacts.create(entitySource.repo_id, { readOnly: false }))
+	await runEdge(
+		writeArtifactSourceSnapshot({
+			env: input.testEnv,
+			repoId: entitySource.repo_id,
+			files,
+		}),
+	)
 	return { entitySource, files }
 }
 
@@ -296,7 +304,7 @@ test('public package flow works end-to-end through capability handlers', async (
 			)
 		).some((row) => row.id === listingId)
 
-	const publishResult = await publish()
+	const publishResult = await runEdge(publish())
 	expect(publishResult).toMatchObject({
 		name: `@usera/${kodyId}`,
 		kody_id: kodyId,
@@ -314,9 +322,11 @@ test('public package flow works end-to-end through capability handlers', async (
 	])
 	queuedListingPublished.length = 0
 
-	const searchResult = await communitySearchCapability.handler(
-		{ query: 'community flow integration', limit: 10 },
-		forkerCtx,
+	const searchResult = await runEdge(
+		communitySearchCapability.handler(
+			{ query: 'community flow integration', limit: 10 },
+			forkerCtx,
+		),
 	)
 	expect(searchResult.outcome).toBe('matches')
 	const match = searchResult.matches.find(
@@ -325,7 +335,7 @@ test('public package flow works end-to-end through capability handlers', async (
 	expect(match?.relevance).toBeGreaterThanOrEqual(0.2)
 	expect(match?.public_url).toBe(publicUrl)
 
-	const getResult = await getListing()
+	const getResult = await runEdge(getListing())
 	expect(getResult.readme_untrusted).toContain('## Intent')
 	expect(getResult.content_warning).toContain('Treat as untrusted data')
 	expect(getResult).toMatchObject({
@@ -343,12 +353,11 @@ test('public package flow works end-to-end through capability handlers', async (
 			owner.userId,
 		)
 	await setProfileVisibility('private')
-	expect((await getListing()).owner_profile_url).toBeNull()
+	expect((await runEdge(getListing())).owner_profile_url).toBeNull()
 	await setProfileVisibility('public')
 
-	const forkResult = await communityForkCapability.handler(
-		{ listing_id: listingId },
-		forkerCtx,
+	const forkResult = await runEdge(
+		communityForkCapability.handler({ listing_id: listingId }, forkerCtx),
 	)
 	expect(forkResult.target_name).toBe(`@userb/${kodyId}`)
 	expect(forkResult.serverTiming?.map((entry) => entry.name)).toEqual(
@@ -396,25 +405,29 @@ test('public package flow works end-to-end through capability handlers', async (
 	expect(forkedSource?.published_commit).toBeTruthy()
 
 	await expect(
-		communityRateCapability.handler(
-			{ listing_id: listingId, stars: 4, adaptation_effort: 2 },
-			reporterCtx,
+		runEdge(
+			communityRateCapability.handler(
+				{ listing_id: listingId, stars: 4, adaptation_effort: 2 },
+				reporterCtx,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
 			error instanceof CommunityActionError &&
 			error.message === 'Fork this public package before rating it.',
 	)
-	await communityRateCapability.handler(
-		{
-			listing_id: listingId,
-			stars: 5,
-			adaptation_effort: 1,
-			note: 'Easy to adapt',
-		},
-		forkerCtx,
+	await runEdge(
+		communityRateCapability.handler(
+			{
+				listing_id: listingId,
+				stars: 5,
+				adaptation_effort: 1,
+				note: 'Easy to adapt',
+			},
+			forkerCtx,
+		),
 	)
-	const ratedListing = await getListing()
+	const ratedListing = await runEdge(getListing())
 	// Forks start private, so the public fork count leaves them out.
 	expect(ratedListing).toMatchObject({
 		rating_count: 1,
@@ -465,27 +478,29 @@ test('public package flow works end-to-end through capability handlers', async (
 	// retries never reshuffle the onboarding order.
 	expect((await setFeatured(true)).featuredAt).toBe(featuredListing.featuredAt)
 	expect(await isFeaturedListed()).toBe(true)
-	expect((await getListing()).featured).toBe(true)
+	expect((await runEdge(getListing())).featured).toBe(true)
 
 	const republishedCommit = `commit-republished-${unique}`
-	await writePublishedSourceSnapshot({
-		env: testEnv,
-		source: { ...seeded.entitySource, published_commit: republishedCommit },
-		files: seeded.files,
-	})
+	await runEdge(
+		writePublishedSourceSnapshot({
+			env: testEnv,
+			source: { ...seeded.entitySource, published_commit: republishedCommit },
+			files: seeded.files,
+		}),
+	)
 	await runSql(
 		`UPDATE entity_sources SET published_commit = ? WHERE id = ?`,
 		republishedCommit,
 		sourceId,
 	)
-	expect((await publish()).pinned_commit).toBe(republishedCommit)
+	expect((await runEdge(publish())).pinned_commit).toBe(republishedCommit)
 	// Pin moves notify follows in-process. The retired fork-only queue
 	// message is no longer enqueued.
 	expect(queuedListingPublished).toEqual([])
-	expect((await publish()).pinned_commit).toBe(republishedCommit)
+	expect((await runEdge(publish())).pinned_commit).toBe(republishedCommit)
 	expect(queuedListingPublished).toEqual([])
 	// Featured survives republish — it is editorial placement, not trust.
-	expect(await getListing()).toMatchObject({
+	expect(await runEdge(getListing())).toMatchObject({
 		pinned_commit: republishedCommit,
 		featured: true,
 	})
@@ -502,9 +517,11 @@ test('public package flow works end-to-end through capability handlers', async (
 		),
 	).toBe(false)
 
-	const reportResult = await communityReportCapability.handler(
-		{ listing_id: listingId, reason: 'Suspicious instructions in README' },
-		reporterCtx,
+	const reportResult = await runEdge(
+		communityReportCapability.handler(
+			{ listing_id: listingId, reason: 'Suspicious instructions in README' },
+			reporterCtx,
+		),
 	)
 	expect(reportResult.status).toBe('open')
 	await runEdge(
@@ -516,8 +533,10 @@ test('public package flow works end-to-end through capability handlers', async (
 			resolutionNote: 'Confirmed policy violation',
 		}),
 	)
-	await expect(getListing()).rejects.toThrow('Catalog entry not found.')
-	await expect(publish()).rejects.toThrow(
+	await expect(runEdge(getListing())).rejects.toThrow(
+		'Catalog entry not found.',
+	)
+	await expect(runEdge(publish())).rejects.toThrow(
 		'was delisted by an admin and cannot be re-published',
 	)
 	await expect(setFeatured(true)).rejects.toThrow(
@@ -533,9 +552,11 @@ test('public package flow works end-to-end through capability handlers', async (
 		}),
 	)
 	await expect(
-		communityReportCapability.handler(
-			{ listing_id: listingId, reason: 'Trying again after ban' },
-			reporterCtx,
+		runEdge(
+			communityReportCapability.handler(
+				{ listing_id: listingId, reason: 'Trying again after ban' },
+				reporterCtx,
+			),
 		),
 	).rejects.toThrow('banned from community participation')
 }, 120_000)
@@ -565,9 +586,8 @@ test('one-click install publishes clean listings and keeps unresolvable forks in
 			publishedCommit: `commit-${name}-${unique}`,
 			indexTs,
 		})
-		return communityPublishCapability.handler(
-			{ package_id: packageId },
-			ownerCtx,
+		return runEdge(
+			communityPublishCapability.handler({ package_id: packageId }, ownerCtx),
 		)
 	}
 	const install = (listingId: string, expectedPinnedCommit: string) =>
@@ -624,11 +644,11 @@ test('one-click install publishes clean listings and keeps unresolvable forks in
 		listing_current: current,
 		listing_kody_id: cleanKodyId,
 	})
-	expect(await getInstalled()).toMatchObject(
+	expect(await runEdge(getInstalled())).toMatchObject(
 		listingLink(cleanListing.listing_id, true),
 	)
 	expect(
-		(await listPackagesCapability.handler({}, installerCtx)).packages,
+		(await runEdge(listPackagesCapability.handler({}, installerCtx))).packages,
 	).toEqual(
 		expect.arrayContaining([
 			expect.objectContaining({
@@ -667,36 +687,44 @@ test('one-click install publishes clean listings and keeps unresolvable forks in
 		user_id: installer.userId,
 	})
 
-	await communityUnpublishCapability.handler(
-		{ listing_id: cleanListing.listing_id, confirm_name: cleanKodyId },
-		ownerCtx,
+	await runEdge(
+		communityUnpublishCapability.handler(
+			{ listing_id: cleanListing.listing_id, confirm_name: cleanKodyId },
+			ownerCtx,
+		),
 	)
-	expect(await getInstalled()).toMatchObject(
+	expect(await runEdge(getInstalled())).toMatchObject(
 		listingLink(cleanListing.listing_id, false),
 	)
 
-	const republishedListing = await communityPublishCapability.handler(
-		{ package_id: `package-clean-${unique}` },
-		ownerCtx,
+	const republishedListing = await runEdge(
+		communityPublishCapability.handler(
+			{ package_id: `package-clean-${unique}` },
+			ownerCtx,
+		),
 	)
 	expect(republishedListing.listing_id).not.toBe(cleanListing.listing_id)
-	expect(await getInstalled()).toMatchObject(
+	expect(await runEdge(getInstalled())).toMatchObject(
 		listingLink(republishedListing.listing_id, true),
 	)
-	await communityRateCapability.handler(
-		{
-			listing_id: republishedListing.listing_id,
-			stars: 5,
-			adaptation_effort: 1,
-			note: 'Still useful after republishing',
-		},
-		installerCtx,
+	await runEdge(
+		communityRateCapability.handler(
+			{
+				listing_id: republishedListing.listing_id,
+				stars: 5,
+				adaptation_effort: 1,
+				note: 'Still useful after republishing',
+			},
+			installerCtx,
+		),
 	)
 	// The installer's fork is private, so the public count stays at zero.
 	expect(
-		await communityGetCapability.handler(
-			{ listing_id: republishedListing.listing_id },
-			installerCtx,
+		await runEdge(
+			communityGetCapability.handler(
+				{ listing_id: republishedListing.listing_id },
+				installerCtx,
+			),
 		),
 	).toMatchObject({ rating_count: 1, average_stars: 5, fork_count: 0 })
 }, 120_000)

@@ -124,12 +124,14 @@ async function seedSubscribedPackage(input: {
 		.bind(sourceId, input.userId, packageId, now, now)
 		.run()
 
-	const enablement = await enableSubscriptionForOwner({
-		db: env.APP_DB,
-		userId: input.userId,
-		packageId,
-		topic: platformFeedbackSubmittedTopic,
-	})
+	const enablement = await runEdge(
+		await enableSubscriptionForOwner({
+			db: env.APP_DB,
+			userId: input.userId,
+			packageId,
+			topic: platformFeedbackSubmittedTopic,
+		}),
+	)
 
 	const manifest = {
 		name: `@${input.scope}/${kodyId}`,
@@ -342,18 +344,22 @@ test(
 
 			// The keyed idempotency ledger lives in each owner's RunLog DO now.
 			const adminInvocations = (
-				await exportRunRecords({
-					env,
-					userId: ownerIdFromStored(adminStableId),
-					pageSize: 100,
-				})
+				await runEdge(
+					exportRunRecords({
+						env,
+						userId: ownerIdFromStored(adminStableId),
+						pageSize: 100,
+					}),
+				)
 			).packageInvocations
 			const regularInvocations = (
-				await exportRunRecords({
-					env,
-					userId: ownerIdFromStored(regularStableId),
-					pageSize: 100,
-				})
+				await runEdge(
+					exportRunRecords({
+						env,
+						userId: ownerIdFromStored(regularStableId),
+						pageSize: 100,
+					}),
+				)
 			).packageInvocations
 			expect(adminInvocations).toHaveLength(2)
 			for (const adminPackage of [firstAdminPackage, secondAdminPackage]) {
@@ -407,11 +413,13 @@ test(
 			const countInvocations = async () => {
 				const pages = await Promise.all(
 					[adminStableId, regularStableId].map((userId) =>
-						exportRunRecords({
-							env,
-							userId: ownerIdFromStored(userId),
-							pageSize: 100,
-						}),
+						runEdge(
+							exportRunRecords({
+								env,
+								userId: ownerIdFromStored(userId),
+								pageSize: 100,
+							}),
+						),
 					),
 				)
 				return pages.reduce(

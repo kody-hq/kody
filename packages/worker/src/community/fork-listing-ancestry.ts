@@ -97,25 +97,23 @@ export const listingPinIsAncestorOfForkTip = Effect.fn(
 
 	const cacheKey = buildForkAncestryCacheKey({ ancestor, descendant })
 	const result = yield* listingPinAncestryCache.getOrCreate({
-			cacheKey,
-			create: () =>
-				runEdge(
-					Effect.gen(function* () {
-						const stored = yield* readStoredAncestry(input.env, cacheKey)
-						if (stored !== null) return stored
-						const repoId = yield* input.resolveOriginRepoId()
-						if (!repoId) return null
-						const walked = yield* walkOriginRepoAncestry({
-							env: input.env,
-							repoId,
-							ancestor,
-							descendant,
-						})
-						if (walked !== null) storeAncestry(input.env, cacheKey, walked)
-						return walked
-					}),
-				),
-		})
+		cacheKey,
+		create: () =>
+			Effect.gen(function* () {
+				const stored = yield* readStoredAncestry(input.env, cacheKey)
+				if (stored !== null) return stored
+				const repoId = yield* input.resolveOriginRepoId()
+				if (!repoId) return null
+				const walked = yield* walkOriginRepoAncestry({
+					env: input.env,
+					repoId,
+					ancestor,
+					descendant,
+				})
+				if (walked !== null) storeAncestry(input.env, cacheKey, walked)
+				return walked
+			}),
+	})
 	if (result === null) listingPinAncestryCache.delete(cacheKey)
 	return result
 })
@@ -143,62 +141,60 @@ const walkOriginRepoAncestry = Effect.fn(
 	const { git, http } = yield* loadIsomorphicGit()
 	return yield* Effect.gen(function* () {
 		return yield* runArtifactsGitWithRetry(() =>
-				runEdge(
-					Effect.gen(function* () {
-						const workspace = createEphemeralGitWorkspace()
-						yield* outbound(
-							'community.fork-listing-ancestry.walkOriginRepoAncestry.init',
-							() =>
-								git.init({
-									fs: workspace.fs,
-									dir: workspace.dir,
-								}),
-							{ timeout: '30 seconds' },
-						)
-						yield* outbound(
-							'community.fork-listing-ancestry.walkOriginRepoAncestry.addRemote',
-							() =>
-								git.addRemote({
-									fs: workspace.fs,
-									dir: workspace.dir,
-									remote: 'origin',
-									url: remote,
-								}),
-							{ timeout: '30 seconds' },
-						)
-						yield* outbound(
-							'community.fork-listing-ancestry.walkOriginRepoAncestry.fetch',
-							() =>
-								git.fetch({
-									fs: workspace.fs,
-									http,
-									dir: workspace.dir,
-									remote: 'origin',
-									ref: input.descendant,
-									depth: Number.POSITIVE_INFINITY,
-									singleBranch: true,
-									tags: false,
-									onAuth() {
-										return auth
-									},
-								}),
-							{ timeout: '30 seconds' },
-						)
-						const commits = yield* outbound(
-							'community.fork-listing-ancestry.walkOriginRepoAncestry.log',
-							() =>
-								git.log({
-									fs: workspace.fs,
-									dir: workspace.dir,
-									ref: input.descendant,
-									depth: Number.POSITIVE_INFINITY,
-								}),
-							{ timeout: '30 seconds' },
-						)
-						return commits.some((commit) => commit.oid === input.ancestor)
-					}),
-				),
-			)
+			Effect.gen(function* () {
+				const workspace = createEphemeralGitWorkspace()
+				yield* outbound(
+					'community.fork-listing-ancestry.walkOriginRepoAncestry.init',
+					() =>
+						git.init({
+							fs: workspace.fs,
+							dir: workspace.dir,
+						}),
+					{ timeout: '30 seconds' },
+				)
+				yield* outbound(
+					'community.fork-listing-ancestry.walkOriginRepoAncestry.addRemote',
+					() =>
+						git.addRemote({
+							fs: workspace.fs,
+							dir: workspace.dir,
+							remote: 'origin',
+							url: remote,
+						}),
+					{ timeout: '30 seconds' },
+				)
+				yield* outbound(
+					'community.fork-listing-ancestry.walkOriginRepoAncestry.fetch',
+					() =>
+						git.fetch({
+							fs: workspace.fs,
+							http,
+							dir: workspace.dir,
+							remote: 'origin',
+							ref: input.descendant,
+							depth: Number.POSITIVE_INFINITY,
+							singleBranch: true,
+							tags: false,
+							onAuth() {
+								return auth
+							},
+						}),
+					{ timeout: '30 seconds' },
+				)
+				const commits = yield* outbound(
+					'community.fork-listing-ancestry.walkOriginRepoAncestry.log',
+					() =>
+						git.log({
+							fs: workspace.fs,
+							dir: workspace.dir,
+							ref: input.descendant,
+							depth: Number.POSITIVE_INFINITY,
+						}),
+					{ timeout: '30 seconds' },
+				)
+				return commits.some((commit) => commit.oid === input.ancestor)
+			}),
+		)
 	}).pipe(
 		Effect.catchCause(() =>
 			Effect.sync(() => {

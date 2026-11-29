@@ -123,13 +123,15 @@ test('website onboarding reads eligible people without granting, and the sweep e
 		f.sqlite
 			.prepare('UPDATE orgs SET deleted_at = ? WHERE id = ?')
 			.run(now.toISOString(), 'org-deleted-org')
-		const data = await loadOnboardingData({
-			env: { APP_DB: f.db, OAUTH_PROVIDER: f.helpers },
-			personId: ownerIdFromStored('eligible'),
-			username: 'eligible',
-			emailVerified: true,
-			requestUrl: 'https://kody.example/onboarding',
-		})
+		const data = await runEdge(
+			loadOnboardingData({
+				env: { APP_DB: f.db, OAUTH_PROVIDER: f.helpers },
+				personId: ownerIdFromStored('eligible'),
+				username: 'eligible',
+				emailVerified: true,
+				requestUrl: 'https://kody.example/onboarding',
+			}),
+		)
 		expect(data.hasSecondMcpClient).toBe(true)
 		expect(data.secondAgentStandardGift.received).toBe(false)
 		expect(f.gift('eligible')?.granted).toBeNull()

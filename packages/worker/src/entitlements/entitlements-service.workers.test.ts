@@ -9,7 +9,7 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 
 test('findUserAccountByStableUserId resolves accounts via indexed stable id and recovers from deletions', async () => {
 	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const email = `reverse-lookup-${crypto.randomUUID()}@example.com`
 	const userId = testStableUserIdFromEmail(email)
 	await seedAccount({

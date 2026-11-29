@@ -130,11 +130,11 @@ export const getCommunityIconObject = Effect.fn(
 						})
 						if (typeof input.env.APP_DB.prepare === 'function') {
 							yield* withAccountWriteLease({
-									db: input.env.APP_DB,
-									stableUserId: input.listing.ownerUserId,
-									env: input.env,
-									write: () => runEdge(write()),
-								})
+								db: input.env.APP_DB,
+								stableUserId: input.listing.ownerUserId,
+								env: input.env,
+								write: () => write(),
+							})
 						} else {
 							yield* write()
 						}
@@ -238,11 +238,11 @@ export const deleteCommunityIconAssets = Effect.fn(
 				`community-icon:v${communityIconVersion}:`,
 			)
 			yield* deleteKvKeys(
-					input.env.BUNDLE_ARTIFACTS_KV,
-					page.keys
-						.map((key) => key.name)
-						.filter((name) => !keepCurrentVersion || !keptKvKeys.has(name)),
-				)
+				input.env.BUNDLE_ARTIFACTS_KV,
+				page.keys
+					.map((key) => key.name)
+					.filter((name) => !keepCurrentVersion || !keptKvKeys.has(name)),
+			)
 			kvCursor = page.list_complete ? undefined : page.cursor
 		} while (kvCursor)
 	}
@@ -318,11 +318,11 @@ const loadCommunityIconSource = Effect.fn(
 	// commit so raster bytes stay byte-accurate.
 	const source = yield* getValidatedListingPackageSource(input)
 	const found = yield* readFirstArtifactFileAtCommit({
-			env: input.env,
-			repoId: source.repo_id,
-			commit: input.iconCommit,
-			filePaths: communityIconPaths,
-		})
+		env: input.env,
+		repoId: source.repo_id,
+		commit: input.iconCommit,
+		filePaths: communityIconPaths,
+	})
 	if (!found) return null
 	if (!isIdentityIconSourcePath(found.path)) return null
 	return { path: found.path, bytes: found.bytes } satisfies {
@@ -334,7 +334,10 @@ const loadCommunityIconSource = Effect.fn(
 const getValidatedListingPackageSource = Effect.fn(
 	'community.community-icon.getValidatedListingPackageSource',
 )(function* (input: { env: Env; listing: CommunityListingRecord }) {
-	const source = yield* getEntitySourceById(input.env.APP_DB, input.listing.sourceId)
+	const source = yield* getEntitySourceById(
+		input.env.APP_DB,
+		input.listing.sourceId,
+	)
 	if (
 		!source ||
 		source.user_id !== input.listing.ownerUserId ||
@@ -411,11 +414,11 @@ const createCommunityIconDescriptor = Effect.fn(
 	})
 	return typeof input.env.APP_DB.prepare === 'function'
 		? yield* withAccountWriteLease({
-					db: input.env.APP_DB,
-					stableUserId: input.listing.ownerUserId,
-					env: input.env,
-					write: () => runEdge(write()),
-				})
+				db: input.env.APP_DB,
+				stableUserId: input.listing.ownerUserId,
+				env: input.env,
+				write: () => write(),
+			})
 		: yield* write()
 })
 
@@ -434,7 +437,10 @@ const isServableIconCommit = Effect.fn(
 }) {
 	if (typeof input.env.APP_DB.prepare === 'function') {
 		const attempt368 = yield* Effect.gen(function* () {
-			yield* assertAccountWritableDb(input.env.APP_DB, input.listing.ownerUserId)
+			yield* assertAccountWritableDb(
+				input.env.APP_DB,
+				input.listing.ownerUserId,
+			)
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {

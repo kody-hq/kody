@@ -56,8 +56,8 @@ function analyticsResponse(
 
 async function ensureSchema() {
 	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
-	await ensureOrgsTestSchema(env.APP_DB)
-	await ensureUserStorageBucketsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
+	await runEdge(ensureUserStorageBucketsTestSchema(env.APP_DB))
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
 	await env.APP_DB.batch([
 		env.APP_DB

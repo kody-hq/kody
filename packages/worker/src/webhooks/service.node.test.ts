@@ -258,18 +258,20 @@ test('minting never turns a webhook on: it links to Approve until someone has, a
 
 	// An enablement from before this change (migrated, or minted under the old
 	// shortcut) keeps working, and the mint no longer asks for approval.
-	const existing = await insertEnablement({
-		db,
-		enablement: {
-			orgId: ownerIdFromStored(userId),
-			packageId: 'pkg-1',
-			triggerKind: 'webhook',
-			triggerName: 'sentry',
-			instanceId: parseWebhookUrlHandle(minted.handle)!,
-			enablerUserId: personIdFromStored(userId),
-			origin: 'migrated',
-		},
-	})
+	const existing = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: {
+				orgId: ownerIdFromStored(userId),
+				packageId: 'pkg-1',
+				triggerKind: 'webhook',
+				triggerName: 'sentry',
+				instanceId: parseWebhookUrlHandle(minted.handle)!,
+				enablerUserId: personIdFromStored(userId),
+				origin: 'migrated',
+			},
+		}),
+	)
 	expect((await mintWebhookUrlForUser(input)).approvalUrl).toBeNull()
 	expect((await rotateWebhookUrlForUser(input)).approvalUrl).toBeNull()
 	expect(await webhookEnablements()).toEqual([
@@ -280,11 +282,13 @@ test('minting never turns a webhook on: it links to Approve until someone has, a
 	])
 
 	// An off enablement no longer counts as approval.
-	await disableEnablement({
-		db,
-		orgId: ownerIdFromStored(userId),
-		id: existing.id,
-	})
+	await Effect.runPromise(
+		disableEnablement({
+			db,
+			orgId: ownerIdFromStored(userId),
+			id: existing.id,
+		}),
+	)
 	expect(await listNow()).toMatchObject([
 		{ approved: false, approvalUrl: minted.approvalUrl },
 	])
@@ -380,10 +384,12 @@ test('mint/list/rotate webhooks are package-centered and user-scoped', async () 
 	const endpointId = parseWebhookUrlHandle(rotated.handle)!
 	expect(stored?.id).toBe(endpointId)
 	expect(stored?.url_secret_encrypted).toBeTruthy()
-	const rotatedSecret = await decryptWebhookUrlSecret(
-		env,
-		stored!.url_secret_encrypted,
-		userWebhookUrlSecretContext(ownerIdFromStored(userId), endpointId),
+	const rotatedSecret = await Effect.runPromise(
+		decryptWebhookUrlSecret(
+			env,
+			stored!.url_secret_encrypted,
+			userWebhookUrlSecretContext(ownerIdFromStored(userId), endpointId),
+		),
 	)
 	const previousSecret = urlSecretOf(revealed.url)
 	expect(rotatedSecret).not.toBe(previousSecret)
@@ -518,10 +524,12 @@ test('first mint that loses the id race retries with the persisted endpoint id',
 		.first<{ url_secret_hash: string; url_secret_encrypted: string }>()
 	expect(stored?.url_secret_encrypted).toBeTruthy()
 	expect(stored?.url_secret_encrypted).not.toBe('stale-ciphertext')
-	const mintedSecret = await decryptWebhookUrlSecret(
-		env,
-		stored!.url_secret_encrypted,
-		userWebhookUrlSecretContext(ownerIdFromStored(userId), winnerId),
+	const mintedSecret = await Effect.runPromise(
+		decryptWebhookUrlSecret(
+			env,
+			stored!.url_secret_encrypted,
+			userWebhookUrlSecretContext(ownerIdFromStored(userId), winnerId),
+		),
 	)
 	expect(stored?.url_secret_hash).toBe(await hashWebhookUrlSecret(mintedSecret))
 
@@ -685,18 +693,20 @@ test('a URL minted for a webhook the package no longer declares is listed as orp
 		)
 		.bind(stale.endpointId)
 		.run()
-	const approval = await insertEnablement({
-		db,
-		enablement: {
-			orgId: ownerIdFromStored(userId),
-			packageId: 'pkg-1',
-			triggerKind: 'webhook',
-			triggerName: 'ship-report',
-			instanceId: stale.endpointId,
-			enablerUserId: personIdFromStored(userId),
-			origin: 'migrated',
-		},
-	})
+	const approval = await Effect.runPromise(
+		insertEnablement({
+			db,
+			enablement: {
+				orgId: ownerIdFromStored(userId),
+				packageId: 'pkg-1',
+				triggerKind: 'webhook',
+				triggerName: 'ship-report',
+				instanceId: stale.endpointId,
+				enablerUserId: personIdFromStored(userId),
+				origin: 'migrated',
+			},
+		}),
+	)
 	const listing = () =>
 		listWebhooksForUser({
 			env,

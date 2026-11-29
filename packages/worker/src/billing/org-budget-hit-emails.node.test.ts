@@ -24,7 +24,7 @@ const month = '2026-03'
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	await db
 		.prepare(
 			`CREATE TABLE users (

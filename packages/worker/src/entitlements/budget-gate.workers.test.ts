@@ -33,7 +33,7 @@ async function seedBudgetOrg(input: {
 	automationBudgetMicroUsd: number | null
 }) {
 	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	const email = `${input.prefix}-${crypto.randomUUID()}@example.com`
 	const userId = testStableUserIdFromEmail(email)
 	const suffix = crypto.randomUUID().slice(0, 8)
@@ -261,7 +261,7 @@ test('recordOrgBudgetSpend records the live month without a limit check', async 
 
 test('recordOrgBudgetSpend skips past-month debits without resetting live MTD', async () => {
 	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	const email = `past-month-${crypto.randomUUID()}@example.com`
 	const userId = testStableUserIdFromEmail(email)
 	const orgId = userId
@@ -325,7 +325,7 @@ test('recordOrgBudgetSpend skips past-month debits without resetting live MTD', 
 
 test('syncOrgBudgetSpendFromCreditLedger recovers MTD from ledger and weights overage only', async () => {
 	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	await env.APP_DB.prepare(
 		`CREATE TABLE IF NOT EXISTS usage_attribution_daily (

@@ -259,16 +259,22 @@ test('integration-owned credentials persist as ciphertext, stay off secret lists
 		)
 		.run(userId, 'google')
 	expect(await accessToken()).toBeNull()
-	expect(await listSecrets({ env, userId, scope: 'user' })).toEqual([])
-	expect(await listUserSecretsForSearch({ env, userId })).toEqual([])
 	expect(
-		await resolveSecret({
-			env,
-			userId,
-			name: 'googleAccessToken',
-			scope: 'user',
-			storageContext,
-		}),
+		await Effect.runPromise(listSecrets({ env, userId, scope: 'user' })),
+	).toEqual([])
+	expect(
+		await Effect.runPromise(listUserSecretsForSearch({ env, userId })),
+	).toEqual([])
+	expect(
+		await Effect.runPromise(
+			resolveSecret({
+				env,
+				userId,
+				name: 'googleAccessToken',
+				scope: 'user',
+				storageContext,
+			}),
+		),
 	).toMatchObject({ found: false })
 
 	await harness.connect()
@@ -338,7 +344,9 @@ test('disconnecting the last user-lane connection deletes the leftover client se
 	).toBe(true)
 	expect(await accessToken()).toBeNull()
 	expect(await clientSecret()).toBeNull()
-	expect(await listSecrets({ env, userId, scope: 'user' })).toEqual([])
+	expect(
+		await Effect.runPromise(listSecrets({ env, userId, scope: 'user' })),
+	).toEqual([])
 })
 
 test('lockIntegrationToPackage switches any-context usage to packages and rejects unknown packages', async () => {

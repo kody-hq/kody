@@ -8,7 +8,7 @@ import type * as PackageInvocationsService from '#worker/package-invocations/ser
 const mocks = vi.hoisted(() => ({
 	invokePackageSubscription: vi.fn<
 		typeof PackageInvocationsService.invokePackageSubscription
-	>(async () => ({ status: 200, body: {} })),
+	>(() => Effect.succeed({ status: 200, body: {} })),
 	listSavedPackagesByUserId: vi.fn(),
 	loadPackageManifestBySourceId: vi.fn(),
 	findIntegrationCredentialId: vi.fn(() => Effect.succeed('cred-google')),
@@ -226,7 +226,7 @@ test('integration.auth.failed never throws on discovery or handler failures', as
 		.mockResolvedValueOnce(subscribedManifest('notifier-b'))
 	mocks.invokePackageSubscription
 		.mockRejectedValueOnce(new Error('handler boom'))
-		.mockResolvedValueOnce({ status: 200, body: { ok: true } })
+		.mockReturnValueOnce(Effect.succeed({ status: 200, body: { ok: true } }))
 	await expect(
 		Effect.runPromise(
 			dispatchIntegrationAuthFailedSubscriptionEvents({

@@ -364,17 +364,19 @@ test('generic admin fan-out defaults to skipping manifest and invocation failure
 	stubInvocations({ [thrown.id]: new Error('invocation unavailable') })
 
 	await expect(
-		dispatchAdminPackageSubscriptionEvent({
-			env: {
-				APP_DB: {} as D1Database,
-				BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
-			},
-			baseUrl: 'https://heykody.dev',
-			topic: platformFeedbackSubmittedTopic,
-			getParams: () => ({}),
-			source: 'test',
-			buildIdempotencyKey: (savedPackage) => `test:${savedPackage.id}`,
-		}),
+		runEdge(
+			dispatchAdminPackageSubscriptionEvent({
+				env: {
+					APP_DB: {} as D1Database,
+					BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
+				},
+				baseUrl: 'https://heykody.dev',
+				topic: platformFeedbackSubmittedTopic,
+				getParams: () => ({}),
+				source: 'test',
+				buildIdempotencyKey: (savedPackage) => `test:${savedPackage.id}`,
+			}),
+		),
 	).resolves.toEqual([ok, null])
 	expect(invokedIds()).toEqual([successful.id, thrown.id])
 	expect(consoleWarn).toHaveBeenCalledWith(

@@ -272,15 +272,16 @@ test('admin repo override and check capabilities allowlist one repo and report i
 			},
 		}),
 	}
-	const before = await adminFeatureFlagRepoCheckCapability.handler(
-		{ key, sourceId: target },
-		ctx,
+	const before = await runEdge(
+		adminFeatureFlagRepoCheckCapability.handler({ key, sourceId: target }, ctx),
 	)
 	expect(before.evaluation.enabled).toBe(false)
 
-	const set = await adminFeatureFlagRepoOverrideCapability.handler(
-		{ key, sourceId: target, enabled: true },
-		ctx,
+	const set = await runEdge(
+		adminFeatureFlagRepoOverrideCapability.handler(
+			{ key, sourceId: target, enabled: true },
+			ctx,
+		),
 	)
 	expect(set.evaluation).toEqual({
 		enabled: true,
@@ -295,15 +296,16 @@ test('admin repo override and check capabilities allowlist one repo and report i
 		}),
 	])
 
-	const after = await adminFeatureFlagRepoCheckCapability.handler(
-		{ key, sourceId: target },
-		ctx,
+	const after = await runEdge(
+		adminFeatureFlagRepoCheckCapability.handler({ key, sourceId: target }, ctx),
 	)
 	expect(after.evaluation.enabled).toBe(true)
 
-	const byRepoId = await adminFeatureFlagRepoCheckCapability.handler(
-		{ key, sourceId: 'repo-0' },
-		ctx,
+	const byRepoId = await runEdge(
+		adminFeatureFlagRepoCheckCapability.handler(
+			{ key, sourceId: 'repo-0' },
+			ctx,
+		),
 	)
 	expect(byRepoId).toMatchObject({
 		sourceId: target,
@@ -312,14 +314,22 @@ test('admin repo override and check capabilities allowlist one repo and report i
 	})
 
 	await expect(
-		adminFeatureFlagRepoOverrideCapability.handler(
-			{ key, sourceId: '99999999-9999-4999-8999-999999999999', enabled: true },
-			ctx,
+		runEdge(
+			adminFeatureFlagRepoOverrideCapability.handler(
+				{
+					key,
+					sourceId: '99999999-9999-4999-8999-999999999999',
+					enabled: true,
+				},
+				ctx,
+			),
 		),
 	).rejects.toThrow('No live repo source')
-	const cleared = await adminFeatureFlagRepoOverrideCapability.handler(
-		{ key, sourceId: target, clear: true },
-		ctx,
+	const cleared = await runEdge(
+		adminFeatureFlagRepoOverrideCapability.handler(
+			{ key, sourceId: target, clear: true },
+			ctx,
+		),
 	)
 	expect(cleared.cleared).toBe(true)
 	expect(cleared.evaluation.enabled).toBe(false)

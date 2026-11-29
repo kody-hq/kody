@@ -21,7 +21,7 @@ import type { CommunityListingStatus } from './types.ts'
 async function createListingsDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	await runEdge(ensureCommunityFlowSchema(createD1FromSqlite(sqlite)))
-	await ensureOrgsTestSchema(createD1FromSqlite(sqlite))
+	await runEdge(ensureOrgsTestSchema(createD1FromSqlite(sqlite)))
 	const queries: Array<string> = []
 	const db = createD1FromSqlite(sqlite, { queries })
 	return { db, queries }

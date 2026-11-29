@@ -1557,7 +1557,7 @@ export const listPublicCommunityForks = Effect.fn(
 export const listPrivateCommunityForkCandidatesForPerson = Effect.fn(
 	'community.repo.listPrivateCommunityForkCandidatesForPerson',
 )(function* (db: D1Database, input: { listingId: string; personId: string }) {
-	const liveGrant = liveGrantForPersonSql('sp.user_id', input.personId)
+	const liveGrant = yield* liveGrantForPersonSql('sp.user_id', input.personId)
 	const rows = yield* d1(
 		'community.repo.listPrivateCommunityForkCandidatesForPerson.all',
 		() =>

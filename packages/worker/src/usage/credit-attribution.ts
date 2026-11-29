@@ -6,7 +6,6 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import {
-	outbound,
 	d1,
 	outboundCause,
 	OutboundCallError,
@@ -302,35 +301,25 @@ export const aggregateCreditAttributionDaily = Effect.fn(
 		index < upsertStatements.length;
 		index += attributionUpsertBatchSize
 	) {
-		yield* outbound(
-			'credit-attribution.aggregateCreditAttributionDaily.runD1WithRetry',
-			() =>
-				runD1WithRetry(() =>
-					env.APP_DB.batch(
-						upsertStatements.slice(index, index + attributionUpsertBatchSize),
-					),
-				),
-			{ timeout: Infinity },
-		)
+		yield* runD1WithRetry(() =>
+			env.APP_DB.batch(
+				upsertStatements.slice(index, index + attributionUpsertBatchSize),
+			),
+		).pipe(Effect.asVoid)
 	}
 	for (
 		let index = 0;
 		index < visitorUpsertStatements.length;
 		index += attributionUpsertBatchSize
 	) {
-		yield* outbound(
-			'credit-attribution.aggregateCreditAttributionDaily.runD1WithRetry',
-			() =>
-				runD1WithRetry(() =>
-					env.APP_DB.batch(
-						visitorUpsertStatements.slice(
-							index,
-							index + attributionUpsertBatchSize,
-						),
-					),
+		yield* runD1WithRetry(() =>
+			env.APP_DB.batch(
+				visitorUpsertStatements.slice(
+					index,
+					index + attributionUpsertBatchSize,
 				),
-			{ timeout: Infinity },
-		)
+			),
+		).pipe(Effect.asVoid)
 	}
 	// Empty AE result is more likely ingestion lag than a truly empty month;
 	// skip stale cleanup rather than wiping real attribution (same as rollups).
@@ -375,16 +364,11 @@ export const aggregateCreditAttributionDaily = Effect.fn(
 			index < deleteStatements.length;
 			index += attributionDeleteBatchSize
 		) {
-			yield* outbound(
-				'credit-attribution.aggregateCreditAttributionDaily.runD1WithRetry',
-				() =>
-					runD1WithRetry(() =>
-						env.APP_DB.batch(
-							deleteStatements.slice(index, index + attributionDeleteBatchSize),
-						),
-					),
-				{ timeout: Infinity },
-			)
+			yield* runD1WithRetry(() =>
+				env.APP_DB.batch(
+					deleteStatements.slice(index, index + attributionDeleteBatchSize),
+				),
+			).pipe(Effect.asVoid)
 		}
 	}
 	let visitorDeleteStatements: Array<D1PreparedStatement> = []
@@ -438,19 +422,14 @@ export const aggregateCreditAttributionDaily = Effect.fn(
 			index < visitorDeleteStatements.length;
 			index += attributionDeleteBatchSize
 		) {
-			yield* outbound(
-				'credit-attribution.aggregateCreditAttributionDaily.runD1WithRetry',
-				() =>
-					runD1WithRetry(() =>
-						env.APP_DB.batch(
-							visitorDeleteStatements.slice(
-								index,
-								index + attributionDeleteBatchSize,
-							),
-						),
+			yield* runD1WithRetry(() =>
+				env.APP_DB.batch(
+					visitorDeleteStatements.slice(
+						index,
+						index + attributionDeleteBatchSize,
 					),
-				{ timeout: Infinity },
-			)
+				),
+			).pipe(Effect.asVoid)
 		}
 	}
 	return {

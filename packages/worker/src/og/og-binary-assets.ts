@@ -1,6 +1,4 @@
-// effect-edge: Promise cache loader callback
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import {
@@ -193,9 +191,9 @@ export const ensureOgBinaryAssetsReady = Effect.fn(
 	}
 	const assets = input.assets
 	cache ??= yield* assetLoads.getOrCreate({
-			cacheKey: 'og',
-			create: () => runEdge(loadOgBinaryAssets(assets)),
-		})
+		cacheKey: 'og',
+		create: () => loadOgBinaryAssets(assets),
+	})
 })
 
 export function getBricolageGrotesqueLatin700FontData(): ArrayBuffer {

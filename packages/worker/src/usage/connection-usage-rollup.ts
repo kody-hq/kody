@@ -7,7 +7,6 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import {
 	connectionKeyColumns,

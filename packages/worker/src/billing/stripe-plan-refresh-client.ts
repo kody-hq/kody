@@ -1,7 +1,5 @@
-// effect-edge: Account write-lease callback returns a Promise
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	durableObject,
 	d1,
@@ -75,12 +73,12 @@ export const scheduleStripePlanRefreshBackstop = Effect.fn(
 				)
 				if (livePersonalUser) {
 					yield* withAccountWriteLease({
-								db: input.env.APP_DB,
-								stableUserId: userId,
-								holder: 'stripe_plan_refresh_schedule',
-								env: input.env,
-								write: () => runEdge(schedule()),
-							})
+						db: input.env.APP_DB,
+						stableUserId: userId,
+						holder: 'stripe_plan_refresh_schedule',
+						env: input.env,
+						write: () => schedule(),
+					})
 					return true
 				}
 				// Soft-deleted personal accounts have no live users row and must not

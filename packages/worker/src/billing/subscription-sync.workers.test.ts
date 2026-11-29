@@ -67,15 +67,17 @@ async function seedUser(label: string, input: SeedInput = {}) {
 			stableUserId,
 		)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId,
-		username,
-		plan: input.plan ?? 'max',
-		stripeCustomerId: input.stripeCustomerId ?? null,
-		stripePlan: input.stripePlan ?? null,
-		stripePriceId: input.stripePriceId ?? null,
-		entitlementLadder: input.entitlementLadder ?? 'public',
-	})
+	await runEdge(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId,
+			username,
+			plan: input.plan ?? 'max',
+			stripeCustomerId: input.stripeCustomerId ?? null,
+			stripePlan: input.stripePlan ?? null,
+			stripePriceId: input.stripePriceId ?? null,
+			entitlementLadder: input.entitlementLadder ?? 'public',
+		}),
+	)
 	const row = await env.APP_DB.prepare(`SELECT id FROM users WHERE email = ?`)
 		.bind(email)
 		.first<{ id: number }>()
@@ -536,7 +538,7 @@ test('refreshStripePlanForUser does not re-flag a public account that resubscrib
 })
 
 test('team checkout links Stripe customer onto the team org, not the member personal org', async () => {
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	const member = await seedUser('team-member', { plan: 'free' })
 	const teamOrgId = testStableUserIdFromEmail(
 		`team-org-${crypto.randomUUID()}@example.com`,
@@ -598,7 +600,7 @@ test('team checkout links Stripe customer onto the team org, not the member pers
 })
 
 test('refreshStripePlanForOrg rejects a different Stripe customer before forgive', async () => {
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	const teamOrgId = testStableUserIdFromEmail(
 		`team-mismatch-${crypto.randomUUID()}@example.com`,
 	)
@@ -643,7 +645,7 @@ test('refreshStripePlanForOrg rejects a different Stripe customer before forgive
 })
 
 test('refreshStripePlanForOrg defers until the org has a linked Stripe customer', async () => {
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	const teamOrgId = testStableUserIdFromEmail(
 		`team-unlinked-${crypto.randomUUID()}@example.com`,
 	)
@@ -685,7 +687,7 @@ test('refreshStripePlanForOrg defers until the org has a linked Stripe customer'
 })
 
 test('checkout link replay skips Stripe subscription refresh when already linked', async () => {
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	const member = await seedUser('link-replay', { plan: 'free' })
 	const teamOrgId = testStableUserIdFromEmail(
 		`team-replay-${crypto.randomUUID()}@example.com`,
@@ -778,7 +780,7 @@ test('checkout link replay skips Stripe subscription refresh when already linked
 })
 
 test('a completed checkout with promo metadata records the claim for that person once, under its claim key', async () => {
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	const member = await seedUser('promo-member', { plan: 'free' })
 	const teamOrgId = testStableUserIdFromEmail(
 		`promo-org-${crypto.randomUUID()}@example.com`,

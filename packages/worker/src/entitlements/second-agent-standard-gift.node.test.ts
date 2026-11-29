@@ -28,10 +28,12 @@ async function createGiftTestDb(input: {
 }) {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureUsersTestSchema({
-		db,
-		columns: ['email_verified_at'],
-	})
+	await runEdge(
+		ensureUsersTestSchema({
+			db,
+			columns: ['email_verified_at'],
+		}),
+	)
 	const stableUserId = testStableUserIdFromEmail(input.email)
 	const username = input.email.split('@')[0] ?? 'gift-user'
 	await db
@@ -41,14 +43,16 @@ async function createGiftTestDb(input: {
 		)
 		.bind(username, input.email, stableUserId)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username,
-		plan: input.plan ?? 'free',
-		stripePlan: input.stripePlan ?? null,
-		stripeCustomerId: input.stripeCustomerId ?? null,
-		createdAt: now.toISOString(),
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username,
+			plan: input.plan ?? 'free',
+			stripePlan: input.stripePlan ?? null,
+			stripeCustomerId: input.stripeCustomerId ?? null,
+			createdAt: now.toISOString(),
+		}),
+	)
 	return { db, stableUserId, email: input.email }
 }
 

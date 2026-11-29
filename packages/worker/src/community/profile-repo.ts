@@ -126,7 +126,7 @@ export const updateUserProfileFields = Effect.fn(
 	if (assignments.length === 0) return false
 
 	assignments.push('updated_at = ?')
-	values.push(utcSqliteTimestamp())
+	values.push(utcSqliteTimestamp(new Date(yield* Clock.currentTimeMillis)))
 
 	const result = yield* d1(
 		'community.profile-repo.updateUserProfileFields.run',

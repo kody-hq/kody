@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	personalOrgId,
 	personIdFromStored,
@@ -91,11 +92,13 @@ async function createPerson(): Promise<Person> {
 	)
 		.bind(username, `${username}@example.com`, stableUserId, stableUserId)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId,
-		username,
-		createdAt: new Date().toISOString(),
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId,
+			username,
+			createdAt: new Date().toISOString(),
+		}),
+	)
 	const personId = personIdFromStored(stableUserId)
 	return { username, stableUserId, personId, ownerId: personalOrgId(personId) }
 }
@@ -236,40 +239,46 @@ async function publishPackage(
 		}),
 		...files,
 	}
-	await persistPublishedSourceSnapshot({
-		env,
-		userId: person.ownerId,
-		source,
-		snapshot: { files: sourceFiles },
-	})
-	const bundle = await buildKodyImportableModuleBundle({
-		env,
-		baseUrl: 'https://kody.dev',
-		userId: person.ownerId,
-		sourceFiles,
-		entryPoint: 'src/call.ts',
-		rootPackageId: packageId,
-	})
-	await persistPublishedBundleArtifact({
-		env,
-		userId: person.ownerId,
-		source,
-		kind: 'importable-module',
-		artifactName: './call',
-		entryPoint: 'src/call.ts',
-		...(options.legacyBundle
-			? {
-					mainModule: 'bundle.js',
-					modules: { 'bundle.js': legacyFacadeBundle(packageId) },
-					dependencies: [],
-				}
-			: {
-					mainModule: bundle.mainModule,
-					modules: bundle.modules,
-					dependencies: bundle.dependencies,
-				}),
-		packageContext: { packageId, kodyId: leaf, sourceId },
-	})
+	await Effect.runPromise(
+		persistPublishedSourceSnapshot({
+			env,
+			userId: person.ownerId,
+			source,
+			snapshot: { files: sourceFiles },
+		}),
+	)
+	const bundle = await Effect.runPromise(
+		buildKodyImportableModuleBundle({
+			env,
+			baseUrl: 'https://kody.dev',
+			userId: person.ownerId,
+			sourceFiles,
+			entryPoint: 'src/call.ts',
+			rootPackageId: packageId,
+		}),
+	)
+	await Effect.runPromise(
+		persistPublishedBundleArtifact({
+			env,
+			userId: person.ownerId,
+			source,
+			kind: 'importable-module',
+			artifactName: './call',
+			entryPoint: 'src/call.ts',
+			...(options.legacyBundle
+				? {
+						mainModule: 'bundle.js',
+						modules: { 'bundle.js': legacyFacadeBundle(packageId) },
+						dependencies: [],
+					}
+				: {
+						mainModule: bundle.mainModule,
+						modules: bundle.modules,
+						dependencies: bundle.dependencies,
+					}),
+			packageContext: { packageId, kodyId: leaf, sourceId },
+		}),
+	)
 	return { packageId, name }
 }
 
@@ -278,52 +287,62 @@ async function connectLockedIntegration(
 	packageId: string,
 	options: { refreshToken?: string } = {},
 ) {
-	await upsertIntegration({
-		env,
-		userId: person.ownerId,
-		config: {
-			name: INTEGRATION,
-			tokenUrl: 'https://upstream.example.com/oauth/token',
-			apiBaseUrl: 'https://upstream.example.com',
-			flow: options.refreshToken ? 'pkce' : 'confidential',
-			clientId: 'dummy-client-id',
-			requiredHosts: ['upstream.example.com'],
-			authorization: {
-				authorizeUrl: 'https://upstream.example.com/oauth/authorize',
-				scopes: ['read'],
-				scopeSeparator: null,
-				extraAuthorizeParams: {},
+	await Effect.runPromise(
+		upsertIntegration({
+			env,
+			userId: person.ownerId,
+			config: {
+				name: INTEGRATION,
+				tokenUrl: 'https://upstream.example.com/oauth/token',
+				apiBaseUrl: 'https://upstream.example.com',
+				flow: options.refreshToken ? 'pkce' : 'confidential',
+				clientId: 'dummy-client-id',
+				requiredHosts: ['upstream.example.com'],
+				authorization: {
+					authorizeUrl: 'https://upstream.example.com/oauth/authorize',
+					scopes: ['read'],
+					scopeSeparator: null,
+					extraAuthorizeParams: {},
+				},
 			},
-		},
-		audit: null,
-	})
-	await persistIntegrationTokens({
-		env,
-		userId: person.ownerId,
-		name: INTEGRATION,
-		accessToken: DUMMY_TOKEN,
-		...(options.refreshToken ? { refreshToken: options.refreshToken } : {}),
-		refreshPolicy: 'required',
-		audit: null,
-	})
-	await lockIntegrationToPackage({
-		env,
-		userId: person.ownerId,
-		name: INTEGRATION,
-		packageId,
-		audit: null,
-	})
+			audit: null,
+		}),
+	)
+	await Effect.runPromise(
+		persistIntegrationTokens({
+			env,
+			userId: person.ownerId,
+			name: INTEGRATION,
+			accessToken: DUMMY_TOKEN,
+			...(options.refreshToken ? { refreshToken: options.refreshToken } : {}),
+			refreshPolicy: 'required',
+			audit: null,
+		}),
+	)
+	await Effect.runPromise(
+		lockIntegrationToPackage({
+			env,
+			userId: person.ownerId,
+			name: INTEGRATION,
+			packageId,
+			audit: null,
+		}),
+	)
 }
 
 async function execute(person: Person, code: string) {
-	const bundle = await buildKodyModuleBundle({
-		env,
-		baseUrl: 'https://kody.dev',
-		userId: person.ownerId,
-		sourceFiles: { 'entry.ts': code },
-		entryPoint: 'entry.ts',
-	})
-	return await runBundledModuleWithRegistry(env, caller(person), bundle)
+	const bundle = await Effect.runPromise(
+		buildKodyModuleBundle({
+			env,
+			baseUrl: 'https://kody.dev',
+			userId: person.ownerId,
+			sourceFiles: { 'entry.ts': code },
+			entryPoint: 'entry.ts',
+		}),
+	)
+	return await Effect.runPromise(
+		runBundledModuleWithRegistry(env, caller(person), bundle),
+	)
 }
 
 function importAndCall(packageName: string) {
@@ -712,14 +731,16 @@ function localContext(person: Person): ApiInvocationContext {
 
 async function localBinding(person: Person, packageId: string) {
 	const { callerContext } = localContext(person)
-	return await signLocalExecutePackageBinding({
-		env,
-		packageId,
-		subject: {
-			org: person.ownerId,
-			actor: callerContext.request?.actor?.userId ?? null,
-		},
-	})
+	return await Effect.runPromise(
+		signLocalExecutePackageBinding({
+			env,
+			packageId,
+			subject: {
+				org: person.ownerId,
+				actor: callerContext.request?.actor?.userId ?? null,
+			},
+		}),
+	)
 }
 
 function localFetch(person: Person, packageBinding?: string) {
@@ -747,9 +768,8 @@ test(
 		})
 		const seen = installExpiringUpstream()
 
-		const response = await localFetch(
-			person,
-			await localBinding(person, allowed.packageId),
+		const response = await Effect.runPromise(
+			localFetch(person, await localBinding(person, allowed.packageId)),
 		)
 
 		expect(response.status).toBe(200)
@@ -785,9 +805,11 @@ test(
 			'limited to specific packages',
 		)
 		await expect(
-			localFetch(person, await localBinding(person, other.packageId)),
+			Effect.runPromise(
+				localFetch(person, await localBinding(person, other.packageId)),
+			),
 		).rejects.toThrow(INTEGRATION)
-		await expect(localFetch(person)).rejects.toThrow(
+		await expect(Effect.runPromise(localFetch(person))).rejects.toThrow(
 			'limited to specific packages',
 		)
 		expect(seen).toEqual([])

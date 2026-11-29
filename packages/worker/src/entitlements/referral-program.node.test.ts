@@ -32,10 +32,12 @@ const firstCreditExpiresAt = '2026-10-07T12:00:00.000Z'
 const secondCreditExpiresAt = '2026-11-06T12:00:00.000Z'
 
 async function ensureReferralSchema(db: D1Database) {
-	await ensureUsersTestSchema({
-		db,
-		columns: ['email_verified_at'],
-	})
+	await runEdge(
+		ensureUsersTestSchema({
+			db,
+			columns: ['email_verified_at'],
+		}),
+	)
 	await runEdge(ensureReferralProgramTestSchema(db))
 }
 
@@ -69,12 +71,14 @@ async function insertUser(
 			input.createdAt ?? now.toISOString(),
 		)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username,
-		plan: 'free',
-		createdAt: now.toISOString(),
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username,
+			plan: 'free',
+			createdAt: now.toISOString(),
+		}),
+	)
 	return { email, username, stableUserId }
 }
 
@@ -1094,13 +1098,15 @@ test('personal links credit the personal org when its id differs from the person
 			now.toISOString(),
 		)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		orgId: personalOrgId,
-		username: 'distinct',
-		plan: 'free',
-		createdAt: now.toISOString(),
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			orgId: personalOrgId,
+			username: 'distinct',
+			plan: 'free',
+			createdAt: now.toISOString(),
+		}),
+	)
 	const bob = await insertUser(db, 'bob')
 	await attribute(db, bob, 'distinct')
 	await expect(reward(db, bob, 'in_distinct')).resolves.toEqual({

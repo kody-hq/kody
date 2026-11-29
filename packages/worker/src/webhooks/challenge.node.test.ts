@@ -51,7 +51,7 @@ async function challengeOutcome(input: {
 				? new Request(`https://example.test/hook${input.request}`)
 				: input.request,
 		challenge: input.challenge,
-		resolveSecret: async (name) => input.secrets?.[name] ?? null,
+		resolveSecret: (name) => Effect.succeed(input.secrets?.[name] ?? null),
 		bodyText: input.bodyText,
 	})
 	if (result.kind !== 'respond') return result

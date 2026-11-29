@@ -1,6 +1,4 @@
-// effect-edge: Fork wait progress callback requires a Promise
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
@@ -152,14 +150,12 @@ export const installCommunityListing = Effect.fn(
 			kodyId: input.kodyId,
 			creatorUserId: input.creatorUserId,
 			onWaiting: () =>
-				runEdge(
-					reportInstallProgress(input.reportProgress, {
-						progress: 1,
-						total: 4,
-						message:
-							'A fork of this listing is already in progress; waiting for it instead of starting another.',
-					}),
-				),
+				reportInstallProgress(input.reportProgress, {
+					progress: 1,
+					total: 4,
+					message:
+						'A fork of this listing is already in progress; waiting for it instead of starting another.',
+				}),
 		},
 		{
 			existing: (fork) => existingInstallResult(input, fork, 'listing'),
@@ -209,14 +205,12 @@ export const installPrivatePackageFork = Effect.fn(
 			sourcePackage: input.sourcePackage,
 			reader: input.reader,
 			onWaiting: () =>
-				runEdge(
-					reportInstallProgress(input.reportProgress, {
-						progress: 1,
-						total: 4,
-						message:
-							'A fork of this package is already in progress; waiting for it instead of starting another.',
-					}),
-				),
+				reportInstallProgress(input.reportProgress, {
+					progress: 1,
+					total: 4,
+					message:
+						'A fork of this package is already in progress; waiting for it instead of starting another.',
+				}),
 		},
 		{
 			existing: (fork) => existingInstallResult(input, fork, 'package'),
@@ -251,9 +245,9 @@ const existingInstallResult = Effect.fn(
 	subject: 'listing' | 'package',
 ) {
 	const saved = yield* getSavedPackageById(input.env.APP_DB, {
-			userId: input.userId,
-			packageId: fork.forkedPackageId,
-		})
+		userId: input.userId,
+		packageId: fork.forkedPackageId,
+	})
 	const packageScope = input.expectedPackageScope.replace(/^@/, '')
 	const targetName = saved?.name ?? `@${packageScope}/${fork.targetKodyId}`
 	const summary: InstallForkSummary = {
@@ -326,17 +320,17 @@ const createCommunityInstall = Effect.fn(
 	const overlapStartedAt = yield* Clock.currentTimeMillis
 	const persistEffect = persistPreparedCommunityFork(prepared, { claimId })
 	const checksEffect = runRepoChecks({
-			workspace: createSnapshotFilesWorkspace(prepared.files),
-			manifestPath: 'package.json',
-			sourceRoot: '/',
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.userId,
-			expectedPackageScope: input.expectedPackageScope,
-			requirePackageDocs: false,
-			// Phase 1 stamp is authoring-publish only; forks stay adaptable (#3836).
-			enforceCredentialStamp: false,
-		})
+		workspace: createSnapshotFilesWorkspace(prepared.files),
+		manifestPath: 'package.json',
+		sourceRoot: '/',
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		expectedPackageScope: input.expectedPackageScope,
+		requirePackageDocs: false,
+		// Phase 1 stamp is authoring-publish only; forks stay adaptable (#3836).
+		enforceCredentialStamp: false,
+	})
 	// Overlap is safe only if both sides finish before we return. Promise.all
 	// would reject as soon as checks throw and abandon an in-flight persist,
 	// leaving a fork the client never received (retry then collides).
@@ -395,16 +389,16 @@ const createCommunityInstall = Effect.fn(
 	let checks = checksSettled.value
 	if (fork.files !== prepared.files) {
 		checks = yield* runRepoChecks({
-				workspace: createSnapshotFilesWorkspace(fork.files),
-				manifestPath: 'package.json',
-				sourceRoot: '/',
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				expectedPackageScope: input.expectedPackageScope,
-				requirePackageDocs: false,
-				enforceCredentialStamp: false,
-			})
+			workspace: createSnapshotFilesWorkspace(fork.files),
+			manifestPath: 'package.json',
+			sourceRoot: '/',
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			expectedPackageScope: input.expectedPackageScope,
+			requirePackageDocs: false,
+			enforceCredentialStamp: false,
+		})
 	}
 	const summary: InstallForkSummary = {
 		forkId: fork.forkId,
@@ -451,26 +445,27 @@ const createCommunityInstall = Effect.fn(
 		(yield* isProfilesEnabledFor(input.env.APP_DB, creatorUserId, input.userId))
 	) {
 		yield* recordPackageAppPublish({
-				db: input.env.APP_DB,
-				scope: { orgId: input.userId, packageId: fork.packageId },
-				personId: creatorUserId,
-			})
+			db: input.env.APP_DB,
+			scope: { orgId: input.userId, packageId: fork.packageId },
+			personId: creatorUserId,
+		})
 	}
 	const projectionStartedAt = yield* Clock.currentTimeMillis
+	// effect-migration: needs package-registry/service.ts:refreshSavedPackageProjection its account-lease write callback must return an Effect
 	yield* refreshSavedPackageProjection({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.userId,
-			userEmail: input.userEmail,
-			packageId: fork.packageId,
-			sourceId: fork.sourceId,
-			sourceFiles: fork.files,
-			waitUntil: input.waitUntil,
-			creatorUserId: input.creatorUserId ?? null,
-			audit: optionalOrgAuditWriter(input.env, {
-				userId: input.creatorUserId ?? null,
-			}),
-		})
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		userEmail: input.userEmail,
+		packageId: fork.packageId,
+		sourceId: fork.sourceId,
+		sourceFiles: fork.files,
+		waitUntil: input.waitUntil,
+		creatorUserId: input.creatorUserId ?? null,
+		audit: optionalOrgAuditWriter(input.env, {
+			userId: input.creatorUserId ?? null,
+		}),
+	}) as Effect.Effect<unknown, unknown>
 	logInstallPhaseTiming({
 		phase: 'install-projection',
 		durationMs: (yield* Clock.currentTimeMillis) - projectionStartedAt,

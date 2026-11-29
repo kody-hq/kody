@@ -36,11 +36,13 @@ async function insertUser(username: string): Promise<Owner> {
 		email,
 		userId,
 	)
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId: userId,
-		username,
-		plan: 'max',
-	})
+	await runEdge(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId: userId,
+			username,
+			plan: 'max',
+		}),
+	)
 	return { userId, username }
 }
 

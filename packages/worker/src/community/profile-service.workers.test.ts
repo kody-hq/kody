@@ -49,11 +49,13 @@ async function insertUser(
 		input.visibility ?? 'public',
 		'test-password-hash',
 	)
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId: userId,
-		username,
-		plan: 'max',
-	})
+	await runEdge(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId: userId,
+			username,
+			plan: 'max',
+		}),
+	)
 	const row = await env.APP_DB.prepare(
 		`SELECT id FROM users WHERE stable_user_id = ?`,
 	)
@@ -149,30 +151,32 @@ async function insertListing(
 async function insertTestJob(userId: string, packageId: string) {
 	const name = `job ${crypto.randomUUID()} for ${packageId}`
 	const id = buildPackageJobId(packageId, name)
-	await jobsData(env).insertJob({
-		userId,
-		callerContextJson: '{}',
-		job: {
-			version: 1,
-			id,
-			userId: ownerIdFromStored(userId),
-			name,
-			sourceId: `source-${packageId}`,
-			publishedCommit: null,
-			storageId: createJobStorageId(id),
-			schedule: { type: 'interval', every: '1h' },
-			timezone: 'UTC',
-			enabled: true,
-			killSwitchEnabled: false,
-			expiresAt: null,
-			createdAt: fixedNow,
-			updatedAt: fixedNow,
-			nextRunAt: fixedNow,
-			runCount: 0,
-			successCount: 0,
-			errorCount: 0,
-		},
-	})
+	await runEdge(
+		jobsData(env).insertJob({
+			userId,
+			callerContextJson: '{}',
+			job: {
+				version: 1,
+				id,
+				userId: ownerIdFromStored(userId),
+				name,
+				sourceId: `source-${packageId}`,
+				publishedCommit: null,
+				storageId: createJobStorageId(id),
+				schedule: { type: 'interval', every: '1h' },
+				timezone: 'UTC',
+				enabled: true,
+				killSwitchEnabled: false,
+				expiresAt: null,
+				createdAt: fixedNow,
+				updatedAt: fixedNow,
+				nextRunAt: fixedNow,
+				runCount: 0,
+				successCount: 0,
+				errorCount: 0,
+			},
+		}),
+	)
 }
 
 function listPackages(

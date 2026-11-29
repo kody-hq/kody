@@ -130,10 +130,12 @@ const stripeVerification = {
 } as const
 
 async function storedCiphertext(plaintext: string) {
-	return encryptWebhookHmacSecret(
-		env,
-		plaintext,
-		userWebhookHmacSecretContext(ownerIdFromStored('user-1'), 'ep-1'),
+	return Effect.runPromise(
+		encryptWebhookHmacSecret(
+			env,
+			plaintext,
+			userWebhookHmacSecretContext(ownerIdFromStored('user-1'), 'ep-1'),
+		),
 	)
 }
 
@@ -171,15 +173,18 @@ async function trackedDeclaredEndpoint(
 
 test('inbound verification tries a declared secretName before the stored generated secret', async () => {
 	vi.mocked(resolveSecret).mockClear()
-	vi.mocked(resolveSecret).mockResolvedValue({
-		found: true,
-		credentialId: 'cred-legacy-webhook-secret',
-		value: 'legacy-secret-store-value',
-		allowedHosts: [],
-		allowedPackages: ['pkg-1'],
-		placement: null,
-		scope: 'user',
-	})
+	vi.mocked(resolveSecret).mockReturnValue(
+		Effect.succeed({
+			found: true,
+			credentialId: 'cred-legacy-webhook-secret',
+			value: 'legacy-secret-store-value',
+			allowedHosts: [],
+			allowedPackages: ['pkg-1'],
+			placement: null,
+			placementOrigin: null,
+			scope: 'user',
+		}),
+	)
 	const secrets = await resolveSecrets({
 		env,
 		userId: ownerIdFromStored('user-1'),
@@ -203,15 +208,18 @@ test('inbound verification tries a declared secretName before the stored generat
 })
 
 test('inbound verification lists a stored copy of the declared secret once', async () => {
-	vi.mocked(resolveSecret).mockResolvedValue({
-		found: true,
-		credentialId: 'cred-legacy-webhook-secret',
-		value: 'legacy-secret-store-value',
-		allowedHosts: [],
-		allowedPackages: ['pkg-1'],
-		placement: null,
-		scope: 'user',
-	})
+	vi.mocked(resolveSecret).mockReturnValue(
+		Effect.succeed({
+			found: true,
+			credentialId: 'cred-legacy-webhook-secret',
+			value: 'legacy-secret-store-value',
+			allowedHosts: [],
+			allowedPackages: ['pkg-1'],
+			placement: null,
+			placementOrigin: null,
+			scope: 'user',
+		}),
+	)
 	const secrets = await resolveSecrets({
 		env,
 		userId: ownerIdFromStored('user-1'),
@@ -227,7 +235,9 @@ test('inbound verification lists a stored copy of the declared secret once', asy
 
 test('inbound verification keeps the stored secret when the declared one cannot be read', async () => {
 	consoleWarn.mockImplementation(() => {})
-	vi.mocked(findSecretForUse).mockRejectedValueOnce(new Error('not found'))
+	vi.mocked(findSecretForUse).mockReturnValueOnce(
+		Effect.fail(new Error('not found')),
+	)
 	const secrets = await resolveSecrets({
 		env,
 		userId: ownerIdFromStored('user-1'),
@@ -248,7 +258,9 @@ test('inbound verification keeps the stored secret when the declared one cannot 
 		}),
 	)
 
-	vi.mocked(findSecretForUse).mockRejectedValueOnce(new Error('not found'))
+	vi.mocked(findSecretForUse).mockReturnValueOnce(
+		Effect.fail(new Error('not found')),
+	)
 	await expect(
 		resolveSecrets({
 			env,
@@ -261,15 +273,18 @@ test('inbound verification keeps the stored secret when the declared one cannot 
 
 test('an unreadable stored secret does not block a resolved declared secret', async () => {
 	consoleWarn.mockImplementation(() => {})
-	vi.mocked(resolveSecret).mockResolvedValue({
-		found: true,
-		credentialId: 'cred-legacy-webhook-secret',
-		value: 'legacy-secret-store-value',
-		allowedHosts: [],
-		allowedPackages: ['pkg-1'],
-		placement: null,
-		scope: 'user',
-	})
+	vi.mocked(resolveSecret).mockReturnValue(
+		Effect.succeed({
+			found: true,
+			credentialId: 'cred-legacy-webhook-secret',
+			value: 'legacy-secret-store-value',
+			allowedHosts: [],
+			allowedPackages: ['pkg-1'],
+			placement: null,
+			placementOrigin: null,
+			scope: 'user',
+		}),
+	)
 	const unreadable = await trackedDeclaredEndpoint({
 		hmacSecretEncrypted: 'not-a-ciphertext',
 	})
@@ -345,10 +360,12 @@ test('resolveHmacCiphertextForMint copies legacy secretName onto the endpoint', 
 	})
 	expect(encrypted).toBeTruthy()
 	expect(
-		await decryptWebhookHmacSecret(
-			env,
-			encrypted!,
-			userWebhookHmacSecretContext(ownerIdFromStored('user-1'), 'ep-1'),
+		await Effect.runPromise(
+			decryptWebhookHmacSecret(
+				env,
+				encrypted!,
+				userWebhookHmacSecretContext(ownerIdFromStored('user-1'), 'ep-1'),
+			),
 		),
 	).toBe('legacy-secret-store-value')
 	expect(resolveSecret).toHaveBeenCalled()
@@ -397,10 +414,12 @@ async function seededEndpointEnv() {
 		webhookName: 'stripe',
 		urlSecretHash: 'hash',
 		urlSecretEncrypted: 'url-cipher',
-		hmacSecretEncrypted: await encryptWebhookHmacSecret(
-			env,
-			'package-owned-unused',
-			userWebhookHmacSecretContext(userId, endpointId),
+		hmacSecretEncrypted: await Effect.runPromise(
+			encryptWebhookHmacSecret(
+				env,
+				'package-owned-unused',
+				userWebhookHmacSecretContext(userId, endpointId),
+			),
 		),
 		now: '2026-07-24T00:00:00.000Z',
 	})
@@ -438,15 +457,18 @@ test('signing-secret rotation: new secret verifies and an unrelated secret does 
 		nextPlaintext: 'stripe-signing-secret-v2',
 		now: rotatedAt,
 	})
-	vi.mocked(resolveSecret).mockResolvedValue({
-		found: true,
-		credentialId: 'cred-stripe',
-		value: 'stripe-signing-secret-v2',
-		allowedHosts: [],
-		allowedPackages: ['pkg-1'],
-		placement: null,
-		scope: 'user',
-	})
+	vi.mocked(resolveSecret).mockReturnValue(
+		Effect.succeed({
+			found: true,
+			credentialId: 'cred-stripe',
+			value: 'stripe-signing-secret-v2',
+			allowedHosts: [],
+			allowedPackages: ['pkg-1'],
+			placement: null,
+			placementOrigin: null,
+			scope: 'user',
+		}),
+	)
 	const endpoint = await getWebhookEndpointByIdForUser({
 		db: env.APP_DB,
 		userId,
@@ -469,32 +491,38 @@ test('signing-secret rotation: new secret verifies and an unrelated secret does 
 
 test('user-scoped rotation skips endpoints whose package owns the same secretName', async () => {
 	const { env, userId, record, previousPlaintext } = await seededEndpointEnv()
-	await upsertSecretBucket({
-		db: env.APP_DB,
-		row: {
-			id: 'bucket-pkg-1',
-			user_id: userId,
-			scope: 'package',
-			binding_key: 'pkg-1',
-			expires_at: null,
-		},
-	})
-	await upsertSecretEntry({
-		db: env.APP_DB,
-		row: {
-			bucket_id: 'bucket-pkg-1',
-			name: 'stripeWebhookSecretCancelFarewell',
-			description: '',
-			encrypted_value: await encryptSecretValue(
-				env,
-				'package-stripe-value',
-				userSecretContext(userId),
-			),
-			allowed_hosts: '[]',
-			allowed_packages: '[]',
-			expires_at: null,
-		},
-	})
+	await Effect.runPromise(
+		upsertSecretBucket({
+			db: env.APP_DB,
+			row: {
+				id: 'bucket-pkg-1',
+				user_id: userId,
+				scope: 'package',
+				binding_key: 'pkg-1',
+				expires_at: null,
+			},
+		}),
+	)
+	await Effect.runPromise(
+		upsertSecretEntry({
+			db: env.APP_DB,
+			row: {
+				bucket_id: 'bucket-pkg-1',
+				name: 'stripeWebhookSecretCancelFarewell',
+				description: '',
+				encrypted_value: await Effect.runPromise(
+					encryptSecretValue(
+						env,
+						'package-stripe-value',
+						userSecretContext(userId),
+					),
+				),
+				allowed_hosts: '[]',
+				allowed_packages: '[]',
+				expires_at: null,
+			},
+		}),
+	)
 	const updated = await rotateWebhookHmacSecretsForSecretValueChange({
 		env,
 		userId,
@@ -554,15 +582,18 @@ test('dropping secretName clears declared tracking so leftover name rotates cann
 test('secretName rename records previous identity and accepts the old value within grace', async () => {
 	const { env, userId, record, previousPlaintext } = await seededEndpointEnv()
 	const renamedAt = new Date('2026-07-24T12:00:00.000Z')
-	vi.mocked(resolveSecret).mockResolvedValue({
-		found: true,
-		credentialId: 'cred-stripe-new',
-		value: 'stripe-signing-secret-renamed',
-		allowedHosts: [],
-		allowedPackages: ['pkg-1'],
-		placement: null,
-		scope: 'user',
-	})
+	vi.mocked(resolveSecret).mockReturnValue(
+		Effect.succeed({
+			found: true,
+			credentialId: 'cred-stripe-new',
+			value: 'stripe-signing-secret-renamed',
+			allowedHosts: [],
+			allowedPackages: ['pkg-1'],
+			placement: null,
+			placementOrigin: null,
+			scope: 'user',
+		}),
+	)
 	const secrets = await resolveSecrets({
 		env,
 		userId,

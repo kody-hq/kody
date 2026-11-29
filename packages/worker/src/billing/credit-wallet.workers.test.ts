@@ -76,15 +76,17 @@ async function seedUser(input: {
 			stableUserId,
 		)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId,
-		username,
-		plan: input.plan ?? 'free',
-		stripeCustomerId: input.stripeCustomerId ?? null,
-		stripePlan: input.stripePlan ?? null,
-		stripeCreditsEligible: input.creditsEligible ? 1 : 0,
-		createdAt: now.toISOString(),
-	})
+	await runEdge(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId,
+			username,
+			plan: input.plan ?? 'free',
+			stripeCustomerId: input.stripeCustomerId ?? null,
+			stripePlan: input.stripePlan ?? null,
+			stripeCreditsEligible: input.creditsEligible ? 1 : 0,
+			createdAt: now.toISOString(),
+		}),
+	)
 	return { email, stableUserId }
 }
 
@@ -908,15 +910,17 @@ test('admins can grant credits to any account, including themselves, with an aud
 	const customer = await seedUser({ label: 'credits-grantee' })
 	const grantedBy = { stableUserId: admin.stableUserId, email: admin.email }
 
-	const self = await grantAdminCreditsToUser({
-		env,
-		target: { stableUserId: admin.stableUserId },
-		grantedBy,
-		amountCents: 5_000,
-		note: 'Top off owner wallet',
-		path: '/admin/users/credits.json',
-		now,
-	})
+	const self = await runEdge(
+		grantAdminCreditsToUser({
+			env,
+			target: { stableUserId: admin.stableUserId },
+			grantedBy,
+			amountCents: 5_000,
+			note: 'Top off owner wallet',
+			path: '/admin/users/credits.json',
+			now,
+		}),
+	)
 	expect(self.wallet).toMatchObject({
 		stableUserId: admin.stableUserId,
 		eligible: true,
@@ -931,16 +935,18 @@ test('admins can grant credits to any account, including themselves, with an aud
 	})
 	expect(self.wallet.recent[0]?.grantedByUsername).toMatch(/^credits-admin-/)
 
-	const other = await grantAdminCreditsToUser({
-		env,
-		target: { email: customer.email },
-		grantedBy,
-		amountCents: 1_000,
-		note: undefined,
-		path: '/mcp',
-		audit: false,
-		now,
-	})
+	const other = await runEdge(
+		grantAdminCreditsToUser({
+			env,
+			target: { email: customer.email },
+			grantedBy,
+			amountCents: 1_000,
+			note: undefined,
+			path: '/mcp',
+			audit: false,
+			now,
+		}),
+	)
 	expect(other.wallet).toMatchObject({
 		eligible: false,
 		unlocked: false,
@@ -961,19 +967,24 @@ test('admins can grant credits to any account, including themselves, with an aud
 	})
 
 	await expect(
-		grantAdminCreditsToUser({
-			env,
-			target: { stableUserId: customer.stableUserId },
-			grantedBy,
-			amountCents: 0,
-			note: null,
-			path: '/mcp',
-			now,
-		}),
+		runEdge(
+			grantAdminCreditsToUser({
+				env,
+				target: { stableUserId: customer.stableUserId },
+				grantedBy,
+				amountCents: 0,
+				note: null,
+				path: '/mcp',
+				now,
+			}),
+		),
 	).rejects.toMatchObject({ status: 400 })
 	expect(
-		(await loadAdminCreditWallet(env, { stableUserId: customer.stableUserId }))
-			?.balanceMicroUsd,
+		(
+			await runEdge(
+				loadAdminCreditWallet(env, { stableUserId: customer.stableUserId }),
+			)
+		)?.balanceMicroUsd,
 	).toBe(10_000_000)
 })
 
@@ -985,16 +996,18 @@ test('admin eligibility unlocks a manual Pro wallet without Stripe, survives Str
 		(await limitsFor(user, ['execute_unique_workers_per_day']))[0]
 	// Usage above the Pro include while the wallet was locked.
 	await setRollup(userId, 900)
-	const granted = await grantAdminCreditsToUser({
-		env,
-		target: { stableUserId: userId },
-		grantedBy: { stableUserId: admin.stableUserId, email: admin.email },
-		amountCents: 100_000,
-		note: undefined,
-		path: '/mcp',
-		audit: false,
-		now,
-	})
+	const granted = await runEdge(
+		grantAdminCreditsToUser({
+			env,
+			target: { stableUserId: userId },
+			grantedBy: { stableUserId: admin.stableUserId, email: admin.email },
+			amountCents: 100_000,
+			note: undefined,
+			path: '/mcp',
+			audit: false,
+			now,
+		}),
+	)
 	expect(granted.wallet).toMatchObject({
 		plan: 'pro',
 		eligible: false,
@@ -1006,13 +1019,15 @@ test('admin eligibility unlocks a manual Pro wallet without Stripe, survives Str
 	// Without a wallet, manual Pro keeps the retired Pro table.
 	expect(await executeLimit()).toBe(1_500)
 
-	const enabled = await setAdminCreditEligibility({
-		env,
-		target: { username: granted.wallet.username },
-		creditsEligible: true,
-		note: 'Manual Pro wallet',
-		now,
-	})
+	const enabled = await runEdge(
+		setAdminCreditEligibility({
+			env,
+			target: { username: granted.wallet.username },
+			creditsEligible: true,
+			note: 'Manual Pro wallet',
+			now,
+		}),
+	)
 	expect(enabled.previousAdminCreditsEligible).toBe(false)
 	expect(enabled.note).toBe('Manual Pro wallet')
 	expect(enabled.wallet).toMatchObject({
@@ -1058,22 +1073,26 @@ test('admin eligibility unlocks a manual Pro wallet without Stripe, survives Str
 	// Admin eligibility funds the wallet but never enables buying credits.
 	expect(
 		(
-			await loadAccountCreditsUser({
-				env,
-				userId: account?.id ?? 0,
-				orgId: userId,
-				now,
-			})
+			await runEdge(
+				loadAccountCreditsUser({
+					env,
+					userId: account?.id ?? 0,
+					orgId: userId,
+					now,
+				}),
+			)
 		)?.canBuyCredits,
 	).toBe(false)
 
-	const cleared = await setAdminCreditEligibility({
-		env,
-		target: { email: user.email },
-		creditsEligible: false,
-		note: undefined,
-		now,
-	})
+	const cleared = await runEdge(
+		setAdminCreditEligibility({
+			env,
+			target: { email: user.email },
+			creditsEligible: false,
+			note: undefined,
+			now,
+		}),
+	)
 	expect(cleared.previousAdminCreditsEligible).toBe(true)
 	expect(cleared.wallet).toMatchObject({
 		eligible: false,
@@ -1094,23 +1113,27 @@ test('granting manual Pro after admin eligibility still forgives locked-period u
 	const userId = user.stableUserId
 	await topUp(userId, 1_000)
 	await setRollup(userId, 900)
-	const enabled = await setAdminCreditEligibility({
-		env,
-		target: { stableUserId: userId },
-		creditsEligible: true,
-		note: null,
-		now,
-	})
+	const enabled = await runEdge(
+		setAdminCreditEligibility({
+			env,
+			target: { stableUserId: userId },
+			creditsEligible: true,
+			note: null,
+			now,
+		}),
+	)
 	expect(enabled.wallet).toMatchObject({
 		plan: 'free',
 		eligible: false,
 		adminCreditsEligible: true,
 	})
-	await updateAdminUserPlan(env.APP_DB, {
-		stableUserId: userId,
-		plan: 'pro',
-		now,
-	})
+	await runEdge(
+		updateAdminUserPlan(env.APP_DB, {
+			stableUserId: userId,
+			plan: 'pro',
+			now,
+		}),
+	)
 	expect((await entitlementFor(user)).creditWallet).toBe('funded')
 	await debit()
 	expect(await balance(userId)).toBe(10_000_000)
@@ -1127,13 +1150,15 @@ test('admin eligibility does not unlock a wallet outside an effective Pro plan',
 	const free = await seedUser({ label: 'credits-eligible-free' })
 	for (const user of [manualMax, free]) {
 		await topUp(user.stableUserId, 1_000)
-		const result = await setAdminCreditEligibility({
-			env,
-			target: { stableUserId: user.stableUserId },
-			creditsEligible: true,
-			note: null,
-			now,
-		})
+		const result = await runEdge(
+			setAdminCreditEligibility({
+				env,
+				target: { stableUserId: user.stableUserId },
+				creditsEligible: true,
+				note: null,
+				now,
+			}),
+		)
 		expect(result.wallet).toMatchObject({
 			eligible: false,
 			adminCreditsEligible: true,
@@ -1142,13 +1167,15 @@ test('admin eligibility does not unlock a wallet outside an effective Pro plan',
 		expect((await entitlementFor(user)).creditWallet).toBe('none')
 	}
 	await expect(
-		setAdminCreditEligibility({
-			env,
-			target: { username: `missing-${crypto.randomUUID()}` },
-			creditsEligible: true,
-			note: null,
-			now,
-		}),
+		runEdge(
+			setAdminCreditEligibility({
+				env,
+				target: { username: `missing-${crypto.randomUUID()}` },
+				creditsEligible: true,
+				note: null,
+				now,
+			}),
+		),
 	).rejects.toMatchObject({ status: 404 })
 })
 
@@ -1286,12 +1313,14 @@ test('gift and referral Pro overlays keep retired Pro ceilings without a wallet'
 		)
 			.bind(stableUserId)
 			.first<{ id: number }>()
-		return loadAccountCreditsUser({
-			env,
-			userId: row?.id ?? 0,
-			orgId: stableUserId,
-			now,
-		})
+		return runEdge(
+			loadAccountCreditsUser({
+				env,
+				userId: row?.id ?? 0,
+				orgId: stableUserId,
+				now,
+			}),
+		)
 	}
 	const overlayUser = await creditsUser(overlay.stableUserId)
 	expect(overlayUser?.entitlement).toMatchObject({

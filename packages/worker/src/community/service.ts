@@ -1,5 +1,3 @@
-// effect-edge: Account leases and repository callbacks require Promises
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import {
@@ -148,6 +146,7 @@ import { rethrowCommunityForkFailure } from './fork-resource-limit.ts'
 import {
 	withCommunityForkClaim,
 	type CommunityForkClaimHold,
+	type CommunityForkWaitingCallback,
 } from './fork-claims.ts'
 import { deleteCommunitySnapshot } from './snapshot.ts'
 import { deleteCommunityIconAssets } from './community-icon.ts'
@@ -405,13 +404,13 @@ const cleanupFailedCommunityFork = Effect.fn(
 	packageId: string
 }) {
 	const destDeleted = yield* deleteUserScopedArtifactRepo({
-			env: input.env,
-			userId: input.userId,
-			repoName: buildEntityRepoId({
-				entityKind: 'package',
-				entityId: input.packageId,
-			}),
-		})
+		env: input.env,
+		userId: input.userId,
+		repoName: buildEntityRepoId({
+			entityKind: 'package',
+			entityId: input.packageId,
+		}),
+	})
 	if (!destDeleted) {
 		console.warn(
 			JSON.stringify({
@@ -423,10 +422,10 @@ const cleanupFailedCommunityFork = Effect.fn(
 		)
 	}
 	yield* cleanupArtifactReposForPackage({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.sourceId,
-		}).pipe(
+		env: input.env,
+		userId: input.userId,
+		sourceId: input.sourceId,
+	}).pipe(
 		Effect.catchCause((cause) => {
 			const error = Cause.squash(cause)
 			return Effect.sync(() =>
@@ -445,9 +444,9 @@ const cleanupFailedCommunityFork = Effect.fn(
 		}),
 	)
 	yield* deleteEntitySource(input.env, {
-			id: input.sourceId,
-			userId: input.userId,
-		}).pipe(
+		id: input.sourceId,
+		userId: input.userId,
+	}).pipe(
 		Effect.catchCause((cause) => {
 			const error = Cause.squash(cause)
 			return Effect.sync(() =>
@@ -587,9 +586,9 @@ const releaseContestedCommunityPackageUrl = Effect.fn(
 	if (!competing || competing.packageId === input.packageId) return null
 
 	const competingPackage = yield* getSavedPackageById(input.env.APP_DB, {
-			userId: input.ownerUserId,
-			packageId: competing.packageId,
-		})
+		userId: input.ownerUserId,
+		packageId: competing.packageId,
+	})
 	if (competingPackage) {
 		// `saved_packages` is unique on `(user_id, kody_id)`, so two live packages
 		// cannot claim one id. A live competitor means that listing's `kody_id`
@@ -667,9 +666,9 @@ export const publishCommunityListing = Effect.fn(
 	}
 
 	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
-			userId: input.userId,
-			packageId: input.packageId,
-		})
+		userId: input.userId,
+		packageId: input.packageId,
+	})
 	if (!savedPackage) {
 		// Missing / wrong-owner package_id is caller-clearable.
 		// CommunityActionError keeps these on mcp-event lines and out of Sentry
@@ -697,11 +696,11 @@ export const publishCommunityListing = Effect.fn(
 	}
 
 	const loadedSource = yield* loadPackageSourceBySourceId({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.userId,
-			sourceId: savedPackage.sourceId,
-		})
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		sourceId: savedPackage.sourceId,
+	})
 	const publishedCommit = loadedSource.source.published_commit
 	if (!publishedCommit) {
 		return yield* Effect.fail(
@@ -843,13 +842,13 @@ export const publishCommunityListing = Effect.fn(
 		)
 	}
 	yield* updateSavedPackage(input.env.APP_DB, {
-			userId: input.userId,
-			packageId: input.packageId,
-			isPrivate: false,
-			audit: optionalOrgAuditWriter(input.env, {
-				userId: input.actorUserId ?? input.userId,
-			}),
-		})
+		userId: input.userId,
+		packageId: input.packageId,
+		isPrivate: false,
+		audit: optionalOrgAuditWriter(input.env, {
+			userId: input.actorUserId ?? input.userId,
+		}),
+	})
 	yield* Effect.gen(function* () {
 		yield* insertCommunityActivityEvent(input.env.APP_DB, {
 			id: crypto.randomUUID(),
@@ -886,14 +885,14 @@ export const publishCommunityListing = Effect.fn(
 		if (hasCommunityListingReleaseChanged({ previous, current })) {
 			yield* Effect.gen(function* () {
 				yield* notifyFollowsOfPublishedPackage({
-						env: input.env,
-						ownerId: input.userId,
-						packageId: input.packageId,
-						previousCommit: previous.pinnedCommit,
-						publishedCommit: current.pinnedCommit,
-						publishedAt: now,
-						listing: { listingId, previous, current },
-					})
+					env: input.env,
+					ownerId: input.userId,
+					packageId: input.packageId,
+					previousCommit: previous.pinnedCommit,
+					publishedCommit: current.pinnedCommit,
+					publishedAt: now,
+					listing: { listingId, previous, current },
+				})
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.sync(() => {
@@ -976,13 +975,13 @@ export const unpublishCommunityListing = Effect.fn(
 		input.listingId,
 	)
 	yield* updateSavedPackage(input.env.APP_DB, {
-			userId: input.userId,
-			packageId: listing.packageId,
-			isPrivate: true,
-			audit: optionalOrgAuditWriter(input.env, {
-				userId: input.actorUserId ?? input.userId,
-			}),
-		})
+		userId: input.userId,
+		packageId: listing.packageId,
+		isPrivate: true,
+		audit: optionalOrgAuditWriter(input.env, {
+			userId: input.actorUserId ?? input.userId,
+		}),
+	})
 	invalidateCommunityPublicCache()
 })
 
@@ -1062,10 +1061,10 @@ const withSnapshotPackageVersion = Effect.fn(
 	if (listing.version || !env.BUNDLE_ARTIFACTS_KV) return listing
 	return yield* Effect.gen(function* () {
 		const snapshot = yield* readPublishedSourceSnapshot({
-				env,
-				sourceId: listing.sourceId,
-				publishedCommit: listing.pinnedCommit,
-			})
+			env,
+			sourceId: listing.sourceId,
+			publishedCommit: listing.pinnedCommit,
+		})
 		const version = resolveListingPackageVersion({
 			stored: listing.version,
 			packageJson: snapshot?.files['package.json'],
@@ -1533,7 +1532,10 @@ export const prepareCommunityFork = Effect.fn(
 		// Permanent: the listing pin also passed publish checks, so it stands in
 		// for a source that has no published commit.
 		preferredCommit = source.published_commit || listing.pinnedCommit
-		const head = yield* resolveArtifactSourceHead(input.env, source.repo_id).pipe(
+		const head = yield* resolveArtifactSourceHead(
+			input.env,
+			source.repo_id,
+		).pipe(
 			Effect.catchCause((cause) => {
 				const error = Cause.squash(cause)
 				return Effect.sync(() =>
@@ -1655,14 +1657,14 @@ const prepareForkFromOriginFiles = Effect.fn(
 	const [existingByKody, existingByName, existingForks] = yield* Effect.all(
 		[
 			resolveSavedPackageRef(input.env.APP_DB, {
-					userId: input.userId,
-					ref: preferredKodyId,
-					match: 'slug',
-				}),
+				userId: input.userId,
+				ref: preferredKodyId,
+				match: 'slug',
+			}),
 			getSavedPackageByName(input.env.APP_DB, {
-					userId: input.userId,
-					name: scopedName(preferredKodyId),
-				}),
+				userId: input.userId,
+				name: scopedName(preferredKodyId),
+			}),
 			args.listExistingForks(),
 		],
 		{ concurrency: 'unbounded' },
@@ -1703,14 +1705,14 @@ const prepareForkFromOriginFiles = Effect.fn(
 					const [byKody, byName] = yield* Effect.all(
 						[
 							resolveSavedPackageRef(input.env.APP_DB, {
-									userId: input.userId,
-									ref: leaf,
-									match: 'slug',
-								}),
+								userId: input.userId,
+								ref: leaf,
+								match: 'slug',
+							}),
 							getSavedPackageByName(input.env.APP_DB, {
-									userId: input.userId,
-									name: scopedName(leaf),
-								}),
+								userId: input.userId,
+								name: scopedName(leaf),
+							}),
 						],
 						{ concurrency: 'unbounded' },
 					)
@@ -1857,12 +1859,12 @@ export const persistPreparedCommunityFork = Effect.fn(
 	if (originRepoId) {
 		yield* Effect.gen(function* () {
 			yield* pushServerTiming(serverTiming, 'artifacts-fork', () =>
-					forkArtifactRepo({
-						env: prepared.env,
-						sourceRepoId: originRepoId,
-						targetRepoId: destRepoId,
-					}),
-				)
+				forkArtifactRepo({
+					env: prepared.env,
+					sourceRepoId: originRepoId,
+					targetRepoId: destRepoId,
+				}),
+			)
 			copiedAtStorageLayer = true
 		}).pipe(
 			Effect.catchCause((cause) =>
@@ -1882,14 +1884,14 @@ export const persistPreparedCommunityFork = Effect.fn(
 	let ensuredSource: EnsuredEntitySource
 	yield* Effect.gen(function* () {
 		ensuredSource = yield* ensureEntitySource({
-				db: prepared.env.APP_DB,
-				env: prepared.env,
-				userId: prepared.userId,
-				entityKind: 'package',
-				entityId: prepared.packageId,
-				requirePersistence: true,
-				serverTiming,
-			})
+			db: prepared.env.APP_DB,
+			env: prepared.env,
+			userId: prepared.userId,
+			entityKind: 'package',
+			entityId: prepared.packageId,
+			requirePersistence: true,
+			serverTiming,
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {
@@ -1900,10 +1902,10 @@ export const persistPreparedCommunityFork = Effect.fn(
 						: failure
 				if (copiedAtStorageLayer) {
 					yield* deleteUserScopedArtifactRepo({
-							env: prepared.env,
-							userId: prepared.userId,
-							repoName: destRepoId,
-						})
+						env: prepared.env,
+						userId: prepared.userId,
+						repoName: destRepoId,
+					})
 				}
 				rethrowCommunityForkFailure(error)
 			}),
@@ -1916,21 +1918,23 @@ export const persistPreparedCommunityFork = Effect.fn(
 		if (copiedAtStorageLayer) {
 			yield* Effect.gen(function* () {
 				const persisted = yield* persistForkedArtifactRepoContents({
-							env: prepared.env,
-							baseUrl: prepared.baseUrl,
-							userId: prepared.userId,
-							source: ensuredSource,
-							originCommit: prepared.originCommit,
-							expectedPackageScope: prepared.expectedPackageScope,
-							targetKodyId: prepared.targetKodyId,
-							changedFiles: prepared.changedFiles,
-							files: prepared.files,
-							bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
-							serverTiming,
-						})
+					env: prepared.env,
+					baseUrl: prepared.baseUrl,
+					userId: prepared.userId,
+					source: ensuredSource,
+					originCommit: prepared.originCommit,
+					expectedPackageScope: prepared.expectedPackageScope,
+					targetKodyId: prepared.targetKodyId,
+					changedFiles: prepared.changedFiles,
+					files: prepared.files,
+					bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
+					serverTiming,
+				})
 				originCommit = persisted.copiedOriginCommit
-				leftoverOriginReferences =
-					persisted.leftoverOriginReferences ?? leftoverOriginReferences
+				if ('leftoverOriginReferences' in persisted) {
+					leftoverOriginReferences =
+						persisted.leftoverOriginReferences ?? leftoverOriginReferences
+				}
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.gen(function* () {
@@ -1947,26 +1951,27 @@ export const persistPreparedCommunityFork = Effect.fn(
 						if (!shouldFallbackFromForkedArtifactPersist(error)) {
 							return yield* Effect.fail(error)
 						}
-						const fallbackTree = yield* resolveCommunityForkArtifactsGitFallbackTree({
-									env: prepared.env,
-									destRepoId,
-									originRepoId: prepared.originRepoId,
-									preparedOriginCommit: prepared.originCommit,
-									preparedFiles: prepared.files,
-									expectedPackageScope: prepared.expectedPackageScope,
-									targetKodyId: prepared.targetKodyId,
-									listingName: prepared.listingName,
-									targetName: prepared.targetName,
-								})
+						const fallbackTree =
+							yield* resolveCommunityForkArtifactsGitFallbackTree({
+								env: prepared.env,
+								destRepoId,
+								originRepoId: prepared.originRepoId,
+								preparedOriginCommit: prepared.originCommit,
+								preparedFiles: prepared.files,
+								expectedPackageScope: prepared.expectedPackageScope,
+								targetKodyId: prepared.targetKodyId,
+								listingName: prepared.listingName,
+								targetName: prepared.targetName,
+							})
 						if (!fallbackTree) {
 							return yield* Effect.fail(error)
 						}
 						const destDeleted = yield* deleteUserScopedArtifactRepo({
-									env: prepared.env,
-									userId: prepared.userId,
-									repoName: destRepoId,
-									waitUntilAbsent: true,
-								})
+							env: prepared.env,
+							userId: prepared.userId,
+							repoName: destRepoId,
+							waitUntilAbsent: true,
+						})
 						if (!destDeleted) {
 							return yield* Effect.fail(error)
 						}
@@ -1983,14 +1988,14 @@ export const persistPreparedCommunityFork = Effect.fn(
 						)
 						copiedAtStorageLayer = false
 						ensuredSource = yield* ensureEntitySource({
-								db: prepared.env.APP_DB,
-								env: prepared.env,
-								userId: prepared.userId,
-								entityKind: 'package',
-								entityId: prepared.packageId,
-								requirePersistence: true,
-								serverTiming,
-							})
+							db: prepared.env.APP_DB,
+							env: prepared.env,
+							userId: prepared.userId,
+							entityKind: 'package',
+							entityId: prepared.packageId,
+							requirePersistence: true,
+							serverTiming,
+						})
 						if (!ensuredSource.bootstrapAccess) {
 							return yield* Effect.fail(error)
 						}
@@ -2002,15 +2007,15 @@ export const persistPreparedCommunityFork = Effect.fn(
 							nextPackageName: prepared.targetName,
 						})
 						const snapshotCommit = yield* syncArtifactSourceSnapshot({
-									env: prepared.env,
-									baseUrl: prepared.baseUrl,
-									userId: prepared.userId,
-									sourceId: ensuredSource.id,
-									files: syncedFiles,
-									bootstrapAccess: ensuredSource.bootstrapAccess,
-									serverTiming,
-									runPublishChecks: false,
-								})
+							env: prepared.env,
+							baseUrl: prepared.baseUrl,
+							userId: prepared.userId,
+							sourceId: ensuredSource.id,
+							files: syncedFiles,
+							bootstrapAccess: ensuredSource.bootstrapAccess,
+							serverTiming,
+							runPublishChecks: false,
+						})
 						if (snapshotCommit == null) {
 							return yield* Effect.fail(error)
 						}
@@ -2019,57 +2024,55 @@ export const persistPreparedCommunityFork = Effect.fn(
 			)
 		} else {
 			yield* syncArtifactSourceSnapshot({
-					env: prepared.env,
-					baseUrl: prepared.baseUrl,
-					userId: prepared.userId,
-					sourceId: ensuredSource.id,
-					files: prepared.files,
-					bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
-					serverTiming,
-					// Persist an inert fork even when checks would fail; installer's
-					// parallel runRepoChecks chooses live vs adaptation_required.
-					runPublishChecks: false,
-				})
+				env: prepared.env,
+				baseUrl: prepared.baseUrl,
+				userId: prepared.userId,
+				sourceId: ensuredSource.id,
+				files: prepared.files,
+				bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
+				serverTiming,
+				// Persist an inert fork even when checks would fail; installer's
+				// parallel runRepoChecks chooses live vs adaptation_required.
+				runPublishChecks: false,
+			})
 		}
 
 		const forkId = crypto.randomUUID()
 		yield* pushServerTiming(serverTiming, 'fork-row', () =>
-				runEdge(
-					Effect.gen(function* () {
-						yield* insertCommunityFork(prepared.env.APP_DB, {
-							id: forkId,
-							listing_id: prepared.listingId,
-							upstream_owner_id: prepared.upstreamOwnerId,
-							upstream_package_id: prepared.upstreamPackageId,
-							claim_key: prepared.claimKey,
-							forker_user_id: prepared.userId,
-							origin_commit: originCommit,
-							forked_package_id: prepared.packageId,
-							forked_source_id: ensuredSource.id,
-							target_kody_id: prepared.targetKodyId,
-							listing_name: prepared.listingName,
-							listing_kody_id: prepared.listingKodyId,
-							actor: prepared.actor,
-							...(claimId ? { claim_id: claimId } : {}),
-						})
-						// Private package forks are not community activity and have no
-						// listing to follow.
-						if (!prepared.listingId) return undefined
-						const listingId = prepared.listingId
-						yield* ensureFollowForCommunityFork({
-								env: prepared.env,
-								listingId,
-								followerOrgId: prepared.followerOrgId,
-								creatorUserId: prepared.creatorUserId,
-							})
-						yield* enqueueRecordedCommunityActivity({
-							env: prepared.env,
-							kind: 'fork',
-							activityId: forkId,
-						})
-					}),
-				),
-			)
+			Effect.gen(function* () {
+				yield* insertCommunityFork(prepared.env.APP_DB, {
+					id: forkId,
+					listing_id: prepared.listingId,
+					upstream_owner_id: prepared.upstreamOwnerId,
+					upstream_package_id: prepared.upstreamPackageId,
+					claim_key: prepared.claimKey,
+					forker_user_id: prepared.userId,
+					origin_commit: originCommit,
+					forked_package_id: prepared.packageId,
+					forked_source_id: ensuredSource.id,
+					target_kody_id: prepared.targetKodyId,
+					listing_name: prepared.listingName,
+					listing_kody_id: prepared.listingKodyId,
+					actor: prepared.actor,
+					...(claimId ? { claim_id: claimId } : {}),
+				})
+				// Private package forks are not community activity and have no
+				// listing to follow.
+				if (!prepared.listingId) return undefined
+				const listingId = prepared.listingId
+				yield* ensureFollowForCommunityFork({
+					env: prepared.env,
+					listingId,
+					followerOrgId: prepared.followerOrgId,
+					creatorUserId: prepared.creatorUserId,
+				})
+				yield* enqueueRecordedCommunityActivity({
+					env: prepared.env,
+					kind: 'fork',
+					activityId: forkId,
+				})
+			}),
+		)
 
 		if (prepared.listingId) invalidateCommunityPublicCache()
 		logCommunityPhaseTiming({
@@ -2189,7 +2192,7 @@ export const runIdempotentCommunityFork = Effect.fn(
 		PrepareCommunityForkInput,
 		'env' | 'userId' | 'listingId' | 'kodyId' | 'creatorUserId'
 	> & {
-		onWaiting?: () => void | Promise<void>
+		onWaiting?: CommunityForkWaitingCallback
 		claimWaitMs?: number
 		claimPollMs?: number
 	},
@@ -2220,7 +2223,7 @@ type IdempotentForkClaimInput = {
 	userId: OwnerId
 	claimKey: string
 	kodyId?: string
-	onWaiting?: () => void | Promise<void>
+	onWaiting?: CommunityForkWaitingCallback
 	claimWaitMs?: number
 	claimPollMs?: number
 }
@@ -2290,16 +2293,16 @@ export const loadReadablePrivateForkSource = Effect.fn(
 	sourcePackage: PrivatePackageForkSource
 }) {
 	const saved = yield* getSavedPackageById(input.env.APP_DB, {
-			userId: input.sourcePackage.ownerId,
-			packageId: input.sourcePackage.packageId,
-		})
+		userId: input.sourcePackage.ownerId,
+		packageId: input.sourcePackage.packageId,
+	})
 	if (!saved) return null
 	const canRead = yield* viewerCanReadSavedPackage({
-			env: input.env,
-			viewer: input.reader,
-			ownerId: input.sourcePackage.ownerId,
-			packageId: input.sourcePackage.packageId,
-		})
+		env: input.env,
+		viewer: input.reader,
+		ownerId: input.sourcePackage.ownerId,
+		packageId: input.sourcePackage.packageId,
+	})
 	return canRead ? saved : null
 })
 
@@ -2424,9 +2427,9 @@ export const findExistingPrivatePackageFork = Effect.fn(
 		loadOriginLeaf: Effect.fnUntraced(function* () {
 			return (
 				(yield* getSavedPackageById(input.env.APP_DB, {
-						userId: input.sourcePackage.ownerId,
-						packageId: input.sourcePackage.packageId,
-					}))?.kodyId ?? null
+					userId: input.sourcePackage.ownerId,
+					packageId: input.sourcePackage.packageId,
+				}))?.kodyId ?? null
 			)
 		}),
 	})
@@ -2444,7 +2447,7 @@ export const runIdempotentPrivatePackageFork = Effect.fn(
 		PreparePrivatePackageForkInput,
 		'env' | 'userId' | 'kodyId' | 'creatorUserId' | 'sourcePackage' | 'reader'
 	> & {
-		onWaiting?: () => void | Promise<void>
+		onWaiting?: CommunityForkWaitingCallback
 		claimWaitMs?: number
 		claimPollMs?: number
 	},
@@ -2480,7 +2483,7 @@ export const forkPrivatePackage = Effect.fn(
 	'community.service.forkPrivatePackage',
 )(function* (
 	input: PreparePrivatePackageForkInput & {
-		onWaiting?: () => void | Promise<void>
+		onWaiting?: CommunityForkWaitingCallback
 		claimWaitMs?: number
 		claimPollMs?: number
 	},
@@ -2495,8 +2498,8 @@ export const forkPrivatePackage = Effect.fn(
 			create: Effect.fnUntraced(function* (hold: { claimId: string }) {
 				const serverTiming: Array<ServerTimingEntry> = []
 				const prepared = yield* pushServerTiming(serverTiming, 'prepare', () =>
-						runEdge(preparePrivatePackageFork(input)),
-					)
+					preparePrivatePackageFork(input),
+				)
 				return yield* persistPreparedCommunityFork(prepared, {
 					serverTiming,
 					claimId: hold.claimId,
@@ -2538,7 +2541,7 @@ export const forkCommunityListing = Effect.fn(
 	'community.service.forkCommunityListing',
 )(function* (
 	input: PrepareCommunityForkInput & {
-		onWaiting?: () => void | Promise<void>
+		onWaiting?: CommunityForkWaitingCallback
 		claimWaitMs?: number
 		claimPollMs?: number
 	},
@@ -2551,8 +2554,8 @@ export const forkCommunityListing = Effect.fn(
 		create: Effect.fnUntraced(function* (hold: { claimId: string }) {
 			const serverTiming: Array<ServerTimingEntry> = []
 			const prepared = yield* pushServerTiming(serverTiming, 'prepare', () =>
-					runEdge(prepareCommunityFork(input)),
-				)
+				prepareCommunityFork(input),
+			)
 			return yield* persistPreparedCommunityFork(prepared, {
 				serverTiming,
 				claimId: hold.claimId,
@@ -2686,9 +2689,9 @@ const resolveCommunityForkForAdoption = Effect.fn(
 	const savedPackage =
 		packageId !== undefined
 			? yield* getSavedPackageById(input.env.APP_DB, {
-						userId: input.userId,
-						packageId,
-					})
+					userId: input.userId,
+					packageId,
+				})
 			: yield* Effect.gen(function* () {
 					const ref = yield* resolveOwnedCommunityPackageNameLeaf({
 						db: input.env.APP_DB,
@@ -2696,10 +2699,10 @@ const resolveCommunityForkForAdoption = Effect.fn(
 						value: input.kodyId ?? '',
 					})
 					return yield* resolveSavedPackageRef(input.env.APP_DB, {
-							userId: input.userId,
-							match: 'slug',
-							ref,
-						})
+						userId: input.userId,
+						match: 'slug',
+						ref,
+					})
 				})
 	if (!savedPackage) {
 		const missingId = input.packageId ?? input.kodyId
@@ -2869,9 +2872,9 @@ export const absorbCommunityForkUpstream = Effect.fn(
 	const savedPackage =
 		packageId !== undefined
 			? yield* getSavedPackageById(input.env.APP_DB, {
-						userId: input.userId,
-						packageId,
-					})
+					userId: input.userId,
+					packageId,
+				})
 			: yield* Effect.gen(function* () {
 					const ref = yield* resolveOwnedCommunityPackageNameLeaf({
 						db: input.env.APP_DB,
@@ -2879,10 +2882,10 @@ export const absorbCommunityForkUpstream = Effect.fn(
 						value: input.kodyId ?? '',
 					})
 					return yield* resolveSavedPackageRef(input.env.APP_DB, {
-							userId: input.userId,
-							match: 'slug',
-							ref,
-						})
+						userId: input.userId,
+						match: 'slug',
+						ref,
+					})
 				})
 	if (!savedPackage) {
 		const missingId = input.packageId ?? input.kodyId

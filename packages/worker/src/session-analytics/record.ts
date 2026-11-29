@@ -1,6 +1,5 @@
 // effect-edge: MCP waitUntil background recording
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import {
@@ -367,9 +366,15 @@ export const observeSessionToolCall = Effect.fn(
 	waitUntil?: (promise: Promise<unknown>) => void
 	searchTask?: () => string | null
 	packageNames?: ReadonlyArray<string>
-	run: () => Promise<T>
+	run: () => Effect.Effect<T, unknown> | Promise<T>
 }) {
-	let result = yield* legacy('observeSessionToolCall.run', input.run)
+	const work = input.run()
+	// effect-migration: needs mcp/tools/search-tool-runner.ts and mcp/tools/execute.ts:run callbacks still return Promises
+	let result = Effect.isEffect(work)
+		? yield* work
+		: yield* outbound('observeSessionToolCall.run', () => work, {
+				timeout: Infinity,
+			}).pipe(Effect.mapError(outboundCause))
 	if (!scopeOf(input.callerContext)) return result
 	const structured = isRecord(result.structuredContent)
 		? result.structuredContent

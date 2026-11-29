@@ -42,12 +42,14 @@ async function setup() {
 				createdAt,
 				createdAt,
 			)
-		await provisionPersonalOrg(db, {
-			stableUserId,
-			orgId: stableUserId,
-			username,
-			createdAt,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId,
+				orgId: stableUserId,
+				username,
+				createdAt,
+			}),
+		)
 		return { id: Number(result.lastInsertRowid), stableUserId }
 	}
 

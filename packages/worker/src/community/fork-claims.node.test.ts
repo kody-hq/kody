@@ -99,7 +99,7 @@ test('withCommunityForkClaim serializes work and releases the claim even on fail
 	const firstGate = new Promise<void>((resolve) => {
 		finishFirst = resolve
 	})
-	const onWaiting = vi.fn()
+	const onWaiting = vi.fn(() => Effect.void)
 	const first = runEdge(
 		withCommunityForkClaim({ db, ...key }, () =>
 			Effect.tryPromise({

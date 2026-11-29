@@ -59,14 +59,16 @@ async function seedUser(input: {
 			stableUserId,
 		)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId,
-		username,
-		plan: 'free',
-		stripeCustomerId: input.stripeCustomerId ?? null,
-		stripePlan: input.stripePlan ?? null,
-		createdAt: now.toISOString(),
-	})
+	await runEdge(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId,
+			username,
+			plan: 'free',
+			stripeCustomerId: input.stripeCustomerId ?? null,
+			stripePlan: input.stripePlan ?? null,
+			createdAt: now.toISOString(),
+		}),
+	)
 	const row = await env.APP_DB.prepare(`SELECT id FROM users WHERE email = ?`)
 		.bind(input.email)
 		.first<{ id: number }>()
@@ -635,7 +637,7 @@ test('checkout.session.completed for a credit top-up credits the wallet once and
 })
 
 test('subscription.updated with team org metadata defers until the customer is linked', async () => {
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	const teamOrgId = testStableUserIdFromEmail(
 		`team-unlinked-wh-${crypto.randomUUID()}@example.com`,
 	)

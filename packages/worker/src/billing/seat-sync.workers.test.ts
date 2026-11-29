@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:test'
 import { expect, test, vi } from 'vitest'
@@ -35,7 +36,7 @@ async function seedPaidOrg(input: {
 	stripePlan?: string | null
 }) {
 	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	const now = new Date().toISOString()
 	await env.APP_DB.prepare(
 		`INSERT INTO orgs (
@@ -134,7 +135,7 @@ test('syncOrgSeatQuantity updates seats for Stripe-paid orgs with a free manual 
 
 test('syncOrgSeatQuantity no-ops for free orgs', async () => {
 	const orgId = testStableUserIdFromEmail('free-org@example.com')
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	const now = new Date().toISOString()
 	await env.APP_DB.prepare(
 		`INSERT INTO orgs (id, slug, plan, created_at, updated_at)
@@ -200,7 +201,7 @@ test('syncOrgSeatQuantity updates Stripe when seat count changes', async () => {
 	})
 	const auditSpy = vi
 		.spyOn(orgAudit, 'recordOrgAuditEvent')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const result = await runEdge(
 		syncOrgSeatQuantity({
 			db: env.APP_DB,
@@ -269,7 +270,7 @@ test('syncOrgSeatQuantity does not audit when the Stripe quantity is already cur
 	)
 	const auditSpy = vi
 		.spyOn(orgAudit, 'recordOrgAuditEvent')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	await runEdge(
 		syncOrgSeatQuantity({
 			db: env.APP_DB,
@@ -321,7 +322,7 @@ test('syncOrgSeatQuantity tolerates an audit failure after Stripe updates', asyn
 	})
 	const auditSpy = vi
 		.spyOn(orgAudit, 'recordOrgAuditEvent')
-		.mockRejectedValue(new Error('audit unavailable'))
+		.mockReturnValue(Effect.fail(new Error('audit unavailable')))
 	const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 	await expect(
 		runEdge(
