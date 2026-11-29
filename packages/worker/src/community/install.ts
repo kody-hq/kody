@@ -1,6 +1,7 @@
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { refreshSavedPackageProjection } from '#worker/package-registry/service.ts'
+import { recordPackageAppPublish } from '#worker/package-runtime/package-app-authority.ts'
 import {
 	createSnapshotFilesWorkspace,
 	runRepoChecks,
@@ -398,6 +399,14 @@ async function createCommunityInstall(
 		total: 4,
 		message: 'Publishing and indexing — almost ready to invoke…',
 	})
+	// The installer publishes the fork, so its app acts as their profile.
+	if (input.creatorUserId) {
+		await recordPackageAppPublish({
+			db: input.env.APP_DB,
+			scope: { orgId: input.userId, packageId: fork.packageId },
+			personId: input.creatorUserId,
+		})
+	}
 	const projectionStartedAt = Date.now()
 	await refreshSavedPackageProjection({
 		env: input.env,
