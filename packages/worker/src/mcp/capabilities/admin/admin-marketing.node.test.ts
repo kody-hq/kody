@@ -18,11 +18,11 @@ vi.mock('#worker/email/system-outbound.ts', () => ({
 }))
 
 const {
-	adminWhatsNewRecipientListCapability: list,
-	adminWhatsNewOptInSetCapability: set,
-	adminWhatsNewEmailSendCapability: send,
-	adminWhatsNewDeliveryEventListCapability: events,
-} = await import('./admin-whats-new.ts')
+	adminMarketingRecipientListCapability: list,
+	adminMarketingOptInSetCapability: set,
+	adminMarketingEmailSendCapability: send,
+	adminMarketingDeliveryEventListCapability: events,
+} = await import('./admin-marketing.ts')
 
 function setup(roles = ['admin']) {
 	const sqlite = new DatabaseSync(':memory:')
@@ -56,7 +56,7 @@ function setup(roles = ['admin']) {
 		const id = index.toString(16).padStart(64, '0')
 		sqlite
 			.prepare(
-				`INSERT INTO users (stable_user_id, personal_org_id, username, email, password_hash, email_verified_at, deleted_at, deleting_at, whats_new_email_opt_in, whats_new_email_opt_in_updated_at) VALUES (?, ?, ?, ?, 'hash', ?, ?, ?, ?, ?)`,
+				`INSERT INTO users (stable_user_id, personal_org_id, username, email, password_hash, email_verified_at, deleted_at, deleting_at, marketing_email_opt_in, marketing_email_opt_in_updated_at) VALUES (?, ?, ?, ?, 'hash', ?, ?, ?, ?, ?)`,
 			)
 			.run(
 				id,
@@ -157,7 +157,7 @@ test('newsletter preferences always stamp explicit choices and reject missing or
 	}
 	expect(logAuditEventSpy).toHaveBeenCalledWith(
 		expect.objectContaining({
-			action: 'adminWhatsNewOptInSet',
+			action: 'adminMarketingOptInSet',
 			result: 'failure',
 		}),
 	)
@@ -261,7 +261,7 @@ test('newsletter capabilities require a site admin and send exactly one recipien
 		expect.objectContaining(input),
 	)
 	expect(logAuditEventSpy.mock.calls.at(-1)?.[0]).toMatchObject({
-		action: 'adminWhatsNewEmailSend',
+		action: 'adminMarketingEmailSend',
 		result: 'success',
 	})
 	expect(logAuditEventSpy.mock.calls.at(-1)?.[0].reason).not.toContain(input.to)
@@ -310,10 +310,10 @@ test('newsletter delivery listing pages latest matched reports only, with an inc
 	})
 	const at = '2026-11-14T01:00:00.000Z'
 	for (const [providerMessageId, status, kind] of [
-		['a', 'bounced', 'whats_new'],
-		['b', 'complained', 'whats_new'],
+		['a', 'bounced', 'marketing'],
+		['b', 'complained', 'marketing'],
 		['c', 'delivered', 'operator'],
-		['d', null, 'whats_new'],
+		['d', null, 'marketing'],
 	] as const) {
 		await recordSystemEmailSends({
 			db: ctx.env.APP_DB,

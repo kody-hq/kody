@@ -1,10 +1,10 @@
 import { defineDomain } from '#mcp/capabilities/define-domain.ts'
 import {
-	adminWhatsNewRecipientListCapability,
-	adminWhatsNewOptInSetCapability,
-	adminWhatsNewEmailSendCapability,
-	adminWhatsNewDeliveryEventListCapability,
-} from './admin-whats-new.ts'
+	adminMarketingRecipientListCapability,
+	adminMarketingOptInSetCapability,
+	adminMarketingEmailSendCapability,
+	adminMarketingDeliveryEventListCapability,
+} from './admin-marketing.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { adminAuditLogQueryCapability } from './admin-audit-log-query.ts'
 import { adminCommunityActivityListCapability } from './admin-community-activity-list.ts'
@@ -301,10 +301,10 @@ export const adminDomain = defineDomain({
 		adminSystemEmailClassifyCapability,
 		adminSystemEmailDeleteCapability,
 		adminSystemEmailSendCapability,
-		adminWhatsNewRecipientListCapability,
-		adminWhatsNewOptInSetCapability,
-		adminWhatsNewEmailSendCapability,
-		adminWhatsNewDeliveryEventListCapability,
+		adminMarketingRecipientListCapability,
+		adminMarketingOptInSetCapability,
+		adminMarketingEmailSendCapability,
+		adminMarketingDeliveryEventListCapability,
 		adminSystemEmailSendListCapability,
 		adminSystemEmailSenderRuleListCapability,
 		adminSystemEmailSenderRuleSetCapability,

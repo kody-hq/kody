@@ -1,6 +1,7 @@
 # 0102: Newsletter consent is user-owned; newsletter delivery has its own sender
 
-- **Status:** accepted
+- **Status:** accepted; consent and capability names amended by
+  [0103](./0103-marketing-opt-in.md)
 - **Date:** 2026-11-14
 
 ## Decision

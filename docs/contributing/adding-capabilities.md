@@ -221,8 +221,8 @@ reserved transactional system sender (`kody@<apex>` by default) to arbitrary
 recipients, so the platform can answer a feedback report or a system-inbox
 message. It never touches a user mailbox, sender identity, or plan entitlement,
 and it carries its own per-sender daily cap. Mail from `kody@` sets Reply-To to
-`support@<apex>` unless `reply_to` is provided. What's New mail is
-`adminWhatsNewEmailSend` from `news@` (one recipient, its own daily counter);
+`support@<apex>` unless `reply_to` is provided. Marketing mail is
+`adminMarketingEmailSend` from `news@` (one recipient, its own daily counter);
 `adminSystemEmailSend` cannot select `news`. User mail keeps its own boundary:
 `emailSend` is notify-self (verified email destinations only) and `emailReply`
 is reply-only. `emailReply` refuses quarantined inbound mail

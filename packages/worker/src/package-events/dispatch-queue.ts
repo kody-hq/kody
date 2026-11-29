@@ -6,9 +6,9 @@ import {
 	parseInboundDeliveryEffectsQueueMessage,
 } from '#worker/email/inbound-effects-queue.ts'
 import {
-	deliverWhatsNewConsentOutboxRow,
-	isWhatsNewConsentOutboxQueueBody,
-	parseWhatsNewConsentOutboxQueueMessage,
+	deliverMarketingConsentOutboxRow,
+	isMarketingConsentOutboxQueueBody,
+	parseMarketingConsentOutboxQueueMessage,
 } from '#worker/newsletter/consent-outbox.ts'
 import {
 	deliverSessionCategoryMerged,
@@ -50,7 +50,7 @@ export async function handlePackageEventsDispatchQueue(
 	for (const queueMessage of batch.messages) {
 		if (isInboundDeliveryEffectsQueueBody(queueMessage.body)) {
 			inboundEffects.push(queueMessage)
-		} else if (isWhatsNewConsentOutboxQueueBody(queueMessage.body)) {
+		} else if (isMarketingConsentOutboxQueueBody(queueMessage.body)) {
 			consentOutbox.push(queueMessage)
 		} else if (isSessionCategoryMergedQueueBody(queueMessage.body)) {
 			categoryMerges.push(queueMessage)
@@ -72,7 +72,7 @@ export async function handlePackageEventsDispatchQueue(
 					),
 			),
 		),
-		handleWhatsNewConsentOutboxQueueMessages(consentOutbox, env, ctx),
+		handleMarketingConsentOutboxQueueMessages(consentOutbox, env, ctx),
 		handleSessionCategoryMergedQueueMessages(categoryMerges, env, ctx),
 		handlePackageEventsQueueMessages(packageEvents, env, ctx),
 	])
@@ -80,29 +80,29 @@ export async function handlePackageEventsDispatchQueue(
 
 // One at a time and in order: two changes for one recipient must reach the
 // subscriber in the order they happened.
-async function handleWhatsNewConsentOutboxQueueMessages(
+async function handleMarketingConsentOutboxQueueMessages(
 	messages: Array<Message<unknown>>,
 	env: Env,
 	ctx: ExecutionContext,
 ) {
 	for (const queueMessage of messages) {
-		const message = parseWhatsNewConsentOutboxQueueMessage(queueMessage.body)
+		const message = parseMarketingConsentOutboxQueueMessage(queueMessage.body)
 		if (!message) {
-			console.error('whats-new-consent-outbox-message-invalid', {
+			console.error('marketing-consent-outbox-message-invalid', {
 				queueMessageId: queueMessage.id,
 			})
 			queueMessage.ack()
 			continue
 		}
 		try {
-			await deliverWhatsNewConsentOutboxRow({
+			await deliverMarketingConsentOutboxRow({
 				env,
 				outboxId: message.outboxId,
 				waitUntil: (promise) => ctx.waitUntil(promise),
 			})
 			queueMessage.ack()
 		} catch (error) {
-			console.error('whats-new-consent-outbox-queue-processing-failed', {
+			console.error('marketing-consent-outbox-queue-processing-failed', {
 				queueMessageId: queueMessage.id,
 				outboxId: message.outboxId,
 				error,
