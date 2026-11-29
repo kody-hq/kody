@@ -361,25 +361,25 @@ test('in-write storage check bounds concurrent writes to one bucket', async () =
 	expect(limit - seededBytes - room + estimatedBytes).toBeLessThanOrEqual(limit)
 })
 
-test('a StorageRunner without an RPC method is detected by the runtime error', () => {
-	// The message workerd gives a caller whose Durable Object predates the
-	// method. Calling a missing method on a test stub would also print an
-	// `uncaught exception` from the callee.
-	const error = new TypeError(
-		'The RPC receiver does not implement the method "sqlQueryWithinLimit".',
-	)
-	expect(isMissingStorageRunnerMethodError(error, 'sqlQueryWithinLimit')).toBe(
-		true,
-	)
-	expect(isMissingStorageRunnerMethodError(error, 'setValueWithinLimit')).toBe(
-		false,
+test('a StorageRunner without an RPC method is detected before it runs', async () => {
+	await ensureStorageRunnerTestSchema()
+	// workerd logs this rejection as an `uncaught exception` on the callee. The
+	// real runtime error is what the predicate must recognize, so the call
+	// stays real and that one log line is expected.
+	const stub = storageRunnerStub(
+		'user-123',
+		createExecuteStorageId(),
+	) as unknown as {
+		notARealStorageMethod: () => Promise<unknown>
+	}
+	const error = await stub.notARealStorageMethod().then(
+		() => null,
+		(thrown: unknown) => thrown,
 	)
 	expect(
-		isMissingStorageRunnerMethodError(
-			new Error('sqlQueryWithinLimit failed'),
-			'sqlQueryWithinLimit',
-		),
-	).toBe(false)
+		isMissingStorageRunnerMethodError(error, 'notARealStorageMethod'),
+	).toBe(true)
+	expect(isMissingStorageRunnerMethodError(error, 'otherMethod')).toBe(false)
 })
 
 test('storage runner storage byte entitlement aggregates only inventoried user buckets', async () => {
