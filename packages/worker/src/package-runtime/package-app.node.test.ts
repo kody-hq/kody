@@ -93,15 +93,16 @@ const packageAppRuntimeMock = vi.hoisted(() => ({
 				typeof PackageInvocationsService.createRunPackageEventTools
 			>[0],
 		) => ({
-			dispatch: async (input: unknown, emittingPackageId: string | null) => {
-				packageAppRuntimeMock.packageEventDispatches.push({
-					runPackageContext: options.runPackageContext,
-					loadedPackageIds: [...options.loadedPackageIds],
-					input,
-					emittingPackageId,
-				})
-				return { status: 'enqueued' }
-			},
+			dispatch: (input: unknown, emittingPackageId: string | null) =>
+				Effect.sync(() => {
+					packageAppRuntimeMock.packageEventDispatches.push({
+						runPackageContext: options.runPackageContext,
+						loadedPackageIds: [...options.loadedPackageIds],
+						input,
+						emittingPackageId,
+					})
+					return { status: 'enqueued' }
+				}),
 		}),
 	),
 	credentialClientBindingsSeen: [] as Array<string>,
@@ -111,20 +112,22 @@ const packageAppRuntimeMock = vi.hoisted(() => ({
 				input.options.binding,
 			)
 			return {
-				credentialClientOpen: async () => ({
-					ok: true,
-					value: {
-						handle: 'h-from-props',
-						name: 'powersync-jwt',
-						scope: 'org',
-						kind: 'signing',
-						hosts: ['powersync.example'],
-					},
-				}),
-				credentialClientSign: async () => ({
-					ok: true,
-					value: { signature: 'sig-from-props' },
-				}),
+				credentialClientOpen: () =>
+					Effect.succeed({
+						ok: true,
+						value: {
+							handle: 'h-from-props',
+							name: 'powersync-jwt',
+							scope: 'org',
+							kind: 'signing',
+							hosts: ['powersync.example'],
+						},
+					}),
+				credentialClientSign: () =>
+					Effect.succeed({
+						ok: true,
+						value: { signature: 'sig-from-props' },
+					}),
 			}
 		},
 	),
@@ -191,11 +194,11 @@ vi.mock('./published-bundle-artifacts.ts', async () => {
 	return {
 		...actual,
 		loadPublishedBundleArtifactByIdentity: (...args: Array<unknown>) =>
-			Effect.sync(() =>
+			effectFromMock(
 				packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity(...args),
 			),
 		persistPublishedBundleArtifact: (...args: Array<unknown>) =>
-			Effect.sync(() =>
+			effectFromMock(
 				packageAppRuntimeMock.persistPublishedBundleArtifact(...args),
 			),
 	}
@@ -668,30 +671,32 @@ test('package app runtime bridge credentialClientCall dispatches known tools and
 	vi.spyOn(
 		bridge as unknown as {
 			getCredentialClientTools: () => Effect.Effect<
-				Record<string, (args: unknown) => Promise<unknown>>,
+				Record<string, (args: unknown) => Effect.Effect<unknown>>,
 				unknown
 			>
 		},
 		'getCredentialClientTools',
 	).mockReturnValue(
 		Effect.succeed({
-			[credentialClientToolNames.open]: async (args) => {
-				openArgs.push(args)
-				return {
+			[credentialClientToolNames.open]: (args) =>
+				Effect.sync(() => {
+					openArgs.push(args)
+					return {
+						ok: true,
+						value: {
+							handle: 'h1',
+							name: 'powersync-jwt',
+							scope: 'org',
+							kind: 'signing',
+							hosts: ['powersync.example'],
+						},
+					}
+				}),
+			[credentialClientToolNames.sign]: () =>
+				Effect.succeed({
 					ok: true,
-					value: {
-						handle: 'h1',
-						name: 'powersync-jwt',
-						scope: 'org',
-						kind: 'signing',
-						hosts: ['powersync.example'],
-					},
-				}
-			},
-			[credentialClientToolNames.sign]: async () => ({
-				ok: true,
-				value: { signature: 'sig' },
-			}),
+					value: { signature: 'sig' },
+				}),
 		}),
 	)
 

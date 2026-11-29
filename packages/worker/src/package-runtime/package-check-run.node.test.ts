@@ -112,13 +112,15 @@ function createEnv(upload: unknown | null) {
 			},
 			get: () => ({
 				runIsolatedPackageCheckPrepare: (request: PackageCheckPrepareRequest) =>
-					prepareStagedPackageCheckUpload({ env, request }),
+					runEdge(prepareStagedPackageCheckUpload({ env, request })),
 				// Inside the isolate, checks run in place (no nested isolates).
 				runIsolatedPublishWork: (request: PublishWorkRequest) =>
-					runStagedPublishWorkStep({
-						env: { ...env, REPO_SESSION: undefined } as unknown as Env,
-						request,
-					}),
+					runEdge(
+						runStagedPublishWorkStep({
+							env: { ...env, REPO_SESSION: undefined } as unknown as Env,
+							request,
+						}),
+					),
 				takeLastCheckStep: async () => null,
 			}),
 		},

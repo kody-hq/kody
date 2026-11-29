@@ -15,14 +15,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 }))
 
 vi.mock('#worker/package-registry/source.ts', () =>
-	createSubscriptionDiscoverySourceMocks(
-		vi.fn((...args: Array<unknown>) =>
-			Effect.tryPromise({
-				try: () => mocks.loadPackageManifestBySourceId(...args),
-				catch: (cause) => cause,
-			}),
-		),
-	),
+	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
 )
 
 import {

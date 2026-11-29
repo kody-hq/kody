@@ -273,10 +273,7 @@ vi.mock(
 				...args: Parameters<
 					typeof actual.createPackageAppVisitorPersonalRequest
 				>
-			) =>
-				Effect.sync(() =>
-					mockModule.createPackageAppVisitorPersonalRequest(...args),
-				),
+			) => mockModule.createPackageAppVisitorPersonalRequest(...args),
 		}
 	},
 )
@@ -288,11 +285,9 @@ vi.mock('#worker/package-runtime/published-bundle-artifacts.ts', async () => {
 	return {
 		...actual,
 		loadPublishedBundleArtifactByIdentity: (...args: Array<unknown>) =>
-			Effect.sync(() =>
-				mockModule.loadPublishedBundleArtifactByIdentity(...args),
-			),
+			effectFromMock(mockModule.loadPublishedBundleArtifactByIdentity(...args)),
 		persistPublishedBundleArtifact: (...args: Array<unknown>) =>
-			Effect.sync(() => mockModule.persistPublishedBundleArtifact(...args)),
+			effectFromMock(mockModule.persistPublishedBundleArtifact(...args)),
 	}
 })
 
@@ -642,7 +637,7 @@ test('required executor credentials redirect visitors to consent before serving 
 		]),
 	)
 	mockModule.openCredentialClient.mockReturnValue(
-		Effect.die(
+		Effect.fail(
 			new CredentialClientError({
 				code: 'credential_unbound',
 				message: 'No credential is mapped.',
@@ -685,7 +680,7 @@ test('required executor consent redirect identifies the app on a user-subdomain 
 		]),
 	)
 	mockModule.openCredentialClient.mockReturnValue(
-		Effect.die(
+		Effect.fail(
 			new CredentialClientError({
 				code: 'credential_unbound',
 				message: 'No credential is mapped.',
@@ -825,7 +820,7 @@ test('an agent visit gets the consent link, or a profile grant error when the ne
 		await serveHelloWorld({ dispatch: { agent: true }, profileId: 'profile-1' })
 
 	// Nothing usable is mapped even for the person: they must consent again.
-	mockModule.openCredentialClient.mockReturnValue(Effect.die(unbound))
+	mockModule.openCredentialClient.mockReturnValue(Effect.fail(unbound))
 	const consent = await serve()
 	expect(consent.status).toBe(403)
 	expect(consent.headers.get('X-Kody-Visitor-Consent')).toBe('required')
@@ -837,7 +832,7 @@ test('an agent visit gets the consent link, or a profile grant error when the ne
 
 	// The need opens for the person, so only the profile lacks the credential.
 	mockModule.openCredentialClient.mockReset()
-	mockModule.openCredentialClient.mockReturnValueOnce(Effect.die(unbound))
+	mockModule.openCredentialClient.mockReturnValueOnce(Effect.fail(unbound))
 	mockModule.openCredentialClient.mockReturnValue(Effect.succeed({} as never))
 	mockModule.createPackageAppVisitorPersonalRequest.mockClear()
 	const denied = await serve()
@@ -877,7 +872,7 @@ test('required executor credential failures do not redirect non-GET requests', a
 		]),
 	)
 	mockModule.openCredentialClient.mockReturnValue(
-		Effect.die(
+		Effect.fail(
 			new CredentialClientError({
 				code: 'credential_unbound',
 				message: 'No credential is mapped.',

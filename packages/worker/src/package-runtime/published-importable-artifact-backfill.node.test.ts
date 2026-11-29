@@ -28,9 +28,9 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 
 vi.mock('./published-bundle-artifacts.ts', () => ({
 	isPublishedPackageArtifactBuiltForCommit: (...args: Array<unknown>) =>
-		Effect.sync(() => mocks.isPublishedPackageArtifactBuiltForCommit(...args)),
+		effectFromMock(mocks.isPublishedPackageArtifactBuiltForCommit(...args)),
 	loadPublishedBundleArtifactsForPackageTargets: (...args: Array<unknown>) =>
-		Effect.sync(() =>
+		effectFromMock(
 			mocks.loadPublishedBundleArtifactsForPackageTargets(...args),
 		),
 	publishedBundleArtifactForPackageTarget: (...args: Array<unknown>) =>

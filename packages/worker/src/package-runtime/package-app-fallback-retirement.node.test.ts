@@ -50,7 +50,10 @@ vi.mock('./package-app-authority.ts', async (importOriginal) => {
 				email: 'publisher@example.com',
 				username: 'publisher',
 				displayName: 'Publisher',
-				request: { org: { slug: 'publisher-org' } },
+				request: {
+					org: { slug: 'publisher-org' },
+					credential: { profileId: null },
+				},
 			}),
 	}
 })
@@ -328,9 +331,11 @@ test('an allowance covers exactly its capabilities for this published version, a
 
 test('__kodyIntegrationRuntimeConfig is internal: no declaration, no fallback, no rejection', async () => {
 	const t = await setup()
-	readConfig.mockResolvedValue({
-		integration: { name: 'github', apiBaseUrl: null, requiredHosts: [] },
-	})
+	readConfig.mockReturnValue(
+		Effect.succeed({
+			integration: { name: 'github', apiBaseUrl: null, requiredHosts: [] },
+		}),
+	)
 	const app = t.bridgeFor({
 		ownerOrgId: t.publisher.orgId,
 		orgSlug: 'publisher',

@@ -202,8 +202,8 @@ test('Use grant: grantee bound to owner org resolves and execute looks up that o
 	vi.spyOn(mcpExecutor, 'createExecuteExecutor').mockImplementation(
 		() =>
 			({
-				async execute() {
-					return { result: { pong: true }, logs: [] }
+				execute() {
+					return Effect.succeed({ result: { pong: true }, logs: [] })
 				},
 			}) as never,
 	)
