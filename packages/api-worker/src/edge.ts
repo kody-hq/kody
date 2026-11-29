@@ -171,7 +171,8 @@ function buildForwardHeaders(
 		// Local package Wasm grant; origin verifies it per hash.
 		'Kody-Package-Wasm-Grant',
 		// Module kinds the CLI can load. Public, unlike other X-Kody-* headers:
-		// it only narrows what origin sends back.
+		// it picks which module kinds origin may return, never what the
+		// caller may read.
 		'X-Kody-Client-Capabilities',
 		...extraNames,
 	]) {
