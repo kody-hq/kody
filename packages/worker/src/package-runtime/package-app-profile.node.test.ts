@@ -303,6 +303,21 @@ test('publishing the live commit again reconciles once an unattributed publish f
 	expect(await packageAppProfileIsCurrent(input)).toBe(false)
 })
 
+test('with profiles off, publishing the live commit as someone else moves the app to them', async () => {
+	const t = await setup()
+	savedApp.hasApp = true
+	flag.off.add(t.member)
+	flag.off.add(t.owner)
+	await t.publishAs(t.member)
+	const input = { db: t.db, scope: t.scope, commit: 'commit-1' }
+	expect(
+		await packageAppProfileIsCurrent({ ...input, personId: t.member }),
+	).toBe(true)
+	expect(
+		await packageAppProfileIsCurrent({ ...input, personId: t.owner }),
+	).toBe(false)
+})
+
 test('with no known publisher a team app fails closed', async () => {
 	const t = await setup()
 	expect(await t.runsAs()).toMatchObject({

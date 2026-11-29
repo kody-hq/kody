@@ -1,10 +1,11 @@
 /**
  * Who a package app acts as (ADRs 0068 and 0104).
  *
- * With profiles enabled, the app acts as its publisher's derived profile.
- * Otherwise it acts as the owner's pick, the publisher, or the personal org
- * owner, in that order. The cached resolver checks for a live account and an
- * org role. Missing authority returns an owner-facing error.
+ * The app acts as its last publisher: through their derived profile with
+ * profiles enabled, or directly otherwise. Nobody picks someone else. With no
+ * known publisher, a personal-org app acts as the org owner. The cached
+ * resolver checks for a live account and an org role. Missing authority
+ * returns an owner-facing error.
  */
 import {
 	personIdFromStored,
@@ -293,7 +294,7 @@ async function resolveRunsAs(
 	}
 }
 
-/** Record who published the app; the app acts as them. */
+/** Record who published the app. Publishing as someone else moves the app to them. */
 export async function recordPackageAppPublisher(input: {
 	db: D1Database
 	scope: PackageAppAuthorityScope
@@ -569,10 +570,10 @@ export async function resolvePackageAppPublishingPerson(input: {
 }
 
 /**
- * False when publishing `commit` again must reconcile the app's profile:
- * profiles are on for the person behind the publish, and they are not the
- * recorded publisher, the app has no ready profile for them, or the grants
- * `commit` needs were never recorded.
+ * False when publishing `commit` again must record a new publisher or
+ * reconcile the app's profile: the person behind the publish is not the
+ * recorded publisher, or profiles are on for them and the app has no ready
+ * profile for them or the grants `commit` needs were never recorded.
  */
 export async function packageAppProfileIsCurrent(input: {
 	db: D1Database
@@ -581,12 +582,7 @@ export async function packageAppProfileIsCurrent(input: {
 	commit: string
 }) {
 	const publisherId = await resolvePackageAppPublishingPerson(input)
-	if (
-		!publisherId ||
-		!(await isProfilesEnabledFor(input.db, publisherId, input.scope.orgId))
-	) {
-		return true
-	}
+	if (!publisherId) return true
 	const saved = await getSavedPackageById(input.db, {
 		userId: input.scope.orgId,
 		packageId: input.scope.packageId,
@@ -604,6 +600,9 @@ export async function packageAppProfileIsCurrent(input: {
 			profile_grants_commit: string | null
 		}>()
 	if (recorded?.published_by_person_id !== publisherId) return false
+	if (!(await isProfilesEnabledFor(input.db, publisherId, input.scope.orgId))) {
+		return true
+	}
 	// Grants this commit needs were never reconciled, such as a site role.
 	if (recorded.profile_grants_commit !== input.commit) return false
 	const profile = await loadPackageAppProfile({
