@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -79,10 +80,10 @@ const mockModule = vi.hoisted(() => ({
 	loadPackageSourceBySourceId: vi.fn(),
 	loadRelevantMemoriesForTool: vi.fn<
 		typeof MemoryToolContext.loadRelevantMemoriesForTool
-	>(async () => null),
+	>(() => Effect.succeed(null)),
 	acknowledgeToolMemories: vi.fn<
 		typeof MemoryToolContext.acknowledgeToolMemories
-	>(async () => undefined),
+	>(() => Effect.void),
 	searchCommunityListings: vi.fn<
 		typeof CommunityService.searchCommunityListings
 	>(async () => []),
@@ -91,7 +92,7 @@ const mockModule = vi.hoisted(() => ({
 	>(async () => []),
 	buildOnboardingSearchNotice: vi.fn<
 		typeof OnboardingNotice.buildOnboardingSearchNotice
-	>(async () => null),
+	>(() => Effect.succeed(null)),
 }))
 
 vi.mock('#mcp/capabilities/registry.ts', () => ({
@@ -353,12 +354,14 @@ function memorySummary(
 }
 
 test('search tool returns compact query markdown while preserving structured auxiliary detail', async () => {
-	mockModule.loadRelevantMemoriesForTool.mockResolvedValueOnce({
-		...memorySummary('memory-1', 'Prefers compact search results.', {
-			subject: 'Verbose memory subject',
-			details: 'Long memory details should stay out of the text response.',
+	mockModule.loadRelevantMemoriesForTool.mockReturnValueOnce(
+		Effect.succeed({
+			...memorySummary('memory-1', 'Prefers compact search results.', {
+				subject: 'Verbose memory subject',
+				details: 'Long memory details should stay out of the text response.',
+			}),
 		}),
-	})
+	)
 	const handler = await getSearchHandler()
 
 	const successResponse = await handler({
@@ -486,7 +489,7 @@ test('ranked search returns results without waiting the full onboarding notice w
 	vi.clearAllMocks()
 	consoleWarn.mockImplementation(() => {})
 	mockModule.buildOnboardingSearchNotice.mockImplementationOnce(
-		() => new Promise(() => {}),
+		() => Effect.never,
 	)
 	const handler = await getSearchHandler()
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -937,7 +940,9 @@ test('search tool memory enrichment: structured context, timeout, and rejection 
 	consoleWarn.mockImplementation(() => {})
 	const summary = memorySummary('memory-1', 'Prefers compact search results')
 
-	mockModule.loadRelevantMemoriesForTool.mockResolvedValueOnce(summary)
+	mockModule.loadRelevantMemoriesForTool.mockReturnValueOnce(
+		Effect.succeed(summary),
+	)
 	const handler = await getSearchHandler()
 	const structuredContextResult = await handler({
 		query: 'search docs',
@@ -955,14 +960,10 @@ test('search tool memory enrichment: structured context, timeout, and rejection 
 	])
 
 	mockModule.loadRelevantMemoriesForTool.mockClear()
-	mockModule.loadRelevantMemoriesForTool.mockImplementationOnce(
-		() =>
-			new Promise((resolve) => {
-				setTimeout(
-					() => resolve(summary),
-					SEARCH_MEMORY_ENRICHMENT_BUDGET_MS + 250,
-				)
-			}),
+	mockModule.loadRelevantMemoriesForTool.mockImplementationOnce(() =>
+		Effect.sleep(SEARCH_MEMORY_ENRICHMENT_BUDGET_MS + 250).pipe(
+			Effect.as(summary),
+		),
 	)
 	const timedOutResult = resultOf(
 		await handler({
@@ -993,8 +994,8 @@ test('search tool memory enrichment: structured context, timeout, and rejection 
 	}
 	process.on('unhandledRejection', onUnhandled)
 	try {
-		mockModule.loadRelevantMemoriesForTool.mockRejectedValueOnce(
-			new Error('memory store unavailable'),
+		mockModule.loadRelevantMemoriesForTool.mockReturnValueOnce(
+			Effect.fail(new Error('memory store unavailable')),
 		)
 		const rejectedResult = resultOf(
 			await handler({
@@ -1026,10 +1027,12 @@ test('search reserves maxResponseSize for memories and still enriches from memor
 		'Never send email unless that exact message is requested. '
 			.repeat(40)
 			.trim()
-	mockModule.loadRelevantMemoriesForTool.mockResolvedValue(
-		memorySummary('memory-draft-only', longSummary, {
-			details: 'Long details must stay out of the reserved memory block.',
-		}) as never,
+	mockModule.loadRelevantMemoriesForTool.mockReturnValue(
+		Effect.succeed(
+			memorySummary('memory-draft-only', longSummary, {
+				details: 'Long details must stay out of the reserved memory block.',
+			}) as never,
+		),
 	)
 	const handler = await getSearchHandler()
 

@@ -1,3 +1,11 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { listingAheadSearchNotice } from '#universal/community-listing-ahead.ts'
@@ -301,14 +309,14 @@ function collectPackageExportCandidates(input: {
  * Queries Vectorize for this user's `package_{id}` vectors with
  * `{ kind: 'package', userId }`. Returns null when unavailable.
  */
-async function queryPackageVectorScores(input: {
+const queryPackageVectorScores = Effect.fnUntraced(function* (input: {
 	env: Env
 	query: string
 	rows: Array<PackageSearchRow>
 	userId: OwnerId
 	limit: number
 	queryVector?: ReadonlyArray<number>
-}): Promise<Map<string, number> | null> {
+}): Effect.fn.Return<Map<string, number> | null, unknown> {
 	const index = getCapabilityVectorIndex(input.env)
 	if (!index || !input.userId) return null
 	const recordIdByVectorId = new Map(
@@ -318,18 +326,25 @@ async function queryPackageVectorScores(input: {
 	)
 	const queryVector = [
 		...(input.queryVector ??
-			(await embedTextForVectorize(input.env, input.query))),
+			(yield* legacy('embedTextForVectorize.packageSearch', () =>
+				embedTextForVectorize(input.env, input.query),
+			))),
 	]
 	const topK = Math.min(Math.max(input.rows.length, input.limit * 5), 100)
-	const vectorMatches = await index.query(queryVector, {
-		topK,
-		namespace: userVectorNamespace(input.userId),
-		returnMetadata: 'none',
-		filter: {
-			kind: { $eq: 'package' },
-			userId: { $eq: input.userId },
-		},
-	})
+	const vectorMatches = yield* outbound(
+		'vectorize.packageSearch',
+		() =>
+			index.query(queryVector, {
+				topK,
+				namespace: userVectorNamespace(input.userId),
+				returnMetadata: 'none',
+				filter: {
+					kind: { $eq: 'package' },
+					userId: { $eq: input.userId },
+				},
+			}),
+		{ timeout: 'Infinity' },
+	).pipe(Effect.mapError(outboundCause))
 	const scores = new Map<string, number>()
 	for (const match of vectorMatches.matches) {
 		if (typeof match.id !== 'string') continue
@@ -338,7 +353,7 @@ async function queryPackageVectorScores(input: {
 		scores.set(recordId, match.score)
 	}
 	return scores
-}
+})
 
 export const packageSearchEntityPlugin = {
 	type: 'package',
@@ -383,7 +398,7 @@ export const packageSearchEntityPlugin = {
 			}
 		})
 	},
-	async buildCandidates(input) {
+	buildCandidates: Effect.fn('mcp.buildPackageCandidates')(function* (input) {
 		const rows = input.optionalRows.packageRows
 		if (rows.length === 0) return []
 		// Fail closed in every mode: no userId, and foreign rows never enter
@@ -401,8 +416,8 @@ export const packageSearchEntityPlugin = {
 		const meaningfulTokens = extractMeaningfulSearchTokens(input.query)
 		let vectorScoresByRecordId: Map<string, number> | null = null
 		if (!input.offline && input.userId) {
-			try {
-				vectorScoresByRecordId = await queryPackageVectorScores({
+			const scored = yield* Effect.exit(
+				queryPackageVectorScores({
 					env: input.env,
 					query: input.query,
 					rows,
@@ -411,8 +426,11 @@ export const packageSearchEntityPlugin = {
 					...(input.sharedQueryVector
 						? { queryVector: input.sharedQueryVector }
 						: {}),
-				})
-			} catch (error) {
+				}),
+			)
+			if (Exit.isSuccess(scored)) vectorScoresByRecordId = scored.value
+			else {
+				const error = Cause.squash(scored.cause)
 				console.warn(
 					JSON.stringify({
 						message: 'package vector query failed, using lexical ranking',
@@ -581,29 +599,36 @@ export const packageSearchEntityPlugin = {
 				(left, right) => right.scoreComponents.base - left.scoreComponents.base,
 			)
 			.slice(0, hydrateBudget)
-		await Promise.all(
-			hydrateTargets.map(async (candidate) => {
+		yield* Effect.forEach(
+			hydrateTargets,
+			Effect.fnUntraced(function* (candidate) {
 				if (candidate.match.type !== 'package') return
 				if ((candidate.match.actionMatches?.length ?? 0) > 0) return
 				const row = rowsByRecordId.get(candidate.match.packageId)
 				if (!row?.hydrate) return
-				try {
-					const hydrated = await row.hydrate()
-					row.projection = hydrated.projection
-					row.readmeSnippet = hydrated.readmeSnippet
-					candidate.match.readmeSnippet = hydrated.readmeSnippet
-					candidate.match.actionMatches = buildPackageActionMatches({
-						query: input.query,
-						meaningfulTokens,
-						exports: hydrated.projection.exports,
-						parentIdentityFields: buildPackageExportParentIdentityFields({
-							kodyId: row.record.kodyId,
-							name: row.record.name,
-							tags: row.record.tags,
-						}),
-						limit: 3,
-					})
-				} catch (error) {
+				const hydrate = row.hydrate
+				const match = candidate.match
+				const exit = yield* Effect.exit(
+					Effect.gen(function* () {
+						const hydrated = yield* hydrate()
+						row.projection = hydrated.projection
+						row.readmeSnippet = hydrated.readmeSnippet
+						match.readmeSnippet = hydrated.readmeSnippet
+						match.actionMatches = buildPackageActionMatches({
+							query: input.query,
+							meaningfulTokens,
+							exports: hydrated.projection.exports,
+							parentIdentityFields: buildPackageExportParentIdentityFields({
+								kodyId: row.record.kodyId,
+								name: row.record.name,
+								tags: row.record.tags,
+							}),
+							limit: 3,
+						})
+					}),
+				)
+				if (Exit.isFailure(exit)) {
+					const error = Cause.squash(exit.cause)
 					console.warn(
 						JSON.stringify({
 							message:
@@ -614,6 +639,7 @@ export const packageSearchEntityPlugin = {
 					)
 				}
 			}),
+			{ concurrency: 'unbounded', discard: true },
 		)
 
 		const exportCandidates = collectPackageExportCandidates({
@@ -623,7 +649,7 @@ export const packageSearchEntityPlugin = {
 			meaningfulTokens,
 		})
 		return [...packageCandidates, ...exportCandidates]
-	},
+	}),
 	formatSlimMatch({ match, baseUrl, packageAppBaseUrl, username }) {
 		const rootImportUsage = buildPackageRootImportUsage(match.name)
 		const actionMatches = (match.actionMatches ?? []).map((actionMatch) => {
@@ -899,11 +925,13 @@ export const packageSearchEntityPlugin = {
 	},
 } satisfies SearchEntityPlugin<'package'>
 
-export async function hydrateTopPackageMatches(input: {
+export const hydrateTopPackageMatches = Effect.fn(
+	'mcp.hydrateTopPackageMatches',
+)(function* (input: {
 	query: string
 	matches: Array<SearchMatch>
 	rows: Array<PackageSearchRow>
-}): Promise<void> {
+}): Effect.fn.Return<void> {
 	const rowsByRecordId = new Map(
 		input.rows.map((row) => [row.record.id, row] as const),
 	)
@@ -912,44 +940,50 @@ export async function hydrateTopPackageMatches(input: {
 	)
 	if (packageMatches.length === 0) return
 	const meaningfulTokens = extractMeaningfulSearchTokens(input.query)
-	await Promise.all(
-		packageMatches.map(async (match) => {
+	yield* Effect.forEach(
+		packageMatches,
+		Effect.fnUntraced(function* (match) {
 			const row = rowsByRecordId.get(match.packageId)
 			if (!row?.hydrate) return
-			try {
-				const hydrated = await row.hydrate()
-				match.readmeSnippet = hydrated.readmeSnippet
-				const actionMatches = buildPackageActionMatches({
-					query: input.query,
-					meaningfulTokens,
-					exports: hydrated.projection.exports,
-					parentIdentityFields: buildPackageExportParentIdentityFields({
-						kodyId: row.record.kodyId,
-						name: row.record.name,
-						tags: row.record.tags,
-					}),
-					limit: match.exportSubpath ? undefined : 3,
-				})
-				// Export-focused ranked hits must keep actionMatches aligned with
-				// exportSubpath. Replacing with the full nested-display list would
-				// let list/slim formatting pair the wrong usage with the entity ref.
-				if (match.exportSubpath) {
-					const focused =
-						findPackageExportByFragment(actionMatches, match.exportSubpath) ??
-						null
-					match.actionMatches = focused
-						? [focused]
-						: (match.actionMatches ?? []).filter(
-								(actionMatch) =>
-									findPackageExportByFragment(
-										[actionMatch],
-										match.exportSubpath!,
-									) != null,
-							)
-					return
-				}
-				match.actionMatches = actionMatches
-			} catch (error) {
+			const hydrate = row.hydrate
+			const exit = yield* Effect.exit(
+				Effect.gen(function* () {
+					const hydrated = yield* hydrate()
+					match.readmeSnippet = hydrated.readmeSnippet
+					const actionMatches = buildPackageActionMatches({
+						query: input.query,
+						meaningfulTokens,
+						exports: hydrated.projection.exports,
+						parentIdentityFields: buildPackageExportParentIdentityFields({
+							kodyId: row.record.kodyId,
+							name: row.record.name,
+							tags: row.record.tags,
+						}),
+						limit: match.exportSubpath ? undefined : 3,
+					})
+					// Export-focused ranked hits must keep actionMatches aligned with
+					// exportSubpath. Replacing with the full nested-display list would
+					// let list/slim formatting pair the wrong usage with the entity ref.
+					if (match.exportSubpath) {
+						const focused =
+							findPackageExportByFragment(actionMatches, match.exportSubpath) ??
+							null
+						match.actionMatches = focused
+							? [focused]
+							: (match.actionMatches ?? []).filter(
+									(actionMatch) =>
+										findPackageExportByFragment(
+											[actionMatch],
+											match.exportSubpath!,
+										) != null,
+								)
+						return
+					}
+					match.actionMatches = actionMatches
+				}),
+			)
+			if (Exit.isFailure(exit)) {
+				const error = Cause.squash(exit.cause)
 				console.warn(
 					JSON.stringify({
 						message: 'package search match hydration failed',
@@ -959,5 +993,6 @@ export async function hydrateTopPackageMatches(input: {
 				)
 			}
 		}),
+		{ concurrency: 'unbounded', discard: true },
 	)
-}
+})

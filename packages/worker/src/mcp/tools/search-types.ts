@@ -1,3 +1,4 @@
+import type * as Effect from 'effect/Effect'
 import type { searchCapabilities } from '#mcp/capabilities/capability-search.ts'
 import type { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
 import type { SecretSearchRow } from '#mcp/secrets/types.ts'
@@ -20,10 +21,13 @@ export type PackageSearchRow = {
 	listingAhead: boolean | null
 	projection: PackageSearchProjection
 	readmeSnippet?: PackageReadmeSnippet | null
-	hydrate?: () => Promise<{
-		projection: PackageSearchProjection
-		readmeSnippet: PackageReadmeSnippet | null
-	}>
+	hydrate?: () => Effect.Effect<
+		{
+			projection: PackageSearchProjection
+			readmeSnippet: PackageReadmeSnippet | null
+		},
+		unknown
+	>
 }
 
 export type OptionalSearchRowsResult = {

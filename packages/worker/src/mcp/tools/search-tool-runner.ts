@@ -1,3 +1,9 @@
+// effect-edge: session analytics and Sentry callbacks
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { observeSessionToolCall } from '#worker/session-analytics/record.ts'
 import { attachGuestResultBlock } from '#worker/guest/guest-result-block.ts'
 import { recordSkillFileRead } from '#worker/package-registry/skill-read-events.ts'
@@ -41,10 +47,7 @@ import {
 import { resolveEntityDetail } from './search-detail.ts'
 import { buildEntityBatchResponse } from './search-entity-batch.ts'
 import { buildRecommendedNextStep } from './search-descriptors.ts'
-import {
-	executeSearchList,
-	type SearchListExecutionResult,
-} from './search-execution.ts'
+import { executeSearchList } from './search-execution.ts'
 import {
 	formatEntityDetailMarkdown,
 	formatSearchMarkdown,
@@ -118,7 +121,7 @@ function resolveListGuidance(input: {
 	})
 }
 
-async function stampFirstSearchIfAuthenticated(
+const stampFirstSearchIfAuthenticated = Effect.fnUntraced(function* (
 	env: Env,
 	userId: OwnerId | null,
 ) {
@@ -128,14 +131,18 @@ async function stampFirstSearchIfAuthenticated(
 	// Await the write. List-mode search builds the leftover-steps notice in
 	// the same request, and waitUntil would leave first_search_at unset so
 	// the notice still says Step 2 is left after this search completed it.
-	try {
-		await stampFirstSearch(db, { stableUserId: userId }, env)
-	} catch (error: unknown) {
-		console.warn('activation-stamp-search-failed', error)
-	}
-}
+	yield* legacy('stampFirstSearch', () =>
+		stampFirstSearch(db, { stableUserId: userId }, env),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn('activation-stamp-search-failed', error)
+			}),
+		),
+	)
+})
 
-export async function runSearchTool(
+export const runSearchTool = Effect.fn('mcp.runSearchTool')(function* (
 	input: Omit<
 		Parameters<typeof runSearchToolWithoutGuestBlock>[0],
 		'observed'
@@ -145,8 +152,8 @@ export async function runSearchTool(
 	},
 ) {
 	const observed: { searchTask: string | null } = { searchTask: null }
-	return await attachGuestResultBlock(
-		await observeSessionToolCall({
+	const result = yield* legacy('observeSessionToolCall.search', () =>
+		observeSessionToolCall({
 			env: input.env,
 			callerContext: input.callerContext,
 			tool: 'search',
@@ -154,13 +161,19 @@ export async function runSearchTool(
 			memoryContext: input.args.memoryContext,
 			waitUntil: input.waitUntil,
 			searchTask: () => observed.searchTask,
-			run: () => runSearchToolWithoutGuestBlock({ ...input, observed }),
+			run: () =>
+				runEdge(runSearchToolWithoutGuestBlock({ ...input, observed })),
 		}),
-		{ env: input.env, callerContext: input.callerContext },
 	)
-}
+	return yield* legacy('attachGuestResultBlock.search', () =>
+		attachGuestResultBlock(result, {
+			env: input.env,
+			callerContext: input.callerContext,
+		}),
+	)
+})
 
-async function runSearchToolWithoutGuestBlock(input: {
+const runSearchToolWithoutGuestBlock = Effect.fnUntraced(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
 	args: SearchToolArgs
@@ -251,10 +264,10 @@ async function runSearchToolWithoutGuestBlock(input: {
 		})
 	}
 
-	const searchSpan = async (signal: AbortSignal) => {
+	const searchSpan = Effect.fnUntraced(function* (signal: AbortSignal) {
 		const query = trimmedQuery
 		if (!args.entity) {
-			const execution = await executeSearchList({
+			const execution = yield* executeSearchList({
 				env: env,
 				callerContext,
 				conversationId,
@@ -271,9 +284,9 @@ async function runSearchToolWithoutGuestBlock(input: {
 			username = execution.username
 			warnings = execution.warnings
 			Object.assign(endToEndPhaseTimings, execution.phaseTimings)
-			signal.throwIfAborted()
+			if (signal.aborted) return yield* Effect.fail(signal.reason)
 			const stampStart = performance.now()
-			await stampFirstSearchIfAuthenticated(env, personOwnerId)
+			yield* stampFirstSearchIfAuthenticated(env, personOwnerId)
 			endToEndPhaseTimings.firstSearchStampMs = elapsedMs(stampStart)
 			const structuredWarnings = [...warnings]
 			const onboardingStart = performance.now()
@@ -288,13 +301,14 @@ async function runSearchToolWithoutGuestBlock(input: {
 					: null
 			const withinNoticeCooldown =
 				onboardingNoticeLastShownAtMs !== null &&
-				Date.now() - onboardingNoticeLastShownAtMs < onboardingNoticeCooldownMs
+				(yield* Clock.currentTimeMillis) - onboardingNoticeLastShownAtMs <
+					onboardingNoticeCooldownMs
 			const considerOnboardingNotice =
 				personOwnerId !== null &&
 				!withinNoticeCooldown &&
 				!onboardingNoticeConversationIds.includes(conversationId)
 			if (considerOnboardingNotice) {
-				const settlement = await settleWithBudget(
+				const settlement = yield* settleWithBudget(
 					buildOnboardingSearchNotice({
 						env,
 						userId: personalOrgOwnerId ?? personOwnerId,
@@ -306,7 +320,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 				if (settlement.timedOut) {
 					endToEndPhaseTimings.onboardingNoticeTimedOut = true
 				}
-				signal.throwIfAborted()
+				if (signal.aborted) return yield* Effect.fail(signal.reason)
 				if (settlement.ok && settlement.value) {
 					structuredWarnings.push(settlement.value)
 					if (typeof statefulAgent.setState === 'function') {
@@ -316,7 +330,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 								...onboardingNoticeConversationIds,
 								conversationId,
 							].slice(-maxOnboardingNoticeConversationIds),
-							onboardingNoticeLastShownAtMs: Date.now(),
+							onboardingNoticeLastShownAtMs: yield* Clock.currentTimeMillis,
 						})
 					}
 				}
@@ -334,14 +348,16 @@ async function runSearchToolWithoutGuestBlock(input: {
 			let waitingMarkdown: string | null = null
 			let waitingStructured: ReturnType<typeof toSearchWaitingStructured> = null
 			if (shouldInjectWaiting && callerUserId) {
-				try {
-					const waiting = await settleWithBudget(
-						deriveWaitingItemsForStableUser({
-							env: env,
-							personId: callerUserId,
-							orgId: callerContext.request?.org.id ?? null,
-							email: callerContext.user?.email ?? '',
-						}),
+				yield* Effect.gen(function* () {
+					const waiting = yield* settleWithBudget(
+						legacy('deriveWaitingItemsForStableUser.search', () =>
+							deriveWaitingItemsForStableUser({
+								env: env,
+								personId: callerUserId,
+								orgId: callerContext.request?.org.id ?? null,
+								email: callerContext.user?.email ?? '',
+							}),
+						),
 						SEARCH_WAITING_ITEMS_BUDGET_MS,
 					)
 					if (waiting.timedOut) endToEndPhaseTimings.waitingItemsTimedOut = true
@@ -356,24 +372,36 @@ async function runSearchToolWithoutGuestBlock(input: {
 							origin,
 						})
 					}
-				} catch {
-					waitingMarkdown = null
-					waitingStructured = null
-				}
+				}).pipe(
+					Effect.catchCause(() =>
+						Effect.sync(() => {
+							waitingMarkdown = null
+							waitingStructured = null
+						}),
+					),
+				)
 			}
 			endToEndPhaseTimings.waitingItemsMs = elapsedMs(waitingStart)
 			let appStartersMarkdown: string | null = null
 			let appStartersStructured: SearchAppStartersStructured | null = null
 			if (!domainFilter && isAppCreationSearchQuery(trimmedQuery)) {
 				const appStartersStart = performance.now()
-				const recommended = await listRecommendedAppStarters(env, {
-					budgetMs: SEARCH_APP_STARTERS_BUDGET_MS,
-				}).catch((error: unknown) => {
-					// Search still links the guide, without starter recommendations.
-					// Permanent: starter reads can fail and search must still answer.
-					console.error('search-app-starters-failed', error)
-					return []
-				})
+				const recommended = yield* legacy(
+					'listRecommendedAppStarters.search',
+					() =>
+						listRecommendedAppStarters(env, {
+							budgetMs: SEARCH_APP_STARTERS_BUDGET_MS,
+						}),
+				).pipe(
+					Effect.catch((error) =>
+						Effect.sync(() => {
+							// Search still links the guide, without starter recommendations.
+							// Permanent: starter reads can fail and search must still answer.
+							console.error('search-app-starters-failed', error)
+							return []
+						}),
+					),
+				)
 				appStartersMarkdown = formatSearchAppStartersMarkdown(recommended)
 				appStartersStructured = toSearchAppStartersStructured(recommended)
 				endToEndPhaseTimings.appStartersMs = elapsedMs(appStartersStart)
@@ -396,63 +424,66 @@ async function runSearchToolWithoutGuestBlock(input: {
 			callerContext.request?.org.id !== personalOrgOwnerId
 		username = boundToTeamOrg
 			? boundOrgSlug
-			: await resolvePublicUsername({
-					db: env.APP_DB,
-					username: callerContext.user?.username ?? null,
-					email: callerContext.user?.email ?? null,
-				})
+			: yield* legacy('resolvePublicUsername.searchDetail', () =>
+					resolvePublicUsername({
+						db: env.APP_DB,
+						username: callerContext.user?.username ?? null,
+						email: callerContext.user?.email ?? null,
+					}),
+				)
 		endToEndPhaseTimings.usernameLookupMs = elapsedMs(usernameStart)
 		const rowAndRegistryLoadStart = performance.now()
-		const rowsPromise = loadSearchRowsAndRegistry({
+		const searchRows = yield* loadSearchRowsAndRegistry({
 			env: env,
 			callerContext,
 			userId,
 			includeHiddenPackages,
-		}).then((rows) => {
-			endToEndPhaseTimings.rowAndRegistryLoadMs = elapsedMs(
-				rowAndRegistryLoadStart,
-			)
-			return rows
 		})
-		const searchRows = await rowsPromise
+		endToEndPhaseTimings.rowAndRegistryLoadMs = elapsedMs(
+			rowAndRegistryLoadStart,
+		)
 		warnings = searchRows.warnings
-		signal.throwIfAborted()
+		if (signal.aborted) return yield* Effect.fail(signal.reason)
 
 		if (Array.isArray(args.entity)) {
 			const entityResolveStart = performance.now()
-			const batchResults = await Promise.all(
-				args.entity.map(async (entityRef) => {
-					try {
-						const detail = await resolveEntityDetail({
-							agent: agent as McpRegistrationAgent,
-							callerContext,
-							userId,
-							username,
-							entity: entityRef,
-							searchRows,
-						})
-						return {
+			const batchResults = yield* Effect.forEach(
+				args.entity,
+				(entityRef) =>
+					resolveEntityDetail({
+						agent: agent as McpRegistrationAgent,
+						callerContext,
+						userId,
+						username,
+						entity: entityRef,
+						searchRows,
+					}).pipe(
+						Effect.map((detail) => ({
 							ok: true as const,
 							entityRef,
 							detail,
-						}
-					} catch (cause) {
-						const error =
-							cause instanceof Error ? cause : new Error(String(cause))
-						return {
-							ok: false as const,
-							entityRef,
-							error: error.message,
-							callerError: isMcpCallerError(cause),
-						}
-					}
-				}),
+						})),
+						Effect.catchCause((failure) =>
+							Effect.sync(() => {
+								const cause = Cause.squash(failure)
+								const error =
+									cause instanceof Error ? cause : new Error(String(cause))
+								return {
+									ok: false as const,
+									entityRef,
+									error: error.message,
+									callerError: isMcpCallerError(cause),
+								}
+							}),
+						),
+					),
+				{ concurrency: 'unbounded' },
 			)
 			endToEndPhaseTimings.entityResolveMs = elapsedMs(entityResolveStart)
-			signal.throwIfAborted()
+			if (signal.aborted) return yield* Effect.fail(signal.reason)
 			if (batchResults.some((entry) => entry.ok)) {
 				const stampStart = performance.now()
-				await stampFirstSearchIfAuthenticated(env, personOwnerId)
+				yield* stampFirstSearchIfAuthenticated(env, personOwnerId)
 				endToEndPhaseTimings.firstSearchStampMs = elapsedMs(stampStart)
 			}
 			return {
@@ -461,7 +492,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 			}
 		}
 		const entityResolveStart = performance.now()
-		const detail = await resolveEntityDetail({
+		const detail = yield* resolveEntityDetail({
 			agent: agent as McpRegistrationAgent,
 			callerContext,
 			userId,
@@ -470,62 +501,35 @@ async function runSearchToolWithoutGuestBlock(input: {
 			searchRows,
 		})
 		endToEndPhaseTimings.entityResolveMs = elapsedMs(entityResolveStart)
-		signal.throwIfAborted()
+		if (signal.aborted) return yield* Effect.fail(signal.reason)
 		const stampStart = performance.now()
-		await stampFirstSearchIfAuthenticated(env, personOwnerId)
+		yield* stampFirstSearchIfAuthenticated(env, personOwnerId)
 		endToEndPhaseTimings.firstSearchStampMs = elapsedMs(stampStart)
 		return {
 			mode: 'entity' as const,
 			detail,
 		}
-	}
+	})
 
-	try {
-		const outcome:
-			| {
-					mode: 'list'
-					execution: SearchListExecutionResult
-					structuredWarnings: Array<string>
-					waitingMarkdown: string | null
-					waitingStructured: ReturnType<typeof toSearchWaitingStructured>
-					appStartersMarkdown: string | null
-					appStartersStructured: SearchAppStartersStructured | null
-			  }
-			| {
-					mode: 'entity'
-					detail: Awaited<ReturnType<typeof resolveEntityDetail>>
-			  }
-			| {
-					mode: 'entity-batch'
-					results: Array<
-						| {
-								ok: true
-								entityRef: string
-								detail: Awaited<ReturnType<typeof resolveEntityDetail>>
-						  }
-						| {
-								ok: false
-								entityRef: string
-								error: string
-								callerError: boolean
-						  }
-					>
-			  } = await Sentry.startSpan(
-			{
-				name: 'mcp.tool.search',
-				op: 'mcp.tool',
-				attributes: {
-					'mcp.tool': 'search',
+	return yield* Effect.gen(function* () {
+		const outcome = yield* legacy('sentry.searchSpan', () =>
+			Sentry.startSpan(
+				{
+					name: 'mcp.tool.search',
+					op: 'mcp.tool',
+					attributes: {
+						'mcp.tool': 'search',
+					},
 				},
-			},
-			() => runWithSearchDeadline(searchSpan),
+				() => runEdge(runWithSearchDeadline(searchSpan)),
+			),
 		)
 
 		if (outcome.mode === 'entity') {
 			const entityResult = formatEntityDetailMarkdown(outcome.detail, {
 				includeBoilerplate: includePreamble,
 			})
-			await recordSearchSkillRead(
+			yield* recordSearchSkillRead(
 				env,
 				callerContext,
 				outcome.detail,
@@ -578,7 +582,7 @@ async function runSearchToolWithoutGuestBlock(input: {
 				maxChars,
 			})
 			for (const entry of batch.accepted) {
-				await recordSearchSkillRead(
+				yield* recordSearchSkillRead(
 					env,
 					callerContext,
 					entry.detail,
@@ -866,57 +870,62 @@ async function runSearchToolWithoutGuestBlock(input: {
 				result,
 			},
 		}
-	} catch (cause) {
-		const timing = finishToolTiming(timingStart)
-		const error = cause instanceof Error ? cause : new Error(String(cause))
-		const { errorName, errorMessage } = errorFields(error)
-		const phaseTimings = reconcileSearchPhaseTimings({
-			durationMs: timing.durationMs,
-			phaseTimings: endToEndPhaseTimings,
-		})
-		logMcpEvent({
-			category: 'mcp',
-			tool: 'search',
-			toolName: 'search',
-			outcome: 'failure',
-			durationMs: timing.durationMs,
-			...mcpCallerFields,
-			sandboxError: false,
-			errorName,
-			errorMessage,
-			cause: error,
-			context: { phaseTimings },
-		})
-		recordSearchObservabilityEvent(env, {
-			outcome: 'failure',
-			mode: args.entity
-				? Array.isArray(args.entity)
-					? 'entity-batch'
-					: 'entity'
-				: 'list',
-			durationMs: timing.durationMs,
-			phaseTimings,
-		})
-		return {
-			content: prependToolMetadataContent(conversationId, [
-				{ type: 'text', text: `Error: ${error.message}` },
-			]),
-			structuredContent: {
-				conversationId,
-				timing,
-				error: error.message,
-				...entitlementStructuredContent(error),
-				...rateLimitStructuredContent(error),
-			},
-			isError: true,
-		}
-	}
-}
+	}).pipe(
+		Effect.catchCause((failure) =>
+			Effect.sync(() => {
+				const cause = Cause.squash(failure)
+				const timing = finishToolTiming(timingStart)
+				const error = cause instanceof Error ? cause : new Error(String(cause))
+				const { errorName, errorMessage } = errorFields(error)
+				const phaseTimings = reconcileSearchPhaseTimings({
+					durationMs: timing.durationMs,
+					phaseTimings: endToEndPhaseTimings,
+				})
+				logMcpEvent({
+					category: 'mcp',
+					tool: 'search',
+					toolName: 'search',
+					outcome: 'failure',
+					durationMs: timing.durationMs,
+					...mcpCallerFields,
+					sandboxError: false,
+					errorName,
+					errorMessage,
+					cause: error,
+					context: { phaseTimings },
+				})
+				recordSearchObservabilityEvent(env, {
+					outcome: 'failure',
+					mode: args.entity
+						? Array.isArray(args.entity)
+							? 'entity-batch'
+							: 'entity'
+						: 'list',
+					durationMs: timing.durationMs,
+					phaseTimings,
+				})
+				return {
+					content: prependToolMetadataContent(conversationId, [
+						{ type: 'text', text: `Error: ${error.message}` },
+					]),
+					structuredContent: {
+						conversationId,
+						timing,
+						error: error.message,
+						...entitlementStructuredContent(error),
+						...rateLimitStructuredContent(error),
+					},
+					isError: true,
+				}
+			}),
+		),
+	)
+})
 
-async function recordSearchSkillRead(
+const recordSearchSkillRead = Effect.fnUntraced(function* (
 	env: Env,
 	callerContext: McpCallerContext,
-	detail: Awaited<ReturnType<typeof resolveEntityDetail>>,
+	detail: Effect.Success<ReturnType<typeof resolveEntityDetail>>,
 	result: SearchEntityDetailStructured,
 ) {
 	if (
@@ -930,16 +939,18 @@ async function recordSearchSkillRead(
 	const content = detail.files[path]
 	const skillName = /^skills\/([^/]+)\//.exec(path)?.[1]
 	if (content === undefined || !skillName) return
-	await recordSkillFileRead({
-		env,
-		callerContext,
-		channel: 'search',
-		packageId: detail.record.id,
-		packageName: detail.record.name,
-		packageOwnerId: detail.record.userId,
-		publishedCommit: detail.publishedCommit ?? null,
-		path,
-		content,
-		hasManifest: detail.files[`skills/${skillName}/SKILL.md`] !== undefined,
-	})
-}
+	yield* legacy('recordSkillFileRead.search', () =>
+		recordSkillFileRead({
+			env,
+			callerContext,
+			channel: 'search',
+			packageId: detail.record.id,
+			packageName: detail.record.name,
+			packageOwnerId: detail.record.userId,
+			publishedCommit: detail.publishedCommit ?? null,
+			path,
+			content,
+			hasManifest: detail.files[`skills/${skillName}/SKILL.md`] !== undefined,
+		}),
+	)
+})

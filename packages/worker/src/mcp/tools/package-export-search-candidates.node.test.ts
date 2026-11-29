@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { buildCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
@@ -112,18 +114,20 @@ function searchPackages(
 	packageRows: Array<PackageSearchRow>,
 	limit = 5,
 ) {
-	return searchUnified({
-		env: {} as Env,
-		query,
-		userId: ownerIdFromStored('user-1'),
-		limit,
-		registry: buildCapabilityRegistry([]),
-		optionalRows: {
-			packageRows,
-			userSecretRows: [],
-			userIntegrationRows: [],
-		},
-	})
+	return runEdge(
+		searchUnified({
+			env: {} as Env,
+			query,
+			userId: ownerIdFromStored('user-1'),
+			limit,
+			registry: buildCapabilityRegistry([]),
+			optionalRows: {
+				packageRows,
+				userSecretRows: [],
+				userIntegrationRows: [],
+			},
+		}),
+	)
 }
 
 function createActionMatch(
@@ -326,20 +330,22 @@ test('searchUnified hydrates lean package rows before promoting export candidate
 		kodyId: 'home-controls',
 		description: 'Home controls package.',
 	}
-	const hydrate = vi.fn(async () => ({
-		projection: packageRow({
-			...homeControls,
-			tags: ['home', 'shades'],
-			exports: [
-				exportFn(
-					'./bond-area-shades',
-					'setBondAreaShades',
-					'Dim bond area shades for evening.',
-				),
-			],
-		}).projection,
-		readmeSnippet: null,
-	}))
+	const hydrate = vi.fn(() =>
+		Effect.succeed({
+			projection: packageRow({
+				...homeControls,
+				tags: ['home', 'shades'],
+				exports: [
+					exportFn(
+						'./bond-area-shades',
+						'setBondAreaShades',
+						'Dim bond area shades for evening.',
+					),
+				],
+			}).projection,
+			readmeSnippet: null,
+		}),
+	)
 	const result = await searchPackages('bond area shades set', [
 		packageRow({
 			...homeControls,
@@ -366,28 +372,30 @@ test('hydrateTopPackageMatches keeps export hits aligned with exportSubpath', as
 		description: 'Home controls package.',
 		tags: ['home'],
 	}
-	const hydrate = vi.fn(async () => ({
-		projection: packageRow({
-			...homeControls,
-			exports: [
-				exportFn(
-					'./bond-area-shades',
-					'setBondAreaShades',
-					'Dim bond area shades.',
-				),
-				exportFn(
-					'./other-export',
-					'otherHelper',
-					'Unrelated other export helpers.',
-				),
-			],
-		}).projection,
-		readmeSnippet: {
-			path: 'README.md',
-			snippet: 'Home controls intent.',
-			truncated: false,
-		},
-	}))
+	const hydrate = vi.fn(() =>
+		Effect.succeed({
+			projection: packageRow({
+				...homeControls,
+				exports: [
+					exportFn(
+						'./bond-area-shades',
+						'setBondAreaShades',
+						'Dim bond area shades.',
+					),
+					exportFn(
+						'./other-export',
+						'otherHelper',
+						'Unrelated other export helpers.',
+					),
+				],
+			}).projection,
+			readmeSnippet: {
+				path: 'README.md',
+				snippet: 'Home controls intent.',
+				truncated: false,
+			},
+		}),
+	)
 	const match: Extract<SearchMatch, { type: 'package' }> = {
 		type: 'package',
 		packageId: 'home-controls-pkg',
@@ -416,11 +424,13 @@ test('hydrateTopPackageMatches keeps export hits aligned with exportSubpath', as
 			},
 		],
 	}
-	await hydrateTopPackageMatches({
-		query: 'bond area shades set',
-		matches: [match],
-		rows: [packageRow({ ...homeControls, readmeSnippet: null, hydrate })],
-	})
+	await runEdge(
+		hydrateTopPackageMatches({
+			query: 'bond area shades set',
+			matches: [match],
+			rows: [packageRow({ ...homeControls, readmeSnippet: null, hydrate })],
+		}),
+	)
 	expect(hydrate).toHaveBeenCalled()
 	expect(match.actionMatches).toEqual([
 		expect.objectContaining({
@@ -451,30 +461,33 @@ test('package candidates hydrate the requested page, not Jev wide recall', async
 			})
 			return {
 				...row,
-				hydrate: async () => {
-					hydratedIds.push(kodyId)
-					return { projection: row.projection, readmeSnippet: null }
-				},
+				hydrate: () =>
+					Effect.sync(() => {
+						hydratedIds.push(kodyId)
+						return { projection: row.projection, readmeSnippet: null }
+					}),
 			}
 		})
-		const candidates = await packageSearchEntityPlugin.buildCandidates({
-			env: {} as Env,
-			query,
-			limit: resolveJevSearchRecallLimit({
-				limit: pageLimit,
-				widerRecall: true,
+		const candidates = await runEdge(
+			packageSearchEntityPlugin.buildCandidates({
+				env: {} as Env,
+				query,
+				limit: resolveJevSearchRecallLimit({
+					limit: pageLimit,
+					widerRecall: true,
+				}),
+				pageLimit,
+				offline: true,
+				userId: ownerIdFromStored('user-1'),
+				registry: buildCapabilityRegistry([]),
+				optionalRows: {
+					packageRows: rows,
+					userSecretRows: [],
+					userIntegrationRows: [],
+				},
+				queryEmbedding: deterministicEmbedding(query),
 			}),
-			pageLimit,
-			offline: true,
-			userId: ownerIdFromStored('user-1'),
-			registry: buildCapabilityRegistry([]),
-			optionalRows: {
-				packageRows: rows,
-				userSecretRows: [],
-				userIntegrationRows: [],
-			},
-			queryEmbedding: deterministicEmbedding(query),
-		})
+		)
 		expect(candidates.length).toBe(rowCount)
 		return new Set(hydratedIds).size
 	}

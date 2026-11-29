@@ -1,3 +1,9 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Result from 'effect/Result'
 /**
  * Stage-2 Jev Score rerank/filter for ranked MCP `search({ query })`.
@@ -575,7 +581,7 @@ function buildJevQuestions(indexes: ReadonlyArray<number>) {
 	return questions
 }
 
-async function runJevScoreRequest(
+const runJevScoreRequest = Effect.fnUntraced(function* (
 	runtime: JevRuntimeEnv & { AI: Ai },
 	body: {
 		state: Record<string, unknown>
@@ -583,16 +589,17 @@ async function runJevScoreRequest(
 	},
 	options?: { gateway: { id: string }; signal?: AbortSignal },
 	tally?: { aiCallCount: number },
-): Promise<JevNormalizedRunResponse> {
+): Effect.fn.Return<JevNormalizedRunResponse, unknown> {
 	if (tally) tally.aiCallCount += 1
 	// Model is not yet in the generated AiModels map; cast at the boundary.
-	const raw: unknown = await runtime.AI.run(
-		jevSearchModel as Parameters<Ai['run']>[0],
-		body,
-		options,
-	)
+	const raw: unknown = yield* outbound(
+		'workersAi.jevScore',
+		() =>
+			runtime.AI.run(jevSearchModel as Parameters<Ai['run']>[0], body, options),
+		{ timeout: 'Infinity' },
+	).pipe(Effect.mapError(outboundCause))
 	return normalizeJevRunResponse(raw)
-}
+})
 
 function toJevErrorReason(error: unknown): string {
 	if (error instanceof Error && !error.message.trim()) {
@@ -601,7 +608,7 @@ function toJevErrorReason(error: unknown): string {
 	return oneLine(getErrorMessage(error), jevSearchErrorReasonMaxChars)
 }
 
-async function runJevViaGateway(
+const runJevViaGateway = Effect.fnUntraced(function* (
 	runtime: JevRuntimeEnv & { AI: Ai },
 	body: {
 		state: Record<string, unknown>
@@ -609,33 +616,34 @@ async function runJevViaGateway(
 	},
 	signal: AbortSignal,
 	tally?: { aiCallCount: number },
-): Promise<JevNormalizedRunResponse> {
+): Effect.fn.Return<JevNormalizedRunResponse, unknown> {
 	const gatewayId = runtime.AI_GATEWAY_ID?.trim()
 	if (!gatewayId) {
-		throw new Error(jevSearchGatewayRequiredReason)
+		return yield* Effect.fail(new Error(jevSearchGatewayRequiredReason))
 	}
-	try {
-		return await runJevScoreRequest(
-			runtime,
-			body,
-			{
-				gateway: { id: gatewayId },
-				signal,
-			},
-			tally,
-		)
-	} catch (error) {
-		if (signal.aborted) throw error
-		console.warn(
-			JSON.stringify({
-				message: 'Workers AI Gateway Jev request failed',
-				gatewayId,
-				error: getErrorMessage(error),
+	return yield* runJevScoreRequest(
+		runtime,
+		body,
+		{
+			gateway: { id: gatewayId },
+			signal,
+		},
+		tally,
+	).pipe(
+		Effect.tapError((error) =>
+			Effect.sync(() => {
+				if (signal.aborted) return
+				console.warn(
+					JSON.stringify({
+						message: 'Workers AI Gateway Jev request failed',
+						gatewayId,
+						error: getErrorMessage(error),
+					}),
+				)
 			}),
-		)
-		throw error
-	}
-}
+		),
+	)
+})
 
 function isCompleteScoreAnswer(
 	answer: JevScoreAnswer | undefined,
@@ -778,7 +786,9 @@ function mean(values: ReadonlyArray<number>): number {
  *
  * Gate order: paid plan → empty/offline/AI → necessity → Score.
  */
-export async function rerankSearchCandidatesWithJev(input: {
+export const rerankSearchCandidatesWithJev = Effect.fn(
+	'mcp.rerankSearchCandidatesWithJev',
+)(function* (input: {
 	env: Env
 	query: string
 	intent: SearchIntent
@@ -794,7 +804,7 @@ export async function rerankSearchCandidatesWithJev(input: {
 	scoreBudgetMs?: number
 	/** Caller search deadline; aborting it also aborts in-flight Score calls. */
 	signal?: AbortSignal
-}): Promise<JevSearchRerankResult> {
+}): Effect.fn.Return<JevSearchRerankResult> {
 	const startedAt = performance.now()
 	const hybridCandidates = input.candidates
 	const candidatesBefore = hybridCandidates.length
@@ -858,9 +868,7 @@ export async function rerankSearchCandidatesWithJev(input: {
 			aiCallCount: tally.aiCallCount,
 			usage: { inputTokens: null, outputTokens: null },
 		})
-	let budgetTimer: ReturnType<typeof setTimeout> | undefined
-	let onCallerAbort: (() => void) | undefined
-	try {
+	return yield* Effect.gen(function* () {
 		const state = {
 			query: input.query,
 			intent: {
@@ -874,21 +882,32 @@ export async function rerankSearchCandidatesWithJev(input: {
 			cards.length,
 			jevSearchScoreQuestionBatchSize,
 		)
-		const budgetExceeded = new Promise<'timeout'>((resolve) => {
-			const expire = (reason: unknown) => {
-				resolve('timeout')
+		const expire = (reason: unknown) =>
+			Effect.sync(() => {
 				budget.abort(reason)
-			}
-			budgetTimer = setTimeout(() => {
-				expire(new Error('jev-score-budget-exceeded'))
-			}, input.scoreBudgetMs ?? jevSearchScoreBudgetMs)
-			onCallerAbort = () => expire(input.signal?.reason)
-			if (input.signal?.aborted) onCallerAbort()
-			input.signal?.addEventListener('abort', onCallerAbort, { once: true })
-		})
-		const settled = await Promise.race([
-			Promise.all(
-				batches.map((indexes) =>
+				return 'timeout' as const
+			})
+		const timer = Effect.sleep(
+			input.scoreBudgetMs ?? jevSearchScoreBudgetMs,
+		).pipe(Effect.andThen(expire(new Error('jev-score-budget-exceeded'))))
+		const signal = input.signal
+		const callerAborted = signal
+			? Effect.callback<'timeout'>((resume) => {
+					const onCallerAbort = () => resume(expire(signal.reason))
+					if (signal.aborted) {
+						onCallerAbort()
+						return
+					}
+					signal.addEventListener('abort', onCallerAbort, { once: true })
+					return Effect.sync(() =>
+						signal.removeEventListener('abort', onCallerAbort),
+					)
+				})
+			: Effect.never
+		const settled = yield* Effect.raceFirst(
+			Effect.forEach(
+				batches,
+				(indexes) =>
 					runJevViaGateway(
 						runtime as JevRuntimeEnv & { AI: Ai },
 						{
@@ -898,10 +917,10 @@ export async function rerankSearchCandidatesWithJev(input: {
 						budget.signal,
 						tally,
 					),
-				),
+				{ concurrency: 'unbounded' },
 			),
-			budgetExceeded,
-		])
+			Effect.raceFirst(timer, callerAborted),
+		)
 		if (settled === 'timeout') return timedOutResult()
 		const responses = settled
 		const usage = sumTokenUsage(
@@ -1008,22 +1027,24 @@ export async function rerankSearchCandidatesWithJev(input: {
 			aiCallCount: tally.aiCallCount,
 			usage,
 		}
-	} catch (error) {
-		if (budget.signal.aborted) return timedOutResult()
-		console.warn(
-			JSON.stringify({
-				message: 'Jev search rerank failed; using hybrid order',
-				error: getErrorMessage(error),
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(cause)
+				if (budget.signal.aborted) return timedOutResult()
+				console.warn(
+					JSON.stringify({
+						message: 'Jev search rerank failed; using hybrid order',
+						error: getErrorMessage(error),
+					}),
+				)
+				return emptyResult('fallback-error', {
+					errorReason: toJevErrorReason(error),
+					model: jevSearchModel,
+					aiCallCount: tally.aiCallCount,
+					usage: { inputTokens: null, outputTokens: null },
+				})
 			}),
-		)
-		return emptyResult('fallback-error', {
-			errorReason: toJevErrorReason(error),
-			model: jevSearchModel,
-			aiCallCount: tally.aiCallCount,
-			usage: { inputTokens: null, outputTokens: null },
-		})
-	} finally {
-		clearTimeout(budgetTimer)
-		if (onCallerAbort) input.signal?.removeEventListener('abort', onCallerAbort)
-	}
-}
+		),
+	)
+})

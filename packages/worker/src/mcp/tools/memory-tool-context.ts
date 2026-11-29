@@ -112,7 +112,9 @@ function summarizeAutomaticMemories(
 	}
 }
 
-export async function loadRelevantMemoriesForTool(input: {
+export const loadRelevantMemoriesForTool = Effect.fn(
+	'mcp.loadRelevantMemoriesForTool',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'> & Partial<Pick<Env, 'CAPABILITY_VECTOR_INDEX'>>
 	callerContext: McpCallerContext
 	conversationId: string
@@ -125,26 +127,27 @@ export async function loadRelevantMemoriesForTool(input: {
 	limit?: number
 	acknowledgeSurfaced?: boolean
 	embedText?: EmbedTextFn
-}): Promise<MemoryToolSummary | null> {
+}): Effect.fn.Return<MemoryToolSummary | null, unknown> {
 	const userId = input.callerContext.user
 		? personalOrgIdForPerson(input.callerContext.user)
 		: null
 	if (!userId) return null
 	const retrievalQuery = buildMemoryRetrievalQuery(input.memoryContext)
 	if (!retrievalQuery) return null
-	const result = await searchMemoryRecords(
-		automaticMemorySearchInput({
-			env: input.env,
-			callerContext: input.callerContext,
-			userId,
-			query: retrievalQuery,
-			conversationId: input.conversationId,
-			limit: input.limit,
-			...(input.embedText ? { embedText: input.embedText } : {}),
-		}),
+	const searchInput = automaticMemorySearchInput({
+		env: input.env,
+		callerContext: input.callerContext,
+		userId,
+		query: retrievalQuery,
+		conversationId: input.conversationId,
+		limit: input.limit,
+		...(input.embedText ? { embedText: input.embedText } : {}),
+	})
+	const result = yield* legacy('searchMemoryRecords.relevantMemories', () =>
+		searchMemoryRecords(searchInput),
 	)
 	return summarizeAutomaticMemories(result, searchMemorySurfaceMinVectorScore)
-}
+})
 
 export const acknowledgeToolMemories = Effect.fn('mcp.acknowledgeToolMemories')(
 	function* (input: {

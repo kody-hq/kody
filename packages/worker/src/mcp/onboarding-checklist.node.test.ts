@@ -56,27 +56,31 @@ async function readDismissedAt(db: D1Database, stableUserId = userId) {
 }
 
 function noticeWith(env: Env, oauthProvider?: Record<string, unknown>) {
-	return buildOnboardingSearchNotice({
-		env: (oauthProvider
-			? { ...env, OAUTH_PROVIDER: oauthProvider }
-			: env) as Env,
-		userId,
-		personId: userId,
-		baseUrl: 'https://kody.example',
-	})
+	return runEdge(
+		buildOnboardingSearchNotice({
+			env: (oauthProvider
+				? { ...env, OAUTH_PROVIDER: oauthProvider }
+				: env) as Env,
+			userId,
+			personId: userId,
+			baseUrl: 'https://kody.example',
+		}),
+	)
 }
 
 test('checklist derives wizard steps from grants and an access win, not integrations', async () => {
 	const { env } = createEnv()
 	await seedUser(env.APP_DB)
 
-	const fresh = await deriveOnboardingChecklist({
-		env,
-		userId,
-		personId: userId,
-		emailVerified: true,
-		hasMcpClient: true,
-	})
+	const fresh = await runEdge(
+		deriveOnboardingChecklist({
+			env,
+			userId,
+			personId: userId,
+			emailVerified: true,
+			hasMcpClient: true,
+		}),
+	)
 	expect(fresh.complete).toBe(false)
 	expect(Object.fromEntries(fresh.items.map((i) => [i.id, i.done]))).toEqual({
 		'verify-email': true,
@@ -86,15 +90,17 @@ test('checklist derives wizard steps from grants and an access win, not integrat
 		'install-starter': false,
 	})
 
-	const progressed = await deriveOnboardingChecklist({
-		env,
-		userId,
-		personId: userId,
-		emailVerified: true,
-		hasMcpClient: true,
-		hasAccessWin: true,
-		hasSecondMcpClient: true,
-	})
+	const progressed = await runEdge(
+		deriveOnboardingChecklist({
+			env,
+			userId,
+			personId: userId,
+			emailVerified: true,
+			hasMcpClient: true,
+			hasAccessWin: true,
+			hasSecondMcpClient: true,
+		}),
+	)
 	const doneById = Object.fromEntries(
 		progressed.items.map((i) => [i.id, i.done]),
 	)
@@ -107,7 +113,7 @@ test('checklist derives wizard steps from grants and an access win, not integrat
 	)
 		.bind(new Date().toISOString(), userId)
 		.run()
-	expect(await loadOnboardingAccessWin(env, userId, userId)).toBe(true)
+	expect(await runEdge(loadOnboardingAccessWin(env, userId, userId))).toBe(true)
 
 	// Two grants alone still ask for a second agent; the notice clears only
 	// once grants resolve to two distinct client ecosystems.
@@ -192,11 +198,11 @@ test('checklist derives wizard steps from grants and an access win, not integrat
 	])
 
 	expect(
-		await readOnboardingChecklistDismissed({ env, personId: userId }),
+		await runEdge(readOnboardingChecklistDismissed({ env, personId: userId })),
 	).toBe(false)
 	await runEdge(dismissOnboardingChecklist({ env, personId: userId }))
 	expect(
-		await readOnboardingChecklistDismissed({ env, personId: userId }),
+		await runEdge(readOnboardingChecklistDismissed({ env, personId: userId })),
 	).toBe(true)
 	expect(await readDismissedAt(env.APP_DB)).toMatch(/^\d{4}-\d{2}-\d{2}T/)
 })
@@ -210,7 +216,7 @@ test('search onboarding notice lists remaining steps without writing dismissal a
 	expect(notice).toContain('3 steps left')
 	expect(notice).toContain('/onboarding')
 	expect(
-		await readOnboardingChecklistDismissed({ env, personId: userId }),
+		await runEdge(readOnboardingChecklistDismissed({ env, personId: userId })),
 	).toBe(false)
 	expect(await readDismissedAt(env.APP_DB)).toBe(null)
 
@@ -274,13 +280,13 @@ test('distinct personal orgs read owner resources but person activation and dism
 	)
 		.bind(orgId, userId)
 		.run()
-	expect(await loadOnboardingAccessWin(env, orgId, userId)).toBe(false)
+	expect(await runEdge(loadOnboardingAccessWin(env, orgId, userId))).toBe(false)
 	await env.APP_DB.prepare(
 		'UPDATE users SET first_search_at = ? WHERE stable_user_id = ?',
 	)
 		.bind(new Date().toISOString(), userId)
 		.run()
-	expect(await loadOnboardingAccessWin(env, orgId, userId)).toBe(true)
+	expect(await runEdge(loadOnboardingAccessWin(env, orgId, userId))).toBe(true)
 	await env.APP_DB.prepare(
 		'UPDATE users SET first_search_at = NULL WHERE stable_user_id = ?',
 	)
@@ -291,13 +297,15 @@ test('distinct personal orgs read owner resources but person activation and dism
 	)
 		.bind('distinct-memory', orgId, 'Org memory', 'Owned by the separate org')
 		.run()
-	expect(await loadOnboardingAccessWin(env, orgId, userId)).toBe(true)
-	expect(await loadOnboardingAccessWin(env, userId, userId)).toBe(false)
-	await runEdge(dismissOnboardingChecklist({ env, personId: userId }))
-	expect(
-		await readOnboardingChecklistDismissed({ env, personId: userId }),
-	).toBe(true)
-	expect(await readOnboardingChecklistDismissed({ env, personId: orgId })).toBe(
+	expect(await runEdge(loadOnboardingAccessWin(env, orgId, userId))).toBe(true)
+	expect(await runEdge(loadOnboardingAccessWin(env, userId, userId))).toBe(
 		false,
 	)
+	await runEdge(dismissOnboardingChecklist({ env, personId: userId }))
+	expect(
+		await runEdge(readOnboardingChecklistDismissed({ env, personId: userId })),
+	).toBe(true)
+	expect(
+		await runEdge(readOnboardingChecklistDismissed({ env, personId: orgId })),
+	).toBe(false)
 })

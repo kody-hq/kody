@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as EntitlementsService from '#worker/entitlements/service.ts'
@@ -95,24 +97,31 @@ vi.mock('#worker/identity/user-lookup.ts', () => ({
 
 vi.mock('./package-search-identity.ts', () => ({
 	resolvePackageIdentitySearch: (...args: Array<unknown>) =>
-		mockModule.resolvePackageIdentitySearch(...args),
+		Effect.promise(() => mockModule.resolvePackageIdentitySearch(...args)),
 }))
 
 vi.mock('./search-loaders.ts', () => ({
 	loadSearchRowsAndRegistry: (...args: Array<unknown>) =>
-		mockModule.loadSearchRowsAndRegistry(...args),
+		Effect.promise(() => mockModule.loadSearchRowsAndRegistry(...args)),
 }))
 
 vi.mock('./search-core.ts', () => ({
 	buildExactPackageSearchResult: () =>
 		mockModule.createEmptySearchUnifiedResult(),
-	searchUnified: (...args: Array<unknown>) => mockModule.searchUnified(...args),
+	searchUnified: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mockModule.searchUnified(...args),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#mcp/tools/memory-tool-context.ts', () => ({
 	loadRelevantMemoriesForTool: (...args: Array<unknown>) =>
-		mockModule.loadRelevantMemoriesForTool(...args),
-	acknowledgeToolMemories: async () => undefined,
+		Effect.tryPromise({
+			try: () => mockModule.loadRelevantMemoriesForTool(...args),
+			catch: (error) => error,
+		}),
+	acknowledgeToolMemories: () => Effect.void,
 	buildMemoryRetrievalQuery: (memoryContext?: { query?: string }) =>
 		memoryContext?.query?.trim() ?? '',
 }))
@@ -138,24 +147,26 @@ function search(
 	env: Env,
 	overrides: Partial<Parameters<typeof executeSearchList>[0]> = {},
 ) {
-	return executeSearchList({
-		env,
-		callerContext: {
-			baseUrl: 'https://example.com',
-			user: {
-				userId: ownerIdFromStored('user-1'),
-				email: 'user@example.com',
-				displayName: 'User',
-				username: 'user',
-			},
-		} as never,
-		conversationId: 'conv-search',
-		query: 'skills',
-		limit: 15,
-		userId: ownerIdFromStored('user-1'),
-		includeHiddenPackages: false,
-		...overrides,
-	})
+	return runEdge(
+		executeSearchList({
+			env,
+			callerContext: {
+				baseUrl: 'https://example.com',
+				user: {
+					userId: ownerIdFromStored('user-1'),
+					email: 'user@example.com',
+					displayName: 'User',
+					username: 'user',
+				},
+			} as never,
+			conversationId: 'conv-search',
+			query: 'skills',
+			limit: 15,
+			userId: ownerIdFromStored('user-1'),
+			includeHiddenPackages: false,
+			...overrides,
+		}),
+	)
 }
 
 function aiEnv(run: (...args: Array<unknown>) => Promise<unknown>) {

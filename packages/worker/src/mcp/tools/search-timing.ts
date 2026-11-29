@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
 
 import { SEARCH_DEADLINE_MS } from './search-constants.ts'
@@ -113,33 +116,35 @@ export class SearchDeadlineError extends Error {
  * next checkpoint (and aborts in-flight Jev calls) instead of finishing
  * unobserved work and side effects while the caller retries.
  */
-export async function runWithSearchDeadline<T>(
-	run: (signal: AbortSignal) => Promise<T>,
-	deadlineMs: number = SEARCH_DEADLINE_MS,
-): Promise<T> {
-	const deadline = new AbortController()
-	let timeoutId: ReturnType<typeof setTimeout> | undefined
-	try {
-		return await Promise.race([
+export const runWithSearchDeadline = Effect.fn('mcp.runWithSearchDeadline')(
+	function* <T, E>(
+		run: (signal: AbortSignal) => Effect.Effect<T, E>,
+		deadlineMs: number = SEARCH_DEADLINE_MS,
+	): Effect.fn.Return<T, E | SearchDeadlineError> {
+		const deadline = new AbortController()
+		return yield* Effect.raceFirst(
 			run(deadline.signal),
-			new Promise<never>((_, reject) => {
-				timeoutId = setTimeout(() => {
-					const error = new SearchDeadlineError(deadlineMs)
-					reject(error)
-					deadline.abort(error)
-				}, deadlineMs)
-			}),
-		])
-	} finally {
-		if (timeoutId !== undefined) clearTimeout(timeoutId)
-	}
-}
+			Effect.sleep(deadlineMs).pipe(
+				Effect.andThen(
+					Effect.suspend(() => {
+						const error = new SearchDeadlineError(deadlineMs)
+						deadline.abort(error)
+						return Effect.fail(error)
+					}),
+				),
+			),
+		)
+	},
+)
 
-export async function settleWithBudget<T>(
-	promise: Promise<T>,
+export const settleWithBudget = Effect.fn('mcp.settleWithBudget')(function* <
+	T,
+	E,
+>(
+	promise: Effect.Effect<T, E>,
 	budgetMs: number,
 	launchedAtMs: number = performance.now(),
-): Promise<
+): Effect.fn.Return<
 	| { ok: true; value: T; durationMs: number; timedOut: false; failed: false }
 	| {
 			ok: false
@@ -158,47 +163,35 @@ export async function settleWithBudget<T>(
 	  }
 > {
 	const remainingMs = Math.max(0, budgetMs - (performance.now() - launchedAtMs))
-	let timeoutId: ReturnType<typeof setTimeout> | undefined
-	try {
-		const raced = await Promise.race([
-			promise.then(
-				(value) => ({ status: 'fulfilled' as const, value }) as const,
-				(error: unknown) => ({ status: 'rejected' as const, error }) as const,
-			),
-			new Promise<{ status: 'timeout' }>((resolve) => {
-				timeoutId = setTimeout(() => {
-					resolve({ status: 'timeout' })
-				}, remainingMs)
-			}),
-		])
-		const durationMs = elapsedMs(launchedAtMs)
-		if (raced.status === 'timeout') {
-			return {
-				ok: false,
-				value: null,
-				durationMs,
-				timedOut: true,
-				failed: false,
-			}
-		}
-		if (raced.status === 'rejected') {
-			return {
-				ok: false,
-				value: null,
-				durationMs,
-				timedOut: false,
-				failed: true,
-				error: raced.error,
-			}
-		}
+	const raced = yield* Effect.raceFirst(
+		Effect.exit(promise),
+		Effect.sleep(remainingMs).pipe(Effect.as(null)),
+	)
+	const durationMs = elapsedMs(launchedAtMs)
+	if (raced === null) {
 		return {
-			ok: true,
-			value: raced.value,
+			ok: false,
+			value: null,
 			durationMs,
-			timedOut: false,
+			timedOut: true,
 			failed: false,
 		}
-	} finally {
-		if (timeoutId !== undefined) clearTimeout(timeoutId)
 	}
-}
+	if (Exit.isFailure(raced)) {
+		return {
+			ok: false,
+			value: null,
+			durationMs,
+			timedOut: false,
+			failed: true,
+			error: Cause.squash(raced.cause),
+		}
+	}
+	return {
+		ok: true,
+		value: raced.value,
+		durationMs,
+		timedOut: false,
+		failed: false,
+	}
+})

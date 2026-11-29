@@ -1,3 +1,4 @@
+import type * as Effect from 'effect/Effect'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
 
@@ -83,7 +84,7 @@ export type SearchEntityPlugin<Type extends SearchMatch['type']> = {
 	) => Array<SearchableEntityDescriptor>
 	buildCandidates?: (
 		input: SearchEntityCandidateInput,
-	) => Array<SearchCandidate> | Promise<Array<SearchCandidate>>
+	) => Array<SearchCandidate> | Effect.Effect<Array<SearchCandidate>, unknown>
 	formatSlimMatch?: (
 		input: SearchEntitySlimFormatInput<Extract<SearchMatch, { type: Type }>>,
 	) => SlimSearchMatch

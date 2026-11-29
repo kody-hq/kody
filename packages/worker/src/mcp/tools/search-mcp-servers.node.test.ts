@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { buildCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
 
@@ -202,13 +203,15 @@ test('unscoped search ranks the MCP server instead of dumping every remote tool'
 		userIntegrationRows: [],
 	}
 
-	const unscopedHome = await searchUnified({
-		env: {} as Env,
-		query: 'home',
-		limit: 15,
-		registry,
-		optionalRows,
-	})
+	const unscopedHome = await runEdge(
+		searchUnified({
+			env: {} as Env,
+			query: 'home',
+			limit: 15,
+			registry,
+			optionalRows,
+		}),
+	)
 	expect(
 		unscopedHome.matches.filter((match) => match.type === 'capability'),
 	).toEqual([])
@@ -226,13 +229,15 @@ test('unscoped search ranks the MCP server instead of dumping every remote tool'
 	])
 	expect(unscopedHome.guidance).toContain('mcp-server:home')
 
-	const unscopedPin = await searchUnified({
-		env: {} as Env,
-		query: 'set pin',
-		limit: 15,
-		registry,
-		optionalRows,
-	})
+	const unscopedPin = await runEdge(
+		searchUnified({
+			env: {} as Env,
+			query: 'set pin',
+			limit: 15,
+			registry,
+			optionalRows,
+		}),
+	)
 	expect(
 		unscopedPin.matches.filter((match) => match.type === 'capability'),
 	).toEqual([])
@@ -240,14 +245,16 @@ test('unscoped search ranks the MCP server instead of dumping every remote tool'
 		true,
 	)
 
-	const domainListing = await searchUnified({
-		env: {} as Env,
-		query: '',
-		limit: 50,
-		domain: 'mcp:home',
-		registry,
-		optionalRows,
-	})
+	const domainListing = await runEdge(
+		searchUnified({
+			env: {} as Env,
+			query: '',
+			limit: 50,
+			domain: 'mcp:home',
+			registry,
+			optionalRows,
+		}),
+	)
 	expect(
 		domainListing.matches.filter((match) => match.type === 'capability'),
 	).toHaveLength(toolNames.length)

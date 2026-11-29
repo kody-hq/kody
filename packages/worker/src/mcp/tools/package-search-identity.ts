@@ -1,4 +1,6 @@
 import * as Result from 'effect/Result'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	isPackageAppHostNonLeafFirstSegment,
 	packageAppHostLegacyMountSegment,
@@ -258,7 +260,9 @@ function toPackageSearchMatch(
 	}
 }
 
-export async function resolvePackageIdentitySearch(input: {
+export const resolvePackageIdentitySearch = Effect.fn(
+	'mcp.resolvePackageIdentitySearch',
+)(function* (input: {
 	db: D1Database
 	env?: Env
 	userId: string | null
@@ -268,30 +272,37 @@ export async function resolvePackageIdentitySearch(input: {
 	packageAppLegacyHosts?: string | null
 	username: string | null
 	includeHiddenPackages: boolean
-}): Promise<PackageIdentitySearchResolution> {
+}): Effect.fn.Return<PackageIdentitySearchResolution, unknown> {
 	const identity = parsePackageSearchIdentity(input)
 	if (identity.kind === 'not-package-identity') return { recognized: false }
 	if (identity.kind === 'invalid-package-identity' || !input.userId) {
 		return { recognized: true, match: null }
 	}
 
-	const loaded =
-		identity.kind === 'package-id'
-			? await getSavedPackageWithCommunityProvenanceById(input.db, {
-					userId: input.userId,
+	const userId = input.userId
+	const env = input.env
+	const loaded = yield* identity.kind === 'package-id'
+		? legacy('getSavedPackageWithCommunityProvenanceById', () =>
+				getSavedPackageWithCommunityProvenanceById(input.db, {
+					userId,
 					packageId: identity.value,
-				})
-			: await resolveSavedPackageRefWithCommunityProvenance(input.db, {
-					userId: input.userId,
+				}),
+			)
+		: legacy('resolveSavedPackageRefWithCommunityProvenance', () =>
+				resolveSavedPackageRefWithCommunityProvenance(input.db, {
+					userId,
 					ref: identity.value,
 					match: 'slug',
-				})
+				}),
+			)
 	const [record] =
-		loaded && input.env
-			? await applySavedPackageForkListingAncestry({
-					env: input.env,
-					records: [loaded],
-				})
+		loaded && env
+			? yield* legacy('applySavedPackageForkListingAncestry', () =>
+					applySavedPackageForkListingAncestry({
+						env,
+						records: [loaded],
+					}),
+				)
 			: [loaded]
 	if (!record) {
 		return identity.authoritative
@@ -302,4 +313,4 @@ export async function resolvePackageIdentitySearch(input: {
 		return { recognized: true, match: null }
 	}
 	return { recognized: true, match: toPackageSearchMatch(record) }
-}
+})

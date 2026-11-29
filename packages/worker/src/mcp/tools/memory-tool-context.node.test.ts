@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -70,13 +71,15 @@ function loadMemories(
 		query,
 		offline,
 	})
-	return loadRelevantMemoriesForTool({
-		env: { APP_DB: {} } as Env,
-		callerContext,
-		conversationId: `conversation-${query}`,
-		memoryContext: { query },
-		...extra,
-	})
+	return runEdge(
+		loadRelevantMemoriesForTool({
+			env: { APP_DB: {} } as Env,
+			callerContext,
+			conversationId: `conversation-${query}`,
+			memoryContext: { query },
+			...extra,
+		}),
+	)
 }
 
 const rankOne = automaticMemorySingleListRankOneScore

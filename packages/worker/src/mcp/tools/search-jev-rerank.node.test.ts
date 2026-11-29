@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 
@@ -139,16 +140,18 @@ function rerank(
 	run: unknown,
 	overrides: Partial<Parameters<typeof rerankSearchCandidatesWithJev>[0]> = {},
 ) {
-	return rerankSearchCandidatesWithJev({
-		env: { AI: { run }, AI_GATEWAY_ID: 'kody' } as unknown as Env,
-		query: 'send email',
-		intent: makeIntent('send email', 0.9),
-		candidates: makeNecessityRunPool(pair),
-		limit: 2,
-		offline: false,
-		planEligible: true,
-		...overrides,
-	})
+	return runEdge(
+		rerankSearchCandidatesWithJev({
+			env: { AI: { run }, AI_GATEWAY_ID: 'kody' } as unknown as Env,
+			query: 'send email',
+			intent: makeIntent('send email', 0.9),
+			candidates: makeNecessityRunPool(pair),
+			limit: 2,
+			offline: false,
+			planEligible: true,
+			...overrides,
+		}),
+	)
 }
 
 test('selectJevKeptCandidates uses high bar, secondary floor with cluster, or empty', () => {
