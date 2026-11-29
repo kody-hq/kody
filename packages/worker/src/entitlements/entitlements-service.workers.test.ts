@@ -1,11 +1,14 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { findUserAccountByStableUserId } from '#worker/entitlements/service.ts'
 import { ensureEmailTestSchema } from '#worker/email/test-schema.ts'
+import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 test('findUserAccountByStableUserId resolves accounts via indexed stable id and recovers from deletions', async () => {
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
 	await ensureEmailTestSchema(env.APP_DB)
 	const email = `reverse-lookup-${crypto.randomUUID()}@example.com`
 	const userId = testStableUserIdFromEmail(email)
@@ -17,7 +20,9 @@ test('findUserAccountByStableUserId resolves accounts via indexed stable id and 
 		stableUserId: userId,
 	})
 
-	expect(await findUserAccountByStableUserId(env.APP_DB, userId)).toEqual({
+	expect(
+		await runEdge(findUserAccountByStableUserId(env.APP_DB, userId)),
+	).toEqual({
 		email,
 		plan: 'pro',
 		emailVerified: true,
@@ -33,14 +38,20 @@ test('findUserAccountByStableUserId resolves accounts via indexed stable id and 
 		.bind(email)
 		.run()
 	await expect(
-		findUserAccountByStableUserId(env.APP_DB, userId),
+		runEdge(findUserAccountByStableUserId(env.APP_DB, userId)),
 	).rejects.toThrow('Stored plan is not a registered plan name.')
 	await env.APP_DB.prepare(`DELETE FROM users WHERE email = ?`)
 		.bind(email)
 		.run()
-	expect(await findUserAccountByStableUserId(env.APP_DB, userId)).toBeNull()
 	expect(
-		await findUserAccountByStableUserId(env.APP_DB, `unknown-${userId}`),
+		await runEdge(findUserAccountByStableUserId(env.APP_DB, userId)),
 	).toBeNull()
-	expect(await findUserAccountByStableUserId(env.APP_DB, '  ')).toBeNull()
+	expect(
+		await runEdge(
+			findUserAccountByStableUserId(env.APP_DB, `unknown-${userId}`),
+		),
+	).toBeNull()
+	expect(
+		await runEdge(findUserAccountByStableUserId(env.APP_DB, '  ')),
+	).toBeNull()
 })

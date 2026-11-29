@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { BudgetLimitError } from './errors.ts'
@@ -36,11 +37,13 @@ function run(stub: Record<string, unknown>) {
 			get: () => stub,
 		} as unknown as DurableObjectNamespace,
 	}
-	return checkUserMeterBudgetAndRecord({
-		env,
-		userId: ownerIdFromStored('org-1'),
-		check,
-	})
+	return runEdge(
+		checkUserMeterBudgetAndRecord({
+			env,
+			userId: ownerIdFromStored('org-1'),
+			check,
+		}),
+	)
 }
 
 /** An RPC-thrown error keeps name, message, and own properties, not the class. */

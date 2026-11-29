@@ -4,6 +4,14 @@
  * viewer's own credentials, Automation, and (for billing readers) other
  * people.
  */
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { utcDayKey, utcWeekStart } from '@kody-internal/shared/date-keys.ts'
 import {
 	connectionUsageCountKey,
@@ -139,58 +147,89 @@ function compareUsage(a: ConnectionUsageTotals, b: ConnectionUsageTotals) {
 	return 0
 }
 
-async function loadApiTokenNames(input: {
-	db: D1Database
-	personId: string
-	tokenIds: ReadonlyArray<string>
-}) {
-	const names = new Map<string, string>()
-	for (let index = 0; index < input.tokenIds.length; index += labelChunkSize) {
-		const chunk = input.tokenIds.slice(index, index + labelChunkSize)
-		const rows = await input.db
-			.prepare(
-				`SELECT id, name FROM api_tokens
+const loadApiTokenNames = Effect.fn('connection-usage.loadApiTokenNames')(
+	function* (input: {
+		db: D1Database
+		personId: string
+		tokenIds: ReadonlyArray<string>
+	}) {
+		const names = new Map<string, string>()
+		for (
+			let index = 0;
+			index < input.tokenIds.length;
+			index += labelChunkSize
+		) {
+			const chunk = input.tokenIds.slice(index, index + labelChunkSize)
+			const rows = yield* d1('connection-usage.loadApiTokenNames.all', () =>
+				input.db
+					.prepare(
+						`SELECT id, name FROM api_tokens
 				 WHERE user_id = ? AND id IN (${chunk.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
+					)
+					.bind(input.personId, ...chunk)
+					.all<{ id: string; name: string }>(),
 			)
-			.bind(input.personId, ...chunk)
-			.all<{ id: string; name: string }>()
-		for (const row of rows.results ?? []) {
-			names.set(row.id, row.name)
+			for (const row of rows.results ?? []) {
+				names.set(row.id, row.name)
+			}
 		}
-	}
-	return names
-}
+		return names
+	},
+)
 
-async function loadUsernames(input: {
-	db: D1Database
-	personIds: ReadonlyArray<string>
-}) {
-	const usernames = new Map<string, string>()
-	for (let index = 0; index < input.personIds.length; index += labelChunkSize) {
-		const chunk = input.personIds.slice(index, index + labelChunkSize)
-		const rows = await input.db
-			.prepare(
-				`SELECT stable_user_id, username FROM users
+const loadUsernames = Effect.fn('connection-usage.loadUsernames')(
+	function* (input: { db: D1Database; personIds: ReadonlyArray<string> }) {
+		const usernames = new Map<string, string>()
+		for (
+			let index = 0;
+			index < input.personIds.length;
+			index += labelChunkSize
+		) {
+			const chunk = input.personIds.slice(index, index + labelChunkSize)
+			const rows = yield* d1('connection-usage.loadUsernames.all', () =>
+				input.db
+					.prepare(
+						`SELECT stable_user_id, username FROM users
 				 WHERE stable_user_id IN (${chunk.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
+					)
+					.bind(...chunk)
+					.all<{ stable_user_id: string; username: string }>(),
 			)
-			.bind(...chunk)
-			.all<{ stable_user_id: string; username: string }>()
-		for (const row of rows.results ?? []) {
-			usernames.set(row.stable_user_id, row.username)
+			for (const row of rows.results ?? []) {
+				usernames.set(row.stable_user_id, row.username)
+			}
+		}
+		return usernames
+	},
+)
+
+const loadJobNames = Effect.fn('connection-usage.loadJobNames')(function* (
+	env: Env,
+	orgId: string,
+) {
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				const rows = yield* legacy(
+					'connection-usage.loadJobNames.listJobsForUser',
+					() => jobsData(env).listJobsForUser({ userId: orgId }),
+				)
+				return new Map(rows.map((row) => [row.record.id, row.record.name]))
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.warn('connection-usage-job-names-failed', error)
+			return new Map<string, string>()
+		} else {
+			return attempt.success
 		}
 	}
-	return usernames
-}
-
-async function loadJobNames(env: Env, orgId: string) {
-	try {
-		const rows = await jobsData(env).listJobsForUser({ userId: orgId })
-		return new Map(rows.map((row) => [row.record.id, row.record.name]))
-	} catch (error) {
-		console.warn('connection-usage-job-names-failed', error)
-		return new Map<string, string>()
-	}
-}
+})
 
 function automationLabel(
 	credentialKind: string,
@@ -220,7 +259,9 @@ function automationLabel(
  * Package names follow the org Repositories list: a package the viewer
  * cannot see (`canSeePackage`) keeps its units but not its name.
  */
-export async function loadConnectionUsage(input: {
+export const loadConnectionUsage = Effect.fn(
+	'connection-usage.loadConnectionUsage',
+)(function* (input: {
 	env: Env
 	orgId: string
 	orgSlug: string
@@ -228,8 +269,8 @@ export async function loadConnectionUsage(input: {
 	includeOrgWide: boolean
 	canSeePackage: (packageId: string) => boolean
 	now?: Date
-}): Promise<AccountConnectionUsageLoaderData> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<AccountConnectionUsageLoaderData, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const windows = connectionUsageWindows(now)
 	const startDay = windows.last7Days.startDay
 	const db = input.env.APP_DB
@@ -250,7 +291,10 @@ export async function loadConnectionUsage(input: {
 					 WHERE user_id = ? AND day >= ? AND holder_user_id = ?`,
 				)
 				.bind(input.orgId, startDay, input.viewerPersonId)
-	const rows = (await statement.all<ConnectionUsageDbRow>()).results ?? []
+	const rows =
+		(yield* d1('connection-usage.loadConnectionUsage.statement.all', () =>
+			statement.all<ConnectionUsageDbRow>(),
+		)).results ?? []
 
 	let updatedAt: string | null = null
 	for (const row of rows) {
@@ -290,19 +334,22 @@ export async function loadConnectionUsage(input: {
 		.map((group) => group.credentialId)
 		.filter(Boolean)
 	const otherPersonIds = [...new Set(others.map((group) => group.holderUserId))]
-	const [packageLabels, tokenNames, usernames, jobNames] = await Promise.all([
-		loadPackageAttributionLabels({
-			db,
-			stableUserId: input.orgId,
-			username: input.orgSlug,
-			packageIds: [...packageIds],
-		}),
-		loadApiTokenNames({ db, personId: input.viewerPersonId, tokenIds }),
-		loadUsernames({ db, personIds: otherPersonIds }),
-		automations.some((group) => group.credentialKind === 'schedule')
-			? loadJobNames(input.env, input.orgId)
-			: Promise.resolve(new Map<string, string>()),
-	])
+	const [packageLabels, tokenNames, usernames, jobNames] = yield* Effect.all(
+		[
+			loadPackageAttributionLabels({
+				db,
+				stableUserId: input.orgId,
+				username: input.orgSlug,
+				packageIds: [...packageIds],
+			}),
+			loadApiTokenNames({ db, personId: input.viewerPersonId, tokenIds }),
+			loadUsernames({ db, personIds: otherPersonIds }),
+			automations.some((group) => group.credentialKind === 'schedule')
+				? loadJobNames(input.env, input.orgId)
+				: Effect.succeed(new Map<string, string>()),
+		],
+		{ concurrency: 'unbounded' },
+	)
 
 	function callerLabel(packageId: string) {
 		if (!packageId) return { label: 'Ad hoc code', href: null }
@@ -393,4 +440,4 @@ export async function loadConnectionUsage(input: {
 		people: input.includeOrgWide ? people : null,
 		unattributed,
 	}
-}
+})

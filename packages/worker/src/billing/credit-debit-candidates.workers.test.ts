@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import type * as Effect from 'effect/Effect'
 import { env } from 'cloudflare:test'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { expect, test } from 'vitest'
@@ -22,7 +24,7 @@ const oneBillableDayMicroUsd =
 	creditDebitCostMicroUsd('unique_worker_days', 0)
 
 async function ensureSchema() {
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	await env.APP_DB.prepare(
 		`CREATE TABLE IF NOT EXISTS usage_attribution_daily (
 			user_id TEXT NOT NULL,
@@ -92,15 +94,17 @@ async function insertPurchasableProOrg(input: {
 }
 
 async function fund(ownerId: string) {
-	await applyCreditPayment({
-		db: env.APP_DB,
-		userId: ownerId,
-		kind: 'top_up',
-		amountCents: 1_000,
-		stripeReference: `cs_${crypto.randomUUID()}`,
-		now,
-	})
-	return (await readCreditWallet(env.APP_DB, ownerId)).balanceMicroUsd
+	await runEdge(
+		applyCreditPayment({
+			db: env.APP_DB,
+			userId: ownerId,
+			kind: 'top_up',
+			amountCents: 1_000,
+			stripeReference: `cs_${crypto.randomUUID()}`,
+			now,
+		}),
+	)
+	return (await runEdge(readCreditWallet(env.APP_DB, ownerId))).balanceMicroUsd
 }
 
 async function setRollup(ownerId: string, uniqueWorkerDays: number) {
@@ -114,14 +118,17 @@ async function setRollup(ownerId: string, uniqueWorkerDays: number) {
 }
 
 async function candidatesFor(ownerId: string) {
-	const matches: Awaited<ReturnType<typeof listCreditDebitCandidates>> = []
+	const matches: Effect.Success<ReturnType<typeof listCreditDebitCandidates>> =
+		[]
 	let startAfter = ''
 	for (let page = 0; page < creditDebitMaxBatchesPerRun; page += 1) {
-		const rows = await listCreditDebitCandidates({
-			db: env.APP_DB,
-			startAfter,
-			now,
-		})
+		const rows = await runEdge(
+			listCreditDebitCandidates({
+				db: env.APP_DB,
+				startAfter,
+				now,
+			}),
+		)
 		for (const row of rows) {
 			if (row.user_id === ownerId) matches.push(row)
 		}
@@ -149,19 +156,19 @@ async function rewindDebitCursor() {
 }
 
 async function balance(ownerId: string) {
-	return (await readCreditWallet(env.APP_DB, ownerId)).balanceMicroUsd
+	return (await runEdge(readCreditWallet(env.APP_DB, ownerId))).balanceMicroUsd
 }
 
 /** One funded day past the Pro include, then a second run that must not charge again. */
 async function expectSettledOnce(ownerId: string, startingBalance: number) {
 	await setRollup(ownerId, 351)
 	await rewindDebitCursor()
-	await runCreditDebits({ env, now })
+	await runEdge(runCreditDebits({ env, now }))
 	const expected = startingBalance - oneBillableDayMicroUsd
 	expect(await balance(ownerId)).toBe(expected)
 	expect(await debitCount(ownerId)).toBe(1)
 	await rewindDebitCursor()
-	await runCreditDebits({ env, now })
+	await runEdge(runCreditDebits({ env, now }))
 	expect(await balance(ownerId)).toBe(expected)
 	expect(await debitCount(ownerId)).toBe(1)
 	return expected
@@ -221,7 +228,7 @@ test('a team org wallet with no matching user is settled once, including budget 
 	expect(spend.users[orgId]).toBe(oneBillableDayMicroUsd)
 	expect(spend.automationMicroUsd).toBe(0)
 	await rewindDebitCursor()
-	await runCreditDebits({ env, now })
+	await runEdge(runCreditDebits({ env, now }))
 	const replay = await userMeterRpc({
 		env,
 		userId: ownerIdFromStored(orgId),

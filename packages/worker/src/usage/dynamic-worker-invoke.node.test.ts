@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -36,19 +38,21 @@ test('recordDynamicWorkerInvoke writes numbers and closed enums only', async () 
 	const usageModule = await import('#worker/usage/record-usage.ts')
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 
-	await recordDynamicWorkerInvoke({
-		env: {},
-		userId: ownerIdFromStored('user-1'),
-		durationMs: 15,
-		outcome: 'success',
-		surface: 'execute',
-		cacheReuse: 'miss',
-		codeChars: 40,
-		executeShape: 'thin_few_exports',
-		paramsChars: 13,
-	})
+	await runEdge(
+		recordDynamicWorkerInvoke({
+			env: {},
+			userId: ownerIdFromStored('user-1'),
+			durationMs: 15,
+			outcome: 'success',
+			surface: 'execute',
+			cacheReuse: 'miss',
+			codeChars: 40,
+			executeShape: 'thin_few_exports',
+			paramsChars: 13,
+		}),
+	)
 
 	expect(recordUsageSpy).toHaveBeenCalledTimes(1)
 	expect(recordUsageSpy.mock.calls[0]?.[1]).toEqual({
@@ -67,28 +71,34 @@ test('recordDynamicWorkerInvoke writes numbers and closed enums only', async () 
 
 test('recordDynamicWorkerInvoke skips anonymous runs and never throws', async () => {
 	const usageModule = await import('#worker/usage/record-usage.ts')
-	const spy = vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	const spy = vi
+		.spyOn(usageModule, 'recordUsage')
+		.mockReturnValue(Effect.succeed(undefined))
 	consoleWarn.mockImplementation(() => {})
 
-	await recordDynamicWorkerInvoke({
-		env: {},
-		userId: null,
-		durationMs: 1,
-		outcome: 'success',
-		surface: 'job',
-		cacheReuse: 'hit',
-		codeChars: 1,
-	})
-	spy.mockRejectedValueOnce(new Error('usage exploded'))
-	await recordDynamicWorkerInvoke({
-		env: {},
-		userId: ownerIdFromStored('user-1'),
-		durationMs: 1,
-		outcome: 'error',
-		surface: 'job',
-		cacheReuse: 'hit',
-		codeChars: 1,
-	})
+	await runEdge(
+		recordDynamicWorkerInvoke({
+			env: {},
+			userId: null,
+			durationMs: 1,
+			outcome: 'success',
+			surface: 'job',
+			cacheReuse: 'hit',
+			codeChars: 1,
+		}),
+	)
+	spy.mockReturnValueOnce(Effect.fail(new Error('usage exploded')))
+	await runEdge(
+		recordDynamicWorkerInvoke({
+			env: {},
+			userId: ownerIdFromStored('user-1'),
+			durationMs: 1,
+			outcome: 'error',
+			surface: 'job',
+			cacheReuse: 'hit',
+			codeChars: 1,
+		}),
+	)
 
 	expect(spy).toHaveBeenCalledTimes(1)
 	expect(consoleWarn).toHaveBeenCalledWith(

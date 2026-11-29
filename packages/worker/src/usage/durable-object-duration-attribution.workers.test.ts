@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { expect, test, vi, type Mock } from 'vitest'
@@ -54,7 +55,7 @@ function analyticsResponse(
 }
 
 async function ensureSchema() {
-	await ensureEntitlementTestSchema(env.APP_DB)
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
 	await ensureOrgsTestSchema(env.APP_DB)
 	await ensureUserStorageBucketsTestSchema(env.APP_DB)
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
@@ -132,7 +133,7 @@ test('owner map object ids match the ids the Durable Objects themselves see', as
 			.run()
 	}
 
-	const owners = await buildDurableObjectOwnerMap(env)
+	const owners = await runEdge(buildDurableObjectOwnerMap(env))
 	const runLog = env.RUN_LOG.get(
 		env.RUN_LOG.idFromName(runLogDurableObjectName(ownerIdFromStored(userId))),
 	)
@@ -177,15 +178,19 @@ test('the lane stores attributed daily active time and fleet coverage', async ()
 			)
 		}),
 	)
-	await runDurableObjectDurationAttribution({
-		env: credentialedEnv,
-		now: new Date('2026-09-27T03:20:00.000Z'),
-	})
+	await runEdge(
+		runDurableObjectDurationAttribution({
+			env: credentialedEnv,
+			now: new Date('2026-09-27T03:20:00.000Z'),
+		}),
+	)
 	// Rerunning the same hour overwrites instead of adding.
-	await runDurableObjectDurationAttribution({
-		env: credentialedEnv,
-		now: new Date('2026-09-27T04:20:00.000Z'),
-	})
+	await runEdge(
+		runDurableObjectDurationAttribution({
+			env: credentialedEnv,
+			now: new Date('2026-09-27T04:20:00.000Z'),
+		}),
+	)
 	expect(
 		await env.APP_DB.prepare(
 			`SELECT do_class, active_ms, object_count FROM durable_object_duration_daily
@@ -225,10 +230,12 @@ test('a user whose deletion starts mid-run gets no duration rows', async () => {
 			return analyticsResponse([[hubId, 1_000_000]])
 		}),
 	)
-	await runDurableObjectDurationAttribution({
-		env: credentialedEnv,
-		now: new Date('2026-09-27T03:20:00.000Z'),
-	})
+	await runEdge(
+		runDurableObjectDurationAttribution({
+			env: credentialedEnv,
+			now: new Date('2026-09-27T03:20:00.000Z'),
+		}),
+	)
 	expect(
 		await env.APP_DB.prepare(
 			`SELECT COUNT(*) AS count FROM durable_object_duration_daily WHERE user_id = ?`,
@@ -245,10 +252,12 @@ test('a live team org with no users row keeps duration rows', async () => {
 	using _fetch = stubFetch(
 		vi.fn(async () => analyticsResponse([[hubId, 3_000_000]])),
 	)
-	await runDurableObjectDurationAttribution({
-		env: credentialedEnv,
-		now: new Date('2026-09-27T03:20:00.000Z'),
-	})
+	await runEdge(
+		runDurableObjectDurationAttribution({
+			env: credentialedEnv,
+			now: new Date('2026-09-27T03:20:00.000Z'),
+		}),
+	)
 	expect(
 		await env.APP_DB.prepare(
 			`SELECT do_class, active_ms FROM durable_object_duration_daily
@@ -278,10 +287,12 @@ test('a soft-deleted team org gets no duration rows', async () => {
 	using _fetch = stubFetch(
 		vi.fn(async () => analyticsResponse([[storageObjectId, 3_000_000]])),
 	)
-	await runDurableObjectDurationAttribution({
-		env: credentialedEnv,
-		now: new Date('2026-09-27T03:20:00.000Z'),
-	})
+	await runEdge(
+		runDurableObjectDurationAttribution({
+			env: credentialedEnv,
+			now: new Date('2026-09-27T03:20:00.000Z'),
+		}),
+	)
 	expect(
 		await env.APP_DB.prepare(
 			`SELECT COUNT(*) AS count FROM durable_object_duration_daily WHERE user_id = ?`,
@@ -306,21 +317,25 @@ test('reruns upsert changed rows, keep unchanged ones, and drop stale ones', asy
 			return analyticsResponse(variables.day === '2026-09-26' ? groups : [])
 		}),
 	)
-	await runDurableObjectDurationAttribution({
-		env: credentialedEnv,
-		now: new Date('2026-09-27T03:20:00.000Z'),
-		batchPauseMs: 0,
-	})
+	await runEdge(
+		runDurableObjectDurationAttribution({
+			env: credentialedEnv,
+			now: new Date('2026-09-27T03:20:00.000Z'),
+			batchPauseMs: 0,
+		}),
+	)
 	// User 0 grows, user 1 drops out of the analytics, the rest are unchanged.
 	groups = [
 		[hubIds[0]!, 4_000_000],
 		...hubIds.slice(2).map((id): [string, number] => [id, 1_000_000]),
 	]
-	await runDurableObjectDurationAttribution({
-		env: credentialedEnv,
-		now: new Date('2026-09-27T04:20:00.000Z'),
-		batchPauseMs: 0,
-	})
+	await runEdge(
+		runDurableObjectDurationAttribution({
+			env: credentialedEnv,
+			now: new Date('2026-09-27T04:20:00.000Z'),
+			batchPauseMs: 0,
+		}),
+	)
 	const rows = await env.APP_DB.prepare(
 		`SELECT user_id, active_ms, updated_at FROM durable_object_duration_daily
 		 WHERE day = '2026-09-26' AND do_class = 'McpClientHub'`,

@@ -3,6 +3,14 @@
  * Analytics Engine into `usage_attribution_daily`. Local/dev upserts on
  * each billable `recordUsage` write instead.
  */
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import {
+	outbound,
+	d1,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { connectionUsageRetentionDays } from '#worker/usage/connection-usage-rollup.ts'
 import { creditDebitCostMicroUsd } from '#universal/credits.ts'
@@ -176,12 +184,17 @@ const attributionPackageLabelChunkSize = 80
  * Engine. Called from the same hourly lane as `usage_rollups`. No-op when
  * AE credentials are missing (local path already upserts on write).
  */
-export async function aggregateCreditAttributionDaily(
+export const aggregateCreditAttributionDaily = Effect.fn(
+	'credit-attribution.aggregateCreditAttributionDaily',
+)(function* (
 	env: UsageAggregationEnv,
-	now: Date = new Date(),
-): Promise<
-	{ skipped: true; reason: string } | { skipped: false; upserted: number }
+	now?: Date,
+): Effect.fn.Return<
+	{ skipped: true; reason: string } | { skipped: false; upserted: number },
+	unknown
 > {
+	now ??= new Date(yield* Clock.currentTimeMillis)
+
 	const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim()
 	const apiToken = env.CLOUDFLARE_API_TOKEN?.trim()
 	if (!env.USAGE_EVENTS || !accountId || !apiToken) {
@@ -190,14 +203,16 @@ export async function aggregateCreditAttributionDaily(
 	const baseUrl =
 		env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com'
 	const dataset = resolveUsageEventsDataset(env)
-	const analyticsRows = await queryAnalyticsEngineSql<AttributionAnalyticsRow>({
-		accountId,
-		apiToken,
-		baseUrl,
-		query: buildCreditAttributionDailyQuery(dataset, utcMonthBounds(now)),
-	})
+	const analyticsRows = yield* queryAnalyticsEngineSql<AttributionAnalyticsRow>(
+		{
+			accountId,
+			apiToken,
+			baseUrl,
+			query: buildCreditAttributionDailyQuery(dataset, utcMonthBounds(now)),
+		},
+	)
 	const visitorAnalyticsRows =
-		await queryAnalyticsEngineSql<VisitorAttributionAnalyticsRow>({
+		yield* queryAnalyticsEngineSql<VisitorAttributionAnalyticsRow>({
 			accountId,
 			apiToken,
 			baseUrl,
@@ -209,7 +224,7 @@ export async function aggregateCreditAttributionDaily(
 	// Same live-owner guard as usage_rollups: AE retains points after account
 	// deletion; never reinsert those into D1 attribution rows. Team org ids
 	// stay when the org row is live.
-	const liveRows = await filterLiveUsageRows(env.APP_DB, analyticsRows)
+	const liveRows = yield* filterLiveUsageRows(env.APP_DB, analyticsRows)
 	const month = utcMonthKey(now)
 	const updatedAt = now.toISOString()
 	const presentKeys = new Set<string>()
@@ -245,7 +260,7 @@ export async function aggregateCreditAttributionDaily(
 			),
 		)
 	}
-	const liveVisitorRows = await filterLiveUsageRows(
+	const liveVisitorRows = yield* filterLiveUsageRows(
 		env.APP_DB,
 		visitorAnalyticsRows,
 	)
@@ -287,10 +302,15 @@ export async function aggregateCreditAttributionDaily(
 		index < upsertStatements.length;
 		index += attributionUpsertBatchSize
 	) {
-		await runD1WithRetry(() =>
-			env.APP_DB.batch(
-				upsertStatements.slice(index, index + attributionUpsertBatchSize),
-			),
+		yield* outbound(
+			'credit-attribution.aggregateCreditAttributionDaily.runD1WithRetry',
+			() =>
+				runD1WithRetry(() =>
+					env.APP_DB.batch(
+						upsertStatements.slice(index, index + attributionUpsertBatchSize),
+					),
+				),
+			{ timeout: Infinity },
 		)
 	}
 	for (
@@ -298,13 +318,18 @@ export async function aggregateCreditAttributionDaily(
 		index < visitorUpsertStatements.length;
 		index += attributionUpsertBatchSize
 	) {
-		await runD1WithRetry(() =>
-			env.APP_DB.batch(
-				visitorUpsertStatements.slice(
-					index,
-					index + attributionUpsertBatchSize,
+		yield* outbound(
+			'credit-attribution.aggregateCreditAttributionDaily.runD1WithRetry',
+			() =>
+				runD1WithRetry(() =>
+					env.APP_DB.batch(
+						visitorUpsertStatements.slice(
+							index,
+							index + attributionUpsertBatchSize,
+						),
+					),
 				),
-			),
+			{ timeout: Infinity },
 		)
 	}
 	// Empty AE result is more likely ingestion lag than a truly empty month;
@@ -315,21 +340,25 @@ export async function aggregateCreditAttributionDaily(
 		return { skipped: false, upserted: 0 }
 	}
 	if (analyticsRows.length > 0) {
-		const existing = await env.APP_DB.prepare(
-			`SELECT user_id, day, package_id, meter
+		const existing = yield* d1(
+			'credit-attribution.aggregateCreditAttributionDaily.all',
+			() =>
+				env.APP_DB.prepare(
+					`SELECT user_id, day, package_id, meter
 			 FROM usage_attribution_daily
 			 WHERE day >= ? AND day < ?`,
+				)
+					.bind(
+						`${month}-01`,
+						utcMonthBounds(now).nextMonthStart.slice(0, 'YYYY-MM-DD'.length),
+					)
+					.all<{
+						user_id: string
+						day: string
+						package_id: string
+						meter: string
+					}>(),
 		)
-			.bind(
-				`${month}-01`,
-				utcMonthBounds(now).nextMonthStart.slice(0, 'YYYY-MM-DD'.length),
-			)
-			.all<{
-				user_id: string
-				day: string
-				package_id: string
-				meter: string
-			}>()
 		const deleteStatements: Array<D1PreparedStatement> = []
 		for (const row of existing.results ?? []) {
 			const key = `${row.user_id}\0${row.day}\0${row.package_id}\0${row.meter}`
@@ -346,34 +375,43 @@ export async function aggregateCreditAttributionDaily(
 			index < deleteStatements.length;
 			index += attributionDeleteBatchSize
 		) {
-			await runD1WithRetry(() =>
-				env.APP_DB.batch(
-					deleteStatements.slice(index, index + attributionDeleteBatchSize),
-				),
+			yield* outbound(
+				'credit-attribution.aggregateCreditAttributionDaily.runD1WithRetry',
+				() =>
+					runD1WithRetry(() =>
+						env.APP_DB.batch(
+							deleteStatements.slice(index, index + attributionDeleteBatchSize),
+						),
+					),
+				{ timeout: Infinity },
 			)
 		}
 	}
 	let visitorDeleteStatements: Array<D1PreparedStatement> = []
 	if (visitorAnalyticsRows.length > 0) {
-		const existingVisitorRows = await env.APP_DB.prepare(
-			`SELECT user_id, day, package_id, visitor_user_id, visitor_profile_id,
+		const existingVisitorRows = yield* d1(
+			'credit-attribution.aggregateCreditAttributionDaily.all',
+			() =>
+				env.APP_DB.prepare(
+					`SELECT user_id, day, package_id, visitor_user_id, visitor_profile_id,
 				billed_org_id, meter
 			 FROM package_app_visitor_attribution_daily
 			 WHERE day >= ? AND day < ?`,
+				)
+					.bind(
+						`${month}-01`,
+						utcMonthBounds(now).nextMonthStart.slice(0, 'YYYY-MM-DD'.length),
+					)
+					.all<{
+						user_id: string
+						day: string
+						package_id: string
+						visitor_user_id: string
+						visitor_profile_id: string
+						billed_org_id: string
+						meter: string
+					}>(),
 		)
-			.bind(
-				`${month}-01`,
-				utcMonthBounds(now).nextMonthStart.slice(0, 'YYYY-MM-DD'.length),
-			)
-			.all<{
-				user_id: string
-				day: string
-				package_id: string
-				visitor_user_id: string
-				visitor_profile_id: string
-				billed_org_id: string
-				meter: string
-			}>()
 		visitorDeleteStatements = []
 		for (const row of existingVisitorRows.results ?? []) {
 			const key = `${row.user_id}\0${row.day}\0${row.package_id}\0${row.visitor_user_id}\0${row.visitor_profile_id}\0${row.billed_org_id}\0${row.meter}`
@@ -400,13 +438,18 @@ export async function aggregateCreditAttributionDaily(
 			index < visitorDeleteStatements.length;
 			index += attributionDeleteBatchSize
 		) {
-			await runD1WithRetry(() =>
-				env.APP_DB.batch(
-					visitorDeleteStatements.slice(
-						index,
-						index + attributionDeleteBatchSize,
+			yield* outbound(
+				'credit-attribution.aggregateCreditAttributionDaily.runD1WithRetry',
+				() =>
+					runD1WithRetry(() =>
+						env.APP_DB.batch(
+							visitorDeleteStatements.slice(
+								index,
+								index + attributionDeleteBatchSize,
+							),
+						),
 					),
-				),
+				{ timeout: Infinity },
 			)
 		}
 	}
@@ -414,35 +457,41 @@ export async function aggregateCreditAttributionDaily(
 		skipped: false,
 		upserted: upsertStatements.length + visitorUpsertStatements.length,
 	}
-}
+})
 
-export async function readCreditAttributionDailyUnits(input: {
+export const readCreditAttributionDailyUnits = Effect.fn(
+	'credit-attribution.readCreditAttributionDailyUnits',
+)(function* (input: {
 	db: D1Database
 	stableUserId: string
 	month: string
-}): Promise<Array<CreditAttributionDailyUnit>> {
+}): Effect.fn.Return<Array<CreditAttributionDailyUnit>, unknown> {
 	const nextMonth = nextUtcMonthKey(input.month)
-	const rows = await input.db
-		.prepare(
-			`SELECT day, package_id, meter, units
+	const rows = yield* d1(
+		'credit-attribution.readCreditAttributionDailyUnits.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT day, package_id, meter, units
 			 FROM usage_attribution_daily
 			 WHERE user_id = ?
 				AND day >= ?
 				AND day < ?
 				AND meter IN (${creditAttributionMeters.map(() => '?').join(', ')})`,
-		)
-		.bind(
-			input.stableUserId,
-			`${input.month}-01`,
-			`${nextMonth}-01`,
-			...creditAttributionMeters,
-		)
-		.all<{
-			day: string
-			package_id: string
-			meter: string
-			units: number
-		}>()
+				)
+				.bind(
+					input.stableUserId,
+					`${input.month}-01`,
+					`${nextMonth}-01`,
+					...creditAttributionMeters,
+				)
+				.all<{
+					day: string
+					package_id: string
+					meter: string
+					units: number
+				}>(),
+	)
 	const units: Array<CreditAttributionDailyUnit> = []
 	for (const row of rows.results ?? []) {
 		if (
@@ -458,7 +507,7 @@ export async function readCreditAttributionDailyUnits(input: {
 		})
 	}
 	return units
-}
+})
 
 function nextUtcMonthKey(month: string) {
 	const [yearText, monthText] = month.split('-')
@@ -468,16 +517,18 @@ function nextUtcMonthKey(month: string) {
 	return utcMonthKey(next)
 }
 
-export async function loadCreditAttributionBreakdown(input: {
+export const loadCreditAttributionBreakdown = Effect.fn(
+	'credit-attribution.loadCreditAttributionBreakdown',
+)(function* (input: {
 	db: D1Database
 	stableUserId: string
 	username: string
 	computeOverage: AccountUsageComputeOverage | null
 	now?: Date
-}): Promise<CreditAttributionBreakdown> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<CreditAttributionBreakdown, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const month = utcMonthKey(now)
-	const dailyUnits = await readCreditAttributionDailyUnits({
+	const dailyUnits = yield* readCreditAttributionDailyUnits({
 		db: input.db,
 		stableUserId: input.stableUserId,
 		month,
@@ -489,7 +540,7 @@ export async function loadCreditAttributionBreakdown(input: {
 				.filter((packageId) => packageId.length > 0),
 		),
 	]
-	const { names, hrefs } = await loadPackageAttributionLabels({
+	const { names, hrefs } = yield* loadPackageAttributionLabels({
 		db: input.db,
 		stableUserId: input.stableUserId,
 		username: input.username,
@@ -507,7 +558,7 @@ export async function loadCreditAttributionBreakdown(input: {
 		packageNames: names,
 		packageHrefs: hrefs,
 	})
-	const visitors = await loadPackageAppVisitorAttribution({
+	const visitors = yield* loadPackageAppVisitorAttribution({
 		db: input.db,
 		stableUserId: input.stableUserId,
 		month,
@@ -522,37 +573,45 @@ export async function loadCreditAttributionBreakdown(input: {
 		row.visitorCount = visitorData.total
 		row.visitorsTruncated = visitorData.truncated
 	}
-	try {
-		breakdown.adHocConnections = await loadAdHocConnectionUsage({
-			db: input.db,
-			stableUserId: input.stableUserId,
-			now,
-		})
-	} catch (error) {
-		console.warn('credit-attribution-adhoc-connections-failed', error)
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				breakdown.adHocConnections = yield* loadAdHocConnectionUsage({
+					db: input.db,
+					stableUserId: input.stableUserId,
+					now,
+				})
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.warn('credit-attribution-adhoc-connections-failed', error)
+		}
 	}
 	return breakdown
-}
+})
 
 /**
  * Ad hoc (no package) worker loads per connection this month, from
  * `usage_connection_daily`. That rollup keeps 14 days, so early in the
  * month this covers the whole month and later only the recent window.
  */
-export async function loadAdHocConnectionUsage(input: {
-	db: D1Database
-	stableUserId: string
-	now?: Date
-}) {
-	const now = input.now ?? new Date()
+export const loadAdHocConnectionUsage = Effect.fn(
+	'credit-attribution.loadAdHocConnectionUsage',
+)(function* (input: { db: D1Database; stableUserId: string; now?: Date }) {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const monthStart = `${utcMonthKey(now)}-01`
 	const retentionStart = utcDayKey(
 		new Date(now.getTime() - (connectionUsageRetentionDays - 1) * 86_400_000),
 	)
 	const sinceDay = retentionStart > monthStart ? retentionStart : monthStart
 	const rows =
-		(
-			await input.db
+		(yield* d1('credit-attribution.loadAdHocConnectionUsage.all', () =>
+			input.db
 				.prepare(
 					`SELECT credential_kind, credential_id, SUM(units) AS units
 					 FROM usage_connection_daily
@@ -565,8 +624,8 @@ export async function loadAdHocConnectionUsage(input: {
 					credential_kind: string
 					credential_id: string
 					units: number
-				}>()
-		).results ?? []
+				}>(),
+		)).results ?? []
 	return summarizeAdHocConnectionUsage({
 		sinceDay,
 		rows: rows.map((row) => ({
@@ -575,7 +634,7 @@ export async function loadAdHocConnectionUsage(input: {
 			units: Number(row.units) || 0,
 		})),
 	})
-}
+})
 
 const maxPackageAppVisitorRows = 500
 const visitorUsernameChunkSize = 80
@@ -603,13 +662,15 @@ export function selectPackageAppVisitorIds(
 		.map(({ visitorId }) => visitorId)
 }
 
-export async function loadPackageAppVisitorAttribution(input: {
+export const loadPackageAppVisitorAttribution = Effect.fn(
+	'credit-attribution.loadPackageAppVisitorAttribution',
+)(function* (input: {
 	db: D1Database
 	stableUserId: string
 	month: string
 	dailyUnits: ReadonlyArray<CreditAttributionDailyUnit>
 	includes: ReadonlyArray<{ meter: CreditAttributionMeter; include: number }>
-}): Promise<
+}): Effect.fn.Return<
 	Map<
 		string,
 		{
@@ -617,26 +678,31 @@ export async function loadPackageAppVisitorAttribution(input: {
 			total: number
 			truncated: boolean
 		}
-	>
+	>,
+	unknown
 > {
 	const nextMonth = nextUtcMonthKey(input.month)
-	const result = await input.db
-		.prepare(
-			`SELECT day, package_id, visitor_user_id, visitor_profile_id,
+	const result = yield* d1(
+		'credit-attribution.loadPackageAppVisitorAttribution.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT day, package_id, visitor_user_id, visitor_profile_id,
 				billed_org_id, meter, units
 			 FROM package_app_visitor_attribution_daily
 			 WHERE user_id = ? AND day >= ? AND day < ?`,
-		)
-		.bind(input.stableUserId, `${input.month}-01`, `${nextMonth}-01`)
-		.all<{
-			day: string
-			package_id: string
-			visitor_user_id: string
-			visitor_profile_id?: string | null
-			billed_org_id?: string | null
-			meter: string
-			units: number
-		}>()
+				)
+				.bind(input.stableUserId, `${input.month}-01`, `${nextMonth}-01`)
+				.all<{
+					day: string
+					package_id: string
+					visitor_user_id: string
+					visitor_profile_id?: string | null
+					billed_org_id?: string | null
+					meter: string
+					units: number
+				}>(),
+	)
 	const rows = (result.results ?? []).filter(
 		(row) =>
 			(creditAttributionMeters as ReadonlyArray<string>).includes(row.meter) &&
@@ -786,30 +852,37 @@ export async function loadPackageAppVisitorAttribution(input: {
 		chunks.push(ids.slice(index, index + visitorUsernameChunkSize))
 	}
 	let nextChunk = 0
-	await Promise.all(
+	yield* Effect.all(
 		Array.from(
 			{ length: Math.min(visitorUsernameLookupConcurrency, chunks.length) },
-			async () => {
-				while (nextChunk < chunks.length) {
-					const chunk = chunks[nextChunk++]
-					if (!chunk) continue
-					const placeholders = chunk.map(() => '?').join(', ')
-					const users = await input.db
-						.prepare(
-							`SELECT stable_user_id, username
+			Effect.fn('credit-attribution.loadPackageAppVisitorAttribution')(
+				function* () {
+					while (nextChunk < chunks.length) {
+						const chunk = chunks[nextChunk++]
+						if (!chunk) continue
+						const placeholders = chunk.map(() => '?').join(', ')
+						const users = yield* d1(
+							'credit-attribution.loadPackageAppVisitorAttribution.all',
+							() =>
+								input.db
+									.prepare(
+										`SELECT stable_user_id, username
 							 FROM users
 							 WHERE stable_user_id IN (${placeholders})
 								AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
+									)
+									.bind(...chunk)
+									.all<{ stable_user_id: string; username: string }>(),
 						)
-						.bind(...chunk)
-						.all<{ stable_user_id: string; username: string }>()
-					for (const user of users.results ?? []) {
-						const username = user.username?.trim()
-						if (username) usernames.set(user.stable_user_id, username)
+						for (const user of users.results ?? []) {
+							const username = user.username?.trim()
+							if (username) usernames.set(user.stable_user_id, username)
+						}
 					}
-				}
-			},
+				},
+			),
 		),
+		{ concurrency: 'unbounded' },
 	)
 
 	// A profile's name is the label the app already sees on each visit.
@@ -821,13 +894,17 @@ export async function loadPackageAppVisitorAttribution(input: {
 		index += visitorUsernameChunkSize
 	) {
 		const chunk = profileIds.slice(index, index + visitorUsernameChunkSize)
-		const profiles = await input.db
-			.prepare(
-				`SELECT id, name FROM profiles
+		const profiles = yield* d1(
+			'credit-attribution.loadPackageAppVisitorAttribution.all',
+			() =>
+				input.db
+					.prepare(
+						`SELECT id, name FROM profiles
 				 WHERE id IN (${chunk.map(() => '?').join(', ')})`,
-			)
-			.bind(...chunk)
-			.all<{ id: string; name: string }>()
+					)
+					.bind(...chunk)
+					.all<{ id: string; name: string }>(),
+		)
 		for (const profile of profiles.results ?? []) {
 			profileNames.set(profile.id, profile.name)
 		}
@@ -905,7 +982,7 @@ export async function loadPackageAppVisitorAttribution(input: {
 		})
 	}
 	return byPackage
-}
+})
 
 /** Where-it-went label for another org's app this org paid to use. */
 export function sharedPackageAppLabel(input: {
@@ -915,15 +992,20 @@ export function sharedPackageAppLabel(input: {
 	return `${input.name} (app shared by @${input.ownerSlug})`
 }
 
-export async function loadPackageAttributionLabels(input: {
+export const loadPackageAttributionLabels = Effect.fn(
+	'credit-attribution.loadPackageAttributionLabels',
+)(function* (input: {
 	db: D1Database
 	stableUserId: string
 	username: string
 	packageIds: Array<string>
-}): Promise<{
-	names: Map<string, string>
-	hrefs: Map<string, string>
-}> {
+}): Effect.fn.Return<
+	{
+		names: Map<string, string>
+		hrefs: Map<string, string>
+	},
+	unknown
+> {
 	const names = new Map<string, string>()
 	const hrefs = new Map<string, string>()
 	if (input.packageIds.length === 0) return { names, hrefs }
@@ -937,15 +1019,19 @@ export async function loadPackageAttributionLabels(input: {
 			index + attributionPackageLabelChunkSize,
 		)
 		const placeholders = chunk.map(() => '?').join(', ')
-		const rows = await input.db
-			.prepare(
-				`SELECT id, kody_id, name
+		const rows = yield* d1(
+			'credit-attribution.loadPackageAttributionLabels.all',
+			() =>
+				input.db
+					.prepare(
+						`SELECT id, kody_id, name
 				 FROM saved_packages
 				 WHERE user_id = ?
 				 AND id IN (${placeholders})${andLiveDeletedAtSql()}`,
-			)
-			.bind(input.stableUserId, ...chunk)
-			.all<{ id: string; kody_id: string; name: string }>()
+					)
+					.bind(input.stableUserId, ...chunk)
+					.all<{ id: string; kody_id: string; name: string }>(),
+		)
 		for (const row of rows.results ?? []) {
 			names.set(row.id, row.name?.trim() || row.kody_id)
 			hrefs.set(
@@ -967,15 +1053,24 @@ export async function loadPackageAttributionLabels(input: {
 	) {
 		const chunk = shared.slice(index, index + attributionPackageLabelChunkSize)
 		const placeholders = chunk.map(() => '?').join(', ')
-		const rows = await input.db
-			.prepare(
-				`SELECT sp.id, sp.kody_id, sp.name, o.slug AS owner_slug
+		const rows = yield* d1(
+			'credit-attribution.loadPackageAttributionLabels.all',
+			() =>
+				input.db
+					.prepare(
+						`SELECT sp.id, sp.kody_id, sp.name, o.slug AS owner_slug
 				 FROM saved_packages sp
 				 INNER JOIN orgs o ON o.id = sp.user_id
 				 WHERE sp.id IN (${placeholders})${andLiveDeletedAtSql('sp')}${andLiveDeletedAtSql('o')}`,
-			)
-			.bind(...chunk)
-			.all<{ id: string; kody_id: string; name: string; owner_slug: string }>()
+					)
+					.bind(...chunk)
+					.all<{
+						id: string
+						kody_id: string
+						name: string
+						owner_slug: string
+					}>(),
+		)
 		for (const row of rows.results ?? []) {
 			names.set(
 				row.id,
@@ -994,4 +1089,4 @@ export async function loadPackageAttributionLabels(input: {
 		}
 	}
 	return { names, hrefs }
-}
+})

@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import {
+	kv as kvCall,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	queryAnalyticsEngineSql,
 	resolveUsageEventsDataset,
@@ -283,20 +290,37 @@ function parseCounts(value: unknown): FleetPackageErrorRateCounts | null {
 	return { ...counts, rate: rate ?? counts.rate }
 }
 
-export async function loadFleetPackageErrorRateSnapshot(
+export const loadFleetPackageErrorRateSnapshot = Effect.fn(
+	'fleet-package-error-rate.loadFleetPackageErrorRateSnapshot',
+)(function* (
 	env: Pick<FleetPackageErrorRateEnv, 'BUNDLE_ARTIFACTS_KV'>,
-): Promise<FleetPackageErrorRateSnapshot | null> {
+): Effect.fn.Return<FleetPackageErrorRateSnapshot | null, unknown> {
 	const kv = env.BUNDLE_ARTIFACTS_KV
 	if (!kv) return null
-	try {
-		return parseFleetPackageErrorRateSnapshot(
-			await kv.get(fleetPackageErrorRateKvKey, 'json'),
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				return parseFleetPackageErrorRateSnapshot(
+					yield* kvCall(
+						'fleet-package-error-rate.loadFleetPackageErrorRateSnapshot.get',
+						() => kv.get(fleetPackageErrorRateKvKey, 'json'),
+					),
+				)
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 		)
-	} catch (error) {
-		console.debug('fleet-package-error-rate-kv-read-failed', error)
-		return null
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.debug('fleet-package-error-rate-kv-read-failed', error)
+			return null
+		} else {
+			return attempt.success
+		}
 	}
-}
+})
 
 export function buildFleetPackageErrorRateAnalyticsQuery(input: {
 	dataset: string
@@ -379,10 +403,12 @@ export type FleetPackageErrorRateSnapshotResult =
  * an elevated refresh may attach named concentration (usernames and
  * package kody ids only).
  */
-export async function refreshFleetPackageErrorRateSnapshot(input: {
+export const refreshFleetPackageErrorRateSnapshot = Effect.fn(
+	'fleet-package-error-rate.refreshFleetPackageErrorRateSnapshot',
+)(function* (input: {
 	env: FleetPackageErrorRateEnv
 	now?: Date
-}): Promise<FleetPackageErrorRateSnapshotResult> {
+}): Effect.fn.Return<FleetPackageErrorRateSnapshotResult, unknown> {
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	if (!kv) return { status: 'skipped', reason: 'no_kv' }
 
@@ -396,7 +422,7 @@ export async function refreshFleetPackageErrorRateSnapshot(input: {
 		return { status: 'skipped', reason: 'missing-analytics-config' }
 	}
 
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const asOf = alignToUtcHour(now)
 	const hourRecentEnd = asOf
 	const hourRecentStart = new Date(asOf.getTime() - hourMs)
@@ -417,39 +443,49 @@ export async function refreshFleetPackageErrorRateSnapshot(input: {
 		event_count: number | string
 		error_count: number | string
 	}
-	let hourRows: Array<AnalyticsRow>
-	let dayRows: Array<AnalyticsRow>
-	try {
-		;[hourRows, dayRows] = await Promise.all([
-			queryAnalyticsEngineSql<AnalyticsRow>({
-				accountId,
-				apiToken,
-				baseUrl,
-				query: buildFleetPackageErrorRateAnalyticsQuery({
-					dataset,
-					previousStart: hourPreviousStart,
-					recentStart: hourRecentStart,
-					recentEnd: hourRecentEnd,
-				}),
-			}),
-			queryAnalyticsEngineSql<AnalyticsRow>({
-				accountId,
-				apiToken,
-				baseUrl,
-				query: buildFleetPackageErrorRateAnalyticsQuery({
-					dataset,
-					previousStart: dayPreviousStart,
-					recentStart: dayRecentStart,
-					recentEnd: hourRecentEnd,
-				}),
-			}),
-		])
-	} catch (error) {
+	const hourRowsAttempt = yield* Effect.result(
+		Effect.gen(function* () {
+			return yield* Effect.all(
+				[
+					queryAnalyticsEngineSql<AnalyticsRow>({
+						accountId,
+						apiToken,
+						baseUrl,
+						query: buildFleetPackageErrorRateAnalyticsQuery({
+							dataset,
+							previousStart: hourPreviousStart,
+							recentStart: hourRecentStart,
+							recentEnd: hourRecentEnd,
+						}),
+					}),
+					queryAnalyticsEngineSql<AnalyticsRow>({
+						accountId,
+						apiToken,
+						baseUrl,
+						query: buildFleetPackageErrorRateAnalyticsQuery({
+							dataset,
+							previousStart: dayPreviousStart,
+							recentStart: dayRecentStart,
+							recentEnd: hourRecentEnd,
+						}),
+					}),
+				],
+				{ concurrency: 'unbounded' },
+			)
+		}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+	)
+	if (hourRowsAttempt._tag === 'Failure') {
+		const error =
+			hourRowsAttempt.failure instanceof OutboundCallError
+				? outboundCause(hourRowsAttempt.failure)
+				: hourRowsAttempt.failure
+
 		console.warn('fleet-package-error-rate-query-failed', error)
 		return { status: 'skipped', reason: 'query_failed' }
 	}
+	const [hourRows, dayRows] = hourRowsAttempt.success
 
-	const existing = await loadFleetPackageErrorRateSnapshot(input.env)
+	const existing = yield* loadFleetPackageErrorRateSnapshot(input.env)
 	const hour: FleetPackageErrorRateComparison = {
 		kind: 'hour',
 		recent: foldAnalyticsWindowRows(hourRows, {
@@ -487,7 +523,7 @@ export async function refreshFleetPackageErrorRateSnapshot(input: {
 		lastAlertAt: existing?.lastAlertAt ?? null,
 		lastAlertEventId: existing?.lastAlertEventId ?? null,
 		concentration: elevation
-			? await resolveElevatedConcentration({
+			? yield* resolveElevatedConcentration({
 					env: input.env,
 					dataset,
 					recentStart: elevation.comparison.recent.start,
@@ -497,37 +533,53 @@ export async function refreshFleetPackageErrorRateSnapshot(input: {
 			: null,
 	}
 
-	await writeFleetPackageErrorRateSnapshot(kv, snapshot)
+	yield* writeFleetPackageErrorRateSnapshot(kv, snapshot)
 	return { status: 'refreshed', snapshot, elevation }
-}
+})
 
-async function resolveElevatedConcentration(input: {
+const resolveElevatedConcentration = Effect.fn(
+	'fleet-package-error-rate.resolveElevatedConcentration',
+)(function* (input: {
 	env: FleetPackageErrorRateEnv
 	dataset: string
 	recentStart: string
 	recentEnd: string
 	recentErrors: number
-}): Promise<FleetPackageErrorRateConcentration | null> {
-	try {
-		return await resolveFleetPackageErrorRateConcentration({
-			env: input.env,
-			dataset: input.dataset,
-			recentStart: new Date(input.recentStart),
-			recentEnd: new Date(input.recentEnd),
-			recentErrors: input.recentErrors,
-		})
-	} catch (error) {
-		console.warn('fleet-package-error-rate-concentration-failed', error)
-		return null
-	}
-}
+}): Effect.fn.Return<FleetPackageErrorRateConcentration | null, unknown> {
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				return yield* resolveFleetPackageErrorRateConcentration({
+					env: input.env,
+					dataset: input.dataset,
+					recentStart: new Date(input.recentStart),
+					recentEnd: new Date(input.recentEnd),
+					recentErrors: input.recentErrors,
+				})
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
 
-export async function writeFleetPackageErrorRateSnapshot(
-	kv: KVNamespace,
-	snapshot: FleetPackageErrorRateSnapshot,
-) {
-	await kv.put(fleetPackageErrorRateKvKey, JSON.stringify(snapshot))
-}
+			console.warn('fleet-package-error-rate-concentration-failed', error)
+			return null
+		} else {
+			return attempt.success
+		}
+	}
+})
+
+export const writeFleetPackageErrorRateSnapshot = Effect.fn(
+	'fleet-package-error-rate.writeFleetPackageErrorRateSnapshot',
+)(function* (kv: KVNamespace, snapshot: FleetPackageErrorRateSnapshot) {
+	yield* kvCall(
+		'fleet-package-error-rate.writeFleetPackageErrorRateSnapshot.put',
+		() => kv.put(fleetPackageErrorRateKvKey, JSON.stringify(snapshot)),
+	)
+})
 
 function toAnalyticsDateTime(date: Date) {
 	return date.toISOString().slice(0, 19).replace('T', ' ')

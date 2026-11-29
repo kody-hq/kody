@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -126,11 +127,13 @@ test('near-cap reads use Standard overlays, not the stored free plan', async () 
 	]
 	const nearCap: Array<boolean> = []
 	for (const [overrides] of overlayCases) {
-		const snapshot = await gatherUsageCampaignSnapshot({
-			env,
-			user: makeCandidate(overrides),
-			now,
-		})
+		const snapshot = await runEdge(
+			gatherUsageCampaignSnapshot({
+				env,
+				user: makeCandidate(overrides),
+				now,
+			}),
+		)
 		nearCap.push(snapshot.isNearEntitlementCap)
 	}
 	expect(nearCap).toEqual(overlayCases.map(([, want]) => want))
@@ -147,19 +150,21 @@ test('execute rollup failures do not look like zero use', async () => {
 			return db.prepare(query)
 		},
 	}
-	const snapshot = await gatherUsageCampaignSnapshot({
-		env: { APP_DB: failingDb, ...noJobsEnv } as unknown as Env,
-		user: makeCandidate({
-			stable_user_id: ownerIdFromStored('user-exec'),
-			username: 'exec',
-			email: 'exec@example.com',
-			first_mcp_connected_at: '2026-09-02T00:00:00.000Z',
-			first_saved_package_at: '2026-09-03T00:00:00.000Z',
-			first_execute_at: '2026-09-03T00:00:00.000Z',
-			last_active_at: '2026-09-06T00:00:00.000Z',
+	const snapshot = await runEdge(
+		gatherUsageCampaignSnapshot({
+			env: { APP_DB: failingDb, ...noJobsEnv } as unknown as Env,
+			user: makeCandidate({
+				stable_user_id: ownerIdFromStored('user-exec'),
+				username: 'exec',
+				email: 'exec@example.com',
+				first_mcp_connected_at: '2026-09-02T00:00:00.000Z',
+				first_saved_package_at: '2026-09-03T00:00:00.000Z',
+				first_execute_at: '2026-09-03T00:00:00.000Z',
+				last_active_at: '2026-09-06T00:00:00.000Z',
+			}),
+			now,
 		}),
-		now,
-	})
+	)
 	expect(snapshot.executeReadFailed).toBe(true)
 	expect(snapshot.hasStrongRecentUse).toBe(false)
 	expect(consoleWarn).toHaveBeenCalledWith(

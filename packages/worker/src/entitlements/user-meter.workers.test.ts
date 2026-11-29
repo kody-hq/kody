@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
@@ -27,7 +28,7 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 type DailyResource = Parameters<typeof consumeDailyEntitlement>[0]['resource']
 
 async function seedFreeUser(emailPrefix: string) {
-	await ensureEntitlementTestSchema(env.APP_DB)
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
 	const email = `${emailPrefix}-${crypto.randomUUID()}@example.com`
 	const userId = testStableUserIdFromEmail(email)
 	await seedAccount({
@@ -47,13 +48,15 @@ async function seedFreeUser(emailPrefix: string) {
 			now,
 		}
 		if (resource === 'execute_unique_workers_per_day') {
-			await consumeExecuteUniqueWorkerDay({
-				...input,
-				workerId: `kody-${crypto.randomUUID()}`,
-			})
+			await runEdge(
+				consumeExecuteUniqueWorkerDay({
+					...input,
+					workerId: `kody-${crypto.randomUUID()}`,
+				}),
+			)
 			return
 		}
-		await consumeDailyEntitlement({ ...input, resource })
+		await runEdge(consumeDailyEntitlement({ ...input, resource }))
 	}
 	const readDaily = (resource: DailyResource, now: Date) =>
 		meter.read({ resource, day: utcDayKey(now), now: now.toISOString() })
@@ -202,9 +205,9 @@ test('fresh UserMeter schema is v16 and warm v7 upgrades to v16 preserving lease
 		`)
 
 			const proto = Object.getPrototypeOf(instance) as {
-				initializeSchema: () => void
+				initializeSchema: (nowMs: number) => void
 			}
-			proto.initializeSchema.call(instance)
+			proto.initializeSchema.call(instance, Date.now())
 
 			expectSchemaV16(state)
 			expect(
@@ -308,12 +311,14 @@ test('cold, warm, and next-UTC-day daily consumes start at zero without preparin
 	})
 	await warm.consume(resource, warmNow)
 	await expect(
-		readDailyEntitlementResourceUsage({
-			env,
-			userId: ownerIdFromStored(warm.userId),
-			resource,
-			now: warmNow,
-		}),
+		runEdge(
+			readDailyEntitlementResourceUsage({
+				env,
+				userId: ownerIdFromStored(warm.userId),
+				resource,
+				now: warmNow,
+			}),
+		),
 	).resolves.toBe(1)
 
 	const dayOne = recentDailyCounterNow()
@@ -364,14 +369,16 @@ test('UserMeter consume denies public execute when the UTC week hits first', asy
 	).toEqual({ outcome: 'ready', count: 399 })
 
 	const claim = (workerId: string) =>
-		consumeExecuteUniqueWorkerDay({
-			db: env.APP_DB,
-			env,
-			userId: ownerIdFromStored(user.userId),
-			email: user.email,
-			workerId,
-			now: wednesday,
-		})
+		runEdge(
+			consumeExecuteUniqueWorkerDay({
+				db: env.APP_DB,
+				env,
+				userId: ownerIdFromStored(user.userId),
+				email: user.email,
+				workerId,
+				now: wednesday,
+			}),
+		)
 	await expect(claim('kody-week-a')).resolves.toEqual({
 		created: true,
 		used: 100,
@@ -392,14 +399,16 @@ test('consumeExecuteUniqueWorkerDay spends one unit per new worker per day, repe
 	const user = await seedFreeUser('meter-execute-unique-workers')
 	const limit = planLimits.free.maxExecuteUniqueWorkersPerDay
 	const claim = (workerId: string, at = now) =>
-		consumeExecuteUniqueWorkerDay({
-			db: env.APP_DB,
-			env,
-			userId: ownerIdFromStored(user.userId),
-			email: user.email,
-			workerId,
-			now: at,
-		})
+		runEdge(
+			consumeExecuteUniqueWorkerDay({
+				db: env.APP_DB,
+				env,
+				userId: ownerIdFromStored(user.userId),
+				email: user.email,
+				workerId,
+				now: at,
+			}),
+		)
 
 	await expect(claim('kody-a')).resolves.toMatchObject({
 		created: true,
@@ -653,12 +662,14 @@ test('UserMeter daily entitlement consume/refund/read/export/purge workflow is p
 	const userB = await seedFreeUser('meter-b')
 	const readA = () => userA.readDaily(resource, now)
 	const refundA = () =>
-		refundDailyEntitlement({
-			env,
-			userId: ownerIdFromStored(userA.userId),
-			resource,
-			now,
-		})
+		runEdge(
+			refundDailyEntitlement({
+				env,
+				userId: ownerIdFromStored(userA.userId),
+				resource,
+				now,
+			}),
+		)
 
 	expect(userMeterDurableObjectName(ownerIdFromStored(userA.userId))).toBe(
 		userA.userId,
@@ -807,13 +818,15 @@ test('storage bytes are UserMeter-authoritative: cold zero bootstrap, denial, co
 		user: { userId: string; email: string | null },
 		requested: number,
 	) =>
-		assertWithinStorageBytesEntitlement({
-			db: env.APP_DB,
-			env,
-			userId: ownerIdFromStored(user.userId),
-			email: user.email,
-			requested,
-		})
+		runEdge(
+			assertWithinStorageBytesEntitlement({
+				db: env.APP_DB,
+				env,
+				userId: ownerIdFromStored(user.userId),
+				email: user.email,
+				requested,
+			}),
+		)
 
 	// Cold bootstrap seeds from physical (0 here), then reserves 5.
 	const user = await seedFreeUser('meter-storage-do-authority')
@@ -1239,11 +1252,13 @@ function budgetCheck(
 	userId: string,
 	check: Parameters<typeof checkUserMeterBudgetAndRecord>[0]['check'],
 ) {
-	return checkUserMeterBudgetAndRecord({
-		env,
-		userId: ownerIdFromStored(userId),
-		check,
-	})
+	return runEdge(
+		checkUserMeterBudgetAndRecord({
+			env,
+			userId: ownerIdFromStored(userId),
+			check,
+		}),
+	)
 }
 
 test('UserMeter budget spend resets on UTC month rollover', async () => {

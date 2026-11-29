@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env, runInDurableObject } from 'cloudflare:test'
 import { expect, test, vi } from 'vitest'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
@@ -58,7 +59,7 @@ async function seedUser(input: {
 	creditsEligible?: boolean
 	stripeCustomerId?: string | null
 }): Promise<SeededUser> {
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	const email = `${input.label}-${crypto.randomUUID()}@example.com`
 	const stableUserId = testStableUserIdFromEmail(email)
 	const username = `${input.label}-${crypto.randomUUID().slice(0, 8)}`
@@ -131,10 +132,12 @@ function zeroBalance(userId: string) {
 }
 
 function entitlementFor(user: SeededUser) {
-	return getUserEntitlement(env.APP_DB, {
-		userId: user.stableUserId,
-		email: user.email,
-	})
+	return runEdge(
+		getUserEntitlement(env.APP_DB, {
+			userId: user.stableUserId,
+			email: user.email,
+		}),
+	)
 }
 
 async function limitsFor(user: SeededUser, resources: Array<LimitResource>) {
@@ -177,31 +180,35 @@ async function seedThreeSeatPro(label: string) {
 }
 
 async function balance(userId: string) {
-	return (await readCreditWallet(env.APP_DB, userId)).balanceMicroUsd
+	return (await runEdge(readCreditWallet(env.APP_DB, userId))).balanceMicroUsd
 }
 
 async function ensureWallet(user: SeededUser) {
-	await ensureCreditWallet({
-		db: env.APP_DB,
-		userId: user.stableUserId,
-		entitlement: await entitlementFor(user),
-		now,
-	})
+	await runEdge(
+		ensureCreditWallet({
+			db: env.APP_DB,
+			userId: user.stableUserId,
+			entitlement: await entitlementFor(user),
+			now,
+		}),
+	)
 }
 
 function topUp(userId: string, cents: number, reference?: string) {
-	return applyCreditPayment({
-		db: env.APP_DB,
-		userId,
-		kind: 'top_up',
-		amountCents: cents,
-		stripeReference: reference ?? `cs_${crypto.randomUUID()}`,
-		paymentMethodId: 'pm_saved',
-		now,
-	})
+	return runEdge(
+		applyCreditPayment({
+			db: env.APP_DB,
+			userId,
+			kind: 'top_up',
+			amountCents: cents,
+			stripeReference: reference ?? `cs_${crypto.randomUUID()}`,
+			paymentMethodId: 'pm_saved',
+			now,
+		}),
+	)
 }
 
-const debit = () => runCreditDebits({ env, now })
+const debit = () => runEdge(runCreditDebits({ env, now }))
 
 async function consume(user: SeededUser, resource: DailyResource, at = now) {
 	const input = {
@@ -212,13 +219,15 @@ async function consume(user: SeededUser, resource: DailyResource, at = now) {
 		now: at,
 	}
 	if (resource === 'execute_unique_workers_per_day') {
-		await consumeExecuteUniqueWorkerDay({
-			...input,
-			workerId: `kody-${crypto.randomUUID()}`,
-		})
+		await runEdge(
+			consumeExecuteUniqueWorkerDay({
+				...input,
+				workerId: `kody-${crypto.randomUUID()}`,
+			}),
+		)
 		return
 	}
-	await consumeDailyEntitlement({ ...input, resource })
+	await runEdge(consumeDailyEntitlement({ ...input, resource }))
 }
 
 async function consumeThroughExecuteBoundary(
@@ -340,14 +349,16 @@ test('credits carry rates past the include up to 50×; stock stays Max; at $0 ra
 
 	// 350 included + 2,500 over at $0.004 = $10.00: balance hits exactly $0.
 	await setRollup(user.stableUserId, 350 + 2_500)
-	await settleCreditDebitMonth({
-		db: env.APP_DB,
-		env,
-		userId: ownerIdFromStored(user.stableUserId),
-		entitlement: funded,
-		month,
-		now,
-	})
+	await runEdge(
+		settleCreditDebitMonth({
+			db: env.APP_DB,
+			env,
+			userId: ownerIdFromStored(user.stableUserId),
+			entitlement: funded,
+			month,
+			now,
+		}),
+	)
 	expect(await balance(user.stableUserId)).toBe(0)
 	expect((await entitlementFor(user)).creditWallet).toBe('empty')
 	expect(await limitsFor(user, resources)).toEqual([500, 10_000, 200, 200])
@@ -374,12 +385,14 @@ test('$0 Pro keeps 500 execute/day and stops at 501 with a top-up message; funde
 	await topUp(funded.stableUserId, 1_000)
 	await consumeThroughExecuteBoundary(funded, 501)
 	expect(
-		await readDailyEntitlementResourceUsage({
-			env,
-			userId: ownerIdFromStored(funded.stableUserId),
-			resource: 'execute_unique_workers_per_day',
-			now,
-		}),
+		await runEdge(
+			readDailyEntitlementResourceUsage({
+				env,
+				userId: ownerIdFromStored(funded.stableUserId),
+				resource: 'execute_unique_workers_per_day',
+				now,
+			}),
+		),
 	).toBe(501)
 
 	const free = await seedUser({ label: 'credits-free-daily' })
@@ -401,13 +414,15 @@ test('a 3-seat Pro org shares one 1,500/day pool; at $0 it keeps the include and
 		await limitsFor(org, ['execute_unique_workers_per_day', 'saved_packages']),
 	).toEqual([1_500, 10_000])
 	expect(
-		await readExecuteUniqueWorkerUsage({
-			db: env.APP_DB,
-			env,
-			userId: ownerIdFromStored(org.stableUserId),
-			email: org.email,
-			now,
-		}),
+		await runEdge(
+			readExecuteUniqueWorkerUsage({
+				db: env.APP_DB,
+				env,
+				userId: ownerIdFromStored(org.stableUserId),
+				email: org.email,
+				now,
+			}),
+		),
 	).toMatchObject({ used: 0, limit: 1_500, weekLimit: 3_600 })
 
 	await consumeThroughExecuteBoundary(org, 1_500)
@@ -534,32 +549,38 @@ test('include → credits → stop: an empty Pro wallet runs free within the inc
 			current: 351,
 		})
 		expect(
-			await readDailyEntitlementResourceUsage({
-				env,
-				userId: ownerIdFromStored(past.stableUserId),
-				resource,
-				now,
-			}),
+			await runEdge(
+				readDailyEntitlementResourceUsage({
+					env,
+					userId: ownerIdFromStored(past.stableUserId),
+					resource,
+					now,
+				}),
+			),
 		).toBe(0)
 	}
 	// Outbound fetches belong to an already admitted run.
 	await consume(past, 'outbound_fetches_per_day')
 	// Hosted package apps have no daily counter but take the same stop.
 	const appStop = await catchError(
+		runEdge(
+			assertWithinComputeInclude({
+				db: env.APP_DB,
+				env,
+				userId: ownerIdFromStored(past.stableUserId),
+				now,
+			}),
+		),
+	)
+	expect(isComputeOverageLimitError(appStop)).toBe(true)
+	await runEdge(
 		assertWithinComputeInclude({
 			db: env.APP_DB,
 			env,
-			userId: ownerIdFromStored(past.stableUserId),
+			userId: ownerIdFromStored(within.stableUserId),
 			now,
 		}),
 	)
-	expect(isComputeOverageLimitError(appStop)).toBe(true)
-	await assertWithinComputeInclude({
-		db: env.APP_DB,
-		env,
-		userId: ownerIdFromStored(within.stableUserId),
-		now,
-	})
 
 	// Rows read past its include stops the same way.
 	const rows = await seedPro('credits-stop-rows')
@@ -624,12 +645,14 @@ test('include → credits → stop: credits pay past the include, and the stop r
 	})
 	await topUp(resumed.stableUserId, 500)
 	await consume(resumed, 'execute_unique_workers_per_day')
-	await assertWithinComputeInclude({
-		db: env.APP_DB,
-		env,
-		userId: ownerIdFromStored(resumed.stableUserId),
-		now,
-	})
+	await runEdge(
+		assertWithinComputeInclude({
+			db: env.APP_DB,
+			env,
+			userId: ownerIdFromStored(resumed.stableUserId),
+			now,
+		}),
+	)
 	await debit()
 	expect(await balance(resumed.stableUserId)).toBe(5_000_000)
 })
@@ -654,12 +677,14 @@ test('a top-up past the monthly include applies funded rates right away, not the
 		vi.useRealTimers()
 	}
 	expect(
-		await readDailyEntitlementResourceUsage({
-			env,
-			userId: ownerIdFromStored(user.stableUserId),
-			resource: 'execute_unique_workers_per_day',
-			now,
-		}),
+		await runEdge(
+			readDailyEntitlementResourceUsage({
+				env,
+				userId: ownerIdFromStored(user.stableUserId),
+				resource: 'execute_unique_workers_per_day',
+				now,
+			}),
+		),
 	).toBe(501)
 }, 60_000)
 
@@ -812,18 +837,20 @@ test('a replayed top-up credits once', async () => {
 		balanceMicroUsd: 25_000_000,
 	})
 	expect(
-		(await readCreditWallet(env.APP_DB, user.stableUserId))
+		(await runEdge(readCreditWallet(env.APP_DB, user.stableUserId)))
 			.autoRefillPaymentMethodId,
 	).toBe('pm_saved')
 })
 
 test('new accounts get $5 signup welcome credits once, with an honest ledger row', async () => {
 	const user = await seedUser({ label: 'signup-welcome' })
-	const first = await grantSignupWelcomeCredits({
-		db: env.APP_DB,
-		userId: user.stableUserId,
-		now,
-	})
+	const first = await runEdge(
+		grantSignupWelcomeCredits({
+			db: env.APP_DB,
+			userId: user.stableUserId,
+			now,
+		}),
+	)
 	expect(first).toEqual({
 		applied: true,
 		entryId: signupWelcomeCreditLedgerId(user.stableUserId),
@@ -831,7 +858,7 @@ test('new accounts get $5 signup welcome credits once, with an honest ledger row
 		createdAt: now.toISOString(),
 	})
 
-	const wallet = await readCreditWallet(env.APP_DB, user.stableUserId)
+	const wallet = await runEdge(readCreditWallet(env.APP_DB, user.stableUserId))
 	expect(wallet.balanceMicroUsd).toBe(5_000_000)
 
 	const row = await env.APP_DB.prepare(
@@ -852,11 +879,13 @@ test('new accounts get $5 signup welcome credits once, with an honest ledger row
 		granted_by_user_id: null,
 	})
 
-	const replay = await grantSignupWelcomeCredits({
-		db: env.APP_DB,
-		userId: user.stableUserId,
-		now,
-	})
+	const replay = await runEdge(
+		grantSignupWelcomeCredits({
+			db: env.APP_DB,
+			userId: user.stableUserId,
+			now,
+		}),
+	)
 	expect(replay).toEqual({
 		applied: false,
 		entryId: signupWelcomeCreditLedgerId(user.stableUserId),
@@ -1130,18 +1159,20 @@ test('auto-refill charges the saved card at the threshold and stops at the month
 	await ensureWallet(user)
 	await topUp(userId, 500)
 	await zeroBalance(userId)
-	await updateCreditWalletSettings({
-		db: env.APP_DB,
-		userId,
-		autoRefill: {
-			enabled: true,
-			thresholdCents: 500,
-			amountCents: 1_000,
-			monthlyCapCents: 1_500,
-		},
-		notify: { autoRefilled: false, monthlyCap: false, lowBalance: false },
-		now,
-	})
+	await runEdge(
+		updateCreditWalletSettings({
+			db: env.APP_DB,
+			userId,
+			autoRefill: {
+				enabled: true,
+				thresholdCents: 500,
+				amountCents: 1_000,
+				monthlyCapCents: 1_500,
+			},
+			notify: { autoRefilled: false, monthlyCap: false, lowBalance: false },
+			now,
+		}),
+	)
 	const stripeEnv = {
 		...env,
 		STRIPE_SECRET_KEY: 'sk_test_secret',
@@ -1163,13 +1194,15 @@ test('auto-refill charges the saved card at the threshold and stops at the month
 		},
 	)
 	const refill = (customerId: string) =>
-		runCreditAutoRefill({
-			env: stripeEnv,
-			userId,
-			email: user.email,
-			stripeCustomerId: customerId,
-			now,
-		})
+		runEdge(
+			runCreditAutoRefill({
+				env: stripeEnv,
+				userId,
+				email: user.email,
+				stripeCustomerId: customerId,
+				now,
+			}),
+		)
 	vi.stubGlobal('fetch', fetchMock)
 	try {
 		expect(await refill(stripeCustomerId)).toBe('charged')
@@ -1279,17 +1312,19 @@ test('saving credit settings before any top-up creates the wallet and keeps the 
 		amountCents: 1_000,
 		monthlyCapCents: 5_000,
 	}
-	const saved = await updateCreditWalletSettings({
-		db: env.APP_DB,
-		userId,
-		autoRefill,
-		notify: { autoRefilled: false, monthlyCap: true, lowBalance: true },
-		now,
-	})
+	const saved = await runEdge(
+		updateCreditWalletSettings({
+			db: env.APP_DB,
+			userId,
+			autoRefill,
+			notify: { autoRefilled: false, monthlyCap: true, lowBalance: true },
+			now,
+		}),
+	)
 	expect(saved.autoRefill).toEqual(autoRefill)
 	expect(saved.notify.autoRefilled).toBe(false)
 	await topUp(userId, 1_000)
-	const wallet = await readCreditWallet(env.APP_DB, userId)
+	const wallet = await runEdge(readCreditWallet(env.APP_DB, userId))
 	expect(wallet.balanceMicroUsd).toBe(10_000_000)
 	expect(wallet.autoRefill).toEqual(autoRefill)
 })
@@ -1317,7 +1352,9 @@ test('base entitlement never pairs an overlay plan with Stripe-only eligibility'
 				stripe_credits_eligible: number
 			}>()
 		if (!row) throw new Error('Expected a user row.')
-		return resolveBaseUserEntitlement({ db: env.APP_DB, stableUserId, row })
+		return runEdge(
+			resolveBaseUserEntitlement({ db: env.APP_DB, stableUserId, row }),
+		)
 	}
 	// Base plans ignore overlays entirely: Free, no wallet.
 	expect(await base(overlay.stableUserId)).toEqual({

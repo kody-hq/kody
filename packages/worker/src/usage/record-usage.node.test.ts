@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	ownerIdFromStored,
@@ -50,16 +51,18 @@ const {
 test('recordUsage emits kody.usage spans with attributes and skips empty userId', async () => {
 	spanCalls.spans.length = 0
 
-	await recordUsage(
-		{},
-		{
-			userId: ownerIdFromStored('user-1'),
-			eventType: 'execute',
-			entityId: 'pkg-1',
-			durationMs: 120,
-			bytes: 512,
-			outcome: 'error',
-		},
+	await runEdge(
+		recordUsage(
+			{},
+			{
+				userId: ownerIdFromStored('user-1'),
+				eventType: 'execute',
+				entityId: 'pkg-1',
+				durationMs: 120,
+				bytes: 512,
+				outcome: 'error',
+			},
+		),
 	)
 	expect(spanCalls.spans).toEqual([
 		{
@@ -77,13 +80,15 @@ test('recordUsage emits kody.usage spans with attributes and skips empty userId'
 	])
 
 	spanCalls.spans.length = 0
-	await recordUsage(
-		{},
-		{
-			userId: ownerIdFromStored('user-2'),
-			eventType: 'job_run',
-			outcome: 'success',
-		},
+	await runEdge(
+		recordUsage(
+			{},
+			{
+				userId: ownerIdFromStored('user-2'),
+				eventType: 'job_run',
+				outcome: 'success',
+			},
+		),
 	)
 	expect(spanCalls.spans).toEqual([
 		{
@@ -98,9 +103,11 @@ test('recordUsage emits kody.usage spans with attributes and skips empty userId'
 	])
 
 	spanCalls.spans.length = 0
-	await recordUsage(
-		{},
-		{ userId: '' as OwnerId, eventType: 'execute', outcome: 'success' },
+	await runEdge(
+		recordUsage(
+			{},
+			{ userId: '' as OwnerId, eventType: 'execute', outcome: 'success' },
+		),
 	)
 	expect(spanCalls.spans).toEqual([])
 })

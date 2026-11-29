@@ -1,4 +1,12 @@
-import { mapWithConcurrency } from '#worker/concurrency.ts'
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outboundCause,
+	OutboundCallError,
+	kv,
+	d1,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -165,11 +173,13 @@ export function userEntitlementWarningKvKey(input: {
 	return base
 }
 
-export async function sendUserEntitlementWarningEmails(input: {
+export const sendUserEntitlementWarningEmails = Effect.fn(
+	'user-entitlement-warning-emails.sendUserEntitlementWarningEmails',
+)(function* (input: {
 	env: Env
 	now?: Date
-}): Promise<UserEntitlementWarningEmailResult> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<UserEntitlementWarningEmailResult, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	if (!input.env.BUNDLE_ARTIFACTS_KV) {
 		return { status: 'skipped', reason: 'no_kv' }
 	}
@@ -178,7 +188,7 @@ export async function sendUserEntitlementWarningEmails(input: {
 		return { status: 'skipped', reason: 'no_email_config' }
 	}
 
-	const candidates = await listUsersForEntitlementWarningSweep(
+	const candidates = yield* listUsersForEntitlementWarningSweep(
 		input.env.APP_DB,
 		now,
 	)
@@ -187,21 +197,23 @@ export async function sendUserEntitlementWarningEmails(input: {
 	let emailedUsers = 0
 	let emailsSent = 0
 	let warnedResources = 0
-	await mapWithConcurrency(
+	yield* Effect.forEach(
 		candidates,
-		warningSweepConcurrency,
-		async (user) => {
-			const sent = await warnOneUserIfNeeded({
-				env: input.env,
-				emailConfig,
-				user,
-				now,
-			})
-			if (!sent) return
-			emailedUsers += 1
-			emailsSent += sent.emailsSent
-			warnedResources += sent.warnedResources
-		},
+		Effect.fn('user-entitlement-warning-emails.warnCandidate')(
+			function* (user) {
+				const sent = yield* warnOneUserIfNeeded({
+					env: input.env,
+					emailConfig,
+					user,
+					now,
+				})
+				if (!sent) return
+				emailedUsers += 1
+				emailsSent += sent.emailsSent
+				warnedResources += sent.warnedResources
+			},
+		),
+		{ concurrency: warningSweepConcurrency, discard: true },
 	)
 
 	if (emailedUsers === 0) return { status: 'no_warnings' }
@@ -211,38 +223,50 @@ export async function sendUserEntitlementWarningEmails(input: {
 		warnedResources,
 	})
 	return { status: 'notified', emailedUsers, emailsSent, warnedResources }
-}
+})
 
-async function warnOneUserIfNeeded(input: {
+const warnOneUserIfNeeded = Effect.fn(
+	'user-entitlement-warning-emails.warnOneUserIfNeeded',
+)(function* (input: {
 	env: Env
 	emailConfig: { appBaseUrl: string; fromEmail: string }
 	user: WarningCandidate
 	now: Date
-}): Promise<{ emailsSent: number; warnedResources: number } | null> {
+}): Effect.fn.Return<
+	{ emailsSent: number; warnedResources: number } | null,
+	unknown
+> {
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	if (!kv) return null
 
 	const ownerId = input.user.org_id
-	const entitlement = await resolveUserEntitlementFromRow({
+	const entitlement = yield* resolveUserEntitlementFromRow({
 		db: input.env.APP_DB,
 		stableUserId: ownerId,
 		row: input.user,
 		now: input.now,
 	})
-	const [consumption, computeWarnings] = await Promise.all([
-		readAdminEntitlementConsumption({
-			env: input.env,
-			usageUserId: ownerId,
-			entitlement,
-			now: input.now,
-		}),
-		readComputeOverageWarnings({
-			db: input.env.APP_DB,
-			stableUserId: ownerId,
-			entitlement,
-			now: input.now,
-		}),
-	])
+	const [consumption, computeWarnings] = yield* Effect.all(
+		[
+			legacy(
+				'user-entitlement-warning-emails.warnOneUserIfNeeded.readAdminEntitlementConsumption',
+				() =>
+					readAdminEntitlementConsumption({
+						env: input.env,
+						usageUserId: ownerId,
+						entitlement,
+						now: input.now,
+					}),
+			),
+			readComputeOverageWarnings({
+				db: input.env.APP_DB,
+				stableUserId: ownerId,
+				entitlement,
+				now: input.now,
+			}),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const approaching: Array<UserEntitlementWarning> = []
 	const reached: Array<UserEntitlementWarning> = []
 	for (const item of [...consumption, ...computeWarnings]) {
@@ -267,7 +291,7 @@ async function warnOneUserIfNeeded(input: {
 		}
 		if (item.percentOfLimit >= userEntitlementApproachingThreshold) {
 			approaching.push(warning)
-			await deleteWarningClaims({
+			yield* deleteWarningClaims({
 				kv,
 				userId: ownerId,
 				kind: 'reached',
@@ -276,39 +300,42 @@ async function warnOneUserIfNeeded(input: {
 			})
 			continue
 		}
-		await Promise.all([
-			deleteWarningClaims({
-				kv,
-				userId: ownerId,
-				kind: 'approaching',
-				resource: item.resource,
-				now: input.now,
-			}),
-			deleteWarningClaims({
-				kv,
-				userId: ownerId,
-				kind: 'reached',
-				resource: item.resource,
-				now: input.now,
-			}),
-		])
+		yield* Effect.all(
+			[
+				deleteWarningClaims({
+					kv,
+					userId: ownerId,
+					kind: 'approaching',
+					resource: item.resource,
+					now: input.now,
+				}),
+				deleteWarningClaims({
+					kv,
+					userId: ownerId,
+					kind: 'reached',
+					resource: item.resource,
+					now: input.now,
+				}),
+			],
+			{ concurrency: 'unbounded' },
+		)
 	}
 
-	const newReached = await unclaimedWarnings({
+	const newReached = yield* unclaimedWarnings({
 		kv,
 		userId: ownerId,
 		kind: 'reached',
 		warnings: reached,
 		now: input.now,
 	})
-	const newApproaching = await unclaimedWarnings({
+	const newApproaching = yield* unclaimedWarnings({
 		kv,
 		userId: ownerId,
 		kind: 'approaching',
 		warnings: approaching,
 		now: input.now,
 	})
-	await refreshStillOverStockClaims({
+	yield* refreshStillOverStockClaims({
 		kv,
 		userId: ownerId,
 		now: input.now,
@@ -327,7 +354,7 @@ async function warnOneUserIfNeeded(input: {
 		['reached', newReached],
 		['approaching', newApproaching],
 	] as const) {
-		const sent = await sendThresholdEmailIfNeeded({
+		const sent = yield* sendThresholdEmailIfNeeded({
 			env: input.env,
 			kv,
 			emailConfig: input.emailConfig,
@@ -342,26 +369,28 @@ async function warnOneUserIfNeeded(input: {
 	}
 	if (emailsSent === 0) return null
 	return { emailsSent, warnedResources }
-}
+})
 
 /**
  * Mail one entitlement crossing the moment a counted call crosses it rather
  * than on the next hourly sweep. Shares the sweep's per-window instance
  * claims, so whichever side sends first wins and the other skips.
  */
-export async function sendEntitlementWarningNow(input: {
+export const sendEntitlementWarningNow = Effect.fn(
+	'user-entitlement-warning-emails.sendEntitlementWarningNow',
+)(function* (input: {
 	env: Env
 	ownerId: OwnerId
 	kind: UserEntitlementWarningKind
 	warning: UserEntitlementWarning
 	now?: Date
-}): Promise<boolean> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<boolean, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	if (!kv) return false
 	const emailConfig = resolveTransactionalEmailConfig({ env: input.env })
 	if (!emailConfig) return false
-	const pending = await unclaimedWarnings({
+	const pending = yield* unclaimedWarnings({
 		kv,
 		userId: input.ownerId,
 		kind: input.kind,
@@ -369,7 +398,7 @@ export async function sendEntitlementWarningNow(input: {
 		now,
 	})
 	if (pending.length === 0) return false
-	return await sendThresholdEmailIfNeeded({
+	return yield* sendThresholdEmailIfNeeded({
 		env: input.env,
 		kv,
 		emailConfig,
@@ -378,9 +407,11 @@ export async function sendEntitlementWarningNow(input: {
 		warnings: pending,
 		now,
 	})
-}
+})
 
-async function sendThresholdEmailIfNeeded(input: {
+const sendThresholdEmailIfNeeded = Effect.fn(
+	'user-entitlement-warning-emails.sendThresholdEmailIfNeeded',
+)(function* (input: {
 	env: Env
 	kv: KVNamespace
 	emailConfig: { appBaseUrl: string; fromEmail: string }
@@ -388,9 +419,14 @@ async function sendThresholdEmailIfNeeded(input: {
 	kind: UserEntitlementWarningKind
 	warnings: Array<UserEntitlementWarning>
 	now: Date
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	if (input.warnings.length === 0) return false
-	if (!(await loadOrgUsageWarningsEnabled(input.env.APP_DB, input.ownerId))) {
+	if (
+		!(yield* legacy(
+			'user-entitlement-warning-emails.sendThresholdEmailIfNeeded.loadOrgUsageWarningsEnabled',
+			() => loadOrgUsageWarningsEnabled(input.env.APP_DB, input.ownerId),
+		))
+	) {
 		return false
 	}
 
@@ -411,50 +447,71 @@ async function sendThresholdEmailIfNeeded(input: {
 	})
 
 	let anySent = false
-	try {
-		await sendToOrgBillingRecipients({
-			db: input.env.APP_DB,
-			orgId: input.ownerId,
-			sendOne: async (recipient) => {
-				let sendResult: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
-				try {
-					sendResult = await sendGatedTransactionalEmail({
-						db: input.env.APP_DB,
-						config: {
-							accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-							apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-							apiToken: input.env.CLOUDFLARE_API_TOKEN,
-						},
-						category: 'holdable',
-						kind: 'entitlement_warning',
-						message: {
-							to: recipient.email,
-							from: input.emailConfig.fromEmail,
-							subject: email.subject,
-							html: email.html,
-							text: email.text,
-						},
-					})
-				} catch (error) {
-					console.warn('user-entitlement-warning-send-failed', error)
-					return
-				}
-				if (!sendResult.ok) {
-					console.warn('user-entitlement-warning-send-skipped', {
-						reason: sendResult.error ?? 'unconfigured',
-					})
-					return
-				}
-				anySent = true
-			},
-		})
-	} catch (error) {
-		console.warn('user-entitlement-warning-recipients-failed', error)
-		return false
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				yield* sendToOrgBillingRecipients({
+					db: input.env.APP_DB,
+					orgId: input.ownerId,
+					sendOne: (recipient) =>
+						Effect.fn('user-entitlement-warning-emails.sendOne')(
+							function* (recipient) {
+								const attempt = yield* Effect.result(
+									legacy(
+										'user-entitlement-warning-emails.sendOne.sendGatedTransactionalEmail',
+										() =>
+											sendGatedTransactionalEmail({
+												db: input.env.APP_DB,
+												config: {
+													accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+													apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+													apiToken: input.env.CLOUDFLARE_API_TOKEN,
+												},
+												category: 'holdable',
+												kind: 'entitlement_warning',
+												message: {
+													to: recipient.email,
+													from: input.emailConfig.fromEmail,
+													subject: email.subject,
+													html: email.html,
+													text: email.text,
+												},
+											}),
+									),
+								)
+								if (attempt._tag === 'Failure') {
+									console.warn(
+										'user-entitlement-warning-send-failed',
+										attempt.failure,
+									)
+									return
+								}
+								const sendResult = attempt.success
+								if (!sendResult.ok) {
+									console.warn('user-entitlement-warning-send-skipped', {
+										reason: sendResult.error ?? 'unconfigured',
+									})
+									return
+								}
+								anySent = true
+							},
+						)(recipient),
+				})
+			}),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.warn('user-entitlement-warning-recipients-failed', error)
+			return false
+		}
 	}
 	if (!anySent) return false
 
-	await claimWarningInstance({
+	yield* claimWarningInstance({
 		kv: input.kv,
 		userId: input.ownerId,
 		kind: input.kind,
@@ -462,9 +519,11 @@ async function sendThresholdEmailIfNeeded(input: {
 		now: input.now,
 	})
 	return true
-}
+})
 
-async function unclaimedWarnings(input: {
+const unclaimedWarnings = Effect.fn(
+	'user-entitlement-warning-emails.unclaimedWarnings',
+)(function* (input: {
 	kv: KVNamespace
 	userId: string
 	kind: UserEntitlementWarningKind
@@ -473,21 +532,27 @@ async function unclaimedWarnings(input: {
 }) {
 	const next: Array<UserEntitlementWarning> = []
 	for (const warning of input.warnings) {
-		const claimed = await input.kv.get(
-			warningInstanceKey({
-				userId: input.userId,
-				kind: input.kind,
-				resource: warning.resource,
-				now: input.now,
-			}),
+		const claimed = yield* kv(
+			'user-entitlement-warning-emails.unclaimedWarnings.get',
+			() =>
+				input.kv.get(
+					warningInstanceKey({
+						userId: input.userId,
+						kind: input.kind,
+						resource: warning.resource,
+						now: input.now,
+					}),
+				),
 		)
 		if (claimed) continue
 		next.push(warning)
 	}
 	return next
-}
+})
 
-async function claimWarningInstance(input: {
+const claimWarningInstance = Effect.fn(
+	'user-entitlement-warning-emails.claimWarningInstance',
+)(function* (input: {
 	kv: KVNamespace
 	userId: string
 	kind: UserEntitlementWarningKind
@@ -496,7 +561,7 @@ async function claimWarningInstance(input: {
 }) {
 	const claimedAt = String(input.now.getTime())
 	for (const warning of input.warnings) {
-		await putWarningClaim({
+		yield* putWarningClaim({
 			kv: input.kv,
 			userId: input.userId,
 			kind: input.kind,
@@ -507,7 +572,7 @@ async function claimWarningInstance(input: {
 		if (input.kind !== 'reached') continue
 		// Same climb already passed 80%. Claiming approaching here keeps a
 		// later drop into the 80–99% band from sending a second mail.
-		await putWarningClaim({
+		yield* putWarningClaim({
 			kv: input.kv,
 			userId: input.userId,
 			kind: 'approaching',
@@ -516,9 +581,11 @@ async function claimWarningInstance(input: {
 			claimedAt,
 		})
 	}
-}
+})
 
-async function refreshStillOverStockClaims(input: {
+const refreshStillOverStockClaims = Effect.fn(
+	'user-entitlement-warning-emails.refreshStillOverStockClaims',
+)(function* (input: {
 	kv: KVNamespace
 	userId: string
 	now: Date
@@ -537,7 +604,7 @@ async function refreshStillOverStockClaims(input: {
 	for (const warning of input.reached) {
 		if (isDailyEntitlementResource(warning.resource)) continue
 		if (newReachedResources.has(warning.resource)) continue
-		await putWarningClaim({
+		yield* putWarningClaim({
 			kv: input.kv,
 			userId: input.userId,
 			kind: 'reached',
@@ -548,7 +615,7 @@ async function refreshStillOverStockClaims(input: {
 		// Keep the paired approaching claim alive so sitting at a cap does
 		// not let the 80% claim expire and rematch on a later drop to 80–99%.
 		if (newApproachingResources.has(warning.resource)) continue
-		await putWarningClaim({
+		yield* putWarningClaim({
 			kv: input.kv,
 			userId: input.userId,
 			kind: 'approaching',
@@ -560,7 +627,7 @@ async function refreshStillOverStockClaims(input: {
 	for (const warning of input.approaching) {
 		if (isDailyEntitlementResource(warning.resource)) continue
 		if (newApproachingResources.has(warning.resource)) continue
-		await putWarningClaim({
+		yield* putWarningClaim({
 			kv: input.kv,
 			userId: input.userId,
 			kind: 'approaching',
@@ -569,7 +636,7 @@ async function refreshStillOverStockClaims(input: {
 			claimedAt,
 		})
 	}
-}
+})
 
 function warningInstanceKey(input: {
 	userId: string
@@ -590,7 +657,9 @@ function warningInstanceKey(input: {
 	})
 }
 
-async function putWarningClaim(input: {
+const putWarningClaim = Effect.fn(
+	'user-entitlement-warning-emails.putWarningClaim',
+)(function* (input: {
 	kv: KVNamespace
 	userId: string
 	kind: UserEntitlementWarningKind
@@ -602,18 +671,32 @@ async function putWarningClaim(input: {
 	const expirationTtl = isDailyEntitlementResource(input.resource)
 		? userEntitlementWarningDailyClaimTtlSeconds
 		: userEntitlementWarningStockClaimTtlSeconds
-	try {
-		await input.kv.put(key, input.claimedAt, { expirationTtl })
-	} catch (error) {
-		console.warn('user-entitlement-warning-claim-failed', {
-			kind: input.kind,
-			resource: input.resource,
-			error,
-		})
-	}
-}
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				yield* kv('user-entitlement-warning-emails.putWarningClaim.put', () =>
+					input.kv.put(key, input.claimedAt, { expirationTtl }),
+				)
+			}),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
 
-async function deleteWarningClaims(input: {
+			console.warn('user-entitlement-warning-claim-failed', {
+				kind: input.kind,
+				resource: input.resource,
+				error,
+			})
+		}
+	}
+})
+
+const deleteWarningClaims = Effect.fn(
+	'user-entitlement-warning-emails.deleteWarningClaims',
+)(function* (input: {
 	kv: KVNamespace
 	userId: string
 	kind: UserEntitlementWarningKind
@@ -621,32 +704,42 @@ async function deleteWarningClaims(input: {
 	now: Date
 }) {
 	if (isMonthlyComputeWarningResource(input.resource)) {
-		await input.kv.delete(warningInstanceKey(input))
-		return
-	}
-	if (!isDailyEntitlementResource(input.resource)) {
-		await input.kv.delete(
-			userEntitlementWarningKvKey({
-				userId: input.userId,
-				kind: input.kind,
-				resource: input.resource,
-			}),
+		yield* kv(
+			'user-entitlement-warning-emails.deleteWarningClaims.delete',
+			() => input.kv.delete(warningInstanceKey(input)),
 		)
 		return
 	}
-	await Promise.all(
+	if (!isDailyEntitlementResource(input.resource)) {
+		yield* kv(
+			'user-entitlement-warning-emails.deleteWarningClaims.delete',
+			() =>
+				input.kv.delete(
+					userEntitlementWarningKvKey({
+						userId: input.userId,
+						kind: input.kind,
+						resource: input.resource,
+					}),
+				),
+		)
+		return
+	}
+	yield* Effect.all(
 		recentUtcDayKeys(input.now).map((day) =>
-			input.kv.delete(
-				userEntitlementWarningKvKey({
-					userId: input.userId,
-					kind: input.kind,
-					resource: input.resource,
-					day,
-				}),
+			kv('user-entitlement-warning-emails.deleteWarningClaims.delete', () =>
+				input.kv.delete(
+					userEntitlementWarningKvKey({
+						userId: input.userId,
+						kind: input.kind,
+						resource: input.resource,
+						day,
+					}),
+				),
 			),
 		),
+		{ concurrency: 'unbounded' },
 	)
-}
+})
 
 function recentUtcDayKeys(now: Date) {
 	const keys: Array<string> = []
@@ -658,16 +751,18 @@ function recentUtcDayKeys(now: Date) {
 	return keys
 }
 
-async function readComputeOverageWarnings(input: {
+const readComputeOverageWarnings = Effect.fn(
+	'user-entitlement-warning-emails.readComputeOverageWarnings',
+)(function* (input: {
 	db: D1Database
 	stableUserId: string
 	entitlement: UserEntitlement
 	now: Date
-}): Promise<Array<UserEntitlementWarning>> {
+}): Effect.fn.Return<Array<UserEntitlementWarning>, unknown> {
 	if (!computeIncludeWarningPutsAccessAtRisk(input.entitlement.creditWallet)) {
 		return []
 	}
-	const usage = await readMonthlyComputeUsage({
+	const usage = yield* readMonthlyComputeUsage({
 		db: input.db,
 		stableUserId: input.stableUserId,
 		month: utcMonthKey(input.now),
@@ -699,18 +794,21 @@ async function readComputeOverageWarnings(input: {
 			),
 		}
 	})
-}
+})
 
-export async function listUsersForEntitlementWarningSweep(
-	db: D1Database,
-	now: Date,
-) {
+export const listUsersForEntitlementWarningSweep = Effect.fn(
+	'user-entitlement-warning-emails.listUsersForEntitlementWarningSweep',
+)(function* (db: D1Database, now: Date) {
 	const currentMonth = utcMonthKey(now)
 	const [active, packages, secrets, computeWorker, computeDorows] =
-		await Promise.all([
-			db
-				.prepare(
-					`SELECT ${candidateColumnsSql}
+		yield* Effect.all(
+			[
+				d1(
+					'user-entitlement-warning-emails.listUsersForEntitlementWarningSweep.active',
+					() =>
+						db
+							.prepare(
+								`SELECT ${candidateColumnsSql}
 				 FROM (
 					SELECT user_id, SUM(event_count) AS event_count
 					FROM usage_rollups
@@ -725,16 +823,20 @@ export async function listUsersForEntitlementWarningSweep(
 				 WHERE u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
 					AND u.email_verified_at IS NOT NULL
 				 ORDER BY ranked.event_count DESC`,
-				)
-				.bind(
-					currentMonth,
-					...observeOnlyUsageEventTypes,
-					userEntitlementWarningActiveSweepLimit,
-				)
-				.all<WarningCandidate>(),
-			db
-				.prepare(
-					`SELECT ${candidateColumnsSql}
+							)
+							.bind(
+								currentMonth,
+								...observeOnlyUsageEventTypes,
+								userEntitlementWarningActiveSweepLimit,
+							)
+							.all<WarningCandidate>(),
+				),
+				d1(
+					'user-entitlement-warning-emails.listUsersForEntitlementWarningSweep.packages',
+					() =>
+						db
+							.prepare(
+								`SELECT ${candidateColumnsSql}
 				 FROM (
 					SELECT user_id, COUNT(*) AS stock_count
 					FROM saved_packages
@@ -748,12 +850,19 @@ export async function listUsersForEntitlementWarningSweep(
 				 ${orgEntitlementJoinSql}
 				 WHERE u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
 					AND u.email_verified_at IS NOT NULL`,
-				)
-				.bind(stockPackageThreshold, userEntitlementWarningStockSweepLimit)
-				.all<WarningCandidate>(),
-			db
-				.prepare(
-					`SELECT ${candidateColumnsSql}
+							)
+							.bind(
+								stockPackageThreshold,
+								userEntitlementWarningStockSweepLimit,
+							)
+							.all<WarningCandidate>(),
+				),
+				d1(
+					'user-entitlement-warning-emails.listUsersForEntitlementWarningSweep.secrets',
+					() =>
+						db
+							.prepare(
+								`SELECT ${candidateColumnsSql}
 				 FROM (
 					SELECT sb.user_id, COUNT(*) AS stock_count
 					FROM secret_entries se
@@ -770,16 +879,20 @@ export async function listUsersForEntitlementWarningSweep(
 				 ${orgEntitlementJoinSql}
 				 WHERE u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
 					AND u.email_verified_at IS NOT NULL`,
-				)
-				.bind(
-					now.toISOString(),
-					stockSecretThreshold,
-					userEntitlementWarningStockSweepLimit,
-				)
-				.all<WarningCandidate>(),
-			db
-				.prepare(
-					`SELECT ${candidateColumnsSql}
+							)
+							.bind(
+								now.toISOString(),
+								stockSecretThreshold,
+								userEntitlementWarningStockSweepLimit,
+							)
+							.all<WarningCandidate>(),
+				),
+				d1(
+					'user-entitlement-warning-emails.listUsersForEntitlementWarningSweep.computeWorker',
+					() =>
+						db
+							.prepare(
+								`SELECT ${candidateColumnsSql}
 				 FROM (
 					SELECT user_id, event_count
 					FROM usage_rollups
@@ -793,12 +906,16 @@ export async function listUsersForEntitlementWarningSweep(
 				 WHERE u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
 					AND u.email_verified_at IS NOT NULL
 				 ORDER BY ranked.event_count DESC`,
-				)
-				.bind(currentMonth, userEntitlementWarningComputeSweepLimit)
-				.all<WarningCandidate>(),
-			db
-				.prepare(
-					`SELECT ${candidateColumnsSql}
+							)
+							.bind(currentMonth, userEntitlementWarningComputeSweepLimit)
+							.all<WarningCandidate>(),
+				),
+				d1(
+					'user-entitlement-warning-emails.listUsersForEntitlementWarningSweep.computeDo',
+					() =>
+						db
+							.prepare(
+								`SELECT ${candidateColumnsSql}
 				 FROM (
 					SELECT user_id, event_count
 					FROM usage_rollups
@@ -812,10 +929,13 @@ export async function listUsersForEntitlementWarningSweep(
 				 WHERE u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
 					AND u.email_verified_at IS NOT NULL
 				 ORDER BY ranked.event_count DESC`,
-				)
-				.bind(currentMonth, userEntitlementWarningComputeSweepLimit)
-				.all<WarningCandidate>(),
-		])
+							)
+							.bind(currentMonth, userEntitlementWarningComputeSweepLimit)
+							.all<WarningCandidate>(),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
 
 	const byUserId = new Map<string, WarningCandidate>()
 	for (const row of [
@@ -830,4 +950,4 @@ export async function listUsersForEntitlementWarningSweep(
 		if (byUserId.size >= userEntitlementWarningSweepLimit) break
 	}
 	return [...byUserId.values()]
-}
+})

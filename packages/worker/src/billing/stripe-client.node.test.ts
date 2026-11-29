@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi, type Mock } from 'vitest'
 import {
 	consoleError,
@@ -95,7 +96,7 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 				client_reference_id: 'user-stable-id',
 			}),
 		)
-		expect(await getCheckoutSession(env, 'cs_test_1')).toEqual({
+		expect(await runEdge(getCheckoutSession(env, 'cs_test_1'))).toEqual({
 			id: 'cs_test_1',
 			customer: 'cus_123',
 			client_reference_id: 'user-stable-id',
@@ -121,7 +122,7 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 				url: 'https://checkout.stripe.com/c/pay/cs_new_1',
 			}),
 		)
-		expect(await createCheckoutSession(env, checkoutInput)).toEqual({
+		expect(await runEdge(createCheckoutSession(env, checkoutInput))).toEqual({
 			id: 'cs_new_1',
 			url: 'https://checkout.stripe.com/c/pay/cs_new_1',
 		})
@@ -162,7 +163,7 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 				url: 'https://checkout.stripe.com/c/pay/cs_seats',
 			}),
 		)
-		await createCheckoutSession(env, { ...checkoutInput, quantity: 3 })
+		await runEdge(createCheckoutSession(env, { ...checkoutInput, quantity: 3 }))
 		expect(
 			formFields(fetchMock.mock.calls[0]?.[1], ['line_items[0][quantity]']),
 		).toEqual({ 'line_items[0][quantity]': '3' })
@@ -175,10 +176,12 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 				url: 'https://checkout.stripe.com/c/pay/cs_promo',
 			}),
 		)
-		await createCheckoutSession(env, {
-			...checkoutInput,
-			promotionCodeId: 'promo_agency_1',
-		})
+		await runEdge(
+			createCheckoutSession(env, {
+				...checkoutInput,
+				promotionCodeId: 'promo_agency_1',
+			}),
+		)
 		expect(
 			formFields(fetchMock.mock.calls[0]?.[1], [
 				'discounts[0][promotion_code]',
@@ -197,13 +200,15 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 				url: 'https://checkout.stripe.com/c/pay/cs_meta',
 			}),
 		)
-		await createCheckoutSession(env, {
-			...checkoutInput,
-			metadata: {
-				kody_org_id: 'org-acme',
-				kody_plan: 'pro',
-			},
-		})
+		await runEdge(
+			createCheckoutSession(env, {
+				...checkoutInput,
+				metadata: {
+					kody_org_id: 'org-acme',
+					kody_plan: 'pro',
+				},
+			}),
+		)
 		expect(
 			formFields(fetchMock.mock.calls[0]?.[1], [
 				'metadata[kody_org_id]',
@@ -221,11 +226,13 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 
 	{
 		using fetchMock = fetchReturning(jsonResponse({ id: 'cus_1' }))
-		await mergeStripeObjectMetadata(env, {
-			object: 'customers',
-			id: 'cus_1',
-			metadata: { kody_org_id: 'org-acme' },
-		})
+		await runEdge(
+			mergeStripeObjectMetadata(env, {
+				object: 'customers',
+				id: 'cus_1',
+				metadata: { kody_org_id: 'org-acme' },
+			}),
+		)
 		const [url, init] = fetchMock.mock.calls[0]!
 		expect(url).toBe('https://api.stripe.com/v1/customers/cus_1')
 		expect(init?.method).toBe('POST')
@@ -242,11 +249,13 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 				url: 'https://checkout.stripe.com/c/pay/cs_new_2',
 			}),
 		)
-		await createCheckoutSession(env, {
-			...checkoutInput,
-			customerId: 'cus_existing',
-			customerEmail: 'should-not-send@example.com',
-		})
+		await runEdge(
+			createCheckoutSession(env, {
+				...checkoutInput,
+				customerId: 'cus_existing',
+				customerEmail: 'should-not-send@example.com',
+			}),
+		)
 		const expected = {
 			customer: 'cus_existing',
 			customer_email: null,
@@ -272,9 +281,11 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 				],
 			}),
 		)
-		const subscriptions = await listSubscriptions(
-			{ ...env, STRIPE_API_BASE_URL: 'https://stripe.mock/' },
-			'cus_abc',
+		const subscriptions = await runEdge(
+			listSubscriptions(
+				{ ...env, STRIPE_API_BASE_URL: 'https://stripe.mock/' },
+				'cus_abc',
+			),
 		)
 		expect(subscriptions.map((subscription) => subscription.id)).toEqual([
 			'sub_1',
@@ -302,10 +313,12 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 			jsonResponse({ url: 'https://billing.stripe.com/session/test' }),
 		)
 		expect(
-			await createBillingPortalSession(env, {
-				customerId: 'cus_portal',
-				returnUrl: 'https://app.example.com/account',
-			}),
+			await runEdge(
+				createBillingPortalSession(env, {
+					customerId: 'cus_portal',
+					returnUrl: 'https://app.example.com/account',
+				}),
+			),
 		).toEqual({ url: 'https://billing.stripe.com/session/test' })
 		const [portalUrl, portalInit] = fetchMock.mock.calls[0]!
 		expect(portalUrl).toBe('https://api.stripe.com/v1/billing_portal/sessions')
@@ -339,12 +352,14 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 			jsonResponse({ url: 'https://billing.stripe.com/session/flow' }),
 		)
 		expect(
-			await createBillingPortalSession(env, {
-				customerId: 'cus_portal',
-				returnUrl: 'https://app.example.com/account/billing',
-				configuration: ' bpc_kody ',
-				flowData,
-			}),
+			await runEdge(
+				createBillingPortalSession(env, {
+					customerId: 'cus_portal',
+					returnUrl: 'https://app.example.com/account/billing',
+					configuration: ' bpc_kody ',
+					flowData,
+				}),
+			),
 		).toEqual({ url: 'https://billing.stripe.com/session/flow' })
 		const confirm = 'flow_data[subscription_update_confirm]'
 		const expected = {
@@ -369,12 +384,14 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 		using fetchMock = fetchReturning(
 			jsonResponse({ url: 'https://billing.stripe.com/session/seats' }),
 		)
-		await createBillingPortalSession(env, {
-			customerId: 'cus_portal',
-			returnUrl: 'https://app.example.com/account/billing',
-			configuration: 'bpc_kody',
-			flowData: { ...flowData, quantity: 4 },
-		})
+		await runEdge(
+			createBillingPortalSession(env, {
+				customerId: 'cus_portal',
+				returnUrl: 'https://app.example.com/account/billing',
+				configuration: 'bpc_kody',
+				flowData: { ...flowData, quantity: 4 },
+			}),
+		)
 		const confirm = 'flow_data[subscription_update_confirm]'
 		expect(
 			formFields(fetchMock.mock.calls[0]?.[1], [
@@ -386,11 +403,13 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 	{
 		using fetchMock = stubFetch(vi.fn())
 		await expect(
-			createBillingPortalSession(env, {
-				customerId: 'cus_portal',
-				returnUrl: 'https://app.example.com/account/billing',
-				flowData: { ...flowData, subscriptionId: '   ' },
-			}),
+			runEdge(
+				createBillingPortalSession(env, {
+					customerId: 'cus_portal',
+					returnUrl: 'https://app.example.com/account/billing',
+					flowData: { ...flowData, subscriptionId: '   ' },
+				}),
+			),
 		).rejects.toMatchObject({ name: 'StripeApiError', status: 400 })
 		expect(fetchMock).not.toHaveBeenCalled()
 	}
@@ -401,8 +420,8 @@ test('stripe client immediately cancels subscriptions and deletes customers', as
 		jsonResponse({ id: 'sub_active', status: 'canceled' }),
 		jsonResponse({ id: 'cus_delete', deleted: true }),
 	)
-	await cancelSubscription(env, 'sub_active')
-	await deleteCustomer(env, 'cus_delete')
+	await runEdge(cancelSubscription(env, 'sub_active'))
+	await runEdge(deleteCustomer(env, 'cus_delete'))
 	expect(fetchMock.mock.calls).toEqual([
 		[
 			'https://api.stripe.com/v1/subscriptions/sub_active',
@@ -417,7 +436,7 @@ test('stripe client immediately cancels subscriptions and deletes customers', as
 	consoleError.mockImplementation(() => {})
 	fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'unavailable' }, 503))
 	await expect(
-		deleteCustomer(env, 'cus_sensitive_identifier'),
+		runEdge(deleteCustomer(env, 'cus_sensitive_identifier')),
 	).rejects.toBeInstanceOf(StripeApiError)
 	expect(consoleError).toHaveBeenCalledWith('stripe_api_error', {
 		status: 503,
@@ -440,14 +459,18 @@ test('stripe client immediately cancels subscriptions and deletes customers', as
 			404,
 		),
 	)
-	await expect(cancelSubscription(env, 'sub_gone')).resolves.toBeUndefined()
+	await expect(
+		runEdge(cancelSubscription(env, 'sub_gone')),
+	).resolves.toBeUndefined()
 	fetchMock.mockResolvedValueOnce(
 		jsonResponse(
 			{ error: { code: 'rate_limit', message: 'Too many requests' } },
 			429,
 		),
 	)
-	await expect(cancelSubscription(env, 'sub_busy')).rejects.toMatchObject({
+	await expect(
+		runEdge(cancelSubscription(env, 'sub_busy')),
+	).rejects.toMatchObject({
 		name: 'StripeApiError',
 		status: 429,
 		code: 'rate_limit',
@@ -508,7 +531,9 @@ test('stripe client reads recent paid invoices and credit notes for a subscripti
 	)
 	// The gross line amount and its discounts are both visible; the
 	// customer paid 600 for a 1200 line.
-	expect(await listPaidInvoicesForSubscription(env, 'sub_paid')).toEqual([
+	expect(
+		await runEdge(listPaidInvoicesForSubscription(env, 'sub_paid')),
+	).toEqual([
 		{
 			id: 'in_latest',
 			amount_paid: 600,
@@ -527,13 +552,15 @@ test('stripe client reads recent paid invoices and credit notes for a subscripti
 	])
 	// A trial that has not converted has no paid invoice at all.
 	await expect(
-		listPaidInvoicesForSubscription(env, 'sub_trial'),
+		runEdge(listPaidInvoicesForSubscription(env, 'sub_trial')),
 	).resolves.toEqual([])
 
-	const creditNotes = await listCreditNotesForInvoice(env, 'in_latest')
+	const creditNotes = await runEdge(listCreditNotesForInvoice(env, 'in_latest'))
 	expect(creditNotes).toEqual([kodyNote])
 	expect(creditNotes.every(isAccountDeletionCreditNote)).toBe(true)
-	await expect(listCreditNotesForCustomer(env, 'cus_paid')).resolves.toEqual([])
+	await expect(
+		runEdge(listCreditNotesForCustomer(env, 'cus_paid')),
+	).resolves.toEqual([])
 	expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
 		'https://api.stripe.com/v1/invoices?subscription=sub_paid&status=paid&limit=10',
 		'https://api.stripe.com/v1/invoices?subscription=sub_trial&status=paid&limit=10',
@@ -582,7 +609,7 @@ test('stripe client follows credit note pagination to the end and refuses an end
 			creditNotePage(['cn_3', 'cn_4'], 'in_1', true),
 			creditNotePage(['cn_5'], 'in_1', false),
 		)
-		const forInvoice = await listCreditNotesForInvoice(env, 'in_1')
+		const forInvoice = await runEdge(listCreditNotesForInvoice(env, 'in_1'))
 		expect(forInvoice.map((creditNote) => creditNote.id)).toEqual([
 			'cn_1',
 			'cn_2',
@@ -604,7 +631,7 @@ test('stripe client follows credit note pagination to the end and refuses an end
 			creditNotePage(['cn_a'], 'in_a', true),
 			creditNotePage(['cn_b'], 'in_b', false),
 		)
-		const forCustomer = await listCreditNotesForCustomer(env, 'cus_1')
+		const forCustomer = await runEdge(listCreditNotesForCustomer(env, 'cus_1'))
 		expect(forCustomer.map((creditNote) => creditNote.id)).toEqual([
 			'cn_a',
 			'cn_b',
@@ -626,7 +653,7 @@ test('stripe client follows credit note pagination to the end and refuses an end
 			}),
 		)
 		await expect(
-			listCreditNotesForInvoice(env, 'in_endless'),
+			runEdge(listCreditNotesForInvoice(env, 'in_endless')),
 		).rejects.toMatchObject({
 			name: 'StripeCreditNoteListIncompleteError',
 			status: 502,
@@ -646,7 +673,7 @@ test('stripe client follows credit note pagination to the end and refuses an end
 			jsonResponse({ object: 'list', data: [] }),
 		)
 		await expect(
-			listCreditNotesForCustomer(env, 'cus_1'),
+			runEdge(listCreditNotesForCustomer(env, 'cus_1')),
 		).rejects.toMatchObject({ name: 'StripeApiError', status: 502 })
 	}
 })
@@ -666,13 +693,15 @@ function refund(
 	maxRefundMinor: number,
 	invoiceId = 'in_upgrade',
 ) {
-	return createProratedRefundCreditNote(env, {
-		invoiceId,
-		subscriptionId: 'sub_1',
-		lines,
-		maxRefundMinor,
-		reason: 'order_change',
-	})
+	return runEdge(
+		createProratedRefundCreditNote(env, {
+			invoiceId,
+			subscriptionId: 'sub_1',
+			lines,
+			maxRefundMinor,
+			reason: 'order_change',
+		}),
+	)
 }
 
 test('stripe client previews then issues a prorated credit note that refunds the previewed total', async () => {
@@ -858,9 +887,11 @@ test('listSubscriptions follows has_more pages', async () => {
 		jsonResponse({ data: [subscription('sub_page1')], has_more: true }),
 		jsonResponse({ data: [subscription('sub_page2')], has_more: false }),
 	)
-	const subscriptions = await listSubscriptions(
-		{ ...env, STRIPE_API_BASE_URL: 'https://stripe.mock' },
-		'cus_1',
+	const subscriptions = await runEdge(
+		listSubscriptions(
+			{ ...env, STRIPE_API_BASE_URL: 'https://stripe.mock' },
+			'cus_1',
+		),
 	)
 	expect(subscriptions.map((item) => item.id)).toEqual([
 		'sub_page1',
@@ -903,10 +934,12 @@ test('listPaymentIntentsForCustomer follows has_more pages', async () => {
 		...env,
 		STRIPE_API_BASE_URL: 'https://stripe.mock',
 	}
-	const intents = await listPaymentIntentsForCustomer(mockEnv, 'cus_1', {
-		limit: 1,
-		maxPages: 3,
-	})
+	const intents = await runEdge(
+		listPaymentIntentsForCustomer(mockEnv, 'cus_1', {
+			limit: 1,
+			maxPages: 3,
+		}),
+	)
 	expect(intents.map((intent) => intent.id)).toEqual(['pi_page1', 'pi_page2'])
 	expect(queryOf(fetchMock.mock.calls[1]?.[0])).toMatchObject({
 		customer: 'cus_1',
@@ -1049,44 +1082,46 @@ test('stripe client scales a credit note down to the refund cap before issuing i
 })
 
 test('stripe client rejects missing config and maps API failure shapes', async () => {
-	await expect(getCheckoutSession({}, 'cs_test')).rejects.toBeInstanceOf(
-		BillingNotConfiguredError,
-	)
+	await expect(
+		runEdge(getCheckoutSession({}, 'cs_test')),
+	).rejects.toBeInstanceOf(BillingNotConfiguredError)
 	silenceExpectedConsoleErrors(['stripe_api_error'])
 
 	const cases: Array<[Response, () => Promise<unknown>, number]> = [
 		[
 			jsonResponse({ id: 'cs_null_url', url: null }),
-			() => createCheckoutSession(env, checkoutInput),
+			() => runEdge(createCheckoutSession(env, checkoutInput)),
 			502,
 		],
 		[
 			jsonResponse({ error: { message: 'nope' } }, 402),
-			() => createCheckoutSession(env, checkoutInput),
+			() => runEdge(createCheckoutSession(env, checkoutInput)),
 			402,
 		],
 		[
 			jsonResponse({ error: { message: 'nope' } }, 404),
-			() => getCheckoutSession(env, 'cs_missing'),
+			() => runEdge(getCheckoutSession(env, 'cs_missing')),
 			404,
 		],
 		[
 			jsonResponse({ id: 123, unexpected: true }),
-			() => getCheckoutSession(env, 'cs_bad'),
+			() => runEdge(getCheckoutSession(env, 'cs_bad')),
 			502,
 		],
 		[
 			jsonResponse({ data: 'not-an-array' }),
-			() => listSubscriptions(env, 'cus_1'),
+			() => runEdge(listSubscriptions(env, 'cus_1')),
 			502,
 		],
 		[
 			jsonResponse({ not_url: true }),
 			() =>
-				createBillingPortalSession(env, {
-					customerId: 'cus_1',
-					returnUrl: 'https://example.com',
-				}),
+				runEdge(
+					createBillingPortalSession(env, {
+						customerId: 'cus_1',
+						returnUrl: 'https://example.com',
+					}),
+				),
 			502,
 		],
 	]
@@ -1096,7 +1131,7 @@ test('stripe client rejects missing config and maps API failure shapes', async (
 	}
 
 	using fetchMock = stubFetch(vi.fn())
-	await expectStripeError(getCheckoutSession(env, '   '), 400)
+	await expectStripeError(runEdge(getCheckoutSession(env, '   ')), 400)
 	expect(fetchMock).not.toHaveBeenCalled()
 })
 
@@ -1124,15 +1159,17 @@ test('credit top-up checkout and off-session refill send the expected Stripe con
 		}),
 	)
 	expect(
-		await createCreditTopUpCheckoutSession(mockEnv, {
-			customerId: 'cus_1',
-			amountCents: 2500,
-			clientReferenceId: 'ref',
-			successUrl:
-				'https://app.example.com/account/usage?topup=success&session_id={CHECKOUT_SESSION_ID}',
-			cancelUrl: 'https://app.example.com/account/usage#credits',
-			metadata: { kody_credit_top_up: '1', kody_org_id: 'user-1' },
-		}),
+		await runEdge(
+			createCreditTopUpCheckoutSession(mockEnv, {
+				customerId: 'cus_1',
+				amountCents: 2500,
+				clientReferenceId: 'ref',
+				successUrl:
+					'https://app.example.com/account/usage?topup=success&session_id={CHECKOUT_SESSION_ID}',
+				cancelUrl: 'https://app.example.com/account/usage#credits',
+				metadata: { kody_credit_top_up: '1', kody_org_id: 'user-1' },
+			}),
+		),
 	).toEqual({ id: 'cs_credit', url: 'https://checkout.stripe.com/c' })
 	expect(formOf(fetchMock.mock.calls[0]?.[1])).toMatchObject({
 		mode: 'payment',
@@ -1143,20 +1180,24 @@ test('credit top-up checkout and off-session refill send the expected Stripe con
 		'metadata[kody_credit_top_up]': '1',
 	})
 
-	const read = await getCreditTopUpCheckoutSession(mockEnv, 'cs_credit')
+	const read = await runEdge(
+		getCreditTopUpCheckoutSession(mockEnv, 'cs_credit'),
+	)
 	expect(read.payment_intent?.payment_method).toBe('pm_1')
 	expect(String(fetchMock.mock.calls[1]?.[0])).toContain(
 		'expand%5B%5D=payment_intent',
 	)
 
-	const intent = await createOffSessionPaymentIntent(mockEnv, {
-		customerId: 'cus_1',
-		paymentMethodId: 'pm_1',
-		amountCents: 1000,
-		description: 'Kody credits auto-refill',
-		idempotencyKey: 'kody-credit-auto-refill:user-1:2026-09:1',
-		metadata: { kody_credit_auto_refill: '1' },
-	})
+	const intent = await runEdge(
+		createOffSessionPaymentIntent(mockEnv, {
+			customerId: 'cus_1',
+			paymentMethodId: 'pm_1',
+			amountCents: 1000,
+			description: 'Kody credits auto-refill',
+			idempotencyKey: 'kody-credit-auto-refill:user-1:2026-09:1',
+			metadata: { kody_credit_auto_refill: '1' },
+		}),
+	)
 	expect(intent.status).toBe('succeeded')
 	const refillInit = fetchMock.mock.calls[2]?.[1] as RequestInit
 	expect(formOf(refillInit)).toMatchObject({
@@ -1186,7 +1227,7 @@ test('findActivePromotionCode looks up an active code by its customer-facing tex
 				],
 			}),
 		)
-		expect(await findActivePromotionCode(env, ' agency-1 ')).toEqual({
+		expect(await runEdge(findActivePromotionCode(env, ' agency-1 '))).toEqual({
 			id: 'promo_agency_1',
 			code: 'AGENCY-1',
 			active: true,
@@ -1202,6 +1243,6 @@ test('findActivePromotionCode looks up an active code by its customer-facing tex
 	}
 	{
 		using _fetchMock = fetchReturning(jsonResponse({ data: [] }))
-		expect(await findActivePromotionCode(env, 'NOPE')).toBeNull()
+		expect(await runEdge(findActivePromotionCode(env, 'NOPE'))).toBeNull()
 	}
 })

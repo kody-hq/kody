@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -49,18 +50,20 @@ function createTestEnv(db: D1Database) {
 }
 
 async function seedWallet(db: D1Database) {
-	await updateCreditWalletSettings({
-		db,
-		userId,
-		autoRefill: {
-			enabled: true,
-			thresholdCents: 500,
-			amountCents,
-			monthlyCapCents: 10_000,
-		},
-		notify: { autoRefilled: false, monthlyCap: false, lowBalance: false },
-		now,
-	})
+	await runEdge(
+		updateCreditWalletSettings({
+			db,
+			userId,
+			autoRefill: {
+				enabled: true,
+				thresholdCents: 500,
+				amountCents,
+				monthlyCapCents: 10_000,
+			},
+			notify: { autoRefilled: false, monthlyCap: false, lowBalance: false },
+			now,
+		}),
+	)
 	await db
 		.prepare(
 			`UPDATE credit_wallets
@@ -112,13 +115,15 @@ test('runCreditAutoRefill heals an idempotency mismatch from the PaymentIntent l
 	vi.stubGlobal('fetch', fetchMock)
 	try {
 		expect(
-			await runCreditAutoRefill({
-				env,
-				userId,
-				email: 'user@example.com',
-				stripeCustomerId: customerId,
-				now,
-			}),
+			await runEdge(
+				runCreditAutoRefill({
+					env,
+					userId,
+					email: 'user@example.com',
+					stripeCustomerId: customerId,
+					now,
+				}),
+			),
 		).toBe('charged')
 		const ledger = await db
 			.prepare(
@@ -163,13 +168,15 @@ test('runCreditAutoRefill applies an unledgered succeeded PaymentIntent from lis
 	vi.stubGlobal('fetch', fetchMock)
 	try {
 		expect(
-			await runCreditAutoRefill({
-				env,
-				userId,
-				email: 'user@example.com',
-				stripeCustomerId: customerId,
-				now,
-			}),
+			await runEdge(
+				runCreditAutoRefill({
+					env,
+					userId,
+					email: 'user@example.com',
+					stripeCustomerId: customerId,
+					now,
+				}),
+			),
 		).toBe('charged')
 		const ledger = await db
 			.prepare(
@@ -214,13 +221,15 @@ test('runCreditAutoRefill heals an orphan whose amount differs from current sett
 	vi.stubGlobal('fetch', fetchMock)
 	try {
 		expect(
-			await runCreditAutoRefill({
-				env,
-				userId,
-				email: 'user@example.com',
-				stripeCustomerId: customerId,
-				now,
-			}),
+			await runEdge(
+				runCreditAutoRefill({
+					env,
+					userId,
+					email: 'user@example.com',
+					stripeCustomerId: customerId,
+					now,
+				}),
+			),
 		).toBe('charged')
 		const ledger = await db
 			.prepare(
@@ -267,13 +276,15 @@ test('runCreditAutoRefill still creates when PaymentIntent listing fails', async
 	vi.stubGlobal('fetch', fetchMock)
 	try {
 		expect(
-			await runCreditAutoRefill({
-				env,
-				userId,
-				email: 'user@example.com',
-				stripeCustomerId: customerId,
-				now,
-			}),
+			await runEdge(
+				runCreditAutoRefill({
+					env,
+					userId,
+					email: 'user@example.com',
+					stripeCustomerId: customerId,
+					now,
+				}),
+			),
 		).toBe('charged')
 		expect(fetchMock).toHaveBeenCalledTimes(2)
 	} finally {
@@ -311,13 +322,15 @@ test('runCreditAutoRefill lists then creates with org-id metadata when no orphan
 	vi.stubGlobal('fetch', fetchMock)
 	try {
 		expect(
-			await runCreditAutoRefill({
-				env,
-				userId,
-				email: 'user@example.com',
-				stripeCustomerId: customerId,
-				now,
-			}),
+			await runEdge(
+				runCreditAutoRefill({
+					env,
+					userId,
+					email: 'user@example.com',
+					stripeCustomerId: customerId,
+					now,
+				}),
+			),
 		).toBe('charged')
 		expect(fetchMock).toHaveBeenCalledTimes(2)
 	} finally {

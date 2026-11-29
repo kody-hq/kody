@@ -18,7 +18,10 @@
  * credentials) this is a no-op: `recordUsage` upserts `usage_rollups`
  * directly there.
  */
-
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { coalescedCountUsageEventTypes } from '#universal/usage-event-types.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { listSystemInboundUsageRows } from '#worker/email/system-inbound-delivery-store.ts'
@@ -173,10 +176,6 @@ export const analyticsEngineSqlTimeoutMs = 30_000
 export const analyticsEngineSqlRetryMaxAttempts = 3
 export const analyticsEngineSqlRetryBaseDelayMs = 200
 
-function sleep(ms: number) {
-	return new Promise<void>((resolve) => setTimeout(resolve, ms))
-}
-
 export function isRetryableAnalyticsEngineSqlStatus(status: number) {
 	return status === 429 || (status >= 500 && status <= 599)
 }
@@ -284,12 +283,14 @@ type AnalyticsEngineSqlRow = {
 	total_bytes: number | string
 }
 
-export async function readIdempotentInboundEmailUsage(input: {
-	db: D1Database
-	months: [string, string]
-}) {
-	return await listSystemInboundUsageRows(input)
-}
+export const readIdempotentInboundEmailUsage = Effect.fn(
+	'aggregate-rollups.readIdempotentInboundEmailUsage',
+)(function* (input: { db: D1Database; months: [string, string] }) {
+	return yield* legacy(
+		'aggregate-rollups.readIdempotentInboundEmailUsage.listSystemInboundUsageRows',
+		() => listSystemInboundUsageRows(input),
+	)
+})
 
 /**
  * Run one Analytics Engine SQL API query (with timeout + retry on transient
@@ -297,14 +298,14 @@ export async function readIdempotentInboundEmailUsage(input: {
  * success-metric readout, which queries the same API against the usage and
  * flag-exposure datasets.
  */
-export async function queryAnalyticsEngineSql<
-	Row = AnalyticsEngineSqlRow,
->(input: {
+export const queryAnalyticsEngineSql = Effect.fn(
+	'aggregate-rollups.queryAnalyticsEngineSql',
+)(function* <Row = AnalyticsEngineSqlRow>(input: {
 	accountId: string
 	apiToken: string
 	baseUrl: string
 	query: string
-}): Promise<Array<Row>> {
+}): Effect.fn.Return<Array<Row>, unknown> {
 	const url = `${input.baseUrl.replace(/\/$/, '')}/client/v4/accounts/${input.accountId}/analytics_engine/sql`
 	let lastError: Error | undefined
 	for (
@@ -312,15 +313,24 @@ export async function queryAnalyticsEngineSql<
 		attempt <= analyticsEngineSqlRetryMaxAttempts;
 		attempt++
 	) {
-		const response = await fetch(url, {
-			method: 'POST',
-			headers: {
-				authorization: `Bearer ${input.apiToken}`,
-			},
-			body: input.query,
-			signal: AbortSignal.timeout(analyticsEngineSqlTimeoutMs),
-		})
-		const text = await response.text()
+		const response = yield* outbound(
+			'aggregate-rollups.queryAnalyticsEngineSql.fetch',
+			() =>
+				fetch(url, {
+					method: 'POST',
+					headers: {
+						authorization: `Bearer ${input.apiToken}`,
+					},
+					body: input.query,
+					signal: AbortSignal.timeout(analyticsEngineSqlTimeoutMs),
+				}),
+			{ timeout: Infinity },
+		)
+		const text = yield* outbound(
+			'aggregate-rollups.queryAnalyticsEngineSql.text',
+			() => response.text(),
+			{ timeout: Infinity },
+		)
 		if (response.ok) {
 			const parsed = JSON.parse(text) as {
 				data?: Array<Row>
@@ -334,12 +344,14 @@ export async function queryAnalyticsEngineSql<
 			!isRetryableAnalyticsEngineSqlStatus(response.status) ||
 			attempt === analyticsEngineSqlRetryMaxAttempts
 		) {
-			throw lastError
+			return yield* Effect.fail(lastError)
 		}
-		await sleep(analyticsEngineSqlRetryBaseDelayMs * 2 ** (attempt - 1))
+		yield* Effect.sleep(analyticsEngineSqlRetryBaseDelayMs * 2 ** (attempt - 1))
 	}
-	throw lastError ?? new Error('Analytics Engine SQL query failed')
-}
+	return yield* Effect.fail(
+		lastError ?? new Error('Analytics Engine SQL query failed'),
+	)
+})
 
 function toCount(value: number | string) {
 	const parsed = Number(value)
@@ -352,10 +364,9 @@ function toCount(value: number | string) {
  * `stable_user_id`. Soft-deleted owners stay out so the hourly recompute
  * cannot rebuild their rollups.
  */
-export async function filterLiveUsageRows<T extends { user_id: string }>(
-	db: D1Database,
-	rows: Array<T>,
-) {
+export const filterLiveUsageRows = Effect.fn(
+	'aggregate-rollups.filterLiveUsageRows',
+)(function* <T extends { user_id: string }>(db: D1Database, rows: Array<T>) {
 	const systemRows = rows.filter((row) => row.user_id === 'system:email')
 	const ownerIds = [
 		...new Set(
@@ -368,33 +379,46 @@ export async function filterLiveUsageRows<T extends { user_id: string }>(
 	for (let index = 0; index < ownerIds.length; index += 80) {
 		const chunk = ownerIds.slice(index, index + 80)
 		const placeholders = chunk.map(() => '?').join(', ')
-		const [users, orgs] = await Promise.all([
-			runD1WithRetry(() =>
-				db
-					.prepare(
-						`SELECT stable_user_id FROM users
+		const [users, orgs] = yield* Effect.all(
+			[
+				outbound(
+					'aggregate-rollups.filterLiveUsageRows.runD1WithRetry',
+					() =>
+						runD1WithRetry(() =>
+							db
+								.prepare(
+									`SELECT stable_user_id FROM users
 						WHERE deleting_at IS NULL${andLiveDeletedAtSql()}
 							AND stable_user_id IN (${placeholders})`,
-					)
-					.bind(...chunk)
-					.all<{ stable_user_id: string }>(),
-			),
-			runD1WithRetry(() =>
-				db
-					.prepare(
-						`SELECT id FROM orgs
+								)
+								.bind(...chunk)
+								.all<{ stable_user_id: string }>(),
+						),
+					{ timeout: Infinity },
+				),
+				outbound(
+					'aggregate-rollups.filterLiveUsageRows.runD1WithRetry',
+					() =>
+						runD1WithRetry(() =>
+							db
+								.prepare(
+									`SELECT id FROM orgs
 						WHERE deleting_at IS NULL${andLiveDeletedAtSql()}
 							AND id IN (${placeholders})`,
-					)
-					.bind(...chunk)
-					.all<{ id: string }>(),
-			),
-		])
+								)
+								.bind(...chunk)
+								.all<{ id: string }>(),
+						),
+					{ timeout: Infinity },
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
 		for (const row of users.results ?? []) live.add(row.stable_user_id)
 		for (const row of orgs.results ?? []) live.add(row.id)
 	}
 	return [...systemRows, ...rows.filter((row) => live.has(row.user_id))]
-}
+})
 
 function rollupPairKey(row: { user_id: string; metric: string }) {
 	return `${row.user_id}\n${row.metric}`
@@ -417,16 +441,23 @@ function previousMonth(month: string) {
  * and deleted in parameter-capped chunks. Rows for other months are never
  * touched.
  */
-async function deleteStaleCurrentMonthRollups(input: {
+const deleteStaleCurrentMonthRollups = Effect.fn(
+	'aggregate-rollups.deleteStaleCurrentMonthRollups',
+)(function* (input: {
 	db: D1Database
 	month: string
 	presentPairs: ReadonlySet<string>
 }) {
-	const { results } = await runD1WithRetry(() =>
-		input.db
-			.prepare(`SELECT user_id, metric FROM usage_rollups WHERE month = ?`)
-			.bind(input.month)
-			.all<{ user_id: string; metric: string }>(),
+	const { results } = yield* outbound(
+		'aggregate-rollups.deleteStaleCurrentMonthRollups.runD1WithRetry',
+		() =>
+			runD1WithRetry(() =>
+				input.db
+					.prepare(`SELECT user_id, metric FROM usage_rollups WHERE month = ?`)
+					.bind(input.month)
+					.all<{ user_id: string; metric: string }>(),
+			),
+		{ timeout: Infinity },
 	)
 	const stalePairs = (results ?? []).filter(
 		(row) => !input.presentPairs.has(rollupPairKey(row)),
@@ -441,40 +472,49 @@ async function deleteStaleCurrentMonthRollups(input: {
 		const pairPredicates = chunk
 			.map(() => '(user_id = ? AND metric = ?)')
 			.join(' OR ')
-		const result = await runD1WithRetry(() =>
-			input.db
-				.prepare(
-					`DELETE FROM usage_rollups WHERE month = ? AND (${pairPredicates})`,
-				)
-				.bind(
-					input.month,
-					...chunk.flatMap((pair) => [pair.user_id, pair.metric]),
-				)
-				.run(),
+		const result = yield* outbound(
+			'aggregate-rollups.deleteStaleCurrentMonthRollups.runD1WithRetry',
+			() =>
+				runD1WithRetry(() =>
+					input.db
+						.prepare(
+							`DELETE FROM usage_rollups WHERE month = ? AND (${pairPredicates})`,
+						)
+						.bind(
+							input.month,
+							...chunk.flatMap((pair) => [pair.user_id, pair.metric]),
+						)
+						.run(),
+				),
+			{ timeout: Infinity },
 		)
 		deleted += result.meta.changes ?? 0
 	}
 	return deleted
-}
+})
 
-async function deleteNonLiveUserRollups(input: {
-	db: D1Database
-	months: [string, string]
-}) {
-	const result = await runD1WithRetry(() =>
-		input.db
-			.prepare(
-				`DELETE FROM usage_rollups
+const deleteNonLiveUserRollups = Effect.fn(
+	'aggregate-rollups.deleteNonLiveUserRollups',
+)(function* (input: { db: D1Database; months: [string, string] }) {
+	const result = yield* outbound(
+		'aggregate-rollups.deleteNonLiveUserRollups.runD1WithRetry',
+		() =>
+			runD1WithRetry(() =>
+				input.db
+					.prepare(
+						`DELETE FROM usage_rollups
 				WHERE month IN (?, ?)
 					AND user_id != 'system:email'
 					AND NOT ${liveUserMatchSql('usage_rollups.user_id')}
 					AND NOT ${liveOrgMatchSql('usage_rollups.user_id')}`,
-			)
-			.bind(...input.months)
-			.run(),
+					)
+					.bind(...input.months)
+					.run(),
+			),
+		{ timeout: Infinity },
 	)
 	return Number(result.meta.changes ?? 0)
-}
+})
 
 /**
  * Recompute the current UTC month's `usage_rollups` rows from Analytics
@@ -483,10 +523,14 @@ async function deleteNonLiveUserRollups(input: {
  * when the Analytics Engine binding or the Cloudflare REST credentials are
  * unavailable.
  */
-export async function aggregateUsageRollups(
+export const aggregateUsageRollups = Effect.fn(
+	'aggregate-rollups.aggregateUsageRollups',
+)(function* (
 	env: UsageAggregationEnv,
-	now: Date = new Date(),
-): Promise<UsageAggregationResult> {
+	now?: Date,
+): Effect.fn.Return<UsageAggregationResult, unknown> {
+	now ??= new Date(yield* Clock.currentTimeMillis)
+
 	const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim()
 	const apiToken = env.CLOUDFLARE_API_TOKEN?.trim()
 	if (!env.USAGE_EVENTS || !accountId || !apiToken) {
@@ -505,28 +549,34 @@ export async function aggregateUsageRollups(
 	const baseUrl =
 		env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com'
 	const dataset = resolveUsageEventsDataset(env)
-	const [currentAnalyticsRows, previousAnalyticsRows] = await Promise.all([
-		queryAnalyticsEngineSql({
-			accountId,
-			apiToken,
-			baseUrl,
-			query: buildMonthToDateAggregateQuery(dataset, utcMonthBounds(now)),
-		}),
-		queryAnalyticsEngineSql({
-			accountId,
-			apiToken,
-			baseUrl,
-			query: buildMonthToDateAggregateQuery(
-				dataset,
-				utcMonthBounds(priorMonthDate),
-			),
-		}),
-	])
+	const [currentAnalyticsRows, previousAnalyticsRows] = yield* Effect.all(
+		[
+			queryAnalyticsEngineSql({
+				accountId,
+				apiToken,
+				baseUrl,
+				query: buildMonthToDateAggregateQuery(dataset, utcMonthBounds(now)),
+			}),
+			queryAnalyticsEngineSql({
+				accountId,
+				apiToken,
+				baseUrl,
+				query: buildMonthToDateAggregateQuery(
+					dataset,
+					utcMonthBounds(priorMonthDate),
+				),
+			}),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const [liveCurrentAnalyticsRows, livePreviousAnalyticsRows] =
-		await Promise.all([
-			filterLiveUsageRows(env.APP_DB, currentAnalyticsRows),
-			filterLiveUsageRows(env.APP_DB, previousAnalyticsRows),
-		])
+		yield* Effect.all(
+			[
+				filterLiveUsageRows(env.APP_DB, currentAnalyticsRows),
+				filterLiveUsageRows(env.APP_DB, previousAnalyticsRows),
+			],
+			{ concurrency: 'unbounded' },
+		)
 	const rows = [
 		...liveCurrentAnalyticsRows.map((row) => ({ ...row, month })),
 		...livePreviousAnalyticsRows.map((row) => ({
@@ -543,11 +593,11 @@ export async function aggregateUsageRollups(
 	}
 
 	const updatedAt = now.toISOString()
-	const emailRows = await readIdempotentInboundEmailUsage({
+	const emailRows = yield* readIdempotentInboundEmailUsage({
 		db: env.APP_DB,
 		months: [month, priorMonth],
 	})
-	const liveEmailRows = await filterLiveUsageRows(env.APP_DB, emailRows)
+	const liveEmailRows = yield* filterLiveUsageRows(env.APP_DB, emailRows)
 	const mergedRows = new Map<string, AnalyticsEngineSqlRow>()
 	for (const row of [
 		...rows,
@@ -595,8 +645,13 @@ export async function aggregateUsageRollups(
 	)
 	const users = new Set(presentRows.map((row) => row.user_id)).size
 	for (let index = 0; index < statements.length; index += upsertBatchSize) {
-		await runD1WithRetry(() =>
-			env.APP_DB.batch(statements.slice(index, index + upsertBatchSize)),
+		yield* outbound(
+			'aggregate-rollups.aggregateUsageRollups.runD1WithRetry',
+			() =>
+				runD1WithRetry(() =>
+					env.APP_DB.batch(statements.slice(index, index + upsertBatchSize)),
+				),
+			{ timeout: Infinity },
 		)
 	}
 	// An entirely empty result is more likely Analytics Engine ingestion
@@ -609,12 +664,12 @@ export async function aggregateUsageRollups(
 	const deletedStaleRows =
 		!analyticsMonthsWithRows.has(month) || currentRows.length === 0
 			? 0
-			: await deleteStaleCurrentMonthRollups({
+			: yield* deleteStaleCurrentMonthRollups({
 					db: env.APP_DB,
 					month,
 					presentPairs: new Set(currentRows.map(rollupPairKey)),
 				})
-	const deletedNonLiveRows = await deleteNonLiveUserRollups({
+	const deletedNonLiveRows = yield* deleteNonLiveUserRollups({
 		db: env.APP_DB,
 		months: [month, priorMonth],
 	})
@@ -629,4 +684,4 @@ export async function aggregateUsageRollups(
 	}
 	console.info('usage-rollup-aggregation', JSON.stringify(result))
 	return result
-}
+})

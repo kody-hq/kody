@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:test'
 import { expect, test, vi } from 'vitest'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -24,17 +25,19 @@ test.each(['release', 'step', 'complete'] as const)(
 		using stripe = createFakeStripe()
 		const seeded = await seedMove({ interval: 'month', stripe })
 		const transferId = crypto.randomUUID()
-		await startPlanTransfer({
-			env: testEnv(),
-			actorUserId: seeded.ownerId,
-			actorEmail: null,
-			transferId,
-			sourceOrgId: seeded.sourceOrgId,
-			targetOrgId: seeded.targetOrgId,
-			targetInterval: 'month',
-			origin: 'https://kody.test',
-			now,
-		})
+		await runEdge(
+			startPlanTransfer({
+				env: testEnv(),
+				actorUserId: seeded.ownerId,
+				actorEmail: null,
+				transferId,
+				sourceOrgId: seeded.sourceOrgId,
+				targetOrgId: seeded.targetOrgId,
+				targetInterval: 'month',
+				origin: 'https://kody.test',
+				now,
+			}),
+		)
 		if (phase !== 'release')
 			await env.APP_DB.prepare(
 				'UPDATE org_plan_transfers SET credit_amount_minor = 0, currency = ?, source_canceled_at = ? WHERE id = ?',
@@ -108,13 +111,17 @@ test.each(['release', 'step', 'complete'] as const)(
 				}
 			},
 		})
-		await advancePlanTransfer({
-			env: { ...testEnv(), APP_DB: db },
-			transferId,
-			now,
-		})
+		await runEdge(
+			advancePlanTransfer({
+				env: { ...testEnv(), APP_DB: db },
+				transferId,
+				now,
+			}),
+		)
 		expect(replaced).toBe(true)
-		expect(await readPlanTransfer(env.APP_DB, transferId)).toMatchObject({
+		expect(
+			await runEdge(readPlanTransfer(env.APP_DB, transferId)),
+		).toMatchObject({
 			status: 'applying',
 			lease_expires_at: replacementExpiry,
 			updated_at: replacementNow,
@@ -450,9 +457,9 @@ function testEnv() {
 }
 
 async function ensureSchema() {
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	await ensureOrgsTestSchema(env.APP_DB)
-	await ensurePlanTransferTestSchema(env.APP_DB)
+	await runEdge(ensurePlanTransferTestSchema(env.APP_DB))
 	await auditDb()
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS org_audit_events (
@@ -611,13 +618,15 @@ async function completeTargetCheckout(input: {
 test('monthly Pro moves to a Free org through Checkout and credits unused time', async () => {
 	using stripe = createFakeStripe()
 	const seeded = await seedMove({ interval: 'month', stripe, targetMembers: 1 })
-	const preview = await previewPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		now,
-	})
+	const preview = await runEdge(
+		previewPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			now,
+		}),
+	)
 	expect(preview.ok).toBe(true)
 	if (!preview.ok) return
 	// 20 of 30 days left on a $12 month.
@@ -637,17 +646,19 @@ test('monthly Pro moves to a Free org through Checkout and credits unused time',
 	expect(stripe.requests('DELETE', '/v1/').length).toBe(0)
 
 	const transferId = crypto.randomUUID()
-	const started = await startPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		actorEmail: 'owner@example.com',
-		transferId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		targetInterval: 'month',
-		origin: 'https://kody.test',
-		now,
-	})
+	const started = await runEdge(
+		startPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			actorEmail: 'owner@example.com',
+			transferId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			targetInterval: 'month',
+			origin: 'https://kody.test',
+			now,
+		}),
+	)
 	expect(started.ok).toBe(true)
 	if (!started.ok) return
 	expect(started.checkoutUrl).toMatch(/^https:\/\/checkout\.stripe\.mock\//)
@@ -670,12 +681,14 @@ test('monthly Pro moves to a Free org through Checkout and credits unused time',
 		interval: 'month',
 		seats: 2,
 	})
-	const finished = await advancePlanTransferForCheckoutSession({
-		env: testEnv(),
-		sessionId: session.id,
-		transferId,
-		now,
-	})
+	const finished = await runEdge(
+		advancePlanTransferForCheckoutSession({
+			env: testEnv(),
+			sessionId: session.id,
+			transferId,
+			now,
+		}),
+	)
 	expect(finished).toMatchObject({
 		status: 'completed',
 		credit_amount_minor: 800,
@@ -720,13 +733,15 @@ test('annual Pro moves onto an existing annual Pro target immediately', async ()
 		stripe,
 		targetSubscription: 'year',
 	})
-	const preview = await previewPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		now,
-	})
+	const preview = await runEdge(
+		previewPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			now,
+		}),
+	)
 	expect(preview.ok).toBe(true)
 	if (!preview.ok) return
 	// 265 of 365 days left on $120.
@@ -740,17 +755,19 @@ test('annual Pro moves onto an existing annual Pro target immediately', async ()
 	})
 
 	const transferId = crypto.randomUUID()
-	const started = await startPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		actorEmail: null,
-		transferId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		targetInterval: 'month',
-		origin: 'https://kody.test',
-		now,
-	})
+	const started = await runEdge(
+		startPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			actorEmail: null,
+			transferId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			targetInterval: 'month',
+			origin: 'https://kody.test',
+			now,
+		}),
+	)
 	expect(started.ok).toBe(true)
 	if (!started.ok) return
 	expect(started.checkoutUrl).toBeUndefined()
@@ -787,13 +804,15 @@ test('both orgs must be owned by the actor; billing admins and members are refus
 			now.toISOString(),
 		)
 		.run()
-	const notSourceOwner = await previewPlanTransfer({
-		env: testEnv(),
-		actorUserId: billingAdmin,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		now,
-	})
+	const notSourceOwner = await runEdge(
+		previewPlanTransfer({
+			env: testEnv(),
+			actorUserId: billingAdmin,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			now,
+		}),
+	)
 	expect(notSourceOwner).toMatchObject({
 		ok: false,
 		reason: 'not_owner_source',
@@ -813,28 +832,32 @@ test('both orgs must be owned by the actor; billing admins and members are refus
 			now.toISOString(),
 		)
 		.run()
-	const notTargetOwner = await startPlanTransfer({
-		env: testEnv(),
-		actorUserId: member,
-		actorEmail: null,
-		transferId: crypto.randomUUID(),
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		targetInterval: 'month',
-		origin: 'https://kody.test',
-		now,
-	})
+	const notTargetOwner = await runEdge(
+		startPlanTransfer({
+			env: testEnv(),
+			actorUserId: member,
+			actorEmail: null,
+			transferId: crypto.randomUUID(),
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			targetInterval: 'month',
+			origin: 'https://kody.test',
+			now,
+		}),
+	)
 	expect(notTargetOwner).toMatchObject({
 		ok: false,
 		reason: 'not_owner_target',
 	})
-	const sameOrg = await previewPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.sourceOrgId,
-		now,
-	})
+	const sameOrg = await runEdge(
+		previewPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.sourceOrgId,
+			now,
+		}),
+	)
 	expect(sameOrg).toMatchObject({ ok: false, reason: 'same_org' })
 	expect(stripe.requests('POST', '/v1/').length).toBe(0)
 })
@@ -854,13 +877,15 @@ test('refuses a move that would leave an owner with a third Free org', async () 
 		label: 'free-b',
 		members: [{ userId: seeded.ownerId, role: 'owner' }],
 	})
-	const result = await previewPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		now,
-	})
+	const result = await runEdge(
+		previewPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			now,
+		}),
+	)
 	expect(result).toMatchObject({ ok: false, reason: 'free_org_limit' })
 	expect(result.ok ? '' : result.message).not.toMatch(/\u2014/)
 })
@@ -882,13 +907,15 @@ test('a co-owner of the source at the Free cap also blocks the move', async () =
 	for (const label of ['co-free-a', 'co-free-b']) {
 		await seedOrg({ label, members: [{ userId: coOwner, role: 'owner' }] })
 	}
-	const result = await previewPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		now,
-	})
+	const result = await runEdge(
+		previewPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			now,
+		}),
+	)
 	expect(result).toMatchObject({ ok: false, reason: 'free_org_limit' })
 })
 
@@ -899,13 +926,15 @@ test('the Free target the owner is upgrading does not count against the cap', as
 		label: 'free-other',
 		members: [{ userId: seeded.ownerId, role: 'owner' }],
 	})
-	const result = await previewPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		now,
-	})
+	const result = await runEdge(
+		previewPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			now,
+		}),
+	)
 	expect(result.ok).toBe(true)
 	if (!result.ok) return
 	expect(result.preview.freeOrgsAfter).toEqual({ owned: 2, max: 2 })
@@ -916,17 +945,19 @@ test('repeated confirmations are idempotent and a second move is refused', async
 	const seeded = await seedMove({ interval: 'month', stripe })
 	const transferId = crypto.randomUUID()
 	const start = (id: string) =>
-		startPlanTransfer({
-			env: testEnv(),
-			actorUserId: seeded.ownerId,
-			actorEmail: null,
-			transferId: id,
-			sourceOrgId: seeded.sourceOrgId,
-			targetOrgId: seeded.targetOrgId,
-			targetInterval: 'month',
-			origin: 'https://kody.test',
-			now,
-		})
+		runEdge(
+			startPlanTransfer({
+				env: testEnv(),
+				actorUserId: seeded.ownerId,
+				actorEmail: null,
+				transferId: id,
+				sourceOrgId: seeded.sourceOrgId,
+				targetOrgId: seeded.targetOrgId,
+				targetInterval: 'month',
+				origin: 'https://kody.test',
+				now,
+			}),
+		)
 	const first = await start(transferId)
 	const again = await start(transferId)
 	expect(first.ok && again.ok).toBe(true)
@@ -946,17 +977,19 @@ test('concurrent starts for the same source create only one transfer', async () 
 	})
 	const results = await Promise.all(
 		[crypto.randomUUID(), crypto.randomUUID()].map((transferId) =>
-			startPlanTransfer({
-				env: testEnv(),
-				actorUserId: seeded.ownerId,
-				actorEmail: null,
-				transferId,
-				sourceOrgId: seeded.sourceOrgId,
-				targetOrgId: seeded.targetOrgId,
-				targetInterval: 'month',
-				origin: 'https://kody.test',
-				now,
-			}),
+			runEdge(
+				startPlanTransfer({
+					env: testEnv(),
+					actorUserId: seeded.ownerId,
+					actorEmail: null,
+					transferId,
+					sourceOrgId: seeded.sourceOrgId,
+					targetOrgId: seeded.targetOrgId,
+					targetInterval: 'month',
+					origin: 'https://kody.test',
+					now,
+				}),
+			),
 		),
 	)
 	expect(results.filter((result) => result.ok)).toHaveLength(1)
@@ -971,17 +1004,19 @@ test('concurrent webhook and success-page advances apply the credit once', async
 	using stripe = createFakeStripe()
 	const seeded = await seedMove({ interval: 'month', stripe })
 	const transferId = crypto.randomUUID()
-	await startPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		actorEmail: null,
-		transferId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		targetInterval: 'month',
-		origin: 'https://kody.test',
-		now,
-	})
+	await runEdge(
+		startPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			actorEmail: null,
+			transferId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			targetInterval: 'month',
+			origin: 'https://kody.test',
+			now,
+		}),
+	)
 	await completeTargetCheckout({
 		stripe,
 		targetOrgId: seeded.targetOrgId,
@@ -989,24 +1024,32 @@ test('concurrent webhook and success-page advances apply the credit once', async
 	})
 	const sessionId = stripe.checkoutSessions[0]!.id
 	await Promise.all([
+		runEdge(
+			advancePlanTransferForCheckoutSession({
+				env: testEnv(),
+				sessionId,
+				transferId,
+				now,
+			}),
+		),
+		runEdge(
+			advancePlanTransferForCheckoutSession({ env: testEnv(), sessionId, now }),
+		),
+	])
+	// A replayed webhook after completion is a no-op.
+	await runEdge(
 		advancePlanTransferForCheckoutSession({
 			env: testEnv(),
 			sessionId,
 			transferId,
 			now,
 		}),
-		advancePlanTransferForCheckoutSession({ env: testEnv(), sessionId, now }),
-	])
-	// A replayed webhook after completion is a no-op.
-	await advancePlanTransferForCheckoutSession({
-		env: testEnv(),
-		sessionId,
-		transferId,
-		now,
-	})
-	expect(await readPlanTransfer(env.APP_DB, transferId)).toMatchObject({
-		status: 'completed',
-	})
+	)
+	expect(await runEdge(readPlanTransfer(env.APP_DB, transferId))).toMatchObject(
+		{
+			status: 'completed',
+		},
+	)
 	expect(stripe.creditNotes).toHaveLength(1)
 	expect(stripe.balanceTransactions).toHaveLength(1)
 	expect(stripe.requests('DELETE', '/v1/subscriptions')).toHaveLength(1)
@@ -1016,45 +1059,55 @@ test('a checkout session that is not the transfer’s is ignored', async () => {
 	using stripe = createFakeStripe()
 	const seeded = await seedMove({ interval: 'month', stripe })
 	const transferId = crypto.randomUUID()
-	await startPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		actorEmail: null,
-		transferId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		targetInterval: 'month',
-		origin: 'https://kody.test',
-		now,
-	})
-	const result = await advancePlanTransferForCheckoutSession({
-		env: testEnv(),
-		sessionId: 'cs_someone_else',
-		transferId,
-		now,
-	})
+	await runEdge(
+		startPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			actorEmail: null,
+			transferId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			targetInterval: 'month',
+			origin: 'https://kody.test',
+			now,
+		}),
+	)
+	const result = await runEdge(
+		advancePlanTransferForCheckoutSession({
+			env: testEnv(),
+			sessionId: 'cs_someone_else',
+			transferId,
+			now,
+		}),
+	)
 	expect(result).toBeNull()
-	expect(await readPlanTransfer(env.APP_DB, transferId)).toMatchObject({
-		status: 'pending_checkout',
-	})
+	expect(await runEdge(readPlanTransfer(env.APP_DB, transferId))).toMatchObject(
+		{
+			status: 'pending_checkout',
+		},
+	)
 })
 
 test('a webhook before the target has paid leaves the transfer waiting', async () => {
 	using stripe = createFakeStripe()
 	const seeded = await seedMove({ interval: 'month', stripe })
 	const transferId = crypto.randomUUID()
-	await startPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		actorEmail: null,
-		transferId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		targetInterval: 'month',
-		origin: 'https://kody.test',
-		now,
-	})
-	const row = await advancePlanTransfer({ env: testEnv(), transferId, now })
+	await runEdge(
+		startPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			actorEmail: null,
+			transferId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			targetInterval: 'month',
+			origin: 'https://kody.test',
+			now,
+		}),
+	)
+	const row = await runEdge(
+		advancePlanTransfer({ env: testEnv(), transferId, now }),
+	)
 	expect(row).toMatchObject({ status: 'pending_checkout' })
 	expect(seeded.sourceSubscription.status).toBe('active')
 	expect(stripe.creditNotes).toHaveLength(0)
@@ -1064,23 +1117,27 @@ test('an abandoned checkout expires and the source keeps Pro', async () => {
 	using stripe = createFakeStripe()
 	const seeded = await seedMove({ interval: 'month', stripe })
 	const transferId = crypto.randomUUID()
-	await startPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		actorEmail: null,
-		transferId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		targetInterval: 'year',
-		origin: 'https://kody.test',
-		now,
-	})
+	await runEdge(
+		startPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			actorEmail: null,
+			transferId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			targetInterval: 'year',
+			origin: 'https://kody.test',
+			now,
+		}),
+	)
 	const later = new Date(now.valueOf() + 2 * 60 * 60 * 1000)
-	const row = await resumeOpenPlanTransferForOrg({
-		env: testEnv(),
-		orgId: seeded.sourceOrgId,
-		now: later,
-	})
+	const row = await runEdge(
+		resumeOpenPlanTransferForOrg({
+			env: testEnv(),
+			orgId: seeded.sourceOrgId,
+			now: later,
+		}),
+	)
 	expect(row).toMatchObject({
 		status: 'canceled',
 		last_error_code: 'checkout_expired',
@@ -1099,17 +1156,19 @@ test('a Stripe failure after the credit note resumes without a second note', asy
 	})
 	stripe.failNext('balance')
 	const transferId = crypto.randomUUID()
-	const started = await startPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		actorEmail: null,
-		transferId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		targetInterval: 'year',
-		origin: 'https://kody.test',
-		now,
-	})
+	const started = await runEdge(
+		startPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			actorEmail: null,
+			transferId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			targetInterval: 'year',
+			origin: 'https://kody.test',
+			now,
+		}),
+	)
 	expect(started.ok).toBe(true)
 	if (!started.ok) return
 	expect(started.transfer).toMatchObject({ status: 'needs_retry' })
@@ -1119,19 +1178,23 @@ test('a Stripe failure after the credit note resumes without a second note', asy
 	expect(stripe.balanceTransactions).toHaveLength(0)
 
 	// Past the point of no return: owners cannot cancel, only finish.
-	const cancel = await cancelPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		transferId,
-		now,
-	})
+	const cancel = await runEdge(
+		cancelPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			transferId,
+			now,
+		}),
+	)
 	expect(cancel.ok).toBe(false)
 
-	const resumed = await resumeOpenPlanTransferForOrg({
-		env: testEnv(),
-		orgId: seeded.targetOrgId,
-		now,
-	})
+	const resumed = await runEdge(
+		resumeOpenPlanTransferForOrg({
+			env: testEnv(),
+			orgId: seeded.targetOrgId,
+			now,
+		}),
+	)
 	expect(resumed).toMatchObject({ status: 'completed', last_error_code: null })
 	expect(stripe.creditNotes).toHaveLength(1)
 	expect(stripe.balanceTransactions).toHaveLength(1)
@@ -1154,24 +1217,28 @@ test('a failed source cancel is retried and does not reissue the credit note', a
 	})
 	stripe.failNext('cancel')
 	const transferId = crypto.randomUUID()
-	const started = await startPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		actorEmail: null,
-		transferId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		targetInterval: 'month',
-		origin: 'https://kody.test',
-		now,
-	})
+	const started = await runEdge(
+		startPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			actorEmail: null,
+			transferId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			targetInterval: 'month',
+			origin: 'https://kody.test',
+			now,
+		}),
+	)
 	expect(started.ok && started.transfer.status).toBe('needs_retry')
 	expect(seeded.sourceSubscription.status).toBe('active')
-	const retried = await advancePlanTransfer({
-		env: testEnv(),
-		transferId,
-		now,
-	})
+	const retried = await runEdge(
+		advancePlanTransfer({
+			env: testEnv(),
+			transferId,
+			now,
+		}),
+	)
 	expect(retried).toMatchObject({ status: 'completed' })
 	expect(seeded.sourceSubscription.status).toBe('canceled')
 	expect(stripe.creditNotes).toHaveLength(1)
@@ -1189,17 +1256,19 @@ test.each([
 		for (const operation of ['advance', 'cancel'] as const) {
 			const seeded = await seedMove({ interval: 'month', stripe })
 			const transferId = crypto.randomUUID()
-			await startPlanTransfer({
-				env: testEnv(),
-				actorUserId: seeded.ownerId,
-				actorEmail: null,
-				transferId,
-				sourceOrgId: seeded.sourceOrgId,
-				targetOrgId: seeded.targetOrgId,
-				targetInterval: 'month',
-				origin: 'https://kody.test',
-				now,
-			})
+			await runEdge(
+				startPlanTransfer({
+					env: testEnv(),
+					actorUserId: seeded.ownerId,
+					actorEmail: null,
+					transferId,
+					sourceOrgId: seeded.sourceOrgId,
+					targetOrgId: seeded.targetOrgId,
+					targetInterval: 'month',
+					origin: 'https://kody.test',
+					now,
+				}),
+			)
 			await env.APP_DB.prepare(
 				`UPDATE org_plan_transfers SET status = 'applying', lease_expires_at = ? WHERE id = ?`,
 			)
@@ -1207,16 +1276,20 @@ test.each([
 				.run()
 			if (operation === 'advance') {
 				expect(
-					await advancePlanTransfer({ env: testEnv(), transferId, now }),
+					await runEdge(
+						advancePlanTransfer({ env: testEnv(), transferId, now }),
+					),
 				).toMatchObject({ status: expired ? 'needs_retry' : 'applying' })
 			} else {
 				expect(
-					await cancelPlanTransfer({
-						env: testEnv(),
-						actorUserId: seeded.ownerId,
-						transferId,
-						now,
-					}),
+					await runEdge(
+						cancelPlanTransfer({
+							env: testEnv(),
+							actorUserId: seeded.ownerId,
+							transferId,
+							now,
+						}),
+					),
 				).toMatchObject({
 					ok: expired,
 					transfer: { status: expired ? 'canceled' : 'applying' },
@@ -1232,32 +1305,38 @@ test('an owner can cancel before the point of no return', async () => {
 	using stripe = createFakeStripe()
 	const seeded = await seedMove({ interval: 'month', stripe })
 	const transferId = crypto.randomUUID()
-	await startPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		actorEmail: null,
-		transferId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		targetInterval: 'month',
-		origin: 'https://kody.test',
-		now,
-	})
+	await runEdge(
+		startPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			actorEmail: null,
+			transferId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			targetInterval: 'month',
+			origin: 'https://kody.test',
+			now,
+		}),
+	)
 	const outsider = await seedUser('outsider')
 	expect(
-		await cancelPlanTransfer({
+		await runEdge(
+			cancelPlanTransfer({
+				env: testEnv(),
+				actorUserId: outsider,
+				transferId,
+				now,
+			}),
+		),
+	).toMatchObject({ ok: false })
+	const canceled = await runEdge(
+		cancelPlanTransfer({
 			env: testEnv(),
-			actorUserId: outsider,
+			actorUserId: seeded.ownerId,
 			transferId,
 			now,
 		}),
-	).toMatchObject({ ok: false })
-	const canceled = await cancelPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		transferId,
-		now,
-	})
+	)
 	expect(canceled).toMatchObject({
 		ok: true,
 		transfer: { status: 'canceled' },
@@ -1268,12 +1347,14 @@ test('an owner can cancel before the point of no return', async () => {
 		targetOrgId: seeded.targetOrgId,
 		interval: 'month',
 	})
-	await advancePlanTransferForCheckoutSession({
-		env: testEnv(),
-		sessionId: stripe.checkoutSessions[0]!.id,
-		transferId,
-		now,
-	})
+	await runEdge(
+		advancePlanTransferForCheckoutSession({
+			env: testEnv(),
+			sessionId: stripe.checkoutSessions[0]!.id,
+			transferId,
+			now,
+		}),
+	)
 	expect(seeded.sourceSubscription.status).toBe('active')
 	expect(stripe.creditNotes).toHaveLength(0)
 })
@@ -1290,13 +1371,15 @@ test('targets whose Stripe customer has non-Kody subscriptions are refused', asy
 		interval: 'month',
 		priceId: 'price_someone_elses_product',
 	})
-	const result = await previewPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		now,
-	})
+	const result = await runEdge(
+		previewPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			now,
+		}),
+	)
 	expect(result).toMatchObject({ ok: false, reason: 'target_customer_shared' })
 })
 
@@ -1314,13 +1397,15 @@ test('a currency mismatch with the target subscription is refused', async () => 
 		interval: 'month',
 		currency: 'eur',
 	})
-	const result = await previewPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		now,
-	})
+	const result = await runEdge(
+		previewPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			now,
+		}),
+	)
 	expect(result).toMatchObject({ ok: false, reason: 'currency_mismatch' })
 })
 
@@ -1333,13 +1418,15 @@ test('retired-price, canceling and manual plans are not movable', async () => {
 		members: [{ userId: ownerId, role: 'owner' }],
 	})
 	const preview = (sourceOrgId: string) =>
-		previewPlanTransfer({
-			env: testEnv(),
-			actorUserId: ownerId,
-			sourceOrgId,
-			targetOrgId: target,
-			now,
-		})
+		runEdge(
+			previewPlanTransfer({
+				env: testEnv(),
+				actorUserId: ownerId,
+				sourceOrgId,
+				targetOrgId: target,
+				now,
+			}),
+		)
 
 	const retiredCustomer = `cus_retired_${uniqueSuffix()}`
 	const retired = await seedOrg({
@@ -1407,17 +1494,19 @@ test('moving a plan leaves source data and credentials in place', async () => {
 	)
 		.bind(seeded.sourceOrgId, seeded.targetOrgId)
 		.all()
-	const started = await startPlanTransfer({
-		env: testEnv(),
-		actorUserId: seeded.ownerId,
-		actorEmail: null,
-		transferId: crypto.randomUUID(),
-		sourceOrgId: seeded.sourceOrgId,
-		targetOrgId: seeded.targetOrgId,
-		targetInterval: 'month',
-		origin: 'https://kody.test',
-		now,
-	})
+	const started = await runEdge(
+		startPlanTransfer({
+			env: testEnv(),
+			actorUserId: seeded.ownerId,
+			actorEmail: null,
+			transferId: crypto.randomUUID(),
+			sourceOrgId: seeded.sourceOrgId,
+			targetOrgId: seeded.targetOrgId,
+			targetInterval: 'month',
+			origin: 'https://kody.test',
+			now,
+		}),
+	)
 	expect(started.ok && started.transfer.status).toBe('completed')
 	const after = await env.APP_DB.prepare(
 		`SELECT org_id, credential_ids_json FROM credential_mappings WHERE org_id IN (?, ?)`,

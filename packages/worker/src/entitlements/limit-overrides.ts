@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	isLimitOverrideActive,
 	parseLimitOverrideKey,
@@ -63,23 +66,31 @@ export const ceilingLimitOverrideReason = 'guest_account'
  * Unexpired overrides for one org. Keys this build does not know (rolled
  * back after a newer build added one) are ignored.
  */
-export async function readActiveOrgLimitOverrides(
+export const readActiveOrgLimitOverrides = Effect.fn(
+	'limit-overrides.readActiveOrgLimitOverrides',
+)(function* (
 	db: D1Database,
 	orgId: string,
-	now: Date = new Date(),
-): Promise<Array<LimitOverride>> {
-	const rows = await db
-		.prepare(
-			`SELECT limit_key, limit_value, reason, expires_at FROM org_limit_overrides
+	now?: Date,
+): Effect.fn.Return<Array<LimitOverride>, unknown> {
+	now ??= new Date(yield* Clock.currentTimeMillis)
+
+	const rows = yield* d1(
+		'limit-overrides.readActiveOrgLimitOverrides.all',
+		() =>
+			db
+				.prepare(
+					`SELECT limit_key, limit_value, reason, expires_at FROM org_limit_overrides
 			 WHERE org_id = ? AND (expires_at IS NULL OR expires_at > ?)`,
-		)
-		.bind(orgId, now.toISOString())
-		.all<
-			Pick<
-				OrgLimitOverrideRow,
-				'limit_key' | 'limit_value' | 'reason' | 'expires_at'
-			>
-		>()
+				)
+				.bind(orgId, now.toISOString())
+				.all<
+					Pick<
+						OrgLimitOverrideRow,
+						'limit_key' | 'limit_value' | 'reason' | 'expires_at'
+					>
+				>(),
+	)
 	return (rows.results ?? []).flatMap((row) => {
 		const key = parseLimitOverrideKey(row.limit_key)
 		return key
@@ -95,29 +106,37 @@ export async function readActiveOrgLimitOverrides(
 				]
 			: []
 	})
-}
+})
 
 /** Every override row for an org (expired included), for admin views. */
-export async function listOrgLimitOverrides(
+export const listOrgLimitOverrides = Effect.fn(
+	'limit-overrides.listOrgLimitOverrides',
+)(function* (
 	db: D1Database,
 	orgId: string,
-	now: Date = new Date(),
-): Promise<Array<OrgLimitOverrideRecord>> {
-	const rows = await db
-		.prepare(
-			`SELECT limit_key, limit_value, reason, expires_at, set_by_user_id,
+	now?: Date,
+): Effect.fn.Return<Array<OrgLimitOverrideRecord>, unknown> {
+	now ??= new Date(yield* Clock.currentTimeMillis)
+
+	const rows = yield* d1('limit-overrides.listOrgLimitOverrides.all', () =>
+		db
+			.prepare(
+				`SELECT limit_key, limit_value, reason, expires_at, set_by_user_id,
 				created_at, updated_at
 			 FROM org_limit_overrides WHERE org_id = ? ORDER BY limit_key`,
-		)
-		.bind(orgId)
-		.all<OrgLimitOverrideRow>()
+			)
+			.bind(orgId)
+			.all<OrgLimitOverrideRow>(),
+	)
 	return (rows.results ?? []).flatMap((row) => {
 		const record = toRecord(row, now)
 		return record ? [record] : []
 	})
-}
+})
 
-export async function upsertOrgLimitOverride(
+export const upsertOrgLimitOverride = Effect.fn(
+	'limit-overrides.upsertOrgLimitOverride',
+)(function* (
 	db: D1Database,
 	input: {
 		orgId: string
@@ -128,11 +147,12 @@ export async function upsertOrgLimitOverride(
 		setByUserId: string
 		now: Date
 	},
-): Promise<void> {
+): Effect.fn.Return<void, unknown> {
 	const nowIso = input.now.toISOString()
-	await db
-		.prepare(
-			`INSERT INTO org_limit_overrides (
+	yield* d1('limit-overrides.upsertOrgLimitOverride.run', () =>
+		db
+			.prepare(
+				`INSERT INTO org_limit_overrides (
 				org_id, limit_key, limit_value, reason, expires_at, set_by_user_id,
 				created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -142,29 +162,34 @@ export async function upsertOrgLimitOverride(
 				expires_at = excluded.expires_at,
 				set_by_user_id = excluded.set_by_user_id,
 				updated_at = excluded.updated_at`,
-		)
-		.bind(
-			input.orgId,
-			input.key,
-			input.value === 'unlimited' ? null : input.value,
-			input.reason,
-			input.expiresAt,
-			input.setByUserId,
-			nowIso,
-			nowIso,
-		)
-		.run()
-}
+			)
+			.bind(
+				input.orgId,
+				input.key,
+				input.value === 'unlimited' ? null : input.value,
+				input.reason,
+				input.expiresAt,
+				input.setByUserId,
+				nowIso,
+				nowIso,
+			)
+			.run(),
+	)
+})
 
-export async function deleteOrgLimitOverride(
+export const deleteOrgLimitOverride = Effect.fn(
+	'limit-overrides.deleteOrgLimitOverride',
+)(function* (
 	db: D1Database,
 	input: { orgId: string; key: LimitOverrideKey },
-): Promise<boolean> {
-	const result = await db
-		.prepare(
-			`DELETE FROM org_limit_overrides WHERE org_id = ? AND limit_key = ?`,
-		)
-		.bind(input.orgId, input.key)
-		.run()
+): Effect.fn.Return<boolean, unknown> {
+	const result = yield* d1('limit-overrides.deleteOrgLimitOverride.run', () =>
+		db
+			.prepare(
+				`DELETE FROM org_limit_overrides WHERE org_id = ? AND limit_key = ?`,
+			)
+			.bind(input.orgId, input.key)
+			.run(),
+	)
 	return Number(result.meta?.changes ?? 0) > 0
-}
+})

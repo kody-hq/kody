@@ -1,24 +1,30 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 
 const mocks = vi.hoisted(() => ({
 	isBillingConfigured: vi.fn(() => true),
-	applyCreditPayment: vi.fn(async (_input: unknown) => ({
-		applied: true,
-		balanceMicroUsd: 25_000_000,
-	})),
-	createCreditTopUpCheckoutSession: vi.fn(
-		async (_env: Env, _input: { metadata: Record<string, string> }) => ({
-			id: 'cs_new',
-			url: 'https://checkout.stripe.test/cs_new',
+	applyCreditPayment: vi.fn((_input: unknown) =>
+		Effect.succeed({
+			applied: true,
+			balanceMicroUsd: 25_000_000,
 		}),
+	),
+	createCreditTopUpCheckoutSession: vi.fn(
+		(_env: Env, _input: { metadata: Record<string, string> }) =>
+			Effect.succeed({
+				id: 'cs_new',
+				url: 'https://checkout.stripe.test/cs_new',
+			}),
 	),
 	getCreditTopUpCheckoutSession: vi.fn(),
 }))
 
 vi.mock('#worker/billing/billing-config.ts', () => ({
-	createBillingLinkReference: async (_env: Env, id: string) => `ref:${id}`,
+	createBillingLinkReference: (_env: Env, id: string) =>
+		Effect.succeed(`ref:${id}`),
 	isBillingConfigured: () => mocks.isBillingConfigured(),
 }))
 
@@ -69,29 +75,33 @@ function createEnv() {
 
 /** A paid top-up session stamped the way checkout start stamped `id`. */
 function paidSessionStampedWith(id: string, clientReferenceId = `ref:${id}`) {
-	mocks.getCreditTopUpCheckoutSession.mockResolvedValue({
-		id: 'cs_paid',
-		mode: 'payment' as const,
-		payment_status: 'paid' as const,
-		currency: 'usd',
-		amount_total: 2500,
-		client_reference_id: clientReferenceId,
-		metadata: {
-			kody_credit_top_up: '1',
-			kody_org_id: id,
-		},
-		payment_intent: { payment_method: null },
-	})
+	mocks.getCreditTopUpCheckoutSession.mockReturnValue(
+		Effect.succeed({
+			id: 'cs_paid',
+			mode: 'payment' as const,
+			payment_status: 'paid' as const,
+			currency: 'usd',
+			amount_total: 2500,
+			client_reference_id: clientReferenceId,
+			metadata: {
+				kody_credit_top_up: '1',
+				kody_org_id: id,
+			},
+			payment_intent: { payment_method: null },
+		}),
+	)
 }
 
 async function startTopUpFor(orgId: string) {
-	await startCreditTopUpCheckout({
-		env: createEnv(),
-		orgId,
-		stripeCustomerId: 'cus_1',
-		amountCents: 2500,
-		creditsUrl: 'https://kody.codes/@x/-/usage#credits',
-	})
+	await runEdge(
+		startCreditTopUpCheckout({
+			env: createEnv(),
+			orgId,
+			stripeCustomerId: 'cus_1',
+			amountCents: 2500,
+			creditsUrl: 'https://kody.codes/@x/-/usage#credits',
+		}),
+	)
 	const [, input] = mocks.createCreditTopUpCheckoutSession.mock.calls.at(-1)!
 	return input
 }
@@ -116,12 +126,14 @@ test.each([
 		paidSessionStampedWith(orgId)
 
 		for (const expectedOrgId of [orgId, undefined]) {
-			const result = await applyCreditTopUpFromCheckoutSession({
-				env: createEnv(),
-				sessionId: 'cs_paid',
-				expectedOrgId,
-				now,
-			})
+			const result = await runEdge(
+				applyCreditTopUpFromCheckoutSession({
+					env: createEnv(),
+					sessionId: 'cs_paid',
+					expectedOrgId,
+					now,
+				}),
+			)
 			expect(result.orgId).toBe(orgId)
 		}
 		expect(mocks.applyCreditPayment).toHaveBeenCalledTimes(2)
@@ -135,12 +147,14 @@ test('an in-flight session stamped with the legacy stable_user_id credits the pe
 	paidSessionStampedWith('person-bea')
 
 	for (const expectedOrgId of ['org-bea', undefined]) {
-		const result = await applyCreditTopUpFromCheckoutSession({
-			env: createEnv(),
-			sessionId: 'cs_paid',
-			expectedOrgId,
-			now,
-		})
+		const result = await runEdge(
+			applyCreditTopUpFromCheckoutSession({
+				env: createEnv(),
+				sessionId: 'cs_paid',
+				expectedOrgId,
+				now,
+			}),
+		)
 		expect(result.orgId).toBe('org-bea')
 	}
 	expect(mocks.applyCreditPayment).toHaveBeenCalledWith(
@@ -154,11 +168,13 @@ test('an in-flight session stamped with the legacy stable_user_id credits the pe
 test('a converted team keeps top-ups stamped with its org id', async () => {
 	paidSessionStampedWith('person-cy')
 
-	const result = await applyCreditTopUpFromCheckoutSession({
-		env: createEnv(),
-		sessionId: 'cs_paid',
-		now,
-	})
+	const result = await runEdge(
+		applyCreditTopUpFromCheckoutSession({
+			env: createEnv(),
+			sessionId: 'cs_paid',
+			now,
+		}),
+	)
 
 	expect(result.orgId).toBe('person-cy')
 	expect(mocks.applyCreditPayment).toHaveBeenCalledWith(
@@ -169,22 +185,26 @@ test('a converted team keeps top-ups stamped with its org id', async () => {
 test('completion rejects a session that credits a different org than the caller', async () => {
 	paidSessionStampedWith('person-bea')
 	await expect(
-		applyCreditTopUpFromCheckoutSession({
-			env: createEnv(),
-			sessionId: 'cs_paid',
-			expectedOrgId: 'org-acme',
-			now,
-		}),
+		runEdge(
+			applyCreditTopUpFromCheckoutSession({
+				env: createEnv(),
+				sessionId: 'cs_paid',
+				expectedOrgId: 'org-acme',
+				now,
+			}),
+		),
 	).rejects.toMatchObject({ code: 'client_reference_mismatch' })
 
 	paidSessionStampedWith('org-acme', 'ref:org-bea')
 	await expect(
-		applyCreditTopUpFromCheckoutSession({
-			env: createEnv(),
-			sessionId: 'cs_paid',
-			expectedOrgId: 'org-bea',
-			now,
-		}),
+		runEdge(
+			applyCreditTopUpFromCheckoutSession({
+				env: createEnv(),
+				sessionId: 'cs_paid',
+				expectedOrgId: 'org-bea',
+				now,
+			}),
+		),
 	).rejects.toMatchObject({ code: 'client_reference_mismatch' })
 	expect(mocks.applyCreditPayment).not.toHaveBeenCalled()
 })
@@ -196,11 +216,13 @@ test.each([
 ])('completion rejects %s', async (_label, id) => {
 	paidSessionStampedWith(id)
 	await expect(
-		applyCreditTopUpFromCheckoutSession({
-			env: createEnv(),
-			sessionId: 'cs_paid',
-			now,
-		}),
+		runEdge(
+			applyCreditTopUpFromCheckoutSession({
+				env: createEnv(),
+				sessionId: 'cs_paid',
+				now,
+			}),
+		),
 	).rejects.toMatchObject({ code: 'user_not_found' })
 	expect(mocks.applyCreditPayment).not.toHaveBeenCalled()
 })

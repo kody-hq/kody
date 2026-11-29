@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { loadAdHocConnectionUsage } from './credit-attribution.ts'
@@ -33,7 +34,7 @@ async function insertRow(row: {
 }
 
 test('reads only Ad hoc worker loads in the retained window of this month', async () => {
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
 	const userId = 'org-adhoc-connections'
 	const base = { userId, kind: 'cli', credentialId: 'cli-1' }
 	await insertRow({
@@ -81,11 +82,13 @@ test('reads only Ad hoc worker loads in the retained window of this month', asyn
 		units: 3,
 	})
 
-	const summary = await loadAdHocConnectionUsage({
-		db: env.APP_DB,
-		stableUserId: userId,
-		now,
-	})
+	const summary = await runEdge(
+		loadAdHocConnectionUsage({
+			db: env.APP_DB,
+			stableUserId: userId,
+			now,
+		}),
+	)
 	expect(summary.sinceDay).toBe('2026-10-18')
 	expect(summary.rows).toEqual([
 		{ id: 'Kody CLI', label: 'Kody CLI', workerUnits: 7 },
@@ -93,12 +96,14 @@ test('reads only Ad hoc worker loads in the retained window of this month', asyn
 })
 
 test('starts at the first of the month early in the month', async () => {
-	await ensureUsageRollupsTestSchema(env.APP_DB)
-	const summary = await loadAdHocConnectionUsage({
-		db: env.APP_DB,
-		stableUserId: 'org-empty',
-		now: new Date('2026-11-03T00:00:00.000Z'),
-	})
+	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
+	const summary = await runEdge(
+		loadAdHocConnectionUsage({
+			db: env.APP_DB,
+			stableUserId: 'org-empty',
+			now: new Date('2026-11-03T00:00:00.000Z'),
+		}),
+	)
 	expect(summary).toEqual({
 		sinceDay: '2026-11-01',
 		rows: [],

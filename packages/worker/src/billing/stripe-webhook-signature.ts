@@ -8,6 +8,10 @@
  *
  * @see https://docs.stripe.com/webhooks#verify-manually
  */
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 
@@ -53,59 +57,75 @@ function parseStripeSignatureHeader(header: string): {
 	return { timestamp, v1Signatures }
 }
 
-export async function computeStripeWebhookSignature(input: {
+export const computeStripeWebhookSignature = Effect.fn(
+	'stripe-webhook-signature.computeStripeWebhookSignature',
+)(function* (input: {
 	secret: string
 	timestamp: number
 	rawBody: string
-}): Promise<string> {
+}): Effect.fn.Return<string, unknown> {
 	// Stripe endpoint secrets are UTF-8 key material, including the `whsec_`
 	// prefix — matching Stripe's official libraries.
-	const key = await crypto.subtle.importKey(
-		'raw',
-		new TextEncoder().encode(input.secret.trim()),
-		{ name: 'HMAC', hash: 'SHA-256' },
-		false,
-		['sign'],
+	const key = yield* outbound(
+		'stripe-webhook-signature.computeStripeWebhookSignature.importKey',
+		() =>
+			crypto.subtle.importKey(
+				'raw',
+				new TextEncoder().encode(input.secret.trim()),
+				{ name: 'HMAC', hash: 'SHA-256' },
+				false,
+				['sign'],
+			),
+		{ timeout: Infinity },
 	)
 	const signedPayload = `${input.timestamp}.${input.rawBody}`
-	const digest = await crypto.subtle.sign(
-		'HMAC',
-		key,
-		new TextEncoder().encode(signedPayload),
+	const digest = yield* outbound(
+		'stripe-webhook-signature.computeStripeWebhookSignature.sign',
+		() =>
+			crypto.subtle.sign('HMAC', key, new TextEncoder().encode(signedPayload)),
+		{ timeout: Infinity },
 	)
 	return toHex(new Uint8Array(digest))
-}
+})
 
-export async function verifyStripeWebhookSignature(input: {
+export const verifyStripeWebhookSignature = Effect.fn(
+	'stripe-webhook-signature.verifyStripeWebhookSignature',
+)(function* (input: {
 	secret: string
 	signatureHeader: string | null | undefined
 	rawBody: string
 	toleranceSeconds?: number
 	nowSeconds?: number
-}): Promise<{ timestamp: number }> {
+}): Effect.fn.Return<{ timestamp: number }, unknown> {
 	const header = input.signatureHeader?.trim()
 	if (!header) {
-		throw new StripeWebhookSignatureError(
-			'missing_header',
-			'Missing Stripe-Signature header.',
+		return yield* Effect.fail(
+			new StripeWebhookSignatureError(
+				'missing_header',
+				'Missing Stripe-Signature header.',
+			),
 		)
 	}
 
 	const parsed = parseStripeSignatureHeader(header)
 	if (!parsed) {
-		throw new StripeWebhookSignatureError(
-			'invalid_header',
-			'Unable to extract timestamp from Stripe-Signature header.',
+		return yield* Effect.fail(
+			new StripeWebhookSignatureError(
+				'invalid_header',
+				'Unable to extract timestamp from Stripe-Signature header.',
+			),
 		)
 	}
 	if (parsed.v1Signatures.length === 0) {
-		throw new StripeWebhookSignatureError(
-			'no_v1_signatures',
-			'No v1 signatures found in Stripe-Signature header.',
+		return yield* Effect.fail(
+			new StripeWebhookSignatureError(
+				'no_v1_signatures',
+				'No v1 signatures found in Stripe-Signature header.',
+			),
 		)
 	}
 
-	const expected = await computeStripeWebhookSignature({
+	const expected = yield* computeStripeWebhookSignature({
 		secret: input.secret,
 		timestamp: parsed.timestamp,
 		rawBody: input.rawBody,
@@ -113,41 +133,54 @@ export async function verifyStripeWebhookSignature(input: {
 
 	let matched = false
 	for (const candidate of parsed.v1Signatures) {
-		if (await timingSafeEqualString(expected, candidate)) {
+		if (
+			yield* legacy(
+				'stripe-webhook-signature.verifyStripeWebhookSignature.timingSafeEqualString',
+				() => timingSafeEqualString(expected, candidate),
+			)
+		) {
 			matched = true
 			break
 		}
 	}
 	if (!matched) {
-		throw new StripeWebhookSignatureError(
-			'signature_mismatch',
-			'No Stripe-Signature v1 value matched the expected HMAC.',
+		return yield* Effect.fail(
+			new StripeWebhookSignatureError(
+				'signature_mismatch',
+				'No Stripe-Signature v1 value matched the expected HMAC.',
+			),
 		)
 	}
 
 	const tolerance =
 		input.toleranceSeconds ?? stripeWebhookDefaultToleranceSeconds
-	const nowSeconds = input.nowSeconds ?? Math.floor(Date.now() / 1000)
+	const nowSeconds =
+		input.nowSeconds ?? Math.floor((yield* Clock.currentTimeMillis) / 1000)
 	if (tolerance > 0 && Math.abs(nowSeconds - parsed.timestamp) > tolerance) {
-		throw new StripeWebhookSignatureError(
-			'timestamp_tolerance',
-			'Stripe-Signature timestamp is outside the allowed tolerance.',
+		return yield* Effect.fail(
+			new StripeWebhookSignatureError(
+				'timestamp_tolerance',
+				'Stripe-Signature timestamp is outside the allowed tolerance.',
+			),
 		)
 	}
 
 	return { timestamp: parsed.timestamp }
-}
+})
 
-export async function buildStripeWebhookSignatureHeader(input: {
+export const buildStripeWebhookSignatureHeader = Effect.fn(
+	'stripe-webhook-signature.buildStripeWebhookSignatureHeader',
+)(function* (input: {
 	secret: string
 	rawBody: string
 	timestamp?: number
-}): Promise<string> {
-	const timestamp = input.timestamp ?? Math.floor(Date.now() / 1000)
-	const signature = await computeStripeWebhookSignature({
+}): Effect.fn.Return<string, unknown> {
+	const timestamp =
+		input.timestamp ?? Math.floor((yield* Clock.currentTimeMillis) / 1000)
+	const signature = yield* computeStripeWebhookSignature({
 		secret: input.secret,
 		timestamp,
 		rawBody: input.rawBody,
 	})
 	return `t=${timestamp},v1=${signature}`
-}
+})

@@ -5,6 +5,9 @@
  * rows past the retention window. Local/dev writes rows per event in
  * `record-usage.ts` instead.
  */
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import {
 	connectionKeyColumns,
@@ -133,10 +136,14 @@ export type ConnectionUsageAggregationResult =
 			pruned: number
 	  }
 
-export async function aggregateConnectionUsageDaily(
+export const aggregateConnectionUsageDaily = Effect.fn(
+	'connection-usage-rollup.aggregateConnectionUsageDaily',
+)(function* (
 	env: UsageAggregationEnv,
-	now: Date = new Date(),
-): Promise<ConnectionUsageAggregationResult> {
+	now?: Date,
+): Effect.fn.Return<ConnectionUsageAggregationResult, unknown> {
+	now ??= new Date(yield* Clock.currentTimeMillis)
+
 	const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim()
 	const apiToken = env.CLOUDFLARE_API_TOKEN?.trim()
 	if (!env.USAGE_EVENTS || !accountId || !apiToken) {
@@ -146,7 +153,7 @@ export async function aggregateConnectionUsageDaily(
 	const yesterday = utcDayKey(new Date(now.getTime() - utcDayMs))
 	const tomorrow = utcDayKey(new Date(now.getTime() + utcDayMs))
 	const analyticsRows =
-		await queryAnalyticsEngineSql<ConnectionUsageAnalyticsRow>({
+		yield* queryAnalyticsEngineSql<ConnectionUsageAnalyticsRow>({
 			accountId,
 			apiToken,
 			baseUrl:
@@ -156,7 +163,7 @@ export async function aggregateConnectionUsageDaily(
 				nextDay: tomorrow,
 			}),
 		})
-	const liveRows = await filterLiveUsageRows(env.APP_DB, analyticsRows)
+	const liveRows = yield* filterLiveUsageRows(env.APP_DB, analyticsRows)
 	const present = new Map<string, ConnectionUsageRow>()
 	for (const row of liveRows) {
 		if (!isConnectionUsageEventType(row.event_type)) continue
@@ -180,15 +187,20 @@ export async function aggregateConnectionUsageDaily(
 		)
 	}
 
-	const stored = await runD1WithRetry(() =>
-		env.APP_DB.prepare(
-			`SELECT user_id, day, credential_kind, holder_user_id, credential_id,
+	const stored = yield* outbound(
+		'connection-usage-rollup.aggregateConnectionUsageDaily.runD1WithRetry',
+		() =>
+			runD1WithRetry(() =>
+				env.APP_DB.prepare(
+					`SELECT user_id, day, credential_kind, holder_user_id, credential_id,
 				package_id, event_type, units
 			FROM usage_connection_daily
 			WHERE day IN (?, ?)`,
-		)
-			.bind(yesterday, today)
-			.all<ConnectionUsageRow>(),
+				)
+					.bind(yesterday, today)
+					.all<ConnectionUsageRow>(),
+			),
+		{ timeout: Infinity },
 	)
 	const storedUnits = new Map<string, number>()
 	for (const row of stored.results ?? []) {
@@ -222,14 +234,24 @@ export async function aggregateConnectionUsageDaily(
 	}
 	const writes = [...upserts, ...deletes]
 	for (let index = 0; index < writes.length; index += writeBatchSize) {
-		await runD1WithRetry(() =>
-			env.APP_DB.batch(writes.slice(index, index + writeBatchSize)),
+		yield* outbound(
+			'connection-usage-rollup.aggregateConnectionUsageDaily.runD1WithRetry',
+			() =>
+				runD1WithRetry(() =>
+					env.APP_DB.batch(writes.slice(index, index + writeBatchSize)),
+				),
+			{ timeout: Infinity },
 		)
 	}
-	const pruned = await runD1WithRetry(() =>
-		env.APP_DB.prepare(`DELETE FROM usage_connection_daily WHERE day < ?`)
-			.bind(connectionUsageRetentionCutoffDay(now))
-			.run(),
+	const pruned = yield* outbound(
+		'connection-usage-rollup.aggregateConnectionUsageDaily.runD1WithRetry',
+		() =>
+			runD1WithRetry(() =>
+				env.APP_DB.prepare(`DELETE FROM usage_connection_daily WHERE day < ?`)
+					.bind(connectionUsageRetentionCutoffDay(now))
+					.run(),
+			),
+		{ timeout: Infinity },
 	)
 	const result = {
 		skipped: false as const,
@@ -239,4 +261,4 @@ export async function aggregateConnectionUsageDaily(
 	}
 	console.info('connection-usage-aggregation', JSON.stringify(result))
 	return result
-}
+})

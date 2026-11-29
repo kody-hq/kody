@@ -1,10 +1,13 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { countDistinctInboundClientIds } from './campaign-inbound-clients.ts'
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 test('distinct inbound clientIds page every grant and do not treat grant count as clients', async () => {
 	expect(
-		await countDistinctInboundClientIds(undefined, ownerIdFromStored('user-1')),
+		await runEdge(
+			countDistinctInboundClientIds(undefined, ownerIdFromStored('user-1')),
+		),
 	).toEqual({
 		uniqueClientCount: 0,
 		listingFailed: false,
@@ -36,7 +39,9 @@ test('distinct inbound clientIds page every grant and do not treat grant count a
 	}
 
 	expect(
-		await countDistinctInboundClientIds(helpers, ownerIdFromStored('user-1')),
+		await runEdge(
+			countDistinctInboundClientIds(helpers, ownerIdFromStored('user-1')),
+		),
 	).toEqual({
 		uniqueClientCount: 2,
 		listingFailed: false,
@@ -49,7 +54,9 @@ test('distinct inbound clientIds page every grant and do not treat grant count a
 		},
 	}
 	expect(
-		await countDistinctInboundClientIds(failing, ownerIdFromStored('user-1')),
+		await runEdge(
+			countDistinctInboundClientIds(failing, ownerIdFromStored('user-1')),
+		),
 	).toEqual({
 		uniqueClientCount: 0,
 		listingFailed: true,

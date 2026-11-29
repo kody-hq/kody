@@ -10,6 +10,12 @@
  * so this module stays out of that code path. Debits live in
  * `credit-debits.ts`.
  */
+import * as Effect from 'effect/Effect'
+import {
+	d1,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import {
 	computeMonthlyOverage,
@@ -100,46 +106,56 @@ export function toCreditWallet(row: CreditWalletRow): CreditWallet {
 }
 
 /** Wallet for a user, or the defaults (zero balance, auto-refill off). */
-export async function readCreditWallet(
-	db: D1Database,
-	userId: string,
-): Promise<CreditWallet> {
-	const row = await db
-		.prepare(`SELECT ${walletColumns} FROM credit_wallets WHERE user_id = ?`)
-		.bind(userId)
-		.first<CreditWalletRow>()
-	if (row) return toCreditWallet(row)
-	return {
-		userId,
-		balanceMicroUsd: 0,
-		autoRefill: defaultCreditAutoRefillSettings,
-		autoRefillPaymentMethodId: null,
-		autoRefillFailedAt: null,
-		notify: defaultCreditNotifySettings,
-	}
-}
+export const readCreditWallet = Effect.fn('credit-wallet.readCreditWallet')(
+	function* (
+		db: D1Database,
+		userId: string,
+	): Effect.fn.Return<CreditWallet, unknown> {
+		const row = yield* d1('credit-wallet.readCreditWallet.first', () =>
+			db
+				.prepare(
+					`SELECT ${walletColumns} FROM credit_wallets WHERE user_id = ?`,
+				)
+				.bind(userId)
+				.first<CreditWalletRow>(),
+		)
+		if (row) return toCreditWallet(row)
+		return {
+			userId,
+			balanceMicroUsd: 0,
+			autoRefill: defaultCreditAutoRefillSettings,
+			autoRefillPaymentMethodId: null,
+			autoRefillFailedAt: null,
+			notify: defaultCreditNotifySettings,
+		}
+	},
+)
 
 /**
  * Create the wallet row on first use, with debit progress at the usage
  * already above the include (see {@link forgiveUnchargedCreditUsage}).
  */
-export async function ensureCreditWallet(input: {
-	db: D1Database
-	userId: string
-	entitlement: UserEntitlement
-	now: Date
-}): Promise<void> {
-	const nowIso = input.now.toISOString()
-	const created = await input.db
-		.prepare(
-			`INSERT OR IGNORE INTO credit_wallets (user_id, created_at, updated_at)
+export const ensureCreditWallet = Effect.fn('credit-wallet.ensureCreditWallet')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		entitlement: UserEntitlement
+		now: Date
+	}): Effect.fn.Return<void, unknown> {
+		const nowIso = input.now.toISOString()
+		const created = yield* d1('credit-wallet.ensureCreditWallet.run', () =>
+			input.db
+				.prepare(
+					`INSERT OR IGNORE INTO credit_wallets (user_id, created_at, updated_at)
 			 VALUES (?, ?, ?)`,
+				)
+				.bind(input.userId, nowIso, nowIso)
+				.run(),
 		)
-		.bind(input.userId, nowIso, nowIso)
-		.run()
-	if (!Number(created.meta.changes ?? 0)) return
-	await forgiveUnchargedCreditUsage(input)
-}
+		if (!Number(created.meta.changes ?? 0)) return
+		yield* forgiveUnchargedCreditUsage(input)
+	},
+)
 
 /**
  * Advance debit progress for every month the debit lane settles (prior and
@@ -148,16 +164,18 @@ export async function ensureCreditWallet(input: {
  * pay for usage incurred while the wallet was empty. Usage that has not
  * reached `usage_rollups` yet (under an hour) is still debited later.
  */
-export async function forgiveUnchargedCreditUsage(input: {
+export const forgiveUnchargedCreditUsage = Effect.fn(
+	'credit-wallet.forgiveUnchargedCreditUsage',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	entitlement: UserEntitlement
 	now: Date
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	const nowIso = input.now.toISOString()
 	const statements: Array<D1PreparedStatement> = []
 	for (const month of creditDebitMonths(input.now)) {
-		const usage = await readMonthlyComputeUsage({
+		const usage = yield* readMonthlyComputeUsage({
 			db: input.db,
 			stableUserId: input.userId,
 			month,
@@ -188,8 +206,10 @@ export async function forgiveUnchargedCreditUsage(input: {
 			)
 		}
 	}
-	await input.db.batch(statements)
-}
+	yield* d1('credit-wallet.forgiveUnchargedCreditUsage.batch', () =>
+		input.db.batch(statements),
+	)
+})
 
 /**
  * Call before a `users` write that may unlock the wallet (admin eligibility or
@@ -199,52 +219,55 @@ export async function forgiveUnchargedCreditUsage(input: {
  * means a concurrent debit sweep still sees the locked wallet, and a failure
  * leaves the account locked so a retry forgives again.
  */
-export async function forgiveCreditUsageBeforeUnlock(input: {
+export const forgiveCreditUsageBeforeUnlock = Effect.fn(
+	'credit-wallet.forgiveCreditUsageBeforeUnlock',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	current: UserEntitlementRow
 	next: UserEntitlementRow
 	now: Date
-}): Promise<void> {
-	const [previous, next] = await Promise.all([
-		resolveUserEntitlementFromRow({
-			db: input.db,
-			stableUserId: input.userId,
-			row: input.current,
-			now: input.now,
-		}),
-		resolveUserEntitlementFromRow({
-			db: input.db,
-			stableUserId: input.userId,
-			row: input.next,
-			now: input.now,
-		}),
-	])
+}): Effect.fn.Return<void, unknown> {
+	const [previous, next] = yield* Effect.all(
+		[
+			resolveUserEntitlementFromRow({
+				db: input.db,
+				stableUserId: input.userId,
+				row: input.current,
+				now: input.now,
+			}),
+			resolveUserEntitlementFromRow({
+				db: input.db,
+				stableUserId: input.userId,
+				row: input.next,
+				now: input.now,
+			}),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (previous.creditWallet !== 'none' || next.creditWallet === 'none') return
-	await forgiveUnchargedCreditUsage({
+	yield* forgiveUnchargedCreditUsage({
 		db: input.db,
 		userId: input.userId,
 		entitlement: next,
 		now: input.now,
 	})
-}
+})
 
 /** Forgive uncharged usage when a credit is about to fund an empty wallet. */
-async function forgiveBeforeFunding(input: {
-	db: D1Database
-	userId: string
-	now: Date
-}) {
-	const wallet = await readCreditWallet(input.db, input.userId)
-	if (wallet.balanceMicroUsd > 0) return
-	await forgiveUnchargedCreditUsage({
-		...input,
-		entitlement: await getUserEntitlement(input.db, {
-			userId: input.userId,
-			email: null,
-		}),
-	})
-}
+const forgiveBeforeFunding = Effect.fn('credit-wallet.forgiveBeforeFunding')(
+	function* (input: { db: D1Database; userId: string; now: Date }) {
+		const wallet = yield* readCreditWallet(input.db, input.userId)
+		if (wallet.balanceMicroUsd > 0) return
+		yield* forgiveUnchargedCreditUsage({
+			...input,
+			entitlement: yield* getUserEntitlement(input.db, {
+				userId: input.userId,
+				email: null,
+			}),
+		})
+	},
+)
 
 /** UTC months the debit lane settles: the prior month, then the current. */
 export function creditDebitMonths(now: Date): [string, string] {
@@ -270,67 +293,81 @@ export type CreditTopUpResult = {
  * Credit a paid top-up or auto-refill. Replays of the same Stripe object
  * (webhook plus success redirect, retried refills) are no-ops.
  */
-export async function applyCreditPayment(input: {
-	db: D1Database
-	userId: string
-	kind: Extract<CreditLedgerEntryKind, 'top_up' | 'auto_refill'>
-	amountCents: number
-	stripeReference: string
-	paymentMethodId?: string | null
-	now: Date
-}): Promise<CreditTopUpResult> {
-	const nowIso = input.now.toISOString()
-	const amountMicroUsd = input.amountCents * microUsdPerCent
-	const paymentMethodId = input.paymentMethodId?.trim() || null
-	await forgiveBeforeFunding(input)
-	try {
-		await input.db.batch([
-			input.db
-				.prepare(
-					`INSERT OR IGNORE INTO credit_wallets (user_id, created_at, updated_at)
+export const applyCreditPayment = Effect.fn('credit-wallet.applyCreditPayment')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		kind: Extract<CreditLedgerEntryKind, 'top_up' | 'auto_refill'>
+		amountCents: number
+		stripeReference: string
+		paymentMethodId?: string | null
+		now: Date
+	}): Effect.fn.Return<CreditTopUpResult, unknown> {
+		const nowIso = input.now.toISOString()
+		const amountMicroUsd = input.amountCents * microUsdPerCent
+		const paymentMethodId = input.paymentMethodId?.trim() || null
+		yield* forgiveBeforeFunding(input)
+		{
+			const attempt = yield* Effect.result(
+				Effect.gen(function* () {
+					yield* d1('credit-wallet.applyCreditPayment.batch', () =>
+						input.db.batch([
+							input.db
+								.prepare(
+									`INSERT OR IGNORE INTO credit_wallets (user_id, created_at, updated_at)
 					 VALUES (?, ?, ?)`,
-				)
-				.bind(input.userId, nowIso, nowIso),
-			input.db
-				.prepare(
-					`INSERT INTO credit_ledger_entries
+								)
+								.bind(input.userId, nowIso, nowIso),
+							input.db
+								.prepare(
+									`INSERT INTO credit_ledger_entries
 						(id, user_id, kind, amount_micro_usd, month, stripe_reference, created_at)
 					 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-				)
-				.bind(
-					crypto.randomUUID(),
-					input.userId,
-					input.kind,
-					amountMicroUsd,
-					utcMonthKey(input.now),
-					input.stripeReference,
-					nowIso,
-				),
-			input.db
-				.prepare(
-					`UPDATE credit_wallets
+								)
+								.bind(
+									crypto.randomUUID(),
+									input.userId,
+									input.kind,
+									amountMicroUsd,
+									utcMonthKey(input.now),
+									input.stripeReference,
+									nowIso,
+								),
+							input.db
+								.prepare(
+									`UPDATE credit_wallets
 					 SET balance_micro_usd = balance_micro_usd + ?,
 					     auto_refill_payment_method_id = COALESCE(?, auto_refill_payment_method_id),
 					     auto_refill_failed_at = CASE WHEN ? = 'auto_refill' THEN NULL ELSE auto_refill_failed_at END,
 					     updated_at = ?
 					 WHERE user_id = ?`,
-				)
-				.bind(
-					amountMicroUsd,
-					paymentMethodId,
-					input.kind,
-					nowIso,
-					input.userId,
-				),
-		])
-	} catch (error) {
-		if (!isUniqueConstraintError(error)) throw error
-		const wallet = await readCreditWallet(input.db, input.userId)
-		return { applied: false, balanceMicroUsd: wallet.balanceMicroUsd }
-	}
-	const wallet = await readCreditWallet(input.db, input.userId)
-	return { applied: true, balanceMicroUsd: wallet.balanceMicroUsd }
-}
+								)
+								.bind(
+									amountMicroUsd,
+									paymentMethodId,
+									input.kind,
+									nowIso,
+									input.userId,
+								),
+						]),
+					)
+				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+			)
+			if (attempt._tag === 'Failure') {
+				const error =
+					attempt.failure instanceof OutboundCallError
+						? outboundCause(attempt.failure)
+						: attempt.failure
+
+				if (!isUniqueConstraintError(error)) return yield* Effect.fail(error)
+				const wallet = yield* readCreditWallet(input.db, input.userId)
+				return { applied: false, balanceMicroUsd: wallet.balanceMicroUsd }
+			}
+		}
+		const wallet = yield* readCreditWallet(input.db, input.userId)
+		return { applied: true, balanceMicroUsd: wallet.balanceMicroUsd }
+	},
+)
 
 export type CreditAdminGrantResult = {
 	entryId: string
@@ -338,7 +375,9 @@ export type CreditAdminGrantResult = {
 	createdAt: string
 }
 
-export async function buildAdminCreditGrantStatements(input: {
+export const buildAdminCreditGrantStatements = Effect.fn(
+	'credit-wallet.buildAdminCreditGrantStatements',
+)(function* (input: {
 	db: D1Database
 	recipientUserId: string
 	grantedByUserId: string
@@ -346,15 +385,18 @@ export async function buildAdminCreditGrantStatements(input: {
 	note: string | null
 	idempotencyKey?: string | null
 	now: Date
-}): Promise<{
-	entryId: string
-	createdAt: string
-	statements: Array<D1PreparedStatement>
-}> {
+}): Effect.fn.Return<
+	{
+		entryId: string
+		createdAt: string
+		statements: Array<D1PreparedStatement>
+	},
+	unknown
+> {
 	const createdAt = input.now.toISOString()
 	const amountMicroUsd = input.amountCents * microUsdPerCent
 	const entryId = crypto.randomUUID()
-	await forgiveBeforeFunding({
+	yield* forgiveBeforeFunding({
 		db: input.db,
 		userId: input.recipientUserId,
 		now: input.now,
@@ -394,47 +436,54 @@ export async function buildAdminCreditGrantStatements(input: {
 				.bind(amountMicroUsd, createdAt, input.recipientUserId),
 		],
 	}
-}
+})
 
 /**
  * House-funded credit grant by an admin (including to themselves). No
  * Stripe charge. The ledger row is the audit record: granted_by, amount,
  * recipient, time, and note.
  */
-export async function grantAdminCredits(input: {
-	db: D1Database
-	recipientUserId: string
-	grantedByUserId: string
-	amountCents: number
-	note: string | null
-	now: Date
-}): Promise<CreditAdminGrantResult> {
-	const grant = await buildAdminCreditGrantStatements(input)
-	await input.db.batch(grant.statements)
-	const wallet = await readCreditWallet(input.db, input.recipientUserId)
-	return {
-		entryId: grant.entryId,
-		balanceMicroUsd: wallet.balanceMicroUsd,
-		createdAt: grant.createdAt,
-	}
-}
+export const grantAdminCredits = Effect.fn('credit-wallet.grantAdminCredits')(
+	function* (input: {
+		db: D1Database
+		recipientUserId: string
+		grantedByUserId: string
+		amountCents: number
+		note: string | null
+		now: Date
+	}): Effect.fn.Return<CreditAdminGrantResult, unknown> {
+		const grant = yield* buildAdminCreditGrantStatements(input)
+		yield* d1('credit-wallet.grantAdminCredits.batch', () =>
+			input.db.batch(grant.statements),
+		)
+		const wallet = yield* readCreditWallet(input.db, input.recipientUserId)
+		return {
+			entryId: grant.entryId,
+			balanceMicroUsd: wallet.balanceMicroUsd,
+			createdAt: grant.createdAt,
+		}
+	},
+)
 
 /**
  * Save auto-refill and notice settings, creating the wallet row when a
  * settings save comes before any top-up. A wallet created here keeps a $0
  * balance; its first funding forgives earlier usage above the include.
  */
-export async function updateCreditWalletSettings(input: {
+export const updateCreditWalletSettings = Effect.fn(
+	'credit-wallet.updateCreditWalletSettings',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	autoRefill: CreditAutoRefillSettings
 	notify: CreditNotifySettings
 	now: Date
-}): Promise<CreditWallet> {
+}): Effect.fn.Return<CreditWallet, unknown> {
 	const nowIso = input.now.toISOString()
-	await input.db
-		.prepare(
-			`INSERT INTO credit_wallets (
+	yield* d1('credit-wallet.updateCreditWalletSettings.run', () =>
+		input.db
+			.prepare(
+				`INSERT INTO credit_wallets (
 				user_id, auto_refill_enabled, auto_refill_threshold_cents,
 				auto_refill_amount_cents, auto_refill_monthly_cap_cents,
 				notify_auto_refilled, notify_monthly_cap, notify_low_balance,
@@ -449,68 +498,77 @@ export async function updateCreditWalletSettings(input: {
 				notify_monthly_cap = excluded.notify_monthly_cap,
 				notify_low_balance = excluded.notify_low_balance,
 				updated_at = excluded.updated_at`,
-		)
-		.bind(
-			input.userId,
-			input.autoRefill.enabled ? 1 : 0,
-			input.autoRefill.thresholdCents,
-			input.autoRefill.amountCents,
-			input.autoRefill.monthlyCapCents,
-			input.notify.autoRefilled ? 1 : 0,
-			input.notify.monthlyCap ? 1 : 0,
-			input.notify.lowBalance ? 1 : 0,
-			nowIso,
-			nowIso,
-		)
-		.run()
-	return await readCreditWallet(input.db, input.userId)
-}
+			)
+			.bind(
+				input.userId,
+				input.autoRefill.enabled ? 1 : 0,
+				input.autoRefill.thresholdCents,
+				input.autoRefill.amountCents,
+				input.autoRefill.monthlyCapCents,
+				input.notify.autoRefilled ? 1 : 0,
+				input.notify.monthlyCap ? 1 : 0,
+				input.notify.lowBalance ? 1 : 0,
+				nowIso,
+				nowIso,
+			)
+			.run(),
+	)
+	return yield* readCreditWallet(input.db, input.userId)
+})
 
-export async function markCreditAutoRefillFailed(input: {
-	db: D1Database
-	userId: string
-	now: Date
-}) {
-	await input.db
-		.prepare(
-			`UPDATE credit_wallets SET auto_refill_failed_at = ?, updated_at = ?
+export const markCreditAutoRefillFailed = Effect.fn(
+	'credit-wallet.markCreditAutoRefillFailed',
+)(function* (input: { db: D1Database; userId: string; now: Date }) {
+	yield* d1('credit-wallet.markCreditAutoRefillFailed.run', () =>
+		input.db
+			.prepare(
+				`UPDATE credit_wallets SET auto_refill_failed_at = ?, updated_at = ?
 			 WHERE user_id = ?`,
-		)
-		.bind(input.now.toISOString(), input.now.toISOString(), input.userId)
-		.run()
-}
+			)
+			.bind(input.now.toISOString(), input.now.toISOString(), input.userId)
+			.run(),
+	)
+})
 
 /** Whole cents auto-refilled in one UTC month (for the monthly cap). */
-export async function sumCreditAutoRefillCents(input: {
+export const sumCreditAutoRefillCents = Effect.fn(
+	'credit-wallet.sumCreditAutoRefillCents',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	month: string
-}): Promise<number> {
-	const row = await input.db
-		.prepare(
-			`SELECT COALESCE(SUM(amount_micro_usd), 0) AS total
+}): Effect.fn.Return<number, unknown> {
+	const row = yield* d1('credit-wallet.sumCreditAutoRefillCents.first', () =>
+		input.db
+			.prepare(
+				`SELECT COALESCE(SUM(amount_micro_usd), 0) AS total
 			 FROM credit_ledger_entries
 			 WHERE user_id = ? AND kind = 'auto_refill' AND month = ?`,
-		)
-		.bind(input.userId, input.month)
-		.first<{ total: number }>()
+			)
+			.bind(input.userId, input.month)
+			.first<{ total: number }>(),
+	)
 	return Math.round(Number(row?.total ?? 0) / microUsdPerCent)
-}
+})
 
-export async function countCreditAutoRefills(input: {
+export const countCreditAutoRefills = Effect.fn(
+	'credit-wallet.countCreditAutoRefills',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	month: string
-}): Promise<number> {
-	const row = await input.db
-		.prepare(
-			`SELECT COUNT(*) AS count FROM credit_ledger_entries
+}): Effect.fn.Return<number, unknown> {
+	const row = yield* d1('credit-wallet.countCreditAutoRefills.first', () =>
+		input.db
+			.prepare(
+				`SELECT COUNT(*) AS count FROM credit_ledger_entries
 			 WHERE user_id = ? AND kind = 'auto_refill' AND month = ?`,
-		)
-		.bind(input.userId, input.month)
-		.first<{ count: number }>()
+			)
+			.bind(input.userId, input.month)
+			.first<{ count: number }>(),
+	)
 	return Number(row?.count ?? 0)
-}
+})
 
 type CreditLedgerRow = {
 	id: string
@@ -524,24 +582,28 @@ type CreditLedgerRow = {
 	created_at: string
 }
 
-export async function listCreditLedgerEntries(input: {
+export const listCreditLedgerEntries = Effect.fn(
+	'credit-wallet.listCreditLedgerEntries',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	limit: number
-}): Promise<Array<CreditLedgerEntry>> {
-	const rows = await input.db
-		.prepare(
-			`SELECT id, kind, amount_micro_usd, meter, month, units,
+}): Effect.fn.Return<Array<CreditLedgerEntry>, unknown> {
+	const rows = yield* d1('credit-wallet.listCreditLedgerEntries.all', () =>
+		input.db
+			.prepare(
+				`SELECT id, kind, amount_micro_usd, meter, month, units,
 				granted_by_user_id, note, created_at
 			 FROM credit_ledger_entries
 			 WHERE user_id = ?
 			 ORDER BY created_at DESC, id DESC
 			 LIMIT ?`,
-		)
-		.bind(input.userId, input.limit)
-		.all<CreditLedgerRow>()
+			)
+			.bind(input.userId, input.limit)
+			.all<CreditLedgerRow>(),
+	)
 	return (rows.results ?? []).map(toCreditLedgerEntry)
-}
+})
 
 function toCreditLedgerEntry(row: CreditLedgerRow): CreditLedgerEntry {
 	return {
@@ -566,17 +628,22 @@ export type CreditLedgerCursor = { createdAt: string; id: string }
  * this page) come from one D1 batch, so walking the running balance back from
  * `balanceMicroUsd` cannot straddle a concurrent write.
  */
-export async function listCreditLedgerPage(input: {
+export const listCreditLedgerPage = Effect.fn(
+	'credit-wallet.listCreditLedgerPage',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	limit: number
 	before: CreditLedgerCursor | null
-}): Promise<{
-	balanceMicroUsd: number
-	entries: Array<CreditLedgerEntry>
-	hasMore: boolean
-	newerAmountMicroUsd: number
-}> {
+}): Effect.fn.Return<
+	{
+		balanceMicroUsd: number
+		entries: Array<CreditLedgerEntry>
+		hasMore: boolean
+		newerAmountMicroUsd: number
+	},
+	unknown
+> {
 	const { before } = input
 	const olderThanCursorSql = before
 		? ' AND (created_at < ? OR (created_at = ? AND id < ?))'
@@ -613,7 +680,10 @@ export async function listCreditLedgerPage(input: {
 				]
 			: []),
 	]
-	const [balance, rows, newer] = await input.db.batch(statements)
+	const [balance, rows, newer] = yield* d1(
+		'credit-wallet.listCreditLedgerPage.batch',
+		() => input.db.batch(statements),
+	)
 	const results = (rows?.results ?? []) as Array<CreditLedgerRow>
 	const firstValue = (result: D1Result | undefined) =>
 		Number((result?.results?.[0] as { value?: number } | undefined)?.value ?? 0)
@@ -623,7 +693,7 @@ export async function listCreditLedgerPage(input: {
 		hasMore: results.length > input.limit,
 		newerAmountMicroUsd: firstValue(newer),
 	}
-}
+})
 
 function describeLedgerEntry(entry: CreditLedgerEntry): string {
 	switch (entry.kind) {

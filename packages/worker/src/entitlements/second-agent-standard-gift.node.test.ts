@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -54,19 +55,23 @@ async function createGiftTestDb(input: {
 type GiftUser = Awaited<ReturnType<typeof createGiftTestDb>>
 
 function evaluate(user: GiftUser, ecosystemCount: number, at = now) {
-	return evaluateSecondAgentStandardGift({
-		db: user.db,
-		stableUserId: user.stableUserId,
-		ecosystemCount,
-		now: at,
-	})
+	return runEdge(
+		evaluateSecondAgentStandardGift({
+			db: user.db,
+			stableUserId: user.stableUserId,
+			ecosystemCount,
+			now: at,
+		}),
+	)
 }
 
 function entitlementOf(user: GiftUser) {
-	return getUserEntitlement(user.db, {
-		userId: user.stableUserId,
-		email: user.email,
-	})
+	return runEdge(
+		getUserEntitlement(user.db, {
+			userId: user.stableUserId,
+			email: user.email,
+		}),
+	)
 }
 
 const activeGift = {
@@ -192,11 +197,13 @@ test('paid Stripe Pro queues one invoice credit per account and keeps the paid p
 test('maybeEvaluate skips writes without prepare and keeps an existing gift below two clients', async () => {
 	const warn = vi.spyOn(console, 'warn')
 	await expect(
-		maybeEvaluateSecondAgentStandardGift({
-			db: {} as D1Database,
-			stableUserId: ownerIdFromStored('user-1'),
-			ecosystemCount: 2,
-		}),
+		runEdge(
+			maybeEvaluateSecondAgentStandardGift({
+				db: {} as D1Database,
+				stableUserId: ownerIdFromStored('user-1'),
+				ecosystemCount: 2,
+			}),
+		),
 	).resolves.toEqual({
 		received: false,
 		active: false,
@@ -212,19 +219,23 @@ test('maybeEvaluate skips writes without prepare and keeps an existing gift belo
 	})
 	await evaluate(gifted, 2)
 	expect(
-		await maybeEvaluateSecondAgentStandardGift({
+		await runEdge(
+			maybeEvaluateSecondAgentStandardGift({
+				db: gifted.db,
+				stableUserId: gifted.stableUserId,
+				ecosystemCount: 1,
+				now,
+			}),
+		),
+	).toEqual(activeGift)
+	const afterFailedListing = await runEdge(
+		maybeEvaluateSecondAgentStandardGift({
 			db: gifted.db,
 			stableUserId: gifted.stableUserId,
-			ecosystemCount: 1,
+			ecosystemCount: 2,
+			listingFailed: true,
 			now,
 		}),
-	).toEqual(activeGift)
-	const afterFailedListing = await maybeEvaluateSecondAgentStandardGift({
-		db: gifted.db,
-		stableUserId: gifted.stableUserId,
-		ecosystemCount: 2,
-		listingFailed: true,
-		now,
-	})
+	)
 	expect(afterFailedListing.status).toBe('active')
 })

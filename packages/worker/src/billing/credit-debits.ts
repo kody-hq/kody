@@ -37,6 +37,13 @@
  * run is bounded; `credit_debit_cursor` keeps the keyset position so the
  * next run continues past the last wallet this one reached.
  */
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outboundCause,
+	OutboundCallError,
+	d1,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { computeMonthlyOverage } from '#universal/compute-overage.ts'
 import {
@@ -87,85 +94,108 @@ export type CreditDebitRunResult = {
 	done: boolean
 }
 
-export async function runCreditDebits(input: {
-	env: Env
-	now: Date
-}): Promise<CreditDebitRunResult> {
-	const db = input.env.APP_DB
-	const months = creditDebitMonths(input.now)
-	let startAfter = await readCreditDebitCursor(db)
-	let scanned = 0
-	let debitedUsers = 0
-	let debitedMicroUsd = 0
-	let autoRefilled = 0
-	let failed = 0
-	let done = false
-	for (let batch = 0; batch < creditDebitMaxBatchesPerRun; batch += 1) {
-		const rows = await listCreditDebitCandidates({
+export const runCreditDebits = Effect.fn('credit-debits.runCreditDebits')(
+	function* (input: {
+		env: Env
+		now: Date
+	}): Effect.fn.Return<CreditDebitRunResult, unknown> {
+		const db = input.env.APP_DB
+		const months = creditDebitMonths(input.now)
+		let startAfter = yield* readCreditDebitCursor(db)
+		let scanned = 0
+		let debitedUsers = 0
+		let debitedMicroUsd = 0
+		let autoRefilled = 0
+		let failed = 0
+		let done = false
+		for (let batch = 0; batch < creditDebitMaxBatchesPerRun; batch += 1) {
+			const rows = yield* listCreditDebitCandidates({
+				db,
+				startAfter,
+				now: input.now,
+			})
+			for (const row of rows) {
+				{
+					const attempt = yield* Effect.result(
+						Effect.gen(function* () {
+							const outcome = yield* debitOneWallet({
+								env: input.env,
+								row,
+								months,
+								now: input.now,
+							})
+							if (outcome.debitedMicroUsd > 0) {
+								debitedUsers += 1
+								debitedMicroUsd += outcome.debitedMicroUsd
+							}
+							if (outcome.autoRefilled) autoRefilled += 1
+						}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+					)
+					if (attempt._tag === 'Failure') {
+						const error =
+							attempt.failure instanceof OutboundCallError
+								? outboundCause(attempt.failure)
+								: attempt.failure
+
+						failed += 1
+						console.error('credit_debit_failed', {
+							error: error instanceof Error ? error.message : String(error),
+						})
+					}
+				}
+			}
+			scanned += rows.length
+			const last = rows.at(-1)
+			if (!last || rows.length < creditDebitBatchSize) {
+				done = true
+				break
+			}
+			startAfter = last.user_id
+		}
+		// Resume where this bounded run stopped; wrap once the tail is reached.
+		yield* writeCreditDebitCursor({
 			db,
-			startAfter,
+			position: done ? '' : startAfter,
 			now: input.now,
 		})
-		for (const row of rows) {
-			try {
-				const outcome = await debitOneWallet({
-					env: input.env,
-					row,
-					months,
-					now: input.now,
-				})
-				if (outcome.debitedMicroUsd > 0) {
-					debitedUsers += 1
-					debitedMicroUsd += outcome.debitedMicroUsd
-				}
-				if (outcome.autoRefilled) autoRefilled += 1
-			} catch (error) {
-				failed += 1
-				console.error('credit_debit_failed', {
-					error: error instanceof Error ? error.message : String(error),
-				})
-			}
+		return {
+			scanned,
+			debitedUsers,
+			debitedMicroUsd,
+			autoRefilled,
+			failed,
+			done,
 		}
-		scanned += rows.length
-		const last = rows.at(-1)
-		if (!last || rows.length < creditDebitBatchSize) {
-			done = true
-			break
-		}
-		startAfter = last.user_id
-	}
-	// Resume where this bounded run stopped; wrap once the tail is reached.
-	await writeCreditDebitCursor({
-		db,
-		position: done ? '' : startAfter,
-		now: input.now,
-	})
-	return { scanned, debitedUsers, debitedMicroUsd, autoRefilled, failed, done }
-}
+	},
+)
 
-async function readCreditDebitCursor(db: D1Database): Promise<string> {
-	const row = await db
-		.prepare(`SELECT position FROM credit_debit_cursor WHERE singleton = 1`)
-		.first<{ position: string }>()
-	return row?.position ?? ''
-}
+const readCreditDebitCursor = Effect.fn('credit-debits.readCreditDebitCursor')(
+	function* (db: D1Database): Effect.fn.Return<string, unknown> {
+		const row = yield* d1('credit-debits.readCreditDebitCursor.first', () =>
+			db
+				.prepare(`SELECT position FROM credit_debit_cursor WHERE singleton = 1`)
+				.first<{ position: string }>(),
+		)
+		return row?.position ?? ''
+	},
+)
 
-async function writeCreditDebitCursor(input: {
-	db: D1Database
-	position: string
-	now: Date
-}) {
-	await input.db
-		.prepare(
-			`INSERT INTO credit_debit_cursor (singleton, position, updated_at)
+const writeCreditDebitCursor = Effect.fn(
+	'credit-debits.writeCreditDebitCursor',
+)(function* (input: { db: D1Database; position: string; now: Date }) {
+	yield* d1('credit-debits.writeCreditDebitCursor.run', () =>
+		input.db
+			.prepare(
+				`INSERT INTO credit_debit_cursor (singleton, position, updated_at)
 			 VALUES (1, ?, ?)
 			 ON CONFLICT (singleton) DO UPDATE SET
 				position = excluded.position,
 				updated_at = excluded.updated_at`,
-		)
-		.bind(input.position, input.now.toISOString())
-		.run()
-}
+			)
+			.bind(input.position, input.now.toISOString())
+			.run(),
+	)
+})
 
 /**
  * Wallet holders plus active gift/referral overlay periods. Every live org
@@ -174,15 +204,18 @@ async function writeCreditDebitCursor(input: {
  * settle can leave a high-water mark before a later funded return. `UNION`
  * keeps one row per org id. Exported for tests.
  */
-export async function listCreditDebitCandidates(input: {
+export const listCreditDebitCandidates = Effect.fn(
+	'credit-debits.listCreditDebitCandidates',
+)(function* (input: {
 	db: D1Database
 	startAfter: string
 	now: Date
-}): Promise<Array<CreditDebitCandidateRow>> {
+}): Effect.fn.Return<Array<CreditDebitCandidateRow>, unknown> {
 	const nowIso = input.now.toISOString()
-	const rows = await input.db
-		.prepare(
-			`SELECT ids.id AS user_id,
+	const rows = yield* d1('credit-debits.listCreditDebitCandidates.all', () =>
+		input.db
+			.prepare(
+				`SELECT ids.id AS user_id,
 				COALESCE(w.balance_micro_usd, 0) AS balance_micro_usd,
 				COALESCE(w.auto_refill_enabled, 0) AS auto_refill_enabled,
 				COALESCE(w.notify_low_balance, 1) AS notify_low_balance,
@@ -215,107 +248,134 @@ export async function listCreditDebitCandidates(input: {
 			 LEFT JOIN credit_wallets w ON w.user_id = ids.id
 			 ORDER BY ids.id
 			 LIMIT ?`,
-		)
-		.bind(
-			input.startAfter,
-			input.startAfter,
-			nowIso,
-			nowIso,
-			creditDebitBatchSize,
-		)
-		.all<CreditDebitCandidateRow>()
+			)
+			.bind(
+				input.startAfter,
+				input.startAfter,
+				nowIso,
+				nowIso,
+				creditDebitBatchSize,
+			)
+			.all<CreditDebitCandidateRow>(),
+	)
 	return rows.results ?? []
-}
+})
 
 /**
  * Ensure a zero-balance wallet row exists for this user. Overlay periods
  * that never bought credits still need the row so later debit scans and
  * funded settles see them. Does not forgive usage — settle owns progress.
  */
-export async function backfillCreditWalletRow(input: {
+export const backfillCreditWalletRow = Effect.fn(
+	'credit-debits.backfillCreditWalletRow',
+)(function* (input: {
 	db: D1Database
 	userId: OwnerId
 	now: Date
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	const nowIso = input.now.toISOString()
-	await input.db
-		.prepare(
-			`INSERT OR IGNORE INTO credit_wallets (user_id, created_at, updated_at)
+	yield* d1('credit-debits.backfillCreditWalletRow.run', () =>
+		input.db
+			.prepare(
+				`INSERT OR IGNORE INTO credit_wallets (user_id, created_at, updated_at)
 			 VALUES (?, ?, ?)`,
-		)
-		.bind(input.userId, nowIso, nowIso)
-		.run()
-}
+			)
+			.bind(input.userId, nowIso, nowIso)
+			.run(),
+	)
+})
 
-async function debitOneWallet(input: {
-	env: Env
-	row: CreditDebitCandidateRow
-	months: ReadonlyArray<string>
-	now: Date
-}): Promise<{ debitedMicroUsd: number; autoRefilled: boolean }> {
-	const db = input.env.APP_DB
-	const userId = input.row.user_id
-	await backfillCreditWalletRow({ db, userId, now: input.now })
-	const entitlement = await resolveUserEntitlementFromRow({
-		db,
-		stableUserId: userId,
-		row: input.row,
-		now: input.now,
-	})
-	const previousBalance = Number(input.row.balance_micro_usd)
-	let debitedMicroUsd = 0
-	for (const month of input.months) {
-		const outcome = await settleCreditDebitMonth({
+const debitOneWallet = Effect.fn('credit-debits.debitOneWallet')(
+	function* (input: {
+		env: Env
+		row: CreditDebitCandidateRow
+		months: ReadonlyArray<string>
+		now: Date
+	}): Effect.fn.Return<
+		{ debitedMicroUsd: number; autoRefilled: boolean },
+		unknown
+	> {
+		const db = input.env.APP_DB
+		const userId = input.row.user_id
+		yield* backfillCreditWalletRow({ db, userId, now: input.now })
+		const entitlement = yield* resolveUserEntitlementFromRow({
 			db,
-			env: input.env,
-			userId,
-			entitlement,
-			month,
+			stableUserId: userId,
+			row: input.row,
 			now: input.now,
 		})
-		debitedMicroUsd += outcome.debitedMicroUsd
-	}
-	if (entitlement.creditWallet === 'none') {
-		return { debitedMicroUsd, autoRefilled: false }
-	}
-	const nextBalance = previousBalance - debitedMicroUsd
-	// Gift and referral Pro overlays are not wallet-eligible (retired Pro
-	// ceilings). Only paying Pro auto-charges.
-	const autoRefill = isPayingForCreditsPro(input.row)
-		? await runCreditAutoRefill({
+		const previousBalance = Number(input.row.balance_micro_usd)
+		let debitedMicroUsd = 0
+		for (const month of input.months) {
+			const outcome = yield* settleCreditDebitMonth({
+				db,
 				env: input.env,
 				userId,
-				email: input.row.email,
-				stripeCustomerId: input.row.stripe_customer_id,
+				entitlement,
+				month,
 				now: input.now,
 			})
-		: 'skipped'
-	if (
-		Number(input.row.notify_low_balance) === 1 &&
-		crossedCreditLowBalance({
-			previousBalanceMicroUsd: previousBalance,
-			nextBalanceMicroUsd: nextBalance,
-			autoRefillEnabled: Number(input.row.auto_refill_enabled) === 1,
-		})
-	) {
-		await sendToOrgBillingRecipients({
-			db: input.env.APP_DB,
-			orgId: userId,
-			sendOne: async (recipient) => {
-				await sendCreditLowBalanceEmail({
+			debitedMicroUsd += outcome.debitedMicroUsd
+		}
+		if (entitlement.creditWallet === 'none') {
+			return { debitedMicroUsd, autoRefilled: false }
+		}
+		const nextBalance = previousBalance - debitedMicroUsd
+		// Gift and referral Pro overlays are not wallet-eligible (retired Pro
+		// ceilings). Only paying Pro auto-charges.
+		const autoRefill = isPayingForCreditsPro(input.row)
+			? yield* runCreditAutoRefill({
 					env: input.env,
-					email: recipient.email,
-					userId: recipient.userId,
-					balanceMicroUsd: nextBalance,
+					userId,
+					email: input.row.email,
+					stripeCustomerId: input.row.stripe_customer_id,
 					now: input.now,
 				})
-			},
-		}).catch((error: unknown) => {
-			console.warn('credit-low-balance-email-failed', error)
-		})
-	}
-	return { debitedMicroUsd, autoRefilled: autoRefill === 'charged' }
-}
+			: 'skipped'
+		if (
+			Number(input.row.notify_low_balance) === 1 &&
+			crossedCreditLowBalance({
+				previousBalanceMicroUsd: previousBalance,
+				nextBalanceMicroUsd: nextBalance,
+				autoRefillEnabled: Number(input.row.auto_refill_enabled) === 1,
+			})
+		) {
+			yield* sendToOrgBillingRecipients({
+				db: input.env.APP_DB,
+				orgId: userId,
+				sendOne: (target) =>
+					Effect.fn('credit-debits.sendOne')(function* (
+						recipient: typeof target,
+					) {
+						yield* legacy(
+							'credit-debits.sendOne.sendCreditLowBalanceEmail',
+							() =>
+								sendCreditLowBalanceEmail({
+									env: input.env,
+									email: recipient.email,
+									userId: recipient.userId,
+									balanceMicroUsd: nextBalance,
+									now: input.now,
+								}),
+						)
+					})(target),
+			}).pipe(
+				Effect.catch((failure) =>
+					Effect.gen(function* () {
+						yield* Effect.void
+						const error =
+							failure instanceof OutboundCallError
+								? outboundCause(failure)
+								: failure
+
+						console.warn('credit-low-balance-email-failed', error)
+					}),
+				),
+			)
+		}
+		return { debitedMicroUsd, autoRefilled: autoRefill === 'charged' }
+	},
+)
 
 type ProgressRow = { meter: string; accounted_units: number }
 
@@ -326,15 +386,17 @@ type ProgressRow = { meter: string; accounted_units: number }
  * so a later funded return cannot back-charge usage from a larger include
  * (gift overlay, retired Pro). Exported for tests.
  */
-export async function settleCreditDebitMonth(input: {
+export const settleCreditDebitMonth = Effect.fn(
+	'credit-debits.settleCreditDebitMonth',
+)(function* (input: {
 	db: D1Database
 	env: Env
 	userId: OwnerId
 	entitlement: UserEntitlement
 	month: string
 	now: Date
-}): Promise<CreditDebitMonthOutcome> {
-	const usage = await readMonthlyComputeUsage({
+}): Effect.fn.Return<CreditDebitMonthOutcome, unknown> {
+	const usage = yield* readMonthlyComputeUsage({
 		db: input.db,
 		stableUserId: input.userId,
 		month: input.month,
@@ -375,13 +437,17 @@ export async function settleCreditDebitMonth(input: {
 		unique_worker_days: progressOverage.billableUniqueWorkerDays,
 		durable_object_rows_read: progressOverage.billableDurableObjectRowsRead,
 	}
-	const progressRows = await input.db
-		.prepare(
-			`SELECT meter, accounted_units FROM credit_debit_progress
+	const progressRows = yield* d1(
+		'credit-debits.settleCreditDebitMonth.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT meter, accounted_units FROM credit_debit_progress
 			 WHERE user_id = ? AND month = ?`,
-		)
-		.bind(input.userId, input.month)
-		.all<ProgressRow>()
+				)
+				.bind(input.userId, input.month)
+				.all<ProgressRow>(),
+	)
 	const accounted = new Map(
 		(progressRows.results ?? []).map((row) => [
 			row.meter,
@@ -453,14 +519,27 @@ export async function settleCreditDebitMonth(input: {
 	let settledDebitedMicroUsd = debitedMicroUsd
 	let batchCommitted = true
 	if (statements.length > 0) {
-		try {
-			await input.db.batch(statements)
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error)
-			if (!/UNIQUE constraint failed/i.test(message)) throw error
-			// An overlapping run already settled from this starting point.
-			settledDebitedMicroUsd = 0
-			batchCommitted = false
+		{
+			const attempt = yield* Effect.result(
+				Effect.gen(function* () {
+					yield* d1('credit-debits.settleCreditDebitMonth.batch', () =>
+						input.db.batch(statements),
+					)
+				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+			)
+			if (attempt._tag === 'Failure') {
+				const error =
+					attempt.failure instanceof OutboundCallError
+						? outboundCause(attempt.failure)
+						: attempt.failure
+
+				const message = error instanceof Error ? error.message : String(error)
+				if (!/UNIQUE constraint failed/i.test(message))
+					return yield* Effect.fail(error)
+				// An overlapping run already settled from this starting point.
+				settledDebitedMicroUsd = 0
+				batchCommitted = false
+			}
 		}
 	}
 	// Funded and empty wallets replay budget MTD from committed ledger
@@ -469,32 +548,42 @@ export async function settleCreditDebitMonth(input: {
 	// hourly settle would otherwise skip until a later top-up. Free/`none`
 	// never debit, so skip those.
 	if (input.entitlement.creditWallet !== 'none') {
-		try {
-			await syncOrgBudgetSpendFromCreditLedger({
-				db: input.db,
-				env: input.env,
-				orgId: input.userId,
-				month: input.month,
-				includes: [
-					{
-						meter: 'unique_worker_days',
-						include: overage.includedUniqueWorkerDays,
-					},
-					{
-						meter: 'durable_object_rows_read',
-						include: overage.includedDurableObjectRowsRead,
-					},
-				],
-				now: input.now,
-			})
-		} catch (error) {
-			console.error('org-budget-spend-sync-failed', {
-				orgId: input.userId,
-				month: input.month,
-				debitedMicroUsd: settledDebitedMicroUsd,
-				error,
-			})
-			// Debit already committed; next hourly settle retries the sync.
+		{
+			const attempt = yield* Effect.result(
+				Effect.gen(function* () {
+					yield* syncOrgBudgetSpendFromCreditLedger({
+						db: input.db,
+						env: input.env,
+						orgId: input.userId,
+						month: input.month,
+						includes: [
+							{
+								meter: 'unique_worker_days',
+								include: overage.includedUniqueWorkerDays,
+							},
+							{
+								meter: 'durable_object_rows_read',
+								include: overage.includedDurableObjectRowsRead,
+							},
+						],
+						now: input.now,
+					})
+				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+			)
+			if (attempt._tag === 'Failure') {
+				const error =
+					attempt.failure instanceof OutboundCallError
+						? outboundCause(attempt.failure)
+						: attempt.failure
+
+				console.error('org-budget-spend-sync-failed', {
+					orgId: input.userId,
+					month: input.month,
+					debitedMicroUsd: settledDebitedMicroUsd,
+					error,
+				})
+				// Debit already committed; next hourly settle retries the sync.
+			}
 		}
 	}
 	return {
@@ -507,4 +596,4 @@ export async function settleCreditDebitMonth(input: {
 					durable_object_rows_read: 0,
 				},
 	}
-}
+})

@@ -1,3 +1,11 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import {
+	d1,
+	outboundCause,
+	OutboundCallError,
+	kv as kvCall,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
@@ -624,22 +632,25 @@ export function foldFleetUsersAffectedWindow(input: {
 	}
 }
 
-export async function loadPackageKodyIds(
-	db: D1Database,
-	packageIds: ReadonlyArray<string>,
-) {
+export const loadPackageKodyIds = Effect.fn(
+	'fleet-users-affected.loadPackageKodyIds',
+)(function* (db: D1Database, packageIds: ReadonlyArray<string>) {
 	const kodyIds = new Map<string, string>()
 	for (const chunk of chunkArray([...packageIds], maxSqlBindingsPerChunk)) {
 		if (chunk.length === 0) continue
 		const placeholders = chunk.map(() => '?').join(', ')
-		const result = await db
-			.prepare(
-				`SELECT id, kody_id
+		const result = yield* d1(
+			'fleet-users-affected.loadPackageKodyIds.all',
+			() =>
+				db
+					.prepare(
+						`SELECT id, kody_id
 				FROM saved_packages
 				WHERE id IN (${placeholders})${andLiveDeletedAtSql()}`,
-			)
-			.bind(...chunk)
-			.all<{ id: string; kody_id: string }>()
+					)
+					.bind(...chunk)
+					.all<{ id: string; kody_id: string }>(),
+		)
 		for (const row of result.results ?? []) {
 			const kodyId = row.kody_id.trim()
 			if (!kodyId) continue
@@ -647,7 +658,7 @@ export async function loadPackageKodyIds(
 		}
 	}
 	return kodyIds
-}
+})
 
 export type FleetUsersAffectedRefreshResult =
 	| {
@@ -663,10 +674,12 @@ export type FleetUsersAffectedRefreshResult =
 			state: FleetUsersAffectedState
 	  }
 
-export async function refreshFleetUsersAffected(input: {
+export const refreshFleetUsersAffected = Effect.fn(
+	'fleet-users-affected.refreshFleetUsersAffected',
+)(function* (input: {
 	env: FleetUsersAffectedEnv
 	now?: Date
-}): Promise<FleetUsersAffectedRefreshResult> {
+}): Effect.fn.Return<FleetUsersAffectedRefreshResult, unknown> {
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	const db = input.env.APP_DB
 	if (!kv) return { status: 'skipped', reason: 'no_kv' }
@@ -678,7 +691,7 @@ export async function refreshFleetUsersAffected(input: {
 		return { status: 'skipped', reason: 'missing-analytics-config' }
 	}
 
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const windowEnd = alignToUtcWindow(now, fleetUsersAffectedWindowMs)
 	const windowStart = new Date(windowEnd.getTime() - fleetUsersAffectedWindowMs)
 	const dataset = resolveUsageEventsDataset(input.env)
@@ -686,55 +699,75 @@ export async function refreshFleetUsersAffected(input: {
 		input.env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com'
 
 	type ActorRow = { actor_id?: string; event_count?: number | string }
-	let affectedRows: Array<ActorRow>
-	let activeRows: Array<ActorRow>
-	try {
-		;[affectedRows, activeRows] = await Promise.all([
-			queryAnalyticsEngineSql<ActorRow>({
-				accountId,
-				apiToken,
-				baseUrl,
-				query: buildFleetUsersAffectedActorQuery({
-					dataset,
-					windowStart,
-					windowEnd,
-					outcomeFilter: 'error',
-				}),
-			}),
-			queryAnalyticsEngineSql<ActorRow>({
-				accountId,
-				apiToken,
-				baseUrl,
-				query: buildFleetUsersAffectedActorQuery({
-					dataset,
-					windowStart,
-					windowEnd,
-					outcomeFilter: 'any',
-				}),
-			}),
-		])
-	} catch (error) {
+	const affectedRowsAttempt = yield* Effect.result(
+		Effect.gen(function* () {
+			return yield* Effect.all(
+				[
+					queryAnalyticsEngineSql<ActorRow>({
+						accountId,
+						apiToken,
+						baseUrl,
+						query: buildFleetUsersAffectedActorQuery({
+							dataset,
+							windowStart,
+							windowEnd,
+							outcomeFilter: 'error',
+						}),
+					}),
+					queryAnalyticsEngineSql<ActorRow>({
+						accountId,
+						apiToken,
+						baseUrl,
+						query: buildFleetUsersAffectedActorQuery({
+							dataset,
+							windowStart,
+							windowEnd,
+							outcomeFilter: 'any',
+						}),
+					}),
+				],
+				{ concurrency: 'unbounded' },
+			)
+		}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+	)
+	if (affectedRowsAttempt._tag === 'Failure') {
+		const error =
+			affectedRowsAttempt.failure instanceof OutboundCallError
+				? outboundCause(affectedRowsAttempt.failure)
+				: affectedRowsAttempt.failure
+
 		console.warn('fleet-users-affected-query-failed', error)
 		return { status: 'skipped', reason: 'query_failed' }
 	}
+	const [affectedRows, activeRows] = affectedRowsAttempt.success
 
 	// Ranking / attribution is best-effort: a row-limit or timeout must not
 	// suppress elevate/resolve for the distinct-actor detection queries.
 	let packageActorRows: Array<FleetUsersAffectedPackageActorRow> = []
-	try {
-		packageActorRows =
-			await queryAnalyticsEngineSql<FleetUsersAffectedPackageActorRow>({
-				accountId,
-				apiToken,
-				baseUrl,
-				query: buildFleetUsersAffectedPackageActorQuery({
-					dataset,
-					windowStart,
-					windowEnd,
-				}),
-			})
-	} catch (error) {
-		console.warn('fleet-users-affected-package-actors-failed', error)
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				packageActorRows =
+					yield* queryAnalyticsEngineSql<FleetUsersAffectedPackageActorRow>({
+						accountId,
+						apiToken,
+						baseUrl,
+						query: buildFleetUsersAffectedPackageActorQuery({
+							dataset,
+							windowStart,
+							windowEnd,
+						}),
+					})
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.warn('fleet-users-affected-package-actors-failed', error)
+		}
 	}
 
 	const packageIds = [
@@ -744,13 +777,23 @@ export async function refreshFleetUsersAffected(input: {
 				.filter((id) => id.length > 0),
 		),
 	]
-	let packageKodyIds: Map<string, string>
-	try {
-		packageKodyIds = await loadPackageKodyIds(db, packageIds)
-	} catch (error) {
+	const packageKodyIdsAttempt = yield* Effect.result(
+		Effect.gen(function* () {
+			return yield* loadPackageKodyIds(db, packageIds)
+		}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+	)
+	if (packageKodyIdsAttempt._tag === 'Failure') {
+		const error =
+			packageKodyIdsAttempt.failure instanceof OutboundCallError
+				? outboundCause(packageKodyIdsAttempt.failure)
+				: packageKodyIdsAttempt.failure
+
 		console.warn('fleet-users-affected-package-names-failed', error)
-		packageKodyIds = new Map()
 	}
+	const packageKodyIds =
+		packageKodyIdsAttempt._tag === 'Success'
+			? packageKodyIdsAttempt.success
+			: new Map<string, string>()
 
 	const metrics = foldFleetUsersAffectedWindow({
 		windowStart,
@@ -763,10 +806,14 @@ export async function refreshFleetUsersAffected(input: {
 	})
 
 	const previous = parseFleetUsersAffectedState(
-		await kv.get(fleetUsersAffectedKvKey, 'json').catch(() => null),
+		yield* kvCall('fleet-users-affected.refreshFleetUsersAffected.get', () =>
+			kv.get(fleetUsersAffectedKvKey, 'json'),
+		).pipe(Effect.orElseSucceed(() => null)),
 	)
 	const history = parseFleetUsersAffectedHistory(
-		await kv.get(fleetUsersAffectedHistoryKvKey, 'json').catch(() => null),
+		yield* kvCall('fleet-users-affected.refreshFleetUsersAffected.get', () =>
+			kv.get(fleetUsersAffectedHistoryKvKey, 'json'),
+		).pipe(Effect.orElseSucceed(() => null)),
 	)
 
 	// Pending notify must replay the original incident payload before any new
@@ -833,12 +880,16 @@ export async function refreshFleetUsersAffected(input: {
 	// State before history: same-window / pendingNotify replay keys off
 	// lastWindowEnd. Exclude this windowEnd from baseline inputs above so a
 	// partial history write cannot poison the median on retry.
-	await kv.put(fleetUsersAffectedKvKey, JSON.stringify(transition.next), {
-		expirationTtl: stateTtlSeconds,
-	})
-	await kv.put(fleetUsersAffectedHistoryKvKey, JSON.stringify(nextHistory), {
-		expirationTtl: stateTtlSeconds,
-	})
+	yield* kvCall('fleet-users-affected.refreshFleetUsersAffected.put', () =>
+		kv.put(fleetUsersAffectedKvKey, JSON.stringify(transition.next), {
+			expirationTtl: stateTtlSeconds,
+		}),
+	)
+	yield* kvCall('fleet-users-affected.refreshFleetUsersAffected.put', () =>
+		kv.put(fleetUsersAffectedHistoryKvKey, JSON.stringify(nextHistory), {
+			expirationTtl: stateTtlSeconds,
+		}),
+	)
 
 	return {
 		status: 'refreshed',
@@ -848,7 +899,7 @@ export async function refreshFleetUsersAffected(input: {
 		metrics,
 		state: transition.next,
 	}
-}
+})
 
 function toAnalyticsDateTime(date: Date) {
 	return date.toISOString().slice(0, 19).replace('T', ' ')

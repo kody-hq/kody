@@ -14,7 +14,8 @@
  *
  * Unparseable source returns `null` rather than guessing.
  */
-
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { collectLiteralImportNodes } from '#worker/package-runtime/import-specifiers.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 
@@ -65,17 +66,24 @@ function isKodyPackageSpecifier(specifier: string) {
 	return specifier.startsWith('kody:@')
 }
 
-async function getProgramBody(source: string) {
-	const parsed = (await parseModuleSource(source)) as unknown as ModuleAstNode
+const getProgramBody = Effect.fn('execute-thin-glue.getProgramBody')(function* (
+	source: string,
+) {
+	const parsed = (yield* legacy(
+		'execute-thin-glue.getProgramBody.parseModuleSource',
+		() => parseModuleSource(source),
+	)) as unknown as ModuleAstNode
 	const program = parsed.program as { body?: Array<ModuleAstNode> } | undefined
 	const body =
 		program?.body ?? (parsed.body as Array<ModuleAstNode> | undefined)
 	return Array.isArray(body) ? body : []
-}
+})
 
-async function collectImportedLocalNames(source: string) {
+const collectImportedLocalNames = Effect.fn(
+	'execute-thin-glue.collectImportedLocalNames',
+)(function* (source: string) {
 	const names = new Set<string>()
-	const body = await getProgramBody(source)
+	const body = yield* getProgramBody(source)
 	for (const statement of body) {
 		if (readNodeType(statement) !== 'ImportDeclaration') continue
 		const specifier = readLiteralSpecifier(
@@ -90,16 +98,21 @@ async function collectImportedLocalNames(source: string) {
 		}
 	}
 	return names
-}
+})
 
-async function collectPackageImportCount(source: string) {
+const collectPackageImportCount = Effect.fn(
+	'execute-thin-glue.collectPackageImportCount',
+)(function* (source: string) {
 	const specifiers = new Set<string>()
-	for (const node of await collectLiteralImportNodes(source)) {
+	for (const node of yield* legacy(
+		'execute-thin-glue.collectPackageImportCount.collectLiteralImportNodes',
+		() => collectLiteralImportNodes(source),
+	)) {
 		if (node.kind !== 'static') continue
 		if (!isKodyPackageSpecifier(node.specifier)) continue
 		specifiers.add(node.specifier)
 	}
-	const body = await getProgramBody(source)
+	const body = yield* getProgramBody(source)
 	for (const statement of body) {
 		if (readNodeType(statement) !== 'ExportNamedDeclaration') continue
 		const specifier = readLiteralSpecifier(
@@ -110,8 +123,8 @@ async function collectPackageImportCount(source: string) {
 		}
 	}
 	if (specifiers.size > 0) return specifiers.size
-	return (await collectImportedLocalNames(source)).size
-}
+	return (yield* collectImportedLocalNames(source)).size
+})
 
 function unwrapExpression(node: unknown): unknown {
 	let current = node
@@ -204,11 +217,10 @@ function isReexportDefaultFromPackage(statement: ModuleAstNode) {
 	})
 }
 
-async function isPassthroughDefaultExport(
-	source: string,
-	importedNames: ReadonlySet<string>,
-) {
-	const body = await getProgramBody(source)
+const isPassthroughDefaultExport = Effect.fn(
+	'execute-thin-glue.isPassthroughDefaultExport',
+)(function* (source: string, importedNames: ReadonlySet<string>) {
+	const body = yield* getProgramBody(source)
 	for (const statement of body) {
 		if (isReexportDefaultFromPackage(statement)) return true
 		if (readNodeType(statement) !== 'ExportDefaultDeclaration') continue
@@ -224,14 +236,16 @@ async function isPassthroughDefaultExport(
 		}
 	}
 	return false
-}
+})
 
 /**
  * `thin_single_export` is only the qualifying static `kody:@` import(s) and
  * one passthrough default export. Extra top-level statements are glue.
  */
-async function isThinSingleExportProgram(source: string) {
-	const body = await getProgramBody(source)
+const isThinSingleExportProgram = Effect.fn(
+	'execute-thin-glue.isThinSingleExportProgram',
+)(function* (source: string) {
+	const body = yield* getProgramBody(source)
 	let sawQualifyingExport = false
 	for (const statement of body) {
 		const type = readNodeType(statement)
@@ -257,32 +271,47 @@ async function isThinSingleExportProgram(source: string) {
 		return false
 	}
 	return sawQualifyingExport
-}
+})
 
 /**
  * Classify one ad-hoc execute module. Returns `null` when the source cannot
  * be parsed — callers omit the field rather than inventing a class.
  */
-export async function classifyExecuteThinGlue(
+export const classifyExecuteThinGlue = Effect.fn(
+	'execute-thin-glue.classifyExecuteThinGlue',
+)(function* (
 	source: string,
-): Promise<ExecuteThinGlueClass | null> {
-	try {
-		const packageImportCount = await collectPackageImportCount(source)
-		const importedNames = await collectImportedLocalNames(source)
-		const passthrough = await isPassthroughDefaultExport(source, importedNames)
-		if (
-			packageImportCount === 1 &&
-			passthrough &&
-			(await isThinSingleExportProgram(source))
-		) {
-			return 'thin_single_export'
+): Effect.fn.Return<ExecuteThinGlueClass | null, unknown> {
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				const packageImportCount = yield* collectPackageImportCount(source)
+				const importedNames = yield* collectImportedLocalNames(source)
+				const passthrough = yield* isPassthroughDefaultExport(
+					source,
+					importedNames,
+				)
+				if (
+					packageImportCount === 1 &&
+					passthrough &&
+					(yield* isThinSingleExportProgram(source))
+				) {
+					return 'thin_single_export'
+				}
+				if (packageImportCount === 1 && passthrough) return 'glue'
+				if (
+					packageImportCount >= 1 &&
+					packageImportCount <= fewPackageImportMax
+				) {
+					return 'thin_few_exports'
+				}
+				return 'glue'
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			return null
+		} else {
+			return attempt.success
 		}
-		if (packageImportCount === 1 && passthrough) return 'glue'
-		if (packageImportCount >= 1 && packageImportCount <= fewPackageImportMax) {
-			return 'thin_few_exports'
-		}
-		return 'glue'
-	} catch {
-		return null
 	}
-}
+})

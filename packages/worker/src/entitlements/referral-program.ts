@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import {
+	d1,
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	sqlSourcesOf,
 	nextState,
@@ -177,13 +184,15 @@ export function readStripeInvoiceSubscriptionId(
 	return null
 }
 
-export async function attributeReferralAtSignup(input: {
+export const attributeReferralAtSignup = Effect.fn(
+	'referral-program.attributeReferralAtSignup',
+)(function* (input: {
 	db: D1Database
 	refereeStableUserId: string
 	refereeUsername: string
 	referralCode: string | null | undefined
 	now?: Date
-}): Promise<ReferralAttributionOutcome> {
+}): Effect.fn.Return<ReferralAttributionOutcome, unknown> {
 	if (typeof input.db.prepare !== 'function') {
 		return { outcome: 'ignored', reason: 'missing_code' }
 	}
@@ -192,55 +201,66 @@ export async function attributeReferralAtSignup(input: {
 	if (code === normalizeReferralCode(input.refereeUsername)) {
 		return { outcome: 'ignored', reason: 'self' }
 	}
-	const referrer = await resolveReferrerByCode(input.db, code)
+	const referrer = yield* resolveReferrerByCode(input.db, code)
 	if (!referrer) {
 		return { outcome: 'ignored', reason: 'unknown_referrer' }
 	}
 	if (referrer.personStableUserId === input.refereeStableUserId) {
 		return { outcome: 'ignored', reason: 'self' }
 	}
-	const now = input.now ?? new Date()
-	try {
-		await input.db
-			.prepare(
-				`INSERT INTO referrals (
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const attempt = yield* Effect.result(
+		d1('referral-program.attributeReferralAtSignup.run', () =>
+			input.db
+				.prepare(
+					`INSERT INTO referrals (
 					referrer_org_id, referee_stable_user_id, created_at, status
 				) VALUES (?, ?, ?, 'pending')`,
-			)
-			.bind(referrer.orgId, input.refereeStableUserId, now.toISOString())
-			.run()
-		return { outcome: 'attributed' }
-	} catch (error) {
+				)
+				.bind(referrer.orgId, input.refereeStableUserId, now.toISOString())
+				.run(),
+		),
+	)
+	if (attempt._tag === 'Failure') {
+		const error = outboundCause(attempt.failure)
 		const message = error instanceof Error ? error.message : String(error)
 		if (/UNIQUE constraint failed/i.test(message)) {
 			return { outcome: 'already_attributed' }
 		}
-		throw error
+		return yield* Effect.fail(attempt.failure)
 	}
-}
+	return { outcome: 'attributed' }
+})
 
 /**
  * Resolve a referral handle to the org it credits: a username credits that
  * person's personal org, a team org slug credits that team org. Look up live
  * usernames first, then live non-personal org slugs.
  */
-export async function resolveReferrerByCode(
+export const resolveReferrerByCode = Effect.fn(
+	'referral-program.resolveReferrerByCode',
+)(function* (
 	db: D1Database,
 	code: string,
-): Promise<{
-	orgId: string
-	handle: string
-	personStableUserId: string | null
-} | null> {
-	const person = await db
-		.prepare(
-			`SELECT stable_user_id, username,
+): Effect.fn.Return<
+	{
+		orgId: string
+		handle: string
+		personStableUserId: string | null
+	} | null,
+	unknown
+> {
+	const person = yield* d1('referral-program.resolveReferrerByCode.first', () =>
+		db
+			.prepare(
+				`SELECT stable_user_id, username,
 			        COALESCE(NULLIF(TRIM(personal_org_id), ''), stable_user_id) AS org_id
 			 FROM users
 			 WHERE username = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(code)
-		.first<{ stable_user_id: string; username: string; org_id: string }>()
+			)
+			.bind(code)
+			.first<{ stable_user_id: string; username: string; org_id: string }>(),
+	)
 	if (person?.stable_user_id) {
 		return {
 			orgId: person.org_id,
@@ -248,21 +268,23 @@ export async function resolveReferrerByCode(
 			personStableUserId: person.stable_user_id,
 		}
 	}
-	const org = await db
-		.prepare(
-			`SELECT o.id, o.slug
+	const org = yield* d1('referral-program.resolveReferrerByCode.first', () =>
+		db
+			.prepare(
+				`SELECT o.id, o.slug
 			 FROM orgs o
 			 WHERE o.slug = ?${andLiveDeletedAtSql('o')}
 			   AND NOT EXISTS (
 			     SELECT 1 FROM users u
 			     WHERE u.personal_org_id = o.id OR u.stable_user_id = o.id
 			   )`,
-		)
-		.bind(code)
-		.first<{ id: string; slug: string }>()
+			)
+			.bind(code)
+			.first<{ id: string; slug: string }>(),
+	)
 	if (!org?.id) return null
 	return { orgId: org.id, handle: org.slug, personStableUserId: null }
-}
+})
 
 /** SQL for the handle that credits `orgIdExpr`: the username for a personal org, else the org slug. */
 function referrerHandleSql(orgIdExpr: string) {
@@ -311,19 +333,23 @@ export type ListCustomerPaidInvoices = (
  * without a qualifying invoice on that page, so an unseen payment cannot
  * reopen late referral entry.
  */
-export async function personHasPaidKodyInvoice(input: {
+export const personHasPaidKodyInvoice = Effect.fn(
+	'referral-program.personHasPaidKodyInvoice',
+)(function* (input: {
 	db: D1Database
 	stableUserId: string
 	listPaidInvoices: ListCustomerPaidInvoices
-}): Promise<boolean> {
-	const orgs = await input.db
-		.prepare(personPaymentOrgsSql)
-		.bind(input.stableUserId, input.stableUserId, input.stableUserId)
-		.all<{
-			id: string
-			stripe_customer_id: string | null
-			referral_first_paid_at: string | null
-		}>()
+}): Effect.fn.Return<boolean, unknown> {
+	const orgs = yield* d1('referral-program.personHasPaidKodyInvoice.all', () =>
+		input.db
+			.prepare(personPaymentOrgsSql)
+			.bind(input.stableUserId, input.stableUserId, input.stableUserId)
+			.all<{
+				id: string
+				stripe_customer_id: string | null
+				referral_first_paid_at: string | null
+			}>(),
+	)
 	const rows = orgs.results ?? []
 	if (rows.some((row) => row.referral_first_paid_at?.trim())) return true
 	const customers = new Set(
@@ -332,7 +358,11 @@ export async function personHasPaidKodyInvoice(input: {
 			.filter((id) => id.length > 0),
 	)
 	for (const customerId of customers) {
-		const page = await input.listPaidInvoices(customerId)
+		const page = yield* outbound(
+			'referral-program.personHasPaidKodyInvoice.listPaidInvoices',
+			() => input.listPaidInvoices(customerId),
+			{ timeout: Infinity },
+		)
 		const qualifying = page.invoices.some((invoice) =>
 			isQualifyingPaidReferralInvoice({
 				status: invoice.status,
@@ -349,7 +379,7 @@ export async function personHasPaidKodyInvoice(input: {
 		if (qualifying || page.hasMore) return true
 	}
 	return false
-}
+})
 
 /**
  * Billing-page "Referred by" for an existing account. Write-once (unique
@@ -358,26 +388,31 @@ export async function personHasPaidKodyInvoice(input: {
  * invoice.paid stamps it before looking for a pending referral to reward on
  * the paying org's personal account, if any.
  */
-export async function attributeReferralBeforeFirstPayment(input: {
+export const attributeReferralBeforeFirstPayment = Effect.fn(
+	'referral-program.attributeReferralBeforeFirstPayment',
+)(function* (input: {
 	db: D1Database
 	refereeStableUserId: string
 	referrerInput: unknown
 	listPaidInvoices: ListCustomerPaidInvoices
 	now?: Date
-}): Promise<LateReferralAttributionOutcome> {
+}): Effect.fn.Return<LateReferralAttributionOutcome, unknown> {
 	const code = parseReferrerInput(input.referrerInput)
 	if (!code) return { outcome: 'rejected', reason: 'invalid_code' }
-	const referrer = await resolveReferrerByCode(input.db, code)
+	const referrer = yield* resolveReferrerByCode(input.db, code)
 	if (!referrer) {
 		return { outcome: 'rejected', reason: 'unknown_referrer' }
 	}
 	if (referrer.personStableUserId === input.refereeStableUserId) {
 		return { outcome: 'rejected', reason: 'self' }
 	}
-	const [referrerOrg, refereeParty] = await Promise.all([
-		loadReferrerOrg(input.db, referrer.orgId),
-		loadParty(input.db, input.refereeStableUserId),
-	])
+	const [referrerOrg, refereeParty] = yield* Effect.all(
+		[
+			loadReferrerOrg(input.db, referrer.orgId),
+			loadParty(input.db, input.refereeStableUserId),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (
 		referrerOrg &&
 		refereeParty &&
@@ -385,16 +420,20 @@ export async function attributeReferralBeforeFirstPayment(input: {
 	) {
 		return { outcome: 'rejected', reason: 'self' }
 	}
-	const existing = await input.db
-		.prepare(
-			`SELECT 1 AS found FROM referrals WHERE referee_stable_user_id = ?`,
-		)
-		.bind(input.refereeStableUserId)
-		.first<{ found: number }>()
+	const existing = yield* d1(
+		'referral-program.attributeReferralBeforeFirstPayment.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT 1 AS found FROM referrals WHERE referee_stable_user_id = ?`,
+				)
+				.bind(input.refereeStableUserId)
+				.first<{ found: number }>(),
+	)
 	if (existing) return { outcome: 'rejected', reason: 'already_attributed' }
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	if (
-		!(await signedUpWithinLateReferralWindow(
+		!(yield* signedUpWithinLateReferralWindow(
 			input.db,
 			input.refereeStableUserId,
 			now,
@@ -403,7 +442,7 @@ export async function attributeReferralBeforeFirstPayment(input: {
 		return { outcome: 'rejected', reason: 'window_closed' }
 	}
 	if (
-		await personHasPaidKodyInvoice({
+		yield* personHasPaidKodyInvoice({
 			db: input.db,
 			stableUserId: input.refereeStableUserId,
 			listPaidInvoices: input.listPaidInvoices,
@@ -411,10 +450,11 @@ export async function attributeReferralBeforeFirstPayment(input: {
 	) {
 		return { outcome: 'rejected', reason: 'already_paid' }
 	}
-	try {
-		const result = await input.db
-			.prepare(
-				`INSERT INTO referrals (
+	const attempt = yield* Effect.result(
+		d1('referral-program.attributeReferralBeforeFirstPayment.run', () =>
+			input.db
+				.prepare(
+					`INSERT INTO referrals (
 					referrer_org_id, referee_stable_user_id, created_at, status
 				)
 				SELECT ?, ?, ?, 'pending'
@@ -422,41 +462,46 @@ export async function attributeReferralBeforeFirstPayment(input: {
 					SELECT 1 FROM (${personPaymentOrgsSql}) paid
 					WHERE paid.referral_first_paid_at IS NOT NULL
 				)`,
-			)
-			.bind(
-				referrer.orgId,
-				input.refereeStableUserId,
-				now.toISOString(),
-				input.refereeStableUserId,
-				input.refereeStableUserId,
-				input.refereeStableUserId,
-			)
-			.run()
-		if ((result.meta?.changes ?? 0) === 0) {
-			return { outcome: 'rejected', reason: 'already_paid' }
-		}
-		return { outcome: 'attributed', referrerHandle: referrer.handle }
-	} catch (error) {
+				)
+				.bind(
+					referrer.orgId,
+					input.refereeStableUserId,
+					now.toISOString(),
+					input.refereeStableUserId,
+					input.refereeStableUserId,
+					input.refereeStableUserId,
+				)
+				.run(),
+		),
+	)
+	if (attempt._tag === 'Failure') {
+		const error = outboundCause(attempt.failure)
 		const message = error instanceof Error ? error.message : String(error)
 		if (/UNIQUE constraint failed/i.test(message)) {
 			return { outcome: 'rejected', reason: 'already_attributed' }
 		}
-		throw error
+		return yield* Effect.fail(attempt.failure)
 	}
-}
+	if ((attempt.success.meta?.changes ?? 0) === 0) {
+		return { outcome: 'rejected', reason: 'already_paid' }
+	}
+	return { outcome: 'attributed', referrerHandle: referrer.handle }
+})
 
-async function signedUpWithinLateReferralWindow(
-	db: D1Database,
-	stableUserId: string,
-	now: Date,
-) {
-	const row = await db
-		.prepare(
-			`SELECT created_at FROM users
+const signedUpWithinLateReferralWindow = Effect.fn(
+	'referral-program.signedUpWithinLateReferralWindow',
+)(function* (db: D1Database, stableUserId: string, now: Date) {
+	const row = yield* d1(
+		'referral-program.signedUpWithinLateReferralWindow.first',
+		() =>
+			db
+				.prepare(
+					`SELECT created_at FROM users
 			 WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(stableUserId)
-		.first<{ created_at: string | null }>()
+				)
+				.bind(stableUserId)
+				.first<{ created_at: string | null }>(),
+	)
 	const createdAt = row?.created_at?.trim()
 	if (!createdAt) return false
 	const createdMs = Date.parse(
@@ -464,61 +509,71 @@ async function signedUpWithinLateReferralWindow(
 	)
 	if (!Number.isFinite(createdMs)) return false
 	return now.getTime() < createdMs + lateReferralWindowMs
-}
+})
 
-async function loadReferredByState(input: {
-	db: D1Database
-	stableUserId: string
-	personHasPaid?: () => Promise<boolean>
-	now: Date
-}): Promise<ReferredByState> {
-	const row = await input.db
-		.prepare(
-			`SELECT r.status, ${referrerHandleSql('r.referrer_org_id')} AS referrer_handle
+const loadReferredByState = Effect.fn('referral-program.loadReferredByState')(
+	function* (input: {
+		db: D1Database
+		stableUserId: string
+		personHasPaid?: () => Promise<boolean>
+		now: Date
+	}): Effect.fn.Return<ReferredByState, unknown> {
+		const row = yield* d1('referral-program.loadReferredByState.first', () =>
+			input.db
+				.prepare(
+					`SELECT r.status, ${referrerHandleSql('r.referrer_org_id')} AS referrer_handle
 			 FROM referrals r
 			 WHERE r.referee_stable_user_id = ?`,
+				)
+				.bind(input.stableUserId)
+				.first<{ status: string; referrer_handle: string | null }>(),
 		)
-		.bind(input.stableUserId)
-		.first<{ status: string; referrer_handle: string | null }>()
-	if (row) {
-		if (row.status !== 'pending' && row.status !== 'rewarded') {
+		if (row) {
+			if (row.status !== 'pending' && row.status !== 'rewarded') {
+				return { state: 'closed' }
+			}
+			return {
+				state: 'attributed',
+				referrerHandle: row.referrer_handle,
+				status: row.status,
+			}
+		}
+		if (!input.personHasPaid) return { state: 'closed' }
+		if (
+			!(yield* signedUpWithinLateReferralWindow(
+				input.db,
+				input.stableUserId,
+				input.now,
+			))
+		) {
 			return { state: 'closed' }
 		}
-		return {
-			state: 'attributed',
-			referrerHandle: row.referrer_handle,
-			status: row.status,
+		const attempt = yield* Effect.result(
+			outbound(
+				'referral-program.loadReferredByState.personHasPaid',
+				input.personHasPaid,
+				{ timeout: Infinity },
+			),
+		)
+		if (attempt._tag === 'Failure') {
+			const error = outboundCause(attempt.failure)
+			console.error('referral_referred_by_state_failed', {
+				message: error instanceof Error ? error.message : String(error),
+			})
+			return { state: 'closed' }
 		}
-	}
-	if (!input.personHasPaid) return { state: 'closed' }
-	if (
-		!(await signedUpWithinLateReferralWindow(
-			input.db,
-			input.stableUserId,
-			input.now,
-		))
-	) {
-		return { state: 'closed' }
-	}
-	try {
-		return (await input.personHasPaid())
-			? { state: 'closed' }
-			: { state: 'open' }
-	} catch (error) {
-		console.error('referral_referred_by_state_failed', {
-			message: error instanceof Error ? error.message : String(error),
-		})
-		return { state: 'closed' }
-	}
-}
+		return attempt.success ? { state: 'closed' } : { state: 'open' }
+	},
+)
 
-async function loadParty(
+const loadParty = Effect.fn('referral-program.loadParty')(function* (
 	db: D1Database,
 	stableUserId: string,
-): Promise<ReferralParty | null> {
-	return db
-		.prepare(
-			`SELECT u.stable_user_id,
+): Effect.fn.Return<ReferralParty | null, unknown> {
+	return yield* d1('referral-program.loadParty.first', () =>
+		db
+			.prepare(
+				`SELECT u.stable_user_id,
 			        COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id) AS org_id,
 			        u.username, u.email, u.email_verified_at,
 			        o.stripe_customer_id,
@@ -526,27 +581,32 @@ async function loadParty(
 			 FROM users u
 			 LEFT JOIN orgs o ON o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)${andLiveDeletedAtSql('o')}
 			 WHERE u.stable_user_id = ?${andLiveDeletedAtSql('u')}`,
-		)
-		.bind(stableUserId)
-		.first<ReferralParty>()
-}
+			)
+			.bind(stableUserId)
+			.first<ReferralParty>(),
+	)
+})
 
-async function loadReferrerOrg(
-	db: D1Database,
-	orgId: string,
-): Promise<ReferrerOrg | null> {
-	const org = await db
-		.prepare(
-			`SELECT id, stripe_customer_id FROM orgs
+const loadReferrerOrg = Effect.fn('referral-program.loadReferrerOrg')(
+	function* (
+		db: D1Database,
+		orgId: string,
+	): Effect.fn.Return<ReferrerOrg | null, unknown> {
+		const org = yield* d1('referral-program.loadReferrerOrg.first', () =>
+			db
+				.prepare(
+					`SELECT id, stripe_customer_id FROM orgs
 			 WHERE id = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(orgId)
+				.first<{ id: string; stripe_customer_id: string | null }>(),
 		)
-		.bind(orgId)
-		.first<{ id: string; stripe_customer_id: string | null }>()
-	if (!org?.id) return null
-	// The personal-org person counts as owner even without a membership row.
-	const members = await db
-		.prepare(
-			`SELECT u.stable_user_id, m.role, u.email, u.email_verified_at
+		if (!org?.id) return null
+		// The personal-org person counts as owner even without a membership row.
+		const members = yield* d1('referral-program.loadReferrerOrg.all', () =>
+			db
+				.prepare(
+					`SELECT u.stable_user_id, m.role, u.email, u.email_verified_at
 			 FROM org_memberships m
 			 JOIN users u ON u.stable_user_id = m.user_id${andLiveDeletedAtSql('u')}
 			 WHERE m.org_id = ?${andLiveDeletedAtSql('m')}
@@ -555,15 +615,17 @@ async function loadReferrerOrg(
 			 FROM users u
 			 WHERE (u.personal_org_id = ?
 			     OR (COALESCE(TRIM(u.personal_org_id), '') = '' AND u.stable_user_id = ?))${andLiveDeletedAtSql('u')}`,
+				)
+				.bind(org.id, org.id, org.id)
+				.all<ReferrerOrg['members'][number]>(),
 		)
-		.bind(org.id, org.id, org.id)
-		.all<ReferrerOrg['members'][number]>()
-	return {
-		org_id: org.id,
-		stripe_customer_id: org.stripe_customer_id,
-		members: members.results ?? [],
-	}
-}
+		return {
+			org_id: org.id,
+			stripe_customer_id: org.stripe_customer_id,
+			members: members.results ?? [],
+		}
+	},
+)
 
 function rejectReasonForReferral(
 	referrer: ReferrerOrg,
@@ -605,20 +667,22 @@ function referrerOrgHasVerifiedOwner(referrer: ReferrerOrg) {
 	)
 }
 
-async function markRejected(
+const markRejected = Effect.fn('referral-program.markRejected')(function* (
 	db: D1Database,
 	referralId: number,
 	reason: ReferralRejectReason,
 ) {
-	await db
-		.prepare(
-			`UPDATE referrals
+	yield* d1('referral-program.markRejected.run', () =>
+		db
+			.prepare(
+				`UPDATE referrals
 			 SET status = 'rejected', reject_reason = ?, rewarded_at = NULL
 			 WHERE id = ? AND status IN ${rejectReferralGuard}`,
-		)
-		.bind(reason, referralId)
-		.run()
-}
+			)
+			.bind(reason, referralId)
+			.run(),
+	)
+})
 
 function stackReferralCreditStatement(input: {
 	db: D1Database
@@ -661,7 +725,9 @@ function stackReferralCreditStatement(input: {
 		)
 }
 
-export async function rewardReferralForPaidInvoice(input: {
+export const rewardReferralForPaidInvoice = Effect.fn(
+	'referral-program.rewardReferralForPaidInvoice',
+)(function* (input: {
 	db: D1Database
 	refereeStableUserId: string
 	invoiceId: string
@@ -669,21 +735,25 @@ export async function rewardReferralForPaidInvoice(input: {
 	paidPeriodEndAt?: string | null
 	referrerPaidPeriodEndAt?: string | null
 	now?: Date
-}): Promise<ReferralRewardOutcome> {
+}): Effect.fn.Return<ReferralRewardOutcome, unknown> {
 	if (typeof input.db.prepare !== 'function') {
 		return { outcome: 'ignored', reason: 'no_pending' }
 	}
-	const now = input.now ?? new Date()
-	const pending = await input.db
-		.prepare(
-			`SELECT id, referrer_org_id, referee_stable_user_id, status,
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const pending = yield* d1(
+		'referral-program.rewardReferralForPaidInvoice.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id, referrer_org_id, referee_stable_user_id, status,
 			        reward_invoice_id, held_invoice_id, held_period_end_at,
 			        credits_granted_at
 			 FROM referrals
 			 WHERE referee_stable_user_id = ?`,
-		)
-		.bind(input.refereeStableUserId)
-		.first<PendingReferralRow>()
+				)
+				.bind(input.refereeStableUserId)
+				.first<PendingReferralRow>(),
+	)
 	if (!pending) return { outcome: 'ignored', reason: 'no_pending' }
 	if (pending.status === 'rewarded' && pending.credits_granted_at) {
 		return { outcome: 'already_rewarded' }
@@ -695,28 +765,33 @@ export async function rewardReferralForPaidInvoice(input: {
 		return { outcome: 'ignored', reason: 'invoice_unqualified' }
 	}
 
-	const [referrer, referee] = await Promise.all([
-		loadReferrerOrg(input.db, pending.referrer_org_id),
-		loadParty(input.db, pending.referee_stable_user_id),
-	])
+	const [referrer, referee] = yield* Effect.all(
+		[
+			loadReferrerOrg(input.db, pending.referrer_org_id),
+			loadParty(input.db, pending.referee_stable_user_id),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (!referrer || !referee) return { outcome: 'ignored', reason: 'no_pending' }
 
 	const reject = rejectReasonForReferral(referrer, referee)
 	if (reject) {
-		await markRejected(input.db, pending.id, reject)
+		yield* markRejected(input.db, pending.id, reject)
 		return { outcome: 'rejected', reason: reject }
 	}
 
 	if (!referrerOrgHasVerifiedOwner(referrer) || !referee.email_verified_at) {
-		await input.db
-			.prepare(
-				`UPDATE referrals
+		yield* d1('referral-program.rewardReferralForPaidInvoice.run', () =>
+			input.db
+				.prepare(
+					`UPDATE referrals
 				 SET held_invoice_id = COALESCE(held_invoice_id, ?),
 				     held_period_end_at = COALESCE(held_period_end_at, ?)
 				 WHERE id = ? AND status = 'pending'`,
-			)
-			.bind(input.invoiceId, input.paidPeriodEndAt ?? null, pending.id)
-			.run()
+				)
+				.bind(input.invoiceId, input.paidPeriodEndAt ?? null, pending.id)
+				.run(),
+		)
 		return { outcome: 'held_unverified' }
 	}
 
@@ -726,52 +801,58 @@ export async function rewardReferralForPaidInvoice(input: {
 		pending.status === 'rewarded'
 			? (pending.reward_invoice_id ?? input.invoiceId)
 			: input.invoiceId
-	await input.db.batch([
-		input.db
-			.prepare(
-				`UPDATE referrals
+	yield* d1('referral-program.rewardReferralForPaidInvoice.batch', () =>
+		input.db.batch([
+			input.db
+				.prepare(
+					`UPDATE referrals
 				 SET status = 'rewarded',
 				     rewarded_at = COALESCE(rewarded_at, ?),
 				     reward_invoice_id = COALESCE(reward_invoice_id, ?),
 				     held_invoice_id = NULL,
 				     held_period_end_at = NULL
 				 WHERE id = ? AND (status IN ${rewardReferralGuard} OR (status = 'rewarded' AND credits_granted_at IS NULL))`,
-			)
-			.bind(rewardedAt, invoiceId, pending.id),
-		stackReferralCreditStatement({
-			db: input.db,
-			orgId: referrer.org_id,
-			paidPeriodEndAt: input.referrerPaidPeriodEndAt ?? null,
-			referralId: pending.id,
-			invoiceId,
-			now,
-		}),
-		stackReferralCreditStatement({
-			db: input.db,
-			orgId: referee.org_id,
-			paidPeriodEndAt: input.paidPeriodEndAt ?? null,
-			referralId: pending.id,
-			invoiceId,
-			now,
-		}),
-		input.db
-			.prepare(
-				`UPDATE referrals
+				)
+				.bind(rewardedAt, invoiceId, pending.id),
+			stackReferralCreditStatement({
+				db: input.db,
+				orgId: referrer.org_id,
+				paidPeriodEndAt: input.referrerPaidPeriodEndAt ?? null,
+				referralId: pending.id,
+				invoiceId,
+				now,
+			}),
+			stackReferralCreditStatement({
+				db: input.db,
+				orgId: referee.org_id,
+				paidPeriodEndAt: input.paidPeriodEndAt ?? null,
+				referralId: pending.id,
+				invoiceId,
+				now,
+			}),
+			input.db
+				.prepare(
+					`UPDATE referrals
 				 SET credits_granted_at = ?
 				 WHERE id = ? AND status = 'rewarded' AND credits_granted_at IS NULL`,
-			)
-			.bind(rewardedAt, pending.id),
-	])
-	const granted = await input.db
-		.prepare(
-			`SELECT credits_granted_at, reward_invoice_id
+				)
+				.bind(rewardedAt, pending.id),
+		]),
+	)
+	const granted = yield* d1(
+		'referral-program.rewardReferralForPaidInvoice.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT credits_granted_at, reward_invoice_id
 			 FROM referrals WHERE id = ?`,
-		)
-		.bind(pending.id)
-		.first<{
-			credits_granted_at: string | null
-			reward_invoice_id: string | null
-		}>()
+				)
+				.bind(pending.id)
+				.first<{
+					credits_granted_at: string | null
+					reward_invoice_id: string | null
+				}>(),
+	)
 	if (
 		granted?.credits_granted_at &&
 		granted.reward_invoice_id !== input.invoiceId
@@ -782,9 +863,11 @@ export async function rewardReferralForPaidInvoice(input: {
 		return { outcome: 'already_rewarded' }
 	}
 	return { outcome: 'rewarded' }
-}
+})
 
-export async function maybeRewardHeldReferralAfterEmailVerified(input: {
+export const maybeRewardHeldReferralAfterEmailVerified = Effect.fn(
+	'referral-program.maybeRewardHeldReferralAfterEmailVerified',
+)(function* (input: {
 	db: D1Database
 	stableUserId: string
 	referrerPaidPeriodEndAt?: string | null
@@ -792,13 +875,19 @@ export async function maybeRewardHeldReferralAfterEmailVerified(input: {
 		referrerOrgId: string,
 	) => Promise<string | null>
 	now?: Date
-}): Promise<ReferralRewardOutcome | { outcome: 'ignored'; reason: 'no_held' }> {
+}): Effect.fn.Return<
+	ReferralRewardOutcome | { outcome: 'ignored'; reason: 'no_held' },
+	unknown
+> {
 	if (typeof input.db.prepare !== 'function') {
 		return { outcome: 'ignored', reason: 'no_held' }
 	}
-	const held = await input.db
-		.prepare(
-			`SELECT id, referrer_org_id, referee_stable_user_id, status,
+	const held = yield* d1(
+		'referral-program.maybeRewardHeldReferralAfterEmailVerified.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id, referrer_org_id, referee_stable_user_id, status,
 			        reward_invoice_id, held_invoice_id, held_period_end_at,
 			        credits_granted_at
 			 FROM referrals
@@ -815,9 +904,10 @@ export async function maybeRewardHeldReferralAfterEmailVerified(input: {
 			   AND status = 'pending'
 			   AND held_invoice_id IS NOT NULL
 			 ORDER BY created_at ASC`,
-		)
-		.bind(input.stableUserId, input.stableUserId, input.stableUserId)
-		.all<PendingReferralRow>()
+				)
+				.bind(input.stableUserId, input.stableUserId, input.stableUserId)
+				.all<PendingReferralRow>(),
+	)
 	const rows = held.results ?? []
 	if (rows.length === 0) {
 		return { outcome: 'ignored', reason: 'no_held' }
@@ -825,16 +915,26 @@ export async function maybeRewardHeldReferralAfterEmailVerified(input: {
 	let last: ReferralRewardOutcome = { outcome: 'ignored', reason: 'no_pending' }
 	for (const pending of rows) {
 		if (!pending.held_invoice_id) continue
-		let referrerPaidPeriodEndAt: string | null
-		try {
-			referrerPaidPeriodEndAt = input.resolveReferrerPaidPeriodEnd
-				? await input.resolveReferrerPaidPeriodEnd(pending.referrer_org_id)
-				: (input.referrerPaidPeriodEndAt ?? null)
-		} catch (error) {
-			console.warn('referral-held-referrer-period-end-failed', error)
-			continue
+		let referrerPaidPeriodEndAt = input.referrerPaidPeriodEndAt ?? null
+		const resolve = input.resolveReferrerPaidPeriodEnd
+		if (resolve) {
+			const attempt = yield* Effect.result(
+				outbound(
+					'referral-program.maybeRewardHeldReferralAfterEmailVerified.resolveReferrerPaidPeriodEnd',
+					() => resolve(pending.referrer_org_id),
+					{ timeout: Infinity },
+				),
+			)
+			if (attempt._tag === 'Failure') {
+				console.warn(
+					'referral-held-referrer-period-end-failed',
+					outboundCause(attempt.failure),
+				)
+				continue
+			}
+			referrerPaidPeriodEndAt = attempt.success
 		}
-		last = await rewardReferralForPaidInvoice({
+		last = yield* rewardReferralForPaidInvoice({
 			db: input.db,
 			refereeStableUserId: pending.referee_stable_user_id,
 			invoiceId: pending.held_invoice_id,
@@ -845,9 +945,11 @@ export async function maybeRewardHeldReferralAfterEmailVerified(input: {
 		})
 	}
 	return last
-}
+})
 
-export async function loadReferralProgramSummary(input: {
+export const loadReferralProgramSummary = Effect.fn(
+	'referral-program.loadReferralProgramSummary',
+)(function* (input: {
 	db: D1Database
 	/** The org this link credits: a personal org or a team org. */
 	orgId: string
@@ -864,22 +966,28 @@ export async function loadReferralProgramSummary(input: {
 		personHasPaid?: () => Promise<boolean>
 	}
 	now?: Date
-}): Promise<ReferralProgramSummary> {
-	const now = input.now ?? new Date()
-	const creditRow = await input.db
-		.prepare(
-			`SELECT referral_standard_credit_expires_at
+}): Effect.fn.Return<ReferralProgramSummary, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const creditRow = yield* d1(
+		'referral-program.loadReferralProgramSummary.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT referral_standard_credit_expires_at
 			 FROM orgs
 			 WHERE id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.orgId)
-		.first<{ referral_standard_credit_expires_at: string | null }>()
+				)
+				.bind(input.orgId)
+				.first<{ referral_standard_credit_expires_at: string | null }>(),
+	)
 	const creditExpiresAt =
 		creditRow?.referral_standard_credit_expires_at?.trim() || null
-	const [rows, counts, referredBy] = await Promise.all([
-		input.db
-			.prepare(
-				`SELECT r.status, r.created_at, r.rewarded_at, u.username AS referee_username
+	const [rows, counts, referredBy] = yield* Effect.all(
+		[
+			d1('referral-program.loadReferralProgramSummary.all', () =>
+				input.db
+					.prepare(
+						`SELECT r.status, r.created_at, r.rewarded_at, u.username AS referee_username
 				 FROM referrals r
 				 LEFT JOIN users u
 					ON u.stable_user_id = r.referee_stable_user_id
@@ -887,33 +995,38 @@ export async function loadReferralProgramSummary(input: {
 				 WHERE r.referrer_org_id = ?
 				   AND r.status IN ('pending', 'rewarded')
 				 ORDER BY r.created_at DESC LIMIT 50`,
-			)
-			.bind(input.orgId)
-			.all<{
-				status: string
-				created_at: string
-				rewarded_at: string | null
-				referee_username: string | null
-			}>(),
-		input.db
-			.prepare(
-				`SELECT status, COUNT(*) AS total
+					)
+					.bind(input.orgId)
+					.all<{
+						status: string
+						created_at: string
+						rewarded_at: string | null
+						referee_username: string | null
+					}>(),
+			),
+			d1('referral-program.loadReferralProgramSummary.all', () =>
+				input.db
+					.prepare(
+						`SELECT status, COUNT(*) AS total
 				 FROM referrals
 				 WHERE referrer_org_id = ?
 				   AND status IN ('pending', 'rewarded')
 				 GROUP BY status`,
-			)
-			.bind(input.orgId)
-			.all<{ status: string; total: number }>(),
-		input.referee
-			? loadReferredByState({
-					db: input.db,
-					stableUserId: input.referee.stableUserId,
-					personHasPaid: input.referee.personHasPaid,
-					now,
-				})
-			: ({ state: 'closed' } satisfies ReferredByState),
-	])
+					)
+					.bind(input.orgId)
+					.all<{ status: string; total: number }>(),
+			),
+			input.referee
+				? loadReferredByState({
+						db: input.db,
+						stableUserId: input.referee.stableUserId,
+						personHasPaid: input.referee.personHasPaid,
+						now,
+					})
+				: Effect.succeed({ state: 'closed' } satisfies ReferredByState),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const referrals: Array<ReferralProgramListItem> = (rows.results ?? []).map(
 		(row) => ({
 			refereeUsername: row.referee_username,
@@ -941,7 +1054,7 @@ export async function loadReferralProgramSummary(input: {
 		referrals,
 		referredBy,
 	}
-}
+})
 
 export function laterStandardOverlayExpiry(
 	giftExpiresAt: string | null | undefined,

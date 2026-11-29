@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -35,7 +36,7 @@ async function ensureReferralSchema(db: D1Database) {
 		db,
 		columns: ['email_verified_at'],
 	})
-	await ensureReferralProgramTestSchema(db)
+	await runEdge(ensureReferralProgramTestSchema(db))
 }
 
 async function createDb() {
@@ -98,12 +99,14 @@ async function entitlementAt(db: D1Database, user: TestUser) {
 		.bind(user.stableUserId)
 		.first<UserEntitlementRow>()
 	if (!row) throw new Error(`Missing user ${user.stableUserId}`)
-	return resolveUserEntitlementFromRow({
-		db,
-		stableUserId: user.stableUserId,
-		row,
-		now,
-	})
+	return runEdge(
+		resolveUserEntitlementFromRow({
+			db,
+			stableUserId: user.stableUserId,
+			row,
+			now,
+		}),
+	)
 }
 
 function referralRow(db: D1Database, referee: TestUser) {
@@ -114,13 +117,15 @@ function referralRow(db: D1Database, referee: TestUser) {
 }
 
 function attribute(db: D1Database, referee: TestUser, referralCode: string) {
-	return attributeReferralAtSignup({
-		db,
-		refereeStableUserId: referee.stableUserId,
-		refereeUsername: referee.username,
-		referralCode,
-		now,
-	})
+	return runEdge(
+		attributeReferralAtSignup({
+			db,
+			refereeStableUserId: referee.stableUserId,
+			refereeUsername: referee.username,
+			referralCode,
+			now,
+		}),
+	)
 }
 
 function reward(
@@ -129,13 +134,15 @@ function reward(
 	invoiceId: string,
 	invoiceQualifies = true,
 ) {
-	return rewardReferralForPaidInvoice({
-		db,
-		refereeStableUserId: referee.stableUserId,
-		invoiceId,
-		invoiceQualifies,
-		now,
-	})
+	return runEdge(
+		rewardReferralForPaidInvoice({
+			db,
+			refereeStableUserId: referee.stableUserId,
+			invoiceId,
+			invoiceQualifies,
+			now,
+		}),
+	)
 }
 
 test('concurrent referral rejection wins over a stale reward read', async () => {
@@ -341,11 +348,13 @@ test('referral rewards both parties once on first paid invoice, skips trial, rej
 
 	await verifyEmail(db, unverified)
 	expect(
-		await maybeRewardHeldReferralAfterEmailVerified({
-			db,
-			stableUserId: unverified.stableUserId,
-			now,
-		}),
+		await runEdge(
+			maybeRewardHeldReferralAfterEmailVerified({
+				db,
+				stableUserId: unverified.stableUserId,
+				now,
+			}),
+		),
 	).toEqual({ outcome: 'rewarded' })
 	expect(await creditExpiry(db, unverified)).toBe(firstCreditExpiresAt)
 	expect(await referralRow(db, unverified)).toMatchObject({
@@ -370,11 +379,13 @@ test('held rewards release for every pending referee when the referrer verifies'
 
 	await verifyEmail(db, referrer)
 	expect(
-		await maybeRewardHeldReferralAfterEmailVerified({
-			db,
-			stableUserId: referrer.stableUserId,
-			now,
-		}),
+		await runEdge(
+			maybeRewardHeldReferralAfterEmailVerified({
+				db,
+				stableUserId: referrer.stableUserId,
+				now,
+			}),
+		),
 	).toEqual({ outcome: 'rewarded' })
 	for (const [referee, invoiceId] of referees) {
 		expect(await referralRow(db, referee)).toMatchObject({
@@ -402,18 +413,22 @@ test('concurrent and repeated held-reward releases grant one month each', async 
 	// The owner and the referee verify at once (two tabs, two providers).
 	await Promise.all(
 		[owner, referee, owner, referee].map((user) =>
-			maybeRewardHeldReferralAfterEmailVerified({
-				db,
-				stableUserId: user.stableUserId,
-				now,
-			}),
+			runEdge(
+				maybeRewardHeldReferralAfterEmailVerified({
+					db,
+					stableUserId: user.stableUserId,
+					now,
+				}),
+			),
 		),
 	)
-	await maybeRewardHeldReferralAfterEmailVerified({
-		db,
-		stableUserId: referee.stableUserId,
-		now,
-	})
+	await runEdge(
+		maybeRewardHeldReferralAfterEmailVerified({
+			db,
+			stableUserId: referee.stableUserId,
+			now,
+		}),
+	)
 
 	expect(await referralRow(db, referee)).toMatchObject({
 		status: 'rewarded',
@@ -435,14 +450,16 @@ test('held rewards stay pending when the referrer period resolver fails', async 
 	await verifyEmail(db, referrer)
 	consoleWarn.mockImplementation(() => {})
 	expect(
-		await maybeRewardHeldReferralAfterEmailVerified({
-			db,
-			stableUserId: referrer.stableUserId,
-			resolveReferrerPaidPeriodEnd: async () => {
-				throw new Error('stripe down')
-			},
-			now,
-		}),
+		await runEdge(
+			maybeRewardHeldReferralAfterEmailVerified({
+				db,
+				stableUserId: referrer.stableUserId,
+				resolveReferrerPaidPeriodEnd: async () => {
+					throw new Error('stripe down')
+				},
+				now,
+			}),
+		),
 	).toEqual({ outcome: 'ignored', reason: 'no_pending' })
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'referral-held-referrer-period-end-failed',
@@ -475,13 +492,15 @@ test('referral billing summary counts every row, not only the displayed page', a
 			)
 			.run()
 	}
-	const summary = await loadReferralProgramSummary({
-		db,
-		orgId: referrer.stableUserId,
-		handle: 'countreferrer',
-		origin: 'https://kody.codes',
-		now,
-	})
+	const summary = await runEdge(
+		loadReferralProgramSummary({
+			db,
+			orgId: referrer.stableUserId,
+			handle: 'countreferrer',
+			origin: 'https://kody.codes',
+			now,
+		}),
+	)
 	expect(summary.rewardedCount).toBe(3)
 	expect(summary.pendingCount).toBe(49)
 	expect(summary.referrals).toHaveLength(50)
@@ -496,33 +515,39 @@ test('existing Free user can add a referrer once, before first payment, and the 
 	const other = await insertUser(db, 'carol')
 
 	await expect(
-		attributeReferralBeforeFirstPayment({
-			db,
-			refereeStableUserId: referee.stableUserId,
-			referrerInput: 'https://kody.codes/?ref=Alice',
-			listPaidInvoices: noPaidInvoices,
-			now,
-		}),
+		runEdge(
+			attributeReferralBeforeFirstPayment({
+				db,
+				refereeStableUserId: referee.stableUserId,
+				referrerInput: 'https://kody.codes/?ref=Alice',
+				listPaidInvoices: noPaidInvoices,
+				now,
+			}),
+		),
 	).resolves.toEqual({ outcome: 'attributed', referrerHandle: 'alice' })
 	await expect(
-		attributeReferralBeforeFirstPayment({
-			db,
-			refereeStableUserId: referee.stableUserId,
-			referrerInput: '@carol',
-			listPaidInvoices: noPaidInvoices,
-			now,
-		}),
+		runEdge(
+			attributeReferralBeforeFirstPayment({
+				db,
+				refereeStableUserId: referee.stableUserId,
+				referrerInput: '@carol',
+				listPaidInvoices: noPaidInvoices,
+				now,
+			}),
+		),
 	).resolves.toEqual({ outcome: 'rejected', reason: 'already_attributed' })
 	void other
 
 	await expect(
-		rewardReferralForPaidInvoice({
-			db,
-			refereeStableUserId: referee.stableUserId,
-			invoiceId: 'in_late_1',
-			invoiceQualifies: true,
-			now,
-		}),
+		runEdge(
+			rewardReferralForPaidInvoice({
+				db,
+				refereeStableUserId: referee.stableUserId,
+				invoiceId: 'in_late_1',
+				invoiceQualifies: true,
+				now,
+			}),
+		),
 	).resolves.toEqual({ outcome: 'rewarded' })
 	expect(await creditExpiry(db, referrer)).toBe(firstCreditExpiresAt)
 	expect(await creditExpiry(db, referee)).toBe(firstCreditExpiresAt)
@@ -533,21 +558,25 @@ test('billing-page referrer never replaces signup attribution', async () => {
 	const alice = await insertUser(db, 'alice')
 	await insertUser(db, 'carol')
 	const referee = await insertUser(db, 'bob')
-	await attributeReferralAtSignup({
-		db,
-		refereeStableUserId: referee.stableUserId,
-		refereeUsername: referee.username,
-		referralCode: 'alice',
-		now,
-	})
-	await expect(
-		attributeReferralBeforeFirstPayment({
+	await runEdge(
+		attributeReferralAtSignup({
 			db,
 			refereeStableUserId: referee.stableUserId,
-			referrerInput: 'carol',
-			listPaidInvoices: noPaidInvoices,
+			refereeUsername: referee.username,
+			referralCode: 'alice',
 			now,
 		}),
+	)
+	await expect(
+		runEdge(
+			attributeReferralBeforeFirstPayment({
+				db,
+				refereeStableUserId: referee.stableUserId,
+				referrerInput: 'carol',
+				listPaidInvoices: noPaidInvoices,
+				now,
+			}),
+		),
 	).resolves.toEqual({ outcome: 'rejected', reason: 'already_attributed' })
 	const row = await db
 		.prepare(
@@ -563,13 +592,15 @@ test('billing-page referrer rejects invalid, unknown, self, and same-person refe
 	const referee = await insertUser(db, 'bob', { email: 'bob@gmail.com' })
 	await insertUser(db, 'bobalt', { email: 'b.o.b+alt@gmail.com' })
 	const attempt = (referrerInput: string) =>
-		attributeReferralBeforeFirstPayment({
-			db,
-			refereeStableUserId: referee.stableUserId,
-			referrerInput,
-			listPaidInvoices: noPaidInvoices,
-			now,
-		})
+		runEdge(
+			attributeReferralBeforeFirstPayment({
+				db,
+				refereeStableUserId: referee.stableUserId,
+				referrerInput,
+				listPaidInvoices: noPaidInvoices,
+				now,
+			}),
+		)
 	await expect(attempt('not a name!')).resolves.toEqual({
 		outcome: 'rejected',
 		reason: 'invalid_code',
@@ -601,13 +632,15 @@ test('billing-page referrer is refused once the person has paid', async () => {
 		.bind(now.toISOString(), marked.stableUserId)
 		.run()
 	await expect(
-		attributeReferralBeforeFirstPayment({
-			db,
-			refereeStableUserId: marked.stableUserId,
-			referrerInput: 'alice',
-			listPaidInvoices: noPaidInvoices,
-			now,
-		}),
+		runEdge(
+			attributeReferralBeforeFirstPayment({
+				db,
+				refereeStableUserId: marked.stableUserId,
+				referrerInput: 'alice',
+				listPaidInvoices: noPaidInvoices,
+				now,
+			}),
+		),
 	).resolves.toEqual({ outcome: 'rejected', reason: 'already_paid' })
 
 	const stripePaid = await insertUser(db, 'dana')
@@ -628,32 +661,38 @@ test('billing-page referrer is refused once the person has paid', async () => {
 		hasMore: false,
 	}))
 	await expect(
-		attributeReferralBeforeFirstPayment({
-			db,
-			refereeStableUserId: stripePaid.stableUserId,
-			referrerInput: 'alice',
-			listPaidInvoices,
-			now,
-		}),
+		runEdge(
+			attributeReferralBeforeFirstPayment({
+				db,
+				refereeStableUserId: stripePaid.stableUserId,
+				referrerInput: 'alice',
+				listPaidInvoices,
+				now,
+			}),
+		),
 	).resolves.toEqual({ outcome: 'rejected', reason: 'already_paid' })
 	expect(listPaidInvoices).toHaveBeenCalledWith('cus_dana')
 
 	await expect(
-		personHasPaidKodyInvoice({
-			db,
-			stableUserId: stripePaid.stableUserId,
-			listPaidInvoices: async () => ({
-				invoices: [{ id: 'in_zero', status: 'paid', amount_paid: 0 }],
-				hasMore: false,
+		runEdge(
+			personHasPaidKodyInvoice({
+				db,
+				stableUserId: stripePaid.stableUserId,
+				listPaidInvoices: async () => ({
+					invoices: [{ id: 'in_zero', status: 'paid', amount_paid: 0 }],
+					hasMore: false,
+				}),
 			}),
-		}),
+		),
 	).resolves.toBe(false)
 	await expect(
-		personHasPaidKodyInvoice({
-			db,
-			stableUserId: stripePaid.stableUserId,
-			listPaidInvoices: async () => ({ invoices: [], hasMore: true }),
-		}),
+		runEdge(
+			personHasPaidKodyInvoice({
+				db,
+				stableUserId: stripePaid.stableUserId,
+				listPaidInvoices: async () => ({ invoices: [], hasMore: true }),
+			}),
+		),
 	).resolves.toBe(true)
 })
 
@@ -683,13 +722,15 @@ test('billing-page referrer counts payments on orgs the person owns', async () =
 		.bind(referee.stableUserId, now.toISOString())
 		.run()
 	await expect(
-		attributeReferralBeforeFirstPayment({
-			db,
-			refereeStableUserId: referee.stableUserId,
-			referrerInput: 'alice',
-			listPaidInvoices: noPaidInvoices,
-			now,
-		}),
+		runEdge(
+			attributeReferralBeforeFirstPayment({
+				db,
+				refereeStableUserId: referee.stableUserId,
+				referrerInput: 'alice',
+				listPaidInvoices: noPaidInvoices,
+				now,
+			}),
+		),
 	).resolves.toEqual({ outcome: 'rejected', reason: 'already_paid' })
 })
 
@@ -702,19 +743,21 @@ test('billing-page referrer insert loses to an invoice paid mid-request', async 
 		.bind(referee.stableUserId)
 		.run()
 	await expect(
-		attributeReferralBeforeFirstPayment({
-			db,
-			refereeStableUserId: referee.stableUserId,
-			referrerInput: 'alice',
-			listPaidInvoices: async () => {
-				await db
-					.prepare(`UPDATE orgs SET referral_first_paid_at = ? WHERE id = ?`)
-					.bind(now.toISOString(), referee.stableUserId)
-					.run()
-				return { invoices: [], hasMore: false }
-			},
-			now,
-		}),
+		runEdge(
+			attributeReferralBeforeFirstPayment({
+				db,
+				refereeStableUserId: referee.stableUserId,
+				referrerInput: 'alice',
+				listPaidInvoices: async () => {
+					await db
+						.prepare(`UPDATE orgs SET referral_first_paid_at = ? WHERE id = ?`)
+						.bind(now.toISOString(), referee.stableUserId)
+						.run()
+					return { invoices: [], hasMore: false }
+				},
+				now,
+			}),
+		),
 	).resolves.toEqual({ outcome: 'rejected', reason: 'already_paid' })
 	const count = await db
 		.prepare(`SELECT COUNT(*) AS total FROM referrals`)
@@ -727,14 +770,16 @@ test('billing summary reports the Referred by state', async () => {
 	await insertUser(db, 'alice')
 	const referee = await insertUser(db, 'bob')
 	const summary = (personHasPaid?: () => Promise<boolean>) =>
-		loadReferralProgramSummary({
-			db,
-			orgId: referee.stableUserId,
-			handle: referee.username,
-			origin: 'https://kody.codes',
-			referee: { stableUserId: referee.stableUserId, personHasPaid },
-			now,
-		}).then((result) => result.referredBy)
+		runEdge(
+			loadReferralProgramSummary({
+				db,
+				orgId: referee.stableUserId,
+				handle: referee.username,
+				origin: 'https://kody.codes',
+				referee: { stableUserId: referee.stableUserId, personHasPaid },
+				now,
+			}),
+		).then((result) => result.referredBy)
 	await expect(summary(async () => false)).resolves.toEqual({ state: 'open' })
 	await expect(summary(async () => true)).resolves.toEqual({ state: 'closed' })
 	await expect(summary()).resolves.toEqual({ state: 'closed' })
@@ -748,13 +793,15 @@ test('billing summary reports the Referred by state', async () => {
 		'referral_referred_by_state_failed',
 		{ message: 'stripe down' },
 	)
-	await attributeReferralBeforeFirstPayment({
-		db,
-		refereeStableUserId: referee.stableUserId,
-		referrerInput: 'alice',
-		listPaidInvoices: noPaidInvoices,
-		now,
-	})
+	await runEdge(
+		attributeReferralBeforeFirstPayment({
+			db,
+			refereeStableUserId: referee.stableUserId,
+			referrerInput: 'alice',
+			listPaidInvoices: noPaidInvoices,
+			now,
+		}),
+	)
 	await expect(summary(async () => true)).resolves.toEqual({
 		state: 'attributed',
 		referrerHandle: 'alice',
@@ -783,33 +830,39 @@ test('billing-page referrer is only open within 72 hours of signup', async () =>
 	const attributedOutside = await insertUser(db, 'fran', {
 		createdAt: new Date(now.getTime() - 100 * hour).toISOString(),
 	})
-	await attributeReferralAtSignup({
-		db,
-		refereeStableUserId: attributedOutside.stableUserId,
-		refereeUsername: attributedOutside.username,
-		referralCode: 'carol',
-		now,
-	})
+	await runEdge(
+		attributeReferralAtSignup({
+			db,
+			refereeStableUserId: attributedOutside.stableUserId,
+			refereeUsername: attributedOutside.username,
+			referralCode: 'carol',
+			now,
+		}),
+	)
 	const attempt = (user: TestUser) =>
-		attributeReferralBeforeFirstPayment({
-			db,
-			refereeStableUserId: user.stableUserId,
-			referrerInput: 'alice',
-			listPaidInvoices: noPaidInvoices,
-			now,
-		})
+		runEdge(
+			attributeReferralBeforeFirstPayment({
+				db,
+				refereeStableUserId: user.stableUserId,
+				referrerInput: 'alice',
+				listPaidInvoices: noPaidInvoices,
+				now,
+			}),
+		)
 	const referredBy = (user: TestUser) =>
-		loadReferralProgramSummary({
-			db,
-			orgId: user.stableUserId,
-			handle: user.username,
-			origin: 'https://kody.codes',
-			referee: {
-				stableUserId: user.stableUserId,
-				personHasPaid: async () => false,
-			},
-			now,
-		}).then((result) => result.referredBy)
+		runEdge(
+			loadReferralProgramSummary({
+				db,
+				orgId: user.stableUserId,
+				handle: user.username,
+				origin: 'https://kody.codes',
+				referee: {
+					stableUserId: user.stableUserId,
+					personHasPaid: async () => false,
+				},
+				now,
+			}),
+		).then((result) => result.referredBy)
 
 	await expect(referredBy(inside)).resolves.toEqual({ state: 'open' })
 	await expect(referredBy(outside)).resolves.toEqual({ state: 'closed' })
@@ -896,13 +949,15 @@ test('an org referral link credits that org, not the sharer’s personal account
 	expect(await creditExpiry(db, bob)).toBe(firstCreditExpiresAt)
 	expect(await creditExpiry(db, alice)).toBeNull()
 
-	const orgSummary = await loadReferralProgramSummary({
-		db,
-		orgId: acme,
-		handle: 'acme',
-		origin: 'https://kody.codes',
-		now,
-	})
+	const orgSummary = await runEdge(
+		loadReferralProgramSummary({
+			db,
+			orgId: acme,
+			handle: 'acme',
+			origin: 'https://kody.codes',
+			now,
+		}),
+	)
 	expect(orgSummary).toMatchObject({
 		shareUrl: 'https://kody.codes/?ref=acme',
 		rewardedCount: 1,
@@ -912,13 +967,15 @@ test('an org referral link credits that org, not the sharer’s personal account
 		referredBy: { state: 'closed' },
 		referrals: [{ refereeUsername: 'bob', status: 'rewarded' }],
 	})
-	const personalSummary = await loadReferralProgramSummary({
-		db,
-		orgId: alice.stableUserId,
-		handle: alice.username,
-		origin: 'https://kody.codes',
-		now,
-	})
+	const personalSummary = await runEdge(
+		loadReferralProgramSummary({
+			db,
+			orgId: alice.stableUserId,
+			handle: alice.username,
+			origin: 'https://kody.codes',
+			now,
+		}),
+	)
 	expect(personalSummary).toMatchObject({
 		shareUrl: 'https://kody.codes/?ref=alice',
 		rewardedCount: 0,
@@ -936,13 +993,15 @@ test('a Free user can add an org as referrer after signup, but not an org they b
 	])
 	const bob = await insertUser(db, 'bob')
 	const attempt = (user: TestUser, referrerInput: string) =>
-		attributeReferralBeforeFirstPayment({
-			db,
-			refereeStableUserId: user.stableUserId,
-			referrerInput,
-			listPaidInvoices: async () => ({ invoices: [], hasMore: false }),
-			now,
-		})
+		runEdge(
+			attributeReferralBeforeFirstPayment({
+				db,
+				refereeStableUserId: user.stableUserId,
+				referrerInput,
+				listPaidInvoices: async () => ({ invoices: [], hasMore: false }),
+				now,
+			}),
+		)
 
 	await expect(attempt(carol, '@acme')).resolves.toEqual({
 		outcome: 'rejected',
@@ -952,17 +1011,19 @@ test('a Free user can add an org as referrer after signup, but not an org they b
 		outcome: 'attributed',
 		referrerHandle: 'acme',
 	})
-	const summary = await loadReferralProgramSummary({
-		db,
-		orgId: bob.stableUserId,
-		handle: bob.username,
-		origin: 'https://kody.codes',
-		referee: {
-			stableUserId: bob.stableUserId,
-			personHasPaid: async () => false,
-		},
-		now,
-	})
+	const summary = await runEdge(
+		loadReferralProgramSummary({
+			db,
+			orgId: bob.stableUserId,
+			handle: bob.username,
+			origin: 'https://kody.codes',
+			referee: {
+				stableUserId: bob.stableUserId,
+				personHasPaid: async () => false,
+			},
+			now,
+		}),
+	)
 	expect(summary.referredBy).toEqual({
 		state: 'attributed',
 		referrerHandle: 'acme',
@@ -987,11 +1048,13 @@ test('org referrals reject members at payment time and wait for a verified owner
 		.bind(now.toISOString(), owner.stableUserId)
 		.run()
 	await expect(
-		maybeRewardHeldReferralAfterEmailVerified({
-			db,
-			stableUserId: owner.stableUserId,
-			now,
-		}),
+		runEdge(
+			maybeRewardHeldReferralAfterEmailVerified({
+				db,
+				stableUserId: owner.stableUserId,
+				now,
+			}),
+		),
 	).resolves.toEqual({ outcome: 'rewarded' })
 	expect(await orgCreditExpiry(db, beta)).toBe(firstCreditExpiresAt)
 	expect(await creditExpiry(db, erin)).toBe(firstCreditExpiresAt)
@@ -1044,13 +1107,15 @@ test('personal links credit the personal org when its id differs from the person
 		outcome: 'rewarded',
 	})
 	expect(await orgCreditExpiry(db, personalOrgId)).toBe(firstCreditExpiresAt)
-	const summary = await loadReferralProgramSummary({
-		db,
-		orgId: personalOrgId,
-		handle: 'distinct',
-		origin: 'https://kody.codes',
-		now,
-	})
+	const summary = await runEdge(
+		loadReferralProgramSummary({
+			db,
+			orgId: personalOrgId,
+			handle: 'distinct',
+			origin: 'https://kody.codes',
+			now,
+		}),
+	)
 	expect(summary).toMatchObject({
 		shareUrl: 'https://kody.codes/?ref=distinct',
 		rewardedCount: 1,

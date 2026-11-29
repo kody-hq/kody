@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { afterEach, expect, test, vi } from 'vitest'
 import { ensureCommunityFlowSchema } from '#worker/community/community-flow-test-schema.ts'
@@ -30,9 +31,9 @@ afterEach(() => {
 })
 
 async function ensureSchema() {
-	await ensureEntitlementTestSchema(env.APP_DB)
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
 	await ensureOrgsTestSchema(env.APP_DB)
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
 	await ensureCommunityFlowSchema(env.APP_DB)
 	await env.APP_DB.prepare(
 		`CREATE TABLE IF NOT EXISTS api_tokens (
@@ -263,7 +264,9 @@ test('aggregateConnectionUsageDaily rewrites yesterday and today, drops rows gon
 			units: 9,
 		},
 	])
-	expect(await aggregateConnectionUsageDaily(credentialedEnv, now)).toEqual({
+	expect(
+		await runEdge(aggregateConnectionUsageDaily(credentialedEnv, now)),
+	).toEqual({
 		skipped: false,
 		upserted: 3,
 		deleted: 1,
@@ -336,7 +339,9 @@ test('aggregateConnectionUsageDaily rewrites yesterday and today, drops rows gon
 			units: 1,
 		},
 	])
-	expect(await aggregateConnectionUsageDaily(credentialedEnv, now)).toEqual({
+	expect(
+		await runEdge(aggregateConnectionUsageDaily(credentialedEnv, now)),
+	).toEqual({
 		skipped: false,
 		upserted: 1,
 		deleted: 0,
@@ -345,7 +350,7 @@ test('aggregateConnectionUsageDaily rewrites yesterday and today, drops rows gon
 
 	// An empty result looks like ingestion lag; stored rows stay.
 	stubAnalytics([])
-	await aggregateConnectionUsageDaily(credentialedEnv, now)
+	await runEdge(aggregateConnectionUsageDaily(credentialedEnv, now))
 	expect(await listStoredRows(orgId)).toHaveLength(4)
 })
 
@@ -355,16 +360,18 @@ test('recordUsage without Analytics Engine adds units to the connection row', as
 	const { orgId } = await seedTeamOrg()
 	const connectionKey = `api-token:${personId}:tok_1`
 	for (const eventType of ['execute', 'execute', 'job_run'] as const) {
-		await recordUsage(
-			{ APP_DB: env.APP_DB },
-			{
-				userId: orgId,
-				eventType,
-				outcome: 'success',
-				packageId: 'pkg-9',
-				connectionKey,
-				timestamp: '2026-10-07T09:00:00.000Z',
-			},
+		await runEdge(
+			recordUsage(
+				{ APP_DB: env.APP_DB },
+				{
+					userId: orgId,
+					eventType,
+					outcome: 'success',
+					packageId: 'pkg-9',
+					connectionKey,
+					timestamp: '2026-10-07T09:00:00.000Z',
+				},
+			),
 		)
 	}
 	expect(await listStoredRows(orgId)).toEqual([
@@ -496,15 +503,17 @@ const counts = (executeCalls: number, workerLoads = 0, runs = 0) => ({
 test('members see only their own connections, never teammates or Automation', async () => {
 	const { viewer, orgId, slug, pollerId, client, viewerTokenId } =
 		await seedTeamUsage()
-	const usage = await loadConnectionUsage({
-		env: envWithoutJobsService,
-		orgId,
-		orgSlug: slug,
-		viewerPersonId: viewer.personId,
-		includeOrgWide: false,
-		canSeePackage: () => true,
-		now,
-	})
+	const usage = await runEdge(
+		loadConnectionUsage({
+			env: envWithoutJobsService,
+			orgId,
+			orgSlug: slug,
+			viewerPersonId: viewer.personId,
+			includeOrgWide: false,
+			canSeePackage: () => true,
+			now,
+		}),
+	)
 	expect(usage.windows).toEqual({
 		today: { startDay: '2026-10-07', endDay: '2026-10-07' },
 		capWeek: { startDay: '2026-10-05', endDay: '2026-10-07' },
@@ -580,15 +589,17 @@ test('members see only their own connections, never teammates or Automation', as
 test('team packages the viewer cannot see keep their units but not their name', async () => {
 	const { viewer, orgId, slug, pollerId } = await seedTeamUsage()
 	async function pollerCaller(canSee: boolean) {
-		const usage = await loadConnectionUsage({
-			env: envWithoutJobsService,
-			orgId,
-			orgSlug: slug,
-			viewerPersonId: viewer.personId,
-			includeOrgWide: false,
-			canSeePackage: (packageId) => canSee || packageId !== pollerId,
-			now,
-		})
+		const usage = await runEdge(
+			loadConnectionUsage({
+				env: envWithoutJobsService,
+				orgId,
+				orgSlug: slug,
+				viewerPersonId: viewer.personId,
+				includeOrgWide: false,
+				canSeePackage: (packageId) => canSee || packageId !== pollerId,
+				now,
+			}),
+		)
 		return usage.connections[0]?.callers.find(
 			(caller) => caller.packageId === pollerId,
 		)
@@ -609,15 +620,17 @@ test('team packages the viewer cannot see keep their units but not their name', 
 test('billing readers also see Automation, teammates by username only, and untracked units', async () => {
 	const { viewer, teammate, orgId, slug, jobId, viewerTokenId } =
 		await seedTeamUsage()
-	const usage = await loadConnectionUsage({
-		env: envWithoutJobsService,
-		orgId,
-		orgSlug: slug,
-		viewerPersonId: viewer.personId,
-		includeOrgWide: true,
-		canSeePackage: () => true,
-		now,
-	})
+	const usage = await runEdge(
+		loadConnectionUsage({
+			env: envWithoutJobsService,
+			orgId,
+			orgSlug: slug,
+			viewerPersonId: viewer.personId,
+			includeOrgWide: true,
+			canSeePackage: () => true,
+			now,
+		}),
+	)
 	expect(usage.connections.map((entry) => entry.id)).toEqual([
 		'mcp-oauth:https://bot.example/client.json',
 		`api-token:${viewerTokenId}`,
@@ -658,15 +671,17 @@ test('billing readers also see Automation, teammates by username only, and untra
 test('connection usage never reads another org', async () => {
 	const { viewer } = await seedTeamUsage()
 	const other = await seedTeamOrg()
-	const usage = await loadConnectionUsage({
-		env: envWithoutJobsService,
-		orgId: other.orgId,
-		orgSlug: other.slug,
-		viewerPersonId: viewer.personId,
-		includeOrgWide: true,
-		canSeePackage: () => true,
-		now,
-	})
+	const usage = await runEdge(
+		loadConnectionUsage({
+			env: envWithoutJobsService,
+			orgId: other.orgId,
+			orgSlug: other.slug,
+			viewerPersonId: viewer.personId,
+			includeOrgWide: true,
+			canSeePackage: () => true,
+			now,
+		}),
+	)
 	expect(usage.connections).toEqual([])
 	expect(usage.automations).toEqual([])
 	expect(usage.people).toEqual([])

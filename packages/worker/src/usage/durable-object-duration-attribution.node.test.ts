@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi, type Mock } from 'vitest'
 import { toAdminMeasuredDurableObjectDuration } from '#universal/durable-object-duration.ts'
@@ -124,7 +125,7 @@ test('owner map covers user-named, bucket, repo-session, and realtime objects', 
 		],
 		apps: [{ user_id: ownerIdFromStored('user-a'), id: 'pkg-1' }],
 	})
-	const owners = await buildDurableObjectOwnerMap(env)
+	const owners = await runEdge(buildDurableObjectOwnerMap(env))
 	expect(owners.get('hub:user-a')).toEqual({
 		userId: ownerIdFromStored('user-a'),
 		doClass: 'McpClientHub',
@@ -149,7 +150,7 @@ test('owner map names Durable Objects for a team org with no users row', async (
 		users: [],
 		orgs: ['org-team'],
 	})
-	const owners = await buildDurableObjectOwnerMap(env)
+	const owners = await runEdge(buildDurableObjectOwnerMap(env))
 	expect(owners.get('hub:org-team')).toEqual({
 		userId: ownerIdFromStored('org-team'),
 		doClass: 'McpClientHub',
@@ -222,10 +223,12 @@ test('the lane upserts days with analytics and skips lagging empty days', async 
 			])
 		}),
 	)
-	const result = await runDurableObjectDurationAttribution({
-		env,
-		now: new Date('2026-09-27T03:20:00.000Z'),
-	})
+	const result = await runEdge(
+		runDurableObjectDurationAttribution({
+			env,
+			now: new Date('2026-09-27T03:20:00.000Z'),
+		}),
+	)
 	expect(result).toMatchObject({
 		status: 'completed',
 		days: [
@@ -301,11 +304,13 @@ test('the lane writes only changed rows in bounded multi-row batches', async () 
 			])
 		}),
 	)
-	await runDurableObjectDurationAttribution({
-		env,
-		now: new Date('2026-09-27T03:20:00.000Z'),
-		batchPauseMs: 0,
-	})
+	await runEdge(
+		runDurableObjectDurationAttribution({
+			env,
+			now: new Date('2026-09-27T03:20:00.000Z'),
+			batchPauseMs: 0,
+		}),
+	)
 	const statements = batches.flat()
 	const upserts = statements.filter(({ sql }) =>
 		sql.includes('INSERT INTO durable_object_duration_daily'),
@@ -340,9 +345,11 @@ test('the lane writes only changed rows in bounded multi-row batches', async () 
 
 test('the lane skips without credentials and surfaces analytics errors', async () => {
 	await expect(
-		runDurableObjectDurationAttribution({
-			env: createEnv({ credentials: false }).env,
-		}),
+		runEdge(
+			runDurableObjectDurationAttribution({
+				env: createEnv({ credentials: false }).env,
+			}),
+		),
 	).resolves.toEqual({ status: 'skipped', reason: 'missing_credentials' })
 
 	using _fetch = stubFetch(
@@ -354,16 +361,16 @@ test('the lane skips without credentials and surfaces analytics errors', async (
 		),
 	)
 	await expect(
-		runDurableObjectDurationAttribution({ env: createEnv({}).env }),
+		runEdge(runDurableObjectDurationAttribution({ env: createEnv({}).env })),
 	).rejects.toThrow('not authorized')
 })
 
 test('a response without the account fails instead of zeroing the day', async () => {
 	using _fetch = stubFetch(vi.fn(async () => analyticsResponse([])))
 	const { env, batches } = createEnv({ users: ['user-a'] })
-	await expect(runDurableObjectDurationAttribution({ env })).rejects.toThrow(
-		'no account',
-	)
+	await expect(
+		runEdge(runDurableObjectDurationAttribution({ env })),
+	).rejects.toThrow('no account')
 	expect(batches).toHaveLength(0)
 })
 

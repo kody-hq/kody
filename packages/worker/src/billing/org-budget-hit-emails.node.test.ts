@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
@@ -133,28 +134,32 @@ test('sendBudgetHitEmail claims once per org actor per UTC month', async () => {
 
 	vi.mocked(sendCloudflareEmail).mockClear()
 	expect(
-		await sendBudgetHitEmail({
-			env,
-			db,
-			orgId,
-			details,
-			actorUserId: owner,
-			now,
-		}),
+		await runEdge(
+			sendBudgetHitEmail({
+				env,
+				db,
+				orgId,
+				details,
+				actorUserId: owner,
+				now,
+			}),
+		),
 	).toBe(1)
 	expect(sendCloudflareEmail).toHaveBeenCalledOnce()
 	expect(store.get(key)).toBe(now.toISOString())
 
 	vi.mocked(sendCloudflareEmail).mockClear()
 	expect(
-		await sendBudgetHitEmail({
-			env,
-			db,
-			orgId,
-			details,
-			actorUserId: owner,
-			now,
-		}),
+		await runEdge(
+			sendBudgetHitEmail({
+				env,
+				db,
+				orgId,
+				details,
+				actorUserId: owner,
+				now,
+			}),
+		),
 	).toBe(0)
 	expect(sendCloudflareEmail).not.toHaveBeenCalled()
 })
@@ -202,20 +207,22 @@ test('sendBudgetHitEmail fail-open still sends when claim put fails', async () =
 
 	vi.mocked(sendCloudflareEmail).mockClear()
 	expect(
-		await sendBudgetHitEmail({
-			env: baseEnv(kv),
-			db,
-			orgId,
-			details: {
-				code: 'org_budget_limit_exceeded',
-				kind: 'automation',
-				orgSlug: 'acme',
-				spentMicroUsd: 1,
-				budgetMicroUsd: 1,
-			},
-			actorUserId: null,
-			now,
-		}),
+		await runEdge(
+			sendBudgetHitEmail({
+				env: baseEnv(kv),
+				db,
+				orgId,
+				details: {
+					code: 'org_budget_limit_exceeded',
+					kind: 'automation',
+					orgSlug: 'acme',
+					spentMicroUsd: 1,
+					budgetMicroUsd: 1,
+				},
+				actorUserId: null,
+				now,
+			}),
+		),
 	).toBe(1)
 	expect(sendCloudflareEmail).toHaveBeenCalledOnce()
 	expect(consoleWarn).toHaveBeenCalledWith(

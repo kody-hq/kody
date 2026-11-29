@@ -6,6 +6,13 @@
  * link cannot start checkout for the wrong person or organization. No
  * Stripe Checkout Session exists until the person confirms on the link page.
  */
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
 import {
@@ -111,16 +118,21 @@ export function checkoutLinkPath(input: {
  * caller's credential cannot act for that organization (an agent connection
  * belongs to one organization).
  */
-export async function resolveBillingOrgAccess(input: {
+export const resolveBillingOrgAccess = Effect.fn(
+	'checkout-link.resolveBillingOrgAccess',
+)(function* (input: {
 	env: Env
 	userId: string
 	requestForOrg: (binding: OrgBinding) => RequestContext | null
 	org: unknown
-}): Promise<BillingOrgAccess> {
+}): Effect.fn.Return<BillingOrgAccess, unknown> {
 	const { env } = input
 	const slug = normalizeOrgSlug(input.org)
 	const binding = /^[a-z0-9_-]+$/.test(slug)
-		? await loadOrgBindingForSlug(env.APP_DB, input.userId, slug)
+		? yield* legacy(
+				'checkout-link.resolveBillingOrgAccess.loadOrgBindingForSlug',
+				() => loadOrgBindingForSlug(env.APP_DB, input.userId, slug),
+			)
 		: null
 	// An outside collaborator (a grant, no membership) is not told the
 	// organization exists.
@@ -129,20 +141,33 @@ export async function resolveBillingOrgAccess(input: {
 	}
 	const request = input.requestForOrg(binding)
 	if (!request) return { ok: false, reason: checkoutLinkReasons.otherOrg(slug) }
-	try {
-		await authorize({ env, request }, 'billing:write')
-	} catch (error) {
-		if (!(error instanceof AuthorizationError)) throw error
-		return {
-			ok: false,
-			reason:
-				error.code === 'missing_permission'
-					? checkoutLinkReasons.noBillingAccess(slug)
-					: checkoutLinkReasons.credentialScope(slug),
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				yield* legacy('checkout-link.resolveBillingOrgAccess.authorize', () =>
+					authorize({ env, request }, 'billing:write'),
+				)
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			if (!(error instanceof AuthorizationError))
+				return yield* Effect.fail(error)
+			return {
+				ok: false,
+				reason:
+					error.code === 'missing_permission'
+						? checkoutLinkReasons.noBillingAccess(slug)
+						: checkoutLinkReasons.credentialScope(slug),
+			}
 		}
 	}
 	return { ok: true, binding, slug }
-}
+})
 
 /**
  * Whether `userId` may start Pro checkout for the organization, and whether
@@ -150,7 +175,9 @@ export async function resolveBillingOrgAccess(input: {
  * interval goes) only picks the billing interval: the sale price is applied
  * at checkout by the same rules with or without it.
  */
-export async function evaluateCheckoutLink(input: {
+export const evaluateCheckoutLink = Effect.fn(
+	'checkout-link.evaluateCheckoutLink',
+)(function* (input: {
 	env: Env
 	userId: string
 	requestForOrg: (binding: OrgBinding) => RequestContext | null
@@ -160,7 +187,7 @@ export async function evaluateCheckoutLink(input: {
 	promoCode?: unknown
 	baseUrl: string
 	now: Date
-}): Promise<CheckoutLinkDecision> {
+}): Effect.fn.Return<CheckoutLinkDecision, unknown> {
 	const { env, now } = input
 	if (input.plan !== checkoutLinkPlan) {
 		return { ok: false, reason: checkoutLinkReasons.plan }
@@ -180,18 +207,22 @@ export async function evaluateCheckoutLink(input: {
 		typeof input.promoCode === 'string' && input.promoCode.trim()
 			? input.promoCode.trim()
 			: intervalCode
-	const access = await resolveBillingOrgAccess(input)
+	const access = yield* resolveBillingOrgAccess(input)
 	if (!access.ok) return access
 	const { binding, slug } = access
 	if (!isBillingConfigured(env)) {
 		return { ok: false, reason: checkoutLinkReasons.notConfigured }
 	}
-	const row = await env.APP_DB.prepare(
-		`SELECT slug, display_name, ${userEntitlementColumnsSql()} FROM orgs
+	const row = yield* d1('checkout-link.evaluateCheckoutLink.first', () =>
+		env.APP_DB.prepare(
+			`SELECT slug, display_name, ${userEntitlementColumnsSql()} FROM orgs
 		 WHERE id = ? AND deleted_at IS NULL`,
+		)
+			.bind(binding.org.id)
+			.first<
+				UserEntitlementRow & { slug: string; display_name: string | null }
+			>(),
 	)
-		.bind(binding.org.id)
-		.first<UserEntitlementRow & { slug: string; display_name: string | null }>()
 	if (!row) return { ok: false, reason: checkoutLinkReasons.unknownOrg(slug) }
 	// `stripe_plan` is the stored result of the subscription filter checkout
 	// runs live against Stripe when the person confirms.
@@ -209,19 +240,26 @@ export async function evaluateCheckoutLink(input: {
 	// after 2026-12-04); see its README. Every code is then unknown and
 	// `offer` is always null.
 	const codeInterval = code
-		? await resolveBlackFridayCodeInterval({ env, code, now })
+		? yield* legacy(
+				'checkout-link.evaluateCheckoutLink.resolveBlackFridayCodeInterval',
+				() => resolveBlackFridayCodeInterval({ env, code, now }),
+			)
 		: null
 	const interval = codeInterval ?? givenInterval ?? 'month'
 	if (!getPriceIdForPlan(env, checkoutLinkPlan, interval)) {
 		return { ok: false, reason: checkoutLinkReasons.notConfigured }
 	}
-	const offer = await loadBlackFridayCheckoutOffer({
-		db: env.APP_DB,
-		userId: input.userId,
-		orgId: binding.org.id,
-		interval,
-		now,
-	})
+	const offer = yield* legacy(
+		'checkout-link.evaluateCheckoutLink.loadBlackFridayCheckoutOffer',
+		() =>
+			loadBlackFridayCheckoutOffer({
+				db: env.APP_DB,
+				userId: input.userId,
+				orgId: binding.org.id,
+				interval,
+				now,
+			}),
+	)
 	return {
 		ok: true,
 		org: {
@@ -234,7 +272,7 @@ export async function evaluateCheckoutLink(input: {
 		offer,
 		codeNote: code && !codeInterval ? checkoutLinkReasons.codeNotApplied : null,
 	}
-}
+})
 
 /** The check for a signed-in person on the website, as that person. */
 export function evaluateCheckoutLinkForSession(input: {

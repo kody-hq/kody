@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -66,14 +67,16 @@ test('assertWithinOrgBudget skips the gate only when the org row is missing', as
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = createD1FromSqlite(sqlite)
 	await expect(
-		assertWithinOrgBudget({
-			db,
-			env: {} as never,
-			orgId: ownerIdFromStored('missing-org'),
-			actorUserId: 'person-1',
-			automationSource: null,
-			estimatedDeltaMicroUsd: 1,
-		}),
+		runEdge(
+			assertWithinOrgBudget({
+				db,
+				env: {} as never,
+				orgId: ownerIdFromStored('missing-org'),
+				actorUserId: 'person-1',
+				automationSource: null,
+				estimatedDeltaMicroUsd: 1,
+			}),
+		),
 	).resolves.toBeUndefined()
 })
 
@@ -84,13 +87,15 @@ test('assertWithinOrgBudget fails closed when the org lookup errors', async () =
 		},
 	} as unknown as D1Database
 	await expect(
-		assertWithinOrgBudget({
-			db,
-			env: {} as never,
-			orgId: ownerIdFromStored('org-1'),
-			actorUserId: 'person-1',
-			automationSource: null,
-			estimatedDeltaMicroUsd: 1,
-		}),
+		runEdge(
+			assertWithinOrgBudget({
+				db,
+				env: {} as never,
+				orgId: ownerIdFromStored('org-1'),
+				actorUserId: 'person-1',
+				automationSource: null,
+				estimatedDeltaMicroUsd: 1,
+			}),
+		),
 	).rejects.toThrow('D1 unavailable')
 })

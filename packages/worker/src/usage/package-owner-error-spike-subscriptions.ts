@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import {
@@ -13,24 +15,30 @@ const packageOwnerErrorSpikeSubscriptionActorTokenId =
  * Best-effort: the owner email is the primary signal; a missed invoke is
  * logged rather than failing the hourly sweep.
  */
-export async function dispatchPackageOwnerErrorSpikeSubscriptionEvent(input: {
+export const dispatchPackageOwnerErrorSpikeSubscriptionEvent = Effect.fn(
+	'package-owner-error-spike-subscriptions.dispatchPackageOwnerErrorSpikeSubscriptionEvent',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'>
 	event: PackageOwnerErrorSpikeEvent
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const baseUrl = getAppBaseUrl({ env: input.env })
-	return await dispatchAdminPackageSubscriptionEvent({
-		env: input.env,
-		baseUrl,
-		topic: input.event.event,
-		getParams: () => input.event as Record<string, unknown>,
-		source: 'package-owner-error-spike',
-		buildIdempotencyKey: (savedPackage) =>
-			buildPackageOwnerErrorSpikeIdempotencyKey({
-				event: input.event,
-				packageId: savedPackage.id,
+	return yield* legacy(
+		'package-owner-error-spike-subscriptions.dispatchPackageOwnerErrorSpikeSubscriptionEvent.dispatchAdminPackageSubscriptionEvent',
+		() =>
+			dispatchAdminPackageSubscriptionEvent({
+				env: input.env,
+				baseUrl,
+				topic: input.event.event,
+				getParams: () => input.event as Record<string, unknown>,
+				source: 'package-owner-error-spike',
+				buildIdempotencyKey: (savedPackage) =>
+					buildPackageOwnerErrorSpikeIdempotencyKey({
+						event: input.event,
+						packageId: savedPackage.id,
+					}),
+				actorTokenId: packageOwnerErrorSpikeSubscriptionActorTokenId,
+				waitUntil: input.waitUntil,
 			}),
-		actorTokenId: packageOwnerErrorSpikeSubscriptionActorTokenId,
-		waitUntil: input.waitUntil,
-	})
-}
+	)
+})

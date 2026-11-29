@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	resetIsolateState,
 	settleIsolateState,
@@ -5,6 +6,7 @@ import {
 import { env } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { ensureEmailTestSchema } from '#worker/email/test-schema.ts'
+import { ensureEntitlementTestSchema } from './test-schema.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	calculateUserD1StorageBytes,
@@ -28,6 +30,7 @@ async function seedUser(
 	userId: string,
 	input: { payloadBytes?: number; cursorBefore?: boolean } = {},
 ) {
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
 	await ensureEmailTestSchema(env.APP_DB)
 	await env.APP_DB.prepare(
 		`INSERT INTO users (
@@ -47,10 +50,12 @@ async function seedUser(
 		userId,
 		meter: userMeterRpc({ env, userId: ownerIdFromStored(userId) }),
 		physicalBytes: () =>
-			calculateUserD1StorageBytes({
-				db: env.APP_DB,
-				userId: ownerIdFromStored(userId),
-			}),
+			runEdge(
+				calculateUserD1StorageBytes({
+					db: env.APP_DB,
+					userId: ownerIdFromStored(userId),
+				}),
+			),
 	}
 }
 
@@ -104,21 +109,25 @@ function envWithMeter(meterStub: Record<string, unknown>) {
 }
 
 function reconcileLane(now: string, batchSize: number, laneEnv = env) {
-	return reconcileD1StorageBytes({
-		db: env.APP_DB,
-		env: laneEnv,
-		now: new Date(now),
-		batchSize,
-	})
+	return runEdge(
+		reconcileD1StorageBytes({
+			db: env.APP_DB,
+			env: laneEnv,
+			now: new Date(now),
+			batchSize,
+		}),
+	)
 }
 
 function reconcileUser(userId: string, userEnv = env) {
-	return reconcileUserD1StorageBytes({
-		db: env.APP_DB,
-		env: userEnv,
-		userId: ownerIdFromStored(userId),
-		now: new Date('2026-08-01T01:00:00.000Z'),
-	})
+	return runEdge(
+		reconcileUserD1StorageBytes({
+			db: env.APP_DB,
+			env: userEnv,
+			userId: ownerIdFromStored(userId),
+			now: new Date('2026-08-01T01:00:00.000Z'),
+		}),
+	)
 }
 
 test('D1 storage reconciliation is UserMeter-authoritative and advances the keyset cursor', async () => {
@@ -179,6 +188,7 @@ async function seedOrg(orgId: string, input: { deleted?: boolean } = {}) {
 }
 
 test('reconciliation sweeps team orgs, which have no users row, and skips deleted orgs', async () => {
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
 	await ensureEmailTestSchema(env.APP_DB)
 	const teamOrgId = 'b'.repeat(64)
 	await seedOrg('b'.repeat(63) + 'a', { deleted: true })
@@ -186,10 +196,12 @@ test('reconciliation sweeps team orgs, which have no users row, and skips delete
 	await insertTrackedD1Payload(teamOrgId, 256)
 	await setReconcileCursorBefore(teamOrgId)
 	const teamMeter = userMeterRpc({ env, userId: ownerIdFromStored(teamOrgId) })
-	const expectedBytes = await calculateUserD1StorageBytes({
-		db: env.APP_DB,
-		userId: ownerIdFromStored(teamOrgId),
-	})
+	const expectedBytes = await runEdge(
+		calculateUserD1StorageBytes({
+			db: env.APP_DB,
+			userId: ownerIdFromStored(teamOrgId),
+		}),
+	)
 	expect(expectedBytes).toBeGreaterThan(128)
 
 	await expect(reconcileLane('2026-07-31T02:00:00.000Z', 1)).resolves.toEqual({
@@ -209,10 +221,12 @@ test('reconciliation visits a personal org once even though it has users and org
 	const personal = await seedUser('c'.repeat(64), { cursorBefore: true })
 	await seedOrg(personal.userId)
 
-	const page = await listUsersForD1StorageReconciliation({
-		db: env.APP_DB,
-		limit: 2,
-	})
+	const page = await runEdge(
+		listUsersForD1StorageReconciliation({
+			db: env.APP_DB,
+			limit: 2,
+		}),
+	)
 	expect(page[0]).toEqual({ userId: personal.userId })
 	expect(page[1]?.userId).not.toBe(personal.userId)
 })
@@ -332,18 +346,22 @@ test('lazy per-owner enqueue seeds a cold meter from physical bytes and dedupes 
 		outcome: 'needs_bootstrap',
 	})
 
-	const first = enqueueOwnerD1StorageReconcile({
-		db: env.APP_DB,
-		env,
-		userId: ownerIdFromStored(owner.userId),
-		now: new Date('2026-08-01T03:00:00.000Z'),
-	})
-	const second = enqueueOwnerD1StorageReconcile({
-		db: env.APP_DB,
-		env,
-		userId: ownerIdFromStored(owner.userId),
-		now: new Date('2026-08-01T03:00:00.000Z'),
-	})
+	const first = runEdge(
+		enqueueOwnerD1StorageReconcile({
+			db: env.APP_DB,
+			env,
+			userId: ownerIdFromStored(owner.userId),
+			now: new Date('2026-08-01T03:00:00.000Z'),
+		}),
+	)
+	const second = runEdge(
+		enqueueOwnerD1StorageReconcile({
+			db: env.APP_DB,
+			env,
+			userId: ownerIdFromStored(owner.userId),
+			now: new Date('2026-08-01T03:00:00.000Z'),
+		}),
+	)
 	await Promise.all([first, second])
 	expect(await owner.meter.readStorageBytes()).toMatchObject({
 		outcome: 'ready',
@@ -357,13 +375,15 @@ test('cold storage reserve awaits the lazy per-owner reconcile before adding the
 	const expectedBytes = await owner.physicalBytes()
 	expect(expectedBytes).toBeGreaterThan(128)
 
-	await assertWithinStorageBytesEntitlement({
-		db: env.APP_DB,
-		env,
-		userId: ownerIdFromStored(owner.userId),
-		email: `${owner.userId}@example.test`,
-		requested: 40,
-	})
+	await runEdge(
+		assertWithinStorageBytesEntitlement({
+			db: env.APP_DB,
+			env,
+			userId: ownerIdFromStored(owner.userId),
+			email: `${owner.userId}@example.test`,
+			requested: 40,
+		}),
+	)
 	await settleIsolateState()
 	expect(await owner.meter.readStorageBytes()).toMatchObject({
 		outcome: 'ready',

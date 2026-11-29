@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureUsageRollupsTestSchema } from '#worker/usage/test-schema.ts'
 
@@ -6,9 +8,11 @@ import { ensureUsageRollupsTestSchema } from '#worker/usage/test-schema.ts'
  * come with the shared `users` schema) plus `usage_rollups` for
  * `*.workers.test.ts` suites, which run against an empty local D1.
  */
-export async function ensureCreditWalletTestSchema(db: D1Database) {
-	await ensureEntitlementTestSchema(db)
-	await ensureUsageRollupsTestSchema(db)
+export const ensureCreditWalletTestSchema = Effect.fn(
+	'test-schema.ensureCreditWalletTestSchema',
+)(function* (db: D1Database) {
+	yield* ensureEntitlementTestSchema(db)
+	yield* ensureUsageRollupsTestSchema(db)
 	const statements = [
 		`CREATE TABLE IF NOT EXISTS credit_ledger_entries (
 	id TEXT PRIMARY KEY NOT NULL,
@@ -46,6 +50,8 @@ export async function ensureCreditWalletTestSchema(db: D1Database) {
 		`INSERT OR IGNORE INTO credit_debit_cursor (singleton, position) VALUES (1, '')`,
 	]
 	for (const statement of statements) {
-		await db.prepare(statement).run()
+		yield* d1('test-schema.ensureCreditWalletTestSchema.run', () =>
+			db.prepare(statement).run(),
+		)
 	}
-}
+})

@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import {
+	outboundCause,
+	OutboundCallError,
+	d1,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import {
 	classifyFleetPackageErrorRateConcentrationKind,
@@ -138,13 +144,15 @@ export function foldFleetPackageErrorRateConcentrationRows(
 	}
 }
 
-export async function resolveFleetPackageErrorRateConcentration(input: {
+export const resolveFleetPackageErrorRateConcentration = Effect.fn(
+	'fleet-package-error-rate-concentration.resolveFleetPackageErrorRateConcentration',
+)(function* (input: {
 	env: FleetPackageErrorRateConcentrationQueryEnv
 	dataset: string
 	recentStart: Date
 	recentEnd: Date
 	recentErrors: number
-}): Promise<FleetPackageErrorRateConcentration | null> {
+}): Effect.fn.Return<FleetPackageErrorRateConcentration | null, unknown> {
 	const accountId = input.env.CLOUDFLARE_ACCOUNT_ID?.trim()
 	const apiToken = input.env.CLOUDFLARE_API_TOKEN?.trim()
 	if (!accountId || !apiToken) return null
@@ -152,23 +160,32 @@ export async function resolveFleetPackageErrorRateConcentration(input: {
 	if (windowErrors === 0) return null
 	const baseUrl =
 		input.env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com'
-	let ownerRows: Array<FleetPackageErrorRateConcentrationRow>
-	try {
-		ownerRows =
-			await queryAnalyticsEngineSql<FleetPackageErrorRateConcentrationRow>({
-				accountId,
-				apiToken,
-				baseUrl,
-				query: buildFleetPackageErrorRateConcentrationQuery({
-					dataset: input.dataset,
-					recentStart: input.recentStart,
-					recentEnd: input.recentEnd,
-				}),
-			})
-	} catch (error) {
+	const ownerRowsAttempt = yield* Effect.result(
+		Effect.gen(function* () {
+			return yield* queryAnalyticsEngineSql<FleetPackageErrorRateConcentrationRow>(
+				{
+					accountId,
+					apiToken,
+					baseUrl,
+					query: buildFleetPackageErrorRateConcentrationQuery({
+						dataset: input.dataset,
+						recentStart: input.recentStart,
+						recentEnd: input.recentEnd,
+					}),
+				},
+			)
+		}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+	)
+	if (ownerRowsAttempt._tag === 'Failure') {
+		const error =
+			ownerRowsAttempt.failure instanceof OutboundCallError
+				? outboundCause(ownerRowsAttempt.failure)
+				: ownerRowsAttempt.failure
+
 		console.warn('fleet-package-error-rate-concentration-query-failed', error)
 		return null
 	}
+	const ownerRows = ownerRowsAttempt.success
 	const folded = foldFleetPackageErrorRateConcentrationRows(
 		ownerRows,
 		windowErrors,
@@ -183,7 +200,7 @@ export async function resolveFleetPackageErrorRateConcentration(input: {
 		fleetPackageErrorRateMaxNamedOwners,
 	)
 	if (kind !== 'fleet') {
-		const packageRows = await loadOwnerPackageRows({
+		const packageRows = yield* loadOwnerPackageRows({
 			accountId,
 			apiToken,
 			baseUrl,
@@ -199,14 +216,27 @@ export async function resolveFleetPackageErrorRateConcentration(input: {
 	}
 	let named: FleetPackageErrorRateConcentration['owners'] = []
 	if (kind !== 'fleet') {
-		try {
-			named = await resolveNamedOwners({
-				db: input.env.APP_DB,
-				owners: namedOwners,
-				recentErrors: folded.recentErrors,
-			})
-		} catch (error) {
-			console.warn('fleet-package-error-rate-concentration-names-failed', error)
+		{
+			const attempt = yield* Effect.result(
+				Effect.gen(function* () {
+					named = yield* resolveNamedOwners({
+						db: input.env.APP_DB,
+						owners: namedOwners,
+						recentErrors: folded.recentErrors,
+					})
+				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+			)
+			if (attempt._tag === 'Failure') {
+				const error =
+					attempt.failure instanceof OutboundCallError
+						? outboundCause(attempt.failure)
+						: attempt.failure
+
+				console.warn(
+					'fleet-package-error-rate-concentration-names-failed',
+					error,
+				)
+			}
 		}
 	}
 	return {
@@ -217,7 +247,7 @@ export async function resolveFleetPackageErrorRateConcentration(input: {
 		top_owner_share: folded.topOwnerShare,
 		owners: named,
 	}
-}
+})
 
 export function parseFleetPackageErrorRateConcentration(
 	value: unknown,
@@ -271,18 +301,20 @@ export function parseFleetPackageErrorRateConcentration(
 	}
 }
 
-async function resolveNamedOwners(input: {
+const resolveNamedOwners = Effect.fn(
+	'fleet-package-error-rate-concentration.resolveNamedOwners',
+)(function* (input: {
 	db: D1Database | undefined
 	owners: Array<RankedOwner>
 	recentErrors: number
-}): Promise<FleetPackageErrorRateConcentration['owners']> {
+}): Effect.fn.Return<FleetPackageErrorRateConcentration['owners'], unknown> {
 	if (!input.db || input.owners.length === 0) return []
-	const usernames = await loadUsernames(
+	const usernames = yield* loadUsernames(
 		input.db,
 		input.owners.map((owner) => owner.ownerId),
 	)
 	const packageIds = input.owners.flatMap((owner) => owner.entityIds)
-	const packages = await loadPackageKodyIds(input.db, packageIds)
+	const packages = yield* loadPackageKodyIds(input.db, packageIds)
 	const named: FleetPackageErrorRateConcentration['owners'] = []
 	for (const owner of input.owners) {
 		const username = usernames.get(owner.ownerId)
@@ -298,9 +330,11 @@ async function resolveNamedOwners(input: {
 		})
 	}
 	return named
-}
+})
 
-async function loadOwnerPackageRows(input: {
+const loadOwnerPackageRows = Effect.fn(
+	'fleet-package-error-rate-concentration.loadOwnerPackageRows',
+)(function* (input: {
 	accountId: string
 	apiToken: string
 	baseUrl: string
@@ -316,26 +350,36 @@ async function loadOwnerPackageRows(input: {
 			ownerIds: [ownerId],
 		})
 		if (!query) continue
-		try {
-			rows.push(
-				...(await queryAnalyticsEngineSql<FleetPackageErrorRateConcentrationRow>(
-					{
-						accountId: input.accountId,
-						apiToken: input.apiToken,
-						baseUrl: input.baseUrl,
-						query,
-					},
-				)),
+		{
+			const attempt = yield* Effect.result(
+				Effect.gen(function* () {
+					rows.push(
+						...(yield* queryAnalyticsEngineSql<FleetPackageErrorRateConcentrationRow>(
+							{
+								accountId: input.accountId,
+								apiToken: input.apiToken,
+								baseUrl: input.baseUrl,
+								query,
+							},
+						)),
+					)
+				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
 			)
-		} catch (error) {
-			console.warn(
-				'fleet-package-error-rate-concentration-packages-failed',
-				error,
-			)
+			if (attempt._tag === 'Failure') {
+				const error =
+					attempt.failure instanceof OutboundCallError
+						? outboundCause(attempt.failure)
+						: attempt.failure
+
+				console.warn(
+					'fleet-package-error-rate-concentration-packages-failed',
+					error,
+				)
+			}
 		}
 	}
 	return rows
-}
+})
 
 function attachOwnerPackages(
 	owners: Array<RankedOwner>,
@@ -360,20 +404,26 @@ function attachOwnerPackages(
 	}
 }
 
-async function loadUsernames(db: D1Database, ownerIds: Array<string>) {
+const loadUsernames = Effect.fn(
+	'fleet-package-error-rate-concentration.loadUsernames',
+)(function* (db: D1Database, ownerIds: Array<string>) {
 	const usernames = new Map<string, string>()
 	for (const chunk of chunkArray(ownerIds, maxSqlBindingsPerChunk)) {
 		if (chunk.length === 0) continue
 		const placeholders = chunk.map(() => '?').join(', ')
-		const result = await db
-			.prepare(
-				`SELECT stable_user_id, username
+		const result = yield* d1(
+			'fleet-package-error-rate-concentration.loadUsernames.all',
+			() =>
+				db
+					.prepare(
+						`SELECT stable_user_id, username
 				FROM users
 				WHERE deleting_at IS NULL${andLiveDeletedAtSql()}
 					AND stable_user_id IN (${placeholders})`,
-			)
-			.bind(...chunk)
-			.all<{ stable_user_id: string; username: string }>()
+					)
+					.bind(...chunk)
+					.all<{ stable_user_id: string; username: string }>(),
+		)
 		for (const row of result.results ?? []) {
 			const username = row.username.trim()
 			if (username.length === 0) continue
@@ -381,21 +431,27 @@ async function loadUsernames(db: D1Database, ownerIds: Array<string>) {
 		}
 	}
 	return usernames
-}
+})
 
-async function loadPackageKodyIds(db: D1Database, packageIds: Array<string>) {
+const loadPackageKodyIds = Effect.fn(
+	'fleet-package-error-rate-concentration.loadPackageKodyIds',
+)(function* (db: D1Database, packageIds: Array<string>) {
 	const kodyIds = new Map<string, string>()
 	for (const chunk of chunkArray(packageIds, maxSqlBindingsPerChunk)) {
 		if (chunk.length === 0) continue
 		const placeholders = chunk.map(() => '?').join(', ')
-		const result = await db
-			.prepare(
-				`SELECT id, kody_id
+		const result = yield* d1(
+			'fleet-package-error-rate-concentration.loadPackageKodyIds.all',
+			() =>
+				db
+					.prepare(
+						`SELECT id, kody_id
 				FROM saved_packages
 				WHERE id IN (${placeholders})${andLiveDeletedAtSql()}`,
-			)
-			.bind(...chunk)
-			.all<{ id: string; kody_id: string }>()
+					)
+					.bind(...chunk)
+					.all<{ id: string; kody_id: string }>(),
+		)
 		for (const row of result.results ?? []) {
 			const kodyId = row.kody_id.trim()
 			if (kodyId.length === 0) continue
@@ -403,7 +459,7 @@ async function loadPackageKodyIds(db: D1Database, packageIds: Array<string>) {
 		}
 	}
 	return kodyIds
-}
+})
 
 function concentrationWhereClause(input: {
 	recentStart: Date

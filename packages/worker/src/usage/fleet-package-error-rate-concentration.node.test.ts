@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -79,15 +81,17 @@ const recentWindow = {
 }
 
 function resolveConcentration(db: D1Database, recentErrors: number) {
-	return resolveFleetPackageErrorRateConcentration({
-		env: {
-			APP_DB: db,
-			CLOUDFLARE_ACCOUNT_ID: 'account',
-			CLOUDFLARE_API_TOKEN: 'token',
-		},
-		...recentWindow,
-		recentErrors,
-	})
+	return runEdge(
+		resolveFleetPackageErrorRateConcentration({
+			env: {
+				APP_DB: db,
+				CLOUDFLARE_ACCOUNT_ID: 'account',
+				CLOUDFLARE_API_TOKEN: 'token',
+			},
+			...recentWindow,
+			recentErrors,
+		}),
+	)
 }
 
 const adaAndBea = [
@@ -155,8 +159,8 @@ test('fleet package error-rate concentration classifies, names, and stays identi
 	expect(packageQuery).toContain('GROUP BY user_id, entity_id')
 	expect(packageQuery).toContain('LIMIT 5')
 
-	queryAnalyticsEngineSql.mockImplementation(
-		async (input: { query: string }) =>
+	queryAnalyticsEngineSql.mockImplementation((input: { query: string }) =>
+		Effect.succeed(
 			input.query.includes('GROUP BY user_id, entity_id')
 				? [
 						[jettPackageIds.dji, 40],
@@ -168,6 +172,7 @@ test('fleet package error-rate concentration classifies, names, and stays identi
 						error_count,
 					}))
 				: [{ user_id: ownerIdFromStored('jett-user'), error_count: 90 }],
+		),
 	)
 	const concentration = await resolveConcentration(createConcentrationDb(), 90)
 	expect(concentration).toEqual({
@@ -192,11 +197,13 @@ test('fleet package error-rate concentration classifies, names, and stays identi
 	expect(JSON.stringify(concentration)).not.toContain('jett-user')
 	expect(JSON.stringify(concentration)).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/)
 
-	queryAnalyticsEngineSql.mockImplementation(async () =>
-		['a', 'b', 'c', 'd', 'e'].map((suffix) => ({
-			user_id: `user-${suffix}`,
-			error_count: 20,
-		})),
+	queryAnalyticsEngineSql.mockImplementation(() =>
+		Effect.succeed(
+			['a', 'b', 'c', 'd', 'e'].map((suffix) => ({
+				user_id: `user-${suffix}`,
+				error_count: 20,
+			})),
+		),
 	)
 	expect(
 		await resolveConcentration(
@@ -205,8 +212,8 @@ test('fleet package error-rate concentration classifies, names, and stays identi
 		),
 	).toMatchObject({ kind: 'fleet', owner_count: 5, owners: [] })
 
-	queryAnalyticsEngineSql.mockImplementation(
-		async (input: { query: string }) => {
+	queryAnalyticsEngineSql.mockImplementation((input: { query: string }) =>
+		Effect.sync(() => {
 			if (input.query.includes("blob1 IN ('user-a')")) {
 				return Array.from({ length: 5 }, (_, index) => ({
 					user_id: ownerIdFromStored('user-a'),
@@ -227,7 +234,7 @@ test('fleet package error-rate concentration classifies, names, and stays identi
 				{ user_id: ownerIdFromStored('user-a'), error_count: 50 },
 				{ user_id: ownerIdFromStored('user-b'), error_count: 40 },
 			]
-		},
+		}),
 	)
 	const few = await resolveConcentration(
 		createConcentrationDb({

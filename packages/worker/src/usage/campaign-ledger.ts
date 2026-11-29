@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	isUsageCampaignOrigin,
 	isUsageCampaignState,
@@ -52,24 +54,30 @@ export function campaignRowToPersisted(
 	}
 }
 
-export async function readUsageCampaign(
-	db: D1Database,
-	userId: string,
-): Promise<UsageCampaignRow | null> {
-	const row = await db
-		.prepare(
-			`SELECT user_id, state, entered_at, send_count, last_sent_at,
+export const readUsageCampaign = Effect.fn('campaign-ledger.readUsageCampaign')(
+	function* (
+		db: D1Database,
+		userId: string,
+	): Effect.fn.Return<UsageCampaignRow | null, unknown> {
+		const row = yield* d1('campaign-ledger.readUsageCampaign.first', () =>
+			db
+				.prepare(
+					`SELECT user_id, state, entered_at, send_count, last_sent_at,
 			        last_evaluated_at, origin, cooling_terminal, ever_activated,
 			        first_activated_at, advocate_sent_at,
 			        created_at, updated_at
 			 FROM user_usage_campaigns WHERE user_id = ?`,
+				)
+				.bind(userId)
+				.first<UsageCampaignRow>(),
 		)
-		.bind(userId)
-		.first<UsageCampaignRow>()
-	return row ? parseCampaignRow(row) : null
-}
+		return row ? parseCampaignRow(row) : null
+	},
+)
 
-export async function upsertUsageCampaign(input: {
+export const upsertUsageCampaign = Effect.fn(
+	'campaign-ledger.upsertUsageCampaign',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	state: UsageCampaignState
@@ -84,9 +92,10 @@ export async function upsertUsageCampaign(input: {
 	now: Date
 }) {
 	const nowIso = input.now.toISOString()
-	await input.db
-		.prepare(
-			`INSERT INTO user_usage_campaigns (
+	yield* d1('campaign-ledger.upsertUsageCampaign.run', () =>
+		input.db
+			.prepare(
+				`INSERT INTO user_usage_campaigns (
 				user_id, state, entered_at, send_count, last_sent_at,
 				last_evaluated_at, origin, cooling_terminal, ever_activated,
 				first_activated_at, advocate_sent_at,
@@ -133,87 +142,100 @@ export async function upsertUsageCampaign(input: {
 					excluded.advocate_sent_at
 				),
 				updated_at = excluded.updated_at`,
-		)
-		.bind(
-			input.userId,
-			input.state,
-			input.enteredAt,
-			input.sendCount,
-			input.lastSentAt,
-			nowIso,
-			input.origin,
-			input.coolingTerminal ? 1 : 0,
-			input.everActivated ? 1 : 0,
-			input.firstActivatedAt ?? null,
-			input.advocateSentAt ?? null,
-			nowIso,
-			nowIso,
-		)
-		.run()
-}
+			)
+			.bind(
+				input.userId,
+				input.state,
+				input.enteredAt,
+				input.sendCount,
+				input.lastSentAt,
+				nowIso,
+				input.origin,
+				input.coolingTerminal ? 1 : 0,
+				input.everActivated ? 1 : 0,
+				input.firstActivatedAt ?? null,
+				input.advocateSentAt ?? null,
+				nowIso,
+				nowIso,
+			)
+			.run(),
+	)
+})
 
 /**
  * Claim one send in the ledger. UNIQUE(user_id, state, send_index) makes
  * the claim idempotent across overlapping hourly sweeps.
  */
-export async function claimUsageCampaignSend(input: {
+export const claimUsageCampaignSend = Effect.fn(
+	'campaign-ledger.claimUsageCampaignSend',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	state: UsageCampaignState
 	template: UsageCampaignMailTemplate
 	sendIndex: number
 	now: Date
-}): Promise<boolean> {
-	const result = await input.db
-		.prepare(
-			`INSERT OR IGNORE INTO user_usage_campaign_sends (
+}): Effect.fn.Return<boolean, unknown> {
+	const result = yield* d1('campaign-ledger.claimUsageCampaignSend.run', () =>
+		input.db
+			.prepare(
+				`INSERT OR IGNORE INTO user_usage_campaign_sends (
 				user_id, state, template, send_index, sent_at
 			) VALUES (?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			input.userId,
-			input.state,
-			input.template,
-			input.sendIndex,
-			input.now.toISOString(),
-		)
-		.run()
+			)
+			.bind(
+				input.userId,
+				input.state,
+				input.template,
+				input.sendIndex,
+				input.now.toISOString(),
+			)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function releaseUsageCampaignSend(input: {
+export const releaseUsageCampaignSend = Effect.fn(
+	'campaign-ledger.releaseUsageCampaignSend',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	state: UsageCampaignState
 	sendIndex: number
 }) {
-	await input.db
-		.prepare(
-			`DELETE FROM user_usage_campaign_sends
+	yield* d1('campaign-ledger.releaseUsageCampaignSend.run', () =>
+		input.db
+			.prepare(
+				`DELETE FROM user_usage_campaign_sends
 			 WHERE user_id = ? AND state = ? AND send_index = ?`,
-		)
-		.bind(input.userId, input.state, input.sendIndex)
-		.run()
-}
+			)
+			.bind(input.userId, input.state, input.sendIndex)
+			.run(),
+	)
+})
 
-export async function listUsageCampaignSends(db: D1Database, userId: string) {
-	const result = await db
-		.prepare(
-			`SELECT user_id, state, template, send_index, sent_at
+export const listUsageCampaignSends = Effect.fn(
+	'campaign-ledger.listUsageCampaignSends',
+)(function* (db: D1Database, userId: string) {
+	const result = yield* d1('campaign-ledger.listUsageCampaignSends.all', () =>
+		db
+			.prepare(
+				`SELECT user_id, state, template, send_index, sent_at
 			 FROM user_usage_campaign_sends
 			 WHERE user_id = ?
 			 ORDER BY sent_at, send_index`,
-		)
-		.bind(userId)
-		.all<{
-			user_id: string
-			state: string
-			template: string
-			send_index: number
-			sent_at: string
-		}>()
+			)
+			.bind(userId)
+			.all<{
+				user_id: string
+				state: string
+				template: string
+				send_index: number
+				sent_at: string
+			}>(),
+	)
 	return result.results ?? []
-}
+})
 
 function parseCampaignRow(row: UsageCampaignRow): UsageCampaignRow {
 	if (!isUsageCampaignState(row.state)) {

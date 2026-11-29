@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { expect, test } from 'vitest'
@@ -31,7 +32,7 @@ async function seedBudgetOrg(input: {
 	userBudgetMicroUsd: number | null
 	automationBudgetMicroUsd: number | null
 }) {
-	await ensureEntitlementTestSchema(env.APP_DB)
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
 	await ensureOrgsTestSchema(env.APP_DB)
 	const email = `${input.prefix}-${crypto.randomUUID()}@example.com`
 	const userId = testStableUserIdFromEmail(email)
@@ -84,20 +85,22 @@ async function seedSamAtBudget() {
 		userBudgetMicroUsd: 50_000_000,
 		automationBudgetMicroUsd: null,
 	})
-	await checkUserMeterBudgetAndRecord({
-		env,
-		userId: seeded.orgId,
-		check: {
-			month,
-			actorUserId: seeded.userId,
-			automationSource: null,
-			deltaMicroUsd: 50_000_000,
-			userBudgetMicroUsd: 50_000_000,
-			automationBudgetMicroUsd: null,
-			actorUsername: 'sam',
-			orgSlug: seeded.slug,
-		},
-	})
+	await runEdge(
+		checkUserMeterBudgetAndRecord({
+			env,
+			userId: seeded.orgId,
+			check: {
+				month,
+				actorUserId: seeded.userId,
+				automationSource: null,
+				deltaMicroUsd: 50_000_000,
+				userBudgetMicroUsd: 50_000_000,
+				automationBudgetMicroUsd: null,
+				actorUsername: 'sam',
+				orgSlug: seeded.slug,
+			},
+		}),
+	)
 	return seeded
 }
 
@@ -117,20 +120,22 @@ function expectSamDenial(error: unknown, slug: string) {
 test('over user budget denies a new execute worker via consumeExecuteUniqueWorkerDay', async () => {
 	const { email, userId, slug, orgId } = await seedSamAtBudget()
 	const error = await catchError(
-		consumeExecuteUniqueWorkerDay({
-			db: env.APP_DB,
-			env,
-			userId: orgId,
-			email,
-			workerId: 'kody-budget-gate',
-			now,
-			orgBudget: {
-				orgId,
-				orgSlug: slug,
-				actorUserId: userId,
-				actorUsername: 'sam',
-			},
-		}),
+		runEdge(
+			consumeExecuteUniqueWorkerDay({
+				db: env.APP_DB,
+				env,
+				userId: orgId,
+				email,
+				workerId: 'kody-budget-gate',
+				now,
+				orgBudget: {
+					orgId,
+					orgSlug: slug,
+					actorUserId: userId,
+					actorUsername: 'sam',
+				},
+			}),
+		),
 	)
 	expectSamDenial(error, slug)
 	const state = await userMeterRpc({ env, userId: orgId }).getBudgetSpend({
@@ -142,20 +147,26 @@ test('over user budget denies a new execute worker via consumeExecuteUniqueWorke
 test('over user budget denies package app compute via assertWithinComputeInclude', async () => {
 	const { userId, slug, orgId } = await seedSamAtBudget()
 	const error = await catchError(
-		assertWithinComputeInclude({
-			db: env.APP_DB,
-			env,
-			userId: orgId,
-			now,
-			orgBudget: {
-				orgId,
-				orgSlug: slug,
-				actorUserId: userId,
-				actorUsername: 'sam',
-			},
-		}),
+		runEdge(
+			assertWithinComputeInclude({
+				db: env.APP_DB,
+				env,
+				userId: orgId,
+				now,
+				orgBudget: {
+					orgId,
+					orgSlug: slug,
+					actorUserId: userId,
+					actorUsername: 'sam',
+				},
+			}),
+		),
 	)
 	expectSamDenial(error, slug)
+	const state = await userMeterRpc({ env, userId: orgId }).getBudgetSpend({
+		month,
+	})
+	expect(state.users[userId]).toBe(50_000_000)
 })
 
 test('over automation budget denies scheduled job runs via consumeDailyEntitlement', async () => {
@@ -164,34 +175,38 @@ test('over automation budget denies scheduled job runs via consumeDailyEntitleme
 		userBudgetMicroUsd: null,
 		automationBudgetMicroUsd: 1_000_000,
 	})
-	await checkUserMeterBudgetAndRecord({
-		env,
-		userId: orgId,
-		check: {
-			month,
-			actorUserId: null,
-			automationSource: 'schedule',
-			deltaMicroUsd: 1_000_000,
-			userBudgetMicroUsd: null,
-			automationBudgetMicroUsd: 1_000_000,
-			orgSlug: slug,
-		},
-	})
+	await runEdge(
+		checkUserMeterBudgetAndRecord({
+			env,
+			userId: orgId,
+			check: {
+				month,
+				actorUserId: null,
+				automationSource: 'schedule',
+				deltaMicroUsd: 1_000_000,
+				userBudgetMicroUsd: null,
+				automationBudgetMicroUsd: 1_000_000,
+				orgSlug: slug,
+			},
+		}),
+	)
 	const orgBudget = orgBudgetForJobExecution({
 		orgId,
 		orgSlug: slug,
 		source: { kind: 'schedule', jobId: 'job-1' },
 	})
 	const error = await catchError(
-		consumeDailyEntitlement({
-			db: env.APP_DB,
-			env,
-			userId: orgId,
-			email,
-			resource: 'job_runs_per_day',
-			now,
-			orgBudget,
-		}),
+		runEdge(
+			consumeDailyEntitlement({
+				db: env.APP_DB,
+				env,
+				userId: orgId,
+				email,
+				resource: 'job_runs_per_day',
+				now,
+				orgBudget,
+			}),
+		),
 	)
 	expect(error).toBeInstanceOf(BudgetLimitError)
 	expect((error as BudgetLimitError).message).toBe(automationOverBudget(slug))
@@ -203,15 +218,17 @@ test('over automation budget denies scheduled job runs via consumeDailyEntitleme
 		budgetMicroUsd: 1_000_000,
 	})
 	const executeError = await catchError(
-		consumeExecuteUniqueWorkerDay({
-			db: env.APP_DB,
-			env,
-			userId: orgId,
-			email,
-			workerId: 'kody-budget-automation',
-			now,
-			orgBudget,
-		}),
+		runEdge(
+			consumeExecuteUniqueWorkerDay({
+				db: env.APP_DB,
+				env,
+				userId: orgId,
+				email,
+				workerId: 'kody-budget-automation',
+				now,
+				orgBudget,
+			}),
+		),
 	)
 	expect((executeError as BudgetLimitError).message).toBe(
 		automationOverBudget(slug),
@@ -224,16 +241,18 @@ test('over automation budget denies scheduled job runs via consumeDailyEntitleme
 
 test('recordOrgBudgetSpend records the live month without a limit check', async () => {
 	const { userId, slug, orgId } = await seedSamAtBudget()
-	await recordOrgBudgetSpend({
-		db: env.APP_DB,
-		env,
-		orgId,
-		orgSlug: slug,
-		actorUserId: userId,
-		automationSource: null,
-		deltaMicroUsd: 5_000_000,
-		now,
-	})
+	await runEdge(
+		recordOrgBudgetSpend({
+			db: env.APP_DB,
+			env,
+			orgId,
+			orgSlug: slug,
+			actorUserId: userId,
+			automationSource: null,
+			deltaMicroUsd: 5_000_000,
+			now,
+		}),
+	)
 	const state = await userMeterRpc({ env, userId: orgId }).getBudgetSpend({
 		month,
 	})
@@ -241,7 +260,7 @@ test('recordOrgBudgetSpend records the live month without a limit check', async 
 })
 
 test('recordOrgBudgetSpend skips past-month debits without resetting live MTD', async () => {
-	await ensureEntitlementTestSchema(env.APP_DB)
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
 	await ensureOrgsTestSchema(env.APP_DB)
 	const email = `past-month-${crypto.randomUUID()}@example.com`
 	const userId = testStableUserIdFromEmail(email)
@@ -272,38 +291,42 @@ test('recordOrgBudgetSpend skips past-month debits without resetting live MTD', 
 		)
 		.run()
 	const meter = userMeterRpc({ env, userId: ownerIdFromStored(orgId) })
-	await checkUserMeterBudgetAndRecord({
-		env,
-		userId: ownerIdFromStored(orgId),
-		check: {
-			month: utcMonthKey(april),
+	await runEdge(
+		checkUserMeterBudgetAndRecord({
+			env,
+			userId: ownerIdFromStored(orgId),
+			check: {
+				month: utcMonthKey(april),
+				actorUserId: userId,
+				automationSource: null,
+				deltaMicroUsd: 10_000_000,
+				userBudgetMicroUsd: 50_000_000,
+				automationBudgetMicroUsd: null,
+				actorUsername: 'april-user',
+				orgSlug: 'april-org',
+			},
+		}),
+	)
+	await runEdge(
+		recordOrgBudgetSpend({
+			db: env.APP_DB,
+			env,
+			orgId: ownerIdFromStored(orgId),
 			actorUserId: userId,
 			automationSource: null,
-			deltaMicroUsd: 10_000_000,
-			userBudgetMicroUsd: 50_000_000,
-			automationBudgetMicroUsd: null,
-			actorUsername: 'april-user',
-			orgSlug: 'april-org',
-		},
-	})
-	await recordOrgBudgetSpend({
-		db: env.APP_DB,
-		env,
-		orgId: ownerIdFromStored(orgId),
-		actorUserId: userId,
-		automationSource: null,
-		deltaMicroUsd: 5_000_000,
-		now: april,
-		month: march,
-	})
+			deltaMicroUsd: 5_000_000,
+			now: april,
+			month: march,
+		}),
+	)
 	const state = await meter.getBudgetSpend({ month: utcMonthKey(april) })
 	expect(state.users[userId]).toBe(10_000_000)
 })
 
 test('syncOrgBudgetSpendFromCreditLedger recovers MTD from ledger and weights overage only', async () => {
-	await ensureEntitlementTestSchema(env.APP_DB)
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
 	await ensureOrgsTestSchema(env.APP_DB)
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	await env.APP_DB.prepare(
 		`CREATE TABLE IF NOT EXISTS usage_attribution_daily (
 			user_id TEXT NOT NULL,
@@ -360,34 +383,38 @@ test('syncOrgBudgetSpendFromCreditLedger recovers MTD from ledger and weights ov
 		)
 		.run()
 
-	await syncOrgBudgetSpendFromCreditLedger({
-		db: env.APP_DB,
-		env,
-		orgId: ownerIdFromStored(orgId),
-		month,
-		includes: [
-			{ meter: 'unique_worker_days', include: 10 },
-			{ meter: 'durable_object_rows_read', include: 0 },
-		],
-		now,
-	})
+	await runEdge(
+		syncOrgBudgetSpendFromCreditLedger({
+			db: env.APP_DB,
+			env,
+			orgId: ownerIdFromStored(orgId),
+			month,
+			includes: [
+				{ meter: 'unique_worker_days', include: 10 },
+				{ meter: 'durable_object_rows_read', include: 0 },
+			],
+			now,
+		}),
+	)
 	const meter = userMeterRpc({ env, userId: ownerIdFromStored(orgId) })
 	const first = await meter.getBudgetSpend({ month })
 	expect(first.users[memberA] ?? 0).toBe(0)
 	expect(first.users[memberB]).toBe(20_000)
 
 	// Idempotent replay must not double-count.
-	await syncOrgBudgetSpendFromCreditLedger({
-		db: env.APP_DB,
-		env,
-		orgId: ownerIdFromStored(orgId),
-		month,
-		includes: [
-			{ meter: 'unique_worker_days', include: 10 },
-			{ meter: 'durable_object_rows_read', include: 0 },
-		],
-		now,
-	})
+	await runEdge(
+		syncOrgBudgetSpendFromCreditLedger({
+			db: env.APP_DB,
+			env,
+			orgId: ownerIdFromStored(orgId),
+			month,
+			includes: [
+				{ meter: 'unique_worker_days', include: 10 },
+				{ meter: 'durable_object_rows_read', include: 0 },
+			],
+			now,
+		}),
+	)
 	const second = await meter.getBudgetSpend({ month })
 	expect(second.users[memberB]).toBe(20_000)
 	expect(second.users[orgId] ?? 0).toBe(0)
@@ -398,34 +425,38 @@ test('syncOrgBudgetSpendFromCreditLedger recovers MTD from ledger and weights ov
 		users: { [orgId]: 20_000 },
 		automation: 0,
 	})
-	await syncOrgBudgetSpendFromCreditLedger({
-		db: env.APP_DB,
-		env,
-		orgId: ownerIdFromStored(orgId),
-		month,
-		includes: [
-			{ meter: 'unique_worker_days', include: 10 },
-			{ meter: 'durable_object_rows_read', include: 0 },
-		],
-		now,
-	})
+	await runEdge(
+		syncOrgBudgetSpendFromCreditLedger({
+			db: env.APP_DB,
+			env,
+			orgId: ownerIdFromStored(orgId),
+			month,
+			includes: [
+				{ meter: 'unique_worker_days', include: 10 },
+				{ meter: 'durable_object_rows_read', include: 0 },
+			],
+			now,
+		}),
+	)
 	const third = await meter.getBudgetSpend({ month })
 	expect(third.users[orgId] ?? 0).toBe(0)
 	expect(third.users[memberB]).toBe(20_000)
 
 	// Ledger replace must overwrite provisional estimate rows even when lower.
-	await checkUserMeterBudgetAndRecord({
-		env,
-		userId: ownerIdFromStored(orgId),
-		check: {
-			month,
-			actorUserId: memberB,
-			automationSource: null,
-			deltaMicroUsd: 50_000,
-			userBudgetMicroUsd: 1_000_000,
-			automationBudgetMicroUsd: null,
-		},
-	})
+	await runEdge(
+		checkUserMeterBudgetAndRecord({
+			env,
+			userId: ownerIdFromStored(orgId),
+			check: {
+				month,
+				actorUserId: memberB,
+				automationSource: null,
+				deltaMicroUsd: 50_000,
+				userBudgetMicroUsd: 1_000_000,
+				automationBudgetMicroUsd: null,
+			},
+		}),
+	)
 	await meter.replaceBudgetSpendFromLedger({
 		month,
 		users: { [memberB]: 20_000 },

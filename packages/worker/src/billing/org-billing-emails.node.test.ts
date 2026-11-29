@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -85,7 +87,7 @@ test('loadOrgBillingRecipientEmails joins owners and billing members to email', 
 	await seedUser(db, { userId: billing, email: 'billing@example.com' })
 	await seedUser(db, { userId: member, email: 'member@example.com' })
 
-	const recipients = await loadOrgBillingRecipientEmails(db, orgId)
+	const recipients = await runEdge(loadOrgBillingRecipientEmails(db, orgId))
 	expect(recipients.sort((a, b) => a.userId.localeCompare(b.userId))).toEqual(
 		[
 			{ userId: billing, email: 'billing@example.com' },
@@ -106,11 +108,13 @@ test('sendToOrgBillingRecipients fans out and throws when no recipients', async 
 		.run()
 
 	await expect(
-		sendToOrgBillingRecipients({
-			db,
-			orgId,
-			sendOne: async () => {},
-		}),
+		runEdge(
+			sendToOrgBillingRecipients({
+				db,
+				orgId,
+				sendOne: () => Effect.void,
+			}),
+		),
 	).rejects.toThrow(/No billing recipients/)
 
 	const owner = testStableUserIdFromEmail('fanout@example.com')
@@ -124,13 +128,16 @@ test('sendToOrgBillingRecipients fans out and throws when no recipients', async 
 	await seedUser(db, { userId: owner, email: 'fanout@example.com' })
 
 	const sent: Array<string> = []
-	const count = await sendToOrgBillingRecipients({
-		db,
-		orgId,
-		sendOne: async (recipient) => {
-			sent.push(recipient.email)
-		},
-	})
+	const count = await runEdge(
+		sendToOrgBillingRecipients({
+			db,
+			orgId,
+			sendOne: (recipient) =>
+				Effect.sync(() => {
+					sent.push(recipient.email)
+				}),
+		}),
+	)
 	expect(count).toBe(1)
 	expect(sent).toEqual(['fanout@example.com'])
 })
@@ -153,7 +160,7 @@ test('personal org billing fallback resolves distinct personal_org_id to the per
 		email: 'distinct-owner@example.com',
 	})
 
-	const recipients = await loadOrgBillingRecipientEmails(db, orgId)
+	const recipients = await runEdge(loadOrgBillingRecipientEmails(db, orgId))
 	expect(recipients).toEqual([
 		{ userId: personId, email: 'distinct-owner@example.com' },
 	])

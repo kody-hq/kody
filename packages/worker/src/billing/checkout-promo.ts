@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { BillingInterval } from '#worker/billing/billing-config.ts'
 import {
 	findActivePromotionCode,
@@ -131,13 +133,16 @@ function promoIntervalMismatch(
  * billing interval. Check expiry and redemption limits for specific errors;
  * Stripe also checks coupon restrictions when creating the Checkout Session.
  */
-export async function resolveCheckoutPromotionCode(
+export const resolveCheckoutPromotionCode = Effect.fn(
+	'checkout-promo.resolveCheckoutPromotionCode',
+)(function* (
 	env: StripeEnv,
 	input: { code: string; interval: BillingInterval; now: Date },
-): Promise<
-	{ ok: true; id: string; claimKey: string } | { ok: false; error: string }
+): Effect.fn.Return<
+	{ ok: true; id: string; claimKey: string } | { ok: false; error: string },
+	unknown
 > {
-	const promotion = await findActivePromotionCode(env, input.code)
+	const promotion = yield* findActivePromotionCode(env, input.code)
 	if (!promotion || !promotion.active) {
 		return { ok: false, error: unknownPromoRejection }
 	}
@@ -172,7 +177,7 @@ export async function resolveCheckoutPromotionCode(
 	const mismatch = promoIntervalMismatch(codeInterval, input.interval)
 	if (mismatch) return { ok: false, error: mismatch }
 	return { ok: true, id: promotion.id, claimKey }
-}
+})
 
 /** Shown when Stripe still rejects a validated code at session creation. */
 export const promoRejectedByStripe =
@@ -192,28 +197,32 @@ const promoReservationMaxAgeMs = 25 * 60 * 60 * 1000
  * Stale reservations are cleared first. The check and insert are one
  * statement. Returns false if no reservation was inserted.
  */
-export async function reservePromoClaim(input: {
-	db: D1Database
-	userId: string
-	promotionCodeId: string
-	claimKey: string
-	orgId: string
-	now: Date
-}): Promise<boolean> {
-	const nowIso = input.now.toISOString()
-	const staleBefore = new Date(
-		input.now.getTime() - promoReservationMaxAgeMs,
-	).toISOString()
-	await input.db
-		.prepare(
-			`DELETE FROM billing_promo_claims
+export const reservePromoClaim = Effect.fn('checkout-promo.reservePromoClaim')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		promotionCodeId: string
+		claimKey: string
+		orgId: string
+		now: Date
+	}): Effect.fn.Return<boolean, unknown> {
+		const nowIso = input.now.toISOString()
+		const staleBefore = new Date(
+			input.now.getTime() - promoReservationMaxAgeMs,
+		).toISOString()
+		yield* d1('checkout-promo.reservePromoClaim.run', () =>
+			input.db
+				.prepare(
+					`DELETE FROM billing_promo_claims
 			 WHERE user_id = ? AND status = 'reserved' AND reserved_at < ?`,
+				)
+				.bind(input.userId, staleBefore)
+				.run(),
 		)
-		.bind(input.userId, staleBefore)
-		.run()
-	const inserted = await input.db
-		.prepare(
-			`INSERT OR IGNORE INTO billing_promo_claims
+		const inserted = yield* d1('checkout-promo.reservePromoClaim.run', () =>
+			input.db
+				.prepare(
+					`INSERT OR IGNORE INTO billing_promo_claims
 			 (user_id, claim_key, promotion_code_id, org_id, status, checkout_session_id, reserved_at, claimed_at)
 			 SELECT ?1, ?2, ?3, ?4, 'reserved', NULL, ?5, NULL
 			 WHERE NOT EXISTS (
@@ -221,90 +230,110 @@ export async function reservePromoClaim(input: {
 			   WHERE user_id = ?1
 			     AND (?2 = ?6 OR claim_key = ?2 OR promotion_code_id = ?3)
 			 )`,
+				)
+				.bind(
+					input.userId,
+					input.claimKey,
+					input.promotionCodeId,
+					input.orgId,
+					nowIso,
+					lifetimePromoClaimKey,
+				)
+				.run(),
 		)
-		.bind(
-			input.userId,
-			input.claimKey,
-			input.promotionCodeId,
-			input.orgId,
-			nowIso,
-			lifetimePromoClaimKey,
-		)
-		.run()
-	return (inserted.meta.changes ?? 0) > 0
-}
+		return (inserted.meta.changes ?? 0) > 0
+	},
+)
 
 /**
  * Read-only twin of the {@link reservePromoClaim} check for a campaign claim
  * key: true when the person has a claim, or a reservation that is not stale,
  * under `claimKey`.
  */
-export async function hasBlockingPromoClaim(input: {
+export const hasBlockingPromoClaim = Effect.fn(
+	'checkout-promo.hasBlockingPromoClaim',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	claimKey: string
 	now: Date
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	const staleBefore = new Date(
 		input.now.getTime() - promoReservationMaxAgeMs,
 	).toISOString()
-	const row = await input.db
-		.prepare(
-			`SELECT 1 AS blocked FROM billing_promo_claims
+	const row = yield* d1('checkout-promo.hasBlockingPromoClaim.first', () =>
+		input.db
+			.prepare(
+				`SELECT 1 AS blocked FROM billing_promo_claims
 			 WHERE user_id = ? AND claim_key = ?
 			   AND (status != 'reserved' OR reserved_at >= ?)
 			 LIMIT 1`,
-		)
-		.bind(input.userId, input.claimKey, staleBefore)
-		.first<{ blocked: number }>()
+			)
+			.bind(input.userId, input.claimKey, staleBefore)
+			.first<{ blocked: number }>(),
+	)
 	return row !== null
-}
+})
 
 /** Tie the reservation to the Checkout Session Stripe created for it. */
-export async function attachPromoReservationSession(input: {
+export const attachPromoReservationSession = Effect.fn(
+	'checkout-promo.attachPromoReservationSession',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	claimKey: string
 	checkoutSessionId: string
-}): Promise<void> {
-	await input.db
-		.prepare(
-			`UPDATE billing_promo_claims
+}): Effect.fn.Return<void, unknown> {
+	yield* d1('checkout-promo.attachPromoReservationSession.run', () =>
+		input.db
+			.prepare(
+				`UPDATE billing_promo_claims
 			 SET checkout_session_id = ?
 			 WHERE user_id = ? AND claim_key = ? AND status = 'reserved'`,
-		)
-		.bind(input.checkoutSessionId, input.userId, input.claimKey)
-		.run()
-}
+			)
+			.bind(input.checkoutSessionId, input.userId, input.claimKey)
+			.run(),
+	)
+})
 
 /** Release a reservation whose checkout never started (Stripe refused it). */
-export async function releasePromoReservation(input: {
+export const releasePromoReservation = Effect.fn(
+	'checkout-promo.releasePromoReservation',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	claimKey: string
-}): Promise<void> {
-	await input.db
-		.prepare(
-			`DELETE FROM billing_promo_claims
+}): Effect.fn.Return<void, unknown> {
+	yield* d1('checkout-promo.releasePromoReservation.run', () =>
+		input.db
+			.prepare(
+				`DELETE FROM billing_promo_claims
 			 WHERE user_id = ? AND claim_key = ? AND status = 'reserved'`,
-		)
-		.bind(input.userId, input.claimKey)
-		.run()
-}
+			)
+			.bind(input.userId, input.claimKey)
+			.run(),
+	)
+})
 
 /** Release the reservation behind an expired or abandoned Checkout Session. */
-export async function releasePromoReservationForCheckoutSession(input: {
+export const releasePromoReservationForCheckoutSession = Effect.fn(
+	'checkout-promo.releasePromoReservationForCheckoutSession',
+)(function* (input: {
 	db: D1Database
 	checkoutSessionId: string
-}): Promise<void> {
-	await input.db
-		.prepare(
-			`DELETE FROM billing_promo_claims
+}): Effect.fn.Return<void, unknown> {
+	yield* d1(
+		'checkout-promo.releasePromoReservationForCheckoutSession.run',
+		() =>
+			input.db
+				.prepare(
+					`DELETE FROM billing_promo_claims
 			 WHERE checkout_session_id = ? AND status = 'reserved'`,
-		)
-		.bind(input.checkoutSessionId)
-		.run()
-}
+				)
+				.bind(input.checkoutSessionId)
+				.run(),
+	)
+})
 
 export function promoClaimMetadata(input: {
 	userId: string
@@ -327,12 +356,14 @@ export function promoClaimMetadata(input: {
  * Remove when: 3 days after migration 0298 deploys, once Stripe Checkout
  * expiry and webhook retries for pre-0298 sessions have passed.
  */
-export async function recordPromoClaimFromCheckoutSession(input: {
+export const recordPromoClaimFromCheckoutSession = Effect.fn(
+	'checkout-promo.recordPromoClaimFromCheckoutSession',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	session: { id: string; metadata?: Record<string, string> | null }
 	now: Date
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	const userId = input.session.metadata?.[promoClaimMetadataKeys.userId]?.trim()
 	const promotionCodeId =
 		input.session.metadata?.[promoClaimMetadataKeys.promotionCodeId]?.trim()
@@ -341,9 +372,10 @@ export async function recordPromoClaimFromCheckoutSession(input: {
 		input.session.metadata?.[promoClaimMetadataKeys.claimKey]?.trim() ||
 		lifetimePromoClaimKey
 	const nowIso = input.now.toISOString()
-	await input.db
-		.prepare(
-			`INSERT INTO billing_promo_claims
+	yield* d1('checkout-promo.recordPromoClaimFromCheckoutSession.run', () =>
+		input.db
+			.prepare(
+				`INSERT INTO billing_promo_claims
 			 (user_id, claim_key, promotion_code_id, org_id, status, checkout_session_id, reserved_at, claimed_at)
 			 VALUES (?, ?, ?, ?, 'claimed', ?, ?, ?)
 			 ON CONFLICT(user_id, claim_key) DO UPDATE SET
@@ -353,15 +385,16 @@ export async function recordPromoClaimFromCheckoutSession(input: {
 			   checkout_session_id = excluded.checkout_session_id,
 			   claimed_at = excluded.claimed_at
 			 WHERE billing_promo_claims.status = 'reserved'`,
-		)
-		.bind(
-			userId,
-			claimKey,
-			promotionCodeId,
-			input.orgId,
-			input.session.id,
-			nowIso,
-			nowIso,
-		)
-		.run()
-}
+			)
+			.bind(
+				userId,
+				claimKey,
+				promotionCodeId,
+				input.orgId,
+				input.session.id,
+				nowIso,
+				nowIso,
+			)
+			.run(),
+	)
+})

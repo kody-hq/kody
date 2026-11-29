@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type {
@@ -405,19 +407,22 @@ test('refresh persists pending on notify failure and retries after a quiet hour'
 	)
 
 	// Quiet hour: AE returns nothing for this owner, but pending is indexed.
-	queryAnalyticsEngineSql.mockResolvedValue([])
+	queryAnalyticsEngineSql.mockReturnValue(Effect.succeed([]))
 
-	const first = await refreshPackageOwnerErrorSpikes({
-		env: envBase,
-		now: new Date('2026-10-19T20:05:00.000Z'),
-		onAlert: async ({ ownerId: id, window: w }) => {
-			alerts.push({ ownerId: id, errors: w.errors })
-			if (failNext) {
-				failNext = false
-				throw new Error('smtp down')
-			}
-		},
-	})
+	const first = await runEdge(
+		refreshPackageOwnerErrorSpikes({
+			env: envBase,
+			now: new Date('2026-10-19T20:05:00.000Z'),
+			onAlert: ({ ownerId: id, window: w }) =>
+				Effect.sync(() => {
+					alerts.push({ ownerId: id, errors: w.errors })
+					if (failNext) {
+						failNext = false
+						throw new Error('smtp down')
+					}
+				}),
+		}),
+	)
 	expect(first).toMatchObject({ status: 'refreshed', alerted: 0 })
 	expect(alerts).toEqual([{ ownerId, errors: 40 }])
 	const stillPending = parsePackageOwnerSpikeState(
@@ -426,13 +431,16 @@ test('refresh persists pending on notify failure and retries after a quiet hour'
 	expect(stillPending?.status).toBe('pending')
 	expect(stillPending?.deliveryAttempts).toBe(2)
 
-	const second = await refreshPackageOwnerErrorSpikes({
-		env: envBase,
-		now: new Date('2026-10-19T21:05:00.000Z'),
-		onAlert: async ({ ownerId: id, window: w }) => {
-			alerts.push({ ownerId: id, errors: w.errors })
-		},
-	})
+	const second = await runEdge(
+		refreshPackageOwnerErrorSpikes({
+			env: envBase,
+			now: new Date('2026-10-19T21:05:00.000Z'),
+			onAlert: ({ ownerId: id, window: w }) =>
+				Effect.sync(() => {
+					alerts.push({ ownerId: id, errors: w.errors })
+				}),
+		}),
+	)
 	expect(second).toMatchObject({ status: 'refreshed', alerted: 1 })
 	expect(alerts).toEqual([
 		{ ownerId, errors: 40 },
@@ -477,30 +485,32 @@ test('refresh leaves out-of-sample alerted owners untouched when not re-arming',
 		packageOwnerErrorSpikeAlertedIndexKvKey,
 		JSON.stringify([ownerId]),
 	)
-	queryAnalyticsEngineSql.mockResolvedValue([])
+	queryAnalyticsEngineSql.mockReturnValue(Effect.succeed([]))
 
 	const putsBefore = kv.puts.length
-	const result = await refreshPackageOwnerErrorSpikes({
-		env: {
-			BUNDLE_ARTIFACTS_KV: kv,
-			APP_DB: {
-				prepare() {
-					return {
-						bind() {
-							return this
-						},
-						async all() {
-							return { results: [] }
-						},
-					}
-				},
-			} as unknown as D1Database,
-			USAGE_EVENTS: {} as AnalyticsEngineDataset,
-			CLOUDFLARE_ACCOUNT_ID: 'acct',
-			CLOUDFLARE_API_TOKEN: 'token',
-		},
-		now: new Date('2026-10-19T20:05:00.000Z'),
-	})
+	const result = await runEdge(
+		refreshPackageOwnerErrorSpikes({
+			env: {
+				BUNDLE_ARTIFACTS_KV: kv,
+				APP_DB: {
+					prepare() {
+						return {
+							bind() {
+								return this
+							},
+							async all() {
+								return { results: [] }
+							},
+						}
+					},
+				} as unknown as D1Database,
+				USAGE_EVENTS: {} as AnalyticsEngineDataset,
+				CLOUDFLARE_ACCOUNT_ID: 'acct',
+				CLOUDFLARE_API_TOKEN: 'token',
+			},
+			now: new Date('2026-10-19T20:05:00.000Z'),
+		}),
+	)
 	expect(result).toMatchObject({ status: 'refreshed', rearmed: 0 })
 	expect(kv.puts.length).toBe(putsBefore)
 	expect(
@@ -512,8 +522,8 @@ test('refresh leaves out-of-sample alerted owners untouched when not re-arming',
 
 test('refresh writes the alerted-owner index once per sweep', async () => {
 	const kv = createMemoryKv()
-	queryAnalyticsEngineSql.mockImplementation(
-		async (input: { query: string }) => {
+	queryAnalyticsEngineSql.mockImplementation((input: { query: string }) =>
+		Effect.sync(() => {
 			if (input.query.includes('blob3 AS package_id')) return []
 			return [
 				{
@@ -529,31 +539,33 @@ test('refresh writes the alerted-owner index once per sweep', async () => {
 					error_count: 40,
 				},
 			]
-		},
+		}),
 	)
 
-	const result = await refreshPackageOwnerErrorSpikes({
-		env: {
-			BUNDLE_ARTIFACTS_KV: kv,
-			APP_DB: {
-				prepare() {
-					return {
-						bind() {
-							return this
-						},
-						async all() {
-							return { results: [] }
-						},
-					}
-				},
-			} as unknown as D1Database,
-			USAGE_EVENTS: {} as AnalyticsEngineDataset,
-			CLOUDFLARE_ACCOUNT_ID: 'acct',
-			CLOUDFLARE_API_TOKEN: 'token',
-		},
-		now: new Date('2026-10-19T19:05:00.000Z'),
-		onAlert: async () => {},
-	})
+	const result = await runEdge(
+		refreshPackageOwnerErrorSpikes({
+			env: {
+				BUNDLE_ARTIFACTS_KV: kv,
+				APP_DB: {
+					prepare() {
+						return {
+							bind() {
+								return this
+							},
+							async all() {
+								return { results: [] }
+							},
+						}
+					},
+				} as unknown as D1Database,
+				USAGE_EVENTS: {} as AnalyticsEngineDataset,
+				CLOUDFLARE_ACCOUNT_ID: 'acct',
+				CLOUDFLARE_API_TOKEN: 'token',
+			},
+			now: new Date('2026-10-19T19:05:00.000Z'),
+			onAlert: () => Effect.sync(() => {}),
+		}),
+	)
 	expect(result).toMatchObject({
 		status: 'refreshed',
 		alerted: 2,

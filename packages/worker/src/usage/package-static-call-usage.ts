@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import {
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	billedOrgIdOf,
 	type RequestContext,
@@ -43,12 +48,12 @@ import { sanitizeUsageErrorName } from './usage-error-name.ts'
 export type PackageStaticCallMeterInput = Record<string, unknown>
 
 export type PackageStaticCallMeterTools = {
-	record: (input: PackageStaticCallMeterInput) => Promise<void>
+	record: (input: PackageStaticCallMeterInput) => Effect.Effect<void>
 	/**
 	 * Write buffered events after the host knows whether the run failed.
 	 * Safe to call more than once; later calls are no-ops.
 	 */
-	finalize: (input: { runFailed: boolean }) => Promise<void>
+	finalize: (input: { runFailed: boolean }) => Effect.Effect<void>
 }
 
 type PendingStaticCallEvent = {
@@ -86,48 +91,76 @@ export function createPackageStaticCallMeterTools(input: {
 	const pending: Array<PendingStaticCallEvent> = []
 	let finalized = false
 	return {
-		record: async (batch) => {
-			try {
-				if (finalized) return
-				const events = Array.isArray(batch?.events) ? batch.events : []
-				for (const rawEvent of events.slice(0, maxRecordedEventsPerRun)) {
-					if (pending.length >= maxRecordedEventsPerRun) return
-					const accepted = acceptStaticCallEvent({
-						grantedPackageIds: input.grantedPackageIds,
-						rawEvent,
-					})
-					if (accepted) pending.push(accepted)
-				}
-			} catch (error) {
-				console.debug('package-static-call-usage-failed', error)
-			}
-		},
-		finalize: async ({ runFailed }) => {
+		record: Effect.fn('package-static-call-usage.record')(
+			(batch: PackageStaticCallMeterInput) =>
+				Effect.try({
+					try: () => {
+						if (finalized) return
+						const events = Array.isArray(batch?.events) ? batch.events : []
+						for (const rawEvent of events.slice(0, maxRecordedEventsPerRun)) {
+							if (pending.length >= maxRecordedEventsPerRun) return
+							const accepted = acceptStaticCallEvent({
+								grantedPackageIds: input.grantedPackageIds,
+								rawEvent,
+							})
+							if (accepted) pending.push(accepted)
+						}
+					},
+					catch: (error) => error,
+				}).pipe(
+					Effect.catch((error) =>
+						Effect.sync(() =>
+							console.debug('package-static-call-usage-failed', error),
+						),
+					),
+				),
+		),
+		finalize: Effect.fn('package-static-call-usage.finalize')(function* ({
+			runFailed,
+		}: {
+			runFailed: boolean
+		}) {
 			// Callers should schedule this via waitUntil (or a short race) so
 			// sequential recordUsage writes cannot stall the run return path.
-			try {
-				if (finalized) return
-				finalized = true
-				const events = pending.splice(0, pending.length)
-				for (const event of events) {
-					const outcome: UsageOutcome =
-						event.outcome === 'error' && !runFailed ? 'caught' : event.outcome
-					await recordUsage(input.env, {
-						userId: billedOrgIdOf(input.request, userId),
-						eventType: 'package_static_call',
-						entityId: event.packageId,
-						durationMs: event.durationMs,
-						outcome,
-						...(outcome !== 'success' && event.errorName
-							? { errorName: event.errorName }
-							: {}),
-						...usageAttributionFieldsFromRequest(input.request),
-					})
+			{
+				const attempt = yield* Effect.result(
+					Effect.gen(function* () {
+						if (finalized) return { returned: true as const, value: undefined }
+						finalized = true
+						const events = pending.splice(0, pending.length)
+						for (const event of events) {
+							const outcome: UsageOutcome =
+								event.outcome === 'error' && !runFailed
+									? 'caught'
+									: event.outcome
+							yield* recordUsage(input.env, {
+								userId: billedOrgIdOf(input.request, userId),
+								eventType: 'package_static_call',
+								entityId: event.packageId,
+								durationMs: event.durationMs,
+								outcome,
+								...(outcome !== 'success' && event.errorName
+									? { errorName: event.errorName }
+									: {}),
+								...usageAttributionFieldsFromRequest(input.request),
+							})
+						}
+
+						return { returned: false as const }
+					}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+				)
+				if (attempt._tag === 'Failure') {
+					const error =
+						attempt.failure instanceof OutboundCallError
+							? outboundCause(attempt.failure)
+							: attempt.failure
+
+					console.debug('package-static-call-usage-finalize-failed', error)
+				} else if (attempt.success.returned) {
+					return attempt.success.value
 				}
-			} catch (error) {
-				console.debug('package-static-call-usage-finalize-failed', error)
 			}
-		},
+		}),
 	}
 }
 

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import {
@@ -6,7 +7,10 @@ import {
 	unlimitedLimit,
 	type UserEntitlement,
 } from '#universal/plans.ts'
-import { readEntitlementUsageSnapshot } from '#worker/entitlements/usage-snapshot.ts'
+import {
+	readEntitlementUsageSnapshot,
+	type EntitlementUsageSnapshot,
+} from '#worker/entitlements/usage-snapshot.ts'
 import { createInMemoryRepoSessionIndexEnv } from '#worker/test-support/repo-session-index.ts'
 import { createInMemoryRunLogUsageEnv } from '#worker/test-support/run-log-usage.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
@@ -98,13 +102,11 @@ function createUsageTestDb(input: {
 
 const now = new Date('2026-07-25T12:00:00.000Z')
 
-type Snapshot = Awaited<ReturnType<typeof readEntitlementUsageSnapshot>>
-
-function resource(snapshot: Snapshot, name: string) {
+function resource(snapshot: EntitlementUsageSnapshot, name: string) {
 	return snapshot.resources.find((row) => row.resource === name)
 }
 
-function hasWarning(snapshot: Snapshot, name: string) {
+function hasWarning(snapshot: EntitlementUsageSnapshot, name: string) {
 	return snapshot.warnings.some((row) => row.resource === name)
 }
 
@@ -119,18 +121,20 @@ function readSnapshot(
 	} = {},
 	at: Date | undefined = now,
 ) {
-	return readEntitlementUsageSnapshot({
-		db,
-		env: env as Env,
-		usageUserId: ownerIdFromStored(usageUserId),
-		entitlement: {
-			plan: options.plan ?? 'free',
-			ladder: options.ladder ?? 'public',
-			creditWallet: 'none',
-			limitOverrides: options.limitOverrides,
-		},
-		now: at,
-	})
+	return runEdge(
+		readEntitlementUsageSnapshot({
+			db,
+			env: env as Env,
+			usageUserId: ownerIdFromStored(usageUserId),
+			entitlement: {
+				plan: options.plan ?? 'free',
+				ladder: options.ladder ?? 'public',
+				creditWallet: 'none',
+				limitOverrides: options.limitOverrides,
+			},
+			now: at,
+		}),
+	)
 }
 
 test('readEntitlementUsageSnapshot warns at 80% and includes the account resource set', async () => {

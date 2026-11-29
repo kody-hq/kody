@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, test, vi } from 'vitest'
 import {
@@ -155,7 +156,7 @@ test('paid Pro gets 14 days of its price as one Stripe invoice credit, once per 
 		f.queue('cus_month')
 		f.queue('cus_year')
 		expect(
-			await applySecondAgentGiftInvoiceCredits({ env: f.env, now }),
+			await runEdge(applySecondAgentGiftInvoiceCredits({ env: f.env, now })),
 		).toEqual({ credited: 2, fallback: 0, failed: 0 })
 		expect(
 			f.balance.map((entry) => [entry.customer, entry.amount, entry.metadata]),
@@ -189,7 +190,7 @@ test('paid Pro gets 14 days of its price as one Stripe invoice credit, once per 
 
 		// Applied credits are not picked up again.
 		expect(
-			await applySecondAgentGiftInvoiceCredits({ env: f.env, now }),
+			await runEdge(applySecondAgentGiftInvoiceCredits({ env: f.env, now })),
 		).toEqual({ credited: 0, fallback: 0, failed: 0 })
 
 		// Stripe succeeded but D1 lost the id: reuse the existing credit.
@@ -199,7 +200,7 @@ test('paid Pro gets 14 days of its price as one Stripe invoice credit, once per 
 			)
 			.run('org-cus_month')
 		expect(
-			await applySecondAgentGiftInvoiceCredits({ env: f.env, now }),
+			await runEdge(applySecondAgentGiftInvoiceCredits({ env: f.env, now })),
 		).toEqual({ credited: 1, fallback: 0, failed: 0 })
 		expect(f.balance).toHaveLength(2)
 		expect(f.posts).toHaveLength(2)
@@ -221,7 +222,7 @@ test('a subscription that ended before the credit applied falls back to the Free
 		f.queue('cus_gone')
 		f.queue('cus_manual', 'max')
 		expect(
-			await applySecondAgentGiftInvoiceCredits({ env: f.env, now }),
+			await runEdge(applySecondAgentGiftInvoiceCredits({ env: f.env, now })),
 		).toEqual({ credited: 0, fallback: 2, failed: 0 })
 		expect(f.org('cus_gone')).toEqual({
 			expires: '2026-12-01T12:00:00.000Z',
@@ -257,7 +258,7 @@ test('a Stripe credit that exists is recorded even after the subscription ended,
 		})
 		f.queue('cus_ended')
 		expect(
-			await applySecondAgentGiftInvoiceCredits({ env: f.env, now }),
+			await runEdge(applySecondAgentGiftInvoiceCredits({ env: f.env, now })),
 		).toEqual({ credited: 1, fallback: 0, failed: 0 })
 		expect(f.org('cus_ended')).toEqual({
 			expires: null,
@@ -283,7 +284,9 @@ test('a failing credit moves to the back of the queue', async () => {
 		consoleError.mockImplementation(() => {})
 		consoleWarn.mockImplementation(() => {})
 		expect(
-			await applySecondAgentGiftInvoiceCredits({ env: f.env, now: later }),
+			await runEdge(
+				applySecondAgentGiftInvoiceCredits({ env: f.env, now: later }),
+			),
 		).toEqual({ credited: 0, fallback: 0, failed: 1 })
 		expect(
 			f.sqlite

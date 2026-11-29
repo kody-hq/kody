@@ -14,6 +14,10 @@
  * invoice: Cloudflare applies the account-wide include and rounding to the
  * total, and objects sharing an isolate are still billed per object.
  */
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import * as Clock from 'effect/Clock'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
@@ -109,32 +113,57 @@ function addOwner(
  * user-named hubs/meters/logs, StorageRunner buckets and RepoSession
  * workspaces from `user_storage_buckets`, and package-app realtime sessions.
  */
-export async function buildDurableObjectOwnerMap(
+export const buildDurableObjectOwnerMap = Effect.fn(
+	'durable-object-duration-attribution.buildDurableObjectOwnerMap',
+)(function* (
 	env: DurableObjectDurationAttributionEnv,
-): Promise<Map<string, DurableObjectOwner>> {
+): Effect.fn.Return<Map<string, DurableObjectOwner>, unknown> {
 	const owners = new Map<string, DurableObjectOwner>()
-	const [users, orgs, buckets, apps] = await Promise.all([
-		runD1WithRetry(() =>
-			env.APP_DB.prepare(
-				`SELECT stable_user_id FROM users WHERE deleting_at IS NULL${andLiveDeletedAtSql()}`,
-			).all<{ stable_user_id: OwnerId }>(),
-		),
-		runD1WithRetry(() =>
-			env.APP_DB.prepare(
-				`SELECT id FROM orgs WHERE deleting_at IS NULL${andLiveDeletedAtSql()}`,
-			).all<{ id: OwnerId }>(),
-		),
-		runD1WithRetry(() =>
-			env.APP_DB.prepare(
-				`SELECT user_id, storage_id, kind FROM user_storage_buckets WHERE deleted_at IS NULL`,
-			).all<{ user_id: OwnerId; storage_id: string; kind: string }>(),
-		),
-		runD1WithRetry(() =>
-			env.APP_DB.prepare(
-				`SELECT user_id, id FROM saved_packages WHERE has_app = 1${andLiveDeletedAtSql()}`,
-			).all<{ user_id: OwnerId; id: string }>(),
-		),
-	])
+	const [users, orgs, buckets, apps] = yield* Effect.all(
+		[
+			outbound(
+				'durable-object-duration-attribution.buildDurableObjectOwnerMap.runD1WithRetry',
+				() =>
+					runD1WithRetry(() =>
+						env.APP_DB.prepare(
+							`SELECT stable_user_id FROM users WHERE deleting_at IS NULL${andLiveDeletedAtSql()}`,
+						).all<{ stable_user_id: OwnerId }>(),
+					),
+				{ timeout: Infinity },
+			),
+			outbound(
+				'durable-object-duration-attribution.buildDurableObjectOwnerMap.runD1WithRetry',
+				() =>
+					runD1WithRetry(() =>
+						env.APP_DB.prepare(
+							`SELECT id FROM orgs WHERE deleting_at IS NULL${andLiveDeletedAtSql()}`,
+						).all<{ id: OwnerId }>(),
+					),
+				{ timeout: Infinity },
+			),
+			outbound(
+				'durable-object-duration-attribution.buildDurableObjectOwnerMap.runD1WithRetry',
+				() =>
+					runD1WithRetry(() =>
+						env.APP_DB.prepare(
+							`SELECT user_id, storage_id, kind FROM user_storage_buckets WHERE deleted_at IS NULL`,
+						).all<{ user_id: OwnerId; storage_id: string; kind: string }>(),
+					),
+				{ timeout: Infinity },
+			),
+			outbound(
+				'durable-object-duration-attribution.buildDurableObjectOwnerMap.runD1WithRetry',
+				() =>
+					runD1WithRetry(() =>
+						env.APP_DB.prepare(
+							`SELECT user_id, id FROM saved_packages WHERE has_app = 1${andLiveDeletedAtSql()}`,
+						).all<{ user_id: OwnerId; id: string }>(),
+					),
+				{ timeout: Infinity },
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const namespaces = perUserNamespaces(env)
 	const ownerIds = new Set<OwnerId>()
 	for (const { stable_user_id: userId } of users.results ?? []) {
@@ -181,14 +210,12 @@ export async function buildDurableObjectOwnerMap(
 		)
 	}
 	return owners
-}
+})
 
 function readRepoSessionId(storageId: string): string | null {
-	try {
-		return repoSessionIdFromStorageBucketId(storageId)
-	} catch {
-		return null
-	}
+	return Result.getOrNull(
+		Result.try(() => repoSessionIdFromStorageBucketId(storageId)),
+	)
 }
 
 type PeriodicGroup = {
@@ -216,38 +243,51 @@ export function buildDurableObjectActiveTimeQuery() {
 }`
 }
 
-async function queryDurableObjectActiveTime(input: {
+const queryDurableObjectActiveTime = Effect.fn(
+	'durable-object-duration-attribution.queryDurableObjectActiveTime',
+)(function* (input: {
 	accountId: string
 	apiToken: string
 	baseUrl: string
 	day: string
-}): Promise<{
-	groups: Array<PeriodicGroup>
-	fleetActiveTimeUs: number | null
-}> {
-	const response = await fetch(
-		`${input.baseUrl.replace(/\/$/, '')}/client/v4/graphql`,
-		{
-			method: 'POST',
-			headers: {
-				authorization: `Bearer ${input.apiToken}`,
-				'content-type': 'application/json',
-			},
-			body: JSON.stringify({
-				query: buildDurableObjectActiveTimeQuery(),
-				variables: {
-					accountTag: input.accountId,
-					day: input.day,
-					limit: durableObjectDurationAttributionObjectLimit,
+}): Effect.fn.Return<
+	{
+		groups: Array<PeriodicGroup>
+		fleetActiveTimeUs: number | null
+	},
+	unknown
+> {
+	const response = yield* outbound(
+		'durable-object-duration-attribution.queryDurableObjectActiveTime.fetch',
+		() =>
+			fetch(`${input.baseUrl.replace(/\/$/, '')}/client/v4/graphql`, {
+				method: 'POST',
+				headers: {
+					authorization: `Bearer ${input.apiToken}`,
+					'content-type': 'application/json',
 				},
+				body: JSON.stringify({
+					query: buildDurableObjectActiveTimeQuery(),
+					variables: {
+						accountTag: input.accountId,
+						day: input.day,
+						limit: durableObjectDurationAttributionObjectLimit,
+					},
+				}),
+				signal: AbortSignal.timeout(graphqlTimeoutMs),
 			}),
-			signal: AbortSignal.timeout(graphqlTimeoutMs),
-		},
+		{ timeout: Infinity },
 	)
-	const text = await response.text()
+	const text = yield* outbound(
+		'durable-object-duration-attribution.queryDurableObjectActiveTime.text',
+		() => response.text(),
+		{ timeout: Infinity },
+	)
 	if (!response.ok) {
-		throw new Error(
-			`Durable Object analytics query failed (${response.status}): ${text.slice(0, 300)}`,
+		return yield* Effect.fail(
+			new Error(
+				`Durable Object analytics query failed (${response.status}): ${text.slice(0, 300)}`,
+			),
 		)
 	}
 	const body = JSON.parse(text) as {
@@ -262,19 +302,23 @@ async function queryDurableObjectActiveTime(input: {
 		errors?: Array<{ message?: string }> | null
 	}
 	if (body.errors?.length) {
-		throw new Error(
-			`Durable Object analytics query failed: ${body.errors
-				.map((error) => error.message ?? 'unknown error')
-				.join('; ')
-				.slice(0, 300)}`,
+		return yield* Effect.fail(
+			new Error(
+				`Durable Object analytics query failed: ${body.errors
+					.map((error) => error.message ?? 'unknown error')
+					.join('; ')
+					.slice(0, 300)}`,
+			),
 		)
 	}
 	const account = body.data?.viewer?.accounts?.[0]
 	// A missing account means Cloudflare did not answer for this account tag,
 	// not that nothing ran; treating it as zero would wipe the day's rows.
 	if (!account) {
-		throw new Error(
-			'Durable Object analytics query returned no account for the configured account id',
+		return yield* Effect.fail(
+			new Error(
+				'Durable Object analytics query returned no account for the configured account id',
+			),
 		)
 	}
 	const fleetActiveTimeUs = Number(account.fleet?.[0]?.sum?.activeTime)
@@ -284,7 +328,7 @@ async function queryDurableObjectActiveTime(input: {
 			? fleetActiveTimeUs
 			: null,
 	}
-}
+})
 
 /** Cloudflare `activeTime` is microseconds; stored values are milliseconds. */
 function activeTimeToMs(activeTimeUs: number): number {
@@ -377,7 +421,9 @@ function durationRowKey(userId: string, doClass: string) {
  * leaves some rows at the previous run's values, never missing; the next run
  * converges. Coverage is written last.
  */
-export async function writeDurableObjectDurationDay(input: {
+export const writeDurableObjectDurationDay = Effect.fn(
+	'durable-object-duration-attribution.writeDurableObjectDurationDay',
+)(function* (input: {
 	db: D1Database
 	day: string
 	rows: ReadonlyArray<DurationRow>
@@ -392,19 +438,24 @@ export async function writeDurableObjectDurationDay(input: {
 	pauseMs: number
 }) {
 	const { db, day, updatedAt } = input
-	const existing = await runD1WithRetry(() =>
-		db
-			.prepare(
-				`SELECT user_id, do_class, active_ms, object_count
+	const existing = yield* outbound(
+		'durable-object-duration-attribution.writeDurableObjectDurationDay.runD1WithRetry',
+		() =>
+			runD1WithRetry(() =>
+				db
+					.prepare(
+						`SELECT user_id, do_class, active_ms, object_count
 				 FROM durable_object_duration_daily WHERE day = ?`,
-			)
-			.bind(day)
-			.all<{
-				user_id: string
-				do_class: string
-				active_ms: number
-				object_count: number
-			}>(),
+					)
+					.bind(day)
+					.all<{
+						user_id: string
+						do_class: string
+						active_ms: number
+						object_count: number
+					}>(),
+			),
+		{ timeout: Infinity },
 	)
 	const stored = new Map(
 		(existing.results ?? []).map((row) => [
@@ -509,22 +560,28 @@ export async function writeDurableObjectDurationDay(input: {
 	const batches = chunk(statements, durableObjectDurationStatementsPerBatch)
 	for (const [index, batch] of batches.entries()) {
 		if (index > 0 && input.pauseMs > 0) {
-			await new Promise((resolve) => setTimeout(resolve, input.pauseMs))
+			yield* Effect.sleep(input.pauseMs)
 		}
-		await runD1WithRetry(() => db.batch(batch))
+		yield* outbound(
+			'durable-object-duration-attribution.writeDurableObjectDurationDay.runD1WithRetry',
+			() => runD1WithRetry(() => db.batch(batch)),
+			{ timeout: Infinity },
+		)
 	}
 	return { changed: changed.length, deleted: stale.length }
-}
+})
 
 /**
  * Refresh yesterday and today (UTC). Yesterday settles once Cloudflare's
  * analytics catch up; today is partial and is overwritten each hour.
  */
-export async function runDurableObjectDurationAttribution(input: {
+export const runDurableObjectDurationAttribution = Effect.fn(
+	'durable-object-duration-attribution.runDurableObjectDurationAttribution',
+)(function* (input: {
 	env: DurableObjectDurationAttributionEnv
 	now?: Date
 	batchPauseMs?: number
-}): Promise<DurableObjectDurationAttributionResult> {
+}): Effect.fn.Return<DurableObjectDurationAttributionResult, unknown> {
 	const accountId = input.env.CLOUDFLARE_ACCOUNT_ID?.trim()
 	const apiToken = input.env.CLOUDFLARE_API_TOKEN?.trim()
 	if (!accountId || !apiToken) {
@@ -534,18 +591,18 @@ export async function runDurableObjectDurationAttribution(input: {
 		)
 		return { status: 'skipped', reason: 'missing_credentials' }
 	}
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const baseUrl =
 		input.env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com'
 	const days = [
 		utcDayKey(new Date(now.getTime() - 24 * 60 * 60 * 1000)),
 		utcDayKey(now),
 	]
-	const owners = await buildDurableObjectOwnerMap(input.env)
+	const owners = yield* buildDurableObjectOwnerMap(input.env)
 	const updatedAt = now.toISOString()
 	const results = []
 	for (const day of days) {
-		const { groups, fleetActiveTimeUs } = await queryDurableObjectActiveTime({
+		const { groups, fleetActiveTimeUs } = yield* queryDurableObjectActiveTime({
 			accountId,
 			apiToken,
 			baseUrl,
@@ -572,7 +629,7 @@ export async function runDurableObjectDurationAttribution(input: {
 		})
 		const truncated =
 			groups.length >= durableObjectDurationAttributionObjectLimit
-		await writeDurableObjectDurationDay({
+		yield* writeDurableObjectDurationDay({
 			db: input.env.APP_DB,
 			day,
 			rows: attribution.rows,
@@ -598,4 +655,4 @@ export async function runDurableObjectDurationAttribution(input: {
 	}
 	console.info('durable-object-duration-attribution', JSON.stringify(results))
 	return { status: 'completed', days: results }
-}
+})

@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
@@ -13,45 +16,60 @@ export type OrgBillingRecipient = {
  * Resolve invoice-style recipients (owners and billing role) with deliverable
  * email addresses.
  */
-async function resolveBillingRecipientUserIds(
+const resolveBillingRecipientUserIds = Effect.fn(
+	'org-billing-emails.resolveBillingRecipientUserIds',
+)(function* (
 	db: D1Database,
 	orgId: string,
-): Promise<Array<string>> {
-	const userIds = await listOrgBillingRecipientUserIds(db, orgId)
+): Effect.fn.Return<Array<string>, unknown> {
+	const userIds = yield* legacy(
+		'org-billing-emails.resolveBillingRecipientUserIds.listOrgBillingRecipientUserIds',
+		() => listOrgBillingRecipientUserIds(db, orgId),
+	)
 	if (userIds.length > 0) return userIds
 	// Personal orgs: membership may be omitted in tests / pre-membership rows.
 	// Match equal-id (stable_user_id) or distinct personal_org_id; return the
 	// person id so the email lookup hits users.stable_user_id.
-	const personalOwner = await db
-		.prepare(
-			`SELECT stable_user_id
+	const personalOwner = yield* d1(
+		'org-billing-emails.resolveBillingRecipientUserIds.first',
+		() =>
+			db
+				.prepare(
+					`SELECT stable_user_id
 			 FROM users
 			 WHERE (stable_user_id = ? OR personal_org_id = ?)
 			   AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-		)
-		.bind(orgId, orgId)
-		.first<{ stable_user_id: string }>()
+				)
+				.bind(orgId, orgId)
+				.first<{ stable_user_id: string }>(),
+	)
 	return personalOwner ? [personalOwner.stable_user_id] : []
-}
+})
 
-export async function loadOrgBillingRecipientEmails(
+export const loadOrgBillingRecipientEmails = Effect.fn(
+	'org-billing-emails.loadOrgBillingRecipientEmails',
+)(function* (
 	db: D1Database,
 	orgId: string,
-): Promise<Array<OrgBillingRecipient>> {
-	const userIds = await resolveBillingRecipientUserIds(db, orgId)
+): Effect.fn.Return<Array<OrgBillingRecipient>, unknown> {
+	const userIds = yield* resolveBillingRecipientUserIds(db, orgId)
 	if (userIds.length === 0) return []
 	const placeholders = userIds.map(() => '?').join(', ')
-	const { results } = await db
-		.prepare(
-			`SELECT stable_user_id AS user_id, email
+	const { results } = yield* d1(
+		'org-billing-emails.loadOrgBillingRecipientEmails.all',
+		() =>
+			db
+				.prepare(
+					`SELECT stable_user_id AS user_id, email
 			 FROM users
 			 WHERE stable_user_id IN (${placeholders})
 			   AND deleting_at IS NULL
 			   AND email IS NOT NULL
 			   AND TRIM(email) != ''${andLiveDeletedAtSql()}`,
-		)
-		.bind(...userIds)
-		.all<{ user_id: string; email: string }>()
+				)
+				.bind(...userIds)
+				.all<{ user_id: string; email: string }>(),
+	)
 	const byId = new Map(
 		results.map((row) => [row.user_id, row.email.trim()] as const),
 	)
@@ -62,37 +80,43 @@ export async function loadOrgBillingRecipientEmails(
 		recipients.push({ userId, email })
 	}
 	return recipients
-}
+})
 
 /**
  * Fan out one billing notice to every org billing recipient. Throws when no
  * recipient can be reached so misconfigured orgs fail loudly.
  */
-export async function sendToOrgBillingRecipients(input: {
+export const sendToOrgBillingRecipients = Effect.fn(
+	'org-billing-emails.sendToOrgBillingRecipients',
+)(function* (input: {
 	db: D1Database
 	orgId: string
-	sendOne: (recipient: OrgBillingRecipient) => Promise<void>
-}): Promise<number> {
-	const recipients = await loadOrgBillingRecipientEmails(input.db, input.orgId)
+	sendOne: (recipient: OrgBillingRecipient) => Effect.Effect<void, unknown>
+}): Effect.fn.Return<number, unknown> {
+	const recipients = yield* loadOrgBillingRecipientEmails(input.db, input.orgId)
 	if (recipients.length === 0) {
-		throw new Error(
-			`No billing recipients with email for org ${input.orgId.trim() || '(empty)'}`,
+		return yield* Effect.fail(
+			new Error(
+				`No billing recipients with email for org ${input.orgId.trim() || '(empty)'}`,
+			),
 		)
 	}
 	for (const recipient of recipients) {
-		await input.sendOne(recipient)
+		yield* input.sendOne(recipient)
 	}
 	return recipients.length
-}
+})
 
-export async function sendSeatChangeEmail(input: {
+export const sendSeatChangeEmail = Effect.fn(
+	'org-billing-emails.sendSeatChangeEmail',
+)(function* (input: {
 	env: Env
 	db: D1Database
 	orgId: string
 	slug: string
 	previousQuantity: number
 	nextQuantity: number
-}): Promise<number> {
+}): Effect.fn.Return<number, unknown> {
 	const emailConfig = resolveTransactionalEmailConfig({ env: input.env })
 	if (!emailConfig) return 0
 	const subject = `Organization @${input.slug} seat count changed`
@@ -104,34 +128,41 @@ export async function sendSeatChangeEmail(input: {
 	const text = `${line}\n\nManage billing: ${billingUrl}`
 	const html = `<p>${escapeHtml(line)}</p><p><a href="${escapeHtml(billingUrl)}">Manage billing</a></p>`
 
-	return await sendToOrgBillingRecipients({
+	return yield* sendToOrgBillingRecipients({
 		db: input.db,
 		orgId: input.orgId,
-		sendOne: async (recipient) => {
-			const sendResult = await sendGatedTransactionalEmail({
-				db: input.db,
-				config: {
-					accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-					apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-					apiToken: input.env.CLOUDFLARE_API_TOKEN,
-				},
-				category: 'essential',
-				kind: 'org_billing',
-				message: {
-					to: recipient.email,
-					from: emailConfig.fromEmail,
-					subject,
-					html,
-					text,
-				},
-			})
-			if (!sendResult.ok) {
-				console.warn('org-seat-change-email-skipped', {
-					orgId: input.orgId,
-					userId: recipient.userId,
-					reason: sendResult.error ?? 'unconfigured',
-				})
-			}
-		},
+		sendOne: (target) =>
+			Effect.fn('org-billing-emails.sendOne')(function* (
+				recipient: typeof target,
+			) {
+				const sendResult = yield* legacy(
+					'org-billing-emails.sendOne.sendGatedTransactionalEmail',
+					() =>
+						sendGatedTransactionalEmail({
+							db: input.db,
+							config: {
+								accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+								apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+								apiToken: input.env.CLOUDFLARE_API_TOKEN,
+							},
+							category: 'essential',
+							kind: 'org_billing',
+							message: {
+								to: recipient.email,
+								from: emailConfig.fromEmail,
+								subject,
+								html,
+								text,
+							},
+						}),
+				)
+				if (!sendResult.ok) {
+					console.warn('org-seat-change-email-skipped', {
+						orgId: input.orgId,
+						userId: recipient.userId,
+						reason: sendResult.error ?? 'unconfigured',
+					})
+				}
+			})(target),
 	})
-}
+})

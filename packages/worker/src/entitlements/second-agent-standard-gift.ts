@@ -1,11 +1,11 @@
-/**
- * Durable one-gift-per-account ledger. Triggered when known connected agent
- * ecosystems first reach 2. Free accounts get the Pro overlay; paid Kody
- * Stripe accounts get a queued invoice credit that
- * `second-agent-gift-invoice-credit.ts` applies. Callers pass the ecosystem
- * count; this module does not recount grants.
- */
-
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import { hasSecondAgentEcosystem } from '#universal/onboarding-agent-ecosystems.ts'
 import { parseStoredPlanName } from '#universal/plans.ts'
@@ -23,21 +23,27 @@ import { personalOrgIdSql } from '#worker/orgs/personal-org-sql.ts'
  * person id or the personal org id (legacy equal-id and distinct signup).
  * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
  */
-async function resolvePersonalOrgIdForGift(
+const resolvePersonalOrgIdForGift = Effect.fn(
+	'second-agent-standard-gift.resolvePersonalOrgIdForGift',
+)(function* (
 	db: D1Database,
 	stableUserId: string,
-): Promise<string | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${personalOrgIdSql} AS org_id
+): Effect.fn.Return<string | null, unknown> {
+	const row = yield* d1(
+		'second-agent-standard-gift.resolvePersonalOrgIdForGift.first',
+		() =>
+			db
+				.prepare(
+					`SELECT ${personalOrgIdSql} AS org_id
 			 FROM users u
 			 WHERE (u.stable_user_id = ? OR u.personal_org_id = ?)
 			   ${andLiveDeletedAtSql('u')}`,
-		)
-		.bind(stableUserId, stableUserId)
-		.first<{ org_id: string }>()
+				)
+				.bind(stableUserId, stableUserId)
+				.first<{ org_id: string }>(),
+	)
 	return row?.org_id?.trim() || null
-}
+})
 
 export type SecondAgentStandardGiftEvaluation =
 	| { outcome: 'below_threshold' }
@@ -66,57 +72,68 @@ type GiftUserRow = {
  * count below 2 skips the write but still returns the persisted ledger so
  * `/onboarding.json` does not hide an already-granted gift.
  */
-export async function maybeEvaluateSecondAgentStandardGift(input: {
+export const maybeEvaluateSecondAgentStandardGift = Effect.fn(
+	'second-agent-standard-gift.maybeEvaluateSecondAgentStandardGift',
+)(function* (input: {
 	db?: D1Database
 	stableUserId: string
 	ecosystemCount: number
 	listingFailed?: boolean
 	now?: Date
-}): Promise<SecondAgentStandardGiftState> {
-	if (typeof input.db?.prepare !== 'function') {
+}): Effect.fn.Return<SecondAgentStandardGiftState, unknown> {
+	const db = input.db
+	if (typeof db?.prepare !== 'function') {
 		return describeSecondAgentStandardGift({})
 	}
-	try {
+	return yield* Effect.gen(function* () {
 		if (!input.listingFailed && hasSecondAgentEcosystem(input.ecosystemCount)) {
-			await evaluateSecondAgentStandardGift({
-				db: input.db,
+			yield* evaluateSecondAgentStandardGift({
+				db,
 				stableUserId: input.stableUserId,
 				ecosystemCount: input.ecosystemCount,
 				now: input.now,
 			})
 		}
-		return await loadSecondAgentStandardGift(
-			input.db,
-			input.stableUserId,
-			input.now,
-		)
-	} catch (error) {
-		console.warn('second-agent-standard-gift-evaluate-failed', error)
-		return describeSecondAgentStandardGift({})
-	}
-}
+		return yield* loadSecondAgentStandardGift(db, input.stableUserId, input.now)
+	}).pipe(
+		Effect.catch((failure) => {
+			const error =
+				failure instanceof OutboundCallError ? outboundCause(failure) : failure
+			console.warn('second-agent-standard-gift-evaluate-failed', error)
+			return Effect.succeed(describeSecondAgentStandardGift({}))
+		}),
+	)
+})
 
-export async function loadSecondAgentStandardGift(
+export const loadSecondAgentStandardGift = Effect.fn(
+	'second-agent-standard-gift.loadSecondAgentStandardGift',
+)(function* (
 	db: D1Database,
 	stableUserId: string,
-	now: Date = new Date(),
-): Promise<SecondAgentStandardGiftState> {
-	const orgId = await resolvePersonalOrgIdForGift(db, stableUserId)
+	now?: Date,
+): Effect.fn.Return<SecondAgentStandardGiftState, unknown> {
+	now ??= new Date(yield* Clock.currentTimeMillis)
+
+	const orgId = yield* resolvePersonalOrgIdForGift(db, stableUserId)
 	if (!orgId) return describeSecondAgentStandardGift({ now })
-	const row = await db
-		.prepare(
-			`SELECT second_agent_standard_gift_granted_at,
+	const row = yield* d1(
+		'second-agent-standard-gift.loadSecondAgentStandardGift.first',
+		() =>
+			db
+				.prepare(
+					`SELECT second_agent_standard_gift_granted_at,
 			        second_agent_standard_gift_expires_at,
 			        second_agent_gift_invoice_credit_requested_at
 			 FROM orgs
 			 WHERE id = ? AND deleted_at IS NULL`,
-		)
-		.bind(orgId)
-		.first<{
-			second_agent_standard_gift_granted_at: string | null
-			second_agent_standard_gift_expires_at: string | null
-			second_agent_gift_invoice_credit_requested_at: string | null
-		}>()
+				)
+				.bind(orgId)
+				.first<{
+					second_agent_standard_gift_granted_at: string | null
+					second_agent_standard_gift_expires_at: string | null
+					second_agent_gift_invoice_credit_requested_at: string | null
+				}>(),
+	)
 	return describeSecondAgentStandardGift({
 		grantedAt: row?.second_agent_standard_gift_granted_at,
 		expiresAt: row?.second_agent_standard_gift_expires_at,
@@ -124,36 +141,42 @@ export async function loadSecondAgentStandardGift(
 			row?.second_agent_gift_invoice_credit_requested_at,
 		now,
 	})
-}
+})
 
 /**
  * Record the one gift when known ecosystems first reach 2.
  * Idempotent: a second event returns the existing row and does not rewrite
  * expires_at or queue another invoice credit.
  */
-export async function evaluateSecondAgentStandardGift(input: {
+export const evaluateSecondAgentStandardGift = Effect.fn(
+	'second-agent-standard-gift.evaluateSecondAgentStandardGift',
+)(function* (input: {
 	db: D1Database
 	stableUserId: string
 	ecosystemCount: number
 	now?: Date
-}): Promise<SecondAgentStandardGiftEvaluation> {
+}): Effect.fn.Return<SecondAgentStandardGiftEvaluation, unknown> {
 	if (!hasSecondAgentEcosystem(input.ecosystemCount)) {
 		return { outcome: 'below_threshold' }
 	}
-	const now = input.now ?? new Date()
-	const orgId = await resolvePersonalOrgIdForGift(input.db, input.stableUserId)
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const orgId = yield* resolvePersonalOrgIdForGift(input.db, input.stableUserId)
 	if (!orgId) return { outcome: 'no_user' }
-	const row = await input.db
-		.prepare(
-			`SELECT plan, stripe_plan, stripe_customer_id,
+	const row = yield* d1(
+		'second-agent-standard-gift.evaluateSecondAgentStandardGift.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT plan, stripe_plan, stripe_customer_id,
 			        second_agent_standard_gift_granted_at,
 			        second_agent_standard_gift_expires_at,
 			        second_agent_gift_invoice_credit_requested_at
 			 FROM orgs
 			 WHERE id = ? AND deleted_at IS NULL`,
-		)
-		.bind(orgId)
-		.first<GiftUserRow>()
+				)
+				.bind(orgId)
+				.first<GiftUserRow>(),
+	)
 	if (!row) return { outcome: 'no_user' }
 
 	if (row.second_agent_standard_gift_granted_at) {
@@ -179,15 +202,23 @@ export async function evaluateSecondAgentStandardGift(input: {
 	const invoiceCreditRequestedAt =
 		write.kind === 'invoice_credit' ? grantedAt : null
 	const updatedAt = utcSqliteTimestamp(now)
-	const updated = await updateOrgBillingColumns({
-		db: input.db,
-		orgId,
-		setClause: `second_agent_standard_gift_granted_at = ?,
+	const updated = yield* legacy(
+		'second-agent-standard-gift.evaluateSecondAgentStandardGift.updateOrgBillingColumns',
+		() =>
+			updateOrgBillingColumns({
+				db: input.db,
+				orgId,
+				setClause: `second_agent_standard_gift_granted_at = ?,
 				     second_agent_standard_gift_expires_at = ?,
 				     second_agent_gift_invoice_credit_requested_at = ?,
 				     updated_at = ?`,
-		values: [grantedAt, write.expiresAt, invoiceCreditRequestedAt, updatedAt],
-		orgWhereSuffix: ` AND second_agent_standard_gift_granted_at IS NULL
+				values: [
+					grantedAt,
+					write.expiresAt,
+					invoiceCreditRequestedAt,
+					updatedAt,
+				],
+				orgWhereSuffix: ` AND second_agent_standard_gift_granted_at IS NULL
 			AND deleting_at IS NULL
 			AND EXISTS (
 				SELECT 1 FROM users u
@@ -195,11 +226,12 @@ export async function evaluateSecondAgentStandardGift(input: {
 				AND ${personalOrgIdSql} = orgs.id
 				${andLiveDeletedAtSql('u')} AND u.deleting_at IS NULL
 			)`,
-		orgWhereValues: [input.stableUserId, input.stableUserId],
-	})
+				orgWhereValues: [input.stableUserId, input.stableUserId],
+			}),
+	)
 
 	if ((updated?.meta.changes ?? 0) === 0) {
-		const gift = await loadSecondAgentStandardGift(
+		const gift = yield* loadSecondAgentStandardGift(
 			input.db,
 			input.stableUserId,
 			now,
@@ -218,4 +250,4 @@ export async function evaluateSecondAgentStandardGift(input: {
 			now,
 		}),
 	}
-}
+})
