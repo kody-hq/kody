@@ -166,7 +166,7 @@ test('delivery pauses with target_missing when the target is gone', async () => 
 
 test('a follow only delivers the events it chose', async () => {
 	const db = await seed()
-	const loadSubscriptions = vi.fn(async () => [])
+	const loadSubscriptions = vi.fn(() => Effect.succeed([]))
 	const loadTarget = vi.fn(() =>
 		Effect.succeed({ ...target, isPrivate: false }),
 	)
@@ -245,10 +245,12 @@ test('push delivery without package:read skips and does not pause', async () => 
 
 test('a 429 invocation is stored on the follow and does not throw', async () => {
 	const db = await seed()
-	const invoke = vi.fn(async () => ({
-		status: 429,
-		body: { error: { code: 'entitlement_limit_exceeded' } },
-	}))
+	const invoke = vi.fn(() =>
+		Effect.succeed({
+			status: 429,
+			body: { error: { code: 'entitlement_limit_exceeded' } },
+		}),
+	)
 	await expect(
 		runEdge(
 			deliverFollowRecords({
@@ -264,17 +266,18 @@ test('a 429 invocation is stored on the follow and does not throw', async () => 
 					loadTarget: () => Effect.succeed({ ...target, isPrivate: false }),
 					resolveAccess: () =>
 						Effect.succeed({ canCreate: true, canPush: true }),
-					loadSubscriptions: async () => [
-						{
-							savedPackage: { id: 'subscriber-1' } as SavedPackageRecord,
-							subscription: {
-								topic: 'follow.published',
-								handler: './src/on-follow.ts',
-								description: null,
-								filters: null,
+					loadSubscriptions: () =>
+						Effect.succeed([
+							{
+								savedPackage: { id: 'subscriber-1' } as SavedPackageRecord,
+								subscription: {
+									topic: 'follow.published',
+									handler: './src/on-follow.ts',
+									description: null,
+									filters: null,
+								},
 							},
-						},
-					],
+						]),
 					invoke,
 				},
 			}),
@@ -296,7 +299,7 @@ test('a 429 invocation is stored on the follow and does not throw', async () => 
 test('published event_id is opaque and idempotency keeps internal ids', async () => {
 	const db = await seed()
 	const followId = 'follow-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
-	const invoke = vi.fn(async () => ({ status: 200, body: {} }))
+	const invoke = vi.fn(() => Effect.succeed({ status: 200, body: {} }))
 	await runEdge(
 		deliverFollowRecords({
 			env: { APP_DB: db } as Env,
@@ -319,17 +322,18 @@ test('published event_id is opaque and idempotency keeps internal ids', async ()
 						id: opaquePackageId,
 					}),
 				resolveAccess: () => Effect.succeed({ canCreate: true, canPush: true }),
-				loadSubscriptions: async () => [
-					{
-						savedPackage: { id: 'subscriber-1' } as SavedPackageRecord,
-						subscription: {
-							topic: 'follow.published',
-							handler: './src/on-follow.ts',
-							description: null,
-							filters: null,
+				loadSubscriptions: () =>
+					Effect.succeed([
+						{
+							savedPackage: { id: 'subscriber-1' } as SavedPackageRecord,
+							subscription: {
+								topic: 'follow.published',
+								handler: './src/on-follow.ts',
+								description: null,
+								filters: null,
+							},
 						},
-					},
-				],
+					]),
 				invoke,
 			},
 		}),
@@ -372,35 +376,39 @@ function forkRecord(
 
 test('a listing pin move aliases every fork still behind the pin', async () => {
 	aliasMocks.deliverCommunityForkUpstreamUpdatedAlias.mockClear()
-	aliasMocks.getActiveCommunityListingWithPublisherUsername.mockResolvedValue({
-		publisherUsername: 'ada',
-		listing: {
-			id: 'listing-1',
-			name: '@ada/notes',
-			kodyId: 'notes',
-			description: 'Notes',
-			publishedAt: '2026-10-15T00:00:00.000Z',
-		},
-	})
-	aliasMocks.listCommunityForksByListingId.mockResolvedValue([
-		forkRecord({
-			id: 'fork-behind',
-			forkerUserId: 'person-a',
-			originCommit: 'old',
+	aliasMocks.getActiveCommunityListingWithPublisherUsername.mockReturnValue(
+		Effect.succeed({
+			publisherUsername: 'ada',
+			listing: {
+				id: 'listing-1',
+				name: '@ada/notes',
+				kodyId: 'notes',
+				description: 'Notes',
+				publishedAt: '2026-10-15T00:00:00.000Z',
+			},
 		}),
-		forkRecord({
-			id: 'fork-current',
-			forkerUserId: 'org-follower',
-			originCommit: 'new',
-			forkedPackageId: 'already-current',
-		}),
-		forkRecord({
-			id: 'fork-other-org',
-			forkerUserId: 'person-b',
-			originCommit: 'older',
-			forkedPackageId: 'pkg-b',
-		}),
-	])
+	)
+	aliasMocks.listCommunityForksByListingId.mockReturnValue(
+		Effect.succeed([
+			forkRecord({
+				id: 'fork-behind',
+				forkerUserId: 'person-a',
+				originCommit: 'old',
+			}),
+			forkRecord({
+				id: 'fork-current',
+				forkerUserId: 'org-follower',
+				originCommit: 'new',
+				forkedPackageId: 'already-current',
+			}),
+			forkRecord({
+				id: 'fork-other-org',
+				forkerUserId: 'person-b',
+				originCommit: 'older',
+				forkedPackageId: 'pkg-b',
+			}),
+		]),
+	)
 	await runEdge(
 		deliverListingForkAliases({
 			env: {

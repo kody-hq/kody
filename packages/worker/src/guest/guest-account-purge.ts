@@ -124,12 +124,12 @@ export const pruneExpiredGuestAccounts = Effect.fn(
 								// The guest stays until another Owner is promoted or the
 								// other members are removed; the next pass checks again.
 								yield* logAuditEvent({
-											db: auditDatabaseFromEnv(input.env),
-											category: 'account',
-											action: 'guest_account_purge_skipped',
-											result: 'failure',
-											reason: soleOwnerWithOtherMembersReason,
-										})
+									db: auditDatabaseFromEnv(input.env),
+									category: 'account',
+									action: 'guest_account_purge_skipped',
+									result: 'failure',
+									reason: soleOwnerWithOtherMembersReason,
+								})
 							}
 							// Once the users row is gone this guest cannot be selected again,
 							// so a later step failing (a tombstoned personal org is left for
@@ -149,7 +149,7 @@ export const pruneExpiredGuestAccounts = Effect.fn(
 				)
 				// The account is gone, so the deletion event and audit go out even
 				// if the guest_accounts delete fails; the sweep below removes it.
-				scheduleUserDeletedEvent({
+				yield* scheduleUserDeletedEvent({
 					env: input.env,
 					user: {
 						id: row.stable_user_id,
@@ -159,12 +159,12 @@ export const pruneExpiredGuestAccounts = Effect.fn(
 					createdAt: row.guest_created_at,
 				})
 				yield* logAuditEvent({
-							db: auditDatabaseFromEnv(input.env),
-							category: 'account',
-							action: 'guest_account_purged',
-							result: 'success',
-							reason: 'guest_hold_ended',
-						})
+					db: auditDatabaseFromEnv(input.env),
+					category: 'account',
+					action: 'guest_account_purged',
+					result: 'success',
+					reason: 'guest_hold_ended',
+				})
 				yield* d1(
 					'guest/guest-account-purge.pruneExpiredGuestAccounts.run',
 					() =>

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -7,9 +8,10 @@ import type * as serviceModule from '#worker/package-invocations/service.ts'
 
 const mocks = vi.hoisted(() => ({
 	invokePackageSubscription: vi.fn(
-		async (
+		(
 			_input: Parameters<typeof serviceModule.invokePackageSubscription>[0],
-		) => ({ status: 200, body: {} }),
+		): ReturnType<typeof serviceModule.invokePackageSubscription> =>
+			Effect.succeed({ status: 200, body: {} }),
 	),
 	listSavedPackagesByUserId: vi.fn(),
 	loadPackageManifestBySourceId: vi.fn(),
@@ -23,6 +25,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 	listSavedPackagesByUserId: mocks.listSavedPackagesByUserId,
 }))
 
+// effect-migration: needs packages/worker/src/test-support/package-subscription-source-mocks.ts:createSubscriptionDiscoverySourceMocks to return Effects for converted source reads
 vi.mock('#worker/package-registry/source.ts', () =>
 	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
 )
@@ -101,7 +104,9 @@ function savedPackage(index: number, kodyId: string) {
 
 test('run.error.recorded fans out only to owning-user packages with a lean payload', async () => {
 	const notifier = savedPackage(1, 'error-notifier')
-	mocks.listSavedPackagesByUserId.mockResolvedValueOnce([notifier])
+	mocks.listSavedPackagesByUserId.mockReturnValueOnce(
+		Effect.succeed([notifier]),
+	)
 	mocks.loadPackageManifestBySourceId.mockResolvedValueOnce(
 		subscribedManifest({
 			name: '@user/error-notifier',
@@ -185,8 +190,8 @@ test('run.error.recorded skips recursion/non-errors and never throws on handler 
 	expect(mocks.listSavedPackagesByUserId).not.toHaveBeenCalled()
 	expect(mocks.invokePackageSubscription).not.toHaveBeenCalled()
 
-	mocks.listSavedPackagesByUserId.mockRejectedValueOnce(
-		new Error('D1 unavailable'),
+	mocks.listSavedPackagesByUserId.mockReturnValueOnce(
+		Effect.fail(new Error('D1 unavailable')),
 	)
 	await expect(dispatch(errorRun())).resolves.toEqual([])
 	expect(mocks.invokePackageSubscription).not.toHaveBeenCalled()
@@ -204,9 +209,11 @@ test('run.error.recorded skips recursion/non-errors and never throws on handler 
 	)?.[1] as Record<string, unknown> | undefined
 	expect(discoveryWarn).not.toHaveProperty('userId')
 
-	mocks.listSavedPackagesByUserId.mockResolvedValueOnce(
-		(['error-notifier', 'broken', 'notifier-b'] as const).map((kodyId, i) =>
-			savedPackage(i + 1, kodyId),
+	mocks.listSavedPackagesByUserId.mockReturnValueOnce(
+		Effect.succeed(
+			(['error-notifier', 'broken', 'notifier-b'] as const).map((kodyId, i) =>
+				savedPackage(i + 1, kodyId),
+			),
 		),
 	)
 	mocks.loadPackageManifestBySourceId
@@ -221,8 +228,8 @@ test('run.error.recorded skips recursion/non-errors and never throws on handler 
 			subscribedManifest({ name: '@user/notifier-b', kodyId: 'notifier-b' }),
 		)
 	mocks.invokePackageSubscription
-		.mockRejectedValueOnce(new Error('handler boom'))
-		.mockResolvedValueOnce({ status: 200, body: { ok: true } })
+		.mockReturnValueOnce(Effect.fail(new Error('handler boom')))
+		.mockReturnValueOnce(Effect.succeed({ status: 200, body: { ok: true } }))
 
 	await expect(dispatch(errorRun())).resolves.toEqual([
 		null,

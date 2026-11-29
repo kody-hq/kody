@@ -109,8 +109,10 @@ test('execute-only access to a private package is not found', async () => {
 	const db = followDb()
 	await runEdge(ensureFollowTables(db))
 	serviceMocks.getOrgBySlug.mockResolvedValue({ id: ownerId, slug: 'ada' })
-	serviceMocks.getSavedPackageByName.mockResolvedValue(
-		savedPackage({ id: 'pkg-private', name: '@ada/notes', isPrivate: true }),
+	serviceMocks.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(
+			savedPackage({ id: 'pkg-private', name: '@ada/notes', isPrivate: true }),
+		),
 	)
 	serviceMocks.loadFollowTargetPermissions.mockResolvedValue(
 		executeOnlyAccess('pkg-private'),
@@ -141,8 +143,10 @@ test('the 31st new followAdd in an hour is rejected', async () => {
 	await runEdge(ensureFollowTables(db))
 	serviceMocks.getOrgBySlug.mockResolvedValue({ id: ownerId, slug: 'ada' })
 	serviceMocks.getSavedPackageByName.mockImplementation(
-		async (_db: unknown, input: { name: string }) =>
-			savedPackage({ id: input.name, name: input.name, isPrivate: false }),
+		(_db: unknown, input: { name: string }) =>
+			Effect.succeed(
+				savedPackage({ id: input.name, name: input.name, isPrivate: false }),
+			),
 	)
 	serviceMocks.loadFollowTargetPermissions.mockResolvedValue(null)
 	for (let index = 0; index < followCreateMaxPerHour; index += 1) {
@@ -186,8 +190,10 @@ test('followAdd retargets an active follow whose creator was anonymized', async 
 		await runEdge(consumeFollowCreateSlot(db, 'org-team'))
 	}
 	serviceMocks.getOrgBySlug.mockResolvedValue({ id: ownerId, slug: 'ada' })
-	serviceMocks.getSavedPackageByName.mockResolvedValue(
-		savedPackage({ id: 'pkg-private', name: '@ada/notes', isPrivate: true }),
+	serviceMocks.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(
+			savedPackage({ id: 'pkg-private', name: '@ada/notes', isPrivate: true }),
+		),
 	)
 	serviceMocks.loadFollowTargetPermissions.mockResolvedValue({
 		orgId: ownerId,
@@ -252,8 +258,10 @@ test('followAdd that loses a create race still applies the requested events', as
 		return prepare(sql)
 	}
 	serviceMocks.getOrgBySlug.mockResolvedValue({ id: ownerId, slug: 'ada' })
-	serviceMocks.getSavedPackageByName.mockResolvedValue(
-		savedPackage({ id: 'pkg-notes', name: '@ada/notes', isPrivate: false }),
+	serviceMocks.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(
+			savedPackage({ id: 'pkg-notes', name: '@ada/notes', isPrivate: false }),
+		),
 	)
 	serviceMocks.loadFollowTargetPermissions.mockResolvedValue(null)
 
@@ -366,8 +374,10 @@ test('followAdd resumes a paused follow without consuming a create slot', async 
 		await runEdge(consumeFollowCreateSlot(db, 'org-resume'))
 	}
 	serviceMocks.getOrgBySlug.mockResolvedValue({ id: ownerId, slug: 'ada' })
-	serviceMocks.getSavedPackageByName.mockResolvedValue(
-		savedPackage({ id: 'pkg-notes', name: '@ada/notes', isPrivate: false }),
+	serviceMocks.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(
+			savedPackage({ id: 'pkg-notes', name: '@ada/notes', isPrivate: false }),
+		),
 	)
 	serviceMocks.loadFollowTargetPermissions.mockResolvedValue(null)
 	const resumed = await runEdge(
@@ -411,8 +421,10 @@ test('followAdd stores the chosen events and changing them costs no create slot'
 	const db = followDb()
 	await runEdge(ensureFollowTables(db))
 	serviceMocks.getOrgBySlug.mockResolvedValue({ id: ownerId, slug: 'ada' })
-	serviceMocks.getSavedPackageByName.mockResolvedValue(
-		savedPackage({ id: 'pkg-events', name: '@ada/notes', isPrivate: false }),
+	serviceMocks.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(
+			savedPackage({ id: 'pkg-events', name: '@ada/notes', isPrivate: false }),
+		),
 	)
 	serviceMocks.loadFollowTargetPermissions.mockResolvedValue(
 		useGrantAccess('pkg-events'),
@@ -457,8 +469,10 @@ test('followAdd rejects event choices the caller cannot receive', async () => {
 	await runEdge(ensureFollowTables(db))
 	const env = { APP_DB: db } as Env
 	serviceMocks.getOrgBySlug.mockResolvedValue({ id: ownerId, slug: 'ada' })
-	serviceMocks.getSavedPackageByName.mockResolvedValue(
-		savedPackage({ id: 'pkg-public', name: '@ada/notes', isPrivate: false }),
+	serviceMocks.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(
+			savedPackage({ id: 'pkg-public', name: '@ada/notes', isPrivate: false }),
+		),
 	)
 	serviceMocks.loadFollowTargetPermissions.mockResolvedValue(null)
 	const follow = (events: Array<'published' | 'pushed'>) =>
@@ -477,13 +491,15 @@ test('followAdd rejects event choices the caller cannot receive', async () => {
 		events: ['published'],
 	})
 
-	serviceMocks.getSavedPackageByName.mockResolvedValue(null)
-	serviceMocks.getUserRepoByName.mockResolvedValue({
-		id: 'repo-stash',
-		userId: ownerId,
-		name: 'stash',
-		isPrivate: false,
-	})
+	serviceMocks.getSavedPackageByName.mockReturnValue(Effect.succeed(null))
+	serviceMocks.getUserRepoByName.mockReturnValue(
+		Effect.succeed({
+			id: 'repo-stash',
+			userId: ownerId,
+			name: 'stash',
+			isPrivate: false,
+		}),
+	)
 	await expect(
 		runEdge(
 			addFollow({
@@ -521,16 +537,18 @@ test('removeFollow deletes by live target or by stored name', async () => {
 	}
 	serviceMocks.getOrgBySlug.mockResolvedValue({ id: ownerId, slug: 'ada' })
 	serviceMocks.getSavedPackageByName.mockImplementation(
-		async (_db: unknown, input: { name: string }) =>
-			input.name === '@ada/renamed'
-				? savedPackage({
-						id: 'pkg-live',
-						name: '@ada/renamed',
-						isPrivate: false,
-					})
-				: null,
+		(_db: unknown, input: { name: string }) =>
+			Effect.succeed(
+				input.name === '@ada/renamed'
+					? savedPackage({
+							id: 'pkg-live',
+							name: '@ada/renamed',
+							isPrivate: false,
+						})
+					: null,
+			),
 	)
-	serviceMocks.getUserRepoByName.mockResolvedValue(null)
+	serviceMocks.getUserRepoByName.mockReturnValue(Effect.succeed(null))
 	await expect(
 		runEdge(
 			removeFollow({ env, followerOrgId: 'org-remove', name: '@ada/renamed' }),

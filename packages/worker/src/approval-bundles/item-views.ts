@@ -75,7 +75,7 @@ export type ApprovalViewer = {
 }
 
 type ViewerCache = {
-	usableByPackage: Map<string, Promise<Array<UsableCredential>>>
+	usableByPackage: Map<string, Effect.Effect<Array<UsableCredential>, unknown>>
 }
 
 const caches = new WeakMap<ApprovalViewer, ViewerCache>()
@@ -89,18 +89,22 @@ function cacheFor(viewer: ApprovalViewer) {
 	return cache
 }
 
-function usableCredentials(viewer: ApprovalViewer, packageId: string) {
+const usableCredentials = Effect.fn(
+	'approval-bundles/item-views.usableCredentials',
+)(function* (viewer: ApprovalViewer, packageId: string) {
 	const cache = cacheFor(viewer)
 	const existing = cache.usableByPackage.get(packageId)
-	if (existing) return existing
-	const next = listUsableCredentials({
-		env: viewer.env,
-		request: viewer.request,
-		packageId,
-	})
+	if (existing) return yield* existing
+	const next = yield* Effect.cached(
+		listUsableCredentials({
+			env: viewer.env,
+			request: viewer.request,
+			packageId,
+		}),
+	)
 	cache.usableByPackage.set(packageId, next)
-	return next
-}
+	return yield* next
+})
 
 function orgSlug(viewer: ApprovalViewer) {
 	return viewer.request.org.slug ?? ''
@@ -134,9 +138,9 @@ const loadPublishablePackage = Effect.fn(
 	packageId: string,
 ): Effect.fn.Return<SavedPackageRecord | null, unknown> {
 	const savedPackage = yield* getSavedPackageById(viewer.env.APP_DB, {
-				userId: viewer.request.org.id,
-				packageId,
-			})
+		userId: viewer.request.org.id,
+		packageId,
+	})
 	if (!savedPackage) return null
 	const access = yield* computeEffectivePermissions({
 		env: viewer.env,
@@ -337,13 +341,16 @@ const publishItemView = Effect.fn(
 	decision: ApprovalBundleDecisionRecord | null,
 ): Effect.fn.Return<ApprovalItemView, unknown> {
 	const request = yield* getPackageApprovalRequestForOwner(viewer.env.APP_DB, {
-				id: ref.requestId,
-				ownerUserId: viewer.request.org.id,
-			})
+		id: ref.requestId,
+		ownerUserId: viewer.request.org.id,
+	})
 	if (!request) return unavailable(ref, decision)
 	const savedPackage = yield* loadPublishablePackage(viewer, request.packageId)
 	if (!savedPackage) return unavailable(ref, decision)
-	const source = yield* getEntitySourceById(viewer.env.APP_DB, savedPackage.sourceId)
+	const source = yield* getEntitySourceById(
+		viewer.env.APP_DB,
+		savedPackage.sourceId,
+	)
 	const publishedCommit =
 		source?.user_id === viewer.request.org.id
 			? (source.published_commit ?? null)
@@ -449,11 +456,11 @@ const wentPublicNeedLines = Effect.fn(
 	return yield* Effect.gen(function* () {
 		const needs = savedCredentialNeeds(
 			yield* loadPublishedCredentialNeeds({
-						env: viewer.env,
-						userId: viewer.request.org.id,
-						sourceId: savedPackage.sourceId,
-						request: viewer.request,
-					}),
+				env: viewer.env,
+				userId: viewer.request.org.id,
+				sourceId: savedPackage.sourceId,
+				request: viewer.request,
+			}),
 		)
 		return needs.map((need) => ({
 			change: 'added' as const,
@@ -499,11 +506,11 @@ const wentPublicCapabilitiesApproved = Effect.fn(
 )(function* (viewer: ApprovalViewer, savedPackage: SavedPackageRecord) {
 	return yield* Effect.gen(function* () {
 		const summary = yield* loadCapabilityApprovalSummary({
-					env: viewer.env,
-					ownerUserId: viewer.request.org.id as OwnerId,
-					savedPackage,
-					requestUrl: viewer.baseUrl,
-				})
+			env: viewer.env,
+			ownerUserId: viewer.request.org.id as OwnerId,
+			savedPackage,
+			requestUrl: viewer.baseUrl,
+		})
 		return summary.fingerprintMatchesApproval
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -700,11 +707,11 @@ const capabilitiesSecurityAudit = Effect.fn(
 ): Effect.fn.Return<ApprovalItemSecurityAudit | null, unknown> {
 	if (!input.publishedCommit) return null
 	const audit = yield* loadCurrentPackageSecurityAudit(viewer.env.APP_DB, {
-				ownerUserId: viewer.request.org.id,
-				packageId: input.packageId,
-				publishedCommit: input.publishedCommit!,
-				fingerprint: input.fingerprint!,
-			})
+		ownerUserId: viewer.request.org.id,
+		packageId: input.packageId,
+		publishedCommit: input.publishedCommit!,
+		fingerprint: input.fingerprint!,
+	})
 	return audit
 		? {
 				status: 'audited',
@@ -725,11 +732,11 @@ const capabilitiesItemView = Effect.fn(
 	const savedPackage = yield* loadPublishablePackage(viewer, ref.packageId)
 	if (!savedPackage) return unavailable(ref, decision)
 	const summary = yield* loadCapabilityApprovalSummary({
-				env: viewer.env,
-				ownerUserId: viewer.request.org.id as OwnerId,
-				savedPackage,
-				requestUrl: viewer.baseUrl,
-			})
+		env: viewer.env,
+		ownerUserId: viewer.request.org.id as OwnerId,
+		savedPackage,
+		requestUrl: viewer.baseUrl,
+	})
 	const grants = capabilityGrantLines(
 		yield* readApprovedEntries(
 			summary.latestApproval?.capabilitySetJson ?? null,
@@ -854,18 +861,18 @@ const credentialPicksItemView = Effect.fn(
 	const personId = viewer.request.actor?.userId
 	if (!personId) return unavailable(ref, decision)
 	const recorded = yield* getRecordedCredentialProposal({
-				db: viewer.env.APP_DB,
-				id: ref.proposalId,
-				orgId: viewer.request.org.id,
-				personId,
-			})
+		db: viewer.env.APP_DB,
+		id: ref.proposalId,
+		orgId: viewer.request.org.id,
+		personId,
+	})
 	if (!recorded) return unavailable(ref, decision)
 	const scope = yield* loadPackageMappingScopeForRequest({
-				env: viewer.env,
-				baseUrl: viewer.baseUrl,
-				request: viewer.request,
-				packageIdOrKodyId: recorded.packageId,
-			})
+		env: viewer.env,
+		baseUrl: viewer.baseUrl,
+		request: viewer.request,
+		packageIdOrKodyId: recorded.packageId,
+	})
 	if (!scope) return unavailable(ref, decision)
 	const { view } = yield* resolveCredentialApproval(scope, recorded.proposal)
 	const hostsById = new Map(

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestLineage } from '@kody-internal/shared/request-context.ts'
@@ -23,14 +24,15 @@ const mockModule = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/package-capabilities/approval-requests-repo.ts', () => ({
-	getPendingPackageApprovalRequest: async () => mockModule.pendingApproval,
+	getPendingPackageApprovalRequest: () =>
+		Effect.succeed(mockModule.pendingApproval),
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 	clearExpiredPackageGitWriteMinters: (...args: Array<unknown>) =>
 		mockModule.clearExpiredPackageGitWriteMinters(...args),
-	findPackageAppPusher: async (input: { commit: string }) =>
-		mockModule.pusherByCommit.get(input.commit) ?? null,
+	findPackageAppPusher: (input: { commit: string }) =>
+		Effect.succeed(mockModule.pusherByCommit.get(input.commit) ?? null),
 }))
 
 vi.mock('#worker/repo/artifacts.ts', () => ({
@@ -44,11 +46,12 @@ vi.mock('#mcp/capabilities/durable-escalation.ts', () => ({
 }))
 
 vi.mock('#worker/identity/background-mcp-user.ts', () => ({
-	resolveBackgroundMcpUser: async (_db: unknown, userId: string) => ({
-		userId,
-		username: null,
-		personalOrgId: userId,
-	}),
+	resolveBackgroundMcpUser: (_db: unknown, userId: string) =>
+		Effect.succeed({
+			userId,
+			username: null,
+			personalOrgId: userId,
+		}),
 }))
 
 const dispatched = {

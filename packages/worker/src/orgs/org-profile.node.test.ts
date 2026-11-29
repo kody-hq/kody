@@ -23,10 +23,12 @@ async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
 	await runEdge(ensureOrgsTestSchema(db))
-	await ensureUsersTestSchema({
-		db,
-		columns: ['bio', 'avatar_key', 'profile_visibility'],
-	})
+	await runEdge(
+		ensureUsersTestSchema({
+			db,
+			columns: ['bio', 'avatar_key', 'profile_visibility'],
+		}),
+	)
 	return db
 }
 

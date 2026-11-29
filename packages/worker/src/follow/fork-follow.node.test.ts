@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -46,7 +47,7 @@ test('forking resumes a paused upstream follow for the forking person', async ()
 			reason: 'access_lost',
 		}),
 	)
-	listingMocks.getCommunityListingById.mockResolvedValue(listing)
+	listingMocks.getCommunityListingById.mockReturnValue(Effect.succeed(listing))
 	await runEdge(
 		ensureFollowForCommunityFork({
 			env: { APP_DB: db } as Env,
@@ -82,7 +83,7 @@ test('forking leaves an active upstream follow and its creator in place', async 
 			createdAt: '2026-10-15T00:00:00.000Z',
 		}),
 	)
-	listingMocks.getCommunityListingById.mockResolvedValue(listing)
+	listingMocks.getCommunityListingById.mockReturnValue(Effect.succeed(listing))
 	await runEdge(
 		ensureFollowForCommunityFork({
 			env: { APP_DB: db } as Env,

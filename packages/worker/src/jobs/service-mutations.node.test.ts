@@ -94,7 +94,7 @@ vi.mock('#worker/worker-bundler-modules.ts', async () =>
 	).workerBundlerModulesMock(),
 )
 vi.mock('#worker/enablements/owner-cron-enablement.ts', () => ({
-	ensureOwnerCronEnablementForJob: vi.fn(async () => 'inserted'),
+	ensureOwnerCronEnablementForJob: vi.fn(() => Effect.succeed('inserted')),
 	backfillOwnerCronEnablements: vi.fn(),
 	resolveOwnerPersonIdForCronEnablement: vi.fn(),
 }))
@@ -313,25 +313,31 @@ test('insertJob refuses a job id that is not a package job', async () => {
 	const { env, callerContext, userId } = setup()
 	const created = await insertJob(env, callerContext, 'not-a-package-job')
 	const ownerId = personalOrgId(userId)
-	const packageRow = await jobsData(env).getJobById({
-		userId: ownerId,
-		jobId: created.id,
-	})
+	const packageRow = await runEdge(
+		jobsData(env).getJobById({
+			userId: ownerId,
+			jobId: created.id,
+		}),
+	)
 	if (!packageRow) throw new Error('Expected the inserted job row.')
 
 	await expect(
-		jobsData(env).insertJob({
-			userId: ownerId,
-			job: {
-				...packageRow.record,
-				id: 'legacy-job-id',
-				storageId: 'job:legacy-job-id',
-			},
-			callerContextJson: JSON.stringify(callerContext),
-		}),
+		runEdge(
+			jobsData(env).insertJob({
+				userId: ownerId,
+				job: {
+					...packageRow.record,
+					id: 'legacy-job-id',
+					storageId: 'job:legacy-job-id',
+				},
+				callerContextJson: JSON.stringify(callerContext),
+			}),
+		),
 	).rejects.toThrow('Job "legacy-job-id" is not a package job (ADR 0032).')
 	await expect(
-		jobsData(env).getJobById({ userId: ownerId, jobId: 'legacy-job-id' }),
+		runEdge(
+			jobsData(env).getJobById({ userId: ownerId, jobId: 'legacy-job-id' }),
+		),
 	).resolves.toBeNull()
 })
 
@@ -411,7 +417,7 @@ test('updateJob updates package-owned job metadata without force-publishing the 
 test('inspectJobsForUser returns persisted job fields with alarm debug state', async () => {
 	const { env, callerContext, userId } = setup()
 	const created = await insertJob(env, callerContext, 'Inspect recurring job')
-	const jobRow = await getJobRowById(env.APP_DB, userId, created.id)
+	const jobRow = await runEdge(getJobRowById(env.APP_DB, userId, created.id))
 	if (!jobRow) throw new Error('Expected created job row.')
 	Object.assign(jobRow.record, {
 		lastRunAt: '2026-04-20T10:05:00.000Z',
@@ -419,12 +425,14 @@ test('inspectJobsForUser returns persisted job fields with alarm debug state', a
 		nextRunAt: '2026-04-20T10:00:00.000Z',
 		updatedAt: '2026-04-20T10:05:00.000Z',
 	})
-	await updateJobRow({
-		db: env.APP_DB,
-		userId,
-		job: jobRow.record,
-		callerContextJson: jobRow.callerContextJson,
-	})
+	await runEdge(
+		updateJobRow({
+			db: env.APP_DB,
+			userId,
+			job: jobRow.record,
+			callerContextJson: jobRow.callerContextJson,
+		}),
+	)
 	const alarm = {
 		bindingAvailable: true,
 		status: 'armed',

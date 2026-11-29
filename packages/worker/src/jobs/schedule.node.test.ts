@@ -72,6 +72,7 @@ test('estimateScheduleMinIntervalMs measures interval and cron gaps', () => {
 	expect(
 		estimateScheduleMinIntervalMs({
 			schedule: { type: 'interval', every: '5m' },
+			from: '2026-04-17T15:00:00.000Z',
 		}),
 	).toBe(5 * 60 * 1000)
 	expect(

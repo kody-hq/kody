@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -75,47 +76,52 @@ function productionEnv(kv: KVNamespace) {
 }
 
 function installQueues(samples: Record<string, Sample> = {}) {
-	mocks.rawRequest.mockImplementation(async (input: { path: string }) => {
-		if (!input.path.endsWith('/metrics')) {
-			return {
-				status: 200,
-				body: {
-					success: true,
-					result: productionDeadLetterQueueNames.map((name) => ({
-						queue_id: `id-${name}`,
-						queue_name: name,
-					})),
-					result_info: { total_pages: 1 },
-				},
-			}
-		}
-		const queueId = input.path.split('/').at(-2) ?? ''
-		const queueName = queueId.slice('id-'.length)
-		const sample = samples[queueName] ?? {
-			backlogCount: 0,
-			oldestMessageTimestampMs: null,
-		}
-		if (sample.status != null && sample.status >= 400) {
-			return {
-				status: sample.status,
-				body: {
-					success: false,
-					errors: [{ message: 'metrics unavailable' }],
-				},
-			}
-		}
-		return {
-			status: 200,
-			body: {
-				success: true,
-				result: {
-					backlog_count: sample.backlogCount,
-					backlog_bytes: 128,
-					oldest_message_timestamp_ms: sample.oldestMessageTimestampMs ?? 0,
-				},
+	mocks.rawRequest.mockImplementation((input: { path: string }) =>
+		Effect.try({
+			try: () => {
+				if (!input.path.endsWith('/metrics')) {
+					return {
+						status: 200,
+						body: {
+							success: true,
+							result: productionDeadLetterQueueNames.map((name) => ({
+								queue_id: `id-${name}`,
+								queue_name: name,
+							})),
+							result_info: { total_pages: 1 },
+						},
+					}
+				}
+				const queueId = input.path.split('/').at(-2) ?? ''
+				const queueName = queueId.slice('id-'.length)
+				const sample = samples[queueName] ?? {
+					backlogCount: 0,
+					oldestMessageTimestampMs: null,
+				}
+				if (sample.status != null && sample.status >= 400) {
+					return {
+						status: sample.status,
+						body: {
+							success: false,
+							errors: [{ message: 'metrics unavailable' }],
+						},
+					}
+				}
+				return {
+					status: 200,
+					body: {
+						success: true,
+						result: {
+							backlog_count: sample.backlogCount,
+							backlog_bytes: 128,
+							oldest_message_timestamp_ms: sample.oldestMessageTimestampMs ?? 0,
+						},
+					},
+				}
 			},
-		}
-	})
+			catch: (error) => error,
+		}),
+	)
 }
 
 test('depth is sustained only after the backlog has aged past 15 minutes', () => {
@@ -459,13 +465,18 @@ test('a Cloudflare 5xx that recovers on retry reads the queue normally', async (
 	})
 	const healthy = mocks.rawRequest.getMockImplementation()
 	let failed = false
-	mocks.rawRequest.mockImplementation(async (input: { path: string }) => {
-		if (!failed && input.path.endsWith(`id-${stuckQueue}/metrics`)) {
-			failed = true
-			return { status: 500, body: { success: false, errors: [] } }
-		}
-		return await healthy?.(input)
-	})
+	mocks.rawRequest.mockImplementation((input: { path: string }) =>
+		Effect.tryPromise({
+			try: async () => {
+				if (!failed && input.path.endsWith(`id-${stuckQueue}/metrics`)) {
+					failed = true
+					return { status: 500, body: { success: false, errors: [] } }
+				}
+				return await healthy?.(input)
+			},
+			catch: (error) => error,
+		}),
+	)
 	const result = await runEdge(
 		checkDlqDepthAndAlert({
 			env: productionEnv(kv),
@@ -527,10 +538,12 @@ test('a Cloudflare 5xx that outlasts retries warns on one issue instead of faili
 test('a Cloudflare 5xx on the queue list warns and skips the tick', async () => {
 	consoleWarn.mockImplementation(() => {})
 	const { kv } = memoryKv()
-	mocks.rawRequest.mockResolvedValue({
-		status: 500,
-		body: { success: false, errors: [] },
-	})
+	mocks.rawRequest.mockReturnValue(
+		Effect.succeed({
+			status: 500,
+			body: { success: false, errors: [] },
+		}),
+	)
 	await expect(
 		runEdge(
 			checkDlqDepthAndAlert({

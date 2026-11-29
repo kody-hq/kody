@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -44,6 +45,7 @@ export function assertJobScheduleIntervalFloor(input: {
 	creditWallet?: CreditWalletState
 	schedule: JobSchedule
 	timezone?: string | null
+	from: Date
 }) {
 	const minIntervalMs = resolvePlanLimits(
 		input.plan,
@@ -54,6 +56,7 @@ export function assertJobScheduleIntervalFloor(input: {
 	const intervalMs = estimateScheduleMinIntervalMs({
 		schedule: input.schedule,
 		timezone: input.timezone,
+		from: input.from,
 	})
 	if (intervalMs == null || intervalMs >= minIntervalMs) return
 	throw new JobIntervalFloorError({
@@ -80,9 +83,9 @@ export const findPackageJobIntervalFloorViolation = Effect.fn(
 	const entries = Object.entries(input.jobs)
 	if (entries.length === 0) return null
 	const entitlement = yield* getCachedUserEntitlement(input.env.APP_DB, {
-				userId: input.userId,
-				email: input.email,
-			})
+		userId: input.userId,
+		email: input.email,
+	})
 	const violations: Array<{
 		jobName: string
 		schedule: JobSchedule
@@ -90,6 +93,7 @@ export const findPackageJobIntervalFloorViolation = Effect.fn(
 		message: string
 	}> = []
 	for (const [jobName, definition] of entries) {
+		const from = new Date(yield* Clock.currentTimeMillis)
 		let schedule: JobSchedule
 		let timezone: string
 		{
@@ -103,6 +107,7 @@ export const findPackageJobIntervalFloorViolation = Effect.fn(
 						creditWallet: entitlement.creditWallet,
 						schedule,
 						timezone,
+						from,
 					})
 				}),
 			)

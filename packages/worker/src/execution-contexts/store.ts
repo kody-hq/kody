@@ -414,7 +414,7 @@ export const loadContextAccess = Effect.fn('store.loadContextAccess')(
 		context: ExecutionContextRow,
 		input: { userId: string; orgId: string },
 	): Effect.fn.Return<ContextAccess, unknown> {
-		const subjectMatch = grantSubjectMatchSql({
+		const subjectMatch = yield* grantSubjectMatchSql({
 			subjects: contextGrantSubjects,
 			personId: input.userId,
 			boundOrgId: input.orgId,
@@ -493,7 +493,7 @@ export const loadContextsAccess = Effect.fn('store.loadContextsAccess')(
 		const operatorIds = [
 			...new Set(contexts.map((context) => context.operator_user_id)),
 		]
-		const subjectMatch = grantSubjectMatchSql({
+		const subjectMatch = yield* grantSubjectMatchSql({
 			subjects: contextGrantSubjects,
 			personId: input.userId,
 			boundOrgId: input.orgId,

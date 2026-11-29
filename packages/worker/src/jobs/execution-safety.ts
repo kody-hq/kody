@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import { isRetryableD1LockError } from '#worker/d1-retry.ts'
 import { isDurableObjectIsolateResetMessage } from '#worker/sentry-options.ts'
@@ -110,7 +109,9 @@ export const executeOrReplayScheduledJobRun = Effect.fn(
 		| { claimed: true; handle: RunRecordHandle }
 		| { claimed: false; run: RunRecord }
 		| null
-	execute: (handle: RunRecordHandle) => Promise<JobExecutionOutcome>
+	execute: (
+		handle: RunRecordHandle,
+	) => Effect.Effect<JobExecutionOutcome, unknown>
 }) {
 	if (!input.claim) {
 		return yield* Effect.fail(
@@ -122,11 +123,7 @@ export const executeOrReplayScheduledJobRun = Effect.fn(
 	if (!input.claim.claimed) {
 		return replayScheduledJobRun(input.claim.run)
 	}
-	const handle = input.claim.handle
-	return yield* legacy(
-		'execution-safety.executeOrReplayScheduledJobRun.execute',
-		() => input.execute(handle),
-	)
+	return yield* input.execute(input.claim.handle)
 })
 
 /**

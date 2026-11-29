@@ -55,10 +55,12 @@ async function seed() {
 	db = createD1FromSqlite(sqlite)
 	auditDb = createAuditTestDb()
 	await runEdge(ensureOrgsTestSchema(db))
-	await ensureUsersTestSchema({
-		db,
-		columns: ['email_verified_at', 'avatar_key'],
-	})
+	await runEdge(
+		ensureUsersTestSchema({
+			db,
+			columns: ['email_verified_at', 'avatar_key'],
+		}),
+	)
 	sqlite.exec(
 		`CREATE TABLE IF NOT EXISTS saved_packages (
 			id TEXT PRIMARY KEY NOT NULL,

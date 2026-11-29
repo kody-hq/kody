@@ -1,4 +1,5 @@
 import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import {
 	d1,
@@ -129,13 +130,16 @@ export const saveOrgAvatar = Effect.fn('orgs/org-avatar.saveOrgAvatar')(
 			}),
 		).pipe(Effect.mapError(outboundCause))
 
+		const updatedAt = utcSqliteTimestamp(
+			new Date(yield* Clock.currentTimeMillis),
+		)
 		const update = yield* d1('orgs/org-avatar.saveOrgAvatar.run', () =>
 			input.env.APP_DB.prepare(
 				`UPDATE orgs
 		 SET avatar_key = ?, updated_at = ?
 		 WHERE id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
 			)
-				.bind(r2Key, utcSqliteTimestamp(), input.orgId)
+				.bind(r2Key, updatedAt, input.orgId)
 				.run(),
 		).pipe(Effect.mapError(outboundCause))
 		if ((update.meta.changes ?? 0) !== 1) {
@@ -191,13 +195,16 @@ export const deleteOrgAvatar = Effect.fn('orgs/org-avatar.deleteOrgAvatar')(
 		const previousKey =
 			existing.avatar_key == null ? null : String(existing.avatar_key)
 
+		const updatedAt = utcSqliteTimestamp(
+			new Date(yield* Clock.currentTimeMillis),
+		)
 		const update = yield* d1('orgs/org-avatar.deleteOrgAvatar.run', () =>
 			input.env.APP_DB.prepare(
 				`UPDATE orgs
 		 SET avatar_key = NULL, updated_at = ?
 		 WHERE id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
 			)
-				.bind(utcSqliteTimestamp(), input.orgId)
+				.bind(updatedAt, input.orgId)
 				.run(),
 		).pipe(Effect.mapError(outboundCause))
 		if ((update.meta.changes ?? 0) !== 1) {

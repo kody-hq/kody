@@ -71,26 +71,28 @@ test('an OAuth outside collaborator can do only what their grant allows', async 
 			kodyId: 'ledger',
 		},
 	]) {
-		await insertSavedPackage(
-			db,
-			{
-				id: pkg.id,
-				user_id: ownerIdFromStored(ownerId),
-				name: pkg.name,
-				kody_id: pkg.kodyId,
-				description: 'notes',
-				tags_json: '[]',
-				search_text: null,
-				source_id: `source-${pkg.id}`,
-				has_app: 0,
-				has_skills: 0,
-				hidden: 0,
-				is_private: 1,
-				created_at: now,
-				updated_at: now,
-			},
-			null,
-			{ stamp: false },
+		await runEdge(
+			insertSavedPackage(
+				db,
+				{
+					id: pkg.id,
+					user_id: ownerIdFromStored(ownerId),
+					name: pkg.name,
+					kody_id: pkg.kodyId,
+					description: 'notes',
+					tags_json: '[]',
+					search_text: null,
+					source_id: `source-${pkg.id}`,
+					has_app: 0,
+					has_skills: 0,
+					hidden: 0,
+					is_private: 1,
+					created_at: now,
+					updated_at: now,
+				},
+				null,
+				{ stamp: false },
+			),
 		)
 	}
 	const grant = await runEdge(
@@ -175,7 +177,7 @@ test('an OAuth outside collaborator can do only what their grant allows', async 
 	await runEdge(authorize({ env, request }, 'search:read'))
 	await runEdge(authorize({ env, request }, 'org:execute'))
 
-	const listed = await listPackagesCapability.handler({}, ctx)
+	const listed = await runEdge(listPackagesCapability.handler({}, ctx))
 	expect(listed.packages.map((pkg) => pkg.package_id)).toEqual([
 		grantedPackageId,
 	])
@@ -208,9 +210,12 @@ test('an OAuth outside collaborator can do only what their grant allows', async 
 	await denied('org:read')
 	await denied('org:write')
 
-	const updateError = await packageUpdateCapability
-		.handler({ package_id: grantedPackageId, changes: { hidden: true } }, ctx)
-		.catch((caught: unknown) => caught)
+	const updateError = await runEdge(
+		packageUpdateCapability.handler(
+			{ package_id: grantedPackageId, changes: { hidden: true } },
+			ctx,
+		),
+	).catch((caught: unknown) => caught)
 	expect(updateError).toBeInstanceOf(AuthorizationError)
 	expect(updateError).toMatchObject({
 		code: 'missing_permission',

@@ -133,23 +133,27 @@ export const listMailboxEmailObjectRefPage = Effect.fn(
 	})
 	let precedingCursor = input.startAfter
 	return {
-		references: page.references.map((reference) => {
-			const referenceCursor = cursorAfterMailboxBlobReference(reference)
-			assertMailboxBlobReferenceCursorAdvanced({
-				startAfter: precedingCursor,
-				nextStartAfter: referenceCursor,
-			})
-			const stableReference: StableAccountMailboxEmailObjectRef = {
-				...mailboxBlobReferenceToAccountObjectRef(reference),
-				source: {
-					kind: 'mailbox_email_blob',
+		references: yield* Effect.forEach(
+			page.references,
+			Effect.fnUntraced(function* (reference) {
+				const referenceCursor = cursorAfterMailboxBlobReference(reference)
+				yield* assertMailboxBlobReferenceCursorAdvanced({
 					startAfter: precedingCursor,
-					reference,
-				},
-			}
-			precedingCursor = referenceCursor
-			return stableReference
-		}),
+					nextStartAfter: referenceCursor,
+				})
+				const stableReference: StableAccountMailboxEmailObjectRef = {
+					...mailboxBlobReferenceToAccountObjectRef(reference),
+					source: {
+						kind: 'mailbox_email_blob',
+						startAfter: precedingCursor,
+						reference,
+					},
+				}
+				precedingCursor = referenceCursor
+				return stableReference
+			}),
+			{ concurrency: 1 },
+		),
 		nextStartAfter: page.nextStartAfter,
 		truncated: page.truncated,
 	}
@@ -165,12 +169,13 @@ const visitMailboxBlobReferencePages = Effect.fn(
 	let startAfter: string | null = null
 	const seenCursors = new Set<string>()
 	while (true) {
-		const page = yield* listInternalUserEmailBlobReferences({
-					env: input.env,
-					ownerId: input.ownerId,
-					pageSize: 500,
-					startAfter,
-				})
+		const page: MailboxBlobReferencePage =
+			yield* listInternalUserEmailBlobReferences({
+				env: input.env,
+				ownerId: input.ownerId,
+				pageSize: 500,
+				startAfter,
+			})
 		input.visit(page)
 		if (!page.truncated) return undefined
 		yield* assertMailboxBlobReferencePageAdvanced({

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -25,12 +26,16 @@ vi.mock('#worker/audit-log.ts', async (importOriginal) => {
 	const actual = await importOriginal<object>()
 	return {
 		...actual,
-		logAuditEvent: async (event: { action: string }) => {
-			auditEntered += 1
-			if (auditGate) await auditGate
-			auditSettled += 1
-			return { persisted: true, failedSinks: [], event: event.action }
-		},
+		logAuditEvent: (event: { action: string }) =>
+			Effect.tryPromise({
+				try: async () => {
+					auditEntered += 1
+					if (auditGate) await auditGate
+					auditSettled += 1
+					return { persisted: true, failedSinks: [], event: event.action }
+				},
+				catch: (error) => error,
+			}),
 	}
 })
 
@@ -148,12 +153,12 @@ test('guest purge awaits its guest_account_purged audit write before returning',
 	})
 	const env = { APP_DB: db, AUDIT_DB: createAuditDb() } as unknown as Env
 	let returned = false
-	const pending = pruneExpiredGuestAccounts({ env, now: guestNow }).then(
-		(result) => {
-			returned = true
-			return result
-		},
-	)
+	const pending = Effect.runPromise(
+		pruneExpiredGuestAccounts({ env, now: guestNow }),
+	).then((result) => {
+		returned = true
+		return result
+	})
 	await vi.waitFor(() => expect(auditEntered).toBe(1))
 	await new Promise((resolve) => setTimeout(resolve, 0))
 	expect(returned).toBe(false)
@@ -180,7 +185,9 @@ test('guest purge retries a guest whose account deletion failed after the deleti
 	})
 	deleteUserAccount.mockResolvedValue(undefined)
 	const env = { APP_DB: db, AUDIT_DB: createAuditDb() } as unknown as Env
-	const first = await pruneExpiredGuestAccounts({ env, now: guestNow })
+	const first = await Effect.runPromise(
+		pruneExpiredGuestAccounts({ env, now: guestNow }),
+	)
 	expect(first.failed).toBe(1)
 	const later = new Date(guestNow.getTime() + 24 * 60 * 60 * 1000)
 	finishLegacyUserDeletion.mockImplementation(
@@ -192,7 +199,9 @@ test('guest purge retries a guest whose account deletion failed after the deleti
 			return { alreadyGone: false }
 		},
 	)
-	const second = await pruneExpiredGuestAccounts({ env, now: later })
+	const second = await Effect.runPromise(
+		pruneExpiredGuestAccounts({ env, now: later }),
+	)
 	expect(second).toEqual({ scanned: 1, purged: 1, failed: 0 })
 	expect(finishLegacyUserDeletion).toHaveBeenCalledTimes(1)
 	expect(deleteUserAccount).toHaveBeenCalledTimes(1)
@@ -218,7 +227,7 @@ test('guest purge still sends the deletion event when a retry removes the guest 
 		throw new Error('account_deletion_cleanup_incomplete')
 	})
 	const env = { APP_DB: db, AUDIT_DB: createAuditDb() } as unknown as Env
-	await pruneExpiredGuestAccounts({ env, now: guestNow })
+	await Effect.runPromise(pruneExpiredGuestAccounts({ env, now: guestNow }))
 	finishLegacyUserDeletion.mockImplementation(
 		async (input: { dbUserId: number }) => {
 			await db
@@ -229,7 +238,9 @@ test('guest purge still sends the deletion event when a retry removes the guest 
 		},
 	)
 	const later = new Date(guestNow.getTime() + 24 * 60 * 60 * 1000)
-	const second = await pruneExpiredGuestAccounts({ env, now: later })
+	const second = await Effect.runPromise(
+		pruneExpiredGuestAccounts({ env, now: later }),
+	)
 	expect(second).toEqual({ scanned: 1, purged: 1, failed: 0 })
 	expect(scheduleUserDeletedEvent).toHaveBeenCalledTimes(1)
 	expect(auditSettled).toBe(1)
@@ -266,11 +277,13 @@ test('guest purge does not orphan the guest_accounts row when its delete fails a
 		},
 	})
 	const env = { APP_DB: flakyDb, AUDIT_DB: createAuditDb() } as unknown as Env
-	await pruneExpiredGuestAccounts({ env, now: guestNow })
-	await pruneExpiredGuestAccounts({
-		env,
-		now: new Date(guestNow.getTime() + 60 * 60 * 1000),
-	})
+	await Effect.runPromise(pruneExpiredGuestAccounts({ env, now: guestNow }))
+	await Effect.runPromise(
+		pruneExpiredGuestAccounts({
+			env,
+			now: new Date(guestNow.getTime() + 60 * 60 * 1000),
+		}),
+	)
 	const remaining = await db
 		.prepare(
 			`SELECT COUNT(*) AS n FROM guest_accounts WHERE person_id = 'guest3'`,
@@ -301,10 +314,12 @@ test('soft-delete purge keeps processing candidates when the failure audit write
 		AUDIT_DB: failingAuditDb,
 		SOFT_DELETE_PURGE_ENABLED: 'true',
 	} as unknown as Env
-	const result = await pruneSoftDeleted({
-		env,
-		now: new Date('2026-10-01T12:00:00.000Z'),
-	}).catch((error: unknown) => ({ threw: String(error) }))
+	const result = await Effect.runPromise(
+		pruneSoftDeleted({
+			env,
+			now: new Date('2026-10-01T12:00:00.000Z'),
+		}),
+	).catch((error: unknown) => ({ threw: String(error) }))
 	expect(finishLegacyUserDeletion).toHaveBeenCalledTimes(2)
 	expect(result).toMatchObject({ failed: 1, purged: 1 })
 })

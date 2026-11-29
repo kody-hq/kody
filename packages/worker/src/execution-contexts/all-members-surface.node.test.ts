@@ -100,35 +100,35 @@ function setup() {
 test('turning on allMembers lets every Member pass the read and execute surface checks', async () => {
 	const { callerFor, surface } = setup()
 	// Warm the access cache before the toggle: the toggle must invalidate it.
-	await expect(surface(member, 'execution_context:read')).rejects.toMatchObject(
-		{ code: 'missing_permission' },
-	)
+	await expect(
+		runEdge(surface(member, 'execution_context:read')),
+	).rejects.toMatchObject({ code: 'missing_permission' })
 
 	await runEdge(
 		setSharing(callerFor(operator), 'ec_shared', { allMembers: true }),
 	)
 
-	await expect(surface(member, 'execution_context:read')).resolves.toBe(
-		undefined,
-	)
-	await expect(surface(member, 'execution_context:execute')).resolves.toBe(
-		undefined,
-	)
+	await expect(
+		runEdge(surface(member, 'execution_context:read')),
+	).resolves.toBe(undefined)
+	await expect(
+		runEdge(surface(member, 'execution_context:execute')),
+	).resolves.toBe(undefined)
 	// Use only: Contribute's write stays with explicit grants.
 	await expect(
-		surface(member, 'execution_context:write'),
+		runEdge(surface(member, 'execution_context:write')),
 	).rejects.toMatchObject({ code: 'missing_permission' })
 	// Outside collaborators are not members, so allMembers does not reach them.
 	await expect(
-		surface('user_outsider', 'execution_context:read', null),
+		runEdge(surface('user_outsider', 'execution_context:read', null)),
 	).rejects.toMatchObject({ code: 'missing_permission' })
 
 	await runEdge(
 		setSharing(callerFor(operator), 'ec_shared', { allMembers: false }),
 	)
-	await expect(surface(member, 'execution_context:read')).rejects.toMatchObject(
-		{ code: 'missing_permission' },
-	)
+	await expect(
+		runEdge(surface(member, 'execution_context:read')),
+	).rejects.toMatchObject({ code: 'missing_permission' })
 })
 
 test('allMembers is per context, never an org-wide execution_context:read', async () => {
@@ -136,10 +136,12 @@ test('allMembers is per context, never an org-wide execution_context:read', asyn
 	sqlite.exec(
 		`UPDATE execution_contexts SET all_members = 1 WHERE id = 'ec_shared'`,
 	)
-	const compiled = await compileAccessForRequest({
-		db,
-		request: requestFor(member),
-	})
+	const compiled = await runEdge(
+		compileAccessForRequest({
+			db,
+			request: requestFor(member),
+		}),
+	)
 	expect(compiled.orgPermissions.has('execution_context:read')).toBe(false)
 	expect([
 		...(compiled.resourcePermissions.get('execution_context:ec_shared') ?? []),
@@ -155,15 +157,15 @@ test('an allMembers attachment from another org passes until it is detached', as
 		INSERT INTO execution_context_org_attachments (context_id, org_id, attached_by_user_id, all_members, created_at)
 			VALUES ('ec_home', '${orgId}', '${operator}', 1, '${now}');
 	`)
-	await expect(surface(member, 'execution_context:read')).resolves.toBe(
-		undefined,
-	)
+	await expect(
+		runEdge(surface(member, 'execution_context:read')),
+	).resolves.toBe(undefined)
 
 	await runEdge(detachContext(callerFor(operator), 'ec_home', orgId))
 
-	await expect(surface(member, 'execution_context:read')).rejects.toMatchObject(
-		{ code: 'missing_permission' },
-	)
+	await expect(
+		runEdge(surface(member, 'execution_context:read')),
+	).rejects.toMatchObject({ code: 'missing_permission' })
 })
 
 test('a team Use share passes the surface check for team members only', async () => {
@@ -173,15 +175,15 @@ test('a team Use share passes the surface check for team members only', async ()
 			add: [{ subject: { type: 'team', id: 'team_core' }, preset: 'use' }],
 		}),
 	)
-	await expect(surface(teammate, 'execution_context:read')).resolves.toBe(
-		undefined,
-	)
-	await expect(surface(teammate, 'execution_context:execute')).resolves.toBe(
-		undefined,
-	)
-	await expect(surface(member, 'execution_context:read')).rejects.toMatchObject(
-		{ code: 'missing_permission' },
-	)
+	await expect(
+		runEdge(surface(teammate, 'execution_context:read')),
+	).resolves.toBe(undefined)
+	await expect(
+		runEdge(surface(teammate, 'execution_context:execute')),
+	).resolves.toBe(undefined)
+	await expect(
+		runEdge(surface(member, 'execution_context:read')),
+	).rejects.toMatchObject({ code: 'missing_permission' })
 })
 
 test('access cached before allMembers was compiled recompiles', async () => {
@@ -206,13 +208,15 @@ test('access cached before allMembers was compiled recompiles', async () => {
 			}),
 			now,
 		)
-	await expect(surface(member, 'execution_context:read')).resolves.toBe(
-		undefined,
+	await expect(
+		runEdge(surface(member, 'execution_context:read')),
+	).resolves.toBe(undefined)
+	const compiled = await runEdge(
+		compileAccessForRequest({
+			db,
+			request: requestFor(member),
+		}),
 	)
-	const compiled = await compileAccessForRequest({
-		db,
-		request: requestFor(member),
-	})
 	expect(
 		compiled.resourcePermissions.get('execution_context:ec_shared'),
 	).toBeDefined()

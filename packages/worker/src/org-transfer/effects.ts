@@ -111,28 +111,27 @@ export function defaultOrgTransferEffects(input: {
 		planPinnedMemberWipes: Effect.fn(
 			'org-transfer/effects.planPinnedMemberWipes',
 		)(function* ({ orgId, appSlugs }) {
-			const connections: Awaited<
+			const connections: Effect.Success<
 				ReturnType<typeof listPinnedConnectionsForOrg>
 			> = []
 			for (const appSlug of appSlugs) {
 				connections.push(
 					...(yield* listPinnedConnectionsForOrg({
-								db: env.APP_DB,
-								pinnedOrgId: orgId,
-								appSlug,
-							})),
+						db: env.APP_DB,
+						pinnedOrgId: orgId,
+						appSlug,
+					})),
 				)
 			}
 			const plan = yield* planPinnedConnectionWipes({
-						env,
-						connections,
-						reason: 'app_deleted',
-						audit: orgAuditWriterForPerson(env, input.actor),
-					})
+				env,
+				connections,
+				reason: 'app_deleted',
+				audit: orgAuditWriterForPerson(env, input.actor),
+			})
 			return {
 				statements: plan.statements,
-				afterCommit: () =>
-					plan.afterCommit(),
+				afterCommit: () => plan.afterCommit(),
 			}
 		}),
 		jobCallerContextJson: Effect.fn(
@@ -140,16 +139,15 @@ export function defaultOrgTransferEffects(input: {
 		)(function* ({ userId, packageId }) {
 			return serializeCallerContext(
 				yield* createPackageJobCallerContext({
-							env,
-							db: env.APP_DB,
-							baseUrl,
-							userId,
-							packageId,
-						}),
+					env,
+					db: env.APP_DB,
+					baseUrl,
+					userId,
+					packageId,
+				}),
 			)
 		}),
-		transferJobs: (transfer) =>
-			jobsData(env).transferJobsOwner(transfer),
+		transferJobs: (transfer) => jobsData(env).transferJobsOwner(transfer),
 		planAudit: Effect.fn('org-transfer/effects.planAudit')(function* (events) {
 			const writer = orgAuditWriterForPerson(env, input.actor)
 			const plans = yield* Effect.forEach(

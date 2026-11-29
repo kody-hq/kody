@@ -285,6 +285,11 @@ export const syncMachineDefinedCapabilities = Effect.fn(
 				.bind(context.id, reportedKeys)
 				.all<{ org_id: string }>(),
 	).pipe(Effect.mapError(outboundCause))).results.map((row) => row.org_id)
+	const bumpEpochs = yield* Effect.forEach(
+		grantOrgs,
+		(orgId) => bumpAccessEpochStatement(db, orgId),
+		{ concurrency: 1 },
+	)
 	yield* d1('machine-capabilities.syncMachineDefinedCapabilities.batch', () =>
 		db.batch([
 			db
@@ -295,7 +300,7 @@ export const syncMachineDefinedCapabilities = Effect.fn(
 				   AND resource_id IN (${droppedIdsSql})`,
 				)
 				.bind(now, now, context.id, reportedKeys),
-			...grantOrgs.map((orgId) => bumpAccessEpochStatement(db, orgId)),
+			...bumpEpochs,
 			db
 				.prepare(
 					`UPDATE machine_capabilities

@@ -675,7 +675,9 @@ export const routeExecute = Effect.fn('routing.routeExecute')(
 					: {
 							kind: 'code',
 							code: input.code!,
-							sha256: yield* sha256Base64Url(new TextEncoder().encode(input.code!)),
+							sha256: yield* sha256Base64Url(
+								new TextEncoder().encode(input.code!),
+							),
 						},
 				params: input.publishBuild ? {} : (input.params ?? {}),
 				...(input.conversationId
@@ -817,13 +819,14 @@ export const routeExecute = Effect.fn('routing.routeExecute')(
 									})
 								) {
 									ranAttempt.outcome = 'lost'
-									loss.record = Effect.gen(function* () {
+									const record = Effect.gen(function* () {
 										yield* durableObject(
 											'routing.routeExecute.recordLostRun',
 											() => stub.recordLostRun({ runId: input.runId }),
 										).pipe(Effect.mapError(outboundCause))
 										return lostResult()
 									})
+									Object.assign(loss, { record })
 									return { kind: 'continue' as const }
 								}
 								if (!settled.mayHaveStarted) {
@@ -1126,10 +1129,10 @@ export const queuedProfileRefusal = Effect.fn('routing.queuedProfileRefusal')(
 		const { lease } = input
 		if (!lease.profileId) return null
 		const binding = yield* loadOrgBindingForOrg(
-					input.env.APP_DB,
-					lease.requester.userId,
-					lease.orgId,
-				)
+			input.env.APP_DB,
+			lease.requester.userId,
+			lease.orgId,
+		)
 		if (!binding) return 'the person this run acts as is no longer in the org'
 		const request = deriveRequestContext({
 			user: {
@@ -1144,7 +1147,10 @@ export const queuedProfileRefusal = Effect.fn('routing.queuedProfileRefusal')(
 			orgBinding: binding,
 			profileId: lease.profileId,
 		})
-		const access = yield* computeEffectivePermissions({ env: input.env, request })
+		const access = yield* computeEffectivePermissions({
+			env: input.env,
+			request,
+		})
 		const decision = checkPermission(access, 'execution_context:execute', {
 			type: 'execution_context',
 			id: input.context.id,

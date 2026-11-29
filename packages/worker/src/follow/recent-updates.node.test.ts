@@ -90,8 +90,8 @@ function hooks(overrides: Partial<FollowDeliveryHooks> = {}) {
 	return {
 		loadTarget: () => Effect.succeed(target),
 		resolveAccess: () => Effect.succeed({ canCreate: true, canPush: true }),
-		loadSubscriptions: async () => [],
-		invoke: vi.fn(async () => ({ status: 200, body: { ok: true } })),
+		loadSubscriptions: () => Effect.succeed([]),
+		invoke: vi.fn(() => Effect.succeed({ status: 200, body: { ok: true } })),
 		...overrides,
 	} satisfies FollowDeliveryHooks
 }
@@ -145,7 +145,9 @@ test('an event no package handles is stored as a recent update', async () => {
 
 test('a handled event keeps today’s delivery and stores no recent update', async () => {
 	const db = await seed()
-	const deliveryHooks = hooks({ loadSubscriptions: async () => [subscriber] })
+	const deliveryHooks = hooks({
+		loadSubscriptions: () => Effect.succeed([subscriber]),
+	})
 	await deliverPublished(db, deliveryHooks)
 	expect(deliveryHooks.invoke).toHaveBeenCalledTimes(1)
 	expect(
@@ -160,11 +162,13 @@ test('a subscription with no on enablement counts as unhandled', async () => {
 	await deliverPublished(
 		db,
 		hooks({
-			loadSubscriptions: async () => [subscriber],
-			invoke: vi.fn(async () => ({
-				status: 202,
-				body: { ok: true, skipped: { reason: 'no_enablement_on' } },
-			})),
+			loadSubscriptions: () => Effect.succeed([subscriber]),
+			invoke: vi.fn(() =>
+				Effect.succeed({
+					status: 202,
+					body: { ok: true, skipped: { reason: 'no_enablement_on' } },
+				}),
+			),
 		}),
 	)
 	expect(
@@ -183,25 +187,21 @@ test('zero credits and failed handlers store no recent update', async () => {
 	await deliverPublished(
 		db,
 		hooks({
-			loadSubscriptions: async () => [subscriber],
-			invoke: vi.fn(async () => ({ status: 429, body: {} })),
+			loadSubscriptions: () => Effect.succeed([subscriber]),
+			invoke: vi.fn(() => Effect.succeed({ status: 429, body: {} })),
 		}),
 	)
 	await deliverPublished(
 		db,
 		hooks({
-			loadSubscriptions: async () => [subscriber],
-			invoke: vi.fn(async () => {
-				throw new Error('handler crashed')
-			}),
+			loadSubscriptions: () => Effect.succeed([subscriber]),
+			invoke: vi.fn(() => Effect.fail(new Error('handler crashed'))),
 		}),
 	)
 	await deliverPublished(
 		db,
 		hooks({
-			loadSubscriptions: async () => {
-				throw new Error('discovery failed')
-			},
+			loadSubscriptions: () => Effect.fail(new Error('discovery failed')),
 		}),
 	)
 	expect(
@@ -223,22 +223,24 @@ test('incomplete discovery and filtered-out handlers store no recent update', as
 	silenceExpectedConsoleErrors(['follow-subscription-discovery-incomplete'])
 	const db = await seed()
 	const incomplete = hooks({
-		loadSubscriptions: async () => ({
-			subscriptions: [],
-			discoveryErrors: [new Error('manifest unavailable')],
-		}),
+		loadSubscriptions: () =>
+			Effect.succeed({
+				subscriptions: [],
+				discoveryErrors: [new Error('manifest unavailable')],
+			}),
 	})
 	await deliverPublished(db, incomplete)
 	const filtered = hooks({
-		loadSubscriptions: async () => [
-			{
-				...subscriber,
-				subscription: {
-					...subscriber.subscription,
-					filters: { name: '@someone/else' },
+		loadSubscriptions: () =>
+			Effect.succeed([
+				{
+					...subscriber,
+					subscription: {
+						...subscriber.subscription,
+						filters: { name: '@someone/else' },
+					},
 				},
-			},
-		],
+			]),
 	})
 	await deliverPublished(db, filtered)
 	expect(filtered.invoke).not.toHaveBeenCalled()
@@ -251,7 +253,7 @@ test('incomplete discovery and filtered-out handlers store no recent update', as
 
 test('lost access pauses the follow and records nothing', async () => {
 	const db = await seed()
-	const loadSubscriptions = vi.fn(async () => [])
+	const loadSubscriptions = vi.fn(() => Effect.succeed([]))
 	await deliverPublished(
 		db,
 		hooks({

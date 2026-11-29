@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -40,11 +41,13 @@ vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	}),
 }))
 vi.mock('#worker/jobs/manager-client.ts', () => ({
-	syncJobManagerAlarm: vi.fn(async () => ({
-		ok: true,
-		userId: ownerIdFromStored('mock'),
-		nextRunAt: null,
-	})),
+	syncJobManagerAlarm: vi.fn(() =>
+		Effect.succeed({
+			ok: true,
+			userId: ownerIdFromStored('mock'),
+			nextRunAt: null,
+		}),
+	),
 }))
 
 const { offboardOrgMember, previewMemberOffboarding, revokeOAuthGrantsForOrg } =

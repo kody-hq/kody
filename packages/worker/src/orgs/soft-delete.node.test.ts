@@ -45,11 +45,13 @@ vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsService: () => null,
 }))
 
-vi.spyOn(JobManager, 'syncJobManagerAlarm').mockResolvedValue({
-	ok: true,
-	userId: ownerIdFromStored('mock'),
-	nextRunAt: null,
-})
+vi.spyOn(JobManager, 'syncJobManagerAlarm').mockReturnValue(
+	Effect.succeed({
+		ok: true,
+		userId: ownerIdFromStored('mock'),
+		nextRunAt: null,
+	}),
+)
 
 const now = new Date('2026-10-01T12:00:00.000Z')
 

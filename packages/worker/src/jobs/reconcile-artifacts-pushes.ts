@@ -76,7 +76,9 @@ function withSourceDeadline<T, E>(
 ) {
 	return Effect.gen(function* () {
 		// A source already in flight can finish even if the tick stops waiting.
-		const fiber = yield* Effect.forkDetach(work, { startImmediately: true })
+		const fiber = yield* work.pipe(
+			Effect.forkDetach({ startImmediately: true }),
+		)
 		return yield* Fiber.join(fiber).pipe(
 			Effect.timeoutOrElse({
 				duration: timeoutMs,
@@ -137,12 +139,15 @@ export const reconcileArtifactsPushes = Effect.fn(
 	const seenSourceIds = new Set<string>()
 	let after: ExternalReconcileCursor | undefined
 	while (!result.budgetExhausted) {
-		const batch = yield* listEntitySourcesForExternalReconcile(input.env.APP_DB, {
-					before,
-					limit: batchSize,
-					after,
-					...(includeAllSources ? { includeAll: true } : {}),
-				})
+		const batch = yield* listEntitySourcesForExternalReconcile(
+			input.env.APP_DB,
+			{
+				before,
+				limit: batchSize,
+				after,
+				...(includeAllSources ? { includeAll: true } : {}),
+			},
+		)
 		const lastRow = batch.at(-1)
 		if (lastRow) {
 			// Advance the keyset past every fetched row so a head row whose
@@ -226,10 +231,10 @@ const reconcileSource = Effect.fn('reconcile-artifacts-pushes.reconcileSource')(
 					const attempt3 = yield* Effect.exit(
 						Effect.gen(function* () {
 							yield* updateEntitySource(env.APP_DB, {
-										id: source.id,
-										userId: source.user_id,
-										lastExternalCheckAt: now.toISOString(),
-									})
+								id: source.id,
+								userId: source.user_id,
+								lastExternalCheckAt: now.toISOString(),
+							})
 						}),
 					)
 					if (Exit.isFailure(attempt3)) {
@@ -270,10 +275,10 @@ const checkSource = Effect.fn('reconcile-artifacts-pushes.checkSource')(
 			if (source.entity_kind !== 'package') return
 			yield* Effect.catchCause(
 				clearExpiredPackageGitWriteMinters({
-							db: env.APP_DB,
-							scope: { orgId: source.user_id, packageId: source.entity_id },
-							now,
-						}),
+					db: env.APP_DB,
+					scope: { orgId: source.user_id, packageId: source.entity_id },
+					now,
+				}),
 				(cause) =>
 					Effect.sync(() =>
 						((error: unknown) => {
@@ -290,9 +295,13 @@ const checkSource = Effect.fn('reconcile-artifacts-pushes.checkSource')(
 			{
 				const attempt4 = yield* Effect.exit(
 					Effect.gen(function* () {
-						const cleanup = yield* revokeStaleArtifactsTokens(env, source.repo_id, {
-									keepAfter: now,
-								})
+						const cleanup = yield* revokeStaleArtifactsTokens(
+							env,
+							source.repo_id,
+							{
+								keepAfter: now,
+							},
+						)
 						result.tokensRevoked += cleanup.revoked
 					}),
 				)
@@ -318,9 +327,9 @@ const checkSource = Effect.fn('reconcile-artifacts-pushes.checkSource')(
 			source.entity_kind === 'package' &&
 			isSavedPackageLocked(
 				yield* getSavedPackageLockedAt(env.APP_DB, {
-							userId: source.user_id,
-							packageId: source.entity_id,
-						}),
+					userId: source.user_id,
+					packageId: source.entity_id,
+				}),
 			)
 		) {
 			yield* advanceCursor()
@@ -331,21 +340,21 @@ const checkSource = Effect.fn('reconcile-artifacts-pushes.checkSource')(
 				source.external_check_until !== null &&
 				source.external_check_until <= now.toISOString()
 			yield* updateEntitySource(env.APP_DB, {
-						id: source.id,
-						userId: source.user_id,
-						lastExternalCheckAt: now.toISOString(),
-						...(horizonPassed ? { externalCheckUntil: null } : {}),
-					})
+				id: source.id,
+				userId: source.user_id,
+				lastExternalCheckAt: now.toISOString(),
+				...(horizonPassed ? { externalCheckUntil: null } : {}),
+			})
 			yield* clearExpiredMinters()
 			return 'alreadyPublished'
 		}
 		const pendingApproval =
 			source.entity_kind === 'package'
 				? yield* getPendingPackageApprovalRequest(env.APP_DB, {
-								packageId: source.entity_id,
-								ownerUserId: source.user_id,
-								reason: 'credential_needs_changed',
-							})
+						packageId: source.entity_id,
+						ownerUserId: source.user_id,
+						reason: 'credential_needs_changed',
+					})
 				: null
 		// A request against an older published commit is stale; re-running the
 		// gate supersedes it.
@@ -376,13 +385,13 @@ const checkSource = Effect.fn('reconcile-artifacts-pushes.checkSource')(
 		const commit = head.commit
 		const pusher = packageSource
 			? yield* findPackageAppPusher({
-							db: env.APP_DB,
-							scope: {
-								orgId: packageSource.user_id,
-								packageId: packageSource.entity_id,
-							},
-							commit,
-						})
+					db: env.APP_DB,
+					scope: {
+						orgId: packageSource.user_id,
+						packageId: packageSource.entity_id,
+					},
+					commit,
+				})
 			: null
 		return yield* dispatchReconciledPushPublish({
 			env,

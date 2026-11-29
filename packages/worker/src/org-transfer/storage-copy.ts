@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -25,10 +24,10 @@ const countKvEntries = Effect.fn('org-transfer/storage-copy.countKvEntries')(
 		let count = 0
 		let startAfter: string | null = null
 		do {
-			const page = yield* legacy(
+			const page = yield* durableObject(
 				'org-transfer/storage-copy.countKvEntries.exportStorage',
 				() => stub.exportStorage({ pageSize, startAfter }),
-			)
+			).pipe(Effect.mapError(outboundCause))
 			count += page.entries.length
 			startAfter = page.nextStartAfter
 		} while (startAfter)
@@ -41,12 +40,12 @@ const isEmpty = Effect.fn('org-transfer/storage-copy.isEmpty')(function* (
 ) {
 	const [kv, schema] = yield* Effect.all(
 		[
-			legacy('org-transfer/storage-copy.isEmpty.exportStorage', () =>
+			durableObject('org-transfer/storage-copy.isEmpty.exportStorage', () =>
 				stub.exportStorage({ pageSize: 1, startAfter: null }),
-			),
-			legacy('org-transfer/storage-copy.isEmpty.exportSqlSchema', () =>
+			).pipe(Effect.mapError(outboundCause)),
+			durableObject('org-transfer/storage-copy.isEmpty.exportSqlSchema', () =>
 				stub.exportSqlSchema(),
-			),
+			).pipe(Effect.mapError(outboundCause)),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -107,38 +106,38 @@ export const copyOwnerStorage = Effect.fn(
 	let kvEntries = 0
 	let startAfter: string | null = null
 	do {
-		const page = yield* legacy(
+		const page = yield* durableObject(
 			'org-transfer/storage-copy.copyOwnerStorage.exportStorage',
 			() => source.exportStorage({ pageSize, startAfter }),
-		)
+		).pipe(Effect.mapError(outboundCause))
 		if (page.entries.length > 0) {
-			yield* legacy(
+			yield* durableObject(
 				'org-transfer/storage-copy.copyOwnerStorage.importStorageValues',
 				() =>
 					target.importStorageValues({
 						replacePage: kvEntries === 0 ? 'first' : 'continue',
 						entries: page.entries,
 					}),
-			)
+			).pipe(Effect.mapError(outboundCause))
 			kvEntries += page.entries.length
 		}
 		startAfter = page.nextStartAfter
 	} while (startAfter)
 
-	const schema = yield* legacy(
+	const schema = yield* durableObject(
 		'org-transfer/storage-copy.copyOwnerStorage.exportSqlSchema',
 		() => source.exportSqlSchema(),
-	)
+	).pipe(Effect.mapError(outboundCause))
 	if (schema.length > 0) {
-		yield* legacy(
+		yield* durableObject(
 			'org-transfer/storage-copy.copyOwnerStorage.importSqlSchema',
 			() => target.importSqlSchema({ objects: schema, phase: 'tables' }),
-		)
+		).pipe(Effect.mapError(outboundCause))
 		for (const object of schema) {
 			if (object.type !== 'table') continue
 			let cursor: number | null = null
 			do {
-				const page = yield* legacy(
+				const page = yield* durableObject(
 					'org-transfer/storage-copy.copyOwnerStorage.exportSqlRows',
 					() =>
 						source.exportSqlRows({
@@ -146,9 +145,9 @@ export const copyOwnerStorage = Effect.fn(
 							cursor,
 							pageSize,
 						}),
-				)
+				).pipe(Effect.mapError(outboundCause))
 				if (page.rows.length > 0) {
-					yield* legacy(
+					yield* durableObject(
 						'org-transfer/storage-copy.copyOwnerStorage.importSqlRows',
 						() =>
 							target.importSqlRows({
@@ -156,25 +155,27 @@ export const copyOwnerStorage = Effect.fn(
 								columns: page.columns,
 								rows: page.rows,
 							}),
-					)
+					).pipe(Effect.mapError(outboundCause))
 				}
 				cursor = page.nextCursor
 			} while (cursor !== null)
 		}
-		yield* legacy(
+		yield* durableObject(
 			'org-transfer/storage-copy.copyOwnerStorage.importSqlSchema',
 			() => target.importSqlSchema({ objects: schema, phase: 'finish' }),
-		)
+		).pipe(Effect.mapError(outboundCause))
 	}
 
 	const [sourceRows, targetRows, targetKv] = yield* Effect.all(
 		[
-			legacy('org-transfer/storage-copy.copyOwnerStorage.countSqlRows', () =>
-				source.countSqlRows(),
-			),
-			legacy('org-transfer/storage-copy.copyOwnerStorage.countSqlRows', () =>
-				target.countSqlRows(),
-			),
+			durableObject(
+				'org-transfer/storage-copy.copyOwnerStorage.countSqlRows',
+				() => source.countSqlRows(),
+			).pipe(Effect.mapError(outboundCause)),
+			durableObject(
+				'org-transfer/storage-copy.copyOwnerStorage.countSqlRows',
+				() => target.countSqlRows(),
+			).pipe(Effect.mapError(outboundCause)),
 			countKvEntries(target),
 		],
 		{ concurrency: 'unbounded' },

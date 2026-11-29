@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -718,7 +719,9 @@ test('storage_runner section reads do not load manifests for D1-known rows', asy
 		packageRegistrySource,
 		'loadPackageManifestBySourceId',
 	)
-	loadManifest.mockRejectedValue(new Error('manifest should not be loaded'))
+	loadManifest.mockReturnValue(
+		Effect.fail(new Error('manifest should not be loaded')),
+	)
 	try {
 		const { sqlite, db } = createMigratedDbWithUser()
 		sqlite.exec(`

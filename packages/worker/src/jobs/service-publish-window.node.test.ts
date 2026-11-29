@@ -198,28 +198,32 @@ async function setUpPublishedJob(input: { withCompleteBundle: boolean }) {
 	})
 	const artifactEnv = { APP_DB: db, BUNDLE_ARTIFACTS_KV: bundleKv } as Env
 	if (input.withCompleteBundle) {
-		const source = await getEntitySourceById(db, sourceId)
+		const source = await runEdge(getEntitySourceById(db, sourceId))
 		if (!source) throw new Error('Expected source row.')
-		await persistPublishedBundleArtifact({
-			env: artifactEnv,
-			userId,
-			source,
-			kind: 'job',
-			artifactName: jobName,
-			entryPoint: 'src/job.ts',
-			...bundleFor('commit-1'),
-			packageContext,
-		})
+		await runEdge(
+			persistPublishedBundleArtifact({
+				env: artifactEnv,
+				userId,
+				source,
+				kind: 'job',
+				artifactName: jobName,
+				entryPoint: 'src/job.ts',
+				...bundleFor('commit-1'),
+				packageContext,
+			}),
+		)
 		// Every target for commit-1 is saved, as a completed publish leaves it.
-		await advanceEntitySourceServingCommit(db, {
-			id: sourceId,
-			userId,
-			commit: 'commit-1',
-		})
+		await runEdge(
+			advanceEntitySourceServingCommit(db, {
+				id: sourceId,
+				userId,
+				commit: 'commit-1',
+			}),
+		)
 	}
 	const executeSpy = vi
 		.spyOn(registry, 'runBundledModuleWithRegistry')
-		.mockResolvedValue({ result: { ok: true }, logs: [] })
+		.mockReturnValue(Effect.succeed({ result: { ok: true }, logs: [] }))
 	const runJob = (
 		runRecordHandle?: Parameters<typeof executeJobOnce>[0]['runRecordHandle'],
 	) =>
@@ -241,18 +245,22 @@ async function setUpPublishedJob(input: { withCompleteBundle: boolean }) {
 
 	/** Finalize moves `published_commit` before publish builds the targets. */
 	async function publishCommit(commit: string) {
-		await updateEntitySource(db, {
-			id: sourceId,
-			userId,
-			publishedCommit: commit,
-		})
-		const source = await getEntitySourceById(db, sourceId)
+		await runEdge(
+			updateEntitySource(db, {
+				id: sourceId,
+				userId,
+				publishedCommit: commit,
+			}),
+		)
+		const source = await runEdge(getEntitySourceById(db, sourceId))
 		if (!source) throw new Error('Expected source row.')
-		await writePublishedSourceSnapshot({
-			env: artifactEnv,
-			source,
-			files: packageFiles(commit),
-		})
+		await runEdge(
+			writePublishedSourceSnapshot({
+				env: artifactEnv,
+				source,
+				files: packageFiles(commit),
+			}),
+		)
 		return {
 			rebuildArtifacts: (
 				buildBundle: () => Promise<ReturnType<typeof bundleFor>>,
@@ -277,7 +285,7 @@ async function setUpPublishedJob(input: { withCompleteBundle: boolean }) {
 		}
 	}
 	const servingCommit = async () =>
-		(await getEntitySourceById(db, sourceId))?.serving_commit ?? null
+		(await runEdge(getEntitySourceById(db, sourceId)))?.serving_commit ?? null
 	return {
 		db,
 		runJob,

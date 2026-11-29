@@ -785,7 +785,7 @@ export const compileAccessForActorInOrgs = Effect.fn(
 		role: OrgRole | null
 	}) {
 		queued.push(org)
-		batch ??= yield* Effect.cached(
+		const currentBatch = (batch ??= yield* Effect.cached(
 			Effect.gen(function* () {
 				yield* Effect.yieldNow
 				const orgs = queued
@@ -793,8 +793,8 @@ export const compileAccessForActorInOrgs = Effect.fn(
 				batch = undefined
 				return yield* compileUncached(db, userId, orgs)
 			}),
-		)
-		const result = (yield* batch).get(org.orgId)
+		))
+		const result = (yield* currentBatch).get(org.orgId)
 		if (!result)
 			return yield* Effect.fail(new Error(`No compile for org ${org.orgId}.`))
 		if (result instanceof Error) return yield* Effect.fail(result)

@@ -48,6 +48,7 @@ vi.mock('#worker/package-registry/source.ts', () =>
 )
 
 async function setup() {
+	// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture to run its setup Effects before returning the fixture
 	const t = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
@@ -166,13 +167,15 @@ async function setup() {
 		concurrency?: number
 	}) => {
 		const events: Array<ApprovalBundleApproveAllEvent> = []
-		const results = await approveApprovalBundleItems({
-			viewer: viewerFor('bea'),
-			request: new Request(`${mappingFixtureBaseUrl}/approvals`),
-			user: user('bea'),
-			...input,
-			onEvent: (event) => events.push(event),
-		})
+		const results = await runEdge(
+			approveApprovalBundleItems({
+				viewer: viewerFor('bea'),
+				request: new Request(`${mappingFixtureBaseUrl}/approvals`),
+				user: user('bea'),
+				...input,
+				onEvent: (event) => events.push(event),
+			}),
+		)
 		return { events, results }
 	}
 	const bundleAudits = async () => {
@@ -211,10 +214,12 @@ function bundleItems(view: ApprovalBundleView) {
 
 test('an agent bundles pending approvals, and approving from the bundle applies the proposal', async () => {
 	const t = await setup()
-	await t.proposeDailyChat()
-	const request = await t.pausePublish()
+	await runEdge(t.proposeDailyChat())
+	const request = await runEdge(t.pausePublish())
 
-	const listed = await approvalPendingListCapability.handler({}, t.agent('bea'))
+	const listed = await runEdge(
+		approvalPendingListCapability.handler({}, t.agent('bea')),
+	)
 	expect(listed.items.map((item) => item.type).sort()).toEqual([
 		'credential-picks',
 		'publish',
@@ -231,9 +236,11 @@ test('an agent bundles pending approvals, and approving from the bundle applies 
 		}),
 	])
 
-	const created = await approvalBundleCreateCapability.handler(
-		{ note: 'Approve the credential format updates.' },
-		t.agent('bea'),
+	const created = await runEdge(
+		approvalBundleCreateCapability.handler(
+			{ note: 'Approve the credential format updates.' },
+			t.agent('bea'),
+		),
 	)
 	expect(created.url).toBe(
 		`${mappingFixtureBaseUrl}/@acme-clients/-/approvals/${created.bundleId}`,
@@ -255,12 +262,14 @@ test('an agent bundles pending approvals, and approving from the bundle applies 
 	const picks = bundleItems(loaded.view).find(
 		(item) => item.type === 'credential-picks',
 	)!
-	const approved = await t.decide({
-		bundleId: created.bundleId,
-		action: 'approve',
-		item: picks.key,
-		fingerprint: picks.fingerprint!,
-	})
+	const approved = await runEdge(
+		t.decide({
+			bundleId: created.bundleId,
+			action: 'approve',
+			item: picks.key,
+			fingerprint: picks.fingerprint!,
+		}),
+	)
 	expect(approved.body).toMatchObject({
 		ok: true,
 		item: { key: picks.key, status: 'approved' },
@@ -273,12 +282,14 @@ test('an agent bundles pending approvals, and approving from the bundle applies 
 		.first<{ credential_ids_json: string }>()
 	expect(JSON.parse(mapping!.credential_ids_json)).toHaveLength(1)
 
-	const again = await t.decide({
-		bundleId: created.bundleId,
-		action: 'approve',
-		item: picks.key,
-		fingerprint: picks.fingerprint!,
-	})
+	const again = await runEdge(
+		t.decide({
+			bundleId: created.bundleId,
+			action: 'approve',
+			item: picks.key,
+			fingerprint: picks.fingerprint!,
+		}),
+	)
 	expect(again).toMatchObject({ ok: false, status: 409 })
 
 	expect(await t.bundleAudits()).toEqual([
@@ -298,11 +309,10 @@ test('an agent bundles pending approvals, and approving from the bundle applies 
 
 test('Approve all runs one package one item at a time, publish last, each exactly as approving it alone', async () => {
 	const t = await setup()
-	await t.proposeDailyChat()
-	const request = await t.pausePublish()
-	const created = await approvalBundleCreateCapability.handler(
-		{},
-		t.agent('bea'),
+	await runEdge(t.proposeDailyChat())
+	const request = await runEdge(t.pausePublish())
+	const created = await runEdge(
+		approvalBundleCreateCapability.handler({}, t.agent('bea')),
 	)
 	// The publish base moved, so its own approve supersedes it instead of publishing.
 	await t.db
@@ -362,7 +372,9 @@ test('Approve all runs separate packages in parallel, up to its concurrency', as
 	const created = await runEdge(
 		createApprovalBundle({
 			viewer: t.viewerFor('bea'),
-			items: [{ type: 'publish', requestId: (await t.pausePublish()).id }],
+			items: [
+				{ type: 'publish', requestId: (await runEdge(t.pausePublish())).id },
+			],
 		}),
 	)
 	const items = ['publish:gone-a', 'publish:gone-b'].map((item) => ({
@@ -396,7 +408,9 @@ test('Approve all starts at most four packages at once', async () => {
 	const created = await runEdge(
 		createApprovalBundle({
 			viewer: t.viewerFor('bea'),
-			items: [{ type: 'publish', requestId: (await t.pausePublish()).id }],
+			items: [
+				{ type: 'publish', requestId: (await runEdge(t.pausePublish())).id },
+			],
 		}),
 	)
 	const { events } = await t.approveAll({
@@ -450,7 +464,9 @@ test('Approve all runs a package after a package it imports', async () => {
 	const created = await runEdge(
 		createApprovalBundle({
 			viewer: t.viewerFor('bea'),
-			items: [{ type: 'publish', requestId: (await t.pausePublish()).id }],
+			items: [
+				{ type: 'publish', requestId: (await runEdge(t.pausePublish())).id },
+			],
 		}),
 	)
 	const digest = `capabilities:${t.savedPackage.id}`
@@ -469,8 +485,8 @@ test('Approve all runs a package after a package it imports', async () => {
 
 test('denying a paused publish drops it and records the denial', async () => {
 	const t = await setup()
-	const request = await t.pausePublish()
-	await t.pausePublish()
+	const request = await runEdge(t.pausePublish())
+	await runEdge(t.pausePublish())
 	const created = await runEdge(
 		createApprovalBundle({
 			viewer: t.viewerFor('bea'),
@@ -478,20 +494,24 @@ test('denying a paused publish drops it and records the denial', async () => {
 		}),
 	)
 	const [item] = created.items
-	const stale = await t.decide({
-		bundleId: created.bundle.id,
-		action: 'deny',
-		item: item!.key,
-		fingerprint: 'something-else',
-	})
+	const stale = await runEdge(
+		t.decide({
+			bundleId: created.bundle.id,
+			action: 'deny',
+			item: item!.key,
+			fingerprint: 'something-else',
+		}),
+	)
 	expect(stale).toMatchObject({ ok: false, status: 409 })
 
-	const denied = await t.decide({
-		bundleId: created.bundle.id,
-		action: 'deny',
-		item: item!.key,
-		fingerprint: item!.fingerprint!,
-	})
+	const denied = await runEdge(
+		t.decide({
+			bundleId: created.bundle.id,
+			action: 'deny',
+			item: item!.key,
+			fingerprint: item!.fingerprint!,
+		}),
+	)
 	expect(denied.body).toMatchObject({
 		ok: true,
 		item: { status: 'denied', canApprove: false },
@@ -529,17 +549,21 @@ test('write-only members see went_public but cannot deny it', async () => {
 			packageId: t.savedPackage.id,
 		}),
 	)
-	const request = await enqueueWentPublicApproval({
-		env: t.env,
-		ownerUserId: t.acmeId,
-		savedPackage: t.savedPackage,
-		publishedCommit: 'commit-1',
-		fingerprint: capabilities.fingerprint!,
-		requestedByUserId: t.people.bea.stableUserId,
-	})
-	const listed = await approvalPendingListCapability.handler(
-		{ types: ['publish'] },
-		t.agent('ann'),
+	const request = await runEdge(
+		enqueueWentPublicApproval({
+			env: t.env,
+			ownerUserId: t.acmeId,
+			savedPackage: t.savedPackage,
+			publishedCommit: 'commit-1',
+			fingerprint: capabilities.fingerprint!,
+			requestedByUserId: t.people.bea.stableUserId,
+		}),
+	)
+	const listed = await runEdge(
+		approvalPendingListCapability.handler(
+			{ types: ['publish'] },
+			t.agent('ann'),
+		),
 	)
 	expect(listed.items).toEqual([
 		expect.objectContaining({
@@ -563,13 +587,15 @@ test('write-only members see went_public but cannot deny it', async () => {
 	)
 	const [item] = created.items
 	expect(item).toMatchObject({ canApprove: false, canDeny: false })
-	const denied = await t.decide({
-		person: 'ann',
-		bundleId: created.bundle.id,
-		action: 'deny',
-		item: item!.key,
-		fingerprint: item!.fingerprint!,
-	})
+	const denied = await runEdge(
+		t.decide({
+			person: 'ann',
+			bundleId: created.bundle.id,
+			action: 'deny',
+			item: item!.key,
+			fingerprint: item!.fingerprint!,
+		}),
+	)
 	expect(denied).toMatchObject({ ok: false, status: 409 })
 	const row = await t.db
 		.prepare(`SELECT status FROM package_approval_requests WHERE id = ?`)
@@ -580,7 +606,7 @@ test('write-only members see went_public but cannot deny it', async () => {
 
 test('concurrent approve and deny on one item: only the winning decision acts', async () => {
 	const t = await setup()
-	await t.proposeDailyChat()
+	await runEdge(t.proposeDailyChat())
 	const created = await runEdge(
 		createApprovalBundle({
 			viewer: t.viewerFor('bea'),
@@ -589,18 +615,22 @@ test('concurrent approve and deny on one item: only the winning decision acts', 
 	)
 	const [item] = created.items
 	const [approve, deny] = await Promise.all([
-		t.decide({
-			bundleId: created.bundle.id,
-			action: 'approve',
-			item: item!.key,
-			fingerprint: item!.fingerprint!,
-		}),
-		t.decide({
-			bundleId: created.bundle.id,
-			action: 'deny',
-			item: item!.key,
-			fingerprint: item!.fingerprint!,
-		}),
+		runEdge(
+			t.decide({
+				bundleId: created.bundle.id,
+				action: 'approve',
+				item: item!.key,
+				fingerprint: item!.fingerprint!,
+			}),
+		),
+		runEdge(
+			t.decide({
+				bundleId: created.bundle.id,
+				action: 'deny',
+				item: item!.key,
+				fingerprint: item!.fingerprint!,
+			}),
+		),
 	])
 	expect([approve.ok, deny.ok].filter(Boolean)).toHaveLength(1)
 	const loser = approve.ok ? deny : approve
@@ -634,7 +664,7 @@ test('concurrent approve and deny on one item: only the winning decision acts', 
 
 test('a failed approve gives the item back so it can still be decided', async () => {
 	const t = await setup()
-	await t.proposeDailyChat()
+	await runEdge(t.proposeDailyChat())
 	const created = await runEdge(
 		createApprovalBundle({
 			viewer: t.viewerFor('bea'),
@@ -645,25 +675,29 @@ test('a failed approve gives the item back so it can still be decided', async ()
 	await t.db
 		.prepare(`DELETE FROM secret_entries WHERE name = 'team-slack'`)
 		.run()
-	const failed = await t.decide({
-		bundleId: created.bundle.id,
-		action: 'approve',
-		item: item!.key,
-		fingerprint: item!.fingerprint!,
-	})
+	const failed = await runEdge(
+		t.decide({
+			bundleId: created.bundle.id,
+			action: 'approve',
+			item: item!.key,
+			fingerprint: item!.fingerprint!,
+		}),
+	)
 	expect(failed).toMatchObject({ ok: false, status: 409 })
-	const denied = await t.decide({
-		bundleId: created.bundle.id,
-		action: 'deny',
-		item: item!.key,
-		fingerprint: failed.body.item!.fingerprint!,
-	})
+	const denied = await runEdge(
+		t.decide({
+			bundleId: created.bundle.id,
+			action: 'deny',
+			item: item!.key,
+			fingerprint: failed.body.item!.fingerprint!,
+		}),
+	)
 	expect(denied.body).toMatchObject({ ok: true, item: { status: 'denied' } })
 })
 
 test('a decided item stays decided in its bundle', async () => {
 	const t = await setup()
-	const request = await t.pausePublish()
+	const request = await runEdge(t.pausePublish())
 	const created = await runEdge(
 		createApprovalBundle({
 			viewer: t.viewerFor('bea'),
@@ -703,7 +737,7 @@ test('a decided item stays decided in its bundle', async () => {
 
 test('an in-flight claim blocks others until its lease runs out, and never reads as decided', async () => {
 	const t = await setup()
-	const request = await t.pausePublish()
+	const request = await runEdge(t.pausePublish())
 	const created = await runEdge(
 		createApprovalBundle({
 			viewer: t.viewerFor('bea'),
@@ -740,7 +774,7 @@ test('an in-flight claim blocks others until its lease runs out, and never reads
 		status: 'pending',
 		decision: null,
 	})
-	const blocked = await deny()
+	const blocked = await runEdge(deny())
 	expect(blocked).toMatchObject({ ok: false, status: 409 })
 	expect(blocked.body).toMatchObject({
 		error: expect.stringContaining('being decided in another tab'),
@@ -749,7 +783,7 @@ test('an in-flight claim blocks others until its lease runs out, and never reads
 	await claim(
 		new Date(Date.now() - approvalBundleClaimLeaseMs - 1000).toISOString(),
 	)
-	const takenOver = await deny()
+	const takenOver = await runEdge(deny())
 	expect(takenOver.body).toMatchObject({
 		ok: true,
 		item: { status: 'denied' },
@@ -758,7 +792,7 @@ test('an in-flight claim blocks others until its lease runs out, and never reads
 
 test('a live claim in one bundle blocks the same item in another bundle', async () => {
 	const t = await setup()
-	const request = await t.pausePublish()
+	const request = await runEdge(t.pausePublish())
 	const items = [{ type: 'publish' as const, requestId: request.id }]
 	const first = await runEdge(
 		createApprovalBundle({
@@ -786,12 +820,14 @@ test('a live claim in one bundle blocks the same item in another bundle', async 
 			new Date().toISOString(),
 		)
 		.run()
-	const blocked = await t.decide({
-		bundleId: second.bundle.id,
-		action: 'deny',
-		item: item!.key,
-		fingerprint: item!.fingerprint!,
-	})
+	const blocked = await runEdge(
+		t.decide({
+			bundleId: second.bundle.id,
+			action: 'deny',
+			item: item!.key,
+			fingerprint: item!.fingerprint!,
+		}),
+	)
 	expect(blocked).toMatchObject({ ok: false, status: 409 })
 	const row = await t.db
 		.prepare(`SELECT status FROM package_approval_requests WHERE id = ?`)
@@ -802,23 +838,23 @@ test('a live claim in one bundle blocks the same item in another bundle', async 
 
 test('an approved proposal hides its older identical copies', async () => {
 	const t = await setup()
-	await t.proposeDailyChat()
-	await t.proposeDailyChat()
+	await runEdge(t.proposeDailyChat())
+	await runEdge(t.proposeDailyChat())
 	const pending = () =>
 		listPendingCredentialProposals({
 			db: t.db,
 			orgId: t.acmeId,
 			personId: t.people.bea.personId,
 		})
-	const [newest] = await pending()
-	expect(await pending()).toHaveLength(1)
+	const [newest] = await runEdge(pending())
+	expect(await runEdge(pending())).toHaveLength(1)
 	await t.db
 		.prepare(
 			`UPDATE credential_mapping_proposals SET approved_at = ? WHERE id = ?`,
 		)
 		.bind(new Date().toISOString(), newest!.id)
 		.run()
-	expect(await pending()).toEqual([])
+	expect(await runEdge(pending())).toEqual([])
 })
 
 test('pending items that cannot be approved yet still count as waiting', () => {
@@ -853,7 +889,7 @@ test('pending items that cannot be approved yet still count as waiting', () => {
 
 test('equal proposals from two agents both wait for approval', async () => {
 	const t = await setup()
-	await t.proposeDailyChat()
+	await runEdge(t.proposeDailyChat())
 	await t.db
 		.prepare(
 			`INSERT INTO credential_mapping_proposals (
@@ -865,11 +901,13 @@ test('equal proposals from two agents both wait for approval', async () => {
 			FROM credential_mapping_proposals LIMIT 1`,
 		)
 		.run()
-	const pending = await listPendingCredentialProposals({
-		db: t.db,
-		orgId: t.acmeId,
-		personId: t.people.bea.personId,
-	})
+	const pending = await runEdge(
+		listPendingCredentialProposals({
+			db: t.db,
+			orgId: t.acmeId,
+			personId: t.people.bea.personId,
+		}),
+	)
 	expect(pending).toHaveLength(2)
 	expect(pending.map((entry) => entry.agentCredentialId)).toContain(
 		'another-agent',
@@ -878,7 +916,7 @@ test('equal proposals from two agents both wait for approval', async () => {
 
 test('only the person a bundle was made for can open or decide it', async () => {
 	const t = await setup()
-	await t.pausePublish()
+	await runEdge(t.pausePublish())
 	const created = await runEdge(
 		createApprovalBundle({ viewer: t.viewerFor('bea') }),
 	)
@@ -892,19 +930,21 @@ test('only the person a bundle was made for can open or decide it', async () => 
 	).toEqual({ ok: false, reason: 'unavailable' })
 	const [item] = created.items
 	expect(
-		await t.decide({
-			person: 'ann',
-			bundleId: created.bundle.id,
-			action: 'approve',
-			item: item!.key,
-			fingerprint: item!.fingerprint!,
-		}),
+		await runEdge(
+			t.decide({
+				person: 'ann',
+				bundleId: created.bundle.id,
+				action: 'approve',
+				item: item!.key,
+				fingerprint: item!.fingerprint!,
+			}),
+		),
 	).toMatchObject({ ok: false, status: 404 })
 })
 
 test('an approval link with a live credential proposal id sends the person it waits on to the package approve-credentials page', async () => {
 	const t = await setup()
-	const proposed = await t.proposeDailyChat()
+	const proposed = await runEdge(t.proposeDailyChat())
 	const approvalUrl = new URL(proposed.approvalUrl)
 	const proposalId = readCredentialProposalId(approvalUrl.searchParams)!
 	expect(proposalId).toBeTruthy()
@@ -954,7 +994,7 @@ test('an approval link with a live credential proposal id sends the person it wa
 
 test('a credential proposal id already approved is no longer a redirect', async () => {
 	const t = await setup()
-	const proposed = await t.proposeDailyChat()
+	const proposed = await runEdge(t.proposeDailyChat())
 	const proposalId = readCredentialProposalId(
 		new URL(proposed.approvalUrl).searchParams,
 	)!
@@ -963,12 +1003,14 @@ test('a credential proposal id already approved is no longer a redirect', async 
 	)
 	const picks = created.items.find((item) => item.type === 'credential-picks')!
 	expect(
-		await t.decide({
-			bundleId: created.bundle.id,
-			action: 'approve',
-			item: picks.key,
-			fingerprint: picks.fingerprint!,
-		}),
+		await runEdge(
+			t.decide({
+				bundleId: created.bundle.id,
+				action: 'approve',
+				item: picks.key,
+				fingerprint: picks.fingerprint!,
+			}),
+		),
 	).toMatchObject({ ok: true })
 	expect(
 		await runEdge(
@@ -982,34 +1024,40 @@ test('a credential proposal id already approved is no longer a redirect', async 
 
 test('members without package:publish see no paused publishes to bundle', async () => {
 	const t = await setup()
-	await t.pausePublish()
-	const listed = await approvalPendingListCapability.handler(
-		{ types: ['publish'] },
-		t.agent('ann'),
+	await runEdge(t.pausePublish())
+	const listed = await runEdge(
+		approvalPendingListCapability.handler(
+			{ types: ['publish'] },
+			t.agent('ann'),
+		),
 	)
 	expect(listed.items).toEqual([])
 	await expect(
-		approvalBundleCreateCapability.handler(
-			{ types: ['publish'] },
-			t.agent('ann'),
+		runEdge(
+			approvalBundleCreateCapability.handler(
+				{ types: ['publish'] },
+				t.agent('ann'),
+			),
 		),
 	).rejects.toThrow('Nothing is waiting on you to approve.')
 })
 
 test('package code cannot create approval bundles', async () => {
 	const t = await setup()
-	await t.pausePublish()
+	await runEdge(t.pausePublish())
 	await expect(
-		approvalBundleCreateCapability.handler(
-			{},
-			t.agent('bea', t.savedPackage.id),
+		runEdge(
+			approvalBundleCreateCapability.handler(
+				{},
+				t.agent('bea', t.savedPackage.id),
+			),
 		),
 	).rejects.toThrow('Package code cannot create approval bundles.')
 })
 
 test('bundles expire after 30 days and leave with the member', async () => {
 	const t = await setup()
-	await t.pausePublish()
+	await runEdge(t.pausePublish())
 	const created = await runEdge(
 		createApprovalBundle({ viewer: t.viewerFor('bea') }),
 	)
@@ -1071,18 +1119,20 @@ test('a capabilities item shows the security audit for the current version only'
 	expect(before.securityAudit).toEqual({ status: 'not_audited' })
 	expect(before.fingerprint).toEqual(expect.any(String))
 
-	await insertPackageSecurityAudit(t.db, {
-		id: 'audit-1',
-		packageId: t.savedPackage.id,
-		ownerUserId: t.acmeId,
-		publishedCommit: 'commit-1',
-		fingerprint: before.fingerprint!,
-		verdict: 'concerns',
-		summary: 'Slack webhook host is broader than needed.',
-		auditorLabel: 'Audit Agent',
-		recordedByUserId: t.people.bea.personId,
-		recordedAt: '2026-10-14T15:30:00.000Z',
-	})
+	await runEdge(
+		insertPackageSecurityAudit(t.db, {
+			id: 'audit-1',
+			packageId: t.savedPackage.id,
+			ownerUserId: t.acmeId,
+			publishedCommit: 'commit-1',
+			fingerprint: before.fingerprint!,
+			verdict: 'concerns',
+			summary: 'Slack webhook host is broader than needed.',
+			auditorLabel: 'Audit Agent',
+			recordedByUserId: t.people.bea.personId,
+			recordedAt: '2026-10-14T15:30:00.000Z',
+		}),
+	)
 	const after = await runEdge(loadApprovalItemView(t.viewerFor('bea'), ref))
 	expect(after.securityAudit).toEqual({
 		status: 'audited',
@@ -1102,14 +1152,16 @@ test('a went-public item waits for the capability set, which the package page ap
 			packageId: t.savedPackage.id,
 		}),
 	)
-	const request = await enqueueWentPublicApproval({
-		env: t.env,
-		ownerUserId: t.acmeId,
-		savedPackage: t.savedPackage,
-		publishedCommit: 'commit-1',
-		fingerprint: capabilities.fingerprint!,
-		requestedByUserId: t.people.bea.stableUserId,
-	})
+	const request = await runEdge(
+		enqueueWentPublicApproval({
+			env: t.env,
+			ownerUserId: t.acmeId,
+			savedPackage: t.savedPackage,
+			publishedCommit: 'commit-1',
+			fingerprint: capabilities.fingerprint!,
+			requestedByUserId: t.people.bea.stableUserId,
+		}),
+	)
 	const ref = { type: 'publish' as const, requestId: request.id }
 
 	const waiting = await runEdge(loadApprovalItemView(viewer, ref))
@@ -1126,14 +1178,17 @@ test('a went-public item waits for the capability set, which the package page ap
 		expect.arrayContaining(['mail', 'chat']),
 	)
 
-	const approved = await approvePackageCapabilitySet({
-		env: t.env,
-		ownerUserId: t.acmeId,
-		actorUserId: t.people.bea.stableUserId,
-		savedPackage: t.savedPackage,
-		requestUrl: mappingFixtureBaseUrl,
-		expectedFingerprint: capabilities.fingerprint!,
-	})
+	// effect-migration: needs packages/worker/src/package-capabilities/capability-approval-service.ts:approvePackageCapabilitySet to resolve its unknown Effect context
+	const approved = await runEdge(
+		approvePackageCapabilitySet({
+			env: t.env,
+			ownerUserId: t.acmeId,
+			actorUserId: t.people.bea.stableUserId,
+			savedPackage: t.savedPackage,
+			requestUrl: mappingFixtureBaseUrl,
+			expectedFingerprint: capabilities.fingerprint!,
+		}),
+	)
 	expect(approved.wentPublicRequest?.id).toBe(request.id)
 	expect(await runEdge(loadApprovalItemView(viewer, ref))).toMatchObject({
 		status: 'pending',

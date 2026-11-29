@@ -38,7 +38,8 @@ vi.mock('#worker/email/transactional-send-policy.ts', () => ({
 	sendGatedTransactionalEmail: mocks.sendEmail,
 }))
 vi.mock('#worker/billing/signup-welcome-credits.ts', () => ({
-	maybeGrantSignupWelcomeCredits: async () => {},
+	maybeGrantSignupWelcomeCredits: () =>
+		Effect.try({ try: () => {}, catch: (error) => error }),
 }))
 vi.mock('#app/deployment-env.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof DeploymentEnv>()),
@@ -68,11 +69,13 @@ vi.mock('#worker/org-transfer/effects.ts', () => ({
 	defaultOrgTransferEffects: () => ({}),
 }))
 vi.mock('#mcp/memory/memory-vectorize.ts', () => ({
-	deleteMemoryVector: async () => {},
-	upsertMemoryVector: async () => {},
+	deleteMemoryVector: () =>
+		Effect.try({ try: () => {}, catch: (error) => error }),
+	upsertMemoryVector: () =>
+		Effect.try({ try: () => {}, catch: (error) => error }),
 }))
 vi.mock('#worker/jobs/inspect.ts', () => ({
-	listJobs: async () => [{ id: 'job-1' }],
+	listJobs: () => Effect.succeed([{ id: 'job-1' }]),
 }))
 vi.mock('#worker/run-records/service.ts', () => ({
 	runLogRpc: () => ({
@@ -226,9 +229,11 @@ test('guestClaimFinish (agent) emits one user.guest_claimed for a new account', 
 	expect(storedClaim.claim_code_encrypted).toMatch(/^v2\./)
 	expect(JSON.stringify(storedClaim)).not.toContain(guest.claimCode)
 
-	const started = (await guestClaimStartCapability.handler(
-		{ email: 'claimer@example.test', username: 'claimer' } as never,
-		capabilityContext(created.personId),
+	const started = (await runEdge(
+		guestClaimStartCapability.handler(
+			{ email: 'claimer@example.test', username: 'claimer' } as never,
+			capabilityContext(created.personId),
+		),
 	)) as { dev_code?: string | null }
 	const devCode = started.dev_code
 	expect(devCode).toMatch(/^\d{6}$/)
@@ -237,9 +242,11 @@ test('guestClaimFinish (agent) emits one user.guest_claimed for a new account', 
 		.get(created.personId) as { code_hash: string }
 	expect(storedEmailCode.code_hash).not.toBe(devCode)
 	expect(storedEmailCode.code_hash).not.toContain(devCode)
-	const result = await guestClaimFinishCapability.handler(
-		{ code: String(devCode) },
-		capabilityContext(created.personId),
+	const result = await runEdge(
+		guestClaimFinishCapability.handler(
+			{ code: String(devCode) },
+			capabilityContext(created.personId),
+		),
 	)
 	expect(result).toMatchObject({ claimed: true, mode: 'new' })
 
@@ -286,21 +293,25 @@ test('the claim page email code (merge) emits one user.guest_claimed with counts
 	mocks.scheduleFounderWelcomeEmail.mockClear()
 	const { sqlite, guest, created } = await setup()
 	const target = await seedTarget(sqlite)
-	const startResponse = await claimPost(guest.claimCode, {
-		action: 'email_start',
-		email: 'owner@example.test',
-		mode: 'merge',
-	})
+	const startResponse = await runEdge(
+		claimPost(guest.claimCode, {
+			action: 'email_start',
+			email: 'owner@example.test',
+			mode: 'merge',
+		}),
+	)
 	const devCode = new URL(
 		startResponse.headers.get('Location')!,
 		baseUrl,
 	).searchParams.get('dev_code')
 	expect(devCode).toBeTruthy()
-	const finish = await claimPost(guest.claimCode, {
-		action: 'email_finish',
-		email: 'owner@example.test',
-		code: devCode!,
-	})
+	const finish = await runEdge(
+		claimPost(guest.claimCode, {
+			action: 'email_finish',
+			email: 'owner@example.test',
+			code: devCode!,
+		}),
+	)
 	expect(finish.headers.get('Location')).toContain('result=claimed')
 	expect(finish.headers.has('Set-Cookie')).toBe(false)
 	expect(mocks.sendEmail).toHaveBeenCalledWith(
@@ -352,11 +363,13 @@ test('the claim page email code (merge) emits one user.guest_claimed with counts
 test('a correct code can be retried after a transfer failure', async () => {
 	const { sqlite, guest } = await setup()
 	await seedTarget(sqlite)
-	const started = await claimPost(guest.claimCode, {
-		action: 'email_start',
-		email: 'owner@example.test',
-		mode: 'merge',
-	})
+	const started = await runEdge(
+		claimPost(guest.claimCode, {
+			action: 'email_start',
+			email: 'owner@example.test',
+			mode: 'merge',
+		}),
+	)
 	const code = new URL(
 		started.headers.get('Location')!,
 		baseUrl,
@@ -366,10 +379,12 @@ test('a correct code can be retried after a transfer failure', async () => {
 		new Error('Run history unavailable'),
 	)
 	consoleError.mockImplementation(() => {})
-	const failed = await claimPost(guest.claimCode, {
-		action: 'email_finish',
-		code,
-	})
+	const failed = await runEdge(
+		claimPost(guest.claimCode, {
+			action: 'email_finish',
+			code,
+		}),
+	)
 	expect(failed.headers.get('Location')).toContain('error=merge_blocked')
 	expect(consoleError).toHaveBeenCalledWith(
 		'guest-claim-run-history-move-failed',
@@ -379,10 +394,12 @@ test('a correct code can be retried after a transfer failure', async () => {
 		...before,
 		attempts: 1,
 	})
-	const retried = await claimPost(guest.claimCode, {
-		action: 'email_finish',
-		code,
-	})
+	const retried = await runEdge(
+		claimPost(guest.claimCode, {
+			action: 'email_finish',
+			code,
+		}),
+	)
 	expect(retried.headers.get('Location')).toContain('result=claimed')
 	expect(
 		sqlite.prepare('SELECT * FROM guest_claim_codes').get(),
@@ -393,13 +410,17 @@ test('signed-in merge on the claim page emits one user.guest_claimed and no user
 	mocks.scheduleFounderWelcomeEmail.mockClear()
 	const { sqlite, guest, created } = await setup()
 	const target = await seedTarget(sqlite)
-	mocks.readAuthenticatedAppUser.mockResolvedValueOnce({
-		userId: 900,
-		email: 'owner@example.test',
-	})
-	const response = await claimPost(guest.claimCode, {
-		action: 'merge_signed_in',
-	})
+	mocks.readAuthenticatedAppUser.mockReturnValueOnce(
+		Effect.succeed({
+			userId: 900,
+			email: 'owner@example.test',
+		}),
+	)
+	const response = await runEdge(
+		claimPost(guest.claimCode, {
+			action: 'merge_signed_in',
+		}),
+	)
 	expect(response.headers.get('Location')).toContain('mode=merge')
 	const event = expectOnlyOneClaimEvent()
 	expect(event).toMatchObject({
@@ -422,20 +443,24 @@ test('a failing dispatch never fails the claim', async () => {
 		throw new Error('dispatch exploded')
 	})
 	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-	const started = await claimPost(guest.claimCode, {
-		action: 'email_start',
-		email: 'person@example.test',
-		username: 'person',
-	})
+	const started = await runEdge(
+		claimPost(guest.claimCode, {
+			action: 'email_start',
+			email: 'person@example.test',
+			username: 'person',
+		}),
+	)
 	const devCode = new URL(
 		started.headers.get('Location')!,
 		baseUrl,
 	).searchParams.get('dev_code')!
-	const finish = await claimPost(guest.claimCode, {
-		action: 'email_finish',
-		email: 'person@example.test',
-		code: devCode,
-	})
+	const finish = await runEdge(
+		claimPost(guest.claimCode, {
+			action: 'email_finish',
+			email: 'person@example.test',
+			code: devCode,
+		}),
+	)
 	expect(finish.headers.get('Location')).toContain('result=claimed')
 	await vi.waitFor(() =>
 		expect(warn).toHaveBeenCalledWith(
@@ -453,9 +478,11 @@ test('a failing dispatch never fails the claim', async () => {
 test('guestClaimStart reports provider acceptance and wrong codes point to the claim link', async () => {
 	const { guest, created } = await setup()
 	const claimUrl = `${baseUrl}/claim/${guest.claimCode}`
-	const started = await guestClaimStartCapability.handler(
-		{ email: 'claimer@example.test', username: 'claimer' } as never,
-		capabilityContext(created.personId),
+	const started = await runEdge(
+		guestClaimStartCapability.handler(
+			{ email: 'claimer@example.test', username: 'claimer' } as never,
+			capabilityContext(created.personId),
+		),
 	)
 	expect(started).toMatchObject({
 		claim_url: claimUrl,
@@ -470,9 +497,11 @@ test('guestClaimStart reports provider acceptance and wrong codes point to the c
 		'claim_url',
 	)
 	await expect(
-		guestClaimFinishCapability.handler(
-			{ code: '000000x' },
-			capabilityContext(created.personId),
+		runEdge(
+			guestClaimFinishCapability.handler(
+				{ code: '000000x' },
+				capabilityContext(created.personId),
+			),
 		),
 	).rejects.toMatchObject({
 		message: expect.stringMatching(

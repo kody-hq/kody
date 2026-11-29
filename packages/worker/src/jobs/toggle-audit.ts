@@ -234,12 +234,12 @@ export const recordToggleAudit = Effect.fn('toggle-audit.recordToggleAudit')(
 			const attempt1 = yield* Effect.exit(
 				Effect.gen(function* () {
 					yield* recordOrgAuditEvent(writer, {
-								orgId: input.orgId,
-								action: toggleAuditActions[input.resource],
-								resourceType: input.resource,
-								resourceId: input.resourceId,
-								details,
-							})
+						orgId: input.orgId,
+						action: toggleAuditActions[input.resource],
+						resourceType: input.resource,
+						resourceId: input.resourceId,
+						details,
+					})
 					return true
 				}),
 			)
@@ -337,7 +337,9 @@ export type PlannedEnablementToggle = {
  * outbox insert commits in the same APP_DB batch as the enablement row. Null
  * when no audit database is configured.
  */
-export function planEnablementToggle(input: {
+export const planEnablementToggle = Effect.fn(
+	'toggle-audit.planEnablementToggle',
+)(function* (input: {
 	env: Env
 	request: RequestContext | null
 	enablement: ToggleAuditEnablement
@@ -346,11 +348,11 @@ export function planEnablementToggle(input: {
 	reason?: string | null
 	/** Set when a package run made the change. */
 	cause?: OrgAuditCause | null
-}): PlannedEnablementToggle | null {
+}): Effect.fn.Return<PlannedEnablementToggle | null, unknown> {
 	const actor = toggleActorFromRequest(input.request)
 	const writer = toggleAuditWriter(input.env, actor, input.cause ?? null)
 	if (!writer) return null
-	const plan = planOrgAuditOutbox(
+	const plan = yield* planOrgAuditOutbox(
 		writer,
 		enablementToggleEvent({
 			enablement: input.enablement,
@@ -362,7 +364,7 @@ export function planEnablementToggle(input: {
 		}),
 	)
 	return { writer, plan }
-}
+})
 
 /**
  * The outbox insert for a planned toggle. With `onlyIfChanged`, it writes only

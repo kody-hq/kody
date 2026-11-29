@@ -173,10 +173,12 @@ async function publishInsertedPackageJob(input: {
 			schedule: input.schedule ?? recurringSchedule,
 		},
 	})
-	const row = await getJobRowById(
-		input.env.APP_DB,
-		input.callerContext.user.userId,
-		jobView.id,
+	const row = await runEdge(
+		getJobRowById(
+			input.env.APP_DB,
+			input.callerContext.user.userId,
+			jobView.id,
+		),
 	)
 	if (!row) throw new Error('Expected created job row.')
 	return { jobView, row }
@@ -229,7 +231,7 @@ test('executeJobOnce gates entitlement, identity blips, and suspension before sa
 	silenceIncidentalRuntimeWarnings()
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const executeSpy = vi.spyOn(registry, 'runBundledModuleWithRegistry')
 	const callerContext = createBaseCallerContext()
 	const userId = callerContext.user.userId
@@ -262,7 +264,7 @@ test('executeJobOnce gates entitlement, identity blips, and suspension before sa
 	await meter.seed({
 		userId,
 		resource: 'job_runs_per_day',
-		day: utcDayKey(),
+		day: utcDayKey(new Date()),
 		count: limit,
 	})
 	const quota = await runEdge(
@@ -284,8 +286,8 @@ test('executeJobOnce gates entitlement, identity blips, and suspension before sa
 
 	// Transient background identity lookup failures are retried by the caller.
 	const env = createJobServiceTestEnv({ APP_DB: createDatabase() })
-	identityMockModule.resolveBackgroundMcpUser.mockRejectedValueOnce(
-		new Error('D1_ERROR: Network connection lost.'),
+	identityMockModule.resolveBackgroundMcpUser.mockReturnValueOnce(
+		Effect.fail(new Error('D1_ERROR: Network connection lost.')),
 	)
 	await expect(
 		runEdge(
@@ -299,8 +301,8 @@ test('executeJobOnce gates entitlement, identity blips, and suspension before sa
 	).rejects.toBeInstanceOf(TransientJobExecutionError)
 
 	// A suspended owner halts the job.
-	identityMockModule.resolveBackgroundMcpUser.mockRejectedValueOnce(
-		new AccountSuspendedError(),
+	identityMockModule.resolveBackgroundMcpUser.mockReturnValueOnce(
+		Effect.fail(new AccountSuspendedError()),
 	)
 	const suspended = await runEdge(
 		executeJobOnce({
@@ -338,10 +340,12 @@ test('interactive-origin package jobs run in the background with writable storag
 	})
 	const executeSpy = vi
 		.spyOn(registry, 'runBundledModuleWithRegistry')
-		.mockResolvedValue({
-			result: { value: 2 },
-			logs: ['storage helper executed'],
-		})
+		.mockReturnValue(
+			Effect.succeed({
+				result: { value: 2 },
+				logs: ['storage helper executed'],
+			}),
+		)
 
 	expect(row.record.storageId).toBe(`job:${jobView.id}`)
 	expect(row.callerContext?.executionOrigin).toBe('interactive')
@@ -382,7 +386,7 @@ test('interactive-origin package jobs run in the background with writable storag
 test('executeJobOnce records job_run usage for success and failure', async () => {
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const { env } = createExecuteEnv()
 	const callerContext = createBaseCallerContext()
 	const { jobView, row } = await publishInsertedPackageJob({
@@ -392,15 +396,19 @@ test('executeJobOnce records job_run usage for success and failure', async () =>
 		code: 'export default async () => ({ ok: true, metered: true })',
 	})
 	vi.spyOn(registry, 'runBundledModuleWithRegistry')
-		.mockResolvedValueOnce({
-			result: { ok: true, metered: true },
-			logs: ['metered job executed'],
-		})
-		.mockResolvedValueOnce({
-			error: 'metered job failed',
-			result: null,
-			logs: ['metered job error'],
-		})
+		.mockReturnValueOnce(
+			Effect.succeed({
+				result: { ok: true, metered: true },
+				logs: ['metered job executed'],
+			}),
+		)
+		.mockReturnValueOnce(
+			Effect.succeed({
+				error: 'metered job failed',
+				result: null,
+				logs: ['metered job error'],
+			}),
+		)
 
 	const cases = [
 		[
@@ -452,7 +460,9 @@ test('package-backed jobs execute from published package.json manifests', async 
 		jobName: string
 		manifest: { entry?: string; exportPath?: string }
 		files: Record<string, string>
-		run: Awaited<ReturnType<typeof registry.runBundledModuleWithRegistry>>
+		run: Effect.Success<
+			ReturnType<typeof registry.runBundledModuleWithRegistry>
+		>
 		expected: unknown
 	}> = [
 		{
@@ -523,7 +533,7 @@ test('package-backed jobs execute from published package.json manifests', async 
 			manifest: row.manifest,
 			files: row.files,
 		})
-		executeSpy.mockResolvedValueOnce(row.run)
+		executeSpy.mockReturnValueOnce(Effect.succeed(row.run))
 		const outcome = await runEdge(
 			executeJobOnce({
 				source: { kind: 'schedule', jobId: 'test-job' },
@@ -554,10 +564,12 @@ test('package-backed jobs with a stored typecheck bypass policy still surface ex
 	const callerContext = createBaseCallerContext()
 	const executeSpy = vi
 		.spyOn(registry, 'runBundledModuleWithRegistry')
-		.mockResolvedValue({
-			result: { ok: true, bypassed: true },
-			logs: ['repo-backed kody executed'],
-		})
+		.mockReturnValue(
+			Effect.succeed({
+				result: { ok: true, bypassed: true },
+				logs: ['repo-backed kody executed'],
+			}),
+		)
 	const formatJobErrorSpy = vi.spyOn(schedule, 'formatJobError')
 
 	expect(
@@ -578,7 +590,9 @@ test('package-backed jobs with a stored typecheck bypass policy still surface ex
 	})
 	expect(executeSpy).toHaveBeenCalledTimes(1)
 
-	executeSpy.mockRejectedValueOnce(new Error('Executor import failed'))
+	executeSpy.mockReturnValueOnce(
+		Effect.fail(new Error('Executor import failed')),
+	)
 	expect(
 		(
 			await runEdge(
@@ -615,23 +629,29 @@ test('package-backed ESM jobs bundle the package entry and use runtime invoke to
 	})
 	const executeSpy = vi
 		.spyOn(registry, 'runBundledModuleWithRegistry')
-		.mockResolvedValue({
-			result: { ok: true, repoBacked: 'module' },
-			logs: ['repo-backed kody executed'],
-		})
-	vi.spyOn(
-		repoKodyExecution,
-		'loadRepoSourceFilesFromSession',
-	).mockResolvedValue({
-		'package.json': JSON.stringify({ name: 'repo-module-job', private: true }),
-		'src/job.ts': moduleSource,
-		'src/lib.ts': 'export const value = 1',
-	})
-	vi.spyOn(moduleGraph, 'buildKodyModuleBundle').mockResolvedValue({
-		mainModule: 'dist/job.js',
-		modules: { 'dist/job.js': moduleSource },
-		dependencies: [],
-	})
+		.mockReturnValue(
+			Effect.succeed({
+				result: { ok: true, repoBacked: 'module' },
+				logs: ['repo-backed kody executed'],
+			}),
+		)
+	vi.spyOn(repoKodyExecution, 'loadRepoSourceFilesFromSession').mockReturnValue(
+		Effect.succeed({
+			'package.json': JSON.stringify({
+				name: 'repo-module-job',
+				private: true,
+			}),
+			'src/job.ts': moduleSource,
+			'src/lib.ts': 'export const value = 1',
+		}),
+	)
+	vi.spyOn(moduleGraph, 'buildKodyModuleBundle').mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/job.js',
+			modules: { 'dist/job.js': moduleSource },
+			dependencies: [],
+		}),
+	)
 
 	const outcome = await runEdge(
 		executeJobOnce({
@@ -679,37 +699,41 @@ test('stale published job bundles rebuild after the source commit changes', asyn
 			},
 		})
 	await publish('commit-1', 'export default async () => ({ version: "old" })')
-	const source = await getEntitySourceById(db, 'source-stale-bundle')
+	const source = await runEdge(getEntitySourceById(db, 'source-stale-bundle'))
 	if (!source) throw new Error('Expected source row.')
-	await persistPublishedBundleArtifact({
-		env: { APP_DB: db, BUNDLE_ARTIFACTS_KV: bundleKv } as Env,
-		userId: ownerIdFromStored('user-123'),
-		source,
-		kind: 'job',
-		artifactName: 'stale-bundle-job',
-		entryPoint: 'src/job.ts',
-		mainModule: 'dist/bundled-entry.js',
-		modules: {
-			'dist/bundled-entry.js':
-				'export default async () => ({ version: "old-bundle" })',
-		},
-		dependencies: [],
-		packageContext: {
-			packageId: 'pkg-stale-bundle',
-			kodyId: 'stale-bundle',
-			sourceId: 'source-stale-bundle',
-		},
-	})
+	await runEdge(
+		persistPublishedBundleArtifact({
+			env: { APP_DB: db, BUNDLE_ARTIFACTS_KV: bundleKv } as Env,
+			userId: ownerIdFromStored('user-123'),
+			source,
+			kind: 'job',
+			artifactName: 'stale-bundle-job',
+			entryPoint: 'src/job.ts',
+			mainModule: 'dist/bundled-entry.js',
+			modules: {
+				'dist/bundled-entry.js':
+					'export default async () => ({ version: "old-bundle" })',
+			},
+			dependencies: [],
+			packageContext: {
+				packageId: 'pkg-stale-bundle',
+				kodyId: 'stale-bundle',
+				sourceId: 'source-stale-bundle',
+			},
+		}),
+	)
 	await publish(
 		'commit-2',
 		'export default async () => { console.log("canary"); return { version: "new" } }',
 	)
 	const executeSpy = vi
 		.spyOn(registry, 'runBundledModuleWithRegistry')
-		.mockResolvedValue({
-			result: { ok: true, version: 'new' },
-			logs: ['canary'],
-		})
+		.mockReturnValue(
+			Effect.succeed({
+				result: { ok: true, version: 'new' },
+				logs: ['canary'],
+			}),
+		)
 
 	const outcome = await runEdge(
 		executeJobOnce({
@@ -842,7 +866,7 @@ test('executeJobOnce forwards waitUntil to the registry for claimed scheduled ru
 	const waitUntil = vi.fn<(promise: Promise<unknown>) => void>()
 	const executeSpy = vi
 		.spyOn(registry, 'runBundledModuleWithRegistry')
-		.mockResolvedValue({ result: { ok: true }, logs: [] })
+		.mockReturnValue(Effect.succeed({ result: { ok: true }, logs: [] }))
 
 	const outcome = await runEdge(
 		executeJobOnce({
@@ -912,18 +936,22 @@ test('executeJobOnce retries claimed platform blips and surfaces them on run-now
 		durableObjectInstanceInactiveCloseMessage,
 		`D1_ERROR: ${d1NetworkConnectionLostMessage}.`,
 	]) {
-		executeSpy.mockResolvedValue({ result: undefined, error, logs: [] })
+		executeSpy.mockReturnValue(
+			Effect.succeed({ result: undefined, error, logs: [] }),
+		)
 		expect((await run()).execution).toEqual({ ok: false, error, logs: [] })
 		await expect(run(claimedHandle)).rejects.toBeInstanceOf(
 			TransientJobExecutionError,
 		)
 	}
 
-	executeSpy.mockResolvedValue({
-		result: undefined,
-		error: 'user code failed',
-		logs: [],
-	})
+	executeSpy.mockReturnValue(
+		Effect.succeed({
+			result: undefined,
+			error: 'user code failed',
+			logs: [],
+		}),
+	)
 	expect((await run(claimedHandle)).execution).toEqual({
 		ok: false,
 		error: 'user code failed',
@@ -993,7 +1021,7 @@ test('runJobNow keeps the job row package storage context so later scheduled run
 		},
 	})
 	const packageId = requirePackageIdFromJobId(jobView.id)
-	const inserted = await getJobRowById(db, ownerId, jobView.id)
+	const inserted = await runEdge(getJobRowById(db, ownerId, jobView.id))
 	if (!inserted) throw new Error('expected inserted job')
 	const packageCallerContextJson = JSON.stringify({
 		...clickerContext,
@@ -1005,20 +1033,24 @@ test('runJobNow keeps the job row package storage context so later scheduled run
 			storageId: null,
 		},
 	})
-	await jobsData(env).updateJob({
-		userId: ownerId,
-		job: inserted.record,
-		callerContextJson: packageCallerContextJson,
-	})
-	const before = await getJobRowById(db, ownerId, jobView.id)
+	await runEdge(
+		jobsData(env).updateJob({
+			userId: ownerId,
+			job: inserted.record,
+			callerContextJson: packageCallerContextJson,
+		}),
+	)
+	const before = await runEdge(getJobRowById(db, ownerId, jobView.id))
 	expect(before?.callerContext?.storageContext?.packageId).toBe(packageId)
 
 	const executeSpy = vi
 		.spyOn(registry, 'runBundledModuleWithRegistry')
-		.mockResolvedValue({
-			result: { ok: true },
-			logs: [],
-		})
+		.mockReturnValue(
+			Effect.succeed({
+				result: { ok: true },
+				logs: [],
+			}),
+		)
 
 	await runEdge(
 		runJobNow({
@@ -1030,7 +1062,7 @@ test('runJobNow keeps the job row package storage context so later scheduled run
 		}),
 	)
 
-	const afterRunNow = await getJobRowById(db, ownerId, jobView.id)
+	const afterRunNow = await runEdge(getJobRowById(db, ownerId, jobView.id))
 	expect(afterRunNow?.callerContext?.storageContext?.packageId).toBe(packageId)
 	expect(afterRunNow?.callerContextJson).toBe(packageCallerContextJson)
 	expect(executeSpy.mock.lastCall?.[1].storageContext?.packageId).toBe(
@@ -1068,10 +1100,12 @@ test('runJobNow can use a one-off repo check policy override without changing th
 	})
 	const executeSpy = vi
 		.spyOn(registry, 'runBundledModuleWithRegistry')
-		.mockResolvedValue({
-			result: { ok: true, override: true },
-			logs: ['repo-backed kody executed'],
-		})
+		.mockReturnValue(
+			Effect.succeed({
+				result: { ok: true, override: true },
+				logs: ['repo-backed kody executed'],
+			}),
+		)
 
 	const result = await runEdge(
 		runJobNow({
@@ -1088,7 +1122,9 @@ test('runJobNow can use a one-off repo check policy override without changing th
 		result: { ok: true, override: true },
 		logs: ['repo-backed kody executed'],
 	})
-	const row = await getJobRowById(db, callerContext.user.userId, jobView.id)
+	const row = await runEdge(
+		getJobRowById(db, callerContext.user.userId, jobView.id),
+	)
 	expect(row?.record.repoCheckPolicy).toBeUndefined()
 	expect(executeSpy).toHaveBeenCalledTimes(1)
 })
@@ -1097,7 +1133,7 @@ test('executeJobOnce re-resolves the org binding at run time instead of trusting
 	silenceIncidentalRuntimeWarnings()
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const executeSpy = vi.spyOn(registry, 'runBundledModuleWithRegistry')
 	const callerContext = createBaseCallerContext()
 	if (!callerContext.request) throw new Error('Expected a request context.')
@@ -1160,7 +1196,9 @@ test('executeJobOnce re-resolves the org binding at run time instead of trusting
 
 test("a team-org job runs for an active member and a run-now uses the member's current role", async () => {
 	silenceIncidentalRuntimeWarnings()
-	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	vi.spyOn(usageModule, 'recordUsage').mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	const base = createBaseCallerContext()
 	const teamOrgId = ownerIdFromStored('org-team')
 	const { db, env } = createExecuteEnv({
@@ -1188,12 +1226,14 @@ test("a team-org job runs for an active member and a run-now uses the member's c
 		ownerId: teamOrgId,
 		body: { name: 'team-job', schedule: { type: 'interval', every: '1h' } },
 	})
-	const row = await getJobRowById(db, teamOrgId, jobView.id)
+	const row = await runEdge(getJobRowById(db, teamOrgId, jobView.id))
 	if (!row) throw new Error('Expected the job under the team org.')
 
 	const executeSpy = vi
 		.spyOn(registry, 'runBundledModuleWithRegistry')
-		.mockResolvedValue({ result: { ok: true }, error: undefined, logs: [] })
+		.mockReturnValue(
+			Effect.succeed({ result: { ok: true }, error: undefined, logs: [] }),
+		)
 	const legacyBlob = {
 		...row.callerContext,
 		orgBinding: { org: { id: teamOrgId, slug: 'team' }, role: 'owner' },
@@ -1237,7 +1277,7 @@ test("a team-org job runs for an active member and a run-now uses the member's c
 			body: { id: jobView.id, enabled: false },
 		}),
 	)
-	const updated = await getJobRowById(db, teamOrgId, jobView.id)
+	const updated = await runEdge(getJobRowById(db, teamOrgId, jobView.id))
 	expect(updated?.record.enabled).toBe(false)
 })
 
@@ -1256,38 +1296,45 @@ test('runJobNow keeps a turn-off and a publish that land while it runs', async (
 			code: 'export default async () => ({ ok: true })',
 		},
 	})
-	const before = await getJobRowById(db, ownerId, jobView.id)
+	const before = await runEdge(getJobRowById(db, ownerId, jobView.id))
 	if (!before) throw new Error('expected inserted job')
 	const publishedCallerContextJson = JSON.stringify({
 		...before.callerContext,
 		executionOrigin: 'background',
 	})
 
-	vi.spyOn(registry, 'runBundledModuleWithRegistry').mockImplementation(
-		async () => {
-			// Another request turns the job off and a publish refreshes its
-			// package identity while Run now is still executing.
-			const current = await getJobRowById(db, ownerId, jobView.id)
-			if (!current) throw new Error('expected job during run')
-			await jobsData(env).updateJob({
-				userId: ownerId,
-				job: {
-					...current.record,
-					enabled: false,
-					disabledReason: 'Turned off by the owner.',
-				},
-				callerContextJson: current.callerContextJson,
-			})
-			await jobsData(env).refreshPackageJobIdentity({
-				userId: ownerId,
-				jobId: jobView.id,
-				sourceId: current.record.sourceId,
-				publishedCommit: 'published-during-run',
-				callerContextJson: publishedCallerContextJson,
-				updatedAt: new Date().toISOString(),
-			})
-			return { result: { ok: true }, logs: [] }
-		},
+	vi.spyOn(registry, 'runBundledModuleWithRegistry').mockImplementation(() =>
+		Effect.tryPromise({
+			try: async () => {
+				// Another request turns the job off and a publish refreshes its
+				// package identity while Run now is still executing.
+				const current = await runEdge(getJobRowById(db, ownerId, jobView.id))
+				if (!current) throw new Error('expected job during run')
+				await runEdge(
+					jobsData(env).updateJob({
+						userId: ownerId,
+						job: {
+							...current.record,
+							enabled: false,
+							disabledReason: 'Turned off by the owner.',
+						},
+						callerContextJson: current.callerContextJson,
+					}),
+				)
+				await runEdge(
+					jobsData(env).refreshPackageJobIdentity({
+						userId: ownerId,
+						jobId: jobView.id,
+						sourceId: current.record.sourceId,
+						publishedCommit: 'published-during-run',
+						callerContextJson: publishedCallerContextJson,
+						updatedAt: new Date().toISOString(),
+					}),
+				)
+				return { result: { ok: true }, logs: [] }
+			},
+			catch: (error) => error,
+		}),
 	)
 
 	const result = await runEdge(
@@ -1300,7 +1347,7 @@ test('runJobNow keeps a turn-off and a publish that land while it runs', async (
 	)
 	expect(result.execution.ok).toBe(true)
 
-	const after = await getJobRowById(db, ownerId, jobView.id)
+	const after = await runEdge(getJobRowById(db, ownerId, jobView.id))
 	expect(after?.record.enabled).toBe(false)
 	expect(after?.record.disabledReason).toBe('Turned off by the owner.')
 	expect(after?.record.publishedCommit).toBe('published-during-run')

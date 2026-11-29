@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readFileSync } from 'node:fs'
@@ -15,11 +16,13 @@ import {
 } from '#worker/test-support/account-deletion-billing.ts'
 
 vi.mock('#worker/jobs/manager-client.ts', () => ({
-	purgeJobManagerForUser: vi.fn(async () => ({
-		ok: true as const,
-		userId: ownerIdFromStored('mock'),
-		purged: true,
-	})),
+	purgeJobManagerForUser: vi.fn(() =>
+		Effect.succeed({
+			ok: true as const,
+			userId: ownerIdFromStored('mock'),
+			purged: true,
+		}),
+	),
 }))
 
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
@@ -319,13 +322,13 @@ test('hardPurgeOrg deletes org-owned children and the org graph from one invento
 
 test('hardPurgeOrg keeps a team org whose subscription cancel failed, and purges it once cancel succeeds', async () => {
 	consoleWarn.mockImplementation(() => {})
-	vi.spyOn(stripeClient, 'listSubscriptions').mockResolvedValue([
-		stripeSubscription('sub_team', 'active'),
-	])
+	vi.spyOn(stripeClient, 'listSubscriptions').mockReturnValue(
+		Effect.succeed([stripeSubscription('sub_team', 'active')]),
+	)
 	const cancelSubscription = vi
 		.spyOn(stripeClient, 'cancelSubscription')
-		.mockRejectedValueOnce(new Error('stripe down'))
-		.mockResolvedValue(undefined)
+		.mockReturnValueOnce(Effect.fail(new Error('stripe down')))
+		.mockReturnValue(Effect.succeed(undefined))
 	try {
 		const sqlite = new DatabaseSync(':memory:')
 		applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
@@ -540,13 +543,15 @@ test('hardPurgeOrg leaves a soft-deleted person personal org for the person purg
 test('scheduled purge of a personal org and its person in one pass still cancels Stripe billing and deletes the customer', async () => {
 	const listSubscriptions = vi
 		.spyOn(stripeClient, 'listSubscriptions')
-		.mockResolvedValue([stripeSubscription('sub_person', 'active')])
+		.mockReturnValue(
+			Effect.succeed([stripeSubscription('sub_person', 'active')]),
+		)
 	const cancelSubscription = vi
 		.spyOn(stripeClient, 'cancelSubscription')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const deleteCustomer = vi
 		.spyOn(stripeClient, 'deleteCustomer')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const refund = spyOnStripeRefundClient()
 	try {
 		const sqlite = new DatabaseSync(':memory:')
@@ -1164,11 +1169,13 @@ test('finishLegacyUserDeletion finishes when an MCP agent session DO was already
 			idFromString: (id: string) => ({ toString: () => id }),
 			get: (id: { toString(): string }) => ({
 				purgeForAccountDeletion: async (payload: { userId: string }) => {
-					await purgePersistedMcpAgentSession({
-						storage: emptyStorage,
-						doId: id.toString(),
-						userId: payload.userId,
-					})
+					await runEdge(
+						purgePersistedMcpAgentSession({
+							storage: emptyStorage,
+							doId: id.toString(),
+							userId: payload.userId,
+						}),
+					)
 				},
 			}),
 		},

@@ -77,7 +77,7 @@ export const hasMachineAccessGrant = Effect.fn(
 	db: D1Database,
 	input: { capabilityId: string; userId: string; orgId: string },
 ) {
-	const match = grantSubjectMatchSql({
+	const match = yield* grantSubjectMatchSql({
 		subjects: machineAccessGrantSubjects,
 		personId: input.userId,
 		boundOrgId: input.orgId,
@@ -263,8 +263,7 @@ const missingPackages = Effect.fn('machine-access.missingPackages')(function* (
 ) {
 	const found = yield* Effect.forEach(
 		ids,
-		(id) =>
-			getSavedPackageByIdInAnyOrg(db, id),
+		(id) => getSavedPackageByIdInAnyOrg(db, id),
 		{ concurrency: 'unbounded' },
 	)
 	return ids.filter((_, index) => found[index] === null)
@@ -426,30 +425,30 @@ export const grantMachineAccess = Effect.fn(
 			)
 		}
 		yield* grantResourceToProfile({
-					env: caller.env,
-					request: caller.request,
-					profileId: subject.id,
-					resource: {
-						type: 'machine_capability',
-						id: capability.id,
-						label: `"${capability.name}" on ${row.name}`,
-					},
-					preset: null,
-					permissions: [machineCapabilityUsePermission],
-					ifParentLacks: 'Give the parent profile this machine access first.',
-				})
+			env: caller.env,
+			request: caller.request,
+			profileId: subject.id,
+			resource: {
+				type: 'machine_capability',
+				id: capability.id,
+				label: `"${capability.name}" on ${row.name}`,
+			},
+			preset: null,
+			permissions: [machineCapabilityUsePermission],
+			ifParentLacks: 'Give the parent profile this machine access first.',
+		})
 	} else {
 		yield* upsertGrant({
-				db,
-				orgId: caller.orgId,
-				resourceType: 'machine_capability',
-				resourceId: capability.id,
-				subject,
-				preset: null,
-				permissions: [machineCapabilityUsePermission],
-				createdByUserId: caller.userId,
-				audit: orgAuditWriterFromCaller(caller.env, caller.callerContext),
-			})
+			db,
+			orgId: caller.orgId,
+			resourceType: 'machine_capability',
+			resourceId: capability.id,
+			subject,
+			preset: null,
+			permissions: [machineCapabilityUsePermission],
+			createdByUserId: caller.userId,
+			audit: orgAuditWriterFromCaller(caller.env, caller.callerContext),
+		})
 	}
 	yield* recordContextAudit(caller, row.id, 'machine_access_granted', {
 		capability: capability.name,
@@ -512,11 +511,11 @@ export const revokeMachineAccess = Effect.fn(
 		)
 	}
 	yield* softDeleteGrant({
-			db,
-			orgId: caller.orgId,
-			grantId,
-			audit: orgAuditWriterFromCaller(caller.env, caller.callerContext),
-		})
+		db,
+		orgId: caller.orgId,
+		grantId,
+		audit: orgAuditWriterFromCaller(caller.env, caller.callerContext),
+	})
 	yield* recordContextAudit(caller, row.id, 'machine_access_revoked', {
 		capability: grant.name,
 		capabilityId: grant.capability_id,

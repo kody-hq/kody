@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { normalizeUsername } from '#worker/identity/username.ts'
 import { mintOwnerId } from '#worker/orgs/personal-org-id.ts'
@@ -59,9 +58,9 @@ const runProvisionStatements = Effect.fn(
 	'orgs/provision.runProvisionStatements',
 )(function* (statements: Array<{ run(): Promise<unknown> }>) {
 	for (const statement of statements) {
-		yield* legacy('orgs/provision.runProvisionStatements.run', () =>
+		yield* d1('orgs/provision.runProvisionStatements.run', () =>
 			statement.run(),
-		)
+		).pipe(Effect.mapError(outboundCause))
 	}
 })
 

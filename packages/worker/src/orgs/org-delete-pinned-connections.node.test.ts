@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
@@ -39,16 +40,20 @@ vi.mock('cloudflare:workers', async (importOriginal) => ({
 }))
 
 vi.mock('#worker/jobs/manager-client.ts', () => ({
-	syncJobManagerAlarm: vi.fn(async () => ({
-		ok: true as const,
-		userId: ownerIdFromStored('mock'),
-		nextRunAt: null,
-	})),
-	purgeJobManagerForUser: vi.fn(async () => ({
-		ok: true as const,
-		userId: ownerIdFromStored('mock'),
-		purged: true,
-	})),
+	syncJobManagerAlarm: vi.fn(() =>
+		Effect.succeed({
+			ok: true as const,
+			userId: ownerIdFromStored('mock'),
+			nextRunAt: null,
+		}),
+	),
+	purgeJobManagerForUser: vi.fn(() =>
+		Effect.succeed({
+			ok: true as const,
+			userId: ownerIdFromStored('mock'),
+			purged: true,
+		}),
+	),
 }))
 
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
@@ -167,13 +172,15 @@ async function setup() {
 			)
 			.bind(id, ids.ann, now)
 			.run()
-		await upsertOauthApp({ db, row: githubApp(id) })
-		await persistUserOauthAppClientSecret({
-			env,
-			userId: id,
-			slug: 'github',
-			value: `secret-${slug}`,
-		})
+		await runEdge(upsertOauthApp({ db, row: githubApp(id) }))
+		await runEdge(
+			persistUserOauthAppClientSecret({
+				env,
+				userId: id,
+				slug: 'github',
+				value: `secret-${slug}`,
+			}),
+		)
 		return { id, slug }
 	}
 	const acme = await team('quillworks-co', 'bea')
@@ -197,25 +204,29 @@ async function setup() {
 				role: username === 'bea' ? 'owner' : 'member',
 			},
 		})
-		const target = await resolvePinnedConnectTarget({
-			env,
-			request: callerContext.request!,
-			mcpUser: callerContext.user!,
-			appSlug: 'github',
-		})
+		const target = await runEdge(
+			resolvePinnedConnectTarget({
+				env,
+				request: callerContext.request!,
+				mcpUser: callerContext.user!,
+				appSlug: 'github',
+			}),
+		)
 		if (!target.ok) throw new Error(target.error)
-		const saved = await savePinnedConnection({
-			env,
-			request: callerContext.request!,
-			target,
-			scopes: ['repo'],
-			allowedHosts: ['api.github.com'],
-			tokenRecord: {
-				access_token: `access-${username}-${org.slug}`,
-				refresh_token: `refresh-${username}-${org.slug}`,
-				token_type: 'bearer',
-			},
-		})
+		const saved = await runEdge(
+			savePinnedConnection({
+				env,
+				request: callerContext.request!,
+				target,
+				scopes: ['repo'],
+				allowedHosts: ['api.github.com'],
+				tokenRecord: {
+					access_token: `access-${username}-${org.slug}`,
+					refresh_token: `refresh-${username}-${org.slug}`,
+					token_type: 'bearer',
+				},
+			}),
+		)
 		if (!saved.ok) throw new Error(saved.error)
 		return saved.credentialId
 	}
@@ -223,7 +234,7 @@ async function setup() {
 	// Ann's own app and connection in her personal org: unrelated personal
 	// data that no org delete may touch.
 	const annHome = personalOf('ann')
-	await upsertOauthApp({ db, row: githubApp(annHome) })
+	await runEdge(upsertOauthApp({ db, row: githubApp(annHome) }))
 	await db
 		.prepare(
 			`INSERT INTO user_integrations (

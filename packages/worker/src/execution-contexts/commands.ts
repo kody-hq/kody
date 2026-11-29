@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Result from 'effect/Result'
 import {
 	durableObject,
@@ -378,14 +377,14 @@ const authorizeWholeNetwork = Effect.fn('commands.authorizeWholeNetwork')(
 			)
 				.bind(row.id, networkCapabilityName)
 				.first<MachineCapabilityRow>()
-		let capability = yield* legacy('commands.authorizeWholeNetwork.find', () =>
+		let capability = yield* d1('commands.authorizeWholeNetwork.find', () =>
 			find(),
-		)
+		).pipe(Effect.mapError(outboundCause))
 		if (!capability) {
 			yield* ensureNetworkCapability(env.APP_DB, row)
-			capability = yield* legacy('commands.authorizeWholeNetwork.find', () =>
+			capability = yield* d1('commands.authorizeWholeNetwork.find', () =>
 				find(),
-			)
+			).pipe(Effect.mapError(outboundCause))
 		}
 		const allowedPackages = capability ? parseAllowedPackages(capability) : []
 		const entries = principal.packages?.entries ?? []

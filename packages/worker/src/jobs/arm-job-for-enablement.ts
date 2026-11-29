@@ -1,7 +1,5 @@
-// effect-edge: Promise callbacks required by existing integrations
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { OrgAuditCause } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
@@ -49,40 +47,38 @@ export const armJobForEnablement = Effect.fn(
 			stableUserId: input.orgId,
 			env: input.env,
 			write() {
-				return runEdge(
-					Effect.gen(function* () {
-						const row = yield* jobsData(input.env).getJobById({
-									userId: input.orgId,
-									jobId: input.jobId,
-								})
-						if (!row) return 'missing'
-						const existing = row.record
-						jobName = existing.name
-						if (existing.enabled) return 'already_on'
-						const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
-						if (isJobExpired(existing, now)) return 'expired'
-						const didUpdate = yield* jobsData(input.env).updateJob({
-									userId: input.orgId,
-									job: {
-										...existing,
-										enabled: true,
-										updatedAt: now.toISOString(),
-										nextRunAt: computeNextRunAt({
-											schedule: existing.schedule,
-											timezone: existing.timezone,
-											from: now,
-										}),
-									},
-									callerContextJson: row.callerContextJson,
-								})
-						if (!didUpdate) {
-							return yield* Effect.fail(
-								new Error(`Job "${existing.id}" could not be turned on.`),
-							)
-						}
-						return 'armed'
-					}),
-				)
+				return Effect.gen(function* () {
+					const row = yield* jobsData(input.env).getJobById({
+						userId: input.orgId,
+						jobId: input.jobId,
+					})
+					if (!row) return 'missing'
+					const existing = row.record
+					jobName = existing.name
+					if (existing.enabled) return 'already_on'
+					const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+					if (isJobExpired(existing, now)) return 'expired'
+					const didUpdate = yield* jobsData(input.env).updateJob({
+						userId: input.orgId,
+						job: {
+							...existing,
+							enabled: true,
+							updatedAt: now.toISOString(),
+							nextRunAt: computeNextRunAt({
+								schedule: existing.schedule,
+								timezone: existing.timezone,
+								from: now,
+							}),
+						},
+						callerContextJson: row.callerContextJson,
+					})
+					if (!didUpdate) {
+						return yield* Effect.fail(
+							new Error(`Job "${existing.id}" could not be turned on.`),
+						)
+					}
+					return 'armed'
+				})
 			},
 		}
 		return yield* withAccountWriteLease(argument1)

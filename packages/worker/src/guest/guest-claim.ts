@@ -2,7 +2,6 @@ import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	durableObject,
@@ -142,8 +141,8 @@ export const assertClaimUsernameAvailable = Effect.fn(
 	}
 	if (
 		yield* isUsernameClaimedInIdentity(env.APP_DB, normalized, {
-					exceptStableUserId: guestPersonId,
-				})
+			exceptStableUserId: guestPersonId,
+		})
 	) {
 		return yield* Effect.fail(
 			new GuestClaimError(
@@ -225,7 +224,9 @@ export const convertGuestInPlace = Effect.fn(
 ): Effect.fn.Return<GuestClaimResult, unknown> {
 	const { env, guest } = input
 	const db = env.APP_DB
-	const pendingCounts = yield* Effect.forkChild(guestClaimCounts(env, guest))
+	const pendingCounts = yield* guestClaimCounts(env, guest).pipe(
+		Effect.forkChild(),
+	)
 	const user = yield* readClaimableGuestUser(db, guest)
 	const username = yield* assertClaimUsernameAvailable(
 		env,
@@ -303,13 +304,13 @@ export const convertGuestInPlace = Effect.fn(
 	void (yield* Effect.gen(function* () {
 		const outboundArg1 = yield* guestPhase(guest.expiresAt)
 		return yield* logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'guest_account_claimed',
-					result: 'success',
-					email: input.email,
-					reason: `mode=new;phase=${outboundArg1}`,
-				})
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'guest_account_claimed',
+			result: 'success',
+			email: input.email,
+			reason: `mode=new;phase=${outboundArg1}`,
+		})
 	}))
 	scheduleGuestClaimedEvent({
 		env,
@@ -419,12 +420,12 @@ const moveMemories = Effect.fn('guest/guest-claim.moveMemories')(function* (
 		yield* Effect.gen(function* () {
 			yield* deleteMemoryVector(env, row.id)
 			yield* upsertMemoryVector(env, {
-					memoryId: row.id,
-					userId: toOrgId as never,
-					category: row.category,
-					status: row.status,
-					embedText: buildMemoryEmbedTextFromRow(row),
-				})
+				memoryId: row.id,
+				userId: toOrgId as never,
+				category: row.category,
+				status: row.status,
+				embedText: buildMemoryEmbedTextFromRow(row),
+			})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.sync(function () {
@@ -448,15 +449,15 @@ const moveRunHistory = Effect.fn('guest/guest-claim.moveRunHistory')(function* (
 	let afterId: string | null = null
 	let moved = 0
 	for (let page = 0; page < 400; page++) {
-		const batch = yield* legacy(
+		const batch = yield* durableObject(
 			'guest/guest-claim.moveRunHistory.exportRunHistoryPage',
 			() => from.exportRunHistoryPage({ afterId, limit: 50 }),
-		)
+		).pipe(Effect.mapError(outboundCause))
 		if (batch.runs.length > 0) {
-			moved += (yield* legacy(
+			moved += (yield* durableObject(
 				'guest/guest-claim.moveRunHistory.importRunHistory',
 				() => to.importRunHistory(batch),
-			)).imported
+			).pipe(Effect.mapError(outboundCause))).imported
 		}
 		if (!batch.nextAfterId) break
 		afterId = batch.nextAfterId
@@ -482,7 +483,9 @@ export const mergeGuestIntoAccount = Effect.fn(
 ): Effect.fn.Return<GuestClaimResult, unknown> {
 	const { env, guest, target } = input
 	const db = env.APP_DB
-	const pendingCounts = yield* Effect.forkChild(guestClaimCounts(env, guest))
+	const pendingCounts = yield* guestClaimCounts(env, guest).pipe(
+		Effect.forkChild(),
+	)
 	const user = yield* readClaimableGuestUser(db, guest)
 	const counts = yield* Fiber.join(pendingCounts)
 	const fromOrgId = guest.personalOrgId
@@ -502,13 +505,13 @@ export const mergeGuestIntoAccount = Effect.fn(
 				if (!(error instanceof UserDeleteBlockedSoleOwnerError))
 					return yield* Effect.fail(error)
 				yield* logAuditEvent({
-							db: auditDatabaseFromEnv(env),
-							category: 'auth',
-							action: 'guest_account_claim_blocked',
-							result: 'failure',
-							email: target.email,
-							reason: `mode=merge;${soleOwnerWithOtherMembersReason}`,
-						})
+					db: auditDatabaseFromEnv(env),
+					category: 'auth',
+					action: 'guest_account_claim_blocked',
+					result: 'failure',
+					email: target.email,
+					reason: `mode=merge;${soleOwnerWithOtherMembersReason}`,
+				})
 				return yield* Effect.fail(
 					new GuestClaimError(
 						'merge_blocked',
@@ -630,22 +633,22 @@ export const mergeGuestIntoAccount = Effect.fn(
 				.href
 			const text = `A guest account was merged into your Kody account. The agent connection that created it now has access to your account, including its packages, secrets, email and jobs. Review or revoke connected apps: ${reviewUrl}`
 			const sent = yield* sendGatedTransactionalEmail({
-						db,
-						config: {
-							accountId: env.CLOUDFLARE_ACCOUNT_ID,
-							apiBaseUrl: env.CLOUDFLARE_API_BASE_URL,
-							apiToken: env.CLOUDFLARE_API_TOKEN,
-						},
-						category: 'essential',
-						kind: 'guest_claim_merged',
-						message: {
-							to: target.email,
-							from: config.fromEmail,
-							subject: 'A guest account was merged into your Kody account',
-							text,
-							html: `<p>A guest account was merged into your Kody account. The agent connection that created it now has access to your account, including its packages, secrets, email and jobs.</p><p><a href="${reviewUrl}">Review or revoke connected apps</a></p>`,
-						},
-					})
+				db,
+				config: {
+					accountId: env.CLOUDFLARE_ACCOUNT_ID,
+					apiBaseUrl: env.CLOUDFLARE_API_BASE_URL,
+					apiToken: env.CLOUDFLARE_API_TOKEN,
+				},
+				category: 'essential',
+				kind: 'guest_claim_merged',
+				message: {
+					to: target.email,
+					from: config.fromEmail,
+					subject: 'A guest account was merged into your Kody account',
+					text,
+					html: `<p>A guest account was merged into your Kody account. The agent connection that created it now has access to your account, including its packages, secrets, email and jobs.</p><p><a href="${reviewUrl}">Review or revoke connected apps</a></p>`,
+				},
+			})
 			if (!sent.ok) console.warn('guest-claim-notification-failed')
 		})(),
 		(error: unknown) =>
@@ -656,13 +659,13 @@ export const mergeGuestIntoAccount = Effect.fn(
 	void (yield* Effect.gen(function* () {
 		const outboundArg2 = yield* guestPhase(guest.expiresAt)
 		return yield* logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'guest_account_claimed',
-					result: 'success',
-					email: target.email,
-					reason: `mode=merge;phase=${outboundArg2};renamed=${renamedPackages.length}`,
-				})
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'guest_account_claimed',
+			result: 'success',
+			email: target.email,
+			reason: `mode=merge;phase=${outboundArg2};renamed=${renamedPackages.length}`,
+		})
 	}))
 	scheduleGuestClaimedEvent({
 		env,

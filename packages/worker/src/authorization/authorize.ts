@@ -1,7 +1,10 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import {
 	isGrantablePermission,
@@ -336,11 +339,11 @@ const loadUnmappableCredentialLocks = Effect.fn(
 	}
 	if (packageIds.size === 0) return null
 	const locks = yield* loadPackageUnmappableCredentials({
-				env,
-				orgId: compiled.orgId,
-				packageIds: [...packageIds],
-				request,
-			})
+		env,
+		orgId: compiled.orgId,
+		packageIds: [...packageIds],
+		request,
+	})
 	return new Map(
 		[...locks].map(([id, credentials]) => [
 			resourceGrantKey('package', id),
@@ -1023,19 +1026,13 @@ export const runWithRequestPermissions = Effect.fn(
 	ctx: { env: Env; request: RequestContext | null },
 	run: () => Promise<T>,
 ): Effect.fn.Return<T, unknown> {
-	if (!ctx.request)
-		return yield* legacy(
-			'authorization/authorize.runWithRequestPermissions.run',
-			() => run(),
-		)
-	const access = yield* computeEffectivePermissions({
-		env: ctx.env,
-		request: ctx.request,
-	})
-	return yield* legacy(
-		'authorization/authorize.runWithRequestPermissions.run',
-		() => requestPermissionsStorage.run(access, run),
-	)
+	const access = ctx.request
+		? yield* computeEffectivePermissions({
+				env: ctx.env,
+				request: ctx.request,
+			})
+		: undefined
+	return yield* runWithBoundPermissions(access, run)
 })
 
 /**
@@ -1048,15 +1045,11 @@ export const runWithBoundPermissions = Effect.fn(
 	access: EffectivePermissions | undefined,
 	run: () => Promise<T>,
 ): Effect.fn.Return<T, unknown> {
-	if (!access)
-		return yield* legacy(
-			'authorization/authorize.runWithBoundPermissions.run',
-			() => run(),
-		)
-	return yield* legacy(
+	return yield* outbound(
 		'authorization/authorize.runWithBoundPermissions.run',
-		() => requestPermissionsStorage.run(access, run),
-	)
+		() => (access ? requestPermissionsStorage.run(access, run) : run()),
+		{ timeout: Infinity },
+	).pipe(Effect.mapError(outboundCause))
 })
 
 /** The permissions bound by `runWithRequestPermissions`, if any. */

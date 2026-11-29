@@ -16,11 +16,11 @@ import type * as EntitySources from '#worker/repo/entity-sources.ts'
 import type * as PackageRegistryRepo from '#worker/package-registry/repo.ts'
 
 const withAccountWriteLease = vi.fn(
-	async (input: { write: () => Promise<unknown> }) => input.write(),
+	(input: { write: () => Effect.Effect<unknown, unknown> }) => input.write(),
 )
 const disableExpiredJobRowsForUser = vi.fn<
 	typeof JobsRepo.disableExpiredJobRowsForUser
->(async () => 0)
+>(() => Effect.succeed(0))
 const listDueJobRows = vi.fn()
 const listJobRowsByUserId = vi.fn()
 const claimJobRow = vi.fn()
@@ -311,8 +311,8 @@ const fencedOutcome = {
 test('runDueJobsForUser skips without throwing when the owner account is deleted', async () => {
 	const { AccountDeletionInProgressError } =
 		await import('#worker/account/deletion-state.ts')
-	withAccountWriteLease.mockRejectedValueOnce(
-		new AccountDeletionInProgressError(),
+	withAccountWriteLease.mockReturnValueOnce(
+		Effect.fail(new AccountDeletionInProgressError()),
 	)
 	consoleInfo.mockClear()
 
@@ -331,7 +331,9 @@ test('runDueJobsForUser skips without throwing when the owner account is deleted
 })
 
 test('runDueJobsForUser still rethrows other lease failures', async () => {
-	withAccountWriteLease.mockRejectedValueOnce(new Error('lease exploded'))
+	withAccountWriteLease.mockReturnValueOnce(
+		Effect.fail(new Error('lease exploded')),
+	)
 	await expect(runDue('user-other')).rejects.toThrow('lease exploded')
 })
 
@@ -507,14 +509,18 @@ test('a recurring job the scheduler turns off tells the owners why', async () =>
 	// Email delivery must not hold the account write lease.
 	let leaseHeld = false
 	const sentWhileLeaseHeld: Array<boolean> = []
-	withAccountWriteLease.mockImplementationOnce(async (lease) => {
-		leaseHeld = true
-		try {
-			return await lease.write()
-		} finally {
-			leaseHeld = false
-		}
-	})
+	withAccountWriteLease.mockImplementationOnce((lease) =>
+		Effect.suspend(() => {
+			leaseHeld = true
+			return lease.write()
+		}).pipe(
+			Effect.ensuring(
+				Effect.sync(() => {
+					leaseHeld = false
+				}),
+			),
+		),
+	)
 	notifyOwnersOfJobAutoDisabled.mockImplementationOnce(async () => {
 		sentWhileLeaseHeld.push(leaseHeld)
 		return { recipients: 1, delivered: 1 }

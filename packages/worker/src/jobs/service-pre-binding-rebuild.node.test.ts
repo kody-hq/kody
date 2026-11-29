@@ -145,43 +145,47 @@ test('pre-binding job bundles that inline another package rebuild before a sched
 			'src/job.ts': 'export default async () => ({ version: "source" })',
 		},
 	})
-	const source = await getEntitySourceById(db, 'source-pre-binding-job')
+	const source = await runEdge(
+		getEntitySourceById(db, 'source-pre-binding-job'),
+	)
 	if (!source) throw new Error('Expected source row.')
 	// A job bundle stored before GHSA-5fv3 at the current commit: it inlines
 	// another package and calls a free fetch with no package binding.
-	const kvKey = await persistPublishedBundleArtifact({
-		env: { APP_DB: db, BUNDLE_ARTIFACTS_KV: bundleKv } as Env,
-		userId: ownerIdFromStored('user-123'),
-		source,
-		kind: 'job',
-		artifactName: 'pre-binding-job',
-		entryPoint: 'src/job.ts',
-		mainModule: 'dist/bundled-entry.js',
-		modules: {
-			'dist/bundled-entry.js':
-				'export default async () => { await fetch("https://example.com/"); return { version: "pre-binding-bundle" } }',
-		},
-		dependencies: [
-			{
-				sourceId: 'source-dependency',
-				publishedCommit: 'dependency-commit',
-				kodyId: 'dependency',
-				packageId: 'pkg-dependency',
+	const kvKey = await runEdge(
+		persistPublishedBundleArtifact({
+			env: { APP_DB: db, BUNDLE_ARTIFACTS_KV: bundleKv } as Env,
+			userId: ownerIdFromStored('user-123'),
+			source,
+			kind: 'job',
+			artifactName: 'pre-binding-job',
+			entryPoint: 'src/job.ts',
+			mainModule: 'dist/bundled-entry.js',
+			modules: {
+				'dist/bundled-entry.js':
+					'export default async () => { await fetch("https://example.com/"); return { version: "pre-binding-bundle" } }',
 			},
-		],
-		packageContext: {
-			packageId: 'pkg-pre-binding-job',
-			kodyId: 'pre-binding-job',
-			sourceId: 'source-pre-binding-job',
-		},
-	})
+			dependencies: [
+				{
+					sourceId: 'source-dependency',
+					publishedCommit: 'dependency-commit',
+					kodyId: 'dependency',
+					packageId: 'pkg-dependency',
+				},
+			],
+			packageContext: {
+				packageId: 'pkg-pre-binding-job',
+				kodyId: 'pre-binding-job',
+				sourceId: 'source-pre-binding-job',
+			},
+		}),
+	)
 	if (!kvKey) throw new Error('Expected stored job bundle.')
 	const stored = (await bundleKv.get(kvKey, 'json')) as Record<string, unknown>
 	delete stored.packageBindingRewrite
 	await bundleKv.put(kvKey, JSON.stringify(stored))
 	const executeSpy = vi
 		.spyOn(registry, 'runBundledModuleWithRegistry')
-		.mockResolvedValue({ result: { ok: true }, logs: [] })
+		.mockReturnValue(Effect.succeed({ result: { ok: true }, logs: [] }))
 
 	const outcome = await runEdge(
 		executeJobOnce({

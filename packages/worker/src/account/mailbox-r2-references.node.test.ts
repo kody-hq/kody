@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -38,18 +39,20 @@ test('Mailbox R2 helpers share pagination, mapping, and revalidation semantics',
 		attachmentId: 'attachment-a',
 	}
 	mocks.listInternalUserEmailBlobReferences.mockImplementation(
-		async ({ startAfter }: { startAfter?: string | null }) =>
-			startAfter == null
-				? {
-						references: [raw],
-						nextStartAfter: 'raw_mime:message-a',
-						truncated: true,
-					}
-				: {
-						references: [attachment],
-						nextStartAfter: null,
-						truncated: false,
-					},
+		({ startAfter }: { startAfter?: string | null }) =>
+			Effect.succeed(
+				startAfter == null
+					? {
+							references: [raw],
+							nextStartAfter: 'raw_mime:message-a',
+							truncated: true,
+						}
+					: {
+							references: [attachment],
+							nextStartAfter: null,
+							truncated: false,
+						},
+			),
 	)
 	const env = {} as Env
 
@@ -139,29 +142,33 @@ test('stable Mailbox R2 refs revalidate later items from their preceding cursor'
 		},
 	]
 	mocks.listInternalUserEmailBlobReferences.mockImplementation(
-		async ({
+		({
 			pageSize,
 			startAfter,
 		}: {
 			pageSize?: number
 			startAfter?: string | null
-		}) => {
-			if (pageSize === 3) {
-				return {
-					references,
-					nextStartAfter: null,
-					truncated: false,
-				}
-			}
-			const index =
-				startAfter == null ? 0 : startAfter === 'raw_mime:message-a' ? 1 : 2
-			return {
-				references: [references[index]!],
-				nextStartAfter:
-					index < 2 ? `raw_mime:message-${index ? 'b' : 'a'}` : null,
-				truncated: index < 2,
-			}
-		},
+		}) =>
+			Effect.try({
+				try: () => {
+					if (pageSize === 3) {
+						return {
+							references,
+							nextStartAfter: null,
+							truncated: false,
+						}
+					}
+					const index =
+						startAfter == null ? 0 : startAfter === 'raw_mime:message-a' ? 1 : 2
+					return {
+						references: [references[index]!],
+						nextStartAfter:
+							index < 2 ? `raw_mime:message-${index ? 'b' : 'a'}` : null,
+						truncated: index < 2,
+					}
+				},
+				catch: (error) => error,
+			}),
 	)
 	const env = {} as Env
 	const page = await runEdge(
@@ -200,11 +207,13 @@ test.each([
 	'Mailbox R2 pagination fails closed on a malformed %s cursor',
 	async (_label, cursors) => {
 		let call = 0
-		mocks.listInternalUserEmailBlobReferences.mockImplementation(async () => ({
-			references: [],
-			nextStartAfter: cursors[Math.min(call++, cursors.length - 1)]!,
-			truncated: true,
-		}))
+		mocks.listInternalUserEmailBlobReferences.mockImplementation(() =>
+			Effect.succeed({
+				references: [],
+				nextStartAfter: cursors[Math.min(call++, cursors.length - 1)]!,
+				truncated: true,
+			}),
+		)
 		await expect(
 			runEdge(
 				countMailboxEmailObjectRefs({
