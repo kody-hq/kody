@@ -1,10 +1,11 @@
+import * as Result from 'effect/Result'
+
 export function parseJsonWithFallback<T>(raw: unknown, fallback: T): T {
 	if (raw == null || raw === '') return fallback
-	try {
-		return JSON.parse(String(raw)) as T
-	} catch {
-		return fallback
-	}
+	return Result.getOrElse(
+		Result.try(() => JSON.parse(String(raw)) as T),
+		() => fallback,
+	)
 }
 
 export function parseJsonArray(raw: unknown): Array<unknown> {

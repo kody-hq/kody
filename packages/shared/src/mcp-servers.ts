@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 export type McpServerRef = {
 	serverId: string
 	name: string
@@ -34,19 +35,16 @@ const posthogMcpEndpoint = 'https://mcp.posthog.com/mcp'
  */
 export function normalizeKnownMcpServerUrl(url: string): string {
 	const trimmed = url.trim()
-	try {
-		const parsed = new URL(trimmed)
-		if (
-			parsed.protocol === 'https:' &&
-			parsed.hostname === 'mcp.posthog.com' &&
-			(parsed.pathname === '' || parsed.pathname === '/') &&
-			parsed.search === '' &&
-			parsed.hash === ''
-		) {
-			return posthogMcpEndpoint
-		}
-	} catch {
-		return trimmed
+	const parsed = Result.getOrUndefined(Result.try(() => new URL(trimmed)))
+	if (
+		parsed &&
+		parsed.protocol === 'https:' &&
+		parsed.hostname === 'mcp.posthog.com' &&
+		(parsed.pathname === '' || parsed.pathname === '/') &&
+		parsed.search === '' &&
+		parsed.hash === ''
+	) {
+		return posthogMcpEndpoint
 	}
 	return trimmed
 }
@@ -66,12 +64,11 @@ export function validateMcpServerUrl(url: string): {
 	if (!trimmed) {
 		return { ok: false, error: 'Server URL is required.' }
 	}
-	let parsed: URL
-	try {
-		parsed = new URL(trimmed)
-	} catch {
+	const parsedResult = Result.try(() => new URL(trimmed))
+	if (Result.isFailure(parsedResult)) {
 		return { ok: false, error: 'Server URL must be a valid absolute URL.' }
 	}
+	const parsed = parsedResult.success
 	if (parsed.protocol === 'https:') {
 		return { ok: true, url: parsed.toString() }
 	}

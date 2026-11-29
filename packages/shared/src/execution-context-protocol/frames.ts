@@ -4,6 +4,8 @@
  * `{ v, t, ec, sid, seq, ts, re?, body }`. Validators are hand-written so
  * this module stays dependency free for other implementers and the CLI.
  */
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import {
 	ecpFrameSignaturePrefix,
 	ecpPingFrame,
@@ -330,30 +332,31 @@ export function classifyFrameText(text: string): FrameDecodeResult {
 		return { kind: 'invalid', code: 'frame_too_large' }
 	}
 	if (text === ecpPingFrame) return { kind: 'ping' }
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(text)
-	} catch {
+	const parsedResult = Result.try((): unknown => JSON.parse(text))
+	if (Result.isFailure(parsedResult)) {
 		return { kind: 'invalid', code: 'bad_signature' }
 	}
+	const parsed = parsedResult.success
 	const envelope = parseEnvelope(parsed)
 	if (!envelope) return { kind: 'invalid', code: 'bad_signature' }
 	return { kind: 'frame', envelope }
 }
 
-export async function signFrame(input: {
-	privateKey: EcpCryptoKey
-	kid: string
-	payload: EcpFramePayload
-}) {
-	const envelope = await signEnvelope({
-		prefix: ecpFrameSignaturePrefix,
-		payload: input.payload,
-		privateKey: input.privateKey,
-		kid: input.kid,
-	})
-	return JSON.stringify(envelope)
-}
+export const signFrame = Effect.fn('execution-context-protocol.signFrame')(
+	function* (input: {
+		privateKey: EcpCryptoKey
+		kid: string
+		payload: EcpFramePayload
+	}) {
+		const envelope = yield* signEnvelope({
+			prefix: ecpFrameSignaturePrefix,
+			payload: input.payload,
+			privateKey: input.privateKey,
+			kid: input.kid,
+		})
+		return JSON.stringify(envelope)
+	},
+)
 
 export type FrameVerifyResult =
 	| { ok: true; frame: EcpFramePayload }
@@ -363,35 +366,40 @@ export type FrameVerifyResult =
  * Verify signature, then context id, session, sequence and clock. `lastSeq`
  * is the last accepted seq in this direction (0 before the first frame).
  */
-export async function verifyFrame(input: {
-	envelope: EcpEnvelope
-	publicKey: EcpCryptoKey
-	expect: { ec: string; sid: string; lastSeq: number; kid?: string }
-	now: number
-}): Promise<FrameVerifyResult> {
-	if (input.expect.kid !== undefined && input.envelope.k !== input.expect.kid) {
-		return { ok: false, code: 'bad_signature' }
-	}
-	const decoded = await verifyEnvelope({
-		prefix: ecpFrameSignaturePrefix,
-		envelope: input.envelope,
-		publicKey: input.publicKey,
-	})
-	const frame = parseFramePayload(decoded)
-	if (!frame || frame.v !== ecpFrameFormatVersion) {
-		return { ok: false, code: 'bad_signature' }
-	}
-	if (frame.ec !== input.expect.ec || frame.sid !== input.expect.sid) {
-		return { ok: false, code: 'bad_signature' }
-	}
-	if (checkNextSeq(input.expect.lastSeq, frame.seq) !== 'ok') {
-		return { ok: false, code: 'replay' }
-	}
-	if (checkFrameClock(frame.ts, input.now) !== 'ok') {
-		return { ok: false, code: 'clock_skew' }
-	}
-	return { ok: true, frame }
-}
+export const verifyFrame = Effect.fn('execution-context-protocol.verifyFrame')(
+	function* (input: {
+		envelope: EcpEnvelope
+		publicKey: EcpCryptoKey
+		expect: { ec: string; sid: string; lastSeq: number; kid?: string }
+		now: number
+	}): Effect.fn.Return<FrameVerifyResult> {
+		if (
+			input.expect.kid !== undefined &&
+			input.envelope.k !== input.expect.kid
+		) {
+			return { ok: false, code: 'bad_signature' }
+		}
+		const decoded = yield* verifyEnvelope({
+			prefix: ecpFrameSignaturePrefix,
+			envelope: input.envelope,
+			publicKey: input.publicKey,
+		})
+		const frame = parseFramePayload(decoded)
+		if (!frame || frame.v !== ecpFrameFormatVersion) {
+			return { ok: false, code: 'bad_signature' }
+		}
+		if (frame.ec !== input.expect.ec || frame.sid !== input.expect.sid) {
+			return { ok: false, code: 'bad_signature' }
+		}
+		if (checkNextSeq(input.expect.lastSeq, frame.seq) !== 'ok') {
+			return { ok: false, code: 'replay' }
+		}
+		if (checkFrameClock(frame.ts, input.now) !== 'ok') {
+			return { ok: false, code: 'clock_skew' }
+		}
+		return { ok: true, frame }
+	},
+)
 
 /** Highest common protocol major, or null. */
 export function negotiateProtocol(

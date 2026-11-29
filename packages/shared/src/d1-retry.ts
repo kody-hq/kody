@@ -1,3 +1,6 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { outbound } from './effect/outbound.ts'
 import {
 	errorCauseChainIncludes,
 	getErrorCauseChain,
@@ -7,10 +10,6 @@ import {
 export const d1LockRetryMaxAttempts = 6
 
 export const d1LockRetryBaseDelayMs = 150
-
-function sleep(ms: number) {
-	return new Promise<void>((resolve) => setTimeout(resolve, ms))
-}
 
 /**
  * Cloudflare D1 emits this while a REST/API export is in progress. Exports
@@ -338,87 +337,55 @@ function isD1AttemptTimeoutError(error: unknown) {
 	return error instanceof D1AttemptTimeoutError
 }
 
-function withAttemptTimeout<T>(
-	operation: Promise<T>,
-	timeoutMs: number,
-): Promise<T> {
-	return new Promise<T>((resolve, reject) => {
-		const handle = setTimeout(() => {
-			reject(new D1AttemptTimeoutError(timeoutMs))
-		}, timeoutMs)
-		operation.then(
-			(value) => {
-				clearTimeout(handle)
-				resolve(value)
-			},
-			(error: unknown) => {
-				clearTimeout(handle)
-				reject(error)
-			},
-		)
-	})
-}
-
-/**
- * Retries transient D1 unavailability: SQLITE_BUSY lock contention,
- * Cloudflare's "Currently processing a long-running export" (DR / REST
- * exports block other requests), binding "Network connection lost"
- * transport blips, "D1 DB is overloaded. Requests queued for too long" /
- * "D1 DB is overloaded. Too many requests queued" / "… Too many resources
- * consumed within a 10 second window" / "Your account is generating too much
- * load on D1 DBs" capacity blips, opaque
- * D1 "internal error …; reference = …" platform faults (including D1 DB and
- * Durable Object storage object-reset, with either `in` or `while starting up`
- * phrasing), and D1-prefixed Durable Object platform-reset sentences such as
- * "Durable Object reset because its code was updated" (KODY-A9 — D1 is
- * DO-backed). D1 does not automatically retry write queries, so cron lanes and
- * long-running retention batches need application-level backoff when they
- * overlap with concurrent writers, an in-flight export, a brief D1 session
- * drop, a D1 capacity spike, or a D1 backend blip.
- *
- * When `attemptTimeoutMs` is set, a hung attempt is also retried so a single
- * idle-database stall cannot consume an outer deadline. `jitter` spreads each
- * backoff over its upper half so a burst of callers does not retry in step.
- * Overload blips always back off with jitter: D1 is asking callers to back
- * off, and synchronized retries would hit it again together.
- */
-export async function runD1WithRetry<T>(
-	operation: () => Promise<T>,
+export const runD1WithRetry = <T>(
+	operation: () => PromiseLike<T>,
 	options?: {
 		maxAttempts?: number
 		baseDelayMs?: number
 		attemptTimeoutMs?: number
 		jitter?: boolean
 	},
-): Promise<T> {
+): Effect.Effect<T, unknown> => {
 	const maxAttempts = options?.maxAttempts ?? d1LockRetryMaxAttempts
 	const baseDelayMs = options?.baseDelayMs ?? d1LockRetryBaseDelayMs
 	const attemptTimeoutMs = options?.attemptTimeoutMs
-	let lastError: unknown
-	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-		try {
-			const result = operation()
-			return attemptTimeoutMs === undefined
-				? await result
-				: await withAttemptTimeout(result, attemptTimeoutMs)
-		} catch (error) {
-			lastError = error
-			const retryable =
-				isRetryableD1LockError(error) ||
-				(attemptTimeoutMs !== undefined && isD1AttemptTimeoutError(error))
-			if (!retryable || attempt === maxAttempts) {
-				if (retryable && error && typeof error === 'object') {
-					d1RetryAttemptsByError.set(error, attempt)
+	const attemptOnce = outbound('d1.runD1WithRetry', () => operation(), {
+		timeout:
+			attemptTimeoutMs === undefined
+				? Duration.infinity
+				: Duration.millis(attemptTimeoutMs),
+	}).pipe(
+		Effect.mapError((error): unknown =>
+			error.reason === 'timeout'
+				? new D1AttemptTimeoutError(attemptTimeoutMs ?? 0)
+				: error.cause,
+		),
+	)
+	const attemptFrom = (attempt: number): Effect.Effect<T, unknown> =>
+		attemptOnce.pipe(
+			Effect.catch((error) => {
+				const retryable =
+					isRetryableD1LockError(error) ||
+					(attemptTimeoutMs !== undefined && isD1AttemptTimeoutError(error))
+				if (!retryable || attempt >= maxAttempts) {
+					return Effect.sync(() => {
+						if (retryable && error && typeof error === 'object') {
+							d1RetryAttemptsByError.set(error, attempt)
+						}
+					}).pipe(Effect.andThen(Effect.fail(error)))
 				}
-				throw error
-			}
-			const backoffMs = baseDelayMs * 2 ** (attempt - 1)
-			await sleep(
-				options?.jitter || classifyRetryableD1Error(error) === 'overloaded'
-					? backoffMs / 2 + Math.random() * (backoffMs / 2)
-					: backoffMs,
-			)
-		}
-	}
-	throw lastError
+				const backoffMs = baseDelayMs * 2 ** (attempt - 1)
+				const jittered =
+					options?.jitter || classifyRetryableD1Error(error) === 'overloaded'
+				return Effect.sync(() =>
+					jittered
+						? backoffMs / 2 + Math.random() * (backoffMs / 2)
+						: backoffMs,
+				).pipe(
+					Effect.flatMap((delayMs) => Effect.sleep(Duration.millis(delayMs))),
+					Effect.andThen(attemptFrom(attempt + 1)),
+				)
+			}),
+		)
+	return maxAttempts >= 1 ? attemptFrom(1) : Effect.fail(undefined)
 }

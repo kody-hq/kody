@@ -1,3 +1,4 @@
+import { runEdge } from '../effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { generateKeyPairSync } from 'node:crypto'
 import { expect, test } from 'vitest'
@@ -43,62 +44,76 @@ const productionKeySet = JSON.parse(
 )
 
 test('signing vectors are exact (Ed25519 is deterministic)', async () => {
-	const ctxKey = await importEd25519PrivateKey(testKeys.context)
-	const serverKey = await importEd25519PrivateKey(testKeys.server.privateKeyJwk)
+	const ctxKey = await runEdge(importEd25519PrivateKey(testKeys.context))
+	const serverKey = await runEdge(
+		importEd25519PrivateKey(testKeys.server.privateKeyJwk),
+	)
 	expect(
-		await signEnvelope({
-			prefix: ecpFrameSignaturePrefix,
-			payload: vectors.contextFrame.payload,
-			privateKey: ctxKey,
-			kid: 'ctx',
-		}),
+		await runEdge(
+			signEnvelope({
+				prefix: ecpFrameSignaturePrefix,
+				payload: vectors.contextFrame.payload,
+				privateKey: ctxKey,
+				kid: 'ctx',
+			}),
+		),
 	).toEqual(vectors.contextFrame.envelope)
 	expect(
-		await signEnvelope({
-			prefix: ecpFrameSignaturePrefix,
-			payload: vectors.serverFrame.payload,
-			privateKey: serverKey,
-			kid: testKeys.server.kid,
-		}),
+		await runEdge(
+			signEnvelope({
+				prefix: ecpFrameSignaturePrefix,
+				payload: vectors.serverFrame.payload,
+				privateKey: serverKey,
+				kid: testKeys.server.kid,
+			}),
+		),
 	).toEqual(vectors.serverFrame.envelope)
-	expect(await ed25519JwkThumbprint(vectors.contextPublicJwk)).toBe(
+	expect(await runEdge(ed25519JwkThumbprint(vectors.contextPublicJwk))).toBe(
 		vectors.contextThumbprint,
 	)
-	const publicKey = await importEd25519PublicKey(vectors.contextPublicJwk)
+	const publicKey = await runEdge(
+		importEd25519PublicKey(vectors.contextPublicJwk),
+	)
 	expect(
-		await verifyEcpHttpSignature({
-			signature: parseEcpSignatureHeader(vectors.http.header)!,
-			method: vectors.http.method,
-			pathAndQuery: vectors.http.pathAndQuery,
-			body: vectors.http.body,
-			publicKey,
-			now: vectors.http.signature.ts,
-		}),
+		await runEdge(
+			verifyEcpHttpSignature({
+				signature: parseEcpSignatureHeader(vectors.http.header)!,
+				method: vectors.http.method,
+				pathAndQuery: vectors.http.pathAndQuery,
+				body: vectors.http.body,
+				publicKey,
+				now: vectors.http.signature.ts,
+			}),
+		),
 	).toBe('ok')
 	expect(
-		await verifyEcpHttpSignature({
-			signature: parseEcpSignatureHeader(vectors.http.header)!,
-			method: vectors.http.method,
-			pathAndQuery: `${vectors.http.pathAndQuery}&x=1`,
-			body: vectors.http.body,
-			publicKey,
-			now: vectors.http.signature.ts,
-		}),
+		await runEdge(
+			verifyEcpHttpSignature({
+				signature: parseEcpSignatureHeader(vectors.http.header)!,
+				method: vectors.http.method,
+				pathAndQuery: `${vectors.http.pathAndQuery}&x=1`,
+				body: vectors.http.body,
+				publicKey,
+				now: vectors.http.signature.ts,
+			}),
+		),
 	).toBe('bad_signature')
 	expect(
-		await verifyEcpHttpSignature({
-			signature: parseEcpSignatureHeader(vectors.http.header)!,
-			method: vectors.http.method,
-			pathAndQuery: vectors.http.pathAndQuery,
-			body: vectors.http.body,
-			publicKey,
-			now: vectors.http.signature.ts + 61_000,
-		}),
+		await runEdge(
+			verifyEcpHttpSignature({
+				signature: parseEcpSignatureHeader(vectors.http.header)!,
+				method: vectors.http.method,
+				pathAndQuery: vectors.http.pathAndQuery,
+				body: vectors.http.body,
+				publicKey,
+				now: vectors.http.signature.ts + 61_000,
+			}),
+		),
 	).toBe('clock_skew')
 })
 
 test('the production key set verifies against pinned root-1 and the test set does not', async () => {
-	const set = await verifyServerKeySet({ document: productionKeySet })
+	const set = await runEdge(verifyServerKeySet({ document: productionKeySet }))
 	expect(set?.keys).toEqual([
 		{
 			kid: 'ecp-frame-2026-10',
@@ -107,82 +122,102 @@ test('the production key set verifies against pinned root-1 and the test set doe
 		},
 	])
 	expect(
-		await verifyServerKeySet({ document: vectors.keySet.document }),
+		await runEdge(verifyServerKeySet({ document: vectors.keySet.document })),
 	).toBeNull()
 	expect(
-		await verifyServerKeySet({
-			document: vectors.keySet.document,
-			roots: [vectors.keySet.root],
-		}),
+		await runEdge(
+			verifyServerKeySet({
+				document: vectors.keySet.document,
+				roots: [vectors.keySet.root],
+			}),
+		),
 	).toEqual(vectors.keySet.payload)
 	const tampered = { ...productionKeySet, k: 'root-2' }
-	expect(await verifyServerKeySet({ document: tampered })).toBeNull()
+	expect(await runEdge(verifyServerKeySet({ document: tampered }))).toBeNull()
 	const frameAsKeySet: EcpEnvelope = vectors.serverFrame.envelope
 	expect(
-		await verifyServerKeySet({
-			document: { ...frameAsKeySet, k: vectors.keySet.root.kid },
-			roots: [vectors.keySet.root],
-		}),
+		await runEdge(
+			verifyServerKeySet({
+				document: { ...frameAsKeySet, k: vectors.keySet.root.kid },
+				roots: [vectors.keySet.root],
+			}),
+		),
 	).toBeNull()
 })
 
 test('a frame signature is never accepted as a key set signature', async () => {
-	const rootKey = await importEd25519PrivateKey(testKeys.root.privateKeyJwk)
-	const asFrame = await signEnvelope({
-		prefix: ecpFrameSignaturePrefix,
-		payload: vectors.keySet.payload,
-		privateKey: rootKey,
-		kid: testKeys.root.kid,
-	})
-	expect(
-		await verifyServerKeySet({
-			document: asFrame,
-			roots: [vectors.keySet.root],
+	const rootKey = await runEdge(
+		importEd25519PrivateKey(testKeys.root.privateKeyJwk),
+	)
+	const asFrame = await runEdge(
+		signEnvelope({
+			prefix: ecpFrameSignaturePrefix,
+			payload: vectors.keySet.payload,
+			privateKey: rootKey,
+			kid: testKeys.root.kid,
 		}),
+	)
+	expect(
+		await runEdge(
+			verifyServerKeySet({
+				document: asFrame,
+				roots: [vectors.keySet.root],
+			}),
+		),
 	).toBeNull()
-	const asKeySet = await signEnvelope({
-		prefix: ecpKeySetSignaturePrefix,
-		payload: vectors.keySet.payload,
-		privateKey: rootKey,
-		kid: testKeys.root.kid,
-	})
-	expect(
-		await verifyServerKeySet({
-			document: asKeySet,
-			roots: [vectors.keySet.root],
+	const asKeySet = await runEdge(
+		signEnvelope({
+			prefix: ecpKeySetSignaturePrefix,
+			payload: vectors.keySet.payload,
+			privateKey: rootKey,
+			kid: testKeys.root.kid,
 		}),
+	)
+	expect(
+		await runEdge(
+			verifyServerKeySet({
+				document: asKeySet,
+				roots: [vectors.keySet.root],
+			}),
+		),
 	).not.toBeNull()
 })
 
 test('frames: seq regression and gaps are replays, clock skew is refused, pings are outside seq', async () => {
-	const privateKey = await importEd25519PrivateKey(testKeys.context)
-	const publicKey = await importEd25519PublicKey(vectors.contextPublicJwk)
+	const privateKey = await runEdge(importEd25519PrivateKey(testKeys.context))
+	const publicKey = await runEdge(
+		importEd25519PublicKey(vectors.contextPublicJwk),
+	)
 	const now = 1793116800000
 	const make = async (seq: number, ts = now) =>
 		JSON.parse(
-			await signFrame({
-				privateKey,
-				kid: 'ctx',
-				payload: {
-					v: 1,
-					t: 'status',
-					ec: 'ec_a',
-					sid: 'ses_a',
-					seq,
-					ts,
-					body: {},
-				},
-			}),
+			await runEdge(
+				signFrame({
+					privateKey,
+					kid: 'ctx',
+					payload: {
+						v: 1,
+						t: 'status',
+						ec: 'ec_a',
+						sid: 'ses_a',
+						seq,
+						ts,
+						body: {},
+					},
+				}),
+			),
 		) as EcpEnvelope
 	const expect1 = { ec: 'ec_a', sid: 'ses_a', lastSeq: 0 }
 	expect(
 		(
-			await verifyFrame({
-				envelope: await make(1),
-				publicKey,
-				expect: expect1,
-				now,
-			})
+			await runEdge(
+				verifyFrame({
+					envelope: await make(1),
+					publicKey,
+					expect: expect1,
+					now,
+				}),
+			)
 		).ok,
 	).toBe(true)
 	for (const [seq, lastSeq] of [
@@ -191,29 +226,35 @@ test('frames: seq regression and gaps are replays, clock skew is refused, pings 
 		[0, 0],
 	] as const) {
 		expect(
-			await verifyFrame({
-				envelope: await make(seq),
-				publicKey,
-				expect: { ...expect1, lastSeq },
-				now,
-			}),
+			await runEdge(
+				verifyFrame({
+					envelope: await make(seq),
+					publicKey,
+					expect: { ...expect1, lastSeq },
+					now,
+				}),
+			),
 		).toEqual({ ok: false, code: 'replay' })
 	}
 	expect(
-		await verifyFrame({
-			envelope: await make(1, now - 61_000),
-			publicKey,
-			expect: expect1,
-			now,
-		}),
+		await runEdge(
+			verifyFrame({
+				envelope: await make(1, now - 61_000),
+				publicKey,
+				expect: expect1,
+				now,
+			}),
+		),
 	).toEqual({ ok: false, code: 'clock_skew' })
 	expect(
-		await verifyFrame({
-			envelope: await make(1),
-			publicKey,
-			expect: { ...expect1, sid: 'ses_other' },
-			now,
-		}),
+		await runEdge(
+			verifyFrame({
+				envelope: await make(1),
+				publicKey,
+				expect: { ...expect1, sid: 'ses_other' },
+				now,
+			}),
+		),
 	).toEqual({ ok: false, code: 'bad_signature' })
 	expect(checkNextSeq(4, 5)).toBe('ok')
 	expect(classifyFrameText('{"t":"ping"}')).toEqual({ kind: 'ping' })
@@ -254,7 +295,9 @@ test('JWK alg stripping: Node exports alg, the normalized key carries only kty, 
 	}
 	const normalized = normalizeEd25519PublicJwk(exported)
 	expect(Object.keys(normalized ?? {}).sort()).toEqual(['crv', 'kty', 'x'])
-	await expect(importEd25519PublicKey(normalized!)).resolves.toBeTruthy()
+	await expect(
+		runEdge(importEd25519PublicKey(normalized!)),
+	).resolves.toBeTruthy()
 	expect(normalizeEd25519PublicJwk({ kty: 'RSA', x: 'a' })).toBeNull()
 })
 

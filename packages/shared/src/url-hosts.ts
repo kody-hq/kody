@@ -1,10 +1,11 @@
+import * as Result from 'effect/Result'
+
 /** Hostname of a URL string, or null when the value is not a valid URL. */
 export function safeParseHost(raw: string) {
-	try {
-		return new URL(raw).hostname
-	} catch {
-		return null
-	}
+	return Result.getOrElse(
+		Result.try(() => new URL(raw).hostname),
+		() => null,
+	)
 }
 
 /** Normalize a free-form OAuth provider name into a stable lookup key. */

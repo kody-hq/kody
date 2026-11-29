@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 type AccountSecretRouteScope = 'package' | 'session' | 'user'
 const accountSecretsBasePath = '/account/secrets'
 function secretPathSegment(value: string) {
@@ -43,19 +44,19 @@ export function parseAccountSecretId(
 	if (scope !== 'package' && scope !== 'session' && scope !== 'user')
 		return null
 
-	try {
-		const name = decodeURIComponent(encodedName ?? '')
-		const bindingId = decodeURIComponent(encodedBindingId ?? '')
-		if (!name.trim()) return null
+	const decoded = Result.try(() => ({
+		name: decodeURIComponent(encodedName ?? ''),
+		bindingId: decodeURIComponent(encodedBindingId ?? ''),
+	}))
+	if (Result.isFailure(decoded)) return null
+	const { name, bindingId } = decoded.success
+	if (!name.trim()) return null
 
-		return {
-			name,
-			scope,
-			packageId: scope === 'package' ? bindingId || null : null,
-			sessionId: scope === 'session' ? bindingId || null : null,
-		}
-	} catch {
-		return null
+	return {
+		name,
+		scope,
+		packageId: scope === 'package' ? bindingId || null : null,
+		sessionId: scope === 'session' ? bindingId || null : null,
 	}
 }
 
@@ -103,7 +104,7 @@ export function parseAccountSecretPath(
 		return null
 	}
 
-	try {
+	const result = Result.try(() => {
 		if (rest.length === 2 && rest[0] === 'user') {
 			const parsed = {
 				name: decodeURIComponent(rest[1] ?? ''),
@@ -138,7 +139,6 @@ export function parseAccountSecretPath(
 			return { ...parsed, id }
 		}
 		return null
-	} catch {
-		return null
-	}
+	})
+	return Result.isSuccess(result) ? result.success : null
 }

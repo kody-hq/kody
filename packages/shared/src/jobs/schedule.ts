@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { Cron } from 'croner'
 import type { JobRecord, JobSchedule, JobView } from './types.ts'
 
@@ -28,9 +29,10 @@ export function normalizeJobTimezone(timezone?: string | null) {
 }
 
 function assertValidJobTimezone(timezone: string) {
-	try {
-		new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format(new Date())
-	} catch {
+	const formatted = Result.try(() =>
+		new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format(0),
+	)
+	if (Result.isFailure(formatted)) {
 		throw new Error(`Invalid IANA timezone "${timezone}".`)
 	}
 }
@@ -44,10 +46,11 @@ function assertValidCronExpression(expression: string) {
 		)
 	}
 	const normalized = fields.join(' ')
-	try {
-		new Cron(normalized, { paused: true })
-	} catch (error) {
-		throw new Error(`Invalid cron expression: ${formatJobError(error)}`)
+	const parsed = Result.try(() => new Cron(normalized, { paused: true }))
+	if (Result.isFailure(parsed)) {
+		throw new Error(
+			`Invalid cron expression: ${formatJobError(parsed.failure)}`,
+		)
 	}
 	return normalized
 }
@@ -94,10 +97,7 @@ export function normalizeJobExpiresAt(
 	return parseUtcIsoTimestamp(expiresAt, 'expires_at').toISOString()
 }
 
-export function isJobExpired(
-	job: Pick<JobRecord, 'expiresAt'>,
-	now = new Date(),
-) {
+export function isJobExpired(job: Pick<JobRecord, 'expiresAt'>, now: Date) {
 	if (job.expiresAt == null) return false
 	const expiresAtMs = new Date(job.expiresAt).valueOf()
 	if (!Number.isFinite(expiresAtMs)) return false
@@ -131,15 +131,10 @@ function parseIntervalEvery(every: string) {
 export function computeNextRunAt(input: {
 	schedule: JobSchedule
 	timezone?: string | null
-	from?: Date | string | null
+	from: Date | string
 }) {
 	const timezone = normalizeJobTimezone(input.timezone)
-	const from =
-		input.from instanceof Date
-			? input.from
-			: input.from
-				? new Date(input.from)
-				: new Date()
+	const from = input.from instanceof Date ? input.from : new Date(input.from)
 	if (Number.isNaN(from.valueOf())) {
 		throw new Error(
 			'Cannot compute the next run time from an invalid reference date.',
@@ -210,7 +205,7 @@ const cronIntervalSampleCount = 24
 export function estimateScheduleMinIntervalMs(input: {
 	schedule: JobSchedule
 	timezone?: string | null
-	from?: Date | string | null
+	from: Date | string
 }): number | null {
 	const schedule = normalizeJobSchedule(input.schedule)
 	switch (schedule.type) {
@@ -220,11 +215,7 @@ export function estimateScheduleMinIntervalMs(input: {
 			const timezone = normalizeJobTimezone(input.timezone)
 			assertValidJobTimezone(timezone)
 			const from =
-				input.from instanceof Date
-					? input.from
-					: input.from
-						? new Date(input.from)
-						: new Date()
+				input.from instanceof Date ? input.from : new Date(input.from)
 			if (Number.isNaN(from.valueOf())) {
 				throw new Error(
 					'Cannot estimate a cron interval from an invalid reference date.',
@@ -270,7 +261,7 @@ export function formatScheduleSummary(input: {
 	return assertNeverJobSchedule(input.schedule)
 }
 
-export function isJobDue(job: JobRecord, now = new Date()) {
+export function isJobDue(job: JobRecord, now: Date) {
 	if (!job.enabled || job.killSwitchEnabled || isJobExpired(job, now)) {
 		return false
 	}

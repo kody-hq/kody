@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { sha256Bytes } from './sha256.ts'
 
 function padToLength(buffer: Uint8Array, length: number) {
@@ -45,13 +46,12 @@ export function timingSafeEqualBytes(
  * Constant-time string compare: SHA-256 both sides, then compare digests so
  * length differences do not leak via short-circuit string compares.
  */
-export async function timingSafeEqualString(
-	left: string,
-	right: string,
-): Promise<boolean> {
-	const [leftDigest, rightDigest] = await Promise.all([
-		sha256Bytes(left),
-		sha256Bytes(right),
-	])
+export const timingSafeEqualString = Effect.fn(
+	'timing-safe.timingSafeEqualString',
+)(function* (left: string, right: string) {
+	const [leftDigest, rightDigest] = yield* Effect.all(
+		[sha256Bytes(left), sha256Bytes(right)],
+		{ concurrency: 2 },
+	)
 	return timingSafeEqualBytes(leftDigest, rightDigest)
-}
+})

@@ -1,3 +1,4 @@
+import { runEdge } from './effect/edge.ts'
 import { expect, test } from 'vitest'
 
 import { createPasswordHash, verifyPassword } from './password-hash.ts'
@@ -7,13 +8,15 @@ import { createPasswordHash, verifyPassword } from './password-hash.ts'
 // runs the hash paths in the actual Workers runtime.
 test('password hashes and the timing-equalization dummy verify in the Workers runtime', async () => {
 	const password = 'kodylovesyou'
-	const hash = await createPasswordHash(password)
-	await expect(verifyPassword(password, hash)).resolves.toBe(true)
-	await expect(verifyPassword('wrong-password', hash)).resolves.toBe(false)
+	const hash = await runEdge(createPasswordHash(password))
+	await expect(runEdge(verifyPassword(password, hash))).resolves.toBe(true)
+	await expect(runEdge(verifyPassword('wrong-password', hash))).resolves.toBe(
+		false,
+	)
 
 	const dummyPasswordHash =
 		'pbkdf2_sha256$100000$00000000000000000000000000000000$0000000000000000000000000000000000000000000000000000000000000000'
-	await expect(verifyPassword('any-password', dummyPasswordHash)).resolves.toBe(
-		false,
-	)
+	await expect(
+		runEdge(verifyPassword('any-password', dummyPasswordHash)),
+	).resolves.toBe(false)
 })

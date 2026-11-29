@@ -7,6 +7,8 @@
  * Permanent: wire contract between independently deployed Workers.
  */
 
+import * as Result from 'effect/Result'
+
 export const repoPushQueueV1Path = '/v1/receive-pack'
 
 /** Origin → queue: `entity_sources.id`, the Durable Object name. */
@@ -84,17 +86,14 @@ export function isRepoPushQueueUpstreamUrl(
 	if (!value) return false
 	const suffix = allowedHostSuffix.toLowerCase().replace(/^\.+/, '')
 	if (!suffix) return false
-	try {
-		const url = new URL(value)
-		const host = url.hostname.toLowerCase()
-		return (
-			url.protocol === 'https:' &&
-			url.username === '' &&
-			url.password === '' &&
-			(host === suffix || host.endsWith(`.${suffix}`)) &&
-			url.pathname.endsWith('/git-receive-pack')
-		)
-	} catch {
-		return false
-	}
+	const url = Result.getOrUndefined(Result.try(() => new URL(value)))
+	if (!url) return false
+	const host = url.hostname.toLowerCase()
+	return (
+		url.protocol === 'https:' &&
+		url.username === '' &&
+		url.password === '' &&
+		(host === suffix || host.endsWith(`.${suffix}`)) &&
+		url.pathname.endsWith('/git-receive-pack')
+	)
 }

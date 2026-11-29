@@ -7,17 +7,9 @@
  * in `tools/oxlint/oxlint-rules.json`.
  */
 
-export type DeadlineClock = {
-	/** Run `onExpire` after `ms`; returns a function that cancels it. */
-	setTimer: (ms: number, onExpire: () => void) => () => void
-}
-
-export const systemDeadlineClock: DeadlineClock = {
-	setTimer: (ms, onExpire) => {
-		const handle = setTimeout(onExpire, ms)
-		return () => clearTimeout(handle)
-	},
-}
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { outbound } from './effect/outbound.ts'
 
 /** Per-call ceilings for outbound calls. */
 export const outboundTimeoutMs = {
@@ -27,6 +19,7 @@ export const outboundTimeoutMs = {
 	durableObject: 150_000,
 	http: 30_000,
 	queueSend: 30_000,
+	webCrypto: 30_000,
 } as const
 
 export class DeadlineExceededError extends Error {
@@ -47,43 +40,19 @@ export function isDeadlineExceededError(
 	return error instanceof DeadlineExceededError
 }
 
-export function withDeadline<T>(
-	deadline: { label: string; timeoutMs: number; clock?: DeadlineClock },
-	call: (signal: AbortSignal) => Promise<T>,
-): Promise<T> {
+export const withDeadline = <T>(
+	deadline: { label: string; timeoutMs: number },
+	call: (signal: AbortSignal) => PromiseLike<T> | T,
+): Effect.Effect<T, unknown> => {
 	const { label, timeoutMs } = deadline
-	const controller = new AbortController()
 	if (!(timeoutMs > 0)) {
-		const error = new DeadlineExceededError(label, timeoutMs)
-		controller.abort(error)
-		return Promise.reject(error)
+		return Effect.fail(new DeadlineExceededError(label, timeoutMs))
 	}
-	return new Promise<T>((resolve, reject) => {
-		const cancel = (deadline.clock ?? systemDeadlineClock).setTimer(
-			timeoutMs,
-			() => {
-				const error = new DeadlineExceededError(label, timeoutMs)
-				controller.abort(error)
-				reject(error)
-			},
-		)
-		let pending: Promise<T>
-		try {
-			pending = Promise.resolve(call(controller.signal))
-		} catch (error) {
-			cancel()
-			reject(error)
-			return
-		}
-		pending.then(
-			(value) => {
-				cancel()
-				resolve(value)
-			},
-			(error: unknown) => {
-				cancel()
-				reject(error)
-			},
-		)
-	})
+	return outbound(label, call, { timeout: Duration.millis(timeoutMs) }).pipe(
+		Effect.mapError((error) =>
+			error.reason === 'timeout'
+				? new DeadlineExceededError(label, timeoutMs)
+				: error.cause,
+		),
+	)
 }

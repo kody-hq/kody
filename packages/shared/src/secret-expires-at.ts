@@ -28,7 +28,7 @@ export function earliestSecretExpiresAt(
 
 export function isSecretExpired(
 	expiresAt: string | null | undefined,
-	now = new Date(),
+	now: Date,
 ) {
 	if (expiresAt == null) return false
 	const expiresAtMs = new Date(expiresAt).valueOf()
@@ -38,7 +38,7 @@ export function isSecretExpired(
 
 export function secretTtlMs(
 	expiresAt: string | null | undefined,
-	now = new Date(),
+	now: Date,
 ): number | null {
 	if (expiresAt == null) return null
 	return Math.max(0, new Date(expiresAt).valueOf() - now.valueOf())

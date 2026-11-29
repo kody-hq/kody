@@ -3,6 +3,9 @@
  * entry of `ECP_FRAME_SIGNING_KEYS`; contexts trust a frame kid only from a
  * key set document signed by a pinned root key (prefix `kody-ecp-keys/1`).
  */
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import type { OutboundCallError } from '../effect/outbound.ts'
 import {
 	decodeEnvelopePayload,
 	ecpKeySetSignaturePrefix,
@@ -84,10 +87,12 @@ export function parseKeySetPayload(value: unknown): EcpKeySet | null {
  * document is malformed, names an unknown root, or the signature fails, so
  * an unsigned or wrongly signed key set is ignored.
  */
-export async function verifyServerKeySet(input: {
+export const verifyServerKeySet = Effect.fn(
+	'execution-context-protocol.verifyServerKeySet',
+)(function* (input: {
 	document: unknown
 	roots?: ReadonlyArray<EcpRootKey>
-}): Promise<EcpKeySet | null> {
+}): Effect.fn.Return<EcpKeySet | null, OutboundCallError> {
 	const envelope = parseEnvelope(input.document)
 	if (!envelope) return null
 	const root = (input.roots ?? ecpRootPublicKeys).find(
@@ -100,15 +105,16 @@ export async function verifyServerKeySet(input: {
 		x: root.x,
 	})
 	if (!rootJwk) return null
-	const ok = await verifyDetached({
+	const publicKey = yield* importEd25519PublicKey(rootJwk)
+	const ok = yield* verifyDetached({
 		prefix: ecpKeySetSignaturePrefix,
 		message: envelope.p,
 		signature: envelope.s,
-		publicKey: await importEd25519PublicKey(rootJwk),
+		publicKey,
 	})
 	if (!ok) return null
 	return parseKeySetPayload(decodeEnvelopePayload(envelope.p))
-}
+})
 
 /** Keys from a verified set that are still valid at `now`. */
 export function unexpiredKeys<Key extends { notAfter: number }>(
@@ -128,12 +134,11 @@ export function publishedKeyJwk(key: EcpPublishedKey): Ed25519PublicJwk {
  * key material.
  */
 export function parseFrameSigningKeys(raw: string): Array<EcpFrameSigningKey> {
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(raw)
-	} catch {
+	const parsedResult = Result.try((): unknown => JSON.parse(raw))
+	if (Result.isFailure(parsedResult)) {
 		throw new Error('ECP_FRAME_SIGNING_KEYS is not valid JSON.')
 	}
+	const parsed = parsedResult.success
 	if (!Array.isArray(parsed) || parsed.length === 0) {
 		throw new Error('ECP_FRAME_SIGNING_KEYS must be a non-empty JSON list.')
 	}
