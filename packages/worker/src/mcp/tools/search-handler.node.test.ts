@@ -594,7 +594,7 @@ test('search tool treats exact package identity as authoritative and still resol
 		exports: { '.': './index.ts' },
 		kody: { id: 'exact-notes', description: 'Exact notes package' },
 	}
-	mockModule.loadPackageSourceBySourceId.mockReturnValueOnce(
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
 		Effect.succeed({
 			manifest,
 			files: {

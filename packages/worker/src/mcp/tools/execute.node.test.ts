@@ -60,7 +60,7 @@ vi.mock(
 )
 
 const heartbeatMock = vi.hoisted(() => ({
-	scheduleFleetExecuteLastSuccess: vi.fn(),
+	scheduleFleetExecuteLastSuccess: vi.fn(() => Effect.void),
 }))
 
 vi.mock('#worker/execute-health-heartbeat.ts', () => heartbeatMock)

@@ -109,7 +109,7 @@ function registryWith(capability: {
 	idempotent: boolean
 	inputSchema: Record<string, unknown>
 	outputSchema: Record<string, unknown>
-	handler: (args: Record<string, unknown>) => Promise<unknown>
+	handler: (args: Record<string, unknown>) => Effect.Effect<unknown>
 }) {
 	const entry = { keywords: [], destructive: false, ...capability }
 	return {
@@ -139,7 +139,7 @@ const secretSetRegistry = () =>
 			required: ['name', 'value'],
 		},
 		outputSchema: { type: 'object', properties: { name: { type: 'string' } } },
-		handler: async (args) => ({ name: args.name }),
+		handler: (args) => Effect.succeed({ name: args.name }),
 	})
 
 const meCaller = () =>
@@ -328,10 +328,11 @@ test('a kody.mcp call for a tool the saved list lacks refreshes the server once,
 	const refreshes: Array<string> = []
 	let refreshState = 'ready'
 	vi.spyOn(mcpHubClient, 'createMcpClientHubClient').mockReturnValue({
-		refreshServer: async (input: { serverId: string }) => {
-			refreshes.push(input.serverId)
-			return { state: refreshState, toolCount: 2, error: null }
-		},
+		refreshServer: (input: { serverId: string }) =>
+			Effect.sync(() => {
+				refreshes.push(input.serverId)
+				return { state: refreshState, toolCount: 2, error: null }
+			}),
 	} as unknown as ReturnType<typeof mcpHubClient.createMcpClientHubClient>)
 	// The registry Kody reads after the refresh has the server's new tool.
 	const reads = vi
@@ -787,7 +788,7 @@ test('buildKodyFns rejects package storage kody tools that collide with capabili
 				idempotent: true,
 				inputSchema: { type: 'object', properties: {} },
 				outputSchema: { type: 'object', properties: {} },
-				handler: async () => ({ ok: true }),
+				handler: () => Effect.succeed({ ok: true }),
 			}),
 		),
 	)

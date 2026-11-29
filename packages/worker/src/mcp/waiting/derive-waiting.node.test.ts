@@ -193,20 +193,21 @@ test('waiting signals read MCP OAuth grants from OAUTH_KV when the provider help
 			scope: ['mcp'],
 		}),
 	})
+	const env = { ...stubEnv(), OAUTH_KV: kv }
 	const connected = await collectWaitingSignals({
-		env: { APP_DB: createStubDb(), OAUTH_KV: kv } as Env,
+		env,
 		user,
 	})
 	expect(connected.onboardingRemaining).not.toContain('connect-agent')
 
 	const disconnected = await collectWaitingSignals({
-		env: { APP_DB: createStubDb(), OAUTH_KV: kv } as Env,
+		env,
 		user: { ...user, stableUserId: ownerIdFromStored('user-ccc') },
 	})
 	expect(disconnected.onboardingRemaining).toContain('connect-agent')
 
 	const noOAuthSurface = await collectWaitingSignals({
-		env: { APP_DB: createStubDb() } as Env,
+		env: stubEnv(),
 		user,
 	})
 	expect(noOAuthSurface.onboardingRemaining).toContain('connect-agent')
@@ -314,7 +315,10 @@ const apiKeySecret: ListedSecret = {
 }
 
 function stubEnv(stamps?: Parameters<typeof createStubDb>[0]) {
-	return { APP_DB: createStubDb(stamps) } as Env
+	return {
+		APP_DB: createStubDb(stamps),
+		...createInMemoryUserMeterEnv().env,
+	} as Env
 }
 
 function mockFirstUseProbesPresent(discordMember: boolean) {
@@ -462,6 +466,7 @@ test('waiting onboarding checklist reuses first-use probes and falls back to its
 				},
 				queries,
 			),
+			...createInMemoryUserMeterEnv().env,
 		} as Env,
 		user,
 	})
