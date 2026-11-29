@@ -78,7 +78,7 @@ export async function backfillPackageAppProfiles(input: {
 			`SELECT a.owner_id, a.package_id, a.published_by_person_id,
 				COALESCE(o.slug, a.owner_id) AS org, p.name AS package
 			${pendingAppsFrom}
-			LEFT JOIN orgs o ON o.id = a.owner_id
+			LEFT JOIN orgs o ON o.id = a.owner_id${andLiveDeletedAtSql('o')}
 			${pendingAppsWhere}
 			AND (a.owner_id, a.package_id) > (?, ?)
 			ORDER BY a.owner_id, a.package_id LIMIT ?`,
