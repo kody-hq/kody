@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:test'
 import {
 	ownerIdFromStored,
@@ -10,6 +11,7 @@ import {
 	orgLimitOverrideAuditActions,
 } from '#worker/admin/org-limit-overrides.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
+import { ensureEntitlementTestSchema } from './test-schema.ts'
 import {
 	isComputeOverageLimitError,
 	isEntitlementLimitError,
@@ -42,6 +44,7 @@ async function seedOrg(input: {
 	stripePlan?: string | null
 	creditsEligible?: boolean
 }): Promise<SeededOrg> {
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
 	await ensureCreditWalletTestSchema(env.APP_DB)
 	const email = `${input.label}-${crypto.randomUUID()}@example.com`
 	const stableUserId = testStableUserIdFromEmail(email)
@@ -129,14 +132,16 @@ async function readAuditEvents(orgId: string) {
 }
 
 function sendEmail(org: SeededOrg, at = now) {
-	return consumeDailyEntitlement({
-		db: env.APP_DB,
-		env,
-		userId: ownerIdFromStored(org.stableUserId),
-		email: org.email,
-		resource: 'email_sends_per_day',
-		now: at,
-	})
+	return runEdge(
+		consumeDailyEntitlement({
+			db: env.APP_DB,
+			env,
+			userId: ownerIdFromStored(org.stableUserId),
+			email: org.email,
+			resource: 'email_sends_per_day',
+			now: at,
+		}),
+	)
 }
 
 async function sendEmails(org: SeededOrg, times: number, at = now) {
@@ -157,12 +162,14 @@ async function expectDenied(promise: Promise<unknown>, limit: number) {
 }
 
 function sentToday(org: SeededOrg, at = now) {
-	return readDailyEntitlementResourceUsage({
-		env,
-		userId: ownerIdFromStored(org.stableUserId),
-		resource: 'email_sends_per_day',
-		now: at,
-	})
+	return runEdge(
+		readDailyEntitlementResourceUsage({
+			env,
+			userId: ownerIdFromStored(org.stableUserId),
+			resource: 'email_sends_per_day',
+			now: at,
+		}),
+	)
 }
 
 async function setOverrides(
@@ -207,7 +214,8 @@ test('a raised cap applies on the next counted check, even with a warm entitleme
 	const context = { userId: org.stableUserId, email: org.email }
 	// Warm this isolate's entitlement cache before the write.
 	expect(
-		(await getCachedUserEntitlement(env.APP_DB, context)).limitOverrides,
+		(await runEdge(getCachedUserEntitlement(env.APP_DB, context)))
+			.limitOverrides,
 	).toEqual([])
 	await sendEmails(org, freeSendsPerDay)
 	await expectDenied(sendEmail(org), freeSendsPerDay)
@@ -220,7 +228,8 @@ test('a raised cap applies on the next counted check, even with a warm entitleme
 
 	// The writer isolate's cache was dropped on write.
 	expect(
-		(await getCachedUserEntitlement(env.APP_DB, context)).limitOverrides,
+		(await runEdge(getCachedUserEntitlement(env.APP_DB, context)))
+			.limitOverrides,
 	).toEqual([{ key: 'email_sends_per_day', value: raised, expiresAt: null }])
 	await sendEmails(org, 3)
 	await expectDenied(sendEmail(org), raised)
@@ -244,7 +253,7 @@ test('a raised cap applies on the next counted check, even with a warm entitleme
 test('a cache warmed in another isolate still sees the override: counted checks read it live', async () => {
 	const org = await seedOrg({ label: 'override-live' })
 	const context = { userId: org.stableUserId, email: org.email }
-	await getCachedUserEntitlement(env.APP_DB, context)
+	await runEdge(getCachedUserEntitlement(env.APP_DB, context))
 	await sendEmails(org, freeSendsPerDay)
 	// Written straight to D1 with no cache invalidation, as another
 	// isolate's write would look from here.
@@ -257,7 +266,8 @@ test('a cache warmed in another isolate still sees the override: counted checks 
 		.bind(org.stableUserId, adminId, now.toISOString(), now.toISOString())
 		.run()
 	expect(
-		(await getCachedUserEntitlement(env.APP_DB, context)).limitOverrides,
+		(await runEdge(getCachedUserEntitlement(env.APP_DB, context)))
+			.limitOverrides,
 	).toEqual([])
 	await sendEmails(org, 2)
 	expect(await sentToday(org)).toBe(freeSendsPerDay + 2)
@@ -266,7 +276,7 @@ test('a cache warmed in another isolate still sees the override: counted checks 
 test('the execute usage readout reads overrides live, like the counted check', async () => {
 	const org = await seedOrg({ label: 'override-execute-readout' })
 	const context = { userId: org.stableUserId, email: org.email }
-	await getCachedUserEntitlement(env.APP_DB, context)
+	await runEdge(getCachedUserEntitlement(env.APP_DB, context))
 	await env.APP_DB.prepare(
 		`INSERT INTO org_limit_overrides (
 			org_id, limit_key, limit_value, reason, expires_at, set_by_user_id,
@@ -275,13 +285,15 @@ test('the execute usage readout reads overrides live, like the counted check', a
 	)
 		.bind(org.stableUserId, adminId, now.toISOString(), now.toISOString())
 		.run()
-	const usage = await readExecuteUniqueWorkerUsage({
-		db: env.APP_DB,
-		env,
-		userId: ownerIdFromStored(org.stableUserId),
-		email: org.email,
-		now,
-	})
+	const usage = await runEdge(
+		readExecuteUniqueWorkerUsage({
+			db: env.APP_DB,
+			env,
+			userId: ownerIdFromStored(org.stableUserId),
+			email: org.email,
+			now,
+		}),
+	)
 	// Execute responses build structuredContent.usage from this readout, so
 	// limit and remaining must be the effective override, not the plan cap.
 	expect(usage).toMatchObject({ used: 0, limit: 400 })
@@ -446,14 +458,16 @@ test('a monthly override moves the $0 past-include stop; it does not touch the d
 		.bind(org.stableUserId, month)
 		.run()
 	const claim = () =>
-		consumeExecuteUniqueWorkerDay({
-			db: env.APP_DB,
-			env,
-			userId: ownerIdFromStored(org.stableUserId),
-			email: org.email,
-			workerId: `kody-${crypto.randomUUID()}`,
-			now,
-		})
+		runEdge(
+			consumeExecuteUniqueWorkerDay({
+				db: env.APP_DB,
+				env,
+				userId: ownerIdFromStored(org.stableUserId),
+				email: org.email,
+				workerId: `kody-${crypto.randomUUID()}`,
+				now,
+			}),
+		)
 	const stopped = await claim().then(
 		() => null,
 		(caught: unknown) => caught,

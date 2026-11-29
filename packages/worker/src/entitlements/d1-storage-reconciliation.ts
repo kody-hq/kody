@@ -1,3 +1,11 @@
+// effect-edge: optional waitUntil hook receives a Promise
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import {
+	outbound,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { JobsStore } from '@kody-internal/shared/jobs/store.ts'
@@ -8,7 +16,12 @@ import {
 	listUsersForD1StorageReconciliation,
 	reconcileUserD1StorageBytes,
 } from './service.ts'
-import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import {
+	publishedPackageCacheLimit,
+	publishedPackageCacheTtlMs,
+} from '#worker/package-registry/published-package-cache.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { EffectLookupCache } from './effect-lookup-cache.ts'
 
 /**
  * Corrective physical-storage reconciliation under UserMeter authority.
@@ -36,7 +49,11 @@ import { PromiseLruCache } from '#worker/package-registry/published-package-cach
 export const d1StorageReconciliationBatchSize = 8
 
 const inFlightOwnerReconciles = isolateCollection(
-	new PromiseLruCache<unknown>({ retainSettled: false }),
+	new EffectLookupCache<unknown, unknown>(
+		publishedPackageCacheTtlMs,
+		publishedPackageCacheLimit,
+		false,
+	),
 )
 
 /**
@@ -50,7 +67,9 @@ const inFlightOwnerReconciles = isolateCollection(
  * `soft: true` only for fire-and-forget backstop work that may log and drop
  * the error — never use soft on the reserve path.
  */
-export function enqueueOwnerD1StorageReconcile(input: {
+export const enqueueOwnerD1StorageReconcile = Effect.fn(
+	'd1-storage-reconciliation.enqueueOwnerD1StorageReconcile',
+)(function* (input: {
 	db: D1Database
 	env: UserMeterEnv
 	userId: OwnerId
@@ -62,30 +81,41 @@ export function enqueueOwnerD1StorageReconcile(input: {
 	 * callers fail closed instead of zero-initing past existing payload.
 	 */
 	soft?: boolean
-}): Promise<unknown> {
+}) {
 	const soft = input.soft === true
-	const task = inFlightOwnerReconciles.getOrCreate({
-		cacheKey: input.userId,
-		create: () =>
-			bootstrapOwnerD1StorageBytes({
-				db: input.db,
-				env: input.env,
-				userId: input.userId,
-				now: input.now,
-				jobs: input.jobs,
-			}).catch((error: unknown) => {
+	const task = inFlightOwnerReconciles.getOrCreate(
+		input.userId,
+		bootstrapOwnerD1StorageBytes({
+			db: input.db,
+			env: input.env,
+			userId: input.userId,
+			now: input.now,
+			jobs: input.jobs,
+		}).pipe(
+			Effect.catch((failure) => {
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
 				if (soft) {
 					console.warn('d1-storage-owner-reconcile-failed', input.userId, error)
-					return
+					return Effect.void
 				}
-				throw error
+				return Effect.fail(failure)
 			}),
+		),
+	)
+	if (!input.waitUntil) return yield* task
+	const pending = runEdge(task)
+	input.waitUntil(pending)
+	return yield* outbound('d1-storage-reconciliation.waitUntil', () => pending, {
+		timeout: Infinity,
 	})
-	input.waitUntil?.(task)
-	return task
-}
+})
 
-export async function reconcileD1StorageBytes(input: {
+export const reconcileD1StorageBytes = Effect.fn(
+	'd1-storage-reconciliation.reconcileD1StorageBytes',
+)(function* (input: {
 	db: D1Database
 	now?: Date
 	batchSize?: number
@@ -93,14 +123,17 @@ export async function reconcileD1StorageBytes(input: {
 	env: UserMeterEnv
 	/** Jobs-worker byte contribution (see calculateUserD1StorageBytes). */
 	jobs?: JobsStore
-}): Promise<{
-	scanned: number
-	updated: number
-	failed: number
-	deferred: number
-}> {
-	const now = input.now ?? new Date()
-	const rows = await listUsersForD1StorageReconciliation({
+}): Effect.fn.Return<
+	{
+		scanned: number
+		updated: number
+		failed: number
+		deferred: number
+	},
+	unknown
+> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const rows = yield* listUsersForD1StorageReconciliation({
 		db: input.db,
 		limit: input.batchSize ?? d1StorageReconciliationBatchSize,
 	})
@@ -108,31 +141,41 @@ export async function reconcileD1StorageBytes(input: {
 	let failed = 0
 	let deferred = 0
 	for (const row of rows) {
-		try {
-			const result = await reconcileUserD1StorageBytes({
-				db: input.db,
-				env: input.env,
-				jobs: input.jobs,
-				userId: row.userId,
-				now,
-			})
-			if (result.updated) {
-				updated += 1
-			} else if (result.deferred) {
-				deferred += 1
+		{
+			const attempt = yield* Effect.result(
+				Effect.gen(function* () {
+					const result = yield* reconcileUserD1StorageBytes({
+						db: input.db,
+						env: input.env,
+						jobs: input.jobs,
+						userId: row.userId,
+						now,
+					})
+					if (result.updated) {
+						updated += 1
+					} else if (result.deferred) {
+						deferred += 1
+					}
+				}),
+			)
+			if (attempt._tag === 'Failure') {
+				const error =
+					attempt.failure instanceof OutboundCallError
+						? outboundCause(attempt.failure)
+						: attempt.failure
+
+				failed += 1
+				console.warn('d1-storage-reconciliation-row-failed', row.userId, error)
 			}
-		} catch (error) {
-			failed += 1
-			console.warn('d1-storage-reconciliation-row-failed', row.userId, error)
 		}
 	}
 	const lastUserId = rows.at(-1)?.userId
 	if (lastUserId != null) {
-		await advanceD1StorageReconciliationCursor({
+		yield* advanceD1StorageReconciliationCursor({
 			db: input.db,
 			lastUserId,
 			now,
-		}).catch(() => undefined)
+		}).pipe(Effect.catch(() => Effect.void))
 	}
 	return { scanned: rows.length, updated, failed, deferred }
-}
+})

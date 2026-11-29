@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { utcDayKey, utcWeekStart } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -76,15 +79,17 @@ const accountUsageDailyMeterResources = dailyEntitlementResources.filter(
 		),
 )
 
-export async function readEntitlementUsageSnapshot(input: {
+export const readEntitlementUsageSnapshot = Effect.fn(
+	'usage-snapshot.readEntitlementUsageSnapshot',
+)(function* (input: {
 	db: D1Database
 	env: Env
 	usageUserId: OwnerId
 	/** Effective entitlement: plan, seat pool, and limit overrides. */
 	entitlement: UserEntitlement
 	now?: Date
-}): Promise<EntitlementUsageSnapshot> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<EntitlementUsageSnapshot, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const { entitlement } = input
 	const limits = resolveEntitlementLimits(entitlement, now)
 	const weeklyResources = accountUsageDailyMeterResources.filter(
@@ -95,37 +100,47 @@ export async function readEntitlementUsageSnapshot(input: {
 			!isDailyEntitlementResource(resource) && resource !== 'storage_bytes',
 	)
 
-	const [meterCounts, bucketEstimates, nonMeterUsages] = await Promise.all([
-		readUserMeterEntitlementUsageSnapshot({
-			db: input.db,
-			env: input.env,
-			userId: input.usageUserId,
-			now,
-			dailyResources: accountUsageDailyMeterResources,
-			weeklyResources,
-			includeStorageBytes: true,
-		}),
-		listUserStorageBucketEstimates({
-			env: input.env,
-			userId: input.usageUserId,
-		}),
-		Promise.all(
-			nonMeterResources.map(async (resource) => {
-				const visibility = entitlementResourceVisibility[resource]
-				const current =
-					visibility.kind === 'per_unit_max'
-						? 0
-						: await readCurrentEntitlementResourceUsage({
-								db: input.db,
-								env: input.env,
-								userId: input.usageUserId,
-								resource,
-								now,
-							})
-				return { resource, current }
+	const [meterCounts, bucketEstimates, nonMeterUsages] = yield* Effect.all(
+		[
+			readUserMeterEntitlementUsageSnapshot({
+				db: input.db,
+				env: input.env,
+				userId: input.usageUserId,
+				now,
+				dailyResources: accountUsageDailyMeterResources,
+				weeklyResources,
+				includeStorageBytes: true,
 			}),
-		),
-	])
+			legacy(
+				'usage-snapshot.readEntitlementUsageSnapshot.listUserStorageBucketEstimates',
+				() =>
+					listUserStorageBucketEstimates({
+						env: input.env,
+						userId: input.usageUserId,
+					}),
+			),
+			Effect.all(
+				nonMeterResources.map(
+					Effect.fn('usage-snapshot.readResourceUsage')(function* (resource) {
+						const visibility = entitlementResourceVisibility[resource]
+						const current =
+							visibility.kind === 'per_unit_max'
+								? 0
+								: yield* readCurrentEntitlementResourceUsage({
+										db: input.db,
+										env: input.env,
+										userId: input.usageUserId,
+										resource,
+										now,
+									})
+						return { resource, current }
+					}),
+				),
+				{ concurrency: 'unbounded' },
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 
 	const bucketEstimateTotal = bucketEstimates.reduce(
 		(total, bucket) => total + (bucket.estimatedBytes ?? 0),
@@ -194,12 +209,14 @@ export async function readEntitlementUsageSnapshot(input: {
 		resources,
 		warnings: resources.filter((row) => row.overEightyPercent),
 	}
-}
+})
 
 function resolveSnapshotCurrent(input: {
 	resource: EntitlementResource
 	visibilityKind: EntitlementResourceVisibilityKind
-	meterCounts: Awaited<ReturnType<typeof readUserMeterEntitlementUsageSnapshot>>
+	meterCounts: Effect.Success<
+		ReturnType<typeof readUserMeterEntitlementUsageSnapshot>
+	>
 	bucketEstimateTotal: number
 	nonMeterByResource: Map<EntitlementResource, number>
 }): number {

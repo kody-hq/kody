@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { ensureUserStorageBucketsTestSchema } from '#worker/storage-buckets/test-schema.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 
@@ -11,43 +14,61 @@ import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
  * StorageRunner writes register ownership through that table, and `referrals`
  * for the invoice-gated Standard credit program.
  */
-export async function ensureEntitlementTestSchema(db: D1Database) {
-	await ensureUsersTestSchema({
-		db,
-		columns: ['email_verified_at'],
-	})
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS stripe_webhook_events (
+export const ensureEntitlementTestSchema = Effect.fn(
+	'test-schema.ensureEntitlementTestSchema',
+)(function* (db: D1Database) {
+	yield* legacy(
+		'test-schema.ensureEntitlementTestSchema.ensureUsersTestSchema',
+		() =>
+			ensureUsersTestSchema({
+				db,
+				columns: ['email_verified_at'],
+			}),
+	)
+	yield* d1('test-schema.ensureEntitlementTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS stripe_webhook_events (
 	event_id TEXT PRIMARY KEY NOT NULL,
 	event_type TEXT NOT NULL,
 	processed_at TEXT NOT NULL
 )`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS d1_storage_reconcile_cursor (
+			)
+			.run(),
+	)
+	yield* d1('test-schema.ensureEntitlementTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS d1_storage_reconcile_cursor (
 	singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
 	position TEXT NOT NULL DEFAULT '',
 	updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
 )`,
-		)
-		.run()
-	await db
-		.prepare(
-			`INSERT OR IGNORE INTO d1_storage_reconcile_cursor (singleton, position)
+			)
+			.run(),
+	)
+	yield* d1('test-schema.ensureEntitlementTestSchema.run', () =>
+		db
+			.prepare(
+				`INSERT OR IGNORE INTO d1_storage_reconcile_cursor (singleton, position)
 			VALUES (1, '')`,
-		)
-		.run()
-	await ensureUserStorageBucketsTestSchema(db)
-	await ensureReferralProgramTestSchema(db)
-}
+			)
+			.run(),
+	)
+	yield* legacy(
+		'test-schema.ensureEntitlementTestSchema.ensureUserStorageBucketsTestSchema',
+		() => ensureUserStorageBucketsTestSchema(db),
+	)
+	yield* ensureReferralProgramTestSchema(db)
+})
 
-export async function ensureReferralProgramTestSchema(db: D1Database) {
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS referrals (
+export const ensureReferralProgramTestSchema = Effect.fn(
+	'test-schema.ensureReferralProgramTestSchema',
+)(function* (db: D1Database) {
+	yield* d1('test-schema.ensureReferralProgramTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE TABLE IF NOT EXISTS referrals (
 	id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
 	referrer_org_id TEXT NOT NULL,
 	referee_stable_user_id TEXT NOT NULL,
@@ -60,25 +81,32 @@ export async function ensureReferralProgramTestSchema(db: D1Database) {
 	held_period_end_at TEXT,
 	credits_granted_at TEXT
 )`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE UNIQUE INDEX IF NOT EXISTS idx_referrals_referee
+			)
+			.run(),
+	)
+	yield* d1('test-schema.ensureReferralProgramTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE UNIQUE INDEX IF NOT EXISTS idx_referrals_referee
 			 ON referrals(referee_stable_user_id)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE INDEX IF NOT EXISTS idx_referrals_referrer_org
+			)
+			.run(),
+	)
+	yield* d1('test-schema.ensureReferralProgramTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE INDEX IF NOT EXISTS idx_referrals_referrer_org
 			 ON referrals(referrer_org_id)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE UNIQUE INDEX IF NOT EXISTS idx_referrals_reward_invoice
+			)
+			.run(),
+	)
+	yield* d1('test-schema.ensureReferralProgramTestSchema.run', () =>
+		db
+			.prepare(
+				`CREATE UNIQUE INDEX IF NOT EXISTS idx_referrals_reward_invoice
 			 ON referrals(reward_invoice_id)
 			 WHERE reward_invoice_id IS NOT NULL`,
-		)
-		.run()
-}
+			)
+			.run(),
+	)
+})

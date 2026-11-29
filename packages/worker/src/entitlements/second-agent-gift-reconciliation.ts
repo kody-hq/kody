@@ -1,3 +1,11 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	kv,
+	d1,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { countConnectedAgentEcosystems } from '#universal/onboarding-agent-ecosystems.ts'
 import { loadInboundMcpAgentKinds } from '#worker/connected-mcp-agents.ts'
@@ -23,62 +31,95 @@ const batchSize = 8
  * Each tick then applies queued paid-plan invoice credits when Stripe is
  * configured.
  */
-export async function reconcileSecondAgentStandardGifts(input: {
-	env: Env
-	now: Date
-}) {
-	const helpers = await resolveOAuthHelpers<OAuthGrantListHelpers>(input.env)
+export const reconcileSecondAgentStandardGifts = Effect.fn(
+	'second-agent-gift-reconciliation.reconcileSecondAgentStandardGifts',
+)(function* (input: { env: Env; now: Date }) {
+	const helpers = yield* legacy(
+		'second-agent-gift-reconciliation.reconcileSecondAgentStandardGifts.resolveOAuthHelpers',
+		() => resolveOAuthHelpers<OAuthGrantListHelpers>(input.env),
+	)
 	if (!helpers || !input.env.OAUTH_KV) {
-		throw new Error('Second-agent gift reconciliation requires OAuth storage.')
+		return yield* Effect.fail(
+			new Error('Second-agent gift reconciliation requires OAuth storage.'),
+		)
 	}
-	const after = (await input.env.OAUTH_KV.get(secondAgentGiftCursorKey)) ?? ''
-	const page = await input.env.APP_DB.prepare(
-		`SELECT u.stable_user_id FROM users u
+	const after =
+		(yield* kv(
+			'second-agent-gift-reconciliation.reconcileSecondAgentStandardGifts.get',
+			() => input.env.OAUTH_KV.get(secondAgentGiftCursorKey),
+		)) ?? ''
+	const page = yield* d1(
+		'second-agent-gift-reconciliation.reconcileSecondAgentStandardGifts.all',
+		() =>
+			input.env.APP_DB.prepare(
+				`SELECT u.stable_user_id FROM users u
 		 ${joinOrgsOnPersonalOrgIdSql}
 		 WHERE u.stable_user_id > ?
 		 ${andLiveDeletedAtSql('u')} ${andLiveDeletedAtSql('o')}
 		 AND u.deleting_at IS NULL AND o.deleting_at IS NULL
 		 AND o.second_agent_standard_gift_granted_at IS NULL
 		 ORDER BY u.stable_user_id LIMIT ?`,
+			)
+				.bind(after, batchSize)
+				.all<{ stable_user_id: string }>(),
 	)
-		.bind(after, batchSize)
-		.all<{ stable_user_id: string }>()
 	let granted = 0
 	let failed = 0
 	for (const row of page.results) {
-		await input.env.OAUTH_KV.put(secondAgentGiftCursorKey, row.stable_user_id)
-		try {
-			// Match OAuth completion: all of the person's ecosystems count, but
-			// evaluateSecondAgentStandardGift writes only their personal org.
-			const agents = await loadInboundMcpAgentKinds(
-				helpers,
-				ownerIdFromStored(row.stable_user_id),
+		yield* kv(
+			'second-agent-gift-reconciliation.reconcileSecondAgentStandardGifts.put',
+			() =>
+				input.env.OAUTH_KV.put(secondAgentGiftCursorKey, row.stable_user_id),
+		)
+		{
+			const attempt = yield* Effect.result(
+				Effect.gen(function* () {
+					// Match OAuth completion: all of the person's ecosystems count, but
+					// evaluateSecondAgentStandardGift writes only their personal org.
+					const agents = yield* legacy(
+						'second-agent-gift-reconciliation.reconcileSecondAgentStandardGifts.loadInboundMcpAgentKinds',
+						() =>
+							loadInboundMcpAgentKinds(
+								helpers,
+								ownerIdFromStored(row.stable_user_id),
+							),
+					)
+					const result = yield* evaluateSecondAgentStandardGift({
+						db: input.env.APP_DB,
+						stableUserId: row.stable_user_id,
+						ecosystemCount: countConnectedAgentEcosystems(agents),
+						now: input.now,
+					})
+					if (result.outcome === 'granted') granted += 1
+				}),
 			)
-			const result = await evaluateSecondAgentStandardGift({
-				db: input.env.APP_DB,
-				stableUserId: row.stable_user_id,
-				ecosystemCount: countConnectedAgentEcosystems(agents),
-				now: input.now,
-			})
-			if (result.outcome === 'granted') granted += 1
-		} catch (error) {
-			failed += 1
-			console.warn(
-				'second-agent-gift-reconciliation-failed',
-				row.stable_user_id,
-				error,
-			)
+			if (attempt._tag === 'Failure') {
+				const error =
+					attempt.failure instanceof OutboundCallError
+						? outboundCause(attempt.failure)
+						: attempt.failure
+
+				failed += 1
+				console.warn(
+					'second-agent-gift-reconciliation-failed',
+					row.stable_user_id,
+					error,
+				)
+			}
 		}
 	}
 	// A partial page ends the sweep; the next tick starts over.
 	if (page.results.length < batchSize) {
-		await input.env.OAUTH_KV.put(secondAgentGiftCursorKey, '')
+		yield* kv(
+			'second-agent-gift-reconciliation.reconcileSecondAgentStandardGifts.put',
+			() => input.env.OAUTH_KV.put(secondAgentGiftCursorKey, ''),
+		)
 	}
 	const invoiceCredits = input.env.STRIPE_SECRET_KEY?.trim()
-		? await applySecondAgentGiftInvoiceCredits({
+		? yield* applySecondAgentGiftInvoiceCredits({
 				env: input.env,
 				now: input.now,
 			})
 		: null
 	return { scanned: page.results.length, granted, failed, invoiceCredits }
-}
+})

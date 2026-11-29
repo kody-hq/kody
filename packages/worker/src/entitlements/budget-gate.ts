@@ -1,3 +1,12 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	outboundCause,
+	OutboundCallError,
+	durableObject,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -42,40 +51,56 @@ export type OrgBudgetGateContext = {
 }
 
 /** Missing or deleted org rows skip the gate. Query errors propagate so a D1 fault never disables budget enforcement. */
-async function orgBudgetEnforcementAvailable(
+const orgBudgetEnforcementAvailable = Effect.fn(
+	'budget-gate.orgBudgetEnforcementAvailable',
+)(function* (
 	db: D1Database,
 	orgId: OwnerId,
-): Promise<boolean> {
-	const row = await db
-		.prepare(
-			`SELECT 1 AS ok FROM orgs WHERE id = ?${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(orgId)
-		.first<{ ok: number }>()
+): Effect.fn.Return<boolean, unknown> {
+	const row = yield* d1('budget-gate.orgBudgetEnforcementAvailable.first', () =>
+		db
+			.prepare(
+				`SELECT 1 AS ok FROM orgs WHERE id = ?${andLiveDeletedAtSql()} LIMIT 1`,
+			)
+			.bind(orgId)
+			.first<{ ok: number }>(),
+	)
 	return row != null
-}
+})
 
-async function loadBudgetLimits(input: {
-	db: D1Database
-	orgId: OwnerId
-	actorUserId: string | null
-}): Promise<{
-	userBudgetMicroUsd: number | null
-	automationBudgetMicroUsd: number | null
-}> {
-	const settings = await readOrgBudgetSettings(input.db, input.orgId)
-	const individual =
-		input.actorUserId == null
-			? null
-			: await readUserBudgetMicroUsd(input.db, input.orgId, input.actorUserId)
-	return {
-		userBudgetMicroUsd: resolveEffectiveUserBudgetMicroUsd({
-			individualBudget: individual,
-			orgDefaultBudget: settings.defaultUserBudgetMicroUsd,
-		}),
-		automationBudgetMicroUsd: settings.automationBudgetMicroUsd,
-	}
-}
+const loadBudgetLimits = Effect.fn('budget-gate.loadBudgetLimits')(
+	function* (input: {
+		db: D1Database
+		orgId: OwnerId
+		actorUserId: string | null
+	}): Effect.fn.Return<
+		{
+			userBudgetMicroUsd: number | null
+			automationBudgetMicroUsd: number | null
+		},
+		unknown
+	> {
+		const settings = yield* legacy(
+			'budget-gate.loadBudgetLimits.readOrgBudgetSettings',
+			() => readOrgBudgetSettings(input.db, input.orgId),
+		)
+		const actorUserId = input.actorUserId
+		const individual =
+			actorUserId == null
+				? null
+				: yield* legacy(
+						'budget-gate.loadBudgetLimits.readUserBudgetMicroUsd',
+						() => readUserBudgetMicroUsd(input.db, input.orgId, actorUserId),
+					)
+		return {
+			userBudgetMicroUsd: resolveEffectiveUserBudgetMicroUsd({
+				individualBudget: individual,
+				orgDefaultBudget: settings.defaultUserBudgetMicroUsd,
+			}),
+			automationBudgetMicroUsd: settings.automationBudgetMicroUsd,
+		}
+	},
+)
 
 function orgSlugLabel(orgSlug: string | null | undefined) {
 	const trimmed = orgSlug?.trim()
@@ -94,19 +119,28 @@ function notifyBudgetHitFireAndForget(input: {
 	budgetError: BudgetLimitError
 	now?: Date
 }) {
-	void sendBudgetHitEmail({
-		env: input.env,
-		db: input.db,
-		orgId: input.orgId,
-		details: input.budgetError.details,
-		actorUserId: input.actorUserId,
-		now: input.now,
-	}).catch((error: unknown) => {
-		console.warn('org-budget-hit-email-failed', error)
-	})
+	return legacy(
+		'budget-gate.notifyBudgetHitFireAndForget.sendBudgetHitEmail',
+		() =>
+			sendBudgetHitEmail({
+				env: input.env,
+				db: input.db,
+				orgId: input.orgId,
+				details: input.budgetError.details,
+				actorUserId: input.actorUserId,
+				now: input.now,
+			}),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => console.warn('org-budget-hit-email-failed', error)),
+		),
+		Effect.forkDetach({ startImmediately: true }),
+	)
 }
 
-export async function assertWithinOrgBudget(input: {
+export const assertWithinOrgBudget = Effect.fn(
+	'budget-gate.assertWithinOrgBudget',
+)(function* (input: {
 	db: D1Database
 	env: UserMeterEnv
 	orgId: OwnerId
@@ -116,13 +150,13 @@ export async function assertWithinOrgBudget(input: {
 	actorUsername?: string | null
 	estimatedDeltaMicroUsd: number
 	now?: Date
-}): Promise<void> {
-	if (!(await orgBudgetEnforcementAvailable(input.db, input.orgId))) {
+}): Effect.fn.Return<void, unknown> {
+	if (!(yield* orgBudgetEnforcementAvailable(input.db, input.orgId))) {
 		return
 	}
 	const actorUserId = input.actorUserId
 	const isAutomation = actorUserId == null && input.automationSource != null
-	const limits = await loadBudgetLimits({
+	const limits = yield* loadBudgetLimits({
 		db: input.db,
 		orgId: input.orgId,
 		actorUserId: isAutomation ? null : actorUserId,
@@ -132,36 +166,48 @@ export async function assertWithinOrgBudget(input: {
 	if (userBudget == null && automationBudget == null) {
 		return
 	}
-	const month = utcMonthKey(input.now ?? new Date())
-	try {
-		await checkUserMeterBudgetAndRecord({
-			env: input.env,
-			userId: input.orgId,
-			check: {
-				month,
-				actorUserId: isAutomation ? null : actorUserId,
-				automationSource: input.automationSource,
-				deltaMicroUsd: input.estimatedDeltaMicroUsd,
-				userBudgetMicroUsd: userBudget,
-				automationBudgetMicroUsd: automationBudget,
-				actorUsername: input.actorUsername,
-				orgSlug: orgSlugLabel(input.orgSlug),
-			},
-		})
-	} catch (error) {
-		if (isBudgetLimitError(error)) {
-			notifyBudgetHitFireAndForget({
-				env: input.env as UserMeterEnv & OrgBudgetHitEmailEnv,
-				db: input.db,
-				orgId: input.orgId,
-				actorUserId: isAutomation ? null : actorUserId,
-				budgetError: error,
-				now: input.now,
-			})
+	const month = utcMonthKey(
+		input.now ?? new Date(yield* Clock.currentTimeMillis),
+	)
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				yield* checkUserMeterBudgetAndRecord({
+					env: input.env,
+					userId: input.orgId,
+					check: {
+						month,
+						actorUserId: isAutomation ? null : actorUserId,
+						automationSource: input.automationSource,
+						deltaMicroUsd: input.estimatedDeltaMicroUsd,
+						userBudgetMicroUsd: userBudget,
+						automationBudgetMicroUsd: automationBudget,
+						actorUsername: input.actorUsername,
+						orgSlug: orgSlugLabel(input.orgSlug),
+					},
+				})
+			}),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			if (isBudgetLimitError(error)) {
+				yield* notifyBudgetHitFireAndForget({
+					env: input.env as UserMeterEnv & OrgBudgetHitEmailEnv,
+					db: input.db,
+					orgId: input.orgId,
+					actorUserId: isAutomation ? null : actorUserId,
+					budgetError: error,
+					now: input.now,
+				})
+			}
+			return yield* Effect.fail(error)
 		}
-		throw error
 	}
-}
+})
 
 /** Whether MTD budget counters should move for this UTC month (live gate month only). */
 export function shouldMutateBudgetMtdForMonth(
@@ -211,7 +257,9 @@ export function orgBudgetForJobExecution(input: {
 }
 
 /** Record metered spend without re-checking limits (ledger reconciliation). */
-export async function recordOrgBudgetSpend(input: {
+export const recordOrgBudgetSpend = Effect.fn(
+	'budget-gate.recordOrgBudgetSpend',
+)(function* (input: {
 	db: D1Database
 	env: UserMeterEnv
 	orgId: OwnerId
@@ -222,13 +270,13 @@ export async function recordOrgBudgetSpend(input: {
 	now?: Date
 	/** Defaults to the UTC month of `now`; past months skip MTD mutation. */
 	month?: string
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	const delta = Math.max(0, Math.floor(Number(input.deltaMicroUsd)))
 	if (delta === 0) return
-	if (!(await orgBudgetEnforcementAvailable(input.db, input.orgId))) {
+	if (!(yield* orgBudgetEnforcementAvailable(input.db, input.orgId))) {
 		return
 	}
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const month = input.month ?? utcMonthKey(now)
 	if (!shouldMutateBudgetMtdForMonth(month, now)) {
 		console.info('org_budget_spend_skip_past_month', {
@@ -240,7 +288,7 @@ export async function recordOrgBudgetSpend(input: {
 	}
 	const actorUserId = input.actorUserId
 	const isAutomation = actorUserId == null && input.automationSource != null
-	await checkUserMeterBudgetAndRecord({
+	yield* checkUserMeterBudgetAndRecord({
 		env: input.env,
 		userId: input.orgId,
 		check: {
@@ -253,7 +301,7 @@ export async function recordOrgBudgetSpend(input: {
 			orgSlug: orgSlugLabel(input.orgSlug),
 		},
 	})
-}
+})
 
 export function orgBudgetFromGateContext(
 	userId: OwnerId,
@@ -294,7 +342,9 @@ type AttributionSpendShare = {
  * otherwise attributes the debit to the org billing id as the member actor
  * (personal-org soak: org id equals the owner user id).
  */
-export async function recordOrgBudgetSpendAfterCreditDebit(input: {
+export const recordOrgBudgetSpendAfterCreditDebit = Effect.fn(
+	'budget-gate.recordOrgBudgetSpendAfterCreditDebit',
+)(function* (input: {
 	db: D1Database
 	env: UserMeterEnv
 	orgId: OwnerId
@@ -302,14 +352,14 @@ export async function recordOrgBudgetSpendAfterCreditDebit(input: {
 	debitedMicroUsd: number
 	includes?: ReadonlyArray<BudgetSpendAttributionInclude>
 	now?: Date
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	const debit = Math.max(0, Math.floor(Number(input.debitedMicroUsd)))
 	if (debit === 0) return
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	if (!shouldMutateBudgetMtdForMonth(input.month, now)) {
 		return
 	}
-	const shares = await loadBudgetSpendShares({
+	const shares = yield* loadBudgetSpendShares({
 		db: input.db,
 		orgId: input.orgId,
 		month: input.month,
@@ -317,7 +367,7 @@ export async function recordOrgBudgetSpendAfterCreditDebit(input: {
 	})
 	const totalWeight = shares.reduce((sum, share) => sum + share.weight, 0)
 	if (totalWeight <= 0 || shares.length === 0) {
-		await recordOrgBudgetSpend({
+		yield* recordOrgBudgetSpend({
 			db: input.db,
 			env: input.env,
 			orgId: input.orgId,
@@ -338,7 +388,7 @@ export async function recordOrgBudgetSpendAfterCreditDebit(input: {
 			: Math.floor((debit * share.weight) / totalWeight)
 		allocated += slice
 		if (slice <= 0) continue
-		await recordOrgBudgetSpend({
+		yield* recordOrgBudgetSpend({
 			db: input.db,
 			env: input.env,
 			orgId: input.orgId,
@@ -349,7 +399,7 @@ export async function recordOrgBudgetSpendAfterCreditDebit(input: {
 			month: input.month,
 		})
 	}
-}
+})
 
 /**
  * Idempotent org budget MTD sync from committed `credit_ledger_entries`
@@ -358,29 +408,31 @@ export async function recordOrgBudgetSpendAfterCreditDebit(input: {
  * double-counting. Source of truth is the ledger; attribution weights are
  * overage-only.
  */
-export async function syncOrgBudgetSpendFromCreditLedger(input: {
+export const syncOrgBudgetSpendFromCreditLedger = Effect.fn(
+	'budget-gate.syncOrgBudgetSpendFromCreditLedger',
+)(function* (input: {
 	db: D1Database
 	env: UserMeterEnv
 	orgId: OwnerId
 	month: string
 	includes?: ReadonlyArray<BudgetSpendAttributionInclude>
 	now?: Date
-}): Promise<void> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<void, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	if (!shouldMutateBudgetMtdForMonth(input.month, now)) {
 		return
 	}
-	if (!(await orgBudgetEnforcementAvailable(input.db, input.orgId))) {
+	if (!(yield* orgBudgetEnforcementAvailable(input.db, input.orgId))) {
 		return
 	}
-	const totalDebited = await sumOrgCreditDebitMicroUsd({
+	const totalDebited = yield* sumOrgCreditDebitMicroUsd({
 		db: input.db,
 		orgId: input.orgId,
 		month: input.month,
 	})
 	if (totalDebited <= 0) return
 
-	const shares = await loadBudgetSpendShares({
+	const shares = yield* loadBudgetSpendShares({
 		db: input.db,
 		orgId: input.orgId,
 		month: input.month,
@@ -410,44 +462,56 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 	}
 
 	const meter = userMeterRpc({ env: input.env, userId: input.orgId })
-	await meter.replaceBudgetSpendFromLedger({
-		month: input.month,
-		users,
-		automation,
-	})
-}
+	yield* durableObject(
+		'budget-gate.syncOrgBudgetSpendFromCreditLedger.replaceBudgetSpendFromLedger',
+		() =>
+			meter.replaceBudgetSpendFromLedger({
+				month: input.month,
+				users,
+				automation,
+			}),
+	)
+})
 
-async function sumOrgCreditDebitMicroUsd(input: {
+const sumOrgCreditDebitMicroUsd = Effect.fn(
+	'budget-gate.sumOrgCreditDebitMicroUsd',
+)(function* (input: {
 	db: D1Database
 	orgId: OwnerId
 	month: string
-}): Promise<number> {
-	const row = await input.db
-		.prepare(
-			`SELECT COALESCE(SUM(-amount_micro_usd), 0) AS total
+}): Effect.fn.Return<number, unknown> {
+	const row = yield* d1('budget-gate.sumOrgCreditDebitMicroUsd.first', () =>
+		input.db
+			.prepare(
+				`SELECT COALESCE(SUM(-amount_micro_usd), 0) AS total
 			 FROM credit_ledger_entries
 			 WHERE user_id = ?
 			   AND month = ?
 			   AND kind = 'debit'`,
-		)
-		.bind(input.orgId, input.month)
-		.first<{ total: number }>()
+			)
+			.bind(input.orgId, input.month)
+			.first<{ total: number }>(),
+	)
 	const total = Math.floor(Number(row?.total ?? 0))
 	return Number.isFinite(total) && total > 0 ? total : 0
-}
+})
 
-async function loadBudgetSpendShares(input: {
-	db: D1Database
-	orgId: OwnerId
-	month: string
-	includes?: ReadonlyArray<BudgetSpendAttributionInclude>
-}): Promise<Array<AttributionSpendShare>> {
-	const monthPrefix = `${input.month}-`
-	const meterList = creditDebitMeters.map((meter) => `'${meter}'`).join(', ')
-	try {
-		const { results } = await input.db
-			.prepare(
-				`SELECT
+const loadBudgetSpendShares = Effect.fn('budget-gate.loadBudgetSpendShares')(
+	function* (input: {
+		db: D1Database
+		orgId: OwnerId
+		month: string
+		includes?: ReadonlyArray<BudgetSpendAttributionInclude>
+	}): Effect.fn.Return<Array<AttributionSpendShare>, unknown> {
+		const monthPrefix = `${input.month}-`
+		const meterList = creditDebitMeters.map((meter) => `'${meter}'`).join(', ')
+		return yield* Effect.gen(function* () {
+			const { results } = yield* d1(
+				'budget-gate.loadBudgetSpendShares.all',
+				() =>
+					input.db
+						.prepare(
+							`SELECT
 					day,
 					meter,
 					COALESCE(actor_user_id, '') AS actor_user_id,
@@ -461,47 +525,51 @@ async function loadBudgetSpendShares(input: {
 				 GROUP BY day, meter,
 					COALESCE(actor_user_id, ''),
 					COALESCE(automation_source, '')`,
+						)
+						.bind(
+							input.orgId,
+							`${monthPrefix}01`,
+							// Exclusive upper bound: first day of next month (month is YYYY-MM).
+							nextUtcMonthDay(input.month),
+						)
+						.all<{
+							day: string
+							meter: string
+							actor_user_id: string
+							automation_source: string
+							units: number
+						}>(),
 			)
-			.bind(
-				input.orgId,
-				`${monthPrefix}01`,
-				// Exclusive upper bound: first day of next month (month is YYYY-MM).
-				nextUtcMonthDay(input.month),
-			)
-			.all<{
-				day: string
-				meter: string
-				actor_user_id: string
-				automation_source: string
-				units: number
-			}>()
-		const dailyUnits = []
-		for (const row of results ?? []) {
-			const meter = asCreditDebitMeter(row.meter)
-			if (!meter) continue
-			const units = Number(row.units)
-			if (!Number.isFinite(units) || units <= 0) continue
-			dailyUnits.push({
-				day: row.day,
-				meter,
-				actorUserId: row.actor_user_id,
-				automationSource: row.automation_source,
-				units,
-			})
-		}
-		const includes =
-			input.includes ??
-			creditDebitMeters.map((meter) => ({ meter, include: 0 }))
-		return buildBudgetSpendActorWeights({ dailyUnits, includes })
-	} catch (error) {
-		console.error('org-budget-spend-shares-failed', {
-			orgId: input.orgId,
-			month: input.month,
-			error,
-		})
-		throw error
-	}
-}
+			const dailyUnits = []
+			for (const row of results ?? []) {
+				const meter = asCreditDebitMeter(row.meter)
+				if (!meter) continue
+				const units = Number(row.units)
+				if (!Number.isFinite(units) || units <= 0) continue
+				dailyUnits.push({
+					day: row.day,
+					meter,
+					actorUserId: row.actor_user_id,
+					automationSource: row.automation_source,
+					units,
+				})
+			}
+			const includes =
+				input.includes ??
+				creditDebitMeters.map((meter) => ({ meter, include: 0 }))
+			return buildBudgetSpendActorWeights({ dailyUnits, includes })
+		}).pipe(
+			Effect.catch((failure) => {
+				console.error('org-budget-spend-shares-failed', {
+					orgId: input.orgId,
+					month: input.month,
+					error: outboundCause(failure),
+				})
+				return Effect.fail(failure)
+			}),
+		)
+	},
+)
 
 function asCreditDebitMeter(meter: string): CreditDebitMeter | null {
 	return (creditDebitMeters as ReadonlyArray<string>).includes(meter)

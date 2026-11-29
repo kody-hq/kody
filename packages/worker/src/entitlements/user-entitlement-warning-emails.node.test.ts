@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
@@ -244,7 +245,9 @@ function notified(emailsSent: number, warnedResources: number, users = 1) {
 
 async function sendAt(env: Env, iso: string) {
 	sendCloudflareEmail.mockClear()
-	return await sendUserEntitlementWarningEmails({ env, now: new Date(iso) })
+	return await runEdge(
+		sendUserEntitlementWarningEmails({ env, now: new Date(iso) }),
+	)
 }
 
 const at = (iso: string) => String(new Date(iso).getTime())
@@ -400,12 +403,14 @@ test('user entitlement warning infra edges: missing bindings, TTL refresh, KV fa
 	)
 	expect(noKv).toEqual({ status: 'skipped', reason: 'no_kv' })
 	expect(sendCloudflareEmail).not.toHaveBeenCalled()
-	const noConfig = await sendUserEntitlementWarningEmails({
-		env: {
-			APP_DB: createDb([]),
-			BUNDLE_ARTIFACTS_KV: createKv().kv,
-		} as unknown as Env,
-	})
+	const noConfig = await runEdge(
+		sendUserEntitlementWarningEmails({
+			env: {
+				APP_DB: createDb([]),
+				BUNDLE_ARTIFACTS_KV: createKv().kv,
+			} as unknown as Env,
+		}),
+	)
 	expect(noConfig).toEqual({ status: 'skipped', reason: 'no_email_config' })
 
 	// Staying over a stock limit refreshes only the stock claims' TTL.
@@ -612,14 +617,16 @@ test('warning sweep consumption uses personal org id when distinct from person i
 	expect(personId).not.toBe(orgId)
 	setConsumption(row('saved_packages', 9, 10))
 	const { kv } = createKv()
-	const result = await sendUserEntitlementWarningEmails({
-		env: createEnv({
-			users: [freeUser('distinct@example.com', personId, orgId)],
-			kv,
-			rollups: [{ metric: 'execute', event_count: 10 }],
+	const result = await runEdge(
+		sendUserEntitlementWarningEmails({
+			env: createEnv({
+				users: [freeUser('distinct@example.com', personId, orgId)],
+				kv,
+				rollups: [{ metric: 'execute', event_count: 10 }],
+			}),
+			now: new Date('2026-07-25T12:00:00.000Z'),
 		}),
-		now: new Date('2026-07-25T12:00:00.000Z'),
-	})
+	)
 	expect(result).toMatchObject({ status: 'notified' })
 	expect(readAdminEntitlementConsumption.mock.calls[0]?.[0]).toMatchObject({
 		usageUserId: orgId,
@@ -640,28 +647,32 @@ test('compute warning sweep ranks Worker compute and Rows read separately and re
 	}
 	const now = new Date('2026-08-02T12:00:00.000Z')
 
-	const separate = await listUsersForEntitlementWarningSweep(
-		createDb([], [], {
-			activeUsers: [],
-			computeUwdUsers: [sweepUser('worker', 'worker@example.com')],
-			computeDorowsUsers: [sweepUser('dorows', 'dorows@example.com')],
-		}),
-		now,
+	const separate = await runEdge(
+		listUsersForEntitlementWarningSweep(
+			createDb([], [], {
+				activeUsers: [],
+				computeUwdUsers: [sweepUser('worker', 'worker@example.com')],
+				computeDorowsUsers: [sweepUser('dorows', 'dorows@example.com')],
+			}),
+			now,
+		),
 	)
 	expect(separate.map((user) => user.email).sort()).toEqual([
 		'dorows@example.com',
 		'worker@example.com',
 	])
 
-	const capped = await listUsersForEntitlementWarningSweep(
-		createDb([], [], {
-			activeUsers: Array.from({ length: 100 }, (_, index) =>
-				sweepUser(`active-${index}`, `active-${index}@example.com`),
-			),
-			computeUwdUsers: [sweepUser('compute', 'compute-reserved@example.com')],
-			computeDorowsUsers: [],
-		}),
-		now,
+	const capped = await runEdge(
+		listUsersForEntitlementWarningSweep(
+			createDb([], [], {
+				activeUsers: Array.from({ length: 100 }, (_, index) =>
+					sweepUser(`active-${index}`, `active-${index}@example.com`),
+				),
+				computeUwdUsers: [sweepUser('compute', 'compute-reserved@example.com')],
+				computeDorowsUsers: [],
+			}),
+			now,
+		),
 	)
 	expect(capped).toHaveLength(100)
 	expect(
@@ -676,13 +687,15 @@ test('an immediate execute warning mails once and the hourly sweep then skips th
 	const warning = row('execute_unique_workers_per_day', 120, 150)
 	sendCloudflareEmail.mockClear()
 	const sendNow = () =>
-		sendEntitlementWarningNow({
-			env,
-			ownerId: ownerIdFromStored(stableUserId),
-			kind: 'approaching',
-			warning,
-			now,
-		})
+		runEdge(
+			sendEntitlementWarningNow({
+				env,
+				ownerId: ownerIdFromStored(stableUserId),
+				kind: 'approaching',
+				warning,
+				now,
+			}),
+		)
 	expect(await sendNow()).toBe(true)
 	expect(sendCloudflareEmail).toHaveBeenCalledTimes(1)
 	expect(
@@ -710,13 +723,15 @@ test('an org that turned usage warnings off gets no warning email', async () => 
 	})
 	sendCloudflareEmail.mockClear()
 	expect(
-		await sendEntitlementWarningNow({
-			env,
-			ownerId: ownerIdFromStored(stableUserId),
-			kind: 'approaching',
-			warning: row('execute_unique_workers_per_day', 120, 150),
-			now,
-		}),
+		await runEdge(
+			sendEntitlementWarningNow({
+				env,
+				ownerId: ownerIdFromStored(stableUserId),
+				kind: 'approaching',
+				warning: row('execute_unique_workers_per_day', 120, 150),
+				now,
+			}),
+		),
 	).toBe(false)
 	expect(sendCloudflareEmail).not.toHaveBeenCalled()
 	expect(

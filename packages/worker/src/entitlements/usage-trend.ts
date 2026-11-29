@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { durableObject, d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -97,23 +100,30 @@ export function toUsageTrendDays(
  * Signed-in usage trend: UserMeter daily series (retention window) plus cheap
  * monthly rollups from D1 `usage_rollups`. Does not touch Analytics Engine.
  */
-export async function readAccountUsageTrend(input: {
+export const readAccountUsageTrend = Effect.fn(
+	'usage-trend.readAccountUsageTrend',
+)(function* (input: {
 	db: D1Database
 	env: UserMeterEnv
 	userId: OwnerId
 	now?: Date
-}): Promise<UsageTrend> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<UsageTrend, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const asOf = now.toISOString()
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	const [dailyTrend, monthRows] = await Promise.all([
-		meter.readDailyTrend({ now: asOf }),
-		queryUsageTrendMonthRollups({
-			db: input.db,
-			userId: input.userId,
-			now,
-		}),
-	])
+	const [dailyTrend, monthRows] = yield* Effect.all(
+		[
+			durableObject('usage-trend.readAccountUsageTrend.readDailyTrend', () =>
+				meter.readDailyTrend({ now: asOf }),
+			),
+			queryUsageTrendMonthRollups({
+				db: input.db,
+				userId: input.userId,
+				now,
+			}),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		days: toUsageTrendDays(dailyTrend),
 		months: monthRows,
@@ -121,24 +131,28 @@ export async function readAccountUsageTrend(input: {
 			dailyTrend.retentionDays || userMeterDailyCounterRetentionDays,
 		asOf,
 	}
-}
+})
 
-async function queryUsageTrendMonthRollups(input: {
+const queryUsageTrendMonthRollups = Effect.fn(
+	'usage-trend.queryUsageTrendMonthRollups',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	now: Date
-}): Promise<Array<UsageTrendMonth>> {
+}): Effect.fn.Return<Array<UsageTrendMonth>, unknown> {
 	const placeholders = usageTrendMonthMetrics.map(() => '?').join(', ')
-	const result = await input.db
-		.prepare(
-			`SELECT month, metric, event_count
+	const result = yield* d1('usage-trend.queryUsageTrendMonthRollups.all', () =>
+		input.db
+			.prepare(
+				`SELECT month, metric, event_count
 			 FROM usage_rollups
 			 WHERE user_id = ?
 				AND metric IN (${placeholders})
 			 ORDER BY month DESC, metric ASC`,
-		)
-		.bind(input.userId, ...usageTrendMonthMetrics)
-		.all<{ month: string; metric: string; event_count: number }>()
+			)
+			.bind(input.userId, ...usageTrendMonthMetrics)
+			.all<{ month: string; metric: string; event_count: number }>(),
+	)
 
 	const byMonth = new Map<string, UsageTrendMonth>()
 	for (const row of result.results ?? []) {
@@ -174,4 +188,4 @@ async function queryUsageTrendMonthRollups(input: {
 	}
 	// Oldest → newest so chart series match the daily window.
 	return monthsNewestFirst.reverse()
-}
+})

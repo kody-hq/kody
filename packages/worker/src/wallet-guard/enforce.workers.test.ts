@@ -1,9 +1,11 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env, runInDurableObject } from 'cloudflare:test'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import * as Sentry from '@sentry/cloudflare'
 import { applyAdminOrgLimitOverrideChanges } from '#worker/admin/org-limit-overrides.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
+import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import type { UserMeter } from '#worker/entitlements/user-meter-do.ts'
 import { admitHostedExecuteCall } from '#mcp/execute-admission.ts'
 import { toApiError } from '#worker/open-api/errors.ts'
@@ -35,6 +37,7 @@ const now = new Date('2026-11-17T12:00:20.000Z')
 const actorUserId = 'person-1'
 
 async function seedOrg(label: string) {
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
 	await ensureCreditWalletTestSchema(env.APP_DB)
 	const email = `${label}-${crypto.randomUUID()}@example.com`
 	const stableUserId = testStableUserIdFromEmail(email)
@@ -94,14 +97,16 @@ async function setWindow(
 }
 
 function enforce(org: SeededOrg, guard: WalletGuardName, actor = actorUserId) {
-	return enforceWalletGuard({
-		env,
-		ownerId: org.ownerId,
-		email: org.email,
-		actorUserId: actor,
-		guard,
-		now,
-	})
+	return runEdge(
+		enforceWalletGuard({
+			env,
+			ownerId: org.ownerId,
+			email: org.email,
+			actorUserId: actor,
+			guard,
+			now,
+		}),
+	)
 }
 
 const everyLimit = walletGuardNames.flatMap((guard) =>
@@ -260,14 +265,16 @@ test('automation counts against the org and not against a person', async () => {
 		count: walletGuardPlanLimits.maxPackageChecksPerDay - 1,
 	})
 	const automation = () =>
-		enforceWalletGuard({
-			env,
-			ownerId: org.ownerId,
-			email: null,
-			actorUserId: null,
-			guard: 'check',
-			now,
-		})
+		runEdge(
+			enforceWalletGuard({
+				env,
+				ownerId: org.ownerId,
+				email: null,
+				actorUserId: null,
+				guard: 'check',
+				now,
+			}),
+		)
 	await expect(automation()).resolves.toBeUndefined()
 	await expect(automation()).rejects.toMatchObject({
 		details: { limitKey: 'package_checks_per_day', scope: 'org' },

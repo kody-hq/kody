@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { userMeterDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import {
@@ -59,41 +64,50 @@ type UserMeterBudgetCheckRpc = {
  * when allowed, and throws BudgetLimitError on denial. Fails closed: a
  * malformed or missing result refuses.
  */
-export async function checkUserMeterBudgetAndRecord(input: {
+export const checkUserMeterBudgetAndRecord = Effect.fn(
+	'user-meter-client.checkUserMeterBudgetAndRecord',
+)(function* (input: {
 	env: UserMeterEnv
 	userId: OwnerId
 	check: UserMeterBudgetCheckInput
-}): Promise<UserMeterBudgetSpendState> {
-	const meter = userMeterRpc(input) as unknown as UserMeterBudgetCheckRpc
-	let result: unknown
-	try {
-		result = await meter.checkBudgetAndRecord(input.check)
-	} catch (error) {
-		throwIfBudgetLimitError(error)
-		if (!isMissingRpcMethodError(error)) throw error
-		result = await legacyBudgetCheck(meter, input.check)
-	}
-	return unwrapBudgetCheckResult(result)
-}
+}): Effect.fn.Return<UserMeterBudgetSpendState, unknown> {
+	const meter = yield* Effect.try({
+		try: () => userMeterRpc(input) as unknown as UserMeterBudgetCheckRpc,
+		catch: (error) => error,
+	})
+	const result = yield* durableObject(
+		'user-meter-client.checkUserMeterBudgetAndRecord',
+		() => meter.checkBudgetAndRecord(input.check),
+	).pipe(
+		Effect.catch((failure) => {
+			const error = outboundCause(failure)
+			const budgetError = coerceBudgetLimitError(error)
+			if (budgetError)
+				return Effect.fail(new BudgetLimitError(budgetError.details))
+			if (!isMissingRpcMethodError(error)) return Effect.fail(failure)
+			return legacyBudgetCheck(meter, input.check)
+		}),
+	)
+	return yield* unwrapBudgetCheckResult(result)
+})
 
-async function legacyBudgetCheck(
-	meter: UserMeterBudgetCheckRpc,
-	check: UserMeterBudgetCheckInput,
-): Promise<unknown> {
-	try {
-		const state = await meter.assertWithinBudgetAndRecord(check)
-		return { outcome: 'allowed', state }
-	} catch (error) {
-		throwIfBudgetLimitError(error)
-		throw error
-	}
-}
-
-/** RPC rethrows lose the class, so rebuild the same BudgetLimitError. */
-function throwIfBudgetLimitError(error: unknown) {
-	const budgetError = coerceBudgetLimitError(error)
-	if (budgetError) throw new BudgetLimitError(budgetError.details)
-}
+const legacyBudgetCheck = Effect.fn('user-meter-client.legacyBudgetCheck')(
+	function* (
+		meter: UserMeterBudgetCheckRpc,
+		check: UserMeterBudgetCheckInput,
+	): Effect.fn.Return<unknown, unknown> {
+		const state = yield* durableObject(
+			'user-meter-client.legacyBudgetCheck',
+			() => meter.assertWithinBudgetAndRecord(check),
+		).pipe(
+			Effect.mapError((failure) => {
+				const budgetError = coerceBudgetLimitError(outboundCause(failure))
+				return budgetError ? new BudgetLimitError(budgetError.details) : failure
+			}),
+		)
+		return { outcome: 'allowed' as const, state }
+	},
+)
 
 function isMissingRpcMethodError(error: unknown) {
 	return (
@@ -102,7 +116,9 @@ function isMissingRpcMethodError(error: unknown) {
 	)
 }
 
-function unwrapBudgetCheckResult(result: unknown): UserMeterBudgetSpendState {
+const unwrapBudgetCheckResult = Effect.fn(
+	'user-meter-client.unwrapBudgetCheckResult',
+)(function* (result: unknown) {
 	if (isRecord(result)) {
 		if (result.outcome === 'allowed' && isBudgetSpendState(result.state)) {
 			return result.state
@@ -111,13 +127,13 @@ function unwrapBudgetCheckResult(result: unknown): UserMeterBudgetSpendState {
 			result.outcome === 'denied' &&
 			isBudgetLimitErrorDetails(result.details)
 		) {
-			throw new BudgetLimitError(result.details)
+			return yield* Effect.fail(new BudgetLimitError(result.details))
 		}
 	}
-	throw new Error(
-		'UserMeter budget check returned a malformed result; refusing.',
+	return yield* Effect.fail(
+		new Error('UserMeter budget check returned a malformed result; refusing.'),
 	)
-}
+})
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null

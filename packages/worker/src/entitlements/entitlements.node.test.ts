@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import {
@@ -422,14 +423,18 @@ test('getUserPlan resolves plans, defaults unresolved contexts to free, and reje
 	})
 	for (const email of [null, undefined, plannedEmail]) {
 		expect(
-			await getUserPlan(db, { userId: ownerIdFromStored('user-1'), email }),
+			await runEdge(
+				getUserPlan(db, { userId: ownerIdFromStored('user-1'), email }),
+			),
 		).toBe('free')
 	}
 	expect(queries).toEqual([])
 
-	expect(await getUserPlan(db, { userId, email: plannedEmail })).toBe('pro')
+	expect(await runEdge(getUserPlan(db, { userId, email: plannedEmail }))).toBe(
+		'pro',
+	)
 	expect(
-		await getUserPlan(db, { userId, email: ' Planned@Example.com ' }),
+		await runEdge(getUserPlan(db, { userId, email: ' Planned@Example.com ' })),
 	).toBe('pro')
 	const pairedPlanQuery = [...queries]
 		.reverse()
@@ -443,7 +448,7 @@ test('getUserPlan resolves plans, defaults unresolved contexts to free, and reje
 	// Background contexts reverse-resolve valid stable ids when their persisted
 	// email is blank or missing.
 	for (const email of [null, undefined, '   ']) {
-		expect(await getUserPlan(db, { userId, email })).toBe('pro')
+		expect(await runEdge(getUserPlan(db, { userId, email }))).toBe('pro')
 		const orgPlanQuery = [...queries]
 			.reverse()
 			.find((entry) => /FROM orgs o WHERE o\.id = \?/.test(entry.sql))
@@ -451,11 +456,13 @@ test('getUserPlan resolves plans, defaults unresolved contexts to free, and reje
 	}
 
 	// Mismatched email/stable-id pairs fail closed without warning.
-	expect(await getUserPlan(db, { userId, email: unknownPlanEmail })).toBe(
-		'free',
-	)
+	expect(
+		await runEdge(getUserPlan(db, { userId, email: unknownPlanEmail })),
+	).toBe('free')
 	await expect(
-		getUserPlan(db, { userId: unknownPlanUserId, email: unknownPlanEmail }),
+		runEdge(
+			getUserPlan(db, { userId: unknownPlanUserId, email: unknownPlanEmail }),
+		),
 	).rejects.toThrow('Stored plan is not a registered plan name.')
 })
 
@@ -480,10 +487,12 @@ test('getUserEntitlement keys wallet seats and overrides by personal org id when
 			},
 		],
 	})
-	await getUserEntitlement(db, {
-		userId: personId,
-		email: 'distinct-owner@example.com',
-	})
+	await runEdge(
+		getUserEntitlement(db, {
+			userId: personId,
+			email: 'distinct-owner@example.com',
+		}),
+	)
 	const ownerKeyedParams = queries
 		.filter(
 			(query) =>
@@ -521,11 +530,15 @@ test('getUserEntitlement with owner email resolves paid plan when personal org i
 		],
 	})
 	// Hot paths pass personal org id + owner email (ownerIdFromCaller).
-	expect(await getUserPlan(db, { userId: orgId, email })).toBe('pro')
-	expect(await getUserPlan(db, { userId: personId, email })).toBe('pro')
+	expect(await runEdge(getUserPlan(db, { userId: orgId, email }))).toBe('pro')
+	expect(await runEdge(getUserPlan(db, { userId: personId, email }))).toBe(
+		'pro',
+	)
 	// Mismatched email still fails closed (team org + member email pattern).
 	expect(
-		await getUserPlan(db, { userId: orgId, email: 'other@example.com' }),
+		await runEdge(
+			getUserPlan(db, { userId: orgId, email: 'other@example.com' }),
+		),
 	).toBe('free')
 })
 
@@ -536,12 +549,16 @@ test('getUserPlan ignores org billing when email does not match the stable user 
 		orgs: [{ email: plannedEmail, plan: 'max', stable_user_id: userId }],
 	})
 	expect(
-		await getUserPlan(db, {
-			userId,
-			email: 'attacker@example.com',
-		}),
+		await runEdge(
+			getUserPlan(db, {
+				userId,
+				email: 'attacker@example.com',
+			}),
+		),
 	).toBe('free')
-	expect(await getUserPlan(db, { userId, email: plannedEmail })).toBe('max')
+	expect(await runEdge(getUserPlan(db, { userId, email: plannedEmail }))).toBe(
+		'max',
+	)
 })
 
 test('getUserPlan resolves team org plans with blank email; member email alone stays free', async () => {
@@ -560,11 +577,13 @@ test('getUserPlan resolves team org plans with blank email; member email alone s
 	})
 	// Actor email + team OwnerId must not inherit the team plan: email path
 	// matches only the caller's person id or personal org id.
-	expect(await getUserPlan(db, { userId: teamOrgId, email: memberEmail })).toBe(
-		'free',
-	)
+	expect(
+		await runEdge(getUserPlan(db, { userId: teamOrgId, email: memberEmail })),
+	).toBe('free')
 	for (const email of [null, undefined, '', '   ']) {
-		expect(await getUserPlan(db, { userId: teamOrgId, email })).toBe('max')
+		expect(await runEdge(getUserPlan(db, { userId: teamOrgId, email }))).toBe(
+			'max',
+		)
 	}
 })
 
@@ -572,8 +591,8 @@ test('getCachedUserPlan caches per db binding and never caches failures', async 
 	const { userId, users, db, queries } = await createPlannedUserDb('pro')
 	const context = { userId, email: plannedEmail }
 
-	expect(await getCachedUserPlan(db, context)).toBe('pro')
-	expect(await getCachedUserPlan(db, context)).toBe('pro')
+	expect(await runEdge(getCachedUserPlan(db, context))).toBe('pro')
+	expect(await runEdge(getCachedUserPlan(db, context))).toBe('pro')
 	expect(
 		queries.filter(
 			(query) =>
@@ -586,21 +605,25 @@ test('getCachedUserPlan caches per db binding and never caches failures', async 
 	// A plan change is visible to the uncached lookup immediately and to the
 	// cached lookup only after the TTL: quota checks tolerate that staleness.
 	users[0]!.plan = 'free'
-	expect(await getUserPlan(db, context)).toBe('free')
-	expect(await getCachedUserPlan(db, context)).toBe('pro')
+	expect(await runEdge(getUserPlan(db, context))).toBe('free')
+	expect(await runEdge(getCachedUserPlan(db, context))).toBe('pro')
 
 	// Another db binding (fresh test database) never shares cache entries.
 	const second = await createPlannedUserDb('free')
-	expect(await getCachedUserPlan(second.db, context)).toBe('free')
+	expect(await runEdge(getCachedUserPlan(second.db, context))).toBe('free')
 
 	// Blank-email background contexts use their own cache entry and resolve by
 	// stable id. Invalid ids still short-circuit without touching D1.
-	expect(await getCachedUserPlan(db, { userId, email: null })).toBe('free')
+	expect(await runEdge(getCachedUserPlan(db, { userId, email: null }))).toBe(
+		'free',
+	)
 	expect(
-		await getCachedUserPlan(db, {
-			userId: ownerIdFromStored('user-1'),
-			email: plannedEmail,
-		}),
+		await runEdge(
+			getCachedUserPlan(db, {
+				userId: ownerIdFromStored('user-1'),
+				email: plannedEmail,
+			}),
+		),
 	).toBe('free')
 
 	// Failures are not pinned for the TTL: the next call retries D1.
@@ -623,19 +646,23 @@ test('getCachedUserPlan caches per db binding and never caches failures', async 
 			}),
 		}),
 	} as unknown as D1Database
-	await expect(getCachedUserPlan(flaky, context)).rejects.toThrow('D1 blip')
-	expect(await getCachedUserPlan(flaky, context)).toBe('pro')
+	await expect(runEdge(getCachedUserPlan(flaky, context))).rejects.toThrow(
+		'D1 blip',
+	)
+	expect(await runEdge(getCachedUserPlan(flaky, context))).toBe('pro')
 })
 
 test('assertWithinEntitlement passes under the limit, throws at it, and enforces finite max ordinary limits', async () => {
 	const missingReader = await createPlannedUserDb('free')
 	await expect(
-		assertWithinEntitlement({
-			db: missingReader.db,
-			userId: ownerIdFromStored(missingReader.userId),
-			email: plannedEmail,
-			resource: 'scheduled_jobs',
-		}),
+		runEdge(
+			assertWithinEntitlement({
+				db: missingReader.db,
+				userId: ownerIdFromStored(missingReader.userId),
+				email: plannedEmail,
+				resource: 'scheduled_jobs',
+			}),
+		),
 	).rejects.toThrow(
 		'scheduled_jobs usage must be read from jobsData (pass getCurrent or use readCurrentEntitlementResourceUsage).',
 	)
@@ -647,13 +674,15 @@ test('assertWithinEntitlement passes under the limit, throws at it, and enforces
 		const limit = planLimits[plan].maxScheduledJobs
 		const { db, userId } = await createPlannedUserDb(plan)
 		const check = (current: number) =>
-			assertWithinEntitlement({
-				db,
-				userId: ownerIdFromStored(userId),
-				email: plannedEmail,
-				resource: 'scheduled_jobs',
-				getCurrent: async () => current,
-			})
+			runEdge(
+				assertWithinEntitlement({
+					db,
+					userId: ownerIdFromStored(userId),
+					email: plannedEmail,
+					resource: 'scheduled_jobs',
+					getCurrent: async () => current,
+				}),
+			)
 		await check(limit - 1)
 		const error = await expectLimitError(check(limit))
 		expect(error.details).toEqual({
@@ -673,16 +702,18 @@ test('assertWithinEntitlement reuses cached plan within TTL while still enforcin
 	let current = freeLimit - 1
 	let usageReads = 0
 	const check = () =>
-		assertWithinEntitlement({
-			db,
-			userId: ownerIdFromStored(userId),
-			email: plannedEmail,
-			resource: 'scheduled_jobs',
-			getCurrent: async () => {
-				usageReads += 1
-				return current
-			},
-		})
+		runEdge(
+			assertWithinEntitlement({
+				db,
+				userId: ownerIdFromStored(userId),
+				email: plannedEmail,
+				resource: 'scheduled_jobs',
+				getCurrent: async () => {
+					usageReads += 1
+					return current
+				},
+			}),
+		)
 	const planQueries = () =>
 		queries.filter(
 			(query) =>
@@ -712,13 +743,15 @@ test('assertWithinEntitlement enforces concurrent workflow limits for unresolved
 	// concurrent_workflows occupancy is RunLog-backed; create path passes
 	// getCurrent from reserveWorkflowProjectionSlot.
 	const freeDenial = await expectLimitError(
-		assertWithinEntitlement({
-			db: createEntitlementsTestDb().db,
-			userId: ownerIdFromStored('user-1'),
-			email: null,
-			resource: 'concurrent_workflows',
-			getCurrent: async () => freeLimit,
-		}),
+		runEdge(
+			assertWithinEntitlement({
+				db: createEntitlementsTestDb().db,
+				userId: ownerIdFromStored('user-1'),
+				email: null,
+				resource: 'concurrent_workflows',
+				getCurrent: async () => freeLimit,
+			}),
+		),
 	)
 	expect(freeDenial.details).toMatchObject({
 		plan: 'free',
@@ -727,21 +760,25 @@ test('assertWithinEntitlement enforces concurrent workflow limits for unresolved
 	})
 
 	const { db, userId } = await createPlannedUserDb('max')
-	await assertWithinEntitlement({
-		db,
-		userId: ownerIdFromStored(userId),
-		email: '',
-		resource: 'concurrent_workflows',
-		getCurrent: async () => freeLimit,
-	})
-	const maxDenial = await expectLimitError(
+	await runEdge(
 		assertWithinEntitlement({
-			db: (await createPlannedUserDb('max')).db,
+			db,
 			userId: ownerIdFromStored(userId),
-			email: null,
+			email: '',
 			resource: 'concurrent_workflows',
-			getCurrent: async () => maxLimit,
+			getCurrent: async () => freeLimit,
 		}),
+	)
+	const maxDenial = await expectLimitError(
+		runEdge(
+			assertWithinEntitlement({
+				db: (await createPlannedUserDb('max')).db,
+				userId: ownerIdFromStored(userId),
+				email: null,
+				resource: 'concurrent_workflows',
+				getCurrent: async () => maxLimit,
+			}),
+		),
 	)
 	expect(maxDenial.details).toMatchObject({
 		plan: 'max',
@@ -758,27 +795,31 @@ test('plan user daily entitlements increment, enforce at limit, and reset on a n
 	expect(utcDayKey(now)).toBe('2026-07-05')
 	const resource = 'email_sends_per_day'
 	const consume = (at: Date) =>
-		consumeDailyEntitlement({
-			db,
-			env,
-			userId: ownerIdFromStored(userId),
-			email: plannedEmail,
-			resource,
-			now: at,
-		})
+		runEdge(
+			consumeDailyEntitlement({
+				db,
+				env,
+				userId: ownerIdFromStored(userId),
+				email: plannedEmail,
+				resource,
+				now: at,
+			}),
+		)
 
 	const limit = planLimits.free.maxEmailSendsPerDay
 	if (limit === null) throw new Error('Expected a numeric email send limit.')
 	for (let index = 0; index < limit; index += 1) await consume(now)
 	expect(await readMeterDailyCount(env, userId, resource, now)).toBe(limit)
 	await expect(
-		assertWithinEntitlement({
-			db,
-			userId: ownerIdFromStored(userId),
-			email: plannedEmail,
-			resource,
-			now,
-		}),
+		runEdge(
+			assertWithinEntitlement({
+				db,
+				userId: ownerIdFromStored(userId),
+				email: plannedEmail,
+				resource,
+				now,
+			}),
+		),
 	).rejects.toThrow(/must be read from UserMeter/)
 
 	expect((await expectLimitError(consume(now))).details).toMatchObject({
@@ -842,13 +883,15 @@ test('public execute and outbound enforce daily and weekly windows; legacy and m
 		}
 		if (resource === 'execute_unique_workers_per_day') {
 			workerSeq += 1
-			await consumeExecuteUniqueWorkerDay({
-				...input,
-				workerId: `kody-weekly-${workerSeq}`,
-			})
+			await runEdge(
+				consumeExecuteUniqueWorkerDay({
+					...input,
+					workerId: `kody-weekly-${workerSeq}`,
+				}),
+			)
 			return
 		}
-		await consumeDailyEntitlement({ ...input, resource })
+		await runEdge(consumeDailyEntitlement({ ...input, resource }))
 	}
 	const count = (userId: string, resource: DailyEntitlementResource) =>
 		readMeterDailyCount(meter.env, userId, resource, wednesday)
@@ -901,23 +944,27 @@ test('refundDailyEntitlement decrements the user/day counter and floors at zero'
 		['user-2', 3],
 	] as const) {
 		for (let index = 0; index < times; index += 1) {
-			await consumeDailyEntitlement({
-				db,
-				env,
-				userId: ownerIdFromStored(userId),
-				email: null,
-				resource,
-				now,
-			})
+			await runEdge(
+				consumeDailyEntitlement({
+					db,
+					env,
+					userId: ownerIdFromStored(userId),
+					email: null,
+					resource,
+					now,
+				}),
+			)
 		}
 	}
 	const refund = () =>
-		refundDailyEntitlement({
-			env,
-			userId: ownerIdFromStored('user-1'),
-			resource,
-			now,
-		})
+		runEdge(
+			refundDailyEntitlement({
+				env,
+				userId: ownerIdFromStored('user-1'),
+				resource,
+				now,
+			}),
+		)
 
 	await refund()
 	expect(await readMeterDailyCount(env, 'user-1', resource, now)).toBe(1)
@@ -936,14 +983,16 @@ test('missing-email lookups fail closed and honor free email caps', async () => 
 		['email_receives_per_day', planLimits.free.maxEmailReceivesPerDay],
 	] as const) {
 		const consume = () =>
-			consumeDailyEntitlement({
-				db,
-				env,
-				userId: ownerIdFromStored('user-1'),
-				email: null,
-				resource,
-				now,
-			})
+			runEdge(
+				consumeDailyEntitlement({
+					db,
+					env,
+					userId: ownerIdFromStored('user-1'),
+					email: null,
+					resource,
+					now,
+				}),
+			)
 		for (let index = 0; index < limit; index += 1) await consume()
 		expect(await readMeterDailyCount(env, 'user-1', resource, now)).toBe(limit)
 		expect((await expectLimitError(consume())).details).toMatchObject({
@@ -965,14 +1014,16 @@ test('requested units and getCurrent overrides are honored', async () => {
 		requested: number,
 		current: number,
 	) =>
-		assertWithinEntitlement({
-			db,
-			userId: ownerIdFromStored(userId),
-			email: plannedEmail,
-			resource,
-			requested,
-			getCurrent: async () => current,
-		})
+		runEdge(
+			assertWithinEntitlement({
+				db,
+				userId: ownerIdFromStored(userId),
+				email: plannedEmail,
+				resource,
+				requested,
+				getCurrent: async () => current,
+			}),
+		)
 
 	expect(
 		(await expectLimitError(check('email_message_bytes', 0, maxBytes + 1)))
@@ -980,12 +1031,14 @@ test('requested units and getCurrent overrides are honored', async () => {
 	).toMatchObject({ resource: 'email_message_bytes', limit: maxBytes })
 	await check('email_message_bytes', 0, maxBytes)
 	await expect(
-		assertWithinEntitlement({
-			db,
-			userId: ownerIdFromStored(userId),
-			email: plannedEmail,
-			resource: 'email_message_bytes',
-		}),
+		runEdge(
+			assertWithinEntitlement({
+				db,
+				userId: ownerIdFromStored(userId),
+				email: plannedEmail,
+				resource: 'email_message_bytes',
+			}),
+		),
 	).rejects.toThrow('pass getCurrent')
 
 	const savedPackageLimit = planLimits.standard.maxSavedPackages
@@ -1007,13 +1060,15 @@ test('storage bytes enforce for planned users and enforce finite max storage cap
 		const { env } = createInMemoryUserMeterEnv()
 		await initializeStorageBytes(env, userId, limit)
 		const denied = await expectLimitError(
-			assertWithinStorageBytesEntitlement({
-				db,
-				userId: ownerIdFromStored(userId),
-				email: plannedEmail,
-				requested: 1,
-				env,
-			}),
+			runEdge(
+				assertWithinStorageBytesEntitlement({
+					db,
+					userId: ownerIdFromStored(userId),
+					email: plannedEmail,
+					requested: 1,
+					env,
+				}),
+			),
 		)
 		expect(denied.details).toMatchObject({
 			code: 'entitlement_limit_exceeded',
@@ -1028,13 +1083,15 @@ test('storage bytes enforce for planned users and enforce finite max storage cap
 	const { db, userId, queries } = await createPlannedUserDb('pro')
 	const { env } = createInMemoryUserMeterEnv()
 	await initializeStorageBytes(env, userId, planLimits.pro.maxStorageBytes - 1)
-	await assertWithinStorageBytesEntitlement({
-		db,
-		userId: ownerIdFromStored(userId),
-		email: plannedEmail,
-		requested: 1,
-		env,
-	})
+	await runEdge(
+		assertWithinStorageBytesEntitlement({
+			db,
+			userId: ownerIdFromStored(userId),
+			email: plannedEmail,
+			requested: 1,
+			env,
+		}),
+	)
 	expect(queries.some(({ sql }) => sql.includes('SUM('))).toBe(false)
 })
 
@@ -1042,13 +1099,15 @@ test('storage byte reserve cold-bootstraps from physical bytes, converges concur
 	const proLimit = planLimits.pro.maxStorageBytes
 	const { db, userId } = await createPlannedUserDb('pro')
 	const reserve = (env: MeterEnv | undefined, requested: number) =>
-		assertWithinStorageBytesEntitlement({
-			db,
-			userId: ownerIdFromStored(userId),
-			email: plannedEmail,
-			requested,
-			env,
-		})
+		runEdge(
+			assertWithinStorageBytesEntitlement({
+				db,
+				userId: ownerIdFromStored(userId),
+				email: plannedEmail,
+				requested,
+				env,
+			}),
+		)
 
 	// Cold bootstrap seeds from physical (0 in this fixture); reserve lands
 	// on top: 0 + 5.
@@ -1102,13 +1161,15 @@ test('storage byte reserve cold-bootstraps existing payload before reserving', a
 		counts: { mcp_memories: existingBytes },
 	})
 	const { env } = createInMemoryUserMeterEnv()
-	await assertWithinStorageBytesEntitlement({
-		db: withPayload.db,
-		userId: ownerIdFromStored(userId),
-		email: plannedEmail,
-		requested: 50,
-		env,
-	})
+	await runEdge(
+		assertWithinStorageBytesEntitlement({
+			db: withPayload.db,
+			userId: ownerIdFromStored(userId),
+			email: plannedEmail,
+			requested: 50,
+			env,
+		}),
+	)
 	expect(
 		await userMeterRpc({
 			env,
@@ -1162,13 +1223,15 @@ test('storage byte reserve fails closed when the cold physical scan throws', asy
 	} as unknown as D1Database
 	const { env } = createInMemoryUserMeterEnv()
 	await expect(
-		assertWithinStorageBytesEntitlement({
-			db,
-			userId: ownerIdFromStored(userId),
-			email: plannedEmail,
-			requested: 50,
-			env,
-		}),
+		runEdge(
+			assertWithinStorageBytesEntitlement({
+				db,
+				userId: ownerIdFromStored(userId),
+				email: plannedEmail,
+				requested: 50,
+				env,
+			}),
+		),
 	).rejects.toThrow('injected physical scan failure')
 	expect(
 		await userMeterRpc({
@@ -1184,13 +1247,15 @@ test('storage byte reserve handles missing user (synthetic context) with free-pl
 	// a UserMeter storage row for a non-existent account.
 	const syntheticUserId = 'a'.repeat(64)
 	const reserve = (env: MeterEnv, requested: number) =>
-		assertWithinStorageBytesEntitlement({
-			db: createEntitlementsTestDb({ users: [] }).db,
-			userId: ownerIdFromStored(syntheticUserId),
-			email: null,
-			requested,
-			env,
-		})
+		runEdge(
+			assertWithinStorageBytesEntitlement({
+				db: createEntitlementsTestDb({ users: [] }).db,
+				userId: ownerIdFromStored(syntheticUserId),
+				email: null,
+				requested,
+				env,
+			}),
+		)
 
 	const { env } = createInMemoryUserMeterEnv()
 	await reserve(env, 1)
@@ -1220,13 +1285,15 @@ test('readCurrentEntitlementResourceUsage for storage_bytes reads UserMeter with
 	const usageEnv = meterEnv as EntitlementUsageEnv
 	const now = new Date()
 	const read = (readDb: D1Database, readUserId: string) =>
-		readCurrentEntitlementResourceUsage({
-			db: readDb,
-			env: usageEnv,
-			userId: ownerIdFromStored(readUserId),
-			resource: 'storage_bytes',
-			now,
-		})
+		runEdge(
+			readCurrentEntitlementResourceUsage({
+				db: readDb,
+				env: usageEnv,
+				userId: ownerIdFromStored(readUserId),
+				resource: 'storage_bytes',
+				now,
+			}),
+		)
 
 	// Cold owner with no fixture payload seeds to physical 0.
 	expect(await read(db, userId)).toBe(0)
@@ -1250,13 +1317,15 @@ test('readCurrentEntitlementResourceUsage for storage_bytes reads UserMeter with
 	const payloadUsageEnv = createInMemoryUserMeterEnv()
 		.env as unknown as EntitlementUsageEnv
 	expect(
-		await readCurrentEntitlementResourceUsage({
-			db: payloadDb,
-			env: payloadUsageEnv,
-			userId: ownerIdFromStored(payloadUserId),
-			resource: 'storage_bytes',
-			now,
-		}),
+		await runEdge(
+			readCurrentEntitlementResourceUsage({
+				db: payloadDb,
+				env: payloadUsageEnv,
+				userId: ownerIdFromStored(payloadUserId),
+				resource: 'storage_bytes',
+				now,
+			}),
+		),
 	).toBe(2_500)
 
 	const missingUserId = testStableUserIdFromEmail('missing@example.com')
@@ -1284,12 +1353,14 @@ test('entitlement enforcement stops when a stored plan violates the schema contr
 			counts: { jobs: planLimits.max.maxScheduledJobs },
 		})
 		await expect(
-			assertWithinEntitlement({
-				db,
-				userId: ownerIdFromStored(userId),
-				email,
-				resource: 'scheduled_jobs',
-			}),
+			runEdge(
+				assertWithinEntitlement({
+					db,
+					userId: ownerIdFromStored(userId),
+					email,
+					resource: 'scheduled_jobs',
+				}),
+			),
 		).rejects.toThrow('Stored plan is not a registered plan name.')
 		expect(queries.some((query) => query.sql.includes('FROM jobs'))).toBe(false)
 	}
@@ -1316,7 +1387,9 @@ test('getUserPlan resolves effective plan from manual plan and stripe_plan', asy
 	const resolved = []
 	for (const user of users) {
 		resolved.push(
-			await getUserPlan(db, { userId: user.stable_user_id, email: user.email }),
+			await runEdge(
+				getUserPlan(db, { userId: user.stable_user_id, email: user.email }),
+			),
 		)
 	}
 	expect(resolved).toEqual(cases.map(([, , expected]) => expected))
@@ -1351,22 +1424,26 @@ test('continuous legacy Standard keeps old execute ceiling; new and resubscribed
 		email: user.email,
 	})
 	const check = (user: TestUser, requested: number, current: number) =>
-		assertWithinEntitlement({
-			db,
-			...context(user),
-			resource: 'execute_unique_workers_per_day',
-			requested,
-			getCurrent: async () => current,
-		})
+		runEdge(
+			assertWithinEntitlement({
+				db,
+				...context(user),
+				resource: 'execute_unique_workers_per_day',
+				requested,
+				getCurrent: async () => current,
+			}),
+		)
 
-	expect(await getUserEntitlement(db, context(legacy!))).toEqual({
+	expect(await runEdge(getUserEntitlement(db, context(legacy!)))).toEqual({
 		plan: 'standard',
 		ladder: 'legacy',
 		creditWallet: 'none',
 		seats: 1,
 		limitOverrides: [],
 	})
-	expect(await getCachedUserEntitlement(db, context(publicUser!))).toEqual({
+	expect(
+		await runEdge(getCachedUserEntitlement(db, context(publicUser!))),
+	).toEqual({
 		plan: 'standard',
 		ladder: 'public',
 		creditWallet: 'none',
@@ -1414,14 +1491,16 @@ test('legacy Pro and manual Pro grants keep pre-cut scheduled-job ceilings', asy
 
 	for (const user of users) {
 		const check = (current: number) =>
-			assertWithinEntitlement({
-				db,
-				userId: ownerIdFromStored(user.stable_user_id),
-				email: user.email,
-				resource: 'scheduled_jobs',
-				requested: 1,
-				getCurrent: async () => current,
-			})
+			runEdge(
+				assertWithinEntitlement({
+					db,
+					userId: ownerIdFromStored(user.stable_user_id),
+					email: user.email,
+					resource: 'scheduled_jobs',
+					requested: 1,
+					getCurrent: async () => current,
+				}),
+			)
 		await expect(check(publicLimit)).resolves.toBeUndefined()
 		await expect(check(legacyLimit)).rejects.toMatchObject({
 			details: { plan: 'pro', limit: legacyLimit },

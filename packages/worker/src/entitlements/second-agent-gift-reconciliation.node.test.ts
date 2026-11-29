@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { evaluateSecondAgentStandardGift } from './second-agent-standard-gift.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -81,25 +82,29 @@ test('bounded sweep continues beyond a failed person, wraps, and repairs missed 
 	const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
 	try {
 		expect(
-			await reconcileSecondAgentStandardGifts({ env: f.env, now }),
+			await runEdge(reconcileSecondAgentStandardGifts({ env: f.env, now })),
 		).toEqual({ scanned: 8, granted: 7, failed: 1, invoiceCredits: null })
 		expect(f.cursor.get(secondAgentGiftCursorKey)).toBe('person-7')
 		expect(f.gift('person-0')?.granted).toBeNull()
 		const original = f.gift('person-1')
 		expect(
-			await reconcileSecondAgentStandardGifts({ env: f.env, now }),
+			await runEdge(reconcileSecondAgentStandardGifts({ env: f.env, now })),
 		).toEqual({ scanned: 2, granted: 2, failed: 0, invoiceCredits: null })
 		expect(f.cursor.get(secondAgentGiftCursorKey)).toBe('')
 		f.failures.clear()
 		const later = new Date(now.getTime() + 86_400_000)
 		expect(
-			await reconcileSecondAgentStandardGifts({ env: f.env, now: later }),
+			await runEdge(
+				reconcileSecondAgentStandardGifts({ env: f.env, now: later }),
+			),
 		).toEqual({ scanned: 1, granted: 1, failed: 0, invoiceCredits: null })
 		expect(f.gift('person-0')?.granted).toBe(later.toISOString())
 		// A stale KV cursor/replayed tick cannot extend a gift already in D1.
 		f.cursor.set(secondAgentGiftCursorKey, '')
 		expect(
-			await reconcileSecondAgentStandardGifts({ env: f.env, now: later }),
+			await runEdge(
+				reconcileSecondAgentStandardGifts({ env: f.env, now: later }),
+			),
 		).toEqual({ scanned: 0, granted: 0, failed: 0, invoiceCredits: null })
 		expect(f.gift('person-1')).toEqual(original)
 	} finally {
@@ -129,7 +134,7 @@ test('website onboarding reads eligible people without granting, and the sweep e
 		expect(data.secondAgentStandardGift.received).toBe(false)
 		expect(f.gift('eligible')?.granted).toBeNull()
 		expect(
-			await reconcileSecondAgentStandardGifts({ env: f.env, now }),
+			await runEdge(reconcileSecondAgentStandardGifts({ env: f.env, now })),
 		).toEqual({ scanned: 1, granted: 1, failed: 0, invoiceCredits: null })
 		expect(f.gift('eligible')?.granted).toBe(now.toISOString())
 		expect(f.gift('deleted-person')?.granted).toBeNull()
@@ -158,7 +163,7 @@ test('deletion starting during grant listing prevents the gift write', async () 
 			return list(personId)
 		})
 		expect(
-			await reconcileSecondAgentStandardGifts({ env: f.env, now }),
+			await runEdge(reconcileSecondAgentStandardGifts({ env: f.env, now })),
 		).toEqual({ scanned: 2, granted: 0, failed: 0, invoiceCredits: null })
 		expect(f.gift('deleting-person')?.granted).toBeNull()
 		expect(f.gift('deleting-org')?.granted).toBeNull()
@@ -184,12 +189,14 @@ test('personal org remapping between evaluation and write cannot grant the old o
 			return prepare(sql)
 		})
 		expect(
-			await evaluateSecondAgentStandardGift({
-				db: f.db,
-				stableUserId: 'remapped',
-				ecosystemCount: 2,
-				now,
-			}),
+			await runEdge(
+				evaluateSecondAgentStandardGift({
+					db: f.db,
+					stableUserId: 'remapped',
+					ecosystemCount: 2,
+					now,
+				}),
+			),
 		).toEqual({ outcome: 'no_user' })
 		expect(f.gift('remapped')?.granted).toBeNull()
 		expect(
@@ -218,12 +225,12 @@ test('a person that kills the tick mid-listing is skipped next tick instead of r
 			}
 			return list(personId)
 		})
-		void reconcileSecondAgentStandardGifts({ env: f.env, now })
+		void runEdge(reconcileSecondAgentStandardGifts({ env: f.env, now }))
 		await vi.waitFor(() => expect(hung).toBe(true))
 		expect(f.cursor.get(secondAgentGiftCursorKey)).toBe('person-3')
 		f.helpers.listUserGrants.mockClear()
 		expect(
-			await reconcileSecondAgentStandardGifts({ env: f.env, now }),
+			await runEdge(reconcileSecondAgentStandardGifts({ env: f.env, now })),
 		).toEqual({ scanned: 6, granted: 6, failed: 0, invoiceCredits: null })
 		const listed = f.helpers.listUserGrants.mock.calls.map(([id]) => id)
 		expect(listed).toEqual([4, 5, 6, 7, 8, 9].map((i) => `person-${i}`))
@@ -255,7 +262,7 @@ test('ecosystems are counted across every grant page', async () => {
 			},
 		)
 		expect(
-			await reconcileSecondAgentStandardGifts({ env: f.env, now }),
+			await runEdge(reconcileSecondAgentStandardGifts({ env: f.env, now })),
 		).toEqual({ scanned: 1, granted: 1, failed: 0, invoiceCredits: null })
 		expect(f.helpers.listUserGrants).toHaveBeenCalledTimes(5)
 		expect(f.helpers.lookupClient).toHaveBeenCalledTimes(2)

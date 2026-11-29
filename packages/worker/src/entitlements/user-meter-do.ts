@@ -1,3 +1,13 @@
+// effect-edge: UserMeter Durable Object RPC and input-gate callbacks return Promises
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import {
@@ -554,15 +564,14 @@ function encodeExportCursor(cursor: ExportCursor) {
 }
 
 function decodeExportCursor(startAfter: string): ExportCursor | null {
-	try {
-		const parsed = JSON.parse(startAfter) as unknown
-		if (!Array.isArray(parsed) || parsed.length !== 2) return null
-		const [day, resource] = parsed
-		if (typeof day !== 'string' || typeof resource !== 'string') return null
-		return { day, resource }
-	} catch {
-		return null
-	}
+	const { value: parsed } = Result.getOrElse(
+		Result.try(() => ({ value: JSON.parse(startAfter) as unknown })),
+		() => ({ value: null }),
+	)
+	if (!Array.isArray(parsed) || parsed.length !== 2) return null
+	const [day, resource] = parsed
+	if (typeof day !== 'string' || typeof resource !== 'string') return null
+	return { day, resource }
 }
 
 function encodeWriteLeaseCursor(cursor: WriteLeaseExportCursor) {
@@ -572,17 +581,16 @@ function encodeWriteLeaseCursor(cursor: WriteLeaseExportCursor) {
 function decodeWriteLeaseCursor(
 	startAfter: string,
 ): WriteLeaseExportCursor | null {
-	try {
-		const parsed = JSON.parse(startAfter) as unknown
-		if (!Array.isArray(parsed) || parsed.length !== 2) return null
-		const [acquiredAt, token] = parsed
-		if (typeof acquiredAt !== 'string' || typeof token !== 'string') {
-			return null
-		}
-		return { acquiredAt, token }
-	} catch {
+	const { value: parsed } = Result.getOrElse(
+		Result.try(() => ({ value: JSON.parse(startAfter) as unknown })),
+		() => ({ value: null }),
+	)
+	if (!Array.isArray(parsed) || parsed.length !== 2) return null
+	const [acquiredAt, token] = parsed
+	if (typeof acquiredAt !== 'string' || typeof token !== 'string') {
 		return null
 	}
+	return { acquiredAt, token }
 }
 
 function normalizePageSize(pageSize: number | undefined) {
@@ -607,29 +615,51 @@ function readyState(count: number, revision: number): UserMeterReadyState {
 class UserMeterBase extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
-		this.ctx.blockConcurrencyWhile(async () => {
-			this.initializeSchema()
-		})
+		this.ctx.blockConcurrencyWhile(() =>
+			runEdge(
+				Effect.gen({ self: this }, function* () {
+					this.initializeSchema(yield* Clock.currentTimeMillis)
+				}),
+			),
+		)
 	}
 
-	async getRecoveryBookmark(input: {
+	getRecoveryBookmark(input: {
 		timestampMs: number
 	}): Promise<{ bookmark: string }> {
-		return await getRecoveryBookmark(this.ctx, input, {
-			environment: this.env,
-		})
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{ bookmark: string },
+				unknown
+			> {
+				return yield* legacy('user-meter-do.getRecoveryBookmark', () =>
+					getRecoveryBookmark(this.ctx, input, {
+						environment: this.env,
+					}),
+				)
+			}),
+		)
 	}
 
-	async restoreToBookmark(input: {
+	restoreToBookmark(input: {
 		bookmark: string
 	}): Promise<{ undoBookmark: string }> {
-		return await restoreToBookmark(this.ctx, input, {
-			objectKind: 'user-meter',
-			environment: this.env,
-		})
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{ undoBookmark: string },
+				unknown
+			> {
+				return yield* legacy('user-meter-do.restoreToBookmark', () =>
+					restoreToBookmark(this.ctx, input, {
+						objectKind: 'user-meter',
+						environment: this.env,
+					}),
+				)
+			}),
+		)
 	}
 
-	private initializeSchema() {
+	private initializeSchema(nowMs: number) {
 		this.ctx.storage.sql.exec(`
 			CREATE TABLE IF NOT EXISTS user_meter_meta (
 				key TEXT PRIMARY KEY NOT NULL,
@@ -658,13 +688,11 @@ class UserMeterBase extends DurableObject<Env> {
 			)
 		`)
 		if (version === 1) {
-			try {
+			Result.try(() =>
 				this.ctx.storage.sql.exec(
 					`ALTER TABLE daily_counters ADD COLUMN revision INTEGER NOT NULL DEFAULT 0`,
-				)
-			} catch {
-				// Column already present on a partially migrated object.
-			}
+				),
+			)
 		}
 		this.ctx.storage.sql.exec(
 			`CREATE INDEX IF NOT EXISTS idx_daily_counters_day
@@ -724,14 +752,12 @@ class UserMeterBase extends DurableObject<Env> {
 			)
 		`)
 		if (version != null && version < 7) {
-			try {
+			Result.try(() =>
 				this.ctx.storage.sql.exec(
 					`ALTER TABLE account_write_leases
 					ADD COLUMN pending_repair_id TEXT`,
-				)
-			} catch {
-				// Column already present on a partially migrated object.
-			}
+				),
+			)
 		}
 		if (version === 7) {
 			// Some warm v7 objects retain an ignored `authority` column and
@@ -765,17 +791,15 @@ class UserMeterBase extends DurableObject<Env> {
 		}
 		if (version != null && version < 16) {
 			// After the v7 rebuild, which recreates the table without this column.
-			try {
+			Result.try(() =>
 				this.ctx.storage.sql.exec(
 					`ALTER TABLE account_write_leases ADD COLUMN expires_at TEXT`,
-				)
-			} catch {
-				// Column already present on a partially migrated object.
-			}
+				),
+			)
 			this.ctx.storage.sql.exec(
 				`UPDATE account_write_leases SET expires_at = ?
 				WHERE expires_at IS NULL`,
-				new Date(Date.now() + legacyWriteLeaseGraceMs).toISOString(),
+				new Date(nowMs + legacyWriteLeaseGraceMs).toISOString(),
 			)
 		}
 		this.ctx.storage.sql.exec(
@@ -967,38 +991,51 @@ class UserMeterBase extends DurableObject<Env> {
 	}
 
 	/** Cold-key seed at zero; INSERT OR IGNORE is concurrency-safe. */
-	async initialize(input: {
+	initialize(input: {
 		resource: string
 		day: string
 		count: number
 		updatedAt: string
 	}): Promise<UserMeterInitializeResult> {
-		const resource = assertDailyResource(input.resource)
-		const day = assertUtcDayKey(input.day)
-		const now = new Date(input.updatedAt)
-		this.deleteStaleCounters(Number.isNaN(now.valueOf()) ? new Date() : now)
-		const count = Math.max(0, Math.trunc(Number(input.count) || 0))
-		const cursor = this.ctx.storage.sql.exec(
-			`INSERT INTO daily_counters (resource, day, count, revision, updated_at)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterInitializeResult,
+				unknown
+			> {
+				const resource = assertDailyResource(input.resource)
+				const day = assertUtcDayKey(input.day)
+				const now = new Date(input.updatedAt)
+				this.deleteStaleCounters(
+					Number.isNaN(now.valueOf())
+						? new Date(yield* Clock.currentTimeMillis)
+						: now,
+				)
+				const count = Math.max(0, Math.trunc(Number(input.count) || 0))
+				const cursor = this.ctx.storage.sql.exec(
+					`INSERT INTO daily_counters (resource, day, count, revision, updated_at)
 			VALUES (?, ?, ?, 1, ?)
 			ON CONFLICT(resource, day) DO NOTHING`,
-			resource,
-			day,
-			count,
-			input.updatedAt,
+					resource,
+					day,
+					count,
+					input.updatedAt,
+				)
+				const created = cursor.rowsWritten > 0
+				const row = this.readRow(resource, day)
+				if (!row) {
+					return yield* Effect.fail(
+						new Error(
+							'UserMeter initialize failed to materialize a counter row.',
+						),
+					)
+				}
+				return { ...readyState(row.count, row.revision), created }
+			}),
 		)
-		const created = cursor.rowsWritten > 0
-		const row = this.readRow(resource, day)
-		if (!row) {
-			throw new Error(
-				'UserMeter initialize failed to materialize a counter row.',
-			)
-		}
-		return { ...readyState(row.count, row.revision), created }
 	}
 
 	/** Check-and-increment one unit; missing keys return `needs_bootstrap`. */
-	async consume(input: {
+	consume(input: {
 		resource: string
 		day: string
 		limit: number
@@ -1006,44 +1043,62 @@ class UserMeterBase extends DurableObject<Env> {
 		weekStart?: string
 		weekLimit?: number | null
 	}): Promise<UserMeterConsumeResult> {
-		const resource = assertDailyResource(input.resource)
-		const day = assertUtcDayKey(input.day)
-		const now = new Date(input.updatedAt)
-		this.deleteStaleCounters(Number.isNaN(now.valueOf()) ? new Date() : now)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterConsumeResult,
+				unknown
+			> {
+				const resource = assertDailyResource(input.resource)
+				const day = assertUtcDayKey(input.day)
+				const now = new Date(input.updatedAt)
+				this.deleteStaleCounters(
+					Number.isNaN(now.valueOf())
+						? new Date(yield* Clock.currentTimeMillis)
+						: now,
+				)
 
-		const existing = this.readRow(resource, day)
-		if (!existing) {
-			return { outcome: 'needs_bootstrap' }
-		}
+				const existing = this.readRow(resource, day)
+				if (!existing) {
+					return { outcome: 'needs_bootstrap' }
+				}
 
-		const window = this.checkDailyWindows({ ...input, resource, day, existing })
-		if (window.deniedWindow) {
-			return {
-				...readyState(existing.count, existing.revision),
-				consumed: false,
-				deniedWindow: window.deniedWindow,
-				weekCount: window.weekCount,
-			}
-		}
+				const window = this.checkDailyWindows({
+					...input,
+					resource,
+					day,
+					existing,
+				})
+				if (window.deniedWindow) {
+					return {
+						...readyState(existing.count, existing.revision),
+						consumed: false,
+						deniedWindow: window.deniedWindow,
+						weekCount: window.weekCount,
+					}
+				}
 
-		const nextCount = existing.count + 1
-		const nextRevision = existing.revision + 1
-		this.incrementCounterRow({
-			resource,
-			day,
-			existing,
-			updatedAt: input.updatedAt,
-		})
-		const row = this.readRow(resource, day)
-		if (!row) {
-			throw new Error('UserMeter consume lost the counter row.')
-		}
-		return {
-			...readyState(row.count, row.revision),
-			consumed: row.count === nextCount && row.revision === nextRevision,
-			weekCount:
-				window.weekCount === undefined ? undefined : window.weekCount + 1,
-		}
+				const nextCount = existing.count + 1
+				const nextRevision = existing.revision + 1
+				this.incrementCounterRow({
+					resource,
+					day,
+					existing,
+					updatedAt: input.updatedAt,
+				})
+				const row = this.readRow(resource, day)
+				if (!row) {
+					return yield* Effect.fail(
+						new Error('UserMeter consume lost the counter row.'),
+					)
+				}
+				return {
+					...readyState(row.count, row.revision),
+					consumed: row.count === nextCount && row.revision === nextRevision,
+					weekCount:
+						window.weekCount === undefined ? undefined : window.weekCount + 1,
+				}
+			}),
+		)
 	}
 
 	/**
@@ -1053,7 +1108,7 @@ class UserMeterBase extends DurableObject<Env> {
 	 * unclaimed, so a later retry after the window resets still counts. The
 	 * counter increment and the claim insert commit together.
 	 */
-	async claimDynamicWorkerDayWithinLimit(input: {
+	claimDynamicWorkerDayWithinLimit(input: {
 		workerId: string
 		resource: string
 		day: string
@@ -1062,84 +1117,99 @@ class UserMeterBase extends DurableObject<Env> {
 		weekStart?: string
 		weekLimit?: number | null
 	}): Promise<UserMeterWorkerDayConsumeResult> {
-		const workerId = assertDynamicWorkerId(input.workerId)
-		const resource = assertDailyResource(input.resource)
-		const day = assertUtcDayKey(input.day)
-		const now = new Date(input.createdAt)
-		this.deleteStaleCounters(Number.isNaN(now.valueOf()) ? new Date() : now)
-
-		const existing = this.readRow(resource, day)
-		const alreadyClaimed =
-			this.ctx.storage.sql
-				.exec(
-					`SELECT 1 FROM dynamic_worker_days WHERE day = ? AND worker_id = ?`,
-					day,
-					workerId,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterWorkerDayConsumeResult,
+				unknown
+			> {
+				const workerId = assertDynamicWorkerId(input.workerId)
+				const resource = assertDailyResource(input.resource)
+				const day = assertUtcDayKey(input.day)
+				const now = new Date(input.createdAt)
+				this.deleteStaleCounters(
+					Number.isNaN(now.valueOf())
+						? new Date(yield* Clock.currentTimeMillis)
+						: now,
 				)
-				.toArray().length > 0
-		if (alreadyClaimed) {
-			const weekStart = input.weekStart
-				? assertUtcDayKey(input.weekStart)
-				: null
-			return {
-				...readyState(existing?.count ?? 0, existing?.revision ?? 0),
-				created: false,
-				consumed: false,
-				weekCount: weekStart
-					? this.sumRange(resource, weekStart, day)
-					: undefined,
-			}
-		}
-		if (!existing) {
-			return { outcome: 'needs_bootstrap' }
-		}
 
-		const window = this.checkDailyWindows({
-			...input,
-			resource,
-			day,
-			existing,
-		})
-		if (window.deniedWindow) {
-			return {
-				...readyState(existing.count, existing.revision),
-				created: false,
-				consumed: false,
-				deniedWindow: window.deniedWindow,
-				weekCount: window.weekCount,
-			}
-		}
+				const existing = this.readRow(resource, day)
+				const alreadyClaimed =
+					this.ctx.storage.sql
+						.exec(
+							`SELECT 1 FROM dynamic_worker_days WHERE day = ? AND worker_id = ?`,
+							day,
+							workerId,
+						)
+						.toArray().length > 0
+				if (alreadyClaimed) {
+					const weekStart = input.weekStart
+						? assertUtcDayKey(input.weekStart)
+						: null
+					return {
+						...readyState(existing?.count ?? 0, existing?.revision ?? 0),
+						created: false,
+						consumed: false,
+						weekCount: weekStart
+							? this.sumRange(resource, weekStart, day)
+							: undefined,
+					}
+				}
+				if (!existing) {
+					return { outcome: 'needs_bootstrap' }
+				}
 
-		this.ctx.storage.transactionSync(() => {
-			const counted = this.incrementCounterRow({
-				resource,
-				day,
-				existing,
-				updatedAt: input.createdAt,
-			})
-			// Throwing rolls back the claim so a worker is never free-loaded.
-			if (counted < 1) {
-				throw new Error('UserMeter worker-day consume lost the revision race.')
-			}
-			this.ctx.storage.sql.exec(
-				`INSERT INTO dynamic_worker_days (worker_id, day, created_at)
+				const window = this.checkDailyWindows({
+					...input,
+					resource,
+					day,
+					existing,
+				})
+				if (window.deniedWindow) {
+					return {
+						...readyState(existing.count, existing.revision),
+						created: false,
+						consumed: false,
+						deniedWindow: window.deniedWindow,
+						weekCount: window.weekCount,
+					}
+				}
+
+				this.ctx.storage.transactionSync(() => {
+					const counted = this.incrementCounterRow({
+						resource,
+						day,
+						existing,
+						updatedAt: input.createdAt,
+					})
+					// Throwing rolls back the claim so a worker is never free-loaded.
+					if (counted < 1) {
+						throw new Error(
+							'UserMeter worker-day consume lost the revision race.',
+						)
+					}
+					this.ctx.storage.sql.exec(
+						`INSERT INTO dynamic_worker_days (worker_id, day, created_at)
 				VALUES (?, ?, ?)`,
-				workerId,
-				day,
-				input.createdAt,
-			)
-		})
-		const row = this.readRow(resource, day)
-		if (!row) {
-			throw new Error('UserMeter worker-day consume lost the counter row.')
-		}
-		return {
-			...readyState(row.count, row.revision),
-			created: true,
-			consumed: true,
-			weekCount:
-				window.weekCount === undefined ? undefined : window.weekCount + 1,
-		}
+						workerId,
+						day,
+						input.createdAt,
+					)
+				})
+				const row = this.readRow(resource, day)
+				if (!row) {
+					return yield* Effect.fail(
+						new Error('UserMeter worker-day consume lost the counter row.'),
+					)
+				}
+				return {
+					...readyState(row.count, row.revision),
+					created: true,
+					consumed: true,
+					weekCount:
+						window.weekCount === undefined ? undefined : window.weekCount + 1,
+				}
+			}),
+		)
 	}
 
 	/**
@@ -1148,46 +1218,50 @@ class UserMeterBase extends DurableObject<Env> {
 	 * over, which only ever admits more, so these stay safety nets rather
 	 * than billed counters. A refused call is not counted in either window.
 	 */
-	async admitExecuteCall(input: {
+	admitExecuteCall(input: {
 		nowMs: number
 		limitPerMinute: number
 		repeat?: ExecuteRepeatInput
 		/** Denial-of-wallet ceilings checked first and counted only on admit. */
 		walletGuard?: { checks: Array<WalletGuardCheck> }
 	}): Promise<UserMeterExecuteAdmissionResult> {
-		if (input.walletGuard) {
-			const guard = this.admitWalletGuardSync({
-				nowMs: input.nowMs,
-				checks: input.walletGuard.checks,
-				mode: 'check',
-			})
-			if (!guard.admitted) {
-				const { admitted, ...refusal } = guard
-				return { admitted, reason: 'wallet_guard', ...refusal }
-			}
-		}
-		const result = admitExecuteCallInWindows({
-			nowMs: input.nowMs,
-			limitPerMinute: input.limitPerMinute,
-			repeat: input.repeat,
-			minuteWindow: this.executeCallMinute,
-			repeatWindow: this.executeRepeatWindow,
-		})
-		if (result.admitted) {
-			if (input.walletGuard) {
-				this.admitWalletGuardSync({
+		return runEdge(
+			Effect.sync<UserMeterExecuteAdmissionResult>(() => {
+				if (input.walletGuard) {
+					const guard = this.admitWalletGuardSync({
+						nowMs: input.nowMs,
+						checks: input.walletGuard.checks,
+						mode: 'check',
+					})
+					if (!guard.admitted) {
+						const { admitted, ...refusal } = guard
+						return { admitted, reason: 'wallet_guard', ...refusal }
+					}
+				}
+				const result = admitExecuteCallInWindows({
 					nowMs: input.nowMs,
-					checks: input.walletGuard.checks,
-					mode: 'record',
+					limitPerMinute: input.limitPerMinute,
+					repeat: input.repeat,
+					minuteWindow: this.executeCallMinute,
+					repeatWindow: this.executeRepeatWindow,
 				})
-			}
-			this.ctx.storage.sql.exec(
-				`INSERT INTO execute_call_days (day, count) VALUES (?, 1)
+				if (result.admitted) {
+					if (input.walletGuard) {
+						this.admitWalletGuardSync({
+							nowMs: input.nowMs,
+							checks: input.walletGuard.checks,
+							mode: 'record',
+						})
+					}
+					this.ctx.storage.sql.exec(
+						`INSERT INTO execute_call_days (day, count) VALUES (?, 1)
 				ON CONFLICT(day) DO UPDATE SET count = count + 1`,
-				utcDayKey(new Date(input.nowMs)),
-			)
-		}
-		return result
+						utcDayKey(new Date(input.nowMs)),
+					)
+				}
+				return result
+			}),
+		)
 	}
 
 	/**
@@ -1195,13 +1269,17 @@ class UserMeterBase extends DurableObject<Env> {
 	 * window, or refuse it without counting. Persisted, so a daily ceiling
 	 * survives eviction and deploys.
 	 */
-	async admitWalletGuard(input: {
+	admitWalletGuard(input: {
 		nowMs: number
 		checks: Array<WalletGuardCheck>
 		mode?: WalletGuardMode
 	}): Promise<WalletGuardAdmission> {
-		return this.ctx.storage.transactionSync(() =>
-			this.admitWalletGuardSync(input),
+		return runEdge(
+			Effect.sync<WalletGuardAdmission>(() => {
+				return this.ctx.storage.transactionSync(() =>
+					this.admitWalletGuardSync(input),
+				)
+			}),
 		)
 	}
 
@@ -1307,35 +1385,61 @@ class UserMeterBase extends DurableObject<Env> {
 	 * Sum daily counts for `resource` from `startDay` through `endDay`
 	 * inclusive. Missing days count as zero.
 	 */
-	async readRange(input: {
+	readRange(input: {
 		resource: string
 		startDay: string
 		endDay: string
 		now?: string
 	}): Promise<{ outcome: 'ready'; count: number }> {
-		const resource = assertDailyResource(input.resource)
-		const startDay = assertUtcDayKey(input.startDay)
-		const endDay = assertUtcDayKey(input.endDay)
-		const now = input.now ? new Date(input.now) : new Date()
-		this.deleteStaleCounters(Number.isNaN(now.valueOf()) ? new Date() : now)
-		return {
-			outcome: 'ready',
-			count: this.sumRange(resource, startDay, endDay),
-		}
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{ outcome: 'ready'; count: number },
+				unknown
+			> {
+				const resource = assertDailyResource(input.resource)
+				const startDay = assertUtcDayKey(input.startDay)
+				const endDay = assertUtcDayKey(input.endDay)
+				const now = input.now
+					? new Date(input.now)
+					: new Date(yield* Clock.currentTimeMillis)
+				this.deleteStaleCounters(
+					Number.isNaN(now.valueOf())
+						? new Date(yield* Clock.currentTimeMillis)
+						: now,
+				)
+				return {
+					outcome: 'ready',
+					count: this.sumRange(resource, startDay, endDay),
+				}
+			}),
+		)
 	}
 
-	async read(input: {
+	read(input: {
 		resource: string
 		day: string
 		now?: string
 	}): Promise<UserMeterReadResult> {
-		const resource = assertDailyResource(input.resource)
-		const day = assertUtcDayKey(input.day)
-		const now = input.now ? new Date(input.now) : new Date()
-		this.deleteStaleCounters(Number.isNaN(now.valueOf()) ? new Date() : now)
-		const row = this.readRow(resource, day)
-		if (!row) return { outcome: 'needs_bootstrap' }
-		return readyState(row.count, row.revision)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterReadResult,
+				unknown
+			> {
+				const resource = assertDailyResource(input.resource)
+				const day = assertUtcDayKey(input.day)
+				const now = input.now
+					? new Date(input.now)
+					: new Date(yield* Clock.currentTimeMillis)
+				this.deleteStaleCounters(
+					Number.isNaN(now.valueOf())
+						? new Date(yield* Clock.currentTimeMillis)
+						: now,
+				)
+				const row = this.readRow(resource, day)
+				if (!row) return { outcome: 'needs_bootstrap' }
+				return readyState(row.count, row.revision)
+			}),
+		)
 	}
 
 	/**
@@ -1345,7 +1449,7 @@ class UserMeterBase extends DurableObject<Env> {
 	 * `needs_bootstrap` so callers can cold-init the same way as {@link read}
 	 * / {@link readStorageBytes}; this method does not write.
 	 */
-	async readUsageSnapshot(input: {
+	readUsageSnapshot(input: {
 		day: string
 		weekStart: string
 		dailyResources: ReadonlyArray<string>
@@ -1353,46 +1457,61 @@ class UserMeterBase extends DurableObject<Env> {
 		includeStorageBytes?: boolean
 		now?: string
 	}): Promise<UserMeterUsageSnapshotResult> {
-		const day = assertUtcDayKey(input.day)
-		const weekStart = assertUtcDayKey(input.weekStart)
-		if (weekStart > day) {
-			throw new Error(
-				`UserMeter readUsageSnapshot weekStart ${JSON.stringify(weekStart)} is after day ${JSON.stringify(day)}.`,
-			)
-		}
-		const now = input.now ? new Date(input.now) : new Date()
-		this.deleteStaleCounters(Number.isNaN(now.valueOf()) ? new Date() : now)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterUsageSnapshotResult,
+				unknown
+			> {
+				const day = assertUtcDayKey(input.day)
+				const weekStart = assertUtcDayKey(input.weekStart)
+				if (weekStart > day) {
+					return yield* Effect.fail(
+						new Error(
+							`UserMeter readUsageSnapshot weekStart ${JSON.stringify(weekStart)} is after day ${JSON.stringify(day)}.`,
+						),
+					)
+				}
+				const now = input.now
+					? new Date(input.now)
+					: new Date(yield* Clock.currentTimeMillis)
+				this.deleteStaleCounters(
+					Number.isNaN(now.valueOf())
+						? new Date(yield* Clock.currentTimeMillis)
+						: now,
+				)
 
-		const daily: Array<UserMeterUsageSnapshotDailyEntry> = []
-		for (const raw of input.dailyResources) {
-			const resource = assertDailyResource(raw)
-			const row = this.readRow(resource, day)
-			daily.push(
-				row
-					? { resource, ...readyState(row.count, row.revision) }
-					: { resource, outcome: 'needs_bootstrap' },
-			)
-		}
+				const daily: Array<UserMeterUsageSnapshotDailyEntry> = []
+				for (const raw of input.dailyResources) {
+					const resource = assertDailyResource(raw)
+					const row = this.readRow(resource, day)
+					daily.push(
+						row
+							? { resource, ...readyState(row.count, row.revision) }
+							: { resource, outcome: 'needs_bootstrap' },
+					)
+				}
 
-		const weekly: Array<UserMeterUsageSnapshotWeeklyEntry> = []
-		for (const raw of input.weeklyResources) {
-			const resource = assertDailyResource(raw)
-			weekly.push({
-				resource,
-				outcome: 'ready',
-				count: this.sumRange(resource, weekStart, day),
-			})
-		}
+				const weekly: Array<UserMeterUsageSnapshotWeeklyEntry> = []
+				for (const raw of input.weeklyResources) {
+					const resource = assertDailyResource(raw)
+					weekly.push({
+						resource,
+						outcome: 'ready',
+						count: this.sumRange(resource, weekStart, day),
+					})
+				}
 
-		const storageBytes = input.includeStorageBytes
-			? (() => {
-					const row = this.readStorageRow()
-					if (!row) return { outcome: 'needs_bootstrap' as const }
-					return this.storageReadyState(row.bytes, row.revision)
-				})()
-			: null
+				const storageBytes = input.includeStorageBytes
+					? (() => {
+							const row = this.readStorageRow()
+							if (!row) return { outcome: 'needs_bootstrap' as const }
+							return this.storageReadyState(row.bytes, row.revision)
+						})()
+					: null
 
-		return { daily, weekly, storageBytes }
+				return { daily, weekly, storageBytes }
+			}),
+		)
 	}
 
 	/**
@@ -1401,182 +1520,208 @@ class UserMeterBase extends DurableObject<Env> {
 	 * once. Does not write counters or bootstrap missing keys — callers treat
 	 * absent days/resources as zero.
 	 */
-	async readDailyTrend(input?: {
-		now?: string
-	}): Promise<UserMeterDailyTrendResult> {
-		const now = input?.now ? new Date(input.now) : new Date()
-		const safeNow = Number.isNaN(now.valueOf()) ? new Date() : now
-		this.deleteStaleCounters(safeNow)
-		const endDay = utcDayKey(safeNow)
-		const startDay = retentionCutoffDay(safeNow)
+	readDailyTrend(input?: { now?: string }): Promise<UserMeterDailyTrendResult> {
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterDailyTrendResult,
+				unknown
+			> {
+				const now = input?.now
+					? new Date(input.now)
+					: new Date(yield* Clock.currentTimeMillis)
+				const safeNow = Number.isNaN(now.valueOf())
+					? new Date(yield* Clock.currentTimeMillis)
+					: now
+				this.deleteStaleCounters(safeNow)
+				const endDay = utcDayKey(safeNow)
+				const startDay = retentionCutoffDay(safeNow)
 
-		const counterRows = this.ctx.storage.sql
-			.exec<{
-				resource: string
-				day: string
-				count: number
-			}>(
-				`SELECT resource, day, count
+				const counterRows = this.ctx.storage.sql
+					.exec<{
+						resource: string
+						day: string
+						count: number
+					}>(
+						`SELECT resource, day, count
 				FROM daily_counters
 				WHERE day >= ? AND day <= ?
 				ORDER BY day ASC, resource ASC`,
-				startDay,
-				endDay,
-			)
-			.toArray()
+						startDay,
+						endDay,
+					)
+					.toArray()
 
-		const counters: Array<UserMeterDailyTrendCounterRow> = []
-		for (const row of counterRows) {
-			const resource = String(row.resource)
-			if (!isDailyEntitlementResource(resource)) continue
-			counters.push({
-				resource,
-				day: String(row.day),
-				count: Math.max(0, Number(row.count ?? 0)),
-			})
-		}
+				const counters: Array<UserMeterDailyTrendCounterRow> = []
+				for (const row of counterRows) {
+					const resource = String(row.resource)
+					if (!isDailyEntitlementResource(resource)) continue
+					counters.push({
+						resource,
+						day: String(row.day),
+						count: Math.max(0, Number(row.count ?? 0)),
+					})
+				}
 
-		const uniqueWorkerDayRows = this.ctx.storage.sql
-			.exec<{
-				day: string
-				count: number
-			}>(
-				`SELECT day, COUNT(*) AS count
+				const uniqueWorkerDayRows = this.ctx.storage.sql
+					.exec<{
+						day: string
+						count: number
+					}>(
+						`SELECT day, COUNT(*) AS count
 				FROM dynamic_worker_days
 				WHERE day >= ? AND day <= ?
 				GROUP BY day
 				ORDER BY day ASC`,
-				startDay,
-				endDay,
-			)
-			.toArray()
+						startDay,
+						endDay,
+					)
+					.toArray()
 
-		const uniqueWorkerDays: Array<UserMeterDailyTrendUniqueWorkerDayRow> =
-			uniqueWorkerDayRows.map((row) => ({
-				day: String(row.day),
-				count: Math.max(0, Number(row.count ?? 0)),
-			}))
+				const uniqueWorkerDays: Array<UserMeterDailyTrendUniqueWorkerDayRow> =
+					uniqueWorkerDayRows.map((row) => ({
+						day: String(row.day),
+						count: Math.max(0, Number(row.count ?? 0)),
+					}))
 
-		const executeCalls = this.ctx.storage.sql
-			.exec<{ day: string; count: number }>(
-				`SELECT day, SUM(count) AS count
+				const executeCalls = this.ctx.storage.sql
+					.exec<{ day: string; count: number }>(
+						`SELECT day, SUM(count) AS count
 				FROM execute_call_days
 				WHERE day >= ? AND day <= ?
 				GROUP BY day
 				ORDER BY day ASC`,
-				startDay,
-				endDay,
-			)
-			.toArray()
-			.map((row) => ({
-				day: String(row.day),
-				count: Math.max(0, Number(row.count ?? 0)),
-			}))
+						startDay,
+						endDay,
+					)
+					.toArray()
+					.map((row) => ({
+						day: String(row.day),
+						count: Math.max(0, Number(row.count ?? 0)),
+					}))
 
-		return {
-			retentionDays: userMeterDailyCounterRetentionDays,
-			startDay,
-			endDay,
-			counters,
-			uniqueWorkerDays,
-			executeCalls,
-		}
+				return {
+					retentionDays: userMeterDailyCounterRetentionDays,
+					startDay,
+					endDay,
+					counters,
+					uniqueWorkerDays,
+					executeCalls,
+				}
+			}),
+		)
 	}
 
 	/**
 	 * Claim `deliveryId` and consume one receive unit. Increment + claim insert
 	 * run in `storage.transactionSync`.
 	 */
-	async consumeInboundDelivery(input: {
+	consumeInboundDelivery(input: {
 		deliveryId: string
 		resource: string
 		day: string
 		limit: number
 		updatedAt: string
 	}): Promise<UserMeterInboundDeliveryConsumeResult> {
-		const resource = assertInboundReceiveResource(input.resource)
-		const day = assertUtcDayKey(input.day)
-		const deliveryId = assertInboundDeliveryId(input.deliveryId)
-		const now = new Date(input.updatedAt)
-		this.deleteStaleCounters(Number.isNaN(now.valueOf()) ? new Date() : now)
-
-		const priorClaim = this.readInboundDeliveryClaim(deliveryId)
-		if (priorClaim) {
-			if (priorClaim.resource !== resource) {
-				throw new Error(
-					`UserMeter inbound deliveryId was claimed for ${JSON.stringify(priorClaim.resource)}; cannot reuse for ${JSON.stringify(resource)}.`,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterInboundDeliveryConsumeResult,
+				unknown
+			> {
+				const resource = assertInboundReceiveResource(input.resource)
+				const day = assertUtcDayKey(input.day)
+				const deliveryId = assertInboundDeliveryId(input.deliveryId)
+				const now = new Date(input.updatedAt)
+				this.deleteStaleCounters(
+					Number.isNaN(now.valueOf())
+						? new Date(yield* Clock.currentTimeMillis)
+						: now,
 				)
-			}
-			const claimedResource = assertInboundReceiveResource(priorClaim.resource)
-			const claimedDay = assertUtcDayKey(priorClaim.day)
-			const row = this.readRow(claimedResource, claimedDay)
-			return {
-				...(row
-					? readyState(row.count, row.revision)
-					: readyState(priorClaim.countAfter, priorClaim.revision)),
-				consumed: false,
-				replayed: true,
-				day: claimedDay,
-				resource: claimedResource,
-			}
-		}
 
-		const existing = this.readRow(resource, day)
-		if (!existing) {
-			return { outcome: 'needs_bootstrap' }
-		}
+				const priorClaim = this.readInboundDeliveryClaim(deliveryId)
+				if (priorClaim) {
+					if (priorClaim.resource !== resource) {
+						return yield* Effect.fail(
+							new Error(
+								`UserMeter inbound deliveryId was claimed for ${JSON.stringify(priorClaim.resource)}; cannot reuse for ${JSON.stringify(resource)}.`,
+							),
+						)
+					}
+					const claimedResource = assertInboundReceiveResource(
+						priorClaim.resource,
+					)
+					const claimedDay = assertUtcDayKey(priorClaim.day)
+					const row = this.readRow(claimedResource, claimedDay)
+					return {
+						...(row
+							? readyState(row.count, row.revision)
+							: readyState(priorClaim.countAfter, priorClaim.revision)),
+						consumed: false,
+						replayed: true,
+						day: claimedDay,
+						resource: claimedResource,
+					}
+				}
 
-		if (input.limit < 1 || existing.count + 1 > input.limit) {
-			return {
-				...readyState(existing.count, existing.revision),
-				consumed: false,
-				replayed: false,
-				day,
-				resource,
-			}
-		}
+				const existing = this.readRow(resource, day)
+				if (!existing) {
+					return { outcome: 'needs_bootstrap' }
+				}
 
-		const nextCount = existing.count + 1
-		const nextRevision = existing.revision + 1
-		this.ctx.storage.transactionSync(() => {
-			this.ctx.storage.sql.exec(
-				`UPDATE daily_counters
+				if (input.limit < 1 || existing.count + 1 > input.limit) {
+					return {
+						...readyState(existing.count, existing.revision),
+						consumed: false,
+						replayed: false,
+						day,
+						resource,
+					}
+				}
+
+				const nextCount = existing.count + 1
+				const nextRevision = existing.revision + 1
+				this.ctx.storage.transactionSync(() => {
+					this.ctx.storage.sql.exec(
+						`UPDATE daily_counters
 				SET count = ?,
 					revision = ?,
 					updated_at = ?
 				WHERE resource = ? AND day = ? AND revision = ?`,
-				nextCount,
-				nextRevision,
-				input.updatedAt,
-				resource,
-				day,
-				existing.revision,
-			)
-			this.ctx.storage.sql.exec(
-				`INSERT INTO inbound_delivery_claims (
+						nextCount,
+						nextRevision,
+						input.updatedAt,
+						resource,
+						day,
+						existing.revision,
+					)
+					this.ctx.storage.sql.exec(
+						`INSERT INTO inbound_delivery_claims (
 					delivery_id, resource, day, count_after, revision, claimed_at
 				) VALUES (?, ?, ?, ?, ?, ?)`,
-				deliveryId,
-				resource,
-				day,
-				nextCount,
-				nextRevision,
-				input.updatedAt,
-			)
-		})
-		const row = this.readRow(resource, day)
-		if (!row) {
-			throw new Error(
-				'UserMeter inbound delivery consume lost the counter row.',
-			)
-		}
-		return {
-			...readyState(row.count, row.revision),
-			consumed: row.count === nextCount && row.revision === nextRevision,
-			replayed: false,
-			day,
-			resource,
-		}
+						deliveryId,
+						resource,
+						day,
+						nextCount,
+						nextRevision,
+						input.updatedAt,
+					)
+				})
+				const row = this.readRow(resource, day)
+				if (!row) {
+					return yield* Effect.fail(
+						new Error(
+							'UserMeter inbound delivery consume lost the counter row.',
+						),
+					)
+				}
+				return {
+					...readyState(row.count, row.revision),
+					consumed: row.count === nextCount && row.revision === nextRevision,
+					replayed: false,
+					day,
+					resource,
+				}
+			}),
+		)
 	}
 
 	/**
@@ -1585,196 +1730,253 @@ class UserMeterBase extends DurableObject<Env> {
 	 * Cost attribution for uncapped surfaces; hosted execute claims through
 	 * {@link claimDynamicWorkerDayWithinLimit} instead.
 	 */
-	async claimDynamicWorkerDay(input: {
+	claimDynamicWorkerDay(input: {
 		workerId: string
 		day: string
 		createdAt: string
 	}): Promise<{ created: boolean }> {
-		const workerId = assertDynamicWorkerId(input.workerId)
-		const day = assertUtcDayKey(input.day)
-		const now = new Date(input.createdAt)
-		this.deleteStaleCounters(Number.isNaN(now.valueOf()) ? new Date() : now)
-		const cursor = this.ctx.storage.sql.exec(
-			`INSERT INTO dynamic_worker_days (worker_id, day, created_at)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{ created: boolean },
+				unknown
+			> {
+				const workerId = assertDynamicWorkerId(input.workerId)
+				const day = assertUtcDayKey(input.day)
+				const now = new Date(input.createdAt)
+				this.deleteStaleCounters(
+					Number.isNaN(now.valueOf())
+						? new Date(yield* Clock.currentTimeMillis)
+						: now,
+				)
+				const cursor = this.ctx.storage.sql.exec(
+					`INSERT INTO dynamic_worker_days (worker_id, day, created_at)
 			VALUES (?, ?, ?)
 			ON CONFLICT(day, worker_id) DO NOTHING`,
-			workerId,
-			day,
-			input.createdAt,
+					workerId,
+					day,
+					input.createdAt,
+				)
+				return { created: cursor.rowsWritten > 0 }
+			}),
 		)
-		return { created: cursor.rowsWritten > 0 }
 	}
 
 	/** Decrement one unit (floors at zero); missing keys stay uninitialized. */
-	async refund(input: {
+	refund(input: {
 		resource: string
 		day: string
 		updatedAt: string
 	}): Promise<UserMeterRefundResult> {
-		const resource = assertDailyResource(input.resource)
-		const day = assertUtcDayKey(input.day)
-		const now = new Date(input.updatedAt)
-		this.deleteStaleCounters(Number.isNaN(now.valueOf()) ? new Date() : now)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterRefundResult,
+				unknown
+			> {
+				const resource = assertDailyResource(input.resource)
+				const day = assertUtcDayKey(input.day)
+				const now = new Date(input.updatedAt)
+				this.deleteStaleCounters(
+					Number.isNaN(now.valueOf())
+						? new Date(yield* Clock.currentTimeMillis)
+						: now,
+				)
 
-		const existing = this.readRow(resource, day)
-		if (!existing) {
-			return readyState(0, 0)
-		}
-		const nextCount = Math.max(0, existing.count - 1)
-		const nextRevision = existing.revision + 1
-		this.ctx.storage.sql.exec(
-			`UPDATE daily_counters
+				const existing = this.readRow(resource, day)
+				if (!existing) {
+					return readyState(0, 0)
+				}
+				const nextCount = Math.max(0, existing.count - 1)
+				const nextRevision = existing.revision + 1
+				this.ctx.storage.sql.exec(
+					`UPDATE daily_counters
 			SET count = ?,
 				revision = ?,
 				updated_at = ?
 			WHERE resource = ? AND day = ? AND revision = ?`,
-			nextCount,
-			nextRevision,
-			input.updatedAt,
-			resource,
-			day,
-			existing.revision,
+					nextCount,
+					nextRevision,
+					input.updatedAt,
+					resource,
+					day,
+					existing.revision,
+				)
+				const row = this.readRow(resource, day)
+				if (!row) {
+					return yield* Effect.fail(
+						new Error('UserMeter refund lost the counter row.'),
+					)
+				}
+				return readyState(row.count, row.revision)
+			}),
 		)
-		const row = this.readRow(resource, day)
-		if (!row) {
-			throw new Error('UserMeter refund lost the counter row.')
-		}
-		return readyState(row.count, row.revision)
 	}
 
 	/** Cold initialize authoritative state from a caller-provided physical byte count. */
-	async initializeStorageBytes(input: {
+	initializeStorageBytes(input: {
 		bytes: number
 		updatedAt: string
 	}): Promise<UserMeterStorageBytesInitializeResult> {
-		const bytes = Math.max(0, Math.trunc(Number(input.bytes) || 0))
-		const cursor = this.ctx.storage.sql.exec(
-			`INSERT INTO storage_bytes_state (id, bytes, revision, updated_at)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterStorageBytesInitializeResult,
+				unknown
+			> {
+				const bytes = Math.max(0, Math.trunc(Number(input.bytes) || 0))
+				const cursor = this.ctx.storage.sql.exec(
+					`INSERT INTO storage_bytes_state (id, bytes, revision, updated_at)
 			VALUES (?, ?, 1, ?)
 			ON CONFLICT(id) DO NOTHING`,
-			storageBytesStateRowId,
-			bytes,
-			input.updatedAt,
+					storageBytesStateRowId,
+					bytes,
+					input.updatedAt,
+				)
+				const created = cursor.rowsWritten > 0
+				const row = this.readStorageRow()
+				if (!row) {
+					return yield* Effect.fail(
+						new Error(
+							'UserMeter initializeStorageBytes failed to materialize storage state.',
+						),
+					)
+				}
+				return { ...this.storageReadyState(row.bytes, row.revision), created }
+			}),
 		)
-		const created = cursor.rowsWritten > 0
-		const row = this.readStorageRow()
-		if (!row) {
-			throw new Error(
-				'UserMeter initializeStorageBytes failed to materialize storage state.',
-			)
-		}
-		return { ...this.storageReadyState(row.bytes, row.revision), created }
 	}
 
 	/** Authoritative storage-byte usage read. */
-	async readStorageBytes(): Promise<UserMeterStorageBytesReadResult> {
-		const row = this.readStorageRow()
-		if (!row) return { outcome: 'needs_bootstrap' }
-		return this.storageReadyState(row.bytes, row.revision)
+	readStorageBytes(): Promise<UserMeterStorageBytesReadResult> {
+		return runEdge(
+			Effect.sync<UserMeterStorageBytesReadResult>(() => {
+				const row = this.readStorageRow()
+				if (!row) return { outcome: 'needs_bootstrap' }
+				return this.storageReadyState(row.bytes, row.revision)
+			}),
+		)
 	}
 
 	/**
 	 * Authoritative atomic reserve. Missing state returns `needs_bootstrap`.
 	 */
-	async reserveStorageBytes(input: {
+	reserveStorageBytes(input: {
 		requested: number
 		limit: number
 		updatedAt: string
 	}): Promise<UserMeterStorageBytesReserveResult> {
-		const requested = Math.max(0, Math.trunc(Number(input.requested) || 0))
-		const existing = this.readStorageRow()
-		if (!existing) {
-			return { outcome: 'needs_bootstrap' }
-		}
-		if (
-			requested > 0 &&
-			(input.limit < 1 || existing.bytes + requested > input.limit)
-		) {
-			return {
-				...this.storageReadyState(existing.bytes, existing.revision),
-				reserved: false,
-			}
-		}
-		if (requested === 0) {
-			return {
-				...this.storageReadyState(existing.bytes, existing.revision),
-				reserved: true,
-			}
-		}
-		const nextBytes = existing.bytes + requested
-		const nextRevision = existing.revision + 1
-		this.ctx.storage.sql.exec(
-			`UPDATE storage_bytes_state
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterStorageBytesReserveResult,
+				unknown
+			> {
+				const requested = Math.max(0, Math.trunc(Number(input.requested) || 0))
+				const existing = this.readStorageRow()
+				if (!existing) {
+					return { outcome: 'needs_bootstrap' }
+				}
+				if (
+					requested > 0 &&
+					(input.limit < 1 || existing.bytes + requested > input.limit)
+				) {
+					return {
+						...this.storageReadyState(existing.bytes, existing.revision),
+						reserved: false,
+					}
+				}
+				if (requested === 0) {
+					return {
+						...this.storageReadyState(existing.bytes, existing.revision),
+						reserved: true,
+					}
+				}
+				const nextBytes = existing.bytes + requested
+				const nextRevision = existing.revision + 1
+				this.ctx.storage.sql.exec(
+					`UPDATE storage_bytes_state
 			SET bytes = ?,
 				revision = ?,
 				updated_at = ?
 			WHERE id = ? AND revision = ?`,
-			nextBytes,
-			nextRevision,
-			input.updatedAt,
-			storageBytesStateRowId,
-			existing.revision,
+					nextBytes,
+					nextRevision,
+					input.updatedAt,
+					storageBytesStateRowId,
+					existing.revision,
+				)
+				const row = this.readStorageRow()
+				if (!row) {
+					return yield* Effect.fail(
+						new Error('UserMeter reserveStorageBytes lost storage state.'),
+					)
+				}
+				return {
+					...this.storageReadyState(row.bytes, row.revision),
+					reserved: row.bytes === nextBytes && row.revision === nextRevision,
+				}
+			}),
 		)
-		const row = this.readStorageRow()
-		if (!row) {
-			throw new Error('UserMeter reserveStorageBytes lost storage state.')
-		}
-		return {
-			...this.storageReadyState(row.bytes, row.revision),
-			reserved: row.bytes === nextBytes && row.revision === nextRevision,
-		}
 	}
 
 	/**
 	 * Absolute maintenance set for authoritative storage usage. Materializes
 	 * the singleton and bumps its revision.
 	 */
-	async setStorageBytes(input: {
+	setStorageBytes(input: {
 		bytes: number
 		updatedAt: string
 	}): Promise<UserMeterStorageBytesSetResult> {
-		const bytes = Math.max(0, Math.trunc(Number(input.bytes) || 0))
-		const existing = this.readStorageRow()
-		if (!existing) {
-			this.ctx.storage.sql.exec(
-				`INSERT INTO storage_bytes_state (id, bytes, revision, updated_at)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterStorageBytesSetResult,
+				unknown
+			> {
+				const bytes = Math.max(0, Math.trunc(Number(input.bytes) || 0))
+				const existing = this.readStorageRow()
+				if (!existing) {
+					this.ctx.storage.sql.exec(
+						`INSERT INTO storage_bytes_state (id, bytes, revision, updated_at)
 				VALUES (?, ?, 1, ?)`,
-				storageBytesStateRowId,
-				bytes,
-				input.updatedAt,
-			)
-			const row = this.readStorageRow()
-			if (!row) {
-				throw new Error(
-					'UserMeter setStorageBytes failed to materialize storage state.',
-				)
-			}
-			return {
-				...this.storageReadyState(row.bytes, row.revision),
-				created: true,
-			}
-		}
-		const nextRevision = existing.revision + 1
-		this.ctx.storage.sql.exec(
-			`UPDATE storage_bytes_state
+						storageBytesStateRowId,
+						bytes,
+						input.updatedAt,
+					)
+					const row = this.readStorageRow()
+					if (!row) {
+						return yield* Effect.fail(
+							new Error(
+								'UserMeter setStorageBytes failed to materialize storage state.',
+							),
+						)
+					}
+					return {
+						...this.storageReadyState(row.bytes, row.revision),
+						created: true,
+					}
+				}
+				const nextRevision = existing.revision + 1
+				this.ctx.storage.sql.exec(
+					`UPDATE storage_bytes_state
 			SET bytes = ?,
 				revision = ?,
 				updated_at = ?
 			WHERE id = ? AND revision = ?`,
-			bytes,
-			nextRevision,
-			input.updatedAt,
-			storageBytesStateRowId,
-			existing.revision,
+					bytes,
+					nextRevision,
+					input.updatedAt,
+					storageBytesStateRowId,
+					existing.revision,
+				)
+				const row = this.readStorageRow()
+				if (!row) {
+					return yield* Effect.fail(
+						new Error('UserMeter setStorageBytes lost storage state.'),
+					)
+				}
+				return {
+					...this.storageReadyState(row.bytes, row.revision),
+					created: false,
+				}
+			}),
 		)
-		const row = this.readStorageRow()
-		if (!row) {
-			throw new Error('UserMeter setStorageBytes lost storage state.')
-		}
-		return {
-			...this.storageReadyState(row.bytes, row.revision),
-			created: false,
-		}
 	}
 
 	/**
@@ -1785,44 +1987,53 @@ class UserMeterBase extends DurableObject<Env> {
 	 * singleton is absent; `applied: false` when another writer changed the
 	 * revision first.
 	 */
-	async reconcileStorageBytes(input: {
+	reconcileStorageBytes(input: {
 		bytes: number
 		expectedRevision: number
 		updatedAt: string
 	}): Promise<UserMeterStorageBytesReconcileResult> {
-		const bytes = Math.max(0, Math.trunc(Number(input.bytes) || 0))
-		const existing = this.readStorageRow()
-		if (!existing) {
-			return { outcome: 'needs_bootstrap' }
-		}
-		if (existing.revision !== input.expectedRevision) {
-			// CAS miss: a concurrent reserve or other write changed the revision.
-			return {
-				...this.storageReadyState(existing.bytes, existing.revision),
-				applied: false,
-			}
-		}
-		const nextRevision = existing.revision + 1
-		this.ctx.storage.sql.exec(
-			`UPDATE storage_bytes_state
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterStorageBytesReconcileResult,
+				unknown
+			> {
+				const bytes = Math.max(0, Math.trunc(Number(input.bytes) || 0))
+				const existing = this.readStorageRow()
+				if (!existing) {
+					return { outcome: 'needs_bootstrap' }
+				}
+				if (existing.revision !== input.expectedRevision) {
+					// CAS miss: a concurrent reserve or other write changed the revision.
+					return {
+						...this.storageReadyState(existing.bytes, existing.revision),
+						applied: false,
+					}
+				}
+				const nextRevision = existing.revision + 1
+				this.ctx.storage.sql.exec(
+					`UPDATE storage_bytes_state
 			SET bytes = ?,
 				revision = ?,
 				updated_at = ?
 			WHERE id = ? AND revision = ?`,
-			bytes,
-			nextRevision,
-			input.updatedAt,
-			storageBytesStateRowId,
-			existing.revision,
+					bytes,
+					nextRevision,
+					input.updatedAt,
+					storageBytesStateRowId,
+					existing.revision,
+				)
+				const row = this.readStorageRow()
+				if (!row) {
+					return yield* Effect.fail(
+						new Error('UserMeter reconcileStorageBytes lost storage state.'),
+					)
+				}
+				return {
+					...this.storageReadyState(row.bytes, row.revision),
+					applied: row.revision === nextRevision,
+				}
+			}),
 		)
-		const row = this.readStorageRow()
-		if (!row) {
-			throw new Error('UserMeter reconcileStorageBytes lost storage state.')
-		}
-		return {
-			...this.storageReadyState(row.bytes, row.revision),
-			applied: row.revision === nextRevision,
-		}
 	}
 
 	private readDeletingAt(): string | null {
@@ -1882,14 +2093,14 @@ class UserMeterBase extends DurableObject<Env> {
 	}
 
 	/** Active means not lapsed; a lapsed row stays until a deletion drops it. */
-	private countWriteLeases(): number {
+	private countWriteLeases(nowMs: number): number {
 		const row = this.ctx.storage.sql
 			.exec<{
 				count: number
 			}>(
 				`SELECT COUNT(*) AS count FROM account_write_leases
 				WHERE expires_at IS NULL OR expires_at > ?`,
-				new Date().toISOString(),
+				new Date(nowMs).toISOString(),
 			)
 			.toArray()[0]
 		return Math.max(0, Number(row?.count ?? 0))
@@ -1907,9 +2118,9 @@ class UserMeterBase extends DurableObject<Env> {
 	 * Once a deletion is fencing, expiry wins: a lapsed lease is dropped, so
 	 * its writer can neither revive it nor release it as still held.
 	 */
-	private dropLapsedWriteLeasesWhileDeleting() {
+	private dropLapsedWriteLeasesWhileDeleting(nowMs: number) {
 		if (this.readDeletingAt() == null) return
-		this.deleteWriteLeasesExpiredBefore(Date.now())
+		this.deleteWriteLeasesExpiredBefore(nowMs)
 	}
 
 	private insertOrPreserveDeletingAt(deletingAt: string): {
@@ -1995,26 +2206,49 @@ class UserMeterBase extends DurableObject<Env> {
 	/**
 	 * Authoritative mark: preserve tombstone, return active DO write-lease count.
 	 */
-	async markDeleting(input: {
+	markDeleting(input: {
 		deletingAt: string
 	}): Promise<UserMeterMarkDeletingResult> {
-		const deletingAt = assertDeletionTimestamp('deletingAt', input.deletingAt)
-		return await this.ctx.blockConcurrencyWhile(async () => {
-			const marked = this.insertOrPreserveDeletingAt(deletingAt)
-			this.dropLapsedWriteLeasesWhileDeleting()
-			const leaseCount = this.countWriteLeases()
-			return {
-				deletingAt: marked.deletingAt,
-				created: marked.created,
-				leaseCount,
-				blockingLeases: this.listAllWriteLeaseRows()
-					.slice(0, maxReportedBlockingWriteLeases)
-					.map((lease) => ({
-						holder: lease.holder,
-						acquiredAt: lease.acquiredAt,
-					})),
-			}
-		})
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterMarkDeletingResult,
+				unknown
+			> {
+				const deletingAt = assertDeletionTimestamp(
+					'deletingAt',
+					input.deletingAt,
+				)
+				return yield* outbound(
+					'user-meter-do.markDeleting.blockConcurrencyWhile',
+					() =>
+						this.ctx.blockConcurrencyWhile(() =>
+							runEdge(
+								Effect.gen({ self: this }, function* () {
+									const marked = this.insertOrPreserveDeletingAt(deletingAt)
+									this.dropLapsedWriteLeasesWhileDeleting(
+										yield* Clock.currentTimeMillis,
+									)
+									const leaseCount = this.countWriteLeases(
+										yield* Clock.currentTimeMillis,
+									)
+									return {
+										deletingAt: marked.deletingAt,
+										created: marked.created,
+										leaseCount,
+										blockingLeases: this.listAllWriteLeaseRows()
+											.slice(0, maxReportedBlockingWriteLeases)
+											.map((lease) => ({
+												holder: lease.holder,
+												acquiredAt: lease.acquiredAt,
+											})),
+									}
+								}),
+							),
+						),
+					{ timeout: Infinity },
+				)
+			}),
+		)
 	}
 
 	/**
@@ -2022,78 +2256,116 @@ class UserMeterBase extends DurableObject<Env> {
 	 * later writes and a retry can proceed. D1 `users.deleting_at` is cleared
 	 * by the caller first (permanent gate).
 	 */
-	async clearDeleting(input?: {
+	clearDeleting(input?: {
 		expectedDeletingAt?: string
 	}): Promise<UserMeterClearDeletingResult> {
-		const expectedDeletingAt =
-			input?.expectedDeletingAt == null
-				? undefined
-				: assertDeletionTimestamp(
-						'expectedDeletingAt',
-						input.expectedDeletingAt,
-					)
-		return await this.ctx.blockConcurrencyWhile(async () => {
-			const current = this.readDeletingAt()
-			if (current == null) return { cleared: false }
-			if (expectedDeletingAt != null && current !== expectedDeletingAt) {
-				return { cleared: false }
-			}
-			this.ctx.storage.sql.exec(
-				`DELETE FROM deletion_state WHERE id = ?`,
-				deletionStateRowId,
-			)
-			return { cleared: true }
-		})
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterClearDeletingResult,
+				unknown
+			> {
+				const expectedDeletingAt =
+					input?.expectedDeletingAt == null
+						? undefined
+						: assertDeletionTimestamp(
+								'expectedDeletingAt',
+								input.expectedDeletingAt,
+							)
+				return yield* outbound(
+					'user-meter-do.clearDeleting.blockConcurrencyWhile',
+					() =>
+						this.ctx.blockConcurrencyWhile(() =>
+							runEdge(
+								Effect.sync(() => {
+									const current = this.readDeletingAt()
+									if (current == null) return { cleared: false }
+									if (
+										expectedDeletingAt != null &&
+										current !== expectedDeletingAt
+									) {
+										return { cleared: false }
+									}
+									this.ctx.storage.sql.exec(
+										`DELETE FROM deletion_state WHERE id = ?`,
+										deletionStateRowId,
+									)
+									return { cleared: true }
+								}),
+							),
+						),
+					{ timeout: Infinity },
+				)
+			}),
+		)
 	}
 
 	/** Authoritative lease acquire. */
-	async acquireWriteLease(input: {
+	acquireWriteLease(input: {
 		token: string
 		holder: string
 		acquiredAt: string
 	}): Promise<UserMeterAcquireWriteLeaseResult> {
-		const token = assertWriteLeaseToken(input.token)
-		const holder = assertWriteLeaseHolder(input.holder)
-		const acquiredAt = assertDeletionTimestamp('acquiredAt', input.acquiredAt)
-		const existing = this.readWriteLease(token)
-		if (existing) {
-			return { acquired: true }
-		}
-		if (this.readDeletingAt() != null) return { acquired: false }
-		const nowMs = Date.now()
-		this.deleteWriteLeasesExpiredBefore(nowMs - writeLeaseAbandonedAfterMs)
-		const cursor = this.ctx.storage.sql.exec(
-			`INSERT INTO account_write_leases (
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterAcquireWriteLeaseResult,
+				unknown
+			> {
+				const token = assertWriteLeaseToken(input.token)
+				const holder = assertWriteLeaseHolder(input.holder)
+				const acquiredAt = assertDeletionTimestamp(
+					'acquiredAt',
+					input.acquiredAt,
+				)
+				const existing = this.readWriteLease(token)
+				if (existing) {
+					return { acquired: true }
+				}
+				if (this.readDeletingAt() != null) return { acquired: false }
+				const nowMs = yield* Clock.currentTimeMillis
+				this.deleteWriteLeasesExpiredBefore(nowMs - writeLeaseAbandonedAfterMs)
+				const cursor = this.ctx.storage.sql.exec(
+					`INSERT INTO account_write_leases (
 				token, holder, acquired_at, pending_repair_id, expires_at
 			)
 			VALUES (?, ?, ?, NULL, ?)
 			ON CONFLICT(token) DO NOTHING`,
-			token,
-			holder,
-			acquiredAt,
-			new Date(nowMs + writeLeaseTtlMs).toISOString(),
+					token,
+					holder,
+					acquiredAt,
+					new Date(nowMs + writeLeaseTtlMs).toISOString(),
+				)
+				const held = this.readWriteLease(token)
+				return {
+					acquired: cursor.rowsWritten > 0 || held != null,
+				}
+			}),
 		)
-		const held = this.readWriteLease(token)
-		return {
-			acquired: cursor.rowsWritten > 0 || held != null,
-		}
 	}
 
 	/**
 	 * Heartbeat from a running writer. A lapsed row that no deletion has
 	 * claimed is still renewable; one a deletion dropped is gone for good.
 	 */
-	async renewWriteLease(input: {
+	renewWriteLease(input: {
 		token: string
 	}): Promise<UserMeterRenewWriteLeaseResult> {
-		const token = assertWriteLeaseToken(input.token)
-		this.dropLapsedWriteLeasesWhileDeleting()
-		const cursor = this.ctx.storage.sql.exec(
-			`UPDATE account_write_leases SET expires_at = ? WHERE token = ?`,
-			new Date(Date.now() + writeLeaseTtlMs).toISOString(),
-			token,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterRenewWriteLeaseResult,
+				unknown
+			> {
+				const token = assertWriteLeaseToken(input.token)
+				this.dropLapsedWriteLeasesWhileDeleting(yield* Clock.currentTimeMillis)
+				const cursor = this.ctx.storage.sql.exec(
+					`UPDATE account_write_leases SET expires_at = ? WHERE token = ?`,
+					new Date(
+						(yield* Clock.currentTimeMillis) + writeLeaseTtlMs,
+					).toISOString(),
+					token,
+				)
+				return { renewed: cursor.rowsWritten > 0 }
+			}),
 		)
-		return { renewed: cursor.rowsWritten > 0 }
 	}
 
 	/**
@@ -2102,192 +2374,275 @@ class UserMeterBase extends DurableObject<Env> {
 	 * attempt already deleted the row still reports `released: true`, while a
 	 * lease removed by repair or purge still reports `false`.
 	 */
-	async releaseWriteLease(input: {
+	releaseWriteLease(input: {
 		token: string
 	}): Promise<UserMeterReleaseWriteLeaseResult> {
-		const token = assertWriteLeaseToken(input.token)
-		const nowMs = Date.now()
-		this.dropLapsedWriteLeasesWhileDeleting()
-		this.ctx.storage.sql.exec(
-			`DELETE FROM account_write_lease_releases WHERE released_at < ?`,
-			new Date(nowMs - writeLeaseReleaseMemoryMs).toISOString(),
-		)
-		const cursor = this.ctx.storage.sql.exec(
-			`DELETE FROM account_write_leases WHERE token = ?`,
-			token,
-		)
-		if (cursor.rowsWritten > 0) {
-			this.ctx.storage.sql.exec(
-				`INSERT INTO account_write_lease_releases (token, released_at)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterReleaseWriteLeaseResult,
+				unknown
+			> {
+				const token = assertWriteLeaseToken(input.token)
+				const nowMs = yield* Clock.currentTimeMillis
+				this.dropLapsedWriteLeasesWhileDeleting(yield* Clock.currentTimeMillis)
+				this.ctx.storage.sql.exec(
+					`DELETE FROM account_write_lease_releases WHERE released_at < ?`,
+					new Date(nowMs - writeLeaseReleaseMemoryMs).toISOString(),
+				)
+				const cursor = this.ctx.storage.sql.exec(
+					`DELETE FROM account_write_leases WHERE token = ?`,
+					token,
+				)
+				if (cursor.rowsWritten > 0) {
+					this.ctx.storage.sql.exec(
+						`INSERT INTO account_write_lease_releases (token, released_at)
 				VALUES (?, ?)
 				ON CONFLICT(token) DO UPDATE SET released_at = excluded.released_at`,
-				token,
-				new Date(nowMs).toISOString(),
-			)
-			return { released: true }
-		}
-		const remembered = this.ctx.storage.sql
-			.exec(
-				`SELECT 1 AS present FROM account_write_lease_releases WHERE token = ?`,
-				token,
-			)
-			.toArray()
-		return { released: remembered.length > 0 }
+						token,
+						new Date(nowMs).toISOString(),
+					)
+					return { released: true }
+				}
+				const remembered = this.ctx.storage.sql
+					.exec(
+						`SELECT 1 AS present FROM account_write_lease_releases WHERE token = ?`,
+						token,
+					)
+					.toArray()
+				return { released: remembered.length > 0 }
+			}),
+		)
 	}
 
 	/** Post-write held check; pending repair still counts as held. */
-	async assertWriteLeaseHeld(input: {
+	assertWriteLeaseHeld(input: {
 		token: string
 	}): Promise<UserMeterAssertWriteLeaseHeldResult> {
-		const token = assertWriteLeaseToken(input.token)
-		this.dropLapsedWriteLeasesWhileDeleting()
-		const lease = this.readWriteLease(token)
-		return { held: lease != null }
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterAssertWriteLeaseHeldResult,
+				unknown
+			> {
+				const token = assertWriteLeaseToken(input.token)
+				this.dropLapsedWriteLeasesWhileDeleting(yield* Clock.currentTimeMillis)
+				const lease = this.readWriteLease(token)
+				return { held: lease != null }
+			}),
+		)
 	}
 
 	/** Prepare audit-safe repair; retries reuse the pending `repairId`. All active rows are treated as authoritative. */
-	async prepareWriteLeaseRepair(input: {
+	prepareWriteLeaseRepair(input: {
 		token: string
 		expectedAcquiredAt: string
 	}): Promise<UserMeterPrepareWriteLeaseRepairResult> {
-		const token = assertWriteLeaseToken(input.token)
-		const expectedAcquiredAt = assertDeletionTimestamp(
-			'expectedAcquiredAt',
-			input.expectedAcquiredAt,
-		)
-		return await this.ctx.blockConcurrencyWhile(async () => {
-			const row = this.readWriteLeaseRow(token)
-			if (!row) return { prepared: false as const }
-			const lease = this.writeLeaseFromRow(row)
-			if (lease.acquiredAt !== expectedAcquiredAt) {
-				throw new Error(
-					'Active account write lease did not match repair request.',
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterPrepareWriteLeaseRepairResult,
+				unknown
+			> {
+				const token = assertWriteLeaseToken(input.token)
+				const expectedAcquiredAt = assertDeletionTimestamp(
+					'expectedAcquiredAt',
+					input.expectedAcquiredAt,
 				)
-			}
-			const existingRepairId = this.pendingRepairIdFromRow(row)
-			const repairId = existingRepairId ?? crypto.randomUUID()
-			if (!existingRepairId) {
-				this.ctx.storage.sql.exec(
-					`UPDATE account_write_leases
+				return yield* outbound(
+					'user-meter-do.prepareWriteLeaseRepair.blockConcurrencyWhile',
+					() =>
+						this.ctx.blockConcurrencyWhile(() =>
+							runEdge(
+								Effect.gen({ self: this }, function* () {
+									const row = this.readWriteLeaseRow(token)
+									if (!row) return { prepared: false as const }
+									const lease = this.writeLeaseFromRow(row)
+									if (lease.acquiredAt !== expectedAcquiredAt) {
+										return yield* Effect.fail(
+											new Error(
+												'Active account write lease did not match repair request.',
+											),
+										)
+									}
+									const existingRepairId = this.pendingRepairIdFromRow(row)
+									const repairId = existingRepairId ?? crypto.randomUUID()
+									if (!existingRepairId) {
+										this.ctx.storage.sql.exec(
+											`UPDATE account_write_leases
 					SET pending_repair_id = ?
 					WHERE token = ? AND acquired_at = ?
 						AND (pending_repair_id IS NULL OR pending_repair_id = '')`,
-					repairId,
-					token,
-					expectedAcquiredAt,
+											repairId,
+											token,
+											expectedAcquiredAt,
+										)
+									}
+									const heldRow = this.readWriteLeaseRow(token)
+									if (!heldRow) return { prepared: false as const }
+									const held = this.writeLeaseFromRow(heldRow)
+									const pending = this.pendingRepairIdFromRow(heldRow)
+									if (!pending) {
+										return yield* Effect.fail(
+											new Error(
+												'Account write lease repair could not be prepared.',
+											),
+										)
+									}
+									return {
+										prepared: true as const,
+										repairId: pending,
+										token: held.token,
+										holder: held.holder,
+										acquiredAt: held.acquiredAt,
+									}
+								}),
+							),
+						),
+					{ timeout: Infinity },
 				)
-			}
-			const heldRow = this.readWriteLeaseRow(token)
-			if (!heldRow) return { prepared: false as const }
-			const held = this.writeLeaseFromRow(heldRow)
-			const pending = this.pendingRepairIdFromRow(heldRow)
-			if (!pending) {
-				throw new Error('Account write lease repair could not be prepared.')
-			}
-			return {
-				prepared: true as const,
-				repairId: pending,
-				token: held.token,
-				holder: held.holder,
-				acquiredAt: held.acquiredAt,
-			}
-		})
+			}),
+		)
 	}
 
 	/** Finalize exact pending repair; idempotent when the lease is already gone. */
-	async finalizeWriteLeaseRepair(input: {
+	finalizeWriteLeaseRepair(input: {
 		token: string
 		repairId: string
 		expectedAcquiredAt: string
 	}): Promise<UserMeterFinalizeWriteLeaseRepairResult> {
-		const token = assertWriteLeaseToken(input.token)
-		const repairId = assertWriteLeaseRepairId(input.repairId)
-		const expectedAcquiredAt = assertDeletionTimestamp(
-			'expectedAcquiredAt',
-			input.expectedAcquiredAt,
-		)
-		return await this.ctx.blockConcurrencyWhile(async () => {
-			const row = this.readWriteLeaseRow(token)
-			if (!row) return { finalized: true }
-			const lease = this.writeLeaseFromRow(row)
-			if (
-				lease.acquiredAt !== expectedAcquiredAt ||
-				this.pendingRepairIdFromRow(row) !== repairId
-			) {
-				throw new Error(
-					'Active account write lease did not match repair request.',
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterFinalizeWriteLeaseRepairResult,
+				unknown
+			> {
+				const token = assertWriteLeaseToken(input.token)
+				const repairId = assertWriteLeaseRepairId(input.repairId)
+				const expectedAcquiredAt = assertDeletionTimestamp(
+					'expectedAcquiredAt',
+					input.expectedAcquiredAt,
 				)
-			}
-			const cursor = this.ctx.storage.sql.exec(
-				`DELETE FROM account_write_leases
+				return yield* outbound(
+					'user-meter-do.finalizeWriteLeaseRepair.blockConcurrencyWhile',
+					() =>
+						this.ctx.blockConcurrencyWhile(() =>
+							runEdge(
+								Effect.gen({ self: this }, function* () {
+									const row = this.readWriteLeaseRow(token)
+									if (!row) return { finalized: true }
+									const lease = this.writeLeaseFromRow(row)
+									if (
+										lease.acquiredAt !== expectedAcquiredAt ||
+										this.pendingRepairIdFromRow(row) !== repairId
+									) {
+										return yield* Effect.fail(
+											new Error(
+												'Active account write lease did not match repair request.',
+											),
+										)
+									}
+									const cursor = this.ctx.storage.sql.exec(
+										`DELETE FROM account_write_leases
 				WHERE token = ?
 					AND acquired_at = ?
 					AND pending_repair_id = ?`,
-				token,
-				expectedAcquiredAt,
-				repairId,
-			)
-			if (cursor.rowsWritten < 1 && this.readWriteLeaseRow(token) != null) {
-				throw new Error(
-					'Active account write lease did not match repair request.',
+										token,
+										expectedAcquiredAt,
+										repairId,
+									)
+									if (
+										cursor.rowsWritten < 1 &&
+										this.readWriteLeaseRow(token) != null
+									) {
+										return yield* Effect.fail(
+											new Error(
+												'Active account write lease did not match repair request.',
+											),
+										)
+									}
+									return { finalized: true }
+								}),
+							),
+						),
+					{ timeout: Infinity },
 				)
-			}
-			return { finalized: true }
-		})
+			}),
+		)
 	}
 
 	/** Deletion tombstone read (D1 `deleting_at` remains the permanent gate). */
-	async readDeletionState(): Promise<{ deletingAt: string | null }> {
-		return { deletingAt: this.readDeletingAt() }
+	readDeletionState(): Promise<{ deletingAt: string | null }> {
+		return runEdge(
+			Effect.sync<{ deletingAt: string | null }>(() => {
+				return { deletingAt: this.readDeletingAt() }
+			}),
+		)
 	}
 
 	/** Paged lease list. */
-	async listWriteLeases(
+	listWriteLeases(
 		input: {
 			pageSize?: number
 			startAfter?: string | null
 		} = {},
 	): Promise<UserMeterWriteLeaseListResult> {
-		return this.listWriteLeasesPage(input)
+		return runEdge(
+			Effect.sync<UserMeterWriteLeaseListResult>(() => {
+				return this.listWriteLeasesPage(input)
+			}),
+		)
 	}
 
 	/** Active lease count (pending repair still counts). */
-	async countActiveWriteLeases(): Promise<UserMeterWriteLeaseCountResult> {
-		return { count: this.countWriteLeases() }
+	countActiveWriteLeases(): Promise<UserMeterWriteLeaseCountResult> {
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterWriteLeaseCountResult,
+				unknown
+			> {
+				return {
+					count: this.countWriteLeases(yield* Clock.currentTimeMillis),
+				}
+			}),
+		)
 	}
 
-	async touchInboundConnectionLastUsed(input: {
+	touchInboundConnectionLastUsed(input: {
 		clientId: string
 		lastUsedAt: string
 	}): Promise<{ updated: boolean }> {
-		const clientId = assertInboundMcpClientId(input.clientId)
-		const lastUsedAt = assertInboundMcpLastUsedAt(input.lastUsedAt)
-		const debounceCutoffIso = new Date(
-			Date.parse(lastUsedAt) - inboundMcpConnectionLastUsedMinIntervalMs,
-		).toISOString()
-		this.ctx.storage.sql.exec(
-			`INSERT INTO inbound_mcp_connection_last_used (client_id, last_used_at)
+		return runEdge(
+			Effect.sync<{ updated: boolean }>(() => {
+				const clientId = assertInboundMcpClientId(input.clientId)
+				const lastUsedAt = assertInboundMcpLastUsedAt(input.lastUsedAt)
+				const debounceCutoffIso = new Date(
+					Date.parse(lastUsedAt) - inboundMcpConnectionLastUsedMinIntervalMs,
+				).toISOString()
+				this.ctx.storage.sql.exec(
+					`INSERT INTO inbound_mcp_connection_last_used (client_id, last_used_at)
 			VALUES (?, ?)
 			ON CONFLICT(client_id) DO UPDATE SET last_used_at = excluded.last_used_at
 			WHERE inbound_mcp_connection_last_used.last_used_at < ?`,
-			clientId,
-			lastUsedAt,
-			debounceCutoffIso,
-		)
-		const row = this.ctx.storage.sql
-			.exec<{ last_used_at: string }>(
-				`SELECT last_used_at
+					clientId,
+					lastUsedAt,
+					debounceCutoffIso,
+				)
+				const row = this.ctx.storage.sql
+					.exec<{ last_used_at: string }>(
+						`SELECT last_used_at
 				FROM inbound_mcp_connection_last_used
 				WHERE client_id = ?`,
-				clientId,
-			)
-			.toArray()[0]
-		return { updated: row?.last_used_at === lastUsedAt }
+						clientId,
+					)
+					.toArray()[0]
+				return { updated: row?.last_used_at === lastUsedAt }
+			}),
+		)
 	}
 
-	async listInboundConnectionLastUsed(): Promise<
+	listInboundConnectionLastUsed(): Promise<
 		Array<UserMeterInboundConnectionLastUsedRow>
 	> {
+		return runEdge(Effect.sync(() => this.readInboundConnectionLastUsed()))
+	}
+	private readInboundConnectionLastUsed(): Array<UserMeterInboundConnectionLastUsedRow> {
 		return this.ctx.storage.sql
 			.exec<{ client_id: string; last_used_at: string }>(
 				`SELECT client_id, last_used_at
@@ -2301,15 +2656,19 @@ class UserMeterBase extends DurableObject<Env> {
 			}))
 	}
 
-	async forgetInboundConnectionLastUsed(input: {
+	forgetInboundConnectionLastUsed(input: {
 		clientId: string
 	}): Promise<{ ok: true }> {
-		const clientId = assertInboundMcpClientId(input.clientId)
-		this.ctx.storage.sql.exec(
-			`DELETE FROM inbound_mcp_connection_last_used WHERE client_id = ?`,
-			clientId,
+		return runEdge(
+			Effect.sync<{ ok: true }>(() => {
+				const clientId = assertInboundMcpClientId(input.clientId)
+				this.ctx.storage.sql.exec(
+					`DELETE FROM inbound_mcp_connection_last_used WHERE client_id = ?`,
+					clientId,
+				)
+				return { ok: true }
+			}),
 		)
-		return { ok: true }
 	}
 
 	private resetBudgetSpendForMonth(month: string) {
@@ -2390,11 +2749,13 @@ class UserMeterBase extends DurableObject<Env> {
 		}
 	}
 
-	async getBudgetSpend(input: {
-		month: string
-	}): Promise<UserMeterBudgetSpendState> {
-		const month = assertUtcMonthKey(input.month)
-		return this.readBudgetSpendState(month)
+	getBudgetSpend(input: { month: string }): Promise<UserMeterBudgetSpendState> {
+		return runEdge(
+			Effect.sync<UserMeterBudgetSpendState>(() => {
+				const month = assertUtcMonthKey(input.month)
+				return this.readBudgetSpendState(month)
+			}),
+		)
 	}
 
 	/**
@@ -2403,9 +2764,14 @@ class UserMeterBase extends DurableObject<Env> {
 	 * from a DO method as uncaught, even when the caller handles it. Call it
 	 * only through `checkUserMeterBudgetAndRecord` (user-meter-client.ts).
 	 */
-	async checkBudgetAndRecord(
+	checkBudgetAndRecord(
 		input: UserMeterBudgetCheckInput,
 	): Promise<UserMeterBudgetCheckResult> {
+		return runEdge(Effect.sync(() => this.checkBudgetAndRecordSync(input)))
+	}
+	private checkBudgetAndRecordSync(
+		input: UserMeterBudgetCheckInput,
+	): UserMeterBudgetCheckResult {
 		const month = assertUtcMonthKey(input.month)
 		const delta = Math.max(0, Math.floor(Number(input.deltaMicroUsd ?? 0)))
 		const orgSlug = input.orgSlug?.trim() || 'org'
@@ -2483,57 +2849,72 @@ class UserMeterBase extends DurableObject<Env> {
 	 * @deprecated Throwing form kept only for workers deployed before
 	 * {@link checkBudgetAndRecord}. Remove once every caller script is on it.
 	 */
-	async assertWithinBudgetAndRecord(
+	assertWithinBudgetAndRecord(
 		input: UserMeterBudgetCheckInput,
 	): Promise<UserMeterBudgetSpendState> {
-		const result = await this.checkBudgetAndRecord(input)
-		if (result.outcome === 'denied') throw new BudgetLimitError(result.details)
-		return result.state
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterBudgetSpendState,
+				unknown
+			> {
+				const result = this.checkBudgetAndRecordSync(input)
+				if (result.outcome === 'denied')
+					return yield* Effect.fail(new BudgetLimitError(result.details))
+				return result.state
+			}),
+		)
 	}
 
-	async recomputeBudgetSpend(input: {
+	recomputeBudgetSpend(input: {
 		month: string
 		users: Record<string, number>
 		automation: number
 	}): Promise<UserMeterBudgetSpendState> {
-		const month = assertUtcMonthKey(input.month)
-		const stored = this.storedBudgetMonth()
-		// Never let a past-month reconciliation wipe or rewrite live MTD rows.
-		if (stored && month < stored) {
-			console.info('user_meter_budget_recompute_skip_past_month', {
-				month,
-				storedMonth: stored,
-			})
-			return this.readBudgetSpendState(stored)
-		}
-		this.ensureBudgetMonth(month)
-		const automationTarget = Math.max(0, Math.floor(Number(input.automation)))
-		this.ctx.storage.transactionSync(() => {
-			const state = this.readBudgetSpendState(month)
-			if (automationTarget > state.automationMicroUsd) {
-				this.ctx.storage.sql.exec(
-					`UPDATE budget_spend_state
+		return runEdge(
+			Effect.sync<UserMeterBudgetSpendState>(() => {
+				const month = assertUtcMonthKey(input.month)
+				const stored = this.storedBudgetMonth()
+				// Never let a past-month reconciliation wipe or rewrite live MTD rows.
+				if (stored && month < stored) {
+					console.info('user_meter_budget_recompute_skip_past_month', {
+						month,
+						storedMonth: stored,
+					})
+					return this.readBudgetSpendState(stored)
+				}
+				this.ensureBudgetMonth(month)
+				const automationTarget = Math.max(
+					0,
+					Math.floor(Number(input.automation)),
+				)
+				this.ctx.storage.transactionSync(() => {
+					const state = this.readBudgetSpendState(month)
+					if (automationTarget > state.automationMicroUsd) {
+						this.ctx.storage.sql.exec(
+							`UPDATE budget_spend_state
 					 SET automation_micro_usd = ?
 					 WHERE id = ?`,
-					automationTarget,
-					budgetSpendStateRowId,
-				)
-			}
-			for (const [userId, microUsd] of Object.entries(input.users)) {
-				const target = Math.max(0, Math.floor(Number(microUsd)))
-				const current = state.users[userId] ?? 0
-				if (target <= current) continue
-				this.ctx.storage.sql.exec(
-					`INSERT INTO budget_spend_users (user_id, micro_usd)
+							automationTarget,
+							budgetSpendStateRowId,
+						)
+					}
+					for (const [userId, microUsd] of Object.entries(input.users)) {
+						const target = Math.max(0, Math.floor(Number(microUsd)))
+						const current = state.users[userId] ?? 0
+						if (target <= current) continue
+						this.ctx.storage.sql.exec(
+							`INSERT INTO budget_spend_users (user_id, micro_usd)
 					 VALUES (?, ?)
 					 ON CONFLICT(user_id) DO UPDATE SET
 						micro_usd = MAX(micro_usd, excluded.micro_usd)`,
-					userId,
-					target,
-				)
-			}
-		})
-		return this.readBudgetSpendState(month)
+							userId,
+							target,
+						)
+					}
+				})
+				return this.readBudgetSpendState(month)
+			}),
+		)
 	}
 
 	/**
@@ -2542,160 +2923,194 @@ class UserMeterBase extends DurableObject<Env> {
 	 * actor rows so weight changes and org-fallback → member handoff cannot
 	 * double-count the same debit.
 	 */
-	async replaceBudgetSpendFromLedger(input: {
+	replaceBudgetSpendFromLedger(input: {
 		month: string
 		users: Record<string, number>
 		automation: number
 	}): Promise<UserMeterBudgetSpendState> {
-		const month = assertUtcMonthKey(input.month)
-		const stored = this.storedBudgetMonth()
-		if (stored && month < stored) {
-			console.info('user_meter_budget_replace_skip_past_month', {
-				month,
-				storedMonth: stored,
-			})
-			return this.readBudgetSpendState(stored)
-		}
-		this.ensureBudgetMonth(month)
-		const automationTarget = Math.max(0, Math.floor(Number(input.automation)))
-		// Absolute ledger replace is source of truth and must overwrite
-		// provisional rows from checkBudgetAndRecord(estimatedDelta).
-		// Do not gate on stored totals: estimates can exceed committed debit.
-		this.ctx.storage.transactionSync(() => {
-			this.ctx.storage.sql.exec(`DELETE FROM budget_spend_users`)
-			this.ctx.storage.sql.exec(
-				`UPDATE budget_spend_state
+		return runEdge(
+			Effect.sync<UserMeterBudgetSpendState>(() => {
+				const month = assertUtcMonthKey(input.month)
+				const stored = this.storedBudgetMonth()
+				if (stored && month < stored) {
+					console.info('user_meter_budget_replace_skip_past_month', {
+						month,
+						storedMonth: stored,
+					})
+					return this.readBudgetSpendState(stored)
+				}
+				this.ensureBudgetMonth(month)
+				const automationTarget = Math.max(
+					0,
+					Math.floor(Number(input.automation)),
+				)
+				// Absolute ledger replace is source of truth and must overwrite
+				// provisional rows from checkBudgetAndRecord(estimatedDelta).
+				// Do not gate on stored totals: estimates can exceed committed debit.
+				this.ctx.storage.transactionSync(() => {
+					this.ctx.storage.sql.exec(`DELETE FROM budget_spend_users`)
+					this.ctx.storage.sql.exec(
+						`UPDATE budget_spend_state
 				 SET automation_micro_usd = ?
 				 WHERE id = ?`,
-				automationTarget,
-				budgetSpendStateRowId,
-			)
-			for (const [userId, microUsd] of Object.entries(input.users)) {
-				const target = Math.max(0, Math.floor(Number(microUsd)))
-				if (target <= 0) continue
-				this.ctx.storage.sql.exec(
-					`INSERT INTO budget_spend_users (user_id, micro_usd)
+						automationTarget,
+						budgetSpendStateRowId,
+					)
+					for (const [userId, microUsd] of Object.entries(input.users)) {
+						const target = Math.max(0, Math.floor(Number(microUsd)))
+						if (target <= 0) continue
+						this.ctx.storage.sql.exec(
+							`INSERT INTO budget_spend_users (user_id, micro_usd)
 					 VALUES (?, ?)`,
-					userId,
-					target,
-				)
-			}
-		})
-		return this.readBudgetSpendState(month)
+							userId,
+							target,
+						)
+					}
+				})
+				return this.readBudgetSpendState(month)
+			}),
+		)
 	}
 
-	async purge(): Promise<{ ok: true }> {
-		await this.ctx.blockConcurrencyWhile(async () => {
-			const deletingAt = this.readDeletingAt()
-			await this.ctx.storage.deleteAll()
-			this.initializeSchema()
-			if (deletingAt != null) {
-				this.ctx.storage.sql.exec(
-					`INSERT INTO deletion_state (id, deleting_at)
+	purge(): Promise<{ ok: true }> {
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{ ok: true },
+				unknown
+			> {
+				yield* outbound(
+					'user-meter-do.purge.blockConcurrencyWhile',
+					() =>
+						this.ctx.blockConcurrencyWhile(() =>
+							runEdge(
+								Effect.gen({ self: this }, function* () {
+									const deletingAt = this.readDeletingAt()
+									yield* durableObject('user-meter-do.purge.deleteAll', () =>
+										this.ctx.storage.deleteAll(),
+									)
+									this.initializeSchema(yield* Clock.currentTimeMillis)
+									if (deletingAt != null) {
+										this.ctx.storage.sql.exec(
+											`INSERT INTO deletion_state (id, deleting_at)
 					VALUES (?, ?)
 					ON CONFLICT(id) DO NOTHING`,
-					deletionStateRowId,
-					deletingAt,
+											deletionStateRowId,
+											deletingAt,
+										)
+									}
+								}),
+							),
+						),
+					{ timeout: Infinity },
 				)
-			}
-		})
-		return { ok: true }
+				return { ok: true }
+			}),
+		)
 	}
 
-	async exportCounters(input: {
+	exportCounters(input: {
 		pageSize?: number
 		startAfter?: string | null
 	}): Promise<UserMeterExportResult> {
-		this.deleteStaleCounters(new Date())
-		const pageSize = normalizePageSize(input.pageSize)
-		const cursor =
-			typeof input.startAfter === 'string' && input.startAfter.length > 0
-				? decodeExportCursor(input.startAfter)
-				: null
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				UserMeterExportResult,
+				unknown
+			> {
+				this.deleteStaleCounters(new Date(yield* Clock.currentTimeMillis))
+				const pageSize = normalizePageSize(input.pageSize)
+				const cursor =
+					typeof input.startAfter === 'string' && input.startAfter.length > 0
+						? decodeExportCursor(input.startAfter)
+						: null
 
-		const rows = (
-			cursor
-				? this.ctx.storage.sql.exec<{
-						resource: string
-						day: string
-						count: number
-						revision: number
-						updated_at: string
-					}>(
-						`SELECT resource, day, count, revision, updated_at
+				const rows = (
+					cursor
+						? this.ctx.storage.sql.exec<{
+								resource: string
+								day: string
+								count: number
+								revision: number
+								updated_at: string
+							}>(
+								`SELECT resource, day, count, revision, updated_at
 						FROM daily_counters
 						WHERE day > ?
 							OR (day = ? AND resource > ?)
 						ORDER BY day ASC, resource ASC
 						LIMIT ?`,
-						cursor.day,
-						cursor.day,
-						cursor.resource,
-						pageSize + 1,
-					)
-				: this.ctx.storage.sql.exec<{
-						resource: string
-						day: string
-						count: number
-						revision: number
-						updated_at: string
-					}>(
-						`SELECT resource, day, count, revision, updated_at
+								cursor.day,
+								cursor.day,
+								cursor.resource,
+								pageSize + 1,
+							)
+						: this.ctx.storage.sql.exec<{
+								resource: string
+								day: string
+								count: number
+								revision: number
+								updated_at: string
+							}>(
+								`SELECT resource, day, count, revision, updated_at
 						FROM daily_counters
 						ORDER BY day ASC, resource ASC
 						LIMIT ?`,
-						pageSize + 1,
-					)
-		).toArray()
+								pageSize + 1,
+							)
+				).toArray()
 
-		const truncated = rows.length > pageSize
-		const pageRows = truncated ? rows.slice(0, pageSize) : rows
-		const counters: Array<UserMeterCounterRow> = []
-		for (const row of pageRows) {
-			const resource = String(row.resource)
-			if (!isDailyEntitlementResource(resource)) continue
-			const revision = Math.max(0, Number(row.revision ?? 0))
-			counters.push({
-				resource,
-				day: String(row.day),
-				count: Math.max(0, Number(row.count ?? 0)),
-				revision,
-				updatedAt: String(row.updated_at),
-				mirrorUpdatedAt: userMeterMirrorUpdatedAtToken(revision),
-			})
-		}
-		// Singleton and inventory state sits outside counter keyset paging. Emit
-		// it once on the first page so totals and consumers never double-count.
-		const includeFirstPageState = cursor == null
-		const storageRow = includeFirstPageState ? this.readStorageRow() : null
-		const deletionState = includeFirstPageState
-			? this.readDeletionStateExport()
-			: null
-		const inboundConnectionLastUsed = includeFirstPageState
-			? await this.listInboundConnectionLastUsed()
-			: null
-		const last = pageRows[pageRows.length - 1]
-		return {
-			counters,
-			storageBytesState: storageRow
-				? {
-						bytes: storageRow.bytes,
-						revision: storageRow.revision,
-						updatedAt: storageRow.updatedAt,
-						mirrorUpdatedAt: userMeterMirrorUpdatedAtToken(storageRow.revision),
-					}
-				: null,
-			deletionState,
-			inboundConnectionLastUsed,
-			nextStartAfter:
-				truncated && last
-					? encodeExportCursor({
-							day: String(last.day),
-							resource: String(last.resource),
-						})
-					: null,
-			truncated,
-		}
+				const truncated = rows.length > pageSize
+				const pageRows = truncated ? rows.slice(0, pageSize) : rows
+				const counters: Array<UserMeterCounterRow> = []
+				for (const row of pageRows) {
+					const resource = String(row.resource)
+					if (!isDailyEntitlementResource(resource)) continue
+					const revision = Math.max(0, Number(row.revision ?? 0))
+					counters.push({
+						resource,
+						day: String(row.day),
+						count: Math.max(0, Number(row.count ?? 0)),
+						revision,
+						updatedAt: String(row.updated_at),
+						mirrorUpdatedAt: userMeterMirrorUpdatedAtToken(revision),
+					})
+				}
+				// Singleton and inventory state sits outside counter keyset paging. Emit
+				// it once on the first page so totals and consumers never double-count.
+				const includeFirstPageState = cursor == null
+				const storageRow = includeFirstPageState ? this.readStorageRow() : null
+				const deletionState = includeFirstPageState
+					? this.readDeletionStateExport()
+					: null
+				const inboundConnectionLastUsed = includeFirstPageState
+					? this.readInboundConnectionLastUsed()
+					: null
+				const last = pageRows[pageRows.length - 1]
+				return {
+					counters,
+					storageBytesState: storageRow
+						? {
+								bytes: storageRow.bytes,
+								revision: storageRow.revision,
+								updatedAt: storageRow.updatedAt,
+								mirrorUpdatedAt: userMeterMirrorUpdatedAtToken(
+									storageRow.revision,
+								),
+							}
+						: null,
+					deletionState,
+					inboundConnectionLastUsed,
+					nextStartAfter:
+						truncated && last
+							? encodeExportCursor({
+									day: String(last.day),
+									resource: String(last.resource),
+								})
+							: null,
+					truncated,
+				}
+			}),
+		)
 	}
 }
 

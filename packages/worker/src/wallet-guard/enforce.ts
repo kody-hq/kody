@@ -1,3 +1,12 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import * as DateTime from 'effect/DateTime'
+import * as Result from 'effect/Result'
+import {
+	outboundCause,
+	OutboundCallError,
+	durableObject,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { resolveLiveOverriddenLimits } from '#worker/entitlements/service.ts'
@@ -142,70 +151,82 @@ function reportWalletGuardUnavailable(input: WalletGuardInput, error: unknown) {
  * the limits could not be read: the guard is a cost ceiling, not an access
  * check, so a failure admits the call instead of taking product paths down.
  */
-export async function prepareWalletGuard(
-	input: WalletGuardInput,
-): Promise<PreparedWalletGuard | null> {
-	if (!input.ownerId || !userMeterNamespace(input.env)) return null
-	let checks: Array<GuardCheck>
-	try {
-		const limits = await resolveLiveOverriddenLimits({
-			db: input.env.APP_DB,
-			userId: input.ownerId,
-			email: input.email,
-			now: input.now,
-		})
-		checks = walletGuards[input.guard].limits.flatMap(({ key, window }) => {
-			const orgLimit = limits[walletGuardLimitFields[key]]
-			const org: GuardCheck = {
-				bucket: bucketFor('org', key),
-				scope: 'org',
-				limitKey: key,
-				window,
-				windowMs: walletGuardWindowMs[window],
-				limit: orgLimit,
-			}
-			if (!input.actorUserId) return [org]
-			return [
-				{
-					...org,
-					bucket: bucketFor(`user:${input.actorUserId}`, key),
-					scope: 'user' as const,
-					limit: walletGuardUserLimit(orgLimit),
-				},
-				org,
-			]
-		})
-	} catch (error) {
-		reportWalletGuardUnavailable(input, error)
-		return null
-	}
-	return {
-		checks: checks.map(({ bucket, windowMs, limit }) => ({
-			bucket,
-			windowMs,
-			limit,
-		})),
-		refuse: (refusal) => {
-			const hit =
-				checks.find((check) => check.bucket === refusal.bucket) ?? checks[0]!
-			const details = {
-				guard: input.guard,
-				limitKey: hit.limitKey,
-				scope: hit.scope,
-				window: hit.window,
-				windowSeconds: hit.windowMs / 1000,
-				limit: refusal.limit,
-				retryAfterSeconds: Math.max(1, Math.ceil(refusal.retryAfterMs / 1000)),
-			}
-			reportWalletGuardHit({
-				...details,
-				orgId: input.ownerId,
-				actorUserId: input.actorUserId ?? null,
-			})
-			return new WalletGuardLimitError(details)
-		},
-	}
-}
+export const prepareWalletGuard = Effect.fn('enforce.prepareWalletGuard')(
+	function* (
+		input: WalletGuardInput,
+	): Effect.fn.Return<PreparedWalletGuard | null, unknown> {
+		if (!input.ownerId || !userMeterNamespace(input.env)) return null
+		const attempt = yield* Effect.result(
+			resolveLiveOverriddenLimits({
+				db: input.env.APP_DB,
+				userId: input.ownerId,
+				email: input.email,
+				now: input.now,
+			}),
+		)
+		if (attempt._tag === 'Failure') {
+			const error = attempt.failure
+			reportWalletGuardUnavailable(
+				input,
+				error instanceof OutboundCallError ? outboundCause(error) : error,
+			)
+			return null
+		}
+		const limits = attempt.success
+		const checks = walletGuards[input.guard].limits.flatMap(
+			({ key, window }) => {
+				const orgLimit = limits[walletGuardLimitFields[key]]
+				const org: GuardCheck = {
+					bucket: bucketFor('org', key),
+					scope: 'org',
+					limitKey: key,
+					window,
+					windowMs: walletGuardWindowMs[window],
+					limit: orgLimit,
+				}
+				if (!input.actorUserId) return [org]
+				return [
+					{
+						...org,
+						bucket: bucketFor(`user:${input.actorUserId}`, key),
+						scope: 'user' as const,
+						limit: walletGuardUserLimit(orgLimit),
+					},
+					org,
+				]
+			},
+		)
+		return {
+			checks: checks.map(({ bucket, windowMs, limit }) => ({
+				bucket,
+				windowMs,
+				limit,
+			})),
+			refuse: (refusal: Extract<WalletGuardAdmission, { admitted: false }>) => {
+				const hit =
+					checks.find((check) => check.bucket === refusal.bucket) ?? checks[0]!
+				const details = {
+					guard: input.guard,
+					limitKey: hit.limitKey,
+					scope: hit.scope,
+					window: hit.window,
+					windowSeconds: hit.windowMs / 1000,
+					limit: refusal.limit,
+					retryAfterSeconds: Math.max(
+						1,
+						Math.ceil(refusal.retryAfterMs / 1000),
+					),
+				}
+				reportWalletGuardHit({
+					...details,
+					orgId: input.ownerId,
+					actorUserId: input.actorUserId ?? null,
+				})
+				return new WalletGuardLimitError(details)
+			},
+		}
+	},
+)
 
 /**
  * Count one call against the org ceilings and, when a person made it, that
@@ -214,27 +235,34 @@ export async function prepareWalletGuard(
  * without refusing, for a caller that only knows afterwards whether the call
  * was real. A failure to reach the meter admits the call.
  */
-export async function enforceWalletGuard(
-	input: WalletGuardInput & { mode?: WalletGuardMode },
-): Promise<void> {
-	const prepared = await prepareWalletGuard(input)
-	if (!prepared) return
-	let admission: WalletGuardAdmission
-	try {
-		admission = await userMeterRpc({
-			env: input.env,
-			userId: input.ownerId,
-		}).admitWalletGuard({
-			nowMs: (input.now ?? new Date()).getTime(),
-			checks: prepared.checks,
-			...(input.mode ? { mode: input.mode } : {}),
-		})
-	} catch (error) {
-		reportWalletGuardUnavailable(input, error)
-		return
-	}
-	if (!admission.admitted) throw prepared.refuse(admission)
-}
+export const enforceWalletGuard = Effect.fn('enforce.enforceWalletGuard')(
+	function* (
+		input: WalletGuardInput & { mode?: WalletGuardMode },
+	): Effect.fn.Return<void, unknown> {
+		const prepared = yield* prepareWalletGuard(input)
+		if (!prepared) return
+		const nowMs = input.now?.getTime() ?? (yield* Clock.currentTimeMillis)
+		const attempt = yield* Effect.result(
+			durableObject('enforce.enforceWalletGuard.admitWalletGuard', () =>
+				userMeterRpc({
+					env: input.env,
+					userId: input.ownerId,
+				}).admitWalletGuard({
+					nowMs,
+					checks: prepared.checks,
+					...(input.mode ? { mode: input.mode } : {}),
+				}),
+			),
+		)
+		if (attempt._tag === 'Failure') {
+			reportWalletGuardUnavailable(input, outboundCause(attempt.failure))
+			return
+		}
+		const admission = attempt.success
+		if (!admission.admitted)
+			return yield* Effect.fail(prepared.refuse(admission))
+	},
+)
 
 /** At most one Sentry event per org, limit, and scope per isolate per minute. */
 export const walletGuardSentryEventIntervalMs = 60_000
@@ -248,7 +276,7 @@ function reportWalletGuardHit(
 	},
 ) {
 	console.warn(JSON.stringify({ event: 'wallet_guard_limit_hit', ...hit }))
-	try {
+	const reported = Result.try(() => {
 		// Every hit leaves a breadcrumb; the event is throttled so a caller
 		// looping on a full window cannot flood Sentry.
 		Sentry.addBreadcrumb({
@@ -258,7 +286,7 @@ function reportWalletGuardHit(
 			data: hit,
 		})
 		const eventKey = `${hit.orgId}|${hit.limitKey}|${hit.scope}`
-		const nowMs = Date.now()
+		const nowMs = DateTime.toEpochMillis(DateTime.nowUnsafe())
 		const lastSentAt = lastEventAtByKey.get(eventKey)
 		if (
 			lastSentAt !== undefined &&
@@ -285,7 +313,7 @@ function reportWalletGuardHit(
 				`Wallet guard limit hit: ${hit.limitKey} (per ${hit.scope})`,
 			)
 		})
-	} catch (error) {
-		console.warn('wallet-guard-report-failed', error)
-	}
+	})
+	if (Result.isFailure(reported))
+		console.warn('wallet-guard-report-failed', reported.failure)
 }

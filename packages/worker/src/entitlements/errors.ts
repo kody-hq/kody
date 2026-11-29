@@ -1,3 +1,4 @@
+import * as DateTime from 'effect/DateTime'
 import {
 	accountCreditsPath,
 	buildComputeOverageCreditsGuidance,
@@ -103,7 +104,7 @@ export function buildEntitlementUpgradeHint(input: {
 	const reset = buildWindowResetSentence({
 		resourceWindow,
 		deniedWindow: input.window ?? 'day',
-		now: input.now ?? new Date(),
+		now: input.now ?? DateTime.toDateUtc(DateTime.nowUnsafe()),
 	})
 	const usageSentence = input.usagePath
 		? `See usage at ${input.usagePath}.`
@@ -134,7 +135,7 @@ export function entitlementLimitResetAt(input: {
 	now?: Date
 }): string | null {
 	const resourceWindow = entitlementResourceWindows[input.resource]
-	const now = input.now ?? new Date()
+	const now = input.now ?? DateTime.toDateUtc(DateTime.nowUnsafe())
 	switch (resourceWindow) {
 		case 'utc_day': {
 			const resetAt =
