@@ -286,9 +286,13 @@ test('deferred bundle check lets .wasm imports through when the owning org has p
 	])
 	const env = { APP_DB: {} } as Env
 	const { result } = await runDeferred(files, env)
-	const bundle = result.results.find((entry) => entry.kind === 'bundle')
-	expect(bundle?.ok).toBe(true)
-	expect(bundle?.message.split('\n')).toEqual([
+	expect(result.results.find((entry) => entry.kind === 'bundle')).toEqual(
+		deferredBundle,
+	)
+	const manifestCheck = result.results.find(
+		(entry) => entry.kind === 'manifest',
+	)
+	expect(manifestCheck?.message.split('\n')).toEqual([
 		expect.any(String),
 		expect.stringMatching(
 			/^WebAssembly src\/add\.wasm: 8 bytes, sha256 [0-9a-f]{64}, repo file\. Imports: none\. Exports: none\. Provenance: no provenance declared\.$/,
@@ -307,7 +311,10 @@ const wasmExternal = {
 }
 
 test('Wasm labels show declared provenance, and a provenance-only entry must name a repo file', async () => {
-	const run = async (wasm: Record<string, unknown>) => {
+	const run = async (
+		wasm: Record<string, unknown>,
+		index = "import add from './add.wasm'\nexport default async () => add\n",
+	) => {
 		mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
 		const files = new Map<string, string>([
 			[
@@ -315,15 +322,15 @@ test('Wasm labels show declared provenance, and a provenance-only entry must nam
 				packageJson('wasm-provenance', { wasm }, { '.': './src/index.ts' }),
 			],
 			...docs,
-			[
-				'src/index.ts',
-				"import add from './add.wasm'\nexport default async () => add\n",
-			],
+			['src/index.ts', index],
 			['src/add.wasm', '\0asm\x01\0\0\0'],
 			['src/job.ts', 'export default async () => ({ ok: true })\n'],
 		])
 		const { result } = await runDeferred(files, { APP_DB: {} } as Env)
-		return result.results.find((entry) => entry.kind === 'bundle')
+		return {
+			bundle: result.results.find((entry) => entry.kind === 'bundle'),
+			manifest: result.results.find((entry) => entry.kind === 'manifest'),
+		}
 	}
 	const labeled = await run({
 		'./src/add.wasm': {
@@ -331,17 +338,26 @@ test('Wasm labels show declared provenance, and a provenance-only entry must nam
 			build: 'wat2wasm add.wat',
 		},
 	})
-	expect(labeled?.ok).toBe(true)
-	expect(labeled?.message).toContain(
+	expect(labeled.bundle).toEqual(deferredBundle)
+	expect(labeled.manifest?.message).toContain(
 		'Provenance: source github.com/example/add@0123abc; build wat2wasm add.wat.',
 	)
 	const dangling = await run({
 		'./src/missing.wasm': { source: 'github.com/example/missing' },
 	})
-	expect(dangling).toMatchObject({ ok: false })
-	expect(dangling?.message).toContain(
-		'kody.wasm "src/missing.wasm" has no url and is not a file in the package',
-	)
+	for (const index of [
+		"import add from './add.wasm'\nexport default async () => add\n",
+		'export default async () => 1\n',
+	]) {
+		const dangling = await run(
+			{ './src/missing.wasm': { source: 'github.com/example/missing' } },
+			index,
+		)
+		expect(dangling.bundle).toMatchObject({ ok: false })
+		expect(dangling.bundle?.message).toContain(
+			'kody.wasm "src/missing.wasm" has no url and is not a file in the package',
+		)
+	}
 })
 
 test('kody.wasm is refused when the owning org does not have package Wasm', async () => {

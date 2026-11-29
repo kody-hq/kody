@@ -2427,7 +2427,15 @@ export async function runRepoChecks(input: {
 		const wasmImportsGateResult = async () => {
 			if (bundleTargets.length === 0) return null
 			const { wasm } = await getUnbundleableImports()
-			if (wasm.length === 0 && wasmExternals.length === 0) return null
+			if (wasm.length === 0 && wasmExternals.length === 0) {
+				const problems = findPackageWasmProvenanceProblems({
+					manifest,
+					sourceFiles,
+				})
+				return problems.length > 0
+					? { ok: false, message: problems.join('\n') }
+					: null
+			}
 			if (
 				!bundleContext ||
 				!(await isPackageWasmModulesEnabledForOwner(
@@ -2625,12 +2633,15 @@ export async function runRepoChecks(input: {
 	results.push({
 		kind: 'bundle',
 		ok: bundleCheckResult.ok,
-		message:
-			bundleCheckResult.ok && wasmLabels.length > 0
-				? [bundleCheckResult.message, ...wasmLabels].join('\n')
-				: bundleCheckResult.message,
+		message: bundleCheckResult.message,
 		...platformFailureOrigin([bundleCheckResult]),
 	})
+	// Labels ride on the manifest result: a deferred bundle result is matched
+	// by its exact message and replaced once the artifacts build.
+	const [manifestResult] = results
+	if (wasmLabels.length > 0 && manifestResult?.kind === 'manifest') {
+		manifestResult.message = [manifestResult.message, ...wasmLabels].join('\n')
+	}
 	const ignoredDeclarationNote = formatKodyIgnoredDeclarationNote({
 		ignored: kodyIgnoredDeclarationFiles,
 		sourceFiles,
