@@ -466,8 +466,13 @@ test('a deleted account with no usable password reads as any failed password sig
 		`UPDATE users SET password_hash = 'oauth_created_no_usable_password' WHERE id = 7;`,
 	)
 
+	const deriveBits = vi.spyOn(crypto.subtle, 'deriveBits')
+
 	const login = await passwordLogin(env, 'oauth_created_no_usable_password')
 
 	expect(login.status).toBe(401)
 	expect(recoveryCookieFrom(login.headers)).toBe('')
+	// One key derivation, the same work an unknown address costs.
+	expect(deriveBits).toHaveBeenCalledTimes(1)
+	deriveBits.mockRestore()
 })
