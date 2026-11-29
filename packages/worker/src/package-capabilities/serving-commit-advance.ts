@@ -158,7 +158,8 @@ async function advanceToServing(
 /**
  * Serve the source's held commit when it no longer needs to wait: its
  * capabilities were approved, or its app is no longer internet-visible.
- * No-op when nothing is held or a newer publish superseded the held commit.
+ * When nothing is held it settles the serving commit's definitions. No-op
+ * when a newer publish superseded the held commit.
  */
 export async function releaseHeldServingCommit(input: {
 	env: Env
@@ -168,14 +169,24 @@ export async function releaseHeldServingCommit(input: {
 	actorUserId?: string | null
 }): Promise<boolean> {
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
-	if (
-		!source ||
-		source.user_id !== input.userId ||
-		!source.held_commit ||
-		source.held_commit !== source.published_commit
-	) {
+	if (!source || source.user_id !== input.userId) return false
+	if (!source.held_commit) {
+		// An earlier release can move the pointer and then fail its job sync.
+		// Nothing is held any more, so releasing again finishes the definitions
+		// of the commit that serves.
+		if (
+			source.entity_kind === 'package' &&
+			source.serving_commit &&
+			source.serving_commit === source.published_commit
+		) {
+			await settleProjection(
+				{ env: input.env, sourceId: source.id, userId: input.userId },
+				source.entity_id,
+			)
+		}
 		return false
 	}
+	if (source.held_commit !== source.published_commit) return false
 	const advanced = await advanceServingCommit({
 		env: input.env,
 		sourceId: source.id,
@@ -213,8 +224,8 @@ async function checkJobsOfCommit(input: ServingAdvanceInput) {
 }
 
 /**
- * Bring the job rows to the commit that is serving. A source that has never
- * served has no jobs yet: its published commit is not built.
+ * Bring the job rows to the commit that is serving, as the publish-time
+ * projection does. A source that has never served is left to that projection.
  */
 async function syncJobsToServingCommit(input: ServingAdvanceInput) {
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
@@ -238,8 +249,6 @@ async function syncJobs(
 	target: { packageId: string; commit: string; checkOnly: boolean },
 ) {
 	const { syncPublishedPackageJobs } = await import('#worker/jobs/service.ts')
-	// Jobs a commit adds are enabled as whoever made that commit serve.
-	const actor = target.commit === input.commit ? input.actor : undefined
 	await syncPublishedPackageJobs({
 		env: input.env,
 		userId: input.userId,
@@ -248,8 +257,8 @@ async function syncJobs(
 		sourceId: input.sourceId,
 		commit: target.commit,
 		checkOnly: target.checkOnly,
-		actorUserId: actor?.userId,
-		actorCredential: actor?.credential ?? null,
+		actorUserId: input.actor?.userId,
+		actorCredential: input.actor?.credential ?? null,
 	}).catch((error: unknown) => {
 		throw new Error(
 			`Failed while rebinding package jobs: ${getErrorMessage(error)}`,

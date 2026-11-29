@@ -382,6 +382,34 @@ test('a job sync that fails on approval keeps the hold so approving again releas
 	expect(site.heldCommit()).toBeNull()
 })
 
+test('a job sync that fails after approval moved the pointer is finished by approving again', async () => {
+	const site = await setUp({ approvedEntries: [storage] })
+	compute.entriesByCommit.set('commit-b', [storage, mailCredential])
+	await site.publish('commit-b')
+	await advanceServingCommit({
+		env: site.env,
+		sourceId,
+		userId: ownerId,
+		commit: 'commit-b',
+	})
+	// The check passes and the pointer moves, then the sync fails.
+	jobs.syncPublishedPackageJobs
+		.mockResolvedValueOnce(false)
+		.mockRejectedValueOnce(new Error('jobs store busy'))
+	await expect(site.approveLive()).rejects.toThrow('jobs store busy')
+	await site.expectEveryoneOn('commit-b')
+	expect(site.heldCommit()).toBeNull()
+	projection.refreshSavedPackageProjection.mockClear()
+
+	// Nothing is held any more. Approving again settles the definitions
+	// (jobs included) of the commit that serves.
+	await site.approveLive()
+	expect(projection.refreshSavedPackageProjection).toHaveBeenCalledWith(
+		expect.objectContaining({ packageId, sourceId, rebuildArtifacts: false }),
+	)
+	await site.expectEveryoneOn('commit-b')
+})
+
 test('a commit that loses the pointer to a newer publish never has job rows written for it', async () => {
 	const site = await setUp({})
 	const started = Promise.withResolvers<void>()
