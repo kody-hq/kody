@@ -58,6 +58,28 @@ drop the param and columns without a fleet codemod.
 **Introduced as leftover by:** the change that documents identity as scoped
 `name` or `package_id` while leaving the leftover param in the runtime contract.
 
+## `community.fork.upstream_updated`
+
+The `community.fork.upstream_updated` subscription topic still fires from the
+follow pipeline, once per fork that is behind a republished listing pin. It is a
+leftover of the fork-only notifier. `follow.published` is the supported topic:
+it fires once per active follow and its payload names the upstream package in
+`target.name`, with no `fork`, `listing`, `previous`, or `current` fields.
+Owners move by declaring `follow.published` in `package.json#kody.subscriptions`
+and updating the handler to the new payload.
+
+**Ready when:** a full `adminPackageCodemodScan` of
+`0021-detect-fork-upstream-updated-subscription`, with no package filter and
+paged with the same `runId` until `nextCursor` is null, reports zero `detected`
+and zero `failed` packages across every page (counts only). A failed or
+interrupted page is not a zero. Then one removal PR drops the topic, its
+emission, and the codemod. See the factory card for
+[#3810](https://github.com/kody-hq/kody/issues/3810).
+
+**Introduced as leftover by:** Follow any repo phase 1, which moved fork
+notifications onto the follow pipeline and kept this topic for existing
+subscribers.
+
 ## `ownerCredentialForVisitors`
 
 Package apps run as their publisher. `kody.credentials` slots may still declare
