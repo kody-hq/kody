@@ -447,9 +447,12 @@ does not authenticate From.
   the reason.
 
 A personal org may have an `any_authenticated` catch-all on a live email
-subscription so any authenticated sender runs that package. Narrow that row for
-a specific sender. A live row with no sender rule does not match. Team orgs
-start with no email enablements.
+subscription so any authenticated sender runs that package. The person who
+turned it on can limit it to one address or one domain on the package Triggers
+tab, or to the sender of a stored message from that message on
+`/@<slug>/-/email`. Mail from anyone else then stays in the inbox and runs
+nothing. A live row with no sender rule does not match. Team orgs start with no
+email enablements.
 
 Email runs are still billed to the enabler, in the org that owns the inbox.
 

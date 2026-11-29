@@ -18,6 +18,8 @@ import {
 	armCronJobsForCallerEnablementIds,
 	disableEnablementForCaller,
 	enableTriggerForCaller,
+	isNarrowableEmailCatchAll,
+	narrowEmailCatchAllForCaller,
 	planTriggerEnablementForCaller,
 	runNewEnablementPlans,
 	TriggerEnablementError,
@@ -93,6 +95,27 @@ async function validateEnablementActions(input: {
 					'trigger_unknown',
 					'This package does not declare that trigger.',
 				)
+			if (action.narrowTo) {
+				if (!action.enablementId || action.createInstance) {
+					throw new TriggerEnablementError(
+						'trigger_unknown',
+						'Limiting an email rule to one sender needs its enablement id.',
+					)
+				}
+				const named = await requirePackageTriggerEnablement({
+					env: input.env,
+					scope: input.scope,
+					enablementId: action.enablementId,
+					trigger: action.trigger,
+				})
+				if (!isNarrowableEmailCatchAll(named)) {
+					throw new TriggerEnablementError(
+						'trigger_unknown',
+						'Only an email rule that runs for any authenticated sender can be limited to one sender.',
+					)
+				}
+				continue
+			}
 			if (
 				trigger.kind === 'subscription' &&
 				isInboundEmailApprovalTopic(trigger.name)
@@ -142,6 +165,12 @@ async function validateEnablementActions(input: {
 			}
 		}
 		if (action.state === 'off') {
+			if (action.narrowTo) {
+				throw new TriggerEnablementError(
+					'trigger_unknown',
+					'A rule that is being turned off cannot also be limited to a sender.',
+				)
+			}
 			if (!action.enablementId) {
 				throw new TriggerEnablementError(
 					'trigger_unknown',
@@ -187,6 +216,15 @@ async function applyEnablementActions(input: {
 				env: input.env,
 				request: input.scope.request,
 				enablementId: action.enablementId!,
+			})
+			continue
+		}
+		if (action.narrowTo) {
+			await narrowEmailCatchAllForCaller({
+				env: input.env,
+				request: input.scope.request,
+				enablementId: action.enablementId!,
+				sender: action.narrowTo,
 			})
 			continue
 		}

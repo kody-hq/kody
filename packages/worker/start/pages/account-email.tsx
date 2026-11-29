@@ -37,6 +37,8 @@ import { formatNullableTimestamp } from '../components/local-timestamp.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { useShellData } from '../routes/__root.tsx'
 import { invalidateShellQueries } from '../shell-query.ts'
+import { postPackageCredentialChanges } from '../package-credential-changes.ts'
+import type { NarrowedEmailSender } from '#universal/credential-contracts.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { useAccountEmailDestinations } from './account-email-destinations-client.ts'
 import { renderAccountEmailDestinationsPanel } from './account-email-destinations-panel.tsx'
@@ -350,6 +352,41 @@ export function AccountEmailPage({
 		gcTime: 0,
 	})
 	const [blockOfferId, setBlockOfferId] = useState<string | null>(null)
+	const narrowMutation = useMutation({
+		mutationFn: async (input: {
+			messageId: string
+			username: string
+			kodyId: string
+			enablementId: string
+			topic: string
+			sender: NarrowedEmailSender
+		}) => {
+			const result = await postPackageCredentialChanges({
+				username: input.username,
+				kodyId: input.kodyId,
+				enablements: [
+					{
+						trigger: { kind: 'subscription', name: input.topic },
+						state: 'on',
+						enablementId: input.enablementId,
+						narrowTo: input.sender,
+					},
+				],
+			})
+			if (result.kind === 'saved') return
+			throw new Error(
+				result.kind === 'error'
+					? result.message
+					: result.kind === 'refused'
+						? (result.errors[0]?.message ?? 'Kody could not limit this rule.')
+						: 'Please sign in again.',
+			)
+		},
+		onSettled: () => invalidatePages(),
+		gcTime: 0,
+	})
+	const ownNarrow =
+		narrowMutation.variables?.messageId === data.selectedMessage?.id
 
 	function deleteSelectedMessage() {
 		const selected = data.selectedMessage
@@ -729,6 +766,28 @@ export function AccountEmailPage({
 											blockSelectedSender()
 										},
 										onDismissBlockOffer: () => setBlockOfferId(null),
+										narrowState: {
+											pendingId:
+												ownNarrow && narrowMutation.isPending
+													? (narrowMutation.variables?.enablementId ?? null)
+													: null,
+											error:
+												ownNarrow && narrowMutation.error
+													? narrowMutation.error.message
+													: null,
+										},
+										onNarrowCatchAll: (rule) => {
+											const enableSender = selectedMessage.enable_sender
+											if (!enableSender || narrowMutation.isPending) return
+											narrowMutation.mutate({
+												messageId: selectedMessage.id,
+												username: enableSender.org_slug,
+												kodyId: rule.kodyId,
+												enablementId: rule.enablementId,
+												topic: enableSender.topic,
+												sender: enableSender.sender,
+											})
+										},
 										onDelete: () => {
 											void deleteSelectedMessage()
 										},

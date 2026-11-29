@@ -1,4 +1,5 @@
 import { isState, sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
+import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { enablementState } from './enablement-state.ts'
 import {
 	isOrgPermission,
@@ -682,6 +683,33 @@ export function buildDisableEnablementStatement(input: {
 		.bind(now, now, input.id, input.orgId)
 }
 
+/**
+ * Limits a carried-over `any_authenticated` email rule (ADR 0074) to one
+ * sender. The rule becomes the person's own choice, so `origin` moves to
+ * `enabled`. Returns false when the row is no longer that live catch-all.
+ * Throws the one-live unique error when the sender already has a rule.
+ */
+export async function narrowMigratedEmailCatchAll(input: {
+	db: D1Database
+	orgId: string
+	id: string
+	senderKind: Exclude<EnablementSenderKind, 'any_authenticated'>
+	senderValue: string
+	now?: string
+}): Promise<boolean> {
+	const now = input.now ?? new Date().toISOString()
+	const result = await input.db
+		.prepare(
+			`UPDATE enablements
+			 SET sender_kind = ?, sender_value = ?, origin = 'enabled', updated_at = ?
+			 WHERE id = ? AND org_id = ? AND state <> 'off'
+			   AND origin = 'migrated' AND sender_kind = 'any_authenticated'`,
+		)
+		.bind(input.senderKind, input.senderValue, now, input.id, input.orgId)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
 export async function disableEnablement(input: {
 	db: D1Database
 	orgId: string
@@ -711,4 +739,33 @@ export async function loadEarliestLiveOwnerId(db: D1Database, orgId: string) {
 		.bind(orgId)
 		.first<{ user_id: string }>()
 	return row?.user_id ?? null
+}
+
+/**
+ * The carried-over `any_authenticated` email rules one person still has live
+ * on a topic, with the package each belongs to.
+ */
+export async function listNarrowableEmailCatchAlls(input: {
+	db: D1Database
+	orgId: string
+	enablerUserId: string
+	topic: string
+}): Promise<Array<{ kody_id: string; enablement_id: string }>> {
+	const rows = await input.db
+		.prepare(
+			`SELECT e.id AS enablement_id, p.kody_id AS kody_id
+			 FROM enablements e
+			 JOIN saved_packages p ON p.id = e.package_id AND p.user_id = e.org_id
+			 WHERE e.org_id = ? AND e.enabler_user_id = ?
+			   AND e.trigger_kind = 'subscription' AND e.trigger_name = ?
+			   AND e.origin = 'migrated' AND e.sender_kind = 'any_authenticated'
+			   AND e.state <> 'off'${andLiveDeletedAtSql('p')}
+			 ORDER BY p.kody_id, e.id`,
+		)
+		.bind(input.orgId, input.enablerUserId, input.topic)
+		.all<{ enablement_id: string; kody_id: string }>()
+	return (rows.results ?? []).map((row) => ({
+		kody_id: row.kody_id,
+		enablement_id: row.enablement_id,
+	}))
 }

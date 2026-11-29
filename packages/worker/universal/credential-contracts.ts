@@ -83,6 +83,13 @@ export type CredentialProposalSender = {
 	value: string | null
 }
 
+/** A sender an `any_authenticated` email rule can be narrowed to. */
+export const narrowedEmailSenderKinds = ['member', 'address', 'domain'] as const
+export type NarrowedEmailSender = {
+	kind: (typeof narrowedEmailSenderKinds)[number]
+	value: string
+}
+
 /** Subscription topics that run only through a per-sender approval. */
 const inboundEmailApprovalTopics = [
 	'email.message.received',
@@ -165,6 +172,11 @@ export type PackageCredentialsEnablementAction = {
 	enablementId?: string
 	/** Turn on another instance; ignored when `state` is `off`. */
 	createInstance?: boolean
+	/**
+	 * Limit the carried-over `any_authenticated` email rule named by
+	 * `enablementId` to this sender. Needs `state: 'on'`.
+	 */
+	narrowTo?: NarrowedEmailSender
 }
 
 /** A proposed change always sets picks; proposals cannot clear. */
@@ -266,6 +278,12 @@ export type PackageTriggerInstanceView = {
 		id: string
 		state: 'on' | 'paused' | 'off'
 		enabledByYou: boolean
+		/**
+		 * Inbound email only: the sender this rule runs for. `narrowable` marks
+		 * a catch-all carried over from the personal-org inbox (ADR 0074) that
+		 * the viewer can limit to one sender.
+		 */
+		emailSender?: (CredentialProposalSender & { narrowable: boolean }) | null
 	}
 	/** Only the enabler edits this instance's credential mappings. */
 	canEdit: boolean
