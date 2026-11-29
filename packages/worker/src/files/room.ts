@@ -694,7 +694,7 @@ export class FileRoom extends DurableObject<Env> {
 			attachment: Attachment,
 			fileId: string,
 			pass = createAccessPass(),
-		) {
+		): Effect.fn.Return<SessionAccess, unknown> {
 			yield* assertUnexpired(attachment.session)
 			const key = sessionKey(attachment)
 			let access = pass.sessions.get(key)
