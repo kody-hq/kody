@@ -300,6 +300,9 @@ export async function claimEntitySourcePublishAttempt(
 	return row ? Number(row.publish_attempt_seq) : null
 }
 
+/**
+ * Move the pointer only while the caller still owns the latest claimed publish attempt.
+ */
 export async function moveEntitySourcePublishedCommit(
 	db: D1Database,
 	input: {
@@ -320,7 +323,7 @@ export async function moveEntitySourcePublishedCommit(
 				SET published_commit = ?, manifest_path = ?, source_root = ?,
 					external_check_until = ?, published_attempt = ?, updated_at = ?
 				WHERE id = ? AND user_id = ? AND published_commit IS ?
-					AND published_attempt < ?${andLiveDeletedAtSql()}`,
+					AND published_attempt < ? AND publish_attempt_seq = ?${andLiveDeletedAtSql()}`,
 			)
 			.bind(
 				input.publishedCommit,
@@ -332,6 +335,7 @@ export async function moveEntitySourcePublishedCommit(
 				input.id,
 				input.userId,
 				input.expectedCommit,
+				input.attempt,
 				input.attempt,
 			)
 			.run(),

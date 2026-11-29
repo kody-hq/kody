@@ -333,6 +333,26 @@ test('publish attempts increment and only the newer attempt can move the pointer
 		await moveEntitySourcePublishedCommit(db, {
 			id: 'same',
 			userId: ownerIdFromStored('user-1'),
+			attempt: sameAttempt1,
+			expectedCommit: 'base',
+			publishedCommit: 'same-commit',
+			manifestPath: 'package.json',
+			sourceRoot: '/',
+			externalCheckUntil: null,
+		}),
+	).toBe(false)
+	expect(
+		sqlite
+			.prepare(
+				`SELECT published_commit, published_attempt
+				FROM entity_sources WHERE id = 'same'`,
+			)
+			.get(),
+	).toEqual({ published_commit: 'base', published_attempt: 0 })
+	expect(
+		await moveEntitySourcePublishedCommit(db, {
+			id: 'same',
+			userId: ownerIdFromStored('user-1'),
 			attempt: sameAttempt2,
 			expectedCommit: 'base',
 			publishedCommit: 'same-commit',
