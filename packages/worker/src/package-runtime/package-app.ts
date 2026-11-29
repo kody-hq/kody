@@ -287,13 +287,17 @@ export const packageAppSandboxBridgeMethods = [
 type PackageAppSandboxBridgeMethod =
 	(typeof packageAppSandboxBridgeMethods)[number]
 
-/** A refusal of the app's hidden publisher profile, which its owner can fix. */
-function isProfileDenial(error: unknown) {
+/**
+ * A refusal of the app's hidden publisher profile, which its owner can fix.
+ * Through a profile, a missing permission means the publisher lost it.
+ */
+function isProfileDenial(error: unknown, profileBacked: boolean) {
 	if (error instanceof PackageAppSiteAccessDeniedError) return true
-	return (
-		error instanceof AuthorizationError &&
-		(error.code === 'profile_grant' || error.code === 'profile_inactive')
-	)
+	if (!(error instanceof AuthorizationError)) return false
+	if (error.code === 'profile_grant' || error.code === 'profile_inactive') {
+		return true
+	}
+	return profileBacked && error.code === 'missing_permission'
 }
 
 function isPackageAppSandboxBridgeMethod(
@@ -1929,7 +1933,9 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		} catch (error) {
 			if (error instanceof PackageAppCapabilityNotDeclaredError) {
 				await this.noteHardRejection(input.callName, input.visitTicket)
-			} else if (isProfileDenial(error)) {
+			} else if (
+				isProfileDenial(error, runsAs.request.credential.profileId != null)
+			) {
 				await this.noteHardRejection(
 					input.callName,
 					input.visitTicket,

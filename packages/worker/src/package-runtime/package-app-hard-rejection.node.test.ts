@@ -7,11 +7,15 @@ import type * as PackageAppAuthorityRejections from './package-app-authority-rej
 
 const scheduled = vi.hoisted(() => ({
 	rejections: [] as Array<Record<string, unknown>>,
+	profileId: null as string | null,
 }))
 
 vi.mock('./package-app-authority.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageAppAuthority>()),
-	loadPackageAppRunsAs: async () => ({ status: 'ready' }),
+	loadPackageAppRunsAs: async () => ({
+		status: 'ready',
+		request: { credential: { profileId: scheduled.profileId } },
+	}),
 }))
 
 vi.mock('./package-app-authority-rejections.ts', async (importOriginal) => ({
@@ -33,8 +37,9 @@ type RunWithAuthority = (input: {
 	run: (callerContext: unknown) => Promise<unknown>
 }) => Promise<unknown>
 
-function createBridge() {
+function createBridge(profileId: string | null = null) {
 	scheduled.rejections.length = 0
+	scheduled.profileId = profileId
 	const bridge = new PackageAppRuntimeBridge(
 		{
 			props: {
@@ -174,4 +179,28 @@ test('a profile denial records a profile_denied rejection for the owner waiting 
 			}),
 		])
 	}
+})
+
+test('through a profile, a permission the publisher lost waits on the owner', async () => {
+	const runWithAuthority = createBridge('profile-app')
+	const denied = new AuthorizationError({
+		code: 'missing_permission',
+		permission: 'secret:read',
+		orgId: null,
+		resource: null,
+		message: 'publisher lacks it',
+	})
+	await expect(
+		runWithAuthority({
+			callName: 'secretList',
+			storageId: null,
+			visitTicket: null,
+			run: async () => {
+				throw denied
+			},
+		}),
+	).rejects.toBe(denied)
+	expect(scheduled.rejections).toEqual([
+		expect.objectContaining({ callName: 'secretList', kind: 'profile_denied' }),
+	])
 })
