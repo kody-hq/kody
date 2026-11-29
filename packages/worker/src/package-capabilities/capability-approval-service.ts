@@ -38,7 +38,6 @@ import {
 } from './approval-requests-repo.ts'
 import { enqueueWentPublicApproval } from './went-public-approval.ts'
 import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
-import type { RequestedProfileGrant } from '#worker/profiles/rules.ts'
 
 export type CapabilityApprovalSummary = {
 	capabilitySet: CapabilitySet
@@ -172,12 +171,7 @@ export async function approvePackageCapabilitySet(input: {
 		)
 	}
 
-	const profileGrants = summary.capabilitySet.entries.flatMap((entry) =>
-		entry.kind === 'profile-grant' && entry.profileGrant
-			? [entry.profileGrant]
-			: [],
-	)
-	if (profileGrants.length > 0) {
+	if (input.savedPackage.hasApp) {
 		const { applyApprovedPackageAppProfileGrants } =
 			await import('#worker/package-runtime/package-app-profile-publish.ts')
 		const applied = await applyApprovedPackageAppProfileGrants({
@@ -186,12 +180,16 @@ export async function approvePackageCapabilitySet(input: {
 			packageId: input.savedPackage.id,
 			commit: summary.publishedCommit,
 			approvedByUserId: input.actorUserId,
-			grants: profileGrants as Array<RequestedProfileGrant>,
 		})
 		if (applied.status === 'missing') {
 			throw new CapabilityApprovalError(
 				new PackageAppProfileGrantsMissingError({ missing: applied.missing })
 					.message,
+			)
+		}
+		if (applied.status === 'unavailable') {
+			throw new CapabilityApprovalError(
+				"This app's publisher can no longer act for it, so its access cannot be approved. Publish it again as the person the app should act as, then approve.",
 			)
 		}
 	}

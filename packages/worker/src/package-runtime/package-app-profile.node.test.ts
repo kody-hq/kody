@@ -521,15 +521,25 @@ test('an approval applies only grants the publisher still holds live', async () 
 	consoleError.mockImplementation(() => {})
 	const t = await setup()
 	const { profileId } = await t.publishAs(t.owner)
-	const approve = (permissions: Array<'org:read' | 'audit:read'>) =>
-		applyApprovedPackageAppProfileGrants({
+	const approve = async (
+		permissions: Array<'org:read' | 'audit:read'>,
+		approvedByUserId = t.owner,
+	) => {
+		await recordPackageAppProfileGrantNeeds({
+			db: t.db,
+			orgId: t.orgId,
+			packageId: t.scope.packageId,
+			commit: 'commit-1',
+			grants: [{ resourceType: 'org', resourceId: t.orgId, permissions }],
+		})
+		return await applyApprovedPackageAppProfileGrants({
 			env: t.env,
 			orgId: t.orgId,
 			packageId: t.scope.packageId,
 			commit: 'commit-1',
-			approvedByUserId: t.owner,
-			grants: [{ resourceType: 'org', resourceId: t.orgId, permissions }],
+			approvedByUserId,
 		})
+	}
 	expect(await approve(['org:read'])).toEqual({ status: 'granted', added: 1 })
 	expect(consoleError).toHaveBeenCalledWith(
 		'package-app-profile-audit-failed',
@@ -543,8 +553,19 @@ test('an approval applies only grants the publisher still holds live', async () 
 		'org:read',
 	])
 
+	// An approver who lacks the access cannot hand it to the app.
+	expect(await approve(['org:read', 'audit:read'], t.member)).toMatchObject({
+		status: 'missing',
+		missing: [
+			expect.objectContaining({
+				permission: 'audit:read',
+				label: expect.stringContaining('approver: '),
+			}),
+		],
+	})
+
 	await t.publishAs(t.member)
-	expect(await approve(['audit:read'])).toMatchObject({
+	expect(await approve(['org:read', 'audit:read'])).toMatchObject({
 		status: 'missing',
 		missing: [expect.objectContaining({ permission: 'audit:read' })],
 	})

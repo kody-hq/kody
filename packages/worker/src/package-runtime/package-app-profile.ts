@@ -207,6 +207,32 @@ export function resolvePackageAppProfileNeeds(input: {
 	}
 }
 
+/** Each permission of `grants` that `access` does not hold live. */
+export function packageAppProfileGrantsMissing(input: {
+	orgId: string
+	grants: ReadonlyArray<RequestedProfileGrant>
+	access: EffectivePermissions
+	labelPrefix?: string
+}): Array<PackageAppProfileMissing> {
+	const missing: Array<PackageAppProfileMissing> = []
+	for (const grant of input.grants) {
+		const label = `${input.labelPrefix ?? ''}${grant.resourceType} ${grant.resourceId}`
+		for (const permission of grant.permissions) {
+			const allowed =
+				grant.resourceType === 'org'
+					? checkOrgWide(input.access, permission).allowed
+					: checkPermission(input.access, permission, {
+							type: grant.resourceType,
+							id: grant.resourceId,
+							orgId: input.orgId as OwnerId,
+							label,
+						} as OrgResource).allowed
+			if (!allowed) missing.push({ label, permission })
+		}
+	}
+	return missing
+}
+
 export class PackageAppProfileGrantsMissingError extends McpCallerError {
 	readonly missing: Array<PackageAppProfileMissing>
 	constructor(input: { missing: Array<PackageAppProfileMissing> }) {

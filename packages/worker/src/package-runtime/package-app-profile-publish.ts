@@ -40,6 +40,8 @@ import {
 	ensurePackageAppProfile,
 	isPackageAppProfileEnabled,
 	loadPackageAppProfile,
+	loadPackageAppProfileGrantNeeds,
+	packageAppProfileGrantsMissing,
 	loadPublisherAccess,
 	PackageAppProfileGrantsMissingError,
 	recordPackageAppProfileGrantNeeds,
@@ -341,9 +343,10 @@ async function auditAddedProfileGrants(input: {
 }
 
 /**
- * Give the app's profile the grants an owner approved with its capability
- * set. Each must still be one its publisher holds live; a missing one fails
- * the approval, naming it. Visitors never reach this: only owners approve.
+ * Give the app's profile the grants recorded for `commit` once an owner
+ * approves its capability set. The publisher and the approver must each still
+ * hold every one live; a missing one fails the approval, naming it. Visitors
+ * never reach this: only people who may approve the package do.
  */
 export async function applyApprovedPackageAppProfileGrants(input: {
 	env: Env
@@ -351,13 +354,20 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 	packageId: string
 	commit: string
 	approvedByUserId: string
-	grants: ReadonlyArray<RequestedProfileGrant>
 }): Promise<
 	| { status: 'skipped' }
+	| { status: 'unavailable' }
 	| { status: 'granted'; added: number }
 	| { status: 'missing'; missing: Array<PackageAppProfileMissing> }
 > {
 	const db = input.env.APP_DB
+	const grants = await loadPackageAppProfileGrantNeeds({
+		db,
+		orgId: input.orgId,
+		packageId: input.packageId,
+		commit: input.commit,
+	})
+	if (!grants) return { status: 'skipped' }
 	const row = await db
 		.prepare(
 			`SELECT published_by_person_id FROM package_app_authority
@@ -366,42 +376,44 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 		.bind(input.packageId, input.orgId)
 		.first<{ published_by_person_id: string | null }>()
 	const publisherId = row?.published_by_person_id?.trim()
-	if (!publisherId) return { status: 'skipped' }
+	if (!publisherId) return { status: 'unavailable' }
 	const profile = await loadPackageAppProfile({
 		db,
 		orgId: input.orgId,
 		packageId: input.packageId,
 		publisherId,
 	})
-	if (profile.status !== 'ready') return { status: 'skipped' }
-	const publisherAccess = await loadPublisherAccess({
-		env: input.env,
-		orgId: input.orgId,
-		publisherId,
-	})
-	if (!publisherAccess) {
-		return {
-			status: 'missing',
-			missing: [{ label: 'this org', permission: 'org:read' }],
-		}
-	}
-	const resolved = resolvePackageAppProfileNeeds({
-		needs: input.grants.map((grant) => ({
-			...grant,
+	if (profile.status !== 'ready') return { status: 'unavailable' }
+	const missing: Array<PackageAppProfileMissing> = []
+	for (const [personId, labelPrefix] of [
+		[publisherId, ''],
+		[input.approvedByUserId, 'approver: '],
+	] as const) {
+		const access = await loadPublisherAccess({
+			env: input.env,
 			orgId: input.orgId,
-			label: `${grant.resourceType} ${grant.resourceId}`,
-		})),
-		publisherAccess,
-	})
-	if (resolved.missing.length > 0) {
-		return { status: 'missing', missing: resolved.missing }
+			publisherId: personId,
+		})
+		if (!access) {
+			missing.push({ label: `${labelPrefix}this org`, permission: 'org:read' })
+			continue
+		}
+		missing.push(
+			...packageAppProfileGrantsMissing({
+				orgId: input.orgId,
+				grants,
+				access,
+				labelPrefix,
+			}),
+		)
 	}
+	if (missing.length > 0) return { status: 'missing', missing }
 	const added = await replacePackageAppProfileGrants({
 		db,
 		orgId: input.orgId,
 		profileId: profile.profileId,
 		publisherId,
-		grants: resolved.grants,
+		grants,
 		now: new Date().toISOString(),
 	})
 	await auditAddedProfileGrants({
