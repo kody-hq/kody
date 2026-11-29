@@ -7,7 +7,10 @@ import {
 	readWasmBinaryInfo,
 } from '@kody-internal/shared/wasm-binary.ts'
 import type { AccountPackagePublishDiffBinary } from '#universal/loader-data.ts'
-import { snapshotStringToBytes } from '#universal/package-file-media.ts'
+import {
+	shouldStoreArtifactBlobAsLatin1,
+	snapshotStringToBytes,
+} from '#universal/package-file-media.ts'
 
 export type PublishCommitDiffFileStatus = 'added' | 'removed' | 'modified'
 
@@ -32,8 +35,13 @@ export type PublishCommitDiff = {
 export const publishCommitDiffMaxFiles = 40
 const publishCommitDiffMaxFileChars = 80_000
 
-function isPreviewableFileContent(content: string) {
-	if (content.includes('\0')) return false
+function isBinarySnapshot(path: string, content: string | undefined) {
+	if (content === undefined) return false
+	return content.includes('\0') || shouldStoreArtifactBlobAsLatin1(path)
+}
+
+function isPreviewableFileContent(path: string, content: string) {
+	if (isBinarySnapshot(path, content)) return false
 	return content.length <= publishCommitDiffMaxFileChars
 }
 
@@ -74,8 +82,8 @@ function buildFilePatch(input: {
 	pendingContent: string
 }) {
 	if (
-		!isPreviewableFileContent(input.publishedContent) ||
-		!isPreviewableFileContent(input.pendingContent)
+		!isPreviewableFileContent(input.path, input.publishedContent) ||
+		!isPreviewableFileContent(input.path, input.pendingContent)
 	) {
 		return null
 	}
@@ -141,7 +149,12 @@ export async function buildPublishCommitDiff(
 		files.map(async (file) => {
 			const before = ownFileContent(publishedFiles, file.path)
 			const after = ownFileContent(pendingFiles, file.path)
-			if (!before?.includes('\0') && !after?.includes('\0')) return
+			if (
+				!isBinarySnapshot(file.path, before) &&
+				!isBinarySnapshot(file.path, after)
+			) {
+				return
+			}
 			file.binary = {
 				before: await describeBinary(file.path, before),
 				after: await describeBinary(file.path, after),

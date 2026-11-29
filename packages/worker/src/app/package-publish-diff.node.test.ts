@@ -175,3 +175,14 @@ test('buildPublishCommitDiff reports a changed Wasm binary by hash with its impo
 		},
 	})
 })
+
+test('binary file types without NUL bytes still get a hash row, not a text patch', async () => {
+	const diff = await buildPublishCommitDiff(
+		{ 'docs/spec.pdf': '%PDF-1.7 old' },
+		{ 'docs/spec.pdf': '%PDF-1.7 new' },
+	)
+	const [file] = diff.files
+	expect(file?.patch).toBeNull()
+	expect(file?.binary?.before?.sha256).not.toBe(file?.binary?.after?.sha256)
+	expect(file?.binary?.after?.wasm).toBeNull()
+})
