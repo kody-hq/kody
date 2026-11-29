@@ -244,11 +244,12 @@ test('packageSave logs parse failures, rejects invalid manifests, and logs succe
 	// successful save's artifact rebuild.
 	silenceIncidentalRuntimeWarnings()
 	await seedObservedPackageUser()
-	// effect-migration: needs packages/worker/src/mcp/capabilities/builtin-domains.ts:loadBuiltinDomains yield the memoized domain list rather than resolving to a nested Effect
 	const packageSave = (await Effect.runPromise(getStaticRegistry()))
 		.capabilityMap['packageSave']
 	if (!packageSave) throw new Error('Expected packageSave capability')
 	const handler = packageSave.handler
+	const runHandler = (...args: Parameters<typeof handler>) =>
+		Effect.runPromise(handler(...args))
 	const userCallerContext = createMcpCallerContext({
 		source: { kind: 'mcp-oauth' },
 		baseUrl: 'https://example.com',
@@ -259,7 +260,7 @@ test('packageSave logs parse failures, rejects invalid manifests, and logs succe
 		},
 	})
 	await expect(
-		handler({}, { env: createTestEnv(), callerContext: userCallerContext }),
+		runHandler({}, { env: createTestEnv(), callerContext: userCallerContext }),
 	).rejects.toThrow('Invalid input for capability "packageSave"')
 
 	expect(takeMcpEvents()).toEqual([
@@ -277,7 +278,7 @@ test('packageSave logs parse failures, rejects invalid manifests, and logs succe
 		callerContext: userCallerContext,
 	}
 
-	const invalidManifest = handler(
+	const invalidManifest = runHandler(
 		{
 			files: [
 				{
@@ -297,7 +298,7 @@ test('packageSave logs parse failures, rejects invalid manifests, and logs succe
 	await expect(invalidManifest).rejects.toThrow(McpCallerError)
 	await expect(invalidManifest).rejects.toThrow('Invalid package.json')
 
-	const wrongScope = handler(
+	const wrongScope = runHandler(
 		{
 			files: [
 				{

@@ -6,7 +6,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
-import { expect, test, vi } from 'vitest'
+import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
 import { buildKodyModuleBundle } from '#worker/package-runtime/module-graph.ts'
@@ -23,6 +23,7 @@ import {
 	closeStoppedWorkflowAttemptRuns,
 	ensureRunRecordStarted,
 	finishPackageInvocationRecord,
+	finishRunRecord,
 	getRunRecord,
 	getRunRecordByIdempotencyKey,
 	getSqlBillingStats,
@@ -54,22 +55,6 @@ import {
 	type RunSurface,
 } from './types.ts'
 import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
-
-import type * as RunRecordsService from './service.ts'
-
-// The registry switches to Effect in the integration pass. Exercise its
-// real execution and persistence here with its current Promise contract.
-vi.mock('./service.ts', async () => {
-	const service =
-		await vi.importActual<typeof RunRecordsService>('./service.ts')
-	return {
-		...service,
-		finishRunRecord: (input: Parameters<typeof service.finishRunRecord>[0]) =>
-			runEdge(service.finishRunRecord(input)),
-	}
-})
-const { finishRunRecord } =
-	await vi.importActual<typeof RunRecordsService>('./service.ts')
 
 type SeedRun = {
 	id: string

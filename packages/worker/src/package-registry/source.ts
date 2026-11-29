@@ -120,7 +120,6 @@ function canResolveRepoBackedPackageSource(env: Env) {
 
 class PackageSourceRowRequest extends Request.Class<
 	{
-		db: D1Database
 		sourceId: string
 		userId: string
 	},
@@ -142,12 +141,17 @@ const listPackageSourceRows = (
 	sourceIds: ReadonlyArray<string>,
 ) => retrySourceRowRead(listEntitySourcesByIds(db, sourceIds))
 
-const packageSourceRowResolver = RequestResolver.makeGrouped<
-	PackageSourceRowRequest,
-	D1Database
->({
-	key: ({ request }) => request.db,
-	resolver: (entries, db) =>
+// Batch by binding identity. Grouping by the D1 object in Effect would
+// structurally hash it, including Workers RPC proxies such as its fetcher.
+const packageSourceRowResolvers = new WeakMap<
+	D1Database,
+	RequestResolver.RequestResolver<PackageSourceRowRequest>
+>()
+
+function packageSourceRowResolver(db: D1Database) {
+	const existing = packageSourceRowResolvers.get(db)
+	if (existing) return existing
+	const resolver = RequestResolver.make<PackageSourceRowRequest>((entries) =>
 		Effect.gen(function* () {
 			const sourceIds = [
 				...new Set(entries.map(({ request }) => request.sourceId)),
@@ -182,13 +186,16 @@ const packageSourceRowResolver = RequestResolver.makeGrouped<
 				}
 			}
 		}),
-}).pipe(
-	RequestResolver.setDelayEffect(
-		Effect.callback<void>((resume) => {
-			queueMicrotask(() => resume(Effect.void))
-		}),
-	),
-)
+	).pipe(
+		RequestResolver.setDelayEffect(
+			Effect.callback<void>((resume) => {
+				queueMicrotask(() => resume(Effect.void))
+			}),
+		),
+	)
+	packageSourceRowResolvers.set(db, resolver)
+	return resolver
+}
 
 /**
  * Fresh D1 read of the entity-source rows for `sourceIds`, omitting ids that
@@ -238,11 +245,10 @@ export const loadPackageSourceRowForUser = Effect.fn(
 )(function* (input: { env: Env; userId: string; sourceId: string }) {
 	return yield* Effect.request(
 		new PackageSourceRowRequest({
-			db: input.env.APP_DB,
 			sourceId: input.sourceId,
 			userId: input.userId,
 		}),
-		packageSourceRowResolver,
+		packageSourceRowResolver(input.env.APP_DB),
 	)
 })
 

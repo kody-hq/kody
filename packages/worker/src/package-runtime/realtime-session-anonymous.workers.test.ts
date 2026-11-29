@@ -30,7 +30,7 @@ type TestInstance = {
 	resolveRealtimeHookResult: (
 		input: HookCall,
 	) => Effect.Effect<Array<unknown>, unknown>
-	resolvePublicAccessCommit: () => Promise<string | null>
+	resolvePublicAccessCommit: () => Effect.Effect<string | null>
 	recordSessionUsage: (binding: unknown, session: { id: string }) => void
 	socketCount: (tag: string) => number
 	admitPublicSocket: (ipHash: string) => Response | null
@@ -50,7 +50,7 @@ type TestInstance = {
 	) => Effect.Effect<unknown, unknown>
 	getResolvedPackageAppWorkerCacheKey: () => Effect.Effect<string, unknown>
 	cachedAppWorkerKey: string | null
-	cachedAppWorkerBuildInputPromise: Promise<unknown> | null
+	cachedAppWorkerBuildInputEffect: Effect.Effect<unknown> | null
 	stateSnapshot: {
 		sessions: Record<string, { connectedAt: string; topics: Array<string> }>
 	}
@@ -97,17 +97,16 @@ async function prepare(
 	await runInDurableObject(getStub(binding), async (instance) => {
 		const anyInstance = instance as unknown as TestInstance
 		anyInstance.resolveRealtimeHookResult = (call) =>
-			Effect.tryPromise({
-				try: async () => {
-					calls.push(call)
-					return input.hookActions ?? []
-				},
-				catch: (error) => error,
+			Effect.sync(() => {
+				calls.push(call)
+				return input.hookActions ?? []
 			})
-		anyInstance.resolvePublicAccessCommit = async () =>
-			input.liveApprovedCommit === undefined
-				? approvedCommit
-				: input.liveApprovedCommit
+		anyInstance.resolvePublicAccessCommit = () =>
+			Effect.succeed(
+				input.liveApprovedCommit === undefined
+					? approvedCommit
+					: input.liveApprovedCommit,
+			)
 		anyInstance.recordSessionUsage = (_binding, session) => {
 			usage.push(session.id)
 		}
@@ -304,12 +303,9 @@ test('hooks for a public socket refuse to build any commit but the approved one'
 	await runInDurableObject(getStub(binding), async (instance) => {
 		const anyInstance = instance as unknown as TestInstance
 		anyInstance.getResolvedPackageAppWorkerCacheKey = () =>
-			Effect.tryPromise({
-				try: async () => 'key',
-				catch: (error) => error,
-			})
+			Effect.succeed('key')
 		anyInstance.cachedAppWorkerKey = 'key'
-		anyInstance.cachedAppWorkerBuildInputPromise = Promise.resolve({
+		anyInstance.cachedAppWorkerBuildInputEffect = Effect.succeed({
 			savedPackage: { publishedCommit: 'commit-live-unapproved' },
 		})
 		const { env: _env, ...state } = binding
@@ -483,7 +479,7 @@ test('the access alarm closes public sockets once the app no longer serves their
 	const anonymous = await connect(binding, anonymousReceive)
 	await runInDurableObject(getStub(binding), async (instance) => {
 		const anyInstance = instance as unknown as TestInstance
-		anyInstance.resolvePublicAccessCommit = async () => null
+		anyInstance.resolvePublicAccessCommit = () => Effect.succeed(null)
 		await anyInstance.alarm()
 	})
 	await expect(anonymous.closed).resolves.toMatchObject({
