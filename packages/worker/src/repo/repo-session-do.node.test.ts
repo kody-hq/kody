@@ -19,6 +19,10 @@ import type {
 	PublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type * as PublishedBundleArtifactsModule from '#worker/package-runtime/published-bundle-artifacts.ts'
+import {
+	recordPackageAppPublisher,
+	recordPackageAppPublisherUnknown,
+} from '#worker/package-runtime/package-app-authority.ts'
 import type * as SavedPackageRepo from '#worker/package-registry/repo.ts'
 import type * as CredentialNeedsApproval from '#worker/credentials/credential-needs-approval.ts'
 import type * as StorageBuckets from '#worker/storage-buckets/service.ts'
@@ -1431,6 +1435,8 @@ test('publishFromExternalRef rejects stale expected HEAD values and checks fast-
 
 	consoleWarn.mockImplementation(() => {})
 	setCommonSessionFixtures()
+	vi.mocked(recordPackageAppPublisher).mockResolvedValue(true)
+	vi.mocked(recordPackageAppPublisherUnknown).mockResolvedValue(true)
 	mockModule.getEntitySourceById.mockResolvedValue(
 		sourceRow({
 			repo_id: 'source-repo',

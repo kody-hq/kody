@@ -7,6 +7,10 @@ import { expect, test, vi } from 'vitest'
 import type { Workspace } from '@cloudflare/shell'
 import type git from 'isomorphic-git'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import {
+	recordPackageAppPublisher,
+	recordPackageAppPublisherUnknown,
+} from '#worker/package-runtime/package-app-authority.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import type * as Artifacts from './artifacts.ts'
 import type * as Checks from './checks.ts'
@@ -791,6 +795,8 @@ test('repoRunChecks stages only what .kodyignore keeps, while the tree hash stil
 test('packagePublishExternalPush clones, checks, and finalizes a large package on throwaway isolates only', async () => {
 	consoleWarn.mockImplementation(() => {})
 	setCommonSessionFixtures()
+	vi.mocked(recordPackageAppPublisher).mockResolvedValue(true)
+	vi.mocked(recordPackageAppPublisherUnknown).mockResolvedValue(true)
 	recordHeavyMocks()
 	const files = largePackageFiles()
 	const isAncestorCommit = vi.fn(async () => true)
