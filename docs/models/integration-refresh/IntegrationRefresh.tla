@@ -18,19 +18,20 @@ VARIABLES stored,     \* refresh token generation stored in user_integrations
           refreshedAt,\* token_refreshed_at (one tick per stored token)
           provider,   \* the generation the provider accepts
           lease,      \* token_refresh_lease_id
+          expired,    \* token_refresh_lease_expires_at has passed (the id stays until a new claim)
           pc, seen, got,
           failed      \* an auth-failure snapshot was written (user must reconnect)
 
-vars == <<stored, refreshedAt, provider, lease, pc, seen, got, failed>>
+vars == <<stored, refreshedAt, provider, lease, expired, pc, seen, got, failed>>
 
 TypeOK == /\ stored \in 0..MaxGen /\ refreshedAt \in 0..MaxGen /\ provider \in 0..MaxGen
-          /\ lease \in Isolates \cup {None}
+          /\ lease \in Isolates \cup {None} /\ expired \in BOOLEAN
           /\ pc \in [Isolates -> {"claim", "post", "store", "release", "done"}]
           /\ seen \in [Isolates -> 0..MaxGen]
           /\ got \in [Isolates -> 0..MaxGen]
           /\ failed \in BOOLEAN
 
-Init == /\ stored = 0 /\ refreshedAt = 0 /\ provider = 0 /\ lease = None
+Init == /\ stored = 0 /\ refreshedAt = 0 /\ provider = 0 /\ lease = None /\ expired = FALSE
         /\ pc = [i \in Isolates |-> "claim"]
         /\ seen = [i \in Isolates |-> 0]
         /\ got = [i \in Isolates |-> 0]
@@ -39,11 +40,11 @@ Init == /\ stored = 0 /\ refreshedAt = 0 /\ provider = 0 /\ lease = None
 \* Each isolate saw an expired access token at token_refreshed_at = 0.
 Claim(i) == /\ pc[i] = "claim"
             /\ \/ /\ ~LeaseOn
-                  /\ pc' = [pc EXCEPT ![i] = "post"] /\ UNCHANGED lease
-               \/ /\ LeaseOn /\ lease = None /\ refreshedAt = seen[i]
-                  /\ lease' = i /\ pc' = [pc EXCEPT ![i] = "post"]
+                  /\ pc' = [pc EXCEPT ![i] = "post"] /\ UNCHANGED <<lease, expired>>
+               \/ /\ LeaseOn /\ (lease = None \/ expired) /\ refreshedAt = seen[i]
+                  /\ lease' = i /\ expired' = FALSE /\ pc' = [pc EXCEPT ![i] = "post"]
                \/ /\ LeaseOn /\ refreshedAt # seen[i]   \* 'refreshed': use the stored token
-                  /\ pc' = [pc EXCEPT ![i] = "done"] /\ UNCHANGED lease
+                  /\ pc' = [pc EXCEPT ![i] = "done"] /\ UNCHANGED <<lease, expired>>
             /\ UNCHANGED <<stored, refreshedAt, provider, seen, got, failed>>
 
 \* The provider POST with the stored refresh token; rotation makes the old one invalid.
@@ -59,7 +60,7 @@ Post(i) == /\ pc[i] = "post"
                        ELSE /\ failed' = TRUE                  \* invalid_grant
                             /\ pc' = [pc EXCEPT ![i] = "release"]
                             /\ UNCHANGED <<provider, got>>
-           /\ UNCHANGED <<stored, refreshedAt, lease, seen>>
+           /\ UNCHANGED <<stored, refreshedAt, lease, expired, seen>>
 
 \* The token write only lands while this isolate still holds the lease.
 Store(i) == /\ pc[i] = "store"
@@ -67,16 +68,18 @@ Store(i) == /\ pc[i] = "store"
                  THEN /\ stored' = got[i] /\ refreshedAt' = refreshedAt + 1
                  ELSE UNCHANGED <<stored, refreshedAt>>
             /\ pc' = [pc EXCEPT ![i] = "release"]
-            /\ UNCHANGED <<provider, lease, seen, got, failed>>
+            /\ UNCHANGED <<provider, lease, expired, seen, got, failed>>
 
 Release(i) == /\ pc[i] = "release"
               /\ lease' = IF lease = i THEN None ELSE lease
+              /\ expired' = IF lease = i THEN FALSE ELSE expired
               /\ pc' = [pc EXCEPT ![i] = "done"]
               /\ UNCHANGED <<stored, refreshedAt, provider, seen, got, failed>>
 
-Expire == /\ LeaseCanExpire /\ lease # None /\ pc[lease] \in {"post", "store"}
-          /\ lease' = None
-          /\ UNCHANGED <<stored, refreshedAt, provider, pc, seen, got, failed>>
+\* Expiry only lets another isolate claim; the holder's fenced writes still land until then.
+Expire == /\ LeaseCanExpire /\ lease # None /\ ~expired /\ pc[lease] \in {"post", "store"}
+          /\ expired' = TRUE
+          /\ UNCHANGED <<stored, refreshedAt, provider, lease, pc, seen, got, failed>>
 
 Next == Expire \/ \E i \in Isolates : Claim(i) \/ Post(i) \/ Store(i) \/ Release(i)
 Spec == Init /\ [][Next]_vars /\ \A i \in Isolates : WF_vars(Claim(i) \/ Post(i) \/ Store(i) \/ Release(i))
