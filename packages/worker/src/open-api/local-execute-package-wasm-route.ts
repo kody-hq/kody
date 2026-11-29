@@ -10,6 +10,12 @@ import { ApiError } from './errors.ts'
 export const localExecutePackageWasmPathPrefix =
 	'/v1/local-execute/package-wasm/'
 
+/**
+ * The grant rides in its own header: execution contexts replace
+ * `Authorization` with their request signature.
+ */
+export const packageWasmGrantHeader = 'X-Kody-Package-Wasm-Grant'
+
 const sha256Pattern = /^[0-9a-f]{64}$/
 
 export function isLocalExecutePackageWasmRoute(pathname: string) {
@@ -32,14 +38,11 @@ export async function handleLocalExecutePackageWasmRoute(input: {
 	const sha256 = input.url.pathname.slice(
 		localExecutePackageWasmPathPrefix.length,
 	)
-	const header = input.request.headers.get('Authorization') ?? ''
 	if (
 		!sha256Pattern.test(sha256) ||
 		!(await verifyLocalExecuteWasmGrant({
 			env: input.env,
-			token: header.startsWith('Bearer ')
-				? header.slice('Bearer '.length)
-				: null,
+			token: input.request.headers.get(packageWasmGrantHeader),
 			sha256,
 		}))
 	) {

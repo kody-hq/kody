@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -29,11 +29,11 @@ test('loadPackageGraphWasm uses inline bytes without fetching', async () => {
 
 test('loadPackageGraphWasm fetches granted bytes once, then reads the sha256 cache', async () => {
 	const cacheDir = mkdtempSync(join(tmpdir(), 'kody-wasm-'))
-	const requests: Array<{ url: string; authorization: string | null }> = []
+	const requests: Array<{ url: string; grant: string | null }> = []
 	const fetchFn = (async (url: URL, init?: RequestInit) => {
 		requests.push({
 			url: String(url),
-			authorization: new Headers(init?.headers).get('authorization'),
+			grant: new Headers(init?.headers).get('x-kody-package-wasm-grant'),
 		})
 		return new Response(bytes)
 	}) as typeof fetch
@@ -50,13 +50,20 @@ test('loadPackageGraphWasm fetches granted bytes once, then reads the sha256 cac
 	assert.deepEqual(requests, [
 		{
 			url: `https://api.example.test/v1/local-execute/package-wasm/${sha256}`,
-			authorization: 'Bearer kwg1.grant',
+			grant: 'kwg1.grant',
 		},
 	])
 	assert.deepEqual(
 		[...readFileSync(join(cacheDir, 'wasm', `${sha256}.wasm`))],
 		[...bytes],
 	)
+	if (process.platform !== 'win32') {
+		assert.equal(statSync(join(cacheDir, 'wasm')).mode & 0o777, 0o700)
+		assert.equal(
+			statSync(join(cacheDir, 'wasm', `${sha256}.wasm`)).mode & 0o777,
+			0o600,
+		)
+	}
 })
 
 test('loadPackageGraphWasm rejects bytes that do not match their sha256', async () => {

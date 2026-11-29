@@ -138,7 +138,7 @@ export const localExecutePackageGraphOutputSchema = z.object({
 						.string()
 						.optional()
 						.describe(
-							'Bearer token for `GET /v1/local-execute/package-wasm/{sha256}` when `base64` is absent.',
+							'Grant for `GET /v1/local-execute/package-wasm/{sha256}` (header `X-Kody-Package-Wasm-Grant`) when `base64` is absent.',
 						),
 				}),
 			}),

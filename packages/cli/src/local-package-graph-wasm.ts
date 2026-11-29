@@ -17,13 +17,16 @@ export type PackageGraphWasmRef = {
 
 const localPackageWasmPath = 'v1/local-execute/package-wasm'
 
+/** Not `Authorization`: execution contexts replace that with their signature. */
+export const packageWasmGrantHeader = 'x-kody-package-wasm-grant'
+
 function sha256Hex(bytes: Uint8Array) {
 	return createHash('sha256').update(bytes).digest('hex')
 }
 
 /**
  * Bytes for each graph Wasm module: inline ones from the graph, the rest from
- * the on-disk cache or `GET /v1/local-execute/package-wasm/{sha256}`. Every
+ * the owner-only on-disk cache or `GET /v1/local-execute/package-wasm/{sha256}`. Every
  * module is checked against its sha256 before it is used or cached.
  */
 export async function loadPackageGraphWasm(input: {
@@ -54,7 +57,7 @@ export async function loadPackageGraphWasm(input: {
 		)
 		const response = await (input.fetchFn ?? fetch)(url, {
 			signal: input.signal,
-			headers: { authorization: `Bearer ${ref.grant}` },
+			headers: { [packageWasmGrantHeader]: ref.grant },
 		})
 		if (!response.ok) {
 			throw new Error(
@@ -62,9 +65,9 @@ export async function loadPackageGraphWasm(input: {
 			)
 		}
 		const bytes = checked(ref, new Uint8Array(await response.arrayBuffer()))
-		await mkdir(cacheDir, { recursive: true })
+		await mkdir(cacheDir, { recursive: true, mode: 0o700 })
 		const temporary = `${cachePath}.${process.pid}.${Date.now()}.tmp`
-		await writeFile(temporary, bytes)
+		await writeFile(temporary, bytes, { mode: 0o600 })
 		await rename(temporary, cachePath)
 		return bytes
 	}
