@@ -65,7 +65,7 @@ type Attachment = {
 	presence: FilePresence
 	session: FileSessionProof
 }
-type SessionAccess = Awaited<ReturnType<typeof fileCollaborationAccess>>
+type SessionAccess = Effect.Success<ReturnType<typeof fileCollaborationAccess>>
 /**
  * Access resolved during one handler run, keyed by session. Sockets from the
  * same session share one lookup; the next handler run resolves again, so a
@@ -139,10 +139,7 @@ export class FileRoom extends DurableObject<Env> {
 	private bound = Effect.fn('files.room.bound')(
 		{ self: this },
 		function* (request: RequestContext, fileId: string) {
-			const verified = yield* legacy(
-				'files.room.bound.fileCollaborationAccess',
-				() => fileCollaborationAccess(this.env, request, fileId),
-			)
+			const verified = yield* fileCollaborationAccess(this.env, request, fileId)
 			if (!verified.access.read)
 				return yield* Effect.fail(new Error('File access was revoked.'))
 			const store = fileStoreRpc(this.env, request.org.id),
@@ -719,15 +716,11 @@ export class FileRoom extends DurableObject<Env> {
 				attachment.session.issuedAt,
 				pass,
 			)
-			return yield* legacy(
-				'files.room.resolveAccess.fileCollaborationAccess',
-				() =>
-					fileCollaborationAccess(
-						this.env,
-						attachment.request,
-						fileId,
-						pass.lookups,
-					),
+			return yield* fileCollaborationAccess(
+				this.env,
+				attachment.request,
+				fileId,
+				pass.lookups,
 			)
 		},
 	)

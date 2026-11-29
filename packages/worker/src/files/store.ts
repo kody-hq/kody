@@ -219,9 +219,7 @@ export class FileStore extends DurableObject<Env> {
 		{ self: this },
 		function* (ownerId: OwnerId, id?: string) {
 			const config = yield* this.provider(id)
-			return yield* legacy('files.store.providerObjectStore', () =>
-				providerObjectStore(this.env, ownerId, config),
-			)
+			return yield* providerObjectStore(this.env, ownerId, config)
 		},
 	)
 	storageUsage(ownerId: OwnerId) {
@@ -301,10 +299,7 @@ export class FileStore extends DurableObject<Env> {
 							),
 						)
 
-					const store = yield* legacy(
-						'files.store.configureStorage.providerObjectStore',
-						() => providerObjectStore(this.env, ownerId, parsed),
-					)
+					const store = yield* providerObjectStore(this.env, ownerId, parsed)
 					const key = `${fileBlobPrefix(ownerId)}connection-check/${parsed.id}`
 					const bytes = new TextEncoder().encode(parsed.id)
 					yield* durableObject('files.store.configureStorage.put', () =>
@@ -315,12 +310,8 @@ export class FileStore extends DurableObject<Env> {
 					).pipe(Effect.mapError(outboundCause))
 					const verification = yield* Effect.exit(
 						Effect.gen({ self: this }, function* () {
-							yield* r2('files.store.configureStorage.put', () =>
-								store.put(key, bytes),
-							).pipe(Effect.mapError(outboundCause))
-							const result = yield* r2('files.store.configureStorage.get', () =>
-								store.get(key),
-							).pipe(Effect.mapError(outboundCause))
+							yield* store.put(key, bytes)
+							const result = yield* store.get(key)
 							const actual = result
 								? yield* r2('files.store.configureStorage.arrayBuffer', () =>
 										result.arrayBuffer(),
@@ -342,9 +333,7 @@ export class FileStore extends DurableObject<Env> {
 					)
 
 					yield* Effect.gen({ self: this }, function* () {
-						yield* r2('files.store.configureStorage.delete', () =>
-							store.delete(key),
-						).pipe(Effect.mapError(outboundCause))
+						yield* store.delete(key)
 						yield* durableObject('files.store.configureStorage.delete', () =>
 							this.ctx.storage.delete([
 								`provider-probe:${parsed.id}`,
@@ -553,10 +542,9 @@ export class FileStore extends DurableObject<Env> {
 			: undefined
 		if (!revision?.collaborationSha256) return null
 		const objects = yield* this.objects(ownerId, revision.storageId)
-		const object = yield* r2(
-			'files.store.readCollaborationCheckpoint.get',
-			() => objects.get(`${blobKey(ownerId, fileId, revision.id)}/yjs`),
-		).pipe(Effect.mapError(outboundCause))
+		const object = yield* objects.get(
+			`${blobKey(ownerId, fileId, revision.id)}/yjs`,
+		)
 		if (!object)
 			return yield* Effect.fail(new Error('Shared checkpoint is missing.'))
 		const bytes = new Uint8Array(
@@ -750,9 +738,7 @@ export class FileStore extends DurableObject<Env> {
 			if (!revision)
 				return yield* Effect.fail(new Error('File revision not found.'))
 			const objects = yield* this.objects(ownerId, revision.storageId)
-			const object = yield* r2('files.store.read.get', () =>
-				objects.get(blobKey(ownerId, fileId, revision.id)),
-			).pipe(Effect.mapError(outboundCause))
+			const object = yield* objects.get(blobKey(ownerId, fileId, revision.id))
 			if (!object)
 				return yield* Effect.fail(
 					new Error(
@@ -1064,14 +1050,10 @@ export class FileStore extends DurableObject<Env> {
 						}),
 					).pipe(Effect.mapError(outboundCause))
 					const destination = yield* this.objects(input.ownerId, storageId)
-					yield* r2('files.store.write.put', () =>
-						destination.put(key, payload, {
-							httpMetadata: { contentType: `${file.mediaType}` },
-						}),
-					).pipe(Effect.mapError(outboundCause))
-					const uploaded = yield* r2('files.store.write.get', () =>
-						destination.get(key),
-					).pipe(Effect.mapError(outboundCause))
+					yield* destination.put(key, payload, {
+						httpMetadata: { contentType: `${file.mediaType}` },
+					})
+					const uploaded = yield* destination.get(key)
 					const uploadedBytes = uploaded
 						? yield* r2('files.store.write.arrayBuffer', () =>
 								uploaded.arrayBuffer(),
@@ -1094,14 +1076,10 @@ export class FileStore extends DurableObject<Env> {
 							sha256Hex(new Uint8Array(collaborationState)),
 						)
 						const checkpointKey = `${key}/yjs`
-						yield* r2('files.store.write.put', () =>
-							destination.put(checkpointKey, collaborationState, {
-								httpMetadata: { contentType: 'application/octet-stream' },
-							}),
-						).pipe(Effect.mapError(outboundCause))
-						const checkpoint = yield* r2('files.store.write.get', () =>
-							destination.get(checkpointKey),
-						).pipe(Effect.mapError(outboundCause))
+						yield* destination.put(checkpointKey, collaborationState, {
+							httpMetadata: { contentType: 'application/octet-stream' },
+						})
+						const checkpoint = yield* destination.get(checkpointKey)
 						const actual = checkpoint
 							? yield* r2('files.store.write.arrayBuffer', () =>
 									checkpoint.arrayBuffer(),
@@ -1474,9 +1452,9 @@ export class FileStore extends DurableObject<Env> {
 			)
 				continue
 			const store = yield* this.objects(ownerId, ref.storageId)
-			yield* r2('files.store.deleteExternalObjects.delete', () =>
-				store.delete(ref.checkpoint ? [ref.key, `${ref.key}/yjs`] : ref.key),
-			).pipe(Effect.mapError(outboundCause))
+			yield* store.delete(
+				ref.checkpoint ? [ref.key, `${ref.key}/yjs`] : ref.key,
+			)
 			yield* durableObject('files.store.deleteExternalObjects.put', () =>
 				this.ctx.storage.put(receipt, true),
 			).pipe(Effect.mapError(outboundCause))
@@ -1591,14 +1569,9 @@ export class FileStore extends DurableObject<Env> {
 						),
 				).pipe(Effect.mapError(outboundCause))
 				const store = candidate
-					? yield* legacy(
-							'files.store.cleanupStorageProbes.providerObjectStore',
-							() => providerObjectStore(this.env, ownerId, candidate),
-						)
+					? yield* providerObjectStore(this.env, ownerId, candidate)
 					: yield* this.objects(ownerId, id)
-				yield* r2('files.store.cleanupStorageProbes.delete', () =>
-					store.delete(`${fileBlobPrefix(ownerId)}connection-check/${id}`),
-				).pipe(Effect.mapError(outboundCause))
+				yield* store.delete(`${fileBlobPrefix(ownerId)}connection-check/${id}`)
 				yield* durableObject('files.store.cleanupStorageProbes.delete', () =>
 					this.ctx.storage.delete([key, `provider-probe-config:${id}`]),
 				).pipe(Effect.mapError(outboundCause))

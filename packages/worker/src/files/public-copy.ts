@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { sealFileShareValue, openFileShareValue } from '#mcp/secrets/crypto.ts'
 import { z } from 'zod'
 import { fileIdSchema } from '#universal/files.ts'
@@ -65,32 +67,40 @@ export function copiedContent(
 		: content
 }
 
-export function sealPublicCopyPlan(
-	env: Pick<Env, 'SECRET_STORE_KEY'>,
-	destinationOwnerId: string,
-	plan: PublicCopyPlan,
-) {
-	return sealFileShareValue(
-		env,
-		'copy-plan',
-		`${destinationOwnerId}:${plan.subject}`,
-		JSON.stringify(plan),
-	)
-}
-export async function openPublicCopyPlan(
-	env: Pick<Env, 'SECRET_STORE_KEY'>,
-	destinationOwnerId: string,
-	subject: string,
-	ticket: string,
-) {
-	return publicCopyPlanSchema.parse(
-		JSON.parse(
-			await openFileShareValue(
+export const sealPublicCopyPlan = Effect.fn('files.sealPublicCopyPlan')(
+	function* (
+		env: Pick<Env, 'SECRET_STORE_KEY'>,
+		destinationOwnerId: string,
+		plan: PublicCopyPlan,
+	) {
+		return yield* legacy('files.sealPublicCopyPlan.sealFileShareValue', () =>
+			sealFileShareValue(
 				env,
 				'copy-plan',
-				`${destinationOwnerId}:${subject}`,
-				ticket,
+				`${destinationOwnerId}:${plan.subject}`,
+				JSON.stringify(plan),
 			),
-		),
-	)
-}
+		)
+	},
+)
+export const openPublicCopyPlan = Effect.fn('files.openPublicCopyPlan')(
+	function* (
+		env: Pick<Env, 'SECRET_STORE_KEY'>,
+		destinationOwnerId: string,
+		subject: string,
+		ticket: string,
+	) {
+		return publicCopyPlanSchema.parse(
+			JSON.parse(
+				yield* legacy('files.openPublicCopyPlan.openFileShareValue', () =>
+					openFileShareValue(
+						env,
+						'copy-plan',
+						`${destinationOwnerId}:${subject}`,
+						ticket,
+					),
+				),
+			),
+		)
+	},
+)

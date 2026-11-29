@@ -402,8 +402,11 @@ test('public directory tokens exclude restricted subtrees and revocation invalid
 		await sha256Hex(new TextEncoder().encode(childToken)),
 	)
 	expect(
-		(await publicFileScope(env, f.request.org.slug!, hidden, childToken)).file
-			.content,
+		(
+			await runEdge(
+				publicFileScope(env, f.request.org.slug!, hidden, childToken),
+			)
+		).file.content,
 	).toBe('Private body')
 	await f.store.manage({
 		ownerId: f.ownerId,
@@ -417,7 +420,7 @@ test('public directory tokens exclude restricted subtrees and revocation invalid
 		canCreate: true,
 	})
 	await expect(
-		publicFileScope(env, f.request.org.slug!, hidden, childToken),
+		runEdge(publicFileScope(env, f.request.org.slug!, hidden, childToken)),
 	).rejects.toThrow('unavailable')
 	const token = 'a'.repeat(64)
 	const sealed = await sealFileShareValue(
@@ -435,29 +438,27 @@ test('public directory tokens exclude restricted subtrees and revocation invalid
 	expect(await f.store.publicLinkSecret(f.ownerId, root)).toBe(sealed)
 	const { readManagedPublicLink } = await import('./public-links.ts')
 	expect(
-		await readManagedPublicLink(env, f.ownerId, f.request.org.slug!, root),
+		await runEdge(
+			readManagedPublicLink(env, f.ownerId, f.request.org.slug!, root),
+		),
 	).toContain(token)
-	const result = await publicFileScope(
-		env,
-		f.request.org.slug!,
-		root,
-		token,
-		visible,
+	const result = await runEdge(
+		publicFileScope(env, f.request.org.slug!, root, token, visible),
 	)
 	expect(result.file.content).toBe('Visible body')
 	expect(result.files.map((file) => file.id).sort()).toEqual(
 		[root, visible].sort(),
 	)
 	await expect(
-		publicFileScope(env, f.request.org.slug!, root, token, hidden),
+		runEdge(publicFileScope(env, f.request.org.slug!, root, token, hidden)),
 	).rejects.toThrow('unavailable')
 	await expect(
-		publicFileScope(env, f.request.org.slug!, root, token, f.fileId),
+		runEdge(publicFileScope(env, f.request.org.slug!, root, token, f.fileId)),
 	).rejects.toThrow('unavailable')
 	await f.store.setPublicLink(f.ownerId, root, null)
 	expect(await f.store.publicLinkSecret(f.ownerId, root)).toBeNull()
 	await expect(
-		publicFileScope(env, f.request.org.slug!, root, token, visible),
+		runEdge(publicFileScope(env, f.request.org.slug!, root, token, visible)),
 	).rejects.toThrow('unavailable')
 })
 
@@ -597,9 +598,11 @@ test('external revisions retain their provider through default changes, range re
 		expect(provider?.id).toBe(config.id)
 		// The reader outside the DO uses the same owning credential and locator.
 		const fixtureEnv = { ...env, SECRET_STORE_KEY: keySecret } as Env
-		const chunk = await fileObjectReader(fixtureEnv, f.ownerId).get(blobKey, {
-			range: { offset: 1, length: 4 },
-		})
+		const chunk = await runEdge(
+			fileObjectReader(fixtureEnv, f.ownerId).get(blobKey, {
+				range: { offset: 1, length: 4 },
+			}),
+		)
 		expect(new TextDecoder().decode(await chunk!.arrayBuffer())).toBe('xter')
 		expect(chunk?.size).toBe(14)
 		corruptProbe = true
