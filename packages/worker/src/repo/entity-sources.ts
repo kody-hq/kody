@@ -280,6 +280,41 @@ export async function updateEntitySource(
 	return (result.meta.changes ?? 0) > 0
 }
 
+export async function revertEntitySourcePublishedCommitTo(
+	db: D1Database,
+	input: {
+		id: string
+		userId: OwnerId
+		failedCommit: string
+		previousCommit: string | null
+		manifestPath: string
+		sourceRoot: string
+		externalCheckUntil: string | null
+	},
+): Promise<boolean> {
+	const result = await runD1WithRetry(() =>
+		db
+			.prepare(
+				`UPDATE entity_sources
+			SET published_commit = ?, manifest_path = ?, source_root = ?,
+				external_check_until = ?, updated_at = ?
+			WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(
+				input.previousCommit,
+				input.manifestPath,
+				input.sourceRoot,
+				input.externalCheckUntil,
+				new Date().toISOString(),
+				input.id,
+				input.userId,
+				input.failedCommit,
+			)
+			.run(),
+	)
+	return (result.meta.changes ?? 0) > 0
+}
+
 /**
  * Roll back a failed publish to the most recent built commit. An earlier
  * publish may have moved the published pointer without finishing its build.
