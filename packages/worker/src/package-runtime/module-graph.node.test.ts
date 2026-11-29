@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -429,48 +430,54 @@ test('buildKodyModuleBundle refreshes nested artifact runtimes before static imp
 	mockModule.createWorker.mockResolvedValue(
 		createBundleResult('ai-chat-caller'),
 	)
-	mockModule.getSavedPackageByName.mockResolvedValue(
-		createSavedPackageRecord({
-			name: '@kentcdodds/ai-chat',
-			kodyId: 'ai-chat',
-			sourceId: 'source-ai-chat',
-		}),
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(
+			createSavedPackageRecord({
+				name: '@kentcdodds/ai-chat',
+				kodyId: 'ai-chat',
+				sourceId: 'source-ai-chat',
+			}),
+		),
 	)
 	const manifest = {
 		name: '@kentcdodds/ai-chat',
 		exports: { '.': './src/index.ts' },
 		kody: { id: 'ai-chat', description: 'AI chat helpers' },
 	}
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		source: { id: 'source-ai-chat', published_commit: 'commit-ai-chat' },
-		manifest,
-		files: {
-			'package.json': JSON.stringify(manifest),
-			'src/index.ts':
-				'import { kody } from "kody:runtime"\nexport async function runAgentTurnNonStreaming() { return await kody.valueGet({ name: "ai-chat" }) }',
-		},
-	})
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue({
-		row: {},
-		artifact: makeArtifact({
-			sourceId: 'source-ai-chat',
-			publishedCommit: 'commit-ai-chat',
-			entryPoint: './src/index.ts',
-			mainModule: 'dist/index.js',
-			modules: {
-				'dist/index.js': `import { kody } from './.__kody_virtual__/runtime.js'
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			source: { id: 'source-ai-chat', published_commit: 'commit-ai-chat' },
+			manifest,
+			files: {
+				'package.json': JSON.stringify(manifest),
+				'src/index.ts':
+					'import { kody } from "kody:runtime"\nexport async function runAgentTurnNonStreaming() { return await kody.valueGet({ name: "ai-chat" }) }',
+			},
+		}),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed({
+			row: {},
+			artifact: makeArtifact({
+				sourceId: 'source-ai-chat',
+				publishedCommit: 'commit-ai-chat',
+				entryPoint: './src/index.ts',
+				mainModule: 'dist/index.js',
+				modules: {
+					'dist/index.js': `import { kody } from './.__kody_virtual__/runtime.js'
 export async function runAgentTurnNonStreaming() {
 	return await kody.valueGet({ name: "ai-chat" })
 }`,
-				'dist/.__kody_virtual__/runtime.js': staleRuntimeSource,
-			},
-			packageContext: {
-				packageId: 'pkg-ai-chat',
-				kodyId: 'ai-chat',
-				sourceId: 'source-ai-chat',
-			},
+					'dist/.__kody_virtual__/runtime.js': staleRuntimeSource,
+				},
+				packageContext: {
+					packageId: 'pkg-ai-chat',
+					kodyId: 'ai-chat',
+					sourceId: 'source-ai-chat',
+				},
+			}),
 		}),
-	})
+	)
 
 	await runEdge(
 		buildKodyModuleBundle({
@@ -568,19 +575,25 @@ test('statically imported saved package sources get stamped with their own packa
 	mockModule.createWorker.mockResolvedValue(
 		createBundleResult('stamped-dependency'),
 	)
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.resolveSavedPackageRef.mockResolvedValue(null)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(null)
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		...createLoadedPackageSource(),
-		files: {
-			'index.js': 'export const value = "ok"',
-			'follow-up-on-pr-agent.js': `import { packageStorage } from 'kody:runtime'
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
+	)
+	mockModule.resolveSavedPackageRef.mockReturnValue(Effect.succeed(null))
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(null),
+	)
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			...createLoadedPackageSource(),
+			files: {
+				'index.js': 'export const value = "ok"',
+				'follow-up-on-pr-agent.js': `import { packageStorage } from 'kody:runtime'
 export default async function followUp() {
 	return packageStorage().id
 }`,
-		},
-	})
+			},
+		}),
+	)
 
 	await runEdge(
 		buildKodyModuleBundle(

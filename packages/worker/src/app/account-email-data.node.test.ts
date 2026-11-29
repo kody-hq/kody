@@ -66,19 +66,23 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#app/email-verification.ts', () => ({
 	emailVerificationRequiredMessage: 'verify',
-	isAccountEmailVerified: vi.fn(async () => true),
+	isAccountEmailVerified: vi.fn(() => Effect.sync(() => true)),
 }))
 
 vi.mock('#worker/email/outbound-consecutive-failures.ts', () => ({
-	loadOutboundDeliveryPause: vi.fn(async () => ({
-		pausedAt: null,
-		consecutiveFailures: 0,
-	})),
-	clearOutboundDeliveryPause: vi.fn(async () => false),
-	applyOutboundConsecutiveFailureTracking: vi.fn(async () => ({
-		paused: false,
-		consecutiveFailures: 0,
-	})),
+	loadOutboundDeliveryPause: vi.fn(() =>
+		Effect.sync(() => ({
+			pausedAt: null,
+			consecutiveFailures: 0,
+		})),
+	),
+	clearOutboundDeliveryPause: vi.fn(() => Effect.sync(() => false)),
+	applyOutboundConsecutiveFailureTracking: vi.fn(() =>
+		Effect.sync(() => ({
+			paused: false,
+			consecutiveFailures: 0,
+		})),
+	),
 	emailOutboundDeliveryPausedMessage: 'paused',
 	outboundConsecutiveFailurePauseThreshold: 5,
 }))
@@ -87,13 +91,15 @@ vi.mock('#worker/entitlements/service.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof EntitlementService>()
 	return {
 		...actual,
-		getUserPlan: vi.fn(async () => 'free' as const),
-		getUserEntitlement: vi.fn(async () => ({
-			plan: 'free' as const,
-			ladder: 'public' as const,
-		})),
-		readCurrentEntitlementResourceUsage: vi.fn(async () => 1),
-		readDailyEntitlementResourceUsage: vi.fn(async () => 0),
+		getUserPlan: vi.fn(() => Effect.sync(() => 'free' as const)),
+		getUserEntitlement: vi.fn(() =>
+			Effect.sync(() => ({
+				plan: 'free' as const,
+				ladder: 'public' as const,
+			})),
+		),
+		readCurrentEntitlementResourceUsage: vi.fn(() => Effect.sync(() => 1)),
+		readDailyEntitlementResourceUsage: vi.fn(() => Effect.sync(() => 0)),
 	}
 })
 
@@ -111,8 +117,8 @@ vi.mock('#worker/email/platform-address.ts', () => ({
 }))
 
 vi.mock('#worker/email/repo.ts', () => ({
-	listEmailInboxesForUser: vi.fn(async () => []),
-	listEmailInboxAddressesForUser: vi.fn(async () => []),
+	listEmailInboxesForUser: vi.fn(() => Effect.sync(() => [])),
+	listEmailInboxAddressesForUser: vi.fn(() => Effect.sync(() => [])),
 }))
 
 vi.mock('#worker/email/inbound-sender.ts', () => ({
@@ -151,17 +157,25 @@ const authenticatedUser: AuthenticatedAppUser = {
 }
 
 test('readAccountEmailData reads USER message graph only through owner Mailbox readers', async () => {
-	mocks.classifyInboundEmailSender.mockResolvedValue({
-		kind: 'unverified',
-		reason: 'From address was not authenticated.',
-	})
-	mocks.listOwnerEmailMessagesPage.mockResolvedValueOnce({
-		total: 1,
-		messages: [messageRecord],
-	})
-	mocks.getOwnerEmailMessageById.mockResolvedValueOnce(messageRecord)
-	mocks.listOwnerEmailAttachmentsForMessage.mockResolvedValueOnce([])
-	mocks.listOwnerEmailDeliveryEvents.mockResolvedValueOnce([])
+	mocks.classifyInboundEmailSender.mockReturnValue(
+		Effect.succeed({
+			kind: 'unverified',
+			reason: 'From address was not authenticated.',
+		}),
+	)
+	mocks.listOwnerEmailMessagesPage.mockReturnValueOnce(
+		Effect.succeed({
+			total: 1,
+			messages: [messageRecord],
+		}),
+	)
+	mocks.getOwnerEmailMessageById.mockReturnValueOnce(
+		Effect.succeed(messageRecord),
+	)
+	mocks.listOwnerEmailAttachmentsForMessage.mockReturnValueOnce(
+		Effect.succeed([]),
+	)
+	mocks.listOwnerEmailDeliveryEvents.mockReturnValueOnce(Effect.succeed([]))
 	const prepare = vi.fn()
 	const meter = createInMemoryUserMeterEnv()
 	const env = {
@@ -211,18 +225,26 @@ test('readAccountEmailData reads USER message graph only through owner Mailbox r
 
 test('readAccountEmailData uses the org slug for a team inbox and exposes a member sender', async () => {
 	const memberId = 'c'.repeat(64)
-	mocks.classifyInboundEmailSender.mockResolvedValue({
-		kind: 'member',
-		actor: { userId: personIdFromStored(memberId), username: 'ada' },
-		role: 'member',
-	})
-	mocks.listOwnerEmailMessagesPage.mockResolvedValueOnce({
-		total: 1,
-		messages: [messageRecord],
-	})
-	mocks.getOwnerEmailMessageById.mockResolvedValueOnce(messageRecord)
-	mocks.listOwnerEmailAttachmentsForMessage.mockResolvedValueOnce([])
-	mocks.listOwnerEmailDeliveryEvents.mockResolvedValueOnce([])
+	mocks.classifyInboundEmailSender.mockReturnValue(
+		Effect.succeed({
+			kind: 'member',
+			actor: { userId: personIdFromStored(memberId), username: 'ada' },
+			role: 'member',
+		}),
+	)
+	mocks.listOwnerEmailMessagesPage.mockReturnValueOnce(
+		Effect.succeed({
+			total: 1,
+			messages: [messageRecord],
+		}),
+	)
+	mocks.getOwnerEmailMessageById.mockReturnValueOnce(
+		Effect.succeed(messageRecord),
+	)
+	mocks.listOwnerEmailAttachmentsForMessage.mockReturnValueOnce(
+		Effect.succeed([]),
+	)
+	mocks.listOwnerEmailDeliveryEvents.mockReturnValueOnce(Effect.succeed([]))
 	const { getPlatformEmailDomain, buildPlatformEmailAddress } =
 		await import('#worker/email/platform-address.ts')
 	vi.mocked(getPlatformEmailDomain).mockReturnValueOnce('inbox.example.com')
@@ -293,23 +315,29 @@ test('readAccountEmailData uses the org slug for a team inbox and exposes a memb
 })
 
 test('readAccountEmailData never offers package approval for a spam sender', async () => {
-	mocks.classifyInboundEmailSender.mockResolvedValue({
-		kind: 'member',
-		actor: { userId: personIdFromStored('c'.repeat(64)), username: 'ada' },
-		role: 'member',
-	})
+	mocks.classifyInboundEmailSender.mockReturnValue(
+		Effect.succeed({
+			kind: 'member',
+			actor: { userId: personIdFromStored('c'.repeat(64)), username: 'ada' },
+			role: 'member',
+		}),
+	)
 	const spam = {
 		...messageRecord,
 		classification: 'spam' as const,
 		classificationReason: 'Marked as spam.',
 	}
-	mocks.listOwnerEmailMessagesPage.mockResolvedValueOnce({
-		total: 1,
-		messages: [spam],
-	})
-	mocks.getOwnerEmailMessageById.mockResolvedValueOnce(spam)
-	mocks.listOwnerEmailAttachmentsForMessage.mockResolvedValueOnce([])
-	mocks.listOwnerEmailDeliveryEvents.mockResolvedValueOnce([])
+	mocks.listOwnerEmailMessagesPage.mockReturnValueOnce(
+		Effect.succeed({
+			total: 1,
+			messages: [spam],
+		}),
+	)
+	mocks.getOwnerEmailMessageById.mockReturnValueOnce(Effect.succeed(spam))
+	mocks.listOwnerEmailAttachmentsForMessage.mockReturnValueOnce(
+		Effect.succeed([]),
+	)
+	mocks.listOwnerEmailDeliveryEvents.mockReturnValueOnce(Effect.succeed([]))
 	const prepare = vi.fn()
 	const meter = createInMemoryUserMeterEnv()
 	const orgId = ownerIdFromStored('team-org')
@@ -438,14 +466,18 @@ async function usersAndOrgsDb() {
 
 test('readAccountEmailData shows a team inbox to an unverified owner with email:read', async () => {
 	vi.mocked(isAccountEmailVerified).mockReturnValueOnce(Effect.succeed(false))
-	mocks.classifyInboundEmailSender.mockResolvedValue({
-		kind: 'unverified',
-		reason: 'From address was not authenticated.',
-	})
-	mocks.listOwnerEmailMessagesPage.mockResolvedValueOnce({
-		total: 1,
-		messages: [messageRecord],
-	})
+	mocks.classifyInboundEmailSender.mockReturnValue(
+		Effect.succeed({
+			kind: 'unverified',
+			reason: 'From address was not authenticated.',
+		}),
+	)
+	mocks.listOwnerEmailMessagesPage.mockReturnValueOnce(
+		Effect.succeed({
+			total: 1,
+			messages: [messageRecord],
+		}),
+	)
 	const db = await usersAndOrgsDb()
 	const orgId = ownerIdFromStored('a'.repeat(64))
 	const viewerId = personIdFromStored('b'.repeat(64))
@@ -513,14 +545,18 @@ test('readAccountEmailData shows a paid team plan instead of the viewer email fr
 	vi.mocked(getUserEntitlement).mockImplementation(
 		actual.getUserEntitlement as typeof getUserEntitlement,
 	)
-	mocks.classifyInboundEmailSender.mockResolvedValue({
-		kind: 'unverified',
-		reason: 'From address was not authenticated.',
-	})
-	mocks.listOwnerEmailMessagesPage.mockResolvedValueOnce({
-		total: 0,
-		messages: [],
-	})
+	mocks.classifyInboundEmailSender.mockReturnValue(
+		Effect.succeed({
+			kind: 'unverified',
+			reason: 'From address was not authenticated.',
+		}),
+	)
+	mocks.listOwnerEmailMessagesPage.mockReturnValueOnce(
+		Effect.succeed({
+			total: 0,
+			messages: [],
+		}),
+	)
 	const db = await usersAndOrgsDb()
 	const orgId = ownerIdFromStored('c'.repeat(64))
 	const viewerId = personIdFromStored('d'.repeat(64))
@@ -613,13 +649,19 @@ test('detail shows a team inbox message to an unverified owner with email:read',
 	vi.clearAllMocks()
 	const { isAccountEmailVerified } = await import('#app/email-verification.ts')
 	vi.mocked(isAccountEmailVerified).mockReturnValueOnce(Effect.succeed(false))
-	mocks.classifyInboundEmailSender.mockResolvedValue({
-		kind: 'unverified',
-		reason: 'From address was not authenticated.',
-	})
-	mocks.getOwnerEmailMessageById.mockResolvedValueOnce(messageRecord)
-	mocks.listOwnerEmailAttachmentsForMessage.mockResolvedValueOnce([])
-	mocks.listOwnerEmailDeliveryEvents.mockResolvedValueOnce([])
+	mocks.classifyInboundEmailSender.mockReturnValue(
+		Effect.succeed({
+			kind: 'unverified',
+			reason: 'From address was not authenticated.',
+		}),
+	)
+	mocks.getOwnerEmailMessageById.mockReturnValueOnce(
+		Effect.succeed(messageRecord),
+	)
+	mocks.listOwnerEmailAttachmentsForMessage.mockReturnValueOnce(
+		Effect.succeed([]),
+	)
+	mocks.listOwnerEmailDeliveryEvents.mockReturnValueOnce(Effect.succeed([]))
 	const db = await usersAndOrgsDb()
 	const orgId = ownerIdFromStored('a'.repeat(64))
 	const viewerId = personIdFromStored('b'.repeat(64))

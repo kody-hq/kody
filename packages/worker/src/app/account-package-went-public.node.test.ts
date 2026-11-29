@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -62,34 +63,44 @@ beforeEach(() => {
 })
 
 function stubApproveWentPublicHappyPath() {
-	mockModule.getPackageApprovalRequest.mockResolvedValue({
-		id: 'req-went',
-		reason: 'went_public',
-		status: 'pending',
-		pendingCommit: 'deadbeef',
-		baseCommit: 'deadbeef',
-		details: {},
-	})
-	mockModule.getEntitySourceById.mockResolvedValue({
-		id: 'source-1',
-		user_id: 'owner-1',
-		published_commit: 'deadbeef',
-	})
-	mockModule.loadCapabilityApprovalSummary.mockResolvedValue({
-		publishedCommit: 'deadbeef',
-		fingerprintMatchesApproval: true,
-		capabilitySet: { fingerprint: 'fp-1', entries: [] },
-		dependencySnapshot: null,
-	})
-	mockModule.findPackageCapabilityApprovalByFingerprint.mockResolvedValue({
-		id: 'pin-1',
-		publishedCommit: 'deadbeef',
-		fingerprint: 'fp-1',
-		dependencySnapshotJson: '{}',
-	})
-	mockModule.getSavedPackageById.mockResolvedValue(savedPackage(false))
-	mockModule.resolvePackageApprovalRequest.mockResolvedValue(true)
-	mockModule.updateSavedPackage.mockResolvedValue(true)
+	mockModule.getPackageApprovalRequest.mockReturnValue(
+		Effect.succeed({
+			id: 'req-went',
+			reason: 'went_public',
+			status: 'pending',
+			pendingCommit: 'deadbeef',
+			baseCommit: 'deadbeef',
+			details: {},
+		}),
+	)
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			id: 'source-1',
+			user_id: 'owner-1',
+			published_commit: 'deadbeef',
+		}),
+	)
+	mockModule.loadCapabilityApprovalSummary.mockReturnValue(
+		Effect.succeed({
+			publishedCommit: 'deadbeef',
+			fingerprintMatchesApproval: true,
+			capabilitySet: { fingerprint: 'fp-1', entries: [] },
+			dependencySnapshot: null,
+		}),
+	)
+	mockModule.findPackageCapabilityApprovalByFingerprint.mockReturnValue(
+		Effect.succeed({
+			id: 'pin-1',
+			publishedCommit: 'deadbeef',
+			fingerprint: 'fp-1',
+			dependencySnapshotJson: '{}',
+		}),
+	)
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed(savedPackage(false)),
+	)
+	mockModule.resolvePackageApprovalRequest.mockReturnValue(Effect.succeed(true))
+	mockModule.updateSavedPackage.mockReturnValue(Effect.succeed(true))
 }
 
 function savedPackage(isInternetVisible = false) {
@@ -115,7 +126,7 @@ function savedPackage(isInternetVisible = false) {
 
 test('approveWentPublicRequest fails closed when clear bumps updated_at after claim without re-opening the ask', async () => {
 	stubApproveWentPublicHappyPath()
-	mockModule.updateSavedPackage.mockResolvedValue(false)
+	mockModule.updateSavedPackage.mockReturnValue(Effect.succeed(false))
 
 	const result = await runEdge(
 		approveWentPublicRequest({
@@ -145,14 +156,16 @@ test('approveWentPublicRequest fails closed when clear bumps updated_at after cl
 })
 
 test('approveWentPublicRequest is a no-op success when the same request already landed', async () => {
-	mockModule.getPackageApprovalRequest.mockResolvedValue({
-		id: 'req-went',
-		reason: 'went_public',
-		status: 'approved',
-		pendingCommit: 'deadbeef',
-		baseCommit: 'deadbeef',
-		details: {},
-	})
+	mockModule.getPackageApprovalRequest.mockReturnValue(
+		Effect.succeed({
+			id: 'req-went',
+			reason: 'went_public',
+			status: 'approved',
+			pendingCommit: 'deadbeef',
+			baseCommit: 'deadbeef',
+			details: {},
+		}),
+	)
 	const result = await runEdge(
 		approveWentPublicRequest({
 			env: { APP_DB: {} } as Env,
@@ -171,23 +184,29 @@ test('approveWentPublicRequest is a no-op success when the same request already 
 test('approveWentPublicRequest succeeds when a concurrent duplicate claimed the request first', async () => {
 	stubApproveWentPublicHappyPath()
 	mockModule.getPackageApprovalRequest
-		.mockResolvedValueOnce({
-			id: 'req-went',
-			reason: 'went_public',
-			status: 'pending',
-			pendingCommit: 'deadbeef',
-			baseCommit: 'deadbeef',
-			details: {},
-		})
-		.mockResolvedValueOnce({
-			id: 'req-went',
-			reason: 'went_public',
-			status: 'approved',
-			pendingCommit: 'deadbeef',
-			baseCommit: 'deadbeef',
-			details: {},
-		})
-	mockModule.resolvePackageApprovalRequest.mockResolvedValue(false)
+		.mockReturnValueOnce(
+			Effect.succeed({
+				id: 'req-went',
+				reason: 'went_public',
+				status: 'pending',
+				pendingCommit: 'deadbeef',
+				baseCommit: 'deadbeef',
+				details: {},
+			}),
+		)
+		.mockReturnValueOnce(
+			Effect.succeed({
+				id: 'req-went',
+				reason: 'went_public',
+				status: 'approved',
+				pendingCommit: 'deadbeef',
+				baseCommit: 'deadbeef',
+				details: {},
+			}),
+		)
+	mockModule.resolvePackageApprovalRequest.mockReturnValue(
+		Effect.succeed(false),
+	)
 	const result = await runEdge(
 		approveWentPublicRequest({
 			env: { APP_DB: {} } as Env,
@@ -203,25 +222,33 @@ test('approveWentPublicRequest succeeds when a concurrent duplicate claimed the 
 })
 
 test('approveWentPublicRequest requires a pin for the current published commit', async () => {
-	mockModule.getPackageApprovalRequest.mockResolvedValue({
-		id: 'req-went',
-		reason: 'went_public',
-		status: 'pending',
-		pendingCommit: 'deadbeef',
-		baseCommit: 'deadbeef',
-		details: {},
-	})
-	mockModule.getEntitySourceById.mockResolvedValue({
-		id: 'source-1',
-		user_id: 'owner-1',
-		published_commit: 'deadbeef',
-	})
-	mockModule.loadCapabilityApprovalSummary.mockResolvedValue({
-		publishedCommit: 'deadbeef',
-		fingerprintMatchesApproval: true,
-		capabilitySet: { fingerprint: 'fp-1', entries: [] },
-	})
-	mockModule.findPackageCapabilityApprovalByFingerprint.mockResolvedValue(null)
+	mockModule.getPackageApprovalRequest.mockReturnValue(
+		Effect.succeed({
+			id: 'req-went',
+			reason: 'went_public',
+			status: 'pending',
+			pendingCommit: 'deadbeef',
+			baseCommit: 'deadbeef',
+			details: {},
+		}),
+	)
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			id: 'source-1',
+			user_id: 'owner-1',
+			published_commit: 'deadbeef',
+		}),
+	)
+	mockModule.loadCapabilityApprovalSummary.mockReturnValue(
+		Effect.succeed({
+			publishedCommit: 'deadbeef',
+			fingerprintMatchesApproval: true,
+			capabilitySet: { fingerprint: 'fp-1', entries: [] },
+		}),
+	)
+	mockModule.findPackageCapabilityApprovalByFingerprint.mockReturnValue(
+		Effect.succeed(null),
+	)
 
 	const result = await runEdge(
 		approveWentPublicRequest({
@@ -238,20 +265,24 @@ test('approveWentPublicRequest requires a pin for the current published commit',
 })
 
 test('approveWentPublicRequest supersedes when the published commit moved', async () => {
-	mockModule.getPackageApprovalRequest.mockResolvedValue({
-		id: 'req-went',
-		reason: 'went_public',
-		status: 'pending',
-		pendingCommit: 'deadbeef',
-		baseCommit: 'deadbeef',
-		details: {},
-	})
-	mockModule.getEntitySourceById.mockResolvedValue({
-		id: 'source-1',
-		user_id: 'owner-1',
-		published_commit: 'newer',
-	})
-	mockModule.resolvePackageApprovalRequest.mockResolvedValue(true)
+	mockModule.getPackageApprovalRequest.mockReturnValue(
+		Effect.succeed({
+			id: 'req-went',
+			reason: 'went_public',
+			status: 'pending',
+			pendingCommit: 'deadbeef',
+			baseCommit: 'deadbeef',
+			details: {},
+		}),
+	)
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			id: 'source-1',
+			user_id: 'owner-1',
+			published_commit: 'newer',
+		}),
+	)
+	mockModule.resolvePackageApprovalRequest.mockReturnValue(Effect.succeed(true))
 
 	const result = await runEdge(
 		approveWentPublicRequest({

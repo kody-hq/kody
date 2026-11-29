@@ -25,52 +25,61 @@ vi.mock('./credential-suppliers-flag.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
-	readPublishedCredentialNeeds: async (input: {
+	readPublishedCredentialNeeds: (input: {
 		sourceId: string
 		publishedCommit: string
-	}) => mocks.kv.get(`${input.sourceId}:${input.publishedCommit}`) ?? null,
-	writePublishedCredentialNeeds: async (input: {
+	}) =>
+		Effect.sync(
+			() => mocks.kv.get(`${input.sourceId}:${input.publishedCommit}`) ?? null,
+		),
+	writePublishedCredentialNeeds: (input: {
 		sourceId: string
 		publishedCommit: string
 		needs: unknown
-	}) => {
-		mocks.kv.set(`${input.sourceId}:${input.publishedCommit}`, input.needs)
-	},
-	readPublishedSourceSnapshot: async (input: {
+	}) =>
+		Effect.sync(() => {
+			mocks.kv.set(`${input.sourceId}:${input.publishedCommit}`, input.needs)
+		}),
+	readPublishedSourceSnapshot: (input: {
 		sourceId: string
 		publishedCommit: string
-	}) => {
-		const files = mocks.snapshots.get(
-			`${input.sourceId}:${input.publishedCommit}`,
-		)
-		return files ? { files } : null
-	},
-}))
-
-vi.mock('#worker/package-registry/repo.ts', () => ({
-	getSavedPackageByName: async (
-		_db: unknown,
-		input: { userId: string; name: string },
-	) => {
-		const row = mocks.packages.get(input.name)
-		return row && row.userId === input.userId ? row : null
-	},
-}))
-
-vi.mock('#worker/repo/entity-sources.ts', () => ({
-	getEntitySourceById: async (_db: unknown, id: string) =>
-		mocks.sources.get(id) ?? null,
-	listEntitySourcesByIds: async (_db: unknown, ids: ReadonlyArray<string>) =>
-		ids.flatMap((id) => {
-			const row = mocks.sources.get(id)
-			return row ? [row] : []
+	}) =>
+		Effect.sync(() => {
+			const files = mocks.snapshots.get(
+				`${input.sourceId}:${input.publishedCommit}`,
+			)
+			return files ? { files } : null
 		}),
 }))
 
+vi.mock('#worker/package-registry/repo.ts', () => ({
+	getSavedPackageByName: (
+		_db: unknown,
+		input: { userId: string; name: string },
+	) =>
+		Effect.sync(() => {
+			const row = mocks.packages.get(input.name)
+			return row && row.userId === input.userId ? row : null
+		}),
+}))
+
+vi.mock('#worker/repo/entity-sources.ts', () => ({
+	getEntitySourceById: (_db: unknown, id: string) =>
+		Effect.sync(() => mocks.sources.get(id) ?? null),
+	listEntitySourcesByIds: (_db: unknown, ids: ReadonlyArray<string>) =>
+		Effect.sync(() =>
+			ids.flatMap((id) => {
+				const row = mocks.sources.get(id)
+				return row ? [row] : []
+			}),
+		),
+}))
+
 vi.mock('#worker/repo/published-source.ts', () => ({
-	loadPublishedEntityManifest: async (input: { sourceId: string }) => ({
-		manifest: mocks.manifests.get(input.sourceId),
-	}),
+	loadPublishedEntityManifest: (input: { sourceId: string }) =>
+		Effect.sync(() => ({
+			manifest: mocks.manifests.get(input.sourceId),
+		})),
 }))
 
 const {

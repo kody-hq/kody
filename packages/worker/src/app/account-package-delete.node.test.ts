@@ -144,7 +144,9 @@ test('account package delete requires the typed package name then removes the pa
 	})
 	expect(mockModule.deleteSavedPackageProjection).not.toHaveBeenCalled()
 
-	mockModule.deleteSavedPackageProjection.mockResolvedValue(undefined)
+	mockModule.deleteSavedPackageProjection.mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	const deleted = await runEdge(
 		deleteAccountPackage({
 			env,

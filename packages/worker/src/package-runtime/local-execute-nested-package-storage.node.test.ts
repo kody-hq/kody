@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { dirname } from 'node:path'
@@ -297,35 +298,40 @@ function installRegistry(
 ) {
 	const packages = [forecastPackage, shadesPackage, rosterPackage]
 	mockModule.getSavedPackageByName.mockImplementation(
-		async (_db: unknown, input: { name: string }) => {
-			const pkg = packages.find((candidate) => candidate.name === input.name)
-			if (!pkg) return null
-			return {
-				...createSavedPackageRecord({
-					name: pkg.name,
-					kodyId: pkg.kodyId,
-					sourceId: pkg.sourceId,
-				}),
-				id: pkg.id,
-			}
-		},
+		(_db: unknown, input: { name: string }) =>
+			Effect.sync(() => {
+				const pkg = packages.find((candidate) => candidate.name === input.name)
+				if (!pkg) return null
+				return {
+					...createSavedPackageRecord({
+						name: pkg.name,
+						kodyId: pkg.kodyId,
+						sourceId: pkg.sourceId,
+					}),
+					id: pkg.id,
+				}
+			}),
 	)
 	mockModule.loadPackageSourceBySourceId.mockImplementation(
-		async (input: { sourceId: string }) => {
-			const pkg = packages.find(
-				(candidate) => candidate.sourceId === input.sourceId,
-			)
-			if (!pkg) throw new Error(`Unknown source ${input.sourceId}`)
-			return {
-				source: { id: pkg.sourceId, published_commit: 'commit-1' },
-				manifest: packageJsonFor(pkg),
-				files: sourceFilesFor(pkg),
-			}
-		},
+		(input: { sourceId: string }) =>
+			Effect.try({
+				try: () => {
+					const pkg = packages.find(
+						(candidate) => candidate.sourceId === input.sourceId,
+					)
+					if (!pkg) throw new Error(`Unknown source ${input.sourceId}`)
+					return {
+						source: { id: pkg.sourceId, published_commit: 'commit-1' },
+						manifest: packageJsonFor(pkg),
+						files: sourceFilesFor(pkg),
+					}
+				},
+				catch: (error) => error,
+			}),
 	)
 	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
-		async (input: { sourceId: string }) =>
-			artifacts.get(input.sourceId) ?? null,
+		(input: { sourceId: string }) =>
+			Effect.sync(() => artifacts.get(input.sourceId) ?? null),
 	)
 }
 

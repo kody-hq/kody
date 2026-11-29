@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { verifyLocalExecuteWasmGrant } from './local-execute-package-wasm-grant.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -147,26 +148,32 @@ function makeArtifactHit(input: {
 }
 
 test('buildLocalExecutePackageGraph returns embeddable kody:@ modules from published artifacts', async () => {
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './hello': './src/hello.ts' },
-			files: {
-				'src/hello.ts':
-					'export function greet(name) { return "hi " + name }\nexport default greet',
-			},
-		}),
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
 	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifactHit({
-			artifactName: './hello',
-			entryPoint: 'src/hello.ts',
-			mainModule: 'dist/hello.js',
-			modules: {
-				'dist/hello.js':
-					'export function greet(name) { return "hi " + name }\nexport default greet',
-			},
-		}),
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource({
+				exports: { './hello': './src/hello.ts' },
+				files: {
+					'src/hello.ts':
+						'export function greet(name) { return "hi " + name }\nexport default greet',
+				},
+			}),
+		),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(
+			makeArtifactHit({
+				artifactName: './hello',
+				entryPoint: 'src/hello.ts',
+				mainModule: 'dist/hello.js',
+				modules: {
+					'dist/hello.js':
+						'export function greet(name) { return "hi " + name }\nexport default greet',
+				},
+			}),
+		),
 	)
 
 	const code = `import { greet } from 'kody:@kentcdodds/example-package/hello'
@@ -299,25 +306,29 @@ function advanceArtifactModules(layout: 'nested' | 'hoisted') {
 test.each(['nested', 'hoisted'] as const)(
 	'buildLocalExecutePackageGraph loads a %s-layout artifact whose linked kody:@ dependencies share a linked package once',
 	async (layout) => {
-		mockModule.getSavedPackageByName.mockResolvedValue(
-			createSavedPackageRecord(),
+		mockModule.getSavedPackageByName.mockReturnValue(
+			Effect.succeed(createSavedPackageRecord()),
 		)
-		mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-			makeLoadedSource({
-				exports: { './advance': './src/advance.ts' },
-				files: {
-					'src/advance.ts':
-						"import editMessage from 'kody:@kentcdodds/discord/edit-message'\nexport default async function advance() { return editMessage() }",
-				},
-			}),
+		mockModule.loadPackageSourceBySourceId.mockReturnValue(
+			Effect.succeed(
+				makeLoadedSource({
+					exports: { './advance': './src/advance.ts' },
+					files: {
+						'src/advance.ts':
+							"import editMessage from 'kody:@kentcdodds/discord/edit-message'\nexport default async function advance() { return editMessage() }",
+					},
+				}),
+			),
 		)
-		mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-			makeArtifactHit({
-				artifactName: './advance',
-				entryPoint: 'src/advance.ts',
-				mainModule: 'dist/advance.js',
-				modules: advanceArtifactModules(layout),
-			}),
+		mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+			Effect.succeed(
+				makeArtifactHit({
+					artifactName: './advance',
+					entryPoint: 'src/advance.ts',
+					mainModule: 'dist/advance.js',
+					modules: advanceArtifactModules(layout),
+				}),
+			),
 		)
 
 		const graph = await buildLocalExecutePackageGraph({
@@ -346,26 +357,32 @@ export default async function main() { return typeof advance }`,
 )
 
 test('buildLocalExecutePackageGraph fails on the server when a served module imports a module the graph does not serve', async () => {
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './advance': './src/advance.ts' },
-			files: {
-				'src/advance.ts': 'export default async function advance() {}',
-			},
-		}),
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
 	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifactHit({
-			artifactName: './advance',
-			entryPoint: 'src/advance.ts',
-			mainModule: 'dist/advance.js',
-			modules: {
-				// A quoted relative path in a string is not an import.
-				'dist/advance.js':
-					'import helper from "./missing-helper.js";\nexport default async function advance() { return [helper, "./not-an-import.js"] }\n',
-			},
-		}),
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource({
+				exports: { './advance': './src/advance.ts' },
+				files: {
+					'src/advance.ts': 'export default async function advance() {}',
+				},
+			}),
+		),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(
+			makeArtifactHit({
+				artifactName: './advance',
+				entryPoint: 'src/advance.ts',
+				mainModule: 'dist/advance.js',
+				modules: {
+					// A quoted relative path in a string is not an import.
+					'dist/advance.js':
+						'import helper from "./missing-helper.js";\nexport default async function advance() { return [helper, "./not-an-import.js"] }\n',
+				},
+			}),
+		),
 	)
 
 	const error = await buildLocalExecutePackageGraph({
@@ -382,27 +399,33 @@ export default async function main() { return typeof advance }`,
 })
 
 test('buildLocalExecutePackageGraph fails on the server when the missing module is behind an import whose specifier is written with an escape', async () => {
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './advance': './src/advance.ts' },
-			files: {
-				'src/advance.ts': 'export default async function advance() {}',
-			},
-		}),
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
 	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifactHit({
-			artifactName: './advance',
-			entryPoint: 'src/advance.ts',
-			mainModule: 'dist/advance.js',
-			modules: {
-				'dist/advance.js':
-					'import helper from "./hel\\u0070er.js";\nexport default async function advance() { return helper }\n',
-				'dist/helper.js':
-					'import missing from "./missing-helper.js";\nexport default missing\n',
-			},
-		}),
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource({
+				exports: { './advance': './src/advance.ts' },
+				files: {
+					'src/advance.ts': 'export default async function advance() {}',
+				},
+			}),
+		),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(
+			makeArtifactHit({
+				artifactName: './advance',
+				entryPoint: 'src/advance.ts',
+				mainModule: 'dist/advance.js',
+				modules: {
+					'dist/advance.js':
+						'import helper from "./hel\\u0070er.js";\nexport default async function advance() { return helper }\n',
+					'dist/helper.js':
+						'import missing from "./missing-helper.js";\nexport default missing\n',
+				},
+			}),
+		),
 	)
 
 	const error = await buildLocalExecutePackageGraph({
@@ -419,28 +442,34 @@ export default async function main() { return typeof advance }`,
 })
 
 test('buildLocalExecutePackageGraph serves a graph whose only unresolved relative paths are a string or in a module nothing imports', async () => {
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './advance': './src/advance.ts' },
-			files: {
-				'src/advance.ts': 'export default async function advance() {}',
-			},
-		}),
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
 	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifactHit({
-			artifactName: './advance',
-			entryPoint: 'src/advance.ts',
-			mainModule: 'dist/advance.js',
-			modules: {
-				// The string names a served module, which is still not an import
-				// of it, and workerd never links a module that nothing imports.
-				'dist/advance.js':
-					'export default async function advance() { return ["./not-an-import.js", "./unreached.js"] }\n',
-				'dist/unreached.js': 'import "./also-missing.js"\n',
-			},
-		}),
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource({
+				exports: { './advance': './src/advance.ts' },
+				files: {
+					'src/advance.ts': 'export default async function advance() {}',
+				},
+			}),
+		),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(
+			makeArtifactHit({
+				artifactName: './advance',
+				entryPoint: 'src/advance.ts',
+				mainModule: 'dist/advance.js',
+				modules: {
+					// The string names a served module, which is still not an import
+					// of it, and workerd never links a module that nothing imports.
+					'dist/advance.js':
+						'export default async function advance() { return ["./not-an-import.js", "./unreached.js"] }\n',
+					'dist/unreached.js': 'import "./also-missing.js"\n',
+				},
+			}),
+		),
 	)
 
 	const graph = await buildLocalExecutePackageGraph({
@@ -457,26 +486,32 @@ export default async function main() { return typeof advance }`,
 })
 
 test('prepareKodyGraphFiles records a role for every module it composes, apart from runtime modules', async () => {
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './advance': './src/advance.ts' },
-			files: {
-				'src/advance.ts': 'export default async function advance() {}',
-			},
-		}),
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
 	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifactHit({
-			artifactName: './advance',
-			entryPoint: 'src/advance.ts',
-			mainModule: 'dist/advance.js',
-			modules: {
-				'dist/advance.js':
-					'import "./helper.js"\nexport default async function advance() {}\n',
-				'dist/helper.js': 'export const helper = 1\n',
-			},
-		}),
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource({
+				exports: { './advance': './src/advance.ts' },
+				files: {
+					'src/advance.ts': 'export default async function advance() {}',
+				},
+			}),
+		),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(
+			makeArtifactHit({
+				artifactName: './advance',
+				entryPoint: 'src/advance.ts',
+				mainModule: 'dist/advance.js',
+				modules: {
+					'dist/advance.js':
+						'import "./helper.js"\nexport default async function advance() {}\n',
+					'dist/helper.js': 'export const helper = 1\n',
+				},
+			}),
+		),
 	)
 
 	const prepared = await runEdge(
@@ -545,24 +580,29 @@ test('local execute picks prepared modules by role and serves a module that has 
 })
 
 test('buildLocalExecutePackageGraph rewrites inlined virtual runtime onto the CapabilityProxy shim', async () => {
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './smoke-test': './src/smoke-test.ts' },
-			files: {
-				'src/smoke-test.ts': `import { createAuthenticatedFetch } from 'kody:runtime'
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
+	)
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource({
+				exports: { './smoke-test': './src/smoke-test.ts' },
+				files: {
+					'src/smoke-test.ts': `import { createAuthenticatedFetch } from 'kody:runtime'
 export default async function smokeTest() { return typeof createAuthenticatedFetch }`,
-			},
-		}),
+				},
+			}),
+		),
 	)
 	const packageId = '2cc996d8-c0f5-4339-a6c1-9b6206123e96'
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifactHit({
-			artifactName: './smoke-test',
-			entryPoint: 'src/smoke-test.ts',
-			mainModule: 'dist/smoke-test.js',
-			modules: {
-				'dist/smoke-test.js': `// virtual:.__kody_virtual__/runtime.js
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(
+			makeArtifactHit({
+				artifactName: './smoke-test',
+				entryPoint: 'src/smoke-test.ts',
+				mainModule: 'dist/smoke-test.js',
+				modules: {
+					'dist/smoke-test.js': `// virtual:.__kody_virtual__/runtime.js
 import { AsyncLocalStorage } from "node:async_hooks";
 var __kodyRuntimeStorage = new AsyncLocalStorage();
 var __kodyInitialRuntime = __kodyRuntimeStorage.getStore();
@@ -582,10 +622,11 @@ export default async function smokeTest() {
   return typeof createAuthenticatedFetch;
 }
 `,
-				'.__kody_virtual__/runtime.js':
-					'export function createAuthenticatedFetch() { throw new Error("stale") }',
-			},
-		}),
+					'.__kody_virtual__/runtime.js':
+						'export function createAuthenticatedFetch() { throw new Error("stale") }',
+				},
+			}),
+		),
 	)
 
 	const graph = await buildLocalExecutePackageGraph({
@@ -612,28 +653,33 @@ export default async function main() { return await smokeTest() }`,
 
 test('buildLocalExecutePackageGraph rewrites user-secret placeholders onto gateway fetch', async () => {
 	const packageId = 'pkg-1'
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { '.': './src/index.ts' },
-			files: {
-				'src/index.ts': `const SECRET_API_TOKEN = '{{secret:demoAnalyticsToken|scope=user}}'
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
+	)
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource({
+				exports: { '.': './src/index.ts' },
+				files: {
+					'src/index.ts': `const SECRET_API_TOKEN = '{{secret:demoAnalyticsToken|scope=user}}'
 export async function listSites() {
   return fetch('https://api.usefathom.com/v1/sites', {
     headers: { authorization: 'Bearer ' + SECRET_API_TOKEN },
   })
 }
 export default listSites`,
-			},
-		}),
+				},
+			}),
+		),
 	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifactHit({
-			artifactName: '.',
-			entryPoint: 'src/index.ts',
-			mainModule: 'dist/index.js',
-			modules: {
-				'dist/index.js': `const SECRET_API_TOKEN = '{{secret:demoAnalyticsToken|scope=user}}';
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(
+			makeArtifactHit({
+				artifactName: '.',
+				entryPoint: 'src/index.ts',
+				mainModule: 'dist/index.js',
+				modules: {
+					'dist/index.js': `const SECRET_API_TOKEN = '{{secret:demoAnalyticsToken|scope=user}}';
 export async function listSites() {
   return fetch("https://api.usefathom.com/v1/sites", {
     headers: { authorization: "Bearer " + SECRET_API_TOKEN }
@@ -641,8 +687,9 @@ export async function listSites() {
 }
 export default listSites;
 `,
-			},
-		}),
+				},
+			}),
+		),
 	)
 
 	const graph = await buildLocalExecutePackageGraph({
@@ -672,22 +719,27 @@ export default async function main() { return await listSites() }`,
 
 test('buildLocalExecutePackageGraph imports free nested meter helper for inlined callees', async () => {
 	const nestedPackageId = '41095c29-4539-4f2f-a6fb-646348602c18'
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './advance': './src/advance.ts' },
-			files: {
-				'src/advance.ts': `export default async function advance() { return null }`,
-			},
-		}),
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
 	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifactHit({
-			artifactName: './advance',
-			entryPoint: 'src/advance.ts',
-			mainModule: 'dist/advance.js',
-			modules: {
-				'dist/advance.js': `var DISCORD_BOT_AUTHORIZATION = "Bot {{secret:discordBotTokenKentPersonalAutomation}}";
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource({
+				exports: { './advance': './src/advance.ts' },
+				files: {
+					'src/advance.ts': `export default async function advance() { return null }`,
+				},
+			}),
+		),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(
+			makeArtifactHit({
+				artifactName: './advance',
+				entryPoint: 'src/advance.ts',
+				mainModule: 'dist/advance.js',
+				modules: {
+					'dist/advance.js': `var DISCORD_BOT_AUTHORIZATION = "Bot {{secret:discordBotTokenKentPersonalAutomation}}";
 async function discordFetch(path, init) {
   const headers = new Headers(init.headers || {});
   headers.set("Authorization", DISCORD_BOT_AUTHORIZATION);
@@ -700,8 +752,9 @@ export default async function advance() {
   return editMessage({ dryRun: true });
 }
 `,
-			},
-		}),
+				},
+			}),
+		),
 	)
 
 	const graph = await buildLocalExecutePackageGraph({
@@ -1710,26 +1763,32 @@ return __kodyPackageBinding;`,
 })
 
 test('buildLocalExecutePackageGraph re-exports nested published-bundle runtime.js to the primary shim', async () => {
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './gmail': './src/gmail.ts' },
-			files: {
-				'src/gmail.ts': `import { createAuthenticatedFetch } from 'kody:runtime'\nexport async function searchMessages() { return typeof createAuthenticatedFetch }`,
-			},
-		}),
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
 	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifactHit({
-			artifactName: './gmail',
-			entryPoint: 'src/gmail.ts',
-			mainModule: 'dist/gmail.js',
-			modules: {
-				'dist/gmail.js': `import { createAuthenticatedFetch } from './.__kody_virtual__/runtime.js'\nexport async function searchMessages() { return typeof createAuthenticatedFetch }`,
-				'.__kody_virtual__/runtime.js':
-					'export function createAuthenticatedFetch() { throw new Error("stale") }',
-			},
-		}),
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource({
+				exports: { './gmail': './src/gmail.ts' },
+				files: {
+					'src/gmail.ts': `import { createAuthenticatedFetch } from 'kody:runtime'\nexport async function searchMessages() { return typeof createAuthenticatedFetch }`,
+				},
+			}),
+		),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(
+			makeArtifactHit({
+				artifactName: './gmail',
+				entryPoint: 'src/gmail.ts',
+				mainModule: 'dist/gmail.js',
+				modules: {
+					'dist/gmail.js': `import { createAuthenticatedFetch } from './.__kody_virtual__/runtime.js'\nexport async function searchMessages() { return typeof createAuthenticatedFetch }`,
+					'.__kody_virtual__/runtime.js':
+						'export function createAuthenticatedFetch() { throw new Error("stale") }',
+				},
+			}),
+		),
 	)
 
 	const code = `import { searchMessages } from 'kody:@kentcdodds/example-package/gmail'
@@ -1781,7 +1840,7 @@ export default async () => m`
 })
 
 test('buildLocalExecutePackageGraph rejects unresolved packages', async () => {
-	mockModule.getSavedPackageByName.mockResolvedValue(null)
+	mockModule.getSavedPackageByName.mockReturnValue(Effect.succeed(null))
 	const code = `import x from 'kody:@missing/pkg/export'
 export default async () => x`
 	await expect(
@@ -1794,17 +1853,23 @@ export default async () => x`
 test('buildLocalExecutePackageGraph rejects unpublished packages and missing artifacts', async () => {
 	const code = `import hello from 'kody:@kentcdodds/example-package/hello'
 export default async () => hello()`
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(null)
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(null),
+	)
 
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './hello': './src/hello.ts' },
-			files: {
-				'src/hello.ts': 'export default function hello() { return "hi" }',
-			},
-			publishedCommit: null,
-		}),
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource({
+				exports: { './hello': './src/hello.ts' },
+				files: {
+					'src/hello.ts': 'export default function hello() { return "hi" }',
+				},
+				publishedCommit: null,
+			}),
+		),
 	)
 	await expect(
 		buildLocalExecutePackageGraph({ ...graphInput, code }),
@@ -1812,13 +1877,15 @@ export default async () => hello()`
 		code: 'package_import_unpublished',
 	} satisfies Partial<LocalExecutePackageGraphError>)
 
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './hello': './src/hello.ts' },
-			files: {
-				'src/hello.ts': 'export default function hello() { return "hi" }',
-			},
-		}),
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource({
+				exports: { './hello': './src/hello.ts' },
+				files: {
+					'src/hello.ts': 'export default function hello() { return "hi" }',
+				},
+			}),
+		),
 	)
 	await expect(
 		buildLocalExecutePackageGraph({ ...graphInput, code }),
@@ -1828,26 +1895,34 @@ export default async () => hello()`
 })
 
 function mockWasmDependency() {
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './advance': './src/advance.ts' },
-			files: { 'src/advance.ts': 'export default async function advance() {}' },
-		}),
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
 	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifactHit({
-			artifactName: './advance',
-			entryPoint: 'src/advance.ts',
-			mainModule: 'dist/advance.js',
-			modules: {
-				'dist/advance.js':
-					'import engine from "./engine.wasm";\nexport default async function advance() { return engine }\n',
-				'dist/engine.wasm': {
-					wasm: new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]).buffer,
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource({
+				exports: { './advance': './src/advance.ts' },
+				files: {
+					'src/advance.ts': 'export default async function advance() {}',
 				},
-			},
-		}),
+			}),
+		),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(
+			makeArtifactHit({
+				artifactName: './advance',
+				entryPoint: 'src/advance.ts',
+				mainModule: 'dist/advance.js',
+				modules: {
+					'dist/advance.js':
+						'import engine from "./engine.wasm";\nexport default async function advance() { return engine }\n',
+					'dist/engine.wasm': {
+						wasm: new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]).buffer,
+					},
+				},
+			}),
+		),
 	)
 }
 
@@ -1918,16 +1993,22 @@ test('buildLocalExecutePackageGraph names R2-held Wasm by sha256 with a grant fo
 test('buildLocalExecutePackageGraph reports a missing artifact before unused Wasm in the source snapshot', async () => {
 	const code = `import hello from 'kody:@kentcdodds/example-package/hello'
 export default async () => hello()`
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(null)
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './hello': './src/hello.ts' },
-			files: {
-				'src/hello.ts': 'export default function hello() { return "hi" }',
-				'vendor/engine.wasm': '\0asm',
-			},
-		}),
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(null),
+	)
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource({
+				exports: { './hello': './src/hello.ts' },
+				files: {
+					'src/hello.ts': 'export default function hello() { return "hi" }',
+					'vendor/engine.wasm': '\0asm',
+				},
+			}),
+		),
 	)
 	await expect(
 		buildLocalExecutePackageGraph({ ...graphInput, code }),
@@ -1940,7 +2021,9 @@ test('buildLocalExecutePackageGraph surfaces transient D1 unavailability instead
 	const exportInProgress = new Error(
 		'D1_ERROR: Currently processing a long-running export',
 	)
-	mockModule.getSavedPackageByName.mockRejectedValue(exportInProgress)
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.fail(exportInProgress),
+	)
 	const code = `import x from 'kody:@kentcdodds/example-package/hello'
 export default async () => x`
 	const rejection = await buildLocalExecutePackageGraph({
@@ -1962,17 +2045,23 @@ export default async () => x`
 test('buildLocalExecutePackageGraph maps missing runtime bundles to retry-or-report', async () => {
 	const code = `import hello from 'kody:@kentcdodds/example-package/hello'
 export default async () => hello()`
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(null)
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource({
-			exports: { './hello': './src/hello.ts' },
-			dependencies: { marked: '18.0.2' },
-			files: {
-				'src/hello.ts':
-					'import { marked } from "marked"\nexport default async function hello() { return marked.parse("**ok**") }',
-			},
-		}),
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(null),
+	)
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource({
+				exports: { './hello': './src/hello.ts' },
+				dependencies: { marked: '18.0.2' },
+				files: {
+					'src/hello.ts':
+						'import { marked } from "marked"\nexport default async function hello() { return marked.parse("**ok**") }',
+				},
+			}),
+		),
 	)
 
 	await expect(

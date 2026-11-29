@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -100,19 +101,23 @@ function loadActivity(path: string, env = {} as Env) {
 
 test('loadAccountActivityData maps filters, summary, pagination, detail, and cursors', async () => {
 	const run = makeRun({ idempotencyKey: 'sync-account-123' })
-	mockModule.summarizeRunRecords.mockResolvedValue({
-		since: weekAgo,
-		total: 4,
-		errors: 1,
-		ignored: 0,
-		resolved: 0,
-		running: 0,
-		bySurface: [{ surface: 'job', total: 4, errors: 1 }],
-	})
-	mockModule.listRunRecords.mockResolvedValue({
-		runs: [run],
-		nextCursor: 'cursor-2',
-	})
+	mockModule.summarizeRunRecords.mockReturnValue(
+		Effect.succeed({
+			since: weekAgo,
+			total: 4,
+			errors: 1,
+			ignored: 0,
+			resolved: 0,
+			running: 0,
+			bySurface: [{ surface: 'job', total: 4, errors: 1 }],
+		}),
+	)
+	mockModule.listRunRecords.mockReturnValue(
+		Effect.succeed({
+			runs: [run],
+			nextCursor: 'cursor-2',
+		}),
+	)
 	const log = (sequence: number, level: string, message: string) => ({
 		runId: run.id,
 		sequence,
@@ -120,10 +125,12 @@ test('loadAccountActivityData maps filters, summary, pagination, detail, and cur
 		message,
 		fields: null,
 	})
-	mockModule.getRunRecord.mockResolvedValue({
-		run,
-		logs: [log(1, 'error', 'second'), log(0, 'log', 'first')],
-	})
+	mockModule.getRunRecord.mockReturnValue(
+		Effect.succeed({
+			run,
+			logs: [log(1, 'error', 'second'), log(0, 'log', 'first')],
+		}),
+	)
 
 	const env = {} as Env
 	const data = await loadActivity(
@@ -182,8 +189,10 @@ test('loadAccountActivityData maps filters, summary, pagination, detail, and cur
 		}),
 	})
 
-	mockModule.listRunRecords.mockResolvedValue({ runs: [], nextCursor: null })
-	mockModule.getRunRecord.mockResolvedValue(null)
+	mockModule.listRunRecords.mockReturnValue(
+		Effect.succeed({ runs: [], nextCursor: null }),
+	)
+	mockModule.getRunRecord.mockReturnValue(Effect.succeed(null))
 	const listCases = [
 		['/account/activity.json?status=all&cursor=page-2', null, 'open', 'page-2'],
 		['/account/activity?view=recent', null, 'all', null],
@@ -215,20 +224,26 @@ test('loadAccountActivityData maps filters, summary, pagination, detail, and cur
 			sandboxMs: 42,
 		},
 	})
-	mockModule.summarizeRunRecords.mockResolvedValue({
-		since: weekAgo,
-		total: 1,
-		errors: 0,
-		ignored: 0,
-		resolved: 0,
-		running: 0,
-		bySurface: [{ surface: 'execute', total: 1, errors: 0 }],
-	})
-	mockModule.listRunRecords.mockResolvedValue({
-		runs: [executeRun],
-		nextCursor: null,
-	})
-	mockModule.getRunRecord.mockResolvedValue({ run: executeRun, logs: [] })
+	mockModule.summarizeRunRecords.mockReturnValue(
+		Effect.succeed({
+			since: weekAgo,
+			total: 1,
+			errors: 0,
+			ignored: 0,
+			resolved: 0,
+			running: 0,
+			bySurface: [{ surface: 'execute', total: 1, errors: 0 }],
+		}),
+	)
+	mockModule.listRunRecords.mockReturnValue(
+		Effect.succeed({
+			runs: [executeRun],
+			nextCursor: null,
+		}),
+	)
+	mockModule.getRunRecord.mockReturnValue(
+		Effect.succeed({ run: executeRun, logs: [] }),
+	)
 	const executeData = await loadActivity('/account/activity/run-1?view=recent')
 	expect(executeData.runs[0]).toMatchObject({
 		entry: 'invoke',

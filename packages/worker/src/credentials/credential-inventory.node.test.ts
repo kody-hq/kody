@@ -23,15 +23,20 @@ type FakeSource = {
 const sources = vi.hoisted(() => new Map<string, FakeSource | 'broken'>())
 
 vi.mock('#worker/package-registry/source.ts', () => ({
-	loadPackageSourceBySourceId: async (input: { sourceId: string }) => {
-		const source = sources.get(input.sourceId)
-		if (!source || source === 'broken') throw new Error('source unavailable')
-		return {
-			source: { published_commit: source.published ? 'commit-1' : null },
-			manifest: { kody: { credentials: source.credentials } },
-			files: source.files,
-		}
-	},
+	loadPackageSourceBySourceId: (input: { sourceId: string }) =>
+		Effect.try({
+			try: () => {
+				const source = sources.get(input.sourceId)
+				if (!source || source === 'broken')
+					throw new Error('source unavailable')
+				return {
+					source: { published_commit: source.published ? 'commit-1' : null },
+					manifest: { kody: { credentials: source.credentials } },
+					files: source.files,
+				}
+			},
+			catch: (error) => error,
+		}),
 }))
 
 const slot = (kind: 'secret' | 'oauth', provider: string) => ({

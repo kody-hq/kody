@@ -14,17 +14,20 @@ const stored = vi.hoisted(() => ({
 
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
 	hasPublishedRuntimeArtifacts: () => true,
-	loadPublishedSourceSnapshot: async () => null,
-	readPublishedBundleArtifact: async ({ kvKey }: { kvKey: string }) => ({
-		kind: 'module',
-		modules: { 'bundle.js': stored.bundles[Number(kvKey)] },
-	}),
+	loadPublishedSourceSnapshot: () => Effect.sync(() => null),
+	readPublishedBundleArtifact: ({ kvKey }: { kvKey: string }) =>
+		Effect.sync(() => ({
+			kind: 'module',
+			modules: { 'bundle.js': stored.bundles[Number(kvKey)] },
+		})),
 }))
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	getSavedPackageByIdInAnyOrg: async (_db: unknown, id: string) =>
-		id === 'package'
-			? { id, userId: 'package-owner', sourceId: 'source' }
-			: null,
+	getSavedPackageByIdInAnyOrg: (_db: unknown, id: string) =>
+		Effect.sync(() =>
+			id === 'package'
+				? { id, userId: 'package-owner', sourceId: 'source' }
+				: null,
+		),
 }))
 
 const { countCredentialReferences, runListedPackageCredentialUseDetail } =

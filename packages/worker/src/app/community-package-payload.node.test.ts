@@ -23,7 +23,9 @@ const input = {
 }
 beforeEach(() => {
 	vi.clearAllMocks()
-	mocks.readme.mockResolvedValue({ content: '# HEAD README', commit: 'head' })
+	mocks.readme.mockReturnValue(
+		Effect.succeed({ content: '# HEAD README', commit: 'head' }),
+	)
 	mocks.highlight.mockReturnValue(Effect.succeed([]))
 })
 test('public guests receive plain repository README and its actual commit', async () => {

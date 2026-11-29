@@ -1,5 +1,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import type { Success } from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import type * as PublishedBundleArtifactsModule from './published-bundle-artifacts.ts'
@@ -139,42 +140,47 @@ async function runHydratedEntry(bundle: ModuleBundle) {
 
 test('buildKodyModuleBundle keeps static imports pinned and rewrites literal dynamic imports to teaching errors', async () => {
 	passThroughBundler()
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		...createLoadedPackageSource(),
-		manifest: {
-			...createLoadedPackageSource().manifest,
-			exports: { './value': './value.js' },
-		},
-		files: {
-			'value.js': 'export default function value() { return "source" }',
-		},
-	})
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
+	)
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			...createLoadedPackageSource(),
+			manifest: {
+				...createLoadedPackageSource().manifest,
+				exports: { './value': './value.js' },
+			},
+			files: {
+				'value.js': 'export default function value() { return "source" }',
+			},
+		}),
+	)
 	let packageVersion = 'pinned'
 	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
-		async (input: { userId: string; kind: string; artifactName?: string }) => {
-			if (input.kind !== 'importable-module') return null
-			return {
-				row: {},
-				artifact: {
-					version: 1,
-					kind: 'importable-module',
-					artifactName: input.artifactName ?? './value',
-					sourceId: 'source-1',
-					publishedCommit: `commit-${packageVersion}`,
-					entryPoint: './value.js',
-					mainModule: 'value.js',
-					modules: {
-						'value.js': `export const marker = ${JSON.stringify(packageVersion)}
+		(input: { userId: string; kind: string; artifactName?: string }) =>
+			Effect.sync(() => {
+				if (input.kind !== 'importable-module') return null
+				return {
+					row: {},
+					artifact: {
+						version: 1,
+						kind: 'importable-module',
+						artifactName: input.artifactName ?? './value',
+						sourceId: 'source-1',
+						publishedCommit: `commit-${packageVersion}`,
+						entryPoint: './value.js',
+						mainModule: 'value.js',
+						modules: {
+							'value.js': `export const marker = ${JSON.stringify(packageVersion)}
 export default function value() { return ${JSON.stringify(packageVersion)} }`,
+						},
+						dependencies: [],
+						dynamicDependencies: [],
+						packageContext: null,
+						createdAt: '2026-05-11T00:00:00.000Z',
 					},
-					dependencies: [],
-					dynamicDependencies: [],
-					packageContext: null,
-					createdAt: '2026-05-11T00:00:00.000Z',
-				},
-			}
-		},
+				}
+			}),
 	)
 
 	const bundle = await buildLocal(
@@ -295,18 +301,19 @@ test('hydrateKodyRuntimeModules terminates circular literal dynamic package impo
 	const bySourceId = (sourceId: string) =>
 		[...packages.values()].find((entry) => entry.row.sourceId === sourceId)
 	mockModule.getSavedPackageByName.mockImplementation(
-		async (_db: unknown, input: { name: string }) =>
-			packages.get(input.name)?.row ?? null,
+		(_db: unknown, input: { name: string }) =>
+			Effect.sync(() => packages.get(input.name)?.row ?? null),
 	)
 	mockModule.loadPackageSourceBySourceId.mockImplementation(
-		async (input: { sourceId: string }) =>
-			bySourceId(input.sourceId)?.loaded ?? null,
+		(input: { sourceId: string }) =>
+			Effect.sync(() => bySourceId(input.sourceId)?.loaded ?? null),
 	)
 	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
-		async (input: { sourceId: string }) => ({
-			row: {},
-			artifact: bySourceId(input.sourceId)?.artifact,
-		}),
+		(input: { sourceId: string }) =>
+			Effect.sync(() => ({
+				row: {},
+				artifact: bySourceId(input.sourceId)?.artifact,
+			})),
 	)
 
 	const { modules: hydratedModules } = await runEdge(
@@ -337,18 +344,22 @@ test('hydrateKodyRuntimeModules terminates circular literal dynamic package impo
 
 test("buildKodyModuleBundle batches published artifact lookups for a module's static package imports", async () => {
 	passThroughBundler()
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		...createLoadedPackageSource(),
-		manifest: {
-			...createLoadedPackageSource().manifest,
-			exports: { './a': './a.js', './b': './b.js' },
-		},
-		files: {
-			'a.js': 'export default function a() { return "source-a" }',
-			'b.js': 'export default function b() { return "source-b" }',
-		},
-	})
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
+	)
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			...createLoadedPackageSource(),
+			manifest: {
+				...createLoadedPackageSource().manifest,
+				exports: { './a': './a.js', './b': './b.js' },
+			},
+			files: {
+				'a.js': 'export default function a() { return "source-a" }',
+				'b.js': 'export default function b() { return "source-b" }',
+			},
+		}),
+	)
 	const artifactFor = (name: string) => ({
 		row: {},
 		artifact: {
@@ -371,7 +382,7 @@ test("buildKodyModuleBundle batches published artifact lookups for a module's st
 	mockModule.loadPublishedBundleArtifactByIdentity.mockReset()
 	mockModule.loadPublishedBundleArtifactsByIdentities.mockReset()
 	mockModule.loadPublishedBundleArtifactsByIdentities.mockImplementation(
-		async (input: {
+		(input: {
 			identities: Array<{
 				sourceId: string
 				kind: 'importable-module'
@@ -379,11 +390,14 @@ test("buildKodyModuleBundle batches published artifact lookups for a module's st
 				entryPoint: string
 			}>
 		}) =>
-			new Map(
-				input.identities.map((identity) => [
-					publishedBundleLoadIdentityKey(identity),
-					artifactFor(identity.artifactName.replace('./', '')),
-				]),
+			Effect.sync(
+				() =>
+					new Map(
+						input.identities.map((identity) => [
+							publishedBundleLoadIdentityKey(identity),
+							artifactFor(identity.artifactName.replace('./', '')),
+						]),
+					),
 			),
 	)
 
@@ -501,7 +515,7 @@ test('buildKodyModuleBundle rejects kody id shorthand imports', async () => {
 	mockModule.createWorker.mockResolvedValue(
 		createBundleResult('kody-id-import'),
 	)
-	mockModule.getSavedPackageByName.mockResolvedValue(null)
+	mockModule.getSavedPackageByName.mockReturnValue(Effect.succeed(null))
 
 	const thrown = await buildLocal(
 		'import followUp from "kody:@example-package/follow-up-on-pr-agent"\nexport default followUp\n',

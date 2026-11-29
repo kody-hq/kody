@@ -36,17 +36,18 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
 }))
 vi.mock('#worker/orgs/org-audit.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof OrgsOrgAuditModule>()),
-	runAppDbBatchWithOrgAudit: async (input: {
+	runAppDbBatchWithOrgAudit: (input: {
 		statements: Array<{ run(): Promise<{ meta?: { changes?: number } }> }>
 		onlyIfChanged?: boolean
-	}) => {
-		let changes = 0
-		for (const statement of input.statements) {
-			changes = (await statement.run()).meta?.changes ?? 0
-		}
-		if (!input.onlyIfChanged || changes > 0) mocks.auditBatch(input)
-		return { changed: changes > 0 }
-	},
+	}) =>
+		Effect.tryPromise(async () => {
+			let changes = 0
+			for (const statement of input.statements) {
+				changes = (await statement.run()).meta?.changes ?? 0
+			}
+			if (!input.onlyIfChanged || changes > 0) mocks.auditBatch(input)
+			return { changed: changes > 0 }
+		}),
 }))
 
 const { runAllowedPackagesGrandfather, grantGrandfatheredPackageAccess } =
@@ -101,23 +102,27 @@ const files: Record<string, Record<string, string>> = {
 
 beforeEach(() => {
 	vi.clearAllMocks()
-	mocks.listCandidatePackages.mockResolvedValue({
-		packages: [savedPackage('pkg-static'), savedPackage('pkg-dynamic')],
-		nextCursor: null,
-	})
-	mocks.accessKind.mockResolvedValue('self_authored')
-	mocks.loadPackageSourceRowForUser.mockImplementation(
-		async ({ sourceId }: { sourceId: string }) => ({
-			id: sourceId,
-			published_commit: 'c1',
-			source_root: '',
-			manifest_path: 'package.json',
+	mocks.listCandidatePackages.mockReturnValue(
+		Effect.succeed({
+			packages: [savedPackage('pkg-static'), savedPackage('pkg-dynamic')],
+			nextCursor: null,
 		}),
 	)
+	mocks.accessKind.mockReturnValue(Effect.succeed('self_authored'))
+	mocks.loadPackageSourceRowForUser.mockImplementation(
+		({ sourceId }: { sourceId: string }) =>
+			Effect.sync(() => ({
+				id: sourceId,
+				published_commit: 'c1',
+				source_root: '',
+				manifest_path: 'package.json',
+			})),
+	)
 	mocks.readPublishedSourceSnapshot.mockImplementation(
-		async ({ sourceId }: { sourceId: string }) => ({
-			files: files[sourceId.replace('source-', '')],
-		}),
+		({ sourceId }: { sourceId: string }) =>
+			Effect.sync(() => ({
+				files: files[sourceId.replace('source-', '')],
+			})),
 	)
 })
 
@@ -164,8 +169,8 @@ test('dry run joins static names and log markers without changing lists', async 
 test('unadopted forks are skipped and log pairs before the cutoff drop out', async () => {
 	const { db } = setup()
 	mocks.accessKind.mockImplementation(
-		async ({ savedPackage }: { savedPackage: { id: string } }) =>
-			savedPackage.id === 'pkg-static' ? null : 'adopted',
+		({ savedPackage }: { savedPackage: { id: string } }) =>
+			Effect.sync(() => (savedPackage.id === 'pkg-static' ? null : 'adopted')),
 	)
 	const result = await Effect.runPromise(
 		runAllowedPackagesGrandfather({
@@ -248,8 +253,10 @@ test('grant never widens an empty list and skips missing credentials', async () 
 test('log markers for unadopted forks never become log-only pairs', async () => {
 	const { db } = setup()
 	mocks.accessKind.mockImplementation(
-		async ({ savedPackage }: { savedPackage: { id: string } }) =>
-			savedPackage.id === 'pkg-dynamic' ? null : 'self_authored',
+		({ savedPackage }: { savedPackage: { id: string } }) =>
+			Effect.sync(() =>
+				savedPackage.id === 'pkg-dynamic' ? null : 'self_authored',
+			),
 	)
 	const result = await Effect.runPromise(
 		runAllowedPackagesGrandfather({
@@ -268,23 +275,26 @@ test('log markers for unadopted forks never become log-only pairs', async () => 
 
 test('a full page of packages stays under the D1 bound-parameter limit', async () => {
 	const { db } = setup()
-	mocks.listCandidatePackages.mockResolvedValue({
-		packages: [
-			savedPackage('pkg-static'),
-			savedPackage('pkg-dynamic'),
-			...Array.from({ length: 198 }, (_, index) =>
-				savedPackage(`pkg-empty-${index}`),
-			),
-		],
-		nextCursor: null,
-	})
-	mocks.readPublishedSourceSnapshot.mockImplementation(
-		async ({ sourceId }: { sourceId: string }) => ({
-			files: files[sourceId.replace('source-', '')] ?? {
-				'package.json': '{"name":"empty"}',
-				'index.ts': 'export default () => 1',
-			},
+	mocks.listCandidatePackages.mockReturnValue(
+		Effect.succeed({
+			packages: [
+				savedPackage('pkg-static'),
+				savedPackage('pkg-dynamic'),
+				...Array.from({ length: 198 }, (_, index) =>
+					savedPackage(`pkg-empty-${index}`),
+				),
+			],
+			nextCursor: null,
 		}),
+	)
+	mocks.readPublishedSourceSnapshot.mockImplementation(
+		({ sourceId }: { sourceId: string }) =>
+			Effect.sync(() => ({
+				files: files[sourceId.replace('source-', '')] ?? {
+					'package.json': '{"name":"empty"}',
+					'index.ts': 'export default () => 1',
+				},
+			})),
 	)
 	const result = await Effect.runPromise(
 		runAllowedPackagesGrandfather({
@@ -304,10 +314,15 @@ test('a full page of packages stays under the D1 bound-parameter limit', async (
 test('an eligibility lookup failure keeps log markers from granting', async () => {
 	const { db } = setup()
 	mocks.accessKind.mockImplementation(
-		async ({ savedPackage }: { savedPackage: { id: string } }) => {
-			if (savedPackage.id === 'pkg-dynamic') throw new Error('lookup failed')
-			return 'self_authored'
-		},
+		({ savedPackage }: { savedPackage: { id: string } }) =>
+			Effect.try({
+				try: () => {
+					if (savedPackage.id === 'pkg-dynamic')
+						throw new Error('lookup failed')
+					return 'self_authored'
+				},
+				catch: (error) => error,
+			}),
 	)
 	const result = await Effect.runPromise(
 		runAllowedPackagesGrandfather({

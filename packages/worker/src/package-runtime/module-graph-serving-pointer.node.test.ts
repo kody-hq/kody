@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -25,7 +26,7 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 	loadPackageSourceBySourceId: (...args: Array<unknown>) =>
 		mockModule.loadPackageSourceBySourceId(...args),
 	loadServingPackageSourceBySourceId: (...args: Array<unknown>) =>
-		mockModule.loadServingPackageSourceBySourceId(...args),
+		mockModule.loadPackageSourceBySourceId(...args),
 }))
 
 vi.mock('./published-bundle-artifacts.ts', async () => {
@@ -95,59 +96,67 @@ const modelStepArtifact = {
 function mockReleaseGraph() {
 	mockModule.createWorker.mockResolvedValue(createBundleResult('prepare'))
 	mockModule.getSavedPackageByName.mockImplementation(
-		async (_db: unknown, { name }: { name: string }) =>
-			name === release.name
-				? createSavedPackageRecord({ ...release, sourceId: 'release-source' })
-				: name === ai.name
-					? createSavedPackageRecord({ ...ai, sourceId: 'ai-source' })
-					: null,
+		(_db: unknown, { name }: { name: string }) =>
+			Effect.sync(() =>
+				name === release.name
+					? createSavedPackageRecord({ ...release, sourceId: 'release-source' })
+					: name === ai.name
+						? createSavedPackageRecord({ ...ai, sourceId: 'ai-source' })
+						: null,
+			),
 	)
 	mockModule.loadPackageSourceBySourceId.mockImplementation(
-		async ({ sourceId }: { sourceId: string }) =>
-			sourceId === 'release-source'
-				? loadedSource({
-						manifest: release,
-						exports: { './prepare': './src/prepare.ts' },
-						files: {
-							'src/prepare.ts':
-								'import modelStep from "kody:@kentcdodds/ai/model-step"\nexport default async function prepare() { return modelStep() }\n',
-						},
-						source: {
-							id: 'release-source',
-							published_commit: 'release-commit',
-							serving_commit: 'release-commit',
-						},
-					})
-				: loadedSource({
-						manifest: ai,
-						exports: { './model-step': './src/model-step.ts' },
-						dependencies: { ai: '^5.0.0', zod: '^4.1.0' },
-						files: {
-							'src/model-step.ts':
-								'import { generateText } from "ai"\nexport default async function modelStep() { return generateText }\n',
-						},
-						source: {
-							id: 'ai-source',
-							published_commit: 'ai-commit-2',
-							serving_commit: null,
-						},
-					}),
+		({ sourceId }: { sourceId: string }) =>
+			Effect.sync(() =>
+				sourceId === 'release-source'
+					? loadedSource({
+							manifest: release,
+							exports: { './prepare': './src/prepare.ts' },
+							files: {
+								'src/prepare.ts':
+									'import modelStep from "kody:@kentcdodds/ai/model-step"\nexport default async function prepare() { return modelStep() }\n',
+							},
+							source: {
+								id: 'release-source',
+								published_commit: 'release-commit',
+								serving_commit: 'release-commit',
+							},
+						})
+					: loadedSource({
+							manifest: ai,
+							exports: { './model-step': './src/model-step.ts' },
+							dependencies: { ai: '^5.0.0', zod: '^4.1.0' },
+							files: {
+								'src/model-step.ts':
+									'import { generateText } from "ai"\nexport default async function modelStep() { return generateText }\n',
+							},
+							source: {
+								id: 'ai-source',
+								published_commit: 'ai-commit-2',
+								serving_commit: null,
+							},
+						}),
+			),
 	)
 	// Commit-keyed KV: a reader pinned to a commit without a saved payload
 	// misses; an unpinned read gets the identity row's newest saved build.
 	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
-		async (input: {
+		(input: {
 			sourceId: string
 			artifactName?: string | null
 			commit?: string | null
-		}) => {
-			if (input.sourceId !== 'ai-source') return null
-			if (input.artifactName !== './model-step') return null
-			const row = { id: 'artifact-model-step', publishedCommit: 'ai-commit-1' }
-			return input.commit == null || input.commit === 'ai-commit-1'
-				? { row, artifact: modelStepArtifact }
-				: { row: { ...row, publishedCommit: input.commit }, artifact: null }
-		},
+		}) =>
+			Effect.sync(() => {
+				if (input.sourceId !== 'ai-source') return null
+				if (input.artifactName !== './model-step') return null
+				const row = {
+					id: 'artifact-model-step',
+					publishedCommit: 'ai-commit-1',
+				}
+				return input.commit == null || input.commit === 'ai-commit-1'
+					? { row, artifact: modelStepArtifact }
+					: { row: { ...row, publishedCommit: input.commit }, artifact: null }
+			}),
 	)
 }
 

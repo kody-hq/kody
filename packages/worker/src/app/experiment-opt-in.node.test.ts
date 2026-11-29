@@ -1,12 +1,27 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
-import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
+import type * as AuditLog from '#worker/audit-log.ts'
+
 const mocks = vi.hoisted(() => ({
-	setFeatureFlagUserOverride: vi.fn(async () => undefined),
+	setFeatureFlagUserOverride: vi.fn<() => Effect.Effect<void, Error>>(
+		() => Effect.void,
+	),
+	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(() =>
+		Effect.succeed({ persisted: false, failedSinks: [] }),
+	),
 }))
+const logAuditEventSpy = mocks.logAuditEvent
 vi.mock('#worker/feature-flags/service.ts', () => ({
 	setFeatureFlagUserOverride: mocks.setFeatureFlagUserOverride,
 }))
+vi.mock('#worker/audit-log.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof AuditLog>()
+	return {
+		...actual,
+		logAuditEvent: mocks.logAuditEvent,
+	}
+})
 import { setWebsiteExperiment } from './experiment-opt-in.ts'
 
 test.each([
@@ -53,8 +68,8 @@ test.each([
 
 test('failed opt-in is not audited as success', async () => {
 	logAuditEventSpy.mockClear()
-	mocks.setFeatureFlagUserOverride.mockRejectedValueOnce(
-		new Error('database unavailable'),
+	mocks.setFeatureFlagUserOverride.mockReturnValueOnce(
+		Effect.fail(new Error('database unavailable')),
 	)
 	await expect(
 		runEdge(

@@ -9,39 +9,42 @@ const stored = vi.hoisted(() => ({
 
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
 	hasPublishedRuntimeArtifacts: () => true,
-	loadPublishedSourceSnapshot: async () => null,
-	readPublishedBundleArtifact: async ({ kvKey }: { kvKey: string }) => ({
-		kind: 'module',
-		modules: {
-			'bundle.js': kvKey.endsWith('read')
-				? 'export const a = () => globalThis.fetch(url)'
-				: 'export const a = () => fetch(url)',
-		},
-	}),
+	loadPublishedSourceSnapshot: () => Effect.sync(() => null),
+	readPublishedBundleArtifact: ({ kvKey }: { kvKey: string }) =>
+		Effect.sync(() => ({
+			kind: 'module',
+			modules: {
+				'bundle.js': kvKey.endsWith('read')
+					? 'export const a = () => globalThis.fetch(url)'
+					: 'export const a = () => fetch(url)',
+			},
+		})),
 }))
 vi.mock('#worker/repo/entity-sources.ts', () => ({
-	getEntitySourceById: async (_db: unknown, id: string) => {
-		if (id === stored.failingSourceId) throw new Error('read failed')
-		return { id, user_id: 'owner', published_commit: 'commit' }
-	},
+	getEntitySourceById: (_db: unknown, id: string) =>
+		Effect.try({
+			try: () => {
+				if (id === stored.failingSourceId) throw new Error('read failed')
+				return { id, user_id: 'owner', published_commit: 'commit' }
+			},
+			catch: (error) => error,
+		}),
 }))
 vi.mock(
 	'#worker/package-runtime/published-importable-artifact-backfill.ts',
 	() => ({
-		listCandidatePackages: async (input: {
-			afterId: string | null
-			limit: number
-		}) => {
-			const rest = stored.packages.filter(
-				(entry) => !input.afterId || entry.id > input.afterId,
-			)
-			const packages = rest.slice(0, input.limit)
-			return {
-				packages,
-				nextCursor:
-					rest.length > input.limit ? (packages.at(-1)?.id ?? null) : null,
-			}
-		},
+		listCandidatePackages: (input: { afterId: string | null; limit: number }) =>
+			Effect.sync(() => {
+				const rest = stored.packages.filter(
+					(entry) => !input.afterId || entry.id > input.afterId,
+				)
+				const packages = rest.slice(0, input.limit)
+				return {
+					packages,
+					nextCursor:
+						rest.length > input.limit ? (packages.at(-1)?.id ?? null) : null,
+				}
+			}),
 	}),
 )
 
