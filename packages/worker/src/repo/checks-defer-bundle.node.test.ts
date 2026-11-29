@@ -38,7 +38,7 @@ vi.mock('#worker/package-runtime/module-graph.ts', () => ({
 		mockModule.buildKodyModuleBundle(...args),
 }))
 
-import { runRepoChecks } from './checks.ts'
+import { deferredBundleCheckMessage, runRepoChecks } from './checks.ts'
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 
 function setupDefaultBundleMocks() {
@@ -123,9 +123,7 @@ const docs: Array<[string, string]> = [
 const deferredBundle = expect.objectContaining({
 	kind: 'bundle',
 	ok: true,
-	message: expect.stringContaining(
-		'Bundle validation deferred to published artifact rebuild.',
-	),
+	message: deferredBundleCheckMessage,
 })
 
 function expectNoBundleBuilds() {
