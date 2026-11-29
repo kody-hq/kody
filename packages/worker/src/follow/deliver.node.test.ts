@@ -13,14 +13,14 @@ const aliasMocks = vi.hoisted(() => ({
 	listCommunityForksByListingId: vi.fn(),
 	getActiveCommunityListingWithPublisherUsername: vi.fn(),
 	deliverCommunityForkUpstreamUpdatedAlias: vi.fn(
-		async (_input: {
+		(_input: {
 			alias: {
 				eventId: string
 				fork: { id: string }
 				previous: { pinnedCommit: string; packageVersion: string | null }
 				current: { pinnedCommit: string; packageVersion: string | null }
 			}
-		}) => 'delivered' as const,
+		}) => Effect.succeed('delivered' as const),
 	),
 }))
 

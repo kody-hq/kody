@@ -7,30 +7,34 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { ensureOrgsTestSchema } from './orgs-test-schema.ts'
 
-const updateJob = vi.fn(async () => true)
-const deleteJob = vi.fn(async () => true)
-const listJobsForUser = vi.fn(async () => [
-	{
+const updateJob = vi.fn(() => Effect.succeed(true))
+const deleteJob = vi.fn(() => Effect.succeed(true))
+const listJobsForUser = vi.fn(() =>
+	Effect.succeed([
+		{
+			id: 'job-1',
+			name: 'Nightly',
+			user_id: ownerIdFromStored('org-1'),
+			created_by_user_id: 'member-1',
+			deleted_at: null,
+		},
+	]),
+)
+const getJobById = vi.fn(() =>
+	Effect.succeed({
 		id: 'job-1',
-		name: 'Nightly',
 		user_id: ownerIdFromStored('org-1'),
 		created_by_user_id: 'member-1',
-		deleted_at: null,
-	},
-])
-const getJobById = vi.fn(async () => ({
-	id: 'job-1',
-	user_id: ownerIdFromStored('org-1'),
-	created_by_user_id: 'member-1',
-	callerContextJson: '{}',
-	record: {
-		id: 'job-1',
-		userId: ownerIdFromStored('org-1'),
-		name: 'Nightly',
-		enabled: true,
-		updatedAt: '2026-10-01T00:00:00.000Z',
-	},
-}))
+		callerContextJson: '{}',
+		record: {
+			id: 'job-1',
+			userId: ownerIdFromStored('org-1'),
+			name: 'Nightly',
+			enabled: true,
+			updatedAt: '2026-10-01T00:00:00.000Z',
+		},
+	}),
+)
 
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({

@@ -1,11 +1,12 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
 	publishFromExternalRef: vi.fn(),
 	clearExpiredPackageGitWriteMinters: vi.fn(
-		async (..._args: Array<unknown>) => {},
+		(..._args: Array<unknown>) => Effect.void,
 	),
 }))
 

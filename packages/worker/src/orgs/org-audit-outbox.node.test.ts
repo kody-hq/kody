@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
@@ -17,7 +18,9 @@ import {
 import { redactOrgAuditActorIdsForDeletedUser } from './org-audit.ts'
 
 const resourceEvents = vi.hoisted(() => ({
-	dispatch: vi.fn(async (_input: unknown) => ({ delivered: 0, dropped: [] })),
+	dispatch: vi.fn((_input: unknown) =>
+		Effect.succeed({ delivered: 0, dropped: [] }),
+	),
 	pending: [] as Array<Promise<unknown>>,
 }))
 vi.mock('cloudflare:workers', async (importOriginal) => ({

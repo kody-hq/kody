@@ -463,20 +463,18 @@ test('a Cloudflare 5xx that recovers on retry reads the queue normally', async (
 			oldestMessageTimestampMs: now.getTime() - 20 * 60_000,
 		},
 	})
-	const healthy = mocks.rawRequest.getMockImplementation()
+	const healthy = mocks.rawRequest.getMockImplementation()!
 	let failed = false
-	mocks.rawRequest.mockImplementation((input: { path: string }) =>
-		Effect.tryPromise({
-			try: async () => {
-				if (!failed && input.path.endsWith(`id-${stuckQueue}/metrics`)) {
-					failed = true
-					return { status: 500, body: { success: false, errors: [] } }
-				}
-				return await healthy?.(input)
-			},
-			catch: (error) => error,
-		}),
-	)
+	mocks.rawRequest.mockImplementation((input: { path: string }) => {
+		if (!failed && input.path.endsWith(`id-${stuckQueue}/metrics`)) {
+			failed = true
+			return Effect.succeed({
+				status: 500,
+				body: { success: false, errors: [] },
+			})
+		}
+		return healthy(input)
+	})
 	const result = await runEdge(
 		checkDlqDepthAndAlert({
 			env: productionEnv(kv),

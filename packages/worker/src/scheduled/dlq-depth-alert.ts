@@ -177,7 +177,7 @@ export const checkDlqDepthAndAlert = Effect.fn(
 	const request = (
 		inputRequest: Parameters<CloudflareQueueClient['rawRequest']>[0],
 	) =>
-		client.rawRequest(inputRequest).pipe(
+		Effect.suspend(() => client.rawRequest(inputRequest)).pipe(
 			Effect.repeat({
 				schedule: retrySchedule,
 				while: (response) => isUpstreamUnavailableStatus(response.status),
