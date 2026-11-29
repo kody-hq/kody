@@ -760,6 +760,7 @@ export const rebuildPublishedPackageArtifactsViaRepoSession = Effect.fn(
 		if (!persisted.ok)
 			return yield* Effect.fail(new UserCodeError(persisted.message))
 		// Every target is written: the commit is complete enough to serve.
+		// effect-migration: needs packages/worker/src/package-capabilities/serving-commit-advance.ts:advanceServingCommit to annotate the Effect and break the projection inference cycle
 		yield* advanceServingCommit({
 			env: input.env,
 			sourceId: input.sourceId,
