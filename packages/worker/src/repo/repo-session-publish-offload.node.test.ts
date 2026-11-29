@@ -16,6 +16,7 @@ import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import type * as Artifacts from './artifacts.ts'
 import type * as Checks from './checks.ts'
+import type * as EntitySources from './entity-sources.ts'
 import type * as PublishGitNotes from './publish-git-notes.ts'
 import type * as RepoSessions from './repo-sessions.ts'
 import type * as PublishedRuntimeArtifacts from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -170,9 +171,14 @@ vi.mock('./repo-sessions.ts', () => ({
 	deleteRepoSession: vi.fn(() => Effect.succeed(true)),
 }))
 
+const revertPublishedCommit = vi.hoisted(() =>
+	vi.fn<typeof EntitySources.revertEntitySourcePublishedCommitTo>(),
+)
+
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: repoSessionMockEffect(mockModule.getEntitySourceById),
 	updateEntitySource: repoSessionMockEffect(mockModule.updateEntitySource),
+	revertEntitySourcePublishedCommitTo: revertPublishedCommit,
 	markEntitySourcePendingExternalReconcile: repoSessionMockEffect(
 		mockModule.markEntitySourcePendingExternalReconcile,
 	),
@@ -679,12 +685,20 @@ test.each([
 			})
 			return undefined
 		})
+		revertPublishedCommit.mockReturnValueOnce(Effect.fail(new Error('reset')))
 		const sealKeys = () =>
 			[...kv.store.keys()].filter((key) => key.startsWith('publish-checks:'))
 
 		await expect(
 			repoSession(env, state).publishSession(session),
 		).rejects.toThrow('Durable Object reset because its code was updated.')
+		expect(revertPublishedCommit).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.objectContaining({
+				failedCommit: 'commit-head',
+				previousCommit: 'commit-base',
+			}),
+		)
 		expect(await mockModule.getEntitySourceById()).toMatchObject({
 			published_commit: 'commit-head',
 		})

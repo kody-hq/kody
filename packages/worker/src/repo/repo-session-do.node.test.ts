@@ -17,7 +17,10 @@ import type * as CloudflareWorkers from 'cloudflare:workers'
 import type * as Artifacts from './artifacts.ts'
 import type * as RepoSessions from './repo-sessions.ts'
 import type * as PublishedRuntimeArtifacts from '#worker/package-runtime/published-runtime-artifacts.ts'
-import { packageAppProfileIsCurrent } from '#worker/package-runtime/package-app-authority.ts'
+import {
+	packageAppProfileIsCurrent,
+	recordPackageAppPublisherUnknown,
+} from '#worker/package-runtime/package-app-authority.ts'
 import type {
 	PublishedSourceManifestSnapshot,
 	PublishedSourceSnapshot,
@@ -1425,6 +1428,7 @@ test('publishFromExternalRef rejects stale expected HEAD values and checks fast-
 
 	consoleWarn.mockImplementation(() => {})
 	setCommonSessionFixtures()
+	vi.mocked(recordPackageAppPublisherUnknown).mockReturnValue(Effect.void)
 	mockModule.getEntitySourceById.mockResolvedValue(
 		sourceRow({
 			repo_id: 'source-repo',
