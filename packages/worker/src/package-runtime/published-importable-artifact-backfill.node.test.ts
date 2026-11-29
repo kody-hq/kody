@@ -1,4 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { runPublishedImportableArtifactBackfill } from './published-importable-artifact-backfill.ts'
 
@@ -26,9 +28,16 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 
 vi.mock('./published-bundle-artifacts.ts', () => ({
 	isPublishedPackageArtifactBuiltForCommit: (...args: Array<unknown>) =>
-		mocks.isPublishedPackageArtifactBuiltForCommit(...args),
+		Effect.tryPromise({
+			try: async () => mocks.isPublishedPackageArtifactBuiltForCommit(...args),
+			catch: (error) => error,
+		}),
 	loadPublishedBundleArtifactsForPackageTargets: (...args: Array<unknown>) =>
-		mocks.loadPublishedBundleArtifactsForPackageTargets(...args),
+		Effect.tryPromise({
+			try: async () =>
+				mocks.loadPublishedBundleArtifactsForPackageTargets(...args),
+			catch: (error) => error,
+		}),
 	publishedBundleArtifactForPackageTarget: (...args: Array<unknown>) =>
 		mocks.publishedBundleArtifactForPackageTarget(...args),
 }))
@@ -125,12 +134,14 @@ test('dry-run reports missing importable-module artifacts without rebuilding', a
 		},
 	)
 
-	const result = await runPublishedImportableArtifactBackfill({
-		env,
-		baseUrl: 'https://heykody.dev',
-		dryRun: true,
-		limit: 10,
-	})
+	const result = await runEdge(
+		runPublishedImportableArtifactBackfill({
+			env,
+			baseUrl: 'https://heykody.dev',
+			dryRun: true,
+			limit: 10,
+		}),
+	)
 
 	expect(result).toMatchObject({
 		dryRun: true,
@@ -184,11 +195,13 @@ test('unpublished drafts are skipped even when the published manifest loader wou
 		new Error('Source "source-1" has no published commit.'),
 	)
 
-	const result = await runPublishedImportableArtifactBackfill({
-		env,
-		baseUrl: 'https://heykody.dev',
-		dryRun: true,
-	})
+	const result = await runEdge(
+		runPublishedImportableArtifactBackfill({
+			env,
+			baseUrl: 'https://heykody.dev',
+			dryRun: true,
+		}),
+	)
 
 	expect(result).toMatchObject({
 		failedPackages: 0,
@@ -220,12 +233,14 @@ test('apply rebuilds only missing importable targets and keeps gap details on fa
 		new Error('esbuild failed'),
 	)
 
-	const failed = await runPublishedImportableArtifactBackfill({
-		env,
-		baseUrl: 'https://heykody.dev',
-		dryRun: false,
-		limit: 5,
-	})
+	const failed = await runEdge(
+		runPublishedImportableArtifactBackfill({
+			env,
+			baseUrl: 'https://heykody.dev',
+			dryRun: false,
+			limit: 5,
+		}),
+	)
 
 	expect(failed).toMatchObject({
 		dryRun: false,
@@ -270,12 +285,14 @@ test('apply rebuilds only missing importable targets and keeps gap details on fa
 		undefined,
 	)
 
-	const rebuilt = await runPublishedImportableArtifactBackfill({
-		env,
-		baseUrl: 'https://heykody.dev',
-		dryRun: false,
-		limit: 5,
-	})
+	const rebuilt = await runEdge(
+		runPublishedImportableArtifactBackfill({
+			env,
+			baseUrl: 'https://heykody.dev',
+			dryRun: false,
+			limit: 5,
+		}),
+	)
 	expect(rebuilt).toMatchObject({ rebuiltPackages: 1, failedPackages: 0 })
 })
 
@@ -293,11 +310,13 @@ test('apply fails instead of rebuilding when the published commit changes mid-fl
 	})
 	mocks.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(false)
 
-	const result = await runPublishedImportableArtifactBackfill({
-		env,
-		baseUrl: 'https://heykody.dev',
-		dryRun: false,
-	})
+	const result = await runEdge(
+		runPublishedImportableArtifactBackfill({
+			env,
+			baseUrl: 'https://heykody.dev',
+			dryRun: false,
+		}),
+	)
 
 	expect(result.outcomes).toEqual([
 		expect.objectContaining({
