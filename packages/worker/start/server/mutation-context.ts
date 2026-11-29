@@ -1,3 +1,7 @@
+// effect-edge: account write lease callback
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getRequest, setResponseHeader } from '@tanstack/react-start/server'
 import { getStartRequestEnv } from './request-env.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
@@ -24,12 +28,18 @@ export class WebsiteAuthenticationError extends Error {
 }
 
 /** Explicit scope is checked against the session principal, never the Referer. */
-async function websiteContext(options: WebsiteScope): Promise<WebsiteContext> {
+const websiteContext = Effect.fn('mutation-context.websiteContext')(function* (
+	options: WebsiteScope,
+): Effect.fn.Return<WebsiteContext, unknown> {
 	const request = getRequest()
 	const env = getStartRequestEnv()
 	setResponseHeader('Cache-Control', 'private, no-store')
-	const authenticated = await readAuthenticatedAppUser(request, env)
-	const resolved = await loadResolvedRequestAuth(request, env)
+	const authenticated = yield* legacy('readAuthenticatedAppUser', () =>
+		readAuthenticatedAppUser(request, env),
+	)
+	const resolved = yield* legacy('loadResolvedRequestAuth', () =>
+		loadResolvedRequestAuth(request, env),
+	)
 	if (resolved.setCookie) setResponseHeader('Set-Cookie', resolved.setCookie)
 	if (!authenticated) {
 		// A live session denied only by an explicit `?org=` is a missing org, not a
@@ -41,28 +51,24 @@ async function websiteContext(options: WebsiteScope): Promise<WebsiteContext> {
 			resolved.sessionUserId &&
 			!sessionUser.accountSuspended &&
 			!sessionUser.accountDeleting &&
-			(await loadRequestOrgResolution(
-				request,
-				env,
-				sessionUser.mcpUser.userId,
+			(yield* legacy('loadRequestOrgResolution', () =>
+				loadRequestOrgResolution(request, env, sessionUser.mcpUser.userId),
 			)) === 'denied'
 		)
-			throw new Error('Organization not found.')
-		throw new WebsiteAuthenticationError()
+			return yield* Effect.fail(new Error('Organization not found.'))
+		return yield* Effect.fail(new WebsiteAuthenticationError())
 	}
 	// Request auth is cached. Never mutate it while binding an independent operation.
 	const user = { ...authenticated }
 	if (options.scope) {
 		const { orgSlug, requireMembership = true } = options.scope
 		if (!/^[a-zA-Z0-9_-]+$/.test(orgSlug))
-			throw new Error('Organization not found.')
-		const binding = await loadOrgBindingForSlug(
-			env.APP_DB,
-			user.mcpUser.userId,
-			orgSlug,
+			return yield* Effect.fail(new Error('Organization not found.'))
+		const binding = yield* legacy('loadOrgBindingForSlug', () =>
+			loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, orgSlug),
 		)
 		if (!binding || (requireMembership && binding.role == null))
-			throw new Error('Organization not found.')
+			return yield* Effect.fail(new Error('Organization not found.'))
 		user.request = deriveRequestContext({
 			user: user.mcpUser,
 			source: { kind: 'session' },
@@ -70,34 +76,44 @@ async function websiteContext(options: WebsiteScope): Promise<WebsiteContext> {
 		})
 	}
 	return { request, env, user }
-}
-export async function withWebsiteRead<T>(
+})
+export const withWebsiteRead = Effect.fn('mutation-context.withWebsiteRead')(
+	function* <T>(
+		options: WebsiteScope,
+		read: (context: WebsiteContext) => Effect.Effect<T, unknown>,
+	): Effect.fn.Return<T, unknown> {
+		return yield* read(yield* websiteContext(options))
+	},
+)
+export const withWebsiteMutation = Effect.fn(
+	'mutation-context.withWebsiteMutation',
+)(function* <T>(
 	options: WebsiteScope,
-	read: (context: WebsiteContext) => Promise<T>,
-): Promise<T> {
-	return read(await websiteContext(options))
-}
-export async function withWebsiteMutation<T>(
-	options: WebsiteScope,
-	write: (context: WebsiteContext) => Promise<T>,
-): Promise<T> {
-	const context = await websiteContext(options)
+	write: (context: WebsiteContext) => Effect.Effect<T, unknown>,
+): Effect.fn.Return<T, unknown> {
+	const context = yield* websiteContext(options)
 	const { request, env, user } = context
-	const auth = await loadResolvedRequestAuth(request, env)
+	const auth = yield* legacy('loadResolvedRequestAuth', () =>
+		loadResolvedRequestAuth(request, env),
+	)
 	if (auth.user?.accountDeleting)
-		throw new Error('Account deletion is in progress.')
-	const held = await guestHoldWriteError({
-		env,
-		baseUrl: new URL(request.url).origin,
-		email: user.email,
-		personId: user.mcpUser.userId,
-	})
-	if (held) throw held
-	return withAccountWriteLease({
-		db: env.APP_DB,
-		stableUserId: personalOrgIdForPerson(user.mcpUser),
-		holder: 'website:server-function',
-		env,
-		write: () => write(context),
-	})
-}
+		return yield* Effect.fail(new Error('Account deletion is in progress.'))
+	const held = yield* legacy('guestHoldWriteError', () =>
+		guestHoldWriteError({
+			env,
+			baseUrl: new URL(request.url).origin,
+			email: user.email,
+			personId: user.mcpUser.userId,
+		}),
+	)
+	if (held) return yield* Effect.fail(held)
+	return yield* legacy('withAccountWriteLease', () =>
+		withAccountWriteLease({
+			db: env.APP_DB,
+			stableUserId: personalOrgIdForPerson(user.mcpUser),
+			holder: 'website:server-function',
+			env,
+			write: () => runEdge(Effect.suspend(() => write(context))),
+		}),
+	)
+})

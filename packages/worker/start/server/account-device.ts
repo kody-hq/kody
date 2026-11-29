@@ -1,3 +1,8 @@
+// effect-edge: TanStack Start server functions
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { getStartRequestEnv } from './request-env.ts'
 // Top-level `import type` is erased; an inline `{ type X }` would keep a
@@ -15,22 +20,43 @@ export const loadAccountDeviceSignIn = createServerFn({ method: 'GET' })
 			throw new Error('Invalid search')
 		return search
 	})
-	.handler(async ({ data: search }): Promise<AccountDeviceSignInView> => {
-		const [
-			{ getRequest, setResponseHeader },
-			{ setAuthSessionSecret },
-			{ loadAccountDeviceSignInView },
-		] = await Promise.all([
-			import('@tanstack/react-start/server'),
-			import('../../src/app/auth-session.ts'),
-			import('../../src/app/account-device-sign-in.ts'),
-		])
-		const env = getStartRequestEnv()
-		setAuthSessionSecret(env.COOKIE_SECRET)
-		setResponseHeader('Cache-Control', 'private, no-store')
-		return loadAccountDeviceSignInView({
-			request: getRequest(),
-			env,
-			error: new URLSearchParams(search).get('error'),
-		})
-	})
+	.handler(({ data: search }) =>
+		runEdge(
+			Effect.gen(function* (): Effect.fn.Return<
+				AccountDeviceSignInView,
+				unknown
+			> {
+				const [
+					{ getRequest, setResponseHeader },
+					{ setAuthSessionSecret },
+					{ loadAccountDeviceSignInView },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'@tanstack/react-start/server',
+							() => import('@tanstack/react-start/server'),
+						),
+						loadServerModule(
+							'../../src/app/auth-session.ts',
+							() => import('../../src/app/auth-session.ts'),
+						),
+						loadServerModule(
+							'../../src/app/account-device-sign-in.ts',
+							() => import('../../src/app/account-device-sign-in.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const env = getStartRequestEnv()
+				setAuthSessionSecret(env.COOKIE_SECRET)
+				setResponseHeader('Cache-Control', 'private, no-store')
+				return yield* legacy('loadAccountDeviceSignInView', () =>
+					loadAccountDeviceSignInView({
+						request: getRequest(),
+						env,
+						error: new URLSearchParams(search).get('error'),
+					}),
+				)
+			}),
+		),
+	)

@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
 	method: 'POST',
@@ -33,10 +34,10 @@ vi.mock('@tanstack/react-start/server', () => ({
 		new Request('https://kody.test/@team/-/usage', { method: mocks.method }),
 }))
 vi.mock('./collection-context.ts', () => ({
-	loadScopedCollection: mocks.pageAuth,
+	loadScopedCollection: mockEffect(mocks.pageAuth),
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: mocks.write,
+	withWebsiteMutation: mockEffect(mocks.write),
 }))
 vi.mock('../../src/app/handlers/org-usage.ts', () => ({
 	completeOrgCreditTopUp: mocks.complete,

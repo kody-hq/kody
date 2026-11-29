@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	request: new Request('https://kody.test/_serverFn/package', {
@@ -30,10 +31,10 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: async (
-		_options: unknown,
-		run: (context: unknown) => unknown,
-	) => run({ request: state.request, env: {}, user: {} }),
+	withWebsiteMutation: mockEffect(
+		async (_options: unknown, run: (context: unknown) => unknown) =>
+			run({ request: state.request, env: {}, user: {} }),
+	),
 }))
 vi.mock('@tanstack/react-start/server', () => ({
 	setResponseStatus: state.status,
@@ -94,7 +95,7 @@ test('native operation validators reject missing identity and strip action dispa
 		operations.approvePackagePublish({
 			data: { packageId: '', commit: 'abc' },
 		}),
-	).toThrow()
+	).toThrow('packageId')
 	const data = {
 		packageId: 'pkg',
 		visibility: 'public' as const,
@@ -128,7 +129,7 @@ test('combined approval validates the request identity and preserves it at the a
 		operations.approvePackageCapabilitiesAndGoPublic({
 			data: { packageId: 'pkg', fingerprint: 'reviewed', requestId: '' },
 		}),
-	).toThrow()
+	).toThrow('requestId')
 })
 
 test('native approval refuses legacy action dispatch fields before any business mutation', () => {

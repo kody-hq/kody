@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import * as authenticatedUser from '#app/authenticated-user.ts'
 import * as runConsent from '#app/package-app-run-consent.ts'
@@ -80,17 +81,19 @@ function submit(
 		origin?: string
 	} = {},
 ) {
-	return postPackageAppRunConsent({
-		request: new Request(confirmationUrl(options.resume), {
-			method: 'POST',
-			headers: { Origin: options.origin ?? origin },
-			body: new URLSearchParams({
-				...identity,
-				...options.formIdentity,
-				decision,
+	return runEdge(
+		postPackageAppRunConsent({
+			request: new Request(confirmationUrl(options.resume), {
+				method: 'POST',
+				headers: { Origin: options.origin ?? origin },
+				body: new URLSearchParams({
+					...identity,
+					...options.formIdentity,
+					decision,
+				}),
 			}),
 		}),
-	})
+	)
 }
 
 test('approval records the current visitor and app under a write lease before resuming', async () => {
@@ -127,7 +130,7 @@ test('decline reloads the confirmation with no approval, navigation to the app, 
 	expect(writeLease).not.toHaveBeenCalled()
 	expect(approve).not.toHaveBeenCalled()
 	expect(
-		await loadPackageAppRunConsentView(new Request(location), env),
+		await runEdge(loadPackageAppRunConsentView(new Request(location), env)),
 	).toMatchObject({ declined: true, destination: oauthResume })
 })
 

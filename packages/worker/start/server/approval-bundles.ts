@@ -1,3 +1,11 @@
+// effect-edge: TanStack Start server functions and Cloudflare waitUntil
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import * as Deferred from 'effect/Deferred'
+import * as Queue from 'effect/Queue'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -13,48 +21,79 @@ const bundleInput = z.strictObject({
 
 export const loadApprovalBundle = createServerFn({ method: 'GET' })
 	.validator(bundleInput)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteRead, WebsiteAuthenticationError },
-			{ loadApprovalViewerForSlug },
-			{ loadApprovalBundleView },
-			{ setResponseStatus, setResponseHeader },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/approval-bundle-decisions.ts'),
-			import('../../src/approval-bundles/service.ts'),
-			import('@tanstack/react-start/server'),
-		])
-		try {
-			return await withWebsiteRead({}, async ({ request, env, user }) => {
-				const viewer = await loadApprovalViewerForSlug({
-					request,
-					env,
-					user,
-					orgSlug: data.orgSlug,
-				})
-				if (!viewer) throw notFound()
-				const result = await loadApprovalBundleView({
-					viewer,
-					bundleId: data.bundleId,
-				})
-				if ('href' in result) throw redirect({ href: result.href })
-				setResponseHeader('X-Robots-Tag', 'noindex, nofollow')
-				if (!result.ok) {
-					setResponseStatus(result.reason === 'expired' ? 410 : 404)
-				}
-				return result
-			})
-		} catch (error) {
-			if (error instanceof WebsiteAuthenticationError) {
-				const href = `/@${encodeURIComponent(data.orgSlug)}/-/approvals/${encodeURIComponent(data.bundleId)}`
-				throw redirect({
-					href: `/login?redirectTo=${encodeURIComponent(href)}`,
-				})
-			}
-			throw error
-		}
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteRead, WebsiteAuthenticationError },
+					{ loadApprovalViewerForSlug },
+					{ loadApprovalBundleView },
+					{ setResponseStatus, setResponseHeader },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/approval-bundle-decisions.ts',
+							() => import('../../src/app/approval-bundle-decisions.ts'),
+						),
+						loadServerModule(
+							'../../src/approval-bundles/service.ts',
+							() => import('../../src/approval-bundles/service.ts'),
+						),
+						loadServerModule(
+							'@tanstack/react-start/server',
+							() => import('@tanstack/react-start/server'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* Effect.catchCause(
+					Effect.suspend(() =>
+						withWebsiteRead({}, ({ request, env, user }) =>
+							Effect.gen(function* () {
+								const viewer = yield* legacy('loadApprovalViewerForSlug', () =>
+									loadApprovalViewerForSlug({
+										request,
+										env,
+										user,
+										orgSlug: data.orgSlug,
+									}),
+								)
+								if (!viewer) return yield* Effect.fail(notFound())
+								const result = yield* legacy('loadApprovalBundleView', () =>
+									loadApprovalBundleView({
+										viewer,
+										bundleId: data.bundleId,
+									}),
+								)
+								if ('href' in result)
+									return yield* Effect.fail(redirect({ href: result.href }))
+								setResponseHeader('X-Robots-Tag', 'noindex, nofollow')
+								if (!result.ok) {
+									setResponseStatus(result.reason === 'expired' ? 410 : 404)
+								}
+								return result
+							}),
+						),
+					),
+					(cause1) => {
+						const error = Cause.squash(cause1)
+						if (!(error instanceof WebsiteAuthenticationError))
+							return Effect.fail(error)
+						const href = `/@${encodeURIComponent(data.orgSlug)}/-/approvals/${encodeURIComponent(data.bundleId)}`
+						return Effect.fail(
+							redirect({
+								href: `/login?redirectTo=${encodeURIComponent(href)}`,
+							}),
+						)
+					},
+				)
+			}),
+		),
+	)
 
 export const decideApprovalBundle = createServerFn({ method: 'POST' })
 	.validator(
@@ -64,75 +103,60 @@ export const decideApprovalBundle = createServerFn({ method: 'POST' })
 			fingerprint: z.string().trim().min(1),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ loadApprovalViewerForSlug, decideApprovalBundleItem },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/approval-bundle-decisions.ts'),
-		])
-		return withWebsiteMutation({}, async ({ request, env, user }) => {
-			const viewer = await loadApprovalViewerForSlug({
-				request,
-				env,
-				user,
-				orgSlug: data.orgSlug,
-			})
-			if (!viewer)
-				return {
-					ok: false as const,
-					error: 'Approval bundle not found.',
-					item: null,
-				}
-			const result = await decideApprovalBundleItem({
-				viewer,
-				request,
-				user: { ...user, request: viewer.request },
-				bundleId: data.bundleId,
-				decision: {
-					action: data.action,
-					item: data.item,
-					fingerprint: data.fingerprint,
-				},
-			})
-			return result.body
-		})
-	})
-
-/** Buffers events so the batch never waits on a slow or closed reader. */
-function eventChannel<T>() {
-	const buffered: Array<T> = []
-	let closed = false
-	let wake: (() => void) | null = null
-	const notify = () => {
-		wake?.()
-		wake = null
-	}
-	return {
-		push(value: T) {
-			if (closed) return
-			buffered.push(value)
-			notify()
-		},
-		close() {
-			closed = true
-			notify()
-		},
-		async *values(): AsyncGenerator<T, void, unknown> {
-			for (;;) {
-				if (buffered.length > 0) {
-					yield buffered.shift()!
-					continue
-				}
-				if (closed) return
-				await new Promise<void>((resolve) => {
-					wake = resolve
-				})
-			}
-		},
-	}
-}
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ loadApprovalViewerForSlug, decideApprovalBundleItem },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/approval-bundle-decisions.ts',
+							() => import('../../src/app/approval-bundle-decisions.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return yield* withWebsiteMutation({}, ({ request, env, user }) =>
+					Effect.gen(function* () {
+						const viewer = yield* legacy('loadApprovalViewerForSlug', () =>
+							loadApprovalViewerForSlug({
+								request,
+								env,
+								user,
+								orgSlug: data.orgSlug,
+							}),
+						)
+						if (!viewer)
+							return {
+								ok: false as const,
+								error: 'Approval bundle not found.',
+								item: null,
+							}
+						const result = yield* legacy('decideApprovalBundleItem', () =>
+							decideApprovalBundleItem({
+								viewer,
+								request,
+								user: { ...user, request: viewer.request },
+								bundleId: data.bundleId,
+								decision: {
+									action: data.action,
+									item: data.item,
+									fingerprint: data.fingerprint,
+								},
+							}),
+						)
+						return result.body
+					}),
+				)
+			}),
+		),
+	)
 
 /**
  * Approve all in one request. Items stream back as each starts and finishes.
@@ -153,53 +177,88 @@ export const approveAllApprovalBundle = createServerFn({ method: 'POST' })
 				.max(approvalBundleMaxItems),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ withWebsiteMutation },
-			{ loadApprovalViewerForSlug, approveApprovalBundleItems },
-			{ waitUntil },
-		] = await Promise.all([
-			import('./mutation-context.ts'),
-			import('../../src/app/approval-bundle-decisions.ts'),
-			import('cloudflare:workers'),
-		])
-		const events = eventChannel<ApprovalBundleApproveAllEvent>()
-		let started: (found: boolean) => void = () => {}
-		let failedToStart: (error: unknown) => void = () => {}
-		const ready = new Promise<boolean>((resolve, reject) => {
-			started = resolve
-			failedToStart = reject
-		})
-		const run = withWebsiteMutation({}, async ({ request, env, user }) => {
-			const viewer = await loadApprovalViewerForSlug({
-				request,
-				env,
-				user,
-				orgSlug: data.orgSlug,
-			})
-			started(viewer !== null)
-			if (!viewer) return
-			await approveApprovalBundleItems({
-				viewer,
-				request,
-				user: { ...user, request: viewer.request },
-				bundleId: data.bundleId,
-				items: data.items,
-				onEvent: events.push,
-			})
-		}).then(
-			() => events.close(),
-			(error: unknown) => {
-				failedToStart(error)
-				events.close()
-				console.error('Approve all failed:', {
-					bundleId: data.bundleId,
-					error,
-				})
-			},
-		)
-		waitUntil(run)
-		if (!(await ready))
-			return { ok: false as const, error: 'Approval bundle not found.' }
-		return { ok: true as const, events: events.values() }
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ withWebsiteMutation },
+					{ loadApprovalViewerForSlug, approveApprovalBundleItems },
+					{ waitUntil },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'./mutation-context.ts',
+							() => import('./mutation-context.ts'),
+						),
+						loadServerModule(
+							'../../src/app/approval-bundle-decisions.ts',
+							() => import('../../src/app/approval-bundle-decisions.ts'),
+						),
+						loadServerModule(
+							'cloudflare:workers',
+							() => import('cloudflare:workers'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const events = yield* Queue.unbounded<
+					ApprovalBundleApproveAllEvent,
+					Cause.Done
+				>()
+				const ready = yield* Deferred.make<boolean, unknown>()
+				const run = withWebsiteMutation({}, ({ request, env, user }) =>
+					Effect.gen(function* () {
+						const viewer = yield* legacy('loadApprovalViewerForSlug', () =>
+							loadApprovalViewerForSlug({
+								request,
+								env,
+								user,
+								orgSlug: data.orgSlug,
+							}),
+						)
+						yield* Deferred.succeed(ready, viewer !== null)
+						if (!viewer) return
+						yield* legacy('approveApprovalBundleItems', () =>
+							approveApprovalBundleItems({
+								viewer,
+								request,
+								user: { ...user, request: viewer.request },
+								bundleId: data.bundleId,
+								items: data.items,
+								onEvent: (event) => {
+									Queue.offerUnsafe(events, event)
+								},
+							}),
+						)
+					}),
+				).pipe(
+					Effect.catchCause((cause) =>
+						Effect.gen(function* () {
+							const error = Cause.squash(cause)
+							yield* Deferred.fail(ready, error)
+							console.error('Approve all failed:', {
+								bundleId: data.bundleId,
+								error,
+							})
+						}),
+					),
+					Effect.ensuring(Queue.end(events)),
+				)
+				waitUntil(runEdge(run))
+				if (!(yield* Deferred.await(ready)))
+					return { ok: false as const, error: 'Approval bundle not found.' }
+				return { ok: true as const, events: streamEvents() }
+
+				async function* streamEvents() {
+					const take = Queue.take(events).pipe(
+						Effect.catch(() => Effect.succeed(null)),
+					)
+					for (;;) {
+						const event = await runEdge(take)
+						if (event === null) return
+						yield event
+					}
+				}
+			}),
+		),
+	)

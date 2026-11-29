@@ -1,3 +1,8 @@
+// effect-edge: TanStack Start server functions
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 
@@ -11,21 +16,37 @@ const credentialId = z
 /** Turns raw RSA signing on or off for one signing credential. Owner only. */
 export const saveCredentialRawSigning = createServerFn({ method: 'POST' })
 	.validator(z.object({ orgSlug, credentialId, enabled: z.boolean() }))
-	.handler(async ({ data }) => {
-		const { withWebsiteMutation } = await import('./mutation-context.ts')
-		const { setCredentialRawSigning } =
-			await import('#app/credential-raw-signing.ts')
-		const { requireOperationResult } = await import('#app/operation-result.ts')
-		return withWebsiteMutation(
-			{ scope: { orgSlug: data.orgSlug } },
-			async ({ env, user }) =>
-				requireOperationResult(
-					await setCredentialRawSigning({
-						env,
-						user,
-						credentialId: data.credentialId,
-						enabled: data.enabled,
-					}),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { withWebsiteMutation } = yield* loadServerModule(
+					'./mutation-context.ts',
+					() => import('./mutation-context.ts'),
+				)
+				const { setCredentialRawSigning } = yield* loadServerModule(
+					'#app/credential-raw-signing.ts',
+					() => import('#app/credential-raw-signing.ts'),
+				)
+				const { requireOperationResult } = yield* loadServerModule(
+					'#app/operation-result.ts',
+					() => import('#app/operation-result.ts'),
+				)
+				return yield* withWebsiteMutation(
+					{ scope: { orgSlug: data.orgSlug } },
+					({ env, user }) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('setCredentialRawSigning', () =>
+									setCredentialRawSigning({
+										env,
+										user,
+										credentialId: data.credentialId,
+										enabled: data.enabled,
+									}),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)

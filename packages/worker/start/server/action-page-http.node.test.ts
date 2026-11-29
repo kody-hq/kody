@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	verifyEmailDestinationHead,
@@ -28,12 +29,14 @@ test.each([
 	async (result, status) => {
 		vi.clearAllMocks()
 		verifyToken.mockResolvedValue(result)
-		const response = await verifyEmailDestinationHead({
-			request: new Request(
-				'https://kody.test/verify-email-destination?token=example',
-				{ method: 'HEAD' },
-			),
-		})
+		const response = await runEdge(
+			verifyEmailDestinationHead({
+				request: new Request(
+					'https://kody.test/verify-email-destination?token=example',
+					{ method: 'HEAD' },
+				),
+			}),
+		)
 		expect(response.status).toBe(status)
 		expect(await response.text()).toBe('')
 		expect(verifyToken).toHaveBeenCalledExactlyOnceWith({
@@ -63,7 +66,7 @@ test.each(['List-Unsubscribe=One-Click', ''])(
 			'https://kody.test/unsubscribe/tips?token=signed-token',
 			{ method: 'POST', body },
 		)
-		const response = await unsubscribeTipsPost({ request })
+		const response = await runEdge(unsubscribeTipsPost({ request }))
 		expect(unsubscribe).toHaveBeenCalledExactlyOnceWith({
 			request,
 			env: bindings,
@@ -79,12 +82,14 @@ test.each(['List-Unsubscribe=One-Click', ''])(
 
 test('invalid one-click body cannot consume a token or unsubscribe', async () => {
 	vi.clearAllMocks()
-	const response = await unsubscribeTipsPost({
-		request: new Request(
-			'https://kody.test/unsubscribe/tips?token=signed-token',
-			{ method: 'POST', body: 'unexpected' },
-		),
-	})
+	const response = await runEdge(
+		unsubscribeTipsPost({
+			request: new Request(
+				'https://kody.test/unsubscribe/tips?token=signed-token',
+				{ method: 'POST', body: 'unexpected' },
+			),
+		}),
+	)
 	expect(response.status).toBe(400)
 	expect(unsubscribe).not.toHaveBeenCalled()
 	expect(auditEvent).toHaveBeenCalledExactlyOnceWith(
@@ -105,12 +110,14 @@ test('one-click POST preserves invalid-token denial as plain text', async () => 
 		status: 400,
 		error: 'Unsubscribe link is invalid.',
 	})
-	const response = await unsubscribeTipsPost({
-		request: new Request('https://kody.test/unsubscribe/tips?token=invalid', {
-			method: 'POST',
-			body: 'List-Unsubscribe=One-Click',
+	const response = await runEdge(
+		unsubscribeTipsPost({
+			request: new Request('https://kody.test/unsubscribe/tips?token=invalid', {
+				method: 'POST',
+				body: 'List-Unsubscribe=One-Click',
+			}),
 		}),
-	})
+	)
 	expect(response.status).toBe(400)
 	expect(await response.text()).toBe('Unsubscribe link is invalid.')
 })

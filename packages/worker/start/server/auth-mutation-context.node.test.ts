@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	env: {
@@ -22,7 +23,7 @@ import { publicAuthContext } from './auth-mutation-context.ts'
 
 test('password reset receives request OAuth helpers after auth rate limiting', async () => {
 	state.limit.mockResolvedValue({ allowed: true })
-	const context = await publicAuthContext()
+	const context = await runEdge(publicAuthContext())
 	expect(context.env).toBe(state.env)
 	expect(state.limit).toHaveBeenCalledWith(state.env, 'auth:ip:127.0.0.1')
 	expect(state.secret).toHaveBeenCalledWith('request-secret')

@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
@@ -21,13 +22,13 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./collection-context.ts', () => ({
-	loadScopedCollection: async () => ({
+	loadScopedCollection: mockEffect(async () => ({
 		bindings: { APP_DB: {} },
 		user: { request: { org: { id: 'team' } }, mcpUser: { userId: 'member' } },
-	}),
-	loadPersonalCollection: async () => {
+	})),
+	loadPersonalCollection: mockEffect(async () => {
 		throw new Error('personal collection is not used by org email reads')
-	},
+	}),
 }))
 vi.mock('../../src/app/account-email-data.ts', () => ({
 	readAccountEmailData: state.readList,

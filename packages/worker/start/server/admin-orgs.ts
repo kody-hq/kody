@@ -1,3 +1,9 @@
+// effect-edge: TanStack Start server functions
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 
@@ -12,25 +18,43 @@ const orgsInput = z.object({
 
 export const loadAdminOrgs = createServerFn({ method: 'GET' })
 	.validator(orgsInput)
-	.handler(async ({ data }) => {
-		const [
-			{ readAdminOrgsData },
-			{ loadDocumentHead },
-			{ readAdminPageContext },
-		] = await Promise.all([
-			import('../../src/admin/orgs-data.ts'),
-			import('./document-head.ts'),
-			import('./admin-page-context.ts'),
-		])
-		const { bindings, user } = await readAdminPageContext(data.returnTo)
-		const head = loadDocumentHead('adminOrgs', data.returnTo)
-		if (!user) return { forbidden: true as const, head }
-		return {
-			forbidden: false as const,
-			payload: await readAdminOrgsData(bindings.APP_DB, data),
-			head,
-		}
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ readAdminOrgsData },
+					{ loadDocumentHead },
+					{ readAdminPageContext },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'../../src/admin/orgs-data.ts',
+							() => import('../../src/admin/orgs-data.ts'),
+						),
+						loadServerModule(
+							'./document-head.ts',
+							() => import('./document-head.ts'),
+						),
+						loadServerModule(
+							'./admin-page-context.ts',
+							() => import('./admin-page-context.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const { bindings, user } = yield* readAdminPageContext(data.returnTo)
+				const head = loadDocumentHead('adminOrgs', data.returnTo)
+				if (!user) return { forbidden: true as const, head }
+				return {
+					forbidden: false as const,
+					payload: yield* legacy('readAdminOrgsData', () =>
+						readAdminOrgsData(bindings.APP_DB, data),
+					),
+					head,
+				}
+			}),
+		),
+	)
 
 export const loadAdminOrg = createServerFn({ method: 'GET' })
 	.validator(
@@ -39,25 +63,43 @@ export const loadAdminOrg = createServerFn({ method: 'GET' })
 			returnTo: z.string().regex(/^\/admin\/orgs\/[^/?#\\]+(?:\?[^#\\]*)?$/),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [
-			{ loadAdminOrgDetail },
-			{ loadDocumentHead },
-			{ readAdminPageContext },
-		] = await Promise.all([
-			import('../../src/admin/orgs-data.ts'),
-			import('./document-head.ts'),
-			import('./admin-page-context.ts'),
-		])
-		const { bindings, user } = await readAdminPageContext(data.returnTo)
-		const head = loadDocumentHead('adminOrgDetail', data.returnTo)
-		if (!user) return { forbidden: true as const, head }
-		return {
-			forbidden: false as const,
-			payload: await loadAdminOrgDetail(bindings, { slug: data.slug }),
-			head,
-		}
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [
+					{ loadAdminOrgDetail },
+					{ loadDocumentHead },
+					{ readAdminPageContext },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'../../src/admin/orgs-data.ts',
+							() => import('../../src/admin/orgs-data.ts'),
+						),
+						loadServerModule(
+							'./document-head.ts',
+							() => import('./document-head.ts'),
+						),
+						loadServerModule(
+							'./admin-page-context.ts',
+							() => import('./admin-page-context.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const { bindings, user } = yield* readAdminPageContext(data.returnTo)
+				const head = loadDocumentHead('adminOrgDetail', data.returnTo)
+				if (!user) return { forbidden: true as const, head }
+				return {
+					forbidden: false as const,
+					payload: yield* legacy('loadAdminOrgDetail', () =>
+						loadAdminOrgDetail(bindings, { slug: data.slug }),
+					),
+					head,
+				}
+			}),
+		),
+	)
 
 export const loadAdminOrgSeatQuantityReport = createServerFn({
 	method: 'GET',
@@ -70,20 +112,41 @@ export const loadAdminOrgSeatQuantityReport = createServerFn({
 			offset: z.number().int().nonnegative().default(0),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const [{ readAdminPageContext }, { buildSeatQuantityReport }] =
-			await Promise.all([
-				import('./admin-page-context.ts'),
-				import('../../src/billing/seat-quantity-report.ts'),
-			])
-		const { bindings, user } = await readAdminPageContext(data.returnTo)
-		if (!user) throw new Error('Admin access required.')
-		return buildSeatQuantityReport({
-			db: bindings.APP_DB,
-			env: bindings,
-			since: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
-			checkStripe: data.checkStripe,
-			limit: data.limit,
-			offset: data.offset,
-		})
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const [{ readAdminPageContext }, { buildSeatQuantityReport }] =
+					yield* Effect.all(
+						[
+							loadServerModule(
+								'./admin-page-context.ts',
+								() => import('./admin-page-context.ts'),
+							),
+							loadServerModule(
+								'../../src/billing/seat-quantity-report.ts',
+								() => import('../../src/billing/seat-quantity-report.ts'),
+							),
+						],
+						{ concurrency: 'unbounded' },
+					)
+				const { bindings, user } = yield* readAdminPageContext(data.returnTo)
+				if (!user)
+					return yield* Effect.fail(new Error('Admin access required.'))
+				return yield* Effect.gen(function* () {
+					const effectValue1 = yield* Clock.currentTimeMillis
+					return yield* legacy('buildSeatQuantityReport', () =>
+						buildSeatQuantityReport({
+							db: bindings.APP_DB,
+							env: bindings,
+							since: new Date(
+								effectValue1 - 30 * 24 * 60 * 60 * 1000,
+							).toISOString(),
+							checkStripe: data.checkStripe,
+							limit: data.limit,
+							offset: data.offset,
+						}),
+					)
+				})
+			}),
+		),
+	)

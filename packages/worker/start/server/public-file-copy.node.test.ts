@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	scope: vi.fn(),
@@ -11,14 +12,16 @@ vi.mock('@tanstack/react-start', () => ({
 	}),
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: async (_: unknown, run: (ctx: unknown) => unknown) =>
-		run({
-			env: { SECRET_STORE_KEY: 'test-only-key' },
-			user: {
-				mcpUser: { userId: state.user },
-				request: { org: { id: 'org_wrong' } },
-			},
-		}),
+	withWebsiteMutation: mockEffect(
+		async (_: unknown, run: (ctx: unknown) => unknown) =>
+			run({
+				env: { SECRET_STORE_KEY: 'test-only-key' },
+				user: {
+					mcpUser: { userId: state.user },
+					request: { org: { id: 'org_wrong' } },
+				},
+			}),
+	),
 }))
 vi.mock('../../src/orgs/repo.ts', () => ({
 	loadOrgBindingForPerson: async () => ({
@@ -139,11 +142,15 @@ test('revoked links, edited tickets, another viewer and expired plans fail befor
 		copyPublicFileStep({
 			data: { ticket: plan.ticket.slice(0, -10) + 'tampered', index: 0 },
 		}),
-	).rejects.toThrow()
+	).rejects.toThrow(
+		expect.objectContaining({
+			name: expect.stringMatching(/^(InvalidCharacterError|OperationError)$/),
+		}),
+	)
 	state.user = 'person_other'
 	await expect(
 		copyPublicFileStep({ data: { ticket: plan.ticket, index: 0 } }),
-	).rejects.toThrow()
+	).rejects.toThrow(expect.objectContaining({ name: 'OperationError' }))
 	state.user = 'person_viewer'
 	const payload = await openPublicCopyPlan(
 		cryptoEnv,

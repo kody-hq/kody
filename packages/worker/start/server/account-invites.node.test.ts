@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
 	authorize: vi.fn(),
@@ -23,17 +24,16 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: async (
-		_options: unknown,
-		run: (context: unknown) => unknown,
-	) => {
-		await mocks.authorize()
-		return run({
-			user: { id: 'person' },
-			env: {},
-			request: new Request('https://kody.test/_server'),
-		})
-	},
+	withWebsiteMutation: mockEffect(
+		async (_options: unknown, run: (context: unknown) => unknown) => {
+			await mocks.authorize()
+			return run({
+				user: { id: 'person' },
+				env: {},
+				request: new Request('https://kody.test/_server'),
+			})
+		},
+	),
 }))
 vi.mock('../../src/app/handlers/account-invites.ts', () => ({
 	acceptWebsiteInvite: mocks.acceptInvite,

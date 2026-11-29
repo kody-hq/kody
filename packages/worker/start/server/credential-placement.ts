@@ -1,3 +1,8 @@
+// effect-edge: TanStack Start server functions
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { credentialFillPlacementViewSchema } from '#universal/credential-fill-placement.ts'
@@ -11,26 +16,42 @@ export const saveCredentialPlacement = createServerFn({ method: 'POST' })
 			placement: credentialFillPlacementViewSchema.nullable(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const { withWebsiteMutation } = await import('./mutation-context.ts')
-		const { setCredentialPlacement } =
-			await import('#app/credential-placement-mutation.ts')
-		const { requireOperationResult } = await import('#app/operation-result.ts')
-		return withWebsiteMutation(
-			{ scope: { orgSlug: data.orgSlug } },
-			async ({ env, user }) =>
-				requireOperationResult(
-					await setCredentialPlacement({
-						env,
-						user,
-						body: {
-							credentialId: data.credentialId,
-							placement: data.placement,
-						},
-					}),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { withWebsiteMutation } = yield* loadServerModule(
+					'./mutation-context.ts',
+					() => import('./mutation-context.ts'),
+				)
+				const { setCredentialPlacement } = yield* loadServerModule(
+					'#app/credential-placement-mutation.ts',
+					() => import('#app/credential-placement-mutation.ts'),
+				)
+				const { requireOperationResult } = yield* loadServerModule(
+					'#app/operation-result.ts',
+					() => import('#app/operation-result.ts'),
+				)
+				return yield* withWebsiteMutation(
+					{ scope: { orgSlug: data.orgSlug } },
+					({ env, user }) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('setCredentialPlacement', () =>
+									setCredentialPlacement({
+										env,
+										user,
+										body: {
+											credentialId: data.credentialId,
+											placement: data.placement,
+										},
+									}),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const saveCredentialRequestProfile = createServerFn({ method: 'POST' })
 	.validator(
@@ -40,19 +61,35 @@ export const saveCredentialRequestProfile = createServerFn({ method: 'POST' })
 			profile: z.string().max(65000).nullable(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const { withWebsiteMutation } = await import('./mutation-context.ts')
-		const { setCredentialRequestProfile } =
-			await import('#app/credential-placement-mutation.ts')
-		const { requireOperationResult } = await import('#app/operation-result.ts')
-		return withWebsiteMutation(
-			{ scope: { orgSlug: data.orgSlug } },
-			async ({ env, user }) =>
-				requireOperationResult(
-					await setCredentialRequestProfile({ env, user, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { withWebsiteMutation } = yield* loadServerModule(
+					'./mutation-context.ts',
+					() => import('./mutation-context.ts'),
+				)
+				const { setCredentialRequestProfile } = yield* loadServerModule(
+					'#app/credential-placement-mutation.ts',
+					() => import('#app/credential-placement-mutation.ts'),
+				)
+				const { requireOperationResult } = yield* loadServerModule(
+					'#app/operation-result.ts',
+					() => import('#app/operation-result.ts'),
+				)
+				return yield* withWebsiteMutation(
+					{ scope: { orgSlug: data.orgSlug } },
+					({ env, user }) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('setCredentialRequestProfile', () =>
+									setCredentialRequestProfile({ env, user, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const approveCredentialPlacementRequest = createServerFn({
 	method: 'POST',
@@ -68,22 +105,38 @@ export const approveCredentialPlacementRequest = createServerFn({
 			credentialId: z.string().min(1).max(200).optional(),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const { withWebsiteMutation } = await import('./mutation-context.ts')
-		const { approveCredentialPlacement } =
-			await import('#app/credential-placement-approval.ts')
-		const { requireOperationResult } = await import('#app/operation-result.ts')
-		return withWebsiteMutation(
-			{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
-			async ({ env, user }) =>
-				requireOperationResult(
-					await approveCredentialPlacement({
-						env,
-						user,
-						names: data.names,
-						parts: data.parts,
-						credentialId: data.credentialId ?? null,
-					}),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { withWebsiteMutation } = yield* loadServerModule(
+					'./mutation-context.ts',
+					() => import('./mutation-context.ts'),
+				)
+				const { approveCredentialPlacement } = yield* loadServerModule(
+					'#app/credential-placement-approval.ts',
+					() => import('#app/credential-placement-approval.ts'),
+				)
+				const { requireOperationResult } = yield* loadServerModule(
+					'#app/operation-result.ts',
+					() => import('#app/operation-result.ts'),
+				)
+				return yield* withWebsiteMutation(
+					{ scope: data.orgSlug ? { orgSlug: data.orgSlug } : undefined },
+					({ env, user }) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('approveCredentialPlacement', () =>
+									approveCredentialPlacement({
+										env,
+										user,
+										names: data.names,
+										parts: data.parts,
+										credentialId: data.credentialId ?? null,
+									}),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)

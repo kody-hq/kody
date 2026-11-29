@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	access: vi.fn(),
@@ -26,17 +27,16 @@ vi.mock('@tanstack/react-start/server', () => ({
 	setResponseStatus: state.status,
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: async (
-		options: unknown,
-		run: (context: unknown) => unknown,
-	) => {
-		state.scope(options)
-		return run({
-			env: {},
-			user: {},
-			request: new Request('https://kody.test/_serverFn/write'),
-		})
-	},
+	withWebsiteMutation: mockEffect(
+		async (options: unknown, run: (context: unknown) => unknown) => {
+			state.scope(options)
+			return run({
+				env: {},
+				user: {},
+				request: new Request('https://kody.test/_serverFn/write'),
+			})
+		},
+	),
 }))
 vi.mock('../../src/app/org-management-access.ts', () => ({
 	resolveOrgManagementAccess: state.access,

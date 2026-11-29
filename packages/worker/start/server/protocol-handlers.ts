@@ -1,3 +1,6 @@
+// effect-edge: TanStack Start protocol route callbacks
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getStartRequestEnv } from './request-env.ts'
 import {
 	createRobotsTxtHandler,
@@ -60,34 +63,61 @@ import { createAuthProviderCallbackHandler } from '#app/handlers/auth-provider.t
 import { createSessionHandler } from '#app/handlers/session.ts'
 
 export const robotsTxtHttp = ({ request }: { request: Request; params: {} }) =>
-	createRobotsTxtHandler(getStartRequestEnv())({ request })
+	runEdge(
+		legacy('createRobotsTxtHandler', () =>
+			createRobotsTxtHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const sitemapHttp = ({ request }: { request: Request; params: {} }) =>
-	createSitemapHandler(getStartRequestEnv())({ request })
+	runEdge(
+		legacy('createSitemapHandler', () =>
+			createSitemapHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const authMarkdownHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) => createAuthMarkdownHandler(getStartRequestEnv())({ request })
+}) =>
+	runEdge(
+		legacy('createAuthMarkdownHandler', () =>
+			createAuthMarkdownHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const mcpServerCardHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) => createMcpServerCardHandler(getStartRequestEnv())({ request })
+}) =>
+	runEdge(
+		legacy('createMcpServerCardHandler', () =>
+			createMcpServerCardHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const apiCatalogHttp = ({ request }: { request: Request; params: {} }) =>
-	createApiCatalogHandler(getStartRequestEnv())({ request })
+	runEdge(
+		legacy('createApiCatalogHandler', () =>
+			createApiCatalogHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const agentSkillsIndexHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) => createAgentSkillsIndexHandler(getStartRequestEnv())({ request })
+}) =>
+	runEdge(
+		legacy('createAgentSkillsIndexHandler', () =>
+			createAgentSkillsIndexHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const agentSkillMarkdownHttp = ({
 	params,
@@ -95,32 +125,58 @@ export const agentSkillMarkdownHttp = ({
 	request: Request
 	params: { skillId: string }
 }) =>
-	createAgentSkillMarkdownHandler(getStartRequestEnv())({
-		params: { skillId: params.skillId },
-	})
+	runEdge(
+		legacy('createAgentSkillMarkdownHandler', () =>
+			createAgentSkillMarkdownHandler(getStartRequestEnv())({
+				params: { skillId: params.skillId },
+			}),
+		),
+	)
 
 export const securityTxtHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) => createSecurityTxtHandler(getStartRequestEnv())({ request })
+}) =>
+	runEdge(
+		legacy('createSecurityTxtHandler', () =>
+			createSecurityTxtHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const openaiAppsChallengeHttp = () =>
-	createOpenaiAppsChallengeHandler(getStartRequestEnv())()
+	runEdge(
+		legacy('createOpenaiAppsChallengeHandler', () =>
+			createOpenaiAppsChallengeHandler(getStartRequestEnv())(),
+		),
+	)
 
 export const appleAppSiteAssociationHttp = () =>
-	createAppleAppSiteAssociationHandler()()
+	runEdge(
+		legacy('createAppleAppSiteAssociationHandler', () =>
+			createAppleAppSiteAssociationHandler()(),
+		),
+	)
 
 export const desktopDownloadHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) => createDesktopDownloadHandler()({ request })
+}) =>
+	runEdge(
+		legacy('createDesktopDownloadHandler', () =>
+			createDesktopDownloadHandler()({ request }),
+		),
+	)
 
 export const healthHttp = ({ request }: { request: Request; params: {} }) =>
-	createHealthHandler(getStartRequestEnv())({ request })
+	runEdge(
+		legacy('createHealthHandler', () =>
+			createHealthHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 const healthCollectors = new WeakMap<
 	Env,
@@ -133,7 +189,7 @@ export const healthComponentsHttp = () => {
 		collector = createHealthComponentsHandler(bindings)
 		healthCollectors.set(bindings, collector)
 	}
-	return collector()
+	return runEdge(legacy('createHealthComponentsHandler', () => collector()))
 }
 
 export const sentryTunnelHttp = ({
@@ -141,7 +197,12 @@ export const sentryTunnelHttp = ({
 }: {
 	request: Request
 	params: {}
-}) => createSentryTunnelHandler(getStartRequestEnv())({ request })
+}) =>
+	runEdge(
+		legacy('createSentryTunnelHandler', () =>
+			createSentryTunnelHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const ogPageImageHttp = ({
 	request,
@@ -150,13 +211,21 @@ export const ogPageImageHttp = ({
 	request: Request
 	params: { page: string }
 }) =>
-	createOgPageImageHandler(getStartRequestEnv())({
-		request,
-		params: { page: params.page },
-	})
+	runEdge(
+		legacy('createOgPageImageHandler', () =>
+			createOgPageImageHandler(getStartRequestEnv())({
+				request,
+				params: { page: params.page },
+			}),
+		),
+	)
 
 export const blogRssHttp = ({ request }: { request: Request; params: {} }) =>
-	createBlogRssHandler(getStartRequestEnv())({ request })
+	runEdge(
+		legacy('createBlogRssHandler', () =>
+			createBlogRssHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const blogCategoryRssHttp = ({
 	request,
@@ -165,10 +234,14 @@ export const blogCategoryRssHttp = ({
 	request: Request
 	params: { category: string }
 }) =>
-	createBlogRssHandler(getStartRequestEnv())({
-		request,
-		category: params.category,
-	})
+	runEdge(
+		legacy('createBlogRssHandler', () =>
+			createBlogRssHandler(getStartRequestEnv())({
+				request,
+				category: params.category,
+			}),
+		),
+	)
 
 export const blogPostMarkdownHttp = ({
 	params,
@@ -176,9 +249,13 @@ export const blogPostMarkdownHttp = ({
 	request: Request
 	params: { slug: string }
 }) =>
-	createBlogPostMarkdownHandler(getStartRequestEnv())({
-		params: { slug: params.slug },
-	})
+	runEdge(
+		legacy('createBlogPostMarkdownHandler', () =>
+			createBlogPostMarkdownHandler(getStartRequestEnv())({
+				params: { slug: params.slug },
+			}),
+		),
+	)
 
 export const blogPostOgImageHttp = ({
 	request,
@@ -187,31 +264,50 @@ export const blogPostOgImageHttp = ({
 	request: Request
 	params: { slug: string }
 }) =>
-	createBlogPostOgImageHandler(getStartRequestEnv())({
-		request,
-		params: { slug: params.slug },
-	})
+	runEdge(
+		legacy('createBlogPostOgImageHandler', () =>
+			createBlogPostOgImageHandler(getStartRequestEnv())({
+				request,
+				params: { slug: params.slug },
+			}),
+		),
+	)
 
 export const docsMarkdownHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) => createDocsMarkdownHandler(getStartRequestEnv())({ request })
+}) =>
+	runEdge(
+		legacy('createDocsMarkdownHandler', () =>
+			createDocsMarkdownHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const docsLlmsTxtHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) => createDocsLlmsTxtHandler(getStartRequestEnv())({ request })
+}) =>
+	runEdge(
+		legacy('createDocsLlmsTxtHandler', () =>
+			createDocsLlmsTxtHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const docsConnectMarkdownHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) => createDocsConnectMarkdownHandler(getStartRequestEnv())({ request })
+}) =>
+	runEdge(
+		legacy('createDocsConnectMarkdownHandler', () =>
+			createDocsConnectMarkdownHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const docDetailMarkdownHttp = ({
 	request,
@@ -220,10 +316,14 @@ export const docDetailMarkdownHttp = ({
 	request: Request
 	params: { slug: string }
 }) =>
-	createDocDetailMarkdownHandler(getStartRequestEnv())({
-		request,
-		params: { slug: params.slug },
-	})
+	runEdge(
+		legacy('createDocDetailMarkdownHandler', () =>
+			createDocDetailMarkdownHandler(getStartRequestEnv())({
+				request,
+				params: { slug: params.slug },
+			}),
+		),
+	)
 
 export const docDetailOgImageHttp = ({
 	request,
@@ -232,13 +332,21 @@ export const docDetailOgImageHttp = ({
 	request: Request
 	params: { slug: string }
 }) =>
-	createDocDetailOgImageHandler(getStartRequestEnv())({
-		request,
-		params: { slug: params.slug },
-	})
+	runEdge(
+		legacy('createDocDetailOgImageHandler', () =>
+			createDocDetailOgImageHandler(getStartRequestEnv())({
+				request,
+				params: { slug: params.slug },
+			}),
+		),
+	)
 
 export const llmsTxtHttp = ({ request }: { request: Request; params: {} }) =>
-	createLlmsTxtHandler(getStartRequestEnv())({ request })
+	runEdge(
+		legacy('createLlmsTxtHandler', () =>
+			createLlmsTxtHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const blogImageHttp = ({
 	request,
@@ -247,10 +355,14 @@ export const blogImageHttp = ({
 	request: Request
 	params: { slug: string; file: string }
 }) =>
-	createBlogImageHandler(getStartRequestEnv())({
-		request,
-		params: { slug: params.slug, file: params.file },
-	})
+	runEdge(
+		legacy('createBlogImageHandler', () =>
+			createBlogImageHandler(getStartRequestEnv())({
+				request,
+				params: { slug: params.slug, file: params.file },
+			}),
+		),
+	)
 
 export const youtubeThumbHttp = ({
 	request,
@@ -259,24 +371,38 @@ export const youtubeThumbHttp = ({
 	request: Request
 	params: { videoId: string }
 }) =>
-	createYoutubeThumbHandler(getStartRequestEnv())({
-		request,
-		params: { videoId: params.videoId },
-	})
+	runEdge(
+		legacy('createYoutubeThumbHandler', () =>
+			createYoutubeThumbHandler(getStartRequestEnv())({
+				request,
+				params: { videoId: params.videoId },
+			}),
+		),
+	)
 
 export const accountExportHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) => createAccountExportHandler(getStartRequestEnv())({ request })
+}) =>
+	runEdge(
+		legacy('createAccountExportHandler', () =>
+			createAccountExportHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const accountPackagesHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) => createAccountPackagesApiHandler(getStartRequestEnv())({ request })
+}) =>
+	runEdge(
+		legacy('createAccountPackagesApiHandler', () =>
+			createAccountPackagesApiHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const accountMcpServerLogoHttp = ({
 	request,
@@ -285,10 +411,14 @@ export const accountMcpServerLogoHttp = ({
 	request: Request
 	params: { serverId: string }
 }) =>
-	createMcpServerLogoHandler(getStartRequestEnv())({
-		request,
-		params: { serverId: params.serverId },
-	})
+	runEdge(
+		legacy('createMcpServerLogoHandler', () =>
+			createMcpServerLogoHandler(getStartRequestEnv())({
+				request,
+				params: { serverId: params.serverId },
+			}),
+		),
+	)
 
 export const accountMcpServersOauthCallbackHttp = ({
 	request,
@@ -296,14 +426,21 @@ export const accountMcpServersOauthCallbackHttp = ({
 	request: Request
 	params: {}
 }) =>
-	createAccountMcpServersOauthCallbackHandler(getStartRequestEnv())({ request })
+	runEdge(
+		legacy('createAccountMcpServersOauthCallbackHandler', () =>
+			createAccountMcpServersOauthCallbackHandler(getStartRequestEnv())({
+				request,
+			}),
+		),
+	)
 
 export const accountMemoriesExportHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) => createAccountMemoriesExportHandler(getStartRequestEnv())({ request })
+}) =>
+	runEdge(createAccountMemoriesExportHandler(getStartRequestEnv())({ request }))
 
 export const communityDetailRawHttp = ({
 	request,
@@ -312,13 +449,17 @@ export const communityDetailRawHttp = ({
 	request: Request
 	params: { listingId: string; _splat?: string }
 }) =>
-	createCommunityDetailRawHandler(getStartRequestEnv())({
-		request,
-		params: {
-			listingId: params.listingId,
-			relativePath: params._splat ?? '',
-		},
-	})
+	runEdge(
+		legacy('createCommunityDetailRawHandler', () =>
+			createCommunityDetailRawHandler(getStartRequestEnv())({
+				request,
+				params: {
+					listingId: params.listingId,
+					relativePath: params._splat ?? '',
+				},
+			}),
+		),
+	)
 
 export const communityPackageRawHttp = ({
 	request,
@@ -327,15 +468,19 @@ export const communityPackageRawHttp = ({
 	request: Request
 	params: { username: string; kodyId: string; ref: string; _splat?: string }
 }) =>
-	createCommunityPackageRawHandler(getStartRequestEnv())({
-		request,
-		params: {
-			username: params.username,
-			kodyId: params.kodyId,
-			ref: params.ref,
-			relativePath: params._splat ?? '',
-		},
-	})
+	runEdge(
+		legacy('createCommunityPackageRawHandler', () =>
+			createCommunityPackageRawHandler(getStartRequestEnv())({
+				request,
+				params: {
+					username: params.username,
+					kodyId: params.kodyId,
+					ref: params.ref,
+					relativePath: params._splat ?? '',
+				},
+			}),
+		),
+	)
 
 export const communityPackageAssetHttp = ({
 	request,
@@ -344,14 +489,18 @@ export const communityPackageAssetHttp = ({
 	request: Request
 	params: { username: string; kodyId: string; _splat?: string }
 }) =>
-	createCommunityPackageAssetHandler(getStartRequestEnv())({
-		request,
-		params: {
-			username: params.username,
-			kodyId: params.kodyId,
-			relativePath: params._splat ?? '',
-		},
-	})
+	runEdge(
+		legacy('createCommunityPackageAssetHandler', () =>
+			createCommunityPackageAssetHandler(getStartRequestEnv())({
+				request,
+				params: {
+					username: params.username,
+					kodyId: params.kodyId,
+					relativePath: params._splat ?? '',
+				},
+			}),
+		),
+	)
 
 export const communityDetailAssetHttp = ({
 	params,
@@ -359,12 +508,16 @@ export const communityDetailAssetHttp = ({
 	request: Request
 	params: { listingId: string; _splat?: string }
 }) =>
-	createCommunityDetailAssetHandler(getStartRequestEnv())({
-		params: {
-			listingId: params.listingId,
-			relativePath: params._splat ?? '',
-		},
-	})
+	runEdge(
+		legacy('createCommunityDetailAssetHandler', () =>
+			createCommunityDetailAssetHandler(getStartRequestEnv())({
+				params: {
+					listingId: params.listingId,
+					relativePath: params._splat ?? '',
+				},
+			}),
+		),
+	)
 
 export const communityDetailIconHttp = ({
 	request,
@@ -373,13 +526,17 @@ export const communityDetailIconHttp = ({
 	request: Request
 	params: { listingId: string; iconCommit: string }
 }) =>
-	createCommunityIconHandler(getStartRequestEnv())({
-		request,
-		params: {
-			listingId: params.listingId,
-			iconCommit: params.iconCommit,
-		},
-	})
+	runEdge(
+		legacy('createCommunityIconHandler', () =>
+			createCommunityIconHandler(getStartRequestEnv())({
+				request,
+				params: {
+					listingId: params.listingId,
+					iconCommit: params.iconCommit,
+				},
+			}),
+		),
+	)
 
 export const communityPackageIconHttp = ({
 	request,
@@ -388,14 +545,18 @@ export const communityPackageIconHttp = ({
 	request: Request
 	params: { username: string; kodyId: string; iconCommit: string }
 }) =>
-	createCommunityPackageIconHandler(getStartRequestEnv())({
-		request,
-		params: {
-			username: params.username,
-			kodyId: params.kodyId,
-			iconCommit: params.iconCommit,
-		},
-	})
+	runEdge(
+		legacy('createCommunityPackageIconHandler', () =>
+			createCommunityPackageIconHandler(getStartRequestEnv())({
+				request,
+				params: {
+					username: params.username,
+					kodyId: params.kodyId,
+					iconCommit: params.iconCommit,
+				},
+			}),
+		),
+	)
 
 export const accountRepoIconHttp = ({
 	request,
@@ -404,13 +565,17 @@ export const accountRepoIconHttp = ({
 	request: Request
 	params: { repoId: string; iconCommit: string }
 }) =>
-	createAccountRepoIconHandler(getStartRequestEnv())({
-		request,
-		params: {
-			repoId: params.repoId,
-			iconCommit: params.iconCommit,
-		},
-	})
+	runEdge(
+		legacy('createAccountRepoIconHandler', () =>
+			createAccountRepoIconHandler(getStartRequestEnv())({
+				request,
+				params: {
+					repoId: params.repoId,
+					iconCommit: params.iconCommit,
+				},
+			}),
+		),
+	)
 
 export const integrationLogoHttp = ({
 	request,
@@ -419,10 +584,14 @@ export const integrationLogoHttp = ({
 	request: Request
 	params: { integrationSlug: string }
 }) =>
-	createIntegrationLogoHandler(getStartRequestEnv())({
-		request,
-		params: { integrationSlug: params.integrationSlug },
-	})
+	runEdge(
+		legacy('createIntegrationLogoHandler', () =>
+			createIntegrationLogoHandler(getStartRequestEnv())({
+				request,
+				params: { integrationSlug: params.integrationSlug },
+			}),
+		),
+	)
 
 export const providerMarkLogoHttp = ({
 	params,
@@ -430,9 +599,13 @@ export const providerMarkLogoHttp = ({
 	request: Request
 	params: { slug: string }
 }) =>
-	createProviderMarkLogoHandler(getStartRequestEnv())({
-		params: { slug: params.slug },
-	})
+	runEdge(
+		legacy('createProviderMarkLogoHandler', () =>
+			createProviderMarkLogoHandler(getStartRequestEnv())({
+				params: { slug: params.slug },
+			}),
+		),
+	)
 
 export const communityDetailOgImageHttp = ({
 	request,
@@ -441,10 +614,14 @@ export const communityDetailOgImageHttp = ({
 	request: Request
 	params: { listingId: string }
 }) =>
-	createCommunityDetailOgImageHandler(getStartRequestEnv())({
-		request,
-		params: { listingId: params.listingId },
-	})
+	runEdge(
+		legacy('createCommunityDetailOgImageHandler', () =>
+			createCommunityDetailOgImageHandler(getStartRequestEnv())({
+				request,
+				params: { listingId: params.listingId },
+			}),
+		),
+	)
 
 export const orgAvatarHttp = ({
 	request,
@@ -453,14 +630,18 @@ export const orgAvatarHttp = ({
 	request: Request
 	params: { orgSlug: string; hash: string; ext: string }
 }) =>
-	createOrgAvatarHandler(getStartRequestEnv())({
-		request,
-		params: {
-			orgSlug: params.orgSlug,
-			hash: params.hash,
-			ext: params.ext,
-		},
-	})
+	runEdge(
+		legacy('createOrgAvatarHandler', () =>
+			createOrgAvatarHandler(getStartRequestEnv())({
+				request,
+				params: {
+					orgSlug: params.orgSlug,
+					hash: params.hash,
+					ext: params.ext,
+				},
+			}),
+		),
+	)
 
 export const profileAvatarHttp = ({
 	request,
@@ -469,14 +650,18 @@ export const profileAvatarHttp = ({
 	request: Request
 	params: { username: string; hash: string; ext: string }
 }) =>
-	createProfileAvatarHandler(getStartRequestEnv())({
-		request,
-		params: {
-			username: params.username,
-			hash: params.hash,
-			ext: params.ext,
-		},
-	})
+	runEdge(
+		legacy('createProfileAvatarHandler', () =>
+			createProfileAvatarHandler(getStartRequestEnv())({
+				request,
+				params: {
+					username: params.username,
+					hash: params.hash,
+					ext: params.ext,
+				},
+			}),
+		),
+	)
 
 export const profileOgImageHttp = ({
 	request,
@@ -485,10 +670,14 @@ export const profileOgImageHttp = ({
 	request: Request
 	params: { username: string }
 }) =>
-	createProfileOgImageHandler(getStartRequestEnv())({
-		request,
-		params: { username: params.username },
-	})
+	runEdge(
+		legacy('createProfileOgImageHandler', () =>
+			createProfileOgImageHandler(getStartRequestEnv())({
+				request,
+				params: { username: params.username },
+			}),
+		),
+	)
 
 export const webhookIngressHttp = ({
 	request,
@@ -500,17 +689,31 @@ export const webhookIngressHttp = ({
 		webhookName: string
 		urlSecret: string
 	}
-}) => createWebhookIngressHandler(getStartRequestEnv())({ request })
+}) =>
+	runEdge(
+		legacy('createWebhookIngressHandler', () =>
+			createWebhookIngressHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const stripeWebhookHttp = ({
 	request,
 }: {
 	request: Request
 	params: {}
-}) => createStripeWebhookHandler(getStartRequestEnv())({ request })
+}) =>
+	runEdge(
+		legacy('createStripeWebhookHandler', () =>
+			createStripeWebhookHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const authHttp = ({ request }: { request: Request; params: {} }) =>
-	createAuthHandler(getStartRequestEnv())({ request })
+	runEdge(
+		legacy('createAuthHandler', () =>
+			createAuthHandler(getStartRequestEnv())({ request }),
+		),
+	)
 
 export const authProviderCallbackHttp = ({
 	request,
@@ -519,10 +722,18 @@ export const authProviderCallbackHttp = ({
 	request: Request
 	params: { provider: string }
 }) =>
-	createAuthProviderCallbackHandler(getStartRequestEnv())({
-		request,
-		params: { provider: params.provider },
-	})
+	runEdge(
+		legacy('createAuthProviderCallbackHandler', () =>
+			createAuthProviderCallbackHandler(getStartRequestEnv())({
+				request,
+				params: { provider: params.provider },
+			}),
+		),
+	)
 
 export const sessionHttp = ({ request }: { request: Request; params: {} }) =>
-	createSessionHandler(getStartRequestEnv())({ request })
+	runEdge(
+		legacy('createSessionHandler', () =>
+			createSessionHandler(getStartRequestEnv())({ request }),
+		),
+	)

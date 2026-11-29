@@ -1,3 +1,8 @@
+// effect-edge: TanStack Start server functions
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { getStartRequestEnv } from './request-env.ts'
 // Top-level `import type` is erased; an inline `{ type X }` would keep a
@@ -15,22 +20,43 @@ export const loadPackageAppDeviceSignIn = createServerFn({ method: 'GET' })
 			throw new Error('Invalid search')
 		return search
 	})
-	.handler(async ({ data: search }): Promise<PackageAppDeviceSignInView> => {
-		const [
-			{ getRequest, setResponseHeader },
-			{ setAuthSessionSecret },
-			{ loadPackageAppDeviceSignInView },
-		] = await Promise.all([
-			import('@tanstack/react-start/server'),
-			import('../../src/app/auth-session.ts'),
-			import('../../src/app/package-app-device-sign-in.ts'),
-		])
-		const env = getStartRequestEnv()
-		setAuthSessionSecret(env.COOKIE_SECRET)
-		setResponseHeader('Cache-Control', 'private, no-store')
-		return loadPackageAppDeviceSignInView({
-			request: getRequest(),
-			env,
-			error: new URLSearchParams(search).get('error'),
-		})
-	})
+	.handler(({ data: search }) =>
+		runEdge(
+			Effect.gen(function* (): Effect.fn.Return<
+				PackageAppDeviceSignInView,
+				unknown
+			> {
+				const [
+					{ getRequest, setResponseHeader },
+					{ setAuthSessionSecret },
+					{ loadPackageAppDeviceSignInView },
+				] = yield* Effect.all(
+					[
+						loadServerModule(
+							'@tanstack/react-start/server',
+							() => import('@tanstack/react-start/server'),
+						),
+						loadServerModule(
+							'../../src/app/auth-session.ts',
+							() => import('../../src/app/auth-session.ts'),
+						),
+						loadServerModule(
+							'../../src/app/package-app-device-sign-in.ts',
+							() => import('../../src/app/package-app-device-sign-in.ts'),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const env = getStartRequestEnv()
+				setAuthSessionSecret(env.COOKIE_SECRET)
+				setResponseHeader('Cache-Control', 'private, no-store')
+				return yield* legacy('loadPackageAppDeviceSignInView', () =>
+					loadPackageAppDeviceSignInView({
+						request: getRequest(),
+						env,
+						error: new URLSearchParams(search).get('error'),
+					}),
+				)
+			}),
+		),
+	)

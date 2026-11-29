@@ -1,3 +1,6 @@
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { setResponseHeader } from '@tanstack/react-start/server'
 import { getStartRequestEnv } from './request-env.ts'
 
@@ -5,43 +8,54 @@ import { getStartRequestEnv } from './request-env.ts'
 // page loader so the client build drops this module with `server.handlers`.
 
 /** Document GET: finish an approved sign-in, or keep the page refreshing. */
-export async function packageAppDeviceSignInDocument<T>({
-	request,
-	next,
-}: {
-	request: Request
-	next: () => T
-}) {
+export const packageAppDeviceSignInDocument = Effect.fn(
+	'package-app-device-protocol.packageAppDeviceSignInDocument',
+)(function* <T>({ request, next }: { request: Request; next: () => T }) {
 	const [{ setAuthSessionSecret }, { handlePackageAppDeviceSignInDocument }] =
-		await Promise.all([
-			import('../../src/app/auth-session.ts'),
-			import('../../src/app/package-app-device-sign-in.ts'),
-		])
+		yield* Effect.all(
+			[
+				loadServerModule(
+					'../../src/app/auth-session.ts',
+					() => import('../../src/app/auth-session.ts'),
+				),
+				loadServerModule(
+					'../../src/app/package-app-device-sign-in.ts',
+					() => import('../../src/app/package-app-device-sign-in.ts'),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
 	const env = getStartRequestEnv()
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const result = await handlePackageAppDeviceSignInDocument({ request, env })
+	const result = yield* legacy('handlePackageAppDeviceSignInDocument', () =>
+		handlePackageAppDeviceSignInDocument({ request, env }),
+	)
 	if (result instanceof Response) return result
 	setResponseHeader('Cache-Control', 'private, no-store')
 	setResponseHeader('Referrer-Policy', 'no-referrer')
 	if (result.pending) {
 		// A plain HTTP refresh keeps checking without any page JavaScript.
-		const { packageAppDeviceRefreshSeconds } =
-			await import('../../src/app/package-app-device-sign-in.ts')
+		const { packageAppDeviceRefreshSeconds } = yield* loadServerModule(
+			'../../src/app/package-app-device-sign-in.ts',
+			() => import('../../src/app/package-app-device-sign-in.ts'),
+		)
 		setResponseHeader('Refresh', String(packageAppDeviceRefreshSeconds))
 	}
 	return next()
-}
+})
 
 /** `POST`: start a sign-in from the app's sign-in page. */
-export async function packageAppDeviceSignInPost({
-	request,
-}: {
-	request: Request
-}) {
-	const { startPackageAppDeviceSignIn } =
-		await import('../../src/app/package-app-device-sign-in.ts')
-	return startPackageAppDeviceSignIn({ request, env: getStartRequestEnv() })
-}
+export const packageAppDeviceSignInPost = Effect.fn(
+	'package-app-device-protocol.packageAppDeviceSignInPost',
+)(function* ({ request }: { request: Request }) {
+	const { startPackageAppDeviceSignIn } = yield* loadServerModule(
+		'../../src/app/package-app-device-sign-in.ts',
+		() => import('../../src/app/package-app-device-sign-in.ts'),
+	)
+	return yield* legacy('startPackageAppDeviceSignIn', () =>
+		startPackageAppDeviceSignIn({ request, env: getStartRequestEnv() }),
+	)
+})
 
 export function rejectPackageAppDeviceMethod() {
 	return new Response('Method not allowed.', {

@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({ save: vi.fn(), scope: vi.fn() }))
 vi.mock('@tanstack/react-start', () => ({
@@ -17,17 +18,16 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: async (
-		options: unknown,
-		run: (context: unknown) => unknown,
-	) => {
-		state.scope(options)
-		return run({
-			request: new Request('https://kody.test/_serverFn/save'),
-			env: {},
-			user: { id: 'actor' },
-		})
-	},
+	withWebsiteMutation: mockEffect(
+		async (options: unknown, run: (context: unknown) => unknown) => {
+			state.scope(options)
+			return run({
+				request: new Request('https://kody.test/_serverFn/save'),
+				env: {},
+				user: { id: 'actor' },
+			})
+		},
+	),
 }))
 vi.mock('../../src/app/handlers/account-secrets.ts', () => ({
 	saveAccountSecret: state.save,

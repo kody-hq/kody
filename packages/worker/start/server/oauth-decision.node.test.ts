@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	request: new Request('https://kody.test/_serverFn/decision?client_id=wrong', {
@@ -28,7 +29,10 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./auth-mutation-context.ts', () => ({
-	publicAuthContext: async () => ({ request: state.request, env: state.env }),
+	publicAuthContext: mockEffect(async () => ({
+		request: state.request,
+		env: state.env,
+	})),
 }))
 vi.mock('../../src/oauth-handlers.ts', () => ({
 	decideOAuthAuthorization: state.operation,

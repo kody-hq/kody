@@ -1,3 +1,6 @@
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { setResponseHeader } from '@tanstack/react-start/server'
 import { getStartRequestEnv } from './request-env.ts'
 
@@ -5,21 +8,28 @@ import { getStartRequestEnv } from './request-env.ts'
 // so the client build drops this module with `server.handlers`.
 
 /** Document GET: finish an approved sign-in, or keep the page refreshing. */
-export async function accountDeviceSignInDocument<T>({
-	request,
-	next,
-}: {
-	request: Request
-	next: () => T
-}) {
+export const accountDeviceSignInDocument = Effect.fn(
+	'account-device-protocol.accountDeviceSignInDocument',
+)(function* <T>({ request, next }: { request: Request; next: () => T }) {
 	const [{ setAuthSessionSecret }, { handleAccountDeviceSignInDocument }] =
-		await Promise.all([
-			import('../../src/app/auth-session.ts'),
-			import('../../src/app/account-device-sign-in.ts'),
-		])
+		yield* Effect.all(
+			[
+				loadServerModule(
+					'../../src/app/auth-session.ts',
+					() => import('../../src/app/auth-session.ts'),
+				),
+				loadServerModule(
+					'../../src/app/account-device-sign-in.ts',
+					() => import('../../src/app/account-device-sign-in.ts'),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
 	const env = getStartRequestEnv()
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const result = await handleAccountDeviceSignInDocument({ request, env })
+	const result = yield* legacy('handleAccountDeviceSignInDocument', () =>
+		handleAccountDeviceSignInDocument({ request, env }),
+	)
 	if (result instanceof Response) return result
 	setResponseHeader('Cache-Control', 'private, no-store')
 	setResponseHeader('Referrer-Policy', 'no-referrer')
@@ -28,18 +38,20 @@ export async function accountDeviceSignInDocument<T>({
 		setResponseHeader('Refresh', String(result.refreshSeconds))
 	}
 	return next()
-}
+})
 
 /** `POST`: ask for a code from the "Sign in on another device" form. */
-export async function accountDeviceSignInPost({
-	request,
-}: {
-	request: Request
-}) {
-	const { startAccountDeviceSignIn } =
-		await import('../../src/app/account-device-sign-in.ts')
-	return startAccountDeviceSignIn({ request, env: getStartRequestEnv() })
-}
+export const accountDeviceSignInPost = Effect.fn(
+	'account-device-protocol.accountDeviceSignInPost',
+)(function* ({ request }: { request: Request }) {
+	const { startAccountDeviceSignIn } = yield* loadServerModule(
+		'../../src/app/account-device-sign-in.ts',
+		() => import('../../src/app/account-device-sign-in.ts'),
+	)
+	return yield* legacy('startAccountDeviceSignIn', () =>
+		startAccountDeviceSignIn({ request, env: getStartRequestEnv() }),
+	)
+})
 
 export function rejectAccountDeviceMethod() {
 	return new Response('Method not allowed.', {

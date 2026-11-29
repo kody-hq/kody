@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { digestSnapshotContent } from '#worker/package-registry/package-skills.ts'
 const state = vi.hoisted(() => ({
@@ -31,10 +32,10 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./collection-context.ts', () => ({
-	loadScopedCollection: state.scope,
+	loadScopedCollection: mockEffect(state.scope),
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: (_scope: unknown, fn: () => unknown) => fn(),
+	withWebsiteMutation: mockEffect((_scope: unknown, fn: () => unknown) => fn()),
 }))
 vi.mock('#mcp/skills/skills-catalog.ts', async (original) => ({
 	...(await original<Record<string, unknown>>()),

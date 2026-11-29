@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	scope: vi.fn(),
@@ -21,17 +22,16 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: async (
-		_options: unknown,
-		run: (context: unknown) => Promise<unknown>,
-	) => {
-		if (!state.authenticated) throw new Error('Please sign in again.')
-		return run({
-			env: {},
-			request: new Request('https://kody.test/_serverFn/write'),
-			user: { id: 'actor' },
-		})
-	},
+	withWebsiteMutation: mockEffect(
+		async (_options: unknown, run: (context: unknown) => Promise<unknown>) => {
+			if (!state.authenticated) throw new Error('Please sign in again.')
+			return run({
+				env: {},
+				request: new Request('https://kody.test/_serverFn/write'),
+				user: { id: 'actor' },
+			})
+		},
+	),
 }))
 vi.mock('../../src/app/package-credentials-access.ts', () => ({
 	loadPackageMappingScopeForViewer: state.scope,

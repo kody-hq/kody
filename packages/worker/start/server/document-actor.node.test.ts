@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, it, vi } from 'vitest'
 import {
 	documentActorHeader,
@@ -34,7 +35,7 @@ beforeEach(() => {
 })
 it('marks every RPC private and allows unbound requests through existing handler auth', async () => {
 	markRpcResponsePrivate()
-	await verifyBrowserDocument()
+	await runEdge(verifyBrowserDocument())
 	expect(mocks.headers).toHaveBeenCalledWith(
 		'Cache-Control',
 		'private, no-store',
@@ -49,7 +50,7 @@ it('uses actual cookie auth, never the caller binding, to decide response owners
 		},
 	})
 	mocks.auth.mockResolvedValue({ user: { mcpUser: { userId: 'actor-b' } } })
-	await expect(verifyBrowserDocument()).rejects.toMatchObject({
+	await expect(runEdge(verifyBrowserDocument())).rejects.toMatchObject({
 		options: { reloadDocument: true, href: '/account' },
 	})
 	expect(mocks.auth.mock.calls[0]?.[0]).toBe(mocks.request)
@@ -65,6 +66,6 @@ it('matches shell semantics for suspended and deleting accounts', async () => {
 		mocks.auth.mockResolvedValue({
 			user: { mcpUser: { userId: 'actor-a' }, [flag]: true },
 		})
-		await expect(verifyBrowserDocument()).resolves.toBeUndefined()
+		await expect(runEdge(verifyBrowserDocument())).resolves.toBeUndefined()
 	}
 })

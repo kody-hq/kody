@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import type * as SkillsCatalog from '#mcp/skills/skills-catalog.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
@@ -24,7 +25,7 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./collection-context.ts', () => ({
-	loadScopedCollection: state.scope,
+	loadScopedCollection: mockEffect(state.scope),
 }))
 vi.mock('#mcp/skills/skills-catalog.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof SkillsCatalog>()),

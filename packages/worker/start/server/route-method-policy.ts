@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getRouterInstance } from '@tanstack/react-start'
 import { allowReplicaReads } from '../../src/d1-replica-reads.ts'
 import {
@@ -5,9 +7,13 @@ import {
 	unknownPathRejection,
 } from '../route-method-policy.ts'
 
-export async function rejectUnsupportedRouteMethod(request: Request) {
+export const rejectUnsupportedRouteMethod = Effect.fn(
+	'route-method-policy.rejectUnsupportedRouteMethod',
+)(function* (request: Request) {
 	const method = request.method.toUpperCase()
-	const router = await getRouterInstance()
+	const router = yield* legacy('getRouterInstance', () =>
+		Promise.resolve(getRouterInstance()),
+	)
 	const [, params, route] = router.getMatchedRoutes(
 		new URL(request.url).pathname,
 	)
@@ -30,4 +36,4 @@ export async function rejectUnsupportedRouteMethod(request: Request) {
 	)
 		allowReplicaReads(request)
 	return rejected
-}
+})

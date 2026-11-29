@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	page: { kind: 'not-found' } as Record<string, unknown>,
@@ -27,8 +28,8 @@ vi.mock('@tanstack/react-router', () => ({
 	notFound: () => ({ notFound: true }),
 }))
 vi.mock('./collection-context.ts', () => ({
-	loadPersonalCollection: state.collection,
-	loadScopedCollection: state.collection,
+	loadPersonalCollection: mockEffect(state.collection),
+	loadScopedCollection: mockEffect(state.collection),
 }))
 vi.mock('../../src/app/account-credentials-data', () => ({
 	loadAccountCredentialsData: vi.fn(),

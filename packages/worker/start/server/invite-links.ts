@@ -1,3 +1,8 @@
+// effect-edge: TanStack Start server functions
+import { loadServerModule } from './load-server-module.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { packageAccessInput } from '#universal/package-access-mutations.ts'
@@ -16,57 +21,102 @@ export const createTeamInviteLink = createServerFn({ method: 'POST' })
 			teamId: z.string().trim().min(1),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const { withWebsiteMutation } = await import('./mutation-context.ts')
-		const { createTeamInviteLink } =
-			await import('../../src/app/handlers/org-teams-invite-links.ts')
-		const { requireOperationResult } =
-			await import('../../src/app/operation-result.ts')
-		return withWebsiteMutation(
-			{ scope: { orgSlug: data.orgSlug } },
-			async (context) =>
-				requireOperationResult(
-					await createTeamInviteLink({ ...context, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { withWebsiteMutation } = yield* loadServerModule(
+					'./mutation-context.ts',
+					() => import('./mutation-context.ts'),
+				)
+				const { createTeamInviteLink } = yield* loadServerModule(
+					'../../src/app/handlers/org-teams-invite-links.ts',
+					() => import('../../src/app/handlers/org-teams-invite-links.ts'),
+				)
+				const { requireOperationResult } = yield* loadServerModule(
+					'../../src/app/operation-result.ts',
+					() => import('../../src/app/operation-result.ts'),
+				)
+				return yield* withWebsiteMutation(
+					{ scope: { orgSlug: data.orgSlug } },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('createTeamInviteLink', () =>
+									createTeamInviteLink({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const revokeTeamInviteLink = createServerFn({ method: 'POST' })
 	.validator(orgScope.extend({ linkId: z.string().trim().min(1) }))
-	.handler(async ({ data }) => {
-		const { withWebsiteMutation } = await import('./mutation-context.ts')
-		const { revokeTeamInviteLink } =
-			await import('../../src/app/handlers/org-teams-invite-links.ts')
-		const { requireOperationResult } =
-			await import('../../src/app/operation-result.ts')
-		return withWebsiteMutation(
-			{ scope: { orgSlug: data.orgSlug } },
-			async (context) =>
-				requireOperationResult(
-					await revokeTeamInviteLink({ ...context, ...data }),
-				),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { withWebsiteMutation } = yield* loadServerModule(
+					'./mutation-context.ts',
+					() => import('./mutation-context.ts'),
+				)
+				const { revokeTeamInviteLink } = yield* loadServerModule(
+					'../../src/app/handlers/org-teams-invite-links.ts',
+					() => import('../../src/app/handlers/org-teams-invite-links.ts'),
+				)
+				const { requireOperationResult } = yield* loadServerModule(
+					'../../src/app/operation-result.ts',
+					() => import('../../src/app/operation-result.ts'),
+				)
+				return yield* withWebsiteMutation(
+					{ scope: { orgSlug: data.orgSlug } },
+					(context) =>
+						Effect.gen(function* () {
+							return requireOperationResult(
+								yield* legacy('revokeTeamInviteLink', () =>
+									revokeTeamInviteLink({ ...context, ...data }),
+								),
+							)
+						}),
+				)
+			}),
+		),
+	)
 
 export const loadPackageInviteLinks = createServerFn({ method: 'GET' })
 	.validator((data: z.input<typeof packageAccessInput>) =>
 		parseRouteInput(packageAccessInput, data),
 	)
-	.handler(async ({ data }) => {
-		const { withWebsiteRead } = await import('./mutation-context.ts')
-		const { readPackageInviteLinks } =
-			await import('../../src/app/handlers/package-invite-links.ts')
-		const { requireOperationResult } =
-			await import('../../src/app/operation-result.ts')
-		return withWebsiteRead({}, async (context) =>
-			requireOperationResult(
-				await readPackageInviteLinks({
-					...context,
-					...data,
-				}),
-			),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { withWebsiteRead } = yield* loadServerModule(
+					'./mutation-context.ts',
+					() => import('./mutation-context.ts'),
+				)
+				const { readPackageInviteLinks } = yield* loadServerModule(
+					'../../src/app/handlers/package-invite-links.ts',
+					() => import('../../src/app/handlers/package-invite-links.ts'),
+				)
+				const { requireOperationResult } = yield* loadServerModule(
+					'../../src/app/operation-result.ts',
+					() => import('../../src/app/operation-result.ts'),
+				)
+				return yield* withWebsiteRead({}, (context) =>
+					Effect.gen(function* () {
+						return requireOperationResult(
+							yield* legacy('readPackageInviteLinks', () =>
+								readPackageInviteLinks({
+									...context,
+									...data,
+								}),
+							),
+						)
+					}),
+				)
+			}),
+		),
+	)
 
 export const createPackageInviteLink = createServerFn({ method: 'POST' })
 	.validator(
@@ -75,36 +125,66 @@ export const createPackageInviteLink = createServerFn({ method: 'POST' })
 			preset: z.enum(['read', 'use', 'contribute', 'manage']),
 		}),
 	)
-	.handler(async ({ data }) => {
-		const { withWebsiteMutation } = await import('./mutation-context.ts')
-		const { createPackageInviteLink } =
-			await import('../../src/app/handlers/package-invite-links.ts')
-		const { requireOperationResult } =
-			await import('../../src/app/operation-result.ts')
-		return withWebsiteMutation({}, async (context) =>
-			requireOperationResult(
-				await createPackageInviteLink({
-					...context,
-					...data,
-				}),
-			),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { withWebsiteMutation } = yield* loadServerModule(
+					'./mutation-context.ts',
+					() => import('./mutation-context.ts'),
+				)
+				const { createPackageInviteLink } = yield* loadServerModule(
+					'../../src/app/handlers/package-invite-links.ts',
+					() => import('../../src/app/handlers/package-invite-links.ts'),
+				)
+				const { requireOperationResult } = yield* loadServerModule(
+					'../../src/app/operation-result.ts',
+					() => import('../../src/app/operation-result.ts'),
+				)
+				return yield* withWebsiteMutation({}, (context) =>
+					Effect.gen(function* () {
+						return requireOperationResult(
+							yield* legacy('createPackageInviteLink', () =>
+								createPackageInviteLink({
+									...context,
+									...data,
+								}),
+							),
+						)
+					}),
+				)
+			}),
+		),
+	)
 
 export const revokePackageInviteLink = createServerFn({ method: 'POST' })
 	.validator(packageAccessInput.extend({ linkId: z.string().trim().min(1) }))
-	.handler(async ({ data }) => {
-		const { withWebsiteMutation } = await import('./mutation-context.ts')
-		const { revokePackageInviteLink } =
-			await import('../../src/app/handlers/package-invite-links.ts')
-		const { requireOperationResult } =
-			await import('../../src/app/operation-result.ts')
-		return withWebsiteMutation({}, async (context) =>
-			requireOperationResult(
-				await revokePackageInviteLink({
-					...context,
-					...data,
-				}),
-			),
-		)
-	})
+	.handler(({ data }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { withWebsiteMutation } = yield* loadServerModule(
+					'./mutation-context.ts',
+					() => import('./mutation-context.ts'),
+				)
+				const { revokePackageInviteLink } = yield* loadServerModule(
+					'../../src/app/handlers/package-invite-links.ts',
+					() => import('../../src/app/handlers/package-invite-links.ts'),
+				)
+				const { requireOperationResult } = yield* loadServerModule(
+					'../../src/app/operation-result.ts',
+					() => import('../../src/app/operation-result.ts'),
+				)
+				return yield* withWebsiteMutation({}, (context) =>
+					Effect.gen(function* () {
+						return requireOperationResult(
+							yield* legacy('revokePackageInviteLink', () =>
+								revokePackageInviteLink({
+									...context,
+									...data,
+								}),
+							),
+						)
+					}),
+				)
+			}),
+		),
+	)

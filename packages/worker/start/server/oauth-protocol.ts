@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { setResponseStatus } from '@tanstack/react-start/server'
 import { getStartRequestEnv } from './request-env.ts'
@@ -11,59 +18,82 @@ import {
 
 // Silent authorization can issue a code. Only document GET dispatch runs it,
 // never a loader, a server-function read, or a client-side preload.
-export async function oauthAuthorizeDocument<T>({
-	request,
-	next,
-}: {
-	request: Request
-	next: () => T
-}) {
-	try {
-		const response = await tryHandleSilentOidcAuthorize(
-			request,
-			getStartRequestEnv(),
-		)
-		return response ?? (await next())
-	} catch (error) {
-		Sentry.captureException(error)
-		return handleAuthorizeRouteException(request)
-	}
-}
+export const oauthAuthorizeDocument = Effect.fn(
+	'oauth-protocol.oauthAuthorizeDocument',
+)(function* <T>({ request, next }: { request: Request; next: () => T }) {
+	return yield* Effect.catchCause(
+		Effect.gen(function* () {
+			const response = yield* legacy('tryHandleSilentOidcAuthorize', () =>
+				tryHandleSilentOidcAuthorize(request, getStartRequestEnv()),
+			)
+			return response ?? (yield* Effect.sync(() => next()))
+		}),
+		(cause1) => {
+			const error = Cause.squash(cause1)
+			return Effect.gen(function* () {
+				Sentry.captureException(error)
+				return yield* legacy('handleAuthorizeRouteException', () =>
+					Promise.resolve(handleAuthorizeRouteException(request)),
+				)
+			})
+		},
+	)
+})
 
 export function oauthAuthorizePost({ request }: { request: Request }) {
 	return handleOAuthAuthorizePost(request, getStartRequestEnv())
 }
 
 /** Explicit bindings preserve the provider-injected helpers at transport boundaries. */
-export async function handleOAuthAuthorizePost(
-	request: Request,
-	bindings: Env,
-) {
-	try {
-		if (
-			request.headers
-				.get('Content-Type')
-				?.includes('application/x-www-form-urlencoded')
-		) {
-			const formData = await request.clone().formData()
-			if (formData.has('email') || formData.has('password')) {
-				const protection = await verifyPublicFormProtection({
-					env: bindings,
-					request,
-					body: Object.fromEntries(formData),
-				})
-				if (!protection.ok) {
-					await discardUnreadRequestBody(request)
-					return protection.response
+export const handleOAuthAuthorizePost = Effect.fn(
+	'oauth-protocol.handleOAuthAuthorizePost',
+)(function* (request: Request, bindings: Env) {
+	return yield* Effect.catchCause(
+		Effect.gen(function* () {
+			if (
+				request.headers
+					.get('Content-Type')
+					?.includes('application/x-www-form-urlencoded')
+			) {
+				const formData = yield* Effect.mapError(
+					outbound(
+						'oauth-protocol.formData',
+						() => request.clone().formData(),
+						{ timeout: 'Infinity' },
+					),
+					outboundCause,
+				)
+				if (formData.has('email') || formData.has('password')) {
+					const protection = yield* legacy('verifyPublicFormProtection', () =>
+						verifyPublicFormProtection({
+							env: bindings,
+							request,
+							body: Object.fromEntries(formData),
+						}),
+					)
+					if (!protection.ok) {
+						yield* legacy('discardUnreadRequestBody', () =>
+							discardUnreadRequestBody(request),
+						)
+						return protection.response
+					}
 				}
 			}
-		}
-		return await handleAuthorizeRequest(request, bindings)
-	} catch (error) {
-		Sentry.captureException(error)
-		return handleAuthorizeRouteException(request)
-	}
-}
+			return yield* legacy('handleAuthorizeRequest', () =>
+				handleAuthorizeRequest(request, bindings),
+			)
+		}),
+		(cause2) => {
+			const error = Cause.squash(cause2)
+			return Effect.gen(function* () {
+				Sentry.captureException(error)
+				return yield* legacy('handleAuthorizeRouteException', () =>
+					Promise.resolve(handleAuthorizeRouteException(request)),
+				)
+			})
+		},
+	)
+})
 
 export function rejectOAuthAuthorizeMethod() {
 	return new Response('Method not allowed', {

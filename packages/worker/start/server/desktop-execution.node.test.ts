@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	pageFixture,
@@ -28,18 +29,17 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: (
-		options: unknown,
-		write: (input: unknown) => unknown,
-	) => {
-		state.mutation(options)
-		if (!state.signedIn) throw new Error('Please sign in again.')
-		return write({
-			env: {},
-			request: new Request('https://kody.test'),
-			user: { username: state.username },
-		})
-	},
+	withWebsiteMutation: mockEffect(
+		(options: unknown, write: (input: unknown) => unknown) => {
+			state.mutation(options)
+			if (!state.signedIn) throw new Error('Please sign in again.')
+			return write({
+				env: {},
+				request: new Request('https://kody.test'),
+				user: { username: state.username },
+			})
+		},
+	),
 }))
 vi.mock('../../src/app/handlers/execution-contexts.ts', () => ({
 	loadExecutionContextsPageData: state.page,

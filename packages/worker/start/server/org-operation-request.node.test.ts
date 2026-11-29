@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	request: new Request('https://kody.test/_serverFn/org', { method: 'POST' }),
@@ -28,13 +29,12 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: async (
-		options: unknown,
-		run: (context: unknown) => unknown,
-	) => {
-		state.scope(options)
-		return run({ request: state.request, env: {}, user: {} })
-	},
+	withWebsiteMutation: mockEffect(
+		async (options: unknown, run: (context: unknown) => unknown) => {
+			state.scope(options)
+			return run({ request: state.request, env: {}, user: {} })
+		},
+	),
 }))
 vi.mock('../../src/app/handlers/org-members.ts', () => ({
 	setOrganizationMemberRole: state.write,

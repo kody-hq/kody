@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({ write: vi.fn(), scope: vi.fn() }))
 vi.mock('@tanstack/react-start', () => ({
@@ -17,17 +18,16 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./mutation-context.ts', () => ({
-	withWebsiteMutation: async (
-		options: unknown,
-		run: (context: unknown) => unknown,
-	) => {
-		state.scope(options)
-		return run({
-			request: new Request('https://kody.test/_serverFn/restore'),
-			env: {},
-			user: { mcpUser: { userId: 'signed-in-owner' } },
-		})
-	},
+	withWebsiteMutation: mockEffect(
+		async (options: unknown, run: (context: unknown) => unknown) => {
+			state.scope(options)
+			return run({
+				request: new Request('https://kody.test/_serverFn/restore'),
+				env: {},
+				user: { mcpUser: { userId: 'signed-in-owner' } },
+			})
+		},
+	),
 }))
 vi.mock('../../src/app/handlers/account-organizations.ts', () => ({
 	restoreWebsiteOrganization: state.write,
