@@ -50,7 +50,7 @@ export function unsupportedWasmImportMessage(input: {
 	}
 	const notEnabled = packageWasmNotEnabledMessage('A server .wasm import')
 	if (input.side === 'worker') return `${head} ${notEnabled}`
-	return `${head} ${notEnabled} ${browserWorkaround}`
+	return `${head} ${notEnabled} Browser client bundles cannot import .wasm files yet either. ${browserWorkaround}`
 }
 
 export function unsupportedBinaryImportMessage(path: string) {
