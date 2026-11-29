@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	createBillingLinkReference,
@@ -45,12 +46,20 @@ function subscription(input: {
 
 test('createBillingLinkReference is stable per user and not the raw stable id', async () => {
 	const envStub = { COOKIE_SECRET: 'x'.repeat(32) }
-	const first = await createBillingLinkReference(envStub, 'stable-user-1')
-	const second = await createBillingLinkReference(envStub, 'stable-user-1')
-	const other = await createBillingLinkReference(envStub, 'stable-user-2')
-	const otherSecret = await createBillingLinkReference(
-		{ COOKIE_SECRET: 'y'.repeat(32) },
-		'stable-user-1',
+	const first = await runEdge(
+		createBillingLinkReference(envStub, 'stable-user-1'),
+	)
+	const second = await runEdge(
+		createBillingLinkReference(envStub, 'stable-user-1'),
+	)
+	const other = await runEdge(
+		createBillingLinkReference(envStub, 'stable-user-2'),
+	)
+	const otherSecret = await runEdge(
+		createBillingLinkReference(
+			{ COOKIE_SECRET: 'y'.repeat(32) },
+			'stable-user-1',
+		),
 	)
 	expect(first).toBe(second)
 	expect(first).not.toBe('stable-user-1')

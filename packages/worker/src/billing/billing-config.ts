@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import {
 	getPlanRank,
@@ -307,24 +309,36 @@ export function getMatchingPriceIdsForPlan(
  * deployment cookie secret.
  * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
  */
-export async function createBillingLinkReference(
+export const createBillingLinkReference = Effect.fn(
+	'billing-config.createBillingLinkReference',
+)(function* (
 	env: Pick<Env, 'COOKIE_SECRET'>,
 	billingSubjectId: string,
-): Promise<string> {
-	const key = await crypto.subtle.importKey(
-		'raw',
-		new TextEncoder().encode(env.COOKIE_SECRET),
-		{ name: 'HMAC', hash: 'SHA-256' },
-		false,
-		['sign'],
+): Effect.fn.Return<string, unknown> {
+	const key = yield* outbound(
+		'billing-config.createBillingLinkReference.importKey',
+		() =>
+			crypto.subtle.importKey(
+				'raw',
+				new TextEncoder().encode(env.COOKIE_SECRET),
+				{ name: 'HMAC', hash: 'SHA-256' },
+				false,
+				['sign'],
+			),
+		{ timeout: Infinity },
 	)
-	const signature = await crypto.subtle.sign(
-		'HMAC',
-		key,
-		new TextEncoder().encode(`billing-link:${billingSubjectId}`),
+	const signature = yield* outbound(
+		'billing-config.createBillingLinkReference.sign',
+		() =>
+			crypto.subtle.sign(
+				'HMAC',
+				key,
+				new TextEncoder().encode(`billing-link:${billingSubjectId}`),
+			),
+		{ timeout: Infinity },
 	)
 	return toHex(new Uint8Array(signature))
-}
+})
 
 function pickHigherPlan(
 	current: PlanName | null,

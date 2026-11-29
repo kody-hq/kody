@@ -119,18 +119,14 @@ function notifyBudgetHitFireAndForget(input: {
 	budgetError: BudgetLimitError
 	now?: Date
 }) {
-	return legacy(
-		'budget-gate.notifyBudgetHitFireAndForget.sendBudgetHitEmail',
-		() =>
-			sendBudgetHitEmail({
-				env: input.env,
-				db: input.db,
-				orgId: input.orgId,
-				details: input.budgetError.details,
-				actorUserId: input.actorUserId,
-				now: input.now,
-			}),
-	).pipe(
+	return sendBudgetHitEmail({
+		env: input.env,
+		db: input.db,
+		orgId: input.orgId,
+		details: input.budgetError.details,
+		actorUserId: input.actorUserId,
+		now: input.now,
+	}).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => console.warn('org-budget-hit-email-failed', error)),
 		),

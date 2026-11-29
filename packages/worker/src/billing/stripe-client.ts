@@ -4,6 +4,12 @@
  * Responses are validated with remix/data-schema; only the fields Kody
  * needs are parsed.
  */
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	array,
 	boolean,
@@ -302,7 +308,7 @@ function requireStripeSecretKey(env: StripeEnv) {
 	return key
 }
 
-async function stripeRequest(
+const stripeRequest = Effect.fn('stripe-client.stripeRequest')(function* (
 	env: StripeEnv,
 	input: {
 		method: 'DELETE' | 'GET' | 'POST'
@@ -311,8 +317,11 @@ async function stripeRequest(
 		form?: Record<string, string>
 		idempotencyKey?: string
 	},
-): Promise<unknown> {
-	const secretKey = requireStripeSecretKey(env)
+): Effect.fn.Return<unknown, unknown> {
+	const secretKey = yield* Effect.try({
+		try: () => requireStripeSecretKey(env),
+		catch: (error) => error,
+	})
 	const url = new URL(`${resolveStripeApiBaseUrl(env)}${input.path}`)
 	if (input.query) {
 		for (const [key, value] of Object.entries(input.query)) {
@@ -342,8 +351,16 @@ async function stripeRequest(
 		init.body = new URLSearchParams(input.form).toString()
 	}
 
-	const response = await fetch(url.toString(), init)
-	const text = await response.text()
+	const response = yield* outbound(
+		'stripe-client.stripeRequest.fetch',
+		() => fetch(url.toString(), init),
+		{ timeout: Infinity },
+	)
+	const text = yield* outbound(
+		'stripe-client.stripeRequest.text',
+		() => response.text(),
+		{ timeout: Infinity },
+	)
 	// Resource paths embed customer, subscription, or session ids; keep them
 	// out of logs while preserving the endpoint name for reconciliation.
 	const loggablePath = input.path.replace(
@@ -352,18 +369,19 @@ async function stripeRequest(
 	)
 	let body: unknown = null
 	if (text) {
-		try {
-			body = JSON.parse(text) as unknown
-		} catch (error) {
-			console.error('stripe_api_invalid_json', {
-				status: response.status,
-				path: loggablePath,
-			})
-			throw new StripeApiError('Stripe returned a non-JSON response.', {
-				status: response.status,
-				cause: error,
-			})
-		}
+		body = yield* Effect.try({
+			try: () => JSON.parse(text) as unknown,
+			catch: (cause) => {
+				console.error('stripe_api_invalid_json', {
+					status: response.status,
+					path: loggablePath,
+				})
+				return new StripeApiError('Stripe returned a non-JSON response.', {
+					status: response.status,
+					cause,
+				})
+			},
+		})
 	}
 
 	if (!response.ok) {
@@ -372,41 +390,49 @@ async function stripeRequest(
 			path: loggablePath,
 		})
 		const stripeError = readStripeErrorBody(body)
-		throw new StripeApiError(
-			`Stripe API request failed with HTTP ${response.status}.`,
-			{
-				status: response.status,
-				code: stripeError.code,
-				stripeMessage: stripeError.message,
-			},
+		return yield* Effect.fail(
+			new StripeApiError(
+				`Stripe API request failed with HTTP ${response.status}.`,
+				{
+					status: response.status,
+					code: stripeError.code,
+					stripeMessage: stripeError.message,
+				},
+			),
 		)
 	}
 
 	return body
-}
+})
 
-export async function getCheckoutSession(
-	env: StripeEnv,
-	sessionId: string,
-): Promise<StripeCheckoutSession> {
-	const trimmed = sessionId.trim()
-	if (!trimmed) {
-		throw new StripeApiError('Checkout session id is required.', {
-			status: 400,
+export const getCheckoutSession = Effect.fn('stripe-client.getCheckoutSession')(
+	function* (
+		env: StripeEnv,
+		sessionId: string,
+	): Effect.fn.Return<StripeCheckoutSession, unknown> {
+		const trimmed = sessionId.trim()
+		if (!trimmed) {
+			return yield* Effect.fail(
+				new StripeApiError('Checkout session id is required.', {
+					status: 400,
+				}),
+			)
+		}
+		const body = yield* stripeRequest(env, {
+			method: 'GET',
+			path: `/v1/checkout/sessions/${encodeURIComponent(trimmed)}`,
 		})
-	}
-	const body = await stripeRequest(env, {
-		method: 'GET',
-		path: `/v1/checkout/sessions/${encodeURIComponent(trimmed)}`,
-	})
-	const parsed = parseSafe(checkoutSessionSchema, body)
-	if (!parsed.success) {
-		throw new StripeApiError('Unexpected Stripe checkout session shape.', {
-			status: 502,
-		})
-	}
-	return parsed.value
-}
+		const parsed = parseSafe(checkoutSessionSchema, body)
+		if (!parsed.success) {
+			return yield* Effect.fail(
+				new StripeApiError('Unexpected Stripe checkout session shape.', {
+					status: 502,
+				}),
+			)
+		}
+		return parsed.value
+	},
+)
 
 /**
  * Creates a Stripe Checkout Session (mode=subscription) for an authenticated
@@ -418,7 +444,9 @@ export async function getCheckoutSession(
  * values before storing them, and placeholder substitution runs on the
  * decoded stored URL.
  */
-export async function createCheckoutSession(
+export const createCheckoutSession = Effect.fn(
+	'stripe-client.createCheckoutSession',
+)(function* (
 	env: StripeEnv,
 	input: {
 		priceId: string
@@ -435,7 +463,7 @@ export async function createCheckoutSession(
 		/** Unix seconds; Stripe accepts 30 minutes to 24 hours from now. */
 		expiresAtUnix?: number
 	},
-): Promise<{ id: string; url: string }> {
+): Effect.fn.Return<{ id: string; url: string }, unknown> {
 	const priceId = input.priceId.trim()
 	const clientReferenceId = input.clientReferenceId.trim()
 	const successUrl = input.successUrl.trim()
@@ -443,24 +471,34 @@ export async function createCheckoutSession(
 	const customerId = input.customerId?.trim() || undefined
 	const customerEmail = input.customerEmail?.trim() || undefined
 	if (!priceId) {
-		throw new StripeApiError('Price id is required.', { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError('Price id is required.', { status: 400 }),
+		)
 	}
 	if (!clientReferenceId) {
-		throw new StripeApiError('Client reference id is required.', {
-			status: 400,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Client reference id is required.', {
+				status: 400,
+			}),
+		)
 	}
 	if (!successUrl) {
-		throw new StripeApiError('Success URL is required.', { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError('Success URL is required.', { status: 400 }),
+		)
 	}
 	if (!cancelUrl) {
-		throw new StripeApiError('Cancel URL is required.', { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError('Cancel URL is required.', { status: 400 }),
+		)
 	}
 	const quantityRaw = input.quantity ?? 1
 	if (!Number.isSafeInteger(quantityRaw) || quantityRaw < 1) {
-		throw new StripeApiError('Checkout quantity must be a positive integer.', {
-			status: 400,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Checkout quantity must be a positive integer.', {
+				status: 400,
+			}),
+		)
 	}
 
 	const form: Record<string, string> = {
@@ -483,9 +521,11 @@ export async function createCheckoutSession(
 	// (checkout-promo.ts) and attaches the code here.
 	if (input.expiresAtUnix !== undefined) {
 		if (!Number.isSafeInteger(input.expiresAtUnix)) {
-			throw new StripeApiError('Checkout expiry must be unix seconds.', {
-				status: 400,
-			})
+			return yield* Effect.fail(
+				new StripeApiError('Checkout expiry must be unix seconds.', {
+					status: 400,
+				}),
+			)
 		}
 		form.expires_at = String(input.expiresAtUnix)
 	}
@@ -517,25 +557,29 @@ export async function createCheckoutSession(
 		}
 	}
 
-	const body = await stripeRequest(env, {
+	const body = yield* stripeRequest(env, {
 		method: 'POST',
 		path: '/v1/checkout/sessions',
 		form,
 	})
 	const parsed = parseSafe(createdCheckoutSessionSchema, body)
 	if (!parsed.success) {
-		throw new StripeApiError('Unexpected Stripe checkout session shape.', {
-			status: 502,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Unexpected Stripe checkout session shape.', {
+				status: 502,
+			}),
+		)
 	}
 	const url = parsed.value.url?.trim()
 	if (!url) {
-		throw new StripeApiError('Stripe checkout session did not include a URL.', {
-			status: 502,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Stripe checkout session did not include a URL.', {
+				status: 502,
+			}),
+		)
 	}
 	return { id: parsed.value.id, url }
-}
+})
 
 const promotionCodeSchema = object({
 	id: string(),
@@ -557,25 +601,29 @@ export type StripePromotionCode = InferOutput<typeof promotionCodeSchema>
  * The active promotion code a customer typed. Stripe matches `code`
  * case-insensitively. Null when no active code has that text.
  */
-export async function findActivePromotionCode(
+export const findActivePromotionCode = Effect.fn(
+	'stripe-client.findActivePromotionCode',
+)(function* (
 	env: StripeEnv,
 	code: string,
-): Promise<StripePromotionCode | null> {
+): Effect.fn.Return<StripePromotionCode | null, unknown> {
 	const trimmed = code.trim()
 	if (!trimmed) return null
-	const body = await stripeRequest(env, {
+	const body = yield* stripeRequest(env, {
 		method: 'GET',
 		path: '/v1/promotion_codes',
 		query: { code: trimmed, active: 'true', limit: '1' },
 	})
 	const parsed = parseSafe(promotionCodeListSchema, body)
 	if (!parsed.success) {
-		throw new StripeApiError('Unexpected Stripe promotion code list shape.', {
-			status: 502,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Unexpected Stripe promotion code list shape.', {
+				status: 502,
+			}),
+		)
 	}
 	return parsed.value.data[0] ?? null
-}
+})
 
 /**
  * Lists subscriptions for a customer with `status=all`, then callers filter
@@ -583,77 +631,93 @@ export async function findActivePromotionCode(
  * trialing while still letting canceled history contribute nothing once
  * filtered.
  */
-export async function listSubscriptions(
-	env: StripeEnv,
-	customerId: string,
-): Promise<Array<StripeSubscription>> {
-	const trimmed = customerId.trim()
-	if (!trimmed) {
-		throw new StripeApiError('Customer id is required.', { status: 400 })
-	}
-	const collected: Array<StripeSubscription> = []
-	let startingAfter: string | undefined
-	for (let page = 0; page < subscriptionListMaxPages; page += 1) {
-		const query: Record<string, string> = {
-			customer: trimmed,
-			status: 'all',
-			limit: '100',
+export const listSubscriptions = Effect.fn('stripe-client.listSubscriptions')(
+	function* (
+		env: StripeEnv,
+		customerId: string,
+	): Effect.fn.Return<Array<StripeSubscription>, unknown> {
+		const trimmed = customerId.trim()
+		if (!trimmed) {
+			return yield* Effect.fail(
+				new StripeApiError('Customer id is required.', { status: 400 }),
+			)
 		}
-		if (startingAfter) query.starting_after = startingAfter
-		const body = await stripeRequest(env, {
-			method: 'GET',
-			path: '/v1/subscriptions',
-			query,
-		})
-		const parsed = parseSafe(subscriptionListSchema, body)
-		if (!parsed.success) {
-			throw new StripeApiError('Unexpected Stripe subscriptions list shape.', {
-				status: 502,
+		const collected: Array<StripeSubscription> = []
+		let startingAfter: string | undefined
+		for (let page = 0; page < subscriptionListMaxPages; page += 1) {
+			const query: Record<string, string> = {
+				customer: trimmed,
+				status: 'all',
+				limit: '100',
+			}
+			if (startingAfter) query.starting_after = startingAfter
+			const body = yield* stripeRequest(env, {
+				method: 'GET',
+				path: '/v1/subscriptions',
+				query,
 			})
+			const parsed = parseSafe(subscriptionListSchema, body)
+			if (!parsed.success) {
+				return yield* Effect.fail(
+					new StripeApiError('Unexpected Stripe subscriptions list shape.', {
+						status: 502,
+					}),
+				)
+			}
+			const pageData = parsed.value.data
+			collected.push(...pageData)
+			startingAfter = pageData[pageData.length - 1]?.id
+			if (!parsed.value.has_more || !startingAfter) return collected
 		}
-		const pageData = parsed.value.data
-		collected.push(...pageData)
-		startingAfter = pageData[pageData.length - 1]?.id
-		if (!parsed.value.has_more || !startingAfter) return collected
-	}
-	// Callers cancel what this returns before deleting billing rows, so a
-	// partial listing must fail rather than look complete.
-	throw new StripeApiError('Stripe subscriptions listing did not finish.', {
-		status: 502,
-	})
-}
+		// Callers cancel what this returns before deleting billing rows, so a
+		// partial listing must fail rather than look complete.
+		return yield* Effect.fail(
+			new StripeApiError('Stripe subscriptions listing did not finish.', {
+				status: 502,
+			}),
+		)
+	},
+)
 
 /**
  * Updates a subscription item seat quantity. Omits `proration_behavior` so
  * Stripe uses the account default (create prorations).
  */
-export async function updateSubscriptionItemQuantity(
+export const updateSubscriptionItemQuantity = Effect.fn(
+	'stripe-client.updateSubscriptionItemQuantity',
+)(function* (
 	env: StripeEnv,
 	input: { subscriptionItemId: string; quantity: number },
-): Promise<void> {
+): Effect.fn.Return<void, unknown> {
 	const subscriptionItemId = input.subscriptionItemId.trim()
 	if (!subscriptionItemId) {
-		throw new StripeApiError('Subscription item id is required.', {
-			status: 400,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Subscription item id is required.', {
+				status: 400,
+			}),
+		)
 	}
 	if (!Number.isSafeInteger(input.quantity) || input.quantity < 1) {
-		throw new StripeApiError('Quantity must be a positive integer.', {
-			status: 400,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Quantity must be a positive integer.', {
+				status: 400,
+			}),
+		)
 	}
-	const body = await stripeRequest(env, {
+	const body = yield* stripeRequest(env, {
 		method: 'POST',
 		path: `/v1/subscription_items/${encodeURIComponent(subscriptionItemId)}`,
 		form: { quantity: String(input.quantity) },
 	})
 	const parsed = parseSafe(updatedSubscriptionItemSchema, body)
 	if (!parsed.success) {
-		throw new StripeApiError('Unexpected Stripe subscription item shape.', {
-			status: 502,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Unexpected Stripe subscription item shape.', {
+				status: 502,
+			}),
+		)
 	}
-}
+})
 
 /**
  * Immediately cancels a subscription. Account deletion intentionally does not
@@ -664,33 +728,52 @@ export async function updateSubscriptionItemQuantity(
  * treated as canceled so a retried account deletion does not fail on a
  * subscription an earlier attempt already removed.
  */
-export async function cancelSubscription(
-	env: StripeEnv,
-	subscriptionId: string,
-): Promise<void> {
-	const trimmed = subscriptionId.trim()
-	if (!trimmed) {
-		throw new StripeApiError('Subscription id is required.', { status: 400 })
-	}
-	let body: unknown
-	try {
-		body = await stripeRequest(env, {
-			method: 'DELETE',
-			path: `/v1/subscriptions/${encodeURIComponent(trimmed)}`,
-		})
-	} catch (error) {
-		if (error instanceof StripeApiError && error.code === 'resource_missing') {
-			return
+export const cancelSubscription = Effect.fn('stripe-client.cancelSubscription')(
+	function* (
+		env: StripeEnv,
+		subscriptionId: string,
+	): Effect.fn.Return<void, unknown> {
+		const trimmed = subscriptionId.trim()
+		if (!trimmed) {
+			return yield* Effect.fail(
+				new StripeApiError('Subscription id is required.', { status: 400 }),
+			)
 		}
-		throw error
-	}
-	const parsed = parseSafe(canceledSubscriptionSchema, body)
-	if (!parsed.success || parsed.value.status !== 'canceled') {
-		throw new StripeApiError('Unexpected Stripe canceled subscription shape.', {
-			status: 502,
-		})
-	}
-}
+		let body: unknown
+		{
+			const attempt = yield* Effect.result(
+				Effect.gen(function* () {
+					body = yield* stripeRequest(env, {
+						method: 'DELETE',
+						path: `/v1/subscriptions/${encodeURIComponent(trimmed)}`,
+					})
+				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+			)
+			if (attempt._tag === 'Failure') {
+				const error =
+					attempt.failure instanceof OutboundCallError
+						? outboundCause(attempt.failure)
+						: attempt.failure
+
+				if (
+					error instanceof StripeApiError &&
+					error.code === 'resource_missing'
+				) {
+					return
+				}
+				return yield* Effect.fail(error)
+			}
+		}
+		const parsed = parseSafe(canceledSubscriptionSchema, body)
+		if (!parsed.success || parsed.value.status !== 'canceled') {
+			return yield* Effect.fail(
+				new StripeApiError('Unexpected Stripe canceled subscription shape.', {
+					status: 502,
+				}),
+			)
+		}
+	},
+)
 
 /**
  * Lists the most recent paid invoices for a subscription (Stripe orders
@@ -700,15 +783,19 @@ export async function cancelSubscription(
  * refundable value; callers walk back to the invoice that still covers the
  * current period. Only the fields the prorated-refund math needs are parsed.
  */
-export async function listPaidInvoicesForSubscription(
+export const listPaidInvoicesForSubscription = Effect.fn(
+	'stripe-client.listPaidInvoicesForSubscription',
+)(function* (
 	env: StripeEnv,
 	subscriptionId: string,
-): Promise<Array<StripePaidInvoice>> {
+): Effect.fn.Return<Array<StripePaidInvoice>, unknown> {
 	const trimmed = subscriptionId.trim()
 	if (!trimmed) {
-		throw new StripeApiError('Subscription id is required.', { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError('Subscription id is required.', { status: 400 }),
+		)
 	}
-	const body = await stripeRequest(env, {
+	const body = yield* stripeRequest(env, {
 		method: 'GET',
 		path: '/v1/invoices',
 		query: {
@@ -719,35 +806,46 @@ export async function listPaidInvoicesForSubscription(
 	})
 	const parsed = parseSafe(paidInvoiceListSchema, body)
 	if (!parsed.success) {
-		throw new StripeApiError('Unexpected Stripe invoice list shape.', {
-			status: 502,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Unexpected Stripe invoice list shape.', {
+				status: 502,
+			}),
+		)
 	}
 	return parsed.value.data
-}
+})
 
 /**
  * One page (up to 100, newest first) of a customer's paid invoices as raw
  * Stripe objects, plus whether more exist.
  */
-export async function listPaidInvoicesForCustomer(
+export const listPaidInvoicesForCustomer = Effect.fn(
+	'stripe-client.listPaidInvoicesForCustomer',
+)(function* (
 	env: StripeEnv,
 	customerId: string,
-): Promise<{ invoices: Array<Record<string, unknown>>; hasMore: boolean }> {
+): Effect.fn.Return<
+	{ invoices: Array<Record<string, unknown>>; hasMore: boolean },
+	unknown
+> {
 	const trimmed = customerId.trim()
 	if (!trimmed) {
-		throw new StripeApiError('Customer id is required.', { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError('Customer id is required.', { status: 400 }),
+		)
 	}
-	const body = await stripeRequest(env, {
+	const body = yield* stripeRequest(env, {
 		method: 'GET',
 		path: '/v1/invoices',
 		query: { customer: trimmed, status: 'paid', limit: '100' },
 	})
 	const list = body as { data?: unknown; has_more?: unknown } | null
 	if (!list || !Array.isArray(list.data)) {
-		throw new StripeApiError('Unexpected Stripe invoice list shape.', {
-			status: 502,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Unexpected Stripe invoice list shape.', {
+				status: 502,
+			}),
+		)
 	}
 	return {
 		invoices: list.data.filter(
@@ -756,7 +854,7 @@ export async function listPaidInvoicesForCustomer(
 		),
 		hasMore: list.has_more === true,
 	}
-}
+})
 
 const creditNoteListPageSize = 100
 /**
@@ -790,14 +888,14 @@ export class StripeCreditNoteListIncompleteError extends StripeApiError {
  * customer or invoice with more than one page of credit notes is never
  * under-counted.
  */
-async function listCreditNotes(
+const listCreditNotes = Effect.fn('stripe-client.listCreditNotes')(function* (
 	env: StripeEnv,
 	query: Record<string, string>,
-): Promise<Array<StripeCreditNote>> {
+): Effect.fn.Return<Array<StripeCreditNote>, unknown> {
 	const creditNotes: Array<StripeCreditNote> = []
 	let startingAfter: string | null = null
 	for (let page = 1; page <= creditNoteListMaxPages; page++) {
-		const body = await stripeRequest(env, {
+		const body: unknown = yield* stripeRequest(env, {
 			method: 'GET',
 			path: '/v1/credit_notes',
 			query: {
@@ -808,49 +906,61 @@ async function listCreditNotes(
 		})
 		const parsed = parseSafe(creditNoteListSchema, body)
 		if (!parsed.success) {
-			throw new StripeApiError('Unexpected Stripe credit note list shape.', {
-				status: 502,
-			})
+			return yield* Effect.fail(
+				new StripeApiError('Unexpected Stripe credit note list shape.', {
+					status: 502,
+				}),
+			)
 		}
 		creditNotes.push(...parsed.value.data)
 		const last = parsed.value.data.at(-1)
 		if (!parsed.value.has_more || !last) return creditNotes
 		startingAfter = last.id
 	}
-	throw new StripeCreditNoteListIncompleteError(creditNoteListMaxPages)
-}
+	return yield* Effect.fail(
+		new StripeCreditNoteListIncompleteError(creditNoteListMaxPages),
+	)
+})
 
 /**
  * Lists the credit notes already issued against an invoice so a retried
  * account deletion can recognise its own earlier refund (see
  * {@link isAccountDeletionCreditNote}) before issuing another.
  */
-export async function listCreditNotesForInvoice(
+export const listCreditNotesForInvoice = Effect.fn(
+	'stripe-client.listCreditNotesForInvoice',
+)(function* (
 	env: StripeEnv,
 	invoiceId: string,
-): Promise<Array<StripeCreditNote>> {
+): Effect.fn.Return<Array<StripeCreditNote>, unknown> {
 	const trimmed = invoiceId.trim()
 	if (!trimmed) {
-		throw new StripeApiError('Invoice id is required.', { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError('Invoice id is required.', { status: 400 }),
+		)
 	}
-	return listCreditNotes(env, { invoice: trimmed })
-}
+	return yield* listCreditNotes(env, { invoice: trimmed })
+})
 
 /**
  * Lists every credit note issued to a customer so a retried account deletion
  * can report refunds an earlier attempt already issued for subscriptions that
  * are no longer billable.
  */
-export async function listCreditNotesForCustomer(
+export const listCreditNotesForCustomer = Effect.fn(
+	'stripe-client.listCreditNotesForCustomer',
+)(function* (
 	env: StripeEnv,
 	customerId: string,
-): Promise<Array<StripeCreditNote>> {
+): Effect.fn.Return<Array<StripeCreditNote>, unknown> {
 	const trimmed = customerId.trim()
 	if (!trimmed) {
-		throw new StripeApiError('Customer id is required.', { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError('Customer id is required.', { status: 400 }),
+		)
 	}
-	return listCreditNotes(env, { customer: trimmed })
-}
+	return yield* listCreditNotes(env, { customer: trimmed })
+})
 
 export type CreditNoteLineInput = {
 	invoiceLineItemId: string
@@ -871,23 +981,27 @@ function buildCreditNoteLinesForm(input: {
 	return form
 }
 
-async function previewCreditNoteTotal(
+const previewCreditNoteTotal = Effect.fn(
+	'stripe-client.previewCreditNoteTotal',
+)(function* (
 	env: StripeEnv,
 	linesForm: Record<string, string>,
-): Promise<number> {
-	const previewBody = await stripeRequest(env, {
+): Effect.fn.Return<number, unknown> {
+	const previewBody = yield* stripeRequest(env, {
 		method: 'GET',
 		path: '/v1/credit_notes/preview',
 		query: linesForm,
 	})
 	const preview = parseSafe(creditNotePreviewSchema, previewBody)
 	if (!preview.success || !Number.isSafeInteger(preview.value.total)) {
-		throw new StripeApiError('Unexpected Stripe credit note preview shape.', {
-			status: 502,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Unexpected Stripe credit note preview shape.', {
+				status: 502,
+			}),
+		)
 	}
 	return preview.value.total
-}
+})
 
 // Integer arithmetic on purpose: `amount * (cap / total)` can land a hair
 // under an exact integer and floor one unit too low. With cap < total every
@@ -940,64 +1054,76 @@ type FittedCreditNote =
  * (net of discounts, tax inclusive) fits under `cap`. Read-only: nothing is
  * created in Stripe.
  */
-async function fitCreditNoteUnderCap(
-	env: StripeEnv,
-	input: {
-		invoiceId: string
-		lines: ReadonlyArray<CreditNoteLineInput>
-		cap: number
-	},
-): Promise<FittedCreditNote> {
-	const invoiceId = input.invoiceId.trim()
-	if (!invoiceId) {
-		throw new StripeApiError('Invoice id is required.', { status: 400 })
-	}
-	if (!Number.isSafeInteger(input.cap) || input.cap <= 0) {
-		throw new StripeApiError('Refund cap must be a positive integer.', {
-			status: 400,
-		})
-	}
-	let lines: ReadonlyArray<CreditNoteLineInput> = input.lines.map((line) => ({
-		invoiceLineItemId: line.invoiceLineItemId.trim(),
-		amount: line.amount,
-	}))
-	if (lines.length === 0) {
-		throw new StripeApiError('At least one credit note line is required.', {
-			status: 400,
-		})
-	}
-	for (const line of lines) {
-		if (!line.invoiceLineItemId) {
-			throw new StripeApiError('Invoice line item id is required.', {
-				status: 400,
-			})
-		}
-		if (!Number.isSafeInteger(line.amount) || line.amount <= 0) {
-			throw new StripeApiError(
-				'Credit note line amount must be a positive integer.',
-				{ status: 400 },
+const fitCreditNoteUnderCap = Effect.fn('stripe-client.fitCreditNoteUnderCap')(
+	function* (
+		env: StripeEnv,
+		input: {
+			invoiceId: string
+			lines: ReadonlyArray<CreditNoteLineInput>
+			cap: number
+		},
+	): Effect.fn.Return<FittedCreditNote, unknown> {
+		const invoiceId = input.invoiceId.trim()
+		if (!invoiceId) {
+			return yield* Effect.fail(
+				new StripeApiError('Invoice id is required.', { status: 400 }),
 			)
 		}
-	}
-	const cap = input.cap
+		if (!Number.isSafeInteger(input.cap) || input.cap <= 0) {
+			return yield* Effect.fail(
+				new StripeApiError('Refund cap must be a positive integer.', {
+					status: 400,
+				}),
+			)
+		}
+		let lines: ReadonlyArray<CreditNoteLineInput> = input.lines.map((line) => ({
+			invoiceLineItemId: line.invoiceLineItemId.trim(),
+			amount: line.amount,
+		}))
+		if (lines.length === 0) {
+			return yield* Effect.fail(
+				new StripeApiError('At least one credit note line is required.', {
+					status: 400,
+				}),
+			)
+		}
+		for (const line of lines) {
+			if (!line.invoiceLineItemId) {
+				return yield* Effect.fail(
+					new StripeApiError('Invoice line item id is required.', {
+						status: 400,
+					}),
+				)
+			}
+			if (!Number.isSafeInteger(line.amount) || line.amount <= 0) {
+				return yield* Effect.fail(
+					new StripeApiError(
+						'Credit note line amount must be a positive integer.',
+						{ status: 400 },
+					),
+				)
+			}
+		}
+		const cap = input.cap
 
-	let linesForm = buildCreditNoteLinesForm({ invoiceId, lines })
-	let total = await previewCreditNoteTotal(env, linesForm)
-	if (total <= 0) return { outcome: 'nothing_to_refund' }
-	for (
-		let attempt = 0;
-		total > cap && attempt < creditNoteCapFitAttempts;
-		attempt++
-	) {
-		lines = scaleCreditNoteLines(lines, cap, total)
-		if (lines.length === 0) return { outcome: 'nothing_to_refund' }
-		linesForm = buildCreditNoteLinesForm({ invoiceId, lines })
-		total = await previewCreditNoteTotal(env, linesForm)
+		let linesForm = buildCreditNoteLinesForm({ invoiceId, lines })
+		let total = yield* previewCreditNoteTotal(env, linesForm)
 		if (total <= 0) return { outcome: 'nothing_to_refund' }
-	}
-	if (total > cap) return { outcome: 'unfittable', lastPreviewMinor: total }
-	return { outcome: 'fitted', linesForm, total, cap }
-}
+		for (
+			let attempt = 0;
+			total > cap && attempt < creditNoteCapFitAttempts;
+			attempt++
+		) {
+			lines = scaleCreditNoteLines(lines, cap, total)
+			if (lines.length === 0) return { outcome: 'nothing_to_refund' }
+			linesForm = buildCreditNoteLinesForm({ invoiceId, lines })
+			total = yield* previewCreditNoteTotal(env, linesForm)
+			if (total <= 0) return { outcome: 'nothing_to_refund' }
+		}
+		if (total > cap) return { outcome: 'unfittable', lastPreviewMinor: total }
+		return { outcome: 'fitted', linesForm, total, cap }
+	},
+)
 
 /**
  * Marks the credit note that records unused Pro time leaving a source org
@@ -1019,26 +1145,29 @@ export function isPlanTransferCreditNote(
 }
 
 /** Read-only: what a plan transfer credit note would total right now. */
-export async function previewPlanTransferCreditNote(
+export const previewPlanTransferCreditNote = Effect.fn(
+	'stripe-client.previewPlanTransferCreditNote',
+)(function* (
 	env: StripeEnv,
 	input: {
 		invoiceId: string
 		lines: ReadonlyArray<CreditNoteLineInput>
 		maxCreditMinor: number
 	},
-): Promise<
+): Effect.fn.Return<
 	| { outcome: 'previewed'; total: number }
 	| { outcome: 'nothing_to_refund' }
-	| { outcome: 'unfittable'; lastPreviewMinor: number }
+	| { outcome: 'unfittable'; lastPreviewMinor: number },
+	unknown
 > {
-	const fitted = await fitCreditNoteUnderCap(env, {
+	const fitted = yield* fitCreditNoteUnderCap(env, {
 		invoiceId: input.invoiceId,
 		lines: input.lines,
 		cap: input.maxCreditMinor,
 	})
 	if (fitted.outcome !== 'fitted') return fitted
 	return { outcome: 'previewed', total: fitted.total }
-}
+})
 
 /**
  * Issues the source-side credit note for a plan transfer. Uses
@@ -1046,7 +1175,9 @@ export async function previewPlanTransferCreditNote(
  * without refunding the card; the same value lands on the target customer
  * balance. The idempotency key and metadata let a retry find the same note.
  */
-export async function createPlanTransferCreditNote(
+export const createPlanTransferCreditNote = Effect.fn(
+	'stripe-client.createPlanTransferCreditNote',
+)(function* (
 	env: StripeEnv,
 	input: {
 		invoiceId: string
@@ -1055,18 +1186,20 @@ export async function createPlanTransferCreditNote(
 		lines: ReadonlyArray<CreditNoteLineInput>
 		maxCreditMinor: number
 	},
-): Promise<ProratedRefundCreditNoteOutcome> {
+): Effect.fn.Return<ProratedRefundCreditNoteOutcome, unknown> {
 	const transferId = input.transferId.trim()
 	if (!transferId) {
-		throw new StripeApiError('Transfer id is required.', { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError('Transfer id is required.', { status: 400 }),
+		)
 	}
-	const fitted = await fitCreditNoteUnderCap(env, {
+	const fitted = yield* fitCreditNoteUnderCap(env, {
 		invoiceId: input.invoiceId,
 		lines: input.lines,
 		cap: input.maxCreditMinor,
 	})
 	if (fitted.outcome !== 'fitted') return fitted
-	const body = await stripeRequest(env, {
+	const body = yield* stripeRequest(env, {
 		method: 'POST',
 		path: '/v1/credit_notes',
 		idempotencyKey: `kody-plan-transfer-${transferId}-credit-note`,
@@ -1082,9 +1215,11 @@ export async function createPlanTransferCreditNote(
 	})
 	const parsed = parseSafe(creditNoteSchema, body)
 	if (!parsed.success) {
-		throw new StripeApiError('Unexpected Stripe credit note shape.', {
-			status: 502,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Unexpected Stripe credit note shape.', {
+				status: 502,
+			}),
+		)
 	}
 	return {
 		outcome: 'issued',
@@ -1092,7 +1227,7 @@ export async function createPlanTransferCreditNote(
 		total: parsed.value.total,
 		currency: parsed.value.currency,
 	}
-}
+})
 
 const customerBalanceTransactionSchema = object({
 	id: string(),
@@ -1114,7 +1249,9 @@ export type StripeCustomerBalanceTransaction = InferOutput<
  * Credits a customer's invoice balance. Stripe applies a negative balance to
  * the customer's next invoices before charging the card.
  */
-export async function createCustomerBalanceCredit(
+export const createCustomerBalanceCredit = Effect.fn(
+	'stripe-client.createCustomerBalanceCredit',
+)(function* (
 	env: StripeEnv,
 	input: {
 		customerId: string
@@ -1124,15 +1261,19 @@ export async function createCustomerBalanceCredit(
 		metadata: Record<string, string>
 		idempotencyKey: string
 	},
-): Promise<StripeCustomerBalanceTransaction> {
+): Effect.fn.Return<StripeCustomerBalanceTransaction, unknown> {
 	const customerId = input.customerId.trim()
 	if (!customerId) {
-		throw new StripeApiError('Customer id is required.', { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError('Customer id is required.', { status: 400 }),
+		)
 	}
 	if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) {
-		throw new StripeApiError('Credit amount must be a positive integer.', {
-			status: 400,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Credit amount must be a positive integer.', {
+				status: 400,
+			}),
+		)
 	}
 	const form: Record<string, string> = {
 		amount: String(-input.amountMinor),
@@ -1142,7 +1283,7 @@ export async function createCustomerBalanceCredit(
 	for (const [key, value] of Object.entries(input.metadata)) {
 		if (key.trim() && value.trim()) form[`metadata[${key.trim()}]`] = value
 	}
-	const body = await stripeRequest(env, {
+	const body = yield* stripeRequest(env, {
 		method: 'POST',
 		path: `/v1/customers/${encodeURIComponent(customerId)}/balance_transactions`,
 		form,
@@ -1150,43 +1291,54 @@ export async function createCustomerBalanceCredit(
 	})
 	const parsed = parseSafe(customerBalanceTransactionSchema, body)
 	if (!parsed.success) {
-		throw new StripeApiError(
-			'Unexpected Stripe customer balance transaction shape.',
-			{ status: 502 },
+		return yield* Effect.fail(
+			new StripeApiError(
+				'Unexpected Stripe customer balance transaction shape.',
+				{ status: 502 },
+			),
 		)
 	}
 	return parsed.value
-}
+})
 
 /**
  * The newest 100 balance transactions on a customer. `hasMore` tells the
  * caller the list may be missing older rows.
  */
-export async function listCustomerBalanceTransactions(
+export const listCustomerBalanceTransactions = Effect.fn(
+	'stripe-client.listCustomerBalanceTransactions',
+)(function* (
 	env: StripeEnv,
 	customerId: string,
-): Promise<{
-	transactions: Array<StripeCustomerBalanceTransaction>
-	hasMore: boolean
-}> {
+): Effect.fn.Return<
+	{
+		transactions: Array<StripeCustomerBalanceTransaction>
+		hasMore: boolean
+	},
+	unknown
+> {
 	const trimmed = customerId.trim()
 	if (!trimmed) {
-		throw new StripeApiError('Customer id is required.', { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError('Customer id is required.', { status: 400 }),
+		)
 	}
-	const body = await stripeRequest(env, {
+	const body = yield* stripeRequest(env, {
 		method: 'GET',
 		path: `/v1/customers/${encodeURIComponent(trimmed)}/balance_transactions`,
 		query: { limit: '100' },
 	})
 	const parsed = parseSafe(customerBalanceTransactionListSchema, body)
 	if (!parsed.success) {
-		throw new StripeApiError(
-			'Unexpected Stripe customer balance transaction list shape.',
-			{ status: 502 },
+		return yield* Effect.fail(
+			new StripeApiError(
+				'Unexpected Stripe customer balance transaction list shape.',
+				{ status: 502 },
+			),
 		)
 	}
 	return { transactions: parsed.value.data, hasMore: parsed.value.has_more }
-}
+})
 
 /**
  * Issues a credit note that refunds part of one or more invoice line items to
@@ -1210,7 +1362,9 @@ export async function listCustomerBalanceTransactions(
  * outcome is `unfittable` and nothing is created, so the caller decides
  * whether that blocks anything.
  */
-export async function createProratedRefundCreditNote(
+export const createProratedRefundCreditNote = Effect.fn(
+	'stripe-client.createProratedRefundCreditNote',
+)(function* (
 	env: StripeEnv,
 	input: {
 		invoiceId: string
@@ -1223,16 +1377,20 @@ export async function createProratedRefundCreditNote(
 			| 'order_change'
 			| 'product_unsatisfactory'
 	},
-): Promise<ProratedRefundCreditNoteOutcome> {
+): Effect.fn.Return<ProratedRefundCreditNoteOutcome, unknown> {
 	const invoiceId = input.invoiceId.trim()
 	const subscriptionId = input.subscriptionId.trim()
 	if (!invoiceId) {
-		throw new StripeApiError('Invoice id is required.', { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError('Invoice id is required.', { status: 400 }),
+		)
 	}
 	if (!subscriptionId) {
-		throw new StripeApiError('Subscription id is required.', { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError('Subscription id is required.', { status: 400 }),
+		)
 	}
-	const fitted = await fitCreditNoteUnderCap(env, {
+	const fitted = yield* fitCreditNoteUnderCap(env, {
 		invoiceId,
 		lines: input.lines,
 		cap: input.maxRefundMinor,
@@ -1241,41 +1399,55 @@ export async function createProratedRefundCreditNote(
 	const { linesForm, total, cap } = fitted
 
 	let body: unknown
-	try {
-		body = await stripeRequest(env, {
-			method: 'POST',
-			path: '/v1/credit_notes',
-			form: {
-				...linesForm,
-				refund_amount: String(total),
-				reason: input.reason,
-				memo: accountDeletionCreditNoteMemo,
-				[`metadata[${accountDeletionCreditNoteMetadataKey}]`]: '1',
-				[`metadata[${accountDeletionCreditNoteSubscriptionMetadataKey}]`]:
-					subscriptionId,
-			},
-		})
-	} catch (error) {
-		// Stripe's own message can embed ids and is never logged; the invoice
-		// id and the amounts involved make a repeat diagnosable without it.
-		if (error instanceof StripeApiError) {
-			throw new StripeApiError(
-				`Stripe rejected the credit note for ${invoiceId} (previewed ${total}, cap ${cap}, HTTP ${error.status}).`,
-				{
-					status: error.status,
-					code: error.code,
-					stripeMessage: error.stripeMessage,
-					cause: error,
-				},
-			)
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				body = yield* stripeRequest(env, {
+					method: 'POST',
+					path: '/v1/credit_notes',
+					form: {
+						...linesForm,
+						refund_amount: String(total),
+						reason: input.reason,
+						memo: accountDeletionCreditNoteMemo,
+						[`metadata[${accountDeletionCreditNoteMetadataKey}]`]: '1',
+						[`metadata[${accountDeletionCreditNoteSubscriptionMetadataKey}]`]:
+							subscriptionId,
+					},
+				})
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			// Stripe's own message can embed ids and is never logged; the invoice
+			// id and the amounts involved make a repeat diagnosable without it.
+			if (error instanceof StripeApiError) {
+				return yield* Effect.fail(
+					new StripeApiError(
+						`Stripe rejected the credit note for ${invoiceId} (previewed ${total}, cap ${cap}, HTTP ${error.status}).`,
+						{
+							status: error.status,
+							code: error.code,
+							stripeMessage: error.stripeMessage,
+							cause: error,
+						},
+					),
+				)
+			}
+			return yield* Effect.fail(error)
 		}
-		throw error
 	}
 	const parsed = parseSafe(creditNoteSchema, body)
 	if (!parsed.success) {
-		throw new StripeApiError('Unexpected Stripe credit note shape.', {
-			status: 502,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Unexpected Stripe credit note shape.', {
+				status: 502,
+			}),
+		)
 	}
 	return {
 		outcome: 'issued',
@@ -1283,7 +1455,7 @@ export async function createProratedRefundCreditNote(
 		total: parsed.value.total,
 		currency: parsed.value.currency,
 	}
-}
+})
 
 /**
  * Merge metadata onto an existing Stripe Customer or Subscription. Only sets
@@ -1292,17 +1464,21 @@ export async function createProratedRefundCreditNote(
  * operator backfills attribution.
  * Permanent: stored data or clients from before this change still exist.
  */
-export async function mergeStripeObjectMetadata(
+export const mergeStripeObjectMetadata = Effect.fn(
+	'stripe-client.mergeStripeObjectMetadata',
+)(function* (
 	env: StripeEnv,
 	input: {
 		object: 'customers' | 'subscriptions'
 		id: string
 		metadata: Record<string, string>
 	},
-): Promise<void> {
+): Effect.fn.Return<void, unknown> {
 	const id = input.id.trim()
 	if (!id) {
-		throw new StripeApiError(`${input.object} id is required.`, { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError(`${input.object} id is required.`, { status: 400 }),
+		)
 	}
 	const form: Record<string, string> = {}
 	for (const [key, value] of Object.entries(input.metadata)) {
@@ -1312,37 +1488,43 @@ export async function mergeStripeObjectMetadata(
 		form[`metadata[${trimmedKey}]`] = trimmedValue
 	}
 	if (Object.keys(form).length === 0) return
-	await stripeRequest(env, {
+	yield* stripeRequest(env, {
 		method: 'POST',
 		path: `/v1/${input.object}/${encodeURIComponent(id)}`,
 		form,
 	})
-}
+})
 
 /**
  * Permanently deletes a Stripe customer after its active subscriptions have
  * been canceled, preventing future invoices for an account that no longer
  * exists in Kody.
  */
-export async function deleteCustomer(
-	env: StripeEnv,
-	customerId: string,
-): Promise<void> {
-	const trimmed = customerId.trim()
-	if (!trimmed) {
-		throw new StripeApiError('Customer id is required.', { status: 400 })
-	}
-	const body = await stripeRequest(env, {
-		method: 'DELETE',
-		path: `/v1/customers/${encodeURIComponent(trimmed)}`,
-	})
-	const parsed = parseSafe(deletedCustomerSchema, body)
-	if (!parsed.success || !parsed.value.deleted) {
-		throw new StripeApiError('Unexpected Stripe deleted customer shape.', {
-			status: 502,
+export const deleteCustomer = Effect.fn('stripe-client.deleteCustomer')(
+	function* (
+		env: StripeEnv,
+		customerId: string,
+	): Effect.fn.Return<void, unknown> {
+		const trimmed = customerId.trim()
+		if (!trimmed) {
+			return yield* Effect.fail(
+				new StripeApiError('Customer id is required.', { status: 400 }),
+			)
+		}
+		const body = yield* stripeRequest(env, {
+			method: 'DELETE',
+			path: `/v1/customers/${encodeURIComponent(trimmed)}`,
 		})
-	}
-}
+		const parsed = parseSafe(deletedCustomerSchema, body)
+		if (!parsed.success || !parsed.value.deleted) {
+			return yield* Effect.fail(
+				new StripeApiError('Unexpected Stripe deleted customer shape.', {
+					status: 502,
+				}),
+			)
+		}
+	},
+)
 
 export type BillingPortalFlowData = {
 	type: 'subscription_update_confirm'
@@ -1367,7 +1549,9 @@ export type BillingPortalFlowData = {
  * `configuration` pins the portal configuration (proration behavior);
  * unset uses the Stripe account default.
  */
-export async function createBillingPortalSession(
+export const createBillingPortalSession = Effect.fn(
+	'stripe-client.createBillingPortalSession',
+)(function* (
 	env: StripeEnv,
 	input: {
 		customerId: string
@@ -1375,15 +1559,19 @@ export async function createBillingPortalSession(
 		configuration?: string | null
 		flowData?: BillingPortalFlowData | null
 	},
-): Promise<{ url: string }> {
+): Effect.fn.Return<{ url: string }, unknown> {
 	const customerId = input.customerId.trim()
 	const returnUrl = input.returnUrl.trim()
 	const configuration = input.configuration?.trim() || undefined
 	if (!customerId) {
-		throw new StripeApiError('Customer id is required.', { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError('Customer id is required.', { status: 400 }),
+		)
 	}
 	if (!returnUrl) {
-		throw new StripeApiError('Return URL is required.', { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError('Return URL is required.', { status: 400 }),
+		)
 	}
 	const form: Record<string, string> = {
 		customer: customerId,
@@ -1399,15 +1587,19 @@ export async function createBillingPortalSession(
 		const afterCompletionRedirectUrl =
 			input.flowData.afterCompletionRedirectUrl.trim()
 		if (!subscriptionId || !subscriptionItemId || !priceId) {
-			throw new StripeApiError(
-				'Subscription, subscription item, and price ids are required.',
-				{ status: 400 },
+			return yield* Effect.fail(
+				new StripeApiError(
+					'Subscription, subscription item, and price ids are required.',
+					{ status: 400 },
+				),
 			)
 		}
 		if (!afterCompletionRedirectUrl) {
-			throw new StripeApiError('After-completion redirect URL is required.', {
-				status: 400,
-			})
+			return yield* Effect.fail(
+				new StripeApiError('After-completion redirect URL is required.', {
+					status: 400,
+				}),
+			)
 		}
 		const flow = 'flow_data[subscription_update_confirm]'
 		form['flow_data[type]'] = input.flowData.type
@@ -1416,9 +1608,11 @@ export async function createBillingPortalSession(
 		form[`${flow}[items][0][price]`] = priceId
 		const quantityRaw = input.flowData.quantity ?? 1
 		if (!Number.isSafeInteger(quantityRaw) || quantityRaw < 1) {
-			throw new StripeApiError(
-				'Portal subscription quantity must be a positive integer.',
-				{ status: 400 },
+			return yield* Effect.fail(
+				new StripeApiError(
+					'Portal subscription quantity must be a positive integer.',
+					{ status: 400 },
+				),
 			)
 		}
 		form[`${flow}[items][0][quantity]`] = String(quantityRaw)
@@ -1426,22 +1620,21 @@ export async function createBillingPortalSession(
 		form['flow_data[after_completion][redirect][return_url]'] =
 			afterCompletionRedirectUrl
 	}
-	const body = await stripeRequest(env, {
+	const body = yield* stripeRequest(env, {
 		method: 'POST',
 		path: '/v1/billing_portal/sessions',
 		form,
 	})
 	const parsed = parseSafe(billingPortalSessionSchema, body)
 	if (!parsed.success) {
-		throw new StripeApiError(
-			'Unexpected Stripe billing portal session shape.',
-			{
+		return yield* Effect.fail(
+			new StripeApiError('Unexpected Stripe billing portal session shape.', {
 				status: 502,
-			},
+			}),
 		)
 	}
 	return parsed.value
-}
+})
 
 const creditCheckoutSessionSchema = object({
 	id: string(),
@@ -1470,7 +1663,9 @@ export type StripeCreditCheckoutSession = InferOutput<
  * only, saved for off-session reuse so auto-refill can charge the same card
  * later. The amount comes from `price_data`; no Stripe Price is needed.
  */
-export async function createCreditTopUpCheckoutSession(
+export const createCreditTopUpCheckoutSession = Effect.fn(
+	'stripe-client.createCreditTopUpCheckoutSession',
+)(function* (
 	env: StripeEnv,
 	input: {
 		customerId: string
@@ -1480,15 +1675,19 @@ export async function createCreditTopUpCheckoutSession(
 		cancelUrl: string
 		metadata: Record<string, string>
 	},
-): Promise<{ id: string; url: string }> {
+): Effect.fn.Return<{ id: string; url: string }, unknown> {
 	const customerId = input.customerId.trim()
 	if (!customerId) {
-		throw new StripeApiError('Customer id is required.', { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError('Customer id is required.', { status: 400 }),
+		)
 	}
 	if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
-		throw new StripeApiError('Top-up amount must be a positive integer.', {
-			status: 400,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Top-up amount must be a positive integer.', {
+				status: 400,
+			}),
+		)
 	}
 	const form: Record<string, string> = {
 		mode: 'payment',
@@ -1510,7 +1709,7 @@ export async function createCreditTopUpCheckoutSession(
 		form[`metadata[${trimmedKey}]`] = trimmedValue
 		form[`payment_intent_data[metadata][${trimmedKey}]`] = trimmedValue
 	}
-	const body = await stripeRequest(env, {
+	const body = yield* stripeRequest(env, {
 		method: 'POST',
 		path: '/v1/checkout/sessions',
 		form,
@@ -1518,37 +1717,45 @@ export async function createCreditTopUpCheckoutSession(
 	const parsed = parseSafe(createdCheckoutSessionSchema, body)
 	const url = parsed.success ? parsed.value.url?.trim() : null
 	if (!parsed.success || !url) {
-		throw new StripeApiError('Unexpected Stripe checkout session shape.', {
-			status: 502,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Unexpected Stripe checkout session shape.', {
+				status: 502,
+			}),
+		)
 	}
 	return { id: parsed.value.id, url }
-}
+})
 
 /** Read a credit top-up session with its PaymentIntent expanded. */
-export async function getCreditTopUpCheckoutSession(
+export const getCreditTopUpCheckoutSession = Effect.fn(
+	'stripe-client.getCreditTopUpCheckoutSession',
+)(function* (
 	env: StripeEnv,
 	sessionId: string,
-): Promise<StripeCreditCheckoutSession> {
+): Effect.fn.Return<StripeCreditCheckoutSession, unknown> {
 	const trimmed = sessionId.trim()
 	if (!trimmed) {
-		throw new StripeApiError('Checkout session id is required.', {
-			status: 400,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Checkout session id is required.', {
+				status: 400,
+			}),
+		)
 	}
-	const body = await stripeRequest(env, {
+	const body = yield* stripeRequest(env, {
 		method: 'GET',
 		path: `/v1/checkout/sessions/${encodeURIComponent(trimmed)}`,
 		query: { 'expand[]': 'payment_intent' },
 	})
 	const parsed = parseSafe(creditCheckoutSessionSchema, body)
 	if (!parsed.success) {
-		throw new StripeApiError('Unexpected Stripe checkout session shape.', {
-			status: 502,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Unexpected Stripe checkout session shape.', {
+				status: 502,
+			}),
+		)
 	}
 	return parsed.value
-}
+})
 
 const paymentIntentSchema = object({
 	id: string(),
@@ -1565,7 +1772,9 @@ export type StripePaymentIntent = InferOutput<typeof paymentIntentSchema>
  * non-`succeeded` status or a 402, and the caller treats both as a failed
  * refill.
  */
-export async function createOffSessionPaymentIntent(
+export const createOffSessionPaymentIntent = Effect.fn(
+	'stripe-client.createOffSessionPaymentIntent',
+)(function* (
 	env: StripeEnv,
 	input: {
 		customerId: string
@@ -1575,18 +1784,22 @@ export async function createOffSessionPaymentIntent(
 		idempotencyKey: string
 		metadata: Record<string, string>
 	},
-): Promise<StripePaymentIntent> {
+): Effect.fn.Return<StripePaymentIntent, unknown> {
 	const customerId = input.customerId.trim()
 	const paymentMethodId = input.paymentMethodId.trim()
 	if (!customerId || !paymentMethodId) {
-		throw new StripeApiError('Customer and payment method are required.', {
-			status: 400,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Customer and payment method are required.', {
+				status: 400,
+			}),
+		)
 	}
 	if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
-		throw new StripeApiError('Charge amount must be a positive integer.', {
-			status: 400,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Charge amount must be a positive integer.', {
+				status: 400,
+			}),
+		)
 	}
 	const form: Record<string, string> = {
 		amount: String(input.amountCents),
@@ -1600,7 +1813,7 @@ export async function createOffSessionPaymentIntent(
 	for (const [key, value] of Object.entries(input.metadata)) {
 		form[`metadata[${key}]`] = value
 	}
-	const body = await stripeRequest(env, {
+	const body = yield* stripeRequest(env, {
 		method: 'POST',
 		path: '/v1/payment_intents',
 		form,
@@ -1608,12 +1821,14 @@ export async function createOffSessionPaymentIntent(
 	})
 	const parsed = parseSafe(paymentIntentSchema, body)
 	if (!parsed.success) {
-		throw new StripeApiError('Unexpected Stripe payment intent shape.', {
-			status: 502,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Unexpected Stripe payment intent shape.', {
+				status: 502,
+			}),
+		)
 	}
 	return parsed.value
-}
+})
 
 const paymentIntentListItemSchema = object({
 	id: string(),
@@ -1636,26 +1851,34 @@ export type StripePaymentIntentListItem = InferOutput<
 const paymentIntentListMaxPages = 5
 
 /** Recent PaymentIntents for a customer (newest first), following `has_more`. */
-export async function listPaymentIntentsForCustomer(
+export const listPaymentIntentsForCustomer = Effect.fn(
+	'stripe-client.listPaymentIntentsForCustomer',
+)(function* (
 	env: StripeEnv,
 	customerId: string,
 	options?: { limit?: number; maxPages?: number },
-): Promise<Array<StripePaymentIntentListItem>> {
+): Effect.fn.Return<Array<StripePaymentIntentListItem>, unknown> {
 	const trimmed = customerId.trim()
 	if (!trimmed) {
-		throw new StripeApiError('Customer id is required.', { status: 400 })
+		return yield* Effect.fail(
+			new StripeApiError('Customer id is required.', { status: 400 }),
+		)
 	}
 	const limit = options?.limit ?? 100
 	if (!Number.isSafeInteger(limit) || limit <= 0 || limit > 100) {
-		throw new StripeApiError('Payment intent list limit must be 1–100.', {
-			status: 400,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Payment intent list limit must be 1–100.', {
+				status: 400,
+			}),
+		)
 	}
 	const maxPages = options?.maxPages ?? paymentIntentListMaxPages
 	if (!Number.isSafeInteger(maxPages) || maxPages <= 0) {
-		throw new StripeApiError('Payment intent list maxPages must be >= 1.', {
-			status: 400,
-		})
+		return yield* Effect.fail(
+			new StripeApiError('Payment intent list maxPages must be >= 1.', {
+				status: 400,
+			}),
+		)
 	}
 	const collected: Array<StripePaymentIntentListItem> = []
 	let startingAfter: string | undefined
@@ -1665,16 +1888,18 @@ export async function listPaymentIntentsForCustomer(
 			limit: String(limit),
 		}
 		if (startingAfter) query.starting_after = startingAfter
-		const body = await stripeRequest(env, {
+		const body = yield* stripeRequest(env, {
 			method: 'GET',
 			path: '/v1/payment_intents',
 			query,
 		})
 		const parsed = parseSafe(paymentIntentListSchema, body)
 		if (!parsed.success) {
-			throw new StripeApiError('Unexpected Stripe payment intent list shape.', {
-				status: 502,
-			})
+			return yield* Effect.fail(
+				new StripeApiError('Unexpected Stripe payment intent list shape.', {
+					status: 502,
+				}),
+			)
 		}
 		const pageData = parsed.value.data
 		collected.push(...pageData)
@@ -1683,4 +1908,4 @@ export async function listPaymentIntentsForCustomer(
 		if (!startingAfter) break
 	}
 	return collected
-}
+})

@@ -1,5 +1,9 @@
 /** Mirrors `0259-org-plan-transfers.sql` for `*.workers.test.ts` suites. */
-export async function ensurePlanTransferTestSchema(db: D1Database) {
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+export const ensurePlanTransferTestSchema = Effect.fn(
+	'plan-transfer-test-schema.ensurePlanTransferTestSchema',
+)(function* (db: D1Database) {
 	const statements = [
 		`CREATE TABLE IF NOT EXISTS org_plan_transfers (
 	id TEXT PRIMARY KEY NOT NULL,
@@ -33,6 +37,9 @@ export async function ensurePlanTransferTestSchema(db: D1Database) {
 	WHERE status IN ('pending_checkout', 'applying', 'needs_retry')`,
 	]
 	for (const statement of statements) {
-		await db.prepare(statement).run()
+		yield* d1(
+			'plan-transfer-test-schema.ensurePlanTransferTestSchema.run',
+			() => db.prepare(statement).run(),
+		)
 	}
-}
+})

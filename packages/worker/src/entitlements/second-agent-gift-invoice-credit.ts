@@ -56,9 +56,9 @@ export function secondAgentGiftInvoiceCreditFor(
 const existingGiftCreditId = Effect.fn(
 	'second-agent-gift-invoice-credit.existingGiftCreditId',
 )(function* (env: InvoiceCreditEnv, customerId: string, orgId: string) {
-	const { transactions } = yield* legacy(
-		'second-agent-gift-invoice-credit.existingGiftCreditId.listCustomerBalanceTransactions',
-		() => listCustomerBalanceTransactions(env, customerId),
+	const { transactions } = yield* listCustomerBalanceTransactions(
+		env,
+		customerId,
 	)
 	return (
 		transactions.find(
@@ -106,31 +106,24 @@ const applyOne = Effect.fn('second-agent-gift-invoice-credit.applyOne')(
 		const subscription = customerId
 			? selectKodyPlanRetainingSubscriptions(
 					env,
-					yield* legacy(
-						'second-agent-gift-invoice-credit.applyOne.listSubscriptions',
-						() => listSubscriptions(env, customerId),
-					),
+					yield* listSubscriptions(env, customerId),
 				)[0]
 			: undefined
 		const credit = subscription
 			? secondAgentGiftInvoiceCreditFor(subscription)
 			: null
 		if (customerId && credit && credit.amountMinor > 0) {
-			const created = yield* legacy(
-				'second-agent-gift-invoice-credit.applyOne.createCustomerBalanceCredit',
-				() =>
-					createCustomerBalanceCredit(env, {
-						customerId,
-						amountMinor: credit.amountMinor,
-						currency: credit.currency,
-						description: 'Kody second-agent bonus: 2 weeks of your plan',
-						metadata: {
-							[secondAgentGiftMetadataKey]: row.id,
-							...buildOrgBillingMetadata(row.id),
-						},
-						idempotencyKey: `kody-second-agent-gift-${row.id}`,
-					}),
-			)
+			const created = yield* createCustomerBalanceCredit(env, {
+				customerId,
+				amountMinor: credit.amountMinor,
+				currency: credit.currency,
+				description: 'Kody second-agent bonus: 2 weeks of your plan',
+				metadata: {
+					[secondAgentGiftMetadataKey]: row.id,
+					...buildOrgBillingMetadata(row.id),
+				},
+				idempotencyKey: `kody-second-agent-gift-${row.id}`,
+			})
 			yield* recordCreditId(env, row.id, created.id, now)
 			return 'credited'
 		}

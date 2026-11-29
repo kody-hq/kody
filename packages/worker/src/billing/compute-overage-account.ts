@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import {
 	buildComputeOverageHowToReduce,
@@ -33,7 +34,9 @@ export type ComputeOverageUsageRow = {
 	overEightyPercent: boolean
 }
 
-export async function readAccountComputeOverage(input: {
+export const readAccountComputeOverage = Effect.fn(
+	'compute-overage-account.readAccountComputeOverage',
+)(function* (input: {
 	db: D1Database
 	stableUserId: string
 	plan: PlanName
@@ -41,9 +44,9 @@ export async function readAccountComputeOverage(input: {
 	creditWallet: CreditWalletState
 	limitOverrides?: ReadonlyArray<LimitOverride>
 	now: Date
-}): Promise<AccountUsageComputeOverage> {
+}): Effect.fn.Return<AccountUsageComputeOverage, unknown> {
 	const month = utcMonthKey(input.now)
-	const usage = await readMonthlyComputeUsage({
+	const usage = yield* readMonthlyComputeUsage({
 		db: input.db,
 		stableUserId: input.stableUserId,
 		month,
@@ -89,7 +92,7 @@ export async function readAccountComputeOverage(input: {
 		}),
 		creditsCostMicroUsd: overage.creditsCostMicroUsd,
 	}
-}
+})
 
 export function toComputeOverageUsageRows(
 	overage: AccountUsageComputeOverage,

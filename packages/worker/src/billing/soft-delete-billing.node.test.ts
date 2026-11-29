@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -6,23 +8,25 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { cancelKodySubscriptionsForSoftDelete } from './soft-delete-billing.ts'
 
 vi.mock('./stripe-client.ts', () => ({
-	listSubscriptions: vi.fn(async () => [
-		{
-			id: 'sub_live',
-			status: 'active',
-			items: {
-				data: [{ price: { id: 'price_pro', product: 'prod_kody' } }],
+	listSubscriptions: vi.fn(() =>
+		Effect.succeed([
+			{
+				id: 'sub_live',
+				status: 'active',
+				items: {
+					data: [{ price: { id: 'price_pro', product: 'prod_kody' } }],
+				},
 			},
-		},
-		{
-			id: 'sub_other',
-			status: 'active',
-			items: {
-				data: [{ price: { id: 'price_other', product: 'prod_other' } }],
+			{
+				id: 'sub_other',
+				status: 'active',
+				items: {
+					data: [{ price: { id: 'price_other', product: 'prod_other' } }],
+				},
 			},
-		},
-	]),
-	cancelSubscription: vi.fn(async () => undefined),
+		]),
+	),
+	cancelSubscription: vi.fn(() => Effect.void),
 }))
 
 vi.mock('./billing-config.ts', () => ({
@@ -52,10 +56,12 @@ test('cancelKodySubscriptionsForSoftDelete finds customer on soft-deleted org', 
 	vi.mocked(listSubscriptions).mockClear()
 	vi.mocked(cancelSubscription).mockClear()
 
-	const result = await cancelKodySubscriptionsForSoftDelete({
-		env: { APP_DB: db, STRIPE_PRO_PRICE_ID: 'price_pro' } as unknown as Env,
-		ownerId: orgId,
-	})
+	const result = await runEdge(
+		cancelKodySubscriptionsForSoftDelete({
+			env: { APP_DB: db, STRIPE_PRO_PRICE_ID: 'price_pro' } as unknown as Env,
+			ownerId: orgId,
+		}),
+	)
 
 	expect(result).toEqual({
 		canceled: 1,

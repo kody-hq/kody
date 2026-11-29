@@ -1,3 +1,13 @@
+// effect-edge: Billing callbacks and waitUntil require Promises
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	kv,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
@@ -49,38 +59,67 @@ export function buildBudgetHitEmailContent(input: {
 	return { subject, text, html }
 }
 
-async function budgetHitAlreadyClaimed(input: {
+const budgetHitAlreadyClaimed = Effect.fn(
+	'org-budget-hit-emails.budgetHitAlreadyClaimed',
+)(function* (input: {
 	kv: KVNamespace
 	key: string
-}): Promise<'claimed' | 'unclaimed' | 'claim_check_failed'> {
-	try {
-		const existing = await input.kv.get(input.key)
-		return existing ? 'claimed' : 'unclaimed'
-	} catch (error) {
-		console.warn('org-budget-hit-claim-failed', { phase: 'get', error })
-		return 'claim_check_failed'
-	}
-}
+}): Effect.fn.Return<'claimed' | 'unclaimed' | 'claim_check_failed', unknown> {
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				const existing = yield* kv(
+					'org-budget-hit-emails.budgetHitAlreadyClaimed.get',
+					() => input.kv.get(input.key),
+				)
+				return existing ? ('claimed' as const) : ('unclaimed' as const)
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
 
-async function putBudgetHitClaim(input: {
-	kv: KVNamespace
-	key: string
-	claimedAt: string
-}) {
-	try {
-		await input.kv.put(input.key, input.claimedAt, {
-			expirationTtl: orgBudgetHitClaimTtlSeconds,
-		})
-	} catch (error) {
-		console.warn('org-budget-hit-claim-failed', { phase: 'put', error })
+			console.warn('org-budget-hit-claim-failed', { phase: 'get', error })
+			return 'claim_check_failed'
+		} else {
+			return attempt.success
+		}
 	}
-}
+})
+
+const putBudgetHitClaim = Effect.fn('org-budget-hit-emails.putBudgetHitClaim')(
+	function* (input: { kv: KVNamespace; key: string; claimedAt: string }) {
+		{
+			const attempt = yield* Effect.result(
+				Effect.gen(function* () {
+					yield* kv('org-budget-hit-emails.putBudgetHitClaim.put', () =>
+						input.kv.put(input.key, input.claimedAt, {
+							expirationTtl: orgBudgetHitClaimTtlSeconds,
+						}),
+					)
+				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+			)
+			if (attempt._tag === 'Failure') {
+				const error =
+					attempt.failure instanceof OutboundCallError
+						? outboundCause(attempt.failure)
+						: attempt.failure
+
+				console.warn('org-budget-hit-claim-failed', { phase: 'put', error })
+			}
+		}
+	},
+)
 
 /**
  * Notify org owners and billing members once per budget actor per UTC month.
  * Returns the number of recipient inboxes mailed.
  */
-export async function sendBudgetHitEmail(input: {
+export const sendBudgetHitEmail = Effect.fn(
+	'org-budget-hit-emails.sendBudgetHitEmail',
+)(function* (input: {
 	env: Pick<
 		Env,
 		| 'BUNDLE_ARTIFACTS_KV'
@@ -94,11 +133,11 @@ export async function sendBudgetHitEmail(input: {
 	details: BudgetLimitErrorDetails
 	actorUserId: string | null
 	now?: Date
-}): Promise<number> {
+}): Effect.fn.Return<number, unknown> {
 	const emailConfig = resolveTransactionalEmailConfig({ env: input.env })
 	if (!emailConfig) return 0
 
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const month = utcMonthKey(now)
 	const actorKey = orgBudgetHitActorKey({
 		kind: input.details.kind,
@@ -112,7 +151,7 @@ export async function sendBudgetHitEmail(input: {
 	})
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	if (kv) {
-		const claimState = await budgetHitAlreadyClaimed({ kv, key: claimKey })
+		const claimState = yield* budgetHitAlreadyClaimed({ kv, key: claimKey })
 		if (claimState === 'claimed') return 0
 	} else {
 		return 0
@@ -125,49 +164,68 @@ export async function sendBudgetHitEmail(input: {
 
 	let anySent = false
 	let recipientCount = 0
-	try {
-		recipientCount = await sendToOrgBillingRecipients({
-			db: input.db,
-			orgId: input.orgId,
-			sendOne: async (recipient) => {
-				const sendResult = await sendGatedTransactionalEmail({
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				recipientCount = yield* sendToOrgBillingRecipients({
 					db: input.db,
-					config: {
-						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-						apiToken: input.env.CLOUDFLARE_API_TOKEN,
-					},
-					category: 'essential',
-					kind: 'org_budget_hit',
-					message: {
-						to: recipient.email,
-						from: emailConfig.fromEmail,
-						subject,
-						html,
-						text,
-					},
+					orgId: input.orgId,
+					sendOne: (target) =>
+						runEdge(
+							Effect.fn('org-budget-hit-emails.sendOne')(function* (
+								recipient: typeof target,
+							) {
+								const sendResult = yield* legacy(
+									'org-budget-hit-emails.sendOne.sendGatedTransactionalEmail',
+									() =>
+										sendGatedTransactionalEmail({
+											db: input.db,
+											config: {
+												accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+												apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+												apiToken: input.env.CLOUDFLARE_API_TOKEN,
+											},
+											category: 'essential',
+											kind: 'org_budget_hit',
+											message: {
+												to: recipient.email,
+												from: emailConfig.fromEmail,
+												subject,
+												html,
+												text,
+											},
+										}),
+								)
+								if (!sendResult.ok) {
+									console.warn('org-budget-hit-email-skipped', {
+										orgId: input.orgId,
+										userId: recipient.userId,
+										reason: sendResult.error ?? 'unconfigured',
+									})
+									return
+								}
+								anySent = true
+							})(target),
+						),
 				})
-				if (!sendResult.ok) {
-					console.warn('org-budget-hit-email-skipped', {
-						orgId: input.orgId,
-						userId: recipient.userId,
-						reason: sendResult.error ?? 'unconfigured',
-					})
-					return
-				}
-				anySent = true
-			},
-		})
-	} catch (error) {
-		console.warn('org-budget-hit-recipients-failed', error)
-		return 0
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			console.warn('org-budget-hit-recipients-failed', error)
+			return 0
+		}
 	}
 
 	if (!anySent) return 0
 
 	// Org audit event write is deferred until P5 AUDIT_DB helpers exist on this branch.
 	if (kv) {
-		await putBudgetHitClaim({
+		yield* putBudgetHitClaim({
 			kv,
 			key: claimKey,
 			claimedAt: now.toISOString(),
@@ -181,4 +239,4 @@ export async function sendBudgetHitEmail(input: {
 		actorKey,
 	})
 	return recipientCount
-}
+})

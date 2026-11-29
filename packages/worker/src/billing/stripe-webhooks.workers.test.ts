@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:test'
 import { expect, test, vi } from 'vitest'
 import { silenceExpectedConsoleErrors } from '#worker/test-support/console-spies.ts'
@@ -42,7 +43,7 @@ async function seedUser(input: {
 	stripeCustomerId?: string | null
 	stripePlan?: string | null
 }) {
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	const stableUserId = testStableUserIdFromEmail(input.email)
 	const username = `wh-${crypto.randomUUID().slice(0, 8)}`
 	await env.APP_DB.prepare(
@@ -73,7 +74,7 @@ async function seedUser(input: {
 	return {
 		id: row.id,
 		stableUserId,
-		linkReference: await createBillingLinkReference(env, stableUserId),
+		linkReference: await runEdge(createBillingLinkReference(env, stableUserId)),
 	}
 }
 
@@ -193,23 +194,27 @@ async function deliver(
 	envOverrides: Partial<Env> = {},
 ) {
 	const rawBody = JSON.stringify(event)
-	const signature = await buildStripeWebhookSignatureHeader({
-		secret,
-		rawBody,
-		timestamp: Math.floor(now.valueOf() / 1000),
-	})
-	return handleStripeWebhookRequest({
-		env: createWebhookEnv(envOverrides),
-		request: new Request('https://test.kody.dev/webhooks/stripe', {
-			method: 'POST',
-			headers: {
-				'content-type': 'application/json',
-				'stripe-signature': signature,
-			},
-			body: rawBody,
+	const signature = await runEdge(
+		buildStripeWebhookSignatureHeader({
+			secret,
+			rawBody,
+			timestamp: Math.floor(now.valueOf() / 1000),
 		}),
-		now,
-	})
+	)
+	return runEdge(
+		handleStripeWebhookRequest({
+			env: createWebhookEnv(envOverrides),
+			request: new Request('https://test.kody.dev/webhooks/stripe', {
+				method: 'POST',
+				headers: {
+					'content-type': 'application/json',
+					'stripe-signature': signature,
+				},
+				body: rawBody,
+			}),
+			now,
+		}),
+	)
 }
 
 function invoicePaid(
@@ -240,15 +245,17 @@ function invoicePaid(
 
 test('stripe webhook verifies signature, links checkout, refreshes subscription, and is idempotent', async () => {
 	// Guard: returns 503 when webhook secret is not configured.
-	await ensureCreditWalletTestSchema(env.APP_DB)
-	const unconfigured = await handleStripeWebhookRequest({
-		env: createWebhookEnv({ STRIPE_WEBHOOK_SECRET: '' }),
-		request: new Request('https://test.kody.dev/webhooks/stripe', {
-			method: 'POST',
-			body: '{}',
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
+	const unconfigured = await runEdge(
+		handleStripeWebhookRequest({
+			env: createWebhookEnv({ STRIPE_WEBHOOK_SECRET: '' }),
+			request: new Request('https://test.kody.dev/webhooks/stripe', {
+				method: 'POST',
+				body: '{}',
+			}),
+			now,
 		}),
-		now,
-	})
+	)
 	expect(unconfigured.status).toBe(503)
 	expect(unconfigured.body.ok).toBe(false)
 
@@ -465,7 +472,7 @@ test('invoice.paid rewards both parties once and ignores $0 trial invoices', asy
 })
 
 test('invoice.paid acks when a qualifying invoice has no linked live user', async () => {
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	silenceExpectedConsoleErrors(['stripe_webhook_invoice_paid_user_not_linked'])
 	using _fetch = noFetch('an unlinked invoice.paid')
 	const result = await deliver(
@@ -580,7 +587,7 @@ test('invoice.paid for a referrer retries held outgoing referrals', async () => 
 })
 
 test('checkout.session.completed for a credit top-up credits the wallet once and never links a subscription', async () => {
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	const user = await seedUser({
 		email: `wh-credits-${crypto.randomUUID()}@example.com`,
 		stripeCustomerId: `cus_${crypto.randomUUID().slice(0, 8)}`,
@@ -617,7 +624,7 @@ test('checkout.session.completed for a credit top-up credits the wallet once and
 		})
 		expect(result.status).toBe(200)
 	}
-	const wallet = await readCreditWallet(env.APP_DB, user.stableUserId)
+	const wallet = await runEdge(readCreditWallet(env.APP_DB, user.stableUserId))
 	expect(wallet.balanceMicroUsd).toBe(25_000_000)
 	expect(wallet.autoRefillPaymentMethodId).toBe('pm_card')
 	expect(

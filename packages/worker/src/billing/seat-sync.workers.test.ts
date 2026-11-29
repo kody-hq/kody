@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:test'
 import { expect, test, vi } from 'vitest'
 import { syncOrgSeatQuantity } from './seat-sync.ts'
@@ -33,7 +34,7 @@ async function seedPaidOrg(input: {
 	plan?: string
 	stripePlan?: string | null
 }) {
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	await ensureOrgsTestSchema(env.APP_DB)
 	const now = new Date().toISOString()
 	await env.APP_DB.prepare(
@@ -107,16 +108,18 @@ test('syncOrgSeatQuantity updates seats for Stripe-paid orgs with a free manual 
 		}
 		return jsonResponse({ error: 'unexpected path' }, 500)
 	})
-	const result = await syncOrgSeatQuantity({
-		db: env.APP_DB,
-		env: {
-			STRIPE_SECRET_KEY: 'sk_test',
-			STRIPE_API_BASE_URL: 'https://stripe.mock',
-			STRIPE_PRO_PRICE_ID: 'price_pro',
-			STRIPE_PRO_YEARLY_PRICE_ID: 'price_pro_yearly',
-		},
-		orgId,
-	})
+	const result = await runEdge(
+		syncOrgSeatQuantity({
+			db: env.APP_DB,
+			env: {
+				STRIPE_SECRET_KEY: 'sk_test',
+				STRIPE_API_BASE_URL: 'https://stripe.mock',
+				STRIPE_PRO_PRICE_ID: 'price_pro',
+				STRIPE_PRO_YEARLY_PRICE_ID: 'price_pro_yearly',
+			},
+			orgId,
+		}),
+	)
 	expect(result).toEqual({ previousQuantity: 1, nextQuantity: 3 })
 	const mutation = fetchStub.mock.calls.find(
 		([request, init]) =>
@@ -143,14 +146,16 @@ test('syncOrgSeatQuantity no-ops for free orgs', async () => {
 		jsonResponse({ error: 'unexpected' }, 500),
 	)
 	expect(
-		await syncOrgSeatQuantity({
-			db: env.APP_DB,
-			env: {
-				STRIPE_SECRET_KEY: 'sk_test',
-				STRIPE_API_BASE_URL: 'https://stripe.mock',
-			},
-			orgId,
-		}),
+		await runEdge(
+			syncOrgSeatQuantity({
+				db: env.APP_DB,
+				env: {
+					STRIPE_SECRET_KEY: 'sk_test',
+					STRIPE_API_BASE_URL: 'https://stripe.mock',
+				},
+				orgId,
+			}),
+		),
 	).toBeNull()
 	expect(fetchStub).not.toHaveBeenCalled()
 })
@@ -196,17 +201,19 @@ test('syncOrgSeatQuantity updates Stripe when seat count changes', async () => {
 	const auditSpy = vi
 		.spyOn(orgAudit, 'recordOrgAuditEvent')
 		.mockResolvedValue(undefined)
-	const result = await syncOrgSeatQuantity({
-		db: env.APP_DB,
-		env: {
-			STRIPE_SECRET_KEY: 'sk_test',
-			STRIPE_API_BASE_URL: 'https://stripe.mock',
-			STRIPE_PRO_PRICE_ID: 'price_pro',
-			STRIPE_PRO_YEARLY_PRICE_ID: 'price_pro_yearly',
-		},
-		orgId,
-		audit: {} as never,
-	})
+	const result = await runEdge(
+		syncOrgSeatQuantity({
+			db: env.APP_DB,
+			env: {
+				STRIPE_SECRET_KEY: 'sk_test',
+				STRIPE_API_BASE_URL: 'https://stripe.mock',
+				STRIPE_PRO_PRICE_ID: 'price_pro',
+				STRIPE_PRO_YEARLY_PRICE_ID: 'price_pro_yearly',
+			},
+			orgId,
+			audit: {} as never,
+		}),
+	)
 	expect(result).toEqual({ previousQuantity: 2, nextQuantity: 3 })
 	expect(auditSpy).toHaveBeenCalledTimes(1)
 	expect(auditSpy.mock.calls[0]?.[1]).toMatchObject({
@@ -263,16 +270,18 @@ test('syncOrgSeatQuantity does not audit when the Stripe quantity is already cur
 	const auditSpy = vi
 		.spyOn(orgAudit, 'recordOrgAuditEvent')
 		.mockResolvedValue(undefined)
-	await syncOrgSeatQuantity({
-		db: env.APP_DB,
-		env: {
-			STRIPE_SECRET_KEY: 'sk_test',
-			STRIPE_API_BASE_URL: 'https://stripe.mock',
-			STRIPE_PRO_PRICE_ID: 'price_pro',
-		},
-		orgId,
-		audit: {} as never,
-	})
+	await runEdge(
+		syncOrgSeatQuantity({
+			db: env.APP_DB,
+			env: {
+				STRIPE_SECRET_KEY: 'sk_test',
+				STRIPE_API_BASE_URL: 'https://stripe.mock',
+				STRIPE_PRO_PRICE_ID: 'price_pro',
+			},
+			orgId,
+			audit: {} as never,
+		}),
+	)
 	expect(auditSpy).not.toHaveBeenCalled()
 	expect(fetchStub.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(
 		false,
@@ -315,16 +324,18 @@ test('syncOrgSeatQuantity tolerates an audit failure after Stripe updates', asyn
 		.mockRejectedValue(new Error('audit unavailable'))
 	const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 	await expect(
-		syncOrgSeatQuantity({
-			db: env.APP_DB,
-			env: {
-				STRIPE_SECRET_KEY: 'sk_test',
-				STRIPE_API_BASE_URL: 'https://stripe.mock',
-				STRIPE_PRO_PRICE_ID: 'price_pro',
-			},
-			orgId,
-			audit: {} as never,
-		}),
+		runEdge(
+			syncOrgSeatQuantity({
+				db: env.APP_DB,
+				env: {
+					STRIPE_SECRET_KEY: 'sk_test',
+					STRIPE_API_BASE_URL: 'https://stripe.mock',
+					STRIPE_PRO_PRICE_ID: 'price_pro',
+				},
+				orgId,
+				audit: {} as never,
+			}),
+		),
 	).resolves.toEqual({ previousQuantity: 1, nextQuantity: 3 })
 	expect(auditSpy).toHaveBeenCalledTimes(1)
 	expect(warnSpy).toHaveBeenCalledWith(
@@ -369,16 +380,18 @@ test('syncOrgSeatQuantity ignores non-Kody subscriptions on the shared Stripe ac
 		return jsonResponse({ error: 'must not mutate non-Kody' }, 500)
 	})
 	expect(
-		await syncOrgSeatQuantity({
-			db: env.APP_DB,
-			env: {
-				STRIPE_SECRET_KEY: 'sk_test',
-				STRIPE_API_BASE_URL: 'https://stripe.mock',
-				STRIPE_PRO_PRICE_ID: 'price_pro',
-				STRIPE_PRO_YEARLY_PRICE_ID: 'price_pro_yearly',
-			},
-			orgId,
-		}),
+		await runEdge(
+			syncOrgSeatQuantity({
+				db: env.APP_DB,
+				env: {
+					STRIPE_SECRET_KEY: 'sk_test',
+					STRIPE_API_BASE_URL: 'https://stripe.mock',
+					STRIPE_PRO_PRICE_ID: 'price_pro',
+					STRIPE_PRO_YEARLY_PRICE_ID: 'price_pro_yearly',
+				},
+				orgId,
+			}),
+		),
 	).toBeNull()
 	expect(
 		fetchStub.mock.calls.some((call) =>
@@ -418,16 +431,18 @@ test('syncOrgSeatQuantity does not change retired Kody prices in P6', async () =
 		return jsonResponse({ error: 'must not mutate retired prices' }, 500)
 	})
 	expect(
-		await syncOrgSeatQuantity({
-			db: env.APP_DB,
-			env: {
-				STRIPE_SECRET_KEY: 'sk_test',
-				STRIPE_API_BASE_URL: 'https://stripe.mock',
-				STRIPE_PRO_PRICE_ID: 'price_pro',
-				STRIPE_PRO_YEARLY_PRICE_ID: 'price_pro_yearly',
-			},
-			orgId,
-		}),
+		await runEdge(
+			syncOrgSeatQuantity({
+				db: env.APP_DB,
+				env: {
+					STRIPE_SECRET_KEY: 'sk_test',
+					STRIPE_API_BASE_URL: 'https://stripe.mock',
+					STRIPE_PRO_PRICE_ID: 'price_pro',
+					STRIPE_PRO_YEARLY_PRICE_ID: 'price_pro_yearly',
+				},
+				orgId,
+			}),
+		),
 	).toBeNull()
 	expect(
 		fetchStub.mock.calls.some((call) =>
@@ -483,16 +498,18 @@ test('syncOrgSeatQuantity updates only the Kody sub when a non-Kody sub shares t
 		}
 		return jsonResponse({ error: 'unexpected path' }, 500)
 	})
-	const result = await syncOrgSeatQuantity({
-		db: env.APP_DB,
-		env: {
-			STRIPE_SECRET_KEY: 'sk_test',
-			STRIPE_API_BASE_URL: 'https://stripe.mock',
-			STRIPE_PRO_PRICE_ID: 'price_pro',
-			STRIPE_PRO_YEARLY_PRICE_ID: 'price_pro_yearly',
-		},
-		orgId,
-	})
+	const result = await runEdge(
+		syncOrgSeatQuantity({
+			db: env.APP_DB,
+			env: {
+				STRIPE_SECRET_KEY: 'sk_test',
+				STRIPE_API_BASE_URL: 'https://stripe.mock',
+				STRIPE_PRO_PRICE_ID: 'price_pro',
+				STRIPE_PRO_YEARLY_PRICE_ID: 'price_pro_yearly',
+			},
+			orgId,
+		}),
+	)
 	expect(result).toEqual({ previousQuantity: 1, nextQuantity: 2 })
 	const mutatedUrls = fetchStub.mock.calls
 		.map((call) => String(call[0]))

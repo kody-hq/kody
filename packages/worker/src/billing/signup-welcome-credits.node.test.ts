@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -122,11 +123,13 @@ test('failed creation-time grant keeps insert pending; login reconcile grants on
 	} as unknown as D1Database
 
 	expect(
-		await maybeGrantSignupWelcomeCredits({
-			db: failingDb,
-			userId: stableUserId,
-			now,
-		}),
+		await runEdge(
+			maybeGrantSignupWelcomeCredits({
+				db: failingDb,
+				userId: stableUserId,
+				now,
+			}),
+		),
 	).toBeNull()
 	// Mark-pending also failed, but the insert flag remains.
 	expect(pendingFlag(sqlite, stableUserId)).toBe(1)
@@ -140,11 +143,13 @@ test('failed creation-time grant keeps insert pending; login reconcile grants on
 		expect.any(Error),
 	)
 
-	const reconciled = await reconcileSignupWelcomeCreditsIfPending({
-		db,
-		userId: stableUserId,
-		now,
-	})
+	const reconciled = await runEdge(
+		reconcileSignupWelcomeCreditsIfPending({
+			db,
+			userId: stableUserId,
+			now,
+		}),
+	)
 	expect(reconciled).toEqual({
 		applied: true,
 		entryId: signupWelcomeCreditLedgerId(stableUserId),
@@ -155,20 +160,24 @@ test('failed creation-time grant keeps insert pending; login reconcile grants on
 	expect(ledgerCount(sqlite, stableUserId)).toBe(1)
 	expect(walletBalance(sqlite, stableUserId)).toBe(5_000_000)
 
-	const secondLogin = await reconcileSignupWelcomeCreditsIfPending({
-		db,
-		userId: stableUserId,
-		now,
-	})
+	const secondLogin = await runEdge(
+		reconcileSignupWelcomeCreditsIfPending({
+			db,
+			userId: stableUserId,
+			now,
+		}),
+	)
 	expect(secondLogin).toBeNull()
 	expect(ledgerCount(sqlite, stableUserId)).toBe(1)
 	expect(walletBalance(sqlite, stableUserId)).toBe(5_000_000)
 
-	const alreadyGranted = await grantSignupWelcomeCredits({
-		db,
-		userId: stableUserId,
-		now,
-	})
+	const alreadyGranted = await runEdge(
+		grantSignupWelcomeCredits({
+			db,
+			userId: stableUserId,
+			now,
+		}),
+	)
 	expect(alreadyGranted.applied).toBe(false)
 	expect(ledgerCount(sqlite, stableUserId)).toBe(1)
 	expect(walletBalance(sqlite, stableUserId)).toBe(5_000_000)
@@ -186,11 +195,13 @@ test('reconcile does not grant when pending is unset (no pre-ship backfill)', as
 	})
 
 	expect(
-		await reconcileSignupWelcomeCreditsIfPending({
-			db,
-			userId: stableUserId,
-			now,
-		}),
+		await runEdge(
+			reconcileSignupWelcomeCreditsIfPending({
+				db,
+				userId: stableUserId,
+				now,
+			}),
+		),
 	).toBeNull()
 	expect(ledgerCount(sqlite, stableUserId)).toBe(0)
 	expect(walletBalance(sqlite, stableUserId)).toBe(0)
@@ -206,21 +217,25 @@ test('reconcile of a pending account that already has signup_welcome clears pend
 		username: 'welcome-already',
 		pending: true,
 	})
-	const first = await grantSignupWelcomeCredits({
-		db,
-		userId: stableUserId,
-		now,
-	})
+	const first = await runEdge(
+		grantSignupWelcomeCredits({
+			db,
+			userId: stableUserId,
+			now,
+		}),
+	)
 	expect(first.applied).toBe(true)
 	sqlite
 		.prepare(`UPDATE orgs SET signup_welcome_credits_pending = 1 WHERE id = ?`)
 		.run(stableUserId)
 
-	const reconciled = await reconcileSignupWelcomeCreditsIfPending({
-		db,
-		userId: stableUserId,
-		now,
-	})
+	const reconciled = await runEdge(
+		reconcileSignupWelcomeCreditsIfPending({
+			db,
+			userId: stableUserId,
+			now,
+		}),
+	)
 	expect(reconciled).toEqual({
 		applied: false,
 		entryId: signupWelcomeCreditLedgerId(stableUserId),

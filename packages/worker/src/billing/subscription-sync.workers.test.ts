@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env, runInDurableObject } from 'cloudflare:test'
 import { expect, test, vi } from 'vitest'
 import {
@@ -49,7 +50,7 @@ type SeedInput = {
 }
 
 async function seedUser(label: string, input: SeedInput = {}) {
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	const email = `${label}-${crypto.randomUUID()}@example.com`
 	const stableUserId = testStableUserIdFromEmail(email)
 	const username = `billing-${crypto.randomUUID().slice(0, 8)}`
@@ -85,7 +86,7 @@ async function seedUser(label: string, input: SeedInput = {}) {
 		email,
 		stableUserId: ownerId,
 		personalOrgId: ownerId,
-		linkReference: await createBillingLinkReference(env, ownerId),
+		linkReference: await runEdge(createBillingLinkReference(env, ownerId)),
 	}
 }
 
@@ -173,11 +174,13 @@ async function refreshWith(
 	subscriptions: unknown,
 ) {
 	using _fetch = stubStripeFetch({ subscriptions })
-	await refreshStripePlanForUser({
-		env: createBillingEnv(),
-		userId: user.id,
-		customerId,
-	})
+	await runEdge(
+		refreshStripePlanForUser({
+			env: createBillingEnv(),
+			userId: user.id,
+			customerId,
+		}),
+	)
 	return readUser(user.id, 'stripe_plan, stripe_price_id, entitlement_ladder')
 }
 
@@ -193,12 +196,14 @@ test('linkStripeCustomerFromCheckoutSession links customer and refreshes stripe_
 		subscriptions: subscriptionList('sub_happy', 'active'),
 	})
 
-	const result = await linkStripeCustomerFromCheckoutSession({
-		env: createBillingEnv(),
-		user,
-		sessionId: 'cs_happy',
-		now,
-	})
+	const result = await runEdge(
+		linkStripeCustomerFromCheckoutSession({
+			env: createBillingEnv(),
+			user,
+			sessionId: 'cs_happy',
+			now,
+		}),
+	)
 	expect(result).toEqual({
 		stripePlan: 'pro',
 		creditsEligible: true,
@@ -254,11 +259,13 @@ test('checkout linking surfaces Stripe failure when its retry alarm cannot be ar
 	})
 
 	await expect(
-		linkStripeCustomerFromCheckoutSession({
-			env: billingEnv,
-			user,
-			sessionId: 'cs_no_backstop',
-		}),
+		runEdge(
+			linkStripeCustomerFromCheckoutSession({
+				env: billingEnv,
+				user,
+				sessionId: 'cs_no_backstop',
+			}),
+		),
 	).rejects.toBeInstanceOf(StripeApiError)
 	expect(schedule).toHaveBeenCalledTimes(1)
 	expect(consoleError).toHaveBeenCalledWith(
@@ -323,11 +330,13 @@ test('linkStripeCustomerFromCheckoutSession rejects unsafe checkout links withou
 		})
 		expect(
 			await billingLinkErrorCode(
-				linkStripeCustomerFromCheckoutSession({
-					env: createBillingEnv(),
-					user,
-					sessionId,
-				}),
+				runEdge(
+					linkStripeCustomerFromCheckoutSession({
+						env: createBillingEnv(),
+						user,
+						sessionId,
+					}),
+				),
 			),
 		).toBe(code)
 		expect(await readUser(user.id, 'stripe_customer_id, stripe_plan')).toEqual(
@@ -385,17 +394,19 @@ test('checkout linking assigns the Discord Pro role when Discord is connected', 
 		return jsonResponse({ error: 'unexpected path' }, 500)
 	})
 
-	const result = await linkStripeCustomerFromCheckoutSession({
-		env: createBillingEnv({
-			DISCORD_BOT_TOKEN: 'bot-token-test',
-			DISCORD_GUILD_ID: '111111111111111111',
-			DISCORD_MEMBER_ROLE_ID: '222222222222222222',
-			DISCORD_STANDARD_ROLE_ID: '444444444444444444',
-			DISCORD_PRO_ROLE_ID: '555555555555555555',
+	const result = await runEdge(
+		linkStripeCustomerFromCheckoutSession({
+			env: createBillingEnv({
+				DISCORD_BOT_TOKEN: 'bot-token-test',
+				DISCORD_GUILD_ID: '111111111111111111',
+				DISCORD_MEMBER_ROLE_ID: '222222222222222222',
+				DISCORD_STANDARD_ROLE_ID: '444444444444444444',
+				DISCORD_PRO_ROLE_ID: '555555555555555555',
+			}),
+			user,
+			sessionId: 'cs_discord_pro',
 		}),
-		user,
-		sessionId: 'cs_discord_pro',
-	})
+	)
 	expect(result.stripePlan).toBe('pro')
 	await vi.waitFor(() => {
 		expect(discordCalls).toHaveLength(3)
@@ -549,7 +560,9 @@ test('team checkout links Stripe customer onto the team org, not the member pers
 		.bind(teamOrgId, member.stableUserId, now.toISOString())
 		.run()
 
-	const orgLinkReference = await createBillingLinkReference(env, teamOrgId)
+	const orgLinkReference = await runEdge(
+		createBillingLinkReference(env, teamOrgId),
+	)
 	using _fetch = stubStripeFetch({
 		checkout: {
 			id: 'cs_team_org',
@@ -559,12 +572,14 @@ test('team checkout links Stripe customer onto the team org, not the member pers
 		subscriptions: subscriptionList('sub_team_org', 'active'),
 	})
 
-	const result = await linkStripeCustomerFromCheckoutSessionForOrg({
-		env: createBillingEnv(),
-		orgId: ownerIdFromStored(teamOrgId),
-		sessionId: 'cs_team_org',
-		now,
-	})
+	const result = await runEdge(
+		linkStripeCustomerFromCheckoutSessionForOrg({
+			env: createBillingEnv(),
+			orgId: ownerIdFromStored(teamOrgId),
+			sessionId: 'cs_team_org',
+			now,
+		}),
+	)
 	expect(result.stripePlan).toBe('pro')
 
 	const org = await env.APP_DB.prepare(
@@ -607,12 +622,14 @@ test('refreshStripePlanForOrg rejects a different Stripe customer before forgive
 		subscriptions: subscriptionList('sub_other', 'active'),
 	})
 	await expect(
-		refreshStripePlanForOrg({
-			env: createBillingEnv(),
-			orgId: ownerIdFromStored(teamOrgId),
-			customerId: 'cus_other',
-			now,
-		}),
+		runEdge(
+			refreshStripePlanForOrg({
+				env: createBillingEnv(),
+				orgId: ownerIdFromStored(teamOrgId),
+				customerId: 'cus_other',
+				now,
+			}),
+		),
 	).rejects.toThrow(/Stripe customer mismatch/)
 	const org = await env.APP_DB.prepare(
 		`SELECT stripe_customer_id, stripe_plan FROM orgs WHERE id = ?`,
@@ -647,12 +664,14 @@ test('refreshStripePlanForOrg defers until the org has a linked Stripe customer'
 		subscriptions: subscriptionList('sub_unlinked', 'active'),
 	})
 	await expect(
-		refreshStripePlanForOrg({
-			env: createBillingEnv(),
-			orgId: ownerIdFromStored(teamOrgId),
-			customerId: 'cus_unlinked',
-			now,
-		}),
+		runEdge(
+			refreshStripePlanForOrg({
+				env: createBillingEnv(),
+				orgId: ownerIdFromStored(teamOrgId),
+				customerId: 'cus_unlinked',
+				now,
+			}),
+		),
 	).rejects.toThrow(/no Stripe customer linked yet/)
 	const org = await env.APP_DB.prepare(
 		`SELECT stripe_customer_id, stripe_plan FROM orgs WHERE id = ?`,
@@ -689,7 +708,9 @@ test('checkout link replay skips Stripe subscription refresh when already linked
 	)
 		.bind(teamOrgId, member.stableUserId, now.toISOString())
 		.run()
-	const orgLinkReference = await createBillingLinkReference(env, teamOrgId)
+	const orgLinkReference = await runEdge(
+		createBillingLinkReference(env, teamOrgId),
+	)
 	let subscriptionListCalls = 0
 	using _fetch = stubFetch((url, init) => {
 		if (url.includes('/v1/checkout/sessions/')) {
@@ -713,21 +734,25 @@ test('checkout link replay skips Stripe subscription refresh when already linked
 		return jsonResponse({ error: 'unexpected stripe path' }, 500)
 	})
 
-	const first = await linkStripeCustomerFromCheckoutSessionForOrg({
-		env: createBillingEnv(),
-		orgId: ownerIdFromStored(teamOrgId),
-		sessionId: 'cs_replay',
-		now,
-	})
+	const first = await runEdge(
+		linkStripeCustomerFromCheckoutSessionForOrg({
+			env: createBillingEnv(),
+			orgId: ownerIdFromStored(teamOrgId),
+			sessionId: 'cs_replay',
+			now,
+		}),
+	)
 	expect(first.stripePlan).toBe('pro')
 	expect(subscriptionListCalls).toBe(1)
 
-	const second = await linkStripeCustomerFromCheckoutSessionForOrg({
-		env: createBillingEnv(),
-		orgId: ownerIdFromStored(teamOrgId),
-		sessionId: 'cs_replay',
-		now: new Date(now.getTime() + 1000),
-	})
+	const second = await runEdge(
+		linkStripeCustomerFromCheckoutSessionForOrg({
+			env: createBillingEnv(),
+			orgId: ownerIdFromStored(teamOrgId),
+			sessionId: 'cs_replay',
+			now: new Date(now.getTime() + 1000),
+		}),
+	)
 	expect(second.stripePlan).toBe('pro')
 	expect(second.creditsEligible).toBe(true)
 	// Webhook-then-success: second pass must not list subscriptions again.
@@ -740,12 +765,14 @@ test('checkout link replay skips Stripe subscription refresh when already linked
 	)
 		.bind(new Date(now.getTime() - 60 * 60 * 1000).toISOString(), teamOrgId)
 		.run()
-	const third = await linkStripeCustomerFromCheckoutSessionForOrg({
-		env: createBillingEnv(),
-		orgId: ownerIdFromStored(teamOrgId),
-		sessionId: 'cs_replay',
-		now: new Date(now.getTime() + 2000),
-	})
+	const third = await runEdge(
+		linkStripeCustomerFromCheckoutSessionForOrg({
+			env: createBillingEnv(),
+			orgId: ownerIdFromStored(teamOrgId),
+			sessionId: 'cs_replay',
+			now: new Date(now.getTime() + 2000),
+		}),
+	)
 	expect(third.stripePlan).toBe('pro')
 	expect(subscriptionListCalls).toBe(2)
 })
@@ -776,7 +803,9 @@ test('a completed checkout with promo metadata records the claim for that person
 	)
 		.bind(member.stableUserId, now.toISOString(), now.toISOString())
 		.run()
-	const orgLinkReference = await createBillingLinkReference(env, teamOrgId)
+	const orgLinkReference = await runEdge(
+		createBillingLinkReference(env, teamOrgId),
+	)
 	// The org has no members, so the background plan-upgrade email finds no
 	// billing recipients and warns.
 	consoleWarn.mockImplementation(() => {})
@@ -794,19 +823,23 @@ test('a completed checkout with promo metadata records the claim for that person
 		subscriptions: subscriptionList('sub_promo_org', 'active'),
 	})
 
-	await linkStripeCustomerFromCheckoutSessionForOrg({
-		env: createBillingEnv(),
-		orgId: ownerIdFromStored(teamOrgId),
-		sessionId: 'cs_promo_org',
-		now,
-	})
+	await runEdge(
+		linkStripeCustomerFromCheckoutSessionForOrg({
+			env: createBillingEnv(),
+			orgId: ownerIdFromStored(teamOrgId),
+			sessionId: 'cs_promo_org',
+			now,
+		}),
+	)
 	// A replay of the same link (success URL + webhook) keeps the first claim.
-	await linkStripeCustomerFromCheckoutSessionForOrg({
-		env: createBillingEnv(),
-		orgId: ownerIdFromStored(teamOrgId),
-		sessionId: 'cs_promo_org',
-		now: new Date(now.getTime() + 1000),
-	})
+	await runEdge(
+		linkStripeCustomerFromCheckoutSessionForOrg({
+			env: createBillingEnv(),
+			orgId: ownerIdFromStored(teamOrgId),
+			sessionId: 'cs_promo_org',
+			now: new Date(now.getTime() + 1000),
+		}),
+	)
 
 	const claims = await env.APP_DB.prepare(
 		`SELECT user_id, claim_key, promotion_code_id, org_id, status, checkout_session_id, claimed_at

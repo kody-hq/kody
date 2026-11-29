@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	createBillingLinkReference,
 	isBillingConfigured,
@@ -44,19 +46,21 @@ export function creditTopUpSuccessUrl(creditsUrl: string): string {
 	return `${url.toString()}&session_id={CHECKOUT_SESSION_ID}`
 }
 
-export async function startCreditTopUpCheckout(input: {
+export const startCreditTopUpCheckout = Effect.fn(
+	'credit-top-ups.startCreditTopUpCheckout',
+)(function* (input: {
 	env: Env
 	/** `orgs.id` whose wallet the top-up credits. */
 	orgId: string
 	stripeCustomerId: string
 	amountCents: number
 	creditsUrl: string
-}): Promise<{ url: string }> {
-	const clientReferenceId = await createBillingLinkReference(
+}): Effect.fn.Return<{ url: string }, unknown> {
+	const clientReferenceId = yield* createBillingLinkReference(
 		input.env,
 		input.orgId,
 	)
-	const session = await createCreditTopUpCheckoutSession(input.env, {
+	const session = yield* createCreditTopUpCheckoutSession(input.env, {
 		customerId: input.stripeCustomerId,
 		amountCents: input.amountCents,
 		clientReferenceId,
@@ -68,7 +72,7 @@ export async function startCreditTopUpCheckout(input: {
 		},
 	})
 	return { url: session.url }
-}
+})
 
 /**
  * Wallet org for a top-up stamped with `stampedId`: the org id itself when
@@ -79,23 +83,27 @@ export async function startCreditTopUpCheckout(input: {
  * them — a Stripe return during delete must not refill a wallet about to
  * vanish.
  */
-async function resolveCreditTopUpOrgId(
+const resolveCreditTopUpOrgId = Effect.fn(
+	'credit-top-ups.resolveCreditTopUpOrgId',
+)(function* (
 	db: D1Database,
 	stampedId: string,
-): Promise<string | null> {
-	const org = await db
-		.prepare(
-			`SELECT id FROM orgs
+): Effect.fn.Return<string | null, unknown> {
+	const org = yield* d1('credit-top-ups.resolveCreditTopUpOrgId.first', () =>
+		db
+			.prepare(
+				`SELECT id FROM orgs
 			 WHERE id = CASE
 				WHEN EXISTS (SELECT 1 FROM orgs WHERE id = ?1) THEN ?1
 				ELSE (SELECT NULLIF(TRIM(personal_org_id), '') FROM users
 				 WHERE stable_user_id = ?1${andLiveDeletedAtSql()})
 			 END AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-		)
-		.bind(stampedId)
-		.first<{ id: string }>()
+			)
+			.bind(stampedId)
+			.first<{ id: string }>(),
+	)
 	return org?.id ?? null
-}
+})
 
 /**
  * Credit a completed top-up Checkout Session. Shared by the success
@@ -104,20 +112,24 @@ async function resolveCreditTopUpOrgId(
  * `amount_total`, never client input; `client_reference_id` must match the
  * owning user's signed billing reference.
  */
-export async function applyCreditTopUpFromCheckoutSession(input: {
+export const applyCreditTopUpFromCheckoutSession = Effect.fn(
+	'credit-top-ups.applyCreditTopUpFromCheckoutSession',
+)(function* (input: {
 	env: Env
 	sessionId: string
 	/** Org the signed-in caller is completing for; the session must credit it. */
 	expectedOrgId?: string
 	now: Date
-}): Promise<CreditTopUpResult & { orgId: string }> {
+}): Effect.fn.Return<CreditTopUpResult & { orgId: string }, unknown> {
 	if (!isBillingConfigured(input.env)) {
-		throw new CreditTopUpError(
-			'billing_not_configured',
-			'Stripe billing is not configured on this deployment.',
+		return yield* Effect.fail(
+			new CreditTopUpError(
+				'billing_not_configured',
+				'Stripe billing is not configured on this deployment.',
+			),
 		)
 	}
-	const session = await getCreditTopUpCheckoutSession(
+	const session = yield* getCreditTopUpCheckoutSession(
 		input.env,
 		input.sessionId,
 	)
@@ -125,9 +137,11 @@ export async function applyCreditTopUpFromCheckoutSession(input: {
 		session.mode !== 'payment' ||
 		session.metadata?.[creditTopUpMetadataKey] !== '1'
 	) {
-		throw new CreditTopUpError(
-			'not_credit_top_up',
-			'That checkout session is not a credit top-up.',
+		return yield* Effect.fail(
+			new CreditTopUpError(
+				'not_credit_top_up',
+				'That checkout session is not a credit top-up.',
+			),
 		)
 	}
 	const amountCents = session.amount_total ?? 0
@@ -136,7 +150,9 @@ export async function applyCreditTopUpFromCheckoutSession(input: {
 		session.currency !== 'usd' ||
 		amountCents <= 0
 	) {
-		throw new CreditTopUpError('not_paid', 'That top-up has not been paid.')
+		return yield* Effect.fail(
+			new CreditTopUpError('not_paid', 'That top-up has not been paid.'),
+		)
 	}
 	// `client_reference_id` is the signed reference for the id checkout start
 	// stamped into metadata (the org id, or a legacy personal stable_user_id).
@@ -146,35 +162,43 @@ export async function applyCreditTopUpFromCheckoutSession(input: {
 		input.expectedOrgId ??
 		''
 	if (!stampedId) {
-		throw new CreditTopUpError(
-			'user_not_found',
-			'No Kody account matched this top-up.',
+		return yield* Effect.fail(
+			new CreditTopUpError(
+				'user_not_found',
+				'No Kody account matched this top-up.',
+			),
 		)
 	}
-	const expectedReference = await createBillingLinkReference(
+	const expectedReference = yield* createBillingLinkReference(
 		input.env,
 		stampedId,
 	)
 	if (session.client_reference_id !== expectedReference) {
-		throw new CreditTopUpError(
-			'client_reference_mismatch',
-			'This top-up does not belong to your account.',
+		return yield* Effect.fail(
+			new CreditTopUpError(
+				'client_reference_mismatch',
+				'This top-up does not belong to your account.',
+			),
 		)
 	}
-	const orgId = await resolveCreditTopUpOrgId(input.env.APP_DB, stampedId)
+	const orgId = yield* resolveCreditTopUpOrgId(input.env.APP_DB, stampedId)
 	if (!orgId) {
-		throw new CreditTopUpError(
-			'user_not_found',
-			'No Kody account matched this top-up.',
+		return yield* Effect.fail(
+			new CreditTopUpError(
+				'user_not_found',
+				'No Kody account matched this top-up.',
+			),
 		)
 	}
 	if (input.expectedOrgId !== undefined && orgId !== input.expectedOrgId) {
-		throw new CreditTopUpError(
-			'client_reference_mismatch',
-			'This top-up does not belong to your account.',
+		return yield* Effect.fail(
+			new CreditTopUpError(
+				'client_reference_mismatch',
+				'This top-up does not belong to your account.',
+			),
 		)
 	}
-	const result = await applyCreditPayment({
+	const result = yield* applyCreditPayment({
 		db: input.env.APP_DB,
 		userId: orgId,
 		kind: 'top_up',
@@ -184,4 +208,4 @@ export async function applyCreditTopUpFromCheckoutSession(input: {
 		now: input.now,
 	})
 	return { ...result, orgId }
-}
+})

@@ -1,4 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -27,11 +29,20 @@ vi.mock('#worker/billing/stripe-client.ts', async (importOriginal) => {
 	return {
 		...actual,
 		createCheckoutSession: (...args: Array<unknown>) =>
-			mocks.createCheckoutSession(...args),
+			Effect.tryPromise({
+				try: () => mocks.createCheckoutSession(...args),
+				catch: (error) => error,
+			}),
 		listSubscriptions: (...args: Array<unknown>) =>
-			mocks.listSubscriptions(...args),
+			Effect.tryPromise({
+				try: () => mocks.listSubscriptions(...args),
+				catch: (error) => error,
+			}),
 		findActivePromotionCode: (env: unknown, code: string) =>
-			mocks.findActivePromotionCode(env, code),
+			Effect.tryPromise({
+				try: () => mocks.findActivePromotionCode(env, code),
+				catch: (error) => error,
+			}),
 	}
 })
 
@@ -218,15 +229,17 @@ function openLink(
 	query: { plan?: string; interval?: string } = {},
 	now = new Date(),
 ) {
-	return evaluateCheckoutLinkForSession({
-		env,
-		person: mcpUserFor(person),
-		org: orgSlug,
-		plan: query.plan ?? 'pro',
-		interval: query.interval ?? 'month',
-		baseUrl: 'https://kody.codes',
-		now,
-	})
+	return runEdge(
+		evaluateCheckoutLinkForSession({
+			env,
+			person: mcpUserFor(person),
+			org: orgSlug,
+			plan: query.plan ?? 'pro',
+			interval: query.interval ?? 'month',
+			baseUrl: 'https://kody.codes',
+			now,
+		}),
+	)
 }
 
 /** The person presses "Continue to Stripe" on the link page. */

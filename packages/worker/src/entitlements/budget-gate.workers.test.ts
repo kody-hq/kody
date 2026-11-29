@@ -326,7 +326,7 @@ test('recordOrgBudgetSpend skips past-month debits without resetting live MTD', 
 test('syncOrgBudgetSpendFromCreditLedger recovers MTD from ledger and weights overage only', async () => {
 	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
 	await ensureOrgsTestSchema(env.APP_DB)
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	await env.APP_DB.prepare(
 		`CREATE TABLE IF NOT EXISTS usage_attribution_daily (
 			user_id TEXT NOT NULL,

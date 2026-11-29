@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	countLiveSeats,
 	effectiveFreeOrgSql,
@@ -29,20 +36,28 @@ function parseQuantity(value: unknown): number | null {
 		: null
 }
 
-export async function buildSeatQuantityReport(input: SeatQuantityReportInput) {
+export const buildSeatQuantityReport = Effect.fn(
+	'seat-quantity-report.buildSeatQuantityReport',
+)(function* (input: SeatQuantityReportInput) {
 	if (input.checkStripe && !input.env.STRIPE_SECRET_KEY?.trim()) {
-		throw new McpCallerError('Stripe is not configured in this environment.')
+		return yield* Effect.fail(
+			new McpCallerError('Stripe is not configured in this environment.'),
+		)
 	}
 	const since = new Date(input.since).toISOString()
 	const auditDb = auditDatabaseFromEnvOrThrow(input.env)
-	const auditRows = await auditDb
-		.prepare(
-			`SELECT org_id, details_json
+	const auditRows = yield* d1(
+		'seat-quantity-report.buildSeatQuantityReport.all',
+		() =>
+			auditDb
+				.prepare(
+					`SELECT org_id, details_json
 			 FROM org_audit_events
 			 WHERE action = ? AND created_at >= ?`,
-		)
-		.bind(billingSeatQuantitySyncedAction, since)
-		.all<{ org_id: string; details_json: string | null }>()
+				)
+				.bind(billingSeatQuantitySyncedAction, since)
+				.all<{ org_id: string; details_json: string | null }>(),
+	)
 	const orgs = new Set<string>()
 	const changes = new Map<
 		string,
@@ -50,12 +65,15 @@ export async function buildSeatQuantityReport(input: SeatQuantityReportInput) {
 	>()
 	for (const row of auditRows.results ?? []) {
 		orgs.add(row.org_id)
-		let details: unknown
-		try {
-			details = row.details_json ? JSON.parse(row.details_json) : null
-		} catch {
-			continue
-		}
+		const attempt = yield* Effect.result(
+			Effect.try({
+				try: () =>
+					row.details_json ? (JSON.parse(row.details_json) as unknown) : null,
+				catch: (error) => error,
+			}),
+		)
+		if (attempt._tag === 'Failure') continue
+		const details = attempt.success
 		if (!details || typeof details !== 'object') continue
 		const previousQuantity = parseQuantity(
 			(details as Record<string, unknown>).previousQuantity,
@@ -112,23 +130,27 @@ export async function buildSeatQuantityReport(input: SeatQuantityReportInput) {
 	}
 	if (!input.checkStripe) return output
 
-	const rows = await input.db
-		.prepare(
-			`SELECT id, plan, stripe_plan, stripe_customer_id
+	const rows = yield* d1(
+		'seat-quantity-report.buildSeatQuantityReport.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id, plan, stripe_plan, stripe_customer_id
 			 FROM orgs o
 			 WHERE o.deleted_at IS NULL
 			   AND o.stripe_customer_id IS NOT NULL
 			   AND NOT ${effectiveFreeOrgSql('o')}
 			 ORDER BY o.id
 			 LIMIT ? OFFSET ?`,
-		)
-		.bind(input.limit + 1, input.offset)
-		.all<{
-			id: string
-			plan: string
-			stripe_plan: string | null
-			stripe_customer_id: string
-		}>()
+				)
+				.bind(input.limit + 1, input.offset)
+				.all<{
+					id: string
+					plan: string
+					stripe_plan: string | null
+					stripe_customer_id: string
+				}>(),
+	)
 	const page = rows.results ?? []
 	const hasNext = page.length > input.limit
 	const mismatches = new Map<
@@ -143,25 +165,39 @@ export async function buildSeatQuantityReport(input: SeatQuantityReportInput) {
 			skipped += 1
 			continue
 		}
-		let selected: ReturnType<typeof selectPurchasableSeatSubscription> = null
-		try {
-			selected = selectPurchasableSeatSubscription(
-				input.env,
-				await listSubscriptions(input.env, row.stripe_customer_id),
-			)
-		} catch (error) {
+		const attempt = yield* Effect.result(
+			listSubscriptions(input.env, row.stripe_customer_id).pipe(
+				Effect.map((subscriptions) =>
+					selectPurchasableSeatSubscription(input.env, subscriptions),
+				),
+				Effect.catchDefect((defect) => Effect.fail(defect)),
+			),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
 			skipped += 1
 			console.warn('seat-quantity-report-stripe-lookup-failed', {
 				error: error instanceof Error ? error.name : 'UnknownError',
 			})
 			continue
 		}
+		const selected = attempt.success
 		if (!selected) {
 			skipped += 1
 			continue
 		}
 		const stripeQuantity = selected.seatQuantity
-		const liveSeats = Math.max(1, await countLiveSeats(input.db, row.id))
+		const liveSeats = Math.max(
+			1,
+			yield* legacy(
+				'seat-quantity-report.buildSeatQuantityReport.countLiveSeats',
+				() => countLiveSeats(input.db, row.id),
+			),
+		)
 		checked += 1
 		if (stripeQuantity === liveSeats) {
 			matching += 1
@@ -185,4 +221,4 @@ export async function buildSeatQuantityReport(input: SeatQuantityReportInput) {
 		nextOffset: hasNext ? input.offset + input.limit : null,
 	}
 	return output
-}
+})

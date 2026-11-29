@@ -1,3 +1,12 @@
+// effect-edge: Billing callbacks and waitUntil require Promises
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { decideCreditAutoRefill } from '#universal/credits.ts'
 import { isBillingConfigured } from './billing-config.ts'
@@ -47,18 +56,24 @@ export function buildCreditAutoRefillIdempotencyKey(input: {
 	return `kody-credit-auto-refill:${input.userId}:${input.month}:${input.refillNumber}`
 }
 
-async function creditLedgerHasStripeReference(
+const creditLedgerHasStripeReference = Effect.fn(
+	'credit-auto-refill.creditLedgerHasStripeReference',
+)(function* (
 	db: D1Database,
 	stripeReference: string,
-): Promise<boolean> {
-	const row = await db
-		.prepare(
-			`SELECT 1 AS ok FROM credit_ledger_entries WHERE stripe_reference = ? LIMIT 1`,
-		)
-		.bind(stripeReference)
-		.first()
+): Effect.fn.Return<boolean, unknown> {
+	const row = yield* d1(
+		'credit-auto-refill.creditLedgerHasStripeReference.first',
+		() =>
+			db
+				.prepare(
+					`SELECT 1 AS ok FROM credit_ledger_entries WHERE stripe_reference = ? LIMIT 1`,
+				)
+				.bind(stripeReference)
+				.first(),
+	)
 	return row != null
-}
+})
 
 function isSucceededAutoRefillPaymentIntentForOrg(
 	intent: Pick<StripePaymentIntentListItem, 'status' | 'currency' | 'metadata'>,
@@ -76,13 +91,15 @@ function isSucceededAutoRefillPaymentIntentForOrg(
  * (pre-existing wallet behavior); prefer healing the paid intent over leaving
  * it uncredited.
  */
-async function findUnledgeredSucceededAutoRefillPaymentIntent(input: {
+const findUnledgeredSucceededAutoRefillPaymentIntent = Effect.fn(
+	'credit-auto-refill.findUnledgeredSucceededAutoRefillPaymentIntent',
+)(function* (input: {
 	env: Env
 	db: D1Database
 	customerId: string
 	orgId: string
-}): Promise<StripePaymentIntent | null> {
-	const intents = await listPaymentIntentsForCustomer(
+}): Effect.fn.Return<StripePaymentIntent | null, unknown> {
+	const intents = yield* listPaymentIntentsForCustomer(
 		input.env,
 		input.customerId,
 	)
@@ -90,47 +107,63 @@ async function findUnledgeredSucceededAutoRefillPaymentIntent(input: {
 		if (!isSucceededAutoRefillPaymentIntentForOrg(intent, input.orgId)) {
 			continue
 		}
-		if (await creditLedgerHasStripeReference(input.db, intent.id)) continue
+		if (yield* creditLedgerHasStripeReference(input.db, intent.id)) continue
 		return intent
 	}
 	return null
-}
+})
 
-async function tryFindUnledgeredSucceededAutoRefillPaymentIntent(input: {
+const tryFindUnledgeredSucceededAutoRefillPaymentIntent = Effect.fn(
+	'credit-auto-refill.tryFindUnledgeredSucceededAutoRefillPaymentIntent',
+)(function* (input: {
 	env: Env
 	db: D1Database
 	customerId: string
 	orgId: string
-}): Promise<StripePaymentIntent | null> {
-	try {
-		return await findUnledgeredSucceededAutoRefillPaymentIntent(input)
-	} catch (error) {
-		if (!(error instanceof StripeApiError)) throw error
-		console.warn('credit_auto_refill_list_reconcile_failed', {
-			status: error.status,
-			code: error.code,
-		})
-		return null
-	}
-}
+}): Effect.fn.Return<StripePaymentIntent | null, unknown> {
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				return yield* findUnledgeredSucceededAutoRefillPaymentIntent(input)
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
 
-async function applySucceededAutoRefillPaymentIntent(input: {
+			if (!(error instanceof StripeApiError)) return yield* Effect.fail(error)
+			console.warn('credit_auto_refill_list_reconcile_failed', {
+				status: error.status,
+				code: error.code,
+			})
+			return null
+		} else {
+			return attempt.success
+		}
+	}
+})
+
+const applySucceededAutoRefillPaymentIntent = Effect.fn(
+	'credit-auto-refill.applySucceededAutoRefillPaymentIntent',
+)(function* (input: {
 	env: Env
 	db: D1Database
 	userId: string
 	intent: StripePaymentIntent
 	notifyAutoRefilled: boolean
 	now: Date
-}): Promise<CreditAutoRefillOutcome> {
+}): Effect.fn.Return<CreditAutoRefillOutcome, unknown> {
 	if (input.intent.status !== 'succeeded' || input.intent.currency !== 'usd') {
-		await markCreditAutoRefillFailed({
+		yield* markCreditAutoRefillFailed({
 			db: input.db,
 			userId: input.userId,
 			now: input.now,
 		})
 		return 'failed'
 	}
-	const result = await applyCreditPayment({
+	const result = yield* applyCreditPayment({
 		db: input.db,
 		userId: input.userId,
 		kind: 'auto_refill',
@@ -139,27 +172,48 @@ async function applySucceededAutoRefillPaymentIntent(input: {
 		now: input.now,
 	})
 	if (result.applied && input.notifyAutoRefilled) {
-		await sendToOrgBillingRecipients({
+		yield* sendToOrgBillingRecipients({
 			db: input.db,
 			orgId: input.userId,
-			sendOne: async (recipient) => {
-				await sendCreditAutoRefilledEmail({
-					env: input.env,
-					email: recipient.email,
-					userId: recipient.userId,
-					paymentIntentId: input.intent.id,
-					amountCents: input.intent.amount,
-					balanceMicroUsd: result.balanceMicroUsd,
-				})
-			},
-		}).catch((error: unknown) => {
-			console.warn('credit-auto-refilled-email-failed', error)
-		})
+			sendOne: (target) =>
+				runEdge(
+					Effect.fn('credit-auto-refill.sendOne')(function* (
+						recipient: typeof target,
+					) {
+						yield* legacy(
+							'credit-auto-refill.sendOne.sendCreditAutoRefilledEmail',
+							() =>
+								sendCreditAutoRefilledEmail({
+									env: input.env,
+									email: recipient.email,
+									userId: recipient.userId,
+									paymentIntentId: input.intent.id,
+									amountCents: input.intent.amount,
+									balanceMicroUsd: result.balanceMicroUsd,
+								}),
+						)
+					})(target),
+				),
+		}).pipe(
+			Effect.catch((failure) =>
+				Effect.gen(function* () {
+					yield* Effect.void
+					const error =
+						failure instanceof OutboundCallError
+							? outboundCause(failure)
+							: failure
+
+					console.warn('credit-auto-refilled-email-failed', error)
+				}),
+			),
+		)
 	}
 	return 'charged'
-}
+})
 
-async function createAutoRefillPaymentIntent(input: {
+const createAutoRefillPaymentIntent = Effect.fn(
+	'credit-auto-refill.createAutoRefillPaymentIntent',
+)(function* (input: {
 	env: Env
 	db: D1Database
 	customerId: string
@@ -168,7 +222,7 @@ async function createAutoRefillPaymentIntent(input: {
 	month: string
 	refillNumber: number
 	amountCents: number
-}): Promise<StripePaymentIntent> {
+}): Effect.fn.Return<StripePaymentIntent, unknown> {
 	const idempotencyKey = buildCreditAutoRefillIdempotencyKey({
 		userId: input.userId,
 		month: input.month,
@@ -180,7 +234,7 @@ async function createAutoRefillPaymentIntent(input: {
 		amountCents: input.amountCents,
 		description: 'Kody credits auto-refill',
 	}
-	const reconciled = await tryFindUnledgeredSucceededAutoRefillPaymentIntent({
+	const reconciled = yield* tryFindUnledgeredSucceededAutoRefillPaymentIntent({
 		env: input.env,
 		db: input.db,
 		customerId: input.customerId,
@@ -188,30 +242,45 @@ async function createAutoRefillPaymentIntent(input: {
 	})
 	if (reconciled) return reconciled
 
-	try {
-		return await createOffSessionPaymentIntent(input.env, {
-			...chargeInput,
-			idempotencyKey,
-			metadata: {
-				[creditAutoRefillMetadataKey]: '1',
-				...buildOrgBillingMetadata(input.userId),
-			},
-		})
-	} catch (error) {
-		if (!(error instanceof StripeApiError)) throw error
-		if (!isStripeIdempotencyParameterMismatchError(error)) throw error
-		// The key is already bound to an intent created with other parameters
-		// (e.g. different metadata before a deploy). Heal from the list instead.
-		const fromList = await tryFindUnledgeredSucceededAutoRefillPaymentIntent({
-			env: input.env,
-			db: input.db,
-			customerId: input.customerId,
-			orgId: input.userId,
-		})
-		if (fromList) return fromList
-		throw error
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				return yield* createOffSessionPaymentIntent(input.env, {
+					...chargeInput,
+					idempotencyKey,
+					metadata: {
+						[creditAutoRefillMetadataKey]: '1',
+						...buildOrgBillingMetadata(input.userId),
+					},
+				})
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			if (!(error instanceof StripeApiError)) return yield* Effect.fail(error)
+			if (!isStripeIdempotencyParameterMismatchError(error))
+				return yield* Effect.fail(error)
+			// The key is already bound to an intent created with other parameters
+			// (e.g. different metadata before a deploy). Heal from the list instead.
+			const fromList = yield* tryFindUnledgeredSucceededAutoRefillPaymentIntent(
+				{
+					env: input.env,
+					db: input.db,
+					customerId: input.customerId,
+					orgId: input.userId,
+				},
+			)
+			if (fromList) return fromList
+			return yield* Effect.fail(error)
+		} else {
+			return attempt.success
+		}
 	}
-}
+})
 
 /**
  * Charge one auto-refill when the wallet is at or under its threshold.
@@ -219,18 +288,20 @@ async function createAutoRefillPaymentIntent(input: {
  * idempotency key is per (user, month, refill number), so a retried lane
  * cannot charge the same refill twice.
  */
-export async function runCreditAutoRefill(input: {
+export const runCreditAutoRefill = Effect.fn(
+	'credit-auto-refill.runCreditAutoRefill',
+)(function* (input: {
 	env: Env
 	userId: string
 	email: string
 	stripeCustomerId: string | null
 	now: Date
-}): Promise<CreditAutoRefillOutcome> {
+}): Effect.fn.Return<CreditAutoRefillOutcome, unknown> {
 	const db = input.env.APP_DB
 	const month = utcMonthKey(input.now)
-	const wallet = await readCreditWallet(db, input.userId)
+	const wallet = yield* readCreditWallet(db, input.userId)
 	if (!wallet.autoRefill.enabled) return 'skipped'
-	const refilledThisMonthCents = await sumCreditAutoRefillCents({
+	const refilledThisMonthCents = yield* sumCreditAutoRefillCents({
 		db,
 		userId: input.userId,
 		month,
@@ -249,64 +320,97 @@ export async function runCreditAutoRefill(input: {
 			return 'skipped'
 		case 'cap_reached':
 			if (wallet.notify.monthlyCap) {
-				await sendToOrgBillingRecipients({
+				yield* sendToOrgBillingRecipients({
 					db,
 					orgId: input.userId,
-					sendOne: async (recipient) => {
-						await sendCreditMonthlyCapEmail({
-							env: input.env,
-							email: recipient.email,
-							userId: recipient.userId,
-							month,
-						})
-					},
-				}).catch((error: unknown) => {
-					console.warn('credit-monthly-cap-email-failed', error)
-				})
+					sendOne: (target) =>
+						runEdge(
+							Effect.fn('credit-auto-refill.sendOne')(function* (
+								recipient: typeof target,
+							) {
+								yield* legacy(
+									'credit-auto-refill.sendOne.sendCreditMonthlyCapEmail',
+									() =>
+										sendCreditMonthlyCapEmail({
+											env: input.env,
+											email: recipient.email,
+											userId: recipient.userId,
+											month,
+										}),
+								)
+							})(target),
+						),
+				}).pipe(
+					Effect.catch((failure) =>
+						Effect.gen(function* () {
+							yield* Effect.void
+							const error =
+								failure instanceof OutboundCallError
+									? outboundCause(failure)
+									: failure
+
+							console.warn('credit-monthly-cap-email-failed', error)
+						}),
+					),
+				)
 			}
 			return 'cap_reached'
 		case 'charge':
 			break
 		default: {
 			const exhaustive: never = decision
-			throw new Error(`Unknown auto-refill decision: ${String(exhaustive)}`)
+			return yield* Effect.fail(
+				new Error(`Unknown auto-refill decision: ${String(exhaustive)}`),
+			)
 		}
 	}
 	if (!isBillingConfigured(input.env) || !customerId) return 'skipped'
 	const paymentMethodId = wallet.autoRefillPaymentMethodId
 	if (!paymentMethodId) return 'skipped'
 	const refillNumber =
-		(await countCreditAutoRefills({ db, userId: input.userId, month })) + 1
-	try {
-		const intent = await createAutoRefillPaymentIntent({
-			env: input.env,
-			db,
-			customerId,
-			paymentMethodId,
-			userId: input.userId,
-			month,
-			refillNumber,
-			amountCents: decision.amountCents,
-		})
-		return await applySucceededAutoRefillPaymentIntent({
-			env: input.env,
-			db,
-			userId: input.userId,
-			intent,
-			notifyAutoRefilled: wallet.notify.autoRefilled,
-			now: input.now,
-		})
-	} catch (error) {
-		if (!(error instanceof StripeApiError)) throw error
-		console.error('credit_auto_refill_failed', {
-			status: error.status,
-			code: error.code,
-		})
-		await markCreditAutoRefillFailed({
-			db,
-			userId: input.userId,
-			now: input.now,
-		})
-		return 'failed'
+		(yield* countCreditAutoRefills({ db, userId: input.userId, month })) + 1
+	{
+		const attempt = yield* Effect.result(
+			Effect.gen(function* () {
+				const intent = yield* createAutoRefillPaymentIntent({
+					env: input.env,
+					db,
+					customerId,
+					paymentMethodId,
+					userId: input.userId,
+					month,
+					refillNumber,
+					amountCents: decision.amountCents,
+				})
+				return yield* applySucceededAutoRefillPaymentIntent({
+					env: input.env,
+					db,
+					userId: input.userId,
+					intent,
+					notifyAutoRefilled: wallet.notify.autoRefilled,
+					now: input.now,
+				})
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt._tag === 'Failure') {
+			const error =
+				attempt.failure instanceof OutboundCallError
+					? outboundCause(attempt.failure)
+					: attempt.failure
+
+			if (!(error instanceof StripeApiError)) return yield* Effect.fail(error)
+			console.error('credit_auto_refill_failed', {
+				status: error.status,
+				code: error.code,
+			})
+			yield* markCreditAutoRefillFailed({
+				db,
+				userId: input.userId,
+				now: input.now,
+			})
+			return 'failed'
+		} else {
+			return attempt.success
+		}
 	}
-}
+})

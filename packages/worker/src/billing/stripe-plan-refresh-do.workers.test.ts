@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi, type Mock } from 'vitest'
 import { env, runInDurableObject } from 'cloudflare:test'
 import { consoleError } from '#worker/test-support/console-spies.ts'
@@ -18,7 +19,7 @@ function stubFetch<T extends Mock>(fetchMock: T) {
 }
 
 async function seedStripeRefreshUser(prefix: string, stripeCustomerId: string) {
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	const email = `${prefix}-${crypto.randomUUID()}@example.com`
 	const userId = testStableUserIdFromEmail(email)
 	const username = `${prefix}-${crypto.randomUUID().slice(0, 8)}`
@@ -63,11 +64,13 @@ test('plan-relevant activity arms a per-user alarm that refreshes Stripe once', 
 
 	const scheduledBetween = Date.now()
 	await expect(
-		scheduleStripePlanRefreshBackstop({
-			env,
-			userId: ownerIdFromStored(userId),
-			now,
-		}),
+		runEdge(
+			scheduleStripePlanRefreshBackstop({
+				env,
+				userId: ownerIdFromStored(userId),
+				now,
+			}),
+		),
 	).resolves.toBe(true)
 	const alarmAt = await readAlarm()
 	expect(alarmAt).toBeTypeOf('number')
@@ -115,10 +118,12 @@ test('refresh failures re-arm, while account deletion prevents re-arming after p
 		'stripe-alarm-retry',
 		'cus_alarm_retry',
 	)
-	await scheduleStripePlanRefreshBackstop({
-		env,
-		userId: ownerIdFromStored(userId),
-	})
+	await runEdge(
+		scheduleStripePlanRefreshBackstop({
+			env,
+			userId: ownerIdFromStored(userId),
+		}),
+	)
 	consoleError.mockImplementation(() => {})
 	using _fetch = stubFetch(
 		vi.fn(async () => Response.json({ error: 'stripe down' }, { status: 500 })),
@@ -141,10 +146,12 @@ test('refresh failures re-arm, while account deletion prevents re-arming after p
 		.bind(new Date().toISOString(), userId)
 		.run()
 	await expect(
-		scheduleStripePlanRefreshBackstop({
-			env,
-			userId: ownerIdFromStored(userId),
-		}),
+		runEdge(
+			scheduleStripePlanRefreshBackstop({
+				env,
+				userId: ownerIdFromStored(userId),
+			}),
+		),
 	).resolves.toBe(false)
 	expect(await readAlarm()).toBeNull()
 })

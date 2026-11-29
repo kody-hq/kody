@@ -2373,15 +2373,11 @@ const assertWithinPastIncludeCredits = Effect.fn(
 		const usage = yield* cachedMonthlyComputeUsage.getOrCreate(
 			input.db,
 			`${input.userId}\n${month}`,
-			legacy(
-				'service.assertWithinPastIncludeCredits.readMonthlyComputeUsage',
-				() =>
-					readMonthlyComputeUsage({
-						db: input.db,
-						stableUserId: input.userId,
-						month,
-					}),
-			),
+			readMonthlyComputeUsage({
+				db: input.db,
+				stableUserId: input.userId,
+				month,
+			}),
 		)
 		const stop = resolvePastIncludeStop({
 			plan: input.entitlement.plan,

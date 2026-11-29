@@ -38,7 +38,7 @@ const actorUserId = 'person-1'
 
 async function seedOrg(label: string) {
 	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	const email = `${label}-${crypto.randomUUID()}@example.com`
 	const stableUserId = testStableUserIdFromEmail(email)
 	const username = `${label}-${crypto.randomUUID().slice(0, 8)}`
