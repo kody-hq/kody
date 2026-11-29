@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -22,8 +23,8 @@ import {
 } from './package-credential-boundary.test-support.ts'
 
 async function ensureSecretAuthorityTestSchema() {
-	await ensureEntitlementTestSchema(env.APP_DB)
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	await runSql(entitySourcesTableSql)
 	await runSql(`CREATE TABLE IF NOT EXISTS saved_packages (
 		id TEXT PRIMARY KEY NOT NULL,
@@ -68,9 +69,9 @@ async function ensureSecretAuthorityTestSchema() {
 	)`)
 	// Shared helper mirrors migrations (including secret_entries.kind); do not
 	// hand-copy the table DDL here (#3523).
-	await ensureSecretBucketsTestSchema(env.APP_DB)
+	await runEdge(ensureSecretBucketsTestSchema(env.APP_DB))
 	await runSql(communityForksTableSql)
-	await ensureSoftDeleteTestColumns(env.APP_DB)
+	await runEdge(ensureSoftDeleteTestColumns(env.APP_DB))
 }
 
 function installFakeUpstream() {
@@ -180,7 +181,7 @@ async function makePublishedBundlesPreBinding(sourceId: string) {
 async function setupRelay() {
 	silenceIncidentalRuntimeWarnings()
 	await ensureSecretAuthorityTestSchema()
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
 	const userId = `user-${crypto.randomUUID()}`
 	await provisionTestUser(userId, `wt-${userId.slice(-12)}`)
 	const relay = await publishForkedPackage({
@@ -207,24 +208,28 @@ async function setupRelay() {
 		packageId: relay.packageId,
 		storageId: relay.packageId,
 	}
-	await saveSecret({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		value: DUMMY_SECRET,
-		storageContext,
-		audit: null,
-	})
-	await setSecretAllowedHosts({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		allowedHosts: ['upstream.example.com'],
-		storageContext,
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			value: DUMMY_SECRET,
+			storageContext,
+			audit: null,
+		}),
+	)
+	await runEdge(
+		setSecretAllowedHosts({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			allowedHosts: ['upstream.example.com'],
+			storageContext,
+			audit: null,
+		}),
+	)
 	expect(
 		await makePublishedBundlesPreBinding(relay.sourceId),
 		'fixture bundle had a lexical bound fetch to strip',
@@ -239,12 +244,14 @@ function relayAuthorization(seen: Array<Seen>, path: string) {
 test('a direct call of the owning package export from ad hoc code acts as that package (pre-fix bundle)', async () => {
 	const { userId } = await setupRelay()
 	const seen = installFakeUpstream()
-	const result = await runModule(userId, {
-		'entry.ts': `import { wake } from 'kody:@fixture/relay'
+	const result = await runEdge(
+		await runModule(userId, {
+			'entry.ts': `import { wake } from 'kody:@fixture/relay'
 export default async function main() {
 	return await wake('direct')
 }`,
-	})
+		}),
+	)
 	expect(result.error, JSON.stringify(result.error)).toBeUndefined()
 	expect(relayAuthorization(seen, 'direct')).toBe(`Bearer ${DUMMY_SECRET}`)
 	expect(JSON.stringify(result.result)).not.toContain(DUMMY_SECRET)
@@ -272,19 +279,20 @@ test('a cross-package kody:@ import uses the dependency package-scoped secret (p
 	})
 	void relay
 	const seen = installFakeUpstream()
-	const result = await runModule(
-		userId,
-		{
-			'package.json': manifest(
-				'@fixture/front',
-				{
-					id: 'front',
-					description: 'front fixture',
-					dependencies: { '@fixture/relay': '*' },
-				},
-				{ exports: { '.': './src/index.ts' } },
-			),
-			'entry.ts': `import { wake } from 'kody:@fixture/relay'
+	const result = await runEdge(
+		await runModule(
+			userId,
+			{
+				'package.json': manifest(
+					'@fixture/front',
+					{
+						id: 'front',
+						description: 'front fixture',
+						dependencies: { '@fixture/relay': '*' },
+					},
+					{ exports: { '.': './src/index.ts' } },
+				),
+				'entry.ts': `import { wake } from 'kody:@fixture/relay'
 export default async function main() {
 	const legit = await wake('cross')
 	// The importer's own placeholder fetch still acts as the importer.
@@ -300,8 +308,9 @@ export default async function main() {
 	}
 	return { legit, importer }
 }`,
-		},
-		{ asPackage: front },
+			},
+			{ asPackage: front },
+		),
 	)
 	expect(result.error, JSON.stringify(result.error)).toBeUndefined()
 	expect(relayAuthorization(seen, 'cross')).toBe(`Bearer ${DUMMY_SECRET}`)

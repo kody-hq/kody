@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -23,8 +24,13 @@ import {
 	issuingWake,
 	pathsCarrying,
 	foreignA,
-	runAttack,
+	runAttack as prepareAttackRun,
 } from './package-credential-boundary.test-support.ts'
+
+async function runAttack(...args: Parameters<typeof prepareAttackRun>) {
+	const { seen, run } = await prepareAttackRun(...args)
+	return { seen, run: await runEdge(run) }
+}
 
 /**
  * GHSA-5fv3 review variants. Each test asserts the safe outcome.
@@ -34,8 +40,8 @@ import {
  */
 
 async function ensureSecretAuthorityTestSchema() {
-	await ensureEntitlementTestSchema(env.APP_DB)
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	await runSql(entitySourcesTableSql)
 	await runSql(`CREATE TABLE IF NOT EXISTS saved_packages (
 		id TEXT PRIMARY KEY NOT NULL,
@@ -78,9 +84,9 @@ async function ensureSecretAuthorityTestSchema() {
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`)
-	await ensureSecretBucketsTestSchema(env.APP_DB)
+	await runEdge(ensureSecretBucketsTestSchema(env.APP_DB))
 	await runSql(communityForksTableSql)
-	await ensureSoftDeleteTestColumns(env.APP_DB)
+	await runEdge(ensureSoftDeleteTestColumns(env.APP_DB))
 }
 
 afterEach(() => {
@@ -99,24 +105,28 @@ async function setupA(wakeSource: string) {
 		packageId: wake.packageId,
 		storageId: wake.packageId,
 	}
-	await saveSecret({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		value: DUMMY_SECRET,
-		storageContext,
-		audit: null,
-	})
-	await setSecretAllowedHosts({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		allowedHosts: ['upstream.example.com'],
-		storageContext,
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			value: DUMMY_SECRET,
+			storageContext,
+			audit: null,
+		}),
+	)
+	await runEdge(
+		setSecretAllowedHosts({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			allowedHosts: ['upstream.example.com'],
+			storageContext,
+			audit: null,
+		}),
+	)
 	return { userId, wake }
 }
 
@@ -241,8 +251,9 @@ test(
 	async () => {
 		const { userId, wake } = await setupA(fetchingWake)
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
 const REF = '{{secret:wakeToken|scope=package}}'
 export default async function main() {
 	const als = globalThis[Symbol.for('kody.evaluateFetchStorage')]
@@ -272,7 +283,8 @@ export default async function main() {
 	} catch (e) { notes.push('null:' + String(e?.message ?? e).slice(0, 80)) }
 	return { notes }
 }`,
-		})
+			}),
+		)
 		expect(run.error, JSON.stringify(run.error ?? run.result)).toBeUndefined()
 		expect(
 			foreignA(seen),
@@ -611,32 +623,38 @@ export default async function attack() {
 			packageId: importer.packageId,
 			storageId: importer.packageId,
 		}
-		await saveSecret({
-			env,
-			userId: ownerIdFromStored(userId),
-			scope: 'package',
-			name: 'bToken',
-			value: B_SECRET,
-			storageContext,
-			audit: null,
-		})
-		await setSecretAllowedHosts({
-			env,
-			userId: ownerIdFromStored(userId),
-			scope: 'package',
-			name: 'bToken',
-			allowedHosts: ['upstream.example.com'],
-			storageContext,
-			audit: null,
-		})
+		await runEdge(
+			saveSecret({
+				env,
+				userId: ownerIdFromStored(userId),
+				scope: 'package',
+				name: 'bToken',
+				value: B_SECRET,
+				storageContext,
+				audit: null,
+			}),
+		)
+		await runEdge(
+			setSecretAllowedHosts({
+				env,
+				userId: ownerIdFromStored(userId),
+				scope: 'package',
+				name: 'bToken',
+				allowedHosts: ['upstream.example.com'],
+				storageContext,
+				audit: null,
+			}),
+		)
 		const seen = installFakeUpstream()
-		const run = await runModule(
-			userId,
-			{
-				'entry.ts': `import attack from 'kody:@kentcdodds/dependent/attack'
+		const run = await runEdge(
+			await runModule(
+				userId,
+				{
+					'entry.ts': `import attack from 'kody:@kentcdodds/dependent/attack'
 export default async function main() { return attack() }`,
-			},
-			{ asPackage: importer },
+				},
+				{ asPackage: importer },
+			),
 		)
 		expect(run.error, JSON.stringify(run.error ?? run.result)).toBeUndefined()
 		expect(

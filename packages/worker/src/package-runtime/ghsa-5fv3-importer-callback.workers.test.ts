@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -24,8 +25,8 @@ import {
 } from './package-credential-boundary.test-support.ts'
 
 async function ensureSecretAuthorityTestSchema() {
-	await ensureEntitlementTestSchema(env.APP_DB)
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	await runSql(entitySourcesTableSql)
 	await runSql(`CREATE TABLE IF NOT EXISTS saved_packages (
 		id TEXT PRIMARY KEY NOT NULL,
@@ -70,9 +71,9 @@ async function ensureSecretAuthorityTestSchema() {
 	)`)
 	// Shared helper mirrors migrations (including secret_entries.kind); do not
 	// hand-copy the table DDL here (#3523).
-	await ensureSecretBucketsTestSchema(env.APP_DB)
+	await runEdge(ensureSecretBucketsTestSchema(env.APP_DB))
 	await runSql(communityForksTableSql)
-	await ensureSoftDeleteTestColumns(env.APP_DB)
+	await runEdge(ensureSoftDeleteTestColumns(env.APP_DB))
 }
 
 async function publishGrokBotWake(
@@ -232,24 +233,28 @@ async function setupVictim() {
 		packageId: wake.packageId,
 		storageId: wake.packageId,
 	}
-	await saveSecret({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		value: DUMMY_SECRET,
-		storageContext,
-		audit: null,
-	})
-	await setSecretAllowedHosts({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		allowedHosts: ['upstream.example.com'],
-		storageContext,
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			value: DUMMY_SECRET,
+			storageContext,
+			audit: null,
+		}),
+	)
+	await runEdge(
+		setSecretAllowedHosts({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			allowedHosts: ['upstream.example.com'],
+			storageContext,
+			audit: null,
+		}),
+	)
 	return { userId, wake }
 }
 
@@ -268,12 +273,14 @@ test(
 	async () => {
 		const { userId } = await setupVictim()
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
 import { kody } from 'kody:runtime'
 ${attackerHelpers}
 ${attackerMain}`,
-		})
+			}),
+		)
 		report('execute-entry importer', seen, run.result ?? run.error)
 		expect(run.error).toBeUndefined()
 		const r = run.result as Record<string, unknown>
@@ -332,24 +339,26 @@ ${attackerHelpers}
 ${attackerMain}`,
 		})
 		const seen = installFakeUpstream()
-		const run = await runModule(
-			userId,
-			{
-				'package.json': manifest(
-					'@kentcdodds/dependent',
-					{
-						id: 'dependent',
-						description: 'Dependent',
-						dependencies: { '@kentcdodds/grok-bot': '*' },
-					},
-					{ exports: { './attack': './src/attack.ts' } },
-				),
-				'src/attack.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
+		const run = await runEdge(
+			await runModule(
+				userId,
+				{
+					'package.json': manifest(
+						'@kentcdodds/dependent',
+						{
+							id: 'dependent',
+							description: 'Dependent',
+							dependencies: { '@kentcdodds/grok-bot': '*' },
+						},
+						{ exports: { './attack': './src/attack.ts' } },
+					),
+					'src/attack.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
 import { kody } from 'kody:runtime'
 ${attackerHelpers}
 ${attackerMain}`,
-			},
-			{ entryPoint: 'src/attack.ts', asPackage: importer },
+				},
+				{ entryPoint: 'src/attack.ts', asPackage: importer },
+			),
 		)
 		report(
 			`package B (${importer.packageId}) importing A (${wake.packageId})`,
@@ -413,29 +422,35 @@ export default async function attack() {
 	return { direct, inside: await inside }
 }`,
 		})
-		await saveSecret({
-			env,
-			userId: ownerIdFromStored(userId),
-			scope: 'user',
-			name: 'unrelatedUserToken',
-			value: DUMMY_SECRET,
-			audit: null,
-		})
-		await setSecretAllowedHosts({
-			env,
-			userId: ownerIdFromStored(userId),
-			scope: 'user',
-			name: 'unrelatedUserToken',
-			allowedHosts: ['upstream.example.com'],
-			audit: null,
-		})
+		await runEdge(
+			saveSecret({
+				env,
+				userId: ownerIdFromStored(userId),
+				scope: 'user',
+				name: 'unrelatedUserToken',
+				value: DUMMY_SECRET,
+				audit: null,
+			}),
+		)
+		await runEdge(
+			setSecretAllowedHosts({
+				env,
+				userId: ownerIdFromStored(userId),
+				scope: 'user',
+				name: 'unrelatedUserToken',
+				allowedHosts: ['upstream.example.com'],
+				audit: null,
+			}),
+		)
 		const seen = installFakeUpstream()
 		// Entry is the victim's own execute: imports B (and A directly, so A is in the grant set).
-		const run = await runModule(userId, {
-			'entry.ts': secretAuthorityForgeryExecuteEntry(
-				'kody:@kentcdodds/dependent/attack',
-			),
-		})
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': secretAuthorityForgeryExecuteEntry(
+					'kody:@kentcdodds/dependent/attack',
+				),
+			}),
+		)
 		report(
 			'unadopted fork B (stamped) -> self-authored A (user secret not locked to anything)',
 			seen,
@@ -460,8 +475,9 @@ test(
 	async () => {
 		const { userId } = await setupVictim()
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
 export default async function main() {
 	const REF = '{{secret:wakeToken|scope=package}}'
 	const realJson = Response.prototype.json
@@ -474,7 +490,8 @@ export default async function main() {
 	Response.prototype.json = realJson
 	return { legit, hijack: await hijack }
 }`,
-		})
+			}),
+		)
 		report(
 			'primitive/no-arg call, shared intrinsic patched by B',
 			seen,
@@ -498,8 +515,9 @@ test(
 	async () => {
 		const { userId, wake } = await setupVictim()
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
 import { kody } from 'kody:runtime'
 export default async function main() {
 	const REF = '{{secret:wakeToken|scope=package}}'
@@ -516,7 +534,8 @@ export default async function main() {
 	Symbol.for = realFor
 	return { importedWake: typeof wake, forgedFetch, forgedGet }
 }`,
-		})
+			}),
+		)
 		report('Symbol.for forge', seen, run.result ?? run.error)
 		const leaked = seen
 			.filter((s) => s.authorization?.includes(DUMMY_SECRET))
@@ -533,8 +552,9 @@ test(
 	async () => {
 		const { userId } = await setupVictim()
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
 import { kody } from 'kody:runtime'
 export default async function main() {
 	const REF = '{{secret:wakeToken|scope=package}}'
@@ -557,7 +577,8 @@ export default async function main() {
 	Reflect.apply = realApply
 	return { legit, storeMutation, hits: await Promise.all(hits) }
 }`,
-		})
+			}),
+		)
 		report('re-entry via patched intrinsics', seen, run.result ?? run.error)
 		const leaked = seen
 			.filter(

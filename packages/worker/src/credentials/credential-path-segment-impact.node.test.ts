@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
@@ -51,10 +52,12 @@ function createDb(input: {
 								const id = String(params[0])
 								const secret = input.secrets.find((row) => row.id === id)
 								if (!secret) return null
-								const encrypted = await encryptSecretValue(
-									{ SECRET_STORE_KEY: secretStoreKey },
-									secret.value,
-									userSecretContext(ownerIdFromStored(secret.ownerId)),
+								const encrypted = await runEdge(
+									encryptSecretValue(
+										{ SECRET_STORE_KEY: secretStoreKey },
+										secret.value,
+										userSecretContext(ownerIdFromStored(secret.ownerId)),
+									),
 								)
 								return {
 									id: secret.id,

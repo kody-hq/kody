@@ -1,6 +1,4 @@
-// effect-edge: Promise callback for a framework or external API
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	buildPackageRepoActions,
@@ -21,8 +19,11 @@ import {
 import { highlightMarkdownFences } from '#app/highlight-code.ts'
 import type { HighlightedCode } from '#universal/highlighted-code.ts'
 import type { PackageRepoActions } from '#universal/package-repo-actions.ts'
-import { recordServerTiming } from '#worker/request-context.ts'
-import type { ServerTimingEntry } from '#worker/server-timing.ts'
+import { getRequestContext } from '#worker/request-context.ts'
+import {
+	pushServerTiming,
+	type ServerTimingEntry,
+} from '#worker/server-timing.ts'
 export const highlightReadmeFences = Effect.fn(
 	'community-package-payload.highlightReadmeFences',
 )(function* (
@@ -58,22 +59,17 @@ export const readmeForPackagePage = Effect.fn(
 		ownerUserId &&
 		(input.viewerIsOwner || !input.isPrivate)
 	) {
-		const loaded = yield* recordServerTiming(
-					'owner-readme',
-					() => {
-						return runEdge(
-							Effect.gen(function* () {
-								return yield* loadOwnerPackageReadme({
-											env: input.env,
-											request: input.request,
-											userId: ownerUserId,
-											sourceId: ownerSourceId,
-										})
-							}),
-						)
-					},
-					input.request,
-				)
+		const loaded = yield* pushServerTiming(
+			getRequestContext(input.request)?.serverTiming,
+			'owner-readme',
+			() =>
+				loadOwnerPackageReadme({
+					env: input.env,
+					request: input.request,
+					userId: ownerUserId,
+					sourceId: ownerSourceId,
+				}),
+		)
 		readmeContent = loaded.content
 		readmeCommit = loaded.commit
 	}
@@ -103,23 +99,18 @@ export const loadCommunityDetailPayload = Effect.fn(
 	const [readmeFences, hasAgentsDocs, imageBaseHref] = yield* Effect.all(
 		[
 			highlightReadmeFences(env, detail.listing.readmeContent, serverTiming),
-			recordServerTiming(
-					'agents-docs',
-					() => {
-						return runEdge(
-							Effect.gen(function* () {
-								return yield* loadPackagePageHasAgentsDocs({
-											env,
-											request,
-											listingId,
-											ownerSourceId: ownerPackage?.sourceId,
-											viewerIsOwner,
-										})
-							}),
-						)
-					},
-					request,
-				),
+			pushServerTiming(
+				getRequestContext(request)?.serverTiming,
+				'agents-docs',
+				() =>
+					loadPackagePageHasAgentsDocs({
+						env,
+						request,
+						listingId,
+						ownerSourceId: ownerPackage?.sourceId,
+						viewerIsOwner,
+					}),
+			),
 			Effect.sync(() =>
 				resolvePackagePageReadmeImageBaseHref({
 					listingId,
@@ -188,24 +179,19 @@ export const loadCommunityPackagePayload = Effect.fn(
 				},
 				serverTiming,
 			),
-			recordServerTiming(
-					'agents-docs',
-					() => {
-						return runEdge(
-							Effect.gen(function* () {
-								return yield* loadPackagePageHasAgentsDocs({
-											env,
-											request,
-											listingId: page.listing?.listing?.id,
-											ownerSourceId: page.ownerPackage?.sourceId,
-											viewerIsOwner: page.viewerIsOwner,
-											ownerUserId: page.ownerUserId,
-										})
-							}),
-						)
-					},
-					request,
-				),
+			pushServerTiming(
+				getRequestContext(request)?.serverTiming,
+				'agents-docs',
+				() =>
+					loadPackagePageHasAgentsDocs({
+						env,
+						request,
+						listingId: page.listing?.listing?.id,
+						ownerSourceId: page.ownerPackage?.sourceId,
+						viewerIsOwner: page.viewerIsOwner,
+						ownerUserId: page.ownerUserId,
+					}),
+			),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -268,10 +254,10 @@ const withPackageAppLinks = Effect.fn(
 	const viewer =
 		(yield* readAuthenticatedAppUser(request, env))?.mcpUser ?? null
 	const links = yield* resolvePackageAppLinks({
-				env,
-				viewer,
-				...input,
-			})
+		env,
+		viewer,
+		...input,
+	})
 	if (!links) return actions
 	return { ...actions, ...links }
 })

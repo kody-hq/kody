@@ -70,10 +70,10 @@ export const loadApprovalViewerForSlug = Effect.fn(
 	orgSlug: string
 }): Effect.fn.Return<ApprovalViewer | null, unknown> {
 	const binding = yield* loadOrgBindingForSlug(
-				input.env.APP_DB,
-				input.user.mcpUser.userId,
-				input.orgSlug,
-			)
+		input.env.APP_DB,
+		input.user.mcpUser.userId,
+		input.orgSlug,
+	)
 	if (!binding) return null
 	return {
 		env: input.env,
@@ -119,10 +119,13 @@ const approveItem = Effect.fn('approval-bundle-decisions.approveItem')(
 		}
 		switch (ref.type) {
 			case 'publish': {
-				const approval = yield* getPackageApprovalRequestForOwner(viewer.env.APP_DB, {
-							id: ref.requestId,
-							ownerUserId: viewer.request.org.id,
-						})
+				const approval = yield* getPackageApprovalRequestForOwner(
+					viewer.env.APP_DB,
+					{
+						id: ref.requestId,
+						ownerUserId: viewer.request.org.id,
+					},
+				)
 				if (!approval) return notFound
 				const writable = yield* loadWritableAccountSavedPackage({
 					env: viewer.env,
@@ -175,15 +178,16 @@ const approveItem = Effect.fn('approval-bundle-decisions.approveItem')(
 					return notFound
 				}
 				return yield* Effect.gen(function* () {
+					// effect-migration: needs packages/worker/src/package-capabilities/capability-approval-service.ts:approvePackageCapabilitySet infer a service-free Effect
 					yield* approvePackageCapabilitySet({
-								env: viewer.env,
-								ownerUserId: writable.package.ownerUserId,
-								actorUserId: writable.package.actorUserId,
-								savedPackage: writable.package.savedPackage,
-								requestUrl: input.request.url,
-								expectedFingerprint: input.fingerprint,
-								recordPin: true,
-							})
+						env: viewer.env,
+						ownerUserId: writable.package.ownerUserId,
+						actorUserId: writable.package.actorUserId,
+						savedPackage: writable.package.savedPackage,
+						requestUrl: input.request.url,
+						expectedFingerprint: input.fingerprint,
+						recordPin: true,
+					}) as Effect.Effect<unknown, unknown>
 					return { ok: true as const }
 				}).pipe(
 					Effect.catchCause((caughtCause) =>
@@ -202,25 +206,25 @@ const approveItem = Effect.fn('approval-bundle-decisions.approveItem')(
 				const personId = viewer.request.actor?.userId
 				if (!personId) return notFound
 				const recorded = yield* getRecordedCredentialProposal({
-							db: viewer.env.APP_DB,
-							id: ref.proposalId,
-							orgId: viewer.request.org.id,
-							personId,
-						})
+					db: viewer.env.APP_DB,
+					id: ref.proposalId,
+					orgId: viewer.request.org.id,
+					personId,
+				})
 				if (!recorded) return notFound
 				const scope = yield* loadPackageMappingScopeForRequest({
-							env: viewer.env,
-							baseUrl: viewer.baseUrl,
-							request: viewer.request,
-							packageIdOrKodyId: recorded.packageId,
-						})
+					env: viewer.env,
+					baseUrl: viewer.baseUrl,
+					request: viewer.request,
+					packageIdOrKodyId: recorded.packageId,
+				})
 				if (!scope) return notFound
 				const outcome = yield* approveCredentialProposal({
-							scope,
-							proposal: recorded.proposal,
-							fingerprint: input.fingerprint,
-							proposalId: recorded.id,
-						})
+					scope,
+					proposal: recorded.proposal,
+					fingerprint: input.fingerprint,
+					proposalId: recorded.id,
+				})
 				switch (outcome.status) {
 					case 'approved':
 						return { ok: true }
@@ -270,10 +274,13 @@ const denyItem = Effect.fn('approval-bundle-decisions.denyItem')(
 		}
 		switch (ref.type) {
 			case 'publish': {
-				const approval = yield* getPackageApprovalRequestForOwner(viewer.env.APP_DB, {
-							id: ref.requestId,
-							ownerUserId: viewer.request.org.id,
-						})
+				const approval = yield* getPackageApprovalRequestForOwner(
+					viewer.env.APP_DB,
+					{
+						id: ref.requestId,
+						ownerUserId: viewer.request.org.id,
+					},
+				)
 				if (!approval) return notFound
 				const writable = yield* loadWritableAccountSavedPackage({
 					env: viewer.env,
@@ -287,11 +294,14 @@ const denyItem = Effect.fn('approval-bundle-decisions.denyItem')(
 				) {
 					return notFound
 				}
-				const superseded = yield* resolvePackageApprovalRequest(viewer.env.APP_DB, {
-							id: ref.requestId,
-							status: 'superseded',
-							resolvedByUserId: viewer.request.actor?.userId ?? null,
-						})
+				const superseded = yield* resolvePackageApprovalRequest(
+					viewer.env.APP_DB,
+					{
+						id: ref.requestId,
+						status: 'superseded',
+						resolvedByUserId: viewer.request.actor?.userId ?? null,
+					},
+				)
 				return superseded
 					? { ok: true }
 					: {
@@ -339,18 +349,18 @@ const auditFailure = Effect.fn('approval-bundle-decisions.auditFailure')(
 	}) {
 		const { viewer } = input
 		yield* logOrgAuditEvent({
-				env: viewer.env,
-				orgId: viewer.request.org.id,
-				action: `approval.bundle.${input.action}`,
-				result: 'failure',
-				actorUserId: viewer.request.actor?.userId ?? null,
-				actorUsername: viewer.request.actor?.username ?? null,
-				credentialKind: viewer.request.credential.kind,
-				credentialId: viewer.request.credential.id,
-				resourceType: 'approval_bundle',
-				resourceId: input.bundle.id,
-				details: auditDetails(input.bundle, input.item, { error: input.error }),
-			}).pipe(
+			env: viewer.env,
+			orgId: viewer.request.org.id,
+			action: `approval.bundle.${input.action}`,
+			result: 'failure',
+			actorUserId: viewer.request.actor?.userId ?? null,
+			actorUsername: viewer.request.actor?.username ?? null,
+			credentialKind: viewer.request.credential.kind,
+			credentialId: viewer.request.credential.id,
+			resourceType: 'approval_bundle',
+			resourceId: input.bundle.id,
+			details: auditDetails(input.bundle, input.item, { error: input.error }),
+		}).pipe(
 			Effect.catch((error: unknown) =>
 				Effect.sync(() => {
 					console.error('Failed to audit approval bundle failure:', {
@@ -381,10 +391,10 @@ export const decideApprovalBundleItem = Effect.fn(
 	const personId = viewer.request.actor?.userId
 	if (!personId) return failure(404, 'Approval bundle not found.', null)
 	const bundle = yield* getApprovalBundleForPerson(viewer.env.APP_DB, {
-				id: input.bundleId,
-				orgId: viewer.request.org.id,
-				personUserId: personId,
-			})
+		id: input.bundleId,
+		orgId: viewer.request.org.id,
+		personUserId: personId,
+	})
 	if (!bundle) return failure(404, 'Approval bundle not found.', null)
 	if (
 		approvalBundleExpiresAt(bundle).getTime() <=
@@ -406,7 +416,10 @@ export const decideApprovalBundleItem = Effect.fn(
 		return failure(404, 'That item is not in this bundle.', null)
 	}
 	const itemKey = approvalItemKey(ref)
-	const decisions = yield* listApprovalBundleDecisions(viewer.env.APP_DB, bundle.id)
+	const decisions = yield* listApprovalBundleDecisions(
+		viewer.env.APP_DB,
+		bundle.id,
+	)
 	const existing = decisions.get(itemKey) ?? null
 	const current = yield* loadApprovalItemView(viewer, ref, existing)
 	if (existing) {
@@ -440,9 +453,9 @@ export const decideApprovalBundleItem = Effect.fn(
 	} as const
 	if (
 		!(yield* claimApprovalBundleDecision(viewer.env.APP_DB, {
-					...claim,
-					orgId: bundle.orgId,
-				}))
+			...claim,
+			orgId: bundle.orgId,
+		}))
 	) {
 		const latest = yield* loadCurrentItemView(viewer, bundle.id, ref)
 		return failure(
@@ -500,25 +513,23 @@ export const decideApprovalBundleItem = Effect.fn(
 	// The approve or deny already happened, so it is audited even when the
 	// claim expired mid-way and another request took it over.
 	const { changed: finalized } = yield* runAppDbBatchWithOrgAudit({
-				appDb: viewer.env.APP_DB,
-				audit: orgAuditWriterFromRequest(viewer.env, viewer.request),
-				statements: [
-					finalizeApprovalBundleDecisionStatement(
-						viewer.env.APP_DB,
-						claim,
-						DateTime.toDate(DateTime.nowUnsafe()).toISOString(),
-					),
-				],
-				event: {
-					orgId: viewer.request.org.id,
-					action: approving
-						? 'approval.bundle.approve'
-						: 'approval.bundle.deny',
-					resourceType: 'approval_bundle',
-					resourceId: bundle.id,
-					details: auditDetails(bundle, current),
-				},
-			})
+		appDb: viewer.env.APP_DB,
+		audit: orgAuditWriterFromRequest(viewer.env, viewer.request),
+		statements: [
+			finalizeApprovalBundleDecisionStatement(
+				viewer.env.APP_DB,
+				claim,
+				DateTime.toDate(DateTime.nowUnsafe()).toISOString(),
+			),
+		],
+		event: {
+			orgId: viewer.request.org.id,
+			action: approving ? 'approval.bundle.approve' : 'approval.bundle.deny',
+			resourceType: 'approval_bundle',
+			resourceId: bundle.id,
+			details: auditDetails(bundle, current),
+		},
+	})
 	return {
 		ok: true,
 		status: 200,
@@ -526,11 +537,11 @@ export const decideApprovalBundleItem = Effect.fn(
 			ok: true,
 			item: finalized
 				? yield* loadApprovalItemView(viewer, ref, {
-							itemKey,
-							decision,
-							decidedByUserId: personId,
-							decidedAt,
-						})
+						itemKey,
+						decision,
+						decidedByUserId: personId,
+						decidedAt,
+					})
 				: yield* loadCurrentItemView(viewer, bundle.id, ref),
 		},
 	}
@@ -539,12 +550,15 @@ export const decideApprovalBundleItem = Effect.fn(
 const loadCurrentItemView = Effect.fn(
 	'approval-bundle-decisions.loadCurrentItemView',
 )(function* (viewer: ApprovalViewer, bundleId: string, ref: ApprovalItemRef) {
-	const decisions = yield* listApprovalBundleDecisions(viewer.env.APP_DB, bundleId)
+	const decisions = yield* listApprovalBundleDecisions(
+		viewer.env.APP_DB,
+		bundleId,
+	)
 	return yield* loadApprovalItemView(
-			viewer,
-			ref,
-			decisions.get(approvalItemKey(ref)) ?? null,
-		)
+		viewer,
+		ref,
+		decisions.get(approvalItemKey(ref)) ?? null,
+	)
 })
 
 type ApproveAllEntry = { item: string; fingerprint: string }
@@ -584,10 +598,10 @@ export const approveApprovalBundleItems = Effect.fn(
 	const personId = viewer.request.actor?.userId
 	const bundle = personId
 		? yield* getApprovalBundleForPerson(viewer.env.APP_DB, {
-						id: input.bundleId,
-						orgId: viewer.request.org.id,
-						personUserId: personId,
-					})
+				id: input.bundleId,
+				orgId: viewer.request.org.id,
+				personUserId: personId,
+			})
 		: null
 	const position = new Map(
 		(bundle?.items ?? []).map((ref, index) => [approvalItemKey(ref), index]),
@@ -696,9 +710,9 @@ const approveAllLanes = Effect.fn('approval-bundle-decisions.approveAllLanes')(
 			.filter((key) => key.startsWith('package:'))
 			.map((key) => key.slice('package:'.length))
 		const edges = yield* listPackageDependencyEdges(viewer.env.APP_DB, {
-					ownerUserId: viewer.request.org.id,
-					packageIds,
-				})
+			ownerUserId: viewer.request.org.id,
+			packageIds,
+		})
 		const lane = new Map<string, string>(
 			[...byPackage.keys()].map((key) => [key, key]),
 		)

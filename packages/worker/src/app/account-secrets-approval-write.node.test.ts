@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * `/connect/secrets` host and package approvals widen where an org
  * credential's value can go, so they need Write on every credential they
@@ -60,11 +61,13 @@ async function setup() {
 				stableUserId,
 			)
 			.run()
-		await provisionPersonalOrg(db, {
-			stableUserId: stableUserId!,
-			username: username!,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: stableUserId!,
+				username: username!,
+				createdAt: now,
+			}),
+		)
 	}
 	await db
 		.prepare(
@@ -110,9 +113,11 @@ async function setup() {
 	// A fresh session per call: permissions are memoized per request context.
 	const member = () => callerContext(memberId, 'memberuser', 'member')
 	const set = async (name: string) => {
-		await secretSetCapability.handler(
-			{ name, scope: 'user', value: `${name}-value` } as never,
-			{ env, callerContext: owner },
+		await runEdge(
+			secretSetCapability.handler(
+				{ name, scope: 'user', value: `${name}-value` } as never,
+				{ env, callerContext: owner },
+			),
 		)
 		const row = await db
 			.prepare(
@@ -127,18 +132,20 @@ async function setup() {
 		credentialId: string,
 		permissions: Array<OrgPermission>,
 	) =>
-		await upsertGrant({
-			db,
-			orgId: ownerId,
-			resourceType: 'credential',
-			resourceId: credentialId,
-			family: 'secret',
-			subject: { type: 'user', id: memberId },
-			preset: null,
-			permissions,
-			createdByUserId: ownerId,
-			audit: createTestOrgAuditWriter(),
-		})
+		await runEdge(
+			upsertGrant({
+				db,
+				orgId: ownerId,
+				resourceType: 'credential',
+				resourceId: credentialId,
+				family: 'secret',
+				subject: { type: 'user', id: memberId },
+				preset: null,
+				permissions,
+				createdByUserId: ownerId,
+				audit: createTestOrgAuditWriter(),
+			}),
+		)
 	const entry = async (name: string) =>
 		await db
 			.prepare(
@@ -188,10 +195,12 @@ test('a member with only Use cannot add a host to an org credential', async () =
 	const t = await setup()
 	const id = await t.set('orgApiKey')
 	await t.grantMember(id, ['secret:use'])
-	const result = await t.approve(t.member(), {
-		selectedSecretId: 'user::::orgApiKey',
-		hosts: ['api.example.com'],
-	})
+	const result = await runEdge(
+		t.approve(t.member(), {
+			selectedSecretId: 'user::::orgApiKey',
+			hosts: ['api.example.com'],
+		}),
+	)
 	expect(result.status).toBe(403)
 	expect(result.data).toMatchObject({
 		ok: false,
@@ -206,10 +215,12 @@ test('a member with Write can add a host to an org credential', async () => {
 	const t = await setup()
 	const id = await t.set('orgApiKey')
 	await t.grantMember(id, ['secret:use', 'secret:write'])
-	const result = await t.approve(t.member(), {
-		selectedSecretId: 'user::::orgApiKey',
-		hosts: ['api.example.com'],
-	})
+	const result = await runEdge(
+		t.approve(t.member(), {
+			selectedSecretId: 'user::::orgApiKey',
+			hosts: ['api.example.com'],
+		}),
+	)
 	expect(result.data).toMatchObject({ ok: true, approvalKind: 'host' })
 	expect(hostsOf(await t.entry('orgApiKey'))).toEqual(['api.example.com'])
 })
@@ -220,10 +231,12 @@ test('a bulk host approval is refused whole when any credential lacks Write', as
 	const useOnly = await t.set('useOnlyKey')
 	await t.grantMember(writable, ['secret:use', 'secret:write'])
 	await t.grantMember(useOnly, ['secret:use'])
-	const result = await t.approve(t.member(), {
-		names: ['writableKey', 'useOnlyKey'],
-		hosts: ['api.example.com'],
-	})
+	const result = await runEdge(
+		t.approve(t.member(), {
+			names: ['writableKey', 'useOnlyKey'],
+			hosts: ['api.example.com'],
+		}),
+	)
 	expect(result.status).toBe(403)
 	expect(result.data).toMatchObject({
 		ok: false,
@@ -233,10 +246,12 @@ test('a bulk host approval is refused whole when any credential lacks Write', as
 	expect(hostsOf(await t.entry('useOnlyKey'))).toEqual([])
 
 	await t.grantMember(useOnly, ['secret:use', 'secret:write'])
-	const allowed = await t.approve(t.member(), {
-		names: ['writableKey', 'useOnlyKey'],
-		hosts: ['api.example.com'],
-	})
+	const allowed = await runEdge(
+		t.approve(t.member(), {
+			names: ['writableKey', 'useOnlyKey'],
+			hosts: ['api.example.com'],
+		}),
+	)
 	expect(allowed.data).toMatchObject({ ok: true, approvalKind: 'host_bulk' })
 	expect(hostsOf(await t.entry('writableKey'))).toEqual(['api.example.com'])
 	expect(hostsOf(await t.entry('useOnlyKey'))).toEqual(['api.example.com'])
@@ -246,23 +261,29 @@ test('a member with only Use cannot grant a package an org credential', async ()
 	const t = await setup()
 	const id = await t.set('orgApiKey')
 	await t.grantMember(id, ['secret:use'])
-	const single = await t.approve(t.member(), {
-		selectedSecretId: 'user::::orgApiKey',
-		packageId,
-	})
+	const single = await runEdge(
+		t.approve(t.member(), {
+			selectedSecretId: 'user::::orgApiKey',
+			packageId,
+		}),
+	)
 	expect(single.status).toBe(403)
-	const bulk = await t.approve(t.member(), {
-		names: ['orgApiKey'],
-		packageId,
-	})
+	const bulk = await runEdge(
+		t.approve(t.member(), {
+			names: ['orgApiKey'],
+			packageId,
+		}),
+	)
 	expect(bulk.status).toBe(403)
 	expect(packagesOf(await t.entry('orgApiKey'))).toEqual([])
 
 	await t.grantMember(id, ['secret:use', 'secret:write'])
-	const allowed = await t.approve(t.member(), {
-		selectedSecretId: 'user::::orgApiKey',
-		packageId,
-	})
+	const allowed = await runEdge(
+		t.approve(t.member(), {
+			selectedSecretId: 'user::::orgApiKey',
+			packageId,
+		}),
+	)
 	expect(allowed.data).toMatchObject({ ok: true, approvalKind: 'package' })
 	expect(packagesOf(await t.entry('orgApiKey'))).toEqual([packageId])
 })
@@ -273,23 +294,30 @@ test('the owner still approves hosts and packages on their own credentials', asy
 	await t.set('otherKey')
 	expect(
 		(
-			await t.approve(t.owner, {
-				selectedSecretId: 'user::::ownKey',
-				hosts: ['api.example.com'],
-			})
+			await runEdge(
+				t.approve(t.owner, {
+					selectedSecretId: 'user::::ownKey',
+					hosts: ['api.example.com'],
+				}),
+			)
 		).data,
 	).toMatchObject({ ok: true, approvalKind: 'host' })
 	expect(
 		(
-			await t.approve(t.owner, {
-				names: ['ownKey', 'otherKey'],
-				hosts: ['api.other.example.com'],
-			})
+			await runEdge(
+				t.approve(t.owner, {
+					names: ['ownKey', 'otherKey'],
+					hosts: ['api.other.example.com'],
+				}),
+			)
 		).data,
 	).toMatchObject({ ok: true, approvalKind: 'host_bulk' })
 	expect(
-		(await t.approve(t.owner, { names: ['ownKey', 'otherKey'], packageId }))
-			.data,
+		(
+			await runEdge(
+				t.approve(t.owner, { names: ['ownKey', 'otherKey'], packageId }),
+			)
+		).data,
 	).toMatchObject({ ok: true, approvalKind: 'package_bulk' })
 	expect(hostsOf(await t.entry('ownKey'))).toEqual([
 		'api.example.com',
@@ -302,33 +330,39 @@ test('a member with only Use cannot overwrite, delete, or disconnect an org cred
 	const t = await setup()
 	const id = await t.set('orgApiKey')
 	await t.grantMember(id, ['secret:use'])
-	const saved = await saveAccountSecret({
-		...t.website(t.member()),
-		fields: {
-			currentId: 'user::::orgApiKey',
-			name: 'orgApiKey',
-			scope: 'user',
-			value: 'replaced',
-			allowedHosts: ['api.example.com'],
-		},
-	})
+	const saved = await runEdge(
+		saveAccountSecret({
+			...t.website(t.member()),
+			fields: {
+				currentId: 'user::::orgApiKey',
+				name: 'orgApiKey',
+				scope: 'user',
+				value: 'replaced',
+				allowedHosts: ['api.example.com'],
+			},
+		}),
+	)
 	expect(saved.status).toBe(403)
 	expect(saved.data).toMatchObject({
 		error: expect.stringContaining('You need Write on this credential'),
 	})
 	expect(hostsOf(await t.entry('orgApiKey'))).toEqual([])
-	const deleted = await deleteAccountSecret({
-		...t.website(t.member()),
-		fields: { currentId: 'user::::orgApiKey' },
-	})
+	const deleted = await runEdge(
+		deleteAccountSecret({
+			...t.website(t.member()),
+			fields: { currentId: 'user::::orgApiKey' },
+		}),
+	)
 	expect(deleted.status).toBe(403)
 	expect(deleted.data).toMatchObject({
 		error: expect.stringContaining('You need Delete on this credential'),
 	})
-	const disconnected = await disconnectAccountSecret({
-		...t.website(t.member()),
-		fields: { currentId: 'user::::orgApiKey' },
-	})
+	const disconnected = await runEdge(
+		disconnectAccountSecret({
+			...t.website(t.member()),
+			fields: { currentId: 'user::::orgApiKey' },
+		}),
+	)
 	expect(disconnected.status).toBe(403)
 	expect(disconnected.data).toMatchObject({
 		error: expect.stringContaining('You need Write on this credential'),
@@ -336,29 +370,33 @@ test('a member with only Use cannot overwrite, delete, or disconnect an org cred
 	expect(await t.entry('orgApiKey')).not.toBeNull()
 
 	await t.grantMember(id, ['secret:use', 'secret:write'])
-	const allowed = await saveAccountSecret({
-		...t.website(t.member()),
-		fields: {
-			currentId: 'user::::orgApiKey',
-			name: 'orgApiKey',
-			scope: 'user',
-			value: 'replaced',
-			allowedHosts: ['api.example.com'],
-		},
-	})
+	const allowed = await runEdge(
+		saveAccountSecret({
+			...t.website(t.member()),
+			fields: {
+				currentId: 'user::::orgApiKey',
+				name: 'orgApiKey',
+				scope: 'user',
+				value: 'replaced',
+				allowedHosts: ['api.example.com'],
+			},
+		}),
+	)
 	expect(allowed.data).toMatchObject({ ok: true })
 	expect(hostsOf(await t.entry('orgApiKey'))).toEqual(['api.example.com'])
 
-	const renamed = await saveAccountSecret({
-		...t.website(t.member()),
-		fields: {
-			currentId: 'user::::orgApiKey',
-			name: 'renamedApiKey',
-			scope: 'user',
-			value: 'renamed',
-			allowedHosts: ['api.example.com'],
-		},
-	})
+	const renamed = await runEdge(
+		saveAccountSecret({
+			...t.website(t.member()),
+			fields: {
+				currentId: 'user::::orgApiKey',
+				name: 'renamedApiKey',
+				scope: 'user',
+				value: 'renamed',
+				allowedHosts: ['api.example.com'],
+			},
+		}),
+	)
 	expect(renamed.data).toMatchObject({ ok: true })
 	expect(await t.entry('renamedApiKey')).not.toBeNull()
 })
@@ -367,16 +405,18 @@ test('moving an org credential to a package needs Delete on the source', async (
 	const t = await setup()
 	const id = await t.set('movableKey')
 	await t.grantMember(id, ['secret:use', 'secret:write'])
-	const moved = await saveAccountSecret({
-		...t.website(t.member()),
-		fields: {
-			currentId: 'user::::movableKey',
-			name: 'movableKey',
-			scope: 'package',
-			packageId,
-			value: 'moved',
-		},
-	})
+	const moved = await runEdge(
+		saveAccountSecret({
+			...t.website(t.member()),
+			fields: {
+				currentId: 'user::::movableKey',
+				name: 'movableKey',
+				scope: 'package',
+				packageId,
+				value: 'moved',
+			},
+		}),
+	)
 	expect(moved.status).toBe(403)
 	expect(moved.data).toMatchObject({
 		error: expect.stringContaining('You need Delete on this credential'),
@@ -387,15 +427,19 @@ test('moving an org credential to a package needs Delete on the source', async (
 test('a padded credential id is rejected before delete or disconnect', async () => {
 	const t = await setup()
 	await t.set('paddedKey')
-	const deleted = await deleteAccountSecret({
-		...t.website(t.owner),
-		fields: { currentId: 'user::::paddedKey%20' },
-	})
+	const deleted = await runEdge(
+		deleteAccountSecret({
+			...t.website(t.owner),
+			fields: { currentId: 'user::::paddedKey%20' },
+		}),
+	)
 	expect(deleted.status).toBe(400)
-	const disconnected = await disconnectAccountSecret({
-		...t.website(t.owner),
-		fields: { currentId: 'user::::%20paddedKey' },
-	})
+	const disconnected = await runEdge(
+		disconnectAccountSecret({
+			...t.website(t.owner),
+			fields: { currentId: 'user::::%20paddedKey' },
+		}),
+	)
 	expect(disconnected.status).toBe(400)
 	expect(await t.entry('paddedKey')).not.toBeNull()
 })
@@ -403,25 +447,31 @@ test('a padded credential id is rejected before delete or disconnect', async () 
 test('the owner still saves and deletes their own credentials on the website', async () => {
 	const t = await setup()
 	await t.set('ownKey')
-	const saved = await saveAccountSecret({
-		...t.website(t.owner),
-		fields: {
-			currentId: 'user::::ownKey',
-			name: 'ownKey',
-			scope: 'user',
-			value: 'rotated',
-			allowedHosts: ['api.example.com'],
-		},
-	})
+	const saved = await runEdge(
+		saveAccountSecret({
+			...t.website(t.owner),
+			fields: {
+				currentId: 'user::::ownKey',
+				name: 'ownKey',
+				scope: 'user',
+				value: 'rotated',
+				allowedHosts: ['api.example.com'],
+			},
+		}),
+	)
 	expect(saved.data).toMatchObject({ ok: true })
-	const created = await saveAccountSecret({
-		...t.website(t.owner),
-		fields: { name: 'brandNew', scope: 'user', value: 'v' },
-	})
+	const created = await runEdge(
+		saveAccountSecret({
+			...t.website(t.owner),
+			fields: { name: 'brandNew', scope: 'user', value: 'v' },
+		}),
+	)
 	expect(created.data).toMatchObject({ ok: true })
-	const deleted = await deleteAccountSecret({
-		...t.website(t.owner),
-		fields: { currentId: 'user::::ownKey' },
-	})
+	const deleted = await runEdge(
+		deleteAccountSecret({
+			...t.website(t.owner),
+			fields: { currentId: 'user::::ownKey' },
+		}),
+	)
 	expect(deleted.data).toMatchObject({ ok: true, deleted: true })
 })

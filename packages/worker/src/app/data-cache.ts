@@ -1,5 +1,4 @@
 import * as DateTime from 'effect/DateTime'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 /**
  * Short-TTL in-isolate cache for **public, viewer-independent** server data.
@@ -105,14 +104,14 @@ export const getOrSetDataCache = Effect.fn('data-cache.getOrSetDataCache')(
 	function* <T>(input: {
 		key: string
 		ttlMs?: number
-		load: () => Promise<T>
+		load: () => Effect.Effect<T, unknown>
 	}): Effect.fn.Return<{ value: T; lookup: DataCacheLookup }, unknown> {
 		const cached = peekDataCache<T>(input.key)
 		if (cached !== undefined) {
 			return { value: cached, lookup: 'hit' }
 		}
 
-		const value = yield* legacy('data-cache.load', () => input.load())
+		const value = yield* input.load()
 		setDataCache(input.key, value, input.ttlMs)
 		return { value, lookup: 'miss' }
 	},

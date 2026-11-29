@@ -52,5 +52,12 @@ export const loadAccountExperimentsData = Effect.fn(
 		],
 		{ concurrency: 'unbounded' },
 	)
-	return { ok: true, experimentsOptIn, experiments }
+	return {
+		ok: true,
+		experimentsOptIn,
+		experiments: experiments.map(({ choice, ...experiment }) => ({
+			...experiment,
+			choice: choice === 'you' ? 'you' : 'kody',
+		})),
+	}
 })

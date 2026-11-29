@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import * as Effect from 'effect/Effect'
 /**
@@ -111,21 +112,21 @@ async function setup() {
 		{ stableUserId: string; personId: ReturnType<typeof personIdFromStored> }
 	>
 	for (const [username, person] of Object.entries(people)) {
-		await provisionPersonalOrg(db, {
-			stableUserId: person.stableUserId,
-			username,
-			createdAt: '2026-10-16T00:00:00.000Z',
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.stableUserId,
+				username,
+				createdAt: '2026-10-16T00:00:00.000Z',
+			}),
+		)
 	}
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: people.bea.personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'acme-mcp',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -195,7 +196,7 @@ test('each tool call writes an mcp.call row and the resolution stays one credent
 	hub.impl = async () => ({
 		content: [{ type: 'text', text: resultSentinel }],
 	})
-	const connection = await t.connect(t.requestAs('bea', 'owner'))
+	const connection = await runEdge(t.connect(t.requestAs('bea', 'owner')))
 	const result = await Effect.runPromise(
 		connection.callTool({ toolName: 'search\u0000', args }),
 	)
@@ -287,7 +288,7 @@ test('a tool result flagged isError is a failure, and a hostile error class is n
 	const t = await setup()
 	const content = [{ type: 'text' as const, text: resultSentinel }]
 	hub.impl = async () => ({ content, isError: true })
-	const connection = await t.connect(t.requestAs('bea', 'owner'))
+	const connection = await runEdge(t.connect(t.requestAs('bea', 'owner')))
 	const result = await Effect.runPromise(
 		connection.callTool({
 			toolName: messageSentinel,
@@ -343,7 +344,7 @@ test('a payload the caller rejects is a failure row and the rejection is rethrow
 	hub.impl = async () => ({
 		content: [{ type: 'text', text: resultSentinel }],
 	})
-	const connection = await t.connect(t.requestAs('bea', 'owner'))
+	const connection = await runEdge(t.connect(t.requestAs('bea', 'owner')))
 	const thrown = await Effect.runPromise(
 		connection.callTool({
 			toolName: 'search',
@@ -371,7 +372,7 @@ test('a payload the caller rejects is a failure row and the rejection is rethrow
 test('a denied connection writes credential.resolve and does not call the server', async () => {
 	const t = await setup()
 	hub.impl = async () => ({ content: [] })
-	const error = await t.connect(t.requestAs('ann', 'member')).then(
+	const error = await runEdge(t.connect(t.requestAs('ann', 'member'))).then(
 		() => null,
 		(thrown: unknown) => thrown,
 	)
@@ -405,17 +406,19 @@ test('an audit write failure does not fail the tool call or record its arguments
 		content: [{ type: 'text', text: resultSentinel }],
 	})
 	consoleError.mockImplementation(() => {})
-	const connection = await resolveCredential({
-		env,
-		orgId: t.acmeId,
-		actor: t.requestAs('bea', 'owner'),
-		baseUrl: 'https://example.com',
-		credential: {
-			use: 'mcp-connection',
-			serverId,
-			serverName,
-		},
-	})
+	const connection = await runEdge(
+		resolveCredential({
+			env,
+			orgId: t.acmeId,
+			actor: t.requestAs('bea', 'owner'),
+			baseUrl: 'https://example.com',
+			credential: {
+				use: 'mcp-connection',
+				serverId,
+				serverName,
+			},
+		}),
+	)
 	await expect(
 		Effect.runPromise(
 			connection.callTool({

@@ -70,11 +70,11 @@ export const createEmailClaimReleaseVerification = Effect.fn(
 }) {
 	const email = normalizeEmail(input.email)
 	const releasable = yield* resolveReleasableEmailClaim({
-				db: input.env.APP_DB,
-				userId: input.userId,
-				currentEmail: input.currentEmail,
-				email,
-			})
+		db: input.env.APP_DB,
+		userId: input.userId,
+		currentEmail: input.currentEmail,
+		email,
+	})
 	if (!releasable.ok) {
 		return yield* Effect.fail(
 			new EmailClaimReleaseRequestError(releasable.reason),
@@ -273,27 +273,27 @@ const sendEmailClaimReleaseLink = Effect.fn(
 		verificationUrl: verificationUrl.toString(),
 	})
 
-	let sendResult: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
+	let sendResult: Effect.Success<ReturnType<typeof sendGatedTransactionalEmail>>
 	{
 		const attempt2 = yield* Effect.exit(
 			Effect.gen(function* () {
 				return yield* sendGatedTransactionalEmail({
-							db: input.env.APP_DB,
-							config: {
-								accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-								apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-								apiToken: input.env.CLOUDFLARE_API_TOKEN,
-							},
-							category: 'essential',
-							kind: 'email_claim_release',
-							message: {
-								to: email,
-								from: emailConfig.fromEmail,
-								subject: message.subject,
-								html: message.html,
-								text: message.text,
-							},
-						})
+					db: input.env.APP_DB,
+					config: {
+						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+						apiToken: input.env.CLOUDFLARE_API_TOKEN,
+					},
+					category: 'essential',
+					kind: 'email_claim_release',
+					message: {
+						to: email,
+						from: emailConfig.fromEmail,
+						subject: message.subject,
+						html: message.html,
+						text: message.text,
+					},
+				})
 			}),
 		)
 		if (Exit.isFailure(attempt2)) {
@@ -350,7 +350,11 @@ export const verifyEmailClaimReleaseToken = Effect.fn(
 
 	const tokenHash = yield* hashVerificationToken(token)
 	const now = input.now ?? (yield* DateTime.nowAsDate)
-	const deletedAccountRelease = yield* consumeDeletedAccountReleaseToken(input.db, tokenHash, now)
+	const deletedAccountRelease = yield* consumeDeletedAccountReleaseToken(
+		input.db,
+		tokenHash,
+		now,
+	)
 	if (deletedAccountRelease) return deletedAccountRelease
 	const record = yield* d1('email-claim-release.first', () =>
 		input.db
@@ -383,11 +387,11 @@ export const verifyEmailClaimReleaseToken = Effect.fn(
 	}
 
 	const releasable = yield* resolveReleasableEmailClaim({
-				db: input.db,
-				userId: record.user_id,
-				currentEmail: record.current_email,
-				email: record.email,
-			})
+		db: input.db,
+		userId: record.user_id,
+		currentEmail: record.current_email,
+		email: record.email,
+	})
 	if (!releasable.ok) {
 		yield* d1('email-claim-release.run', () =>
 			input.db
@@ -405,19 +409,19 @@ export const verifyEmailClaimReleaseToken = Effect.fn(
 	}
 
 	const recentReleases = yield* countRecentEmailClaimReleases(input.db, {
-				userId: record.user_id,
-				windowSeconds: emailClaimReleaseSuccessRateLimitConfig.windowSeconds,
-				now,
-			})
+		userId: record.user_id,
+		windowSeconds: emailClaimReleaseSuccessRateLimitConfig.windowSeconds,
+		now,
+	})
 	if (recentReleases >= emailClaimReleaseSuccessRateLimitConfig.maxRequests) {
 		return { ok: false, reason: 'daily_cap' }
 	}
 
 	yield* releaseAccountEmailClaim(input.db, {
-			userId: record.user_id,
-			email: releasable.email,
-			now,
-		})
+		userId: record.user_id,
+		email: releasable.email,
+		now,
+	})
 	yield* d1('email-claim-release.run', () =>
 		input.db
 			.prepare(

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -60,12 +61,14 @@ function allowedPackages(sqlite: DatabaseSync) {
 }
 
 async function setFlag(db: D1Database, enabled: boolean) {
-	await setFeatureFlagGlobalState(db, {
-		key: 'credential-allowed-packages-safety-window',
-		enabled,
-		rolloutPercent: null,
-		updatedBy: 1,
-	})
+	await runEdge(
+		setFeatureFlagGlobalState(db, {
+			key: 'credential-allowed-packages-safety-window',
+			enabled,
+			rolloutPercent: null,
+			updatedBy: 1,
+		}),
+	)
 }
 
 afterEach(() => {

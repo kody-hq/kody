@@ -1,6 +1,9 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Result from 'effect/Result'
 import * as DateTime from 'effect/DateTime'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
@@ -149,12 +152,15 @@ const loadPackageAppPerformance = Effect.fn(
 }): Effect.fn.Return<PackageAppCpuSummary | null, unknown> {
 	if (input.cursor) return null
 	return yield* Effect.gen(function* () {
-		return yield* legacy('account-activity-data.packageAppCpuSummary', () =>
-			runLogRpc({
-				env: input.env,
-				userId: input.userId,
-			}).packageAppCpuSummary(),
-		)
+		return yield* outbound(
+			'account-activity-data.packageAppCpuSummary',
+			() =>
+				runLogRpc({
+					env: input.env,
+					userId: input.userId,
+				}).packageAppCpuSummary(),
+			{ timeout: Infinity },
+		).pipe(Effect.mapError(outboundCause))
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
 			Effect.sync(() => {
@@ -184,11 +190,11 @@ const loadToggleChanges = Effect.fn('account-activity-data.loadToggleChanges')(
 		if (role !== 'owner' && role !== 'admin') return null
 		return yield* Effect.gen(function* () {
 			const entries = yield* listToggleAudit({
-						env: input.env,
-						orgId: input.orgId,
-						since: input.since,
-						limit: toggleChangesLimit,
-					})
+				env: input.env,
+				orgId: input.orgId,
+				since: input.since,
+				limit: toggleChangesLimit,
+			})
 			return entries.map(
 				({ actorUserId: _actorUserId, credentialKind: _kind, ...entry }) =>
 					entry,
@@ -346,28 +352,28 @@ export const loadAccountActivityData = Effect.fn(
 		yield* Effect.all(
 			[
 				summarizeRunRecords({
-						env: input.env,
-						userId,
-						since,
-					}),
+					env: input.env,
+					userId,
+					since,
+				}),
 				listRunRecords({
-						env: input.env,
-						userId,
-						filter: {
-							status: statusFilterToRunStatus(statusFilter),
-							surface: surfaceFilterToRunSurface(surfaceFilter),
-							since,
-							errorTriage: triageFilter,
-						},
-						limit: defaultPageSize,
-						cursor,
-					}),
+					env: input.env,
+					userId,
+					filter: {
+						status: statusFilterToRunStatus(statusFilter),
+						surface: surfaceFilterToRunSurface(surfaceFilter),
+						since,
+						errorTriage: triageFilter,
+					},
+					limit: defaultPageSize,
+					cursor,
+				}),
 				selectedRunId
 					? getRunRecord({
-								env: input.env,
-								userId,
-								runId: selectedRunId,
-							})
+							env: input.env,
+							userId,
+							runId: selectedRunId,
+						})
 					: Effect.succeed(null),
 				loadToggleChanges({
 					env: input.env,

@@ -8,7 +8,6 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import {
@@ -897,11 +896,11 @@ export const collectServerRuntimeModulePaths = Effect.fn(
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	for (const entry of serverEntries) {
 		for (const path of yield* collectReachableSourceFilePaths({
-				files,
-				entryPoint: entry,
-				rootPackage,
-				importNodesCache,
-			})) {
+			files,
+			entryPoint: entry,
+			rootPackage,
+			importNodesCache,
+		})) {
 			if (scannableModuleFilePattern.test(path)) {
 				serverReachable.add(path)
 			}
@@ -1877,20 +1876,20 @@ export const collectCredentialStampPasses = Effect.fn(
 				}),
 			() =>
 				scanModuleCredentialReferences(files, (_path) => ({
-						add: () => {},
-						named: (name, kind) => {
-							if (packageCredentialSlotNamePattern.test(name)) {
-								keys.add(name)
-								if (kind === 'integration') oauthKeys.add(name)
-							}
-						},
-						// Non-literal helper args are refused via 0010 unstampable patterns.
-						computed: () => {},
-						// Vault placeholders are gated from inventory placements below: only
-						// request / credential-mapped sites fail the stamp. Display strings
-						// (status example/help fields) are not credential uses.
-						unnamed: () => {},
-					})),
+					add: () => {},
+					named: (name, kind) => {
+						if (packageCredentialSlotNamePattern.test(name)) {
+							keys.add(name)
+							if (kind === 'integration') oauthKeys.add(name)
+						}
+					},
+					// Non-literal helper args are refused via 0010 unstampable patterns.
+					computed: () => {},
+					// Vault placeholders are gated from inventory placements below: only
+					// request / credential-mapped sites fail the stamp. Display strings
+					// (status example/help fields) are not credential uses.
+					unnamed: () => {},
+				})),
 			() =>
 				forEachScannableModule(
 					files,
@@ -1946,14 +1945,12 @@ export const collectCredentialStampPasses = Effect.fn(
 					}),
 				),
 			() => scanLiteralMcpServerKeys(files, serverPaths),
-			() =>
-				legacy('detectLegacyCredentialPatternsCodemod.detect', () =>
-					Promise.resolve(
-						detectLegacyCredentialPatternsCodemod.detect(files, {
-							packageName: '',
-						}),
-					),
-				),
+			() => {
+				const findings = detectLegacyCredentialPatternsCodemod.detect(files, {
+					packageName: '',
+				})
+				return Array.isArray(findings) ? Effect.succeed(findings) : findings
+			},
 			() => scanServerEvalFailures(files, serverPaths),
 			() =>
 				forEachScannableModule(files, (path, parsed, constants) => {

@@ -14,7 +14,10 @@ import {
 	normalizePackageFilesPath,
 } from '#universal/package-files.ts'
 import { getCommunityListingById } from '#worker/community/repo.ts'
-import { resolveCachedArtifactSourceHead } from '#worker/repo/artifact-head-cache.ts'
+import {
+	resolveCachedArtifactSourceHead,
+	type ArtifactSourceHead,
+} from '#worker/repo/artifact-head-cache.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 /**
  * The canonical path for a listing, or null when the owner/`kody.id` pair does
@@ -32,10 +35,10 @@ export const resolveCanonicalListingPath = Effect.fn(
 	kodyId: string
 }): Effect.fn.Return<string | null, unknown> {
 	const target = yield* resolveCommunityPackageUrl({
-				db: input.env.APP_DB,
-				username: input.ownerUsername,
-				kodyId: input.kodyId,
-			})
+		db: input.env.APP_DB,
+		username: input.ownerUsername,
+		kodyId: input.kodyId,
+	})
 	if (target?.listingId !== input.listingId) return null
 	return getCommunityPackageHref(target)
 })
@@ -83,9 +86,10 @@ const resolveSourceDefaultTreeRef = Effect.fn(
 	return yield* Effect.gen(function* () {
 		const source = yield* getEntitySourceById(env.APP_DB, sourceId)
 		if (!source?.repo_id) return fallbackDefaultBranchName
-		const head = yield* resolveCachedArtifactSourceHead(env, source.repo_id, {
-					request,
-				})
+		// effect-migration: needs packages/worker/src/repo/artifact-head-cache.ts:resolveCachedArtifactSourceHead preserve ArtifactSourceHead through request memoization
+		const head = (yield* resolveCachedArtifactSourceHead(env, source.repo_id, {
+			request,
+		})) as ArtifactSourceHead
 		const branch = head.branch?.trim()
 		return branch || fallbackDefaultBranchName
 	}).pipe(
@@ -102,9 +106,9 @@ const resolveListingDefaultTreeRef = Effect.fn(
 )(function* (env: Env, listingId: string, request?: Request) {
 	return yield* Effect.gen(function* () {
 		const listing = yield* getCommunityListingById(env.APP_DB, {
-					listingId,
-					includeDelisted: false,
-				})
+			listingId,
+			includeDelisted: false,
+		})
 		return yield* resolveSourceDefaultTreeRef(
 			env,
 			listing?.sourceId ?? null,
@@ -162,11 +166,11 @@ const resolveOwnerPackageFilesTarget = Effect.fn(
 	pathname: string
 }): Effect.fn.Return<CommunityFilesRouteTarget | null, unknown> {
 	const page = yield* loadPackagePage({
-			env: input.env,
-			request: input.request,
-			username: input.username,
-			kodyId: input.kodyId,
-		})
+		env: input.env,
+		request: input.request,
+		username: input.username,
+		kodyId: input.kodyId,
+	})
 	if (page.kind === 'not_found') return null
 	// Files stay closed for no-access the same as unauthorized; the package
 	// home page already explains how to request a grant.
@@ -190,9 +194,9 @@ const resolveOwnerPackageFilesTarget = Effect.fn(
 	const listingId = page.listing?.listing?.id
 	const listingSourceId = listingId
 		? (yield* getCommunityListingById(input.env.APP_DB, {
-					listingId,
-					includeDelisted: false,
-				}))?.sourceId
+				listingId,
+				includeDelisted: false,
+			}))?.sourceId
 		: null
 	const ref = isPublicTreeDefaultRefAlias(requestedRef)
 		? yield* resolveSourceDefaultTreeRef(
@@ -293,10 +297,10 @@ export const resolveCommunityFilesRoute = Effect.fn(
 			return { kind: 'invalid-path' }
 		}
 		const target = yield* resolveCommunityPackageUrl({
-					db: input.env.APP_DB,
-					username: leftoverFilesMatch.username,
-					kodyId: leftoverFilesMatch.kodyId,
-				})
+			db: input.env.APP_DB,
+			username: leftoverFilesMatch.username,
+			kodyId: leftoverFilesMatch.kodyId,
+		})
 		if (target) {
 			const ref = yield* canonicalPublicTreeRef({
 				env: input.env,
@@ -334,10 +338,10 @@ export const resolveCommunityFilesRoute = Effect.fn(
 	if (selectedPath == null) return { kind: 'invalid-path' }
 
 	const target = yield* resolveCommunityPackageUrl({
-				db: input.env.APP_DB,
-				username: treeMatch.username,
-				kodyId: treeMatch.kodyId,
-			})
+		db: input.env.APP_DB,
+		username: treeMatch.username,
+		kodyId: treeMatch.kodyId,
+	})
 	if (target) {
 		const ref = yield* canonicalPublicTreeRef({
 			env: input.env,
@@ -387,10 +391,10 @@ export const resolveCanonicalFilesPath = Effect.fn(
 	ref?: string
 }): Effect.fn.Return<string | null, unknown> {
 	const target = yield* resolveCommunityPackageUrl({
-				db: input.env.APP_DB,
-				username: input.ownerUsername,
-				kodyId: input.kodyId,
-			})
+		db: input.env.APP_DB,
+		username: input.ownerUsername,
+		kodyId: input.kodyId,
+	})
 	if (target?.listingId !== input.listingId) return null
 	return getCommunityPackageFilesHref({
 		listingId: input.listingId,

@@ -7,10 +7,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 import { buildVerificationEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
-import {
-	sendGatedTransactionalEmail,
-	type GatedTransactionalSendResult,
-} from '#worker/email/transactional-send-policy.ts'
+import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
 import {
 	clearUserEmailVerificationDelivery,
 	EmailVerificationSendBlockedError,
@@ -75,9 +72,9 @@ export const createEmailVerification = Effect.fn(
 	redirectTo?: string | null
 }) {
 	const reservation = yield* reserveVerificationEmailSend({
-				db: input.env.APP_DB,
-				email: input.email,
-			})
+		db: input.env.APP_DB,
+		email: input.email,
+	})
 	if (!reservation.ok) {
 		return yield* Effect.fail(new VerificationEmailRefusedError(reservation))
 	}
@@ -98,14 +95,14 @@ export const createEmailVerification = Effect.fn(
 		},
 	)
 
-	let minted: Awaited<ReturnType<typeof insertEmailVerificationToken>>
+	let minted: Effect.Success<ReturnType<typeof insertEmailVerificationToken>>
 	{
 		const attempt = yield* Effect.exit(
 			Effect.gen(function* () {
 				return yield* insertEmailVerificationToken({
-							db: input.env.APP_DB,
-							userId: input.userId,
-						})
+					db: input.env.APP_DB,
+					userId: input.userId,
+				})
 			}),
 		)
 		if (Exit.isFailure(attempt)) {
@@ -137,27 +134,27 @@ export const createEmailVerification = Effect.fn(
 		verificationUrl: verificationUrl.toString(),
 	})
 
-	let sendResult: GatedTransactionalSendResult
+	let sendResult: Effect.Success<ReturnType<typeof sendGatedTransactionalEmail>>
 	{
 		const attempt2 = yield* Effect.exit(
 			Effect.gen(function* () {
 				return yield* sendGatedTransactionalEmail({
-							db: input.env.APP_DB,
-							config: {
-								accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-								apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-								apiToken: input.env.CLOUDFLARE_API_TOKEN,
-							},
-							category: 'essential',
-							kind: 'email_verification',
-							message: {
-								to: input.email,
-								from: emailConfig.fromEmail,
-								subject: email.subject,
-								html: email.html,
-								text: email.text,
-							},
-						})
+					db: input.env.APP_DB,
+					config: {
+						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+						apiToken: input.env.CLOUDFLARE_API_TOKEN,
+					},
+					category: 'essential',
+					kind: 'email_verification',
+					message: {
+						to: input.email,
+						from: emailConfig.fromEmail,
+						subject: email.subject,
+						html: email.html,
+						text: email.text,
+					},
+				})
 			}),
 		)
 		if (Exit.isFailure(attempt2)) {
@@ -200,11 +197,11 @@ export const createEmailVerification = Effect.fn(
 
 	if (sendResult.ok && sendResult.messageId) {
 		yield* registerTransactionalEmailDelivery({
-				db: input.env.APP_DB,
-				providerMessageId: sendResult.messageId,
-				userId: input.userId,
-				recipient: input.email,
-			}).pipe(
+			db: input.env.APP_DB,
+			providerMessageId: sendResult.messageId,
+			userId: input.userId,
+			recipient: input.email,
+		}).pipe(
 			Effect.catch((error) =>
 				Effect.sync(() => {
 					console.warn('email-verification-delivery-index-failed', error)
@@ -214,12 +211,12 @@ export const createEmailVerification = Effect.fn(
 	}
 	if (sendResult.ok || sendResult.skipped) {
 		yield* setUserEmailVerificationDelivery({
-				db: input.env.APP_DB,
-				userId: input.userId,
-				status: 'accepted',
-				class: null,
-				detail: null,
-			}).pipe(
+			db: input.env.APP_DB,
+			userId: input.userId,
+			status: 'accepted',
+			class: null,
+			detail: null,
+		}).pipe(
 			Effect.catch((error) =>
 				Effect.sync(() => {
 					console.warn('email-verification-delivery-status-failed', error)
@@ -235,10 +232,10 @@ export const createEmailVerification = Effect.fn(
 	// stale tokens expire on their own and are purged when any token
 	// verifies.
 	yield* retireOtherEmailVerificationTokens(
-			input.env.APP_DB,
-			input.userId,
-			minted.tokenHash,
-		)
+		input.env.APP_DB,
+		input.userId,
+		minted.tokenHash,
+	)
 })
 
 export type VerifyEmailResult =
@@ -331,7 +328,9 @@ export const verifyEmailToken = Effect.fn(
 	if ((stamped.meta.changes ?? 0) !== 1) {
 		return { ok: false, reason: 'invalid_token' }
 	}
-	yield* clearUserEmailVerificationDelivery(input.db, record.user_id).pipe(Effect.catch(() => Effect.sync(() => undefined)))
+	yield* clearUserEmailVerificationDelivery(input.db, record.user_id).pipe(
+		Effect.catch(() => Effect.sync(() => undefined)),
+	)
 	yield* d1('email-verification.run', () =>
 		input.db
 			.prepare(`DELETE FROM email_verifications WHERE user_id = ?`)

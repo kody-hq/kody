@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Opening credential() for several package need keys must not re-query
  * credential_mappings, users.personal_org_id, or mcp_server_settings once per
@@ -89,20 +90,20 @@ async function setup(needKeys: ReadonlyArray<string>) {
 	} as unknown as Env
 	const stableUserId = testStableUserIdFromEmail('bea@example.com')
 	const personId = personIdFromStored(stableUserId)
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: 'bea',
-		createdAt: now,
-	})
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username: 'bea',
+			createdAt: now,
+		}),
+	)
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'acme-n1',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -110,36 +111,40 @@ async function setup(needKeys: ReadonlyArray<string>) {
 		.first<{ id: string }>()
 	const acmeId = ownerIdFromStored(acme!.id)
 	const packageId = crypto.randomUUID()
-	await insertSavedPackage(
-		db,
-		{
-			id: packageId,
-			user_id: acmeId,
-			name: '@acme/n1-creds',
-			kody_id: 'n1-creds',
-			description: 'n1 fixture',
-			tags_json: '[]',
-			search_text: null,
-			source_id: `source-${packageId}`,
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-			created_at: now,
-			updated_at: now,
-		},
-		null,
-		{ stamp: false },
+	await runEdge(
+		insertSavedPackage(
+			db,
+			{
+				id: packageId,
+				user_id: acmeId,
+				name: '@acme/n1-creds',
+				kody_id: 'n1-creds',
+				description: 'n1 fixture',
+				tags_json: '[]',
+				search_text: null,
+				source_id: `source-${packageId}`,
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+				created_at: now,
+				updated_at: now,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
 	for (const key of needKeys) {
-		await saveSecret({
-			env,
-			userId: acmeId,
-			scope: 'user',
-			name: `${key}-prod`,
-			value: `secret-value-for-${key}`,
-			audit: null,
-		})
+		await runEdge(
+			saveSecret({
+				env,
+				userId: acmeId,
+				scope: 'user',
+				name: `${key}-prod`,
+				value: `secret-value-for-${key}`,
+				audit: null,
+			}),
+		)
 		const row = await db
 			.prepare(
 				`UPDATE secret_entries
@@ -180,14 +185,16 @@ async function setup(needKeys: ReadonlyArray<string>) {
 	// person id; insert the grant without calling the memoized loader so
 	// the assertion window still observes the first read.
 	const personalOrgId = ownerIdFromStored(stableUserId)
-	await saveSecret({
-		env,
-		userId: personalOrgId,
-		scope: 'user',
-		name: 'personal-key',
-		value: 'personal-secret-value',
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: personalOrgId,
+			scope: 'user',
+			name: 'personal-key',
+			value: 'personal-secret-value',
+			audit: null,
+		}),
+	)
 	const personalRow = await db
 		.prepare(
 			`SELECT e.id AS id FROM secret_entries e

@@ -278,10 +278,10 @@ export const loadAccountBillingData = Effect.fn(
 		const backstopId = personal ? personal.stableUserId : org.id
 		if (backstopId) {
 			yield* scheduleStripePlanRefreshBackstop({
-						env: input.env,
-						userId: backstopId,
-						now,
-					})
+				env: input.env,
+				userId: backstopId,
+				now,
+			})
 		}
 		// Always refresh on page view: cancel_at and subscriptionStatus are not
 		// persisted, so serving the stored stripe_plan would hide a scheduled
@@ -293,17 +293,17 @@ export const loadAccountBillingData = Effect.fn(
 				Effect.gen(function* () {
 					return personal
 						? yield* refreshStripePlanForUser({
-										env: input.env,
-										userId: input.userId,
-										customerId,
-										now,
-									})
+								env: input.env,
+								userId: input.userId,
+								customerId,
+								now,
+							})
 						: yield* refreshStripePlanForOrg({
-										env: input.env,
-										orgId: org.id,
-										customerId,
-										now,
-									})
+								env: input.env,
+								orgId: org.id,
+								customerId,
+								now,
+							})
 				}),
 			)
 			if (Exit.isFailure(attempt)) {
@@ -329,23 +329,26 @@ export const loadAccountBillingData = Effect.fn(
 	const refereeStableUserId = referral?.refereeStableUserId ?? null
 	const referralProgram = referral
 		? yield* loadReferralProgramSummary({
-					db: input.env.APP_DB,
-					orgId: referral.orgId,
-					handle: referral.handle,
-					origin,
-					referee: refereeStableUserId
-						? {
-								stableUserId: refereeStableUserId,
-								personHasPaid: () =>
+				db: input.env.APP_DB,
+				orgId: referral.orgId,
+				handle: referral.handle,
+				origin,
+				referee: refereeStableUserId
+					? {
+							stableUserId: refereeStableUserId,
+							// effect-migration: needs packages/worker/src/entitlements/referral-program.ts:loadReferralProgramSummary accept an Effect-returning personHasPaid
+							personHasPaid: () =>
+								Effect.runPromise(
 									personHasPaidKodyInvoice({
 										db: input.env.APP_DB,
 										stableUserId: refereeStableUserId,
 										listPaidInvoices: referralPaidInvoiceLister(input.env),
 									}),
-							}
-						: undefined,
-					now,
-				}).pipe(
+								),
+						}
+					: undefined,
+				now,
+			}).pipe(
 				Effect.catch((referralError) =>
 					Effect.sync(() => {
 						console.error('account_billing_referral_failed', {

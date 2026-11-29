@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type { AdminInsightsLaunchSignals } from '#universal/loader-data.ts'
@@ -50,7 +51,7 @@ const fleetUsageMocks = vi.hoisted(() => ({
 	})),
 	loadFleetPackageErrorRateSnapshot: vi.fn<
 		typeof fleetPackageErrorRate.loadFleetPackageErrorRateSnapshot
-	>(async () => null),
+	>(() => Effect.succeed(null)),
 }))
 
 vi.mock('#worker/admin/launch-signals.ts', () => ({

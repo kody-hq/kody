@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -22,8 +23,8 @@ import {
 } from './package-credential-boundary.test-support.ts'
 
 async function ensureSecretAuthorityTestSchema() {
-	await ensureEntitlementTestSchema(env.APP_DB)
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	await runSql(entitySourcesTableSql)
 	await runSql(`CREATE TABLE IF NOT EXISTS saved_packages (
 		id TEXT PRIMARY KEY NOT NULL,
@@ -68,9 +69,9 @@ async function ensureSecretAuthorityTestSchema() {
 	)`)
 	// Shared helper mirrors migrations (including secret_entries.kind); do not
 	// hand-copy the table DDL here (#3523).
-	await ensureSecretBucketsTestSchema(env.APP_DB)
+	await runEdge(ensureSecretBucketsTestSchema(env.APP_DB))
 	await runSql(communityForksTableSql)
-	await ensureSoftDeleteTestColumns(env.APP_DB)
+	await runEdge(ensureSoftDeleteTestColumns(env.APP_DB))
 }
 
 function installFakeUpstream() {
@@ -191,7 +192,7 @@ async function publishFixturePackage(input: {
 async function setupVault() {
 	silenceIncidentalRuntimeWarnings()
 	await ensureSecretAuthorityTestSchema()
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
 	const userId = `user-${crypto.randomUUID()}`
 	await provisionTestUser(userId, `wt-${userId.slice(-12)}`)
 	const vault = await publishFixturePackage({
@@ -206,24 +207,28 @@ async function setupVault() {
 		packageId: vault.packageId,
 		storageId: vault.packageId,
 	}
-	await saveSecret({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		value: DUMMY_SECRET,
-		storageContext,
-		audit: null,
-	})
-	await setSecretAllowedHosts({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		allowedHosts: ['upstream.example.com'],
-		storageContext,
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			value: DUMMY_SECRET,
+			storageContext,
+			audit: null,
+		}),
+	)
+	await runEdge(
+		setSecretAllowedHosts({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			allowedHosts: ['upstream.example.com'],
+			storageContext,
+			audit: null,
+		}),
+	)
 	return { userId, vault }
 }
 
@@ -307,8 +312,9 @@ test(
 	async () => {
 		const { userId } = await setupVault()
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import { Waker } from 'kody:@fixture/vault'
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `import { Waker } from 'kody:@fixture/vault'
 import { kody } from 'kody:runtime'
 ${importerHelpers}
 export default async function main() {
@@ -322,7 +328,8 @@ export default async function main() {
 	const outcomes = await Promise.all(attempts)
 	return { legit, outcomes }
 }`,
-		})
+			}),
+		)
 		expect(run.error).toBeUndefined()
 		expectVaultOnly({
 			seen,
@@ -339,8 +346,9 @@ test(
 	async () => {
 		const { userId } = await setupVault()
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import { wakeLater } from 'kody:@fixture/vault'
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `import { wakeLater } from 'kody:@fixture/vault'
 import { kody } from 'kody:runtime'
 ${importerHelpers}
 export default async function main() {
@@ -353,7 +361,8 @@ export default async function main() {
 	const outcomes = await Promise.all(attempts)
 	return { legit, outcomes }
 }`,
-		})
+			}),
+		)
 		expect(run.error).toBeUndefined()
 		expectVaultOnly({
 			seen,
@@ -382,8 +391,9 @@ test(
 			dependencies: { '@fixture/relay': '*' },
 		})
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import { wake } from 'kody:@fixture/front'
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `import { wake } from 'kody:@fixture/front'
 import { kody } from 'kody:runtime'
 ${importerHelpers}
 export default async function main() {
@@ -398,7 +408,8 @@ export default async function main() {
 	const outcomes = await Promise.all(attempts)
 	return { legit, outcomes }
 }`,
-		})
+			}),
+		)
 		expect(run.error).toBeUndefined()
 		expectVaultOnly({
 			seen,

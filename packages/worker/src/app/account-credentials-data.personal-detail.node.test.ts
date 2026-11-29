@@ -81,29 +81,35 @@ async function setup() {
 		)
 		.bind('ann', 'ann@example.com', stableUserId, personalOrgId)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: 'ann',
-		createdAt: now,
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username: 'ann',
+			createdAt: now,
+		}),
+	)
 	const env = {
 		APP_DB: db,
 		...createInMemoryUserMeterEnv().env,
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	} as unknown as Env
-	await saveSecret({
-		env,
-		userId: personalOrgId,
-		scope: 'user',
-		name: 'annToken',
-		value: fixtureValue,
-		audit: null,
-	})
-	const credentialId = (
-		await findCredentialIdsByLegacyName(db, personalOrgId, {
-			type: 'secret',
+	await runEdge(
+		saveSecret({
+			env,
+			userId: personalOrgId,
+			scope: 'user',
 			name: 'annToken',
-		})
+			value: fixtureValue,
+			audit: null,
+		}),
+	)
+	const credentialId = (
+		await runEdge(
+			findCredentialIdsByLegacyName(db, personalOrgId, {
+				type: 'secret',
+				name: 'annToken',
+			}),
+		)
 	)[0]!
 	for (const [id, kodyId] of [
 		['pkg-a', 'alpha'],

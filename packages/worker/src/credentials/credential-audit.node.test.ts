@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Every successful credential change leaves one org audit row naming what
  * changed, never the value. Covers the gaps that used to write no row:
@@ -98,30 +99,38 @@ const googleConfig = {
 test('a user credential lifecycle audits each change once, without values', async () => {
 	const { env, audit, rows, auditDb } = createEnv()
 	const base = { env, userId, scope: 'user' as const, audit }
-	await saveSecret({ ...base, name: 'apiKey', value: secretValue })
+	await runEdge(saveSecret({ ...base, name: 'apiKey', value: secretValue }))
 	// Same value again is not a change.
-	await saveSecret({ ...base, name: 'apiKey', value: secretValue })
-	await saveSecret({ ...base, name: 'apiKey', value: replacedValue })
-	await saveSecret({
-		...base,
-		name: 'apiKey',
-		value: replacedValue,
-		description: 'Billing API',
-	})
-	await setSecretAllowedPackages({
-		...base,
-		name: 'apiKey',
-		allowedPackages: ['pkg-billing'],
-	})
+	await runEdge(saveSecret({ ...base, name: 'apiKey', value: secretValue }))
+	await runEdge(saveSecret({ ...base, name: 'apiKey', value: replacedValue }))
+	await runEdge(
+		saveSecret({
+			...base,
+			name: 'apiKey',
+			value: replacedValue,
+			description: 'Billing API',
+		}),
+	)
+	await runEdge(
+		setSecretAllowedPackages({
+			...base,
+			name: 'apiKey',
+			allowedPackages: ['pkg-billing'],
+		}),
+	)
 	// Unchanged approvals write nothing.
-	await setSecretAllowedPackages({
-		...base,
-		name: 'apiKey',
-		allowedPackages: ['pkg-billing'],
-	})
-	await renameSecret({ ...base, fromName: 'apiKey', toName: 'billingKey' })
-	await disconnectSecret({ ...base, name: 'billingKey' })
-	await deleteSecret({ ...base, name: 'billingKey' })
+	await runEdge(
+		setSecretAllowedPackages({
+			...base,
+			name: 'apiKey',
+			allowedPackages: ['pkg-billing'],
+		}),
+	)
+	await runEdge(
+		renameSecret({ ...base, fromName: 'apiKey', toName: 'billingKey' }),
+	)
+	await runEdge(disconnectSecret({ ...base, name: 'billingKey' }))
+	await runEdge(deleteSecret({ ...base, name: 'billingKey' }))
 
 	const audited = await rows()
 	expect(audited.map((row) => row.action)).toEqual([
@@ -165,38 +174,46 @@ test('bulk host and package approvals audit one row per changed secret', async (
 	const { env, audit, rows, auditDb } = createEnv()
 	const base = { env, userId, scope: 'user' as const, audit }
 	for (const name of ['tokenA', 'tokenB']) {
-		await saveSecret({ ...base, name, value: `${name}-value` })
+		await runEdge(saveSecret({ ...base, name, value: `${name}-value` }))
 	}
 
-	await setSecretsAllowedPackages({
-		...base,
-		updates: [
-			{ name: 'tokenA', allowedPackages: ['pkg-a'] },
-			{ name: 'tokenB', allowedPackages: ['pkg-a', 'pkg-b'] },
-		],
-	})
-	await setSecretsAllowedHosts({
-		...base,
-		updates: [
-			{ name: 'tokenA', allowedHosts: ['api.example.com'] },
-			{ name: 'tokenB', allowedHosts: ['hooks.slack.com'] },
-		],
-	})
+	await runEdge(
+		setSecretsAllowedPackages({
+			...base,
+			updates: [
+				{ name: 'tokenA', allowedPackages: ['pkg-a'] },
+				{ name: 'tokenB', allowedPackages: ['pkg-a', 'pkg-b'] },
+			],
+		}),
+	)
+	await runEdge(
+		setSecretsAllowedHosts({
+			...base,
+			updates: [
+				{ name: 'tokenA', allowedHosts: ['api.example.com'] },
+				{ name: 'tokenB', allowedHosts: ['hooks.slack.com'] },
+			],
+		}),
+	)
 	// Unchanged bulk lists add no audit rows.
-	await setSecretsAllowedPackages({
-		...base,
-		updates: [
-			{ name: 'tokenA', allowedPackages: ['pkg-a'] },
-			{ name: 'tokenB', allowedPackages: ['pkg-a', 'pkg-b'] },
-		],
-	})
-	await setSecretsAllowedHosts({
-		...base,
-		updates: [
-			{ name: 'tokenA', allowedHosts: ['api.example.com'] },
-			{ name: 'tokenB', allowedHosts: ['hooks.slack.com'] },
-		],
-	})
+	await runEdge(
+		setSecretsAllowedPackages({
+			...base,
+			updates: [
+				{ name: 'tokenA', allowedPackages: ['pkg-a'] },
+				{ name: 'tokenB', allowedPackages: ['pkg-a', 'pkg-b'] },
+			],
+		}),
+	)
+	await runEdge(
+		setSecretsAllowedHosts({
+			...base,
+			updates: [
+				{ name: 'tokenA', allowedHosts: ['api.example.com'] },
+				{ name: 'tokenB', allowedHosts: ['hooks.slack.com'] },
+			],
+		}),
+	)
 
 	const audited = await rows()
 	expect(
@@ -223,16 +240,20 @@ test('bulk host and package approvals audit one row per changed secret', async (
 			.sort(),
 	).toEqual(['tokenA', 'tokenB'])
 
-	await setSecretAllowedPackages({
-		...base,
-		name: 'tokenA',
-		allowedPackages: ['pkg-a', 'pkg-c'],
-	})
-	await setSecretAllowedHosts({
-		...base,
-		name: 'tokenB',
-		allowedHosts: ['hooks.slack.com', 'api.openai.com'],
-	})
+	await runEdge(
+		setSecretAllowedPackages({
+			...base,
+			name: 'tokenA',
+			allowedPackages: ['pkg-a', 'pkg-c'],
+		}),
+	)
+	await runEdge(
+		setSecretAllowedHosts({
+			...base,
+			name: 'tokenB',
+			allowedHosts: ['hooks.slack.com', 'api.openai.com'],
+		}),
+	)
 	const afterSingles = await rows()
 	expect(
 		afterSingles.filter(
@@ -252,69 +273,79 @@ test('bulk host and package approvals audit one row per changed secret', async (
 
 test('package and session values are not org credentials and write no row', async () => {
 	const { env, audit, rows } = createEnv()
-	await saveSecret({
-		env,
-		userId,
-		scope: 'session',
-		name: 'scratch',
-		value: secretValue,
-		storageContext: { sessionId: 'session-1', appId: null },
-		sessionExpiresAt: new Date(Date.now() + 60_000).toISOString(),
-		audit,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId,
+			scope: 'session',
+			name: 'scratch',
+			value: secretValue,
+			storageContext: { sessionId: 'session-1', appId: null },
+			sessionExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+			audit,
+		}),
+	)
 	expect(await rows()).toEqual([])
 })
 
 test('a null writer skips auditing without failing the write', async () => {
 	const { env, rows } = createEnv()
-	await saveSecret({
-		env,
-		userId,
-		scope: 'user',
-		name: 'apiKey',
-		value: secretValue,
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId,
+			scope: 'user',
+			name: 'apiKey',
+			value: secretValue,
+			audit: null,
+		}),
+	)
 	expect(await rows()).toEqual([])
 })
 
 test('OAuth connections audit create, detail edits, package approvals, and delete', async () => {
 	const { env, audit, rows } = createEnv()
-	await upsertIntegration({ env, userId, config: googleConfig, audit })
-	await upsertIntegration({ env, userId, config: googleConfig, audit })
-	await upsertIntegration({
-		env,
-		userId,
-		config: {
-			...googleConfig,
-			requiredHosts: ['www.googleapis.com', 'gmail.googleapis.com'],
-		},
-		description: 'Work mail',
-		audit,
-	})
-	// An OAuth app setting edit names config, never the setting itself.
-	await upsertIntegration({
-		env,
-		userId,
-		config: {
-			...googleConfig,
-			requiredHosts: ['www.googleapis.com', 'gmail.googleapis.com'],
-			clientId: 'google-client-id-rotated',
-		},
-		description: 'Work mail',
-		audit,
-	})
-	await setIntegrationUsage({
-		env,
-		userId,
-		name: 'google',
-		usageMode: 'packages',
-		allowedPackageIds: [],
-		audit,
-	})
-	expect(await deleteIntegration({ env, userId, name: 'google', audit })).toBe(
-		true,
+	await runEdge(upsertIntegration({ env, userId, config: googleConfig, audit }))
+	await runEdge(upsertIntegration({ env, userId, config: googleConfig, audit }))
+	await runEdge(
+		upsertIntegration({
+			env,
+			userId,
+			config: {
+				...googleConfig,
+				requiredHosts: ['www.googleapis.com', 'gmail.googleapis.com'],
+			},
+			description: 'Work mail',
+			audit,
+		}),
 	)
+	// An OAuth app setting edit names config, never the setting itself.
+	await runEdge(
+		upsertIntegration({
+			env,
+			userId,
+			config: {
+				...googleConfig,
+				requiredHosts: ['www.googleapis.com', 'gmail.googleapis.com'],
+				clientId: 'google-client-id-rotated',
+			},
+			description: 'Work mail',
+			audit,
+		}),
+	)
+	await runEdge(
+		setIntegrationUsage({
+			env,
+			userId,
+			name: 'google',
+			usageMode: 'packages',
+			allowedPackageIds: [],
+			audit,
+		}),
+	)
+	expect(
+		await runEdge(deleteIntegration({ env, userId, name: 'google', audit })),
+	).toBe(true)
 	const audited = await rows()
 	expect(audited.map((row) => [row.action, row.details.fields])).toEqual([
 		['credential.created', []],

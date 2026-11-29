@@ -35,9 +35,11 @@ const {
 } = await import('./account-package-capability-approval.ts')
 
 async function setup() {
-	const t = await setupPackageCredentialMappingFixture({
+	const fixture = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
+	const savedPackage = (await Effect.runPromise(fixture.savedPackage))!
+	const t = { ...fixture, savedPackage }
 	await t.db
 		.prepare(
 			`INSERT INTO entity_sources (
@@ -178,10 +180,12 @@ test('asking to go public, then one Approve, records both decisions and serves t
 	})
 	expect(approved.status).toBe(200)
 
-	const live = await getSavedPackageById(t.db, {
-		userId: t.acmeId,
-		packageId: t.savedPackage.id,
-	})
+	const live = await runEdge(
+		getSavedPackageById(t.db, {
+			userId: t.acmeId,
+			packageId: t.savedPackage.id,
+		}),
+	)
 	expect(live?.isInternetVisible).toBe(true)
 	const pin = await t.db
 		.prepare(
@@ -272,10 +276,12 @@ test('approving the capability set alone leaves went_public on the combined Appr
 	expect(after.goPublicRequestId).toBe(after.pendingApprovals[0]?.id)
 	expect(
 		(
-			await getSavedPackageById(t.db, {
-				userId: t.acmeId,
-				packageId: t.savedPackage.id,
-			})
+			await runEdge(
+				getSavedPackageById(t.db, {
+					userId: t.acmeId,
+					packageId: t.savedPackage.id,
+				}),
+			)
 		)?.isInternetVisible,
 	).toBe(false)
 })

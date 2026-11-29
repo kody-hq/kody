@@ -77,7 +77,9 @@ test('denied resource cannot inherit personal binding or execute a website write
 		'person_test',
 	)
 	const write = vi.fn()
-	await expect(withWebsiteMutation({}, write)).rejects.toThrow('sign in')
+	await expect(runEdge(withWebsiteMutation({}, write))).rejects.toThrow(
+		'sign in',
+	)
 	expect(state.personal).toHaveBeenCalledWith(env.APP_DB, 'person_test')
 	expect(state.derive).not.toHaveBeenCalled()
 	expect(state.flags).not.toHaveBeenCalled()

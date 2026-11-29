@@ -1,5 +1,3 @@
-// effect-edge: KV write cache accepts a Promise-returning loader
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	kv as kvCall,
 	outboundCause,
@@ -97,10 +95,12 @@ const putOnce = Effect.fn('linked-artifact-store.putOnce')(function* (
 	value: string,
 ) {
 	yield* recentWrites.getOrCreate({
-			cacheKey: key,
-			create: () =>
-				runEdge(kvCall('linkedArtifact.put', () => kv.put(key, value))),
-		})
+		cacheKey: key,
+		create: () =>
+			kvCall('linkedArtifact.put', () => kv.put(key, value)).pipe(
+				Effect.mapError(outboundCause),
+			),
+	})
 })
 
 /**
@@ -219,10 +219,10 @@ export const deleteLinkedArtifactGroups = Effect.fn(
 )(function* (input: { kv: KVNamespace; prefix: string }) {
 	if (typeof input.kv.list !== 'function') return 0
 	return yield* deleteKvKeysByPrefix({
-			kv: input.kv,
-			prefix: input.prefix,
-			afterPageDeleted(keys) {
-				for (const key of keys) recentWrites.delete(key)
-			},
-		})
+		kv: input.kv,
+		prefix: input.prefix,
+		afterPageDeleted(keys) {
+			for (const key of keys) recentWrites.delete(key)
+		},
+	})
 })

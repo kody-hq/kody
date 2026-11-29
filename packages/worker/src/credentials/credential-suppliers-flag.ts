@@ -1,5 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 import { memoizeForFeatureFlagExecution } from '#worker/feature-flags/execution-scope.ts'
 import {
@@ -22,28 +23,32 @@ const evaluateForOrg = Effect.fn('credential-suppliers-flag.evaluateForOrg')(
 		db: D1Database
 		orgId: string
 	}): Effect.fn.Return<boolean, unknown> {
-		const owner = yield* memoizeForFeatureFlagExecution(`org-owner:${input.orgId}`, () =>
-				input.db
-					.prepare(
-						`SELECT u.id
+		const owner = yield* memoizeForFeatureFlagExecution(
+			`org-owner:${input.orgId}`,
+			() =>
+				d1('credential-suppliers-flag.owner', () =>
+					input.db
+						.prepare(
+							`SELECT u.id
 					 FROM org_memberships m
 					 INNER JOIN users u ON u.stable_user_id = m.user_id
 					 WHERE m.org_id = ? AND m.role = 'owner'
 					   AND m.deleted_at IS NULL AND u.deleted_at IS NULL
 					 ORDER BY u.id
 					 LIMIT 1`,
-					)
-					.bind(input.orgId)
-					.first<{ id: number }>(),
-			)
+						)
+						.bind(input.orgId)
+						.first<{ id: number }>(),
+				).pipe(Effect.mapError(outboundCause)),
+		)
 		// Two round trips on a cache miss: the owner, then one batch for the flag.
 		return yield* Effect.gen(function* () {
 			return (yield* evaluateFeatureFlag(
-					input.db,
-					packageCredentialSuppliersFlagKey,
-					owner?.id ?? null,
-					{ orgId: input.orgId },
-				)).enabled
+				input.db,
+				packageCredentialSuppliersFlagKey,
+				owner?.id ?? null,
+				{ orgId: input.orgId },
+			)).enabled
 		}).pipe(
 			Effect.catchCauseIf(
 				(cause) => !Cause.hasInterruptsOnly(cause),

@@ -13,7 +13,6 @@ import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	outbound,
@@ -334,10 +333,9 @@ const requestDeadline = Effect.fn('login-resolver.requestDeadline')(function* (
 ) {
 	const controller = new AbortController()
 	yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()))
-	yield* Effect.forkScoped(
-		Effect.sleep(timeoutMs).pipe(
-			Effect.andThen(Effect.sync(() => controller.abort())),
-		),
+	yield* Effect.sleep(timeoutMs).pipe(
+		Effect.andThen(Effect.sync(() => controller.abort())),
+		Effect.forkScoped(),
 	)
 	return controller.signal
 })
@@ -375,7 +373,9 @@ const runExchange = Effect.fn('login-resolver.runExchange')(function* (
 			response.status < 500 &&
 			readOAuthError(
 				parseJson(
-					yield* readBoundedBody(response, maxErrorBodyBytes).pipe(Effect.catch(() => Effect.sync(() => null))),
+					yield* readBoundedBody(response, maxErrorBodyBytes).pipe(
+						Effect.catch(() => Effect.sync(() => null)),
+					),
 				),
 			) === 'invalid_grant'
 		yield* outbound(
@@ -391,7 +391,9 @@ const runExchange = Effect.fn('login-resolver.runExchange')(function* (
 		)
 	}
 	const payload = parseJson(
-		yield* readBoundedBody(response, maxExchangeResponseBytes).pipe(Effect.catch(() => Effect.sync(() => null))),
+		yield* readBoundedBody(response, maxExchangeResponseBytes).pipe(
+			Effect.catch(() => Effect.sync(() => null)),
+		),
 	)
 	const token = readPath(payload, exchange.tokenPath)
 	if (typeof token !== 'string' || token === '') {
@@ -559,11 +561,11 @@ export const loginCredentialResolver: CredentialResolver<'login'> = {
 		let inject: ReturnType<typeof readInject> | null = null
 		const authorize = Effect.fn('login-resolver.authorize')(function* () {
 			const found = yield* authorizeStoredCredential(
-					call,
-					credential.credentialId,
-					lookup,
-					'login',
-				)
+				call,
+				credential.credentialId,
+				lookup,
+				'login',
+			)
 			assertHttpsUrl(credential.requestUrl)
 			if (
 				!credentialHostsAllow(
@@ -627,7 +629,12 @@ export const loginCredentialResolver: CredentialResolver<'login'> = {
 		const applyOnce = Effect.fn('login-resolver.applyOnce')(
 			function* (): Effect.fn.Return<ResolvedLoginSession, unknown> {
 				// `authorize` returned, so the lookup, exchange, and inject are set.
-				const { found, readValue } = lookup!
+				const { found, readValue: readValueFromLookup } = lookup!
+				// effect-migration: needs packages/worker/src/credentials/stored-credential.ts:StoredCredentialLookup declare the Effect-returning readValue
+				const readValue = readValueFromLookup as unknown as () => Effect.Effect<
+					string,
+					unknown
+				>
 				const env = call.input.env
 				const before = found.revisionFields
 				const sessionOptions = {
@@ -663,9 +670,7 @@ export const loginCredentialResolver: CredentialResolver<'login'> = {
 						...sessionOptions,
 						cacheSession: false,
 						exchange: Effect.fn('login-resolver.exchange')(function* () {
-							const { fields } = readLoginFields(
-								yield* legacy('readValue', () => readValue()),
-							)
+							const { fields } = readLoginFields(yield* readValue())
 							const headers = new Headers()
 							for (const { name, field } of profile.headers) {
 								headers.set(
@@ -719,9 +724,7 @@ export const loginCredentialResolver: CredentialResolver<'login'> = {
 						rejectedSessionId: rejected,
 						exchange: Effect.fn('login-resolver.exchange')(
 							function* (): Effect.fn.Return<LoginSession, unknown> {
-								const { fields, object } = readLoginFields(
-									yield* legacy('readValue', () => readValue()),
-								)
+								const { fields, object } = readLoginFields(yield* readValue())
 								const result = yield* runExchange(exchange!, fields)
 								const session = {
 									token: result.token,
@@ -729,23 +732,22 @@ export const loginCredentialResolver: CredentialResolver<'login'> = {
 								}
 								if (!result.rotatedRefreshToken) return session
 								const encryptedValue = yield* encryptSecretValue(
-										env,
-										JSON.stringify({
-											...object,
-											[exchange!.refreshToken!.field]:
-												result.rotatedRefreshToken,
-										}),
-										userSecretContext(found.ownerId),
-									)
+									env,
+									JSON.stringify({
+										...object,
+										[exchange!.refreshToken!.field]: result.rotatedRefreshToken,
+									}),
+									userSecretContext(found.ownerId),
+								)
 								return {
 									...session,
 									replacement: {
 										credentialId: found.credentialId,
 										encryptedValue,
 										revision: yield* storedCredentialRevision({
-												...before,
-												encryptedValue,
-											}),
+											...before,
+											encryptedValue,
+										}),
 										valueStatement: env.APP_DB.prepare(
 											`UPDATE secret_entries SET encrypted_value = ?, updated_at = ?
 									WHERE id = ? AND encrypted_value = ? AND config_json IS ?

@@ -121,27 +121,27 @@ export const createEmailChangeVerification = Effect.fn(
 		verificationUrl: verificationUrl.toString(),
 	})
 
-	let sendResult: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
+	let sendResult: Effect.Success<ReturnType<typeof sendGatedTransactionalEmail>>
 	{
 		const attempt = yield* Effect.exit(
 			Effect.gen(function* () {
 				return yield* sendGatedTransactionalEmail({
-						db: input.env.APP_DB,
-						config: {
-							accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-							apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-							apiToken: input.env.CLOUDFLARE_API_TOKEN,
-						},
-						category: 'essential',
-						kind: 'email_change',
-						message: {
-							to: input.newEmail,
-							from: emailConfig.fromEmail,
-							subject: email.subject,
-							html: email.html,
-							text: email.text,
-						},
-					})
+					db: input.env.APP_DB,
+					config: {
+						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+						apiToken: input.env.CLOUDFLARE_API_TOKEN,
+					},
+					category: 'essential',
+					kind: 'email_change',
+					message: {
+						to: input.newEmail,
+						from: emailConfig.fromEmail,
+						subject: email.subject,
+						html: email.html,
+						text: email.text,
+					},
+				})
 			}),
 		)
 		if (Exit.isFailure(attempt)) {
@@ -261,8 +261,8 @@ export const verifyEmailChangeToken = Effect.fn(
 		return { ok: false, reason: 'email_conflict' }
 	}
 	const emailDecision = yield* assessAccountEmail(newEmail, {
-			allowExampleDomain: input.allowExampleDomain,
-		})
+		allowExampleDomain: input.allowExampleDomain,
+	})
 	if (!emailDecision.ok) {
 		return {
 			ok: false,
@@ -327,20 +327,20 @@ export const verifyEmailChangeToken = Effect.fn(
 	).pipe(Effect.mapError(outboundCause))
 
 	yield* claimAccountEmail(input.db, {
-			userId: record.user_id,
-			email: record.email,
-			now,
-		})
+		userId: record.user_id,
+		email: record.email,
+		now,
+	})
 	yield* claimAccountEmail(input.db, {
-			userId: record.user_id,
-			email: newEmail,
-			now,
-		})
+		userId: record.user_id,
+		email: newEmail,
+		now,
+	})
 	yield* reconcileDestinationsAfterIdentityEmailChange({
-				db: input.db,
-				userId: record.user_id,
-				newEmail,
-			})
+		db: input.db,
+		userId: record.user_id,
+		newEmail,
+	})
 
 	return {
 		ok: true,
@@ -400,22 +400,22 @@ export const notifyFormerAddressOfEmailChange = Effect.fn(
 
 	yield* Effect.gen(function* () {
 		const sendResult = yield* sendGatedTransactionalEmail({
-					db: input.env.APP_DB,
-					config: {
-						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-						apiToken: input.env.CLOUDFLARE_API_TOKEN,
-					},
-					category: 'essential',
-					kind: 'email_changed',
-					message: {
-						to: input.oldEmail,
-						from: emailConfig.fromEmail,
-						subject: email.subject,
-						html: email.html,
-						text: email.text,
-					},
-				})
+			db: input.env.APP_DB,
+			config: {
+				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+				apiToken: input.env.CLOUDFLARE_API_TOKEN,
+			},
+			category: 'essential',
+			kind: 'email_changed',
+			message: {
+				to: input.oldEmail,
+				from: emailConfig.fromEmail,
+				subject: email.subject,
+				html: email.html,
+				text: email.text,
+			},
+		})
 		if (!sendResult.ok) {
 			console.warn(
 				'email-changed-security-notice-skipped',

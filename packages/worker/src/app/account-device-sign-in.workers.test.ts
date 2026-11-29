@@ -169,12 +169,14 @@ test('an approved full-account sign-in signs the browser in once and emails the 
 		),
 	).resolves.toEqual({ refreshSeconds: 5 })
 
-	const lookup = await lookupDeviceAuthorization({
-		request: approverRequest('CA'),
-		env,
-		user: person,
-		userCode: view.userCode,
-	})
+	const lookup = await runEdge(
+		lookupDeviceAuthorization({
+			request: approverRequest('CA'),
+			env,
+			user: person,
+			userCode: view.userCode,
+		}),
+	)
 	expect(lookup).toMatchObject({
 		kind: 'account',
 		request: {
@@ -190,7 +192,9 @@ test('an approved full-account sign-in signs the browser in once and emails the 
 		60,
 	)
 
-	await expect(decide(view.userCode, 'approve', false)).resolves.toEqual({
+	await expect(
+		runEdge(decide(view.userCode, 'approve', false)),
+	).resolves.toEqual({
 		kind: 'confirm_required',
 	})
 	await expect(
@@ -201,7 +205,9 @@ test('an approved full-account sign-in signs the browser in once and emails the 
 			}),
 		),
 	).resolves.toEqual({ refreshSeconds: 5 })
-	await expect(decide(view.userCode, 'approve', true)).resolves.toEqual({
+	await expect(
+		runEdge(decide(view.userCode, 'approve', true)),
+	).resolves.toEqual({
 		kind: 'approved',
 		account: true,
 	})
@@ -267,7 +273,7 @@ test('remember-me on the asking browser carries into the session', async () => {
 	await clearApproveLimit()
 	const cookie = await started({ rememberMe: true })
 	const { userCode } = await pendingCode(cookie)
-	await decide(userCode, 'approve', true)
+	await runEdge(decide(userCode, 'approve', true))
 	const finished = await runEdge(
 		handleAccountDeviceSignInDocument({
 			env,
@@ -330,7 +336,7 @@ test('the code screen saves Keep this browser signed in on the request', async (
 	})
 	await save(true)
 
-	await decide(userCode, 'approve', true)
+	await runEdge(decide(userCode, 'approve', true))
 	const finished = await runEdge(
 		handleAccountDeviceSignInDocument({
 			env,
@@ -355,7 +361,7 @@ test('the code screen saves Keep this browser signed in on the request', async (
 test('a denied full-account sign-in leaves the browser signed out', async () => {
 	const cookie = await started({})
 	const { userCode } = await pendingCode(cookie)
-	await expect(decide(userCode, 'deny', false)).resolves.toEqual({
+	await expect(runEdge(decide(userCode, 'deny', false))).resolves.toEqual({
 		kind: 'denied',
 		account: true,
 	})
@@ -386,7 +392,7 @@ test('an expired code cannot be approved', async () => {
 	)
 		.bind(Math.floor(Date.now() / 1000) - 1, userCode.replace('-', ''))
 		.run()
-	await expect(decide(userCode, 'approve', true)).resolves.toEqual({
+	await expect(runEdge(decide(userCode, 'approve', true))).resolves.toEqual({
 		kind: 'not_found',
 	})
 	await expect(
@@ -434,10 +440,12 @@ test('checking too often slows the asking browser down', async () => {
 	const cookie = await started({})
 	const ip = freshIp()
 	for (let i = 0; i < accountDevicePollRateLimit.maxRequests; i += 1) {
-		await checkRateLimit(
-			env.APP_DB,
-			`oauth-device:account-poll:ip:${ip}`,
-			accountDevicePollRateLimit,
+		await runEdge(
+			checkRateLimit(
+				env.APP_DB,
+				`oauth-device:account-poll:ip:${ip}`,
+				accountDevicePollRateLimit,
+			),
 		)
 	}
 	await expect(
@@ -454,18 +462,24 @@ test('approvals are limited per person', async () => {
 	await clearApproveLimit()
 	for (let i = 0; i < accountDeviceApproveRateLimit.maxRequests; i += 1) {
 		const { userCode } = await pendingCode(await started({}))
-		await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
+		await expect(
+			runEdge(decide(userCode, 'approve', true)),
+		).resolves.toMatchObject({
 			kind: 'approved',
 		})
 	}
 	const { userCode } = await pendingCode(await started({}))
-	await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
+	await expect(
+		runEdge(decide(userCode, 'approve', true)),
+	).resolves.toMatchObject({
 		kind: 'rate_limited',
 	})
 	// Denying is never limited.
-	await expect(decide(userCode, 'deny', false)).resolves.toMatchObject({
-		kind: 'denied',
-	})
+	await expect(runEdge(decide(userCode, 'deny', false))).resolves.toMatchObject(
+		{
+			kind: 'denied',
+		},
+	)
 	await clearApproveLimit()
 })
 

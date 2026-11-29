@@ -157,9 +157,11 @@ test('import scans pick the parser by file extension', async () => {
 	})
 	expect(
 		(
-			await collectStaticKodyPackageImportsFromFiles({
-				'src/app.ts': genericArrowWithImports,
-			})
+			await runEdge(
+				collectStaticKodyPackageImportsFromFiles({
+					'src/app.ts': genericArrowWithImports,
+				}),
+			)
 		).map((entry) => entry.specifier),
 	).toEqual(['kody:@kentcdodds/helper/run'])
 })

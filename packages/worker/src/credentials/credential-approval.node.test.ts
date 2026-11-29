@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
@@ -5,6 +6,7 @@ import {
 	dailyTarget as daily,
 	mineTarget as mine,
 	orgDefaultTarget as orgDefault,
+	// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture run Effects in the fixture and its apply helper
 	setupPackageCredentialMappingFixture,
 } from '#worker/test-support/package-credential-mapping-fixture.ts'
 import {
@@ -38,10 +40,15 @@ vi.mock('#worker/package-registry/source.ts', () =>
 	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
 )
 
-const setup = () =>
-	setupPackageCredentialMappingFixture({
+const setup = async () => {
+	const fixture = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
+	return {
+		...fixture,
+		savedPackage: (await Effect.runPromise(fixture.savedPackage))!,
+	}
+}
 
 /** Round-trips through the link codec, as the approval page reads it. */
 function proposalOf(
@@ -74,7 +81,7 @@ test('one Approve writes default and trigger mappings and turns the trigger on',
 		],
 		'Daily digest posts to Slack',
 	)
-	const scope = await t.scopeFor('bea', 'owner')
+	const scope = await runEdge(t.scopeFor('bea', 'owner'))
 	const { view } = await Effect.runPromise(
 		resolveCredentialApproval(scope, proposal),
 	)
@@ -118,8 +125,8 @@ test('one Approve writes default and trigger mappings and turns the trigger on',
 	])
 	expect(outcome.view.changes[1]!.willEnable).toBe(false)
 	expect(await t.enablementCount()).toBe(1)
-	const packageView = await buildPackageCredentialsView(
-		await t.scopeFor('bea', 'owner'),
+	const packageView = await runEdge(
+		buildPackageCredentialsView(await runEdge(t.scopeFor('bea', 'owner'))),
 	)
 	expect(packageView.needs[0]!.effective).toMatchObject({
 		source: 'org',
@@ -137,7 +144,7 @@ test('one Approve writes default and trigger mappings and turns the trigger on',
 test('Approve refuses a proposal with errors and one that changed since review', async () => {
 	const t = await setup()
 	await t.storeKey('resend-prod', 'resend')
-	const scope = await t.scopeFor('bea', 'owner')
+	const scope = await runEdge(t.scopeFor('bea', 'owner'))
 
 	const broken = proposalOf([
 		{ target: mine, needKey: 'nope', credentials: [{ name: 'resend-prod' }] },
@@ -188,21 +195,21 @@ test('Approve refuses a proposal with errors and one that changed since review',
 	])
 	const stale = await Effect.runPromise(
 		approveCredentialProposal({
-			scope: await t.scopeFor('bea', 'owner'),
+			scope: await runEdge(t.scopeFor('bea', 'owner')),
 			proposal,
 			fingerprint: reviewed.fingerprint,
 		}),
 	)
 	expect(stale.status).toBe('stale')
 	expect(stale.view.changes[0]!.before).toEqual([])
-	const view = await buildPackageCredentialsView(
-		await t.scopeFor('bea', 'owner'),
+	const view = await runEdge(
+		buildPackageCredentialsView(await runEdge(t.scopeFor('bea', 'owner'))),
 	)
 	expect(view.needs[0]!.defaults.mine?.credentials).toEqual([])
 
 	const fresh = await Effect.runPromise(
 		approveCredentialProposal({
-			scope: await t.scopeFor('bea', 'owner'),
+			scope: await runEdge(t.scopeFor('bea', 'owner')),
 			proposal,
 			fingerprint: stale.view.fingerprint,
 		}),
@@ -218,7 +225,10 @@ test('a replaced credential with the same name changes the fingerprint', async (
 	])
 	const before = (
 		await Effect.runPromise(
-			resolveCredentialApproval(await t.scopeFor('bea', 'owner'), proposal),
+			resolveCredentialApproval(
+				await runEdge(t.scopeFor('bea', 'owner')),
+				proposal,
+			),
 		)
 	).view
 	await t.db
@@ -227,7 +237,10 @@ test('a replaced credential with the same name changes the fingerprint', async (
 		.run()
 	const after = (
 		await Effect.runPromise(
-			resolveCredentialApproval(await t.scopeFor('bea', 'owner'), proposal),
+			resolveCredentialApproval(
+				await runEdge(t.scopeFor('bea', 'owner')),
+				proposal,
+			),
 		)
 	).view
 	expect(after.canApprove).toBe(true)
@@ -240,7 +253,7 @@ test('an edit between the final check and the write fails Approve and writes not
 	const proposal = proposalOf([
 		{ target: mine, needKey: 'mail', credentials: [{ name: 'resend-prod' }] },
 	])
-	const scope = await t.scopeFor('bea', 'owner')
+	const scope = await runEdge(t.scopeFor('bea', 'owner'))
 	const reviewed = (
 		await Effect.runPromise(resolveCredentialApproval(scope, proposal))
 	).view
@@ -257,8 +270,8 @@ test('an edit between the final check and the write fails Approve and writes not
 		}),
 	)
 	expect(outcome.status).toBe('stale')
-	const view = await buildPackageCredentialsView(
-		await t.scopeFor('bea', 'owner'),
+	const view = await runEdge(
+		buildPackageCredentialsView(await runEdge(t.scopeFor('bea', 'owner'))),
 	)
 	expect(view.needs[0]!.defaults.mine?.credentials).toEqual([])
 	expect(await t.mappingAudits()).toHaveLength(1)
@@ -271,7 +284,7 @@ test('a trigger turned on and mapped after review fails Approve as stale and kee
 	const proposal = proposalOf([
 		{ target: daily, needKey: 'chat', credentials: [{ name: 'team-slack' }] },
 	])
-	const scope = await t.scopeFor('bea', 'owner')
+	const scope = await runEdge(t.scopeFor('bea', 'owner'))
 	const reviewed = (
 		await Effect.runPromise(resolveCredentialApproval(scope, proposal))
 	).view
@@ -289,8 +302,8 @@ test('a trigger turned on and mapped after review fails Approve as stale and kee
 		}),
 	)
 	expect(outcome.status).toBe('stale')
-	const view = await buildPackageCredentialsView(
-		await t.scopeFor('bea', 'owner'),
+	const view = await runEdge(
+		buildPackageCredentialsView(await runEdge(t.scopeFor('bea', 'owner'))),
 	)
 	expect(view.triggers[0]!.mappings[1]).toMatchObject({
 		needKey: 'chat',
@@ -332,7 +345,10 @@ test('a stored mapping of unusable credentials shows their ids and changes the f
 	const view = async () =>
 		(
 			await Effect.runPromise(
-				resolveCredentialApproval(await t.scopeFor('bea', 'owner'), proposal),
+				resolveCredentialApproval(
+					await runEdge(t.scopeFor('bea', 'owner')),
+					proposal,
+				),
 			)
 		).view
 	await storeMine(gone1)
@@ -354,7 +370,10 @@ test('renaming a credential picked by id changes the fingerprint', async () => {
 	const fingerprint = async () =>
 		(
 			await Effect.runPromise(
-				resolveCredentialApproval(await t.scopeFor('bea', 'owner'), proposal),
+				resolveCredentialApproval(
+					await runEdge(t.scopeFor('bea', 'owner')),
+					proposal,
+				),
 			)
 		).view.fingerprint
 	const before = await fingerprint()
@@ -369,7 +388,7 @@ test('a member cannot approve org defaults but can approve their own', async () 
 	const t = await setup()
 	const prod = await t.storeKey('resend-prod', 'resend')
 	await t.grantUse(prod, 'ann')
-	const scope = await t.scopeFor('ann', 'member')
+	const scope = await runEdge(t.scopeFor('ann', 'member'))
 	const orgView = (
 		await Effect.runPromise(
 			resolveCredentialApproval(
@@ -416,7 +435,7 @@ test('publisher-supplied needs reject personal and trigger mapping proposals', a
 				},
 			]),
 		)
-	const scope = await t.scopeFor('bea', 'owner')
+	const scope = await runEdge(t.scopeFor('bea', 'owner'))
 	for (const target of [mine, daily]) {
 		const { view } = await Effect.runPromise(
 			resolveCredentialApproval(
@@ -456,7 +475,7 @@ test('an enable-only proposal turns a minted webhook on at Approve, once', async
 	const unminted = (
 		await Effect.runPromise(
 			resolveCredentialApproval(
-				await t.scopeFor('ann', 'member'),
+				await runEdge(t.scopeFor('ann', 'member')),
 				enableIncoming,
 			),
 		)
@@ -490,7 +509,7 @@ test('an enable-only proposal turns a minted webhook on at Approve, once', async
 		.run()
 	expect(await t.enablementCount()).toBe(0)
 
-	const scope = await t.scopeFor('ann', 'member')
+	const scope = await runEdge(t.scopeFor('ann', 'member'))
 	const { view } = await Effect.runPromise(
 		resolveCredentialApproval(scope, enableIncoming),
 	)
@@ -529,13 +548,13 @@ test('an enable-only proposal turns a minted webhook on at Approve, once', async
 	// Approving again writes nothing; someone else cannot take the webhook over.
 	const again = await Effect.runPromise(
 		resolveCredentialApproval(
-			await t.scopeFor('ann', 'member'),
+			await runEdge(t.scopeFor('ann', 'member')),
 			enableIncoming,
 		),
 	)
 	await Effect.runPromise(
 		approveCredentialProposal({
-			scope: await t.scopeFor('ann', 'member'),
+			scope: await runEdge(t.scopeFor('ann', 'member')),
 			proposal: enableIncoming,
 			fingerprint: again.view.fingerprint,
 		}),
@@ -544,7 +563,7 @@ test('an enable-only proposal turns a minted webhook on at Approve, once', async
 	const bea = (
 		await Effect.runPromise(
 			resolveCredentialApproval(
-				await t.scopeFor('bea', 'owner'),
+				await runEdge(t.scopeFor('bea', 'owner')),
 				enableIncoming,
 			),
 		)
@@ -582,7 +601,7 @@ test('a webhook another person turns on between resolve and write is a conflict 
 			credentials: [{ id: prod }],
 		},
 	])
-	const scope = await t.scopeFor('ann', 'member')
+	const scope = await runEdge(t.scopeFor('ann', 'member'))
 	const { view } = await Effect.runPromise(
 		resolveCredentialApproval(scope, proposal),
 	)
@@ -599,18 +618,20 @@ test('a webhook another person turns on between resolve and write is a conflict 
 		get(target, property) {
 			if (property === 'batch') {
 				return async (statements: Array<D1PreparedStatement>) => {
-					await insertEnablement({
-						db: target,
-						enablement: {
-							orgId: t.acmeId,
-							packageId: t.savedPackage.id,
-							triggerKind: 'webhook',
-							triggerName: 'incoming',
-							instanceId: 'ep-incoming',
-							enablerUserId: String(t.people.bea.personId),
-							origin: 'enabled',
-						},
-					})
+					await runEdge(
+						insertEnablement({
+							db: target,
+							enablement: {
+								orgId: t.acmeId,
+								packageId: t.savedPackage.id,
+								triggerKind: 'webhook',
+								triggerName: 'incoming',
+								instanceId: 'ep-incoming',
+								enablerUserId: String(t.people.bea.personId),
+								origin: 'enabled',
+							},
+						}),
+					)
 					return await target.batch(statements)
 				}
 			}
@@ -649,19 +670,21 @@ test('a webhook another person turns on between resolve and write is a conflict 
 
 test('approving an inbound-email subscription stores the sender and refuses a link without one', async () => {
 	const t = await setup()
-	mocks.loadPackageManifestBySourceId.mockResolvedValue({
-		manifest: {
-			name: '@acme/digest',
-			kody: {
-				id: 'digest',
-				description: 'digest',
-				subscriptions: {
-					'email.message.received': { handler: './src/h.ts' },
-					'email.message.quarantined': { handler: './src/q.ts' },
+	mocks.loadPackageManifestBySourceId.mockReturnValue(
+		Effect.succeed({
+			manifest: {
+				name: '@acme/digest',
+				kody: {
+					id: 'digest',
+					description: 'digest',
+					subscriptions: {
+						'email.message.received': { handler: './src/h.ts' },
+						'email.message.quarantined': { handler: './src/q.ts' },
+					},
 				},
 			},
-		},
-	})
+		}),
+	)
 	const received = parseCredentialApprovalQuery(
 		new URL(
 			buildCredentialApprovalHref({
@@ -674,7 +697,7 @@ test('approving an inbound-email subscription stores the sender and refuses a li
 			'https://kody.test',
 		).searchParams,
 	)
-	const scope = await t.scopeFor('bea', 'owner')
+	const scope = await runEdge(t.scopeFor('bea', 'owner'))
 	const reviewed = await Effect.runPromise(
 		resolveCredentialApproval(scope, received),
 	)
@@ -715,12 +738,15 @@ test('approving an inbound-email subscription stores the sender and refuses a li
 	})
 
 	const again = await Effect.runPromise(
-		resolveCredentialApproval(await t.scopeFor('bea', 'owner'), received),
+		resolveCredentialApproval(
+			await runEdge(t.scopeFor('bea', 'owner')),
+			received,
+		),
 	)
 	expect(again.view.enable[0]!.willEnable).toBe(false)
 	await Effect.runPromise(
 		approveCredentialProposal({
-			scope: await t.scopeFor('bea', 'owner'),
+			scope: await runEdge(t.scopeFor('bea', 'owner')),
 			proposal: received,
 			fingerprint: again.view.fingerprint,
 		}),
@@ -740,14 +766,17 @@ test('approving an inbound-email subscription stores the sender and refuses a li
 		).searchParams,
 	)
 	const other = await Effect.runPromise(
-		resolveCredentialApproval(await t.scopeFor('bea', 'owner'), otherSender),
+		resolveCredentialApproval(
+			await runEdge(t.scopeFor('bea', 'owner')),
+			otherSender,
+		),
 	)
 	expect(other.view.enable[0]!.willEnable).toBe(true)
 	expect(
 		(
 			await Effect.runPromise(
 				approveCredentialProposal({
-					scope: await t.scopeFor('bea', 'owner'),
+					scope: await runEdge(t.scopeFor('bea', 'owner')),
 					proposal: otherSender,
 					fingerprint: other.view.fingerprint,
 				}),
@@ -768,7 +797,10 @@ test('approving an inbound-email subscription stores the sender and refuses a li
 		).searchParams,
 	)
 	const blocked = await Effect.runPromise(
-		resolveCredentialApproval(await t.scopeFor('bea', 'owner'), missingSender),
+		resolveCredentialApproval(
+			await runEdge(t.scopeFor('bea', 'owner')),
+			missingSender,
+		),
 	)
 	expect(blocked.view.canApprove).toBe(false)
 	expect(blocked.view.errors.join(' ')).toContain('sender_kind')
@@ -776,7 +808,7 @@ test('approving an inbound-email subscription stores the sender and refuses a li
 		(
 			await Effect.runPromise(
 				approveCredentialProposal({
-					scope: await t.scopeFor('bea', 'owner'),
+					scope: await runEdge(t.scopeFor('bea', 'owner')),
 					proposal: missingSender,
 					fingerprint: blocked.view.fingerprint,
 				}),
@@ -788,18 +820,20 @@ test('approving an inbound-email subscription stores the sender and refuses a li
 
 test('approving a sender mapping writes that sender enablement, not an older one', async () => {
 	const t = await setup()
-	mocks.loadPackageManifestBySourceId.mockResolvedValue({
-		manifest: {
-			name: '@acme/digest',
-			kody: {
-				id: 'digest',
-				description: 'digest',
-				subscriptions: {
-					'email.message.received': { handler: './src/h.ts' },
+	mocks.loadPackageManifestBySourceId.mockReturnValue(
+		Effect.succeed({
+			manifest: {
+				name: '@acme/digest',
+				kody: {
+					id: 'digest',
+					description: 'digest',
+					subscriptions: {
+						'email.message.received': { handler: './src/h.ts' },
+					},
 				},
 			},
-		},
-	})
+		}),
+	)
 	const credA = await t.storeKey('resend-a', 'resend')
 	const credB = await t.storeKey('resend-b', 'resend')
 	const credNext = await t.storeKey('resend-next', 'resend')
@@ -820,13 +854,11 @@ test('approving a sender mapping writes that sender enablement, not an older one
 				senderValue,
 			},
 		})
-	const senderA = await insertSender(
-		'a@shop.example',
-		'2026-10-13T00:00:00.000Z',
+	const senderA = await runEdge(
+		insertSender('a@shop.example', '2026-10-13T00:00:00.000Z'),
 	)
-	const senderB = await insertSender(
-		'b@shop.example',
-		'2026-10-13T00:01:00.000Z',
+	const senderB = await runEdge(
+		insertSender('b@shop.example', '2026-10-13T00:01:00.000Z'),
 	)
 	const writeMapping = (enablementId: string, credentialId: string) =>
 		Effect.runPromise(
@@ -869,7 +901,7 @@ test('approving a sender mapping writes that sender enablement, not an older one
 			'https://kody.test',
 		).searchParams,
 	)
-	const scope = await t.scopeFor('bea', 'owner')
+	const scope = await runEdge(t.scopeFor('bea', 'owner'))
 	const reviewed = await Effect.runPromise(
 		resolveCredentialApproval(scope, proposal),
 	)
@@ -915,18 +947,20 @@ test('approving a sender mapping writes that sender enablement, not an older one
 
 test('a concurrent approval of the same sender reuses that enablement', async () => {
 	const t = await setup()
-	mocks.loadPackageManifestBySourceId.mockResolvedValue({
-		manifest: {
-			name: '@acme/digest',
-			kody: {
-				id: 'digest',
-				description: 'digest',
-				subscriptions: {
-					'email.message.received': { handler: './src/h.ts' },
+	mocks.loadPackageManifestBySourceId.mockReturnValue(
+		Effect.succeed({
+			manifest: {
+				name: '@acme/digest',
+				kody: {
+					id: 'digest',
+					description: 'digest',
+					subscriptions: {
+						'email.message.received': { handler: './src/h.ts' },
+					},
 				},
 			},
-		},
-	})
+		}),
+	)
 	const cred = await t.storeKey('resend-prod', 'resend')
 	const sender = { kind: 'address' as const, value: 'receipts@shop.example' }
 	const proposal = parseCredentialApprovalQuery(
@@ -952,7 +986,7 @@ test('a concurrent approval of the same sender reuses that enablement', async ()
 			'https://kody.test',
 		).searchParams,
 	)
-	const scope = await t.scopeFor('bea', 'owner')
+	const scope = await runEdge(t.scopeFor('bea', 'owner'))
 	const reviewed = await Effect.runPromise(
 		resolveCredentialApproval(scope, proposal),
 	)
@@ -965,20 +999,22 @@ test('a concurrent approval of the same sender reuses that enablement', async ()
 				return async (statements: Array<D1PreparedStatement>) => {
 					if (!raced) {
 						raced = true
-						await insertEnablement({
-							db: target,
-							enablement: {
-								orgId: t.acmeId,
-								packageId: t.savedPackage.id,
-								triggerKind: 'subscription',
-								triggerName: 'email.message.received',
-								instanceId: t.savedPackage.id,
-								enablerUserId: String(t.people.bea.personId),
-								origin: 'enabled',
-								senderKind: sender.kind,
-								senderValue: sender.value,
-							},
-						})
+						await runEdge(
+							insertEnablement({
+								db: target,
+								enablement: {
+									orgId: t.acmeId,
+									packageId: t.savedPackage.id,
+									triggerKind: 'subscription',
+									triggerName: 'email.message.received',
+									instanceId: t.savedPackage.id,
+									enablerUserId: String(t.people.bea.personId),
+									origin: 'enabled',
+									senderKind: sender.kind,
+									senderValue: sender.value,
+								},
+							}),
+						)
 					}
 					return await target.batch(statements)
 				}
@@ -1013,32 +1049,36 @@ test('a concurrent approval of the same sender reuses that enablement', async ()
 
 test('approving a sender someone else already runs is a conflict', async () => {
 	const t = await setup()
-	mocks.loadPackageManifestBySourceId.mockResolvedValue({
-		manifest: {
-			name: '@acme/digest',
-			kody: {
-				id: 'digest',
-				description: 'digest',
-				subscriptions: {
-					'email.message.received': { handler: './src/h.ts' },
+	mocks.loadPackageManifestBySourceId.mockReturnValue(
+		Effect.succeed({
+			manifest: {
+				name: '@acme/digest',
+				kody: {
+					id: 'digest',
+					description: 'digest',
+					subscriptions: {
+						'email.message.received': { handler: './src/h.ts' },
+					},
 				},
 			},
-		},
-	})
-	await insertEnablement({
-		db: t.db,
-		enablement: {
-			orgId: t.acmeId,
-			packageId: t.savedPackage.id,
-			triggerKind: 'subscription',
-			triggerName: 'email.message.received',
-			instanceId: t.savedPackage.id,
-			enablerUserId: String(t.people.bea.personId),
-			origin: 'enabled',
-			senderKind: 'address',
-			senderValue: 'receipts@shop.example',
-		},
-	})
+		}),
+	)
+	await runEdge(
+		insertEnablement({
+			db: t.db,
+			enablement: {
+				orgId: t.acmeId,
+				packageId: t.savedPackage.id,
+				triggerKind: 'subscription',
+				triggerName: 'email.message.received',
+				instanceId: t.savedPackage.id,
+				enablerUserId: String(t.people.bea.personId),
+				origin: 'enabled',
+				senderKind: 'address',
+				senderValue: 'receipts@shop.example',
+			},
+		}),
+	)
 	const proposal = parseCredentialApprovalQuery(
 		new URL(
 			buildCredentialApprovalHref({
@@ -1051,7 +1091,7 @@ test('approving a sender someone else already runs is a conflict', async () => {
 			'https://kody.test',
 		).searchParams,
 	)
-	const scope = await t.scopeFor('ann', 'member')
+	const scope = await runEdge(t.scopeFor('ann', 'member'))
 	const reviewed = await Effect.runPromise(
 		resolveCredentialApproval(scope, proposal),
 	)

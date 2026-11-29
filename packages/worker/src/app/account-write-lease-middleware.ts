@@ -1,4 +1,7 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
@@ -39,7 +42,11 @@ export const withProtocolAccountWriteLease = Effect.fn(
 	const mutating =
 		unsafeMethods.has(request.method) || mutatingGetPaths.has(url.pathname)
 	if (!mutating) {
-		return yield* legacy('account-write-lease-middleware.next', () => next())
+		return yield* outbound(
+			'account-write-lease-middleware.next',
+			() => next(),
+			{ timeout: Infinity },
+		).pipe(Effect.mapError(outboundCause))
 	}
 	return yield* withAccountRequestWriteLease(request, env, next)
 })
@@ -56,25 +63,32 @@ export const withAccountRequestWriteLease = Effect.fn(
 	const auth = yield* loadResolvedRequestAuth(request, env)
 	const { user } = auth
 	if (!user)
-		return yield* legacy('account-write-lease-middleware.write', () => write())
+		return yield* outbound(
+			'account-write-lease-middleware.write',
+			() => write(),
+			{ timeout: Infinity },
+		).pipe(Effect.mapError(outboundCause))
 	if (user.accountDeleting) return accountDeletingResponse(409)
 	if (url.pathname.startsWith('/account/')) {
 		const held = yield* guestHoldWriteError({
-					env,
-					baseUrl: url.origin,
-					email: user.email,
-					personId: user.mcpUser.userId,
-				})
+			env,
+			baseUrl: url.origin,
+			email: user.email,
+			personId: user.mcpUser.userId,
+		})
 		if (held) return createGuestErrorResponse(held.payload)
 	}
 	return yield* Effect.gen(function* () {
 		return yield* withAccountWriteLease({
-					db: env.APP_DB,
-					stableUserId: personalOrgIdForPerson(user.mcpUser),
-					holder: `web:${request.method} ${url.pathname}`,
-					env,
-					write,
-				})
+			db: env.APP_DB,
+			stableUserId: personalOrgIdForPerson(user.mcpUser),
+			holder: `web:${request.method} ${url.pathname}`,
+			env,
+			write: () =>
+				outbound('account-write-lease-middleware.write', write, {
+					timeout: Infinity,
+				}).pipe(Effect.mapError(outboundCause)),
+		})
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
 			Effect.gen(function* () {

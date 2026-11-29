@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import {
 	buildCommunityIndexCacheKey,
@@ -20,7 +21,7 @@ const indexKeyInput = {
 test('getOrSetDataCache returns miss then hit for the same key', async () => {
 	invalidateCommunityPublicCache()
 	const key = buildCommunityIndexCacheKey(indexKeyInput)
-	const load = vi.fn(async () => ({ listings: ['a'] }))
+	const load = vi.fn(() => Effect.succeed({ listings: ['a'] }))
 
 	const first = await runEdge(
 		getOrSetDataCache({
@@ -59,7 +60,7 @@ test('setDataCache expires entries after ttl', () => {
 
 test('invalidateCommunityPublicCache bumps version and clears entries', async () => {
 	invalidateCommunityPublicCache()
-	const load = vi.fn(async () => ['listing'])
+	const load = vi.fn(() => Effect.succeed(['listing']))
 	const versionBefore = getCommunityPublicCacheVersion()
 	const keyBefore = buildCommunityIndexCacheKey(indexKeyInput)
 

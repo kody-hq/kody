@@ -1,5 +1,3 @@
-// effect-edge: published bundle caches accept Promise-returning loaders
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	outbound,
 	outboundCause,
@@ -294,7 +292,9 @@ const createModuleBundleCacheKey = Effect.fn(
 	// Digest the bundled prepared files (not raw source) so rewritten graph
 	// contents invalidate the cache. Attached artifacts are not digested: each
 	// loaded package's serving and published commits name the artifact loaded.
-	const filesDigest = yield* sha256Base64Url(serializePreparedFilesRecord(input.files))
+	const filesDigest = yield* sha256Base64Url(
+		serializePreparedFilesRecord(input.files),
+	)
 	const packageCommits = [...input.packages.values()]
 		.map((loaded) => [
 			loaded.row.sourceId,
@@ -463,12 +463,12 @@ export const buildKodyModuleBundle = Effect.fn(
 	})
 	let built = false
 	const cached = yield* moduleBundleCache.getOrCreate({
-			cacheKey,
-			create: () => {
-				built = true
-				return runEdge(assembleBundle())
-			},
-		})
+		cacheKey,
+		create: () => {
+			built = true
+			return assembleBundle()
+		},
+	})
 	console.info(
 		JSON.stringify({
 			event: 'module_bundle_cache',
@@ -639,9 +639,9 @@ export const buildKodyAppBundle = Effect.fn(
 	}
 
 	return yield* packageAppBundleCache.getOrCreate({
-			cacheKey,
-			create: () => runEdge(buildBundle()),
-		})
+		cacheKey,
+		create: buildBundle,
+	})
 })
 
 export function createPublishedPackageAppBundleCacheKey(input: {

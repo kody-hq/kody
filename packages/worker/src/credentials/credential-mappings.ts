@@ -390,8 +390,9 @@ export const loadCredentialMappings = Effect.fn(
 		pending.push(request)
 	} else {
 		pendingCredentialMappingBatches.set(db, [request])
-		yield* Effect.forkDetach(
-			Effect.yieldNow.pipe(Effect.andThen(flushCredentialMappingBatch(db))),
+		yield* Effect.yieldNow.pipe(
+			Effect.andThen(flushCredentialMappingBatch(db)),
+			Effect.forkDetach(),
 		)
 	}
 	return yield* Deferred.await(result)

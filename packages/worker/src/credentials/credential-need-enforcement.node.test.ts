@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import assert from 'node:assert/strict'
 import * as Effect from 'effect/Effect'
@@ -78,20 +79,20 @@ async function setup() {
 	} as unknown as Env
 	const stableUserId = testStableUserIdFromEmail('bea@example.com')
 	const personId = personIdFromStored(stableUserId)
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: 'bea',
-		createdAt: now,
-	})
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username: 'bea',
+			createdAt: now,
+		}),
+	)
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'acme-tools',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -100,14 +101,16 @@ async function setup() {
 	const acmeId = ownerIdFromStored(acme!.id)
 	const personalId = personalOrgId(personId)
 	const storeSecret = async (ownerId: OwnerId, name: string) => {
-		await saveSecret({
-			env,
-			userId: ownerId,
-			scope: 'user',
-			name,
-			value: keyValue,
-			audit: null,
-		})
+		await runEdge(
+			saveSecret({
+				env,
+				userId: ownerId,
+				scope: 'user',
+				name,
+				value: keyValue,
+				audit: null,
+			}),
+		)
 		await db
 			.prepare(
 				`UPDATE secret_entries
@@ -125,27 +128,29 @@ async function setup() {
 		internetVisible?: boolean
 	}) => {
 		const packageId = crypto.randomUUID()
-		await insertSavedPackage(
-			db,
-			{
-				id: packageId,
-				user_id: input.ownerId,
-				name: input.name,
-				kody_id: input.name.split('/')[1]!,
-				description: 'test package',
-				tags_json: '[]',
-				search_text: null,
-				source_id: `source-${packageId}`,
-				has_app: 0,
-				has_skills: 0,
-				hidden: 0,
-				is_private: 1,
-				is_internet_visible: input.internetVisible ? 1 : 0,
-				created_at: now,
-				updated_at: now,
-			},
-			null,
-			{ stamp: false },
+		await runEdge(
+			insertSavedPackage(
+				db,
+				{
+					id: packageId,
+					user_id: input.ownerId,
+					name: input.name,
+					kody_id: input.name.split('/')[1]!,
+					description: 'test package',
+					tags_json: '[]',
+					search_text: null,
+					source_id: `source-${packageId}`,
+					has_app: 0,
+					has_skills: 0,
+					hidden: 0,
+					is_private: 1,
+					is_internet_visible: input.internetVisible ? 1 : 0,
+					created_at: now,
+					updated_at: now,
+				},
+				null,
+				{ stamp: false },
+			),
 		)
 		return packageId
 	}
@@ -160,29 +165,31 @@ async function setup() {
 		packageId: string | null
 		header: string
 	}) =>
-		expandSecretPlaceholders({
-			request: new Request('https://api.resend.com/emails', {
-				headers: { Authorization: input.header },
+		Effect.runPromise(
+			expandSecretPlaceholders({
+				request: new Request('https://api.resend.com/emails', {
+					headers: { Authorization: input.header },
+				}),
+				props: {
+					baseUrl: 'https://example.com',
+					userId: input.orgId,
+					email: null,
+					request: requestIn(input.orgId),
+					storageContext: input.packageId
+						? {
+								sessionId: null,
+								appId: input.packageId,
+								packageId: input.packageId,
+								storageId: input.packageId,
+							}
+						: null,
+					...(input.packageId
+						? { grantedSecretAuthorityPackageIds: [input.packageId] }
+						: {}),
+				},
+				env,
 			}),
-			props: {
-				baseUrl: 'https://example.com',
-				userId: input.orgId,
-				email: null,
-				request: requestIn(input.orgId),
-				storageContext: input.packageId
-					? {
-							sessionId: null,
-							appId: input.packageId,
-							packageId: input.packageId,
-							storageId: input.packageId,
-						}
-					: null,
-				...(input.packageId
-					? { grantedSecretAuthorityPackageIds: [input.packageId] }
-					: {}),
-			},
-			env,
-		}).then((expanded) => expanded.request.headers.get('Authorization'))
+		).then((expanded) => expanded.request.headers.get('Authorization'))
 	const clientContext = (orgId: OwnerId, packageId: string | null) => ({
 		env,
 		callerContext: {
@@ -213,7 +220,9 @@ function need(
 }
 
 function enforcement(enabled: boolean) {
-	vi.spyOn(featureFlags, 'isFeatureGloballyEnabled').mockResolvedValue(enabled)
+	vi.spyOn(featureFlags, 'isFeatureGloballyEnabled').mockReturnValue(
+		Effect.succeed(enabled),
+	)
 }
 
 function stamp(present: boolean) {
@@ -305,16 +314,22 @@ test('stamp presence follows a package owned by another org', async () => {
 	vi.spyOn(runtimeArtifacts, 'hasPublishedRuntimeArtifacts').mockReturnValue(
 		true,
 	)
-	vi.spyOn(runtimeArtifacts, 'readPublishedCredentialStamp').mockResolvedValue({
-		version: 1,
-		keys: ['RESEND'],
-		depStamps: [],
-		stampHash: 'abc',
-	})
-	vi.spyOn(entitySources, 'getEntitySourceById').mockResolvedValue({
-		published_commit: 'commit-1',
-		user_id: t.acmeId,
-	} as unknown as Awaited<ReturnType<typeof entitySources.getEntitySourceById>>)
+	vi.spyOn(runtimeArtifacts, 'readPublishedCredentialStamp').mockReturnValue(
+		Effect.succeed({
+			version: 1,
+			keys: ['RESEND'],
+			depStamps: [],
+			stampHash: 'abc',
+		}),
+	)
+	vi.spyOn(entitySources, 'getEntitySourceById').mockReturnValue(
+		Effect.succeed({
+			published_commit: 'commit-1',
+			user_id: t.acmeId,
+		} as unknown as Effect.Success<
+			ReturnType<typeof entitySources.getEntitySourceById>
+		>),
+	)
 	await expect(
 		Effect.runPromise(
 			stampPresence.packageCarriesCredentialStamp({
@@ -383,14 +398,14 @@ test('a stamped package secret read by name is limited even when the flag is off
 				},
 			},
 		})
-	await expect(read('RESEND')).rejects.toMatchObject({
+	await expect(runEdge(read('RESEND'))).rejects.toMatchObject({
 		code: 'credential_need_undeclared',
 	})
 	declare([need('RESEND')])
-	await expect(read('RESEND')).resolves.toMatchObject({ found: true })
+	await expect(runEdge(read('RESEND'))).resolves.toMatchObject({ found: true })
 
 	declare([need('RESEND', { kind: 'signing' })])
-	await expect(read('RESEND')).resolves.toMatchObject({ found: true })
+	await expect(runEdge(read('RESEND'))).resolves.toMatchObject({ found: true })
 })
 
 test('a stamped package webhook secret stays on the legacy access path', async () => {
@@ -404,14 +419,16 @@ test('a stamped package webhook secret stays on the legacy access path', async (
 	stamp(true)
 	declare([])
 	await expect(
-		resolveCredential({
-			env: t.env,
-			orgId: t.acmeId,
-			actor: t.clientContext(t.acmeId, packageId).callerContext.request,
-			packageStamp: { kind: 'attested', packageId },
-			baseUrl: 'https://example.com',
-			credential: { use: 'webhook-secret', name: 'RESEND' },
-		}),
+		runEdge(
+			resolveCredential({
+				env: t.env,
+				orgId: t.acmeId,
+				actor: t.clientContext(t.acmeId, packageId).callerContext.request,
+				packageStamp: { kind: 'attested', packageId },
+				baseUrl: 'https://example.com',
+				credential: { use: 'webhook-secret', name: 'RESEND' },
+			}),
+		),
 	).resolves.toMatchObject({ found: true })
 })
 
@@ -868,14 +885,16 @@ test('a stamped package uses a vault provider only through a declared secret-pro
 		ownerId: t.acmeId,
 		name: '@acme/deploy',
 	})
-	await saveSecret({
-		env: t.env,
-		userId: t.acmeId,
-		scope: 'user',
-		name: 'opToken',
-		value: 'op-sa-token',
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env: t.env,
+			userId: t.acmeId,
+			scope: 'user',
+			name: 'opToken',
+			value: 'op-sa-token',
+			audit: null,
+		}),
+	)
 	const providerPackageId = await t.savePackage({
 		ownerId: t.acmeId,
 		name: '@acme/op',
@@ -911,8 +930,8 @@ test('a stamped package uses a vault provider only through a declared secret-pro
 
 	declare([need('vault', { kind: 'secret-provider', package: '@acme/op' })])
 	// Declared: the normal grant check still blocks an ungranted ref.
-	vi.spyOn(declaredProvider, 'readDeclaredSecretProviderId').mockResolvedValue(
-		'1password',
+	vi.spyOn(declaredProvider, 'readDeclaredSecretProviderId').mockReturnValue(
+		Effect.succeed('1password'),
 	)
 	const ungranted = await t
 		.fill({ orgId: t.acmeId, packageId, header })
@@ -921,13 +940,15 @@ test('a stamped package uses a vault provider only through a declared secret-pro
 
 	const resolve = vi
 		.spyOn(secretProviderService, 'resolveProviderSecret')
-		.mockResolvedValue({
-			provider: '1password',
-			ref,
-			canonicalRef: ref,
-			value: 'vault-item-value',
-			hosts: ['api.resend.com'],
-		})
+		.mockReturnValue(
+			Effect.succeed({
+				provider: '1password',
+				ref,
+				canonicalRef: ref,
+				value: 'vault-item-value',
+				hosts: ['api.resend.com'],
+			}),
+		)
 	await expect(t.fill({ orgId: t.acmeId, packageId, header })).resolves.toBe(
 		'Bearer vault-item-value',
 	)
@@ -940,13 +961,17 @@ test('a stamped package uses a vault provider only through a declared secret-pro
 })
 
 function heldSource(userId: string) {
-	vi.spyOn(entitySources, 'getEntitySourceById').mockResolvedValue({
-		id: 'source-held',
-		published_commit: 'held-commit',
-		serving_commit: 'served-commit',
-		held_commit: 'held-commit',
-		user_id: userId,
-	} as unknown as Awaited<ReturnType<typeof entitySources.getEntitySourceById>>)
+	vi.spyOn(entitySources, 'getEntitySourceById').mockReturnValue(
+		Effect.succeed({
+			id: 'source-held',
+			published_commit: 'held-commit',
+			serving_commit: 'served-commit',
+			held_commit: 'held-commit',
+			user_id: userId,
+		} as unknown as Effect.Success<
+			ReturnType<typeof entitySources.getEntitySourceById>
+		>),
+	)
 }
 
 test("a commit held for approval does not widen the running code's declarations", async () => {
@@ -989,10 +1014,12 @@ test('stamp presence reads the commit everyone runs while a newer one is held', 
 	)
 	const readStamp = vi
 		.spyOn(runtimeArtifacts, 'readPublishedCredentialStamp')
-		.mockImplementation(async (input) =>
-			input.publishedCommit === 'held-commit'
-				? { version: 1, keys: [], depStamps: [], stampHash: 'abc' }
-				: null,
+		.mockImplementation((input) =>
+			Effect.succeed(
+				input.publishedCommit === 'held-commit'
+					? { version: 1, keys: [], depStamps: [], stampHash: 'abc' }
+					: null,
+			),
 		)
 	heldSource(t.acmeId)
 	await expect(

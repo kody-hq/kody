@@ -54,10 +54,12 @@ async function seedUser(
 			 VALUES (?, ?, ?, ?, ?)`,
 		)
 		.run(input.id, `user-${input.id}`, input.email, stableUserId, 'x')
-	await provisionPersonalOrg(createD1FromSqlite(sqlite), {
-		stableUserId,
-		username: `user-${input.id}`,
-	})
+	await runEdge(
+		provisionPersonalOrg(createD1FromSqlite(sqlite), {
+			stableUserId,
+			username: `user-${input.id}`,
+		}),
+	)
 	return stableUserId
 }
 

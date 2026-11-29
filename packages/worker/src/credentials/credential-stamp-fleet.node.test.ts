@@ -140,76 +140,92 @@ function loadedSource(
 }
 
 test('credential stamp fleet dry-run classifies stamped, needs_manifest, and unconvertible', async () => {
-	listPage.mockResolvedValueOnce([
-		savedPackage('clean'),
-		savedPackage('needs'),
-		savedPackage('bad'),
-		savedPackage('draft'),
-	] as never)
+	listPage.mockReturnValueOnce(
+		Effect.succeed([
+			savedPackage('clean'),
+			savedPackage('needs'),
+			savedPackage('bad'),
+			savedPackage('draft'),
+		] as never),
+	)
 	loadRow
-		.mockResolvedValueOnce(sourceRow('clean', 'commit-clean') as never)
-		.mockResolvedValueOnce(sourceRow('needs', 'commit-needs') as never)
-		.mockResolvedValueOnce(sourceRow('bad', 'commit-bad') as never)
-		.mockResolvedValueOnce(sourceRow('draft', null) as never)
+		.mockReturnValueOnce(
+			Effect.succeed(sourceRow('clean', 'commit-clean') as never),
+		)
+		.mockReturnValueOnce(
+			Effect.succeed(sourceRow('needs', 'commit-needs') as never),
+		)
+		.mockReturnValueOnce(
+			Effect.succeed(sourceRow('bad', 'commit-bad') as never),
+		)
+		.mockReturnValueOnce(Effect.succeed(sourceRow('draft', null) as never))
 	loadSource
-		.mockResolvedValueOnce(
-			loadedSource(
-				'clean',
-				{
-					'package.json': JSON.stringify({
-						name: '@acme/clean',
-						exports: { '.': './index.ts' },
-						kody: { description: 'Clean.', credentials: {} },
-					}),
-					'index.ts': 'export default async function run() { return 1 }',
-				},
-				'commit-clean',
-			) as never,
+		.mockReturnValueOnce(
+			Effect.succeed(
+				loadedSource(
+					'clean',
+					{
+						'package.json': JSON.stringify({
+							name: '@acme/clean',
+							exports: { '.': './index.ts' },
+							kody: { description: 'Clean.', credentials: {} },
+						}),
+						'index.ts': 'export default async function run() { return 1 }',
+					},
+					'commit-clean',
+				) as never,
+			),
 		)
-		.mockResolvedValueOnce(
-			loadedSource(
-				'needs',
-				{
-					'package.json': JSON.stringify({
-						name: '@acme/needs',
-						exports: { '.': './index.ts' },
-						kody: { description: 'Needs.' },
-					}),
-					'index.ts': [
-						"import { credential } from 'kody:runtime'",
-						'export default async function run() {',
-						'\treturn credential("API_KEY")',
-						'}',
-					].join('\n'),
-				},
-				'commit-needs',
-			) as never,
+		.mockReturnValueOnce(
+			Effect.succeed(
+				loadedSource(
+					'needs',
+					{
+						'package.json': JSON.stringify({
+							name: '@acme/needs',
+							exports: { '.': './index.ts' },
+							kody: { description: 'Needs.' },
+						}),
+						'index.ts': [
+							"import { credential } from 'kody:runtime'",
+							'export default async function run() {',
+							'\treturn credential("API_KEY")',
+							'}',
+						].join('\n'),
+					},
+					'commit-needs',
+				) as never,
+			),
 		)
-		.mockResolvedValueOnce(
-			loadedSource(
-				'bad',
-				{
-					'package.json': JSON.stringify({
-						name: '@acme/bad',
-						exports: { '.': './index.ts' },
-						kody: { description: 'Bad.' },
-					}),
-					'index.ts': [
-						"import { credential } from 'kody:runtime'",
-						'export default async function run(key: string) {',
-						'\treturn credential(key)',
-						'}',
-					].join('\n'),
-				},
-				'commit-bad',
-			) as never,
+		.mockReturnValueOnce(
+			Effect.succeed(
+				loadedSource(
+					'bad',
+					{
+						'package.json': JSON.stringify({
+							name: '@acme/bad',
+							exports: { '.': './index.ts' },
+							kody: { description: 'Bad.' },
+						}),
+						'index.ts': [
+							"import { credential } from 'kody:runtime'",
+							'export default async function run(key: string) {',
+							'\treturn credential(key)',
+							'}',
+						].join('\n'),
+					},
+					'commit-bad',
+				) as never,
+			),
 		)
-	readStamp.mockResolvedValueOnce({
-		version: 1,
-		keys: [],
-		depStamps: [],
-		stampHash: 'abc',
-	})
+	readStamp.mockReturnValueOnce(
+		Effect.succeed({
+			version: 1,
+			keys: [],
+			depStamps: [],
+			stampHash: 'abc',
+		}),
+	)
 
 	const result = await Effect.runPromise(
 		runCredentialStampFleet({
@@ -244,47 +260,51 @@ test('credential stamp fleet dry-run classifies stamped, needs_manifest, and unc
 })
 
 test('credential stamp fleet scopes nested package files before seal planning', async () => {
-	listPage.mockResolvedValueOnce([savedPackage('nested')] as never)
+	listPage.mockReturnValueOnce(
+		Effect.succeed([savedPackage('nested')] as never),
+	)
 	const nestedSource = {
 		...sourceRow('nested', 'commit-nested'),
 		manifest_path: 'packages/nested/package.json',
 		source_root: 'packages/nested',
 	}
-	loadRow.mockResolvedValueOnce(nestedSource as never)
-	loadSource.mockResolvedValueOnce({
-		source: nestedSource,
-		manifest: {
-			name: '@acme/nested',
-			exports: { '.': './index.ts' },
-			kody: { id: 'nested', description: 'Nested.' },
-		},
-		files: {
-			'package.json': JSON.stringify({
-				name: '@acme/root',
-				exports: { '.': './index.ts' },
-				kody: { description: 'Root workspace.' },
-			}),
-			'packages/nested/package.json': JSON.stringify({
+	loadRow.mockReturnValueOnce(Effect.succeed(nestedSource as never))
+	loadSource.mockReturnValueOnce(
+		Effect.succeed({
+			source: nestedSource,
+			manifest: {
 				name: '@acme/nested',
 				exports: { '.': './index.ts' },
-				kody: {
-					description: 'Nested.',
-					credentials: {
-						NESTED_KEY: {
-							description: 'Nested credential.',
+				kody: { id: 'nested', description: 'Nested.' },
+			},
+			files: {
+				'package.json': JSON.stringify({
+					name: '@acme/root',
+					exports: { '.': './index.ts' },
+					kody: { description: 'Root workspace.' },
+				}),
+				'packages/nested/package.json': JSON.stringify({
+					name: '@acme/nested',
+					exports: { '.': './index.ts' },
+					kody: {
+						description: 'Nested.',
+						credentials: {
+							NESTED_KEY: {
+								description: 'Nested credential.',
+							},
 						},
 					},
-				},
-			}),
-			'packages/nested/index.ts': [
-				"import { credential } from 'kody:runtime'",
-				'export default async function run() {',
-				'\treturn credential("NESTED_KEY")',
-				'}',
-			].join('\n'),
-		},
-	} as never)
-	readStamp.mockResolvedValueOnce(null)
+				}),
+				'packages/nested/index.ts': [
+					"import { credential } from 'kody:runtime'",
+					'export default async function run() {',
+					'\treturn credential("NESTED_KEY")',
+					'}',
+				].join('\n'),
+			},
+		} as never),
+	)
+	readStamp.mockReturnValueOnce(Effect.succeed(null))
 
 	const result = await Effect.runPromise(
 		runCredentialStampFleet({
@@ -302,42 +322,49 @@ test('credential stamp fleet scopes nested package files before seal planning', 
 })
 
 test('credential stamp fleet restamps when existing stamp keys are stale', async () => {
-	listPage.mockResolvedValueOnce([savedPackage('stale')] as never)
-	loadRow.mockResolvedValueOnce(sourceRow('stale', 'commit-stale') as never)
-	loadSource.mockResolvedValueOnce(
-		loadedSource(
-			'stale',
-			{
-				'package.json': JSON.stringify({
-					name: '@acme/stale',
-					exports: { '.': './index.ts' },
-					kody: {
-						description: 'Stale stamp.',
-						credentials: {
-							linear: {
-								kind: 'mcp',
-								description: 'Calls tools on the attached MCP server "linear".',
+	listPage.mockReturnValueOnce(Effect.succeed([savedPackage('stale')] as never))
+	loadRow.mockReturnValueOnce(
+		Effect.succeed(sourceRow('stale', 'commit-stale') as never),
+	)
+	loadSource.mockReturnValueOnce(
+		Effect.succeed(
+			loadedSource(
+				'stale',
+				{
+					'package.json': JSON.stringify({
+						name: '@acme/stale',
+						exports: { '.': './index.ts' },
+						kody: {
+							description: 'Stale stamp.',
+							credentials: {
+								linear: {
+									kind: 'mcp',
+									description:
+										'Calls tools on the attached MCP server "linear".',
+								},
 							},
 						},
-					},
-				}),
-				'index.ts': [
-					"import { kody } from 'kody:runtime'",
-					'export default async function run() {',
-					'\treturn kody.mcp.linear.list_issues({})',
-					'}',
-				].join('\n'),
-			},
-			'commit-stale',
-		) as never,
+					}),
+					'index.ts': [
+						"import { kody } from 'kody:runtime'",
+						'export default async function run() {',
+						'\treturn kody.mcp.linear.list_issues({})',
+						'}',
+					].join('\n'),
+				},
+				'commit-stale',
+			) as never,
+		),
 	)
 	// Phase-1 stamp omitted the MCP server key.
-	readStamp.mockResolvedValueOnce({
-		version: 1,
-		keys: [],
-		depStamps: [],
-		stampHash: 'old',
-	})
+	readStamp.mockReturnValueOnce(
+		Effect.succeed({
+			version: 1,
+			keys: [],
+			depStamps: [],
+			stampHash: 'old',
+		}),
+	)
 
 	const result = await Effect.runPromise(
 		runCredentialStampFleet({
@@ -354,25 +381,33 @@ test('credential stamp fleet restamps when existing stamp keys are stale', async
 })
 
 test('credential stamp fleet apply restamps seal-ready packages missing a stamp', async () => {
-	listPage.mockResolvedValueOnce([savedPackage('missing')] as never)
-	loadRow
-		.mockResolvedValueOnce(sourceRow('missing', 'commit-missing') as never)
-		.mockResolvedValueOnce(sourceRow('missing', 'commit-missing') as never)
-	loadSource.mockResolvedValueOnce(
-		loadedSource(
-			'missing',
-			{
-				'package.json': JSON.stringify({
-					name: '@acme/missing',
-					exports: { '.': './index.ts' },
-					kody: { description: 'Missing stamp.' },
-				}),
-				'index.ts': 'export default async function run() { return 1 }',
-			},
-			'commit-missing',
-		) as never,
+	listPage.mockReturnValueOnce(
+		Effect.succeed([savedPackage('missing')] as never),
 	)
-	readStamp.mockResolvedValueOnce(null)
+	loadRow
+		.mockReturnValueOnce(
+			Effect.succeed(sourceRow('missing', 'commit-missing') as never),
+		)
+		.mockReturnValueOnce(
+			Effect.succeed(sourceRow('missing', 'commit-missing') as never),
+		)
+	loadSource.mockReturnValueOnce(
+		Effect.succeed(
+			loadedSource(
+				'missing',
+				{
+					'package.json': JSON.stringify({
+						name: '@acme/missing',
+						exports: { '.': './index.ts' },
+						kody: { description: 'Missing stamp.' },
+					}),
+					'index.ts': 'export default async function run() { return 1 }',
+				},
+				'commit-missing',
+			) as never,
+		),
+	)
+	readStamp.mockReturnValueOnce(Effect.succeed(null))
 	storeStamp.mockReturnValueOnce(
 		Effect.succeed({
 			stamp: { version: 1, keys: [], depStamps: [], stampHash: 'empty' },
@@ -419,10 +454,14 @@ test('isCredentialStampScanBudgetFailure recognizes Durable Object CPU resets', 
 })
 
 test('credential stamp fleet classifies DO CPU resets as deferred_scan_budget, not unconvertible', async () => {
-	listPage.mockResolvedValueOnce([savedPackage('huge')] as never)
-	loadRow.mockResolvedValueOnce(sourceRow('huge', 'commit-huge') as never)
-	loadSource.mockRejectedValueOnce(
-		new Error('Durable Object reset because of CPU time limit') as never,
+	listPage.mockReturnValueOnce(Effect.succeed([savedPackage('huge')] as never))
+	loadRow.mockReturnValueOnce(
+		Effect.succeed(sourceRow('huge', 'commit-huge') as never),
+	)
+	loadSource.mockReturnValueOnce(
+		Effect.fail(
+			new Error('Durable Object reset because of CPU time limit') as never,
+		),
 	)
 
 	const result = await Effect.runPromise(
@@ -441,15 +480,21 @@ test('credential stamp fleet classifies DO CPU resets as deferred_scan_budget, n
 })
 
 test('credential stamp fleet scans each published package in its own throwaway isolate, never the calling one', async () => {
-	listPage.mockResolvedValueOnce([
-		savedPackage('one'),
-		savedPackage('two'),
-		savedPackage('draft'),
-	] as never)
+	listPage.mockReturnValueOnce(
+		Effect.succeed([
+			savedPackage('one'),
+			savedPackage('two'),
+			savedPackage('draft'),
+		] as never),
+	)
 	loadRow
-		.mockResolvedValueOnce(sourceRow('one', 'commit-one') as never)
-		.mockResolvedValueOnce(sourceRow('two', 'commit-two') as never)
-		.mockResolvedValueOnce(sourceRow('draft', null) as never)
+		.mockReturnValueOnce(
+			Effect.succeed(sourceRow('one', 'commit-one') as never),
+		)
+		.mockReturnValueOnce(
+			Effect.succeed(sourceRow('two', 'commit-two') as never),
+		)
+		.mockReturnValueOnce(Effect.succeed(sourceRow('draft', null) as never))
 	loadSource.mockClear()
 	const scannedInIsolate: Array<string> = []
 	const { env, isolateNames } = envWithScanIsolates(async (request) => {
@@ -492,28 +537,33 @@ test('credential stamp fleet scans each published package in its own throwaway i
 })
 
 test('credential stamp fleet defers a package whose scan isolate exceeds its memory limit and keeps scanning', async () => {
-	listPage.mockResolvedValueOnce([
-		savedPackage('huge'),
-		savedPackage('small'),
-	] as never)
-	loadRow
-		.mockResolvedValueOnce(sourceRow('huge', 'commit-huge') as never)
-		.mockResolvedValueOnce(sourceRow('small', 'commit-small') as never)
-	loadSource.mockResolvedValueOnce(
-		loadedSource(
-			'small',
-			{
-				'package.json': JSON.stringify({
-					name: '@acme/small',
-					exports: { '.': './index.ts' },
-					kody: { id: 'small', description: 'Demo.' },
-				}),
-				'index.ts': 'export default async () => 1',
-			},
-			'commit-small',
-		) as never,
+	listPage.mockReturnValueOnce(
+		Effect.succeed([savedPackage('huge'), savedPackage('small')] as never),
 	)
-	readStamp.mockResolvedValueOnce(null as never)
+	loadRow
+		.mockReturnValueOnce(
+			Effect.succeed(sourceRow('huge', 'commit-huge') as never),
+		)
+		.mockReturnValueOnce(
+			Effect.succeed(sourceRow('small', 'commit-small') as never),
+		)
+	loadSource.mockReturnValueOnce(
+		Effect.succeed(
+			loadedSource(
+				'small',
+				{
+					'package.json': JSON.stringify({
+						name: '@acme/small',
+						exports: { '.': './index.ts' },
+						kody: { id: 'small', description: 'Demo.' },
+					}),
+					'index.ts': 'export default async () => 1',
+				},
+				'commit-small',
+			) as never,
+		),
+	)
+	readStamp.mockReturnValueOnce(Effect.succeed(null as never))
 	const { env } = envWithScanIsolates(async (request) => {
 		if (request.packageId === 'huge') {
 			throw new Error(

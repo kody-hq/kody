@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import {
@@ -73,9 +72,9 @@ const readKitJson = Effect.fn('kit-signup.readKitJson')(function* (
 	response: Response,
 ): Effect.fn.Return<KitSubscriberPayload | null, unknown> {
 	return yield* Effect.gen(function* () {
-		return (yield* legacy('kit-signup.json', () =>
-			response.json(),
-		)) as KitSubscriberPayload
+		return (yield* outbound('kit-signup.json', () => response.json(), {
+			timeout: Infinity,
+		}).pipe(Effect.mapError(outboundCause))) as KitSubscriberPayload
 	}).pipe(Effect.catchCause(() => Effect.succeed(null)))
 })
 

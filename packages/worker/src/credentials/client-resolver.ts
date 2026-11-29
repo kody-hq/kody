@@ -8,7 +8,6 @@
  */
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
@@ -183,8 +182,8 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 		let compose: Effect.Success<
 			ReturnType<typeof prepareCredentialComposition>
 		> | null = null
-		let readValue: (() => Promise<string>) | null = null
-		const members = new Map<string, () => Promise<string>>()
+		let readValue: (() => Effect.Effect<string, unknown>) | null = null
+		const members = new Map<string, () => Effect.Effect<string, unknown>>()
 		const connections = new Map<
 			string,
 			() => Effect.Effect<ResolvedClientPlacement, unknown>
@@ -235,11 +234,11 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 		return {
 			authorize: Effect.fn('client-resolver.authorize')(function* () {
 				const found = yield* authorizeStoredCredential(
-						call,
-						credential.credentialId,
-						lookup,
-						'secret',
-					)
+					call,
+					credential.credentialId,
+					lookup,
+					'secret',
+				)
 				assertRequestOnHosts(
 					found.allowedHosts,
 					credential.requestUrl,
@@ -379,11 +378,11 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 						;(call.subject.companions ??= []).push(memberSubject)
 						const other = yield* findStoredCredential(call, id)
 						const member = yield* authorizeStoredCredential(
-								{ ...call, subject: memberSubject },
-								id,
-								other,
-								'secret',
-							)
+							{ ...call, subject: memberSubject },
+							id,
+							other,
+							'secret',
+						)
 						memberSubject.name = 'composition'
 						if (
 							member.ownerId !== found.ownerId ||
@@ -429,8 +428,7 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 			apply: Effect.fn('client-resolver.apply')(function* () {
 				if (compose) {
 					const values = new Map<string, string>()
-					for (const [id, read] of members)
-						values.set(id, yield* legacy('read', () => read()))
+					for (const [id, read] of members) values.set(id, yield* read())
 					const redactions: Array<string> = []
 					for (const [id, read] of connections) {
 						const { placement, substitutedValues } = yield* read()
@@ -447,7 +445,7 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 					}
 					return compose(values, redactions)
 				}
-				const value = yield* legacy('callback', () => readValue!())
+				const value = yield* readValue!()
 				if (inject!.kind === 'composition')
 					return yield* Effect.fail(new Error('Composition was not prepared.'))
 				if (inject!.kind === 'path') {
@@ -547,10 +545,10 @@ const assertConnectionUnchanged = Effect.fn(
 	'client-resolver.assertConnectionUnchanged',
 )(function* (call: ResolverCall, found: OauthConnection) {
 	const current = yield* findIntegrationCredentialId({
-			env: call.input.env,
-			userId: found.owner,
-			name: found.connection.name,
-		})
+		env: call.input.env,
+		userId: found.owner,
+		name: found.connection.name,
+	})
 	if (current !== found.connection.id) {
 		return yield* Effect.fail(
 			new Error(
@@ -575,10 +573,10 @@ function oauthHandle(
 		}),
 		apply: Effect.fn('client-resolver.apply')(function* () {
 			const resolved = yield* resolveIntegrationAccessToken({
-					env: call.input.env,
-					userId: found!.owner,
-					name: found!.connection.name,
-				})
+				env: call.input.env,
+				userId: found!.owner,
+				name: found!.connection.name,
+			})
 			yield* assertConnectionUnchanged(call, found!)
 			if (!resolved?.accessToken) {
 				return yield* Effect.fail(
@@ -643,12 +641,12 @@ export const clientOauthRefreshResolver: CredentialResolver<'client-oauth-refres
 				apply: Effect.fn('client-resolver.apply')(function* () {
 					yield* assertConnectionUnchanged(call, found!)
 					const result = yield* refreshIntegrationTokens({
-							env: call.input.env,
-							userId: found!.owner,
-							userEmail: call.credential.userEmail,
-							name: found!.connection.name,
-							waitUntil: call.credential.waitUntil,
-						})
+						env: call.input.env,
+						userId: found!.owner,
+						userEmail: call.credential.userEmail,
+						name: found!.connection.name,
+						waitUntil: call.credential.waitUntil,
+					})
 					yield* assertConnectionUnchanged(call, found!)
 					return { refreshed: result.refreshed }
 				}),

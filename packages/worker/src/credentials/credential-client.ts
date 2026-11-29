@@ -14,8 +14,11 @@
  */
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	d1,
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
@@ -256,6 +259,7 @@ type PackageAppCredentialHandleIssue =
 	| { executorNeed: string }
 
 export type PackageAppCredentialAuthority = {
+	// effect-migration: needs packages/worker/src/package-runtime/package-app-authority.ts:createPackageAppCredentialAuthority return Effects from authority checks
 	/** Opened as the app's runs-as person, or on a visitor's own need. */
 	issue: { runsAs: true } | { visitorNeed: string } | null
 	/** The live runs-as person, or null when nobody runs the app. */
@@ -359,7 +363,9 @@ const mappingPackageIdFor = Effect.fn('credential-client.mappingPackageIdFor')(
 		if (!ctx.packageId) return null
 		const runEntries = ctx.runEntries
 		const entries = runEntries
-			? yield* legacy('ctx.runEntries', () => runEntries())
+			? yield* outbound('ctx.runEntries', () => runEntries(), {
+					timeout: Infinity,
+				}).pipe(Effect.mapError(outboundCause))
 			: null
 		if (!entries || entries.packageIds.includes(ctx.packageId)) {
 			return ctx.packageId
@@ -374,7 +380,11 @@ const loadNeed = Effect.fn('credential-client.loadNeed')(function* (
 ) {
 	const runNeeds = ctx.runNeeds
 	if (runNeeds)
-		return (yield* legacy('ctx.runNeeds', () => runNeeds())).get(key) ?? null
+		return (
+			(yield* outbound('ctx.runNeeds', () => runNeeds(), {
+				timeout: Infinity,
+			}).pipe(Effect.mapError(outboundCause))).get(key) ?? null
+		)
 	if (!ctx.packageId) return null
 	const needs = yield* loadPackageNeeds({
 		env: ctx.env,
@@ -394,19 +404,19 @@ const createUrlForNeed = Effect.fn('credential-client.createUrlForNeed')(
 		const packageId = yield* mappingPackageIdFor(ctx, input.key)
 		const saved = packageId
 			? yield* getSavedPackageById(ctx.env.APP_DB, {
-						userId: requireActorRequest(ctx).org.id,
-						packageId,
-					}).pipe(Effect.catch(() => Effect.sync(() => null)))
+					userId: requireActorRequest(ctx).org.id,
+					packageId,
+				}).pipe(Effect.catch(() => Effect.sync(() => null)))
 			: null
 		return yield* buildNeedCreateUrl({
-				db: ctx.env.APP_DB,
-				baseUrl: ctx.callerContext.baseUrl,
-				orgSlug: requireActorRequest(ctx).org.slug,
-				key: input.key,
-				provider: input.provider,
-				need: input.need,
-				packageKodyId: saved?.kodyId ?? null,
-			})
+			db: ctx.env.APP_DB,
+			baseUrl: ctx.callerContext.baseUrl,
+			orgSlug: requireActorRequest(ctx).org.slug,
+			key: input.key,
+			provider: input.provider,
+			need: input.need,
+			packageKodyId: saved?.kodyId ?? null,
+		})
 	},
 )
 
@@ -424,8 +434,7 @@ const assertNamedAllowed = Effect.fn('credential-client.assertNamedAllowed')(
 				personalOrgIdForPerson({
 					userId: request.actor!.userId,
 					personalOrgId: ctx.callerContext.user?.personalOrgId,
-				}) ||
-			(yield* isPersonalOrg(ctx.env.APP_DB, request.org.id))
+				}) || (yield* isPersonalOrg(ctx.env.APP_DB, request.org.id))
 		const listed = personal
 			? yield* d1('credential-client.assertNamedAllowed.first', () =>
 					ctx.env.APP_DB.prepare(
@@ -686,9 +695,11 @@ const resolveExecutorNeedPicks = Effect.fn(
 	need: NonNullable<Effect.Success<ReturnType<typeof loadNeed>>>,
 	mode: 'one' | 'many',
 ): Effect.fn.Return<Array<Picked>, unknown> {
-	const grant = yield* legacy('ctx.packageAppAuthority?.visitorNeedGrant', () =>
-		Promise.resolve(ctx.packageAppAuthority?.visitorNeedGrant(key)),
-	)
+	const grant = yield* outbound(
+		'ctx.packageAppAuthority?.visitorNeedGrant',
+		() => Promise.resolve(ctx.packageAppAuthority?.visitorNeedGrant(key)),
+		{ timeout: Infinity },
+	).pipe(Effect.mapError(outboundCause))
 	const visitorUsable = grant
 		? liveUsableCredentials(
 				yield* listUsableCredentials({
@@ -700,10 +711,10 @@ const resolveExecutorNeedPicks = Effect.fn(
 		: []
 	const credentialIds = grant
 		? yield* findPackageAppGrantCredentialMapping({
-					db: ctx.env.APP_DB,
-					grantId: grant.grantId,
-					needKey: key,
-				})
+				db: ctx.env.APP_DB,
+				grantId: grant.grantId,
+				needKey: key,
+			})
 		: []
 	const mapped = credentialIds
 		.map((id) => visitorUsable.find((credential) => credential.id === id))
@@ -1332,20 +1343,25 @@ const readHandle = Effect.fn('credential-client.readHandle')(function* (
 		binding: ctx.binding,
 		runsAsRequest: Effect.fn('credential-client.runsAsRequest')(function* () {
 			const request =
-				(yield* legacy('ctx.packageAppAuthority?.runsAsRequest', () =>
-					Promise.resolve(ctx.packageAppAuthority?.runsAsRequest()),
-				)) ?? null
+				(yield* outbound(
+					'ctx.packageAppAuthority?.runsAsRequest',
+					() => Promise.resolve(ctx.packageAppAuthority?.runsAsRequest()),
+					{ timeout: Infinity },
+				).pipe(Effect.mapError(outboundCause))) ?? null
 			appRequest = request
 			return request
 		}),
 		visitorNeedRequest: Effect.fn('credential-client.visitorNeedRequest')(
 			function* (needKey: string) {
 				const request =
-					(yield* legacy('ctx.packageAppAuthority?.visitorNeedRequest', () =>
-						Promise.resolve(
-							ctx.packageAppAuthority?.visitorNeedRequest(needKey),
-						),
-					)) ?? null
+					(yield* outbound(
+						'ctx.packageAppAuthority?.visitorNeedRequest',
+						() =>
+							Promise.resolve(
+								ctx.packageAppAuthority?.visitorNeedRequest(needKey),
+							),
+						{ timeout: Infinity },
+					).pipe(Effect.mapError(outboundCause))) ?? null
 				appRequest = request
 				return request
 			},
@@ -1353,9 +1369,14 @@ const readHandle = Effect.fn('credential-client.readHandle')(function* (
 		visitorNeedGrant: Effect.fn('credential-client.visitorNeedGrant')(
 			function* (needKey: string) {
 				const grant =
-					(yield* legacy('ctx.packageAppAuthority?.visitorNeedGrant', () =>
-						Promise.resolve(ctx.packageAppAuthority?.visitorNeedGrant(needKey)),
-					)) ?? null
+					(yield* outbound(
+						'ctx.packageAppAuthority?.visitorNeedGrant',
+						() =>
+							Promise.resolve(
+								ctx.packageAppAuthority?.visitorNeedGrant(needKey),
+							),
+						{ timeout: Infinity },
+					).pipe(Effect.mapError(outboundCause))) ?? null
 				appRequest = grant?.request ?? null
 				return grant
 			},
@@ -1372,17 +1393,20 @@ const readHandle = Effect.fn('credential-client.readHandle')(function* (
 	const executorNeed = handle.executorNeed
 	if (executorNeed) {
 		const grant =
-			(yield* legacy('ctx.packageAppAuthority?.visitorNeedGrant', () =>
-				Promise.resolve(
-					ctx.packageAppAuthority?.visitorNeedGrant(executorNeed),
-				),
-			)) ?? null
+			(yield* outbound(
+				'ctx.packageAppAuthority?.visitorNeedGrant',
+				() =>
+					Promise.resolve(
+						ctx.packageAppAuthority?.visitorNeedGrant(executorNeed),
+					),
+				{ timeout: Infinity },
+			).pipe(Effect.mapError(outboundCause))) ?? null
 		const credentialIds = grant
 			? yield* findPackageAppGrantCredentialMapping({
-						db: ctx.env.APP_DB,
-						grantId: grant.grantId,
-						needKey: executorNeed,
-					})
+					db: ctx.env.APP_DB,
+					grantId: grant.grantId,
+					needKey: executorNeed,
+				})
 			: []
 		if (!credentialIds.includes(handle.id)) {
 			return yield* Effect.fail(
@@ -1477,13 +1501,13 @@ export const signWithCredentialClient = Effect.fn(
 					: (['signing'] as const)
 			const use = yield* readHandle(ctx, input.handle, allowedKinds, 'sign()')
 			return yield* resolveCredential(
-					doorInput(ctx, use, {
-						use: 'signing',
-						credentialId: use.handle.id,
-						requestHost: host,
-						operation,
-					}),
-				)
+				doorInput(ctx, use, {
+					use: 'signing',
+					credentialId: use.handle.id,
+					requestHost: host,
+					operation,
+				}),
+			)
 		}),
 	)
 })
@@ -1513,13 +1537,13 @@ export const callToolWithCredentialClient = Effect.fn(
 				scope: 'org',
 			})
 			const connection = yield* resolveCredential(
-					doorInput(ctx, use, {
-						use: 'mcp-connection',
-						serverId: handle.id,
-						serverName: server?.name ?? handle.name,
-						waitUntil: ctx.waitUntil,
-					}),
-				)
+				doorInput(ctx, use, {
+					use: 'mcp-connection',
+					serverId: handle.id,
+					serverName: server?.name ?? handle.name,
+					waitUntil: ctx.waitUntil,
+				}),
+			)
 			return yield* connection.callTool({ toolName, args })
 		}),
 	)
@@ -1533,13 +1557,13 @@ export const refreshCredentialClient = Effect.fn(
 		Effect.fn('credential-client.refreshCredentialClient')(function* () {
 			const use = yield* readHandle(ctx, input.handle, ['oauth'], 'refresh')
 			return yield* resolveCredential(
-					doorInput(ctx, use, {
-						use: 'client-oauth-refresh',
-						credentialId: use.handle.id,
-						userEmail: ctx.callerContext.user?.email,
-						waitUntil: ctx.waitUntil,
-					}),
-				)
+				doorInput(ctx, use, {
+					use: 'client-oauth-refresh',
+					credentialId: use.handle.id,
+					userEmail: ctx.callerContext.user?.email,
+					waitUntil: ctx.waitUntil,
+				}),
+			)
 		}),
 	)
 })
@@ -1639,39 +1663,39 @@ export const applyCredentialClient = Effect.fn(
 					case 'secret':
 						return fromResolved(
 							yield* resolveCredential(
-									doorInput(ctx, use, {
-										use: 'client-key',
-										credentialId: handle.id,
-										requestUrl,
-										...(input.outboundRequest
-											? { outboundRequest: input.outboundRequest }
-											: {}),
-										...(input.attestedPackageId
-											? { attestedPackageId: input.attestedPackageId }
-											: {}),
-									}),
-								),
+								doorInput(ctx, use, {
+									use: 'client-key',
+									credentialId: handle.id,
+									requestUrl,
+									...(input.outboundRequest
+										? { outboundRequest: input.outboundRequest }
+										: {}),
+									...(input.attestedPackageId
+										? { attestedPackageId: input.attestedPackageId }
+										: {}),
+								}),
+							),
 							providerLabel,
 						)
 					case 'oauth':
 						return fromResolved(
 							yield* resolveCredential(
-									doorInput(ctx, use, {
-										use: 'client-oauth',
-										credentialId: handle.id,
-										requestUrl,
-									}),
-								),
+								doorInput(ctx, use, {
+									use: 'client-oauth',
+									credentialId: handle.id,
+									requestUrl,
+								}),
+							),
 							providerLabel,
 						)
 					case 'url': {
 						const resolved = yield* resolveCredential(
-								doorInput(ctx, use, {
-									use: 'url',
-									credentialId: handle.id,
-									path: `${requestUrl.pathname}${requestUrl.search}`,
-								}),
-							)
+							doorInput(ctx, use, {
+								use: 'url',
+								credentialId: handle.id,
+								path: `${requestUrl.pathname}${requestUrl.search}`,
+							}),
+						)
 						return {
 							placement: { kind: 'url', url: resolved.url },
 							substitutedValues: resolved.substitutedValues,
@@ -1681,14 +1705,14 @@ export const applyCredentialClient = Effect.fn(
 					}
 					case 'login': {
 						const session = yield* resolveCredential(
-								doorInput(ctx, use, {
-									use: 'login',
-									credentialId: handle.id,
-									requestUrl,
-									rejectedSessionId: input.rejectedLoginSessionId ?? null,
-									registerLogout: input.registerLogout,
-								}),
-							)
+							doorInput(ctx, use, {
+								use: 'login',
+								credentialId: handle.id,
+								requestUrl,
+								rejectedSessionId: input.rejectedLoginSessionId ?? null,
+								registerLogout: input.registerLogout,
+							}),
+						)
 						const { placement } = session
 						if (session.singleRequestHeaders) {
 							return {

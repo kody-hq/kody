@@ -1,8 +1,11 @@
 import * as Result from 'effect/Result'
-import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	d1,
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import * as DateTime from 'effect/DateTime'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import * as Exit from 'effect/Exit'
 import { deleteMcpEventSubscriptionsForOauthClient } from '#mcp/events/subscriptions-repo.ts'
@@ -239,9 +242,11 @@ const discardCreatedProviderClient = Effect.fn(
 	redirectUris: Array<string>
 }) {
 	yield* Effect.gen(function* () {
-		yield* legacy('account-mcp-oauth-clients.deleteClient', () =>
-			input.helpers.deleteClient(input.clientId),
-		)
+		yield* outbound(
+			'account-mcp-oauth-clients.deleteClient',
+			() => input.helpers.deleteClient(input.clientId),
+			{ timeout: Infinity },
+		).pipe(Effect.mapError(outboundCause))
 	}).pipe(
 		Effect.catchCause(() =>
 			Effect.gen(function* () {
@@ -303,15 +308,18 @@ export const mintUserMcpOauthClient = Effect.fn(
 		}
 	}
 
-	const created = yield* legacy('account-mcp-oauth-clients.createClient', () =>
-		input.helpers.createClient({
-			clientName: input.label,
-			redirectUris: input.redirectUris,
-			tokenEndpointAuthMethod: 'client_secret_basic',
-			grantTypes: ['authorization_code', 'refresh_token'],
-			responseTypes: ['code'],
-		}),
-	)
+	const created = yield* outbound(
+		'account-mcp-oauth-clients.createClient',
+		() =>
+			input.helpers.createClient({
+				clientName: input.label,
+				redirectUris: input.redirectUris,
+				tokenEndpointAuthMethod: 'client_secret_basic',
+				grantTypes: ['authorization_code', 'refresh_token'],
+				responseTypes: ['code'],
+			}),
+		{ timeout: Infinity },
+	).pipe(Effect.mapError(outboundCause))
 	if (!created.clientSecret) {
 		yield* discardCreatedProviderClient({
 			db: input.db,
@@ -437,15 +445,17 @@ export const revokeUserMcpOauthClient = Effect.fn(
 		// Retry cleanup: a prior revoke may have marked the client revoked
 		// before subscription rows were deleted.
 		yield* deleteMcpEventSubscriptionsForOauthClient({
-					db: input.db,
-					oauthClientId: row.client_id,
-				})
+			db: input.db,
+			oauthClientId: row.client_id,
+		})
 		return { ok: false, error: 'OAuth client is already revoked.', status: 400 }
 	}
 
-	yield* legacy('account-mcp-oauth-clients.deleteClient', () =>
-		input.helpers.deleteClient(row.client_id),
-	)
+	yield* outbound(
+		'account-mcp-oauth-clients.deleteClient',
+		() => input.helpers.deleteClient(row.client_id),
+		{ timeout: Infinity },
+	).pipe(Effect.mapError(outboundCause))
 	yield* d1('account-mcp-oauth-clients.run', () =>
 		input.db
 			.prepare(
@@ -461,9 +471,9 @@ export const revokeUserMcpOauthClient = Effect.fn(
 			.run(),
 	).pipe(Effect.mapError(outboundCause))
 	yield* deleteMcpEventSubscriptionsForOauthClient({
-				db: input.db,
-				oauthClientId: row.client_id,
-			})
+		db: input.db,
+		oauthClientId: row.client_id,
+	})
 	return { ok: true }
 })
 
@@ -497,9 +507,11 @@ export const deleteOwnedMcpOauthClients = Effect.fn(
 	let deleted = 0
 	for (const clientId of clientIds) {
 		yield* Effect.gen(function* () {
-			yield* legacy('account-mcp-oauth-clients.deleteClient', () =>
-				input.helpers.deleteClient(clientId),
-			)
+			yield* outbound(
+				'account-mcp-oauth-clients.deleteClient',
+				() => input.helpers.deleteClient(clientId),
+				{ timeout: Infinity },
+			).pipe(Effect.mapError(outboundCause))
 			deleted += 1
 		}).pipe(
 			Effect.catchCause((caughtCause) =>

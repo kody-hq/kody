@@ -258,7 +258,9 @@ test('account deletion quiesces a concurrent user write before inventory', async
 				}
 				raceAttempted = true
 				try {
-					await assertAccountWritable(env, ownerIdFromStored('user-aaa'))
+					await runEdge(
+						assertAccountWritable(env, ownerIdFromStored('user-aaa')),
+					)
 					writeCommitted = true
 				} catch (error) {
 					writeError = error

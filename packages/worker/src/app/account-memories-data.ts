@@ -200,10 +200,10 @@ export const loadAccountMemoriesData = Effect.fn(
 	const statuses = memoryStatusesForExport(includeDeleted)
 
 	const rows = yield* listMemoriesByUserId(input.env.APP_DB, userId, {
-			includeDeleted,
-			statuses,
-			limit: 100,
-		})
+		includeDeleted,
+		statuses,
+		limit: 100,
+	})
 	const memories = rows
 		.map((row) =>
 			toListItem({
@@ -254,11 +254,11 @@ const resolveSelectedMemory = Effect.fn(
 	includeDeleted: boolean
 }): Effect.fn.Return<AccountMemoryDetail | null, unknown> {
 	const memory = yield* getMemory({
-			env: input.env,
-			userId: input.userId,
-			memoryId: input.memoryId,
-			includeDeleted: input.includeDeleted,
-		})
+		env: input.env,
+		userId: input.userId,
+		memoryId: input.memoryId,
+		includeDeleted: input.includeDeleted,
+	})
 	return memory ? toDetail(memory) : null
 })
 
@@ -277,14 +277,14 @@ export const loadAccountMemoriesExport = Effect.fn(
 	const memories: Array<AccountMemoryDetail> = []
 	let afterId: string | null = null
 	while (true) {
-		const rows = yield* listMemoriesByUserIdPage({
-					db: input.env.APP_DB,
-					userId,
-					afterId,
-					statuses,
-					includeDeleted: input.includeDeleted,
-					limit: accountMemoriesExportPageSize,
-				})
+		const rows: Array<McpMemoryRow> = yield* listMemoriesByUserIdPage({
+			db: input.env.APP_DB,
+			userId,
+			afterId,
+			statuses,
+			includeDeleted: input.includeDeleted,
+			limit: accountMemoriesExportPageSize,
+		})
 		for (const row of rows) {
 			memories.push(toExportItem(row))
 		}

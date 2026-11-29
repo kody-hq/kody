@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -40,10 +41,10 @@ function spyOnStripeBillingClient(nowMs?: number) {
 	const listSubscriptions = vi.spyOn(stripeClient, 'listSubscriptions')
 	const cancelSubscription = vi
 		.spyOn(stripeClient, 'cancelSubscription')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const deleteCustomer = vi
 		.spyOn(stripeClient, 'deleteCustomer')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const refund = spyOnStripeRefundClient()
 	return {
 		listSubscriptions,
@@ -129,41 +130,43 @@ async function expectBillingFailureRetainsAccount(
 
 test('account deletion cancels Stripe billing before cleanup and keeps customer deletion best-effort', async () => {
 	using stripe = spyOnStripeBillingClient()
-	stripe.listSubscriptions.mockResolvedValue([
-		active('sub_active'),
-		stripeSubscription('sub_trialing', 'trialing'),
-		// Dunning and paused states can still invoice or resume, so they
-		// must be canceled too; only terminal states are skipped.
-		stripeSubscription('sub_past_due', 'past_due'),
-		stripeSubscription('sub_unpaid', 'unpaid'),
-		stripeSubscription('sub_paused', 'paused'),
-		stripeSubscription('sub_incomplete', 'incomplete'),
-		stripeSubscription('sub_canceled', 'canceled'),
-		stripeSubscription('sub_expired', 'incomplete_expired'),
-		// Shared Stripe account product: never cancel or refund.
-		{
-			id: 'sub_gratitext',
-			status: 'active',
-			cancel_at: null,
-			current_period_end: undefined,
-			currency: undefined,
-			metadata: undefined,
-			items: {
-				data: [
-					{
-						id: undefined,
-						quantity: undefined,
-						price: {
-							id: 'price_gratitext_premium_15',
-							unit_amount: undefined,
-							recurring: undefined,
+	stripe.listSubscriptions.mockReturnValue(
+		Effect.succeed([
+			active('sub_active'),
+			stripeSubscription('sub_trialing', 'trialing'),
+			// Dunning and paused states can still invoice or resume, so they
+			// must be canceled too; only terminal states are skipped.
+			stripeSubscription('sub_past_due', 'past_due'),
+			stripeSubscription('sub_unpaid', 'unpaid'),
+			stripeSubscription('sub_paused', 'paused'),
+			stripeSubscription('sub_incomplete', 'incomplete'),
+			stripeSubscription('sub_canceled', 'canceled'),
+			stripeSubscription('sub_expired', 'incomplete_expired'),
+			// Shared Stripe account product: never cancel or refund.
+			{
+				id: 'sub_gratitext',
+				status: 'active',
+				cancel_at: null,
+				current_period_end: undefined,
+				currency: undefined,
+				metadata: undefined,
+				items: {
+					data: [
+						{
+							id: undefined,
+							quantity: undefined,
+							price: {
+								id: 'price_gratitext_premium_15',
+								unit_amount: undefined,
+								recurring: undefined,
+							},
+							current_period_end: undefined,
 						},
-						current_period_end: undefined,
-					},
-				],
+					],
+				},
 			},
-		},
-	])
+		]),
+	)
 	const pro = stripeUser('user-pro', 'cus_pro')
 	const result = await pro.deleteAccount()
 
@@ -204,9 +207,11 @@ test('account deletion cancels Stripe billing before cleanup and keeps customer 
 	// Customer deletion after a successful cancel stays warning-only: nothing
 	// bills a customer with no billable subscription.
 	vi.clearAllMocks()
-	stripe.listSubscriptions.mockResolvedValue([active('sub_active')])
-	stripe.deleteCustomer.mockRejectedValue(
-		new Error('Stripe customer unavailable'),
+	stripe.listSubscriptions.mockReturnValue(
+		Effect.succeed([active('sub_active')]),
+	)
+	stripe.deleteCustomer.mockReturnValue(
+		Effect.fail(new Error('Stripe customer unavailable')),
 	)
 	consoleError.mockImplementation(() => {})
 	const customerFailure = stripeUser('user-customer-failure', 'cus_failure')
@@ -249,8 +254,8 @@ test('a failed Stripe cancellation retains the account, releases the fence, and 
 		[
 			'user-list-fails',
 			() =>
-				stripe.listSubscriptions.mockRejectedValue(
-					new Error('Stripe subscriptions unavailable'),
+				stripe.listSubscriptions.mockReturnValue(
+					Effect.fail(new Error('Stripe subscriptions unavailable')),
 				),
 			'Stripe subscriptions could not be listed: Stripe subscriptions unavailable',
 		],
@@ -258,9 +263,11 @@ test('a failed Stripe cancellation retains the account, releases the fence, and 
 			'user-cancel-fails',
 			() => {
 				// The cancel is rejected and the subscription stays active.
-				stripe.listSubscriptions.mockResolvedValue([active('sub_active')])
-				stripe.cancelSubscription.mockRejectedValue(
-					new Error('Stripe cancel rejected'),
+				stripe.listSubscriptions.mockReturnValue(
+					Effect.succeed([active('sub_active')]),
+				)
+				stripe.cancelSubscription.mockReturnValue(
+					Effect.fail(new Error('Stripe cancel rejected')),
 				)
 			},
 			'Stripe subscription sub_active could not be canceled: Stripe cancel rejected',
@@ -269,7 +276,7 @@ test('a failed Stripe cancellation retains the account, releases the fence, and 
 	for (const [stableUserId, arrange, billingError] of cases) {
 		stripe.listSubscriptions.mockReset()
 		stripe.cancelSubscription.mockReset()
-		stripe.deleteCustomer.mockReset().mockResolvedValue(undefined)
+		stripe.deleteCustomer.mockReset().mockReturnValue(Effect.succeed(undefined))
 		arrange()
 		await expectBillingFailureRetainsAccount(
 			stripeUser(stableUserId, 'cus_billing'),
@@ -285,24 +292,30 @@ test('a failed Stripe cancellation retains the account, releases the fence, and 
 
 test('account deletion refunds unused time with a credit note before canceling each paid subscription', async () => {
 	using stripe = spyOnStripeBillingClient(refundPeriodMidpointMs)
-	stripe.listSubscriptions.mockResolvedValue([
-		active('sub_active'),
-		stripeSubscription('sub_trialing', 'trialing'),
-		stripeSubscription('sub_past_due', 'past_due'),
-	])
-	stripe.listPaidInvoicesForSubscription.mockImplementation(
-		async (_env, subscriptionId) =>
-			subscriptionId === 'sub_active'
-				? [paidInvoice({ id: 'in_active', amountPaid: 1201 })]
-				: // A trial that has not converted has a $0 paid invoice.
-					[paidInvoice({ id: 'in_trial', amountPaid: 0 })],
+	stripe.listSubscriptions.mockReturnValue(
+		Effect.succeed([
+			active('sub_active'),
+			stripeSubscription('sub_trialing', 'trialing'),
+			stripeSubscription('sub_past_due', 'past_due'),
+		]),
 	)
-	stripe.createProratedRefundCreditNote.mockResolvedValue({
-		outcome: 'issued',
-		id: 'cn_active',
-		total: 600,
-		currency: 'usd',
-	})
+	stripe.listPaidInvoicesForSubscription.mockImplementation(
+		(_env, subscriptionId) =>
+			Effect.succeed(
+				subscriptionId === 'sub_active'
+					? [paidInvoice({ id: 'in_active', amountPaid: 1201 })]
+					: // A trial that has not converted has a $0 paid invoice.
+						[paidInvoice({ id: 'in_trial', amountPaid: 0 })],
+			),
+	)
+	stripe.createProratedRefundCreditNote.mockReturnValue(
+		Effect.succeed({
+			outcome: 'issued',
+			id: 'cn_active',
+			total: 600,
+			currency: 'usd',
+		}),
+	)
 	const user = stripeUser('user-refund', 'cus_refund')
 	const result = await user.deleteAccount()
 
@@ -365,25 +378,31 @@ test('account deletion refunds unused time with a credit note before canceling e
 
 test('discounts and tax are settled by the credit note preview, not by the gross line fraction', async () => {
 	using stripe = spyOnStripeBillingClient(refundPeriodMidpointMs)
-	stripe.listSubscriptions.mockResolvedValue([active('sub_promo')])
+	stripe.listSubscriptions.mockReturnValue(
+		Effect.succeed([active('sub_promo')]),
+	)
 	// A 50% promotion code: the line's gross amount is $12.00 but the
 	// customer paid $6.00. The invoice line's `amount` stays gross.
 	const promoLine = { id: 'il_promo', amount: 1200 }
-	stripe.listPaidInvoicesForSubscription.mockResolvedValue([
-		paidInvoice({
-			id: 'in_promo',
-			amountPaid: 600,
-			lines: [{ ...promoLine, discount_amounts: [{ amount: 600 }] }],
-		}),
-	])
+	stripe.listPaidInvoicesForSubscription.mockReturnValue(
+		Effect.succeed([
+			paidInvoice({
+				id: 'in_promo',
+				amountPaid: 600,
+				lines: [{ ...promoLine, discount_amounts: [{ amount: 600 }] }],
+			}),
+		]),
+	)
 	// Stripe prorates the discount into the credit note: crediting half the
 	// gross line ($6.00) nets $3.00 back to the customer.
-	stripe.createProratedRefundCreditNote.mockResolvedValue({
-		outcome: 'issued',
-		id: 'cn_promo',
-		total: 300,
-		currency: 'usd',
-	})
+	stripe.createProratedRefundCreditNote.mockReturnValue(
+		Effect.succeed({
+			outcome: 'issued',
+			id: 'cn_promo',
+			total: 300,
+			currency: 'usd',
+		}),
+	)
 	const result = await stripeUser('user-promo', 'cus_promo').deleteAccount()
 
 	// The credit note line is the gross fraction; the refund is the total
@@ -408,33 +427,39 @@ test('discounts and tax are settled by the credit note preview, not by the gross
 
 test('every recurring line covering the period is credited on one credit note', async () => {
 	using stripe = spyOnStripeBillingClient(refundPeriodMidpointMs)
-	stripe.listSubscriptions.mockResolvedValue([active('sub_multi')])
-	stripe.listPaidInvoicesForSubscription.mockResolvedValue([
-		paidInvoice({
-			id: 'in_multi',
-			amountPaid: 1500,
-			lines: [
-				{ id: 'il_plan', amount: 1000 },
-				{ id: 'il_addon', amount: 501 },
-				// A one-off line for a period that already ended has no unused
-				// time and is left alone.
-				{
-					id: 'il_setup',
-					amount: 2000,
-					period: {
-						start: refundPeriodStart - thirtyDaysSeconds,
-						end: refundPeriodStart,
+	stripe.listSubscriptions.mockReturnValue(
+		Effect.succeed([active('sub_multi')]),
+	)
+	stripe.listPaidInvoicesForSubscription.mockReturnValue(
+		Effect.succeed([
+			paidInvoice({
+				id: 'in_multi',
+				amountPaid: 1500,
+				lines: [
+					{ id: 'il_plan', amount: 1000 },
+					{ id: 'il_addon', amount: 501 },
+					// A one-off line for a period that already ended has no unused
+					// time and is left alone.
+					{
+						id: 'il_setup',
+						amount: 2000,
+						period: {
+							start: refundPeriodStart - thirtyDaysSeconds,
+							end: refundPeriodStart,
+						},
 					},
-				},
-			],
+				],
+			}),
+		]),
+	)
+	stripe.createProratedRefundCreditNote.mockReturnValue(
+		Effect.succeed({
+			outcome: 'issued',
+			id: 'cn_multi',
+			total: 750,
+			currency: 'usd',
 		}),
-	])
-	stripe.createProratedRefundCreditNote.mockResolvedValue({
-		outcome: 'issued',
-		id: 'cn_multi',
-		total: 750,
-		currency: 'usd',
-	})
+	)
 	const result = await stripeUser('user-multi', 'cus_multi').deleteAccount()
 
 	expect(stripe.createProratedRefundCreditNote).toHaveBeenCalledOnce()
@@ -559,7 +584,9 @@ test('an invoice never refunds more than it was paid net of earlier credit notes
 	using stripe = spyOnStripeBillingClient(refundPeriodMidpointMs)
 	stripe.createProratedRefundCreditNote.mockRestore()
 	const stripeHttp = stubStripeCreditNoteEndpoints()
-	stripe.listSubscriptions.mockResolvedValue([active('sub_capped')])
+	stripe.listSubscriptions.mockReturnValue(
+		Effect.succeed([active('sub_capped')]),
+	)
 	const cases: Array<{
 		stableUserId: string
 		nowMs?: number
@@ -641,9 +668,11 @@ test('an invoice never refunds more than it was paid net of earlier credit notes
 	]
 	for (const testCase of cases) {
 		vi.setSystemTime(new Date(testCase.nowMs ?? refundPeriodMidpointMs))
-		stripe.listPaidInvoicesForSubscription.mockResolvedValue([testCase.invoice])
-		stripe.listCreditNotesForInvoice.mockResolvedValue(
-			testCase.creditNotes ?? [],
+		stripe.listPaidInvoicesForSubscription.mockReturnValue(
+			Effect.succeed([testCase.invoice]),
+		)
+		stripe.listCreditNotesForInvoice.mockReturnValue(
+			Effect.succeed(testCase.creditNotes ?? []),
 		)
 		stripe.cancelSubscription.mockClear()
 		stripeHttp.setPreviewTotal(testCase.previewTotal ?? previewGrossSum)
@@ -696,8 +725,12 @@ test('a refund that cannot be bounded is skipped with an audit row and the delet
 	stripe.createProratedRefundCreditNote.mockRestore()
 	const stripeHttp = stubStripeCreditNoteEndpoints()
 	consoleWarn.mockImplementation(() => {})
-	stripe.listSubscriptions.mockResolvedValue([active('sub_unfittable')])
-	stripe.listPaidInvoicesForSubscription.mockResolvedValue([upgradeInvoice()])
+	stripe.listSubscriptions.mockReturnValue(
+		Effect.succeed([active('sub_unfittable')]),
+	)
+	stripe.listPaidInvoicesForSubscription.mockReturnValue(
+		Effect.succeed([upgradeInvoice()]),
+	)
 	stripeHttp.setPreviewTotal(() => 1701)
 	const user = stripeUser('user-refund-unfittable', 'cus_unfittable', {
 		STRIPE_SECRET_KEY: 'sk_test_secret',
@@ -750,16 +783,20 @@ test('a refund that cannot be bounded is skipped with an audit row and the delet
 test('an invoice whose credit notes cannot be listed completely is not refunded and the deletion still completes', async () => {
 	using stripe = spyOnStripeBillingClient(refundPeriodMidpointMs)
 	consoleWarn.mockImplementation(() => {})
-	stripe.listSubscriptions.mockResolvedValue([active('sub_endless')])
-	stripe.listPaidInvoicesForSubscription.mockResolvedValue([
-		paidInvoice({ id: 'in_endless', amountPaid: 1200 }),
-	])
+	stripe.listSubscriptions.mockReturnValue(
+		Effect.succeed([active('sub_endless')]),
+	)
+	stripe.listPaidInvoicesForSubscription.mockReturnValue(
+		Effect.succeed([paidInvoice({ id: 'in_endless', amountPaid: 1200 })]),
+	)
 	// The cap is amount_paid minus what was already credited; when the
 	// listing is too long to trust, the remainder is unknown and the only
 	// safe cap is zero.
-	stripe.listCreditNotesForInvoice.mockRejectedValue(
-		new stripeClient.StripeCreditNoteListIncompleteError(
-			stripeClient.creditNoteListMaxPages,
+	stripe.listCreditNotesForInvoice.mockReturnValue(
+		Effect.fail(
+			new stripeClient.StripeCreditNoteListIncompleteError(
+				stripeClient.creditNoteListMaxPages,
+			),
 		),
 	)
 	const user = stripeUser('user-credit-notes-endless', 'cus_endless')
@@ -800,10 +837,12 @@ test('a failed credit note retains the account, releases the fence, and cancels 
 	using stripe = spyOnStripeBillingClient(refundPeriodMidpointMs)
 	consoleError.mockImplementation(() => {})
 	consoleWarn.mockImplementation(() => {})
-	stripe.listSubscriptions.mockResolvedValue([active('sub_active')])
-	stripe.listPaidInvoicesForSubscription.mockResolvedValue([
-		paidInvoice({ id: 'in_active', amountPaid: 1200 }),
-	])
+	stripe.listSubscriptions.mockReturnValue(
+		Effect.succeed([active('sub_active')]),
+	)
+	stripe.listPaidInvoicesForSubscription.mockReturnValue(
+		Effect.succeed([paidInvoice({ id: 'in_active', amountPaid: 1200 })]),
+	)
 	const http400 = 'Stripe API request failed with HTTP 400.'
 	const cases: Array<[string, Error]> = [
 		// Network or 5xx failure.
@@ -821,7 +860,7 @@ test('a failed credit note retains the account, releases the fence, and cancels 
 		],
 	]
 	for (const [stableUserId, error] of cases) {
-		stripe.createProratedRefundCreditNote.mockRejectedValue(error)
+		stripe.createProratedRefundCreditNote.mockReturnValue(Effect.fail(error))
 		stripe.cancelSubscription.mockClear()
 		stripe.deleteCustomer.mockClear()
 		await expectBillingFailureRetainsAccount(
@@ -858,15 +897,18 @@ test('a retried deletion reuses its earlier credit note and reports refunds from
 	using stripe = spyOnStripeBillingClient(refundPeriodMidpointMs)
 	// Retry: the first attempt refunded and canceled sub_done, refunded
 	// sub_retry but failed before canceling it, and never reached sub_new.
-	stripe.listSubscriptions.mockResolvedValue([
-		stripeSubscription('sub_done', 'canceled'),
-		active('sub_retry'),
-		active('sub_new'),
-	])
+	stripe.listSubscriptions.mockReturnValue(
+		Effect.succeed([
+			stripeSubscription('sub_done', 'canceled'),
+			active('sub_retry'),
+			active('sub_new'),
+		]),
+	)
 	stripe.listPaidInvoicesForSubscription.mockImplementation(
-		async (_env, subscriptionId) => [
-			paidInvoice({ id: `in_${subscriptionId}`, amountPaid: 1200 }),
-		],
+		(_env, subscriptionId) =>
+			Effect.succeed([
+				paidInvoice({ id: `in_${subscriptionId}`, amountPaid: 1200 }),
+			]),
 	)
 	const note = (
 		id: string,
@@ -882,8 +924,8 @@ test('a retried deletion reuses its earlier credit note and reports refunds from
 			marker: extra.marker,
 			subscriptionId: extra.linked === false ? undefined : subscriptionId,
 		})
-	stripe.listCreditNotesForInvoice.mockImplementation(
-		async (_env, invoiceId) =>
+	stripe.listCreditNotesForInvoice.mockImplementation((_env, invoiceId) =>
+		Effect.succeed(
 			invoiceId === 'in_sub_retry'
 				? [
 						// Voided notes and notes without the metadata marker (even
@@ -900,20 +942,28 @@ test('a retried deletion reuses its earlier credit note and reports refunds from
 						note('cn_retry_earlier', 'sub_retry', 600),
 					]
 				: [],
+		),
 	)
-	stripe.createProratedRefundCreditNote.mockResolvedValue({
-		outcome: 'issued',
-		id: 'cn_new',
-		total: 600,
-		currency: 'usd',
-	})
-	stripe.listCreditNotesForCustomer.mockResolvedValue([
-		note('cn_new', 'sub_new', 600),
-		note('cn_retry_earlier', 'sub_retry', 600),
-		note('cn_done_earlier', 'sub_done', 450),
-		note('cn_done_voided', 'sub_done', 450, { status: 'void', linked: false }),
-		note('cn_manual', 'sub_done', 100, { marker: false, linked: false }),
-	])
+	stripe.createProratedRefundCreditNote.mockReturnValue(
+		Effect.succeed({
+			outcome: 'issued',
+			id: 'cn_new',
+			total: 600,
+			currency: 'usd',
+		}),
+	)
+	stripe.listCreditNotesForCustomer.mockReturnValue(
+		Effect.succeed([
+			note('cn_new', 'sub_new', 600),
+			note('cn_retry_earlier', 'sub_retry', 600),
+			note('cn_done_earlier', 'sub_done', 450),
+			note('cn_done_voided', 'sub_done', 450, {
+				status: 'void',
+				linked: false,
+			}),
+			note('cn_manual', 'sub_done', 100, { marker: false, linked: false }),
+		]),
+	)
 	const user = stripeUser('user-refund-retry', 'cus_refund_retry')
 	const result = await user.deleteAccount()
 
@@ -952,8 +1002,8 @@ test('a retried deletion reuses its earlier credit note and reports refunds from
 
 	// The customer-wide listing only completes the report; when it fails the
 	// deletion still finishes with what this run knows.
-	stripe.listCreditNotesForCustomer.mockRejectedValue(
-		new Error('Stripe credit notes unavailable'),
+	stripe.listCreditNotesForCustomer.mockReturnValue(
+		Effect.fail(new Error('Stripe credit notes unavailable')),
 	)
 	consoleWarn.mockImplementation(() => {})
 	const partial = stripeUser(
@@ -976,9 +1026,9 @@ test('a subscription that is already canceled counts as canceled so retried dele
 	using stripe = spyOnStripeBillingClient()
 	// Retry after an earlier attempt already canceled everything: Stripe
 	// lists the subscription as canceled, so nothing is canceled again.
-	stripe.listSubscriptions.mockResolvedValue([
-		stripeSubscription('sub_old', 'canceled'),
-	])
+	stripe.listSubscriptions.mockReturnValue(
+		Effect.succeed([stripeSubscription('sub_old', 'canceled')]),
+	)
 	const retry = stripeUser('user-retry', 'cus_retry')
 	const retryResult = await retry.deleteAccount()
 	expect(stripe.cancelSubscription).not.toHaveBeenCalled()
@@ -989,10 +1039,12 @@ test('a subscription that is already canceled counts as canceled so retried dele
 	// a fresh listing shows the subscription is no longer billable.
 	stripe.listSubscriptions
 		.mockReset()
-		.mockResolvedValueOnce([active('sub_racing')])
-		.mockResolvedValueOnce([stripeSubscription('sub_racing', 'canceled')])
-	stripe.cancelSubscription.mockRejectedValue(
-		new Error('Stripe API request failed with HTTP 400.'),
+		.mockReturnValueOnce(Effect.succeed([active('sub_racing')]))
+		.mockReturnValueOnce(
+			Effect.succeed([stripeSubscription('sub_racing', 'canceled')]),
+		)
+	stripe.cancelSubscription.mockReturnValue(
+		Effect.fail(new Error('Stripe API request failed with HTTP 400.')),
 	)
 	const race = stripeUser('user-race', 'cus_race')
 	const raceResult = await race.deleteAccount()
@@ -1011,7 +1063,9 @@ test('a subscription that is already canceled counts as canceled so retried dele
 
 test('a $0 proration invoice on top does not hide the paid invoice that covers the period', async () => {
 	using stripe = spyOnStripeBillingClient(refundPeriodMidpointMs)
-	stripe.listSubscriptions.mockResolvedValue([active('sub_downgraded')])
+	stripe.listSubscriptions.mockReturnValue(
+		Effect.succeed([active('sub_downgraded')]),
+	)
 	const changed = {
 		start: refundPeriodStart + thirtyDaysSeconds / 3,
 		end: refundPeriodEnd,
@@ -1022,28 +1076,32 @@ test('a $0 proration invoice on top does not hide the paid invoice that covers t
 	}
 	// Newest first, as Stripe lists them: the downgrade netted to $0, then
 	// an old invoice for a period that already ended, then the real payment.
-	stripe.listPaidInvoicesForSubscription.mockResolvedValue([
-		paidInvoice({
-			id: 'in_downgrade',
-			amountPaid: 0,
-			lines: [
-				{ id: 'il_new_plan', amount: 400, period: changed },
-				{ id: 'il_old_plan_credit', amount: -800, period: changed },
-			],
+	stripe.listPaidInvoicesForSubscription.mockReturnValue(
+		Effect.succeed([
+			paidInvoice({
+				id: 'in_downgrade',
+				amountPaid: 0,
+				lines: [
+					{ id: 'il_new_plan', amount: 400, period: changed },
+					{ id: 'il_old_plan_credit', amount: -800, period: changed },
+				],
+			}),
+			paidInvoice({
+				id: 'in_previous_period',
+				amountPaid: 1200,
+				lines: [{ id: 'il_previous', amount: 1200, period: previousPeriod }],
+			}),
+			paidInvoice({ id: 'in_current', amountPaid: 1200 }),
+		]),
+	)
+	stripe.createProratedRefundCreditNote.mockReturnValue(
+		Effect.succeed({
+			outcome: 'issued',
+			id: 'cn_current',
+			total: 600,
+			currency: 'usd',
 		}),
-		paidInvoice({
-			id: 'in_previous_period',
-			amountPaid: 1200,
-			lines: [{ id: 'il_previous', amount: 1200, period: previousPeriod }],
-		}),
-		paidInvoice({ id: 'in_current', amountPaid: 1200 }),
-	])
-	stripe.createProratedRefundCreditNote.mockResolvedValue({
-		outcome: 'issued',
-		id: 'cn_current',
-		total: 600,
-		currency: 'usd',
-	})
+	)
 	const result = await stripeUser(
 		'user-downgraded',
 		'cus_downgraded',
@@ -1071,13 +1129,17 @@ test('a $0 proration invoice on top does not hide the paid invoice that covers t
 	// With no paid invoice covering the running period at all, nothing is
 	// refunded and the cancel still proceeds.
 	stripe.createProratedRefundCreditNote.mockClear()
-	stripe.listPaidInvoicesForSubscription.mockResolvedValue([
-		paidInvoice({
-			id: 'in_only_previous',
-			amountPaid: 1200,
-			lines: [{ id: 'il_only_previous', amount: 1200, period: previousPeriod }],
-		}),
-	])
+	stripe.listPaidInvoicesForSubscription.mockReturnValue(
+		Effect.succeed([
+			paidInvoice({
+				id: 'in_only_previous',
+				amountPaid: 1200,
+				lines: [
+					{ id: 'il_only_previous', amount: 1200, period: previousPeriod },
+				],
+			}),
+		]),
+	)
 	const expired = stripeUser('user-expired-period', 'cus_expired_period')
 	const expiredResult = await expired.deleteAccount()
 	expect(stripe.createProratedRefundCreditNote).not.toHaveBeenCalled()
@@ -1087,15 +1149,19 @@ test('a $0 proration invoice on top does not hide the paid invoice that covers t
 
 test('an invoice with nothing left to refund is canceled without a refund', async () => {
 	using stripe = spyOnStripeBillingClient(refundPeriodMidpointMs)
-	stripe.listSubscriptions.mockResolvedValue([active('sub_active')])
-	stripe.listPaidInvoicesForSubscription.mockResolvedValue([
-		paidInvoice({ id: 'in_active', amountPaid: 1200 }),
-	])
+	stripe.listSubscriptions.mockReturnValue(
+		Effect.succeed([active('sub_active')]),
+	)
+	stripe.listPaidInvoicesForSubscription.mockReturnValue(
+		Effect.succeed([paidInvoice({ id: 'in_active', amountPaid: 1200 })]),
+	)
 	const alreadyRefunded = (details: Record<string, unknown>) =>
-		stripe.createProratedRefundCreditNote.mockRejectedValue(
-			new stripeClient.StripeApiError(
-				'Stripe API request failed with HTTP 400.',
-				{ status: 400, ...details },
+		stripe.createProratedRefundCreditNote.mockReturnValue(
+			Effect.fail(
+				new stripeClient.StripeApiError(
+					'Stripe API request failed with HTTP 400.',
+					{ status: 400, ...details },
+				),
 			),
 		)
 	const cases: Array<[string, () => void]> = [
@@ -1104,9 +1170,11 @@ test('an invoice with nothing left to refund is canceled without a refund', asyn
 		[
 			'user-refund-zero',
 			() =>
-				stripe.createProratedRefundCreditNote.mockResolvedValue({
-					outcome: 'nothing_to_refund',
-				}),
+				stripe.createProratedRefundCreditNote.mockReturnValue(
+					Effect.succeed({
+						outcome: 'nothing_to_refund',
+					}),
+				),
 		],
 		// Support already refunded the charge by hand, outside a credit note,
 		// so Stripe refuses a second refund (coded, then message only).

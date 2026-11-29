@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import type * as Effect from 'effect/Effect'
 /**
  * A team-org `webhookUrlApply` approval link must name its org, and the page
  * and Allow/Reject must re-bind that org from the session's verified
@@ -66,7 +67,9 @@ async function setup() {
 				stableUserId,
 			)
 			.run()
-		await provisionPersonalOrg(db, { stableUserId, username, createdAt: now })
+		await runEdge(
+			provisionPersonalOrg(db, { stableUserId, username, createdAt: now }),
+		)
 	}
 	await db.batch([
 		db
@@ -153,7 +156,9 @@ async function setup() {
 		}
 		let orgBinding
 		if (orgSlug) {
-			const binding = await loadOrgBindingForSlug(db, mcpUser.userId, orgSlug)
+			const binding = await runEdge(
+				loadOrgBindingForSlug(db, mcpUser.userId, orgSlug),
+			)
 			if (!binding || binding.role == null)
 				throw new Error('Organization not found.')
 			orgBinding = binding
@@ -180,7 +185,7 @@ async function setup() {
 }
 
 async function linkFrom(
-	gate: Awaited<
+	gate: Effect.Success<
 		ReturnType<typeof requireWebhookApplyDestinationGrantOrPending>
 	>,
 ) {
@@ -196,7 +201,7 @@ async function linkFrom(
 
 test('team-org approval link names the org, persists pending before returning, and an owner approves it end to end', async () => {
 	const t = await setup()
-	const gate = await t.requestApproval('team')
+	const gate = await runEdge(t.requestApproval('team'))
 	const link = await linkFrom(gate)
 	expect(
 		new URL(gate.status === 'approval_required' ? gate.approvalUrl : '')
@@ -210,7 +215,7 @@ test('team-org approval link names the org, persists pending before returning, a
 	expect(t.rows('pending', t.people.owner)).toEqual([])
 
 	// Regenerating the same request is idempotent: same link, one pending row.
-	const again = await t.requestApproval('team')
+	const again = await runEdge(t.requestApproval('team'))
 	expect(again).toMatchObject({ approvalUrl: link.gate.approvalUrl })
 	expect(t.rows('pending', teamOrgId)).toHaveLength(1)
 
@@ -235,7 +240,7 @@ test('team-org approval link names the org, persists pending before returning, a
 		{ endpoint: t.endpoints.team, fingerprint: link.fingerprint },
 	])
 	expect(t.rows('pending', teamOrgId)).toEqual([])
-	await expect(t.requestApproval('team')).resolves.toMatchObject({
+	await expect(runEdge(t.requestApproval('team'))).resolves.toMatchObject({
 		status: 'granted',
 		fingerprint: link.fingerprint,
 	})
@@ -243,7 +248,7 @@ test('team-org approval link names the org, persists pending before returning, a
 
 test('a team-org link opened without its org scope finds nothing (the reported bug)', async () => {
 	const t = await setup()
-	const link = await linkFrom(await t.requestApproval('team'))
+	const link = await linkFrom(await runEdge(t.requestApproval('team')))
 	const personal = await t.session('owner', undefined)
 	await expect(
 		runEdge(
@@ -267,7 +272,7 @@ test('a team-org link opened without its org scope finds nothing (the reported b
 
 test('an owner can reject a team-org destination', async () => {
 	const t = await setup()
-	const link = await linkFrom(await t.requestApproval('team'))
+	const link = await linkFrom(await runEdge(t.requestApproval('team')))
 	await expect(
 		runEdge(
 			rejectConnectWebhookApply({
@@ -283,7 +288,7 @@ test('an owner can reject a team-org destination', async () => {
 
 test('a team member without package Write cannot view, approve, or reject', async () => {
 	const t = await setup()
-	const link = await linkFrom(await t.requestApproval('team'))
+	const link = await linkFrom(await runEdge(t.requestApproval('team')))
 	const view = await runEdge(
 		loadConnectWebhookApplyData({
 			env: t.env,
@@ -313,7 +318,7 @@ test('a team member without package Write cannot view, approve, or reject', asyn
 
 test('a non-member cannot bind the team org from the link query', async () => {
 	const t = await setup()
-	const link = await linkFrom(await t.requestApproval('team'))
+	const link = await linkFrom(await runEdge(t.requestApproval('team')))
 	await expect(t.session('outsider', link.orgSlug)).rejects.toThrow(
 		'Organization not found.',
 	)
@@ -338,7 +343,7 @@ test('a non-member cannot bind the team org from the link query', async () => {
 
 test('another org the same owner belongs to cannot view, approve, or reject the team link', async () => {
 	const t = await setup()
-	const link = await linkFrom(await t.requestApproval('team'))
+	const link = await linkFrom(await runEdge(t.requestApproval('team')))
 	const crossOrg = { ...link, orgSlug: otherSlug }
 	await expect(
 		runEdge(
@@ -370,7 +375,7 @@ test('another org the same owner belongs to cannot view, approve, or reject the 
 
 test('personal approval links still work with and without the personal org slug', async () => {
 	const t = await setup()
-	const link = await linkFrom(await t.requestApproval('personal'))
+	const link = await linkFrom(await runEdge(t.requestApproval('personal')))
 	expect(link.orgSlug).toBe('owner')
 	expect(t.rows('pending', t.people.owner)).toHaveLength(1)
 	await expect(

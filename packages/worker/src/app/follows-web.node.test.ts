@@ -83,7 +83,7 @@ const user = {
 
 async function setup(input: { isPrivate?: boolean } = {}) {
 	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
-	await ensureFollowTables(db)
+	await runEdge(ensureFollowTables(db))
 	mocks.getOrgBySlug.mockResolvedValue({ id: ownerId, slug: 'ada' })
 	mocks.getSavedPackageByName.mockResolvedValue({
 		userId: ownerId,
@@ -154,11 +154,13 @@ test('named follow operations follows with chosen events, explains push gating, 
 		follow: { status: 'active', events: ['published'] },
 	})
 
-	const record = await getFollowByTarget(db, {
-		followerOrgId: 'org-team',
-		targetKind: 'package',
-		targetId: 'pkg-notes',
-	})
+	const record = await runEdge(
+		getFollowByTarget(db, {
+			followerOrgId: 'org-team',
+			targetKind: 'package',
+			targetId: 'pkg-notes',
+		}),
+	)
 	expect(record).not.toBeNull()
 	const otherOrg = await runEdge(
 		unfollowOrgTarget({
@@ -181,11 +183,13 @@ test('named follow operations follows with chosen events, explains push gating, 
 		),
 	).toMatchObject({ ok: true, follow: null })
 	expect(
-		await getFollowByTarget(db, {
-			followerOrgId: 'org-team',
-			targetKind: 'package',
-			targetId: 'pkg-notes',
-		}),
+		await runEdge(
+			getFollowByTarget(db, {
+				followerOrgId: 'org-team',
+				targetKind: 'package',
+				targetId: 'pkg-notes',
+			}),
+		),
 	).toBeNull()
 })
 
@@ -193,7 +197,7 @@ test('named follow operations reports the hourly new-follow limit', async () => 
 	const { env, db } = await setup()
 	mocks.loadFollowTargetPermissions.mockResolvedValue(access(['package:read']))
 	for (let index = 0; index < followCreateMaxPerHour; index += 1) {
-		await consumeFollowCreateSlot(db, 'org-busy')
+		await runEdge(consumeFollowCreateSlot(db, 'org-busy'))
 	}
 	const payload = await runEdge(
 		followOrgTarget({

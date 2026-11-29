@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Credential detail usage walks N packages in parallel. Each closure used to
  * evaluate package-credential-suppliers (and thus experiments_opt_in) once per
@@ -137,11 +138,13 @@ async function setup(packageCount: number) {
 	} as unknown as Env
 	const stableUserId = testStableUserIdFromEmail('bea@example.com')
 	const personId = personIdFromStored(stableUserId)
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: 'bea',
-		createdAt: now,
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username: 'bea',
+			createdAt: now,
+		}),
+	)
 	await db
 		.prepare(
 			`INSERT INTO users (username, email, password_hash, stable_user_id, created_at, updated_at)
@@ -149,15 +152,13 @@ async function setup(packageCount: number) {
 		)
 		.bind(stableUserId, now, now)
 		.run()
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'acme-bw',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -165,14 +166,16 @@ async function setup(packageCount: number) {
 		.first<{ id: string }>()
 	const acmeId = ownerIdFromStored(acme!.id)
 
-	await saveSecret({
-		env,
-		userId: acmeId,
-		scope: 'user',
-		name: 'OPENAI',
-		value: 'org-openai-value',
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: acmeId,
+			scope: 'user',
+			name: 'OPENAI',
+			value: 'org-openai-value',
+			audit: null,
+		}),
+	)
 	const orgKey = await db
 		.prepare(
 			`UPDATE secret_entries
@@ -190,26 +193,28 @@ async function setup(packageCount: number) {
 		const packageId = crypto.randomUUID()
 		const sourceId = `source-${packageId}`
 		const publishedCommit = `commit-${index}`
-		await insertSavedPackage(
-			db,
-			{
-				id: packageId,
-				user_id: acmeId,
-				name: `@acme/pkg-${index}`,
-				kody_id: `pkg-${index}`,
-				description: 'flag n1 fixture',
-				tags_json: '[]',
-				search_text: null,
-				source_id: sourceId,
-				has_app: 0,
-				has_skills: 0,
-				hidden: 0,
-				is_private: 1,
-				created_at: now,
-				updated_at: now,
-			},
-			null,
-			{ stamp: false },
+		await runEdge(
+			insertSavedPackage(
+				db,
+				{
+					id: packageId,
+					user_id: acmeId,
+					name: `@acme/pkg-${index}`,
+					kody_id: `pkg-${index}`,
+					description: 'flag n1 fixture',
+					tags_json: '[]',
+					search_text: null,
+					source_id: sourceId,
+					has_app: 0,
+					has_skills: 0,
+					hidden: 0,
+					is_private: 1,
+					created_at: now,
+					updated_at: now,
+				},
+				null,
+				{ stamp: false },
+			),
 		)
 		await db
 			.prepare(

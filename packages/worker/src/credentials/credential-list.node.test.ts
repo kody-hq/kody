@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -50,21 +51,21 @@ async function setup() {
 		['ann', ann],
 		['bea', bea],
 	] as const) {
-		await provisionPersonalOrg(db, {
-			stableUserId: who.stableUserId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: who.stableUserId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: bea.personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'quillworks-co',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -79,34 +80,38 @@ async function setup() {
 		.bind(acmeId, ann.stableUserId, now)
 		.run()
 
-	await saveSecret({
-		env,
-		userId: acmeId,
-		scope: 'user',
-		name: 'stripeKey',
-		value: 'sk-value',
-		description: 'Stripe billing',
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: acmeId,
+			scope: 'user',
+			name: 'stripeKey',
+			value: 'sk-value',
+			description: 'Stripe billing',
+			audit: null,
+		}),
+	)
 	sqlite
 		.prepare(
 			`UPDATE secret_entries SET allowed_hosts = '["api.stripe.com"]' WHERE name = 'stripeKey'`,
 		)
 		.run()
-	await saveSecret({
-		env,
-		userId: acmeId,
-		scope: 'package',
-		name: 'packageToken',
-		value: 'pkg-value',
-		storageContext: {
-			sessionId: null,
-			appId: null,
-			packageId: 'pkg-1',
-			storageId: 'pkg-1',
-		},
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: acmeId,
+			scope: 'package',
+			name: 'packageToken',
+			value: 'pkg-value',
+			storageContext: {
+				sessionId: null,
+				appId: null,
+				packageId: 'pkg-1',
+				storageId: 'pkg-1',
+			},
+			audit: null,
+		}),
+	)
 	sqlite
 		.prepare(
 			`INSERT INTO user_oauth_apps (user_id, slug, provider, client_id, token_url, flow, api_base_url)
@@ -127,14 +132,16 @@ async function setup() {
 		.run(acmeId)
 
 	const annOrgId = personalOrgId(ann.personId)
-	await saveSecret({
-		env,
-		userId: annOrgId,
-		scope: 'user',
-		name: 'annToken',
-		value: 'ann-value',
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: annOrgId,
+			scope: 'user',
+			name: 'annToken',
+			value: 'ann-value',
+			audit: null,
+		}),
+	)
 	const annTokenId = (
 		await Effect.runPromise(
 			findCredentialIdsByLegacyName(db, annOrgId, {
@@ -143,12 +150,14 @@ async function setup() {
 			}),
 		)
 	)[0]!
-	await grantPersonalCredentialToOrg({
-		db,
-		ownerPersonId: ann.personId,
-		credentialId: annTokenId,
-		orgId: acmeId,
-	})
+	await runEdge(
+		grantPersonalCredentialToOrg({
+			db,
+			ownerPersonId: ann.personId,
+			credentialId: annTokenId,
+			orgId: acmeId,
+		}),
+	)
 
 	const requestAs = (
 		who: typeof ann,
@@ -417,12 +426,14 @@ test('lists more granted personal credentials than one D1 statement can bind', a
 	for (let index = 0; index < 120; index++) {
 		const id = `i-ann-${index}`
 		insertIntegration.run(id, t.annOrgId, `annGithub${index}`, now)
-		await grantPersonalCredentialToOrg({
-			db: t.env.APP_DB,
-			ownerPersonId: t.ann.personId,
-			credentialId: id,
-			orgId: t.acmeId,
-		})
+		await runEdge(
+			grantPersonalCredentialToOrg({
+				db: t.env.APP_DB,
+				ownerPersonId: t.ann.personId,
+				credentialId: id,
+				orgId: t.acmeId,
+			}),
+		)
 	}
 	const items = await Effect.runPromise(
 		listCredentialsForViewer({
@@ -441,12 +452,14 @@ test('a granted personal MCP server is not listed; credential() cannot use it', 
 			 VALUES ('mcp-ann', ?, 'annMcp', 'https://mcp.example.com/sse', 1)`,
 		)
 		.run(t.annOrgId)
-	await grantPersonalCredentialToOrg({
-		db: t.env.APP_DB,
-		ownerPersonId: t.ann.personId,
-		credentialId: 'mcp-ann',
-		orgId: t.acmeId,
-	})
+	await runEdge(
+		grantPersonalCredentialToOrg({
+			db: t.env.APP_DB,
+			ownerPersonId: t.ann.personId,
+			credentialId: 'mcp-ann',
+			orgId: t.acmeId,
+		}),
+	)
 	const items = await Effect.runPromise(
 		listCredentialsForViewer({
 			env: t.env,

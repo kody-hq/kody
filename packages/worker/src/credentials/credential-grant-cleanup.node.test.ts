@@ -4,6 +4,8 @@
  * credential kind. Grants on the owner's other credentials stay.
  */
 import { DatabaseSync } from 'node:sqlite'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import type * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import { deleteIntegrationConnection } from '#worker/integrations/repo.ts'
 import { deleteMcpServerSettingRow } from '#worker/mcp-client/settings-repo.ts'
@@ -180,7 +182,7 @@ function setup() {
 
 const deleteByKind: Record<
 	CredentialKind,
-	(db: D1Database, name: string, id: string) => Promise<unknown>
+	(db: D1Database, name: string, id: string) => Effect.Effect<unknown, unknown>
 > = {
 	secret: (db, name) =>
 		deleteSecretEntry({ db, userId: ownerId, bucketId, name }),
@@ -204,7 +206,7 @@ test.each(Object.keys(deleteByKind) as Array<CredentialKind>)(
 		const keptBefore = snapshot(kept)
 		const epochBefore = accessEpoch()
 
-		await deleteByKind[kind](db, 'doomed', doomed)
+		await runEdge(deleteByKind[kind](db, 'doomed', doomed))
 
 		expect(snapshot(doomed)).toEqual({
 			liveGrants: [],
@@ -226,7 +228,7 @@ test('deleting a credential with no grants leaves the access epoch alone', async
 	const doomed = insertCredential('secret', 'doomed')
 	const epochBefore = accessEpoch()
 
-	await deleteByKind.secret(db, 'doomed', doomed)
+	await runEdge(deleteByKind.secret(db, 'doomed', doomed))
 
 	expect(accessEpoch()).toBe(epochBefore)
 })

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -53,10 +54,15 @@ vi.mock('#worker/package-registry/source.ts', async () => {
 	)
 })
 
-const setup = () =>
-	setupPackageCredentialMappingFixture({
+const setup = async () => {
+	const fixture = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
+	return {
+		...fixture,
+		savedPackage: (await Effect.runPromise(fixture.savedPackage))!,
+	}
+}
 
 type Fixture = Awaited<ReturnType<typeof setup>>
 
@@ -128,26 +134,28 @@ const savePackage = async (
 	name: string,
 ) => {
 	const id = crypto.randomUUID()
-	await insertSavedPackage(
-		t.db,
-		{
-			id,
-			user_id: ownerId,
-			name,
-			kody_id: name.split('/')[1]!,
-			description: 'test package',
-			tags_json: '[]',
-			search_text: null,
-			source_id: `source-${id}`,
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-			created_at: now,
-			updated_at: now,
-		},
-		null,
-		{ stamp: false },
+	await runEdge(
+		insertSavedPackage(
+			t.db,
+			{
+				id,
+				user_id: ownerId,
+				name,
+				kody_id: name.split('/')[1]!,
+				description: 'test package',
+				tags_json: '[]',
+				search_text: null,
+				source_id: `source-${id}`,
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+				created_at: now,
+				updated_at: now,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
 	return id
 }
@@ -344,14 +352,16 @@ test('executor visitor credentials are isolated by grant and filtered against th
 	const t = await setup()
 	const publisherCredentialId = await t.storeKey('publisher-db', 'database')
 	const personalOrgIdForAnn = personalOrgId(t.people.ann.personId)
-	await saveSecret({
-		env: t.env,
-		userId: personalOrgIdForAnn,
-		scope: 'user',
-		name: 'visitor-db',
-		value: 'fixture-value',
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env: t.env,
+			userId: personalOrgIdForAnn,
+			scope: 'user',
+			name: 'visitor-db',
+			value: 'fixture-value',
+			audit: null,
+		}),
+	)
 	const visitorCredential = await t.db
 		.prepare(
 			`UPDATE secret_entries SET kind = 'secret', provider = 'database',
@@ -597,14 +607,16 @@ test('flag-off legacy visitor handles still require live consent after grant rev
 test('an outside-org visitor with no acting request opens only their own executor credential', async () => {
 	const t = await setup()
 	const visitorOrg = personalOrgId(t.people.ann.personId)
-	await saveSecret({
-		env: t.env,
-		userId: visitorOrg,
-		scope: 'user',
-		name: 'outsider-github',
-		value: 'fixture-value',
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env: t.env,
+			userId: visitorOrg,
+			scope: 'user',
+			name: 'outsider-github',
+			value: 'fixture-value',
+			audit: null,
+		}),
+	)
 	const row = await t.db
 		.prepare(
 			`UPDATE secret_entries SET kind = 'secret', provider = 'github'

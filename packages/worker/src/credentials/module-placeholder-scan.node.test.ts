@@ -9,18 +9,18 @@ import {
 
 test('forEachScannableModule finishes each async visit before the next module and before resolving', async () => {
 	const events: Array<string> = []
+	const visit = Effect.fnUntraced(function* (path: string) {
+		events.push(`start ${path}`)
+		yield* Effect.sleep('1 millis')
+		events.push(`end ${path}`)
+	})
 	await Effect.runPromise(
 		forEachScannableModule(
 			{
 				'src/a.ts': 'export const a = 1\n',
 				'src/b.ts': 'export const b = 2\n',
 			},
-			(path) =>
-				Effect.gen(function* () {
-					events.push(`start ${path}`)
-					yield* Effect.sleep('1 millis')
-					events.push(`end ${path}`)
-				}),
+			visit,
 			{ sorted: true },
 		),
 	)

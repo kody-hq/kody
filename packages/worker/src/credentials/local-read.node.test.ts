@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Local reads (ADR 0097) against a migrated APP_DB: the switch, Use, the
  * token's local read scope, all-or-nothing reads, and the Local reads list.
@@ -72,7 +73,9 @@ async function setup() {
 		[ownerStableId, 'owner'],
 		[memberId, 'member'],
 	] as const) {
-		await provisionPersonalOrg(db, { stableUserId, username, createdAt: now })
+		await runEdge(
+			provisionPersonalOrg(db, { stableUserId, username, createdAt: now }),
+		)
 	}
 	await db
 		.prepare(
@@ -88,14 +91,16 @@ async function setup() {
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	} as unknown as Env
 	for (const name of ['databaseUrl', 'apiKey']) {
-		await saveSecret({
-			env,
-			userId: orgId,
-			scope: 'user',
-			name,
-			value: fixtureValue,
-			audit: null,
-		})
+		await runEdge(
+			saveSecret({
+				env,
+				userId: orgId,
+				scope: 'user',
+				name,
+				value: fixtureValue,
+				audit: null,
+			}),
+		)
 	}
 	const idOf = async (name: string) => {
 		const row = await db
@@ -257,18 +262,20 @@ test('a member without Use on the secret is refused even with local reads on', a
 		ok: false,
 		refusals: [{ reason: 'no_access', approveUrl: null }],
 	})
-	await upsertGrant({
-		db: t.db,
-		orgId: t.orgId,
-		resourceType: 'credential',
-		resourceId: await t.idOf('databaseUrl'),
-		family: 'secret',
-		subject: { type: 'user', id: t.memberId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: t.ownerStableId,
-		audit: createTestOrgAuditWriter(),
-	})
+	await runEdge(
+		upsertGrant({
+			db: t.db,
+			orgId: t.orgId,
+			resourceType: 'credential',
+			resourceId: await t.idOf('databaseUrl'),
+			family: 'secret',
+			subject: { type: 'user', id: t.memberId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: t.ownerStableId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	const allowed = await t.read({
 		request: t.request(t.memberId, 'member', 'member'),
 		token: token('cli-login'),
@@ -302,9 +309,11 @@ test('the read API refuses the MCP api tool and execution-context runs', async (
 		{ kind: 'mcp-oauth', expiresAtUnix: 0, grantScopes: [] },
 	]) {
 		await expect(
-			secretLocalReadDefinition.handler(
-				{ names: ['databaseUrl'], command: 'get' },
-				{ principal, callerContext: {}, env: {} } as never,
+			runEdge(
+				secretLocalReadDefinition.handler(
+					{ names: ['databaseUrl'], command: 'get' },
+					{ principal, callerContext: {}, env: {} } as never,
+				),
 			),
 		).rejects.toMatchObject({ code: 'invalid_request' })
 	}
@@ -318,30 +327,36 @@ test('only a website session with write access turns local reads on', async () =
 			request,
 			mcpUser: { userId: request.actor?.userId },
 		}) as unknown as AuthenticatedAppUser
-	const viaToken = await setCredentialLocalReads({
-		env: t.env,
-		user: user(t.request(t.ownerStableId, 'owner', 'owner', 'api-token')),
-		credentialId,
-		enabled: true,
-	})
+	const viaToken = await runEdge(
+		setCredentialLocalReads({
+			env: t.env,
+			user: user(t.request(t.ownerStableId, 'owner', 'owner', 'api-token')),
+			credentialId,
+			enabled: true,
+		}),
+	)
 	expect(viaToken.status).toBe(403)
-	const memberSession = await setCredentialLocalReads({
-		env: t.env,
-		user: user(t.request(t.memberId, 'member', 'member', 'session')),
-		credentialId,
-		enabled: true,
-	})
+	const memberSession = await runEdge(
+		setCredentialLocalReads({
+			env: t.env,
+			user: user(t.request(t.memberId, 'member', 'member', 'session')),
+			credentialId,
+			enabled: true,
+		}),
+	)
 	expect(memberSession.status).toBe(403)
 	expect(
 		(await Effect.runPromise(readLocalReadSetting(t.db, credentialId)))
 			?.enabled,
 	).not.toBe(true)
-	const ownerSession = await setCredentialLocalReads({
-		env: t.env,
-		user: user(t.request(t.ownerStableId, 'owner', 'owner', 'session')),
-		credentialId,
-		enabled: true,
-	})
+	const ownerSession = await runEdge(
+		setCredentialLocalReads({
+			env: t.env,
+			user: user(t.request(t.ownerStableId, 'owner', 'owner', 'session')),
+			credentialId,
+			enabled: true,
+		}),
+	)
 	expect(ownerSession.status).toBe(200)
 	expect(
 		(await Effect.runPromise(readLocalReadSetting(t.db, credentialId)))
@@ -446,12 +461,16 @@ test('an account secret locked to packages can be read locally', async () => {
 			},
 		],
 	})
-	const approval = await loadLocalReadsApproval({
-		env: t.env,
-		user: sessionUser(t.request(t.ownerStableId, 'owner', 'owner', 'session')),
-		orgSlug: 'owner',
-		credentialId,
-	})
+	const approval = await runEdge(
+		loadLocalReadsApproval({
+			env: t.env,
+			user: sessionUser(
+				t.request(t.ownerStableId, 'owner', 'owner', 'session'),
+			),
+			orgSlug: 'owner',
+			credentialId,
+		}),
+	)
 	expect(approval).toMatchObject({ ok: true, canChange: true, enabled: false })
 })
 
@@ -479,12 +498,14 @@ test('a package secret is refused with the reason and no link, and its page offe
 	const user = sessionUser(
 		t.request(t.ownerStableId, 'owner', 'owner', 'session'),
 	)
-	const approval = await loadLocalReadsApproval({
-		env: t.env,
-		user,
-		orgSlug: 'owner',
-		credentialId: 'pkg-secret',
-	})
+	const approval = await runEdge(
+		loadLocalReadsApproval({
+			env: t.env,
+			user,
+			orgSlug: 'owner',
+			credentialId: 'pkg-secret',
+		}),
+	)
 	expect(approval).toEqual({
 		ok: false,
 		name: 'wakeToken',
@@ -497,12 +518,14 @@ test('a package secret is refused with the reason and no link, and its page offe
 		},
 		detailHref: '/@owner/-/credentials/pkg-secret',
 	})
-	const save = await setCredentialLocalReads({
-		env: t.env,
-		user,
-		credentialId: 'pkg-secret',
-		enabled: true,
-	})
+	const save = await runEdge(
+		setCredentialLocalReads({
+			env: t.env,
+			user,
+			credentialId: 'pkg-secret',
+			enabled: true,
+		}),
+	)
 	expect(save.status).toBe(400)
 	expect(
 		await Effect.runPromise(readLocalReadSetting(t.db, 'pkg-secret')),
@@ -517,12 +540,16 @@ test('a secret URL page says only Keys can be read locally', async () => {
 		scope: 'user',
 		kind: 'url',
 	})
-	const approval = await loadLocalReadsApproval({
-		env: t.env,
-		user: sessionUser(t.request(t.ownerStableId, 'owner', 'owner', 'session')),
-		orgSlug: 'owner',
-		credentialId: 'url-secret',
-	})
+	const approval = await runEdge(
+		loadLocalReadsApproval({
+			env: t.env,
+			user: sessionUser(
+				t.request(t.ownerStableId, 'owner', 'owner', 'session'),
+			),
+			orgSlug: 'owner',
+			credentialId: 'url-secret',
+		}),
+	)
 	expect(approval).toMatchObject({
 		ok: false,
 		name: 'hookUrl',

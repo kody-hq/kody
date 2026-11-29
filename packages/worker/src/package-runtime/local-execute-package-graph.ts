@@ -1,5 +1,4 @@
 import { r2, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { isRetryableD1LockError } from '#worker/d1-retry.ts'
@@ -157,7 +156,9 @@ export const collectLocalExecutePackageGraphImports = Effect.fn(
 )(function* (code: string) {
 	yield* assertNoLiteralDynamicSavedPackageImports(code)
 	const imports = uniqueSpecifiers(
-		(yield* collectStaticKodyPackageImportsFromFiles({ 'entry.ts': code })).map((entry) => entry.specifier),
+		(yield* collectStaticKodyPackageImportsFromFiles({ 'entry.ts': code })).map(
+			(entry) => entry.specifier,
+		),
 	)
 	// Cached graphs skip the build's source checks, so check the entry here.
 	yield* assertNoKodyVirtualModuleReference('entry.ts', code).pipe(
@@ -207,9 +208,12 @@ export const buildUnsignedLocalExecutePackageGraph = Effect.fn(
 	const sourceFiles = { 'entry.ts': input.code }
 
 	const {
-		rewriteInlinedLocalExecuteBundleSource,
+		rewriteInlinedLocalExecuteBundleSource: rewriteBundleSource,
 		createLocalExecutePackageRuntimeModuleSource,
 	} = yield* loadLocalExecuteRuntimeSupport()
+	// effect-migration: needs packages/worker/src/local-execute-runtime-support-load.ts:LocalExecuteRuntimeSupport declare the generated Effect export
+	const rewriteInlinedLocalExecuteBundleSource =
+		rewriteBundleSource as unknown as typeof import('./rewrite-inlined-local-runtime.ts').rewriteInlinedLocalExecuteBundleSource
 
 	const prepared = yield* prepareKodyGraphFiles({
 		env: input.env,
@@ -327,15 +331,11 @@ export const buildUnsignedLocalExecutePackageGraph = Effect.fn(
 	for (const [modulePath, source] of modulesByName.entries()) {
 		if (isKodyRuntimeModulePath(modulePath)) continue
 		if (parsePackageRuntimeModulePathPackageId(modulePath) != null) continue
-		const rewritten = yield* legacy(
-			'rewriteInlinedLocalExecuteBundleSource',
-			() =>
-				rewriteInlinedLocalExecuteBundleSource({
-					modulePath,
-					source,
-					primaryRuntimePath,
-				}),
-		)
+		const rewritten = yield* rewriteInlinedLocalExecuteBundleSource({
+			modulePath,
+			source,
+			primaryRuntimePath,
+		})
 		if (rewritten.rewritten) {
 			modulesByName.set(modulePath, rewritten.source)
 			if (rewritten.packageId) {
@@ -373,11 +373,11 @@ export const buildUnsignedLocalExecutePackageGraph = Effect.fn(
 			packageIdByModulePath.get(modulePath) ??
 			packageIdForModulePath(modulePath, packageIdsByPrefix)
 		const rewritten = yield* rewriteLocalExecuteModuleForSecretAwareFetch({
-					modulePath,
-					source,
-					primaryRuntimePath,
-					packageId,
-				})
+			modulePath,
+			source,
+			primaryRuntimePath,
+			packageId,
+		})
 		if (rewritten.rewritten) {
 			modulesByName.set(modulePath, rewritten.source)
 		}
@@ -499,7 +499,8 @@ export const signLocalExecutePackageGraph = Effect.fn(
 	subject: { org: string; actor: string | null }
 }) {
 	const { graph } = input
-	const { createLocalExecuteRuntimeShimSource } = yield* loadLocalExecuteRuntimeSupport()
+	const { createLocalExecuteRuntimeShimSource } =
+		yield* loadLocalExecuteRuntimeSupport()
 	const packageBindings = yield* signLocalExecutePackageBindings({
 		env: input.env,
 		packageIds: graph.graphPackageIds,
