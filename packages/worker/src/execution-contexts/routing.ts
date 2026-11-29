@@ -728,6 +728,8 @@ export async function routeExecute(input: {
 		})
 		const onAbort = () => void cancel('caller_cancelled')
 		input.signal?.addEventListener('abort', onAbort, { once: true })
+		// A caller that left while this target was being picked still cancels.
+		if (input.signal?.aborted) onAbort()
 		try {
 			const settled = await stub.awaitResult({
 				runId: input.runId,
