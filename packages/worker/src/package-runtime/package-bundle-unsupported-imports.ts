@@ -30,29 +30,27 @@ export function isWasmImportSpecifier(specifier: string) {
  * The package bundler has no WebAssembly loader (it would parse the bytes as
  * JavaScript), so name the import and the supported alternatives instead.
  */
+/** Shown when the package owner's org does not have package Wasm enabled. */
+export function packageWasmNotEnabledMessage(what: string) {
+	return `${what} needs WebAssembly support, which is in early access and not enabled for this package's owner yet.`
+}
+
 export function unsupportedWasmImportMessage(input: {
 	specifier: string
 	side: BundleSide
 }) {
+	const head = `Cannot import "${input.specifier}":`
 	if (input.side === 'execute') {
-		return `Cannot import "${input.specifier}": WebAssembly is only available through a published package; import one that uses it.`
+		return `${head} WebAssembly is only available through a published package; import one that uses it.`
 	}
-	const where =
-		input.side === 'client'
-			? 'browser client'
-			: input.side === 'worker'
-				? 'Worker (app entry, export, job)'
-				: 'Worker or browser client'
-	const head = `Cannot import "${input.specifier}": .wasm imports are not supported in package ${where} bundles.`
 	const browserWorkaround =
-		"Put the .wasm file in the app's `kody.app.assets` directory and load it in the browser with `WebAssembly.instantiateStreaming(fetch(<asset URL>))`."
-	if (input.side === 'client') return `${head} ${browserWorkaround}`
-	const workerReason =
-		'Workers also block compiling WebAssembly from bytes at runtime, so server code needs a pure-JavaScript build of the library.'
-	if (input.side === 'worker') {
-		return `${head} ${workerReason} Or run the WebAssembly in the browser client (serve the .wasm from \`kody.app.assets\`).`
+		"Browser client code can put the .wasm file in the app's `kody.app.assets` directory and load it with `WebAssembly.instantiateStreaming(fetch(<asset URL>))`."
+	if (input.side === 'client') {
+		return `${head} browser client bundles cannot import .wasm files yet. ${browserWorkaround}`
 	}
-	return `${head} ${browserWorkaround} ${workerReason}`
+	const notEnabled = packageWasmNotEnabledMessage('A server .wasm import')
+	if (input.side === 'worker') return `${head} ${notEnabled}`
+	return `${head} ${notEnabled} Browser client bundles cannot import .wasm files yet either. ${browserWorkaround}`
 }
 
 export function unsupportedBinaryImportMessage(path: string) {

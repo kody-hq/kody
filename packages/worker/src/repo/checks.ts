@@ -2,10 +2,16 @@ import type { ModuleImportNodesCache } from '#worker/package-runtime/import-spec
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	findPackageWasmExternalProblems,
+	findPackageWasmProvenanceProblems,
+	formatPackageWasmLabel,
+	type PackageWasmBinaryLabelInfo,
 	PackageWasmExternalError,
+	readPackageWasmBinaryLabelInfo,
 	readPackageWasmExternals,
+	readPackageWasmProvenance,
 	storePackageWasmExternals,
 } from '#worker/package-runtime/package-wasm-externals.ts'
+import { packageWasmNotEnabledMessage } from '#worker/package-runtime/package-bundle-unsupported-imports.ts'
 import {
 	getPackageAppAssetsDirectory,
 	getPackageAppClientEntryPath,
@@ -2334,6 +2340,7 @@ export async function runRepoChecks(input: {
 			: null
 
 	let typecheckResult: RepoCheckResult
+	let wasmLabels: Array<string> = []
 	let bundleCheckResult: {
 		ok: boolean
 		message: string
@@ -2416,10 +2423,19 @@ export async function runRepoChecks(input: {
 				entryPoints: bundleTargets.map((target) => target.path),
 			}))
 		const wasmExternals = readPackageWasmExternals(manifest)
+		const wasmProvenance = readPackageWasmProvenance(manifest)
 		const wasmImportsGateResult = async () => {
 			if (bundleTargets.length === 0) return null
 			const { wasm } = await getUnbundleableImports()
-			if (wasm.length === 0 && wasmExternals.length === 0) return null
+			if (wasm.length === 0 && wasmExternals.length === 0) {
+				const problems = findPackageWasmProvenanceProblems({
+					manifest,
+					sourceFiles,
+				})
+				return problems.length > 0
+					? { ok: false, message: problems.join('\n') }
+					: null
+			}
 			if (
 				!bundleContext ||
 				!(await isPackageWasmModulesEnabledForOwner(
@@ -2432,41 +2448,66 @@ export async function runRepoChecks(input: {
 					message:
 						wasm.length > 0
 							? formatWasmImportsMessage(wasm)
-							: 'kody.wasm is in early access and not enabled for this package owner.',
+							: packageWasmNotEnabledMessage('kody.wasm'),
 				}
 			}
-			if (wasmExternals.length === 0) return null
-			const problems = findPackageWasmExternalProblems({
-				externals: wasmExternals,
-				sourceFiles,
-			})
+			const problems = [
+				...findPackageWasmExternalProblems({
+					externals: wasmExternals,
+					sourceFiles,
+				}),
+				...findPackageWasmProvenanceProblems({ manifest, sourceFiles }),
+			]
 			if (problems.length > 0) {
 				return { ok: false, message: problems.join('\n') }
 			}
-			let externalByteSizes: Map<string, number>
-			try {
-				externalByteSizes = await storePackageWasmExternals({
-					env: bundleContext.env,
-					externals: wasmExternals,
-				})
-			} catch (error) {
-				if (error instanceof PackageWasmExternalError) {
-					return { ok: false, message: error.message }
+			let binaries = new Map<string, PackageWasmBinaryLabelInfo>()
+			if (wasmExternals.length > 0) {
+				try {
+					binaries = await storePackageWasmExternals({
+						env: bundleContext.env,
+						externals: wasmExternals,
+					})
+				} catch (error) {
+					if (error instanceof PackageWasmExternalError) {
+						return { ok: false, message: error.message }
+					}
+					throw error
 				}
-				throw error
 			}
+			const labels = wasmExternals.map((external) =>
+				formatPackageWasmLabel({
+					path: external.path,
+					sha256: external.sha256,
+					origin: `kody.wasm ${external.url}`,
+					info: binaries.get(external.sha256)!,
+					provenance: wasmProvenance.get(external.path),
+				}),
+			)
 			// Each bundle caps its own Wasm; this caps the package across
 			// entry points, counting each distinct binary once.
-			const byteSizes = new Map(externalByteSizes)
+			const labeledPaths = new Set<string>()
 			for (const { importer, specifier } of wasm) {
 				const path = resolveRelativeModulePath(importer, specifier)
 				const content = path == null ? undefined : sourceFiles[path]
-				if (path == null || content == null) continue
+				if (path == null || content == null || labeledPaths.has(path)) continue
+				labeledPaths.add(path)
 				const bytes = snapshotStringToBytes(content, path)
-				byteSizes.set(await sha256Hex(bytes), bytes.byteLength)
+				const sha256 = await sha256Hex(bytes)
+				const info = readPackageWasmBinaryLabelInfo(bytes)
+				binaries.set(sha256, info)
+				labels.push(
+					formatPackageWasmLabel({
+						path,
+						sha256,
+						origin: 'repo file',
+						info,
+						provenance: wasmProvenance.get(normalizePackageWorkspacePath(path)),
+					}),
+				)
 			}
-			const totalBytes = [...byteSizes.values()].reduce(
-				(sum, size) => sum + size,
+			const totalBytes = [...binaries.values()].reduce(
+				(sum, info) => sum + info.byteSize,
 				0,
 			)
 			if (totalBytes > packageWasmPackageMaxBytes) {
@@ -2475,6 +2516,7 @@ export async function runRepoChecks(input: {
 					message: `The package's WebAssembly is ${totalBytes} bytes, over the ${packageWasmPackageMaxBytes} byte limit per package.`,
 				}
 			}
+			wasmLabels = labels
 			return null
 		}
 
@@ -2594,6 +2636,12 @@ export async function runRepoChecks(input: {
 		message: bundleCheckResult.message,
 		...platformFailureOrigin([bundleCheckResult]),
 	})
+	// Labels ride on the manifest result: a deferred bundle result is matched
+	// by its exact message and replaced once the artifacts build.
+	const [manifestResult] = results
+	if (wasmLabels.length > 0 && manifestResult?.kind === 'manifest') {
+		manifestResult.message = [manifestResult.message, ...wasmLabels].join('\n')
+	}
 	const ignoredDeclarationNote = formatKodyIgnoredDeclarationNote({
 		ignored: kodyIgnoredDeclarationFiles,
 		sourceFiles,
