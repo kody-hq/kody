@@ -487,8 +487,12 @@ Hooks run as the app's
 in the owning org, checked live. When the app has nobody to run as (no chosen
 person and no known publisher, or that person left the org or is suspended),
 [the hook is refused](../../packages/worker/src/package-runtime/realtime-session.workers.test.ts)
-instead of running as anyone else. Public sockets keep the approved-commit pin
-and the anonymous caps for team-org apps too.
+instead of running as anyone else. A team-org hook serves every socket, so the
+visit it carries
+[names no visitor](../../packages/worker/src/package-runtime/realtime-session.node.test.ts):
+the runs-as person's identity, storage and consent are never handed to whoever
+sent the frame. Public sockets keep the approved-commit pin and the anonymous
+caps for team-org apps too.
 
 ### Redirects and origin configuration
 

@@ -12,6 +12,11 @@ const mockModule = vi.hoisted(() => ({
 	getEntitySourceById: vi.fn(),
 	loadPackageSourceBySourceId: vi.fn(),
 	loadPackageAppRunsAs: vi.fn(),
+	isPersonalOrg: vi.fn(),
+}))
+
+vi.mock('#worker/orgs/is-personal-org.ts', () => ({
+	isPersonalOrg: (...args: Array<unknown>) => mockModule.isPersonalOrg(...args),
 }))
 
 vi.mock('./package-app-authority.ts', async (importOriginal) => ({
@@ -52,7 +57,7 @@ vi.mock('./package-app.ts', () => ({
 		mockModule.buildPackageAppWorker(...args),
 }))
 
-const { resolvePackageAppWorkerCacheKey } =
+const { resolvePackageAppWorkerBuildInput, resolvePackageAppWorkerCacheKey } =
 	await import('./realtime-session.ts')
 
 beforeEach(() => {
@@ -215,5 +220,56 @@ test('resolvePackageAppWorkerCacheKey changes with the runs-as person and their 
 	await expect(resolve()).rejects.toMatchObject({
 		name: 'PackageAppRunsAsUnavailableError',
 		reason: 'person-unavailable',
+	})
+})
+
+async function hookCallerContextFor(personalOrg: boolean) {
+	mockModule.isPersonalOrg.mockResolvedValue(personalOrg)
+	mockModule.loadPackageAppRunsAs.mockResolvedValue({
+		status: 'ready',
+		personId: 'person-1',
+		role: 'admin',
+		email: 'person@example.com',
+		username: 'person',
+		displayName: 'Person',
+		request: { org: { slug: 'acme' } },
+	})
+	mockModule.getSavedPackageById.mockResolvedValue({
+		id: 'package-1',
+		kodyId: 'example',
+		name: '@acme/example',
+		sourceId: 'source-1',
+		hasApp: true,
+	})
+	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
+		source: {
+			published_commit: 'commit-2',
+			manifest_path: 'package.json',
+			source_root: '/',
+		},
+		files: {},
+	})
+	mockModule.createMcpCallerContext.mockReset()
+	await resolvePackageAppWorkerBuildInput({
+		env: { APP_DB: {} as D1Database } as Env,
+		binding,
+	})
+	return mockModule.createMcpCallerContext.mock.calls[0]?.[0]
+}
+
+test('a team-org hook carries no visitor, so it cannot act with the runs-as person identity or consent', async () => {
+	const callerContext = await hookCallerContextFor(false)
+
+	expect(callerContext.user).toBeNull()
+	expect(callerContext).not.toHaveProperty('orgBinding')
+})
+
+test('a personal-org hook still carries its one person as the visitor', async () => {
+	const callerContext = await hookCallerContextFor(true)
+
+	expect(callerContext.user).toMatchObject({ userId: 'person-1' })
+	expect(callerContext.orgBinding).toEqual({
+		org: { id: 'user-1', slug: 'acme' },
+		role: 'admin',
 	})
 })

@@ -17,6 +17,7 @@ import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import { packageRealtimeSessionDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
+import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { resolveInternetVisibleApprovedCommit } from '#worker/app/package-app-internet-visible.ts'
 import { recordUsage } from '#worker/usage/record-usage.ts'
 import {
@@ -516,10 +517,10 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 	env: Env
 	binding: PackageRealtimeBindingState
 }) {
-	// Realtime hooks act as the app's runs-as person in the org that owns it,
-	// the same person its HTTP requests act as. A personal org resolves to its
-	// one person; a team org resolves to the person an owner chose or the
-	// publisher, checked live. With nobody to run as the hook is refused.
+	// What a hook asks Kody to do runs as the app's runs-as person in the org
+	// that owns it, the same person its HTTP calls run as: the app worker
+	// resolves that person live on each call. With nobody to run as the hook
+	// is refused here.
 	const runsAs = await loadPackageAppRunsAs({
 		env: input.env,
 		scope: {
@@ -543,19 +544,31 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 		userId: input.binding.userId,
 		sourceId: input.binding.sourceId,
 	})
+	const personalOrg = await isPersonalOrg(
+		input.env.APP_DB,
+		input.binding.userId,
+	)
 	const callerContext = createMcpCallerContext({
 		baseUrl: input.binding.baseUrl,
 		executionOrigin: 'background',
-		user: {
-			userId: runsAs.personId,
-			email: runsAs.email,
-			username: runsAs.username,
-			displayName: runsAs.displayName,
-		},
-		orgBinding: {
-			org: { id: input.binding.userId, slug: runsAs.request.org.slug },
-			role: runsAs.role,
-		},
+		// The visit a hook carries names a person only in a personal org, where
+		// the owner is the one person the app has. A team-org hook serves every
+		// socket, so it carries no visitor: naming the runs-as person would hand
+		// their identity, storage and consent to whoever sent the frame.
+		...(personalOrg
+			? {
+					user: {
+						userId: runsAs.personId,
+						email: runsAs.email,
+						username: runsAs.username,
+						displayName: runsAs.displayName,
+					},
+					orgBinding: {
+						org: { id: input.binding.userId, slug: runsAs.request.org.slug },
+						role: runsAs.role,
+					},
+				}
+			: { user: null }),
 		storageContext: {
 			sessionId: null,
 			appId: input.binding.packageId,
