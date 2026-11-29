@@ -60,9 +60,9 @@ const publishedOnlyFixtureCodemod = vi.hoisted((): PackageCodemod => ({
 }))
 
 vi.mock('#worker/package-registry/user-scope.ts', () => ({
-	getPackageScopeByUserId: (...args: Array<unknown>) =>
+	getPackageScopeByUserId: (db: D1Database, userId: string) =>
 		Effect.tryPromise({
-			try: () => mocks.getPackageScopeByUserId(...args),
+			try: () => mocks.getPackageScopeByUserId(db, userId),
 			catch: (cause) => cause,
 		}),
 }))
