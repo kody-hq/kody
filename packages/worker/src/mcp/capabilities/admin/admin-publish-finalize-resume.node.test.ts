@@ -3,6 +3,7 @@ import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edg
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { adminPublishFinalizeResumeCapability } from './admin-publish-finalize-resume.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -79,6 +80,9 @@ function createContext(roles: Array<string>) {
 
 beforeEach(() => {
 	vi.clearAllMocks()
+	logAuditEventSpy.mockReturnValue(
+		Effect.succeed({ persisted: false, failedSinks: [] }),
+	)
 	mocks.getSavedPackageByIdInAnyOrg.mockReturnValue(
 		Effect.succeed({
 			id: 'package-1',
@@ -105,10 +109,12 @@ beforeEach(() => {
 		Effect.succeed(null),
 	)
 	mocks.publishedPublishChecksAreCurrent.mockReturnValue(Effect.succeed(false))
-	mocks.listJobsForUser.mockResolvedValue([
-		{ source_id: 'source-1', record: { publishedCommit: 'commit-old' } },
-		{ source_id: 'source-other', record: { publishedCommit: 'commit-x' } },
-	])
+	mocks.listJobsForUser.mockReturnValue(
+		Effect.succeed([
+			{ source_id: 'source-1', record: { publishedCommit: 'commit-old' } },
+			{ source_id: 'source-other', record: { publishedCommit: 'commit-x' } },
+		]),
+	)
 	mocks.readPublishGitNoteFromArtifactsRepo.mockReturnValue(
 		Effect.succeed({ found: false }),
 	)
@@ -284,9 +290,11 @@ test('apply finishes a published-only codemod publish from the kody-published br
 
 test('dry-run reports complete only once sealed, jobs attributed, note attached, and artifacts built', async () => {
 	mocks.publishedPublishChecksAreCurrent.mockReturnValue(Effect.succeed(true))
-	mocks.listJobsForUser.mockResolvedValue([
-		{ source_id: 'source-1', record: { publishedCommit: 'commit-new' } },
-	])
+	mocks.listJobsForUser.mockReturnValue(
+		Effect.succeed([
+			{ source_id: 'source-1', record: { publishedCommit: 'commit-new' } },
+		]),
+	)
 	mocks.readPublishGitNoteFromArtifactsRepo.mockReturnValue(
 		Effect.succeed({ found: true }),
 	)
@@ -328,9 +336,11 @@ test('dry-run reports complete only once sealed, jobs attributed, note attached,
 
 test('apply on a sealed, attributed, noted commit only rebuilds artifacts and names failed checks otherwise', async () => {
 	mocks.publishedPublishChecksAreCurrent.mockReturnValue(Effect.succeed(true))
-	mocks.listJobsForUser.mockResolvedValue([
-		{ source_id: 'source-1', record: { publishedCommit: 'commit-new' } },
-	])
+	mocks.listJobsForUser.mockReturnValue(
+		Effect.succeed([
+			{ source_id: 'source-1', record: { publishedCommit: 'commit-new' } },
+		]),
+	)
 	mocks.readPublishGitNoteFromArtifactsRepo.mockReturnValue(
 		Effect.succeed({ found: true }),
 	)
